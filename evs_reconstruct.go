@@ -484,13 +484,17 @@ func (self *EvsRepo) versionContent(ctx context.Context, result *evsReadResult, 
 }
 
 // A verified file version's sealed fields and file id, through every check reconstructContent makes before it fetches
-// a byte of the content: a mailbox's vault/ file, which only its own readers open (mail_vault_gate.go), a replaced
+// a byte of the content: a mailbox's vault/ file, which only its own readers open (mail_vault_gate.go), what the
+// guard of an agent's call refuses it (evs_content_guard.go), a replaced
 // versionless version's gone row, a dropped version's refusal, the receipt gate (unless the read is exempt), and the
 // fields opened under the push's generation, a gitlink's held to its mode and size, as an empty chain's, and no
 // gitlink under a chain; a gitlink has no file id. Lookup confirms a write by these fields' oid alone (evs_lookup.go;
 // owner decision 815).
 func (self *EvsRepo) versionFields(ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath) (*protocol.EvsSealedFields, Id, error) {
 	if err := self.checkMailVaultRead(ctx, result, verified); err != nil {
+		return nil, Id{}, err
+	}
+	if err := self.admitVersion(ctx, result, verified); err != nil {
 		return nil, Id{}, err
 	}
 	if verified.Collected {

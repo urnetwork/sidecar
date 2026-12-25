@@ -173,6 +173,9 @@ type ComputeEngine struct {
 	endCtx    context.Context
 	endCancel context.CancelFunc
 
+	// the networks whose sealed calls a provider couldn't use lately
+	teeRefusals computeTeeRefusals
+
 	host            *sidecar.ServiceHost
 	settings        *ComputeEngineSettings
 	deps            *ComputeEngineDeps
@@ -259,6 +262,12 @@ func NewComputeEngine(ctx context.Context, host *sidecar.ServiceHost, settings *
 		inFlightCount:   sidecar.NewMonitorValue(0),
 		draining:        make(chan struct{}),
 	}
+	if deps.EnclaveInstallation != nil {
+		completed := *deps
+		completed.EnclaveInstallation = self.completedEnclaveInstallation(deps.EnclaveInstallation)
+		deps = &completed
+		self.deps = deps
+	}
 	providers, err := newComputeEngineProviderRegistry(self)
 	if err != nil {
 		cancel()
@@ -292,6 +301,7 @@ func NewComputeEngine(ctx context.Context, host *sidecar.ServiceHost, settings *
 	self.handler = mux
 	self.startChutesBalance()
 	self.startEnclaveBalanceStops()
+	self.startEnclaveUpkeep()
 	return self, nil
 }
 

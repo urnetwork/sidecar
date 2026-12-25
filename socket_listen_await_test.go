@@ -227,7 +227,7 @@ func TestDaemonSocketListenRegistersAFreshGrantOnItsFirstAsk(t *testing.T) {
 	params := &DaemonSocketListenParams{Address: "tls/443/blog", Target: strconv.Itoa(port)}
 
 	pending := &DaemonSocketListenReply{}
-	if err := control.Call(context.Background(), DaemonMethodSocketListen, params, false, pending); err != nil || pending.ApprovalId == nil {
+	if err := control.Call(context.Background(), DaemonMethodSocketListen, params, true, pending); err != nil || pending.ApprovalId == nil {
 		t.Fatalf("the listen before the decision: %+v, %v", pending, err)
 	}
 	request := world.pendingRequest(&ApprovalPendingError{ApprovalId: *pending.ApprovalId})
@@ -242,7 +242,7 @@ func TestDaemonSocketListenRegistersAFreshGrantOnItsFirstAsk(t *testing.T) {
 	answered := make(chan answer, 1)
 	go func() {
 		reply := &DaemonSocketListenReply{}
-		err := control.Call(context.Background(), DaemonMethodSocketListen, params, false, reply)
+		err := control.Call(context.Background(), DaemonMethodSocketListen, params, true, reply)
 		answered <- answer{reply: reply, err: err}
 	}()
 	var position uint64
@@ -285,6 +285,7 @@ func TestMailReceiverRegistersAFreshGrantOnItsFirstListen(t *testing.T) {
 	gate, service := newTestListenAwaitWorld(t, DefaultSidecarSocketSettings())
 	gate.requestsWithin("smtp/25/mx", testListenExpiresRuleMax, 0)
 	world := newMailReceiverTestWorld(t, nil)
+	gate.alignTo(world.clock)
 	receiver := world.newReceiver(func(args *MailReceiverArgs) {
 		args.Listen = func(ctx context.Context, address string, settings *SocketListenSettings) (MailReceiverListener, error) {
 			listener, err := gate.listen(address, settings)

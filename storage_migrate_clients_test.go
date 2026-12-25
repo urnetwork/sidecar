@@ -5,10 +5,15 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
+	"net/http"
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -156,6 +161,59 @@ func TestStorageMigrationStoreRefusesIncompleteVerifiedFollow(t *testing.T) {
 	}
 }
 
+// A hosted log names no tip on a page past its end, as a second follow with nothing new reads it. The store then shows
+// the entry this device holds as its newest: a store behind it is refused, and one that moved on meanwhile is read on.
+func TestStorageMigrationStoreRefreshesWhereNothingIsNew(t *testing.T) {
+	network := newTestConfigNetOf(t, "migration quiet network")
+	network.createRepo("migration quiet repo")
+	client := &ConfigClient{clock: &mailTestClock{now: time.UnixMilli(network.timeMs)}}
+	client.configLog.Store(network.log)
+	identity := &SidecarIdentity{
+		NetworkId: network.networkId, SidecarId: network.owner.sidecarId, IdentityPublicKey: network.owner.publicKey(),
+	}
+	tip := network.log.Pin().GetVersion()
+	served := newTestConfigProjection(network)
+	projection := &storageMigrationProjection{reader: served, genesis: bridge.GenesisChain(network.signedGenesis)}
+	read := func() *ConfigProjection {
+		t.Helper()
+		page, err := projection.ReadConfigProjection(t.Context(), tip)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page
+	}
+	if page := read(); page.Tip != nil || len(page.Entries) != 0 {
+		t.Fatalf("the fixture needs a page past the log's end: %+v", page)
+	}
+	if state, err := projection.verifiedState(client, identity); err != nil || state == nil || served.readCount() != 2 {
+		t.Fatalf("nothing new: %v, %v after %d reads", state, err, served.readCount())
+	}
+
+	served.withhold(tip)
+	read()
+	if _, err := projection.verifiedState(client, identity); !errors.Is(err, ErrConfigClientWithheld) {
+		t.Fatalf("a store behind this device: %v", err)
+	}
+
+	served.withhold(0)
+	moves := 0
+	projection.reader = storageMigrationTestProjection(func(ctx context.Context, after uint64) (*ConfigProjection, error) {
+		page, err := served.ReadConfigProjection(ctx, after)
+		if after == tip && moves == 0 {
+			moves += 1
+			network.createRepo("migration quiet repo made meanwhile")
+			served.publish(network)
+		}
+		return page, err
+	})
+	if page := read(); len(page.Entries) != 1 {
+		t.Fatalf("an entry between the two reads: %d entries", len(page.Entries))
+	}
+	if state, err := projection.verifiedState(client, identity); err != nil || state.Pin().GetVersion() != tip+1 {
+		t.Fatalf("the entry between the two reads: %v", err)
+	}
+}
+
 func TestStorageMigrationStorePreservesSelectedSigningKeyLookup(t *testing.T) {
 	network := newTestConfigNetOf(t, "migration signing-key lookup")
 	reader := storageMigrationTestProjection(func(context.Context, uint64) (*ConfigProjection, error) {
@@ -183,5 +241,82 @@ func TestStorageMigrationStorePreservesSelectedSigningKeyLookup(t *testing.T) {
 	}
 	if _, err := wrapped.ReadConfigProjection(t.Context(), 0); err != nil {
 		t.Fatalf("the selected log's Genesis: %v", err)
+	}
+}
+
+// A commitment is public to a store, so a log with another Genesis can state this device's own for the same repo and
+// generation, under its own members. The store a merge writes into takes nothing from this device's keychain, the very
+// statement the key was kept with included; a store of this device's own log takes it for that statement alone; and a
+// merge refuses a destination that looks there.
+func TestAMergesDestinationOpensNothingByThisDevicesOwnKeys(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	signer := newGkmTestSigner("merge destination")
+	keys, generations := gkmTestLadder(t, signer)
+	repoId := keys[0].RepoId()
+	encoded, err := (&gkmHeldGeneration{generation: generations[0], key: keys[0]}).encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := instance.secrets(testNetworkId, gkmUpkeepSecretsNamespace).Put(gkmGenerationRecordName(repoId, 1), encoded); err != nil {
+		t.Fatal(err)
+	}
+	// the other log's: the same repo, generation and C_1, at a pin of its own chain, in the same group or another
+	copied := func(change func(rotate *protocol.GenRotate)) *GkmGeneration {
+		rotate := proto.Clone(generations[0].Rotate).(*protocol.GenRotate)
+		change(rotate)
+		return gkmTestGeneration(t, newGkmTestSigner("the other log's device"), rotate)
+	}
+	otherPin := copied(func(rotate *protocol.GenRotate) { rotate.Auth.Chain = evsTestBytes("the other log's chain", 32) })
+	otherGroup := copied(func(rotate *protocol.GenRotate) { rotate.GroupId = evsTestId("the other log's group").Bytes() })
+	if !bytes.Equal(otherPin.Rotate.GetCommitment(), keys[0].Commitment()) || !bytes.Equal(otherGroup.Rotate.GetCommitment(), keys[0].Commitment()) {
+		t.Fatal("the other log's statements need this device's own commitment")
+	}
+
+	sidecar := newTestSidecar(t)
+	networkId := testNetworkId
+	identity := &SidecarIdentity{NetworkId: networkId, SidecarId: signer.sidecarId, IdentityPublicKey: evsTestBytes("merge destination identity", 32)}
+	sidecar.instance, sidecar.networkId, sidecar.identity = instance, &networkId, identity
+	sidecar.lifecycle.state = SidecarStateOffline
+	driver := storageMigrationDriver{ctx: t.Context(), sidecar: sidecar, expected: identity}
+	endpoint := StorageEndpoint{Url: "https://store.example", Transport: http.DefaultTransport, PeerAuthenticated: true}
+	open := func(name string, heldKey func(Id, uint64) *EvsRepoKey) *GkmGroupClient {
+		scope := sha256.Sum256([]byte(name))
+		gkm, err := sidecar.storageMigrationGroupClient(endpoint, driver, scope, evsTestId("merge destination config"), scope, heldKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return gkm.GkmGroupClient
+	}
+	own, destination := open("own", sidecar.GkmHeldKey), open("destination", nil)
+	for _, c := range []struct {
+		name       string
+		client     *GkmGroupClient
+		generation *GkmGeneration
+		opens      bool
+	}{
+		{name: "the device's own log", client: own, generation: generations[0], opens: true},
+		{name: "its own log with another pin", client: own, generation: otherPin},
+		{name: "its own log with another group", client: own, generation: otherGroup},
+		{name: "the destination", client: destination, generation: otherPin},
+		{name: "the destination with the statement copied whole", client: destination, generation: generations[0]},
+	} {
+		groupId := Id(c.generation.Rotate.GetGroupId())
+		key, _, err := c.client.manager(repoId).openGenerationKey(nil, groupId, c.generation, nil, gkmTestTime)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if (key != nil) != c.opens {
+			t.Errorf("%s: a key %t", c.name, key != nil)
+		}
+	}
+
+	merge := &StorageMigrateGkmCarryArgs{SourceGenesis: sha256.Sum256([]byte("source")), DestinationGenesis: sha256.Sum256([]byte("destination")), Destination: own}
+	if _, err := NewStorageMigrateVerifiedGkmKeys(merge); !errors.Is(err, ErrStorageMigrationIncomplete) {
+		t.Errorf("a merge into a store that opens by this device's own keys: %v", err)
+	}
+	// the other goes on to its log, which it has not read here
+	merge.Destination = destination
+	if _, err := NewStorageMigrateVerifiedGkmKeys(merge); err == nil || errors.Is(err, ErrStorageMigrationIncomplete) {
+		t.Errorf("a merge into a store that takes none of them: %v", err)
 	}
 }

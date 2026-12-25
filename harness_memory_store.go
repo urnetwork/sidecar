@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"slices"
 	"strings"
@@ -49,6 +50,9 @@ type HarnessMemory struct {
 	// The version below which nobody read the memory's history, 0 where it was read to its end: older notes may stand
 	// there, which the person reads with HarnessMemoryBelow. The file's own say, never the stored memory's.
 	OlderBelow uint64 `json:"older_below,omitempty"`
+	// The devices whose notes aren't used since they count no longer, for a line of the page each: they are still in the
+	// history. The file's own say too.
+	PassedOver []*MemberHarnessConfigPassedOver `json:"passed_over,omitempty"`
 	// no version that counts was found yet, so what is here says nothing about the notes
 	isNotRead bool
 }
@@ -63,6 +67,13 @@ type HarnessMemoryEdit struct {
 	Entry     Id      `json:"entry,omitempty"`
 	Text      *string `json:"text,omitempty"`
 }
+
+// The state this device holds names no vault of the member. That says nothing yet: the state may be older than the
+// vault (HarnessMemory).
+var errHarnessMemoryUnopened = fmt.Errorf("%w in the state this device holds", ErrHarnessConfigNoVault)
+
+// The member has a vault, and this device waits for another of theirs before it can read it.
+var ErrHarnessMemoryWaiting = errors.New("the member's vault waits for another of their devices")
 
 // A malformed memory entry never supplies text to an agent.
 var errHarnessMemoryInvalid = errors.New("invalid or stale harness memory")
@@ -79,6 +90,8 @@ type harnessMemoryStore struct {
 	place    *memberHarnessConfigPlace
 	redactor *Redactor
 	project  func([]byte) ([]byte, int, error)
+	// the person's own save, nil for a run's
+	saving *harnessSaving
 }
 
 // Require the reading device to be an ordinary consented member device.
@@ -87,9 +100,24 @@ func (self *Sidecar) memoryStore() (*harnessMemoryStore, error) {
 	if err != nil {
 		return nil, err
 	}
+	place, err := harnessMemoryPlace(store)
+	if err != nil {
+		return nil, err
+	}
+	spool, err := self.Spool()
+	if err != nil {
+		return nil, err
+	}
+	return &harnessMemoryStore{current: self.readHarnessMemory, write: self.writeHarnessMemory, store: store, place: place, redactor: spool.Redactor()}, nil
+}
+
+func harnessMemoryPlace(store *MemberHarnessConfig) (*memberHarnessConfigPlace, error) {
 	place, missing, err := store.place()
 	if err != nil {
 		return nil, err
+	}
+	if missing != nil && missing.Source == MemberHarnessConfigSourceMissing {
+		return nil, errHarnessMemoryUnopened
 	}
 	if missing != nil || place == nil {
 		return nil, store.noVault()
@@ -97,11 +125,7 @@ func (self *Sidecar) memoryStore() (*harnessMemoryStore, error) {
 	if !place.authority.ConfigWriter(place.sidecarId, place.memberId) {
 		return nil, ErrHarnessConfigRefused
 	}
-	spool, err := self.Spool()
-	if err != nil {
-		return nil, err
-	}
-	return &harnessMemoryStore{current: self.readHarnessMemory, write: self.writeHarnessMemory, store: store, place: place, redactor: spool.Redactor()}, nil
+	return place, nil
 }
 
 // Read a snapshot. The file's vault and version come only from verified storage.
@@ -115,7 +139,7 @@ func harnessReadMemory(read *MemberHarnessConfigRead) (*HarnessMemory, error) {
 			return nil, errHarnessMemoryInvalid
 		}
 	}
-	memory.Vault, memory.Version, memory.OlderBelow = read.VaultId, read.Version, read.OlderBelow
+	memory.Vault, memory.Version, memory.OlderBelow, memory.PassedOver = read.VaultId, read.Version, read.OlderBelow, read.PassedOverDevices
 	memory.isNotRead = read.Source == MemberHarnessConfigSourceNotReadToEnd
 	for _, entry := range memory.Entries {
 		if entry.Id == (Id{}) || entry.Run == (Id{}) || entry.Source == "" || strings.TrimSpace(entry.Text) == "" {
@@ -130,8 +154,39 @@ func harnessReadMemory(read *MemberHarnessConfigRead) (*HarnessMemory, error) {
 	return memory, nil
 }
 
-// The member's current private view. An unopened vault has no memory.
+// The member's current private view. A member whose vault no device made yet has nothing remembered, and the answer
+// names no vault. Whatever else keeps this device from reading the memory is an error, never an empty memory:
+// ErrHarnessMemoryWaiting where another of the member's devices has to act first.
 func (self *Sidecar) HarnessMemory(ctx context.Context) (*HarnessMemory, error) {
+	return harnessMemoryView(ctx, self.recallHarnessMemory, func() (bool, error) {
+		store, err := self.MemberHarnessConfig()
+		if err != nil {
+			return false, err
+		}
+		return store.neverHeldVault(ctx)
+	})
+}
+
+func harnessMemoryView(ctx context.Context, read func(context.Context) (*HarnessMemory, error), neverHeldVault func() (bool, error)) (*HarnessMemory, error) {
+	memory, err := read(ctx)
+	if errors.Is(err, errHarnessMemoryUnopened) {
+		never, neverErr := neverHeldVault()
+		if neverErr != nil {
+			return nil, neverErr
+		}
+		if never {
+			return &HarnessMemory{Entries: []HarnessMemoryEntry{}}, nil
+		}
+		memory, err = read(ctx)
+	}
+	if err != nil && (gkmLeafWaits(err) || errors.Is(err, ErrEvsRepoKeying)) {
+		return nil, fmt.Errorf("%w: %w", ErrHarnessMemoryWaiting, err)
+	}
+	return memory, err
+}
+
+// The memory as a run recalls it, from the state this device holds, with no wait for a newer one.
+func (self *Sidecar) recallHarnessMemory(ctx context.Context) (*HarnessMemory, error) {
 	storage, err := self.memoryStore()
 	if err != nil {
 		return nil, err
@@ -261,7 +316,7 @@ func (self *harnessMemoryStore) update(ctx context.Context, change func(*Harness
 				return nil, err
 			}
 		}
-		memory.Vault, memory.Version, memory.OlderBelow = Id{}, 0, 0
+		memory.Vault, memory.Version, memory.OlderBelow, memory.PassedOver = Id{}, 0, 0, nil
 		encoded, err := json.Marshal(memory)
 		if err != nil {
 			return nil, err
@@ -283,10 +338,41 @@ func (self *Sidecar) EditHarnessMemory(ctx context.Context, confirmation *Member
 	if err != nil {
 		return nil, err
 	}
-	if !storage.place.authority.ApprovalCapable(storage.place.sidecarId) {
-		return nil, ErrHarnessConfigRefused
+	if err := checkHarnessConfigWriter(storage.place.authority, storage.place.sidecarId); err != nil {
+		return nil, err
+	}
+	if storage.saving, err = storage.savingOf(edit); err != nil {
+		return nil, err
 	}
 	return storage.edit(ctx, edit, DefaultHarnessSettings())
+}
+
+// The edit as the person confirms it: another text for a note, or memory switched on again.
+func (self *harnessMemoryStore) savingOf(edit *HarnessMemoryEdit) (*harnessSaving, error) {
+	content, err := json.Marshal(edit)
+	if err != nil {
+		return nil, err
+	}
+	saving := &harnessSaving{save: HarnessSaveMemoryOn, content: content}
+	if edit != nil && edit.Text != nil {
+		saving.save = HarnessSaveMemoryText
+	}
+	saving.needed = func(read *MemberHarnessConfigRead) bool {
+		if edit.Text == nil && (edit.Disable == nil || *edit.Disable) {
+			return false
+		}
+		memory, err := self.read(read)
+		if err != nil {
+			return true
+		}
+		if edit.Text == nil {
+			return memory.Disabled
+		}
+		return !slices.ContainsFunc(memory.Entries, func(entry HarnessMemoryEntry) bool {
+			return entry.Id == edit.Entry && entry.Text == *edit.Text
+		})
+	}
+	return saving, nil
 }
 
 // Every operation must name exactly one change. No text supplied by the
@@ -348,7 +434,11 @@ func (self *harnessMemoryStore) append(ctx context.Context, vault Id, entries []
 			if memory.Disabled || memory.Vault != vault {
 				return ErrHarnessConfigRefused
 			}
-			memory.Entries = slices.Concat(notes, memory.Entries)
+			// a write whose answer was lost is tried again, and may be in
+			added := slices.DeleteFunc(slices.Clone(notes), func(note HarnessMemoryEntry) bool {
+				return slices.ContainsFunc(memory.Entries, func(entry HarnessMemoryEntry) bool { return entry.Id == note.Id })
+			})
+			memory.Entries = slices.Concat(added, memory.Entries)
 			memory.Entries = harnessJoinRepairs(memory.Entries, settings.MemoryRecordCount)
 			return nil
 		})

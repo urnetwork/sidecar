@@ -38,15 +38,18 @@
 package sidecar
 
 import (
+	"bytes"
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
-	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The evs component.
@@ -249,6 +252,12 @@ func (self *EvsComponent) Attach(env *SidecarEnv) error {
 	go self.client.runQueue(env.Ctx)
 	// the packing and pruning of the bundled git's stores (git_store_directory.go)
 	go self.client.runGitStores(env.Ctx)
+	// a cap the person chose while no component of this client was there to hear it, or that couldn't be read then
+	go func() {
+		if err := self.client.followCacheCap(); err != nil {
+			self.client.log.Warningf("[evs]the cache's cap: %v", err)
+		}
+	}()
 	// a reconnect: the owned refs' queues held for want of an enrolled client build on this generation (DESIGN-DETAILS
 	// 8.2.8's offline row; evs_local_receive.go)
 	localTier := func() interface{ reconnected() } {
@@ -399,47 +408,44 @@ func (self *MemberReplica) SetPresenceCheck(check SidecarPresenceCheck) {
 	self.presence = check
 }
 
-// A native lifecycle call files the signed act at the installed authority, then waits for the
-// following client to observe it before the EVS route or a subsequent create step consumes it.
+// Files this device's repo statements as the person's: an app's calls are made in its UI.
 func (self *MemberReplica) setStatementPoster(args *EvsClientArgs) {
-	args.FileStatement = func(ctx context.Context, kind bridge.SignedType, body proto.Message) error {
-		client := self.Config()
-		if client == nil {
-			return ErrEvsNoConfig
-		}
-		act, err := self.running.newAct(SidecarActConfirmed)
-		if err != nil {
-			return err
-		}
-		if err := act.Add(kind, body); err != nil {
-			return err
-		}
-		self.presenceLock.Lock()
-		check := self.presence
-		self.presenceLock.Unlock()
-		pins, err := act.Run(ctx, check)
-		if err != nil {
-			return err
-		}
-		if len(pins) == 0 {
-			return ErrSidecarActState
-		}
-		if err := client.CatchUp(ctx); err != nil {
-			return err
-		}
-		_, err = client.WaitFor(ctx, pins[len(pins)-1].GetVersion())
-		return err
-	}
+	args.FileStatement = self.running.StatementPoster(&StatementPosterArgs{
+		Config: self.Config,
+		Origin: func(ctx context.Context) SidecarActOrigin { return SidecarActConfirmed },
+		Presence: func() SidecarPresenceCheck {
+			self.presenceLock.Lock()
+			defer self.presenceLock.Unlock()
+			return self.presence
+		},
+	})
 }
 
 // A native host can file the protected private marker when a repo is created, and keeps a write queue where its store
 // is another device's (evs_queue.go): its changes raise the quiet sync status, a revocation this device signed goes
-// ahead of it, and its count joins the storage status.
+// ahead of it, and its count joins the storage status. Its cache is held to the person's cap.
 func (self *Sidecar) setMemberEvsHooks(args *EvsClientArgs) {
 	args.PrivateCreate = self.readyPrivateRepo
 	args.QueueChanged = self.StorageChanged
 	args.QueueFirst = self.postQueuedRevocations
 	args.RegisterStatus = self.RegisterStorageStatusSource
+	args.CacheCap = self.storageCacheCap
+}
+
+// Has the evs component's client take the cache cap in force, evicting at once what a lower one has no room for. Found by
+// the component and not by EvsClient, which answers none while the clients change stores.
+func (self *Sidecar) applyStorageCache() error {
+	leg, ok := self.leg.(*sidecarConnectLeg)
+	if !ok {
+		return nil
+	}
+	var applyErr error
+	for _, component := range leg.componentList() {
+		if evs, ok := component.(*EvsComponent); ok {
+			applyErr = errors.Join(applyErr, evs.client.followCacheCap())
+		}
+	}
+	return applyErr
 }
 
 // What a prefix rule subject's text is read against: the verified state's members and rows, and the names the
@@ -554,4 +560,34 @@ func (self *EvsComponent) runPrefixRepair(ctx context.Context) {
 		}
 		self.client.passPrefixRepair(ctx)
 	}
+}
+
+// One erasure that isn't done, in its repo.
+type SidecarStandingErasure struct {
+	RepoId  Id
+	Erasure *SidecarErasure
+}
+
+// The erasures of the network's repos that this process ran or tried and that aren't done, as their last try left them,
+// by repo and erasure id: none after a restart until the first try.
+func (self *Sidecar) StandingErasures() []*SidecarStandingErasure {
+	client := self.EvsClient()
+	if client == nil {
+		return nil
+	}
+	standing := []*SidecarStandingErasure{}
+	func() {
+		client.stateLock.Lock()
+		defer client.stateLock.Unlock()
+		for repoId, erasures := range client.standingErasures {
+			for _, erasure := range erasures {
+				copied := *erasure
+				standing = append(standing, &SidecarStandingErasure{RepoId: repoId, Erasure: &copied})
+			}
+		}
+	}()
+	slices.SortFunc(standing, func(a *SidecarStandingErasure, b *SidecarStandingErasure) int {
+		return cmp.Or(bytes.Compare(a.RepoId[:], b.RepoId[:]), bytes.Compare(a.Erasure.ErasureId[:], b.Erasure.ErasureId[:]))
+	})
+	return standing
 }

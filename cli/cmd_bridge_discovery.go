@@ -20,7 +20,7 @@
 // share, unshare and unhide are the person's acts: the daemon takes them only from control with ur's confirmation, and
 // refuses them under a harness process. Names and addresses reach the person's terminal alone.
 
-package main
+package cli
 
 import (
 	"context"
@@ -227,11 +227,10 @@ func runUrBridgeShareDevice(ctx context.Context, cli *urCli, network string, dev
 	}
 }
 
-// One of discovery's switches; unhide on the person's confirmation.
+// One of discovery's switches, the typed command being the person's yes; an unhide asks on the terminal first.
 func runUrBridgeDiscoverySetting(ctx context.Context, cli *urCli, network string, setting string, value string) error {
 	params := &sidecar.DaemonBridgeDiscoveryParams{Network: network, Setting: setting, Value: value}
 	method := sidecar.DaemonMethodBridgeDiscovery
-	confirmed := false
 	switch setting {
 	case sidecar.DaemonBridgeDiscoveryOn, sidecar.DaemonBridgeDiscoveryOff:
 		params.Setting, params.Value = sidecar.DaemonBridgeDiscoveryOwn, setting
@@ -245,12 +244,12 @@ func runUrBridgeDiscoverySetting(ctx context.Context, cli *urCli, network string
 			return &urExitError{code: urExitFailed, err: fmt.Errorf("not confirmed: %s stays hidden", value)}
 		}
 		params.Setting = sidecar.DaemonBridgeDiscoveryHide
-		method, confirmed = sidecar.DaemonMethodBridgeDiscoveryUnhide, true
+		method = sidecar.DaemonMethodBridgeDiscoveryUnhide
 	default:
 		return errUrBridgeUsage
 	}
 	reply := &sidecar.DaemonBridgeDevicesReply{}
-	if err := cli.callDaemon(ctx, method, params, confirmed, reply); err != nil {
+	if err := cli.callDaemon(ctx, method, params, true, reply); err != nil {
 		return err
 	}
 	if params.Setting == sidecar.DaemonBridgeDiscoveryOwn && params.Value == sidecar.DaemonBridgeDiscoveryOff {

@@ -11,21 +11,26 @@
 //	dropped   a version an executed DROP lists (its window passed by this device's clock, no committed cancel of it in
 //	          the ref's history, evs not reporting it refused) exports as the stub `ur-dropped <drop id hex> <entry
 //	          hash hex>\n` with its entry version's mode, and its commit's note names it (dropped <token path> <drop
-//	          id> <entry hash>); a pending drop's versions, and a cancelled or refused drop's, export their content
+//	          id> <entry hash>); a pending drop's versions, and a cancelled or refused drop's, export their content.
+//	          One whose entry version holds an inline record exports as a regular file's stub, 100644, whether evs
+//	          withheld that entry (evs_drop_elided.go), and its mode with it, or not yet: its commit's note says so
+//	          (mode-unknown <token path>), and the ref's result counts it. A withheld entry no executed drop lists
+//	          fails the export
 //	erased    a version whose key a committed ERASE destroyed, the path's newest versionless one or a kept one, exports as
 //	          format 1's erased stub, `ur-erased <token path hex> <entry hash hex>\n` under its entry version's mode
 //	          (§11.12's retention row; evs_export_file.go), and the replay goes on; a replaced versionless version
 //	          stays its pointer and a dropped one its drop's stub, which read no content, whatever their keys
 //	exact     export replays the ref's whole history, so it is a replaying reader: each executed drop's lists are held
 //	          to the history it replayed (EvsCheckDropExact), and a drop whose body and list disagree fails the export
-//	          with history_drop invalid naming its signer, rather than leave its stubs in commits already written
+//	          with history_drop invalid naming its signer, rather than leave its stubs in commits already written. A
+//	          version this replay writes nothing of counts too: a withheld login's, one the write rules pass over, a
+//	          thread archive's. The drop's list holds every version evs has
 //	skipped   .ur-index/ files, ur/index and ur/lfs as format 1 skips them; a git-mode ref's pointers are its own
 //	          blobs and pass through unchanged
 //
 // The scan reads each push's record once more before the replay writes anything, so a pointer or a stub is decided
-// before the commit holding it is written. Not built, failing closed: a record whose entry versions evs zeroed for a
-// dropped version that holds an inline record (DESIGN-DETAILS 10.2.9's records row) fails its payload check, so such a
-// ref's export fails; a file-mode ref past a path epoch refuses, as format 1's does.
+// before the commit holding it is written. Not built, failing closed: a file-mode ref past a path epoch refuses, as
+// format 1's does.
 //
 // On every leg but ios_extension; only a desktop host runs it.
 
@@ -51,6 +56,18 @@ type evsExportFormat2 struct {
 	drops []*evsExportDrop
 	// each version with an entry the replay passed, for the exactness check
 	replayed []*evsExportReplayed
+	// the changes whose entry versions evs withheld
+	elided []*evsExportElided
+	// the stubs written as a regular file's because the version's mode went with its entry
+	unknownModeCount uint64
+	// by each top-level name's token, the version that first wrote at or under it
+	firstWritten map[EvsToken]uint64
+}
+
+// One change whose entry version evs withheld, of the statement it committed in.
+type evsExportElided struct {
+	statement *EvsVerifiedStatement
+	change    *EvsCheckedChange
 }
 
 // One executed drop.
@@ -79,7 +96,7 @@ func EvsExportDroppedStub(dropId Id, entrySha256 []byte) []byte {
 
 // The scan of a file-mode ref's statements: every path's last change, and its drops, executed ones kept.
 func (self *EvsRepo) exportFormat2Scan(ctx context.Context, head *EvsVerifiedHead) (*evsExportFormat2, error) {
-	scan := &evsExportFormat2{lastChanged: map[string]uint64{}}
+	scan := &evsExportFormat2{lastChanged: map[string]uint64{}, firstWritten: map[EvsToken]uint64{}}
 	found := []*evsExportDrop{}
 	cancelled := map[string]bool{}
 	for _, statement := range head.Statements {
@@ -93,12 +110,18 @@ func (self *EvsRepo) exportFormat2Scan(ctx context.Context, head *EvsVerifiedHea
 			// the replay refuses such a ref
 			return scan, nil
 		}
-		payload, err := self.pushContent(ctx, head, statement)
+		payload, err := self.pushContentOf(ctx, head, statement, true)
 		if err != nil {
 			return nil, err
 		}
 		for _, change := range payload.Changes {
 			scan.lastChanged[string(change.TokenPath.Bytes())] = statement.Version
+			if change.WritesEntry() && 0 < len(change.TokenPath) && scan.firstWritten[change.TokenPath[0]] == 0 {
+				scan.firstWritten[change.TokenPath[0]] = statement.Version
+			}
+			if change.Elided() {
+				scan.elided = append(scan.elided, &evsExportElided{statement: statement, change: change})
+			}
 		}
 		if flags&uint32(protocol.EvsPushFlag_EVS_PUSH_DROP) == 0 || payload.Drop == nil {
 			continue
@@ -117,6 +140,12 @@ func (self *EvsRepo) exportFormat2Scan(ctx context.Context, head *EvsVerifiedHea
 			return nil, fmt.Errorf("%w: a drop id", ErrEvsDropInvalid)
 		}
 		signerId, _ := IdFromBytes(push.GetSignerSidecarId())
+		if err := evsDropSignedBy(self.client.verifier, statement.Statement, self.repoId, false); errors.Is(err, ErrEvsStatementRefused) {
+			// as a read's H1: one its signer might not sign drops nothing
+			continue
+		} else if err != nil {
+			return nil, err
+		}
 		found = append(found, &evsExportDrop{version: statement.Version, dropId: dropId, signer: signerId, lists: lists})
 	}
 	refused := self.refusedDrops(ctx, head.RefId)
@@ -127,6 +156,14 @@ func (self *EvsRepo) exportFormat2Scan(ctx context.Context, head *EvsVerifiedHea
 			continue
 		}
 		scan.drops = append(scan.drops, drop)
+	}
+	for _, elided := range scan.elided {
+		if scan.dropOfElided(elided.statement, elided.change) == nil {
+			return nil, fmt.Errorf("%w: version %d holds an entry version evs withheld and no executed drop lists", ErrEvsEntryRefused, elided.statement.Version)
+		}
+	}
+	if err := self.checkExportLogins(ctx, scan); err != nil {
+		return nil, err
 	}
 	return scan, nil
 }
@@ -161,6 +198,16 @@ func (self *evsExportFormat2) dropOf(epoch uint64, tokenPath EvsTokenPath, versi
 	return nil
 }
 
+// The executed drop listing the version an elided change wrote, nil for none.
+func (self *evsExportFormat2) dropOfElided(statement *EvsVerifiedStatement, change *EvsCheckedChange) *evsExportDrop {
+	for _, drop := range self.drops {
+		if drop.lists.listsElided(statement.Statement.Push, statement.Version, change, drop.version) {
+			return drop
+		}
+	}
+	return nil
+}
+
 // Whether the version a change committed at commitVersion wrote is replaced: a later change of its path, or a DELETE.
 func (self *evsExportFormat2) replaced(tokenPath EvsTokenPath, commitVersion uint64) bool {
 	return commitVersion < self.lastChanged[string(tokenPath.Bytes())] || commitVersion < self.lastDelete
@@ -170,21 +217,41 @@ func (self *evsExportFormat2) replaced(tokenPath EvsTokenPath, commitVersion uin
 // newest version's content; false leaves it to exportBlob. Every version with an entry joins the replayed history.
 func (self *EvsRepo) exportFormat2File(ctx context.Context, writer *evsGitObjectWriter, head *EvsVerifiedHead, scan *evsExportFormat2, statement *EvsVerifiedStatement, change *EvsCheckedChange, entry *protocol.EvsEntryVersion, fieldsKey *EvsManifestKey, pathNames [][]byte, state evsExportState) (bool, string, error) {
 	epoch := max(1, statement.Statement.Push.GetPathEpoch())
+	entrySha256 := change.Change.GetEntrySha256()
+	drop := scan.dropOf(epoch, change.TokenPath, entry.GetVersion())
+	if change.Elided() {
+		drop = scan.dropOfElided(statement, change)
+	}
 	scan.pass(statement, change, entry)
+	tokenHex := hex.EncodeToString(change.TokenPath.Bytes())
+	dropped := func(mode uint32) (bool, string, error) {
+		oid, err := writer.write("blob", EvsExportDroppedStub(drop.dropId, entrySha256))
+		if err != nil {
+			return false, "", err
+		}
+		state[evsExportKey(pathNames)] = &evsExportPath{names: pathNames, mode: mode, oid: oid}
+		return true, fmt.Sprintf("dropped %s %s %x", tokenHex, hex.EncodeToString(drop.dropId.Bytes()), entrySha256), nil
+	}
+	switch {
+	case drop != nil && (change.Elided() || evsEntryHoldsInline(entry)):
+		written, line, err := dropped(EvsGitModeFile)
+		if err != nil {
+			return false, "", err
+		}
+		scan.unknownModeCount += 1
+		return written, line + "\nmode-unknown " + tokenHex, nil
+	case change.Elided():
+		// a ref past a path epoch, whose scan ended before it judged this
+		return false, "", fmt.Errorf("%w: version %d holds an entry version evs withheld", ErrEvsEntryRefused, statement.Version)
+	}
 	versioning := entry.GetVersioning()
 	fields, err := EvsOpenFieldsFormat2(fieldsKey, entry.GetSealedFields(), versioning)
 	if err != nil {
 		self.client.alarm(self.repoId, head.RefId, SidecarEvsAlarmTamper, "", nil)
 		return false, "", err
 	}
-	tokenHex := hex.EncodeToString(change.TokenPath.Bytes())
-	if drop := scan.dropOf(epoch, change.TokenPath, entry.GetVersion()); drop != nil {
-		oid, err := writer.write("blob", EvsExportDroppedStub(drop.dropId, change.Change.GetEntrySha256()))
-		if err != nil {
-			return false, "", err
-		}
-		state[evsExportKey(pathNames)] = &evsExportPath{names: pathNames, mode: fields.GetMode(), oid: oid}
-		return true, fmt.Sprintf("dropped %s %s %x", tokenHex, hex.EncodeToString(drop.dropId.Bytes()), change.Change.GetEntrySha256()), nil
+	if drop != nil {
+		return dropped(fields.GetMode())
 	}
 	if versioning == uint32(protocol.EvsVersioning_EVS_VERSIONING_KEPT) {
 		return false, "", nil

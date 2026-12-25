@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 package sidecar
 
@@ -45,6 +45,10 @@ type ConfigLogRouteSettings struct {
 	// no key, so it is taken in this device's name alone. Nil, or a zero id,
 	// takes none without a key.
 	HolderId func() Id
+	// The whole move to a device that the person started here and that waits for
+	// the log to go there, or ErrConfigHandoffNotStarted. It runs under the
+	// log's gate, so it must not call the sequencer. Nil hands the log to nobody.
+	HandoffTo func(ctx context.Context, holderId Id) (migrationId Id, err error)
 }
 
 // The defaults: 16 MiB a request, and 32 uploads of 16 MiB together, each
@@ -304,6 +308,11 @@ func (self *ConfigLogRoutes) postConfigReseed(ctx context.Context, caller Config
 	if err != nil {
 		return nil, err
 	}
+	if !checkpoint.restoring() {
+		if err := checkpoint.refusal(); err != nil {
+			return nil, err
+		}
+	}
 	if !checkpoint.restoring() && (state == nil || checkpoint.Committed == nil) {
 		return nil, configSequencerRestoreRequired()
 	}
@@ -509,11 +518,11 @@ func configLogPinReply(pin *bridge.AuthPin) *sidecarConfigPinReply {
 	return &sidecarConfigPinReply{N: pin.GetVersion(), Chain: pin.GetChain()}
 }
 
-// Serves the four log routes to the stream's authenticated StoragePeer, which
+// Serves the five log routes to the stream's authenticated StoragePeer, which
 // must be of this network and, unless in process, a classified client: GET
 // /network/config/projection, streamed from Blobs, and POST
-// /network/config/delta, /network/config/projection and
-// /network/config/reseed, with api's bodies and codes.
+// /network/config/delta, /network/config/projection, /network/config/reseed
+// and /network/config/handoff, with api's bodies and codes.
 func (self *ConfigLogRoutes) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	peer, ok := StoragePeerOf(req.Context())
 	if !ok || peer.NetworkId != self.networkId ||
@@ -598,6 +607,16 @@ func (self *ConfigLogRoutes) ServeHTTP(w http.ResponseWriter, req *http.Request)
 				}
 			}
 		}
+	case req.Method == http.MethodPost && req.URL.Path == "/network/config/handoff":
+		var args sidecarConfigHandoffWire
+		if err = self.decode(w, req, &args); err == nil {
+			tip := &bridge.AuthPin{}
+			if args.Tip != nil {
+				tip = &bridge.AuthPin{Version: args.Tip.N, Chain: args.Tip.Chain}
+			}
+			err = self.PostConfigHandoff(ctx, caller, tip)
+			result = configLogPinReply(tip)
+		}
 	default:
 		http.NotFound(w, req)
 		return
@@ -678,6 +697,8 @@ func (self *ConfigSequencerError) HttpErrorResultBody() any {
 		message = "The local store has moved."
 	case "restore_required":
 		message = "The local store must restore its log."
+	case configHandoffNotStartedCode:
+		message = "No move of this store to that device was started."
 	}
 	body := struct {
 		Error  string                 `json:"error"`

@@ -24,6 +24,10 @@ const (
 	ThreadNoteReopenedPull = "reopened_pull"
 	// only the thread is dropped, no branch or file; it can be restored for Count days
 	ThreadNotePullDropped = "pull_dropped"
+	// only the thread is dropped, and the work stays in jj; it can be restored for Count days
+	ThreadNoteChangeDropped = "change_dropped"
+	// the action is dropped and its request taken back: no later approval runs it, and nothing restores it
+	ThreadNoteActionDropped = "action_dropped"
 	// the pull request stays open and is closed on its host
 	ThreadNotePullOpen = "pull_open"
 	// the pull request, Text, stays open

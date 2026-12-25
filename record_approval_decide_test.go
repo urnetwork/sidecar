@@ -62,6 +62,17 @@ func (self *testApproverLog) FileCancel(ctx context.Context, logId Id, storedSig
 	return nil, ErrRecordApprovalUnknown
 }
 
+func (self *testApproverLog) VaultRequest(ctx context.Context, approvalId Id) (Id, *StoredApprovalRequest, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, waiting := range self.pending {
+		if waiting.Request != nil && waiting.Request.ApprovalId() == approvalId {
+			return waiting.LogId, waiting.Request, nil
+		}
+	}
+	return Id{}, nil, ErrRecordApprovalUnknown
+}
+
 func (self *testApproverLog) approvalLogs() ([]Id, error) {
 	return self.logIds, nil
 }
@@ -103,16 +114,24 @@ func newTestApproverWorld(t *testing.T) *testApproverWorld {
 // A request by requester for action, the member its approver, waiting in the vault.
 func (self *testApproverWorld) put(requester Id, action *StoredCanonicalAction, summary string) *StoredApprovalRequest {
 	self.t.Helper()
+	return self.putEdited(requester, action, func(request *protocol.ApprovalRequest) { request.Summary = summary })
+}
+
+// A request as put's, edited before it is stored.
+func (self *testApproverWorld) putEdited(requester Id, action *StoredCanonicalAction, edit func(request *protocol.ApprovalRequest)) *StoredApprovalRequest {
+	self.t.Helper()
 	approvalId := NewId()
 	actionId := action.ActionId(approvalId)
 	payloadSha256 := action.PayloadSha256()
 	runId := NewId()
-	stored, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.ApprovalRequest{
+	body := &protocol.ApprovalRequest{
 		ApprovalId: approvalId.Bytes(), ActionId: actionId[:], RunId: runId.Bytes(), CanonicalAction: action.Bytes,
-		PayloadSha256: payloadSha256[:], Summary: summary, Risk: uint32(SidecarRiskNormal),
+		PayloadSha256: payloadSha256[:], Risk: uint32(SidecarRiskNormal),
 		RequesterSidecarId: requester.Bytes(), Approvers: [][]byte{self.memberId.Bytes()},
 		NotAfterMillis: self.sidecar.clock.Now().Add(time.Hour).UnixMilli(), Version: 1,
-	})
+	}
+	edit(body)
+	stored, err := proto.MarshalOptions{Deterministic: true}.Marshal(body)
 	if err != nil {
 		self.t.Fatal(err)
 	}

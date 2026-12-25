@@ -25,9 +25,11 @@
 //	                  (ProgramRunRefusedError's text), and an enclave needs an independent confirmed person
 //
 // A person's act (favorite, stop, run, and every later task's export, import, trust, share and schedule) is refused to a
-// caller with a harness process among its ancestors unless ur confirmed it on /dev/tty (Sidecar.HarnessAncestor, the
-// closed reading where the caller cannot be named), as ur support send is (§28.8, §29.6): ErrProgramPersonAct, which
-// ur answers by asking on /dev/tty. A tagged sidecar refuses the star as ErrProgramTaggedSidecar (§29.12).
+// caller with a harness process among its ancestors (Sidecar.HarnessAncestor, the closed reading where the caller cannot
+// be named), as ur support send is (§28.8, §29.6): ErrProgramPersonAct. Its confirmation doesn't help it, since the
+// dispatch takes it off the call (Daemon.ruledContext, §16.6). It helps the person while a network that the daemon hosts
+// has lost its keys and every caller reads as a harness's: ur answers the refusal by asking on /dev/tty and calls again
+// confirmed. A tagged sidecar refuses the star as ErrProgramTaggedSidecar (§29.12).
 // NewDaemonProgramMethods builds the same methods over a list of the caller's, as the sdk's tests serve its remote
 // backend from, the saved Favorites read aside.
 
@@ -50,6 +52,7 @@ const (
 	DaemonMethodProgramPick          = "program.pick"
 	DaemonMethodProgramSingleAttempt = "program.single_attempt"
 	DaemonMethodProgramStop          = "program.stop"
+	DaemonMethodProgramKeep          = "program.keep"
 	DaemonMethodProgramRun           = "program.run"
 	DaemonMethodProgramRefine        = "program.refine"
 	DaemonMethodProgramStatus        = "program.status"
@@ -106,6 +109,19 @@ type DaemonProgramSingleAttemptParams struct {
 	Program       string `json:"program"`
 	Version       string `json:"version"`
 	SingleAttempt *bool  `json:"single_attempt"`
+}
+
+// program.keep's params: one of the texts the program's page lists to keep, and a model for each agent on a personal plan.
+type DaemonProgramKeepParams struct {
+	Network    string            `json:"network,omitempty"`
+	Program    string            `json:"program"`
+	Version    string            `json:"version"`
+	PlanModels map[string]string `json:"plan_models,omitempty"`
+}
+
+// The entry the kept text was saved as.
+type DaemonProgramKeepReply struct {
+	EntryId Id `json:"entry_id"`
 }
 
 // program.favorite's params.
@@ -402,6 +418,32 @@ func programDaemonMethods(daemon *Daemon, source *programDaemonSource) []*Daemon
 			}
 			return list.Stop(ctx, id, true)
 		}},
+		{Name: DaemonMethodProgramKeep, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+			var params DaemonProgramKeepParams
+			if err := programDaemonParams(call, DaemonMethodProgramKeep, &params); err != nil {
+				return nil, err
+			}
+			id, err := programDaemonId(params.Program)
+			if err != nil {
+				return nil, err
+			}
+			version, err := programDaemonId(params.Version)
+			if err != nil {
+				return nil, err
+			}
+			if err := programPersonAct(ctx, call, source); err != nil {
+				return nil, err
+			}
+			list, err := source.list(ctx, call, params.Network)
+			if err != nil {
+				return nil, err
+			}
+			ref, err := list.Keep(ctx, id, version, params.PlanModels, true)
+			if err != nil {
+				return nil, err
+			}
+			return &DaemonProgramKeepReply{EntryId: ref.EntryId}, nil
+		}},
 		{Name: DaemonMethodProgramRun, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 			var params DaemonProgramRunParams
 			if err := programRunWire(call, &params); err != nil {
@@ -522,7 +564,8 @@ func programDaemonId(text string) (Id, error) {
 	return id, nil
 }
 
-// The person's act: from a caller under no harness process, or one ur confirmed on /dev/tty (see the file header).
+// The person's act: from a caller under no harness process, or a confirmed one, which the dispatch let no harness's
+// caller be (see the file header).
 func programPersonAct(ctx context.Context, call *DaemonCall, source *programDaemonSource) error {
 	if !call.Confirmed && source.underHarness(ctx, call) {
 		return ErrProgramPersonAct

@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -130,6 +130,12 @@ func TestUrProgramListsSavedFavorites(t *testing.T) {
 		!strings.HasPrefix(stdout.String(), "Stopped 0 agents on this device.\n") {
 		t.Fatalf("stop exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
 	}
+	for _, args := range [][]string{{first.Id.String(), "synthetic"}, {first.Id.String(), sidecar.NewId().String()}} {
+		stderr.Reset()
+		if code := cli.main(world.ctx, append([]string{"ur", "program", "keep"}, args...)); code == urExitOk || stderr.Len() == 0 {
+			t.Fatalf("keep %v exit %d, stderr %q", args, code, stderr.String())
+		}
+	}
 	if removed := started.daemon.RemoveSidecar(networkId); removed != running {
 		t.Fatal("the daemon lost the hosted Sidecar")
 	}
@@ -223,6 +229,86 @@ func TestUrProgramLsJson(t *testing.T) {
 	}
 }
 
+// A program or a schedule that a removed device's entry stops says so, and by which device; any state this ur does not
+// know reads as off, and neither prints a next run.
+func TestUrProgramSaysWhyItIsOff(t *testing.T) {
+	device, next := sidecar.NewId().String(), time.UnixMilli(1_800_000_000_000)
+	row := func(state string, schedule *sidecar.ProgramListSchedule) *sidecar.ProgramListRow {
+		row := &sidecar.ProgramListRow{Id: sidecar.NewId(), Name: "Digest", Trusted: true, State: state, Schedule: schedule}
+		if state != "" {
+			row.UncheckedDevice = device
+		}
+		return row
+	}
+	schedule := func(state string) *sidecar.ProgramListSchedule {
+		return &sidecar.ProgramListSchedule{State: state, UncheckedDevice: device, NextRun: next}
+	}
+	off := "Off. Set up on " + device + ", which was removed. Turn it on again to use it."
+	for _, c := range []struct {
+		row  *sidecar.ProgramListRow
+		want string
+		next bool
+	}{
+		{row: row("", schedule(sidecar.ProgramStateActive)), next: true},
+		{row: row("", schedule(sidecar.ProgramStateOffUnchecked)), want: off},
+		{row: row("", schedule(sidecar.ProgramStateOff)), want: "schedule: Off."},
+		{row: row("", schedule("a state of a later version")), want: "schedule: Off."},
+		{row: row(sidecar.ProgramStateOffUnchecked, schedule(sidecar.ProgramStateOffUnchecked)), want: "Its newest text is from " + device + ", which was removed."},
+	} {
+		text := urProgramRowText(c.row)
+		if !strings.Contains(text, c.want) || strings.Contains(text, "next ") != c.next {
+			t.Errorf("a row of state %q with a schedule of state %q: %q", c.row.State, c.row.Schedule.State, text)
+		}
+	}
+}
+
+// A schedule that waits for the person says why, in words, with the whole command that goes on, and one that goes on says
+// what became of its last run. No text of a record acts on the terminal or leaves its quotes.
+func TestUrProgramSaysWhatAScheduleWaitsFor(t *testing.T) {
+	id, runner := sidecar.NewId(), sidecar.NewId()
+	last := time.Date(2026, 12, 20, 7, 0, 0, 0, time.UTC)
+	note := func(schedule sidecar.ProgramListSchedule) string {
+		schedule.Trigger, schedule.Zone, schedule.Runner, schedule.LastTime = "daily 07:00", "America/Chicago", runner.String(), last
+		row := &sidecar.ProgramListRow{Id: id, Name: "Digest", Trusted: true, Schedule: &schedule}
+		if text := urProgramRowText(row); schedule.Paused && !strings.Contains(text, "  paused") || schedule.WaitsOn != "" && strings.Contains(text, schedule.WaitsOn) {
+			t.Errorf("the row of %+v: %q", schedule, text)
+		}
+		return urProgramScheduleNote(row)
+	}
+	again := "ur program schedule " + id.String() + " 'daily 07:00' --zone='America/Chicago' --runner='" + runner.String() + "'"
+	seen := map[string]bool{}
+	for reason, want := range map[string]string{
+		sidecar.ProgramScheduleReasonApproval: "your approval no longer covers", sidecar.ProgramScheduleReasonModel: "AI model can't be used",
+		sidecar.ProgramScheduleReasonBudget: "--month-nano-usd", sidecar.ProgramScheduleReasonBalance: "ur compute buy",
+		sidecar.ProgramScheduleReasonProgram: "can't start as it is", "a reason of a later version": "Paused. ", "": "Paused. ",
+	} {
+		text := note(sidecar.ProgramListSchedule{State: sidecar.ProgramStatePaused, Paused: true, WaitsOn: reason})
+		if !strings.HasPrefix(text, "Paused") || !strings.Contains(text, want) || !strings.HasSuffix(text, ": "+again) || want != "Paused. " && seen[text] {
+			t.Errorf("waiting on %q: %q", reason, text)
+		}
+		seen[text] = true
+	}
+	for _, c := range []struct {
+		schedule sidecar.ProgramListSchedule
+		want     string
+	}{
+		{schedule: sidecar.ProgramListSchedule{LastReason: sidecar.ProgramScheduleReasonProvider}, want: "The run due 2026-12-20 07:00Z failed: the AI model couldn't be reached."},
+		{schedule: sidecar.ProgramListSchedule{LastReason: sidecar.ProgramScheduleReasonUnanswered}, want: "The run due 2026-12-20 07:00Z was stopped"},
+		{schedule: sidecar.ProgramListSchedule{LastReason: "a reason of a later version"}, want: "The run due 2026-12-20 07:00Z ended before it was done."},
+		{schedule: sidecar.ProgramListSchedule{LastOutcome: sidecar.ProgramScheduleSkippedBusy}, want: "The run due 2026-12-20 07:00Z was skipped"},
+		{schedule: sidecar.ProgramListSchedule{LastOutcome: sidecar.ProgramScheduleCompleted}},
+		{schedule: sidecar.ProgramListSchedule{State: sidecar.ProgramStateOff, Paused: true}},
+	} {
+		if text := note(c.schedule); !strings.HasPrefix(text, c.want) || (c.want == "") != (text == "") {
+			t.Errorf("%+v: %q", c.schedule, text)
+		}
+	}
+	hostile := urProgramScheduleAgain(id, &sidecar.ProgramListSchedule{Trigger: "daily 07:00'; rm -r ~ \x1b[2J"})
+	if strings.ContainsRune(hostile, '\x1b') || !strings.Contains(hostile, `'daily 07:00'\''; rm -r ~`) {
+		t.Errorf("a hostile trigger: %q", hostile)
+	}
+}
+
 // Every program command, including templates and schedules, has a unique entry in the subcommand table.
 // The CLI refuses unknown commands, relays nothing through the native host, and asks on /dev/tty for a person's act only
 // where the daemon refuses it unconfirmed.
@@ -235,7 +321,7 @@ func TestUrProgramSubcommandTable(t *testing.T) {
 		}
 	}
 	slices.Sort(words)
-	if !slices.Equal(words, []string{"export", "favorite", "import", "ls", "new", "notify", "refine", "run", "schedule", "share", "show", "stop", "templates", "trust", "unschedule", "unshare", "update"}) {
+	if !slices.Equal(words, []string{"export", "favorite", "import", "keep", "ls", "narrow", "new", "notify", "refine", "run", "schedule", "share", "show", "stop", "templates", "trust", "unschedule", "unshare", "update"}) {
 		t.Fatalf("ur program subcommands = %v", words)
 	}
 	func() {
@@ -247,7 +333,7 @@ func TestUrProgramSubcommandTable(t *testing.T) {
 		registerUrProgramSubcommand(&urProgramSubcommand{words: []string{"ls"}, usage: "  ur program ls", run: runUrProgramLs})
 	}()
 	for _, method := range []string{sidecar.DaemonMethodProgramList, sidecar.DaemonMethodProgramShow,
-		sidecar.DaemonMethodProgramFavorite, sidecar.DaemonMethodProgramStop, sidecar.DaemonMethodProgramRun,
+		sidecar.DaemonMethodProgramFavorite, sidecar.DaemonMethodProgramStop, sidecar.DaemonMethodProgramKeep, sidecar.DaemonMethodProgramRun,
 		sidecar.DaemonMethodProgramNotify, sidecar.DaemonMethodProgramFinishes,
 		sidecar.DaemonMethodProgramTemplatePreview, sidecar.DaemonMethodProgramTemplateInstall,
 		sidecar.DaemonMethodProgramScheduleReview, sidecar.DaemonMethodProgramSchedule, sidecar.DaemonMethodProgramUnschedule} {

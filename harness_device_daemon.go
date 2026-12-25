@@ -79,7 +79,10 @@ func (self *harnessDaemonRemote) deviceReadMethod(source *harnessDaemonSource) *
 			return id != nil && *id == call.NetworkId
 		}
 		var params HarnessRemoteParams
-		if !current() || !harnessRemoteBody(call.Params, &params) || params.Network != call.Network {
+		if !current() {
+			return nil, self.notAdmitted(ctx, call)
+		}
+		if !harnessRemoteBody(call.Params, &params) || params.Network != call.Network {
 			return nil, ErrHarnessPersonOnly
 		}
 		switch params.Operation {

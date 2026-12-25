@@ -14,10 +14,12 @@ import (
 	"strings"
 )
 
-// Kind 33's lines: the repository, and the others the session has read.
+// Kind 33's lines: the repository, its path on a host of the person's own where the name leaves some of it out, and the
+// others the session has read.
 func (self *GitRepositoryUse) pageLines() []*ApprovalLine {
 	said := &approvalBodyLines{}
 	said.text(ApprovalLineRepository, "repository.name", self.Repository)
+	said.text(ApprovalLinePath, "repository.path", self.Path)
 	said.text(ApprovalLineAlsoRead, "repository.also_read", self.AlsoRead...)
 	return said.lines
 }
@@ -38,7 +40,7 @@ func (self *GitHostRefUpdate) change() string {
 }
 
 // Kind 34's lines: the repository, each ref with what becomes of it and its commits, the files the host runs, and what
-// else the session has read. The commits' ids are for support.
+// else the session has read. The new commits' ids are for support, but for the one each ref gets.
 func (self *GitHostPush) pageLines() []*ApprovalLine {
 	said := &approvalBodyLines{}
 	said.text(ApprovalLineRepository, "push.repository", self.Repository)
@@ -55,6 +57,7 @@ func (self *GitHostPush) pageLines() []*ApprovalLine {
 	return said.lines
 }
 
+// The lines of one ref under name: the branch or the tag, what becomes of it, and the commits it had and gets.
 func (self *GitHostRefUpdate) pageLines(said *approvalBodyLines, name string) {
 	branch, isBranch := strings.CutPrefix(self.Ref, gitHostBranchPrefix)
 	if isBranch {
@@ -64,10 +67,17 @@ func (self *GitHostRefUpdate) pageLines(said *approvalBodyLines, name string) {
 		said.text(ApprovalLineTag, name+".tag", branch)
 	}
 	if quoted := strconv.QuoteToASCII(branch); quoted != `"`+branch+`"` {
-		said.text(ApprovalLinePlainLetters, name+".plain_letters", quoted)
+		// plain letters already, so nothing is escaped a second time
+		said.add(ApprovalLinePlainLetters, name+".plain_letters", approvalContent(ApprovalLinePlainLetters, quoted))
 	}
 	change := self.change()
 	said.word(ApprovalLineRefChange, name+".change", change, strings.ReplaceAll(change, "_", " "))
+	for _, commit := range []struct{ id, name, oid string }{
+		{id: ApprovalLineCommitNow, name: ".old_oid", oid: self.Old}, {id: ApprovalLineCommitAfter, name: ".now_oid", oid: self.New}} {
+		if commit.oid != "" {
+			said.add(commit.id, name+commit.name, &ApprovalNoteValue{Id: commit.id, Kind: ApprovalValueCode, Text: commit.oid})
+		}
+	}
 	if self.ReplacedMore {
 		said.count(ApprovalLineReplacedCommitsAtLeast, name+".replaced", self.ReplacedCount)
 	} else {
@@ -81,11 +91,6 @@ func (self *GitHostRefUpdate) pageLines(said *approvalBodyLines, name string) {
 	}
 	said.text(ApprovalLineCommits, name+".commits", subjects...).Outside = true
 	said.count(ApprovalLineOlderCommits, name+".older", self.CommitCount-len(self.Commits))
-	for _, oid := range []struct{ name, text string }{{"old", self.Old}, {"now", self.New}} {
-		if oid.text != "" {
-			said.support(name+"."+oid.name+"_oid", oid.text)
-		}
-	}
 	if len(oids) != 0 {
 		said.add("", name+".commit_oids", oids...).Support = true
 	}

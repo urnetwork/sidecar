@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur compute terms (cmd_compute_terms.go; BAL-M13-03): the terms printed with who accepted what and when, the web search
 // clause's whole text shown on /dev/tty and accepted only on a yes there, through the Confirm method with the version

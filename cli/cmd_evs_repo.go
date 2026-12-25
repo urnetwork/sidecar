@@ -26,7 +26,7 @@
 // Delete and restore are Confirm methods, so nothing but a control call a person confirmed reaches them. Paths and ref
 // names are the person's own and go only between ur and its daemon on this device.
 
-package main
+package cli
 
 import (
 	"context"
@@ -224,6 +224,9 @@ func urEvsRepoMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				lines = append(lines, fmt.Sprintf("%s at %s, %d version(s)", ref.GitRef, ref.Tip, ref.Versions))
 				for _, refusal := range ref.Refused {
 					lines = append(lines, fmt.Sprintf("  version %d refused: %s", refusal.Version, refusal.Reason))
+				}
+				if 0 < ref.UnknownModeCount {
+					lines = append(lines, fmt.Sprintf("  %d deleted version(s) exported as plain files: whether they were executable isn't known", ref.UnknownModeCount))
 				}
 				if ref.LoginsLeftOut {
 					lines = append(lines, urEvsExportLoginsLine(ref.Logins))

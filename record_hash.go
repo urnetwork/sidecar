@@ -343,17 +343,19 @@ type StoredApprovalRequest struct {
 	Action *StoredCanonicalAction
 }
 
-// ApprovalRequest's versions: 1, §16.8's, 2 adding uses (QD-1010), and 3 opting a person's one-use mail into
-// completion on approval with the same fields (QD-2011).
+// ApprovalRequest's versions: 1, §16.8's, 2 adding uses (QD-1010), 3 opting a person's one-use mail into
+// completion on approval with the same fields (QD-2011), and 4 adding earlier, an act of the run that may already have
+// been done (DESIGN-COMPUTE §7.10): an approver that cannot show it refuses the request.
 const (
 	approvalRequestVersion1 uint32 = 1
 	approvalRequestVersion2 uint32 = 2
 	approvalRequestVersion3 uint32 = 3
+	approvalRequestVersion4 uint32 = 4
 )
 
 // ApprovalRequest versions this build knows.
 func approvalRequestVersionKnown(version uint32) bool {
-	return version == approvalRequestVersion1 || version == approvalRequestVersion2 || version == approvalRequestVersion3
+	return approvalRequestVersion1 <= version && version <= approvalRequestVersion4
 }
 
 // Parses an ApprovalRequest as stored, for the approver's device and the spender: a version this build knows and no
@@ -362,7 +364,7 @@ func approvalRequestVersionKnown(version uint32) bool {
 // passing ParseStoredCanonicalAction; and local_port, weight, alpn and socket_name set only where the action's kind
 // binds them (the kind table's request column; QD-740, QD-772), a port one a listener can bind, no ALPN empty, and a
 // listen's socket_name present and agreeing with its action's grant_dst as far as no key is needed
-// (approvalRequestDetailCheck); and uses as its version writes it (approvalRequestUsesCheck; QD-1010). summary and
+// (approvalRequestDetailCheck); and uses and earlier as its version writes them (approvalRequestUsesCheck; QD-1010; approvalRequestEarlierCheck). summary and
 // preview stay untrusted text for the approver to show as such.
 func ParseStoredApprovalRequest(stored []byte) (*StoredApprovalRequest, error) {
 	return parseStoredApprovalRequest(stored, CanonicalActionVersionKnown)
@@ -437,6 +439,9 @@ func parseApprovalVersions(stored []byte, actionKnown func(uint32) bool, request
 	if err := approvalRequestUsesCheck(request, action); err != nil {
 		return nil, err
 	}
+	if err := approvalRequestEarlierCheck(request); err != nil {
+		return nil, err
+	}
 	return &StoredApprovalRequest{Request: request, Bytes: bytes.Clone(stored), Action: action}, nil
 }
 
@@ -453,6 +458,37 @@ func approvalRequestUsesCheck(request *protocol.ApprovalRequest, action *StoredC
 	}
 	if uses == 0 || (1 < uses) != action.Action.GetScope() {
 		return fmt.Errorf("%w: approval request uses %d, scope %t", ErrRecordStoredInvalid, uses, action.Action.GetScope())
+	}
+	return nil
+}
+
+// Holds a request's earlier act to its version: version 4 always sets it, whole, for a run's action, and no other
+// version does.
+func approvalRequestEarlierCheck(request *protocol.ApprovalRequest) error {
+	earlier := request.GetEarlier()
+	if request.GetVersion() != approvalRequestVersion4 {
+		if earlier != nil {
+			return fmt.Errorf("%w: approval request field %d at version %d", ErrRecordStoredInvalid, approvalRequestFieldEarlier, request.GetVersion())
+		}
+		return nil
+	}
+	if earlier == nil || len(earlier.ProtoReflect().GetUnknown()) != 0 || len(request.GetRunId()) == 0 {
+		return fmt.Errorf("%w: approval request without its earlier act", ErrRecordStoredInvalid)
+	}
+	if err := recordCheckLength("earlier.sidecar_id", earlier.GetSidecarId(), recordIdByteCount, false); err != nil {
+		return err
+	}
+	isTimed := false
+	switch protocol.ApprovalEarlierEvidence(earlier.GetEvidence()) {
+	case protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_NO_RESULT, protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_UNCERTAIN,
+		protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_DONE:
+		isTimed = true
+	case protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_DEVICE_AWAY:
+	default:
+		return fmt.Errorf("%w: earlier act's evidence %d", ErrRecordStoredInvalid, earlier.GetEvidence())
+	}
+	if earlier.GetBeganMillis() < 0 || isTimed != (0 < earlier.GetBeganMillis()) || !isTimed && earlier.GetSame() {
+		return fmt.Errorf("%w: earlier act's time", ErrRecordStoredInvalid)
 	}
 	return nil
 }
@@ -547,12 +583,14 @@ type StoredApprovalDecision struct {
 }
 
 // ApprovalDecision's versions: 1, §16.8's; 2 adds selected (DESIGN-COMPUTE §23.9); 3, channel 4 alone, adds auto
-// and auto_verdict (§27.9); 4, channel 5 alone, adds basis (§29.10). A reader that predates a version refuses it whole.
+// and auto_verdict (§27.9); 4, channel 5 alone, adds basis (§29.10); 5, channel 6 alone, adds no field
+// (approval_unlock.go). A reader that predates a version refuses it whole.
 const (
 	approvalDecisionVersion1        uint32 = 1
 	approvalDecisionVersionSelected uint32 = 2
 	approvalDecisionVersionAuto     uint32 = 3
 	approvalDecisionVersionStanding uint32 = 4
+	approvalDecisionVersionUnlock   uint32 = 5
 )
 
 // The scale AutoVerdict's score and threshold are in, basis points (DESIGN-COMPUTE §27.6).
@@ -568,7 +606,8 @@ const (
 // ApprovalDecision versions this build knows.
 func approvalDecisionVersionKnown(version uint32) bool {
 	switch version {
-	case approvalDecisionVersion1, approvalDecisionVersionSelected, approvalDecisionVersionAuto, approvalDecisionVersionStanding:
+	case approvalDecisionVersion1, approvalDecisionVersionSelected, approvalDecisionVersionAuto, approvalDecisionVersionStanding,
+		approvalDecisionVersionUnlock:
 		return true
 	}
 	return false
@@ -596,8 +635,9 @@ func ParseStoredApprovalDecision(storedSigned []byte) (*StoredApprovalDecision, 
 // SHA-256 of its auto_verdict entry, and an AutoVerdict that allowed, clean, its score under its threshold, naming its
 // model by name and SHA-256, its inputs by SHA-256, and counting at least one window, run and day; it may carry a
 // selection as version 2's. Version 4 exists only on channel 5, standing: a one-use approval with a basis naming
-// the schedule's approval and the payload it approved. Whether a selection fits its action is
-// CheckApprovalDecisionSelection's.
+// the schedule's approval and the payload it approved. Version 5 exists only on channel 6, unlock: an approval of one
+// use, which may carry a selection as version 2's; a denial needs no unlock and is never one. Whether a selection fits
+// its action is CheckApprovalDecisionSelection's.
 func ParseSignedApprovalDecision(signed *bridge.Signed) (*StoredApprovalDecision, error) {
 	return parseSignedApprovalDecision(signed, approvalDecisionVersionKnown)
 }
@@ -636,7 +676,7 @@ func parseSignedApprovalDecision(signed *bridge.Signed, known func(version uint3
 	}
 	switch protocol.ApprovalChannel(decision.GetChannel()) {
 	case protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE,
-		ApprovalChannelStanding:
+		ApprovalChannelStanding, ApprovalChannelUnlock:
 		if len(decision.GetEvidenceSha256()) != 0 {
 			return nil, fmt.Errorf("%w: evidence_sha256 on channel %d", ErrRecordStoredInvalid, decision.GetChannel())
 		}
@@ -669,7 +709,8 @@ func approvalDecisionVersionCheck(decision *protocol.ApprovalDecision) error {
 	channel := protocol.ApprovalChannel(decision.GetChannel())
 	auto := channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_AUTO
 	standing := channel == ApprovalChannelStanding
-	if auto != (version == approvalDecisionVersionAuto) || standing != (version == approvalDecisionVersionStanding) {
+	if auto != (version == approvalDecisionVersionAuto) || standing != (version == approvalDecisionVersionStanding) ||
+		(channel == ApprovalChannelUnlock) != (version == approvalDecisionVersionUnlock) {
 		return fmt.Errorf("%w: channel %d at decision version %d", ErrRecordStoredInvalid, decision.GetChannel(), version)
 	}
 	if decision.GetAuto() != auto || (decision.GetAutoVerdict() != nil) != auto {
@@ -711,6 +752,10 @@ func approvalDecisionVersionCheck(decision *protocol.ApprovalDecision) error {
 			recordCheckLength("basis approval_id", basis.GetApprovalId(), recordIdByteCount, false),
 			recordCheckLength("basis payload_sha256", basis.GetPayloadSha256(), recordHashByteCount, false),
 		)
+	case approvalDecisionVersionUnlock:
+		if !approve || decision.GetUses() != 1 {
+			return fmt.Errorf("%w: a channel-6 decision that is no approval of one use", ErrRecordStoredInvalid)
+		}
 	}
 	return nil
 }

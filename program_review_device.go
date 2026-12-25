@@ -7,59 +7,8 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
-	"slices"
 	"time"
 )
-
-// A person's program may be edited through T69. A template has its
-// own sealed settings path, even if its owner can schedule it.
-func programReviewerEditable(program *Program) bool {
-	if program == nil || !program.Trusted || program.Id == (Id{}) || program.Entry == "" {
-		return false
-	}
-	switch program.Kind {
-	case ProgramKindPrompt, ProgramKindImported, ProgramKindDerived:
-		return true
-	}
-	return false
-}
-
-// A version supplied by the list is only a hint until the same
-// unambiguous, owned definition and reviewer have been read again.
-func (self *ProgramList) entryReviewer(ctx context.Context, page *ProgramPage, version *ProgramVersion, scope computeSavingScope) *ProgramStandingReviewer {
-	if self.app == nil || self.app.settings == nil || self.tagged() || !scope.current() || ctx.Err() != nil ||
-		version == nil || version.EntryId == (Id{}) || !programReviewerEditable(version.Program) ||
-		page == nil || page.Program == nil || !page.Program.Trusted || page.Program.Id != version.Program.Id ||
-		page.Entry != version.Program.Entry || !slices.Contains(page.Actions, "favorite") || !slices.Contains(page.Actions, "schedule") {
-		return nil
-	}
-	app := self.app
-	store, err := app.ProgramStore()
-	if err != nil || store.scheduleReader != (Id{}) || store.record.writer.sidecarId != scope.device {
-		return nil
-	}
-	vault, err := store.readableVaultScope()
-	if err != nil || vault.memberId != scope.member || vault.vaultId == (Id{}) {
-		return nil
-	}
-	current, err := app.reviewProgram(ctx, page.Program.Id.String())
-	if err != nil || current.EntryId != version.EntryId || current.Program.Id != page.Program.Id {
-		return nil
-	}
-	cards, err := app.programReviewersAt(ctx, version.Program, version.EntryId, store)
-	if err != nil {
-		return nil
-	}
-	card, ok := cards[page.Entry]
-	if !ok || card.Choice == "" || card.check(DefaultProgramActionSettings()) != nil {
-		return nil
-	}
-	now, err := store.readableVaultScope()
-	if err != nil || now != vault || self.tagged() || scope != app.appDisplayScope(app.settings.ClockOrReal()) || !scope.current() || ctx.Err() != nil {
-		return nil
-	}
-	return &card
-}
 
 // The model, one-check price and disclosure come only from the
 // checked entry agent. Omission retains the old response bytes.
@@ -67,17 +16,13 @@ func programDeviceReviewJSON(page *ProgramPage, amount uint64, card *ProgramStan
 	if card == nil {
 		return programDevicePageJSON(page, amount)
 	}
-	var display any = struct {
-		*ProgramPage
-		Reviewer *ProgramStandingReviewer `json:"delivery_reviewer"`
-	}{ProgramPage: page, Reviewer: card}
-	if amount != 0 && page.Schedule != nil {
-		display = struct {
-			programDevicePage
-			Reviewer *ProgramStandingReviewer `json:"delivery_reviewer"`
-		}{programDevicePage: programDevicePage{ProgramPage: page, Schedule: programDeviceSchedule{ProgramListSchedule: page.Schedule, SavedByWaitingNanoUsd: amount}}, Reviewer: card}
+	if amount == 0 || page.Schedule == nil {
+		return programReviewedPageJSON(page, card)
 	}
-	body, err := json.Marshal(display)
+	body, err := json.Marshal(struct {
+		programDevicePage
+		Reviewer *ProgramStandingReviewer `json:"delivery_reviewer"`
+	}{programDevicePage: programDevicePage{ProgramPage: page, Schedule: programDeviceSchedule{ProgramListSchedule: page.Schedule, SavedByWaitingNanoUsd: amount}}, Reviewer: card})
 	return string(body), err
 }
 

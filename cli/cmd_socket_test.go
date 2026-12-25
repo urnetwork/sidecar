@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur socket (SOCK-M5-14) against an in-process daemon whose socket methods a test stands in for: a pending approval
 // prints ur approve <id>; an address's <net> rides the call's network argument; ls prints unsealed names and says what
@@ -26,11 +26,13 @@ type testUrSocketDaemon struct {
 }
 
 func (self *testUrSocketDaemon) method(name string, answer func(params json.RawMessage) (any, error)) *sidecar.DaemonMethod {
+	rule, _ := sidecar.DaemonMethodRuleOf(name)
 	return &sidecar.DaemonMethod{
-		Name: name,
+		Name:    name,
+		Confirm: rule.Confirms(),
 		Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			self.stateLock.Lock()
-			self.params = append(self.params, call.Params)
+			self.params = append(self.params, append(json.RawMessage{}, call.Params...))
 			self.stateLock.Unlock()
 			return answer(call.Params)
 		},

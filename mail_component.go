@@ -17,9 +17,10 @@
 //	groups    each group repo this device ingests or references a goroutine of its own, its passes brought by the
 //	          repo's hints, as the mailbox's ingest's are, and by each pass, the fallback (mail_component_group.go)
 //	receive   once mail is on, the receive settings say receive, and policy grants this device the listen on
-//	          smtp/25/mx, one receiver (mail_receiver.go) with its sessions (mail_session.go) on the legs that build
-//	          them (mail_component_receive.go): started once, retrying its listen itself, ended with the generation or
-//	          once mail turns off or the grant goes. Revoking the receiver ends its listen at once
+//	          smtp/25/mx or lets it ask for it where a person chose it to receive (mayAskToReceive), one receiver (mail_receiver.go) with its sessions (mail_session.go) on the legs that build
+//	          them (mail_component_receive.go): started once, asking for its listen and retrying it itself, ended with
+//	          the generation or once mail turns off or policy neither grants the listen nor lets it ask. Revoking the
+//	          receiver ends its listen at once
 //	mta-sts   while the receiver listens and the device holds a §13 certificate for the network's pair, §15.5's
 //	          MTA-STS policy as this receiver's system publish (mail_mta_sts.go), ended with the receiver
 //	rotation  each rotated label of the member's past its end burned, once, by the first owner device to pass it
@@ -27,10 +28,14 @@
 //	outcomes  while mail is on, once an OutcomeSweepInterval, the member's or/ records past their 30 days are removed
 //	          (§15.7; MAIL-M9-02); and a send watch reads or/ as it changes, raising mail_send for each outcome that
 //	          changed (§15.10's step 4; QD-1122, mail_send_result.go)
+//	trash     on a goroutine of its own, what has stood 30 days in the trash of the mailbox and of each inbox this
+//	          device administers is erased, once a day; each pass makes a consented device the mailbox's admin first
+//	          (mail_component_trash.go)
 //	idle      Active while mail is on, so a daemon with mail on never idles out (§5.8); `ur status` says so and
 //	          prompts for a mail indexer until one stands (§15.6)
 //
-// connect legs only: the page Worker runs no component (§18.10). Safe for concurrent use.
+// connect legs only, ur.io's page Worker among them where it is a member device (owner decision 794). Safe for
+// concurrent use.
 
 package sidecar
 
@@ -42,6 +47,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -103,6 +109,7 @@ type mailReceiverFactoryArgs struct {
 	Config           *MailConfig
 	Api              MailApi
 	Store            SidecarStore
+	Asks             *mailReceiverAsks
 	Settings         *MailReceiveSettings
 	Clock            Clock
 	Log              Logger
@@ -135,6 +142,8 @@ type mailComponentRun struct {
 	// when the member's or/ is next swept for records past their days
 	outcomeSweepTime time.Time
 	smtp             *mailComponentSmtp
+	// one pending look of the trash's goroutine (mail_component_trash.go)
+	trashWake chan struct{}
 }
 
 // What the component keeps on the client beside its run: a test's seams.
@@ -367,7 +376,8 @@ func (self *MailClient) Close() {
 }
 
 // Whether mail is on, which keeps a daemon from idling out (§5.8) and its keychain open. A phone's locks all the same:
-// receiving pauses, senders try again later, and the next unlock starts it.
+// receiving pauses, senders try again later, and the next unlock starts it. In a page the listen alone holds the lock off
+// (MailHostProfile.YieldsToIdleLock), since mail may be on for a device elsewhere.
 func (self *MailClient) Active() bool {
 	return !self.Profile().ForegroundOnly() && self.Enabled()
 }
@@ -405,6 +415,7 @@ func (self *MailClient) seams() *mailComponentSeams {
 // generation asks the clock for nothing.
 func (self *MailClient) runGeneration(run *mailComponentRun) {
 	defer self.stopRun(run)
+	defer self.startTrash(run)()
 	defer self.watchMailBlocks(run)()
 	// The push callback never touches storage and coalesces overlapping requests.
 	recordsWake := run.recordsWake
@@ -447,6 +458,7 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 		if !self.pass(run) {
 			wait = self.settings.UnboundCheckInterval
 		} else {
+			run.wakeTrash()
 			if retry := self.passMailBlocks(run); retry > 0 && retry < wait {
 				wait = retry
 			}
@@ -517,16 +529,19 @@ func (self *MailClient) pass(run *mailComponentRun) bool {
 		return false
 	}
 	if binding.Api != nil {
-		if network, err := binding.Api.MailStatus(ctx); err == nil {
-			self.setNetworkEnabled(network.Enabled)
-		}
+		// one that can't be read leaves mail as it was
+		self.networkStatus(ctx, binding.Api)
 	}
 	self.passSmtp(run, binding)
 	self.passIngest(run, binding)
 	self.passReceive(run, binding)
 	self.passMtaSts(run, binding)
 	self.passOutcomes(run)
+	self.passRepoAdmin(run)
 	self.passGroupInboxes(run, binding)
+	if err := self.giveBackReceiving(ctx); err != nil && ctx.Err() == nil {
+		self.log.Warningf("[mail]mail is off, but the permission to receive still stands in the log: %v", err)
+	}
 	// a rotated label past its end burns on the owner's first device to pass it (§15.9's Rotation)
 	if _, err := self.EndRotatedBurners(ctx); err != nil {
 		self.log.Warningf("[mail]rotated labels did not all burn at their end yet: %v", err)
@@ -540,12 +555,13 @@ func (self *MailClient) pass(run *mailComponentRun) bool {
 	return true
 }
 
-// Whether this device explicitly enabled mail. Only such a device may fetch proof transcripts.
+// Whether this device explicitly enabled mail, and it is on for the network. Only such a device may fetch proof
+// transcripts.
 func (self *MailClient) smtpEnabledLocally() bool {
 	self.loadEnabled()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.enabledLocally
+	return self.enabledLocally && !self.networkOff
 }
 
 // Starts the sending workers only for a consented member device with a prover and its own mailbox, and keeps why none
@@ -557,7 +573,9 @@ func (self *MailClient) passSmtp(run *mailComponentRun, binding *MailBinding) {
 		return
 	}
 	if self.sidecar.settings.Connect.SmtpProver == nil {
-		self.setSenderStatus(run, MailClientSenderStatus{Problem: "this device is no prover host: its internet mail waits in the member's outbox for one"})
+		self.setSenderStatus(run, MailClientSenderStatus{
+			Problem: "this device is no prover host: its internet mail waits in the member's outbox for one", NoProver: true,
+		})
 		return
 	}
 	memberId, mailboxId, why := func() (Id, Id, string) {
@@ -651,6 +669,7 @@ func (self *MailClient) bindFromSidecar(ctx context.Context, env *SidecarEnv) bo
 	}
 	if env != nil && env.SidecarApi != nil {
 		binding.Api = env.SidecarApi
+		binding.ServerTime = env.SidecarApi.serverTime
 		// internet mail's send gate reads the standing before anything is queued (D-SMTP-14)
 		binding.Standing = env.SidecarApi.AbuseStatus
 	}
@@ -665,6 +684,7 @@ func (self *MailClient) bindFromSidecar(ctx context.Context, env *SidecarEnv) bo
 		evs := sidecar.EvsClient()
 		return MailGraceOf(limits, evs != nil && evs.ReachesHostedStore())
 	}
+	binding.HostedStorage = func() (bool, bool) { return sidecar.mailStorageHosted(sidecar.EvsClient()) }
 	// a mail search and IMAP SEARCH run on the Sidecar's engine, which answers unavailable until a host installs one
 	binding.Search = sidecar.Search
 	if zone, row, err := sidecar.networkLabelZoneRow(ctx); zone != nil {
@@ -755,7 +775,9 @@ func (self *MailClient) passIngest(run *mailComponentRun, binding *MailBinding) 
 	if running {
 		return
 	}
-	ingestor, err := parts.ingestor(mailboxId, self.ingestArgs(run, binding))
+	args := self.ingestArgs(run, binding, mailboxId)
+	args.ResumeDeletions = self.resumeVaultDeletions
+	ingestor, err := parts.ingestor(mailboxId, args)
 	if err != nil {
 		self.log.Warningf("[mail]no ingestor for the mailbox: %v", err)
 		return
@@ -776,8 +798,8 @@ func (self *MailClient) passIngest(run *mailComponentRun, binding *MailBinding) 
 	go ingestor.Run(ingestCtx)
 }
 
-// Both the personal inbox and group repositories judge deposits at their signed pins.
-func (self *MailClient) ingestArgs(run *mailComponentRun, binding *MailBinding) *MailIngestArgs {
+// The passes over repoId, the personal inbox or a group repository: both judge deposits at their signed pins.
+func (self *MailClient) ingestArgs(run *mailComponentRun, binding *MailBinding, repoId Id) *MailIngestArgs {
 	root := self.networkRow().Root
 	return &MailIngestArgs{
 		blockDelivery: self.mailBlockIngest,
@@ -793,7 +815,8 @@ func (self *MailClient) ingestArgs(run *mailComponentRun, binding *MailBinding) 
 				from, _, err := mailVerifiedCustomFrom(run.ctx, binding.Api, self.networkRow(), address)
 				return from, err == nil
 			},
-			Clock: self.clock,
+			Mailbox: self.addressMailbox,
+			Clock:   self.clock,
 		},
 		Message: func(message *MailMessage) {
 			self.invalidateMonth(message.RepoId, message.Month)
@@ -814,10 +837,11 @@ func (self *MailClient) ingestArgs(run *mailComponentRun, binding *MailBinding) 
 			self.raiseReceiverAlarm(SidecarMailReceiverAlarmDeposit, alarm.DepositorId, alarm.RepoId)
 		},
 		// read-only in a downgrade's grace until the mail repos move (mail_grace.go)
-		Waits:    self.mailWaits,
-		Clock:    self.clock,
-		Log:      self.log,
-		Settings: self.settings.Ingest,
+		Waits:     self.mailWaits,
+		Clock:     self.clock,
+		FlagClock: self.flagClock(repoId),
+		Log:       self.log,
+		Settings:  self.settings.Ingest,
 	}
 }
 
@@ -846,6 +870,73 @@ func (self *MailClient) mayReceive(binding *MailBinding) bool {
 		return false
 	}
 	return state.MayListen(AclSidecarSubject(self.sidecarId), AclSocketName{PublicName: aclMailReceiverName}, self.clock.Now()).Allowed
+}
+
+// Whether policy lets this device ask to receive, and a person chose it to: the listen's own request under a requests
+// rule that takes it, for however long that gives (MatchAclRequest). Chosen is the device mail was turned on from
+// or that was chosen to receive (Enable, ChooseReceiverHere), a designated mail indexer, or on Community the holder of
+// its store, whose receiver holds itself to the one that has the mail repos before it asks. Mail on for the network
+// chooses no device by itself, so a person with four devices is not asked four times. An enclave is asked for where it
+// is set up, never by itself.
+func (self *MailClient) mayAskToReceive(binding *MailBinding) bool {
+	if seams := self.seams(); seams != nil && seams.mayReceive != nil {
+		return false
+	}
+	state := binding.Engine.State()
+	if state == nil || !self.chosenToReceive(binding) {
+		return false
+	}
+	now := self.clock.Now()
+	return !self.askLapsed(now) && self.mayRequestToReceive(state, now)
+}
+
+// Whether a requests rule of the network takes this device's request to receive, whoever chose the device.
+func (self *MailClient) mayRequestToReceive(state *AclState, now time.Time) bool {
+	ask := &AclGrantAsk{
+		Subject: self.sidecarId, Dst: []*protocol.AclTarget{{PublicName: aclMailReceiverName}},
+		Allow: []protocol.AclAction{protocol.AclAction_ACL_ACTION_LISTEN},
+	}
+	_, err := MatchAclRequest(state, ask, now)
+	return err == nil
+}
+
+// How long a request to receive waits for an answer.
+func (self *MailClient) unansweredAskTimeout() time.Duration {
+	if receive := self.settings.Receive; receive != nil && receive.Receiver != nil {
+		return receive.Receiver.UnansweredAskTimeout
+	}
+	return DefaultMailReceiverSettings().UnansweredAskTimeout
+}
+
+// Whether ur.io's page asked and nobody answered in time (mail_receiver_ask.go).
+func (self *MailClient) askLapsed(now time.Time) bool {
+	return self.receiverAsks.lapsed(mailReceiverHost, now, self.unansweredAskTimeout())
+}
+
+// Whether a person chose this device to receive the network's mail (mayAskToReceive).
+func (self *MailClient) chosenToReceive(binding *MailBinding) bool {
+	var config *ConfigState
+	if binding.Config != nil {
+		state, err := binding.Config()
+		if err != nil || state == nil {
+			return false
+		}
+		if _, enclave := ConfigRowEnclaveAdmission(state.SidecarRow(self.sidecarId)); enclave {
+			return false
+		}
+		config = state
+	}
+	if storage := self.storageState(); mailCommunityStorage(storage) {
+		return storage.HolderThis
+	}
+	if self.smtpEnabledLocally() {
+		return true
+	}
+	if config == nil {
+		return false
+	}
+	receivers, _ := MailDesignatedReceivers(config, binding.IndexerServices)
+	return slices.ContainsFunc(receivers, func(receiver MailDesignatedReceiver) bool { return receiver.SidecarId == self.sidecarId })
 }
 
 // The same signed designation selects the receiver and gates every serve.
@@ -882,7 +973,8 @@ func (self *MailClient) receiverEligible(binding *MailBinding) bool {
 	return MailReceiverEligible(state, self.sidecarId, binding.IndexerServices)
 }
 
-// Starts the receiver where mail is on, receive is set and the listen is granted; ends it where any of those stops.
+// Starts the receiver where mail is on, receive is set and the listen is granted or may be asked for; ends it where any
+// of those stops.
 func (self *MailClient) passReceive(run *mailComponentRun, binding *MailBinding) {
 	why := ""
 	switch {
@@ -890,7 +982,7 @@ func (self *MailClient) passReceive(run *mailComponentRun, binding *MailBinding)
 		why = "mail is off"
 	case self.settings.Receive == nil || !self.settings.Receive.Enabled:
 		why = "this device does not receive"
-	case !self.mayReceive(binding):
+	case !self.mayReceive(binding) && !self.mayAskToReceive(binding):
 		why = "policy grants this device no listen on smtp/25/mx"
 	case !self.receiverEligible(binding):
 		why = "under team_mail: indexers a tag:mail device registers no listener until an IndexerSet designates it for mail"
@@ -906,7 +998,7 @@ func (self *MailClient) passReceive(run *mailComponentRun, binding *MailBinding)
 		if receiver != nil {
 			self.stopReceiver(run)
 		}
-		self.setReceiverStatus(run, MailClientReceiverStatus{Problem: why})
+		self.setReceiverStatus(run, MailClientReceiverStatus{NotReceiver: true, Lapsed: self.Enabled() && !self.mayReceive(binding) && self.askLapsed(self.clock.Now()), Problem: why})
 		return
 	}
 	if receiver == nil {
@@ -918,12 +1010,20 @@ func (self *MailClient) passReceive(run *mailComponentRun, binding *MailBinding)
 		}
 	}
 	status := receiver.Status()
+	approvalEndTime := time.Time{}
+	if status.ApprovalId != nil {
+		approvalEndTime = self.receiverAsks.lapseTime(mailReceiverHost, self.unansweredAskTimeout())
+	}
 	self.setReceiverStatus(run, MailClientReceiverStatus{
-		Running:    true,
-		Listening:  status.Listening,
-		Serving:    status.Serving,
-		ApprovalId: status.ApprovalId,
-		Problem:    status.Problem,
+		Running:      true,
+		Listening:    status.Listening,
+		Serving:      status.Serving,
+		GrantEndTime: status.GrantEndTime,
+		ApprovalId:   status.ApprovalId,
+		Refused:      status.Refused,
+		Problem:      status.Problem,
+
+		ApprovalEndTime: approvalEndTime,
 	})
 }
 
@@ -948,11 +1048,12 @@ func (self *MailClient) startReceiver(run *mailComponentRun, binding *MailBindin
 	}
 	args := &mailReceiverFactoryArgs{
 		recordsWake:      run.recordsWake,
-		YieldsToIdleLock: self.Profile().ForegroundOnly(),
+		YieldsToIdleLock: self.Profile().YieldsToIdleLock(),
 		Evs:              binding.Evs,
 		Config:           config,
 		Api:              binding.Api,
 		Store:            self.store,
+		Asks:             self.receiverAsks,
 		Settings:         self.settings.Receive,
 		Clock:            self.clock,
 		Log:              self.log,
@@ -984,6 +1085,10 @@ func (self *MailClient) startReceiver(run *mailComponentRun, binding *MailBindin
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		if self.disabledLocally || self.networkOff {
+			// turned off while this pass built it: Start below finds its context ended
+			receiverCancel()
+		}
 		run.receiver = receiver
 		run.receiverCancel = receiverCancel
 		run.receiverClose = func() {
@@ -998,6 +1103,19 @@ func (self *MailClient) startReceiver(run *mailComponentRun, binding *MailBindin
 		self.log.Infof("[mail]the receiver's first listen did not go through; it asks again: %T", err)
 	}
 	return receiver, nil
+}
+
+// Ends the running generation's receiver now, ahead of the pass that would.
+func (self *MailClient) stopComponentReceiver() {
+	self.stateLock.Lock()
+	run, _ := self.componentRun.(*mailComponentRun)
+	if run != nil {
+		self.receiverStatus = MailClientReceiverStatus{NotReceiver: true, Problem: "mail is off"}
+	}
+	self.stateLock.Unlock()
+	if run != nil {
+		self.stopReceiver(run)
+	}
 }
 
 // Ends run's receiver, and with it its MTA-STS publish, and closes its parts.

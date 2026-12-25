@@ -7,7 +7,7 @@
 // devices; the other Sidecar never makes a source. Every wait is on a monitor or the log, bounded by a real-time guard
 // only a broken wiring reaches.
 
-package main
+package cli
 
 import (
 	"context"

@@ -2,7 +2,7 @@
 
 // The gateway port's holder where the OS shows none to ur (gateway_holder.go).
 
-package main
+package cli
 
 import (
 	"github.com/urnetwork/sidecar"

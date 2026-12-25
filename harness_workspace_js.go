@@ -34,7 +34,15 @@ func takeHarnessWorkspace(args *harnessWorkspaceArgs, name string) (*harnessWork
 func (self *Harness) sweepWorkspaces(ctx context.Context) {}
 
 // See sweepWorkspaces.
-func (self *Harness) sweepWorkspacesOf(ctx context.Context, erasedOnly bool) {}
+func (self *Harness) sweepWorkspacesOf(ctx context.Context, erasedOnly bool) bool { return true }
+
+// The browser keeps no folders.
+func (self *SidecarInstance) workspaceDevicesStanding(document *sidecarStateDocument, networkId Id) []string {
+	return nil
+}
+
+// See workspaceGoing beside the folders: there are none here.
+func (self *Harness) workspaceGoing(open *harnessOpenRun) bool { return false }
 
 // One name for all, so that a run's record says it had a workspace.
 func (self *harnessMemoryWorkspace) folderName() string {
@@ -51,6 +59,49 @@ func (self *harnessMemoryWorkspace) empty() bool {
 // The workspace is memory, so it is gone whichever way it is left.
 func (self *harnessMemoryWorkspace) closeWorkspace(remove bool) error {
 	return self.Remove()
+}
+
+// Nothing outlives the page, so nobody asks whose it was.
+func (self *harnessMemoryWorkspace) leftBy(session *harnessFolderSession) error {
+	return nil
+}
+
+// The browser keeps nothing.
+type harnessKept struct{}
+
+func (self *harnessKept) close() {}
+
+// See close.
+func (self *harnessKept) wake(harness *Harness) {}
+
+// The session that leaves a folder.
+type harnessFolderSession struct {
+	RunId   Id
+	AgentId Id
+	Name    string
+	Tainted bool
+}
+
+// See HarnessKept: none here.
+func (self *Harness) KeptFolders(ctx context.Context) (*HarnessKept, error) {
+	return &HarnessKept{Folders: []*HarnessKeptFolder{}}, nil
+}
+
+func (self *Harness) DeleteKeptFolder(ctx context.Context, name string, origin SidecarActOrigin) error {
+	return ErrHarnessKeptNotFound
+}
+
+func (self *Harness) PrepareKeptPush(ctx context.Context, name string, directory string, origin SidecarActOrigin) (*HarnessKeptPush, error) {
+	return nil, ErrHarnessKeptNotFound
+}
+
+func (self *Harness) SendKeptPush(ctx context.Context, name string, directory string, digest string, origin SidecarActOrigin) (*HarnessKeptPush, error) {
+	return nil, ErrHarnessKeptNotFound
+}
+
+// See HarnessKept: none here.
+func (self *Harness) KeptFolderCount(ctx context.Context) (int, error) {
+	return 0, nil
 }
 
 // The browser has no on-disk worktrees.

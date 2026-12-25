@@ -28,7 +28,9 @@
 // unconfirmed state, so a seal, a commit, a rotation, an admission, and a key of any other repo refuse with
 // ErrGkmUnavailable until the follower stands and AuthAdvanced gives the first verified state.
 //
-// Locks: a manager's flowLock is held across a whole flow and its I/O. Held key reads only take its keyReadLock.
+// Locks: a manager's flowLock is held across a whole flow and its I/O, which gkm can keep waiting for minutes, so a
+// caller for a key, a seal, a deposit or a repo's first group waits for it only while its context lasts: a loop held up
+// here still ends with its device's close. Held key reads only take its keyReadLock.
 // Shredding and recovery anchor publication take keyReadLock exclusively under flowLock. Neither is taken under
 // stateLock, which guards only the newest state and the manager table. Safe for concurrent use.
 
@@ -135,6 +137,11 @@ type GkmGroupClientArgs struct {
 	// The private key of a ReaderKey this sidecar signed, by its key's digest: GkmUpkeep.ReaderPrivateKey. Nil opens
 	// no delivery.
 	ReaderPrivateKey func(keySha256 []byte) (hpke.PrivateKey, error)
+	// RK_g where this sidecar's keychain holds it outside of Secrets, nil for a generation it doesn't: Sidecar.GkmHeldKey
+	// for a migration's clients, whose records are their own. What this sidecar made itself it wrapped to nobody
+	// (gkm_deliver.go), so no delivery gives it. Taken only for the very statement it was kept with: C_g, group and
+	// authorization pin. Nil looks nowhere, as for a merge's destination.
+	HeldKey func(repoId Id, generation uint64) *EvsRepoKey
 	// The digest of this sidecar's current ReaderKey, which a late ask wants a delivery to. Nil asks for none.
 	ReaderKeySha256 func() []byte
 	// Asks the ReaderKey upkeep for a pass now (GkmUpkeep.Refresh), which uploads the current ReaderKey where gkm does
@@ -308,6 +315,9 @@ func (self *GkmGroupClient) AuthAdvanced(state GkmAuthView) {
 	}
 	if ctx != nil && self.KeyDeliveryOnly() && before != nil {
 		go self.runHintItem(ctx, func() { self.deliverAdmittedFirstWraps(ctx, before, state) })
+	}
+	if ctx != nil {
+		go self.runHintItem(ctx, func() { self.forgetShredded(ctx, state) })
 	}
 }
 
@@ -1437,11 +1447,15 @@ func (self *GkmGroupClient) AttachHints(ctx context.Context, hints *GkmHints) {
 		return
 	}
 	hints.setWorkWait(self.args.beforeWork)
-	func() {
+	state := func() GkmAuthView {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.hintsCtx = ctx
+		return self.state
 	}()
+	if state != nil {
+		go self.runHintItem(ctx, func() { self.forgetShredded(ctx, state) })
+	}
 	pending := func(repoId Id) {
 		self.hintTask(ctx, "pending", repoId, func() {
 			var granting bool

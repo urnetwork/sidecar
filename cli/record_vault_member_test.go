@@ -2,7 +2,7 @@
 
 // A member's vault as the apps and the daemon make it, on the stock replica over the real evs, gkm and access rules
 // (record_vault_member.go). No helper here creates a vault.
-package main
+package cli
 
 import (
 	"context"
@@ -31,6 +31,10 @@ type testMemberVaultWorld struct {
 	memberId  sidecar.Id
 	anchor    *sidecar.SidecarEnrollAnchor
 	instances map[string]*sidecartest.TestInstance
+	// how many times as fast as time await lets the clock go, zero for a second at each look, and the longest that may take by it, zero for
+	// no limit
+	pace  int
+	limit time.Duration
 }
 
 // The network, and its first device's replica standing.
@@ -41,6 +45,14 @@ func newTestMemberVaultWorld(t *testing.T) (*testMemberVaultWorld, *sidecar.Side
 
 // newTestMemberVaultWorld, whose first device opens its replica with open, as the host it stands for does.
 func newTestMemberVaultWorldBy(t *testing.T, open func(*sidecar.Sidecar, context.Context) (*sidecar.MemberReplica, error)) (*testMemberVaultWorld, *sidecar.Sidecar) {
+	t.Helper()
+	world, first := newTestMemberVaultNetwork(t)
+	world.openBy(first, open)
+	return world, first
+}
+
+// The network, and its first device, whose replica isn't open yet.
+func newTestMemberVaultNetwork(t *testing.T) (*testMemberVaultWorld, *sidecar.Sidecar) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*urTestTimeout)
 	t.Cleanup(cancel)
@@ -63,9 +75,7 @@ func newTestMemberVaultWorldBy(t *testing.T, open func(*sidecar.Sidecar, context
 	if err := instance.Restart(); err != nil {
 		t.Fatal(err)
 	}
-	first = instance.Sidecar(world.networkId)
-	world.openBy(first, open)
-	return world, first
+	return world, instance.Sidecar(world.networkId)
 }
 
 // A device with a store of its own, enrolled in the network and not admitted yet.
@@ -104,6 +114,14 @@ func (self *testMemberVaultWorld) openBy(running *sidecar.Sidecar, open func(*si
 // A further device of the member, which by admits and whose replica then stands.
 func (self *testMemberVaultWorld) join(name string, by *sidecar.Sidecar, capabilities uint32) *sidecar.Sidecar {
 	self.t.Helper()
+	running := self.admit(name, by, capabilities)
+	self.open(running)
+	return running
+}
+
+// A further device of the member, which by admits and whose replica isn't open yet, so that nothing reached it.
+func (self *testMemberVaultWorld) admit(name string, by *sidecar.Sidecar, capabilities uint32) *sidecar.Sidecar {
+	self.t.Helper()
 	_, running := self.device(name, self.anchor)
 	identity := running.Identity()
 	if _, err := self.engines.PostStatement(self.ctx, by, bridge.SignedType_SIGNED_SIDECAR_ADMIT, func(header *bridge.StatementHeader) proto.Message {
@@ -114,26 +132,34 @@ func (self *testMemberVaultWorld) join(name string, by *sidecar.Sidecar, capabil
 	}); err != nil {
 		self.t.Fatal(err)
 	}
-	self.open(running)
 	return running
 }
 
 // Moves the network's clock and the services' view of its log on until done, which says what it still sees when not.
 func (self *testMemberVaultWorld) await(what string, done func() (bool, string)) {
 	self.t.Helper()
+	began := self.net.Clock().Now()
 	for {
 		ok, seen := done()
 		if ok {
 			return
 		}
+		if took := self.net.Clock().Now().Sub(began); 0 < self.limit && self.limit < took {
+			self.t.Fatalf("%s takes longer than %s; %s", what, self.limit, seen)
+		}
 		if err := self.engines.Sync(self.ctx, self.networkId); err != nil {
 			self.t.Fatalf("%s: %v; %s", what, err, seen)
 		}
-		self.net.Clock().Advance(time.Second)
+		step := 5 * time.Millisecond
+		if self.pace == 0 {
+			self.net.Clock().Advance(time.Second)
+		} else {
+			self.net.Clock().Advance(time.Duration(self.pace) * step)
+		}
 		select {
 		case <-self.ctx.Done():
 			self.t.Fatalf("%s: %v; %s", what, self.ctx.Err(), seen)
-		case <-time.After(5 * time.Millisecond):
+		case <-time.After(step):
 		}
 	}
 }
@@ -156,15 +182,54 @@ func (self *testMemberVaultWorld) during(what string, act func() error) {
 	})
 }
 
+// Sets the member's recovery code on running, which holds the vault's key; its words once gkm keeps the copies for it.
+func (self *testMemberVaultWorld) setCode(running *sidecar.Sidecar) string {
+	self.t.Helper()
+	rotation, err := running.RotateRecovery(self.ctx, false, sidecar.SidecarActConfirmed, nil)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	client, err := urDaemonGkmClient(running)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	keys, ok := client.(interface {
+		CompleteRecoveryBinding(ctx context.Context, keySha256 []byte) error
+	})
+	if !ok {
+		self.t.Fatal("the daemon's key client can't make the copies for the code")
+	}
+	self.await("the copies for the code", func() (bool, string) {
+		err := keys.CompleteRecoveryBinding(self.ctx, rotation.KeySha256)
+		return err == nil, fmt.Sprint(err)
+	})
+	return strings.Join(rotation.Words, " ")
+}
+
+// The code of words, for one act, which erases it.
+func (self *testMemberVaultWorld) code(words string) *sidecar.RecoveryCode {
+	self.t.Helper()
+	code, err := sidecar.ParseRecoveryCode(words)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return code
+}
+
 // The member's live vaults and the admins that stand in them, as running's config says.
 func (self *testMemberVaultWorld) vaults(running *sidecar.Sidecar) map[sidecar.Id][]sidecar.Id {
 	self.t.Helper()
 	vaults := map[sidecar.Id][]sidecar.Id{}
-	config := running.MemberReplica().Config()
-	if config == nil {
+	// a device of ur daemon opens no replica
+	follower := running.ConfigFollower()
+	if follower == nil {
 		return vaults
 	}
-	acl, err := config.State().Acl()
+	state := follower.VerifiedState()
+	if state == nil {
+		return vaults
+	}
+	acl, err := state.Acl()
 	if err != nil {
 		self.t.Fatal(err)
 	}
@@ -205,6 +270,32 @@ func (self *testMemberVaultWorld) awaitVault(devices ...*sidecar.Sidecar) sideca
 			}
 		}
 		return true, ""
+	})
+	return vaultId
+}
+
+// The first network's owner and their devices, whose clock goes pace times as fast as time does while something is awaited, which may take
+// limit by that clock.
+func (self *testUrFollowWorld) member(engines *enginenet.Engines, pace int, limit time.Duration) *testMemberVaultWorld {
+	network := self.networks[0]
+	return &testMemberVaultWorld{t: self.t, ctx: self.ctx, net: self.net, engines: engines, networkId: network.NetworkId(), memberId: network.Owner().MemberId,
+		pace: pace, limit: limit}
+}
+
+// The vault that the first network's owner has once devices of theirs stand, which make it and become its admins by themselves. A test that
+// made one of its own would have a second, whose writer files to the other. It takes writes.
+func (self *testUrFollowWorld) awaitVault(engines *enginenet.Engines, devices ...*sidecar.Sidecar) sidecar.Id {
+	self.t.Helper()
+	member := self.member(engines, 5, 2*time.Minute)
+	vaultId := member.awaitVault(devices...)
+	evs, err := urDaemonEvsClient(devices[0])
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	// its maker is its admin from the first statement on, before it has a key and takes a write
+	member.await("the vault takes writes", func() (bool, string) {
+		active, err := evs.Repo(vaultId).Activated(self.ctx)
+		return active, fmt.Sprint(err)
 	})
 	return vaultId
 }
@@ -345,6 +436,30 @@ func TestMemberPageAloneMakesTheVault(t *testing.T) {
 	world.awaitChat(second, run.RunId, "started in the browser")
 }
 
+// Owner decision 1180, end to end: the member's one other device lets a phone in and is gone before the phone ever ran,
+// so nothing gives the phone the vault's key. Their recovery code opens the vault there, and the chat is read, through
+// the clients the app opens and gkm's own service.
+func TestMemberVaultOpensByTheRecoveryCodeOnADeviceLetIn(t *testing.T) {
+	world, first := newTestMemberVaultWorld(t)
+	vaultId := world.awaitVault(first)
+	run := &sidecar.SessionRun{RunId: sidecar.NewId()}
+	world.say(first, run, "0000000a", "", "the delivery comes on Tuesday")
+	world.await("the chat in the vault", func() (bool, string) { return 0 < world.vaultRefCount(first, vaultId), "no ref" })
+	words := world.setCode(first)
+
+	phone := world.admit("phone", first, 0)
+	world.instances["first"].Close()
+	delete(world.instances, "first")
+	if _, err := phone.OpenMemberReplica(world.ctx); err != nil {
+		t.Fatal(err)
+	}
+	world.await("the code opens the vault", func() (bool, string) {
+		err := phone.OpenVaultWithCode(world.ctx, world.code(words), sidecar.SidecarActConfirmed)
+		return err == nil, fmt.Sprint(err)
+	})
+	world.awaitChat(phone, run.RunId, "the delivery comes on Tuesday")
+}
+
 // Each of a member's devices finds the vault gone at the same entry and makes one; one vault is left, and an entry
 // written meanwhile is in it.
 func TestMemberDevicesMakingAVaultAtOnceLeaveOne(t *testing.T) {
@@ -364,55 +479,63 @@ func TestMemberDevicesMakingAVaultAtOnceLeaveOne(t *testing.T) {
 	}
 }
 
-// A device that made the vault, or added itself, and was then removed as its admin stays out: at the next entries of
-// the network's log, and after its restart. The member's other device goes on as its admin.
+// The device that made the vault and was then removed as its admin stays out: at the next entries of the network's log,
+// and after its restart. The member's other device goes on as its admin.
 func TestMemberDeviceRemovedAsTheVaultsAdminStaysOut(t *testing.T) {
-	for _, removed := range []string{"first", "second"} {
-		world, first := newTestMemberVaultWorld(t)
-		devices := map[string]*sidecar.Sidecar{"first": first, "second": world.join("second", first, 0)}
-		vaultId := world.awaitVault(first, devices["second"])
-		other := map[string]string{"first": "second", "second": "first"}[removed]
-		removedId := devices[removed].Identity().SidecarId
-		if _, err := world.engines.PostStatement(world.ctx, devices[other], bridge.SignedType_SIGNED_REPO_ADMIN, func(header *bridge.StatementHeader) proto.Message {
-			return &protocol.RepoAdmin{
-				Header: header, RepoId: vaultId.Bytes(), SidecarId: removedId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_REMOVE,
-			}
-		}); err != nil {
-			t.Fatal(err)
+	testMemberRemovedAdminStaysOut(t, "first")
+}
+
+// The same of a device that added itself as an admin.
+func TestMemberDeviceThatAddedItselfRemovedAsTheVaultsAdminStaysOut(t *testing.T) {
+	testMemberRemovedAdminStaysOut(t, "second")
+}
+
+func testMemberRemovedAdminStaysOut(t *testing.T, removed string) {
+	t.Helper()
+	world, first := newTestMemberVaultWorld(t)
+	devices := map[string]*sidecar.Sidecar{"first": first, "second": world.join("second", first, 0)}
+	vaultId := world.awaitVault(first, devices["second"])
+	other := map[string]string{"first": "second", "second": "first"}[removed]
+	removedId := devices[removed].Identity().SidecarId
+	if _, err := world.engines.PostStatement(world.ctx, devices[other], bridge.SignedType_SIGNED_REPO_ADMIN, func(header *bridge.StatementHeader) proto.Message {
+		return &protocol.RepoAdmin{
+			Header: header, RepoId: vaultId.Bytes(), SidecarId: removedId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_REMOVE,
 		}
-		staysOut := func(when string) {
-			world.await("the removal at both devices", func() (bool, string) {
-				seen := fmt.Sprintf("%v and %v", world.vaults(devices[removed]), world.vaults(devices[other]))
-				return !slices.Contains(world.vaults(devices[removed])[vaultId], removedId) && !slices.Contains(world.vaults(devices[other])[vaultId], removedId), seen
-			})
-			tip, err := world.engines.Api().Tip(world.ctx, world.networkId)
-			if err != nil {
-				t.Fatal(err)
-			}
-			passes := 0
-			world.await("the removed admin's looks", func() (bool, string) {
-				passes += 1
-				return 20 <= passes, ""
-			})
-			after, err := world.engines.Api().Tip(world.ctx, world.networkId)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if after.GetVersion() != tip.GetVersion() {
-				t.Fatalf("%s, %s: the network's log went from %d to %d after its removal as the vault's admin", removed, when, tip.GetVersion(), after.GetVersion())
-			}
-			if adminIds := world.vaults(devices[other])[vaultId]; slices.Contains(adminIds, removedId) || !slices.Contains(adminIds, devices[other].Identity().SidecarId) {
-				t.Fatalf("%s, %s: the vault's admins are %v", removed, when, adminIds)
-			}
-		}
-		staysOut("running")
-		if err := world.instances[removed].Restart(); err != nil {
-			t.Fatal(err)
-		}
-		devices[removed] = world.instances[removed].Sidecar(world.networkId)
-		world.open(devices[removed])
-		staysOut("after its restart")
+	}); err != nil {
+		t.Fatal(err)
 	}
+	staysOut := func(when string) {
+		world.await("the removal at both devices", func() (bool, string) {
+			seen := fmt.Sprintf("%v and %v", world.vaults(devices[removed]), world.vaults(devices[other]))
+			return !slices.Contains(world.vaults(devices[removed])[vaultId], removedId) && !slices.Contains(world.vaults(devices[other])[vaultId], removedId), seen
+		})
+		tip, err := world.engines.Api().Tip(world.ctx, world.networkId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		passes := 0
+		world.await("the removed admin's looks", func() (bool, string) {
+			passes += 1
+			return 20 <= passes, ""
+		})
+		after, err := world.engines.Api().Tip(world.ctx, world.networkId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if after.GetVersion() != tip.GetVersion() {
+			t.Fatalf("%s, %s: the network's log went from %d to %d after its removal as the vault's admin", removed, when, tip.GetVersion(), after.GetVersion())
+		}
+		if adminIds := world.vaults(devices[other])[vaultId]; slices.Contains(adminIds, removedId) || !slices.Contains(adminIds, devices[other].Identity().SidecarId) {
+			t.Fatalf("%s, %s: the vault's admins are %v", removed, when, adminIds)
+		}
+	}
+	staysOut("running")
+	if err := world.instances[removed].Restart(); err != nil {
+		t.Fatal(err)
+	}
+	devices[removed] = world.instances[removed].Sidecar(world.networkId)
+	world.open(devices[removed])
+	staysOut("after its restart")
 }
 
 // A read_only device files nothing: not the vault, and not itself as its admin.
@@ -442,4 +565,91 @@ func TestMemberReadOnlyDeviceMakesNoVault(t *testing.T) {
 	if after.GetVersion() != tip.GetVersion() {
 		t.Fatalf("the network's log went from %d to %d with only a read_only device running", tip.GetVersion(), after.GetVersion())
 	}
+}
+
+// What the refusal of a device that only an admin let in tells the person to do, end to end in a Team: a member's laptop
+// is gone and the admin let their phone in, so the code opens nothing on it and says why. They sign out there, sign in
+// again and enter the 12 words, which lets the phone in as theirs and opens their vault with the chat in it.
+func TestMemberWhosePhoneAnAdminLetInSignsInAgainWithTheirCode(t *testing.T) {
+	world, admin := newTestMemberVaultWorld(t)
+	world.memberId = sidecar.NewId()
+	if _, err := world.engines.PostStatement(world.ctx, admin, bridge.SignedType_SIGNED_MEMBER_ADMIT, func(header *bridge.StatementHeader) proto.Message {
+		return &protocol.MemberAdmit{Header: header, MemberId: world.memberId.Bytes(), Role: bridge.MemberRole_MEMBER_ROLE_MEMBER}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// the devices from here on are the member's
+	world.engines.Api().SetTeamOwner(world.networkId, sidecar.NewId(), world.memberId)
+	laptop := world.join("laptop", admin, uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED))
+	vaultId := world.awaitVault(laptop)
+	run := &sidecar.SessionRun{RunId: sidecar.NewId()}
+	world.say(laptop, run, "0000000a", "", "the delivery comes on Tuesday")
+	world.await("the chat in the vault", func() (bool, string) { return 0 < world.vaultRefCount(laptop, vaultId), "no ref" })
+	words := world.setCode(laptop)
+
+	phone := world.admit("phone", admin, 0)
+	world.instances["laptop"].Close()
+	delete(world.instances, "laptop")
+	if _, err := phone.OpenMemberReplica(world.ctx); err != nil {
+		t.Fatal(err)
+	}
+	world.await("the refusal that says what to do", func() (bool, string) {
+		err := phone.OpenVaultWithCode(world.ctx, world.code(words), sidecar.SidecarActConfirmed)
+		if err == nil {
+			t.Fatal("the code opened the vault on a device that only an admin let in")
+		}
+		return sidecar.VaultCodeRefusal(err) == sidecar.VaultCodeNotApproved, err.Error()
+	})
+	world.during("signing out", func() error { return phone.Logout(world.ctx) })
+
+	_, again := world.device("phone signed in again", world.anchor)
+	if _, err := again.OpenMemberReplica(world.ctx); err != nil {
+		t.Fatal(err)
+	}
+	world.await("the code lets the phone in", func() (bool, string) {
+		progress, err := again.RecoverWithCode(world.ctx, world.code(words), sidecar.SidecarActConfirmed)
+		if err != nil {
+			return false, err.Error()
+		}
+		if progress.Phase == sidecar.SidecarRecoveryPending && !progress.ActivatesAfter.IsZero() {
+			t.Fatalf("a member who is no admin waits until %v", progress.ActivatesAfter)
+		}
+		return progress.Phase == sidecar.SidecarRecoveryAnchored && again.Admitted(), fmt.Sprintf("%+v", progress)
+	})
+	world.awaitChat(again, run.RunId, "the delivery comes on Tuesday")
+}
+
+// A device that has no key of the vault yet says that it waits for one when its person asks for their settings, and not
+// that nothing is set; once it has the key it shows them.
+func TestMemberSettingsWaitForTheVaultsKey(t *testing.T) {
+	world, first := newTestMemberVaultWorld(t)
+	vault := first.MemberReplica().Evs().Repo(world.awaitVault(first))
+	const model = "chutes-qwen3.8-27b-tee-medium"
+	world.await("the settings in the vault", func() (bool, string) {
+		_, err := vault.WritePaths(world.ctx, &sidecar.EvsWritePathsArgs{Writes: []*sidecar.EvsPathWrite{{
+			Path: sidecar.MemberHarnessConfigPath, Content: strings.NewReader(`{"version":1,"models":{"default":"` + model + `"}}`),
+		}}})
+		return err == nil, fmt.Sprint(err)
+	})
+	words := world.setCode(first)
+
+	phone := world.admit("phone", first, 0)
+	world.instances["first"].Close()
+	delete(world.instances, "first")
+	world.open(phone)
+	world.during("the settings without the key", func() error {
+		settings, err := phone.InferModelsSettings(world.ctx)
+		if sidecar.RecordVaultWaitingReason(err) == "" {
+			return fmt.Errorf("read as %+v, %v", settings, err)
+		}
+		return nil
+	})
+	world.await("the code opens the vault", func() (bool, string) {
+		err := phone.OpenVaultWithCode(world.ctx, world.code(words), sidecar.SidecarActConfirmed)
+		return err == nil, fmt.Sprint(err)
+	})
+	world.await("the settings with the key", func() (bool, string) {
+		settings, err := phone.InferModelsSettings(world.ctx)
+		return err == nil && settings.Default == model, fmt.Sprintf("%+v %v", settings, err)
+	})
 }

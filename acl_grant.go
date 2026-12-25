@@ -85,6 +85,7 @@ package sidecar
 import (
 	"bytes"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -136,6 +137,23 @@ type AclSpendCheckUnbuilt struct{}
 // ErrAclSpendCheckUnbuilt.
 func (self AclSpendCheckUnbuilt) Spendable(state *AclState, decision *StoredApprovalDecision, action *StoredCanonicalAction, spender Id, pin *bridge.AuthPin, now time.Time) error {
 	return ErrAclSpendCheckUnbuilt
+}
+
+// A check asked by a reader that may have none. An unbuilt check's decisions count as spent here, so that whatever else
+// refuses the statement still refuses it, and unbuilt is its answer once nothing did: only then does what the approval
+// came to rest on the next base (ConfigLog.applyEntry).
+type aclSpendAsk struct {
+	check   AclSpendCheck
+	unbuilt error
+}
+
+func (self *aclSpendAsk) Spendable(state *AclState, decision *StoredApprovalDecision, action *StoredCanonicalAction, spender Id, pin *bridge.AuthPin, now time.Time) error {
+	err := self.check.Spendable(state, decision, action, spender, pin, now)
+	if errors.Is(err, ErrAclSpendCheckUnbuilt) {
+		self.unbuilt = err
+		return nil
+	}
+	return err
 }
 
 // What a GrantActivate folds to.
@@ -233,7 +251,8 @@ func (self *AclState) CheckGrantActivate(statement *AclStatement, spendCheck Acl
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrConfigAuthority, err)
 	}
-	if err := self.grantQuorum(statement, match.Rule, body.ask, body.action, body.decisions, spendCheck); err != nil {
+	spends := &aclSpendAsk{check: spendCheck}
+	if err := self.grantQuorum(statement, match.Rule, body.ask, body.action, body.decisions, spends); err != nil {
 		return nil, err
 	}
 
@@ -248,6 +267,9 @@ func (self *AclState) CheckGrantActivate(statement *AclStatement, spendCheck Acl
 	}
 	if !aclRowsTakeAtom(self.rows, fold.atom) {
 		return nil, fmt.Errorf("%w: the rows hold %d atoms already", ErrConfigRule, aclRowsMaxAtomCount)
+	}
+	if spends.unbuilt != nil {
+		return nil, fmt.Errorf("%w: %w", ErrConfigAuthority, spends.unbuilt)
 	}
 	return &AclStatementVerdict{Signer: signer.id, grant: fold}, nil
 }
@@ -488,11 +510,13 @@ func (self *AclState) grantQuorum(statement *AclStatement, rule *protocol.AclReq
 	approvers := self.grantApprovers(rule, ask, now)
 	owner := self.harnessRequestOwner(rule, ask, now)
 	required := max(1, int(rule.GetApprovers()))
-	evidence := rule.GetEvidence()
-	if len(evidence) == 0 {
-		// the format's default, all three channels (§8.8's AclRequestRule)
-		evidence = []uint32{uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE), uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE),
-			uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS)}
+	evidence := spendRowsEvidence(rule.GetEvidence())
+	takes := func(channel protocol.ApprovalChannel) bool {
+		if channel == ApprovalChannelUnlock {
+			// one computer's word stands alone, as spendUnlockAlone has it
+			return required == 1 && len(decisions) == 1 && approvalUnlockListed(evidence)
+		}
+		return slices.Contains(evidence, channel)
 	}
 	adminOnly, touchedMemberIds := self.grantTouches(ask, action.Action, statement.TimeMs)
 	adminNeeded := adminOnly || 0 < len(touchedMemberIds)
@@ -505,7 +529,7 @@ func (self *AclState) grantQuorum(statement *AclStatement, rule *protocol.AclReq
 	for _, decision := range decisions {
 		body := decision.Decision
 		memberId := Id(body.GetApproverMemberId())
-		if !slices.Contains(evidence, body.GetChannel()) || body.GetNotAfterMillis()+aclDecisionSkewMs < statement.TimeMs ||
+		if !takes(protocol.ApprovalChannel(body.GetChannel())) || body.GetNotAfterMillis()+aclDecisionSkewMs < statement.TimeMs ||
 			slices.Contains(taken, memberId) {
 			continue
 		}

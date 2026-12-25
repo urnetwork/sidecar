@@ -22,7 +22,7 @@ func (self *EnclaveProvisioner) controlProvider(ctx context.Context, target Encl
 	if err != nil {
 		return "", err
 	}
-	current, b, err := enclaveAdmittedTarget(read.File, self.store.settings)
+	current, b, err := enclaveRemovalSubject(read.File, self.store.settings)
 	if err != nil || target != current || read.Version == 0 || len(read.PassedOver) != 0 || read.WriterSidecarId == (Id{}) {
 		return "", ErrEnclaveSettingsConflict
 	}
@@ -123,6 +123,15 @@ func (self *EnclaveProvisioner) bindLifecycle() {
 		}
 		return nil
 	}
+	if host, ok := self.EnclaveProvisionSource.(enclavePredecessorHost); ok {
+		lifecycle.settleStopped = func(ctx context.Context, target EnclaveLifecycleTarget) {
+			// The room is stopped whatever becomes of this. A revocation that can't be signed now is signed by the next
+			// start or a keeper's pass, and until then the incarnation can do nothing: its machine is gone.
+			if err := host.settlePredecessor(ctx, target); err != nil {
+				self.device.log.Infof("[enclave]the stopped incarnation keeps its admission for now: %s\n", err)
+			}
+		}
+	}
 	if prior.Revoke != nil {
 		lifecycle.Revoke = func(ctx context.Context, target EnclaveLifecycleTarget, key []byte) error {
 			provider, err := self.controlProvider(ctx, target)
@@ -149,7 +158,16 @@ func (self *EnclaveProvisioner) bindLifecycle() {
 			}
 			return prior.Destroy(ctx, target, key)
 		}
-		_, err = self.client.endRoom(ctx, target.EnclaveId, target.Incarnation, true)
+		// The machine to remove is the broker's newest, which a start that was never admitted can have put after target.
+		view, err := self.client.Get(ctx, target.EnclaveId)
+		if err != nil {
+			return err
+		}
+		if view.Incarnation < target.Incarnation {
+			return ErrEnclaveSettingsConflict
+		}
+		_, err = self.client.endRoom(ctx, target.EnclaveId, view.Incarnation, true)
 		return err
 	}
+	lifecycle.unplacedEnd = self.endUnplaced
 }

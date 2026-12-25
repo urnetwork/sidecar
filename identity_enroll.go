@@ -121,10 +121,16 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 			return fmt.Errorf("%w: not with --replace, as ephemeral, or on a keychain that reaches a disk", ErrSidecarEnrollAttested)
 		}
 	}
+	if credential.FirstEphemeral && (!credential.Ephemeral || credential.Replace || attested != nil || !self.instance.memoryOnly()) {
+		return ErrSidecarEnrollFirstEphemeral
+	}
 
 	self.enrollLock.Lock()
 	defer self.enrollLock.Unlock()
 	knownNetworkId := self.enrolledNetworkId()
+	if document := self.instance.currentDocument(); credential.FirstEphemeral && (knownNetworkId != nil || document == nil || len(document.NetworkRecords) != 0) {
+		return ErrSidecarEnrollFirstEphemeral
+	}
 	startingOver := self.isStartingOver(knownNetworkId)
 	allowStartOver := startingOver && !credential.Replace && !credential.Ephemeral && attested == nil
 	if startingOver && !allowStartOver {
@@ -158,6 +164,19 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 			previous = record
 			defer previous.keys.erase()
 			previousByJwt, _ = loadSidecarByJwt(secrets)
+			if anchor != nil {
+				// the device keeps its own anchor, which a later invite's only has to agree with, before anything is sent
+				recorded, err := readSidecarAnchor(secrets)
+				switch {
+				case err == nil:
+					if err := recorded.Check(anchor.GenesisSha256, recorded.Head); err != nil {
+						return err
+					}
+					anchor = nil
+				case !errors.Is(err, ErrSidecarStoreAbsent):
+					return err
+				}
+			}
 		case !errors.Is(err, ErrSidecarNoIdentity):
 			// locked, failed or lost: create nothing (D-CORE-15)
 			return err
@@ -216,15 +235,21 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 		return err
 	}
 	enrollApi := self.sidecarApi.withByJwt(result.ByClientJwt)
-	// keeps nothing, removes the new client best effort, and answers cause
+	// keeps nothing, removes the new client best effort, and answers cause, with what is left where the removal failed
 	abandon := func(cause error) error {
 		if err := enrollApi.RemoveClient(ctx, result.ClientId); err != nil {
 			self.log.Warningf("[identity]an abandoned enrollment's client was not removed: %s", err)
+			networkId, _, _ := sidecarJwtClient(result.ByClientJwt)
+			return &SidecarEnrollLeftError{NetworkId: networkId, ClientId: result.ClientId, NetworkName: sidecarTokenNetworkName(result.ByClientJwt), Cause: cause}
 		}
 		return cause
 	}
 	if !result.AdminRefused {
 		return abandon(ErrSidecarEnrollNotAdminRefused)
+	}
+	if credential.FirstEphemeral && result.Close == "" {
+		// api answers a close code with an ephemeral device alone
+		return abandon(ErrSidecarEnrollFirstEphemeral)
 	}
 	networkId, tokenClientId, ok := sidecarJwtClient(result.ByClientJwt)
 	if !ok || tokenClientId != result.ClientId {
@@ -280,7 +305,7 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 		},
 		keys: keys, binding: signedBinding, byJwt: result.ByClientJwt, readerKeySeed: readerKeySeed,
 		anchor: anchor, replace: credential.Replace, knownNetwork: knownNetworkId != nil,
-		startingOver: startingOver, allowStartOver: allowStartOver,
+		startingOver: startingOver, allowStartOver: allowStartOver, holdsStart: credential.HoldsStart,
 	})
 	if err != nil {
 		if errors.Is(err, ErrSidecarStartOverCommitPending) {
@@ -331,7 +356,8 @@ func (self *Sidecar) checkEnrollable(credential *SidecarEnrollCredential) error 
 	case SidecarStateOnline, SidecarStateOffline:
 		// a paired sidecar re-enrolls while it runs: ur login unpairs it, a top-level client as the next generation,
 		// and a host re-pairs it (§5.8's unpair row, CORE-M8-02)
-		if !self.Paired() {
+		// one that started its network goes back to its host's child the same way (identity_network_start.go)
+		if !self.Paired() && (credential.MintChild == nil || self.NetworkStart() != SidecarNetworkStartReturn) {
 			return ErrSidecarEnrolled
 		}
 	case SidecarStateLocked:
@@ -347,7 +373,7 @@ func (self *Sidecar) checkEnrollable(credential *SidecarEnrollCredential) error 
 	if self.instance.networkRestored(self.enrolledNetworkId()) && !credential.Replace {
 		return ErrSidecarRestored
 	}
-	if stores := self.hostCredentialStores(); 0 < len(stores) {
+	if stores := self.hostCredentialStores(); 0 < len(stores) && !credential.paired {
 		// D-TRUST-3: ur refuses to enroll beside a readable network credential
 		return ErrSidecarHostCredentialStore
 	}

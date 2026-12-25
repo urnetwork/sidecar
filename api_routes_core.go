@@ -16,6 +16,7 @@ package sidecar
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -399,6 +400,30 @@ func (self *SidecarApi) Bind(ctx context.Context, signedBinding []byte) (int64, 
 	return reply.Generation, nil
 }
 
+// POST /network/member-invite-join's body.
+type sidecarMemberInviteJoinWire struct {
+	InviteId  Id     `json:"invite_id"`
+	SidecarId Id     `json:"sidecar_id"`
+	Mac       []byte `json:"mac"`
+}
+
+// POST /network/member-invite-join (§7.5): hands api this device's join MAC, which the inviting device alone can check.
+// api takes it for the caller's own bound sidecar, member and network, and a repeat answers alike. A refusal is a
+// *SidecarApiError.
+func (self *SidecarApi) MemberInviteJoin(ctx context.Context, inviteId Id, sidecarId Id, mac []byte) error {
+	route := "POST /network/member-invite-join"
+	if inviteId == (Id{}) || sidecarId == (Id{}) || len(mac) != sha256.Size {
+		return fmt.Errorf("sidecar api %s: %w", route, ErrSidecarApiArgs)
+	}
+	return self.sendJson(ctx, &sidecarApiRequest{
+		route:     route,
+		operation: "member_invite_join",
+		method:    "POST",
+		url:       self.settings.ApiUrl + "/network/member-invite-join",
+		bearer:    true,
+	}, &sidecarMemberInviteJoinWire{InviteId: inviteId, SidecarId: sidecarId, Mac: mac}, &struct{}{})
+}
+
 // What api holds about one sidecar's identity (§5.15), never its user_id. All of it is unverified:
 // a binding counts only once VerifySidecarIdentityBinding checks it and its identity key against the
 // caller's pin, so api stays untrusted.
@@ -415,6 +440,9 @@ type SidecarIdentityRecord struct {
 	// A page of the sidecar's stored bindings, newest first, at most 64 a page
 	// (plan-CORE-client-to-sidecar-lookup); empty from a client_id lookup.
 	Bindings [][]byte
+	// The name the device gave itself, untrusted text; empty for none, from a client_id lookup, and for a device of
+	// another network, whose answer leaves it out.
+	DeviceName string
 	// Whether every client bound to the sidecar is gone, as a holder's reaps ask (§7.9's tick row): false from an api
 	// that does not say it, for a sidecar with no binding and from a client_id lookup.
 	ClientsGone bool
@@ -429,6 +457,7 @@ type sidecarIdentityReply struct {
 	Status            string   `json:"status"`
 	Binding           []byte   `json:"binding"`
 	Bindings          [][]byte `json:"bindings"`
+	DeviceName        string   `json:"device_name,omitempty"`
 	ClientsGone       bool     `json:"clients_gone,omitempty"`
 }
 
@@ -538,6 +567,7 @@ func sidecarIdentityRecordOf(route string, sidecarId Id, reply *sidecarIdentityR
 		Status:            reply.Status,
 		Binding:           reply.Binding,
 		Bindings:          reply.Bindings,
+		DeviceName:        reply.DeviceName,
 		ClientsGone:       reply.ClientsGone,
 	}, nil
 }

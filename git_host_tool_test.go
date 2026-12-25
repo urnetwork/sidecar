@@ -26,6 +26,8 @@ type testGitHostPerson struct {
 	readyErr error
 	// while a card is up, nil for nothing
 	onCard func()
+	// commits that asked for the person's name
+	wants int
 	// how each answered action ended, by its bytes: the real gate answers the same action from it
 	ended map[string]*SidecarOutcome
 }
@@ -43,6 +45,11 @@ func (self *testGitHostPerson) Ready(ctx context.Context, address *GitHostAddres
 
 func (self *testGitHostPerson) Place(address *GitHostAddress) gitStorePlace {
 	return &gitStoreOsPlace{directory: filepath.Join(self.root, gitHostStoreName(address.Name())+".git")}
+}
+
+// See gitHostSource.
+func (self *testGitHostPerson) WantPerson() {
+	self.wants += 1
 }
 
 // Puts the repository on the list with the key the others have.
@@ -117,6 +124,28 @@ func newTestGitHostTool(t *testing.T) (*gitTestToolWorld, *testGitHostPerson, *t
 	return world, person, source
 }
 
+// A card for a repository on a host of the person's own says the path the host is sent, where the name leaves some of it
+// out. On a host of the release's table every spelling is one repository, so the card has the name alone.
+func TestGitToolOutsideHostPath(t *testing.T) {
+	for address, line := range map[string]string{
+		"git@git.own.example:/srv/app.git": "Path /srv/app.git", "git@git.own.example:srv/app.git": "Path srv/app.git",
+		"git@git.own.example:srv/app": "", "git@code.example:acme/private.git": "",
+	} {
+		world, person, _ := newTestGitHostTool(t)
+		person.says = func(SidecarActionKind, string) bool { return false }
+		if text, details := world.git("clone", address); details.ExitCode == 0 || len(person.cards) != 1 {
+			t.Errorf("%s: %d cards, %q", address, len(person.cards), text)
+			continue
+		}
+		if lines := strings.Split(person.cards[0], "\n"); line != "" && !slices.Contains(lines, line) || line == "" && strings.Contains(person.cards[0], "\nPath ") {
+			t.Errorf("%s: the card says %q", address, person.cards[0])
+		}
+		if noted := person.world.server.noted(); len(noted) != 0 {
+			t.Errorf("%s: a refused repository's host heard %q", address, noted)
+		}
+	}
+}
+
 // An agent clones, commits as the person, and pushes: one card for the push, none for a repository on the list, and
 // the host has the commit.
 func TestGitToolOutsideHost(t *testing.T) {
@@ -151,6 +180,20 @@ func TestGitToolOutsideHost(t *testing.T) {
 	}
 	if text, details := world.git("-C", "app", "status", "--branch", "-s"); details.ExitCode != 0 || text != "## main...origin/main\n" {
 		t.Errorf("%q", text)
+	}
+}
+
+// A person who puts the repository on their list themselves, instead of saying yes, withdraws the request: the call that
+// waits goes on by the list, and nothing of theirs was answered for them.
+func TestGitToolOutsideHostAddedInstead(t *testing.T) {
+	world, person, _ := newTestGitHostTool(t)
+	person.says = func(SidecarActionKind, string) bool {
+		access := person.world.authority.access
+		access.Repositories = append(access.Repositories, &GitHostRepository{Address: GitHostAddress{User: "git", Host: "code.example", Path: "acme/private.git"}, KeyId: access.Repositories[0].KeyId})
+		return false
+	}
+	if text, details := world.git("clone", "git@code.example:acme/private.git"); details.ExitCode != 0 || len(person.cards) != 1 {
+		t.Fatalf("%s\n%q", text, person.cards)
 	}
 }
 
@@ -388,14 +431,19 @@ func TestGitToolPersonIsTheAuthor(t *testing.T) {
 
 // Without the person's name nothing is committed for an outside host, and the agent is told what is missing.
 func TestGitToolOutsideHostNoPerson(t *testing.T) {
-	world, _, _ := newTestGitHostTool(t)
+	world, person, _ := newTestGitHostTool(t)
 	world.git("clone", "git@code.example:acme/app.git")
 	world.write("app/README.md", "two\n")
 	for want, personErr := range map[string]error{"which aren't set": nil, "can't be read right now": errors.New("offline")} {
 		world.tool.personOf = func(ctx context.Context) (*GitPerson, error) { return nil, personErr }
 		if text, details := world.git("-C", "app", "commit", "-am", "Second"); details.ExitCode == 0 || !strings.Contains(text, want) {
 			t.Errorf("%s", text)
+		} else if asked := strings.Contains(text, "The person is asked for them now"); asked != (personErr == nil) {
+			t.Errorf("a name that is missing for %v: %s", personErr, text)
 		}
+	}
+	if person.wants != 1 {
+		t.Errorf("the person was asked %d times", person.wants)
 	}
 }
 

@@ -116,6 +116,9 @@ type MailRepos struct {
 	createdMailboxIds     map[Id]Id
 	createdMailConfig     *Id
 	createdScopeConfigIds map[Id]Id
+	// the RepoDelete this process filed of each repo it replaced, whose row the state may not show yet
+	// (mail_repos_unfinished.go)
+	replacedRepoIds map[Id]Id
 	// mailboxes this device was or is an admin of, by the rows, the store or this process's own RepoAdmin
 	adminFiledRepoIds map[Id]bool
 }
@@ -150,6 +153,7 @@ func newMailRepos(evs mailReposEvs, args *MailReposArgs) *MailRepos {
 		createToken:           make(chan struct{}, 1),
 		createdMailboxIds:     map[Id]Id{},
 		createdScopeConfigIds: map[Id]Id{},
+		replacedRepoIds:       map[Id]Id{},
 		adminFiledRepoIds:     map[Id]bool{},
 	}
 }
@@ -229,7 +233,7 @@ func (self *MailRepos) Mailbox(memberId Id) (Id, bool) {
 	if err != nil {
 		return Id{}, false
 	}
-	repoId, _, found := mailRepoOfKind(state, protocol.RepoKind_REPO_KIND_MAILBOX, func(repo *protocol.AclRepo) bool {
+	repoId, _, found := self.standing(state, protocol.RepoKind_REPO_KIND_MAILBOX, func(repo *protocol.AclRepo) bool {
 		return mailRepoOwnedBy(repo, memberId)
 	})
 	return repoId, found
@@ -276,7 +280,7 @@ func (self *MailRepos) MailConfigRepo() (Id, bool) {
 	if err != nil {
 		return Id{}, false
 	}
-	repoId, _, found := mailRepoOfKind(state, protocol.RepoKind_REPO_KIND_MAILCFG, mailRepoNetworkConfig)
+	repoId, _, found := self.standing(state, protocol.RepoKind_REPO_KIND_MAILCFG, mailRepoNetworkConfig)
 	return repoId, found
 }
 
@@ -317,17 +321,24 @@ func (self *MailRepos) holdsKey(ctx context.Context, repoId Id) (bool, error) {
 	return key != nil, nil
 }
 
+// Nil where this device holds a key of the repo. ErrMailConfigUnseated only where gkm answered that it was given none:
+// a gkm that can't be reached says nothing of the key, and answers its own error.
+func (self *MailRepos) keyStands(ctx context.Context, repoId Id) error {
+	if self.gkm == nil {
+		return ErrMailConfigUnseated
+	}
+	key, err := self.gkm.CurrentRepoKey(ctx, repoId)
+	switch {
+	case errors.Is(err, ErrGkmKeyMissing) || err == nil && key == nil:
+		return ErrMailConfigUnseated
+	default:
+		return err
+	}
+}
+
 // Whether this device created repo: its sidecar signed the earliest standing admin row, its own.
 func (self *MailRepos) created(repo *protocol.AclRepo) bool {
-	createdAt := mailRepoCreatedAt(repo)
-	for _, admin := range repo.GetAdmins() {
-		if !AclRepoAdminStands(admin) || admin.GetAt() != createdAt {
-			continue
-		}
-		adminId, err := IdFromBytes(admin.GetSidecarId())
-		return err == nil && adminId == self.sidecarId
-	}
-	return false
+	return mailRepoCreator(repo) == self.sidecarId
 }
 
 // Whether this device is a consented device of memberId that may write: not read_only, parked or suspended.
@@ -362,7 +373,8 @@ func (self *MailRepos) createOrResume(ctx context.Context, args *EvsCreateRepoAr
 
 // The member's mailbox, created when the log holds none (D-MAIL-6): by a consented device of that member that is
 // not read_only, else ErrMailReposNotConsented. A mailbox this device created and did not finish keying is taken up
-// again; another device's is answered as it stands, this device waiting for its seat in it.
+// again; another device's is answered as it stands, this device waiting for its seat in it, or left unfinished
+// (Unfinished).
 func (self *MailRepos) EnsureMailbox(ctx context.Context, memberId Id) (*EvsRepo, error) {
 	if memberId == (Id{}) {
 		return nil, fmt.Errorf("%w: no member", ErrMailReposInvalid)
@@ -382,11 +394,11 @@ func (self *MailRepos) EnsureMailbox(ctx context.Context, memberId Id) (*EvsRepo
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		if repoId, ok := self.createdMailboxIds[memberId]; ok {
-			return &repoId
+			return mailRepoRemembered(state, &repoId)
 		}
 		return nil
 	}()
-	repoId, repo, found := mailRepoOfKind(state, protocol.RepoKind_REPO_KIND_MAILBOX, func(repo *protocol.AclRepo) bool {
+	repoId, repo, found := self.standing(state, protocol.RepoKind_REPO_KIND_MAILBOX, func(repo *protocol.AclRepo) bool {
 		ownerMemberId, err := IdFromBytes(repo.GetOwnerMemberId())
 		return err == nil && ownerMemberId == memberId
 	})
@@ -426,9 +438,9 @@ func (self *MailRepos) EnsureMailConfig(ctx context.Context) (*EvsRepo, error) {
 	remembered := func() *Id {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return self.createdMailConfig
+		return mailRepoRemembered(state, self.createdMailConfig)
 	}()
-	repoId, repo, found := mailRepoOfKind(state, protocol.RepoKind_REPO_KIND_MAILCFG, mailRepoNetworkConfig)
+	repoId, repo, found := self.standing(state, protocol.RepoKind_REPO_KIND_MAILCFG, mailRepoNetworkConfig)
 	if found {
 		if !self.created(repo) {
 			return self.evs.Repo(repoId), nil

@@ -63,7 +63,11 @@ func (self *harnessAgent) compactAhead(ctx context.Context, selection *InferCata
 	}
 	if self.ahead == nil {
 		if overflow {
-			return errHarnessNothingToCompact
+			return ErrHarnessNothingToCompact
+		}
+		if self.lostSummary != nil {
+			// the run goes on uncompacted, until the model refuses its length or the person says to summarize again
+			return nil
 		}
 		_, keep := harnessWorkingBudget(self.harness.settings, selection.Entry)
 		cut := harnessCompactionCut(nodes, keep)
@@ -104,8 +108,12 @@ func (self *harnessAgent) compactAhead(ctx context.Context, selection *InferCata
 	}
 	self.cancelAhead()
 	if pending.err != nil {
+		self.lostSummary = inferMaybeChargedOf(pending.err)
+		if overflow && self.lostSummary != nil {
+			return pending.err
+		}
 		if overflow {
-			return errHarnessNothingToCompact
+			return ErrHarnessNothingToCompact
 		}
 		return nil
 	}

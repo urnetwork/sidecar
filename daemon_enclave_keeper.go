@@ -8,6 +8,7 @@ package sidecar
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -23,6 +24,9 @@ type daemonEnclaveKeeper struct {
 	interval time.Duration
 	passLock sync.Mutex
 	attempts map[Id]daemonEnclaveAttempt
+	// The passes to wait between two reads of a directory that holds no enclave: most members have none.
+	idlePassCount int
+	idle          atomic.Bool
 }
 
 // The caller holds the registry lock. This only registers a component.
@@ -32,14 +36,18 @@ func (self *Daemon) addEnclaveKeeperLocked(network Id, device *Sidecar) error {
 		return nil
 	}
 	settings := device.settings.Enclave
-	if settings.Client == nil || settings.Client.Provision == nil {
+	if settings.Client == nil || settings.Client.Provision == nil && !settings.Client.Rooms {
+		return nil
+	}
+	if _, ok := device.leg.(*sidecarConnectLeg); !ok {
+		// it runs no generation, so no pass could ever be due
 		return nil
 	}
 	if self.closed || self.ctx == nil || self.ctx.Err() != nil || settings.UnreachableAfter <= 0 || device.clock == nil {
 		return ErrDaemonRegistration
 	}
 	ctx, cancel := context.WithCancel(self.ctx)
-	keeper := &daemonEnclaveKeeper{daemon: self, device: device, network: network, ctx: ctx, cancel: cancel, interval: settings.UnreachableAfter}
+	keeper := &daemonEnclaveKeeper{daemon: self, device: device, network: network, ctx: ctx, cancel: cancel, interval: settings.UnreachableAfter, idlePassCount: 12}
 	remove, err := device.AddComponent(keeper)
 	if err != nil {
 		cancel()
@@ -93,7 +101,11 @@ func (self *daemonEnclaveKeeper) Attach(env *SidecarEnv) error {
 		defer unwatch()
 		for ctx.Err() == nil {
 			self.pass(ctx, identity)
-			stopTimer := self.device.clock.AfterFunc(self.interval, signal)
+			interval := self.interval
+			if self.idle.Load() {
+				interval *= time.Duration(self.idlePassCount)
+			}
+			stopTimer := self.device.clock.AfterFunc(interval, signal)
 			select {
 			case <-ctx.Done():
 			case <-wake:
@@ -176,7 +188,10 @@ func (self *daemonEnclaveKeeper) pass(ctx context.Context, identity *SidecarIden
 		defer client.launchLock.Unlock()
 		return !client.closed && client.launch != nil && client.launch.lifecycle == lifecycle
 	}
-	_ = lifecycle.Housekeep(context.WithValue(ctx, enclaveHousekeepKey{}, &enclaveHousekeepProof{live: live, claim: self.claim}))
+	// a directory that couldn't be read whole says nothing of how many it holds
+	count := -1
+	_ = lifecycle.Housekeep(context.WithValue(ctx, enclaveHousekeepKey{}, &enclaveHousekeepProof{live: live, claim: self.claim, count: &count}))
+	self.idle.Store(count == 0)
 }
 
 // Revoke and start are separate effects on one incarnation. Hold an

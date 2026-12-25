@@ -27,6 +27,9 @@
 //	         an island's among them once a store indexer has gathered it. A share whose versions do not read as one
 //	         unbroken, unrevoked line naming one host is left out: it registers nothing. A version whose body does not
 //	         read could be any share's revocation, so it refuses the read
+//	audience the same line says whom a share is for: any URnetwork account only while each of its versions says so and
+//	         the first was written under an approval, else the network's members, for good. Two devices that narrow a
+//	         share apart fork its line, which stays the members' share
 //
 // ProgramShareServer (program_share_serve.go, PROG-M13-16) registers the hosts and serves the shares CommunityShares
 // reads. What this does not do yet, since what it sits on is not built: arm a schedule's timer and start its run
@@ -334,6 +337,9 @@ type ProgramCommunityShare struct {
 	EntryId Id
 	// The version's body, unrevoked, its host a share host's.
 	Body *protocol.ProgramShareBody
+	// Whom its whole line shares the graph and the file with (programCommunityShareLine), which no single version says:
+	// ProgramShareAudienceAnyone or ProgramShareAudienceTeam.
+	Audience uint32
 }
 
 // What a serving device reads of the vault's active shares (PROG-M13-16's server).
@@ -357,23 +363,26 @@ func (self *ProgramStore) CommunityShares(ctx context.Context) (*ProgramCommunit
 	if err != nil {
 		return nil, err
 	}
-	versions := []*programCommunityShareVersion{}
+	catalog := &programShareCatalog{}
 	err = reader.viewSynced(ctx, vaultId, nil, func(log *recordReadLog) {
 		if log == nil {
 			return
 		}
-		for _, entry := range log.ordered {
+		for _, entry := range log.shownWithLock() {
 			if entry.Kind() != RecordKindProgramShare || entry.State == RecordEntryForked || entry.State == RecordEntryLost {
 				continue
 			}
-			version := &programCommunityShareVersion{entryId: entry.EntryId}
+			version := &programShareVersion{
+				entryId: entry.EntryId, actionId: bytes.Clone(entry.Header.Header.GetActionId()),
+				pushTimeMillis: entry.PushTimeMillis, unchecked: entry.Right != RecordEntryRightJudged,
+			}
 			if entry.State == RecordEntryLive && !entry.BodyInvalid && len(entry.Body) != 0 {
 				body := &protocol.ProgramShareBody{}
 				if proto.Unmarshal(entry.Body, body) == nil {
 					version.body = body
 				}
 			}
-			versions = append(versions, version)
+			catalog.versions = append(catalog.versions, version)
 		}
 	})
 	if err != nil {
@@ -382,32 +391,37 @@ func (self *ProgramStore) CommunityShares(ctx context.Context) (*ProgramCommunit
 	if err := self.checkReadVault(ctx, vaultId); err != nil {
 		return nil, err
 	}
-	heads, err := programCommunityActiveShares(versions)
+	line, _ := catalog.lines()
+	heads, err := programCommunityActiveShares(line)
 	if err != nil {
 		return nil, err
 	}
+	stops := catalog.stops()
 	shares := &ProgramCommunityShares{Shares: []*ProgramCommunityShare{}, FromCache: cached}
 	for _, head := range heads {
+		if stops[string(head.version.body.GetShareId())] != nil {
+			// a version not judged, a withdrawal it may be, is newer: served to nobody until the program is shared again
+			continue
+		}
 		shares.Shares = append(shares.Shares, &ProgramCommunityShare{
-			EntryId: head.entryId, Body: proto.Clone(head.body).(*protocol.ProgramShareBody),
+			EntryId: head.version.entryId, Body: proto.Clone(head.version.body).(*protocol.ProgramShareBody), Audience: head.audience,
 		})
 	}
 	return shares, nil
 }
 
-// One kind-60 version as read.
-type programCommunityShareVersion struct {
-	entryId Id
-	// nil where the version is erased or expired, or its body does not read
-	body *protocol.ProgramShareBody
+// One active share as its versions read together: the version its page serves, and whom the share is for.
+type programCommunityShareHead struct {
+	version  *programShareVersion
+	audience uint32
 }
 
 // The newest versions of the shares whose versions read as one unbroken line naming one host, none revoked, by share
-// id. A version whose body does not read could be any share's revocation, so it refuses the whole read
-// (ErrProgramStandingHistoryUnproved), as a schedule's does; a share whose line forks, breaks, loops or changes host
-// is left out.
-func programCommunityActiveShares(versions []*programCommunityShareVersion) ([]*programCommunityShareVersion, error) {
-	entries := map[Id]*programCommunityShareVersion{}
+// id, each with the audience its line gives. A version whose body does not read could be any share's revocation, so it
+// refuses the whole read (ErrProgramStandingHistoryUnproved), as a schedule's does; a share whose line breaks, loops or
+// changes host is left out, and so is one that forks into anything but narrowings (programCommunityShareHeadOf).
+func programCommunityActiveShares(versions []*programShareVersion) ([]*programCommunityShareHead, error) {
+	entries := map[Id]*programShareVersion{}
 	replaced := map[Id]int{}
 	broken := map[string]bool{}
 	for _, version := range versions {
@@ -427,58 +441,105 @@ func programCommunityActiveShares(versions []*programCommunityShareVersion) ([]*
 			replaced[recordIdOf(prior)]++
 		}
 	}
-	// a version replaced twice is a branch, which could hide a revocation
-	for id, count := range replaced {
-		if version := entries[id]; count != 1 && version != nil {
-			broken[programCommunityShareKey(version.body.GetShareId())] = true
+	// a version another share's replaces is no line's
+	for _, version := range entries {
+		if prior := entries[recordIdOf(version.body.GetReplaces())]; prior != nil && !bytes.Equal(prior.body.GetShareId(), version.body.GetShareId()) {
+			broken[programCommunityShareKey(prior.body.GetShareId())] = true
 		}
 	}
-	heads := map[string][]*programCommunityShareVersion{}
+	heads := map[string][]*programShareVersion{}
 	for id, version := range entries {
 		if replaced[id] == 0 {
 			key := programCommunityShareKey(version.body.GetShareId())
 			heads[key] = append(heads[key], version)
 		}
 	}
-	active := []*programCommunityShareVersion{}
+	active := []*programCommunityShareHead{}
 	for key, shareHeads := range heads {
-		if broken[key] || len(shareHeads) != 1 {
+		if broken[key] {
 			continue
 		}
-		if _, ok := programCommunityShareLine(entries, shareHeads[0], len(entries)); ok {
-			active = append(active, shareHeads[0])
+		if head := programCommunityShareHeadOf(entries, shareHeads); head != nil {
+			active = append(active, head)
 		}
 	}
-	slices.SortFunc(active, func(a *programCommunityShareVersion, b *programCommunityShareVersion) int {
-		return bytes.Compare(a.body.GetShareId(), b.body.GetShareId())
+	slices.SortFunc(active, func(a *programCommunityShareHead, b *programCommunityShareHead) int {
+		return bytes.Compare(a.version.body.GetShareId(), b.version.body.GetShareId())
 	})
 	return active, nil
 }
 
-// A share's line from its head back to its first version: its host, and false where the line breaks, turns to another
-// share or host, or holds a revocation.
-func programCommunityShareLine(entries map[Id]*programCommunityShareVersion, head *programCommunityShareVersion, limit int) (string, bool) {
+// A share as heads, its versions that none replaces, read together; nil where it is served to no one. One head is its
+// line's. Several are the acts of devices that did not see each other's: where each line comes from the same first
+// version and says the same share apart from its audience, those acts narrowed it, each to the members, so it is the
+// members'. Any other branch could hide a revocation, and serves no one.
+func programCommunityShareHeadOf(entries map[Id]*programShareVersion, heads []*programShareVersion) *programCommunityShareHead {
+	var share *programCommunityShareHead
+	var first *programShareVersion
+	for _, head := range heads {
+		lineFirst, audience, ok := programCommunityShareLine(entries, head, len(entries))
+		switch {
+		case !ok:
+			return nil
+		case share == nil:
+			share, first = &programCommunityShareHead{version: head, audience: audience}, lineFirst
+			continue
+		case lineFirst != first || !programCommunityShareSame(head.body, share.version.body):
+			return nil
+		}
+		share.audience = ProgramShareAudienceTeam
+		// the same one on every device, whatever order the versions came in
+		if bytes.Compare(head.entryId[:], share.version.entryId[:]) < 0 {
+			share.version = head
+		}
+	}
+	return share
+}
+
+// Whether two versions say the same share apart from which version each replaces and its audience.
+func programCommunityShareSame(a *protocol.ProgramShareBody, b *protocol.ProgramShareBody) bool {
+	plain := func(body *protocol.ProgramShareBody) *protocol.ProgramShareBody {
+		copied := proto.Clone(body).(*protocol.ProgramShareBody)
+		copied.Replaces, copied.Audience = nil, 0
+		return copied
+	}
+	return proto.Equal(plain(a), plain(b))
+}
+
+// A share's line from its head back to its first version, and the audience it gives, false where the line breaks, turns
+// to another share or host, or holds a revocation. The audience is any URnetwork account only while every version says
+// so and the first names the approval it was written under: a version that says anything else, or nothing, as one
+// written before the field or by a device that does not know it, makes the share the members' for good, so no later
+// version widens it.
+func programCommunityShareLine(entries map[Id]*programShareVersion, head *programShareVersion, limit int) (*programShareVersion, uint32, bool) {
 	host := head.body.GetHost()
 	if !strings.HasPrefix(host, programCommunityHostPrefix) {
-		return "", false
+		return nil, 0, false
 	}
+	audience := ProgramShareAudienceAnyone
 	version := head
 	for range limit {
 		body := version.body
 		if body.GetRevokedMillis() != 0 || body.GetHost() != host || !bytes.Equal(body.GetShareId(), head.body.GetShareId()) {
-			return "", false
+			return nil, 0, false
+		}
+		if body.GetAudience() != ProgramShareAudienceAnyone {
+			audience = ProgramShareAudienceTeam
 		}
 		prior := body.GetReplaces()
 		if len(prior) == 0 {
-			return host, true
+			if len(version.actionId) == 0 {
+				audience = ProgramShareAudienceTeam
+			}
+			return version, audience, true
 		}
 		version = entries[recordIdOf(prior)]
 		if version == nil {
-			return "", false
+			return nil, 0, false
 		}
 	}
 	// a cycle has no first version
-	return "", false
+	return nil, 0, false
 }
 
 // A share id as a map key.

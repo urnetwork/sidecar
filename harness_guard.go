@@ -15,6 +15,8 @@
 //	harness config  evs_write and evs_delete on a vault's harness/ path (QD-104)
 //	editor draft    every access to the person’s drafts in their vault
 //	session leases  vault claims, including the attached session directory, are private to the daemon (QD-2094, QD-2166)
+//	go apps         every access to what the person allowed their Go apps and how those run, in their vault
+//	                (DESIGN-COMPUTE §58.6): an agent that wrote there would allow its own
 //	mailbox vault   every evs and search call on a mailbox's vault/ family, its directory and shards as well as its
 //	                entries (QD-673)
 //	inbox settings  the member's private preferences in the mailbox (QD-1727)
@@ -148,6 +150,7 @@ const (
 	harnessGuardRowHostStatus      = "host status"
 	harnessGuardRowOffers          = "session offers"
 	harnessGuardRowLeases          = "session leases"
+	harnessGuardRowGoApps          = "go apps"
 	harnessGuardRowMailboxVault    = "mailbox vault"
 	harnessGuardRowInboxSettings   = "inbox settings"
 	harnessGuardRowRecipients      = "recipients"
@@ -306,6 +309,12 @@ var harnessGuardRows = []harnessGuardRow{
 		refuses: func(target *harnessGuardTarget) bool {
 			return target.Kind == harnessTargetRepo && target.RepoKind == protocol.RepoKind_REPO_KIND_VAULT &&
 				(harnessGuardFamily(target.Path, "session-claims") || harnessGuardFamily(path.Clean("/"+target.Path), "/session-claims"))
+		},
+	},
+	{
+		refusal: newHarnessGuardRefusal(harnessGuardRowGoApps, "what a Go app may do is the person's alone: they say so in the app"),
+		refuses: func(target *harnessGuardTarget) bool {
+			return target.Kind == harnessTargetRepo && target.RepoKind == protocol.RepoKind_REPO_KIND_VAULT && GoAppProtectedPath(target.Path)
 		},
 	},
 	{

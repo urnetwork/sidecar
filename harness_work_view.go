@@ -22,12 +22,16 @@ type HarnessAgentState struct {
 	RunActivity     *HarnessRunActivity   `json:"run_activity,omitempty"`
 	Task            string                `json:"task,omitempty"`
 	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
+	// Which of them are the person's own (§55.6).
+	HarnessPersonal *HarnessTunedSettings `json:"harness_personal,omitempty"`
 	Agent           string                `json:"agent"`
 	Name            string                `json:"name"`
 	Model           string                `json:"model,omitempty"`
 	Strength        HarnessStrength       `json:"harness,omitempty"`
 	Run             string                `json:"run"`
 	Running         bool                  `json:"running"`
+	// its last prompt ended with the process that ran it, and nothing goes on until the person says so (harness_cut_off.go)
+	CutOff bool `json:"cut_off,omitempty"`
 	// read untrusted content, so its sends wait for the person (§7.8)
 	Tainted bool `json:"tainted"`
 	// the context's tokens and the model's window: the session pill's share and the Compact screen's figure
@@ -49,12 +53,14 @@ func (self *Harness) AgentStates(ctx context.Context) []*HarnessAgentState {
 			RunActivity:     activity,
 			Task:            HarnessAgentTask(agent),
 			HarnessSettings: HarnessAgentSettings(agent),
+			HarnessPersonal: HarnessAgentPersonalSettings(agent),
 			Agent:           agent.Id().String(),
 			Name:            agent.Name(),
 			Model:           HarnessAgentModel(agent),
 			Strength:        HarnessAgentStrength(agent),
 			Run:             agent.Run().Id().String(),
 			Running:         agent.Running(),
+			CutOff:          HarnessAgentCutOff(agent),
 			Tainted:         agent.Run().Tainted(),
 			ContextTokens:   tokens,
 			ContextWindow:   window,

@@ -84,7 +84,9 @@ func harnessJobReadCall(ctx context.Context, tool *harnessAgentTool, call *Harne
 	view.Result = harnessJobLines(view.Result, in.From, in.Lines)
 	result, err := harnessJobResult(view, untrusted)
 	if err == nil && (view.Status == "done" || view.Status == "stopped") {
-		caller.jobs.consume(view.Job)
+		if caller.jobs.consume(view.Job) != nil {
+			result.resultOf = []string{view.Call}
+		}
 	}
 	return result, err
 }
@@ -110,6 +112,18 @@ func harnessJobStopCall(ctx context.Context, tool *harnessAgentTool, call *Harne
 		return nil, err
 	}
 	return harnessJobResult(view, untrusted)
+}
+
+// Stops every job that has not ended, its output so far kept.
+func (self *harnessJobs) stop() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, job := range self.idJobs {
+		if job.result == nil {
+			job.stopped = true
+			job.cancel()
+		}
+	}
 }
 
 // Observe and optionally stop one job under its owner's lock.
@@ -200,6 +214,7 @@ func (self *harnessJobs) wait(ctx context.Context, caller *harnessAgent, callId 
 			if err == nil {
 				for _, view := range result.Settled {
 					self.consume(view.Job)
+					answer.resultOf = append(answer.resultOf, view.Call)
 				}
 			}
 			return answer, err

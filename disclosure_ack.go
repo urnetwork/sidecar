@@ -238,7 +238,8 @@ func (self *ComputeDisclosureAcks) record(ctx context.Context, args *ComputeDisc
 		return err
 	}
 	testHookBarrier("disclosure.ack.write.before", args.Id)
-	_, err = store.Update(ctx, &MemberHarnessConfigUpdateArgs{Origin: args.Origin, HarnessAncestor: args.HarnessAncestor}, change)
+	saving := &harnessSaving{save: HarnessSaveDisclosure, accepts: harnessSaveProvider(args.Id), content: fmt.Appendf(nil, "%s@%d", args.Id, args.Version)}
+	_, err = store.Update(ctx, (&MemberHarnessConfigUpdateArgs{Origin: args.Origin, HarnessAncestor: args.HarnessAncestor}).of(saving), change)
 	if errors.Is(err, ErrHarnessConfigRefused) {
 		return fmt.Errorf("%w: %w", ErrDisclosureAckRefused, err)
 	}
@@ -260,7 +261,7 @@ type ComputeDisclosureShown struct {
 
 // Returns the current verified snapshot if it carries the exact version, revision and locale shown.
 func (self *ComputeDisclosureRegistry) checkShown(shown ComputeDisclosureShown) (*computeDisclosureSnapshot, error) {
-	snapshot, err := self.current()
+	snapshot, err := self.currentFor(shown.Id)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrDisclosureChanged, err)
 	}

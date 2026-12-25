@@ -4,7 +4,11 @@
 // authorize execution, even when the person chooses Finish (§36.7).
 package sidecar
 
-import "context"
+import (
+	"context"
+	"maps"
+	"slices"
+)
 
 // A decision can land during File. Attach the thread or close it on the spot.
 func (self *harnessAgent) fileParkedThreads(ctx context.Context) {
@@ -20,7 +24,7 @@ func (self *harnessAgent) fileParkedThreads(ctx context.Context) {
 			Kind: ThreadKindWork, What: ThreadWhatParkedCall, Source: harnessThreadSourceOf(self.run.Id(), self.id, self),
 			State: ThreadStateOpen, WaitsOn: ThreadWaitsOnPerson, Found: true,
 			Title: "Action waiting for your decision", Why: "The run ended while an action was waiting.",
-			Next: "Review the request or drop this action.", Where: ThreadWhere{Message: view.Id.String()},
+			Next: "Review the request or drop this action.", Where: ThreadWhere{Message: view.Id.String(), ApprovalIds: pending.asked(view)},
 		}
 		filing, err := threads.store.File(ctx, &ThreadFileArgs{Thread: thread, Source: RecordSourceObserved})
 		if err != nil {
@@ -28,9 +32,6 @@ func (self *harnessAgent) fileParkedThreads(ctx context.Context) {
 			continue
 		}
 		version := filing.Version
-		if version.Flagged {
-			continue
-		}
 		id := version.Thread.Id
 		pending.stateLock.Lock()
 		entry := pending.agents[self.id][view.Id]
@@ -46,53 +47,84 @@ func (self *harnessAgent) fileParkedThreads(ctx context.Context) {
 	}
 }
 
-// A decision is evidence of settlement. It never claims successful execution.
-func (self *harnessParkedCalls) closeThread(id Id) {
+// A decision is evidence of settlement. It never claims successful execution. Answers the thread as it then stands, nil
+// where it can't be read.
+func (self *harnessParkedCalls) closeThread(id Id) *ThreadVersion {
 	if id == (Id{}) || self.harness.threads == nil {
-		return
+		return nil
 	}
 	store := self.harness.threads.store
 	ctx, cancel := context.WithTimeout(context.Background(), store.Settings().EndCheckTimeout)
 	defer cancel()
 	close := &ThreadClose{By: ThreadCloserEvidence, AtMillis: store.Now().UnixMilli(), Evidence: ThreadEvidenceSettled,
-		Text: "The request is no longer waiting."}
-	if _, err := store.Close(ctx, id, ThreadStateFinished, close, RecordSourceObserved); err != nil {
-		self.harness.log.Warningf("[harness]the decided action's thread did not close: %v", err)
-	}
-}
-
-// Only the person's Drop on a matching trusted thread can withdraw an action.
-func (self *harnessParkedCalls) dropThread(version *ThreadVersion) {
-	thread := version.Thread
-	if self == nil || version.Flagged || thread.Kind != ThreadKindWork || thread.What != ThreadWhatParkedCall ||
-		thread.State != ThreadStateDropped || thread.Close == nil || thread.Close.By != ThreadCloserPerson ||
-		thread.Source.AgentId == nil || thread.Source.RunId == nil {
-		return
-	}
-	id, err := ParseId(thread.Where.Message)
+		Text: harnessParkedSettled}
+	version, err := store.Close(ctx, id, ThreadStateFinished, close, RecordSourceObserved)
 	if err != nil {
-		return
+		self.harness.log.Warningf("[harness]the decided action's thread did not close: %v", err)
+		return nil
 	}
-	self.withdraw(*thread.Source.AgentId, *thread.Source.RunId, id, thread.Id)
+	return version
 }
 
-// Withdraw an action still waiting. A signed approval cancellation has
-// its own confirmation boundary. Cancel outside the registry lock.
-func (self *harnessParkedCalls) withdraw(agentId, runId, id, threadId Id) bool {
+// Every request a parked call waited on, the newest last.
+func (self *harnessParkedCalls) asked(view *HarnessParkedCall) []Id {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if entry := self.agents[view.AgentId][view.Id]; entry != nil {
+		return slices.Clone(entry.approvalIds)
+	}
+	return threadApprovalIds(nil, []Id{view.ApprovalId})
+}
+
+// Whether a call of the agent still waits on the request.
+func (self *harnessParkedCalls) waitsOn(agentId, approvalId Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, entry := range self.agents[agentId] {
+		if entry.view.ApprovalId == approvalId && (entry.view.Outcome == "" || entry.view.Outcome == HarnessParkedChanged) {
+			return true
+		}
+	}
+	return false
+}
+
+// Withdraw an action still waiting. Answers every request it waited on, nil where no such call is held here, for the
+// caller to take back, and whether it is withdrawn, now or before. Cancel outside the registry lock.
+func (self *harnessParkedCalls) withdraw(agentId, runId, id Id) ([]Id, bool) {
 	self.stateLock.Lock()
 	entry := self.agents[agentId][id]
-	if entry == nil || entry.view.RunId != runId || entry.executing ||
-		threadId != (Id{}) && entry.threadId != threadId ||
+	if entry == nil || entry.view.RunId != runId {
+		self.stateLock.Unlock()
+		return nil, false
+	}
+	approvalIds := append([]Id{}, entry.approvalIds...)
+	if withdrawn := entry.view.Outcome == HarnessParkedWithdrawn; withdrawn || entry.executing ||
 		entry.view.Outcome != "" && entry.view.Outcome != HarnessParkedChanged {
 		self.stateLock.Unlock()
-		return false
+		return approvalIds, withdrawn
 	}
 	entry.view.Outcome = HarnessParkedWithdrawn
 	view, cancel := entry.view, entry.cancel
 	self.stateLock.Unlock()
 	cancel()
 	self.emit(agentId, newHarnessParkedEvent(HarnessEventCallResumed, &view))
-	return true
+	return approvalIds, true
+}
+
+// Withdraws every call of a stopped agent that still waits, and ends one that runs again now.
+func (self *harnessParkedCalls) stop(agentId Id) {
+	if self == nil {
+		return
+	}
+	self.stateLock.Lock()
+	entries := slices.Collect(maps.Values(self.agents[agentId]))
+	self.stateLock.Unlock()
+	for _, entry := range entries {
+		// the ids of an entry never change
+		if _, withdrawn := self.withdraw(agentId, entry.view.RunId, entry.view.Id); !withdrawn {
+			entry.cancel()
+		}
+	}
 }
 
 // Recheck after acquiring the invocation keys. A late approval cannot

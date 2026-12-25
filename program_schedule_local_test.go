@@ -30,11 +30,36 @@ func TestScheduledLocalDaemonRegistration(t *testing.T) {
 	if _, err := device.FollowConfig(nil); err != nil {
 		t.Fatal(err)
 	}
+	if device.RunsProgramSchedules() {
+		t.Fatal("runs schedules that no daemon hosts")
+	}
 	remove, err := daemon.HostLocalProgramSchedules(network)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer remove()
+	if !device.RunsProgramSchedules() {
+		t.Fatal("does not say that it runs its schedules")
+	}
+	pageRuns := func(tagged bool) bool {
+		t.Helper()
+		world := newTestProgramListWorld()
+		world.tagged = tagged
+		program := world.program("Report", "writer")
+		list := world.list(t)
+		if page, err := list.Show(t.Context(), program.Id); err != nil || page.RunsSchedules {
+			t.Fatal("a list of no sidecar runs schedules", err)
+		}
+		list.app = device
+		page, err := list.Show(t.Context(), program.Id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page.RunsSchedules
+	}
+	if !pageRuns(false) || pageRuns(true) {
+		t.Fatal("the page of the person alone says that the schedules run here")
+	}
 	if duplicate, err := daemon.HostLocalProgramSchedules(network); err == nil || duplicate != nil {
 		t.Fatal("two schedule hosts")
 	}
@@ -49,4 +74,50 @@ func TestScheduledLocalDaemonRegistration(t *testing.T) {
 	if err := device.localProgramScheduleHost().CheckModel(run.bind(t.Context()), model); !errors.Is(err, ErrProgramScheduleRefused) {
 		t.Fatal("accepted a claim without the current runner", err)
 	}
+	remove()
+	if device.RunsProgramSchedules() {
+		t.Fatal("runs schedules after its host is gone")
+	}
+	if pageRuns(false) {
+		t.Fatal("the page says that the schedules run after their host is gone")
+	}
+}
+
+// An app that runs its Sidecar itself has no daemon: the Sidecar hosts its
+// own schedules once its config follower runs, one host at a time, until it
+// is told to stop or closes.
+func TestScheduledAppSidecarRegistration(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	device := newTestRunningSidecar(t, instance, &enrollment.networkId, testSidecarSettings(newTestSidecarPlatform()))
+	refused := func(why string) {
+		t.Helper()
+		if remove, err := device.HostLocalProgramSchedules(); remove != nil || err == nil {
+			t.Fatal(why, err)
+		}
+	}
+	refused("hosted schedules with no config follower")
+	if _, err := device.FollowConfig(nil); err != nil {
+		t.Fatal(err)
+	}
+	remove, err := device.HostLocalProgramSchedules()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !device.RunsProgramSchedules() {
+		t.Fatal("does not say that it runs its schedules")
+	}
+	refused("two schedule hosts")
+	remove()
+	if device.RunsProgramSchedules() {
+		t.Fatal("runs schedules after its host is gone")
+	}
+	if remove, err = device.HostLocalProgramSchedules(); err != nil {
+		t.Fatal("not hosted again", err)
+	}
+	defer remove()
+	device.Close()
+	if device.RunsProgramSchedules() {
+		t.Fatal("runs schedules after it closed")
+	}
+	refused("hosted schedules on a closed Sidecar")
 }

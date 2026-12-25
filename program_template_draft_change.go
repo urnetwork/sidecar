@@ -34,7 +34,7 @@ func (self *Program) canChangeTemplateDrafts() bool {
 // A running, waiting or unknown outcome is never evidence of an idle schedule.
 func templateDraftIdle(outcome string) bool {
 	switch outcome {
-	case "", ProgramScheduleCompleted, ProgramScheduleStopped, ProgramScheduleSkippedLate, ProgramScheduleSkippedLimit:
+	case "", ProgramScheduleCompleted, ProgramScheduleStopped, ProgramScheduleInterrupted, ProgramScheduleSkippedLate, ProgramScheduleSkippedLimit:
 		return true
 	}
 	return false
@@ -334,7 +334,7 @@ func (self *ProgramStanding) changeTemplateDrafts(ctx context.Context, request *
 		if err := store.checkReadVault(ctx, change.selection.vaultId); err != nil {
 			return nil, err
 		}
-		ref, err := store.Put(ctx, &ProgramPutArgs{Program: change.proposed, Replaces: &change.version.EntryId, Source: RecordSourceApprover, Confirmed: true, NoPending: true})
+		ref, err := store.Put(ctx, &ProgramPutArgs{Program: change.proposed, Replaces: &change.version.EntryId, Source: RecordSourceApprover, Confirmed: true, NoPending: true, save: HarnessSaveProgram})
 		if err != nil {
 			return nil, err
 		}

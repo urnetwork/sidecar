@@ -16,8 +16,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -147,6 +149,21 @@ func TestMailSubmitSendOutsideWaitsOnTheGate(t *testing.T) {
 	}
 	if _, runs := world.gate.counts(); runs != runsBefore+1 || len(parts.snapshot()) != 1 {
 		t.Fatalf("the retry ran %d effects in all, %d deposits", runs-runsBefore, len(parts.snapshot()))
+	}
+}
+
+// What may already have been done reaches the gate with the action, so that only a person who is told of it lets the send go.
+func TestMailSubmitSendHandsTheGateAnEarlierSend(t *testing.T) {
+	world, _, _ := newMailSendTestWorld(t)
+	testMailSubmitHold(world.gate, true)
+	draft := testMailSubmitDraft()
+	draft.Action.earlier = &ApprovalEarlierAct{Began: time.UnixMilli(1), Evidence: protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_NO_RESULT}
+	pending := (*ApprovalPendingError)(nil)
+	if _, err := world.client.SubmitSend(t.Context(), draft); !errors.As(err, &pending) {
+		t.Fatalf("a send to an outside recipient while the gate holds it: %v", err)
+	}
+	if held := world.gate.lastAction(); held.earlier != draft.Action.earlier {
+		t.Fatalf("the gate is told of %+v", held.earlier)
 	}
 }
 
@@ -456,7 +473,7 @@ func TestMailSubmitSendActionIsTheDrafts(t *testing.T) {
 func TestMailSubmitSendPreviewCutsAtARune(t *testing.T) {
 	args := &MailSendArgs{Subject: "Grüße", Text: strings.Repeat("日本", 1000)}
 	for _, maxByteCount := range []int{1, 2, 3, 4, 17, 18, 19, 20, 64, 2 * 1024} {
-		preview := mailSendPreview(args, maxByteCount)
+		preview := mailSendPreviewOf(args).preview(maxByteCount)
 		if maxByteCount < len(preview) || !utf8.ValidString(preview) {
 			t.Errorf("a preview within %d bytes is %d bytes, valid %t", maxByteCount, len(preview), utf8.ValidString(preview))
 		}
@@ -464,7 +481,7 @@ func TestMailSubmitSendPreviewCutsAtARune(t *testing.T) {
 			t.Errorf("a preview cut at %d bytes has no mark: %q", maxByteCount, preview)
 		}
 	}
-	if whole := mailSendPreview(&MailSendArgs{Subject: "s", Text: "t"}, 64); whole != "Subject: s\n\nt" {
+	if whole := mailSendPreviewOf(&MailSendArgs{Subject: "s", Text: "t"}).preview(64); whole != "Subject: s\n\nt" {
 		t.Errorf("a short preview reads %q", whole)
 	}
 

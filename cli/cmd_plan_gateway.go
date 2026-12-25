@@ -1,6 +1,6 @@
 // ur plan gateway turns a particular desktop harness's access to a personal
 // plan on or off. A human reads the risk and confirms on the controlling tty.
-package main
+package cli
 
 import (
 	"context"
@@ -24,7 +24,8 @@ func init() {
 
 // Host the method on network daemons only.
 func urPlanGatewayMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
-	if _, ok := target.(*urDaemonNetwork); !ok {
+	running, ok := target.(*urDaemonNetwork)
+	if !ok {
 		return nil
 	}
 	methods := sidecar.DaemonPlanMethods()
@@ -34,7 +35,7 @@ func urPlanGatewayMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		}
 		handler := method.Handler
 		method.Handler = func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-			if urConnectionsUnderHarness(ctx, call) {
+			if urConnectionsUnderHarness(ctx, call) || urSupportUnderHarness(ctx, running.daemon, call) {
 				return nil, errUrConnectionsUnderHarness
 			}
 			return handler(ctx, call)

@@ -101,6 +101,8 @@ type ConfigProjection struct {
 	// Only the private follower read uses sealed scratch in place of Entries and Rows.
 	// Public projection readers continue to return independent byte slices.
 	index configProjectionIndex
+	// Whether index held an entry when finish closed it.
+	finishedEntries bool
 }
 
 // A fully framed, immutable local page. The follower holds the page through
@@ -117,6 +119,7 @@ type configProjectionIndex interface {
 // accompanies any read or application error.
 func (self *ConfigProjection) finish(err error) error {
 	if self != nil && self.index != nil {
+		self.finishedEntries = self.index.EntryCount() != 0
 		closeErr := self.index.Close()
 		self.index = nil
 		self.SignedGenesis = nil
@@ -133,6 +136,19 @@ func (self *ConfigProjection) entryCount() int {
 		return self.index.EntryCount()
 	}
 	return len(self.Entries)
+}
+
+// Whether the page says that the log ends at pin, once its entries, if any, are applied: it names pin as its tip, or it
+// holds no entry and names none, as api's page and a store's do where nothing is newer. A page that held entries and
+// names no tip says nothing of where the log ends, and neither does one that says More. finish may have closed it.
+func (self *ConfigProjection) endsAt(pin *bridge.AuthPin) bool {
+	if self.More {
+		return false
+	}
+	if self.Tip == nil {
+		return self.entryCount() == 0 && !self.finishedEntries
+	}
+	return proto.Equal(self.Tip, pin)
 }
 
 // A single verbatim object in an allocation the applying log may keep.
@@ -241,6 +257,9 @@ type ConfigClientSettings struct {
 	// rows of its current and previous bases: member devices on §18.4's desktop and CLI hosts. False keeps the 1 MiB
 	// and its pin, and a restart reads the rest from api, held to that pin.
 	RetainFullTail bool
+	// The fewest entries a start's replay of a head's records applies between two times it keeps how far it is, for a
+	// start that is stopped to go on (config_records_saved.go): 1,024, about a second's.
+	ReplaySaveEntryCount uint64
 	// The log's own tunables; nil for DefaultConfigLogSettings.
 	LogSettings *ConfigLogSettings
 	// Where refusals, forks and failed reads are logged, ids only (I-13). Nil is the leg's default.
@@ -255,6 +274,7 @@ func DefaultConfigClientSettings() *ConfigClientSettings {
 		RetryInterval:          10 * time.Second,
 		MaxPagesPerFollow:      64,
 		RetainedEntryByteCount: 1024 * 1024,
+		ReplaySaveEntryCount:   1024,
 	}
 }
 
@@ -327,6 +347,8 @@ type ConfigClient struct {
 	unconfirmedTip atomic.Pointer[ConfigState]
 	// under followLock: the follow running now read that log to its end
 	unconfirmedRead bool
+	// how far a start's replay of the head's records has come, nil outside one (StartProgress)
+	startProgress atomic.Pointer[ConfigStartProgress]
 	// the fork a start met, nil until one does (QD-1209): held beside the logs, since a start publishes nothing, the
 	// first only, and set by the follower alone (holdStartFork)
 	startFork atomic.Pointer[ConfigForkError]
@@ -360,6 +382,8 @@ type ConfigClient struct {
 	heldVetoes [][]byte
 	// the records this device's writer left out of the heads it pushed (config_records_in_force.go), oldest first
 	leftOut []*ConfigLeftOutRecord
+	// what this client's starts took from a base's rows (config_records_evidence.go), oldest first
+	decided []*ConfigBaseDecided
 	// where a reader that started at a base began, which entry callbacks fire after
 	startBase uint64
 	// while joining, a channel closed once the keychain next takes a generation of the config repo (watchConfigKey),
@@ -407,7 +431,10 @@ func (self *ConfigClient) ConfirmedWriter() *ConfigWriter {
 
 // A config head this device verified at a base.
 type configVerifiedHead struct {
-	configVersion   uint64
+	configVersion uint64
+	// the base it was checked at (ConfigHeadCheck.baseChain): it stands for a start at that base alone, whose rows were
+	// held to the head's records
+	baseChain       [sha256.Size]byte
 	settings        *protocol.ServiceSettings
 	recoveryBodies  map[Id]*configRecoveryBody
 	recoveryKnown   bool
@@ -572,13 +599,12 @@ func (self *ConfigClient) ReadUnconfirmedState(ctx context.Context) (*ConfigStat
 	return nil, err
 }
 
-// Notes the end of a rows-only follow, whose last page was last. A page with nothing past the log's pin names no tip, by api
-// as by a store: nothing is newer, so the log ends at the pin.
+// Notes the end of a rows-only follow, whose last page was last.
 func (self *ConfigClient) noteUnconfirmedTip(last *ConfigProjection) {
 	log := self.unconfirmed.Load()
 	var state *ConfigState
-	if log != nil && !last.More && self.WithheldSince().IsZero() && self.Fork() == nil {
-		if reached := log.State(); last.Tip == nil && last.entryCount() == 0 || proto.Equal(last.Tip, reached.Pin()) {
+	if log != nil && self.WithheldSince().IsZero() && self.Fork() == nil {
+		if reached := log.State(); last.endsAt(reached.Pin()) {
 			state = reached
 		}
 	}
@@ -880,11 +906,11 @@ func (self *ConfigClient) uncover() {
 }
 
 // Mints the coverage at the end of a confirmed follow whose last page said no More: on the confirmed log, held by no
-// fork, not withheld, at exactly the tip that page claims, which reaches every position any page advertised, a hint
-// read before it named and the floor. Anything else ends it.
+// fork, not withheld, at exactly where that page ends the log (endsAt), which reaches every position any page
+// advertised, a hint read before it named and the floor. Anything else ends it.
 func (self *ConfigClient) cover(last *ConfigProjection) {
 	log := self.configLog.Load()
-	if last == nil || last.More || log == nil || log.rowsOnly || self.Fork() != nil {
+	if last == nil || log == nil || log.rowsOnly || self.Fork() != nil {
 		self.uncover()
 		return
 	}
@@ -892,7 +918,7 @@ func (self *ConfigClient) cover(last *ConfigProjection) {
 	pin := state.Pin()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if !self.withheldSince.IsZero() || pin.GetVersion() == 0 || !proto.Equal(last.Tip, pin) ||
+	if !self.withheldSince.IsZero() || pin.GetVersion() == 0 || !last.endsAt(pin) ||
 		pin.GetVersion() < max(self.advertised, self.readHinted, self.floor.GetVersion()) {
 		self.coverage = configClientCoverage{}
 		return
@@ -903,6 +929,23 @@ func (self *ConfigClient) cover(last *ConfigProjection) {
 // Whether the newest confirmed follow's terminal page covered exactly this log at exactly this state. Under stateLock.
 func (self *ConfigClient) coveredWithLock(log *ConfigLog, state *ConfigState) bool {
 	return log != nil && state != nil && self.coverage.log == log && self.coverage.state == state
+}
+
+// The state this client holds where the newest follow covered it, so that what it does not hold does not stand in the
+// network's log either: nil while no follow covers it, while api withholds or names a newer position, and past a fork.
+// Safe for concurrent use.
+func (self *ConfigClient) CoveredState() *ConfigState {
+	log := self.configLog.Load()
+	if log == nil || log.rowsOnly || self.Fork() != nil {
+		return nil
+	}
+	state := log.State()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if !self.withheldSince.IsZero() || !self.coveredWithLock(log, state) || state.n < max(self.hinted, self.floor.GetVersion()) {
+		return nil
+	}
+	return state
 }
 
 // Records, before a page applies, what it says lies past this device: a failed read, a page that says More and a tip
@@ -1371,20 +1414,29 @@ func (self *ConfigClient) start(ctx context.Context, log *ConfigLog, projection 
 		self.starting.Store(started)
 		defer self.starting.Store(nil)
 	}
+	if refused := self.refusedBase.Load(); refused != nil && refused.N < first {
+		// the log begins past the base this device refused, so it can't show another entry there
+		fork := refused.fork()
+		self.onApplyError(started, fork)
+		self.startFork.CompareAndSwap(nil, fork)
+		return nil, nil, fork
+	}
 	atBase := first != 1
 	if atBase && log != nil {
 		// fell behind api's retention point: the old pin is the floor, and the restart's anchor links it
 		floor = log.Pin()
 	}
 	refused := func(err error) error {
-		if hold := (&ConfigForkError{}); errors.As(err, &hold) && hold.Held() {
+		fork := &ConfigForkError{}
+		if errors.As(err, &fork) && fork.Held() {
 			// a start at a base this release cannot read holds there, with upgrade_required and no fork alarm
-			self.raiseUpgradeRequired(hold)
+			self.raiseUpgradeRequired(fork)
 			return err
 		}
 		if atBase && (errors.Is(err, ErrConfigFork) || errors.Is(err, ErrConfigRunRefused) || errors.Is(err, ErrConfigBelowPin)) {
 			self.log.Errorf("[config]%s a start at api's newest base refused: %v", self.args.NetworkId, err)
-			self.emit(SidecarEvent{Kind: SidecarEventHeadAlarm, HeadAlarm: SidecarHeadAlarmFork, Evidence: [2][]byte{configPinBytes(floor), nil}})
+			self.emit(SidecarEvent{Kind: SidecarEventHeadAlarm, HeadAlarm: SidecarHeadAlarmFork, SidecarId: fork.BaseSignerId,
+				Evidence: [2][]byte{configPinBytes(floor), nil}})
 		}
 		return err
 	}
@@ -1795,7 +1847,7 @@ func (self *configClientRowsSource) checkHead(check configHeadVerification) (*Co
 		return nil, fmt.Errorf("%w: a config_head_sha256 of %d bytes", ErrConfigHeadMismatch, len(headSha256))
 	}
 	if check.Previous == nil {
-		if verified := self.client.verifiedHead(headSha256, check.Header.GetConfigVersion()); verified != nil {
+		if verified := self.client.verifiedHead(headSha256, check.Header.GetConfigVersion(), check.baseChain); verified != nil {
 			needsRecovery := false
 			if !verified.recoveryKnown {
 				rows := check.anchorRows
@@ -1826,7 +1878,16 @@ func (self *configClientRowsSource) checkHead(check configHeadVerification) (*Co
 	if err != nil {
 		return nil, err
 	}
+	if check.records != nil {
+		check.records.ctx, check.records.progress = self.ctx, self.client.noteStartProgress
+		defer self.client.startProgress.Store(nil)
+		self.client.keepReplay(check.records)
+	}
 	facts, err := checkConfigBase(head, check, check.CompileRows)
+	if check.records != nil && (!errors.Is(err, ErrConfigHeadUnavailable) || errors.Is(err, errConfigReplaySaved)) {
+		// it came to an end, or the kept one is of no use
+		self.client.dropReplay()
+	}
 	if errors.Is(err, ErrConfigCompileUnavailable) {
 		// no acl compile is registered (C-05): this reader cannot judge the base, which withholds it, never a fork
 		return nil, fmt.Errorf("%w: %w", ErrConfigHeadUnavailable, err)
@@ -1834,28 +1895,47 @@ func (self *configClientRowsSource) checkHead(check configHeadVerification) (*Co
 	if err != nil {
 		return nil, err
 	}
-	self.client.rememberHead(headSha256, check.Header.GetConfigVersion(), facts, true)
+	self.client.rememberHead(headSha256, check.Header.GetConfigVersion(), check.baseChain, facts, true)
+	self.client.keepDecided(facts.decided)
 	self.client.localHead.Store(&configClientLocalHead{version: check.Header.GetConfigVersion(), chain: [sha256.Size]byte(headSha256), head: head})
 	return facts, nil
 }
 
-// A head this device verified at configVersion, nil for none.
-func (self *ConfigClient) verifiedHead(headSha256 []byte, configVersion uint64) *configVerifiedHead {
+// How far a start's replay of the head's records has come, for a page that shows it.
+type ConfigStartProgress struct {
+	// The entries applied so far, and how many there are.
+	Done  uint64
+	Total uint64
+}
+
+func (self *ConfigClient) noteStartProgress(done uint64, total uint64) {
+	self.startProgress.Store(&ConfigStartProgress{Done: done, Total: total})
+}
+
+// The replay under way, nil for none: a start at a base this device hasn't checked before applies every entry of the
+// network's log (config_records_replay.go), which takes a while for a long one.
+func (self *ConfigClient) StartProgress() *ConfigStartProgress {
+	return self.startProgress.Load()
+}
+
+// A head this device verified at configVersion, for a base with the digest baseChain; nil for none.
+func (self *ConfigClient) verifiedHead(headSha256 []byte, configVersion uint64, baseChain [sha256.Size]byte) *configVerifiedHead {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	verified := self.verifiedHeads[[sha256.Size]byte(headSha256)]
-	if verified == nil || verified.configVersion != configVersion {
+	if verified == nil || verified.configVersion != configVersion || verified.baseChain != baseChain {
 		return nil
 	}
 	return verified
 }
 
 // Remembers a head this device verified, keeping only those its current and previous bases name once more land.
-func (self *ConfigClient) rememberHead(headSha256 []byte, configVersion uint64, facts *ConfigHeadFacts, recoveryKnown bool) {
+func (self *ConfigClient) rememberHead(headSha256 []byte, configVersion uint64, baseChain [sha256.Size]byte, facts *ConfigHeadFacts, recoveryKnown bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.verifiedHeads[[sha256.Size]byte(headSha256)] = &configVerifiedHead{
 		configVersion:               configVersion,
+		baseChain:                   baseChain,
 		settings:                    facts.Settings,
 		versioningRules:             facts.VersioningRules,
 		recoveryBodies:              facts.recoveryBodies,

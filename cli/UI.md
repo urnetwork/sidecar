@@ -208,6 +208,101 @@ ur login --device [--network=<name>] [--replace]
   key alone, and nothing ur prints holds the token or the device code.
 - An issuer that offers no device sign-in is refused, naming it.
 
+## ur devices and ur approve device (§5.6; decision 1232)
+
+```text
+ur devices                          the member's devices that are in, this one first, then the ones that wait
+ur approve device <sidecar_id>      lets in a phone or a computer of the same member that waits
+```
+
+- A device that was set up and that no device let in yet is listed as `waits to be let in, set up <time>`, under the
+  name it says it has. The server lists these for the member's own devices alone. Without the server the rest is listed
+  still, and a line on stderr says that these can't be. `ur approve` lists them too, below what already asks here.
+- `ur approve device` asks on /dev/tty, never through MCP. It prints the safety number, to be compared with the one the
+  waiting device shows, the name it says it has, and what a yes gives: a device of the person's own like this one.
+- The computer that waits shows its own number: `ur login` prints it once the daemon has read the network's log, and `ur
+  status` under the network until a device lets it in, each with who can do that. `ur login` waits at most 15 s for it.
+  `ur connect --token` prints it on a terminal; with its output elsewhere it goes on at once.
+- Nothing tells a browser's page from a computer here, so it also names `ur approve browser <sidecar_id>`, which asks
+  with the page's own access.
+
+## ur login --invite and ur admin members invite (§7.5)
+
+```text
+ur admin members invite <email> [--role=<role>] [--expire-days=<days>] [--network=<name>] [--device]
+                                    an Owner's or Admin's: makes the invite and prints its link, once
+ur login --invite='<link>'          joins that team, and asks for this device to be let in
+```
+
+- The inviting device must be in, since it is the one that can check the link and let the person's first device in. It
+  is asked first, so a device that may not makes no invite. The command names its network, so a sign-in to another one
+  is refused.
+- The link's part after `#` is added on this device and goes to no server. The daemon seals what it needs to check the
+  link before the link is shown. Where it couldn't, no link is shown and the person has to be invited again.
+- The invited person signs in as the address the invite was sent to. The one command they allow names the invite and a
+  hash of its bearer. The bearer itself goes in a header that the server logs nowhere, and nothing ur prints holds the
+  link.
+- A team with no free seat takes the person in without a key: a mail says when one is free, and the same command then
+  goes on. A key whose answer was lost comes with the same command run again, five times at most.
+- The device then asks to be let in, and `ur login` prints its safety number. `ur approve` on the inviting device reads
+  who asked, lists them by the address that was invited, and asks for the number to be compared, as for every device.
+- A link of another network than the one the person got into asks for nothing and says so.
+
+## ur login and the 12 words (§5.6, §10.8; D-CORE-25)
+
+```text
+ur login                        on an account's first device: sets up its storage, then offers the 12 words
+ur keychain recovery-rotate     makes them later, or replaces them
+```
+
+- On an account's first device `ur login` waits, at most 15 s, until its storage is set up, and asks on /dev/tty "get your
+  12 words now?". Where the network's storage is this computer's own, it first offers to bind words the person already
+  has, and says that the words bring nothing back without an export (`ur storage export <dir>`).
+- The words are bound after the person's unlock and shown once, on /dev/tty alone. A no, a refused unlock or no terminal
+  leaves the login standing, and the command that makes them is named.
+- While no code of the person's counts, `ur status` says so under the network, with the command. `ur connect --token` says
+  the same on a terminal and asks nothing.
+
+## ur storage restore (§11.13; owner decision 1271)
+
+```text
+ur storage restore <dir>          brings an export into this account's empty storage, by the 12 words
+ur storage restore                says how far it is, and goes on with it by the words, entered again
+ur storage restore --cancel       stops it; the same export goes on with it later
+ur storage restore --give-up      removes what a stopped restore wrote, and nothing else
+ur storage restore --start-new    starts new storage instead
+```
+
+- On a computer that isn't signed in it signs in first, and holds back the new storage that a sign-in starts.
+- It checks the export whole and shows what is in it and the room it takes, before the words are typed on /dev/tty.
+- The daemon does the work. It goes on when the command ends, and the next command shows it again.
+- Only empty storage takes an export. This computer may read and write 72 hours after the restore. Once it is let in, the
+  words, entered again, end every other device's access.
+
+## ur keychain recover and start-over (§5.9)
+
+```text
+ur keychain recover [--network=<name>]      opens a network whose keys this computer lost, with its recovery code
+ur keychain start-over [--network=<name>]   gives the lost device up, so ur login can add this computer as a new one
+ur keychain start-over --undo [--network=<name>]   brings the lost device back, while no other device has let the new one in
+```
+
+- Both act on one network: --network's, or the only one whose keys are lost. With several lost, they ask for a name.
+- The code is typed on /dev/tty with echo off, as `ur login --recover` takes it, and never shown or logged.
+- `start-over` asks twice on /dev/tty. First it names the ways that lose nothing: the pass set back then, where that still
+  opens the network (`ur unlock`), and the recovery code. Then it asks whether another device of the person or an admin of
+  their Team can let the new device in: `ur` can't tell, since the log is sealed with the lost keys. A no gives nothing up,
+  whatever the reason for it: `ur` names the pass where that opens the network, then the recovery code, then what stays
+  closed without them and what still works. The second question says that what only the old device held can't
+  be read again, and until when `--undo` takes this back. It revokes nothing itself and prints the command that does. With
+  several networks on the computer, the `ur login` it prints names this one.
+- `--undo` (owner decision 1175) says first that what this computer stored in the network since then is deleted, with the
+  mail that arrived. It takes the old device's recovery code, or the pass it had, whichever opens it; where both do, `ur`
+  asks which one the person has. It is refused once another device has let the new one in, while that can't be checked, and
+  while the new device has cloud computers or servers that nothing could stop afterwards.
+- `ur status` and `ur doctor` name the ways back where a network's keys are lost, the pass first where it still opens it.
+- `ur login --recover` is another thing: it adds a new device with the recovery code. These bring this one back.
+
 ## ur id (§15.8)
 
 A network's mail addresses, thin over the daemon's mail component. §15.8 gives `ur id create <name>`, `ur id
@@ -234,30 +329,132 @@ ur id rm <name> [--network=<net>]
   record, its repo's admin, adds or removes anyone.
 - `ls` names an address whose creator's grant is gone as one no receiver takes, since a record outlives no grant.
 
+## ur memory (DESIGN-COMPUTE §31.12)
+
+```
+ur memory ls [--older] [--json] [--network=<net>]
+                                               what your agents wrote down for the next ones, newest first
+ur memory delete <note> [--network=<net>]      deletes one, asked on /dev/tty
+ur memory clear [--network=<net>]              deletes every one, asked on /dev/tty
+ur memory (on | off) [--network=<net>]         whether agents may write new ones
+```
+
+- The Memory page's own daemon method answers it, to the person alone. A note written since the list was read makes a
+  change refuse. `ur memory note` stays an agent's own command.
+- Where a removed device wrote much, `ur` may not have read the notes from before it. `ls` then ends with "Older notes
+  weren't read yet: ur memory ls --older shows them.", and `--older` reads on until it finds them. No agent is given
+  them, and `delete` and `clear` don't reach them.
+
+## ur account
+
+```
+ur account                                     the ur.io pages for what only ur.io does
+```
+
+- `ur account` prints addresses and opens nothing: profile, sessions, API keys, the sites that charge you, and deleting
+  the account. The server takes these only from a person's own sign-in, which `ur` never holds.
+
 ## ur mail (§15.6, §15.15)
 
 ```text
-ur mail enable [--network=<net>]    turns mail on: mailcfg, this member's mailbox, then POST /mail/enable
+ur mail enable [--network=<net>]    turns mail on: mailcfg, this member's mailbox, then POST /mail/enable. Asked on
+                                    /dev/tty where another device began that and never finished
 ur mail status [--network=<net>]    the network's mail status, this device's receiver and sender, and the indexer
                                     prompt
+ur mail disable [--network=<net>]   this computer receives no more mail and sends none outside the network. Asked on
+                                    /dev/tty; mail stays on for the network's other devices
+ur mail waiting [--json] [--network=<net>]
+                                    this person's mail that has not gone out yet, the newest first
+ur mail cancel <send_id> [--network=<net>]
+                                    takes one of them back, asked on /dev/tty
 ur mail recipients rm <alias> <recipient> [--network=<net>]
                                     removes an approved recipient of a sending alias (§15.10)
 ur mail place [--network=<net>]     where this device's mail is on a Community network (§15.4)
+ur mail address add <name> [--json] [--network=<net>]
+                                    <name>@<net>.<root>, with mail turned on first where it is off; the person then
+                                    also says whether this computer receives the network's mail
+ur mail address ls [--json] [--network=<net>]
+ur mail address rm <name> [--network=<net>]
+                                    removes an address, asked on /dev/tty
+ur mail ls [<place>] [--folder=<folder>] [--limit=<n>] [--cursor=<cursor>] [--json] [--network=<net>]
+                                    a folder's messages, newest first: of every address and category, or of one
+ur mail unread [--json] [--network=<net>]
+                                    the unread messages of each address and category
+ur mail read <message> [--json] [--network=<net>]
+                                    one message, by the id ls and search name
+ur mail save <message> [<file>]... [--into=<folder>] [--network=<net>]
+                                    the files it carries, or those named, into a folder
+ur mail search <query> [--older] [--limit=<n>] [--json] [--network=<net>]
+                                    recent mail, or all of it
+ur mail send [--to=<address>]... [--cc=<address>]... [--bcc=<address>]... [--from=<address>] [--subject=<text>]
+             [--file=<path>] [--network=<net>]
+                                    says before it reads the text when mail can't go to the internet, and why
+ur mail reply <message> [--from=<address>] [--subject=<text>] [--file=<path>] [--network=<net>]
+ur mail delete <message>... [--undo] [--network=<net>]
+                                    into Trash, or out of it
+ur mail block <message> [--unsubscribe] [--network=<net>]
+                                    refuses mail from the sender of one message
+ur mail blocked [--json] [--network=<net>]
+ur mail unblock <sender> [--network=<net>]
 ```
 
 - With mail on, the daemon never idles out (§5.8), and `ur status` adds the same lines.
+- `ur mail address add` says on stderr that mail arrives only while `ur` runs here, and names `ur install-daemon` where
+  nothing starts `ur` with the computer. In a network older than mail's rules it says who turns them on, before it asks.
 - Until a mail indexer stands, both print §15.6's prompt: a phone alone cannot reliably receive mail, and a desktop
   `ur daemon`, a NAS or a VPS is needed.
-- A receiver whose listen waits on a person shows `ur approve <id>` for another approval-capable device.
+- A receiver whose listen waits on a person shows `ur approve <id>`, on this computer where its own unlock may approve
+  it, and on another approval-capable device elsewhere.
 - The sender line says whether this device sends the member's internet mail (§14), and where it does not, why: a gate
-  it does not pass, such as being no prover host or mail enabled on another device alone, or the error its
-  composition answered. A daemon from before the line prints none.
+  it does not pass, such as mail enabled on another device alone, or the error its composition answered. A daemon from
+  before the line prints none.
+- A `ur` with no prover (§14.9) says so in plain words, and that mail inside the network works: in the sender line, in
+  `ur mail --help`, and in `send` and `reply` before they read the text. A message that would only go outside is refused
+  there; one that also goes to somebody inside names who won't get it. This comes before the `internet:` line's day.
+- The `internet:` line, only while the network can't mail the internet, says from when it can (§21.7, §14.7): a network
+  7 days old, its mail on for 24 hours, and an account with a verified email address or phone number or a payment. The
+  time is the api's; an older api gives none, and the line then states the rule. A send that is refused for this prints
+  the same line. Mail inside the network always goes out.
+- `disable` says before it asks whether another device receives, since senders otherwise try again for some days and
+  then give up. `waiting` on a paired device names the receiver, which alone lists what waits.
 - `recipients rm` asks on /dev/tty first, never through MCP: mail from `<alias>` to `<recipient>` then waits on a
   person again. The design names the command and no arguments, so the pair is this file's.
 - `place` prints one line: this device's own store; the receiver it is paired with, read through it, or offline since
   a time while it is away; or a receiver it is not paired with, with `ur pair add` or a store indexer to read the
   mail. The receiver shows as a short sidecar id, since the CLI has no api session to resolve its name. The design
   names no command for it (D-MAIL-19 asks only that the place be shown), so the command is this file's.
+- `address` is `ur id`'s create, ls and rm where a person looks for them. `add` prints the address alone on stdout, and on
+  stderr what mail from outside still waits for. An address that waits for an approval is not printed.
+- Where no `ur` runs, a mail command starts one and says so; where none starts, it says that no mail arrives and that
+  senders try again later.
+- `ur mail --help` shows examples. Any command can have them (`urCommand.examples`).
+- The commands for messages are this file's too (owner decision 1148: a person who has only `ur` can do what the apps
+  do). They call the daemon methods a desktop app calls, so what a person may read, send or block is decided there.
+- `<place>` with an @ is one address; any other is a category, by the label `ur burner ls` shows. `--folder` takes
+  inbox, sent, spam, trash, archive or all.
+- What a message says is its sender's. No control, escape sequence or bidi override of it reaches the terminal, in
+  `--json` too, where they stand as `\u` escapes. `read` prints what `ur` itself says above the first empty line and the
+  message's text below it.
+- `read` at a terminal marks the message read, as opening it in an app does. Into a pipe or with `--json` it doesn't.
+- The daemon refuses the messages' commands to an agent. `read` alone then asks the agent's own tool, which gives what its
+  rules allow.
+- `save` prints the path of each file it wrote. A `<file>` is its name, or its number in the message. It writes over
+  nothing: a name that is taken gets a number, as in `lease (2).pdf`. Only the person may read a saved file, `ur` opens
+  none, and it says which can run code or is another kind of file than its name says.
+- `save` marks each file as one from the internet, as the apps do, so that Windows and macOS warn before it opens. Where
+  the disk keeps no such mark, the file stays and `ur` says so.
+- `search` is `ur search` held to mail. It withholds sign-in mail by the person's own switch, as `ur search` does.
+- `send` and `reply` take the text from `--file`, or from stdin, typed or piped. They ask on /dev/tty, naming everybody
+  who gets it. Where `ur` can send outside the network, such a message waits for an approval; `ur` waits with it, the
+  message goes out once it is given, and Ctrl-C takes it back. A recipient that got nothing makes the command exit 1. A
+  message to the internet that no computer has sent yet is shown as not sent.
+- `reply` goes to the message's Reply-To, else to its sender, from the address it arrived at, quotes it and names it and
+  the messages before it (In-Reply-To, References), so that the answer lands in the same conversation. Where the
+  Reply-To isn't the sender's own address, the question names both first: "The sender is X, but asks for answers at Y."
+  Mail to a category can't be answered: an answer from another address would tell its sender who the person is.
+- `delete` asks nothing, since `--undo` takes it back, but like every change it needs a terminal.
+- `block` asks on /dev/tty. If the card of the sender changes before the answer, nobody is blocked. The apps' review of
+  many senders at once has no command.
 
 ## ur uninstall (§16.7; DESIGN-COMPUTE §8.8)
 
@@ -354,6 +551,22 @@ ur admin scopes add <label> (--member=<member_id> | --tag=<tag>) [--network=<nam
   owner, a brand-confusable one, a client name, a host the policy publishes, a member the network does not hold and a
   tag the policy declares no owners of.
 
+## ur admin mail disable (§15.15)
+
+Mail off for the whole network, where `ur mail disable` turns it off on this device alone (owner decision 1166).
+
+```text
+ur admin mail disable [--network=<name>] [--device]
+                                        POST /mail/disable, after a yes on /dev/tty and in the browser
+```
+
+- The question says what stops: mail to every address is refused, codes with it, while the addresses and the saved mail
+  stay. It names the custom domains, whose MX records only their owner can take out of their DNS.
+- The daemon refuses a caller with a harness process among its ancestors before anything is asked. The server takes the
+  command only from a person: a personal network's owner, or a Team's Owner or Admin.
+- Afterwards the daemon reads the network's status again, so this device stops receiving at once. Where that status
+  still says on, the browser approved the command for another network, and `ur` says so.
+
 ## ur admin members --after (§7.5, §7.8)
 
 ```text
@@ -364,6 +577,40 @@ ur admin members [list] [--after=<member_id>] [--device]
 - One command a page (QD-1162): the page's admin token covers no query, so `--after` rides in the command's signed body,
   and each page takes its own consent in the browser. `ur acl push` reads pages the same way while a member its policy
   names is on none read yet, at most `AclMemberPageCount` (8), and sends no email of the policy's in any of them.
+
+## ur admin team (§20.4)
+
+```text
+ur admin team [--device]                the plan, its seats and how many wait for one, or what a plan costs
+ur admin team create                    says where a team is made: signed in, by the network's Owner
+ur admin team buy [--year] [--seats=<seats>] [--device]
+                                        the price, then the payment page's link
+ur admin team seats <seats> [--device]  what the change costs, a question on /dev/tty, then the change
+```
+
+- Each server command takes its own agreement in the browser, so `seats` asks for two: one to read the price, one to
+  change the seats. `<seats>` is all that the team is to have, not how many to add.
+- `create` runs nothing. The server takes that act from a signed-in Owner alone, never from an admin token, since it is
+  made once and for good.
+- `buy` charges nothing: a person pays on the payment page. An answer that names no price gives no link.
+- `seats` sends the quote's own words back, so the server charges the amount the person read or refuses.
+- The sentences are the apps' own. A command whose answer was lost isn't sent again by itself, since the seats may have
+  changed: it says to read `ur admin team` first.
+
+## ur threads: "Nothing left behind" (DESIGN-UI.md T1; owner decision 1273)
+
+A person may wipe the computer on this word, so `ur threads`, `/threads` and the full screen's pill say it only where three
+things were read and none is there: open threads, folders of sessions with unsaved work on this computer, and messages that a
+run would send and that wait for the person's yes. Otherwise a line names what there is, or what couldn't be read, with the
+command that shows it: `ur threads unsaved` or `ur approve`. An agent's shell is told of neither, and never that nothing is
+left. `ur status` names unsaved work under each network and never says that there is none.
+
+## ur program ls: a schedule that waits (DESIGN-COMPUTE §29.10; owner decision 1256)
+
+A schedule that stopped until the person changes something has a line of its own below its program, in `ls` and `show`: why it
+waits, in the apps' words, and the whole command that sets it again, with its times, zone and device. The command shows the
+schedule and asks before anything changes. One that goes on says what became of its last run where that failed or was skipped.
+`--json` keeps the core's own words (`waits_on`, `last_reason`, `last_outcome`).
 
 ## ur support (DESIGN-COMPUTE §28.4)
 
@@ -463,3 +710,26 @@ ur mount add <dir> --repo=<repo_id> [--agent=<label>] --jj
 - `--json` answers `dir`, `jj_version`, `git_version`, `settings`, `restated_count` and `untested`, with `network_id`,
   `client_id`, `sidecar_id`, `agent` and `enclave`.
 - After it, push with `jj git push -c @`.
+
+## ur git-host (DESIGN-THIRD-PASS entry 6; CO-191)
+
+```text
+ur git-host                           the name on the agents' commits, SSH keys, hosts and allowed repositories
+ur git-host name <name> <email>       the name and address on the agents' commits
+ur git-host key add [--name=<name>] [--from=<file>] [--replaces=<key>]
+                                      a new key, or one of the person's from a file, for all their devices
+ur git-host key rm <key>              takes a key, by id or name, from all of them
+ur git-host add <host> [--own-connection]
+                                      shows the key the host shows, and keeps it once the person compared it
+ur git-host rm <host>
+ur git-host allow <address> [--key=<key>]
+                                      lets agents read a repository without asking. Each push still asks
+ur git-host disallow <repository>
+```
+
+- Each takes `--network=<net>`. All but the list ask on /dev/tty and are refused to an agent's program.
+- `key add` prints the public line and each host's page for it. A private key comes from its file alone and its passphrase
+  from the terminal, never as an argument.
+- `add` on a host whose key changed is refused: the person removes the host first, after asking who runs it.
+- A host whose git port only the device's own connection reaches takes `--own-connection`, which says first that the host
+  may then see this device's own internet address.

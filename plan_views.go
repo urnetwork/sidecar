@@ -222,10 +222,13 @@ type DaemonPlanParams struct {
 	Confirmation   string `json:"confirmation,omitempty"`
 	Replace        bool   `json:"replace,omitempty"`
 	Network        string `json:"network,omitempty"`
-	Id             string `json:"id,omitempty"`
-	Locale         string `json:"locale,omitempty"`
-	NoticeAccepted bool   `json:"notice_accepted,omitempty"`
-	Wait           bool   `json:"wait,omitempty"`
+	// The member the app is signed in as: a device of another's is refused before anything is read or asked.
+	// A terminal names none.
+	ExpectedMemberId *Id    `json:"expected_member_id,omitempty"`
+	Id               string `json:"id,omitempty"`
+	Locale           string `json:"locale,omitempty"`
+	NoticeAccepted   bool   `json:"notice_accepted,omitempty"`
+	Wait             bool   `json:"wait,omitempty"`
 }
 
 // A control error is deliberately independent of provider error text,
@@ -234,9 +237,17 @@ func PlanControlError(err error) error {
 	if err == nil {
 		return nil
 	}
-	for _, safe := range []error{ErrGooglePlanGateway, ErrGooglePlanVersion, ErrGooglePlanMachine, ErrGooglePlanRestart, ErrGooglePlanStopped, ErrPlanSigninDark, ErrPlanSigninRefused, ErrPlanNotConnected, ErrPlanNotRevoked, ErrPlanWaitingForDevice, ErrPlanEndNoCopy, ErrPlanOff, ErrConnectDeclined, ErrPlanSigninExpired, ErrPlanSigninPlatform, ErrPlanSigninDenied, ErrPlanSigninLapsed, ErrPlanSigninFailed, ErrServiceEgressUnavailable, context.Canceled, context.DeadlineExceeded} {
+	for _, safe := range []error{ErrGooglePlanGateway, ErrGooglePlanVersion, ErrGooglePlanMachine, ErrGooglePlanRestart, ErrGooglePlanStopped, ErrPlanSigninDark, ErrPlanSigninRefused, ErrPlanNotConnected, ErrPlanNotRevoked, ErrPlanWaitingForDevice, ErrPlanEndNoCopy, ErrPlanOff, ErrConnectDeclined, ErrConnectReplaced, ErrSidecarOtherMember, ErrPlanSigninExpired, ErrPlanSigninPlatform, ErrPlanSigninDenied, ErrPlanSigninLapsed, ErrPlanSigninFailed, ErrServiceEgressUnavailable, context.Canceled, context.DeadlineExceeded} {
 		if errors.Is(err, safe) {
 			return safe
+		}
+	}
+	if !actOutcomeUnknown(err) && !actRefused(err) {
+		// the vault that keeps the plans, or its store, can't be used now: it refuses nothing, and it passes
+		for _, waiting := range append([]error{ErrRecordVaultNotReady, ErrRecordVaultOtherDevice, ErrRecordVaultKeyWaiting, ErrRecordVaultKeyNoDevice}, storageOutOfReach...) {
+			if errors.Is(err, waiting) {
+				return waiting
+			}
 		}
 	}
 	var notice *PlanNoticeRequiredError

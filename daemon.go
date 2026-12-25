@@ -46,6 +46,9 @@ type DaemonSettings struct {
 	SocketPath string
 	// The request bound, its timeout and the idle exit.
 	Local *SidecarLocalSettings
+	// How a caller's ancestry is read while no network is hosted; each hosted network has its own. Nil:
+	// DefaultSidecarSettings().Ingest.
+	Ingest *SidecarIngestSettings
 	// The daemon was spawned by a ur that found none running, and exits when idle. A unit-run daemon sets false
 	// and never idles out (§5.8).
 	AutoSpawned bool
@@ -60,6 +63,8 @@ type DaemonSettings struct {
 	HoldLock bool
 	// The version a hello must name. Empty is a development build's, and matches only another's.
 	Version string
+	// The daemon runs in the URnetwork app's own process, which its refusal of a hello says.
+	InApp bool
 	// --listen: the addresses the local services bind, each an IP literal (DaemonLocalListen). Empty: every interface,
 	// 0.0.0.0 and :: (owner decision 84), plaintext staying on loopback all the same (owner decision 130).
 	Listen []string
@@ -72,6 +77,9 @@ type DaemonSettings struct {
 	LabelRoot string
 	// $HOME, which bounds the search for `.ur` (§5.8). Empty: the OS's.
 	Home string
+	// The home folder of the account the daemon runs as, by the system's own list and not by $HOME, or empty for none:
+	// where the person's other instances are looked for (daemon_first_sign_in.go). Nil: the OS's.
+	AccountHome func() string
 	// `.ur`'s format limits and the bounds on reading a project's git config (daemon_project.go). Nil:
 	// DefaultSidecarProjectSettings().
 	Project *SidecarProjectSettings
@@ -84,6 +92,9 @@ type DaemonSettings struct {
 	Clock Clock
 	// Nil is no logging. Never stdout.
 	Log Logger
+	// What the bytes of a call's params become as its handler ends: 0, and 0xff in tests, where a handler that kept them
+	// then reads no JSON and fails loudly.
+	EndedParamsFill byte
 }
 
 // Serves one session of a mode the daemon does not speak itself, mcp or git, from the hello on: stream reads what
@@ -123,6 +134,8 @@ type Daemon struct {
 	localListeners map[*DaemonLocalListener]bool
 	// the Sidecar of each network hosted (daemon_networks.go)
 	networkIdSidecars map[Id]*Sidecar
+	// the Sidecar in no network, which the next login takes; nil for none (daemon_networks.go)
+	waitingSidecar *Sidecar
 	// what ends each hosted network's question whether the daemon is at work
 	removeBusyChecks map[Id]func()
 	// An explicitly provisioned native network may have a keeper.
@@ -145,6 +158,8 @@ type Daemon struct {
 	personUnlock PersonUnlock
 	// its prompts, one at a time for every method that asks; made on first use
 	unlockDesk *personUnlockDesk
+	// the last unlock for each network's first set-up (daemon_network_start.go)
+	networkIdStartUnlocks map[Id]*daemonStartUnlock
 }
 
 // Takes the instance's lock and listens on its socket or pipe. ErrDaemonRunning when another daemon holds the lock.
@@ -373,9 +388,9 @@ func (self *Daemon) closeSession(conn net.Conn) {
 func (self *Daemon) useKeychains(hello *DaemonHello) {
 	ctx, cancel := context.WithTimeout(self.ctx, self.settings.Local.RequestTimeout)
 	defer cancel()
-	for _, network := range self.Sidecars() {
-		if !network.Sidecar.touchOpen() && self.mayOpenKeychains(hello) {
-			network.Sidecar.Use(ctx)
+	for _, sidecar := range self.runningSidecars() {
+		if !sidecar.touchOpen() && self.mayOpenKeychains(hello) {
+			sidecar.Use(ctx)
 		}
 	}
 }
@@ -477,7 +492,7 @@ func (self *Daemon) serve(conn net.Conn) {
 	if err == nil {
 		hello.setPeer(peer)
 	}
-	answer := &daemonHelloAnswer{UrLocal: daemonLocalProtocol, Version: self.settings.Version, Error: code}
+	answer := &daemonHelloAnswer{UrLocal: daemonLocalProtocol, Version: self.settings.Version, Error: code, InApp: code != "" && self.settings.InApp}
 	var handler DaemonModeHandler
 	if err == nil && daemonRegisteredMode(hello.Mode) {
 		var ok bool
@@ -587,7 +602,12 @@ func (self *Daemon) serveRpc(reader *bufio.Reader, conn net.Conn, session *daemo
 				answering = request
 			}()
 		}
-		response := self.dispatch(line, session, self.runBounded)
+		response := self.dispatch(line, session, func(handler func(ctx context.Context) (any, error)) (any, error, bool) {
+			// decoded by now, and it may hold a secret: it goes before a handler that waits for a person
+			clear(line)
+			return self.runBounded(handler)
+		})
+		clear(line)
 		// from here the answer alone writes: a notification of this request finished before this lock, and none starts
 		func() {
 			writeLock.Lock()

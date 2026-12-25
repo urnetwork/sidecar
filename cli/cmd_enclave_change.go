@@ -1,7 +1,7 @@
 // ur enclave stop and rm (§11.7). Confirm the exact member-owned target.
 // Removal also waits for the signed kind 22 decision on the member device.
 
-package main
+package cli
 
 import (
 	"context"
@@ -63,7 +63,22 @@ func (self *urDaemonNetwork) enclaveChanges(ctx context.Context, call *sidecar.D
 	if pid <= 0 || running.HarnessAncestor(ctx, pid) {
 		return nil, sidecar.ErrHarnessPersonOnly
 	}
-	return running.EnclaveLifecycle()
+	lifecycle, err := running.EnclaveLifecycle()
+	if err != nil {
+		return nil, err
+	}
+	return &urEnclavePresenceChanges{EnclaveLifecycle: lifecycle, check: self.daemon.PresencePrompt(running)}, nil
+}
+
+// The device's own lifecycle, with this computer's presence prompt for the revocation that a removal or a stop signs.
+type urEnclavePresenceChanges struct {
+	*sidecar.EnclaveLifecycle
+	check sidecar.SidecarPresenceCheck
+}
+
+// Confirms as EnclaveLifecycle's, with the prompt at hand.
+func (self *urEnclavePresenceChanges) ConfirmChange(ctx context.Context, review sidecar.EnclaveLifecycleReview, origin sidecar.SidecarActOrigin) error {
+	return self.EnclaveLifecycle.ConfirmChange(sidecar.WithEnclavePresence(ctx, self.check), review, origin)
 }
 
 // A changed operation or target cannot borrow another terminal's review.
@@ -122,7 +137,9 @@ func runUrEnclaveChange(ctx context.Context, cli *urCli, options docopt.Opts) er
 	if err := cli.callDaemon(ctx, urEnclaveChangePlanMethod, params, false, review); err != nil {
 		return err
 	}
-	if review.Target.EnclaveId != id || review.Target.SidecarId == (sidecar.Id{}) || review.Target.Incarnation == 0 ||
+	// an enclave no machine of which was ever let in has no device to name, and only a removal is offered for it
+	unplaced := review.Target.SidecarId == (sidecar.Id{})
+	if review.Target.EnclaveId != id || unplaced && !remove || review.Target.Incarnation == 0 ||
 		review.Name != name || review.Remove != remove {
 		return sidecar.ErrEnclaveSettingsConflict
 	}
@@ -132,6 +149,9 @@ func runUrEnclaveChange(ctx context.Context, cli *urCli, options docopt.Opts) er
 	question := fmt.Sprintf("Stop %s and retain its settings for a later start?", description)
 	if remove {
 		question = fmt.Sprintf("Request approval to remove %s? This revokes its device, destroys its machine, erases its settings and retires its cards.", description)
+	}
+	if unplaced {
+		question = fmt.Sprintf("Remove %s? It never started. This erases its settings.", description)
 	}
 	confirmed, err := confirmOnTty(cli, question)
 	if err != nil {

@@ -1,8 +1,8 @@
 //go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
 
 // Network-scoped T18 and ur program calls. As with program.share, a
-// harness descendant needs a person's terminal confirmation before
-// any review. An approval submission always needs that confirmation.
+// harness descendant is refused before any review. An approval
+// submission always needs the person's confirmation.
 package sidecar
 
 import (
@@ -108,44 +108,4 @@ func programScheduleMethods(resolve func(context.Context, *DaemonCall, string) (
 			return schedules.Unschedule(ctx, program)
 		}},
 	}
-}
-
-// Bind a local Harness host to this verified daemon and generation.
-// A control request cannot start a watch or choose its runner.
-func (local *Sidecar) watchProgramSchedules(ctx context.Context, run func(context.Context, *ProgramScheduledStart) error,
-	report func(ProgramScheduleNotice), currentGeneration func() bool, activity func(int64)) error {
-	if local == nil || run == nil || report == nil || currentGeneration == nil || !currentGeneration() {
-		return ErrProgramScheduleRefused
-	}
-	standing, err := local.ProgramStanding()
-	if err != nil {
-		return err
-	}
-	identity := local.Identity()
-	if identity == nil {
-		return ErrProgramScheduleRefused
-	}
-	device := identity.SidecarId
-	scheduler := &ProgramScheduler{activity: activity,
-		Standing: standing, Clock: local.settings.ClockOrReal(), review: local.programStandingReview, runner: local, RunnerId: device, Run: run, Decision: local.programScheduleDecision,
-		Eligible: func(ctx context.Context, id Id) error {
-			if id != device || !currentGeneration() {
-				return ErrProgramScheduleRefused
-			}
-			devices, err := local.programDevicesForRunner(device)
-			if err != nil {
-				return err
-			}
-			if devices == nil || devices.Devices == nil || devices.SidecarId != device {
-				return ErrProgramScheduleRefused
-			}
-			readers := *devices.Devices
-			readers.Daemon = func(candidate Id) bool { return candidate == device }
-			if err := ProgramCommunityMayRun(&readers, device); err != nil {
-				return err
-			}
-			return ctx.Err()
-		},
-	}
-	return scheduler.Watch(ctx, report)
 }

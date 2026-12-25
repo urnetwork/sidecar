@@ -170,6 +170,12 @@ func TestHarnessAskPersonAbortRecoveredQuestionPreventsSecondReplay(t *testing.T
 	testHarnessAbortRecoveredQuestion(t, HarnessEventToolExecutionStart, false, false)
 }
 
+// A restart takes a run with an open question up again. One that was stopped while the app was away stays stopped, also
+// after the app was ended and opened again.
+func TestHarnessAskPersonAbortPausedRecoveredQuestion(t *testing.T) {
+	testHarnessAbortRecoveredQuestionWhilePaused(t, "", true, false, true)
+}
+
 func TestHarnessAskPersonAbortDuringRecoveredForegroundCheck(t *testing.T) {
 	testHarnessAbortRecoveredQuestion(t, "", true, true)
 }
@@ -181,6 +187,11 @@ func (self harnessQuestionForegroundFunc) Foreground() bool {
 }
 
 func testHarnessAbortRecoveredQuestion(t *testing.T, abortEvent HarnessEventType, personWon bool, abortDuringForeground bool) {
+	t.Helper()
+	testHarnessAbortRecoveredQuestionWhilePaused(t, abortEvent, personWon, abortDuringForeground, false)
+}
+
+func testHarnessAbortRecoveredQuestionWhilePaused(t *testing.T, abortEvent HarnessEventType, personWon bool, abortDuringForeground bool, abortPaused bool) {
 	t.Helper()
 	backend, _ := newTestOsBackend(t)
 	instance, _, _ := newTestRunStoreOn(t, backend)
@@ -273,6 +284,9 @@ func testHarnessAbortRecoveredQuestion(t *testing.T, abortEvent HarnessEventType
 			return false
 		})
 	}
+	if abortPaused {
+		foreground = &harnessTestForeground{}
+	}
 	firstRecovery = newHost(func(agentId Id, event *HarnessEvent) {
 		if event.Type != abortEvent || abortEvent == HarnessEventToolExecutionStart && event.fields.str("toolCallId") != askId {
 			return
@@ -282,7 +296,7 @@ func testHarnessAbortRecoveredQuestion(t *testing.T, abortEvent HarnessEventType
 			recovering.Abort()
 		}
 	}, foreground)
-	if abortEvent == "" && !abortDuringForeground {
+	if abortEvent == "" && !abortDuringForeground && !abortPaused {
 		firstRecovery.workSlots <- struct{}{}
 		defer func() { <-firstRecovery.workSlots }()
 	}
@@ -295,6 +309,12 @@ func testHarnessAbortRecoveredQuestion(t *testing.T, abortEvent HarnessEventType
 		case <-foregroundEntered:
 		case <-ctx.Done():
 			t.Fatal(ctx.Err())
+		}
+	}
+	if abortPaused {
+		paused := reopened[0].(*harnessAgent)
+		if err := paused.WaitForIdle(ctx); err != nil || paused.lastStopReason != HarnessStopBackgrounded {
+			t.Fatalf("the recovered run did not pause: %s, %v", paused.lastStopReason, err)
 		}
 	}
 	if abortEvent == "" {
@@ -356,6 +376,19 @@ func (self *harnessQuestionFailingStore) Create(name string) (SidecarStoreWriter
 		return nil, err
 	}
 	return &harnessQuestionFailingWriter{SidecarStoreWriter: writer, fail: self.fail, attempt: self.attempt}, nil
+}
+
+// Fails the seal of a question alone. The rest is written, as the folder that a reopened run goes on in.
+type harnessQuestionSealStore struct {
+	SidecarStore
+	questions *harnessQuestionFailingStore
+}
+
+func (self *harnessQuestionSealStore) Directory(name, class string) (SidecarStore, error) {
+	if name == "questions" {
+		return self.questions.Directory(name, class)
+	}
+	return self.SidecarStore.Directory(name, class)
 }
 
 type harnessQuestionFailingWriter struct {
@@ -1534,7 +1567,8 @@ func TestHarnessAskPersonAbortPreservesStopAfterSealFailure(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		return &harnessQuestionFailingStore{SidecarStore: store, fail: &failSeal, attempt: make(chan struct{}, 1)}, nil
+		return &harnessQuestionSealStore{SidecarStore: store,
+			questions: &harnessQuestionFailingStore{SidecarStore: store, fail: &failSeal, attempt: make(chan struct{}, 1)}}, nil
 	}}
 	tools := testHarnessAskTools()
 	var followingWrites atomic.Int64

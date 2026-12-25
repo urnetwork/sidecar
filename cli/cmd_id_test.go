@@ -2,7 +2,7 @@
 // printing ur approve and exiting 1, group-create and group-add only after a yes on the terminal and only through a
 // confirmed call, enable and status with §15.6's prompt, and the methods served only by a target that runs mail.
 
-package main
+package cli
 
 import (
 	"context"
@@ -27,21 +27,55 @@ type testUrMailClient struct {
 	displayNames []string
 	members      []string
 	enables      int
+	// what turning mail on answers, while set
+	enableErr error
+	// what the person had replaced, each with a repo's id. It ends enableErr, or answers overErrs, one each
+	overs    []sidecar.Id
+	overErrs []error
 	// an approval every create and remove waits on, while set
 	pending *sidecar.Id
-	status  *sidecar.MailClientStatus
+	// that approval is given, and this many calls more don't see it yet
+	unseen int
+	// what Status answers once Enable ran, one after another and then the last; none leaves it empty
+	enabledStatuses []*sidecar.MailClientStatus
+	nextStatuses    []*sidecar.MailClientStatus
+	status          *sidecar.MailClientStatus
 }
 
 func (self *testUrMailClient) Enable(ctx context.Context) (*sidecar.MailEnabled, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.enableErr != nil {
+		return nil, self.enableErr
+	}
 	self.enables += 1
+	self.nextStatuses = self.enabledStatuses
 	return &sidecar.MailEnabled{EnabledTime: time.Date(2026, time.November, 14, 9, 0, 0, 0, time.UTC)}, nil
+}
+
+func (self *testUrMailClient) EnableOver(ctx context.Context, repoId sidecar.Id, origin sidecar.SidecarActOrigin) (*sidecar.MailEnabled, error) {
+	if origin != sidecar.SidecarActConfirmed {
+		return nil, sidecar.ErrSidecarActMode
+	}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.overs = append(self.overs, repoId)
+		self.enableErr = nil
+		if 0 < len(self.overErrs) {
+			self.enableErr = self.overErrs[0]
+			self.overErrs = self.overErrs[1:]
+		}
+	}()
+	return self.Enable(ctx)
 }
 
 func (self *testUrMailClient) Status(ctx context.Context) (*sidecar.MailClientStatus, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if 0 < len(self.nextStatuses) {
+		self.status, self.nextStatuses = self.nextStatuses[0], self.nextStatuses[1:]
+	}
 	if self.status == nil {
 		return &sidecar.MailClientStatus{}, nil
 	}
@@ -58,8 +92,12 @@ func (self *testUrMailClient) Aliases(ctx context.Context) ([]*sidecar.MailAddre
 func (self *testUrMailClient) CreateAlias(ctx context.Context, args *sidecar.MailAliasCreateArgs) (*sidecar.MailAddressLookup, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.pending != nil {
-		return nil, &sidecar.ApprovalPendingError{ApprovalId: *self.pending}
+	if approvalId := self.pending; approvalId != nil {
+		if self.unseen == 1 {
+			self.pending = nil
+		}
+		self.unseen = max(0, self.unseen-1)
+		return nil, &sidecar.ApprovalPendingError{ApprovalId: *approvalId}
 	}
 	self.created = append(self.created, args.LocalPart)
 	lookup := &sidecar.MailAddressLookup{Known: true, Kind: protocol.MailAddressKind_MAIL_ADDRESS_ID, Address: args.LocalPart + "@acme.root.example"}
@@ -170,7 +208,7 @@ func TestUrIdGroupCommandsAreConfirmedOnTheTerminal(t *testing.T) {
 	}
 	for _, method := range urIdMethods(target) {
 		switch method.Name {
-		case urMethodIdGroupCreate, urMethodIdGroupAdd, urMethodIdGroupRemove:
+		case urMethodIdGroupCreate, urMethodIdGroupAdd, urMethodIdGroupRemove, urMethodIdRemove:
 			if !method.Confirm {
 				t.Errorf("%s runs unconfirmed", method.Name)
 			}

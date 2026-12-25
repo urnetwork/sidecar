@@ -1,15 +1,17 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/standards/PolicyKit/1.0/policyconfig.dtd">
 <!--
-  What ur-unlock asks polkit for before ur shows one secret of one saved login, uses its passkey or links the app to
-  another device of the person (main_linux.go; owner decision 1102).
+  What ur-unlock asks polkit for before ur shows one secret of one saved login, uses its passkey, links the app to
+  another device of the person (main_linux.go; owner decision 1102) or approves one request (owner decision 1151).
   Installed to /usr/share/polkit-1/actions/network.ur.unlock.policy, 0644 root:root.
 
   auth_self and never auth_self_keep, whatever the session: each one asks the person for their own password again.
-  A site that answers yes here without asking gets no secret shown: ur-unlock takes such a yes for nobody's.
+  A site that answers yes here without asking gets no secret shown and nothing approved: ur-unlock takes such a yes for
+  nobody's.
 
   $(login) is the site and the account, and $(device) a device's name in quotes, with its short id where two have it.
-  ur-unlock cleans both. The rest of the message is this file's.
+  $(act) is what a request does and to what, $(asker) which agent asks, and $(code) the code the app shows beside it.
+  ur-unlock cleans them. The rest of the message is this file's.
 -->
 <policyconfig>
   <vendor>URnetwork</vendor>
@@ -69,6 +71,66 @@
   <action id="network.ur.unlock.device-link">
     <description>Open agent sessions on another device</description>
     <message>ur was asked to open and control agent sessions on $(device). This lasts until the app closes, 12 hours at most. Unlock only if you asked for this just now.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
+  <action id="network.ur.unlock.approve">
+    <description>Approve one request of an agent</description>
+    <message>ur was asked to approve: $(act), $(asker) (request $(code)). Unlock only if you have read this request in the app or with "ur approve".</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
+  <action id="network.ur.unlock.approve-outside">
+    <description>Approve one request of an agent that read content from outside</description>
+    <message>ur was asked to approve: $(act), $(asker) (request $(code)). The agent had read content from outside. Unlock only if you have read this request in the app or with "ur approve".</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
+  <action id="network.ur.unlock.mail-receive">
+    <description>Receive mail on this computer</description>
+    <message>ur was asked to let this computer $(act), $(asker) (request $(code)). This lasts until you turn it off with "ur mail disable". Unlock only if you have read this request in the app or with "ur approve".</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
+  <action id="network.ur.unlock.first-pass">
+    <description>Set the first pass over ur's keys</description>
+    <message>ur was asked to set a pass that opens all of ur's keys on this computer. Unlock only if you asked for this just now.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
+  <action id="network.ur.unlock.recovery-code">
+    <description>Make a recovery code</description>
+    <message>ur was asked to make a recovery code for the network $(network), in the place of any older one. Whoever has the code can sign a device in as you. Unlock only if you asked for this just now.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
+  <action id="network.ur.unlock.network-start">
+    <description>Set up Burner, Bot and Storage on this computer</description>
+    <message>ur was asked to set up Burner, Bot and Storage for the network $(network) on this computer, as its first device. Unlock only if you asked for this just now.</message>
     <defaults>
       <allow_any>auth_self</allow_any>
       <allow_inactive>auth_self</allow_inactive>

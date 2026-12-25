@@ -85,6 +85,7 @@ func TestAuthFeatureFieldsReserved(t *testing.T) {
 		{feature: AuthFeatureComputePolicy, value: 2, name: "compute_policy"},
 		{feature: AuthFeatureListeners, value: 4, name: "listeners"},
 		{feature: AuthFeatureEnclaves, value: 8, name: "enclaves"},
+		{feature: AuthFeatureMailRules, value: 32, name: "mail_rules"},
 	} {
 		parsed, err := ParseAuthFeature(c.name)
 		if uint32(c.feature) != c.value || c.feature.String() != c.name || err != nil || parsed != c.feature {

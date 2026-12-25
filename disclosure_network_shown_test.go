@@ -119,7 +119,12 @@ func newTestNetworkDisclosureReview(t *testing.T, document bool) *testNetworkDis
 	network := newComputeNetworkDisclosures(&computeNetworkDisclosuresArgs{
 		registry: core.ComputeDisclosureRegistry, settings: registry.Settings(), now: core.clock.Now,
 		read: func() (computeNetworkDisclosureState, []AclComputeDisclosure, error) {
-			return &computeNetworkDisclosureConfig{state: client.State()}, nil, nil
+			state := &computeNetworkDisclosureConfig{state: client.State()}
+			block, err := testNetworkDisclosureBlock(ref.tip.Head, document)
+			if err != nil || block == nil {
+				return state, nil, err
+			}
+			return state, block.Disclosures, nil
 		},
 	})
 	core.compute.Store(newSidecarComputeComponents(core, []*sidecarComputeRegistration{
@@ -208,21 +213,26 @@ func (self *testNetworkDisclosureReview) headWithAcknowledgment(shown ComputeDis
 	return next
 }
 
+// The compute block that head holds in either head layout, nil for none.
+func testNetworkDisclosureBlock(head *ConfigHead, document bool) (*AclComputeBlock, error) {
+	if document {
+		policy, err := ParseAclPolicy(head.File(ConfigHeadPolicyPath))
+		if err != nil {
+			return nil, err
+		}
+		return policy.Compute, nil
+	}
+	source := head.File(ConfigHeadComputePath)
+	if len(source) == 0 {
+		return nil, nil
+	}
+	return ParseAclComputeRecord(source)
+}
+
 // Verifies the recorded acknowledgment against the same reader used for ordinary disclosure entries.
 func (self *testNetworkDisclosureReview) assertRecorded(shown ComputeDisclosureShown, document bool) {
 	self.t.Helper()
-	head := self.ref.tip.Head
-	var block *AclComputeBlock
-	var err error
-	if document {
-		var policy *AclPolicy
-		policy, err = ParseAclPolicy(head.File(ConfigHeadPolicyPath))
-		if policy != nil {
-			block = policy.Compute
-		}
-	} else {
-		block, err = ParseAclComputeRecord(head.File(ConfigHeadComputePath))
-	}
+	block, err := testNetworkDisclosureBlock(self.ref.tip.Head, document)
 	if err != nil || block == nil || len(block.Disclosures) != 1 {
 		self.t.Fatalf("the expected config block did not hold the acknowledgment: %v", err)
 	}
@@ -621,12 +631,10 @@ func TestNetworkDisclosureListShowsWhatTheReviewShows(t *testing.T) {
 func TestNetworkDisclosureListIsForOwnersAndAdmins(t *testing.T) {
 	net := newTestConfigNet(t)
 	_, laptop := net.consentedMember("m")
-	admin := testConfigId("admin")
-	net.admitMember(net.owner, admin, bridge.MemberRole_MEMBER_ROLE_ADMIN)
-	phone, tablet := net.device("admin phone", admin), net.device("admin tablet", admin)
-	net.admitDevice(net.owner, phone, uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED))
+	phone := net.admitAdmin("the list's")
+	tablet := net.device("admin tablet", phone.memberId)
 	net.admitDevice(net.owner, tablet, 0)
-	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(tablet, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	net.mustPost(phone, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(tablet, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
 	state := net.log.State()
 	for _, test := range []struct {
 		name      string

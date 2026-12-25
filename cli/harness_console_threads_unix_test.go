@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package main
+package cli
 
 import (
 	"context"
@@ -56,6 +56,11 @@ func TestUrHarnessConsoleThreadsPty(t *testing.T) {
 	defer close(stop)
 	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(d *sidecar.Daemon) {
 		fake.register(d)
+		if err := d.RegisterMethod(&sidecar.DaemonMethod{Name: sidecar.DaemonMethodKeptCount, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			return &sidecar.DaemonKeptReply{}, nil
+		}}); err != nil {
+			t.Fatal(err)
+		}
 		for _, name := range []string{sidecar.ThreadDaemonList, sidecar.ThreadDaemonWatch, sidecar.ThreadDaemonPreview, sidecar.ThreadDaemonApply} {
 			err := d.RegisterMethod(&sidecar.DaemonMethod{Name: name, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				var p sidecar.ThreadDaemonParams

@@ -5,9 +5,11 @@ package sidecar
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -35,6 +37,11 @@ type mailReposTestWorld struct {
 	// answered once by the next RepoGrant or RepoAdmin, nothing filed
 	failStatement error
 	keyedRepoIds  map[Id]map[Id]bool
+	failKey       error // what a read of any repo's key answers, as where gkm can't be reached
+	// what evs answers of a repo's state where it isn't what its keys say: never placed is unspecified
+	evsStates map[Id]protocol.EvsRepoState
+	// called once a statement landed
+	landed func(signedType bridge.SignedType)
 }
 
 func newMailReposTestWorld(t *testing.T) *mailReposTestWorld {
@@ -42,10 +49,52 @@ func newMailReposTestWorld(t *testing.T) *mailReposTestWorld {
 	world := &mailReposTestWorld{
 		t:            t,
 		fixture:      newAclTestFixture(),
-		handles:      newEvsTestClient(t, http.NotFoundHandler(), newEvsTestStore(t)).client,
 		keyedRepoIds: map[Id]map[Id]bool{},
+		evsStates:    map[Id]protocol.EvsRepoState{},
 	}
+	world.handles = newEvsTestClient(t, http.HandlerFunc(world.serveRepo), newEvsTestStore(t)).client
 	return world
+}
+
+// GET /evs/v1/repos/<id> as evs answers it: active once any device has its key, keying before, and 404 for one never
+// placed. Nothing else is served.
+func (self *mailReposTestWorld) serveRepo(writer http.ResponseWriter, request *http.Request) {
+	repoId, err := hex.DecodeString(strings.TrimPrefix(request.URL.Path, "/evs/v1/repos/"))
+	if request.Method != http.MethodGet || err != nil || len(repoId) != len(Id{}) {
+		http.NotFound(writer, request)
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	state, set := self.evsStates[Id(repoId)]
+	if !set {
+		state = protocol.EvsRepoState_EVS_REPO_KEYING
+		for _, keyed := range self.keyedRepoIds {
+			if keyed[Id(repoId)] {
+				state = protocol.EvsRepoState_EVS_REPO_ACTIVE
+			}
+		}
+	}
+	if state == protocol.EvsRepoState_EVS_REPO_STATE_UNSPECIFIED {
+		evsTestRefuse(writer, &evsTestRefusal{status: http.StatusNotFound, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND}})
+		return
+	}
+	body, _ := proto.Marshal(&protocol.EvsRepoObject{RepoId: repoId, State: state})
+	writer.Write(body)
+}
+
+// evs answers state of the repo from now on.
+func (self *mailReposTestWorld) setEvsState(repoId Id, state protocol.EvsRepoState) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.evsStates[repoId] = state
+}
+
+// The statements the log took so far.
+func (self *mailReposTestWorld) filedTypes() []bridge.SignedType {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.filed)
 }
 
 // Rebuilds the state from the fixture's rows and view, after a test changed either.
@@ -63,6 +112,16 @@ func (self *mailReposTestWorld) state() *AclState {
 
 // Files one statement as signer: checked at the state and folded into it, or refused as the log would.
 func (self *mailReposTestWorld) file(signer Id, signedType bridge.SignedType, body proto.Message) error {
+	if err := self.fold(signer, signedType, body); err != nil {
+		return err
+	}
+	if self.landed != nil {
+		self.landed(signedType)
+	}
+	return nil
+}
+
+func (self *mailReposTestWorld) fold(signer Id, signedType bridge.SignedType, body proto.Message) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if err := self.failStatement; err != nil && signedType != bridge.SignedType_SIGNED_REPO_CREATE {
@@ -159,6 +218,9 @@ type mailReposTestGkm struct {
 func (self *mailReposTestGkm) CurrentRepoKey(ctx context.Context, repoId Id) (*EvsRepoKey, error) {
 	self.world.stateLock.Lock()
 	defer self.world.stateLock.Unlock()
+	if err := self.world.failKey; err != nil {
+		return nil, err
+	}
 	if !self.world.keyedRepoIds[self.sidecarId][repoId] {
 		return nil, ErrGkmKeyMissing
 	}
@@ -389,7 +451,8 @@ func TestMailReposEnsureMailboxKeepsOnePerMember(t *testing.T) {
 
 // Each consented device of the owner that is not read_only files RepoAdmin{add} for itself once it holds the
 // mailbox's key, so it erases after the creating device is gone (§15.7); a device not yet seated, a read_only
-// Worker, a parked device, a tagged sidecar and another member's device file nothing.
+// Worker, a parked device, a tagged sidecar, a cloud computer, a device of one session and another member's device file
+// nothing.
 func TestMailReposEachOwnerDeviceFilesItsOwnRepoAdmin(t *testing.T) {
 	world := newMailReposTestWorld(t)
 	ownerId := world.fixture.member(bridge.MemberRole_MEMBER_ROLE_OWNER)
@@ -402,6 +465,11 @@ func TestMailReposEachOwnerDeviceFilesItsOwnRepoAdmin(t *testing.T) {
 	parked := world.fixture.device(ownerId, NewId().Bytes())
 	world.fixture.view.parked[parked] = true
 	agent := world.fixture.agent(ownerId)
+	// a cloud computer admitted without a tag, an enclave's incarnation in the person's own name
+	cloud := world.fixture.device(ownerId, phone.Bytes())
+	world.fixture.admission(cloud).Row.Capabilities |= uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE)
+	session := world.fixture.device(ownerId, phone.Bytes())
+	world.fixture.admission(session).Ephemeral = true
 	otherPhone := world.fixture.invitedDevice(otherId)
 	world.rebuild()
 	ctx := context.Background()
@@ -420,10 +488,10 @@ func TestMailReposEachOwnerDeviceFilesItsOwnRepoAdmin(t *testing.T) {
 	if filed, err := desktopRepos.EnsureRepoAdmin(ctx, mailboxId); err != nil || filed {
 		t.Fatalf("an unseated device: %t, %v", filed, err)
 	}
-	for _, sidecarId := range []Id{desktop, worker, parked, agent, otherPhone} {
+	for _, sidecarId := range []Id{desktop, worker, parked, agent, cloud, session, otherPhone} {
 		world.setKeyed(sidecarId, mailboxId, true)
 	}
-	for _, sidecarId := range []Id{worker, parked, agent, otherPhone} {
+	for _, sidecarId := range []Id{worker, parked, agent, cloud, session, otherPhone} {
 		if filed, err := world.repos(sidecarId).EnsureRepoAdmin(ctx, mailboxId); err != nil || filed {
 			t.Fatalf("a device that never administers the mailbox: %t, %v", filed, err)
 		}

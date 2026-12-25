@@ -1,6 +1,6 @@
 //go:build linux && sidecar_e2e
 
-package main
+package cli
 
 import (
 	"bytes"
@@ -38,7 +38,10 @@ func TestE2eUserHome1LocalHarnessSpool(t *testing.T) {
 		t.Fatalf("the harness project install exited %d: %s", code, tty.written.String())
 	}
 	clock := world.Clock()
-	processes := sidecartest.NewFakeProcessTable(clock)
+	processes, err := sidecartest.NewFakeProcessTableOfThisProcess()
+	if err != nil {
+		t.Fatal(err)
+	}
 	harness := sidecartest.NewFakeHarness(processes, 1, harnessName, project, nil)
 	processes.SpawnPid(os.Getpid(), harness.Process().Identity.Pid, "ur")
 	daemon := startS9RecordingDaemon(t, directory, networkId, device, clock, processes, true)

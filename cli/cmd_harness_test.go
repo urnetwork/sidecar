@@ -1,10 +1,12 @@
-package main
+package cli
 
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -49,7 +51,7 @@ func newTestUrHarnessDaemon() *testUrHarnessDaemon {
 
 // Records a call.
 func (self *testUrHarnessDaemon) record(name string, call *sidecar.DaemonCall) {
-	recorded := testUrHarnessCall{method: name, params: call.Params, confirmed: call.Confirmed}
+	recorded := testUrHarnessCall{method: name, params: append(json.RawMessage{}, call.Params...), confirmed: call.Confirmed}
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -241,6 +243,126 @@ func TestUrHarnessJsonPassesEventsRaw(t *testing.T) {
 	}
 	if strings.Contains(stdout.String(), "unknown run") {
 		t.Fatal("the view's own lines reached stdout under --json")
+	}
+}
+
+// A view that ends says on stderr which notes of the run aren't in the person's memory, by the last prompt's end alone,
+// and its exit code stays as it is. A person at a terminal reads it once, in the renderer's note (decision 1189).
+func TestUrHarnessSaysWhichNotesArentStored(t *testing.T) {
+	for _, c := range []struct {
+		ends []string
+		want string
+	}{
+		{ends: []string{`"notesNotStored":{"id":"memory_not_read","count":2}`}, want: "ur: 2 notes from this run aren't saved to your memory: your memory couldn't be read to its end in time"},
+		{ends: []string{`"notesNotStored":{"id":"a_later_id","count":1}`}, want: "ur: 1 note from this run isn't saved to your memory: your memory couldn't be reached"},
+		{ends: []string{`"notesNotStored":{"id":"memory_not_read","count":2}`, `"check":"none"`}},
+	} {
+		for _, view := range []struct {
+			args       []string
+			isTerminal bool
+			isShown    bool
+		}{
+			{args: []string{"ur", "harness", "--json"}},
+			{args: []string{"ur", "harness", "--json"}, isTerminal: true},
+			{args: []string{"ur", "harness", "--plain"}},
+			{args: []string{"ur", "harness", "--plain"}, isTerminal: true, isShown: true},
+		} {
+			fake := newTestUrHarnessDaemon()
+			daemon := startTestUrDaemon(t, shortTestDirectory(t), fake.register)
+			cli, _, stderr := newTestUrCli(daemon.socketPath)
+			stdout := newSyncBuffer()
+			cli.stdout = stdout
+			cli.stdoutIsTerminal = func() bool { return view.isTerminal }
+			cli.stdin = strings.NewReader("hello there\n")
+			raws := []string{}
+			for i, end := range c.ends {
+				raws = append(raws, fmt.Sprintf(`{"type":"agent_end","agent":%q,"seq":%d,%s}`, fake.agent.Agent, i+1, end))
+			}
+			raws = append(raws, fmt.Sprintf(`{"type":"agent_settled","agent":%q,"seq":%d,"aborted":false,"stopReason":"ended"}`, fake.agent.Agent, len(raws)+1))
+			fake.queue(uint64(len(raws)), false, raws...)
+			fake.queue(uint64(len(raws)), true)
+			if code := cli.main(context.Background(), view.args); code != urExitOk {
+				t.Fatalf("%v: exit %d: %s", view.args, code, stderr.String())
+			}
+			want := c.want
+			if view.isShown {
+				want = ""
+				if count := strings.Count(stdout.String(), "saved to your memory"); count != 1 {
+					t.Errorf("a terminal showed it %d times: %s", count, stdout.String())
+				}
+			}
+			lines := slices.DeleteFunc(strings.Split(stderr.String(), "\n"), func(line string) bool { return !strings.Contains(line, "your memory") })
+			if got := strings.Join(lines, "|"); got != want {
+				t.Errorf("%v, terminal %t, after %v: %q", view.args, view.isTerminal, c.ends, got)
+			}
+		}
+	}
+}
+
+// Without a terminal, a run that holds a question for a person ends the view at once with a code of its own, whether or
+// not lines are left to read. The view answers nothing, and says how the person can.
+func TestUrHarnessEndsWhereTheRunWaitsForAPerson(t *testing.T) {
+	asked := func(fake *testUrHarnessDaemon, seq int, unattended bool) string {
+		raw, err := json.Marshal(&sidecar.HarnessUiRequest{Id: "ask", Method: sidecar.HarnessUiSelect, Title: "a-model failed: capacity",
+			Message: "The first try may have been charged.", Options: []string{sidecar.HarnessFailureRetry}, Unattended: unattended})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf(`{"type":"ui_request","agent":%q,"seq":%d,%s`, fake.agent.Agent, seq, raw[1:])
+	}
+	for _, c := range []struct {
+		name string
+		args []string
+		// lines never end
+		open bool
+		// the question reaches the view as one that was already waiting
+		pending bool
+		// somebody watches the run elsewhere, or answered meanwhile
+		attended bool
+		answered bool
+		want     int
+	}{
+		{name: "plain", args: []string{"--plain"}, want: urExitWaitsForPerson},
+		{name: "json", args: []string{"--json"}, want: urExitWaitsForPerson},
+		{name: "lines left", args: []string{"--plain"}, open: true, want: urExitWaitsForPerson},
+		{name: "already waiting", args: []string{"--json"}, pending: true, want: urExitWaitsForPerson},
+		{name: "watched elsewhere", args: []string{"--plain"}, attended: true, want: urExitOk},
+		{name: "answered meanwhile", args: []string{"--plain"}, answered: true, want: urExitOk},
+	} {
+		fake := newTestUrHarnessDaemon()
+		daemon := startTestUrDaemon(t, shortTestDirectory(t), fake.register)
+		cli, _, stderr := newTestUrCli(daemon.socketPath)
+		cli.stdout = newSyncBuffer()
+		cli.stdin = strings.NewReader("hello there\n")
+		if c.open {
+			lines, writer := io.Pipe()
+			defer writer.Close()
+			go io.WriteString(writer, "hello there\n")
+			cli.stdin = lines
+		}
+		raws := []string{asked(fake, 1, !c.attended)}
+		if c.answered {
+			raws = append(raws, fmt.Sprintf(`{"type":"ui_response","agent":%q,"seq":2,"id":"ask","value":"retry"}`, fake.agent.Agent))
+		}
+		switch {
+		case c.pending:
+			fake.replies <- &sidecar.HarnessEventsReply{Next: 1, Pending: []*sidecar.HarnessUiRequest{{Id: "ask", Method: sidecar.HarnessUiSelect,
+				Title: "a-model failed: capacity", Options: []string{sidecar.HarnessFailureRetry}, Unattended: true}}}
+		default:
+			fake.queue(uint64(len(raws)), false, raws...)
+		}
+		if c.want == urExitOk {
+			fake.queue(uint64(len(raws)), true)
+		}
+		if code := cli.main(context.Background(), append([]string{"ur", "harness"}, c.args...)); code != c.want {
+			t.Fatalf("%s: exit %d: %s", c.name, code, stderr.String())
+		}
+		if told := strings.Contains(stderr.String(), "waiting for a person") && strings.Contains(stderr.String(), "ur harness --agent="+fake.agent.Name); told != (c.want == urExitWaitsForPerson) {
+			t.Errorf("%s: it said %q", c.name, stderr.String())
+		}
+		if answers := fake.callsOf(sidecar.HarnessDaemonMethodRespondUi); len(answers) != 0 {
+			t.Errorf("%s: it answered %+v", c.name, answers)
+		}
 	}
 }
 

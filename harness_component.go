@@ -303,6 +303,33 @@ func (self *harnessSidecarApprovals) Render(approvalId Id) (*ApprovalRender, err
 	return approvals.Render(approvalId)
 }
 
+// The installed gate's withdrawal; without a gate nothing was asked.
+func (self *harnessSidecarApprovals) WithdrawRun(runId Id, agentId Id, person bool) error {
+	approvals, err := self.approvals()
+	if err != nil {
+		return nil
+	}
+	return approvals.WithdrawRun(runId, agentId, person)
+}
+
+// See WithdrawRun.
+func (self *harnessSidecarApprovals) Withdraw(runId Id, agentId Id, approvalId Id, person bool) error {
+	approvals, err := self.approvals()
+	if err != nil {
+		return nil
+	}
+	return approvals.Withdraw(runId, agentId, approvalId, person)
+}
+
+// By this device's approver, which needs no gate: the request is another device's.
+func (self *harnessSidecarApprovals) CancelAsked(ctx context.Context, asked *ApprovalAsked, origin SidecarActOrigin) (func(ctx context.Context) error, error) {
+	approver, err := self.sidecar.ApprovalApprover()
+	if err != nil {
+		return nil, err
+	}
+	return approver.CancelAsked(ctx, asked, origin)
+}
+
 // The Harness's compute component on a Sidecar.
 type sidecarHarness struct {
 	sidecar   *Sidecar
@@ -367,6 +394,7 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 		RunReader:       &harnessSidecarRunReader{sidecar: sidecar},
 		Left:            sidecar.leftNetwork,
 		WorkspaceOwners: sidecar.workspaceOwners,
+		WorkspaceState:  sidecar.instance.workspaceDirectory(),
 		Untaken:         sources.Untaken,
 		SkillSettings:   sidecar.settings.Skill,
 		Programs:        sources.Programs,
@@ -381,13 +409,16 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 		return nil, err
 	}
 	harness.hosts = sidecar.nativeHarnessHosts(harness)
-	harness.sessionClaims = &harnessSessionClaims{open: sidecar.sessionClaimVault, clock: harness.clock, settings: settings, owner: sidecar.ctx}
+	harness.sessionClaims = &harnessSessionClaims{open: sidecar.sessionClaimVault, clock: harness.clock, settings: settings, owner: sidecar.ctx,
+		isRevoked: sidecar.isDeviceRevoked}
+	if models, err := sidecar.models(); err == nil {
+		harness.sessionClaims.silence = models.silence
+	}
 	if hasObserver {
 		observed.bind(harness)
 	}
-	if owners := sidecar.workspaceOwners(); !harnessLegHosted() && owners != nil && 0 < len(owners.erased) {
-		// a sign-out that a kill cut short is finished here, since no session of that network ever opens again. A phone's
-		// waits for the app to say where the folders are (Reopen)
+	if owners := sidecar.workspaceOwners(); harness.workspacesPlaced() && owners != nil && 0 < len(owners.erased) {
+		// a sign-out that a kill cut short is finished here, since no session of that network ever opens again
 		go harness.sweepWorkspacesOf(sidecar.ctx, true)
 	}
 	// Resume the desktop's registered folders even if the person never opens the review.
@@ -427,13 +458,14 @@ func (self *Sidecar) workspaceOwners() *harnessWorkspaceOwners {
 		return nil
 	}
 	name := func(id Id) string { return workspaceOwnerName(document.InstanceId, id) }
-	owners := &harnessWorkspaceOwners{owner: harnessWorkspaceOwner{Instance: name(Id{})}, networks: map[string]bool{}, former: map[string]bool{}, erased: map[string]bool{}}
+	owners := &harnessWorkspaceOwners{owner: harnessWorkspaceOwner{Instance: name(Id{})}, networks: map[string]bool{}, kept: map[string]bool{}, erased: map[string]bool{}}
 	for _, record := range document.NetworkRecords {
 		owners.networks[name(record.NetworkId)] = true
 	}
 	for _, retained := range document.RetainedNetworks {
-		// its sessions come back with it where the person takes the start over back
+		// its sessions come back with it where the person takes the start over back, after the new device's login too
 		owners.networks[name(retained.NetworkId)] = true
+		owners.kept[name(retained.OldSidecarId)] = true
 	}
 	if networkId := self.enrolledNetworkId(); networkId != nil {
 		owners.owner.Network, owners.owner.Device = name(*networkId), document.workspaceDevice(*networkId)
@@ -443,9 +475,6 @@ func (self *Sidecar) workspaceOwners() *harnessWorkspaceOwners {
 	workspaces, err := self.instance.workspacesDocument()
 	if err != nil {
 		self.log.Warningf("[harness]what was signed out of here doesn't read: %v", err)
-	}
-	for _, former := range workspaces.Former {
-		owners.former[former] = true
 	}
 	for _, erased := range workspaces.Erased {
 		owners.erased[erased] = true
@@ -546,6 +575,7 @@ type HarnessComponent struct {
 
 var _ SidecarComponent = (*HarnessComponent)(nil)
 var _ SidecarActiveComponent = (*HarnessComponent)(nil)
+var _ SidecarWorkingComponent = (*HarnessComponent)(nil)
 
 // harness.
 func (self *HarnessComponent) Name() string {
@@ -566,6 +596,11 @@ func (self *HarnessComponent) Active() bool {
 	return self.harness.Active()
 }
 
+// See SidecarWorkingComponent.
+func (self *HarnessComponent) Working() bool {
+	return self.harness.Working()
+}
+
 // The person's thread store as the Harness reaches it on a Sidecar (DESIGN-COMPUTE §36.5): one store over the record,
 // made at first use, so its own versions and listeners stay one; until the record opens, each call fails closed.
 type harnessSidecarThreads struct {
@@ -575,11 +610,14 @@ type harnessSidecarThreads struct {
 	stateLock sync.Mutex
 	store     *ThreadStore
 	listeners []func(*ThreadVersion)
+
+	// holds a value once the store opened, and again when a Drop of another device's was read
+	heardDrops chan struct{}
 }
 
 // The Sidecar's threads under settings, nil taking the defaults.
 func newHarnessSidecarThreads(sidecar *Sidecar, settings *ThreadSettings) *harnessSidecarThreads {
-	return &harnessSidecarThreads{sidecar: sidecar, settings: threadSettingsOr(settings)}
+	return &harnessSidecarThreads{sidecar: sidecar, settings: threadSettingsOr(settings), heardDrops: make(chan struct{}, 1)}
 }
 
 // The store, made once the record opens.
@@ -600,8 +638,30 @@ func (self *harnessSidecarThreads) opened() (*ThreadStore, error) {
 	for _, listener := range self.listeners {
 		store.AddListener(listener)
 	}
+	heard := func() {
+		select {
+		case self.heardDrops <- struct{}{}:
+		default:
+		}
+	}
+	store.WatchDrops(heard)
 	self.store = store
+	heard()
 	return store, nil
+}
+
+// Told when the store opens, and after each sync that brought a Drop of another device's.
+func (self *harnessSidecarThreads) dropsHeard() <-chan struct{} {
+	return self.heardDrops
+}
+
+// This device, the zero id while its record isn't open.
+func (self *harnessSidecarThreads) Writer() Id {
+	store, err := self.opened()
+	if err != nil {
+		return Id{}
+	}
+	return store.Writer()
 }
 
 // Files in the store, opening it first.

@@ -760,6 +760,7 @@ func TestDirectReceiptOtherModelRefused(t *testing.T) {
 	if !errors.As(err, &refused) || refused.Code != sidecar.InferErrorModelRefused || refused.Reason != sidecar.InferRefusedRuleReceipt {
 		t.Fatalf("err %v", err)
 	}
+	testDirectMaybeCharged(t, err, true)
 	reports := world.reporter.filed()
 	if len(reports) != 1 || reports[0].ServedModelId != "a-model-nobody-declared" || reports[0].Name != testDirectPathName {
 		t.Fatalf("reports %+v", reports)

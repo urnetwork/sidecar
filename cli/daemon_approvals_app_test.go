@@ -2,7 +2,7 @@
 // call's network, the decision a Confirm method on it, neither relayed by ur native-host, and every method of the
 // daemon registered once, so they register beside ur approve's and the devices methods on one daemon.
 
-package main
+package cli
 
 import (
 	"slices"
@@ -35,6 +35,7 @@ func TestDaemonServesTheAppRequestMethods(t *testing.T) {
 	}{
 		{name: sidecar.DaemonMethodApprovalsAppRequests, confirm: false},
 		{name: sidecar.DaemonMethodApprovalsAppRequest, confirm: true},
+		{name: sidecar.DaemonMethodApprovalsUnlock, confirm: true},
 	} {
 		index := slices.IndexFunc(methods, func(method *sidecar.DaemonMethod) bool { return method.Name == want.name })
 		if index < 0 {

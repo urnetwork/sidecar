@@ -12,6 +12,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -217,8 +218,8 @@ func TestMemberConfigWritersStandFromTheirAdmission(t *testing.T) {
 }
 
 // Thousands of loose versions over a strict one: until the strict one is read or the person answers, no model may run,
-// decisions are asked for and the long cache is off. A write goes through all the same, settles the key it sets and no
-// other, and neither a restart nor a later read of the older versions brings the question back.
+// decisions are asked for and the long cache is off. A write goes through all the same, answers what it says and nothing
+// else, and neither a restart nor the older versions bring an answered question back.
 func TestMemberSettingsStayStrictWhileVersionsAreUnread(t *testing.T) {
 	strict := `{"version":1,"approvals":{"mode":"ask"},"models":{"tee_only":true},"harness":{"cache_longer":"off"}}`
 	world := newTestRemovedPhoneWorld(t, strict, `{"version":1,"approvals":{"mode":"auto"},"models":{"allow":["*"]}}`, 3000)
@@ -228,11 +229,11 @@ func TestMemberSettingsStayStrictWhileVersionsAreUnread(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if models := readHarnessModelsKey(config, world.settings, world.infer); models.Unreadable == isModelsAnswered ||
+		if models := readHarnessModelsKey(config, world.settings, world.infer); models.Unreadable == isModelsAnswered || models.ToConfirm == isModelsAnswered ||
 			!isModelsAnswered && (models.Gap != MemberHarnessConfigGapUnreadable || models.Reason == "") {
 			t.Fatalf("%s: models %+v", label, models)
 		}
-		if got, err := safetyApprovalMode(config); err != nil || got != mode || config.isUnanswered(harnessApprovalsKey) == isModeAnswered {
+		if got, err := safetyApprovalMode(config); err != nil || got != mode || (config.unconfirmed(harnessApprovalsKey) == nil) != isModeAnswered {
 			t.Fatalf("%s: approvals %s, %v", label, got, err)
 		}
 		if got := harnessCacheLongerMode(config); got != HarnessCacheLongerOff {
@@ -242,7 +243,7 @@ func TestMemberSettingsStayStrictWhileVersionsAreUnread(t *testing.T) {
 	}
 	check("before a write", false, safetyApprovalModeAsk, false)
 
-	// the person sets the models alone
+	// the person opens the mail alone, which says nothing of the models
 	written, err := SetHarnessModelsKey(t.Context(), world.store, world.settings, world.infer, testMemberConfigConfirmed, func(key *HarnessModelsKey) error {
 		key.SignInMail = HarnessSignInMailAllow
 		return nil
@@ -250,10 +251,22 @@ func TestMemberSettingsStayStrictWhileVersionsAreUnread(t *testing.T) {
 	if err != nil || written.SignInMail != HarnessSignInMailAllow {
 		t.Fatalf("a write over versions nobody read: %+v, %v", written, err)
 	}
-	config := check("after the models", true, safetyApprovalModeAsk, false)
-	if config.OlderBelow == 0 || config.WriterSidecarId != world.laptop {
-		t.Fatalf("the file forgot what was not read: %+v", config)
+	config := check("after the mail", false, safetyApprovalModeAsk, false)
+	if config.OlderBelow != 0 || config.WriterSidecarId != world.laptop {
+		t.Fatalf("the file as written: %+v", config)
 	}
+	if mail, _ := config.Key("models", "sign_in_mail"); string(mail) != `"allow"` {
+		t.Fatalf("the mail the person opened is %s", mail)
+	}
+	// then what the models wait for, one value changed and the others kept as shown
+	answers := &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed, Answers: []string{"models.allow", "models.egress", "models.residency", "models.tee_only"}}
+	if _, err := SetHarnessModelsKey(t.Context(), world.store, world.settings, world.infer, answers, func(key *HarnessModelsKey) error {
+		key.TeeOnly = true
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	check("after the models", true, safetyApprovalModeAsk, false)
 	// ask, which is what counts already, is an answer all the same
 	writeCount := world.vault.writeCount
 	if _, err := world.store.Update(t.Context(), testMemberConfigConfirmed, safetyApprovalModeChange(safetyApprovalModeAsk, world.store.turnsApprovalsOn)); err != nil {
@@ -294,7 +307,7 @@ func newTestMemoryUnderVersions(t *testing.T, looseCount int) (*testMemberConfig
 			return storage.store.readFileAt(ctx, storage.place, harnessMemoryPath)
 		},
 		write: func(ctx context.Context, storage *harnessMemoryStore, change MemberHarnessConfigChange) (*MemberHarnessConfigRead, error) {
-			return storage.store.updateFileAt(ctx, storage.place, harnessMemoryPath, change, nil)
+			return storage.store.updateFileAt(ctx, storage.place, harnessMemoryPath, nil, change, nil)
 		},
 	}, old
 }
@@ -393,6 +406,8 @@ func TestHarnessMemoryNoteWaitsForUnreadVersions(t *testing.T) {
 func TestHarnessMemoryNoteReadsOnWithinItsTime(t *testing.T) {
 	world, store, old := newTestMemoryUnderVersions(t, 3000)
 	settings := DefaultHarnessSettings()
+	// what is read within the time is counted here, not how fast this machine reads it
+	settings.MemoryReadTime = time.Hour
 	note := newTestMemoryNote("use the sample file")
 	if err := store.append(t.Context(), world.vaultId, []HarnessMemoryEntry{note}, settings); err != nil {
 		t.Fatal(err)
@@ -414,6 +429,63 @@ func TestHarnessMemoryNoteReadsOnWithinItsTime(t *testing.T) {
 	}
 	if readCount != 2 || world.vault.writeCount != 0 {
 		t.Errorf("%d reads, %d writes", readCount, world.vault.writeCount)
+	}
+}
+
+// What a prompt's end says isn't stored (decision 1189): the id says why, and the count holds what an earlier prompt
+// left. A note whose write was lost on its way back is written once, and memory the person turned off keeps nothing.
+func TestHarnessRunSaysWhichNotesArentStored(t *testing.T) {
+	world, store, old := newTestMemoryUnderVersions(t, 600)
+	settings := DefaultHarnessSettings()
+	settings.MemoryReadTime = 0
+	agent := &harnessAgent{harness: &Harness{settings: settings}, memory: harnessMemoryPrompt{vault: world.vaultId}}
+	says := func() string {
+		event := NewHarnessAgentEndEvent(nil, false)
+		if notStored := agent.notesNotStored(); notStored != nil {
+			event.SetField(harnessNotesNotStoredMember, notStored)
+		}
+		if notStored := event.NotesNotStored(); notStored != nil {
+			return fmt.Sprint(notStored.Id, " ", notStored.Count)
+		}
+		return ""
+	}
+	if got := says(); got != "" {
+		t.Errorf("before any note: %q", got)
+	}
+	first, second := newTestMemoryNote("use the sample file"), newTestMemoryNote("metric units")
+	agent.storeMemory(t.Context(), store, []HarnessMemoryEntry{first})
+	if got := says(); got != "memory_not_read 1" {
+		t.Errorf("over versions that weren't read: %q", got)
+	}
+	write := store.write
+	lost := errors.New("the answer was lost")
+	store.write = func(ctx context.Context, storage *harnessMemoryStore, change MemberHarnessConfigChange) (*MemberHarnessConfigRead, error) {
+		if _, err := write(ctx, storage, change); err != nil {
+			return nil, err
+		}
+		return nil, lost
+	}
+	settings.MemoryReadTime = time.Minute
+	agent.storeMemory(t.Context(), store, []HarnessMemoryEntry{second})
+	if got := says(); got != "memory_unavailable 2" {
+		t.Errorf("with no answer to the write: %q", got)
+	}
+	store.write = write
+	agent.storeMemory(t.Context(), store, nil)
+	if got := says(); got != "" {
+		t.Errorf("once they are stored: %q", got)
+	}
+	if ids := testMemoryIds(readTestMemory(t, store, 0)); !slices.Equal(ids, []Id{second.Id, first.Id, old.Id}) {
+		t.Errorf("the memory: %v", ids)
+	}
+
+	disabled := true
+	if _, err := store.edit(t.Context(), &HarnessMemoryEdit{Vault: world.vaultId, Version: readTestMemory(t, store, 0).Version, Disable: &disabled}, settings); err != nil {
+		t.Fatal(err)
+	}
+	agent.storeMemory(t.Context(), store, []HarnessMemoryEntry{newTestMemoryNote("short lines")})
+	if got := says(); got != "" {
+		t.Errorf("with the memory turned off: %q", got)
 	}
 }
 

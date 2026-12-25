@@ -18,7 +18,7 @@
 // refuses until it lands. The add prints the ssh host key a client pins; the http front's port and the fingerprint
 // of a self-signed certificate are printed by the listener that serves them (EVS1-M2-37's).
 
-package main
+package cli
 
 import (
 	"bufio"
@@ -140,6 +140,10 @@ func urMountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err := mount.Sync().ReplayFollowed(ctx); err != nil {
 					return nil, fmt.Errorf("the repo is mounted and its first sync did not finish: %w", err)
 				}
+				// a harness run is told where the repo's files are, so it is tainted as reading them would
+				if err := mount.AdmitCaller(ctx); err != nil {
+					return nil, err
+				}
 				if params.Jj {
 					if err := mount.CheckJj(ctx); err != nil {
 						return nil, err
@@ -167,7 +171,7 @@ func urMountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				return urGitCredentialOf(mounts, params), nil
+				return urGitCredentialOf(ctx, mounts, params)
 			},
 		},
 	}
@@ -176,9 +180,9 @@ func urMountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 // Basic's user and the mount's secret for a host the daemon serves and a path naming a mount; nothing for any other
 // (plan-EVS1-git-http-credential). The hosts are the loopback ones until the http front's listener tells this method
 // its other names.
-func urGitCredentialOf(mounts *sidecar.EvsMounts, params *urGitCredentialParams) *urGitCredentialReply {
+func urGitCredentialOf(ctx context.Context, mounts *sidecar.EvsMounts, params *urGitCredentialParams) (*urGitCredentialReply, error) {
 	if params.Protocol != "http" && params.Protocol != "https" {
-		return &urGitCredentialReply{}
+		return &urGitCredentialReply{}, nil
 	}
 	host := params.Host
 	if index := strings.LastIndex(host, ":"); index != -1 && !strings.HasSuffix(host, "]") {
@@ -186,18 +190,22 @@ func urGitCredentialOf(mounts *sidecar.EvsMounts, params *urGitCredentialParams)
 	}
 	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
 	if host != "127.0.0.1" && host != "::1" && host != "localhost" {
-		return &urGitCredentialReply{}
+		return &urGitCredentialReply{}, nil
 	}
 	first, _, _ := strings.Cut(strings.TrimPrefix(params.Path, "/"), "/")
 	repoId, err := sidecar.EvsGitRepoOf("id:" + strings.TrimSuffix(first, ".git"))
 	if err != nil {
-		return &urGitCredentialReply{}
+		return &urGitCredentialReply{}, nil
 	}
 	mount, ok := mounts.Get(repoId)
 	if !ok || mount.HttpPassword() == "" {
-		return &urGitCredentialReply{}
+		return &urGitCredentialReply{}, nil
 	}
-	return &urGitCredentialReply{Username: sidecar.EvsGitHttpUser, Password: mount.HttpPassword()}
+	// the http front knows no caller, so a harness run is judged here, as its own git session is
+	if err := mount.AdmitCaller(ctx); err != nil {
+		return nil, err
+	}
+	return &urGitCredentialReply{Username: sidecar.EvsGitHttpUser, Password: mount.HttpPassword()}, nil
 }
 
 // ur mount add or share.

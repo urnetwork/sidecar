@@ -404,8 +404,10 @@ message ApprovalRequest {                   // body of an approval entry
   string summary = 7;                       // agent text, shown as untrusted
   uint32 risk = 8;                          // max(policy, classifier); agents may only raise it
   bytes requester_sidecar_id = 9; bool tainted = 10; repeated bytes approvers = 11; int64 not_after_millis = 12;
-  uint32 version = 13;                      // 1, or 2, which adds uses (18) and always sets it; an approver that
-                                            // does not know a version refuses it
+  uint32 version = 13;                      // 1; 2, which adds uses (18) and always sets it; 3, 2's fields for a mail
+                                            // or an address that a person's yes completes (QD-2011); 4, 2's fields
+                                            // and earlier (19), which it always sets; an approver that does not know
+                                            // a version refuses it
   // Daemon-built, as the action's fields are, and rendered by approvers; request_sha256 covers them: the local port a
   // socket_listen, tls_publish, bridge_forward or bridge_expose binds, a listen's weight and a publish's ALPNs
   // (QD-740), and a socket_listen's name in its one form, which every listen's request carries (QD-772). The name
@@ -419,6 +421,23 @@ message ApprovalRequest {                   // body of an approval entry
                                             // for a template a smaller count of 2 or more, never a larger one. A
                                             // version-1 request sets none: it asks for 1, and a version-1 template
                                             // names no count, which its approver gives as before
+  ApprovalEarlierAct earlier = 19;          // version 4's: an act that the same run began, and that may already have
+                                            // been done, daemon-built and rendered as the fields above are
+}
+// An act of the same kind as the request's, which its run began and whose outcome isn't known (DESIGN-COMPUTE.md §7.10,
+// §24.7). It names no text of that act: the run keeps none.
+message ApprovalEarlierAct {
+  bytes sidecar_id = 1;                     // the device that began it, or may have
+  int64 began_millis = 2;                   // when it began, 0 with evidence device_away
+  uint32 evidence = 3;                      // ApprovalEarlierEvidence
+  bool same = 4;                            // it is the request's action to the byte, and not only of its kind
+}
+enum ApprovalEarlierEvidence {
+  APPROVAL_EARLIER_EVIDENCE_UNSPECIFIED = 0;
+  APPROVAL_EARLIER_EVIDENCE_NO_RESULT = 1;  // the act's result isn't in the run's record
+  APPROVAL_EARLIER_EVIDENCE_UNCERTAIN = 2;  // it ended without an answer that says whether it was done
+  APPROVAL_EARLIER_EVIDENCE_DEVICE_AWAY = 3;  // the device didn't give the session up, so any act may be missing
+  APPROVAL_EARLIER_EVIDENCE_DONE = 4;       // it was done, and the run that asks learned of it only later
 }
 message ApprovalDecision {                  // inside §6 Signed, purpose approval; holds no run or agent id
   bytes approval_id = 1;
@@ -429,7 +448,7 @@ message ApprovalDecision {                  // inside §6 Signed, purpose approv
                                                                      // once (D-MCP-11); uses > 1 only with a
                                                                      // scope = true template (16.6)
   bytes approver_member_id = 7;
-  uint32 channel = 8;                       // device, presence, harness, auto or standing
+  uint32 channel = 8;                       // device, presence, harness, auto, standing or unlock
   bytes sshsig = 9;
   bytes evidence_sha256 = 10;               // harness: the matched hook event, which stays in the record;
                                             // device and presence: empty, a presence decision's assertion riding
@@ -437,8 +456,9 @@ message ApprovalDecision {                  // inside §6 Signed, purpose approv
   bytes requester_sidecar_id = 11;          // the only sidecar that may spend it (16.6)
   AuthPin auth_pin = 12;                    // §7.9's pin the approver evaluated the request under
   uint32 version = 13;                      // 1; 2 adds selected; 3, channel 4 alone, adds auto and auto_verdict;
-                                            // 4, channel 5 alone, adds basis; a reader that does not know a version
-                                            // refuses it whole (DESIGN-COMPUTE.md §23.9, §27.9, §29.10)
+                                            // 4, channel 5 alone, adds basis; 5, channel 6 alone, an approval of
+                                            // one use, adds no field; a reader that does not know a version refuses
+                                            // it whole (DESIGN-COMPUTE.md §23.9, §27.9, §29.10; 16.6)
   repeated uint32 selected = 14;            // version 2's: the indexes of the events a kind-25 decision approves,
                                             // ascending, an empty list approving none (§23.9)
   bool auto = 15;                           // version 3's: the requesting sidecar's classifier decided, not a person
@@ -548,6 +568,7 @@ enum ApprovalChannel {
   APPROVAL_CHANNEL_HARNESS = 3;
   APPROVAL_CHANNEL_AUTO = 4;                // DESIGN-COMPUTE.md §27.9: decision version 3 alone
   APPROVAL_CHANNEL_STANDING = 5;            // DESIGN-COMPUTE.md §29.10: decision version 4 alone
+  APPROVAL_CHANNEL_UNLOCK = 6;              // the requesting computer's own unlock (16.6): decision version 5 alone
 }
 
 // RECORD.md section 5.4: a deposit file's one message, sealed under its object key (§11.12).
@@ -663,6 +684,11 @@ message MembershipBody {                    // membership: §16.8's mirror of §
   bytes assertion = 8;                      // evidence 1: the WebAuthnEvidence as stored (§6.9)
   uint32 reason = 9;                        // the revocation's reason, as its statement gives it
   uint32 signed_type = 10;                  // §6.11's SignedType of the statement that raised it, such as SidecarAdmit
+  repeated RecordJudgedHead judged_heads = 11;  // event 2: <= 64 chains of this log with an entry sidecar_id wrote or
+                                            // took in, as far as the device that writes this one judged them itself
+}
+message RecordJudgedHead {                  // every entry of the writer's chain from seq 1 to this one was judged
+  bytes writer_sidecar_id = 1; uint64 seq = 2; bytes leaf = 3;  // the entry's RFC 9162 leaf, as prev_sha256 has it
 }
 message KeyBody {                           // key: §5.4's key_changed
   uint32 event = 1;                         // 1 key_changed
@@ -1064,6 +1090,7 @@ message ThreadWhere {
   bool at_risk = 9;                         // a worktree under a temporary folder
   int64 refs_read_ms = 10;                  // the remote-tracking refs' age where the host was not read; 0 where it was
   bytes fingerprint = 11;                   // SHA-256 of the uncommitted state it names (§36.9's again)
+  repeated bytes approval_ids = 12;         // a parked call's requests, the newest last: its Drop takes them back (§36.13)
 }
 
 message ThreadClose {

@@ -115,25 +115,24 @@ func TestMailSenderStatusNamesTheGateNotPassed(t *testing.T) {
 	if status := testMailSenderStatus(t, client); run.smtp == nil || !status.Running {
 		t.Fatalf("enabled here, a sender %t and the status %+v", run.smtp != nil, status)
 	}
-	// mail off for the network, as GET /mail/status reads it, and this device's enable gone
+	// mail off for the network, as GET /mail/status reads it, over this device's own enable
 	func() {
 		sender.world.api.stateLock.Lock()
 		defer sender.world.api.stateLock.Unlock()
 		sender.world.api.status = &MailNetworkStatus{}
 	}()
-	client.setNetworkEnabled(false)
-	client.enabledLocally = false
+	setTestMailNetworkEnabled(client, false)
 	client.passSmtp(run, sender.binding)
-	if status := testMailSenderStatus(t, client); run.smtp != nil || status.Running || status.Problem != "mail is off" {
+	if status := testMailSenderStatus(t, client); run.smtp != nil || status.Running || status.NoProver || status.Problem != "mail is off" {
 		t.Fatalf("with mail off, a sender %t and the status %+v", run.smtp != nil, status)
 	}
 	if built, releases := resolvers.snapshot(); len(built) != 1 || releases[0] != 1 {
 		t.Errorf("the stopped sender built %d resolvers, released %v", len(built), releases)
 	}
-	client.enabledLocally = true
+	setTestMailNetworkEnabled(client, true)
 	client.sidecar.settings.Connect.SmtpProver = nil
 	client.passSmtp(run, sender.binding)
-	if status := testMailSenderStatus(t, client); run.smtp != nil || status.Running ||
+	if status := testMailSenderStatus(t, client); run.smtp != nil || status.Running || !status.NoProver ||
 		status.Problem != "this device is no prover host: its internet mail waits in the member's outbox for one" {
 		t.Fatalf("with no prover, a sender %t and the status %+v", run.smtp != nil, status)
 	}

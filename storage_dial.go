@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The dialer's half of evs/store (§9.9, §11.13.1's socket and caller rows; D-SOCK-17, D-EVS-74, D-ARCH-5): how a
 // Community device reaches the store another device holds. Its evs, gkm and log routes ride HTTP/1.1 over StoreOpen
@@ -252,6 +252,9 @@ func (self *StorageHolderLink) dialOnce(ctx context.Context, kind protocol.Store
 	case storageHolderAway(err):
 		self.setOffline(true)
 		return nil, fmt.Errorf("%w: %w", ErrStorageHolderOffline, err)
+	case errors.Is(err, ErrSocketDenied) || errors.Is(err, ErrSocketBusy):
+		// a holder that refuses is there: left offline, its refusal would read as its absence
+		self.setOffline(false)
 	}
 	return nil, err
 }

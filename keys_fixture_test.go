@@ -14,10 +14,15 @@ import (
 	"time"
 )
 
+// The processes a test's Sidecar reads its callers' ancestry from: the system's with this process at the top, where the
+// system gives any (daemon_peer_process_test.go), else nil.
+var testSettingsProcesses ProcessTable
+
 // The pass at its least cost, so a suite runs Argon2id many times. A test about the default cost says
 // so, and §5.9's numbers are held in settings_test.go.
 func cheapKeychainSettings() *SidecarSettings {
 	settings := validSidecarSettings()
+	settings.Ingest.Processes = testSettingsProcesses
 	settings.Log = NewNoopLogger()
 	settings.KeychainSettings.PassMemoryByteCount = 64 * 1024
 	settings.KeychainSettings.PassIterationCount = 1
@@ -256,13 +261,20 @@ func enrollTestNetwork(t *testing.T, instance *SidecarInstance, networkId Id) *k
 	if err := opened.secrets("identity").Put("seed", []byte("synthetic seed of "+networkId.String())); err != nil {
 		t.Fatal(err)
 	}
-	err = instance.RecordNetwork(SidecarNetworkRecord{
+	record := SidecarNetworkRecord{
 		NetworkId:         networkId,
 		ClientId:          NewId(),
 		SidecarId:         NewId(),
 		ConnectInstanceId: NewId(),
 		MemberId:          testEnrolledSignIn.MemberId,
-	})
+	}
+	if instance.startOverPending(networkId) {
+		// the new device of a network that was started over, whose first generation this is
+		record.Generation = 1
+		err = instance.commitNetworkRecord(record, false, func() error { return nil })
+	} else {
+		err = instance.RecordNetwork(record)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

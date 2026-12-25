@@ -48,6 +48,8 @@ import (
 type ThreadScanSettings struct {
 	// The bundled git's readers' bounds.
 	Git *GitSettings
+	// What the walk of a commit's change may take: a push's limits.
+	Tree *EvsGitTreeSettings
 	// A `.git` file's and a commondir file's most bytes: 4 KiB.
 	GitDirFileByteCount int64
 	// The most commits one walk visits before the scan files the repository unverified: 200,000.
@@ -87,6 +89,7 @@ type ThreadScanSettings struct {
 func DefaultThreadScanSettings() *ThreadScanSettings {
 	return &ThreadScanSettings{
 		Git:                 DefaultGitSettings(),
+		Tree:                DefaultEvsGitTreeSettings(),
 		GitDirFileByteCount: 4 * 1024,
 		CommitWalkCount:     200000,
 		WalkSlopCount:       5,
@@ -155,8 +158,11 @@ type ThreadScanArgs struct {
 	// The person's default branch for it (Settings › Agents), "" for the remote's HEAD, then main, then master.
 	DefaultBranch string
 	// Tips of threads filed before whose branch may be gone: how each stands now (ThreadScanResult.Tips).
-	Tips     []EvsGitOid
-	Settings *ThreadSettings
+	Tips []EvsGitOid
+	// For a repository whose folder is about to go: when that folder was made, in unix seconds, 0 where that isn't known.
+	// It asks for ThreadScanResult.AloneCount.
+	AloneSince *int64
+	Settings   *ThreadSettings
 }
 
 // How a tip stands now.
@@ -196,10 +202,9 @@ type ThreadScanResult struct {
 	Worktrees map[string]bool
 	// How each of ThreadScanArgs.Tips stands.
 	Tips map[EvsGitOid]ThreadTipState
-	// How many commits go with the repository's folder: those its branches and tags name that no remote has, as far as
-	// was read here. Findings leaves some of them out: a repository without a remote has nothing to push, and a branch
-	// with a history of its own is no thread. What is merged into another branch counts by that one, and a tag of a
-	// repository with a remote only where the bundled git made it, which fetches none.
+	// How many commits go with the repository's folder (ThreadScanArgs.AloneSince; threadScan.alone). Findings leaves
+	// some of them out: a repository without a remote has nothing to push, a branch with a history of its own is no
+	// thread, and a tag names what stands on no branch. What is merged into another branch counts by that one.
 	AloneCount int
 	// The repository could not be read: Findings holds one unreadable thread and nothing closes on this scan.
 	Unverified error
@@ -228,6 +233,15 @@ type threadScan struct {
 	visited  int
 }
 
+// A scan of the repository in fileSystem that has read nothing.
+func newThreadScan(ctx context.Context, settings *ThreadSettings, fileSystem *threadGitFileSystem) *threadScan {
+	return &threadScan{
+		ctx: ctx, settings: settings, scan: settings.Scan, fileSystem: fileSystem,
+		objects: newGitObjectStore(fileSystem, settings.Scan.Git), refs: newGitRefs(fileSystem, settings.Scan.Git),
+		commits: map[EvsGitOid]*threadCommit{}, patchIds: map[EvsGitOid][]byte{},
+	}
+}
+
 // Scans the repository whose worktree is at args.Path. An error is returned only for a context ended or a path that
 // holds no repository; anything else the scan cannot read comes back as Unverified with its thread.
 func ThreadScanRepository(ctx context.Context, args *ThreadScanArgs) (*ThreadScanResult, error) {
@@ -244,11 +258,8 @@ func ThreadScanRepository(ctx context.Context, args *ThreadScanArgs) (*ThreadSca
 		return threadScanUnreadable(args.Path, args.Path, err, settings), nil
 	}
 	defer fileSystem.Close()
-	self := &threadScan{
-		ctx: ctx, settings: settings, scan: settings.Scan, fileSystem: fileSystem,
-		objects: newGitObjectStore(fileSystem, settings.Scan.Git), refs: newGitRefs(fileSystem, settings.Scan.Git),
-		jj: jj, commits: map[EvsGitOid]*threadCommit{}, patchIds: map[EvsGitOid][]byte{},
-	}
+	self := newThreadScan(ctx, settings, fileSystem)
+	self.jj = jj
 	repository := fileSystem.commonPath
 	if filepath.Base(repository) == ".git" {
 		repository = filepath.Dir(repository)
@@ -505,21 +516,16 @@ func (self *threadScan) run(repository string, args *ThreadScanArgs) (*ThreadSca
 		result.Findings = append(result.Findings, finding)
 	}
 
-	alone := []EvsGitOid{}
-	for _, branch := range own {
-		if result.Merged[strings.TrimPrefix(branch.Name, GitBranchPrefix)] == nil {
-			alone = append(alone, branch.Oid)
+	if args.AloneSince != nil {
+		alone := []EvsGitOid{}
+		for _, branch := range own {
+			if result.Merged[strings.TrimPrefix(branch.Name, GitBranchPrefix)] == nil {
+				alone = append(alone, branch.Oid)
+			}
 		}
-	}
-	if _, err := self.fileSystem.Lstat(gitStateName); err == nil || !hasRemote {
-		alone = append(alone, tagTips...)
-	}
-	if 0 < len(alone) {
-		outside, _, err := self.revList(alone, remoteTips)
-		if err != nil {
+		if result.AloneCount, err = self.alone(alone, tags, remoteTips, hasRemote, *args.AloneSince); err != nil {
 			return nil, err
 		}
-		result.AloneCount = len(outside)
 	}
 
 	// the stashes
@@ -1325,22 +1331,25 @@ func (self *threadScan) commitPatchId(oid EvsGitOid) ([]byte, error) {
 func (self *threadScan) treePatchId(from *EvsGitOid, to EvsGitOid) ([]byte, error) {
 	hash := sha256.New()
 	changed := false
+	tally := &evsGitTreeTally{settings: self.scan.Tree}
+	read := func(oid EvsGitOid) ([]EvsGitRawEntry, error) { return self.objects.ReadTree(self.ctx, oid) }
 	var walk func(prefix string, one *EvsGitOid, two *EvsGitOid) error
 	walk = func(prefix string, one *EvsGitOid, two *EvsGitOid) error {
 		if one != nil && two != nil && *one == *two {
 			return nil
 		}
+		if err := self.ctx.Err(); err != nil {
+			return err
+		}
+		sides, err := tally.openTrees(len(prefix), read, one, two)
+		if err != nil {
+			return err
+		}
+		defer tally.leave()
 		entries := map[string][2]*EvsGitRawEntry{}
-		for side, tree := range []*EvsGitOid{one, two} {
-			if tree == nil {
-				continue
-			}
-			read, err := self.objects.ReadTree(self.ctx, *tree)
-			if err != nil {
-				return err
-			}
-			for at := range read {
-				entry := &read[at]
+		for side, tree := range sides {
+			for at := range tree {
+				entry := &tree[at]
 				pair := entries[string(entry.Name)]
 				pair[side] = entry
 				entries[string(entry.Name)] = pair
@@ -1381,6 +1390,9 @@ func (self *threadScan) treePatchId(from *EvsGitOid, to EvsGitOid) ([]byte, erro
 				continue
 			}
 			changed = true
+			if err := tally.file(len(full)); err != nil {
+				return err
+			}
 			if err := self.filePatch(hash, full, pair[0], pair[1]); err != nil {
 				return err
 			}
@@ -1492,34 +1504,6 @@ func (self *threadScan) stashes() ([]threadStash, error) {
 		return nil, fmt.Errorf("more than %d stashes", self.scan.StashCount)
 	}
 	return stashes, nil
-}
-
-// Every repository in folder, for a folder that is about to go: wherever it is there, hidden or inside another one. A
-// folder that can't be read is an error. Links are never followed.
-func threadFolderRepositories(ctx context.Context, folder string) ([]string, error) {
-	found := []string{}
-	folder = filepath.Clean(folder)
-	err := filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
-		if errors.Is(err, fs.ErrNotExist) {
-			// gone meanwhile
-			return nil
-		}
-		if err := errors.Join(ctx.Err(), err); err != nil {
-			return err
-		}
-		if !entry.IsDir() {
-			return nil
-		}
-		if name := entry.Name(); path != folder && (name == ".git" || name == threadJjName) {
-			return fs.SkipDir
-		}
-		held, err := threadHoldsRepository(path)
-		if held {
-			found = append(found, path)
-		}
-		return err
-	})
-	return found, err
 }
 
 // The repositories in folder, depth folders down at most, past hidden folders and SkipFolderNames: each folder holding

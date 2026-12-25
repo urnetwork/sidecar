@@ -5,6 +5,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -90,7 +91,10 @@ type testEnrollApi struct {
 
 	stateLock sync.Mutex
 	// answers
-	adminRefused  bool
+	adminRefused bool
+	// the close code an ephemeral key's answer carries, and the network's name in the token
+	closeCode     string
+	networkName   string
 	removeRefusal *testApiRefusal
 	enrollRefusal *testApiRefusal
 	bindRefusal   *testApiRefusal
@@ -101,8 +105,12 @@ type testEnrollApi struct {
 	// POST /network/config/delta's next answers, "ok", "lost" or "refused", ok when they run out; and its posts
 	deltaAnswers []string
 	deltaPosts   [][]byte
+	// GET /network/config/projection's answer; nil refuses it
+	projection *sidecarConfigProjectionReply
 	// the token POST /network/enroll answers for a new client; nil for testClientTokenOf's
 	mint func(clientId Id) string
+	// GET /network/config/projection's answer to a bearer while projection is nil; nil for a 404
+	onProjection func(bearer string) (*http.Response, error)
 	// what it saw
 	paths    []string
 	bodies   [][]byte
@@ -164,12 +172,17 @@ func (self *testEnrollApi) RoundTrip(request *http.Request) (*http.Response, err
 		byJwt := testClientTokenOf(self.networkId, clientId)
 		if self.mint != nil {
 			byJwt = self.mint(clientId)
+		} else if self.networkName != "" {
+			now := time.Now()
+			byJwt = testClientJwt(fmt.Sprintf(`{"jti":%q,"iat":%d,"exp":%d,"network_id":%q,"client_id":%q,"device_id":%q,"network_name":%q}`,
+				NewId().String(), now.Unix(), now.Add(7*24*time.Hour).Unix(), self.networkId, clientId, NewId(), self.networkName))
 		}
 		return testApiAnswer(http.StatusOK, map[string]any{
 			"by_client_jwt":  byJwt,
 			"client_id":      clientId,
 			"approval_state": "approved",
 			"admin_refused":  self.adminRefused,
+			"close":          self.closeCode,
 		})
 	case "/sidecar/bind":
 		if self.onBind != nil {
@@ -201,6 +214,13 @@ func (self *testEnrollApi) RoundTrip(request *http.Request) (*http.Response, err
 			return nil, errors.New("the committed bind reply was lost")
 		}
 		return testApiAnswer(http.StatusOK, map[string]int64{"generation": binding.Generation})
+	case "/network/config/projection":
+		if request.Method == http.MethodGet && self.projection != nil {
+			return testApiAnswer(http.StatusOK, self.projection)
+		}
+		if self.onProjection != nil {
+			return self.onProjection(bearer)
+		}
 	case "/network/config/delta":
 		wire := &sidecarConfigDeltaWire{}
 		if err := json.Unmarshal(body, wire); err != nil {
@@ -357,6 +377,34 @@ func TestReopenReplaysTheCommittedIdentityBinding(t *testing.T) {
 	}
 }
 
+// What an invite's link vouches for, made when the log of network stood at version.
+func testEnrollAnchor(network string, version uint64) *SidecarEnrollAnchor {
+	genesis, head := sha256.Sum256([]byte(network)), sha256.Sum256([]byte(network+" at its head"))
+	return &SidecarEnrollAnchor{GenesisSha256: genesis[:], HeadVersion: version, HeadChain: head[:]}
+}
+
+// A wrong link's anchor goes with the sign-out, so a new sign-in with the right link stands.
+func TestLogoutForgetsAWrongLinksAnchor(t *testing.T) {
+	ctx := context.Background()
+	world := newTestEnrollWorld(t)
+	world.platform.connected.Set(true)
+	for _, network := range []string{"another network", "the network"} {
+		want := testEnrollAnchor(network, 3)
+		if err := world.sidecar.Enroll(ctx, &SidecarEnrollCredential{AuthKey: testAuthKeyBearer(), Anchor: want}); err != nil {
+			t.Fatalf("%s: %v", network, err)
+		}
+		awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 1))
+		if anchor, err := world.sidecar.Anchor(); err != nil || !bytes.Equal(anchor.GenesisSha256, want.GenesisSha256) {
+			t.Fatalf("%s: the anchor %+v, %v", network, anchor, err)
+		}
+		world.installAuthority(t, nil)
+		if err := world.sidecar.Logout(ctx); err != nil {
+			t.Fatal(err)
+		}
+		awaitSidecarStatus(t, world.sidecar, func(status SidecarStatus) bool { return status.State == SidecarStateUnenrolled })
+	}
+}
+
 // Each restored network stays inactive across restarts until its own replacement binds.
 func TestRestoreReplacesOneRecordedClientAtATime(t *testing.T) {
 	ctx := context.Background()
@@ -381,7 +429,7 @@ func TestRestoreReplacesOneRecordedClientAtATime(t *testing.T) {
 	for i, api := range apis {
 		running := start(original, api, nil)
 		awaitSidecarStatus(t, running, atStatus(SidecarStateUnenrolled, 0))
-		if err := running.Enroll(ctx, &SidecarEnrollCredential{AuthKey: testAuthKeyBearer()}); err != nil {
+		if err := running.Enroll(ctx, &SidecarEnrollCredential{AuthKey: testAuthKeyBearer(), Anchor: testEnrollAnchor("the network", 3)}); err != nil {
 			t.Fatal(err)
 		}
 		awaitSidecarStatus(t, running, atStatus(SidecarStateOffline, 1))
@@ -410,8 +458,15 @@ func TestRestoreReplacesOneRecordedClientAtATime(t *testing.T) {
 		if err := running.Enroll(ctx, &SidecarEnrollCredential{AuthKey: testAuthKeyBearer()}); !errors.Is(err, ErrSidecarRestored) {
 			t.Fatalf("enrollment without replacement: %v", err)
 		}
-		if err := running.Enroll(ctx, &SidecarEnrollCredential{AuthKey: testAuthKeyBearer(), Replace: true}); err != nil {
+		// a later invite's anchor is held to the recorded one, which stays
+		if err := running.Enroll(ctx, &SidecarEnrollCredential{AuthKey: testAuthKeyBearer(), Replace: true, Anchor: testEnrollAnchor("another network", 9)}); !errors.Is(err, ErrSidecarAnchorMismatch) {
+			t.Fatalf("another network's anchor: %v", err)
+		}
+		if err := running.Enroll(ctx, &SidecarEnrollCredential{AuthKey: testAuthKeyBearer(), Replace: true, Anchor: testEnrollAnchor("the network", 9)}); err != nil {
 			t.Fatal(err)
+		}
+		if anchor, err := running.Anchor(); err != nil || anchor.Source != SidecarAnchorInvite || anchor.Head.GetVersion() != 3 {
+			t.Fatalf("the anchor after the replacement: %+v, %v", anchor, err)
 		}
 		// The second source host already posted generation 2 before its backup was restored.
 		awaitSidecarStatus(t, running, atStatus(SidecarStateOffline, int64(2+i)))

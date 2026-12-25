@@ -1,5 +1,5 @@
 // File-only discovery, selection and setup through the dispatcher, in private fixture homes.
-package main
+package cli
 
 import (
 	"bytes"
@@ -204,13 +204,14 @@ func TestInstallChecklistGrokNativeAndLinkedConfig(t *testing.T) {
 // A failed first step preserves the lone command's status, and never enters installation.
 func TestInstallChecklistSetupStopsOnLogin(t *testing.T) {
 	cli, tty, _, _, _ := testInstallBatch(t)
-	cli.login = func(_ context.Context, c *urCli, invite string) (string, func(), error) {
-		if invite != "synthetic-invite" || c.instance != "test" {
-			t.Fatalf("lost options %s %s", invite, c.instance)
+	link := newTestUrInviteLink(t)
+	cli.login = func(_ context.Context, c *urCli, invite *urLoginInvite) (string, func(), error) {
+		if invite == nil || invite.link != link || c.instance != "test" {
+			t.Fatalf("lost options %v %s", invite != nil, c.instance)
 		}
 		return "", nil, &urExitError{code: 7, err: errors.New("sign-in refused")}
 	}
-	code := cli.main(t.Context(), []string{"ur", "setup", "--invite", "synthetic-invite", "--instance=test"})
+	code := cli.main(t.Context(), []string{"ur", "setup", "--invite", link, "--instance=test"})
 	if code != 7 || strings.Contains(tty.written.String(), "Step 2") || !strings.Contains(cli.stderr.(*bytes.Buffer).String(), "ur doctor") {
 		t.Fatalf("setup status %d: %s %s", code, tty.written.String(), cli.stderr)
 	}
@@ -250,7 +251,7 @@ func TestInstallChecklistSetupThroughLogin(t *testing.T) {
 	daemon := startTestControlDaemon(t, target, nil)
 	cli.socketPath = func(string) (string, error) { return daemon.socketPath, nil }
 	dropped := false
-	cli.login = func(context.Context, *urCli, string) (string, func(), error) {
+	cli.login = func(context.Context, *urCli, *urLoginInvite) (string, func(), error) {
 		return "ur-authkey-synthetic", func() { dropped = true }, nil
 	}
 	if code := cli.main(t.Context(), []string{"ur", "setup"}); code != 0 || !dropped || len(target.authKeys) != 1 {

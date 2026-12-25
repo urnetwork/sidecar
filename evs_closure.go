@@ -60,6 +60,9 @@ type EvsClosure struct {
 	ErasureId       Id
 	// The replaced chains' keys, which the ERASE that follows it lists.
 	Keys []*EvsErasedKey
+	// Neither the state at its pin nor its signer's right today judges it (evs_erase_judged.go): no device destroys the
+	// chains it replaced.
+	Unchecked bool
 }
 
 // What a push carries beyond its plan's changes: its flags, its erased list, the scope it goes under, and its
@@ -123,6 +126,14 @@ func (self *EvsRepo) ReadClosures(ctx context.Context, refName []byte, afterVers
 	if err != nil {
 		return nil, err
 	}
+	newest, err := self.client.verifier.config()
+	if err != nil {
+		return nil, err
+	}
+	movedThrough := uint64(0)
+	if boundary := self.client.MovedBoundary(self.repoId, refId); boundary != nil {
+		movedThrough = boundary.Version
+	}
 	closures := []*EvsClosure{}
 	for _, statement := range walked {
 		push := statement.Statement.Push
@@ -139,9 +150,15 @@ func (self *EvsRepo) ReadClosures(ctx context.Context, refName []byte, afterVers
 		}
 		pushId, _ := IdFromBytes(push.GetPushId())
 		signerId, _ := IdFromBytes(push.GetSignerSidecarId())
+		judged := statement.Version <= movedThrough
+		if !judged {
+			if judged, err = evsAdminJudged(newest, self.repoId, signerId, push.GetAuth(), false); err != nil {
+				return nil, err
+			}
+		}
 		closures = append(closures, &EvsClosure{
 			Version: statement.Version, PushId: pushId, Time: evsTime(push.GetTimeMs()), EraserSidecarId: signerId,
-			ErasureId: erasureId, Keys: checked.Erased,
+			ErasureId: erasureId, Keys: checked.Erased, Unchecked: !judged,
 		})
 	}
 	return closures, nil

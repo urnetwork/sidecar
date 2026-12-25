@@ -1,6 +1,6 @@
 // ur login and ur connect on a computer set up for another person of the same network (sidecar's identity_member.go):
 // refused with the command that signs that one out, and the enrolled sidecar goes on.
-package main
+package cli
 
 import (
 	"context"
@@ -29,7 +29,11 @@ func TestLoginOfAnotherMemberNamesLogout(t *testing.T) {
 	enroll := func() (int64, error) {
 		t.Helper()
 		key := world.api.NewAuthKey(&sidecartest.FakeApiAuthKeyArgs{NetworkId: networkId})
-		return network.enroll(world.ctx, &sidecar.SidecarEnrollCredential{AuthKey: key}, "")
+		reply, err := network.enroll(world.ctx, &sidecar.SidecarEnrollCredential{AuthKey: key}, "")
+		if err != nil {
+			return 0, err
+		}
+		return reply.Generation, nil
 	}
 	if generation, err := enroll(); err != nil || generation != 1 {
 		t.Fatalf("the first person: generation %d, %v", generation, err)
@@ -61,23 +65,62 @@ func TestLoginOfAnotherMemberNamesLogout(t *testing.T) {
 	}
 }
 
-// Refuses every key as another person's.
-type testUrOtherMemberTarget struct {
-	testUrDaemonTarget
+// A network that api doesn't take yet is told so in words, and nothing is set up.
+func TestConnectSaysThatANetworkIsNotInThePreviewYet(t *testing.T) {
+	world := newTestCloudBootWorld(t, sidecartest.FakeCloudVmGcp)
+	network := world.start()
+	if err := network.instance.Unlock(nil); err != nil {
+		t.Fatal(err)
+	}
+	world.api.SetPreviewNetworks([]sidecar.Id{sidecar.NewId()})
+	key := world.api.NewAuthKey(&sidecartest.FakeApiAuthKeyArgs{NetworkId: world.net.DefaultNetworkId()})
+	if _, err := network.enroll(world.ctx, &sidecar.SidecarEnrollCredential{AuthKey: key}, ""); !errors.Is(err, errUrNotInPreview) {
+		t.Fatalf("a network outside the preview: %v", err)
+	}
+	if hosted := network.hosted(); len(hosted) != 0 {
+		t.Errorf("the daemon hosts %d networks", len(hosted))
+	}
+
+	daemon := startTestControlDaemon(t, &testUrRefusingTarget{err: errUrNotInPreview}, nil)
+	cli, _, stderr := newTestUrCli(daemon.socketPath)
+	if code := cli.main(t.Context(), []string{"ur", "connect", "--token=ur-authkey-synthetic"}); code != urExitFailed ||
+		!strings.Contains(stderr.String(), errUrNotInPreview.Error()) || strings.Contains(stderr.String(), "rpc") {
+		t.Errorf("ur connect: exit %d, %q", code, stderr.String())
+	}
 }
 
-func (self *testUrOtherMemberTarget) enroll(ctx context.Context, credential *sidecar.SidecarEnrollCredential, network string) (int64, error) {
+// The Sidecar of a further network is made as its key arrives, and is Locked until its run loop has passed: the key waits
+// for that, and isn't refused as under a locked keychain. Regression test for ur login on a busy computer.
+func TestDaemonEnrollsIntoASidecarItJustMade(t *testing.T) {
+	world := newTestCloudBootWorld(t, sidecartest.FakeCloudVmGcp)
+	network := world.start()
+	if err := network.instance.Unlock(nil); err != nil {
+		t.Fatal(err)
+	}
+	key := world.api.NewAuthKey(&sidecartest.FakeApiAuthKeyArgs{NetworkId: world.net.DefaultNetworkId()})
+	if reply, err := network.enroll(world.ctx, &sidecar.SidecarEnrollCredential{AuthKey: key}, ""); err != nil || reply.Generation != 1 {
+		t.Fatalf("%+v, %v", reply, err)
+	}
+}
+
+// Refuses every key with err.
+type testUrRefusingTarget struct {
+	testUrDaemonTarget
+	err error
+}
+
+func (self *testUrRefusingTarget) enroll(ctx context.Context, credential *sidecar.SidecarEnrollCredential, network string) (*urEnrollReply, error) {
 	credential.Erase()
-	return 0, errUrOtherMember
+	return nil, self.err
 }
 
 // Both commands name ur logout. ur connect says what became of the key it was given, and only of one for a single use;
 // ur login made its key itself, so it says nothing of one.
 func TestLoginAndConnectSayWhoseComputerThisIs(t *testing.T) {
-	daemon := startTestControlDaemon(t, &testUrOtherMemberTarget{}, nil)
+	daemon := startTestControlDaemon(t, &testUrRefusingTarget{err: errUrOtherMember}, nil)
 	for command, saysKey := range map[string]bool{"login": false, "connect --token=ur-authkey-synthetic": true} {
 		cli, _, stderr := newTestUrCli(daemon.socketPath)
-		cli.login = func(ctx context.Context, cli *urCli, invite string) (string, func(), error) {
+		cli.login = func(ctx context.Context, cli *urCli, invite *urLoginInvite) (string, func(), error) {
 			return "ur-authkey-synthetic", func() {}, nil
 		}
 		if code := cli.main(t.Context(), append([]string{"ur"}, strings.Fields(command)...)); code != urExitFailed {

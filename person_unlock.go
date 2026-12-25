@@ -58,7 +58,22 @@ const (
 	// A link to another device of the person, whose agent sessions the app then opens and controls. Whoever asks keeps
 	// the end that the prompt says.
 	PersonUnlockDeviceLink PersonUnlockPurpose = "device_link"
+	// One request of this computer's own (owner decision 1151): one act that is over once it ran, and the same for an
+	// agent that had read content from outside, which the prompt then says.
+	PersonUnlockApprove        PersonUnlockPurpose = "approve"
+	PersonUnlockApproveOutside PersonUnlockPurpose = "approve_outside"
+	// The one request that lasts: this computer receives its person's mail until they turn it off (owner decision 1152).
+	PersonUnlockMailReceive PersonUnlockPurpose = "mail_receive"
+	// The first pass over all of ur's keys on this computer (owner decision 1178).
+	PersonUnlockFirstPass PersonUnlockPurpose = "first_pass"
+	// A recovery code of the network that the prompt names, which takes the place of the one before it (owner decision 1151).
+	PersonUnlockRecoveryCode PersonUnlockPurpose = "recovery_code"
+	// The first set-up of the network that the prompt names, on this computer (daemon_network_start.go).
+	PersonUnlockNetworkStart PersonUnlockPurpose = "network_start"
 )
+
+// How the person ends what PersonUnlockMailReceive allows, as its prompt says it.
+const personUnlockMailOff = "ur mail disable"
 
 // What the person is asked to allow. A login's purposes take Site and Account, one line each, and either may be empty.
 type PersonUnlockPrompt struct {
@@ -69,6 +84,44 @@ type PersonUnlockPrompt struct {
 	// of its short id where another device of the person has that name, else empty.
 	Device        string
 	DeviceShortId string
+	// A request's: what it does and to what, as ApprovalUnlockAsk.Act has it, the name of the agent that asks, which is
+	// the agent's own choice and may be empty, and the code the app shows beside the request.
+	Act   string
+	Agent string
+	Code  string
+	// PersonUnlockRecoveryCode's and PersonUnlockNetworkStart's: the network's name.
+	Network string
+}
+
+// Whether the prompt is for a request, which takes Act and Code.
+func (self *PersonUnlockPrompt) request() bool {
+	switch self.Purpose {
+	case PersonUnlockApprove, PersonUnlockApproveOutside, PersonUnlockMailReceive:
+		return true
+	}
+	return false
+}
+
+// Whether the prompt says enough for a person to answer it.
+func (self *PersonUnlockPrompt) whole() bool {
+	switch {
+	case self.Purpose == PersonUnlockDeviceLink:
+		return mailSecretLine(self.Device) != "" && (self.DeviceShortId == "" || personUnlockShortId(self.DeviceShortId))
+	case self.request():
+		return promptLine(self.Act) != "" && self.Code != ""
+	case self.Purpose == PersonUnlockRecoveryCode, self.Purpose == PersonUnlockNetworkStart:
+		return mailSecretLine(self.Network) != ""
+	}
+	return true
+}
+
+// Who asks, as a request's prompt names them: the agent in quotes, no quote inside them.
+func (self *PersonUnlockPrompt) asker() string {
+	agent := strings.ReplaceAll(mailSecretLine(self.Agent), "\"", "?")
+	if agent == "" {
+		return "asked for on this computer"
+	}
+	return "for the agent \"" + agent + "\" on this computer"
 }
 
 // Whether text is eight lowercase hexadecimal digits, as a short id is.
@@ -85,10 +138,34 @@ func (self *PersonUnlockPrompt) device() string {
 	return name
 }
 
+// The network as a prompt names it, in quotes that its name can't close.
+func (self *PersonUnlockPrompt) network() string {
+	return "\"" + strings.ReplaceAll(mailSecretLine(self.Network), "\"", "?") + "\""
+}
+
 // The prompt in words, beginning small: the systems write it after the program's name, or as a sentence of its own.
 func (self *PersonUnlockPrompt) Words() string {
 	if self.Purpose == PersonUnlockDeviceLink {
 		return "open and control agent sessions on " + self.device() + ". This lasts until the app closes, 12 hours at most"
+	}
+	if self.request() {
+		request := promptLine(self.Act) + ", " + self.asker() + " (request " + self.Code + ")"
+		switch self.Purpose {
+		case PersonUnlockMailReceive:
+			return "let this computer " + request + ". This lasts until you turn it off with \"" + personUnlockMailOff + "\""
+		case PersonUnlockApproveOutside:
+			return "approve: " + request + ". The agent had read content from outside"
+		}
+		return "approve: " + request
+	}
+	switch self.Purpose {
+	case PersonUnlockFirstPass:
+		return "set a pass that opens all of ur's keys on this computer"
+	case PersonUnlockRecoveryCode:
+		return "make a recovery code for the network " + self.network() +
+			", in the place of any older one. Whoever has the code can sign a device in as you"
+	case PersonUnlockNetworkStart:
+		return "set up Burner, Bot and Storage for the network " + self.network() + " on this computer, as its first device"
 	}
 	words := "show a password"
 	switch self.Purpose {
@@ -114,6 +191,9 @@ func (self *PersonUnlockPrompt) Words() string {
 
 // The prompt as whole sentences, for a system's dialog that shows a text of its own.
 func (self *PersonUnlockPrompt) Sentences() string {
+	if self.request() {
+		return "ur was asked to " + self.Words() + ". Unlock only if you have read this request in the app or with \"ur approve\"."
+	}
 	return "ur was asked to " + self.Words() + ". Unlock only if you asked for this just now."
 }
 
@@ -191,6 +271,8 @@ type personUnlockAsking struct {
 	cancel context.CancelFunc
 	// another asking came meanwhile
 	otherAsked bool
+	// closed once its prompt is off the screen
+	gone chan struct{}
 }
 
 // The prompts of one daemon: the file header's limits, over the unlock current answers at each asking.
@@ -230,12 +312,11 @@ func (self *personUnlockDesk) ask(ctx context.Context, prompt *PersonUnlockPromp
 	if ctx.Err() != nil {
 		return refuse(PersonUnlockEnded)
 	}
-	if prompt.Purpose == PersonUnlockDeviceLink &&
-		(mailSecretLine(prompt.Device) == "" || prompt.DeviceShortId != "" && !personUnlockShortId(prompt.DeviceShortId)) {
+	if !prompt.whole() {
 		return refuse(PersonUnlockFailed)
 	}
 	promptCtx, cancel := context.WithCancel(ctx)
-	asking := &personUnlockAsking{cancel: cancel}
+	asking := &personUnlockAsking{cancel: cancel, gone: make(chan struct{})}
 	if reason := self.open(asking); reason != "" {
 		cancel()
 		return refuse(reason)
@@ -292,6 +373,7 @@ func (self *personUnlockDesk) close(asking *personUnlockAsking) {
 	if self.asking == asking {
 		self.asking = nil
 	}
+	close(asking.gone)
 }
 
 // What asking came to, once its wait ended with err.

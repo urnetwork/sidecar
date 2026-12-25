@@ -1,6 +1,6 @@
 //go:build (darwin || linux) && !ios && !android && !ios_extension && !sdk_mobile_bind && !sidecar_http
 
-package main
+package cli
 
 import (
 	"context"
@@ -21,7 +21,6 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/mcp"
-	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/sidecartest"
 	"github.com/urnetwork/sidecar/sidecartest/computetest"
 	"github.com/urnetwork/sidecar/sidecartest/enginenet"
@@ -197,16 +196,7 @@ func TestUrGatewayDaemonBindsHarnessSessionHeaders(t *testing.T) {
 	if err := engines.Sync(ctx, network.NetworkId()); err != nil {
 		t.Fatal(err)
 	}
-	keys, err := urDaemonGkmClient(running)
-	if err != nil {
-		t.Fatal(err)
-	}
-	member := network.Owner().MemberId
-	if _, err := engines.CreateRepo(ctx, &enginenet.CreateRepoArgs{
-		Sidecar: running, Gkm: keys, Kind: protocol.RepoKind_REPO_KIND_VAULT, OwnerMemberId: &member,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	world.awaitVault(engines, running)
 	record, err := running.Record()
 	if err != nil {
 		t.Fatal(err)
@@ -230,7 +220,10 @@ func TestUrGatewayDaemonBindsHarnessSessionHeaders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	processes := sidecartest.NewFakeProcessTable(world.net.Clock())
+	processes, err := sidecartest.NewFakeProcessTableOfThisProcess()
+	if err != nil {
+		t.Fatal(err)
+	}
 	// A harness allocated by the fake table must never take the real peer pid.
 	processes.SpawnPid(os.Getpid(), 1, "ur")
 	state := &sidecar.GatewayState{Version: 1, Port: settings.Gateway.PortFirst}

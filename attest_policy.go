@@ -41,7 +41,6 @@ import (
 	"fmt"
 	"io"
 	"reflect"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -113,12 +112,13 @@ var (
 // its list); a locale, a BCP 47 tag of letters, digits and hyphens; a register a profile replays, an RTMR or a vTPM
 // PCR; an advisory, a vendor's id such as INTEL-SA-00837; a host, lowercase DNS labels.
 var (
-	computePolicyDisclosureIdPattern = regexp.MustCompile(`^[a-z]+:[a-z0-9]+(-[a-z0-9]+)*$`)
-	computePolicyLocalePattern       = regexp.MustCompile(`^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$`)
-	computePolicyRegisterPattern     = regexp.MustCompile(`^(rtmr[0-3]|pcr([0-9]|1[0-9]|2[0-3]))$`)
-	computePolicyWordPattern         = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/+-]*$`)
-	computePolicyHostPattern         = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]([a-z0-9-]*[a-z0-9])?$`)
-	computePolicyPathPattern         = regexp.MustCompile(`^/[A-Za-z0-9._~/{}-]*$`)
+	computePolicyDisclosureIdPattern = &lazyRegexp{expression: `^[a-z]+:[a-z0-9]+(-[a-z0-9]+)*$`}
+	computePolicyLocalePattern       = &lazyRegexp{expression: `^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$`}
+	computePolicyRegisterPattern     = &lazyRegexp{expression: `^(rtmr[0-3]|pcr([0-9]|1[0-9]|2[0-3]))$`}
+	computePolicyWordPattern         = &lazyRegexp{expression: `^[A-Za-z0-9][A-Za-z0-9._:/+-]*$`}
+	computePolicyHostPattern         = &lazyRegexp{expression: `^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]([a-z0-9-]*[a-z0-9])?$`}
+	computePolicyPathPattern         = &lazyRegexp{expression: `^/[A-Za-z0-9._~/{}-]*$`}
+	computePolicyServedModelPattern  = &lazyRegexp{expression: `^[A-Za-z0-9][A-Za-z0-9._~:/-]*$`}
 )
 
 // §5.4's policy, as verified. The JSON names are the format's; Document and Signature give the verified bytes.
@@ -158,6 +158,9 @@ type ComputePolicy struct {
 	Tags *PickerResults `json:"tags,omitempty"`
 	// The withdrawals each device matches on its own, even after expiry (§43.14).
 	FeaturedDelistings json.RawMessage `json:"featured_delistings,omitempty"`
+	// The providers no person's own key may be used with, which count even after expiry (provider_key_policy.go); nil
+	// turns none off.
+	ProviderKeys json.RawMessage `json:"provider_keys,omitempty"`
 	// Per provider, chip identities a custody registry vouches for: a match labels the instance A2.
 	Custody []*ComputePolicyCustody `json:"custody"`
 	// Refused whatever else passes.
@@ -272,9 +275,9 @@ type ComputePolicyProvider struct {
 	// The signed transport for remote TEE inference (§6.6): the endpoints, binding scheme, envelope, invoke headers and
 	// invoke route the TEE path (infer_tee_path.go) takes for the provider's models, from here alone. Optional: a line
 	// without it leaves the provider's TEE models refused tee_unverified. A build before the one that reads it refuses a
-	// policy carrying it whole (the strict rule in the file header), so the pipeline signs it only once a sitting sets
-	// ComputePolicyBuildSettings.TeeTransportSignable, when the release that reads it is the oldest in use (QD-1794):
-	// readers first.
+	// policy carrying it whole (the strict rule in the file header), so the pipeline signs it only while
+	// ComputePolicyBuildSettings.TeeTransportSignable is on, as it is since no release reads a policy without it
+	// (QD-1794, readers first).
 	Transport *ComputePolicyTeeTransport `json:"transport,omitempty"`
 }
 
@@ -298,6 +301,9 @@ type ComputePolicyModel struct {
 	Family string `json:"family,omitempty"`
 	// The id the provider knows it by, which AttestationResult.provider_model_id records.
 	ProviderModelId string `json:"provider_model_id"`
+	// The name its instances serve it under, where that is not provider_model_id (Chutes: a model's name beside its
+	// chute_id): what a sealed request names, and what its answer may name. Empty, only provider_model_id is named.
+	ServedModel string `json:"served_model,omitempty"`
 	// The Harness bench's strength for the pinned model (§42.6).
 	HarnessStrength HarnessStrength `json:"harness,omitempty"`
 	// A signed measurement overrides the frontier default. A missing date denotes a legacy measurement.
@@ -963,6 +969,7 @@ func (self *ComputePolicy) check(settings *AttestSettings) error {
 		self.checkCustody,
 		self.checkRevoked,
 		self.checkFeaturedDelistings,
+		self.checkProviderKeys,
 	}
 	for _, check := range checks {
 		if err := check(settings); err != nil {
@@ -1094,6 +1101,9 @@ func (self *ComputePolicy) checkProviders(settings *AttestSettings) error {
 			if inferModelPartFault(model.Model) != "" || settings.PolicyMaxIdByteCount < len(model.Model) ||
 				model.ProviderModelId == "" || settings.PolicyMaxIdByteCount < len(model.ProviderModelId) {
 				return computePolicyFormatError("providers.%s.models holds a model part outside §6.3's grammar or no provider id", provider.Id)
+			}
+			if model.ServedModel != "" && (settings.PolicyMaxIdByteCount < len(model.ServedModel) || !computePolicyServedModelPattern.MatchString(model.ServedModel)) {
+				return computePolicyFormatError("providers.%s.models holds a served_model that is no model's name", provider.Id)
 			}
 			if (model.BenchTasks != "") != (model.BenchScore != nil) || model.BenchScore != nil && (*model.BenchScore < 0 || *model.BenchScore > 100 || model.Weights == "" || !self.word(model.BenchTasks, settings)) {
 				return computePolicyFormatError("invalid bench tasks or score")

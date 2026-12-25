@@ -6,11 +6,14 @@
 //
 //	the ask      Ask(purpose, name, detail) on the system bus. purpose is one of actions: a saved login's password,
 //	             code, notes, passkey (a sign-in with it) or passkey_new, whose name is the site and detail the
-//	             account, or device_link, whose name is the device's and detail its short id or empty. The caller is who
-//	             the bus says it is, never who the message says, and polkit asks that caller's own user for that user's
-//	             own password (auth_self, kept for no later ask)
-//	the text     name and detail alone, cleaned and cut (clean), and a short id only as one: the words around them are
-//	             the policy file's
+//	             account, or device_link, whose name is the device's and detail its short id or empty, or a request's:
+//	             approve, approve_outside or mail_receive, whose name is what the request does and detail its code, a
+//	             space and the agent's name or nothing, or one of ur's keys': first_pass, which takes neither, or
+//	             recovery_code, whose name is the network's. The caller is who the bus says it is, never who the message
+//	             says, and polkit asks that caller's own user for that user's own password (auth_self, kept for no later
+//	             ask)
+//	the text     name and detail alone, cleaned and cut (clean), and a short id or a code only as one: the words around
+//	             them are the policy file's
 //	an end       a caller that leaves the bus takes its prompt with it, which polkit sees to, and AskTimeout ends any
 //	one each     a user has one prompt open here at a time, so no program of one user keeps another's from opening
 //	nothing else no option, no file, no state that outlives an ask, no log. The bus starts it, and it ends IdleTimeout
@@ -49,6 +52,8 @@ const (
 
 	// The most characters of a site, an account or a device's name that a prompt shows.
 	textMaxCount = 80
+	// The most of what a request does, which holds two names at most.
+	actMaxCount = 260
 
 	polkitName      = "org.freedesktop.PolicyKit1"
 	polkitPath      = "/org/freedesktop/PolicyKit1/Authority"
@@ -75,6 +80,13 @@ const (
 // A link to another device of the person. Every other purpose is a saved login's.
 const purposeDeviceLink = "device_link"
 
+// The first pass over all of ur's keys on this computer, a recovery code of a network, and a network's first set-up.
+const (
+	purposeFirstPass    = "first_pass"
+	purposeRecoveryCode = "recovery_code"
+	purposeNetworkStart = "network_start"
+)
+
 // The purposes, each with its action in network.ur.unlock.policy, whose message has the words.
 var actions = map[string]string{
 	"password":        "network.ur.unlock.password",
@@ -83,7 +95,17 @@ var actions = map[string]string{
 	"passkey":         "network.ur.unlock.passkey",
 	"passkey_new":     "network.ur.unlock.passkey-new",
 	purposeDeviceLink: "network.ur.unlock.device-link",
+	"approve":         "network.ur.unlock.approve",
+	"approve_outside": "network.ur.unlock.approve-outside",
+	"mail_receive":    "network.ur.unlock.mail-receive",
+
+	purposeFirstPass:    "network.ur.unlock.first-pass",
+	purposeRecoveryCode: "network.ur.unlock.recovery-code",
+	purposeNetworkStart: "network.ur.unlock.network-start",
 }
+
+// The purposes that are a request's.
+var requestPurposes = map[string]bool{"approve": true, "approve_outside": true, "mail_receive": true}
 
 // polkit's answer (CheckAuthorization).
 type polkitResult struct {
@@ -119,6 +141,25 @@ func (self *unlocker) Ask(purpose string, name string, detail string, caller dbu
 			return answerFailed, nil
 		}
 		details = map[string]string{"device": device(name, detail)}
+	}
+	if requestPurposes[purpose] {
+		code, agent, _ := strings.Cut(detail, " ")
+		if clean(name) == "" || !isCode(code) {
+			return answerFailed, nil
+		}
+		details = map[string]string{"act": cleanTo(name, actMaxCount), "asker": asker(agent), "code": code}
+	}
+	switch purpose {
+	case purposeFirstPass:
+		if name != "" || detail != "" {
+			return answerFailed, nil
+		}
+		details = map[string]string{}
+	case purposeRecoveryCode, purposeNetworkStart:
+		if clean(name) == "" || detail != "" {
+			return answerFailed, nil
+		}
+		details = map[string]string{"network": quoted(name)}
 	}
 	user, err := self.user(string(caller))
 	if err != nil {
@@ -198,11 +239,30 @@ func login(site string, account string) string {
 // The device as the prompt names it: "dana-laptop" in quotes, no quote inside them, and its short id beside it where the
 // person has another of that name.
 func device(name string, shortId string) string {
-	name = "\"" + strings.ReplaceAll(clean(name), "\"", "?") + "\""
+	name = quoted(name)
 	if shortId != "" {
 		name += " (" + shortId + ")"
 	}
 	return name
+}
+
+// name as the prompt has it, cleaned and in quotes that it cannot close.
+func quoted(name string) string {
+	return "\"" + strings.ReplaceAll(clean(name), "\"", "?") + "\""
+}
+
+// Who asks for a request, as the prompt names them: the agent in quotes, no quote inside them.
+func asker(agent string) string {
+	agent = strings.ReplaceAll(clean(agent), "\"", "?")
+	if agent == "" {
+		return "asked for on this computer"
+	}
+	return "for the agent \"" + agent + "\" on this computer"
+}
+
+// Whether text is a request's code: six of the capital letters and digits.
+func isCode(text string) bool {
+	return len(text) == 6 && strings.Trim(text, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") == ""
 }
 
 // Whether text is a short id: eight lowercase hexadecimal digits.
@@ -213,10 +273,15 @@ func isShortId(text string) bool {
 // text on one line of at most textMaxCount characters. A character that shows nothing, ends the line, turns the
 // direction of the text around it or is markup to a dialog that reads any is shown as "?", so none goes unseen.
 func clean(text string) string {
+	return cleanTo(text, textMaxCount)
+}
+
+// clean of at most maxCount characters.
+func cleanTo(text string, maxCount int) string {
 	out := &strings.Builder{}
 	count := 0
 	for _, r := range text {
-		if count == textMaxCount {
+		if count == maxCount {
 			return strings.TrimSpace(out.String()) + "…"
 		}
 		count += 1

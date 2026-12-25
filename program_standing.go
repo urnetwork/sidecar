@@ -53,6 +53,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -121,6 +122,9 @@ func (self *programStandingRegistryModels) StandingModel(model string) (*Program
 	id := inferDisclosurePrefix + name.Provider
 	if ProgramPlanModel(model) {
 		id = PlanDisclosureId(name.Provider)
+		if programKeyModel(model) {
+			id = providerKeyDisclosureIdOfSlug(name.Provider)
+		}
 	}
 	disclosure, err := registry.Disclosure(id)
 	if err != nil {
@@ -238,6 +242,8 @@ type ProgramStandingStart struct {
 	// For Proceed from Check, the scope the run holds to, as ProgramStandingEffective answers it: the approval's, with
 	// the version's windows and its narrowed tools, scope and budgets where it has them. Nil otherwise.
 	Scope *ProgramStandingApproval
+	// for Unproved, the history isn't whole on this device yet: more of it may say otherwise
+	partial bool
 }
 
 // What a ProgramStanding runs on, which newSidecarProgramStanding fills from its Sidecar and a test from fakes.
@@ -261,6 +267,7 @@ type ProgramStanding struct {
 	// Nil until compatible readers and a real seller contract exist.
 	timing           programTimingSource
 	changes          programScheduleChanges
+	runs             programScheduleRuns
 	notices          CallbackList[func()]
 	schedules        *ProgramSchedules
 	reviewers        programReviewers
@@ -274,6 +281,8 @@ type ProgramStanding struct {
 	program    ProgramSettings
 	actions    ProgramActionSettings
 	budgets    BudgetSettings
+	// ProgramStore's
+	saver *Sidecar
 	// kind 29's Lookup's registration on its Sidecar, nil for none
 	unregister func()
 }
@@ -356,6 +365,7 @@ func newSidecarProgramStanding(sidecar *Sidecar) (*ProgramStanding, error) {
 		return sidecar.ProgramReviewers(ctx, program, entryId)
 	}
 	standing.schedules.app = sidecar
+	standing.saver = sidecar
 	standing.unregister = sidecar.RegisterEffectLookup(SidecarActionProgramSchedule, standing.Lookup)
 	return standing, nil
 }
@@ -375,6 +385,7 @@ func (self *ProgramStanding) open() (*SidecarRecord, *ProgramStore, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	store.saver = self.saver
 	return record, store, nil
 }
 
@@ -382,14 +393,6 @@ func (self *ProgramStanding) open() (*SidecarRecord, *ProgramStore, error) {
 func (self *ProgramStanding) logReadFailure(approvalId Id, err error) error {
 	self.supportLog.Event(SupportLogCodeProgramsStandingReadFailed, SupportLogFieldRequest(approvalId.Bytes()))
 	return err
-}
-
-// Kind 29's title: the daemon's words around the person's name for the program.
-func programStandingTitle(approval *ProgramStandingApproval) string {
-	if approval.Schedule.Name == "" {
-		return "Schedule a program"
-	}
-	return "Schedule program " + approval.Schedule.Name
 }
 
 // Kind 29's action at version 5 (QD-1675): tool program.schedule, its target the program's id, its title and lines
@@ -427,10 +430,6 @@ func NewProgramShareAction(share *ProgramShareApproval, settings *ProgramActionS
 	if err != nil {
 		return nil, err
 	}
-	title := "Share a program"
-	if share.Name != "" {
-		title = "Share program " + share.Name
-	}
 	digest := sha256.Sum256(body)
 	return NewCanonicalAction(&protocol.CanonicalAction{
 		Kind:    uint32(SidecarActionProgramShare),
@@ -438,7 +437,7 @@ func NewProgramShareAction(share *ProgramShareApproval, settings *ProgramActionS
 		DeviceAction: &protocol.DeviceActionFields{
 			Tool:       ProgramShareTool,
 			Target:     share.ProgramId.String(),
-			Title:      title,
+			Title:      programShareTitle(share),
 			Lines:      share.Lines(),
 			Body:       body,
 			BodySha256: digest[:],
@@ -962,6 +961,12 @@ type programScheduleVersion struct {
 	// starts in their UTC day, independently of delayed due times.
 	writtenMillis int64
 	entryId       Id
+	// When it reached the vault, past every other for one still in the writer's journal.
+	pushTimeMillis int64
+	// Its writer's right was not judged: it may stop its schedule and never runs it (record_unchecked.go).
+	unchecked bool
+	// Of a head heads turned off because a version or its approval was not judged, that entry's writer; else zero.
+	uncheckedWriter Id
 	// nil where the version is erased or expired, or its body does not read: its header alone stands
 	body     *protocol.ProgramScheduleBody
 	leaf     [sha256.Size]byte
@@ -1034,7 +1039,7 @@ func programSchedulePending(record *SidecarRecord, vaultId Id, journal *programJ
 		versions = append(versions, &programScheduleVersion{
 			writer: writer.sidecarId, enclaveWriter: !ordinary,
 			entryId: sealed.EntryId, body: body, leaf: sealed.Leaf, writtenMillis: header.Header.GetTimeMillis(),
-			actionId: bytes.Clone(header.Header.GetActionId()),
+			pushTimeMillis: math.MaxInt64, actionId: bytes.Clone(header.Header.GetActionId()),
 		})
 	}
 	return versions, nil
@@ -1193,7 +1198,7 @@ func (self *ProgramStanding) check(ctx context.Context, store *ProgramStore, app
 		return nil, self.logReadFailure(approvalId, err)
 	}
 	if reason := view.unproved(schedule.ProgramEntryId); reason != "" {
-		return &ProgramStandingStart{Verdict: ProgramStandingUnproved, Reason: reason}, nil
+		return &ProgramStandingStart{Verdict: ProgramStandingUnproved, Reason: reason, partial: !view.complete}, nil
 	}
 	keeps := func(version *ProgramVersion) bool {
 		digest, err := ProgramManifestSha256(version.Program)
@@ -1239,6 +1244,8 @@ type programStandingView struct {
 	successors map[Id][]Id
 	// the version ProgramStore.Get selects
 	current *ProgramVersion
+	// the program's newest version was not checked: no text of it runs (ErrProgramUnchecked)
+	unchecked bool
 }
 
 // Syncs the vault and reads programId's history, the current version selected as versions() selects it.
@@ -1275,7 +1282,9 @@ func (self *ProgramStore) standingView(ctx context.Context, programId Id) (*prog
 		}
 	}
 	byWriter := map[Id]*ProgramVersion{}
-	for id, entry := range programVersionLineage(history) {
+	lineage := programVersionLineage(history)
+	view.unchecked = history.uncheckedPrograms(lineage)[programId] != nil
+	for id, entry := range lineage {
 		version := entry.version
 		if version.Program.Id != programId {
 			continue
@@ -1344,6 +1353,8 @@ func (self *programStandingView) unproved(entryId Id) string {
 		return "the vault's view of the program's history is not whole"
 	case self.unknown:
 		return "the vault holds a program entry whose program cannot be told"
+	case self.unchecked:
+		return "the program's newest version is from a device whose right was not checked"
 	case self.versions[entryId] == nil:
 		return "the version the approval names is unavailable"
 	}
@@ -1396,14 +1407,7 @@ func ProgramStandingWidens(approved *ProgramStandingApproval, proposed *ProgramS
 	}
 	for _, agent := range proposed.Agents {
 		if !slices.ContainsFunc(approved.Agents, func(held *ProgramStandingAgent) bool { return *held == *agent }) {
-			line := fmt.Sprintf("agent %s with model %s, label %s", agent.Name, agent.Model, agent.Label)
-			if agent.DisclosureId != "" {
-				line += fmt.Sprintf(", acknowledging disclosure %s version %d", agent.DisclosureId, agent.DisclosureVersion)
-			}
-			if review := agent.Reviewer.line(); review != "" {
-				line += ". " + review
-			}
-			widens = append(widens, line)
+			widens = append(widens, agent.widening())
 		}
 	}
 	for _, tool := range proposed.Tools {

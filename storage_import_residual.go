@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // An import's residual (§11.12's residual row; D-EVS-79): an export keeps the keys every erasure after it destroyed,
 // so once an export is restored each device re-applies each ERASE it holds that the export predates, and the storage
@@ -71,11 +71,11 @@ func (self *StorageImportResidual) Predates(repoId Id, erasure *EvsErasure) bool
 }
 
 // The ERASEs of repoId among held, the ones a device holds, that the export predates, oldest first: what the device
-// sends again.
+// sends again, under its own signature, so none that it can't vouch for (evs_erase_judged.go).
 func (self *StorageImportResidual) Due(repoId Id, held []*EvsErasure) []*EvsErasure {
 	due := []*EvsErasure{}
 	for _, erasure := range held {
-		if self.Predates(repoId, erasure) {
+		if self.Predates(repoId, erasure) && !erasure.Unchecked {
 			due = append(due, erasure)
 		}
 	}

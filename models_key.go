@@ -29,7 +29,6 @@ package sidecar
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -176,6 +175,11 @@ type HarnessModelsKeyRead struct {
 	Key *HarnessModelsKey
 	// The key does not read: the gate refuses every model, the closed reading, and Gap is config_unreadable.
 	Unreadable bool
+	// The key is Unreadable only until the person confirms it: Key holds the strictest of what was read, for them to
+	// change or keep, and an older version nobody read may allow less.
+	ToConfirm bool
+	// Only how calls leave this device waits for the answer, so a model on it runs.
+	LocalRuns bool
 	// config_unreadable where the file or the key does not read.
 	Gap string
 	// Why it does not read, naming no value of it.
@@ -721,11 +725,19 @@ func harnessModelsKeyEdits(was *HarnessModelsKey, now *HarnessModelsKey) []*Memb
 // unreadable where the file or the key does not read.
 func readHarnessModelsKey(config *MemberHarnessConfigRead, settings *ModelsKeySettings, infer *InferSettings) *HarnessModelsKeyRead {
 	read := &HarnessModelsKeyRead{Key: &HarnessModelsKey{}, Config: config, Warnings: []string{}}
-	if config.isUnanswered(harnessModelsKeyName) {
-		// a key nobody read may allow less than the defaults
-		read.Unreadable, read.Gap = true, cmp.Or(config.Gap, MemberHarnessConfigGapUnreadable)
-		read.Reason = cmp.Or(config.Reason, "the file was started over older versions nobody read, and holds no models key since")
+	if config.Source == MemberHarnessConfigSourceUnreadable {
+		read.Unreadable, read.Gap, read.Reason = true, config.Gap, config.Reason
 		return read
+	}
+	if config.isAsked(harnessModelsKeyName) {
+		read.Unreadable, read.ToConfirm, read.Gap = true, true, MemberHarnessConfigGapUnreadable
+		read.Reason = "your model settings were last changed on a device you removed, and older changes weren't all read: check them and confirm them"
+		if read.LocalRuns = !slices.ContainsFunc(config.Unconfirmed, func(entry *MemberHarnessConfigUnconfirmed) bool {
+			path := strings.Split(entry.Name, ".")
+			return entry.Ask && isPathWithin(path, []string{harnessModelsKeyName}) && !isPathWithin(path, []string{harnessModelsKeyName, harnessModelsFieldEgress})
+		}); read.LocalRuns {
+			read.Reason = "a device you removed had set another way for model calls to leave your devices: say which one you want"
+		}
 	}
 	raw, held := config.Key(harnessModelsKeyName)
 	if !held {
@@ -751,6 +763,8 @@ type sidecarModels struct {
 	infer    *InferSettings
 	// the store, which keeps only which versions it alarmed on across calls
 	store *MemberHarnessConfig
+	// That the vault's store was silent lately, which a start's steps share (models_member_held.go).
+	silence *storeSilence
 	// The same member's enclave settings, with a separate alarm record.
 	enclaves *EnclaveSettingsStore
 }
@@ -770,7 +784,7 @@ func newSidecarModels(sidecar *Sidecar) (*sidecarModels, error) {
 	if infer == nil {
 		infer = DefaultInferSettings()
 	}
-	self := &sidecarModels{sidecar: sidecar, settings: settings, infer: infer}
+	self := &sidecarModels{sidecar: sidecar, settings: settings, infer: infer, silence: &storeSilence{}}
 	store, err := NewMemberHarnessConfig(&MemberHarnessConfigArgs{
 		Self: func() (Id, error) {
 			identity := sidecar.Identity()
@@ -780,6 +794,7 @@ func newSidecarModels(sidecar *Sidecar) (*sidecarModels, error) {
 			return identity.SidecarId, nil
 		},
 		Authority: self.authority,
+		Covered:   self.coveredAuthority,
 		Vault: func(repoId Id) MemberHarnessConfigVault {
 			client := sidecar.EvsClient()
 			if client == nil {
@@ -792,6 +807,40 @@ func newSidecarModels(sidecar *Sidecar) (*sidecarModels, error) {
 			sidecar.emitEvent(SidecarEvent{Kind: SidecarEventRecordAlarm, RepoId: &logId, SidecarId: alarm.SidecarId, RecordAlarm: alarm.Reason})
 		},
 		Settings: settings,
+		held: &memberHarnessConfigHeld{
+			clock: clockOrReal(sidecar.clock),
+			store: func() (SidecarStore, error) {
+				return sidecar.LocalStore().Directory(sidecarModelsComponentName, sidecarModelsComponentName)
+			},
+			storeId: func() string {
+				client := sidecar.EvsClient()
+				if client == nil {
+					return ""
+				}
+				return client.storeIdentity()
+			},
+			newest: func(ctx context.Context, repoId Id) (uint64, error) {
+				client := sidecar.EvsClient()
+				if client == nil {
+					return 0, ErrHarnessConfigUnavailable
+				}
+				refId, err := client.Repo(repoId).resolveRefId(ctx, nil, nil)
+				if err != nil {
+					return 0, err
+				}
+				record, ok, err := client.pins.ReadRecord(repoId, refId, MemberHarnessConfigPath)
+				if err != nil || !ok {
+					return 0, err
+				}
+				return record.EntryVersion, nil
+			},
+			offlineAfter: settings.ConfigOfflineAfter,
+			silence:      self.silence, silenceTimeout: settings.ConfigSilenceTimeout,
+			failed: func(err error) {
+				sidecar.log.Warningf("[models]the settings were not kept for offline use: %v", err)
+			},
+		},
+		Saver: sidecar,
 	})
 	if err != nil {
 		return nil, err
@@ -814,6 +863,25 @@ func (self *sidecarModels) authority() (MemberHarnessConfigAuthority, error) {
 		return nil, fmt.Errorf("%w: no config follower", ErrHarnessConfigUnavailable)
 	}
 	return NewMemberHarnessConfigAuthority(authority.client.State())
+}
+
+// The store's judgments at a state that covers the network's whole log: the standing one where the last follow covered
+// it, else after one follow now. An error where this device can't tell whether its state is the newest.
+func (self *sidecarModels) coveredAuthority(ctx context.Context) (MemberHarnessConfigAuthority, error) {
+	authority, ok := self.sidecar.authority().(*ConfigAuthority)
+	if !ok {
+		return nil, fmt.Errorf("%w: no config follower", ErrHarnessConfigUnavailable)
+	}
+	state := authority.client.CoveredState()
+	if state == nil {
+		if err := authority.CatchUp(ctx); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrHarnessConfigUnavailable, err)
+		}
+		if state = authority.client.CoveredState(); state == nil {
+			return nil, fmt.Errorf("%w: the network's newest state isn't known", ErrHarnessConfigUnavailable)
+		}
+	}
+	return NewMemberHarnessConfigAuthority(state)
 }
 
 // The Sidecar's models component.
@@ -857,6 +925,23 @@ func (self *Sidecar) ModelsKey(ctx context.Context) (*HarnessModelsKeyRead, erro
 	return ReadHarnessModelsKey(ctx, models.store, models.settings, models.infer)
 }
 
+// The person's models key for a model on this device: as ModelsKey reads it, or where the store doesn't answer as this device last read it
+// (models_member_held.go). Never for a remote model.
+func (self *Sidecar) ModelsKeyOnDevice(ctx context.Context) (*HarnessModelsKeyRead, error) {
+	if self.enclaveInferenceSponsor() != nil || self.webFetchEnclave() {
+		return self.ModelsKey(ctx)
+	}
+	models, err := self.models()
+	if err != nil {
+		return nil, err
+	}
+	config, err := models.store.ReadOnDevice(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return readHarnessModelsKey(config, models.settings, models.infer), nil
+}
+
 // The models key store holds now, as Sidecar.ModelsKey reads it.
 func ReadHarnessModelsKey(ctx context.Context, store *MemberHarnessConfig, settings *ModelsKeySettings, infer *InferSettings) (*HarnessModelsKeyRead, error) {
 	config, err := store.Read(ctx)
@@ -892,6 +977,15 @@ func SetHarnessModelsKey(ctx context.Context, store *MemberHarnessConfig, settin
 		return nil, fmt.Errorf("%w: no change", ErrModelsKeyInvalid)
 	}
 	var written *HarnessModelsKey
+	if args != nil && args.saving != nil {
+		saving := *args.saving
+		// a key that holds what the defaults hold already chooses no other model
+		saving.needed = func(config *MemberHarnessConfigRead) bool {
+			read := readHarnessModelsKey(config, settings, infer)
+			return read.Unreadable || len(harnessModelsKeyEdits(read.Key, written)) != 0
+		}
+		args = args.of(&saving)
+	}
 	_, err := store.Update(ctx, args, func(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
 		return harnessModelsKeyChange(config, settings, infer, change, &written)
 	})
@@ -915,7 +1009,7 @@ func harnessModelsKeyChange(config *MemberHarnessConfigRead, settings *ModelsKey
 		return nil, err
 	}
 	*written = now.Clone()
-	if !held || read.Unreadable {
+	if !held && len(config.Unconfirmed) == 0 || read.Unreadable && !read.ToConfirm {
 		return []*MemberHarnessConfigEdit{{Path: []string{harnessModelsKeyName}, Value: harnessModelsKeyJson(now)}}, nil
 	}
 	return harnessModelsKeyEdits(was, now), nil

@@ -1,6 +1,6 @@
 // ur bridge devices, share, unshare and discovery parse as §17.11's rows write them, and print what the daemon lists.
 
-package main
+package cli
 
 import (
 	"bytes"
@@ -67,7 +67,7 @@ func TestUrBridgeDevicesPrints(t *testing.T) {
 	}
 
 	daemon := &testUrBridgeDaemon{}
-	offCli, offStdout, offStderr := startTestUrSocketCli(t, daemon.method(sidecar.DaemonMethodBridgeDiscovery, false, func(int) (any, error) {
+	offCli, offStdout, offStderr := startTestUrSocketCli(t, daemon.method(sidecar.DaemonMethodBridgeDiscovery, true, func(int) (any, error) {
 		return &sidecar.DaemonBridgeDevicesReply{}, nil
 	}))
 	if code := offCli.main(t.Context(), []string{"ur", "bridge", "discovery", "off"}); code != urExitOk {

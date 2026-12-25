@@ -11,7 +11,7 @@
 //
 // Written under the instance's lock, whole.
 
-package main
+package cli
 
 import (
 	"encoding/json"
@@ -32,7 +32,7 @@ const (
 
 // The format of what a daemon keeps in <state>. A release that writes there what the one before it cannot read raises it;
 // a new field of sidecar.json is such a change (state_json_test.go holds the list).
-const urDaemonStateFormat = 1
+const urDaemonStateFormat = 3
 
 // A release as ur.io and the archives name it: a binary carries a + before its code, and they a -.
 func urReleaseName(version string) string {
@@ -46,12 +46,33 @@ func urReleaseOlder(a string, b string) bool {
 	return aErr == nil && bErr == nil && aVersion.compare(bVersion) < 0
 }
 
+// What ur says where the URnetwork app runs the instance's daemon in its own process and is of another release: only one
+// release can use the instance's state at a time.
+func urAppOtherReleaseText(appVersion string, version string) string {
+	named := func(version string) string {
+		if version == "" {
+			return "a build from source"
+		}
+		return urReleaseName(version)
+	}
+	text := fmt.Sprintf("The URnetwork app runs ur %s on this computer, and this ur is %s. ", named(appVersion), named(version))
+	switch {
+	case urReleaseOlder(version, appVersion):
+		return text + "Update this ur: ur update"
+	case urReleaseOlder(appVersion, version):
+		return text + "Update the app, or quit it and run ur again."
+	}
+	return text + "They work together only as the same release. Quit the app and run ur again."
+}
+
 // The release that last ran an instance's daemon.
 type urDaemonRelease struct {
 	// As the binary carries it.
 	Version string `json:"version"`
 	// The path it is started by, whose program an update replaces.
 	Path string `json:"path"`
+	// The URnetwork app ran it in its own process, so Path is the app's program.
+	App bool `json:"app,omitempty"`
 	// Its unit runs it.
 	Unit bool `json:"unit,omitempty"`
 	// It restarts when it is asked to (daemon_update.go). One run by hand does not.
@@ -112,6 +133,10 @@ type urNewerStateError struct {
 }
 
 func (self *urNewerStateError) Error() string {
+	if self.release.App {
+		return fmt.Sprintf("The URnetwork app last ran ur %s on this computer, and this ur is the older %s: nothing was changed. Update this ur: ur update",
+			urReleaseName(self.release.Version), urReleaseName(self.version))
+	}
 	if !self.release.readable() {
 		return fmt.Sprintf("ur %s last ran the daemon of instance %s, and this ur, %s, cannot read what it wrote: nothing was changed; install ur %s or a newer one again",
 			self.release.Version, self.instance, self.version, self.release.Version)
@@ -163,12 +188,16 @@ func (self *urCli) checkDaemonRelease() error {
 }
 
 // The daemon's own check once it holds the instance's lock, and its record: allowOlder is the person's word for an
-// older release, which reads no newer format for it.
-func takeUrDaemonRelease(stateDirectory string, instance string, version string, unit bool, autoSpawned bool, allowOlder bool) error {
+// older release, which reads no newer format for it. app is the URnetwork app, whose process runs the daemon.
+func takeUrDaemonRelease(stateDirectory string, instance string, version string, app bool, unit bool, autoSpawned bool, allowOlder bool) error {
 	if version == "" {
 		return nil
 	}
-	path, err := urDaemonReleasePath()
+	pathOf := urDaemonReleasePath
+	if app {
+		pathOf = urInAppProgramPath
+	}
+	path, err := pathOf()
 	if err != nil {
 		return err
 	}
@@ -180,7 +209,7 @@ func takeUrDaemonRelease(stateDirectory string, instance string, version string,
 		return err
 	}
 	return writeUrDaemonRelease(stateDirectory, &urDaemonRelease{
-		Version: version, Path: path, Unit: unit, Restarts: unit || autoSpawned, Format: urDaemonStateFormat,
+		Version: version, Path: path, App: app, Unit: unit, Restarts: unit || autoSpawned, Format: urDaemonStateFormat,
 	})
 }
 

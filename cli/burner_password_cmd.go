@@ -8,7 +8,7 @@
 // <login> is a login's id, address, user name or title, and must name one login. The value goes to the terminal alone,
 // never to stdout, so no script or pipe takes it, and with no terminal nothing is asked.
 
-package main
+package cli
 
 import (
 	"context"
@@ -88,19 +88,10 @@ func runUrBurnerPassword(ctx context.Context, cli *urCli, options docopt.Opts) e
 	if err != nil {
 		return err
 	}
-	// the prompt stands outside a call's own timeout
-	callCtx, cancel := context.WithTimeout(ctx, sidecar.DefaultPersonUnlockSettings().PromptTimeout+cli.settings.CallTimeout)
-	defer cancel()
-	client, err := cli.connectDaemon(callCtx, cli.hello(sidecar.DaemonModeControl), nil)
-	if err != nil {
-		return err
-	}
-	defer client.Close()
-	defer urUnlockOnTerminal(callCtx, client.DaemonPid())()
 	reply := &sidecar.DaemonMailSecretReply{}
-	err = client.Call(callCtx, sidecar.DaemonMethodMailSecretReveal, &sidecar.DaemonMailSecretRevealParams{
+	err = cli.callDaemonUnlocking(ctx, sidecar.DaemonMethodMailSecretReveal, &sidecar.DaemonMailSecretRevealParams{
 		MemberReviewScope: *scope, EntryId: *login.EntryId, Field: field,
-	}, true, reply)
+	}, reply)
 	defer clear(reply.Value)
 	if err != nil {
 		return err

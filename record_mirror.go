@@ -74,6 +74,8 @@ type RecordMirrorCoverage struct {
 	BehindSince time.Time
 	// Every other reason the mirror is partial, as a person reads it: ids and counts only (I-13).
 	Reasons []string
+	// Those nothing ends: content its owner deleted that the mirror does not hold (EvsMirrorCoverage.DroppedReasons).
+	DroppedReasons []string
 }
 
 // What the record reads of the config's indexers and of this device's mirrors, so it builds with neither:
@@ -386,6 +388,12 @@ func (self *RecordMirrors) depositCommitted(logId Id, commit *RecordStreamCommit
 // The composition's word that logId's network resumed after a site loss, so its deposit ref was placed afresh
 // (§19.10): what this depositor keeps of it goes again at the next Tend. Calling it for a log that lost nothing
 // deposits its kept batches once more, which an ingester reads as entries it already wrote.
+//
+// Nothing calls it yet. Whoever connects it must first give the depositor a way to see who consumed its deposits: it
+// lets its kept copies go on evs's word alone (consumed_through), no reader but an admitted one may read the CONSUME
+// (FS-23), and a removed device's key signs one at an old pin still. Such a CONSUME, or a server saying there was one,
+// would leave the copies gone and the entries nowhere. That takes an answer of evs that carries the CONSUME's
+// statement, held here to an ERASE's rule (evs_erase_judged.go).
 func (self *RecordMirrors) Resumed(logId Id) error {
 	self.tendLock.Lock()
 	defer self.tendLock.Unlock()
@@ -660,8 +668,8 @@ func (self *RecordMirrors) StatusLines(ctx context.Context) []string {
 			if !coverage.BehindSince.IsZero() && settings.HeadLag <= now.Sub(coverage.BehindSince) {
 				reasons = append([]string{"behind its head since " + coverage.BehindSince.UTC().Format(time.RFC3339)}, reasons...)
 			}
-			if 0 < len(reasons) {
-				lines = append(lines, fmt.Sprintf("record:     log %s (%s) mirror partial: %s", log.LogId, log.Kind, strings.Join(reasons, "; ")))
+			if 0 < len(reasons)+len(coverage.DroppedReasons) {
+				lines = append(lines, fmt.Sprintf("record:     log %s (%s) mirror %s", log.LogId, log.Kind, evsMirrorCoverageText(reasons, coverage.DroppedReasons)))
 			}
 		}
 	}

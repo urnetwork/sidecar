@@ -354,11 +354,15 @@ func newMailConfigTestAuthority() *mailConfigTestAuthority {
 	return &mailConfigTestAuthority{listenAliases: map[Id][]string{}, mailboxChangers: map[Id][]Id{}}
 }
 
-func (self *mailConfigTestAuthority) HonorsRecord(creatorSidecarId Id, alias string, now time.Time) bool {
+func (self *mailConfigTestAuthority) HonorsRecord(creatorSidecarId Id, address AclMailAddress, now time.Time) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	aliases := self.listenAliases[creatorSidecarId]
-	return slices.Contains(aliases, "*") || slices.Contains(aliases, alias)
+	return slices.Contains(aliases, "*") || slices.Contains(aliases, address.Alias)
+}
+
+func (self *mailConfigTestAuthority) MayCreateRecord(sidecarId Id, address AclMailAddress, now time.Time) bool {
+	return self.HonorsRecord(sidecarId, address, now)
 }
 
 func (self *mailConfigTestAuthority) MayChangeRecord(signerSidecarId Id, mailboxRepoId Id) bool {
@@ -1884,10 +1888,13 @@ func TestMailConfigAclAuthorityReadsTheInstalledState(t *testing.T) {
 		t.Fatal(err)
 	}
 	authority := &MailConfigAclAuthority{Engine: engine}
-	if !authority.HonorsRecord(creator, "ops-pager", aclTestNow) {
+	if !authority.HonorsRecord(creator, AclMailAddress{Alias: "ops-pager"}, aclTestNow) {
 		t.Error("a creator holding the listen grant is not honored")
 	}
-	if authority.HonorsRecord(creator, "sales", aclTestNow) || authority.HonorsRecord(agent, "ops-pager", aclTestNow) {
+	if !authority.MayCreateRecord(creator, AclMailAddress{Alias: "ops-pager"}, aclTestNow) || authority.MayCreateRecord(creator, AclMailAddress{Alias: "sales"}, aclTestNow) {
+		t.Error("a device makes another record than its grant's")
+	}
+	if authority.HonorsRecord(creator, AclMailAddress{Alias: "sales"}, aclTestNow) || authority.HonorsRecord(agent, AclMailAddress{Alias: "ops-pager"}, aclTestNow) {
 		t.Error("a record outside its creator's grant is honored")
 	}
 
@@ -1924,11 +1931,11 @@ func TestMailConfigAclAuthorityReadsTheInstalledState(t *testing.T) {
 		}
 	}
 	// with no alias detail on the device a rule takes no alias, and with no engine or state nothing is allowed
-	if authority.HonorsRecord(laptop, "ops-pager", aclTestNow) {
+	if authority.HonorsRecord(laptop, AclMailAddress{Alias: "ops-pager", MailboxRepoId: mailboxId}, aclTestNow) {
 		t.Error("a rule this device holds no detail of honored a record")
 	}
 	for _, empty := range []*MailConfigAclAuthority{nil, {}, {Engine: NewAclEngine(laptop, nil, nil, nil)}} {
-		if empty.HonorsRecord(laptop, "ops-pager", aclTestNow) || empty.MayChangeRecord(laptop, mailboxId) {
+		if empty.HonorsRecord(laptop, AclMailAddress{Alias: "ops-pager", MailboxRepoId: mailboxId}, aclTestNow) || empty.MayChangeRecord(laptop, mailboxId) {
 			t.Error("an authority with nothing installed allowed something")
 		}
 	}

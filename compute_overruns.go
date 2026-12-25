@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // Human provider choices share the verified config writer. Only a stop or a
 // resume edits policy. A keep acknowledges the broker's question.
@@ -7,6 +7,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"slices"
@@ -158,22 +159,49 @@ func (self *Sidecar) mayAnswerOverrun() bool {
 
 // The signed edit can only change one provider on the direct path. Compare
 // the compiled rows after removing just that field to protect all other rules.
+// In a browser it takes the person's presence key once, since the work of every
+// agent of the network follows it (harness_save.go).
 func (self *Sidecar) setDirectStopped(ctx context.Context, decision ComputeProviderDecision) error {
-	writer, state, tip, err := self.aclSaveContext(ctx, false)
+	actor, err := self.directStopActor(ctx, decision)
 	if err != nil {
 		return err
 	}
-	stopped := decision.Answer == "stop"
-	if stopped {
-		// Check the same dispositions again at the exact head the writer will edit.
-		status := &ComputeProviderStatus{Provider: decision.Provider}
-		self.computeProviderPreviews(ctx, &ComputeOverrunsView{CanAnswer: true, Providers: []*ComputeProviderStatus{status}}, state, tip)
-		if !status.confirmsStop(decision) {
+	gate, err := self.openHarnessSave(&harnessSaving{save: HarnessSavePolicy,
+		content: fmt.Appendf(nil, "%s %s %d %s", decision.Answer, decision.Provider, decision.Revision, decision.PolicyRevision)})
+	if err != nil {
+		return err
+	}
+	if gate.waits(nil) {
+		if err := gate.confirm(ctx, actor.state.NetworkId()); err != nil {
+			return err
+		}
+		// the person took their time: they confirmed one change to the policy they were shown
+		confirmed := actor.tip
+		if actor, err = self.directStopActor(ctx, decision); err != nil {
+			return err
+		}
+		if actor.tip.Version != confirmed.Version || actor.tip.Chain != confirmed.Chain || !self.mayAnswerOverrun() {
 			return ErrComputeProviderChoice
 		}
 	}
-	actor := &computeNetworkDisclosureActor{writer: writer, state: state, tip: tip, now: self.clock.Now(), repoKeyAt: self.aclRepoKeyAt()}
-	return actor.setDirectStopped(ctx, decision.Provider, stopped)
+	return actor.setDirectStopped(ctx, decision.Provider, decision.Answer == "stop")
+}
+
+// The writer of a stop or a resume at the head it edits. A stop is refused
+// unless its outcomes are still those the person was shown.
+func (self *Sidecar) directStopActor(ctx context.Context, decision ComputeProviderDecision) (*computeNetworkDisclosureActor, error) {
+	writer, state, tip, err := self.aclSaveContext(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	if decision.Answer == "stop" {
+		status := &ComputeProviderStatus{Provider: decision.Provider}
+		self.computeProviderPreviews(ctx, &ComputeOverrunsView{CanAnswer: true, Providers: []*ComputeProviderStatus{status}}, state, tip)
+		if !status.confirmsStop(decision) {
+			return nil, ErrComputeProviderChoice
+		}
+	}
+	return &computeNetworkDisclosureActor{writer: writer, state: state, tip: tip, now: self.clock.Now(), repoKeyAt: self.aclRepoKeyAt()}, nil
 }
 
 // A stop must describe exactly the routes shown at confirmation.

@@ -24,7 +24,7 @@
 // refusal repeats it (I-13). The line read is zeroed once it parses and the secret once the get ends; the parse's
 // copy of the text is a string, which nothing can zero.
 
-package main
+package cli
 
 import (
 	"bufio"
@@ -199,7 +199,7 @@ func runUrShareAdd(ctx context.Context, cli *urCli, path string, countText strin
 		Secret:        secret,
 	}
 	reply := &sidecar.DaemonShareAddReply{}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodShareAdd, params, false, reply); err != nil {
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodShareAdd, params, true, reply); err != nil {
 		return err
 	}
 	cli.printf("%s\n", sidecar.FormatShareLink(reply.NetworkLabel, reply.Token, reply.SidecarId, secret))

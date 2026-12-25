@@ -27,6 +27,8 @@ type testMemberDevicePages struct {
 	stale bool
 	// a terminal page's tip names another chain at the same position
 	malformedTip bool
+	// a page's tip is its own newest entry, and none where it holds no entry, as api's and a store's pages have it
+	ownTips bool
 }
 
 // The pin of entry n of what api holds. Under pages' lock.
@@ -45,10 +47,13 @@ func (self *testMemberDevicePages) pinAtWithLock(n uint64) (*bridge.AuthPin, err
 // One page after position after, as the world's api serves it, then as the test asked it changed.
 func (self *testMemberDevicePages) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
 	self.stateLock.Lock()
-	failAfter, stale, malformedTip := self.failAfter, self.stale, self.malformedTip
+	failAfter, stale, malformedTip, ownTips := self.failAfter, self.stale, self.malformedTip, self.ownTips
 	self.stateLock.Unlock()
 	if failAfter != 0 && failAfter <= after {
 		return nil, errors.New("the next page could not be read")
+	}
+	if stale && ownTips {
+		return &ConfigProjection{}, nil
 	}
 	if stale {
 		self.pages.stateLock.Lock()
@@ -62,7 +67,15 @@ func (self *testMemberDevicePages) ReadConfigProjection(ctx context.Context, aft
 	}
 	self.pages.stateLock.Lock()
 	defer self.pages.stateLock.Unlock()
-	if projection.Tip, err = self.pinAtWithLock(uint64(len(self.pages.entries))); err != nil {
+	tipAt := uint64(len(self.pages.entries))
+	if ownTips && len(projection.Entries) == 0 {
+		tipAt = 0
+	} else if ownTips {
+		if tipAt, err = configAuthEntryPosition(projection.Entries[len(projection.Entries)-1]); err != nil {
+			return nil, err
+		}
+	}
+	if projection.Tip, err = self.pinAtWithLock(tipAt); err != nil {
 		return nil, err
 	}
 	if malformedTip && !projection.More && projection.Tip != nil {
@@ -266,6 +279,115 @@ func TestMemberDeviceScopeWithholdsAFailedNextPage(t *testing.T) {
 	requireMemberDeviceInventory(t, scope, first, second)
 }
 
+// Whether a client's newest follow covered the log it holds.
+func testConfigClientCovered(client *ConfigClient) bool {
+	log := client.configLog.Load()
+	if log == nil {
+		return false
+	}
+	client.stateLock.Lock()
+	defer client.stateLock.Unlock()
+	return client.coveredWithLock(log, log.State())
+}
+
+// A page with nothing past the log's pin names no tip, by api as by a store, and says that the log ends there: the
+// review stays readable however often the follower asks, and a client started again on the kept log is covered by its
+// first read. The same empty answer below a position an earlier page named covers nothing.
+func TestMemberDeviceScopeStaysCoveredByAPageWithNothingNew(t *testing.T) {
+	settings := DefaultConfigClientSettings()
+	settings.MaxPagesPerFollow = 1
+	// as a desktop keeps its log: whole, so a client started again goes on from it
+	settings.RetainFullTail = true
+	world, pages, client, scope := testMemberDeviceCoverageScope(t, settings)
+	opening := requireMemberDeviceInventory(t, scope)
+	pages.set(func(pages *testMemberDevicePages) { pages.ownTips = true })
+	for range 2 {
+		if err := testMemberDeviceFollow(t, client); err != nil {
+			t.Fatal(err)
+		}
+		requireMemberDeviceInventory(t, scope)
+	}
+
+	first, second := testMemberDeviceTwoPages(t, world)
+	if err := testMemberDeviceFollow(t, client); err != nil {
+		t.Fatal(err)
+	}
+	requireMemberDeviceWithheld(t, scope, opening, first.sidecarId, "after a page budget stop")
+	pages.set(func(pages *testMemberDevicePages) { pages.stale = true })
+	if err := testMemberDeviceFollow(t, client); err != nil {
+		t.Fatal(err)
+	}
+	requireMemberDeviceWithheld(t, scope, opening, first.sidecarId, "after an empty answer below the position page one named")
+	pages.set(func(pages *testMemberDevicePages) { pages.stale = false })
+	for range 2 {
+		if err := testMemberDeviceFollow(t, client); err != nil {
+			t.Fatal(err)
+		}
+		requireMemberDeviceInventory(t, scope, first, second)
+	}
+
+	client.Close()
+	restarted, err := NewConfigClient(context.Background(), client.args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(restarted.Close)
+	if err := testMemberDeviceFollow(t, restarted); err != nil {
+		t.Fatal(err)
+	}
+	if !proto.Equal(restarted.Pin(), client.Pin()) || !testConfigClientCovered(restarted) {
+		t.Fatal("a client started again on the whole log was not covered by a page with nothing new")
+	}
+}
+
+// A private page of count entries, for what a closed page still says of itself.
+type testConfigProjectionIndex struct {
+	count int
+}
+
+func (self *testConfigProjectionIndex) EntryCount() int { return self.count }
+func (self *testConfigProjectionIndex) Entry(int) (BlobSource, error) {
+	return nil, errors.New("closed")
+}
+func (self *testConfigProjectionIndex) entryPosition(int) (uint64, error) {
+	return 0, errors.New("closed")
+}
+func (self *testConfigProjectionIndex) OpenRows([32]byte) (BlobSource, error) {
+	return nil, errors.New("closed")
+}
+func (self *testConfigProjectionIndex) Close() error { return nil }
+
+// Only a page that held no entry says without a tip that the log ends at the pin: one with entries and no tip says
+// nothing of where api ends, and neither does it once its private index is closed, as the follower's are by then.
+func TestConfigClientCoverageReadsAnEmptyPageAsTheEnd(t *testing.T) {
+	net := newTestConfigNet(t)
+	client := &ConfigClient{args: &ConfigClientArgs{NetworkId: net.networkId}}
+	client.configLog.Store(net.log)
+	closed := func(count int) *ConfigProjection {
+		page := &ConfigProjection{index: &testConfigProjectionIndex{count: count}}
+		if err := page.finish(nil); err != nil {
+			t.Fatal(err)
+		}
+		return page
+	}
+	for _, test := range []struct {
+		name    string
+		page    *ConfigProjection
+		covered bool
+	}{
+		{"an empty page", &ConfigProjection{}, true},
+		{"a page with an entry and no tip", &ConfigProjection{Entries: net.entries[:1]}, false},
+		{"an empty page that says More", &ConfigProjection{More: true}, false},
+		{"an empty private page", closed(0), true},
+		{"a private page with an entry and no tip", closed(1), false},
+	} {
+		client.cover(test.page)
+		if covered := testConfigClientCovered(client); covered != test.covered {
+			t.Errorf("%s: covered %t", test.name, covered)
+		}
+	}
+}
+
 // The coverage is minted only on a full confirmed log at exactly the terminal tip, at or past what any read named: a
 // rows-only log, a failed read, a page that says More without a usable tip, and a tip past the covered state each
 // leave it unavailable.
@@ -281,11 +403,17 @@ func TestConfigClientCoverageMintsOnlyAtAVerifiedTerminalTip(t *testing.T) {
 	}
 	pin := net.log.Pin()
 	full.cover(&ConfigProjection{Tip: pin})
-	if !covered(full) {
+	if !covered(full) || full.CoveredState() != net.log.State() {
 		t.Fatal("a terminal page at the full log's tip was not covered")
 	}
+	// a hint past the state names an entry it doesn't hold
+	full.hinted = pin.GetVersion() + 1
+	if full.CoveredState() != nil {
+		t.Fatal("a state behind a hint answered as covered")
+	}
+	full.hinted = 0
 	full.noteCoverageRead(pin.GetVersion(), nil, errors.New("unreadable"))
-	if covered(full) {
+	if covered(full) || full.CoveredState() != nil {
 		t.Fatal("a failed read kept the coverage")
 	}
 	full.cover(&ConfigProjection{Tip: pin, More: true})

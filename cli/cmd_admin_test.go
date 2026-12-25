@@ -5,7 +5,7 @@
 // and unconfirmed calls never reach it; ur admin idp add refuses a client secret before any consent; and an answer a
 // replay gave without its credential says how to make another.
 
-package main
+package cli
 
 import (
 	"context"
@@ -62,8 +62,6 @@ func TestEachAdminTeamCommandIsOneTokensCommand(t *testing.T) {
 	}{
 		{args: []string{"ur", "admin", "members"}, method: "GET", path: "/network/members"},
 		{args: []string{"ur", "admin", "members", "list", "--device"}, method: "GET", path: "/network/members", device: true},
-		{args: []string{"ur", "admin", "members", "invite", "new.person@example.com", "--role=auditor", "--expire-days=3"}, method: "POST", path: "/network/member-invite",
-			body: map[string]any{"email": "new.person@example.com", "role": "auditor", "expire_days": float64(3)}},
 		{args: []string{"ur", "admin", "oauth-clients"}, method: "GET", path: "/network/oauth-clients"},
 		{args: []string{"ur", "admin", "oauth-clients", "create", "--scopes=auth_keys,logs:read"}, method: "POST", path: "/network/oauth-clients",
 			body: map[string]any{"scopes": []any{"auth_keys", "logs:read"}}},
@@ -128,6 +126,25 @@ func TestEachAdminTeamCommandIsOneTokensCommand(t *testing.T) {
 	}
 }
 
+// Someone who waits for a paid seat is told from someone whose device waits to be let in, which an admin can do.
+func TestAdminMembersTellsWhoWaitsForASeat(t *testing.T) {
+	members := []map[string]any{}
+	for _, member := range []map[string]any{{"email": "in@example.com"}, {"email": "device@example.com", "pending": true}, {"email": "seat@example.com", "pending": true, "waiting_for_seat": true}} {
+		member["member_id"], member["role"] = sidecar.NewId(), "member"
+		members = append(members, member)
+	}
+	installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string { return mustJson(t, map[string]any{"members": members}) })
+	cli, stdout, stderr := newTestUrCli("")
+	if code := cli.main(t.Context(), []string{"ur", "admin", "members"}); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+	if len(lines) != 3 || !strings.HasSuffix(lines[0], " in@example.com") || !strings.HasSuffix(lines[1], " device@example.com (pending)") ||
+		!strings.HasSuffix(lines[2], " seat@example.com (waits for a seat)") {
+		t.Errorf("ur admin members prints %q", lines)
+	}
+}
+
 func mustJson(t *testing.T, value any) string {
 	t.Helper()
 	encoded, err := json.Marshal(value)
@@ -144,15 +161,29 @@ type testUrAdminMembersTarget struct {
 	plan    *sidecar.MemberRevokePlan
 	signs   []sidecar.Id
 	pending bool
+	// how often a plan was read, and a change to it before its second read
+	planCount  int
+	changePlan func(plan *sidecar.MemberRevokePlan)
 }
 
 func (self *testUrAdminMembersTarget) planMemberRevoke(memberId sidecar.Id) (*sidecar.MemberRevokePlan, error) {
-	plan := *self.plan
-	plan.MemberId = memberId
-	return &plan, nil
+	self.planCount += 1
+	if self.changePlan != nil && self.planCount == 2 {
+		self.changePlan(self.plan)
+	}
+	return self.planOf(memberId), nil
 }
 
-func (self *testUrAdminMembersTarget) signMemberRevoke(ctx context.Context, memberId sidecar.Id) (*sidecar.MemberRevocation, error) {
+func (self *testUrAdminMembersTarget) planOf(memberId sidecar.Id) *sidecar.MemberRevokePlan {
+	plan := *self.plan
+	plan.MemberId = memberId
+	return &plan
+}
+
+func (self *testUrAdminMembersTarget) signMemberRevoke(ctx context.Context, memberId sidecar.Id, planId string) (*sidecar.MemberRevocation, error) {
+	if planId != self.planOf(memberId).PlanId() {
+		return nil, sidecar.ErrMemberPlanChanged
+	}
 	self.signs = append(self.signs, memberId)
 	if self.pending {
 		return &sidecar.MemberRevocation{Pending: true}, sidecar.ErrSidecarActPending
@@ -181,7 +212,7 @@ func TestAdminMembersRemoveDeniesThenSigns(t *testing.T) {
 		t.Fatalf("a no: exit %d, %d runs, %d signs", code, len(*runs), len(target.signs))
 	}
 	shown := tty.written.String()
-	for _, want := range []string{memberId.String(), deviceId.String(), agentId.String(), repoId.String(), "autogroup:admin", "the signed MemberRevoke is the removal"} {
+	for _, want := range []string{memberId.String(), deviceId.String(), agentId.String(), repoId.String(), "autogroup:admin", "the invites it made and the open invites to it end too", "the signed MemberRevoke is the removal"} {
 		if !strings.Contains(shown, want) {
 			t.Errorf("the plan does not show %q:\n%s", want, shown)
 		}
@@ -227,6 +258,22 @@ func TestAdminMembersRemoveDeniesThenSigns(t *testing.T) {
 	tty = &testTty{lines: []string{"yes"}}
 	if code := cli.main(context.Background(), []string{"ur", "admin", "members", "remove", memberId.String()}); code != urExitOk || !strings.Contains(stdout.String(), "its post goes again") {
 		t.Fatalf("a pending MemberRevoke: exit %d: %s", code, stdout.String())
+	}
+}
+
+// A plan that changed while the person read it denies and signs nothing, and says so.
+func TestAdminMembersRemoveOfAChangedPlanDoesNothing(t *testing.T) {
+	target := &testUrAdminMembersTarget{
+		plan:       &sidecar.MemberRevokePlan{Role: bridge.MemberRole_MEMBER_ROLE_MEMBER, Signatures: 1, DeviceIds: []sidecar.Id{sidecar.NewId()}},
+		changePlan: func(plan *sidecar.MemberRevokePlan) { plan.DeviceIds = append(plan.DeviceIds, sidecar.NewId()) },
+	}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, _, stderr := newTestUrCli(daemon.socketPath)
+	runs := installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string { return `{}` })
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+	code := cli.main(context.Background(), []string{"ur", "admin", "members", "remove", sidecar.NewId().String()})
+	if code == urExitOk || len(*runs) != 0 || len(target.signs) != 0 || !strings.Contains(stderr.String(), sidecar.ErrMemberPlanChanged.Error()) {
+		t.Fatalf("exit %d, %d runs, signs %v: %s", code, len(*runs), target.signs, stderr.String())
 	}
 }
 
@@ -365,11 +412,13 @@ func TestAdminAnswersWithoutTheirCredentialSayWhatToDo(t *testing.T) {
 		}
 		return `{}`
 	})
-	cli, stdout, _ := newTestUrCli("")
-	if code := cli.main(context.Background(), []string{"ur", "admin", "members", "invite", "new.person@example.com"}); code != urExitOk || !strings.Contains(stdout.String(), "invite the person again") {
-		t.Errorf("a replayed invite: exit %d: %s", code, stdout.String())
+	// an invite is made for a link, which the daemon's device vouches for
+	members := &testUrMembers{replies: map[string]any{sidecar.DaemonMethodMembersInviter: newTestUrInviter()}}
+	inviting, _, stderr := newTestUrCli(startTestUrMembersDaemon(t, &testUrDaemonTarget{}, members).socketPath)
+	if code := inviting.main(context.Background(), []string{"ur", "admin", "members", "invite", "new.person@example.com"}); code == urExitOk || !strings.Contains(stderr.String(), "Invite new.person@example.com again") {
+		t.Errorf("a replayed invite: exit %d: %s", code, stderr.String())
 	}
-	stdout.Reset()
+	cli, stdout, _ := newTestUrCli("")
 	if code := cli.main(context.Background(), []string{"ur", "admin", "audit-webhook", "add", "https://siem.example/hook"}); code != urExitOk || !strings.Contains(stdout.String(), "remove this webhook and add another") {
 		t.Errorf("a replayed webhook: exit %d: %s", code, stdout.String())
 	}

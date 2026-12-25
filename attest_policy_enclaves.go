@@ -120,6 +120,22 @@ func (self *EnclavePolicyProvider) check(policy *ComputePolicy, settings *Attest
 	return nil
 }
 
+// Every image of provider's that a device may still start now, the one to run first first; none where the policy pins no
+// host. What the server makes rooms from, since two devices may read the first one's expiry on two clocks.
+func (self *ComputePolicy) EnclaveImages(provider string, now time.Time) []EnclavePolicyImage {
+	pinned := self.enclaves[provider]
+	if pinned == nil {
+		return nil
+	}
+	images := []EnclavePolicyImage{}
+	for _, image := range pinned.Images {
+		if now.UnixMilli() < image.ExpiresMs {
+			images = append(images, *image)
+		}
+	}
+	return images
+}
+
 // Where a new incarnation runs at provider now, and from which image; ErrEnclavePinsAbsent where the policy pins none,
 // so nothing is created or started there.
 func (self *ComputePolicy) EnclavePins(provider string, now time.Time) (*EnclavePins, error) {

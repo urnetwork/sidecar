@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // The holder grants one device a ten-minute claim. A lost claim cannot
 // replace another device's result. An approved POST is an idempotent job,
@@ -129,7 +129,7 @@ func (self *MailClient) blockReply(ctx context.Context, record *mailBlockDecisio
 		case SmtpOutcomeSent:
 			record.State = "sent"
 			return nil
-		case SmtpOutcomeRefused, SmtpOutcomeFailed, SmtpOutcomeTooLarge, SmtpOutcomeTlsRefused:
+		case SmtpOutcomeRefused, SmtpOutcomeFailed, SmtpOutcomeTooLarge, SmtpOutcomeTlsRefused, SmtpOutcomeCancelled:
 			record.fail("delivery")
 			return nil
 		}
@@ -267,7 +267,8 @@ func (self *MailClient) passMailBlocks(run *mailComponentRun) time.Duration {
 	if err != nil || len(book.decisions) == 0 {
 		return 0
 	}
-	if err := self.publishMailBlocks(run.ctx, book); err != nil {
+	// the person blocked these senders before: what their receivers read is this device's to keep
+	if err := self.publishMailBlocks(withStatementUpkeep(run.ctx), book); err != nil {
 		return self.settings.Vault.blockSettings().RetryInterval
 	}
 	now := self.clock.Now()

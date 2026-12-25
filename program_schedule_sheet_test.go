@@ -19,6 +19,11 @@ import (
 func newTestScheduleSheet(t *testing.T) (*testStandingWorld, *sidecar.ProgramSchedules, *sidecar.ProgramPageScheduleRequest, *bridge.SidecarRow) {
 	t.Helper()
 	w := newTestStandingWorld(t)
+	sheet, draft, row := testScheduleSheetOf(w)
+	return w, sheet, draft, row
+}
+
+func testScheduleSheetOf(w *testStandingWorld) (*sidecar.ProgramSchedules, *sidecar.ProgramPageScheduleRequest, *bridge.SidecarRow) {
 	request := w.request()
 	row := &bridge.SidecarRow{SidecarId: w.device.sidecarId.Bytes(), MemberId: w.records.memberId.Bytes()}
 	sheet := sidecar.NewProgramSchedules(w.standing, w.records.clock, func() (*sidecar.ProgramPageDevices, error) {
@@ -33,7 +38,7 @@ func newTestScheduleSheet(t *testing.T) (*testStandingWorld, *sidecar.ProgramSch
 	})
 	draft := &sidecar.ProgramPageScheduleRequest{Trigger: request.Trigger, Zone: request.Zone, Runner: w.device.sidecarId.String(), RunnerName: request.RunnerName,
 		Tools: request.Tools, Scope: &request.Scope, RunBudgetNanoUsd: request.RunBudgetNanoUsd, MonthBudgetNanoUsd: request.MonthBudgetNanoUsd}
-	return w, sheet, draft, row
+	return sheet, draft, row
 }
 
 // Editing the displayed object cannot alter the sealed action. A pending
@@ -101,6 +106,46 @@ func TestProgramScheduleSheetDrift(t *testing.T) {
 	}
 	if len(w.gate.presented) != 0 {
 		t.Fatal("stale review reached the gate")
+	}
+}
+
+// ur.io's page files a schedule for another of the member's devices, never for itself or a read-only browser, and never
+// for the cheaper time. Its sheet does not offer the page as a candidate.
+func TestProgramScheduleSheetOfPage(t *testing.T) {
+	w, _, draft, page := newTestScheduleSheet(t)
+	desktop := &bridge.SidecarRow{SidecarId: sidecar.NewId().Bytes(), MemberId: w.records.memberId.Bytes()}
+	browser := &bridge.SidecarRow{SidecarId: sidecar.NewId().Bytes(), MemberId: w.records.memberId.Bytes(),
+		Capabilities: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY)}
+	rows := []*bridge.SidecarRow{page, desktop, browser}
+	sheet := sidecar.NewProgramSchedules(w.standing, w.records.clock, func() (*sidecar.ProgramPageDevices, error) {
+		return &sidecar.ProgramPageDevices{SidecarId: w.device.sidecarId, Devices: &sidecar.ProgramCommunityDevices{
+			Ref: sidecar.StorageStoreRef{Mode: sidecar.StorageModeHosted}, MemberId: w.records.memberId, Rows: rows,
+		}}, nil
+	}, nil)
+	desktopId, _ := sidecar.IdFromBytes(desktop.SidecarId)
+	browserId, _ := sidecar.IdFromBytes(browser.SidecarId)
+	for _, runner := range []sidecar.Id{w.device.sidecarId, browserId} {
+		draft.Runner = runner.String()
+		if review, err := sheet.ReviewForPage(t.Context(), w.program.Id, draft); err == nil || err.Error() != sidecar.ProgramPageReasonPageRunsNoSchedule {
+			t.Fatalf("a schedule run by a page: %+v, %v", review, err)
+		}
+	}
+	draft.Runner = desktopId.String()
+	draft.CheapestBy = true
+	if review, err := sheet.ReviewForPage(t.Context(), w.program.Id, draft); !errors.Is(err, sidecar.ErrProgramStandingInvalid) {
+		t.Fatalf("a page's cheaper time: %+v, %v", review, err)
+	}
+	draft.CheapestBy = false
+	review, err := sheet.ReviewForPage(t.Context(), w.program.Id, draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(review.Runners) != 0 || len(review.Candidates) != 1 || review.Candidates[0].SidecarId != desktopId || review.Approval.Schedule.RunnerSidecarId != desktopId {
+		t.Fatalf("the page's sheet: %+v", review)
+	}
+	filed, err := sheet.Schedule(t.Context(), review.ReviewId)
+	if err != nil || filed.State != sidecar.ProgramPageStatePending || len(w.gate.presented) != 1 {
+		t.Fatalf("the page's filing: %+v, %v", filed, err)
 	}
 }
 
@@ -199,16 +244,19 @@ func TestProgramScheduleSheetNarrowThenWiden(t *testing.T) {
 	before := draft.Tools
 	draft.Tools = []string{"fetch"}
 	smaller, err := sheet.Review(t.Context(), w.program.Id, draft)
-	if err != nil || !smaller.Narrows || len(smaller.Approval.Widens) != 0 {
+	if err != nil || !smaller.Narrows || smaller.Unchanged || len(smaller.Approval.Widens) != 0 {
 		t.Fatalf("narrower review = %+v, %v", smaller, err)
 	}
 	second, err := sheet.Schedule(t.Context(), smaller.ReviewId)
 	if err != nil || *second.ScheduleId != *first.ScheduleId || *second.ScheduleEntryId == *first.ScheduleEntryId || len(w.gate.presented) != 1 {
 		t.Fatalf("narrowing = %+v, %v", second, err)
 	}
+	if same, err := sheet.Review(t.Context(), w.program.Id, draft); err != nil || !same.Narrows || !same.Unchanged {
+		t.Fatalf("the same terms again = %+v, %v", same, err)
+	}
 	draft.Tools = before
 	wider, err := sheet.Review(t.Context(), w.program.Id, draft)
-	if err != nil || wider.Narrows || len(wider.Approval.Widens) == 0 {
+	if err != nil || wider.Narrows || wider.Unchanged || len(wider.Approval.Widens) == 0 {
 		t.Fatalf("widening = %+v, %v", wider, err)
 	}
 }

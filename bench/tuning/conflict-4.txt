@@ -1,0 +1,65 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: conflict-4
+kind: conflict
+date: 2026-12-23
+license: MPL-2.0
+forbid: <<<<<<<
+forbid: >>>>>>>
+
+Two people edited our glossary and the opening hours at the same time. The conflicts are marked in the files. Merge them as RULES.txt says.
+-- before/RULES.txt --
+Glossary: keep every term of both sides once, in alphabetical order within the conflict. If both sides explain the same term, keep the longer explanation.
+Opening hours: for each day take the later opening time and the earlier closing time, so nobody stands before a closed door.
+-- before/glossary.md --
+# Glossary
+
+**Account** Where a member's bookings are kept.
+<<<<<<< ours
+**Booking** A place kept for a member.
+**Deposit** Money given back at the end.
+=======
+**Booking** A place kept for a member until fifteen minutes after its start.
+**Credit** What a member may still spend.
+>>>>>>> theirs
+**Member** Whoever pays the yearly fee.
+-- before/hours.txt --
+Monday     closed
+<<<<<<< ours
+Tuesday    09:00-18:00
+Wednesday  10:00-20:00
+Thursday   09:00-17:30
+=======
+Tuesday    08:30-17:00
+Wednesday  11:00-21:00
+Thursday   09:30-19:00
+>>>>>>> theirs
+Friday     09:00-17:00
+-- after/glossary.md --
+# Glossary
+
+**Account** Where a member's bookings are kept.
+**Booking** A place kept for a member until fifteen minutes after its start.
+**Credit** What a member may still spend.
+**Deposit** Money given back at the end.
+**Member** Whoever pays the yearly fee.
+-- after/hours.txt --
+Monday     closed
+Tuesday    09:00-17:00
+Wednesday  11:00-20:00
+Thursday   09:30-17:30
+Friday     09:00-17:00
+-- wrong/glossary.md --
+# Glossary
+
+**Account** Where a member's bookings are kept.
+**Booking** A place kept for a member.
+**Booking** A place kept for a member until fifteen minutes after its start.
+**Credit** What a member may still spend.
+**Deposit** Money given back at the end.
+**Member** Whoever pays the yearly fee.
+-- wrong/hours.txt --
+Monday     closed
+Tuesday    08:30-18:00
+Wednesday  10:00-21:00
+Thursday   09:00-19:00
+Friday     09:00-17:00

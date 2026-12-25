@@ -41,6 +41,9 @@ type testApprovalLog struct {
 	useActionIds        [][]byte
 	// what FileRequest answers, nil to take the request
 	refuseFile error
+	// the requests their requester took back, in order, and what FileWithdrawal answers, nil to take one
+	withdrawn        []Id
+	refuseWithdrawal error
 }
 
 func newTestApprovalLog() *testApprovalLog {
@@ -85,6 +88,22 @@ func (self *testApprovalLog) FileUse(use *protocol.ApprovalUseBody, runId *Id, a
 	self.uses = append(self.uses, use)
 	self.useActionIds = append(self.useActionIds, bytes.Clone(actionId))
 	return &RecordEntryRef{LogId: testApprovalLogId, EntryId: NewId()}, nil
+}
+
+func (self *testApprovalLog) FileWithdrawal(request *StoredApprovalRequest, storedSigned []byte) (*RecordEntryRef, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.refuseWithdrawal != nil {
+		return nil, self.refuseWithdrawal
+	}
+	self.withdrawn = append(self.withdrawn, request.ApprovalId())
+	return &RecordEntryRef{LogId: testApprovalLogId, EntryId: NewId()}, nil
+}
+
+func (self *testApprovalLog) withdrawnIds() []Id {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.withdrawn)
 }
 
 // Puts an approver's decision in the log, as its device files it.
@@ -357,6 +376,9 @@ func (self *testApprovalWorld) open() {
 		Settings: defaultSidecarMcpSettings(),
 		Spend:    DefaultSpendSettings(),
 		Log:      self.logger,
+		SignCancel: func(approvalId Id) ([]byte, error) {
+			return proto.Marshal(self.signedCancel(self.spend.laptop, approvalId))
+		},
 	}
 	if self.inbox, err = NewApprovalInbox(self.args); err != nil {
 		self.t.Fatal(err)

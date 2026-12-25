@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -74,6 +74,16 @@ func TestUrHarnessListSaysWhatKeepsDevicesApart(t *testing.T) {
 		if says := strings.Contains(stdout.String(), "can't be opened from here"); says != (words != "") || says != (deniedBy != "a later reason") ||
 			!strings.Contains(stdout.String(), words) {
 			t.Errorf("%s: %q", deniedBy, stdout.String())
+		}
+	}
+}
+
+// Every reason that a computer's unlock can have reads as a sentence here, of a device and not of a login.
+func TestUrHarnessLinkHasWordsForEveryUnlockReason(t *testing.T) {
+	for reason := range urUnlockReasonWords {
+		words := urHarnessLinkReason(sidecar.HarnessLinkUnlockPrefix + string(reason))
+		if words == "" || strings.Contains(words, "login") || strings.Contains(words, "password is shown") || strings.Contains(words, "shows nothing") {
+			t.Errorf("%s reads %q", reason, words)
 		}
 	}
 }

@@ -1,21 +1,16 @@
 //go:build sidecar_e2e && sidecar_testhooks && !ios_extension && !sidecar_http && (darwin || linux)
 
-package main
+package cli
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"google.golang.org/protobuf/proto"
-
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
-	"github.com/urnetwork/sidecar/protocol/bridge"
-	"github.com/urnetwork/sidecar/sidecartest/enginenet"
 )
 
 // One of a person's devices behind its own daemon, as ur and the desktop apps reach it.
@@ -26,9 +21,9 @@ type testUrGitDevice struct {
 	client  *sidecar.DaemonClient
 }
 
-// Starts device's daemon with the git methods ur daemon registers. The network's log is a fixture's, so what the device
-// files goes through engines, a new repository's creation alone.
-func newTestUrGitDevice(t *testing.T, world *testUrFollowWorld, engines *enginenet.Engines, running *sidecar.Sidecar) *testUrGitDevice {
+// Starts device's daemon with the git methods ur daemon registers, and more's. What the device files goes the daemon's
+// own way.
+func newTestUrGitDevice(t *testing.T, world *testUrFollowWorld, running *sidecar.Sidecar, more ...func(target urDaemonTarget) []*sidecar.DaemonMethod) *testUrGitDevice {
 	t.Helper()
 	networkId, directory := world.networks[0].NetworkId(), shortTestDirectory(t)
 	daemon, err := sidecar.NewDaemon(context.Background(), &sidecar.DaemonSettings{
@@ -42,7 +37,11 @@ func newTestUrGitDevice(t *testing.T, world *testUrFollowWorld, engines *enginen
 		t.Fatal(err)
 	}
 	target := &urDaemonNetwork{daemon: daemon}
-	for _, method := range append(urGitMethods(target), urGitHostMethods(target)...) {
+	methods := append(urGitMethods(target), urGitHostMethods(target)...)
+	for _, further := range more {
+		methods = append(methods, further(target)...)
+	}
+	for _, method := range methods {
 		if err := daemon.RegisterMethod(method); err != nil {
 			t.Fatal(err)
 		}
@@ -56,22 +55,6 @@ func newTestUrGitDevice(t *testing.T, world *testUrFollowWorld, engines *enginen
 		daemon.Close()
 		<-done
 	})
-	restore, err := sidecar.SetHarnessVaultTestStatementPoster(running, func(ctx context.Context, kind bridge.SignedType, body proto.Message) error {
-		create, ok := body.(*protocol.RepoCreate)
-		if kind != bridge.SignedType_SIGNED_REPO_CREATE || !ok {
-			return errors.New("the fixture files a repository's creation alone")
-		}
-		create = proto.CloneOf(create)
-		_, err := engines.PostStatement(ctx, running, kind, func(header *bridge.StatementHeader) proto.Message {
-			create.Header = header
-			return create
-		})
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(restore)
 	client, err := sidecar.DialDaemon(world.ctx, filepath.Join(directory, "s"), &sidecar.DaemonHello{Mode: sidecar.DaemonModeControl, Version: sidecar.Version})
 	if err != nil {
 		t.Fatal(err)
@@ -131,8 +114,8 @@ func (self *testUrGitDevice) publish(dir string, content string, message string)
 // The whole way a person goes: they make a repository on one device, clone it, commit and push, find it by its name on
 // their second device and clone it there. A folder they start with ur git init is the same.
 func TestDaemonPersonMakesARepositoryAndClonesItOnTheirOtherDevice(t *testing.T) {
-	world, engines, pairs := newDaemonHostedReaderWorld(t, 1, false)
-	first, second := newTestUrGitDevice(t, world, engines, pairs[0].writer), newTestUrGitDevice(t, world, engines, pairs[0].reader)
+	world, _, pairs := newDaemonHostedReaderWorld(t, 1, false)
+	first, second := newTestUrGitDevice(t, world, pairs[0].writer), newTestUrGitDevice(t, world, pairs[0].reader)
 	// brings the second device to the first one's state, and the keys of repoIds with it
 	follow := func(repoIds ...sidecar.Id) {
 		t.Helper()

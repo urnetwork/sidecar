@@ -15,7 +15,7 @@
 // this command, binding every interface unless --listen narrows it, TLS off loopback (Daemon.MailImap). The design
 // names this command's flags nowhere: --network is ur mail's, as cli/UI.md records (plan-CORE-cli-ui-missing).
 
-package main
+package cli
 
 import (
 	"context"

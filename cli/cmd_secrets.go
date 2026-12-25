@@ -1,7 +1,7 @@
 // Personal management of saved human-only inputs (§37.18). A harness
 // cannot even list choices. Read a value only after the daemon admits
 // the caller and the person chooses the account and origin on the tty.
-package main
+package cli
 
 import (
 	"context"
@@ -18,14 +18,15 @@ import (
 
 // The command line names an entry, never its value or destination.
 const urSecretsUsage = "  ur secrets [ls] [--network=<net>]\n" +
-	"  ur secrets (add | rm) <name> [--network=<net>]"
+	"  ur secrets (add | rm) <name> [--network=<net>]\n" +
+	"  ur secrets answer [--decline] [--network=<net>]"
 
 // Install both sides on daemon builds with the personal control methods.
 func init() {
 	registerUrCommand(&urCommand{
 		name:    "secrets",
 		usage:   urSecretsUsage,
-		summary: "list, save or erase private inputs for approved destinations",
+		summary: "list, save or erase private inputs for approved destinations, and answer an agent that asks for one",
 		run:     runUrSecrets,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urSecretsMethods)
@@ -37,7 +38,7 @@ func urSecretsMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	if !ok {
 		return nil
 	}
-	return sidecar.HumanSecretsDaemonMethods(person.redactionsUnderHarness)
+	return append(sidecar.HumanSecretsDaemonMethods(person.redactionsUnderHarness), sidecar.HumanInputDaemonMethods(person.redactionsUnderHarness)...)
 }
 
 // A saved input may target a service or a particular enclave lifetime.
@@ -53,6 +54,9 @@ func urSecretDestination(destination sidecar.HumanDestination) string {
 func runUrSecrets(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	network := urOptionString(options, "--network")
 	name := urOptionString(options, "<name>")
+	if urOptionBool(options, "answer") {
+		return urSecretAnswer(ctx, cli, network, urOptionBool(options, "--decline"))
+	}
 	if urOptionBool(options, "add") {
 		return urSecretAdd(ctx, cli, network, name)
 	}

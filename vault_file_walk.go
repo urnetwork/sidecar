@@ -8,8 +8,8 @@
 //	start    the path's first version, below which none stands
 //	pin      a version signed at an authorization pin before every device that counts now was admitted: no later pin
 //	         stands below it on the ref (§11.8's fence), so none of those devices wrote there
-//	bound    maxCount versions a read. The walk is then not at its end, which is no answer about the file, and the next
-//	         read goes on from there
+//	bound    maxCount versions a read, each with its bytes where the file folds them. The walk is then not at its end,
+//	         which is no answer about the file, and the next read goes on from there
 //
 // What a read walked is kept in memory, by file: a read of a file nobody changed asks evs for its newest version alone,
 // and a read over newer versions walks those and goes on with the kept walk where that one began, so a writer that
@@ -30,7 +30,15 @@ type vaultFileJudge struct {
 	counts func(sidecarId Id) bool
 	// no device that counts was admitted before this position; 0 where that isn't known
 	since uint64
+	// the writers whose versions passed over still say something, and what those add up to, newest first and from nil, at
+	// most vaultFileFoldMaxCount at a time; join adds an older fold to a newer one. All nil where none do
+	folds func(sidecarId Id) bool
+	fold  func(ctx context.Context, held any, versions []*EvsHistoryVersion) (any, error)
+	join  func(newer any, older any) any
 }
+
+// The most versions folded in one call, whose bytes come side by side.
+const vaultFileFoldMaxCount = 8
 
 // The devices whose versions count as memberId's config.
 func newVaultFileJudge(authority MemberHarnessConfigAuthority, memberId Id) *vaultFileJudge {
@@ -58,6 +66,9 @@ type vaultFileWalk struct {
 	// every version passed over, newest first, and the newest one each of their writers wrote
 	passedOver []uint64
 	writers    []*EvsHistoryVersion
+	// whether the judge folds each writer's versions, and the fold
+	isFolded []bool
+	folded   any
 	// the versions read and not judged yet, and the answer whose walk goes on below them
 	rest []*EvsHistoryVersion
 	last *EvsHistory
@@ -132,16 +143,27 @@ func (self *vaultFileWalks) read(ctx context.Context, vault MemberHarnessConfigV
 			walk.takeOver(judge)
 			continue
 		}
-		version := walk.rest[0]
-		walk.rest = walk.rest[1:]
-		walkedCount += 1
-		if !version.Ignored && judge.counts(version.SignerSidecarId) {
-			walk.taken = version
-			break
+		passedOver, folded, isEnd := walk.nextPassedOver(judge)
+		if len(folded) != 0 {
+			fold, err := judge.fold(ctx, walk.folded, folded)
+			if err != nil {
+				// their bytes didn't come, so the next read takes them again
+				return nil, err
+			}
+			walk.folded = fold
 		}
-		walk.passOver(version)
-		if walk.endBelow(version, judge); !walk.isEnd {
+		for _, version := range passedOver {
+			walk.passOver(version, judge)
+		}
+		walk.rest, walk.isEnd = walk.rest[len(passedOver):], isEnd
+		if isEnd {
+			walk.since = judge.since
+		} else {
 			walk.takeOver(judge)
+		}
+		walkedCount += len(passedOver)
+		if walk.taken == nil && !walk.isEnd && len(walk.rest) != 0 && judge.isCounted(walk.rest[0]) {
+			walk.taken, walk.rest = walk.rest[0], walk.rest[1:]
 		}
 	}
 	return walk, nil
@@ -152,50 +174,87 @@ func (self *vaultFileWalks) read(ctx context.Context, vault MemberHarnessConfigV
 // versions are walked again: a writer it passed over counts now, or its end isn't one.
 func (self *vaultFileWalk) takeOver(judge *vaultFileJudge) {
 	under := self.under
-	if under == nil || len(self.rest) == 0 || self.rest[0].Version != under.newest.Version || self.rest[0].PushId != under.newest.PushId {
+	if len(self.rest) == 0 || !self.isAtUnder(self.rest[0]) {
 		return
 	}
 	self.under = nil
 	isLost := under.taken == nil && !under.isEnd && len(under.rest) == 0 && !under.last.More()
 	// a device admitted before the walk's end counts now, a suspended one for one, and may have written below it
 	isLost = isLost || under.isEnd && judge.since < under.since
-	if isLost || slices.ContainsFunc(under.writers, func(writer *EvsHistoryVersion) bool { return judge.counts(writer.SignerSidecarId) }) {
+	if isLost || !under.stands(judge) {
 		self.isAgain = true
 		return
 	}
 	self.passedOver = slices.Concat(self.passedOver, under.passedOver)
-	for _, writer := range under.writers {
-		self.addWriter(writer)
+	for i, writer := range under.writers {
+		self.addWriter(writer, under.isFolded[i])
+	}
+	if self.folded == nil {
+		self.folded = under.folded
+	} else if under.folded != nil {
+		self.folded = judge.join(self.folded, under.folded)
 	}
 	self.rest, self.last, self.taken, self.isEnd, self.since, self.under = under.rest, under.last, under.taken, under.isEnd, under.since, under.under
 	if taken := self.taken; taken != nil && !judge.counts(taken.SignerSidecarId) {
-		// its writer was removed since: the walk goes on below it
-		self.taken = nil
-		self.passOver(taken)
-		self.endBelow(taken, judge)
+		// its writer was removed since: the walk goes on from it
+		self.taken, self.rest = nil, slices.Concat([]*EvsHistoryVersion{taken}, self.rest)
 	}
 }
 
-// Ends the walk below version where no device that counts was admitted when it was signed.
-func (self *vaultFileWalk) endBelow(version *EvsHistoryVersion, judge *vaultFileJudge) {
-	if version.AuthVersion != 0 && version.AuthVersion < judge.since {
-		self.isEnd, self.since = true, judge.since
+// Whether the walk kept below this one began at version.
+func (self *vaultFileWalk) isAtUnder(version *EvsHistoryVersion) bool {
+	return self.under != nil && version.Version == self.under.newest.Version && version.PushId == self.under.newest.PushId
+}
+
+func (self *vaultFileJudge) isCounted(version *EvsHistoryVersion) bool {
+	return !version.Ignored && self.counts(version.SignerSidecarId)
+}
+
+func (self *vaultFileJudge) isFolded(sidecarId Id) bool {
+	return self.folds != nil && self.folds(sidecarId)
+}
+
+// The next versions of rest that don't count, down to where the walk below this one began, those of them to fold in one
+// call, and whether nothing below counts.
+func (self *vaultFileWalk) nextPassedOver(judge *vaultFileJudge) ([]*EvsHistoryVersion, []*EvsHistoryVersion, bool) {
+	folded := []*EvsHistoryVersion{}
+	for i, version := range self.rest {
+		if judge.isCounted(version) || len(folded) == vaultFileFoldMaxCount || self.isAtUnder(version) {
+			return self.rest[:i], folded, false
+		}
+		if !version.Ignored && judge.isFolded(version.SignerSidecarId) {
+			folded = append(folded, version)
+		}
+		if version.AuthVersion != 0 && version.AuthVersion < judge.since {
+			return self.rest[:i+1], folded, true
+		}
 	}
+	return self.rest, folded, false
 }
 
 // Takes note of a version that doesn't count.
-func (self *vaultFileWalk) passOver(version *EvsHistoryVersion) {
+func (self *vaultFileWalk) passOver(version *EvsHistoryVersion, judge *vaultFileJudge) {
 	self.passedOver = append(self.passedOver, version.Version)
 	if !version.Ignored {
-		self.addWriter(version)
+		self.addWriter(version, judge.isFolded(version.SignerSidecarId))
 	}
 }
 
 // Notes a version as its writer's newest where none of that writer's is noted.
-func (self *vaultFileWalk) addWriter(version *EvsHistoryVersion) {
+func (self *vaultFileWalk) addWriter(version *EvsHistoryVersion, isFolded bool) {
 	if !slices.ContainsFunc(self.writers, func(writer *EvsHistoryVersion) bool { return writer.SignerSidecarId == version.SignerSidecarId }) {
-		self.writers = append(self.writers, version)
+		self.writers, self.isFolded = append(self.writers, version), append(self.isFolded, isFolded)
 	}
+}
+
+// Whether each writer passed over is still judged as it was.
+func (self *vaultFileWalk) stands(judge *vaultFileJudge) bool {
+	for i, writer := range self.writers {
+		if judge.counts(writer.SignerSidecarId) || judge.isFolded(writer.SignerSidecarId) != self.isFolded[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // Whether the walk ended at its bound: a version that counts may stand below what it reached.

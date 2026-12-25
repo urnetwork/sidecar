@@ -13,11 +13,12 @@
 //
 // urProgramSubcommands is the table every later ur program subcommand registers into from its own file (export,
 // import, trust, run, share, unshare, schedule, unschedule). A person's act is called unconfirmed first; where the
-// daemon finds a harness process among ur's ancestors it refuses (person_act), and ur then asks on /dev/tty and calls
-// again confirmed, as ur support send does (§28.8). Every text a card's or a program's writer chose prints sanitized,
-// and --json prints terminal-safe JSON.
+// daemon reads a harness process among ur's ancestors it refuses (person_act), and ur then asks on /dev/tty and calls
+// again confirmed. That yes serves the person while a hosted network's keys are lost and every caller reads as a
+// harness's; an agent's shell gets the refusal again, since its confirmation counts for nothing (DESIGN §16.6). Every
+// text a card's or a program's writer chose prints sanitized, and --json prints terminal-safe JSON.
 
-package main
+package cli
 
 import (
 	"context"
@@ -90,6 +91,11 @@ func init() {
 		},
 		{words: []string{"favorite"}, usage: "  ur program favorite <program> [--off] [--network=<net>]", run: runUrProgramFavorite},
 		{words: []string{"stop"}, usage: "  ur program stop <program> [--json] [--network=<net>]", run: runUrProgramStop},
+		{
+			words: []string{"keep"},
+			usage: "  ur program keep <program> <version> [--model=<choice>...] [--json] [--network=<net>]",
+			run:   runUrProgramKeep,
+		},
 	} {
 		registerUrProgramSubcommand(subcommand)
 	}
@@ -185,6 +191,9 @@ func runUrProgramLs(ctx context.Context, cli *urCli, options docopt.Opts) error 
 		}
 		for _, row := range section.rows {
 			cli.printf("  %s\n", urProgramRowText(row))
+			if note := urProgramScheduleNote(row); note != "" {
+				cli.printf("    %s\n", note)
+			}
 		}
 	}
 	if part == "" {
@@ -248,11 +257,15 @@ func urProgramRowText(row *sidecar.ProgramListRow) string {
 	if row.SpendTodayNanoUsd != nil {
 		parts = append(parts, urProgramUsd(*row.SpendTodayNanoUsd)+" today")
 	}
-	if row.Schedule != nil {
-		if row.Schedule.Paused {
-			parts = append(parts, "paused: "+row.Schedule.WaitsOn)
+	if row.State == sidecar.ProgramStateOffUnchecked {
+		parts = append(parts, urProgramUncheckedText("Its newest text is from", row.UncheckedDevice))
+	} else if row.Schedule != nil {
+		if off := urProgramScheduleOffText(row.Schedule); off != "" {
+			parts = append(parts, "schedule: "+off)
+		} else if row.Schedule.Paused {
+			parts = append(parts, "paused")
 		} else if !row.Schedule.NextRun.IsZero() {
-			parts = append(parts, "next "+row.Schedule.NextRun.UTC().Format("2006-01-02 15:04Z"))
+			parts = append(parts, urProgramNextRun(row.Schedule.NextRun))
 		}
 	}
 	if row.Favorite {
@@ -265,6 +278,17 @@ func urProgramRowText(row *sidecar.ProgramListRow) string {
 		parts = append(parts, urProgramStatusText(row.Status))
 	}
 	return sidecar.HarnessSanitizeLine(strings.Join(parts, "  "))
+}
+
+// Why a schedule doesn't run, empty while it does. A state this ur doesn't know reads as off, never as on.
+func urProgramScheduleOffText(schedule *sidecar.ProgramListSchedule) string {
+	switch schedule.State {
+	case "", sidecar.ProgramStateActive, sidecar.ProgramStatePaused:
+		return ""
+	case sidecar.ProgramStateOffUnchecked:
+		return urProgramUncheckedText("Set up on", schedule.UncheckedDevice) + " Turn it on again to use it."
+	}
+	return "Off."
 }
 
 // The busy dot and its word: a pulsing dot while it works, hollow while it waits, a grey one idle, one with a slash
@@ -353,6 +377,8 @@ func urProgramWaitText(hint *sidecar.AgentStatusWait) string {
 		kind = "harness prompt"
 	case sidecar.AgentWorkAttentionPlanLimit:
 		kind = "plan limit"
+	case sidecar.AgentWorkAttentionSettings:
+		kind = "model settings to confirm"
 	default:
 		return ""
 	}
@@ -478,6 +504,9 @@ func runUrProgramShow(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		return errors.New("program.show answered no program")
 	}
 	cli.printf("%s\n", urProgramRowText(page.Program))
+	if note := urProgramScheduleNote(page.Program); note != "" {
+		cli.printf("%s\n", note)
+	}
 	if status := page.Status; status != nil {
 		line := urProgramStatusText(status)
 		if activity := sidecar.HarnessSanitizeLine(status.Activity); activity != "" {
@@ -562,10 +591,26 @@ func runUrProgramShow(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		cli.printf("  %s\n", sidecar.HarnessSanitizeLine(line))
 	}
 	if page.Schedule != nil {
-		cli.printf("Schedule: %s\n", sidecar.HarnessSanitizeLine(page.Schedule.Trigger+" on "+page.Schedule.Runner))
+		line := page.Schedule.Trigger + " on " + page.Schedule.Runner
+		if off := urProgramScheduleOffText(page.Schedule); off != "" {
+			line += ". " + off
+		}
+		cli.printf("Schedule: %s\n", sidecar.HarnessSanitizeLine(line))
+	}
+	if 0 < len(page.Keep) {
+		cli.printf("%s Keep one of these texts: ur program keep %s <version>\n",
+			sidecar.HarnessSanitizeLine(urProgramUncheckedText("Its newest text is from", page.Program.UncheckedDevice)), page.Program.Id)
+	}
+	for _, text := range page.Keep {
+		checked := "checked"
+		if text.Unchecked {
+			checked = "not checked"
+		}
+		cli.printf("  %s\n", sidecar.HarnessSanitizeLine(fmt.Sprintf("%s  %s  %s  from %s, %s", text.Version, text.Name,
+			text.Saved.UTC().Format("2006-01-02 15:04Z"), text.SidecarId, checked)))
 	}
 	for _, share := range page.Shares {
-		cli.printf("Shared at %s\n", sidecar.HarnessSanitizeLine(share.Host))
+		cli.printf("Shared at %s with %s: %s\n", sidecar.HarnessSanitizeLine(share.Host), urProgramShareWho(share), sidecar.HarnessSanitizeLine(share.ShareId))
 	}
 	cli.printf("Actions: %s\n", strings.Join(page.Actions, ", "))
 	urProgramPrintUnavailable(cli, page.Unavailable)
@@ -618,8 +663,8 @@ func runUrProgramItems(ctx context.Context, cli *urCli, options docopt.Opts, id 
 	return nil
 }
 
-// Calls a person's act: unconfirmed, then, where the daemon finds ur under a harness, confirmed once the person says
-// yes on /dev/tty. False where they said no.
+// Calls a person's act: unconfirmed, then, where the daemon reads ur as under a harness, confirmed once the person says
+// yes on /dev/tty (see the file header). False where they said no.
 func callUrProgramPersonAct(ctx context.Context, cli *urCli, method string, params any, question string, result any) (bool, error) {
 	err := cli.callDaemon(ctx, method, params, false, result)
 	var rpcErr *sidecar.DaemonRpcError
@@ -658,6 +703,42 @@ func runUrProgramFavorite(ctx context.Context, cli *urCli, options docopt.Opts) 
 	default:
 		cli.printf("Program %s is not in your favorites.\n", id)
 	}
+	return nil
+}
+
+// Why a program, a schedule or a share is off while its state is off_unchecked: device is the one the state names.
+func urProgramUncheckedText(what string, device string) string {
+	return fmt.Sprintf("Off. %s %s, which was removed.", what, device)
+}
+
+// ur program keep: the person's act, on one of the texts ur program show lists.
+func runUrProgramKeep(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	id, err := urProgramId(options)
+	if err != nil {
+		return err
+	}
+	version, err := sidecar.ParseId(urOptionString(options, "<version>"))
+	if err != nil {
+		return errors.New("a version is an id ur program show lists under Keep one of these texts")
+	}
+	params := &sidecar.DaemonProgramKeepParams{Network: urOptionString(options, "--network"), Program: id.String(), Version: version.String()}
+	if params.PlanModels, err = urProgramModelChoices(options); err != nil {
+		return err
+	}
+	reply := &sidecar.DaemonProgramKeepReply{}
+	done, err := callUrProgramPersonAct(ctx, cli, sidecar.DaemonMethodProgramKeep, params,
+		fmt.Sprintf("Save text %s of program %s as your own?", version, id), reply)
+	if err != nil {
+		return err
+	}
+	if !done {
+		cli.printf("Nothing saved.\n")
+		return nil
+	}
+	if urOptionBool(options, "--json") {
+		return printUrProgramJson(cli, reply)
+	}
+	cli.printf("Program %s runs that text from now on. Its schedule stays off until you approve it again.\n", id)
 	return nil
 }
 

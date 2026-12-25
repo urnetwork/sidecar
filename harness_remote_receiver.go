@@ -108,10 +108,15 @@ func (self *Harness) serveRemoteAttach(ctx context.Context, args *HarnessRemoteS
 	}
 	joining := sshJoinedRun(args.Link) != (Id{})
 	if joining {
-		if !sshJoinHolder(args.Link, agent, sessionId) || !agent.sessionHeld(ctx) {
+		if !sshJoinLink(args.Link, sessionId) {
 			return ErrHarnessRpcRefused
 		}
-		stop := context.AfterFunc(agent.lease.ctx, func() { args.Link.Close() })
+		// a joined session stays here though nothing works in it, and one that was given up while idle is taken again first
+		defer agent.lease.hold()()
+		if !agent.sessionHeld(ctx) || !sshJoinHolder(args.Link, agent, sessionId) {
+			return ErrHarnessRpcRefused
+		}
+		stop := context.AfterFunc(agent.lease.proved(), func() { args.Link.Close() })
 		defer stop()
 	}
 	session := *args
@@ -183,7 +188,7 @@ func (self *harnessAgent) remoteSessionCommand(ctx context.Context, command *Har
 		if len(command.fields) != 0 {
 			return nil, ErrHarnessRpcRefused
 		}
-		self.Abort()
+		err = self.abortUntilStopped(ctx, command.Origin)
 	default:
 		return nil, ErrHarnessRpcRefused
 	}

@@ -17,7 +17,7 @@
 // Exit codes, as grep's: 0 a hit, 1 none, 2 an error, 3 partial (the wait elapsed, the query too broad, or a coverage
 // gap: a ref whose index is not built, a receipt that did not land, or an index this build cannot read).
 
-package main
+package cli
 
 import (
 	"bytes"

@@ -163,6 +163,8 @@ type FakeApi struct {
 	configLogSpendCheck sidecar.AclSpendCheck
 	// the signing keys this api's verifiers applied, by hash (GET /sidecar/signing-key), made on first use
 	configSigningKeys *sidecar.SigningKeyStore
+	// when each network's mail was turned on, in Unix milliseconds (fake_api_mail.go)
+	mailEnabledTimes map[sidecar.Id]int64
 	// networks whose posted statements go to another api's log (RouteConfigDelta)
 	configDeltaRoutes map[sidecar.Id]fakeApiConfigDeltaRoute
 	// fake_api_exchange.go's state
@@ -269,6 +271,7 @@ func newFakeApi(ctx context.Context, clock Clock, faults *FaultQueue, barriers *
 	self.addSyncRoutes()
 	self.addLeaseRoutes()
 	self.addLabelRoutes()
+	self.addMailRoutes()
 	return self
 }
 
@@ -375,12 +378,16 @@ func (self *FakeApi) clientOfToken(bearer string) *fakeApiClient {
 	return client
 }
 
-// The client bearer names, or nil and the code its 401 carries: session_revoked for a session api ended, else none.
+// The client bearer names, or nil and the code its 401 carries: network_deleted for a deleted network's, session_revoked for
+// a session api ended, else none.
 func (self *FakeApi) clientOfTokenRefusal(bearer string) (*fakeApiClient, string) {
 	now := self.clock.Now()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	client := self.bearerClients[bearer]
+	if client != nil && self.core.deletedNetworkIds[client.networkId] {
+		return nil, sidecar.SidecarApiCodeNetworkDeleted
+	}
 	if client == nil || !now.Before(client.expireTime) || self.removedClientIds[client.clientId] {
 		return nil, ""
 	}

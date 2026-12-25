@@ -8,13 +8,17 @@
 //	approvals.requests   the requests and what this device may answer each, with the uses each request names
 //	approvals.request    Confirm: a decision, approve or deny, with the person's uses for a template, none for the
 //	                     count the request names
+//	approvals.unlock     Confirm: an approval by the computer's own unlock (approvals_unlock_daemon.go in the root)
 //	approvals.cancel     Confirm: a cancel
 //
 // The decision names the request it printed by the hash of its stored bytes, so that a yes never signs another request
 // that took the same id while the person read: the daemon refuses that one (ErrApprovalNotShown).
 //
-// A request this sidecar made itself signs on channel presence, through the daemon's presence prompt, never device
-// (§16.6's host table); a daemon with no presence prompt refuses it.
+// A request this sidecar made itself never signs on channel device (§16.6's host table). Where the person registered a
+// presence key it signs on channel presence, through the daemon's presence prompt; elsewhere on channel unlock, one
+// request at a time, once the computer's own unlock let the person through (owner decision 1151): ur approve prints the
+// request with its code, the daemon's prompt shows the same code, and that unlock is the person's yes, so ur approve
+// asks for no other. Such a request may be denied without either.
 //
 // Uses (QD-1010; §16.6's multi-use row): a request names the uses its agent asks, 1 for any action but a template, and
 // ur approve <id> without --uses approves that count, as the render shows it; --uses=<n> narrows a template's to n, 2
@@ -27,7 +31,7 @@
 // deny, naming no event, event 0 or one past the batch's, is refused before the person is asked, as the daemon refuses
 // it too (ErrApprovalSelected).
 
-package main
+package cli
 
 import (
 	"context"
@@ -125,8 +129,11 @@ type urRequestItem struct {
 	Uses    uint32 `json:"uses,omitempty"`
 	Text    string `json:"text,omitempty"`
 	Refused string `json:"refused,omitempty"`
-	// device or presence, empty where this device signs none
-	Channel   string   `json:"channel,omitempty"`
+	// device, presence or unlock, empty where this device signs none
+	Channel string `json:"channel,omitempty"`
+	// On channel unlock, what approvals.unlock takes back, and the code that its prompt shows too
+	Review    string   `json:"review,omitempty"`
+	Code      string   `json:"code,omitempty"`
 	Decisions []string `json:"decisions"`
 	// A calendar write's event count, the indexes its cards number from 0; 0 for every other kind.
 	EventCount int `json:"event_count,omitempty"`
@@ -161,6 +168,8 @@ func urApprovalChannelName(channel protocol.ApprovalChannel) string {
 		return "device"
 	case protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE:
 		return "presence"
+	case sidecar.ApprovalChannelUnlock:
+		return "unlock"
 	}
 	return ""
 }
@@ -186,6 +195,8 @@ func urApproveRequestMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 						Refused:   item.Refused,
 						Channel:   urApprovalChannelName(item.Channel),
 						Decisions: item.Decisions,
+						Review:    item.Review,
+						Code:      item.Code,
 					}
 					if item.Render != nil {
 						approvalId := item.ApprovalId
@@ -268,6 +279,18 @@ func urPrintRequests(cli *urCli, items []*urRequestItem) {
 // ur approve <id> on a request: its render on /dev/tty, then the person's yes, then the decision, signed by the
 // daemon. Without a terminal it refuses, never reading stdin.
 func runUrApproveRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id, options docopt.Opts) error {
+	err := decideUrRequest(ctx, cli, approvalId, options)
+	if errors.Is(err, errUrRequestLeft) {
+		cli.printf("nothing changed\n")
+		return nil
+	}
+	return err
+}
+
+// The person answered no, and the request waits on.
+var errUrRequestLeft = errors.New("nothing was approved")
+
+func decideUrRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id, options docopt.Opts) error {
 	items, err := urPendingRequests(ctx, cli)
 	if err != nil {
 		return err
@@ -328,8 +351,11 @@ func runUrApproveRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id,
 	for _, line := range strings.Split(item.Text, "\n") {
 		fmt.Fprintln(tty, sidecar.ApprovalPrintable(line))
 	}
-	if item.Channel == "presence" {
+	switch {
+	case item.Channel == "presence":
 		fmt.Fprintln(tty, "This is this sidecar's own request: your presence key signs it, never this device alone.")
+	case item.Channel == "unlock" && decision == sidecar.SidecarDecisionApprove:
+		fmt.Fprintf(tty, "This is this computer's own request, code %s. Unlock only if the prompt shows that code.\n", sidecar.ApprovalPrintable(item.Code))
 	}
 	if decision == sidecar.SidecarDecisionApprove && 1 < covered {
 		fmt.Fprintf(tty, "The approval covers up to %d actions, each matching the template.\n", covered)
@@ -345,14 +371,21 @@ func runUrApproveRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id,
 			fmt.Fprintf(tty, "The approval writes events %s alone; the rest are answered declined.\n", strings.Join(named, ", "))
 		}
 	}
+	if item.Channel == "unlock" && decision == sidecar.SidecarDecisionApprove {
+		defer tty.Close()
+		if err := urApproveWithUnlock(ctx, cli, item, events); err != nil {
+			return err
+		}
+		cli.printf("%s: %s\n", approvalId, decision)
+		return nil
+	}
 	tty.Close()
 	confirmed, err := confirmOnTty(cli, decision+" it?")
 	if err != nil {
 		return err
 	}
 	if !confirmed {
-		cli.printf("nothing changed\n")
-		return nil
+		return errUrRequestLeft
 	}
 	params := &urRequestDecideParams{ApprovalId: approvalId, RequestSha256: item.RequestSha256, Decision: decision, Uses: uses, Events: events}
 	if err := cli.callDaemon(ctx, urMethodApprovalsRequest, params, true, nil); err != nil {
@@ -362,6 +395,68 @@ func runUrApproveRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id,
 	return nil
 }
 
+// Approves item, which the terminal shows, once the person unlocked this computer for it. A network the daemon shares
+// with others is the one the request methods act on, its only one.
+func urApproveWithUnlock(ctx context.Context, cli *urCli, item *urRequestItem, events *[]uint32) error {
+	reply := &sidecar.DaemonApprovalsUnlockReply{}
+	params := &sidecar.DaemonApprovalsUnlockParams{ApprovalId: *item.ApprovalId, Review: item.Review, Selected: events}
+	if err := cli.callDaemonUnlocking(ctx, sidecar.DaemonMethodApprovalsUnlock, params, reply); err != nil {
+		return err
+	}
+	if !reply.Approved {
+		return &urExitError{code: urExitFailed, err: &urUnlockRefusedError{reason: reply.Refused, words: urApproveRefusalWords(reply)}}
+	}
+	return nil
+}
+
+// approvals.unlock approved nothing, and why.
+type urUnlockRefusedError struct {
+	reason sidecar.PersonUnlockReason
+	// the reason for the person
+	words string
+}
+
+// What the person reads.
+func (self *urUnlockRefusedError) Error() string {
+	return "nothing was approved: " + self.words
+}
+
+// Whether err is the person's own no, to the unlock or to the question before a presence key. Every other failure is
+// this computer's, and the request can still be approved elsewhere.
+func urPersonSaidNo(err error) bool {
+	var refused *urUnlockRefusedError
+	return errors.Is(err, errUrRequestLeft) || errors.As(err, &refused) && refused.reason == sidecar.PersonUnlockDeclined
+}
+
+// Why approvals.unlock approved nothing, for the person, where the words for a login (urUnlockReasonWords) do not fit.
+var urApproveReasonWords = map[sidecar.PersonUnlockReason]string{
+	sidecar.ApprovalsUnlockGone:      "the request waits no more",
+	sidecar.ApprovalsUnlockNotOwn:    "it is not a request of this computer's own",
+	sidecar.ApprovalsUnlockNotSingle: "it allows more than one act, or lasts: approve it on another device or with a presence key",
+	sidecar.ApprovalsUnlockPolicy:    "your network's policy takes no approval by this computer's unlock: approve it on another device",
+	sidecar.ApprovalsUnlockUnshown:   "this computer can't show the whole request",
+	sidecar.PersonUnlockChanged:      "the request changed after it was shown: read it again",
+	sidecar.PersonUnlockOtherAsked:   "another program asked for an unlock at the same moment, so ur took neither",
+	sidecar.PersonUnlockNeverAsks:    "this computer is set to allow it without asking you, so ur approves nothing here",
+	sidecar.PersonUnlockKeysLost:     "a network has lost its keys on this computer, and nothing is approved here until it is opened again or started new",
+}
+
+// The person's words for a refused reply.
+func urApproveRefusalWords(reply *sidecar.DaemonApprovalsUnlockReply) string {
+	if reply.Refused == sidecar.PersonUnlockKeysLost && reply.LostNetworkId != nil {
+		return fmt.Sprintf("network %s has lost its keys on this computer, and nothing is approved here until it is opened again or started new", reply.LostNetworkId)
+	}
+	if words, ok := urApproveReasonWords[reply.Refused]; ok {
+		return words
+	}
+	if words, ok := urUnlockReasonWords[reply.Refused]; ok {
+		return words
+	}
+	return string(reply.Refused)
+}
+
+// The events --events=<i,...> leaves on for item, ascending and each once (the file's events paragraph): refused on
+// any kind but a calendar write's, on a deny, naming no event, or naming one past the batch's.
 // Event 0, which no calendar write holds: a person's events count from 1, in ur approve --events and ur calendar
 // reconcile alike.
 var errUrEventNumberZero = errors.New("Events are numbered from 1.")

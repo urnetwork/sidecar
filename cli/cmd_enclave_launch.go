@@ -2,7 +2,7 @@
 // current terms and checks the member. An acknowledgment and confirmation on
 // the terminal precede the request for a separate signed approval.
 
-package main
+package cli
 
 import (
 	"context"
@@ -69,7 +69,22 @@ func (self *urDaemonNetwork) enclaveLauncher(ctx context.Context, call *sidecar.
 	if pid <= 0 || running.HarnessAncestor(ctx, pid) {
 		return nil, sidecar.ErrHarnessPersonOnly
 	}
-	return running.EnclaveLauncher()
+	launcher, err := running.EnclaveLauncher()
+	if err != nil {
+		return nil, err
+	}
+	return &urEnclavePresenceLauncher{EnclaveLauncher: launcher, check: self.daemon.PresencePrompt(running)}, nil
+}
+
+// The device's own launcher, with this computer's presence prompt for the revocation a next start may have to sign.
+type urEnclavePresenceLauncher struct {
+	*sidecar.EnclaveLauncher
+	check sidecar.SidecarPresenceCheck
+}
+
+// Launches as EnclaveLauncher's, with the prompt at hand.
+func (self *urEnclavePresenceLauncher) Launch(ctx context.Context, spec sidecar.EnclaveLaunchSpec, review sidecar.EnclaveLaunchReview, origin sidecar.SidecarActOrigin) error {
+	return self.EnclaveLauncher.Launch(sidecar.WithEnclavePresence(ctx, self.check), spec, review, origin)
 }
 
 // The preview has no effects. A Confirm call never chooses a different id

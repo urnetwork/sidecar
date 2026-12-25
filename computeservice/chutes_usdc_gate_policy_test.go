@@ -67,7 +67,12 @@ func testSignedChutesUsdcPolicy(t *testing.T, now time.Time, verifier *sidecar.C
 	if err != nil {
 		t.Fatal(err)
 	}
+	return document, testSignComputePolicy(t, now, verifier, release, document)
+}
 
+// document's signature by release, in the verifier's namespace.
+func testSignComputePolicy(t *testing.T, now time.Time, verifier *sidecar.ComputePolicyVerifier, release *sidecar.ComputePolicySigningKeys, document []byte) []byte {
+	t.Helper()
 	signatures, err := release.Sign(rand.Reader, verifier.Namespace(), now, document)
 	if err != nil {
 		t.Fatal(err)
@@ -76,7 +81,7 @@ func testSignedChutesUsdcPolicy(t *testing.T, now time.Time, verifier *sidecar.C
 	if _, err := verifier.Verify(document, signature, now); err != nil {
 		t.Fatal(err)
 	}
-	return document, signature
+	return signature
 }
 
 func TestComputeChutesUsdcGateChecksCurrentSignedPolicy(t *testing.T) {

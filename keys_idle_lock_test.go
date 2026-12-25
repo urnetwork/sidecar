@@ -169,6 +169,27 @@ func newIdleLockSidecarWith(t *testing.T, settings *SidecarSettings) (*Sidecar, 
 	return sidecar, clock, component, platform
 }
 
+// What reads the keychain can meet the lock before the run loop hears of it. It is the idle time's then too, so an app goes on
+// at the person's next use, and theirs where they locked it.
+func TestAReadThatMeetsTheIdleLockNamesIt(t *testing.T) {
+	for _, byPerson := range []bool{false, true} {
+		sidecar, _, _, _ := newIdleLockSidecar(t)
+		ctx, cancel := context.WithTimeout(context.Background(), sidecarTestTimeout)
+		defer cancel()
+		// its run loop has ended, so the read is the only one to say it
+		if err := sidecar.CloseAndWait(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if byPerson {
+			sidecar.instance.Lock()
+		}
+		sidecar.connectIdentityFailed(ErrSidecarStoreLocked, nil)
+		if status := sidecar.Status(); status.State != SidecarStateLocked || status.IdleLocked == byPerson {
+			t.Errorf("locked by the person %t: %+v", byPerson, status)
+		}
+	}
+}
+
 func TestAUseBringsTheSidecarBackAfterTheIdleTime(t *testing.T) {
 	sidecar, clock, _, _ := newIdleLockSidecar(t)
 	identity := sidecar.Identity()
@@ -522,11 +543,46 @@ func TestAPhonesMailEndsWithTheIdleLock(t *testing.T) {
 	}
 }
 
-// A computer that runs ur goes on receiving. The page's Worker keeps its mail's keys too: its profile is a daemon's.
+// Which hosts' receivers hold off the idle lock: a phone's doesn't, and a page's does by its listen
+// (TestSocketListenCountsAsAtWorkUnlessItYields), whatever is on elsewhere in the network.
+func TestAPagesReceiverHoldsOffTheIdleLock(t *testing.T) {
+	for profile, yields := range map[MailHostProfile]bool{
+		MailHostProfileDaemon: false, MailHostProfilePage: false, MailHostProfileAndroid: true, MailHostProfileIos: true,
+	} {
+		mail := newMailClientTestWorld(t)
+		mail.client.settings.Profile = profile
+		receivers, built := newMailReceiverTestWorld(t, nil), 0
+		mail.client.componentSeams = &mailComponentSeams{
+			mayReceive: func() bool { return true },
+			factory: func(args *mailReceiverFactoryArgs) (*MailReceiver, func(), error) {
+				built += 1
+				if args.YieldsToIdleLock != yields {
+					t.Errorf("a receiver of the profile %q yields: %t", profile, args.YieldsToIdleLock)
+				}
+				return receivers.newReceiver(nil), func() {}, nil
+			},
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		run := &mailComponentRun{ctx: ctx, cancel: cancel}
+		mail.enable()
+		binding, _, err := mail.client.bound()
+		if err != nil {
+			t.Fatal(err)
+		}
+		mail.client.passReceive(run, binding)
+		if built != 1 {
+			t.Errorf("%d receivers of the profile %q", built, profile)
+		}
+		cancel()
+		mail.client.stopReceiver(run)
+	}
+}
+
+// A computer that runs ur goes on receiving. In a page mail that is on, for a device elsewhere maybe, is no work.
 func TestMailHoldsOffTheIdleLockButOnAPhone(t *testing.T) {
 	mail := newMailClientTestWorld(t)
 	mail.enable()
-	for profile, active := range map[MailHostProfile]bool{MailHostProfileDaemon: true, MailHostProfileAndroid: false, MailHostProfileIos: false} {
+	for profile, active := range map[MailHostProfile]bool{MailHostProfileDaemon: true, MailHostProfilePage: false, MailHostProfileAndroid: false, MailHostProfileIos: false} {
 		mail.client.settings.Profile = profile
 		if mail.client.Active() != active {
 			t.Errorf("mail on with the profile %q counts as at work: %t", profile, !active)

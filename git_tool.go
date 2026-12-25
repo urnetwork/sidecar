@@ -376,17 +376,15 @@ func (self *Harness) gitStoreDirectory(url string) string {
 // it: held by the network's state, never one the guard keeps from agents, and readable by §8's local allow.
 func (self *GitTool) networkEvs(ctx context.Context, call *HarnessCall, remote *GitRemoteUrl) (*EvsClient, error) {
 	network := self.harness.network
+	readable, installed := network.Allow(protocol.AclAction_ACL_ACTION_READ, AclResource{Kind: AclResourceRepo, RepoId: remote.RepoId}, self.harness.clock.Now())
+	if !installed {
+		// nothing is listed either before a policy stands, which says nothing of this repository
+		return nil, errHarnessDesignNoPolicy
+	}
 	listed := harnessGuardOmit(network.RepoIds(), func(held Id) harnessGuardTarget {
 		return harnessEvsTarget(ctx, network, held, harnessRepoName, "")
 	})
-	if !slices.Contains(listed, remote.RepoId) {
-		return nil, errGitToolRepoUnlisted
-	}
-	readable, installed := network.Allow(protocol.AclAction_ACL_ACTION_READ, AclResource{Kind: AclResourceRepo, RepoId: remote.RepoId}, self.harness.clock.Now())
-	if !installed {
-		return nil, errHarnessDesignNoPolicy
-	}
-	if !readable.Allowed {
+	if !readable.Allowed || !slices.Contains(listed, remote.RepoId) {
 		return nil, errGitToolRepoUnlisted
 	}
 	sidecarNetwork, ok := network.(*harnessSidecarNetwork)
@@ -478,6 +476,7 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 	}
 	outside, connectHost, pushHost := (*gitHostCall)(nil), (func(string) (*GitHostRemoteArgs, error))(nil), (func(context.Context, *GitRepository, *GitHostPush, *gitHostPushAsk) error)(nil)
 	hosts, personOf := self.outside()
+	personWanted := false
 	if hosts != nil {
 		// what a child's run publishes by itself goes to its parent's remote alone, never to an outside host
 		_, publishes := ctx.Value(harnessBranchRemote{}).(string)
@@ -489,6 +488,12 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 			committer = &GitCommitter{}
 		}
 		committer.Person, committer.personErr = personOf(ctx)
+		if hosts != nil {
+			committer.wantPerson = func() {
+				personWanted = true
+				hosts.WantPerson()
+			}
+		}
 	}
 	agentId := call.AgentId()
 	if (parsed.Command == "mv" || parsed.Command == "rm") && callId != "" && call.ToolCallId() == callId {
@@ -513,6 +518,9 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 	text := stdout + stderr
 	if result.ExitCode != 0 {
 		text += fmt.Sprintf("exit status %d\n", result.ExitCode)
+	}
+	if personWanted {
+		text += gitHostPersonWantedText
 	}
 	held := gitToolDetailsOf(parsed.Command, result, cut)
 	trust := HarnessToolTrusted

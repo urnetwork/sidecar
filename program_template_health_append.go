@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"reflect"
+	"slices"
 
 	"google.golang.org/protobuf/proto"
 )
@@ -46,8 +47,9 @@ func (self *ProgramStore) healthWrite(ctx context.Context, id, entry Id) (*templ
 	if !complete || view.log == nil || !history.journalProved || history.unavailable[id] {
 		return nil, ErrProgramStandingHistoryUnproved
 	}
-	previous := programVersionLineage(history)[entry]
-	if !history.currentHealthVersion(previous) || previous.version.Program.Id != id ||
+	lineage := programVersionLineage(history)
+	previous := lineage[entry]
+	if !history.currentHealthVersion(previous) || history.uncheckedPrograms(lineage)[id] != nil || previous.version.Program.Id != id ||
 		previous.version.Program.Kind != ProgramKindTemplate || previous.version.Program.Template == nil {
 		return nil, ErrProgramVersionConflict
 	}
@@ -96,29 +98,52 @@ func (self *ProgramStore) replaceTemplateHealth(ctx context.Context, request *Pr
 	if self == nil || self.record == nil || request == nil || self.scheduleReader != (Id{}) || len(reviewed) == 0 {
 		return ErrProgramConfirmationRequired
 	}
+	// ProgramStore.put's order: what allows the write, then the person, then the write
+	gate, err := self.saver.openHarnessSave(&harnessSaving{save: HarnessSaveProgram,
+		content: slices.Concat(request.ProgramId.Bytes(), request.EntryId.Bytes(), reviewed)})
+	if err != nil {
+		return err
+	}
+	if gate.waits(nil) {
+		vaultId, err := self.writeTemplateHealth(ctx, request, resume, reviewed, false)
+		if err != nil {
+			return err
+		}
+		if err := gate.confirm(ctx, vaultId); err != nil {
+			return err
+		}
+	}
+	_, err = self.writeTemplateHealth(ctx, request, resume, reviewed, true)
+	return err
+}
+
+// The replacement's checks and, with writes set, its record. Answers the vault it belongs to.
+func (self *ProgramStore) writeTemplateHealth(ctx context.Context, request *ProgramTemplateCheckRequest, resume bool, reviewed []byte, writes bool) (Id, error) {
 	self.record.programWriteLock.Lock()
 	defer self.record.programWriteLock.Unlock()
 	write, err := self.healthWrite(ctx, request.ProgramId, request.EntryId)
 	if err != nil {
-		return err
+		return Id{}, err
 	}
 	version := write.previous.version
 	limit := self.settings.TemplateMaxByteCount
 	next, err := request.change(version, version.health, resume, true, limit)
 	if err != nil {
-		return err
+		return Id{}, err
 	}
 	if err := version.health.checkReplacement(version.Program.Template, next, reviewed, limit); err != nil {
-		return err
+		return Id{}, err
 	}
 	if err := version.health.checkPersonalReplay(version, reviewed, limit); err != nil {
-		return err
+		return Id{}, err
 	}
 	if !self.templatePersonalWrite(write.scope) {
-		return ErrProgramPersonAct
+		return Id{}, ErrProgramPersonAct
 	}
-	_, err = self.appendHealth(ctx, write, reviewed, RecordSourceApprover, false)
-	return err
+	if writes {
+		_, err = self.appendHealth(ctx, write, reviewed, RecordSourceApprover, false)
+	}
+	return write.scope.vaultId, err
 }
 
 // Bind the single run and its activation to the committed schedule claim.

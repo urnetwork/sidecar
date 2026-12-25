@@ -11,6 +11,10 @@
 //	partial   anything else, each reason named: the refs behind and since when, the missing objects by family, a
 //	          head evs answered below the mirror, ERASEs held but not applied, the generations gkm gave no key for,
 //	          no hash check or a stale or failed one
+//	dropped   content a drop took at evs before the mirror held it, or that the mirror lost after, is named apart
+//	          (DroppedReasons): its owner deleted it and no sync brings it back, so where nothing else is wrong the
+//	          mirror reads as complete except for deleted history, and nobody is asked to try again. It is still not
+//	          full, since a re-seed from it stops at that version
 //
 // Who mirrors (§11.13's durability row, §3.6): indexers designated for `mirror` first, an IndexerSet whose sealed
 // services name INDEXER_SERVICE_MIRROR. A member-scope indexer mirrors its member's owner-bound record-class repos
@@ -69,8 +73,11 @@ type EvsMirrorCoverage struct {
 	// Objects a mirrored push names that the mirror does not hold, all told, and the first of them by name.
 	MissingCount int
 	Missing      []*EvsMirrorMissing
-	// Slot copies an ERASE removed that a sync has not yet read again from evs.
+	// Slots an ERASE named that the mirror didn't hold and no sync has read from evs since.
 	StaleSlotCount int
+	// ERASEs that wait: nothing says an admin signed them, so the copies keep the keys they name. The coverage is full
+	// all the same.
+	WaitingErasureCount int
 	// Generations a mirrored push names whose key gkm did not give.
 	KeyGenerationsMissing []uint64
 	// DROPs whose window passed by this device's clock and whose content the mirror still holds, each waiting for what
@@ -82,8 +89,15 @@ type EvsMirrorCoverage struct {
 	CheckedAt     time.Time
 	CheckFailures []string
 	SyncedAt      time.Time
-	// Each reason the coverage is partial, as a person reads it: ids and counts only.
+	// The refs this device knows that evs lists no more and the mirror lacks versions of. While there is one no drop is
+	// proved, and unless evs lists it again none ever is: evs lost it, or leaves it out. A deleted branch stays listed.
+	UnlistedRefIds []Id
+	// Each reason the coverage is partial that a sync, a check or a key may still end, as a person reads it: ids and
+	// counts only.
 	Reasons []string
+	// Each one that nothing ends: content the owner deleted and the mirror does not hold. With no Reasons beside them the
+	// mirror is complete except for deleted history.
+	DroppedReasons []string
 }
 
 // The mirror's coverage now: evs's heads read fresh against what the mirror holds and its last sync and check found.
@@ -105,8 +119,10 @@ func (self *EvsMirror) Coverage(ctx context.Context) (*EvsMirrorCoverage, error)
 		MissingCount:          state.MissingCount,
 		Missing:               state.Missing,
 		StaleSlotCount:        len(state.StaleSlotIds),
+		WaitingErasureCount:   len(state.WaitingErasures),
 		KeyGenerationsMissing: state.KeyGenerationsMissing,
 		CheckFailures:         state.CheckFailures,
+		UnlistedRefIds:        state.UnlistedRefIds,
 	}
 	if state.CheckedMs != 0 {
 		coverage.CheckedAt = time.UnixMilli(state.CheckedMs).UTC()
@@ -134,7 +150,7 @@ func (self *EvsMirror) Coverage(ctx context.Context) (*EvsMirrorCoverage, error)
 	for _, lacking := range state.DroppedLacking {
 		droppedLackingVersions[lacking.RefId] = lacking.Version
 	}
-	reasons := []string{}
+	reasons, droppedReasons := []string{}, []string{}
 	for _, head := range heads {
 		refId, _ := IdFromBytes(head.GetRefId())
 		refCoverage := &EvsMirrorRefCoverage{
@@ -184,7 +200,7 @@ func (self *EvsMirror) Coverage(ctx context.Context) (*EvsMirrorCoverage, error)
 		}
 		if 0 < refCoverage.DroppedLackingVersion {
 			refCoverage.Mirrored = false
-			reasons = append(reasons, fmt.Sprintf("ref %s: dropped content from version %d was never held, so a re-seed stops there", refId, refCoverage.DroppedLackingVersion))
+			droppedReasons = append(droppedReasons, fmt.Sprintf("ref %s: deleted content from version %d is not held, so a re-seed stops there", refId, refCoverage.DroppedLackingVersion))
 		}
 		coverage.Refs = append(coverage.Refs, refCoverage)
 	}
@@ -206,7 +222,7 @@ func (self *EvsMirror) Coverage(ctx context.Context) (*EvsMirrorCoverage, error)
 		reasons = append(reasons, fmt.Sprintf("%d objects missing (%s)", state.MissingCount, strings.Join(named, ", ")))
 	}
 	if 0 < len(state.StaleSlotIds) {
-		reasons = append(reasons, fmt.Sprintf("%d slot copies an ERASE removed not yet read again", len(state.StaleSlotIds)))
+		reasons = append(reasons, fmt.Sprintf("%d slots an ERASE named not yet read", len(state.StaleSlotIds)))
 	}
 	if 0 < len(state.KeyGenerationsMissing) {
 		reasons = append(reasons, fmt.Sprintf("no key held for %d generations", len(state.KeyGenerationsMissing)))
@@ -220,16 +236,34 @@ func (self *EvsMirror) Coverage(ctx context.Context) (*EvsMirrorCoverage, error)
 	if 0 < len(state.CheckFailures) {
 		reasons = append(reasons, fmt.Sprintf("the last hash check found %d objects wrong", len(state.CheckFailures)))
 	}
-	coverage.Reasons = reasons
-	coverage.Full = len(reasons) == 0
+	coverage.Reasons, coverage.DroppedReasons = reasons, droppedReasons
+	coverage.Full = len(reasons) == 0 && len(droppedReasons) == 0
 	return coverage, nil
+}
+
+// A mirror's coverage in a status line, by its reasons and those nothing ends.
+func evsMirrorCoverageText(reasons []string, droppedReasons []string) string {
+	switch {
+	case len(reasons) == 0 && len(droppedReasons) == 0:
+		return "full"
+	case len(reasons) == 0:
+		return "complete, except for deleted history: " + strings.Join(droppedReasons, "; ")
+	}
+	return "partial: " + strings.Join(append(slices.Clone(reasons), droppedReasons...), "; ")
 }
 
 // What `ur status` says of the drops whose content the mirror still holds, and why.
 func (self *EvsMirrorCoverage) dropLines() []string {
 	lines := []string{}
 	if 0 < self.WaitingDropCount {
-		lines = append(lines, fmt.Sprintf("drops:      repo %s: %d past their window, their content still held here", self.RepoId, self.WaitingDropCount))
+		line := fmt.Sprintf("drops:      repo %s: %d past their window, their content still held here", self.RepoId, self.WaitingDropCount)
+		if 0 < len(self.UnlistedRefIds) {
+			line += fmt.Sprintf(", for good unless evs lists ref %s again: this device knows it, and what it names cannot be checked", self.UnlistedRefIds[0])
+			if 1 < len(self.UnlistedRefIds) {
+				line += fmt.Sprintf(", nor what %d more name", len(self.UnlistedRefIds)-1)
+			}
+		}
+		lines = append(lines, line)
 	}
 	if 0 < self.HeldBackDropCount {
 		lines = append(lines, fmt.Sprintf("drops:      repo %s: %d done, their content kept in this full mirror: evs cannot take a version back without it yet", self.RepoId, self.HeldBackDropCount))
@@ -385,11 +419,7 @@ func EvsMirrorStatusLines(ctx context.Context, args *EvsMirrorStatusArgs) ([]str
 			lines = append(lines, fmt.Sprintf("coverage:   repo %s unknown: %s", repoId, err))
 			continue
 		}
-		if coverage.Full {
-			lines = append(lines, fmt.Sprintf("coverage:   repo %s full", repoId))
-		} else {
-			lines = append(lines, fmt.Sprintf("coverage:   repo %s partial: %s", repoId, strings.Join(coverage.Reasons, "; ")))
-		}
+		lines = append(lines, fmt.Sprintf("coverage:   repo %s %s", repoId, evsMirrorCoverageText(coverage.Reasons, coverage.DroppedReasons)))
 		lines = append(lines, coverage.dropLines()...)
 	}
 	mirrorIndexers := []ConfigIndexer{}

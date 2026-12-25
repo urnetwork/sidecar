@@ -48,6 +48,8 @@ type MailReplyArgs struct {
 	InReplyTo string
 	// The thread before it (MailSendArgs.References).
 	References []string
+	// The subject of the message it answers (MailSendArgs.ReplySubject).
+	ReplySubject string
 	// What the outward action carries to the gate (I-8).
 	Action MailConfigActionArgs
 }
@@ -94,7 +96,7 @@ func (self *MailClient) Reply(ctx context.Context, args *MailReplyArgs) (*MailSe
 		// (mail_remote_client.go's send row; STORAGE-814.md T77)
 		return remote.sendDraft(ctx, &MailSendArgs{
 			From: args.From, To: args.To, Cc: args.Cc, Bcc: args.Bcc, Subject: args.Subject, Text: args.Text,
-			InReplyTo: args.InReplyTo, References: args.References, Action: args.Action,
+			InReplyTo: args.InReplyTo, References: args.References, ReplySubject: args.ReplySubject, Action: args.Action,
 		}, true)
 	}
 	label, err := self.replyBurner(ctx, args.From)
@@ -103,7 +105,7 @@ func (self *MailClient) Reply(ctx context.Context, args *MailReplyArgs) (*MailSe
 	}
 	draft := &MailSendArgs{
 		From: args.From, To: args.To, Cc: args.Cc, Bcc: args.Bcc, Subject: args.Subject, Text: args.Text,
-		InReplyTo: args.InReplyTo, References: args.References, Action: args.Action,
+		InReplyTo: args.InReplyTo, References: args.References, ReplySubject: args.ReplySubject, Action: args.Action,
 	}
 	plan, err := self.planSendDraft(ctx, draft, label)
 	if err != nil {

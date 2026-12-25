@@ -16,7 +16,7 @@
 // for good, so it asks first. These spellings are proposals until cli/UI.md exists (plan-CORE-cli-ui-missing). An
 // address is printed to the person's own terminal and logged nowhere (I-13).
 
-package main
+package cli
 
 import (
 	"context"
@@ -218,7 +218,8 @@ func urBurnerMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		},
 		{
 			// an outward action as create is, so plain: the daemon's gate holds it for I-8
-			Name: urMethodBurnerRotate,
+			Name:    urMethodBurnerRotate,
+			Confirm: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				burners, params, err := client(call)
 				if err != nil {
@@ -244,7 +245,8 @@ func urBurnerMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			},
 		},
 		{
-			Name: urMethodBurnerPause,
+			Name:    urMethodBurnerPause,
+			Confirm: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				burners, params, err := client(call)
 				if err != nil {
@@ -260,6 +262,8 @@ func urBurnerMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 }
 
 func runUrBurner(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	cli.waitsForMail = true
+	defer func() { cli.waitsForMail = false }()
 	if options["password"] == true {
 		return runUrBurnerPassword(ctx, cli, options)
 	}
@@ -272,7 +276,7 @@ func runUrBurner(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			return err
 		}
 		if reply.ApprovalId != nil {
-			cli.printf("approval pending: run ur approve %s on another approval-capable device, then run this command again\n", reply.ApprovalId)
+			cli.printf("approval pending: run %s, then run this command again\n", urApproveWhere(ctx, cli, *reply.ApprovalId))
 			return &urExitError{code: urExitFailed, err: errors.New("the burner waits on that approval")}
 		}
 		cli.printf("%s\n", reply.Address)
@@ -315,7 +319,7 @@ func runUrBurner(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	case options["pause"] == true, options["resume"] == true:
 		params.Burner = urOptionString(options, "<burner>")
 		params.Paused = options["pause"] == true
-		if err := cli.callDaemon(ctx, urMethodBurnerPause, params, false, &urBurnerReply{}); err != nil {
+		if err := cli.callDaemon(ctx, urMethodBurnerPause, params, true, &urBurnerReply{}); err != nil {
 			return err
 		}
 		if params.Paused {

@@ -138,7 +138,7 @@ func (self *evsMirrorRun) migrationRecords(ctx context.Context, head *EvsVerifie
 	if statement.Statement.Push.GetPartCount() != 0 {
 		spool = newEvsChangeSpool(self.mirror.store.store, budget)
 	}
-	checked, whole, err := self.mirrorRecordsWithin(ctx, head, statement, spool, budget)
+	checked, whole, err := self.mirrorRecordsWithin(ctx, head, statement, spool, budget, false)
 	if err != nil || !whole {
 		spool.close()
 		if err != nil {
@@ -167,13 +167,22 @@ func (self *evsMirrorRun) copyMigrationVersion(ctx context.Context, log *evsMigr
 	defer content.Close()
 	checked := content.Payload
 	push := statement.Statement.Push
-	if log.refId == EvsErasureRefId(log.repoId) && push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_ERASE) != 0 {
-		for _, erased := range checked.Erased {
-			if err := self.migrationEraseSlot(ctx, head, erased.SlotId.Bytes()); err != nil {
+	if log.refId == EvsErasureRefId(log.repoId) && evsIsErase(statement) {
+		judged, err := self.migrationErasureJudged(log, head, statement)
+		if err != nil {
+			return err
+		}
+		slotIds, keyIndexes := evsErasedSlots(checked.Erased)
+		for _, slotId := range slotIds {
+			if err := self.migrationEraseSlot(ctx, head, slotId.Bytes(), keyIndexes[slotId], judged); err != nil {
 				return err
 			}
 		}
-		self.result.ErasureCount++
+		if judged {
+			self.result.ErasureCount++
+		} else {
+			self.result.WaitingErasureCount++
+		}
 	}
 	for _, object := range checked.NewObjects {
 		switch object.Kind {
@@ -276,17 +285,53 @@ func evsMigrationErasedName(slotId []byte) string {
 	return "replay/erased/" + hex.EncodeToString(slotId)
 }
 
-// A retry below this ERASE removes or overwrites the slot again. The ref can advance only after the slot is stripped
-// or the source served it absent and that absence has been recorded durably.
-func (self *evsMirrorRun) migrationEraseSlot(ctx context.Context, head *EvsVerifiedHead, slotId []byte) error {
+// Whether the ERASE of statement counts in full (evs_erase_judged.go), judged from the log's own checked statements, so
+// that the erasure ref is never whole in memory. What this device judged before counts where the log holds its chain.
+func (self *evsMirrorRun) migrationErasureJudged(log *evsMigrationLog, head *EvsVerifiedHead, statement *EvsVerifiedStatement) (bool, error) {
+	if self.erasureRule == nil {
+		repo := self.mirror.client.Repo(self.mirror.repoId)
+		held := repo.readErasureJudged()
+		var chain [sha256.Size]byte
+		if held.Through <= head.Version {
+			var err error
+			if chain, err = log.chainAt(held.Through); err != nil {
+				return false, err
+			}
+		}
+		if hex.EncodeToString(chain[:]) != held.Chain {
+			held = &evsErasureJudgedRecord{}
+		}
+		judge, err := repo.newErasureRule(held)
+		if err != nil {
+			return false, err
+		}
+		self.erasureRule = judge
+	}
+	return self.erasureRule.judged(statement)
+}
+
+// Drops the keys at keyIndexes from the slot copy held, or reads a slot not held from the source, which dropped them.
+// An ERASE that doesn't count in full takes nothing from a copy held. A retry below this ERASE does the same again: the
+// ref can advance only after the slot is stripped, or its absence has been recorded durably.
+func (self *evsMirrorRun) migrationEraseSlot(ctx context.Context, head *EvsVerifiedHead, slotId []byte, keyIndexes []uint32, judged bool) error {
 	key := EvsMirrorSlotKey(slotId)
 	store := self.mirror.store
-	if err := store.Remove(key); err != nil {
+	found, err := store.Has(key)
+	if err != nil || found && !judged {
 		return err
 	}
-	found, err := self.migrationObject(ctx, head, key, 0)
-	if err != nil {
-		return err
+	readable := false
+	if found {
+		var keyCount int
+		if keyCount, readable, err = self.stripSlot(slotId, keyIndexes); err != nil {
+			return err
+		}
+		found = 0 < keyCount
+	}
+	if !readable {
+		if found, err = self.migrationObject(ctx, head, key, 0); err != nil {
+			return err
+		}
 	}
 	if found {
 		return store.store.Remove(evsMigrationErasedName(slotId))

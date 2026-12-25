@@ -284,8 +284,22 @@ control mode       (CLI, apps) authority statements, admissions, OwnerConfirm, K
 | `presence` | `ur approve <id>`, the daemon's presence prompt or the app: the deciding device's identity key, the requesting device's included, with the countersignature of a registered presence key of a profile below beside it; the presence key never signs alone (owner decision 821's answer 2; D-MCP-43) |
 | `harness` | the harness's prompt for the call, or `ur`'s `/dev/tty` confirmation of a typed command; the requesting sidecar, under `harness_ok` |
 | `auto` (owner decision 772) | channel 4, for DESIGN-COMPUTE.md's kinds 23 and 24 and the tainted cases of 25 and 26, whose action says basis taint and names no rule: the requesting device's own safety classifier, in the person's auto mode, the default, under `auto_ok` (DESIGN-COMPUTE.md §27.9); the decision's signer is its spender, its action version 5 with basis taint and no rule, its request tainted, spendable only by its signer and never at a server gate or for a grant, TS1 taking it as a decision on a tainted request; recorded with its `auto_verdict` entry and never presented as a person's approval; `evidenceDefault`, every channel, admits `auto`, and a document or rule that lists channels without it forces ask |
+| `unlock` (owner decision 1151) | channel 6, for the requesting computer's own request alone: after the person unlocked that computer for this one request, below; its identity key. It is weaker than `device` and `presence` and never recorded or shown as either; `evidenceDefault`, where the document writes none, admits `unlock`, and a document or rule that lists channels without it refuses it |
 
-**The computer's own unlock (owner decision 1151; not built, 2026-12-23).** On Windows, Linux and the Mac a person may approve what an agent on that same computer asks for with the computer's own unlock: Windows Hello, Touch ID or their password. The desktop apps and `ur` both offer it. The prompt names what is asked, the agent and a short code. It approves that one request and never gives a lasting permission, with one exception, which is the lead's reading and not the owner's words: it may allow receiving mail on that computer for the person's own address. That lasts until mail is turned off (owner decision 1152); the prompt says so and how to turn it off, and it never allows sending. The evidence is a kind of its own, `unlock`, not `presence`. A Team's admins can turn it off. Until this is built, another device of the person's approves, a registered presence key does, or the harness's prompt where `harness_ok` allows it. In every app Approve is to stay dimmed until the end of the request has been on the screen, as is every other button that decides for the person, “I understand” under a notice among them; Deny, No and “Don't send” always work (owner decisions 1155, 1156; DESIGN-UI.md; not built, 2026-12-24).
+**The computer's own unlock (owner decision 1151; not built, 2026-12-23).** On Windows, Linux and the Mac a person may approve what an agent on that same computer asks for with the computer's own unlock: Windows Hello, Touch ID or their password. The desktop apps and `ur` both offer it. The prompt names what is asked, the agent and a short code. It approves that one request and never gives a lasting permission, with one exception, which is the lead's reading and not the owner's words: it may allow receiving mail on that computer for the person's own address. That lasts until mail is turned off (owner decision 1152); the prompt says so and how to turn it off, and it never allows sending. It never allows a device to receive a Team's mail (owner decision 1296). The evidence is a kind of its own, `unlock`, not `presence`. A Team's admins can turn it off, by a policy key of its own, `evidenceUnlock`, so that doing so doesn't stop automatic approvals (owner decision 1209). It also approves the two repeated questions about an outside git repository that is already on the person's list: that the session has read text from outside, and that a scheduled program didn't name the repository. That yes ends with the session or the run (owner decision 1212; DESIGN-COMPUTE.md §57.2). On a Linux computer without our service there is no such prompt, so the app offers to install the service instead (owner decision 1233). Until this is built, another device of the person's approves, a registered presence key does, or the harness's prompt where `harness_ok` allows it. In every app Approve is to stay dimmed until the end of the request has been on the screen, as is every other button that decides for the person, “I understand” under a notice among them; Deny, No and “Don't send” always work (owner decisions 1155, 1156; DESIGN-UI.md; not built, 2026-12-24).
+
+**Where there is no `ur` (owner decision 1269; a condition of the first release, not joined yet, 2026-12-24).** Each desktop app runs the sidecar inside itself and asks for the computer's unlock itself. What the unlock can't approve by the rules above is said before the person tries.
+
+**This computer's own lasting requests (owner decision 1272; not joined yet, 2026-12-24).** The desktop app's page may approve the lasting requests, shares and templates of its own computer with a key held there, as `ur`'s terminal does. The system asks each time, and an agent's program must not be able to ask or to answer.
+- *On Windows and Linux* it asks twice: first the unlock, with our words and the short code, then the key, which on Linux is a security key. Windows' own prompt for the key can't show our words.
+- *On a Mac* it asks once, since that prompt can show our words.
+- *On Linux without our helper* only Deny, another device and the install wizard are offered.
+- *Kinds of key.* Approval keys of the kind RS256 are accepted from the first release on, since many Windows computers can make no other.
+- *What remains:* a person who confirms both without reading.
+- *Only what can be taken back (owner decision 1277).* Until the list below is there, such a key approves only what already has a place to take it back: shared links, schedules and repositories.
+- *Where an admin switched off the unlock (owner decision 1288; not joined yet).* With `evidenceUnlock` off, such a key may approve one single act in the app too, but only where the policy accepts keys, and with the same two prompts as `ur approve`; the app says which of the two is used.
+
+**What a person allowed for good (owner decision 1277; a condition of the first release, not built yet, 2026-12-24).** One list, under Settings, Approvals, in every app and in `ur`, shows each lasting approval: templates, access to a device or a socket, shares with another network, and “Always finish work in this repository”. Each line says what is allowed, on which computer, since when, and until when or for how many uses, and has Take back. “Always finish work in this repository” ends by itself, as its text promises, and the core has to hold it to that.
 
 **The person's language (owner decision 1161; not built, 2026-12-24).** The core writes an approval page's text in English today: its reasons, its warnings and what approving means. It is to give each such sentence an id with the values in it, and the apps show the sentence in the person's language. What the request itself holds, such as a command or an address, is shown as it is. The core's English text stays on the page, closed at first, behind “Full text”. A sentence whose id an app doesn't know shows in English rather than not at all. Nothing is released before every kind of request has this.
 
@@ -302,6 +316,8 @@ iOS or Android app, local mode            others' requests; its own   device; pr
 ur daemon, ur approve <id> on /dev/tty    other sidecars' requests    device
 ur daemon, its own agents' requests       its own                     presence (the daemon's prompt); harness
                                                                       under harness_ok
+desktop app, remote mode, or ur approve   the computer's own, one     unlock, asked for by ur daemon itself
+  <id> on the same computer                 act each
 desktop app, remote mode                  other sidecars' requests    device, after the app's confirmation
                                           revoking its own devices    presence by §5.8's two calls, else
                                                                       its confirmation (§5.6)
@@ -405,7 +421,10 @@ spendable(d, a, s, P)   decision d, canonical action a, spender s, the spender's
       decision 821's answer 2), or s itself under harness_ok (harness; its
       conditions, taint included, are the signing daemon's own, which no gate sees), or s itself under
       auto_ok (auto, channel 4; DESIGN-COMPUTE.md §27.9: action version 5 with basis taint and no rule, a
-      tainted request, spendable only by its signer and never at a gate or for a grant; owner decision 772)
+      tainted request, spendable only by its signer and never at a gate or for a grant; owner decision 772),
+      or s itself, an approval-capable device of d.approver_member_id, by its own unlock (unlock, channel 6:
+      decision version 5, one use, alone and under a rule of k = 1, an action of Approving with the
+      computer's unlock, below; owner decision 1151)
   and d.requester_sidecar_id = s                (a gate: the bearer token's ur_sidecar_id)
   and d.payload_sha256 = SHA-256(a as stored)   (a gate also checks that the fields it sees, parsed from a,
                                                  equal its request's: host, port, audience, expiry, name, rdata)
@@ -413,7 +432,9 @@ spendable(d, a, s, P)   decision d, canonical action a, spender s, the spender's
   and d.auth_pin.version <= P.version and, where s retains the chain digest at that version (every position
       since its previous base, §7.9), the digests are equal
   and under P the approver is still eligible, d.channel is in the governing evidence list (the matching
-      requests rule's, else evidenceDefault), and a still falls inside the matching rule where one governs
+      requests rule's, else evidenceDefault), and a still falls inside the matching rule where one governs;
+      for unlock that list names it or is the three others, which is what a document that names no list
+      compiles to, and s, which reads the document, refuses one that names those three
   and, on the daemon, d.request_sha256 = SHA-256(its stored ApprovalRequest), whose daemon-built
       local_port, weight, alpn and socket_name it applies (16.8)
 k approvers  a rule asking for k needs k decisions with one request_sha256 from distinct approvers the rule
@@ -431,8 +452,10 @@ multi-use    a decision with uses > 1 binds a template, a CanonicalAction with s
              daemon-built fields, and the approver signs that count as uses: an app's Decide (§18.5) approves
              the request as shown, and ur approve --uses defaults to it, another count refused or narrowed as
              before, above 1 only for a template and never above the request's; the field is
-             ApprovalRequest.uses = 18 at the request's default version 2. The sole exception is version 3
-             (QD-2011), with the same fields and exactly one use, when a person opts in to completing a
+             ApprovalRequest.uses = 18 at the request's default version 2. Version 4 has the same fields and
+             names in earlier (19) an act that the run began and that may already have been done: only a
+             person's answer to a request that names it lets the new act go. Version 3
+             (QD-2011) has version 2's fields and exactly one use, when a person opts in to completing a
              mail send or creating a personal address on approval. No group, template, agent or run qualifies.
              The trusted display says before approval that approving sends the message or creates the address.
              Only the live action on the requesting device may spend that device or presence decision, once.
@@ -456,6 +479,44 @@ AD2  one approval activates at most one grant or uses bridge rules, and a revoke
 AD3  a decision evaluated on a projection the spender knows to be forked is refused
 AD4  a gate learns no field it lacked: requester_sidecar_id is the bearer's own, auth_pin holds public ids
 ```
+
+**Approving with the computer's unlock (owner decision 1151).** Somebody who has only a computer may approve there what an agent on that computer asks for. The proof is that the person unlocked the computer for this one request, asked for by `ur daemon` itself with the system's own prompt, as for a saved login's password (§15.10; owner decision 1102 has where a system gives no such prompt: the request is then refused with the reason and another device approves it).
+
+```text
+prompt       ur was asked to approve: <act>, for the agent "<name>" on this computer (request <code>). Unlock
+             only if you have read this request in the app or with "ur approve".
+             The act names the kind and the target, never the content. A request made after the agent read text
+             from outside says so in the prompt too. The name is what the agent's owner calls it, cleaned
+code         six letters and digits, a keyed hash of the stored request under a secret the daemon draws for that
+             request once it is stored, and never gives out. So nobody who files a request can choose or foresee
+             its code. The app and ur approve show the same code beside the whole request, for the person to compare
+order        the app sends approvals.unlock with the request's id and review, the hash of what it showed; the
+             daemon works out what is shown from its own stored copy, refuses before any prompt where the two
+             differ, asks, and reads the request again: it must be the same bytes, still open and under the same
+             policy. Then it signs over the stored bytes, once. A denial takes the ordinary yes and no unlock
+refused      before any prompt: a caller that is an agent, a container, below a harness's process or one whose
+             process cannot be told; another sidecar's request; anything that lasts or covers more than one act
+             (below); a policy without unlock; a network whose keys are lost. One prompt at a time, and the
+             same limits as a login's password has
+one act      alias_create without a group, alias_delete, dns_set, dns_delete, mail_send, restore, enclave_create,
+             enclave_delete, fetch_unlisted_url, tainted_send, calendar_write, service_write, support_send,
+             mail_unsubscribe, delivery_review, git_push, and threads_finish for one Finish. A push says the
+             worst it does: deletes, replaces commits, moves a tag, else pushes. A template, a schedule, a
+             standing Finish, an agent's use of a git repository, reach, a share, an invite, a publish, an egress change, an agent's configuration
+             and a budget are refused: an unlock never gives a lasting permission. A new kind is refused until
+             this list names it
+exception    the listen for this device's own mail, smtp/25/mx or a scope's beneath it (owner decisions 1151,
+             1152). It lasts until mail is turned off, it receives and never sends, and the prompt says which
+             addresses, that it lasts and how to turn it off
+kept         nothing. A recipient, a destination or a program that another device's yes makes known stays unknown
+             after an unlock, and no standing approval (DESIGN-COMPUTE.md §29.10) rests on one
+presence     where this sidecar registered a presence key, that key's prompt stays what it is and nothing asks
+             twice: approvals.unlock is one more way, never one after the other
+admins       a network that names its kinds of proof (§8.5's evidenceDefault, a rule's evidence) and leaves unlock
+             out refuses it. The switch for a Team's admins is not built yet
+```
+
+What this does not stop. The computer vouches for itself, so a gate takes its word as it takes `harness`'s: the rows cannot tell a document that names the three other channels from one that names none, and there the computer that asks is the only one that refuses. Another program of the same person can raise the prompt for a real open request, draw its own window over the app, or have an agent file the request it wants approved; it cannot approve without the unlock, nor change the request between the prompt and the signature. A program that reads `ur`'s memory or key store can sign with no prompt at all. Windows Hello with a face may unlock for somebody who only looks at the screen. The refusal of an agent's shell knows harnesses as 16.6's An agent's shell says, with the same limits.
 
 **Evidence by adapter (QD-1594, QD-1824).** Read only documented, named fields and version every corrected schema. An unbound event creates a gap and taints the run. An unknown answer gives no approval. Gemini CLI and Antigravity follow DESIGN-COMPUTE §7.12. For those two and Copilot CLI, no hook event qualifies as approval evidence. An outward call must wait for a device or presence decision, or the person’s terminal confirmation of a typed command. A relayed prompt answer applies only to the exact prompt, stays out of the evidence store and gives no permission for an outward call.
 
@@ -670,6 +731,16 @@ TS1         once a run is tainted, no outward action in it passes the gate on a 
             the taint only completes (spend step 2)
 ```
 
+**An agent's shell (I-7, I-9; owner decision 47).** An agent of a harness on this computer can also run `ur` in its shell, or `git` over `git-remote-ur`, and reaches the daemon by the person's own socket. The daemon tells such a call by the caller's process, which the system names: a harness process of one of its runs is the process or one of its ancestors (16.7), and a caller whose process, or one of those above it, cannot be read counts as one, however many programs stand between the agent and `ur`. That call is held to the guard's table above, as the agent's own evs tools are. A read of a file at any version, by a command, an export or git-lfs, asks the table of the repo's kind and the path before anything is opened and taints the runs before the first byte of an untrusted push; a list and a history ask it of each name; an export, a mount, a git session and git's credential ask it of the repo at their start, since they serve what the disk holds already. An export of a repo the agent may read is made and always taints. A git session or a mount taints where a ref it follows holds a version that was ever untrusted, which the mount keeps beside the ref, and a mount from before that was kept counts as one. A replay beside a session may bring such a version before git reads the refs, so the session asks again at its end. The programs above the caller are read once, at the start, and kept with their start times, so the runs are tainted though the client is gone by then; a taint that fails there is logged, since its bytes were given. No agent's shell takes a mailbox or the vault as a whole, or changes one: their rows go by path, and an export, a mount, a git session or push, an import, a delete and a restore are asked of the repo alone. A version whose read names no file is refused for the same reason. What an agent's shell sends carries the tainted bit of the runs above it in the push's provenance, as its tools' writes do, so the next run that reads it takes the taint: a file it writes, a git push, and a push that waits in the queue or ends on a conflict branch. An agent no run is known of, by its harness's name alone or by programs that do not read, is taken as tainted. A git commit cannot carry the `limited_use` mark (DESIGN-COMPUTE.md §25.10), so a marked run's git push and import are refused, as its tools' writes to a git branch are. A push by a mount's own local address, over HTTP or SSH, names no process and carries no bit. A read of the vault or of a mailbox marks the runs private. An ordinary code repo stays what it was to an agent: cloned, fetched, pushed, mounted and read with git-lfs, untainted while its pushes are the member's own. While a network's keys are lost on the computer its run files don't open, and a caller is judged for this table by the names of the harness programs above it instead, so that the person's git, exports and mail of their other networks go on. A daemon that hosts no network has no run files either, and the first network is started, joined or recovered on one, so there the same names judge a caller. A name is a weaker sign: only Claude Code's and Codex's are known, and a renamed program has none. It stands for this table alone: a login's secret is shown to no caller until those keys are back (owner decision 1102).
+
+Every method of the daemon has a row in one table: whether it gives content or a secret, whether its handler asks for the caller's ancestry or taints, whether it needs a confirmation or an unlock, and whether the daemon refuses an agent's shell, taints or marks it before the handler runs, or puts the guard over the reads it makes. An agent's shell is refused a method without a row, and a test holds the table to the methods the daemon registers. A daemon built without the guard, which no shipped build is, takes every caller for an agent's. A person's calls, and an app's, go through as they did.
+
+A method that needs a person's confirmation (§5.8) is refused to an agent's shell before its handler runs, by the method's own registration and not by its row. The confirmation is how a person's call is told from an agent's, and any program of the person can send one, so one that comes from an agent's shell says nothing. An act in two calls is refused at each of them. An exception stands in the table by the method's name with its reason. There is one, `enroll`: a cloud session signs its empty, ephemeral machine in from below the harness, and the method refuses an agent every other sign-in (owner decision 1173). Where a method takes a confirmation without needing one, as `ur program`'s do (DESIGN-COMPUTE.md §29.6), an agent's counts for nothing: the call is answered, held for an approval or refused as an unconfirmed one is. `mail.list`, `mail.read` and `mail.send`, which `ur` and the apps read and send the person's mail by, are refused to an agent's shell too, since an agent has `mail_list`, `mail_read` and `mail_send` (16.2), with their taint and their gate. So is `logout`, which wipes the device's keys for the network. A person who types `ur` in a shell that an agent's harness runs is refused the same, and the refusal says to do it in the app or in their own terminal.
+
+The same holds for a method that does what an outward (O) tool does and waits for an approval: `tls.publish`, `bridge.expose`, `bridge.forward`, `id.create`, `burner.create` and `compute.budget.raise`. The gate reads a daemon call as the person's own, so a request made this way by an agent's shell would name no agent and carry no taint. The shell is refused instead, and the refusal names the agent's own tool where there is one. A person's call files its request and waits as before. A test holds every O tool to the daemon methods for the same act.
+
+**What this does not stop.** The daemon knows a harness that has `ur`'s hooks, since only those have run files. A process that detaches itself from its harness looks like the person's own, and a program of the same user can read `ur`'s memory, its key store and its files. The guard stops misuse by an agent that calls `ur` as it calls any program. It does not stop a hostile one, and no text may say that it does.
+
 **Identity (X10)** follows §5.5 and §5.8: in-daemon agents are `agent_asserted` labels behind the uid-checked socket, inside the trust boundary (owner decision 47; D-CORE-4).
 
 ### 16.7 Harness integration, ingest and restore
@@ -686,7 +757,7 @@ TS1         once a run is tainted, no outward action in it passes the gate on a 
 
 Resolve the session’s network from its directory’s `.ur`, otherwise from the sole hosted network. With several hosted networks and no selection, offer nothing and explain why in `ur status`. List offers and use threads only on the chosen network. Sessions with one label can share a card and inbox. Identify the exact session by the offer `<sidecar id>/<session id>`. Offer only models and efforts the session can run, by switching or through a subagent. Only the device’s daemon writes its vault file `offers/<sidecar_id>.json`. Reject writes and deletes there through the Harness and MCP. Keep ordinary vault read rules. Bind the relay at SessionStart. Where supported, the end-of-turn hook carries a queued task (Stop, Gemini CLI’s AfterAgent, Copilot CLI’s `agentStop` or the Agents Window’s `stop`). A prompt-time hook can tell the person it waits. End the offer with its session (§7.12 of DESIGN-COMPUTE).
 
-**The integration skills** (owner decision 819). Beside the entries, `ur install` writes the skills DESIGN-COMPUTE.md §20.9 defines, each as `<directory>/<name>/SKILL.md`: the core `sidecar`, which every session loads, and a `sidecar-<area>` skill for each capability the release has and the network's tier allows (on a device in several networks, any one's). The directory is `~/.claude/skills/` for `claude`, which reads nothing under `.agents/` (https://code.claude.com/docs/en/skills), and `~/.agents/skills/` for `codex`, `grok`, `agy`, `gemini` and `copilot`, each of which reads it (https://learn.chatgpt.com/docs/build-skills, https://docs.grok.com/build/features/skills-plugins-marketplaces, https://antigravity.google/docs/skills, https://geminicli.com/docs/cli/skills/, https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-skills), with `~/.gemini/config/skills/` too for Antigravity's IDE, which may not read `~/.agents/skills/`; with `--project`, the project's `.claude/skills/` and `.agents/skills/`, which a harness reads only in a folder the person trusts. Every harness here reads skills, so `ur install` writes no AGENTS.md, CLAUDE.md or rules file. The integration skills are plain files. Editing one alone leaves `config_sha256` and the run’s trust unchanged. The MCP entry, hooks and ask rules stay sealed. On a release or feature change, `ur` rewrites the corresponding skills. Uninstall preserves and names changed files (QD-1643, superseding the skill sealing assumptions of QD-1595, QD-1597 and QD-1598).
+**The integration skills** (owner decision 819). Beside the entries, `ur install` writes the skills DESIGN-COMPUTE.md §20.9 defines, each as `<directory>/<name>/SKILL.md`: the core `sidecar`, for every session, which an attached harness's model opens by itself (DESIGN-COMPUTE.md §54.4), and a `sidecar-<area>` skill for each capability the release has and the network's tier allows (on a device in several networks, any one's). The directory is `~/.claude/skills/` for `claude`, which reads nothing under `.agents/` (https://code.claude.com/docs/en/skills), and `~/.agents/skills/` for `codex`, `grok`, `agy`, `gemini` and `copilot`, each of which reads it (https://learn.chatgpt.com/docs/build-skills, https://docs.grok.com/build/features/skills-plugins-marketplaces, https://antigravity.google/docs/skills, https://geminicli.com/docs/cli/skills/, https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-skills), with `~/.gemini/config/skills/` too for Antigravity's IDE, which may not read `~/.agents/skills/`; with `--project`, the project's `.claude/skills/` and `.agents/skills/`, which a harness reads only in a folder the person trusts. Every harness here reads skills, so `ur install` writes no AGENTS.md, CLAUDE.md or rules file. The integration skills are plain files. Editing one alone leaves `config_sha256` and the run’s trust unchanged. The MCP entry, hooks and ask rules stay sealed. On a release or feature change, `ur` rewrites the corresponding skills. Uninstall preserves and names changed files (QD-1643, superseding the skill sealing assumptions of QD-1595, QD-1597 and QD-1598).
 
 **Delivery.** Separate installation conformance from permission to use a delivery path. Embed `harness_attached_paths.json` and sign it with the release as for `infer_manifest.json`. For each binary, pinned version and path list its state and supporting conformance row. Cross-check the version the hooks report. An unlisted version may use only stable paths and the end-of-turn fallback, each still subject to the live conformance gate. Keep preview, experimental and unconfirmed paths off until a live pass for the exact version. Refuse an enabled path without its passing evidence. Restrict adapters to documented interfaces.
 
@@ -703,6 +774,10 @@ Offer the embedded Claude Code plugin in `ur install claude`. Write it only with
 **The config hash.** The adapter extracts only what `ur` wrote: Claude Code's `mcpServers.ur` in `~/.claude.json` (`.mcp.json` with `--project`) and, in `~/.claude/settings.json` (`.claude/settings.json` with `--project`), each `permissions.ask` rule and each hook entry whose command is this `ur`'s stable absolute path; Codex's `[mcp_servers.ur]` with its per-tool `approval_mode` in `~/.codex/config.toml`, and `ur`'s entries in `~/.codex/hooks.json`; Grok Build's `mcpServers.ur` in `~/.cursor/mcp.json` and `ur`'s entries in `~/.cursor/hooks.json`, and its TUI's `[mcp_servers.ur]` in `~/.grok/config.toml` and `~/.grok/hooks/ur.json`; Antigravity's `mcpServers.ur` in `~/.gemini/config/mcp_config.json` and `ur`'s entries in `~/.gemini/config/hooks.json`; Gemini CLI's `mcpServers.ur` and `ur`'s `hooks` entries in `~/.gemini/settings.json`; Copilot CLI's `mcpServers.ur` in `~/.copilot/mcp-config.json` and the complete bytes of `~/.copilot/hooks/ur.json`. Exclude integration skill files and ignore their digests in older seals (QD-1643). Each extracted set is rendered as RFC 8785 canonical JSON (TOML parsed to the same form) and hashed with SHA-256, and the harness config hash, RECORD.md's `config_sha256`, is SHA-256 over the per-file hashes in that order, one rule for every file. The sealed value comes from `ur`'s own template at install, never from the file as found, so re-running `ur install` restores entries and cannot bless a widened rule. The check at SessionStart and every 5 min compares a fresh extract, and also counts as changed any other entry that can answer for a `ur` tool: a hook on PermissionRequest, PreToolUse or `beforeMCPExecution` whose matcher covers the `ur` server, or a `permissions.allow` rule naming it, in those files and, at SessionStart, in the project settings files of the session's working directory. An edit elsewhere in a file changes nothing.
 
 **The harness config** (sidecar/design/mocks/recurd-app.html:986-1009), with per-agent overrides, is one file, `harness/config.json`, on the `main` file-mode ref of the member's vault in each network: UTF-8 JSON, one object, `"version": 1`, at most 64 KiB, unknown keys kept verbatim on rewrite and ignored with a warning in `ur status`. A missing file means defaults, an unparsable file or an unknown version means defaults and a `config_unreadable` coverage gap, and a sidecar that cannot read the vault (tagged, cloud) uses defaults. It holds no hook, ask rule or MCP entry: those come only from `ur install`'s own template, and no synced change rewrites a harness file or re-seals a hash. Two keys act (owner decision 452): `record.redact.pii`, `off` or `hash`, default `hash`, from M3 (Redact before seal, below), and `claims`, `{"default": auto|prompt|off, "projects": {<project key>: value}}`, from M6, which `ur directory runs` and `SetRuns` write per member and project (that writer is not built yet, 2026-12-23, so a value holds only on the device where it was set) and CORE-M6-02 reads at a session's start under D-CORE-18's rule (16.11), a tagged sidecar, which reads no vault, taking the team default and `.ur`; `agents.<label>` overrides those two keys only. `record.capture` is kept and ignored, capture staying this section's fixed set, since a narrowing control weakens R-MCP-4 and needs a person-only surface first; `reach` and `identity` are kept, ignored and warned about, so a `reach:` block files no request until [a later design](DESIGN-DEFER.md#mcp-harness-config-keys) (§8.5). `models` acts (owner decision 743, which amends owner decision 452's wait): the person's model settings, written only by the person's own act, `ur models set` on /dev/tty or `Models().SetSettings` in an app's UI, never through MCP (DESIGN-COMPUTE.md §16.4). DESIGN-COMPUTE.md adds four keys, each written only by the person's own act, never through MCP: `compute.disclosures`, `{"<id>": <version>}`, the disclosures the person acknowledged, by `ur disclosures ack` on /dev/tty or `AckDisclosure` in an app's UI, §5.8's Confirm method `compute.disclosure.ack` in remote mode (owner decision 765); `approvals`, `{"mode": "auto" or "ask", "kinds": {…}}`, the person's automatic-approval setting, `auto` when absent, by `ur approvals mode` on /dev/tty or the apps' Approvals settings, Confirm method `approvals.mode` (owner decision 772); and `compute.indexer_grant`, `{enclave_id, provider, label, setup_by}`, a member's grant of their mailbox to the network's indexer enclave, on /dev/tty or in an app's UI, which each of their devices reads to seat each new incarnation (owner decision 752); and `support`, `{"agents": true, "agent_logs": true}`, whether the person's agents may write to URnetwork's support and attach the support log, by `ur support set` on /dev/tty, refused to a caller with a harness process among its ancestors, or the app's support settings, Confirm method `support.settings` (owner decision 783). The sponsor's agents' enclaves read `compute.disclosures` and `approvals` from the vault as their devices, no reader taking a version an enclave wrote (owner decision 775). `ur install --gateway` installs the gateway's provider entry, the Harness is recorded natively, and the gateway writes `model_call` (owner decision 736; DESIGN-COMPUTE.md §8.8, §8.9). A value applies at each run's next SessionStart and is fixed for that session: a narrower one at once, a wider one (`pii` from `hash` to `off`, a wider `claims`) only after the member confirms on `/dev/tty` or in an app, never through MCP, and the next run's Coverage names the change.
+
+**What a removed device wrote here (owner decision 1135; written, not joined yet, 2026-12-24).** Its versions stop counting (DESIGN-COMPUTE.md's QD-1392), and what they had limited doesn't fall open. A setting counts at the strictest of the default, the newest version that counts and every version passed over that could be read, until the person answers. Approvals and sign-in mail go back to asking. Of two ways out that can't be compared, neither counts until the person says. Where the versions weren't read to the end, the first use asks, and a run that nobody attends waits in Needs you. `ur settings` lists each one, with who wrote it, and `ur settings confirm` answers, on the terminal alone.
+
+**Ids in search answers.** `search` and `search_agents` pass a document's id on only where this device proves it: by its own signed index, or by making the id again with its own key (owner decisions 1129 and 1132; DESIGN-COMPUTE.md's QD-2160).
 
 **Model calls** (owner decision 463). A Codex run's come from its PostModelRequest hook alone, one `model_call` entry a call with its request id and token counts, and `ur install` writes no `[otel]` table for Codex, removing one an earlier install wrote. A Claude Code run's come from its OpenTelemetry export: `ur install` draws 32 random bytes per install and seals them under `<state>/harness/` beside the template's seal, writes them into Claude Code's `env` block as `OTEL_EXPORTER_OTLP_HEADERS` with an endpoint naming the loopback port it chose and sealed with them, and a re-install restores both; the daemon's receiver (`mcp.IngestTelemetry`) accepts that token, compared in constant time, for `model_call` entries alone, labeled source hook, refuses anything else 401 with nothing recorded, and passes over any record whose resource names Codex. Cursor, now Grok Build, documented no exporter. The token only adds the harness's own reports, which any same-uid process can already add through `ur hook` (owner decisions 47, 75), so I-7, which keeps out credentials that administer, read or sign, admits it (§2.9).
 
@@ -1169,7 +1244,9 @@ message ApprovalRequest {                   // body of an approval entry
   string summary = 7;                       // agent text, shown as untrusted
   uint32 risk = 8;                          // SidecarRisk: 1 normal for every action (owner decision 279)
   bytes requester_sidecar_id = 9; bool tainted = 10; repeated bytes approvers = 11; int64 not_after_millis = 12;
-  uint32 version = 13;                      // 1, or 2, which adds uses (18) and always sets it; an approver
+  uint32 version = 13;                      // 1; 2, which adds uses (18) and always sets it; 3, 2's fields for
+                                            // a mail or an address that a person's yes completes (QD-2011); 4,
+                                            // 2's fields and earlier (19), which it always sets; an approver
                                             // that does not know a version refuses it (owner decision 574)
   uint32 local_port = 14; int32 weight = 15; repeated string alpn = 16;  // daemon-built and rendered by
                                             // approvers, under request_sha256: the local port a socket_listen,
@@ -1183,6 +1260,23 @@ message ApprovalRequest {                   // body of an approval entry
                                             // as ApprovalDecision.uses, or for a template a smaller count of 2
                                             // or more, never a larger one; a version-1 request sets none
                                             // (16.6's multi-use row; owner decision 574)
+  ApprovalEarlierAct earlier = 19;          // version 4's: an act that the same run began, and that may already
+                                            // have been done, daemon-built and rendered as the fields above are
+}
+// An act of the same kind as the request's, which its run began and whose outcome isn't known
+// (DESIGN-COMPUTE.md §7.10). It names no text of that act: the run keeps none.
+message ApprovalEarlierAct {
+  bytes sidecar_id = 1;                     // the device that began it, or may have
+  int64 began_millis = 2;                   // when it began, 0 with evidence device_away
+  uint32 evidence = 3;                      // ApprovalEarlierEvidence
+  bool same = 4;                            // it is the request's action to the byte, and not only of its kind
+}
+enum ApprovalEarlierEvidence {
+  APPROVAL_EARLIER_EVIDENCE_UNSPECIFIED = 0;
+  APPROVAL_EARLIER_EVIDENCE_NO_RESULT = 1;  // the act's result isn't in the run's record
+  APPROVAL_EARLIER_EVIDENCE_UNCERTAIN = 2;  // it ended without an answer that says whether it was done
+  APPROVAL_EARLIER_EVIDENCE_DEVICE_AWAY = 3;  // the device didn't give the session up, so any act may be missing
+  APPROVAL_EARLIER_EVIDENCE_DONE = 4;       // it was done, and the run that asks learned of it only later
 }
 message ApprovalDecision {                  // inside §6 Signed, purpose approval; holds no run or agent id
   bytes approval_id = 1;
@@ -1193,7 +1287,8 @@ message ApprovalDecision {                  // inside §6 Signed, purpose approv
                                                                      // once (D-MCP-11); uses > 1 only with a
                                                                      // scope = true template (16.6)
   bytes approver_member_id = 7;
-  uint32 channel = 8;                       // evidence: device, presence or harness (owner decision 75)
+  uint32 channel = 8;                       // evidence: device, presence, harness (owner decision 75) or
+                                            // unlock (owner decision 1151)
   bytes sshsig = 9;                         // reserved: ignored, never trusted (owner decision 279)
   bytes evidence_sha256 = 10;               // harness: the matched hook event, which stays in the record;
                                             // device and presence: empty, a presence decision's assertion
@@ -1202,8 +1297,10 @@ message ApprovalDecision {                  // inside §6 Signed, purpose approv
   AuthPin auth_pin = 12;                    // §7.9's pin the approver evaluated the request under
   uint32 version = 13;                      // 1; 2 adds selected; 3, channel 4's alone, adds DESIGN-COMPUTE.md's
                                             // auto (15) and auto_verdict (16), which its own fence holds as it
-                                            // extends this one, and may carry selected; a reader that does not
-                                            // know a version refuses it whole (owner decisions 756, 772)
+                                            // extends this one, and may carry selected; 5, channel 6's alone, an
+                                            // approval of one use, adds no field and may carry selected; a reader
+                                            // that does not know a version refuses it whole (owner decisions 756,
+                                            // 772, 1151)
   repeated uint32 selected = 14;            // version 2's: the indexes of the events a kind-25 decision approves,
                                             // ascending, an empty list approving none
 }
@@ -1261,12 +1358,15 @@ enum SidecarActionKind {                    // §5.4's order, new kinds appendin
   SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE = 30;   // §15.9's confirmed one-click unsubscribe (QD-1753, QD-1861)
   SIDECAR_ACTION_KIND_DELIVERY_REVIEW = 31;   // DESIGN-COMPUTE.md §49.8, QD-1675, QD-1923
   SIDECAR_ACTION_KIND_THREADS_FINISH = 32;    // DESIGN-COMPUTE.md §36.12, QD-1923
+  SIDECAR_ACTION_KIND_GIT_REPOSITORY_USE = 33;  // an agent's use of an outside repository (DESIGN-COMPUTE.md §57.3)
+  SIDECAR_ACTION_KIND_GIT_PUSH = 34;          // one push to an outside git host (DESIGN-COMPUTE.md §57.3)
 }
 enum SidecarRisk { SIDECAR_RISK_UNSPECIFIED = 0; SIDECAR_RISK_NORMAL = 1; SIDECAR_RISK_HIGH = 2; }
 enum ApprovalVerdict { APPROVAL_VERDICT_UNSPECIFIED = 0; APPROVAL_VERDICT_APPROVE = 1; APPROVAL_VERDICT_DENY = 2; }
 enum ApprovalChannel {                      // ApprovalDecision.channel and AclRequestRule.evidence
   APPROVAL_CHANNEL_UNSPECIFIED = 0; APPROVAL_CHANNEL_DEVICE = 1; APPROVAL_CHANNEL_PRESENCE = 2;
   APPROVAL_CHANNEL_HARNESS = 3;
+  APPROVAL_CHANNEL_UNLOCK = 6;              // the requesting computer's own unlock: decision version 5 alone
   // DESIGN-COMPUTE.md appends APPROVAL_CHANNEL_AUTO = 4, at decision version 3 alone (owner decision 772),
   // which record.proto declares and its own fence holds as it extends this one
 }

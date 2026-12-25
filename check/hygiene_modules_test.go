@@ -214,24 +214,35 @@ func (self *repository) workFileFindings(t testing.TB) []string {
 // The modules a release leaves unversioned in place, never tagged (§4.9).
 var untaggedModuleNames = []string{"cli", "mlsinterop"}
 
+// Those whose own paths the release puts back after the root's rewrite (build/all/run.sh's sidecar_cli_restore_paths),
+// so that they may hold packages: cli/ur, the program, imports cli, and the desktop apps' C library links it (owner
+// decisions 1226 and 1227).
+var restoredModuleNames = []string{"cli"}
+
 // A quoted path of this repository, as the release's rewrite finds one, up to what ends a path: a
 // Makefile's go install path@version, say, a second word in the quotes, or the backslash of an
 // escaped quote, which the subpackage pass keeps after the /vN it adds.
 var quotedRepositoryPathPattern = regexp.MustCompile(`"(` + regexp.QuoteMeta(sidecarBasePath) + `[^"\\\s@]*)`)
 
-// cli and mlsinterop each stay one package, and no file names one by its path. The release
+// mlsinterop stays one package that others could import, and no file names it by its path. The release
 // rewrites every quoted path under the root's to .../sidecar/v2026 in every .go file and Makefile
-// (build/all/run.sh's go_edit_require_subpackages, which sidecar_release_edit runs), and these modules
-// keep their unversioned paths. So a package beside a module's own is one the rewrite would import
-// as nothing provides, and so is the module's own package wherever a file names it: an external test
-// of mlsinterop, in package mlsinterop_test, would import .../sidecar/v2026/mlsinterop. Each file is
-// read as the rewrite leaves it, which on a release branch is as it stands.
+// (build/all/run.sh's go_edit_require_subpackages, which sidecar_release_edit runs), and cli and mlsinterop
+// keep their unversioned paths. So a package beside mlsinterop's own is one the rewrite would import
+// as nothing provides, and so is its own package wherever a file names it: an external test
+// of mlsinterop, in package mlsinterop_test, would import .../sidecar/v2026/mlsinterop. A command beside
+// it would be no such package: Go refuses an import of package main, and a file that names it in quotes is a
+// finding by itself. cli's paths go back after the rewrite, so cli holds packages and files import them; a path of
+// its that the restore misses, such as one in an escaped string, is a finding still. Each file is read as the
+// rewrite leaves it, which on a release branch is as it stands.
 func (self *repository) untaggedSubpackageFindings(t testing.TB) []string {
 	t.Helper()
 	packageNames := map[string]bool{}
 	for _, file := range self.sourceFiles(t) {
 		for _, name := range untaggedModuleNames {
-			if strings.HasPrefix(file.packageName, name+"/") {
+			if slices.Contains(restoredModuleNames, name) {
+				continue
+			}
+			if strings.HasPrefix(file.packageName, name+"/") && strings.TrimSuffix(file.clauseName, "_test") != "main" {
 				packageNames[file.packageName] = true
 			}
 		}

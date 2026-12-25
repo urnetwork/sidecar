@@ -13,6 +13,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // One network's sidecar: its own Required client, durable sidecar_id and identity key (D-CORE-4,
@@ -50,6 +52,11 @@ type Sidecar struct {
 	// Raised for each change the run loop must look at that the instance's state does not show: an
 	// enrollment, a generation's end, a component added or removed, a close.
 	wakes *MonitorValue[uint64]
+	// Raised when this device asks to be let in, for the generation that sends the join again
+	// (identity_member_invite.go).
+	memberAsks *MonitorValue[uint64]
+	// Holds one while a join is read, sent and kept, so the page's look and the generation send none twice.
+	memberAskTurn chan struct{}
 	// What the run loop's last pass acted on (WaitSettled).
 	passes *MonitorValue[sidecarPass]
 	// The number of the generation running, 0 when none: what a caller waits on for a generation to have
@@ -78,8 +85,12 @@ type Sidecar struct {
 	authorities sidecarAuthorities
 	// KEYS-M4-01's group view, which §7.10's stale revocations read (identity_act_stale.go).
 	staleGroupViews sidecarStaleGroupViews
+	// The invites' proofs this device verified for the devices it is admitting (identity_first_device.go).
+	memberJoins sidecarMemberJoins
 	// §5.6's alarm watcher on that state's entries (identity_alarms.go).
 	alarms sidecarAlarms
+	// What api answered of the names of the devices that wait to be let in, by sidecar id (identity_admission_claims.go).
+	admissionNames sync.Map
 	// §7.10's cleanup on admin devices: when its cap was read and the lists a person was shown (identity_cleanup.go).
 	cleanups sidecarCleanups
 	// §6.4's state Status reads witnessed_at and the UNVERIFIED pins from (sidecar_status.go).
@@ -113,9 +124,21 @@ type Sidecar struct {
 	// Forwarding's setup for the app's VPN component, which a host installs (bridge_setup_forward.go). Held as any, as
 	// search is: the forwarding leg sets up nothing.
 	forwardingSetup atomic.Value
+	// The enclaves in the person's own cloud that only this process can still finish (sidecar_unfinished_enclaves.go).
+	unfinishedEnclaves sidecarUnfinishedEnclaves
 	// The network's config follower, which a host starts (sidecar_config_follower.go). Held as any, as search is: the
 	// forwarding-only leg builds none.
 	configFollower atomic.Value
+	// The network whose store answered that it has no log: nobody started it (identity_network_start.go).
+	networkLogAbsent atomic.Pointer[Id]
+	// The SidecarNetworkStart the host heard last.
+	networkStartTold atomic.Value
+	// The store refused the network the person asked this device to start (NetworkStartRefused).
+	networkStartRefusal atomic.Bool
+	// The SidecarOnlyDevice the host heard last (identity_only_device.go).
+	onlyDeviceTold atomic.Value
+	// What the host heard last of this device's wait to be let in (identity_waiting.go).
+	waitingTold atomic.Value
 	// The enrolled app or browser host owns one GKM and EVS replica for its identity.
 	memberReplicaLock sync.Mutex
 	memberReplica     interface{ Close() }
@@ -135,6 +158,9 @@ type Sidecar struct {
 	// compute_custody.go), made on the first registration. Held as any, as search is: the forwarding leg holds no
 	// matcher.
 	computeCustody atomic.Value
+
+	// Asks the person before a save of what agents follow, nil on an app and ur (harness_save.go).
+	savePresence atomic.Pointer[func(ctx context.Context, step *HarnessSaveStep) SidecarPresenceCheck]
 
 	stateLock sync.Mutex
 	lifecycle sidecarLifecycle
@@ -231,6 +257,21 @@ const (
 	SidecarRiskHigh SidecarRisk = 2
 )
 
+// What the person is told of an earlier act (approval_earlier_act.go). The run keeps no text of it, so it is an act of the same kind, and the same act only where
+// Same says so.
+type ApprovalEarlierAct struct {
+	// the device that began it, or may have; the zero Id for the device that asks
+	SidecarId Id
+	// when it began, the zero time where only the device is known
+	Began    time.Time
+	Evidence protocol.ApprovalEarlierEvidence
+	// it is the request's action to the byte
+	Same bool
+
+	// the approval that it was reserved under, the zero Id for none: its use answers a retry of the same action, as ever
+	approvalId Id
+}
+
 // One outward action on its way through §5.4's gate (I-8).
 type SidecarAction struct {
 	// Additional local refusal immediately before a fresh use. Never authorizes.
@@ -238,7 +279,13 @@ type SidecarAction struct {
 	// A typed value from a tainted reader selected this action's destination.
 	// Applies only to this action and never grants authority or changes its bytes.
 	readerTarget bool
-	Kind         SidecarActionKind
+	// An act of the run that may already have been done, and that this one may repeat; set by the run, nil for none. Only a person who
+	// is told of it decides (approval_earlier_act.go).
+	earlier *ApprovalEarlierAct
+	// Only a person decides, though nothing may already have been done (harness_act_mark.go): no standing grant, schedule or automatic
+	// decision counts.
+	asksPerson bool
+	Kind       SidecarActionKind
 	// Built by the daemon, never by an agent. payload_sha256 is SHA-256 of these bytes as stored.
 	Canonical []byte
 	// max(policy, daemon classifier), which an agent may only raise.
@@ -803,6 +850,9 @@ type SidecarErasure struct {
 	ObjectsLeft int64
 	// Their closure bytes.
 	BytesLeft int64
+	// The last try that couldn't read a path's oldest versions: what it came to is destroyed, and a part is left no
+	// erasure can name until evs shows it. Zero where the last try read every path down to its first version.
+	Unreached time.Time
 	// The last 429's retry_after_ms. Zero when none waits.
 	NextTry time.Time
 	// §11.13's bound from BytesLeft, the allowance and the turns. Zero below the limit.
@@ -907,8 +957,11 @@ type MemberDevice struct {
 	// live, pending (suspended while its revocation awaits cosigns), parked, stale (§10.9 removed its
 	// leaf as stale from every group this device is a leaf of that seated it, at least one) or
 	// revoked.
-	State      string
-	AdmittedAt time.Time
+	State string
+	// Why a revoked one was: lost, removed, compromise, unpaired or reaped. Empty for one that stands, and where the
+	// log doesn't say.
+	RevokeReason string
+	AdmittedAt   time.Time
 	// Its newest leaf change in a group this device is a leaf of. Zero: none seen.
 	LastChange time.Time
 }
@@ -969,3 +1022,25 @@ type AgentProvenanceSignature struct {
 	Signature []byte
 	Cert      []byte
 }
+
+// A save the person confirms, by the name a host tells them what it is with.
+type HarnessSave string
+
+// What a person confirms, for the words a host tells them.
+type HarnessSaveStep struct {
+	Save HarnessSave
+	// The provider whose disclosure the save accepts for later runs, by its name in the disclosure's id. Empty for none.
+	Accepts string
+}
+
+// A migration's state (§18's SidecarMigration.state).
+type SidecarMigrationState string
+
+const (
+	SidecarMigrationPending SidecarMigrationState = "pending"
+	SidecarMigrationClashed SidecarMigrationState = "clash"
+	SidecarMigrationRunning SidecarMigrationState = "running"
+	SidecarMigrationPaused  SidecarMigrationState = "paused"
+	SidecarMigrationDone    SidecarMigrationState = "done"
+	SidecarMigrationFailed  SidecarMigrationState = "failed"
+)

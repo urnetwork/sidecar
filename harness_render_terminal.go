@@ -252,6 +252,9 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 				}
 			}
 		}
+		if notStored := event.NotesNotStored(); notStored != nil {
+			self.noteWithLock(prefix, notStored.Text())
+		}
 		var status, detail string
 		if event.Decode("check", &status) {
 			event.Decode("checkDetail", &detail)
@@ -305,6 +308,10 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 		var cut HarnessPlanCut
 		if event.Decode("cut", &cut) {
 			self.noteWithLock(prefix, "Cut "+HarnessSanitizeLine(cut.Step)+" → later · "+HarnessSanitizeLine(cut.Why))
+		}
+	case HarnessEventProviderOnce:
+		if name := event.fields.str("provider"); name != "" {
+			self.noteWithLock(prefix, HarnessSanitizeLine(name)+" · once. Your model settings didn't change.")
 		}
 	case HarnessEventSkeleton:
 		if event.Field("withheld") == nil {
@@ -423,6 +430,14 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 	case HarnessEventAgentExited:
 		self.noteWithLock(prefix, fmt.Sprintf("↳ %s exited: %s", harnessTerminalString(event, "name"),
 			harnessTerminalString(event, "stopReason")))
+	case HarnessEventSessionLeft:
+		moved := false
+		event.Decode("moved", &moved)
+		if moved {
+			self.noteWithLock(prefix, "this session went on on another device")
+		} else {
+			self.noteWithLock(prefix, "another device takes this session")
+		}
 	case HarnessEventAttachStatus:
 		self.noteWithLock(prefix, fmt.Sprintf("⇄ %s: %s (%s)", harnessTerminalString(event, "state"),
 			harnessTerminalString(event, "harness"), harnessTerminalString(event, "mode")))

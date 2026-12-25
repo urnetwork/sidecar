@@ -501,7 +501,7 @@ func programLocalAgentsOf(harness *Harness, sidecarId Id) []*ProgramLocalAgent {
 		program, _ := harnessAgentProgramOf(agent)
 		local := &ProgramLocalAgent{
 			AgentId: agent.Id(), Name: agent.Name(), Program: program, Model: HarnessAgentModel(agent),
-			Running: agent.Running(), Abort: agent.Abort,
+			Running: agent.Running(), Abort: func() { agent.AbortAs(HarnessPersonOrigin()) },
 		}
 		if inner, ok := agent.(*harnessAgent); ok && !inner.isClosed() {
 			agentId, runId := inner.id, inner.run.Id()

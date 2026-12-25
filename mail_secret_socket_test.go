@@ -98,7 +98,7 @@ func TestMailSecretWaitsForAnotherNetworksLostKeys(t *testing.T) {
 		between func(t *testing.T, world *startOverTestWorld)
 	}{
 		{when: "opened again", mend: func(t *testing.T, world *startOverTestWorld) {
-			putBackendFile(t, world.backend, keychainWrapPath(world.api.networkId), world.lostWrap)
+			putBackendFile(t, world.backend, keychainWrapPath(world.api.networkId), world.keychainWrap)
 		}},
 		{when: "started new", between: func(t *testing.T, world *startOverTestWorld) {
 			world.confirm(t)
@@ -117,7 +117,7 @@ func TestMailSecretWaitsForAnotherNetworksLostKeys(t *testing.T) {
 			awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
 		}},
 	} {
-		t.Run(mended.when, func(t *testing.T) {
+		func(t *testing.T) {
 			world := newStartOverTestWorld(t)
 			started, core, unlock, vault, params := startTestMailSecretDaemon(t)
 			if err := started.daemon.AddSidecar(world.api.networkId, world.sidecar); err != nil {
@@ -176,20 +176,20 @@ func TestMailSecretWaitsForAnotherNetworksLostKeys(t *testing.T) {
 				refusedFor("started over, no new device yet")
 			}
 			mended.mend(t, world)
-			answered := make(chan struct{})
-			go func() {
-				defer close(answered)
-				select {
-				case shown := <-unlock.prompts:
-					shown.answer <- nil
-				case <-time.After(10 * time.Second):
-				}
-			}()
 			reply = &DaemonMailSecretReply{}
-			if err := app.Call(ctx, DaemonMethodMailSecretReveal, params, true, reply); err != nil || string(reply.Value) != "a synthetic password" {
+			answered := make(chan error, 1)
+			go func() { answered <- app.Call(ctx, DaemonMethodMailSecretReveal, params, true, reply) }()
+			select {
+			case shown := <-unlock.prompts:
+				shown.answer <- nil
+			case err := <-answered:
+				t.Fatalf("%s: no prompt, %+v, %v", mended.when, reply, err)
+			case <-time.After(10 * time.Second):
+				t.Fatalf("%s: no prompt opened", mended.when)
+			}
+			if err := <-answered; err != nil || string(reply.Value) != "a synthetic password" {
 				t.Fatalf("%s: %+v, %v", mended.when, reply, err)
 			}
-			<-answered
-		})
+		}(t)
 	}
 }

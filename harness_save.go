@@ -1,0 +1,209 @@
+//go:build !ios_extension && !sidecar_http
+
+// What a person saves and their agents follow later, without the person seeing it then: the standing instructions, a
+// remembered text, memory switched on again, defaults that let an agent take more time or more runs, a mentor, a
+// reviewer, a version of a program, the models agents use, a provider that work may go to, and a provider that the whole
+// network stops using or uses again. In a browser each such save takes the person's presence key once (owner decisions
+// 1179, 1183, 1185 and 1186), since whoever runs the page could save it otherwise:
+//
+//	where     in the two writers nearly all of it goes through, a member's config (MemberHarnessConfigStore) and the
+//	          versions of programs (ProgramStore), and not on the screens. A browser refuses a save there that nobody
+//	          declared, so a screen added later saves nothing until its save has a name. A provider's stop is a rule of the
+//	          network's policy, and asks where that is written (Sidecar.setDirectStopped)
+//	asked     over the vault, the save and its exact content, after every other check and right before the write. A save
+//	          that changes nothing asks nothing, nor does one that only takes away: what is remembered, memory
+//	          itself, a mentor, a favorite, or a default made lower. Another text always asks, also an empty one: the
+//	          instructions and a remembered text can hold limits that the person set for their agents, and without them
+//	          an agent does more. So does a reviewer taken away, whose results then go out unread
+//	once      a save that lost a race to another write is applied again with the same content, under the same approval.
+//	          Any other save asks again, also for the same content: the question holds random bytes made here for it alone,
+//	          so whoever runs the page can't use an answer again, to bring back older instructions say
+//	bound     the ceremony ends with the owner the save writes through, and the write's own checks follow it: the
+//	          identity, the config pin and the follower, before and after the signature and at each send
+//
+// An access rule that a person adds from Bridge is asked for in the same way (owner decision 1165; listeners_rule_plan.go),
+// though no agent follows it.
+//
+// An app and ur ask for none here: their own confirmation stands before the save. They are asked once a host sets who
+// asks the person (SetHarnessSavePresence).
+
+package sidecar
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/binary"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+const (
+	// The standing instructions' text, also an empty one.
+	HarnessSaveInstructions HarnessSave = "instructions"
+	// A remembered text the person changed.
+	HarnessSaveMemoryText HarnessSave = "memory_text"
+	// Memory, switched on again.
+	HarnessSaveMemoryOn HarnessSave = "memory_on"
+	// Defaults that let an agent start more runs beside each other.
+	HarnessSaveParallel HarnessSave = "parallel_defaults"
+	// Defaults that let an agent work longer.
+	HarnessSaveDeadline HarnessSave = "deadline_defaults"
+	// A mentor, chosen or changed.
+	HarnessSaveMentor HarnessSave = "mentor"
+	// A reviewer, chosen, changed or taken away: results then go out unreviewed.
+	HarnessSaveReviewer HarnessSave = "reviewer"
+	// A version of a program, also one that somebody else wrote.
+	HarnessSaveProgram HarnessSave = "program"
+	// Which models agents use, and how.
+	HarnessSaveModels HarnessSave = "models"
+	// What a provider sees, accepted for every later run.
+	HarnessSaveDisclosure HarnessSave = "disclosure"
+	// A provider that the whole network stops using, or uses again.
+	HarnessSavePolicy HarnessSave = "policy"
+	// The rule that opens a blocked endpoint, added to the network's policy.
+	HarnessSaveAccessRule HarnessSave = "access_rule"
+
+	// The one approvals setting. A browser only turns it to ask, which takes no presence.
+	harnessSaveApprovals HarnessSave = "approvals"
+	// The prompt a person gave a run, which its record keeps as a program's first version: takes no presence.
+	harnessSaveRunPrompt HarnessSave = "run_prompt"
+)
+
+// Whom the disclosure of id lets later runs send work to, empty for one that names nobody (listeners:publish).
+func harnessSaveProvider(id string) string {
+	family, slug, _ := strings.Cut(id, ":")
+	switch ComputeDisclosureFamily(family) {
+	case ComputeDisclosureFamilySearch, ComputeDisclosureFamilyInference, ComputeDisclosureFamilyEnclave, ComputeDisclosureFamilyConnect,
+		ComputeDisclosureFamilyHarness, ComputeDisclosureFamilyPlan:
+		return slug
+	}
+	return ""
+}
+
+// The local domain of a save's presence check, and its body's version. Nothing signed under it leaves the device.
+const (
+	harnessSavePurpose = "harness-save"
+	harnessSaveVersion = 1
+	// How long a question waits for its answer.
+	harnessSaveWait = 2 * time.Minute
+)
+
+// Random bytes of one question, which no other question's answer is over.
+type harnessSaveNonce [16]byte
+
+// One save: what it is, and whether it needs the person's presence over the value it replaces, which one that doesn't
+// say always does.
+type harnessSaving struct {
+	save    HarnessSave
+	accepts string
+	content []byte
+	needed  func(read *MemberHarnessConfigRead) bool
+}
+
+// Asks for the person's presence before a save, ending with ctx: ur.io's page Worker sets it as it opens. From then on
+// this device writes nothing that agents follow without a declaration (openHarnessSave), as every browser does.
+func (self *Sidecar) SetHarnessSavePresence(presence func(ctx context.Context, step *HarnessSaveStep) SidecarPresenceCheck) {
+	if presence == nil {
+		self.savePresence.Store(nil)
+		return
+	}
+	self.savePresence.Store(&presence)
+}
+
+// One save from its first check to its write. A lost race has the writer start over, and the person isn't asked again.
+type harnessSaveGate struct {
+	sidecar   *Sidecar
+	saving    *harnessSaving
+	confirmed bool
+}
+
+// The gate of a save that starts now. Both writers of what agents follow, the member's config and their programs, take
+// one for each save, so what nobody declared is refused in a browser wherever it comes from. An app and ur have the
+// person confirm a save before it reaches the core, and are asked nothing. A nil Sidecar has nobody to ask.
+func (self *Sidecar) openHarnessSave(saving *harnessSaving) (*harnessSaveGate, error) {
+	asks := harnessSavesInBrowser || self != nil && self.savePresence.Load() != nil
+	if asks && saving == nil {
+		return nil, fmt.Errorf("%w: a browser saves only what the person confirmed", ErrHarnessConfigRefused)
+	}
+	return &harnessSaveGate{sidecar: self, saving: saving, confirmed: !asks}, nil
+}
+
+// Whether the save, to a file that reads as read, waits for the person.
+func (self *harnessSaveGate) waits(read *MemberHarnessConfigRead) bool {
+	return !self.confirmed && (self.saving.needed == nil || self.saving.needed(read))
+}
+
+// Has the person confirm the save's content for vaultId, once.
+func (self *harnessSaveGate) confirm(ctx context.Context, vaultId Id) error {
+	if self.confirmed {
+		return nil
+	}
+	if self.sidecar == nil {
+		return fmt.Errorf("%w: nobody to ask", ErrSidecarActPresence)
+	}
+	if err := self.sidecar.checkHarnessSavePresence(ctx, vaultId, self.saving); err != nil {
+		return err
+	}
+	self.confirmed = true
+	return nil
+}
+
+// Has a live presence key of this device's member confirm the save's bytes. ErrSidecarActPresence for everything else.
+func (self *Sidecar) checkHarnessSavePresence(ctx context.Context, vaultId Id, saving *harnessSaving) error {
+	saveCtx := ctx
+	ctx, cancel := context.WithCancel(saveCtx)
+	defer cancel()
+	// forgotten as this returns, whatever the answer
+	var nonce harnessSaveNonce
+	rand.Read(nonce[:])
+	var check SidecarPresenceCheck
+	if presence := self.savePresence.Load(); presence != nil {
+		check = (*presence)(ctx, &HarnessSaveStep{Save: saving.save, Accepts: saving.accepts})
+	}
+	authority, identity, own, err := (&ApprovalApprover{sidecar: self}).standing()
+	if err != nil {
+		return err
+	}
+	stop := self.clock.AfterFunc(harnessSaveWait, cancel)
+	defer stop()
+	if _, err := self.presenceCountersignature(harnessSavePurpose, bridge.SignedType_SIGNED_HUMAN_INPUT,
+		harnessSaveBody(nonce, identity.NetworkId, own.MemberId, vaultId, saving), check,
+		approverPresenceKey(authority, identity, own)); err != nil {
+		return err
+	}
+	// an answer can overtake the end of what it was asked for, and of its time
+	if err := saveCtx.Err(); err != nil {
+		return err
+	}
+	if ctx.Err() != nil {
+		return fmt.Errorf("%w: the answer came too late", ErrSidecarActPresence)
+	}
+	return nil
+}
+
+// The version, the question's own bytes, the network, the member and the vault, each fixed in size, then the save's name
+// after its size, then the content.
+func harnessSaveBody(nonce harnessSaveNonce, networkId, memberId, vaultId Id, saving *harnessSaving) []byte {
+	body := append([]byte{harnessSaveVersion}, nonce[:]...)
+	body = append(body, networkId.Bytes()...)
+	body = append(body, memberId.Bytes()...)
+	body = append(body, vaultId.Bytes()...)
+	body = binary.BigEndian.AppendUint32(body, uint32(len(saving.save)))
+	body = append(body, saving.save...)
+	return append(body, saving.content...)
+}
+
+// More runs beside each other than the stored defaults allow.
+func (self HarnessParallelDefaults) raises(from HarnessParallelDefaults) bool {
+	hedges := map[HarnessHedge]int{HarnessHedgeOff: 0, HarnessHedgeAuto: 1, HarnessHedgeOn: 2}
+	starts := map[HarnessWhenBusy]int{HarnessWhenBusyQueue: 0, HarnessWhenBusyAuto: 1, HarnessWhenBusyNew: 2}
+	return hedges[from.Hedge] < hedges[self.Hedge] || starts[from.WhenBusy] < starts[self.WhenBusy]
+}
+
+// More time than the stored defaults allow, for a run or for what an agent may ask for.
+func (self HarnessDeadlineDefaults) raises(from HarnessDeadlineDefaults) bool {
+	return from.DefaultMinutes < self.DefaultMinutes || from.ProposalCapMinutes < self.ProposalCapMinutes
+}

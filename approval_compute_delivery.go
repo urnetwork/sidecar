@@ -35,17 +35,14 @@ type DeliveryReviewApproval struct {
 }
 
 // The ordinary gate verifies the signer, signatures, auth pin, requester,
-// payload and quorum. Only an approval-capable device or the person's
-// presence channel may answer a delivery review, once.
+// payload and quorum. Only an approval-capable device, the person's
+// presence key or the unlock of the asking computer may answer a delivery
+// review, once.
 func deliveryReviewPerson(decision *StoredApprovalDecision) bool {
 	if decision == nil || decision.Decision == nil || decision.Decision.GetUses() > 1 {
 		return false
 	}
-	switch protocol.ApprovalChannel(decision.Decision.GetChannel()) {
-	case protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE:
-		return true
-	}
-	return false
+	return approvalPersonChannel(protocol.ApprovalChannel(decision.Decision.GetChannel()))
 }
 
 // Render the same lines on both devices. Every string in a line is shown

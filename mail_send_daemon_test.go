@@ -72,16 +72,17 @@ func testMailSendDaemonRefused(t *testing.T, when string, response *daemonRpcRes
 	}
 }
 
-// Three methods on a network, none a Confirm one: two reads and a submission the gate holds.
+// Eight methods on a network: five reads, a submission the gate holds, and a person's two own acts, a cancel and mail
+// off, the Confirm ones.
 func TestDaemonMailSendMethodsAreReadsAndASubmission(t *testing.T) {
 	names := []string{}
 	for _, method := range DaemonMailSendMethods(nil) {
 		names = append(names, method.Name)
-		if !method.Network || method.Confirm || method.Handler == nil {
+		if !method.Network || method.Confirm != (method.Name == DaemonMethodMailCancelSend || method.Name == DaemonMethodMailDisable) || method.Handler == nil {
 			t.Errorf("%s: network %t, confirm %t", method.Name, method.Network, method.Confirm)
 		}
 	}
-	if !slices.Equal(names, []string{"mail.check_send", "mail.send_result", "mail.send"}) {
+	if !slices.Equal(names, []string{"mail.outside_sender", "mail.waiting_sends", "mail.other_receivers", "mail.disable", "mail.check_send", "mail.send_result", "mail.cancel_send", "mail.send"}) {
 		t.Errorf("the methods %v", names)
 	}
 }
@@ -99,12 +100,13 @@ func TestDaemonMailSendTakesAThreadAndFilesFromThePerson(t *testing.T) {
 		"a harness's own words":    {func(params *DaemonMailDraftParams) {}, func(ctx context.Context, call *DaemonCall) bool { return true }, false},
 		"a harness's answer":       {func(params *DaemonMailDraftParams) { params.InReplyTo = "a@x.example" }, func(ctx context.Context, call *DaemonCall) bool { return true }, true},
 		"a harness's references":   {func(params *DaemonMailDraftParams) { params.References = []string{"a@x.example"} }, func(ctx context.Context, call *DaemonCall) bool { return true }, true},
+		"a harness's thread":       {func(params *DaemonMailDraftParams) { params.ReplySubject = "Lease" }, func(ctx context.Context, call *DaemonCall) bool { return true }, true},
 		"a harness's draft":        {func(params *DaemonMailDraftParams) { params.DraftId = &draftId }, func(ctx context.Context, call *DaemonCall) bool { return true }, true},
 		"a harness's file":         {func(params *DaemonMailDraftParams) { params.Files = []*MailDraftFile{{Id: NewId()}} }, func(ctx context.Context, call *DaemonCall) bool { return true }, true},
 		"a file of no draft":       {func(params *DaemonMailDraftParams) { params.Files = []*MailDraftFile{nil} }, func(ctx context.Context, call *DaemonCall) bool { return true }, true},
 		"a caller nobody can name": {func(params *DaemonMailDraftParams) { params.InReplyTo = "a@x.example" }, nil, true},
 		"the person's thread": {func(params *DaemonMailDraftParams) {
-			params.InReplyTo, params.References = "b@x.example", []string{"a@x.example"}
+			params.InReplyTo, params.References, params.ReplySubject = "b@x.example", []string{"a@x.example"}, "Lease"
 		}, func(ctx context.Context, call *DaemonCall) bool { return false }, false},
 		"the person's draft's file": {func(params *DaemonMailDraftParams) {
 			params.DraftId, params.Files = &draftId, []*MailDraftFile{{Id: NewId()}}
@@ -137,7 +139,7 @@ func TestDaemonMailSendTakesAThreadAndFilesFromThePerson(t *testing.T) {
 			t.Errorf("%s: %d checked and %d sent", name, len(checked), len(sent))
 			continue
 		}
-		if !c.refused && (sent[0].InReplyTo != params.InReplyTo || !slices.Equal(sent[0].References, params.References) || len(sent[0].Files) != len(params.Files)) {
+		if !c.refused && (sent[0].InReplyTo != params.InReplyTo || sent[0].ReplySubject != params.ReplySubject || !slices.Equal(sent[0].References, params.References) || len(sent[0].Files) != len(params.Files)) {
 			t.Errorf("%s was sent as %+v", name, sent[0])
 		}
 	}

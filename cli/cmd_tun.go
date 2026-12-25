@@ -23,7 +23,7 @@
 // Readable addresses and prefixes reach the person's terminal only; the daemon's logs name the network's id alone
 // (I-13).
 
-package main
+package cli
 
 import (
 	"context"
@@ -126,6 +126,7 @@ func urTunDaemonMethods(bridges *urBridgeDaemon) []*sidecar.DaemonMethod {
 		{
 			Name:    urMethodTunUp,
 			Network: true,
+			Confirm: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				params := &urTunParams{}
 				if err := decodeUrParams(call, params); err != nil {
@@ -139,7 +140,8 @@ func urTunDaemonMethods(bridges *urBridgeDaemon) []*sidecar.DaemonMethod {
 			},
 		},
 		{
-			Name: urMethodTunDown,
+			Name:    urMethodTunDown,
+			Confirm: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				return &urTunDownReply{Down: bridges.tunDown()}, nil
 			},
@@ -253,7 +255,7 @@ func runUrTunUp(ctx context.Context, cli *urCli, params *urTunParams) error {
 		return errUrTunPlatform
 	}
 	status := &urTunStatus{}
-	if err := cli.callDaemon(ctx, urMethodTunUp, params, false, status); err != nil {
+	if err := cli.callDaemon(ctx, urMethodTunUp, params, true, status); err != nil {
 		return err
 	}
 	printUrTunStatus(cli, status)
@@ -263,7 +265,7 @@ func runUrTunUp(ctx context.Context, cli *urCli, params *urTunParams) error {
 // Asks the daemon to end the tun.
 func runUrTunDown(ctx context.Context, cli *urCli) error {
 	reply := &urTunDownReply{}
-	if err := cli.callDaemon(ctx, urMethodTunDown, nil, false, reply); err != nil {
+	if err := cli.callDaemon(ctx, urMethodTunDown, nil, true, reply); err != nil {
 		return err
 	}
 	if reply.Down {
