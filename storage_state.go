@@ -87,6 +87,9 @@ type StorageStateRecord struct {
 	// The network store this device held went whole to the device its log names: it stays open to give what is left of
 	// it and to say where it went, and it is no store in use (storage_migrate_whole_across.go).
 	StoreLeft bool `json:"store_left,omitempty"`
+	// The network store in use is this device's own island, become it in place for another device to take over
+	// (storage_give_island.go). An app's or a browser's opens its store by it before its log is read.
+	IslandGiven bool `json:"island_given,omitempty"`
 	// The network store of another device's that this device's clients left for the hosted one while it moves up, until
 	// that move is over (storage_follow.go).
 	StoreFollowed *storageStateStoreRef `json:"store_followed,omitempty"`
@@ -293,6 +296,25 @@ func (self *StorageStateRecord) clone() *StorageStateRecord {
 		record.Format2 = &format2
 	}
 	return &record
+}
+
+// Notes what the store in use, previous until now, becoming inUse says of an island given to another device: given where
+// the island becomes the network's store in place and its log does not name this device. It is over once the store is an
+// island again or another one is in use.
+func (self *StorageStateRecord) noteIslandGiven(previous storageStateStoreRef, inUse storageStateStoreRef, given bool) {
+	inPlace := previous.HolderId != nil && inUse.HolderId != nil && *previous.HolderId == *inUse.HolderId
+	if !inPlace || inUse.Mode != StorageModeNetwork {
+		if self.IslandGiven && inPlace && inUse.Mode == StorageModeIsland {
+			// the mode last read is the network's: a start before api answers again would take the island for that store
+			holderId := *inUse.HolderId
+			self.LastMode, self.LastHolderId, self.LastHolder = string(StorageModeIsland), &holderId, ""
+		}
+		self.IslandGiven = false
+		return
+	}
+	if previous.Mode == StorageModeIsland {
+		self.IslandGiven = given
+	}
 }
 
 // A copy, nil for none.

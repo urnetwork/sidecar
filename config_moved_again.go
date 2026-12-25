@@ -16,7 +16,8 @@ import (
 )
 
 // An act that ends repo admins, not signed yet: the removal of devices, or a change of roles, which ends those whom the
-// policy, or a Team record's rule, made admins by their role.
+// policy, or a Team record's rule, made admins by their role, and in a Team's record or directory those by a
+// row of their own.
 type configMovedEnd struct {
 	// the devices it removes, none for a change of roles, and the member it removes with them, nil for devices alone
 	removedIds      []Id
@@ -97,11 +98,15 @@ func (self *ConfigState) movedRepoIds() []Id {
 }
 
 // The position at which sidecarId stopped administering the repo by its row there, or was revoked or parked; 0 where the
-// log names none, as for a device that still stands, one suspended, or one the policy or its member's role made an admin
-// until they changed.
+// log names none, as for a device that still stands, one suspended, one the policy or its member's role made an admin
+// until they changed, or one whose own row in the Team's record or directory ended with that role.
 func (self *ConfigState) movedAdminEnd(repoId Id, sidecarId Id) uint64 {
 	device := self.SidecarRow(sidecarId)
 	end := max(device.GetRevokedAt(), device.GetParkedAt())
+	if self.movedRowAt(repoId, sidecarId) != 0 {
+		// a row filed again since: what removed the one before it ended nothing
+		return end
+	}
 	if acl, err := self.Acl(); err == nil {
 		for _, admin := range acl.Repo(repoId).GetAdmins() {
 			if bytes.Equal(admin.GetSidecarId(), sidecarId.Bytes()) {
@@ -110,6 +115,37 @@ func (self *ConfigState) movedAdminEnd(repoId Id, sidecarId Id) uint64 {
 		}
 	}
 	return end
+}
+
+// The position of the row that names sidecarId an admin of the repo and that nothing removed, whether or not it counts
+// now, 0 for none.
+func (self *ConfigState) movedRowAt(repoId Id, sidecarId Id) uint64 {
+	acl, err := self.Acl()
+	if err != nil {
+		return 0
+	}
+	for _, admin := range acl.Repo(repoId).GetAdmins() {
+		if AclRepoAdminStands(admin) && bytes.Equal(admin.GetSidecarId(), sidecarId.Bytes()) {
+			return admin.GetAt()
+		}
+	}
+	return 0
+}
+
+// Whether the newest base passed the end of sidecarId, which administers the repo no more: such an end holds no other
+// base, since nothing is left to keep. The rows give no position to the end of one that is not removed and counts no
+// more, as the Team record's maker's once their role ended, but the state at that base says whether it counted there.
+// False where nothing tells, as for one that the policy or its member's role alone made an admin.
+func (self *ConfigState) movedEndPassed(repoId Id, sidecarId Id) bool {
+	base := self.Base().GetVersion()
+	if end := self.movedAdminEnd(repoId, sidecarId); end != 0 {
+		return end <= base
+	}
+	if rowAt := self.movedRowAt(repoId, sidecarId); rowAt == 0 || base <= rowAt {
+		return false
+	}
+	at, err := self.StateAt(self.pinAt(base))
+	return err == nil && !EvsRepoAdminStands(at, repoId, sidecarId)
 }
 
 // The newest position at which any device was revoked or parked.
@@ -121,13 +157,16 @@ func (self *ConfigState) newestDeviceEnd() uint64 {
 	return newest
 }
 
-// The newest end of whoever signed what is owed in the repo, 0 where the log names none.
-func (self *ConfigState) movedOwedEnd(repoId Id, owed []*EvsMovedOwed) uint64 {
-	newest := uint64(0)
+// Whoever signed what is owed in the repo, and their newest end, 0 where the log names none.
+func (self *ConfigState) movedOwedEnd(repoId Id, owed []*EvsMovedOwed) ([]Id, uint64) {
+	signerIds, newest := []Id{}, uint64(0)
 	for _, ref := range owed {
+		if !slices.Contains(signerIds, ref.SignerId) {
+			signerIds = append(signerIds, ref.SignerId)
+		}
 		newest = max(newest, self.movedAdminEnd(repoId, ref.SignerId))
 	}
-	return newest
+	return signerIds, newest
 }
 
 // The newest position at which any device was revoked or parked or a RepoAdmin of the repo removed: whoever signed a

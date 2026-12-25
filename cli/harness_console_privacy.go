@@ -275,6 +275,11 @@ func (self *urHarnessConsoleInputView) submitPrivate() {
 	edit := self.lifetime.private
 	owner := self.privacy
 	if edit.result != "" {
+		if int(self.frame.review.next.Load()) != len(self.frame.privateText) {
+			// an Enter typed while the redaction ran, or on a page before the last, closes nothing the person has not read
+			self.frame.hint = "Page Down to read each place it went · Esc Close"
+			return
+		}
 		self.endPrivate(edit.done)
 		return
 	}

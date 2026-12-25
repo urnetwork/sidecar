@@ -109,6 +109,9 @@ type SidecarStorageState struct {
 	NotOpen string
 	// The holder answered within Storage.HolderRetryInterval.
 	HolderReachable bool
+	// The holder neither answered nor failed a dial since this device started, so that it does not read reachable says
+	// nothing of it yet.
+	HolderUnasked bool
 	// Local content outside the current store, which the migration bar shows; 0: no bar.
 	MigrationBytes int64
 	// Migrations listed (5.8's storage.migrations), the bar's count.
@@ -292,6 +295,9 @@ func (self *Sidecar) StorageStatus() *SidecarStorageState {
 	for _, entry := range sources {
 		entry.source(state)
 	}
+	if state.HolderId != nil && !state.HolderThis && !state.HolderReachable && storageStatusHolderAsked != nil {
+		state.HolderUnasked = !storageStatusHolderAsked(self, *state.HolderId)
+	}
 	return state
 }
 
@@ -336,11 +342,13 @@ func (self *Sidecar) storageBaseState() *SidecarStorageState {
 		kept := record.StoreInUse
 		state.takesLeft = state.HolderThis && mode == StorageModeNetwork && kept != nil && kept.Mode == mode && record.beganOwnStore(kept.GenesisSha256)
 	}
-	if mode == StorageModeIsland && self.storagePhone() {
+	// a phone or a browser holds a network store only as its own island on the way to another device
+	ownIsland := mode == StorageModeIsland || mode == StorageModeNetwork && state.HolderThis
+	if ownIsland && self.storagePhone() {
 		state.Backup = self.storageBackupOn()
 		state.BackupRecovery = state.HolderThis && self.recoveryCodeBound()
 	}
-	if mode == StorageModeIsland && sidecarSettingsLeg == sidecarLegWorker {
+	if ownIsland && sidecarSettingsLeg == sidecarLegWorker {
 		state.Clearable = true
 	}
 	return state

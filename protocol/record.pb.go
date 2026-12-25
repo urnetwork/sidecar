@@ -10418,10 +10418,12 @@ func (x *RedactedBody) GetReasoningDropped() bool {
 
 type RedactionConfirmBody struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	DecisionIds   [][]byte               `protobuf:"bytes,1,rep,name=decision_ids,json=decisionIds,proto3" json:"decision_ids,omitempty"` // <= 256 redaction entries this holder applies to all it writes after this
-	ErasureIds    [][]byte               `protobuf:"bytes,2,rep,name=erasure_ids,json=erasureIds,proto3" json:"erasure_ids,omitempty"`    // <= 256 reason-5 erasures no copy this holder keeps outlives
-	Sweeps        []*RedactionSweep      `protobuf:"bytes,3,rep,name=sweeps,proto3" json:"sweeps,omitempty"`                              // <= 64, by the device that rewrote
-	FullIds       [][]byte               `protobuf:"bytes,4,rep,name=full_ids,json=fullIds,proto3" json:"full_ids,omitempty"`             // <= 256 redaction entries this holder's list has no room for, so it cannot apply
+	DecisionIds   [][]byte               `protobuf:"bytes,1,rep,name=decision_ids,json=decisionIds,proto3" json:"decision_ids,omitempty"`     // <= 256 redaction entries this holder applies to all it writes after this
+	ErasureIds    [][]byte               `protobuf:"bytes,2,rep,name=erasure_ids,json=erasureIds,proto3" json:"erasure_ids,omitempty"`        // <= 256 reason-5 erasures no copy this holder keeps outlives
+	Sweeps        []*RedactionSweep      `protobuf:"bytes,3,rep,name=sweeps,proto3" json:"sweeps,omitempty"`                                  // <= 64, by the device that rewrote
+	FullIds       [][]byte               `protobuf:"bytes,4,rep,name=full_ids,json=fullIds,proto3" json:"full_ids,omitempty"`                 // <= 256 redaction entries this holder's list has no room for, so it cannot apply
+	RulesVersion  uint32                 `protobuf:"varint,5,opt,name=rules_version,json=rulesVersion,proto3" json:"rules_version,omitempty"` // the detector's rules this holder looked all of the history through with; 0 = says nothing
+	RulesReadMs   int64                  `protobuf:"varint,6,opt,name=rules_read_ms,json=rulesReadMs,proto3" json:"rules_read_ms,omitempty"`  // evs's time up to which it had read every push then
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -10482,6 +10484,20 @@ func (x *RedactionConfirmBody) GetFullIds() [][]byte {
 		return x.FullIds
 	}
 	return nil
+}
+
+func (x *RedactionConfirmBody) GetRulesVersion() uint32 {
+	if x != nil {
+		return x.RulesVersion
+	}
+	return 0
+}
+
+func (x *RedactionConfirmBody) GetRulesReadMs() int64 {
+	if x != nil {
+		return x.RulesReadMs
+	}
+	return 0
 }
 
 type RedactionSweep struct {
@@ -11593,13 +11609,15 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\n" +
 	"erasure_id\x18\x04 \x01(\fR\terasureId\x123\n" +
 	"\x05first\x18\x05 \x01(\v2\x1d.urnetwork.sidecar.ContentRefR\x05first\x12+\n" +
-	"\x11reasoning_dropped\x18\x06 \x01(\bR\x10reasoningDropped\"\xb0\x01\n" +
+	"\x11reasoning_dropped\x18\x06 \x01(\bR\x10reasoningDropped\"\xf9\x01\n" +
 	"\x14RedactionConfirmBody\x12!\n" +
 	"\fdecision_ids\x18\x01 \x03(\fR\vdecisionIds\x12\x1f\n" +
 	"\verasure_ids\x18\x02 \x03(\fR\n" +
 	"erasureIds\x129\n" +
 	"\x06sweeps\x18\x03 \x03(\v2!.urnetwork.sidecar.RedactionSweepR\x06sweeps\x12\x19\n" +
-	"\bfull_ids\x18\x04 \x03(\fR\afullIds\"\xd6\x01\n" +
+	"\bfull_ids\x18\x04 \x03(\fR\afullIds\x12#\n" +
+	"\rrules_version\x18\x05 \x01(\rR\frulesVersion\x12\"\n" +
+	"\rrules_read_ms\x18\x06 \x01(\x03R\vrulesReadMs\"\xd6\x01\n" +
 	"\x0eRedactionSweep\x12\x1f\n" +
 	"\vdecision_id\x18\x01 \x01(\fR\n" +
 	"decisionId\x12\x1f\n" +

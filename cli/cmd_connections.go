@@ -4,9 +4,13 @@
 //
 //	ur connections ls [--json]
 //	    label, service, account, features and scopes, state, route, when it was connected and its refresh token last
-//	    written: never a token, a subject or a client
+//	    written: never a token, a subject or a client; then each connection a lost device could read, which the person
+//	    replaces with ur connect <label> --replace or keeps (connections.replace.ls, §25.7's A lost device)
 //	ur connections show <label> [--json]
 //	    the same for one connection
+//	ur connections keep <label>
+//	    the person's answer that a connection a lost device could read need not be replaced, confirmed on /dev/tty: ur no
+//	    longer lists it to replace on this device (connections.replace.dismiss)
 //	ur disconnect <label>
 //	    what disconnecting does shown first (connections.disconnect.plan): the calendar links that name the connection,
 //	    which go with it, then how each of its tokens ends and the provider's pages where the person removes the app;
@@ -36,7 +40,8 @@ import (
 
 // ur connections's forms.
 const urConnectionsUsage = "  ur connections ls [--json] [--network=<net>]\n" +
-	"  ur connections show <label> [--json] [--network=<net>]"
+	"  ur connections show <label> [--json] [--network=<net>]\n" +
+	"  ur connections keep <label> [--network=<net>]"
 
 // The person answered other than yes.
 var errUrDisconnectNotDone = errors.New("not disconnected: the connection stands")
@@ -62,6 +67,9 @@ func init() {
 func runUrConnections(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	network := urOptionString(options, "--network")
 	jsonOut := urOptionBool(options, "--json")
+	if urOptionBool(options, "keep") {
+		return runUrConnectionsKeep(ctx, cli, network, urOptionString(options, "<label>"))
+	}
 	if urOptionBool(options, "show") {
 		view := &sidecar.ConnectionView{}
 		if err := callUrConnections(ctx, cli, sidecar.DaemonMethodConnectionsShow, &sidecar.DaemonConnectionLabelParams{Network: network,
@@ -95,6 +103,50 @@ func runUrConnections(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		cli.printf("%-12s %s  %s  %s  %s  egress %s\n", sidecar.HarnessSanitizeLine(view.Label), sidecar.HarnessSanitizeLine(view.Service),
 			sidecar.HarnessSanitizeLine(view.Account), urConnectionState(view), strings.Join(on, ","), view.Egress)
 	}
+	printUrConnectionsToReplace(ctx, cli, network)
+	return nil
+}
+
+// Each connection a lost device could read, after the list, which stands without them: what they are is told on stderr
+// where they do not read.
+func printUrConnectionsToReplace(ctx context.Context, cli *urCli, network string) {
+	offers := []*sidecar.ConnectionReplaceOffer{}
+	if err := callUrConnections(ctx, cli, sidecar.DaemonMethodConnectionsReplaceLs, &sidecar.DaemonConnectionsParams{Network: network}, false, &offers); err != nil {
+		fmt.Fprintf(cli.stderr, "ur connections: whether a lost device could read one is not known: %s\n", sidecar.HarnessSanitizeLine(err.Error()))
+		return
+	}
+	shown := map[sidecar.Id]bool{}
+	for _, offer := range offers {
+		if shown[offer.RepoId] {
+			// two lost devices could read it, and one replacement answers both
+			continue
+		}
+		shown[offer.RepoId] = true
+		label := sidecar.HarnessSanitizeLine(offer.Label)
+		again := ""
+		if offer.Renewed {
+			again = ", and it was signed in to again since"
+		}
+		cli.printf("%-12s a device you removed could read it%s: ur connect %s --replace, or ur connections keep %s\n", label, again, label, label)
+	}
+}
+
+// ur connections keep: the person's yes, then the offers of the connection ended on this device.
+func runUrConnectionsKeep(ctx context.Context, cli *urCli, network string, label string) error {
+	yes, err := confirmOnTty(cli, fmt.Sprintf("Keep the connection %s as it is? A device you removed may still use its sign-in until that lapses.",
+		sidecar.HarnessSanitizeLine(label)))
+	if err != nil {
+		return err
+	}
+	if !yes {
+		return errUrConnectNotChanged
+	}
+	dismissed := &sidecar.DaemonConnectionDismissed{}
+	if err := callUrConnections(ctx, cli, sidecar.DaemonMethodConnectionsReplaceDismiss, &sidecar.DaemonConnectionLabelParams{Network: network,
+		Label: label}, true, dismissed); err != nil {
+		return err
+	}
+	cli.printf("kept        %s\n", sidecar.HarnessSanitizeLine(dismissed.Label))
 	return nil
 }
 

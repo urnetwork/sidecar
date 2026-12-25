@@ -75,6 +75,9 @@ type AgentsClientArgs struct {
 	AgentId func(label string) (Id, error)
 	// Whether AgentRevoke tombstoned an agent's subkey on this sidecar (Sidecar.AgentRevoked): its card retires.
 	AgentRevoked func(agentId Id) (bool, error)
+	// This device's clock against api's (Sidecar.DeviceClockSkew), beside the measure a daemon installs for its process,
+	// which an app has none of: no card retires for idleness while either is wrong. Nil measures nothing.
+	ClockSkew func() DeviceClockSkew
 	// The client name the config gives a sidecar, "" for none (§7.7): a view's host.
 	HostName func(sidecarId Id) string
 	// Nil where the network's agent_repos feature is on; else the prompt's *AuthFeatureRequiredError
@@ -171,7 +174,7 @@ func NewAgentsClient(args *AgentsClientArgs) (*AgentsClient, error) {
 
 // Registers the client on every Sidecar of a compute leg, and has it land what its outbox still holds, and retire what
 // ended, once the network's authority is installed, the first time after a start that the store opens and the repos are
-// reached.
+// reached. An agent's registration that ends has its card retire at once.
 func init() {
 	registerComputeComponent(agentsComponentName, newSidecarAgentsRunning, nil)
 	registerSidecarEntryListener(func(sidecar *Sidecar, entry *SidecarAuthorityEntry) {
@@ -180,6 +183,11 @@ func init() {
 		}
 		if client, err := sidecar.AgentsClient(); err == nil {
 			client.wakeOutbox()
+			client.wakeRetire()
+		}
+	})
+	registerSidecarAgentRevokeListener(func(sidecar *Sidecar) {
+		if client, err := sidecar.AgentsClient(); err == nil {
 			client.wakeRetire()
 		}
 	})
@@ -259,6 +267,7 @@ func newSidecarAgents(sidecar *Sidecar) (*AgentsClient, error) {
 		},
 		AgentId:      sidecar.ResolveAgentId,
 		AgentRevoked: sidecar.AgentRevoked,
+		ClockSkew:    sidecar.DeviceClockSkew,
 		HostName:     agentsHostNames(sidecar),
 		FeatureCheck: func() error {
 			return sidecar.CheckAuthFeature(AuthFeatureAgentRepos)
@@ -1016,11 +1025,53 @@ func (self *AgentsClient) stillIdle(ctx context.Context, place *agentsPlace) fun
 		if err != nil {
 			return err
 		}
-		if !idle {
+		if !idle || self.clockWrong() {
+			// a clock measured wrong since the pass began, as by the pass's own reads, says of no agent that it is idle
 			return errAgentCardLive
 		}
 		return nil
 	}
+}
+
+// Has the card at name stand again where it retired while its agent worked on: a device that was away for
+// SkillSettings.RetireAfterIdle comes back with its sessions open, and a harness that starts a session after so long
+// registered its agent before. What Register does for an agent that starts again (§20.5), for one that does not.
+// ErrAgentCardAbsent where no card of this sidecar's own agent is there, or AgentRevoke ended its registration. agentId
+// is the agent's where the caller knows it, else zero.
+func (self *AgentsClient) standAgain(ctx context.Context, name AgentName, agentId Id) error {
+	place, err := self.placeWithRepo()
+	if err != nil {
+		return err
+	}
+	var moved error
+	for range max(self.settings.CardWriteAttemptCount, 1) {
+		read, err := self.readCard(ctx, place, name)
+		if err != nil {
+			return err
+		}
+		if read.Card == nil || read.Card.Person() || read.Card.SidecarId != place.sidecarId ||
+			(agentId != (Id{}) && read.Card.AgentId != agentId) {
+			return fmt.Errorf("%w: %s", ErrAgentCardAbsent, name)
+		}
+		if !read.Card.IsRetired() {
+			return nil
+		}
+		if self.args.AgentRevoked != nil {
+			revoked, err := self.args.AgentRevoked(read.Card.AgentId)
+			if err != nil {
+				return err
+			}
+			if revoked {
+				return fmt.Errorf("%w: %s's registration ended", ErrAgentCardAbsent, name)
+			}
+		}
+		standing := *read.Card
+		standing.Retired = time.Time{}
+		if _, moved = self.writeCard(ctx, place, &standing, read.Newest); !agentsWriteConflict(moved) {
+			return moved
+		}
+	}
+	return moved
 }
 
 // Whether a name may be taken by an agent whose card is not the one standing there: the card is retired, and has been

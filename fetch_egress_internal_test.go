@@ -278,6 +278,29 @@ func TestEgressSidecarParts(t *testing.T) {
 	closeFetchComponent(component)
 }
 
+// What a lookup's refusal tells CONN's seam of the exit: silent, or answered with no address. The others keep their names,
+// and the egress's own code stays readable beneath each.
+func TestServiceEgressLookupErrors(t *testing.T) {
+	for _, c := range []struct {
+		code  SidecarEgressCode
+		cause error
+		want  error
+	}{
+		{code: SidecarEgressCodeTimeout, cause: ErrSidecarEgressExitSilent, want: ErrServiceEgressExitSilent},
+		{code: SidecarEgressCodeUnreachable, cause: ErrSidecarEgressExitSilent, want: ErrServiceEgressExitSilent},
+		{code: SidecarEgressCodeTimeout, want: ErrServiceEgressUnresolved},
+		{code: SidecarEgressCodeUnreachable, want: ErrServiceEgressUnresolved},
+		{code: SidecarEgressCodeNoSuchHost, want: ErrServiceEgressUnresolved},
+		{code: SidecarEgressCodeAddressRefused, want: ErrServiceEgressAddressRefused},
+		{code: SidecarEgressCodeUnavailable, want: ErrServiceEgressUnavailable},
+	} {
+		err := sidecarServiceEgressLookupError(sidecarEgressRefusal(c.code, c.cause, "planted"))
+		if !errors.Is(err, c.want) || SidecarEgressCodeOf(err) != c.code || serviceExitAnswered(err) != (c.want == ErrServiceEgressUnresolved || c.want == ErrServiceEgressAddressRefused) {
+			t.Errorf("%s with %v: %v", c.code, c.cause, err)
+		}
+	}
+}
+
 // Links that open nothing.
 type testEgressNoLinks struct{}
 

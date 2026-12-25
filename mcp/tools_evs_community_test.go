@@ -13,6 +13,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -67,6 +68,25 @@ func testWantHolderOffline(t *testing.T, response *testMcpResponse, want *McpHol
 	}
 	if path != "" && (strings.Contains(response.Error.Message, path) || strings.Contains(string(response.Error.Data), path)) {
 		t.Errorf("the refusal names the path: %s %s", response.Error.Message, response.Error.Data)
+	}
+}
+
+// A repo that a move has not brought to the hosted store yet is said to be moving, not to be with a device that is
+// offline, by an evs tool and by any other call: the person would wait for a device that is there, or start it again.
+func TestMcpHolderOfflineSaysThatARepoIsStillMoving(t *testing.T) {
+	holderId := sidecar.NewId()
+	for _, moving := range []bool{false, true} {
+		err := fmt.Errorf("reading: %w", &sidecar.EvsHolderOfflineError{HolderId: holderId, Holder: "nas", Moving: moving})
+		for _, told := range []error{mcpEvsError(err), mcpWireError(err)} {
+			var refusal *McpError
+			message := told.Error()
+			if errors.As(told, &refusal) && (refusal.Code != McpCodeUnavailable || !refusal.Retryable || refusal.Offline == nil) {
+				t.Errorf("moving %t: %+v", moving, refusal)
+			}
+			if !strings.Contains(message, sidecar.EvsHolderOfflineCode) || strings.Contains(message, "still moving") != moving || strings.Contains(message, "is offline") == moving {
+				t.Errorf("moving %t is told as %q", moving, message)
+			}
+		}
 	}
 }
 

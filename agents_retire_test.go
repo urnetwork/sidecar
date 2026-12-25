@@ -1,13 +1,15 @@
 //go:build !ios_extension && !sidecar_http && !js
 
 // The retirement of ended agents' cards that a Sidecar runs by itself (agents_retire.go, DESIGN-COMPUTE §20.5): what is
-// retired and what is not, a card that fails beside others, an agent that runs again meanwhile, and a wrong clock.
+// retired and what is not, a card that fails beside others or that a list has no room for, an agent that runs again
+// meanwhile, a wrong clock, and a registration that ends.
 
 package sidecar
 
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -239,6 +241,111 @@ func TestWrongClockRetiresNoIdleAgent(t *testing.T) {
 	}
 	if names := world.standingNames(laptop); len(names) != 0 {
 		t.Fatalf("a device whose clock is right left %q", names)
+	}
+}
+
+// A repo that tells a test of each status it is asked for, first.
+type testAgentsStatusHeardRepo struct {
+	AgentsRepoAccess
+	heard func()
+}
+
+// Tells of a status before it answers.
+func (self *testAgentsStatusHeardRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
+	if strings.HasPrefix(args.Path, agentStatusDirectory+"/") {
+		self.heard()
+	}
+	return self.AgentsRepoAccess.History(ctx, args)
+}
+
+// A daemon that just started has measured no clock yet, and its first reads do: found wrong by then, it retires no one
+// for idleness.
+func TestClockFoundWrongInAPassRetiresNoIdleAgent(t *testing.T) {
+	world := newTestAgentRetireWorld(t)
+	laptop := world.client(world.laptop)
+	world.registerAll(laptop, "at-work")
+	defer SetDeviceClockSkewSource(nil)
+	access := laptop.args.Repo
+	laptop.args.Repo = func(repoId Id) AgentsRepoAccess {
+		return &testAgentsStatusHeardRepo{AgentsRepoAccess: access(repoId), heard: func() {
+			SetDeviceClockSkewSource(testDeviceClockSource{Known: true, Wrong: true, DeviceAheadMillis: world.settings.RetireAfterIdle.Milliseconds()})
+		}}
+	}
+	world.timers.Sleep(world.settings.RetireAfterIdle)
+	if err := laptop.retireEnded(world.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if names := world.standingNames(laptop); !slices.Equal(names, []string{"at-work"}) {
+		t.Fatalf("a device a month fast, found so in its first pass, left %q", names)
+	}
+}
+
+// AgentRevoke has the agent's card retire now, not at the next day's check: the person who ended the registration is told
+// that it does, and until then every device shows the agent and sends it messages.
+func TestAgentRevokeHasTheCardRetire(t *testing.T) {
+	core, _, _ := newAgentTestSidecar(t)
+	core.compute.Store(newSidecarComputeComponents(core, []*sidecarComputeRegistration{
+		newSidecarComputeRegistration(agentsComponentName, newSidecarAgents, nil)}))
+	client, err := core.AgentsClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentId, err := core.ResolveAgentId("fix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-client.retireWake:
+		t.Fatal("a registration that stands has its card retire")
+	default:
+	}
+	if err := core.AgentRevoke(agentId); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-client.retireWake:
+	default:
+		t.Fatal("the ended registration's card waits for the next check")
+	}
+}
+
+// An app has no daemon to measure its device's clock: its Sidecar's own api calls do, and one they find wrong retires no
+// one for idleness either.
+func TestWrongClockAnAppMeasuresRetiresNoIdleAgent(t *testing.T) {
+	world := newTestAgentRetireWorld(t)
+	laptop := world.client(world.laptop)
+	world.registerAll(laptop, "at-work")
+	world.timers.Sleep(world.settings.RetireAfterIdle)
+	skew := DeviceClockSkew{Known: true, Wrong: true, DeviceAheadMillis: world.settings.RetireAfterIdle.Milliseconds()}
+	laptop.args.ClockSkew = func() DeviceClockSkew { return skew }
+	if err := laptop.retireEnded(world.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if names := world.standingNames(laptop); !slices.Equal(names, []string{"at-work"}) {
+		t.Fatalf("an app a month fast left %q", names)
+	}
+	skew = DeviceClockSkew{Known: true}
+	if err := laptop.retireEnded(world.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if names := world.standingNames(laptop); len(names) != 0 {
+		t.Fatalf("an app whose clock is right left %q", names)
+	}
+	// the client of every Sidecar has its Sidecar's measure
+	core, clocks := testComputeSidecar(), newTestApiClockWorld(t, world.settings.RetireAfterIdle)
+	core.sidecarApi = clocks.api
+	client, err := newSidecarAgents(core)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if client.clockWrong() {
+		t.Fatal("a clock that nothing measured is wrong")
+	}
+	if err := clocks.api.RemoveClient(world.ctx, NewId()); err != nil {
+		t.Fatal(err)
+	}
+	if !client.clockWrong() {
+		t.Fatal("a Sidecar's agents are not told that api finds its clock wrong")
 	}
 }
 

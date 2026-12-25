@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net/http"
 	"slices"
@@ -165,6 +166,9 @@ func TestMigrateWholeTakesTheImportTheStoreBeforeKept(t *testing.T) {
 	mover := world.token
 	world.token = former
 	requireRefusal(t, world.take(&protocol.EvsMigrateRequest{Imported: kept}), http.StatusForbidden, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+	if _, err := world.cluster.Head(world.ctx, ReseedImportKey(repoId)); !errors.Is(err, sidecar.ErrBlobNotFound) {
+		t.Errorf("a refused import was kept: %v", err)
+	}
 	world.token = mover
 	for range 2 {
 		if response := world.take(&protocol.EvsMigrateRequest{Imported: kept}); response.Code != http.StatusOK {
@@ -179,5 +183,41 @@ func TestMigrateWholeTakesTheImportTheStoreBeforeKept(t *testing.T) {
 	held := &protocol.EvsImported{}
 	if data, err := io.ReadAll(object.Body); err != nil || proto.Unmarshal(data, held) != nil || !proto.Equal(held, kept) {
 		t.Fatalf("the import kept is not the one carried: %v", err)
+	}
+}
+
+// evs may stand behind the log its driver signed at, as after a restart. An import signed past where it stands is answered
+// for another try, never refused: a whole move takes a refusal for the last word on an import, and leaves it behind.
+func TestMigrateWaitsForTheLogOfAnImport(t *testing.T) {
+	for _, whole := range []bool{false, true} {
+		world := newMergeArrivalFixture(t)
+		check := world.check
+		if whole {
+			world.wholeArriving()
+			world.bindWhole("/migrate?migration="+sidecar.EvsKeyId(world.migrationId), 1)
+		} else {
+			world.requireCommitted(world.take(world.sourceOnlyPush(check.refId, 0, sidecar.EvsChainStart(check.repoId, check.refId))), 1)
+			world.requireCommitted(world.take(&protocol.EvsMigrateRequest{Moved: world.fileBoundary(world.genesis[:])}), 1)
+		}
+		start := sidecar.EvsChainStart(check.repoId, check.refId)
+		sign := func(pin *bridge.AuthPin) *protocol.EvsImported {
+			t.Helper()
+			imported, err := sidecar.SignEvsImported(checkTestSign(check.otherKey, world.adminId), check.repoId, pin, &sidecar.EvsImportedArgs{
+				MigrationId: world.migrationId, SourceGenesisSha256: world.genesis[:], ExportTime: world.clock.Now().Add(-24 * time.Hour),
+				Refs: append(binary.BigEndian.AppendUint64(check.refId.Bytes(), 1), start[:]...),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return imported
+		}
+		ahead := proto.Clone(check.auth.Pin()).(*bridge.AuthPin)
+		ahead.Version += 1
+		if response := world.take(&protocol.EvsMigrateRequest{Imported: sign(ahead)}); response.Code != http.StatusServiceUnavailable {
+			t.Errorf("a whole move %t: an import signed past evs's log: %d %s", whole, response.Code, response.Body.String())
+		}
+		if response := world.take(&protocol.EvsMigrateRequest{Imported: sign(check.auth.Pin())}); response.Code != http.StatusOK {
+			t.Errorf("a whole move %t: an import signed where evs stands: %d %s", whole, response.Code, response.Body.String())
+		}
 	}
 }

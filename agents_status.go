@@ -26,6 +26,8 @@
 //	again     a note whose write fails is written a StatusMinInterval later unless a newer one came, since an agent that
 //	          waits sends no other. One that lost a versionless race is, only where the Harness measures its run's
 //	          state anew for the write. Neither is once it is OfflineAfter old, when it would read offline anyway
+//	retired   an agent that works on after its card retired (agents_retire.go), its device away for so long or its
+//	          harness not started, has the card stand again with its next status (AgentsClient.standAgain)
 //	read      held to the card's own sidecar as cards are (agentsReaderCheck): the newest version that sidecar
 //	          pushed, every other passed over and alarmed once a push; a status older than SkillSettings.OfflineAfter
 //	          reads offline, the clearly intended reading of "whose sidecar holds no live client", since no reader sees
@@ -1135,7 +1137,8 @@ func (self *AgentStatusWriter) writesAgainWithLock(line *agentStatusLine, job *a
 	return self.clock.Now().Sub(job.status.Updated) < self.settings.OfflineAfter
 }
 
-// One job: the registration first where the agent has no card, then the status, then a mechanical summary.
+// One job: the registration first where the agent has no card, or its retired card set standing, then the status, then a
+// mechanical summary.
 func (self *AgentStatusWriter) write(job *agentStatusJob) error {
 	ctx := self.ctx
 	client, err := self.client()
@@ -1191,9 +1194,14 @@ func (self *AgentStatusWriter) write(job *agentStatusJob) error {
 		return err
 	}
 	err = putStatus()
-	if errors.Is(err, ErrAgentCardAbsent) && job.register != nil {
-		if _, registerErr := client.Register(ctx, job.register); registerErr != nil {
-			return registerErr
+	if errors.Is(err, ErrAgentCardAbsent) {
+		if job.register != nil {
+			_, err = client.Register(ctx, job.register)
+		} else {
+			err = client.standAgain(ctx, job.name, write.agentId)
+		}
+		if err != nil {
+			return err
 		}
 		err = putStatus()
 	}

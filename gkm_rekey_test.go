@@ -488,6 +488,39 @@ func TestEvsRekeyStoppedBeforeARemovalBeginsAnewAtItsGeneration(t *testing.T) {
 	}
 }
 
+// A reader removed while the job runs, after its first push or after its last: the job does not end at the generation
+// that reader holds, but begins its scope anew at the one the removal made, and finds current what it wrote since.
+func TestEvsRekeyRemovalAsItRunsBeginsAnewAtItsGeneration(t *testing.T) {
+	// EnsureWritable's calls: the job's own, one a push, and the one the walk ends with
+	for removedAt, rewrittenCount := range map[int]int{3: 4, 5: 10} {
+		test := newRekeyTest(t)
+		paths := test.writeFiles("k", 10)
+		test.rotate(2, GkmCauseRequest)
+		test.settings.PushEntryWriteCount = 4
+		test.gkm.setOnEnsure(func(call int) {
+			if call == removedAt {
+				test.rotate(3, GkmCauseRemove)
+			}
+		})
+		rekey := test.rekey()
+		progress, err := rekey.Run(context.Background(), &GkmRekeyRequest{RepoId: test.writer.world.repoId, Paths: []string{"k"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if progress.State != GkmRekeyStateDone || progress.Generation != 3 || progress.RewrittenCount != uint64(rewrittenCount) ||
+			progress.CurrentCount != uint64(10-rewrittenCount) || len(progress.Paths) != 1 || progress.Paths[0] != "k" {
+			t.Errorf("a removal at call %d: %+v", removedAt, progress)
+		}
+		for _, path := range paths[:rewrittenCount] {
+			test.versions[path] += 1
+		}
+		test.requireRekeyed(3, paths...)
+		if stored, ok, err := rekey.Progress(test.writer.world.repoId); err != nil || !ok || stored.State != GkmRekeyStateDone || stored.Generation != 3 {
+			t.Errorf("the stored progress: %+v %v", stored, err)
+		}
+	}
+}
+
 // A kill between a push's commit and its progress record: the record still names the push before, and the restarted
 // job finds the committed files current rather than rewriting them, so progress written only after a commit never
 // skips a file and a lost record costs no second write.

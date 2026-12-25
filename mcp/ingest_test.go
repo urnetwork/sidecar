@@ -393,6 +393,40 @@ func TestEveryCutIsAGap(t *testing.T) {
 	}
 }
 
+// A call that Claude Code says failed is a tool call with the error the model read for output, redacted, and exit code 1,
+// and one that ended has 0.
+func TestFailedToolCallIsRecorded(t *testing.T) {
+	env := newIngestTestEnv(t)
+	env.writeTranscript("s1", "{}\n")
+	harness := env.harnessIn(sidecartest.FakeHarnessClaudeCode)
+	if err := harness.SessionStart("s1", "startup"); err != nil {
+		t.Fatal(err)
+	}
+	input := map[string]any{"command": "make test"}
+	for _, payload := range [][]byte{
+		harness.Payload("s1", "PreToolUse", map[string]any{"tool_name": "Bash", "tool_input": input, "tool_use_id": "toolu_1"}),
+		harness.Payload("s1", "PostToolUseFailure", map[string]any{"tool_name": "Bash", "tool_input": input, "tool_use_id": "toolu_1",
+			"error": "Exit code 2\nkey=" + ingestTestSecret, "is_interrupt": false, "duration_ms": 12}),
+		harness.Payload("s1", "PostToolUse", map[string]any{"tool_name": "Bash", "tool_input": input, "tool_response": "ok", "tool_use_id": "toolu_2"}),
+	} {
+		if err := harness.Hook(payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	calls := env.writer.of(sidecar.RecordKindToolCall)
+	if len(calls) != 2 {
+		t.Fatalf("%d tool calls recorded, want the failed one and the other", len(calls))
+	}
+	failed, ended := calls[0].Body.(*protocol.ToolCallBody), calls[1].Body.(*protocol.ToolCallBody)
+	if failed.ExitCode != 1 || !bytes.Contains(failed.Output, []byte("Exit code 2")) || !bytes.Contains(failed.Output, []byte("[REDACTED:")) ||
+		bytes.Contains(failed.Output, []byte(ingestTestSecret)) || !bytes.Contains(failed.Input, []byte("make test")) {
+		t.Errorf("the call that failed: exit code %d, input %s, output %s", failed.ExitCode, failed.Input, failed.Output)
+	}
+	if ended.ExitCode != 0 || !bytes.Contains(ended.Output, []byte("ok")) {
+		t.Errorf("the call that ended: exit code %d, output %s", ended.ExitCode, ended.Output)
+	}
+}
+
 // A secret in a tool response, a hook payload, a prompt or the transcript is redacted before anything is sealed.
 func TestSecretRedactedBeforeSeal(t *testing.T) {
 	env := newIngestTestEnv(t)

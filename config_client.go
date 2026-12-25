@@ -35,7 +35,8 @@
 //
 // It neither signs nor posts (C-01): CORE-M2-02's acts do, and read back what landed through State and WaitFor. After
 // each applied entry it calls GkmClient.AuthAdvanced and every AddEntryCallback once, in log order, with the entry's
-// verdict, so CORE-M2-03's alarms and ACL's AclFollower need no second follower. A fork stops the log: the client
+// verdict, so CORE-M2-03's alarms and ACL's AclFollower need no second follower, and once more where the log starts again
+// past api's retention point (tellLanded). A fork stops the log: the client
 // raises head_alarm with both pins and reports it to HeadStopState, which stops sealing in shared groups while
 // rotations, Removes and revocations go on (§6.4), and every wait on a position returns it (WaitFor), though it leaves
 // the position where it was. A fork a start meets (a new device's walk from 1, a joining device's full pass, a restart
@@ -67,6 +68,7 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -337,6 +339,9 @@ type ConfigClientArgs struct {
 	// A standing follower can bind an ordinary store to the state it
 	// published from that selection. Joined stores bind through their floor.
 	noteStoreState func(client *ConfigClient, state *ConfigState, sourceSelection uint64)
+	// The authlog/ folders beside Store that hold a copy of this log or vetoes still, as a device that stopped while its
+	// log moved leaves them: what they hold is held here, and goes from there once Store holds it (dropLeftStores).
+	leftStores []SidecarStore
 }
 
 // One network's follower of the log.
@@ -403,9 +408,8 @@ type ConfigClient struct {
 	floor *bridge.AuthPin
 	// the authlog/ the next follow keeps the log in from then on, nil for none (keepIn)
 	nextStore SidecarStore
-	// the authlog/ the log was kept in before, whose copy and vetoes go once the new one holds them: nil for none, under
-	// followLock
-	leftStore SidecarStore
+	// each authlog/ the log was kept in before, whose copy and vetoes go once the one in use holds them, under followLock
+	leftStores []SidecarStore
 	// what stopped the last follow, nil once one ends well
 	followErr error
 	// when the first of the follows that failed in a row did, zero once one ends well
@@ -542,6 +546,7 @@ func NewConfigClient(ctx context.Context, args *ConfigClientArgs) (*ConfigClient
 		startRead:             NewMonitorValue(false),
 		followsEnded:          NewMonitorValue[uint64](0),
 		verifiedHeads:         map[[sha256.Size]byte]*configVerifiedHead{},
+		leftStores:            slices.Clone(args.leftStores),
 	}
 	// the keys rows name by hash (§6.9's keys row; D-TEAM-44), in memory; at a miss the head this client verified last,
 	// then the projection reader's own look-up, api's or the holder's of a Community network's log. authlog/ keeps the
@@ -1045,16 +1050,21 @@ func (self *ConfigClient) takeNextStore() {
 		return store
 	}()
 	if store != nil {
-		self.leftStore, self.args.Store, self.saveDue = self.args.Store, store, true
+		if self.args.Store != nil {
+			self.leftStores = append(self.leftStores, self.args.Store)
+		}
+		// a store the log comes back to is left no more, or what is kept there from now on would go
+		self.leftStores = slices.DeleteFunc(self.leftStores, func(left SidecarStore) bool { return left == store })
+		self.args.Store, self.saveDue = store, true
 		self.keepVetoesIn(store)
 	}
 }
 
-// Removes the copy of the log in the authlog/ it was kept in before, once the new one holds it, so a store that comes
-// back there never starts a restart from a position this device is long past; and the vetoes there, once the new one
+// Removes the copy of the log in each authlog/ it was kept in before, once the one in use holds it, so a store that comes
+// back there never starts a restart from a position this device is long past; and the vetoes there, once the one in use
 // holds those too. Under followLock.
-func (self *ConfigClient) dropLeftStore() {
-	if self.leftStore == nil || self.saveDue || !configClientKeepsLogOf(self.args.Store, self.args.GenesisChain) {
+func (self *ConfigClient) dropLeftStores() {
+	if len(self.leftStores) == 0 || self.saveDue || !configClientKeepsLogOf(self.args.Store, self.args.GenesisChain) {
 		// a save with no log to stand on yet writes nothing
 		return
 	}
@@ -1062,13 +1072,18 @@ func (self *ConfigClient) dropLeftStore() {
 	if stored {
 		names = append(names, configVetoFileName)
 	}
-	for _, name := range names {
-		if err := self.leftStore.Remove(name); err != nil && !errors.Is(err, ErrSidecarStoreAbsent) {
-			self.log.Warningf("[config]the log's copy beside the store it left stays: %v", err)
+	for _, left := range self.leftStores {
+		if configStoreOfOtherLog(left, self.args.GenesisChain) {
+			continue
+		}
+		for _, name := range names {
+			if err := left.Remove(name); err != nil && !errors.Is(err, ErrSidecarStoreAbsent) {
+				self.log.Warningf("[config]the log's copy beside the store it left stays: %v", err)
+			}
 		}
 	}
 	if stored {
-		self.leftStore = nil
+		self.leftStores = nil
 	}
 }
 
@@ -1120,7 +1135,7 @@ func (self *ConfigClient) follow(ctx context.Context) error {
 	if err == nil {
 		self.noteStartRead()
 	}
-	self.dropLeftStore()
+	self.dropLeftStores()
 	var removed *ConfigRemovedError
 	if errors.As(err, &removed) && self.args.sidecarId != (Id{}) {
 		if removalErr := self.takeRemovalWithLock(ctx, self.args.sidecarId, removed.Entry); removalErr != nil {
@@ -1437,6 +1452,13 @@ func (self *ConfigClient) followJoining(ctx context.Context) error {
 		return err
 	}
 	return confirmErr
+}
+
+// Whether the keychain held no generation of the config repo as a joining device's last follow began.
+func (self *ConfigClient) lacksConfigKey() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.configKeyLacked
 }
 
 // Whether a full pass stopped for want of a config key: the keychain holds a generation of the config repo, but a head
@@ -1777,6 +1799,9 @@ func (self *ConfigClient) applyProjection(ctx context.Context, log *ConfigLog, p
 			}
 		}
 		err = self.publish(started, nil, nil, last.sourceSelection)
+		if log != nil {
+			self.tellLanded(started, log.State())
+		}
 		self.position.Set(started.Pin().GetVersion())
 		if fork := started.stopped(); fork != nil {
 			// it stands before the activation it refuses, as the log it was started for did
@@ -2107,6 +2132,21 @@ func (self *ConfigClient) publish(log *ConfigLog, before *ConfigState, verdicts 
 	return saveErr
 }
 
+// Tells the entry callbacks once that the log, which stood at before, starts again at its newest state: a reader away
+// past the holder's retention point gets none of the entries between. Without it the access rules, the directory and the
+// alarms would stay at the state it left until the network's next entry, which may be days away.
+func (self *ConfigClient) tellLanded(log *ConfigLog, before *ConfigState) {
+	state := log.State()
+	if state.n <= before.n || log.beforeReversal() {
+		return
+	}
+	entry := &SidecarAuthorityEntry{Pin: state.Pin(), TimeMs: state.TimeMs(), Kind: bridge.AuthEntryKindBase, Applied: true, Landed: true}
+	entry.countAdmissions(state)
+	for _, callback := range self.callbacks.Get() {
+		callback(entry)
+	}
+}
+
 // A fork or a refused run stops here: head_alarm with both pins, and the fork reported to HeadStopState. A hold stops
 // the log as a fork does, but nothing forked: upgrade_required, and no head_alarm (§16.6's hold).
 func (self *ConfigClient) onApplyError(log *ConfigLog, err error) {
@@ -2187,8 +2227,13 @@ func (self *ConfigClient) floorPin() *bridge.AuthPin {
 // One applied entry as AddEntryCallback reports it: its verdict, its Signed and signers, what took effect there, the
 // recovery windows it moved, the bindings its cascade voided, and the admissions and AdminSet after it.
 func (self *ConfigClient) authorityEntry(log *ConfigLog, before *ConfigState, after *ConfigState, verdict ConfigVerdict) *SidecarAuthorityEntry {
+	return self.authorityEntryOf(log, log.keptEntry(verdict.Pin.GetVersion()), before, after, verdict)
+}
+
+// authorityEntry of the entry kept, which reads nothing that the log's applying goroutine alone may read; nil for one the
+// log keeps no more.
+func (self *ConfigClient) authorityEntryOf(log *ConfigLog, kept *configKeptEntry, before *ConfigState, after *ConfigState, verdict ConfigVerdict) *SidecarAuthorityEntry {
 	entry := &SidecarAuthorityEntry{Pin: proto.Clone(verdict.Pin).(*bridge.AuthPin), Kind: verdict.Kind, Applied: verdict.Accepted()}
-	kept := log.keptEntry(verdict.Pin.GetVersion())
 	if kept != nil {
 		entry.TimeMs = kept.entry.GetTimeMs()
 		switch kept.entry.GetKind() {
@@ -2224,17 +2269,22 @@ func (self *ConfigClient) authorityEntry(log *ConfigLog, before *ConfigState, af
 		}
 	}
 	entry.VoidedBindings = configVoidedBindings(before, after)
-	for _, sidecarId := range after.SidecarIds() {
-		if row := after.SidecarRow(sidecarId); row.GetRevokedAt() == 0 {
-			entry.AdmissionCount += 1
-		}
-	}
-	for _, memberId := range after.MemberIds() {
-		if configRoleInAdminSet(after.Member(memberId).GetRole()) {
-			entry.AdminMemberIds = append(entry.AdminMemberIds, memberId)
-		}
-	}
+	entry.countAdmissions(after)
 	return entry
+}
+
+// The live admissions and the AdminSet's members at state.
+func (self *SidecarAuthorityEntry) countAdmissions(state *ConfigState) {
+	for _, sidecarId := range state.SidecarIds() {
+		if row := state.SidecarRow(sidecarId); row.GetRevokedAt() == 0 {
+			self.AdmissionCount += 1
+		}
+	}
+	for _, memberId := range state.MemberIds() {
+		if configRoleInAdminSet(state.Member(memberId).GetRole()) {
+			self.AdminMemberIds = append(self.AdminMemberIds, memberId)
+		}
+	}
 }
 
 // A statement that took effect, as an entry's Effects names it.
@@ -2258,29 +2308,32 @@ func configMovedWindows(before *ConfigState, after *ConfigState) []SidecarRecove
 			proto.Equal(previous.row, proposal.row) {
 			continue
 		}
-		window, ok := after.RecoveryWindow(proposalId[:])
-		if !ok {
-			continue
+		if window, ok := after.RecoveryWindow(proposalId[:]); ok {
+			windows = append(windows, configAuthorityWindow(proposalId[:], window))
 		}
-		state := SidecarRecoveryWindowPending
-		switch {
-		case window.Closed == ConfigProposalActivated:
-			state = SidecarRecoveryWindowActivated
-		case window.Closed == ConfigProposalVetoed:
-			state = SidecarRecoveryWindowVetoed
-		case window.ClosedAt != 0 || window.Expired:
-			state = SidecarRecoveryWindowExpired
-		}
-		windows = append(windows, SidecarRecoveryWindow{
-			ProposalId:     bytes.Clone(proposalId[:]),
-			State:          state,
-			Start:          window.Row.GetWindowEntry(),
-			MemberId:       window.MemberId,
-			SidecarId:      window.SidecarId,
-			RecoverySigned: window.Row.GetWindowEntry() != 0,
-		})
 	}
 	return windows
+}
+
+// A recovery window as an entry reports it.
+func configAuthorityWindow(proposalId []byte, window *ConfigRecoveryWindow) SidecarRecoveryWindow {
+	state := SidecarRecoveryWindowPending
+	switch {
+	case window.Closed == ConfigProposalActivated:
+		state = SidecarRecoveryWindowActivated
+	case window.Closed == ConfigProposalVetoed:
+		state = SidecarRecoveryWindowVetoed
+	case window.ClosedAt != 0 || window.Expired:
+		state = SidecarRecoveryWindowExpired
+	}
+	return SidecarRecoveryWindow{
+		ProposalId:     bytes.Clone(proposalId),
+		State:          state,
+		Start:          window.Row.GetWindowEntry(),
+		MemberId:       window.MemberId,
+		SidecarId:      window.SidecarId,
+		RecoverySigned: window.Row.GetWindowEntry() != 0,
+	}
 }
 
 // The recovery bindings an entry's cascade voided: a member's newest binding no cascade voided before the entry and one

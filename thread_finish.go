@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -112,6 +113,47 @@ func threadFinishable(t *Thread) bool {
 	}
 }
 
+// The order a batch merges in: oldest first, but for two kinds of work that depend on other work of the batch. What a run
+// saved goes before what an enclave holds, whose merge marks the repository's default branch untrusted, and a saved
+// branch is merged only into one no reader mistrusts. A branch's uncommitted files go after its commits, which they were
+// made on.
+func threadFinishOrder(versions []*ThreadVersion) {
+	type threadFinishBranch struct {
+		holder     Id
+		repository string
+		name       string
+	}
+	branchOf := func(v *ThreadVersion) threadFinishBranch {
+		return threadFinishBranch{holder: threadHolder(v), repository: threadRepositoryKey(v.Thread.Where.Repository), name: v.Thread.Where.Branch}
+	}
+	commits := map[threadFinishBranch]int64{}
+	for _, v := range versions {
+		switch v.Thread.What {
+		case ThreadWhatUnmerged, ThreadWhatUnpushed, ThreadWhatChildBranch:
+			if threadFinishable(v.Thread) {
+				commits[branchOf(v)] = max(commits[branchOf(v)], v.Thread.OpenedMillis)
+			}
+		}
+	}
+	saved := func(v *ThreadVersion) int {
+		if v.Thread.What == ThreadWhatWorkspace {
+			return 0
+		}
+		return 1
+	}
+	opened := func(v *ThreadVersion) (millis int64, files int) {
+		if v.Thread.What != ThreadWhatUncommitted {
+			return v.Thread.OpenedMillis, 0
+		}
+		return max(v.Thread.OpenedMillis, commits[branchOf(v)]), 1
+	}
+	slices.SortStableFunc(versions, func(a *ThreadVersion, b *ThreadVersion) int {
+		aMillis, aFiles := opened(a)
+		bMillis, bFiles := opened(b)
+		return cmp.Or(cmp.Compare(saved(a), saved(b)), cmp.Compare(aMillis, bMillis), cmp.Compare(aFiles, bFiles), a.Thread.Id.Cmp(b.Thread.Id))
+	})
+}
+
 // Only a vault thread can name the repository. The trusted runner verifies registration and source device.
 func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice, d *threadDecision, versions []*ThreadVersion) error {
 	host := &self.threads.work
@@ -145,15 +187,7 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 		}
 		return choice.All
 	}
-	slices.SortStableFunc(versions, func(a, b *ThreadVersion) int {
-		if a.Thread.OpenedMillis < b.Thread.OpenedMillis {
-			return -1
-		}
-		if a.Thread.OpenedMillis > b.Thread.OpenedMillis {
-			return 1
-		}
-		return a.Thread.Id.Cmp(b.Thread.Id)
-	})
+	threadFinishOrder(versions)
 	for _, v := range versions {
 		t := v.Thread
 		if !threadFinishable(t) || choice.Repository != "" && threadRepositoryKey(choice.Repository) != threadRepositoryKey(t.Where.Repository) {
@@ -287,11 +321,16 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 			d.work.standing[step.Thread] = true
 			d.preview.Lines = append(d.preview.Lines, step.Repository+" — Finish without asking")
 		}
-		key := threadRepositoryKey(step.Repository)
-		prior, found := previous[key]
+		prior, found := previous[step.lane()]
 		if session, ok := runner.(threadSessionExecution); found && ok && choice.All && step.Practice == ThreadFinishMerge {
 			if choice.Always || covered || d.work.standing[prior.Thread] || v.Flagged || d.work.versions[prior.Thread].Flagged {
 				return ErrThreadNeedsOwner
+			}
+			if step.Target == prior.Target && step.repeats(plan.Items) {
+				// a branch's commits and its uncommitted files are two threads of one checkout, whose session merges a
+				// branch once: the sheet says that the later one waits, and is not refused for it
+				blocked(v, "", fmt.Sprintf("Other work is merged into %s first. Finish this after it", HarnessSanitizeLine(step.Target)))
+				continue
 			}
 			step.After = prior.Thread
 			step.Update = true
@@ -299,18 +338,13 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 				return ErrThreadReviewChanged
 			}
 		} else if merger, ok := runner.(threadFinishMerger); found && ok && choice.All && !choice.Always && !covered && !d.work.standing[prior.Thread] {
-			// two branches of two enclaves are not one checkout's, nor are a branch's commits and its uncommitted files two
-			// branches: the later one then stops at its base
 			linked := *step
 			linked.After, linked.Update = prior.Thread, true
-			again := slices.ContainsFunc(plan.Items, func(item ThreadFinishStep) bool {
-				return threadRepositoryKey(item.Repository) == key && item.Branch == linked.Branch
-			})
-			if !again && linked.follows(prior) && merger.linkableThreadFinish(prior, linked) {
+			if !linked.repeats(plan.Items) && linked.follows(prior) && merger.linkableThreadFinish(prior, linked) {
 				*step = linked
 			}
 		}
-		previous[key] = *step
+		previous[step.lane()] = *step
 		d.work.versions[step.Thread] = v
 		d.work.runners[step.Thread] = runner
 		d.work.held[step.Thread] = held != nil
@@ -496,13 +530,12 @@ func threadFinishEnded(t *Thread) bool {
 		(t.Close.Evidence == ThreadEvidenceReachable || t.Close.Evidence == ThreadEvidenceMergedPullRequest)
 }
 
-// A bounded worker group. An unsuccessful check stops only that repository.
+// A bounded worker group. An unsuccessful check stops only that repository's sequence (ThreadFinishStep.lane).
 func (self *threadDecision) finishRepositories(ctx context.Context, host *threadWorkHost) error {
 	plan := self.preview.Plan
 	groups := map[string][]ThreadFinishStep{}
 	for _, step := range plan.Items {
-		key := threadRepositoryKey(step.Repository)
-		groups[key] = append(groups[key], step)
+		groups[step.lane()] = append(groups[step.lane()], step)
 		if self.work.standing[step.Thread] {
 			if covered, err := host.policy.standing(step); err != nil || !covered {
 				return ErrThreadReviewChanged
@@ -607,7 +640,8 @@ type threadSessionExecution interface {
 	claimThreadFinish(context.Context, ThreadFinishStep, bool, func(context.Context) error, *threadFinishPredecessor) (context.Context, func(), error)
 }
 
-// A runner that merges in this device's own memory. follow makes the merge before it the base of its next Prepare.
+// A runner that merges in this device's own memory, whichever enclave holds the work. follow makes the merge before it the
+// base of its next Prepare.
 type threadFinishMerger interface {
 	threadFinishFollower
 	follow(prior *threadFinishPredecessor)
@@ -636,8 +670,7 @@ type threadFinishLane struct {
 	settles []func(context.Context)
 }
 
-// Tells the merges in the order they were made. The lane's steps have run, to the last or to the one that failed.
-// Tells of each merge, in the order they were made.
+// Tells of each merge, in the order they were made. The lane's steps have run, to the last or to the one that failed.
 func (self *threadFinishLane) settle(ctx context.Context) {
 	for _, settle := range self.settles {
 		settle(ctx)
@@ -724,10 +757,10 @@ func (self *threadDecision) finishOne(ctx context.Context, host *threadWorkHost,
 		if err != nil || syncErr != nil {
 			return errors.Join(err, syncErr)
 		}
-		if prior != nil && (!prior.current(versions) || threadHolder(prior.version) != threadHolder(v)) {
+		if prior != nil && !prior.current(versions) {
 			return ErrThreadReviewChanged
 		}
-		if prior != nil && attached && (prior.version.WriterSidecarId != v.WriterSidecarId || v.WriterSidecarId != claimed.WriterSidecarId || v.Flagged) {
+		if prior != nil && attached && (threadHolder(prior.version) != threadHolder(v) || prior.version.WriterSidecarId != v.WriterSidecarId || v.WriterSidecarId != claimed.WriterSidecarId || v.Flagged) {
 			return ErrThreadReviewChanged
 		}
 		current := versions[v.Thread.Id]

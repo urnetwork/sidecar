@@ -26,7 +26,8 @@
 //	          as a computer that slept past the renewal leaves it, has the next minted at once
 //	relay     each request goes to the gateway's own loopback port, its method and path as sent, its body streamed,
 //	          its headers but the session key's, Host and the hop-by-hop ones, under the token; the answer is streamed
-//	          back as it arrives, each read written on and flushed, never held whole
+//	          back as it arrives, each read written on and flushed, never held whole; one that breaks off, as where
+//	          the daemon ends mid-answer, breaks off for the harness too, never an end that reads as the answer's
 //
 // The runner sees each call's bytes in passing and keeps none. Safe for concurrent use.
 
@@ -510,8 +511,12 @@ func (self *GatewayRunner) serveRelay(writer http.ResponseWriter, request *http.
 				return
 			}
 		}
-		if err != nil {
+		if err == io.EOF {
 			return
+		}
+		if err != nil {
+			// the answer is cut: the connection is dropped, since a return would end the stream as a whole one's ends
+			panic(http.ErrAbortHandler)
 		}
 	}
 }

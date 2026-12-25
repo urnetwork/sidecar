@@ -26,6 +26,13 @@ side do not collide. A run holds the stack while it runs, and `down` is refused 
 `make check` needs no Docker, so it leaves all this out: the real-store tests carry the
 `sidecar_localstack` tag, and fail, rather than skip, when the stack is down.
 
+## The rooms of an evaluation's agents
+
+`local/rooms.sh`, or `make rooms-test`, needs Docker but none of the stack. It runs the tests of the rooms
+that DESIGN-COMPUTE §41.19 gives measured agents on a Linux kernel, in a container of their own with no
+network, since macOS makes no such room. It pulls nothing: its image, `postgres:18` unless
+`SIDECAR_ROOMS_IMAGE` names another, must be on this machine. `test.sh --cadence nightly` runs it.
+
 ## What waits for the fork
 
 This runs a stock MinIO, `cgr.dev/chainguard/minio` pinned by digest, since upstream's Docker Hub and

@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -602,56 +603,192 @@ func TestEvsFileEraseOfALostRightEndsOnceItsVersionsAreGoneEndToEnd(t *testing.T
 	}
 }
 
-// An inbox file's versions name their slot after a drop too, and the slot holds its key until the drop's job deletes it.
-// Erasing the dropped file destroys the key at once. Where the job has run no key is left to name, and the erasure ends
-// all the same.
+// An inbox file removed and dropped, before the drop's job: the drop took its versions from every reader at once, and the
+// slot that holds their key, which this answers, goes only with the job, about a day later (§11.7).
+func (self *epochDevice) dropInboxFile(path string) sidecar.Id {
+	world := self.world
+	world.t.Helper()
+	for _, content := range [][]byte{[]byte("secret"), nil} {
+		if _, err := self.write(path, content); err != nil {
+			world.t.Fatal(err)
+		}
+	}
+	keys, err := self.repo.SlotKeysOf(world.ctx, nil, []string{path})
+	if err != nil || len(keys) != 1 {
+		world.t.Fatalf("%d keys: %v", len(keys), err)
+	}
+	preview, err := self.repo.DropHistoryPreview(world.ctx, &sidecar.EvsDropPreviewArgs{Paths: []string{path}})
+	if err != nil {
+		world.t.Fatal(err)
+	}
+	if _, err := self.repo.DropHistory(world.ctx, &sidecar.EvsDropHistoryArgs{
+		PreviewId: preview.PreviewId, ConfirmPath: sidecar.EvsDropConfirmText(preview), Now: true, ConfirmNow: sidecar.EvsDropConfirmNow,
+	}); err != nil {
+		world.t.Fatal(err)
+	}
+	world.clock.Advance(time.Minute)
+	world.requireNoVersionOpens("dropped", path, 2)
+	if count := world.slotKeyCount(keys[0].SlotId); count != 1 {
+		world.t.Fatalf("%d keys in the slot before the drop's job", count)
+	}
+	return keys[0].SlotId
+}
+
+// Erases the dropped file at path, whose slot is slotId: done at once, with no key left, no version that opens and no record
+// kept, and another device then lists its erasures as listed.
+func (self *epochDevice) eraseDroppedFile(path string, slotId sidecar.Id, listed string) {
+	world := self.world
+	world.t.Helper()
+	erased, err := self.eraseFile(path)
+	if err != nil || erased.State != sidecar.SidecarErasureDone || erased.Route != sidecar.EvsFileEraseKeys || self.fileEraseRecordCount() != 0 {
+		world.t.Fatalf("a dropped file erased: %+v, %v, %d records", erased, err, self.fileEraseRecordCount())
+	}
+	if count := world.slotKeyCount(slotId); 0 < count {
+		world.t.Fatalf("the slot holds %d keys after the erasure", count)
+	}
+	world.requireNoVersionOpens("erased", path, 2)
+	if states := world.format2Device("v").erasureStates(path); states != listed {
+		world.t.Fatalf("another device lists the erasure as %s, not %s", states, listed)
+	}
+}
+
+// Erasing a dropped inbox file before the drop's job destroys its key at once (§11.12's file row: one ERASE of every key
+// any version names).
+func TestEvsFileEraseOfADroppedInboxFileDestroysItsKeyEndToEnd(t *testing.T) {
+	path := "team/secret.txt"
+	world := newFileEraseWorld(t)
+	world.allowDrops()
+	w := world.format2Device("w")
+	w.eraseDroppedFile(path, w.dropInboxFile(path), "[done]")
+	if _, err := w.eraseFile(path); !errors.Is(err, sidecar.ErrEvsFileErased) {
+		t.Fatalf("erased again: %v", err)
+	}
+}
+
+// Once the drop's job took the slot no key is left to name, and the erasure ends all the same: it commits no ERASE, so no
+// device lists it.
 func TestEvsFileEraseOfADroppedInboxFileEndsEndToEnd(t *testing.T) {
 	path := "team/secret.txt"
-	for _, jobRan := range []bool{false, true} {
-		t.Logf("Case the drop's job ran: %t", jobRan)
+	world := newFileEraseWorld(t)
+	world.allowDrops()
+	w := world.format2Device("w")
+	slotId := w.dropInboxFile(path)
+	if err := world.cluster.Delete(world.ctx, evsservice.SlotKey(world.repoId, slotId)); err != nil {
+		t.Fatal(err)
+	}
+	w.eraseDroppedFile(path, slotId, "[]")
+	// nor does it keep a place in the search index's erasure set, which only an ERASE that says it complete lets a CUT drop
+	if count := w.indexErasureCount(); count != 0 {
+		t.Fatalf("%d erasures wait in the search index for good", count)
+	}
+}
+
+// As the held case above, in a repo that is locked as the device looks again: a lock lasts a while, and only this device
+// takes its erasure off the search index's erasure set. It keeps the record until the lock ends, and lists the erasure
+// there no longer than that.
+func TestEvsFileEraseOfALockedRepoLeavesTheIndexOnceTheLockEndsEndToEnd(t *testing.T) {
+	path := "team/secret.txt"
+	readers := []string{"w", "v", "m", "r", "d"}
+	world := newFileEraseWorld(t)
+	w, v := world.format2Device("w"), world.format2Device("v")
+	if _, err := w.write(path, []byte("secret")); err != nil {
+		t.Fatal(err)
+	}
+	world.setIntercept(func(device *epochDevice, request *http.Request) error {
+		if device == w && fileEraseIsErase(request) {
+			return errors.New("the ERASE was not sent")
+		}
+		return nil
+	})
+	if _, err := w.eraseFile(path); !errors.Is(err, sidecar.ErrEvsFileEraseUnfinished) {
+		t.Fatalf("an erasure whose ERASE fails: %v", err)
+	}
+	world.setIntercept(nil)
+	if _, err := v.write(path, []byte("newer")); err != nil {
+		t.Fatal(err)
+	}
+	world.clock.Advance(sidecar.DefaultEvsSettings().FileEraseRetryInterval)
+	if _, err := w.client.ResumeFileErasures(world.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if erased, err := world.format2Device("w").eraseFile(path); err != nil || erased.State != sidecar.SidecarErasureDone {
+		t.Fatalf("the later erasure: %+v, %v", erased, err)
+	}
+
+	world.lock = protocol.RepoVersioningLock_REPO_VERSIONING_LOCK_LOCKED
+	world.advance(readers, 0, nil)
+	if _, err := w.client.ResumeFileErasures(world.ctx); err != nil || w.fileEraseRecordCount() != 1 {
+		t.Fatalf("while the repo is locked: %v, %d records", err, w.fileEraseRecordCount())
+	}
+	world.lock = protocol.RepoVersioningLock_REPO_VERSIONING_LOCK_UNLOCKED
+	world.advance(readers, 0, nil)
+	if next, err := w.client.ResumeFileErasures(world.ctx); err != nil || !next.IsZero() || w.fileEraseRecordCount() != 0 {
+		t.Fatalf("once the lock ended: due %s, %v, %d records", next, err, w.fileEraseRecordCount())
+	}
+	// the later one may stay listed until the next CUT, complete
+	if count := w.indexErasureCount(); 1 < count {
+		t.Fatalf("%d erasures wait in the search index", count)
+	}
+}
+
+// The lock ends while the device looks at its erasure, which a later one took the content of. The refusal it looked by
+// holds the record all the same, whether it was held already or not, and the next look takes the erasure off the search
+// index's erasure set before the record goes.
+func TestEvsFileEraseKeepsItsRecordWhereALockEndsAsItLooksEndToEnd(t *testing.T) {
+	path := "team/secret.txt"
+	readers := []string{"w", "v", "m", "r", "d"}
+	for _, held := range []bool{true, false} {
 		world := newFileEraseWorld(t)
-		world.allowDrops()
-		w := world.format2Device("w")
+		w, v := world.format2Device("w"), world.format2Device("v")
 		if _, err := w.write(path, []byte("secret")); err != nil {
 			t.Fatal(err)
 		}
-		keys, err := w.repo.SlotKeysOf(world.ctx, nil, []string{path})
-		if err != nil || len(keys) != 1 {
-			t.Fatalf("%d keys: %v", len(keys), err)
+		world.setIntercept(func(device *epochDevice, request *http.Request) error {
+			if device == w && fileEraseIsErase(request) {
+				return errors.New("the ERASE was not sent")
+			}
+			return nil
+		})
+		if _, err := w.eraseFile(path); !errors.Is(err, sidecar.ErrEvsFileEraseUnfinished) {
+			t.Fatalf("held %t: an erasure whose ERASE fails: %v", held, err)
 		}
-		if _, err := w.write(path, nil); err != nil {
+		world.setIntercept(nil)
+		if _, err := v.write(path, []byte("newer")); err != nil {
 			t.Fatal(err)
 		}
-		preview, err := w.repo.DropHistoryPreview(world.ctx, &sidecar.EvsDropPreviewArgs{Paths: []string{path}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := w.repo.DropHistory(world.ctx, &sidecar.EvsDropHistoryArgs{
-			PreviewId: preview.PreviewId, ConfirmPath: sidecar.EvsDropConfirmText(preview), Now: true, ConfirmNow: sidecar.EvsDropConfirmNow,
-		}); err != nil {
-			t.Fatal(err)
-		}
-		world.clock.Advance(time.Minute)
-		world.requireNoVersionOpens("dropped", path, 2)
-		if count := world.slotKeyCount(keys[0].SlotId); count != 1 {
-			t.Fatalf("the dropped file's slot holds %d keys before the drop's job", count)
-		}
-		if jobRan {
-			if err := world.cluster.Delete(world.ctx, evsservice.SlotKey(world.repoId, keys[0].SlotId)); err != nil {
+		world.clock.Advance(sidecar.DefaultEvsSettings().FileEraseRetryInterval)
+		if held {
+			if _, err := w.client.ResumeFileErasures(world.ctx); err != nil {
 				t.Fatal(err)
 			}
 		}
-		if erased, err := w.eraseFile(path); err != nil || erased.State != sidecar.SidecarErasureDone || w.fileEraseRecordCount() != 0 {
-			t.Fatalf("a dropped file erased: %+v, %v, %d records", erased, err, w.fileEraseRecordCount())
+		if erased, err := world.format2Device("w").eraseFile(path); err != nil || erased.State != sidecar.SidecarErasureDone {
+			t.Fatalf("held %t: the later erasure: %+v, %v", held, erased, err)
 		}
-		if count := world.slotKeyCount(keys[0].SlotId); 0 < count {
-			t.Fatalf("the erased file's slot holds %d keys", count)
+
+		world.lock = protocol.RepoVersioningLock_REPO_VERSIONING_LOCK_LOCKED
+		world.advance(readers, 0, nil)
+		endLock := sync.OnceFunc(func() {
+			world.lock = protocol.RepoVersioningLock_REPO_VERSIONING_LOCK_UNLOCKED
+			world.advance(readers, 0, nil)
+		})
+		world.setIntercept(func(device *epochDevice, _ *http.Request) error {
+			if device == w {
+				endLock()
+			}
+			return nil
+		})
+		_, err := w.client.ResumeFileErasures(world.ctx)
+		world.setIntercept(nil)
+		if err != nil || world.lock != protocol.RepoVersioningLock_REPO_VERSIONING_LOCK_UNLOCKED || w.fileEraseRecordCount() != 1 {
+			t.Fatalf("held %t: as the lock ends: %v, %s, %d records", held, err, world.lock, w.fileEraseRecordCount())
 		}
-		if jobRan {
-			continue
+		if _, err := w.client.ResumeFileErasures(world.ctx); err != nil || w.fileEraseRecordCount() != 0 {
+			t.Fatalf("held %t: the next look: %v, %d records", held, err, w.fileEraseRecordCount())
 		}
-		if _, err := w.eraseFile(path); !errors.Is(err, sidecar.ErrEvsFileErased) {
-			t.Fatalf("an erased file erased again: %v", err)
+		// the later one may stay listed until the next CUT, complete
+		if count := w.indexErasureCount(); 1 < count {
+			t.Fatalf("held %t: %d erasures wait in the search index", held, count)
 		}
 	}
 }

@@ -5,8 +5,10 @@
 // migration in the mover's engine, so the bar shows it and the wizard drives it.
 //
 //	designated  the designating device's island, whose own verified log designates another device the store indexer
-//	            (an IndexerSet with store), moves whole to it as the network store's first migration
-//	            (ProposeStorageMoves, at each limits answer): source this device's island, destination the network
+//	            (an IndexerSet with store). It becomes the network store in place and the device named takes it over
+//	            (storage_give_island.go), so nothing is recorded here, and a move an older build recorded is taken back.
+//	            Only one named to the indexer enclave, which takes nothing over, is recorded as the island's own whole
+//	            move (ProposeStorageMoves, at each limits answer): source this device's island, destination the network
 //	            store at that holder under the island's Genesis, which the store continues
 //	join        every other island moves in as a merge (§7.9's merge row), proposed as its device's join to the network
 //	            store completes, while its island's verified log can still list its repos (proposeIslandMerge,
@@ -102,8 +104,18 @@ func (self *Sidecar) ProposeStorageMoves(ctx context.Context) (*SidecarMigration
 	if taken, err := self.proposeStoreTake(ctx, engine, identity, inUse, initialized, state); taken != nil || err != nil {
 		return taken, err
 	}
+	record, err := self.storageStateRecord()
+	if err != nil {
+		return nil, err
+	}
+	given := record.IslandGiven || initialized && self.storageGivesIsland(state, inUse, identity.SidecarId)
+	if given {
+		if err := engine.withdrawIslandMoves(identity.SidecarId); err != nil {
+			return nil, err
+		}
+	}
 	proposal := storageMoveDesignatedProposal(identity.SidecarId, inUse, initialized, state)
-	if proposal == nil || storageRefHosted(self.currentStoreRef()) {
+	if given || proposal == nil || storageRefHosted(self.currentStoreRef()) {
 		// at a paid tier the store moves up instead (storage_migrate_upgrade.go)
 		return self.proposeStoreUpgrade(ctx, engine, identity, inUse, initialized, state)
 	}

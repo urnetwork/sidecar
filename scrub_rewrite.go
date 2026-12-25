@@ -93,12 +93,6 @@ func (self *configRecordAuth) HistoryHolders(repoId Id) []Id {
 	return holders
 }
 
-// Whether sidecarId is an enclave of the person's agents.
-func scrubEnclave(auth RecordAuthView, sidecarId Id) bool {
-	view, ok := auth.(interface{ Enclave(sidecarId Id) bool })
-	return ok && view.Enclave(sidecarId)
-}
-
 // One device's rewrite of one vault's history.
 type scrubRewrite struct {
 	record *SidecarRecord

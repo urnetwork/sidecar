@@ -197,6 +197,8 @@ type evsTestWorld struct {
 	omitVersion    uint64
 	serveVersion   map[string]uint64
 	missingObjects bool
+	// the versions whose push record a read is not served
+	missingRecords map[uint64]bool
 	// format 2, as evs serves versionless content: a path here answers a version that is no longer its newest
 	// `collected` and that version's segments missing; a staged id is served only beside a path whose served version
 	// names it; and beforeRead sees each read request before it is served, with no lock held
@@ -1238,6 +1240,10 @@ func (self *evsTestWorld) ServeHTTP(writer http.ResponseWriter, request *http.Re
 		for _, readRange := range read.GetRanges() {
 			locators = append(locators, &protocol.EvsLocator{Kind: uint32(protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT), Id: readRange.GetSegmentId(), Offset: readRange.GetOffset(), Length: readRange.GetLength()})
 		}
+		if read.GetImported() {
+			// the word that the repo came by none, as evs gives it
+			frames = append(frames, evsTestImportedFrame(self.repoId, nil))
+		}
 		for _, locator := range locators {
 			if protocol.EvsLocatorKind(locator.GetKind()) != protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT {
 				continue
@@ -1339,7 +1345,7 @@ func (self *evsTestClient) eventsOf(kind SidecarEventKind) []SidecarEvent {
 // The push record the world serves for a push: its statement and payload as items, or for a part of a push in parts
 // that part's record, its statement and the part as items.
 func (self *evsTestWorld) pushRecordWithLock(pushId []byte, version uint64, part uint32) ([]byte, bool) {
-	if version == 0 || uint64(len(self.commits)) < version {
+	if version == 0 || uint64(len(self.commits)) < version || self.missingRecords[version] {
 		return nil, false
 	}
 	commit := self.commits[version-1]

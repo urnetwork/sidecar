@@ -30,7 +30,8 @@
 //	         still lists it unfinished, this device keeps a record of it too, so it ends though that device is gone
 //	unlisted a record goes only once the search index's erasure set lists nothing of an erasure that no ERASE of its own
 //	         ends, since a later erasure, a drop or a purge took its content: only an ERASE that says it complete lets a
-//	         later CUT drop it (IndexEraser.Unlist). On a device without the right it stays listed
+//	         later CUT drop it (IndexEraser.Unlist). While the repo is locked the record waits, held. On a device without
+//	         the right it stays listed
 //	stalled  so it does where a person lists the repo's erasures here, this device may erase there, and evs shows one
 //	         with no ERASE for ErasureStallAfter: nobody need erase the file at the path since, which its own words would
 //	         have them do, and nobody can where a later erasure of the path is complete (fileEraseTakeUp). It is
@@ -461,13 +462,13 @@ func (self *EvsClient) resumeFileErasures(ctx context.Context) (time.Time, bool,
 // Judges a held record again: see the file header's held and erased rows. One whose content a later erasure took goes, and
 // one whose own ERASE committed, which only an older build held, is carried on.
 func (self *EvsRepo) resumeHeldFileErase(ctx context.Context, record *evsFileEraseRecord) error {
-	erases := false
+	erases, locked := false, false
 	if record.route == EvsFileEraseKeys {
 		_, refId, err := self.fileEraseRef(ctx, record.refName, record.path)
 		if err != nil && !evsFileEraseHeld(err) {
 			return err
 		}
-		erases = err == nil && refId == record.refId
+		erases, locked = err == nil && refId == record.refId, errors.Is(err, errEvsDropLocked)
 		if err == nil {
 			committed, err := self.fileEraseCommitted(ctx, record.erasureId())
 			if err != nil {
@@ -483,6 +484,10 @@ func (self *EvsRepo) resumeHeldFileErase(ctx context.Context, record *evsFileEra
 	taken, err := self.fileEraseTaken(ctx, record)
 	if err != nil || !taken {
 		return err
+	}
+	if locked {
+		// a lock ends, as it may have by now, and nobody else takes the erasure off the search index's set
+		return nil
 	}
 	if erases {
 		if err := self.fileEraseUnlist(ctx, record.target(), record.erasureId()); err != nil {
@@ -596,6 +601,12 @@ func (self *EvsRepo) resumeFileErase(ctx context.Context, record *evsFileEraseRe
 			return
 		case committed.erase != nil && refId == record.refId:
 			self.resumeFileEraseKeys(ctx, record, committed)
+			return
+		}
+		if refused {
+			// held by that answer, though a lock may have ended since: a record that went on from here would go with its
+			// erasure still in the search index's set
+			hold()
 			return
 		}
 	}

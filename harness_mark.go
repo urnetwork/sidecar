@@ -1,6 +1,5 @@
-// A run's marks and their names in its run file (DESIGN-COMPUTE §7.8, §24.5). They stand in every build, the iOS
-// extension's and the page Worker's too: each keeps the run store, which writes a lost run's file anew with every mark
-// (record_run.go). A record_ file, since no build of the Worker holds a compute family's (check/compute_browser_leg_test.go).
+// A run's marks and their names in the run file. They stand in every build, the iOS extension's and the page Worker's too:
+// each keeps the run store, which writes a lost run's file anew with every mark (record_run.go).
 
 package sidecar
 

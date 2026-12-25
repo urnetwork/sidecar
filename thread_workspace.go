@@ -92,17 +92,23 @@ func (self *GitRepository) PreserveThreadWorkspace(ctx context.Context, args *Th
 
 // The run is idle. A failure leaves the original workspace in place for recovery, including when a
 // repository has independent branches or stashes that a snapshot of the checked-out files cannot carry.
-// Where EVS could not be reached, the Harness saves the work and removes the workspace later.
+// Where EVS could not be reached, the Harness saves the work and removes the workspace later. A run that only its host's
+// stop cut off keeps its files too, its work saved or not, since it is taken up again with them.
 func (self *harnessAgent) closeThreadWorkspace() error {
+	stays := self.workspaceStays.Load()
+	done := self.workspace.Remove
+	if stays {
+		done = self.workspace.leave
+	}
 	if self.harness.threads == nil || self.profile != HarnessProfileLocal {
-		return self.workspace.Remove()
+		return done()
 	}
 	again, err := self.saveThreadWorkspace(context.Background())
 	if err == nil {
-		return self.workspace.Remove()
+		return done()
 	}
 	err = fmt.Errorf("work retained locally: %w", err)
-	if again && self.harness.threads.keepWorkspace(self) {
+	if again && !stays && self.harness.threads.keepWorkspace(self) {
 		return err
 	}
 	return errors.Join(err, self.workspace.closeWorkspace(false))

@@ -1005,6 +1005,21 @@ func (self *HarnessTerminalRenderer) uiResponseWithLock(prefix string, event *Ha
 	}
 }
 
+// Shows request again, before any other dialog that waits, where the person's answer to it was not sent.
+func (self *HarnessTerminalRenderer) Reopen(ctx context.Context, enclave string, request *HarnessUiRequest) {
+	self.renderLock.Lock()
+	defer self.renderLock.Unlock()
+	prefix := ""
+	if enclave != "" {
+		prefix = self.style(harnessTerminalDim, "["+HarnessSanitizeLine(enclave)+"] ")
+	}
+	others := self.dialogs
+	self.uiRequestWithLock(ctx, prefix, NewHarnessUiRequestEvent(request))
+	if len(others) < len(self.dialogs) {
+		self.dialogs = append([]*HarnessUiRequest{self.dialogs[len(others)]}, others...)
+	}
+}
+
 // Answers the dialog shown longest ago with line, the person's input read from /dev/tty: a select's option by number
 // or by its text, a confirm's y or n, an input's text; for a disclosure, "I understand" acknowledges the version whose
 // text was shown, through acker, CTRUST's path, and anything else declines it, Not now. A connect takes no line: the
