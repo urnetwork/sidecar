@@ -407,6 +407,36 @@ func TestSettleOfABookedCallTheProviderForgotIsNoRelease(t *testing.T) {
 	}
 }
 
+// A settlement whose word that the request was served does not reach Redis forgets nothing: the settled call stands, so a
+// retry is refused by it, and the next run, which finds it charged, marks the request and forgets the call.
+func TestSettledCallStandsUntilItsRequestIsMarkedServed(t *testing.T) {
+	world := newTestSettleWorld(t, nil)
+	requestId := testComputeId("request-1")
+	first, authorized := world.admit(requestId, `{}`, 1)
+	world.adapter.answer(first.GetNonce(), &ComputeUsage{State: ComputeUsageFinished, ModelId: testDirectModel, InputTokens: 2000, OutputTokens: 1000})
+	world.fixture.clock.Advance(world.settings.Broker.DirectProviderWindow)
+	requestKey := computeDirectRequestKey(world.signer.publicKey(), world.fixture.networkId, requestId)
+	world.fixture.faults.Add(&sidecartest.FaultPlan{Op: sidecartest.FaultOpRedis, KeyPrefix: requestKey, Result: sidecartest.FailBeforeApply, WritesOnly: true})
+	world.run()
+	if settled, _ := world.settled(authorized.GetOpKey()); settled == nil {
+		t.Fatal("the served call was not settled")
+	}
+	if _, inFlight := world.where(first.GetNonce()); !inFlight {
+		t.Fatal("the call is forgotten, and its request was not marked served")
+	}
+	requireDirectRefusal(t, world.authorize(world.request(requestId, `{}`)), ComputeRefusalInvalid, ComputeDirectInvalidServed)
+	world.run()
+	if _, inFlight := world.where(first.GetNonce()); inFlight {
+		t.Error("the next run did not forget the settled call")
+	}
+	if nonce, found, err := world.flights().requestNonce(t.Context(), world.fixture.networkId, requestId); err != nil || !found || nonce != computeDirectServedNonce {
+		t.Errorf("after the next run the request's pointer names %d, %t, %v", nonce, found, err)
+	}
+	if holds, _, openCount := world.ledger.state(); len(holds) != 1 || openCount != 0 {
+		t.Errorf("%d holds, %d open", len(holds), openCount)
+	}
+}
+
 // An earlier call that was released at no charge, by a broker that stopped before it forgot the call, is signed again also
 // once its row is deleted, as a charged call's row is: nobody was charged, so the retry is no second payment.
 func TestAuthorizeRetryOfAReleasedCallWhoseRowIsGoneIsSigned(t *testing.T) {

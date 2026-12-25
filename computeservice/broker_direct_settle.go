@@ -605,8 +605,9 @@ func (self *computeDirectSettler) forget(ctx context.Context, flights *computeDi
 // Forgets the call, which was served, everywhere but in its request's pointer, which says so (forgetServed of the
 // flights).
 func (self *computeDirectSettler) forgetServed(ctx context.Context, flights *computeDirectFlights, call *computeDirectSettleCall, networkId sidecar.Id, requestId sidecar.Id) {
-	flights.forgetServed(ctx, call.nonce, networkId, requestId)
-	flights.forgetPending(ctx, call.nonce)
+	if flights.forgetServed(ctx, call.nonce, networkId, requestId) {
+		flights.forgetPending(ctx, call.nonce)
+	}
 }
 
 // Keeps an open call whose hash is gone by nonce in the pending set, past the in-flight index's life.

@@ -877,14 +877,20 @@ func (self *computeDirectFlights) forget(ctx context.Context, nonce int64, netwo
 
 // Forgets the call of nonce, which the provider served and a settlement ended, but not that its request was served: a
 // device whose answer was lost asks for the same request again, and settling it may come first. The pointer goes over
-// before the call goes, so a retry finds one or the other.
-func (self *computeDirectFlights) forgetServed(ctx context.Context, nonce int64, networkId sidecar.Id, requestId sidecar.Id) {
+// before the call goes, so a retry finds one or the other. Where Redis does not say that it went over, nothing is
+// forgotten and false is answered: the call stands until the settlement's next run finds it charged.
+func (self *computeDirectFlights) forgetServed(ctx context.Context, nonce int64, networkId sidecar.Id, requestId sidecar.Id) bool {
 	requestKey := computeDirectRequestKey(self.hotkey, networkId, requestId)
-	if redis, err := self.mainRedis(requestKey); err == nil {
-		redis.CompareAndSet(ctx, requestKey, []byte(strconv.FormatInt(nonce, 10)),
-			[]byte(strconv.FormatInt(computeDirectServedNonce, 10)), self.settings.DirectCallTtl)
+	redis, err := self.mainRedis(requestKey)
+	if err != nil {
+		return false
+	}
+	if _, err := redis.CompareAndSet(ctx, requestKey, []byte(strconv.FormatInt(nonce, 10)),
+		[]byte(strconv.FormatInt(computeDirectServedNonce, 10)), self.settings.DirectCallTtl); err != nil {
+		return false
 	}
 	self.forget(ctx, nonce, networkId, requestId)
+	return true
 }
 
 // The request's newest nonce, computeDirectServedNonce once its call was served and settled, false for none.
