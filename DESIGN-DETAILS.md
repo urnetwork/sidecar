@@ -14502,7 +14502,7 @@ ordering desktop    a sidecar that runs cli/, reads the account's key file (17.2
 the lock            the account row's lock_seq, holder and lease (17.2.6). A claim is one take of it
 ```
 
-A custom certificate names exactly one name, the custom host, and carries the device's own P-256 key: one certificate per (device, custom host), as §13.11's verdict has it. Never a wildcard, and never a name under a URnetwork root, which stays certs' to order.
+A custom certificate names exactly one name, the custom host, and carries the device's own P-384 key: one certificate per (device, custom host), as §13.11's verdict has it. Never a wildcard, and never a name under a URnetwork root, which stays certs' to order.
 
 ```go
 // §13.8's set for one custom host: {host}. host is a canonical name (tlsDnsNameCanonical), not a wildcard, and
@@ -14617,7 +14617,7 @@ GET  /tls/custom-challenge/<id> whether the dns edges serve it (QD-175, unchange
 POST /tls/cert-revoke           existing; a custom_issued row moves to custom_revoking
 ```
 
-**`POST /tls/cert-order`, the custom branch.** Taken when the CSR's one name is under no URnetwork root. In one transaction: the CSR is a P-256 request, self-signed, with exactly one dNSName and no other name; that name is an `active` custom host c of the caller's network; the caller holds an active approved publish grant on a `tls/` name of owner(c); the attestation verifies for the CSR's key and `TlsIdentifierSetHash({c})`; the domain has an account row. Then, for the caller's sidecar and c: an open row with this key is returned as it is (idempotent); an open row with another key is moved `custom_queued` to `failed` (`custom_reason` `superseded`) if it is `custom_queued`, and refused 409 `in_flight` if it is `custom_ordering`; the newest row of this sidecar and host that is `custom_issued`, `custom_revoking` or `revoked` and has no successor gets the new row as its successor, which is what 17.2.8 calls the new row's predecessor. The new row is `custom_queued`. `Replaces` in the body is ignored on this branch: the server names the predecessor. Refusals: 400 `csr`, 403 `grant`, 404 `host`, 409 `no_account`, 409 `in_flight`.
+**`POST /tls/cert-order`, the custom branch.** Taken when the CSR's one name is under no URnetwork root. In one transaction: the CSR is a P-384 request, self-signed, with exactly one dNSName and no other name; that name is an `active` custom host c of the caller's network; the caller holds an active approved publish grant on a `tls/` name of owner(c); the attestation verifies for the CSR's key and `TlsIdentifierSetHash({c})`; the domain has an account row. Then, for the caller's sidecar and c: an open row with this key is returned as it is (idempotent); an open row with another key is moved `custom_queued` to `failed` (`custom_reason` `superseded`) if it is `custom_queued`, and refused 409 `in_flight` if it is `custom_ordering`; the newest row of this sidecar and host that is `custom_issued`, `custom_revoking` or `revoked` and has no successor gets the new row as its successor, which is what 17.2.8 calls the new row's predecessor. The new row is `custom_queued`. `Replaces` in the body is ignored on this branch: the server names the predecessor. Refusals: 400 `csr`, 403 `grant`, 404 `host`, 409 `no_account`, 409 `in_flight`.
 
 **`GET /tls/certs`.** `Certs` gains the network's custom rows in any state. For a caller that is an ordering desktop of a domain it also returns the accounts and the work list, and for an admin's desktop that may make a domain's account (17.2.13) that account alone, and with `?work=1` it returns those two alone, which is what the orderer's loop asks for, so that a poll carries no chains:
 
@@ -14815,7 +14815,7 @@ run once:
        409 key_seq: read the key file again; stop
   3  purpose revoke: 17.2.12.  Else check the row, trusting nothing the server said about it:
        the attestation verifies (VerifyTlsKeyAttestation) for a device of this desktop's own verified
-       config that holds an active publish grant; the CSR is self-signed by the attested P-256 key and
+       config that holds an active publish grant; the CSR is self-signed by the attested P-384 key and
        names exactly one dNSName, a canonical name under the account's domain and under no root
        a check fails: progress failed {csr | attestation}; stop
   4  c.order_url ≠ "":  o = acme.Order(c.order_url)          (resume: no newOrder)
@@ -15136,7 +15136,7 @@ Step 4 is why a row with an order recorded never simply fails. A holder that sta
 **Creation**, by a network admin's desktop (`tls account create <domain>`, in cli's verb style), for a verified domain with no account row:
 
 ```text
-1  make a P-256 key. Write the key file (key_seq 1, account_uri empty, shrunk_at the repo's holders_shrunk_at)
+1  make a P-384 key. Write the key file (key_seq 1, account_uri empty, shrunk_at the repo's holders_shrunk_at)
    to the admin's own secret repo of account key files, creating it if there is none, and wait for the push to
    commit. No other record's repo takes the file: a connection's or a calendar link's is deleted with it, and
    the block set's is shared with the devices that receive the admin's mail
@@ -15171,7 +15171,7 @@ A repo put back to a day before a key change that has not ended holds the curren
 R1  POST /tls/custom-claim {purpose: rollover, key_seq: s}. No order is in flight under a held rollover lock
 R2  T ≠ R: create T if the user has none; EvsShare T to every subject of R's shares that still stands;
     wait until the log admits them
-R3  K' = a new P-256 key. Write to T the key file {key_seq: s, key: K_s, next: {key_seq: s + 1, key: K'},
+R3  K' = a new P-384 key. Write to T the key file {key_seq: s, key: K_s, next: {key_seq: s + 1, key: K'},
     shrunk_at: T's holders_shrunk_at}; wait for the push to commit. The push passes §10.6's write gate, so it
     is sealed under a generation no removed holder was wrapped for (12.2.8)
 R4  POST /tls/custom-account {roll_begin, key_seq: s, thumbprint(K'), T, claim_seq}. 409: stop
