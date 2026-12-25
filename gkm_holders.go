@@ -202,6 +202,11 @@ func GkmDelegationReaches(view GkmAuthView, delegation *bridge.DelegationRow, re
 	case protocol.RepoKind_REPO_KIND_CONFIG, protocol.RepoKind_REPO_KIND_DIRECTORY:
 		// a Go app's sidecars read neither (acl_go_app.go)
 		return !configDelegationRowGoApp(delegation)
+	case protocol.RepoKind_REPO_KIND_GENERAL:
+	default:
+		if configDelegationRowGoApp(delegation) {
+			return false
+		}
 	}
 	atoms := make([]Id, 0, len(delegation.GetTagAtoms()))
 	for _, atomBytes := range delegation.GetTagAtoms() {
