@@ -143,7 +143,13 @@ func (self *Sidecar) deriveRevokeProposal(authority SidecarAuthority, identity *
 		}
 	}
 	if revoke.GetReason() == bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE {
-		items, err := authority.Cascade(targetId, plan.SinceN)
+		signerIds := []Id{identity.SidecarId}
+		for _, signer := range plan.Signers {
+			if signerId, err := IdFromBytes(signer); err == nil {
+				signerIds = append(signerIds, signerId)
+			}
+		}
+		items, err := sidecarAuthorityCascadeBy(authority, signerIds, targetId, plan.SinceN)
 		if err != nil {
 			return nil, err
 		}

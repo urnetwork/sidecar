@@ -15,27 +15,30 @@ TARGETS ?= darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windo
 # windows, beside that target's ur.
 ENGINE_TARGETS ?= darwin/arm64 linux/amd64 linux/arm64 windows/amd64
 
-# What apps build Go apps with (DESIGN-COMPUTE §58.3; Q-WASM-9): `make go-apps OUT=<directory>` makes the toolchain in
-# <directory>/go-apps, a folder that isn't there yet, which the phones' apps and ur.io take go-tool.wasm and the library
-# from. Then it lands the compiler at <directory>/<os>/<arch>/ur-go-tool, .exe on windows, beside that target's ur, and
-# the library at <directory>/ur-go-library.zip, the same file for every target: a release has both beside ur, the tool
-# signed as ur-engine is. The folder also has go-build.wasm, the driver as a program for ur.io (cmd/goappbuild). All of it
-# comes from the pinned Go release, ur/ and goapp/, and what is Go's own is held to toolchain.sum. The root module is
+# What apps and ur build Go apps with (DESIGN-COMPUTE §58.3; Q-WASM-9): `make go-apps OUT=<directory>` makes the toolchain
+# in <directory>/go-apps, a folder that isn't there yet, which the apps and ur.io take go-tool.wasm and the library from.
+# It also has go-build.wasm, the driver as a program for ur.io (cmd/goappbuild). `make build GO_APPS=<directory>` puts the
+# same compiler and library inside every ur (ur/gotool), so nothing lies beside ur for it: it writes an overlay for go build
+# to <OUT>/ur-overlay first. That names this checkout's path and cli's import path as they are now, and a release makes the
+# toolchain before the module paths take their version, so the overlay belongs to build and not to go-apps. A release's ur
+# always has both, so build stops without GO_APPS; GO_APPS=none builds a ur that builds no Go apps, as an enclave's is. All
+# of it comes from the pinned Go release, ur/ and goapp/, and what is Go's own is held to toolchain.sum. The root module is
 # above this one in development and in v2026/ beside it on a release branch (§4.9).
+GO_APPS ?=
 GO_APPS_ROOT ?= $(patsubst %/cmd/gotoolchain/main.go,%,$(firstword $(wildcard ../v*/cmd/gotoolchain/main.go ../cmd/gotoolchain/main.go)))
-comma := ,
-empty :=
-space := $(empty) $(empty)
-
 .PHONY: build engine go-apps
 
 build:
+	@test -n "$(GO_APPS)" || { echo "make build: name the OUT of make go-apps in GO_APPS, or GO_APPS=none" >&2; exit 2; }
+	$(if $(filter none,$(GO_APPS)),,cd "$(GO_APPS_ROOT)" && env GOFLAGS=-mod=readonly GOWORK=off $(GO) run ./cmd/gotoolchain embed \
+		-toolchain "$(abspath $(GO_APPS))/go-apps" -into "$(CURDIR)/ur/gotool" -out "$(abspath $(OUT))/ur-overlay")
 	@set -e; for target in $(TARGETS); do \
 		os=$${target%/*}; arch=$${target#*/}; suffix=; \
 		if [ "$$os" = windows ]; then suffix=.exe; fi; \
 		echo "ur $$os/$$arch"; \
 		env GOFLAGS=-mod=readonly GOWORK=off GOTOOLCHAIN=local CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch GOEXPERIMENT=greenteagc \
-			$(GO) build -trimpath -ldflags "-w -s" -o "$(OUT)/$$os/$$arch/ur$$suffix" ./ur ; \
+			$(GO) build -trimpath $(if $(filter none,$(GO_APPS)),,-overlay "$(abspath $(OUT))/ur-overlay/overlay.json") \
+			-ldflags "-w -s" -o "$(OUT)/$$os/$$arch/ur$$suffix" ./ur ; \
 	done
 
 engine:
@@ -49,7 +52,4 @@ engine:
 
 go-apps:
 	cd "$(GO_APPS_ROOT)" && env GOFLAGS=-mod=readonly GOWORK=off $(GO) run ./cmd/gotoolchain build \
-		-native "$(subst $(space),$(comma),$(strip $(TARGETS)))" -bridge ur -driver cmd/goappbuild \
-		-out "$(abspath $(OUT))/go-apps"
-	cd "$(GO_APPS_ROOT)" && env GOFLAGS=-mod=readonly GOWORK=off $(GO) run ./cmd/gotoolchain pack \
-		-toolchain "$(abspath $(OUT))/go-apps" -out "$(abspath $(OUT))"
+		-bridge ur -driver cmd/goappbuild -out "$(abspath $(OUT))/go-apps"

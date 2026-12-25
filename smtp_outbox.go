@@ -229,6 +229,9 @@ type SmtpOutboxRunnerArgs struct {
 	Waits func() bool
 	// The DATA cap this host records, its own p/'s, so the cap rule knows whether this host fits; nil is none.
 	OwnCap func() uint64
+	// Called at each pass where an entry of this host's own waits for its first measure (SmtpProverHost.AskMeasure); nil
+	// asks nobody.
+	AskMeasure func()
 	// Must have passed validate.
 	Settings *SmtpSenderSettings
 	Clock    Clock
@@ -571,6 +574,9 @@ func (self *SmtpOutboxRunner) passEntry(ctx context.Context, effectKey []byte, r
 	case self.args.Sender.localMeasure() == nil:
 		// its own goes once this host has measured itself
 		self.setSending(effectKey, own)
+		if own && self.args.AskMeasure != nil {
+			self.args.AskMeasure()
+		}
 		pass.Left += 1
 		return nil
 	case pass.Away:

@@ -32,7 +32,7 @@ func TestAttachedSearchAdmission(t *testing.T) {
 	check("harness/codex/private", ComputeModelRuleProvider, "Your team doesn't allow Codex")
 	key.Key.TeeOnly = true
 	for _, model := range []string{"", "private", "harness/unknown/private", "harness/codex/private"} {
-		check(model, ComputeModelRuleTeeOnly, "TEE only is on")
+		check(model, ComputeModelRuleTier, "Not private is off")
 	}
 	network.Floor = ComputeLabelAp
 	check("harness/codex/private", ComputeModelRuleFloor, "Your team allows models in a TEE or on your device")
@@ -64,7 +64,7 @@ func TestAttachedPersonPolicyRefusal(t *testing.T) {
 	}
 	env.world.stateLock.Unlock()
 	for _, deny := range []func(*ComputeModelGate){
-		func(g *ComputeModelGate) { g.teeOnly = true },
+		func(g *ComputeModelGate) { g.tiers = []ModelTier{ModelTierEnterprise, ModelTierLight} },
 		func(g *ComputeModelGate) { g.floor = ComputeLabelAp },
 		func(g *ComputeModelGate) { g.allow = []string{} },
 		func(g *ComputeModelGate) { g.providers = []string{"openai"} },

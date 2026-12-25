@@ -274,3 +274,48 @@ func TestAclPolicyEditOfAThousandRules(t *testing.T) {
 		t.Errorf("%d rules are left with %d comments", len(left), strings.Count(string(edited.Document), "// number "))
 	}
 }
+
+// A rule's key that the page doesn't draw is named to it, and stays as it was written when the rule changes or moves; a
+// part of the document that it doesn't draw is named too.
+func TestAclPolicyEditKeepsWhatThePageDoesNotDraw(t *testing.T) {
+	const kept = `"sock": "sock:ssh", // the shell's socket`
+	const source = `{
+  "tagOwners": { "tag:db": ["autogroup:admin"], "tag:ci": ["autogroup:admin"] },
+  "grants": [
+    { "src": ["autogroup:member"], "dst": ["autogroup:self"], "allow": ["dial"] },
+    { "src": ["autogroup:admin"], ` + kept + `
+      "dst": ["tag:db"], "allow": ["dial"] },
+  ],
+  "groups": {},
+}
+`
+	policy, err := ParseAclPolicy([]byte(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	access := &TeamAccess{HasDocument: true}
+	for i := range policy.Grants {
+		access.Rules = append(access.Rules, &TeamAccessRule{Kind: TeamAccessRuleGrant, Index: i})
+	}
+	if err := access.openSource([]byte(source)); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(access.Kept, []string{"tagOwners"}) || len(access.Rules[0].Kept) != 0 || !slices.Equal(access.Rules[1].Kept, []string{"sock"}) {
+		t.Errorf("not drawn: %q, %q, %q", access.Kept, access.Rules[0].Kept, access.Rules[1].Kept)
+	}
+
+	at := &AclPolicyEditAt{Index: 1, Text: access.Rules[1].Text}
+	fields, err := aclPolicyFieldsOfText([]byte(at.Text), TeamAccessRuleGrant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields.Dst = []string{"tag:ci"}
+	set := testAclEdit(t, source, &AclPolicyEdit{Act: AclPolicyEditRuleSet, Kind: TeamAccessRuleGrant, At: at, Rule: fields})
+	if want := strings.Replace(source, `"dst": ["tag:db"]`, `"dst": ["tag:ci"]`, 1); string(set.Document) != want {
+		t.Errorf("changed more than its target:\n%s", set.Document)
+	}
+	moved := testAclEdit(t, source, &AclPolicyEdit{Act: AclPolicyEditRuleMove, Kind: TeamAccessRuleGrant, At: at, After: &AclPolicyEditAt{Index: -1}})
+	if rules := testAclEditRules(t, moved.Document, TeamAccessRuleGrant); len(rules) != 2 || rules[0].text != at.Text || !strings.Contains(string(moved.Document), kept) {
+		t.Errorf("moved, the document is\n%s", moved.Document)
+	}
+}

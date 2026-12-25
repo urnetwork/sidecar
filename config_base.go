@@ -765,7 +765,10 @@ func configLoadRowsWithAcl(state *ConfigState, rows *bridge.ProjectionRows, acl 
 		}
 		state.tagClaims[tagId] = row
 	}
-	return configLoadRoleRights(state, rows.GetRoleRights())
+	if err := configLoadRoleRights(state, rows.GetRoleRights()); err != nil {
+		return err
+	}
+	return configLoadHostedMerges(state, rows.GetHostedMerges())
 }
 
 // tail_verdicts' bytes for the verdicts of the entries folded_through+1.. in order: entry folded_through+1+j at bits 2j

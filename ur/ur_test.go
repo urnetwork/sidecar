@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/urnetwork/sidecar/ur/wire"
+	"github.com/urnetwork/sidecar/protocol/wire"
 )
 
 // A call as the test's app sees it.
@@ -360,11 +360,11 @@ func TestWatchTakesWhatChanged(t *testing.T) {
 			t.Fatalf("the app was asked %q, not %q", got, want)
 		}
 	}
-	watcher, err := Watch("notes/", Since("7.2"), Own)
+	watcher, err := Watch("notes/", Since("7.2"), SkipOwn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	expect(`ur.evs watch {"folder":"notes/","since":"7.2","own":true}`)
+	expect(`ur.evs watch {"folder":"notes/","since":"7.2","skipOwn":true}`)
 	expect("next")
 	next <- &wire.WatchEvents{Events: []*wire.WatchEvent{
 		{Op: wire.WatchCreated, Path: "2026/may.txt", Version: "8.1"}, {Op: wire.WatchRemoved, Path: "old.txt", Version: "8.2"}, {Op: wire.WatchRescan, Version: "9"},
@@ -394,8 +394,8 @@ func TestWatchTakesWhatChanged(t *testing.T) {
 	}
 	expect(`ur.evs watch {"repo":"0123","folder":"/team"}`)
 	expect("next")
-	next <- &wire.WatchEvents{Events: []*wire.WatchEvent{{Op: wire.WatchWritten, Path: "plan.txt", Version: "3"}}}
-	if event := <-watcher.Events; *event != (Event{Path: "plan.txt", Op: Written, Version: "3"}) {
+	next <- &wire.WatchEvents{Events: []*wire.WatchEvent{{Op: wire.WatchWritten, Path: "plan.txt", Version: "3", Own: true}}}
+	if event := <-watcher.Events; *event != (Event{Path: "plan.txt", Op: Written, Version: "3", Own: true}) {
 		t.Errorf("%+v", event)
 	}
 	expect("next")
@@ -423,19 +423,19 @@ func TestWatchTakesWhatChanged(t *testing.T) {
 	expect("over")
 }
 
-// Every Go app carries what this package imports, so it is the standard library and ur/wire alone (§58.5): the network's
+// Every Go app carries what this package imports, so it is the standard library and protocol/wire alone (§58.5): the network's
 // engine in a file was measured at 61.7 MB.
 func TestItImportsNoEngine(t *testing.T) {
 	context := build.Default
 	context.GOOS, context.GOARCH, context.CgoEnabled = "wasip1", "wasm", false
-	for _, directory := range []string{".", "wire"} {
+	for _, directory := range []string{".", "../protocol/wire"} {
 		files, err := context.ImportDir(directory, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, importPath := range files.Imports {
 			first, _, _ := strings.Cut(importPath, "/")
-			if strings.Contains(first, ".") && !(directory == "." && strings.HasSuffix(importPath, "/ur/wire")) {
+			if strings.Contains(first, ".") && !(directory == "." && strings.HasSuffix(importPath, "/protocol/wire")) {
 				t.Errorf("%s imports %s", directory, importPath)
 			}
 		}

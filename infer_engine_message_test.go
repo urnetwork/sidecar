@@ -223,7 +223,9 @@ func TestEngineReopensForOtherToolsThinkingOrSampling(t *testing.T) {
 func TestEngineHelperEndsWithItsInputDuringALoad(t *testing.T) {
 	in, daemon := io.Pipe()
 	exits := make(chan int, 2)
-	input := newInferEngineInput(in, 20*time.Millisecond, func(code int) { exits <- code })
+	clock := newHarnessTestClock()
+	armed := clock.armed
+	input := newInferEngineInput(in, clock, time.Minute, func(code int) { exits <- code })
 	loading, release := make(chan struct{}), make(chan struct{})
 	served := make(chan error, 1)
 	backend := &testInferBlockingBackend{loading: loading, release: release}
@@ -242,12 +244,25 @@ func TestEngineHelperEndsWithItsInputDuringALoad(t *testing.T) {
 		t.Fatal(err)
 	}
 	<-loading
+	clock.Advance(time.Hour)
 	select {
 	case code := <-exits:
 		t.Fatalf("exited %d with the daemon there", code)
-	case <-time.After(100 * time.Millisecond):
+	default:
 	}
 	daemon.Close()
+	select {
+	case <-armed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the end of its input started no wait")
+	}
+	clock.Advance(time.Minute - time.Nanosecond)
+	select {
+	case code := <-exits:
+		t.Fatalf("exited %d before its time", code)
+	default:
+	}
+	clock.Advance(time.Nanosecond)
 	select {
 	case code := <-exits:
 		if code == 0 {

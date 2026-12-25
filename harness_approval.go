@@ -226,6 +226,7 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 		resumeWork()
 		if err := self.callStopped(ctx); err != nil {
 			// it asks for nothing more
+			self.emitLeft(announcedIds)
 			return nil, err
 		}
 		if !self.lease.admitsAction(ctx) {
@@ -263,6 +264,7 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 		}
 		if err := self.callStopped(ctx); err != nil {
 			self.withdrawStopped(approvalId)
+			self.emitLeft(announcedIds)
 			return nil, err
 		}
 		status, err := self.approvals.Status(approvalId)
@@ -304,6 +306,7 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 			}
 			if err := owner.Wait(ctx, wait, changed, func() error { return ErrHarnessApprovalRefused }); err != nil {
 				self.withdrawStopped(approvalId)
+				self.emitLeft(announcedIds)
 				return nil, err
 			}
 			now, err := self.approvals.Status(approvalId)
@@ -313,6 +316,7 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 			if now.State == ApprovalStatusCancelled {
 				// taken back, by the call's own agent or an approver: the gate would ask for the same action anew
 				if err := self.callStopped(ctx); err != nil {
+					self.emitLeft(announcedIds)
 					return nil, err
 				}
 				self.emitResolved(approvalId)
@@ -430,6 +434,19 @@ func (self *HarnessRun) emitPending(approvalId Id) {
 		}
 	}
 	self.emit(self.agentId, NewHarnessApprovalPendingEvent(pending))
+}
+
+// Emits approval_resolved for each approval that a call which ended had announced and that takes no decision any more:
+// its card would stay open in the thread. One that still waits is left, since another call may wait on it.
+func (self *HarnessRun) emitLeft(approvalIds []Id) {
+	if self.approvals == nil {
+		return
+	}
+	for _, approvalId := range approvalIds {
+		if status, err := self.approvals.Status(approvalId); err == nil && status.State != ApprovalStatusPending {
+			self.emitResolved(approvalId)
+		}
+	}
 }
 
 // Emits approval_resolved: where the approval stands, the channels of its kept decisions, and for a decision the

@@ -116,6 +116,9 @@ type SmtpSenderSettings struct {
 	// How often a prover host measures itself again with its key set unchanged: 7 days. It also measures
 	// when a family becomes ready and when the key set changes (DESIGN-DETAILS 3.7's SMTP-M9-09).
 	ProverMeasureInterval time.Duration
+	// Whether a prover host measures itself only once a mail of its own waits for it, not at the first idle moment: ur.io's
+	// page, whose prover is a program that it loads for that (owner decision 1340).
+	ProverMeasureOnSend bool
 	// The envelope group's most commands on the one retry after the MX's replies overflowed every shape:
 	// 1, each command proven alone, and kept for the MX host beside its mode (DESIGN-DETAILS 3.2.4, 3.5).
 	EnvelopeRetryGroupCount int

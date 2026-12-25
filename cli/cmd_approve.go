@@ -202,6 +202,9 @@ type urApprovalItem struct {
 	// an admission's: the signatures that count so far, and how many it needs
 	SignatureCount   int `json:"signature_count,omitempty"`
 	SignaturesNeeded int `json:"signatures_needed,omitempty"`
+	// a recovery_window's: who may stop it, owner or admin, and whether nobody else has to sign it
+	StopBy string `json:"stop_by,omitempty"`
+	Alone  bool   `json:"alone,omitempty"`
 	// an admission's and its alarm's: what the request says of the device, which an app shows as the request's own words
 	// beside the safety number (sidecar.SidecarAdmissionClaims): its own name, and whose device it is said to be
 	ClaimedDeviceName  string `json:"claimed_device_name,omitempty"`
@@ -330,6 +333,9 @@ func urApproveMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 
 						SignatureCount:   item.SignatureCount,
 						SignaturesNeeded: item.SignaturesNeeded,
+
+						StopBy: item.StopBy,
+						Alone:  item.Alone,
 
 						ClaimedDeviceName:  claims[item.ApprovalId].DeviceName,
 						ClaimedMemberEmail: claims[item.ApprovalId].MemberEmail,

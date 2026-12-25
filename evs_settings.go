@@ -148,6 +148,11 @@ type EvsSettings struct {
 	// What git gc prunes: unreachable objects older than this, 14 days, so a push refused or a replay stopped can
 	// still be fetched again or resumed within it (DESIGN-DETAILS 8.2.11).
 	GcPruneAge time.Duration
+	// What one trim pass of a mount reads back from the store's holder before replays go first: 64 MiB, one segment at
+	// the least (evs_local_trim.go).
+	TrimPassByteCount int64
+	// A cached segment the holder did not show is asked for again after this: 24 h.
+	TrimRetryInterval time.Duration
 	// The largest file, and the largest base, a write diffs: 8 MiB, past which a file is chunks anyway (§11.7); 1 MiB on
 	// a phone, which never diffs a file over 1 MiB (§11.7's traps; ApplyMobileEvsSettings).
 	DiffMaxByteCount int64
@@ -488,6 +493,8 @@ func DefaultEvsSettings() *EvsSettings {
 		GcLooseObjectCount:       2000,
 		GcPackCount:              50,
 		GcPruneAge:               14 * 24 * time.Hour,
+		TrimPassByteCount:        64 * 1024 * 1024,
+		TrimRetryInterval:        24 * time.Hour,
 		DiffMaxByteCount:         8 * 1024 * 1024,
 		UploadConcurrency:        4,
 		PartConcurrency:          4,

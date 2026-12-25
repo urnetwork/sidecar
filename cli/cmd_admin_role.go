@@ -371,7 +371,8 @@ func runUrAdminChangeSign(ctx context.Context, cli *urCli, options docopt.Opts, 
 
 // Whom a waiting change lets in or gives a role.
 func urTeamProposalGains(proposal *sidecar.TeamAccessProposal) []sidecar.Id {
-	ids := []sidecar.Id{}
+	// the core's own, whose addresses the signature has to carry, and whoever this ur sees gain
+	ids := slices.Clone(proposal.Gaining)
 	for _, change := range proposal.Roles {
 		if change != nil && urTeamRoleGains(change) {
 			ids = append(ids, change.MemberId)
@@ -385,7 +386,8 @@ func urTeamProposalGains(proposal *sidecar.TeamAccessProposal) []sidecar.Id {
 	if proposal.MemberId != nil && (proposal.Change == sidecar.TeamAccessChangeMemberAdmit || proposal.Change == sidecar.TeamAccessChangeDeviceAdmit) {
 		ids = append(ids, *proposal.MemberId)
 	}
-	return ids
+	slices.SortFunc(ids, sidecar.Id.Cmp)
+	return slices.Compact(ids)
 }
 
 // Everybody whom a waiting change is about, and whoever signed it.
@@ -494,7 +496,14 @@ func (self *urTeamNames) proposalLines(proposal *sidecar.TeamAccessProposal, add
 		line += ", by " + strings.Join(signers, "; ")
 	}
 	lines = append(lines, line+". It ends "+urAclTimeText(proposal.NotAfterMs))
-	if proposal.Window {
+	switch {
+	case proposal.Window && proposal.StopBy == sidecar.SidecarStopByOwner:
+		line := "A recovery key began it, so it also waits for the time in which an Owner or another device of that person's can stop it"
+		if proposal.Alone {
+			line += ". Nobody else has to sign it"
+		}
+		lines = append(lines, line)
+	case proposal.Window:
 		lines = append(lines, "A recovery key began it, so it also waits for the time in which the others can stop it")
 	}
 	return lines, said

@@ -36,6 +36,14 @@ func TestUrAclShowNamesEachRule(t *testing.T) {
 	if strings.ContainsAny(text, "\x1b\u202e") {
 		t.Errorf("it prints a terminal's own signs: %q", text)
 	}
+	// a role of the team's own stands under its name, and a team with one Owner is told what that means
+	role := sidecar.NewId()
+	access.OneOwner, access.Roles = true, append(access.Roles, &sidecar.TeamAccessRole{Kind: sidecar.TeamAccessRoleOwn, Name: "Design", RoleId: &role, Group: "group:design", Range: "16.0/24", DeviceIds: []sidecar.Id{sidecar.NewId()}})
+	access.RoleRights = []*sidecar.TeamAccessRoleRights{{RoleId: role, Rights: []string{"read", "devices"}, MemberIds: []sidecar.Id{world.kim}}}
+	if code := world.run(nil, "show"); code != urExitOk || !strings.Contains(world.out.String(), "This team has one Owner.") ||
+		!strings.Contains(world.out.String(), "Roles of your own:\n  Design ("+role.String()+"): nobody, 1 device, addresses 16.0/24, rights: read, devices\n") {
+		t.Errorf("an own role: exit %d, %s", code, world.out)
+	}
 	access.HasDocument, access.Saved, access.Rules, access.Proposals = false, nil, nil, nil
 	if code := world.run(nil, "show"); code != urExitOk || !strings.Contains(world.out.String(), "ur acl start") {
 		t.Errorf("no document: exit %d, %s", code, world.out)

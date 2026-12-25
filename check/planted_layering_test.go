@@ -200,6 +200,21 @@ func TestLayeringFailsOnGoappImportingTheRoot(t *testing.T) {
 	wantFindings(t, fixture.open().goAppImportFindings(t), "goapp/goapp.go:8: goapp imports @module@")
 }
 
+// The root and ur may import protocol/wire, and neither of the two that a Go app carries brings anything else along.
+func TestLayeringFailsOnWhatEveryGoAppWouldCarry(t *testing.T) {
+	fixture := newFixture(t)
+	fixture.write("protocol/wire/wire.go", "package wire\n\nimport _ \"io\"\n")
+	fixture.write("planted.go", "package sidecar\n\nimport _ \"@module@/protocol/wire\"\n")
+	fixture.write("ur/ur.go", "package ur\n\nimport (\n\t_ \"net\"\n\n\t_ \"@module@/protocol/wire\"\n)\n")
+	wantFindings(t, fixture.open().goAppWireImportFindings(t))
+	wantFindings(t, fixture.open().rootImportFindings(t))
+	fixture.write("ur/ur.go", "package ur\n\nimport _ \"@module@/protocol/bridge\"\n")
+	wantFindings(t, fixture.open().goAppWireImportFindings(t), "ur/ur.go:3: ur imports @module@/protocol/bridge, which every Go app would carry")
+	fixture.write("protocol/wire/wire.go", "package wire\n\nimport _ \"google.golang.org/protobuf/proto\"\n")
+	fixture.write("ur/ur.go", "package ur\n")
+	wantFindings(t, fixture.open().goAppWireImportFindings(t), "protocol/wire/wire.go:3: protocol/wire imports google.golang.org/protobuf/proto, which every Go app would carry")
+}
+
 // D-WASM-8: the extension's leg reaches goapp through device, whose own rule is the first fence.
 func TestLayeringFailsOnTheExtensionLinkingGoapp(t *testing.T) {
 	fixture := newFixture(t)

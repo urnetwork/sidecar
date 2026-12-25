@@ -160,6 +160,13 @@ func daemonWebSearchOutput(answer *WebSearchSurfaceAnswer, format string) (strin
 	return strings.Join(lines, "\n") + "\n", nil
 }
 
+// A run that the answer reaches, with its own network's record.
+type daemonWebSearchCaller struct {
+	hosted *Sidecar
+	runId  Id
+	served *SessionServedHashes
+}
+
 // The method over backends (see the file header). ur daemon's composition registers it.
 func DaemonWebSearchMethods(backends *DaemonWebSearchBackends) []*DaemonMethod {
 	if backends == nil {
@@ -214,11 +221,26 @@ func DaemonWebSearchMethods(backends *DaemonWebSearchBackends) []*DaemonMethod {
 			if err != nil {
 				return nil, fmt.Errorf("%w: %w", ErrDaemonWebSearchCaller, err)
 			}
-			underHarness := 0 < len(runs)
-			var served *SessionServedHashes
-			if underHarness {
-				// the record must be able to stub what a harness's shell prints before anything leaves (§24.9)
-				if served, err = servedOf(call.Sidecar); err != nil {
+			callers := []*daemonWebSearchCaller{}
+			for _, run := range runs {
+				callers = append(callers, &daemonWebSearchCaller{hosted: call.Sidecar, runId: run.RunId})
+			}
+			tainted := 0 < len(runs) && runs[0].Tainted
+			if call.Hello != nil {
+				// an agent of another network's run is none the less one
+				beside, err := call.Sidecar.callerRunsBeside(ctx, int(call.Hello.PeerPid))
+				if err != nil {
+					return nil, fmt.Errorf("%w: %w", ErrDaemonWebSearchCaller, err)
+				}
+				for _, run := range beside {
+					callers = append(callers, &daemonWebSearchCaller{hosted: run.Hosted, runId: run.RunId})
+					tainted = tainted || run.Runs.Tainted(run.RunId)
+				}
+			}
+			underHarness := 0 < len(callers)
+			for _, caller := range callers {
+				// the record of each run must be able to stub what its harness's shell prints before anything leaves (§24.9)
+				if caller.served, err = servedOf(caller.hosted); err != nil {
 					return nil, fmt.Errorf("%w: the record cannot stub a search now: %w", ErrDaemonWebSearchWithheld, err)
 				}
 			}
@@ -233,8 +255,11 @@ func DaemonWebSearchMethods(backends *DaemonWebSearchBackends) []*DaemonMethod {
 					agentId := *call.Agent.Id
 					args.AgentId = &agentId
 				}
-				runId := runs[0].RunId
-				args.RunId, args.Tainted = &runId, runs[0].Tainted
+				args.Tainted = tainted
+				if 0 < len(runs) {
+					runId := runs[0].RunId
+					args.RunId = &runId
+				}
 			} else {
 				args.PersonalConfirmed = params.PersonalConfirmed && call.Confirmed
 			}
@@ -253,13 +278,13 @@ func DaemonWebSearchMethods(backends *DaemonWebSearchBackends) []*DaemonMethod {
 			if err != nil {
 				return nil, err
 			}
-			for _, run := range runs {
+			for _, caller := range callers {
 				// taint before data (D-MCP-16), then the printed text served under the run (§24.9), both before any of it
 				// returns
-				if err := taint(ctx, call.Sidecar, run.RunId); err != nil {
+				if err := taint(ctx, caller.hosted, caller.runId); err != nil {
 					return nil, fmt.Errorf("%w: a run could not be tainted: %w", ErrDaemonWebSearchWithheld, err)
 				}
-				if err := served.Serve(run.RunId, [][]byte{[]byte(output), []byte(strings.TrimRight(output, "\n"))}, stub); err != nil {
+				if err := caller.served.Serve(caller.runId, [][]byte{[]byte(output), []byte(strings.TrimRight(output, "\n"))}, stub); err != nil {
 					return nil, fmt.Errorf("%w: the record could not stub it: %w", ErrDaemonWebSearchWithheld, err)
 				}
 			}

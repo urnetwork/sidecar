@@ -27,26 +27,10 @@ modules:
     reason: through goxmldsig, the XML tree NVIDIA's reference integrity manifests are read into (DESIGN-COMPUTE §5.3, ATTEST-M15-02), at v1.8.1 since the 2026-12-01 upgrade, above the v1.7.0 goxmldsig v1.6.1 requires; read from its LICENSE (CARCH-M11-02)
     leg: [client, engine, cli, test]
     planned: true
-  - module: github.com/bits-and-blooms/bitset
-    spdx: BSD-3-Clause
-    reason: through gnark, for smtpproof's prover (§14)
-    leg: [engine, cli, test]
-  - module: github.com/blang/semver/v4
-    spdx: MIT
-    reason: through gnark, for smtpproof's prover (§14)
-    leg: [engine, cli, test]
   - module: github.com/cloudflare/circl
     spdx: BSD-3-Clause
     reason: through go-crypto, in go-git's commit signature checks, which mlsinterop's oracle links and never calls; and BLS12-381, its sign/bls package, for drand's beacon signatures (DESIGN-COMPUTE §5.6; QD-1254), which the root requires at v1.6.5 (CARCH-M11-02) and links from attest_beacon.go on every compute leg and through computeservice's beacon window on the engines (ATTEST-M15-03), and mlsinterop selects too
     leg: [client, engine, cli, test]
-  - module: github.com/consensys/gnark
-    spdx: Apache-2.0 AND MIT
-    reason: the proof system of smtpproof's prover and verifier (§14), which server and cli inject; its frontend/schema links reflectwalk under MIT
-    leg: [engine, cli, test]
-  - module: github.com/consensys/gnark-crypto
-    spdx: Apache-2.0
-    reason: gnark's curves and hashes, for smtpproof (§14)
-    leg: [engine, cli, test]
   - module: github.com/creack/pty
     spdx: MIT
     reason: v1.1.24, the enclave SSH server's shell sessions (DESIGN-COMPUTE §12.4, Appendix D) and the managed desktop plan process (§46.6–7) in the Linux and macOS root outside mobile binds, including the Linux engines' root dependency. Read from its LICENSE (CARCH-M11-02)
@@ -101,7 +85,7 @@ modules:
     leg: [cli]
   - module: github.com/fxamacker/cbor/v2
     spdx: MIT
-    reason: through gnark, for smtpproof's prover (§14); and through go-tdx-guest's abi, which reads DICE-signed TDX quotes (DESIGN-COMPUTE §5.3), at v2.10.0 in every module since the 2026-12-01 upgrade, above go-tdx-guest's v2.9.6 (CARCH-M11-02)
+    reason: through go-tdx-guest's abi, which reads DICE-signed TDX quotes (DESIGN-COMPUTE §5.3), at v2.10.0 in every module since the 2026-12-01 upgrade, above go-tdx-guest's v2.9.6 (CARCH-M11-02)
     leg: [client, engine, cli, test]
   - module: github.com/go-git/gcfg
     spdx: BSD-3-Clause
@@ -152,10 +136,6 @@ modules:
     spdx: Apache-2.0
     reason: through go-tdx-guest's and go-sev-guest's verifiers (DESIGN-COMPUTE §5.3), at v1.1.2, replaced by the silent compatibility shim in third_party/logger (QD-1526). The shim supports browser WASM and keeps standard output available for MCP. Its license is third_party/logger/LICENSE.
     leg: [client, engine, cli, test]
-  - module: github.com/google/pprof
-    spdx: Apache-2.0
-    reason: through gnark, for smtpproof's prover (§14)
-    leg: [engine, cli, test]
   - module: github.com/google/uuid
     spdx: BSD-3-Clause
     reason: through pion's ice
@@ -190,14 +170,6 @@ modules:
     spdx: MPL-2.0
     reason: v2.10.3 is sidecartest.StartPebble's in-process ACME server, §22.9's Pebble with 5% bad nonces, for certs' T2 rows (TLS-M5-15); it files and looks up an issued certificate's order by one form of its serial, so a replaces finds every certificate it issued (QD-903); read from its LICENSE
     leg: [test]
-  - module: github.com/mattn/go-colorable
-    spdx: MIT
-    reason: through gnark's logger, for smtpproof (§14)
-    leg: [engine, cli, test]
-  - module: github.com/mattn/go-isatty
-    spdx: MIT
-    reason: through gnark's logger, for smtpproof (§14)
-    leg: [engine, cli, test]
   - module: github.com/mholt/acmez/v3
     spdx: Apache-2.0
     reason: v3.1.7 is certs' ACME client (§13.8, TLS-M5-15), its ARI, replaces, EAB and key rollover; TLS-M6-05's ordering desktops on the cli leg (QD-288, reading 17), never an sdk leg; read from its LICENSE, its THIRD-PARTY notice quoting x/crypto's BSD terms for a file it adapted
@@ -324,14 +296,6 @@ modules:
     spdx: BSD-3-Clause
     reason: connect's fingerprinted TLS dials
     leg: [client, engine, cli, test]
-  - module: github.com/ronanh/intcomp
-    spdx: Apache-2.0
-    reason: through gnark, for smtpproof's prover (§14)
-    leg: [engine, cli, test]
-  - module: github.com/rs/zerolog
-    spdx: MIT
-    reason: gnark's logger, for smtpproof (§14)
-    leg: [engine, cli, test]
   - module: github.com/russellhaering/goxmldsig
     spdx: Apache-2.0
     reason: v1.6.1, the XML signatures of NVIDIA's reference integrity manifests (DESIGN-COMPUTE §5.3, ATTEST-M15-02; QD-1254); read from its LICENSE (CARCH-M11-02)
@@ -400,7 +364,7 @@ modules:
     leg: [client, engine, cli, test]
   - module: github.com/x448/float16
     spdx: MIT
-    reason: through gnark's cbor, for smtpproof (§14); and through go-tdx-guest's cbor (DESIGN-COMPUTE §5.3, CARCH-M11-02)
+    reason: through go-tdx-guest's cbor (DESIGN-COMPUTE §5.3, CARCH-M11-02)
     leg: [client, engine, cli, test]
   - module: github.com/yosida95/uritemplate/v3
     spdx: BSD-3-Clause
@@ -436,7 +400,7 @@ modules:
     leg: [cli]
   - module: golang.org/x/sync
     spdx: BSD-3-Clause
-    reason: through gnark, for smtpproof's prover (§14), and go-sdk's errgroup, for mcp/ (§16)
+    reason: go-sdk's errgroup, for mcp/ (§16)
     leg: [engine, cli, test]
   - module: golang.org/x/sys
     spdx: BSD-3-Clause

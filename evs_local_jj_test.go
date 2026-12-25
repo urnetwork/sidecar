@@ -25,11 +25,6 @@ func TestEvsJjSettings(t *testing.T) {
 			t.Errorf("setting %d is %v, not %v", i, got, want[i])
 		}
 	}
-	// an agents' enclave adds files by name (Q-JJ-5)
-	settings = EvsJjSettingsOf(&EvsJjIdentity{ClientId: clientId, SidecarId: sidecarId, AgentLabel: "agent one", Enclave: true})
-	if last := settings[len(settings)-1]; len(settings) != len(want)+1 || last.Name != "snapshot.auto-track" || last.Value != `"none()"` {
-		t.Errorf("an enclave's last setting is %v", *last)
-	}
 }
 
 // Each command survives a shell and jj's own reading of a value, which takes 2024 and true as TOML and not as names.

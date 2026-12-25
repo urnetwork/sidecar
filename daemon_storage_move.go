@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http
 
 // A move to a Team's hosted storage over the daemon's socket (owner decision 1322). It is one of storage.migrations'
 // rows, of the reason upgrade, and storage.migrate, storage.pause and storage.resume take it by its id; the runner is
@@ -9,6 +9,7 @@
 //	                        the way; neither where the storage is with our servers already
 //	storage.go_on_without   Confirm: {migration}, going on without the device that did the moving (owner decision 1292)
 //	storage.answer_removed_device   Confirm: {migration, remove}, the answer to waits_for removed_device
+//	storage.pause_session   Confirm: {migration}, ends the answer of the session that waits_for session names
 //
 // A move that another device makes is a row too, with its holder, the holder's name in source.name and no repos: our
 // servers know counts alone.
@@ -25,6 +26,7 @@ const (
 	DaemonMethodStorageLookForTeam   = "storage.look_for_team"
 	DaemonMethodStorageGoOnWithout   = "storage.go_on_without"
 	DaemonMethodStorageAnswerRemoved = "storage.answer_removed_device"
+	DaemonMethodStoragePauseSession  = "storage.pause_session"
 )
 
 // storage.answer_removed_device's params.
@@ -71,6 +73,26 @@ func (self *daemonStorageJobs) moveMethods() []*DaemonMethod {
 					return nil, err
 				}
 				return self.goOnWithout(ctx, call.Sidecar, params, daemonStorageOrigin(call))
+			},
+		},
+		{
+			Name:    DaemonMethodStoragePauseSession,
+			Network: true,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				params := &DaemonStorageMigrationParams{}
+				if err := decodeDaemonStorageParams(call, params); err != nil {
+					return nil, err
+				}
+				if _, err := daemonStorageEngine(call.Sidecar); err != nil {
+					return nil, err
+				}
+				migrationId, err := ParseId(params.Migration)
+				if err != nil {
+					return nil, errDaemonStorageParams
+				}
+				migration, err := call.Sidecar.StorageMoves().PauseSession(ctx, migrationId, daemonStorageOrigin(call))
+				return self.moveReply(call.Sidecar, migration, err)
 			},
 		},
 		{
@@ -179,6 +201,7 @@ func (self *daemonStorageJobs) showMove(running *Sidecar, wire *DaemonStorageMig
 	}
 	view := moves.View(wire.MigrationId)
 	wire.WaitsFor, wire.WaitsForName = string(view.WaitsFor), view.WaitsForName
+	wire.WaitsForCount = view.WaitsForCount
 	wire.NeedNanoUsd, wire.Running = view.NeedNanoUsd, view.Active
 	wire.InApp = self.inApp
 	return true

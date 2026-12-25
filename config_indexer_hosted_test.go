@@ -142,3 +142,40 @@ func TestPairedDeviceIsLetInUnderTheHostedDesignation(t *testing.T) {
 	refuse(net.owner, net.admission(laptop, nil, false, 0, configCapabilityPaired), ErrConfigRule)
 	net.everyVerifierAgrees()
 }
+
+// The source ends its own designation while it stands alone: removed or suspended it can't, and an Owner's device can.
+func TestHostedDesignationIsNotEndedByARemovedSource(t *testing.T) {
+	net := newTestConfigNet(t)
+	source := net.device("source", net.ownerMemberId)
+	net.admitDevice(net.owner, source, 0)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.hostedIndexerSet(source, false))
+	suspendId := testConfigId("the source's suspension").Bytes()
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{Header: net.header(), Subject: source.sidecarId.Bytes(), SuspendId: suspendId})
+	net.mustRefuse(source, bridge.SignedType_SIGNED_INDEXER_SET, net.hostedIndexerSet(source, true), ErrConfigAuthority)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_UNSUSPEND, &bridge.Unsuspend{Header: net.header(), Subject: source.sidecarId.Bytes(), SuspendId: suspendId})
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(source, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+	net.mustRefuse(source, bridge.SignedType_SIGNED_INDEXER_SET, net.hostedIndexerSet(source, true), ErrConfigAuthority)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.hostedIndexerSet(source, true))
+	net.everyVerifierAgrees()
+}
+
+// A paired device's full admission names the member that paired it, under a store indexer as under both designations.
+func TestPairedDeviceIsLetInAsTheMemberThatPairedIt(t *testing.T) {
+	net := newTestConfigNet(t)
+	admin := net.admitAdmin("other")
+	laptop := net.admitPaired("laptop")
+	holder := net.device("holder", net.ownerMemberId)
+	net.admitDevice(net.owner, holder, 0)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(holder))
+	refuse := func() {
+		t.Helper()
+		other := net.admission(laptop, nil, false, 0, 0)
+		other.MemberId = admin.memberId.Bytes()
+		net.mustRefuse(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, other, ErrConfigRule)
+	}
+	refuse()
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.hostedIndexerSet(holder, false))
+	refuse()
+	net.admitDevice(net.owner, laptop, 0)
+	net.everyVerifierAgrees()
+}

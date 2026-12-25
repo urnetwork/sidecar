@@ -188,7 +188,8 @@ func (self *EvsGitSyncEngine) followed(ctx context.Context) ([]Id, error) {
 
 // Runs the engine until ctx ends (the externally driven loop): the restart steps, a replay of every followed ref, then
 // a replay of each ref a change, a push's answer or a wake names, and of every followed ref each SyncResyncInterval;
-// git gc between rounds when its thresholds pass. A replay's failure is logged and tried again at the next wake.
+// git gc between rounds when its thresholds pass, and a trim pass (evs_local_trim.go). A replay's failure is logged and
+// tried again at the next wake.
 func (self *EvsGitSyncEngine) Run(ctx context.Context) error {
 	if err := self.Start(ctx); err != nil {
 		self.client.log.Warningf("[evs]the sync engine of repo %s did not start clean: %v", self.mount.RepoId, err)
@@ -244,6 +245,9 @@ func (self *EvsGitSyncEngine) run(ctx context.Context) error {
 		}
 		if err := self.maybeGc(ctx); err != nil && ctx.Err() == nil {
 			self.client.log.Warningf("[evs]git store upkeep of repo %s: %v", repoId, err)
+		}
+		if err := self.maybeTrim(ctx); err != nil && ctx.Err() == nil {
+			self.client.log.Warningf("[evs]the trim of repo %s's cache: %v", repoId, err)
 		}
 	}
 }
@@ -541,13 +545,15 @@ type evsGitReplayRun struct {
 	// dropped when a version applies and the taints clear
 	taintPlaces map[EvsTaintedPath]int
 	// since the last flush: the tips log's entries and the tip index's rows to add, the held set and born journal
-	// once loaded and changed, the versions passed, and whether anything is owed a flush
+	// once loaded and changed, the segments the versions applied introduced (evs_local_trim.go), the versions passed, and
+	// whether anything is owed a flush
 	tips        []*evsGitTipEntry
 	index       []*evsGitTipIndexRow
 	held        evsGitHeldSet
 	heldDirty   bool
 	born        map[string]uint64
 	bornDirty   bool
+	trims       []*evsLocalTrim
 	applied     int
 	dirty       bool
 	reachedHead bool
@@ -754,6 +760,7 @@ func (self *evsGitReplayRun) apply(ctx context.Context, statement *EvsVerifiedSt
 			}
 			return err
 		}
+		self.noteTrims(statement.Version, payload)
 		self.pass(statement)
 		return nil
 	}
@@ -791,6 +798,7 @@ func (self *evsGitReplayRun) apply(ctx context.Context, statement *EvsVerifiedSt
 	self.taintPlaces = nil
 	self.tips = append(self.tips, &evsGitTipEntry{Version: statement.Version, Tip: evsOidText(checked.NewTip), Flags: flags})
 	self.index = append(self.index, &evsGitTipIndexRow{Oid: evsOidText(checked.Peeled), RefId: hex.EncodeToString(ref.RefId[:]), Version: statement.Version})
+	self.noteTrims(statement.Version, payload)
 	self.pass(statement)
 	if flags&forceFlag != 0 {
 		// a FORCE moves evs's tip back: refs/ur/evs/ moves now, and what it reached is learned again
@@ -1480,6 +1488,10 @@ func (self *evsGitReplayRun) flush(ctx context.Context) error {
 	if err := self.store.Flush(ctx); err != nil {
 		return err
 	}
+	if err := evsLocalKilled(evsLocalApplyKillHook, "objects"); err != nil {
+		return err
+	}
+	trims := engine.cachedTrims(ctx, self.trims)
 	releaseUpkeep, err := mount.locks.LockUpkeepShared(ctx)
 	if err != nil {
 		return err
@@ -1523,6 +1535,13 @@ func (self *evsGitReplayRun) flush(ctx context.Context) error {
 				return nil, err
 			}
 		}
+		// listed before the record passes them, so a cut leaves none out; a pass takes only what the record covers
+		if err := state.addTrims(ref.RefId, trims); err != nil {
+			return nil, err
+		}
+		if err := evsLocalKilled(evsLocalApplyKillHook, "trims"); err != nil {
+			return nil, err
+		}
 		evsTip := ref.Tip
 		if evsTip == nil {
 			evsTip = ref.LastTip
@@ -1551,7 +1570,7 @@ func (self *evsGitReplayRun) flush(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	self.tips, self.index, self.heldDirty, self.bornDirty, self.applied, self.dirty = nil, nil, false, false, 0, false
+	self.tips, self.index, self.trims, self.heldDirty, self.bornDirty, self.applied, self.dirty = nil, nil, nil, false, false, 0, false
 	if err := engine.queueConflict(ctx, settled); err != nil {
 		return err
 	}

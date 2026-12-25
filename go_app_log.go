@@ -25,6 +25,7 @@ const goAppLogLineHeadByteCount = 64
 // How far back the reason of a failed run is looked for: a trace of all goroutines comes after it.
 const goAppLogTraceLineCount = 10000
 
+// One line of a Go app's log.
 type GoAppLogLine struct {
 	// rises by one with each line of a log
 	Seq      uint64 `json:"seq"`
@@ -111,6 +112,7 @@ func (self *goAppLog) write(content []byte, droppedByteCount int64) {
 	self.changed()
 }
 
+// Adds a line and drops the oldest past the log's size. The caller holds the lock.
 func (self *goAppLog) addWithLock(text string, app bool) {
 	self.lastSeq += 1
 	text = strings.ToValidUTF8(text, "�")
@@ -134,6 +136,7 @@ func (self *goAppLog) note(text string) {
 	self.changed()
 }
 
+// Keeps an act among the newest ones that a page shows.
 func (self *goAppLog) act(act *GoAppAct) {
 	func() {
 		self.stateLock.Lock()

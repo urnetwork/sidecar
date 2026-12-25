@@ -314,6 +314,7 @@ func (self *GoApps) reconcile(ctx context.Context, first bool) error {
 	return failed
 }
 
+// Brings one Go app on this device to what the vault says: starts it, ends it, or takes the orders for its run.
 func (self *GoApps) reconcileApp(ctx context.Context, deviceId Id, record *goAppRecord, first bool) error {
 	keep := record.keepOf(deviceId)
 	self.stateLock.Lock()

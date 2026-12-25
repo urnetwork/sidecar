@@ -25,6 +25,8 @@ type ConfigSequencer struct {
 	cluster  BlobCluster
 	settings ConfigSequencerSettings
 	hooks    ConfigSequencerHooks
+	// when its store opened
+	openedAt time.Time
 
 	stateLock sync.Mutex
 	networks  map[Id]*configSequencerNetwork
@@ -102,6 +104,10 @@ type ConfigSequencerHooks struct {
 	// A zero holder names api's local_store answer. A nonzero holder names a
 	// completed handoff and is included in local_store_moved.
 	Moved func(Id) (holder Id, moved bool)
+	// Asked before a holder's first append since its store opened, of a log its control files don't know to have gone:
+	// where the hosted store stands with the log of that Genesis (storage_log_hosted.go). An error refuses nothing, but for
+	// ErrConfigHostedNotConnected in the first minute.
+	Hosted func(ctx context.Context, id Id, genesisSha256 [sha256.Size]byte) (ConfigHostedLog, error)
 	// Test fixtures can stop the writer after a durable step and reopen it.
 	Barrier func(context.Context, string, Id, uint64) error
 	// A test fixture may simulate a sequencer withholding an entry.
@@ -124,6 +130,10 @@ type configSequencerNetwork struct {
 	bases      []configSequencerBase
 	lastTick   *time.Time
 	checkpoint ConfigSequencerCheckpoint
+	// whether the hosted store answered that it doesn't have this log, and when to ask again where it didn't answer
+	// (storage_log_hosted.go)
+	hostedAsked bool
+	hostedAskAt time.Time
 	// the keys its rows name by hash that its verifiers applied or the
 	// look-up found (D-TEAM-44), kept through clearVerifier while the
 	// sequencer holds the network, so a verifier loaded again from a base's
@@ -196,6 +206,7 @@ func NewConfigSequencer(cluster BlobCluster, settings *ConfigSequencerSettings, 
 		networks: map[Id]*configSequencerNetwork{},
 		idle:     make(chan struct{}),
 	}
+	sequencer.openedAt = resolved.Clock.Now()
 	if hooks != nil {
 		sequencer.hooks = *hooks
 	}
@@ -812,6 +823,11 @@ func (self *ConfigSequencer) append(ctx context.Context, id Id, request configSe
 	}
 	if network.log == nil {
 		return nil, &ConfigSequencerError{Status: http.StatusForbidden, Code: "config_no_log", Err: errors.New("only base 1 with its genesis starts a log")}
+	}
+	if request.genesis == nil {
+		if err := self.askHosted(ctx, network); err != nil {
+			return nil, err
+		}
 	}
 	if request.genesis != nil {
 		if !bytes.Equal(request.genesis, network.genesis) {

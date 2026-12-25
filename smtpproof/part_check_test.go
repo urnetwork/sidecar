@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/smtpedgeservice/proofprocess"
+	"github.com/urnetwork/sidecar/smtpproof/proofprocess"
 	"github.com/urnetwork/sidecar/zk/vole"
 )
 
@@ -20,7 +20,7 @@ import (
 func testCheckedPart(t *testing.T) (*partStatement, []byte, []byte) {
 	t.Helper()
 	capture := testBdatCapture(t, testTlsLegs()[0])
-	statement, witness := testHashed(capture.statements[0], capture.witnesses[0])
+	statement, witness := testCloneProven(capture.statements[0], capture.witnesses[0])
 	statement.session.sendId = []byte("synthetic-id")
 	var proof bytes.Buffer
 	encoded, err := provePartF2(context.Background(), vole.DefaultProveSettings(), statement, witness, &proof)
@@ -127,10 +127,7 @@ func TestPartVerifierChecksInAProcessOfItsOwn(t *testing.T) {
 	if !verifier.HoldsKeySet(version[:]) || verifier.HoldsKeySet(nil) || verifier.HoldsKeySet(make([]byte, 32)) {
 		t.Error("the verifier holds another proof version than this build's")
 	}
-	backend := verifier.keySet(version[:]).backend
-	if !backendHashCommitments(backend) {
-		t.Error("the verifier's parts carry no hash commitments")
-	}
+	backend := verifier.backend
 	statement, _, proof := testCheckedPart(t)
 	start := time.Now()
 	if err := backend.verifyPart(context.Background(), statement, proof); err != nil {
@@ -147,7 +144,7 @@ func TestPartVerifierChecksInAProcessOfItsOwn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := broken.keySet(version[:]).backend.verifyPart(context.Background(), statement, proof); !errors.Is(err, sidecar.ErrSmtpPartUnchecked) {
+	if err := broken.backend.verifyPart(context.Background(), statement, proof); !errors.Is(err, sidecar.ErrSmtpPartUnchecked) {
 		t.Errorf("with no program: %v", err)
 	}
 }

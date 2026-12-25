@@ -120,6 +120,19 @@ type loadedProgram struct {
 	idle     *time.Timer
 }
 
+// Gives back what a load made, which is nothing where it failed before the cache's folder was there.
+func (self *loadedProgram) closeHost() {
+	ctx := context.Background()
+	// it holds memory alone, so there is nothing to tell anybody
+	if self.host != nil {
+		_ = self.host.Close(ctx)
+	}
+	if self.cache != nil {
+		_ = self.cache.Close(ctx)
+	}
+	self.host, self.cache = nil, nil
+}
+
 func NewProgram(args *ProgramArgs) *Program {
 	settings := args.Settings
 	if settings == nil {
@@ -376,14 +389,7 @@ func (self *Program) release(loaded *loadedProgram) {
 	defer self.held.Done()
 	loaded.cancel()
 	<-loaded.ready
-	ctx := context.Background()
-	// it holds memory alone, so there is nothing to tell anybody
-	if loaded.host != nil {
-		_ = loaded.host.Close(ctx)
-	}
-	if loaded.cache != nil {
-		_ = loaded.cache.Close(ctx)
-	}
+	loaded.closeHost()
 }
 
 // Forgets the program, after the runs that are out. It waits for them, and for the end of a load that was stopped.
@@ -437,8 +443,7 @@ func (self *Program) load(ctx context.Context, loaded *loadedProgram) {
 	if loaded.err = self.compile(ctx, loaded, file); loaded.err != nil && ctx.Err() == nil {
 		// what was kept can be damaged, and is made again
 		loaded.isCompiling.Store(true)
-		loaded.host.Close(context.Background())
-		loaded.cache.Close(context.Background())
+		loaded.closeHost()
 		dropCompiled(directory, time.Now().Add(time.Hour))
 		loaded.err = self.compile(ctx, loaded, file)
 	}
