@@ -8,6 +8,7 @@ package sidecar_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -182,6 +183,48 @@ func TestTemplateInstallFinishesALostDelivery(t *testing.T) {
 			pulls := world.hostPulls()
 			if pushes := world.hostPushes(testTemplateInstallBranch); len(pushes) != 1 || (len(pulls) != 0) != (one.pull != "") || len(pulls) == 1 && !pulls[0].Draft || 1 < len(pulls) {
 				t.Fatalf("the host has %d pushes and %d pull requests", len(pushes), len(pulls))
+			}
+		}()
+	}
+}
+
+// A runner that keeps running takes its own lost answer up as one that starts again does (DESIGN-COMPUTE §41.29): it
+// finds the draft at the host and goes on, under the one yes, whose record says first that nobody knew and then that it
+// was used. A draft the host never shows is not sent again, and the install ends without a pull request.
+func TestTemplateInstallTakesUpItsOwnLostAnswer(t *testing.T) {
+	for name, one := range map[string]struct {
+		kind computetest.FakeGitFaultKind
+		pull string
+		uses []sidecar.ApprovalOutcomeState
+	}{
+		"answer lost": {kind: computetest.FakeGitFaultDropAfter, pull: "1", uses: []sidecar.ApprovalOutcomeState{sidecar.ApprovalOutcomeUncertain, sidecar.ApprovalOutcomeDone}},
+		"draft lost":  {kind: computetest.FakeGitFaultDropBefore},
+	} {
+		func() {
+			defer sidecar.NameTestCaseForTest(t, name)()
+			world, install := newTestTemplateInstallPull(t)
+			fault, err := world.host.AddFault(&computetest.FakeGitFault{Kind: one.kind, Operation: "pulls.create", Count: -1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer fault.Remove()
+			answered := false
+			pull, err := install.Finish(func() {
+				if !answered {
+					answered = true
+					install.Answer(true)
+				}
+			})
+			if pull != one.pull || (err == nil) != (one.pull != "") || install.Asked() != 1 || fault.ActedCount() != 1 {
+				t.Fatalf("the install came to %q %v after %d questions and %d drafts sent", pull, err, install.Asked(), fault.ActedCount())
+			}
+			pulls := world.hostPulls()
+			if pushes := world.hostPushes(testTemplateInstallBranch); len(pushes) != 1 || (len(pulls) == 1) != (one.pull != "") || 1 < len(pulls) {
+				t.Fatalf("the host has %d pushes and %d pull requests", len(pushes), len(pulls))
+			}
+			uses := install.Uses()
+			if one.uses != nil && !slices.Equal(uses, one.uses) || len(uses) == 0 || one.uses == nil && slices.Contains(uses, sidecar.ApprovalOutcomeDone) {
+				t.Fatalf("the record says of their one yes: %v", uses)
 			}
 		}()
 	}

@@ -387,6 +387,30 @@ func TestFailedConnectIdentityRecordLocksAndIsKept(t *testing.T) {
 	}
 }
 
+// Core's raise of the secure floor reaches the running generation's own dispatcher, which holds every Hello to it, and a
+// raise past this release shows in Status until core drops it (§6.4).
+func TestCoresSecureFloorReachesTheRunningDispatcher(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	platform := newTestSidecarPlatform()
+	sidecar := newTestRunningSidecar(t, instance, &enrollment.networkId, testSidecarSettings(platform))
+	platform.awaitOpened(t, 1)
+	awaitTestRunningGeneration(sidecar, 1)
+	generation := sidecar.runningGeneration()
+	dispatcher := generation.leg.(*sidecarConnectGeneration).subprotocol
+	for _, step := range []struct {
+		floor uint32
+		due   bool
+	}{{floor: SecureVersion}, {floor: SecureVersion + 1, due: true}, {floor: 0}} {
+		generation.takeSecureFloor(&SidecarSyncCore{MinSecureVersion: step.floor})
+		if raised := dispatcher.raisedSecureFloor.Load(); raised != step.floor {
+			t.Errorf("core asserts %d and the dispatcher holds %d", step.floor, raised)
+		}
+		if due := sidecar.Status().SecureUpdateDue; due != step.due {
+			t.Errorf("core asserts %d: an update due %t, want %t", step.floor, due, step.due)
+		}
+	}
+}
+
 // The connect leg opens no client for a generation that came with no connect identity: a client on fresh material
 // would cost its peers their contracts at the next start, so none opens on material the keychain does not keep.
 func TestConnectLegOpensNoClientWithoutAConnectIdentity(t *testing.T) {

@@ -1974,6 +1974,9 @@ helper      git-remote-ur (§4.10) answers capabilities with connect (gitremote-
             the bare repository behind the same hook
 names       <net>: a label or alias (§12's ResolveNetworkLabel); <repo>: a display name from the config
             repo, or id:<repo_id>; the first use creates an implicit mount under <state>, with no listener
+fresh       a git session, over git-remote-ur or a mount's own http or ssh front, begins with the refs it follows and
+            those the store lists as moved since replayed, so another device's new branch is there with no hint; a
+            front that cannot read the store serves what the device last read, and ssh says so
 first key   a device given a repo a moment ago holds no key of it until another device delivers one, seconds after
             the log says so (§10): ur mount add and a git session wait for it, FirstKeyTimeout (20 s) at most, and
             past that say what they wait for; the mount replays by itself once the key comes. A chat a person starts
@@ -2903,7 +2906,9 @@ shed     past 100 ms of queueing delay it refuses, 429 RESOURCE_EXHAUSTED with r
          light network is never refused while a flood holds more than its weighted share, and its pushes are
          served within the interval, while a burst past a network's weighted share, other networks of the window
          holding theirs, gets 429s with retry_after_ms of one interval even when those shares go unused, so a
-         burst spreads over intervals (owner decisions 617, 668)
+         burst spreads over intervals (owner decisions 617, 668); a write priced above a whole interval's share waits
+         while each interval's unspent P1 is kept for it, within what B holds, until together they cover it, and what
+         was kept lapses with it, or with an interval that has no share
 fallback a process without a fresh allowance for 60 s runs P1 and unfunded P2 at half its last shares and funded P2 at
          most at its last minute's rate, and one that never had an allowance, at start, runs them within the refill
          over twice the process count unless the loop's saved state shows B at zero; P0 runs at once throughout;
@@ -3821,7 +3826,7 @@ older     an import merges a store as old as its export, so a device that went o
           the export, with no alarm, however far the store in use goes on; its other refs sync on. `ur storage status`
           says when the export was taken, how many changes are kept aside, and how many the device had read and no
           longer holds. Each ERASE it holds that the export predates it sends to the destination again before that
-          first read answers (11.12's residual row). A repo of more refs than one statement covers, 1 MiB of rows,
+          first read answers (11.12's residual row), and holds on to for another import, whatever it destroyed. A repo of more refs than one statement covers, 1 MiB of rows,
           some 18,000, comes in without one
 vouch     a device that starts at a newer base than an EvsMoved's pin takes it only while its signer stands as a repo
           admin (11.9's judged row), so what a person moved in with a phone would be lost to them with the phone.
@@ -4197,6 +4202,9 @@ give up   any device that may name a store indexer names one: the removal ends a
           from before that is no word since, and ends with the keeper's own. A naming the log refuses takes that second
           statement along, which alone would leave the network no store, and one left to be posted later is dropped
           once the device whose designation it ends has been named again
+          Of several designations the earliest is the store indexer, and a naming is the newest, so its act ends every
+          other one that stands, the store indexer's last, and where it names the store indexer again ahead of the
+          naming. One left behind by an act that landed by half would take the store in place of the device named
 left      each other device begins a new island, with a directory, a Genesis and an anchor of its own, never one it had
           before. What it had signed in the store left stands there. That store's holder answers it one read, the log
           up to its own leave (GET /network/config/projection), so a device that was away learns why it is refused:

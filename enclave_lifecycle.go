@@ -56,9 +56,13 @@ type EnclaveLifecycle struct {
 	Destroy       func(context.Context, EnclaveLifecycleTarget, []byte) error
 	Retire        func(context.Context, EnclaveLifecycleTarget, []byte) error
 	// Only the installed provisioning host supplies these: what closes a launch cut off before its settings said that it
-	// ran, and what revokes a guest whose room ended before it could itself (enclave_provision_recover.go).
-	finish      func(context.Context, Id) error
-	revokeEnded func(context.Context, Id) error
+	// ran, what revokes a guest whose room ended before it could itself, and what revokes one admitted after its enclave
+	// was removed, given the enclaves whose settings stand (enclave_provision_recover.go).
+	finish        func(context.Context, Id) error
+	revokeEnded   func(context.Context, Id) error
+	revokeRemoved func(context.Context, []Id) error
+	// And what records a removal under its approval, before the settings that name the enclave are erased.
+	recordRemoval func(context.Context, EnclaveLifecycleTarget, Id) error
 }
 
 // Partial completion remains uncertain under the same effect key.
@@ -281,6 +285,11 @@ func (self *enclaveRemovalEffect) Run(ctx context.Context, effectKey []byte) ([]
 		}
 	}
 	if read.File != nil {
+		if self.lifecycle.recordRemoval != nil {
+			if err := self.lifecycle.recordRemoval(ctx, self.target, spend.ApprovalId); err != nil {
+				return nil, err
+			}
+		}
 		if _, err := self.lifecycle.Store.Remove(ctx, read); err != nil {
 			return nil, err
 		}
