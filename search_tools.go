@@ -909,6 +909,7 @@ func (self *SearchTools) search(ctx context.Context, env *SearchToolEnv, args *S
 	if err != nil {
 		return nil, err
 	}
+	stream.setAdmission(newSearchAdmission(env.ExcludeMail, env.Admit, env.Visible))
 	// the open's own wait for a sync comes out of the call's, so the call still returns by wait_ms
 	wait = max(0, wait-self.engine.clock.Now().Sub(opened))
 	var report func(progress SearchProgress)
@@ -934,11 +935,7 @@ func (self *SearchTools) search(ctx context.Context, env *SearchToolEnv, args *S
 	if env.Admit != nil {
 		hits = slices.DeleteFunc(hits, func(hit SearchHit) bool { return !env.Admit(hit.Repo, hit.Path) })
 	}
-	if env.Visible != nil {
-		hits = slices.DeleteFunc(hits, func(hit SearchHit) bool {
-			return !env.Visible(ctx, &SearchHitRef{RepoId: hit.Repo, RefId: hit.Ref, RefName: hit.refName, Path: hit.Path, Version: hit.Version, DocKey: hit.DocKey, DocKind: hit.DocKind})
-		})
-	}
+	hits = searchVisibleHits(ctx, hits, env.Visible)
 	switch args.Sort {
 	case "path":
 		slices.SortStableFunc(hits, func(a SearchHit, b SearchHit) int { return strings.Compare(a.Path, b.Path) })
@@ -1037,7 +1034,7 @@ func (self *SearchTools) agents(ctx context.Context, env *SearchToolEnv, args *S
 	wait = max(0, wait-self.engine.clock.Now().Sub(started))
 	reader := self.reader()
 	request := &SearchAgentsRequest{
-		Task: args.Task, GroupCount: groupCount, Include: include, Taint: env.Taint, Reader: reader, Secret: env.Secret, Admit: env.Admit, ExcludeMail: env.ExcludeMail,
+		Task: args.Task, GroupCount: groupCount, Include: include, Taint: env.Taint, Reader: reader, Secret: env.Secret, Admit: env.Admit, ExcludeMail: env.ExcludeMail, Visible: env.Visible,
 		Wait: wait, Fold: self.agentsFold, allowRepo: self.allowRepo,
 	}
 	if request.Since, err = searchToolParseTime(args.Since); err != nil {

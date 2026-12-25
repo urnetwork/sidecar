@@ -30,6 +30,8 @@
 //	once     the device then holds the migration settled (imports/<repo_id> beside the pins), whether it lowered a pin or
 //	         none, and so does one that held no pin of the repo when it first met the merge: the same statement lowers
 //	         no pin ever again, so what evs serves later below a pin is a rollback as it always was
+//	carried  a whole move of the store takes the statement along as it was signed, with the log it is judged by, for the
+//	         device that has not read the repo since (carryEvsImported)
 //	erased   the ERASEs this device holds that the export predates are sent to the store in use again, whether or not a
 //	         pin fell (evs_erase_kept.go)
 //	aside    before any pin falls, what this device still holds of the versions lost is kept aside for the person
@@ -304,15 +306,37 @@ func (self *EvsRepo) FileImported(ctx context.Context, args *EvsImportedArgs) er
 	if err != nil {
 		return err
 	}
+	return self.fileImported(ctx, args.MigrationId, imported)
+}
+
+// Files imported under migrationId, the move the repo arrives by.
+func (self *EvsRepo) fileImported(ctx context.Context, migrationId Id, imported *protocol.EvsImported) error {
 	return self.client.http.callMessage(ctx, &evsCall{
 		route:  "POST /evs/v1/repos/{repo_id}/migrate",
 		method: http.MethodPost,
-		path:   "/evs/v1/repos/" + evsUrlId(self.repoId) + "/migrate?migration=" + evsUrlId(args.MigrationId),
+		path:   "/evs/v1/repos/" + evsUrlId(self.repoId) + "/migrate?migration=" + evsUrlId(migrationId),
 		repoId: self.repoId,
 		role:   evsScopeAdmin,
 		body:   &protocol.EvsMigrateRequest{Imported: imported},
 		retry:  true,
 	}, &protocol.EvsPushReply{})
+}
+
+// The carried row: files at destination, as it was signed, the import that source keeps of the repo, which arrives there by
+// the whole move migrationId with its log. refId is any of the repo's refs. One that the destination refuses, or that does
+// not parse, stays behind and the move goes on: the repo itself is whole.
+func carryEvsImported(ctx context.Context, source *EvsClient, destination *EvsRepo, refId Id, migrationId Id) error {
+	imported, err := source.readImported(ctx, destination.repoId, refId)
+	if err == nil && imported != nil {
+		err = destination.fileImported(ctx, migrationId, imported)
+	}
+	if errors.Is(err, ErrEvsReplyInvalid) || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID) ||
+		IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE) {
+		source.log.Warningf("[evs]the import of repo %s does not go along with its move, and a device that read past its export will refuse the repo: %v",
+			destination.repoId, err)
+		return nil
+	}
+	return err
 }
 
 // What evs keeps of the repo's import, nil where it keeps none.

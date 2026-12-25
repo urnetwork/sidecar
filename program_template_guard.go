@@ -333,12 +333,17 @@ func (self *templateGuard) review(tree map[string]string) error {
 			}
 			continue
 		}
-		if !utf8.ValidString(content) || strings.IndexByte(content, 0) >= 0 || !utf8.ValidString(old) || strings.IndexByte(old, 0) >= 0 {
-			return fmt.Errorf("Refused: cannot inspect %s as source text.", file)
-		}
-		if err := self.inspect(file, old, content); err != nil {
+		if err := self.takes(file, old, content); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// Refuses one source file's change by itself: text no one can inspect, or a new or wider directive.
+func (self *templateGuard) takes(file, before, after string) error {
+	if !utf8.ValidString(after) || strings.IndexByte(after, 0) >= 0 || !utf8.ValidString(before) || strings.IndexByte(before, 0) >= 0 {
+		return fmt.Errorf("Refused: cannot inspect %s as source text.", file)
+	}
+	return self.inspect(file, before, after)
 }

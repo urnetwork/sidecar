@@ -455,6 +455,39 @@ func TestEvsRekeyResumesFromItsLastCommittedPush(t *testing.T) {
 	test.requireRekeyed(2, paths...)
 }
 
+// A job that stopped, a reader removed since, and the job asked for again, by its repo alone or by its scope: it begins
+// the same scope anew at the generation the removal made, so no file the first run had brought to the older generation,
+// which the removed reader holds, is counted as done.
+func TestEvsRekeyStoppedBeforeARemovalBeginsAnewAtItsGeneration(t *testing.T) {
+	for _, requestPaths := range [][]string{nil, {"k"}} {
+		test := newRekeyTest(t)
+		paths := test.writeFiles("k", 10)
+		test.rotate(2, GkmCauseRequest)
+		test.settings.PushEntryWriteCount = 4
+		repoId := test.writer.world.repoId
+		// the record's creates: the job's first, one after the first push, then the one after the second, which is killed
+		test.store.failAt = 3
+		if _, err := test.rekey().Run(context.Background(), &GkmRekeyRequest{RepoId: repoId, Paths: []string{"k"}}); !errors.Is(err, errRekeyTestKilled) {
+			t.Fatalf("a job killed before its record: %v", err)
+		}
+		test.requireRekeyed(2, paths[:8]...)
+		for _, path := range paths[:8] {
+			test.versions[path] += 1
+		}
+
+		test.rotate(3, GkmCauseRemove)
+		again, err := test.rekey().Run(context.Background(), &GkmRekeyRequest{RepoId: repoId, Paths: requestPaths})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if again.State != GkmRekeyStateDone || again.Generation != 3 || again.RewrittenCount != 10 || again.CurrentCount != 0 ||
+			len(again.Paths) != 1 || again.Paths[0] != "k" {
+			t.Errorf("the job asked for again by paths %v: %+v", requestPaths, again)
+		}
+		test.requireRekeyed(3, paths...)
+	}
+}
+
 // A kill between a push's commit and its progress record: the record still names the push before, and the restarted
 // job finds the committed files current rather than rewriting them, so progress written only after a commit never
 // skips a file and a lost record costs no second write.

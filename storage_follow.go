@@ -8,18 +8,19 @@
 //	kept     storage.state names the store left (StoreFollowed), from the switch until the move is over
 //	joined   a device that joined the network in the middle of the move never used that store. The log names its holder, the
 //	         store indexer, for as long as nobody designates another: at the first call on a repo of the log that the
-//	         hosted store does not hold, it follows that store as one that went over does, unless its move is known to be
-//	         over. The holder judges by its own log, which stopped as the move began, so it refuses a device admitted
-//	         since, its evs with 401: such a call, one on a repo's keys too, says that the repo is still moving, and not that
-//	         it does not exist, nor that this device's token or right is refused
+//	         hosted store does not hold, 404 or arriving there, it follows that store as one that went over does, unless its
+//	         move is known to be over. The holder judges by its own log, which stopped as the move began, so it refuses a
+//	         device admitted since, its evs with 401: such a call, one on a repo's keys too, says that the repo is still
+//	         moving, and not that it does not exist, nor that this device's token or right is refused
 //	reads    a call on a repo or a key group that the hosted store does not hold yet, 404, arriving, or moved there since an
 //	         earlier move down, goes to the old holder with no token on it, over evs/store as before the switch. The holder
 //	         judges it by its own log and answers what it still holds, and takes a write until the repo's cut. A repo that
 //	         answers MOVED there is asked of the hosted store again, whose processes each keep for some seconds an answer that
-//	         it is not there or is arriving: a repo of the log is said to be still moving until they say otherwise. While the
-//	         holder is away such a call says so (EVS_HOLDER_OFFLINE), and not that the repo does not exist. The hosted store's
-//	         word comes first in every call, that of a repo the holder answered for last too: a holder that came back from an
-//	         older copy of its store still takes writes to a repo that left it
+//	         it is not there or is arriving: a repo of the log is said to be still moving until they say otherwise, and so is
+//	         one that they serve while one of them still calls it arriving. While the holder is away such a call says so
+//	         (EVS_HOLDER_OFFLINE), and not that the repo does not exist. The hosted store's word comes first in every call,
+//	         that of a repo the holder answered for last too: a holder that came back from an older copy of its store still
+//	         takes writes to a repo that left it
 //	deletes  the DELETE of a repo itself (§11.12) goes out once the log took its deletion, and goes the same way, though the
 //	         log names no such repo any more: a hosted store that never had it says nothing of what the holder still holds
 //	keys     a key group's call goes where its repo is, which the hosted evs says before each one until it serves the repo:
@@ -242,6 +243,15 @@ func (self *storageFollowTransport) absent(response *http.Response, planned bool
 	return false, nil
 }
 
+// Whether the hosted evs's answer says that the repo is arriving, or in the making.
+func (self *storageFollowTransport) arriving(response *http.Response) (bool, error) {
+	if response.StatusCode != http.StatusConflict {
+		return false, nil
+	}
+	code, err := self.refusal(response)
+	return code == protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING, err
+}
+
 // Whether the old holder's evs says that it no longer holds the repo: moved, never there, or refused to this device. A store
 // at its cap or its disk's reserve holds the repo, and its 403 is what the person has to read. Its 401 is of this device,
 // which its log does not admit, and not of the hosted store's token, which it was never sent.
@@ -453,7 +463,7 @@ func (self *storageFollowTransport) RoundTrip(request *http.Request) (*http.Resp
 			return nil, err
 		}
 		if came {
-			return self.askHostedAgain(request)
+			return self.askHostedLanded(sidecar, request, self.askHostedAgain)
 		}
 		again, err := storageFollowedAgain(request)
 		if err != nil {
@@ -469,8 +479,11 @@ func (self *storageFollowTransport) RoundTrip(request *http.Request) (*http.Resp
 	}
 	follow := sidecar.storageFollow()
 	repoId, err := ParseId(strings.TrimPrefix(key, storageFollowedRepoPath))
-	if err != nil || follow.hasLanded(store, repoId) {
+	if err != nil {
 		return self.hosted.RoundTrip(request)
+	}
+	if follow.hasLanded(store, repoId) {
+		return self.askHostedLanded(sidecar, request, self.hosted.RoundTrip)
 	}
 	planned, absent := storageRefHosted(sidecar.currentStoreRef()), false
 	if sidecar.madeRepoHosted(repoId) {
@@ -500,7 +513,7 @@ func (self *storageFollowTransport) RoundTrip(request *http.Request) (*http.Resp
 		if err == nil && served {
 			follow.setLanded(store, repoId)
 			follow.setBehind(store, key, false)
-			return self.hosted.RoundTrip(request)
+			return self.askHostedLanded(sidecar, request, self.hosted.RoundTrip)
 		}
 		// where evs does not say, its answer to the call itself does
 		absent = err == nil
@@ -521,7 +534,7 @@ func (self *storageFollowTransport) RoundTrip(request *http.Request) (*http.Resp
 			if served, err := self.serves(sidecar, request.Context(), repoId); err == nil && served {
 				follow.setLanded(store, repoId)
 				response.Body.Close()
-				return self.askHostedAgain(request)
+				return self.askHostedLanded(sidecar, request, self.askHostedAgain)
 			}
 		}
 		if !absent {
@@ -605,8 +618,34 @@ func (self *storageFollowTransport) askHostedMoved(sidecar *Sidecar, store Stora
 	response.Body.Close()
 	if err == nil && served {
 		sidecar.storageFollow().setLanded(store, repoId)
-		return self.askHostedAgain(request)
+		return self.askHostedLanded(sidecar, request, self.askHostedAgain)
 	}
+	if err := request.Context().Err(); err != nil {
+		// the caller took the call back, which tells nothing of the repo
+		return nil, err
+	}
+	return nil, sidecar.stillMoving(store)
+}
+
+// Sends the hosted store, by ask, a call on a repo that it was seen to serve. Each of its processes keeps for some seconds
+// what it read of a repo, so the one that this call comes to can still say that the repo is arriving, which it no longer is:
+// the call says that the repo is still moving, which holds a write for later, where that refusal ends it. An answer that the
+// repo moved stands, since a move down that began since says so too, and the client follows it.
+func (self *storageFollowTransport) askHostedLanded(sidecar *Sidecar, request *http.Request, ask func(request *http.Request) (*http.Response, error)) (*http.Response, error) {
+	response, err := ask(request)
+	if err != nil {
+		return nil, err
+	}
+	arriving, err := self.arriving(response)
+	if err != nil {
+		response.Body.Close()
+		return nil, err
+	}
+	store := sidecar.storageFollow().landedFrom()
+	if !arriving || store.HolderId == nil {
+		return response, nil
+	}
+	response.Body.Close()
 	return nil, sidecar.stillMoving(store)
 }
 
@@ -650,7 +689,18 @@ func (self *storageFollowTransport) beginsToFollow(sidecar *Sidecar, key string,
 	if !named {
 		return false, false, nil
 	}
-	if !keys && response.StatusCode == http.StatusConflict {
+	arriving := false
+	if !keys {
+		if arriving, err = self.arriving(response); err != nil {
+			return false, false, err
+		}
+	}
+	if arriving && sidecar.storageFollow().hasLanded(store, repoId) {
+		// see askHostedLanded
+		return false, false, sidecar.stillMoving(store)
+	}
+	// one that is arriving is no more there yet than one that is not there
+	if !keys && !arriving && response.StatusCode == http.StatusConflict {
 		// what moved down once and is to come back, whatever is known of the move up before that
 		if code, err := self.refusal(response); err != nil || code != protocol.EvsRefusalCode_EVS_REFUSAL_MOVED {
 			return false, false, err
@@ -907,6 +957,13 @@ func (self *storageFollow) hasLanded(store StorageStoreRef, repoId Id) bool {
 	defer self.stateLock.Unlock()
 	self.followWithLock(store)
 	return self.landed[repoId]
+}
+
+// The store that the repos seen at the hosted store came from.
+func (self *storageFollow) landedFrom() StorageStoreRef {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.store.clone()
 }
 
 // Notes that the hosted store holds the repo, which no later call takes back.

@@ -74,7 +74,8 @@ func TestUrRecordCommandsWaitForTheLogToStand(t *testing.T) {
 			return err
 		}),
 		"harness show": standing(func(ctx context.Context) error {
-			_, err := target.harnessShow(ctx, &urHarnessShowParams{Run: sidecar.NewId().String()})
+			// a call that names its network waits for the log of that one
+			_, err := target.harnessShow(ctx, &urHarnessShowParams{Run: sidecar.NewId().String(), Network: running.Identity().NetworkId.String()})
 			return err
 		}),
 		"harness continue": standing(func(ctx context.Context) error {
