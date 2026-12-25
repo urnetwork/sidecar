@@ -27,6 +27,8 @@ type testUrFileDaemon struct {
 	version   string
 	opens     int
 	left      []string
+	// The draft files.open finds, "" for none.
+	draft string
 	// What files.status answers about the session, whatever it is. Nil asks the daemon's own state.
 	status func() (*sidecar.FileEditorAnswer, error)
 	// Each draft the daemon took.
@@ -41,7 +43,11 @@ func (self *testUrFileDaemon) call(_ context.Context, method string, args *sidec
 	case "files.open":
 		self.opens += 1
 		self.session = fmt.Sprintf("editor-%d", self.opens)
-		return &sidecar.FileEditorAnswer{Editor: &sidecar.FileEditorResult{SessionId: self.session, Path: args.Path, Version: self.version, State: "opened"}}, nil
+		opened := &sidecar.FileEditorResult{SessionId: self.session, Path: args.Path, Version: self.version, State: "opened"}
+		if self.draft != "" {
+			opened.State, opened.DraftId, opened.Text = "draft", "draft-id", self.draft
+		}
+		return &sidecar.FileEditorAnswer{Editor: opened}, nil
 	case "files.leave":
 		self.left = append(self.left, args.SessionId)
 		return &sidecar.FileEditorAnswer{}, nil
@@ -155,5 +161,56 @@ func TestUrOpenReattachesOnlyToANewDaemon(t *testing.T) {
 		if err := editor.keep(t.Context(), "mine"); err == nil || daemon.opens != 0 {
 			t.Errorf("busy %v: %v after %d opens", busy, err, daemon.opens)
 		}
+	}
+}
+
+// The file's draft may be another's by then: one the person began in a second window or on another device, or went on
+// with there. The edit goes on only over a draft of its own, one whose answer never came among them.
+func TestUrOpenGoesOnFromNoDraftOfAnotherEditor(t *testing.T) {
+	for _, c := range []struct {
+		draft string
+		kept  bool
+	}{{draft: "acknowledged", kept: true}, {draft: "unanswered", kept: true}, {draft: "as it opened", kept: true}, {draft: "earlier"}, {draft: "another's"}} {
+		daemon := &testUrFileDaemon{session: "before", version: "one", drafts: make(chan string, 64)}
+		editor := &urFileEditor{call: daemon.call, selection: sidecar.FileOpenArgs{Path: "notes.md"},
+			opened: &sidecar.FileEditorResult{SessionId: "before", Path: "notes.md", Version: "one", State: "opened", Text: "as it opened"}}
+		for _, text := range []string{"earlier", "acknowledged"} {
+			if err := editor.keep(t.Context(), text); err != nil {
+				t.Fatal(err)
+			}
+		}
+		editor.given.add("unanswered")
+		for 0 < len(daemon.drafts) {
+			<-daemon.drafts
+		}
+		// the daemon restarts, and the file opens with this draft
+		daemon.session, daemon.draft = "", c.draft
+		err := editor.keep(t.Context(), "mine")
+		if (err == nil) != c.kept || (len(daemon.drafts) == 1) != c.kept || (len(daemon.left) == 0) != c.kept {
+			t.Errorf("over %q: %v, %d drafts written, %q left", c.draft, err, len(daemon.drafts), daemon.left)
+		}
+	}
+}
+
+// Every opening is told in the file's record, so a file that moved on is opened once more and not every few seconds for
+// as long as the person types. The editor says meanwhile that no draft holds the text.
+func TestUrOpenOpensAFileThatMovedOnOnce(t *testing.T) {
+	daemon := &testUrFileDaemon{version: "two"}
+	editor := &urFileEditor{call: daemon.call, selection: sidecar.FileOpenArgs{Path: "notes.md"},
+		opened: &sidecar.FileEditorResult{SessionId: "before", Path: "notes.md", Version: "one", State: "opened"}}
+	view := &urFileView{text: []rune("mine"), edited: true}
+	if status := editor.status(view); strings.Contains(status, "no draft") {
+		t.Errorf("the editor says %q before a draft was refused", status)
+	}
+	for range 3 {
+		if err := editor.keep(t.Context(), "mine"); err == nil {
+			t.Fatal("a draft was written over the later version")
+		}
+	}
+	if daemon.opens != 1 || len(daemon.left) != 1 {
+		t.Errorf("the file was opened %d times, %q left", daemon.opens, daemon.left)
+	}
+	if status := editor.status(view); !strings.Contains(status, "unsaved, no draft") {
+		t.Errorf("the editor says %q", status)
 	}
 }

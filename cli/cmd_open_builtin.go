@@ -27,8 +27,6 @@ type urFileCheckpoints struct {
 	done    chan error
 	// The daemon's editor of the file, another one after the daemon restarted.
 	session atomic.Pointer[string]
-	// The daemon did not take the newest text it was given.
-	unkept atomic.Bool
 }
 
 // Hands the newest text over. It takes the place of one that still waits.
@@ -55,9 +53,8 @@ func (self *urFileEditor) checkpoints(ctx context.Context) *urFileCheckpoints {
 			if !dirty {
 				return nil
 			}
-			_, err := self.call(context.WithoutCancel(ctx), "files.draft", &sidecar.FileEditorCall{SessionId: *queue.session.Load(), Text: text})
+			err := self.draft(context.WithoutCancel(ctx), *queue.session.Load(), text)
 			dirty = err != nil
-			queue.unkept.Store(dirty)
 			return err
 		}
 		for {
@@ -143,7 +140,7 @@ func (self *urFileEditor) editKeys(ctx context.Context, reader *bufio.Reader, in
 		}
 		if reader.Buffered() == 0 {
 			if time.Until(next) <= 0 {
-				if checkpoints.unkept.Load() && self.reattach(ctx) {
+				if self.unkept.Load() && self.reattach(ctx) {
 					checkpoints.keep(self.opened.SessionId, string(view.text))
 				}
 				self.refresh(ctx, view)
