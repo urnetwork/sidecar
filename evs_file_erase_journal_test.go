@@ -166,6 +166,78 @@ func TestEvsFileEraseHeldEndsOnceItsVersionsAreDropped(t *testing.T) {
 	}
 }
 
+// A held erasure is judged again while its client runs, though nothing else is due and nothing wakes the loop: another
+// device's erasure took its versions.
+func TestEvsFileEraseHeldIsJudgedAgainByTheLoop(t *testing.T) {
+	writer, _, capture := newEvsTestFileEraser(t)
+	client, path := writer.test.client, "secret.txt"
+	journal := client.fileEraseJournal()
+	after := evsTestAfterPushOf(writer)
+	if _, err := writer.write(t, path, []byte("one")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := evsTestEraseFile(t, writer, path, func() { after.set(nil, evsTestIsDryRun) }); !errors.Is(err, ErrEvsFileEraseUnfinished) {
+		t.Fatalf("an erasure whose dry run is not sent: %v", err)
+	}
+	after.set(nil, nil)
+	records, err := journal.records()
+	if err != nil || len(records) != 1 {
+		t.Fatalf("%d records: %v", len(records), err)
+	}
+	// the other device knows nothing of this one's record
+	journal.forget(records[0])
+	if _, err := evsTestEraseFile(t, writer, path, func() {}); err != nil || len(capture.drops(t)) != 1 {
+		t.Fatalf("the other device's erasure: %v, %d drops", err, len(capture.drops(t)))
+	}
+	journal.hold(records[0])
+
+	clock := &evsSubscribeLoopClock{evsTestClock: writer.test.clock, armed: make(chan time.Duration, 64), fire: make(chan time.Time)}
+	client.clock = clock
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		client.runFileErasures(ctx)
+	}()
+	defer func() {
+		cancel()
+		<-stopped
+	}()
+	// evs has not dropped the versions yet
+	select {
+	case wait := <-clock.armed:
+		if wait != client.settings.FileEraseRetryMaxWait {
+			t.Fatalf("a held erasure is judged again after %s", wait)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("a held erasure is not judged again")
+	}
+	evsTestServeDropped(t, writer, path, capture.drops(t)[0])
+	clock.fire <- clock.Now()
+	deadline := time.After(30 * time.Second)
+	for judged := false; ; {
+		left, err := journal.records()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(left) == 0 {
+			return
+		}
+		if judged {
+			t.Fatalf("judged again, the record stays: %+v", left[0])
+		}
+		select {
+		case <-clock.armed:
+			// the pass is over: what it left is read once more
+			judged = true
+		case <-deadline:
+			t.Fatal("the loop did not judge the record again")
+		default:
+			runtime.Gosched()
+		}
+	}
+}
+
 // An erasure this device carries on waits, whatever its age: the words for a stalled one have the person erase the file
 // at the path. One done by an ERASE of keys is this device's to confirm first, and by a completion it is done.
 func TestEvsFileEraseListsWhatItCarriesOnAsWaiting(t *testing.T) {

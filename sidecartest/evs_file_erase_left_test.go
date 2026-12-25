@@ -8,11 +8,17 @@ package sidecartest
 import (
 	"errors"
 	"fmt"
+	"net/http"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/urnetwork/connect"
+
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/evsservice"
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The label w names m's sidecar from now on, which administers the repo in w's place: w's device has lost its right, and
@@ -20,6 +26,40 @@ import (
 func (self *epochWorld) replaceAdmin() {
 	self.signers["w"], self.signers["m"] = self.signers["m"], self.signers["w"]
 	self.advance([]string{"w", "v", "m", "r", "d"}, 0, nil)
+}
+
+// Lets the network drop history, which costs a dry run and a drop of each day's, and has evs's own dry runs run as soon
+// as a device asks for the result of one, as taskworker's would. The interceptor that does is set, and answered for a
+// test that sets its own.
+func (self *epochWorld) allowDrops() func(device *epochDevice, request *http.Request) error {
+	self.t.Helper()
+	self.host.Quota.SetLimits(connect.Id(self.networkId), &sidecar.QuotaLimits{Tier: "free", Limits: map[string]int64{
+		"evs_drops_per_day": 10, "evs_drop_previews_per_day": 10,
+	}})
+	resolver, err := evsservice.NewDropResolve(self.host.ServiceHost(), &evsservice.DropResolveDeps{})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	marker, err := evsservice.NewDropMark(self.host.ServiceHost(), &evsservice.DropMarkDeps{})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	previews, err := evsservice.NewDropPreviews(self.host.ServiceHost(), &evsservice.DropPreviewDeps{Resolver: resolver, Marker: marker})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	run := func(_ *epochDevice, request *http.Request) error {
+		if request.Method != http.MethodGet || !strings.Contains(request.URL.Path, "/drops/preview/") {
+			return nil
+		}
+		for {
+			if result, err := previews.Run(self.ctx, self.cluster.ClusterId(), self.repoId); err != nil || result.PreviewId == (sidecar.Id{}) {
+				return err
+			}
+		}
+	}
+	self.setIntercept(run)
+	return run
 }
 
 // The state of each erasure device lists of path, oldest first.
@@ -206,5 +246,41 @@ func TestEvsFileEraseFinishesEachEraseItCommittedEndToEnd(t *testing.T) {
 			t.Errorf("the next try: due %s, %v, %d keys left", next, err, world.slotKeyCount(keys[0].SlotId))
 		}
 		v.requireErased("after the next try", 1)
+	}
+}
+
+// w is cut off between the removal and its DROP, loses its right, and another admin erases the file. w's own record ends
+// at its next try, which only has to read that the versions are gone.
+func TestEvsFileEraseOfALostRightEndsOnceItsVersionsAreGoneEndToEnd(t *testing.T) {
+	path := "secret.txt"
+	world := newVersionlessWorldOf(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	runDryRuns := world.allowDrops()
+	w := world.format2Device("w")
+	if _, err := w.write(path, []byte("secret")); err != nil {
+		t.Fatal(err)
+	}
+	// the preview's dry run goes through, and the one that follows the removal does not
+	dryRunCount := atomic.Int32{}
+	world.setIntercept(func(device *epochDevice, request *http.Request) error {
+		if device == w && strings.HasSuffix(request.URL.Path, "/drops/preview") && 1 < dryRunCount.Add(1) {
+			return errors.New("the device is offline")
+		}
+		return runDryRuns(device, request)
+	})
+	if _, err := w.eraseFile(path); !errors.Is(err, sidecar.ErrEvsFileEraseUnfinished) || w.fileEraseRecordCount() != 1 {
+		t.Fatalf("an erasure cut off after its removal: %v, %d records", err, w.fileEraseRecordCount())
+	}
+	world.setIntercept(runDryRuns)
+	world.replaceAdmin()
+	world.clock.Advance(sidecar.DefaultEvsSettings().FileEraseRetryInterval)
+	if next, err := w.client.ResumeFileErasures(world.ctx); err != nil || !next.IsZero() || w.fileEraseRecordCount() != 1 {
+		t.Fatalf("with no right, its versions standing: due %s, %v, %d records", next, err, w.fileEraseRecordCount())
+	}
+	if _, err := world.format2Device("w").eraseFile(path); err != nil {
+		t.Fatal(err)
+	}
+	world.clock.Advance(time.Minute)
+	if next, err := w.client.ResumeFileErasures(world.ctx); err != nil || !next.IsZero() || w.fileEraseRecordCount() != 0 {
+		t.Fatalf("once its versions are gone: due %s, %v, %d records", next, err, w.fileEraseRecordCount())
 	}
 }

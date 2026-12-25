@@ -293,8 +293,16 @@ func (self *EvsRepo) fileEraseRef(ctx context.Context, refName []byte, path stri
 	if err := self.fileEraseSigner(); err != nil {
 		return nil, Id{}, err
 	}
+	return self.fileEraseReadRef(ctx, refName, path)
+}
+
+// fileEraseRef for any reader: see the file header's where.
+func (self *EvsRepo) fileEraseReadRef(ctx context.Context, refName []byte, path string) (*protocol.AclRepo, Id, error) {
 	repo, err := self.repoRow()
 	if err != nil {
+		return nil, Id{}, err
+	}
+	if err := evsFileEraseRepo(repo); err != nil {
 		return nil, Id{}, err
 	}
 	names, err := evsDropPathNames(refName, path)
@@ -323,10 +331,18 @@ func (self *EvsRepo) fileEraseRef(ctx context.Context, refName []byte, path stri
 
 // The file at refName and path, judged for who may erase it and how: see the file header.
 func (self *EvsRepo) fileEraseTarget(ctx context.Context, refName []byte, path string) (*evsFileEraseTarget, error) {
+	if err := self.fileEraseSigner(); err != nil {
+		return nil, err
+	}
+	return self.fileEraseReadTarget(ctx, refName, path)
+}
+
+// fileEraseTarget for any reader, which learns from it what still stands at the path.
+func (self *EvsRepo) fileEraseReadTarget(ctx context.Context, refName []byte, path string) (*evsFileEraseTarget, error) {
 	if refName == nil {
 		refName = EvsMainRefName
 	}
-	repo, refId, err := self.fileEraseRef(ctx, refName, path)
+	repo, refId, err := self.fileEraseReadRef(ctx, refName, path)
 	if err != nil {
 		return nil, err
 	}
