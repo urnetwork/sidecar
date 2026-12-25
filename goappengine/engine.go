@@ -5,13 +5,15 @@
 // and ur.io run the same file in the browser engine that the device has. For them, and for a network extension, this
 // package has no file at all, so a build that names it fails; check holds the same for what they link.
 //
-// The file and its host talk by the contract that every engine of the apps keeps (version 1, §58.5):
+// The file and its host talk by the contract that every engine of the apps keeps (version 2, §58.5):
 //
-//	exports    memory; _initialize(), ur_start(), ur_done(id, code, byteCount), ur_wake(). The host calls one at a time and
-//	           each returns once every goroutine waits
+//	exports    memory; _initialize(), ur_start(), ur_data(byteCount), ur_wake(). The host calls one at a time and each
+//	           returns once every goroutine waits
 //	ur.rt      idle(due) is the runtime's last word before each of those returns: the nanoseconds to its next timer, 0
-//	           for at once, -1 for none. take(id, pointer, byteCount) copies the answer of the ur_done that runs
-//	ur.<area>  a call goes out with an id of the file's choosing and returns at once. Its answer is one ur_done later
+//	           for at once, -1 for none
+//	ur.pipe    write(pointer, byteCount) takes whole frames for the app and returns at once. read(pointer, byteCount)
+//	           copies the frames of the ur_data that runs, which reads them all as its first act
+//	ur.<area>  open(stream) begins a stream of that area. The frames are ur/wire's, and what they say is the app's
 //	WASI       a clock, random numbers, arguments, output and files in memory. No environment, no folder of the
 //	           computer's and no socket
 //	_start     a file with this and no ur_start is an ordinary program and runs to its end at once
