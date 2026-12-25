@@ -741,6 +741,7 @@ func (self *ServiceEgressSession) dialHost(address string) (*ServiceEgressHost, 
 
 // http.Transport's dial for http: a listed private name that is a sidecar of the network, alone.
 func (self *ServiceEgressSession) dialPlain(ctx context.Context, network string, address string) (net.Conn, error) {
+	ctx = withoutClientTrace(ctx)
 	host, err := self.dialHost(address)
 	if err != nil {
 		return nil, err
@@ -754,6 +755,8 @@ func (self *ServiceEgressSession) dialPlain(ctx context.Context, network string,
 // http.Transport's dial for https: TLS over the egress to a public host, its chain judged by the roots; or over the
 // overlay to a private name, its key pinned.
 func (self *ServiceEgressSession) dialTls(ctx context.Context, network string, address string) (net.Conn, error) {
+	// choosing an exit writes it to the connection's record first, a request of its own (http_request_trace.go)
+	ctx = withoutClientTrace(ctx)
 	host, err := self.dialHost(address)
 	if err != nil {
 		return nil, err
