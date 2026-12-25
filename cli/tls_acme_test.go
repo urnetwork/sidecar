@@ -234,3 +234,22 @@ func TestUrTlsKeyFileIsAbsentOnlyWhereNoneStands(t *testing.T) {
 		}
 	}
 }
+
+// A key file kept in this device's queue is not written, or the CA would be asked for a key no other desktop can read.
+func TestUrTlsKeyFileIsWrittenOnceItCommitted(t *testing.T) {
+	failed := errors.New("no push")
+	for _, row := range []struct {
+		result *sidecar.EvsWriteResult
+		err    error
+		want   error
+	}{
+		{result: &sidecar.EvsWriteResult{Version: 1}},
+		{result: &sidecar.EvsWriteResult{Queued: &sidecar.EvsQueued{QueueId: sidecar.NewId(), Count: 1}}, want: errUrTlsKeyFileQueued},
+		{want: errUrTlsKeyFileQueued},
+		{err: failed, want: failed},
+	} {
+		if err := urTlsKeyFileWritten(row.result, row.err); !errors.Is(err, row.want) {
+			t.Errorf("%+v, %v answers %v", row.result, row.err, err)
+		}
+	}
+}

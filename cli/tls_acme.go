@@ -763,11 +763,26 @@ func urTlsKeyFileUnread(err error) error {
 	return sidecar.ErrTlsCustomKeyUnavailable
 }
 
+// See sidecar.TlsCustomRepoFiles.
 func (self *urTlsCustomRepoFiles) WriteKeyFile(ctx context.Context, repoId sidecar.Id, domain string, data []byte) error {
-	_, err := self.client.Repo(repoId).Write(ctx, &sidecar.EvsWriteArgs{
+	return urTlsKeyFileWritten(self.client.Repo(repoId).Write(ctx, &sidecar.EvsWriteArgs{
 		Path:    sidecar.TlsCustomKeyFilePath(domain),
 		Content: bytes.NewReader(data),
 		Size:    int64(len(data)),
-	})
-	return err
+	}))
 }
+
+// What a write of a key file came to. One that waits in this device's queue while its store's holder is away has not
+// committed: the CA would be asked to require a key that no other holder can read yet (17.2.13).
+func urTlsKeyFileWritten(result *sidecar.EvsWriteResult, err error) error {
+	if err != nil {
+		return err
+	}
+	if result == nil || result.Queued != nil {
+		return errUrTlsKeyFileQueued
+	}
+	return nil
+}
+
+// A key file that waits for its store.
+var errUrTlsKeyFileQueued = errors.New("the key file waits on this computer for the store that holds your secret repo: try again once that store is back")
