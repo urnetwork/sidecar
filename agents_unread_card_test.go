@@ -149,6 +149,49 @@ func TestTaintedBroadcastWaitsPastAListsLength(t *testing.T) {
 	}
 }
 
+// The person's card and each agent's own repo are found past what a list shows: messages to the person are taken in and
+// answered to their repo, and a thread in an agent's repo is searched for.
+func TestPersonAndReposPastAListsLength(t *testing.T) {
+	world := newTestAgentCardsWorld(t)
+	laptop, phone := world.client(world.laptop), world.client(world.phone)
+	me, err := laptop.RegisterMe(world.ctx, &AgentRegisterMeArgs{Name: "zoe", Harness: "ur 1.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	repoIds := []Id{}
+	for _, name := range []string{"aaron", "fix"} {
+		registration, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: name, Harness: "ur 1.0"})
+		if err != nil || registration.InboxRepoId == (Id{}) {
+			t.Fatalf("%s: %+v, %v", name, registration, err)
+		}
+		repoIds = append(repoIds, registration.InboxRepoId)
+	}
+	shortenTestAgentCards(t, world, phone, me.Name)
+	place, err := phone.placeWithRepo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if name := agentsPersonName(world.ctx, phone); name != me.Name {
+		t.Errorf("the person's card is named %q, want %q", name, me.Name)
+	}
+	if name, repoId := phone.personRepo(world.ctx, place, phone.cardReader(world.ctx, place)); name != me.Name || repoId != me.InboxRepoId {
+		t.Errorf("the person's repo: %q, %s, want %s", name, repoId, me.InboxRepoId)
+	}
+	if ingested, err := phone.ingestRepos(world.ctx, place, &AgentIngestArgs{Me: true}, phone.cardReader(world.ctx, place)); err != nil ||
+		!slices.Equal(ingested, []Id{me.InboxRepoId}) {
+		t.Errorf("the repos whose deposits the person's device takes in: %v, %v", ingested, err)
+	}
+	searched, err := agentsMemberRepos(world.ctx, phone, place)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, repoId := range append(repoIds, me.InboxRepoId) {
+		if !slices.Contains(searched, repoId) {
+			t.Errorf("the member's repos leave out %s: %v", repoId, searched)
+		}
+	}
+}
+
 // A new incarnation takes over every card of its enclave's, and a run's state is found, past what a list shows.
 func TestCardsPastAListsLengthAreActedOn(t *testing.T) {
 	env := newTestAgentsEnclaveEnv(t)

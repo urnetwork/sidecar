@@ -19,7 +19,7 @@ func testHarnessAskTools() map[string]*HarnessToolSpec {
 	return map[string]*HarnessToolSpec{HarnessToolAskPerson: harnessToolSpecs[HarnessToolAskPerson]}
 }
 
-// Supplies checked identities for the fsynced test journal used by the scripted loop.
+// Supplies checked identities for the test journal used by the scripted loop.
 func (self *harnessTestJournal) questionEntryIdentity(_ context.Context, runId Id, key string) harnessQuestionEntryIdentity {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

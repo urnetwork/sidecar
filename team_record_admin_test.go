@@ -277,6 +277,7 @@ type testPrunedConfigView struct {
 	*ConfigState
 }
 
+// The state at auth is no longer kept.
 func (self *testPrunedConfigView) At(auth *bridge.AuthPin) (GkmAuthView, error) {
 	return nil, ErrGkmAuthNotRetained
 }

@@ -17,6 +17,7 @@
 //	compute.not_now          dismiss the prompt for one action
 //	compute.overruns         visible direct-call overruns and provider questions
 //	compute.overruns.answer  a confirmed provider decision bound to its revision
+//	compute.mismatches       the charges that disagree with this device's own count, and each one's dispute (§6.7)
 //	compute.charges          a page of charges, named on the device
 //	compute.statement        a month's statement, named on the device
 //	compute.spend            §9.13's recent UTC spend and all-time totals by one dimension, named on the device
@@ -64,6 +65,7 @@ const (
 	DaemonMethodComputeBudgetRaise   = "compute.budget.raise"
 	DaemonMethodComputeOverruns      = "compute.overruns"
 	DaemonMethodComputeAnswerOverrun = "compute.overruns.answer"
+	DaemonMethodComputeMismatches    = "compute.mismatches"
 )
 
 // Params that name the call's network alone.
@@ -194,6 +196,8 @@ type DaemonComputeBackends struct {
 	// Peer ancestry, evaluated by the control daemon outside the client lock.
 	Personal func(context.Context, *DaemonCall) bool
 	Client   func(sidecar *Sidecar) (*ComputeClient, error)
+	// The charge mismatches a Sidecar kept (§6.7); nil reads its own watch.
+	Mismatches func(sidecar *Sidecar) (*InferChargeMismatchesView, error)
 }
 
 // The params of a call that do not decode, or of an unbound call: the text names nothing they held.
@@ -232,6 +236,10 @@ func DaemonComputeMethods(backends *DaemonComputeBackends) []*DaemonMethod {
 		clientOf = func(sidecar *Sidecar) (*ComputeClient, error) {
 			return sidecar.ComputeClient()
 		}
+	}
+	mismatchesOf := backends.Mismatches
+	if mismatchesOf == nil {
+		mismatchesOf = (*Sidecar).InferChargeMismatchesView
 	}
 	// the params, strictly, and the call's client
 	open := func(call *DaemonCall, params any) (*ComputeClient, error) {
@@ -482,6 +490,20 @@ func DaemonComputeMethods(backends *DaemonComputeBackends) []*DaemonMethod {
 					return nil, err
 				}
 				return answer(struct{}{}, client.AnswerOverrun(ctx, params.ComputeProviderDecision, SidecarActConfirmed))
+			},
+		},
+		{
+			// ids and counts this device kept, which status.infer answers for every network: no request leaves it
+			Name:    DaemonMethodComputeMismatches,
+			Network: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				if err := decodeDaemonSocketParams(call, &DaemonComputeParams{}); err != nil {
+					return nil, fmt.Errorf("%w: %w", errDaemonComputeParams, err)
+				}
+				if call.Sidecar == nil {
+					return nil, fmt.Errorf("%w: no network's sidecar", errDaemonComputeParams)
+				}
+				return mismatchesOf(call.Sidecar)
 			},
 		},
 		{
