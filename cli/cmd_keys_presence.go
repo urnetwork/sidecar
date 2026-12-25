@@ -27,6 +27,7 @@ import (
 	"github.com/docopt/docopt-go"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The control methods ur keys calls for presence keys.
@@ -48,10 +49,10 @@ type urKeysPresenceTarget interface {
 	presenceReason() string
 	// The key_ids whose registration, and those whose removal, this device signed and the log does not have yet.
 	pendingPresenceKeyIds() (registered [][]byte, revoked [][]byte, err error)
-	// A confirmed call's new key.
-	addPresenceKey(ctx context.Context) (*sidecar.SidecarPresenceKey, error)
-	// A confirmed call's removal.
-	removeKey(ctx context.Context, keyId []byte) error
+	// The new key of call, which the person confirmed.
+	addPresenceKey(ctx context.Context, call *sidecar.DaemonCall) (*sidecar.SidecarPresenceKey, error)
+	// The removal of call, which the person confirmed.
+	removeKey(ctx context.Context, call *sidecar.DaemonCall, keyId []byte) error
 }
 
 func (self *urDaemonNetwork) presenceKeys() ([]*sidecar.SidecarPresenceKey, bool, error) {
@@ -85,7 +86,49 @@ func (self *urDaemonNetwork) pendingPresenceKeyIds() ([][]byte, [][]byte, error)
 	return running.PendingPresenceKeyIds()
 }
 
-func (self *urDaemonNetwork) addPresenceKey(ctx context.Context) (*sidecar.SidecarPresenceKey, error) {
+// An authenticator whose prompts are the person's time in call: outside the daemon's bound for its own work, each for
+// urPresencePromptTimeout, and over once the caller is gone.
+type urPresenceOfCall struct {
+	sidecar.PresenceProvider
+	call *sidecar.DaemonCall
+}
+
+func (self *urPresenceOfCall) wait(ctx context.Context) (context.Context, func()) {
+	callCtx, end := self.call.PersonWait(ctx)
+	promptCtx, cancel := context.WithTimeout(callCtx, urPresencePromptTimeout)
+	return promptCtx, func() {
+		cancel()
+		end()
+	}
+}
+
+// See PresenceProvider.
+func (self *urPresenceOfCall) Register(ctx context.Context) (*sidecar.PresenceKeyHandle, error) {
+	promptCtx, end := self.wait(ctx)
+	defer end()
+	return self.PresenceProvider.Register(promptCtx)
+}
+
+// See PresenceProvider.
+func (self *urPresenceOfCall) Assert(ctx context.Context, keyId []byte, message []byte) (*bridge.WebAuthnEvidence, error) {
+	promptCtx, end := self.wait(ctx)
+	defer end()
+	return self.PresenceProvider.Assert(promptCtx, keyId, message)
+}
+
+// check with its prompt outside the daemon's bound too. Nil for none.
+func urPresenceCheckOfCall(ctx context.Context, call *sidecar.DaemonCall, check sidecar.SidecarPresenceCheck) sidecar.SidecarPresenceCheck {
+	if check == nil {
+		return nil
+	}
+	return func(countersignedBytes []byte) (*bridge.WebAuthnEvidence, error) {
+		_, end := call.PersonWait(ctx)
+		defer end()
+		return check(countersignedBytes)
+	}
+}
+
+func (self *urDaemonNetwork) addPresenceKey(ctx context.Context, call *sidecar.DaemonCall) (*sidecar.SidecarPresenceKey, error) {
 	running, err := self.onlySidecar()
 	if err != nil {
 		return nil, err
@@ -94,15 +137,17 @@ func (self *urDaemonNetwork) addPresenceKey(ctx context.Context) (*sidecar.Sidec
 	if provider == nil {
 		return nil, sidecar.ErrPresenceUnavailable
 	}
-	return running.RegisterPresenceKey(ctx, provider, sidecar.SidecarActConfirmed, self.daemon.PresencePrompt(running))
+	return running.RegisterPresenceKey(ctx, &urPresenceOfCall{PresenceProvider: provider, call: call}, sidecar.SidecarActConfirmed,
+		urPresenceCheckOfCall(ctx, call, self.daemon.PresencePrompt(running)))
 }
 
-func (self *urDaemonNetwork) removeKey(ctx context.Context, keyId []byte) error {
+func (self *urDaemonNetwork) removeKey(ctx context.Context, call *sidecar.DaemonCall, keyId []byte) error {
 	running, err := self.onlySidecar()
 	if err != nil {
 		return err
 	}
-	return running.RevokePresenceKey(ctx, keyId, self.daemon.PresenceProvider(), sidecar.SidecarActConfirmed, self.daemon.PresencePrompt(running))
+	return running.RevokePresenceKey(ctx, keyId, self.daemon.PresenceProvider(), sidecar.SidecarActConfirmed,
+		urPresenceCheckOfCall(ctx, call, self.daemon.PresencePrompt(running)))
 }
 
 // One key as keys.list answers it: ids, positions and times, never a public key.
@@ -242,7 +287,7 @@ func urKeysPresenceMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			Name:    urMethodKeysAddPresence,
 			Confirm: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				key, err := keys.addPresenceKey(ctx)
+				key, err := keys.addPresenceKey(ctx, call)
 				change, err := urPresenceKeyChangeOf(err)
 				if err != nil {
 					return nil, err
@@ -266,10 +311,15 @@ func urKeysPresenceMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil || len(keyId) == 0 {
 					return nil, errors.New("a removal takes a key id in hex")
 				}
-				return urPresenceKeyChangeOf(keys.removeKey(ctx, keyId))
+				return urPresenceKeyChangeOf(keys.removeKey(ctx, call, keyId))
 			},
 		},
 	}
+}
+
+// How long the daemon's presence prompt may stand.
+func urPresenceCheckTimeout() time.Duration {
+	return sidecar.DefaultSidecarSettings().Ingest.PresencePromptTimeout
 }
 
 // ur keys add-presence: after the person's yes on /dev/tty, a new key on this host's authenticator.
@@ -289,7 +339,9 @@ func runUrKeysAddPresence(ctx context.Context, cli *urCli) error {
 func urAddPresenceKey(ctx context.Context, cli *urCli) error {
 	key := &urPresenceKeyItem{}
 	change := &urPresenceKeyChange{}
-	if err := cli.callDaemon(ctx, urMethodKeysAddPresence, nil, true, &urPresenceKeyAdded{key, change}); err != nil {
+	// the authenticator makes the key and signs with it, and a key that is here already may have to approve it
+	timeout := 2*urPresencePromptTimeout + urPresenceCheckTimeout() + cli.settings.CallTimeout
+	if err := cli.callDaemonWithin(ctx, timeout, urMethodKeysAddPresence, nil, true, &urPresenceKeyAdded{key, change}); err != nil {
 		return err
 	}
 	if err := change.err(); err != nil {
@@ -323,7 +375,7 @@ func runUrKeysRemove(ctx context.Context, cli *urCli, options docopt.Opts) error
 		return nil
 	}
 	change := &urPresenceKeyChange{}
-	if err := cli.callDaemon(ctx, urMethodKeysRemove, &urKeysRemoveParams{KeyId: keyIdText}, true, change); err != nil {
+	if err := cli.callDaemonWithin(ctx, urPresenceCheckTimeout()+cli.settings.CallTimeout, urMethodKeysRemove, &urKeysRemoveParams{KeyId: keyIdText}, true, change); err != nil {
 		return err
 	}
 	if err := change.err(); err != nil {
