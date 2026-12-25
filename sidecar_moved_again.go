@@ -15,6 +15,8 @@
 //	         owed is held: up to MovedAgainHold where the writer's own loop makes it, up to MovedAgainSaveHold where a
 //	         person's change or a removal waits for it. A repo this device does not read holds the loop's alone. A base
 //	         goes on where nobody may sign or the store is an older one, which no wait would change
+//	time     the repos an act or a base concerns are looked at together within MovedAgainWait, those that lose the most
+//	         likely first; what is owed is then signed for as long as the store answers
 
 package sidecar
 
@@ -23,23 +25,22 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// One look at the repo within MovedAgainWait: what is owed there, or will be once leavingIds are gone. None for a repo the
-// store refuses to show or that is on its way into it, which a later look finds.
+// One look at the repo: what is owed there, or will be once leavingIds are gone. None for a repo the store refuses to show
+// or that is on its way into it, which a later look finds. Each step of it takes MovedAgainWait at most.
 func (self *EvsClient) lookMovedAgain(ctx context.Context, state *ConfigState, repoId Id, leavingIds []Id) ([]*EvsMovedOwed, error) {
-	lookCtx, cancel := context.WithTimeout(ctx, self.settings.MovedAgainWait)
-	defer cancel()
 	lookMoved := self.movedAgain.look
 	if lookMoved == nil {
 		lookMoved = func(ctx context.Context, repoId Id, leavingIds []Id) (*evsMovedLook, error) {
 			return self.Repo(repoId).lookMoved(ctx, leavingIds)
 		}
 	}
-	look, err := lookMoved(lookCtx, repoId, leavingIds)
+	look, err := lookMoved(ctx, repoId, leavingIds)
 	var transient interface{ RefusesNothing() bool }
 	var refusal *EvsError
 	switch {
@@ -53,11 +54,77 @@ func (self *EvsClient) lookMovedAgain(ctx context.Context, state *ConfigState, r
 	return look.owed, nil
 }
 
-// Signs owed again within MovedAgainWait. Nil once every ref's stands; else what each still owed waits for.
-func (self *EvsClient) signMovedAgainOwed(ctx context.Context, repoId Id, owed []*EvsMovedOwed) error {
-	signCtx, cancel := context.WithTimeout(ctx, self.settings.MovedAgainWait)
+// A look at one repo of several, and what it answered.
+type evsMovedAsk struct {
+	repoId     Id
+	leavingIds []Id
+	// whether it was looked at, none after a store that did not answer where the looks end there
+	looked bool
+	owed   []*EvsMovedOwed
+	err    error
+	// what the key client said of the keys a merge carried in (movedKeysOwed), for a pass alone
+	keysOwed bool
+	keysErr  error
+}
+
+// The look ask names, at state.
+func (self *EvsClient) lookMovedAsk(ctx context.Context, state *ConfigState, ask *evsMovedAsk) {
+	ask.looked = true
+	ask.owed, ask.err = self.lookMovedAgain(ctx, state, ask.repoId, ask.leavingIds)
+}
+
+// The looks an act or a base waits for: every repo of asks within MovedAgainWait together, those first that likely loses
+// something.
+func (self *EvsClient) lookMovedTogether(ctx context.Context, state *ConfigState, asks []*evsMovedAsk, likely func(ask *evsMovedAsk) bool) {
+	lookCtx, cancel := context.WithTimeout(ctx, self.settings.MovedAgainWait)
 	defer cancel()
-	unlock, err := self.movedAgain.lockSigning(signCtx)
+	first, rest := []*evsMovedAsk{}, []*evsMovedAsk{}
+	for _, ask := range asks {
+		if likely(ask) {
+			first = append(first, ask)
+		} else {
+			rest = append(rest, ask)
+		}
+	}
+	ordered := append(first, rest...)
+	evsMovedEach(len(ordered), self.settings.MovedAgainParallelCount, func(i int) bool {
+		self.lookMovedAsk(lookCtx, state, ordered[i])
+		return true
+	})
+}
+
+// The looks a pass makes, with the keys': none is begun after one that failed, and no more keys are asked about after a
+// key server that did not answer.
+func (self *EvsClient) lookMovedPass(ctx context.Context, state *ConfigState, asks []*evsMovedAsk) {
+	var keysAway atomic.Bool
+	evsMovedEach(len(asks), self.settings.MovedAgainParallelCount, func(i int) bool {
+		ask := asks[i]
+		if self.lookMovedAsk(ctx, state, ask); ask.err != nil {
+			return false
+		}
+		if keysAway.Load() {
+			ask.keysErr = errEvsMovedAway
+		} else if ask.keysOwed, ask.keysErr = self.movedKeysOwed(ctx, state, ask.repoId); errors.Is(ask.keysErr, context.DeadlineExceeded) {
+			keysAway.Store(true)
+		}
+		return true
+	})
+}
+
+// Whether the repo is said to lose something where its store can't be asked: one of leavingIds signed there, as this
+// device's last look found, or is an admin the repo's rows name.
+func (self *EvsClient) movedMayLose(state *ConfigState, repoId Id, leavingIds []Id) bool {
+	return self.movedAgain.signedBy(repoId, leavingIds) || state.movedRowAdminLeaves(repoId, leavingIds)
+}
+
+// Signs owed again, once no other signing goes on, which it waits MovedAgainWait for. Nil once every ref's stands; else
+// what each still owed waits for.
+func (self *EvsClient) signMovedAgainOwed(ctx context.Context, repoId Id, owed []*EvsMovedOwed) error {
+	unlock, err := func() (func(), error) {
+		lockCtx, cancel := context.WithTimeout(ctx, self.settings.MovedAgainWait)
+		defer cancel()
+		return self.movedAgain.lockSigning(lockCtx)
+	}()
 	if err != nil {
 		return err
 	}
@@ -65,9 +132,9 @@ func (self *EvsClient) signMovedAgainOwed(ctx context.Context, repoId Id, owed [
 	// what stands now is the store's to say
 	defer self.movedAgain.forget(repoId)
 	if sign := self.movedAgain.sign; sign != nil {
-		return sign(signCtx, repoId, owed)
+		return sign(ctx, repoId, owed)
 	}
-	if err := self.Repo(repoId).SignMovedAgain(signCtx, owed); err != nil {
+	if err := self.Repo(repoId).SignMovedAgain(ctx, owed); err != nil {
 		return err
 	}
 	errs := []error{}
@@ -115,17 +182,29 @@ func (self *EvsClient) vouchMovedKeys(ctx context.Context, repoId Id) error {
 func (self *EvsClient) signMovedAgainPass(ctx context.Context, state *ConfigState, ownId Id, now time.Time, atOnce bool) (time.Duration, error) {
 	var wait time.Duration
 	errs := []error{}
+	asks := []*evsMovedAsk{}
 	for _, repoId := range self.movedAgain.passOrder(state.movedRepoIds()) {
-		if _, due := self.movedAgain.due(state, repoId); !due || !state.movedReads(repoId, ownId) || !state.movedMaySign(repoId, ownId) {
+		_, due := self.movedAgain.due(state, repoId)
+		if due && state.movedReads(repoId, ownId) && state.movedMaySign(repoId, ownId) {
+			asks = append(asks, &evsMovedAsk{repoId: repoId})
+		}
+	}
+	self.lookMovedPass(ctx, state, asks)
+	if ctx.Err() != nil {
+		return 0, ctx.Err()
+	}
+	if failed := slices.IndexFunc(asks, func(ask *evsMovedAsk) bool { return ask.err != nil || errors.Is(ask.keysErr, context.DeadlineExceeded) }); 0 <= failed {
+		self.movedAgain.passed(asks[failed].repoId)
+	}
+	for _, ask := range asks {
+		repoId, owed, keysOwed, err := ask.repoId, ask.owed, ask.keysOwed, ask.keysErr
+		if !ask.looked {
 			continue
 		}
-		owed, err := self.lookMovedAgain(ctx, state, repoId, nil)
-		if err != nil {
-			self.movedAgain.passed(repoId)
-			errs = append(errs, fmt.Errorf("repo %s: %w", repoId, err))
-			break
+		if ask.err != nil {
+			errs = append(errs, fmt.Errorf("repo %s: %w", repoId, ask.err))
+			continue
 		}
-		keysOwed, err := self.movedKeysOwed(ctx, state, repoId)
 		if err != nil {
 			// asked again with the repo
 			self.movedAgain.forget(repoId)
@@ -230,9 +309,11 @@ func (self *Sidecar) signMovedAgainAfter(ctx context.Context, client *ConfigClie
 	if evs == nil || identity == nil {
 		return
 	}
-	waitCtx, cancel := context.WithTimeout(ctx, evs.settings.MovedAgainWait)
-	defer cancel()
-	state, err := client.WaitFor(waitCtx, entry.GetVersion())
+	state, err := func() (*ConfigState, error) {
+		waitCtx, cancel := context.WithTimeout(ctx, evs.settings.MovedAgainWait)
+		defer cancel()
+		return client.WaitFor(waitCtx, entry.GetVersion())
+	}()
 	if err == nil {
 		_, err = evs.signMovedAgainPass(ctx, state, identity.SidecarId, self.clock.Now(), true)
 	}
@@ -258,6 +339,7 @@ func (self *EvsClient) holdBaseMovedOwed(ctx context.Context, state *ConfigState
 	if own {
 		hold = self.settings.MovedAgainHold
 	}
+	asks := []*evsMovedAsk{}
 	for _, repoId := range state.movedRepoIds() {
 		_, rowEnd := state.movedRowAdminsGone(repoId, nil)
 		rowGone := passed < rowEnd
@@ -270,13 +352,18 @@ func (self *EvsClient) holdBaseMovedOwed(ctx context.Context, state *ConfigState
 			}
 			continue
 		}
-		if looked, due := self.movedAgain.due(state, repoId); !due || !looked && !rowGone {
-			continue
+		if looked, due := self.movedAgain.due(state, repoId); due && (looked || rowGone) {
+			asks = append(asks, &evsMovedAsk{repoId: repoId})
 		}
-		owed, err := self.lookMovedAgain(ctx, state, repoId, nil)
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
+	}
+	// any device's end has every merged repo looked at once more
+	adminGone := func(ask *evsMovedAsk) bool { return self.movedAgain.adminGone(state, ask.repoId, passed) }
+	self.lookMovedTogether(ctx, state, asks, adminGone)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	for _, ask := range asks {
+		repoId, owed, err := ask.repoId, ask.owed, ask.err
 		if err == nil {
 			// a base that passed the end already leaves nothing to hold
 			owed = slices.DeleteFunc(owed, func(ref *EvsMovedOwed) bool {
@@ -324,17 +411,29 @@ func (self *Sidecar) signMovedAgainBefore(ctx context.Context, state *ConfigStat
 	return inboxKeysHold(held)
 }
 
-// signMovedAgainBefore as the device ownId: the repos where its signing did not come to stand.
+// signMovedAgainBefore as the device ownId: the repos where its signing did not come to stand. After a signing whose store
+// does not answer no other is begun, so that such a store keeps the person for a few MovedAgainWaits, however many repos
+// the leaving admins administer.
 func (self *EvsClient) signMovedAgainLeaving(ctx context.Context, state *ConfigState, ownId Id, end *configMovedEnd) ([]*InboxKeys, error) {
-	held := []*InboxKeys{}
+	asks := []*evsMovedAsk{}
 	for _, repoId := range self.notUnmerged(state.movedRepoIds()) {
 		leavingIds := end.leavingIds(state, repoId)
-		if len(leavingIds) == 0 || !state.movedReads(repoId, ownId) || !slices.Contains(end.signers(repoId), ownId) {
-			continue
+		if len(leavingIds) != 0 && state.movedReads(repoId, ownId) && slices.Contains(end.signers(repoId), ownId) {
+			asks = append(asks, &evsMovedAsk{repoId: repoId, leavingIds: leavingIds})
 		}
-		owed, err := self.lookMovedAgain(ctx, state, repoId, leavingIds)
-		if err == nil && len(owed) != 0 {
+	}
+	self.lookMovedTogether(ctx, state, asks, func(ask *evsMovedAsk) bool { return self.movedMayLose(state, ask.repoId, ask.leavingIds) })
+	held := []*InboxKeys{}
+	away := false
+	for _, ask := range asks {
+		repoId, owed, err := ask.repoId, ask.owed, ask.err
+		switch {
+		case err != nil || len(owed) == 0:
+		case away:
+			err = errEvsMovedAway
+		default:
 			err = self.signMovedAgainOwed(ctx, repoId, owed)
+			away = errors.Is(err, context.DeadlineExceeded)
 		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -342,7 +441,7 @@ func (self *EvsClient) signMovedAgainLeaving(ctx context.Context, state *ConfigS
 		if err != nil {
 			self.log.Warningf("[evs]repo %s: what its leaving admins moved in is not signed for: %v", repoId, err)
 		}
-		if err != nil && (len(owed) != 0 || state.movedRowAdminLeaves(repoId, leavingIds)) {
+		if err != nil && (len(owed) != 0 || self.movedMayLose(state, repoId, ask.leavingIds)) {
 			held = append(held, &InboxKeys{RepoId: repoId, Moved: true, Keys: InboxKeysWaiting})
 		}
 	}
@@ -377,34 +476,35 @@ func (self *Sidecar) movedReposAfter(ctx context.Context, state *ConfigState, en
 // movedReposAfter's rows as the device ownId sees them. A nil client reads no repo. Where ctx ends first, its error comes
 // with the rows, a repo not looked at by then among them as one whose store is away.
 func (self *EvsClient) movedRowsAfter(ctx context.Context, state *ConfigState, ownId Id, end *configMovedEnd) ([]*InboxKeys, error) {
-	rows := []*InboxKeys{}
-	repoIds, lookCtx := state.movedRepoIds(), ctx
+	rows, asks := []*InboxKeys{}, []*evsMovedAsk{}
+	repoIds := state.movedRepoIds()
 	if self != nil {
 		repoIds = self.notUnmerged(repoIds)
-		// all the looks together: a lost device's revocation waits for its plan, and a store that is away tells nothing
-		var cancel context.CancelFunc
-		lookCtx, cancel = context.WithTimeout(ctx, self.settings.MovedAgainWait)
-		defer cancel()
 	}
 	for _, repoId := range repoIds {
 		leavingIds := end.leavingIds(state, repoId)
 		if len(leavingIds) == 0 || !end.readersStay(repoId) {
 			continue
 		}
-		signers := end.signers(repoId)
-		row := &InboxKeys{RepoId: repoId, Moved: true}
-		if self == nil || !state.movedReads(repoId, ownId) {
-			// whoever may sign does so once it sees the removal; where nobody may, the person asks a reader first
-			if gone, _ := state.movedRowAdminsGone(repoId, leavingIds); len(signers) == 0 && len(gone) != 0 {
-				row.Keys = InboxKeysUnread
-				rows = append(rows, row)
-			}
+		if self != nil && state.movedReads(repoId, ownId) {
+			asks = append(asks, &evsMovedAsk{repoId: repoId, leavingIds: leavingIds})
 			continue
 		}
-		owed, err := self.lookMovedAgain(lookCtx, state, repoId, leavingIds)
-		if err == nil && len(owed) == 0 || err != nil && !state.movedRowAdminLeaves(repoId, leavingIds) {
+		// whoever may sign does so once it sees the removal; where nobody may, the person asks a reader first
+		if gone, _ := state.movedRowAdminsGone(repoId, leavingIds); len(end.signers(repoId)) == 0 && len(gone) != 0 {
+			rows = append(rows, &InboxKeys{RepoId: repoId, Moved: true, Keys: InboxKeysUnread})
+		}
+	}
+	if len(asks) != 0 {
+		// all the looks together: a lost device's revocation waits for its plan, and a store that is away tells nothing
+		self.lookMovedTogether(ctx, state, asks, func(ask *evsMovedAsk) bool { return self.movedMayLose(state, ask.repoId, ask.leavingIds) })
+	}
+	for _, ask := range asks {
+		repoId, owed, err := ask.repoId, ask.owed, ask.err
+		if err == nil && len(owed) == 0 || err != nil && !self.movedMayLose(state, repoId, ask.leavingIds) {
 			continue
 		}
+		signers, row := end.signers(repoId), &InboxKeys{RepoId: repoId, Moved: true}
 		proven := err == nil && !slices.ContainsFunc(owed, func(ref *EvsMovedOwed) bool { return ref.Err != nil })
 		switch mine := slices.Contains(signers, ownId); {
 		case len(signers) == 0:
@@ -418,5 +518,6 @@ func (self *EvsClient) movedRowsAfter(ctx context.Context, state *ConfigState, o
 		}
 		rows = append(rows, row)
 	}
+	slices.SortFunc(rows, func(a *InboxKeys, b *InboxKeys) int { return a.RepoId.Cmp(b.RepoId) })
 	return rows, ctx.Err()
 }
