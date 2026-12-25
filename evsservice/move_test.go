@@ -131,6 +131,124 @@ func TestMoveCutOverMovingThenMovedRefusesAStaleClientsPush(t *testing.T) {
 	}
 }
 
+// A repo that a whole move is to bring here says so on every route a device asks, so one that joined meanwhile knows that the
+// repo is on its way, while a repo that is still keyed, or arrives from another log, says nothing of the kind.
+func TestMoveOfAWholeStoreSaysWhatIsStillToArrive(t *testing.T) {
+	for _, state := range []protocol.EvsRepoState{
+		protocol.EvsRepoState_EVS_REPO_KEYING, protocol.EvsRepoState_EVS_REPO_ARRIVING, protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING,
+	} {
+		fixture := newMigrateFixture(t)
+		plan := fixture.plan()
+		fixture.create(plan, "a")
+		whole := state == protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING
+		object := &protocol.EvsRepoObject{State: state}
+		if state != protocol.EvsRepoState_EVS_REPO_KEYING {
+			object.MigrationId = fixture.migrationId.Bytes()
+		}
+		fixture.putRepoObject(object)
+		answers := map[string]*httptest.ResponseRecorder{"push": fixture.push(plan)}
+		if state != protocol.EvsRepoState_EVS_REPO_KEYING {
+			// a keying repo's reads are served
+			answers["refs"] = fixture.call(fixture.token(fixture.check.signerId), http.MethodGet, "/refs", nil)
+			answers["repo"] = fixture.call(fixture.token(fixture.adminId, "admin"), http.MethodGet, "", nil)
+		}
+		for route, recorder := range answers {
+			requireRefusal(t, recorder, http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING)
+			if reply := refusalOf(t, recorder); reply.GetArriving() != whole || whole && reply.GetRecorded() {
+				t.Fatalf("%s of a repo that is %s: arriving %t, recorded %t", route, state, reply.GetArriving(), reply.GetRecorded())
+			}
+		}
+	}
+}
+
+// The place that a whole move keeps for a repo is given back by that move alone, once the repo stays where it was: the store
+// then names the one that keeps the repo, frees what was copied, and takes the repo from a later whole move. A repo that
+// arrived is no place to give back.
+func TestMoveGivesBackTheRepoItsWholeMoveLeftBehind(t *testing.T) {
+	fixture := newEvsFixture(t)
+	repoId, admin, migrationId, later := testId("left repo"), testId("left admin"), testId("whole move"), testId("a later move")
+	fixture.projectRepo(repoId, admin)
+	token := fixture.token(admin, repoScope(repoId, "admin"))
+	path := "/evs/v1/repos/" + sidecar.EvsKeyId(repoId)
+	place := func(migrationId sidecar.Id) *httptest.ResponseRecorder {
+		return fixture.serve(http.MethodPut, path+"?migration=whole-"+sidecar.EvsKeyId(migrationId), token, nil)
+	}
+	giveBack := func(migrationId sidecar.Id) *httptest.ResponseRecorder {
+		return fixture.serve(http.MethodPost, path+"/move", token, mustMarshal(t, &protocol.EvsMoveRequest{
+			MigrationId: migrationId.Bytes(), To: protocol.EvsRepoState_EVS_REPO_MOVED, MovedTo: protocol.EvsStoreMode_EVS_STORE_ISLAND,
+		}))
+	}
+	if result := place(migrationId); result.Code != http.StatusOK {
+		t.Fatalf("the place: %d", result.Code)
+	}
+	copied := HeadKey(repoId, testId("a ref"))
+	cluster := fixture.rawCluster("meta-1")
+	if _, err := cluster.PutIfNoneMatch(t.Context(), copied, []byte("a copied head"), nil); err != nil {
+		t.Fatal(err)
+	}
+	requireRefusal(t, giveBack(later), http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY)
+	for range 2 {
+		if result := giveBack(migrationId); result.Code != http.StatusOK {
+			t.Fatalf("the give-back: %d %s", result.Code, refusalOf(t, result).GetCode())
+		}
+	}
+	refusal := fixture.serve(http.MethodGet, path, token, nil)
+	requireRefusal(t, refusal, http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED)
+	if reply := refusalOf(t, refusal); reply.GetMovedTo() != protocol.EvsStoreMode_EVS_STORE_ISLAND || reply.GetArriving() {
+		t.Fatalf("a repo left behind: moved to %s, arriving %t", reply.GetMovedTo(), reply.GetArriving())
+	}
+	frees := 0
+	for _, request := range fixture.host.Tasks.Pending() {
+		if freedId, underId, final, err := ParseEvsShredArgs(request.Args); err == nil && request.Name == EvsShredTaskName &&
+			freedId == repoId && underId == migrationId && !final {
+			frees += 1
+		}
+	}
+	if frees != 1 {
+		t.Fatalf("%d frees queued, want 1", frees)
+	}
+	requireRefusal(t, place(later), http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY)
+	if err := cluster.Delete(t.Context(), copied); err != nil {
+		t.Fatal(err)
+	}
+	if result := place(later); result.Code != http.StatusOK {
+		t.Fatalf("a later move's place: %d %s", result.Code, refusalOf(t, result).GetCode())
+	}
+	if repo := fixture.repoObject(repoId); repo.GetState() != protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING || !bytes.Equal(repo.GetMigrationId(), later.Bytes()) {
+		t.Fatalf("the later move's place is %v", repo)
+	}
+
+	arrived := testId("arrived repo")
+	fixture.activeRepo(arrived, admin)
+	recorder := fixture.serve(http.MethodPost, "/evs/v1/repos/"+sidecar.EvsKeyId(arrived)+"/move", fixture.token(admin, repoScope(arrived, "admin")),
+		mustMarshal(t, &protocol.EvsMoveRequest{
+			MigrationId: migrationId.Bytes(), To: protocol.EvsRepoState_EVS_REPO_MOVED, MovedTo: protocol.EvsStoreMode_EVS_STORE_ISLAND,
+		}))
+	requireRefusal(t, recorder, http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY)
+}
+
+// A mover that ended while a head's witness was being registered leaves the arrival with that still to write. Its place is
+// given back all the same: what the registration would write goes with the copy.
+func TestMoveGivesBackAnArrivalWithARegistrationCutOff(t *testing.T) {
+	fixture := newMigrateFixture(t)
+	fixture.putRepoObject(&protocol.EvsRepoObject{
+		State: protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING, MigrationId: fixture.migrationId.Bytes(), MigrationWitnessRevision: 1,
+		MigrationGroupForms:    make([]byte, sidecar.GkmWholeFormsInventoryByteCount),
+		MigrationWitnessUpdate: make([]byte, sidecar.EvsWholeWitnessUpdateByteCount),
+	})
+	result := fixture.call(fixture.token(fixture.adminId, "admin"), http.MethodPost, "/move", &protocol.EvsMoveRequest{
+		MigrationId: fixture.migrationId.Bytes(), To: protocol.EvsRepoState_EVS_REPO_MOVED, MovedTo: protocol.EvsStoreMode_EVS_STORE_ISLAND,
+	})
+	if result.Code != http.StatusOK {
+		t.Fatalf("the give-back: %d %s", result.Code, refusalOf(t, result).GetCode())
+	}
+	repo := fixture.repoObject()
+	if repo.GetState() != protocol.EvsRepoState_EVS_REPO_MOVED || repo.GetMovedTo() != protocol.EvsStoreMode_EVS_STORE_ISLAND ||
+		len(repo.GetMigrationWitnessUpdate()) != 0 || len(repo.GetMigrationGroupForms()) != 0 || repo.GetMigrationWitnessRevision() != 0 {
+		t.Fatalf("the repo left behind: %v", repo)
+	}
+}
+
 // A cut's body held to its row: a migration id, a target of moving, moved or active, and moved_to named for moved
 // alone, each else 400.
 func TestMoveRefusesABodyOutOfItsRow(t *testing.T) {

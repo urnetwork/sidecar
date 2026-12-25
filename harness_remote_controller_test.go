@@ -182,12 +182,15 @@ func TestRemoteHarnessOpensAnUnaskedEnclave(t *testing.T) {
 
 // A join, and a person's choice on a thread, name an enclave by the device it writes as. While the enclaves' settings
 // cannot be read, the list has no such device: the caller waits for them and is not refused for good. A device that no
-// enclave writes as is refused then too.
+// enclave of the member's writes as, another member's enclave's too, is refused then as well.
 func TestRemoteHarnessJoinWaitsForUnreadEnclaves(t *testing.T) {
 	core, net := testRemoteHarnessController(t)
 	enclave := NewEnclaveId()
 	incarnation := net.incarnation("studio incarnation 3")
 	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(incarnation, net.member, enclave))
+	other, otherDevice := net.consentedMember("another sponsor")
+	foreign := net.incarnation("another member's incarnation")
+	net.mustPost(otherDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(foreign, other, NewEnclaveId()))
 	unread := false
 	detach, err := core.InstallRemoteHarnessHost(RemoteHarnessHost{
 		Enclaves: func(context.Context, Id) ([]RemoteHarnessEnclave, error) {
@@ -209,16 +212,16 @@ func TestRemoteHarnessJoinWaitsForUnreadEnclaves(t *testing.T) {
 	}
 	for _, away := range []bool{false, true} {
 		unread = away
-		for _, writer := range []Id{incarnation.sidecarId, NewId()} {
+		for _, writer := range []Id{incarnation.sidecarId, foreign.sidecarId, NewId()} {
 			waits := away && writer == incarnation.sidecarId
 			if writer == incarnation.sidecarId && !away {
 				continue
 			}
 			if name, err := core.remoteHarnessNameOf(t.Context(), writer); err == nil || harnessSessionRefused(err) == waits {
-				t.Fatalf("with the settings away %t, a thread's device that is an enclave's %t is named %q, %v", away, waits, name, err)
+				t.Fatalf("with the settings away %t, a thread's device that is the member's enclave's %t is named %q, %v", away, waits, name, err)
 			}
 			if _, err := core.AttachRemoteHarness(join, "device:"+writer.String(), run); err == nil || harnessSessionRefused(err) == waits {
-				t.Fatalf("with the settings away %t, a join of a device that is an enclave's %t: %v", away, waits, err)
+				t.Fatalf("with the settings away %t, a join of a device that is the member's enclave's %t: %v", away, waits, err)
 			}
 		}
 	}

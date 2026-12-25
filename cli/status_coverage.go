@@ -12,7 +12,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -97,7 +96,7 @@ func urStatusCoverageOf(ctx context.Context, hosted []sidecar.DaemonNetwork,
 func printUrStatusCoverage(ctx context.Context, cli *urCli) {
 	reply := &urStatusCoverageReply{}
 	if err := cli.callDaemon(ctx, urMethodStatusCoverage, struct{}{}, false, reply); err != nil {
-		fmt.Fprintf(cli.stdout, "coverage:   not read: %s\n", err)
+		cli.printf("coverage:   not read: %s\n", err)
 		return
 	}
 	printUrCoverageReply(cli, reply)
@@ -107,11 +106,11 @@ func printUrStatusCoverage(ctx context.Context, cli *urCli) {
 func printUrCoverageReply(cli *urCli, reply *urStatusCoverageReply) {
 	for _, network := range reply.Networks {
 		if network.Unknown != "" {
-			fmt.Fprintf(cli.stdout, "coverage:   network %s unknown: %s\n", network.NetworkId, network.Unknown)
+			cli.printf("coverage:   network %s unknown: %s\n", network.NetworkId, network.Unknown)
 			continue
 		}
 		for _, line := range network.Lines {
-			fmt.Fprintf(cli.stdout, "%s\n", line)
+			cli.printf("%s\n", line)
 		}
 	}
 }

@@ -262,6 +262,61 @@ func TestUrTlsKeyFileIsWrittenOnceItCommitted(t *testing.T) {
 	}
 }
 
+// A secret repo whose store's holder is away: a read that would wait for it says so in waited, and a write is queued.
+type testUrTlsKeyFileRepo struct {
+	away       bool
+	waited     bool
+	writeCount int
+	data       []byte
+}
+
+func (self *testUrTlsKeyFileRepo) ReadHead(ctx context.Context, args *sidecar.EvsReadArgs, out io.Writer) (*sidecar.EvsFileInfo, error) {
+	if self.away {
+		self.waited = self.waited || !args.NoWait
+		return nil, &sidecar.EvsHolderOfflineError{}
+	}
+	if self.data == nil {
+		return nil, sidecar.ErrEvsPathAbsent
+	}
+	_, err := out.Write(self.data)
+	return &sidecar.EvsFileInfo{}, err
+}
+
+func (self *testUrTlsKeyFileRepo) Write(ctx context.Context, args *sidecar.EvsWriteArgs) (*sidecar.EvsWriteResult, error) {
+	self.writeCount += 1
+	if self.away {
+		return &sidecar.EvsWriteResult{Queued: &sidecar.EvsQueued{QueueId: sidecar.NewId(), Count: self.writeCount}}, nil
+	}
+	data, err := io.ReadAll(args.Content)
+	self.data = data
+	return &sidecar.EvsWriteResult{Version: 1}, err
+}
+
+// Away from the store's holder a key file's read ends at once, or the ordering pass would stand until the holder came
+// back and never reach this desktop's local copy, and a write leaves nothing in the device's queue.
+func TestUrTlsKeyFileWaitsForNoHolder(t *testing.T) {
+	ctx := context.Background()
+	repo := &testUrTlsKeyFileRepo{away: true}
+	files := &urTlsCustomRepoFiles{
+		repo:     func(repoId sidecar.Id) urTlsKeyFileRepo { return repo },
+		settings: sidecar.DefaultTlsCustomSettings(),
+	}
+	repoId := sidecar.NewId()
+	if _, err := files.ReadKeyFile(ctx, repoId, "customer.example"); !errors.Is(err, sidecar.ErrTlsCustomKeyUnavailable) || errors.Is(err, sidecar.ErrTlsCustomKeyFileAbsent) || repo.waited {
+		t.Errorf("a read away from the holder: %v, waiting %t", err, repo.waited)
+	}
+	if err := files.WriteKeyFile(ctx, repoId, "customer.example", []byte("key")); !errors.Is(err, sidecar.ErrTlsCustomKeyUnavailable) || repo.writeCount != 0 {
+		t.Errorf("a write away from the holder: %v, %d queued", err, repo.writeCount)
+	}
+	repo.away = false
+	if err := files.WriteKeyFile(ctx, repoId, "customer.example", []byte("key")); err != nil {
+		t.Errorf("a write with the holder back: %v", err)
+	}
+	if data, err := files.ReadKeyFile(ctx, repoId, "customer.example"); err != nil || string(data) != "key" || repo.writeCount != 1 {
+		t.Errorf("the file reads %q, %v after %d writes", data, err, repo.writeCount)
+	}
+}
+
 // A key change that the row does not record yet, its next key in this desktop's key file alone, shows as one in flight.
 func TestUrTlsAccountViewShowsAChangeTheRowDoesNotRecord(t *testing.T) {
 	account := &sidecar.TlsCustomAccount{Domain: "customer.example", KeySeq: 2}
@@ -269,31 +324,6 @@ func TestUrTlsAccountViewShowsAChangeTheRowDoesNotRecord(t *testing.T) {
 		if view := newUrTlsAccountView(&sidecar.TlsCustomAccountStatus{Account: account, KeySeq: 2, InFlight: inFlight}); view.NextInFlight != inFlight {
 			t.Errorf("a status in flight %t shows %t", inFlight, view.NextInFlight)
 		}
-	}
-}
-
-// A secret repo whose store is on another computer that is away: a read that may wait for it does not come back.
-type testUrTlsAwayRepo struct {
-	urTlsKeyFileRepo
-	waited bool
-}
-
-func (self *testUrTlsAwayRepo) ReadHead(ctx context.Context, args *sidecar.EvsReadArgs, out io.Writer) (*sidecar.EvsFileInfo, error) {
-	if !args.NoWait {
-		self.waited = true
-		return nil, context.DeadlineExceeded
-	}
-	return nil, &sidecar.EvsHolderOfflineError{}
-}
-
-// While the store's holder is away the key file is one this desktop cannot read now, at once, and no absent one: the
-// pass goes on with this desktop's own copy, and a creation writes nothing.
-func TestUrTlsKeyFileOfAnAwayStoreIsAnsweredAtOnce(t *testing.T) {
-	away := &testUrTlsAwayRepo{}
-	files := &urTlsCustomRepoFiles{repo: func(repoId sidecar.Id) urTlsKeyFileRepo { return away }, settings: sidecar.DefaultTlsCustomSettings()}
-	_, err := files.ReadKeyFile(t.Context(), sidecar.NewId(), "customer.example")
-	if away.waited || !errors.Is(err, sidecar.ErrTlsCustomKeyUnavailable) || errors.Is(err, sidecar.ErrTlsCustomKeyFileAbsent) {
-		t.Errorf("%v, the read waits for the holder %t", err, away.waited)
 	}
 }
 

@@ -16,6 +16,7 @@ type evsStartReadTestGkm struct {
 	awaitStartRead func(ctx context.Context) error
 }
 
+// Waits for the device's own log first.
 func (self *evsStartReadTestGkm) EnsureWritable(ctx context.Context, repoId Id) (*EvsRepoKey, error) {
 	if err := self.awaitStartRead(ctx); err != nil {
 		return nil, err

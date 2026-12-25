@@ -724,27 +724,27 @@ func runUrTlsAccountRoll(ctx context.Context, cli *urCli, network string, domain
 var errUrTlsMayNotRoll = errors.New("this desktop may not make the key change")
 
 // The key files of the network's secret repos through its evs client (17.2.3): a read of the main ref's newest
-// version, at most KeyFileMaxByteCount, and a write that returns once its push committed.
+// version, at most KeyFileMaxByteCount, and a write that returns once its push committed. Neither waits for a store
+// whose holder is away: this desktop's local copy is what it orders with meanwhile.
 type urTlsCustomRepoFiles struct {
 	repo     func(repoId sidecar.Id) urTlsKeyFileRepo
 	settings *sidecar.TlsCustomSettings
 }
 
-var _ sidecar.TlsCustomRepoFiles = (*urTlsCustomRepoFiles)(nil)
-
-// What the key files take of a secret repo, as *sidecar.EvsRepo answers it.
+// What the key files need of a repo, as *sidecar.EvsRepo has it.
 type urTlsKeyFileRepo interface {
 	ReadHead(ctx context.Context, args *sidecar.EvsReadArgs, out io.Writer) (*sidecar.EvsFileInfo, error)
 	Write(ctx context.Context, args *sidecar.EvsWriteArgs) (*sidecar.EvsWriteResult, error)
 }
 
-// The key files client reaches.
 func newUrTlsCustomRepoFiles(client *sidecar.EvsClient, settings *sidecar.TlsCustomSettings) *urTlsCustomRepoFiles {
 	return &urTlsCustomRepoFiles{
 		repo:     func(repoId sidecar.Id) urTlsKeyFileRepo { return client.Repo(repoId) },
 		settings: settings,
 	}
 }
+
+var _ sidecar.TlsCustomRepoFiles = (*urTlsCustomRepoFiles)(nil)
 
 // A buffer that refuses past limit bytes.
 type urTlsCustomBoundedBuffer struct {
@@ -763,9 +763,7 @@ func (self *urTlsCustomBoundedBuffer) Write(data []byte) (int, error) {
 var errUrTlsKeyFileSize = errors.New("a key file past its bound")
 
 // See sidecar.TlsCustomRepoFiles: any failure to read, a file past its bound alike, is a key file this desktop cannot
-// read, and only a read that found none at the path is an absent one. A repo whose store's holder is away is one it
-// cannot read now, answered at once: a read that waited for the holder would hold every domain's orders and renewals,
-// which this desktop's own copy of the key serves meanwhile (17.2.3).
+// read, and only a read that found none at the path is an absent one.
 func (self *urTlsCustomRepoFiles) ReadKeyFile(ctx context.Context, repoId sidecar.Id, domain string) ([]byte, error) {
 	buffer := &urTlsCustomBoundedBuffer{limit: self.settings.KeyFileMaxByteCount}
 	if _, err := self.repo(repoId).ReadHead(ctx, &sidecar.EvsReadArgs{Path: sidecar.TlsCustomKeyFilePath(domain), Fresh: true, NoWait: true}, buffer); err != nil {
@@ -782,8 +780,12 @@ func urTlsKeyFileUnread(err error) error {
 	return sidecar.ErrTlsCustomKeyUnavailable
 }
 
-// See sidecar.TlsCustomRepoFiles.
+// See sidecar.TlsCustomRepoFiles. The path is read first: a write to a store whose holder is away would wait in this
+// device's queue, one more at each try, and be delivered long after the change it was made for.
 func (self *urTlsCustomRepoFiles) WriteKeyFile(ctx context.Context, repoId sidecar.Id, domain string, data []byte) error {
+	if _, err := self.ReadKeyFile(ctx, repoId, domain); err != nil && !errors.Is(err, sidecar.ErrTlsCustomKeyFileAbsent) {
+		return err
+	}
 	return urTlsKeyFileWritten(self.repo(repoId).Write(ctx, &sidecar.EvsWriteArgs{
 		Path:    sidecar.TlsCustomKeyFilePath(domain),
 		Content: bytes.NewReader(data),

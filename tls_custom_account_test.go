@@ -38,6 +38,7 @@ type tlsCustomAccountCa struct {
 	deactivateErrs []error
 }
 
+// The account of the key, made where there is none unless onlyReturnExisting.
 func (self *tlsCustomAccountCa) NewAccount(ctx context.Context, key crypto.Signer, onlyReturnExisting bool) (string, error) {
 	if self.outage != nil {
 		return "", self.outage
@@ -56,6 +57,7 @@ func (self *tlsCustomAccountCa) NewAccount(ctx context.Context, key crypto.Signe
 	return uri, nil
 }
 
+// Whether the account stands and answers to key.
 func (self *tlsCustomAccountCa) Account(ctx context.Context, key crypto.Signer, accountUri string) error {
 	if self.asked != nil {
 		self.asked(accountUri)
@@ -69,6 +71,7 @@ func (self *tlsCustomAccountCa) Account(ctx context.Context, key crypto.Signer, 
 	return nil
 }
 
+// Has the account answer to newKey from then on.
 func (self *tlsCustomAccountCa) KeyChange(ctx context.Context, accountUri string, oldKey crypto.Signer, newKey crypto.Signer) error {
 	if err := self.Account(ctx, oldKey, accountUri); err != nil {
 		return err
@@ -81,6 +84,7 @@ func (self *tlsCustomAccountCa) KeyChange(ctx context.Context, accountUri string
 	return nil
 }
 
+// Closes the account, whose key then opens nothing.
 func (self *tlsCustomAccountCa) Deactivate(ctx context.Context, key crypto.Signer, accountUri string) error {
 	if 0 < len(self.deactivateErrs) {
 		err := self.deactivateErrs[0]
@@ -110,6 +114,7 @@ type tlsCustomAccountApi struct {
 	refused map[string]error
 }
 
+// The account's row, or what the test has the list answer.
 func (self *tlsCustomAccountApi) Work(ctx context.Context) (*TlsCertsResult, error) {
 	if self.workErr != nil {
 		return nil, self.workErr
@@ -123,11 +128,13 @@ func (self *tlsCustomAccountApi) Work(ctx context.Context) (*TlsCertsResult, err
 	return result, nil
 }
 
+// Takes the account's lock.
 func (self *tlsCustomAccountApi) Claim(ctx context.Context, args *TlsCustomClaimArgs) (*TlsCustomClaimResult, error) {
 	self.held = true
 	return &TlsCustomClaimResult{ClaimSeq: 1, LeaseMs: 120_000}, nil
 }
 
+// A release gives the account's lock back.
 func (self *tlsCustomAccountApi) Progress(ctx context.Context, args *TlsCustomProgressArgs) (*TlsCustomClaimResult, error) {
 	if args.Event == TlsCustomEventRelease {
 		self.held = false
@@ -135,6 +142,7 @@ func (self *tlsCustomAccountApi) Progress(ctx context.Context, args *TlsCustomPr
 	return &TlsCustomClaimResult{ClaimSeq: 1, LeaseMs: 120_000}, nil
 }
 
+// Does the operation on the row, and loses the answer where the test asks for it.
 func (self *tlsCustomAccountApi) Account(ctx context.Context, args *TlsCustomAccountArgs) (*TlsCustomAccount, error) {
 	self.ops = append(self.ops, args.Op)
 	if err := self.refused[args.Op]; err != nil {
@@ -180,6 +188,7 @@ type tlsCustomAccountWorld struct {
 	alarms  []string
 }
 
+// The desktop, with no account at the CA or in the row yet.
 func newTlsCustomAccountWorld(t *testing.T) *tlsCustomAccountWorld {
 	t.Helper()
 	world := &tlsCustomAccountWorld{
@@ -204,6 +213,7 @@ func newTlsCustomAccountWorld(t *testing.T) *tlsCustomAccountWorld {
 	return world
 }
 
+// Creates the test domain's account.
 func (self *tlsCustomAccountWorld) create() (*TlsCustomAccount, error) {
 	return self.orderer.CreateAccount(context.Background(), tlsCustomAccountTestDomain, self.repoId, 1)
 }
@@ -534,13 +544,39 @@ func TestTlsCustomKeyChangeIsNotLostWhileTheNextKeyIsUnread(t *testing.T) {
 	}
 }
 
+// A key file that a later build wrote, which this one does not read, may hold the next key: a desktop not updated yet calls
+// no account lost over it, and goes on with the change once it reads the file.
+func TestTlsCustomKeyChangeIsNotLostOverALaterBuildsKeyFile(t *testing.T) {
+	ctx := context.Background()
+	world := newTlsCustomKeyChangeWorld(t)
+	file, older, later := world.file(t), world.file(t), world.file(t)
+	older.Next = nil
+	data, err := older.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.keys.locals[tlsCustomAccountTestDomain] = data
+	world.ca.accounts[world.api.row.AccountUri] = world.api.row.NextKeyThumbprint
+	later.Format += 1
+	world.put(t, later)
+	if err := world.orderer.RollAccount(ctx, world.api.row, &tlsCustomTestRepos{}); err == nil || 0 < len(world.alarms) || 0 < len(world.api.ops) {
+		t.Fatalf("with a later build's file in the repo: %v, alarms %q, account operations %q", err, world.alarms, world.api.ops)
+	}
+	world.put(t, file)
+	if err := world.orderer.RollAccount(ctx, world.api.row, &tlsCustomTestRepos{}); err != nil || 0 < len(world.alarms) || !slices.Equal(world.api.ops, []string{TlsCustomAccountRollEnd}) {
+		t.Errorf("with a file this build reads: %v, alarms %q, account operations %q", err, world.alarms, world.api.ops)
+	}
+}
+
 // Key repos of this user's own, with no change due.
 type tlsCustomOwnRepos struct{}
 
+// Never due, and known to be.
 func (self tlsCustomOwnRepos) RolloverDue(repoId Id, shrunkAt uint64) (bool, bool) {
 	return false, true
 }
 
+// The repo itself, at its first generation.
 func (self tlsCustomOwnRepos) RollTarget(ctx context.Context, repoId Id) (Id, uint64, error) {
 	return repoId, 1, nil
 }

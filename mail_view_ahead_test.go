@@ -24,6 +24,7 @@ type testMailMeetingStore struct {
 	met       chan struct{}
 }
 
+// Holds a month's first list until enough of them are read together.
 func (self *testMailMeetingStore) Read(ctx context.Context, path string, maxByteCount int) ([]byte, uint64, error) {
 	if rest, ok := strings.CutPrefix(path, mailIndexFamily+"/"); ok {
 		name, _, _ := strings.Cut(rest, "/")
