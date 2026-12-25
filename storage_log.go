@@ -25,6 +25,8 @@ type ConfigSequencer struct {
 	cluster  BlobCluster
 	settings ConfigSequencerSettings
 	hooks    ConfigSequencerHooks
+	// when its store opened
+	openedAt time.Time
 
 	stateLock sync.Mutex
 	networks  map[Id]*configSequencerNetwork
@@ -103,7 +105,8 @@ type ConfigSequencerHooks struct {
 	// completed handoff and is included in local_store_moved.
 	Moved func(Id) (holder Id, moved bool)
 	// Asked before a holder's first append since its store opened, of a log its control files don't know to have gone:
-	// where the hosted store stands with the log of that Genesis (storage_log_hosted.go). An error refuses nothing.
+	// where the hosted store stands with the log of that Genesis (storage_log_hosted.go). An error refuses nothing, but for
+	// ErrConfigHostedNotConnected in the first minute.
 	Hosted func(ctx context.Context, id Id, genesisSha256 [sha256.Size]byte) (ConfigHostedLog, error)
 	// Test fixtures can stop the writer after a durable step and reopen it.
 	Barrier func(context.Context, string, Id, uint64) error
@@ -203,6 +206,7 @@ func NewConfigSequencer(cluster BlobCluster, settings *ConfigSequencerSettings, 
 		networks: map[Id]*configSequencerNetwork{},
 		idle:     make(chan struct{}),
 	}
+	sequencer.openedAt = resolved.Clock.Now()
 	if hooks != nil {
 		sequencer.hooks = *hooks
 	}

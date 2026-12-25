@@ -191,7 +191,11 @@ func (self *storageComponent) Name() string {
 func (self *storageComponent) Attach(env *SidecarEnv) error {
 	self.stateLock.Lock()
 	self.api = env.SidecarApi
+	service := self.service
 	self.stateLock.Unlock()
+	if service != nil {
+		service.wakeHosted()
+	}
 	go self.sidecar.runStorageLimits(env.Ctx, env.SidecarApi, self.limitsAnswered)
 	return nil
 }

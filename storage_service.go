@@ -338,11 +338,13 @@ type StorageService struct {
 	// whether the log went on at the hosted store, and when this store last read it there (storage_service_hosted.go)
 	logAtHosted   atomic.Bool
 	hostedHeardAt atomic.Pointer[time.Time]
-	classifier    *StoragePeerClassifier
-	auth          *StorageAuthenticator
-	sequencer     *ConfigSequencer
-	logRoutes     *ConfigLogRoutes
-	logTicks      *StorageLogTicks
+	// woken when it went there while the store is open, and when this device connected
+	hostedWake chan struct{}
+	classifier *StoragePeerClassifier
+	auth       *StorageAuthenticator
+	sequencer  *ConfigSequencer
+	logRoutes  *ConfigLogRoutes
+	logTicks   *StorageLogTicks
 	// the lock-down of a store its holder restored alone (storage_recover_alone.go), nil for none
 	alone *storageAloneLock
 	host  *ServiceHost
@@ -574,6 +576,7 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 		},
 		Hosted: self.hostedLogAnswer(args.HostedLog),
 	})
+	self.hostedWake = make(chan struct{}, 1)
 	if _, moved, err := self.HostedLogMove(self.ctx); err != nil {
 		return fmt.Errorf("storage service: where the log is: %w", err)
 	} else {

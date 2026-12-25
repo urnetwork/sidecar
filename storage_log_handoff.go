@@ -59,6 +59,8 @@ type ConfigSequencerHandoff struct {
 	MigrationId Id              `json:"migration_id"`
 	HolderId    Id              `json:"holder_id"`
 	Tip         *bridge.AuthPin `json:"tip"`
+	// The hosted store said that it has the log.
+	Hosted bool `json:"hosted,omitempty"`
 }
 
 // Why the log takes no append whatever the append is, nil where it takes one: it went to another holder, a restore is

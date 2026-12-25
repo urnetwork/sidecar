@@ -30,9 +30,22 @@ func (self *StorageService) hostedLogAnswer(ask func(ctx context.Context, genesi
 	return func(ctx context.Context, id Id, genesisSha256 [sha256.Size]byte) (ConfigHostedLog, error) {
 		answer, err := ask(ctx, genesisSha256[:])
 		if err == nil && answer.State == ConfigHostedLogHeld {
-			self.logAtHosted.Store(true)
+			self.noteLogAtHosted()
 		}
 		return answer, err
+	}
+}
+
+func (self *StorageService) noteLogAtHosted() {
+	self.logAtHosted.Store(true)
+	self.wakeHosted()
+}
+
+// Has the store ask or read at the hosted store now.
+func (self *StorageService) wakeHosted() {
+	select {
+	case self.hostedWake <- struct{}{}:
+	default:
 	}
 }
 
@@ -51,9 +64,12 @@ func (self *StorageService) StopLogForHosted(ctx context.Context, sourceId Id, m
 	if err := self.sequencer.StopForHosted(ctx, self.networkId, sourceId, migrationId, tip); err != nil {
 		return err
 	}
-	// nobody appends until the hosted store has the log, so what this store judges by is the newest there is
-	self.HostedLogHeard()
-	self.logAtHosted.Store(true)
+	if !self.logAtHosted.Load() {
+		// nobody appends until the hosted store has the log, so what this store judges by is the newest there is. A stop
+		// from an earlier run says nothing of that: the log may have gone on there since
+		self.hostedLogHeard()
+	}
+	self.noteLogAtHosted()
 	return nil
 }
 
@@ -67,43 +83,39 @@ func (self *StorageService) TakeBackLog(ctx context.Context, migrationId Id) err
 	return nil
 }
 
-// Reads on where the log went (ConfigSequencer.FollowHosted) and has the store's gate judge by it. The hosted store's
-// answer that it has no log yet leaves the store judging by its own tip, which nobody appends past meanwhile.
+// Reads on where the log went (ConfigSequencer.FollowHosted) and has the store's gate judge by it. Before the hosted
+// store has the log, the store judges by its own tip, which nobody appends past.
 func (self *StorageService) FollowHostedLog(ctx context.Context, args *ConfigLogFollowArgs) error {
-	before, err := self.sequencer.Tip(ctx, self.networkId)
-	if err != nil {
-		return err
-	}
 	state, err := self.sequencer.FollowHosted(ctx, self.networkId, args)
-	if storageLogNotAtHosted(err) {
-		self.HostedLogHeard()
+	if errors.Is(err, ErrConfigNotYetHosted) {
+		self.hostedLogHeard()
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if version := state.Pin().GetVersion(); before.GetVersion() < version {
-		if !self.followGate(ctx, version) {
-			return errStorageGateBehind
-		}
-		self.hints.HintTeam(version, uint32(protocol.MessageType_AUTHORITY_HEAD_CHANGED))
+	version := state.Pin().GetVersion()
+	if !self.states.holds(self.networkId, version) && !self.followGate(ctx, version) {
+		return errStorageGateBehind
 	}
-	self.HostedLogHeard()
+	self.hints.HintTeam(version, uint32(protocol.MessageType_AUTHORITY_HEAD_CHANGED))
+	self.hostedLogHeard()
 	return nil
 }
 
 // Notes that the store judges by the newest log there is now.
-func (self *StorageService) HostedLogHeard() {
+func (self *StorageService) hostedLogHeard() {
 	now := self.clock.Now()
 	self.hostedHeardAt.Store(&now)
 }
 
 // Whether the store may serve a peer by the log it has: a log that went to the hosted store is no measure once it was
-// not read there for storageHostedLogStaleAfter. The holder's own sidecar is served whatever its age.
+// not read there for storageHostedLogStaleAfter, by the wall clock too, since the other stands still while a device
+// sleeps. The holder's own sidecar is served whatever its age.
 func (self *StorageService) hostedLogServes(peer *StoragePeer) bool {
 	if peer.InProcess || !self.logAtHosted.Load() {
 		return true
 	}
 	heardAt := self.hostedHeardAt.Load()
-	return heardAt != nil && self.clock.Now().Sub(*heardAt) < storageHostedLogStaleAfter
+	return heardAt != nil && !sessionLeaseElapsed(*heardAt, self.clock.Now(), heardAt.Add(storageHostedLogStaleAfter))
 }
