@@ -321,10 +321,11 @@ func (self *ConnectionStore) list(ctx context.Context, memberId Id) ([]*Connecti
 }
 
 // Whether a read's error says that its repo can hold no connection: gkm holds no group for it, so nothing was ever sealed
-// to it, or evs answers that it is deleted. A repo of either kind stands in the state from its RepoCreate until its
-// group forms, and from its deletion until this device reads the RepoDelete.
+// to it, evs answers that it is deleted, or the device that filed it was removed before it was placed. A repo of the first
+// two kinds stands in the state from its RepoCreate until its group forms, and from its deletion until this device reads
+// the RepoDelete; one of the third stands there until somebody deletes it.
 func connectionRepoHoldsNone(err error) bool {
-	return errors.Is(err, errGkmGroupUnformed) ||
+	return errors.Is(err, errGkmGroupUnformed) || errors.Is(err, errDeviceSealRepoAbandoned) ||
 		IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED) ||
 		IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_SHREDDING)
 }

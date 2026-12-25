@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"fmt"
 	"time"
 )
 
@@ -15,23 +16,28 @@ func (self *harnessAgent) linkedChild(name string) (harnessRemoteReference, erro
 	return child, err
 }
 
-// linkedChild, with the child's id. The id of an agent that is open here is that agent's and no child's, for a session may
-// be opened again after another host gave its child the session's id: the child is then met as <where>/<name> alone.
+// An agent open here and a child on another host both have the id that a call names: a session opened again after that host
+// gave its child the session's id. The caller may mean either, so a call by the id meets neither.
+var errHarnessChildIdTwice = fmt.Errorf("%w: an agent here and a child on another host both have that id; name the child as <where>/<name>", ErrHarnessAgentUnknown)
+
+// linkedChild, with the child's id. Where an agent open here has that id too, the answer is an error, and the child is met as
+// <where>/<name> alone.
 func (self *harnessAgent) linkedChildById(name string) (Id, harnessRemoteReference, error) {
 	if self == nil {
 		return Id{}, nil, nil
 	}
-	held := false
-	if id, err := ParseId(name); err == nil {
-		_, held = self.harness.agentOf(id)
+	if self.childIdTwice(name) {
+		return Id{}, nil, errHarnessChildIdTwice
 	}
+	namedId, err := ParseId(name)
+	byId := err == nil
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	var resultId Id
 	var result harnessRemoteReference
 	for id, child := range self.remoteChildren {
 		registered := child.agentResult("")
-		if (held || name != id.String()) && name != registered.Where+"/"+registered.Name {
+		if (!byId || namedId != id) && name != registered.Where+"/"+registered.Name {
 			continue
 		}
 		if result != nil {
@@ -40,6 +46,25 @@ func (self *harnessAgent) linkedChildById(name string) (Id, harnessRemoteReferen
 		resultId, result = id, child
 	}
 	return resultId, result, nil
+}
+
+// Whether name is the id both of an agent open here and of a child this agent launched on another host. The child's launch
+// told the caller that id, so no call of the caller's by it may reach the agent here: a stop would close another session, a
+// wait read its answer, a prompt write to it.
+func (self *harnessAgent) childIdTwice(name string) bool {
+	if self == nil {
+		return false
+	}
+	id, err := ParseId(name)
+	if err != nil {
+		return false
+	}
+	if _, held := self.harness.agentOf(id); !held {
+		return false
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.remoteChildren[id] != nil
 }
 
 // Whether id, which another host gave the child it started, is no agent's here: a stop or a wait by that id would meet

@@ -2180,28 +2180,66 @@ func (self *sidecarTlsCustomDevices) RollTarget(ctx context.Context, repoId Id) 
 // A key change that would move the key into another repo, which waits on EvsShare filing (17.2.13's R2).
 var ErrTlsCustomRollTarget = errors.New("the key change moves the key into another secret repo, which waits on EvsShare filing")
 
-// This member's own secret repo in the verified state, the first by id that is not deleted (17.2.13's creation step
-// 1). A zero RepoId when the member has none yet, which the host creates; a zero MemberId while this sidecar's
-// admission names no member or no state stands.
-func (self *sidecarTlsCustomDevices) secretRepo() *TlsCustomSecretRepo {
+// The member's own secret repo that holds account key files and nothing else, the first by id (17.2.13's creation step
+// 1). A zero RepoId when there is none yet, which the host creates; a zero MemberId while this sidecar's admission names
+// no member or no state stands.
+func (self *sidecarTlsCustomDevices) secretRepo(ctx context.Context) (*TlsCustomSecretRepo, error) {
 	secret := &TlsCustomSecretRepo{MemberId: self.memberId()}
 	state := self.state()
 	if state == nil || secret.MemberId == (Id{}) {
-		return &TlsCustomSecretRepo{}
+		return &TlsCustomSecretRepo{}, nil
 	}
-	for _, repoId := range state.RepoIds() {
-		repo := state.Repo(repoId)
-		deletion := repo.GetDeletion()
-		if repo.GetKind() != protocol.RepoKind_REPO_KIND_SECRET || (deletion != nil && deletion.GetDeletedAt() != 0 && deletion.GetRestoredAt() == 0) {
+	settings := DefaultDeviceSealSettings()
+	if self.sidecar.settings != nil && self.sidecar.settings.Oauth != nil && self.sidecar.settings.Oauth.Seal != nil {
+		settings = self.sidecar.settings.Oauth.Seal
+	}
+	repoId, err := tlsCustomKeyRepo(ctx, &deviceSealSidecarStore{sidecar: self.sidecar}, secret.MemberId, settings)
+	if err != nil {
+		return nil, err
+	}
+	if repoId != (Id{}) {
+		secret.RepoId, secret.ShrunkAt = repoId, state.Repo(repoId).GetHoldersShrunkAt()
+	}
+	return secret, nil
+}
+
+// The first of the member's secret repos that holds account key files and no other record, zero for none. A connection's
+// or a calendar link's repo is deleted with it, which would take the account's key along, and the block set's is shared
+// with every device that receives the member's mail, so a key goes into none of them. Nor does it go into an empty repo,
+// which another flow may have made this moment for a record of its own.
+func tlsCustomKeyRepo(ctx context.Context, store deviceSealStore, memberId Id, settings *DeviceSealSettings) (Id, error) {
+	repoIds, err := store.secretRepos(memberId)
+	if err != nil {
+		return Id{}, err
+	}
+	for _, repoId := range repoIds {
+		if err := ctx.Err(); err != nil {
+			return Id{}, err
+		}
+		// the read finishes a repo of this device's own that stopped halfway, which a listing does not
+		file, err := store.readFile(ctx, repoId, connectionFileName, settings.RecordMaxByteCount)
+		if file != nil || errors.Is(err, errDeviceSealFormat) || connectionRepoHoldsNone(err) || connectionRepoUnsettled(err) {
 			continue
 		}
-		if ownerId, err := IdFromBytes(repo.GetOwnerMemberId()); err == nil && ownerId == secret.MemberId {
-			secret.RepoId = repoId
-			secret.ShrunkAt = repo.GetHoldersShrunkAt()
-			return secret
+		if err != nil {
+			return Id{}, err
+		}
+		keys, err := store.listFiles(ctx, repoId, strings.TrimSuffix(tlsCustomKeyFilePathPrefix, "/"))
+		if err != nil {
+			return Id{}, err
+		}
+		if len(keys) == 0 {
+			continue
+		}
+		records, err := store.listFiles(ctx, repoId, "")
+		if err != nil {
+			return Id{}, err
+		}
+		if len(records) == 0 {
+			return repoId, nil
 		}
 	}
-	return secret
+	return Id{}, nil
 }
 
 // What an ordering desktop's orderer takes from this Sidecar (DESIGN-DETAILS 17.2.7): the custom routes under a
@@ -2257,15 +2295,21 @@ type TlsCustomSecretRepo struct {
 	ShrunkAt uint64
 }
 
-// This sidecar's member's own secret repo in its verified view (17.2.13's creation step 1).
-func (self *Sidecar) TlsCustomSecretRepo() *TlsCustomSecretRepo {
+// The secret repo of this sidecar's member that a new account's key file goes to (17.2.13's creation step 1).
+func (self *Sidecar) TlsCustomSecretRepo(ctx context.Context) (*TlsCustomSecretRepo, error) {
 	networkId := self.enrolledNetworkId()
 	identity := self.currentIdentity()
 	if networkId == nil || identity == nil {
-		return &TlsCustomSecretRepo{}
+		return &TlsCustomSecretRepo{}, nil
 	}
 	devices := &sidecarTlsCustomDevices{sidecar: self, networkId: *networkId, sidecarId: identity.SidecarId}
-	return devices.secretRepo()
+	return devices.secretRepo(ctx)
+}
+
+// Makes the member's secret repo for account key files on client, confirmed being the person's confirmation of the
+// command that asks for it. One that stops halfway is finished by a later read, as every secret repo is.
+func (self *Sidecar) CreateTlsCustomSecretRepo(ctx context.Context, client *EvsClient, memberId Id, confirmed bool) (Id, error) {
+	return self.createSecretRepo(ctx, client, EvsCreateRepoArgs{OwnerMemberId: &memberId, Confirmed: confirmed})
 }
 
 // 17.2.13's change in a pass, due when the key file's repo's holders shrank since the key was made or its owner left
