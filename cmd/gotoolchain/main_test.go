@@ -518,6 +518,8 @@ func TestBootstrapTagIsSettled(t *testing.T) {
 	}{
 		{"with it", "// a comment\n\n//go:build compiler_bootstrap\n\npackage x\n", "// a comment\n\n\npackage x\n", true, false},
 		{"without it", "//go:build !compiler_bootstrap\n\npackage x\n", "", false, false},
+		{"with either", "//go:build cmd_go_bootstrap || compiler_bootstrap\n\npackage x\n", "\npackage x\n", true, false},
+		{"without both", "//go:build !cmd_go_bootstrap && !compiler_bootstrap\n\npackage x\n", "", false, false},
 		{"another", "//go:build linux\n\npackage x\n", "//go:build linux\n\npackage x\n", true, false},
 		{"none", "package x\n\n//go:build compiler_bootstrap\n", "package x\n\n//go:build compiler_bootstrap\n", true, false},
 		{"both", "//go:build linux && !compiler_bootstrap\n\npackage x\n", "", false, true},
