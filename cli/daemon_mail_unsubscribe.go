@@ -3,10 +3,11 @@
 //
 //	mail.unsubscribe  one unsubscribe from the list that sent a message, by its id as mail.list names it
 //	                  (MailClient.Unsubscribe): a Confirm method for a known caller outside the hosted networks' Harness
-//	                  runs, as mail.flags is, so no MCP session, hook or ur command reaches it and ur native-host relays
-//	                  none. The request it makes is an outward action (kind 30, I-8): the core files it at the
-//	                  daemon's gate, so the reply names the approval a person decides while it waits, and the list's
-//	                  answer, sent, queued or refused, once the gate passes it
+//	                  runs, as mail.flags is, so no MCP session or hook reaches it and ur native-host relays none. A
+//	                  person's ur mail unsubscribe calls it too (cmd_mail_mark.go). The request it makes is an outward
+//	                  action (kind 30, I-8): the core files it at the daemon's gate, so the reply names the approval a
+//	                  person decides while it waits, and the list's answer, sent, queued or refused, once the gate
+//	                  passes it
 //
 // Params are read strictly. The reply carries a state, a status and an approval id, never the list's URL, an address
 // or a header, and no refusal names one (I-13).

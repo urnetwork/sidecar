@@ -1,8 +1,10 @@
 // Writing mail in a terminal (§15.10, §14.5), as a desktop app that uses this daemon writes it:
 //
 //	ur mail send [--to=<address>]... [--cc=<address>]... [--bcc=<address>]... [--from=<address>] [--subject=<text>]
-//	             [--file=<path>] [--network=<net>]
-//	ur mail reply <message> [--from=<address>] [--subject=<text>] [--file=<path>] [--network=<net>]
+//	             [--file=<path>] [--attach=<path>]... [--network=<net>]
+//	ur mail reply <message> [--from=<address>] [--subject=<text>] [--file=<path>] [--attach=<path>]... [--network=<net>]
+//	ur mail forward <message> [--to=<address>]... [--cc=<address>]... [--bcc=<address>]... [--from=<address>]
+//	                [--subject=<text>] [--file=<path>] [--attach=<path>]... [--network=<net>]
 //
 // The text is --file's, else what stdin holds: typed at a terminal, or piped in. ur then asks on /dev/tty, naming who
 // gets it, and sends nothing without a yes. Mail to an address outside the network waits for a person on another device
@@ -13,6 +15,9 @@
 // with its text quoted below, and in its conversation. Where the Reply-To isn't the sender's own address, the question
 // names both. Mail to a category can't be answered, since an answer from any other address would tell its
 // sender who the person is.
+//
+// A message sent on starts as the apps start one too: from the address it arrived at, where that is no category's, with
+// its text below what the person writes, which may be nothing. Its files stay behind, which ur says.
 
 package cli
 
@@ -65,7 +70,27 @@ func runUrMailSend(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if len(draft.To)+len(draft.Cc)+len(draft.Bcc) == 0 {
 		return errUrMailNoRecipient
 	}
-	return writeUrMail(ctx, cli, draft, urOptionString(options, "--file"), "", "")
+	return writeUrMail(ctx, cli, draft, urMailWritingOf(options))
+}
+
+// What stands beside a message's own fields as it is written.
+type urMailWriting struct {
+	// the text's file, "" for stdin
+	path string
+	// the files to attach
+	attach []string
+	// what goes below the person's text, "" for nothing
+	quote string
+	// a sentence the question starts with, "" for none
+	notice string
+	// the message may go out with no text of the person's own
+	mayBeEmpty bool
+}
+
+// The parts of a message that every command that writes one takes the same way.
+func urMailWritingOf(options docopt.Opts) *urMailWriting {
+	attach := urOptionStrings(options, "--attach")
+	return &urMailWriting{path: urOptionString(options, "--file"), attach: attach, mayBeEmpty: 0 < len(attach)}
 }
 
 func runUrMailReply(ctx context.Context, cli *urCli, options docopt.Opts) error {
@@ -85,7 +110,49 @@ func runUrMailReply(ctx context.Context, cli *urCli, options docopt.Opts) error 
 	if subject := urOptionString(options, "--subject"); subject != "" {
 		draft.Subject = subject
 	}
-	return writeUrMail(ctx, cli, draft, urOptionString(options, "--file"), urMailQuoteOf(message), urMailReplyNotice(message, draft.To))
+	writing := urMailWritingOf(options)
+	writing.quote, writing.notice = urMailQuoteOf(message), urMailReplyNotice(message, draft.To)
+	return writeUrMail(ctx, cli, draft, writing)
+}
+
+func runUrMailForward(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	network := urOptionString(options, "--network")
+	draft := &sidecar.DaemonMailDraftParams{
+		Network: network,
+		From:    urOptionString(options, "--from"),
+		To:      urOptionStrings(options, "--to"),
+		Cc:      urOptionStrings(options, "--cc"),
+		Bcc:     urOptionStrings(options, "--bcc"),
+		Subject: urOptionString(options, "--subject"),
+	}
+	if len(draft.To)+len(draft.Cc)+len(draft.Bcc) == 0 {
+		return errUrMailNoRecipient
+	}
+	message, err := readUrMail(ctx, cli, network, urMailMessageId(options))
+	if err != nil {
+		return err
+	}
+	if draft.From == "" && message.BurnerLabel == "" && message.CategoryLabel == "" {
+		draft.From = message.ReplyFrom
+	}
+	if draft.Subject == "" {
+		draft.Subject = urMailMarkedSubject("Fwd:", message.Subject)
+	}
+	if 0 < len(message.Attachments) {
+		fmt.Fprintf(cli.stderr, "The files of this message don't go with it. ur mail save saves them, and --attach adds them.\n")
+	}
+	writing := urMailWritingOf(options)
+	writing.quote, writing.mayBeEmpty = urMailForwardOf(message), true
+	return writeUrMail(ctx, cli, draft, writing)
+}
+
+// subject with mark before it, which every mail app reads and none translates. One that has it keeps it alone.
+func urMailMarkedSubject(mark string, subject string) string {
+	subject = strings.TrimSpace(sidecar.HarnessSanitizeLine(subject))
+	if len(subject) < len(mark) || !strings.EqualFold(subject[:len(mark)], mark) {
+		subject = strings.TrimSpace(mark + " " + subject)
+	}
+	return subject
 }
 
 // The values of a message's header field.
@@ -116,12 +183,13 @@ func urMailReplyOf(message *sidecar.MailInboxRead) (*sidecar.DaemonMailDraftPara
 	if len(to) == 0 {
 		return nil, errUrMailNoSender
 	}
-	subject := strings.TrimSpace(sidecar.HarnessSanitizeLine(message.Subject))
-	if len(subject) < 3 || !strings.EqualFold(subject[:3], "Re:") {
-		subject = strings.TrimSpace("Re: " + subject)
+	draft := &sidecar.DaemonMailDraftParams{From: message.ReplyFrom, To: to, Subject: urMailMarkedSubject("Re:", message.Subject)}
+	settings := sidecar.DefaultMailSendSettings()
+	draft.InReplyTo, draft.References = urMailThreadOf(message, settings)
+	if subject := sidecar.HarnessSanitizeLine(message.Subject); draft.InReplyTo != "" && len(subject) <= settings.SubjectMaxByteCount {
+		// for whoever approves the answer
+		draft.ReplySubject = subject
 	}
-	draft := &sidecar.DaemonMailDraftParams{From: message.ReplyFrom, To: to, Subject: subject}
-	draft.InReplyTo, draft.References = urMailThreadOf(message, sidecar.DefaultMailSendSettings())
 	return draft, nil
 }
 
@@ -201,13 +269,29 @@ func urMailReplyNotice(message *sidecar.MailInboxRead, to []string) string {
 	return fmt.Sprintf("The sender is %s, but asks for answers at %s.", sender, strings.Join(to, ", "))
 }
 
-// message as its answer quotes it, below what the person writes.
-func urMailQuoteOf(message *sidecar.MailInboxRead) string {
+// As much of message's text as goes into another, with a mark where it goes on.
+func urMailQuotedText(message *sidecar.MailInboxRead) string {
 	text := strings.TrimSpace(urMailText(message.Text))
 	if urMailQuoteMaxCharCount < utf8.RuneCountInString(text) {
 		text = strings.TrimSpace(string([]rune(text)[:urMailQuoteMaxCharCount])) + "\n…"
 	}
-	lines := strings.Split(text, "\n")
+	return text
+}
+
+// message as it is sent on, below what the person writes: who sent it, to whom and when, then its text.
+func urMailForwardOf(message *sidecar.MailInboxRead) string {
+	lines := []string{"---------- Forwarded message ----------"}
+	for _, name := range []string{"From", "Date", "Subject", "To", "Cc"} {
+		if values := urMailHeader(message, name); 0 < len(values) {
+			lines = append(lines, sidecar.HarnessSanitizeLine(name+": "+values[0]))
+		}
+	}
+	return strings.Join(lines, "\n") + "\n\n" + urMailQuotedText(message)
+}
+
+// message as its answer quotes it, below what the person writes.
+func urMailQuoteOf(message *sidecar.MailInboxRead) string {
+	lines := strings.Split(urMailQuotedText(message), "\n")
 	for i, line := range lines {
 		switch {
 		case strings.HasPrefix(line, ">"):
@@ -250,13 +334,16 @@ func urMailOwnAddress(ctx context.Context, cli *urCli, network string) (string, 
 	return "", errors.New("say which address to write from with --from: " + sidecar.HarnessSanitizeLine(strings.Join(addresses, ", ")))
 }
 
-// Takes the text, asks the person and sends draft, with quote below what they wrote. notice is a sentence the question
-// starts with, "" for none.
-func writeUrMail(ctx context.Context, cli *urCli, draft *sidecar.DaemonMailDraftParams, path string, quote string, notice string) error {
+// Takes the text, asks the person and sends draft as writing says.
+func writeUrMail(ctx context.Context, cli *urCli, draft *sidecar.DaemonMailDraftParams, writing *urMailWriting) error {
 	for _, address := range slices.Concat([]string{draft.From}, draft.To, draft.Cc, draft.Bcc) {
 		if sidecar.HarnessSanitizeLine(address) != address {
 			return errUrMailAddressHidden
 		}
+	}
+	files, err := urMailAttachmentsOf(writing.attach)
+	if err != nil {
+		return err
 	}
 	if draft.From == "" {
 		from, err := urMailOwnAddress(ctx, cli, draft.Network)
@@ -272,15 +359,21 @@ func writeUrMail(ctx context.Context, cli *urCli, draft *sidecar.DaemonMailDraft
 	if err := checkUrMailInternet(ctx, cli, draft); err != nil {
 		return err
 	}
-	text, err := readUrMailText(cli, path)
+	text, err := readUrMailText(cli, writing.path)
 	if err != nil {
 		return err
 	}
 	if strings.TrimSpace(text) == "" {
-		return errUrMailNoText
+		if !writing.mayBeEmpty {
+			return errUrMailNoText
+		}
+		text = ""
 	}
-	if quote != "" {
-		text = strings.TrimRight(text, "\n") + "\n\n" + quote + "\n"
+	if writing.quote != "" {
+		if text != "" {
+			text = strings.TrimRight(text, "\n") + "\n\n"
+		}
+		text += writing.quote + "\n"
 	}
 	draft.Text = text
 	question := fmt.Sprintf("send this to %s from %s", strings.Join(draft.To, ", "), draft.From)
@@ -293,8 +386,9 @@ func writeUrMail(ctx context.Context, cli *urCli, draft *sidecar.DaemonMailDraft
 	if 0 < len(draft.Bcc) {
 		question += ", with a hidden copy to " + strings.Join(draft.Bcc, ", ")
 	}
-	if notice != "" {
-		question = notice + "\n" + question
+	question += urMailAttachmentWords(files)
+	if writing.notice != "" {
+		question = writing.notice + "\n" + question
 	}
 	confirmed, err := confirmOnTty(cli, question+"?")
 	if err != nil {
@@ -303,6 +397,11 @@ func writeUrMail(ctx context.Context, cli *urCli, draft *sidecar.DaemonMailDraft
 	if !confirmed {
 		cli.printf("nothing sent\n")
 		return nil
+	}
+	dropFiles, err := attachUrMailFiles(ctx, cli, draft, files)
+	defer dropFiles()
+	if err != nil {
+		return err
 	}
 	return sendUrMail(ctx, cli, scope, draft)
 }
@@ -355,7 +454,7 @@ func sendUrMail(ctx context.Context, cli *urCli, scope *sidecar.MemberReviewScop
 	err = call(ctx, sidecar.DaemonMethodMailOnApprovalSend, &sidecar.DaemonMailOnApprovalSendParams{
 		DaemonMailOnApprovalParams: sidecar.DaemonMailOnApprovalParams{MemberReviewScope: *scope, WhenApproved: true},
 		From:                       draft.From, To: draft.To, Cc: draft.Cc, Bcc: draft.Bcc, Subject: draft.Subject, Text: draft.Text,
-		InReplyTo: draft.InReplyTo, References: draft.References,
+		InReplyTo: draft.InReplyTo, References: draft.References, ReplySubject: draft.ReplySubject, DraftId: draft.DraftId, Files: draft.Files,
 	}, true, reply)
 	if err != nil {
 		return urMailSendError(err)
