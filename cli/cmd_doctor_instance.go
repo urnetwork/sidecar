@@ -342,8 +342,8 @@ func urDoctorIdentity(status *urStatusReply) []urDoctorFinding {
 		findings = append(findings, urDoctorNote("This ur ignores parts of the list of trusted compute providers that it can't read: "+
 			strings.Join(slices.Compact(policyIgnored), ", ")+". What they offer isn't available here. Run ur update."))
 	}
-	for _, store := range status.CredentialStores {
-		findings = append(findings, urDoctorFailure("Update the "+store+" holding a readable network credential."))
+	for _, advice := range status.CredentialStoreAdvice {
+		findings = append(findings, urDoctorFailure(advice))
 	}
 	return findings
 }

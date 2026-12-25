@@ -138,9 +138,11 @@ func printUrStatus(cli *urCli, reply *urStatusReply) {
 	if line := osKeyStoreWaitLine(osKeyStoreKind(reply.KeyStore), osKeyStoreWait(reply.KeyStoreWait), reply.PassOpens); line != "" {
 		fmt.Fprintf(out, "locked:     %s\n", line)
 	}
+	for _, advice := range reply.CredentialStoreAdvice {
+		fmt.Fprintf(out, "warning:    %s\n", advice)
+	}
 	if 0 < len(reply.CredentialStores) {
-		fmt.Fprintf(out, "warning:    a URnetwork %s on this host holds a network credential; enrollment is refused until it is gone\n",
-			strings.Join(reply.CredentialStores, " and "))
+		fmt.Fprintf(out, "            Until then this computer can't be added to a network.\n")
 	}
 	if reply.Stats != nil {
 		printUrStats(cli, reply.Stats)

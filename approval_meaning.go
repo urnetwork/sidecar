@@ -91,7 +91,7 @@ var approvalMeaningSentences = map[string]string{
 	ApprovalNoteDoesAdmitDevice:    "The new device gets access to your network. Approve only if it shows the same safety number.",
 	ApprovalNoteDoesScheduled:      "The program's schedule asks for your approval here.",
 	ApprovalNoteDoesSendMail:       "Approving sends this email.",
-	ApprovalNoteDoesMailAgain:      "After this, agents can send email from this address to these addresses outside your network without asking you again, unless they have read text from outside. Approving with a computer's unlock allows this email only.",
+	ApprovalNoteDoesMailAgain:      "After this, agents can send email from this address to these addresses outside your network without asking you again, unless they have read text from outside. Approving with a computer’s unlock allows this email only.",
 	ApprovalNoteDoesCreateAddress:  "Approving creates this address.",
 	ApprovalNoteDoesUnsubscribe:    "This asks the list to stop its mail to the address the message came to. The list learns nothing else, not even your IP address.",
 	ApprovalNoteDoesMailUnverified: "Mail to this domain is sent even though its server can't prove who it is. Someone in between could read it.",

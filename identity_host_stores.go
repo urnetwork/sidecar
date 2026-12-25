@@ -4,8 +4,9 @@
 // `ur` refuses to enroll, and an enrolled daemon alarms at each start and each SyncRefetchInterval, while a store on
 // this host holds a readable network by_jwt, an admin credential a same-user agent could read. A store counts only if
 // this user can read it and it holds a token (QD-183): an app's .by/.auth_state whose JSON by_jwt is not empty, or a
-// non-empty legacy .by/.by_jwt, under %LOCALAPPDATA%\URnetwork, $XDG_STATE_HOME/urnetwork, ~/Documents and the
-// Documents of the macOS containers network.ur and com.bringyour.urnetwork; or the URnetwork extension in a Chrome,
+// non-empty legacy .by/.by_jwt, in an app's data (%LOCALAPPDATA%\URnetwork, $XDG_DATA_HOME/urnetwork and the same in our
+// Flatpak's own data, $XDG_STATE_HOME/urnetwork, ~/Documents and the Documents of the macOS containers network.ur and
+// com.bringyour.urnetwork), itself or in a network space's folder below; or the URnetwork extension in a Chrome,
 // Chromium, Edge or Brave profile, or Firefox's, at a version below hostStoreExtensionCleanVersion, D-SDK-11's first
 // release that stops persisting the token, which stays empty until that release ships, so every version counts. The
 // app's releases need no such constant: one that stops persisting leaves no store, and the host passes by itself, as
@@ -32,15 +33,17 @@ const (
 	hostStoreAuthStateName  = ".auth_state"
 	hostStoreLegacyJwtName  = ".by_jwt"
 	hostStoreStateDirectory = ".by"
+	// sdk/network_space.go keeps each space at network_spaces/<host>/<environment>/.by
+	hostStoreSpacesDirectory = "network_spaces"
 	// sdk's own bound on an .auth_state file
 	hostStoreMaxByteCount   = 1024 * 1024
 	hostStoreExtensionName  = "urnetwork"
 	hostStoreFirefoxAddonId = "urnetwork@bringyour.com"
-	hostStoreKindApp        = "app"
-	hostStoreKindExtension  = "extension"
 	// D-SDK-11's first extension release that persists no readable by_jwt, as dotted numbers: an extension at or
 	// past it holds none. Empty until that release ships, so every version counts (plan-CORE-host-store-refusal
-	// #2); the release that ships it sets it, and with it ur stops refusing beside the extension.
+	// #2). The extension's version is its release's date (2026.12.20), so the number is known only once that release
+	// is out: it is set then, before ur is built (plan's RELEASE-ORDER 5.7), and with it ur stops refusing beside the
+	// extension. Not the version in the extension's repository, which a release overwrites.
 	hostStoreExtensionCleanVersion = ""
 )
 
@@ -51,7 +54,8 @@ type hostStoreRoots struct {
 	// Windows: %LOCALAPPDATA% and %APPDATA%
 	localAppData string
 	appData      string
-	// Linux: $XDG_STATE_HOME and $XDG_CONFIG_HOME, each defaulted as the base directory spec has it
+	// Linux: $XDG_DATA_HOME, $XDG_STATE_HOME and $XDG_CONFIG_HOME, each defaulted as the base directory spec has it
+	xdgDataHome   string
 	xdgStateHome  string
 	xdgConfigHome string
 	// hostStoreExtensionCleanVersion, which a test sets
@@ -66,6 +70,7 @@ func defaultHostStoreRoots() *hostStoreRoots {
 		home:          home,
 		localAppData:  os.Getenv("LOCALAPPDATA"),
 		appData:       os.Getenv("APPDATA"),
+		xdgDataHome:   os.Getenv("XDG_DATA_HOME"),
 		xdgStateHome:  os.Getenv("XDG_STATE_HOME"),
 		xdgConfigHome: os.Getenv("XDG_CONFIG_HOME"),
 
@@ -86,14 +91,10 @@ func hostCredentialStoresIn(roots *hostStoreRoots) []SidecarHostCredentialStore 
 	if hostAppStoreFound(roots) {
 		stores = append(stores, SidecarHostCredentialStore{Kind: hostStoreKindApp})
 	}
-	if hostExtensionStoreFound(roots) {
-		stores = append(stores, SidecarHostCredentialStore{Kind: hostStoreKindExtension})
-	}
-	return stores
+	return append(stores, hostExtensionStoresIn(roots)...)
 }
 
-// The directories an app's state may sit in: each root, and each directory one level below it, which is where an
-// app's StateDir puts its .by.
+// The directories an app's data may sit in (hostAppStateDirectories looks below each).
 func (self *hostStoreRoots) appStateRoots() []string {
 	roots := []string{}
 	add := func(parts ...string) {
@@ -120,22 +121,59 @@ func (self *hostStoreRoots) appStateRoots() []string {
 			stateHome = filepath.Join(self.home, ".local", "state")
 		}
 		add(stateHome, "urnetwork")
+		dataHome := self.xdgDataHome
+		if dataHome == "" && self.home != "" {
+			dataHome = filepath.Join(self.home, ".local", "share")
+		}
+		add(dataHome, "urnetwork")
+		// our Flatpak's own XDG_DATA_HOME, under its id and the one it had until 2026-08-20
+		for _, appId := range []string{"com.bringyour.network", "network.ur.urnetwork"} {
+			add(self.home, ".var", "app", appId, "data", "urnetwork")
+		}
 	}
 	return roots
+}
+
+// The directories below directory, a link to one included (a browser's profile may be one), and none when it can't be
+// listed.
+func hostChildDirectories(directory string) []string {
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		return nil
+	}
+	children := []string{}
+	for _, entry := range entries {
+		child := filepath.Join(directory, entry.Name())
+		isDirectory := entry.IsDir()
+		if entry.Type()&os.ModeSymlink != 0 {
+			info, err := os.Stat(child)
+			isDirectory = err == nil && info.IsDir()
+		}
+		if isDirectory && entry.Name() != hostStoreStateDirectory {
+			children = append(children, child)
+		}
+	}
+	return children
+}
+
+// Where an app's .by may sit below one root: the root, each directory in it (Windows' app\storage is one deeper), and
+// each network space's directory of any of those.
+func hostAppStateDirectories(root string) []string {
+	homes := append([]string{root}, hostChildDirectories(root)...)
+	homes = append(homes, filepath.Join(root, "app", "storage"))
+	directories := append([]string{}, homes...)
+	for _, home := range homes {
+		for _, host := range hostChildDirectories(filepath.Join(home, hostStoreSpacesDirectory)) {
+			directories = append(directories, hostChildDirectories(host)...)
+		}
+	}
+	return directories
 }
 
 // Whether an app's .by under any root holds a token.
 func hostAppStoreFound(roots *hostStoreRoots) bool {
 	for _, root := range roots.appStateRoots() {
-		directories := []string{root}
-		if entries, err := os.ReadDir(root); err == nil {
-			for _, entry := range entries {
-				if entry.IsDir() && entry.Name() != hostStoreStateDirectory {
-					directories = append(directories, filepath.Join(root, entry.Name()))
-				}
-			}
-		}
-		for _, directory := range directories {
+		for _, directory := range hostAppStateDirectories(root) {
 			stateDirectory := filepath.Join(directory, hostStoreStateDirectory)
 			if hostAuthStateHoldsToken(filepath.Join(stateDirectory, hostStoreAuthStateName)) ||
 				hostLegacyJwtHoldsToken(filepath.Join(stateDirectory, hostStoreLegacyJwtName)) {
@@ -194,41 +232,44 @@ func hostLegacyJwtHoldsToken(path string) bool {
 	return len(bytes.TrimSpace(content)) != 0
 }
 
+// One Chromium-family browser's user data directory, and its name as a person knows it.
+type hostBrowserData struct {
+	browser   string
+	directory string
+}
+
 // The Chromium-family user data directories on this host.
-func (self *hostStoreRoots) chromiumUserDataDirectories() []string {
-	directories := []string{}
+func (self *hostStoreRoots) chromiumUserDataDirectories() []hostBrowserData {
+	// the parts below one root, in this order of browsers
+	named := func(root string, tail []string, parts ...[]string) []hostBrowserData {
+		if root == "" {
+			return nil
+		}
+		data := []hostBrowserData{}
+		for i, browser := range []string{"Google Chrome", "Chromium", "Microsoft Edge", "Brave"} {
+			path := append(append([]string{root}, parts[i]...), tail...)
+			data = append(data, hostBrowserData{browser: browser, directory: filepath.Join(path...)})
+		}
+		return data
+	}
 	switch self.goos {
 	case "windows":
-		if self.localAppData != "" {
-			for _, browser := range [][]string{
-				{"Google", "Chrome"}, {"Chromium"}, {"Microsoft", "Edge"}, {"BraveSoftware", "Brave-Browser"},
-			} {
-				directories = append(directories, filepath.Join(append(append([]string{self.localAppData}, browser...), "User Data")...))
-			}
-		}
+		return named(self.localAppData, []string{"User Data"},
+			[]string{"Google", "Chrome"}, []string{"Chromium"}, []string{"Microsoft", "Edge"}, []string{"BraveSoftware", "Brave-Browser"})
 	case "darwin":
-		if self.home != "" {
-			support := filepath.Join(self.home, "Library", "Application Support")
-			for _, browser := range [][]string{
-				{"Google", "Chrome"}, {"Chromium"}, {"Microsoft Edge"}, {"BraveSoftware", "Brave-Browser"},
-			} {
-				directories = append(directories, filepath.Join(append([]string{support}, browser...)...))
-			}
+		if self.home == "" {
+			return nil
 		}
+		return named(filepath.Join(self.home, "Library", "Application Support"), nil,
+			[]string{"Google", "Chrome"}, []string{"Chromium"}, []string{"Microsoft Edge"}, []string{"BraveSoftware", "Brave-Browser"})
 	default:
 		configHome := self.xdgConfigHome
 		if configHome == "" && self.home != "" {
 			configHome = filepath.Join(self.home, ".config")
 		}
-		if configHome != "" {
-			for _, browser := range [][]string{
-				{"google-chrome"}, {"chromium"}, {"microsoft-edge"}, {"BraveSoftware", "Brave-Browser"},
-			} {
-				directories = append(directories, filepath.Join(append([]string{configHome}, browser...)...))
-			}
-		}
+		return named(configHome, nil,
+			[]string{"google-chrome"}, []string{"chromium"}, []string{"microsoft-edge"}, []string{"BraveSoftware", "Brave-Browser"})
 	}
-	return directories
 }
 
 // The Firefox profiles directories on this host.
@@ -250,27 +291,71 @@ func (self *hostStoreRoots) firefoxProfilesDirectories() []string {
 	return nil
 }
 
-// Whether a browser profile holds the URnetwork extension at a version that persists a readable by_jwt: a Chromium
-// profile's Extensions/<id>/<version>/manifest.json naming URnetwork, or a Firefox profile's extensions.json naming
-// its add-on id.
-func hostExtensionStoreFound(roots *hostStoreRoots) bool {
-	for _, userData := range roots.chromiumUserDataDirectories() {
-		manifests, _ := filepath.Glob(filepath.Join(userData, "*", "Extensions", "*", "*", "manifest.json"))
-		for _, manifest := range manifests {
-			if hostManifestNamesExtension(manifest, roots.extensionCleanVersion) {
-				return true
-			}
+// The URnetwork extension in each browser that has it at a version that persists a readable by_jwt, once per browser: a
+// Chromium profile's Extensions/<id>/<version>/manifest.json naming URnetwork, or a Firefox profile's extensions.json
+// naming its add-on id.
+func hostExtensionStoresIn(roots *hostStoreRoots) []SidecarHostCredentialStore {
+	stores := []SidecarHostCredentialStore{}
+	add := func(browser string, version string) {
+		stores = append(stores, SidecarHostCredentialStore{
+			Kind: hostStoreKindExtension, Browser: browser, Version: hostStoreVersionShown(version), CleanVersion: roots.extensionCleanVersion,
+		})
+	}
+	for _, data := range roots.chromiumUserDataDirectories() {
+		if version, ok := hostChromiumExtensionVersion(data.directory, roots.extensionCleanVersion); ok {
+			add(data.browser, version)
 		}
 	}
 	for _, profiles := range roots.firefoxProfilesDirectories() {
-		extensionLists, _ := filepath.Glob(filepath.Join(profiles, "*", "extensions.json"))
-		for _, extensionList := range extensionLists {
-			if hostFirefoxListNamesExtension(extensionList, roots.extensionCleanVersion) {
-				return true
+		for _, profile := range hostChildDirectories(profiles) {
+			if version, ok := hostFirefoxExtensionVersion(filepath.Join(profile, "extensions.json"), roots.extensionCleanVersion); ok {
+				add("Firefox", version)
+				break
 			}
 		}
 	}
-	return false
+	return stores
+}
+
+// A version as a line of ours may show it: dotted numbers, else "", since a file on this host wrote it.
+func hostStoreVersionShown(version string) string {
+	if _, ok := hostStoreVersionNumbers(version); !ok || 32 < len(version) {
+		return ""
+	}
+	return version
+}
+
+// The version of URnetwork's extension in the first profile of one browser that has it at a version that persists the
+// token.
+func hostChromiumExtensionVersion(userData string, cleanVersion string) (string, bool) {
+	for _, profile := range hostChildDirectories(userData) {
+		for _, extension := range hostChildDirectories(filepath.Join(profile, "Extensions")) {
+			if version, ok := hostExtensionVersionIn(extension); ok && hostExtensionVersionPersists(version, cleanVersion) {
+				return version, true
+			}
+		}
+	}
+	return "", false
+}
+
+// The oldest version of URnetwork's extension under one Chromium extension id's directory, or false when the id is
+// another extension's. A browser installs an update beside the version that still runs, whose token is still stored,
+// and removes the older directory at a later start. One whose version does not read counts first, so a doubt refuses.
+func hostExtensionVersionIn(extension string) (string, bool) {
+	oldest, found := "", false
+	for _, directory := range hostChildDirectories(extension) {
+		version, ok := hostManifestExtensionVersion(filepath.Join(directory, "manifest.json"))
+		if !ok {
+			continue
+		}
+		if _, read := hostStoreVersionNumbers(version); !read {
+			return version, true
+		}
+		if !found || hostStoreVersionLess(version, oldest) {
+			oldest, found = version, true
+		}
+	}
+	return oldest, found
 }
 
 // Whether an extension at version still persists a readable by_jwt: every version while cleanVersion is empty,
@@ -279,43 +364,49 @@ func hostExtensionVersionPersists(version string, cleanVersion string) bool {
 	if cleanVersion == "" {
 		return true
 	}
-	parse := func(text string) ([]int, bool) {
-		parts := strings.Split(text, ".")
-		numbers := make([]int, 0, len(parts))
-		for _, part := range parts {
-			number, err := strconv.Atoi(part)
-			if err != nil || number < 0 || part != strconv.Itoa(number) {
-				return nil, false
-			}
-			numbers = append(numbers, number)
+	_, ok := hostStoreVersionNumbers(version)
+	_, cleanOk := hostStoreVersionNumbers(cleanVersion)
+	return !ok || !cleanOk || hostStoreVersionLess(version, cleanVersion)
+}
+
+// A version's dotted numbers, or false.
+func hostStoreVersionNumbers(version string) ([]int, bool) {
+	parts := strings.Split(version, ".")
+	numbers := make([]int, 0, len(parts))
+	for _, part := range parts {
+		number, err := strconv.Atoi(part)
+		if err != nil || number < 0 || part != strconv.Itoa(number) {
+			return nil, false
 		}
-		return numbers, true
+		numbers = append(numbers, number)
 	}
-	versionNumbers, ok := parse(version)
-	cleanNumbers, cleanOk := parse(cleanVersion)
-	if !ok || !cleanOk {
-		return true
-	}
-	for i := 0; i < max(len(versionNumbers), len(cleanNumbers)); i += 1 {
-		a, b := 0, 0
-		if i < len(versionNumbers) {
-			a = versionNumbers[i]
+	return numbers, true
+}
+
+// Whether version a is older than b, both dotted numbers, a missing one read as 0.
+func hostStoreVersionLess(a string, b string) bool {
+	aNumbers, _ := hostStoreVersionNumbers(a)
+	bNumbers, _ := hostStoreVersionNumbers(b)
+	for i := range max(len(aNumbers), len(bNumbers)) {
+		aNumber, bNumber := 0, 0
+		if i < len(aNumbers) {
+			aNumber = aNumbers[i]
 		}
-		if i < len(cleanNumbers) {
-			b = cleanNumbers[i]
+		if i < len(bNumbers) {
+			bNumber = bNumbers[i]
 		}
-		if a != b {
-			return a < b
+		if aNumber != bNumber {
+			return aNumber < bNumber
 		}
 	}
 	return false
 }
 
-// Whether a Chromium manifest's name or short name is URnetwork's, at a version that persists the token.
-func hostManifestNamesExtension(path string, cleanVersion string) bool {
+// The version of a Chromium manifest whose name or short name is URnetwork's, or false for another extension's.
+func hostManifestExtensionVersion(path string) (string, bool) {
 	content, ok := readHostStoreFile(path)
 	if !ok {
-		return false
+		return "", false
 	}
 	var manifest struct {
 		Name      string `json:"name"`
@@ -323,18 +414,17 @@ func hostManifestNamesExtension(path string, cleanVersion string) bool {
 		Version   string `json:"version"`
 	}
 	if json.Unmarshal(content, &manifest) != nil {
-		return false
+		return "", false
 	}
-	named := strings.Contains(strings.ToLower(manifest.Name), hostStoreExtensionName) ||
+	return manifest.Version, strings.Contains(strings.ToLower(manifest.Name), hostStoreExtensionName) ||
 		strings.Contains(strings.ToLower(manifest.ShortName), hostStoreExtensionName)
-	return named && hostExtensionVersionPersists(manifest.Version, cleanVersion)
 }
 
-// Whether a Firefox profile's extensions.json lists URnetwork's add-on at a version that persists the token.
-func hostFirefoxListNamesExtension(path string, cleanVersion string) bool {
+// The version of URnetwork's add-on in a Firefox profile's extensions.json, when it persists the token.
+func hostFirefoxExtensionVersion(path string, cleanVersion string) (string, bool) {
 	content, ok := readHostStoreFile(path)
 	if !ok {
-		return false
+		return "", false
 	}
 	var extensionList struct {
 		Addons []struct {
@@ -343,12 +433,12 @@ func hostFirefoxListNamesExtension(path string, cleanVersion string) bool {
 		} `json:"addons"`
 	}
 	if json.Unmarshal(content, &extensionList) != nil {
-		return false
+		return "", false
 	}
 	for _, addon := range extensionList.Addons {
 		if addon.Id == hostStoreFirefoxAddonId && hostExtensionVersionPersists(addon.Version, cleanVersion) {
-			return true
+			return addon.Version, true
 		}
 	}
-	return false
+	return "", false
 }

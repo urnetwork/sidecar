@@ -375,7 +375,7 @@ func (self *Sidecar) checkEnrollable(credential *SidecarEnrollCredential) error 
 	}
 	if stores := self.hostCredentialStores(); 0 < len(stores) && !credential.paired {
 		// D-TRUST-3: ur refuses to enroll beside a readable network credential
-		return ErrSidecarHostCredentialStore
+		return &SidecarHostCredentialStoreError{Stores: stores}
 	}
 	return nil
 }
