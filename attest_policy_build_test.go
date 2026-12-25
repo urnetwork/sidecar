@@ -624,7 +624,7 @@ func TestRemoteCatalogHarnessStrengthUsesCurrentVerifiedPolicy(t *testing.T) {
 		[]byte(`"provider_model_id": "chute-test-0001", "harness": "weak", "measured": true`), 1)
 	measured = bytes.Replace(measured, []byte(`"provider_model_id": "test/model-35b"`),
 		[]byte(`"provider_model_id": "test/model-35b", "harness": "strong", "measured": true`), 1)
-	if _, err := world.policyStore.Offer(measured, legacySignature); !errors.Is(err, errComputePolicySignature) {
+	if _, err := world.policyStore.Offer(measured, legacySignature); !errors.Is(err, errComputePolicyDocument) {
 		t.Fatalf("an edit outside the signature was accepted: %v", err)
 	}
 	snapshot(HarnessStrengthStrong, HarnessStrengthStrong)
@@ -652,7 +652,7 @@ func TestRemoteCatalogHarnessStrengthUsesCurrentVerifiedPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := world.policyStore.Offer(next.Document, testAttestSign(t, world.keys.release, ComputePolicyNamespace, next.Document)); err != nil {
+	if _, err := world.policyStore.Offer(next.Document, testAttestSignAt(t, world.keys.release, ComputePolicyNamespace, next.Document, world.clock.Now())); err != nil {
 		t.Fatal(err)
 	}
 	snapshot(HarnessStrengthStrong, HarnessStrengthWeak)
