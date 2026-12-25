@@ -498,7 +498,8 @@ type SidecarStorageSettings struct { // Community's storage service and cache (o
 	                                  // store's in-process state (leases, the push sequence, hints, the head
 	                                  // cache), inside MemoryBudgetByteCount; pushes stream through §11.15's Blobs
 	HolderRetryInterval time.Duration // 30 s, doubling to 10 min: redialing an unreachable holder, and at once at
-	                                  // a foreground or the person's retry (§9.9)
+	                                  // a foreground, the person's retry, this device's return to the network or
+	                                  // the holder's own word (§9.9)
 	HolderWaitWindow    time.Duration // 1 min: how long after a read, list or search that somebody waits for found
 	                                  // the holder away the redials go from 1 s, doubling to HolderRetryInterval,
 	                                  // instead (§9.9); 0 for never

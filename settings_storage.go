@@ -25,7 +25,7 @@ type SidecarStorageSettings struct {
 	// sequence, hints, the head cache), inside MemoryBudgetByteCount; pushes stream through §11.15's Blobs.
 	MemoryByteCount int64
 	// 30 s, doubling to HolderRetryMaxInterval: redialing an unreachable holder, and at once at a foreground, the person's
-	// retry (§9.9) or this device's return to the network.
+	// retry, this device's return to the network or the holder's own word (§9.9).
 	HolderRetryInterval time.Duration
 	// 10 min: where HolderRetryInterval's doubling stops.
 	HolderRetryMaxInterval time.Duration

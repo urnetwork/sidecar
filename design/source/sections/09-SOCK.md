@@ -446,7 +446,12 @@ away    a dialer that finds no listener, or gets no ACCEPT within 5 s, works fro
         pushes (§11.11), redialing on Storage.HolderRetryInterval, 30 s doubling to 10 min; while a person
         waits, a read, list or search of theirs having found the holder away in the last minute
         (Storage.HolderWaitWindow), it redials from 1 s, doubling to 30 s, as for a store it was just told of;
-        a view left open that is fetched again by its own clock is no read of theirs;
+        a view left open that is fetched again by its own clock is no read of theirs; a device whose own network
+        comes back, of which its system tells an app and the ur daemon alike, redials at once and then on that short
+        schedule, since the holder may never have been away; a holder that speaks on its verified session, by its
+        Hello, a call or an answer, is redialed at once too, the short schedule and the long one beginning anew,
+        though the dials of words that keep coming stand 1 s, doubling to 30 s, apart, so a holder that comes and
+        goes, or serves no store, is not dialed without end, and one that says nothing keeps the schedule it has;
         a dial that fails after the holder answered a later dial, or a request on a stream that outlived the
         outage, as those do that were under way when the device's network came back, says nothing of the holder:
         it is made once more, and only a dial that fails with nothing answered since it began marks the holder
