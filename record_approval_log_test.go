@@ -307,7 +307,7 @@ func TestRecordApprovalsTaggedRequestersNonGrantActionStaysPending(t *testing.T)
 }
 
 // RECORD-M3-07's cancel reader, for the requester's inbox: a cancel the approver filed after its decision is found by
-// Cancel, its Signed as stored, while Decision still answers the decision before it.
+// Cancels, its Signed as stored, while Decision still answers the decision before it.
 func TestRecordApprovalsCancelAfterDecision(t *testing.T) {
 	world := newTestRecordWorld(t)
 	requester := world.device(true)
@@ -321,7 +321,7 @@ func TestRecordApprovalsCancelAfterDecision(t *testing.T) {
 	if err := requesterRecord.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := requesterRecord.Approvals().Cancel(t.Context(), request.ApprovalId()); !errors.Is(err, sidecar.ErrRecordApprovalPending) {
+	if _, err := requesterRecord.Approvals().Cancels(t.Context(), request.ApprovalId()); !errors.Is(err, sidecar.ErrRecordApprovalPending) {
 		t.Errorf("no cancel yet: %v", err)
 	}
 	if _, err := approverRecord.Approvals().FileDecision(t.Context(), world.vaultId, approver.decide(request), nil); err != nil {
@@ -349,9 +349,9 @@ func TestRecordApprovalsCancelAfterDecision(t *testing.T) {
 	if _, err := requesterRecord.Approvals().Decision(t.Context(), request.ApprovalId()); err != nil {
 		t.Errorf("the decision before the cancel: %v", err)
 	}
-	found, err := requesterRecord.Approvals().Cancel(t.Context(), request.ApprovalId())
-	if err != nil || !bytes.Equal(found, cancel) {
-		t.Errorf("the cancel: %v", err)
+	found, err := requesterRecord.Approvals().Cancels(t.Context(), request.ApprovalId())
+	if err != nil || len(found) != 1 || !bytes.Equal(found[0], cancel) {
+		t.Errorf("the cancel: %d, %v", len(found), err)
 	}
 }
 
@@ -416,7 +416,7 @@ func TestRecordApprovalsWithdrawalLeavesTheApproversList(t *testing.T) {
 		if _, err := requesterRecord.Approvals().Decision(t.Context(), requests[0].ApprovalId()); err != nil && !errors.Is(err, sidecar.ErrRecordApprovalCancelled) {
 			t.Fatal(err)
 		}
-		if _, err := requesterRecord.Approvals().Cancel(t.Context(), requests[0].ApprovalId()); err != nil {
+		if _, err := requesterRecord.Approvals().Cancels(t.Context(), requests[0].ApprovalId()); err != nil {
 			t.Fatalf("the withdrawal beside a decision that came after it: %v", err)
 		}
 	}

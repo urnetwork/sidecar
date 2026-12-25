@@ -93,7 +93,7 @@ const urMailExamples = "  ur mail address add bo                          make t
 	"  ur mail status                                  whether mail arrives and goes out, and why not"
 
 // Said where the daemon's status says that it has no prover, as an ephemeral one's does.
-const urMailNoProver = "this version of ur can't send mail to addresses outside the network. Mail inside the network works"
+const urMailNoProver = "ur with --ephemeral can't send mail to addresses outside the network. Mail inside the network works"
 
 // The daemon's MailClient as the mail and id methods use it: *sidecar.MailClient is one, and a test stands a fake in.
 type urMailClient interface {
