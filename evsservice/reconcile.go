@@ -186,6 +186,9 @@ func reconcileRepo(ctx context.Context, host *sidecar.ServiceHost, deletions Evs
 		case !deletion.Restored && !evsRepoNamesDeletion(object, deletion.DeletionId) &&
 			(object.GetState() == protocol.EvsRepoState_EVS_REPO_ACTIVE || object.GetState() == protocol.EvsRepoState_EVS_REPO_DELETED && deletion.Now):
 			decide = decideDelete(deletion, host.ClockOrReal().Now())
+		case !deletion.Restored && evsRepoHiddenCopy(object.GetState()):
+			// deleted before its move got this far: nothing else would ever take the copy away
+			decide = decideTakeBackDeleted(host.ClockOrReal().Now())
 		}
 		if decide != nil {
 			written, err := transitionRepo(ctx, cluster, repos, repoId, settings.RepoTransitionRetryCount,

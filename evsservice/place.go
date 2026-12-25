@@ -311,31 +311,29 @@ func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.Blo
 		switch {
 		case !same:
 			return false, true, nil
-		case migration.whole:
-			// Protected whole moves start in a new repo. A retry may find its own arrival already sealed.
-			return sidecar.EvsRepoWholeArrival(held.GetState()) && bytes.Equal(held.GetMigrationId(), object.GetMigrationId()), true, nil
 		case len(migration.sourceGenesis) != 0:
 			same = sidecar.EvsRepoMergeArrival(held.GetState()) && bytes.Equal(held.GetMigrationId(), object.GetMigrationId()) &&
 				bytes.Equal(held.GetMigrationSourceGenesis(), migration.sourceGenesis)
 			return same, true, nil
-		case sidecar.EvsRepoWholeArrival(held.GetState()):
+		case !migration.whole && sidecar.EvsRepoWholeArrival(held.GetState()):
 			return false, true, nil
 		}
-		isArrival := held.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING
+		// a retry of a whole one may find its own arrival already sealed
+		isArrival := evsRepoArrives(held.GetState(), migration.whole)
 		returned := false
 		if isMigration && (!isArrival || !bytes.Equal(held.GetMigrationId(), object.GetMigrationId())) {
 			// the same repo, but not this migration's arrival: a moved tombstone a move back up turns arriving
 			// again (QD-1559), and any other state a repo the destination already holds, which the same-id rule
 			// leaves to the migration engine (§11.12's same-id row), never this place row
 			arrived, err := transitionRepo(request.Ctx, cluster, self.repos, repoId, self.settings.RepoTransitionRetryCount,
-				self.p0Class(cluster, sidecar.WriteP0KindLifecycle), decideArriveAgain(migration.id, request.Now()))
+				self.p0Class(cluster, sidecar.WriteP0KindLifecycle), decideArriveAgain(migration.id, migration.whole, request.Now()))
 			if err != nil {
 				return false, true, err
 			}
 			// a removal's first delete comes evsShredSettleWait after the move away at the earliest
 			returned = evsRemovalDeleteWait <= request.Now().Sub(time.UnixMilli(held.GetStateMs()))
 			held = arrived.Object
-			same = held.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING
+			same = evsRepoArrives(held.GetState(), migration.whole)
 		}
 		if isMigration && same {
 			if err := self.awaitRemovedCopy(request, cluster, held, returned); err != nil {

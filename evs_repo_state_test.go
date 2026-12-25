@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"errors"
 	"testing"
 
@@ -138,10 +139,33 @@ func TestEvsRepoMigrationTransitionsTakeOnlyTheirEdges(t *testing.T) {
 	begun.MovedFrees = protocol.EvsMovedFrees_EVS_MOVED_FREES_BEGUN
 	done := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVED, "m1", protocol.EvsStoreMode_EVS_STORE_NETWORK)
 	done.MovedFrees = protocol.EvsMovedFrees_EVS_MOVED_FREES_DONE
+	// a hidden copy that is given up, under the migration that brought it
+	givenUp := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVED, "m2", protocol.EvsStoreMode_EVS_STORE_ISLAND)
+	givenUp.MovedFrees = protocol.EvsMovedFrees_EVS_MOVED_FREES_BEGUN
+	givenUpWhole := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVED, "m2", protocol.EvsStoreMode_EVS_STORE_ISLAND)
+	whole := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING, "m2", 0)
+	bound := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING, "m2", 0)
+	bound.MigrationGroupForms = bytes.Repeat([]byte{4}, GkmWholeFormsInventoryByteCount)
+	bound.MovedGkmFloor = 3
+	bound.MigrationWitnessRevision = 1
+	bound.MigrationWitnessUpdate = bytes.Repeat([]byte{5}, EvsWholeWitnessUpdateByteCount)
+	floorKept := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVED, "m2", protocol.EvsStoreMode_EVS_STORE_ISLAND)
+	floorKept.MovedFrees = protocol.EvsMovedFrees_EVS_MOVED_FREES_BEGUN
+	floorKept.MovedGkmFloor = 3
 	cases := []struct {
 		prior, next *protocol.EvsRepoObject
 		ok          bool
 	}{
+		{prior: arriving, next: givenUp, ok: true},
+		{prior: whole, next: givenUp, ok: true},
+		{prior: bound, next: givenUp, ok: true},
+		{prior: arriving, next: givenUpWhole},
+		{prior: arriving, next: begun},
+		{prior: bound, next: floorKept},
+		{prior: active, next: givenUp},
+		{prior: done, next: whole, ok: true},
+		{prior: moved, next: whole},
+		{prior: begun, next: whole},
 		{prior: active, next: moving, ok: true},
 		{prior: moving, next: active, ok: true},
 		{prior: moving, next: moved, ok: true},
