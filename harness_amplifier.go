@@ -73,6 +73,10 @@ func (self *harnessAgent) startAmplifier() {
 		self.lastCheck = harnessOutcome{}
 	}()
 	self.amplifier = harnessAmplifier{start: self.turnPoint(), rotation: rotation, attempts: 1, files: map[string]bool{}, commands: map[[sha256.Size]byte]bool{}}
+	if self.delivery.laterActive == 0 {
+		// an item changes the first pass, and the end check after it answers for all of it
+		self.delivery.firstInHand = false
+	}
 }
 
 // Journals a trusted steer on the active path, or on a branch at point. Do not

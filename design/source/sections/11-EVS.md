@@ -2855,8 +2855,9 @@ reports  every evs, gkm, api and taskworker process reports in {nvb_<set>} every
          and A2 is handed out rank by rank; {nvb_<set>} also carries a per-cluster at_limit flag, which the budget
          loop sets from FileClusterAdminInfo at 80% summed raw use or 70% inodes (§19.9) and evs reads with its
          allowance, keeping the last value while the key is absent; §19.6's loop splits A1, A_U and A2 across
-         processes by the reports, with no network or repo id, a twentieth of A1 evenly over all of them first, so
-         that the first write of a process that was idle, a push or a new group, waits for no interval
+         processes by the reports, with no network or repo id: A1 by the P1 demand each reports, and what that
+         demand leaves of it evenly over all of them, so that while the cluster has room no burst of a process that
+         was idle, a person's first pushes or a new group, waits for the next interval
 order    P2 runs by deadline: evacuation, oldest minute directory first; the folds a page-out needs; other folds,
          path-epoch copies, packing, retention, GC and drops; a fence goes with the work that raises it, a refusal's
          record with its request
@@ -3026,9 +3027,9 @@ sweep     evacuation, resolving each committed push or seal record that lists ca
           for server/task's backoff, queueing one scan per metadata cluster only once it reads on, so a turn-on
           never finishes under observe having deleted nothing (owner decision 412); neither pass takes a version
           that reads do not answer `collected` yet, a minute after the end of the minute that replaced it: such a
-          version stays for its readers in flight, and the pass runs once more over the same window when the last of
-          them is past it; §22.8's testHookBarrier sites include the purge's hold/ reread and evacuation's staged
-          decision
+          version stays for its readers in flight, and the pass runs once more, from the first of them to the same
+          end, when the last of them is past it; §22.8's testHookBarrier sites include the purge's hold/ reread and
+          evacuation's staged decision
 budget    the purge is P2 work that u pays for at admission (accounts, above); HDD DELETEs spend no NVMe budget,
           and a candidate slot's DELETE writes ~3.5 KiB a drive
 ```

@@ -326,7 +326,7 @@ func calendarLedgerBeforeOutcome(state *ApprovalLedgerState, recorded *ApprovalO
 			decisionCount += 1
 		case ApprovalLedgerOutcome:
 			if state.Outcomes[outcomeIndex] == recorded {
-				return &ApprovalLedgerState{ApprovalId: state.ApprovalId, Rows: state.Rows[:i], Decisions: state.Decisions[:decisionCount]}
+				return &ApprovalLedgerState{ApprovalId: state.ApprovalId, Rows: state.Rows[:i], Decisions: state.Decisions[:decisionCount], SetAside: state.SetAside}
 			}
 			outcomeIndex += 1
 		}

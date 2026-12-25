@@ -803,9 +803,13 @@ func TestCleanupAdminSetMembersWorkerGoesAsProposal(t *testing.T) {
 	if len(list.Members) != 1 || len(list.Members[0].Workers) != 2 || list.Members[0].Workers[0].Signatures != 2 {
 		t.Fatalf("listed %+v", list.Members)
 	}
-	revocation, err := world.sidecar.RevokeCleanup(ctx, item.ApprovalId, SidecarActConfirmed, nil)
-	if err != nil || len(revocation.Proposals) != 2 {
+	revocation, err := world.sidecar.DecideApprovalCleanup(ctx, item.ApprovalId, SidecarDecisionRevoke, SidecarActConfirmed, nil)
+	if err != nil || len(revocation.Proposals) != 2 || len(revocation.ProposalIds()) != 2 {
 		t.Fatalf("the revoke: %v %+v", err, revocation)
+	}
+	if text := revocation.Text(); !strings.HasPrefix(text, "No page Worker is revoked yet. 2 page Workers wait for another Owner's or Admin's signature, and stay admitted until then.") ||
+		!revocation.NotAfter.After(world.sidecar.statementTime()) {
+		t.Fatalf("what the person reads: %s", text)
 	}
 	world.catchUp()
 	if !world.admitted(workerB) {
@@ -824,6 +828,28 @@ func TestCleanupAdminSetMembersWorkerGoesAsProposal(t *testing.T) {
 		if bridge.SignedType(signed.GetType()) != bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL || proto.Unmarshal(signed.GetBody(), proposal) != nil ||
 			proposal.GetStatementType() != uint32(bridge.SignedType_SIGNED_SIDECAR_REVOKE) {
 			t.Fatalf("a statement that is no proposal of a revocation: type %d", signed.GetType())
+		}
+	}
+}
+
+// A cleanup's revoke says how many Workers it revoked and how many wait for others, and nothing more where none waits.
+func TestACleanupsRevokeSaysWhatWaits(t *testing.T) {
+	a, b, c := NewId(), NewId(), NewId()
+	notAfter := time.Date(2026, 12, 31, 9, 30, 0, 0, time.UTC)
+	for _, test := range []struct {
+		revocation *SidecarCleanupRevocation
+		text       string
+	}{
+		{},
+		{revocation: &SidecarCleanupRevocation{Revoked: []Id{a}}},
+		{revocation: &SidecarCleanupRevocation{Revoked: []Id{a, b, c}, Proposals: map[Id][]byte{c: {1}}, NotAfter: notAfter},
+			text: "Revoked 2 page Workers. 1 page Worker waits for another Owner's or Admin's signature, and stays admitted until then. The request lapses on 2026-12-31 09:30 UTC."},
+		{revocation: &SidecarCleanupRevocation{Revoked: []Id{a, b, c}, Proposals: map[Id][]byte{c: {1}, b: {2}}, NotAfter: notAfter, Pending: true},
+			text: "Signed the revocation of 1 page Worker. 2 page Workers wait for another Owner's or Admin's signature, and stay admitted until then. The request lapses on 2026-12-31 09:30 UTC." +
+				" The network's answer was lost, so what was signed is sent again until it lands."},
+	} {
+		if text := test.revocation.Text(); text != test.text {
+			t.Errorf("%+v: %s", test.revocation, text)
 		}
 	}
 }

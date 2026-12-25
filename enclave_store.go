@@ -448,13 +448,24 @@ func (self *EnclaveSettingsStore) readAt(ctx context.Context, place *enclaveSett
 		if err != nil {
 			return nil, err
 		}
-		read.File = file
+		read.File = file.keptAt(place.authority)
 		return read, nil
 	}
 	if !history.Whole {
 		return nil, fmt.Errorf("%w: the versions the read reached hold none a member's device wrote", ErrEnclaveSettingsUnreadable)
 	}
 	return read, nil
+}
+
+// The file as the network's log leaves it (§11.7): a keeper that was removed from the network keeps nothing, so no reader
+// takes one for a keeper, and the next write, whatever it is for, takes the name out. The file itself stays as it is.
+func (self *EnclaveSettingsFile) keptAt(authority MemberHarnessConfigAuthority) *EnclaveSettingsFile {
+	if self.Keeper == nil || !authority.Removed(*self.Keeper) {
+		return self
+	}
+	file := *self
+	file.Keeper = nil
+	return &file
 }
 
 // One version of the enclave's file, which the caller has checked the writer of.
@@ -531,7 +542,8 @@ func (self *EnclaveSettingsStore) write(ctx context.Context, read *EnclaveSettin
 		if file.EnclaveId != read.EnclaveId {
 			return nil, fmt.Errorf("%w: another enclave's", ErrEnclaveSettingsInvalid)
 		}
-		if data, err = MarshalEnclaveSettingsFile(file, self.settings); err != nil {
+		// a launch writes the file it began with, which may name a keeper removed since
+		if data, err = MarshalEnclaveSettingsFile(file.keptAt(place.authority), self.settings); err != nil {
 			return nil, err
 		}
 		write.Content = bytes.NewReader(data)

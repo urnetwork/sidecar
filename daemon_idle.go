@@ -108,10 +108,11 @@ func (self *Sidecar) RetireIndexer(ctx context.Context) (int, error) {
 			return 0, err
 		}
 	}
-	if _, err := act.Run(ctx, nil); err != nil {
+	pins, err := act.Run(ctx, nil)
+	if err != nil {
 		return 0, err
 	}
-	self.endRetiredEnclaveKeeping(ctx, scopes...)
+	self.endRetiredEnclaveKeeping(ctx, pins, scopes...)
 	return len(designations), nil
 }
 

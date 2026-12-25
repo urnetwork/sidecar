@@ -148,6 +148,10 @@ type DaemonApprovalsDecideParams struct {
 type DaemonApprovalsDecideReply struct {
 	// The decision's statements are signed and kept, and a post's answer was lost: they go again with the same bytes.
 	Pending bool `json:"pending,omitempty"`
+	// A cleanup's revoke that others must sign too: the proposal_id, in hex, of each Worker's revocation that waits, and
+	// in words what was done and what waits.
+	ProposalIds []string `json:"proposal_ids,omitempty"`
+	Text        string   `json:"text,omitempty"`
 	// §5.6's refusal: REVOKE_CANCELLED for a check that failed, was refused or sent no evidence, REVOKE_REFUSED for
 	// a statement api refused, and a revoke answer's own codes.
 	Refusal *DaemonDeviceRefusal `json:"refusal,omitempty"`
@@ -755,17 +759,17 @@ func newDaemonKeysPresenceReply(result any, err error) (*DaemonKeysPresenceReply
 	return reply, nil
 }
 
-// A finished decision as approvals.decide.finish answers it.
-func newDaemonApprovalsDecideReply(err error) (*DaemonApprovalsDecideReply, error) {
+// A finished decision as approvals.decide.finish answers it; revocation is a cleanup's, nil for any other.
+func newDaemonApprovalsDecideReply(revocation *SidecarCleanupRevocation, err error) (*DaemonApprovalsDecideReply, error) {
+	pending := errors.Is(err, ErrSidecarActPending)
 	switch refusal := daemonPresenceRefusal(err); {
-	case errors.Is(err, ErrSidecarActPending):
-		return &DaemonApprovalsDecideReply{Pending: true}, nil
+	case pending:
 	case refusal != nil:
 		return &DaemonApprovalsDecideReply{Refusal: refusal}, nil
 	case err != nil:
 		return nil, err
 	}
-	return &DaemonApprovalsDecideReply{}, nil
+	return &DaemonApprovalsDecideReply{Pending: pending, ProposalIds: revocation.ProposalIds(), Text: revocation.Text()}, nil
 }
 
 // The daemon's two-call methods for a remote-mode app's decisions and its own presence key: approvals.decide.begin
@@ -789,7 +793,7 @@ func DaemonApprovalsMethods(daemon *Daemon) []*DaemonMethod {
 				act, step, err := daemon.heldActs().begin(ctx, call, daemonPresenceKindApprovalsDecide, "approval/"+params.ApprovalId.String(),
 					func(ctx context.Context, act *daemonPresenceAct) (any, error) {
 						// Confirm let only a confirmed control call here; the origin says so to the act, which checks it again
-						return nil, running.DecideApproval(ctx, params.ApprovalId, params.Decision, SidecarActConfirmed, act.check())
+						return running.DecideApprovalCleanup(ctx, params.ApprovalId, params.Decision, SidecarActConfirmed, act.check())
 					})
 				if err != nil {
 					return nil, err
@@ -813,7 +817,8 @@ func DaemonApprovalsMethods(daemon *Daemon) []*DaemonMethod {
 				if step.hold != nil {
 					return nil, errDaemonPresenceHeldTwice
 				}
-				return newDaemonApprovalsDecideReply(step.err)
+				revocation, _ := step.result.(*SidecarCleanupRevocation)
+				return newDaemonApprovalsDecideReply(revocation, step.err)
 			},
 		},
 		{
