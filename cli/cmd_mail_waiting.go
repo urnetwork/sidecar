@@ -44,6 +44,9 @@ func runUrMailDisable(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	}
 	params := &sidecar.DaemonMailNetworkParams{Network: network}
 	question := "Turn mail off on this computer? It then receives none, and sends none to addresses outside the network. "
+	if status.noProver() {
+		question = "Turn mail off on this computer? It then receives none. "
+	}
 	others := &sidecar.DaemonMailOtherReceiversReply{}
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodMailOtherReceivers, params, false, others); err != nil {
 		return err
@@ -74,7 +77,7 @@ func runUrMailDisable(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	}
 	// it is off already, so a list that can't be read only leaves the hint out
 	if sends, err := urMailWaitingSends(ctx, cli, network); err == nil && 0 < len(sends) {
-		cli.printf("mail of yours still waits to go out (%d), and another of your computers can send it: ur mail waiting lists it\n", len(sends))
+		cli.printf("mail of yours still waits to go out (%d): ur mail waiting lists it\n", len(sends))
 	}
 	return nil
 }
