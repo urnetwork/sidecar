@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js
 
 // The retirement of ended agents' cards that a Sidecar runs by itself (agents_retire.go, DESIGN-COMPUTE §20.5): what is
 // retired and what is not, a card that fails beside others, an agent that runs again meanwhile, and a wrong clock.

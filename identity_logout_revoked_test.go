@@ -183,3 +183,52 @@ func TestLogoutOnCommunityReadsARefusedRefreshInItsAnswer(t *testing.T) {
 		}
 	}
 }
+
+// api answers the removal of a client it holds no more in a 200 as well, where it still took the client's token. With the
+// device removed in the log that ends the logout on hosted, and on Community only where api refuses the token's refresh
+// too. A device that the log never removed keeps everything, whatever api answers.
+func TestLogoutReadsARefusedRemovalInItsAnswer(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		removed   bool
+		community bool
+		// api still answers the token's refresh
+		refreshes bool
+		ended     bool
+	}{
+		{name: "hosted", removed: true, refreshes: true, ended: true},
+		{name: "hosted, never removed", refreshes: true},
+		{name: "Community", removed: true, community: true, ended: true},
+		{name: "Community, its client standing", removed: true, community: true, refreshes: true},
+	} {
+		world := newTestEnrollWorld(t)
+		if err := world.enroll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		awaitTestRunningGeneration(world.sidecar, 1)
+		<-world.sidecar.runningGeneration().pendingDone
+		identity := world.sidecar.currentIdentity()
+		if c.community {
+			world.installAuthority(t, testAdmissionRow(identity.SidecarId, 0))
+			islandPairTestIslandMode(t, world.sidecar)
+		} else if c.removed {
+			world.installAuthority(t, testAdmissionRow(identity.SidecarId, 12))
+		} else {
+			world.installAuthority(t, nil)
+		}
+		gone := map[string]string{"message": "Client does not exist."}
+		func() {
+			world.api.stateLock.Lock()
+			defer world.api.stateLock.Unlock()
+			world.api.removeError, world.api.refreshes = gone, c.refreshes
+			if !c.refreshes {
+				world.api.refreshError = gone
+			}
+		}()
+		err := world.sidecar.Logout(t.Context())
+		wiped := world.sidecar.currentIdentity() == nil && len(networkFiles(t, world.backend, identity.NetworkId)) == 0
+		if wiped != c.ended || (err == nil) != c.ended {
+			t.Errorf("%s: wiped %t, %v", c.name, wiped, err)
+		}
+	}
+}

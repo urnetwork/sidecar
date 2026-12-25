@@ -28,6 +28,7 @@ type testPreApprovalWorld struct {
 	onWraps func()
 }
 
+// That device, an admin's where admin says so, its tags in the log.
 func newTestPreApprovalWorld(t *testing.T, admin bool) *testPreApprovalWorld {
 	t.Helper()
 	world := &testPreApprovalWorld{testBridgeFileWorld: newTestBridgeFileWorld(t, admin), ci: testConfigId("tag ci"), logger: &testApprovalLogger{}}
@@ -50,6 +51,7 @@ func newTestPreApprovalWorld(t *testing.T, admin bool) *testPreApprovalWorld {
 	return world
 }
 
+// The arguments of a key for the tag ci, for maxUses devices and lifetime.
 func (self *testPreApprovalWorld) args(maxUses int, lifetime time.Duration) *PreApprovalArgs {
 	return &PreApprovalArgs{
 		AuthKey:  testAuthKeyBearer(),
@@ -59,6 +61,7 @@ func (self *testPreApprovalWorld) args(maxUses int, lifetime time.Duration) *Pre
 	}
 }
 
+// Pre-approves a key as its person's confirmed act.
 func (self *testPreApprovalWorld) preApprove(args *PreApprovalArgs) (string, error) {
 	return self.sidecar.PreApproveAuthKey(self.t.Context(), args, SidecarActConfirmed, nil)
 }
@@ -259,6 +262,7 @@ type testUnreadConfig struct {
 	testForwardingConfig
 }
 
+// Always too late.
 func (self testUnreadConfig) WaitFor(ctx context.Context, n uint64) (*ConfigState, error) {
 	return nil, context.DeadlineExceeded
 }

@@ -247,7 +247,7 @@ func TestUrMailEnableAndStatus(t *testing.T) {
 	client := &testUrMailClient{status: &sidecar.MailClientStatus{
 		Enabled:  true,
 		Network:  &sidecar.MailNetworkStatus{Enabled: true},
-		Receiver: sidecar.MailClientReceiverStatus{Running: true, ApprovalId: &approvalId},
+		Receiver: sidecar.MailClientReceiverStatus{Running: true, ApprovalId: &approvalId, OlderTlsSessionCount: 3},
 		Prompt:   sidecar.MailIndexerPrompt,
 	}}
 	target := &testUrMailTarget{client: client}
@@ -276,8 +276,12 @@ func TestUrMailEnableAndStatus(t *testing.T) {
 		t.Fatalf("status: exit %d", code)
 	}
 	out := stdout.String()
-	if !strings.Contains(out, "mail:       on") || !strings.Contains(out, "ur approve "+approvalId.String()) || !strings.Contains(out, sidecar.MailIndexerPrompt) {
+	if !strings.Contains(out, "mail:       on") || !strings.Contains(out, "ur approve "+approvalId.String()) || !strings.Contains(out, sidecar.MailIndexerPrompt) ||
+		!strings.Contains(out, "older TLS:  3 deliveries") {
 		t.Fatalf("status printed %q", out)
+	}
+	if lines := strings.Join(formatUrMailStatus(&urMailStatusReply{Enabled: true}), "\n"); strings.Contains(lines, "older TLS") {
+		t.Fatalf("a receiver that took no such delivery printed %q", lines)
 	}
 }
 

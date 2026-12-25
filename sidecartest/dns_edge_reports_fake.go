@@ -84,7 +84,7 @@ func (self *FakeDnsEdgeReportStore) RecordEdgeReport(ctx context.Context, root s
 }
 
 // Copies of root's entries kept at now: each within its own keep and the read's, as the real store's per-field
-// expiry and its read both bound it.
+// expiry and its read both bound it, those from after now among them.
 func (self *FakeDnsEdgeReportStore) EdgeReports(ctx context.Context, root string, now time.Time, keep time.Duration) ([]*dnsservice.DnsEdgeReport, error) {
 	reports := []*dnsservice.DnsEdgeReport{}
 	err := hostCall(ctx, self.faults, FaultDnsEdgeReports, func() error {
@@ -92,7 +92,7 @@ func (self *FakeDnsEdgeReportStore) EdgeReports(ctx context.Context, root string
 		defer self.stateLock.Unlock()
 		for _, entry := range self.roots[root] {
 			age := now.Sub(entry.report.ReportTime)
-			if age < 0 || keep < age || entry.keep < age {
+			if keep < age || entry.keep < age {
 				continue
 			}
 			reports = append(reports, entry.report.Clone())

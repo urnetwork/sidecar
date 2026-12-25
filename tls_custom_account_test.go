@@ -502,6 +502,30 @@ func TestTlsCustomKeyChangeIsNotLostWhileTheNextKeyIsUnread(t *testing.T) {
 	}
 }
 
+// A key file that a later build wrote, which this one does not read, may hold the next key: a desktop not updated yet calls
+// no account lost over it, and goes on with the change once it reads the file.
+func TestTlsCustomKeyChangeIsNotLostOverALaterBuildsKeyFile(t *testing.T) {
+	ctx := context.Background()
+	world := newTlsCustomKeyChangeWorld(t)
+	file, older, later := world.file(t), world.file(t), world.file(t)
+	older.Next = nil
+	data, err := older.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.keys.locals[tlsCustomAccountTestDomain] = data
+	world.ca.accounts[world.api.row.AccountUri] = world.api.row.NextKeyThumbprint
+	later.Format += 1
+	world.put(t, later)
+	if err := world.orderer.RollAccount(ctx, world.api.row, &tlsCustomTestRepos{}); err == nil || 0 < len(world.alarms) || 0 < len(world.api.ops) {
+		t.Fatalf("with a later build's file in the repo: %v, alarms %q, account operations %q", err, world.alarms, world.api.ops)
+	}
+	world.put(t, file)
+	if err := world.orderer.RollAccount(ctx, world.api.row, &tlsCustomTestRepos{}); err != nil || 0 < len(world.alarms) || !slices.Equal(world.api.ops, []string{TlsCustomAccountRollEnd}) {
+		t.Errorf("with a file this build reads: %v, alarms %q, account operations %q", err, world.alarms, world.api.ops)
+	}
+}
+
 // Key repos of this user's own, with no change due.
 type tlsCustomOwnRepos struct{}
 

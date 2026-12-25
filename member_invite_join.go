@@ -51,18 +51,6 @@ var (
 	ErrMemberInviteEnrollment = errors.New("an invite enrolls a new, lasting device")
 )
 
-// Tunables of the invites a device keeps.
-type memberInviteKeepSettings struct {
-	// How long past an invite's end its join secret is kept: 30 days, as long as api names a device that waits, since a
-	// person may accept on the invite's last day.
-	JoinAge time.Duration
-}
-
-// The defaults, a fresh value each call.
-func defaultMemberInviteKeepSettings() *memberInviteKeepSettings {
-	return &memberInviteKeepSettings{JoinAge: 30 * 24 * time.Hour}
-}
-
 // An invite api made, which this device makes the link of.
 type MemberInviteIssue struct {
 	// What POST /network/member-invite answered.
@@ -166,13 +154,21 @@ func (self *Sidecar) IssueMemberInvite(issue *MemberInviteIssue) (string, error)
 	return FormatMemberInvite(bearer, fragment)
 }
 
+// How long past an invite's end its join secret is kept (SidecarSettings.MemberInviteJoinAge).
+func (self *SidecarSettings) memberInviteJoinAge() time.Duration {
+	if self.MemberInviteJoinAge <= 0 {
+		return DefaultSidecarSettings().MemberInviteJoinAge
+	}
+	return self.MemberInviteJoinAge
+}
+
 // Drops the invites whose devices api names no longer.
 func (self *Sidecar) dropEndedMemberInvites(secrets SidecarSecrets) error {
 	names, err := secrets.List(sidecarMemberInvitePrefix)
 	if err != nil {
 		return err
 	}
-	ended := self.clock.Now().Add(-defaultMemberInviteKeepSettings().JoinAge)
+	ended := self.clock.Now().Add(-self.settings.memberInviteJoinAge())
 	for _, name := range names {
 		kept, err := readKeptMemberInvite(secrets, name)
 		if err != nil {

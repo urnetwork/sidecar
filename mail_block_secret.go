@@ -464,17 +464,18 @@ func mailBlockStoreTakes(evs *EvsClient) error {
 	if evs == nil {
 		return ErrMailUnbound
 	}
-	if evs.Format2Admitted() {
-		return nil
-	}
-	if admitted, known := evs.Format2Gate(); known && !admitted {
+	// one reading of the gate: of two, the answer may come between, and neither would say that it did
+	admitted, known := evs.Format2Gate()
+	switch {
+	case known && !admitted:
 		return ErrMailBlockFormat
+	case !evs.asksFormat2Gate():
+		return fmt.Errorf("%w: evs does not admit format 2 yet", ErrMailUnbound)
+	case !known:
+		// what waits for the answer is awaitMailReceivers
+		return fmt.Errorf("%w: %w", ErrMailUnbound, ErrEvsFormat2GateUnknown)
 	}
-	// asked once: what waits for the answer is awaitMailReceivers
-	if _, err := evs.awaitFormat2Admitted(context.Background(), 0); err != nil {
-		return fmt.Errorf("%w: %w", ErrMailUnbound, err)
-	}
-	return fmt.Errorf("%w: evs does not admit format 2 yet", ErrMailUnbound)
+	return nil
 }
 
 // The set's repo was refused as it was created. Its id stands in the receipt, which all of her devices read, so the first

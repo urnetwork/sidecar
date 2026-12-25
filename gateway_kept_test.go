@@ -182,6 +182,7 @@ type testGatewayEndedClock struct {
 	Clock
 }
 
+// Runs function at once, its time come.
 func (self *testGatewayEndedClock) AfterFunc(timeout time.Duration, function func()) (stop func() bool) {
 	function()
 	return func() bool { return false }
@@ -194,6 +195,7 @@ type testGatewayStopClock struct {
 	stopped chan struct{}
 }
 
+// Tells when the one wait is stopped; any other is the clock's.
 func (self *testGatewayStopClock) AfterFunc(timeout time.Duration, function func()) (stop func() bool) {
 	stopTimer := self.Clock.AfterFunc(timeout, function)
 	if timeout != self.life {

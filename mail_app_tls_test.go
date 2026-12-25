@@ -24,6 +24,7 @@ type testMailAppConn struct {
 	remote string
 }
 
+// The mail app's address.
 func (self *testMailAppConn) RemoteAddr() net.Addr {
 	return &net.TCPAddr{IP: net.ParseIP(self.remote), Port: 50000}
 }

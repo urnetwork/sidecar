@@ -230,6 +230,11 @@ type harnessParkedCall struct {
 	decided *harnessCallResult
 	// Read back after a restart that lost what making the call again needs (harness_wait_reopen.go).
 	lost bool
+	// The leaf as the call first parked, beneath the message that made it. Its records hang there, however far the run
+	// has gone on, so that no later call of the same id is taken for it.
+	askedAt string
+	// Whether a record of it is journaled, from which the next daemon takes it up.
+	kept bool
 }
 
 // Every agent's parked calls.
@@ -364,7 +369,13 @@ func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spe
 		expires = policy.expiresAt(now, expires)
 	}
 	pending, cancel := context.WithCancel(agent.lifeCtx)
+	leaf := func() string {
+		agent.stateLock.Lock()
+		defer agent.stateLock.Unlock()
+		return agent.leafNodeId
+	}()
 	entry := &harnessParkedCall{
+		askedAt:    leaf,
 		calendar:   captureCalendarParkedSource(agent, tool),
 		mailOrigin: call.mailOrigin, mailPending: call.mailPending,
 		reviewRequired: call.reviewRequired, review: call.review,
@@ -400,14 +411,18 @@ func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spe
 		}
 	}
 	agent.goWaking(func() { self.watch(entry) })
+	return view.answer()
+}
 
+// The parked call's own result, which the model reads until the message that ends it comes.
+func (self *HarnessParkedCall) answer() *harnessParkedAnswer {
 	answer := struct {
 		Parked    Id     `json:"parked"`
 		WaitingOn string `json:"waiting_on"`
 		Notice    string `json:"notice"`
-	}{Parked: view.Id, WaitingOn: view.WaitingOn, Notice: harnessParkedNotice}
+	}{Parked: self.Id, WaitingOn: self.WaitingOn, Notice: harnessParkedNotice}
 	text, _ := json.Marshal(answer)
-	details, _ := json.Marshal(&view)
+	details, _ := json.Marshal(self)
 	return &harnessParkedAnswer{text: string(text), details: details}
 }
 

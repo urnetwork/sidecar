@@ -17,6 +17,7 @@ type mailPlaceTestApi struct {
 	reads int
 }
 
+// Counts the read, which fails while the api is down.
 func (self *mailPlaceTestApi) MailStatus(ctx context.Context) (*MailNetworkStatus, error) {
 	self.reads += 1
 	if self.down {

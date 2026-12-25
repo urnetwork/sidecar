@@ -22,6 +22,7 @@ type testCalendarListedUrls struct {
 	urls  []string
 }
 
+// Whether the one run listed rawUrl.
 func (self *testCalendarListedUrls) UrlListed(runId sidecar.Id, rawUrl string) bool {
 	return runId == self.runId && slices.Contains(self.urls, rawUrl)
 }

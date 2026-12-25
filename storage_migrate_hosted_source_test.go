@@ -33,6 +33,7 @@ type testHostedGkm struct {
 	page func(page *protocol.EvsObjectsReply)
 }
 
+// A page, or one object, of the stopped repo by its path.
 func (self *testHostedGkm) RoundTrip(request *http.Request) (*http.Response, error) {
 	answer := func(status int, body []byte) (*http.Response, error) {
 		return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(body)), Request: request}, nil
