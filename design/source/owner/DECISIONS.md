@@ -8390,3 +8390,8 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
     - Answer: The privacy tiers, but for remote models that earn the top one (DESIGN-COMPUTE.md §59.7); the heading of ur.io’s privacy page; and Go apps’ new bridge, since files that use an older one would keep it in use for ever. The products page’s screens and the five features are written in the same batch and hold nothing: one that isn’t finished when everything else is comes later.
     - It adds to 1192 and 1301.
+
+1304. **May the desktop app on Windows and Linux ask for a sign-in once after each start?**
+    - Question: the app keeps the network's sign-in in a plain file that any other program of the same user can read and use to take over the account. Without the file, an account page asks the person to sign in again after each start of the app. On the Mac the file can be sealed for the app alone.
+    - Answer: “Yes, once per start (Recommended)”. The sign-in is asked for when an account page is opened and lasts until the app closes. The VPN and a set-up Bot or Burner go on without it. On the Mac the sealed file keeps the sign-in.
+    - It changes D-SDK-11 (§18.7). The core’s and the sdk’s parts are written, their tests not run yet (2026-12-25).

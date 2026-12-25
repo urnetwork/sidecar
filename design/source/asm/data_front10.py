@@ -4114,6 +4114,7 @@ INDEX += [
     (1301, 'What happens with the owner’s new design of 2026-12-24?', 'All of it is built: the privacy tiers, Go apps’ new bridge, ur.io’s new pages and five features of the apps, tested in one batch.'),
     (1302, 'How are the questions settled that the design of 1301 left to the build?', 'All thirteen on their recommended answers, as the owner’s note allows. Taken by the lead.'),
     (1303, 'Which parts of the new design hold the first release?', 'The privacy tiers, the privacy page’s heading and Go apps’ new bridge. The products page’s screens and the five features don’t. Taken by the lead.'),
+    (1304, 'May the desktop app on Windows and Linux ask for a sign-in once after each start?', '“Yes, once per start (Recommended)”: the sign-in is held in memory, and an account page asks for it. On the Mac the sealed file keeps it.'),
 ]
 for _n, _note in ((253, ' Changed by @@OD:1214@@: smtp-7 goes with the key sets.'), (266, ' Ended by @@OD:1214@@: the new proof has no key set.'), (433, ' Changed by @@OD:1214@@: the commitments become SHA-256’s.'), (435, ' Ended by @@OD:1214@@: the new proof has no ceremony.'), (821, ' Its answer on mail’s proofs is replaced by @@OD:1214@@.')):
     _i = [r[0] for r in INDEX].index(_n)

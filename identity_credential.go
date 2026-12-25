@@ -81,6 +81,9 @@ func (self SidecarHostCredentialStore) Advice() string {
 		" keeps your account's sign-in where other programs can read it. " + update + " and restart the browser, or remove the extension."
 }
 
+// The refusal's reason beside the daemon's answer (DaemonRpcErrorData).
+const SidecarHostCredentialStoreRefused = "host_credential_store"
+
 // The refusal to enroll beside such stores: ErrSidecarHostCredentialStore, with each store and what to do about it.
 type SidecarHostCredentialStoreError struct {
 	Stores []SidecarHostCredentialStore

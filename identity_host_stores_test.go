@@ -9,6 +9,7 @@ package sidecar
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -176,6 +177,11 @@ func TestHostStoreRefusalSaysWhatToUpdate(t *testing.T) {
 	err := error(&SidecarHostCredentialStoreError{Stores: hostCredentialStoresIn(roots)})
 	if !errors.Is(err, ErrSidecarHostCredentialStore) {
 		t.Fatalf("not the refusal: %v", err)
+	}
+	// an app over the daemon knows it by its reason, whatever the sentence
+	data := newDaemonRpcErrorData(fmt.Errorf("synthetic: %w", err))
+	if data == nil || data.Reason != SidecarHostCredentialStoreRefused || !errors.Is(&DaemonRpcError{Data: data}, ErrSidecarHostCredentialStore) {
+		t.Errorf("the refusal has no reason of its own: %+v", data)
 	}
 	text := err.Error()
 	for _, want := range []string{
