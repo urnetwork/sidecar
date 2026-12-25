@@ -545,8 +545,8 @@ func (self *SmtpMtaSts) Policy(ctx context.Context, recipientDomain string) (*Sm
 	return policy, err
 }
 
-// Policy, and whether the domain names a policy that this device holds none of, since its fetch failed: a later send may
-// find it.
+// Policy, and whether the domain names a policy that this device couldn't fetch and holds no enforced one in its place: a
+// later send may find it, and may find it enforced.
 func (self *SmtpMtaSts) policy(ctx context.Context, recipientDomain string) (policy *SmtpMtaStsPolicy, unfetched bool, err error) {
 	domain, ok := smtpTlsName(recipientDomain)
 	if !ok {
@@ -570,6 +570,8 @@ func (self *SmtpMtaSts) policy(ctx context.Context, recipientDomain string) (pol
 	if !idOk || cached != nil && cached.Id == id {
 		return cached, false, nil
 	}
+	// what stands in for a policy that doesn't come: an enforced one does, one that enforces nothing doesn't
+	unenforced := cached == nil || !cached.Enforced()
 	failed := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -577,7 +579,7 @@ func (self *SmtpMtaSts) policy(ctx context.Context, recipientDomain string) (pol
 		return ok && failure.id == id && now.Before(failure.time.Add(self.settings.MtaStsFetchRetryTimeout))
 	}()
 	if failed {
-		return cached, cached == nil, nil
+		return cached, unenforced, nil
 	}
 	policy, err = self.fetch(ctx, domain)
 	if ways, ok := self.transport.(smtpMtaStsWays); ok && errors.Is(err, errSmtpMtaStsUnreached) && ctx.Err() == nil {
@@ -586,7 +588,7 @@ func (self *SmtpMtaSts) policy(ctx context.Context, recipientDomain string) (pol
 	if err != nil {
 		if ctx.Err() != nil {
 			// the caller ended the fetch, which says nothing of the policy host
-			return cached, cached == nil, nil
+			return cached, unenforced, nil
 		}
 		func() {
 			self.stateLock.Lock()
@@ -599,7 +601,7 @@ func (self *SmtpMtaSts) policy(ctx context.Context, recipientDomain string) (pol
 			}
 			self.domainFailures[domain] = &smtpMtaStsFailure{id: id, time: now}
 		}()
-		return cached, cached == nil, nil
+		return cached, unenforced, nil
 	}
 	policy.Id = id
 	policy.FetchTime = self.clock.Now()

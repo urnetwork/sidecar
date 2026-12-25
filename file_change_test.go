@@ -26,18 +26,22 @@ func testFileWriteBody(t *testing.T, body proto.Message) []byte {
 // another program's changes and links that name no file count for nothing.
 func TestFileWritesOfTheRecord(t *testing.T) {
 	device, codex, own, named := NewId(), NewId(), NewId(), NewId()
-	file, repoFile, repo, ref := NewId(), NewId(), NewId(), NewId()
+	file, repoFile, repo, ref, agent := NewId(), NewId(), NewId(), NewId(), NewId()
 	header := func(run Id, millis int64) *protocol.RecordHeader {
 		return &protocol.RecordHeader{RunId: run.Bytes(), WriterSidecarId: device.Bytes(), TimeMillis: millis}
 	}
 	link := func(kind uint32, who uint32) *protocol.FileLink {
-		return &protocol.FileLink{Kind: kind, Who: who, Where: 3, SidecarId: device.Bytes(), FileId: file.Bytes(), Path: "notes.md", Written: "notes.md"}
+		named := &protocol.FileLink{Kind: kind, Who: who, Where: 3, SidecarId: device.Bytes(), FileId: file.Bytes(), Path: "notes.md", Written: "notes.md"}
+		if who == 2 {
+			named.AgentId = agent.Bytes()
+		}
+		return named
 	}
 	writes := newFileWrites()
 	writes.add(RecordKindToolCall, header(codex, 5), testFileWriteBody(t, &protocol.ToolCallBody{Links: []*protocol.FileLink{link(2, 2), link(3, 2), {Kind: 3}}}))
 	writes.add(RecordKindSessionEntry, header(codex, 6), testFileWriteBody(t, &protocol.SessionEntryBody{Links: []*protocol.FileLink{link(3, 1)}}))
 	writes.add(RecordKindTranscript, header(own, 7), testFileWriteBody(t, &protocol.TranscriptBody{Links: []*protocol.FileLink{
-		{Kind: 4, Who: 2, Where: 1, RepoId: repo.Bytes(), RefId: ref.Bytes(), FileId: repoFile.Bytes(), Path: "plan.md", Written: "plan.md", Version: 9},
+		{Kind: 4, Who: 2, AgentId: agent.Bytes(), Where: 1, RepoId: repo.Bytes(), RefId: ref.Bytes(), FileId: repoFile.Bytes(), Path: "plan.md", Written: "plan.md", Version: 9},
 	}}))
 	writes.add(RecordKindChange, header(codex, 8), testFileWriteBody(t, &protocol.ChangeBody{Paths: []*protocol.ChangedPath{{Path: "a.md", Attribution: 1}, {Path: "b.md", Attribution: 3}, {Path: "c.md", Attribution: 4}}}))
 	writes.add(RecordKindChange, header(codex, 9), testFileWriteBody(t, &protocol.ChangeBody{RepoId: repo.Bytes(), Paths: []*protocol.ChangedPath{{Path: "a.md", Attribution: 2}}}))

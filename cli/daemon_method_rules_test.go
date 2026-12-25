@@ -63,7 +63,7 @@ func TestAnOutwardToolsMethodsRefuseAnAgentsShell(t *testing.T) {
 		"bridge_forward":    {"bridge.forward"},
 		"bridge_expose":     {"bridge.expose"},
 		"directory_request": {"directory.request"},
-		"enclave_create":    {"cloud.create", "enclave.launch"},
+		"enclave_create":    {"cloud.create", "enclave.again", "enclave.launch"},
 		"enclave_start":     {"cloud.start"},
 		"enclave_delete":    {"cloud.delete", "cloud.stop"},
 		"support_send":      {"support.send"},

@@ -362,7 +362,9 @@ fields:
   SmtpProof.last: smtp-2
   SmtpProof.server_record_count: smtp-2
   SmtpProof.records: smtp-2
+  SmtpProof.proof_byte_count: smtp-2
   SmtpProofResult.code: smtp-2
+  SmtpProofResult.retry_after_ms: smtp-2
   # smtp-2 sees "the self-reported SmtpOutcome", whole
   SmtpOutcome.send_id: smtp-2
   SmtpOutcome.tls_level: smtp-2
@@ -932,6 +934,7 @@ not_keys:
   "paygo/<>/<>": "the first nonterminal pay-as-you-go invoice failure notice outside Team, hashed with the recipient and template into the outbox message key as monthly/ is (DESIGN-COMPUTE §9.8, §48.9, QD-2221)"
   "off/<>": "the previous setup id marked disabled in Stripe Checkout metadata so an older checkout cannot restore metered billing (DESIGN-COMPUTE §48.9)"
   "closed/<>": "a compute billing notice's key, closed/<network>, a deleted network's closure notice, hashed into the outbox's message key as state/'s is (DESIGN-COMPUTE §9.12; BAL-M12-14): no stored key"
+  "record/": "the folder of a batch's records inside a held/<repo>/<removal>/ key of the held copies (evsservice/held.go), whose family is held/: no key of its own"
   "btauth/1": "btauth/1's protocol line, the first of the eight lines K_P signs for a direct call (DESIGN-COMPUTE §6.6; INFER-M12-04's computeBtauthMessage): no stored key"
 
 rows:

@@ -86,9 +86,10 @@ func (self *MemberReplica) installRecovery(group *GkmGroupClient) {
 	self.removeRecovery = self.running.InstallNetworkRecovery(group)
 }
 
-// Runs the enrolled device’s record writer, resumes pending erasures and keeps the member's vault made with its client
-// generation.
-func (self *SidecarConfigFollower) attachRecord(record *SidecarRecord, config *ConfigClient, evs *EvsClient) (func(), error) {
+// Readies what runs the enrolled device’s record writer, resumes pending erasures and keeps the member's vault made with
+// its client generation, and answers what starts it. The vault's keeper is made here, before the writer is bound to the
+// network: bound first, it could seal for a vault that nobody finished.
+func (self *SidecarConfigFollower) attachRecord(record *SidecarRecord, config *ConfigClient, evs *EvsClient) (func() (func(), error), error) {
 	vault, err := newRecordVaultMember(record, config, evs, func(ctx context.Context) error {
 		_, err := self.WaitStanding(ctx)
 		return err
@@ -97,7 +98,9 @@ func (self *SidecarConfigFollower) attachRecord(record *SidecarRecord, config *C
 		return nil, err
 	}
 	vault.filing = self.sidecar.awaitFiling
-	component := NewRecordComponent(record).(*recordComponent)
-	component.vault = vault
-	return self.sidecar.AddComponent(component)
+	return func() (func(), error) {
+		component := NewRecordComponent(record).(*recordComponent)
+		component.vault = vault
+		return self.sidecar.AddComponent(component)
+	}, nil
 }
