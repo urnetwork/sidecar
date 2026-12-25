@@ -435,6 +435,21 @@ func TestUrStorageGoesOnWithoutWhatCantBeKept(t *testing.T) {
 	}
 }
 
+// Where another computer may have the keys, the page names it, and no question to give folders up follows.
+func TestUrStorageNamesTheComputersToTurnOnFirst(t *testing.T) {
+	lost := newTestUrMigrationScene().moveElsewhere("")
+	lost.WaitsFor, lost.Lost = "device", true
+	migrations := &testUrMigrations{lists: [][]*sidecar.DaemonStorageMigration{{lost}}, acts: []*sidecar.DaemonStorageMigrateReply{{
+		Refusal: &sidecar.DaemonStorageRefusal{Code: sidecar.StorageRefusalRefused, Message: "turn them on"},
+		TurnOn:  []*sidecar.DaemonStorageTurnOn{{Name: "nas"}, {Phone: true}},
+	}}}
+	out, _ := testUrMove(t, startTestUrMoveDaemon(t, migrations, nil), "y", "y")
+	if acts := migrations.actsTaken(); len(acts) != 1 || !strings.Contains(out, "Turn these on first") || !strings.Contains(out, "\n  nas\n  a device without a name (phone)\n") ||
+		!strings.Contains(out, "No folder was given up") || strings.Contains(out, "the move goes on without") {
+		t.Fatalf("%d acts, said:\n%s", len(acts), out)
+	}
+}
+
 // ur storage status says how the move stands under the state, and pause refuses what can't be paused here.
 func TestUrStorageStatusAndPauseOfTheMove(t *testing.T) {
 	scene := newTestUrMigrationScene()

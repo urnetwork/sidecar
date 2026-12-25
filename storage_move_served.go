@@ -45,7 +45,8 @@ type StorageMoveReport struct {
 // One move as our servers answer it: the last report, and whose it is.
 type StorageServedMove struct {
 	StorageMoveReport
-	// The device that does the moving, as the account knows it.
+	// The device that does the moving, as the account knows it. SidecarId is the zero id where our servers don't say it.
+	SidecarId  Id     `json:"sidecar_id"`
 	ClientId   Id     `json:"client_id"`
 	DeviceName string `json:"device_name,omitempty"`
 	Phone      bool   `json:"phone,omitempty"`
@@ -130,9 +131,22 @@ func storageMoveDeviceStateOf(state SidecarMigrationState, stage StorageMoveStag
 	return StorageMoveDeviceMoving
 }
 
+// One of the network's devices and when our servers last heard from it, in unix milliseconds: now where it's connected.
+type StorageServedDevice struct {
+	SidecarId  Id     `json:"sidecar_id"`
+	ClientId   Id     `json:"client_id"`
+	DeviceName string `json:"device_name,omitempty"`
+	Phone      bool   `json:"phone,omitempty"`
+	HeardAtMs  int64  `json:"heard_at"`
+}
+
 // GET /network/storage/move's body.
 type StorageServedMoves struct {
 	Moves []*StorageServedMove `json:"moves"`
+	// Our servers' clock and when they last heard from each device, for an Owner's device alone and only while a device's
+	// storage has still to come. 0 and none where they don't say it.
+	NowMs int64                  `json:"now,omitempty"`
+	Heard []*StorageServedDevice `json:"devices,omitempty"`
 	// A StorageServedLog.
 	Log string `json:"log"`
 	// Where the log is on a device: which, where our servers know it, as they do for a network of two devices.

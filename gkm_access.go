@@ -94,6 +94,28 @@ func (self *GkmGroupClient) CurrentRepoKey(ctx context.Context, repoId Id) (*Evs
 	return key, err
 }
 
+// Whether a device other than this one and without has the repo's keys, as gkm says it. An error where gkm doesn't say:
+// one from before it could, or no answer.
+func (self *GkmGroupClient) HeldElsewhere(ctx context.Context, repoId Id, without Id) (bool, error) {
+	api, ok := self.args.Api.(interface {
+		Holder(ctx context.Context, repoId Id, without Id) (*protocol.GkmHolderReply, error)
+	})
+	if !ok {
+		return false, fmt.Errorf("%w: who holds a repo's keys isn't said", ErrGkmUnavailable)
+	}
+	reply, err := api.Holder(ctx, repoId, without)
+	if err != nil {
+		return false, err
+	}
+	switch reply.GetHolder() {
+	case protocol.GkmHolder_GKM_HOLDER_FOUND:
+		return true, nil
+	case protocol.GkmHolder_GKM_HOLDER_NONE:
+		return false, nil
+	}
+	return false, fmt.Errorf("%w: who holds a repo's keys isn't said", ErrGkmReplyInvalid)
+}
+
 // err, saying too why a person's vault has no key here, where gkm answered that this device has none yet: whether another
 // device of theirs that held it stands. Each of a member's devices files itself as an admin of the vault once it holds
 // the key (record_vault_member.go), so the rows name them. Where they name none the key may be lost, and the recovery

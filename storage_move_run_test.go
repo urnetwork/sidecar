@@ -20,8 +20,10 @@ import (
 
 type testStorageMover struct {
 	// what can't be kept when going on without a device, nil for nothing
-	left   *StorageMoveLeftError
-	engine *StorageMigrationEngine
+	left *StorageMoveLeftError
+	// what it waits for before it names that
+	holders *StorageMoveHoldersError
+	engine  *StorageMigrationEngine
 
 	stateLock sync.Mutex
 	// what a look finds, under a new id each time, as the engine makes one
@@ -116,6 +118,9 @@ func (self *testStorageMover) Others(ctx context.Context) (others []StorageTeamD
 
 func (self *testStorageMover) goOnWithout(ctx context.Context, migrationId Id, leave []Id) error {
 	self.act(ctx, "go_on_without")
+	if self.holders != nil {
+		return self.holders
+	}
 	if self.left != nil && !new(storageWithoutRecord).takesIn(self.left, leave) {
 		return self.left
 	}

@@ -178,6 +178,10 @@ func (self *Sidecar) InstallRevokeEffects(effects SidecarRevokeEffects) func() {
 	}
 }
 
+// Ends the turn of a removed device in the move to the hosted store, where nothing it stores is known here: the file of that
+// move sets it, nil on a build without it.
+var endRemovedStorageTurn func(ctx context.Context, sidecar *Sidecar, sidecarId Id, entry *bridge.AuthPin)
+
 // §5.6's effects row for a revocation of sidecarId that landed at entry: this device's Removes first, then the
 // revoker's tracking and the bridge block's head where it needs one, followed by cloud cleanup.
 func (self *Sidecar) runRevokeEffects(ctx context.Context, sidecarId Id, entry *bridge.AuthPin) {
@@ -197,6 +201,9 @@ func (self *Sidecar) runRevokeEffects(ctx context.Context, sidecarId Id, entry *
 	}
 	self.saveBridgeBlockAfter(ctx, entry)
 	self.signalRevokeWord()
+	if endRemovedStorageTurn != nil {
+		endRemovedStorageTurn(ctx, self, sidecarId, entry)
+	}
 	testHookBarrier("identity.revoke.effects.after", sidecarId.String())
 }
 

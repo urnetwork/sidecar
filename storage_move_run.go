@@ -296,8 +296,9 @@ type StorageMoves struct {
 	// nil in ur.io's page
 	mover StorageTeamMover
 	// Goes on without the device that did the moving (storage_upgrade_without.go), in every program. A *StorageMoveLeftError
-	// names what can't be kept, and nothing is given up: it goes on once a yes names all of that in leave. Signed as the
-	// mover's acts are.
+	// names what can't be kept, and nothing is given up: it goes on once a yes names all of that in leave. A
+	// *StorageMoveHoldersError names the devices that have to be on before it can say what can't be. Signed as the mover's
+	// acts are.
 	goOnWithout func(ctx context.Context, migrationId Id, leave []Id) error
 	// The seams that a test replaces.
 	served  func(ctx context.Context) (*StorageServedMoves, error)

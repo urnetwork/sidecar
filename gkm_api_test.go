@@ -544,6 +544,45 @@ func TestGkmApiWelcomeStandsReadsTheHeadsStatus(t *testing.T) {
 	}
 }
 
+// Whether another device has a repo's keys is told only where gkm says one of the two: an empty answer, an older gkm's or none
+// is an error, on which nothing is given up.
+func TestGkmClientSaysWhoHoldsARepoOnlyWhereGkmDoes(t *testing.T) {
+	transport := &gkmTestTransport{}
+	status, reply := http.StatusOK, &protocol.GkmHolderReply{}
+	transport.serve = func(request *gkmTestRequest) (int, http.Header, []byte) {
+		body, err := proto.Marshal(reply)
+		if err != nil {
+			t.Error(err)
+		}
+		return status, nil, body
+	}
+	api := newGkmTestApi(t, transport, newGkmTestTokens(), nil)
+	repoId, goneId := NewId(), NewId()
+	api.SetRepoScopes([]GkmRepoScope{{RepoId: repoId, Role: GkmScopeRoleRead}})
+	client := &GkmGroupClient{args: &GkmGroupClientArgs{Api: api}}
+	for _, c := range []struct {
+		name   string
+		status int
+		holder protocol.GkmHolder
+		held   bool
+		said   bool
+	}{
+		{name: "another has them", status: http.StatusOK, holder: protocol.GkmHolder_GKM_HOLDER_FOUND, held: true, said: true},
+		{name: "none has them", status: http.StatusOK, holder: protocol.GkmHolder_GKM_HOLDER_NONE, said: true},
+		{name: "an empty answer", status: http.StatusOK},
+		{name: "an older gkm", status: http.StatusNotFound},
+		{name: "no Owner's device", status: http.StatusForbidden},
+	} {
+		status, reply.Holder = c.status, c.holder
+		if held, err := client.HeldElsewhere(t.Context(), repoId, goneId); held != c.held || (err == nil) != c.said {
+			t.Errorf("%s: %t, %v", c.name, held, err)
+		}
+	}
+	if asked := transport.taken()[0]; asked.path != "/gkm/repos/"+gkmUrlId(repoId)+"/holder" || asked.query != "without="+gkmUrlId(goneId) {
+		t.Errorf("asked %s?%s", asked.path, asked.query)
+	}
+}
+
 // GET /gkm/welcomes answers per token, so the client asks with each batch and takes each Welcome once, by its
 // pointer's group and epoch.
 func TestGkmApiWelcomesAskWithEachToken(t *testing.T) {

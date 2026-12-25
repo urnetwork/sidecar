@@ -53,6 +53,16 @@ type DaemonStorageLeft struct {
 	Keyless bool `json:"keyless,omitempty"`
 }
 
+// A computer that may have the keys of what the device that is gone brought. It has to be on for a few minutes, or be
+// removed from the network, before going on without that device gives anything up.
+type DaemonStorageTurnOn struct {
+	// "" where nobody here knows its name.
+	Name  string `json:"name"`
+	Phone bool   `json:"phone,omitempty"`
+	// When our servers last heard from it, in unix milliseconds, 0 for not known.
+	HeardAtMs int64 `json:"heard_at,omitempty"`
+}
+
 // storage.approve_second's params.
 type DaemonStorageApproveSecondParams struct {
 	Network   string `json:"network,omitempty"`
@@ -217,11 +227,24 @@ func (self *daemonStorageJobs) goOnWithout(ctx context.Context, call *DaemonCall
 			device = move.DeviceName
 		}
 	}
-	if err := call.askPerson(ctx, &PersonUnlockPrompt{Purpose: PersonUnlockStorageMoveWithout, Device: device}); err != nil {
+	prompt := &PersonUnlockPrompt{Purpose: PersonUnlockStorageMoveWithout, Device: device}
+	leave := running.storageLeaveOf(params.Leave)
+	if len(leave.repoIds) != 0 {
+		// the prompt counts all that this call may give up, whatever sent it, and no more than that is passed on
+		prompt.Purpose = PersonUnlockStorageMoveLeave
+		prompt.setFolders(leave.trashNames, len(leave.repoIds)-len(leave.trashNames))
+	}
+	if err := call.askPerson(ctx, prompt); err != nil {
 		return self.moveReply(running, nil, err)
 	}
-	if err := moves.GoOnWithout(ctx, migrationId, daemonStorageOrigin(call), daemonStorageMoveCheck(ctx, call), params.Leave...); err != nil {
+	if err := moves.GoOnWithout(ctx, migrationId, daemonStorageOrigin(call), daemonStorageMoveCheck(ctx, call), leave.repoIds...); err != nil {
 		reply, replyErr := self.moveReply(running, nil, err)
+		var holders *StorageMoveHoldersError
+		if replyErr == nil && errors.As(err, &holders) {
+			for _, device := range holders.Devices {
+				reply.TurnOn = append(reply.TurnOn, &DaemonStorageTurnOn{Name: device.DeviceName, Phone: device.Phone, HeardAtMs: device.HeardAtMs})
+			}
+		}
 		var left *StorageMoveLeftError
 		if replyErr == nil && errors.As(err, &left) {
 			for _, repoId := range left.RepoIds {

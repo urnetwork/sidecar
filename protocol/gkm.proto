@@ -229,6 +229,18 @@ message GkmFormsReply {
   repeated Signed forms = 1;     // the repo's GroupForms, oldest first
 }
 
+// GET /gkm/repos/<id>/holder?without=: whether another device of the network has the repo's keys, for an Owner's own
+// device. Nothing of a key is in it. An empty body says nothing: a folder is given up on GKM_HOLDER_NONE alone.
+enum GkmHolder {
+  GKM_HOLDER_UNSPECIFIED = 0;
+  GKM_HOLDER_NONE = 1;
+  GKM_HOLDER_FOUND = 2;
+}
+message GkmHolderReply {
+  GkmHolder holder = 1;
+  bytes sidecar_id = 2;          // the first such device found; empty where a Delegation or the recovery key has them
+}
+
 // POST /gkm/groups/<id>/ladder: a re-formed group's old generations, which the group takes byte for byte, naming their
 // old group_id.
 message GkmLadderRequest {

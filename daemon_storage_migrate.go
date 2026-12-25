@@ -272,6 +272,8 @@ type DaemonStorageMigrateReply struct {
 	Refusal   *DaemonStorageRefusal   `json:"refusal,omitempty"`
 	// Beside storage.go_on_without's refusal: what can't be kept. The person's next yes names it (leave).
 	Left []*DaemonStorageLeft `json:"left,omitempty"`
+	// Beside the same method's refusal: the computers that have to be on first. No yes gives anything up until then.
+	TurnOn []*DaemonStorageTurnOn `json:"turn_on,omitempty"`
 }
 
 // An export job as storage.export answers it.
