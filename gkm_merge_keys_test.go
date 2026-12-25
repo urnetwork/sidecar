@@ -311,7 +311,7 @@ func TestStorageMergeForgetsOnlyInItsLog(t *testing.T) {
 }
 
 // A shred in the log that a store was given over to takes the store's keys of the repo too, as long as the entry stands,
-// and only where the entry's device could have brought those keys along.
+// only after it, and only where the entry's device could have brought those keys along.
 func TestStorageMergeShredTakesTheKeysGivenOver(t *testing.T) {
 	signer := newGkmTestSigner("merge shred")
 	keys, generations := gkmTestLadder(t, signer)
@@ -324,12 +324,16 @@ func TestStorageMergeShredTakesTheKeysGivenOver(t *testing.T) {
 		// what the device keeps of the store's log: nothing, or its tip, where the entry's device stands or doesn't
 		knows, admitted bool
 		none, ended     bool
-		goes            bool
+		// the repo was shredded before the entry
+		before bool
+		goes   bool
 	}{
 		{name: "this device's entry", goes: true},
 		{name: "this device's entry, and the store's log here", knows: true, admitted: true, goes: true},
 		{name: "no entry", none: true},
 		{name: "an entry whose designation ended", ended: true},
+		{name: "an entry after the shred", before: true},
+		{name: "an entry after the shred, by the store's log", other: true, knows: true, admitted: true, before: true},
 		{name: "another device's entry", other: true},
 		{name: "another device's entry, by the store's log", other: true, knows: true, admitted: true, goes: true},
 		{name: "an entry of a device that the store's log doesn't hold", other: true, knows: true},
@@ -346,6 +350,14 @@ func TestStorageMergeShredTakesTheKeysGivenOver(t *testing.T) {
 				})
 			}
 			oldLog, newLog := old.log.State().GenesisSha256(), merged.log.State().GenesisSha256()
+			shred := func() {
+				merged.mustPost(merged.owner, bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{
+					Header: merged.header(), RepoId: repoId.Bytes(), DeletionId: testConfigId("merge shred").Bytes(), Now: true,
+				})
+			}
+			if c.before {
+				shred()
+			}
 			if !c.none {
 				entry := merged.hostedMergeSet(laptop, "laptop")
 				entry.Merge.SourceGenesisSha256 = oldLog
@@ -353,6 +365,9 @@ func TestStorageMergeShredTakesTheKeysGivenOver(t *testing.T) {
 			}
 			if c.ended {
 				merged.mustPost(laptop, set, merged.hostedMergeEnd(laptop, "laptop"))
+			}
+			if !c.before {
+				shred()
 			}
 
 			own := laptop
