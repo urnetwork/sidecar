@@ -57,11 +57,7 @@ func (self *EvsClient) lookMovedAgain(ctx context.Context, state *ConfigState, r
 	default:
 		return nil, err
 	}
-	if look.unbound {
-		self.movedAgain.forget(repoId)
-	} else {
-		self.movedAgain.keep(repoId, look, state.Pin().GetVersion())
-	}
+	self.movedAgain.keep(repoId, look, state.Pin().GetVersion())
 	return look.owed, nil
 }
 
@@ -247,7 +243,7 @@ func (self *EvsClient) signMovedAgainPass(ctx context.Context, state *ConfigStat
 			continue
 		}
 		if ask.err != nil {
-			owing = true
+			owing = owing || !self.movedAgain.streamsAlone(repoId)
 			fail(ask, ask.err)
 			continue
 		}
@@ -264,7 +260,8 @@ func (self *EvsClient) signMovedAgainPass(ctx context.Context, state *ConfigStat
 			}
 			fail(ask, err)
 		}
-		owing = true
+		// no base waits for a vault's merge streams (holdBaseMovedOwed)
+		owing = owing || slices.ContainsFunc(owed, func(ref *EvsMovedOwed) bool { return ref.vouch == nil })
 	}
 	// after every history, since bases wait for those and for no keys
 	for _, ask := range asks {

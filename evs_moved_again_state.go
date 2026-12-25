@@ -17,7 +17,9 @@ var ErrConfigBaseMovedOwed = errors.New("config writer: the base waits for what 
 type evsMovedKnown struct {
 	merged bool
 	// a vault, which may be merged into after the look
-	vault     bool
+	vault bool
+	// a vault whose merge streams the look could not ask for, so that another is due
+	unbound   bool
 	signerIds []Id
 	lookedAt  uint64
 }
@@ -91,12 +93,12 @@ func (self *evsMovedAgainState) streamsAlone(repoId Id) bool {
 	return known != nil && known.vault && !known.merged
 }
 
-// Whether this device looked at the repo, and whether another look could find something owed there: whoever signed stands
-// no more, or a device ended since the look, which may have signed after it. A repo no merge made never has any, but for
-// a vault, into which another may be merged later.
+// Whether this device looked at all of the repo, and whether another look could find something owed there: whoever signed
+// stands no more, or a device ended since the look, which may have signed after it. A repo no merge made never has any,
+// but for a vault, into which another may be merged later.
 func (self *evsMovedAgainState) due(state *ConfigState, repoId Id) (looked bool, due bool) {
 	known := self.knownOf(repoId)
-	if known == nil {
+	if known == nil || known.unbound {
 		return false, true
 	}
 	if !known.merged && !known.vault {
@@ -130,7 +132,9 @@ func (self *evsMovedAgainState) keep(repoId Id, look *evsMovedLook, lookedAt uin
 	if self.known == nil {
 		self.known = map[Id]*evsMovedKnown{}
 	}
-	self.known[repoId] = &evsMovedKnown{merged: look.merged, vault: look.vault, signerIds: look.signerIds, lookedAt: lookedAt}
+	self.known[repoId] = &evsMovedKnown{
+		merged: look.merged, vault: look.vault, unbound: look.unbound, signerIds: look.signerIds, lookedAt: lookedAt,
+	}
 }
 
 // Whether ownId, which may form the repo's group, has to ask who vouches for the keys a merge carried in: it never did, a
