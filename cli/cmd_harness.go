@@ -185,7 +185,7 @@ func runUrHarness(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	combination.apply(params)
 	client, err := view.openEventSession(ctx, params, agent)
 	if err != nil {
-		return err
+		return cli.orNoModel(ctx, params, err)
 	}
 	defer client.Close()
 	view.agent = agent

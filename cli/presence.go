@@ -24,6 +24,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"time"
 )
 
 // §16.6's webauthn-es256 identifiers, as the root's protocol/bridge/signed_presence.go holds them: the rp id whose
@@ -35,6 +36,9 @@ const (
 	urPresenceCreateType = "webauthn.create"
 	urPresenceGetType    = "webauthn.get"
 )
+
+// How long an authenticator's prompt waits for the person.
+const urPresencePromptTimeout = 2 * time.Minute
 
 // A webauthn-es256 ceremony's client data JSON, as §16.6's per-use and countersign rows check it: its type, the
 // challenge base64url(SHA-256(message)), and the origin, never cross-origin.
