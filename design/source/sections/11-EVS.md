@@ -2366,7 +2366,13 @@ cut       a CUT push (flag 512, format 2; admin, and in a directory repo the aut
           index push but a CLOSURE built before it commits after it, and a list of index files taken at or
           after it is complete (11.14's epoch and erase rows); at the storage limit and while spent it is
           maintenance, spending no allowance, since its one staged record replaces its ref's set; an erasure
-          that finds the set full cuts once pending ones complete, its first ERASE (closure, above) not waiting
+          that finds the set full cuts once pending ones complete, its first ERASE (closure, above) not waiting; an
+          eraser lists at most 256 documents a CUT and an erasure of more goes out in parts: its documents by doc_key,
+          256 a CUT, each CUT but the last under a part's id, SHA-256("UR evs 1.0 erasure part" || erasure_id)[:12]
+          || the first 4 bytes of the last doc_key it lists, and rewritten to its end, its ERASEs the part's, before
+          the next CUT, which drops it; the last CUT is under the erasure's own id, so its ERASE says complete only
+          once every part has ended; at most 64 parts, 16,384 documents, more being refused before anything is
+          erased, in words; no byte of the wire changes (DESIGN-DETAILS.md 15.2.13)
 deposits  a depositor draws a random object key per deposit, seals the body under it and the record header, the
           entry's sealed fields and, under its first entry's, the push's sealed metadata under K_dep from it (11.6's
           Bytes), and puts HPKE-XWing(drop key of g, object key), info "UR evs 1.0 deposit" and aad repo_id ||
