@@ -518,8 +518,14 @@ func (self *Harness) launchRemoteOnce(ctx context.Context, parent *harnessAgent,
 		return nil, ErrHarnessRpcRefused
 	}
 	attempt.step = "the host's answer"
-	attempt.sent = true
 	response, err := remote.call(life, cmd, HarnessRpcLaunchAgent)
+	var unsent *harnessRemoteUnsent
+	if errors.As(err, &unsent) {
+		// the parent's run was tainted, or the link ended, since the look at it above
+		attempt.step = "the link as the launch was to go"
+		return nil, ErrHarnessRpcRefused
+	}
+	attempt.sent = true
 	child.currentGrant = reaches(grant.stands)
 	if err != nil || !response.Success || jsonv2.Unmarshal(response.Data, &child.registration, jsonv2.RejectUnknownMembers(true)) != nil ||
 		!child.registration.valid() || !child.current(life) {
