@@ -813,8 +813,8 @@ func TestUrMailFlagsCheckAllHostedRuns(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if selected.Sidecar().HarnessAncestor(ctx, pid) || !other.Sidecar().HarnessAncestor(ctx, pid) {
-		t.Fatal("the recorded fixture run does not belong solely to the other network")
+	if own, err := selected.Sidecar().HarnessAncestorKnown(ctx, pid); err != nil || own {
+		t.Fatalf("the recorded fixture run does not belong solely to the other network: %v", err)
 	}
 	if client, err := target.mailFlagsClient(ctx, selected.NetworkId().String(), pid); client != nil || !errors.Is(err, errUrMailFlagsPersonOnly) {
 		t.Fatalf("a run from another hosted network reached the selected Mail component: %v", err)

@@ -80,6 +80,9 @@ type Sidecar struct {
 	agentSubkeyLock sync.Mutex
 	// §16's approval ledger and run store, under their own lock (record_ledger.go).
 	records sidecarRecords
+	// The Sidecars of the networks the daemon that hosts this one hosts beside it (daemon_hosted_beside.go), nil where no
+	// daemon does.
+	hostedBeside atomic.Pointer[func() []*Sidecar]
 	// Pushes the index files the general repos' journals hold (repo_index.go), nil while no host is bound.
 	flushRepoIndex atomic.Pointer[func(ctx context.Context) error]
 	// The network's verified config state, which admission, acts and alarms read (identity_authority.go).
