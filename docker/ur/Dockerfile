@@ -21,6 +21,14 @@
 #
 # Releases are built, signed and pushed by factury (release/UR-IMAGE.md there); never push from a workstation.
 
+# jj's own release for this architecture, at the version of enclave/image/jj.lock (TestEvsJjImagePin): `ur jj setup` and
+# `ur mount add --jj` run the jj on PATH, as git
+FROM scratch AS jj-amd64
+ADD --checksum=sha256:8b9f6a597d9c06a6e12cc4462438ce0b19c8bf493344423f8d66a099601ffd2e https://github.com/jj-vcs/jj/releases/download/v0.48.0/jj-v0.48.0-x86_64-unknown-linux-musl.tar.gz /jj.tar.gz
+FROM scratch AS jj-arm64
+ADD --checksum=sha256:70e76772b37f5ef6bab8f896958b9bff9c9ace880b7219f7ca22a31887603dd9 https://github.com/jj-vcs/jj/releases/download/v0.48.0/jj-v0.48.0-aarch64-unknown-linux-musl.tar.gz /jj.tar.gz
+FROM jj-${TARGETARCH} AS jj
+
 # alpine:3.25, pinned by digest
 FROM alpine@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 ARG TARGETARCH
@@ -29,6 +37,10 @@ RUN apk add --no-cache ca-certificates git \
     && addgroup -S -g 65532 ur \
     && adduser -S -D -H -u 65532 -G ur -h /var/lib/ur -s /sbin/nologin ur \
     && install -d -o 65532 -g 65532 -m 0700 /var/lib/ur
+RUN --mount=type=bind,from=jj,target=/jj install -d /usr/share/licenses/jj \
+    && tar -xzf /jj/jj.tar.gz -C /usr/local/bin ./jj \
+    && tar -xzf /jj/jj.tar.gz -C /usr/share/licenses/jj ./LICENSE \
+    && chown 0:0 /usr/local/bin/jj /usr/share/licenses/jj/LICENSE
 COPY --chmod=0755 linux/${TARGETARCH}/ur /usr/local/bin/ur
 ENV HOME=/var/lib/ur \
     XDG_STATE_HOME=/var/lib

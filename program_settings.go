@@ -175,7 +175,7 @@ func DefaultProgramSettings() *ProgramSettings {
 		EvalDraftCommandCount:      20,
 		EvalTeachTaskCount:         9,
 		TemplateOutputMaxByteCount: 8 * 1024 * 1024,
-		TemplateToolMaxByteCount:   512 * 1024 * 1024,
+		TemplateToolMaxByteCount:   1024 * 1024 * 1024,
 		TemplateMaxByteCount:       1024 * 1024,
 		TemplateGoalMaxCharCount:   1000,
 		TemplateDoneMaxCharCount:   2000,

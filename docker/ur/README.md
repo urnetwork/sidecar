@@ -3,7 +3,9 @@
 The `ur` CLI in a container, so a person or an agent can run it isolated in a
 sandbox instead of installing it (owner, 2026-12-18: "there should be a docker
 option and an install option"). The image is the release's own linux binary,
-`cli/Makefile`'s `make build`, on alpine, run as an unprivileged user.
+`cli/Makefile`'s `make build`, on alpine, run as an unprivileged user. git and jj are beside it: `ur jj setup` and
+`ur mount add --jj` use the jj on `PATH`. The Dockerfile pins jj by digest at the version of `enclave/image/jj.lock`.
+The check tools of program templates aren't here: templates run in the agents' enclave alone.
 
 ```sh
 # the MCP server for a connected harness, state in the named volume "ur"

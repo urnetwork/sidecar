@@ -55,6 +55,18 @@ func TestProgramTemplateTools(t *testing.T) {
 	}
 }
 
+// What a tool says of one tree reads the same from any guest: the check before a change is compared with the one after it.
+func TestProgramTemplateGuestReportNamesNoGuest(t *testing.T) {
+	var reports []string
+	for _, name := range []string{"01", "02"} {
+		guest := &templateGuest{dir: templateGuestRoot + name}
+		reports = append(reports, string(guest.named([]byte("Diff in "+guest.work()+"/src/main.rs:2:\n{\"cwd\":\""+guest.work()+"\",\"tmp\":\""+guest.dir+"/tmp/x\"}"))))
+	}
+	if want := "Diff in src/main.rs:2:\n{\"cwd\":\"/guest/work\",\"tmp\":\"/guest/tmp/x\"}"; reports[0] != want || reports[1] != want {
+		t.Errorf("reports %q, want %q", reports, want)
+	}
+}
+
 // A checkout read back holds plain files and the links it was given, and nothing else.
 func TestProgramTemplateGuestTar(t *testing.T) {
 	read := func(headers ...*tar.Header) (map[string]string, error) {
