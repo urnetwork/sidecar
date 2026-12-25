@@ -78,6 +78,35 @@ func TestApproveShowsSafetyNumber(t *testing.T) {
 	}
 }
 
+// A recovery this device refuses is listed with what ends the refusal: the recovered device's revocation, or for one that
+// admitted no device the undoing of what it changed. One it applied has no such line.
+func TestApproveListsWhatEndsARefusedRecovery(t *testing.T) {
+	recovered := sidecar.NewId()
+	for _, row := range []struct {
+		name      string
+		refused   bool
+		sidecarId *sidecar.Id
+		until     string
+	}{
+		{name: "of a device", refused: true, sidecarId: &recovered, until: "no further until the recovered device is revoked\n"},
+		{name: "of no device", refused: true, until: "no further until what it changed is undone\n"},
+		{name: "applied", sidecarId: &recovered},
+	} {
+		target := &testUrApprovalsTarget{items: []*sidecar.SidecarApprovalItem{{
+			ApprovalId: sidecar.NewId(), Kind: sidecar.SidecarApprovalRecoveryUnseen, SidecarId: row.sidecarId, Position: 41, Refused: row.refused,
+			Decisions: []string{sidecar.SidecarDecisionRevoke, sidecar.SidecarDecisionDeny},
+		}}}
+		cli, stdout, _ := newTestUrCli(startTestControlDaemon(t, target, nil).socketPath)
+		if code := cli.main(t.Context(), []string{"ur", "approve"}); code != urExitOk {
+			t.Fatalf("%s: exit %d", row.name, code)
+		}
+		screen := stdout.String()
+		if strings.Contains(screen, "this device refuses that recovery") != row.refused || !strings.Contains(screen, row.until) {
+			t.Errorf("a refused recovery %s reads %q", row.name, screen)
+		}
+	}
+}
+
 // approvals.decide is a Confirm method: only a confirmed control call runs it, never MCP or an unconfirmed call.
 func TestApprovalsDecideIsConfirmOnly(t *testing.T) {
 	methods := urApproveMethods(&testUrApprovalsTarget{})

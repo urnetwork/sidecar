@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A find over the names of evs repos, held, moved and read again (file_find_evs.go).
+
 import (
 	"errors"
 	"fmt"

@@ -2,6 +2,8 @@
 
 package sidecar_test
 
+// Installs sidecartest's Shielded VM vTPM for the root's internal tests, which import no sidecartest.
+
 import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/sidecartest/shieldedvtpm"

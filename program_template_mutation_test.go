@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The tests a mutation run may keep (program_template_mutation.go).
+
 import (
 	"context"
 	"maps"

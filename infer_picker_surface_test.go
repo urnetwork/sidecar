@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The picker on ur.io's page (infer_picker_surface.go).
+
 import (
 	"encoding/json"
 	"errors"

@@ -179,7 +179,7 @@ func TestProgramImportRoomsWaking(t *testing.T) {
 }
 
 // An import whose enclave answered before and no longer does, or that the broker does not hear from, is shown with its
-// stop alone. It could not be read at all, so its page and every other import's were gone while it ran and was charged.
+// stop alone. It runs and is charged meanwhile, so its page and every other import's stay.
 func TestProgramImportRoomsSilent(t *testing.T) {
 	world := newImportRoomsTestWorld(t)
 	snapshot, _ := world.get()

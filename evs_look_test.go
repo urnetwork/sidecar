@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A person's looks at their settings and agents, which ask evs only for what moved (evs_look.go).
+
 import (
 	"context"
 	"errors"

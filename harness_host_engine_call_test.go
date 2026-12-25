@@ -2,6 +2,8 @@
 
 package sidecar
 
+// Model calls admitted by the host they run on.
+
 import (
 	"context"
 	"testing"
@@ -45,7 +47,7 @@ func TestHarnessHostsConsultRunsBesideItsTurn(t *testing.T) {
 	}
 	sample := testHarnessHostSample(world.clock, Id{1})
 	pool := testHarnessHostPool(t, world.clock, &sample).hosts
-	if err := pool.measure(sample.SidecarId, "model/local-steady-off", 1<<20, 0.1, false); err != nil {
+	if err := pool.measure(sample.SidecarId, "model/local-steady-off", 1024*1024, 0.1, false); err != nil {
 		t.Fatal(err)
 	}
 	world.harness.hosts = pool

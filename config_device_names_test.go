@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The devices' names in the config's names file (config_device_names.go).
+
 import (
 	"bytes"
 	"errors"

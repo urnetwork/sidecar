@@ -2,6 +2,8 @@
 
 package sidecar
 
+// What the program meter keeps of each program's last runs (infer_program_usage.go).
+
 import (
 	"errors"
 	"math"

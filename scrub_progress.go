@@ -33,7 +33,8 @@ type RedactionProgress struct {
 	ReasoningCount int `json:"reasoning_count,omitempty"`
 	// the devices and enclaves that hold that history now
 	DeviceCount int `json:"device_count"`
-	// those that have not confirmed yet
+	// those that have not confirmed yet, or whose part of the search index is still to come; with neither, those that may
+	// rewrite the history, as a device that may not tells it
 	WaitingFor []RedactionHolder `json:"waiting_for,omitempty"`
 	// entries that hold the value and are of a kind no replacement takes, which keep the redaction open: known to the
 	// device that rewrites alone

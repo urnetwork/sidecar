@@ -2,6 +2,8 @@
 
 package sidecar
 
+// One request in two logs, counted once.
+
 import (
 	"testing"
 
