@@ -332,12 +332,15 @@ func (self *daemonEnclaveKeeper) pass(ctx context.Context, identity *SidecarIden
 
 // The witness of one pass, whose claims and answer are this keeper's.
 func (self *daemonEnclaveKeeper) housekeeping(ctx context.Context, live func() bool) context.Context {
-	return context.WithValue(ctx, enclaveHousekeepKey{}, &enclaveHousekeepProof{live: live, claim: self.claim, keeps: self.setKept})
+	return context.WithValue(ctx, enclaveHousekeepKey{}, &enclaveHousekeepProof{live: live, claim: self.claim, release: self.release, keeps: self.setKept})
 }
 
 // Revoke and start are separate effects on one incarnation. Hold an
-// uncertain one for the lifetime of this registration. The host still
-// has to reconcile its durable operation proof across registrations.
+// uncertain one for the lifetime of this registration, and only that:
+// a start that surely started nothing is released, or a refusal of the
+// moment, such as no free machine, would leave the enclave down until ur
+// starts again. The host still has to reconcile its durable operation
+// proof across registrations.
 type daemonEnclaveAttempt struct {
 	target EnclaveLifecycleTarget
 	revoke bool
@@ -370,4 +373,12 @@ func (self *daemonEnclaveKeeper) claim(target EnclaveLifecycleTarget, revoke boo
 	}
 	self.attempts[target.EnclaveId] = old
 	return true
+}
+
+// Gives back target's claimed start. The caller owns passLock, as claim's.
+func (self *daemonEnclaveKeeper) release(target EnclaveLifecycleTarget) {
+	if old, ok := self.attempts[target.EnclaveId]; ok && old.target == target {
+		old.launch = false
+		self.attempts[target.EnclaveId] = old
+	}
 }

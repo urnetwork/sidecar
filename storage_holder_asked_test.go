@@ -11,6 +11,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// The key of a value a test's context carries.
 type storageHolderAskedTestKey struct{}
 
 // A store of holder's whose dials of this test find it, or find it away. The store's own wait until it closes.
@@ -48,7 +49,8 @@ func storageHolderAskedTestDial(t *testing.T, store *storageRemoteStore) error {
 }
 
 // A daemon that has just started has asked its store's holder nothing yet: storage.status says that nobody was asked, and
-// not that the holder is away. From the first dial's end it says what that dial found.
+// not that the holder is away. From the first dial's end it says what that dial found. An app that runs the Sidecar in
+// its own process reads the same of it.
 func TestDaemonStorageStatusSaysThatTheHolderWasNotAskedYet(t *testing.T) {
 	holder := newStorageCurrentRemoteTestHolder(t, http.NotFoundHandler())
 	device := newStorageCurrentRemoteTestDevice(t, holder, nil)
@@ -66,6 +68,9 @@ func TestDaemonStorageStatusSaysThatTheHolderWasNotAskedYet(t *testing.T) {
 		reply, err := callDaemonStorage(t, method, device, &DaemonStorageStatusParams{}, false)
 		if err != nil || reply.Storage == nil || reply.Storage.HolderId == nil || *reply.Storage.HolderId != holder.holderId || reply.Storage.HolderThis {
 			t.Fatalf("status %+v %v", reply, err)
+		}
+		if own := device.StorageStatus(); own.HolderUnasked != reply.Storage.HolderUnasked || own.HolderReachable != reply.Storage.HolderReachable {
+			t.Fatalf("the device's own status %+v, the daemon's %+v", own, reply.Storage)
 		}
 		return reply.Storage
 	}

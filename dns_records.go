@@ -445,12 +445,16 @@ func dnsRecordValuesEqual(recordType string, first string, second string) bool {
 }
 
 // A value the zone would hold less of than it says.
-var ErrDnsRecordValueCut = errors.New("a value holds ; ( or ) outside quotes, where a zone reads them as its own syntax: put the text between quotes")
+var ErrDnsRecordValueCut = errors.New("a value holds a line break, or ; ( or ) outside quotes, where a zone reads them as its own syntax: put the text between quotes on one line")
 
 // ErrDnsRecordValueCut for a value whose presentation form (RFC 1035 §5.1) is not all data: outside quotes and with no
 // escape a ; begins a comment, which drops the rest of the value, and ( and ) go unread. A DKIM key or a DMARC policy
-// copied with no quotes is such a value: a zone would hold v=DKIM1 alone, and a person would have approved the whole.
+// copied with no quotes is such a value: a zone would hold v=DKIM1 alone, and a person would have approved the whole. A
+// line break ends a record wherever it stands, so no zone takes a value with one (dnsservice/wire.go).
 func CheckDnsRecordValue(value string) error {
+	if strings.ContainsAny(value, "\n\r\x00") {
+		return ErrDnsRecordValueCut
+	}
 	quoted := false
 	for index := 0; index < len(value); index += 1 {
 		switch character := value[index]; {
@@ -461,6 +465,41 @@ func CheckDnsRecordValue(value string) error {
 		case !quoted && (character == ';' || character == '(' || character == ')'):
 			return ErrDnsRecordValueCut
 		}
+	}
+	return nil
+}
+
+// A TXT value whose spaces no reader would see.
+var ErrDnsTextValueCut = errors.New("a TXT holds spaces outside quotes, where each word is a string of its own and readers join them with nothing between: put the text between quotes")
+
+// ErrDnsTextValueCut for a TXT value of several strings (RFC 1035 §5.1) of which one has no quotes: v=spf1 -all is the
+// two strings v=spf1 and -all, which every reader joins to v=spf1-all, no SPF record at all. Strings that are each
+// between quotes are written so on purpose, as a key longer than one string holds.
+func CheckDnsTextValue(value string) error {
+	stringCount := 0
+	quoted, inString, bare := false, false, false
+	for index := 0; index < len(value); index += 1 {
+		character := value[index]
+		if !quoted && (character == ' ' || character == '\t') {
+			inString = false
+			continue
+		}
+		if !inString {
+			inString = true
+			stringCount += 1
+		}
+		switch {
+		case character == '"':
+			quoted = !quoted
+		case !quoted:
+			bare = true
+		}
+		if character == '\\' {
+			index += 1
+		}
+	}
+	if bare && 1 < stringCount {
+		return ErrDnsTextValueCut
 	}
 	return nil
 }

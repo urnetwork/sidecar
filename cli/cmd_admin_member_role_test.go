@@ -27,9 +27,12 @@ type testUrMemberRolesTarget struct {
 	changes    []sidecar.MemberRoleMove
 	proposals  []*sidecar.MemberProposal
 	cosigned   []string
+	// the network each call named, by its method
+	networks []string
 }
 
-func (self *testUrMemberRolesTarget) planMemberRole(ctx context.Context, memberId sidecar.Id, role bridge.MemberRole) (*sidecar.MemberRolePlan, error) {
+func (self *testUrMemberRolesTarget) planMemberRole(ctx context.Context, network string, memberId sidecar.Id, role bridge.MemberRole) (*sidecar.MemberRolePlan, error) {
+	self.networks = append(self.networks, urMethodAdminMemberRolePlan+" "+network)
 	if role == bridge.MemberRole_MEMBER_ROLE_MEMBER {
 		return nil, sidecar.ErrMemberRoleSame
 	}
@@ -40,7 +43,8 @@ func (self *testUrMemberRolesTarget) planMemberRole(ctx context.Context, memberI
 	}, nil
 }
 
-func (self *testUrMemberRolesTarget) changeMemberRole(ctx context.Context, memberId sidecar.Id, role bridge.MemberRole, loseInboxes bool) (*sidecar.MemberRoleChange, error) {
+func (self *testUrMemberRolesTarget) changeMemberRole(ctx context.Context, network string, memberId sidecar.Id, role bridge.MemberRole, loseInboxes bool) (*sidecar.MemberRoleChange, error) {
+	self.networks = append(self.networks, urMethodAdminMemberRole+" "+network)
 	self.loses = append(self.loses, loseInboxes)
 	self.changes = append(self.changes, sidecar.MemberRoleMove{MemberId: memberId, NewRole: role})
 	switch {
@@ -52,11 +56,13 @@ func (self *testUrMemberRolesTarget) changeMemberRole(ctx context.Context, membe
 	return &sidecar.MemberRoleChange{Entry: &bridge.AuthPin{Version: 42}}, nil
 }
 
-func (self *testUrMemberRolesTarget) memberProposals(ctx context.Context) ([]*sidecar.MemberProposal, error) {
+func (self *testUrMemberRolesTarget) memberProposals(ctx context.Context, network string) ([]*sidecar.MemberProposal, error) {
+	self.networks = append(self.networks, urMethodAdminMemberProposals+" "+network)
 	return self.proposals, nil
 }
 
-func (self *testUrMemberRolesTarget) cosignMemberProposal(ctx context.Context, proposalId []byte, effect string) (*sidecar.MemberCosign, error) {
+func (self *testUrMemberRolesTarget) cosignMemberProposal(ctx context.Context, network string, proposalId []byte, effect string) (*sidecar.MemberCosign, error) {
+	self.networks = append(self.networks, urMethodAdminMemberCosign+" "+network)
 	self.cosigned = append(self.cosigned, hex.EncodeToString(proposalId)+" "+effect)
 	for _, proposal := range self.proposals {
 		if bytes.Equal(proposal.ProposalId, proposalId) {
@@ -139,14 +145,26 @@ func TestAdminMembersRoleIsHeldForTheAdminInboxsKeys(t *testing.T) {
 		t.Fatalf("a change by a person who read what is lost: exit %d, %v: %s%s", code, target.loses, stdout, stderr)
 	}
 
+	// so does the Team's record, which is no inbox, and the question speaks of the line that names it
+	record := &sidecar.InboxKeys{RepoId: sidecar.NewId(), Record: true, Keys: sidecar.InboxKeysWaiting}
+	target.inboxes = []*sidecar.InboxKeys{record}
+	tty = &testTty{lines: []string{"yes"}}
+	if code := cli.main(t.Context(), words); code != urExitFailed || len(target.changes) != 1 || !strings.Contains(tty.written.String(), record.Notice()) {
+		t.Fatalf("a change held for the Team's record: exit %d, changes %v, shown %q", code, target.changes, tty.written.String())
+	}
+	if code := cli.main(t.Context(), append(words, "--lose-inboxes")); code != urExitOk || !slices.Equal(target.loses, []bool{true, true}) ||
+		!strings.Contains(tty.written.String(), "lose what the lines above name?") {
+		t.Fatalf("a change by a person who read that the record may be lost: exit %d, %v, shown %q", code, target.loses, tty.written.String())
+	}
+
 	// a repo that would lose what was moved into it holds the change as well, and the question speaks of it
 	moved := &sidecar.InboxKeys{RepoId: sidecar.NewId(), Moved: true, Name: "synthetic notes", Keys: sidecar.InboxKeysNobody}
 	target.inboxes = []*sidecar.InboxKeys{moved}
 	tty = &testTty{lines: []string{"yes"}}
-	if code := cli.main(t.Context(), words); code != urExitFailed || len(target.changes) != 1 || !strings.Contains(tty.written.String(), moved.Notice()) {
+	if code := cli.main(t.Context(), words); code != urExitFailed || len(target.changes) != 2 || !strings.Contains(tty.written.String(), moved.Notice()) {
 		t.Fatalf("a change held for a moved repo: exit %d, changes %v, shown %q", code, target.changes, tty.written.String())
 	}
-	if code := cli.main(t.Context(), append(words, "--lose-inboxes")); code != urExitOk || !slices.Equal(target.loses, []bool{true, true}) ||
+	if code := cli.main(t.Context(), append(words, "--lose-inboxes")); code != urExitOk || !slices.Equal(target.loses, []bool{true, true, true}) ||
 		!strings.Contains(tty.written.String(), "lose what the lines above name?") {
 		t.Fatalf("a change by a person who read which repo loses what: exit %d, %v, shown %q", code, target.loses, tty.written.String())
 	}

@@ -45,7 +45,7 @@
      ]
    },
    "hooks": {
-@@ -12,6 +28,140 @@
+@@ -12,6 +28,152 @@
          "matcher": "Edit|Write",
          "hooks": [
            { "type": "command", "command": "/opt/fmt/bin/format-on-save" }
@@ -115,6 +115,18 @@
 +            "type": "command",
 +            "command": "/opt/ur/bin/ur hook claude --required",
 +            "timeout": 75,
++            "onFailure": "block"
++          }
++        ]
++      }
++    ],
++    "PostToolUseFailure": [
++      {
++        "matcher": "*",
++        "hooks": [
++          {
++            "type": "command",
++            "command": "/opt/ur/bin/ur hook claude --required",
 +            "onFailure": "block"
 +          }
 +        ]

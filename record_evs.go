@@ -1001,10 +1001,15 @@ type recordStreamKey struct {
 	writerSidecarId Id
 	// zero for the writer's own stream
 	migrationId Id
+	// the ingester whose merge stream of migrationId the writer vouches for in this ref; zero for a stream
+	vouchedSidecarId Id
 }
 
 // The stream's ref name.
 func (self *recordStreamKey) refName() []byte {
+	if self.vouchedSidecarId != (Id{}) {
+		return recordMergeVouchRefName(self.writerSidecarId, self.migrationId, self.vouchedSidecarId)
+	}
 	if self.migrationId != (Id{}) {
 		return recordMergeStreamRefName(self.writerSidecarId, self.migrationId)
 	}

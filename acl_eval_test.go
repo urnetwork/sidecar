@@ -314,6 +314,38 @@ func TestAclExpiryTakesEffectAtExactlyItsTime(t *testing.T) {
 	}
 }
 
+// A check that a rule allows says when its sidecar's own admission ends, since a stream that stands on the check ends then
+// too, and says nothing for a sidecar whose admission has no end.
+func TestAclDecisionSaysWhenItsSubjectsAdmissionEnds(t *testing.T) {
+	fixture := newAclTestFixture()
+	owner := fixture.member(bridge.MemberRole_MEMBER_ROLE_OWNER)
+	lasting, ending := fixture.device(owner), fixture.device(owner)
+	expires := aclTestNow.Add(time.Hour)
+	fixture.admission(ending).Row.NotAfter = expires.UnixMilli()
+	fixture.rule([]Id{fixture.sidecarAtom(lasting), fixture.sidecarAtom(ending)},
+		[]*protocol.AclTarget{aclSocketRowTarget(false, aclTestTokenPath(4)), {PublicName: "blog"}, {PublicName: "tls/443/blog"}},
+		protocol.AclAction_ACL_ACTION_DIAL, protocol.AclAction_ACL_ACTION_LISTEN, protocol.AclAction_ACL_ACTION_PUBLISH)
+	state := fixture.state(t)
+	for name, check := range map[string]func(subject AclSubject, now time.Time) AclDecision{
+		"dial": func(subject AclSubject, now time.Time) AclDecision {
+			return state.MayDialSocket(subject, aclTestTokenPath(4), now)
+		},
+		"listen": func(subject AclSubject, now time.Time) AclDecision {
+			return state.MayListen(subject, AclSocketName{PublicName: "tls/443/blog"}, now)
+		},
+		"publish": func(subject AclSubject, now time.Time) AclDecision { return state.MayPublish(subject, "blog", now) },
+	} {
+		for sidecarId, want := range map[Id]int64{lasting: 0, ending: expires.UnixMilli()} {
+			if decision := check(AclSidecarSubject(sidecarId), aclTestNow); !decision.Allowed || decision.SubjectExpires != want {
+				t.Errorf("%s: %+v, want its subject's end %d", name, decision, want)
+			}
+		}
+		if decision := check(AclSidecarSubject(ending), expires); decision.Reason != AclReasonExpired {
+			t.Errorf("%s at the end: %+v", name, decision)
+		}
+	}
+}
+
 // autogroup:self reaches the subjects sharing the source's owner or sponsor, and nothing once a tagged
 // source's sponsor is gone.
 func TestAclSelfTargetReachesTheSameOwner(t *testing.T) {

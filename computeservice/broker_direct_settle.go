@@ -11,8 +11,12 @@
 //	             knows (N2): unknown, in progress or finished
 //	unknown      the hold stays until the provider's window and DirectUnknownGrace have passed, then is released at
 //	             no charge
-//	in progress  the hold stays, asked again at the next run; past DirectHashTtl from its nonce, when its hash is
-//	             gone, the call moves to the pending set, so the in-flight index's hour never loses it
+//	in progress  the hold stays, asked again at the next run
+//	unpriced     a finished call whose catalog versions, gamma value or ledger could not be read stands uncharged, and
+//	             the next run asks and prices it again; so does one whose release the ledger did not take
+//	past hash    any call still open DirectHashTtl after its nonce, when its hash is gone, is in the pending set,
+//	             whatever keeps it open, so the in-flight index's hour never loses a call that is owed a charge or a
+//	             release
 //	failing      a lookup that errs leaves the hold pending in {cmpp_<k_p>}, neither charged nor released, and marks
 //	             the provider's lookups failing, so the authorization signs it no new call (capacity); pending calls
 //	             are asked again by nonce at every run
@@ -309,10 +313,12 @@ func (self *computeDirectSettler) computeDirectSettle(ctx context.Context, call 
 		// any, URnetwork's (§10.7)
 		return self.release(ctx, flights, call, networkId, opKey, requestId)
 	}
+	// before anything that can leave the call open, a price or a ledger that does not read among them: what settles or
+	// releases it forgets both places
+	self.keepPastHash(ctx, flights, call, nonceTime, now)
 	adapter, err := self.providers.Reachable(ctx, call.provider)
 	if err != nil {
 		// no adapter here reads the provider: the call stands, and its day's bound releases it
-		self.keepPastHash(ctx, flights, call, nonceTime, now)
 		return self.pendingResult(), nil
 	}
 	usage := (*ComputeUsage)(nil)
@@ -338,7 +344,6 @@ func (self *computeDirectSettler) computeDirectSettle(ctx context.Context, call 
 			}
 			return self.release(ctx, flights, call, networkId, opKey, requestId)
 		case ComputeUsageInProgress:
-			self.keepPastHash(ctx, flights, call, nonceTime, now)
 			return self.pendingResult(), nil
 		case ComputeUsageFinished:
 			usage = looked
@@ -566,7 +571,7 @@ func computeDirectDayKey(hotkey []byte, day string, suffix string) string {
 	return ComputeDirectPendingRedisKey(hotkey) + ":d:" + day + ":" + suffix
 }
 
-// Releases the call at no charge and forgets it.
+// Releases the call at no charge and forgets it, or, where it is charged already, forgets it as one that was served.
 func (self *computeDirectSettler) release(ctx context.Context, flights *computeDirectFlights, call *computeDirectSettleCall, networkId sidecar.Id, opKey sidecar.Id, requestId sidecar.Id) (*computeDirectSettleResult, error) {
 	barrierKey := sidecar.EvsKeyId(opKey)
 	testHookBarrier(BarrierComputeDirectReleaseBefore, barrierKey)
@@ -575,7 +580,19 @@ func (self *computeDirectSettler) release(ctx context.Context, flights *computeD
 	if err != nil {
 		return nil, err
 	}
-	if state == controller.ComputeReleaseSettled {
+	charged := state == controller.ComputeReleaseSettled
+	if state == controller.ComputeReleaseGone {
+		// booked, or released before by a broker that stopped before it forgot the call: the charge tells, and where it
+		// does not read the call stands
+		sidecarId, err := sidecar.ParseId(call.record.SidecarId)
+		if err != nil {
+			return nil, fmt.Errorf("compute direct: a call record names no device")
+		}
+		if charged, err = self.ledger.ChargedTo(ctx, networkId, opKey, sidecarId); err != nil {
+			return nil, err
+		}
+	}
+	if charged {
 		// another delivery settled it first: the charge stands, and this one shows nothing more
 		self.forgetServed(ctx, flights, call, networkId, requestId)
 		return &computeDirectSettleResult{state: protocol.InferSettleState_INFER_SETTLE_STATE_SETTLED}, nil
@@ -593,8 +610,9 @@ func (self *computeDirectSettler) forget(ctx context.Context, flights *computeDi
 // Forgets the call, which was served, everywhere but in its request's pointer, which says so (forgetServed of the
 // flights).
 func (self *computeDirectSettler) forgetServed(ctx context.Context, flights *computeDirectFlights, call *computeDirectSettleCall, networkId sidecar.Id, requestId sidecar.Id) {
-	flights.forgetServed(ctx, call.nonce, networkId, requestId)
-	flights.forgetPending(ctx, call.nonce)
+	if flights.forgetServed(ctx, call.nonce, networkId, requestId) {
+		flights.forgetPending(ctx, call.nonce)
+	}
 }
 
 // Keeps an open call whose hash is gone by nonce in the pending set, past the in-flight index's life.

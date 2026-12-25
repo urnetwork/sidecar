@@ -155,6 +155,9 @@ type AclDecision struct {
 	Rule *protocol.AclRule
 	// For an access-log row or an EvsShare, the position of the entry that carried it (§8.8).
 	At uint64
+	// Where Rule allowed a sidecar, the end of that sidecar's own admission in Unix milliseconds, 0 for one with none: from
+	// then on it is denied whatever end Rule has.
+	SubjectExpires int64
 }
 
 // A refusal.
@@ -516,7 +519,11 @@ func (self *AclState) resourceDecision(subject AclSubject, nowMs int64, action p
 		return aclDeny(resolved.deny)
 	}
 	if rule := self.findResourceRule(&resolved, nowMs, action, match); rule != nil {
-		return aclAllowRule(rule)
+		decision := aclAllowRule(rule)
+		if resolved.sidecar != nil {
+			decision.SubjectExpires = resolved.sidecar.notAfterMs
+		}
+		return decision
 	}
 	return aclDeny(AclReasonNoGrant)
 }

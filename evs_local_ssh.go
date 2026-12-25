@@ -423,9 +423,13 @@ func (self *EvsGitSshFront) commandOf(command string) (string, *EvsMounts, *EvsL
 // Runs service on the mount's bare repository with channel as its stdio, a receive-pack behind a receive session,
 // answering its exit code.
 func (self *EvsGitSshFront) runService(ctx context.Context, channel ssh.Channel, service string, mounts *EvsMounts, mount *EvsLocalRepo, agent string) int {
-	if words := mount.sync.replayForFront(ctx); words != "" {
+	words, refused := mount.sync.replayForFront(ctx)
+	if words != "" {
 		// git shows its user what the far end's stderr says
 		fmt.Fprintln(channel.Stderr(), "ur: "+words)
+	}
+	if refused {
+		return 1
 	}
 	git := mount.git
 	verb := strings.TrimPrefix(service, "git-")

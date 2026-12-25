@@ -2,6 +2,7 @@
 
 package sidecar
 
+// Gives the storage status its answer on the legs that dial stores; the others leave storageStatusHolderAsked nil.
 func init() {
 	storageStatusHolderAsked = func(sidecar *Sidecar, holderId Id) bool {
 		tracker := sidecar.storeTracker()

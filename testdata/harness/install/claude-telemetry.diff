@@ -45,7 +45,7 @@
      ]
    },
    "hooks": {
-@@ -13,8 +29,137 @@
+@@ -13,8 +29,148 @@
          "hooks": [
            { "type": "command", "command": "/opt/fmt/bin/format-on-save" }
          ]
@@ -109,6 +109,17 @@
 +            "type": "command",
 +            "command": "/opt/ur/bin/ur hook claude",
 +            "timeout": 75
++          }
++        ]
++      }
++    ],
++    "PostToolUseFailure": [
++      {
++        "matcher": "*",
++        "hooks": [
++          {
++            "type": "command",
++            "command": "/opt/ur/bin/ur hook claude"
 +          }
 +        ]
 +      }

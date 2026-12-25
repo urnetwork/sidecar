@@ -707,6 +707,10 @@ const (
 	DaemonMethodConnectionsConnect        = "connections.connect"
 	DaemonMethodConnectionsEgress         = "connections.egress"
 	DaemonMethodConnectionsAnswer         = "connections.answer"
+	DaemonMethodConnectionsDisclosures    = "connections.services.disclosures"
+	DaemonMethodConnectionsReplaceLs      = "connections.replace.ls"
+	DaemonMethodConnectionsReplace        = "connections.replace"
+	DaemonMethodConnectionsReplaceDismiss = "connections.replace.dismiss"
 	DaemonNotifyConnectionsConnectBrowser = "connections.connect.browser"
 )
 
@@ -730,15 +734,26 @@ const (
 	DaemonConnectionCodeRedirect     = "redirect_refused"
 )
 
-// connections.ls's and connections.leave.plan's params.
+// connections.ls's, connections.services', connections.leave.plan's and connections.replace.ls's params.
 type DaemonConnectionsParams struct {
 	Network string `json:"network,omitempty"`
 }
 
-// connections.show's and connections.disconnect.plan's params.
+// connections.show's, connections.disconnect.plan's, connections.replace's and connections.replace.dismiss's params.
 type DaemonConnectionLabelParams struct {
 	Network string `json:"network,omitempty"`
 	Label   string `json:"label"`
+}
+
+// connections.services.disclosures's params: the language the app asks the signed disclosures in.
+type DaemonConnectionDisclosuresParams struct {
+	Network string `json:"network,omitempty"`
+	Locale  string `json:"locale,omitempty"`
+}
+
+// connections.replace.dismiss's result: the connection that is no longer offered to replace on this device.
+type DaemonConnectionDismissed struct {
+	Label string `json:"label"`
 }
 
 // connections.disconnect's params: the connection the plan the person confirmed named, the calendar links it listed,
@@ -813,6 +828,8 @@ type DaemonConnectionBrowser struct {
 	RedirectUri string `json:"redirect_uri"`
 	// Unix milliseconds by the daemon's clock, past which the sign-in has ended.
 	ExpiresAtMs int64 `json:"expires_at_ms"`
+	// connections.replace at a provider that ends no single token: where the person removes the app before they sign in.
+	Pages []*ServiceRevocationPage `json:"pages,omitempty"`
 }
 
 // What a completed sign-in made: the connection as it stands, and the features the person chose that stay off for want

@@ -291,7 +291,7 @@ func TestComputeOverrunStopLandsAThrottledBase(t *testing.T) {
 		publisher := &testThrottledBasePublisher{ConfigBasePublisher: writer.args.Publisher, refusals: given.refusals}
 		writer.args.Publisher = publisher
 		actor := &computeNetworkDisclosureActor{writer: writer, state: state, tip: tip, now: core.clock.Now(), repoKeyAt: core.aclRepoKeyAt()}
-		err = core.finishDirectStopped(t.Context(), writer, actor.setDirectStopped(t.Context(), "engy", true))
+		err = core.finishPolicySave(t.Context(), writer, actor.setDirectStopped(t.Context(), "engy", true))
 		if world.ref.prepared != 1 {
 			t.Fatalf("%s: the stop pushed %d heads", given.name, world.ref.prepared)
 		}
@@ -322,7 +322,7 @@ func TestComputeOverrunStopMadeAgainStands(t *testing.T) {
 				t.Fatalf("document %t, edit %d: %v", document, index, err)
 			}
 			actor := &computeNetworkDisclosureActor{writer: writer, state: state, tip: tip, now: core.clock.Now(), repoKeyAt: core.aclRepoKeyAt()}
-			if err := core.finishDirectStopped(t.Context(), writer, actor.setDirectStopped(t.Context(), "engy", stopped)); err != nil {
+			if err := core.finishPolicySave(t.Context(), writer, actor.setDirectStopped(t.Context(), "engy", stopped)); err != nil {
 				t.Fatalf("document %t, edit %d, stopped %t: %v", document, index, stopped, err)
 			}
 			if core.directStopped("engy") != stopped || core.directStopped("saygm") || world.ref.prepared != index/2+1 {
@@ -407,7 +407,7 @@ func TestComputeOverrunKeepLiftsAStopNoBaseCarriedYet(t *testing.T) {
 			return policy.Compute.DirectStopped
 		}
 		actor := &computeNetworkDisclosureActor{writer: writer, state: state, tip: tip, now: core.clock.Now(), repoKeyAt: core.aclRepoKeyAt()}
-		if err := core.finishDirectStopped(t.Context(), writer, actor.setDirectStopped(t.Context(), "engy", true)); !errors.Is(err, limited) ||
+		if err := core.finishPolicySave(t.Context(), writer, actor.setDirectStopped(t.Context(), "engy", true)); !errors.Is(err, limited) ||
 			!slices.Equal(saved(), []string{"engy"}) || core.directStopped("engy") {
 			t.Fatalf("document %t: the stop answered %v, the settings stop %v", document, err, saved())
 		}

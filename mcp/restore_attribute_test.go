@@ -104,6 +104,31 @@ func TestOtherRunAndRestartAreForeign(t *testing.T) {
 	}
 }
 
+// An edit Claude Code says failed is no edit of the run's: what it changed all the same is a tool's change, and nothing
+// is held for it any more.
+func TestFailedEditIsNoAttributedEdit(t *testing.T) {
+	env := newRestoreTestEnv(t)
+	env.write("committed.txt", "one\n")
+	point := env.open()
+	input := map[string]any{"file_path": filepath.Join(env.dir, "committed.txt"), "old_string": "one", "new_string": "two"}
+	env.preToolUse("Edit", "toolu_1", input)
+	env.write("committed.txt", "two\n")
+	payload := env.claudePayload("PostToolUseFailure", "Edit", "toolu_1", input)
+	scan, err := env.points.NoteEvent(context.Background(), env.network, env.networkId, env.runId, env.parse("claude", payload), payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if scan == nil || len(scan.Changes) != 1 || scan.Changes[0].Attribution != RestoreAttributionShell {
+		t.Fatalf("the scan after a failed edit: %+v", scan)
+	}
+	point.stateLock.Lock()
+	held := len(point.holds)
+	point.stateLock.Unlock()
+	if held != 0 {
+		t.Errorf("%d holds left after the call failed", held)
+	}
+}
+
 // restorable(R, p): every change this run's attributed edit, the chain unbroken from an exact base, and the
 // current bytes equal to the last after; each condition failing in turn.
 func TestRestorableFourConditions(t *testing.T) {

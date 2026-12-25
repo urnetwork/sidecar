@@ -10,6 +10,7 @@
 package sidecar
 
 import (
+	"maps"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -170,6 +171,45 @@ func (self *HeadStopState) witness(peerId Id, message headCheckMessage, forked b
 		return nil
 	}
 	return witness
+}
+
+// What a round does about an own device that left its HeadCheck unanswered (rpc_headcheck_wake.go).
+type headStopSummons int
+
+const (
+	// This device needs no witness of it, so it sleeps on.
+	headStopSummonsUnneeded headStopSummons = iota
+	// A witness is needed, and the device was summoned lately.
+	headStopSummonsHeld
+	// It is summoned now.
+	headStopSummonsDue
+)
+
+// Whether the silent own device is summoned for a witness at now, and if so holds the next summons of it for
+// HeadCheckWakeInterval. One is needed once the last consistent witness is HeadCheckWakeAge old, or while a revocation
+// this device signed has been seen by no peer: a device asleep through an ordinary day is left alone, so the one wake an
+// hour api lets it have stays free for a notice to the person (§6.4's Bound).
+func (self *HeadStopState) takeSummons(sidecarId Id, now time.Time) headStopSummons {
+	settings := self.env.Settings
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if len(self.revocations) == 0 && headStopElapsed(self.lastWitnessWithLock(), now) < settings.HeadCheckWakeAge {
+		return headStopSummonsUnneeded
+	}
+	maps.DeleteFunc(self.summonsHolds, func(_ Id, until time.Time) bool { return !clockBeforeEnd(now, until) })
+	if _, held := self.summonsHolds[sidecarId]; held {
+		return headStopSummonsHeld
+	}
+	self.summonsHolds[sidecarId] = now.Add(settings.HeadCheckWakeInterval)
+	return headStopSummonsDue
+}
+
+// The summons asked for at askedAt woke no one, refused or lost: the next may go once api's own hour since is up.
+func (self *HeadStopState) summonsFailed(sidecarId Id, askedAt time.Time) {
+	settings := self.env.Settings
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.summonsHolds[sidecarId] = askedAt.Add(min(settings.WakeInterval, settings.HeadCheckWakeInterval))
 }
 
 // The run loop's part for witnessed_at: the 24 h alarm, once per lapse, re-armed by the next witness. A device that was

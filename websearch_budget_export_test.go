@@ -75,17 +75,22 @@ func VerifySearchRunBudgetForTest(t *testing.T, device *Sidecar) {
 	if err := budget.Hold(t.Context(), NewId(), &loose, none.searchBudgets(), int64(price)); err != nil {
 		t.Fatal(err)
 	}
-	// a search by MCP or from a shell spends the budgets of the run it is bound to, and none where it can't be told which
+	// a search by MCP or from a shell spends the budgets of the run it is bound to, and where it can't be told which run
+	// asks, those that all of the open ones spend: a run's own while a sub-agent of it works, none of two apart
 	asked, other := agent(parent, &HarnessAgentSpec{Budget: capped(.30)}), agent(nil, &HarnessAgentSpec{Budget: capped(.30)})
-	harness.agents = map[Id]*harnessAgent{asked.id: asked, other.id: other}
+	harness.agents = map[Id]*harnessAgent{parent.id: parent, sibling.id: sibling, asked.id: asked, other.id: other}
 	ended := NewId()
 	for _, row := range []struct {
 		runIds []Id
 		want   int
-	}{{runIds: []Id{asked.run.Id()}, want: 2}, {runIds: []Id{ended, other.run.Id()}, want: 1}, {runIds: []Id{ended}}, {runIds: []Id{asked.run.Id(), other.run.Id()}}} {
+	}{{runIds: []Id{asked.run.Id()}, want: 2}, {runIds: []Id{ended, other.run.Id()}, want: 1}, {runIds: []Id{ended}}, {runIds: []Id{asked.run.Id(), other.run.Id()}},
+		{runIds: []Id{asked.run.Id(), parent.run.Id()}, want: 1}, {runIds: []Id{asked.run.Id(), parent.run.Id(), other.run.Id()}}} {
 		if budgets := harness.searchBudgetsOf(row.runIds); len(budgets) != row.want || 0 < row.want && !slices.Contains(row.runIds, budgets[0].SubjectId) {
 			t.Fatalf("a search bound to %v spends %+v", row.runIds, budgets)
 		}
+	}
+	if budgets := harness.searchBudgetsOf([]Id{asked.run.Id(), sibling.run.Id()}); len(budgets) != 1 || budgets[0].SubjectId != parent.run.Id() || budgets[0].CapNanoUsd != testBudgetUsd(.50) {
+		t.Fatalf("a search of one of two sub-agents spends %+v", budgets)
 	}
 	other.closed = true
 	if budgets := harness.searchBudgetsOf([]Id{other.run.Id()}); len(budgets) != 0 {
@@ -97,5 +102,14 @@ func VerifySearchRunBudgetForTest(t *testing.T, device *Sidecar) {
 	}
 	if err := search(agent(nil, &HarnessAgentSpec{laterStep: true, Budget: capped(.21)})); !errors.Is(err, ErrBudgetExceeded) {
 		t.Fatalf("a later step's search spent what the final checks keep: %v", err)
+	}
+	// an agent with a budget of its own for a day spends it on searches as on model calls, a child's among them
+	daily := agent(nil, &HarnessAgentSpec{Budget: &HarnessBudget{Id: NewId(), DayNanoUsd: testBudgetUsd(.30)}})
+	if err := search(agent(daily, &HarnessAgentSpec{})); err != nil {
+		t.Fatal(err)
+	}
+	if err := search(daily); !errors.Is(err, ErrBudgetExceeded) || !strings.Contains(err.Error(), "this agent's budget for the day") ||
+		strings.ContainsAny(err.Error(), "0123456789") {
+		t.Fatalf("a search past its agent's own day: %v", err)
 	}
 }
