@@ -228,7 +228,7 @@ func (self *MailVault) fillLogins(ctx context.Context, query *MailFillQuery) (*M
 		if err != nil {
 			return nil, err
 		}
-		if entry.GetState() != protocol.VaultEntryState_VAULT_ENTRY_LIVE {
+		if entry.GetState() != protocol.VaultEntryState_VAULT_ENTRY_LIVE || entry.GetTrashed() != 0 {
 			continue
 		}
 		var sites []string

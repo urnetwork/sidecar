@@ -93,6 +93,7 @@ type urAclTarget interface {
 	// Answers the saved base's pin and the records the save left out of the head.
 	saveAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, source []byte, digest [32]byte, members map[string]sidecar.Id) (*bridge.AuthPin, []*sidecar.ConfigLeftOutRecord, error)
 	aclLog(hello *sidecar.DaemonHello) ([]sidecar.AclLogEntry, error)
+	aclSource(ctx context.Context, hello *sidecar.DaemonHello, network string) ([]byte, error)
 }
 
 func (self *urDaemonNetwork) testAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, source []byte) (*sidecar.AclPolicyTestReport, error) {
@@ -338,6 +339,20 @@ func urAclMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					return nil, err
 				}
 				return urAclTestReplyOf(report), nil
+			},
+		},
+		{
+			Name: urMethodAclSource,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &urAclSourceParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				source, err := acl.aclSource(ctx, call.Hello, params.Network)
+				if err != nil {
+					return nil, err
+				}
+				return &urAclSourceReply{Source: string(source)}, nil
 			},
 		},
 		{

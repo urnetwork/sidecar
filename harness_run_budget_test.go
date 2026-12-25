@@ -309,7 +309,14 @@ func TestHarnessRunBudgetHoldOutcomes(t *testing.T) {
 	}
 	world.router.script(&harnessScriptedCall{events: []*InferEvent{{Kind: InferEventError, Error: &InferError{
 		Code: InferErrorTeeUnverified, Model: harnessTestModel, Message: "the answer does not open", taken: true}}}})
-	if stop, _ := harnessRunBudgetPrompt(t, agent, log, "no answer that opens"); stop != HarnessStopError ||
+	// it may have been paid, so the run asks before it goes on (decision 1246), and the person ends it
+	harnessPromptIdle(t, agent, "no answer that opens")
+	testLostCallAnswer(t, world, testLostCallAsked(t, log), "stop")
+	stopped, _ := testLostCallEnd(t, log)
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if stopped != HarnessStopLostCall ||
 		budgets.room(runId, capNanoUsd) != capNanoUsd-harnessRunBudgetTestWorstCase || budgets.holds() != 0 {
 		t.Fatalf("a call the broker took: %d left, %d holds", budgets.room(runId, capNanoUsd), budgets.holds())
 	}

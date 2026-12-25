@@ -43,6 +43,8 @@ type testUrFollowWorld struct {
 	following atomic.Pointer[urBridgeDaemon]
 	// each build a follower's standing started, as the daemon's barrier hands it
 	followBuilt chan testUrFollowBuilt
+	// nil where the daemon's devices read each head as it was saved
+	headPolicy atomic.Pointer[testUrHeadPolicy]
 }
 
 // One build a follower's standing started.
@@ -403,6 +405,12 @@ type testUrConfigHeads struct {
 	running *sidecar.Sidecar
 }
 
+// A policy that the daemon's devices alone read, in every head after a config version.
+type testUrHeadPolicy struct {
+	after  uint64
+	source []byte
+}
+
 func (self *testUrConfigHeads) ReadConfigHead(ctx context.Context, version uint64, configHeadSha256 []byte) (*sidecar.ConfigHead, error) {
 	networkId := self.running.NetworkId()
 	if networkId == nil {
@@ -410,7 +418,11 @@ func (self *testUrConfigHeads) ReadConfigHead(ctx context.Context, version uint6
 	}
 	for _, network := range self.world.networks {
 		if network.NetworkId() == *networkId {
-			return network.Heads().ReadConfigHead(ctx, version, configHeadSha256)
+			head, err := network.Heads().ReadConfigHead(ctx, version, configHeadSha256)
+			if policy := self.world.headPolicy.Load(); err == nil && policy != nil && policy.after < version {
+				return head.WithFile(sidecar.ConfigHeadPolicyPath, policy.source)
+			}
+			return head, err
 		}
 	}
 	return nil, sidecar.ErrConfigHeadUnavailable

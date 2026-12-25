@@ -440,6 +440,53 @@ func TestApprovalNoticeRepairedAfterCrashBetweenEntryAndNotice(t *testing.T) {
 	}
 }
 
+// A request, and then its cancel, that waited in the spool while this device was locked: the notice is written, and
+// removed, once the drain sealed them and they landed, not only at the next repair.
+func TestApprovalNoticeOfWhatWaitedInTheSpool(t *testing.T) {
+	world := newTestRecordWorld(t)
+	requester := world.device(true)
+	vault := newTestApprovalNoticeVault()
+	record, notices := testApprovalNoticeRecord(requester, vault)
+	if passed, err := notices.Pass(t.Context()); err != nil || passed.Repaired == nil {
+		t.Fatalf("the first pass, which repairs: %+v, %v", passed, err)
+	}
+	request := testApprovalNoticeRequest(t, world, requester, "198.51.100.7")
+	cancel := requester.cancel(request)
+	// files while the device is locked, unlocks it and lands what the drain seals, then runs one pass
+	afterDrain := func(file func() (*sidecar.RecordEntryRef, error)) *sidecar.ApprovalNoticesPassed {
+		t.Helper()
+		requester.setLocked(true)
+		if ref, err := file(); err != nil || !ref.Spooled {
+			t.Fatalf("filed while locked: %+v, %v", ref, err)
+		}
+		requester.setLocked(false)
+		if err := record.DrainSpool(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := record.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		passed, err := notices.Pass(t.Context())
+		if err != nil || passed.Repaired != nil {
+			t.Fatalf("the pass after the drain: %+v, %v", passed, err)
+		}
+		return passed
+	}
+	if passed := afterDrain(func() (*sidecar.RecordEntryRef, error) { return record.Approvals().FileRequest(request) }); passed.Written != 1 || passed.Owed != 0 {
+		t.Fatalf("the request's notice: %+v", passed)
+	}
+	if notice, file := testApprovalNoticeAt(t, vault, request.ApprovalId()); notice == nil || file.signerId != requester.sidecarId ||
+		sidecar.ApprovalNoticeState(notice.GetState()) != sidecar.ApprovalNoticeStatePending {
+		t.Fatalf("the notice: %+v", notice)
+	}
+	if passed := afterDrain(func() (*sidecar.RecordEntryRef, error) { return record.Approvals().FileWithdrawal(request, cancel) }); passed.Removed != 1 || passed.Owed != 0 {
+		t.Fatalf("the cancelled request's notice: %+v", passed)
+	}
+	if notice, _ := testApprovalNoticeAt(t, vault, request.ApprovalId()); notice != nil {
+		t.Fatal("the notice of a cancelled request stands")
+	}
+}
+
 // A notice no request entry backs, one at a random approval id, and one naming a real request's id but another seq,
 // is ignored by a phone's check and alarmed path_rule once a version; the backed one is listed backed; a second check
 // alarms nothing more, and a new version of an unbacked notice alarms again.

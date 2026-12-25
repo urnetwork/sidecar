@@ -70,6 +70,7 @@ def reorder(page):
                 'Search all of it in an instant. Files are linked to the conversations about them, so you can find one by what was said. All of it is fully encrypted: private to you, and accessible to all your devices, and the models and harnesses you choose.')
     page = page.replace('Private models run in sealed hardware from verified sellers that compete on price; local models are free.',
                         'Private models run in sealed hardware from verified sellers that compete on price. Local models are included, free, and fully run the app’s sandboxes on your own device.')
+    page = once(page, '<h3 data-draft>Private models, verified</h3>', '<h3 data-draft>Private models</h3>')
     page = once(page, '<h3 data-draft>Your files, encrypted</h3>', '<h3 data-draft>Quickly use your data</h3>')
     page = once(page, '<h3 data-draft>Your own private network</h3>', '<h3 data-draft>Your own private cloud</h3>')
     page = once(page, 'Privacy with no bounds. Your own private network: this phone', 'Privacy with no bounds. Your own private cloud: this phone')

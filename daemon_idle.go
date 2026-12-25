@@ -162,8 +162,8 @@ func (self *Daemon) idleAt() (time.Time, bool) {
 }
 
 // Whether something keeps the daemon up: a hosted Sidecar's active component or indexer designation, a socket forward
-// or a live share the daemon holds (daemon_socket.go), a storage job the person started (daemon_storage_migrate.go),
-// an enclave its end would lose, or the host's own rule.
+// or a live share the daemon holds (daemon_socket.go), a storage job the person started (daemon_storage_migrate.go), a
+// move to a Team's storage under way (daemon_storage_move.go), an enclave its end would lose, or the host's own rule.
 func (self *Daemon) busy() bool {
 	for _, network := range self.Sidecars() {
 		if network.Sidecar.Busy() {
@@ -203,5 +203,5 @@ func (self *Daemon) unfinishedEnclaves(after time.Time) bool {
 // The daemon's half of busy, which also keeps the keychain of every network it hosts open (§5.9): each Sidecar answers
 // for its own.
 func (self *Daemon) ownBusy() bool {
-	return self.socketsActive() || self.storageJobsActive() || self.settings.Busy != nil && self.settings.Busy()
+	return self.socketsActive() || self.storageJobsActive() || self.storageMoveOpen() || self.settings.Busy != nil && self.settings.Busy()
 }

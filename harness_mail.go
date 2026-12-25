@@ -238,6 +238,8 @@ type harnessMailListed struct {
 	TlsLabel        string   `json:"tls_label"`
 	// code or link where the message is sign-in mail, its snippet withheld.
 	SignIn string `json:"sign_in,omitempty"`
+	// The address it landed at, in a read's details alone, for the run's card (DESIGN-UI.md Q-UI-147).
+	Address string `json:"address,omitempty"`
 }
 
 // mail_list's result.
@@ -291,6 +293,8 @@ type harnessMailReadOut struct {
 	InvitationUnread bool `json:"invitation_unread,omitempty"`
 	// code or link where the message is sign-in mail, its text withheld.
 	SignIn string `json:"sign_in,omitempty"`
+	// the address it landed at, for the details alone
+	address string
 }
 
 // The reference a result's details carry (§23.11), which the recorder keeps in place of its text.
@@ -546,9 +550,9 @@ func (self *HarnessMailTools) Read(ctx context.Context, env *HarnessMailEnv, raw
 	reference := &harnessMailReferenceOut{RepoId: repoHex, MessageIds: []string{out.Id}, Start: in.Start, MaxChars: maxChars,
 		SignInWithheld: withheld}
 	// for the UI, and the summary card (harness_mail_summary.go): the message as a list names it, its sender, subject,
-	// time and trust, but no flag or label, which a read leaves out
+	// time and trust, and where it landed, but no flag or label, which a read leaves out
 	read := &harnessMailListed{Id: out.Id, Repo: out.Repo, TimeMillis: out.TimeMillis, Labels: []string{}, Trust: out.Trust,
-		TlsLabel: out.TlsLabel, SignIn: out.SignIn}
+		TlsLabel: out.TlsLabel, SignIn: out.SignIn, Address: out.address}
 	for _, header := range out.Headers {
 		switch {
 		case strings.EqualFold(header.Name, "From") && read.From == "":
@@ -617,6 +621,7 @@ func (self *HarnessMailTools) renderAs(ctx context.Context, client *MailClient, 
 		Invitation:       read.Invitation,
 		InvitationUnread: read.InvitationUnread,
 		SignIn:           string(signIn.Class),
+		address:          read.Entry.GetAddress(),
 	}
 	if untrusted {
 		out.Trust = string(MailTrustUntrusted)

@@ -27,9 +27,10 @@ const daemonCallerAncestorDepthCount = 64
 
 // Whether a session may open a keychain that is shut by asking (§5.9): one that a person's app or terminal holds, for
 // whom ur unlock works. The run files, which name each harness exactly, are sealed under that keychain, so here the
-// names decide: a harness under another name passes for the person's own program, as it does for ur unlock. A caller
-// that can't be read may not.
-func (self *Daemon) mayOpenKeychains(hello *DaemonHello) bool {
+// names and the marks of all that started the caller decide (toldProcessAncestors, agentAbove): a harness under another
+// name whose programs carry no mark passes for the person's own program, as it does for ur unlock. A caller that can't
+// be read may not.
+func (self *Daemon) mayOpenKeychains(ctx context.Context, hello *DaemonHello) bool {
 	if hello == nil || hello.Mode != DaemonModeControl || hello.Agent != "" || hello.PeerPid <= 0 {
 		return false
 	}
@@ -37,8 +38,8 @@ func (self *Daemon) mayOpenKeychains(hello *DaemonHello) bool {
 	if processes == nil {
 		processes = SystemProcessTable()
 	}
-	ancestors, err := ProcessAncestors(processes, int(hello.PeerPid), daemonCallerAncestorDepthCount)
-	if err != nil {
+	ancestors, err := toldProcessAncestors(ctx, processes, int(hello.PeerPid), daemonCallerAncestorDepthCount)
+	if err != nil || agentAbove(ctx, ancestors) {
 		return false
 	}
 	return !slices.ContainsFunc(ancestors, func(ancestor *ProcessInfo) bool {
@@ -50,8 +51,8 @@ func (self *Daemon) mayOpenKeychains(hello *DaemonHello) bool {
 }
 
 // Whether the call's session may open a keychain that is shut (Daemon.mayOpenKeychains).
-func (self *DaemonCall) MayOpenKeychain() bool {
-	return self.daemon != nil && self.daemon.mayOpenKeychains(self.Hello)
+func (self *DaemonCall) MayOpenKeychain(ctx context.Context) bool {
+	return self.daemon != nil && self.daemon.mayOpenKeychains(ctx, self.Hello)
 }
 
 // Whether pid has a harness process of one of this network's runs among its ancestors, itself included. True too

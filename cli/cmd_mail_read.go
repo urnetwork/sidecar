@@ -40,7 +40,11 @@ const urMailMessagesUsage = "  ur mail ls [<place>] [--folder=<folder>] [--limit
 	"  ur mail delete <message>... [--undo] [--network=<net>]\n" +
 	"  ur mail block <message> [--unsubscribe] [--network=<net>]\n" +
 	"  ur mail blocked [--json] [--network=<net>]\n" +
-	"  ur mail unblock <sender> [--network=<net>]"
+	"  ur mail unblock <sender> [--network=<net>]\n" +
+	"  ur mail rule [--json] [--network=<net>]\n" +
+	"  ur mail rule on [--keep=<sender>]... [--network=<net>]\n" +
+	"  ur mail rule off [--network=<net>]\n" +
+	"  ur mail keep <sender> [--undo] [--network=<net>]"
 
 // The header fields shown above a message, in this order.
 var urMailHeaderNames = []string{"From", "Sender", "Reply-To", "To", "Cc", "Date", "Subject"}
@@ -64,6 +68,8 @@ func runUrMailMessages(ctx context.Context, cli *urCli, options docopt.Opts) (bo
 		{name: "block", run: runUrMailBlock},
 		{name: "blocked", run: runUrMailBlocked},
 		{name: "unblock", run: runUrMailUnblock},
+		{name: "rule", run: runUrMailRule},
+		{name: "keep", run: runUrMailKeep},
 	} {
 		if options[command.name] == true {
 			return true, command.run(ctx, cli, options)

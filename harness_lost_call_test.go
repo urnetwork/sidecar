@@ -76,10 +76,16 @@ func TestLostCallWaitsForThePerson(t *testing.T) {
 		if pending := world.harness.UiBroker().Pending(agent.Run().Id()); len(pending) != 1 || pending[0].Id != asked.Id {
 			t.Fatalf("%s: the run that was opened asks %+v", code, pending)
 		}
+		before := agent.deadlineSnapshot(world.clock.Now())
 		testLostCallAnswer(t, world, asked, HarnessFailureRetry)
 		again := testLostCallAsked(t, log)
 		if calls := len(router.made()); calls != 2 || again.Id == asked.Id {
 			t.Fatalf("%s: %d calls after one Retry", code, calls)
+		}
+		// the hour a run has by itself was over five days ago: it stood still, and goes on where it was
+		clock := agent.deadlineSnapshot(world.clock.Now())
+		if clock.Phase == "stop" || clock.Paused != 6*24*time.Hour || !clock.Due.Equal(before.Due.Add(clock.Paused)) || clock.BehindMinutes != 0 {
+			t.Fatalf("%s: the run's time after six days is %+v, was %+v", code, clock, before)
 		}
 		testLostCallAnswer(t, world, again, HarnessFailureRetry)
 		if stop, message := testLostCallEnd(t, log); stop != HarnessStopEnded || len(router.made()) != 3 {
@@ -112,7 +118,11 @@ func TestLostCallEndsWhenNobodyComes(t *testing.T) {
 		if err := world.clock.AwaitTimers(t.Context(), 1); err != nil {
 			t.Fatal(err)
 		}
-		world.clock.Advance(test.ends)
+		world.clock.Advance(test.ends - time.Minute)
+		if pending := world.harness.UiBroker().Pending(agent.Run().Id()); len(pending) != 1 {
+			t.Fatalf("a minute before %s: %+v waits", test.ends, pending)
+		}
+		world.clock.Advance(time.Minute)
 		stop, message := testLostCallEnd(t, log)
 		if stop != HarnessStopLostCall || !strings.Contains(message, "may have been charged") || len(router.made()) != 1 {
 			t.Fatalf("after %s: %q, %q, %d calls", test.ends, stop, message, len(router.made()))
@@ -243,12 +253,16 @@ func TestLostSummaryIsNotPaidTwice(t *testing.T) {
 	router := newHarnessScriptedRouter(t, entry)
 	world := newHarnessTestWorld(t, router, nil, nil)
 	agent := world.agent(t, nil).(*harnessAgent)
-	for _, count := range []int{71000, 13000} {
+	say := func(count int) {
+		t.Helper()
 		message := NewHarnessPiUserMessage(strings.Repeat("A", count), nil, world.clock.Now().UnixMilli())
 		if _, err := agent.journalMessage(t.Context(), message, false, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
+	// a summary is prepared from four fifths of the length that needs one
+	say(71000)
+	say(13000)
 	router.script(testLostCall(InferErrorCapacity))
 	if err := agent.compactIfDue(t.Context()); err != nil {
 		t.Fatal(err)
@@ -258,6 +272,7 @@ func TestLostSummaryIsNotPaidTwice(t *testing.T) {
 		t.Fatal("no summary was asked for")
 	}
 	<-pending.done
+	say(20000)
 	for range 3 {
 		if err := agent.compactIfDue(t.Context()); err != nil {
 			t.Fatal(err)

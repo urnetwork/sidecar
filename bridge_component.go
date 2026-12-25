@@ -89,7 +89,7 @@ type BridgeConfigSource interface {
 // One entry of the log as the component hands it to the sink.
 type BridgeConfigEntry struct {
 	N uint64
-	// The AuthEntry as the log keeps it, verbatim.
+	// The AuthEntry as the log keeps it, verbatim. Nil for one past a hold, which brings its denials alone.
 	EntryBytes []byte
 	// The denials it carried as the judge decided them, each held at N.
 	Denials []BridgeDenial
@@ -371,6 +371,9 @@ func NewBridgeComponent(ctx context.Context, args *BridgeComponentArgs) (*Bridge
 			return
 		}
 		read := bridgeConfigEntryOf(log, entry.Pin.GetVersion())
+		if entry.PastHold {
+			read = &BridgeConfigEntry{N: entry.Pin.GetVersion(), Denials: bridgeEffectDenials(entry.Effects), Pure: true}
+		}
 		if read == nil {
 			return
 		}
@@ -600,7 +603,7 @@ func (self *BridgeComponent) catchUp(ctx context.Context) error {
 			// restart is held again before the provider
 			self.revokedThrough = min(self.revokedThrough, decision.StatePin.GetVersion())
 			tip := log.Pin().GetVersion()
-			self.handEntries(self.args.Config.BridgeEntries(self.revokedThrough+1, tip))
+			self.handEntries(append(self.args.Config.BridgeEntries(self.revokedThrough+1, tip), bridgeHeldEntries(log, tip)...))
 			self.compileNow()
 		})
 		if err != nil {
@@ -823,7 +826,7 @@ func (self *BridgeComponent) handEntries(reads []*BridgeConfigEntry) {
 	}
 	entries := [][]byte{}
 	for _, read := range reads {
-		if decision.Pin.GetVersion() < read.N && read.N == decision.Pin.GetVersion()+uint64(len(entries))+1 {
+		if read.EntryBytes != nil && decision.Pin.GetVersion() < read.N && read.N == decision.Pin.GetVersion()+uint64(len(entries))+1 {
 			entries = append(entries, read.EntryBytes)
 		}
 	}
@@ -890,6 +893,38 @@ func bridgeConfigEntryOf(log *ConfigLog, n uint64) *BridgeConfigEntry {
 		read.Denials = append(read.Denials, denial)
 	}
 	return read
+}
+
+// The denials among an entry's effects.
+func bridgeEffectDenials(effects []*SidecarAuthorityEffect) []BridgeDenial {
+	denials := []BridgeDenial{}
+	for _, effect := range effects {
+		if denial, ok := bridgeStatementDenial(effect.Type, effect.Body); ok {
+			denials = append(denials, denial)
+		}
+	}
+	return denials
+}
+
+// The people and devices removed past a hold that log was kept with or stopped at (config_held.go), as entries past its
+// tip that bring their denials alone.
+func bridgeHeldEntries(log *ConfigLog, tip uint64) []*BridgeConfigEntry {
+	held := log.held.Load()
+	if held == nil {
+		return nil
+	}
+	entries := []*BridgeConfigEntry{}
+	for _, removal := range held.removals {
+		if removal.N <= tip {
+			continue
+		}
+		if len(entries) == 0 || entries[len(entries)-1].N != removal.N {
+			entries = append(entries, &BridgeConfigEntry{N: removal.N, Pure: true})
+		}
+		entry := entries[len(entries)-1]
+		entry.Denials = append(entry.Denials, bridgeEffectDenials(configHeldEffects([]configHeldRemoval{removal}))...)
+	}
+	return entries
 }
 
 // The entries a ConfigClient keeps in [from, through], each with its denials, read under its follow lock so its

@@ -1,3 +1,5 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind
+
 // A person's role and the changes of people that wait for a second admin (identity_role_change.go,
 // identity_admin_set_sign.go), on real Sidecars over a log every reader verifies (DESIGN §7.5, §7.9; DESIGN-UI TM6, TM7).
 
@@ -51,6 +53,19 @@ func newTestRoleWorld(t *testing.T, threshold uint32, admins []string, people []
 	return self
 }
 
+// The address the server's member list shows for name.
+func testRoleAddress(name string) string {
+	return name + "@example.com"
+}
+
+func (self *testRoleWorld) addresses() map[sidecar.Id]string {
+	addresses := map[sidecar.Id]string{}
+	for name, memberId := range self.memberIds {
+		addresses[memberId] = testRoleAddress(name)
+	}
+	return addresses
+}
+
 func (self *testRoleWorld) running(name string) *sidecar.Sidecar {
 	return self.hosts[name].Sidecar.Sidecar()
 }
@@ -58,7 +73,7 @@ func (self *testRoleWorld) running(name string) *sidecar.Sidecar {
 func (self *testRoleWorld) plan(signer string, name string, role bridge.MemberRole) *sidecar.SidecarRolePlan {
 	self.t.Helper()
 	self.world.Settle()
-	plan, err := self.running(signer).PlanRoleChange(self.memberIds[name], role)
+	plan, err := self.running(signer).PlanRoleChange(self.memberIds[name], role, testRoleAddress(name))
 	if err != nil {
 		self.t.Fatalf("%s plans %s for %s: %v", signer, role, name, err)
 	}
@@ -69,7 +84,7 @@ func (self *testRoleWorld) plan(signer string, name string, role bridge.MemberRo
 func (self *testRoleWorld) change(signer string, name string, role bridge.MemberRole) *sidecar.SidecarRoleResult {
 	self.t.Helper()
 	plan := self.plan(signer, name, role)
-	result, err := self.running(signer).SignRoleChange(self.admission.Context(), self.memberIds[name], role, plan.Digest, sidecar.SidecarActConfirmed, nil)
+	result, err := self.running(signer).SignRoleChange(self.admission.Context(), self.memberIds[name], role, testRoleAddress(name), plan.Digest, sidecar.SidecarActConfirmed, nil)
 	if err != nil {
 		self.t.Fatalf("%s gives %s to %s: %v", signer, role, name, err)
 	}
@@ -101,7 +116,7 @@ func (self *testRoleWorld) waiting(signer string, proposalId string) *sidecar.Te
 }
 
 func (self *testRoleWorld) cosign(signer string, proposal *sidecar.TeamAccessProposal) error {
-	_, err := self.running(signer).CosignTeamProposal(self.admission.Context(), proposal.ProposalId, proposal.Digest, sidecar.SidecarActConfirmed, nil)
+	_, err := self.running(signer).CosignTeamProposal(self.admission.Context(), proposal.ProposalId, self.addresses(), proposal.Digest, sidecar.SidecarActConfirmed, nil)
 	self.world.Settle()
 	return err
 }
@@ -157,12 +172,12 @@ func TestARoleChangeIsRefused(t *testing.T) {
 		{name: "a member's word", signer: "sam", member: "lin", role: bridge.MemberRole_MEMBER_ROLE_MEMBER, want: sidecar.ErrSidecarApprovalAuthority},
 		{name: "a member's word on a member", signer: "sam", member: "bare", role: bridge.MemberRole_MEMBER_ROLE_AUDITOR, want: sidecar.ErrSidecarApprovalAuthority},
 	} {
-		plan, err := world.running(c.signer).PlanRoleChange(world.memberIds[c.member], c.role)
+		plan, err := world.running(c.signer).PlanRoleChange(world.memberIds[c.member], c.role, testRoleAddress(c.member))
 		if plan != nil || !errors.Is(err, c.want) {
 			t.Errorf("%s: %+v %v, want %v", c.name, plan, err, c.want)
 		}
 		before := world.admission.Tip().GetVersion()
-		if _, err := world.running(c.signer).SignRoleChange(world.admission.Context(), world.memberIds[c.member], c.role, "", sidecar.SidecarActConfirmed, nil); !errors.Is(err, c.want) || world.admission.Tip().GetVersion() != before {
+		if _, err := world.running(c.signer).SignRoleChange(world.admission.Context(), world.memberIds[c.member], c.role, testRoleAddress(c.member), "", sidecar.SidecarActConfirmed, nil); !errors.Is(err, c.want) || world.admission.Tip().GetVersion() != before {
 			t.Errorf("%s: signed: %v", c.name, err)
 		}
 	}
@@ -248,10 +263,10 @@ func TestOnlyTheNewestSetOfRolesIsSigned(t *testing.T) {
 func TestAChangedSetIsReadAgain(t *testing.T) {
 	world := newTestRoleWorld(t, 0, []string{"lin"}, []string{"kim"})
 	plan := world.plan("owner", "kim", bridge.MemberRole_MEMBER_ROLE_ADMIN)
-	if _, err := world.running("owner").SignRoleChange(world.admission.Context(), world.memberIds["kim"], bridge.MemberRole_MEMBER_ROLE_OWNER, plan.Digest, sidecar.SidecarActConfirmed, nil); !errors.Is(err, sidecar.ErrSidecarApprovalChanged) {
+	if _, err := world.running("owner").SignRoleChange(world.admission.Context(), world.memberIds["kim"], bridge.MemberRole_MEMBER_ROLE_OWNER, testRoleAddress("kim"), plan.Digest, sidecar.SidecarActConfirmed, nil); !errors.Is(err, sidecar.ErrSidecarApprovalChanged) {
 		t.Errorf("another role under the digest: %v", err)
 	}
-	if _, err := world.running("owner").SignRoleChange(world.admission.Context(), world.memberIds["kim"], bridge.MemberRole_MEMBER_ROLE_ADMIN, plan.Digest, sidecar.SidecarActMcp, nil); !errors.Is(err, sidecar.ErrSidecarActMode) {
+	if _, err := world.running("owner").SignRoleChange(world.admission.Context(), world.memberIds["kim"], bridge.MemberRole_MEMBER_ROLE_ADMIN, testRoleAddress("kim"), plan.Digest, sidecar.SidecarActMcp, nil); !errors.Is(err, sidecar.ErrSidecarActMode) {
 		t.Errorf("an agent's call: %v", err)
 	}
 
@@ -262,7 +277,7 @@ func TestAChangedSetIsReadAgain(t *testing.T) {
 	plan = world.plan("owner", "kim", bridge.MemberRole_MEMBER_ROLE_ADMIN)
 	prompt := owner.Daemon.PresencePrompt(world.running("owner"))
 	before := world.admission.Tip().GetVersion()
-	_, err := world.running("owner").SignRoleChange(world.admission.Context(), world.memberIds["kim"], bridge.MemberRole_MEMBER_ROLE_ADMIN, plan.Digest, sidecar.SidecarActConfirmed,
+	_, err := world.running("owner").SignRoleChange(world.admission.Context(), world.memberIds["kim"], bridge.MemberRole_MEMBER_ROLE_ADMIN, testRoleAddress("kim"), plan.Digest, sidecar.SidecarActConfirmed,
 		func(countersignedBytes []byte) (*bridge.WebAuthnEvidence, error) {
 			// the other admin makes kim an auditor meanwhile
 			world.change("lin", "kim", bridge.MemberRole_MEMBER_ROLE_AUDITOR)
@@ -273,7 +288,7 @@ func TestAChangedSetIsReadAgain(t *testing.T) {
 	}
 	// with no check at all nothing is signed
 	plan = world.plan("owner", "kim", bridge.MemberRole_MEMBER_ROLE_ADMIN)
-	if _, err := world.running("owner").SignRoleChange(world.admission.Context(), world.memberIds["kim"], bridge.MemberRole_MEMBER_ROLE_ADMIN, plan.Digest, sidecar.SidecarActConfirmed, nil); !errors.Is(err, sidecar.ErrSidecarActPresence) {
+	if _, err := world.running("owner").SignRoleChange(world.admission.Context(), world.memberIds["kim"], bridge.MemberRole_MEMBER_ROLE_ADMIN, testRoleAddress("kim"), plan.Digest, sidecar.SidecarActConfirmed, nil); !errors.Is(err, sidecar.ErrSidecarActPresence) {
 		t.Errorf("no presence check: %v", err)
 	}
 }

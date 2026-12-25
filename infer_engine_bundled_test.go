@@ -7,6 +7,8 @@ package sidecar
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -163,19 +165,45 @@ func TestBundledEngineUnloadWaitsForItsCall(t *testing.T) {
 	if event := <-listener.events; !strings.Contains(event, `"canceled"`) || len(listener.events) != 0 {
 		t.Fatalf("the stopped call told %s and %d more", event, len(listener.events))
 	}
-	deadline := time.After(testInferWait)
-	for !slices.Contains(backend.recorded(), "unload 0") {
-		select {
-		case <-deadline:
-			t.Fatal("the model was never freed")
-		case <-time.After(time.Millisecond):
-		}
+	// a load waits for the free
+	if _, err := host.Load("/models/b", `{"backend":"cpu","max_token_count":1024}`); err != nil {
+		t.Fatal(err)
+	}
+	recorded := backend.recorded()
+	if freed, loaded := slices.Index(recorded, "unload 0"), slices.Index(recorded, "load b"); freed < 0 || loaded < freed {
+		t.Fatalf("the engine did %v", recorded)
 	}
 	if err := host.Generate(handle, request, listener); err != nil {
 		t.Fatal(err)
 	}
 	if event := <-listener.events; !strings.Contains(event, `"error"`) {
 		t.Fatalf("a call on a freed model told %s", event)
+	}
+}
+
+// A model that takes more memory than the system leaves the app isn't loaded: the system would end the app.
+func TestBundledEngineLoadNeedsItsMemory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "model")
+	if err := os.WriteFile(path, make([]byte, 64), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	backend := &testInferEngineBackend{answer: testInferEngineEcho}
+	host, err := newInferBundledHost(&InferBundledHostArgs{LibraryPath: "liblitert-lm.so", MemoryByteCount: 8 * inferGibByteCount}, backend, "ios/arm64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		available int64
+		loads     bool
+	}{{available: 63}, {available: 64, loads: true}, {available: 0, loads: true}} {
+		host.freeMemory = func() int64 { return c.available }
+		_, err := host.Load(path, `{"backend":"cpu","max_token_count":1024}`)
+		if c.loads != (err == nil) || !c.loads && InferErrorCodeOf(err) != InferErrorCapacity {
+			t.Errorf("with %d bytes left the load said %v", c.available, err)
+		}
+	}
+	if recorded := backend.recorded(); len(recorded) != 2 {
+		t.Errorf("the engine did %v", recorded)
 	}
 }
 
