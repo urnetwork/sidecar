@@ -6774,6 +6774,9 @@ queue(r):               QueueFirstDelay after a LOCAL update, then at most once 
    no room              (the store's device at its cap or its disk's reserve): nothing held; pushed again every
                         QueueRetryInterval, a push of the device's write queue (§11.11) as its oldest change, with no
                         attempt left open, so that the removals which make room go past it
+   a deleted repo       nothing held: tried again every QueueRetryInterval, and nothing is built or sent while this
+                        device's verified state has the repo deleted; restored, it takes the push. A shredded one
+                        is a final refusal
    offline              the queue waits for the connection; at reconnect it builds on the generation then current
    an import's helper   a ref under ur/<this sidecar>/import/ takes no client update but its deletion, refused
                         before the journal (`ng <r> import helper`); a deletion is queued as any other
