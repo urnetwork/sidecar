@@ -76,7 +76,11 @@ func goAppNetListenCall(ctx context.Context, run *goAppRun, request *goAppReques
 	}
 	defer listener.Close()
 	open := &goAppOpenName{name: name}
-	defer run.openName(open)()
+	forget, err := run.openName(open)
+	if err != nil {
+		return err
+	}
+	defer forget()
 	if err := request.answer(&wire.ListenResult{}, nil); err != nil {
 		return err
 	}

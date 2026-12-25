@@ -40,14 +40,22 @@ type goAppListener interface {
 	Close() error
 }
 
-// Keeps a name among those the run has open, until the answered function is called.
-func (self *goAppRun) openName(name *goAppOpenName) func() {
-	func() {
+// Keeps a name among those the run has open, until the answered function is called. It refuses one that opened only once
+// the run was over, as where the person took its permission back meanwhile.
+func (self *goAppRun) openName(name *goAppOpenName) (func(), error) {
+	err := func() error {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		if self.ctx.Err() != nil {
+			return errGoAppEnded
+		}
 		self.openNames[name] = true
 		self.lastActive = self.clock.Now()
+		return nil
 	}()
+	if err != nil {
+		return nil, err
+	}
 	self.changed()
 	return func() {
 		func() {
@@ -56,7 +64,7 @@ func (self *goAppRun) openName(name *goAppOpenName) func() {
 			delete(self.openNames, name)
 		}()
 		self.changed()
-	}
+	}, nil
 }
 
 // Hands each visitor of a name to the file, as a stream under the name's own, until the file closes the name or nobody
@@ -201,7 +209,11 @@ func goAppTlsListenCall(ctx context.Context, run *goAppRun, request *goAppReques
 	}
 	defer listener.Close()
 	open := &goAppOpenName{name: name, published: result}
-	defer run.openName(open)()
+	forget, err := run.openName(open)
+	if err != nil {
+		return err
+	}
+	defer forget()
 	answer := &wire.ListenResult{Url: result.Url, Audience: result.Audience}
 	if !result.Expires.IsZero() {
 		answer.ExpiresMillis = result.Expires.UnixMilli()
