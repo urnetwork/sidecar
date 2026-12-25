@@ -9,8 +9,8 @@
 //	branch   main first, then each other branch with a push waiting, at the tip its mount has: one import a branch,
 //	         which a stop resumes. A branch the island's repo has at that tip, or that went on from there while another
 //	         branch waited, is done, one the last push deleted has nothing to bring. An older git or build synced no ref,
-//	         so after a power failure the branch may be gone or stand before its last push: that push's own commit goes
-//	         then
+//	         so after a power failure the branch may be gone or stand before its last push, which may have amended or
+//	         deleted it: that push's own commit goes then, or nothing
 //	stays    a branch the import refuses for good (ErrEvsImportRefused, as where the island's branch went another way or
 //	         keeps files, a step past a push's bounds, git-lfs objects past the store's bound or that neither this device,
 //	         the checkout its mount names included, nor the island holds) and one whose history this mount no longer holds
@@ -64,8 +64,8 @@ func (self *EvsMounts) carryGit(ctx context.Context, islandRepoId Id, records []
 // EvsMounts.carryGit from this mount.
 func (self *EvsLocalRepo) carryGit(ctx context.Context, to *EvsRepo, records []*evsQueueRecord) error {
 	branches := [][]byte{}
-	// each branch's last push that was accepted
-	last := map[string]*evsQueueRecord{}
+	// each branch's pushes that were accepted, in their order
+	accepted := map[string][]*evsQueueGit{}
 	for _, record := range records {
 		if err := self.receiver.settleReserved(ctx, record); err != nil {
 			return err
@@ -74,7 +74,7 @@ func (self *EvsLocalRepo) carryGit(ctx context.Context, to *EvsRepo, records []*
 			branches = append(branches, record.RefName)
 		}
 		if record.Git.Accepted {
-			last[string(record.RefName)] = record
+			accepted[string(record.RefName)] = append(accepted[string(record.RefName)], record.Git)
 		}
 	}
 	// main first: what the others share with it is then there
@@ -83,7 +83,7 @@ func (self *EvsLocalRepo) carryGit(ctx context.Context, to *EvsRepo, records []*
 	}
 	comes := []*evsLeftBranch{}
 	for _, branch := range branches {
-		left, err := self.leftBranch(ctx, branch, last[string(branch)])
+		left, err := self.leftBranch(ctx, branch, accepted[string(branch)])
 		if errors.Is(err, errEvsQueueGitStays) {
 			if abandonErr := self.abandonImport(ctx, to, left); abandonErr != nil {
 				return errors.Join(err, abandonErr)
@@ -243,27 +243,35 @@ type evsLeftBranch struct {
 	tip    *EvsGitOid
 }
 
-// The branch refName as last, its last push that was accepted, left it, nil for none. The queue's record of a push is
+// The branch refName as pushes, those of it that were accepted in their order, left it. The queue's record of a push is
 // durable and git's ref may not be (hardenGit), so a power failure can leave the branch gone, or where it stood before.
 // The branch is answered beside errEvsQueueGitStays too.
-func (self *EvsLocalRepo) leftBranch(ctx context.Context, refName []byte, last *evsQueueRecord) (*evsLeftBranch, error) {
+func (self *EvsLocalRepo) leftBranch(ctx context.Context, refName []byte, pushes []*evsQueueGit) (*evsLeftBranch, error) {
 	name := EvsGitRefOfName(refName)
 	branch := &evsLeftBranch{refName: refName, source: name}
 	tip, err := self.localRef(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	if branch.tip = tip; last == nil {
+	if branch.tip = tip; len(pushes) == 0 {
 		return branch, nil
 	}
-	pushed, err := evsOidOfText(last.Git.New)
+	pushed, err := evsOidOfText(pushes[len(pushes)-1].New)
 	if err != nil {
 		return nil, err
 	}
-	if pushed == nil || evsOidEqual(tip, pushed) {
+	if evsOidEqual(tip, pushed) {
 		return branch, nil
 	}
-	if tip != nil {
+	// one of them took the branch on from here, to a commit that need not descend from this one, or deleted it
+	before := slices.ContainsFunc(pushes, func(push *evsQueueGit) bool { return push.Old == evsOidText(tip) })
+	if pushed == nil {
+		if before {
+			branch.tip = nil
+		}
+		return branch, nil
+	}
+	if tip != nil && !before {
 		// a history that does not read is judged once its fetch failed
 		on, err := self.wentOnFrom(ctx, *pushed, *tip)
 		if err != nil && !evsGitRefused(err) {

@@ -441,6 +441,50 @@ func TestEvsQueueOfALeftDeviceBringsAPushWhoseRefAPowerFailureTookBack(t *testin
 	}
 }
 
+// The same where the last push amended the branch, took a commit off it or deleted it: the ref a power failure took back is
+// what that push found, and neither work of the branch's own nor a branch to bring.
+func TestEvsQueueOfALeftDeviceBringsABranchAsItsLastPushLeftIt(t *testing.T) {
+	for name, last := range map[string]func(left *evsTestLeftPush, dir string) (refspec string, tip *EvsGitOid){
+		"a commit amended": func(left *evsTestLeftPush, dir string) (string, *EvsGitOid) {
+			evsTestGit(t, dir, "reset", "-q", "--soft", "HEAD~1")
+			tip := left.receiver.commit(dir, map[string]string{"edit.txt": "amended"})
+			return "+HEAD:refs/heads/topic", &tip
+		},
+		"a commit taken off": func(left *evsTestLeftPush, _ string) (string, *EvsGitOid) {
+			return "+HEAD~1:refs/heads/topic", &left.tip
+		},
+		"the branch deleted": func(*evsTestLeftPush, string) (string, *EvsGitOid) { return ":refs/heads/topic", nil },
+	} {
+		own, _ := newEvsTestImporter(t)
+		left := newEvsTestLeftPush(t, map[string]string{"edit.txt": "waiting"}, own)
+		left.writer.world.otherRef([]byte("topic"))
+		dir := left.receiver.clone()
+		before := left.receiver.commit(dir, map[string]string{"edit.txt": "on topic"})
+		if output, ok := left.receiver.push(dir, "origin", "HEAD:refs/heads/topic"); !ok {
+			t.Fatal(output)
+		}
+		refspec, tip := last(left, dir)
+		if output, ok := left.receiver.push(dir, "origin", refspec); !ok {
+			t.Fatalf("%s: %s", name, output)
+		}
+		left.leave(t)
+		if err := os.WriteFile(filepath.Join(left.receiver.mount.BareDir, "refs", "heads", "topic"), []byte(before.String()+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if taken, stays, err := left.take(t); err != nil || !taken || stays != 0 {
+			t.Errorf("%s: taken %t, %v, and %d pushes stay", name, taken, err, stays)
+		}
+		_, exported := own.export("topic")
+		stands := (*EvsGitOid)(nil)
+		if 0 < len(exported.Refs) {
+			stands = &exported.Refs[0].Tip
+		}
+		if !evsOidEqual(stands, tip) {
+			t.Errorf("%s: topic stands on the island at %q, want %q", name, evsOidText(stands), evsOidText(tip))
+		}
+	}
+}
+
 // An import that a stop cut off goes on after a power failure took the branch's ref back, and once the ref stands again: the
 // commit is the same, whatever it is fetched by.
 func TestEvsQueueOfALeftDeviceGoesOnWithAnImportByAnotherNameOfItsCommit(t *testing.T) {
