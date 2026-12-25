@@ -40,6 +40,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/docopt/docopt-go"
@@ -295,7 +296,9 @@ type urKeyStoreTarget interface {
 // enrollment takes, which joins the daemon's registry once it has a network. Safe for concurrent use.
 type urDaemonNetwork struct {
 	// the URnetwork app runs this daemon in its own process
-	inApp        bool
+	inApp bool
+	// daemon.end was called (cmd_install_daemon.go)
+	endedForGood atomic.Bool
 	supportLog   sidecar.SupportLogWriter
 	log          sidecar.Logger
 	instance     *sidecar.SidecarInstance
@@ -1086,8 +1089,9 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	}
 	// last, once this daemon has closed all it held: what starts the next where the app is to run in the background
 	var signIn *urDaemonSignIn
+	var network *urDaemonNetwork
 	defer func() {
-		if runErr == nil && ctx.Err() == nil {
+		if runErr == nil && ctx.Err() == nil && !(network != nil && network.endedForGood.Load()) {
 			signIn.ended(ctx)
 		}
 	}()
@@ -1314,7 +1318,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		localInference = startUrLocalInference(ctx, stateDirectory, settings, daemon, log)
 		defer localInference.close()
 	}
-	network := &urDaemonNetwork{inApp: cli.inApp != nil, supportLog: settings.SupportLog, log: log, instance: instance, keyStore: keyStore, daemon: daemon, stop: closeSidecar, tlsSettings: urDesktopTlsSettings(),
+	network = &urDaemonNetwork{inApp: cli.inApp != nil, supportLog: settings.SupportLog, log: log, instance: instance, keyStore: keyStore, daemon: daemon, stop: closeSidecar, tlsSettings: urDesktopTlsSettings(),
 		dnsWatchSettings: sidecar.DefaultDnsWatchComponentSettings(), localInference: localInference, tuning: tunes}
 	if settings.Search.RemoteServe {
 		network.searchBudget, err = sidecar.NewSidecarRemoteBudget(settings.Search, settings.Clock)

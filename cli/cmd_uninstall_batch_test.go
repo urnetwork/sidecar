@@ -145,6 +145,38 @@ func TestUninstallChecklistProjects(t *testing.T) {
 	}
 }
 
+// Without --project too: nobody can go to a folder that is gone, so its install is a row, and one whose folder is there
+// is named and left.
+func TestUninstallChecklistRemovedProject(t *testing.T) {
+	cli, tty, _, state, _ := testInstallBatch(t, "", "yes")
+	peer, missing := t.TempDir(), t.TempDir()
+	for _, dir := range []string{peer, missing} {
+		cli.cwd = func() (string, error) { return dir, nil }
+		if exit := cli.main(t.Context(), []string{"ur", "install", "claude", "--project", "--yes"}); exit != 0 {
+			t.Fatalf("project install %d: %s", exit, cli.stderr)
+		}
+	}
+	if err := os.RemoveAll(missing); err != nil {
+		t.Fatal(err)
+	}
+	kept := testUninstallSnapshot(t, peer)
+	tty.written.Reset()
+	if exit := cli.main(t.Context(), []string{"ur", "uninstall"}); exit != 0 {
+		t.Fatalf("uninstall %d: %s", exit, cli.stderr)
+	}
+	shown := tty.written.String()
+	if !strings.Contains(shown, "cd "+peer+" && ur uninstall --project") || !strings.Contains(shown, missing+" · project gone") || strings.Contains(shown, "cd "+missing) {
+		t.Errorf("shown %q", shown)
+	}
+	if !reflect.DeepEqual(kept, testUninstallSnapshot(t, peer)) {
+		t.Error("the other project changed")
+	}
+	seals, bad, err := mcp.ReadHarnessSeals(state, cli.ingest.HarnessConfigByteCount)
+	if err != nil || bad != 0 || len(seals) != 1 || seals[0].ProjectDirectory != peer {
+		t.Fatalf("remaining installs: %+v, %d, %v", seals, bad, err)
+	}
+}
+
 // The whole removal also takes out the gateway, restores the original default and names
 // the manual grant remedy when no daemon can answer.
 func TestUninstallChecklistGateway(t *testing.T) {

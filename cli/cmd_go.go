@@ -107,6 +107,9 @@ func runUrGo(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		built, err := buildUrGoApp(ctx, cli, &urGoBuildArgs{
 			network: network, folder: folder, addModules: urOptionBool(options, "--add-modules"), offline: urOptionBool(options, "--offline"), quiet: true,
 		})
+		if ctx.Err() != nil {
+			return errUrGoInterrupted
+		}
 		if err != nil {
 			return err
 		}
