@@ -41,6 +41,8 @@ type ServiceSettingsChange struct {
 	MailStrict     *bool
 	RecordCost     *bool
 	RecordRequired *bool
+	// Whether the members' Go apps may join the network (CO-201). Off, those that run reach nothing any more.
+	GoApps *bool
 	// Authorization features to turn on (DESIGN-COMPUTE §16.6): set in the head's auth_features beside those it holds,
 	// never cleared. 0 changes nothing.
 	AuthFeatures AuthFeature
@@ -48,7 +50,7 @@ type ServiceSettingsChange struct {
 
 // Whether the change sets anything.
 func (self *ServiceSettingsChange) empty() bool {
-	return self == nil || (self.MailStrict == nil && self.RecordCost == nil && self.RecordRequired == nil && self.AuthFeatures == 0)
+	return self == nil || (self.MailStrict == nil && self.RecordCost == nil && self.RecordRequired == nil && self.GoApps == nil && self.AuthFeatures == 0)
 }
 
 // settings with the change's fields set: record_cost as its explicit value, on or off, and auth_features' bits added.
@@ -66,6 +68,12 @@ func (self *ServiceSettingsChange) apply(settings *protocol.ServiceSettings) {
 	if self.RecordRequired != nil {
 		settings.RecordRequired = *self.RecordRequired
 	}
+	if self.GoApps != nil {
+		settings.GoApps = protocol.GoAppsMode_GO_APPS_MODE_OFF
+		if *self.GoApps {
+			settings.GoApps = protocol.GoAppsMode_GO_APPS_MODE_ON
+		}
+	}
 }
 
 // Whether sidecarId may sign a ServiceSettings at state, as every reader judges the head's record: an untagged
@@ -74,7 +82,7 @@ func configServiceSettingsSigner(state *ConfigState, sidecarId Id) error {
 	if state == nil {
 		return ErrSidecarActNoAuthority
 	}
-	return configRecordSigner(state, sidecarId, configAdminSignerRole, ErrServiceSettingsSigner)
+	return configRecordSigner(state, sidecarId, configAdminSigns, ErrServiceSettingsSigner)
 }
 
 // The writer the change saves through: ConfigWriter is one.
@@ -121,7 +129,7 @@ func (self *Sidecar) SaveServiceSettings(ctx context.Context, change *ServiceSet
 		return nil, ErrSidecarActMode
 	}
 	if change.empty() {
-		return nil, errors.New("a settings change sets mail_strict, record_cost, record_required or an authorization feature")
+		return nil, errors.New("a settings change sets mail_strict, record_cost, record_required, go_apps or an authorization feature")
 	}
 	authority, ok := self.authority().(*ConfigAuthority)
 	if !ok {

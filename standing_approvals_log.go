@@ -89,11 +89,13 @@ func (self *standingApprovalFact) approval(id string) *StandingApproval {
 
 // Reads the answers to the request, in read order. Every device that writes to the log can file one, and a reader may meet
 // it before the person's own, so the yes that counts is the first that the computer that asked takes too
-// (approvalVerifyDecision). No refusal hides it: at worst the list shows something that was refused. Without such a yes a
-// template has none. Every other kind has a store of its own or asks the log for a cancel alone, so for them the first yes
-// says what is known of it. states is nil while the network's policy can't be read.
+// (approvalVerifyDecision), one of a person it asked before anybody else's. No refusal hides it: at worst the list shows
+// something that was refused. Without such a yes a template has none. Every other kind has a store of its own or asks the
+// log for a cancel alone, so for them the first yes says what is known of it. states is nil while the network's policy
+// can't be read.
 func (self *standingApprovalFact) readDecisions(entries []*RecordReadEntry, states SpendState) {
 	requesterId := recordIdOf(self.request.Request.GetRequesterSidecarId())
+	counted := false
 	for _, entry := range entries {
 		decision, err := ParseStoredApprovalDecision(entry.Body)
 		if err != nil || !decision.Binds(self.request) ||
@@ -105,13 +107,17 @@ func (self *standingApprovalFact) readDecisions(entries []*RecordReadEntry, stat
 			self.unjudged = states == nil
 			continue
 		}
-		if counts || self.decision == nil {
+		asked := counts && slices.ContainsFunc(self.request.Request.GetApprovers(), func(approver []byte) bool {
+			return bytes.Equal(approver, decision.Decision.GetApproverMemberId())
+		})
+		if asked || self.decision == nil || counts && !counted {
 			self.decision, self.decidedMs = decision, entry.Header.Header.GetTimeMillis()
 			self.decidedOn = recordIdOf(entry.Header.Header.GetWriterSidecarId())
 		}
-		if counts {
+		if asked {
 			return
 		}
+		counted = counted || counts
 	}
 }
 

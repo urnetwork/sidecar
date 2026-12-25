@@ -19,9 +19,21 @@ type fileHistory struct {
 	valid func() bool
 }
 
+// The person's own record as one read of it stands: what this device holds, under the retention and the erasures that
+// hold now.
+type fileRecordView struct {
+	logId    Id
+	revision uint64
+	reader   *RecordReader
+	visible  func(kind RecordKind, copy *RecordEntryCopy) bool
+	body     func(kind RecordKind, body []byte) ([]byte, error)
+	// Whether nothing of it has changed since.
+	valid func() bool
+}
+
 // Respect retention per contributing copy, using the same signed time
 // and searchable lifetime as an ordinary record search.
-func (self *Sidecar) fileHistory(ctx context.Context) *fileHistory {
+func (self *Sidecar) fileRecordView(ctx context.Context) *fileRecordView {
 	record, err := self.Record()
 	if err != nil {
 		return nil
@@ -55,7 +67,10 @@ func (self *Sidecar) fileHistory(ctx context.Context) *fileHistory {
 	if log == nil {
 		return nil
 	}
-	history := &fileHistory{valid: func() bool {
+	now := self.clock.Now()
+	return &fileRecordView{logId: vault.logId, revision: revision, reader: reader, body: projection.body, visible: func(kind RecordKind, copy *RecordEntryCopy) bool {
+		return memberSearchCopyVisible(now, retention.settings.Day, policy[kind.Class()], copy)
+	}, valid: func() bool {
 		if !projection.valid() {
 			return false
 		}
@@ -67,36 +82,54 @@ func (self *Sidecar) fileHistory(ctx context.Context) *fileHistory {
 		defer reader.stateLock.Unlock()
 		return reader.logs[vault.logId] == log && log.complete && log.searchRevision == revision
 	}}
+}
+
+// Gives take each readable entry of kinds, with its body as a member may see it. False when the read was cut off.
+func (self *fileRecordView) visit(ctx context.Context, take func(entry *RecordReadEntry, body []byte), kinds ...RecordKind) bool {
+	entries, _ := self.reader.EntriesOfKinds(self.logId, 0, kinds...)
+	for _, entry := range entries {
+		if ctx.Err() != nil {
+			return false
+		}
+		if entry == nil || entry.Header == nil || entry.State != RecordEntryLive || entry.BodyInvalid || entry.BodyGeneric {
+			continue
+		}
+		body, err := self.body(entry.Kind(), entry.Body)
+		if err != nil {
+			return false
+		}
+		take(entry, body)
+	}
+	return true
+}
+
+// The words and links of the person's sessions, nil where the record can't be read.
+func (self *Sidecar) fileHistory(ctx context.Context) *fileHistory {
+	view := self.fileRecordView(ctx)
+	if view == nil {
+		return nil
+	}
 	type streamRun struct {
 		writer Id
 		run    Id
 	}
 	groups := map[streamRun][]*indexRecordEntry{}
-	now := self.clock.Now()
-	entries, _ := reader.EntriesOfKinds(vault.logId, 0, RecordKindSessionEntry, RecordKindToolCall, RecordKindTranscript)
-	for _, entry := range entries {
-		if ctx.Err() != nil {
-			return nil
-		}
-		if entry == nil || entry.Header == nil || entry.State != RecordEntryLive || entry.BodyInvalid || entry.BodyGeneric {
-			continue
-		}
+	if !view.visit(ctx, func(entry *RecordReadEntry, body []byte) {
 		runId, err := IdFromBytes(entry.Header.Header.GetRunId())
 		if err != nil || runId == (Id{}) {
-			continue
-		}
-		body, err := projection.body(entry.Kind(), entry.Body)
-		if err != nil {
-			return nil
+			return
 		}
 		for _, copy := range entry.Copies {
-			if !memberSearchCopyVisible(now, retention.settings.Day, policy[entry.Kind().Class()], copy) {
+			if !view.visible(entry.Kind(), copy) {
 				continue
 			}
 			key := streamRun{writer: copy.StreamSidecarId, run: runId}
 			groups[key] = append(groups[key], &indexRecordEntry{entryId: entry.EntryId, header: entry.Header.Header, path: copy.Path, version: copy.Version, body: body})
 		}
+	}, RecordKindSessionEntry, RecordKindToolCall, RecordKindTranscript) {
+		return nil
 	}
+	history := &fileHistory{valid: view.valid}
 	for key, entries := range groups {
 		turns := indexFileTurns(&indexRunCardArgs{logKind: protocol.RepoKind_REPO_KIND_VAULT, runId: key.run, entries: entries, settings: DefaultIndexRecordSettings(), erasedAtEpoch: func(*indexRecordEntry) bool { return false }})
 		for _, turn := range turns {
@@ -146,7 +179,9 @@ func (self *Sidecar) findFiles(ctx context.Context, args FileFindArgs, repos []*
 			turns = history.turns
 		}
 	}
-	out, err := findFileNames(ctx, args, DefaultFileFindSettings(), now, candidates, turns, tainted)
+	settings := DefaultFileFindSettings()
+	coverage = append(coverage, self.matchFileMail(ctx, args, settings, now, candidates)...)
+	out, err := findFileNames(ctx, args, settings, now, candidates, turns, tainted)
 	if err != nil {
 		return nil, err
 	}

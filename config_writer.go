@@ -4,7 +4,8 @@
 //
 //	fold     folded_through is the previous base's, or the tip when folding, and always the tip once the tail would
 //	         pass 4,096 entries; a fold saves a head holding the entries in (the previous fold, the tip] as records,
-//	         BASE entries included
+//	         BASE entries included. A policy's save folds too where a member or a role changed since the previous fold,
+//	         since a rule that names somebody compiles over the members at the fold
 //	compile  rows = compile(head, L(folded_through)), L the previous base's rows when the fold did not move, else this
 //	         device's state at folded_through, the open proposals and the replay ring with it
 //	verdicts tail_verdicts carries this device's own verdict at every tail position, which it held as a reader
@@ -440,6 +441,8 @@ type configWriterRequest struct {
 	// the first plan saves a head only where the bridge block step changes it (SaveBridgeBlock), answering
 	// ErrConfigWriterNothing otherwise, whatever the fold would do
 	blockOnly bool
+	// the first plan folds through the tip where a member or a role changed since the previous fold (AclSave)
+	members bool
 }
 
 // One publish (DESIGN-DETAILS 5.2.4's WriterPublishBase), planned and signed at each new tip up to PublishAttemptCount
@@ -474,7 +477,8 @@ func (self *ConfigWriter) publishRequest(ctx context.Context, request *configWri
 			}
 			return next.landed, nil
 		}
-		// the head the first plan saved holds its edit and its block, pushed or found there, never made again
+		// the head the first plan saved holds its edit, its block and the fold its members asked for, pushed or found
+		// there, never made again
 		plan, request = next, &configWriterRequest{fold: request.fold, expected: request.expected}
 		signedHeader, err := self.signBase(plan)
 		if err != nil {
@@ -586,6 +590,11 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 		foldedThrough = state.n
 	}
 	foldedThrough = max(foldedThrough, head.FoldedThrough())
+	if base.GetFoldedThrough() < foldedThrough && foldedThrough < base.GetVersion() {
+		// the head was saved with a fold, and a base that doesn't name it landed past that fold: a base folds as far as the
+		// one before it did, or at least through that one
+		foldedThrough = state.n
+	}
 	var records []ConfigFoldRecord
 	var compileRows *ConfigCompileRows
 	var ledgerFold *BridgeLedgerFold
@@ -600,6 +609,17 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 		}
 		if fork := self.args.Client.Fork(); fork != nil {
 			return fmt.Errorf("%w: %w", ErrConfigWriterNotWriter, fork)
+		}
+		if request.members && foldedThrough < state.n {
+			moved, err := log.membersMovedSince(state, foldedThrough)
+			if err != nil {
+				return err
+			}
+			if _, kept := log.keptForFold(head.FoldedThrough()+1, state.n); moved && kept {
+				foldedThrough = state.n
+			} else if moved {
+				self.log.Warningf("[config]%s a policy is saved over the members at %d: the entries through %d are not all kept", state.NetworkId(), foldedThrough, state.n)
+			}
 		}
 		// the ledger at the fold, which can stop it below a body this writer could not open
 		if head.FoldedThrough() < foldedThrough {
@@ -735,6 +755,37 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 	}, nil
 }
 
+// Whether somebody joined or left, or a member's role changed, after foldedThrough: what a base that folds that far
+// compiles its rules without.
+func (self *ConfigLog) membersMovedSince(state *ConfigState, foldedThrough uint64) (bool, error) {
+	rows, folded, err := self.foldSource(state, foldedThrough)
+	if err != nil {
+		return false, err
+	}
+	roles := map[Id]bridge.MemberRole{}
+	if folded != nil {
+		for memberId, member := range folded.members {
+			roles[memberId] = member.GetRole()
+		}
+	}
+	for _, member := range rows.GetMembers() {
+		memberId, err := IdFromBytes(member.GetMemberId())
+		if err != nil {
+			return false, err
+		}
+		roles[memberId] = member.GetRole()
+	}
+	if len(roles) != len(state.members) {
+		return true, nil
+	}
+	for memberId, member := range state.members {
+		if role, held := roles[memberId]; !held || role != member.GetRole() {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // The bridge ledger's fold through foldedThrough over the head being extended, by args.BridgeFold. With none, the fold
 // stops below the first bridge statement it would take, or stays at the head's where §7.9's fold rule does not allow
 // that, and the head's ledger stands: a writer that cannot write the ledger never folds a statement into a head
@@ -822,6 +873,11 @@ func (self *ConfigWriter) signBase(plan *configWriterPlan) ([]byte, error) {
 			Threshold:        plan.threshold,
 			TailVerdicts:     configEncodeTailVerdicts(verdicts),
 		}
+		authFeatures, err := ProjectionHeaderAuthFeatures(plan.rows)
+		if err != nil {
+			return fmt.Errorf("the base's features: %w", err)
+		}
+		header.AuthFeatures = authFeatures
 		// the repos the base's own change shrinks, from this tip and the state the base gives, at this device's clock:
 		// api stamps the entry's time and answers 409 when its own differ, and this re-signs (QD-746)
 		shrunkRepoIds, err := log.BaseShrunkRepoIds(header, plan.rows, self.clock.Now().UnixMilli())

@@ -302,7 +302,8 @@ func testUrGoModuleCli(t *testing.T, proxy *testUrGoProxy) (*urCli, *bytes.Buffe
 	settings := goapp.DefaultBuildSettings()
 	settings.ModuleProxyUrl = "https://example.com"
 	downloads := newUrGoModuleDownloads(&urGoModuleDownloadsArgs{
-		Settings: settings, IdleTimeout: 50 * time.Millisecond,
+		// longer than a busy machine takes between two downloads: the stand-in has one session, which closes once
+		Settings: settings, IdleTimeout: 2 * time.Second,
 		Open: func(ctx context.Context, running *sidecar.Sidecar) (goapp.ModuleSession, error) {
 			proxy.note("open")
 			return proxy.session, nil

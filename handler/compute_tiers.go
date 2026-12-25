@@ -27,6 +27,11 @@ type ComputeNetworkPlanSettings struct {
 	TeamSeatYearNanoUsd  int64
 	// a TiB past the pool of a Team paid by the month
 	TeamTransferTibNanoUsd int64
+	// the bytes stored without credit: the network's own Pro's, 0 while a Pro network can't move its
+	// storage to the service; a compute plan's, which includes Pro; and a Team's for each paid seat
+	ProStorageByteCount      int64
+	ComputeStorageByteCount  int64
+	TeamSeatStorageByteCount int64
 }
 
 // The decided prices (owner decision 922), for tests alone. An answer's prices are the
@@ -41,6 +46,10 @@ func DefaultComputeNetworkPlanSettings() *ComputeNetworkPlanSettings {
 		TeamSeatMonthNanoUsd:   10_000_000_000,
 		TeamSeatYearNanoUsd:    80_000_000_000,
 		TeamTransferTibNanoUsd: 3_000_000_000,
+
+		ProStorageByteCount:      10_000_000_000,
+		ComputeStorageByteCount:  10_000_000_000,
+		TeamSeatStorageByteCount: 10_000_000_000,
 	}
 }
 
@@ -77,6 +86,8 @@ func computeNetworkPlanSettings() *ComputeNetworkPlanSettings {
 type ComputePublicTiers struct {
 	Plans     []*sidecar.ComputePlan  `json:"plans"`
 	PriceList *model.ComputePriceList `json:"price_list"`
+	// The privacy tiers' page as the signed policy has it, for ur.io; left out where it has none.
+	PrivacyTiers *sidecar.ComputePublicModelTiers `json:"privacy_tiers,omitempty"`
 }
 
 // The signed-in seller picker includes every verified retail quote and
@@ -180,7 +191,7 @@ func ComputePublicTiersOf(env operator.Env, ctx context.Context, list *model.Com
 	ledger := model.DefaultComputeLedgerSettings()
 	plans := []*sidecar.ComputePlan{
 		{Plan: "community", Name: "Community"},
-		{Plan: "network_pro", Name: "Pro", MonthNanoUsd: settings.ProMonthNanoUsd, YearNanoUsd: settings.ProYearNanoUsd},
+		{Plan: "network_pro", Name: "Pro", MonthNanoUsd: settings.ProMonthNanoUsd, YearNanoUsd: settings.ProYearNanoUsd, StorageByteCount: settings.ProStorageByteCount},
 	}
 	price := &computeSheetPrice{list: list}
 	for _, product := range sidecar.ComputeStoreProducts(controller.ComputeTierProductSettings(ledger)) {
@@ -191,15 +202,16 @@ func ComputePublicTiersOf(env operator.Env, ctx context.Context, list *model.Com
 		plans = append(plans, &sidecar.ComputePlan{
 			Plan: product.Tier.String(), Name: product.Tier.Name(), Tier: product.Tier.String(),
 			MonthNanoUsd: product.PriceNanoUsd, ComputeCredits: product.ComputeCredits, GrantNanoUsd: grant.GrantNanoUsd,
-			AppStoreProductId: product.ProductId, PlayProductId: product.ProductId,
+			AppStoreProductId: product.ProductId, PlayProductId: product.ProductId, StorageByteCount: settings.ComputeStorageByteCount,
 		})
 	}
 	plans = append(plans, &sidecar.ComputePlan{
 		Plan: "team", Name: "Team", MonthNanoUsd: settings.TeamMonthNanoUsd, YearNanoUsd: settings.TeamYearNanoUsd,
 		IncludedSeats: settings.TeamIncludedSeats, SeatMonthNanoUsd: settings.TeamSeatMonthNanoUsd,
 		SeatYearNanoUsd: settings.TeamSeatYearNanoUsd, TransferTibNanoUsd: settings.TeamTransferTibNanoUsd,
+		StorageByteCount: settings.TeamSeatStorageByteCount,
 	})
-	return &ComputePublicTiers{Plans: plans, PriceList: list}, nil
+	return &ComputePublicTiers{Plans: plans, PriceList: list, PrivacyTiers: list.PrivacyTiers}, nil
 }
 
 // A failed catalog read never publishes a partial or hardcoded list.

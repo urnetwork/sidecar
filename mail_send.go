@@ -1204,6 +1204,7 @@ func (self *MailClient) keepSentCopy(ctx context.Context, store mailStore, sendI
 		PushTimeMillis: nowMillis,
 		ByteCount:      uint64(message.Size()),
 		Parsed:         parsed,
+		Sent:           true,
 	})
 	if err != nil {
 		return err

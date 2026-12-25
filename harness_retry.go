@@ -16,6 +16,8 @@
 //   - a call that may have been paid (InferError.MaybeCharged) is never made again by itself, whatever its code: it goes
 //     straight to the failure choice, where Retry is the person's yes. A lost summary counts as such a call. An answer
 //     that the context is too long says that nothing ran, and what follows it is another, shorter call.
+//   - a call on the device's own model that ended because the person left the phone's app (InferCanceledReasonBackgrounded)
+//     asks nothing: the run settles backgrounded, and the call is made again once the app is back.
 //   - anything else, and a retry or a held wait that ran out, goes to the failure choice (harness_failure.go).
 
 package sidecar
@@ -30,6 +32,12 @@ import (
 // Whether code is one a retry may cure: a provider at capacity, or a transport or engine failure.
 func harnessRetryable(code InferErrorCode) bool {
 	return code == InferErrorCapacity || code == InferErrorEngineFailed
+}
+
+// Whether err is of a call on the device's own model that ended because the person left the app.
+func harnessLeftLocalCall(err error) bool {
+	var failure *InferError
+	return errors.As(err, &failure) && failure.Code == InferErrorCanceled && failure.Reason == InferCanceledReasonBackgrounded
 }
 
 // When retry attempt (1 for the first) goes, from now: RetryBase doubled per attempt on, or the broker's time where it
@@ -90,6 +98,12 @@ func (self *harnessAgent) callWithRecovery(ctx context.Context) (*HarnessPiMessa
 		}
 		if ctx.Err() != nil {
 			return nil, self.aborted()
+		}
+		if harnessLeftLocalCall(failure) {
+			if 0 < retries {
+				self.emit(NewHarnessAutoRetryEndEvent(false, retries, failure.Error()))
+			}
+			return nil, &harnessRunEnd{stopReason: HarnessStopBackgrounded}
 		}
 		if self.run != nil && self.run.schedule != nil {
 			if stop := self.run.schedule.stopPlan(self.currentModel(), failure); stop != nil {
@@ -185,14 +199,25 @@ func (self *harnessAgent) callWithRecovery(ctx context.Context) (*HarnessPiMessa
 }
 
 // Raises the disclosure the router named in an attached run and waits for the person's acknowledgment: true once it
-// landed, false at "Not now"; the run's end where no person is attached, naming the disclosure (§2.8).
+// landed, false at "Not now"; the run's end where no person is attached, naming the disclosure (§2.8). The tiers' page is
+// waited for without one, but in a scheduled run (§59.4).
 func (self *harnessAgent) askDisclosure(ctx context.Context, failure *InferError) (bool, *harnessRunEnd) {
-	if !self.harness.ui.Attached(self.run.Id()) {
+	waits := failure.DisclosureId == ComputeDisclosureIdModelTiers && self.run.schedule == nil
+	if !waits && !self.harness.ui.Attached(self.run.Id()) {
 		return false, &harnessRunEnd{stopReason: HarnessStopDisclosureRequired,
 			errorMessage: fmt.Sprintf("disclosure %s version %d is not acknowledged", failure.DisclosureId, failure.DisclosureVersion)}
 	}
-	_, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{Method: HarnessUiDisclosure,
-		DisclosureId: failure.DisclosureId, DisclosureVersion: failure.DisclosureVersion})
+	var err error
+	ask := func() {
+		_, err = self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{Method: HarnessUiDisclosure,
+			DisclosureId: failure.DisclosureId, DisclosureVersion: failure.DisclosureVersion})
+	}
+	if self.harness.ui.Attached(self.run.Id()) {
+		ask()
+	} else {
+		// other agents work while nobody is here to answer
+		self.yieldWorkSlot(ctx, ask)
+	}
 	switch {
 	case err == nil:
 		return true, nil

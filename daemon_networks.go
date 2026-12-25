@@ -55,6 +55,7 @@ func (self *Daemon) AddSidecar(networkId Id, sidecar *Sidecar) error {
 		return err
 	}
 	self.networkIdSidecars[networkId] = sidecar
+	self.tellHostedWithLock()
 	if sidecar.instance != nil {
 		if self.removeBusyChecks == nil {
 			self.removeBusyChecks = map[Id]func(){}
@@ -69,6 +70,7 @@ func (self *Daemon) RemoveSidecar(networkId Id) *Sidecar {
 	self.stateLock.Lock()
 	sidecar := self.networkIdSidecars[networkId]
 	delete(self.networkIdSidecars, networkId)
+	self.tellHostedWithLock()
 	if remove := self.removeBusyChecks[networkId]; remove != nil {
 		remove()
 		delete(self.removeBusyChecks, networkId)

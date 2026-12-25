@@ -12,7 +12,8 @@
 //	                           destination asked where it offers more than one, then Continue; each clash, one at a time
 //	                           in D-UI-5's order, with only its choices (ST8); moving, its progress from the storage
 //	                           events (ST10); done, with what each clash became, what stayed and the sidecars to admit
-//	                           again (ST11)
+//	                           again (ST11). Where none waits it offers the move to URnetwork that a Team needs
+//	                           (cmd_storage_move.go)
 //	ur storage migrate --resolve=<clash> <choice>
 //	                           one clash answered: a detected clash by its id with keep-both, merge or skip among its
 //	                           choices, or one a repo's run raised by its repo id with retry or skip
@@ -49,6 +50,10 @@ const (
 	urStorageMigrateResume = "resume"
 )
 
+// Until when an export can be restored, as the apps say where one is made: StorageRestoreAloneStatus offers no restore to a
+// network whose storage is on our servers.
+const urStorageExportRestores = "You can restore it only while your network's storage is on your own devices, not once it is on our servers."
+
 // ur storage export: the job started, then its progress each StorageExportPollInterval until it ends.
 func runUrStorageExport(ctx context.Context, cli *urCli, network string, dir string) error {
 	absolute, err := urStorageAbsoluteDir(dir)
@@ -75,7 +80,7 @@ func runUrStorageExport(ctx context.Context, cli *urCli, network string, dir str
 			if 0 < job.KeptByteCount {
 				line += fmt.Sprintf(" (%s written now, %s already there)", urStorageSizeText(job.WrittenByteCount), urStorageSizeText(job.KeptByteCount))
 			}
-			cli.printf("%s\n", line)
+			cli.printf("%s\n%s\n", line, urStorageExportRestores)
 			return nil
 		case sidecar.DaemonStorageExportFailed:
 			if job.Refusal != nil {
@@ -172,6 +177,10 @@ func runUrStorageMigrate(ctx context.Context, cli *urCli, network string, resolv
 type urStorageWizard struct {
 	cli     *urCli
 	network string
+	// the network's plans once read (paid)
+	plans *sidecar.ComputeTiers
+	// what the person has answered and the daemon may still list (urStorageMoveQuestion)
+	answered string
 }
 
 // The migrations the daemon lists, oldest id first.
@@ -202,15 +211,21 @@ func (self *urStorageWizard) get(ctx context.Context, migrationId sidecar.Id) (*
 
 // Sends a confirmed migration act, answering the migration as the act left or took it.
 func (self *urStorageWizard) act(ctx context.Context, method string, params any) (*sidecar.DaemonStorageMigration, error) {
+	migration, err := self.send(ctx, method, params)
+	if err == nil && migration == nil {
+		err = errors.New("the daemon answered no migration")
+	}
+	return migration, err
+}
+
+// act where the daemon may have no migration to answer.
+func (self *urStorageWizard) send(ctx context.Context, method string, params any) (*sidecar.DaemonStorageMigration, error) {
 	reply := &sidecar.DaemonStorageMigrateReply{}
 	if err := self.cli.callDaemon(ctx, method, params, true, reply); err != nil {
 		return nil, err
 	}
 	if reply.Refusal != nil {
 		return nil, urStorageRefusalError(reply.Refusal)
-	}
-	if reply.Migration == nil {
-		return nil, errors.New("the daemon answered no migration")
 	}
 	return reply.Migration, nil
 }
@@ -226,10 +241,9 @@ func (self *urStorageWizard) run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	open := slices.DeleteFunc(slices.Clone(migrations), urStorageMigrationEnded)
+	open := slices.DeleteFunc(slices.Clone(migrations), func(migration *sidecar.DaemonStorageMigration) bool { return !urStorageMigrationOpen(migration) })
 	if len(open) == 0 {
-		self.cli.printf("no migration waits\n")
-		return nil
+		return self.lookForTeam(ctx)
 	}
 	for i, migration := range open {
 		if 1 < len(open) {
@@ -248,6 +262,24 @@ func (self *urStorageWizard) run(ctx context.Context) error {
 func (self *urStorageWizard) walk(ctx context.Context, migration *sidecar.DaemonStorageMigration) (bool, error) {
 	var err error
 	for {
+		switch question := urStorageMoveQuestion(migration); {
+		case urStorageMoveElsewhere(migration) && urStorageMigrationOpen(migration):
+			return false, self.moveElsewhere(ctx, migration)
+		case self.rests(ctx, migration):
+			self.printMove(migration)
+			return false, nil
+		case question != "" && question != self.answered:
+			next, err := self.answerMove(ctx, migration)
+			if err != nil || next == nil {
+				return false, err
+			}
+			migration, self.answered = next, question
+			continue
+		}
+		if migration.LogStep == sidecar.StorageMoveUnpaid {
+			// paid since: looking has the daemon ask at once, and the walk shows what comes of it
+			self.lookAgain(ctx)
+		}
 		if migration.Running {
 			if migration, err = self.follow(ctx, migration.MigrationId); err != nil {
 				return false, err
@@ -263,7 +295,12 @@ func (self *urStorageWizard) walk(ctx context.Context, migration *sidecar.Daemon
 			self.printDone(migration)
 			return true, nil
 		case string(sidecar.SidecarMigrationFailed):
-			return false, fmt.Errorf("the migration failed: %s", migration.Error)
+			if migration.Stage == "" {
+				return false, fmt.Errorf("the migration failed: %s", migration.Error)
+			}
+			self.cli.printf("The move stopped: %s\n%s If it stops again, ur support send reaches URnetwork.\n", urLastingName(migration.Error), urStorageMoveStaysWords)
+			next, err = self.ask(ctx, "Try again?", sidecar.DaemonMethodStorageMigrate,
+				&sidecar.DaemonStorageMigrateParams{Network: self.network, Migration: migration.MigrationId.String()})
 		case string(sidecar.SidecarMigrationPending):
 			next, err = self.start(ctx, migration)
 		case string(sidecar.SidecarMigrationClashed):
@@ -373,22 +410,35 @@ func (self *urStorageWizard) goOn(ctx context.Context, migration *sidecar.Daemon
 		&sidecar.DaemonStorageMigrationParams{Network: self.network, Migration: migration.MigrationId.String()})
 }
 
-// ST10: the migration's progress, printed as it changes, from storage events and its listing, until no act of it runs.
+// ST10: the migration's progress, printed as it changes, from storage events and its listing, until no act of it runs or
+// it waits for the person.
 // Each wait is one events call of at most StorageEventsWait; a gap or a wait that passes reads the listing again.
 func (self *urStorageWizard) follow(ctx context.Context, migrationId sidecar.Id) (*sidecar.DaemonStorageMigration, error) {
 	cursor := &sidecar.DaemonEventsReply{}
 	if err := self.cli.callDaemon(ctx, sidecar.DaemonMethodEvents, &sidecar.DaemonEventsParams{}, false, cursor); err != nil {
 		return nil, err
 	}
-	printed := ""
+	printed, trash := "", ""
 	for {
 		migration, err := self.get(ctx, migrationId)
 		if err != nil {
 			return nil, err
 		}
-		if line := urStorageProgressLine(migration); line != printed {
+		question := urStorageMoveQuestion(migration)
+		if question == "" {
+			self.answered = ""
+		}
+		if question != self.answered || self.rests(ctx, migration) {
+			return migration, nil
+		}
+		// an answer that the move hasn't taken up yet is no news
+		if line := urStorageProgressLine(migration); line != printed && question == "" {
 			self.cli.printf("%s\n", line)
 			printed = line
+		}
+		if line := urStorageMoveTrashLine(migration); line != "" && line != trash {
+			self.cli.printf("%s\n", line)
+			trash = line
 		}
 		if !migration.Running {
 			return migration, nil
@@ -437,8 +487,18 @@ func (self *urStorageWizard) pauseRunning(ctx context.Context) error {
 	}
 	paused := 0
 	for _, migration := range migrations {
-		if migration.State != string(sidecar.SidecarMigrationRunning) {
+		if migration.State != string(sidecar.SidecarMigrationRunning) || migration.LogStep == sidecar.StorageMoveUnpaid {
 			continue
+		}
+		if urStorageMoveElsewhere(migration) {
+			return fmt.Errorf("%s does the moving: pause it there", urStorageMoveDevice(migration))
+		}
+		if migration.LogStep == sidecar.StorageMoveAccount {
+			return errors.New("your settings are moving, which takes about a minute and can't be paused")
+		}
+		switch sidecar.StorageMoveStage(migration.Stage) {
+		case sidecar.StorageMoveStageSwitch, sidecar.StorageMoveStageTogether:
+			return errors.New("this computer is changing over to URnetwork's storage, which can't be paused")
 		}
 		answered, err := self.ask(ctx, fmt.Sprintf("Pause the move from %s? It stops at its next step and resumes where it stopped.",
 			urStorageStoreText(migration.Source)), sidecar.DaemonMethodStoragePause,
@@ -464,6 +524,9 @@ func (self *urStorageWizard) resumePaused(ctx context.Context) error {
 	for _, migration := range migrations {
 		if migration.State != string(sidecar.SidecarMigrationPaused) {
 			continue
+		}
+		if urStorageMoveElsewhere(migration) {
+			return fmt.Errorf("%s does the moving: resume it there", urStorageMoveDevice(migration))
 		}
 		if migration.NeedsReview && !migration.Reviewed {
 			self.cli.printf("a migration waits for the review of what moves: ur storage migrate walks it\n")
@@ -494,6 +557,10 @@ func (self *urStorageWizard) printDone(migration *sidecar.DaemonStorageMigration
 			movedBytes += repo.ByteCount
 		}
 	}
+	if len(migration.Repos) == 0 {
+		// another device did it, and only the sizes are known here
+		moved, movedBytes = migration.RepoCount, migration.ByteCount
+	}
 	destination := "the destination"
 	if migration.Destination != nil {
 		destination = urStorageStoreText(*migration.Destination)
@@ -506,6 +573,15 @@ func (self *urStorageWizard) printDone(migration *sidecar.DaemonStorageMigration
 	}
 	for _, name := range stayed {
 		self.cli.printf("  stays on %s: %s\n", urStorageStoreText(migration.Source), name)
+	}
+	if 0 < migration.KeptByteCount {
+		self.cli.printf("Some of it couldn't be read or compared and stays on this computer (%s).\n", urStorageSizeText(migration.KeptByteCount))
+	}
+	if 0 < len(migration.ReconnectNames) {
+		self.cli.printf("Connect these again: %s\n", urStorageMoveNames(migration.ReconnectNames))
+	}
+	for _, line := range urStorageMoveDeviceLines(migration) {
+		self.cli.printf("%s\n", line)
 	}
 	if 0 < len(migration.Readmit) {
 		self.cli.printf("admit again under %s's settings, from a device that may:\n", destination)
@@ -757,10 +833,18 @@ func urStorageChoiceText(migration *sidecar.DaemonStorageMigration, clash *sidec
 	return choice
 }
 
-// ST10's progress line: the state, the repos and bytes moved of the total, and the repo moving now.
+// ST10's progress line: the state, the repos and bytes moved of the total, and the repo moving now or what the move waits
+// for. The settings' part of a move to URnetwork has no number.
 func urStorageProgressLine(migration *sidecar.DaemonStorageMigration) string {
-	line := fmt.Sprintf("%s: %d of %d repos, %s of %s", migration.State, migration.FinishedRepoCount, len(migration.Repos),
+	if migration.LogStep == sidecar.StorageMoveAccount {
+		return urStorageMoveAccountWords
+	}
+	repoCount := max(len(migration.Repos), migration.RepoCount)
+	line := fmt.Sprintf("%s: %d of %d repos, %s of %s", migration.State, migration.FinishedRepoCount, repoCount,
 		urStorageSizeText(migration.FinishedByteCount), urStorageSizeText(migration.ByteCount))
+	if waits := urStorageMoveWaitsText(migration); waits != "" {
+		return line + ". " + waits
+	}
 	for _, repo := range migration.Repos {
 		if !repo.Finished && repo.Step != "" && repo.Step != string(sidecar.SidecarMigrationStepInventoried) {
 			line += fmt.Sprintf("; now %s, %s", urStorageRepoName(repo), repo.Step)

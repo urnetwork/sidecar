@@ -21,8 +21,8 @@ func attachedRefusalLabel(binary string, rule ComputeModelRule) string {
 	switch rule {
 	case ComputeModelRuleFloor:
 		return "Your team allows models in a TEE or on your device"
-	case ComputeModelRuleTeeOnly:
-		return "TEE only is on"
+	case ComputeModelRuleTier:
+		return "Not private is off"
 	case ComputeModelRuleProvider:
 		if label := attachedDisplayName(binary); label != "" {
 			return "Your team doesn't allow " + label
@@ -37,8 +37,8 @@ func attachedRefusalLabel(binary string, rule ComputeModelRule) string {
 func (self *AttachedModelRefusal) reason() string {
 	label := attachedRefusalLabel(self.binary, self.rule)
 	switch self.rule {
-	case ComputeModelRuleTeeOnly:
-		return label + ". Choose a TEE model or turn TEE only off in Models."
+	case ComputeModelRuleTier:
+		return label + ". Choose a more private model, or turn Not private on in Models."
 	case ComputeModelRuleFloor:
 		return label + ". Choose one of those models."
 	case ComputeModelRuleProvider:
@@ -66,8 +66,8 @@ func (self *ComputeModelGate) allowsAttached(binary string) error {
 		return &ComputeModelRefusedError{Rule: ComputeModelRuleProvider, Reason: "unknown harness"}
 	case self.floor != ComputeLabelNone:
 		return &AttachedModelRefusal{binary: binary, rule: ComputeModelRuleFloor}
-	case self.teeOnly:
-		return &AttachedModelRefusal{binary: binary, rule: ComputeModelRuleTeeOnly}
+	case !slices.Contains(self.tiers, ModelTierNotPrivate):
+		return &AttachedModelRefusal{binary: binary, rule: ComputeModelRuleTier}
 	case !slices.Contains(self.providers, computeEveryProvider) && !slices.Contains(self.providers, selector):
 		return &AttachedModelRefusal{binary: binary, rule: ComputeModelRuleProvider}
 	case self.unreadable || self.allow != nil && !slices.Contains(self.allow, "*") && !slices.Contains(self.allow, "harness:*") && !slices.Contains(self.allow, selector):
@@ -98,8 +98,8 @@ func (self *ComputeModelGate) attachedSelector(model string) error {
 	if self.floor != ComputeLabelNone {
 		return &AttachedModelRefusal{rule: ComputeModelRuleFloor}
 	}
-	if self.teeOnly {
-		return &AttachedModelRefusal{rule: ComputeModelRuleTeeOnly}
+	if !slices.Contains(self.tiers, ModelTierNotPrivate) {
+		return &AttachedModelRefusal{rule: ComputeModelRuleTier}
 	}
 	if rest, ok := strings.CutPrefix(model, "harness/"); ok {
 		if binary, _, ok := strings.Cut(rest, "/"); ok && aclAttachedProvider("harness:"+binary) {

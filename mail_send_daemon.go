@@ -181,6 +181,8 @@ type DaemonMailDomainCheck struct {
 	ExpectedDelayMillis int64 `json:"expected_delay_ms"`
 	// SmtpCheckPrediction's number: 1 ok, 2 too_large, 3 unknown.
 	Prediction uint32 `json:"prediction"`
+	// About what the send uploads from this device, in whole MB, absent for not known (SmtpDomainCheck).
+	UploadByteCount uint64 `json:"upload_byte_count,omitempty"`
 }
 
 // mail.send_result's reply: SmtpSendResult's outcomes, an entry a recipient domain in the order each first appears
@@ -207,6 +209,8 @@ type DaemonMailDomainOutcome struct {
 	UpdateTimeMillis int64 `json:"update_time_ms"`
 	// SmtpTlsLevel's number: 0 for none reached, 1 to 4 for TL1 to TL4.
 	TlsLevel uint32 `json:"tls_level"`
+	// queued, where this device sends it itself: as DaemonMailDomainCheck's, absent for not known.
+	UploadByteCount uint64 `json:"upload_byte_count,omitempty"`
 }
 
 // mail.send's reply: the send, or the approval it waits on.
@@ -489,6 +493,7 @@ func newDaemonMailSendCheckReply(check *SmtpSendCheck) *DaemonMailSendCheckReply
 			CapByteCount:        domain.CapByteCount,
 			ExpectedDelayMillis: max(domain.ExpectedDelay.Milliseconds(), 0),
 			Prediction:          uint32(domain.Prediction),
+			UploadByteCount:     domain.UploadByteCount,
 		})
 	}
 	return reply
@@ -516,6 +521,7 @@ func newDaemonMailSendResultReply(result *SmtpSendResult) *DaemonMailSendResultR
 			RetryAfterMillis: max(outcome.RetryAfter.Milliseconds(), 0),
 			UpdateTimeMillis: updateTimeMillis,
 			TlsLevel:         uint32(outcome.TlsLevel),
+			UploadByteCount:  outcome.UploadByteCount,
 		})
 	}
 	return reply

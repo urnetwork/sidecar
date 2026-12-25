@@ -13,6 +13,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -65,6 +66,8 @@ type EnclaveLaunchReview struct {
 	ReserveNanoUsd    uint64 `json:"reserve_nano_usd"`
 	DisclosureVersion uint32 `json:"disclosure_version"`
 	NeedsDisclosure   bool   `json:"needs_disclosure"`
+	// Its pill (§59.2). A review is refused where that tier is off or the tiers' page isn't accepted.
+	Tier ModelTier `json:"tier,omitempty"`
 }
 
 // Local services provided by the host. Quote must check the current shape, price,
@@ -83,16 +86,22 @@ type EnclaveLifecycleHost interface {
 	DeviceLifecycle() *EnclaveLifecycle
 }
 
-// A sponsor device's review and approval path. Its dependencies are immutable.
+// A sponsor device's review and approval path. Its dependencies are immutable; what is on its way is under starts' lock.
 type EnclaveLauncher struct {
 	device    *Sidecar
 	store     *EnclaveSettingsStore
 	state     func() (*ConfigState, error)
-	check     func(context.Context, string) (*ComputeDisclosureVerdict, error)
+	check     func(ctx context.Context, id string, label string) (*ComputeDisclosureVerdict, error)
 	seal      func(context.Context, *protocol.CanonicalAction, *protocol.CanonicalActionDetail5) (*StoredCanonicalAction, error)
 	host      EnclaveLaunchHost
 	lifecycle *EnclaveLifecycle
 	egress    *EnclaveEgressChoices
+	// The network's credit, and taking back a request nobody answered (enclave_again.go).
+	balance  func(context.Context) (*ComputeBalance, error)
+	withdraw func(approvalId Id) error
+	starts   enclaveStarts
+	// Held while one more enclave is reviewed and its request filed, so that two taps read one another's name and cost.
+	againLock sync.Mutex
 }
 
 var (
@@ -123,8 +132,11 @@ func (self *Sidecar) InstallEnclaveLaunchHost(host EnclaveLaunchHost) (func(), e
 		return nil, err
 	}
 	launch := &EnclaveLauncher{
-		device: self, store: store, state: self.verifiedConfigState, check: check.Check,
-		seal: self.SealActionDetail5, host: host,
+		device: self, store: store, state: self.verifiedConfigState,
+		check: func(ctx context.Context, id string, label string) (*ComputeDisclosureVerdict, error) {
+			return self.enclaveCheck(ctx, check, id, ComputeLabel(label))
+		},
+		seal: self.SealActionDetail5, host: host, balance: self.enclaveBalance, withdraw: self.withdrawEnclaveRequest,
 	}
 	if controls, ok := host.(EnclaveLifecycleHost); ok {
 		lifecycle := controls.DeviceLifecycle()
@@ -477,7 +489,7 @@ func (self *EnclaveLauncher) plan(ctx context.Context, spec EnclaveLaunchSpec, i
 		}
 	}
 	disclosure := "enclave:" + quote.Provider
-	verdict, err := self.check(ctx, disclosure)
+	verdict, err := self.check(ctx, disclosure, review.Label)
 	if err != nil {
 		return nil, err
 	}
@@ -486,6 +498,10 @@ func (self *EnclaveLauncher) plan(ctx context.Context, spec EnclaveLaunchSpec, i
 		(quote.Provider == EnclaveProviderCathedral && verdict.Version < 2) {
 		return nil, &DisclosureRequiredError{Id: disclosure, Scope: ComputeDisclosureScopePerson}
 	}
+	if verdict.Page != nil && !verdict.Covered {
+		return nil, verdict.Required("")
+	}
+	review.Tier = verdict.tier
 	// The previous version's grace does not cover a fresh launch.
 	review.DisclosureVersion = verdict.Version
 	review.NeedsDisclosure = !verdict.Covered || verdict.Acknowledged < verdict.Version
@@ -500,7 +516,7 @@ func (self *EnclaveLauncher) recheck(ctx context.Context, spec EnclaveLaunchSpec
 		return err
 	}
 	if current.NeedsDisclosure {
-		return ErrDisclosureRequired
+		return &DisclosureRequiredError{Id: "enclave:" + current.Provider, Version: current.DisclosureVersion, Scope: ComputeDisclosureScopePerson}
 	}
 	reviewed.NeedsDisclosure = false
 	if *current != reviewed {
@@ -540,10 +556,37 @@ func (self *EnclaveLauncher) Launch(ctx context.Context, spec EnclaveLaunchSpec,
 		choice := *spec.ReserveMonth
 		spec.ReserveMonth = &choice
 	}
+	return self.launch(ctx, spec, reviewed, nil)
+}
+
+// Launch for a person's confirmed act. guard, nil for none, must hold too once the approval is there. A new enclave is
+// among starts until its settings file holds it.
+func (self *EnclaveLauncher) launch(ctx context.Context, spec EnclaveLaunchSpec, reviewed EnclaveLaunchReview, guard func(context.Context) error) error {
+	if self == nil || self.seal == nil {
+		return ErrSidecarGateDenied
+	}
 	if err := self.recheck(ctx, spec, reviewed); err != nil {
 		return err
 	}
 	reviewed.NeedsDisclosure = false
+	if spec.StartId != (Id{}) {
+		return self.approveAndRun(ctx, spec, reviewed, guard)
+	}
+	self.starts.add(reviewed, self.device.clock.Now().UnixMilli())
+	err := self.approveAndRun(ctx, spec, reviewed, guard)
+	form := ""
+	if start, ok := self.starts.get(reviewed.EnclaveId); err != nil && ok && start.state == EnclaveStartRequested && guard != nil {
+		// what the next tap does, where the terms are why this one was refused
+		if offer, _, _, offerErr := self.again(ctx, reviewed.EnclaveId); offerErr == nil {
+			form = offer.Form
+		}
+	}
+	self.starts.end(reviewed.EnclaveId, err, form, self.device.clock.Now().UnixMilli())
+	return err
+}
+
+// Files the request, waits for the person's decision and runs the effect under it.
+func (self *EnclaveLauncher) approveAndRun(ctx context.Context, spec EnclaveLaunchSpec, reviewed EnclaveLaunchReview, guard func(context.Context) error) error {
 	clear, detail, err := reviewed.actionFields()
 	if err != nil {
 		return err
@@ -563,7 +606,7 @@ func (self *EnclaveLauncher) Launch(ctx context.Context, spec EnclaveLaunchSpec,
 	if decision == nil {
 		return ErrSidecarGateDenied
 	}
-	action.Effect = &enclaveLaunchEffect{launch: self, spec: spec, review: reviewed, canonical: bytes.Clone(stored.Bytes)}
+	action.Effect = &enclaveLaunchEffect{launch: self, spec: spec, review: reviewed, canonical: bytes.Clone(stored.Bytes), person: true, guard: guard}
 	if err := self.device.Authorize(ctx, action, decision); err != nil {
 		return err
 	}
@@ -579,6 +622,10 @@ type enclaveLaunchEffect struct {
 	spec      EnclaveLaunchSpec
 	review    EnclaveLaunchReview
 	canonical []byte
+	// Whether a person confirmed it on the page that showed these terms, which its file then keeps for the next one.
+	person bool
+	// What else must hold at the moment of the act, nil for nothing.
+	guard func(context.Context) error
 }
 
 // Repricing, relabeling and a raced start all leave the effect undone. Only
@@ -600,6 +647,15 @@ func (self *enclaveLaunchEffect) Run(ctx context.Context, effectKey []byte) ([]b
 	reserve, err := EnclaveReserveChoice(fields, self.review.HourNanoUsd)
 	if err != nil || reserve != self.review.ReserveMonth || fields.GetReserveNanoUsd() != self.review.ReserveNanoUsd {
 		return nil, errors.Join(ErrSidecarEffectNotDone, ErrEnclaveLaunchChanged)
+	}
+	if self.guard != nil {
+		if err := self.guard(ctx); err != nil {
+			return nil, errors.Join(ErrSidecarEffectNotDone, err)
+		}
+	}
+	if self.person {
+		ctx = context.WithValue(ctx, enclaveAcceptedContextKey{}, true)
+		self.launch.starts.update(self.review.EnclaveId, func(start *enclaveStart) { start.state = EnclaveStartCreating })
 	}
 	return self.launch.host.Run(ctx, self.review, bytes.Clone(self.canonical), bytes.Clone(effectKey))
 }

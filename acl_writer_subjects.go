@@ -63,6 +63,7 @@ type aclWriterHeld struct {
 	clients map[Id]Id
 }
 
+// Reads whom the head's policy names now, by its own table, without those who left.
 func newAclWriterHeld(state *ConfigState, head *ConfigHead) (*aclWriterHeld, error) {
 	resolve := &protocol.ConfigResolution{}
 	if err := aclSaveDecode(head, ConfigHeadResolvePath, resolve); err != nil {

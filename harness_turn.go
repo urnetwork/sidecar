@@ -558,6 +558,13 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				var end *harnessRunEnd
 				message, end = self.respond(ctx)
 				if end != nil {
+					if end.stopReason == HarnessStopBackgrounded && self.harness.trialSettings == nil {
+						// the app left before the call or under it, and nothing of it is kept: Resume starts the turn again from here.
+						// A trial has no app to come back to: it ends, and its tuning makes it again
+						if err := self.pause(ctx, nil, nil, nil, turnCount-1, nil, nil); err != errHarnessBackgrounded {
+							return self.aborted()
+						}
+					}
 					return end
 				}
 				*newMessages = append(*newMessages, message)
@@ -758,6 +765,7 @@ type harnessStream struct {
 	model        string
 	provider     string
 	label        ComputeLabel
+	tier         ModelTier
 	maxOutput    int64
 	blocks       []*harnessStreamBlock
 	toolIndexes  map[string]int
@@ -928,7 +936,11 @@ func (self *harnessStream) take(event *InferEvent) {
 		self.actualUsage = usage
 	case InferEventAttestation:
 		if !self.silent {
-			self.agent.emit(NewHarnessAttestationEvent(self.model, self.label, event.Attest))
+			holder := event.Attest.GetHolder()
+			if holder == inferTeeAnonymous {
+				holder = ""
+			}
+			self.agent.emit(NewHarnessAttestationEvent(self.model, self.label, event.Attest).withTier(self.tier, self.provider, holder))
 		}
 	}
 }
@@ -1086,7 +1098,7 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 		maxOutput = resolution.Entry.MaxOutput
 	}
 	stream := &harnessStream{agent: self, receipt: receipt, model: model, provider: resolution.Entry.Provider, label: resolution.Entry.Label,
-		maxOutput: maxOutput, toolIndexes: map[string]int{}}
+		tier: resolution.Entry.modelTier(), maxOutput: maxOutput, toolIndexes: map[string]int{}}
 	// Until ownership passes to runTools, failed calls must join and record reads they started.
 	defer func() {
 		for _, read := range stream.earlyReads {
@@ -1302,6 +1314,9 @@ func (self *harnessAgent) respond(ctx context.Context) (*HarnessPiMessage, *harn
 				self.lostSummary = nil
 			}
 			continue
+		}
+		if harnessLeftLocalCall(err) {
+			return nil, &harnessRunEnd{stopReason: HarnessStopBackgrounded}
 		}
 		return nil, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: fmt.Sprintf("compaction failed: %v", err)}
 	}

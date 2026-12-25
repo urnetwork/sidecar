@@ -64,8 +64,8 @@ func (self *harnessAgent) deadlineMeter(at time.Time) *HarnessDeadlineMeter {
 	if reading.Revision == 0 || reading.Due.IsZero() {
 		return nil
 	}
-	meter := &HarnessDeadlineMeter{Used: int(max(0, at.Sub(reading.Requested)) / time.Minute),
-		Window: harnessDueMinutes(reading.Due.Sub(reading.Requested)), Phase: reading.Phase,
+	meter := &HarnessDeadlineMeter{Used: int(max(0, at.Sub(reading.began())) / time.Minute),
+		Window: harnessDueMinutes(reading.Due.Sub(reading.began())), Phase: reading.Phase,
 		Tier: reading.Tier, PhaseOnly: self.controls.DeadlineClock == "phase"}
 	switch reading.Phase {
 	case "first pass", "Overdue":
@@ -73,7 +73,7 @@ func (self *harnessAgent) deadlineMeter(at time.Time) *HarnessDeadlineMeter {
 		meter.Remaining, meter.Behind = reading.RemainingMinutes, reading.BehindMinutes
 	case "later":
 		meter.Checked, meter.Total = reading.LaterKept, reading.LaterCount
-		meter.Delivered = int(max(0, reading.FirstReady.Sub(reading.Requested)) / time.Minute)
+		meter.Delivered = int(max(0, reading.FirstReady.Sub(reading.began())) / time.Minute)
 	}
 	return meter
 }
@@ -112,7 +112,7 @@ func (self *harnessAgent) deadlineGrace(reading HarnessDeadline) time.Time {
 	if reading.Stopped || !reading.GraceEnd.IsZero() || !reading.FirstReady.IsZero() || reading.Due.IsZero() {
 		return time.Time{}
 	}
-	grace := reading.Due.Sub(reading.Requested) / 100 * time.Duration(settings.GracePercent)
+	grace := reading.Due.Sub(reading.began()) / 100 * time.Duration(settings.GracePercent)
 	if grace <= 0 || self.parent != nil {
 		return time.Time{}
 	}
@@ -200,7 +200,7 @@ func (self *harnessAgent) deadlineSteer(at time.Time) string {
 	if weak || !self.controls.DeadlineReminders.enabled(true) || !reading.FirstReady.IsZero() {
 		return ""
 	}
-	if !state.reminded && reading.Due.Sub(at) <= reading.Due.Sub(reading.Requested)/100*time.Duration(settings.ReminderPercent) {
+	if !state.reminded && reading.Due.Sub(at) <= reading.Due.Sub(reading.began())/100*time.Duration(settings.ReminderPercent) {
 		state.reminded = true
 		return "Wrap up: deliver what works."
 	}

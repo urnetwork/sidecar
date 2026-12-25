@@ -28,7 +28,6 @@ import (
 
 	"github.com/urnetwork/sidecar/controller"
 	"github.com/urnetwork/sidecar/model"
-	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 func init() {
@@ -109,7 +108,7 @@ func ComputeBalanceAnswerOf(balance *controller.ComputeBalanceState, autoRenew *
 func (self *ComputeBalanceAnswer) forCaller(caller *ComputeApiCaller) *ComputeBalanceAnswer {
 	self.StorageDeleteNotice = self.StorageDeleteTimeMs != nil && self.State == model.ComputeAccountStateSuspended.String() &&
 		self.StorageReserve != nil && 0 < self.StorageReserve.HeldBytes &&
-		caller.hasRole(bridge.MemberRole_MEMBER_ROLE_OWNER, bridge.MemberRole_MEMBER_ROLE_BILLING_ADMIN)
+		caller.managesBilling()
 	return self
 }
 

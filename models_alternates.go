@@ -76,8 +76,8 @@ func inferAlternateCall(catalog *InferCatalog, name string, alternate string) (*
 	if primary.Alias || other.Alias || !primary.Entry.remote() || primary.Entry.Kind.personal() ||
 		!other.Entry.remote() || other.Entry.Kind.personal() ||
 		primary.Entry.Provider == other.Entry.Provider || primary.Entry.Model != other.Entry.Model ||
-		primary.Effort != other.Effort || primary.Entry.Label != other.Entry.Label {
-		return nil, fmt.Errorf("%w: %s must be another provider of %s with the same label and effort", ErrModelsKeyInvalid, alternate, name)
+		primary.Effort != other.Effort || primary.Entry.Label != other.Entry.Label || primary.Entry.modelTier() != other.Entry.modelTier() {
+		return nil, fmt.Errorf("%w: %s must be another provider of %s with the same label, tier and effort", ErrModelsKeyInvalid, alternate, name)
 	}
 	return &InferCall{Entry: other.Entry, Name: other.Name, Effort: other.Effort}, nil
 }
@@ -119,13 +119,11 @@ func (self *inferSourceChecker) alternateChange(ctx context.Context, catalog *In
 			if err != nil {
 				return nil, err
 			}
-			if call.Entry.Label == ComputeLabelNone {
-				if facts.policy == nil {
-					return nil, fmt.Errorf("%w: no current policy for %s", ErrModelsKeyInvalid, alternate)
-				}
-				if err := self.checkDisclosure(inferCheckWithoutAsking(ctx), call, facts.policy); err != nil {
-					return nil, err
-				}
+			if facts.policy == nil {
+				return nil, fmt.Errorf("%w: no current policy for %s", ErrModelsKeyInvalid, alternate)
+			}
+			if err := self.checkDisclosure(inferCheckWithoutAsking(ctx), call, facts.policy); err != nil {
+				return nil, err
 			}
 			calls = append(calls, call)
 		}

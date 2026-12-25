@@ -7,12 +7,13 @@
 //
 //	rotate   RotateBurner is an outward action as CreateBurner is: the same local limits first, then mailcfg's
 //	         RotateBurnerRecord, whose new label the use's effect_key draws, so a retry finds its own label and draws
-//	         no second. A stop now is that push's burn, and this device's selectors for the old label retire as
-//	         Burn's do. The vault is left alone: each site's entry keeps the address the site knows until the person
+//	         no second. A stop now is that push's burn, and this device's selectors for the old label retire and DNS
+//	         refuses its mail as Burn's do. The vault is left alone: each site's entry keeps the address the site knows until the person
 //	         changes it there (B13's sites to update), and the category, the chain of its labels, keeps every entry
 //	end      EndRotatedBurners, each component pass: a rotated label of this member's past its end is burned by
 //	         whichever owner device passes first, once, since the burn is a later version on the version read and a
-//	         label already burned writes nothing; receivers refuse it from its end on in any case. It leaves the
+//	         label already burned writes nothing; receivers refuse it from its end on in any case, and DNS from the
+//	         same pass's PublishBurnedLabels on (mail_burner_bounce.go). It leaves the
 //	         category's vault entries and mail as they are, unlike Burn, since the category lives on
 //	chain    BurnerCategories maps each of this member's labels to its category's current one, the label with no
 //	         successor its chain reaches: what the inbox lists a category by and counts its unread mail under (B14)
@@ -166,6 +167,7 @@ func (self *MailClient) RotateBurner(ctx context.Context, args *MailBurnerRotate
 		if err := self.retireBurnerSelectors(ctx, label); err != nil {
 			self.log.Warningf("[mail]a rotated label's selectors did not retire yet: %v", err)
 		}
+		self.bounceBurned(ctx, label)
 	}
 	return result, nil
 }

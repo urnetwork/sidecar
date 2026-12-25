@@ -15,9 +15,9 @@
 //	         records, with no head_alarm raised and no fork reported; its writer publishes the next base
 //	genesis  a new device while api still serves the log from 1 judges each record at the base whose head first holds
 //	         it, as every device did there, and takes every base after it
-//	cold     a new device that starts at the base, once api's retention point has passed the entries before it, checks
-//	         the base's anchor, which judges no record's signer: it takes the base holding both records, and takes the
-//	         next base, which carries them
+//	cold     a new device that starts at the base, once api's retention point has passed the entries before it, asks
+//	         whether each record's signer could sign it at some base so far (config_records_replay.go), as this one could
+//	         before its revocation: it takes the base holding both records, and takes the next base, which carries them
 //	gate     api's sequencer and every rows-only gate (api's ACL gate, evs, gkm) open no head and take every base
 //
 // A record a head first holds is still judged where it lands, and forks every reader that judges it there as before:
@@ -588,8 +588,8 @@ func TestEveryReaderTakesTheBasesAfterTheRecordsSignerIsRevoked(t *testing.T) {
 	net.gate.standsOn("the re-signed records", resigned.GetVersion())
 }
 
-// Once api's retention point has passed the entries before the base, a new device starts at it: the base's anchor
-// judges no record's signer, so it takes the base holding both records the revoked device signed. The next base, a fold
+// Once api's retention point has passed the entries before the base, a new device starts at it: the revoked device could
+// sign both records at an earlier base, so it takes the base holding them. The next base, a fold
 // by a writer standing on that device's follower, it takes as well, as do api and a gate; a device that starts at that
 // base takes it in turn, and both take the base after it.
 func TestAReaderThatStartsAtTheBaseTakesItAndTheNext(t *testing.T) {

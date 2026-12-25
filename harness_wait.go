@@ -110,6 +110,9 @@ type HarnessWait struct {
 	// When an external session has no local readiness channel, the
 	// next observation still belongs to this one wait and deadline.
 	sessionPoll *harnessSessionPoll
+	// The run's own time limit doesn't end it: whoever sets this moves the limit once the wait is over
+	// (resumeDeadline).
+	pausesRun bool
 }
 
 // One row of Appendix K as the code holds it (harness_wait_register.go, written from DESIGN-COMPUTE.md by go generate).

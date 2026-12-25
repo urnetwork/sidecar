@@ -40,7 +40,7 @@ func (self *Sidecar) sshEnclaveRoster(ctx context.Context, member Id) ([]RemoteH
 		}
 		last := file.Incarnations[len(file.Incarnations)-1]
 		row := RemoteHarnessEnclave{
-			Name: file.Name, EnclaveId: file.EnclaveId, Incarnation: last.Incarnation, State: "unavailable",
+			Name: file.Name, EnclaveId: file.EnclaveId, Incarnation: last.Incarnation, State: "unavailable", Provider: file.Provider, Label: file.Label,
 		}
 		if last.Step == EnclaveStepRunning && last.SidecarId != nil {
 			peer := *last.SidecarId

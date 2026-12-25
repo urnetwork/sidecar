@@ -15,6 +15,8 @@ import (
 
 // Retains the network tree or finishes syncing a move the previous attempt already made.
 func (self *osStoreBackend) retainStartOverNetwork(livePath string, retainedPath string) error {
+	// the clones that read their history from here would look for it where it no longer is
+	_ = returnLentGitStores(filepath.Join(self.directory, filepath.FromSlash(livePath)))
 	osStoreDirectoryNamespace.stateLock.Lock()
 	defer osStoreDirectoryNamespace.stateLock.Unlock()
 	root, err := os.OpenRoot(self.directory)
@@ -106,6 +108,7 @@ func (self *osStoreBackend) returnStartOverNetwork(retainedPath string, livePath
 		if _, err := startOverDirectory(root, livePath); err != nil {
 			return err
 		}
+		_ = returnLentGitStores(filepath.Join(self.directory, filepath.FromSlash(livePath)))
 		if err := root.RemoveAll(filepath.FromSlash(livePath)); err != nil {
 			return storeFault(err)
 		}

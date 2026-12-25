@@ -26,9 +26,12 @@ import (
 type Sidecar struct {
 	// D-PROTO-25's restricted sessions, on for Community only (rpc_restricted.go)
 	restrictedSessions atomic.Bool
-	host               SidecarHost
-	settings           *SidecarSettings
-	log                Logger
+	// The Sidecars of the other networks that the same daemon hosts, whose runs may stand above a caller of this one
+	// (record_run_beside.go). The daemon alone writes it.
+	hostedBeside atomic.Pointer[[]*Sidecar]
+	host         SidecarHost
+	settings     *SidecarSettings
+	log          Logger
 	// The sidecar's client of api, on every leg, holding its jwt and DPoP signer (api_client.go).
 	// Set once at construction.
 	sidecarApi *SidecarApi
@@ -72,8 +75,9 @@ type Sidecar struct {
 	cancel   context.CancelFunc
 	// Closed once the run loop has returned, with every generation joined and every component closed.
 	done chan struct{}
-	// D-TRUST-3's scan of this host's credential stores (identity_host_stores.go), which a test replaces.
-	hostStores func() []SidecarHostCredentialStore
+	// D-TRUST-3's scan of this host's credential stores (identity_host_stores.go), which a test replaces. mayAsk where
+	// a person began what needs it.
+	hostStores func(mayAsk bool) []SidecarHostCredentialStore
 	// One enrollment at a time, held across its requests, so never stateLock (identity_enroll.go).
 	enrollLock sync.Mutex
 	// One agent subkey change at a time, a mint, a renewal or a revocation, so a revocation is never undone by a

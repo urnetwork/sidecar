@@ -31,8 +31,10 @@ func TestConfigClientStoreLegacyJSONMatchesTypedDecoder(t *testing.T) {
       "verified_heads":[{"recovery":[{"body":[1,null]}]},null],
       "entries":[[null,8,null],[7,null]],"auth_features":4294967295,
       "left_out":[{"record":"service_settings","config_version":3,"left_out_version":4,"signer_id":"%s","member_id":"%s"},null],
-      "refused_base":{"n":5,"chain":"vA=="}, "refused_base":{"signer_id":"%s","reason":"YmFzZTogcm93cw=="}
-    }`, NewId(), NewId(), NewId(), NewId(), NewId())
+      "refused_base":{"n":5,"chain":"vA=="}, "refused_base":{"signer_id":"%s","reason":"YmFzZTogcm93cw=="},
+      "held":{"n":6,"chain":"vA==","features":2,"word":true,"reason":"AQI=","later":[1]},
+      "held":{"through":9,"through_chain":"vQ==","removals":[{"member_id":"%s","n":7,"time_ms":8},{"sidecar_id":"%s","n":9,"reason":1,"parked":true},null]}
+    }`, NewId(), NewId(), NewId(), NewId(), NewId(), NewId(), NewId())
 	want := &configClientDocument{}
 	if err := json.Unmarshal([]byte(raw), want); err != nil {
 		t.Fatal(err)
