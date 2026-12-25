@@ -168,6 +168,31 @@ func (self *testEnclaveLifecycleStore) reviewRooms(ctx context.Context, before e
 	return records[:min(limit, len(records))], nil
 }
 
+// A list against the records, as the store's queries match it.
+func (self *testEnclaveLifecycleStore) matchRooms(ctx context.Context, roomIds []string, lostBefore time.Time, limit int) (*enclaveRoomListing, error) {
+	listing := &enclaveRoomListing{}
+	for _, roomId := range roomIds {
+		owned := false
+		for _, record := range self.records {
+			owned = owned || record.VmId == roomId
+		}
+		if !owned {
+			listing.unknown = append(listing.unknown, roomId)
+		}
+	}
+	for ref, record := range self.records {
+		switch record.State {
+		case enclaveRunning:
+			listing.incomplete = listing.incomplete || !record.VmGone && !slices.Contains(roomIds, record.VmId)
+		case enclaveFailed, enclaveStopping, enclaveDeleting:
+			if record.VmId == "" && !record.VmGone && !record.StateTime.After(lostBefore) && len(listing.lost) < limit {
+				listing.lost = append(listing.lost, ref)
+			}
+		}
+	}
+	return listing, nil
+}
+
 type testEnclaveLifecycleProvider struct {
 	ComputeProviderBase
 	state         ComputeVmState
@@ -177,6 +202,13 @@ type testEnclaveLifecycleProvider struct {
 	deleteCount   int
 	deletePending bool
 	onCreate      func()
+	// The account's rooms, or why they do not list.
+	listed  []*ComputeVm
+	listErr error
+}
+
+func (self *testEnclaveLifecycleProvider) ListVms(ctx context.Context) ([]*ComputeVm, error) {
+	return self.listed, self.listErr
 }
 
 func (self *testEnclaveLifecycleProvider) CreateVm(ctx context.Context, spec *ComputeVmSpec) (*ComputeVm, error) {
@@ -239,7 +271,7 @@ func newTestEnclaveLifecycle(t *testing.T) (*EnclaveOrchestrator, *testEnclaveLi
 	store := &testEnclaveLifecycleStore{}
 	orchestrator := &EnclaveOrchestrator{
 		store: store, provider: provider, redis: redis, firstHold: holds,
-		chainStop: &testEnclaveChainStop{}, clock: clock, settings: settings,
+		chainStop: &testEnclaveChainStop{}, clock: clock, settings: settings, unknownRooms: &enclaveUnknownRooms{},
 	}
 
 	networkId, enclaveId, sidecarId := sidecar.NewId(), sidecar.NewEnclaveId(), sidecar.NewId()
