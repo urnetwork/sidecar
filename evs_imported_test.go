@@ -1118,6 +1118,70 @@ func TestEvsImportGoesAlongAWholeMove(t *testing.T) {
 	}
 }
 
+// An import that lowers a ref's pin after a read took the ref's head and before it has the content of the version that
+// head gave: the version is of the history lost, and the file is read again whole, from the pin as it then stands. The
+// person was told "evs: read stale" where the content's own round settled the import, and a missing segment, with its
+// alarm, where another read had just before. The tries are bounded, and none takes a head below a pin that stands.
+func TestEvsImportTakenBeforeAFilesContentReadsTheFileAgain(t *testing.T) {
+	for _, c := range []struct{ byAnother, once, rolledBack bool }{{}, {byAnother: true}, {once: true}, {byAnother: true, rolledBack: true}} {
+		check := newEvsImportedTestCase(t)
+		world := check.world
+		// evs answers a path with none of its segments, which the read then asks for in a round of its own
+		device := evsTestReaderThrough(t, world, &evsNamedObjectsOnly{t: t, handler: check.site}, newEvsTestStore(t), world.gkm, evsTestId("device"))
+		if c.once {
+			device.client.settings.ReadStaleRetryCount = 0
+		}
+		world.push(&evsTestChange{path: "a.txt", content: []byte("a in a segment of the old store"), segment: true})
+		segmentId := evsTestVersionlessId(t, world, "a.txt")
+		var brought *evsTestWorldSnapshot
+		var fetched, rollsBack atomic.Bool
+		world.beforeRead = func(read *protocol.EvsReadRequest) {
+			if 0 < len(read.GetPaths()) && rollsBack.CompareAndSwap(true, false) {
+				world.restore(brought)
+			}
+			if len(read.GetRanges()) == 0 || !fetched.CompareAndSwap(false, true) {
+				return
+			}
+			check.bringBack(t, check.admin)
+			func() {
+				world.stateLock.Lock()
+				defer world.stateLock.Unlock()
+				delete(world.segments, segmentId)
+			}()
+			if !c.byAnother {
+				return
+			}
+			brought = world.snapshot()
+			want := "b 1"
+			if c.rolledBack {
+				want = "b in the new store"
+				world.push(&evsTestChange{path: "b.txt", content: []byte(want)})
+			}
+			if got, _, err := evsTestRead(t, device, world, "b.txt"); err != nil || string(got) != want {
+				t.Errorf("%+v: the other read: %q %v", c, got, err)
+			}
+			rollsBack.Store(c.rolledBack)
+		}
+		got, info, err := evsTestRead(t, device, world, "a.txt")
+		alarms := evsImportedTestAlarms(device)
+		if !fetched.Load() || check.site.asks() == 0 {
+			t.Errorf("%+v: the content was fetched in no round of its own, or the import never asked for", c)
+		}
+		switch {
+		case c.rolledBack:
+			if !errors.Is(err, ErrEvsHeadForked) || len(got) != 0 || alarms == 0 {
+				t.Errorf("%+v: a head below the pin that stands: %q %v, %d alarms", c, got, err, alarms)
+			}
+		case c.once:
+			if !errors.Is(err, ErrEvsReadStale) || len(got) != 0 || alarms != 0 {
+				t.Errorf("%+v: with no second try: %q %v, %d alarms", c, got, err, alarms)
+			}
+		case err != nil || string(got) != "a 2" || info.Version != 2 || info.HeadVersion != check.version || alarms != 0:
+			t.Errorf("%+v: the file in the store in use: %q %+v %v, %d alarms", c, got, info, err, alarms)
+		}
+	}
+}
+
 // A read whose answer is judged only once another read settled the import is read again: its head lies below the pin it
 // asked at, which fell meanwhile, and is no fork. It alarmed.
 func TestEvsImportSettledWhileAReadWasUnderWayRaisesNoAlarm(t *testing.T) {
