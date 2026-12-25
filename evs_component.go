@@ -36,6 +36,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"strings"
@@ -411,31 +412,73 @@ func (self *Sidecar) fileTeamRepoCreate(ctx context.Context, kind bridge.SignedT
 // Files this device as an admin of its member's mailbox, as §15.7 has each consented device do once it is seated, with
 // nobody asked: an act that takes no other statement and answers no presence check.
 func (self *Sidecar) fileMailboxAdmin(ctx context.Context, kind bridge.SignedType, body proto.Message) error {
-	client := self.followedConfigClient()
-	if client == nil {
-		return ErrEvsNoConfig
-	}
-	act, err := self.newAct(SidecarActUnconfirmed)
-	if err != nil {
-		return err
-	}
-	act.mailboxAdmin = true
-	return runStatementAct(ctx, client, act, nil, kind, body)
+	return self.fileOwnAdmin(ctx, func(act *sidecarAct) { act.mailboxAdmin = true }, kind, body)
 }
 
 // Files this device as an admin of a merged repo that lost its last one, to sign for what was moved in there: §11.13.1's
 // vouch row has it do so with nobody asked, the removal's review having said so to whoever confirmed that.
 func (self *Sidecar) fileMovedAdmin(ctx context.Context, kind bridge.SignedType, body proto.Message) error {
-	client := self.followedConfigClient()
-	if client == nil {
+	return self.fileOwnAdmin(ctx, func(act *sidecarAct) { act.movedAdmin = true }, kind, body)
+}
+
+// Files this device's own RepoAdmin{add} of a repo, in the act that mark marks as such a filing, and files it once. Who
+// asks judged by a state that may lag the log, and a generation may have ended while the post of one was on its way. So
+// one this device signed that has not landed yet is waited for, ErrSidecarActPending, since it goes again by itself
+// (postPendingStatements), and nothing is filed where the log's newest state holds this device's row already.
+func (self *Sidecar) fileOwnAdmin(ctx context.Context, mark func(act *sidecarAct), kind bridge.SignedType, body proto.Message) error {
+	client, identity := self.followedConfigClient(), self.currentIdentity()
+	switch {
+	case client == nil:
 		return ErrEvsNoConfig
+	case identity == nil:
+		return ErrSidecarNoIdentity
+	case !sidecarMailboxAdminAdd(kind, body, identity.SidecarId):
+		return ErrSidecarActMode
+	}
+	repoId, err := IdFromBytes(body.(*protocol.RepoAdmin).GetRepoId())
+	if err != nil {
+		return err
+	}
+	// before the state: one that lands in between has left the pending records, and the state read after them holds it
+	pending, err := self.ownAdminPending(repoId, identity.SidecarId)
+	if err != nil {
+		return err
+	}
+	if pending {
+		return fmt.Errorf("%w: this device's RepoAdmin of the repo", ErrSidecarActPending)
+	}
+	state, err := client.newestState(ctx)
+	if err != nil {
+		return err
+	}
+	if evsRepoAdminRowStands(state.Repo(repoId), identity.SidecarId) {
+		return nil
 	}
 	act, err := self.newAct(SidecarActUnconfirmed)
 	if err != nil {
 		return err
 	}
-	act.movedAdmin = true
+	mark(act)
 	return runStatementAct(ctx, client, act, nil, kind, body)
+}
+
+// Whether a RepoAdmin{add} of this device in the repo is signed here and has not landed yet.
+func (self *Sidecar) ownAdminPending(repoId Id, sidecarId Id) (bool, error) {
+	pendings, err := self.pendingStatements()
+	if err != nil {
+		return false, err
+	}
+	for _, pending := range pendings {
+		signed, admin := &bridge.Signed{}, &protocol.RepoAdmin{}
+		if proto.Unmarshal(pending.signed, signed) != nil || bridge.SignedType(signed.GetType()) != bridge.SignedType_SIGNED_REPO_ADMIN ||
+			proto.Unmarshal(signed.GetBody(), admin) != nil {
+			continue
+		}
+		if sidecarMailboxAdminAdd(bridge.SignedType_SIGNED_REPO_ADMIN, admin, sidecarId) && bytes.Equal(admin.GetRepoId(), repoId.Bytes()) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // Files the RepoCreate of a repo the island of a device that a store left starts with (DESIGN 11.13.1's move row): the
