@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -115,6 +116,49 @@ func TestUnlockWithNoPassReadsTheKeyStore(t *testing.T) {
 	requireState("with the pass", sidecar.SidecarInstanceOpen)
 }
 
+// A person who set a pass opens the keychain with it while their keyring stays locked, and one who mistypes it is told of
+// the pass, not sent to the keyring.
+func TestUnlockByAPassWhileTheKeyStoreIsLocked(t *testing.T) {
+	settings := sidecar.DefaultSidecarSettings()
+	settings.Log = sidecar.NewNoopLogger()
+	settings.KeychainSettings.AutoLockTimeout = 0
+	settings.KeychainSettings.PassMemoryByteCount = 1024 * 1024
+	settings.KeychainSettings.PassIterationCount = 1
+	keyring := &testKeyring{SidecarKeyStore: sidecar.NewSidecarMemoryKeyStore()}
+	backend := sidecar.NewSidecarMemoryBackend()
+	open := func() *sidecar.SidecarInstance {
+		instance, err := sidecar.NewSidecarInstance(t.Context(), &sidecar.SidecarInstanceArgs{Backend: backend, KeyStore: keyring, Settings: settings})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(instance.Close)
+		return instance
+	}
+	first := open()
+	if err := first.Unlock(nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.ChangePass(nil, []byte("a pass")); err != nil {
+		t.Fatal(err)
+	}
+	first.Close()
+	keyring.locked.Store(true)
+	network := &urDaemonNetwork{instance: open()}
+	// the daemon's start
+	if err := network.instance.Unlock(nil); err == nil || network.keyStoreRefusal() != urKeyStoreLocked {
+		t.Fatalf("a locked keyring reads %q: %v", network.keyStoreRefusal(), err)
+	}
+	if err := network.unlock([]byte("another pass")); !errors.Is(err, sidecar.ErrSidecarPassRefused) || strings.Contains(err.Error(), "key store") {
+		t.Errorf("a mistyped pass: %v", err)
+	}
+	if err := network.unlock([]byte("a pass")); err != nil {
+		t.Errorf("the pass with the keyring locked: %v", err)
+	}
+	if state, _ := network.instance.State(); state != sidecar.SidecarInstanceOpen {
+		t.Errorf("with the pass the keychain is %s", state)
+	}
+}
+
 // ur doctor sends a person whose keyring is locked to the keyring, and one who locked the keychain to ur unlock.
 func TestDoctorNamesALockedKeyStore(t *testing.T) {
 	cli, _, _ := newTestUrCli("")
@@ -129,7 +173,8 @@ func TestDoctorNamesALockedKeyStore(t *testing.T) {
 		{want: "unlock"},
 	} {
 		findings := doctor.identities(&urStatusReply{Networks: locked, KeyStoreRefusal: c.refusal})
-		if len(findings) != 1 || !strings.Contains(findings[0].message, c.want) || strings.Contains(findings[0].message, "key store") != (c.refusal != "") {
+		if len(findings) != 1 || !strings.Contains(findings[0].message, c.want) || !strings.Contains(findings[0].message, "ur unlock") ||
+			strings.Contains(findings[0].message, "key store") != (c.refusal != "") {
 			t.Errorf("%q: %+v", c.refusal, findings)
 		}
 	}

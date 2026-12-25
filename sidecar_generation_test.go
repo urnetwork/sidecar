@@ -84,6 +84,7 @@ type testRefusingSidecarPlatform struct {
 	api   *scriptedApiTransport
 }
 
+// That platform, whose api answers 401.
 func newTestRefusingSidecarPlatform(cause connect.AuthorizationCloseCause) *testRefusingSidecarPlatform {
 	return &testRefusingSidecarPlatform{
 		testSidecarPlatform: newTestSidecarPlatform(),
@@ -92,10 +93,12 @@ func newTestRefusingSidecarPlatform(cause connect.AuthorizationCloseCause) *test
 	}
 }
 
+// The api the test set.
 func (self *testRefusingSidecarPlatform) ApiTransport() http.RoundTripper {
 	return self.api
 }
 
+// Closes the client's authorization before its opener has it.
 func (self *testRefusingSidecarPlatform) OpenClient(ctx context.Context, args *SidecarPlatformClientArgs) (*SidecarPlatformClient, error) {
 	client, err := self.testSidecarPlatform.OpenClient(ctx, args)
 	args.PlatformTransportSettings.AuthorizationClosed(self.cause)

@@ -247,8 +247,8 @@ func TestDirectoryAuthSignerStandingTable(t *testing.T) {
 	}
 }
 
-// The directory's admins are its creator and every config writer, each consented, standing and not read_only: an
-// admin who leaves the AdminSet stops being one at that position, and the creator stays one while it stands.
+// The directory's admins are the config writers, each consented, standing and not read_only, its creator while it is one:
+// an admin who leaves the AdminSet stops being one at that position (directory_creator_admin_test.go has the creator's).
 func TestDirectoryAuthAdminWhoLeftTheAdminSet(t *testing.T) {
 	network := NewDirectoryAuthTestNetwork(t)
 	if directoryId, ok := network.View().Directory(); !ok || directoryId != network.DirectoryId {

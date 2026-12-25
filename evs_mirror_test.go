@@ -8,6 +8,7 @@
 package sidecar
 
 import (
+	"crypto/sha256"
 	"errors"
 	"slices"
 	"strings"
@@ -378,5 +379,176 @@ func TestEvsMirrorKeepsWhatAnImportTook(t *testing.T) {
 		if alarms := evsImportedTestAlarms(device); (alarms == 0) != signed {
 			t.Errorf("%d alarms, the import signed %t", alarms, signed)
 		}
+	}
+}
+
+// A mirror of check's repo on device, and a sync of it that must succeed.
+func (self *evsImportedTestCase) mirror(t *testing.T, device *evsTestClient) (*EvsMirror, func() *EvsMirrorSyncResult) {
+	t.Helper()
+	mirror, err := NewEvsMirror(device.client, self.world.repoId, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return mirror, func() *EvsMirrorSyncResult {
+		t.Helper()
+		result, err := mirror.Sync(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+}
+
+// Fails unless mirror holds the world's ref at version with chain.
+func (self *evsImportedTestCase) mirrored(t *testing.T, mirror *EvsMirror, version uint64, chain [sha256.Size]byte) {
+	t.Helper()
+	if held, ok, err := mirror.Store().Ref(self.world.refId); err != nil || !ok || held.Version != version || held.Chain != chain {
+		t.Fatalf("the mirror holds %+v, not version %d: %v", held, version, err)
+	}
+}
+
+// A clock set back or forward between a sync and an import says nothing of which history a mirror holds: one the import
+// took stays as it is and fails no sync, and one the store in use goes on from is mirrored on.
+func TestEvsMirrorTellsAnImportsHistoryWhateverTheClockSaid(t *testing.T) {
+	check := newEvsImportedTestCase(t)
+	device := check.device(t, newEvsTestStore(t))
+	mirror, sync := check.mirror(t, device)
+	version, chain := check.world.head()
+	goOn := func() {
+		t.Helper()
+		if _, _, err := evsTestRead(t, device, check.world, "a.txt"); err != nil {
+			t.Fatal(err)
+		}
+		for range 4 {
+			check.world.push(&evsTestChange{path: "a.txt", content: []byte("a in the new store")})
+		}
+	}
+	device.clock.advance(time.Hour)
+	sync()
+	check.mirrored(t, mirror, version, chain)
+	device.clock.advance(-time.Hour)
+	check.bringBack(t, check.admin)
+	goOn()
+	if result := sync(); !slices.Equal(result.LowerRefIds, []Id{check.world.refId}) {
+		t.Fatalf("a mirror of what the import took, stamped after it: %+v", result)
+	}
+	check.mirrored(t, mirror, version, chain)
+	if alarms := evsImportedTestAlarms(device); alarms != 0 {
+		t.Errorf("%d alarms", alarms)
+	}
+	if _, _, err := evsTestRead(t, device, check.world, "a.txt"); err != nil {
+		t.Fatal(err)
+	}
+	// the store in use then serves another history from below what the device read of it: no import's
+	check.world.restore(check.export)
+	check.world.pushLabel = " in another store"
+	for range 6 {
+		check.world.push(&evsTestChange{path: "a.txt", content: []byte("a in another store")})
+	}
+	if _, err := mirror.Sync(t.Context()); !errors.Is(err, ErrEvsChainBroken) {
+		t.Fatalf("a sync from a store that forked: %v", err)
+	}
+
+	check = newEvsImportedTestCase(t)
+	device = check.device(t, newEvsTestStore(t))
+	check.bringBack(t, check.admin)
+	device.clock.advance(time.Hour)
+	goOn()
+	device.clock.advance(-time.Hour)
+	mirror, sync = check.mirror(t, device)
+	sync()
+	check.world.push(&evsTestChange{path: "b.txt", content: []byte("b in the new store")})
+	if result := sync(); len(result.LowerRefIds) != 0 || result.VersionCount != 1 {
+		t.Fatalf("a mirror of the store in use, stamped before the import: %+v", result)
+	}
+	version, chain = check.world.head()
+	check.mirrored(t, mirror, version, chain)
+}
+
+// A sync that found a version's objects missing keeps the version's statement, and an import then takes the version: the
+// one the store in use has there takes its place, and the mirror goes on.
+func TestEvsMirrorTakesAnotherVersionWhereAnImportTookOneHeldInPart(t *testing.T) {
+	check := newEvsImportedTestCase(t)
+	world := check.world
+	check.export = world.snapshot()
+	check.version, check.chain = world.head()
+	device := check.device(t, newEvsTestStore(t))
+	mirror, sync := check.mirror(t, device)
+	sync()
+	world.push(&evsTestChange{path: "c.txt", content: []byte("c after the export"), segment: true})
+	world.missingObjects = true
+	if result := sync(); result.MissingCount == 0 {
+		t.Fatalf("a version whose segment is not served: %+v", result)
+	}
+	check.mirrored(t, mirror, check.version, check.chain)
+	world.missingObjects = false
+	if _, _, err := evsTestRead(t, device, world, "c.txt"); err != nil {
+		t.Fatal(err)
+	}
+	check.bringBack(t, check.admin)
+	world.pushLabel = " in the new store"
+	world.push(&evsTestChange{path: "a.txt", content: []byte("a in the new store")})
+	if _, _, err := evsTestRead(t, device, world, "a.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if result := sync(); len(result.LowerRefIds) != 0 || result.MissingCount != 0 {
+		t.Fatalf("a sync past the import: %+v", result)
+	}
+	version, chain := world.head()
+	check.mirrored(t, mirror, version, chain)
+	if held, err := mirror.Check(t.Context()); err != nil || len(held.Failures) != 0 {
+		t.Errorf("what the mirror holds: %+v %v", held, err)
+	}
+}
+
+// The ERASEs of the store an import left in use reach a mirror that holds the erasure ref past the export: each removes
+// the slot copies it names, once, while the mirror keeps the ERASEs it held.
+func TestEvsMirrorAppliesTheErasuresOfTheStoreAnImportLeftInUse(t *testing.T) {
+	check := newEvsImportedTestCase(t)
+	erasures := check.world.erasureRef(check.admin)
+	key := func(name string) *EvsErasedKey { return &EvsErasedKey{SlotId: evsTestId(name)} }
+	export := erasures.snapshot()
+	erasures.erase(key("erased before 1"))
+	erasures.erase(key("erased before 2"))
+	device := check.device(t, newEvsTestStore(t))
+	mirror, sync := check.mirror(t, device)
+	sync()
+	holds := func(name string) bool {
+		t.Helper()
+		held, err := mirror.Store().Has(EvsMirrorSlotKey(evsTestId(name).Bytes()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return held
+	}
+	for _, name := range []string{"erased since 1", "erased since 2", "kept"} {
+		if err := mirror.Store().Put(EvsMirrorSlotKey(evsTestId(name).Bytes()), strings.NewReader("a slot's bytes")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	device.clock.advance(time.Minute)
+	check.bringBack(t, check.admin)
+	erasures.restore(export)
+	erasures.pushLabel = " in the new store"
+
+	erasures.erase(key("erased since 1"))
+	result := sync()
+	if !slices.Contains(result.LowerRefIds, erasures.refId) || result.ErasureCount != 1 || result.RemovedSlotCount != 1 || holds("erased since 1") {
+		t.Fatalf("an ERASE below the ones the mirror holds: %+v", result)
+	}
+	erasures.erase(key("erased since 2"))
+	erasures.erase(key("in no copy"))
+	result = sync()
+	if !slices.Contains(result.LowerRefIds, erasures.refId) || result.ErasureCount != 2 || result.RemovedSlotCount != 1 || holds("erased since 2") {
+		t.Fatalf("ERASEs past the ones the mirror holds: %+v", result)
+	}
+	if result := sync(); result.ErasureCount != 0 || !holds("kept") {
+		t.Fatalf("a sync with no ERASE since: %+v", result)
+	}
+	if held, ok, err := mirror.Store().Ref(erasures.refId); err != nil || !ok || held.Version != 2 {
+		t.Errorf("what the mirror holds of the erasure ref: %+v %v", held, err)
+	}
+	if alarms := evsImportedTestAlarms(device); alarms != 0 {
+		t.Errorf("%d alarms", alarms)
 	}
 }

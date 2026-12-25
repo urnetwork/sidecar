@@ -316,6 +316,11 @@ func (self *urHarnessAttach) show(ctx context.Context, reply *sidecar.HarnessRem
 			}
 		}
 	}
+	if reply.Gap {
+		self.view.notice(urHarnessGapNotice)
+		// the host may number the agent's events anew
+		self.last = 0
+	}
 	for _, raw := range reply.Events {
 		var event sidecar.HarnessEvent
 		if reply.Reconnecting || json.Unmarshal(raw, &event) != nil || event.Enclave != self.name || event.Agent != self.view.agent.Agent || event.Seq == 0 ||
@@ -323,7 +328,11 @@ func (self *urHarnessAttach) show(ctx context.Context, reply *sidecar.HarnessRem
 			event.Seq < self.last || event.Seq == self.last && event.Type != sidecar.HarnessEventRedaction {
 			return sidecar.ErrHarnessRpcRefused
 		}
-		self.last = event.Seq
+		if event.Type != sidecar.HarnessEventRedaction {
+			// past a gap a redaction still comes under the seq that was shown before it, which the events that follow it may
+			// not reach
+			self.last = event.Seq
+		}
 		if self.view.json {
 			if _, err := self.view.cli.stdout.Write(append(sidecar.HarnessJsonTerminalSafe(raw), '\n')); err != nil {
 				return err

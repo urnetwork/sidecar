@@ -9,6 +9,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -22,6 +23,10 @@ import (
 // The stack of an enclave of kind that runs, its admission and designation in the network's log.
 func (self *testCloudEnclaveDaemonWorld) finished(t *testing.T, kind string) *CloudStackRecord {
 	t.Helper()
+	// a guest writes its evidence and then its boot line, which the adapter's first boot writes before it
+	self.adapter.enclaveConsole = func(args *CloudCreateArgs) []byte {
+		return append(self.boot(args), testCloudBootLineWith(self.adapter.vmSidecarId, self.adapter.vmSafety)...)
+	}
 	created, err := self.currentWizard().Create(t.Context(), &testCloudEnclaveCreateParams(kind).CloudCreateParams)
 	if err != nil || created.Pending != "admission" {
 		t.Fatalf("the create: %+v, %v", created, err)
@@ -600,5 +605,42 @@ func TestCloudDaemonStartOfAStoppedEnclaveIsARestart(t *testing.T) {
 	status, err := world.currentWizard().Status(context.Background(), first.StackId)
 	if err != nil || status.Record.Incarnation != 2 || status.Pending != "admission" || world.adapter.count("restart") != 1 || world.adapter.count("start") != 0 {
 		t.Fatalf("the started enclave: %+v, %v", status, err)
+	}
+}
+
+// A VM that the cloud booted again by itself runs, by the cloud's word, and serves nothing, since its invite is spent:
+// the person's Start is a restart. Its console tells: the evidence of a boot after the one the enclave enrolled in. A
+// console that does not read, or that holds other lines alone, leaves the running enclave as it is.
+func TestCloudEnclaveStartAfterTheCloudBootedItsVm(t *testing.T) {
+	world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS)
+	first := world.finished(t, CloudKindAgentsEnclave)
+	world.enrollNext(t, "second")
+	wizard := world.currentWizard()
+	start := func() {
+		t.Helper()
+		if err := wizard.start(t.Context(), first.StackId, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wrote := func(lines ...[]byte) {
+		world.adapter.stateLock.Lock()
+		defer world.adapter.stateLock.Unlock()
+		stack, _ := world.adapter.vmWithLock(first.Resources)
+		stack.console = append(stack.console, bytes.Join(lines, nil)...)
+	}
+
+	wrote([]byte("[  900.000000] a line of the running kernel's\r\n"))
+	start()
+	world.adapter.failOnce["console"] = errors.New("no answer")
+	start()
+	if world.adapter.count("restart") != 0 {
+		t.Fatal("a running enclave was restarted")
+	}
+
+	wrote([]byte("[    0.000000] Linux version\r\n"), world.boot(&CloudCreateArgs{StackId: first.StackId, Bootstrap: first.Bootstrap, Nonce: first.Nonce}))
+	start()
+	status, err := wizard.Status(t.Context(), first.StackId)
+	if err != nil || status.Record.Incarnation != 2 || status.Pending != "admission" || world.adapter.count("restart") != 1 || world.adapter.count("start") != 0 {
+		t.Fatalf("the enclave whose VM the cloud booted: %+v, %v", status, err)
 	}
 }

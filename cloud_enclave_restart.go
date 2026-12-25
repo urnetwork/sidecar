@@ -60,7 +60,9 @@ func (self *CloudWizard) BeginRestart(ctx context.Context, stackId Id) (*CloudCr
 	}))
 }
 
-// Whether the stack's VM runs the incarnation the record and the network's state hold.
+// Whether the stack's VM runs the incarnation the record and the network's state hold. A VM the cloud booted again by
+// itself, for its host's maintenance, runs and serves nothing: what it would enroll with is spent. Its console tells,
+// where it reads; one that does not read leaves the VM's state to say it.
 func (self *CloudWizard) enclaveRunsNow(ctx context.Context, record *CloudStackRecord, adapter CloudAdapter) (bool, error) {
 	if !self.enclaveSteps(record) || record.Prior != nil || record.SidecarId == nil || record.Step != CloudStepDesignate {
 		return false, nil
@@ -73,7 +75,14 @@ func (self *CloudWizard) enclaveRunsNow(ctx context.Context, record *CloudStackR
 	if err != nil {
 		return false, err
 	}
-	return status != nil && status.State == "running", nil
+	if status == nil || status.State != "running" {
+		return false, nil
+	}
+	output, err := adapter.ReadConsole(ctx, record.Resources, self.settings.ConsoleReadMaxByteCount)
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	return err != nil || !cloudEnclaveBootedAfter(output, *record.SidecarId), nil
 }
 
 // The record of read's stack made ready for its next incarnation, before anything is asked of the person or the cloud.

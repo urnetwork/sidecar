@@ -348,16 +348,27 @@ func (self *harnessCodexLink) interrupt(threadId string, turnId string) {
 // Stops the turns under way that no message started (§43.11), each once. Until turn/start's answer brings its turn's id
 // one of them may be the message's own, so they are told apart then.
 func (self *harnessCodexLink) stopStrays() {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if self.turn != nil && self.turnId == "" {
-		return
-	}
-	for turnId, stopped := range self.underWay {
-		if turnId != self.turnId && !stopped {
-			self.underWay[turnId] = true
-			go self.interrupt(self.threadId, turnId)
+	threadId, strays := func() (string, []string) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.turn != nil && self.turnId == "" {
+			return "", nil
 		}
+		strays := []string{}
+		for turnId, stopped := range self.underWay {
+			if turnId != self.turnId && !stopped {
+				self.underWay[turnId] = true
+				strays = append(strays, turnId)
+			}
+		}
+		return self.threadId, strays
+	}()
+	// not under the lock, which each interrupt takes and which this may wait for (HarnessDriven.answer)
+	for _, turnId := range strays {
+		self.answer(func() error {
+			self.interrupt(threadId, turnId)
+			return nil
+		})
 	}
 }
 

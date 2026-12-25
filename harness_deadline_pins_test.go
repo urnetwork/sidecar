@@ -26,6 +26,7 @@ type testPinsReader struct {
 	alter func(node *HarnessJournalNode) *HarnessJournalNode
 }
 
+// The nodes, each as alter leaves it.
 func (self *testPinsReader) Nodes(ctx context.Context, runId Id) ([]*HarnessJournalNode, error) {
 	nodes, err := self.harnessTestRunReader.Nodes(ctx, runId)
 	if self.alter != nil {

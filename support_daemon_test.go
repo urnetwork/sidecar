@@ -20,6 +20,7 @@ type testSupportDaemonWorld struct {
 	methods map[string]*DaemonMethod
 }
 
+// The support client behind a daemon's methods, each kept by its name.
 func newTestSupportDaemonWorld(t *testing.T) *testSupportDaemonWorld {
 	t.Helper()
 	instance, _, _ := enrolledInstance(t)
