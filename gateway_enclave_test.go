@@ -383,7 +383,7 @@ func TestContainerCallsTainted(t *testing.T) {
 // The sponsor's current acknowledgments govern the router. No attached
 // person or network fallback can answer a disclosure for this grant.
 func TestUnacknowledgedDisclosureInEnclave(t *testing.T) {
-	owner := &Sidecar{settings: DefaultSidecarSettings()}
+	owner := &Sidecar{settings: testDefaultSettings()}
 	role := &enclaveHarnessRole{}
 	owner.settings.Harness.container = role
 	read := &MemberHarnessConfigRead{Source: MemberHarnessConfigSourceMissing}

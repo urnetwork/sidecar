@@ -96,7 +96,7 @@ func TestInferModelsSearchCatalogAndDaemon(t *testing.T) {
 	remote.policy = attest.gate.PolicyCurrent
 	remote.fetchOnce(t.Context())
 	router.remoteCatalog = remote
-	settings := DefaultSidecarSettings()
+	settings := testDefaultSettings()
 	core := &Sidecar{settings: settings}
 	core.compute.Store(&sidecarComputeComponents{entries: []*sidecarComputeEntry{
 		{registration: &sidecarComputeRegistration{name: computeInferComponentName}, component: &sidecarInfer{router: router}},

@@ -27,7 +27,7 @@ func (self *testRecordPageStreams) Streams(ctx context.Context, logId Id) ([]*Re
 }
 
 func TestRecordPagesEnrolled(t *testing.T) {
-	host := &Sidecar{ctx: t.Context(), done: make(chan struct{}), settings: DefaultSidecarSettings(), log: NewNoopLogger()}
+	host := &Sidecar{ctx: t.Context(), done: make(chan struct{}), settings: testDefaultSettings(), log: NewNoopLogger()}
 	refused := func(want error) {
 		t.Helper()
 		if pages, err := host.RecordPages(); pages != nil || !errors.Is(err, want) {
