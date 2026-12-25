@@ -13,6 +13,7 @@ import (
 	"crypto/hpke"
 	"errors"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -361,6 +362,80 @@ func TestApproverDeliversItsCancel(t *testing.T) {
 	}
 	if world.decisionCount() != 1 || len(world.delivered()) != 1 {
 		t.Errorf("%d decisions, %d deliveries", world.decisionCount(), len(world.delivered()))
+	}
+}
+
+// A clock whose wait of timeout ends when the test closes over, and no other.
+type testDeliverClock struct {
+	*identityTestClock
+	timeout time.Duration
+	over    chan time.Time
+	armed   atomic.Bool
+}
+
+func (self *testDeliverClock) After(timeout time.Duration) <-chan time.Time {
+	if timeout != self.timeout {
+		return self.identityTestClock.After(timeout)
+	}
+	self.armed.Store(true)
+	return self.over
+}
+
+// gkm that does not answer: a read ends with its caller's context alone.
+type testSilentDeliveryKeys struct {
+	asked chan struct{}
+}
+
+func (self *testSilentDeliveryKeys) requesterKey(ctx context.Context, logId Id, requesterId Id) (*GkmReaderKey, error) {
+	self.asked <- struct{}{}
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// A person's denial or cancel that is in the log waits for a gkm that does not answer until ApprovalDeliverTimeout and
+// no longer, and is theirs all the same; a later round delivers it.
+func TestAnswerWaitsForItsDeliveryUpToATimeout(t *testing.T) {
+	for _, cancel := range []bool{false, true} {
+		world := newTestDeliverWorld(t)
+		clock := &testDeliverClock{
+			identityTestClock: world.sidecar.clock.(*identityTestClock),
+			timeout:           world.sidecar.settings.Mcp.ApprovalDeliverTimeout,
+			over:              make(chan time.Time),
+		}
+		world.sidecar.clock = clock
+		silent := &testSilentDeliveryKeys{asked: make(chan struct{}, 1)}
+		world.approver.deliveryKeys = silent
+		request := world.put(world.requesterId, testApproverDnsSet(t, "198.51.100.7"), "")
+		ctx, stop := context.WithCancel(t.Context())
+		answered := make(chan error, 1)
+		go func() {
+			if cancel {
+				answered <- world.approver.Cancel(ctx, request.ApprovalId(), SidecarActConfirmed)
+			} else {
+				answered <- world.approver.Decide(ctx, request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionDeny}, SidecarActConfirmed, nil)
+			}
+		}()
+		<-silent.asked
+		bounded := clock.armed.Load()
+		if bounded {
+			close(clock.over)
+		} else {
+			t.Errorf("cancel %t: nothing but its caller ends the wait for gkm", cancel)
+			stop()
+		}
+		err := <-answered
+		stop()
+		if err != nil {
+			t.Errorf("cancel %t: %v", cancel, err)
+		}
+		if filed := len(world.log.decisions) + len(world.log.cancels); filed != 1 || len(world.delivered()) != 0 {
+			t.Errorf("cancel %t: %d answers in the log, %d deliveries", cancel, filed, len(world.delivered()))
+		}
+		world.approver.deliveryKeys = world.keys
+		watch := newApprovalDeliveryWatch(world.sidecar, nil, func() (*ApprovalApprover, error) { return world.approver, nil })
+		if left, err := watch.round(t.Context()); left || err != nil || watch.wait != 0 || len(world.delivered()) != 1 {
+			t.Errorf("cancel %t: a later round: %t, %v, the next after %s, %d deliveries", cancel, left, err, watch.wait, len(world.delivered()))
+		}
 	}
 }
 

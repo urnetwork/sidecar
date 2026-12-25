@@ -10,6 +10,8 @@
 //	          the key, so a sealed answer copied into another statement opens to nothing
 //	left out  an answer its requester reads in the log it is in, one on this device's own request, an approval of a grant
 //	          its approvers' devices activate, which carries it (acl_grant_deliver.go), and one whose request expired
+//	in line   a person's call waits for the delivery no longer than ApprovalDeliverTimeout: the answer is in the log
+//	          already, and the rounds below file what gkm or api did not take
 //	again     approvalDeliveryWatch: a requester that has no ReaderKey yet, gkm or api away, a day's statements used up
 //	          or a stop before the filing leaves the answer owed. This device files it again after
 //	          ApprovalActivateRetryWait, doubled each time up to ApprovalActivateRetryLimit, until the request expires. A
@@ -291,13 +293,15 @@ func (self *ApprovalApprover) deliver(ctx context.Context, authority SidecarAuth
 	return writeApprovalDeliveryNote(secrets, noteName, note)
 }
 
-// Delivers the answer this device just filed as ref, which the watch files again where this fails. Nothing for one that
-// waits in the spool, which no log holds yet.
+// Delivers the answer this device just filed as ref, which the watch files again where this fails or takes longer than
+// ApprovalDeliverTimeout. Nothing for one that waits in the spool, which no log holds yet.
 func (self *ApprovalApprover) deliverFiled(ctx context.Context, authority SidecarAuthority, ref *RecordEntryRef, request *StoredApprovalRequest, storedSigned []byte) {
 	if ref == nil || ref.Spooled || request == nil {
 		return
 	}
 	answer := &approvalOwnAnswer{request: request, storedSigned: storedSigned, logIds: []Id{ref.LogId}}
+	ctx, cancel := clockContextUntil(ctx, self.sidecar.clock.After(self.sidecar.settings.Mcp.ApprovalDeliverTimeout))
+	defer cancel()
 	if err := self.deliver(ctx, authority, answer); err != nil && !errors.Is(err, errApprovalDeliveryPending) {
 		self.sidecar.log.Warningf("[approval]the answer on approval %s is not delivered yet: %s", request.ApprovalId(), err)
 	}

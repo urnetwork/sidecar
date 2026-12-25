@@ -88,6 +88,8 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				// acl_grant_deliver.go's again row, readings
 				ApprovalActivateRetryWait:  time.Minute,
 				ApprovalActivateRetryLimit: time.Hour,
+				// record_approval_deliver.go's inline row, a reading
+				ApprovalDeliverTimeout: 10 * time.Second,
 				// MCP-M3-09's reading: §7.9 requires a presence key's not_after and states none
 				PresenceKeyLifetime: 365 * 24 * time.Hour,
 				// sig-presence's reading: §7.9 requires an sshsig key's not_after and states none
