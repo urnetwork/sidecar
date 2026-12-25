@@ -56,8 +56,12 @@ func (self *Sidecar) keepOldStorageApart(networkId Id) error {
 	if !self.storageModeKnown() {
 		return errOldStorageUnsettled
 	}
+	document := self.instance.currentDocument()
+	if document == nil {
+		return errOldStorageUnsettled
+	}
 	if mode, holderId, _ := self.storageModeAndHolder(); mode == StorageModeNetwork && holderId != nil &&
-		0 <= self.instance.currentDocument().retainedDeviceIndex(networkId, *holderId) {
+		0 <= document.retainedDeviceIndex(networkId, *holderId) {
 		// the network's storage itself, which the next holder here goes on in
 		return errOldStorageUnsettled
 	}

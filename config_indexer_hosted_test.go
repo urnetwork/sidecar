@@ -162,6 +162,7 @@ func TestHostedDesignationIsNotEndedByARemovedSource(t *testing.T) {
 // A paired device's full admission names the member that paired it, under a store indexer as under both designations.
 func TestPairedDeviceIsLetInAsTheMemberThatPairedIt(t *testing.T) {
 	net := newTestConfigNet(t)
+	net.turnTeamRolesOn()
 	admin := net.admitAdmin("other")
 	laptop := net.admitPaired("laptop")
 	holder := net.device("holder", net.ownerMemberId)
@@ -178,4 +179,42 @@ func TestPairedDeviceIsLetInAsTheMemberThatPairedIt(t *testing.T) {
 	refuse()
 	net.admitDevice(net.owner, laptop, 0)
 	net.everyVerifierAgrees()
+}
+
+// A log without the team_roles feature may hold one for another member, which every reader still takes, in a base's tail
+// and past it. Under a hosted designation none did.
+func TestAnOlderLogsPairedDeviceStaysAnothersOnceLetIn(t *testing.T) {
+	net := newTestConfigNet(t)
+	admin := net.admitAdmin("other")
+	laptop, tablet := net.admitPaired("laptop"), net.admitPaired("tablet")
+	holder := net.device("holder", net.ownerMemberId)
+	net.admitDevice(net.owner, holder, 0)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(holder))
+	another := func(device testConfigDevice) *protocol.SidecarAdmit {
+		admit := net.admission(device, nil, false, 0, 0)
+		admit.MemberId = admin.memberId.Bytes()
+		return admit
+	}
+	at := net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, another(laptop)).Pin.GetVersion()
+	if verdict := net.fold(net.owner, at-1, net.log.State().Base().GetConfigVersion()); !verdict.Accepted() {
+		t.Fatalf("a base with the admission in its tail: %v", verdict.Refusal)
+	}
+	net.turnTeamRolesOn()
+	restored, gate := net.startedReaders()
+	for _, reader := range []*ConfigLog{net.log, restored, gate} {
+		if memberId, _ := configRowMember(reader.State().SidecarRow(laptop.sidecarId)); reader.Fork() != nil || memberId != admin.memberId {
+			t.Errorf("the laptop is %s's: %v", memberId, reader.Fork())
+		}
+	}
+	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, another(tablet), ErrConfigRule)
+
+	moving := newTestConfigNet(t)
+	other := moving.admitAdmin("other")
+	paired := moving.admitPaired("laptop")
+	source := moving.device("source", moving.ownerMemberId)
+	moving.admitDevice(moving.owner, source, 0)
+	moving.mustPost(moving.owner, bridge.SignedType_SIGNED_INDEXER_SET, moving.hostedIndexerSet(source, false))
+	admit := moving.admission(paired, nil, false, 0, 0)
+	admit.MemberId = other.memberId.Bytes()
+	moving.mustRefuse(moving.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, admit, ErrConfigRule)
 }

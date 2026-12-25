@@ -86,7 +86,7 @@ func gfsBytes(values ...gf) []byte {
 }
 
 // The structure of a circuit's run, as one nibble a Builder call, hashed as it goes: the kind of call, and a Constant's
-// bit. Prover and verifier put it into the first challenge, so a run whose calls depend on a witness value makes a proof
+// bit. Prover and verifier put it into the last challenge, so a run whose calls depend on a witness value makes a proof
 // that is refused, and it binds every value a circuit took from its statement a second time.
 type opDigest struct {
 	h       hash.Hash
