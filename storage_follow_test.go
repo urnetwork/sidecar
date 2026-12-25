@@ -536,6 +536,80 @@ func TestStorageFollowSaysThatARepoStillMovesUntilTheHostedStoreSaysThatItCame(t
 	}
 }
 
+// A repo that the hosted store was seen to serve, and that one of its processes still calls arriving for some seconds, is said
+// to be moving, so that a write is held for later and not refused for good; so it is on a device that follows no holder. That
+// it moved away since is the answer. A call that its caller took back while the store was asked says nothing of the repo.
+func TestStorageFollowSaysThatARepoStillMovesWhereAProcessCallsItArriving(t *testing.T) {
+	const served, arriving = protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING
+	for _, follows := range []bool{true, false} {
+		world := newStorageFollowTestWorld(t)
+		path := "/evs/v1/repos/" + evsUrlId(world.named(t, newTestConfigNet(t)))
+		requireMoving := func(what string) {
+			t.Helper()
+			var offline *EvsHolderOfflineError
+			if status, _, err := world.call(t, http.MethodPost, path+"/push", "what is written"); !errors.As(err, &offline) || !offline.Moving {
+				t.Fatalf("follows %t, %s: %d, %v", follows, what, status, err)
+			}
+		}
+		if follows {
+			world.hosted.set(path, arriving)
+			world.left.set(path, served)
+			if _, answer, err := world.call(t, http.MethodPost, path+"/push", "what is written"); err != nil || answer != "left" {
+				t.Fatalf("a repo that has not moved: %q, %v", answer, err)
+			}
+			world.hosted.set(path, served)
+			world.left.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED)
+		} else {
+			world.record(t, func(record *StorageStateRecord) { record.StoreFollowed = nil })
+			world.client.Transport.(*storageFollowTransport).serves = func(*Sidecar, context.Context, Id) (bool, error) {
+				world.hosted.set(path, arriving)
+				return true, nil
+			}
+			requireMoving("the call it came under")
+			world.hosted.set(path, served)
+		}
+		if _, answer, err := world.call(t, http.MethodPost, path+"/push", "what is written"); err != nil || answer != "hosted" {
+			t.Fatalf("follows %t: a repo that came: %q, %v", follows, answer, err)
+		}
+		world.left.took()
+		world.hosted.set(path, arriving)
+		requireMoving("a process that calls it arriving")
+		if follows {
+			world.hosted.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED)
+			if status, _, err := world.call(t, http.MethodPost, path+"/push", "what is written"); err != nil || status != http.StatusConflict {
+				t.Fatalf("a repo that moved away since: %d, %v", status, err)
+			}
+		}
+		if calls := world.left.took(); len(calls) != 0 {
+			t.Fatalf("follows %t: the old holder was asked %v of a repo that left it", follows, calls)
+		}
+		if _, followed := world.device.storeFollowed(); followed != follows {
+			t.Fatalf("follows %t: afterwards %t", follows, followed)
+		}
+	}
+
+	world := newStorageFollowTestWorld(t)
+	path := "/evs/v1/repos/" + evsUrlId(world.named(t, newTestConfigNet(t)))
+	world.hosted.set(path, arriving)
+	world.left.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	world.client.Transport.(*storageFollowTransport).serves = func(_ *Sidecar, ctx context.Context, _ Id) (bool, error) {
+		cancel()
+		return false, ctx.Err()
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://evs.example/base"+path+"/refs", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response, err := world.client.Do(request); !errors.Is(err, context.Canceled) {
+		if err == nil {
+			response.Body.Close()
+		}
+		t.Fatalf("a call that was taken back: %v", err)
+	}
+}
+
 // A holder at its cap or with no room left refuses a write to a repo that it holds: that is the call's answer, and not that
 // the repo is not there.
 func TestStorageFollowSaysThatItsHolderIsFull(t *testing.T) {
