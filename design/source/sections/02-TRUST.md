@@ -204,7 +204,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 **The list** (the only TTL table; I-18):
 
 ```yaml
-# metadata_list.yml v102; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
+# metadata_list.yml v103; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # §7.9, §10, §11). v6 adds to v5 (2026-11-04) connect-1's ShareCert, api-6's push-token slot sentinels, api-7's
 # {acl_}q, cascade signers, recovery bindings, restored bindings' recovery windows and orphaned networks, api-13's
 # per-eraser closure counters, evs-1's secret kind and orphans, evs-3's creation block, fence time, deleted flag
@@ -637,7 +637,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # v102, updated 2026-12-24 for one payment for one change of a compute tier (DESIGN-COMPUTE §48.6), adds no row:
 # compute-6 keeps the network's last Checkout of a tier 70 minutes, so a second ask is answered the same page.
 # v103, updated 2026-12-24 for an import older than what a device has read (§11.13.1's older row), adds no row: evs-29
-# keeps a repo's import, the signed list of the versions its export held.
+# keeps a repo's import, the signed list of the versions its export held, and evs-7 shows that a read asks for it.
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
 # their ids so citations resolve. Public: this list ships in DESIGN.md on the public sidecar repo (owner
@@ -897,7 +897,7 @@ evs-6:
 evs-7:
   service: evs
   store: evs's service log
-  sees: request log; caller ids, route, repo and ref ids, ranges and slots read, bytes, status, time; a read's pin version, the version of a path it asks for, whether it asks for a fresh head and the ref versions of the DROP pushes whose bodies it holds (§11.9); each answer's retry delay, a push's outcome where evs cannot say it committed, and a framed reply's end; for the search index's files, evs-26's view; drop dry runs and drop listings by route, DROP pushes and their cancels as pushes (evs-28)
+  sees: request log; caller ids, route, repo and ref ids, ranges and slots read, bytes, status, time; a read's pin version, the version of a path it asks for, whether it asks for a fresh head or for the repo's import (evs-29) and the ref versions of the DROP pushes whose bodies it holds (§11.9); each answer's retry delay, a push's outcome where evs cannot say it committed, and a framed reply's end; for the search index's files, evs-26's view; drop dry runs and drop listings by route, DROP pushes and their cancels as pushes (evs-28)
   why: rate limits, abuse, debugging; attests audit-member reads (§16.8)
   ttl: 7 d
   owner: §11.8
@@ -1046,7 +1046,7 @@ evs-28:
 evs-29:
   service: evs
   store: reseed/<repo>/<ref>, reseed-import/<repo>/_, reseed-update/<repo>/<sha256>, migrate-pmap/<repo>/<migration>/<f> (the repo's metadata cluster)
-  sees: "after a site loss, per ref the Signed EvsReseed statements its repo admins filed: repo_id, ref_id, the re-seeded head's version and chain, the recovery's incident id, and the signing sidecar; and per ref of a merged repo, its Signed EvsMoved: repo_id, ref_id, the moved head's version and chain, the migration's id, the source store Genesis's SHA-256, the signing sidecar and its destination authorization pin; and per repo an import brought back, one Signed EvsReseed: repo_id, the migration's id, the source store Genesis's SHA-256, when the export was taken, and each ref's id, version and chain as the export held it. A hidden arrival's pending replacement is staged by its signed bytes' SHA-256 and named by ref, hash and prior marker ETag in repo/. Its other private objects hold signed map parts, their staged push statements and closure records, and a whole arrival's offered or registered prior signed witnesses (§11.13.1; owner decision 816)"
+  sees: "after a site loss, per ref the Signed EvsReseed statements its repo admins filed: repo_id, ref_id, the re-seeded head's version and chain, the recovery's incident id, and the signing sidecar; and per ref of a merged repo, its Signed EvsMoved: repo_id, ref_id, the moved head's version and chain, the migration's id, the source store Genesis's SHA-256, the signing sidecar and its destination authorization pin; and per repo an import brought back, one Signed EvsReseed: repo_id, the migration's id, the source store Genesis's SHA-256, when the export was taken, each ref's id, version and chain as the export held it, and the signing sidecar and its destination authorization pin. A hidden arrival's pending replacement is staged by its signed bytes' SHA-256 and named by ref, hash and prior marker ETag in repo/. Its other private objects hold signed map parts, their staged push statements and closure records, and a whole arrival's offered or registered prior signed witnesses (§11.13.1; owner decision 816)"
   why: a reader whose pin lies above every surviving copy accepts the shorter history only under a repo admin's EvsReseed, shown as a loss (§11.13, §19.10; QD-725); a merged repo's readers take its history at or below the EvsMoved boundary with no pin judged, and one whose pins lie past an import's export takes the older history once, as a loss (§11.13.1)
   ttl: a filed witness and its replacement candidate for the ref's life. Private map and prior-witness staging survives while the arrival is pending and is reclaimed by the orphan pass after activation. All four families are deleted with the repo at its shred (§11.12's phase 5)
   owner: §11.13
