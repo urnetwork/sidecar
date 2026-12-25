@@ -470,6 +470,7 @@ func TestDaemonRecoveryRotationSurvivesRestart(t *testing.T) {
 		return client
 	}
 	client := follow(running)
+	awaitTestUrOwnVault(t, ctx, net, engines, running)
 	rotate := func() *sidecar.RecoveryRotation {
 		t.Helper()
 		rotation, err := running.RotateRecovery(ctx, false, sidecar.SidecarActConfirmed, nil)
@@ -498,14 +499,22 @@ func TestDaemonRecoveryRotationSurvivesRestart(t *testing.T) {
 	client = follow(running)
 	clients := testUrClientsOf(running)
 	wraps, err := clients.api.RecoveryWraps(ctx, memberId, false)
-	if err != nil || len(wraps.GetWraps()) != 1 {
-		t.Fatalf("replacement wraps after restart: %v", err)
-	}
-	wrap := wraps.GetWraps()[0]
-	if !bytes.Equal(wrap.GetBindingPrefix(), replacement.KeySha256[:8]) {
-		t.Fatal("the surviving wrap names the retired code")
+	if err != nil || len(wraps.GetWraps()) != 2 {
+		t.Fatalf("replacement wraps of the config and of the owner's vault after restart: %v, %v", wraps.GetWraps(), err)
 	}
 	groupId := result.DraftedKey.GroupId()
+	var wrap *protocol.GkmRecoveryWrap
+	for _, standing := range wraps.GetWraps() {
+		if !bytes.Equal(standing.GetBindingPrefix(), replacement.KeySha256[:8]) {
+			t.Fatal("a surviving wrap names the retired code")
+		}
+		if bytes.Equal(standing.GetGroupId(), groupId.Bytes()) {
+			wrap = standing
+		}
+	}
+	if wrap == nil {
+		t.Fatal("the config's group has no wrap for the replacement")
+	}
 	page, err := clients.api.Generations(ctx, result.ConfigRepoId, groupId, wrap.GetGeneration()-1)
 	if err != nil || len(page.GetGenerations()) != 1 {
 		t.Fatalf("the winning generation: %v", err)
