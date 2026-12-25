@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -429,6 +430,42 @@ func (self *harnessDeliveryReviewer) deliveredNames() (names []string, unshown [
 	return names, unshown
 }
 
+// Whether the delivery that the last verdict passed still stands: each file as it was judged, or as a later item the run
+// kept since left it, with none beside them, and in an enclave its checkout.
+func (self *harnessDeliveryReviewer) stands(ctx context.Context) bool {
+	agent := self.agent
+	workspace := agent.checkingWorkspace()
+	if self.last == nil || !self.last.Verdict.Pass || workspace == nil {
+		return false
+	}
+	names := map[string]bool{}
+	for name := range self.files {
+		names[name] = true
+	}
+	maps.Copy(names, agent.amplifier.files)
+	for name := range names {
+		data, _, err := workspace.ReadFile(name, workspace.CapByteCount())
+		if err != nil {
+			return false
+		}
+		digest := sha256.Sum256(data)
+		judged, shown := self.files[name]
+		kept, delivered := agent.delivery.outputs[name]
+		if !(shown && digest == judged) && !(delivered && digest == kept) {
+			return false
+		}
+	}
+	if agent.profile == HarnessProfileEnclave && self.tree == "" {
+		// no tree tells what a command changed there
+		for command := range agent.amplifier.commands {
+			if !self.commands[command] {
+				return false
+			}
+		}
+	}
+	return agent.holdsReviewTree(ctx, self.tree)
+}
+
 // The result and its evidence (§49.5). Deterministic checks record which
 // paths the Harness actually changed. Read them again through the same
 // workspace ceiling in a fixed order, and an enclave's changes from its
@@ -515,6 +552,16 @@ func (self *harnessDeliveryReviewer) delivery(ctx context.Context, answer string
 	if ctx.Err() != nil {
 		return false, agent.aborted()
 	}
+	if errors.Is(err, errHarnessReviewSpent) && len(previews) == 0 && self.stands(ctx) {
+		// The turns after the one that passed, as the end check's or a job's, wrote only an answer. No third check may judge
+		// it (§49.12), so the run ends on the delivery that passed and says so.
+		if detail := strings.TrimSuffix(guard.checks.detail, "."); detail != "" {
+			guard.checks.detail = detail + ". " + harnessReviewAnswerSpent
+		} else {
+			guard.checks.detail = harnessReviewAnswerSpent
+		}
+		return false, nil
+	}
 	if err != nil {
 		return false, &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: err.Error()}
 	}
@@ -526,6 +573,13 @@ func (self *harnessDeliveryReviewer) delivery(ctx context.Context, answer string
 	}
 	return self.retry(ctx, review, messages)
 }
+
+// Both checks held for the run are used, and what it did since is not reviewed (§49.12). The person reads this as why the
+// run ended.
+var errHarnessReviewSpent = errors.New("No check was left to review what the run did last.")
+
+// What a run says whose answer came after its last check, over a delivery that passed.
+const harnessReviewAnswerSpent = "No check was left to review its last answer. The delivery that passed stands."
 
 // What a later item came to that changed the first pass's own work and has no
 // pass of the reviewer's.

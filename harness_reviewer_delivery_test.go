@@ -295,6 +295,10 @@ func testHarnessReviewAttended(t *testing.T, choice string) (*harnessAgent, *Har
 		return nil
 	}}
 	reviewer.task.Task.Request = "Send the release note for version two."
+	if choice == "" {
+		// an earlier delivery passed at the run's second check, so nobody is asked about this one
+		reviewer.budget.checks, reviewer.last = 2, &HarnessReview{Verdict: HarnessReviewVerdict{Pass: true}}
+	}
 	agent.reviewer = reviewer
 	if _, err := agent.workspace.WriteFile("notes.md", []byte("Version one.\n")); err != nil {
 		t.Fatal(err)
@@ -322,7 +326,7 @@ func testHarnessReviewAttended(t *testing.T, choice string) (*harnessAgent, *Har
 	messages := []*HarnessPiMessage{}
 	batch, retry, end := reviewer.batch(t.Context(), message, []*HarnessPiToolCall{call}, &messages)
 	close(ended)
-	if err := <-answered; err != nil {
+	if err := <-answered; (err != nil) != (choice == "") {
 		t.Fatalf("%v: end %+v", err, end)
 	}
 	return agent, request, batch, retry, end
@@ -333,6 +337,14 @@ func testHarnessReviewAttended(t *testing.T, choice string) (*harnessAgent, *Har
 func TestHarnessReviewAttendedStop(t *testing.T) {
 	_, _, batch, retry, end := testHarnessReviewAttended(t, "Stop")
 	if batch != nil || retry || end == nil || end.stopReason != HarnessStopCheckFailed || end.errorMessage != "Didn't pass review" {
+		t.Fatalf("batch %v, retry %t, end %+v", batch, retry, end)
+	}
+}
+
+// §49.12. With both checks used the send goes nowhere, and the run says that nobody reviewed it, not that it failed.
+func TestHarnessReviewSendWithNoCheckLeft(t *testing.T) {
+	_, _, batch, retry, end := testHarnessReviewAttended(t, "")
+	if batch != nil || retry || end == nil || end.stopReason != HarnessStopCheckFailed || end.errorMessage != errHarnessReviewSpent.Error() {
 		t.Fatalf("batch %v, retry %t, end %+v", batch, retry, end)
 	}
 }
@@ -405,5 +417,74 @@ func TestHarnessReviewShowsTheWholeFirstPass(t *testing.T) {
 	agent.amplifier.files["report.txt"] = true
 	if input, err = reviewer.input(ctx, "It is noted.", nil); err != nil || input.Task.Request != "The totals are done." || !slices.Equal(names(input), []string{"report.txt"}) {
 		t.Fatalf("the turns after it are judged on %+v, %v", input, err)
+	}
+}
+
+// §49.6, §49.12. Once both checks are used, an answer that changed nothing ends the run on the delivery that passed, with a
+// word that nobody reviewed it. Files written since, and an action that would go out, are never taken for reviewed: the run
+// ends for want of a check, and says that and not that its budget is spent.
+func TestHarnessReviewWithNoCheckLeft(t *testing.T) {
+	const pass = `{"pass":true,"severity":"none","criteria":["Right?"],"reasons":[]}`
+	const fail = `{"pass":false,"severity":"major","criteria":["Right?"],"reasons":[{"criterion":"Right?","finding":"It is not.","evidence":"report.json"}]}`
+	spent := errHarnessReviewSpent.Error()
+	for _, each := range []struct {
+		name, reply, file, detail, says, end string
+		kept                                 bool
+		previews                             []string
+	}{
+		{name: "an answer alone", reply: pass, detail: "No check applies.", says: "No check applies. " + harnessReviewAnswerSpent},
+		{name: "an answer after an item was kept", reply: pass, file: "extra.json", kept: true, says: harnessReviewAnswerSpent},
+		{name: "a file changed", reply: pass, file: "report.json", end: spent},
+		{name: "a file more", reply: pass, file: "extra.json", end: spent},
+		{name: "an action", reply: pass, previews: []string{"a mail to alice@mail.example"}, end: spent},
+		{name: "an answer after a delivery that failed", reply: fail, end: spent},
+	} {
+		world := newHarnessTestWorld(t, nil, nil, nil)
+		agent, ctx := world.agent(t, nil).(*harnessAgent), t.Context()
+		selection, err := agent.harness.modelEntry(ctx, agent.currentModel())
+		if err != nil {
+			t.Fatal(err)
+		}
+		agent.startAmplifier()
+		agent.delivery.outputs = map[string][sha256.Size]byte{}
+		write := func(name, text string) {
+			t.Helper()
+			if _, err := agent.workspace.WriteFile(name, []byte(text)); err != nil {
+				t.Fatal(err)
+			}
+			agent.amplifier.files[name] = true
+		}
+		write("report.json", "{}")
+		asked := 0
+		reviewer := &harnessDeliveryReviewer{agent: agent, model: selection, budget: &harnessReviewBudget{checks: 1}, dispatch: func(ctx context.Context, request *InferRequest, expected *InferCatalogResolution, receive func(*InferEvent)) error {
+			asked += 1
+			receive(&InferEvent{Kind: InferEventText, Text: each.reply})
+			receive(&InferEvent{Kind: InferEventUsage, Usage: &InferUsage{}})
+			receive(&InferEvent{Kind: InferEventEnd})
+			return nil
+		}}
+		agent.reviewer = reviewer
+		reviewer.task.Task.Request = "Prepare the report"
+		messages := []*HarnessPiMessage{}
+		if retry, end := reviewer.delivery(ctx, "It is ready.", nil, &messages); retry || (end != nil) != (each.reply == fail) {
+			t.Fatalf("%s: the last check came to %t, %+v", each.name, retry, end)
+		}
+		if each.file != "" {
+			write(each.file, "[]")
+		}
+		if each.kept {
+			agent.delivery.outputs[each.file] = sha256.Sum256([]byte("[]"))
+		}
+		agent.amplifier.checks = harnessOutcome{status: "none", detail: each.detail}
+		retry, end := reviewer.delivery(ctx, "It is noted.", each.previews, &messages)
+		if retry || (end != nil) != (each.end != "") || end != nil && end.errorMessage != each.end {
+			t.Fatalf("%s: the answer came to %t, %+v", each.name, retry, end)
+		}
+		if end == nil && agent.amplifier.checks.detail != each.says {
+			t.Fatalf("%s: the run says %q", each.name, agent.amplifier.checks.detail)
+		}
+		if asked != 1 || reviewer.budget.checks != 2 || reviewer.blocked {
+			t.Fatalf("%s: the reviewer was asked %d times, %d checks are used and blocked is %t", each.name, asked, reviewer.budget.checks, reviewer.blocked)
+		}
 	}
 }
