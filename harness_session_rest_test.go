@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -65,7 +66,7 @@ func testEventDevice(event *HarnessEvent) string {
 	return deviceId
 }
 
-// A minute after its last step the session is free for another device at once. The next prompt here takes it again with one request.
+// A minute after its last step the session is free for another device at once. The next prompt here takes it again with one write.
 func TestSessionAtRestIsFree(t *testing.T) {
 	session, world, agent := newTestRestingAgent(t, nil)
 	if took := session.rests(t, agent); took < 50*time.Second || 70*time.Second < took {
@@ -86,8 +87,13 @@ func TestSessionAtRestIsFree(t *testing.T) {
 	if err := agent.lease.wake(t.Context()); err != nil || !agent.lease.live() {
 		t.Fatal("not taken again:", err)
 	}
-	if count := session.link.requests() - before; count != 1 {
-		t.Fatalf("taken again with %d requests", count)
+	// the write reads its path once itself, and nothing looks at the claim before
+	asked := session.link.askedAfter(before)
+	count := func(want string) int {
+		return len(slices.DeleteFunc(slices.Clone(asked), func(one string) bool { return one != want }))
+	}
+	if count("POST push") != 1 || count("POST read") != 1 {
+		t.Fatalf("taken again with %q", asked)
 	}
 	if _, err := session.second.acquire(t.Context(), session.runId); !errors.Is(err, ErrSessionClaimHeld) {
 		t.Fatal("another device gets it:", err)
