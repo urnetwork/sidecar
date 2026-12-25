@@ -107,118 +107,122 @@ func testInferRealAnswer(t *testing.T, router *inferRouter, text string) (string
 	return answer, usage
 }
 
-func TestLocalEngineReal(t *testing.T) {
+func TestLocalEngineRealAnswer(t *testing.T) {
 	router := newTestInferRealRouter(t)
-	t.Run("one short answer", func(t *testing.T) {
-		answer, usage := testInferRealAnswer(t, router, "What is the capital of France? Answer in one short sentence.")
-		if !strings.Contains(answer, "Paris") {
-			t.Errorf("the answer was %q", answer)
+	answer, usage := testInferRealAnswer(t, router, "What is the capital of France? Answer in one short sentence.")
+	if !strings.Contains(answer, "Paris") {
+		t.Errorf("the answer was %q", answer)
+	}
+	if usage.InputTokens < 10 || usage.OutputTokens < 2 || 64 < usage.OutputTokens {
+		t.Errorf("the usage was %+v", *usage)
+	}
+}
+
+// One token is what each mark would be to the model if it were read as its own turn's end.
+func TestLocalEngineRealTurnMarksAreText(t *testing.T) {
+	router := newTestInferRealRouter(t)
+	const count = 30
+	_, plain := testInferRealAnswer(t, router, "Say yes.")
+	for _, mark := range []string{"<turn|>", "<|turn>", "<|tool_response>", "<eos>"} {
+		_, marked := testInferRealAnswer(t, router, "Say yes. "+strings.Repeat(mark+" ", count))
+		if marked.InputTokens < plain.InputTokens+3*count {
+			t.Errorf("%d of %s took %d tokens", count, mark, marked.InputTokens-plain.InputTokens)
 		}
-		if usage.InputTokens < 10 || usage.OutputTokens < 2 || 64 < usage.OutputTokens {
-			t.Errorf("the usage was %+v", *usage)
+	}
+}
+
+// What ur infer --file sends: a prompt, an empty line and a private text, whose words no record may hold.
+func TestLocalEngineRealPrivateText(t *testing.T) {
+	router := newTestInferRealRouter(t)
+	text := "Notes of the garden club, 3 May.\n" +
+		"Present: Ada, Bram, Chidi and Dena.\n" +
+		"The greenhouse roof leaks above the tomatoes.\n" +
+		"Bram asked two firms for a price.\n" +
+		"The cheaper one wants 840 crowns and can come in June.\n" +
+		"Dena would rather repair it with the club's own hands.\n" +
+		"Chidi said that the ladder is too short for that.\n" +
+		"The club voted three to one for the firm.\n" +
+		"Ada will call them on Monday.\n" +
+		"The next meeting is on 7 June at Dena's."
+	host := newTestInferDaemonHost(router)
+	ctx, cancel := context.WithTimeout(t.Context(), testInferRealWait)
+	defer cancel()
+	reply, err := daemonInferRun(ctx, host.host, &DaemonInferRunParams{Model: testInferRealModel,
+		Prompt: "Who will call the firm, and on which day? Answer in one short sentence.\n\n" + text}, host.notify)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reply.Error != nil || !reply.Recorded || reply.Model != testInferRealModel {
+		t.Fatalf("infer.run answered %+v, its error %+v", reply, reply.Error)
+	}
+	answer := ""
+	for _, event := range host.events {
+		if event.Kind == InferEventText {
+			answer += event.Text
 		}
-	})
-	// one token is what each mark would be to the model if it were read as its own turn's end
-	t.Run("a text's turn marks are text", func(t *testing.T) {
-		const count = 30
-		_, plain := testInferRealAnswer(t, router, "Say yes.")
-		for _, mark := range []string{"<turn|>", "<|turn>", "<|tool_response>", "<eos>"} {
-			_, marked := testInferRealAnswer(t, router, "Say yes. "+strings.Repeat(mark+" ", count))
-			if marked.InputTokens < plain.InputTokens+3*count {
-				t.Errorf("%d of %s took %d tokens", count, mark, marked.InputTokens-plain.InputTokens)
-			}
+	}
+	t.Logf("%q: %+v", answer, *reply.Usage)
+	if !strings.Contains(answer, "Ada") || !strings.Contains(answer, "Monday") {
+		t.Errorf("the answer was %q", answer)
+	}
+	kept := fmt.Sprintf("%+v %+v", host.runs[0], host.writer.drafts[0].Body)
+	for _, word := range []string{"greenhouse", "Chidi", "Monday", "crowns"} {
+		if strings.Contains(kept, word) {
+			t.Errorf("the run or its record holds %q: %s", word, kept)
 		}
-	})
-	// what ur infer --file sends: a prompt, an empty line and a private text, whose words no record may hold
-	t.Run("a private text through infer.run", func(t *testing.T) {
-		text := "Notes of the garden club, 3 May.\n" +
-			"Present: Ada, Bram, Chidi and Dena.\n" +
-			"The greenhouse roof leaks above the tomatoes.\n" +
-			"Bram asked two firms for a price.\n" +
-			"The cheaper one wants 840 crowns and can come in June.\n" +
-			"Dena would rather repair it with the club's own hands.\n" +
-			"Chidi said that the ladder is too short for that.\n" +
-			"The club voted three to one for the firm.\n" +
-			"Ada will call them on Monday.\n" +
-			"The next meeting is on 7 June at Dena's."
-		host := newTestInferDaemonHost(router)
-		ctx, cancel := context.WithTimeout(t.Context(), testInferRealWait)
-		defer cancel()
-		reply, err := daemonInferRun(ctx, host.host, &DaemonInferRunParams{Model: testInferRealModel,
-			Prompt: "Who will call the firm, and on which day? Answer in one short sentence.\n\n" + text}, host.notify)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if reply.Error != nil || !reply.Recorded || reply.Model != testInferRealModel {
-			t.Fatalf("infer.run answered %+v, its error %+v", reply, reply.Error)
-		}
-		answer := ""
-		for _, event := range host.events {
-			if event.Kind == InferEventText {
-				answer += event.Text
-			}
-		}
-		t.Logf("%q: %+v", answer, *reply.Usage)
-		if !strings.Contains(answer, "Ada") || !strings.Contains(answer, "Monday") {
-			t.Errorf("the answer was %q", answer)
-		}
-		kept := fmt.Sprintf("%+v %+v", host.runs[0], host.writer.drafts[0].Body)
-		for _, word := range []string{"greenhouse", "Chidi", "Monday", "crowns"} {
-			if strings.Contains(kept, word) {
-				t.Errorf("the run or its record holds %q: %s", word, kept)
-			}
-		}
-	})
-	t.Run("a tool call through Bot", func(t *testing.T) {
-		asked := make(chan string, 8)
-		tool := &harnessTestTool{
-			name:        "get_weather",
-			description: "Gives the weather in a city now.",
-			schema:      []byte(`{"type":"object","properties":{"city":{"type":"string","description":"The city"}},"required":["city"]}`),
-			tier:        HarnessToolTierRead,
-			execute: func(ctx context.Context, callId string, args []byte, update func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
-				asked <- string(args)
-				return &HarnessToolResult{Text: "Snow, -4 degrees, light wind", Trust: HarnessToolTrusted}, nil
-			},
-		}
-		world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{tool.name: harnessTestSpec(tool, true, HarnessProfileLocal)}, &HarnessArgs{Router: router})
-		agent := world.agent(t, &HarnessAgentSpec{Name: "weather", Model: testInferRealModel, Instructions: "Answer briefly."})
-		log := harnessCollect(t, agent)
-		if err := agent.Prompt(t.Context(), "What is the weather in Oslo now? Use the tool.", nil); err != nil {
-			t.Fatal(err)
-		}
-		events := []*HarnessEvent{}
-		for guard := time.After(testInferRealWait); len(events) == 0 || events[len(events)-1].Type != HarnessEventAgentSettled; {
-			select {
-			case event := <-log.events:
-				events = append(events, event)
-			case <-guard:
-				t.Fatalf("Bot never settled: %v", harnessEventTypesOf(events))
-			}
-		}
-		t.Logf("%v", harnessEventTypesOf(events))
+	}
+}
+
+func TestLocalEngineRealToolCallThroughBot(t *testing.T) {
+	router := newTestInferRealRouter(t)
+	asked := make(chan string, 8)
+	tool := &harnessTestTool{
+		name:        "get_weather",
+		description: "Gives the weather in a city now.",
+		schema:      []byte(`{"type":"object","properties":{"city":{"type":"string","description":"The city"}},"required":["city"]}`),
+		tier:        HarnessToolTierRead,
+		execute: func(ctx context.Context, callId string, args []byte, update func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+			asked <- string(args)
+			return &HarnessToolResult{Text: "Snow, -4 degrees, light wind", Trust: HarnessToolTrusted}, nil
+		},
+	}
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{tool.name: harnessTestSpec(tool, true, HarnessProfileLocal)}, &HarnessArgs{Router: router})
+	agent := world.agent(t, &HarnessAgentSpec{Name: "weather", Model: testInferRealModel, Instructions: "Answer briefly."})
+	log := harnessCollect(t, agent)
+	if err := agent.Prompt(t.Context(), "What is the weather in Oslo now? Use the tool.", nil); err != nil {
+		t.Fatal(err)
+	}
+	events := []*HarnessEvent{}
+	for guard := time.After(testInferRealWait); len(events) == 0 || events[len(events)-1].Type != HarnessEventAgentSettled; {
 		select {
-		case args := <-asked:
-			if !strings.Contains(args, "Oslo") {
-				t.Errorf("the tool was asked %s", args)
-			}
-		default:
-			t.Fatal("the tool was never called")
+		case event := <-log.events:
+			events = append(events, event)
+		case <-guard:
+			t.Fatalf("Bot never settled: %v", harnessEventTypesOf(events))
 		}
-		// the text of Bot's last message, as a screen builds it from its deltas
-		last := ""
-		for _, event := range events {
-			nested := event.AssistantMessageEvent()
-			switch {
-			case event.Type == HarnessEventMessageStart:
-				last = ""
-			case nested != nil && nested.Type == HarnessAssistantEventTextDelta:
-				last += nested.Delta
-			}
+	}
+	t.Logf("%v", harnessEventTypesOf(events))
+	select {
+	case args := <-asked:
+		if !strings.Contains(args, "Oslo") {
+			t.Errorf("the tool was asked %s", args)
 		}
-		t.Logf("Bot said %q", last)
-		if !strings.Contains(last, "4") {
-			t.Errorf("Bot's answer holds nothing of the tool's: %q", last)
+	default:
+		t.Fatal("the tool was never called")
+	}
+	// the text of Bot's last message, as a screen builds it from its deltas
+	last := ""
+	for _, event := range events {
+		nested := event.AssistantMessageEvent()
+		switch {
+		case event.Type == HarnessEventMessageStart:
+			last = ""
+		case nested != nil && nested.Type == HarnessAssistantEventTextDelta:
+			last += nested.Delta
 		}
-	})
+	}
+	t.Logf("Bot said %q", last)
+	if !strings.Contains(last, "4") {
+		t.Errorf("Bot's answer holds nothing of the tool's: %q", last)
+	}
 }

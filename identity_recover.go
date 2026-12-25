@@ -163,6 +163,9 @@ type SidecarRecovery struct {
 	// activation row). Zero for one no window holds, which an admission signer's cosign completes, and for an
 	// admission that is not a proposal.
 	ActivatesAfter time.Time
+	// With ActivatesAfter: nobody else has to sign, since it's an Owner's own code, and only an Owner's device or another
+	// of this person's can stop it (config_recovery_owner.go).
+	Alone bool
 	// What it waits on, for the person, empty for nothing.
 	Waiting string
 	// Each repo KEYS-M2-24's pass left, once anchored.
@@ -508,6 +511,9 @@ func (self *Sidecar) recoveryResult(record *sidecarRecoveryRecord, authority Sid
 	case bridge.ProposalKind_PROPOSAL_KIND_AUTHORITY:
 		result.ActivatesAfter = time.UnixMilli(row.GetWindowTimeMs() + sidecarAuthorityRecoverySettings(authority).Window.Milliseconds())
 		result.Waiting = "the admission waits out the recovery window, in which an admin may veto it, and for its cosigns where the network needs more than one admin"
+		if _, result.Alone = sidecarAuthorityRecoveryRule(authority, record.StatementId); result.Alone {
+			result.Waiting = "the admission waits out the recovery window, in which an Owner or another device of yours may veto it. Nobody else has to sign it"
+		}
 	}
 	return result
 }

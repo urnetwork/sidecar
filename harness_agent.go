@@ -1520,7 +1520,7 @@ func (self *harnessAgent) stopLaunched() {
 // call of the turn or a message in the support outbox waits on.
 func (self *harnessAgent) stopWork(person bool) {
 	self.jobs.stop()
-	self.harness.parked.stop(self.id)
+	asked := self.harness.parked.stop(self.id)
 	if self.harness.approvals == nil || self.run == nil {
 		return
 	}
@@ -1531,6 +1531,7 @@ func (self *harnessAgent) stopWork(person bool) {
 	if err := self.harness.approvals.WithdrawRun(*runId, *agentId, person); err != nil {
 		self.harness.log.Warningf("[harness]what a stopped agent asks for was not all taken back: %v", err)
 	}
+	self.run.emitLeft(asked)
 }
 
 // Whether the agent was stopped since its last prompt.

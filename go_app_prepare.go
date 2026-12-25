@@ -95,6 +95,7 @@ func (self *GoApps) PrepareBuild(ctx context.Context, key string) error {
 	return nil
 }
 
+// Tells who shows a Go app that waits for the compiler how far that is.
 func (self *GoApps) notifyPreparing(preparing *goAppPreparing) {
 	self.stateLock.Lock()
 	keys := []string{}

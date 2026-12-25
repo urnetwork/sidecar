@@ -15,9 +15,11 @@
 //	          key's hash, which the device vouches for. At most 256. One that this log has a row for is refused, a removed
 //	          one too: there this log's own word counts. They verify the sessions of this one move and nothing else, and
 //	          no IdentityKey answers them (record_merge.go)
-//	end       the designation's retirement names the move, so nobody ends one without knowing of it; EndedBy says
-//	          whether the device did once everything had arrived, or an Owner's device went on without it. The entry
-//	          stays for the network's life. A designation without one goes and leaves nothing
+//	end       the designation's retirement names the move, so nobody ends one without knowing of it. EndedBy is who signed
+//	          it, never proof that everything arrived: some may stay on the device, and its record alone says what. The
+//	          entry stays for the network's life. A designation without one goes and leaves nothing
+//	store     the log can't tell whose store a Genesis is, so a store counts as given over only by an entry that names the
+//	          device that keeps it (GivesOver)
 //
 // Its rows are the log's own part of a base (config_base_log_part.go), so none can drop or alter one.
 //
@@ -62,9 +64,10 @@ type ConfigHostedMerge struct {
 	EndedBy Id
 }
 
-// Whether the device itself ended it, which it does once everything has arrived.
-func (self ConfigHostedMerge) Arrived() bool {
-	return self.EndedAt != 0 && self.EndedBy == self.SidecarId
+// Whether it is the word of the device that keeps the store (the file header's store row). By another device's the store
+// at home takes no writes either, and nothing of it is freed, set aside or deleted.
+func (self ConfigHostedMerge) GivesOver(sidecarId Id) bool {
+	return self.SidecarId == sidecarId
 }
 
 // The identity key's hash the device vouched for, false for a sidecar it didn't name.
@@ -304,6 +307,11 @@ func configLoadHostedMerges(state *ConfigState, rows []*bridge.HostedMergeRow) e
 		key := [sha256.Size]byte(row.GetSourceGenesisSha256())
 		if key == state.genesisChain || state.hostedMerges[key] != nil {
 			return fmt.Errorf("rows: hosted_merges[%d] repeats a store", i)
+		}
+		for _, other := range state.hostedMerges {
+			if bytes.Equal(other.GetMigrationId(), row.GetMigrationId()) {
+				return fmt.Errorf("rows: hosted_merges[%d] repeats a move", i)
+			}
 		}
 		state.hostedMerges[key] = row
 	}

@@ -392,7 +392,8 @@ var ErrConfigTipMoved = errors.New("config tip moved")
 // signer that is no config writer at S(tip), a bad signature, rows that do not hash to rows_sha256 or do not build,
 // either version below the newest base's, a folded_through neither the newest base's nor at or past it, more than
 // 4,096 entries unfolded, tail_verdicts other than api's own verdicts on the tail, or shrunk_repo_ids that are not
-// ascending repo ids of the rows, as an ErrConfigRefused. shrunk_repo_ids well formed that are not the repos the base's
+// ascending repo ids of the rows, or a change its signer's member may not make (config_base_changes.go), as an
+// ErrConfigRefused. shrunk_repo_ids well formed that are not the repos the base's
 // own change shrinks at timeMs answer ErrConfigTipMoved too: its writer computed them at its own clock, since only api
 // knows the time, and signs again (QD-746); every reader then computes the list api checked, at the entry's time.
 // Nothing is kept and no state changes, so a refused base is no fork here: it never reached the log. A rows-only
@@ -444,7 +445,7 @@ func (self *ConfigLog) CheckBase(signedHeader []byte, rows []byte, timeMs int64)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrConfigRule, err)
 	}
-	if err := self.checkBaseLogPart(state, header, rows); err != nil {
+	if err := self.checkBaseLogPart(state, signerId, header, rows, nil); err != nil {
 		return fmt.Errorf("%w: %w, signed by %s", ErrConfigRule, err, signerId)
 	}
 	scratch := &configKeptEntry{n: entry.GetN(), chain: chain, entry: entry, entryBytes: nil}

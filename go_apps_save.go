@@ -40,6 +40,7 @@ func goAppPublishSaving(key string, sha256 string, permissions []*GoAppPermissio
 	return &harnessSaving{save: HarnessSaveGoAppPublish, content: fmt.Appendf(nil, "%q %s\n%s", key, sha256, content)}
 }
 
+// What the person confirms with a daily budget.
 func goAppBudgetSaving(key string, nanoUsd int64) *harnessSaving {
 	return &harnessSaving{save: HarnessSaveGoAppBudget, content: fmt.Appendf(nil, "%q %d", key, nanoUsd)}
 }

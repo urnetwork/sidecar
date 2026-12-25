@@ -232,6 +232,8 @@ message RecoveryBindingRow {
   bytes  signer = 2;
   uint64 at = 3;
   RecoveryRebindReason reason = 4;      // unspecified: a RecoveryBind, which carries none
+  uint64 kept_at = 5;                   // the newest compromise cascade that would void an Owner's binding and that no
+                                        //   Owner signed, which left it in effect; 0 for none
 }
 
 // The fields §7.9 lists, then the hash of the admission's identity key, member or keyed tag ids and ephemeral flag,

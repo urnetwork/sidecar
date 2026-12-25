@@ -209,6 +209,9 @@ func (self *TeamAccessView) proposal(held *configProposal) *TeamAccessProposal {
 		proposal.Kind = TeamAccessProposalAuthority
 		proposal.Needed, _ = state.Threshold()
 		proposal.Counted = len(state.countedAt(held.statement.signers, targets, self.nowMs))
+		if proposal.StopBy, proposal.Alone = state.recoveryRule(held); proposal.Alone {
+			proposal.Needed = 1
+		}
 	}
 	for _, signer := range held.statement.signers {
 		proposal.Signers = append(proposal.Signers, self.signer(signer))
@@ -238,7 +241,7 @@ func (self *TeamAccessView) proposal(held *configProposal) *TeamAccessProposal {
 			with.signers = append(slices.Clone(signed.signers), cosign.signers...)
 			proposal.NeedsOwner = state.lacksOwner(&with)
 			proposal.OwnerFirst = proposal.NeedsOwner && cosign.completes != nil
-			proposal.MaySign = proposal.Shown && !proposal.Superseded && !proposal.Locking && !proposal.NoDevice && !proposal.OwnerFirst
+			proposal.MaySign = proposal.Shown && !proposal.Alone && !proposal.Superseded && !proposal.Locking && !proposal.NoDevice && !proposal.OwnerFirst
 			proposal.Completes = proposal.MaySign && cosign.completes != nil
 		}
 	}
