@@ -46,7 +46,9 @@ type testFidoDevice struct {
 	credentialId []byte
 	flags        byte
 	// a CTAP2 status each CBOR answer carries instead of ok, 0 for none
-	status     byte
+	status byte
+	// another program's reports come between its own, as the HID system hands every reader all of them
+	isShared   bool
 	keepalives int
 	channelId  uint32
 	signCount  uint32
@@ -300,6 +302,18 @@ func (self *testFidoDevice) ctapWithLock(command byte, encoded []byte) []byte {
 
 // Splits an answer into an init packet and continuations.
 func (self *testFidoDevice) queueWithLock(channel uint32, command byte, answer []byte) {
+	if self.isShared {
+		first := len(self.responses)
+		defer func() {
+			shared := []([]byte){}
+			for _, report := range self.responses[first:] {
+				other := bytes.Clone(report)
+				binary.BigEndian.PutUint32(other, channel^0x01000000)
+				shared = append(shared, other, report)
+			}
+			self.responses = append(self.responses[:first], shared...)
+		}()
+	}
 	report := make([]byte, self.settings.ReportByteCount)
 	binary.BigEndian.PutUint32(report, channel)
 	report[4] = command
@@ -342,7 +356,18 @@ func newTestFidoProvider(t *testing.T, device *testFidoDevice) *urFidoProvider {
 // (D-MCP-43), its counter rising and never compared, over CTAPHID continuations and keepalives; and the provider holds
 // the key by its id across a fresh provider on the same directory.
 func TestFidoRegisterAndAssertVerify(t *testing.T) {
+	testFidoRegisterAndAssertVerify(t, newTestFidoDevice(t))
+}
+
+// Another program uses the key at the same time: its reports stand between this channel's, in an answer's middle too.
+func TestFidoPassesOverAnotherChannelsReports(t *testing.T) {
 	device := newTestFidoDevice(t)
+	device.isShared = true
+	testFidoRegisterAndAssertVerify(t, device)
+}
+
+func testFidoRegisterAndAssertVerify(t *testing.T, device *testFidoDevice) {
+	t.Helper()
 	provider := newTestFidoProvider(t, device)
 	handle, err := provider.Register(t.Context())
 	if err != nil {
