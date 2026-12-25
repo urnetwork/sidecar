@@ -83,14 +83,19 @@ index-vectors:
 GO_APPS_TOOLCHAIN ?= $(CURDIR)/build/go-apps
 GO_APPS_NATIVE ?= $(shell $(GO) env GOHOSTOS)/$(shell $(GO) env GOHOSTARCH)
 
+# Beside it, in GO_APPS_TOOLCHAIN-ur, this host's ur with the same compiler inside it (cli/ur/gotool).
+GO_APPS_UR ?= $(GO_APPS_TOOLCHAIN)-ur/ur$(shell $(GO) env GOEXE)
+
 go-apps-toolchain:
 	$(GO) run ./cmd/gotoolchain build -native "$(GO_APPS_NATIVE)" -bridge ur -out "$(GO_APPS_TOOLCHAIN)"
+	$(GO) run ./cmd/gotoolchain embed -toolchain "$(GO_APPS_TOOLCHAIN)" -into cli/ur/gotool -out "$(GO_APPS_TOOLCHAIN)-ur/overlay"
+	cd cli && $(GO) build -trimpath -overlay "$(abspath $(GO_APPS_TOOLCHAIN))-ur/overlay/overlay.json" -o "$(abspath $(GO_APPS_UR))" ./ur
 
-# goapp's tests with that toolchain: the native and the wasm compiler give the same file (WASM-3), and Go apps run,
+# goapp's tests with that toolchain: the native and the wasm compiler and ur give the same file (WASM-3), and Go apps run,
 # wait and end as in Go (WASM-10). They need node 22, whose wasi module stands in for a web view's host, and minutes of
 # compiling, so make check leaves them out.
 go-apps-test: go-apps-toolchain
-	GO_APPS_TOOLCHAIN="$(GO_APPS_TOOLCHAIN)" $(GO) test -count=1 -timeout $(TEST_TIMEOUT) -tags sidecar_go_toolchain ./goapp ./goappbuilder
+	GO_APPS_TOOLCHAIN="$(GO_APPS_TOOLCHAIN)" GO_APPS_UR="$(abspath $(GO_APPS_UR))" $(GO) test -count=1 -timeout $(TEST_TIMEOUT) -tags sidecar_go_toolchain ./goapp ./goappbuilder
 
 proto:
 	$(MAKE) -C protocol GO="$(GO)"
