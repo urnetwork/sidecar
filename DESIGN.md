@@ -14991,7 +14991,9 @@ shed     past 100 ms of queueing delay it refuses, 429 RESOURCE_EXHAUSTED with r
          holding theirs, gets 429s with retry_after_ms of one interval even when those shares go unused, so a
          burst spreads over intervals (owner decisions 617, 668); a write priced above a whole interval's share waits
          while each interval's unspent P1 is kept for it, within what B holds, until together they cover it, and what
-         was kept lapses with it, or with an interval that has no share
+         was kept lapses with it, or with an interval that has no share; meanwhile it holds back no other network's
+         write below its weighted share that the interval's own share covers with something left over, so none waits
+         behind it past the delay for the shed to refuse it as the heaviest
 fallback a process without a fresh allowance for 60 s runs P1 and unfunded P2 at half its last shares and funded P2 at
          most at its last minute's rate, and one that never had an allowance, at start, runs them within the refill
          over twice the process count unless the loop's saved state shows B at zero; P0 runs at once throughout;
