@@ -1142,7 +1142,9 @@ delete    at once, on an ERASE or CLOSURE hint (§11.12, §16.8): every cached v
           files a newer ref version no longer names,
           except a dropped bucket held as above; every file of a repo this sidecar no longer reads (a removal,
           a generation not wrapped to it, a revoked EvsShare or grant) or that is deleted, shredded or has its
-          index turned off; ur search sync --evict; Locked drops the decoded state and open cursors
+          index turned off, looked at with each entry of the config log and once a start, whether or not anybody
+          searches (a grant that ends by its time alone is found at the next of these); ur search sync --evict;
+          Locked drops the decoded state and open cursors
 dropped   applying an executed drop (its window passed with no cancel, evs not reporting it refused; §11.7)
           deletes what only listed versions name wherever this device holds it: segments, inline records and
           slot copies in its sealed mirror, any copy in this cache, and every decrypted local copy of a listed
@@ -1199,7 +1201,7 @@ Absent   no sidecar_id recorded in sidecar.json: create U; R_n is created only a
 | Apps, extension | The host's `SidecarKeyStore` (§18.5, §18.7) |
 | Windows | DPAPI |
 | Linux desktop | Secret Service |
-| Linux, either | The store that wraps U is chosen once, before anything is wrapped, and recorded in `<state>/keystore/kind`: a Secret Service that does not answer at a later start is Failed, never Absent, and gives no way to the key file, nor a key file to a Secret Service that answers later |
+| Linux, either | The store that wraps U is chosen once, before anything is wrapped, and recorded in `<state>/keystore/kind`: the Secret Service only where it has a default collection to keep the wrap in. One that does not answer at a later start, or has no default collection then, is Failed, and one whose collection is locked is Locked, though its search finds nothing: never Absent. It gives no way to the key file, nor a key file to a Secret Service that answers later |
 | Linux headless | The pass, else a 0600 key file with a warning; on a cloud indexer the key file, which its cloud can read as it can the VM's memory and disks, as the wizard says (owner decision 817) |
 
 **Forwarding's keys (owner decision 197).** An app's VPN component keeps its forwarding key, forwarding reader key, forwarding clients' ClientKey seeds and tokens, and a forwarding root key that seals its posture, compiled state and config cache by this section's file sealing, apart from the sidecar role's, so neither reads the other's (§18.6); its key sets sit in two slots, current and next, a set promoted only when the component's own state shows its Delegation live, beside the floor, the highest pin it committed, below which a restored store is pending (§18.6's setup and posture; DESIGN-DETAILS.md section 4); it generates them only at a setup, and after one a store state other than Present leaves forwarding pending, never resets it, and only its sidecar's own sign-out wipes it:

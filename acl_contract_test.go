@@ -497,6 +497,45 @@ func TestAclContractGateSkipsANetworkWithNoHead(t *testing.T) {
 	}
 }
 
+// Where a network's policy is its own devices', with no head row or with one that still stands, a hosted device gets no
+// Network contract to a sidecar all the same (I-10), a companion included, and keeps today's path to a client no
+// sidecar acts through and to another network.
+func TestAclContractGateRefusesAHostedDeviceWhereItsNetworksDevicesHoldThePolicy(t *testing.T) {
+	net := newAclContractTestNet()
+	b := net.fixture.device(net.owner)
+	gate := net.gate(t)
+	for _, networkId := range []Id{NewId(), net.networkId} {
+		net.states.setLocal(net.networkId, true)
+		hosted := AclContractEnd{Known: true, NetworkId: networkId, SubjectClientId: NewId(), Hosted: true}
+		bound := net.sidecarEnd(b)
+		bound.NetworkId = networkId
+		unbound := AclContractEnd{Known: true, NetworkId: networkId, SubjectClientId: NewId(), SidecarHeld: true}
+		app := AclContractEnd{Known: true, NetworkId: networkId, SubjectClientId: NewId()}
+		provider := AclContractEnd{Known: true, NetworkId: NewId(), SubjectClientId: NewId()}
+		for _, c := range []struct {
+			name        string
+			destination AclContractEnd
+			outcome     AclContractOutcome
+			reason      AclContractReason
+		}{
+			{name: "a sidecar", destination: bound, outcome: AclContractRefuse, reason: AclContractReasonHosted},
+			{name: "a sidecar's client with no binding", destination: unbound, outcome: AclContractRefuse, reason: AclContractReasonHosted},
+			{name: "an app device", destination: app, outcome: AclContractSkip, reason: AclContractReasonNoHead},
+			{name: "a provider of another network", destination: provider, outcome: AclContractSkip, reason: AclContractReasonNoHead},
+		} {
+			for _, companion := range []bool{false, true} {
+				if verdict := aclContractDecide(gate, hosted, c.destination, companion); verdict.Outcome != c.outcome || verdict.Reason != c.reason {
+					t.Errorf("a hosted device to %s, companion %t: %+v", c.name, companion, verdict)
+				}
+			}
+		}
+		app.SubjectClientId = NewId()
+		if verdict := aclContractDecide(gate, app, bound, false); verdict.Outcome != AclContractSkip {
+			t.Errorf("an app device to a sidecar: %+v", verdict)
+		}
+	}
+}
+
 // A network with a head row and no verified state refuses and asks for a load; before any heads snapshot, the gate
 // refuses everything it does not skip.
 func TestAclContractGateRefusesWithNoLoadedState(t *testing.T) {

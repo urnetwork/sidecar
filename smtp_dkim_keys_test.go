@@ -402,6 +402,7 @@ type smtpDkimBoundedTestPublisher struct {
 	smtpDkimTestPublisher
 }
 
+// Refuses more names in one call than the service takes.
 func (self *smtpDkimBoundedTestPublisher) SmtpDkimKeys(ctx context.Context, args *SmtpDkimKeysArgs) (*SmtpDkimKeysResult, error) {
 	if 32 < len(args.Publish)+len(args.Retire) {
 		return nil, &SidecarApiError{Status: http.StatusBadRequest, Code: "smtp_dkim_args"}

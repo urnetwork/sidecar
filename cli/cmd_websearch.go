@@ -87,7 +87,7 @@ func runUrWebSearch(ctx context.Context, cli *urCli, options docopt.Opts) error 
 			return err
 		}
 		if reply.Ask == nil {
-			fmt.Fprint(cli.stdout, reply.Output)
+			cli.printf("%s", reply.Output)
 			return nil
 		}
 		if answered[reply.Ask.Code] {

@@ -274,7 +274,8 @@ func (self *AgentTaintedSend) Run(ctx context.Context, effectKey []byte) ([]byte
 		defer self.stateLock.Unlock()
 		self.result, self.err, self.ran = result, err, true
 	}()
-	if errors.Is(err, ErrAgentMessageIdTaken) || errors.Is(err, ErrEvsInboxMessagesOnly) {
+	if errors.Is(err, ErrAgentMessageIdTaken) || errors.Is(err, ErrEvsInboxMessagesOnly) ||
+		errors.Is(err, errAgentMessageRefused) && !errors.Is(err, ErrAgentMessageWaits) {
 		// nothing of this message was written, and its id is given up
 		return nil, errors.Join(ErrSidecarEffectNotDone, err)
 	}

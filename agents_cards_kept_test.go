@@ -164,6 +164,73 @@ func TestAgentRegisterReadsAParentsCardOnce(t *testing.T) {
 	<-env.client.parentCardsToken
 }
 
+// DUE-18. A device writes the statuses of all its agents to a repo that each write moves. The card read for one is kept
+// for that agent's next, whichever agents' statuses come between, and read again only once it moved. Past the bound the
+// cards of the other agents make room.
+func TestAgentStatusReadsACardAgainOnlyOnceItMoved(t *testing.T) {
+	const agentCount = 8
+	env := newTestAgentCardsKeptEnv(t)
+	names := []AgentName{}
+	for n := range agentCount {
+		names = append(names, AgentName(fmt.Sprintf("helper-%d", n)))
+		env.write(t, &AgentCard{Name: names[n], Model: "local-gemma"})
+	}
+	moveCount := 0
+	reads := func(what string, name AgentName, wantModel string) int {
+		t.Helper()
+		// another push of the repo before each write, as another agent's status is
+		moveCount += 1
+		env.write(t, &AgentCard{Name: AgentName(fmt.Sprintf("other-%d", moveCount)), Model: "local-gemma"})
+		before := env.pathReads
+		read, err := env.client.statusCard(t.Context(), env.place, name)
+		if err != nil || read.Card.Name != name || read.Card.Model != wantModel {
+			t.Fatalf("%s: %s: %+v, %v, want one of %s", what, name, read, err, wantModel)
+		}
+		return env.pathReads - before
+	}
+	for _, name := range names {
+		if reads("the first status", name, "local-gemma") == 0 {
+			t.Errorf("the first status of %s read no card", name)
+		}
+	}
+	for _, name := range names {
+		if count := reads("the second status", name, "local-gemma"); count != 0 {
+			t.Errorf("the second status of %s read its card again, %d reads", name, count)
+		}
+	}
+	env.write(t, &AgentCard{Name: names[3], Model: "local-qwen"})
+	if reads("a status after the card moved", names[3], "local-qwen") == 0 {
+		t.Error("the card that moved came of no read")
+	}
+	if count := reads("a status after another card moved", names[4], "local-gemma"); count != 0 {
+		t.Errorf("a card that did not move was read again, %d reads", count)
+	}
+	// one write beside another reads for itself
+	env.client.statusCardsToken <- struct{}{}
+	if reads("a status beside another", names[4], "local-gemma") == 0 {
+		t.Error("a status beside another read what that one keeps")
+	}
+	<-env.client.statusCardsToken
+	// room for the cards of two agents
+	kept := env.client.statusCards
+	env.client.settings.CardKeptByteCount = kept.byteCount / agentCount * 2
+	kept.answers, kept.byteCount = map[agentCardQuestion]*agentCardAnswer{}, 0
+	for _, name := range names[:3] {
+		if reads("a status past the bound", name, "local-gemma") == 0 {
+			t.Errorf("%s was read from cards that were let go", name)
+		}
+		if env.client.settings.CardKeptByteCount < kept.byteCount {
+			t.Errorf("%d bytes of cards are kept, past the %d of the bound", kept.byteCount, env.client.settings.CardKeptByteCount)
+		}
+	}
+	if count := reads("the next status of the last card", names[2], "local-gemma"); count != 0 {
+		t.Errorf("the last card made no room for itself, %d reads", count)
+	}
+	if reads("the next status of the first card", names[0], "local-gemma") == 0 {
+		t.Error("a card that made room for another was still kept")
+	}
+}
+
 // A repo that counts the reads of each path's history.
 type testAgentsCountedRepo struct {
 	AgentsRepoAccess

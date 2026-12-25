@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"bytes"
+	"slices"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -60,7 +61,13 @@ func (self templateHealthPosition) before(next templateHealthPosition) bool {
 // stream and header checks. Retain the actual request and decision bytes.
 type templateHealthPrefix struct {
 	schedule programScheduleCatalog
+	// Every request the observation saw under the approval's id, and the one it rests on: the first, until
+	// verifiedObservation settles it.
+	requests []*RecordReadEntry
 	request  *RecordReadEntry
+	// Every decision and cancel of the request that the observation saw, whoever filed it, and the decision it rests on:
+	// the first, until approved settles it.
+	answers  []*RecordReadEntry
 	decision *RecordReadEntry
 }
 
@@ -104,10 +111,15 @@ func (self *templateHealthOrigin) following(log *recordReadLog, at templateHealt
 	return later
 }
 
+// Whether the entry stands and its body reads as its kind's.
+func templateHealthReads(entry *RecordReadEntry) bool {
+	return entry.State == RecordEntryLive && !entry.BodyInvalid && !entry.BodyGeneric && len(entry.Body) != 0
+}
+
 // Whether an entry that reads is about another schedule or another approval, whatever stream holds it: the request of a
 // sidecar that deposits stands in the stream of the device that took it in. One that doesn't read may be about any.
 func (self *templateHealthOrigin) others(entry *RecordReadEntry) bool {
-	if entry.State != RecordEntryLive || entry.BodyInvalid || entry.BodyGeneric || len(entry.Body) == 0 {
+	if !templateHealthReads(entry) {
 		return false
 	}
 	switch entry.Kind() {
@@ -140,7 +152,7 @@ func (self *templateHealthOrigin) prefix(log *recordReadLog, pins *recordPins, a
 			continue
 		}
 		position, part := templateHealthPositionOf(entry, log.logId)
-		if part == nil {
+		if part == nil && (entry.Kind() == RecordKindProgramSchedule || !templateHealthReads(entry)) {
 			return nil, ErrProgramStandingHistoryUnproved
 		}
 		if at.before(position) {
@@ -167,18 +179,30 @@ func (self *templateHealthOrigin) prefix(log *recordReadLog, pins *recordPins, a
 				entryId: entry.EntryId, leaf: entry.Leaf, actionId: entry.Header.Header.GetActionId(), writtenMillis: entry.Header.Header.GetTimeMillis(),
 			})
 		case RecordKindApproval:
-			if !included || prefix.request != nil || proto.Unmarshal(entry.Body, &protocol.ApprovalRequest{}) != nil {
+			if proto.Unmarshal(entry.Body, &protocol.ApprovalRequest{}) != nil {
 				return nil, ErrProgramStandingHistoryUnproved
 			}
-			prefix.request = entry
+			if !included {
+				// another's under the same id, deposited or filed later: the member's approval binds the bytes it answered
+				continue
+			}
+			prefix.requests = append(prefix.requests, entry)
+			if prefix.request == nil {
+				prefix.request = entry
+			}
 		case RecordKindApprovalCancel, RecordKindApprovalDecision:
 			if _, ok := recordAnswerApprovalId(entry); !ok {
 				return nil, ErrProgramStandingHistoryUnproved
 			}
-			if !included || prefix.decision != nil || entry.Kind() == RecordKindApprovalCancel {
-				return nil, ErrProgramStandingHistoryUnproved
+			if part != nil && !included {
+				// the runner signed what it had read, so this came after: it ends the runs that follow, not what this one saw
+				continue
 			}
-			prefix.decision = entry
+			// one that a sidecar deposited has no place of its own here: it can take the approval away, and never give it
+			prefix.answers = append(prefix.answers, entry)
+			if included && prefix.decision == nil && entry.Kind() == RecordKindApprovalDecision {
+				prefix.decision = entry
+			}
 		}
 	}
 	return prefix, nil
@@ -230,6 +254,41 @@ func (self *templateHealthOrigin) running(catalog *programScheduleCatalog, runne
 		return nil, nil, ErrProgramStandingHistoryUnproved
 	}
 	return head, active, nil
+}
+
+// Whether a member's approval carries the observation, by the state at its pin. covers judges one approval. A member who
+// may cancel the request, or who denied it before that approval, takes it away (recordAnswerCloses). What another sidecar
+// filed in the vault in their name takes nothing, and neither does their second device's answer beside the first's.
+func (self *templateHealthPrefix) approved(auth RecordAuthView, covers func(decision *RecordReadEntry) bool) bool {
+	if self.request == nil {
+		return false
+	}
+	request, err := ParseStoredApprovalRequest(self.request.Body)
+	if err != nil {
+		return false
+	}
+	for _, answer := range self.answers {
+		if answer.Kind() == RecordKindApprovalCancel && recordAnswerCloses(auth, request, answer) {
+			return false
+		}
+	}
+	for _, answer := range self.answers {
+		if answer.Kind() != RecordKindApprovalDecision {
+			continue
+		}
+		decision, err := ParseStoredApprovalDecision(answer.Body)
+		switch {
+		case err != nil:
+		case protocol.ApprovalVerdict(decision.Decision.GetDecision()) == protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE:
+			self.decision = answer
+			if covers(answer) {
+				return true
+			}
+		case recordAnswerCloses(auth, request, answer):
+			return false
+		}
+	}
+	return false
 }
 
 // Verify the signed kind 29 at the authenticated observation pin. An
@@ -359,19 +418,27 @@ func (self programHistory) verifiedObservation(log *recordReadLog, pins *recordP
 	if err != nil {
 		return false
 	}
-	request, _ := templateHealthPositionOf(prefix.request, vault)
-	decision, _ := templateHealthPositionOf(prefix.decision, vault)
 	activation, _ := templateHealthPositionOf(records[active.entryId], vault)
 	claim, _ := templateHealthPositionOf(records[proof.ClaimId], vault)
 	// Exact committed references, never version numbers, link an activation
 	// to a different writer's decision or a claim to its activation.
-	if !proof.contains(request) || !proof.contains(decision) || !proof.contains(activation) || !proof.contains(claim) ||
-		request.writer == activation.writer && !request.before(activation) ||
-		decision.writer == activation.writer && !decision.before(activation) ||
+	if !proof.contains(activation) || !proof.contains(claim) ||
 		activation.writer == claim.writer && !activation.before(claim) || !claim.before(at) ||
 		claim.writer != entry.writer || claim.sequence >= at.sequence {
 		return false
 	}
-	approval, err := prefix.approval(state, member, time.UnixMilli(part.TimeMillis), active, head)
-	return err == nil && self.coveredTemplate(previous, approval)
+	stands := func(entry *RecordReadEntry) bool {
+		position, _ := templateHealthPositionOf(entry, vault)
+		return proof.contains(position) && (position.writer != activation.writer || position.before(activation))
+	}
+	return slices.ContainsFunc(prefix.requests, func(request *RecordReadEntry) bool {
+		prefix.request = request
+		return stands(request) && prefix.approved(state, func(decision *RecordReadEntry) bool {
+			if !stands(decision) {
+				return false
+			}
+			approval, err := prefix.approval(state, member, time.UnixMilli(part.TimeMillis), active, head)
+			return err == nil && self.coveredTemplate(previous, approval)
+		})
+	})
 }

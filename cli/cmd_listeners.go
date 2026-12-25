@@ -495,9 +495,9 @@ func printUrStatusListeners(ctx context.Context, cli *urCli) {
 		switch {
 		case status == nil:
 		case status.Waits != "":
-			fmt.Fprintf(cli.stdout, "listeners:  network %s: waits for %s (%s)\n", network.NetworkId, status.Waits, status.Fix)
+			cli.printf("listeners:  network %s: waits for %s (%s)\n", network.NetworkId, status.Waits, status.Fix)
 		default:
-			fmt.Fprintf(cli.stdout, "listeners:  network %s: publishes, %d listed\n", network.NetworkId, status.ListedCount)
+			cli.printf("listeners:  network %s: publishes, %d listed\n", network.NetworkId, status.ListedCount)
 		}
 	}
 }

@@ -120,7 +120,8 @@ func (self *urHarnessAttach) aside(ctx context.Context, work func() error) error
 				// a save in the editor may wait for the host
 				self.attachFiles(ctx)
 			}
-			if len(reply.Events) != 0 || reply.Reconnecting != reconnecting {
+			// a gap may come alone, and what follows it is read by it: see show
+			if len(reply.Events) != 0 || reply.Gap || reply.Reconnecting != reconnecting {
 				held, reconnecting = append(held, reply), reply.Reconnecting
 			}
 		}

@@ -687,6 +687,71 @@ func TestCaseCloseMetadataNeedsAnObjectUnlessTheCaseKeepsNone(t *testing.T) {
 	}
 }
 
+// A store that counts how often each of its clusters is listed.
+type caseListedBlobs struct {
+	sidecar.BlobStore
+	listCounts map[string]int
+}
+
+func (self *caseListedBlobs) Cluster(clusterId string) (sidecar.BlobCluster, error) {
+	return self.listed(self.BlobStore.Cluster(clusterId))
+}
+
+func (self *caseListedBlobs) SegmentCluster() (sidecar.BlobCluster, error) {
+	return self.listed(self.BlobStore.SegmentCluster())
+}
+
+func (self *caseListedBlobs) listed(cluster sidecar.BlobCluster, err error) (sidecar.BlobCluster, error) {
+	if err != nil {
+		return nil, err
+	}
+	return &caseListedCluster{BlobCluster: cluster, blobs: self}, nil
+}
+
+type caseListedCluster struct {
+	sidecar.BlobCluster
+	blobs *caseListedBlobs
+}
+
+func (self *caseListedCluster) List(ctx context.Context, keyPrefix string, startAfter string, limit int) ([]*sidecar.BlobInfo, bool, error) {
+	self.blobs.listCounts[self.ClusterId()] += 1
+	return self.BlobCluster.List(ctx, keyPrefix, startAfter, limit)
+}
+
+// A case may leave tens of thousands of objects, so one listing of a store both counts them and says whose each is.
+func TestCaseCloseMetadataListsAStoreOnce(t *testing.T) {
+	fake := NewFakeBlobs(nil, nil, nil, nil)
+	putTestObject(t, fake, "meta-1", "gkm/kp/ab/cd.claim")
+	putTestObject(t, fake, "meta-1", "weather/today")
+	putTestObject(t, fake, "seg-1", "seg/ab/cd")
+	blobs := &caseListedBlobs{BlobStore: fake, listCounts: map[string]int{}}
+	looked := 0
+	recorder := caseCloseOf(t, caseTestSettings(), CaseCheckMetadata, func(caseClose *CaseClose) {
+		families := []*CaseRedisFamily{{Pattern: regexp.MustCompile(`weather`), Earlier: "server"}}
+		caseClose.GuardStores("world", families, func(ctx context.Context) (*SchemaGuardStores, []*SchemaGuardCommunityNetwork, error) {
+			return &SchemaGuardStores{Blobs: blobs, RedisKeys: []string{"weather"}}, nil, nil
+		})
+		// read after the stores are
+		caseClose.Probe(CaseCheckMetadata, "after", func(ctx context.Context) (*CaseReading, error) {
+			caseClose.stateLock.Lock()
+			defer caseClose.stateLock.Unlock()
+			looked = caseClose.receiptWithLock(CaseCheckMetadata).Looked["world: objects"]
+			reading := NewCaseReading()
+			reading.Looked("receipts", 1)
+			return reading, nil
+		})
+	})
+	requireCaseErrors(t, "a store with an object of no family", recorder, "object family weather/ is in no row")
+	if looked != 3 {
+		t.Errorf("the receipt says %d objects, want 3", looked)
+	}
+	for _, clusterId := range []string{"meta-1", "seg-1"} {
+		if count := blobs.listCounts[clusterId]; count != 1 {
+			t.Errorf("cluster %s was listed %d times, want once", clusterId, count)
+		}
+	}
+}
+
 func TestCaseCloseOnceFindsAnEffectLostTwiceOrNeverDone(t *testing.T) {
 	for _, check := range []struct {
 		name  string

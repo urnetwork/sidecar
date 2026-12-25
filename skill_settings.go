@@ -60,8 +60,9 @@ type SkillSettings struct {
 	CardUnreadTimeout time.Duration
 	// How many cards one listing reads (AgentsClient.Cards): 1,024, a member's agents with room to spare. Positive.
 	CardListMaxCount int
-	// The most bytes of cards a watch keeps from one pass to the next (agents_cards_kept.go): 8 MiB, some ten thousand
-	// agents' cards. One past them is read from evs at each pass; 0 keeps none. Not negative.
+	// The most bytes of cards a watch keeps from one pass to the next, and a client from one status it writes to the next
+	// (agents_cards_kept.go): 8 MiB for each, some ten thousand agents' cards. One past them is read from evs at each
+	// pass; 0 keeps none. Not negative.
 	CardKeptByteCount int64
 	// How many times a card's write is tried when another write lands first, each try on a fresh read: 3, since only
 	// the member's own devices and agents write the repo. Positive.
@@ -182,6 +183,9 @@ type SkillSettings struct {
 	// store that refuses one for good is asked four times an hour. Positive.
 	OutboxRetryWait    time.Duration
 	OutboxRetryMaxWait time.Duration
+	// How long the outbox goes on sending a message by itself before it drops it, and knows one that it sent for the
+	// call that made it: 7 days, as support's (§28.14). Positive.
+	OutboxWindow time.Duration
 	// How many thread directories, and how many messages in one, a read lists: 1,024. Positive.
 	ThreadListMaxCount int
 
@@ -358,6 +362,7 @@ func DefaultSkillSettings() *SkillSettings {
 		OutboxMaxCount:           256,
 		OutboxRetryWait:          30 * time.Second,
 		OutboxRetryMaxWait:       15 * time.Minute,
+		OutboxWindow:             7 * 24 * time.Hour,
 		ThreadListMaxCount:       1024,
 
 		MaxWakesPerHour:      20,

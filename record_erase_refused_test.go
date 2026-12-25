@@ -182,11 +182,12 @@ func TestRecordEraseRefusedAtARestartLeavesTheEntryLive(t *testing.T) {
 }
 
 // Entries past their time of which one run is more than the index has room for: that run stays, the pass says so, and what
-// expired beside it goes at the same pass, for one entry of the run or for more.
+// expired beside it goes at the same pass, for one entry of the run or for more. An entry of the run whose erasure lists none
+// of those turns goes too: a note, and what another device wrote of the run in its own stream.
 func TestRecordRetentionExpiresBesideARunTheIndexHasNoRoomFor(t *testing.T) {
 	ctx := t.Context()
 	world, _, devices, _ := testShareIndexed(t)
-	laptop := devices[0]
+	laptop, desktop := devices[0], devices[1]
 	for _, class := range []sidecar.RecordClass{sidecar.RecordClassCoordination, sidecar.RecordKindTranscript.Class()} {
 		testRetentionSet(t, laptop.record, &sidecar.RecordRetentionSetArgs{LogId: world.vaultId, Class: class, KeepDays: 30, Confirmed: true})
 	}
@@ -194,6 +195,7 @@ func TestRecordRetentionExpiresBesideARunTheIndexHasNoRoomFor(t *testing.T) {
 	runId := sidecar.NewId()
 	world.runs.StartRun(runId)
 	long := laptop.write(testEraseTurnsDraft(&runId, 9), testRecordNote(&runId, "beside the turns"))
+	elsewhere := desktop.write(testEraseTurnsDraft(&runId, 1))[0]
 	late := laptop.write(testRecordNote(nil, "late"))[0]
 	laptop.record.SetEraserSettingsForTest(testEraseRoom(4))
 	world.clock.Advance(31 * testRetentionDay)
@@ -201,9 +203,9 @@ func TestRecordRetentionExpiresBesideARunTheIndexHasNoRoomFor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, note := range []*sidecar.RecordEntryRef{early, late} {
+	for _, note := range []*sidecar.RecordEntryRef{early, long[1], elsewhere, late} {
 		if !slices.Contains(pass.Expired, note.EntryId) {
-			t.Fatalf("a run with no room held up a note beside it: %+v", pass)
+			t.Fatalf("a run with no room held up an entry beside it: %+v", pass)
 		}
 	}
 	if !slices.Contains(pass.Refused, long[0].EntryId) || slices.Contains(pass.Expired, long[0].EntryId) {

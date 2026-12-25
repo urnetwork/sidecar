@@ -501,6 +501,29 @@ func TestTlsCtWatchSourcesDownIsDegradedAndNoAlarm(t *testing.T) {
 	}
 }
 
+// What a source shows before it fails is judged in that pass, the watch degraded, and the next pass goes on from there:
+// crt.sh gives the zone's certificate and fails at the second, and Cert Spotter is down. A certificate nobody attested
+// waited until one read of crt.sh had every answer.
+func TestTlsCtWatchJudgesWhatASourceShowedBeforeItFailed(t *testing.T) {
+	fixture := newTlsCtFixture(t)
+	const lastCrtShEntry = "7000003"
+	certificate := fixture.transport.crtSh.Certificates[lastCrtShEntry]
+	delete(fixture.transport.crtSh.Certificates, lastCrtShEntry)
+	fixture.transport.fail(TlsCtSourceCertSpotter, 503, "")
+	if alarms := fixture.pass(); alarms != 1 || !fixture.watch.Degraded() || len(fixture.eventsSoFar()) != 1 {
+		t.Fatalf("%d alarms, degraded %t, %d events", alarms, fixture.watch.Degraded(), len(fixture.eventsSoFar()))
+	}
+	state, err := fixture.watch.readState()
+	if err != nil || state.Cursors[TlsCtSourceCrtSh+" "+tlsCtTestZone] != "7000002" || len(state.Cursors) != 1 {
+		t.Fatalf("the state %+v, %v", state, err)
+	}
+	fixture.transport.crtSh.Certificates[lastCrtShEntry] = certificate
+	fixture.transport.fail(TlsCtSourceCertSpotter, 0, "")
+	if alarms := fixture.pass(); alarms != 2 || fixture.watch.Degraded() || len(fixture.eventsSoFar()) != 2 {
+		t.Errorf("%d alarms, degraded %t, %d events with both sources back", alarms, fixture.watch.Degraded(), len(fixture.eventsSoFar()))
+	}
+}
+
 func TestTlsCtWatchJudgesNothingWithoutRowsNamesOrConfig(t *testing.T) {
 	blind := []struct {
 		name   string
@@ -572,6 +595,71 @@ func TestTlsCtWatchJitterBounds(t *testing.T) {
 	args.Settings = &settings
 	if _, err := newTlsCtWatch(t.Context(), args); !errors.Is(err, errInvalidSettings) {
 		t.Errorf("a jitter as long as the interval: %v", err)
+	}
+}
+
+// A host that restarts more often than the watch's interval still passes once the interval has gone by since the last
+// pass: a restart waits only for what is left of it, and CtWatchStartMinWait when nothing is. A degraded pass is run
+// again soon after a restart. The first wait began at the interval with every start, so a certificate nobody asked for
+// stayed unseen on a device that restarts within it.
+func TestTlsCtWatchRestartedWithinItsIntervalStillPasses(t *testing.T) {
+	fixture := newTlsCtFixture(t)
+	settings := *fixture.settings
+	settings.CtWatchJitter = 0
+	fixture.settings = &settings
+	fixture.setRows(fixture.row(tlsCtTestZoneCertificate, "desktop", TlsCertStateIssued))
+	fixture.watch.Close()
+	// the fixture's own watch began the count as it started
+	for index, c := range []struct {
+		// since the start before, or the pass before
+		elapsed time.Duration
+		want    time.Duration
+		// the start stays up for its first pass, and the rows do not read
+		pass     bool
+		degraded bool
+	}{
+		{elapsed: 2 * time.Hour, want: 4 * time.Hour},
+		{elapsed: 3 * time.Hour, want: time.Hour},
+		{elapsed: 59 * time.Minute, want: 5 * time.Minute},
+		{elapsed: 20 * time.Hour, want: 5 * time.Minute, pass: true, degraded: true},
+		{elapsed: time.Minute, want: 5 * time.Minute, pass: true},
+		{elapsed: time.Hour, want: 5 * time.Hour},
+		// the clock set back past the pass
+		{elapsed: -30 * time.Hour, want: 6 * time.Hour},
+		{elapsed: time.Hour, want: 5 * time.Hour},
+	} {
+		// the timers of the starts before are gone with them
+		func() {
+			fixture.clock.stateLock.Lock()
+			defer fixture.clock.stateLock.Unlock()
+			fixture.clock.timers = nil
+		}()
+		fixture.clock.advance(c.elapsed)
+		watch := fixture.newWatch()
+		fixture.clock.awaitTimer(t, c.want)
+		if c.pass {
+			fixture.set(func() {
+				fixture.rowsErr = nil
+				if c.degraded {
+					fixture.rowsErr = errors.New("no rows")
+				}
+			})
+			fixture.clock.advance(c.want)
+			fixture.clock.awaitTimer(t, settings.CtWatchInterval)
+			if status := watch.Status(); status.PassTime.IsZero() || status.Degraded != c.degraded {
+				t.Fatalf("start %d passed with status %+v", index, status)
+			}
+		}
+		watch.Close()
+	}
+	// the certificate no row attests was seen by the one pass that could judge
+	if events := fixture.eventsSoFar(); len(events) != 1 || events[0].CtAlarm != SidecarCtAlarmUnattested {
+		t.Errorf("events %+v", events)
+	}
+	args := fixture.args()
+	settings.CtWatchStartMinWait = -time.Second
+	if _, err := newTlsCtWatch(t.Context(), args); !errors.Is(err, errInvalidSettings) {
+		t.Errorf("a negative first wait: %v", err)
 	}
 }
 
