@@ -199,6 +199,21 @@ func (self *MailClient) serveRemote(ctx context.Context, call string, body []byt
 		text := read.Text
 		read.Text = ""
 		return mailRemoteServeJson(read, strings.NewReader(text))
+	case MailRemoteCallAttachment:
+		request := &mailRemoteAttachmentRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil {
+			return nil, nil, ErrMailClientInvalid
+		}
+		// decoded whole before the reply starts, so a message that fails mid-read is a refusal and not a short file
+		var part *MailAttachmentPart
+		content, err := writeBlob(self.store, self.newBlobBudget(), func(writer *BlobWriter) (err error) {
+			part, err = self.writeAttachment(ctx, &MailAttachmentArgs{Month: request.Month, Id: request.Id, Index: request.Index}, writer)
+			return
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(part, &mailRemoteBlobBody{BlobReader: content.Reader(), blob: content})
 	case MailRemoteCallUnread:
 		if err := mailRemoteUnjsonRequest(body, &struct{}{}); err != nil {
 			return nil, nil, ErrMailClientInvalid

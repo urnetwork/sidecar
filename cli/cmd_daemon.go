@@ -8,7 +8,7 @@
 // .ur's, else the only network (CORE-M3-05), a name resolving through the hosted networks' own label tables under the
 // settings' user root (daemon_labels.go); the git mode resolves a session's <net> and hands it to §11's git service,
 // and the mcp mode is §16's server (mcp.McpServer), one go-sdk session per relay connection, which only this binary
-// links (D-MCP-1, D-MCP-2). Its logs go to stderr, never stdout.
+// links (D-MCP-1, D-MCP-2). Its logs go to stderr, never stdout, and to <state>/log (daemon_log_file.go).
 //
 // --auto-spawned is the relay's: such a daemon exits when idle. --unit is its unit's (install-daemon), and never
 // idles out; neither does a daemon a person runs by hand. On a Linux release each runs the person's daily update check,
@@ -38,6 +38,7 @@ import (
 	"strconv"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/docopt/docopt-go"
 
@@ -781,7 +782,10 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	}
 	autoSpawned, _ := options.Bool("--auto-spawned")
 	ephemeral, _ := options.Bool("--ephemeral")
-	log := newUrStderrLogger(cli.stderr)
+	// ends last, after everything this daemon runs has said what it had to
+	logFile := newUrDaemonLogFile(cli.settings.DaemonLog, time.Now)
+	defer func() { logFile.end(runErr) }()
+	log := newUrDaemonLogger(cli.stderr, logFile)
 	defer sidecar.SetProcessLogger(log)()
 	// a cloud VM's first start, its options checked before anything starts (cloud_boot.go)
 	cloudBoot, err := urCloudBootProvider(options, os.Geteuid(), cloudBootSerialWrite)
@@ -792,6 +796,11 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	stateDirectory, err := sidecar.SidecarStateDirectory(cli.instance)
 	if err != nil {
 		return err
+	}
+	if ephemeral {
+		logFile.drop()
+	} else {
+		logFile.at(stateDirectory)
 	}
 	settings := sidecar.DefaultSidecarSettings()
 	settings.Instance = cli.instance
@@ -900,10 +909,14 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	})
 	if err != nil {
 		if errors.Is(err, sidecar.ErrDaemonRunning) {
+			// the log is the running one's
+			logFile.drop()
 			return fmt.Errorf("a daemon already runs for instance %s", cli.instance)
 		}
 		return err
 	}
+	logFile.start()
+	logFile.write("I [ur]the daemon started, version " + sidecar.Version)
 	if gateway != nil {
 		if err := startUrDaemonGateway(daemon, gateway, settings, log); err != nil {
 			daemon.Close()

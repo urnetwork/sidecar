@@ -9,7 +9,7 @@
 //	        The body streams on the wire: the paired device reads it into its cache's file or the result's text,
 //	        never more than the bound. The receiver writes it from the text its own read parsed, which that read
 //	        holds whole within MailSettings.ReadMaxByteCount; writing it from the message's blob through the Blobs
-//	        streaming seals is not built
+//	        streaming seals is not built. An attachment's is its bytes, its transfer encoding undone
 //	error   any other status: mailRemoteError as plain JSON, its code one of mailRemoteCode*, naming no input
 //
 // A message's IndexEntry crosses as its proto bytes inside the JSON, so it is the entry ingest sealed, byte for byte.
@@ -480,6 +480,25 @@ func (self *mailRemoteListPage) page() (*MailListPage, error) {
 type mailRemoteMessageRequest struct {
 	Month MailYearMonth `json:"month"`
 	Id    Id            `json:"id"`
+}
+
+// attachment's request; its reply is a MailAttachmentPart, its body the part's bytes.
+type mailRemoteAttachmentRequest struct {
+	Month MailYearMonth `json:"month"`
+	Id    Id            `json:"id"`
+	Index int           `json:"index"`
+}
+
+// A reply's body from a blob, which closing drops.
+type mailRemoteBlobBody struct {
+	*BlobReader
+	blob *Blob
+}
+
+// See io.Closer.
+func (self *mailRemoteBlobBody) Close() error {
+	self.BlobReader.Close()
+	return self.blob.Close()
 }
 
 // read's reply beside its body, the text: MailReadResult less Text.

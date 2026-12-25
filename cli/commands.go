@@ -173,6 +173,8 @@ type urSettings struct {
 	Signup *urSignupSettings
 	// ur logout's review and tries (cmd_logout.go).
 	Logout *urLogoutSettings
+	// The size of the daemon's own log under <state>/log (daemon_log_file.go).
+	DaemonLog *urDaemonLogSettings
 }
 
 // The defaults, a fresh value each call.
@@ -209,6 +211,7 @@ func defaultUrSettings() *urSettings {
 		Logout:            defaultUrLogoutSettings(),
 		Doctor:            defaultUrDoctorSettings(),
 		Signup:            defaultUrSignupSettings(),
+		DaemonLog:         defaultUrDaemonLogSettings(),
 	}
 }
 
@@ -607,7 +610,13 @@ func (self *urCli) connectDaemon(ctx context.Context, hello *sidecar.DaemonHello
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-deadline:
-			return nil, fmt.Errorf("the daemon it started did not answer: %w", err)
+			err = fmt.Errorf("the daemon it started did not answer: %w", err)
+			if stateDirectory, stateErr := self.stateDirectory(self.instance); stateErr == nil {
+				if path, written := urDaemonLogPath(stateDirectory); written {
+					err = fmt.Errorf("%w; its log is %s", err, path)
+				}
+			}
+			return nil, err
 		case <-time.After(self.settings.SpawnRetryInterval):
 		}
 	}
