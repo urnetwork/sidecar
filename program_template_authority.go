@@ -89,7 +89,7 @@ func (self *ProgramStanding) templateActivation(ctx context.Context, scheduleId,
 	if selected.DraftChange || grant.Template.DraftChange || selected.ScheduleId != scheduleId || selected.Schedule != grant.Schedule.Trigger || selected.Zone != grant.Schedule.Zone {
 		return nil, ErrProgramStandingNotCovered
 	}
-	request := &ProgramTemplateRequest{DraftModel: selected.DraftModel, Template: grant.Template.Id, Repository: selected.Repository, Trigger: selected.Schedule, Zone: selected.Zone, Update: selected.Update, PreviewSha256: selected.PreviewSha256}
+	request := &ProgramTemplateRequest{DraftModel: selected.DraftModel, Library: selected.Library, Template: grant.Template.Id, Repository: selected.Repository, Trigger: selected.Schedule, Zone: selected.Zone, Update: selected.Update, PreviewSha256: selected.PreviewSha256}
 	preview, _, _, err := self.planTemplate(ctx, request, start)
 	if err != nil {
 		return nil, err

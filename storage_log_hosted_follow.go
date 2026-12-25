@@ -55,8 +55,10 @@ func (self *storageComponent) followHostedLog(ctx context.Context, service *Stor
 		if away {
 			watch()
 			err = self.readHostedLog(ctx, service)
-		} else {
-			err = service.ConfigSequencer().AskHosted(ctx, service.networkId)
+		}
+		if !away || errors.Is(err, ErrConfigHandoffNotStarted) {
+			// or taken back, or its going could not be written down
+			err = service.AskHostedLog(ctx)
 			away = service.logAtHosted.Load()
 			if away && err == nil {
 				continue

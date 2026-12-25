@@ -4,7 +4,7 @@
 //
 //	models       the person sets models once, in the models key (§16.4): each of the harness's tiers takes the
 //	             canonical name models.harness maps it to. Where the key maps none, the install asks on /dev/tty,
-//	             offering the catalog's models this device may use that the key's allow and tee_only admit and that
+//	             offering the catalog's models this device may use that the key's allow and privacy tiers admit and that
 //	             call tools, and writes the answer into models.harness through the daemon's Confirm method, as ur models
 //	             set does; without a terminal it stops, naming ur models set. A name the catalog lacks is never written
 //	page         where the policy has the page of the privacy tiers, that page once for all of them, in place of what

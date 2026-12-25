@@ -111,6 +111,10 @@ func (self *Sidecar) StartNetwork(ctx context.Context, origin SidecarActOrigin, 
 	if self.Paired() && !island {
 		err := self.enrollMintedClient(ctx, &SidecarEnrollCredential{}, nil, bindingFirst,
 			func(ctx context.Context, _ []byte) (*SidecarAuthClientResult, error) { return mint(ctx) })
+		if errors.Is(err, ErrSidecarEnrolled) && !self.Paired() && self.networkStartAsk() != 0 {
+			// a call at the same time bound the client, and the start goes on with that one
+			err = nil
+		}
 		if err != nil {
 			self.tellNetworkStart()
 			return err

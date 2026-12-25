@@ -113,10 +113,16 @@ func (self *ProgramStanding) InstallTemplate(ctx context.Context, request *Progr
 		return nil, err
 	}
 	selected := &ProgramTemplateSelection{
-		DraftModel: request.DraftModel, Repository: preview.Repository, Base: preview.Base, Zone: preview.Zone, Schedule: preview.Trigger, Model: preview.Model,
+		Repository: preview.Repository, Base: preview.Base, Zone: preview.Zone, Schedule: preview.Trigger, Model: preview.Model,
 		PreviewSha256: preview.PreviewSha256, ScheduleId: NewId(), Update: request.Update,
 	}
 	selected.Files = preview.installPaths()
+	if preview.Drafts != nil {
+		selected.DraftModel = preview.Drafts.Model
+	}
+	if preview.Teach != nil {
+		selected.Library = preview.Teach.Library
+	}
 	program.Id = NewId()
 	program.Trusted = true
 	program.Template.Selection = selected

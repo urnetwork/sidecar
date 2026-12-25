@@ -60,7 +60,7 @@ func (self *EnclaveRecorder) current(ctx context.Context, target EnclaveLifecycl
 	if err != nil {
 		return nil, nil, err
 	}
-	actual, bootstrap, err := enclaveKeeperTarget(read.File, self.Store.settings)
+	actual, bootstrap, err := enclaveAdmittedTarget(read.File, self.Store.settings)
 	if err != nil {
 		return nil, nil, err
 	}

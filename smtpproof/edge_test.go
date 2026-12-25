@@ -397,6 +397,39 @@ func TestE1RefusesASecondClientKeyExchangeIn12(t *testing.T) {
 	t.Fatal("the trace held no ClientKeyExchange")
 }
 
+// A client's handshake message may declare 16 MiB too: 1.2's flight is held to the bound every other one has.
+func TestE1BoundsAClientKeyExchangeThatNeverEndsIn12(t *testing.T) {
+	leg := testTlsLegs()[2]
+	fixture := testBdatGateCapture(t, leg)
+	gate := fixture.gate(&testFixedVerifier{})
+	for i, entry := range fixture.trace {
+		if !entry.fromClient {
+			if err := gate.ServerRecord(entry.record); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		if 0 < i && entry.record[0] == tlsRecordHandshake {
+			break
+		}
+		if _, err := gate.ClientRecord(entry.record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	recordBytes := DefaultProofSettings().RecordContentMaxByteCount
+	content := make([]byte, recordBytes)
+	copy(content, []byte{tlsHandshakeClientKeyExchange, 0xff, 0xff, 0xff})
+	var err error
+	for sent := 0; err == nil && sent < 2*defaultEdgeSettings().maxHandshakeBytes; sent += recordBytes {
+		_, err = gate.ClientRecord(tlsFrameRecord(tlsRecordHandshake, tlsVersion12, content))
+		content = make([]byte, recordBytes)
+	}
+	testExpectCheck(t, "an endless ClientKeyExchange", err, checkE1)
+	if pending := len(gate.clientBuffer.pending); defaultEdgeSettings().maxHandshakeBytes+recordBytes < pending {
+		t.Errorf("held %d octets", pending)
+	}
+}
+
 func TestE1RefusesAFlightOutOfOrderIn12(t *testing.T) {
 	leg := testTlsLegs()[2]
 	fixture := testBdatGateCapture(t, leg)
