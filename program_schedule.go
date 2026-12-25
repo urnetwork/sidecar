@@ -36,6 +36,8 @@ type programScheduleCatalog struct {
 	revision uint64
 	// read while the store's holder was away, from what this device last verified (program_community.go)
 	cached bool
+	// this writer's session entries that the store had not taken when the vault was read
+	sessions []*programJournalSession
 }
 
 // An entry with no readable header could conceal a newer grant, a revocation
@@ -131,6 +133,14 @@ func programScheduleVersionsOnce(ctx context.Context, record *SidecarRecord, vau
 					version.body = nil
 				}
 				catalog.versions = append(catalog.versions, version)
+			}
+		}
+		for _, session := range journal.sessions {
+			if !disputed[session.leaf] && log.leafEntries[session.leaf] == nil {
+				if log.erasedEntryIds[session.entryId] {
+					session.body = nil
+				}
+				catalog.sessions = append(catalog.sessions, session)
 			}
 		}
 	})
