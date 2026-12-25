@@ -700,7 +700,7 @@ func (self *Sidecar) postQueuedRevocations(ctx context.Context) error {
 // The retry interval of a pending statement.
 func (self *SidecarSettings) pendingStatementRetryInterval() time.Duration {
 	if self.PendingStatementRetryInterval <= 0 {
-		return 30 * time.Second
+		return DefaultSidecarSettings().PendingStatementRetryInterval
 	}
 	return self.PendingStatementRetryInterval
 }
