@@ -10,6 +10,22 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
+// This computer holds no unsaved work, and no message waits: what stands beside the open threads (cmd_threads_left.go).
+func registerTestNothingHere(t *testing.T, daemon *sidecar.Daemon) {
+	t.Helper()
+	for name, reply := range map[string]any{
+		sidecar.DaemonMethodKeptCount:            &sidecar.DaemonKeptReply{},
+		sidecar.DaemonMethodApprovalsAppRequests: &sidecar.DaemonApprovalsAppReply{},
+	} {
+		err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: name, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			return reply, nil
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // Drive the live decoder against a private control socket. The fake daemon verifies the typed
 // selection before answering and rejects any apply missing the exact earlier preview.
 func TestUrHarnessConsoleThreadKeys(t *testing.T) {
@@ -22,6 +38,7 @@ func TestUrHarnessConsoleThreadKeys(t *testing.T) {
 		}}}},
 	}}
 	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(d *sidecar.Daemon) {
+		registerTestNothingHere(t, d)
 		for _, name := range []string{sidecar.ThreadDaemonList, sidecar.ThreadDaemonPreview, sidecar.ThreadDaemonApply} {
 			err := d.RegisterMethod(&sidecar.DaemonMethod{Name: name, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				var p sidecar.ThreadDaemonParams

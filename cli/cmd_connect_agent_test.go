@@ -64,7 +64,13 @@ func newTestConnectMachine(t *testing.T, starters ...string) *testConnectMachine
 		t.Fatal(err)
 	}
 	api.SetLocalStore(net.DefaultNetworkId(), true)
-	vm, err := net.StartFakeCloudVm("machine", sidecartest.FakeCloudVmGcp, nil)
+	// the daemon and every network it hosts read the same processes, as on a real machine
+	processes := &testProcessesBelow{system: sidecartest.ProcessesFrom(os.Getpid()), starters: starters}
+	vm, err := net.StartFakeCloudVm("machine", sidecartest.FakeCloudVmGcp, &sidecartest.TestInstanceArgs{Settings: func() *sidecar.SidecarSettings {
+		settings := sidecar.DefaultSidecarSettings()
+		settings.Ingest.Processes = processes
+		return settings
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +81,7 @@ func newTestConnectMachine(t *testing.T, starters ...string) *testConnectMachine
 		t.Fatal(err)
 	}
 	settings := sidecar.DefaultSidecarSettings()
-	settings.Ingest.Processes = &testProcessesBelow{system: sidecartest.ProcessesFrom(os.Getpid()), starters: starters}
+	settings.Ingest.Processes = processes
 	machine := &testConnectMachine{api: api, networkId: net.DefaultNetworkId(), instance: vm.Instance().Instance(), socketPath: filepath.Join(root, "s"), stateDirectory: directory}
 	machine.daemon, err = sidecar.NewDaemon(context.Background(), &sidecar.DaemonSettings{
 		Instance: "test", StateDirectory: directory, SocketPath: machine.socketPath, Local: settings.LocalSettings, Ingest: settings.Ingest,
