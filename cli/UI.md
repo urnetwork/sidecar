@@ -595,6 +595,16 @@ ur approvals take-back <id> [--network=<net>]         approvals.take_back, after
   had already ended".
 - The daemon refuses both to a caller with a harness process among its ancestors.
 
+## A network that needs a newer version (owner decision 1264; DESIGN-UI.md D-UI-153)
+
+"this network needs a newer version of URnetwork: ur update", or "update the URnetwork app" where the app runs the
+daemon. It stays as long as the daemon's status says `update_required`, and closes nothing.
+
+- `ur status`: a line `version:` under the network. `ur doctor`: a finding.
+- Bare `ur`: a line of its own above the pills, read again with the open threads.
+- Every other command: once on stderr after its work, and only where stdout is a terminal, so no script and no agent
+  reads it. It asks a daemon that runs and starts none.
+
 ## ur admin members --after (§7.5, §7.8)
 
 ```text
