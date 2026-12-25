@@ -139,7 +139,7 @@ func newTestSessionActHost(t *testing.T, world *testRecordWorld, act *testSessio
 	gate := sidecar.NewGateForTest(t, host.runs, sidecar.SidecarActionAliasCreate)
 	harness, err := sidecar.NewHarness(&sidecar.HarnessArgs{
 		Router: calls, Journal: sources.Journal, Observer: sources.Observer, Skill: testSessionSkill{},
-		Runs: host.runs, Gate: gate,
+		Runs: host.runs, Gate: gate, Approvals: gate.Approvals(), Clock: gate.Clock(),
 		Tools: map[string]*sidecar.HarnessToolSpec{tool.Name(): {Name: tool.Name(), Profiles: []sidecar.HarnessProfile{sidecar.HarnessProfileLocal},
 			New: func(harness *sidecar.Harness) (sidecar.HarnessTool, error) { return tool, nil }}},
 		TurnHooks: map[string]sidecar.HarnessTurnHook{}, WorkspaceParent: t.TempDir(),
@@ -338,8 +338,13 @@ func TestSessionAsksAboutASilentDeviceUntilToldNotTo(t *testing.T) {
 	if err := tablet.harness.StopAskingAwayActs(t.Context(), onTablet.Id()); err != nil {
 		t.Fatal(err)
 	}
-	tablet.ask(onTablet, "Make the alias ada now.")
-	if act.done() != 1 || len(tablet.gate.Requests()) != 1 {
+	// the call that waited needs no answer any more
+	tablet.awaitHeard(onTablet, testSessionActResult)
+	if act.done() != 1 {
+		t.Fatalf("%d acts, want the one that waited", act.done())
+	}
+	tablet.ask(onTablet, "Make it once more.")
+	if act.done() != 2 || len(tablet.gate.Requests()) != 1 {
 		t.Fatalf("%d acts, %d requests after the person was asked for the last time", act.done(), len(tablet.gate.Requests()))
 	}
 }
