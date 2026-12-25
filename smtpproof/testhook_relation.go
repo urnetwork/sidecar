@@ -141,6 +141,10 @@ func (self *relationProver) Measure(ctx context.Context) (*sidecar.SmtpProverMea
 	return nil, errors.New("smtpproof: a relation key set holds no keys to measure")
 }
 
+func (self *relationProver) TakeMeasure(measure *sidecar.SmtpProverMeasure) {
+	self.prover.TakeMeasure(measure)
+}
+
 func (self *relationProver) KeySet() []byte {
 	return bytes.Clone(self.keySet)
 }

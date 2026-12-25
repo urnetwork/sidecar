@@ -898,6 +898,7 @@ func (self *MailClient) setEnabledLocally(enabledTime time.Time) error {
 	return nil
 }
 
+// Saves the record that mail is on.
 func (self *MailClient) writeEnabled(record *mailEnabledRecord) error {
 	data, err := json.Marshal(record)
 	if err != nil {

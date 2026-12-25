@@ -11,6 +11,10 @@ import "embed"
 // The namespace every policy and ticket this build verifies was signed under.
 const computePolicyBuildNamespace = ComputePolicyNamespace
 
+// Where this build's policies and tickets are published (factury/release's compute-policy): AttestSettings.FetchBaseUrls'
+// default.
+const computePolicyBuildServingUrl = "https://apt.ur.io/compute/policy/v1"
+
 // Whether this is a staging or CI build, whose policy expires after 7 days whatever it says and whose apps show the
 // staging banner.
 const computePolicyStagingBuild = false

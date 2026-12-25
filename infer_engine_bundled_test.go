@@ -1,0 +1,198 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+package sidecar
+
+// An app's own engine (infer_engine_bundled.go) as the router calls it: the helper's loop in the app's process, over a
+// stand-in of LiteRT-LM.
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// A router whose local engine is the app's own over backend, on an Android phone of 8 GiB.
+func newTestInferBundledRouter(t *testing.T, backend *testInferEngineBackend) (*inferRouter, *inferHostEngine) {
+	t.Helper()
+	settings := DefaultInferSettings()
+	host, err := newInferBundledHost(&InferBundledHostArgs{LibraryPath: "liblitert-lm.so", MemoryByteCount: 8 * inferGibByteCount, Settings: settings}, backend, "android/arm64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	router, err := newInferRouter(&inferRouterArgs{Settings: settings, Manifest: testInferManifest(), Checker: &testInferPassChecker{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := newInferHostEngine(&inferHostEngineArgs{Host: host, Models: testInferHostFiles("gemma-4-e2b", "android/arm64"), Settings: settings})
+	router.setLocalEngine(engine)
+	t.Cleanup(engine.close)
+	return router, engine
+}
+
+// A call answers through the app's own engine, with one start and one end, and the run's next call goes on in the
+// conversation the engine holds.
+func TestBundledEngineAnswersAndGoesOn(t *testing.T) {
+	backend := &testInferEngineBackend{answer: testInferEngineEcho}
+	router, engine := newTestInferBundledRouter(t, backend)
+	runId := NewId()
+	request := testInferRequest("local-gemma-4-e2b-off", "")
+	request.RunId = &runId
+	want := []InferEventKind{InferEventStart, InferEventText, InferEventText, InferEventUsage, InferEventEnd}
+	events, err := router.Infer(t.Context(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := testInferDrain(t, events)
+	if kinds := testInferKinds(all); !slices.Equal(kinds, want) || testInferText(all) != "echo: hello" {
+		t.Fatalf("events %v, text %q", kinds, testInferText(all))
+	}
+	next := *request
+	next.Messages = append(slices.Clone(request.Messages),
+		&InferMessage{Role: InferRoleAssistant, Parts: []*InferPart{{Kind: InferPartText, Text: "echo: hello"}}},
+		&InferMessage{Role: InferRoleUser, Parts: []*InferPart{{Kind: InferPartText, Text: "again"}}})
+	if events, err = router.Infer(t.Context(), &next); err != nil {
+		t.Fatal(err)
+	}
+	if all := testInferDrain(t, events); testInferText(all) != "echo: again" {
+		t.Fatalf("the second call answered %q, events %v", testInferText(all), testInferKinds(all))
+	}
+	engine.close()
+	path := testInferManifest().Model("gemma-4-e2b").Files[0].Sha256
+	if recorded := backend.recorded(); !slices.Equal(recorded, []string{"load " + path, "open 0 plain 0", "send plain", "send plain", "close", "unload 0"}) {
+		t.Fatalf("the engine did %v", recorded)
+	}
+}
+
+// The device the app's engine reports: a phone that computes on its processor, offered the models of its memory.
+func TestBundledEngineReportsItsDevice(t *testing.T) {
+	_, engine := newTestInferBundledRouter(t, &testInferEngineBackend{})
+	device, err := engine.Capabilities(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if device.Platform != "android/arm64" || device.Class != InferDeviceClassPhone || device.MemoryByteCount != 8*inferGibByteCount ||
+		!slices.Equal(device.Accelerators, []InferAccelerator{InferAcceleratorCpu}) {
+		t.Fatalf("the device reads %+v", device)
+	}
+	for _, args := range []*InferBundledHostArgs{nil, {MemoryByteCount: 1}, {LibraryPath: "liblitert-lm.so"}} {
+		if _, err := newInferBundledHost(args, &testInferEngineBackend{}, "android/arm64"); err == nil {
+			t.Errorf("%+v made an engine", args)
+		}
+	}
+}
+
+// A canceled call answers at once, stops the engine and drops its conversation, and the next call opens another.
+func TestBundledEngineCancels(t *testing.T) {
+	sending := make(chan struct{}, 1)
+	backend := &testInferEngineBackend{}
+	backend.answer = func(conversation *testInferEngineConversation, message *inferEngineMessage, chunk func(chunk *inferEngineChunk)) (*InferUsage, error) {
+		if message.Content[0].Text == "hello" {
+			sending <- struct{}{}
+			<-conversation.canceled
+			return nil, errInferEngineCanceled
+		}
+		return testInferEngineEcho(conversation, message, chunk)
+	}
+	router, _ := newTestInferBundledRouter(t, backend)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	events, err := router.Infer(ctx, testInferRequest("local-gemma-4-e2b-off", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-sending:
+	case <-time.After(testInferWait):
+		t.Fatal("the engine was never asked")
+	}
+	cancel()
+	all := testInferDrain(t, events)
+	if last := all[len(all)-1]; last.Kind != InferEventError || last.Error.Code != InferErrorCanceled {
+		t.Fatalf("a canceled call ended %+v", last)
+	}
+	next := testInferRequest("local-gemma-4-e2b-off", "")
+	next.Messages = []*InferMessage{{Role: InferRoleUser, Parts: []*InferPart{{Kind: InferPartText, Text: "after"}}}}
+	if events, err = router.Infer(t.Context(), next); err != nil {
+		t.Fatal(err)
+	}
+	if all := testInferDrain(t, events); testInferText(all) != "echo: after" {
+		t.Fatalf("the call after a cancel: %q, %v", testInferText(all), testInferKinds(all))
+	}
+	recorded := strings.Join(backend.recorded(), ", ")
+	if !strings.Contains(recorded, "send plain, cancel, close, open 0 plain 0, send plain") {
+		t.Fatalf("the engine did %s", recorded)
+	}
+}
+
+// A model let go under a call is freed only once the call it stops has ended, never under it.
+func TestBundledEngineUnloadWaitsForItsCall(t *testing.T) {
+	sending, release := make(chan struct{}), make(chan struct{})
+	backend := &testInferEngineBackend{}
+	backend.answer = func(conversation *testInferEngineConversation, message *inferEngineMessage, chunk func(chunk *inferEngineChunk)) (*InferUsage, error) {
+		close(sending)
+		<-conversation.canceled
+		<-release
+		return nil, errInferEngineCanceled
+	}
+	host, err := newInferBundledHost(&InferBundledHostArgs{LibraryPath: "liblitert-lm.so", MemoryByteCount: 8 * inferGibByteCount}, backend, "ios/arm64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	handle, err := host.Load("/models/a", `{"backend":"cpu","max_token_count":1024}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener := &testInferBundledListener{events: make(chan string, 16)}
+	request := `{"conversation":"a","effort":"off","messages":[{"role":"user","parts":[{"kind":"text","text":"hello"}]}]}`
+	generated := make(chan error, 1)
+	go func() { generated <- host.Generate(handle, request, listener) }()
+	<-sending
+	if err := host.Generate(handle, request, listener); err == nil {
+		t.Error("a second call ran on a model that runs one")
+	}
+	host.Unload(handle)
+	if slices.Contains(backend.recorded(), "unload 0") {
+		t.Fatal("the model was freed under its call")
+	}
+	close(release)
+	if err := <-generated; err != nil {
+		t.Fatal(err)
+	}
+	if event := <-listener.events; !strings.Contains(event, `"canceled"`) || len(listener.events) != 0 {
+		t.Fatalf("the stopped call told %s and %d more", event, len(listener.events))
+	}
+	deadline := time.After(testInferWait)
+	for !slices.Contains(backend.recorded(), "unload 0") {
+		select {
+		case <-deadline:
+			t.Fatal("the model was never freed")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	if err := host.Generate(handle, request, listener); err != nil {
+		t.Fatal(err)
+	}
+	if event := <-listener.events; !strings.Contains(event, `"error"`) {
+		t.Fatalf("a call on a freed model told %s", event)
+	}
+}
+
+// Keeps each event it is told.
+type testInferBundledListener struct {
+	events chan string
+}
+
+// See SidecarLocalInferenceListener.
+func (self *testInferBundledListener) OnEvent(eventJson string) {
+	self.events <- eventJson
+}
+
+// The Linux and Windows apps' core has no binding: they run ur-engine.
+func TestBundledEngineOnlyWhereAnAppCarriesOne(t *testing.T) {
+	_, err := NewInferBundledHost(&InferBundledHostArgs{LibraryPath: "liblitert-lm.so", MemoryByteCount: inferGibByteCount})
+	if built := newInferBundledBackend() != nil; built != (err == nil) {
+		t.Fatalf("a build with the binding %t made a host: %v", built, err)
+	}
+}

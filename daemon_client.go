@@ -277,6 +277,7 @@ func startDaemonClient(conn net.Conn, hello *DaemonHello, settings *DaemonClient
 	return &DaemonClient{settings: settings, conn: conn, reader: reader}, nil
 }
 
+// The context key that marks calls nobody asked for.
 type daemonQuietKey struct{}
 
 // The ctx of calls that nobody asked for, such as an app's look at the status by itself: they are no use of the keychain

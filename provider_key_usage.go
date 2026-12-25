@@ -82,6 +82,7 @@ type providerKeyUsageRows struct {
 	rows    map[providerKeyUsageKey]*ProviderKeyUsage
 }
 
+// Starts the rows of a vault's current month.
 func newProviderKeyUsageRows(vault Id, now time.Time) *providerKeyUsageRows {
 	month, _ := providerKeyMonth(now)
 	first := time.Date(now.UTC().Year(), now.UTC().Month(), 1, 0, 0, 0, 0, time.UTC)

@@ -223,6 +223,8 @@ const (
 	KeyAlg_KEY_ALG_SSH_ED25519         KeyAlg = 3 // ssh-ed25519, resting on a 256-bit curve (§2.6)
 	KeyAlg_KEY_ALG_SSH_RSA             KeyAlg = 4 // ssh-rsa of 3,072 bits or more (owner decision 821): sshsig evidence alone
 	KeyAlg_KEY_ALG_SSH_MLDSA44_ED25519 KeyAlg = 5 // OpenSSH's ML-DSA-44 with Ed25519 composite (owner decision 821): sshsig
+	// evidence alone
+	KeyAlg_KEY_ALG_WEBAUTHN_RS256 KeyAlg = 6 // webauthn-rs256: the RSA modulus alone, 2,048 to 4,096 bits
 )
 
 // Enum value maps for KeyAlg.
@@ -234,6 +236,7 @@ var (
 		3: "KEY_ALG_SSH_ED25519",
 		4: "KEY_ALG_SSH_RSA",
 		5: "KEY_ALG_SSH_MLDSA44_ED25519",
+		6: "KEY_ALG_WEBAUTHN_RS256",
 	}
 	KeyAlg_value = map[string]int32{
 		"KEY_ALG_UNSPECIFIED":         0,
@@ -242,6 +245,7 @@ var (
 		"KEY_ALG_SSH_ED25519":         3,
 		"KEY_ALG_SSH_RSA":             4,
 		"KEY_ALG_SSH_MLDSA44_ED25519": 5,
+		"KEY_ALG_WEBAUTHN_RS256":      6,
 	}
 )
 
@@ -3127,14 +3131,15 @@ const file_protocol_bridge_auth_proto_rawDesc = "" +
 	"\x1aSIDECAR_CAPABILITY_INVITED\x10\x04\x12\x1e\n" +
 	"\x1aSIDECAR_CAPABILITY_ENCLAVE\x10\b\x12&\n" +
 	"\"SIDECAR_CAPABILITY_PERSISTENT_DISK\x10\x10\x12\x1d\n" +
-	"\x19SIDECAR_CAPABILITY_PAIRED\x10 *\xab\x01\n" +
+	"\x19SIDECAR_CAPABILITY_PAIRED\x10 *\xc7\x01\n" +
 	"\x06KeyAlg\x12\x17\n" +
 	"\x13KEY_ALG_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16KEY_ALG_WEBAUTHN_ES256\x10\x01\x12\x1d\n" +
 	"\x19KEY_ALG_ECDSA_P256_SHA256\x10\x02\x12\x17\n" +
 	"\x13KEY_ALG_SSH_ED25519\x10\x03\x12\x13\n" +
 	"\x0fKEY_ALG_SSH_RSA\x10\x04\x12\x1f\n" +
-	"\x1bKEY_ALG_SSH_MLDSA44_ED25519\x10\x05*p\n" +
+	"\x1bKEY_ALG_SSH_MLDSA44_ED25519\x10\x05\x12\x1a\n" +
+	"\x16KEY_ALG_WEBAUTHN_RS256\x10\x06*p\n" +
 	"\n" +
 	"KeyPurpose\x12\x1b\n" +
 	"\x17KEY_PURPOSE_UNSPECIFIED\x10\x00\x12\x18\n" +

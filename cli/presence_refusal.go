@@ -11,6 +11,10 @@ const (
 	urPresenceLockedOutId = "locked_out"
 	// no authenticator here that checks who the person is
 	urPresenceUnsupportedId = "unsupported"
+	// the computer has no PIN, face or fingerprint set up to ask for
+	urPresenceNoPasscodeId = "no_passcode"
+	// the authenticator no longer has the key
+	urPresenceLostId = "lost"
 )
 
 // err, whose reason an app can name. Nothing was made or signed.

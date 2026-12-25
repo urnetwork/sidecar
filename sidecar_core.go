@@ -508,6 +508,7 @@ func (self *Sidecar) isResuming() bool {
 	return self.resumes
 }
 
+// Waits until the sidecar's state satisfies done, the context ends or the sidecar closes.
 func (self *Sidecar) awaitState(ctx context.Context, done func(state SidecarState) bool) error {
 	for {
 		state, changed := self.state.Get()
@@ -532,12 +533,14 @@ func (self *Sidecar) AwaitUse(ctx context.Context) {
 	})
 }
 
+// Whether the sidecar stands locked for being idle.
 func (self *Sidecar) isIdleLocked() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.idleLockedWithLock()
 }
 
+// The same, for a caller that holds the state lock.
 func (self *Sidecar) idleLockedWithLock() bool {
 	return self.idleLocked && self.lifecycle.state == SidecarStateLocked && !self.instance.personLocked.Load()
 }
