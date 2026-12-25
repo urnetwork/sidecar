@@ -124,8 +124,10 @@ func TestEvsFormat2GateOfAHeldStoreStandsOffline(t *testing.T) {
 	core.sidecarApi, core.clock = newTestSidecarApi(t, &scriptedApiTransport{}), newEvsTestClock()
 	core.settings.ProtocolSettings = DefaultSidecarProtocolSettings()
 	core.generation.sidecar = core
+	// the answer is of the bearer api was asked with
+	_, bearerEpoch := core.sidecarApi.currentBearer()
 	core.generation.core.answer.Store(&sidecarCoreAnswer{
-		fetched: core.clock.Now(), core: &SidecarSyncCore{Gates: []string{EvsFormat2GateName}},
+		fetched: core.clock.Now(), core: &SidecarSyncCore{Gates: []string{EvsFormat2GateName}, bearerEpoch: bearerEpoch},
 	})
 	for _, byRequests := range []bool{true, false} {
 		core.generation.coreByRequests = byRequests
@@ -135,5 +137,12 @@ func TestEvsFormat2GateOfAHeldStoreStandsOffline(t *testing.T) {
 		if admitted, known := gate(StorageModeHosted, SidecarStateRevoked); admitted || known {
 			t.Errorf("revoked, core by requests %t: admitted %t, known %t", byRequests, admitted, known)
 		}
+	}
+
+	// a page's token was refreshed: what api answered to the one before it says nothing until core is read again
+	core.generation.coreByRequests = true
+	core.sidecarApi.SetByJwt(testByJwt + "-refreshed")
+	if admitted, known := gate(StorageModeHosted, SidecarStateOffline); admitted || known {
+		t.Errorf("an answer to the token before this one: admitted %t, known %t", admitted, known)
 	}
 }

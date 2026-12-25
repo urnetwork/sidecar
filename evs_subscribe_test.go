@@ -1240,6 +1240,7 @@ type evsTestListedStore struct {
 	listed func()
 }
 
+// Lists, and then has the other thing happen where the prefix is the test's.
 func (self *evsTestListedStore) List(prefix string) ([]SidecarStoreEntry, error) {
 	entries, err := self.SidecarStore.List(prefix)
 	if prefix == self.prefix {

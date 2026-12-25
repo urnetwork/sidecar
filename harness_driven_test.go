@@ -840,6 +840,7 @@ func TestHarnessDrivenHoldsUpOneThatReadsNoAnswer(t *testing.T) {
 // A container whose program breaks its interface before Exec has answered the process.
 type harnessDrivenHastyContainer struct{}
 
+// Runs a process that ends as its context does.
 func (self *harnessDrivenHastyContainer) Exec(ctx context.Context, spec *EnclaveContainerExec) (EnclaveContainerProcess, error) {
 	life, cancel := context.WithCancel(ctx)
 	process := &harnessDrivenTestProcess{cancel: cancel, done: make(chan struct{})}

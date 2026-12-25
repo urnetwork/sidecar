@@ -62,6 +62,10 @@ func (self *SidecarRecord) bindRecordStreams(config *ConfigClient, evs *EvsClien
 	self.setEraseStatements(func() EvsFileStatementFunction { return evs.args.FileStatement })
 	if installReceipts != nil {
 		installReceipts(self.receipts)
+		// what other vaults were merged into this member's stands on the word of a device that may go
+		evs.movedAgain.bindRecords(&recordMergeVoucher{
+			streams: func() RecordStreams { return streams }, auth: auth, reader: self.reader, sign: EvsMovedSign(evs.args.Sign),
+		})
 	}
 	// the approval notices on the vault's main ref (record_approval_notice.go; CTXH-M11-07)
 	self.ApprovalNotices().Bind(func(repoId Id) ApprovalNoticeVault { return NewApprovalNoticeEvsVault(evs.Repo(repoId)) })
