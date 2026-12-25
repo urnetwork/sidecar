@@ -8221,7 +8221,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: Only when it is true of the folders on this device too. While the device keeps a folder with unsaved work, the indicator says “Unsaved work”. Where the folders can’t be read, it says so.
     - The words are “Unsaved work” and “Couldn’t check for unsaved work” (DESIGN-UI.md, T1).
     - The desktop menu follows the same rule, and a message that a run would send and that waits for the person’s yes counts as something left (DESIGN-UI.md, D1).
-    - It is a condition of the first release. Tested in the core and the sdk. The apps’ parts are written and not tested (2026-12-24).
+    - It is a condition of the first release. Tested in the core and the sdk, and Android’s part by its picture tests. The other apps’ parts are written and not tested (2026-12-25).
 
 1274. **Do the forms of Git and sign-ins and of Unsaved work stand as built?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
