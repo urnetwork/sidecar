@@ -323,25 +323,74 @@ func TestIndexResumeLooksAgainAfterAFileDidNotRead(t *testing.T) {
 	world.checkParts(t, erasureId, documents, 5)
 }
 
+// The rewrite of an erasure's last CUT stops half way at an allowance. The device that takes the erasure up rewrites what
+// is left and CUTs nothing again: the parts before it ended, though an ERASE of the erasure's own came after them.
+func TestIndexResumeCutsNoEndedPartAgain(t *testing.T) {
+	ctx := context.Background()
+	erasureId := evsTestId("erasure")
+	world := testNewEraseWorld()
+	indexes := []int{0, 1, 2, 3, 4, 5, 6, 7}
+	slices.SortFunc(indexes, func(a int, b int) int { return compareIndexKeys(testIndexId("d", a), testIndexId("d", b)) })
+	documents := []*IndexCutDocument{}
+	for place, index := range indexes {
+		// neighbours lie in two writers' files, so the two of the last CUT take two pairs
+		world.push(t, evsTestId(fmt.Sprintf("writer %d", place%2)), testLive("d", index, 1, testHeadKeys(index, 0)))
+		documents = append(documents, &IndexCutDocument{Key: testIndexId("d", index), Version: 1})
+	}
+	if err := world.evs.as(evsTestId("laptop")).Erase(ctx, &indexErasePush{erasureId: erasureId, keys: []*EvsErasedKey{{SlotId: evsTestId("entry body slot")}}, note: []byte("note")}); err != nil {
+		t.Fatal(err)
+	}
+	complete := world.completingEraser(t).args.complete
+	settings := DefaultIndexEraseSettings()
+	settings.PairByteCount = 1
+	laptop := world.eraserJudging(t, evsTestId("laptop"), settings, complete)
+	if cut, err := laptop.CutParts(ctx, &IndexCutPartsArgs{ErasureId: erasureId, Documents: documents, DocumentCount: 3}); err != nil || !cut.Through || cut.EndedCount != 2 {
+		t.Fatalf("the CUTs: %+v, %v", cut, err)
+	}
+	world.evs.stateLock.Lock()
+	world.evs.closureRefusals = []error{nil, &indexRefusal{kind: indexRefusalRetry, retryAfter: 1}}
+	world.evs.stateLock.Unlock()
+	waiting, err := laptop.Rewrite(ctx, &IndexRewriteArgs{ErasureId: erasureId, Complete: true, Note: []byte("note")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if waiting.PairCount != 1 || waiting.Erasure == nil || waiting.Erasure.State != SidecarErasureWaiting {
+		t.Fatalf("a rewrite that waits after its first pair: %+v", waiting)
+	}
+	count := len(world.sets(t))
+	resumed, err := world.eraserJudging(t, evsTestId("desktop"), settings, complete).Resume(ctx, &IndexResumeArgs{
+		ErasureId: erasureId, Role: IndexResumeAny, Documents: documents, DocumentCount: 3, Relist: true, Complete: true, Note: []byte("note"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again := len(world.sets(t)) - count; again != 0 || world.completed(erasureId) != 1 {
+		t.Fatalf("taken up after the wait: %d CUTs again, complete %d, %+v", again, world.completed(erasureId), resumed.Rewrite)
+	}
+	world.checkParts(t, erasureId, documents, 3)
+}
+
 // What the erasure ref says of an erasure's parts: how far the complete ones reach, nothing once an ERASE of the
-// erasure's own opened it again, and nothing of another erasure's.
+// erasure's own took more, which its note tells from one of its index files' keys, and nothing of another erasure's.
 func TestIndexErasePartsReadFromTheErasureRef(t *testing.T) {
 	type erase struct {
 		id       Id
 		complete bool
+		noted    bool
 	}
 	whole, other := evsTestId("erasure"), evsTestId("other erasure")
-	read := func(erase erase) (Id, bool, int64) { return erase.id, erase.complete, 7 }
+	read := func(erase erase) (Id, bool, bool, int64) { return erase.id, erase.complete, erase.noted, 7 }
 	first, second := indexErasurePartId(whole, 0x40), indexErasurePartId(whole, 0x9000_0000)
 	for _, check := range []struct {
 		erases []erase
 		want   indexErasePartProgress
 	}{
-		{erases: []erase{{whole, false}}},
-		{erases: []erase{{whole, false}, {first, false}}, want: indexErasePartProgress{lastMs: 7}},
-		{erases: []erase{{whole, false}, {first, true}, {second, true}, {first, true}}, want: indexErasePartProgress{ended: true, through: 0x9000_0000, lastMs: 7}},
-		{erases: []erase{{whole, false}, {second, true}, {whole, false}}, want: indexErasePartProgress{lastMs: 7}},
-		{erases: []erase{{whole, false}, {indexErasurePartId(other, 9), true}, {other, false}}},
+		{erases: []erase{{whole, false, true}}},
+		{erases: []erase{{whole, false, true}, {first, false, false}}, want: indexErasePartProgress{lastMs: 7}},
+		{erases: []erase{{whole, false, true}, {first, true, false}, {second, true, false}, {first, true, false}}, want: indexErasePartProgress{ended: true, through: 0x9000_0000, lastMs: 7}},
+		{erases: []erase{{whole, false, true}, {second, true, false}, {whole, false, false}}, want: indexErasePartProgress{ended: true, through: 0x9000_0000, lastMs: 7}},
+		{erases: []erase{{whole, false, true}, {second, true, false}, {whole, false, true}}, want: indexErasePartProgress{lastMs: 7}},
+		{erases: []erase{{whole, false, true}, {indexErasurePartId(other, 9), true, false}, {other, false, true}}},
 	} {
 		if parts := indexEraseParts(check.erases, whole, read); parts != check.want {
 			t.Fatalf("%+v read %+v", check.erases, parts)

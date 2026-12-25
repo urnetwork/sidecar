@@ -15,8 +15,10 @@
 //	          which drops it from the set in the same push by raising listed_since past its epoch, as any complete
 //	          erasure goes. So the set holds one part of an erasure at a time, and never none before the last
 //	resume    from evs's state alone. The part the set lists is where the erasure stands; where another erasure's CUT
-//	          dropped a complete one, the ERASE that said it complete stands for it (indexEraseParts). ERASEs of the
-//	          erasure's own open it again, as a late copy's does, and what its parts said before counts no more
+//	          dropped a complete one, the ERASE that said it complete stands for it (indexEraseParts). An ERASE of the
+//	          erasure's own that takes more opens it again, as a late copy's does, and what its parts said before counts
+//	          no more. It carries the erasure's note. One of the keys of its index files carries it only where it says
+//	          complete, so a rewrite that waits half way leaves the parts before it ended
 //	two       a device that meets a part it did not end takes that part up, and lists a document the parts before passed by
 //	          where the index still holds it. Two that race find each other's CUT by the
 //	          epoch's 409, and a CUT that would leave out a part nobody showed ended takes its documents along, so none is
@@ -99,15 +101,18 @@ type indexErasePartProgress struct {
 	lastMs int64
 }
 
-// Reads the parts of erasureId from erases, every ERASE of the erasure ref, oldest first.
-func indexEraseParts[T any](erases []T, erasureId Id, read func(erase T) (id Id, complete bool, timeMs int64)) indexErasePartProgress {
+// Reads the parts of erasureId from erases, every ERASE of the erasure ref, oldest first. read gives an ERASE's erasure,
+// whether it says complete, whether it carries its caller's note and its time.
+func indexEraseParts[T any](erases []T, erasureId Id, read func(erase T) (id Id, complete bool, noted bool, timeMs int64)) indexErasePartProgress {
 	head := indexErasurePartHeadOf(erasureId)
 	parts := indexErasePartProgress{}
 	for _, erase := range erases {
-		id, complete, timeMs := read(erase)
+		id, complete, noted, timeMs := read(erase)
 		if id == erasureId && !complete {
-			// it took more: a part that ended before it listed none of that
-			parts.ended, parts.through = false, 0
+			if noted {
+				// it took more: a part that ended before it listed none of that
+				parts.ended, parts.through = false, 0
+			}
 			continue
 		}
 		through, ok := head.through(id)

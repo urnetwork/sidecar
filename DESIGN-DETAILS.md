@@ -13013,7 +13013,8 @@ the next CUT   goes only after the part before it ended, and drops that part in 
 the last CUT   under the erasure's own id. The re-entry (15.2.4) follows it once, for every card; then the
                erasure's own files, and the ERASE that says complete
 the state      evs's alone: a part the set lists, or the furthest part an ERASE completed since the last ERASE
-               of the erasure's own that was not complete. A device that takes the erasure up goes on there
+               of the erasure's own that took more. That one carries the erasure's note, and one of its index files'
+               keys only where it says complete. A device that takes the erasure up goes on there
 the bound      64 parts (a settings field), so 16,384 documents. An erasure of more is refused in words that name
                the bound, before anything is erased
 ```

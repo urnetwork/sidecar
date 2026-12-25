@@ -998,7 +998,7 @@ func (self *IndexEraser) Resume(ctx context.Context, args *IndexResumeArgs) (*In
 			return result, err
 		}
 	}
-	if !progress.complete() && (erasure == nil || args.Relist && indexEraseLacks(erasure, documents)) {
+	if !progress.complete() && (erasure == nil || args.Relist && indexEraseLacks(erasure, documents, progress.parts)) {
 		if len(documents) == 0 {
 			return result, ErrIndexEraseNotCut
 		}
@@ -1029,8 +1029,9 @@ func (self *IndexEraser) Resume(ctx context.Context, args *IndexResumeArgs) (*In
 }
 
 // Whether erasure, as the set lists it, is without one of documents, or lists it below its version. A card counts as
-// listed through whichever epoch: one folded since leaves out what the erasure's ERASEs name.
-func indexEraseLacks(erasure *protocol.IndexErasure, documents []*IndexCutDocument) bool {
+// listed through whichever epoch: one folded since leaves out what the erasure's ERASEs name. One the ended parts reached
+// was theirs, unless the index holds it still.
+func indexEraseLacks(erasure *protocol.IndexErasure, documents []*IndexCutDocument, parts indexErasePartProgress) bool {
 	listed := map[[indexIdByteCount]byte]uint64{}
 	for _, erased := range erasure.GetDocs() {
 		if len(erased.GetDocKey()) == indexIdByteCount {
@@ -1039,6 +1040,9 @@ func indexEraseLacks(erasure *protocol.IndexErasure, documents []*IndexCutDocume
 	}
 	return slices.ContainsFunc(documents, func(document *IndexCutDocument) bool {
 		version, ok := listed[document.Key]
+		if !ok && !document.Held && parts.ended && indexErasurePlace(document.Key) <= parts.through {
+			return false
+		}
 		return !ok || !document.ThroughEpoch && version < document.Version
 	})
 }
