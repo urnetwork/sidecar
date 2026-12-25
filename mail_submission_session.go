@@ -205,30 +205,40 @@ func (self *mailSubmissionSession) Data(reader io.Reader) error {
 		return mailSubmitReplyFromRefused
 	case errors.Is(err, ErrMailSendInvalid):
 		return mailSubmitReplyInvalid
-	case errors.Is(err, ErrMailSendUncertain), errors.Is(err, ErrMailSendCopyFailed):
+	case errors.Is(err, ErrMailSendUncertain), errors.Is(err, ErrMailSendCopyFailed), errors.Is(err, ErrSidecarEffectNotDone):
 		return mailSubmitReplyTryLater
 	case err != nil:
-		// the gate's refusal, or the effect's at the spend
-		if errors.Is(err, ErrSidecarEffectNotDone) && !errors.Is(err, ErrMailSendFromRefused) && !errors.Is(err, ErrMailSendInvalid) {
-			return mailSubmitReplyTryLater
+		if mailSendGateRefused(err) {
+			return mailSubmitReplyRefused
 		}
-		return mailSubmitReplyRefused
+		// a read that failed, a time that ran out, a device not bound yet: nothing went, and nothing says it never may. A
+		// 5yz would have the client drop the message for good
+		return mailSubmitReplyTryLater
 	}
-	refused := false
+	sent, waits, refused := false, false, false
 	for _, recipient := range result.Recipients {
 		switch recipient.Outcome {
 		case MailSendDelivered, MailSendQueued:
+			sent = true
 		case MailSendFailed:
 			return mailSubmitReplyTryLater
+		case MailSendInternetWaits:
+			waits = true
 		default:
 			refused = true
 		}
 	}
-	if refused {
+	switch {
+	case waits && !sent && !refused:
+		// nothing has gone and the wait ends, as a grace's does once the mail repos move. Beside a recipient the message
+		// did reach it is refused instead: each try would bring that one another copy
+		return mailSubmitReplyTryLater
+	case waits, refused:
 		return mailSubmitReplySomeRefused
 	}
 	return nil
 }
+
 
 // Discards the transaction.
 func (self *mailSubmissionSession) Reset() {

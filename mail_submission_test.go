@@ -349,6 +349,62 @@ func TestMailSubmissionHoldsAnUnapprovedRecipientUntilApproved(t *testing.T) {
 	}
 }
 
+// A gate that answers every action with err and runs none.
+type testMailSubmissionAnswerGate struct {
+	err error
+}
+
+func (self *testMailSubmissionAnswerGate) Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
+	return self.err
+}
+
+func (self *testMailSubmissionAnswerGate) RegisterEffectLookup(kind SidecarActionKind, lookup SidecarEffectLookup) func() {
+	return func() {}
+}
+
+// Only the gate's own refusal is a 5yz, at which a mail client drops the message for good. A read that failed, a time
+// that ran out and a grace that holds the outbox answer 451, so the client keeps the message and sends it again; a
+// grace beside a member the message did reach is refused, since each try would bring that member another copy.
+func TestMailSubmissionRefusesForGoodOnlyWhatIsRefused(t *testing.T) {
+	world := newTestMailSubmissionWorld(t, nil)
+	message := testMailSubmissionMessage(testMailSendFrom, "Plans")
+	outside := []string{"someone@outside.example"}
+	for _, test := range []struct {
+		err  error
+		code int
+	}{
+		{err: errors.New("the api is away"), code: 451},
+		{err: context.DeadlineExceeded, code: 451},
+		{err: ErrMailUnbound, code: 451},
+		{err: ErrMailOutboxStanding, code: 451},
+		{err: errors.Join(ErrSidecarEffectNotDone, errors.New("the store is away")), code: 451},
+		{err: ErrSidecarGateDenied, code: 554},
+		{err: ErrSidecarActionPolicy, code: 554},
+		{err: errors.Join(errors.New("asked"), ErrApprovalDenied), code: 554},
+		{err: ErrApprovalExpired, code: 554},
+	} {
+		testMailSubmitRebind(world.send, &testMailSubmissionAnswerGate{err: test.err})
+		if err := testMailSubmit(world.signedIn(), outside, message); testMailSubmitCode(err) != test.code {
+			t.Errorf("a gate that answers %q: %v, not %d", test.err, err, test.code)
+		}
+	}
+	if len(world.parts.snapshot()) != 0 || len(testMailSendOutbox(t, world.send)) != 0 {
+		t.Fatal("a refused or failed submission sent")
+	}
+
+	world.send.client.stateLock.Lock()
+	world.send.client.binding.Grace = func() *MailGrace {
+		return &MailGrace{Kind: StorageGraceKindChosen, End: time.UnixMilli(1796601600000).UTC(), Hosted: true}
+	}
+	world.send.client.stateLock.Unlock()
+	if err := testMailSubmit(world.signedIn(), outside, message); testMailSubmitCode(err) != 451 {
+		t.Fatalf("internet mail in a grace: %v", err)
+	}
+	if err := testMailSubmit(world.signedIn(), []string{testMailIngestRecipient, outside[0]}, message); testMailSubmitCode(err) != 554 || len(world.parts.snapshot()) != 1 {
+		t.Fatalf("a member's mail beside it: %v, %d deposits", err, len(world.parts.snapshot()))
+	}
+}
+
 // A message to members alone goes at once with no approval, and a same-network address no record holds is refused
 // at RCPT, 550 5.1.1.
 func TestMailSubmissionDeliversToMembersAndRefusesAnUnknownOne(t *testing.T) {
