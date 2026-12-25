@@ -399,6 +399,9 @@ func CheckEvsRepoTransition(prior *protocol.EvsRepoObject, next *protocol.EvsRep
 		if next.GetMovedFrees() != protocol.EvsMovedFrees_EVS_MOVED_FREES_BEGUN || len(next.GetMigrationSourceCut()) != 0 {
 			return refuse("an arrival given up without its frees")
 		}
+		if len(next.GetMigrationSourceGenesis()) != 0 {
+			return refuse("an arrival given up naming its source")
+		}
 	case from == protocol.EvsRepoState_EVS_REPO_MOVED &&
 		(to == protocol.EvsRepoState_EVS_REPO_ARRIVING || to == protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING || to == protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING):
 		if bytes.Equal(prior.GetMigrationId(), next.GetMigrationId()) {
