@@ -2806,7 +2806,7 @@ func storageJoinVerifyTestProjection(t *testing.T, ctx context.Context, networkI
 				return nil, err
 			}
 			return decodeLocalConfigProjectionBlobs(&body, store, limits.JoinReadPageByteCount, false)
-		}, limits)
+		}, nil, limits)
 	if count := blobTestChunkFiles(t, store); count != 0 {
 		t.Fatalf("the join left %d scratch chunks", count)
 	}

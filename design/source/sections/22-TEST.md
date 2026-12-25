@@ -3374,9 +3374,9 @@ FS-128 §7,11  islands (owner decision 816): a Community network with no store i
               as holder on each; a device enrolled later starts an island of its own; twin:
               the same devices on Pro share one hosted store and one log
 FS-129 §9,11  the network store (owner decision 816): Owner device D designates indexer I with FI-1,2,3,   T2+T3  M5-out;
-              store (§7.9's IndexerSet{store: true}): D's island seeds the network store, its  31                 search at
-              config gaining the designation and the island moving to I as the store's first                      M10-out
-              migration (FS-132), after which the bar shows on every other device holding an                      wake at
+              store (§7.9's IndexerSet{store: true}): D's island is the network store in      31                 search at
+              place, its config gaining the designation, D holding it until I, which alone                       M10-out
+              joins it meanwhile, takes it over as the store's first migration (FS-132), after which the bar shows on every other device holding an                      wake at
               island (FS-141); a store designation naming an ephemeral or read_only sidecar or                    M8-out
               an agents' enclave is refused by the signer's daemon and by readers, as from M8
               is one naming an indexer enclave whose incarnation carries no capability bit 4,
