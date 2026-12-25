@@ -375,7 +375,7 @@ func (self *templateEvalAttempt) read(agent *harnessAgent) uint64 {
 			}
 		}
 	}
-	self.trajectory = words.String()
+	self.trajectory = agent.run.checkedText(words.String())
 	return used.ChargeNanoUsd
 }
 

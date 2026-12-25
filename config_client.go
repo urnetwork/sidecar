@@ -86,6 +86,8 @@ var (
 	ErrConfigClientGenesis = errors.New("config client: another genesis")
 	// api serves less than this device holds proof of: a hint's position, or a pin it held, is past what api serves.
 	ErrConfigClientWithheld = errors.New("config client: withheld")
+	// The call ended while another follow still read the log: it read nothing itself.
+	errConfigFollowBusy = errors.New("another read of the log goes on")
 )
 
 // What GET /network/config/projection?after= answers (§7.9's read row; plan-TEAM-genesis-custody #3).
@@ -233,6 +235,9 @@ func readConfigHeadForCheck(ctx context.Context, heads ConfigHeadReader, check *
 type ConfigClientSettings struct {
 	// How often the client follows with no hint: hourly (§7.9's follow row), the pass that recovers a lost team hint.
 	FollowInterval time.Duration
+	// How often a client whose arguments say that no hint reaches it now (ConfigClientArgs.Hinted) follows: 15 s, so a
+	// person who waits at it sees soon what another device just wrote. Non-positive leaves it to FollowInterval.
+	UnhintedFollowInterval time.Duration
 	// How long one follow may run before it gives up until the next hint or interval: 60 s, past a page of 1,024
 	// entries and a base's 4 MiB of rows on a slow link.
 	FollowTimeout time.Duration
@@ -258,21 +263,26 @@ type ConfigClientSettings struct {
 	// and its pin, with the newest bases' rows that fit in as many bytes, and a restart reads the rest from api, held to
 	// that pin, or stands on what it kept while its store is away.
 	RetainFullTail bool
+	// The most vetoes of one signer a device holds that peers' HeadChecks brought (§7.9's precedence row), one for each
+	// open recovery proposal, its own never refused: 64.
+	MaxHeldVetoCount int
 	// The log's own tunables; nil for DefaultConfigLogSettings.
 	LogSettings *ConfigLogSettings
 	// Where refusals, forks and failed reads are logged, ids only (I-13). Nil is the leg's default.
 	Log Logger
 }
 
-// §7.9's values: hourly, a 60 s follow, 10 s retries, a rollback asked again a minute on, 64 pages, 1 MiB kept, and the phone's retention.
+// §7.9's values: hourly, 15 s with no hint to come, a 60 s follow, 10 s retries, a rollback asked again a minute on, 64 pages, 1 MiB kept, and the phone's retention.
 func DefaultConfigClientSettings() *ConfigClientSettings {
 	return &ConfigClientSettings{
 		FollowInterval:          time.Hour,
+		UnhintedFollowInterval:  15 * time.Second,
 		FollowTimeout:           60 * time.Second,
 		RetryInterval:           10 * time.Second,
 		RollbackConfirmInterval: 1 * time.Minute,
 		StartReadTimeout:        20 * time.Second,
 		MaxPagesPerFollow:       64,
+		MaxHeldVetoCount:        64,
 		RetainedEntryByteCount:  1024 * 1024,
 	}
 }
@@ -305,8 +315,20 @@ type ConfigClientArgs struct {
 	Emit SidecarEventFunction
 	// HeadStopState.ReportFork, which stops sealing in shared groups (§6.4). Nil for none.
 	ReportFork func(fork HeadFork)
-	Clock      Clock
-	Settings   *ConfigClientSettings
+	// Takes a recovery the person has to hear of that no entry tells of: one this device refuses, holding a veto, and one
+	// it applied before a peer brought a valid veto (§7.9's precedence row). On the follower's goroutine or a
+	// HeadCheck's, under the client's lock, so it must not follow or hold anything through the client. Nil drops it.
+	RecoveryAlarm func(alarm *ConfigRecoveryAlarm)
+	// Called once this device's log stands past the reversal of an activation it refused, with every proposal reversed by
+	// then: its fork there is over. Under the client's lock, as RecoveryAlarm. Nil for none.
+	RefusalEnded func(proposalIds [][]byte)
+	// Where this device's own vetoes are kept beside Store's. Nil for nowhere else.
+	OwnVetoes ConfigVetoRecord
+	// Whether a team hint can reach this device now. While it says no the client follows every UnhintedFollowInterval.
+	// Nil for a device that only its hints and FollowInterval call.
+	Hinted   func() bool
+	Clock    Clock
+	Settings *ConfigClientSettings
 	// A foreground-only member parks its recurring follows between items.
 	beforeWork sidecarWorkWait
 	// This device's own sidecar, whose signed removal the refusal of a read may carry (config_removed.go). Zero takes
@@ -334,7 +356,8 @@ type ConfigClient struct {
 	callbacks *CallbackList[SidecarAuthorityEntryFunction]
 	// a hint or a CatchUp asks for a follow now
 	wake chan struct{}
-	// serializes follows: the log has one applying goroutine at a time
+	// serializes follows: the log has one applying goroutine at a time. A follow holds it for as long as the holder of
+	// the log takes to answer, up to FollowTimeout, so a call with a limit of its own waits within that limit
 	followLock sync.Mutex
 	// a write to authlog/ failed, so the store is behind the log until the next follow writes it; under followLock
 	saveDue bool
@@ -400,13 +423,22 @@ type ConfigClient struct {
 	// the heads this device verified, by config_head_sha256, with the settings each held: a restart from authlog/
 	// trusts what it verified before rather than reading the head again
 	verifiedHeads map[[sha256.Size]byte]*configVerifiedHead
-	// Signed RecoveryVetoes this device holds off the log (HoldVeto), newest last
-	heldVetoes [][]byte
 	// where a reader that started at a base began, which entry callbacks fire after
 	startBase uint64
 	// while joining, a channel closed once the keychain next takes a generation of the config repo (watchConfigKey),
 	// taken by the follower's next wait
 	configKeyWait <-chan struct{}
+	// a joining device's keychain held no generation of the config repo when last asked, and has taken its first since the
+	// follower last looked, by whatever wake it came to be asked again
+	configKeyLacked bool
+	configKeyCame   bool
+	// the vetoes this device holds off the log (config_client_veto.go)
+	vetoes configVetoKeeper
+	// what the follows read past an activation the log refused, under followLock, and its newest state; nil for none
+	refused     *configRefusedRecovery
+	refusedView atomic.Pointer[configRefusedView]
+	// the refusal the log's reversal ended, until this device's log stands past that, under followLock; nil for none
+	passed *configVetoPassing
 	// this device's config writer for the network, nil for none
 	writer atomic.Pointer[ConfigWriter]
 	// For a native host with a read-only follower and a ref dedicated to explicit ACL confirmation.
@@ -527,6 +559,10 @@ func NewConfigClient(ctx context.Context, args *ConfigClientArgs) (*ConfigClient
 		copied := *self.logSettings
 		copied.BridgeBodyJudge = &BridgeBodyJudge{RepoKeyAt: self.heldConfigKey}
 		self.logSettings = &copied
+	}
+	if err := self.restoreVetoes(); err != nil {
+		// nothing to refuse an activation by but what is held from here on, which the next write keeps
+		self.log.Errorf("[config]%s the vetoes this device held are not read: %v", args.NetworkId, err)
 	}
 	if err := self.restoreFromStore(); err != nil {
 		// Scratch storage may be full while the sealed log still has a valid
@@ -722,7 +758,7 @@ func (self *ConfigClient) waitApplied(ctx context.Context, n uint64) (*ConfigSta
 	}
 }
 
-// SidecarAuthorityCatchUp: one follow now, answering once it ran.
+// SidecarAuthorityCatchUp: one follow now, answering once it ran, and as ctx ends where another follow has the log.
 func (self *ConfigClient) CatchUp(ctx context.Context) error {
 	followCtx, cancel := context.WithTimeout(ctx, self.settings.FollowTimeout)
 	defer cancel()
@@ -732,7 +768,8 @@ func (self *ConfigClient) CatchUp(ctx context.Context) error {
 }
 
 // The verified state once a follow found nothing after it, neither served nor named by a hint or a held pin: a row it
-// lacks then, the log does not hold. An error where that can't be told, as while a device's store lags its team.
+// lacks then, the log does not hold. An error where that can't be told, as while a device's store lags its team, and once
+// ctx ends.
 func (self *ConfigClient) newestState(ctx context.Context) (*ConfigState, error) {
 	// the newest position named, and whether what the holder serves ends below it or below this device's own log
 	named := func() (uint64, bool) {
@@ -816,7 +853,7 @@ func (self *ConfigClient) AddEntryCallback(callback SidecarAuthorityEntryFunctio
 	}
 }
 
-// The follower: a follow at start, then on each wake and every FollowInterval, backing off after a failure, and, while
+// The follower: a follow at start, then on each wake and every FollowInterval (awaitFollow), backing off after a failure, and, while
 // a joining device waits for its config key, as soon as the keychain takes one.
 func (self *ConfigClient) run() {
 	retry := time.Duration(0)
@@ -833,6 +870,10 @@ func (self *ConfigClient) run() {
 			return
 		}
 		self.noteFollowed(err)
+		if self.takeConfigKeyCame() {
+			// the follows until now failed for want of this key, so one that fails from here on is no more of the same
+			retry = 0
+		}
 		wait := self.settings.FollowInterval
 		if err != nil {
 			if self.log.V(1).Enabled() {
@@ -846,20 +887,56 @@ func (self *ConfigClient) run() {
 		if confirm := self.confirmWait(); 0 < confirm {
 			wait = min(wait, confirm)
 		}
-		select {
-		case <-self.ctx.Done():
-			return
-		case <-self.wake:
-		case <-self.clock.After(wait):
-		case <-self.takeConfigKeyWait():
-			// the follows until now failed for want of this key, so one that fails from here on is no more of the same
+		if keyCame := self.awaitFollow(wait); keyCame {
+			// the key a follow waited for, or one made since: what fails from here on is no more of the same
 			retry = 0
 		}
 	}
 }
 
-// Keeps what the last follow ended with (FollowError).
+// Waits until a follow is due: at a wake, once wait has passed, at the config key the last follow waited for, which it
+// answers true for, and, while no hint can reach this device, every UnhintedFollowInterval. It ends with the client too.
+func (self *ConfigClient) awaitFollow(wait time.Duration) bool {
+	due := self.clock.After(wait)
+	keyCame := self.takeConfigKeyWait()
+	for {
+		var unhinted <-chan time.Time
+		if self.args.Hinted != nil && 0 < self.settings.UnhintedFollowInterval {
+			unhinted = self.clock.After(self.settings.UnhintedFollowInterval)
+		}
+		select {
+		case <-self.ctx.Done():
+			return false
+		case <-self.wake:
+			return false
+		case <-due:
+			return false
+		case <-keyCame:
+			return true
+		case <-unhinted:
+			if !self.args.Hinted() {
+				return false
+			}
+		}
+	}
+}
+
+// Whether a joining device's first config key came since the last ask. A notice may wake the follower ahead of the key's
+// own channel, or the key come between a wake and the follow it starts, so the look at the keychain says it.
+func (self *ConfigClient) takeConfigKeyCame() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	came := self.configKeyCame
+	self.configKeyCame = false
+	return came
+}
+
+// Keeps what the last follow ended with (FollowError). A call that waited for another's follow until its own end ran
+// none, and says nothing of the log.
 func (self *ConfigClient) noteFollowed(err error) {
+	if errors.Is(err, errConfigFollowBusy) {
+		return
+	}
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -899,6 +976,7 @@ func (self *ConfigClient) takeNextStore() {
 	}()
 	if store != nil {
 		self.leftStore, self.args.Store, self.saveDue = self.args.Store, store, true
+		self.keepVetoesIn(store)
 	}
 }
 
@@ -909,8 +987,10 @@ func (self *ConfigClient) dropLeftStore() {
 		// a save with no log to stand on yet writes nothing
 		return
 	}
-	if err := self.leftStore.Remove(configClientFileName); err != nil && !errors.Is(err, ErrSidecarStoreAbsent) {
-		self.log.Warningf("[config]the log's copy beside the store it left stays: %v", err)
+	for _, name := range []string{configClientFileName, configVetoFileName} {
+		if err := self.leftStore.Remove(name); err != nil && !errors.Is(err, ErrSidecarStoreAbsent) {
+			self.log.Warningf("[config]the log's copy beside the store it left stays: %v", err)
+		}
 	}
 	self.leftStore = nil
 }
@@ -926,12 +1006,19 @@ func (self *ConfigClient) takeConfigKeyWait() <-chan struct{} {
 }
 
 // One follow: pages of entries after this device's pin until api has no more, each applied as §7.9's apply row says.
-// A fork it records, or its start meets, wakes every wait as it ends, and stops every follow after it.
+// A fork it records, or its start meets, wakes every wait as it ends, and stops every follow after it, but one that
+// refused an activation, past which each follow looks for its reversal (passRefused). errConfigFollowBusy where ctx ends
+// while another follow has the log.
 func (self *ConfigClient) follow(ctx context.Context) error {
-	self.followLock.Lock()
+	if !self.followLock.TryLock() {
+		if err := recordLockContext(ctx, &self.followLock); err != nil {
+			return fmt.Errorf("%w: %w", errConfigFollowBusy, err)
+		}
+	}
 	defer self.followLock.Unlock()
 	defer self.noteStopped()
-	if fork := self.stop(); fork != nil {
+	self.saveDueVetoes()
+	if fork := self.stop(); fork != nil && !self.passRefused(ctx, fork) {
 		self.uncover()
 		if self.saveDue {
 			// the write that kept the stop's hold failed: a restart without it would act on the state below
@@ -949,6 +1036,10 @@ func (self *ConfigClient) follow(ctx context.Context) error {
 		}
 	}
 	err := self.followPages(ctx)
+	if err != nil && self.passRefused(ctx, self.stop()) {
+		// met and reversed already, as by a restart
+		err = self.followPages(ctx)
+	}
 	if err == nil {
 		self.noteStartRead()
 	}
@@ -1204,9 +1295,11 @@ func (self *ConfigClient) watchConfigKey(configRepoId Id) bool {
 	defer self.stateLock.Unlock()
 	if held {
 		self.configKeyWait = nil
+		self.configKeyCame = self.configKeyCame || self.configKeyLacked
 	} else {
 		self.configKeyWait = changed
 	}
+	self.configKeyLacked = !held
 	return held
 }
 
@@ -1591,6 +1684,11 @@ func (self *ConfigClient) applyProjection(ctx context.Context, log *ConfigLog, p
 		}
 		err = self.publish(started, nil, nil, last.sourceSelection)
 		self.position.Set(started.Pin().GetVersion())
+		if fork := started.stopped(); fork != nil {
+			// it stands before the activation it refuses, as the log it was started for did
+			self.onApplyError(started, fork)
+			return false, nil, fork
+		}
 		return last.More, last, err
 	}
 
@@ -1664,6 +1762,14 @@ func (self *ConfigClient) start(ctx context.Context, log *ConfigLog, projection 
 	if err != nil {
 		return nil, nil, err
 	}
+	if !rowsOnly {
+		started.vetoes = &self.vetoes.held
+	}
+	// a start that refuses an activation stands before it, as a log that met it does
+	refusing := func(err error) bool {
+		fork := &ConfigForkError{}
+		return errors.As(err, &fork) && fork.Refused != nil && started.stopped() == fork
+	}
 	// the genesis this device trusts, whose config repo a joining device's key client is asked about
 	self.genesis.CompareAndSwap(nil, started.State().Genesis())
 	floor := self.floorPin()
@@ -1689,8 +1795,11 @@ func (self *ConfigClient) start(ctx context.Context, log *ConfigLog, projection 
 	}
 	atBase := first != 1
 	if atBase && log != nil {
-		// fell behind api's retention point: the old pin is the floor, and the restart's anchor links it
-		floor = log.Pin()
+		// fell behind api's retention point: the old pin is the floor, and the restart's anchor links it, or the newer
+		// one this device saw an activation it refused reversed at
+		if pin := log.Pin(); floor == nil || floor.GetVersion() < pin.GetVersion() {
+			floor = pin
+		}
 	}
 	refused := func(err error) error {
 		if hold := (&ConfigForkError{}); errors.As(err, &hold) && hold.Held() {
@@ -1706,11 +1815,11 @@ func (self *ConfigClient) start(ctx context.Context, log *ConfigLog, projection 
 	}
 	if atBase {
 		source := configRetainedRowsSource{next: self.pageRowsSource(ctx, projection), privateRestart: projection.index != nil}
-		if err := started.restoreEntries(projection.entryCount(), projection.entryAt, source, floor); err != nil {
+		if err := started.restoreEntries(projection.entryCount(), projection.entryAt, source, floor); err != nil && !refusing(err) {
 			self.holdStartFork(err, projection)
 			return nil, nil, refused(err)
 		}
-	} else if _, err := started.applyRun(projection, self.pageRowsSource(ctx, projection)); err != nil {
+	} else if _, err := started.applyRun(projection, self.pageRowsSource(ctx, projection)); err != nil && !refusing(err) {
 		self.onApplyError(started, err)
 		self.holdStartFork(err, projection)
 		return nil, nil, err
@@ -1721,12 +1830,12 @@ func (self *ConfigClient) start(ctx context.Context, log *ConfigLog, projection 
 	}
 	// the pages after the first, until the log holds the floor
 	last := projection
-	for pageCount := 1; floor != nil && started.Pin().GetVersion() < floor.GetVersion() && last.More && pageCount < max(self.settings.MaxPagesPerFollow, 1); pageCount += 1 {
+	for pageCount := 1; started.stopped() == nil && floor != nil && started.Pin().GetVersion() < floor.GetVersion() && last.More && pageCount < max(self.settings.MaxPagesPerFollow, 1); pageCount += 1 {
 		next, err := self.readProjection(ctx, started.Pin().GetVersion())
 		if err != nil {
 			return nil, nil, err
 		}
-		if _, err := started.applyRun(next, self.pageRowsSource(ctx, next)); err != nil {
+		if _, err := started.applyRun(next, self.pageRowsSource(ctx, next)); err != nil && !refusing(err) {
 			self.onApplyError(started, err)
 			self.holdStartFork(err, next)
 			return nil, nil, next.finish(err)
@@ -1737,13 +1846,27 @@ func (self *ConfigClient) start(ctx context.Context, log *ConfigLog, projection 
 		last = next
 	}
 	// a start below the floor, or at another A_n there, is a page below the pin or a run refused, never a held fork: the
-	// next follow starts again
-	if err := started.checkFloor(floor); err != nil {
+	// next follow starts again. One that refuses an activation may stand below a floor only a rows-only pass reached
+	refusedBelow := started.stopped() != nil && started.Pin().GetVersion() < floor.GetVersion()
+	if err := started.checkFloor(floor); err != nil && !refusedBelow {
 		if !last.More {
 			// the entries themselves say where the holder's log ends
 			self.checkRollback(started.Pin())
 		}
 		return nil, nil, refused(err)
+	}
+	if !rowsOnly && started.stopped() == nil {
+		if fork := self.refusedStart(started); fork != nil {
+			// the log this device stands on refuses what the rows hold, or none stands, and nothing is published
+			if log != nil {
+				log.stopAtFork(fork)
+			} else {
+				log = started
+				self.noteStartFork(fork)
+			}
+			self.onApplyError(log, fork)
+			return nil, nil, fork
+		}
 	}
 	if atBase && !rowsOnly {
 		func() {
@@ -1848,7 +1971,10 @@ func (self *ConfigClient) publish(log *ConfigLog, before *ConfigState, verdicts 
 	}()
 	saveErr := self.save(before, sourceSelection)
 	self.saveDue = saveErr != nil
-	if saveErr != nil {
+	if errors.Is(saveErr, errConfigReversalAhead) {
+		// kept at the reversal, a few entries on
+		saveErr = nil
+	} else if saveErr != nil {
 		self.log.Warningf("[config]%s the log through %d was not kept: %v", self.args.NetworkId, state.Pin().GetVersion(), saveErr)
 	} else if note := self.args.noteStoreState; note != nil && sourceSelection != 0 {
 		note(self, state, sourceSelection)
@@ -1865,14 +1991,22 @@ func (self *ConfigClient) publish(log *ConfigLog, before *ConfigState, verdicts 
 				callback(entry)
 			}
 		}
-		if self.args.Gkm != nil {
+		// nothing acts on a state between an activation this device refused and its reversal
+		if passing := log.passingRefused(); self.args.Gkm != nil && (passing == nil || passing.through.GetVersion() <= after.n) {
 			self.args.Gkm.AuthAdvanced(after)
 		}
 		previous = after
 	}
-	if len(verdicts) == 0 && self.args.Gkm != nil {
+	if len(verdicts) == 0 && self.args.Gkm != nil && !log.beforeReversal() {
 		self.args.Gkm.AuthAdvanced(state)
 	}
+	if passed := self.passed; passed != nil && passed.through.GetVersion() <= state.n {
+		self.passed = nil
+		if self.args.RefusalEnded != nil {
+			self.args.RefusalEnded(passed.proposalIds)
+		}
+	}
+	self.settleVetoes(state)
 	return saveErr
 }
 
@@ -1901,7 +2035,7 @@ func (self *ConfigClient) onApplyError(log *ConfigLog, err error) {
 	localBytes, remoteBytes := configPinBytes(local), configPinBytes(remote)
 	self.emit(SidecarEvent{Kind: SidecarEventHeadAlarm, HeadAlarm: SidecarHeadAlarmFork, Evidence: [2][]byte{localBytes, remoteBytes}})
 	if self.args.ReportFork != nil {
-		self.args.ReportFork(HeadFork{Kind: HeadForkAuth, Local: localBytes, Remote: remoteBytes})
+		self.args.ReportFork(HeadFork{Kind: HeadForkAuth, Local: localBytes, Remote: remoteBytes, Refused: fork.Refused != nil})
 	}
 }
 
@@ -1987,6 +2121,11 @@ func (self *ConfigClient) authorityEntry(log *ConfigLog, before *ConfigState, af
 		}
 	}
 	entry.Windows = configMovedWindows(before, after)
+	if passing := log.passingRefused(); passing != nil && after.n < passing.through.GetVersion() {
+		for i, window := range entry.Windows {
+			entry.Windows[i].Reversed = window.State == SidecarRecoveryWindowActivated && self.vetoes.held.reversed(window.ProposalId, after.n)
+		}
+	}
 	entry.VoidedBindings = configVoidedBindings(before, after)
 	for _, sidecarId := range after.SidecarIds() {
 		if row := after.SidecarRow(sidecarId); row.GetRevokedAt() == 0 {
@@ -2200,43 +2339,10 @@ func (self *ConfigClient) ChainAt(version uint64) ([]byte, bool) {
 	return bytes.Clone(chain[:]), true
 }
 
-// HeadCheckAuthSource's Vetoes: the Signed RecoveryVetoes this device holds off the log, newest last, at most
-// HeadCheckMaxVetoCount.
-func (self *ConfigClient) Vetoes() [][]byte {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	vetoes := self.heldVetoes
-	if HeadCheckMaxVetoCount < len(vetoes) {
-		vetoes = vetoes[len(vetoes)-HeadCheckMaxVetoCount:]
-	}
-	copied := make([][]byte, 0, len(vetoes))
-	for _, veto := range vetoes {
-		copied = append(copied, bytes.Clone(veto))
-	}
-	return copied
-}
-
 // HeadCheckAuthSource's FetchAuth: a follow through through's position.
 func (self *ConfigClient) FetchAuth(ctx context.Context, through *bridge.AuthPin) error {
 	self.noteHint(through.GetVersion())
 	return self.follow(ctx)
-}
-
-// HeadCheckAuthSource's HoldVeto: a peer's veto verified and held as §7.9's precedence row says (ConfigLog.HoldVeto).
-func (self *ConfigClient) HoldVeto(ctx context.Context, signedVeto []byte) error {
-	self.followLock.Lock()
-	defer self.followLock.Unlock()
-	log := self.configLog.Load()
-	if log == nil {
-		return ErrConfigClientClosed
-	}
-	if err := log.HoldVeto(signedVeto); err != nil {
-		return err
-	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.heldVetoes = append(self.heldVetoes, bytes.Clone(signedVeto))
-	return nil
 }
 
 // HeadCheckAuthSource's AuthProof: the entries after position after through this device's pin, verbatim, a base as its

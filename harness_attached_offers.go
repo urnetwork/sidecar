@@ -9,6 +9,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"errors"
@@ -113,6 +114,9 @@ type attachedVault struct {
 	agents  *AgentsClient
 	repo    AgentsRepoAccess
 	paths   *attachedPathManifest
+	// a harness's words with each value the person hides from their history as its marker, read whole before they are cut
+	// (DESIGN-COMPUTE §37.8's cut row); nil hides none
+	redact func(text string) string
 	// where the member's me reads answers, once person found it
 	personName   AgentName
 	personRepoId Id
@@ -175,7 +179,20 @@ func (self *Sidecar) attachedVault() (*attachedVault, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &attachedVault{vaultId: id, place: place, agents: agents, repo: repo, paths: paths}, nil
+	return &attachedVault{vaultId: id, place: place, agents: agents, repo: repo, paths: paths, redact: self.attachedRedact}, nil
+}
+
+// attachedVault.redact on this Sidecar. Nothing of text is left where the check cannot be made.
+func (self *Sidecar) attachedRedact(text string) string {
+	list, err := self.appliedRedactions()
+	if err != nil {
+		return ""
+	}
+	check, err := NewScrubLiveCheck(func() *RedactionList { return list }, nil, rand.Reader)
+	if err != nil {
+		return ""
+	}
+	return check.RedactText(text, nil, nil, nil)
 }
 
 // The one vault path this daemon may replace.

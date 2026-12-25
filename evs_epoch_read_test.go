@@ -523,6 +523,44 @@ func TestEvsSecondRoundForAnUnnamedEpoch(t *testing.T) {
 	}
 }
 
+// The last names of a cut-over move to their new tokens with no new version, so evs's cache goes on serving the head that
+// lists the old epoch among its sources. A device that asks fresh takes the cluster's head with every request it sends, and
+// its state then says that the names stand in one place.
+func TestEvsFreshReadEndsOnTheHeadWhoseNamesHaveMoved(t *testing.T) {
+	writer, cache := newEvsTestWriterCached(t)
+	writer.seed(t)
+	if _, err := writer.write(t, "notes/a.txt", []byte("one")); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	sources := func(fresh bool) []uint64 {
+		t.Helper()
+		content := &bytes.Buffer{}
+		if _, err := writer.repo.ReadHead(ctx, &EvsReadArgs{Path: "notes/a.txt", Fresh: fresh}, content); err != nil || content.String() != "one" {
+			t.Fatalf("the note reads %q, %v", content, err)
+		}
+		status, err := writer.repo.PathEpochStatus(ctx, nil)
+		if err != nil || status.Current != 2 {
+			t.Fatalf("the names' places: %+v, %v", status, err)
+		}
+		return status.Sources
+	}
+	writer.world.cutOverTo(2)
+	if listed := sources(false); !slices.Equal(listed, []uint64{1}) {
+		t.Fatalf("the names stand in %v beside epoch 2 while they move", listed)
+	}
+	cache.cache(t, writer.world)
+	writer.world.copyAll()
+	start := cache.readCount()
+	if listed := sources(true); len(listed) != 0 {
+		t.Errorf("the names stand in %v beside epoch 2 once they have moved", listed)
+	}
+	reads := cache.readsSince(start)
+	if len(reads) != 2 || slices.ContainsFunc(reads, func(read evsTestCacheRead) bool { return !read.fresh || read.cached }) {
+		t.Errorf("the fresh read asked %+v", reads)
+	}
+}
+
 // History across two cut-overs: each older version of an epoch the request names no token path in is answered with
 // its statement alone, which the reader takes as E4 by the newer version's prev_push_id and asks again naming its
 // epoch; a statement of another push is refused.

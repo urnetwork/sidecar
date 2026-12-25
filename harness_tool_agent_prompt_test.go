@@ -5,6 +5,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -209,5 +210,90 @@ func TestAgentWaitAfterAPromptInOneBatchReadsTheNewAnswer(t *testing.T) {
 	}
 	if strings.Count(results, "the second answer") != 1 || strings.Contains(results, "the first answer") {
 		t.Errorf("the wait after the prompt answered:\n%s", results)
+	}
+}
+
+// A child on another device or in an enclave is one key for the agent that launched it, by its id and as <where>/<name>,
+// so a wait beside a stop in one batch runs after it. Another agent's child of that name, or one name of two children,
+// stays the name as given.
+func TestAgentCallsKeyAChildElsewhereByItsId(t *testing.T) {
+	world := newHarnessLaunchTestWorld(t, newHarnessScriptedRouter(t), nil)
+	lead := world.agent(t, &HarnessAgentSpec{Name: "lead"}).(*harnessAgent)
+	other := world.agent(t, &HarnessAgentSpec{Name: "other"}).(*harnessAgent)
+	childOf := func(where string, name string) *HarnessRemoteChild {
+		return &HarnessRemoteChild{parent: lead, target: RemoteHarnessTarget{Name: where}, offer: &harnessChildOffer{Model: harnessTestModel},
+			registration: harnessChildRegistration{Agent: NewId(), Run: NewId(), Name: name}, cancel: func() {}, done: make(chan struct{})}
+	}
+	helper, twin, sameTwin := childOf("box", "helper"), childOf("box", "twin"), childOf("box", "twin")
+	func() {
+		lead.stateLock.Lock()
+		defer lead.stateLock.Unlock()
+		lead.remoteChildren = map[Id]harnessRemoteReference{}
+		for _, child := range []*HarnessRemoteChild{helper, twin, sameTwin} {
+			lead.remoteChildren[child.registration.Agent] = child
+		}
+	}()
+	keysOf := func(agent *harnessAgent, name string, args string) []HarnessToolKey {
+		t.Helper()
+		tool, spec, ok := world.harness.Tools().Tool(name, HarnessProfileLocal)
+		if !ok {
+			t.Fatalf("no tool %s", name)
+		}
+		return agent.commandKeys(t.Context(), tool, spec, []byte(args))
+	}
+	helperId := helper.registration.Agent.String()
+	for _, sample := range []struct {
+		agent *harnessAgent
+		tool  string
+		args  string
+		want  []string
+	}{
+		{agent: lead, tool: HarnessToolAgentStop, args: `{"agent":"box/helper"}`, want: []string{helperId}},
+		{agent: lead, tool: HarnessToolAgentStop, args: `{"agent":"` + helperId + `"}`, want: []string{helperId}},
+		{agent: lead, tool: HarnessToolAgentWait, args: `{"agent":"box/helper"}`, want: []string{helperId}},
+		{agent: lead, tool: HarnessToolAgentWait, args: `{"agent":"` + helperId + `"}`, want: []string{helperId}},
+		{agent: lead, tool: HarnessToolAgentWait, args: `{"agents":["box/helper","other"],"mode":"all"}`, want: []string{helperId, other.Id().String()}},
+		{agent: lead, tool: HarnessToolAgentWait, args: `{"agent":"box/twin"}`, want: []string{"box/twin"}},
+		{agent: other, tool: HarnessToolAgentWait, args: `{"agent":"box/helper"}`, want: []string{"box/helper"}},
+	} {
+		keys := keysOf(sample.agent, sample.tool, sample.args)
+		names := []string{}
+		for _, key := range keys {
+			names = append(names, key.Name)
+		}
+		if !slices.Equal(names, sample.want) {
+			t.Errorf("%s %s touches %v, want %v", sample.tool, sample.args, names, sample.want)
+		}
+	}
+	// the host of a child names it, and by no id that is already someone's
+	for id, free := range map[Id]bool{NewId(): true, helper.registration.Agent: false, other.Id(): false, lead.Id(): false} {
+		if lead.childIdFree(id) != free {
+			t.Errorf("a child elsewhere that comes with the id %s is taken %v, want %v", id, !free, free)
+		}
+	}
+	// an agent here named as the child is spelled: each call keys the one it meets
+	for _, spelled := range []string{helperId, "box/helper"} {
+		same := world.agent(t, &HarnessAgentSpec{Name: spelled}).(*harnessAgent)
+		for _, sample := range []struct {
+			tool string
+			args string
+			want string
+		}{
+			{tool: HarnessToolAgentStop, args: `{"agent":"` + spelled + `"}`, want: helperId},
+			{tool: HarnessToolAgentWait, args: `{"agent":"` + spelled + `"}`, want: helperId},
+			{tool: HarnessToolAgentWait, args: `{"agents":["` + spelled + `"]}`, want: same.Id().String()},
+			{tool: HarnessToolAgentPrompt, args: `{"agent":"` + spelled + `","text":"go on"}`, want: same.Id().String()},
+		} {
+			if keys := keysOf(lead, sample.tool, sample.args); len(keys) != 1 || keys[0].Name != sample.want {
+				t.Errorf("%s %s beside an agent here of that name touches %v, want %s", sample.tool, sample.args, keys, sample.want)
+			}
+		}
+	}
+	for _, spellings := range [][2]string{{"box/helper", helperId}, {helperId, "box/helper"}} {
+		queue := &harnessKeyQueue{}
+		queue.reserveCall(lead.Id(), keysOf(lead, HarnessToolAgentStop, `{"agent":"`+spellings[0]+`"}`), "stop")
+		if wait := queue.reserveCall(lead.Id(), keysOf(lead, HarnessToolAgentWait, `{"agent":"`+spellings[1]+`"}`), "wait"); len(wait.earlier) != 1 {
+			t.Errorf("a wait for %s beside a stop of %s waits for %d calls, want 1", spellings[1], spellings[0], len(wait.earlier))
+		}
 	}
 }

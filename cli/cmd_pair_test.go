@@ -264,6 +264,42 @@ func TestUrPairNeedsATerminalAndAListedDevice(t *testing.T) {
 	}
 }
 
+// Both persons confirmed and this device has not recorded the pairing: ur says that it waits, not that they are paired,
+// and, where it was never recorded, that they are not.
+func TestUrPairTellsAPairingThatWaitsFromOneThatStands(t *testing.T) {
+	laptopId := sidecar.NewId()
+	flow := testUrIslandPairFlow(laptopId)
+	listed := func() *sidecar.IslandPairing {
+		return &sidecar.IslandPairing{PairingId: laptopId, PeerId: laptopId, DeviceName: "laptop", State: sidecar.IslandPairingConfirming, Confirmed: true, PeerConfirmed: true, FilingPending: true}
+	}
+	ended := false
+	pair := &testUrIslandPair{answer: func(method string, params *sidecar.DaemonStoragePairParams) *sidecar.DaemonStoragePairReply {
+		if method == sidecar.DaemonMethodStoragePair && params.Confirm == sidecar.DaemonStoragePairMatch {
+			return &sidecar.DaemonStoragePairReply{Pairing: listed(), Pairings: testUrIslandPairings(laptopId, "")}
+		}
+		reply := flow.answer(method, params)
+		if ended {
+			pairing := listed()
+			pairing.State, pairing.FilingPending, pairing.NotFiled = sidecar.IslandPairingEnded, false, true
+			reply.Pairings.Pairings = []*sidecar.IslandPairing{pairing}
+		}
+		return reply
+	}}
+	daemon := startTestIslandPairDaemon(t, pair)
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	tty := &testTty{lines: []string{"yes", "yes"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	if code := cli.main(context.Background(), []string{"ur", "pair", "add", "laptop"}); code != urExitOk ||
+		!strings.Contains(stdout.String(), "not paired with laptop") || strings.Contains(stdout.String(), "\npaired with") {
+		t.Fatalf("a pairing that waits: exit %d: %q %q", code, stdout.String(), stderr.String())
+	}
+	ended = true
+	stdout.Reset()
+	if code := cli.main(context.Background(), []string{"ur", "pair", "ls"}); code != urExitOk || !strings.Contains(stdout.String(), "could not record the pairing") {
+		t.Fatalf("one that was never recorded: exit %d: %q %q", code, stdout.String(), stderr.String())
+	}
+}
+
 // ur pair add with no device opens pairing after a yes and lists who may be paired with.
 func TestUrPairAddWithNoDeviceOpensPairing(t *testing.T) {
 	laptopId := sidecar.NewId()

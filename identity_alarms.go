@@ -99,8 +99,10 @@ type sidecarApprovalRecord struct {
 	// the entry that opened it, where a compromise revocation's since_n starts
 	Position   uint64 `json:"position"`
 	RaisedAtMs int64  `json:"raised_at_ms"`
-	Decided    bool   `json:"decided,omitempty"`
-	Decision   string `json:"decision,omitempty"`
+	// this device refuses the recovery the item is about, and its log goes no further until that is reversed
+	Refused  bool   `json:"refused,omitempty"`
+	Decided  bool   `json:"decided,omitempty"`
+	Decision string `json:"decision,omitempty"`
 	// an admission request's: the new device's identity key and the capabilities its admission carries
 	IdentityPublicKey []byte                 `json:"identity_public_key,omitempty"`
 	Capabilities      uint32                 `json:"capabilities,omitempty"`
@@ -115,6 +117,8 @@ type sidecarApprovalRecord struct {
 	DroppedDecision string `json:"dropped_decision,omitempty"`
 	// the id the item was first opened under, once it is asked again under another
 	FirstItemId *Id `json:"first_item_id,omitempty"`
+	// an act of this device's person that waits for others, a proposal item's alone (identity_own_proposals.go)
+	Proposal *sidecarOwnProposal `json:"proposal,omitempty"`
 }
 
 // The persisted record.
@@ -139,6 +143,8 @@ type sidecarAlarms struct {
 	// admissions_near_cap compares the count with where an entry carries no cap of its own: 0 before any read and
 	// for a tier that does not include admissions, -1 for none; either puts nothing near a cap
 	admissionCap int
+	// ends the watch of the acts that wait for others (identity_own_proposals.go)
+	stopProposals func() bool
 }
 
 // §7.10's cleanup on a Sidecar (identity_cleanup.go), under its own lock, which is never held while the alarm lock is
@@ -198,6 +204,7 @@ func (self *Sidecar) authorityInstalled(authority SidecarAuthority) {
 	}()
 	// what this authority's state holds already comes in no entry
 	self.closeSettledItems(authority)
+	self.watchOwnProposals()
 	self.notifySidecarEntryListeners(nil)
 	self.recoveryBindingChanged()
 }
@@ -281,11 +288,19 @@ func (self *sidecarAlarmRecord) open(item *sidecarApprovalRecord) Id {
 	return item.ItemId
 }
 
-// Whether this device's person last answered a window's item with a veto.
+// Whether this device's person last answered a proposal's window with a veto. A late recovery cosign restarts the
+// window under an item of its own, and one they left open takes back nothing they answered before.
 func (self *sidecarAlarmRecord) vetoed(proposalId string) bool {
 	for _, item := range slices.Backward(self.Items) {
-		if item.Kind == SidecarApprovalRecoveryWindow && item.ProposalId == proposalId {
-			return item.Decided && item.Decision == SidecarDecisionDeny || !item.Decided && item.DroppedDecision == SidecarDecisionDeny
+		if item.Kind != SidecarApprovalRecoveryWindow || item.ProposalId != proposalId {
+			continue
+		}
+		answer := item.Decision
+		if !item.Decided {
+			answer = item.DroppedDecision
+		}
+		if answer != "" {
+			return answer == SidecarDecisionDeny
 		}
 	}
 	return false
@@ -511,7 +526,7 @@ func (self *Sidecar) alarmsOfEntry(facts *sidecarAlarmFacts, identity *SidecarId
 			tooSoon := held == nil || time.Duration(nowMs-held.AppliedAtMs)*time.Millisecond < alarmSettings.Recovery.Window-alarmSettings.RecoveryUnseenTolerance
 			// a veto the log took would have closed the window, so this person's never landed in time: they believe the
 			// recovery stopped, and it did not
-			if tooSoon || record.vetoed(proposalId) {
+			if !window.Reversed && (tooSoon || record.vetoed(proposalId)) {
 				events = append(events, SidecarEvent{Kind: SidecarEventRecoveryUnseen, SidecarId: window.SidecarId})
 				itemId := sidecarApprovalItemId(SidecarApprovalRecoveryUnseen, window.ProposalId, n)
 				windowMemberId := window.MemberId
@@ -523,6 +538,9 @@ func (self *Sidecar) alarmsOfEntry(facts *sidecarAlarmFacts, identity *SidecarId
 			}
 			held.ActivatedAtMs = nowMs
 			record.closeItems(SidecarApprovalRecoveryWindow, proposalId)
+			if window.Reversed {
+				record.closeItems(SidecarApprovalRecoveryUnseen, proposalId)
+			}
 		case SidecarRecoveryWindowVetoed:
 			if held != nil && held.ActivatedAtMs != 0 {
 				// a valid veto this device first verifies after applying the activation

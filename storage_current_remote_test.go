@@ -1502,6 +1502,62 @@ func TestStorageCurrentRemoteHolderOfflineInEveryClient(t *testing.T) {
 	}
 }
 
+// A device back on the network reaches its holder again at once, however far off the next redial had grown while the device
+// was away, and within a second of a holder that comes back just after it.
+func TestStorageCurrentRemoteDeviceReconnected(t *testing.T) {
+	world := newEvsTestWorld(t)
+	world.push(&evsTestChange{path: "a.txt", content: []byte("1")})
+	holder := newStorageCurrentRemoteTestHolder(t, world)
+	clock := newTestArmedClock()
+	device := newStorageCurrentRemoteTestDevice(t, holder, clock)
+	states := storageCurrentRemoteTestStates(device)
+	reader := world.reader(t, evsTestId("reader"))
+	handle := storageCurrentRemoteTestUse(t, reader, device)
+	generation := &sidecarGeneration{sidecar: device, ctx: t.Context(), core: sidecarCoreSync{requests: NewMonitorValue(sidecarCoreRequest{})}}
+	read := func() error {
+		_, err := reader.client.Repo(world.repoId).ReadHead(t.Context(), &EvsReadArgs{Path: "a.txt", Fresh: true, NoWait: true}, &bytes.Buffer{})
+		return err
+	}
+	if err := read(); err != nil {
+		t.Fatal(err)
+	}
+	storageCurrentRemoteTestAwaitReachable(t, states, true)
+	holder.dialCount()
+	generation.connectionChanged(true)
+	if dials := holder.dialCount(); dials != 0 {
+		t.Fatalf("%d dials of a holder that answers", dials)
+	}
+
+	for _, holderFirst := range []bool{true, false} {
+		holder.goAway()
+		storageCurrentRemoteTestCloseIdle(handle)
+		// past the wait of the round before
+		clock.advance(time.Hour)
+		clock.flushArmed()
+		if err := read(); !errors.Is(err, ErrEvsHolderOffline) {
+			t.Fatalf("a read while the device is offline: %v", err)
+		}
+		storageCurrentRemoteTestAwaitReachable(t, states, false)
+		generation.connectionChanged(false)
+		clock.awaitArmed(t, 30*time.Second)
+		clock.advance(30 * time.Second)
+		clock.awaitArmed(t, time.Minute)
+		if holderFirst {
+			holder.comeBack()
+			generation.connectionChanged(true)
+		} else {
+			generation.connectionChanged(true)
+			clock.awaitArmed(t, time.Second)
+			holder.comeBack()
+			clock.advance(time.Second)
+		}
+		storageCurrentRemoteTestAwaitReachable(t, states, true)
+		if err := read(); err != nil {
+			t.Fatalf("a read once the device is back: %v", err)
+		}
+	}
+}
+
 // A holder that is switched off ends none of its streams: a request on one that was open ends by the keepalive, and says
 // the holder is offline, as a dial of it does. Where the holder is back, one that only reads goes again on a new stream
 // and is answered (HOME-7), and one that changes something keeps its own error, since the holder may have taken it.
@@ -1582,6 +1638,17 @@ func TestStorageCurrentRemoteHolderSwitchedOffInRequest(t *testing.T) {
 	if err := read(t.Context()); err != nil {
 		t.Errorf("once the holder is back: %v", err)
 	}
+
+	// a push that the holder had is no push that never reached it, though the dial that asks after it fails
+	err = unansweredCall(t.Context(), write, holder.goAway)
+	if offline, ok := EvsHolderOfflineOf(err); !ok || !offline.Unanswered || !evsPushMayHaveCommitted(err) {
+		t.Errorf("the holder was switched off under a push: %v", err)
+	}
+	err = write(t.Context())
+	if offline, ok := EvsHolderOfflineOf(err); !ok || offline.Unanswered || evsPushMayHaveCommitted(err) {
+		t.Errorf("a push once the holder is known to be away: %v", err)
+	}
+	holder.fallSilent(false)
 }
 
 // The holder's hints reach the member generation and refresh its subscription leases.

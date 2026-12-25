@@ -260,12 +260,13 @@ func (self *EvsGitSyncEngine) run(ctx context.Context) error {
 }
 
 // The engine's restart steps (DESIGN-DETAILS 8.2.9's restart row, the parts that are the sync engine's): stale git
-// lock files removed with no git child of this mount alive, settle for each ref whose applied_tip is not its tip, and
-// each branch's name index registered. The receive path's steps (RECEIVED entries, resolve) are its own.
+// lock files and half written packs removed with no git child of this mount alive, settle for each ref whose applied_tip
+// is not its tip, and each branch's name index registered. The receive path's steps (RECEIVED entries, resolve) are its own.
 func (self *EvsGitSyncEngine) Start(ctx context.Context) error {
 	if err := self.mount.removeStaleLocks(); err != nil {
 		return err
 	}
+	self.mount.removePartialPacks()
 	refs, err := self.state.gitRefs()
 	if err != nil {
 		return err
@@ -383,6 +384,9 @@ func (self *EvsGitSyncEngine) replayWithSlot(ctx context.Context, refId Id, upTo
 		// a file-mode ref has no git ref: recorded so it is not asked again
 		ref.Mode = protocol.EvsRefMode_EVS_REF_FILE
 		return ref, self.writeRef(ctx, ref)
+	}
+	if ref, err = self.restartPastImport(ctx, ref); err != nil {
+		return nil, err
 	}
 	if head.Version < ref.Version {
 		return nil, fmt.Errorf("%w: evs's head of ref %s is below the version this mount applied (a re-seed's lowering is not built)", ErrEvsHeadForked, refId)
@@ -1599,10 +1603,11 @@ func (self *EvsGitSyncEngine) maybeGc(ctx context.Context) error {
 		return err
 	}
 	defer release()
-	self.mount.locks.packLock.RLock()
-	defer self.mount.locks.packLock.RUnlock()
 	prune := "--prune=" + strconv.FormatInt(int64(pruneAge/time.Second), 10) + ".seconds.ago"
-	if _, err := self.mount.Git(ctx, "gc", "--quiet", prune); err != nil {
+	if err := self.mount.writePack(func() error {
+		_, err := self.mount.Git(ctx, "gc", "--quiet", prune)
+		return err
+	}); err != nil {
 		return err
 	}
 	self.stateLock.Lock()
@@ -1728,7 +1733,7 @@ func (self *EvsGitSyncEngine) Ref(ctx context.Context, refId Id) (*EvsGitRefStat
 func evsGitRefStateOf(ref *EvsGitRef) *EvsGitRefState {
 	return &EvsGitRefState{
 		Version: ref.Version, Chain: ref.Chain, Tip: ref.Tip, LastTip: ref.LastTip, Deleted: ref.Deleted, Base: ref.Base,
-		StuckAt: ref.StuckAt, Tainted: slices.Clone(ref.Tainted),
+		StuckAt: ref.StuckAt, Tainted: slices.Clone(ref.Tainted), Files: ref.Mode == protocol.EvsRefMode_EVS_REF_FILE,
 	}
 }
 

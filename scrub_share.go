@@ -635,7 +635,7 @@ func (self *scrubShare) stepVault(ctx context.Context, list *RedactionList, vaul
 		return err
 	}
 	now := writer.clock.Now()
-	if asks := wants || merged.missing; !now.Before(self.keysAt) || asks && !self.keysAsked {
+	if asks := wants || merged.missing; !now.Before(self.keysAt) || now.Before(self.keysAt.Add(-settings.ShareInterval)) || asks && !self.keysAsked {
 		_, err := self.keys(ctx, list, confirmed)
 		if err != nil {
 			failed = errors.Join(failed, err)
@@ -672,10 +672,11 @@ func (self *scrubShare) stepVault(ctx context.Context, list *RedactionList, vaul
 	return failed
 }
 
-// Reads the vault where something said that it moved, or it was last read an interval ago.
+// Reads the vault where something said that it moved, or it was last read an interval ago, or after now, by a clock that
+// was set back since.
 func (self *scrubShare) sync(ctx context.Context, vault Id, interval time.Duration) error {
 	now := self.record.writer.clock.Now()
-	if !self.syncDue && self.synced(vault) && now.Before(self.syncAt) {
+	if !self.syncDue && self.synced(vault) && now.Before(self.syncAt) && !now.Before(self.syncAt.Add(-interval)) {
 		return nil
 	}
 	self.syncDue = true
@@ -722,7 +723,7 @@ func (self *scrubShare) read(vault Id) {
 		return ok && own == vault
 	})
 	confirms, _ := reader.EntriesOfKinds(vault, 0, RecordKindRedactionConfirm, RecordKindErasure)
-	self.confirms = scrubConfirmFold(confirms, func(entry *RecordReadEntry) bool {
+	self.confirms = scrubConfirmFold(confirms, reader.redactionsTaken(vault), func(entry *RecordReadEntry) bool {
 		return !scrubEnclave(auth, recordIdOf(entry.Header.Header.GetWriterSidecarId())) && recordPushedByAdmin(auth, vault, entry)
 	})
 	maps.DeleteFunc(self.pending, func(id string, version *scrubShareVersion) bool {
@@ -909,10 +910,11 @@ func (self *scrubShare) settle(ctx context.Context, list *RedactionList, vault I
 	if failed == nil && fresh && len(values) != 0 {
 		failed = self.rewriteHistory(ctx, list, vault, values, redacted, holders)
 	}
-	progress := map[string]*RedactionProgress{}
+	progress, open := map[string]*RedactionProgress{}, self.record.reader.redactionsOpen(vault)
 	for id, value := range redacted {
 		progress[id] = self.confirms.progress(value, holders)
 		progress[id].LeftCount = self.left[id]
+		progress[id].waits(slices.Collect(maps.Values(open)), holders)
 	}
 	list.setProgress(progress)
 	return failed
@@ -1009,8 +1011,16 @@ func (self *scrubShare) rewriteHistory(ctx context.Context, list *RedactionList,
 	if err != nil {
 		return err
 	}
-	if len(uncovered) == 0 && len(made) == 0 && self.rewrite.current(self.log, self.revision, values) {
-		return nil
+	if len(made) == 0 && self.rewrite.current(self.log, self.revision, values) {
+		if len(uncovered) == 0 {
+			return nil
+		}
+		// a wait for an erasure's end can take a day: nothing new is there to look through
+		if erasing, err := self.rewrite.erasing(nil); err != nil {
+			return err
+		} else if erasing {
+			return ErrRedactionHistoryLeft
+		}
 	}
 	// from where on in its own chain each writer's entries hold none of the values: past its last confirmation of one
 	clean := map[Id]scrubConfirm{}
@@ -1034,6 +1044,10 @@ func (self *scrubShare) rewriteHistory(ctx context.Context, list *RedactionList,
 	self.left = map[string]int{}
 	for id, left := range result.left {
 		self.left[id] = len(left)
+		if _, waits := uncovered[id]; waits {
+			// which value each held is no longer told: none of those here is gone before they are
+			self.left[id] += self.rewrite.refusedCount()
+		}
 	}
 	if err != nil {
 		return err
@@ -1047,13 +1061,14 @@ func (self *scrubShare) rewriteHistory(ctx context.Context, list *RedactionList,
 	if err != nil {
 		return err
 	}
-	if !result.finished || erasing || 0 < len(self.record.reader.redactionsOwed(vault)) {
-		// what another device's replacement stands for, or left beside this one's, still opens until its writer erased it, or
-		// this device does once the writer had its time; and the search index lists what was erased until its files are
-		// written again
+	if result.finished {
+		self.rewrite.log, self.rewrite.revision = self.log, self.revision
+	}
+	if !result.finished || erasing {
+		// what another device's replacement stands for, or left beside this one's, still opens until it is erased; and the
+		// search index lists what was erased until its files are written again
 		return ErrRedactionHistoryLeft
 	}
-	self.rewrite.log, self.rewrite.revision = self.log, self.revision
 	return self.sweep(ctx, vault, redacted, uncovered, holders, made, result)
 }
 

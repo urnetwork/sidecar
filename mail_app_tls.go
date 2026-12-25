@@ -9,7 +9,8 @@
 //	refused   an app with no TLS 1.3, and one with neither group: the handshake ends with TLS's own alert
 //	told      ur mail status names each app that signed in over X25519, to the network it signed in to, and each one
 //	          refused, which never said whose mail it wanted, to every network that serves mail apps. By address,
-//	          service and problem, the last time alone
+//	          service and problem, the last time alone: a sign-in, or what an IMAP session did last, since an app may
+//	          hold one open for days
 //	bounds    ToldDuration and ToldMaxCount, in memory: a daemon that starts again hears of an app at its next
 //	          connection. Refusals never push out an app that signed in, since any LAN host can be refused
 //
@@ -30,7 +31,7 @@ import (
 
 // What is told of mail apps, and for how long.
 type MailAppTlsSettings struct {
-	// How long after its last connection an app is told of: 24 h, so one that was updated is soon named no longer.
+	// How long after it was last connected an app is told of: 24 h, so one that was updated is soon named no longer.
 	ToldDuration time.Duration
 	// The most apps told of that signed in, and the most refused, the one longest silent leaving first: 32 each.
 	ToldMaxCount int
@@ -98,13 +99,23 @@ func (self *MailAppTls) greeted(service DaemonLocalService, hello *tls.ClientHel
 	self.tell(mailAppKey{service: service, client: mailImapClient(hello.Conn), problem: problem})
 }
 
-// An app signed in to networkId's mail on conn: told of where its session rests on X25519 alone. Nil tells nothing.
-func (self *MailAppTls) signedIn(service DaemonLocalService, networkId Id, conn net.Conn) {
+// An app signed in to networkId's mail on conn: told of where its session rests on X25519 alone. Answers what is told,
+// which a session that lasts tells again (stillSignedIn), nil for nothing. Nil tells nothing.
+func (self *MailAppTls) signedIn(service DaemonLocalService, networkId Id, conn net.Conn) *mailAppKey {
 	session, ok := conn.(*tls.Conn)
 	if self == nil || !ok || session.ConnectionState().CurveID == tls.X25519MLKEM768 {
-		return
+		return nil
 	}
-	self.tell(mailAppKey{networkId: networkId, service: service, client: mailImapClient(conn), problem: MailAppProblemClassical})
+	key := &mailAppKey{networkId: networkId, service: service, client: mailImapClient(conn), problem: MailAppProblemClassical}
+	self.tell(*key)
+	return key
+}
+
+// The session signedIn answered key for goes on: told of as of now. Nil: nothing to tell.
+func (self *MailAppTls) stillSignedIn(key *mailAppKey) {
+	if self != nil && key != nil {
+		self.tell(*key)
+	}
 }
 
 // Keeps key's time, within the bounds.

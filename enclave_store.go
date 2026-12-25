@@ -330,6 +330,8 @@ type EnclaveSettingsRead struct {
 	vaultId Id
 	// The ref head at which History read the path. A name lookup must use one head throughout.
 	head uint64
+	// The config position the version's push was signed at, what its writer had read.
+	authPosition uint64
 }
 
 // The sponsor's enclave settings in this network. See the file header.
@@ -439,7 +441,7 @@ func (self *EnclaveSettingsStore) readAt(ctx context.Context, place *enclaveSett
 			}
 			continue
 		}
-		read.Version, read.WriterSidecarId = version.Version, version.SignerSidecarId
+		read.Version, read.WriterSidecarId, read.authPosition = version.Version, version.SignerSidecarId, version.AuthPosition
 		if version.Removed {
 			return read, nil
 		}

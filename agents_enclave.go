@@ -299,19 +299,22 @@ func (self *AgentsClient) RetireEnclaveCards(ctx context.Context, sidecarId Id) 
 // the agents' container as a device's does (§11.10). Another member's enclave, a tainted run there and a from that
 // does not hold stay untrusted.
 func (self *AgentsClient) judgeWithEnclaves(place *agentsPlace, judge *agentMessageJudge, message *AgentMessage, signer Id,
-	provenance *EvsPushProvenance) *AgentMessageTrust {
-	trust := judge.judge(message, signer, provenance)
+	provenance *EvsPushProvenance) (*AgentMessageTrust, error) {
+	trust, err := judge.judge(message, signer, provenance)
+	if err != nil {
+		return nil, err
+	}
 	if trust.Class != AgentMessageTrustUntrusted || !trust.FromVerified || message.From.Person || message.From.Support {
-		return trust
+		return trust, nil
 	}
 	if provenance == nil || provenance.Tainted || provenance.Imported || provenance.Refused || provenance.State != EvsProvenanceVerified {
-		return trust
+		return trust, nil
 	}
 	if message.From.MemberId != place.memberId || !agentsOwnEnclave(place.authority, place.memberId, signer) {
-		return trust
+		return trust, nil
 	}
 	trust.Class = AgentMessageTrustMemberRun
-	return trust
+	return trust, nil
 }
 
 // Where an agent with no thread reports (§20.7's managed work row): to its parent, where its card names one whose card

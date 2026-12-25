@@ -6,19 +6,31 @@
 //	              as the presence row asks
 //	precedence  a device that held a valid veto before it applied a refuses the activation: its log forks at a; one
 //	              that first verifies the veto after a only alarms
+//	late        a veto this device signed once it had the whole window to sign one, by its own clock, came too late:
+//	              its log applies a, and the device alarms
+//	reversal    a log that refused a goes on once the log past a undid what a changed: configHeldVeto.undone
+//	nothing to reverse
+//	            an activation that changes nothing a later entry could undo is applied, and the device alarms: nobody
+//	              could ever end its refusal, so whoever holds a recovery key could stop a device for good
 //
-// A veto on the log closes the proposal at its position, at every reader alike. HoldVeto is the device's side:
-// CORE-M2-04 signs vetoes and PROTO's HeadCheck gossips them, and both hand each verified one here, so the log that
-// applies the activation is the one that forks.
+// A veto on the log closes the proposal at its position, at every reader alike. HoldVeto is the device's side: the
+// device's own signed vetoes and the ones PROTO's HeadCheck gossips are each verified and held here, so the log that
+// applies the activation is the one that forks. The follower keeps them over a restart, looks past a for the reversal
+// and lets go of each once it is settled (config_client_veto.go).
 //
 // Nothing here creates, derives or unwraps a key, so nothing calls testHookSecret. On every leg.
 
 package sidecar
 
 import (
+	"bytes"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
+	"sync"
 
 	"google.golang.org/protobuf/proto"
 
@@ -28,6 +40,9 @@ import (
 
 // A veto a device holds names a proposal the log already activated: it only alarms (§7.9's precedence row).
 var ErrConfigVetoLate = errors.New("config veto after its proposal's activation")
+
+// A peer's veto past the count this reader holds of its signer's (ConfigClientSettings.MaxHeldVetoCount).
+var ErrConfigVetoesFull = errors.New("config vetoes held at their count")
 
 // Registers RecoveryVeto's rule.
 func init() {
@@ -85,31 +100,388 @@ func configApplyRecoveryVeto(next *configStateBuilder, statement *configStatemen
 	return nil
 }
 
-// Holds a veto this device signed or verified in HeadCheck, its Signed as received, so this log forks at an activation
-// of its proposal rather than apply it (§7.9's precedence row). The veto must be valid at the current state: a
-// RecoveryVeto of an open proposal a window holds, signed by whom its rule allows, with any countersignature the
-// presence row asks, and its at at or after the proposal's entry. ErrConfigVetoLate when the proposal already
-// activated, which the caller alarms on; any other error leaves nothing held. For the goroutine that applies, as Apply
-// is.
-func (self *ConfigLog) HoldVeto(signedVeto []byte) error {
-	state := self.state.Load()
-	signed := &bridge.Signed{}
-	if err := proto.Unmarshal(signedVeto, signed); err != nil {
-		return fmt.Errorf("%w: %w", ErrConfigRule, err)
+// One thing an activation changes of who holds what authority, by name (ConfigState.authorityFacts): what it was before
+// the activation and what it is after, each empty where a state holds none.
+type configAuthorityChange struct {
+	Name   string `json:"name"`
+	Before string `json:"before,omitempty"`
+	After  string `json:"after,omitempty"`
+}
+
+// A valid veto this device holds off the log, with what its follower needs to know the activation, and the activation
+// undone, in any later state, the proposal's own row gone from it.
+type configHeldVeto struct {
+	proposalId [sha256.Size]byte
+	// the Signed RecoveryVeto as received, which HeadCheck gossips
+	signed []byte
+	// its at.version
+	at uint64
+	// signed by this device, not verified in HeadCheck
+	own bool
+	// the device that signed it, which signed names
+	signerId Id
+	// signed by this device once its window had run: it lets the activation by
+	late bool
+	// the member whose recovery key signed the proposal, and the device it would admit, nil for another statement
+	memberId  Id
+	sidecarId *Id
+	// the recovery keys' hashes among the proposal's signers, which the row of a device it admitted names
+	recoverySigners [][]byte
+	// what its activation changes, judged when the veto was held and again where a log refuses the activation; none where
+	// it takes no effect there
+	changes []configAuthorityChange
+	// the newest position this reader saw the activation reversed by, 0 for none: it refuses none at or before it. Under
+	// configHeldVetoes' stateLock.
+	passed uint64
+}
+
+// How much a held veto counts for against another of the same proposal: one in time, this device's own before a peer's,
+// before a late one.
+func (self *configHeldVeto) weight() int {
+	switch {
+	case self.late:
+		return 0
+	case self.own:
+		return 2
 	}
-	if bridge.SignedType(signed.GetType()) != bridge.SignedType_SIGNED_RECOVERY_VETO {
-		return fmt.Errorf("%w: a held veto of type %d", ErrConfigRule, signed.GetType())
+	return 1
+}
+
+// The vetoes a reader holds, one for each proposal, newest last. Every log a follower builds shares its follower's. Safe
+// for concurrent use: a person's veto is held while the follower applies.
+type configHeldVetoes struct {
+	stateLock sync.Mutex
+	held      []*configHeldVeto
+}
+
+// Holds veto, unless one that counts for as much is held for its proposal. A peer's past maxPeerCount of its signer's,
+// where that is not 0, is refused, this device's own never: counted by signer, since one device's vetoes would else
+// crowd out every other's. Answers whether anything changed.
+func (self *configHeldVetoes) add(veto *configHeldVeto, maxPeerCount int) (bool, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	signerCount := 0
+	for i, held := range self.held {
+		if !held.own && held.signerId == veto.signerId {
+			signerCount += 1
+		}
+		if held.proposalId != veto.proposalId {
+			continue
+		}
+		if veto.weight() <= held.weight() {
+			return false, nil
+		}
+		self.held = append(slices.Delete(slices.Clone(self.held), i, i+1), veto)
+		return true, nil
 	}
-	message, err := ParseConfigStatement(bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_RECOVERY_VETO, signed.GetBody())
-	if err != nil {
-		return fmt.Errorf("%w: %w", ErrConfigRule, err)
+	if !veto.own && 0 < maxPeerCount && maxPeerCount <= signerCount {
+		return false, ErrConfigVetoesFull
 	}
-	veto := message.(*protocol.RecoveryVeto)
-	if len(veto.GetProposalId()) == sha256.Size {
-		if proposal := state.proposals[[sha256.Size]byte(veto.GetProposalId())]; proposal != nil && proposal.closed == ConfigProposalActivated {
-			return fmt.Errorf("%w at %d", ErrConfigVetoLate, proposal.closedAt)
+	self.held = append(slices.Clone(self.held), veto)
+	return true, nil
+}
+
+// Lets go of the vetoes drop says. Answers those it let go of.
+func (self *configHeldVetoes) drop(drop func(veto *configHeldVeto) bool) []*configHeldVeto {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	dropped, kept := []*configHeldVeto{}, []*configHeldVeto{}
+	for _, held := range self.held {
+		if drop(held) {
+			dropped = append(dropped, held)
+		} else {
+			kept = append(kept, held)
 		}
 	}
+	self.held = kept
+	return dropped
+}
+
+// The held vetoes, newest last. The caller must not change them.
+func (self *configHeldVetoes) all() []*configHeldVeto {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.held
+}
+
+// The veto held of a proposal, nil for none.
+func (self *configHeldVetoes) of(proposalId []byte) *configHeldVeto {
+	for _, held := range self.all() {
+		if bytes.Equal(held.proposalId[:], proposalId) {
+			return held
+		}
+	}
+	return nil
+}
+
+// Notes that by state every activation held against here and closed there is reversed, so none is refused up to it.
+// Answers the proposals.
+func (self *configHeldVetoes) pass(state *ConfigState) [][]byte {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	proposalIds := [][]byte{}
+	for _, held := range self.held {
+		if held.settled(state) {
+			held.passed = max(held.passed, state.n)
+			if !held.late {
+				proposalIds = append(proposalIds, bytes.Clone(held.proposalId[:]))
+			}
+		}
+	}
+	return proposalIds
+}
+
+// Whether the proposal's activation at n is one this reader refused and saw reversed.
+func (self *configHeldVetoes) reversed(proposalId []byte, n uint64) bool {
+	held := self.of(proposalId)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return held != nil && !held.late && held.reversible() && n <= held.passed
+}
+
+// Judges what the proposal's activation changes again, at the state it takes effect on: the one a reversal goes back to.
+// Answers the veto as held from here on, nil for one no longer held.
+func (self *configHeldVetoes) judge(proposalId []byte, changes []configAuthorityChange) *configHeldVeto {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for i, held := range self.held {
+		if bytes.Equal(held.proposalId[:], proposalId) {
+			judged := *held
+			judged.changes = changes
+			self.held = slices.Clone(self.held)
+			self.held[i] = &judged
+			return &judged
+		}
+	}
+	return nil
+}
+
+// A recovery held against here whose activation stands, and where it took effect.
+type configStandingRecovery struct {
+	veto *configHeldVeto
+	at   uint64
+}
+
+// The recoveries held against here whose activation stands in state, one past it, oldest veto first: until none does, a
+// reader that refused one goes on through none.
+func (self *configHeldVetoes) standing(state *ConfigState) []configStandingRecovery {
+	recoveries := []configStandingRecovery{}
+	for _, held := range self.all() {
+		if held.late {
+			continue
+		}
+		if proposal := state.proposals[held.proposalId]; proposal != nil {
+			if proposal.closed == ConfigProposalActivated && !held.undone(state, proposal.closedAt) {
+				recoveries = append(recoveries, configStandingRecovery{veto: held, at: proposal.closedAt})
+			}
+		} else if held.inForce(state) {
+			// a base folded it: its device's row names where, and for another statement no row does
+			at := state.n
+			if held.sidecarId != nil {
+				at = state.sidecars[*held.sidecarId].GetAdmittedAt()
+			}
+			recoveries = append(recoveries, configStandingRecovery{veto: held, at: at})
+		}
+	}
+	return recoveries
+}
+
+// The veto by which this reader refuses the proposal's activation at n, nil for none: held, in time, its at before n,
+// and n past where it was seen reversed.
+func (self *configHeldVetoes) refuses(proposalId []byte, n uint64) *configHeldVeto {
+	held := self.of(proposalId)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if held == nil || held.late || n <= held.at || n <= held.passed {
+		return nil
+	}
+	return held
+}
+
+// The veto by which this reader refuses state, a start's at a base past an activation it holds a veto of, whose
+// proposal the rows name no more: nil for none.
+func (self *configHeldVetoes) refusesState(state *ConfigState) *configHeldVeto {
+	for _, held := range self.all() {
+		if state.proposals[held.proposalId] == nil && self.refuses(held.proposalId[:], state.n) != nil && held.inForce(state) {
+			return held
+		}
+	}
+	return nil
+}
+
+// What a device, a key and a Delegation is among a state's authorityFacts.
+const (
+	configFactStanding = "standing"
+	configFactEnded    = "ended"
+)
+
+// The names of a member's role and of their recovery binding among a state's authorityFacts start so.
+const (
+	configFactMemberPrefix  = "member/"
+	configFactBindingPrefix = "binding/"
+)
+
+// Who holds what authority in the state, by name, as an activation can change it: the threshold, each member's role and
+// recovery binding in effect, whether each device, key and Delegation stands, who is suspended, and the audit's readers.
+func (self *ConfigState) authorityFacts() map[string]string {
+	facts := map[string]string{"threshold": fmt.Sprint(self.threshold)}
+	standing := func(ended uint64) string {
+		if ended != 0 {
+			return configFactEnded
+		}
+		return configFactStanding
+	}
+	for memberId, row := range self.members {
+		facts[configFactMemberPrefix+memberId.String()] = row.GetRole().String()
+		facts[configFactBindingPrefix+memberId.String()] = hex.EncodeToString(row.GetRecoveryKeySha256())
+	}
+	for sidecarId, row := range self.sidecars {
+		facts[configSidecarFactName(sidecarId)] = standing(max(row.GetRevokedAt(), row.GetParkedAt()))
+	}
+	for keyId, row := range self.keys {
+		facts["key/"+hex.EncodeToString([]byte(keyId))] = standing(row.GetRevokedAt())
+	}
+	for delegationId, row := range self.delegations {
+		facts["delegation/"+hex.EncodeToString([]byte(delegationId))] = standing(row.GetEndedAt())
+	}
+	for _, suspension := range self.aclRows.GetSuspensions() {
+		facts["suspension/"+hex.EncodeToString(suspension.GetSubject())] = configFactStanding
+	}
+	if optIn := self.aclRows.GetAudit().GetAuditOptIn(); 0 < len(optIn) {
+		optInSha256 := sha256.Sum256(optIn)
+		facts["audit"] = hex.EncodeToString(optInSha256[:])
+	}
+	return facts
+}
+
+// A device's name among a state's authorityFacts.
+func configSidecarFactName(sidecarId Id) string {
+	return "sidecar/" + sidecarId.String()
+}
+
+// What an activation of proposal at this state would change of its authorityFacts, by name; none where it would take no
+// effect. Nothing is kept and no state changes. Safe beside the goroutine that applies.
+func (self *ConfigState) activationChanges(proposal *configProposal) []configAuthorityChange {
+	// a copy whose shared arrays end where its own do, so the build never writes into those the log appends to
+	start := configCopyState(self)
+	start.chains = slices.Clip(start.chains)
+	start.ring = slices.Clip(start.ring)
+	next := newConfigStateBuilder(start, self.n+1, self.chain, self.timeMs)
+	next.closeProposal(proposal.id, self.n+1, ConfigProposalActivated)
+	statement := *proposal.statement
+	statement.n, statement.timeMs, statement.activated = self.n+1, self.timeMs, true
+	if err := configApplyStatement(next, &statement, false); err != nil {
+		return nil
+	}
+	before, after := self.authorityFacts(), next.finish().authorityFacts()
+	changes := []configAuthorityChange{}
+	for name, value := range after {
+		if before[name] != value {
+			changes = append(changes, configAuthorityChange{Name: name, Before: before[name], After: value})
+		}
+	}
+	for name, value := range before {
+		if _, stands := after[name]; !stands {
+			changes = append(changes, configAuthorityChange{Name: name, Before: value})
+		}
+	}
+	slices.SortFunc(changes, func(a configAuthorityChange, b configAuthorityChange) int {
+		return strings.Compare(a.Name, b.Name)
+	})
+	return changes
+}
+
+// Whether the row is of a device revoked for compromise from a since_n at or before a, so that nothing it signed since
+// stands (§7.9's precedence row).
+func configRowCompromisedSince(row *bridge.SidecarRow, a uint64) bool {
+	return row.GetRevokedAt() != 0 && row.GetRevokeReason() == bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE &&
+		slices.ContainsFunc(row.GetCascades(), func(span *bridge.CascadeSpanRow) bool { return span.GetFrom() <= a })
+}
+
+// Whether a refusal waits for the change to be undone: not for the end of a device, a key or a Delegation, which no
+// entry lifts, nor for a binding's, which its member replaces or not as they like, so nobody could end it. The end of
+// the veto's own signer counts all the same: this device goes on past no recovery that ends it.
+func (self *configHeldVeto) reversibleChange(change configAuthorityChange) bool {
+	switch {
+	case change.After == configFactEnded:
+		return self.own && change.Name == configSidecarFactName(self.signerId)
+	case strings.HasPrefix(change.Name, configFactBindingPrefix):
+		return change.After != ""
+	}
+	return true
+}
+
+// Whether the proposal's activation is one the log can reverse: it admits a device, or changes anything else that a later
+// entry can undo. One that is not is applied, since nobody could end its refusal.
+func (self *configHeldVeto) reversible() bool {
+	return self.sidecarId != nil || slices.ContainsFunc(self.changes, self.reversibleChange)
+}
+
+// Whether state, one past the proposal's activation at a, reversed it (§7.9's precedence row): the device it admitted is
+// revoked for compromise from a since_n at or before a, or its row is gone; and nothing else it changed is as it left
+// it, which only authority brings about, since another statement a recovery key signs waits out a window of its own. A
+// member's role is back to what it was, or the member is gone; a recovery binding is any other, never again the one
+// whose key signed the proposal.
+func (self *configHeldVeto) undone(state *ConfigState, a uint64) bool {
+	if self.sidecarId != nil {
+		// by its row alone: an activation that finds the device paired already changes no fact of it
+		if row := state.sidecars[*self.sidecarId]; row != nil && !configRowCompromisedSince(row, a) {
+			return false
+		}
+	}
+	var facts map[string]string
+	for _, change := range self.changes {
+		if self.sidecarId != nil && change.Name == configSidecarFactName(*self.sidecarId) || !self.reversibleChange(change) {
+			continue
+		}
+		if facts == nil {
+			facts = state.authorityFacts()
+		}
+		now := facts[change.Name]
+		switch {
+		case now == change.After:
+			return false
+		case strings.HasPrefix(change.Name, configFactMemberPrefix) && now != change.Before && now != "":
+			return false
+		}
+	}
+	return true
+}
+
+// Whether the proposal's activation holds in state, whose rows no longer name the proposal: the device it admitted
+// stands there on a recovery key's signature, not revoked for compromise from its admission on; or, for another
+// statement, whose entry no row names, all it changes that can be reversed is as it would leave it. False where the
+// window closed with no activation, and where the log reversed one.
+func (self *configHeldVeto) inForce(state *ConfigState) bool {
+	if self.sidecarId != nil {
+		row := state.sidecars[*self.sidecarId]
+		return row != nil && !configRowCompromisedSince(row, row.GetAdmittedAt()) &&
+			slices.ContainsFunc(row.GetAdmissionSigners(), func(signer []byte) bool {
+				return slices.ContainsFunc(self.recoverySigners, func(key []byte) bool { return bytes.Equal(key, signer) })
+			})
+	}
+	if !self.reversible() {
+		return false
+	}
+	facts := state.authorityFacts()
+	return !slices.ContainsFunc(self.changes, func(change configAuthorityChange) bool {
+		return self.reversibleChange(change) && facts[change.Name] != change.After
+	})
+}
+
+// Whether state has settled the veto's window: the proposal closed there or past its not_after, or its row gone. Never a
+// state before the veto's at, as of a log kept from before the proposal, which names it not yet.
+func (self *configHeldVeto) settled(state *ConfigState) bool {
+	if state.n < self.at {
+		return false
+	}
+	proposal := state.proposals[self.proposalId]
+	return proposal == nil || !proposal.open(state.timeMs)
+}
+
+// Verifies a Signed RecoveryVeto at state: of an open proposal a window holds there, signed by whom its rule allows,
+// with any countersignature the presence row asks, and its at at or after the proposal's entry, on this chain.
+func (self *ConfigState) verifyVeto(signedVeto []byte, signed *bridge.Signed, veto *protocol.RecoveryVeto) (*configHeldVeto, error) {
 	statement := &configStatement{
 		signedType: bridge.SignedType_SIGNED_RECOVERY_VETO,
 		purpose:    bridge.SignedPurposeAuthority,
@@ -117,44 +489,170 @@ func (self *ConfigLog) HoldVeto(signedVeto []byte) error {
 		bodyBytes:  signed.GetBody(),
 		header:     veto.GetHeader(),
 		id:         bridge.SignedBytesSha256(bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_RECOVERY_VETO, signed.GetBody()),
-		n:          state.n + 1,
-		timeMs:     state.timeMs,
+		n:          self.n + 1,
+		timeMs:     self.timeMs,
 		signed:     signed,
 	}
-	signer, err := state.verifySigner(signed, statement.purpose, statement.signedType, state.timeMs)
+	signer, err := self.verifySigner(signed, statement.purpose, statement.signedType, self.timeMs)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	statement.signers = []ConfigSigner{signer}
-	if err := configCheckRecoveryVeto(state, statement); err != nil {
-		return err
+	if err := configCheckRecoveryVeto(self, statement); err != nil {
+		return nil, err
 	}
-	if err := configPresenceCheck(state, statement); err != nil {
-		return err
+	if err := configPresenceCheck(self, statement); err != nil {
+		return nil, err
 	}
-	proposal := state.proposals[[sha256.Size]byte(veto.GetProposalId())]
-	if at := veto.GetHeader().GetAt(); at == nil || at.GetVersion() < proposal.row.GetProposedAt() || !state.OnChain(at) {
-		return fmt.Errorf("%w: a held veto's at before its proposal or off this chain", ErrConfigReplay)
+	proposal := self.proposals[[sha256.Size]byte(veto.GetProposalId())]
+	at := veto.GetHeader().GetAt()
+	if at == nil || at.GetVersion() < proposal.row.GetProposedAt() || !self.OnChain(at) {
+		return nil, fmt.Errorf("%w: a held veto's at before its proposal or off this chain", ErrConfigReplay)
 	}
-	if self.heldVetoes == nil {
-		self.heldVetoes = map[[sha256.Size]byte]uint64{}
+	held := &configHeldVeto{
+		proposalId: proposal.id, signed: bytes.Clone(signedVeto), signerId: signer.SidecarId, at: at.GetVersion(), changes: self.activationChanges(proposal),
 	}
-	self.heldVetoes[proposal.id] = veto.GetHeader().GetAt().GetVersion()
+	if window, ok := self.RecoveryWindow(proposal.id[:]); ok {
+		held.memberId, held.sidecarId = window.MemberId, window.SidecarId
+	}
+	for _, signer := range proposal.statement.signers {
+		if signer.Kind == ConfigSignerRecovery {
+			held.recoverySigners = append(held.recoverySigners, bytes.Clone(signer.RecoveryKeySha256))
+		}
+	}
+	return held, nil
+}
+
+// Holds a veto verified in HeadCheck, its Signed as received, so this log forks at an activation of its proposal rather
+// than apply it (§7.9's precedence row). The veto must be valid at the current state: a RecoveryVeto of an open proposal
+// a window holds, signed by whom its rule allows, with any countersignature the presence row asks, and its at at or
+// after the proposal's entry. ErrConfigVetoLate for one valid so when the proposal activated, which this log applied
+// already and the caller alarms on; any other error leaves nothing held.
+func (self *ConfigLog) HoldVeto(signedVeto []byte) error {
+	_, err := self.holdVeto(signedVeto, false, false, 0)
+	return err
+}
+
+// HoldVeto, for a veto this device signed itself where own is set, late where its window had run by then. Answers
+// whether anything changed. Safe beside the goroutine that applies: a veto held while the activation applies came after
+// it.
+func (self *ConfigLog) holdVeto(signedVeto []byte, own bool, late bool, maxPeerCount int) (bool, error) {
+	signed := &bridge.Signed{}
+	if err := proto.Unmarshal(signedVeto, signed); err != nil {
+		return false, fmt.Errorf("%w: %w", ErrConfigRule, err)
+	}
+	if bridge.SignedType(signed.GetType()) != bridge.SignedType_SIGNED_RECOVERY_VETO {
+		return false, fmt.Errorf("%w: a held veto of type %d", ErrConfigRule, signed.GetType())
+	}
+	message, err := ParseConfigStatement(bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_RECOVERY_VETO, signed.GetBody())
+	if err != nil {
+		return false, fmt.Errorf("%w: %w", ErrConfigRule, err)
+	}
+	veto := message.(*protocol.RecoveryVeto)
+	activated := func(state *ConfigState) *configProposal {
+		if len(veto.GetProposalId()) != sha256.Size {
+			return nil
+		}
+		if proposal := state.proposals[[sha256.Size]byte(veto.GetProposalId())]; proposal != nil && proposal.closed == ConfigProposalActivated {
+			return proposal
+		}
+		return nil
+	}
+	state := self.state.Load()
+	if proposal := activated(state); proposal != nil {
+		// judged where its window still held it, so that nobody's word alone raises an alarm
+		open, retained := self.history.stateAt(proposal.closedAt - 1)
+		if !retained {
+			return false, fmt.Errorf("%w: a veto of a proposal activated at %d, before what this reader keeps", ErrConfigRule, proposal.closedAt)
+		}
+		if _, err := open.verifyVeto(signedVeto, signed, veto); err != nil {
+			return false, err
+		}
+		return false, fmt.Errorf("%w at %d", ErrConfigVetoLate, proposal.closedAt)
+	}
+	held, err := state.verifyVeto(signedVeto, signed, veto)
+	if err != nil {
+		return false, err
+	}
+	held.own, held.late = own, late
+	changed, err := self.vetoes.add(held, maxPeerCount)
+	if err != nil {
+		return false, err
+	}
+	if proposal := activated(self.state.Load()); proposal != nil {
+		self.vetoes.drop(func(other *configHeldVeto) bool { return other == held })
+		return false, fmt.Errorf("%w at %d", ErrConfigVetoLate, proposal.closedAt)
+	}
+	return changed, nil
+}
+
+// The fork a tick that takes effect at n on state makes when this log holds a valid veto of a proposal it activates, nil
+// when it holds none, or none of an activation the log could reverse.
+func (self *ConfigLog) heldVetoFork(state *ConfigState, kept *configKeptEntry, tick *bridge.ApiTick) error {
+	for _, proposalId := range tick.GetActivatedProposalIds() {
+		if self.vetoes.refuses(proposalId, kept.n) == nil {
+			continue
+		}
+		if judged := self.vetoes.judge(proposalId, state.activationChanges(state.proposals[[sha256.Size]byte(proposalId)])); judged == nil || !judged.reversible() {
+			continue
+		}
+		return self.stopAtFork(&ConfigForkError{
+			N: kept.n, RemoteChain: kept.chain, Entry: kept.entryBytes, Refused: bytes.Clone(proposalId),
+			Reason: "a recovery this device holds a valid veto of took effect",
+		})
+	}
 	return nil
 }
 
-// The fork an activation at n makes when this log holds a valid veto of its proposal, nil when it holds none.
-func (self *ConfigLog) heldVetoFork(kept *configKeptEntry, tick *bridge.ApiTick) error {
-	for _, proposalId := range tick.GetActivatedProposalIds() {
-		if len(proposalId) != sha256.Size {
-			continue
-		}
-		if at, held := self.heldVetoes[[sha256.Size]byte(proposalId)]; held && at < kept.n {
-			return self.stopAtFork(&ConfigForkError{
-				N: kept.n, RemoteChain: kept.chain, Entry: kept.entryBytes,
-				Reason: "an activation of a proposal this reader holds a valid veto of",
-			})
-		}
+// A log that refused an activation and applies it now, with the log after it, to the pin its reversal was seen at.
+type configVetoPassing struct {
+	fork    *ConfigForkError
+	through *bridge.AuthPin
+	// every recovery held against that the log reversed by through, fork's among them
+	proposalIds [][]byte
+}
+
+// Ends fork, this log's refusal of an activation, the log having reversed it by through: the log applies on, held to
+// through's chain, and answers the fork until it stands there, so nothing acts on a state between. For the goroutine
+// that applies.
+func (self *ConfigLog) passRefused(fork *ConfigForkError, through *bridge.AuthPin) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.fork != fork {
+		return
 	}
-	return nil
+	self.fork = nil
+	self.passing = &configVetoPassing{fork: fork, through: through}
+}
+
+// The activation this log refused and has applied, or applies, since the log reversed it, whose states before through's
+// nothing acts on; nil for none.
+func (self *ConfigLog) passingRefused() *configVetoPassing {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.passing
+}
+
+// Whether this log stands between an activation it refused and the reversal it goes on to. Safe for concurrent use.
+func (self *ConfigLog) beforeReversal() bool {
+	passing := self.passingRefused()
+	return passing != nil && self.state.Load().n < passing.through.GetVersion()
+}
+
+// A rows-only copy of this log at its state, which goes on by itself: what a reader that refused an activation looks
+// past it with (config_client_veto.go). It holds no veto. For the goroutine that applies.
+func (self *ConfigLog) copyRowsOnly() *ConfigLog {
+	state := configCopyState(self.state.Load())
+	state.chains = slices.Clip(state.chains)
+	state.ring = slices.Clip(state.ring)
+	log := newConfigLog(self.settings, state.genesis, state.genesisChain, self.signedGenesis)
+	log.rowsOnly, log.authFeatures = true, self.authFeatures
+	log.kept, log.keptFrom = slices.Clone(self.kept), self.keptFrom
+	for rowsSha256, rows := range self.baseRows {
+		log.baseRows[rowsSha256] = rows
+	}
+	state.history = log.history
+	log.history.reset(state, self.keptEntry(state.n))
+	log.state.Store(state)
+	return log
 }

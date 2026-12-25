@@ -166,6 +166,15 @@ func (self *testAttachedBeside) pass(t *testing.T) {
 	self.host.pollNewSessions(t.Context(), self.session)
 }
 
+// The device's store answers no read of the agents' cards from here on, so no
+// thread verifies.
+func (self *testAttachedBeside) leaveCards() {
+	repo := self.local.agents.args.Repo
+	self.local.agents.args.Repo = func(repoId Id) AgentsRepoAccess {
+		return &testAttachedNoCardsRepo{AgentsRepoAccess: repo(repoId)}
+	}
+}
+
 // The card of one run as the device that sent it reads it.
 func (self *testAttachedBeside) cardOf(t *testing.T, sent *AgentSendResult) *attachedCard {
 	t.Helper()
@@ -690,6 +699,74 @@ func TestAttachedNewSessionReadFails(t *testing.T) {
 	beside.pass(t)
 	if card := beside.cardOf(t, run); card.State != "started" || len(beside.starter.opened) != 1 {
 		t.Fatalf("the run then reads %+v", card)
+	}
+}
+
+// The same as the harness opens the session, when the run has left the queue
+// already: it keeps its place and that session, and starts there once a read
+// decides. A thread that stays unverified for the watch's timeout is given up,
+// and the session ends with it, once.
+func TestAttachedNewSessionReadFailsAsItOpens(t *testing.T) {
+	for _, row := range []struct {
+		name string
+		// what the opened session finds, and what the run's asker reads once the store answers again
+		fail  func(beside *testAttachedBeside)
+		later func(t *testing.T, beside *testAttachedBeside, run *AgentSendResult)
+		state string
+	}{
+		{name: "no store", state: "started", fail: func(beside *testAttachedBeside) {
+			beside.local.agents.args.Repo = func(Id) AgentsRepoAccess { return nil }
+		}},
+		{name: "a store that goes away halfway", state: "started", fail: (*testAttachedBeside).leaveCards},
+		{name: "a run taken back meanwhile", state: "stopped", fail: (*testAttachedBeside).leaveCards, later: func(t *testing.T, beside *testAttachedBeside, run *AgentSendResult) {
+			if _, err := beside.sender.postPerson(t.Context(), "", beside.cardOf(t, run), &AgentAttachedRun{Op: "stop"}); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "a thread that stays unverified", fail: (*testAttachedBeside).leaveCards},
+	} {
+		beside := newTestAttachedBeside(t)
+		clock := newHarnessTestClock()
+		clock.now = beside.host.clock.Now()
+		beside.host.clock = clock
+		run := beside.send(t, func(request *AgentAttachedRun) { request.ReadOnly = true })
+		repo := beside.local.agents.args.Repo
+		beside.starter.before = func() { row.fail(beside) }
+		for range 2 {
+			beside.pass(t)
+			if len(beside.starter.opened) != 1 || len(beside.session.tasks) != 1 {
+				t.Fatalf("%s: %d sessions opened with %d runs held", row.name, len(beside.starter.opened), len(beside.session.tasks))
+			}
+			if session := beside.starter.opened[0]; session.closed != 0 || len(session.submitted) != 0 || !beside.host.ownSessions[session.facts.Session] {
+				t.Fatalf("%s: the opened session was closed %d times and took %q", row.name, session.closed, session.submitted)
+			}
+		}
+		session := beside.starter.opened[0]
+		if row.state == "" {
+			clock.Advance(beside.local.agents.settings.Attached.WatchTimeout)
+			beside.pass(t)
+		} else {
+			beside.local.agents.args.Repo = repo
+			if row.later != nil {
+				row.later(t, beside, run)
+			}
+			beside.pass(t)
+			if card := beside.cardOf(t, run); card.State != row.state {
+				t.Fatalf("%s: the run reads %+v", row.name, card)
+			}
+		}
+		if len(beside.starter.openings) != 1 {
+			t.Fatalf("%s: the harness was asked for %d sessions", row.name, len(beside.starter.openings))
+		}
+		if row.state == "started" {
+			if session.closed != 0 || len(session.submitted) != 1 {
+				t.Fatalf("%s: the session was closed %d times and took %q", row.name, session.closed, session.submitted)
+			}
+			continue
+		}
+		if session.closed != 1 || len(session.submitted) != 0 || len(beside.session.tasks) != 0 || beside.host.queue.extra != 0 || len(beside.host.ownSessions) != 0 {
+			t.Fatalf("%s: the session was closed %d times and took %q, with %d runs held and %v", row.name, session.closed, session.submitted, len(beside.session.tasks), beside.host.ownSessions)
+		}
 	}
 }
 

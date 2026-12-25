@@ -141,6 +141,10 @@ type SidecarConfigFollowerSettings struct {
 	// ur device's, from ur login or ur connect, which shows its SafetyNumber for its admitter to compare. False follows
 	// nothing until an anchor is recorded.
 	TrustFirstUse bool
+	// Whether the client follows at its short interval while the Sidecar is not online, when no hint reaches it: a
+	// browser's, whose socket to the platform an environment or a network between may refuse while its fetches pass, and
+	// where a person waits for what another device writes.
+	FollowUnhinted bool
 	// The client's tunables; nil is DefaultConfigClientSettings. Its log is the Sidecar's where it names none.
 	ConfigClient *ConfigClientSettings
 	// The acl follower's and its engine's; nil is their defaults, on the Sidecar's clock and log.
@@ -820,7 +824,8 @@ func (self *SidecarConfigFollower) run(networkId Id, sidecarId Id) {
 
 // The anchor and the client started on it. A store that does not answer yet is no refusal of its log: a device that
 // starts again with its anchor kept is here before its own store has opened, so both are asked again at a doubling
-// interval, and at once when the store in use changes or opens. The follower's error once it has ended.
+// interval, and at once when the store in use changes or opens. Neither is a disk with no room to read the kept log
+// through, which a person may make at any time. The follower's error once it has ended.
 func (self *SidecarConfigFollower) startClientWithRetry(networkId Id) (*ConfigClient, *SidecarAnchor, error) {
 	storeChanged := make(chan struct{}, 1)
 	defer self.sidecar.AddStoreListener(func(*StorageStoreHandle) {
@@ -847,10 +852,14 @@ func (self *SidecarConfigFollower) startClientWithRetry(networkId Id) (*ConfigCl
 		if ctxErr := self.ctx.Err(); ctxErr != nil {
 			return nil, nil, ctxErr
 		}
-		if !errors.Is(err, ErrStorageStoreUnreachable) {
+		switch {
+		case errors.Is(err, ErrStorageStoreUnreachable):
+			self.moveTo(SidecarConfigFollowerCatchingUp, fmt.Sprintf("waiting for the store of the log: %v", err))
+		case errors.Is(err, errConfigClientScratch):
+			self.moveTo(SidecarConfigFollowerCatchingUp, fmt.Sprintf("waiting for this device's disk to read the log it keeps: %v", err))
+		default:
 			return nil, nil, fmt.Errorf("%w: the client did not start: %w", ErrSidecarConfigRefused, err)
 		}
-		self.moveTo(SidecarConfigFollowerCatchingUp, fmt.Sprintf("waiting for the store of the log: %v", err))
 		next := min(2*wait, self.settings.AnchorRetryMaxInterval)
 		select {
 		case <-self.ctx.Done():
@@ -1088,17 +1097,28 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 		follower: self, source: ref, genesisChain: genesisChain, kept: kept, scratch: store, directory: directory,
 	}
 	clientArgs := &ConfigClientArgs{
-		SupportLog:   self.sidecar.settings.SupportLog,
-		NetworkId:    networkId,
-		GenesisChain: genesisChain,
-		Projection:   projection,
-		Heads:        self.args.Heads,
-		Store:        store,
-		Emit:         self.sidecar.emitEvent,
-		ReportFork:   self.args.ReportFork,
-		Clock:        self.clock,
-		Settings:     settings,
-		beforeWork:   self.sidecar.awaitWorkItem,
+		SupportLog:    self.sidecar.settings.SupportLog,
+		NetworkId:     networkId,
+		GenesisChain:  genesisChain,
+		Projection:    projection,
+		Heads:         self.args.Heads,
+		Store:         store,
+		Emit:          self.sidecar.emitEvent,
+		ReportFork:    self.args.ReportFork,
+		RecoveryAlarm: self.sidecar.raiseRecoveryAlarm,
+		RefusalEnded: func(proposalIds [][]byte) {
+			self.sidecar.closeRecoveryAlarms(proposalIds)
+			self.sidecar.endHeadRefusal()
+		},
+		OwnVetoes:  &sidecarVetoRecord{sidecar: self.sidecar, genesisChain: genesisChain},
+		Clock:      self.clock,
+		Settings:   settings,
+		beforeWork: self.sidecar.awaitWorkItem,
+	}
+	if self.settings.FollowUnhinted {
+		clientArgs.Hinted = func() bool {
+			return self.sidecar.Status().State == SidecarStateOnline
+		}
 	}
 	if identity := self.sidecar.currentIdentity(); identity != nil && identity.NetworkId == networkId {
 		clientArgs.sidecarId = identity.SidecarId
@@ -1169,6 +1189,7 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 			// §17.4 and QD-1205: a head that holds no bridge block gets one from this writer's next head, and a
 			// block whose signer no longer stands is signed again there
 			BridgeBlock: self.sidecar.withBridgeBlock,
+			BeforeBase:  self.sidecar.movedAgainBeforeBase,
 		}
 		// a writer folds the bridge ledger where the readers of its heads check that fold, which the follower's own judge
 		// does not (BridgeBodyJudge.ReadHead); until then the rules stay above the fold (ConfigWriter.bridgeFold)
@@ -1232,6 +1253,17 @@ func (self *SidecarConfigFollower) awaitAnchoredHead(client *ConfigClient, ancho
 	through := max(anchor.Head.GetVersion(), 1)
 	self.moveTo(SidecarConfigFollowerCatchingUp, fmt.Sprintf("following the log to position %d", through))
 	state, err := client.WaitFor(self.ctx, through)
+	refused := func() (*ConfigForkError, bool) {
+		fork := &ConfigForkError{}
+		return fork, errors.As(err, &fork) && fork.Refused != nil
+	}
+	for fork, ok := refused(); ok; fork, ok = refused() {
+		// the base it starts at holds a recovery it holds a veto of: it stands once the log reversed that
+		self.moveTo(SidecarConfigFollowerCatchingUp, fmt.Sprintf("a recovery vetoed here took effect by position %d; waiting until the recovered device is revoked as compromised", fork.N))
+		if err = client.awaitRefusalEnd(self.ctx); err == nil {
+			state, err = client.WaitFor(self.ctx, through)
+		}
+	}
 	if err != nil {
 		fork := &ConfigForkError{}
 		if errors.As(err, &fork) {

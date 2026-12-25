@@ -91,6 +91,7 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	// what wakes a run goes on with the prompt before it and its pins, and is the first prompt of a run that had none
 	pins := !input.wake || self.run.promptCount.Load() == 0 && self.delivery.protected == nil && !self.delivery.unread
 	self.startDeadline(input)
+	self.noteAsked(input.text, false)
 	finishReports := self.reportHosts(ctx)
 	defer finishReports()
 	if pins && self.workspace != nil {
@@ -112,6 +113,9 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	if err := self.beginDeliveryReview(ctx, input.text); err != nil {
 		self.settle(ctx, nil, &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: err.Error()})
 		return
+	}
+	if input.wake {
+		self.followDelivery()
 	}
 	defer self.leaveDeliveryReview()
 	started := NewHarnessAgentStartEvent()
@@ -137,6 +141,14 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	if body, ok := strings.CutPrefix(input.text, "/plan "); !input.wake && ok {
 		plan = true
 		input.text = body
+	}
+	if plan && !self.planning.required {
+		// before the prompt is in the journal, so that no restart finds the prompt without its wait
+		revision, _ := self.currentPlan()
+		if err := self.startPlanning(revision); err != nil {
+			self.settle(ctx, newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
+			return
+		}
 	}
 	message := self.userMessage(input)
 	message.decisions = input.decisions
@@ -192,11 +204,17 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	}
 	if declared && approved && !self.spec.PlanFirst {
 		// /plan is a choice for one prompt, and the person's Go to this graph is how the program came to keep it
+		if plan {
+			self.endPlanning()
+		}
 		plan = false
 	}
 	if plan && declared {
 		// the program's declared plan is the one to review, before the first model call
-		self.setPlanning(harnessPlanning{required: true})
+		if err := self.startPlanning(0); err != nil {
+			self.settle(ctx, newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
+			return
+		}
 		if end := self.reviewPlan(ctx, false, &newMessages); end != nil {
 			self.settle(ctx, newMessages, end)
 			return
@@ -771,6 +789,8 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 		if len(pending) == 0 {
 			// the end-of-run check (harness_thread_check.go): a strong harness's one follow-up takes another turn
 			if self.threadsEndCheck(ctx, newMessages) {
+				// its answer needs a check, which no item takes from it
+				self.followDelivery()
 				continue
 			}
 			return &harnessRunEnd{stopReason: HarnessStopEnded}
@@ -786,9 +806,15 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				return &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: err.Error()}
 			}
 			self.pinReviewCheckout(ctx, before)
-		} else if self.reviewer != nil {
-			// the turns this starts end in a delivery of their own
-			self.reviewer.judged = false
+			if self.delivery.laterActive == 0 {
+				// the items of the prompt before go on beside a follow-up queued while the run worked
+				if first.origin != nil && first.origin.Kind == HarnessOriginPerson {
+					self.noteAsked(first.text, true)
+				}
+				self.followDelivery()
+			}
+		} else {
+			self.followDelivery()
 		}
 		self.progress = harnessProgress{}
 		self.startThreadCheck()

@@ -1092,7 +1092,7 @@ func TestEvsQueueRechecksRevocationsBeforeAnOnlineRetry(t *testing.T) {
 	client.settings.PushRetryCount = 2
 	client.settings.ReadRetryWait = 0
 	const effectKey = "foreground retry while revoked"
-	pending := false
+	pending, busy := false, true
 	client.args.QueueFirst = func(context.Context) error {
 		if pending {
 			return ErrSidecarActPending
@@ -1106,6 +1106,9 @@ func TestEvsQueueRechecksRevocationsBeforeAnOnlineRetry(t *testing.T) {
 			return transport.RoundTrip(request)
 		}
 		posts++
+		if !busy {
+			return transport.RoundTrip(request)
+		}
 		pending = true
 		refusal, err := proto.Marshal(&protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_WAIT})
 		if err != nil {
@@ -1128,6 +1131,13 @@ func TestEvsQueueRechecksRevocationsBeforeAnOnlineRetry(t *testing.T) {
 	if err := client.DeliverQueue(t.Context()); !errors.Is(err, ErrSidecarActPending) || posts != 1 {
 		t.Fatalf("background delivery with revocation: %v, %d POSTs", err, posts)
 	}
+
+	// the change waits for the revocation alone: evs applied nothing of the one send, and the next was not made
+	pending, busy = false, false
+	if err := client.DeliverQueue(t.Context()); err != nil || posts != 2 {
+		t.Fatalf("delivery once the revocation is through: %v, %d POSTs", err, posts)
+	}
+	writer.requireCommittedOnceInOrder(t, id)
 }
 
 // A MOVING refusal proves the first send did not apply. If the move aborts, retry its exact request at the source.
@@ -1218,6 +1228,35 @@ func TestEvsQueueSendsAgainAPushThatNeverReachedTheHolder(t *testing.T) {
 		t.Fatalf("the holder was sent %d statements of the two changes, want 2", count)
 	}
 	writer.requireCommittedOnceInOrder(t, tried, delivered)
+}
+
+// A holder that is switched off with the push in hand reads as away too, and may have committed it: the statement is not
+// sent again before the history says that it did not land.
+func TestEvsQueueWaitsForAPushWhoseHolderLeftBeforeItsAnswer(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	writer.commit(t, "seed.txt", []byte("seed"))
+	transport := writer.holder.next
+	pushes := 0
+	writer.holder.next = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if request.Method != http.MethodPost || !strings.HasSuffix(request.URL.Path, "/push") {
+			return transport.RoundTrip(request)
+		}
+		if pushes += 1; pushes != 1 {
+			return transport.RoundTrip(request)
+		}
+		request.Body.Close()
+		return nil, &EvsHolderOfflineError{HolderId: writer.holder.holderId, Holder: "desk", Err: ErrStorageHolderOffline, Unanswered: true}
+	})
+	queued := writer.queue(t, "sent/unanswered.txt", []byte("unanswered"), 1, nil)
+	writer.restart(t)
+	if err := writer.test.client.DeliverQueue(t.Context()); !errors.Is(err, errEvsQueuePending) || pushes != 1 {
+		t.Fatalf("a push that the holder may have taken: %v, %d sends", err, pushes)
+	}
+	writer.test.clock.advance(evsQueueStatementPostBound + 2*writer.test.client.settings.JournalResolveMargin)
+	if err := writer.test.client.DeliverQueue(t.Context()); err != nil || pushes != 2 {
+		t.Fatalf("once it can no longer land: %v, %d sends", err, pushes)
+	}
+	writer.requireCommittedOnceInOrder(t, queued)
 }
 
 // A crash before the seal leaves the signed statement, every PART body and the seal-only slots durable.
@@ -1587,6 +1626,44 @@ func TestEvsQueueRebuildsADefinitivelyRefusedDepositAfterRestart(t *testing.T) {
 	entry := writer.requireCommitted(t, id)
 	if posts != 2 || entry.CommitVersion != 2 {
 		t.Fatalf("the replacement deposit did not commit once: %+v, %d posts", entry, posts)
+	}
+}
+
+// A deposit whose answer was lost is replayed as it was sent. Once its holder was away past its time, evs says that no send of
+// it was or will be taken (I-EVS-3), and it is sealed again under a new push id instead of ending uncertain.
+func TestEvsQueueSealsALostDepositAgainOnceItsTimeHasPassed(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	repoId := writer.world.repoId
+	key, err := evsTestRepoKey(repoId, 1).DropKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer.test.client.args.Gkm = &mailSendCheckpointGkm{GkmClient: writer.gkm, drop: &GkmDropKey{
+		RepoId: repoId, GroupId: evsTestId("queue deposit group"), Generation: 1,
+		Commitment: evsTestBytes("queue deposit commitment", 32), PublicKey: key.PublicKey().Bytes(),
+		NotAfter: writer.test.clock.Now().Add(time.Hour),
+	}}
+	seen := captureQueuedRecordPosts(t, writer)
+	seen.refuseAt, seen.refusal = 2, protocol.EvsRefusalCode_EVS_REFUSAL_TIME_STALE
+	loseFirstAnswer(writer, func() bool { return len(seen.requests) != 0 })
+	body := []byte("a deposit whose holder left")
+	result, err := writer.repo.Deposit(t.Context(), &EvsDepositArgs{Body: bytes.NewReader(body), Size: int64(len(body))})
+	if err != nil || result == nil || result.Queued == nil || len(seen.requests) != 1 {
+		t.Fatalf("the lost deposit was not queued: %+v, %v, %d posts", result, err, len(seen.requests))
+	}
+	writer.holder.goAway()
+	writer.test.clock.advance(11 * time.Minute)
+	writer.restart(t)
+	writer.holder.comeBack()
+	if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+		t.Fatalf("the deposit was not made: %v after %d posts", err, len(seen.requests))
+	}
+	entry := writer.requireCommitted(t, result.Queued.QueueId)
+	if len(seen.requests) != 3 || !bytes.Equal(seen.requests[0], seen.requests[1]) {
+		t.Fatalf("the lost deposit was not replayed once as it was sent: %d posts", len(seen.requests))
+	}
+	if bytes.Equal(seen.pushes[2].GetPushId(), seen.pushes[0].GetPushId()) || !bytes.Equal(seen.pushes[2].GetPushId(), entry.PushId[:]) {
+		t.Fatalf("the deposit landed as %+v", entry)
 	}
 }
 

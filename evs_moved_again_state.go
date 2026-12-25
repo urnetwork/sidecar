@@ -1,0 +1,139 @@
+// What this device remembers of the repos merges made and who signed for them (sidecar_moved_again.go).
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"sync"
+	"time"
+)
+
+// A base waits until another repo admin has signed for what a device that is gone moved into a repo.
+var ErrConfigBaseMovedOwed = errors.New("config writer: the base waits for what a removed device moved into a repo to be signed for again")
+
+// What a look at a repo found, and at which position of the log.
+type evsMovedKnown struct {
+	merged    bool
+	signerIds []Id
+	lookedAt  uint64
+}
+
+// What an EvsClient knows of merged repos. In memory: a device that starts looks at each repo it may sign in once.
+type evsMovedAgainState struct {
+	stateLock sync.Mutex
+	known     map[Id]*evsMovedKnown
+	// when this device first saw something owed in the repo, none once nothing is
+	seenTimes map[Id]time.Time
+	// the repo a pass ended at, after which the next goes on, so that one that fails keeps no other waiting
+	passedId Id
+	// a base was held, so what it was for is still to be saved
+	held bool
+	// one signing at a time, so that this device files one RepoAdmin of itself
+	signing chan struct{}
+	// a test's store, in place of EvsRepo's calls
+	look func(ctx context.Context, repoId Id, leavingIds []Id) (*evsMovedLook, error)
+	sign func(ctx context.Context, repoId Id, owed []*EvsMovedOwed) error
+}
+
+// Whether this device looked at the repo, and whether another look could find something owed there: whoever signed stands
+// no more, or a device ended since the look, which may have signed after it. A repo no merge made never has any.
+func (self *evsMovedAgainState) due(state *ConfigState, repoId Id) (looked bool, due bool) {
+	known := func() *evsMovedKnown {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.known[repoId]
+	}()
+	if known == nil {
+		return false, true
+	}
+	if !known.merged {
+		return true, false
+	}
+	return true, known.lookedAt < state.movedNewestEnd(repoId) ||
+		slices.ContainsFunc(known.signerIds, func(signerId Id) bool { return !EvsRepoAdminStands(state, repoId, signerId) })
+}
+
+// Remembers what a look at state found.
+func (self *evsMovedAgainState) keep(repoId Id, look *evsMovedLook, lookedAt uint64) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.known == nil {
+		self.known = map[Id]*evsMovedKnown{}
+	}
+	self.known[repoId] = &evsMovedKnown{merged: look.merged, signerIds: look.signerIds, lookedAt: lookedAt}
+}
+
+// Forgets a look, so that the next asks the store again.
+func (self *evsMovedAgainState) forget(repoId Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	delete(self.known, repoId)
+}
+
+// When this device first saw something owed in the repo, now the first time.
+func (self *evsMovedAgainState) seenTime(repoId Id, now time.Time) time.Time {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if seen, ok := self.seenTimes[repoId]; ok {
+		return seen
+	}
+	if self.seenTimes == nil {
+		self.seenTimes = map[Id]time.Time{}
+	}
+	self.seenTimes[repoId] = now
+	return now
+}
+
+// Nothing is owed in the repo.
+func (self *evsMovedAgainState) clearSeen(repoId Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	delete(self.seenTimes, repoId)
+}
+
+// Sets whether a base was held, answering what was set before.
+func (self *evsMovedAgainState) swapHeld(held bool) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	before := self.held
+	self.held = held
+	return before
+}
+
+// repoIds from the one after where the last pass ended, and round.
+func (self *evsMovedAgainState) passOrder(repoIds []Id) []Id {
+	passedId := func() Id {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.passedId
+	}()
+	first := max(slices.IndexFunc(repoIds, func(repoId Id) bool { return 0 < repoId.Cmp(passedId) }), 0)
+	return append(slices.Clone(repoIds[first:]), repoIds[:first]...)
+}
+
+// A pass ended at repoId.
+func (self *evsMovedAgainState) passed(repoId Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.passedId = repoId
+}
+
+// The lock of one signing, or ctx's end.
+func (self *evsMovedAgainState) lockSigning(ctx context.Context) (unlock func(), err error) {
+	signing := func() chan struct{} {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.signing == nil {
+			self.signing = make(chan struct{}, 1)
+		}
+		return self.signing
+	}()
+	select {
+	case signing <- struct{}{}:
+		return func() { <-signing }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}

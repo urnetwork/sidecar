@@ -114,7 +114,7 @@ func (self *ImportRepositoryForTest) room(ctx context.Context, owner Id, devices
 	scope, host := testImportWrites()
 	host.active = self.run
 	scope.entryId, scope.programId, scope.networkId, scope.enclaveId = self.run.EntryId, self.run.ProgramId, self.run.NetworkId, self.run.EnclaveId
-	scope.owner = func(deviceId Id) bool { return deviceId == owner }
+	scope.owner = func(_ context.Context, deviceId Id) bool { return deviceId == owner }
 	file := &EnclaveSettingsFile{EnclaveId: self.run.EnclaveId, Role: "agents", Name: self.Name()}
 	for i := range devices {
 		file.Incarnations = append(file.Incarnations, &EnclaveProvisionState{Incarnation: uint64(i + 1), Step: EnclaveStepRunning, SidecarId: &devices[i]})

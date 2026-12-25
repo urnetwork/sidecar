@@ -18,17 +18,28 @@ import (
 )
 
 // CreateRepo of a secret repo of the member's by args, whose id a failure answers too, for the repo may stand in the log
-// half made: the next read of it on this device finishes it (finishRepo). The zero Id where another creator holds the id.
+// half made: the next read of it on this device finishes it (finishRepo). An id that another creator placed first is
+// given up for another, as placeRepo does; the zero Id once every try's was.
 func (self *Sidecar) createSecretRepo(ctx context.Context, client *EvsClient, args EvsCreateRepoArgs) (Id, error) {
-	repoId := NewEvsRepoId()
-	args.Kind, args.proposedRepoId = protocol.RepoKind_REPO_KIND_SECRET, &repoId
-	if _, err := client.CreateRepo(ctx, &args); IsEvsRepoPlaced(err) {
-		return Id{}, err
-	} else if err != nil {
-		self.unfinishedSecretRepos.stopped(repoId)
-		return repoId, err
+	for retryCount := 0; ; retryCount += 1 {
+		repoId := NewEvsRepoId()
+		args.Kind, args.proposedRepoId = protocol.RepoKind_REPO_KIND_SECRET, &repoId
+		self.unfinishedSecretRepos.begin(repoId)
+		_, err := client.CreateRepo(ctx, &args)
+		switch {
+		case err == nil:
+			self.unfinishedSecretRepos.settled(repoId)
+			return repoId, nil
+		case !IsEvsRepoPlaced(err):
+			self.unfinishedSecretRepos.stopped(repoId)
+			return repoId, err
+		}
+		self.unfinishedSecretRepos.settled(repoId)
+		if client.settings.RepoPlacedRetryCount <= retryCount {
+			return Id{}, err
+		}
+		client.log.Warningf("[evs]repo %s is placed by another creator: creating under another id", repoId)
 	}
-	return repoId, nil
 }
 
 // Whether a read's error says that its repo's creation stopped halfway: gkm has no placement or no group of it, or evs
@@ -61,7 +72,7 @@ func (self *deviceSealSidecarStore) finishRepo(ctx context.Context, client *EvsC
 	if self.sidecar.settings != nil && self.sidecar.settings.Oauth != nil && self.sidecar.settings.Oauth.Seal != nil {
 		settings = self.sidecar.settings.Oauth.Seal
 	}
-	if !self.sidecar.unfinishedSecretRepos.due(repoId, self.sidecar.clock.Now(), settings.RepoFinishWait) {
+	if !self.sidecar.unfinishedSecretRepos.take(repoId, self.sidecar.clock.Now(), settings.RepoFinishWait) {
 		return false, nil
 	}
 	args := &EvsCreateRepoArgs{Kind: repo.GetKind(), OwnerMemberId: &ownerId, ResumeRepoId: &repoId}
@@ -70,6 +81,7 @@ func (self *deviceSealSidecarStore) finishRepo(ctx context.Context, client *EvsC
 		args.FileStatement = self.sidecar.ConfirmedStatements(nil)
 	}
 	if _, err := client.CreateRepo(ctx, args); err != nil {
+		self.sidecar.unfinishedSecretRepos.stopped(repoId)
 		return false, fmt.Errorf("%w; its creation did not finish: %w", readErr, err)
 	}
 	self.sidecar.unfinishedSecretRepos.settled(repoId)

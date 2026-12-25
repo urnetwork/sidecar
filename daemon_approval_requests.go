@@ -15,6 +15,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -36,10 +37,18 @@ type DaemonApprovalItem struct {
 	SidecarId    *Id    `json:"sidecar_id,omitempty"`
 	MemberId     *Id    `json:"member_id,omitempty"`
 	Position     uint64 `json:"position,omitempty"`
+	Refused      bool   `json:"refused,omitempty"` // SidecarApprovalItem's
 	SafetyNumber string `json:"safety_number,omitempty"`
 	// SidecarApprovalItem's JoinsAs.
-	JoinsAs   string   `json:"joins_as,omitempty"`
-	Decisions []string `json:"decisions"`
+	JoinsAs string `json:"joins_as,omitempty"`
+	// A window's or a proposal's 32-byte id, in hex.
+	ProposalId string `json:"proposal_id,omitempty"`
+	// proposal: how the act stands with the others who sign it, SidecarProposalStanding's Outcome, NotAfter in unix
+	// milliseconds and Text.
+	Outcome    string   `json:"outcome,omitempty"`
+	NotAfterMs int64    `json:"not_after_ms,omitempty"`
+	Text       string   `json:"text,omitempty"`
+	Decisions  []string `json:"decisions"`
 }
 
 // approvals.list's reply.
@@ -147,16 +156,22 @@ func DaemonApprovalListMethod(pending func() ([]*SidecarApprovalItem, error)) *D
 			}
 			reply := &DaemonApprovalsReply{Items: []*DaemonApprovalItem{}}
 			for _, item := range items {
-				reply.Items = append(reply.Items, &DaemonApprovalItem{
+				listed := &DaemonApprovalItem{
 					ApprovalId:   item.ApprovalId,
 					Kind:         item.Kind,
 					SidecarId:    item.SidecarId,
 					MemberId:     item.MemberId,
 					Position:     item.Position,
+					Refused:      item.Refused,
 					SafetyNumber: item.SafetyNumber,
 					JoinsAs:      item.JoinsAs,
+					ProposalId:   hex.EncodeToString(item.ProposalId),
 					Decisions:    item.Decisions,
-				})
+				}
+				if item.Proposal != nil {
+					listed.Outcome, listed.NotAfterMs, listed.Text = item.Proposal.Outcome, item.Proposal.NotAfter.UnixMilli(), item.Proposal.Text
+				}
+				reply.Items = append(reply.Items, listed)
 			}
 			return reply, nil
 		},
