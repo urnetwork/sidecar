@@ -8,7 +8,7 @@
 // that package's tags (owner decision 548; QD-1081):
 //
 //   - FS-31 runs in smtpproof, a module of its own (§4.4), in its two legs: the plain one, where edgeSession takes each
-//     part with the part's circuit solved on gnark's solver beside the relation, and sidecar_testhooks, where the real
+//     part with the part's circuit evaluated beside the relation, and sidecar_testhooks, where the real
 //     engine verifies through smtpproof's Verifier (SMTP-M9-30's matrix, smtpproof/testdata/fs31/matrix.md). On T3,
 //     server's smtpedgehost reruns the rows a crypto/tls ScriptedMx serves and whose sender acts on the wire alone; the
 //     rows that change a witness run at T2 alone, as SMTP-M9-30 reads them.
