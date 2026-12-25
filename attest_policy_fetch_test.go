@@ -296,3 +296,33 @@ func TestTicketFromAnySourceVerifies(t *testing.T) {
 	}
 	world.wantRemoteWork(t, today.Add(time.Hour))
 }
+
+// A Sidecar's settings take a fetch interval of zero, which runs no schedule: a policy that is wanted is then fetched by
+// the gate's refreshes alone. A negative interval is refused, as every setting's is.
+func TestComputePolicyFetchIntervalOfZeroRunsNoSchedule(t *testing.T) {
+	settings := validSidecarSettings()
+	settings.Attest.FetchInterval = 0
+	if err := settings.validate(); err != nil {
+		t.Fatalf("settings with no fetch schedule: %v", err)
+	}
+	world := newTestAttestGateWorld(t, false)
+	server := newTestAttestPolicyServer(t)
+	fetcher := world.fetcher(t, server.source(t, testAttestPolicyBasePath))
+	fetcher.settings = settings.Attest
+	world.gate.Want()
+	// a schedule would fetch at once and go on until the context ends
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	fetcher.run(ctx, world.clock)
+	server.stateLock.Lock()
+	requested := len(server.requests)
+	server.stateLock.Unlock()
+	if ctx.Err() != nil || requested != 0 {
+		t.Errorf("a schedule ran with an interval of zero: %d requests, %v", requested, ctx.Err())
+	}
+
+	settings.Attest.FetchInterval = -time.Second
+	if err := settings.validate(); !errors.Is(err, errInvalidSettings) {
+		t.Errorf("a negative fetch interval: %v", err)
+	}
+}

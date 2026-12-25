@@ -15,6 +15,7 @@ import (
 	"errors"
 	"go/parser"
 	"go/token"
+	"maps"
 	"net/http"
 	"os"
 	"runtime"
@@ -292,6 +293,111 @@ func TestTlsCtClientStopsAtItsBoundsAndContinuesFromTheCursor(t *testing.T) {
 	}
 }
 
+// The listing of a root with some 24,000 live certificates is past what one response may hold, and is read whole all the
+// same, the newest first as crt.sh gives it: each read answers the oldest certificates past its cursor and the next goes
+// on from there. It was read under the response bound, so such a root failed the source at every read.
+func TestTlsCtClientReadsAListingPastTheResponseBound(t *testing.T) {
+	transport := newTlsCtFixtureTransport(t)
+	settings := DefaultTlsCtClientSettings()
+	settings.CertificateMaxCount = 4
+	client, err := NewTlsCtClient(&TlsCtClientArgs{Transport: transport, Settings: settings})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const lastFixtureId, listedCount = 7000004, 24000
+	fixture, listing := transport.crtSh.Listing[0], []map[string]any{}
+	for id := lastFixtureId + listedCount; lastFixtureId < id; id-- {
+		entry := maps.Clone(fixture)
+		entry["id"], entry["issuer_name"] = id, "C=US, O=Synthetic Test Certificate Authority, CN=Synthetic Test CA R1"
+		listing = append(listing, entry)
+	}
+	slices.Reverse(transport.crtSh.Listing)
+	transport.crtSh.Listing = append(listing, transport.crtSh.Listing...)
+	for id := range 5 {
+		transport.crtSh.Certificates[strconv.Itoa(lastFixtureId+1+id)] = transport.crtSh.Certificates["7000003"]
+	}
+	if encoded, err := json.Marshal(listing); err != nil || int64(len(encoded)) <= settings.ResponseMaxByteCount {
+		t.Fatalf("a listing of %d bytes is not past the response bound, %d: %v", len(encoded), settings.ResponseMaxByteCount, err)
+	}
+	cursor, source := "", client.Sources()[1]
+	for _, want := range [][]string{{"7000001", "7000002", "7000003", "7000005"}, {"7000006", "7000007", "7000008", "7000009"}} {
+		certificates, next, err := source.Issuances(t.Context(), tlsCtTestZone, cursor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := tlsCtTestSourceIds(certificates); !slices.Equal(got, want) || next != want[len(want)-1] {
+			t.Fatalf("past %q: %v to %q, want %v", cursor, got, next, want)
+		}
+		cursor = next
+	}
+}
+
+// The certificates' ids at their source, in the order answered.
+func tlsCtTestSourceIds(certificates []*TlsCtCertificate) []string {
+	ids := []string{}
+	for _, certificate := range certificates {
+		ids = append(ids, certificate.SourceId)
+	}
+	return ids
+}
+
+// Where what is kept of a listing reaches its bound, the read ends before the first entry left out, whatever order the
+// listing has, so the reads after it miss none. An entry past a bound by itself fails the source.
+func TestTlsCtClientLeavesOutNoListedEntryForGood(t *testing.T) {
+	transport := newTlsCtFixtureTransport(t)
+	names := []string{tlsCtTestZone}
+	for index := range 1000 {
+		names = append(names, "host"+strconv.Itoa(10000+index)+"."+tlsCtTestZone)
+	}
+	// the second of the zone's three certificates fills the bound alone
+	entry := transport.crtSh.Listing[1]
+	entry["name_value"] = strings.Join(names, "\n")
+	entryByteCount := 0
+	for _, field := range []string{"name_value", "not_before", "not_after"} {
+		entryByteCount += len(entry[field].(string))
+	}
+	settings := DefaultTlsCtClientSettings()
+	settings.ResponseMaxByteCount = int64(entryByteCount)
+	source := func() TlsCtSource {
+		client, err := NewTlsCtClient(&TlsCtClientArgs{Transport: transport, Settings: settings})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return client.Sources()[1]
+	}
+	for _, order := range []string{"the oldest first", "the newest first"} {
+		cursor := ""
+		for _, want := range []string{"7000001", "7000002", "7000003"} {
+			certificates, next, err := source().Issuances(t.Context(), tlsCtTestZone, cursor)
+			if err != nil {
+				t.Fatalf("%s, past %q: %v", order, cursor, err)
+			}
+			if got := tlsCtTestSourceIds(certificates); !slices.Equal(got, []string{want}) || next != want {
+				t.Fatalf("%s, past %q: %v to %q, want %s alone", order, cursor, got, next, want)
+			}
+			cursor = next
+		}
+		slices.Reverse(transport.crtSh.Listing)
+	}
+
+	fails := func(what string) {
+		t.Helper()
+		certificates, cursor, err := source().Issuances(t.Context(), tlsCtTestZone, "7000001")
+		if !errors.Is(err, ErrTlsCtSource) || len(certificates) != 0 || cursor != "" {
+			t.Errorf("%s: %d certificates to %q, %v", what, len(certificates), cursor, err)
+		}
+	}
+	settings.ResponseMaxByteCount -= 1
+	fails("an entry past what is kept")
+	settings.ResponseMaxByteCount = DefaultTlsCtClientSettings().ResponseMaxByteCount
+	settings.ListingEntryMaxByteCount = int64(entryByteCount) / 2
+	fails("an entry past its bound")
+	settings.ListingEntryMaxByteCount = 0
+	if _, err := NewTlsCtClient(&TlsCtClientArgs{Settings: settings}); !errors.Is(err, errInvalidSettings) {
+		t.Errorf("no bound on an entry: %v", err)
+	}
+}
+
 func TestTlsCtClientReadsCrtShACertificateAtATime(t *testing.T) {
 	transport := newTlsCtFixtureTransport(t)
 	client := newTlsCtFixtureClient(t, transport, "synthetic-team-key")
@@ -373,6 +479,8 @@ func TestTlsCtClientASourceThatFailsIsAnErrorAndNeverACertificate(t *testing.T) 
 		{name: "an object", body: `{"error":"busy"}`},
 		{name: "an entry with no id or key", body: `[{"dns_names":["abcdefghij.sidecar.example"]}]`},
 		{name: "past the bound", body: `["` + strings.Repeat("a", 70*1024) + `"]`},
+		{name: "a listing cut short", body: `[{"id":7000001}`},
+		{name: "a listing and more", body: `[] []`},
 	}
 	for _, source := range client.Sources() {
 		for _, c := range cases {

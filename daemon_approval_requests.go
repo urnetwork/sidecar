@@ -10,6 +10,9 @@
 //	approvals.file       one file of a waiting message to support, whole, where this device holds it: for the person
 //	                     alone, refused to a caller with a harness process among its ancestors (DESIGN-COMPUTE §28.8)
 //	approvals.cancel     Confirm: a cancel
+//
+// Each takes the daemon's network, where it hosts several: an app names its own, and ur approve its --network's. Empty
+// for the only one hosted.
 
 package sidecar
 
@@ -51,6 +54,11 @@ type DaemonApprovalItem struct {
 	Decisions  []string `json:"decisions"`
 }
 
+// approvals.list's and approvals.requests' params.
+type DaemonApprovalsParams struct {
+	Network string `json:"network,omitempty"`
+}
+
 // approvals.list's reply.
 type DaemonApprovalsReply struct {
 	Items []*DaemonApprovalItem `json:"items"`
@@ -90,6 +98,7 @@ type DaemonRequestsReply struct {
 
 // approvals.request's params.
 type DaemonRequestDecideParams struct {
+	Network    string `json:"network,omitempty"`
 	ApprovalId Id     `json:"approval_id"`
 	Decision   string `json:"decision"`
 	Uses       uint32 `json:"uses,omitempty"`
@@ -103,8 +112,9 @@ type DaemonRequestDecideParams struct {
 
 // approvals.file's params: one file of the message a waiting request names, by its index.
 type DaemonApprovalFileParams struct {
-	ApprovalId Id  `json:"approval_id"`
-	Index      int `json:"index"`
+	Network    string `json:"network,omitempty"`
+	ApprovalId Id     `json:"approval_id"`
+	Index      int    `json:"index"`
 }
 
 // approvals.file's reply: a text file's lines, each escaped, or an image's bytes.
@@ -116,17 +126,18 @@ type DaemonApprovalFileReply struct {
 
 // approvals.cancel's params.
 type DaemonApprovalCancelParams struct {
-	ApprovalId Id `json:"approval_id"`
+	Network    string `json:"network,omitempty"`
+	ApprovalId Id     `json:"approval_id"`
 }
 
-// What the request methods act on: the approver of the Sidecar the daemon hosts. Decide and Cancel are confirmed
-// control calls, the person having answered on /dev/tty.
+// What the request methods act on: the approver of the Sidecar the daemon hosts for the network named. Decide and
+// Cancel are confirmed control calls, the person having answered on /dev/tty.
 type DaemonApprovalRequests struct {
-	Pending func(ctx context.Context) ([]*SidecarRequestItem, error)
-	Decide  func(ctx context.Context, approvalId Id, decision *SidecarRequestDecision) error
-	Cancel  func(ctx context.Context, approvalId Id) error
+	Pending func(ctx context.Context, network string) ([]*SidecarRequestItem, error)
+	Decide  func(ctx context.Context, network string, approvalId Id, decision *SidecarRequestDecision) error
+	Cancel  func(ctx context.Context, network string, approvalId Id) error
 	// One file of a waiting message to support, whole, for the person alone (ApprovalApprover.File).
-	File func(ctx context.Context, approvalId Id, index int) (*SupportFileShown, error)
+	File func(ctx context.Context, network string, approvalId Id, index int) (*SupportFileShown, error)
 	// Whether a call's process has a harness process among its ancestors; nil reads as every caller has.
 	UnderHarness func(ctx context.Context, call *DaemonCall) bool
 }
@@ -145,12 +156,12 @@ func daemonApprovalChannelName(channel protocol.ApprovalChannel) string {
 	return ""
 }
 
-// The method that lists the authority items pending answers.
-func DaemonApprovalListMethod(pending func() ([]*SidecarApprovalItem, error)) *DaemonMethod {
+// The method that lists the authority items pending answers for the network a call names.
+func DaemonApprovalListMethod(pending func(network string) ([]*SidecarApprovalItem, error)) *DaemonMethod {
 	return &DaemonMethod{
 		Name: DaemonMethodApprovalsList,
 		Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
-			items, err := pending()
+			items, err := pending(daemonCallNetwork(call.Params))
 			if err != nil {
 				return nil, err
 			}
@@ -184,7 +195,7 @@ func DaemonApprovalRequestMethods(requests *DaemonApprovalRequests) []*DaemonMet
 		{
 			Name: DaemonMethodApprovalsRequests,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
-				items, err := requests.Pending(ctx)
+				items, err := requests.Pending(ctx, daemonCallNetwork(call.Params))
 				if err != nil {
 					return nil, err
 				}
@@ -230,7 +241,7 @@ func DaemonApprovalRequestMethods(requests *DaemonApprovalRequests) []*DaemonMet
 					// an empty list stays a list, which the core refuses: it never reads as every event
 					decision.Selected = append([]uint32{}, *params.Events...)
 				}
-				return nil, requests.Decide(ctx, params.ApprovalId, decision)
+				return nil, requests.Decide(ctx, params.Network, params.ApprovalId, decision)
 			},
 		},
 		{
@@ -247,7 +258,7 @@ func DaemonApprovalRequestMethods(requests *DaemonApprovalRequests) []*DaemonMet
 				if requests.File == nil {
 					return nil, ErrApprovalFileUnknown
 				}
-				shown, err := requests.File(ctx, params.ApprovalId, params.Index)
+				shown, err := requests.File(ctx, params.Network, params.ApprovalId, params.Index)
 				if err != nil {
 					return nil, err
 				}
@@ -262,7 +273,7 @@ func DaemonApprovalRequestMethods(requests *DaemonApprovalRequests) []*DaemonMet
 				if err := decodeDaemonSocketParams(call, params); err != nil || params.ApprovalId == (Id{}) {
 					return nil, errors.New("a cancel takes an approval id")
 				}
-				return nil, requests.Cancel(ctx, params.ApprovalId)
+				return nil, requests.Cancel(ctx, params.Network, params.ApprovalId)
 			},
 		},
 	}

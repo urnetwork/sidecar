@@ -584,3 +584,51 @@ func TestEvsLookupConfirmsByTheSealedOidUnread(t *testing.T) {
 		t.Fatalf("a confirmed or refused Run pushed: %d posts after %d", writer.server.postCount(), posts)
 	}
 }
+
+// A lookup by content hash while an import lowers the ref's pin, after the walk found the version and before its content
+// came: that version is lost, and the path, looked up again, stands at its base with nothing after it. The lookup ended
+// as a stale read, with no answer for the action.
+func TestEvsLookupByContentLooksAgainAfterAnImport(t *testing.T) {
+	writer := newEvsTestWriter(t)
+	writer.countRangesAsked(t)
+	writer.seed(t)
+	world, client := writer.world, writer.test.client
+	path := "notes/own.txt"
+	if _, err := writer.write(t, path, []byte("in the export")); err != nil {
+		t.Fatal(err)
+	}
+	export := world.snapshot()
+	version, chain := world.head()
+	// past what an entry holds inline, so the lookup asks for it in a round of its own
+	content := evsReadWorkingSetContent("after the export", 256*1024)
+	if _, err := writer.write(t, path, content); err != nil {
+		t.Fatal(err)
+	}
+	segmentId := evsTestVersionlessId(t, world, path)
+	digest := sha256.Sum256(content)
+	var fetched atomic.Bool
+	world.beforeRead = func(read *protocol.EvsReadRequest) {
+		if len(read.GetRanges()) == 0 || !fetched.CompareAndSwap(false, true) {
+			return
+		}
+		world.restore(export)
+		func() {
+			world.stateLock.Lock()
+			defer world.stateLock.Unlock()
+			delete(world.segments, segmentId)
+		}()
+		// as another call of the client settles the import (settleImport)
+		pin := &EvsPin{RepoId: world.repoId, RefId: world.refId, Version: version, Chain: chain}
+		if err := client.pins.lowerByReseed(pin, evsTestId("migration").Bytes(), writer.test.clock.Now(), 1); err != nil {
+			t.Error(err)
+		}
+		client.forgetRefHead(world.repoId, world.refId, version)
+	}
+	result, err := writer.repo.Lookup(t.Context(), &EvsLookupArgs{Path: path, BaseVersion: 1, ContentSha256: digest[:]})
+	if err != nil || result.State != EvsLookupNone || result.HeadVersion != version || !fetched.Load() {
+		t.Errorf("after the import: %+v %v, the content fetched %t", result, err, fetched.Load())
+	}
+	if alarms := writer.test.alarms(); len(alarms) != 0 {
+		t.Errorf("alarms %v", alarms)
+	}
+}

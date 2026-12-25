@@ -103,3 +103,38 @@ func TestSecondApprovalDoesNotStandBeforeTheFirstOnesCancel(t *testing.T) {
 		}
 	}
 }
+
+// Of two approvals a rule asks for, the first is kept. After a restart the head that folded its delivery does not read yet, so
+// the deliveries tell of the second approval and then of the first one's cancel alone: the second completes no set first.
+func TestSecondApprovalDoesNotStandWhileTheFirstOnesDeliveryDoesNotRead(t *testing.T) {
+	world := newTestDeliveredWorld(t)
+	spend, approvalId := world.spend, world.request.ApprovalId()
+	world.states.rule.count = 2
+	approve := protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE
+	world.deliver(testQuorumDecision(t, spend, world.request, spend.other, spend.otherDevice, approve), false)
+	world.poll()
+	if got := world.status(approvalId); got != ApprovalStatusPending || !world.inbox.decided(approvalId) {
+		t.Fatalf("one of two approvals: status %s", got)
+	}
+	world.restart()
+	world.deliveries.approvalIdAnswers = map[Id][]*ApprovalDeliveredAnswer{}
+	world.deliveries.err = errors.New("the head does not read")
+	stood := false
+	defer world.inbox.AddUpdateCallback(func(id Id) {
+		if id == approvalId && world.status(approvalId) == ApprovalStatusApproved {
+			stood = true
+		}
+	})()
+	world.deliver(testQuorumDecision(t, spend, world.request, spend.member, spend.phone, approve), false)
+	world.deliver(world.cancel(world.request, spend.otherDevice), true)
+	world.poll()
+	if got := world.status(approvalId); got != ApprovalStatusCancelled || stood {
+		t.Errorf("status %s, and the approval stood %t", got, stood)
+	}
+	if err := world.gate.Authorize(t.Context(), world.action(world.stored), nil); !errors.Is(err, ErrApprovalCancelled) {
+		t.Errorf("the action after the cancel: %v", err)
+	}
+	if runCount, _ := world.effect.counts(); runCount != 0 {
+		t.Errorf("the effect ran %d times", runCount)
+	}
+}

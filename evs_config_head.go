@@ -589,7 +589,8 @@ func (self *EvsConfigHeadReader) readWithTurn(ctx context.Context, version uint6
 
 	// the tree at the version asked; a replay a failed push leaves half applied is dropped
 	keys := newEvsReadKeys(repo)
-	pinnedHead := &EvsVerifiedHead{RepoId: repo.repoId, RefId: refId, Version: pinVersion}
+	// with the ask, so an object gone where the pin fell since is a stale read, made again, and no object evs withholds
+	pinnedHead := &EvsVerifiedHead{RepoId: repo.repoId, RefId: refId, Version: pinVersion, ask: ask}
 	// The pin and any subscriber now own their evidence. Keep only the digest and chain needed to
 	// restore each batch. Never edit a statement a subscription can still deliver.
 	pending := make([]evsLogPlacement, len(statements))

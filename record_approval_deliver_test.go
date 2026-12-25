@@ -1038,6 +1038,61 @@ func TestRequesterReadsItsDeliveriesOnce(t *testing.T) {
 	}
 }
 
+// A person's answer to a delivery review reaches a requester that was off, or could not use it, until the sixth of the
+// seven days that review waits, and releases the delivery once. It was forgotten a day after it was filed, as an answer
+// to a request that lives a day, so the review expired unanswered. It is forgotten once the review has expired.
+func TestDeliveredAnswerWaitsAsLongAsADeliveryReview(t *testing.T) {
+	for _, opened := range []bool{false, true} {
+		world := newTestApprovalWorld(t)
+		stored, _ := testDeliveryReview(t, world)
+		world.lookups[SidecarActionDeliveryReview] = world.effect.lookup
+		request := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(stored), nil))
+		deliveries, ok := newTestDeliverWorld(t).sidecar.approvalDeliveries().(*sidecarApprovalDeliveries)
+		if !ok {
+			t.Fatal("a sidecar with an identity reads no deliveries")
+		}
+		world.clock.advance(time.Hour)
+		keys := newTestDeliveryKeys(t)
+		delivery := testDeliverySealed(t, keys, world.spend.phone, world.args.SidecarId, world.approve(request))
+		delivery.timeMs = world.clock.Now().UnixMilli()
+		source := &testDeliverySource{deliveries: []*configApprovalDelivery{delivery}, through: delivery.n}
+		deliveries.sidecarId, deliveries.clock = world.args.SidecarId, world.clock
+		deliveries.source = func() approvalDeliverySource { return source }
+		deliveries.keys = func() ([]*approvalDeliveryKey, error) { return []*approvalDeliveryKey{keys.own()}, nil }
+		count := func() int {
+			t.Helper()
+			answers, err := deliveries.DeliveredAnswers(t.Context(), request.ApprovalId())
+			if err != nil {
+				t.Fatal(err)
+			}
+			return len(answers)
+		}
+		if opened && count() != 1 {
+			t.Fatal("the answer does not open on the day it was filed")
+		}
+
+		world.clock.advance(6 * 24 * time.Hour)
+		world.open()
+		world.args.Deliveries = deliveries
+		if err := world.inbox.Poll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if got := world.status(request.ApprovalId()); got != ApprovalStatusApproved {
+			t.Fatalf("opened before %t: the review on its sixth day is %s, want %s", opened, got, ApprovalStatusApproved)
+		}
+		action := world.action(stored)
+		testGateExpectOutcome(t, "delivery", world.gate.Authorize(t.Context(), action, nil), action, ApprovalOutcomeDone)
+		if _, effects := world.effect.counts(); effects != 1 {
+			t.Errorf("opened before %t: %d releases", opened, effects)
+		}
+
+		world.clock.advance(24*time.Hour + time.Minute)
+		if got := count(); got != 0 {
+			t.Errorf("opened before %t: %d answers kept past the life of the review", opened, got)
+		}
+	}
+}
+
 // The client answers the deliveries to one sidecar alone, from the entries it keeps and, once a base folded them, from
 // the base's head, each once and past the position asked. One of a device already revoked, and one another key signed,
 // are answered from neither, though a head holds them as it holds every entry.
