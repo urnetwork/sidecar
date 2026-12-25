@@ -16,6 +16,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"net"
@@ -2003,6 +2004,47 @@ func TestStorageCurrentRemoteDialsOnlyUnderAGenesisItTrusts(t *testing.T) {
 	self := device.StoreHandle(StorageStoreRef{Mode: StorageModeNetwork, HolderId: &deviceId, GenesisSha256: holder.genesis})
 	if _, remote := self.Evs().Transport.(*storageRemoteTransport); remote || len(checked()) != 2 {
 		t.Fatal("the holder dials its own store")
+	}
+}
+
+// The store a device holds itself names the Genesis of its log, by which what the device queued for the network's store while
+// another device held it finds it there (EvsClient.queueSource), and none before it has a log.
+func TestStorageCurrentRemoteOwnStoreNamesItsLogsGenesis(t *testing.T) {
+	net := newStorageJoinTestNet(t, "the own store's network", "laptop")
+	device := newStorageJoinTestDevice(t, net.networkId, net.owner)
+	device.sidecar.clock = &identityTestClock{current: time.UnixMilli(net.timeMs)}
+	setTestStorageMode(t, device.sidecar, StorageModeIsland, net.owner.sidecarId)
+	component := newTestStorageComponent(t, device.sidecar, false)
+	component.Opened(&SidecarStoreEnv{NetworkId: net.networkId, Log: device.sidecar.log})
+	service := component.Service()
+	if service == nil {
+		t.Fatal("the island did not open")
+	}
+	ownId := net.owner.sidecarId
+	handle := NewStorageInProcessStoreHandle(StorageStoreRef{Mode: StorageModeIsland, HolderId: &ownId}, service, &StoragePeer{
+		NetworkId: net.networkId, ClientId: NewId(), SidecarId: ownId, InProcess: true,
+	})
+	own, ok := handle.Evs().Transport.(interface{ StorageGenesisSha256() [sha256.Size]byte })
+	if !ok {
+		t.Fatalf("the own store's transport names no Genesis: %T", handle.Evs().Transport)
+	}
+	if genesis := own.StorageGenesisSha256(); genesis != ([sha256.Size]byte{}) {
+		t.Fatalf("a store with no log names the Genesis %x", genesis)
+	}
+	rows := map[[sha256.Size]byte][]byte{}
+	for digest, content := range net.source.rows {
+		rows[digest] = content
+	}
+	run, err := verifyConfigAdoptRun(service.ConfigSequencer().settings.Verifier, net.signedGenesis, net.entries, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run.descended = true
+	if err := service.ConfigSequencer().WriteRun(t.Context(), net.networkId, run); err != nil {
+		t.Fatal(err)
+	}
+	if genesis, want := own.StorageGenesisSha256(), bridge.GenesisChain(net.signedGenesis); genesis != want {
+		t.Fatalf("the store names the Genesis %x, not its log's %x", genesis, want)
 	}
 }
 

@@ -38,9 +38,13 @@ func evsQueueStoreCutover(err error) bool {
 		IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED)
 }
 
-// Takes the durable identity from the same endpoint snapshot that the HTTP operation uses.
+// Takes the durable identity from the same endpoint snapshot that the HTTP operation uses: another holder's store, or this
+// device's own, which takes what this device made for it while another device held it.
 func (self *EvsClient) queueSource(endpoint *evsHttpEndpoint) (evsCacheStoreRef, error) {
 	holder, ok := self.cacheHolderOf(endpoint)
+	if !ok {
+		holder, ok = self.ownHolderOf(endpoint)
+	}
 	transport, hasGenesis := endpoint.transport.(interface{ StorageGenesisSha256() [sha256.Size]byte })
 	if !ok || !hasGenesis {
 		return evsCacheStoreRef{}, errEvsQueueStoreChanged
@@ -50,6 +54,48 @@ func (self *EvsClient) queueSource(endpoint *evsHttpEndpoint) (evsCacheStoreRef,
 		return evsCacheStoreRef{}, errEvsQueueStoreChanged
 	}
 	return evsCacheStoreRef{HolderId: holder, GenesisSha256: genesis}, nil
+}
+
+// This device's own sidecar where endpoint is the store it holds itself, false for any other.
+func (self *EvsClient) ownHolderOf(endpoint *evsHttpEndpoint) (Id, bool) {
+	source, ok := endpoint.transport.(StorageHintSource)
+	identity := self.args.Identity()
+	if !ok || !endpoint.peerAuthenticated || identity == nil || identity.SidecarId == (Id{}) || source.HintHolderId() != identity.SidecarId {
+		return Id{}, false
+	}
+	return identity.SidecarId, true
+}
+
+// Whether a change made at endpoint goes through the write queue: one for a store another device holds, and one for this
+// device's own while a change made before it still waits for that store, from when another device held it.
+func (self *EvsClient) queuesAt(endpoint *evsHttpEndpoint) bool {
+	if _, remote := self.cacheHolderOf(endpoint); remote {
+		return true
+	}
+	if _, own := self.ownHolderOf(endpoint); !own || !self.writeQueue().waits() {
+		return false
+	}
+	source, err := self.queueSource(endpoint)
+	return err == nil && self.writeQueue().waitsFor(source.GenesisSha256)
+}
+
+// Whether any change waits. A queue that does not load yet tells of none.
+func (self *evsQueue) waits() bool {
+	if !self.loadedOnce.Load() {
+		self.lock.Lock()
+		err := self.loadWithLock()
+		self.lock.Unlock()
+		if err != nil {
+			return false
+		}
+	}
+	return 0 < self.waitingCount.Load()
+}
+
+// Whether a change waits for the store with genesis, once the queue has loaded.
+func (self *evsQueue) waitsFor(genesis [sha256.Size]byte) bool {
+	sources := self.waitingBySource.Load()
+	return sources != nil && 0 < (*sources)[genesis]
 }
 
 // An effect-key retry must resolve its existing record through QueueLookup before making another change.

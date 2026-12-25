@@ -631,7 +631,7 @@ func TestHarnessDrivenCommandsFitThePage(t *testing.T) {
 	for i := range limits.CommandMaxCount {
 		listed = append(listed, &harnessDrivenCommand{full: "more-" + strings.Repeat("x", i%100) + string(rune('a'+i%26)) + string(rune('a'+i/26)), about: "One more."})
 	}
-	driven := &HarnessDriven{commands: harnessDrivenCommands(listed)}
+	driven := &HarnessDriven{commands: harnessDrivenCommands(listed, DefaultHarnessDrivenSettings().CommandAboutCharCount)}
 	commands := driven.Commands()
 	if len(commands) != limits.CommandMaxCount {
 		t.Errorf("%d commands are listed", len(commands))
