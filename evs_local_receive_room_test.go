@@ -25,6 +25,7 @@ type evsTestQueuedRef struct {
 	refId     Id
 }
 
+// The ref pushed and queued, with nothing sent to evs yet.
 func newEvsTestQueuedRef(t *testing.T) *evsTestQueuedRef {
 	t.Helper()
 	publisher := newEvsTestPublisher(t)
@@ -38,6 +39,7 @@ func newEvsTestQueuedRef(t *testing.T) *evsTestQueuedRef {
 	return &evsTestQueuedRef{publisher: publisher, receiver: receiver, name: name, refId: publisher.ref(name).refId}
 }
 
+// Has evs refuse the next push with refusal.
 func (self *evsTestQueuedRef) refuseNext(refusal *evsTestRefusal) {
 	server := self.publisher.writer.server
 	server.stateLock.Lock()
@@ -45,6 +47,8 @@ func (self *evsTestQueuedRef) refuseNext(refusal *evsTestRefusal) {
 	server.pushRefusals = []*evsTestRefusal{refusal}
 }
 
+// A push refused at the plan's limit, or for a payment, is held with its reason and not sent again by itself. ur's
+// retry sends it once the limit is lifted.
 func TestEvsLocalReceiveQueueHeldAtThePlansLimit(t *testing.T) {
 	ctx := context.Background()
 	for _, refusal := range []*evsTestRefusal{
@@ -79,6 +83,8 @@ func TestEvsLocalReceiveQueueHeldAtThePlansLimit(t *testing.T) {
 	}
 }
 
+// A push refused because the store's disk or the cluster is full is no hold: the queue sends it again by itself after
+// its interval, and it lands once there is room.
 func TestEvsLocalReceiveQueueWaitsForRoom(t *testing.T) {
 	ctx := context.Background()
 	for _, refusal := range []*evsTestRefusal{

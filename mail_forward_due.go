@@ -172,9 +172,13 @@ func (self *MailClient) passForwardDue(ctx context.Context) (int, error) {
 			}
 			continue
 		}
+		// a time that lies ahead is of a clock that ran ahead, as it was noted or as a try failed, and was set back since:
+		// it counts from now
 		if now.Before(due.Time) {
-			// the device's clock ran ahead when it was noted and was set back: its times count from now
-			due.Time, due.NextTime = now, now
+			due.Time = now
+		}
+		if now.Add(due.Wait).Before(due.NextTime) {
+			due.NextTime = now
 		}
 		if now.Before(due.NextTime) {
 			continue

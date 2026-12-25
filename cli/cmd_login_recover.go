@@ -1,14 +1,15 @@
 // ur login --recover (§5.6's genesis row, §7.9's Recovery, plan-CORE-cli-ui-missing #5, CORE-M2-06): a member's new
-// device holding only the member's recovery code. When the daemon holds no client yet, ur logs in as ur login does, so
-// the device holds an unadmitted client of the member; then it reads the 12 words from /dev/tty alone, with echo off
-// as the pass is read, never argv, the environment or stdin, and hands them to the daemon's recovery.recover, a
-// Confirm method, which derives the code's keys, uses them and erases them (Sidecar.RecoverWithCode). It prints where
-// the recovery stands: filed and waiting on an admin's cosign or on the recovery window, admitted and waiting on the
-// config group's key, recovered, or stopped at a failed anchor. A recovery that waits is run again once its admission
-// lands, with the code typed again, since no device keeps it. Once recovered, ur offers ur keychain recovery-rotate on
-// the terminal: the code was typed into this device. Where the member has no code in effect, as once a compromise
-// revocation voided it (QD-1034), the refusal says what is left: a fresh code bound from a device the revocation does
-// not cover, or an admin's admission, parked for owner-bound repos (owner decision 126).
+// device holding only the member's recovery code. When the daemon holds no client yet, ur logs in as ur login does, a
+// device whose keys are lost starting over first (cmd_login_start_over.go), so the device holds an unadmitted client of
+// the member; then it reads the 12 words from /dev/tty alone, with echo off as the pass is read, never argv, the
+// environment or stdin, and hands them to the daemon's recovery.recover, a Confirm method, which derives the code's
+// keys, uses them and erases them (Sidecar.RecoverWithCode). It prints where the recovery stands: filed and waiting on
+// an admin's cosign or on the recovery window, admitted and waiting on the config group's key, recovered, or stopped at
+// a failed anchor. A recovery that waits is run again once its admission lands, with the code typed again, since no
+// device keeps it. Once recovered, ur offers ur keychain recovery-rotate on the terminal: the code was typed into this
+// device. Where the member has no code in effect, as once a compromise revocation voided it (QD-1034), the refusal says
+// what is left: a fresh code bound from a device the revocation does not cover, or an admin's admission, parked for
+// owner-bound repos (owner decision 126).
 //
 // The words cross the control socket once, as the pass does, and the daemon's reply holds no secret (the reply walk).
 
@@ -176,6 +177,12 @@ func runUrLoginRecover(ctx context.Context, cli *urCli, options docopt.Opts) err
 		if cli.login == nil {
 			return errors.New("ur login --recover needs ur-cli to log in, which is not built yet: enroll with ur connect --token, then run ur login --recover")
 		}
+		// a device whose keys are lost starts over as a new one, as with ur login: without it the daemon refuses the
+		// enrollment, and a person who holds only the code is left with no way in
+		lost, err := confirmUrStartOver(ctx, cli, "")
+		if err != nil {
+			return err
+		}
 		authKey, drop, err := cli.login(ctx, cli, "")
 		// the OAuth token goes before anything else runs: only the single-use key outlives it
 		if drop != nil {
@@ -184,7 +191,14 @@ func runUrLoginRecover(ctx context.Context, cli *urCli, options docopt.Opts) err
 		if err != nil {
 			return err
 		}
-		if err := enrollThroughDaemon(ctx, cli, &urEnrollParams{AuthKey: authKey}); err != nil {
+		network := ""
+		if lost != nil {
+			if err := startUrOver(ctx, cli, lost); err != nil {
+				return err
+			}
+			network = lost.NetworkId.String()
+		}
+		if err := enrollThroughDaemon(ctx, cli, &urEnrollParams{AuthKey: authKey, Network: network}); err != nil {
 			return err
 		}
 	}

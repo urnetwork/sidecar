@@ -295,7 +295,7 @@ func TestAnUnformedFilingWaits(t *testing.T) {
 	writer := &ConfigWriter{args: &ConfigWriterArgs{BridgeFold: net.fold.Fold}, log: lines}
 	foldAt := func(tip uint64) *BridgeLedgerFold {
 		state := net.log.State()
-		fold, err := writer.bridgeFold(net.heads[state.Base().GetConfigVersion()], state, tip, net.log.EntryTimeMs)
+		fold, err := writer.bridgeFold(net.fold.Fold, net.heads[state.Base().GetConfigVersion()], state, tip, net.log.EntryTimeMs)
 		if err != nil {
 			t.Fatal(err)
 		}

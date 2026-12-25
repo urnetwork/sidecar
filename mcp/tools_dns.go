@@ -56,7 +56,7 @@ var (
 	errMcpDnsArguments = NewMcpError(McpCodeInvalidArguments,
 		"dns_set takes a name, a type and one value; dns_delete takes a name and a type; type is A, AAAA, CNAME, TXT, MX or SRV, and the name is at or below the zone's apex", false)
 	errMcpDnsValueCut = NewMcpError(McpCodeInvalidArguments,
-		"the zone would hold only a part of this value and nothing was asked or written: outside quotes a ; begins a comment, and ( and ) go unread; put a TXT's text between double quotes", false)
+		"the zone would hold only a part of this value and nothing was asked or written: outside quotes a ; begins a comment, and ( and ) go unread, and a line break ends a record; put a TXT's text between double quotes, on one line", false)
 	errMcpDnsHeld = NewMcpError(McpCodeRefused,
 		"no approval of this could be spent: it was denied, cancelled, spent or expired, or no rule lets this sidecar ask", false)
 	errMcpDnsRefused = NewMcpError(McpCodeRefused,

@@ -57,6 +57,13 @@ func TestProgramTemplateVaultHeads(t *testing.T) {
 			t.Errorf("accepted %s", name)
 		}
 	}
+	// a sidecar that only deposits has a chain from its first entry on, which can follow the observation
+	for _, streams := range []bool{false, true} {
+		joined := map[Id]bool{runner: true, member: true, {3}: streams}
+		if proof.provesHeads(log, joined, entry) == streams {
+			t.Errorf("a writer the observation doesn't name, with a stream of its own %t, decides the proof", streams)
+		}
+	}
 	entry.Header.Header.Seq = 3
 	if proof.provesHeads(log, writers, entry) {
 		t.Fatal("accepted an intervening runner entry")
@@ -150,7 +157,8 @@ func TestProgramTemplateVaultIncomparable(t *testing.T) {
 
 // Another approval's request or answer says nothing about this one, whichever stream holds it: what a sidecar deposits in
 // the vault stands in the stream of the device that took it in. Nor does another schedule's version that a newer build
-// wrote. The same entries about this approval and this schedule refuse, and so does one that doesn't read.
+// wrote. The same answers and versions about this approval and this schedule count, and one that doesn't read refuses. A
+// deposited request under this approval's own id isn't the one its member answered, which stands in its writer's stream.
 func TestProgramTemplateVaultOtherApprovals(t *testing.T) {
 	vault, runner, member, server := NewId(), Id{1}, Id{2}, Id{3}
 	origin := &templateHealthOrigin{ScheduleId: NewId(), ActivationId: NewId(), ApprovalId: NewId(), ClaimId: NewId(), RunId: NewId(),
@@ -169,8 +177,9 @@ func TestProgramTemplateVaultOtherApprovals(t *testing.T) {
 		name          string
 		kind          RecordKind
 		ours, another []byte
+		passed        bool
 	}{
-		{name: "a deposited request", kind: RecordKindApproval, ours: testConfigMarshal(t, &protocol.ApprovalRequest{ApprovalId: origin.ApprovalId.Bytes()}), another: testConfigMarshal(t, &protocol.ApprovalRequest{ApprovalId: other.Bytes()})},
+		{name: "a deposited request", passed: true, kind: RecordKindApproval, ours: testConfigMarshal(t, &protocol.ApprovalRequest{ApprovalId: origin.ApprovalId.Bytes()}), another: testConfigMarshal(t, &protocol.ApprovalRequest{ApprovalId: other.Bytes()})},
 		{name: "a deposited cancel", kind: RecordKindApprovalCancel, ours: signed(bridge.SignedType_SIGNED_APPROVAL_CANCEL, &protocol.ApprovalCancel{ApprovalId: origin.ApprovalId.Bytes()}),
 			another: signed(bridge.SignedType_SIGNED_APPROVAL_CANCEL, &protocol.ApprovalCancel{ApprovalId: other.Bytes()})},
 		{name: "a newer build's schedule", kind: RecordKindProgramSchedule, ours: newer(origin.ScheduleId), another: newer(other)},
@@ -180,16 +189,20 @@ func TestProgramTemplateVaultOtherApprovals(t *testing.T) {
 			Copies: []*RecordEntryCopy{{StreamSidecarId: member, Version: 1, AuthPin: &bridge.AuthPin{Version: 2}}},
 		}
 		log := &recordReadLog{logId: vault, complete: true, pins: &recordPins{}, ordered: []*RecordReadEntry{entry}}
-		proves := func(body []byte) error {
+		// whether the proof goes on without a word of the entry
+		passes := func(body []byte) bool {
 			entry.Body = body
-			_, err := origin.prefix(log, log.pins, templateHealthPosition{writer: runner, sequence: 2})
-			return err
+			prefix, err := origin.prefix(log, log.pins, templateHealthPosition{writer: runner, sequence: 2})
+			return err == nil && len(prefix.answers) == 0 && len(prefix.requests) == 0
 		}
-		if err := proves(row.another); err != nil {
-			t.Errorf("%s of another approval or schedule: %v", row.name, err)
+		if !passes(row.another) {
+			t.Errorf("%s of another approval or schedule holds the proof", row.name)
 		}
-		if proves(row.ours) == nil || proves([]byte{0xff}) == nil || proves(nil) == nil {
-			t.Errorf("%s of this one, or one that doesn't read, is passed over", row.name)
+		if passed := passes(row.ours); passed != row.passed {
+			t.Errorf("%s of this one is passed over: %t, want %t", row.name, passed, row.passed)
+		}
+		if passes([]byte{0xff}) || passes(nil) {
+			t.Errorf("%s that doesn't read is passed over", row.name)
 		}
 	}
 }

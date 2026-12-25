@@ -34,7 +34,9 @@
 //	            judge yet, is announced by the first of its admins' devices to sync it (§16.11's default row, owner
 //	            decision 181): roles {reader, writer}, requests open and the display name the device knows
 //	            (DirectoryClientArgs.RepoDisplayName), none where it knows none; a repo created after the directory is
-//	            its creating device's to announce or mark, and no other device writes it
+//	            its creating device's to announce or mark, and no other device writes it. In a directory that a person
+//	            filed after the Team deleted another (team_repos.go), no device announces such a repo: its private
+//	            marker may have gone with the deleted one, so only a person's explicit act does
 //	re-sign     once the standing version's signer is revoked, reaped or its member removed, or a compromise voided the
 //	            newest, the first repo admin's device to sync writes it again at a higher version; a voided version
 //	            gives only its attested fields, never its prose, which its signer's key no longer vouches for
@@ -545,7 +547,12 @@ func (self *DirectoryClient) MaintainRepos(ctx context.Context) ([]*DirectoryRep
 		return fold.keyVersions
 	}()
 	judge := &directoryJudge{fold: fold, auth: auth, readerPin: auth.Pin(), nowMillis: self.clock.Now().UnixMilli(), standingNow: map[Id]DirectoryStanding{}}
-	for _, repo := range auth.Repos() {
+	repos := auth.Repos()
+	// a deleted directory took its private markers with it, and nothing in this one says which repos had one
+	markersLost := slices.ContainsFunc(repos, func(repo *DirectoryRepo) bool {
+		return repo.Kind == protocol.RepoKind_REPO_KIND_DIRECTORY && repo.RepoId != directoryId
+	})
+	for _, repo := range repos {
 		// Only a fold that reads repo files can tell whether Team inbox upkeep would replace a private marker.
 		if repo.TeamInbox && directoryFoldFiles == nil {
 			continue
@@ -572,11 +579,11 @@ func (self *DirectoryClient) MaintainRepos(ctx context.Context) ([]*DirectoryRep
 		} else if held := judge.repoHeld(versions); held != nil && auth.SignatureVoided(held.writerId, held.pushPin.GetVersion()) {
 			// the newest rightful version a compromise voided: its attested fields alone
 			args = directoryRepoArgsOf(held.item, false)
-		} else if aclRepoKindGeneral(repo.Kind) && repo.CreatedAt < directory.CreatedAt && !judge.anyPending(versions) {
+		} else if aclRepoKindGeneral(repo.Kind) && repo.CreatedAt < directory.CreatedAt && !markersLost && !judge.anyPending(versions) {
 			// a repo predating the directory, with no item: the first of its admins' devices to sync announces it
 			// (owner decision 181's every repo by default). None was marked private, since a create marked private
-			// is filed only while the directory stands (QD-748); a version this state cannot judge yet, which may be
-			// a person's marker, waits
+			// is filed only while the directory stands (QD-748), and no other directory ever stood; a version this
+			// state cannot judge yet, which may be a person's marker, waits
 			args = &DirectoryRepoAnnounceArgs{}
 			if self.repoDisplayName != nil {
 				args.DisplayName = self.repoDisplayName(repo.RepoId)

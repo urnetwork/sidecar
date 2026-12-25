@@ -323,6 +323,9 @@ type discoveryTestWorldOptions struct {
 	shares   []string
 	// hears each view B hands out, beside the world's own record of it; nil for none
 	onView func(view []*BridgeDiscoveryViewInstance)
+	// what B's own links hold, and what hears that its names moved; nil for no gatherer at B and for none
+	viewerGatherer *discoveryTestGatherer
+	onLocalNames   func()
 }
 
 // A world as newDiscoveryTestWorld's, with options.
@@ -402,6 +405,10 @@ func newDiscoveryTestWorldOf(t *testing.T, options *discoveryTestWorldOptions) *
 	// the viewer calls again at once after each answer here, so a test's clock moves only for what it times
 	viewerSettings := DefaultBridgeDiscoverySettings()
 	viewerSettings.WatchMinInterval = 0
+	var viewerGatherer BridgeDiscoveryGatherer
+	if options.viewerGatherer != nil {
+		viewerGatherer = options.viewerGatherer
+	}
 	world.viewer, err = NewBridgeDiscoveryComponent(&BridgeDiscoveryArgs{
 		SidecarId: world.viewerId,
 		Routes:    viewerRoutes,
@@ -421,8 +428,10 @@ func newDiscoveryTestWorldOf(t *testing.T, options *discoveryTestWorldOptions) *
 				options.onView(view)
 			}
 		},
-		Clock: world.clock,
-		Log:   options.log,
+		OnLocalNames: options.onLocalNames,
+		Gatherer:     viewerGatherer,
+		Clock:        world.clock,
+		Log:          options.log,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -619,6 +628,36 @@ func TestBridgeDiscoveryWatchRefusesWhatItCannotRead(t *testing.T) {
 	if _, err := world.host.handleWatch(context.Background(), &SubprotocolRequest{Peer: &SubprotocolPeerIdentity{SidecarId: world.viewerId}, Body: []byte{0xFF}}); err == nil {
 		t.Errorf("a malformed watch was answered")
 	}
+}
+
+// An instance on the viewer's own LAN under a remote one's name and type gives the remote one its host's suffix as soon
+// as the gatherer finds it, and the name back as soon as it goes, with nothing moved at the host meanwhile
+// (Q-BRIDGE-11): what the advertising proxy registers is judged at each change of the local names, not only of the view.
+func TestBridgeDiscoveryLocalNameMovesARemoteOneAtOnce(t *testing.T) {
+	lan := newDiscoveryTestGatherer()
+	registered := NewMonitorValue("")
+	var world *discoveryTestWorld
+	world = newDiscoveryTestWorldOf(t, &discoveryTestWorldOptions{
+		viewerGatherer: lan,
+		onLocalNames: func() {
+			names := []string{}
+			for _, registration := range BridgeDiscoveryRegistrations(world.viewer.View(), world.viewer.Gathered(), 63) {
+				names = append(names, registration.Name)
+			}
+			registered.Set("[" + joinStrings(names, ", ") + "]")
+		},
+	})
+	world.attach()
+	world.awaitView("[Host Files@100.80.1.2:445 Synthetic Printer@192.168.50.20:631]")
+	discoveryTestAwait(t, lan.running, func(running int) bool { return running == 1 })
+	awaitRegistered := func(want string) {
+		t.Helper()
+		discoveryTestAwait(t, registered, func(names string) bool { return names == want })
+	}
+	lan.set(discoveryTestGathered("Synthetic Printer", "_ipp._tcp", 631, "office-printer", "192.168.60.9"))
+	awaitRegistered("[Synthetic Printer (host-a), Host Files]")
+	lan.set()
+	awaitRegistered("[Synthetic Printer, Host Files]")
 }
 
 // A sealed store in memory.

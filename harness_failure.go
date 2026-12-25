@@ -75,8 +75,10 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 			Options: options,
 		})
 		if err != nil {
-			if ctx.Err() != nil {
-				return false, self.aborted()
+			if ctx.Err() != nil || errors.Is(err, errHarnessWaitRunLimit) {
+				if end := self.cutEnd(ctx); end != nil {
+					return false, end
+				}
 			}
 			return false, stop
 		}
