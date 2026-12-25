@@ -89,6 +89,10 @@ type SidecarApprovalItem struct {
 	// What this device may answer it: approve, deny, revoke. Empty for an admission this device's member has signed
 	// that waits for others.
 	Decisions []string
+	// A recovery_window's: who may stop it, SidecarStopByOwner or SidecarStopByAdmin, whether or not this device is one of
+	// them, and whether nobody else has to sign it. Zero for any other kind.
+	StopBy string
+	Alone  bool
 	// An admission's signatures: how many count so far and how many it needs, 1 or the k of an AdminSet member's
 	// device (§7.9). Both 0 for any other kind.
 	SignatureCount   int
