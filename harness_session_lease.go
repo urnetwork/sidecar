@@ -369,7 +369,12 @@ func (self *Harness) publishSessionAgent(agent *harnessAgent) error {
 // Cancellation ends work immediately and then drains the agent.
 func (self *harnessAgent) closeOnLeaseLoss() {
 	if self.lease != nil {
-		context.AfterFunc(self.lease.ctx, self.Close)
+		context.AfterFunc(self.lease.ctx, func() {
+			if !self.isClosed() {
+				self.harness.log.Warningf("[harness]run %s ends: its session claim no longer stands", self.lease.claim.RunId)
+			}
+			self.Close()
+		})
 	}
 }
 

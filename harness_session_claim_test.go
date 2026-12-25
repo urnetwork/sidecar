@@ -396,6 +396,57 @@ func TestSessionClaimOfflineHolder(t *testing.T) {
 	}
 }
 
+// The vault's other writers can overtake each read of the claim, as while several agents renew theirs at once. The store
+// answered and refused nothing, so the use alone is refused, and the run goes on under its claim.
+func TestSessionClaimOutlivesAReadOthersOvertook(t *testing.T) {
+	runId := NewId()
+	writer, claims, others := testSessionClaimPair(t, runId)
+	hold := &evsTestHold{handler: writer.server}
+	client, world := writer.test.client, writer.world
+	client.http.transport = wrapSidecarApiTransport(&evsTestTransport{handler: hold})
+	client.settings.ReadStaleRetryCount = 0
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	lease, err := claims.acquire(ctx, runId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.release()
+
+	read := hold.arm(evsTestIsRead, false)
+	defer read.let()
+	verified := make(chan bool, 1)
+	go func() { verified <- lease.verify(ctx) }()
+	select {
+	case <-read.held:
+	case <-ctx.Done():
+		t.Fatal("the store was not asked")
+	}
+	// another device writes, and this one learns of that head before the read's answer reaches it
+	other, err := others.open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer.server.know("notes.txt")
+	if _, err := other.repo.Write(ctx, &EvsWriteArgs{Path: "notes.txt", Content: strings.NewReader("hours"), Size: 5}); err != nil {
+		t.Fatal(err)
+	}
+	version, chain := world.head()
+	if err := client.pins.Raise(&EvsPin{RepoId: world.repoId, RefId: world.refId, Version: version, Chain: chain}); err != nil {
+		t.Fatal(err)
+	}
+	read.let()
+	if <-verified {
+		t.Fatal("a read that others overtook proved the claim")
+	}
+	if lease.ctx.Err() != nil || !lease.live() || !lease.admitsWork() {
+		t.Fatal("a read that others overtook ended a run whose claim still stands")
+	}
+	if !lease.verify(ctx) {
+		t.Fatal("the claim that still stands does not pass once it is read")
+	}
+}
+
 // A check the store did not answer in time refuses the use it was made for, such as another device's join, and leaves
 // the lease and its run alone. The next check passes.
 func TestSessionClaimSilenceRefusesTheUseAlone(t *testing.T) {

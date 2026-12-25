@@ -210,7 +210,9 @@ type harnessAgent struct {
 	// The registry of open runs names the agent's own workspace, so a restart takes the run up with its files.
 	workspaceRecorded atomic.Bool
 	// The run was cut off by its host's stop and is taken up again, so its workspace is not removed.
-	workspaceStays    atomic.Bool
+	workspaceStays atomic.Bool
+	// Everything the closed agent's own workspace held is on EVS, and the workspace is gone or about to go.
+	workspaceSaved    atomic.Bool
 	restrictedProgram bool
 	deadline          harnessDeadlineState
 	delivery          harnessDelivery
