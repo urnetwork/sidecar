@@ -174,6 +174,20 @@ func (self *EvsGitReceiver) loseGit(refId Id, journal *EvsJournalRef, update *Ev
 	return queue.keep(record)
 }
 
+// Whether base, what a waiting update began at, is an ancestor of next (ancestorOf). One that went with the bare repository
+// is none: the update after it is a force push or a push that mend kept, and it ends by the ref's tip instead of failing for
+// good at the head of the queue.
+func (self *EvsLocalRepo) baseReaches(ctx context.Context, base *EvsGitOid, next *EvsGitOid) (bool, error) {
+	reaches, err := self.ancestorOf(ctx, base, next)
+	if err == nil || base == nil {
+		return reaches, err
+	}
+	if missing, lookErr := self.missing(ctx, []string{evsOidText(base)}); lookErr != nil || !missing[evsOidText(base)] {
+		return false, err
+	}
+	return false, nil
+}
+
 // The oid the update's queue pin holds: its new tip, a deletion's old one.
 func (self *EvsJournalUpdate) pinned() string {
 	if self.New == "" {

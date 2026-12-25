@@ -218,6 +218,67 @@ func TestStorageWithoutGoesOnByASecondYesThatNamesTheRest(t *testing.T) {
 	}
 }
 
+// A repo without a key here is given up only where the lost device alone can have it: another of the person's devices that is
+// an admin of it, as each is of their vault once it has the keys, may only be off.
+func TestStorageWithoutKeepsWhatAnotherDeviceMayRead(t *testing.T) {
+	world := newStorageMergeHomeWorld(t)
+	hosted, phoneId, laptopId := world.hosted, world.hosted.owner.sidecarId, world.laptop.sidecarId
+	desktop := hosted.device("desktop", hosted.ownerMemberId)
+	hosted.admitDevice(hosted.owner, desktop, 0)
+	vault, alone := testConfigId("the vault"), testConfigId("on the laptop alone")
+	for repoId, kind := range map[Id]protocol.RepoKind{vault: protocol.RepoKind_REPO_KIND_VAULT, alone: protocol.RepoKind_REPO_KIND_GENERAL} {
+		hosted.mustPost(world.laptop, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{Header: hosted.header(), RepoId: repoId.Bytes(), Kind: kind})
+	}
+	hosted.mustPost(world.laptop, bridge.SignedType_SIGNED_REPO_ADMIN, &protocol.RepoAdmin{
+		Header: hosted.header(), RepoId: vault.Bytes(), SidecarId: desktop.sidecarId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD,
+	})
+	keyless := func() []Id {
+		state := hosted.log.State()
+		opener := &storageGivenOpener{ownId: phoneId, now: time.UnixMilli(state.timeMs), key: func(ctx context.Context, repoId Id) (*EvsRepoKey, error) {
+			return nil, ErrGkmKeyMissing
+		}}
+		repoIds, err := opener.keyless(t.Context(), state, laptopId, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return repoIds
+	}
+	if repoIds := keyless(); !slices.Equal(repoIds, []Id{alone}) {
+		t.Fatalf("with the desktop: %v", repoIds)
+	}
+	hosted.mustPost(hosted.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{
+		Header: hosted.header(), SidecarId: desktop.sidecarId.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST,
+	})
+	if repoIds := keyless(); len(repoIds) != 2 || !slices.Contains(repoIds, vault) {
+		t.Fatalf("without the desktop: %v", repoIds)
+	}
+}
+
+// Until a yes names what a device that gave its store over leaves behind, each call asks again whether it's lost: the person
+// is told to turn it on instead. A yes that was carried on from isn't asked about again, nor one from before the entry's end.
+func TestStorageWithoutAsksAgainWhetherTheDeviceIsLost(t *testing.T) {
+	world := newStorageMergeHomeWorld(t)
+	hosted, laptopId, moveId := world.hosted, world.laptop.sidecarId, NewId()
+	var none *storageWithoutRecord
+	first := &storageWithoutRecord{MigrationId: moveId, SidecarId: laptopId}
+	named := &storageWithoutRecord{MigrationId: moveId, SidecarId: laptopId, Named: true}
+	check := func(at string, wantFirst bool) {
+		t.Helper()
+		state := hosted.log.State()
+		if none.goesOn(state, moveId) || named.goesOn(state, NewId()) {
+			t.Errorf("%s: goes on without a record of the move", at)
+		}
+		if first.goesOn(state, moveId) != wantFirst || !named.goesOn(state, moveId) {
+			t.Errorf("%s: the first yes goes on %t, the second %t", at, !wantFirst, named.goesOn(state, moveId))
+		}
+	}
+	check("before the entry", true)
+	world.file(world.laptop, world.laptop)
+	check("after the entry", false)
+	world.retire()
+	check("after its end", true)
+}
+
 // The device that the storage still comes from isn't removed in the ordinary way. As lost or stolen it is, before its merge
 // entry and after, and another one can still go on without it then: its entry and its rows stand, and its turn can be ended.
 func TestAStolenDeviceIsRemovedWhileItsStorageMoves(t *testing.T) {
