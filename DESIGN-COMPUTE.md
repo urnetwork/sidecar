@@ -18395,9 +18395,11 @@ suppresses  adds a suppression or widens one: `//nolint`, `//lint:ignore`, `# no
             `ast-grep-ignore`, or a tool's own form the template names; and the forms that take a whole file, a
             format or a condition out of a check: `# ruff: noqa`, `# mypy:` and `# pyright:` settings but
             `strict`, `@ts-nocheck`, `@file:Suppress`, `# fmt: off`, `prettier-ignore`, `swiftformat:disable`,
-            `#[rustfmt::skip]`, `#[mutants::skip]` and an `allow` inside `#[cfg_attr(…)]`
-configures  changes a check's config, its rules or their tests, a CI workflow, CODEOWNERS, the template's
-            own files, or a lockfile beyond what the fix needs
+            `#[rustfmt::skip]`, `#[mutants::skip]`, an `allow` inside `#[cfg_attr(…)]`, `# ruff: disable`,
+            `# isort: skip`, `/* eslint no-console: 0 */`, `# pragma: no mutate`, `//go:build ignore` and
+            `// Code generated … DO NOT EDIT.`. A directive runs to where it closes, on whatever line that is
+configures  changes a check's config, its rules or their tests, a `.gitignore`, which formatters and linters
+            read, a CI workflow, CODEOWNERS, the template's own files, or a lockfile beyond what the fix needs
 lowers      lowers a threshold, cuts a time or example budget, or grows a baseline, a known-violations
             list, an ignore list or the quarantine
 untests     deletes, skips, focuses or ignores a test, marks it expected to fail, or drops a test id the base
