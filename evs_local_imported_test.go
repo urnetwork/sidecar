@@ -83,6 +83,85 @@ func TestEvsLocalSyncGoesOnPastAnImport(t *testing.T) {
 	}
 }
 
+// A mount whose replay stopped part way applied more than the device has pinned. An import of an export between the two
+// lowers no pin, and is a loss of what the mount applied past it all the same: the mount goes on in the store in use, its
+// tip kept.
+func TestEvsLocalSyncGoesOnPastAnImportBelowWhatItApplied(t *testing.T) {
+	publisher := newEvsTestPublisher(t)
+	world := publisher.writer.world
+	publish := func(content string, parents ...EvsGitOid) EvsGitOid {
+		t.Helper()
+		oid := publisher.commit(map[string]string{"plan.md": content}, parents...)
+		if _, err := publisher.publish("main", &oid); err != nil {
+			t.Fatal(err)
+		}
+		return oid
+	}
+	c1 := publish("plan one\n")
+	export := world.snapshot()
+	version, chain := world.head()
+	site, admin := &evsImportedTestSite{world: world}, evsMovedTestAdmin(world)
+	test := evsTestReaderThrough(t, world, site, newEvsTestStore(t), world.gkm, evsTestId("device b"))
+	mounts, err := NewEvsMounts(test.client, t.TempDir(), evsTestGitRunner(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mount, err := mounts.Add(t.Context(), world.repoId, &EvsMountArgs{AgentLabel: "device b"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	device := &evsTestDevice{t: t, publisher: publisher, test: test, mounts: mounts, mount: mount, engine: mount.Sync()}
+	device.replay("main")
+
+	// two more versions, of which the mount applied one and pinned none
+	c2 := publish("plan after the export\n", c1)
+	publish("plan after the export, again\n", c2)
+	mainId := publisher.ref("main").refId
+	func() {
+		release, err := device.engine.takeReplaySlot(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		if _, err := device.engine.replayWithSlot(t.Context(), mainId, version+1, map[Id]bool{}); err != nil {
+			t.Fatal(err)
+		}
+	}()
+	pins := test.client.pins
+	if pin, held, err := pins.Pin(world.repoId, mainId); err != nil || !held || pin.Version != version || device.ref("main").Version != version+1 {
+		t.Fatalf("the mount stands at %+v with the pin %+v, %v", device.ref("main"), pin, err)
+	}
+
+	check := &evsImportedTestCase{
+		world: world, site: site, admin: admin, export: export, version: version, chain: chain,
+		at: time.Date(2026, time.March, 2, 9, 0, 0, 0, time.UTC),
+	}
+	check.bringBack(t, check.admin)
+	for range 2 {
+		device.replay("main")
+		if local := device.local("refs/heads/main"); local == nil || *local != c1 {
+			t.Fatalf("main after the import is %v, want %v", local, c1)
+		}
+	}
+	if ref := device.ref("main"); ref.Version != version || !evsOidEqual(ref.Tip, &c1) {
+		t.Errorf("the record after the import: %+v", ref)
+	}
+	if kept := device.local(evsLocalKeptRef(evsTestId("migration"), mainId)); kept == nil || *kept != c2 {
+		t.Errorf("the commits past the export are kept at %v, want %v", kept, c2)
+	}
+	imports, err := pins.Imports(world.repoId)
+	if err != nil || len(imports) != 1 || !imports[0].Settled || imports[0].KeptCount != 1 || len(imports[0].Losses) != 1 ||
+		imports[0].Losses[0].FromVersion != version+1 || imports[0].Losses[0].Version != version {
+		t.Errorf("the import as the device took it: %+v %v", imports, err)
+	}
+	if pin, _, err := pins.Pin(world.repoId, mainId); err != nil || pin.Version != version {
+		t.Errorf("the pin after the import: %+v %v", pin, err)
+	}
+	if alarms := device.alarms(); len(alarms) != 0 {
+		t.Errorf("an import alarmed: %+v", alarms)
+	}
+}
+
 // The import migration, of an export that ends the ref of name at version with chain where the device had read it to
 // from, as the device settled it.
 func evsLocalImportedTestTake(t *testing.T, device *evsTestDevice, name string, migration string, from uint64, version uint64, chain [sha256.Size]byte) *EvsImportTaken {
