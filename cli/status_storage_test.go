@@ -29,6 +29,12 @@ func TestUrStatusStorageLine(t *testing.T) {
 		"storage:    island on this device (desk), not open: this device's disk is full. Make room, and it opens by itself": {
 			Mode: "island", Holder: "desk", HolderThis: true, NotOpen: sidecar.StorageNotOpenDiskFull,
 		},
+		"storage:    network on this device (nas), not open: opening it failed, which is tried again: the daemon's log says why": {
+			Mode: "network", Holder: "nas", HolderThis: true, NotOpen: sidecar.StorageNotOpenAgain,
+		},
+		"storage:    hosted\n            the storage on this device, in use until it has moved, is not open: this device's disk is full. Make room, and it opens by itself": {
+			Mode: "hosted", NotOpen: sidecar.StorageNotOpenDiskFull,
+		},
 		"storage:    island on this device\n            notes: its branches are coming over from the storage that left this device, and its other changes wait for them": {
 			Mode: "island", HolderThis: true, MovingRepo: "notes", MovingWait: sidecar.StorageMovingNow,
 		},

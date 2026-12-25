@@ -18,7 +18,7 @@
 //     admission stands (DESIGN-COMPUTE §16.6). A repo is watched for this from the state that first holds it until it
 //     has a form, is active, or is gone, or the enclave that created it ended, so one placed after its RepoCreate is
 //     still found. A repo whose gate the store did not read is read again at its interval too, and a change of holders
-//     that read was for is hinted once it answers. Work is driven by
+//     that read was for is hinted once it answers, the signer of each entry beside the writers. Work is driven by
 //     the state's changes ({acl_<networkId>}v, through GkmReconcilerState.Watch) and those expiry times, never by a
 //     scan of every repo each minute; what a change costs is its own network's repos, and a gate's check reads its
 //     repo's newest form and generation.
@@ -98,6 +98,27 @@ type GkmStateChange struct {
 	NetworkId sidecar.Id
 	// The newest entry's signer, a revocation's revoking device, whose pending hint goes first; nil when not known.
 	SignerId *sidecar.Id
+	// the signers of the changes a pass takes with this one, noted before it
+	earlierSignerIds []sidecar.Id
+}
+
+// The signers of a change's entries, each once, in the order they were noted.
+func (self *GkmStateChange) signerIds() []sidecar.Id {
+	if self.SignerId == nil {
+		return self.earlierSignerIds
+	}
+	return gkmSignersOnce(self.earlierSignerIds, []sidecar.Id{*self.SignerId})
+}
+
+// The signers of two lists, each once, a's first.
+func gkmSignersOnce(a []sidecar.Id, b []sidecar.Id) []sidecar.Id {
+	signerIds := make([]sidecar.Id, 0, len(a)+len(b))
+	for _, signerId := range slices.Concat(a, b) {
+		if !slices.Contains(signerIds, signerId) {
+			signerIds = append(signerIds, signerId)
+		}
+	}
+	return signerIds
 }
 
 // What the reconciler reads of the authorization log and of sidecars' standing: §8.9's gate cache over
@@ -374,9 +395,9 @@ type gkmClosedGate struct {
 	formless bool
 	// a repo whose gate the store did not read, which no hint has gone about since
 	unread bool
-	// a change of holders no hint has told of yet, and the signer of its entry, nil for none known
-	owed         bool
-	owedSignerId *sidecar.Id
+	// changes of holders no hint has told of yet, and the signers of their entries, each once, as far as known
+	owed          bool
+	owedSignerIds []sidecar.Id
 }
 
 // The reconciler. See the file header.
@@ -598,9 +619,9 @@ func (self *GkmReconciler) noteChange(change *GkmStateChange) {
 			self.resyncPending = true
 			return
 		}
-		if held, ok := self.pendingChanges[change.NetworkId]; ok && change.SignerId == nil {
-			// keep the signer an earlier change named
-			change = &GkmStateChange{NetworkId: change.NetworkId, SignerId: held.SignerId}
+		if held, ok := self.pendingChanges[change.NetworkId]; ok {
+			// one pass reads both, so it hints the signer of each
+			change = &GkmStateChange{NetworkId: change.NetworkId, SignerId: change.SignerId, earlierSignerIds: held.signerIds()}
 		}
 		self.pendingChanges[change.NetworkId] = change
 	}()
@@ -771,15 +792,13 @@ func (self *GkmReconciler) reconcileNetwork(change *GkmStateChange, wake bool) {
 			closed, groupId, known, err := self.gateClosed(state.View, repoId, now)
 			switch {
 			case err != nil:
-				self.trackUnread(networkId, repoId, holdersChanged, change.SignerId)
+				self.trackUnread(networkId, repoId, holdersChanged, change.signerIds())
 			case known:
-				owed, signerId := self.gateOwed(repoId)
-				if holdersChanged || change.SignerId != nil {
-					signerId = change.SignerId
-				}
+				owed, owedSignerIds := self.gateOwed(repoId)
+				signerIds := gkmSignersOnce(owedSignerIds, change.signerIds())
 				dropped := self.holderDroppedSinceNewestEpoch(state.View, repoId, groupId, now)
 				if holdersChanged || owed || closed || dropped {
-					self.hintPending(state, repoId, groupId, signerId, configWriterIds)
+					self.hintPending(state, repoId, groupId, signerIds, configWriterIds)
 				}
 				self.trackGate(networkId, repoId, closed, dropped, now)
 			default:
@@ -1310,19 +1329,19 @@ func (self *GkmReconciler) gateTracked(repoId sidecar.Id) bool {
 	return ok
 }
 
-// The change of holders a repo's writers have not been hinted yet, and the signer of its entry.
-func (self *GkmReconciler) gateOwed(repoId sidecar.Id) (owed bool, signerId *sidecar.Id) {
+// Whether a repo's writers have not been hinted yet of a change of holders, and the signers of each such change's entry.
+func (self *GkmReconciler) gateOwed(repoId sidecar.Id) (owed bool, signerIds []sidecar.Id) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if gate, ok := self.closedGates[repoId]; ok {
-		return gate.owed, gate.owedSignerId
+		return gate.owed, gate.owedSignerIds
 	}
 	return false, nil
 }
 
 // Keeps a repo whose gate the store did not read, so nothing is hinted on a guess and it is read again at the next
-// interval; owed keeps a change of holders, signerId's, for the hint that goes once it is.
-func (self *GkmReconciler) trackUnread(networkId sidecar.Id, repoId sidecar.Id, owed bool, signerId *sidecar.Id) {
+// interval; owed keeps a change of holders, signerIds', for the hint that goes once it is, beside those kept before.
+func (self *GkmReconciler) trackUnread(networkId sidecar.Id, repoId sidecar.Id, owed bool, signerIds []sidecar.Id) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	gate, ok := self.closedGates[repoId]
@@ -1335,7 +1354,7 @@ func (self *GkmReconciler) trackUnread(networkId sidecar.Id, repoId sidecar.Id, 
 		self.closedGates[repoId] = gate
 	}
 	if owed {
-		gate.owed, gate.owedSignerId = true, signerId
+		gate.owed, gate.owedSignerIds = true, gkmSignersOnce(gate.owedSignerIds, signerIds)
 	}
 }
 
@@ -1395,9 +1414,9 @@ func (self *GkmReconciler) rehintClosedGates() {
 			continue
 		}
 		dropped := self.holderDroppedSinceNewestEpoch(gate.state.View, gate.repoId, groupId, now)
-		owed, signerId := self.gateOwed(gate.repoId)
+		owed, signerIds := self.gateOwed(gate.repoId)
 		if closed || dropped || owed {
-			self.hintPending(gate.state, gate.repoId, groupId, signerId, gkmConfigWriters(gate.state))
+			self.hintPending(gate.state, gate.repoId, groupId, signerIds, gkmConfigWriters(gate.state))
 		}
 		self.trackGate(gate.networkId, gate.repoId, closed, dropped, now)
 	}
@@ -1467,18 +1486,20 @@ func gkmConfigWriters(state *GkmNetworkState) []sidecar.Id {
 	return nil
 }
 
-// pending on the per-client gkm topic about a repo's group: to its writers, signerId first when it is one of them, or
-// in the directory group and the listeners repo's to signerId and the config writers (§10.6's pending changes, §10.9's
+// pending on the per-client gkm topic about a repo's group: to its writers, those of signerIds among them first, or in
+// the directory group and the listeners repo's to signerIds and the config writers (§10.6's pending changes, §10.9's
 // directory row; DESIGN-COMPUTE §26.6).
-func (self *GkmReconciler) hintPending(state *GkmNetworkState, repoId sidecar.Id, groupId sidecar.Id, signerId *sidecar.Id, configWriterIds []sidecar.Id) {
+func (self *GkmReconciler) hintPending(state *GkmNetworkState, repoId sidecar.Id, groupId sidecar.Id, signerIds []sidecar.Id, configWriterIds []sidecar.Id) {
 	recipientIds := []sidecar.Id{}
 	directory := gkmDirectoryRepo(state.View.Repo(repoId))
 	writerIds := state.View.RepoWriters(repoId)
 	if directory {
 		writerIds = configWriterIds
 	}
-	if signerId != nil && (directory || slices.Contains(writerIds, *signerId)) {
-		recipientIds = append(recipientIds, *signerId)
+	for _, signerId := range signerIds {
+		if directory || slices.Contains(writerIds, signerId) {
+			recipientIds = append(recipientIds, signerId)
+		}
 	}
 	for _, writerId := range writerIds {
 		if !slices.Contains(recipientIds, writerId) {

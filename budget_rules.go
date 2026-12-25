@@ -14,6 +14,8 @@
 //	           add budgets the broker alone counts, across devices. An agents' enclave's calls are its sponsor's spend
 //	           (§9.4), so its sponsor's rows bind them too, but for a per subject one, which is each device's own
 //	run        a Harness's or a gateway grant's budget for its run, which its holder passes
+//	own        a Harness agent's budget for a day or a month: smaller than the agent's, so the Harness holds each of its
+//	           calls in it in the device's ledger (harness_run_budget.go)
 //	grant      a gateway grant's by UTC day and month (§8.6): its own amount, and never more than its agent's budget of
 //	           that period, which is the grant's where it names no amount. A raise asked for the grant lifts its own
 //	           amount with its agent's budget, and as long. The device's alone; the broker holds the agent's
@@ -83,6 +85,9 @@ const (
 	ComputeBudgetNameNetwork = "network"
 	// A Harness's or a gateway grant's run.
 	ComputeBudgetNameRun = "run"
+	// A Harness agent's own day or month (HarnessBudget), apart from the agent budget of the same period, in which the
+	// router's check counts every charge of the agent already.
+	ComputeBudgetNameOwn = "own"
 	// A gateway grant's, over the calls made under it.
 	ComputeBudgetNameGrant = "grant"
 )
@@ -268,6 +273,18 @@ func (self *ComputeBudgetGrant) budgets(held []*ComputeBudget, raises []*Compute
 		}
 	}
 	return budgets
+}
+
+// When the period at falls in ends: its UTC day's or month's end, zero for a run's, which no time ends.
+func computeBudgetPeriodEnd(period ComputeBudgetPeriod, at time.Time) time.Time {
+	at = at.UTC()
+	switch period {
+	case ComputeBudgetPeriodDay:
+		return time.Date(at.Year(), at.Month(), at.Day()+1, 0, 0, 0, 0, time.UTC)
+	case ComputeBudgetPeriodMonth:
+		return time.Date(at.Year(), at.Month()+1, 1, 0, 0, 0, 0, time.UTC)
+	}
+	return time.Time{}
 }
 
 // The periods a policy budget row caps: day, month or both.

@@ -2,7 +2,8 @@
 
 // A local agent's workspace (DESIGN-COMPUTE §7.5, R-HARN-4, CO-6, IC-7, D-HARN-13): a temp directory the Harness makes
 // for the agent, the OS temp directory on desktops and the app's cache directory on phones (HarnessHost,
-// HARN-M11-10), removed when the agent's run ends; what is kept leaves through git push or evs_write.
+// HARN-M11-10), removed when the agent's run ends; what is kept leaves through git push or evs_write. A run whose daemon
+// or app stopped, or was cut off, has not ended: its files stay, and it is taken up again with them (reopenedWorkspace).
 //
 //   - Paths resolve beneath the workspace's root one component at a time without following a link out: the root is an
 //     os.Root, which opens each component relative to its parent and refuses a symbolic link that resolves outside, so
@@ -28,6 +29,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strings"
 	"sync"
 )
 
@@ -56,13 +58,20 @@ type harnessWorkspace struct {
 	pathLocks map[string]*sync.Mutex
 }
 
+// What a workspace's folder is named, with digits after it.
+const harnessWorkspaceNamePrefix = "ur-harness-"
+
+// Where args has its workspaces.
+func harnessWorkspaceParent(args *harnessWorkspaceArgs) string {
+	if args.Parent == "" {
+		return os.TempDir()
+	}
+	return args.Parent
+}
+
 // A fresh workspace in args.Parent.
 func newHarnessWorkspace(args *harnessWorkspaceArgs) (*harnessWorkspace, error) {
-	parent := args.Parent
-	if parent == "" {
-		parent = os.TempDir()
-	}
-	hostPath, err := os.MkdirTemp(parent, "ur-harness-")
+	hostPath, err := os.MkdirTemp(harnessWorkspaceParent(args), harnessWorkspaceNamePrefix)
 	if err != nil {
 		return nil, err
 	}
@@ -71,6 +80,45 @@ func newHarnessWorkspace(args *harnessWorkspaceArgs) (*harnessWorkspace, error) 
 		os.RemoveAll(hostPath)
 		return nil, err
 	}
+	return harnessWorkspaceOver(args, hostPath, root), nil
+}
+
+// The workspace left at hostPath by the Harness that made it, or an error where none stands there. The temporary folder
+// may be one that other accounts write to, so only a folder of a workspace's own form is taken: this account's, closed
+// to every other, and no link to another.
+func openHarnessWorkspace(args *harnessWorkspaceArgs, hostPath string) (*harnessWorkspace, error) {
+	digits, ok := strings.CutPrefix(filepath.Base(hostPath), harnessWorkspaceNamePrefix)
+	if !ok || digits == "" || strings.Trim(digits, "0123456789") != "" {
+		return nil, ErrHarnessWorkspaceRemoved
+	}
+	listed, err := os.Lstat(hostPath)
+	if err != nil {
+		return nil, err
+	}
+	if !listed.IsDir() {
+		return nil, ErrHarnessWorkspaceRemoved
+	}
+	root, err := os.OpenRoot(hostPath)
+	if err != nil {
+		return nil, err
+	}
+	// what was opened, whatever took the name's place since
+	held, err := root.Stat(".")
+	if err != nil {
+		root.Close()
+		return nil, err
+	}
+	// Windows and the like name no such account, and their temporary folder is the account's own
+	account := os.Geteuid()
+	if !os.SameFile(listed, held) || 0 <= account && (held.Mode().Perm() != 0o700 || gitStatDataOf(held).Uid != uint32(account)) {
+		root.Close()
+		return nil, ErrHarnessWorkspaceRemoved
+	}
+	return harnessWorkspaceOver(args, hostPath, root), nil
+}
+
+// A workspace over root, the folder at hostPath.
+func harnessWorkspaceOver(args *harnessWorkspaceArgs, hostPath string, root *os.Root) *harnessWorkspace {
 	return &harnessWorkspace{
 		clock:        clockOrReal(args.Clock),
 		volume:       args.volume,
@@ -78,7 +126,38 @@ func newHarnessWorkspace(args *harnessWorkspaceArgs) (*harnessWorkspace, error) 
 		root:         root,
 		capByteCount: args.CapByteCount,
 		pathLocks:    map[string]*sync.Mutex{},
-	}, nil
+	}
+}
+
+// The workspace a run is taken up again in, and whether it is the one the run left: its files as they were, where its
+// folder still stands, else a fresh one. An app's folder may have moved with the app, so a folder no longer at the path
+// recorded is looked for by its name where workspaces are now.
+func (self *Harness) reopenedWorkspace(ctx context.Context, open *harnessOpenRun, profile HarnessProfile) (*harnessWorkspace, bool, error) {
+	if open.Workspace != "" && profile == HarnessProfileLocal {
+		args := self.workspaceArgs()
+		for _, hostPath := range []string{open.Workspace, filepath.Join(harnessWorkspaceParent(args), filepath.Base(open.Workspace))} {
+			workspace, err := self.watchedWorkspace(openHarnessWorkspace(args, hostPath))
+			if err != nil {
+				continue
+			}
+			if err := workspace.rescanNames("."); err != nil {
+				// a find misses what was not read, until the next scan
+				self.log.Warningf("[harness]the names of a run's files were not all read again")
+			}
+			return workspace, true, nil
+		}
+		self.log.Infof("[harness]a run is taken up again in a fresh workspace, the one it had gone or empty")
+	}
+	workspace, err := self.agentWorkspace(ctx)
+	return workspace, false, err
+}
+
+// The path a run's record keeps to find the workspace again; empty for the agents' container's files, which are its own.
+func (self *harnessWorkspace) keptPath() string {
+	if self.container != nil {
+		return ""
+	}
+	return self.hostPath
 }
 
 // Whether its files are the agents' container's own, in the agents' image, and not a directory of its own.
@@ -99,6 +178,18 @@ func (self *harnessWorkspace) CapByteCount() int64 {
 // Removes the workspace and everything in it, as its run ends. Every later use is refused.
 func (self *harnessWorkspace) Remove() error {
 	return self.closeWorkspace(true)
+}
+
+// Ends this process's use of the workspace and leaves its files for the run, which the host's next Harness takes up
+// with them. One that holds nothing is removed.
+func (self *harnessWorkspace) leave() error {
+	if self.container != nil {
+		return self.Remove()
+	}
+	if entries, err := fs.ReadDir(self.root.FS(), "."); err == nil && len(entries) == 0 {
+		return self.Remove()
+	}
+	return self.closeWorkspace(false)
 }
 
 // Release the directory handle even when saving unsent work failed and its files must stay.

@@ -479,8 +479,8 @@ type socketShares struct {
 	failedTokens map[string]bool
 	// tokens an add is writing, which a load leaves to it
 	pendingTokens map[string]bool
-	// tokens ur share rm ended whose record kept neither the Remove nor its deletion: never served by this process,
-	// each load trying the deletion again. nil until the first
+	// tokens ur share rm ended, or an add gave up, whose record kept neither the Remove nor its deletion: never served by
+	// this process, each load trying the deletion again. nil until the first
 	unremovedTokens map[string]bool
 }
 
@@ -662,18 +662,20 @@ func (self *socketShares) load() {
 }
 
 // Reads each record not yet read, one load at a time: a live one is adopted, an ended or expired one deleted. A live
-// share whose last write was uncertain is read again, and a removed one's record deleted.
-func (self *socketShares) read() {
+// share whose last write was uncertain is read again, and a removed one's record deleted. The error is the store's, which
+// kept a record from being read for now.
+func (self *socketShares) read() error {
 	self.loadLock.Lock()
 	defer self.loadLock.Unlock()
 	ledger, err := self.openLedger()
 	if err != nil {
-		return
+		return err
 	}
 	tokens, err := ledger.tokens()
 	if err != nil {
-		return
+		return err
 	}
+	var unread error
 	nowMillis := self.clock.Now().UnixMilli()
 	for _, token := range tokens {
 		live, known, unremoved := func() (*socketShare, bool, bool) {
@@ -702,6 +704,8 @@ func (self *socketShares) read() {
 					self.failedTokens[token] = true
 				}()
 				self.log.Warningf("[share]a share record does not read, so nothing serves it: %s", err)
+			} else if !errors.Is(err, ErrSidecarStoreAbsent) {
+				unread = err
 			}
 			continue
 		}
@@ -712,10 +716,12 @@ func (self *socketShares) read() {
 		}
 		log, err := ledger.log(token)
 		if err != nil {
+			unread = err
 			continue
 		}
 		self.adopt(&socketShare{shares: self, token: token, log: log, state: state, conns: map[*SocketConn]bool{}})
 	}
+	return unread
 }
 
 // Deletes token's record, and keeps the token from every later load of this process until that has worked.
@@ -942,12 +948,13 @@ func (self *socketShares) add(ctx context.Context, params *DaemonShareAddParams)
 	share := &socketShare{shares: self, token: params.Token, log: log, state: newSocketShareState(), conns: map[*SocketConn]bool{}}
 	// the Share row guards the listen: once it is fsynced, a restart serves the share
 	if err := appendSocketShareRow(log, share.state, record); err != nil {
-		ledger.remove(params.Token)
+		// the row may be on the medium, and no link names it, so no load of this daemon takes it up
+		self.removeRecord(ledger, params.Token)
 		return nil, err
 	}
 	if err := share.listenOnce(ctx); err != nil {
 		appendSocketShareRow(log, share.state, &socketShareRemove{Millis: self.clock.Now().UnixMilli()})
-		ledger.remove(params.Token)
+		self.removeRecord(ledger, params.Token)
 		return nil, err
 	}
 	self.adopt(share)
@@ -965,11 +972,20 @@ func (self *socketShares) remove(token string) (bool, error) {
 	if !validShareToken(token) {
 		return false, ErrShareInvalid
 	}
-	share, failed, unremoved := func() (*socketShare, bool, bool) {
+	held := func() (*socketShare, bool, bool) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		return self.tokenShares[token], self.failedTokens[token], self.unremovedTokens[token]
-	}()
+	}
+	share, failed, unremoved := held()
+	if share == nil && !failed && !unremoved {
+		// A daemon that started while the store was locked has read no record, and one it does not know yet would serve
+		// from the unlock on.
+		err := self.read()
+		if share, failed, unremoved = held(); err != nil && share == nil && !failed && !unremoved {
+			return false, err
+		}
+	}
 	if share == nil {
 		if !failed && !unremoved {
 			return false, ErrShareNone
@@ -1345,6 +1361,12 @@ func (self *socketShare) recordDone(getId Id) {
 		self.holdLock.Lock()
 		defer self.holdLock.Unlock()
 		if self.ended || self.state.getIdDones[getId] {
+			return false
+		}
+		if self.failed {
+			// An earlier write may be on the medium, this very Done among them: a get resumed on a second conn sends it
+			// twice. Nothing is written until the record is read again.
+			self.owedDoneGetIds = append(self.owedDoneGetIds, getId)
 			return false
 		}
 		if err := appendSocketShareRow(self.log, self.state, &socketShareDoneRow{GetId: getId, Millis: self.shares.clock.Now().UnixMilli()}); err != nil {

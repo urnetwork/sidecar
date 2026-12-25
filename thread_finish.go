@@ -326,6 +326,12 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 			if choice.Always || covered || d.work.standing[prior.Thread] || v.Flagged || d.work.versions[prior.Thread].Flagged {
 				return ErrThreadNeedsOwner
 			}
+			if step.Target == prior.Target && step.repeats(plan.Items) {
+				// a branch's commits and its uncommitted files are two threads of one checkout, whose session merges a
+				// branch once: the sheet says that the later one waits, and is not refused for it
+				blocked(v, "", fmt.Sprintf("Other work is merged into %s first. Finish this after it", HarnessSanitizeLine(step.Target)))
+				continue
+			}
 			step.After = prior.Thread
 			step.Update = true
 			if !step.follows(prior) || !session.linkableThreadFinish(prior, *step) {

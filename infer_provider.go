@@ -128,6 +128,9 @@ type InferProviderStreamEnd struct {
 	Receipt []byte
 	// Whether the stream reached the provider's own end, rather than closing early.
 	Complete bool
+	// Whether the provider ended the answer at a token limit, the request's, the model's or its context's, rather than
+	// where the model ended it.
+	CutByLength bool
 }
 
 // A direct call's receipt to check.
