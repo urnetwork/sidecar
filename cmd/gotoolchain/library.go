@@ -179,14 +179,15 @@ func buildLibrary(libraryRoot string, moduleDirectory string, pattern string, ou
 const bridgeImportPath = "github.com/urnetwork/" + "sidecar/ur"
 
 // The package that it imports in turn, by whichever path a release gave it.
-var bridgeWirePath = regexp.MustCompile(`"github\.com/urnetwork/sidecar(/v[0-9]+)?/ur/wire"`)
+var bridgeWirePath = regexp.MustCompile(`"github\.com/urnetwork/sidecar(/v[0-9]+)?/protocol/wire"`)
 
-// Adds the bridge's two packages to the library, ur and ur/wire, from their folder in the release's source. They import
-// the standard library alone, so they are built as a module of their own, and the root's requirements stay out of it.
+// Adds the bridge's two packages to the library, ur and what it speaks to its app with, which is protocol/wire in the
+// release's source and ur/wire in the library. They import the standard library alone, so they are built as a module of their own, and the root's requirements stay out of it.
 func buildBridge(libraryRoot string, bridgeDirectory string, workDirectory string, outputDirectory string, library []manifestPackage) ([]manifestPackage, error) {
 	files := map[string][]byte{"go.mod": []byte("module " + bridgeImportPath + "\n\ngo " + strings.TrimPrefix(goVersion, "go") + "\n")}
+	folderSources := map[string]string{"": bridgeDirectory, "wire": filepath.Join(bridgeDirectory, "..", "protocol", "wire")}
 	for _, folder := range []string{"", "wire"} {
-		entries, err := os.ReadDir(filepath.Join(bridgeDirectory, folder))
+		entries, err := os.ReadDir(folderSources[folder])
 		if err != nil {
 			return nil, err
 		}
@@ -194,7 +195,7 @@ func buildBridge(libraryRoot string, bridgeDirectory string, workDirectory strin
 			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
 				continue
 			}
-			content, err := os.ReadFile(filepath.Join(bridgeDirectory, folder, entry.Name()))
+			content, err := os.ReadFile(filepath.Join(folderSources[folder], entry.Name()))
 			if err != nil {
 				return nil, err
 			}

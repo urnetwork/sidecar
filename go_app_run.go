@@ -31,7 +31,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/urnetwork/sidecar/ur/wire"
+	"github.com/urnetwork/sidecar/protocol/wire"
 )
 
 // The harness name of a Go app's own run.

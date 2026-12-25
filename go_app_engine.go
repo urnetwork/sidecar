@@ -55,7 +55,7 @@ type GoAppEngineRun struct {
 	Slow func()
 }
 
-// The app's end of the pipe between a file and its app (§58.5; its format is ur/wire's). An engine passes frames on and
+// The app's end of the pipe between a file and its app (§58.5; its format is protocol/wire's). An engine passes frames on and
 // changes none. None of the functions waits, since the first two hold the file's one thread, and none is called once
 // RunGoApp has returned.
 type GoAppPipe interface {
