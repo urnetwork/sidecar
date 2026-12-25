@@ -168,6 +168,7 @@ func (self *configRecordsReplay) takesBackRepo(next *configStateBuilder, stateme
 	self.state = configCopyState(self.state)
 	self.state.aclRows = aclRows
 	next.setAclRows(aclRows)
+	self.tookBack = true
 	return true
 }
 

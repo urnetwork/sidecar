@@ -1,8 +1,8 @@
 //go:build !ios_extension
 
 // What approving a request does, as sentences an app says in the person's language (owner decision 1161), each a note by
-// its id with no value in it: whom, where and how much stand on the lines (approval_lines.go), so that a name or an
-// address somebody else chose is never part of our sentence. ApprovalRender.Meaning says the same in the terminal, in
+// its id with no value in it but a time: whom, where and how much stand on the lines (approval_lines.go), so that a name
+// or an address somebody else chose is never part of our sentence. ApprovalRender.Meaning says the same in the terminal, in
 // one English sentence with the values in it.
 //
 // Values nothing changes. Safe for concurrent use. On every leg but the ios_extension legs, as the render is.
@@ -12,6 +12,8 @@ package sidecar
 import (
 	"encoding/hex"
 	"slices"
+	"strings"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -21,10 +23,15 @@ import (
 const (
 	// A device that waits to join the network, which is no request of the record (ApprovalAdmissionMeaning).
 	ApprovalNoteDoesAdmitDevice = "does_admit_device"
-	// A recovery that somebody started (ApprovalRecoveryMeaning): an Owner's, whose code lets one device in by itself, and
-	// anybody else's, which takes the other signatures too.
+	// A recovery that somebody started (ApprovalRecoveryMeanings): whose code it was, the reader's own or another's; what
+	// becomes of it, for an Owner's, whose code lets one device in by itself, for an Owner's that takes the other
+	// signatures too, and for anybody else's; and when its device gets in at the earliest.
+	ApprovalNoteDoesRecoverMine   = "does_recover_mine"
+	ApprovalNoteDoesRecoverAsk    = "does_recover_ask"
 	ApprovalNoteDoesRecoverOwner  = "does_recover_owner"
+	ApprovalNoteDoesRecoverCosign = "does_recover_cosign"
 	ApprovalNoteDoesRecoverSigned = "does_recover_signed"
+	ApprovalNoteDoesRecoverFrom   = "does_recover_from"
 	// The program's schedule asks, whatever the act is.
 	ApprovalNoteDoesScheduled = "does_scheduled"
 	// Mail: it is sent, an address is made, a list is left, and mail goes to a server that can't prove who it is.
@@ -93,8 +100,12 @@ const (
 // The English sentences by id.
 var approvalMeaningSentences = map[string]string{
 	ApprovalNoteDoesAdmitDevice:    "The new device gets access to your network. Approve only if it shows the same safety number.",
+	ApprovalNoteDoesRecoverMine:    "Somebody used your recovery code. If it wasn't you, it has to be stopped before the device gets in.",
+	ApprovalNoteDoesRecoverAsk:     "Somebody used this person's recovery code. Ask them in another way whether it was them.",
 	ApprovalNoteDoesRecoverOwner:   "The new device gets in three days after the recovery started, unless an Owner or another device of this person stops it.",
+	ApprovalNoteDoesRecoverCosign:  "The new device gets in once three days have passed and enough admins have signed, unless an Owner or another device of this person stops it.",
 	ApprovalNoteDoesRecoverSigned:  "The new device gets in once three days have passed and enough admins have signed, unless an Owner or an admin stops it.",
+	ApprovalNoteDoesRecoverFrom:    "The device can get in from {time}.",
 	ApprovalNoteDoesScheduled:      "The program's schedule asks for your approval here.",
 	ApprovalNoteDoesSendMail:       "Approving sends this email.",
 	ApprovalNoteDoesMailAgain:      "After this, agents can send email from this address to these addresses outside your network without asking you again, unless they have read text from outside. Approving with a computer’s unlock allows this email only.",
@@ -154,16 +165,40 @@ func ApprovalAdmissionMeaning() *ApprovalNote {
 	return approvalDoes(ApprovalNoteDoesAdmitDevice)
 }
 
-// What becomes of a recovery that nobody stops, and who can stop it (SidecarApprovalItem.StopBy and Alone, owner
-// decisions 1343 and 1355). Nil for an item that says neither, as an older daemon's does.
-func ApprovalRecoveryMeaning(stopBy string, alone bool) *ApprovalNote {
-	switch {
-	case stopBy == "owner" && alone:
-		return approvalDoes(ApprovalNoteDoesRecoverOwner)
-	case stopBy == "admin" && !alone:
-		return approvalDoes(ApprovalNoteDoesRecoverSigned)
+// What a card of kind says of the recovery it is about: whose code it was, what becomes of it, who can stop it and when
+// its device gets in at the earliest (SidecarApprovalItem.StopBy, Alone and ActivatesAfter, unix milliseconds here, 0 for
+// none; owner decisions 1343 and 1355). mine is whether the code is said to be the reader's own. None for an admission
+// that no recovery key began, and for an item from before these facts.
+func ApprovalRecoveryMeanings(kind string, stopBy string, alone bool, activatesAfterMs int64, mine bool) []*ApprovalNote {
+	notes := []*ApprovalNote{}
+	window := kind == SidecarApprovalRecoveryWindow
+	if !window && kind != SidecarApprovalAdmission {
+		return notes
 	}
-	return nil
+	if activatesAfterMs != 0 {
+		// an admission's own card stops nothing, so it tells nobody to
+		if !mine {
+			notes = append(notes, approvalDoes(ApprovalNoteDoesRecoverAsk))
+		} else if window {
+			notes = append(notes, approvalDoes(ApprovalNoteDoesRecoverMine))
+		}
+	}
+	if window {
+		switch {
+		case stopBy == SidecarStopByOwner && alone:
+			notes = append(notes, approvalDoes(ApprovalNoteDoesRecoverOwner))
+		case stopBy == SidecarStopByOwner:
+			notes = append(notes, approvalDoes(ApprovalNoteDoesRecoverCosign))
+		case stopBy == SidecarStopByAdmin && !alone:
+			notes = append(notes, approvalDoes(ApprovalNoteDoesRecoverSigned))
+		}
+	}
+	if activatesAfterMs != 0 {
+		at := &ApprovalNoteValue{Id: "time", Kind: ApprovalValueTime, Number: activatesAfterMs}
+		text := strings.ReplaceAll(approvalMeaningSentences[ApprovalNoteDoesRecoverFrom], "{time}", time.UnixMilli(activatesAfterMs).UTC().Format(time.RFC3339))
+		notes = append(notes, approvalNoteSaying(ApprovalNoteDoesRecoverFrom, text, at))
+	}
+	return notes
 }
 
 // What approving request does, the sentences in the order they are said; none for a kind whose name says it: a file.

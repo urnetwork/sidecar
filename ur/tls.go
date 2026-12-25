@@ -8,7 +8,7 @@ import (
 	"net"
 	"time"
 
-	"github.com/urnetwork/sidecar/ur/wire"
+	"github.com/urnetwork/sidecar/protocol/wire"
 )
 
 // Who may open a published name. The person sees what the program proposes and chooses.

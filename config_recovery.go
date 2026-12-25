@@ -8,6 +8,7 @@
 //	in the AdminSet                       an AuthorityProposal plus k-1 cosigns, the key counting as one of k,
 //	                                        activating at an ApiTick 72 h after the entry of its newest recovery-key
 //	                                        signature (PROPOSAL_KIND_AUTHORITY, windowed)
+//	an Owner's own, team_roles on         the same proposal and window, with no cosign (config_recovery_owner.go)
 //
 // A member whose binding a compromise cascade voided has no binding (QD-1034): nothing earlier is restored, so no key
 // of M's signs until one of M's devices outside the cascade binds a fresh code (a RecoveryBind, `ur keychain
@@ -90,6 +91,12 @@ func (self *ConfigLog) CheckTick(tick *bridge.ApiTick, timeMs int64) error {
 	if err != nil {
 		return err
 	}
+	for _, activation := range activations {
+		// readers take it in a network without the team_roles feature, so whoever appends doesn't
+		if state.lacksOwner(activation.statement) {
+			return fmt.Errorf("%w: an activation of %s", ErrConfigNeedsOwner, activation.statement.signedType)
+		}
+	}
 	// the effect too: an activation's own effect can close a proposal the same tick activates after it, which
 	// refuses the whole tick at every reader
 	return configApplyTick(newConfigStateBuilder(state, n, [sha256.Size]byte{}, timeMs), tick, activations)
@@ -106,7 +113,7 @@ const (
 	// a RecoveryVeto
 	ConfigProposalVetoed
 	// a RecoveryRebind of its subject or of a member whose key signed it, an AdminSet change, its subject's removal,
-	// or a cascade that voided the binding of a key that signed it
+	// a cascade that voided the binding of a key that signed it, or an Owner's newer recovery that let its device in
 	ConfigProposalVoided
 )
 
@@ -354,8 +361,8 @@ func (self *ConfigState) recoveryProposalKind(signer ConfigSigner, proposed *con
 // §7.9's Recovery row for a SidecarAdmit a recovery key signs or helps sign: the admission names the key's member and an
 // untagged member device. Outside the AdminSet, a plain one takes effect while self_admit is on; one completing a
 // recovery-scoped proposal needs an admission signer's device among its signers. In the AdminSet only an activation
-// admits, with k counted, the key one of them; an activation of any other member's admission is refused, since no
-// window holds one (QD-1034).
+// admits, with k counted, the key one of them, or with an Owner's own key alone (recoversAlone, which the activation
+// asked); an activation of any other member's admission is refused, since no window holds one (QD-1034).
 func (self *ConfigState) checkRecoveryAdmission(statement *configStatement, admission *configAdmission) (ConfigSigner, error) {
 	var recovery ConfigSigner
 	for _, signer := range statement.signers {
@@ -375,7 +382,7 @@ func (self *ConfigState) checkRecoveryAdmission(statement *configStatement, admi
 		if !statement.activated {
 			return ConfigSigner{}, fmt.Errorf("%w: an AdminSet member's recovery admission waits on Recovery's window", ErrConfigAuthority)
 		}
-		if !self.authorityAt(statement.signers, admission.targets(), statement.timeMs) {
+		if !statement.alone && !self.authorityAt(statement.signers, admission.targets(), statement.timeMs) {
 			return ConfigSigner{}, fmt.Errorf("%w: an AdminSet member's recovery admission without authority", ErrConfigAuthority)
 		}
 		return recovery, nil
@@ -462,9 +469,10 @@ func (self *ConfigState) PendingProposals() []*bridge.ProposalRow {
 
 // An ApiTick's activation of a proposal (§7.9's activation row) at the tick's state: open and unexpired at the tick's
 // time, held by Recovery's window, the tick at least 72 h after its newest recovery-key signature, its row's kind
-// authority with k counted, the only kind a window activates (a recovery-scoped admission completes at its cosign, and
-// the reserved restored kinds, 3 and 4, are refused: QD-1034); and its statement's rule holding at the tick. No setting
-// is read here. recovery is the log's Recovery values. Returns the statement as it takes effect there.
+// authority with k counted, or an Owner's own key alone, the only kind a window activates (a recovery-scoped admission
+// completes at its cosign, and the reserved restored kinds, 3 and 4, are refused: QD-1034); and its statement's rule
+// holding at the tick, by the threshold and the roles of then. No setting is read here. recovery is the log's Recovery
+// values. Returns the statement as it takes effect there.
 func (self *ConfigState) checkActivation(proposalId []byte, n uint64, timeMs int64, recovery *ConfigRecoverySettings) (*configStatement, error) {
 	if len(proposalId) != sha256.Size {
 		return nil, fmt.Errorf("%w: an activated id of %d bytes", ErrConfigRule, len(proposalId))
@@ -483,7 +491,8 @@ func (self *ConfigState) checkActivation(proposalId []byte, n uint64, timeMs int
 	targets, _ := configStatementTargets(self, &statement)
 	switch bridge.ProposalKind(proposal.row.GetKind()) {
 	case bridge.ProposalKind_PROPOSAL_KIND_AUTHORITY:
-		if !self.authorityAt(statement.signers, targets, timeMs) {
+		statement.alone = self.recoversAlone(proposal, timeMs)
+		if !statement.alone && !self.recoverySigned(proposal, statement.signers, targets, timeMs) {
 			return nil, fmt.Errorf("%w: an activation short of k", ErrConfigAuthority)
 		}
 	default:

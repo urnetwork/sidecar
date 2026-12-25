@@ -79,7 +79,11 @@ func testInferEngineWindowsChildren(t *testing.T, processId uint32) []uint32 {
 }
 
 func TestEngineHelperEndsWithItsStarterWindows(t *testing.T) {
-	testInferEngineEndsWithItsStarter(t, testInferEngineWindowsSelf(t))
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	testInferEngineEndsWithItsStarter(t, executable)
 }
 
 func TestEngineHelperEndsWithItsStarterWindowsBuilt(t *testing.T) {
@@ -90,24 +94,18 @@ func TestEngineHelperEndsWithItsStarterWindowsBuilt(t *testing.T) {
 	testInferEngineEndsWithItsStarter(t, helper)
 }
 
-// This test binary: a helper that never reads its input, and the starter of every helper.
-func testInferEngineWindowsSelf(t *testing.T) string {
-	t.Helper()
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return executable
-}
-
-// Starts helper through a starter, ends the starter the hard way, and waits for the helper's end.
-func testInferEngineEndsWithItsStarter(t *testing.T, path string) {
+// Starts the helper at helperPath through a starter, ends the starter the hard way, and waits for the helper's end.
+func testInferEngineEndsWithItsStarter(t *testing.T, helperPath string) {
 	t.Helper()
 	if err := inferEngineConfineAvailable(); err != nil {
 		t.Skipf("this Windows makes no AppContainer: %s", err)
 	}
-	starter := exec.Command(testInferEngineWindowsSelf(t), "-test.run=^TestInferEngineWindowsStarter$")
-	starter.Env = append(os.Environ(), testInferEngineWindowsStarterVariable+"="+path)
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	starter := exec.Command(executable, "-test.run=^TestInferEngineWindowsStarter$")
+	starter.Env = append(os.Environ(), testInferEngineWindowsStarterVariable+"="+helperPath)
 	starter.Stderr = os.Stderr
 	output, err := starter.StdoutPipe()
 	if err != nil {

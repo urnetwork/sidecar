@@ -49,10 +49,10 @@ leaktest:
 # §4.9's size gates, which build and link, so they are not part of make check. check/size_test.go
 # says what is measured: the ios_extension leg stripped, as sdk ships it, and the sidecar_http leg
 # stripped and packed; check/size_page_test.go the sidecar_page leg, ur.io's page Worker's main from the sibling
-# sdk, stripped, against the size spike's figure plus its margin (§18.10). The ios_extension leg needs
-# Xcode.
+# sdk, stripped, against the size spike's figure plus its margin (§18.10), and the programs that ur.io loads
+# beside it, each against its own. The ios_extension leg needs Xcode.
 size:
-	$(GO) test -count=1 -v -timeout $(TEST_TIMEOUT) -tags sidecar_check,sidecar_size -run '^(TestSizeGate|TestPageLegSizeGate)' ./check
+	$(GO) test -count=1 -v -timeout $(TEST_TIMEOUT) -tags sidecar_check,sidecar_size -run '^(TestSizeGate|TestPageLegSizeGate|TestPageProgramSizeGate)' ./check
 
 # §18.10's size spike for the sidecar_page leg (check/page_leg_spike_test.go): ur.io's page Worker's main
 # with the full connect client and with a C17-shaped one, unstripped and stripped, each started in Node,
@@ -83,12 +83,12 @@ index-vectors:
 GO_APPS_TOOLCHAIN ?= $(CURDIR)/build/go-apps
 GO_APPS_NATIVE ?= $(shell $(GO) env GOHOSTOS)/$(shell $(GO) env GOHOSTARCH)
 
-# Beside it, in GO_APPS_TOOLCHAIN-ur, this host's ur with the same compiler inside it (cli/ur/gotool).
+# Beside it, in GO_APPS_TOOLCHAIN-ur, this host's ur with the same compiler inside it (cli/gotool).
 GO_APPS_UR ?= $(GO_APPS_TOOLCHAIN)-ur/ur$(shell $(GO) env GOEXE)
 
 go-apps-toolchain:
 	$(GO) run ./cmd/gotoolchain build -native "$(GO_APPS_NATIVE)" -bridge ur -out "$(GO_APPS_TOOLCHAIN)"
-	$(GO) run ./cmd/gotoolchain embed -toolchain "$(GO_APPS_TOOLCHAIN)" -into cli/ur/gotool -out "$(GO_APPS_TOOLCHAIN)-ur/overlay"
+	$(GO) run ./cmd/gotoolchain embed -toolchain "$(GO_APPS_TOOLCHAIN)" -into cli/gotool -out "$(GO_APPS_TOOLCHAIN)-ur/overlay"
 	cd cli && $(GO) build -trimpath -overlay "$(abspath $(GO_APPS_TOOLCHAIN))-ur/overlay/overlay.json" -o "$(abspath $(GO_APPS_UR))" ./ur
 
 # goapp's tests with that toolchain: the native and the wasm compiler and ur give the same file (WASM-3), and Go apps run,

@@ -340,7 +340,7 @@ func (self *Sidecar) deriveDeviceRevoke(authority SidecarAuthority, identity *Si
 		if sinceTime, found := revokes.EntryTime(sinceN); found {
 			plan.SinceTime = sinceTime
 		}
-		items, err := authority.Cascade(sidecarId, sinceN)
+		items, err := sidecarAuthorityCascadeBy(authority, []Id{identity.SidecarId}, sidecarId, sinceN)
 		if err != nil {
 			return nil, err
 		}

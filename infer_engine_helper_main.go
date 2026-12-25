@@ -23,7 +23,7 @@ func InferEngineHelperMain() int {
 		fmt.Fprintf(os.Stderr, "ur-engine: %s, so it runs nothing\n", err)
 		return 1
 	}
-	in := newInferEngineInput(os.Stdin, settings.EngineStopTimeout, os.Exit)
+	in := newInferEngineInput(os.Stdin, nil, settings.EngineStopTimeout, os.Exit)
 	err = inferEngineHelperServe(context.Background(), in, os.Stdout, newInferEngineLiteRt(), inferEngineMethods, settings)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "ur-engine: %s\n", err)

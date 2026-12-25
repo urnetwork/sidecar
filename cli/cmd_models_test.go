@@ -344,7 +344,7 @@ func TestUrModelsSetNeedsTty(t *testing.T) {
 		t.Fatalf("a confirmed set: %d %s", code, output.stderr)
 	}
 	shown := tty.written.String()
-	if !strings.Contains(shown, "tee_only: off -> on") || !strings.Contains(shown, "allow: every model -> local-* chutes-*") {
+	if !strings.Contains(shown, "privacy tier "+sidecar.ModelTierNotPrivate.Words()+": on -> off") || !strings.Contains(shown, "allow: every model -> local-* chutes-*") {
 		t.Errorf("the change shown on /dev/tty: %q", shown)
 	}
 	calls, confirmed, params := stand.recorded()
@@ -433,17 +433,20 @@ func TestUrModelsSetRefusedUnderHarness(t *testing.T) {
 // The settings print as the person reads them.
 func TestUrModelsSettingsPrints(t *testing.T) {
 	stand := &testUrModelsStand{replies: map[string][]any{sidecar.DaemonMethodModelsSettings: {&sidecar.InferModelsSettings{
-		Default: "local-gemma-4-e4b-off", Allow: []string{}, TeeOnly: true, SignInMail: "withhold",
+		Default: "local-gemma-4-e4b-off", Allow: []string{}, Tiers: []sidecar.ModelTier{sidecar.ModelTierEnterprise}, TeeOnly: true, SignInMail: "withhold",
 		Harness: map[string]map[string]string{"codex": {"model": "chutes-qwen3.8-27b-tee-high"}},
 	}}}}
 	cli, output, _ := testUrModelsCli(t, stand)
 	if code := cli.main(context.Background(), []string{"ur", "models", "settings"}); code != urExitOk {
 		t.Fatal("ur models settings failed")
 	}
-	for _, want := range []string{"default: local-gemma-4-e4b-off\n", "allow: no model\n", "tee_only: on\n", "harness codex model: chutes-qwen3.8-27b-tee-high\n"} {
+	for _, want := range []string{"default: local-gemma-4-e4b-off\n", "allow: no model\n", "privacy tiers on: " + sidecar.ModelTierEnterprise.Words() + "\n", "harness codex model: chutes-qwen3.8-27b-tee-high\n"} {
 		if !strings.Contains(output.stdout.String(), want) {
 			t.Errorf("no %q in %s", want, output.stdout)
 		}
+	}
+	if strings.Contains(output.stdout.String(), "tee_only") {
+		t.Errorf("the older word for the tier shows: %s", output.stdout)
 	}
 }
 

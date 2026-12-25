@@ -4970,7 +4970,7 @@ EPC-10, which only Community's store on the network's indexer enclave needs, is 
 
 **No provider meets the contract today.** Hippius is closest: one launch-data binding, documented reports and terms away; or, by setup over SSH, a confirmation that its image takes nothing from the host and gives no later way in, and one feature: an SSH server whose report binds the installed keys, the enclave id and its own session, which needs no new register (Q-ENC-7). Lium may qualify the same way. URnetwork asks Hippius, Lium and Cathedral, the three CO-28 chose, for EPC-1 and EPC-2 now, with the gamma relationship as the opening, and Hippius and Cathedral for the launch-data binding above all, which lets each member's device check an indexer incarnation's payload itself, where setup over SSH has members take its sponsor's word (11.10, Q-ENC-9), and, for the indexer role, a placement the broker does not choose (11.10), and a volume that outlives a VM, reattached to the next, which Community's store on the indexer enclave needs (11.9); none documents EPC-9's kernel cadence yet, which each gate asks; G-PROV-hippius (§4.7) is the contract. Until a provider passes, the enclave stack is built and tested against a **reference provider** in two parts: Google Cloud's Confidential VMs with Intel TDX (C3), where URnetwork boots its own image, measured into TDX's registers, B bound through the report data (11.7); and an AMD SEV-SNP host URnetwork runs itself, with its own firmware and KVM, since Google's SEV-SNP VMs (N2D) measure only Google's firmware at launch, keep the rest in a vTPM Google controls and document no `HOST_DATA` a customer sets, so they would exercise none of the SEV-SNP paths Hippius and Cathedral need: the whole image measured at launch, `HOST_DATA`, an SVSM vTPM's PCR, and setup over SSH through an emulated provider channel. The reference provider meets EPC-1 to EPC-6 but not EPC-7, so it serves development, CI and staging only, never a user (CO-21); the attested broker path, including an attested indexer, waits for a Bittensor provider that passes. The production policy (§5.4) lists none of the reference provider's profiles and the production catalog none of its shapes, so a user's device refuses its evidence and no network is offered it; its adapter runs in development, CI and staging, against a test policy only their builds trust. Until one passes, the only launch options are the person’s own cloud and the disclosed Cathedral rooms above. An always-on device can also index mail (DESIGN §15.6). A pilot on Hippius may run before its gate for URnetwork's own testing of the adapter, billing and gamma path, holding no user's keys or data, since without EPC-1 its miner could rewrite the bootstrap.
 
-**The person's own cloud** ([owner decision 817](DESIGN.md#od-817)). On every tier, Community's included, the apps' cloud wizard creates enclaves of both kinds, the network's indexer enclave and members' agents' enclaves, as confidential VMs in the person's own Google Cloud project or AWS account, billed there and never through the compute balance (§9.6), beside the plain cloud indexer, a VM with a persistent disk running `ur daemon`, which is DESIGN §3.6's VPS the person runs and no enclave; on Community the two indexer kinds may also hold the network's store on their persistent disks (owner decision 816). It is also what a free network is offered in place of a cloud computer rented from URnetwork: such a network keeps its own log, so our server can't check the approval that one needs, and the page says so ([owner decision 1213](DESIGN.md#od-1213), the lead's; not built yet, 2026-12-24). The person's cloud is a provider kind of its own beside CO-28's: no broker takes part, URnetwork rents nothing and takes no margin, so E5 to E7, EPC-7 and EPC-8 do not apply, and its gate is the evidence every enclave passes, a device verifying the TEE's report and its binding to the published image before admitting it (§5, 11.7). The two adapters, checked against each cloud's documentation on 2026-12-01:
+**The person's own cloud** ([owner decision 817](DESIGN.md#od-817)). On every tier, Community's included, the apps' cloud wizard creates enclaves of both kinds, the network's indexer enclave and members' agents' enclaves, as confidential VMs in the person's own Google Cloud project or AWS account, billed there and never through the compute balance (§9.6), beside the plain cloud indexer, a VM with a persistent disk running `ur daemon`, which is DESIGN §3.6's VPS the person runs and no enclave; on Community the two indexer kinds may also hold the network's store on their persistent disks (owner decision 816). It is also what a free network is offered in place of a cloud computer rented from URnetwork: such a network keeps its own log, so our server can't check the approval that one needs, and the page says so ([owner decision 1213](DESIGN.md#od-1213), the lead's; written in the core, its test not run yet, 2026-12-25). The device refuses with `own_storage` before any seller is asked, and says that one in the person's own Google Cloud or AWS account can be set up in the app. The person's cloud is a provider kind of its own beside CO-28's: no broker takes part, URnetwork rents nothing and takes no margin, so E5 to E7, EPC-7 and EPC-8 do not apply, and its gate is the evidence every enclave passes, a device verifying the TEE's report and its binding to the published image before admitting it (§5, 11.7). The two adapters, checked against each cloud's documentation on 2026-12-01:
 
 | | Google Cloud | AWS |
 |---|---|---|
@@ -6623,6 +6623,8 @@ The implicit document (DESIGN §8.5) gains, each rule once its network turns its
 | Where | What |
 |---|---|
 | The router and the gateway (device) | model allowed, budget left, assurance floor, attestation (§5), and the network's stopped and paused direct providers (§44.6, §44.7) |
+| The enclave client (device) | in a network that keeps its own log, no cloud computer rented from URnetwork: `own_storage`, before any seller is asked. One in the person's own Google Cloud or AWS goes on (11.3; [owner decision 1213](DESIGN.md#od-1213); written, 2026-12-25) |
+| The router, the gateway and the broker | the privacy tiers left on: the device by the person's and the network's, the broker by the network's (§59.5) |
 | `POST /sidecar/cloud-invite` (QD-2030) | Verify the active `strict_exp` client bearer and a fresh DPoP proof from the current bound ClientKey. Derive network, user, member, device and client from the session. Check live ownership and own-device role. Refuse child, forwarding-only, tagged, ephemeral or guest credentials, stale or replayed proofs, alternate identities, tags, use counts, preapproval and all extra fields. |
 | `Sidecar.Authorize` (device) | 16.3's kinds |
 | The safety classifier (device; an enclave's daemon) | `auto_ok` and the verdict for taint-driven approvals of kinds 23-27 (§27.9) |
@@ -12866,7 +12868,9 @@ repos     AGENTS.md at the root of a repo or worktree the agent works in, or CLA
           most 8 KiB, read when the agent first touches the repo, as Codex and Claude Code read them; trusted
           only when every version of the file came from the member's devices or untainted runs, by the
           provenance evs_read reads (§7.8), and otherwise read between untrusted-data markers, tainting the run
-          as any untrusted read does, so a file in a repo never instructs a run the person didn't
+          as any untrusted read does, so a file in a repo never instructs a run the person didn't; the
+          repo's own skills are named under it, between the same markers and trusted by the same rule
+          (DESIGN.md owner decision 1361; being written, 2026-12-25)
 preferences §31.12's memory gains a third kind: a correction the person made, or an approach they confirmed, in a
           line, with why and how to apply it, at most 600 B; the agent writes one with `memory_note(text, why,
           how, source)`, naming the person's message it comes from, and only in an untainted run, so no planted
@@ -21217,7 +21221,7 @@ Pro bought in another store keeps renewing there. Once the tier's payment is cre
 - **Who pays.** The network whose device makes the request, as §20.6 has it; a Team's from its shared transfer balance.
 - **Not counted twice.** A local island's traffic stays on §20.6's first row, network transfer between devices; only the hosted store's HTTPS transfer counts here, and the `storage` charge counts the bytes at rest, never the transfer.
 
-**What a plan includes** ([owner decision 1341](DESIGN.md#od-1341), the owner's own; being built, 2026-12-25). Pro includes 10 GB of storage with us, and a Team 10 GB for each paid seat in one pool, so a Team's first three seats bring 30 GB. Included bytes need no credit: the hourly charge and the retention reserve count only what a network holds above them, live and retained. So a new Team without credit keeps taking mail and files until its pool is full. The compute plans' grants pay for storage as for anything else, and Compute Mini's $5 holds about 100 GB a month if no model spends it (Q-TIER-21).
+**What a plan includes** ([owner decision 1341](DESIGN.md#od-1341), the owner's own; being built, 2026-12-25). Pro includes 10 GB of storage with us, and a Team 10 GB for each paid seat in one pool, so a Team's first three seats bring 30 GB. Included bytes need no credit: the hourly charge and the retention reserve count only what a network holds above them, live and retained. So a new Team without credit keeps taking mail and files until its pool is full. Every compute plan includes UR Pro and so the 10 GB; above them its grant pays for storage as for anything else, and Compute Mini's $5 holds about 100 GB a month if no model spends it (Q-TIER-21). A Pro network's storage stays on its own devices, free, until the person moves it, which needs no Team. When a plan ends nothing is deleted for as long as the network can't move its storage home; once it can, 48.11's 30 days apply again ([owner decision 1203](DESIGN.md#od-1203)). 256 MiB stay free, and above that new files are refused until there is credit ([owner decision 1365](DESIGN.md#od-1365), the lead's).
 
 - **Not settled yet:** whether a compute plan, which includes Pro, has Pro's 10 GB too; whether a Pro network's storage stays on the person's own devices until they move it; and how long the included bytes are kept once the plan ends.
 
@@ -21652,7 +21656,7 @@ A charge’s kinds gain 7, `storage` (48.11), and 8, `x402_topup` (§9.6, QD-190
 
 **Q-TIER-20.** Does 0.05 credits a GB-month, the owner's price (CO-126), cover what a GB stored costs? *Options:* (a) compute the cost per GB stored from §19.6's hardware before launch, and bring the owner any shortfall; (b) take owner decision 122's cost per usable TB as the cost. *Answer:* (a): DESIGN §20.15 finds (b) understates the cost, recovering only about 60% of it, since about 310 of 512 TB hold data. The price itself is the owner's. *Decider:* owner, the price decided (CO-126), and the check decided 2026-12-15 (CO-129): "Check before launch (Recommended)".
 
-**Q-TIER-21.** Does a compute plan include any GB? *Options:* (a) none: storage draws the month's compute like everything else; (b) a number of GB in each plan. *Answer:* (a): Compute Mini's $5 holds about 100 GB if no model spends it, and the person chooses. *Decider:* owner, decided 2026-12-15 (CO-129): "No included GB (Recommended)". **Changed 2026-12-25 for Pro and Team** ([owner decision 1341](DESIGN.md#od-1341)): 10 GB, and 10 GB a paid seat.
+**Q-TIER-21.** Does a compute plan include any GB? *Options:* (a) none: storage draws the month's compute like everything else; (b) a number of GB in each plan. *Answer:* (a): Compute Mini's $5 holds about 100 GB if no model spends it, and the person chooses. *Decider:* owner, decided 2026-12-15 (CO-129): "No included GB (Recommended)". **Changed 2026-12-25 for Pro and Team** ([owner decision 1341](DESIGN.md#od-1341)): 10 GB, and 10 GB a paid seat. Every compute plan includes UR Pro and so its 10 GB ([owner decision 1365](DESIGN.md#od-1365)).
 
 **Q-TIER-22.** What happens to hosted storage when the balance runs out? *Options:* (a) read-only at suspension, the person asked to add credits or move to local islands with owner decision 816's wizard, deleted only 60 days later after warnings at 30, 7 and 1 days; (b) the same, deleted 30 days later; (c) deleted at the grace's end. *Answer:* (b), **decided by the owner 2026-12-15 (CO-129)**: "Read-only, delete after 30 days". The draft recommended (a). Storage goes read-only at suspension, the wizard offered, and is deleted 30 days later, after warnings at 14, 7 and 1 days (48.11). *Decider:* owner, decided (CO-129). **Since 2026-12-24 ([owner decision 1203](DESIGN.md#od-1203), the lead's):** nothing is deleted while the network can't move its storage home.
 
@@ -22437,8 +22441,9 @@ gone       a worktree that is no longer there stays registered for 30 days. An a
            forgotten at once, but for the last one of a store no mount serves, which waits the 30 days too
            (Q-JJ-10). The emptied store stays as a small bare directory
 checked    every pack is read back before a loose object or an older pack goes
-drop       an executed DROP leaves the store alone, also where live history has the same bytes. A drop is made
-           only on a file-mode ref (DESIGN §11.7), which the store does not hold
+drop       an executed DROP leaves the store alone, also where live history has the same bytes (DESIGN.md owner
+           decision 1373). A drop is made only on a file-mode ref (DESIGN §11.7), which the store does not hold. For
+           a secret that was committed to git, the app says that it has to be changed
 redact     a redaction (§37) leaves it alone too: it never rewrites git history, and its result is to
            say so (§37.10)
 ```
@@ -24044,15 +24049,16 @@ copy        the release build copies cmd/compile, cmd/link and the internal pack
             script and checked by hash, never edited by hand
 changes     each is a small patch kept beside the script: flags reset for each tool, since the linker's
             start-up claims names the compiler uses; and the runtime's idle and timer hooks (58.5)
-ur          native, linked into `ur` (Q-WASM-9): `ur` starts itself again with a hidden command, so that each
-            call has a process of its own, since both tools keep global state and end by exiting. The flag
-            names that the linker claims as a program starts stay away from `ur`'s own; `ur`'s size and start
-            time are measured with and without it
+ur          native, linked into a release's `ur` (Q-WASM-9): `ur` starts itself again with a hidden command, so
+            that each call has a process of its own, since both tools keep global state and end by exiting. The
+            library is inside `ur` too, so nothing lies beside it for Go apps. The `ur` in an enclave has
+            neither, since Go is never built there, and `ur go build` says so (DESIGN.md owner decision 1366).
+            `ur`'s size and start time are measured with and without it; no test has run, 2026-12-25
 desktops    the Windows and Linux apps, which ship no `ur` (DESIGN.md owner decision 1352): the toolchain as wasm, inside the app, which starts no compiler program
 phones      the toolchain as wasm, in a hidden web view of its own (58.4)
 ur.io       the toolchain as wasm, in a Worker of its own, downloaded at the first build, after asking, never part of
             sidecar.wasm, which is over its size goal already (D-SDK-19)
-library     prebuilt, in the app's own files on desktops and phones, and a download on ur.io; only the
+library     prebuilt, inside `ur`, in the app's own files on desktops and phones, and a download on ur.io; only the
             packages a build needs are opened
 driver      ours, from go/build and golang.org/x/mod: it picks files, reads go.mod, orders the packages and
             calls the two tools; the `go` command isn't used, since it starts processes
@@ -24254,7 +24260,7 @@ Decided by the owner (CO-197): a Go app is a caller of its own, neither the pers
 
 - **Apple.** Guideline 2.5.2 says apps may not "download, install, or execute code which introduces or changes features or functionality of the app", and makes an exception "in limited circumstances" for apps that teach, develop or test code, if the source is "completely viewable and editable by the user". 4.7 allows some software not in the binary, naming HTML5 and JavaScript mini apps and plug-ins, with rules on moderation, an index and native APIs. Neither names wasm.
 - **So at first** a phone runs only what the person or their agents built, with the source always open to view and edit, and no gallery or share link (Q-WASM-4).
-- **Nobody asks App Review first.** Asked how Go apps go into the iPhone app, the owner decided on 2026-12-24: "Submit without asking" ([owner decision 1193](DESIGN.md#od-1193)). The answer of the same day to Q-WASM-15 says it again: "Don't ask first" (CO-209). So this release's iPhone app carries them, and App Review sees them in it. They have a build switch of their own on iPhone and iPad (being built, 2026-12-25): with it off there's no build, run or page for them there, and the rest of the app is unchanged. A refusal then holds up Go apps on iPhone alone, and not the release.
+- **Nobody asks App Review first.** Asked how Go apps go into the iPhone app, the owner decided on 2026-12-24: "Submit without asking" ([owner decision 1193](DESIGN.md#od-1193)). The answer of the same day to Q-WASM-15 says it again: "Don't ask first" (CO-209). So this release's iPhone app carries them, and App Review sees them in it. They have a build switch of their own on iPhone and iPad (being built, 2026-12-25): with it off there's no build, run or page for them there, and the rest of the app is unchanged. A refusal then holds up Go apps on iPhone alone, and not the release. An approval that another device asks for keeps its whole text there too, the words "Go app" included ([owner decision 1362](DESIGN.md#od-1362)).
 - **Google Play** bars downloaded executable code, but not "code that runs in a virtual machine or an interpreter".
 
 ### 58.10 Alternatives considered
@@ -24304,7 +24310,7 @@ Decided by the owner (CO-197): a Go app is a caller of its own, neither the pers
 - **Q-WASM-6. Do Go apps get a screen in the app?** *Options:* (a) not at first: text, files, and pages they publish; (b) their own page shown in the app, from the first version. *Answer:* (a). It also keeps the first Apple review simpler. *Decider:* owner, decided 2026-12-24 (CO-198). The list of a person's Go apps is on the Programs page, as a second group below the programs ([owner decision 1201](DESIGN.md#od-1201)); its pages are DESIGN-UI.md's T73 to T77.
 - **Q-WASM-7. Where do modules come from?** *Options:* (a) Go's public proxy and checksum database, fetched through URnetwork's network; (b) only modules the person has put in EVS. *Answer:* (a), kept in EVS after the first fetch. The proxy sees module names and an exit's address, not the person's. *Decider:* owner, decided 2026-12-24 (CO-209).
 - **Q-WASM-8. Does the library ship prebuilt or as source?** *Answer:* prebuilt, 21 MB with xz. Source is 7 MB, but building all of it took 28 s of CPU on the test Mac. *Decider:* owner, decided 2026-12-24 (CO-209).
-- **Q-WASM-9. Is the desktop compiler inside `ur`, or a file beside it?** *Answer:* inside `ur`, so there is one file to install and nothing to go missing. It adds 21 MB to every copy of `ur`, enclaves' included. Beside it was recommended, for that reason. *Decider:* owner, decided 2026-12-24 (CO-209).
+- **Q-WASM-9. Is the desktop compiler inside `ur`, or a file beside it?** *Answer:* inside `ur`, so there is one file to install and nothing to go missing. Beside it was recommended, since inside it adds to the size of every copy of `ur`. What is built: a release's `ur` has the compiler and the library inside it. The `ur` in an enclave has neither, since Go is never built there, and `ur go build` says so ([owner decision 1366](DESIGN.md#od-1366), the lead's). *Decider:* owner, decided 2026-12-24 (CO-209).
 - **Q-WASM-10. Is an app told of its own writes?** *Options:* (a) no, unless it asks; (b) yes, marked as its own. *Answer:* (b). What follows a folder is a device, and there can be many writers and readers in one. (a) was recommended, since a handler that writes to the folder it follows can set itself off for ever, each turn a signed push. The mark, `ur.SkipOwn` and EVS's push limits answer that. *Decider:* owner, decided 2026-12-24 (CO-210).
 - **Q-WASM-11. Who remembers where an app left off?** *Options:* (a) the app, by keeping `ev.Version` and passing `Since`; (b) the host, for each file's hash. *Answer:* (a). Only the app knows when it has finished with a change, and a rebuilt file has a new hash. *Decider:* owner, decided 2026-12-24 (CO-209).
 - **Q-WASM-12. When does a process's sidecar join the network?** *Options:* (a) at its first call that needs it; (b) as it starts. *Answer:* (a). A Go app that only computes then makes no device on the servers and works offline. The first call takes longer, by a sign-up and an admission. *Decider:* owner, decided 2026-12-24 (CO-209).
@@ -24352,7 +24358,7 @@ Decided by the owner (CO-197): a Go app is a caller of its own, neither the pers
 - **It replaces** the prompt before a model without a TEE, the one before a run is sent to an attached harness, each enclave provider's own, web search's, and the network setting that kept mail from Chutes.
 - **Version 1 has all of it.** Remote models that earn "Enterprise privacy" follow in the third pass.
 
-**State.** All of it is being built, and no released app has any of it (2026-12-25). It is part of version 1 and holds the first release ([owner decision 1301](DESIGN.md#od-1301), [owner decision 1303](DESIGN.md#od-1303)), all but 59.7, which is the third pass's. The two older settings it retires stay in force until the pills, the page and the switches exist together, since taking a prompt away before them would send data with neither.
+**State.** The core, the server's broker and `ur` have it; the apps' part is being built, the tests run with the release's one batch, and no released app has any of it (2026-12-25). It is part of version 1 and holds the first release ([owner decision 1301](DESIGN.md#od-1301), [owner decision 1303](DESIGN.md#od-1303)), all but 59.7, which is the third pass's. The two older settings it retires stay in force until the pills, the page and the switches exist together, since taking a prompt away before them would send data with neither.
 
 **Its earlier numbers.** The design was handed over as §56 of its own, with CO-196 to CO-201 and T73. Those numbers mean other work here ([DESIGN-THIRD-PASS.md](DESIGN-THIRD-PASS.md#8-private-model-tiers) has the table). [MODEL-TIERS-HANDOFF.md](MODEL-TIERS-HANDOFF.md) is the implementer's note.
 
@@ -24383,6 +24389,8 @@ pill(model or enclave):
 - **A provider's pill** is the best its models or machines can have today. Where they differ, each model's own pill rules.
 - **The labels `A1`, `A2`, `AP` and `none` and the holder stay** in the detail behind a tap, in the record, and in `--json`.
 - **A person's own provider key (§56)** gives "Not private", by the last line of the rule: whoever runs that address reads what it is sent, and the device can't check it. That holds for an address of the person's own too, since sidecar can't tell what stands behind it.
+- **As built (2026-12-25).** The policy's lines are `tiers: [{id, tier, name, since_ms}]`, keyed by the company's disclosure. They and the page's text, the disclosure `models:tiers`, come together or not at all. A company that has no line is Not private. Only a provider with a TEE label, a local model or an enclave may have a higher line, and a policy that says otherwise is refused. Under a policy from before the page, the earlier prompts ask as they did.
+- **What the device's check gives.** A model shows Enterprise privacy only at A2, its code measured and its holder known. An enclave shows it at A1 or A2. So a computer in the person's own Google Cloud (Intel TDX, A1) has Enterprise privacy, and one in their own AWS (AMD, AP) and Cathedral's have Privacy light.
 
 ### 59.3 Where the pills show
 
@@ -24397,6 +24405,8 @@ pill(model or enclave):
 | ur.io's price list and products page | On each model and seller |
 
 The words are always in the pill, so its color is never the only sign. Enterprise privacy is green, Privacy light has a pale outline, Not private a grey one.
+
+`GET /compute/tiers` carries the same for ur.io: `privacy_tiers`, with the page's version, revision and words in each language and every company with its tier, a `tier` on each price, and `search_tier` (built, 2026-12-25).
 
 ### 59.4 The page: "Model privacy" (T86)
 
@@ -24420,7 +24430,7 @@ The words are always in the pill, so its color is never the only sign. Enterpris
 
 - **When it shows.** Once, before the first use of a model or an enclave that isn't on the person's own device. Local models never bring it up. Turning a switch off there works at once.
 - **Continue is the permission,** for every tier left on, and for mail, calendars, files and connected services alike. It is kept once in the person's vault, as `compute.disclosures` is, so no other device of theirs asks.
-- **The companies are named and live,** from the signed policy, in the six languages. Each opens its full disclosure, which stays as §2.8 has it.
+- **The companies are named and live,** from the signed policy, in the six languages. Each opens its full disclosure, which stays as §2.8 has it. In the signed text the title is the disclosure's summary, Enterprise privacy its one line under Private, and Privacy light, Not private and what a model reads its three lines under Exposed. A connected plan or provider key still shows its own text as it is connected. A call then needs that text and the page accepted, at whatever version, and asks nothing of its own.
 - **The same page** is in Settings › Models, at `ur models tiers`, and on ur.io as a page with the switches left out, all from one text.
 - **Where nobody can see it,** the run waits with "Needs you", or a command without a terminal answers `disclosure_required`, once. An enclave's runs use their sponsor's answer, and tagged sidecars the network's.
 - **What comes later doesn't ask.** A new provider joins its tier with a "New" mark on the page. A provider that drops to a lower pill shows it at once, and stops being used if that tier is off. Only if we weaken what a pill itself means is the page shown again.
@@ -24432,8 +24442,8 @@ The words are always in the pill, so its color is never the only sign. Enterpris
 ```
 
 - **For a person,** in their `models` key, on all their devices. At least one stays on. Only they can write it, as the rest of that key.
-- **For a network,** in its `compute` block. An admin's choice limits every member, who can only narrow it. A switch an admin turned off is greyed, with who set it.
-- **What off does.** The tier's models leave the picker's list, under "2 tiers are off". No run, child, schedule, program, mentor, reviewer or alternate uses one. An enclave of that tier can't be made, and one that already exists is marked and gets no new work until the person decides.
+- **For a network,** in its `compute` block. An admin's choice limits every member, who can only narrow it. A switch an admin turned off is greyed, with who set it. It is `tiers` there too, and reaches the broker as `AclComputeRows.tiers`. Left out it means all three, and a word that a reader doesn't know allows nothing. The broker holds direct calls, protected models, web search and new Cathedral machines to it by itself.
+- **What off does.** The tier's models leave the picker's list, under "2 tiers are off". No run, child, schedule, program, mentor, reviewer or alternate uses one. An enclave of that tier can't be made, and one that already exists is marked and gets no new work until the person decides. A model is refused as `model_refused` with the reason `tier`, a search with the same reason. An enclave that already runs goes on running, but gets no new prompt, start, child, program or mailbox grant. The prompts, `ur install` and MCP say "Not private is off" where they said "TEE only is on".
 - **A run whose model's tier goes off** stops before its next call and asks for another model. It never moves to another tier by itself.
 - **Not private off** is today's "TEE only", all of it: no plan, and nothing handed to a connected harness (§47.6). `tee_only` is read as that, and the switch replaces it.
 - **Web search follows its provider's pill.** With "Not private" off there is none, until a search provider earns a higher one, and an agent that needs it is told why. Reading a page (§22) is not a provider's search and goes on.
@@ -24455,7 +24465,7 @@ The words are always in the pill, so its color is never the only sign. Enterpris
 
 **Mail on an indexer enclave.** A member's first mailbox grant (§11.10) stays an act of its own. It names the enclave, its seller, its pill and who could read the mail, and doesn't ask a second time about the provider.
 
-**The EEA and the UK.** A network billed there still can't use a machine whose holder isn't named until counsel answers, unless its Owner allows it (`anonymous_eu`, CO-116). There, Privacy light's switch shows why Chutes is off.
+**The EEA and the UK.** A network billed there still can't use a machine whose holder isn't named until counsel answers, unless its Owner allows it (`anonymous_eu`, CO-116). There, Privacy light's switch shows why Chutes is off. No server says yet where a network is billed. The code can't yet record an Owner's exception either. Until both exist, every network counts as billed there, and Chutes is off for all of them (2026-12-25).
 
 **Passwords and keys** never go to any model: it sees a stand-in (§37).
 
@@ -25886,7 +25896,7 @@ Every Q- item, 707 in all, each answered (CO-14). An answer stands as the design
 | Q-TIER-18 | §48 | What does the products page show? | (a), decided by the owner (CO-129, "As in the mock (Recommended)"): the six plans in one lineup with a comparison table, What credits buy, credits, pay as you go and a Team's shared balance. | owner, decided (CO-129) |
 | Q-TIER-19 | §48 | When is it built? | (a), decided by the owner (CO-129, "Before the merge (Recommended)"): with M9, M12a, M13a and M14. | owner, decided (CO-129) |
 | Q-TIER-20 | §48 | Does 0.05 credits a GB-month cover what a GB stored costs? | (a), decided by the owner (CO-129, "Check before launch (Recommended)"): computed from §19.6's hardware before launch, any shortfall brought to the owner; the price is the owner's (CO-126). | owner, decided (CO-126, CO-129) |
-| Q-TIER-21 | §48 | Does a compute plan include any GB? | (a), decided by the owner (CO-129, "No included GB (Recommended)"): none; storage draws the month's compute. Changed for Pro and Team by [owner decision 1341](DESIGN.md#od-1341): 10 GB, and 10 GB a paid seat | owner, decided (CO-129) |
+| Q-TIER-21 | §48 | Does a compute plan include any GB? | (a), decided by the owner (CO-129, "No included GB (Recommended)"): none; storage draws the month's compute. Changed for Pro and Team by [owner decision 1341](DESIGN.md#od-1341): 10 GB, and 10 GB a paid seat; every compute plan has Pro's 10 GB ([owner decision 1365](DESIGN.md#od-1365)) | owner, decided (CO-129) |
 | Q-TIER-22 | §48 | What happens to hosted storage when the balance runs out? | (b), decided by the owner (CO-129, "Read-only, delete after 30 days"): read-only at suspension, deleted 30 days later after warnings at 14, 7 and 1 days, the wizard to local islands offered; nothing is deleted while the network can't move its storage home ([owner decision 1203](DESIGN.md#od-1203)). | owner, decided (CO-129) |
 | Q-TIER-23 | §48 | Is storage charged on what is stored or what is provisioned? | (a), decided by the owner (CO-129): logical stored bytes, hourly, as charge kind 7, `storage`; and its transfer in and out on the transfer balance. | owner, decided (CO-129) |
 | Q-TIER-24 | §48 | Should the encryption note change? | (c), decided by the owner (CO-129): "All plans include end-to-end encryption, so that your traffic/data/prompts/work stay private to only you."; the audit link stays separate and scoped (Q-OB-29). | owner, decided (CO-129) |
@@ -25984,7 +25994,7 @@ Every Q- item, 707 in all, each answered (CO-14). An answer stands as the design
 | Q-WASM-6 | §58 | Do Go apps get a screen in the app? | (a): not at first. They have text, files, and pages they publish. | owner, decided (CO-198) |
 | Q-WASM-7 | §58 | Where do modules come from? | (a): Go's public proxy and checksum database, fetched through URnetwork's network, and kept in EVS after the first fetch. | owner, decided (CO-209) |
 | Q-WASM-8 | §58 | Does the library ship prebuilt or as source? | Prebuilt, 21 MB with xz. | owner, decided (CO-209) |
-| Q-WASM-9 | §58 | Is the desktop compiler inside `ur`, or a file beside it? | Inside `ur`. | owner, decided (CO-209) |
+| Q-WASM-9 | §58 | Is the desktop compiler inside `ur`, or a file beside it? | Inside `ur`, with the library; the `ur` in an enclave has neither. | owner, decided (CO-209) |
 | Q-WASM-10 | §58 | Is an app told of its own writes? | (b): yes, marked as its own; `ur.SkipOwn` leaves them out. | owner, decided (CO-210) |
 | Q-WASM-11 | §58 | Who remembers where an app left off? | (a): the app, by keeping the version that it has handled. | owner, decided (CO-209) |
 | Q-WASM-12 | §58 | When does a process's sidecar join the network? | (a): at its first call that needs it. | owner, decided (CO-209) |

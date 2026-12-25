@@ -1,3 +1,5 @@
+//go:build !smtpproof_part
+
 package smtpproof
 
 import (

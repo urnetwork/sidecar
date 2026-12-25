@@ -430,6 +430,7 @@ func (self *Sidecar) setMemberEvsHooks(args *EvsClientArgs) {
 	args.QueueFirst = self.postQueuedRevocations
 	args.RegisterStatus = self.RegisterStorageStatusSource
 	args.CacheCap = self.storageCacheCap
+	args.Metered = self.meteredForMoves
 }
 
 // Has the evs component's client take the cache cap in force, evicting at once what a lower one has no room for. Found by

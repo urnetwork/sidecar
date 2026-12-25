@@ -84,7 +84,7 @@ func (self *storageServiceGateEngines) build(host *sidecar.ServiceHost) (sidecar
 }
 
 // A held store with its network's base 1, over such engines.
-func openStorageServiceGateWorld(t *testing.T, source *storageServiceGateSource) (*storageServiceTestWorld, *sidecar.StorageService, *storageServiceGateEngines, *sidecartest.ConfigLogSuiteWorld) {
+func openStorageServiceGateWorld(t *testing.T, source *storageServiceGateSource, changes ...func(args *sidecar.StorageServiceArgs)) (*storageServiceTestWorld, *sidecar.StorageService, *storageServiceGateEngines, *sidecartest.ConfigLogSuiteWorld) {
 	t.Helper()
 	world := newStorageServiceTestWorld()
 	log := sidecartest.NewConfigLogSuiteWorldFor(t.Context(), nil, world.networkId, sidecar.NewId(), sidecar.NewId())
@@ -93,6 +93,9 @@ func openStorageServiceGateWorld(t *testing.T, source *storageServiceGateSource)
 	engines := &storageServiceGateEngines{source: source}
 	args := world.args(&engines.storageServiceTestEngines)
 	args.Engines = engines.build
+	for _, change := range changes {
+		change(args)
+	}
 	service, err := sidecar.OpenStorageService(args)
 	if err != nil {
 		t.Fatal(err)

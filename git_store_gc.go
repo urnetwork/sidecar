@@ -18,8 +18,8 @@
 //	          stands of it stays, and the fetch brings the rest. What is unreached goes
 //	          once its file is older than StorePruneAge, as git's own does, which is stock git's grace too
 //	graph     git's commit-graph is written again where packs newer than it hold enough (git_commit_graph.go)
-//	lent      while a clone that stock git or jj made borrows the store (evs_local_lend.go), nothing is taken: what such a
-//	          clone still reads can't be told
+//	lent      while a clone that stock git or jj made borrows the store (evs_local_lend.go), or is gone and not yet
+//	          forgotten, nothing is taken: what such a clone still reads can't be told
 //	forget    a worktree whose directory is gone, or holds another, stays registered StoreForgetAge from when a
 //	          command or an upkeep last found it, its tips roots as before; an agent's own workspace is forgotten at
 //	          once, but for the last worktree of a store no mount serves, so a repo used again within StoreForgetAge is
@@ -737,6 +737,8 @@ func (self *GitStore) reached(ctx context.Context, result *gitStoreUpkeepResult)
 	for at, id := range gone {
 		waits := !worktrees[id].Temporary || at == 0 && !used
 		if waits && self.seenLately(worktrees[id]) || self.awaited(worktrees[id]) {
+			// a clone that stock git made registers no tips, and its disk may only be away
+			lent = lent || worktrees[id].Stock
 			continue
 		}
 		if err := self.forget(id); err != nil {

@@ -117,9 +117,12 @@ type sidecarApprovalRecord struct {
 	// the proof of the invite an invited person's first device joins by
 	Join *sidecarMemberJoinProof `json:"join,omitempty"`
 	// an admission proposal's, from the verified state at each read (openApprovals), never kept: the signatures that
-	// count so far, and whether this device's member's is one
-	signatureCount int
-	signed         bool
+	// count so far, how many it takes, whether this device's member's is one, and when the window began that a recovery
+	// key's waits out
+	signatureCount   int
+	signaturesNeeded int
+	signed           bool
+	windowTimeMs     int64
 }
 
 // The persisted record.
@@ -219,7 +222,9 @@ func (self *Sidecar) wakeForAdmittedStartOver(authority SidecarAuthority) {
 
 // Whether authority's log shows this device admitted by an act of the network's, and not only by having started that log.
 func (self *Sidecar) letInBy(authority SidecarAuthority) bool {
-	return self.admittedBy(authority) && !foundedAlone(authority, self.currentIdentity().SidecarId)
+	// a sign-out may end the identity between the two looks at the log
+	identity := self.currentIdentity()
+	return identity != nil && self.admittedBy(authority) && !foundedAlone(authority, identity.SidecarId)
 }
 
 // The record as persisted, or a fresh one.

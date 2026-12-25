@@ -108,7 +108,13 @@ type StorageMergeArgs struct {
 	// A same-id replay's: whether a path both sides changed keeps both (a diverged repo's merge) or stops the replay
 	// as ErrStorageMergeConflict (a repo that extended the destination at its detection).
 	KeepBoth bool
-	Settings *StorageMergeSettings
+	// Write nothing: read both sides, and answer in the result's Missing and Behind what the destination lacks. A
+	// source may be freed only after a call that answered 0 for both.
+	Compare bool
+	// What this merge cannot carry is left out, counted in Behind and named, and the rest is carried. Without it such
+	// a thing refuses the merge before it writes, for a caller that frees the source whatever the result says.
+	LeaveBehind bool
+	Settings    *StorageMergeSettings
 }
 
 // What a merge did, for the wizard's summary.
@@ -119,6 +125,24 @@ type StorageMergeResult struct {
 	Beside  int
 	Kept    int
 	Refs    int
+	// Compare's: what of the source the destination lacks, or holds with other content where the source's should
+	// stand. What an erasure or a removal on either side names is not missing.
+	Missing int
+	// What the merge cannot carry (StorageMergeArgs.LeaveBehind), and the names of the first
+	// StorageMergeBehindNameMaxCount of them, for the person.
+	Behind      int
+	BehindNames []string
+}
+
+// The most names a result carries of what stays behind; Behind counts them all.
+const StorageMergeBehindNameMaxCount = 100
+
+// Counts one thing that stays behind, by the name the person knows it by.
+func (self *StorageMergeResult) leaveBehind(name string) {
+	self.Behind += 1
+	if len(self.BehindNames) < StorageMergeBehindNameMaxCount {
+		self.BehindNames = append(self.BehindNames, name)
+	}
 }
 
 // A merge of one kind: see the file header's contract.

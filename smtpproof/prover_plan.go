@@ -1,3 +1,5 @@
+//go:build !smtpproof_part
+
 package smtpproof
 
 import (
@@ -281,11 +283,63 @@ func (self *proverRun) sendMessage(ctx context.Context, headerBlock []byte, body
 		return result, err
 	}
 
-	// each part's statement as the gate will hold it, no later part covering a server record before it:
-	// no statement of these kinds holds its index, and only the msg part covers server records
+	plannedParts, stop := self.planParts(ctx, parts, self.envelopeEnd)
+	defer func() {
+		stop()
+	}()
+	for i := range parts {
+		if 0 < i {
+			if result, err := self.takeLateRecords(ctx); result != nil || err != nil {
+				return result, err
+			}
+			if plannedParts[i].statement.index != self.nextPart {
+				// an env part went in between, and a proof holds for the index and the counts of its own statement
+				// alone, so the parts still to go are planned and proven again
+				stop()
+				var laterParts []*proverPlannedPart
+				laterParts, stop = self.planParts(ctx, parts[i:], self.covered)
+				plannedParts = append(plannedParts[:i:i], laterParts...)
+			}
+		}
+		planned := plannedParts[i]
+		select {
+		case <-planned.done:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		if planned.err != nil {
+			return nil, planned.err
+		}
+		planned.wire.Proof = planned.proof
+		if err := self.submit(ctx, planned.spec, planned.wire); err != nil {
+			return nil, err
+		}
+		self.messageStarted = true
+		if i == len(parts)-1 && (planned.spec.body == nil || planned.spec.body.source.Size() == 0) {
+			if err := self.offer(ctx); err != nil {
+				return nil, err
+			}
+		}
+		for _, record := range planned.spec.writes {
+			if err := self.client.writeSealed(record); err != nil {
+				return nil, err
+			}
+		}
+		if planned.spec.body != nil {
+			if result, err := self.writeBody(ctx, planned.spec.body); result != nil || err != nil {
+				return result, err
+			}
+		}
+	}
+	return self.finish(ctx, self.mode, quitRecord)
+}
+
+// The message's parts from the gate's state as it stands, each with its statement as the gate will hold it when the
+// parts go in one after another, and its proof on its way, up to ProveConcurrency at once in order. The first covers
+// the server records up to serverRecordCount and no later one covers any. stop ends the proofs still being made and
+// returns once none runs, so what a proof takes of a phone's memory is free again.
+func (self *proverRun) planParts(ctx context.Context, parts []*proverPart, serverRecordCount uint64) (plannedParts []*proverPlannedPart, stop func()) {
 	state := self.gateState()
-	plannedParts := make([]*proverPlannedPart, 0, len(parts))
-	serverRecordCount := self.envelopeEnd
 	for _, part := range parts {
 		statement, wire := self.statementOf(part, state, serverRecordCount)
 		plannedParts = append(plannedParts, &proverPlannedPart{
@@ -304,7 +358,6 @@ func (self *proverRun) sendMessage(ctx context.Context, headerBlock []byte, body
 	}
 
 	runCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
 	slots := make(chan struct{}, max(self.settings.ProveConcurrency, 1))
 	go func() {
 		for i, planned := range plannedParts {
@@ -326,57 +379,12 @@ func (self *proverRun) sendMessage(ctx context.Context, headerBlock []byte, body
 			}()
 		}
 	}()
-
-	for i, planned := range plannedParts {
-		if 0 < i {
-			reply, err := self.drainServerRecords()
-			if err != nil {
-				return nil, err
-			}
-			if reply != nil {
-				self.noteReply(-1, reply)
-				return &sidecar.SmtpProofResult{Mode: self.mode, RefusedCode: reply.code}, nil
-			}
-			if err := self.proveLateRecords(ctx); err != nil {
-				return nil, err
-			}
-		}
-		select {
-		case <-planned.done:
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-		if planned.err != nil {
-			return nil, planned.err
-		}
-		// a part takes its index, and covers what was covered before it, as it goes in
-		wire := planned.wire
-		wire.Index = self.nextPart
-		wire.Proof = planned.proof
-		if 0 < i {
-			wire.ServerRecordCount = self.covered
-		}
-		if err := self.submit(ctx, planned.spec, wire); err != nil {
-			return nil, err
-		}
-		self.messageStarted = true
-		if i == len(plannedParts)-1 && (planned.spec.body == nil || planned.spec.body.source.Size() == 0) {
-			if err := self.offer(ctx); err != nil {
-				return nil, err
-			}
-		}
-		for _, record := range planned.spec.writes {
-			if err := self.client.writeSealed(record); err != nil {
-				return nil, err
-			}
-		}
-		if planned.spec.body != nil {
-			if err := self.writeBody(ctx, planned.spec.body); err != nil {
-				return nil, err
-			}
+	return plannedParts, func() {
+		cancel()
+		for _, planned := range plannedParts {
+			<-planned.done
 		}
 	}
-	return self.finish(ctx, self.mode, quitRecord)
 }
 
 // A message part on its way: what the gate will hold it to, and its proof once made.
@@ -545,34 +553,63 @@ type proverBodyStream struct {
 	firstSeq    uint64
 }
 
-// Seals and writes body's records in order, a record at a time, the last once the message is offered.
-func (self *proverRun) writeBody(ctx context.Context, body *proverBodyStream) error {
+// What the MX sent while the message is on its way: a reply ends the send with its code, one still coming in awaited to
+// its end, and anything else is covered at once.
+func (self *proverRun) takeLateRecords(ctx context.Context) (*sidecar.SmtpProofResult, error) {
+	reply, err := self.drainServerRecords()
+	if err != nil {
+		return nil, err
+	}
+	if reply == nil && 0 < len(self.stream) {
+		replies, err := self.awaitReplies(ctx, 1)
+		if err != nil {
+			return nil, err
+		}
+		reply = replies[0]
+	}
+	if reply != nil {
+		self.noteReply(-1, reply)
+		return &sidecar.SmtpProofResult{Mode: self.mode, RefusedCode: reply.code}, nil
+	}
+	return nil, self.proveLateRecords(ctx)
+}
+
+// Seals and writes body's records in order, a record at a time, the last once the message is offered. The edge holds
+// every record behind one of the MX's that no part covers, and holds only so many, so what came is taken before each. A
+// result is the MX ending the send.
+func (self *proverRun) writeBody(ctx context.Context, body *proverBodyStream) (*sidecar.SmtpProofResult, error) {
 	reader := sidecar.NewBlobReader(body.source)
 	defer reader.Close()
 	content := make([]byte, body.recordBytes)
 	remaining := body.source.Size()
 	for seq := body.firstSeq; ; seq += 1 {
+		if 0 < remaining {
+			// past the last record the reply is the message's own (finish)
+			if result, err := self.takeLateRecords(ctx); result != nil || err != nil {
+				return result, err
+			}
+		}
 		read, err := io.ReadFull(reader, content)
 		if read == 0 && (err == io.EOF || err == io.ErrUnexpectedEOF) {
-			return nil
+			return nil, nil
 		}
 		if err != nil && err != io.ErrUnexpectedEOF {
-			return err
+			return nil, err
 		}
 		record, sealErr := self.sealAt(seq, content[:read])
 		if sealErr != nil {
-			return sealErr
+			return nil, sealErr
 		}
 		if remaining -= int64(read); remaining <= 0 {
 			if offerErr := self.offer(ctx); offerErr != nil {
-				return offerErr
+				return nil, offerErr
 			}
 		}
 		if writeErr := self.client.writeSealed(record); writeErr != nil {
-			return writeErr
+			return nil, writeErr
 		}
 		if err == io.ErrUnexpectedEOF {
-			return nil
+			return nil, nil
 		}
 	}
 }

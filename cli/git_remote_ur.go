@@ -94,6 +94,12 @@ func runGitRemoteUr(ctx context.Context, cli *urCli, args []string) int {
 	if err := urConfigureRemoteCommitter(ctx, cli, args[0], args[1]); err != nil {
 		fmt.Fprintf(cli.stderr, "git-remote-ur: the clone's committer is not configured: %s\n", err)
 	}
+	if gitDir := cli.getenv("GIT_DIR"); gitDir != "" {
+		// a clone that borrows the daemon's store and was moved; the next fetch tries again
+		if err := sidecar.FollowLentClone(ctx, gitDir); err != nil {
+			fmt.Fprintf(cli.stderr, "git-remote-ur: the daemon's store doesn't know this clone's new folder: %s\n", err)
+		}
+	}
 	return sidecar.EvsGitRemoteHelper(ctx, &sidecar.EvsGitRemoteHelperArgs{
 		Url: args[1],
 		Dial: func(ctx context.Context, repo string, service string) (io.ReadWriteCloser, error) {

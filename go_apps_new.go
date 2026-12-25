@@ -92,6 +92,7 @@ func goAppNameValid(name string) bool {
 	return name != "" && len(name) <= goAppNameMaxByteCount && !strings.HasPrefix(name, ".") && gitHostTextValid(name) && !strings.ContainsAny(name, `/\@:`)
 }
 
+// One file of a new Go app.
 type goAppNewFile struct {
 	name    string
 	content []byte

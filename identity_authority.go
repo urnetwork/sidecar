@@ -180,7 +180,8 @@ type SidecarAdmissionSigning struct {
 
 // A new untagged device's admission waiting for a further signer: an open AuthorityProposal of its SidecarAdmit, either
 // an AdminSet member's, short of its k, or one its member's recovery key signed while self_admit is off, which one
-// admin's cosign completes. A recovery key's in Recovery's 72 h window waits for no signer and is none.
+// admin's cosign completes. One that waits out Recovery's 72 h window too, as an AdminSet member's own recovery, is one
+// as long as it is short of the signatures it takes, and none where the recovery key's is enough.
 type SidecarAdmissionProposal struct {
 	// §7.9's 32-byte proposal_id, which a cosign names.
 	ProposalId []byte
@@ -191,8 +192,10 @@ type SidecarAdmissionProposal struct {
 	Capabilities      uint32
 	// The entry that carried it.
 	ProposedAt uint64
-	// Whether the member's recovery key proposed it.
+	// Whether the member's recovery key proposed it, and when the window began that it waits out with its signatures, unix
+	// milliseconds, 0 for none.
 	RecoverySigned bool
+	WindowTimeMs   int64
 	// The members whose signatures count so far, one signature each, and how many the admission needs in all.
 	CountedMemberIds []Id
 	SignaturesNeeded int

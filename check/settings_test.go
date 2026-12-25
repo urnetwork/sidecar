@@ -106,6 +106,8 @@ type checkSettings struct {
 	sidecarPageMaxSegmentCount int
 	// §18.10: how far past the spike's measured stripped size the gate sits, in percent of it
 	sidecarPageGateMarginPercent int64
+	// the programs that ur.io loads beside that main once it needs them, each with a gate of its own
+	sidecarPagePrograms []*sidecarPageProgram
 	// the linker flags the page leg's gate and its spike build its main with, stripped as §18.10 measures it
 	sidecarPageLinkerFlags string
 	// the size spike's record (HARN-M13-01), from the root module, which make page-leg-spike writes
@@ -248,6 +250,9 @@ func defaultCheckSettings() *checkSettings {
 		thirdPartyCgoFiles: map[string]string{
 			"github.com/wlynxg/anet/android_api_level_cgo.go": "reads the Android API level; " +
 				"through connect's pion stack on the gomobile android leg, which needs CGO_ENABLED=1 anyway",
+			"github.com/ebitengine/purego/internal/cgo/dlfcn_cgo_unix.go": "opens the local engine's library, which the " +
+				"Android app carries (infer_engine_litert.go): purego has no way to dlopen on Android without cgo. It holds " +
+				"dlopen, dlsym, dlclose and dlerror alone, on the gomobile android legs, which need CGO_ENABLED=1 anyway",
 		},
 		govulncheckVersion:            "v1.9.0",
 		vulnDatabase:                  "https://vuln.go.dev",
@@ -261,9 +266,13 @@ func defaultCheckSettings() *checkSettings {
 		iosMinimumVersion:             "16.0",
 
 		// Full ur.io page Worker measured after integration (§18.10, owner decision 794, QD-2252).
-		sidecarPageMaxByteCount:       151136471,
-		sidecarPageMaxSegmentCount:    100000,
-		sidecarPageGateMarginPercent:  10,
+		sidecarPageMaxByteCount:      151136471,
+		sidecarPageMaxSegmentCount:   100000,
+		sidecarPageGateMarginPercent: 10,
+		sidecarPagePrograms: []*sidecarPageProgram{
+			{name: "sidecar-store.wasm", pattern: "./cmd/sidecarstorewasm", tags: "sidecar_page,sidecar_store", measuredByteCount: 39088098},
+			{name: "sidecar-proof.wasm", pattern: "github.com/urnetwork/sidecar/smtpproof/cmd/smtpproofworker", tags: "smtpproof_part", measuredByteCount: 3837930},
+		},
 		sidecarPageLinkerFlags:        "-s -w",
 		sidecarPageSpikePath:          "check/testdata/page_leg_spike.json",
 		sidecarPageSpikeStartRunCount: 5,
@@ -339,6 +348,10 @@ func defaultCheckSettings() *checkSettings {
 			},
 		},
 		realTimeWaitExceptions: map[string]testRuleException{
+			"infer_engine_end_windows_test.go time.Sleep": {
+				since: "2026-12-25",
+				why:   "a stand-in helper process whose whole work is to stay, so that only its starter's end can end it; the sleep's end clears a leftover and proves nothing",
+			},
 			"evs_heap_probe_test.go time.After": {
 				since: "2026-12-02",
 				why:   "the heap probe waits a millisecond of real time between two stopped-world collections, so the call it measures runs between its samples; the firing only takes the next sample and proves nothing",
@@ -493,10 +506,6 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-12-25",
 				why:   "a method of a Go app's pipe, device.info, and no host",
 			},
-			"infer_manifest_test.go huggingface.co": {
-				since: "2026-12-25",
-				why:   "the manifest pins each model's file at Hugging Face, which the test holds its addresses to; nothing is fetched",
-			},
 			"mail_page_doh_test.go cloudflare-dns.com": {
 				since: "2026-12-25",
 				why:   "mail_page_doh.go pins the resolvers that a page asks, which the test holds the list to; none is asked",
@@ -504,6 +513,10 @@ func defaultCheckSettings() *checkSettings {
 			"mail_page_doh_test.go dns10.quad9.net": {
 				since: "2026-12-25",
 				why:   "mail_page_doh.go pins the resolvers that a page asks, which the test holds the list to; none is asked",
+			},
+			"infer_manifest_test.go huggingface.co": {
+				since: "2026-12-25",
+				why:   "the release's own manifest names where each model file came from, and the test holds that to this publisher and one commit; nothing asks the host",
 			},
 			"mxedgeservice/caps_test.go 203.0.114.1": {
 				since: "2026-11-09",

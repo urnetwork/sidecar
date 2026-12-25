@@ -314,48 +314,6 @@ func (self *Harness) reopenOnce(ctx context.Context, run *harnessOpenRun) (*harn
 	return agent, err
 }
 
-// Asks who has the session of a registered run that this start doesn't open, and reads none of its text for it. A session that went on
-// elsewhere ends its run now, and one that is this device's is given up. Another device would ask the person about each act for as long as
-// neither is said (harness_act_mark.go). An error leaves the run registered and says nothing about it: the caller asks again later.
-func (self *Harness) settleSleeping(ctx context.Context, run *harnessOpenRun) error {
-	self.reopenLock.Lock()
-	defer self.reopenLock.Unlock()
-	if _, open := self.agentOf(run.AgentId); open {
-		return nil
-	}
-	if isFree, err := self.sessionClaims.isGivenUp(ctx, run.RunId); err != nil || isFree {
-		return err
-	}
-	lease, err := self.sessionClaims.resume(ctx, run.RunId, false)
-	var moved *SessionMovedError
-	if errors.As(err, &moved) {
-		return self.endMoved(ctx, run, moved.Device)
-	}
-	if err != nil {
-		return err
-	}
-	self.askSent(lease)
-	lease.release()
-	return nil
-}
-
-// Whether nobody has the run's session, and this device had it last: one read, and nothing to do for a run that isn't opened.
-func (self *harnessSessionClaims) isGivenUp(ctx context.Context, runId Id) (bool, error) {
-	if self == nil {
-		return true, nil
-	}
-	vault, err := self.openCurrent()
-	if err != nil {
-		return false, err
-	}
-	operation, cancel := context.WithCancel(ctx)
-	defer cancel()
-	stopWait := self.clock.AfterFunc(self.settings.SessionClaimTimeout, cancel)
-	defer stopWait()
-	claim, _, err := vault.read(operation, runId, self.settings)
-	return err == nil && (claim == nil || claim.Released && claim.Holder == vault.device), err
-}
-
 // Delivers the messages that a reopened agent's runs have not taken.
 func (self *Harness) takeUntaken(ctx context.Context, agent *harnessAgent) {
 	if self.untaken == nil {

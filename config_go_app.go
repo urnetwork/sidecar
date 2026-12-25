@@ -13,7 +13,8 @@
 //	            that ends those. The sidecars that it admitted are revoked there too
 //	rights      its sidecar holds that one tag and no autogroup, so what a rule gives to autogroup:tagged or to the
 //	            whole network isn't a Go app's; and in the repos it has what a RepoGrant to its tag says, in a repo of
-//	            kind general, without the config's and the directory's read (acl_go_app.go)
+//	            kind general, no more than its device may do there now, and without the config's and the directory's
+//	            read (acl_go_app.go). It spends none of a Team's credit (computeservice's caller)
 //
 // Nothing here creates, derives or unwraps a key, so nothing calls testHookSecret. On every leg.
 
@@ -51,6 +52,7 @@ func (self *ConfigState) GoAppsOn() bool {
 	return self.Settings().GetGoApps() != uint32(protocol.GoAppsMode_GO_APPS_MODE_OFF)
 }
 
+// Whether the row is a Go app's Delegation.
 func configDelegationRowGoApp(delegation *bridge.DelegationRow) bool {
 	return len(delegation.GetGoApp()) != 0
 }

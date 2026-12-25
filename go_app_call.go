@@ -5,7 +5,7 @@
 // table of what it can ask for, how a request is read, and the errors. A call without a row is refused as newer_app, so
 // what a Go app can do at all is what is read here.
 //
-//	request   a head {"call":"read","args":{...}} on a stream of its own, then bytes to the end (ur/wire's messages.go)
+//	request   a head {"call":"read","args":{...}} on a stream of its own, then bytes to the end (protocol/wire's messages.go)
 //	answer    a head {"code":0,"result":{...}}, then bytes; or a code below with the app's own words
 //	waiting   an approval, a question to the person and a device that is away never reach the file: its stream stays
 //	          open until there is an answer, or until the file closes it, which gives the call up
@@ -27,7 +27,7 @@ import (
 	"io"
 	"slices"
 
-	"github.com/urnetwork/sidecar/ur/wire"
+	"github.com/urnetwork/sidecar/protocol/wire"
 )
 
 // Why a call failed, as the file's ur package reads it: wire.Code's numbers.
@@ -125,7 +125,7 @@ type goAppCallRow struct {
 	serve func(ctx context.Context, run *goAppRun, request *goAppRequest) error
 }
 
-// The bridge, whole. ur/wire's messages.go names each call that is here and no other, which a test holds it to.
+// The bridge, whole. protocol/wire's messages.go names each call that is here and no other, which a test holds it to.
 var goAppCallRows = []*goAppCallRow{
 	{area: goAppAreaDevice, name: wire.CallInfo, tier: goAppTierRead, need: goAppNeedNothing, handle: goAppInfoCall},
 	{area: goAppAreaTls, name: wire.CallListen, tier: goAppTierOutward, need: goAppNeedName, serve: goAppTlsListenCall},
@@ -133,6 +133,7 @@ var goAppCallRows = []*goAppCallRow{
 	{area: goAppAreaEvs, name: wire.CallList, tier: goAppTierRead, need: goAppNeedFolder, handle: goAppEvsListCall},
 	{area: goAppAreaEvs, name: wire.CallWrite, tier: goAppTierWrite, need: goAppNeedFolder, handle: goAppEvsWriteCall},
 	{area: goAppAreaEvs, name: wire.CallRemove, tier: goAppTierWrite, need: goAppNeedFolder, handle: goAppEvsWriteCall},
+	{area: goAppAreaEvs, name: wire.CallWatch, tier: goAppTierRead, need: goAppNeedFolder, serve: goAppEvsWatchCall},
 	{area: goAppAreaMail, name: wire.CallSend, tier: goAppTierOutward, need: goAppNeedRecipient, handle: goAppMailSendCall},
 }
 
