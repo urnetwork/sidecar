@@ -287,6 +287,11 @@ func (self *Sidecar) hostedConfigServed(ctx context.Context, signedGenesis []byt
 // Whether the hosted store serves this device a repo that is to have moved up: one that has not is not there, and one still
 // on its way is arriving.
 func (self *Sidecar) hostedRepoServed(ctx context.Context, repoId Id) (bool, error) {
+	return self.askHostedRepoServed(ctx, repoId, true)
+}
+
+// hostedRepoServed, whose read goes again after a refusal that refuses nothing only where again.
+func (self *Sidecar) askHostedRepoServed(ctx context.Context, repoId Id, again bool) (bool, error) {
 	handle := self.StoreHandle(StorageStoreRef{Mode: StorageModeHosted})
 	if err := handle.Err(); err != nil {
 		return false, err
@@ -296,7 +301,7 @@ func (self *Sidecar) hostedRepoServed(ctx context.Context, repoId Id) (bool, err
 	calls.setEndpoint(handle.Evs())
 	err := calls.callMessage(ctx, &evsCall{
 		route: "GET /evs/v1/repos/{repo_id}/refs", method: http.MethodGet, path: "/evs/v1/repos/" + evsUrlId(repoId) + "/refs",
-		repoId: repoId, role: evsScopeRead, retry: true,
+		repoId: repoId, role: evsScopeRead, retry: again,
 	}, &protocol.EvsRefsReply{})
 	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED) || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING) ||
 		IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND) {

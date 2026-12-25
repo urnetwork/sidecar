@@ -12,10 +12,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -411,7 +413,8 @@ func TestStorageFollowWritesNoKeysOnTheHostedStoresEarlierWord(t *testing.T) {
 }
 
 // The app has just started, and the hosted evs cannot be asked yet where a group's repo is: the hosted gkm's 403, which it
-// gives for the group of any repo it does not hold, is not handed on as a refusal of this device.
+// gives for the group of any repo it does not hold, is not handed on as a refusal of this device. An evs that refuses for now
+// is waited out as gkm is, by its own status and time.
 func TestStorageFollowTakesNoRefusalOfKeysWhereItCouldNotAsk(t *testing.T) {
 	world := newStorageFollowTestWorld(t)
 	repoId, groupId := NewId(), NewId()
@@ -426,6 +429,10 @@ func TestStorageFollowTakesNoRefusalOfKeysWhereItCouldNotAsk(t *testing.T) {
 	world.serve(repoId, away)
 	if err := commit(); !errors.Is(err, away) || !gkmUnreachable(t.Context(), err) {
 		t.Fatalf("the first commit, the hosted store not to be asked: %v", err)
+	}
+	world.serve(repoId, &EvsError{Status: http.StatusServiceUnavailable, Code: protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE, RetryAfter: 1500 * time.Millisecond})
+	if refused, ok := GkmErrorOf(commit()); !ok || refused.Status != http.StatusServiceUnavailable || refused.RetryAfter != 2*time.Second {
+		t.Fatalf("a commit while the hosted store answers 503: %v", refused)
 	}
 	if calls := append(world.left.took(), world.hosted.took()...); len(calls) != 0 {
 		t.Fatalf("calls went out with nobody to say where the repo is: %v", calls)
@@ -485,6 +492,54 @@ func TestStorageFollowSaysThatItsHolderIsFull(t *testing.T) {
 	world.left.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
 	if status, _, err := world.call(t, http.MethodPost, path+"/push", "what is written"); err != nil || status != http.StatusNotFound {
 		t.Fatalf("a write the holder refuses to this device: %d, %v", status, err)
+	}
+}
+
+// A hosted store that answers 503 is asked once ahead of each try of a call: the call's own tries wait it out, and an ask
+// with tries of its own took the time of the one it was made for.
+func TestStorageFollowAsksAStoreThatIsBusyOnce(t *testing.T) {
+	world := newStorageFollowTestWorld(t)
+	device := world.device
+	path := "/evs/v1/repos/" + evsUrlId(NewId())
+	world.left.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED)
+	busy, asked := false, 0
+	hosted := evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if busy {
+			return syntheticResponse(request, http.StatusServiceUnavailable, "", nil), nil
+		}
+		return world.hosted.RoundTrip(request)
+	})
+	device.settings.Evs.ReadRetryWait = 0
+	device.sidecarApi = newTestSidecarApi(t, &scriptedApiTransport{answer: func(request *http.Request, body []byte) (*http.Response, error) {
+		if strings.Contains(request.URL.Path, "/evs/v1/") {
+			asked += 1
+			return hosted.RoundTrip(request)
+		}
+		form, err := url.ParseQuery(string(body))
+		if err != nil {
+			return nil, err
+		}
+		return syntheticResponse(request, http.StatusOK, fmt.Sprintf(`{"access_token":"synthetic-service-token","expires_in":900,"scope":%q}`, form.Get("scope")), nil), nil
+	}})
+	installTestDpopSigner(t, device.sidecarApi)
+	device.applyTransition(sidecarTransition{to: SidecarStateUnenrolled})
+	device.applyTransition(sidecarTransition{to: SidecarStateOffline, generation: 1})
+	handle := &StorageStoreHandle{
+		ref: StorageStoreRef{Mode: StorageModeHosted}, evs: StorageEndpoint{Url: "https://evs.example/base", Transport: hosted},
+	}
+	followedStoreHandle(device, handle)
+	world.client = &http.Client{Transport: handle.evs.Transport}
+	for range 2 {
+		asked = 0
+		if _, answer, err := world.call(t, http.MethodPost, path+"/push", "what is written"); err != nil || answer != "left" || asked != 1 {
+			t.Fatalf("a repo that has not moved: %q, %v, after %d asks", answer, err, asked)
+		}
+	}
+	busy, asked = true, 0
+	world.left.took()
+	status, _, err := world.call(t, http.MethodPost, path+"/push", "what is written")
+	if err != nil || status != http.StatusServiceUnavailable || asked != 1 || len(world.left.took()) != 0 {
+		t.Fatalf("while the hosted store answers 503: %d, %v, after %d asks", status, err, asked)
 	}
 }
 

@@ -39,6 +39,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -107,7 +108,7 @@ func followedStoreHandle(sidecar *Sidecar, handle *StorageStoreHandle) {
 	}
 	for _, endpoint := range []*StorageEndpoint{&handle.evs, &handle.gkm} {
 		endpoint.Transport = &storageFollowTransport{
-			hosted: wrapSidecarApiTransport(endpoint.Transport), sidecar: weak.Make(sidecar), serves: (*Sidecar).hostedRepoServed,
+			hosted: wrapSidecarApiTransport(endpoint.Transport), sidecar: weak.Make(sidecar), serves: (*Sidecar).hostedRepoServedNow,
 			refusalMaxByteCount: sidecar.settings.Evs.ReplyMaxByteCount,
 		}
 	}
@@ -117,7 +118,7 @@ func followedStoreHandle(sidecar *Sidecar, handle *StorageStoreHandle) {
 type storageFollowTransport struct {
 	hosted  http.RoundTripper
 	sidecar weak.Pointer[Sidecar]
-	// whether the hosted evs serves this device a repo
+	// whether the hosted evs serves this device a repo, asked once
 	serves func(sidecar *Sidecar, ctx context.Context, repoId Id) (bool, error)
 	// the largest refusal read to tell what it says
 	refusalMaxByteCount int64
@@ -201,6 +202,30 @@ func (self *storageFollowTransport) gone(response *http.Response) (bool, error) 
 	return false, nil
 }
 
+// Whether the hosted store serves this device the repo, asked once ahead of a call. The call goes again itself after a
+// refusal for now, with an ask of its own each time, and an ask that waited too would use up the time of its one try: a
+// store that answers 503 was asked for four times as often, and a call it refused ended as one with no answer.
+func (self *Sidecar) hostedRepoServedNow(ctx context.Context, repoId Id) (bool, error) {
+	return self.askHostedRepoServed(ctx, repoId, false)
+}
+
+// The hosted evs's refusal for now of the ask ahead of a key group's call, as the answer to that call, nil for any other
+// err: nothing was sent, and the gkm client waits it out as its own service's.
+func storageFollowedKeysWait(request *http.Request, err error) *http.Response {
+	refusal, ok := EvsErrorOf(err)
+	if !ok || !refusal.RefusesNothing() {
+		return nil
+	}
+	header := http.Header{}
+	if 0 < refusal.RetryAfter {
+		header.Set("Retry-After", strconv.FormatInt(int64((refusal.RetryAfter+time.Second-1)/time.Second), 10))
+	}
+	return &http.Response{
+		StatusCode: refusal.Status, Status: fmt.Sprintf("%d %s", refusal.Status, http.StatusText(refusal.Status)),
+		Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1, Header: header, Body: http.NoBody, Request: request,
+	}
+}
+
 // Whether a gkm's answer refuses the call as one on a repo it does not hold. Its 409 and 412 name the winner of what the
 // call would have written, and are the answer.
 func storageFollowedKeysRefused(response *http.Response) bool {
@@ -234,6 +259,9 @@ func (self *storageFollowTransport) keysRoundTrip(sidecar *Sidecar, store Storag
 		// nothing is written to its keys at the holder. Nor does the hosted gkm's answer tell, on an app's first call too:
 		// its refusal of a repo still to come would read as one of no right
 		closeRequestBody(request)
+		if wait := storageFollowedKeysWait(request, err); wait != nil {
+			return wait, nil
+		}
 		return nil, err
 	default:
 		follow.setBehind(store, key, false)
