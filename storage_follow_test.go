@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -801,6 +802,60 @@ func TestStorageFollowDeletesARepoWhereItIs(t *testing.T) {
 			if status, _, err := world.call(t, http.MethodGet, path+"/refs", ""); err != nil || status != http.StatusNotFound {
 				t.Errorf("a holder %s, joined %t: a read of the deleted repo answered %d, %v", c.name, joined, status, err)
 			}
+		}
+	}
+}
+
+// A device's disk that takes no new file while it is full.
+type storageFollowTestDisk struct {
+	SidecarStoreBackend
+	full atomic.Bool
+}
+
+func (self *storageFollowTestDisk) CreateTemp() (SidecarStoreBackendFile, error) {
+	if self.full.Load() {
+		return nil, ErrSidecarStoreFailed
+	}
+	return self.SidecarStoreBackend.CreateTemp()
+}
+
+// A device that joined in the middle of the move and cannot keep that it follows it, its disk being full, says that the repo
+// is still moving. The hosted store's 404 would have ended a deletion as done and dropped the repo's keys, its content still
+// at the holder, and had a read told that there is no such repo. With room again the holder is asked.
+func TestStorageFollowThatIsNotKeptSaysTheRepoStillMoves(t *testing.T) {
+	for _, method := range []string{http.MethodDelete, http.MethodGet} {
+		world := newStorageFollowTestWorld(t)
+		disk := &storageFollowTestDisk{SidecarStoreBackend: world.device.instance.backend}
+		world.device.instance.backend = disk
+		network := newTestConfigNet(t)
+		repoId := world.named(t, network)
+		path := "/evs/v1/repos/" + evsUrlId(repoId)
+		called := path + "/refs"
+		if method == http.MethodDelete {
+			network.mustPost(network.owner, bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{
+				Header: network.header(), RepoId: repoId.Bytes(), DeletionId: NewId().Bytes(), Now: true,
+			})
+			world.device.authorities.authority = &storageJoinTestAuthority{state: network.log.State()}
+			called = path + "?now=1"
+		}
+		world.record(t, func(record *StorageStateRecord) {
+			record.StoreFollowed, record.StoreFollowedHeardMs, record.StoreFollowOver = nil, 0, nil
+		})
+		world.device.storageFollow().beginAgain()
+		world.hosted.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)
+		world.left.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED)
+
+		disk.full.Store(true)
+		var offline *EvsHolderOfflineError
+		if status, _, err := world.call(t, method, called, ""); !errors.As(err, &offline) || !offline.Moving || offline.HolderId != world.holder.holderId {
+			t.Errorf("%s with a full disk: %d, %v", method, status, err)
+		}
+		if _, followed := world.device.storeFollowed(); followed {
+			t.Errorf("%s with a full disk: the following reads as kept", method)
+		}
+		disk.full.Store(false)
+		if status, answer, err := world.call(t, method, called, ""); err != nil || status != http.StatusOK || answer != "left" {
+			t.Errorf("%s with room again: %d %q, %v", method, status, answer, err)
 		}
 	}
 }

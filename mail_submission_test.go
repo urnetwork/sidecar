@@ -355,10 +355,12 @@ type testMailSubmissionAnswerGate struct {
 	err error
 }
 
+// Answers the test's error, nil for an action that may go ahead.
 func (self *testMailSubmissionAnswerGate) Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
 	return self.err
 }
 
+// Takes no lookup.
 func (self *testMailSubmissionAnswerGate) RegisterEffectLookup(kind SidecarActionKind, lookup SidecarEffectLookup) func() {
 	return func() {}
 }
