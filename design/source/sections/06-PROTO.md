@@ -111,7 +111,9 @@ alarms   FORK, PROOF OF WITHHOLDING, UNVERIFIED and the 24 h alarm raise §5.4's
            a head evs or a holder serves off a ref's pin is refused at every read and alarmed at the first, and
            another such head is another fork, at most 16 while the pin stands
            (EvsSettings.HeadForkAlarmCount), the count anew once the pin moves; Status() shows
-           witnessed_at and each UNVERIFIED pin held; a push reset that lowers a durable topic raises the
+           witnessed_at and each UNVERIFIED pin held, and `ur status` both, each removal no other device is
+           known to hold yet, and why content refused since the start waits, with what ends it; a push reset
+           that lowers a durable topic raises the
            event's fifth kind, rollback (§6.8; owner decision 300), fork staying for two pins that disagree;
            so does a log rolled back: api or the store's holder names, on a page with no entry past my pin, a
            newest entry below it (§7.9's restore row), and still does when asked again a minute on

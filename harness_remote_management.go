@@ -8,6 +8,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -536,7 +537,14 @@ func (self *harnessManagementHost) subscribeWithLock() error {
 		options.Agents = nil
 	}
 	link := self.link
-	start, err := link.watchFrom(self.life, options, func(event *HarnessEvent) { self.relay(link, event) })
+	relay := func(event *HarnessEvent) { self.relay(link, event) }
+	start, err := link.watchFrom(self.life, options, relay)
+	if options.resume != "" && errors.Is(err, ErrHarnessRpcRefused) && !link.down() {
+		// a host of an earlier build refuses the whole command for a field it does not know, at every dial, and with it
+		// each act of the person's that dials. It reads on from every cursor it can
+		options.resume = ""
+		start, err = link.watchFrom(self.life, options, relay)
+	}
 	if err != nil {
 		return err
 	}

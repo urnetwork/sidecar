@@ -40,7 +40,9 @@
 // found known, which stay known after their rows are deleted, and the alarms standing. Each pass judges the standing
 // alarms again, so one whose row arrives late is withdrawn. An alarm's event, ct_alarm with the leaf's SHA-256 as
 // Evidence[0], is raised once a process, and again when its reason changes or its leaf is named better, so an alarm
-// raised before any source showed its certificate is told again once one does. Safe for concurrent use.
+// raised before any source showed its certificate is told again once one does. The file also keeps when the last pass
+// that was not degraded ran, so a host that restarts more often than CtWatchInterval still passes once that has gone
+// by: its first wait counts from that pass (firstWait). Safe for concurrent use.
 
 package sidecar
 
@@ -145,6 +147,9 @@ type tlsCtStateFile struct {
 	Cursors map[string]string  `json:"cursors,omitempty"`
 	Known   []*tlsCtKnownEntry `json:"known,omitempty"`
 	Alarms  []*TlsCtAlarm      `json:"alarms,omitempty"`
+	// When the last pass that was not degraded ran, in Unix milliseconds, or before any when the watch first started
+	// here.
+	PassTimeMillis int64 `json:"pass_time_ms,omitempty"`
 }
 
 // What the watch says of itself.
@@ -225,6 +230,9 @@ func newTlsCtWatch(ctx context.Context, args *TlsCtWatchArgs) (*tlsCtWatch, erro
 	if settings.CtWatchInterval <= 0 || settings.CtWatchJitter < 0 || settings.CtWatchInterval <= settings.CtWatchJitter {
 		return nil, fmt.Errorf("%w: a ct watch's interval is past its jitter", errInvalidSettings)
 	}
+	if settings.CtWatchStartMinWait < 0 {
+		return nil, fmt.Errorf("%w: a ct watch's first wait is not negative", errInvalidSettings)
+	}
 	log := args.Log
 	if log == nil {
 		log = NewNoopLogger()
@@ -251,7 +259,7 @@ func newTlsCtWatch(ctx context.Context, args *TlsCtWatchArgs) (*tlsCtWatch, erro
 		done:       make(chan struct{}),
 		raised:     map[string]bool{},
 	}
-	go self.run(runCtx)
+	go self.run(runCtx, self.firstWait())
 	return self, nil
 }
 
@@ -286,21 +294,41 @@ func (self *tlsCtWatch) nextWait() time.Duration {
 	return wait
 }
 
-// Runs a pass about every CtWatchInterval, jittered, until ctx ends. No pass starts once ctx has ended, at a wait whose
-// timer fired with the end included, so Close leaves no pass to run on a dead context and mark the watch degraded; an
-// ended ctx asks the clock for nothing.
-func (self *tlsCtWatch) run(ctx context.Context) {
+// How long until the first pass (watchFirstWait), counting from the last one the file holds. A file that holds none, or
+// one from after now, a clock set back, begins the count now. A file that does not read is the passes' to say.
+func (self *tlsCtWatch) firstWait() time.Duration {
+	self.passLock.Lock()
+	defer self.passLock.Unlock()
+	now := self.clock.Now()
+	state, err := self.readState()
+	if err != nil {
+		return self.nextWait()
+	}
+	if last := state.PassTimeMillis; 0 < last && last <= now.UnixMilli() {
+		return watchFirstWait(self.nextWait(), now.Sub(time.UnixMilli(last)), self.settings.CtWatchStartMinWait)
+	}
+	state.PassTimeMillis = now.UnixMilli()
+	// a store that does not take it begins the count again at the next start
+	self.writeState(state)
+	return self.nextWait()
+}
+
+// Runs a pass after wait and then about every CtWatchInterval, jittered, until ctx ends. No pass starts once ctx has
+// ended, at a wait whose timer fired with the end included, so Close leaves no pass to run on a dead context and mark
+// the watch degraded; an ended ctx asks the clock for nothing.
+func (self *tlsCtWatch) run(ctx context.Context, wait time.Duration) {
 	defer close(self.done)
 	for ctx.Err() == nil {
 		select {
 		case <-ctx.Done():
-		case <-self.clock.After(self.nextWait()):
+		case <-self.clock.After(wait):
 		}
 		// select takes either of two ready cases at random: a timer that fired as ctx ended reads as the end
 		if ctx.Err() != nil {
 			return
 		}
 		self.Pass(ctx)
+		wait = self.nextWait()
 	}
 }
 
@@ -560,7 +588,10 @@ func (self *tlsCtWatch) Pass(ctx context.Context) int {
 		}
 	}
 
-	next := &tlsCtStateFile{Format: tlsCtStateFormat, Cursors: state.Cursors, Alarms: alarms}
+	next := &tlsCtStateFile{Format: tlsCtStateFormat, Cursors: state.Cursors, Alarms: alarms, PassTimeMillis: state.PassTimeMillis}
+	if !sourceFailed {
+		next.PassTimeMillis = now.UnixMilli()
+	}
 	for cursorKey, cursor := range cursors {
 		next.Cursors[cursorKey] = cursor
 	}

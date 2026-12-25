@@ -28,6 +28,10 @@
 // Lookups go only through DoH (§2.8 ext-3), never a URnetwork proxy: the resolver is DnsWatchResolver, whose
 // connect-leg implementation is dns_watch_doh.go, and a host that stays up runs the watch (dns_watch_component.go).
 //
+// The file keeps when the last pass that was not degraded ran, so a host that restarts more often than Interval, as a
+// desktop app opened for an hour a day, still passes once Interval has gone by: its first wait counts from that pass
+// (firstWait).
+//
 // Values compare in one canonical form a type (canonicalDnsWatchValue), which the resolver's parser and the zone's
 // presentation text both reach. Safe for concurrent use.
 
@@ -60,7 +64,7 @@ const (
 	DnsWatchTypeCaa   uint16 = 257
 )
 
-// Tunables of the watch. Every number must be positive, Jitter aside, which may be zero for none.
+// Tunables of the watch. Every number must be positive, Jitter and StartMinWait aside, which may be zero for none.
 type DnsWatchSettings struct {
 	// About how often a pass runs: D-TRUST-9's 6 hours, like the CT watch.
 	Interval time.Duration
@@ -69,6 +73,9 @@ type DnsWatchSettings struct {
 	// The least the watch waits before a pass, whatever Interval and Jitter give: 1 s, so no pair of them makes the
 	// passes spin.
 	PassMinWait time.Duration
+	// The least the watch waits for its first pass after it starts, a pass long overdue included: 5 minutes, so the host's
+	// network is up by then and restarts in a row do not each ask. Zero for none.
+	StartMinWait time.Duration
 	// One lookup's deadline.
 	LookupTimeout time.Duration
 	// The most names one pass watches, a bound on its work.
@@ -85,6 +92,7 @@ func DefaultDnsWatchSettings() *DnsWatchSettings {
 		Interval:       6 * time.Hour,
 		Jitter:         30 * time.Minute,
 		PassMinWait:    time.Second,
+		StartMinWait:   5 * time.Minute,
 		LookupTimeout:  10 * time.Second,
 		NameMaxCount:   256,
 		UrnetworkZones: dnsWatchPlatformZones(),
@@ -93,7 +101,8 @@ func DefaultDnsWatchSettings() *DnsWatchSettings {
 
 // Whether every number is in range.
 func (self *DnsWatchSettings) valid() bool {
-	return 0 < self.Interval && 0 <= self.Jitter && 0 < self.PassMinWait && 0 < self.LookupTimeout && 0 < self.NameMaxCount
+	return 0 < self.Interval && 0 <= self.Jitter && 0 < self.PassMinWait && 0 <= self.StartMinWait &&
+		0 < self.LookupTimeout && 0 < self.NameMaxCount
 }
 
 // The zones directly holding the host list's service hosts, canonical, each once: the platform's zone. None when the
@@ -168,6 +177,9 @@ type dnsWatchFile struct {
 	Names []string `json:"names,omitempty"`
 	// The mail hosts this receiver serves (WatchMailHost).
 	MailHosts []*dnsWatchMailHost `json:"mail_hosts,omitempty"`
+	// When the last pass that was not degraded ran, in Unix milliseconds, or before any when the watch first started
+	// here.
+	PassTimeMillis int64 `json:"pass_time_ms,omitempty"`
 }
 
 // A mail host this receiver serves, as POST /dns/key-record names it (mx, or mx.<scope>), under the zone's apex.
@@ -286,7 +298,7 @@ func NewDnsWatch(ctx context.Context, args *DnsWatchArgs) (*DnsWatch, error) {
 		done:           make(chan struct{}),
 		file:           file,
 	}
-	go self.run(runCtx)
+	go self.run(runCtx, self.firstWait())
 	return self, nil
 }
 
@@ -315,7 +327,11 @@ func readDnsWatchFile(store SidecarStore) (*dnsWatchFile, error) {
 func (self *DnsWatch) updateFile(change func(file *dnsWatchFile)) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	copied := &dnsWatchFile{Format: dnsWatchFileFormat, Names: slices.Clone(self.file.Names)}
+	copied := &dnsWatchFile{
+		Format:         dnsWatchFileFormat,
+		Names:          slices.Clone(self.file.Names),
+		PassTimeMillis: self.file.PassTimeMillis,
+	}
 	for _, expected := range self.file.Expected {
 		entry := *expected
 		entry.Values = slices.Clone(expected.Values)
@@ -461,16 +477,12 @@ func (self *DnsWatch) Close() {
 	<-self.done
 }
 
-// Runs a pass about every Interval, jittered, until ctx ends. No pass starts once ctx has ended, a wait whose timer
-// fired with the end included, so the end leaves no pass to fail its lookups and mark the watch degraded; an ended
-// ctx asks the clock for nothing.
-func (self *DnsWatch) run(ctx context.Context) {
+// Runs a pass after wait and then about every Interval, jittered, until ctx ends. No pass starts once ctx has ended, a
+// wait whose timer fired with the end included, so the end leaves no pass to fail its lookups and mark the watch
+// degraded; an ended ctx asks the clock for nothing.
+func (self *DnsWatch) run(ctx context.Context, wait time.Duration) {
 	defer close(self.done)
 	for ctx.Err() == nil {
-		wait := self.settings.Interval
-		if 0 < self.settings.Jitter {
-			wait += time.Duration(rand.Int64N(int64(2*self.settings.Jitter))) - self.settings.Jitter
-		}
 		select {
 		case <-ctx.Done():
 		case <-self.clock.After(max(wait, self.settings.PassMinWait)):
@@ -480,7 +492,47 @@ func (self *DnsWatch) run(ctx context.Context) {
 			return
 		}
 		self.Pass(ctx)
+		wait = self.nextWait()
 	}
+}
+
+// How long from one pass to the next: Interval, moved by up to Jitter either way.
+func (self *DnsWatch) nextWait() time.Duration {
+	wait := self.settings.Interval
+	if 0 < self.settings.Jitter {
+		wait += time.Duration(rand.Int64N(int64(2*self.settings.Jitter))) - self.settings.Jitter
+	}
+	return wait
+}
+
+// How long until the first pass (watchFirstWait), counting from the last one the file holds. A file that holds none,
+// or one from after now, a clock set back, begins the count now.
+func (self *DnsWatch) firstWait() time.Duration {
+	now := self.clock.Now()
+	last := func() int64 {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.file.PassTimeMillis
+	}()
+	if last <= 0 || now.UnixMilli() < last {
+		self.notePassTime(now)
+		return self.nextWait()
+	}
+	return watchFirstWait(self.nextWait(), now.Sub(time.UnixMilli(last)), self.settings.StartMinWait)
+}
+
+// The wait of a watch that starts where its last pass was age ago and its passes come every interval: what is left of
+// interval, startMinWait at the least, and never longer than interval.
+func watchFirstWait(interval time.Duration, age time.Duration, startMinWait time.Duration) time.Duration {
+	return min(interval, max(interval-age, startMinWait))
+}
+
+// Keeps at as the time of the last pass. A store that does not take it leaves the older time, so a restart passes
+// sooner.
+func (self *DnsWatch) notePassTime(at time.Time) {
+	self.updateFile(func(file *dnsWatchFile) {
+		file.PassTimeMillis = at.UnixMilli()
+	})
 }
 
 // One name and type a pass asks about, and what it expects there.
@@ -591,6 +643,10 @@ func (self *DnsWatch) Pass(ctx context.Context) bool {
 		defer self.stateLock.Unlock()
 		self.status = DnsWatchStatus{Degraded: degraded, PassTime: self.clock.Now(), NameCount: len(items)}
 	}()
+	// a pass that did not hear every resolver is run again soon after a restart, one the host's end cut short included
+	if !degraded && ctx.Err() == nil {
+		self.notePassTime(self.clock.Now())
+	}
 	return alarmed
 }
 

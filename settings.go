@@ -752,6 +752,9 @@ type SidecarTlsSettings struct {
 	CtWatchInterval time.Duration
 	// The most a pass is moved from CtWatchInterval either way, so devices do not ask in step: 30 minutes.
 	CtWatchJitter time.Duration
+	// The least the CT watch waits for its first pass after it starts, a pass long overdue included: 5 minutes, so the
+	// host's network is up by then and restarts in a row do not each ask the sources. Zero for none.
+	CtWatchStartMinWait time.Duration
 	// How long before a certificate's issuance its attesting identity must have been pinned, or the watch alarms:
 	// D-TLS-8's 24 hours.
 	CtIdentityPinMinAge time.Duration
@@ -844,6 +847,7 @@ func DefaultSidecarTlsSettings() *SidecarTlsSettings {
 		CertStateMaxByteCount:          1024 * 1024,
 		CtWatchInterval:                6 * time.Hour,
 		CtWatchJitter:                  30 * time.Minute,
+		CtWatchStartMinWait:            5 * time.Minute,
 		CtIdentityPinMinAge:            24 * time.Hour,
 		CtKnownMaxCount:                4096,
 		CtStateMaxByteCount:            1024 * 1024,
