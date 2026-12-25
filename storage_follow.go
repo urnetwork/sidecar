@@ -11,7 +11,9 @@
 //	         hosted store does not hold, 404 or arriving there, it follows that store as one that went over does, unless its
 //	         move is known to be over. The holder judges by its own log, which stopped as the move began, so it refuses a
 //	         device admitted since, its evs with 401: such a call, one on a repo's keys too, says that the repo is still
-//	         moving, and not that it does not exist, nor that this device's token or right is refused
+//	         moving, and not that it does not exist, nor that this device's token or right is refused. A repo that the log
+//	         shows made after this device's admission never was in a store whose log has no such admission, so what the
+//	         hosted store says of it stands, as while the device that makes it has yet to place it there
 //	arrives  a log that names no store indexer came up from an island, which no other device can ask. Its mover reserves
 //	         each repo at the hosted store as it hands the log over, and gives back those that the move leaves behind
 //	         (storage_migrate_whole.go's reserve row). The hosted evs says of a repo so reserved that it is arriving, and a
@@ -455,7 +457,7 @@ func (self *storageFollowTransport) keysRoundTrip(sidecar *Sidecar, store Storag
 // such, so the holder's evs says whether that store still has the repo for this device.
 func (self *storageFollowTransport) leftWithholds(sidecar *Sidecar, store StorageStoreRef, repoId Id, left *http.Response, request *http.Request) bool {
 	if left.StatusCode != http.StatusForbidden {
-		return left.StatusCode == http.StatusUnauthorized
+		return left.StatusCode == http.StatusUnauthorized && !sidecar.repoMadeSinceAdmission(repoId)
 	}
 	read, err := http.NewRequestWithContext(request.Context(), http.MethodGet, StorageServiceUrl+storageFollowedRepoPath+evsUrlId(repoId)+"/refs", nil)
 	if err != nil {
@@ -468,7 +470,8 @@ func (self *storageFollowTransport) leftWithholds(sidecar *Sidecar, store Storag
 	defer answer.Body.Close()
 	gone, err := self.gone(answer)
 	// one that was never there is a repo made since, whose keys are the hosted store's to refuse
-	return err == nil && gone && answer.StatusCode != http.StatusNotFound
+	return err == nil && gone && answer.StatusCode != http.StatusNotFound &&
+		!(answer.StatusCode == http.StatusUnauthorized && sidecar.repoMadeSinceAdmission(repoId))
 }
 
 // See the file header's hints row: a lease, or the end of one, in a repo that the hosted store does not hold yet goes to the
@@ -627,7 +630,8 @@ func (self *storageFollowTransport) RoundTrip(request *http.Request) (*http.Resp
 		return nil, err
 	}
 	gone, err := self.gone(left)
-	if err == nil && gone && storageFollowedDeviceRefused(left) && sidecar.logNamesCallRepo(request, repoId) {
+	madeSince := left.StatusCode == http.StatusUnauthorized && sidecar.repoMadeSinceAdmission(repoId)
+	if err == nil && gone && !madeSince && storageFollowedDeviceRefused(left) && sidecar.logNamesCallRepo(request, repoId) {
 		// the hosted store refused this device no right, neither the call nor the ask ahead of it, and the holder judges by a
 		// log that stopped as its move began, before this device or its right came: the repo is there, on its way
 		left.Body.Close()
@@ -1020,6 +1024,19 @@ func (self *Sidecar) madeRepoHosted(repoId Id) bool {
 		}
 	}
 	return first != nil && bytes.Equal(first.GetSidecarId(), identity.SidecarId.Bytes()) && bytes.Equal(first.GetSigner(), first.GetSidecarId())
+}
+
+// Whether the log shows the repo made after this device's admission. Asked of a repo that a store refuses this device for its
+// admission: the log that store goes by ends before both, so it never had the repo. A repo that a holder of its keys has left
+// since may have lost the row that its creation made, by which its other rows would date it too late, so it is taken for older.
+func (self *Sidecar) repoMadeSinceAdmission(repoId Id) bool {
+	state, err := self.verifiedConfigState()
+	identity := self.currentIdentity()
+	if err != nil || identity == nil {
+		return false
+	}
+	repo, row := state.Repo(repoId), state.SidecarRow(identity.SidecarId)
+	return row != nil && len(repo.GetAdmins()) != 0 && repo.GetHoldersShrunkAt() == 0 && row.GetAdmittedAt() < directoryRepoCreatedAt(repo)
 }
 
 // Whether a repo of the hosted store's went down with the network's store since and is still to come back, as moved asks the

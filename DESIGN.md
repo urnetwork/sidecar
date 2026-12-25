@@ -16233,7 +16233,9 @@ joined    a device that joined the network in the middle of the move never used 
           a device admitted since: such a call says EVS_HOLDER_OFFLINE, as while the holder is away, and that the repo is
           still moving, never that it is not there. A repo that this device made itself, having used no network store
           before, can only be in the hosted store: that store's word on it stands, so a creation that was cut off goes on,
-          until the store says that the repo moved down since. An island's log names no store indexer, and nobody but the
+          until the store says that the repo moved down since. Nor was a repo that the log shows made after this
+          device's admission ever in a store that refuses the device for that admission, so the hosted store's word on
+          it stands too. An island's log names no store indexer, and nobody but the
           mover can be asked. There a repo that the hosted store says is arriving (order, above) is still moving: a call
           on it, on its leases or on its keys ends in the same words, with no holder named, and goes again as they do.
           The hosted gkm answers for such a repo as for one the device has no right to, so after its refusal the device
