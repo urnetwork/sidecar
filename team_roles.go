@@ -213,14 +213,20 @@ func teamRoleOf(row *protocol.TeamRole) *TeamRole {
 // The Team's own roles a head's settings hold, in their order, each that breaks a rule against those before it left out
 // (the file header's reading row). None for no settings.
 func TeamRolesOf(settings *protocol.ServiceSettings) []*TeamRole {
-	roles := []*TeamRole{}
+	roles, _ := teamRoleRowsOf(settings)
+	return roles
+}
+
+// TeamRolesOf's roles, each with its row of settings.
+func teamRoleRowsOf(settings *protocol.ServiceSettings) ([]*TeamRole, []*protocol.TeamRole) {
+	roles, rows := []*TeamRole{}, []*protocol.TeamRole{}
 	for _, row := range settings.GetTeamRoles() {
 		role := teamRoleOf(row)
 		if role.checkBeside(roles, DefaultTeamRoleSettings()) == nil {
-			roles = append(roles, role)
+			roles, rows = append(roles, role), append(rows, row)
 		}
 	}
-	return roles
+	return roles, rows
 }
 
 // The role named name, nil for none.

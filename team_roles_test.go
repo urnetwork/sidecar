@@ -158,8 +158,9 @@ func TestABuildFromBeforeTeamRolesKeepsThem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// with a row neither build takes between two that this one does
 	settings := &protocol.ServiceSettings{WitnessBoundHours: 48, TeamRoles: []*protocol.TeamRole{
-		testTeamRole("builders", 0x1000, 22).wire(), testTeamRole("contractors", 0x2000, 24).wire(),
+		testTeamRole("builders", 0x1000, 22).wire(), {Name: "builders", RangeLength: 19, ManagementRole: 99}, testTeamRole("contractors", 0x2000, 24).wire(),
 	}}
 	olderSettings := dynamicpb.NewMessage(older.Messages().ByName("ServiceSettings"))
 	if err := proto.Unmarshal(testConfigMarshal(t, settings), olderSettings); err != nil {
@@ -171,7 +172,7 @@ func TestABuildFromBeforeTeamRolesKeepsThem(t *testing.T) {
 	if err := proto.Unmarshal(testConfigMarshal(t, olderSettings), saved); err != nil {
 		t.Fatal(err)
 	}
-	if roles := TeamRolesOf(saved); len(roles) != 2 || roles[0].Name != "builders" || roles[1].Name != "contractors" || !saved.GetMailStrict() || saved.GetWitnessBoundHours() != 48 {
+	if roles := TeamRolesOf(saved); len(roles) != 2 || roles[0].Name != "builders" || roles[1].Name != "contractors" || !saved.GetMailStrict() || saved.GetWitnessBoundHours() != 48 || len(saved.GetTeamRoles()) != 3 {
 		t.Fatalf("after an older build's save: %v", saved)
 	}
 

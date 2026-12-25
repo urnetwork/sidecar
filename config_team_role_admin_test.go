@@ -11,6 +11,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"net/netip"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -386,6 +387,78 @@ func TestTwoAdminsRoleChangesAtOnce(t *testing.T) {
 	for _, change := range []*TeamRoleChange{{Name: "builders"}, {Name: "builders", Remove: true, Range: "/23"}, {Name: "builders", Group: "other"}} {
 		if err := change.check(); !errors.Is(err, ErrTeamRoleChange) {
 			t.Errorf("%+v: %v", change, err)
+		}
+	}
+}
+
+// Who may edit the team's rules may not make a role, widen one, put a person in one or take one away: those are the
+// record's signers', an Owner's and an Admin's device (TestServiceSettingsSignerIsTheReadersRule holds every reader to
+// the same), so the plan is refused before anything is shown, on a Network admin's device, an IT admin's and a member's.
+func TestOnlyWhoSignsTheRecordPlansARole(t *testing.T) {
+	team := newTestTeamRoleNet(t)
+	network, it, member := team.person("nadia"), team.person("ivo"), team.person("cleo")
+	team.net.mustPost(team.net.owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{
+		Header: team.net.header(), Owners: [][]byte{team.net.ownerMemberId.Bytes()},
+		NetworkAdmins: [][]byte{network.memberId.Bytes()}, ItAdmins: [][]byte{it.memberId.Bytes()},
+	})
+	if !team.net.log.State().IsConfigWriter(network.sidecarId) {
+		t.Fatal("the Network admin's device writes no config, so its refusal says nothing of roles")
+	}
+	team.change(&TeamRoleChange{Name: "contractors", New: true, AddPeople: []string{"cleo@acme.example"}})
+	for _, change := range []*TeamRoleChange{
+		{Name: "builders", New: true}, {Name: "contractors", Range: "/23"}, {Name: "contractors", AddPeople: []string{"nadia@acme.example"}},
+		{Name: "contractors", AddReach: []*AclTeamRoleReach{{To: []string{"tag:build"}}}}, {Name: "contractors", Remove: true},
+	} {
+		for _, device := range []testConfigDevice{network, it, member} {
+			view := team.view()
+			view.self = device.sidecarId
+			if _, err := planTeamRole(change, team.net.log.State(), team.tip(), view, team.planSave(team.head)); !errors.Is(err, ErrServiceSettingsSigner) {
+				t.Errorf("%+v by %s: %v", change, device.memberId, err)
+			}
+		}
+		if _, err := team.plan(change); err != nil {
+			t.Errorf("%+v by the Owner: %v", change, err)
+		}
+	}
+}
+
+// A change finds the role the readers hold, whatever rows they left out stand beside it, and brings none of those to
+// life: a role nobody asked for, of which the team's rules hold nothing.
+func TestARoleChangeBringsNoLeftOutRowToLife(t *testing.T) {
+	team := newTestTeamRoleNet(t)
+	contractors, builders := testTeamRole("contractors", 0x2000, 24), testTeamRole("builders", 0x3000, 24)
+	unread, shadow, twin := *contractors, testTeamRole("shadow", 0x2000, 24), *builders
+	unread.RoleId, unread.Range.Length = testConfigId("a later build's role"), 19
+	// in contractors' range, and under builders' id before builders' own row
+	twin.Name, twin.Group, twin.Tag, twin.Range = "twin", "twin", "twin", contractors.Range
+	settings := &protocol.ServiceSettings{WitnessBoundHours: 48}
+	for _, role := range []*TeamRole{&unread, contractors, shadow, &twin, builders} {
+		settings.TeamRoles = append(settings.TeamRoles, role.wire())
+	}
+	head, err := team.head.WithFile(ConfigHeadServiceSettingsPath, team.net.sign(team.net.owner, bridge.SignedType_SIGNED_SERVICE_SETTINGS, settings))
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved := *contractors
+	moved.Range.HostBits = 0x4000
+	for _, test := range []struct {
+		change *TeamRoleChange
+		role   *TeamRole
+		want   []*TeamRole
+	}{
+		{change: &TeamRoleChange{Name: "contractors", Remove: true}, role: contractors, want: []*TeamRole{builders}},
+		{change: &TeamRoleChange{Name: "contractors", Range: "100.80.64.0/24"}, role: &moved, want: []*TeamRole{&moved, builders}},
+		{change: &TeamRoleChange{Name: "cooks", New: true}, role: testTeamRole("cooks", 0x5000, 24), want: []*TeamRole{contractors, builders, testTeamRole("cooks", 0x5000, 24)}},
+	} {
+		saved, changed, err := teamRoleSettings(head, test.change, test.role)
+		if err != nil || !changed {
+			t.Fatalf("%+v: changed %t, %v", test.change, changed, err)
+		}
+		if roles := TeamRolesOf(saved); !reflect.DeepEqual(roles, test.want) {
+			t.Errorf("%+v leaves the readers %d roles, want %d", test.change, len(roles), len(test.want))
+		}
+		if !proto.Equal(saved.GetTeamRoles()[0], unread.wire()) || saved.GetWitnessBoundHours() != 48 {
+			t.Errorf("%+v drops a row it cannot read: %v", test.change, saved)
 		}
 	}
 }
