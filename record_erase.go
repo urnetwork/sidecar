@@ -2085,17 +2085,6 @@ func (self *RecordEraser) eraseLateCopies(ctx context.Context, logId Id, sync bo
 	return results, nil
 }
 
-// The entries an erasure's body names.
-func recordErasureEntryIds(body *protocol.ErasureBody) []Id {
-	entryIds := []Id{}
-	for _, entryId := range body.GetEntryIds() {
-		if len(entryId) == len(Id{}) {
-			entryIds = append(entryIds, Id(entryId))
-		}
-	}
-	return entryIds
-}
-
 // Takes up, in a format-2 log, each erasure another device began and did not end (§11.12's reconcile row; §16.8's
 // Erasure: should the eraser die between its ERASE and its CUT, another device resumes with the CUT): one a record
 // ERASE's note names, not journaled here, whose newest ERASE does not say complete. The eraser's own device takes it up
