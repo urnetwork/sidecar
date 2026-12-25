@@ -166,8 +166,6 @@ type DaemonKeysPresenceBeginParams struct {
 	Alg string `json:"alg"`
 	// A SEC 1 uncompressed point, 65 bytes.
 	PublicKey []byte `json:"public_key"`
-	// For webauthn-es256, the attestation map its client answered (QD-730); empty for none.
-	Attestation []byte `json:"attestation,omitempty"`
 }
 
 // keys.presence.begin's reply.
@@ -686,8 +684,8 @@ func decodeDaemonPresenceParams(call *DaemonCall, params any) error {
 	return decodeDaemonDevicesParams(call, params)
 }
 
-// The remote-mode app's authenticator as RegisterPresenceKey asks it: the key the app made, its public half and
-// attestation from the first call, and its proof asked of the app between the first and second calls. The key is the
+// The remote-mode app's authenticator as RegisterPresenceKey asks it: the key the app made, its public half from the
+// first call, and its proof asked of the app between the first and second calls. The key is the
 // app's, so nothing here removes it: an app whose registration signed nothing takes its key off itself.
 type daemonAppPresenceProvider struct {
 	handle *PresenceKeyHandle
@@ -697,10 +695,9 @@ type daemonAppPresenceProvider struct {
 // The key the app made, as the first call named it.
 func (self *daemonAppPresenceProvider) Register(ctx context.Context) (*PresenceKeyHandle, error) {
 	return &PresenceKeyHandle{
-		KeyId:       bytes.Clone(self.handle.KeyId),
-		Alg:         self.handle.Alg,
-		PublicKey:   bytes.Clone(self.handle.PublicKey),
-		Attestation: bytes.Clone(self.handle.Attestation),
+		KeyId:     bytes.Clone(self.handle.KeyId),
+		Alg:       self.handle.Alg,
+		PublicKey: bytes.Clone(self.handle.PublicKey),
 	}, nil
 }
 
@@ -835,10 +832,9 @@ func DaemonApprovalsMethods(daemon *Daemon) []*DaemonMethod {
 					return nil, errDaemonDevicesParams
 				}
 				handle := &PresenceKeyHandle{
-					KeyId:       bytes.Clone(params.KeyId),
-					Alg:         alg,
-					PublicKey:   bytes.Clone(params.PublicKey),
-					Attestation: bytes.Clone(params.Attestation),
+					KeyId:     bytes.Clone(params.KeyId),
+					Alg:       alg,
+					PublicKey: bytes.Clone(params.PublicKey),
 				}
 				running := call.Sidecar
 				act, step, err := daemon.heldActs().begin(ctx, call, daemonPresenceKindKeysPresence, fmt.Sprintf("key/%x", params.KeyId),
