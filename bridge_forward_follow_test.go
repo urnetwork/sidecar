@@ -942,6 +942,81 @@ func TestAFailedFollowRetriesAndALapsedClientAlarms(t *testing.T) {
 	}
 }
 
+// A follow that read its page count while api had more, or a page that brought nothing and said more, reads on after
+// FollowRetryInterval, not at the hour, so a revocation in what it left reaches the sink; a witness of what is not read
+// yet is no withheld tip; and with nothing left the follows are an hour apart again.
+func TestAFollowThatLeftEntriesUnreadReadsOnSoon(t *testing.T) {
+	world := newTestForwarderWorld(t)
+	world.settings.FollowPageMaxCount = 1
+	paged := &testForwarderPagedProjection{inner: world.api.inner}
+	world.api.inner = paged
+	forwarder := world.forwarder()
+	net := world.net
+	before := net.n
+	net.consentedMember("other")
+	revoked := net.mustPost(world.host, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(world.peer, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST)).Pin.GetVersion()
+	if revoked < before+3 {
+		t.Fatalf("the test needs three entries past %d, has them through %d", before, revoked)
+	}
+	paged.entryCount.Store(1)
+	world.hint(forwarder)
+	if tip := forwarder.Status().Tip.GetVersion(); tip != before+1 {
+		t.Fatalf("one page of one entry reached %d from %d", tip, before)
+	}
+	if err := forwarder.Witness(net.log.State().Pin(), false); err != nil {
+		t.Fatal(err)
+	}
+	world.settle(forwarder)
+	if events := world.events.list(); slices.ContainsFunc(events, func(event string) bool { return strings.HasPrefix(event, "head_alarm") }) {
+		t.Fatalf("a pin past the entries read so far was alarmed: %v", events)
+	}
+	for n := before + 3; n <= revoked; n += 1 {
+		world.advance(forwarder, world.settings.FollowRetryInterval)
+		if tip := forwarder.Status().Tip.GetVersion(); tip != n {
+			t.Fatalf("a retry interval after the entry at %d the tip is %d", n-1, tip)
+		}
+	}
+	if status := forwarder.Status(); status.Decision.Pin.GetVersion() != revoked {
+		t.Fatalf("the revocation at %d did not reach the sink: %+v", revoked, status.Decision)
+	}
+	followCount := forwarder.Status().FollowCount
+	world.advance(forwarder, world.settings.FollowRetryInterval)
+	if got := forwarder.Status().FollowCount; got != followCount {
+		t.Fatalf("with nothing left api was read again after a retry interval: %d follows, then %d", followCount, got)
+	}
+
+	// a page that brings nothing and says there is more, as one read while api dropped old entries
+	net.consentedMember("another")
+	paged.entryCount.Store(-1)
+	world.hint(forwarder)
+	if tip := forwarder.Status().Tip.GetVersion(); tip != revoked {
+		t.Fatalf("an empty page moved the tip to %d", tip)
+	}
+	paged.entryCount.Store(0)
+	world.advance(forwarder, world.settings.FollowRetryInterval)
+	if tip := forwarder.Status().Tip.GetVersion(); tip != net.n {
+		t.Fatalf("a retry interval after an empty page the tip is %d, want %d", tip, net.n)
+	}
+}
+
+// A projection reader that cuts each page to entryCount entries and says there is more: 0 cuts none, and -1 answers no
+// entry of those there are.
+type testForwarderPagedProjection struct {
+	inner      ConfigProjectionReader
+	entryCount atomic.Int32
+}
+
+func (self *testForwarderPagedProjection) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
+	projection, err := self.inner.ReadConfigProjection(ctx, after)
+	entryCount := int(self.entryCount.Load())
+	if err != nil || entryCount == 0 || len(projection.Entries) <= max(entryCount, 0) {
+		return projection, err
+	}
+	cut := *projection
+	cut.Entries, cut.More = projection.Entries[:max(entryCount, 0)], true
+	return &cut, nil
+}
+
 // A projection reader that fails while a test says.
 type testForwarderFailingProjection struct {
 	inner ConfigProjectionReader

@@ -37,6 +37,7 @@ func testAbuseAdmissions() []*testAbuseAdmission {
 	return []*testAbuseAdmission{
 		{route: ComputeRouteInfer, method: http.MethodPost, path: "/v1/infer"},
 		{route: ComputeRouteInferAuthorize, method: http.MethodPost, path: "/v1/infer/authorize"},
+		{route: ComputeRouteSearchAdmission, method: http.MethodGet, path: "/v1/search/admission"},
 		{route: ComputeRouteSearchAuthorize, method: http.MethodPost, path: "/v1/search/authorize"},
 		{route: ComputeRouteEnclaveCreate, method: http.MethodPost, path: "/v1/enclaves", headers: key},
 		{route: ComputeRouteEnclaveStart, method: http.MethodPost, path: "/v1/enclaves/" + enclaveId + "/start"},
@@ -100,7 +101,7 @@ func testComputeRefusalReason(recorder *httptest.ResponseRecorder) string {
 	return body.Reason
 }
 
-// A network an operator suspends is refused suspended at the infer, search authorize and enclave create and start
+// A network an operator suspends is refused suspended at the infer, search and enclave create and start
 // admissions of two broker instances sharing Redis, with no handler running; a resume admits again on both; routes
 // that admit nothing are left alone throughout; the balance and the records are never read or written.
 func TestAbuseHoldRefusesEveryAdmissionAcrossTwoBrokers(t *testing.T) {

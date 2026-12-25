@@ -14,6 +14,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"slices"
 	"sync/atomic"
@@ -893,6 +894,112 @@ func TestHeadCheckNativeStartRoundsOnceItsLogStands(t *testing.T) {
 	rounds(3)
 	if count, _ := roundCount.Get(); count != 3 || len(asked) != 1 {
 		t.Fatalf("%d rounds and %d more asked for after an interval", count, len(asked))
+	}
+}
+
+// A native device's HeadCheck summons by api's wake route, and takes its member's other standing devices for the possible
+// app hosts: not itself, an agent, another member's device, a paired one or a revoked one. The page Worker summons no one.
+func TestHeadCheckNativeDeviceSummonsItsMembersDevices(t *testing.T) {
+	for _, native := range []bool{true, false} {
+		func() {
+			instance, enrollment := newTestEnrolledInstance(t)
+			net := newTestConfigNet(t)
+			tagId := testConfigId("ci tag")
+			net.withTagOwner(tagId, net.ownerMemberId)
+			phone := net.device("phone", net.ownerMemberId)
+			net.admitDevice(net.owner, phone, 0)
+			other := net.admitMemberDevice("another")
+			paired := net.admitPaired("a television")
+			revoked := net.device("revoked device", net.ownerMemberId)
+			net.admitDevice(net.owner, revoked, 0)
+			net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(revoked, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+			agent := net.device("agent", Id{})
+			net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(agent, []Id{tagId}, false, net.timeMs+24*60*60*1000, 0))
+			net.admitDevice(net.owner, testConfigDevice{sidecarId: enrollment.sidecarId, memberId: net.ownerMemberId, key: testConfigDeviceKey("laptop")}, 0)
+
+			settings := validSidecarSettings()
+			settings.Log = NewNoopLogger()
+			running := newSidecarBase(&testSidecarHost{}, settings)
+			running.instance = instance
+			identity := &SidecarIdentity{NetworkId: enrollment.networkId, SidecarId: enrollment.sidecarId}
+			running.setIdentity(nil, identity)
+			client := &ConfigClient{cancel: func() {}, position: NewMonitorValue(net.log.Pin().GetVersion())}
+			client.configLog.Store(net.log)
+			running.configFollower.Store(&SidecarConfigFollower{
+				ctx:    t.Context(),
+				cancel: func() {},
+				args: &SidecarConfigFollowerArgs{
+					HeadCheckClients: func() (*GkmGroupClient, *EvsClient) { return nil, nil },
+				},
+				state:      NewMonitorValue(SidecarConfigFollowerStanding),
+				client:     client,
+				projection: &sidecarConfigFollowerProjection{source: running.headCheckStoreRef()},
+			})
+			type wakeRequest struct {
+				route string
+				body  string
+			}
+			requests := make(chan wakeRequest, 1)
+			api, err := newSidecarApi(settings, &evsTestTransport{handler: http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				if request.URL.Path != "/sidecar/wake" {
+					writer.WriteHeader(http.StatusNotFound)
+					return
+				}
+				body, err := io.ReadAll(request.Body)
+				if err != nil {
+					t.Error(err)
+				}
+				requests <- wakeRequest{route: request.Method + " " + request.URL.Path, body: string(body)}
+				writer.Write([]byte("{}"))
+			})}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			api.byJwt = "a.b.c"
+			dispatcher := newTestHeadCheckWorldOf(t, 10).pair.add(nil, nil)
+			witness := newPageWitness(t.Context(), running, newPageWitnessSources(running), DefaultPageWitnessSettings())
+			defer witness.close()
+			witness.native = native
+			if err := witness.attach(&SidecarEnv{Ctx: t.Context(), Identity: identity, Subprotocol: dispatcher.subprotocol, SidecarApi: api}); err != nil {
+				t.Fatal(err)
+			}
+			awaitTestPage(t, "the witness joined", witness.joinedCount, func(count int) bool { return count == 1 })
+			env := dispatcher.subprotocol.headCheck.Load().env
+			if !native {
+				if env.Wake != nil || env.AppHost != nil {
+					t.Fatal("the page Worker summons devices")
+				}
+				return
+			}
+			if env.Wake == nil || env.AppHost == nil {
+				t.Fatal("a native device summons no one")
+			}
+			for _, c := range []struct {
+				name      string
+				sidecarId Id
+				appHost   bool
+			}{
+				{name: "the member's phone", sidecarId: phone.sidecarId, appHost: true},
+				{name: "the member's desktop", sidecarId: net.owner.sidecarId, appHost: true},
+				{name: "this device", sidecarId: enrollment.sidecarId},
+				{name: "an agent", sidecarId: agent.sidecarId},
+				{name: "another member's device", sidecarId: other.sidecarId},
+				{name: "a paired device", sidecarId: paired.sidecarId},
+				{name: "a revoked device", sidecarId: revoked.sidecarId},
+				{name: "a device the state does not name", sidecarId: NewId()},
+			} {
+				if got := env.AppHost(c.sidecarId); got != c.appHost {
+					t.Errorf("%s may be summoned: %t", c.name, got)
+				}
+			}
+			if err := env.Wake(t.Context(), phone.sidecarId); err != nil {
+				t.Fatal(err)
+			}
+			want := wakeRequest{route: sidecarWakeRoute, body: `{"sidecar_id":"` + phone.sidecarId.String() + `"}`}
+			if got := testAwait(t, requests, "the summons"); got != want {
+				t.Errorf("the summons was %+v, not %+v", got, want)
+			}
+		}()
 	}
 }
 
