@@ -2260,7 +2260,8 @@ status    a quiet sync status counts the queue, "N changes waiting for <holder n
           status` and §18's Storage().Status (its queued count and whether the holder is reachable); it is never the
           migration bar, which shows only for 11.13.1's migrations. A queued file or deposit that ends refused with no
           caller waiting for it is told by `ur status` and `ur storage status` for 7 days: how many, the newest by name
-          with its code, and whether to make it again or, for a deposit nobody answered for, to ask first
+          with its code, and whether to make it again or, for a deposit nobody answered for, to ask first. A file is told
+          of no more once a later change of the same path in the same branch, made on this device, is saved
 ```
 
 ### 11.12 Repos: kinds, naming, grants, deposits, lifecycle, export

@@ -90,7 +90,8 @@ type SidecarStorageState struct {
 	// and to export (storage_left.go).
 	Left int
 	// Files and deposits this device queued that the holder refused for good, or that never got an answer, in the last
-	// QueueOutcomeKeep: nobody waited for them any more, and this device sends none of them again. Then the newest's repo by
+	// QueueOutcomeKeep: nobody waited for them any more, and this device sends none of them again. A file that a later
+	// change on this device saved is none of them any more. Then the newest's repo by
 	// the name it has here, "" for none known, its path, "" for a deposit, and its code, an evs refusal's or EVS_QUEUE_*.
 	Refused     int
 	RefusedRepo string

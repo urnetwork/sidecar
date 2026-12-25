@@ -4848,7 +4848,8 @@ type SidecarStorageState struct { // where a network's content lives, as this de
 	Left            int    // changes made for a store that left this device, which its own island cannot take
 	                       // (§11.13.1's left row): they stay here, listed and exported by 5.8's storage.left
 	Refused         int    // queued files and deposits that ended refused in the last 7 days with no caller to hear of
-	                       // it: this device sends none of them again
+	                       // it: this device sends none of them again; a file whose path a later change here saved
+	                       // is none of them any more
 	RefusedRepo     string // the newest's repo by the name it has here, its path, "" for a deposit, and its code
 	RefusedPath     string
 	RefusedCode     string
@@ -14296,7 +14297,8 @@ status    a quiet sync status counts the queue, "N changes waiting for <holder n
           status` and §18's Storage().Status (its queued count and whether the holder is reachable); it is never the
           migration bar, which shows only for 11.13.1's migrations. A queued file or deposit that ends refused with no
           caller waiting for it is told by `ur status` and `ur storage status` for 7 days: how many, the newest by name
-          with its code, and whether to make it again or, for a deposit nobody answered for, to ask first
+          with its code, and whether to make it again or, for a deposit nobody answered for, to ask first. A file is told
+          of no more once a later change of the same path in the same branch, made on this device, is saved
 ```
 
 ### 11.12 Repos: kinds, naming, grants, deposits, lifecycle, export
