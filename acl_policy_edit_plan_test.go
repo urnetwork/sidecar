@@ -95,3 +95,56 @@ func TestAclPolicyEditsShowWhatAPersonMayDo(t *testing.T) {
 	}
 	shows(plan, false)
 }
+
+// Who asks may approve it too, by autogroup:self and by a rule that names no approver: everybody who asks gains that,
+// beside the approvers who lose theirs, and the other way round.
+func TestAclPolicyEditsShowWhoApprovesTheirOwn(t *testing.T) {
+	world := newTestTeamAccessWorld(t)
+	world.standing(world.running, world.network)
+	ctx, cancel := context.WithTimeout(world.ctx, configFollowTestTimeout)
+	defer cancel()
+	save := func(approver string) string {
+		request := `{ "id": "ask", "src": ["group:ops"], "dst": ["tag:db"], "allow": ["dial"]` + approver + ` }`
+		world.network.SaveAclPolicy([]byte(`{
+  "groups": { "group:ops": ["dana@team.example"], "group:leads": ["sam@team.example"] },
+  "tagOwners": { "tag:db": ["autogroup:admin"] },
+  "grants": [ { "src": ["autogroup:member"], "dst": ["autogroup:self"], "allow": ["dial"] } ],
+  "requests": [ `+request+` ],
+}`), sidecartest.AclSaveMembers{"dana@team.example": world.dana, "sam@team.example": world.sam})
+		world.standing(world.running, world.network)
+		return request
+	}
+	fields := func(approver ...string) *sidecar.AclPolicyRuleFields {
+		return &sidecar.AclPolicyRuleFields{Id: "ask", Src: []string{"group:ops"}, Dst: []string{"tag:db"}, Allow: []string{"dial"}, Approver: approver}
+	}
+	for name, each := range map[string]struct {
+		from string
+		to   *sidecar.AclPolicyRuleFields
+		// whether those who ask gain it, and the leads theirs
+		own bool
+	}{
+		"to themselves":      {from: `, "approver": ["group:leads"]`, to: fields("autogroup:self"), own: true},
+		"to nobody named":    {from: `, "approver": ["group:leads"]`, to: fields(), own: true},
+		"to somebody else's": {from: ``, to: fields("group:leads")},
+	} {
+		text := save(each.from)
+		plan, err := world.running.PlanAclPolicyEdits(ctx, &sidecar.AclPolicyEditing{Edits: []*sidecar.AclPolicyEdit{{
+			Act: sidecar.AclPolicyEditRuleSet, Kind: sidecar.TeamAccessRuleRequest, At: &sidecar.AclPolicyEditAt{Text: text}, Rule: each.to,
+		}}})
+		if err != nil || plan.Digest == "" || len(plan.Effects) != 2 {
+			t.Errorf("%s: %+v, %v", name, plan, err)
+			continue
+		}
+		for _, effect := range plan.Effects {
+			who, gains := world.sam, !each.own
+			if effect.Kind == sidecar.AclPolicyEffectApproveOwn {
+				who, gains = world.dana, each.own
+			} else if effect.Kind != sidecar.AclPolicyEffectApprove {
+				t.Errorf("%s: %+v", name, effect)
+			}
+			if effect.Gains != gains || effect.To != "tag:db" || !slices.Equal(effect.Actions, []string{"dial"}) || !slices.Equal(effect.Members, []sidecar.Id{who}) {
+				t.Errorf("%s: %+v", name, effect)
+			}
+		}
+	}
+}

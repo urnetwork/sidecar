@@ -49,6 +49,9 @@ const (
 	AclPolicyEffectTag = "tag"
 	// approving what others ask for: what To names, by Actions
 	AclPolicyEffectApprove = "approve"
+	// approving what they ask for themselves: what To names, by Actions. Nobody else has to say yes. A tagged device's
+	// sponsor says it
+	AclPolicyEffectApproveOwn = "approve_own"
 )
 
 // What the person should think of twice (AclPolicyWarning.Id).
@@ -84,7 +87,7 @@ type AclPolicyEffect struct {
 	// of reach and route
 	ToMembers []Id `json:"to_members,omitempty"`
 	ToDevices []Id `json:"to_devices,omitempty"`
-	// of resource, ask, tag and approve, as §8.4 writes it
+	// of resource, ask, tag, approve and approve_own, as §8.4 writes it
 	To      string   `json:"to,omitempty"`
 	Actions []string `json:"actions,omitempty"`
 	// the ports gained or lost, none for every port
@@ -115,7 +118,7 @@ type aclPolicyEffectSide struct {
 	keys    [][]aclPolicyEffectKey
 	asks    []aclPolicyEffectAsk
 	// what devices may ask for, by their atoms
-	asked map[string][]aclPolicyEffectKey
+	asked map[string]aclPolicyEffectAsked
 	// the owners of each tag
 	tags []aclPolicyEffectPower
 }
@@ -138,6 +141,14 @@ type aclPolicyEffectAsk struct {
 	row *protocol.AclRequestRule
 	// its approvers, with what they approve
 	power aclPolicyEffectPower
+	// who asks approves it too
+	own bool
+}
+
+// What a device may ask for, and the part of it that needs nobody else's yes.
+type aclPolicyEffectAsked struct {
+	keys []aclPolicyEffectKey
+	own  []aclPolicyEffectKey
 }
 
 // The actions that mean something on a kind of resource. A rule's others there compile to nothing.
@@ -196,7 +207,7 @@ func newAclPolicyEffectSide(input *AclCompileInput, acl *AclState, local *AclLoc
 	if err != nil {
 		return nil, err
 	}
-	self := &aclPolicyEffectSide{acl: acl, local: local, policy: compiler.policy, numbers: make([]int, len(acl.rules)), keys: make([][]aclPolicyEffectKey, len(acl.rules)), asked: map[string][]aclPolicyEffectKey{}}
+	self := &aclPolicyEffectSide{acl: acl, local: local, policy: compiler.policy, numbers: make([]int, len(acl.rules)), keys: make([][]aclPolicyEffectKey, len(acl.rules)), asked: map[string]aclPolicyEffectAsked{}}
 	keys, err := AclPolicyRuleKeys(self.policy)
 	if err != nil {
 		return nil, err
@@ -237,7 +248,10 @@ func newAclPolicyEffectSide(input *AclCompileInput, acl *AclState, local *AclLoc
 		if at, found := requests[ruleId]; found {
 			request := &self.policy.Requests[at]
 			self.asks = append(self.asks, aclPolicyEffectAsk{row: row, power: aclPolicyEffectPower{
-				memberIds: compiler.namedMembers(request.Approver), keys: aclPolicyEffectKeys(request.Dst, request.Allow, nil, true)}})
+				memberIds: compiler.namedMembers(request.Approver), keys: aclPolicyEffectKeys(request.Dst, request.Allow, nil, true)},
+				own: slices.ContainsFunc(request.Approver, func(approver AclSelector) bool {
+					return approver.Kind == AclSelectorAutogroup && approver.Autogroup == protocol.AclAutogroup_ACL_AUTOGROUP_SELF
+				})})
 		}
 	}
 	for _, entry := range self.policy.TagOwners {
@@ -300,7 +314,7 @@ type aclPolicyEffectClass struct {
 	bits [2]aclBits
 	via  [2]aclBits
 	keys [2][]aclPolicyEffectKey
-	asks [2][]aclPolicyEffectKey
+	asks [2]aclPolicyEffectAsked
 }
 
 func (self *aclPolicyEffectClass) moves() bool {
@@ -440,10 +454,12 @@ func aclPolicyEffects(state *ConfigState, before *aclPolicyEffectSide, after *ac
 			for _, word := range asker.bits[side] {
 				askerKey = binary.LittleEndian.AppendUint64(askerKey, word)
 			}
-			for _, key := range asker.asks[side] {
-				askerKey = append(append(append(append(askerKey, key.text...), 0), key.action...), 0)
+			for _, keys := range [][]aclPolicyEffectKey{asker.asks[side].keys, asker.asks[side].own} {
+				for _, key := range keys {
+					askerKey = append(append(append(append(askerKey, key.text...), 0), key.action...), 0)
+				}
+				askerKey = append(askerKey, 1)
 			}
-			askerKey = append(askerKey, 1)
 			for _, set := range []aclBits{target.bits[side], target.via[side]} {
 				for _, word := range set {
 					targetKey = binary.LittleEndian.AppendUint64(targetKey, word)
@@ -508,7 +524,8 @@ func aclPolicyEffects(state *ConfigState, before *aclPolicyEffectSide, after *ac
 			})
 		}
 		self.compareKeys(asker, AclPolicyEffectResource, asker.keys)
-		self.compareKeys(asker, AclPolicyEffectAsk, asker.asks)
+		self.compareKeys(asker, AclPolicyEffectAsk, [2][]aclPolicyEffectKey{asker.asks[0].keys, asker.asks[1].keys})
+		self.compareKeys(asker, AclPolicyEffectApproveOwn, [2][]aclPolicyEffectKey{asker.asks[0].own, asker.asks[1].own})
 	}
 
 	self.comparePowers(AclPolicyEffectTag, func(side *aclPolicyEffectSide) []aclPolicyEffectPower { return side.tags })
@@ -609,18 +626,19 @@ func (self *aclPolicyEffectSide) named(set aclBits, nowMs int64) []aclPolicyEffe
 }
 
 // What the device may ask for. Devices with the same atoms get the same list.
-func (self *aclPolicyEffectSide) mayAsk(device *aclSidecarState) []aclPolicyEffectKey {
+func (self *aclPolicyEffectSide) mayAsk(device *aclSidecarState) aclPolicyEffectAsked {
 	if len(self.asks) == 0 {
-		return nil
+		return aclPolicyEffectAsked{}
 	}
 	atoms := binary.LittleEndian.AppendUint32(nil, device.autogroups)
 	for _, index := range device.atoms {
 		atoms = binary.LittleEndian.AppendUint32(atoms, uint32(index))
 	}
-	if keys, found := self.asked[string(atoms)]; found {
-		return keys
+	if asked, found := self.asked[string(atoms)]; found {
+		return asked
 	}
-	keys, held := []aclPolicyEffectKey{}, map[aclPolicyEffectKey]bool{}
+	asked := aclPolicyEffectAsked{}
+	held, own := map[aclPolicyEffectKey]bool{}, map[aclPolicyEffectKey]bool{}
 	for _, ask := range self.asks {
 		if !slices.ContainsFunc(ask.row.GetSrcAtoms(), func(atom []byte) bool {
 			index, found := self.acl.atomIndexes[Id(atom)]
@@ -637,12 +655,15 @@ func (self *aclPolicyEffectSide) mayAsk(device *aclSidecarState) []aclPolicyEffe
 		}
 		for _, key := range ask.power.keys {
 			if !held[key] {
-				held[key], keys = true, append(keys, key)
+				held[key], asked.keys = true, append(asked.keys, key)
+			}
+			if ask.own && !own[key] {
+				own[key], asked.own = true, append(asked.own, key)
 			}
 		}
 	}
-	self.asked[string(atoms)] = keys
-	return keys
+	self.asked[string(atoms)] = asked
+	return asked
 }
 
 // Notes the keys that one side has and nothing of the other covers, those of one resource as one effect.
@@ -727,7 +748,7 @@ func (self *aclPolicyComparison) warnings(state *ConfigState, effects []*AclPoli
 	}
 	mine := self.devices[me]
 	if slices.ContainsFunc(effects, func(effect *AclPolicyEffect) bool {
-		return !effect.Gains && effect.Kind != AclPolicyEffectAsk && (slices.Contains(effect.Members, me) ||
+		return !effect.Gains && effect.Kind != AclPolicyEffectAsk && effect.Kind != AclPolicyEffectApproveOwn && (slices.Contains(effect.Members, me) ||
 			slices.ContainsFunc(effect.Devices, func(id Id) bool { return slices.Contains(mine, id) }))
 	}) {
 		warn(AclPolicyWarning{Id: AclPolicyWarnYou})
