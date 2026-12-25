@@ -106,14 +106,17 @@ type DaemonStorageState struct {
 	ImportExportMs  int64  `json:"import_export_ms,omitempty"`
 	ImportKept      int    `json:"import_kept,omitempty"`
 	ImportUnkept    int    `json:"import_unkept,omitempty"`
+	NotOpen         string `json:"not_open,omitempty"`
 	HolderReachable bool   `json:"holder_reachable,omitempty"`
-	MigrationBytes  int64  `json:"migration_bytes,omitempty"`
-	Migrations      int    `json:"migrations,omitempty"`
-	Migration       string `json:"migration,omitempty"`
-	Paired          int    `json:"paired,omitempty"`
-	PairingPending  bool   `json:"pairing_pending,omitempty"`
-	Restored        string `json:"restored,omitempty"`
-	RestoredMs      int64  `json:"restored_export_ms,omitempty"`
+	// nobody asked the holder since this device started (SidecarStorageState.HolderUnasked)
+	HolderUnasked  bool   `json:"holder_unasked,omitempty"`
+	MigrationBytes int64  `json:"migration_bytes,omitempty"`
+	Migrations     int    `json:"migrations,omitempty"`
+	Migration      string `json:"migration,omitempty"`
+	Paired         int    `json:"paired,omitempty"`
+	PairingPending bool   `json:"pairing_pending,omitempty"`
+	Restored       string `json:"restored,omitempty"`
+	RestoredMs     int64  `json:"restored_export_ms,omitempty"`
 }
 
 // A time in unix milliseconds, 0 for none.
@@ -166,7 +169,9 @@ func NewDaemonStorageState(state *SidecarStorageState) *DaemonStorageState {
 		ImportUnkept:    state.ImportUnkept,
 		MovingRepo:      state.MovingRepo,
 		MovingWait:      state.MovingWait,
+		NotOpen:         state.NotOpen,
 		HolderReachable: state.HolderReachable,
+		HolderUnasked:   state.HolderUnasked,
 		MigrationBytes:  state.MigrationBytes,
 		Migrations:      state.Migrations,
 		Migration:       state.Migration,

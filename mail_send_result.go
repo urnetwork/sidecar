@@ -13,7 +13,8 @@
 //	          the cap and the pricing measure from the member's consented prover hosts' p/ records and the modes from
 //	          or/ alone, since a host that sends nothing has met no MX: its pins are empty, and it dials nothing.
 //	          Nothing is signed, kept, deposited or queued, and no gate is asked
-//	result    the composing device's pending whole change first (QD-1897), else the member's or/ record whose
+//	result    the composing device's pending whole change first (QD-1897), told as failed where the mailbox's holder
+//	          refused it (mail_send_copy_refused.go), else the member's or/ record whose
 //	          send_id is the send's: the one the watch's last read names, else each
 //	          record read until one does; else an o/ entry whose Message-ID names the send, signed by a consented
 //	          device of the member as SmtpOutboxRunner holds it, answered by its or/ record where one stands under its

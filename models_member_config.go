@@ -123,8 +123,10 @@ type MemberHarnessConfigAuthority interface {
 	// removed or lost since, never compromised. For a record of what exists (cloud/<stack id>.json); the member's
 	// settings end with their writer (QD-1392).
 	FormerConfigWriter(sidecarId Id, memberId Id, authPosition uint64) bool
-	// Whether the authorization log shows the sidecar out of the network for good. False for one that is only away,
-	// suspended or parked, and for one the log doesn't name, which this copy of it may have yet to.
+	// Whether the authorization log shows the sidecar out of it: removed, or left on an island of its own by the store
+	// indexer, until the store admits it again. ConfigClient.Removed answers no for one so left, which keeps its place
+	// in the network. False for one that is only away, suspended or parked, and for one the log doesn't name, which this
+	// copy of it may have yet to.
 	Removed(sidecarId Id) bool
 	// Whether the sidecar may write the member's config on the person's act: approval-capable (DESIGN §16.6).
 	ApprovalCapable(sidecarId Id) bool
@@ -778,6 +780,10 @@ func (self *MemberHarnessConfig) Update(ctx context.Context, args *MemberHarness
 	authority, err := self.args.Authority()
 	if err != nil {
 		return nil, err
+	}
+	if memberId, held := authority.Member(sidecarId); held && authority.Unconsented(sidecarId, memberId) {
+		// such a device is not approval-capable either, and hears what it waits for as a read of it does
+		return nil, errHarnessConfigUnconsented
 	}
 	if !authority.ApprovalCapable(sidecarId) {
 		return nil, fmt.Errorf("%w: this device is not approval-capable", ErrHarnessConfigRefused)

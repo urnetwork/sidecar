@@ -18,13 +18,13 @@
 //	                                            still admits (QD-1211, QD-1214); then the MemberRevoke the daemon
 //	                                            signs, which is the removal (§7.10): an AdminSet member's as a
 //	                                            proposal its cosigns complete. Held before the server is asked for
-//	                                            anything where a shared inbox would lose its keys with the member's
-//	                                            devices, or a repo what they moved into it, or this device can't tell,
-//	                                            unless --lose-inboxes says to lose it
+//	                                            anything where a shared inbox or the Team's record would lose its keys
+//	                                            with the member's devices, or a repo what they moved into it, or this
+//	                                            device can't tell, unless --lose-inboxes says to lose it
 //	ur admin members role <member_id> <role>    the role change's plan from the verified log, confirmed on /dev/tty,
 //	                                            then the statement the daemon signs, or proposes for the other admins'
 //	                                            ur approve; api is asked for nothing (cmd_admin_member_role.go). Held as a
-//	                                            removal is where the admin inbox would lose its keys with the role, or
+//	                                            removal is where the admin inbox or the Team's record would lose its keys with the role, or
 //	                                            a repo what was moved into it
 //	ur admin oauth-clients [list]               GET /network/oauth-clients
 //	ur admin oauth-clients create --scopes=...  POST /network/oauth-clients, its secret printed once
@@ -429,7 +429,8 @@ func (self *urDaemonNetwork) signMemberRevoke(ctx context.Context, memberId side
 // admin.members.plan's and admin.members.act's params.
 type urMemberRevokeParams struct {
 	MemberId sidecar.Id `json:"member_id"`
-	// The act's alone: the person read which shared inboxes lose their keys and removes the member all the same.
+	// The act's alone: the person read which shared inboxes lose their keys, and which repos what was moved into them, and
+	// removes the member all the same.
 	LoseInboxes bool `json:"lose_inboxes,omitempty"`
 }
 
@@ -447,10 +448,11 @@ type urMemberRevokePlanReply struct {
 	Inboxes []*urMemberRevokeInbox `json:"inboxes,omitempty"`
 }
 
-// One shared inbox a removal may lose the keys of, or a repo what was moved into it (sidecar.InboxKeys).
+// One shared inbox or the Team's record, which a removal may lose the keys of, or a repo what was moved into it
+// (sidecar.InboxKeys).
 type urMemberRevokeInbox struct {
 	RepoId sidecar.Id `json:"repo_id"`
-	// group or admin, or moved for a repo
+	// group or admin, record for the Team's record, or moved for a repo
 	Inbox string `json:"inbox"`
 	// waiting, nobody or others, and of a moved repo unread
 	Keys   string `json:"keys"`
@@ -470,10 +472,11 @@ func urMemberRevokeInboxesOf(inboxes []*sidecar.InboxKeys) []*urMemberRevokeInbo
 	return replies
 }
 
-// Whether a repo that would lose what was moved into it is among what holds the act.
-func urHeldForMoved(inboxes []*urMemberRevokeInbox) bool {
+// Whether anything but a shared inbox is among what holds the act: the Team's record, or a repo that would lose what was
+// moved into it.
+func urHeldForMore(inboxes []*urMemberRevokeInbox) bool {
 	return slices.ContainsFunc(inboxes, func(inbox *urMemberRevokeInbox) bool {
-		return inbox.Holds && inbox.Inbox == sidecar.DeviceRevokeKindMoved
+		return inbox.Holds && (inbox.Inbox == sidecar.DeviceRevokeKindMoved || inbox.Inbox == sidecar.InboxKindRecord)
 	})
 }
 
@@ -574,10 +577,10 @@ func urAdminMemberMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 }
 
 // A removal nothing was done for: the plan's lines name the inboxes and repos and what to do first.
-var errUrMemberInboxesHeld = errors.New("nothing changed: a shared inbox named above would lose its keys with the member's devices, or a repo what they moved into it; do what its line says and run this again, or remove the member all the same with --lose-inboxes")
+var errUrMemberInboxesHeld = errors.New("nothing changed: a shared inbox named above would lose its keys with the member's devices, or the Team's record would, or a repo what they moved into it; do what its line says and run this again, or remove the member all the same with --lose-inboxes")
 
 // A removal nothing was done for: this computer's device could not say what goes with the member.
-var errUrMemberUnread = errors.New("nothing changed: this device can't tell now whether a shared inbox would lose its keys for good with the member's devices; run this again later, or remove the member all the same with --lose-inboxes")
+var errUrMemberUnread = errors.New("nothing changed: this device can't tell now whether a shared inbox or the Team's record would lose its keys for good with the member's devices, or a repo what they moved into it; run this again later, or remove the member all the same with --lose-inboxes")
 
 // A removal nothing was done for: the person said yes to one that takes no device along.
 var errUrMemberAdmittedSince = errors.New("nothing changed: the member was admitted meanwhile, so removing them now does more than you were shown; run this again to see what")
@@ -638,7 +641,7 @@ func runUrAdminMemberRemove(ctx context.Context, cli *urCli, options docopt.Opts
 	switch {
 	case unread:
 		lines = []string{
-			fmt.Sprintf("remove member %s: this device can't tell what goes with them, so a shared inbox may lose its keys for good with their devices: %s", memberId, err),
+			fmt.Sprintf("remove member %s: this device can't tell what goes with them, so a shared inbox may lose its keys for good with their devices, and a repo what they moved into it: %s", memberId, err),
 			"  " + sidecar.MemberRemovalNotice,
 			"  the server denies the member at once; the signed MemberRevoke, which revokes their devices, is the removal, and is owed until this device can read the team's log",
 		}
@@ -657,14 +660,14 @@ func runUrAdminMemberRemove(ctx context.Context, cli *urCli, options docopt.Opts
 	switch {
 	case unread:
 		params.LoseInboxes = true
-		question = "remove the member and lose what such an inbox holds?"
+		question = "remove the member and lose what may go with them?"
 	case slices.ContainsFunc(plan.Inboxes, func(inbox *urMemberRevokeInbox) bool { return inbox.Holds }):
 		if !urOptionBool(options, "--lose-inboxes") {
 			return errUrMemberInboxesHeld
 		}
 		params.LoseInboxes = true
 		question = "remove the member and lose what these inboxes hold?"
-		if urHeldForMoved(plan.Inboxes) {
+		if urHeldForMore(plan.Inboxes) {
 			question = "remove the member and lose what the lines above name?"
 		}
 	}

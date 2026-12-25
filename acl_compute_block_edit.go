@@ -12,6 +12,8 @@
 //	remove   the entry's key and value go, with the comma that separated it from a neighbour; an entry that does not
 //	         stand leaves the source as it was
 //
+// editDirectStopped and editSupportIndexer change direct_stopped and support.indexer the same way, one value each.
+//
 // Every edit is read back through ParseAclPolicy, so no edit answers a source the readers would refuse. The positions
 // come from the standardized text, whose offsets are the source's, through the helpers this file shares with the tls
 // block's edits (acl_hujson_edit.go).
@@ -26,6 +28,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 )
 
@@ -207,4 +210,56 @@ func editDirectStopped(source []byte, provider string, stopped bool) ([]byte, er
 		return aclComputeEditParsed(slices.Concat(source[:member.valueStart], value, source[member.valueEnd:]))
 	}
 	return aclComputeEditParsed(aclHujsonEditAdd(source, compute, entry))
+}
+
+// Sets support.indexer to grant, or takes it out for nil, every other byte as written, comments included: the network's
+// grant of its indexer enclave's reports, which a person's other support settings stand beside. An absent block is
+// created as a block-alone record; a source that holds what is asked for already comes back as it was.
+func editSupportIndexer(source []byte, grant *AclComputeSupportIndexer) ([]byte, error) {
+	if len(bytes.TrimSpace(source)) == 0 {
+		if grant == nil {
+			return slices.Clone(source), nil
+		}
+		source = []byte("{}")
+	}
+	scanner, top, err := newAclHujsonEditScanner(source, ErrAclComputeEditInvalid)
+	if err != nil {
+		return nil, err
+	}
+	var compute, support *aclHujsonEditObject
+	if member := top.member("compute"); member != nil {
+		if compute, err = scanner.object(member.valueStart); err != nil {
+			return nil, err
+		}
+		if member := compute.member("support"); member != nil {
+			if support, err = scanner.object(member.valueStart); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if grant == nil {
+		if support == nil {
+			return aclComputeEditParsed(slices.Clone(source))
+		}
+		index := slices.IndexFunc(support.members, func(member aclHujsonEditMember) bool { return member.key == "indexer" })
+		if index < 0 {
+			return aclComputeEditParsed(slices.Clone(source))
+		}
+		return aclComputeEditParsed(aclHujsonEditRemoveMember(source, support, index))
+	}
+	value := fmt.Appendf(nil, `{"granted": %d, "expires": %d}`, grant.GrantedSeconds, grant.ExpiresSeconds)
+	entry := aclHujsonEditMemberText("indexer", value)
+	wrapped := func(key string, member []byte) []byte {
+		return aclHujsonEditMemberText(key, slices.Concat([]byte("{"), member, []byte("}")))
+	}
+	switch {
+	case compute == nil:
+		return aclComputeEditParsed(aclHujsonEditAdd(source, top, wrapped("compute", wrapped("support", entry))))
+	case support == nil:
+		return aclComputeEditParsed(aclHujsonEditAdd(source, compute, wrapped("support", entry)))
+	}
+	if member := support.member("indexer"); member != nil {
+		return aclComputeEditParsed(slices.Concat(source[:member.valueStart], value, source[member.valueEnd:]))
+	}
+	return aclComputeEditParsed(aclHujsonEditAdd(source, support, entry))
 }

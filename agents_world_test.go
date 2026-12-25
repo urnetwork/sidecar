@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -212,6 +213,19 @@ func (self *testAgentsRepoAs) List(ctx context.Context, args *EvsReadArgs) (*Evs
 	return listing, nil
 }
 
+// What a write is answered where evs refuses it over a directory another writer began at the same moment, naming none of
+// the paths written.
+var errTestAgentsDirectory = &EvsPathConflictError{
+	Refusal: &EvsError{Status: http.StatusConflict, Code: protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT}, Paths: []string{},
+}
+
+// Has the world's next writeCount writes refused so.
+func (self *testAgentCardsWorld) refuseOverDirectory(writeCount int) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.nextWriteErrs = slices.Repeat([]error{errTestAgentsDirectory}, writeCount)
+}
+
 // The world's clock, which moves only when the test sets it.
 type testAgentCardsClock struct {
 	stateLock sync.Mutex
@@ -256,6 +270,7 @@ func (self *testAgentsAuthority) UntaggedConsented(sidecarId Id, memberId Id) bo
 	return self.world.consented[sidecarId] && self.world.members[sidecarId] == memberId
 }
 
+// Whether the device was the member's until after authPosition.
 func (self *testAgentsAuthority) FormerDevice(sidecarId Id, memberId Id, authPosition uint64) bool {
 	self.world.stateLock.Lock()
 	defer self.world.stateLock.Unlock()
@@ -284,6 +299,7 @@ func (self *testAgentsAuthority) MemberAgentRepoLabeled(memberId Id, repoId Id, 
 	return found && owner == memberId && len(labelMac) == AgentRepoLabelMacByteCount && bytes.Equal(self.world.agentRepoLabels[repoId], labelMac)
 }
 
+// The repo that the enclave made for the label.
 func (self *testAgentsAuthority) EnclaveAgentRepo(enclaveId Id, labelMac []byte) (Id, bool) {
 	self.world.stateLock.Lock()
 	defer self.world.stateLock.Unlock()

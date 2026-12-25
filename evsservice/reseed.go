@@ -865,12 +865,16 @@ func (self *pushAttempt) runReseedPart() *pushOutcome {
 	if outcome := self.settle(head); outcome != nil {
 		return outcome
 	}
+	record := self.reseedPartRecord(head.Version())
+	if outcome := self.refuseOversized(record, nil); outcome != nil {
+		return outcome
+	}
 	if outcome := self.admitPart(); outcome != nil {
 		return outcome
 	}
 	barrierKey := barrierRefKey(self.repoId, self.refId)
 	testHookBarrier(BarrierReseedPartAppendBefore, barrierKey)
-	place, err := self.engine.batches.AppendFormat2(self.writeCtx, self.cluster.ClusterId(), self.reseedPartRecord(head.Version()), nil)
+	place, err := self.engine.batches.AppendFormat2(self.writeCtx, self.cluster.ClusterId(), record, nil)
 	testHookBarrier(BarrierReseedPartAppendAfter, barrierKey)
 	if err != nil {
 		return self.unavailable()
@@ -1348,6 +1352,10 @@ func (self *EvsEngine) fileReseedStatement(request *EvsRequest, refId sidecar.Id
 				if _, err := sidecar.VerifyEvsMoved(merge.view, stored, request.RepoId, refId); err == nil {
 					// Preserve a valid witness even when the retry offers a new pin or signature.
 					request.Reply(&protocol.EvsPushReply{Version: version})
+					return
+				} else if errors.Is(err, sidecar.ErrGkmAuthAhead) {
+					// a block that stands behind the one that took it: the same bytes again shortly
+					request.Unavailable(nil)
 					return
 				} else if !errors.Is(err, sidecar.ErrGkmAuthNotRetained) || held.GetAuth() == nil ||
 					offered.GetAuth().GetVersion() <= held.GetAuth().GetVersion() {

@@ -25,6 +25,7 @@ type testApprovalFiles struct {
 	files [][]byte
 }
 
+// The message's file at index.
 func (self *testApprovalFiles) ApprovalSupportFile(ctx context.Context, clientRef []byte, index int, file *protocol.FileFields) ([]byte, error) {
 	if len(self.files) <= index {
 		return nil, errors.New("no such file")

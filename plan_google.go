@@ -179,8 +179,8 @@ func (self *GooglePlanOffer) exit() ModelEgress {
 	return ModelEgressDevice
 }
 
-// How old the offer is on this device's clock. The machine wrote the time by its own, which may run ahead, so one from
-// ahead is as old as it is far from now: a list and a task then judge it alike.
+// How old the offer is at now, the sequencer's time (statementClock), which the machine dates it by too. Neither may have
+// read that time yet, so one from ahead is as old as it is far from now: a list and a task then judge it alike.
 func (self *GooglePlanOffer) age(now time.Time) time.Duration {
 	return now.Sub(time.UnixMilli(self.UpdatedAtMs)).Abs()
 }
@@ -391,7 +391,7 @@ func (self *Sidecar) appendGooglePlanModels(ctx context.Context, filter *InferMo
 		return
 	}
 	settings := DefaultGooglePlanSettings()
-	now := self.clock.Now()
+	now := self.statementTime()
 	for _, offer := range offers {
 		if offer == nil || offer.age(now) >= settings.DropAfter {
 			continue

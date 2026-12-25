@@ -33,6 +33,7 @@ type templateInstallPullClock struct {
 	asked func()
 }
 
+// The person is asked at once; the wait never ends by itself.
 func (self *templateInstallPullClock) AfterFunc(timeout time.Duration, function func()) (stop func() bool) {
 	self.asked()
 	return func() bool { return true }
@@ -113,6 +114,60 @@ func (self *TemplateInstallPullForTest) Start(waits func(stop func())) (string, 
 	}
 	return delivered.Pull, delivered.Request, nil
 }
+
+// An install's host whose deliveries go by the test's own ledger.
+type templateInstallPullHost struct {
+	*templatePullHost
+	approvals *templatePullApprovals
+}
+
+// See templatePublishHost.
+func (self *templateInstallPullHost) Deliver(ctx context.Context, args *templateDeliverArgs) (*templateDelivered, error) {
+	return self.deliver(ctx, args, self.approvals)
+}
+
+// What the scheduler of a daemon that keeps running does with the install once its checkout is closed, within the tries
+// its settings give it. waits runs each time it is about to wait for the person. It answers the pull request.
+func (self *TemplateInstallPullForTest) Finish(waits func()) (string, error) {
+	self.t.Helper()
+	ctx := self.t.Context()
+	self.world.open()
+	sends, settings := self.sends, DefaultProgramTemplateDeliverySettings()
+	sends.proposal = sends.proposal.clone()
+	// the repository has no CI to wait for
+	settings.CiWaitTimeout = 0
+	install := &programTemplateHostedInstall{settings: settings, args: &sends,
+		claim:  &programTemplateInstallClaim{entry: NewId(), approval: NewId(), current: self.args.current},
+		record: ProgramTemplateInstallRecord{Entry: NewId(), Branch: sends.proposal.Branch, Parked: true},
+		host: &templateInstallPullHost{templatePullHost: self.host(ctx, waits),
+			approvals: &templatePullApprovals{gate: self.world.gate, secrets: testServiceSecrets{}, authorize: self.world.gate.Authorize}}}
+	scheduler := &ProgramScheduler{Clock: &templateTestClock{now: self.world.clock.Now()}, Standing: &ProgramStanding{program: *DefaultProgramSettings()}}
+	pull := ""
+	err := scheduler.tryInstall(ctx, func() error {
+		record, err := install.finish(ctx, scheduler.Clock)
+		if err == nil {
+			pull = record.Pull
+		}
+		return err
+	})
+	return pull, err
+}
+
+// The outcome of each use of the person's answers in the vault's record, oldest first.
+func (self *TemplateInstallPullForTest) Uses() []ApprovalOutcomeState {
+	self.t.Helper()
+	states := []ApprovalOutcomeState{}
+	for _, use := range self.world.log.useBodies() {
+		index := slices.IndexFunc(templateInstallPullOutcomes, func(state ApprovalOutcomeState) bool { return approvalUseState(state) == use.GetState() })
+		if index < 0 || use.GetUseIndex() != 0 {
+			self.t.Fatalf("a use of the person's one yes reads as %v", use)
+		}
+		states = append(states, templateInstallPullOutcomes[index])
+	}
+	return states
+}
+
+var templateInstallPullOutcomes = []ApprovalOutcomeState{ApprovalOutcomeDone, ApprovalOutcomeNotDone, ApprovalOutcomeUncertain}
 
 // Has the vault answer nothing for the next count reads of whether the run still stands, once its person was asked, and
 // then has them answer. It answers how many reads of it the runner took.

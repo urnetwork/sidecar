@@ -12,23 +12,33 @@ import (
 	"io"
 	"net/http"
 	"slices"
-	"sync/atomic"
+	"sync"
+	"time"
 )
 
 // One device's catalog and Responses transport. A nil service refuses work.
 type planPath struct {
-	settings    *PlanSettings
-	infer       *InferSettings
-	clock       Clock
-	chatGptList atomic.Bool
-	grokList    atomic.Bool
-	checker     *inferSourceChecker
-	store       func() (*PlanStore, error)
-	tokens      func() (PlanTokenSource, error)
-	http        PlanHttpSource
+	settings *PlanSettings
+	infer    *InferSettings
+	clock    Clock
+	checker  *inferSourceChecker
+	store    func() (*PlanStore, error)
+	tokens   func() (PlanTokenSource, error)
+	http     PlanHttpSource
 	// Whether this device's calls leave as a page's do; nil reads the build alone.
 	page func() bool
+	// Ends with the Sidecar, and with it a list's refresh that outlives its reader; nil never ends.
+	life context.Context
+
+	stateLock sync.Mutex
+	// the logins whose list is being read, and when each login's last refresh failed, until one succeeds. Both are by the
+	// login's repo: a plan signed in to again waits for nothing the login before it left.
+	listing      map[Id]bool
+	listFailedAt map[Id]time.Time
 }
+
+// The bound on one request to a company, as its context's cause.
+var errPlanCallBound = errors.New("plans: the request reached its bound")
 
 // How the person's choice for planId leaves from this device.
 func (self *planPath) egress(models *HarnessModelsKey, planId string) ModelEgress {
@@ -42,7 +52,7 @@ func init() {
 		if local == nil {
 			return nil, errComputeComponentNil
 		}
-		return &planPath{settings: local.planSettings(), infer: settings, clock: local.clock, store: local.PlanStore, tokens: local.PlanTokenSource, http: local.planHttpClient, page: local.modelEgressPage}, nil
+		return &planPath{settings: local.planSettings(), infer: settings, clock: local.clock, store: local.PlanStore, tokens: local.PlanTokenSource, http: local.planHttpClient, page: local.modelEgressPage, life: local.ctx}, nil
 	})
 }
 
@@ -185,14 +195,30 @@ func (self *planPath) Infer(ctx context.Context, call *InferCall, emit InferEmit
 	})
 }
 
-// The login's usable credentials may change while the HTTP client waits for
-// a route. Check again after each wait, including after the one allowed 401.
+// One request within its bound: a model call's ResponseMaxDuration, a list's CallTimeout. A call the bound ends says so,
+// as a direct one does, instead of reading as canceled.
 func (self *planPath) request(ctx context.Context, selection *planSelection, id string, call *InferCall, body []byte, consume func(io.Reader) error) error {
-	if !self.settings.SignInOn || self.settings.CallTimeout <= 0 || self.checker == nil || self.http == nil || self.tokens == nil {
+	bound := self.settings.CallTimeout
+	if call != nil {
+		bound = self.settings.ResponseMaxDuration
+	}
+	if !self.settings.SignInOn || self.settings.CallTimeout <= 0 || bound <= 0 || self.checker == nil || self.http == nil || self.tokens == nil {
 		return planNotAllowed()
 	}
-	ctx, cancel := context.WithTimeout(inferCheckWithoutAsking(ctx), self.settings.CallTimeout)
-	defer cancel()
+	ctx, cancel := context.WithCancelCause(inferCheckWithoutAsking(ctx))
+	defer cancel(nil)
+	stopTimer := self.clock.AfterFunc(bound, func() { cancel(errPlanCallBound) })
+	defer stopTimer()
+	err := self.ask(ctx, selection, id, call, body, consume)
+	if err != nil && errors.Is(context.Cause(ctx), errPlanCallBound) {
+		return newInferError(InferErrorEngineFailed, "the call reached its bound of %s", bound)
+	}
+	return err
+}
+
+// The login's usable credentials may change while the HTTP client waits for
+// a route. Check again after each wait, including after the one allowed 401.
+func (self *planPath) ask(ctx context.Context, selection *planSelection, id string, call *InferCall, body []byte, consume func(io.Reader) error) error {
 	store, err := self.store()
 	if err != nil {
 		return planNotAllowed()

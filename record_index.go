@@ -16,6 +16,8 @@
 //	         words no search may show
 //	merge    a desktop or the daemon that holds every slot of its ring merges the buckets due and builds again; a phone
 //	         only while it charges on Wi-Fi (§11.14's devices row)
+//	again    what an erasure left of this device's runs and its eraser did not enter, AgainAge later
+//	         (record_index_again.go)
 //	failure  what does not push is built again from the log after CardInterval. Nothing of it stops a record's push
 //
 // It runs on a goroutine of its own, so a build never holds the record's push loop. The record's own search reads what
@@ -63,6 +65,10 @@ type recordIndexLog struct {
 	builtAt time.Time
 	// The runs whose first entry this process has seen commit.
 	runIds map[Id]bool
+	// How far the reader had read the log's erasure ref at the last look, and whether what those ERASEs left of this
+	// device's runs is still to be looked at (record_index_again.go).
+	erasureVersion uint64
+	againOwed      bool
 }
 
 // The index host of one bound record.
@@ -107,8 +113,10 @@ func (self *recordIndexHost) Run(ctx context.Context) {
 	for ctx.Err() == nil {
 		lookAt := self.begin()
 		next := self.step(ctx)
-		if !lookAt.IsZero() && (next.IsZero() || lookAt.Before(next)) {
-			next = lookAt
+		for _, lookAt := range []time.Time{lookAt, self.lookAgainAt()} {
+			if !lookAt.IsZero() && (next.IsZero() || lookAt.Before(next)) {
+				next = lookAt
+			}
 		}
 		var timer <-chan time.Time
 		if !next.IsZero() {
@@ -207,6 +215,7 @@ func (self *recordIndexHost) beginsOrEndsWithLock(log *recordIndexLog, headers [
 
 // Builds each log that is due, and answers when the next is, the zero time for none.
 func (self *recordIndexHost) step(ctx context.Context) time.Time {
+	self.noteErasures()
 	now := self.args.clock.Now()
 	due := func() []Id {
 		self.stateLock.Lock()
@@ -374,6 +383,13 @@ func (self *recordIndexHost) buildStream(ctx context.Context, logId Id) (done bo
 			return false, false, nil
 		}
 	}
+	if version, owed := self.againOwed(logId); owed {
+		settled, err := self.enterAgain(ctx, logId, kind, writers)
+		if err != nil || !settled {
+			return false, false, err
+		}
+		self.againDone(logId, version)
+	}
 	return true, false, nil
 }
 
@@ -388,12 +404,13 @@ func (self *recordIndexHost) stream(logId Id) *RecordReadStream {
 	return nil
 }
 
-// What writes a log's index from this device's stream: the stream's content, the builder of its companion push, and the
-// merger its ring asks for when it is full.
+// What writes a log's index from this device's stream: the stream's content, the builder of its companion push, the
+// merger its ring asks for when it is full, and what enters again the documents an erasure listed.
 type recordIndexWriters struct {
 	content *indexRecordContent
 	builder *IndexBackfiller
 	merger  *IndexMerger
+	eraser  *IndexEraser
 }
 
 // The writers of one build, on the repo's current key.
@@ -444,7 +461,15 @@ func (self *recordIndexHost) writers(ctx context.Context, repo *EvsRepo, kind pr
 	if err != nil {
 		return nil, err
 	}
-	return &recordIndexWriters{content: content, builder: builder, merger: merger}, nil
+	eraser, err := indexNewEraser(&indexEraserArgs{
+		store: store, eraseStore: store, repoId: repo.repoId, refId: refId, repoKind: kind, companion: true, isAdmin: isAdmin, format: format,
+		eraser: record.writer.sidecarId, refKey: bytes.Clone(refKey), tables: indexLinkedTables(), mayMerge: self.args.mayMerge, padKey: padKey,
+		clock: self.args.clock, log: self.args.log,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &recordIndexWriters{content: content, builder: builder, merger: merger, eraser: eraser}, nil
 }
 
 // Pushes the record's index files through client until the function answered is called. A host that writes no index

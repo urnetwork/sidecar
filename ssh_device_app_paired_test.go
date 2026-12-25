@@ -20,10 +20,12 @@ type testAppPairedSource struct {
 	refused map[Id]bool
 }
 
+// The mode set.
 func (self *testAppPairedSource) PairedBridgeStorageMode() StorageMode {
 	return self.mode
 }
 
+// Whether peerId's unpairing waits.
 func (self *testAppPairedSource) IslandPairingPeerRefused(peerId Id) bool {
 	return self.refused[peerId]
 }

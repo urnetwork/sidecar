@@ -3,9 +3,12 @@
 // The connection event (DESIGN-COMPUTE §25.11's Events, §7.6; CONN-M13-05): a connection made, a feature added, made
 // usable on a device, connected again, rejected, suspended, replaced or removed, or an agent's request waiting, with
 // its label, service, account, features and state and a rejection's reason: never a token, a code, a verifier, a
-// client secret or an exit. The Connected services screen's row reads it from the sdk's listener (CONN-M13-10's
-// SidecarConnections), and the Harness emits it to the asking agent as its connection card, registered here with its
-// terminal rendering; its fields are the person's own account and the daemon's words, so it taints nothing.
+// client secret or an exit. Its fields are the person's own account and the daemon's words, so it taints nothing. Who hears:
+//
+//	screens  every event raises the Sidecar's connection event, which names nothing: the Connected services screen reads
+//	         its rows again (newSidecarConnect, SidecarEventConnection)
+//	runs     a service_call refused because its connection is rejected or suspended shows its run the connection card,
+//	         registered here with its terminal rendering (ServiceComponent.showEnded)
 //
 // connectionEvents is the device's broadcast: listeners are called on the emitting goroutine, in the order they were
 // added, outside the lock, each with its own copy, so a listener must not block. Safe for concurrent use.
@@ -21,6 +24,10 @@ import (
 	"sync"
 )
 
+// A connection of the member's was made, changed, rejected, suspended, replaced or removed on this device: the screens that
+// list them read them again. It names none.
+const SidecarEventConnection SidecarEventKind = "connection"
+
 // The card's type (§7.6).
 const HarnessEventConnection HarnessEventType = "connection"
 
@@ -34,7 +41,8 @@ const (
 	ConnectionEventFeatureAdded ConnectionEventKind = "feature_added"
 	// Made usable on this device's platform (§25.7's Use on this device).
 	ConnectionEventUsedHere ConnectionEventKind = "used_here"
-	// Connected again after a rejection, a new generation written (§25.7).
+	// Connected again after a rejection, a new generation written; or one given up for a lost refresh serves again, its
+	// answer come after all or its token never spent (§25.7).
 	ConnectionEventReconnected ConnectionEventKind = "reconnected"
 	// A refresh answered invalid_grant, a 401 came back with a fresh token, or a strict refresh's answer was lost.
 	ConnectionEventRejected ConnectionEventKind = "rejected"

@@ -185,6 +185,7 @@ func TestConfigSequencerFindsRowKeysPastRetention(t *testing.T) {
 // A look-up that does not answer.
 type testSequencerKeysUnanswered struct{}
 
+// Never in time.
 func (self testSequencerKeysUnanswered) GetSigningKey(ctx context.Context, keyHash [bridge.SigningKeyHashSize]byte) ([]byte, error) {
 	return nil, context.DeadlineExceeded
 }

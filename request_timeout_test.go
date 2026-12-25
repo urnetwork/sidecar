@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 )
@@ -136,6 +137,18 @@ func TestRequestTimeoutEndsWithItsContext(t *testing.T) {
 func TestCallersTimeoutStandsStillWhileTheDaemonsRequestWaits(t *testing.T) {
 	started := startTestDaemon(t, nil)
 	answered, goOn := make(chan struct{}), make(chan struct{})
+	answer, finish := sync.OnceFunc(func() { close(answered) }), sync.OnceFunc(func() { close(goOn) })
+	// a test that fails leaves no handler behind for the daemon's end to wait for
+	defer finish()
+	defer answer()
+	awaited := func(events chan struct{}, what string) {
+		t.Helper()
+		select {
+		case <-events:
+		case <-time.After(testScaled(10 * time.Second)):
+			t.Fatalf("the caller never heard that %s", what)
+		}
+	}
 	register := func(name string, handler func(ctx context.Context, call *DaemonCall) (any, error)) {
 		if err := started.daemon.RegisterMethod(&DaemonMethod{Name: name, Handler: handler}); err != nil {
 			t.Fatal(err)
@@ -179,24 +192,20 @@ func TestCallersTimeoutStandsStillWhileTheDaemonsRequestWaits(t *testing.T) {
 	}
 
 	outcomes, paused, resumed := call("synthetic.save")
-	select {
-	case <-paused:
-	case called := <-outcomes:
-		t.Fatalf("the call ended before its request waited: %+v", called)
-	}
+	awaited(paused, "its request waits")
 	clock.advance(time.Hour)
-	close(answered)
-	<-resumed
+	answer()
+	awaited(resumed, "its request goes on")
 	clock.advance(30*time.Second - time.Millisecond)
-	close(goOn)
+	finish()
 	if called := <-outcomes; called.err != nil || called.answer != "saved" || len(called.notified) != 1 || called.notified[0] != "synthetic.progress" {
 		t.Fatalf("a call whose request waited an hour: %+v", called)
 	}
 
 	// the daemon's own work stays bounded: a request that waited no longer and hangs is given up
 	outcomes, paused, resumed = call("synthetic.hang")
-	<-paused
-	<-resumed
+	awaited(paused, "its second request waits")
+	awaited(resumed, "its second request goes on")
 	clock.advance(30 * time.Second)
 	if called := <-outcomes; !errors.Is(called.err, context.DeadlineExceeded) {
 		t.Fatalf("a call whose request hung ended with %v", called.err)

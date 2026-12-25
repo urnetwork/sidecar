@@ -219,17 +219,63 @@ func (self *RecordApprovals) appendOne(draft *RecordDraft) (*RecordEntryRef, err
 
 // The request entry of approvalId in logId, read by this device's reader.
 func (self *RecordApprovals) requestEntry(logId Id, approvalId Id) (*RecordReadEntry, *protocol.ApprovalRequest, bool) {
+	return self.requestEntryWhere(logId, approvalId, func(entry *RecordReadEntry, request *protocol.ApprovalRequest) bool { return true })
+}
+
+// The first request entry of approvalId in logId that takes takes. A log holds whatever its writers file, so another's
+// request may stand under the same id.
+func (self *RecordApprovals) requestEntryWhere(logId Id, approvalId Id, takes func(entry *RecordReadEntry, request *protocol.ApprovalRequest) bool) (*RecordReadEntry, *protocol.ApprovalRequest, bool) {
 	for _, entry := range self.reader.Entries(logId) {
 		if entry.Kind() != RecordKindApproval || entry.Body == nil {
 			continue
 		}
 		request := &protocol.ApprovalRequest{}
-		if proto.Unmarshal(entry.Body, request) != nil || !bytes.Equal(request.GetApprovalId(), approvalId[:]) {
+		if proto.Unmarshal(entry.Body, request) != nil || !bytes.Equal(request.GetApprovalId(), approvalId[:]) || !takes(entry, request) {
 			continue
 		}
 		return entry, request, true
 	}
 	return nil, nil, false
+}
+
+// This device's own request of approvalId in logId, whatever else stands under its id.
+func (self *RecordApprovals) ownRequestEntry(logId Id, approvalId Id) (*RecordReadEntry, *protocol.ApprovalRequest, bool) {
+	return self.requestEntryWhere(logId, approvalId, func(entry *RecordReadEntry, request *protocol.ApprovalRequest) bool {
+		return entry.Header != nil && bytes.Equal(entry.Header.Header.GetWriterSidecarId(), self.writer.sidecarId[:])
+	})
+}
+
+// The request in logId that storedSigned, an answer of this device's member on approvalId, answers, whatever else stands
+// under its id: the one a decision binds by its stored bytes, or one the member's cancel closes. A cancel closes every
+// one it may, so it takes one this device's vault holds first, whose requester waits for it there. False where none is
+// here.
+func (self *RecordApprovals) answeredRequestEntry(logId Id, approvalId Id, kind RecordKind, storedSigned []byte) (*RecordReadEntry, *protocol.ApprovalRequest, bool) {
+	if kind == RecordKindApprovalDecision {
+		decision, err := ParseStoredApprovalDecision(storedSigned)
+		if err != nil {
+			return nil, nil, false
+		}
+		return self.requestEntryWhere(logId, approvalId, func(entry *RecordReadEntry, request *protocol.ApprovalRequest) bool {
+			stored, err := ParseStoredApprovalRequest(entry.Body)
+			return err == nil && decision.Binds(stored)
+		})
+	}
+	auth := self.writer.auth()
+	memberId, member := auth.Member(self.writer.sidecarId)
+	closes := func(entry *RecordReadEntry, request *protocol.ApprovalRequest) bool {
+		return member && recordApprovalCancels(auth, request, memberId)
+	}
+	entry, request, ok := self.requestEntryWhere(logId, approvalId, func(entry *RecordReadEntry, request *protocol.ApprovalRequest) bool {
+		if !closes(entry, request) {
+			return false
+		}
+		_, held := self.requestVault(entry, request)
+		return held
+	})
+	if ok {
+		return entry, request, true
+	}
+	return self.requestEntryWhere(logId, approvalId, closes)
 }
 
 // Files an approver's decision, its Signed as stored, in logId beside its request. runId is the harness run whose
@@ -282,13 +328,13 @@ func (self *RecordApprovals) fileAnswer(ctx context.Context, logId Id, approvalI
 	if err := self.reader.Sync(ctx, logId); err != nil {
 		return nil, err
 	}
-	entry, request, ok := self.requestEntry(logId, approvalId)
+	entry, request, ok := self.answeredRequestEntry(logId, approvalId, kind, storedSigned)
 	if !ok {
-		return nil, fmt.Errorf("%w: %s", ErrRecordApprovalUnknown, approvalId)
-	}
-	if kind == RecordKindApprovalCancel {
-		auth := self.writer.auth()
-		if memberId, ok := auth.Member(self.writer.sidecarId); !ok || !recordApprovalCancels(auth, request, memberId) {
+		// a decision that binds no request here goes beside the first, where its requester alarms on it
+		if entry, request, ok = self.requestEntry(logId, approvalId); !ok {
+			return nil, fmt.Errorf("%w: %s", ErrRecordApprovalUnknown, approvalId)
+		}
+		if kind == RecordKindApprovalCancel {
 			return nil, fmt.Errorf("%w: %s", ErrRecordApprovalNotAsked, approvalId)
 		}
 	}
@@ -850,7 +896,8 @@ type recordApprovalPlace struct {
 }
 
 // The logs a requester's request of approvalId is in, each synced, with its request entry: the author's vault, and the
-// team record where this device reads it and the request asks another than the author, or the vault does not hold it.
+// team record where this device reads it and the request asks another than the author, or the vault does not hold it. The
+// request is this device's own where one stands, since another's may stand under its id, whose answers are not its own.
 // ErrRecordApprovalUndeliverable to a deposit-only requester and to one whose request went to a team record it does not
 // read, and ErrRecordApprovalUnknown where no read log holds it.
 func (self *RecordApprovals) requestPlaces(ctx context.Context, approvalId Id) ([]*recordApprovalPlace, error) {
@@ -863,11 +910,19 @@ func (self *RecordApprovals) requestPlaces(ctx context.Context, approvalId Id) (
 	}
 	authorId, hasAuthor := recordApprovalAuthor(self.writer.auth(), self.writer.sidecarId)
 	places := []*recordApprovalPlace{}
+	own := false
 	for _, logId := range logIds {
 		if err := self.reader.Sync(ctx, logId); err != nil {
 			return nil, err
 		}
-		entry, request, ok := self.requestEntry(logId, approvalId)
+		entry, request, ok := self.ownRequestEntry(logId, approvalId)
+		if ok && !own {
+			// what an earlier log showed was another's
+			own, places = true, nil
+		}
+		if !ok && !own {
+			entry, request, ok = self.requestEntry(logId, approvalId)
+		}
 		if !ok {
 			continue
 		}

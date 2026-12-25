@@ -794,6 +794,8 @@ func (self *ApprovalApprover) Cancel(ctx context.Context, approvalId Id, origin 
 	if err != nil {
 		return err
 	}
+	// refused by a log whose request of that id isn't this member's to cancel, while another log may hold theirs
+	var notAsked error
 	for _, logId := range logIds {
 		ref, err := self.log.FileCancel(ctx, logId, storedSigned)
 		switch {
@@ -803,9 +805,13 @@ func (self *ApprovalApprover) Cancel(ctx context.Context, approvalId Id, origin 
 		case errors.Is(err, ErrRecordApprovalUnknown), errors.Is(err, ErrRecordApprovalTeamRoute):
 			continue
 		case errors.Is(err, ErrRecordApprovalNotAsked):
-			return fmt.Errorf("%w: %w", ErrSidecarApprovalNotEligible, err)
+			notAsked = fmt.Errorf("%w: %w", ErrSidecarApprovalNotEligible, err)
+			continue
 		}
 		return err
+	}
+	if notAsked != nil {
+		return notAsked
 	}
 	return fmt.Errorf("%w: %s", ErrSidecarApprovalUnknown, approvalId)
 }

@@ -127,16 +127,19 @@ type testSteppedClock struct {
 	stopCount int
 }
 
+// The wall clock's time, as the test last stepped it.
 func (self *testSteppedClock) Now() time.Time {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.now
 }
 
+// A wait that never ends.
 func (self *testSteppedClock) After(timeout time.Duration) <-chan time.Time {
 	return make(chan time.Time)
 }
 
+// Notes the timer, which the test ends itself.
 func (self *testSteppedClock) AfterFunc(timeout time.Duration, function func()) (stop func() bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

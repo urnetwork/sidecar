@@ -314,6 +314,8 @@ func (self *harnessAgent) ModelSwitchCost(ctx context.Context, model string) (*H
 // Weighs changing the run to model for price over remainingInputTokens (D-CACHE-29): the switch's cost now, and
 // whether the change pays, in which case the model is taken at the next call as SetModel takes it, its model_change
 // naming price and the call's miss labeled a model change. A change that does not pay leaves the run on its model.
+// Nothing in the product starts one: no rule could say which other model does the same work, so whoever calls it names
+// the model (§50.6, decided 2026-12-25).
 func (self *harnessAgent) ChangeModelForPrice(ctx context.Context, model string, remainingInputTokens int64) (*HarnessModelSwitchCost, bool, error) {
 	cost, err := self.ModelSwitchCost(ctx, model)
 	if err != nil {

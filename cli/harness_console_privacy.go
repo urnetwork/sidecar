@@ -47,6 +47,9 @@ type urHarnessPrivateEdit struct {
 	request *sidecar.HumanInputRequest
 	preview *sidecar.RedactionPreview
 	cancel  bool
+	// What a redaction left where no program of the person's reaches, read until they close it, and the hint after.
+	result string
+	done   string
 }
 
 // Wipe the complete capacity including bytes deleted while editing.
@@ -150,7 +153,13 @@ func (self *urHarnessConsoleInputView) paintPrivate() {
 		for _, caveat := range preview.Caveats {
 			title += "\n" + urRedactionCaveat(caveat)
 		}
+		if preview.NeverLeft {
+			title += "\n" + urRedactionNeverLeft
+		}
 		title += "\nRedact all, and wherever it is met from now on?"
+	}
+	if edit.result != "" {
+		title = edit.result
 	}
 	next := sidecar.HarnessSanitize(title)
 	if next != self.frame.privateText {
@@ -162,6 +171,9 @@ func (self *urHarnessConsoleInputView) paintPrivate() {
 	self.frame.hint = "Enter Submit · ↓ Cancel · Esc return"
 	if edit.cancel {
 		self.frame.hint = "Enter Cancel · ↑ Submit · Esc return"
+	}
+	if edit.result != "" {
+		self.frame.hint = "Enter Close"
 	}
 }
 
@@ -183,7 +195,7 @@ func (self *urHarnessConsoleInputView) privateKey(event *urHarnessConsoleInputEv
 	edit := self.lifetime.private
 	switch event.key {
 	case urHarnessKeyEscape, urHarnessKeyDetach:
-		self.endPrivate("")
+		self.endPrivate(edit.done)
 		if event.key == urHarnessKeyDetach {
 			self.lifetime.closed = true
 			return self.draftRequest(urHarnessIntentDetach)
@@ -262,6 +274,15 @@ func (self *urHarnessConsoleInputView) privateKey(event *urHarnessConsoleInputEv
 func (self *urHarnessConsoleInputView) submitPrivate() {
 	edit := self.lifetime.private
 	owner := self.privacy
+	if edit.result != "" {
+		if int(self.frame.review.next.Load()) != len(self.frame.privateText) {
+			// an Enter typed while the redaction ran, or on a page before the last, closes nothing the person has not read
+			self.frame.hint = "Page Down to read each place it went · Esc Close"
+			return
+		}
+		self.endPrivate(edit.done)
+		return
+	}
 	if edit.cancel {
 		if edit.request != nil && owner != nil && owner.decline != nil {
 			owner.decline(edit.request.RequestId)
@@ -331,11 +352,46 @@ func (self *urHarnessConsoleInputView) submitPrivate() {
 	self.history = nil
 	self.search = urHarnessConsoleSearchResults{}
 	self.query = ""
-	hint := "Redacted on this device. " + sidecar.RedactionUnreached
+	const redacted = "Redacted on this device."
+	rest := sidecar.RedactionUnreached
 	if decided.Stores != nil {
-		hint += " Connected harnesses' own files may hold it too: " + urRedactionStoresCommand(decided.EntryIds) + " in a terminal names each and asks."
+		rest += " Connected harnesses' own files may hold it too: " + urRedactionStoresCommand(decided.EntryIds) + " in a terminal names each and asks."
 	}
-	self.endPrivate(hint)
+	left := urRedactionLeft(decided)
+	if len(left) == 0 {
+		if decided.NeverLeft {
+			rest = urRedactionNeverLeft + " " + rest
+		}
+		self.endPrivate(redacted + " " + rest)
+		return
+	}
+	// a line for each place it went is more than the hint holds, so the takeover stays until the person has read them
+	edit.close()
+	edit.cancel, edit.done = false, redacted
+	edit.result = strings.Join(slices.Concat([]string{redacted}, left, []string{rest}), "\n")
+	self.paintPrivate()
+}
+
+// Each place a redacted value stands that no redaction changes, a line each: who was sent it, the exports that hold it
+// and the files named by it.
+func urRedactionLeft(decided *sidecar.RedactionDecided) []string {
+	lines := []string{}
+	add := func(line string) {
+		// several of its places may have gone to one destination
+		if !slices.Contains(lines, line) {
+			lines = append(lines, line)
+		}
+	}
+	for _, caveat := range decided.Caveats {
+		add(urRedactionCaveat(caveat))
+	}
+	for _, export := range decided.Exports {
+		add(urRedactionExport(export))
+	}
+	for _, repo := range decided.FileRepositories {
+		add(fmt.Sprintf("Also in a file's name in %s. The name has not changed.", repo))
+	}
+	return lines
 }
 
 // Replace the retained bytes too, so resizing or paging up cannot reveal

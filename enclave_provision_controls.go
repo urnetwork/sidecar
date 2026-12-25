@@ -47,18 +47,21 @@ func (self *EnclaveProvisioner) bindLifecycle() {
 	next := keeper.StartNext
 	lifecycle.Keeper = &keeper
 	self.revoke = prior.Revoke
-	lifecycle.finish, lifecycle.revokeEnded = self.finish, self.revokeEnded
+	lifecycle.finish, lifecycle.revokeEnded, lifecycle.revokeRemoved = self.finish, self.revokeEnded, self.revokeRemoved
+	if self.recorder != nil {
+		lifecycle.recordRemoval = self.recordRemoval
+	}
 	keeper.StartNext = func(ctx context.Context, target EnclaveLifecycleTarget, makeBeforeBreak bool) error {
 		provider, err := self.controlProvider(ctx, target)
 		if err != nil {
-			return err
+			return &enclaveStartUnaskedError{cause: err}
 		}
 		card, err := keeper.Card(ctx, target.EnclaveId)
 		if err != nil {
-			return err
+			return &enclaveStartUnaskedError{cause: err}
 		}
 		if card.Target != target || card.MakeBeforeBreak != makeBeforeBreak || !enclaveHousekeepCurrent(ctx) {
-			return ErrEnclaveSettingsConflict
+			return &enclaveStartUnaskedError{cause: ErrEnclaveSettingsConflict}
 		}
 		plan, replacing := ctx.Value(enclaveReplacementKey{}).(EnclaveProfileReplacement)
 		if replacing || card.Replace || makeBeforeBreak {
@@ -69,11 +72,11 @@ func (self *EnclaveProvisioner) bindLifecycle() {
 			return next(ctx, target, makeBeforeBreak)
 		}
 		if !card.Restart {
-			return ErrSidecarGateDenied
+			return &enclaveStartUnaskedError{cause: ErrSidecarGateDenied}
 		}
 		if provider != EnclaveProviderCathedral {
 			if next == nil {
-				return ErrEnclaveNoProvider
+				return &enclaveStartUnaskedError{cause: ErrEnclaveNoProvider}
 			}
 			return next(ctx, target, false)
 		}

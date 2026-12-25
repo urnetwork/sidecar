@@ -799,22 +799,27 @@ func recordQueryLeaveOut(value any) {
 }
 
 // The logs run_coverage and approval_status read: the vault and the team record, those of names when any are named,
-// each where this sidecar reads it.
-func (self *RecordProjection) coverageLogs(names []string) []*RecordProjectionLog {
+// each where this sidecar reads it. ErrRecordLogUnread before the config is read, when none of them is known.
+func (self *RecordProjection) coverageLogs(names []string) ([]*RecordProjectionLog, error) {
 	logs := []*RecordProjectionLog{}
 	for _, name := range []string{RecordProjectionLogVault, RecordProjectionLogTeam} {
 		if 0 < len(names) && !slices.Contains(names, name) {
 			continue
 		}
-		if log, err := self.ResolveLog(name); err == nil {
+		log, err := self.ResolveLog(name)
+		if errors.Is(err, ErrRecordLogUnread) {
+			return nil, err
+		}
+		if err == nil {
 			logs = append(logs, log)
 		}
 	}
-	return logs
+	return logs, nil
 }
 
 // run_coverage: the newest coverage entry of each run in the logs this sidecar reads, with its log; a run with none
-// shows open. Rows sort by log, then by run id; the cursor is the index past the last row of the page.
+// shows open. Rows sort by log, then by run id; the cursor is the index past the last row of the page. ErrRecordLogUnread
+// before the config is read, never a page with no run, which would say that none is open.
 func (self *RecordProjection) Coverage(ctx context.Context, args *RecordCoverageArgs) (*RecordCoveragePage, error) {
 	if args == nil {
 		args = &RecordCoverageArgs{}
@@ -830,7 +835,11 @@ func (self *RecordProjection) Coverage(ctx context.Context, args *RecordCoverage
 		// the writer of the last event
 		lastWriterId Id
 	}
-	for _, log := range self.coverageLogs(args.Logs) {
+	logs, err := self.coverageLogs(args.Logs)
+	if err != nil {
+		return nil, err
+	}
+	for _, log := range logs {
 		entries, stale, err := self.entries(ctx, log)
 		if err != nil {
 			return nil, err
@@ -1024,11 +1033,12 @@ type recordProjectionLogApproval struct {
 }
 
 // Says which answers close the approval, by auth: a log holds whatever its writers file, and approval_status says what the
-// approvers' lists and the requester do. One whose request no log here holds shows its answers as they are.
+// approvers' lists and the requester do. One whose request no log here holds, or which this build cannot read, as a newer
+// build's, shows its answers as they are.
 func (self *recordProjectionLogApproval) close(auth RecordAuthView) {
 	request, err := ParseStoredApprovalRequest(self.stored)
 	for _, answer := range self.closings {
-		if self.request != nil && (err != nil || !recordAnswerCloses(auth, request, answer)) {
+		if err == nil && !recordAnswerCloses(auth, request, answer) {
 			continue
 		}
 		if answer.Kind() == RecordKindApprovalCancel {
@@ -1050,7 +1060,9 @@ func (self *RecordProjection) logApprovals(ctx context.Context, names []string) 
 		}
 		return approval
 	}
-	for _, log := range self.coverageLogs(names) {
+	// an unread config leaves the ledger's own, as a log that cannot be read does
+	logs, _ := self.coverageLogs(names)
+	for _, log := range logs {
 		entries, _, err := self.entries(ctx, log)
 		if err != nil {
 			continue

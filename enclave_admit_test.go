@@ -509,10 +509,13 @@ type testEnclaveAdmitClock struct {
 	expired func()
 }
 
+// The log's time.
 func (self *testEnclaveAdmitClock) Now() time.Time {
 	return self.now
 }
 
+// Ends each wait of a poll at once, or has the attestation's own time pass once polled says so; any other wait is the
+// clock's.
 func (self *testEnclaveAdmitClock) After(timeout time.Duration) <-chan time.Time {
 	if timeout != self.poll {
 		return self.Clock.After(timeout)
@@ -545,6 +548,7 @@ type testEnclaveAdmitAuthority struct {
 	state *ConfigState
 }
 
+// The state the test verified last.
 func (self *testEnclaveAdmitAuthority) configVerifiedState() *ConfigState {
 	return self.state
 }

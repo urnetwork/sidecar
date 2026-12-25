@@ -225,6 +225,128 @@ func TestUpdateDailyCheckOutlivesAClockThatRanAhead(t *testing.T) {
 	}
 }
 
+// A daemon that started while the computer's clock was years behind, as a board with no clock of its own does until the
+// network sets it, or months ahead, keeps a schedule that far off for as long as it runs. Beside one that started right it
+// checks no more than once a day, and neither takes the other's times for a clock's mistake.
+func TestUpdateDailyCheckOnceADayBesideADaemonOfAWrongStart(t *testing.T) {
+	for _, off := range []time.Duration{-56 * 365 * 24 * time.Hour, 90 * 24 * time.Hour} {
+		for _, wrongAlone := range []bool{false, true} {
+			world := newTestUpdateWorld(t, testUpdateOld)
+			world.installScript(testUpdateOld)
+			world.promote(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+			right, wrong := world.updater(), world.updater()
+			checks := []time.Time{}
+			for at := testUpdateStart; at.Before(testUpdateStart.Add(5 * 24 * time.Hour)); at = at.Add(10 * time.Minute) {
+				world.clock = at
+				steps := []*urUpdateDailyStep{wrong.dailyStepAt(context.Background(), at.Add(off))}
+				if !wrongAlone {
+					steps = append(steps, right.dailyStepAt(context.Background(), at))
+				}
+				for _, step := range steps {
+					if step.err != nil {
+						t.Fatalf("off by %s, at %s: %v", off, at, step.err)
+					}
+					if step.checked {
+						checks = append(checks, at)
+					}
+				}
+			}
+			if len(checks) < 4 || 6 < len(checks) {
+				t.Errorf("off by %s, alone %t, ur checked %d times in five days", off, wrongAlone, len(checks))
+			}
+		}
+	}
+}
+
+// A state that cannot be written, as on a full disk, still says that the check is due: the daemon goes by the one it
+// made, and does not make it again at every look. Once there is room the next check is kept.
+func TestUpdateDailyCheckIsNotRepeatedWhereItCannotBeKept(t *testing.T) {
+	world := newTestUpdateWorld(t, testUpdateOld)
+	world.installScript(testUpdateOld)
+	world.promote(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+	updater := world.updater()
+	ctx := context.Background()
+	drawn := updater.dailyStep(ctx)
+	if drawn.checked || drawn.err != nil {
+		t.Fatalf("the first step: %+v", drawn)
+	}
+	t.Cleanup(func() { os.Chmod(world.state, 0o700) })
+	if err := os.Chmod(world.state, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	world.clock = drawn.next
+	checked := updater.dailyStep(ctx)
+	if !checked.checked || checked.err == nil || !strings.Contains(checked.err.Error(), "the update state could not be kept") {
+		t.Fatalf("the check: %+v", checked)
+	}
+	for range 5 {
+		world.clock = world.clock.Add(world.settings.WatchInterval)
+		if again := updater.dailyStep(ctx); again.checked || again.err != nil || !again.next.Equal(checked.next) {
+			t.Fatalf("a look after it: %+v", again)
+		}
+	}
+	if err := os.Chmod(world.state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	world.clock = checked.next
+	if next := updater.dailyStep(ctx); !next.checked || next.err != nil || !world.readState().CheckedAt.Equal(world.clock) {
+		t.Fatalf("the next day's check: %+v", next)
+	}
+	if reads := testUpdateStatementReads(world.urio.recorded()); reads != 2 {
+		t.Fatalf("latest.json read %d times", reads)
+	}
+}
+
+// Checks that fail where the state cannot be written, as on a full disk with the network down, are tried again after an
+// hour, then after three, then at the next day's drawn minute all the same, not each hour until there is room. A state
+// that another ur of the person's wrote since counts anew.
+func TestUpdateDailyCheckCountsItsFailuresWhereTheyCannotBeKept(t *testing.T) {
+	world := newTestUpdateWorld(t, testUpdateOld)
+	world.installScript(testUpdateOld)
+	world.promote(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+	world.urio.remove("/app/ur/latest.json")
+	updater := world.updater()
+	ctx := context.Background()
+	step := updater.dailyStep(ctx)
+	if step.checked || step.err != nil {
+		t.Fatalf("the first step: %+v", step)
+	}
+	t.Cleanup(func() { os.Chmod(world.state, 0o700) })
+	if err := os.Chmod(world.state, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	for i, delay := range []time.Duration{time.Hour, 3 * time.Hour} {
+		world.clock = step.next
+		if step = updater.dailyStep(ctx); !step.checked || step.err == nil || !step.next.Equal(world.clock.Add(delay)) {
+			t.Fatalf("failure %d: %+v", i+1, step)
+		}
+	}
+	world.clock = step.next
+	tomorrow := world.clock.Truncate(24 * time.Hour).Add(24 * time.Hour)
+	if step = updater.dailyStep(ctx); !step.checked || step.next.Before(tomorrow) {
+		t.Fatalf("the third failure: %+v", step)
+	}
+
+	// there is room again, and the person's own ur writes the state: this daemon goes by it
+	if err := os.Chmod(world.state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	drawn := world.clock.Add(2 * time.Hour)
+	if err := world.updater().changeState(func(state *urUpdateState) error {
+		state.CheckedAt, state.NextCheckAt, state.FailedCount = world.clock, drawn, 1
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if step = updater.dailyStep(ctx); step.checked || step.err != nil || !step.next.Equal(drawn) {
+		t.Fatalf("the look at the state written since: %+v", step)
+	}
+	world.clock = drawn
+	if step = updater.dailyStep(ctx); !step.checked || !step.next.Equal(drawn.Add(3*time.Hour)) || world.readState().FailedCount != 2 {
+		t.Fatalf("a second failure after it: %+v", step)
+	}
+}
+
 // A failed check is tried again after an hour, then after three, then at the next day's drawn minute.
 func TestUpdateDailyCheckRetriesAfterOneHourAndThreeHours(t *testing.T) {
 	world := newTestUpdateWorld(t, testUpdateOld)

@@ -115,6 +115,11 @@ type sidecarGeneration struct {
 	// whether api is asked for core while the client is not connected too: a page's, whose requests pass where its
 	// socket is refused (§6.8's pages in place of hints)
 	coreByRequests bool
+	// hands core's raise of the secure floor to the leg's dispatcher (§6.4), and answers whether it is past this release's
+	// own secure_version; set by the leg as it starts, nil on one with no Hello
+	applySecureFloor func(floor uint32) (updateDue bool)
+	// the newest core answer's floor is past this release, which ur status shows
+	secureUpdateDue atomic.Bool
 }
 
 // connect's AuthorizationClosed for this generation's client: a close for unavailability is ignored, and anything
@@ -283,9 +288,8 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 		Refused: func(refusedGeneration int64, reason SidecarStateReason) {
 			// read before the generation's end takes the token out of SidecarApi
 			refusedByJwt := self.sidecarApi.currentByJwt()
-			self.tokenRefused(refusedGeneration, reason)
-			self.generationRefused(refusedGeneration)
-			if reason != SidecarReasonExpired {
+			self.tokenRefusedOf(&args.identity.SidecarId, refusedGeneration, reason)
+			if self.generationRefusedOf(args.identity.SidecarId, refusedGeneration) && reason != SidecarReasonExpired {
 				self.checkRemoval(refusedGeneration, refusedByJwt)
 			}
 		},
@@ -381,14 +385,23 @@ func (self *Sidecar) subprotocolStoreFailed(generation int64) {
 	})
 }
 
-// A confirmed rejection ended generation: it is not started again, and the run loop tears it down.
-func (self *Sidecar) generationRefused(generation int64) {
-	func() {
+// A confirmed rejection ended sidecarId's generation: it is not started again, and the run loop tears it down. False, and
+// nothing ends, once a logout took that identity away: the word is late, and the next enrollment counts its generations
+// from 1 again, so it would never run.
+func (self *Sidecar) generationRefusedOf(sidecarId Id, generation int64) bool {
+	ended := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		if self.identity == nil || self.identity.SidecarId != sidecarId {
+			return false
+		}
 		self.endedGeneration = max(self.endedGeneration, generation)
+		return true
 	}()
-	self.wake()
+	if ended {
+		self.wake()
+	}
+	return ended
 }
 
 // Ends the running generation, if any, and joins everything it started: the leg's client and components' calls,

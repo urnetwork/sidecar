@@ -43,8 +43,9 @@ type PushClientEnv struct {
 	Log   Logger
 	// head_alarm for a durable topic a versions page showed below the version held. nil drops it.
 	Event SidecarEventFunction
-	// Called at the end of each reset the resident sends: one follows each resident's start. It runs on the frames'
-	// worker, so it must not block. nil calls none.
+	// Called at the end of each reset the resident sends, one of which follows each resident's start, and for a part of
+	// one that was lost here, which may have been its end. It runs on the frames' worker or as a frame is received, so it
+	// must not block. nil calls none.
 	ResidentStarted func()
 	// Called where api refuses a versions page's credential, a 401. It runs on the resync loop, so it must not block.
 	// nil calls none: the platform tells a client it admits of a refused credential itself.
@@ -152,6 +153,12 @@ func (self *PushClient) SetUnhinted(unhinted bool) {
 	self.feed.setUnhinted(unhinted)
 }
 
+// Tells the client whether its resident can push to it. False until told, and told before SetUnhinted: the hints it
+// brings need no page, and those of a time it did not come, which api may have forgotten since, do (push_state.go).
+func (self *PushClient) SetReached(reached bool) {
+	self.feed.setReached(reached)
+}
+
 // The version applied for topic, 0 when none.
 func (self *PushClient) Version(topic string) uint64 {
 	return self.feed.version(topic)
@@ -161,7 +168,7 @@ func (self *PushClient) Version(topic string) uint64 {
 func (self *PushClient) dispatchReset(ctx context.Context, message *subprotocolMessage) {
 	part := &protocol.PushReset{}
 	if err := proto.Unmarshal(message.envelope.Body, part); err != nil {
-		self.feed.resync()
+		self.lost(protocol.MessageType_PUSH_RESET)
 		return
 	}
 	self.feed.applyResetPart(part)
@@ -174,10 +181,28 @@ func (self *PushClient) dispatchReset(ctx context.Context, message *subprotocolM
 func (self *PushClient) dispatchHint(ctx context.Context, message *subprotocolMessage) {
 	hint := &protocol.PushHint{}
 	if err := proto.Unmarshal(message.envelope.Body, hint); err != nil {
-		self.feed.resync()
+		self.lost(protocol.MessageType_PUSH_HINT)
 		return
 	}
 	self.feed.applyHint(hint)
+}
+
+// A frame of the resident's told nothing: the versions are asked for, and a reset's may have been the last of its run,
+// which says that the client has a new resident, so that is told too, and at worst once too often. It does not block.
+func (self *PushClient) lost(messageType protocol.MessageType) {
+	self.feed.resync()
+	if messageType == protocol.MessageType_PUSH_RESET && self.residentStarted != nil {
+		self.residentStarted()
+	}
+}
+
+// The push's queue had no place for a frame of messageType, as while a burst arrives and the versions of its first hints
+// are being kept. The resident counts the frame as delivered, and the last of a burst leaves no gap in seq that a later
+// one would show, so the client asks for the versions. Inline: it only counts the ask.
+func (self *Subprotocol) notePushDropped(messageType protocol.MessageType) {
+	if client := self.pushClient.Load(); client != nil {
+		client.lost(messageType)
+	}
 }
 
 // Calls callback with each notice for topic, an exact one of §6.8's registry or the family gkm: or

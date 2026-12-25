@@ -33,6 +33,7 @@ type mailAdminInboxTestDevice struct {
 	config *mailConfigTestDevice
 }
 
+// A network's mail with nothing set up yet.
 func newMailAdminInboxTest(t *testing.T) *mailAdminInboxTest {
 	t.Helper()
 	return &mailAdminInboxTest{world: newMailReposTestWorld(t), mailcfg: newMailConfigTestRepo(), authority: newMailConfigTestAuthority()}

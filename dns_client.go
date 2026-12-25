@@ -65,6 +65,9 @@ type DnsClientSettings struct {
 	ResyncInterval time.Duration
 	// The least time between two refetches hints ask for, so a burst of hints costs one fetch.
 	HintRefetchMinInterval time.Duration
+	// How long the hint loop waits after a fetch that failed before it fetches again, twice as long after each further
+	// one and never past ResyncInterval: 1 minute. Non-positive waits the whole ResyncInterval.
+	FailedRefetchInterval time.Duration
 	// How many times one call asks for its service token again after a failure that may change, as
 	// sidecarServiceTokenRefusalOf reads §7.8's answers: no answer from api, its 429 or 5xx, a keychain still locked,
 	// no api yet. 3, as gkm's client asks (GkmSettings.ExchangeRetryCount). Each waits the exchange's retry_after,
@@ -86,6 +89,7 @@ func DefaultDnsClientSettings() *DnsClientSettings {
 		ReplyMaxByteCount:      4 * 1024 * 1024,
 		ResyncInterval:         time.Hour,
 		HintRefetchMinInterval: time.Second,
+		FailedRefetchInterval:  time.Minute,
 		ExchangeRetryCount:     3,
 		ExchangeRetryWait:      time.Second,
 		ExchangeRetryMaxWait:   10 * time.Second,
@@ -101,6 +105,19 @@ type DnsForgetServiceTokenFunction func(resource string, scopes []string)
 
 // An answer that does not hold the route's form. Never read as a refusal.
 var ErrDnsClientReply = errors.New("dns client: reply invalid")
+
+// A call that ended before its request was sent, for want of a service token: its own error's text and chain.
+type dnsUnsentError struct {
+	err error
+}
+
+func (self *dnsUnsentError) Error() string {
+	return self.err.Error()
+}
+
+func (self *dnsUnsentError) Unwrap() error {
+	return self.err
+}
 
 // The network's dns/ directory and its file class (§5.9's <component>/): the label table's file (Sidecar.NetworkLabels)
 // and the zone watch's (DnsWatchArgs.Store) sit there, and it is the dns component's own store (dns_component.go).
@@ -149,11 +166,13 @@ type DnsClient struct {
 	stateLock sync.Mutex
 	zone      *DnsZone
 	fetchTime time.Time
-	// a hint above the cached version arrived, or a resync notice: the next Zone fetches
+	// a hint above the cached version arrived, a resync notice, or a write of this client's that may have landed: the
+	// next Zone fetches
 	stale bool
 	// The system publish stops advertising stale names immediately, even before a resync changes the version.
 	mailPolicyChanged chan struct{}
-	// A response crossing a resync or behind a removal notice cannot reactivate a custom policy.
+	// Moves each time the zone turns stale. A response crossing a move was perhaps read before the change behind it, so
+	// it leaves the zone stale, and one crossing a resync or behind a removal notice cannot reactivate a custom policy.
 	mailPolicyGeneration uint64
 	mailPolicyMinVersion uint64
 	// the label table each fetch feeds, and its root
@@ -242,9 +261,9 @@ func (self *DnsClient) doOnce(ctx context.Context, route string, method string, 
 	})
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, 0, ctx.Err()
+			return nil, 0, &dnsUnsentError{err: ctx.Err()}
 		}
-		return nil, 0, fmt.Errorf("dns %s: no service token: %w", route, err)
+		return nil, 0, &dnsUnsentError{err: fmt.Errorf("dns %s: no service token: %w", route, err)}
 	}
 	var bodyReader io.Reader
 	if body != nil {
@@ -322,7 +341,9 @@ func (self *DnsClient) fetchZone(ctx context.Context) (*DnsZone, error) {
 		if self.zone == nil || self.zone.Version <= zone.Version {
 			self.zone = zone
 			self.fetchTime = self.clock.Now()
-			self.stale = false
+			// a write or a notice that came while this answer was on its way may be of a change the block had not
+			// read: the next Zone asks again, or a client with no hints would show the old zone until the resync
+			self.stale = generation != self.mailPolicyGeneration
 			self.notifyMailPolicyWithLock()
 			self.version.Set(zone.Version)
 		} else {
@@ -414,8 +435,40 @@ func (self *DnsClient) WatchVersion() (uint64, chan struct{}) {
 	return self.version.Get()
 }
 
-// POST /dns/records with request, under the decision of approval with effectKey when one is set. Marks the cache
-// stale on success so the next read can pick up any zone change.
+// Whether a write that ended in err may have changed the zone all the same, or found it changed: every one but a write
+// that was never sent and one the block refused. An answer that was lost or is not the route's and a 5xx may each follow
+// a commit, and a version conflict says that the zone has moved on.
+func dnsWriteMayHaveLanded(err error) bool {
+	var unsent *dnsUnsentError
+	if errors.As(err, &unsent) {
+		return false
+	}
+	var apiError *DnsApiError
+	return !errors.As(err, &apiError) || apiError.Status == http.StatusConflict || 500 <= apiError.Status
+}
+
+// Has the zone read again after a write that changed it, or may have: by the next Zone, and by the hint loop at once. A
+// write that raised no version brings no hint, and until the zone is read the receiver's custom mail policies rest.
+func (self *DnsClient) wrote() {
+	hints := func() *dnsHints {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.stale = true
+		self.mailPolicyGeneration++
+		self.notifyMailPolicyWithLock()
+		return self.hints
+	}()
+	if hints == nil {
+		return
+	}
+	select {
+	case hints.wake <- struct{}{}:
+	default:
+	}
+}
+
+// POST /dns/records with request, under the decision of approval with effectKey when one is set. Has the zone read again
+// unless the write certainly changed nothing (wrote).
 func (self *DnsClient) write(ctx context.Context, request *DnsRecordsRequest, effectKey []byte) (answer []byte, err error) {
 	var status int
 	if dnsRecordWriteSupport != nil && self.supportLog != nil {
@@ -433,19 +486,16 @@ func (self *DnsClient) write(ctx context.Context, request *DnsRecordsRequest, ef
 	}
 	answer, status, err = self.doWithStatus(ctx, "POST "+DnsRecordsPath, http.MethodPost, DnsRecordsPath, body, header)
 	if err != nil {
+		if dnsWriteMayHaveLanded(err) {
+			self.wrote()
+		}
 		return nil, err
 	}
+	self.wrote()
 	parsed := &DnsRecordsAnswer{}
 	if err := json.Unmarshal(answer, parsed); err != nil {
 		return nil, fmt.Errorf("%w: POST %s", ErrDnsClientReply, DnsRecordsPath)
 	}
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		self.stale = true
-		self.mailPolicyGeneration++
-		self.notifyMailPolicyWithLock()
-	}()
 	return answer, nil
 }
 

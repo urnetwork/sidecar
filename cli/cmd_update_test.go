@@ -365,6 +365,77 @@ func TestUpdateCtrlCGoesBack(t *testing.T) {
 	}
 }
 
+// UPD-4's Also: Ctrl-C at sudo's first question for the password. Nothing was made, so nothing is taken back, and sudo,
+// which would ask for the password again, does not run a second time, for what an update cut off before it left there
+// either: the next ur update removes that first.
+func TestUpdateCtrlCAtTheFirstPasswordAsksForNoOther(t *testing.T) {
+	for _, testCase := range []struct{ packaged, left bool }{{}, {left: true}, {packaged: true}, {packaged: true, left: true}} {
+		packaged := testCase.packaged
+		world := newTestUpdateWorld(t, testUpdateOld)
+		leftovers := []string{
+			filepath.Join(world.settings.ScriptLibDirectory, ".incoming", "ur-"+testUpdateNew+"-linux-amd64.tar.gz"),
+			filepath.Join(world.settings.ScriptLibDirectory, testUpdateNew, "ur"),
+		}
+		if packaged {
+			leftovers = []string{filepath.Join(world.settings.PackageCacheDirectory, "ur_"+testUpdateNew+"_amd64.deb")}
+			world.installPackage(testUpdateOld)
+			world.runner.tools["dpkg"] = true
+			world.runner.dpkgOwner = "ur\tURnetwork <support@ur.io>"
+		} else {
+			world.installScript(testUpdateOld)
+		}
+		for _, path := range leftovers {
+			if !testCase.left {
+				break
+			}
+			if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o755), os.WriteFile(path, []byte("cut off"), 0o644)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		world.promote(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		asked := 0
+		world.host.run = func(runCtx context.Context, argv []string) ([]byte, error) {
+			if argv[0] != "sudo" {
+				return world.runner.run(runCtx, argv)
+			}
+			asked += 1
+			cancel()
+			return nil, errors.New("signal: interrupt")
+		}
+		before := world.snapshot()
+		code, stdout, stderr := world.updateIn(ctx, &testTty{lines: []string{"y"}})
+		if code != urExitFailed || asked != 1 || strings.Contains(stderr, "cleaning up failed") {
+			t.Errorf("%+v: sudo asked %d times: %d %q %q", testCase, asked, code, stdout, stderr)
+		}
+		if !maps.Equal(before, world.snapshot()) {
+			t.Errorf("%+v: something changed", testCase)
+		}
+	}
+}
+
+// Ctrl-C ends the rename of a rollback once it is done: ur says which release is in use then.
+func TestUpdateRollbackCutOffAfterItsRenameSaysSo(t *testing.T) {
+	world := newTestUpdateWorld(t, testUpdateOld)
+	world.installScript(testUpdateFirst)
+	world.installScript(testUpdateOld)
+	world.host.run = func(runCtx context.Context, argv []string) ([]byte, error) {
+		output, err := world.runner.run(runCtx, argv)
+		if err == nil && argv[0] == "sudo" && slices.Contains(argv, "mv") {
+			return output, errors.New("signal: interrupt")
+		}
+		return output, err
+	}
+	code, _, stderr := world.update(&testTty{lines: []string{"y"}}, "--rollback")
+	if code != urExitFailed || !strings.Contains(stderr, "ur is "+testUpdateFirst+" all the same") || strings.Contains(stderr, "still") {
+		t.Fatalf("%d %q", code, stderr)
+	}
+	if target := world.linkTarget(); target != filepath.Join(world.settings.ScriptLibDirectory, testUpdateFirst, "ur") {
+		t.Fatalf("the link names %s", target)
+	}
+}
+
 // UPD-3: no statement older than one seen, and no release at or below the running one; the floor survives a new ur.
 func TestUpdateNeverTakesAnOlderStatement(t *testing.T) {
 	world := newTestUpdateWorld(t, testUpdateNew)

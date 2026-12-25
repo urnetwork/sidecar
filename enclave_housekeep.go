@@ -15,6 +15,8 @@ type enclaveHousekeepKey struct{}
 type enclaveHousekeepProof struct {
 	live  func() bool
 	claim func(EnclaveLifecycleTarget, bool) bool
+	// Gives back the claim of a start that surely started nothing. Nil keeps it.
+	release func(EnclaveLifecycleTarget)
 	// Told after a whole directory read which settings name this device as
 	// their keeper, one whose enclave is stopped included, since another
 	// device may start it again. Nil where nobody asks.
@@ -29,6 +31,13 @@ func enclaveHousekeepClaim(ctx context.Context, target EnclaveLifecycleTarget, r
 		return ctx.Err() == nil
 	}
 	return proof != nil && proof.claim != nil && enclaveHousekeepCurrent(ctx) && proof.claim(target, revoke)
+}
+
+// Gives back the pass's claim of a start that surely started nothing.
+func enclaveHousekeepRelease(ctx context.Context, target EnclaveLifecycleTarget) {
+	if proof, ok := ctx.Value(enclaveHousekeepKey{}).(*enclaveHousekeepProof); ok && proof != nil && proof.release != nil {
+		proof.release(target)
+	}
 }
 
 // Ordinary foreground operations have no housekeeping witness. A
@@ -102,6 +111,15 @@ func (self *EnclaveLifecycle) Housekeep(ctx context.Context) error {
 			if err := step.run(ctx, id); err != nil && first == nil {
 				first = err
 			}
+		}
+	}
+	// and the guests of enclaves that no settings name any more
+	if self.revokeRemoved != nil {
+		if !enclaveHousekeepCurrent(ctx) {
+			return ErrSidecarGateDenied
+		}
+		if err := self.revokeRemoved(ctx, ids); err != nil && first == nil {
+			first = err
 		}
 	}
 	return first

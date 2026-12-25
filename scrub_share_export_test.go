@@ -33,8 +33,19 @@ func NewScrubShareForTest(record *SidecarRecord, list *RedactionList, keys func(
 		},
 		holders: scrubHolders,
 		wake:    make(chan struct{}, 1), hints: make(chan struct{}, 1), syncDue: true,
+		taken: NewMonitorValue(scrubShareTaken{}),
 	}
 	return self
+}
+
+// Waits for the list to take the vault's decisions, as beside the pass of a client generation where running, and answers
+// whether it did.
+func (self *ScrubShareForTest) AwaitTaken(ctx context.Context, age time.Duration, running bool) bool {
+	if running {
+		self.share.running.Add(1)
+		defer self.share.running.Add(-1)
+	}
+	return self.share.awaitTaken(ctx, self.list, age)
 }
 
 // One pass, as after a push to the vault.

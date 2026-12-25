@@ -81,6 +81,39 @@ func TestLeaseOnARepoThatTakesNoPushWritesNothing(t *testing.T) {
 	}
 }
 
+// A lease asked again after its answer was lost, for a push that has committed since: where Redis still holds the head
+// from before that commit, repo/'s refusal waits for the cluster's head, which holds the push. Another push's lease is
+// refused as before.
+func TestLeaseOfACommittedPushBehindAStaleHeadAnswersOk(t *testing.T) {
+	fixture := newPushFixture(t, nil)
+	push := func(label string, version uint64) *sidecar.EvsPushPlan {
+		plan := fixture.plan()
+		plan.RefMode = protocol.EvsRefMode_EVS_REF_GIT
+		fixture.create(plan, label)
+		fixture.requireCommitted(fixture.push(plan), version)
+		fixture.awaitStepEights()
+		return plan
+	}
+	push("first", 1)
+	stale := fixture.head()
+	second := push("second", 2)
+	// the second commit's head never reached Redis, as when its process ended before step 8
+	if err := fixture.host.Redis.Delete(fixture.ctx, []string{HeadCacheKey(fixture.check.repoId)}); err != nil {
+		t.Fatal(err)
+	}
+	fixture.engine.heads.CacheCommit(fixture.ctx, fixture.check.repoId, fixture.check.refId, stale, 1)
+	if cached, ok := fixture.engine.heads.Cache().Read(fixture.ctx, fixture.check.repoId, fixture.check.refId, 1); !ok || cached.Version() != 1 {
+		t.Fatal("Redis holds no head from before the second commit")
+	}
+	fixture.putRepo(protocol.RepoKind_REPO_KIND_GENERAL, protocol.EvsRepoState_EVS_REPO_DELETED)
+
+	token := fixture.token(fixture.check.signerId)
+	if recorder := fixture.lease(token, second.PushId, 1, time.Minute); recorder.Code != http.StatusOK {
+		t.Errorf("the lease of a push that committed: %d %s", recorder.Code, refusalOf(t, recorder).GetCode())
+	}
+	requireRefusal(t, fixture.lease(token, testId("another push's lease"), 1, time.Minute), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED)
+}
+
 // Each process keeps repo/ in its own cache, so a lease right after the creator's activation on another process reads
 // repo/ again before it refuses, as a push does: it lands, and the clock has not moved.
 func TestLeaseRightAfterActivationOnAnotherProcessLands(t *testing.T) {

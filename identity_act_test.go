@@ -80,6 +80,7 @@ func (self *testActAuthority) Consented(sidecarId Id, memberId Id) bool {
 	return self.consents[[2]Id{sidecarId, memberId}]
 }
 
+// The role the test gave the member.
 func (self *testActAuthority) MemberRole(memberId Id) (bridge.MemberRole, bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -275,11 +276,13 @@ type statementClockTestWaits struct {
 	at time.Time
 }
 
+// Notes the time, and never fires.
 func (self *statementClockTestWaits) AfterAt(at time.Time) <-chan time.Time {
 	self.at = at
 	return nil
 }
 
+// Notes the time, and never runs function.
 func (self *statementClockTestWaits) AfterFuncAt(at time.Time, function func()) (stop func() bool) {
 	self.at = at
 	return func() bool { return true }
@@ -307,6 +310,11 @@ func TestStatementClockDatesKeyStatements(t *testing.T) {
 		upkeep, err := device.GkmUpkeepArgs(nil, nil)
 		if err != nil {
 			t.Fatal(err)
+		}
+		for name, clockRead := range map[string]func() bool{"key client": group.clockRead, "upkeep": upkeep.clockRead} {
+			if read := clockRead(); read != (skew != 0) {
+				t.Errorf("sequencer %s ahead: the %s's clock is read %t, want it to follow api's first answer", skew, name, read)
+			}
 		}
 		engine, err := device.MlsEngineArgs(make([]byte, sha256.Size), nil)
 		if err != nil {

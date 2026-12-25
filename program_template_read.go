@@ -289,6 +289,38 @@ func templateNextest(reader string, exit int) (string, int) {
 	return "junit", -1
 }
 
+// ESLint ends with 2, its report written whole, where its list of suppressions has more than the code does: a fix took
+// one of them away, and only the check's own list, which no fix may change, would say so. A listed file that no longer
+// parses ends so too, since none of its suppressions is met, and is then the finding it is under any other code. What
+// the report holds decides, and a run that broke off writes none.
+func templateEslintExit(reader string, output []byte, exit int) int {
+	if reader != "eslint" || exit != 2 {
+		return exit
+	}
+	var files []struct {
+		FilePath string
+		Messages []struct {
+			RuleId  *string
+			Fatal   bool
+			Message string
+		}
+	}
+	if json.Unmarshal(output, &files) != nil || len(files) == 0 {
+		return exit
+	}
+	found := 0
+	for _, file := range files {
+		for _, message := range file.Messages {
+			if message.RuleId == nil && !message.Fatal && message.Message == "" {
+				// ESLint's own names its rule, or says what is wrong without one
+				return exit
+			}
+			found = 1
+		}
+	}
+	return found
+}
+
 // Reads only the expected structure for each tool. The service never interprets messages as instructions.
 func templateReadCheck(reader string, output []byte, exit int) ([]string, error) {
 	if findings, known, err := templateLintFindings(reader, output, exit); known {
@@ -298,6 +330,7 @@ func templateReadCheck(reader string, output []byte, exit int) ([]string, error)
 		return findings, err
 	}
 	reader, exit = templateNextest(reader, exit)
+	exit = templateEslintExit(reader, output, exit)
 	// Exit one can denote findings. No larger code or killed process proves
 	// the scan ran to completion, even when the partial output decodes.
 	if exit < 0 || exit > 1 {
