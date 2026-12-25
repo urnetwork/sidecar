@@ -76,8 +76,8 @@ type TlsCtIdentities interface {
 	PinnedSince(sidecarId Id, at time.Time) bool
 }
 
-// The identities of authority's verified state. A sidecar's key is first pinned by the entry that admitted it, and
-// that entry's time is the log's, read through ProposedSince.
+// The identities of authority's verified state. A sidecar's key is first pinned by the entry that admitted it, whose time
+// its row keeps. For a row of a base from before rows did, it is the log's, read through ProposedSince.
 type tlsCtAuthorityIdentities struct {
 	authority SidecarAuthority
 }
@@ -105,9 +105,13 @@ func (self *tlsCtAuthorityIdentities) PinnedSince(sidecarId Id, at time.Time) bo
 	if admission == nil || admission.Row == nil {
 		return true
 	}
-	n, _, ok := self.authority.ProposedSince(at)
-	// with no entry timed at or after at, every pin is older
-	return ok && n <= admission.Row.GetAdmittedAt()
+	if admittedTimeMs := admission.Row.GetAdmittedTimeMs(); admittedTimeMs != 0 {
+		return at.UnixMilli() <= admittedTimeMs
+	}
+	n, entryTime, ok := self.authority.ProposedSince(at)
+	// With no entry timed at or after at, every pin is older. A position with no time stands for entries the log folded
+	// away: no word that this one, whose time nobody kept, is as new as at.
+	return ok && !entryTime.IsZero() && n <= admission.Row.GetAdmittedAt()
 }
 
 // One standing alarm.

@@ -18742,7 +18742,8 @@ frozen     CI runs them frozen: `mise install --locked`, `uv run --locked`, `--f
            `GOTOOLCHAIN=local`; the job a template installs puts them in place before its first check, each package
            manager from its own lockfile and without install scripts (`npm ci`, pnpm, Yarn or Bun, and
            `uv sync --locked`, after which uv is offline), and a repository with none of these gets nothing fetched;
-           a runner without one of these tools fails the job, which names the tool and the lockfile that needs it;
+           a tool the host's runner lacks is never fetched unpinned: the job fails and names it and the lockfile that
+           needs it, so the person adds the step that installs it, pinned by its commit;
            GitHub Actions from the workflow lockfile, or pinned by commit
 telemetry  every off switch set in the template's environment file and its CI job; an eval tool that sends
            telemetry or publishes reports by default isn't used
