@@ -1115,7 +1115,15 @@ func (self *RecordLog) On(ctx context.Context, args *RecordLogOnArgs) error {
 	if err != nil {
 		return err
 	}
-	if next, _, _ := self.nextBatch(view); state.logKey() == nil || next <= state.FiledBatch {
+	next, _, _ := self.nextBatch(view)
+	lost := next <= state.FiledBatch
+	if lost {
+		if _, complete := self.record.reader.Streams(args.LogId); !complete {
+			// the batches from next on may still stand, and another key from there would disown them
+			return ErrRecordLogBehind
+		}
+	}
+	if state.logKey() == nil || lost {
 		seed := make([]byte, RecordLogKeySeedByteCount)
 		random := self.record.writer.random
 		if random == nil {
@@ -1248,13 +1256,13 @@ func (self *RecordLog) checkpoint(ctx context.Context, view *recordLogView, forc
 		if !governs(governing) {
 			return nil, ErrRecordLogNotCheckpointer
 		}
-		if number <= state.FiledBatch {
-			// a loss took the batches from number on, and a witness may hold their notes
-			return nil, ErrRecordLogLost
-		}
 		streams, complete := reader.Streams(logId)
 		if !complete {
 			return nil, ErrRecordLogBehind
+		}
+		if number <= state.FiledBatch {
+			// a loss took the batches from number on, and a witness may hold their notes
+			return nil, ErrRecordLogLost
 		}
 		nowMillis := writer.clock.Now().UnixMilli()
 		interval := time.Duration(governing.body.GetIntervalSeconds()) * time.Second
