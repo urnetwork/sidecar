@@ -143,16 +143,18 @@ type urMailEnableReply struct {
 // mail.status's reply: the status, ids and flags only. Receiving to Problem are this device's receiver; Sender is its
 // sender, nil from a daemon that says nothing of one, whose status then prints no sender line.
 type urMailStatusReply struct {
-	Enabled      bool        `json:"enabled"`
-	NetworkKnown bool        `json:"network_known"`
-	StorageFull  bool        `json:"storage_full,omitempty"`
-	Spent        bool        `json:"spent,omitempty"`
-	DirectMx     bool        `json:"direct_mx,omitempty"`
-	Receiving    bool        `json:"receiving"`
-	Listening    bool        `json:"listening"`
-	Serving      bool        `json:"serving"`
-	ApprovalId   *sidecar.Id `json:"approval_id,omitempty"`
-	Refused      bool        `json:"refused,omitempty"`
+	Enabled      bool `json:"enabled"`
+	NetworkKnown bool `json:"network_known"`
+	StorageFull  bool `json:"storage_full,omitempty"`
+	Spent        bool `json:"spent,omitempty"`
+	DirectMx     bool `json:"direct_mx,omitempty"`
+	Receiving    bool `json:"receiving"`
+	Listening    bool `json:"listening"`
+	Serving      bool `json:"serving"`
+	// While it starts, when mail comes in, 0 where that isn't known.
+	ServeTimeMillis int64       `json:"serve_time_ms,omitempty"`
+	ApprovalId      *sidecar.Id `json:"approval_id,omitempty"`
+	Refused         bool        `json:"refused,omitempty"`
 	// Mail was turned off on this device.
 	OffHere bool `json:"off_here,omitempty"`
 	// When an Owner or Admin turned mail off for the whole network, 0 where none did or it is on again.
@@ -305,6 +307,9 @@ func urMailStatusReplyOf(status *sidecar.MailClientStatus) *urMailStatusReply {
 		MailIndexerKnown: status.MailIndexerKnown,
 		Prompt:           status.Prompt,
 		Rules:            status.Rules,
+	}
+	if !status.Receiver.ServeTime.IsZero() {
+		reply.ServeTimeMillis = status.Receiver.ServeTime.UnixMilli()
 	}
 	if !status.Receiver.GrantEndTime.IsZero() {
 		reply.ReceiveEndTimeMillis = status.Receiver.GrantEndTime.UnixMilli()
@@ -583,6 +588,8 @@ func formatUrMailStatus(reply *urMailStatusReply, approveWhere string) []string 
 		receiver = "receiving until " + time.UnixMilli(reply.ReceiveEndTimeMillis).UTC().Format(time.RFC3339) + ", as an admin's rule allows"
 	case reply.Serving:
 		receiver = "receiving until mail is turned off here (ur mail disable)"
+	case reply.Receiving && reply.ServeTimeMillis != 0:
+		receiver = "starting: mail comes in from " + time.UnixMilli(reply.ServeTimeMillis).UTC().Format(time.RFC3339) + ", once this device's key is known everywhere; senders try again until then"
 	case reply.Receiving:
 		receiver = "starting"
 	}

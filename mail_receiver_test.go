@@ -666,6 +666,44 @@ func TestMailReceiverServesOnlyTwoTtlsAfterItsTlsaGoesOut(t *testing.T) {
 	}
 }
 
+// While its first key waits to be known everywhere, the receiver says when mail comes in, and it tells its component at
+// each change of what it says, once.
+func TestMailReceiverSaysWhenMailComesIn(t *testing.T) {
+	world := newMailReceiverTestWorld(t, nil)
+	told := NewMonitorValue(0)
+	world.newReceiver(func(args *MailReceiverArgs) {
+		args.Changed = func() { told.Update(func(count int) int { return count + 1 }) }
+	})
+	start := world.clock.Now()
+	if err := world.start(); err != nil {
+		t.Fatal(err)
+	}
+	live := start.Add(600 * time.Second)
+	world.clock.awaitWaitAt(live)
+	if status := world.receiver.Status(); !status.Listening || status.Serving || !status.ServeTime.Equal(live) {
+		t.Fatalf("while its key waits: %+v", status)
+	}
+	if count, _ := told.Get(); count != 1 {
+		t.Fatalf("told %d times of the wait", count)
+	}
+	armed := world.clock.armed()
+	world.clock.Advance(600 * time.Second)
+	world.listener.awaitServing(true)
+	world.clock.awaitArmedPast(armed)
+	if status := world.receiver.Status(); !status.Serving || !status.ServeTime.IsZero() {
+		t.Fatalf("with its key live: %+v", status)
+	}
+	if count, _ := told.Get(); count != 2 {
+		t.Fatalf("told %d times once it serves", count)
+	}
+	armed = world.clock.armed()
+	world.receiver.wakeKeys()
+	world.clock.awaitArmedPast(armed)
+	if count, _ := told.Get(); count != 2 {
+		t.Fatalf("told %d times of nothing new", count)
+	}
+}
+
 // Self-signed on the key until §13 issues, then the issued chain on the same key, every handshake answered.
 func TestMailReceiverPresentsSelfSignedThenTheIssuedChainWithNoGap(t *testing.T) {
 	world := newMailReceiverTestWorld(t, nil)
