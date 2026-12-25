@@ -82,17 +82,42 @@ func (self *mailRemoteCall) offline(cause error) error {
 	}
 }
 
-// One call to the receiver: its reply, or the caller's error with the client's online state noted.
+// One call to the receiver, its reply's body too within CallTimeout: its reply, or the caller's error with the client's
+// online state noted.
 func (self *mailRemoteCall) send(ctx context.Context, call string, request []byte) (*MailRemoteReply, error) {
+	ctx, cancel := context.WithTimeout(ctx, self.client.remoteSettings().CallTimeout)
+	return self.sendWithin(ctx, cancel, nil, call, request)
+}
+
+// As send, for a reply whose body a slow line takes longer than CallTimeout to bring, a large attachment's: it bounds the
+// wait for the answer and then each wait for more of the body, so the call ends that long after the receiver fell silent.
+func (self *mailRemoteCall) sendLong(ctx context.Context, call string, request []byte) (*MailRemoteReply, error) {
+	timeout := self.client.remoteSettings().CallTimeout
+	ctx, end := context.WithCancel(ctx)
+	// re-armed and stopped by the one that reads the body
+	stop := self.client.clock.AfterFunc(timeout, end)
+	cancel := func() {
+		stop()
+		end()
+	}
+	heard := func() {
+		stop()
+		stop = self.client.clock.AfterFunc(timeout, end)
+	}
+	return self.sendWithin(ctx, cancel, heard, call, request)
+}
+
+// See send: the call under ctx, which cancel ends. heard, nil for none, is told of each part of the body that came.
+func (self *mailRemoteCall) sendWithin(ctx context.Context, cancel context.CancelFunc, heard func(), call string, request []byte) (*MailRemoteReply, error) {
 	caller, err := self.remote.Caller(self.place)
 	if err != nil {
+		cancel()
 		if _, offline := EvsHolderOfflineOf(err); offline {
 			self.client.noteRemoteAnswer(false)
 			return nil, self.offline(err)
 		}
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, self.client.remoteSettings().CallTimeout)
 	reply, err := caller.Call(ctx, call, request)
 	if err != nil {
 		cancel()
@@ -111,7 +136,10 @@ func (self *mailRemoteCall) send(ctx context.Context, call string, request []byt
 		cancel()
 	} else {
 		// the body streams under the call's context, which ends as the caller closes it
-		reply.Body = &mailRemoteCallBody{body: reply.Body, cancel: cancel}
+		if heard != nil {
+			heard()
+		}
+		reply.Body = &mailRemoteCallBody{body: reply.Body, cancel: cancel, heard: heard}
 	}
 	return reply, nil
 }
@@ -120,11 +148,17 @@ func (self *mailRemoteCall) send(ctx context.Context, call string, request []byt
 type mailRemoteCallBody struct {
 	body   io.ReadCloser
 	cancel context.CancelFunc
+	// see mailRemoteCall.sendWithin
+	heard func()
 }
 
 // See io.Reader.
 func (self *mailRemoteCallBody) Read(p []byte) (int, error) {
-	return self.body.Read(p)
+	count, err := self.body.Read(p)
+	if 0 < count && self.heard != nil {
+		self.heard()
+	}
+	return count, err
 }
 
 // See io.Closer.

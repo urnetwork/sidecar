@@ -180,7 +180,7 @@ func (self *mailRemoteCall) writeAttachment(ctx context.Context, args *MailAttac
 	if err != nil {
 		return nil, err
 	}
-	reply, err := self.send(ctx, MailRemoteCallAttachment, request)
+	reply, err := self.sendLong(ctx, MailRemoteCallAttachment, request)
 	if err != nil {
 		return nil, err
 	}
