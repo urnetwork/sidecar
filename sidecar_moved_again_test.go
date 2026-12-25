@@ -318,6 +318,53 @@ func TestAHoldBeginsAnewForALaterEnd(t *testing.T) {
 	}
 }
 
+// The log gives the end of a role no position. What a device that goes with its role moved in holds a base as any other's
+// does, at each try, and anew where a base passed such an end before; for the one that base passed, which it may be nobody
+// can sign for, there is no other hold.
+func TestAHoldBeginsAnewForARoleThatEnds(t *testing.T) {
+	net := newTestConfigNet(t)
+	firstId, first := net.consentedMember("an admin by role")
+	secondId, second := net.consentedMember("another admin by role")
+	adminSet := func(admins ...[]byte) {
+		t.Helper()
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{
+			Header: net.header(), Owners: [][]byte{net.ownerMemberId.Bytes()}, Admins: admins,
+		})
+	}
+	adminSet(firstId.Bytes(), secondId.Bytes())
+	repoId := testConsentRowsRepo(net, net.owner, "a Team record moved in", protocol.RepoKind_REPO_KIND_TEAM_RECORD)
+	store := &testMovedAgainStore{repoId: repoId, signerId: first.sidecarId, state: net.log.State, signErr: errTestMovedAgainAway}
+	client := store.client(net.owner.sidecarId)
+	start, hold := time.UnixMilli(net.log.State().TimeMs()), client.settings.MovedAgainHold
+	if _, err := client.signMovedAgainPass(t.Context(), net.log.State(), net.owner.sidecarId, start, false); err != nil || store.lookCount != 1 {
+		t.Fatalf("the keeper's first look: %d looks, %v", store.lookCount, err)
+	}
+	requireHeld := func(name string, after time.Duration, want bool) {
+		t.Helper()
+		err := client.holdBaseMovedOwed(t.Context(), net.log.State(), net.owner.sidecarId, true, start.Add(after))
+		if errors.Is(err, ErrConfigBaseMovedOwed) != want || !want && err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	adminSet(secondId.Bytes())
+	if end := net.log.State().movedAdminEnd(repoId, first.sidecarId); end != 0 || EvsRepoAdminStands(net.log.State(), repoId, first.sidecarId) {
+		t.Fatalf("the first role ended at %d", end)
+	}
+	requireHeld("the first role's end", 0, true)
+	requireHeld("the next try", time.Minute, true)
+	requireHeld("the first hold is over", hold, false)
+	state := net.log.State()
+	if verdict := net.fold(net.owner, state.Pin().GetVersion(), state.Base().GetConfigVersion()); !verdict.Accepted() {
+		t.Fatalf("the base past the first role's end: %v", verdict.Refusal)
+	}
+	requireHeld("an end that a base passed", hold+time.Minute, false)
+	store.signerId = second.sidecarId
+	adminSet()
+	requireHeld("a later role's end", hold+2*time.Minute, true)
+	requireHeld("while the later hold lasts", 2*hold+time.Minute, true)
+	requireHeld("the later hold is over", 2*hold+2*time.Minute, false)
+}
+
 // A store that is away holds no base because some device ended: only where who signed there, or an admin the repo's rows
 // name, is gone. Where it answers that the device signed there after this one's last look, the base is held.
 func TestAStoreThatIsAwayHoldsNoBaseForADeviceThatSignedNothing(t *testing.T) {

@@ -3876,7 +3876,8 @@ vouch     a device that starts at a newer base than an EvsMoved's pin takes it o
                     change each 5 s, with the head it pushed kept as its own and none of it counted against its request's
                     bound (§5.8), the loop at each look, and what a removal needs saved each 10 s, since no entry says
                     that another device signed. A hold counts from the end
-                    it is for: once a base passed that, a later end is held anew. It asks again at each tip it plans at,
+                    it is for: once a base passed that, a later end is held anew, one with no position, as a role's, where
+                    this device had not seen it owed before. It asks again at each tip it plans at,
                     so a removal that lands while it plans is seen. The end of a row that counts only with a role has no
                     position in the rows, so for such a one it asks the store once a start, and holds the base where the
                     store is away. For a repo it does not read it holds its loop's

@@ -24,6 +24,8 @@ type evsMovedKnown struct {
 type evsMovedSeen struct {
 	time time.Time
 	end  uint64
+	// whoever signed there and is gone with no position in the log, as with a role, that it saw it for
+	unplacedIds []Id
 }
 
 // What an EvsClient knows of merged repos. In memory: a device that starts looks at each repo it may sign in once.
@@ -101,23 +103,38 @@ func (self *evsMovedAgainState) forget(repoId Id) {
 	delete(self.known, repoId)
 }
 
-// When this device first saw what is owed in the repo at state, now the first time. end is the newest end of whoever
-// signed it, 0 where the log names none. Once a base passed the end it was seen for, a later end is seen anew: else a
-// hold that ended once would hold no base for the next device either.
-func (self *evsMovedAgainState) seenTime(state *ConfigState, repoId Id, end uint64, now time.Time) time.Time {
+// When this device first saw what is owed in the repo at state, now the first time. goneIds signed it, or may have, and
+// end is their newest end, 0 where the log names none. Once a base passed the end it was seen for, a later one is seen
+// anew: else a hold that ended once would hold no base for the next device either. An end that the log gives no position
+// is later where it was not seen before.
+func (self *evsMovedAgainState) seenTime(state *ConfigState, repoId Id, goneIds []Id, end uint64, now time.Time) time.Time {
+	unplacedIds := slices.DeleteFunc(slices.Clone(goneIds), func(goneId Id) bool { return state.movedAdminEnd(repoId, goneId) != 0 })
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if seen := self.seen[repoId]; seen != nil && (end <= seen.end || state.Base().GetVersion() < seen.end) {
-		return seen.time
+	if seen := self.seen[repoId]; seen != nil {
+		// one that administers the repo again ends anew the next time
+		seenIds := slices.DeleteFunc(slices.Clone(seen.unplacedIds), func(seenId Id) bool { return EvsRepoAdminStands(state, repoId, seenId) })
+		laterIds := slices.DeleteFunc(slices.Clone(unplacedIds), func(goneId Id) bool { return slices.Contains(seenIds, goneId) })
+		if end <= seen.end && len(laterIds) == 0 || state.Base().GetVersion() < seen.end {
+			seen.unplacedIds = append(seenIds, laterIds...)
+			return seen.time
+		}
 	}
-	if end == 0 {
+	if end == 0 || len(unplacedIds) != 0 {
 		end = state.Pin().GetVersion()
 	}
 	if self.seen == nil {
 		self.seen = map[Id]*evsMovedSeen{}
 	}
-	self.seen[repoId] = &evsMovedSeen{time: now, end: end}
+	self.seen[repoId] = &evsMovedSeen{time: now, end: end, unplacedIds: unplacedIds}
 	return now
+}
+
+// Whether something was owed in the repo as this device saw it last, though it forgot that look since.
+func (self *evsMovedAgainState) owedSeen(repoId Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.seen[repoId] != nil
 }
 
 // Nothing is owed in the repo.

@@ -121,13 +121,16 @@ func (self *ConfigState) newestDeviceEnd() uint64 {
 	return newest
 }
 
-// The newest end of whoever signed what is owed in the repo, 0 where the log names none.
-func (self *ConfigState) movedOwedEnd(repoId Id, owed []*EvsMovedOwed) uint64 {
-	newest := uint64(0)
+// Whoever signed what is owed in the repo, and their newest end, 0 where the log names none.
+func (self *ConfigState) movedOwedEnd(repoId Id, owed []*EvsMovedOwed) ([]Id, uint64) {
+	signerIds, newest := []Id{}, uint64(0)
 	for _, ref := range owed {
+		if !slices.Contains(signerIds, ref.SignerId) {
+			signerIds = append(signerIds, ref.SignerId)
+		}
 		newest = max(newest, self.movedAdminEnd(repoId, ref.SignerId))
 	}
-	return newest
+	return signerIds, newest
 }
 
 // The newest position at which any device was revoked or parked or a RepoAdmin of the repo removed: whoever signed a

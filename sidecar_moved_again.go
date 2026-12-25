@@ -65,6 +65,8 @@ type evsMovedAsk struct {
 	leavingIds []Id
 	// the rows name an admin who is gone, with no position, and this device looked at the repo never yet
 	roleGone bool
+	// something was owed there as this device saw it last
+	seen bool
 	// whether it was looked at, none after a store that did not answer where the looks end there
 	looked bool
 	owed   []*EvsMovedOwed
@@ -230,7 +232,8 @@ func (self *EvsClient) signMovedAgainPass(ctx context.Context, state *ConfigStat
 			// looked at again at its turn, not only as a device ends
 			self.movedAgain.forget(repoId)
 		}
-		seenTime := self.movedAgain.seenTime(state, repoId, state.movedOwedEnd(repoId, owed), now)
+		signerIds, end := state.movedOwedEnd(repoId, owed)
+		seenTime := self.movedAgain.seenTime(state, repoId, signerIds, end, now)
 		dueTime := seenTime.Add(time.Duration(turn) * self.settings.MovedAgainTurnWait)
 		if left := dueTime.Sub(now); !atOnce && 0 < left {
 			if wait == 0 || left < wait {
@@ -417,7 +420,7 @@ func (self *EvsClient) holdBaseMovedOwed(ctx context.Context, state *ConfigState
 			switch {
 			case !rowGone:
 				self.movedAgain.clearSeen(repoId)
-			case own && len(state.movedSigners(repoId, nil)) != 0 && now.Sub(self.movedAgain.seenTime(state, repoId, rowEnd, now)) < hold:
+			case own && len(state.movedSigners(repoId, nil)) != 0 && now.Sub(self.movedAgain.seenTime(state, repoId, nil, rowEnd, now)) < hold:
 				return fmt.Errorf("%w: repo %s, which this device does not read", ErrConfigBaseMovedOwed, repoId)
 			}
 			continue
@@ -426,13 +429,15 @@ func (self *EvsClient) holdBaseMovedOwed(ctx context.Context, state *ConfigState
 		// that it ended there: the store is asked once a start, and one that is away may hide what that device signed.
 		looked, due := self.movedAgain.due(state, repoId)
 		roleGone := !looked && slices.ContainsFunc(goneIds, func(goneId Id) bool { return state.movedAdminEnd(repoId, goneId) == 0 })
-		if due && (looked || rowGone || roleGone) {
-			asks = append(asks, &evsMovedAsk{repoId: repoId, roleGone: roleGone})
+		// a signing that failed has the look before it forgotten, which may be all that told of a signer gone with a role
+		seen := self.movedAgain.owedSeen(repoId)
+		if due && (looked || rowGone || roleGone || seen) {
+			asks = append(asks, &evsMovedAsk{repoId: repoId, roleGone: roleGone, seen: seen})
 		}
 	}
 	// any device's end has every merged repo looked at once more
 	adminGone := func(ask *evsMovedAsk) bool {
-		return ask.roleGone || self.movedAgain.adminGone(state, ask.repoId, passed)
+		return ask.roleGone || ask.seen || self.movedAgain.adminGone(state, ask.repoId, passed)
 	}
 	self.lookMovedTogether(ctx, state, asks, adminGone)
 	if ctx.Err() != nil {
@@ -444,7 +449,7 @@ func (self *EvsClient) holdBaseMovedOwed(ctx context.Context, state *ConfigState
 			// some device ended, and nothing tells that it signed here
 			continue
 		}
-		_, end := state.movedRowAdminsGone(repoId, nil)
+		goneIds, end := state.movedRowAdminsGone(repoId, nil)
 		if err == nil {
 			// a base that passed the end already leaves nothing to hold
 			owed = slices.DeleteFunc(owed, func(ref *EvsMovedOwed) bool {
@@ -454,10 +459,10 @@ func (self *EvsClient) holdBaseMovedOwed(ctx context.Context, state *ConfigState
 			if len(owed) == 0 {
 				continue
 			}
-			end = state.movedOwedEnd(repoId, owed)
+			goneIds, end = state.movedOwedEnd(repoId, owed)
 		}
 		signers := state.movedSigners(repoId, nil)
-		if len(signers) == 0 || hold <= now.Sub(self.movedAgain.seenTime(state, repoId, end, now)) {
+		if len(signers) == 0 || hold <= now.Sub(self.movedAgain.seenTime(state, repoId, goneIds, end, now)) {
 			continue
 		}
 		if err == nil {
