@@ -174,6 +174,10 @@ func (self *AclComputeAuthState) caller(ctx context.Context, principal *sidecar.
 	if admitted == nil || admitted.Row == nil || !snapshot.Acl.Admitted(sidecarId) || view.Parked(sidecarId) || snapshot.Acl.Suspended(sidecarId) {
 		return nil, ComputeAuthDenied
 	}
+	if snapshot.Acl.IsGoAppSidecar(sidecarId) {
+		// it holds its RepoGrants and nothing else, and each start would bring a budget of its own (DESIGN-COMPUTE.md §58.6)
+		return nil, ComputeAuthDenied
+	}
 	row := admitted.Row
 	if notAfter := row.GetNotAfter(); notAfter != 0 && notAfter <= self.clock.Now().UnixMilli() {
 		return nil, ComputeAuthDenied

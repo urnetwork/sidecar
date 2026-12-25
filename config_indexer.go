@@ -27,7 +27,8 @@
 // later one a device whose own store merges into it afterwards (owner decisions 1259, 1329 and 1339). No list of
 // indexers has it, so pairing and the store at home go on beside it. It holds whatever becomes of its device, revoked,
 // parked or suspended, since what hasn't arrived is there and nowhere else, and ends only by its own retirement: by that
-// device once its store is empty, or by an Owner's device. HostedStorageSource and HostedStorageSources alone read it.
+// device once its store is empty, or by an Owner's device. HostedStorageSource and HostedStorageSources alone read it. A
+// later one's device gives its store over by an entry of its own on it (config_hosted_merge.go).
 //
 // A designation grants no key, grant or read: it names who runs a service within what it already reads. api sees its
 // signer, subject, scope, retire and store; services is sealed to the config's current generation (IndexerServices,
@@ -86,6 +87,9 @@ type configIndexerKey struct {
 // designate at that scope, or the subject itself retiring.
 func configCheckIndexerSet(state *ConfigState, statement *configStatement) error {
 	designation := statement.body.(*protocol.IndexerSet)
+	if designation.GetMerge() != nil && designation.GetScope() != protocol.IndexerScope_INDEXER_SCOPE_HOSTED {
+		return fmt.Errorf("%w: a store is given over under the hosted designation alone", ErrConfigRule)
+	}
 	if len(designation.GetEnclaveId()) != 0 {
 		return configCheckEnclaveIndexerSet(state, statement)
 	}
@@ -149,7 +153,8 @@ func configCheckIndexerSet(state *ConfigState, statement *configStatement) error
 
 // A store designation's verdicts beside configCheckIndexerSet's (Indexers; owner decision 816), on every tier: network
 // scope; no agents' enclave's incarnation (bit 3); an indexer enclave, an admission under tag:enclave-<id>, only with
-// bit 4, its data disk outliving it; and an Owner's device as its one signer.
+// bit 4, its data disk outliving it; and as its one signer an Owner's device, by that Owner's own consent from the
+// team_roles feature on (config_owner.go): logs without it may hold one that older readers took.
 func (self *ConfigState) checkStoreIndexerSet(statement *configStatement, subject *bridge.SidecarRow) error {
 	designation := statement.body.(*protocol.IndexerSet)
 	enclave, isEnclave := ConfigRowEnclaveAdmission(subject)
@@ -166,13 +171,15 @@ func (self *ConfigState) checkStoreIndexerSet(statement *configStatement, subjec
 	}); !ok {
 		return fmt.Errorf("%w: a store designation needs an Owner's device", ErrConfigAuthority)
 	}
-	return nil
+	return configCheckOwnerSigned(self, statement)
 }
 
 // The hosted designation's verdicts (the file header): neither store nor services; one device's signature, an Owner's
-// device, or its own subject's to retire it; one for each device, naming a standing device that keeps a store: neither
-// ephemeral, read_only, paired nor an enclave's incarnation. A retirement that an Owner's device signs asks nothing of the
-// subject, which may be gone by then; the subject's own takes a standing one.
+// device by that Owner's own consent, or its own subject's to retire it; one for each device, naming a standing device of
+// an Owner's own that keeps a store: neither ephemeral, read_only, paired nor an enclave's incarnation. A retirement that
+// an Owner's device signs asks nothing of the subject, which may be gone by then; the subject's own takes a standing one.
+// It ends no designation newer than its own pin, so one that lands late leaves a later designation alone. With a merge
+// it is the subject's store given over, or the end of that (config_hosted_merge.go).
 func (self *ConfigState) checkHostedIndexerSet(statement *configStatement, subjectId Id) error {
 	designation := statement.body.(*protocol.IndexerSet)
 	switch {
@@ -181,15 +188,20 @@ func (self *ConfigState) checkHostedIndexerSet(statement *configStatement, subje
 	case len(statement.signers) != 1 || statement.signers[0].Kind != ConfigSignerSidecar:
 		return fmt.Errorf("%w: a designation takes one device's signature", ErrConfigSigner)
 	}
-	_, moving := self.hostedStorageSourceOf(subjectId)
+	source, moving := self.hostedStorageSourceOf(subjectId)
 	if designation.GetRetire() {
-		if !moving {
-			return fmt.Errorf("%w: no hosted designation of that device stands", ErrConfigRule)
+		if !moving || designation.GetHeader().GetAt().GetVersion() < source.At {
+			return fmt.Errorf("%w: no hosted designation of that device stands, or a newer one", ErrConfigRule)
+		}
+		if err := self.checkHostedMergeEnd(designation, subjectId); err != nil {
+			return err
 		}
 		if _, standing := self.standingSidecar(subjectId, statement.timeMs); standing && !self.Suspended(subjectId) &&
 			statement.signers[0].SidecarId == subjectId {
 			return nil
 		}
+	} else if designation.GetMerge() != nil {
+		return self.checkHostedMerge(statement, subjectId)
 	} else {
 		subject := self.sidecars[subjectId]
 		_, isEnclave := ConfigRowEnclaveAdmission(subject)
@@ -200,12 +212,12 @@ func (self *ConfigState) checkHostedIndexerSet(statement *configStatement, subje
 			return fmt.Errorf("%w: a designation of no admitted sidecar", ErrConfigRule)
 		case subject.GetEphemeral() || configRowReadOnly(subject) || configRowPaired(subject) || configRowEnclave(subject) || isEnclave:
 			return fmt.Errorf("%w: storage comes from a lasting device of the network's own", ErrConfigRule)
+		case !self.ownersOwnDevice(subjectId, statement.timeMs):
+			return fmt.Errorf("%w: storage comes from a device that its Owner agreed to", ErrConfigRule)
 		}
 	}
-	if _, ok := self.anyMemberDevice(statement.signers, statement.timeMs, func(signerId Id, memberId Id, role bridge.MemberRole) bool {
-		return role == bridge.MemberRole_MEMBER_ROLE_OWNER && !self.Suspended(signerId) && !self.Suspended(memberId)
-	}); !ok {
-		return fmt.Errorf("%w: a hosted designation needs an Owner's device", ErrConfigAuthority)
+	if !self.ownersOwnDevice(statement.signers[0].SidecarId, statement.timeMs) {
+		return fmt.Errorf("%w: a hosted designation needs a device that an Owner agreed to", ErrConfigAuthority)
 	}
 	return nil
 }
@@ -253,6 +265,13 @@ func configApplyIndexerSet(next *configStateBuilder, statement *configStatement)
 		return fmt.Errorf("%w: a designation of no sidecar", ErrConfigRule)
 	}
 	key := configIndexerKey{sidecarId: subjectId, scope: designation.GetScope()}
+	if designation.GetMerge() != nil {
+		configApplyHostedMerge(next, statement, subjectId)
+		if !designation.GetRetire() {
+			// the designation stands as it was
+			return nil
+		}
+	}
 	if designation.GetRetire() {
 		next.putIndexer(key, nil)
 		return nil

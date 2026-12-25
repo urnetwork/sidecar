@@ -4,8 +4,9 @@
 // the phones' and the macOS apps drive in their own process, over the library in their bundle (infer_engine_bundled.go).
 // On Linux and Windows only the ur_engine build tag builds this file, which the helper's executable sets, so ur and the sdk
 // link no binding and no LiteRT-LM symbol, and nothing here runs with the daemon's keys. The executable is cli built
-// with that tag, whose cli/main_ur_engine.go calls InferEngineHelperMain (QD-1401). There is no cgo: purego loads the C
-// library and calls it, and one callback, made once, carries every stream's chunks by an integer key.
+// with that tag, whose cli/main_ur_engine.go calls InferEngineHelperMain (QD-1401). No cgo of ours: purego loads the C
+// library and calls it, and one callback, made once, carries every stream's chunks by an integer key. On Android purego's
+// own dlopen is a cgo file (check/settings_test.go's thirdPartyCgoFiles).
 //
 // What it holds to (§6.5):
 //
@@ -305,6 +306,10 @@ type inferEngineLiteRtStream struct {
 	done  chan struct{}
 	once  sync.Once
 	err   error
+	// Closed at the first chunk that doesn't read, whose error unread is, the callback's alone until done closes. The
+	// chunks after it are dropped, and the stream still ends with its final one.
+	broken chan struct{}
+	unread error
 	// the tokens the engine decoded, by its own count at the final chunk
 	outputTokenCount uint64
 }
@@ -324,16 +329,20 @@ func (self *inferEngineLiteRt) chunk(callbackData uintptr, chunk uintptr) uintpt
 	var text *byte
 	if self.api.chunkGetError(chunk, &text); text != nil {
 		failed = inferEngineFault(inferEngineLiteRtString(text))
-	} else if self.api.chunkGetText(chunk, &text); text != nil {
+	} else if self.api.chunkGetText(chunk, &text); text != nil && stream.unread == nil {
 		received, err := inferEngineChunkOf(inferEngineLiteRtString(text))
 		if err != nil {
-			failed = err
+			stream.unread = err
+			close(stream.broken)
 		} else {
 			stream.chunk(received)
 		}
 	}
 	final := false
 	self.api.chunkIsFinal(chunk, &final)
+	if final && failed == nil {
+		failed = stream.unread
+	}
 	outputTokenCount := uint64(0)
 	if final && failed == nil {
 		if self.api.chunkGetExecutorStats(chunk, &text); text != nil {
@@ -542,7 +551,7 @@ func (self *inferEngineLiteRtConversation) send(message json.RawMessage, args *i
 		}
 	}
 	heldTokenCount := self.tokenCount()
-	stream := &inferEngineLiteRtStream{chunk: chunk, done: make(chan struct{})}
+	stream := &inferEngineLiteRtStream{chunk: chunk, done: make(chan struct{}), broken: make(chan struct{})}
 	key := func() uintptr {
 		backend.stateLock.Lock()
 		defer backend.stateLock.Unlock()
@@ -572,7 +581,13 @@ func (self *inferEngineLiteRtConversation) send(message json.RawMessage, args *i
 		}()
 		return nil, err
 	}
-	<-stream.done
+	select {
+	case <-stream.done:
+	case <-stream.broken:
+		// the caller deletes the conversation, so the stream ends first
+		self.end(stream)
+		<-stream.done
+	}
 	canceled := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -601,6 +616,17 @@ func (self *inferEngineLiteRtConversation) cancel() {
 	defer self.stateLock.Unlock()
 	self.canceled = true
 	if self.streaming {
+		self.model.api.conversationCancel(self.conversation)
+	}
+}
+
+// Stops a stream whose answer is of no use any more, unless it has ended.
+func (self *inferEngineLiteRtConversation) end(stream *inferEngineLiteRtStream) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	select {
+	case <-stream.done:
+	default:
 		self.model.api.conversationCancel(self.conversation)
 	}
 }

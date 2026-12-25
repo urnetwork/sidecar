@@ -233,8 +233,8 @@ func DaemonWebSearchMethods(backends *DaemonWebSearchBackends) []*DaemonMethod {
 					return nil, fmt.Errorf("%w: %w", ErrDaemonWebSearchCaller, err)
 				}
 				for _, run := range beside {
-					callers = append(callers, &daemonWebSearchCaller{hosted: run.hosted, runId: run.runId})
-					tainted = tainted || run.runs.Tainted(run.runId)
+					callers = append(callers, &daemonWebSearchCaller{hosted: run.Hosted, runId: run.RunId})
+					tainted = tainted || run.Runs.Tainted(run.RunId)
 				}
 			}
 			underHarness := 0 < len(callers)

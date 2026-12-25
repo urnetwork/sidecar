@@ -1852,7 +1852,7 @@ func configVoidedBindings(before *ConfigState, after *ConfigState) []SidecarVoid
 			continue
 		}
 		newest := bindings[0]
-		if after.CascadeVoids(newest.GetSigner(), newest.GetAt()) && !before.CascadeVoids(newest.GetSigner(), newest.GetAt()) {
+		if after.bindingVoided(newest) && !before.bindingVoided(newest) {
 			voided = append(voided, SidecarVoidedBinding{MemberId: memberId, KeySha256: bytes.Clone(newest.GetKeySha256()), Signer: bytes.Clone(newest.GetSigner())})
 		}
 	}

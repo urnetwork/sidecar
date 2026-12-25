@@ -138,6 +138,9 @@ func (self *harnessParkedCalls) takeBack(thread *Thread) (harnessDropOutcome, er
 		}
 	}
 	if held != nil {
+		if agent, ok := self.harness.agentOf(agentId); ok && agent.run != nil {
+			agent.run.emitLeft(held)
+		}
 		return harnessDropTaken, nil
 	}
 	if approvals == nil || len(asked) == 0 {

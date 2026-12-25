@@ -2,7 +2,7 @@
 
 // The app's end of the pipe to a Go app's file (DESIGN-COMPUTE.md §58.5; CO-200; WASM-18): each stream that the file
 // opens is one call, answered on a goroutine of its own, so a call that waits holds up nothing but itself. The frames,
-// the streams and their credit are ur/wire's.
+// the streams and their credit are protocol/wire's.
 //
 // The pipe has no other door: no socket, no port and no file. It ends with the file, or with the run's context, whichever
 // is first, and ends every stream with it.
@@ -16,7 +16,7 @@ import (
 	"net"
 	"time"
 
-	"github.com/urnetwork/sidecar/ur/wire"
+	"github.com/urnetwork/sidecar/protocol/wire"
 )
 
 // The file's frames broke the pipe's rules.
@@ -119,7 +119,7 @@ const goAppLingerTimeout = 30 * time.Second
 // Joins a connection and a stream until both directions ended, either side is gone, or ctx ends. ctx is the run's, never
 // a call's: that one ends with the stream, whose last bytes still go out. A side that stops reading holds up this one
 // stream alone, since nothing more is read for it than its credit.
-func joinGoAppStream(ctx context.Context, stream *wire.Stream, conn net.Conn) {
+func joinGoAppStream(ctx context.Context, clock Clock, stream *wire.Stream, conn net.Conn) {
 	defer context.AfterFunc(ctx, func() {
 		stream.CloseWithCode(wire.CodeClosed)
 		conn.Close()
@@ -137,7 +137,7 @@ func joinGoAppStream(ctx context.Context, stream *wire.Stream, conn net.Conn) {
 	go func() {
 		defer close(over)
 		stream.WaitClosed()
-		conn.SetWriteDeadline(time.Now().Add(goAppLingerTimeout))
+		conn.SetWriteDeadline(clock.Now().Add(goAppLingerTimeout))
 		<-outward
 		conn.Close()
 	}()

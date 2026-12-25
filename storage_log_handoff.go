@@ -59,6 +59,8 @@ type ConfigSequencerHandoff struct {
 	MigrationId Id              `json:"migration_id"`
 	HolderId    Id              `json:"holder_id"`
 	Tip         *bridge.AuthPin `json:"tip"`
+	// The hosted store said that it has the log.
+	Hosted bool `json:"hosted,omitempty"`
 }
 
 // Why the log takes no append whatever the append is, nil where it takes one: it went to another holder, a restore is
@@ -107,8 +109,9 @@ func (self *ConfigSequencer) checkpointNow(ctx context.Context, id Id) (ConfigSe
 // Stops this holder's log for holderId, the zero id for the hosted store, durably, where its tip is tip: every later
 // append answers 409 local_store_moved. authorize judges the caller against the state at this store's tip, and started
 // then names the running move the log goes by, or refuses; neither may call the sequencer. The same ask again answers
-// nil, whatever became of the move's record since; a log that went elsewhere answers where it went. A holder's alone,
-// since the stop lives in its control files.
+// nil, whatever became of the move's record since, but for the hosted store, where it must name the same move
+// (storage_log_hosted.go); a log that went elsewhere answers where it went. A holder's alone, since the stop lives in its
+// control files.
 func (self *ConfigSequencer) HandOff(ctx context.Context, id Id, holderId Id, tip *bridge.AuthPin, authorize func(*ConfigState) error, started func(context.Context) (Id, error)) error {
 	if self.settings.Control == nil || authorize == nil || started == nil {
 		return errors.New("a log's handoff requires durable control and its judges")
@@ -142,8 +145,14 @@ func (self *ConfigSequencer) HandOff(ctx context.Context, id Id, holderId Id, ti
 	}
 	if checkpoint.Moved != nil {
 		if checkpoint.Moved.HolderId == holderId && equalConfigAdoptionPin(checkpoint.Moved.Tip, tip) {
-			// the answer to the first ask was lost
-			return nil
+			if holderId != (Id{}) {
+				// the answer to the first ask was lost
+				return nil
+			}
+			// a stop for the hosted store is taken back by the move it names, so it never stands for another
+			if migrationId, err := started(ctx); err == nil && migrationId == checkpoint.Moved.MigrationId {
+				return nil
+			}
 		}
 		return checkpoint.refusal()
 	}

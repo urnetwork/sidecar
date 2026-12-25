@@ -1,7 +1,7 @@
 //go:build (darwin && (!ios || macos)) || (linux && !android) || windows
 
-// The builder of a desktop. ur has the native compiler and the library as two files of the same signed release beside it
-// (§58.3, Q-WASM-9); an app that runs the sidecar in its own process starts no other program and runs the wasm compiler
+// The builder of a desktop. ur has the native compiler and the library inside itself, and starts itself again for each call
+// of the compiler (§58.3, Q-WASM-9); an app that runs the sidecar in its own process starts no other program and runs the wasm compiler
 // inside itself (folder.go). What the builds of a network keep lies in the sidecar's own state folder,
 //
 //	<state>/goapps/<network_id>/compiled, modules
@@ -17,19 +17,13 @@ import (
 	"errors"
 	"io"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/goapp"
-)
-
-// The two files' names in a release. The compiler's ends with .exe on Windows.
-const (
-	DesktopToolName    = "ur-go-tool"
-	DesktopLibraryName = "ur-go-library.zip"
 )
 
 // The name of the toolchain's description in the library's zip.
@@ -38,7 +32,7 @@ const desktopManifestName = "manifest.json"
 const stateTreeName = "goapps"
 
 // The folder lacks the compiler or the library: a program that was built from source, not from a release.
-var ErrNoDesktopToolchain = errors.New("there is no Go compiler beside this program")
+var ErrNoDesktopToolchain = errors.New("this program came without the Go compiler")
 
 // Whoever opens it closes it. Safe for concurrent use.
 type DesktopToolchain struct {
@@ -48,59 +42,38 @@ type DesktopToolchain struct {
 	Runner   goapp.ToolRunner
 	// nil for a native compiler
 	Prepared *PreparedCompiler
-	// the library's zip, or this toolchain's part in a compiler that runs in this process; nil in a test's stand-in
+	// this toolchain's part in a compiler that runs in this process; nil for ur's, which stays with its program
 	library io.Closer
 }
 
-// The native compiler and the library beside the program in folder. Reads the library's list of files and its manifest,
-// and nothing else.
-func OpenDesktopToolchain(folder string) (*DesktopToolchain, error) {
-	toolName := DesktopToolName
-	if runtime.GOOS == "windows" {
-		toolName += ".exe"
-	}
-	toolPath, err := besideProgram(folder, "Helpers", toolName)
+type LinkedToolchainArgs struct {
+	// the program with the native compiler, which is the one that runs, and what it takes before a call's own arguments
+	ToolPath        string
+	ToolArguments   []string
+	ChangedExitCode int
+	// the library's zip, with its manifest
+	Library string
+}
+
+// The compiler and the library that are linked into this program. Reads the library's list of files and its manifest, and
+// nothing else.
+func OpenLinkedToolchain(args *LinkedToolchainArgs) (*DesktopToolchain, error) {
+	library, err := zip.NewReader(strings.NewReader(args.Library), int64(len(args.Library)))
 	if err != nil {
-		return nil, err
-	}
-	libraryPath, err := besideProgram(folder, "Resources", DesktopLibraryName)
-	if err != nil {
-		return nil, err
-	}
-	library, err := zip.OpenReader(libraryPath)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, ErrNoDesktopToolchain
-		}
 		return nil, err
 	}
 	manifest, err := fs.ReadFile(library, desktopManifestName)
 	if err != nil {
-		return nil, errors.Join(err, library.Close())
+		return nil, err
 	}
 	toolchain, err := goapp.ReadToolchain(manifest)
 	if err != nil {
-		return nil, errors.Join(err, library.Close())
+		return nil, err
 	}
-	runner := goapp.NewProcessToolRunner(&goapp.ProcessToolRunnerArgs{ToolPath: toolPath, Files: library})
-	return &DesktopToolchain{Toolchain: toolchain, Manifest: manifest, Runner: runner, library: library}, nil
-}
-
-// The path of a release's file in the program's folder, or on a Mac in the folder of its app that such a file belongs to:
-// beside the program an app holds signed code alone.
-func besideProgram(folder string, appFolder string, name string) (string, error) {
-	paths := []string{filepath.Join(folder, name)}
-	if runtime.GOOS == "darwin" {
-		paths = append(paths, filepath.Join(filepath.Dir(folder), appFolder, name))
-	}
-	for _, path := range paths {
-		if _, err := os.Stat(path); err == nil {
-			return path, nil
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			return "", err
-		}
-	}
-	return "", ErrNoDesktopToolchain
+	runner := goapp.NewProcessToolRunner(&goapp.ProcessToolRunnerArgs{
+		ToolPath: args.ToolPath, ToolArguments: args.ToolArguments, ChangedExitCode: args.ChangedExitCode, Files: library,
+	})
+	return &DesktopToolchain{Toolchain: toolchain, Manifest: manifest, Runner: runner}, nil
 }
 
 func (self *DesktopToolchain) Close() error {

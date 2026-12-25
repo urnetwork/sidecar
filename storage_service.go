@@ -200,6 +200,9 @@ type StorageServiceArgs struct {
 	// The whole move to a device that the person started here and that waits for the log to go there
 	// (ConfigLogRouteSettings.HandoffTo); nil hands the log to nobody.
 	HandoffTo func(ctx context.Context, holderId Id) (migrationId Id, err error)
+	// api's word on whether the hosted store has the log of that Genesis, asked before the store's first append since it
+	// opened (ConfigSequencerHooks.Hosted); nil asks nothing.
+	HostedLog func(ctx context.Context, genesisSha256 []byte) (ConfigHostedLog, error)
 	// The holder's own current designation and api's word on this joining client. Missing refuses.
 	verifyPairedJoin func(context.Context, *StoragePeer) bool
 	// api's word on whether an ephemeral sidecar's clients are gone, which a reap asks (storage_log_tick.go); nil reaps
@@ -332,6 +335,11 @@ type StorageService struct {
 	// the entry whose landing waited for the gate in vain: its answer doesn't wait a second time. The log's writer's,
 	// one at a time (ConfigSequencer)
 	gateBehind uint64
+	// whether the log went on at the hosted store, and when this store last read it there (storage_service_hosted.go)
+	logAtHosted   atomic.Bool
+	hostedHeardAt atomic.Pointer[time.Time]
+	// woken when it went there while the store is open, and when this device connected
+	hostedWake chan struct{}
 	classifier *StoragePeerClassifier
 	auth       *StorageAuthenticator
 	sequencer  *ConfigSequencer
@@ -566,7 +574,14 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 		Answered: func(ctx context.Context, networkId Id, pin *bridge.AuthPin, state *ConfigState, base bool) error {
 			return self.awaitGate(ctx, pin.GetVersion())
 		},
+		Hosted: self.hostedLogAnswer(args.HostedLog),
 	})
+	self.hostedWake = make(chan struct{}, 1)
+	if _, moved, err := self.HostedLogMove(self.ctx); err != nil {
+		return fmt.Errorf("storage service: where the log is: %w", err)
+	} else {
+		self.logAtHosted.Store(moved)
+	}
 	self.logTicks = NewStorageLogTicks(self.ctx, &StorageLogTicksArgs{
 		Sequencer: self.sequencer, NetworkId: self.networkId, Tasks: self.tasks, Clock: self.clock,
 		ClientsGone: args.ClientsGone, Activates: self.alone.activates, Log: args.Log, Settings: tuning.LogTicks,
@@ -791,6 +806,10 @@ func (self *StorageService) ServeHTTP(w http.ResponseWriter, request *http.Reque
 	}
 	if !peer.InProcess && !route.access.allows(classified.Class) {
 		http.Error(w, "storage peer refused", http.StatusForbidden)
+		return
+	}
+	if !self.hostedLogServes(peer) {
+		http.Error(w, errStorageHostedLogStale.Error(), http.StatusServiceUnavailable)
 		return
 	}
 	if route.engine != nil && !route.engine.Ready() {

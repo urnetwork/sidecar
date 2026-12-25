@@ -36,7 +36,6 @@ import (
 	"strconv"
 	"sync"
 	"sync/atomic"
-	"time"
 )
 
 const (
@@ -75,7 +74,8 @@ type mailSentLoad struct {
 	pending   int
 	// the pictures asked for now; with none, idle ends the load
 	readCount int
-	idle      *time.Timer
+	clock     Clock
+	stopIdle  func() bool
 }
 
 // Begins to load the message's pictures from the web, which the person asked for, and answers what ReadLoadedPicture
@@ -123,7 +123,7 @@ func (self *MailClient) LoadSentPictures(ctx context.Context, ref MailMessageRef
 	}
 	settings := self.sentSettings()
 	load := &mailSentLoad{
-		id: NewId(), ref: ref, settings: settings.Web, addresses: addresses, pending: len(addresses),
+		id: NewId(), ref: ref, settings: settings.Web, addresses: addresses, pending: len(addresses), clock: self.clock,
 		places:              make(chan struct{}, settings.Web.AtOnceMaxCount),
 		addressMaxByteCount: fetcher.settings.FetchUrlMaxByteCount, pictureMaxByteCount: settings.Picture.MaxByteCount,
 	}
@@ -135,7 +135,7 @@ func (self *MailClient) LoadSentPictures(ctx context.Context, ref MailMessageRef
 		load.transport.CloseIdleConnections()
 		session.Close()
 	})
-	load.idle = time.AfterFunc(settings.Web.IdleTimeout, load.endIdle)
+	load.stopIdle = self.clock.AfterFunc(settings.Web.IdleTimeout, load.endIdle)
 	self.keepSentLoad(load)
 	return load.id, nil
 }
@@ -234,13 +234,13 @@ func (self *mailSentLoad) enter() func() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.readCount += 1
-	self.idle.Stop()
+	self.stopIdle()
 	return func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.readCount -= 1
 		if self.readCount == 0 && self.ctx.Err() == nil {
-			self.idle.Reset(self.settings.IdleTimeout)
+			self.stopIdle = self.clock.AfterFunc(self.settings.IdleTimeout, self.endIdle)
 		}
 	}
 }
