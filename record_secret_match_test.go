@@ -146,7 +146,7 @@ func newTestSecretMatchReaderKeys(t *testing.T, instance *SidecarInstance, netwo
 func (self *testSecretMatchReaderKeys) keep(t *testing.T, advance time.Duration) {
 	t.Helper()
 	self.clock.Advance(advance)
-	if err := self.upkeep.keepReaderKey(context.Background(), self.clock.Now()); err != nil {
+	if err := self.upkeep.keepReaderKey(context.Background(), self.upkeep.itemTime()); err != nil {
 		t.Fatal(err)
 	}
 }

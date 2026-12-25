@@ -203,7 +203,9 @@ type testSafetyDecisionWorld struct {
 	standsLock  sync.Mutex
 	fallen      error
 	standsCount int
-	approver    *SafetyAutoApprover
+	// reads the sources again as a decision is signed, nil where the fixture's one kind stands until fallen
+	stands   func(ctx context.Context, memberId Id, runId Id, action *protocol.CanonicalAction) error
+	approver *SafetyAutoApprover
 	// nil installs no automatic decision
 	installAuto bool
 }
@@ -240,6 +242,9 @@ func (self *testSafetyDecisionWorld) openAuto() {
 			self.standsLock.Lock()
 			defer self.standsLock.Unlock()
 			self.standsCount += 1
+			if self.stands != nil {
+				return self.stands(ctx, memberId, runId, action)
+			}
 			if memberId != self.spend.member || runId != self.runId || SidecarActionKind(action.GetKind()) != SidecarActionFetchUnlistedUrl {
 				return errors.New("another member's, run's or kind's setting was asked for")
 			}

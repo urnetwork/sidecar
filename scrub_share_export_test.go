@@ -79,9 +79,16 @@ func (self *ScrubShareForTest) Rescan(ctx context.Context, vault Id, depth int) 
 	self.list.settings = &settings
 	self.list.stateLock.Unlock()
 	review := &scrubRuleReview{record: self.share.record, list: self.list}
-	review.rescan(ctx, vault, func(Id) bool { return true })
-	if review.vault.from != 0 {
-		return ErrRedactionListUnavailable
+	for {
+		before := review.vault
+		waits := review.rescan(ctx, vault, func(Id) bool { return true })
+		if !waits && review.vault == (scrubReviewPage{}) {
+			break
+		}
+		// what is passed over after the last words a pass read takes another pass, as the record loop makes
+		if waits || review.vault == before {
+			return ErrRedactionListUnavailable
+		}
 	}
 	// a release starts with the device: what the last one read here is read again
 	self.share.rewrite, self.share.check = nil, nil

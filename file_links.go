@@ -273,14 +273,19 @@ func (self *FileLinkIndex) LinkTranscript(body *protocol.TranscriptBody) {
 	}
 }
 
-// Tool output is never a source of links.
+// Tool output is never a source of links. A call that failed read and wrote nothing, so the paths it names are no
+// activity (DESIGN-COMPUTE 39.8); what its command mentions, it mentions all the same.
 func (self *FileLinkIndex) LinkToolCall(body *protocol.ToolCallBody) {
 	var input map[string]any
 	_ = json.Unmarshal(body.Input, &input)
 	call := fileCallWords(body.ToolName, input)
-	for _, name := range body.Paths {
-		if !slices.Contains(call.paths, name) {
-			call.paths = append(call.paths, name)
+	if body.ExitCode != 0 {
+		call.paths = nil
+	} else {
+		for _, name := range body.Paths {
+			if !slices.Contains(call.paths, name) {
+				call.paths = append(call.paths, name)
+			}
 		}
 	}
 	body.Links = self.links([]fileWords{call}, nil, DefaultRecordBodySettings().FileLinkCount)
