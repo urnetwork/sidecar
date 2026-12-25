@@ -115,10 +115,14 @@ func (self *evsExportFolderSet) enter(dir string) (leave func(), err error) {
 //
 // An export stopped part way must never pass for a whole one: git takes a folder with no HEAD for no repository, so HEAD
 // is written last, after every object and every ref. The refs go together into packed-refs, where two branches whose
-// names differ only in case stay two on a disk that tells no case apart.
+// names differ only in case stay two on a disk that tells no case apart. Before HEAD, everything else is on the disk to
+// stay: a person may delete the repo on an export's word, and a power failure must not leave a repository of empty files.
 type evsGitObjectWriter struct {
 	dir      string
 	refsOids map[string]EvsGitOid
+	// evsExportSyncFile and evsExportSyncFolder
+	syncFile   func(file *os.File) error
+	syncFolder func(dir string) error
 }
 
 // A new bare repository at dir, with no HEAD until finish: an objects store and refs. dir may hold what an export that
@@ -160,10 +164,24 @@ func newEvsGitObjectWriter(dir string) (*evsGitObjectWriter, error) {
 		}
 	}
 	config := "[core]\n\trepositoryformatversion = 0\n\tbare = true\n"
-	if err := os.WriteFile(filepath.Join(dir, "config"), []byte(config), 0o644); err != nil {
+	writer := &evsGitObjectWriter{dir: dir, refsOids: map[string]EvsGitOid{}, syncFile: evsExportSyncFile, syncFolder: evsExportSyncFolder}
+	if err := evsExportWriteFile(filepath.Join(dir, "config"), []byte(config), writer.syncFile); err != nil {
 		return nil, err
 	}
-	return &evsGitObjectWriter{dir: dir, refsOids: map[string]EvsGitOid{}}, nil
+	return writer, nil
+}
+
+// Writes data as the file at path and has sync take it to the disk.
+func evsExportWriteFile(path string, data []byte, sync func(file *os.File) error) error {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = file.Write(data)
+	if err == nil {
+		err = sync(file)
+	}
+	return errors.Join(err, file.Close())
 }
 
 // Makes the folder a repository: its refs, then HEAD, naming main, which the file that said it was unfinished becomes in
@@ -175,12 +193,15 @@ func (self *evsGitObjectWriter) finish() error {
 		fmt.Fprintf(packed, "%s %s\n", hex.EncodeToString(oid[:]), gitRef)
 	}
 	if 0 < packed.Len() {
-		if err := os.WriteFile(filepath.Join(self.dir, "packed-refs"), packed.Bytes(), 0o644); err != nil {
+		if err := evsExportWriteFile(filepath.Join(self.dir, "packed-refs"), packed.Bytes(), self.syncFile); err != nil {
 			return err
 		}
 	}
+	if err := self.syncFolder(filepath.Join(self.dir, "objects")); err != nil {
+		return err
+	}
 	unfinished := filepath.Join(self.dir, evsExportUnfinishedName)
-	if err := os.WriteFile(unfinished, []byte("ref: refs/heads/main\n"), 0o644); err != nil {
+	if err := evsExportWriteFile(unfinished, []byte("ref: refs/heads/main\n"), (*os.File).Sync); err != nil {
 		return err
 	}
 	return os.Rename(unfinished, filepath.Join(self.dir, "HEAD"))
@@ -223,6 +244,9 @@ func (self *evsGitObjectWriter) writeFrom(kind string, content io.Reader, size i
 	hexOid := hex.EncodeToString(oid[:])
 	objectDir := filepath.Join(self.dir, "objects", hexOid[:2])
 	if err := os.MkdirAll(objectDir, 0o755); err != nil {
+		return EvsGitOid{}, err
+	}
+	if err := self.syncFile(temp); err != nil {
 		return EvsGitOid{}, err
 	}
 	if err := temp.Close(); err != nil {
