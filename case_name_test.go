@@ -13,7 +13,7 @@ func nameTestCase(t *testing.T, name string) func() {
 	}
 }
 
-// NameTestCaseForTest is nameTestCase for the external tests.
+// See nameTestCase, for the external tests.
 func NameTestCaseForTest(t *testing.T, name string) func() {
 	return nameTestCase(t, name)
 }
