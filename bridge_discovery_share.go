@@ -14,7 +14,8 @@
 //	          stops publishing the device and withdraws the route (BridgeWithdraw, drain), since another device may take
 //	          the address, and `ur bridge devices` asks its person to share again; a device unseen for
 //	          ShareRouteAbsentTimeout loses its /32 route and keeps its share, which its person shares again
-//	unshare   no longer published, and a /32 route its share filed is withdrawn
+//	unshare   no longer published, and a /32 route its share filed is withdrawn, unless the device is shared under
+//	          another of its names at the same address, whose share holds the same route
 //	owed      a route's withdrawal is written into the sealed settings in the commit that takes the route from its
 //	          share, and struck once it is filed, or found filed: so a kill between the two, or a filing that fails
 //	          while the host is offline, leaves it owed, and the host loop files it at the next start and each

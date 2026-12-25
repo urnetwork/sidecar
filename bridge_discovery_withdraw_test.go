@@ -353,3 +353,29 @@ func TestBridgeDiscoveryShareAtANewAddressWithdrawsTheOldRoute(t *testing.T) {
 		t.Fatalf("the share at the new address: %+v, route %x after %x", share, second, first)
 	}
 }
+
+// A device shared under two names it announced at one address is served by one route, the gate answering the second
+// share's filing with the first's rule: that route stands until the last of the two ends.
+func TestBridgeDiscoveryRouteOfTwoNamesStandsUntilBothEnd(t *testing.T) {
+	host := newDiscoveryTestShareHost(t)
+	host.filer.ruleId = bytes.Repeat([]byte{0x7A}, 32)
+	ruleId := host.sharePhone()
+	host.renamePhone()
+	second, err := host.component.Share(context.Background(), host.confirmed, "phone-2")
+	if err != nil || second.State != bridgeDiscoveryShareActive || !bytes.Equal(second.RuleId, ruleId) {
+		t.Fatalf("the share under the second name: %+v, %v", second, err)
+	}
+	if _, err := host.component.Unshare(context.Background(), host.confirmed, "phone"); err != nil {
+		t.Fatal(err)
+	}
+	state := host.component.stateWithLockForTest()
+	if share := state.share("phone-2"); share == nil || share.RuleId != hex.EncodeToString(ruleId) || state.share("phone") != nil ||
+		len(state.Withdrawals) != 0 || len(host.filer.closed) != 0 {
+		t.Fatalf("once the first name is unshared: %+v, %d routes withdrawn", state, len(host.filer.closed))
+	}
+	if _, err := host.component.Unshare(context.Background(), host.confirmed, "phone-2"); err != nil {
+		t.Fatal(err)
+	}
+	host.awaitWithdrawn(ruleId)
+	host.awaitOwed(0)
+}

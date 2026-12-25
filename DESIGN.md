@@ -23940,7 +23940,8 @@ moves     within a served prefix, the records follow the device's new address in
           person to share again: a new /32 under a new approval, or at once under a standing grant that covers
           it (17.7); a device unseen for ShareRouteAbsentTimeout (7 d) loses its /32 route and keeps its share;
           a connection to the old address ends, and a client reconnects once its browse shows the new one
-unshare   ur bridge unshare <device>: no longer published, and a /32 route its share filed is withdrawn
+unshare   ur bridge unshare <device>: no longer published, and a /32 route its share filed is withdrawn, once
+          no share of another name of the device at that address holds it
 ```
 
 **Types** (Q-BRIDGE-10). A host gathers and publishes only the types of the effective list, so the network is not shown every device's every service:
