@@ -485,6 +485,7 @@ func (self *ConfigClient) restoreFromStore() error {
 		log.startRederive(faulty)
 	}
 	self.configLog.Store(log)
+	self.keptState.Store(log.State())
 	self.position.Set(log.Pin().GetVersion())
 	self.stopped.Set(self.Fork())
 	return nil
