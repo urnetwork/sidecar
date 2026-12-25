@@ -3,7 +3,7 @@
 // the data or that changes wait for an offline holder. Nothing when the daemon hosts several networks and none is
 // named, or answers no storage state.
 
-package main
+package cli
 
 import (
 	"context"

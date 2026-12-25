@@ -10,7 +10,7 @@
 // network a command no remote names takes (a commit with no remote, the unsupported counts); a worktree's remote names
 // its own. The daemon runs the command under its request bound, so a long clone can pass it (incomplete).
 
-package main
+package cli
 
 import (
 	"context"

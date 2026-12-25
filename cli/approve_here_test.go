@@ -1,7 +1,7 @@
 // The approval that a command of ur waits for, asked for by the command itself where this computer can ask its person
 // (approve_here.go; owner decision 1151), against a fake daemon.
 
-package main
+package cli
 
 import (
 	"context"
@@ -19,11 +19,17 @@ import (
 type testUrApproveHereTarget struct {
 	testUrMailTerminalTarget
 	requests []*sidecar.SidecarRequestItem
+	// how many lists more don't have them yet
+	unlisted int
 	// what a yes on the terminal decided, for a request that a presence key signs
 	decided []string
 }
 
 func (self *testUrApproveHereTarget) pendingRequests(ctx context.Context) ([]*sidecar.SidecarRequestItem, error) {
+	if 0 < self.unlisted {
+		self.unlisted -= 1
+		return nil, nil
+	}
 	return self.requests, nil
 }
 
@@ -89,7 +95,7 @@ func TestUrMailAddressAddAsksForItsApprovalHere(t *testing.T) {
 		{name: "no terminal", channel: sidecar.ApprovalChannelUnlock, noTerminal: true, stdout: command + " on this computer"},
 		{name: "json", channel: sidecar.ApprovalChannelUnlock, json: true, stdout: approvalId.String()},
 		{name: "another device approves", stdout: command + " on another approval-capable device"},
-		{name: "not among the requests", channel: sidecar.ApprovalChannelUnlock, other: true, stdout: command + " on another approval-capable device"},
+		{name: "not among the requests", channel: sidecar.ApprovalChannelUnlock, other: true, stdout: command + " on this computer or another device that can approve it"},
 	} {
 		client := newTestUrMailTerminalClient()
 		client.pending = &approvalId
@@ -126,6 +132,39 @@ func TestUrMailAddressAddAsksForItsApprovalHere(t *testing.T) {
 		}
 		if shown := terminal.tty.written.String(); (0 < test.unlocks) != strings.Contains(shown, "code 7F3KQM") {
 			t.Errorf("%s: the terminal showed %q", test.name, shown)
+		}
+	}
+}
+
+// One command is enough where the network's storage shows a moment later what this computer wrote: the request it filed,
+// and the approval its person gave.
+func TestUrMailAddressAddWaitsUntilItsOwnWritesAreRead(t *testing.T) {
+	approvalId := sidecar.Id{0x5a, 11}
+	for name, seen := range map[string]bool{"seen in time": true, "never seen": false} {
+		client := newTestUrMailTerminalClient()
+		client.pending = &approvalId
+		client.setStatus(&sidecar.MailClientStatus{Enabled: true})
+		target := &testUrApproveHereTarget{
+			testUrMailTerminalTarget: testUrMailTerminalTarget{client: client}, unlisted: 3,
+			requests: []*sidecar.SidecarRequestItem{testUrOwnRequestItem(t, approvalId, sidecar.ApprovalChannelUnlock)},
+		}
+		unlocks := 0
+		cli, terminal := startTestUrMailTerminalOn(t, target, []*sidecar.DaemonMethod{testUrUnlockMethod("", &unlocks, func() {
+			if seen {
+				client.stateLock.Lock()
+				defer client.stateLock.Unlock()
+				client.unseen = 3
+			}
+		})})
+		cli.settings.ApprovalSeenWait = time.Minute
+		if !seen {
+			cli.settings.ApprovalSeenWait = 100 * time.Millisecond
+			target.unlisted = 0
+		}
+		code := cli.main(t.Context(), []string{"ur", "mail", "address", "add", "bo"})
+		stdout, stderr := terminal.output()
+		if unlocks != 1 || seen != (code == urExitOk) || seen != (stdout == "bo@acme.root.example\n") || seen == strings.Contains(stderr, "Run the same command again") {
+			t.Errorf("%s: exit %d, %d unlocks: %q %q", name, code, unlocks, stdout, stderr)
 		}
 	}
 }

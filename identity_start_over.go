@@ -118,6 +118,7 @@ type sidecarFirstEnrollment struct {
 	knownNetwork   bool
 	startingOver   bool
 	allowStartOver bool
+	holdsStart     bool
 }
 
 // Writes the keychain first and commits sidecar.json last. A partial replacement never becomes
@@ -182,13 +183,19 @@ func (self *Sidecar) persistFirstEnrollment(ctx context.Context, enrollment *sid
 			return err
 		}
 	}
+	if enrollment.holdsStart {
+		if err := secrets.Put(sidecarNetworkStartHeldName, []byte{1}); err != nil {
+			return err
+		}
+	}
 	return instance.commitEnrollment(record, enrollment.replace, checkStartOver)
 }
 
-// Removes what the network's start overs kept, once the installed state names this device admitted.
+// Removes what the network's start overs kept that goes with an admission, once the installed state names this device
+// admitted.
 func (self *Sidecar) dropAdmittedStartOver(networkId Id) {
 	identity := self.currentIdentity()
-	if _, kept := self.instance.retainedStartOverNetwork(networkId); !kept || identity == nil || identity.NetworkId != networkId ||
+	if !self.instance.keepsForAdmission(networkId) || identity == nil || identity.NetworkId != networkId ||
 		!self.letInBy(self.authority()) {
 		return
 	}

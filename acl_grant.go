@@ -85,6 +85,7 @@ package sidecar
 import (
 	"bytes"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -136,6 +137,23 @@ type AclSpendCheckUnbuilt struct{}
 // ErrAclSpendCheckUnbuilt.
 func (self AclSpendCheckUnbuilt) Spendable(state *AclState, decision *StoredApprovalDecision, action *StoredCanonicalAction, spender Id, pin *bridge.AuthPin, now time.Time) error {
 	return ErrAclSpendCheckUnbuilt
+}
+
+// A check asked by a reader that may have none. An unbuilt check's decisions count as spent here, so that whatever else
+// refuses the statement still refuses it, and unbuilt is its answer once nothing did: only then does what the approval
+// came to rest on the next base (ConfigLog.applyEntry).
+type aclSpendAsk struct {
+	check   AclSpendCheck
+	unbuilt error
+}
+
+func (self *aclSpendAsk) Spendable(state *AclState, decision *StoredApprovalDecision, action *StoredCanonicalAction, spender Id, pin *bridge.AuthPin, now time.Time) error {
+	err := self.check.Spendable(state, decision, action, spender, pin, now)
+	if errors.Is(err, ErrAclSpendCheckUnbuilt) {
+		self.unbuilt = err
+		return nil
+	}
+	return err
 }
 
 // What a GrantActivate folds to.
@@ -233,7 +251,8 @@ func (self *AclState) CheckGrantActivate(statement *AclStatement, spendCheck Acl
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrConfigAuthority, err)
 	}
-	if err := self.grantQuorum(statement, match.Rule, body.ask, body.action, body.decisions, spendCheck); err != nil {
+	spends := &aclSpendAsk{check: spendCheck}
+	if err := self.grantQuorum(statement, match.Rule, body.ask, body.action, body.decisions, spends); err != nil {
 		return nil, err
 	}
 
@@ -248,6 +267,9 @@ func (self *AclState) CheckGrantActivate(statement *AclStatement, spendCheck Acl
 	}
 	if !aclRowsTakeAtom(self.rows, fold.atom) {
 		return nil, fmt.Errorf("%w: the rows hold %d atoms already", ErrConfigRule, aclRowsMaxAtomCount)
+	}
+	if spends.unbuilt != nil {
+		return nil, fmt.Errorf("%w: %w", ErrConfigAuthority, spends.unbuilt)
 	}
 	return &AclStatementVerdict{Signer: signer.id, grant: fold}, nil
 }

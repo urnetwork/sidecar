@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur go run, ls, stop and permissions (cmd_go_run.go) over a stand-in for the daemon's goapps.* methods, whose own tests
 // are the core's.
@@ -158,7 +158,7 @@ func newTestUrGoApps(t *testing.T) (*testUrGoApps, string) {
 	folder := writeTestUrGoSource(t, map[string]string{"main.go": testUrGoMain})
 	repoId := sidecar.NewId()
 	clone := filepath.Dir(folder)
-	for _, args := range [][]string{{"init", "--quiet"}, {"remote", "add", "origin", "ur://home/" + repoId.String()}} {
+	for _, args := range [][]string{{"init", "--quiet"}, {"remote", "add", "origin", (&sidecar.GitRemoteUrl{Network: "home", RepoId: repoId}).String()}} {
 		if output, err := exec.Command("git", append([]string{"-C", clone}, args...)...).CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v, %s", args, err, output)
 		}

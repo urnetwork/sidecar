@@ -23,7 +23,7 @@
 // and ref names are the person's own and go only between ur and its daemon on this device; a left file's path is not
 // among what the daemon answers.
 
-package main
+package cli
 
 import (
 	"context"

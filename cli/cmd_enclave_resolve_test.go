@@ -1,6 +1,6 @@
 // The shared name lookup over a synthetic local control daemon.
 
-package main
+package cli
 
 import (
 	"context"

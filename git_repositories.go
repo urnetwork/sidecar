@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -309,7 +310,10 @@ func (self *GitHostSetup) MakeRepository(ctx context.Context, args *GitRepositor
 	} else {
 		create.ResumeRepoId = &row.RepoId
 	}
-	if err := self.network.create(ctx, create); err != nil {
+	if err := self.network.create(ctx, create); IsGkmStatus(err, http.StatusForbidden) {
+		// the key service went on refusing this device its right: the same name wouldn't finish it here
+		return nil, fmt.Errorf("%w: %w", ErrGitHostDevice, err)
+	} else if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrGitRepositoryUnfinished, err)
 	}
 	row.MadeMs = self.clock.Now().UnixMilli()

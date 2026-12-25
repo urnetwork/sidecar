@@ -132,6 +132,8 @@ func (self *Harness) workspaceOwner() harnessWorkspaceOwner {
 // agent pauses at its own next boundary.
 func (self *Harness) HostForegroundChanged(ctx context.Context) {
 	if !self.inForeground() {
+		// the person may go on with these on another device now, and the app isn't held up
+		self.beside(self.restIdle)
 		return
 	}
 	agents := func() []*harnessAgent {

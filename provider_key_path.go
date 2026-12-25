@@ -222,7 +222,7 @@ func (self *providerKeyPathRequest) send(ctx context.Context) error {
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return watch.judged(ctx, readProviderKeyRefusal(watch.ctx, response, made.definition.Id, opened.Key(), settings))
+		return readProviderKeyRefusal(ctx, watch, response, made.definition.Id, opened.Key(), settings)
 	}
 	self.streamed, self.spent = true, true
 	var usage *InferUsage
@@ -255,10 +255,10 @@ func (self *providerKeyPathRequest) count(usage *InferUsage, costNanoUsd int64) 
 	self.emit(&InferEvent{Kind: InferEventUsage, Usage: &counted})
 }
 
-// What an answer that is no stream says, its words cleaned of key, or why it couldn't be read whole.
-func readProviderKeyRefusal(ctx context.Context, response *http.Response, provider string, key []byte, settings *ProviderKeySettings) error {
-	// an error's body past the bound is an error without words
-	content, err := readProviderKeyBody(ctx, response, settings.CheckErrorMaxByteCount)
+// What an answer that is no stream says, its words cleaned of key. Its status alone says it where the words are too long,
+// are cut off or take too long, since that status decides whether the call may have been charged.
+func readProviderKeyRefusal(ctx context.Context, watch *providerKeyWatch, response *http.Response, provider string, key []byte, settings *ProviderKeySettings) error {
+	content, err := readProviderKeyBody(watch.ctx, response, settings.CheckErrorMaxByteCount)
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()

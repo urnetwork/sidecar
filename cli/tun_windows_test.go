@@ -14,7 +14,7 @@
 // route and leaving IPv4's standing where it has none, and a row of either family on link names that family's
 // unspecified next hop. A real adapter, which takes an elevated run on Windows, is not run here.
 
-package main
+package cli
 
 import (
 	"crypto/sha256"

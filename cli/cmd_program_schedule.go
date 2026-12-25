@@ -1,6 +1,6 @@
 // The person's schedule review and filing, with the same terms and
 // kind 29 approval as T18. Keep the sheet on the controlling terminal.
-package main
+package cli
 
 import (
 	"context"

@@ -79,7 +79,7 @@ func TestAclMailRulesCompileOnlyWithTheFeature(t *testing.T) {
 		}
 		if request := requests[0]; !bytes.Equal(request.GetRuleId(), aclImplicitFeatureRuleId(AuthFeatureMailRules, 2).Bytes()) ||
 			len(request.GetApproverAtoms()) != 1 || !bytes.Equal(request.GetApproverAtoms()[0], admin) || request.GetApprovers() != 1 ||
-			!slices.Equal(request.GetEvidence(), []uint32{uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE), uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE)}) {
+			!slices.Equal(request.GetEvidence(), []uint32{uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE), uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE), uint32(ApprovalChannelUnlock)}) {
 			t.Errorf("beside %s, the receiver's request: %+v", others, request)
 		}
 	}
@@ -101,6 +101,32 @@ func TestAclMailRulesCompileOnlyWithTheFeature(t *testing.T) {
 		world.authFeatures = AuthFeatureMailRules
 		if rows := world.compile(t); len(rows.GetRules()) != 1 || !mailSend(rows.GetRules()[0]) {
 			t.Errorf("%s with the feature on: %+v", form, rows.GetRules())
+		}
+	}
+}
+
+// In a network with no policy a person with one computer says yes to receiving there by its unlock. Not under Team's
+// starting policy: its receiver takes every member's mail, so an admin says yes on another device or by a presence key.
+// The rows a server reads and the document the computer reads agree.
+func TestAclMailRulesReceivingTakesAnUnlock(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		source string
+		takes  bool
+	}{
+		{name: "no policy", takes: true},
+		{name: "Team's starting document", source: string(AclTeamStartDocumentFor(AuthFeatureMailRules))},
+	} {
+		local, rows := testAutoMustLocal(t, c.source, AuthFeatureMailRules)
+		requests := slices.DeleteFunc(slices.Clone(rows.GetRequests()), func(request *protocol.AclRequestRule) bool {
+			return request.GetMaxExpirySeconds() != int64(AclMaxExpiryNone/time.Second)
+		})
+		if len(requests) != 1 {
+			t.Fatalf("%s: %d requests with no end", c.name, len(requests))
+		}
+		evidence, ruleId := requests[0].GetEvidence(), requests[0].GetRuleId()
+		if slices.Contains(evidence, uint32(ApprovalChannelUnlock)) != c.takes || local.EvidenceAdmitsUnlock(ruleId) != c.takes {
+			t.Errorf("%s: the rows name %v, the document takes an unlock %t", c.name, evidence, local.EvidenceAdmitsUnlock(ruleId))
 		}
 	}
 }

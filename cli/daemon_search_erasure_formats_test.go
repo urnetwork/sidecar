@@ -1,6 +1,6 @@
 //go:build sidecar_e2e
 
-package main
+package cli
 
 import (
 	"bytes"
@@ -52,7 +52,7 @@ func runDaemonSignedVaultSearch(t *testing.T, format uint32, checkPrivacy bool) 
 	writer, reader := pair.writer, pair.reader
 	writerId := writer.Identity().SidecarId
 
-	vault := world.memberVault(engines).awaitVault(writer, reader)
+	vault := world.awaitVault(engines, writer, reader)
 	pin := writer.ConfigFollower().Client().Pin()
 	if _, err := reader.ConfigFollower().Client().WaitFor(world.ctx, pin.GetVersion()); err != nil {
 		t.Fatal(err)

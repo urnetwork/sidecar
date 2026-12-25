@@ -14,7 +14,7 @@
 // names both. Mail to a category can't be answered, since an answer from any other address would tell its
 // sender who the person is.
 
-package main
+package cli
 
 import (
 	"context"
@@ -289,6 +289,9 @@ func writeUrMail(ctx context.Context, cli *urCli, draft *sidecar.DaemonMailDraft
 	if err != nil {
 		return err
 	}
+	if err := checkUrMailInternet(ctx, cli, draft); err != nil {
+		return err
+	}
 	text, err := readUrMailText(cli, path)
 	if err != nil {
 		return err
@@ -322,6 +325,38 @@ func writeUrMail(ctx context.Context, cli *urCli, draft *sidecar.DaemonMailDraft
 		return nil
 	}
 	return sendUrMail(ctx, cli, scope, draft)
+}
+
+// Says before the person writes that the network can't send mail to the internet yet, and since when it can: an error
+// where the message goes nowhere else, and a line for each recipient who won't get it otherwise. What can't be read here
+// is no reason to stop: the send itself says it.
+func checkUrMailInternet(ctx context.Context, cli *urCli, draft *sidecar.DaemonMailDraftParams) error {
+	status := &urMailStatusReply{}
+	if err := cli.callDaemon(ctx, urMethodMailStatus, &urNetworkParams{Network: draft.Network}, false, status); err != nil {
+		return ctx.Err()
+	}
+	words := urMailInternetWords(status.Internet)
+	if words == "" {
+		return nil
+	}
+	check := &sidecar.DaemonMailSendCheckReply{}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodMailCheckSend, draft, false, check); err != nil {
+		return ctx.Err()
+	}
+	recipients, outside := slices.Concat(draft.To, draft.Cc, draft.Bcc), []string{}
+	for _, address := range recipients {
+		_, domain, _ := strings.Cut(address, "@")
+		if slices.ContainsFunc(check.Domains, func(each *sidecar.DaemonMailDomainCheck) bool { return strings.EqualFold(each.Domain, domain) }) {
+			outside = append(outside, address)
+		}
+	}
+	if len(outside) == len(recipients) {
+		return fmt.Errorf("nothing was sent: %s", words)
+	}
+	for _, address := range outside {
+		fmt.Fprintf(cli.stderr, "%s won't get it: %s\n", address, words)
+	}
+	return nil
 }
 
 // Sends draft and, where it needs an approval, waits for that on the one session the daemon holds it for.

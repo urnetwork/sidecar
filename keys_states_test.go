@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -1679,6 +1680,22 @@ func TestStateDirectoryPerPlatform(t *testing.T) {
 	directory, err = sidecarStateDirectoryFor("work", "linux", getEnvironment, getHome)
 	if err != nil || !strings.Contains(directory, ".local/state/ur/work") {
 		t.Errorf("linux with a relative XDG: %q, %v", directory, err)
+	}
+	environment[flatpakIdEnvironmentName] = "network.ur.Test"
+	directory, err = sidecarStateDirectoryFor("work", "linux", getEnvironment, getHome)
+	if err != nil || filepath.ToSlash(directory) != "/synthetic/home/.var/app/network.ur.Test/.local/state/ur/work" {
+		t.Errorf("a Flatpak without XDG: %q, %v", directory, err)
+	}
+	environment[flatpakIdEnvironmentName] = "../../other"
+	directory, err = sidecarStateDirectoryFor("work", "linux", getEnvironment, getHome)
+	if err != nil || filepath.ToSlash(directory) != "/synthetic/home/.local/state/ur/work" {
+		t.Errorf("a Flatpak's name that is a path: %q, %v", directory, err)
+	}
+	environment[flatpakIdEnvironmentName] = "network.ur.Test"
+	environment["XDG_STATE_HOME"] = "/synthetic/state"
+	directory, err = sidecarStateDirectoryFor("work", "linux", getEnvironment, getHome)
+	if err != nil || !strings.HasPrefix(directory, "/synthetic/state") {
+		t.Errorf("a Flatpak with XDG: %q, %v", directory, err)
 	}
 	directory, err = sidecarStateDirectoryFor("work", "windows", getEnvironment, getHome)
 	if err != nil || !strings.HasPrefix(directory, `C:\synthetic`) || !strings.Contains(directory, "URnetwork") {

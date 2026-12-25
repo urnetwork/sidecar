@@ -2,7 +2,7 @@
 // their recovery code (Sidecar.OpenVaultWithCode; owner decision 1180). The 12 words come from /dev/tty alone, with echo
 // off, never argv, the environment or stdin, and cross the control socket once, to a Confirm method.
 
-package main
+package cli
 
 import (
 	"context"

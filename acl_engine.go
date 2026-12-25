@@ -612,6 +612,22 @@ func (self *AclEngine) HonorsMailcfgRecord(creatorSidecarId Id, address AclMailA
 	return installed.allowAlias(&resolved, nowMs, protocol.AclAction_ACL_ACTION_LISTEN, &address).Allowed
 }
 
+// Whether any rule gives the sidecar some mail address at all, by one name or by where an address leads: false where
+// everything mail_config_write.go would make for it is refused. False while no state is installed.
+func (self *AclEngine) holdsMailRule(sidecarId Id, now time.Time) bool {
+	installed := self.installed.Load()
+	if installed == nil {
+		return false
+	}
+	nowMs := self.checkMs(now)
+	subject := AclSidecarSubject(sidecarId)
+	resolved := installed.state.resolve(&subject, nowMs)
+	return installed.state.resolvedResourceDecision(&resolved, nowMs, protocol.AclAction_ACL_ACTION_LISTEN, func(rule *aclRule) bool {
+		local := installed.localRules[rule.index]
+		return rule.mailSend && local != nil && 0 < len(local.Aliases)
+	}).Allowed
+}
+
 // AllowAlias for a subject already resolved.
 func (self *aclEngineInstall) allowAlias(resolved *aclResolved, nowMs int64, action protocol.AclAction, address *AclMailAddress) AclDecision {
 	concrete := AclResource{Kind: AclResourceMail, Name: address.Alias}

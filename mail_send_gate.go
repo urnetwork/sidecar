@@ -80,6 +80,7 @@ func (self *MailClient) gatedSend(ctx context.Context, plan *mailSendPlan, conte
 		AgentId:   actionArgs.AgentId,
 		Summary:   actionArgs.Summary,
 		Effect:    effect,
+		earlier:   actionArgs.earlier,
 	}
 	if content.draft != nil && 1 < content.draft.Uses {
 		template, err := NewMailTemplateAction(plan.fromAddress, plan.recipients)

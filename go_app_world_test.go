@@ -27,16 +27,28 @@ type goAppTestStore struct {
 	pathFiles    map[string]string
 	pathVersions map[string]int
 	watchers     []func()
+	// called once a file was read and before its reader has it, nil for none
+	loaded func(path string)
 }
 
 func (self *goAppTestStore) load(ctx context.Context, path string) ([]byte, string, error) {
 	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
 	content, ok := self.pathFiles[path]
+	version, loaded := fmt.Sprint(self.pathVersions[path]), self.loaded
+	self.stateLock.Unlock()
+	if loaded != nil {
+		loaded(path)
+	}
 	if !ok {
 		return nil, "", ctx.Err()
 	}
-	return []byte(content), fmt.Sprint(self.pathVersions[path]), ctx.Err()
+	return []byte(content), version, ctx.Err()
+}
+
+func (self *goAppTestStore) setLoaded(loaded func(path string)) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.loaded = loaded
 }
 
 func (self *goAppTestStore) replace(ctx context.Context, path string, version string, data []byte) (string, error) {
@@ -317,9 +329,13 @@ type goAppTestNetwork struct {
 	records []*RecordDraft
 	// what a send that was let go comes to
 	sendErr error
+	// what each presentation of a send said may already have been done, nil for nothing
+	earliers []*ApprovalEarlierAct
 	// the approval that stands for each act, by what it is about
 	thingApprovals map[string]Id
 	revoked        [][]byte
+	// called once a name has its grant and before its run knows, nil for none
+	published func()
 }
 
 var _ goAppNetwork = (*goAppTestNetwork)(nil)
@@ -385,7 +401,11 @@ func (self *goAppTestNetwork) publish(ctx context.Context, settings *TlsPublishS
 	listener := &goAppTestListener{visitors: make(chan net.Conn), closed: make(chan struct{})}
 	self.stateLock.Lock()
 	self.nameServed[name] = listener
+	published := self.published
 	self.stateLock.Unlock()
+	if published != nil {
+		published()
+	}
 	return listener, &TlsPublishResult{Name: name, Url: "https://" + settings.Host + ".net.example", Audience: settings.Audience, Expires: settings.ExpiresAt, GrantId: []byte("grant of " + name)}, nil
 }
 
@@ -422,13 +442,35 @@ func (self *goAppTestNetwork) recorded(t *testing.T) []string {
 	return calls
 }
 
-func (self *goAppTestNetwork) noteGrant(sha256 string, permissionKey string, grantId []byte) {
-	_, _ = changeGoAppFile(context.Background(), self.world.store, goAppGrantsPath(sha256), func(grants *GoAppGrants) (bool, error) {
-		if permission := grants.permission(permissionKey); permission != nil {
+func (self *goAppTestNetwork) noteGrant(sha256 string, permissionKey string, grantId []byte) (bool, error) {
+	stands := false
+	_, err := changeGoAppFile(context.Background(), self.world.store, goAppGrantsPath(sha256), func(grants *GoAppGrants) (bool, error) {
+		permission := grants.permission(permissionKey)
+		if stands = permission != nil; stands {
 			permission.GrantId = grantId
 		}
-		return true, nil
+		return stands, nil
 	})
+	return stands, err
+}
+
+func (self *goAppTestNetwork) endGrant(ctx context.Context, grantId []byte) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.revoked = append(self.revoked, grantId)
+	return nil
+}
+
+func (self *goAppTestNetwork) revokedCount() int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return len(self.revoked)
+}
+
+func (self *goAppTestNetwork) setPublished(published func()) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.published = published
 }
 
 func (self *goAppTestNetwork) evsRepo(repoId Id) goAppEvsRepo {
@@ -452,6 +494,9 @@ func (self *goAppTestNetwork) mailAsks(ctx context.Context, args *MailSendArgs) 
 }
 
 func (self *goAppTestNetwork) sendMail(ctx context.Context, args *MailSendArgs) (*MailSendResult, error) {
+	self.stateLock.Lock()
+	self.earliers = append(self.earliers, args.Action.earlier)
+	self.stateLock.Unlock()
 	if asks, _ := self.mailAsks(ctx, args); asks {
 		if err := self.gate("mail to " + strings.Join(args.To, ",") + ": " + args.Text); err != nil {
 			return nil, err
@@ -468,6 +513,19 @@ func (self *goAppTestNetwork) sendMail(ctx context.Context, args *MailSendArgs) 
 		result.Recipients = append(result.Recipients, &MailSendRecipient{Address: address, Outcome: MailSendQueued})
 	}
 	return result, nil
+}
+
+// What the presentations from the from'th on were told of.
+func (self *goAppTestNetwork) toldFrom(from int) []*ApprovalEarlierAct {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.earliers[from:])
+}
+
+func (self *goAppTestNetwork) setSendErr(err error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.sendErr = err
 }
 
 func (self *goAppTestNetwork) sentCount() int {
@@ -671,12 +729,7 @@ func (self *goAppTestWorld) addDeviceOn(name string, id Id, local SidecarStore, 
 			}
 			return false, nil
 		},
-		revokeGrant: func(ctx context.Context, grantId []byte) error {
-			device.network.stateLock.Lock()
-			defer device.network.stateLock.Unlock()
-			device.network.revoked = append(device.network.revoked, grantId)
-			return nil
-		},
+		revokeGrant: device.network.endGrant,
 		storageHere: func() bool { return false },
 		watch:       self.store.watch,
 	})

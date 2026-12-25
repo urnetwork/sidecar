@@ -1,7 +1,7 @@
 //go:build darwin || linux
 
 // Exercises the Unix Console guard with test-owned controlling terminals.
-package main
+package cli
 
 import (
 	"bytes"

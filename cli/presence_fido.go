@@ -23,7 +23,7 @@
 // its user only by a PIN answers refused, and nothing registers or signs, failing closed. Every CTAPHID wait ends with
 // its caller's context. Safe for concurrent use.
 
-package main
+package cli
 
 import (
 	"bytes"
@@ -59,12 +59,23 @@ const (
 	urFidoGetAssertion       byte   = 0x02
 	urFidoStatusOk           byte   = 0x00
 	urFidoStatusNoCredential byte   = 0x2e
-	urFidoCoseEs256          int64  = -7
-	urFidoCoseKeyTypeEc2     int64  = 2
-	urFidoCoseCurveP256      int64  = 1
-	urFidoFlagUserPresent    byte   = 0x01
-	urFidoFlagUserVerified   byte   = 0x04
-	urFidoFlagAttested       byte   = 0x40
+	// the authenticator's reasons that urFidoRefusalOf names (CTAP 2.1 §8.2)
+	urFidoStatusOperationDenied   byte  = 0x27
+	urFidoStatusUnsupportedOption byte  = 0x2b
+	urFidoStatusInvalidOption     byte  = 0x2c
+	urFidoStatusKeepaliveCancel   byte  = 0x2d
+	urFidoStatusUserActionTimeout byte  = 0x2f
+	urFidoStatusPinNotSet         byte  = 0x35
+	urFidoStatusPinRequired       byte  = 0x36
+	urFidoStatusActionTimeout     byte  = 0x3a
+	urFidoStatusUvBlocked         byte  = 0x3c
+	urFidoStatusUvInvalid         byte  = 0x3f
+	urFidoCoseEs256               int64 = -7
+	urFidoCoseKeyTypeEc2          int64 = 2
+	urFidoCoseCurveP256           int64 = 1
+	urFidoFlagUserPresent         byte  = 0x01
+	urFidoFlagUserVerified        byte  = 0x04
+	urFidoFlagAttested            byte  = 0x40
 	// authenticator data's layout: the aaguid follows the rp id hash, the flags and the counter
 	urFidoAaguidOffset    = 32 + 1 + 4
 	urFidoAaguidByteCount = 16
@@ -235,7 +246,7 @@ func (self *urFidoChannel) cbor(ctx context.Context, ctapCommand byte, request u
 		return nil, 0, fmt.Errorf("%w: an empty answer", errUrFido)
 	}
 	if response[0] != urFidoStatusOk {
-		return nil, response[0], fmt.Errorf("%w: CTAP2 status %#x", errUrFido, response[0])
+		return nil, response[0], &urFidoStatusError{status: response[0]}
 	}
 	value, rest, err := urCborRead(response[1:], self.settings.CborDepthCount)
 	if err != nil {
@@ -317,6 +328,49 @@ func (self *urFidoProvider) credentialId(keyId []byte) ([]byte, bool) {
 	return credentialId, err == nil
 }
 
+// A CTAP2 status other than ok.
+type urFidoStatusError struct {
+	status byte
+}
+
+func (self *urFidoStatusError) Error() string {
+	return fmt.Sprintf("%s: CTAP2 status %#x", errUrFido, self.status)
+}
+
+func (self *urFidoStatusError) Unwrap() error {
+	return errUrFido
+}
+
+// err with the reason an app can name, or err as it is. A key that checks nobody, or only by a PIN, is none this
+// provider can use: so is no key at all.
+func urFidoRefusalOf(err error) error {
+	if err == nil {
+		return nil
+	}
+	refused := func(id string) error {
+		return &urPresenceRefusal{id: id, err: err}
+	}
+	var status *urFidoStatusError
+	switch {
+	case errors.Is(err, sidecar.ErrPresenceUnavailable), errors.Is(err, errUrFidoUnverified):
+		return refused(urPresenceUnsupportedId)
+	case errors.Is(err, context.DeadlineExceeded):
+		return refused(urPresenceRefusedId)
+	case !errors.As(err, &status):
+		return err
+	}
+	switch status.status {
+	case urFidoStatusOperationDenied, urFidoStatusKeepaliveCancel, urFidoStatusUserActionTimeout, urFidoStatusActionTimeout,
+		urFidoStatusUvInvalid:
+		return refused(urPresenceRefusedId)
+	case urFidoStatusUvBlocked:
+		return refused(urPresenceLockedOutId)
+	case urFidoStatusUnsupportedOption, urFidoStatusInvalidOption, urFidoStatusPinNotSet, urFidoStatusPinRequired:
+		return refused(urPresenceUnsupportedId)
+	}
+	return err
+}
+
 // The devices the platform finds, each opened; the caller closes each.
 func (self *urFidoProvider) openDevices() ([]urFidoDevice, error) {
 	devices, err := self.devices()
@@ -329,8 +383,14 @@ func (self *urFidoProvider) openDevices() ([]urFidoDevice, error) {
 	return devices, nil
 }
 
-// See PresenceProvider: makeCredential on the first device found.
+// See PresenceProvider. A refusal whose reason an app can name is a urPresenceRefusal.
 func (self *urFidoProvider) Register(ctx context.Context) (*sidecar.PresenceKeyHandle, error) {
+	handle, err := self.register(ctx)
+	return handle, urFidoRefusalOf(err)
+}
+
+// makeCredential on the first device found.
+func (self *urFidoProvider) register(ctx context.Context) (*sidecar.PresenceKeyHandle, error) {
 	devices, err := self.openDevices()
 	if err != nil {
 		return nil, err
@@ -458,8 +518,14 @@ func (self *urFidoProvider) Holds(keyId []byte) bool {
 	return ok
 }
 
-// See PresenceProvider: getAssertion on each device until one holds the credential.
+// See PresenceProvider. A refusal whose reason an app can name is a urPresenceRefusal.
 func (self *urFidoProvider) Assert(ctx context.Context, keyId []byte, message []byte) (*bridge.WebAuthnEvidence, error) {
+	evidence, err := self.assert(ctx, keyId, message)
+	return evidence, urFidoRefusalOf(err)
+}
+
+// getAssertion on each device until one holds the credential.
+func (self *urFidoProvider) assert(ctx context.Context, keyId []byte, message []byte) (*bridge.WebAuthnEvidence, error) {
 	credentialId, ok := self.credentialId(keyId)
 	if !ok {
 		return nil, sidecar.ErrPresenceNoKey

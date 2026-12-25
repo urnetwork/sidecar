@@ -157,6 +157,9 @@ func (self *mailClientTestParts) eraser(repoId Id, args *MailEraserArgs) (*MailE
 		return nil, ErrMailReposAbsent
 	}
 	self.world.eraserCount.Add(1)
+	if self.world.eraserOf != nil {
+		return self.world.eraserOf(repoId, args), nil
+	}
 	return newMailEraser(repoId, erase.eraseStore, erase.repo, args), nil
 }
 
@@ -185,8 +188,10 @@ type mailClientTestWorld struct {
 	ingest *mailIngestTestWorld
 	groups map[Id]*mailIngestTestWorld
 	// the repos that stand on an erase store, and how many erasers the clients made of them
-	erases          map[Id]*mailEraseTestWorld
-	eraserCount     atomic.Int64
+	erases      map[Id]*mailEraseTestWorld
+	eraserCount atomic.Int64
+	// a test's own eraser of such a repo, nil for the usual one
+	eraserOf        func(repoId Id, args *MailEraserArgs) *MailEraser
 	configRepo      *mailConfigTestRepo
 	configAuthority *mailConfigTestAuthority
 	gate            *mailConfigTestGate

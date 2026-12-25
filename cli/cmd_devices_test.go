@@ -4,7 +4,7 @@
 // here answers the devices methods as a test scripts them and records each call; the root's own handlers are tested
 // in daemon_devices_test.go, and through a real daemon and Sidecar in sidecartest's FS-98 schedules.
 
-package main
+package cli
 
 import (
 	"context"
@@ -163,6 +163,40 @@ func TestDevicesListsWhatWaits(t *testing.T) {
 	if code := cli.main(context.Background(), []string{"ur", "devices"}); code != urExitOk || !strings.HasPrefix(stdout.String(), thisId.String()) ||
 		strings.Contains(stdout.String(), "ur approve device") || !strings.Contains(stderr.String(), "can't be listed now") {
 		t.Errorf("without the server: exit %d: %q %q", code, stdout.String(), stderr.String())
+	}
+}
+
+// ur approve lists a computer that joined with a key and waits, though no request of it is open here: "nothing waits" would
+// leave both computers without a word. One whose item is open is listed once, by that item.
+func TestApproveListsTheDevicesThatWait(t *testing.T) {
+	laptopId, phoneId, approvalId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+	devices := &testUrDevices{waiting: &sidecar.DaemonDevicesWaitingReply{Devices: []*sidecar.SidecarWaitingDevice{
+		{SidecarId: laptopId, DeviceName: "laptop", CreateTime: time.UnixMilli(1_800_000_000_000)},
+		{SidecarId: phoneId, DeviceName: "phone", CreateTime: time.UnixMilli(1_800_000_000_000)},
+	}}}
+	target := &testUrApprovalsTarget{items: []*sidecar.SidecarApprovalItem{{ApprovalId: approvalId, Kind: sidecar.SidecarApprovalAdmission, SidecarId: &phoneId, Decisions: []string{sidecar.SidecarDecisionApprove}}}}
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		if err := registerUrDaemonMethods(daemon, "test", target, osKeyStoreKeyFile, func() []sidecar.SidecarHostCredentialStore { return nil }); err != nil {
+			t.Fatal(err)
+		}
+		for _, method := range devices.methods() {
+			if err := daemon.RegisterMethod(method); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	cli, stdout, _ := newTestUrCli(daemon.socketPath)
+	code := cli.main(t.Context(), []string{"ur", "approve"})
+	out := stdout.String()
+	if code != urExitOk || !strings.Contains(out, approvalId.String()) || !strings.Contains(out, laptopId.String()+"  laptop  waits to be let in") ||
+		strings.Contains(out, phoneId.String()+"  phone  waits") || !strings.Contains(out, "ur approve device <sidecar_id>") || strings.Contains(out, "nothing waits") {
+		t.Errorf("exit %d: %q", code, out)
+	}
+
+	target.items, devices.waiting = nil, &sidecar.DaemonDevicesWaitingReply{}
+	stdout.Reset()
+	if code := cli.main(t.Context(), []string{"ur", "approve"}); code != urExitOk || !strings.Contains(stdout.String(), "nothing waits") {
+		t.Errorf("with none: exit %d: %q", code, stdout)
 	}
 }
 
@@ -622,6 +656,7 @@ func TestDevicesSigningMethodsAreConfirmOnly(t *testing.T) {
 	}
 	readers := []string{
 		sidecar.DaemonMethodDevicesList, sidecar.DaemonMethodDevicesPreview, sidecar.DaemonMethodDevicesKeep, sidecar.DaemonMethodDevicesProposal,
+		sidecar.DaemonMethodDevicesWaiting,
 	}
 	signers := []string{
 		sidecar.DaemonMethodDevicesRevoke, sidecar.DaemonMethodDevicesCosign,

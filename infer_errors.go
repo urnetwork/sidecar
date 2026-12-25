@@ -169,8 +169,9 @@ func (self *InferError) clone() *InferError {
 
 // Whether the call may have been paid although it failed. Nothing repeats such a call by itself, at any seller or
 // alternate or with a person's own key: the person is asked, and told that the first try may have been charged.
+// An answer that the context is too long says that nothing ran, however it came.
 func (self *InferError) MaybeCharged() bool {
-	return self != nil && self.taken
+	return self != nil && self.taken && self.Code != InferErrorContextLength
 }
 
 // Whether an answer's status is a failure inside the provider or of a gateway before it, which says nothing of whether the
@@ -192,7 +193,7 @@ func inferMaybeCharged(err error) error {
 // The error in err of a call that may have been paid, nil for any other.
 func inferMaybeChargedOf(err error) *InferError {
 	var failure *InferError
-	if errors.As(err, &failure) && failure.taken {
+	if errors.As(err, &failure) && failure.MaybeCharged() {
 		return failure
 	}
 	return nil

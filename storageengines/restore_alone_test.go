@@ -21,6 +21,8 @@ type testIsland struct {
 	ctx       context.Context
 	net       *sidecartest.Net
 	networkId sidecar.Id
+	// its state's, which its storage is in too where the host names no other disk
+	directory string
 	instance  *sidecartest.TestInstance
 	running   *sidecar.Sidecar
 	replica   *sidecar.MemberReplica
@@ -28,10 +30,19 @@ type testIsland struct {
 
 func newTestIsland(t *testing.T, ctx context.Context, net *sidecartest.Net, networkId sidecar.Id, name string) *testIsland {
 	t.Helper()
-	island := &testIsland{t: t, ctx: ctx, net: net, networkId: networkId}
-	directory := t.TempDir()
+	disk, err := sidecar.NewStorageOsFs(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return newTestIslandOn(t, ctx, net, networkId, name, disk)
+}
+
+// The same with its storage on disk, or where that is nil beside its state, as a phone's is.
+func newTestIslandOn(t *testing.T, ctx context.Context, net *sidecartest.Net, networkId sidecar.Id, name string, disk sidecar.StorageFs) *testIsland {
+	t.Helper()
+	island := &testIsland{t: t, ctx: ctx, net: net, networkId: networkId, directory: t.TempDir()}
 	// a device that starts a network keeps its state on a disk
-	state, err := sidecar.NewSidecarOsBackend(t.TempDir())
+	state, err := sidecar.NewSidecarOsBackend(island.directory)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,10 +51,6 @@ func newTestIsland(t *testing.T, ctx context.Context, net *sidecartest.Net, netw
 		Settings: func() *sidecar.SidecarSettings {
 			settings := sidecar.DefaultSidecarSettings()
 			sidecar.ApplyAppHostStorageSettings(settings.Storage)
-			disk, err := sidecar.NewStorageOsFs(directory)
-			if err != nil {
-				t.Error(err)
-			}
 			settings.Connect.StorageFs = disk
 			settings.Connect.StorageEngines = New(settings.Storage)
 			return settings
@@ -64,11 +71,15 @@ func newTestIsland(t *testing.T, ctx context.Context, net *sidecartest.Net, netw
 func (self *testIsland) open() {
 	self.t.Helper()
 	self.running = self.instance.Sidecar(self.networkId)
-	replica, err := self.running.OpenFullPageMemberReplica(self.ctx)
-	if err != nil {
-		self.t.Fatal(err)
-	}
-	self.replica = replica
+	// its store opens a moment after the sign-in or the start, and the page asks again until then
+	self.until("the store is open", func() bool {
+		replica, err := self.running.OpenFullPageMemberReplica(self.ctx)
+		if err != nil && !errors.Is(err, sidecar.ErrStorageStoreUnreachable) {
+			self.t.Fatal(err)
+		}
+		self.replica = replica
+		return err == nil
+	})
 }
 
 // The page's file client, which it has once this device is let in.
@@ -141,7 +152,10 @@ func TestAPersonWithAnExportAndTheWordsAloneGetsBackIn(t *testing.T) {
 	defer passTestTime(ctx, net)()
 
 	lost := newTestIsland(t, ctx, net, networkId, "lost")
-	lost.until("nobody started the network", func() bool { return lost.running.NetworkStart() == sidecar.SidecarNetworkStartAbsent })
+	lost.until("nobody started the network", func() bool {
+		_, open := lost.running.NetworkStartStore()
+		return open && lost.running.NetworkStart() == sidecar.SidecarNetworkStartAbsent
+	})
 	noClient := func(context.Context) (*sidecar.SidecarAuthClientResult, error) {
 		return nil, errors.New("a store's holder starts the network on the client it has")
 	}

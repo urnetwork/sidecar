@@ -2,7 +2,7 @@
 // the incident and whether to sign, through a Confirm method alone, and what it answers is printed by ref and slot; a
 // partial re-seed exits failed, naming what stopped; --sign needs its incident.
 
-package main
+package cli
 
 import (
 	"context"

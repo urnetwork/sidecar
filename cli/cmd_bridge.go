@@ -27,7 +27,7 @@
 // accept-invite and activate are shares' (cmd_bridge_share.go), and devices, share, unshare and discovery are §17.7.1's
 // service discovery (cmd_bridge_discovery.go).
 
-package main
+package cli
 
 import (
 	"context"

@@ -1,5 +1,5 @@
 // Draw and navigate the session’s model choices without admitting prompt text.
-package main
+package cli
 
 import (
 	"context"

@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -429,6 +429,49 @@ func TestUninstallRetiresFirst(t *testing.T) {
 			if command != "retire" {
 				t.Errorf("%s: ran %q after a retire that did not land", failure, command)
 			}
+		}
+	}
+}
+
+// A target whose daemon alone can finish an enclave in the person's own cloud.
+type testEnclaveUrDaemonTarget struct {
+	testIndexerUrDaemonTarget
+}
+
+func (self *testEnclaveUrDaemonTarget) endingLosesEnclave() bool { return true }
+
+// An enclave that waits for its person's yes is lost only after they were asked: a no, or no terminal, stops nothing.
+func TestUninstallAsksBeforeAnEnclaveIsLost(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, answer := range []string{"y", "n", ""} {
+		home := t.TempDir()
+		runner := &testUnitRunner{}
+		target := &testEnclaveUrDaemonTarget{testIndexerUrDaemonTarget: testIndexerUrDaemonTarget{order: runner}}
+		cli := newUnitTestUrCli(t, startTestControlDaemon(t, target, nil).socketPath, home, runner)
+		terminal := &testTty{lines: []string{answer}}
+		if answer != "" {
+			cli.openTty = func() (urTty, error) { return terminal, nil }
+		}
+		env, _ := cli.unitEnv()
+		if err := installDaemonUnit(t.Context(), env, runner.run, "work", executable, 0); err != nil {
+			t.Fatal(err)
+		}
+		plan, err := unitPlanFor(env, "work", executable, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		installed := len(runner.ran())
+		code := cli.main(t.Context(), []string{"ur", "--instance", "work", "uninstall-daemon"})
+		_, statErr := os.Stat(plan.path)
+		stopped := errors.Is(statErr, os.ErrNotExist)
+		if stopped != (answer == "y") || (code == urExitOk) != (answer != "") || !stopped && installed != len(runner.ran()) {
+			t.Errorf("answered %q: exit %d, stopped %t, ran %v", answer, code, stopped, runner.ran()[installed:])
+		}
+		if answer != "" && !strings.Contains(terminal.written.String(), "Stopping ur now loses it") {
+			t.Errorf("asked %q", terminal.written.String())
 		}
 	}
 }
