@@ -506,7 +506,8 @@ objects   proto3: EvsRepoObject {repo_id 1, kind 2, owner_member_id 3, state 4, 
           generation; migration_witness_revision 16, changed at each whole arrival's registration;
           migration_group_forms 17, the frozen source's GroupForm count and digest once bound;
           migration_activation_receipt 18, an active cross-log arrival's migration id and expectation, Genesis,
-          GroupForm and signed boundary digests; and migration_source_cut 19, a cross-log source cut's random
+          GroupForm and signed boundary digests, and on one still hidden the first two alone, as its own device
+          filed them before the merge entry; and migration_source_cut 19, a cross-log source cut's random
           identity (QD-1555); and moved_frees 20, an EvsMovedFrees, how far a moved repo's frees have come (11.12's
           Migration)}; EvsRepoPlacement {cluster_id 1,
           creator_sidecar_id 2}; EvsSlotObject {keys 1} with EvsSlotKey {key_index 1, generation 2, wrapped 3}, an

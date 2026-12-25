@@ -531,7 +531,7 @@ message EvsRepoObject {                 // repo/<repo>, <= 4 KiB; each change of
   uint64 moved_gkm_floor = 15;           // the last carried generation; a hidden whole arrival expects the source's floor
   uint64 migration_witness_revision = 16; // changes on each whole arrival registration; zero outside whole arrival
   bytes migration_group_forms = 17;    // whole arrival only: present once frozen source form count and digest are bound
-  bytes migration_activation_receipt = 18; // active cross-log arrival: migration id and expectation, Genesis, GroupForm and signed boundary digests
+  bytes migration_activation_receipt = 18; // active cross-log arrival: migration id and expectation, Genesis, GroupForm and signed boundary digests; hidden: the first two, once its device filed them
   bytes migration_source_cut = 19;       // moving or moved in a cross-log migration: this source cut's random identity
   EvsMovedFrees moved_frees = 20;        // moved: how far its frees have come
 }

@@ -518,6 +518,26 @@ func (self *EvsEngine) placeMergeArrival(request *EvsRequest, migration evsMigra
 	})
 }
 
+// Whether the request comes from the device whose store the hidden copy is of: the one that placed it, while its hosted
+// designation stands. known is false once it has answered that the placement can't be read.
+func (self *EvsEngine) mergeArrivalOwn(request *EvsRequest, view sidecar.GkmAuthView, arrival *protocol.EvsRepoObject) (own bool, known bool) {
+	migrationId, valid := arrivalMigrationId(arrival)
+	if !valid || !mergeArrivalDesignated(view, request.SidecarId, arrival.GetMigrationSourceGenesis(), migrationId) {
+		return false, true
+	}
+	place, err := self.places.ResolveCurrent(request.Ctx, request.RepoId)
+	if err != nil {
+		request.Unavailable(nil)
+		return false, false
+	}
+	return place.CreatorSidecarId == request.SidecarId, true
+}
+
+// What a network's newest state says of its Owners' devices (sidecar.ConfigState).
+type evsOwnersDeviceView interface {
+	OwnersOwnDevice(sidecarId sidecar.Id, at time.Time) bool
+}
+
 // Whether the network's newest state says of a merge arrival what stated asks; false once it has answered the refusal.
 func (self *EvsEngine) mergeArrivalStated(request *EvsRequest, stated func(view sidecar.GkmAuthView) bool) bool {
 	if self.deps.GateViews == nil {

@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -26,26 +28,37 @@ type mergeArrivalFixture struct {
 	groupId sidecar.Id
 	// the merge entry of the arrival's log in the network's own, nil for none
 	entry *sidecar.ConfigHostedMerge
+	// the devices whose hosted designation stands, and the Owners' ones
+	designated []sidecar.Id
+	owners     []sidecar.Id
 }
 
 // The fixture's newest state with its merge entry.
 type mergeArrivalTestView struct {
 	*sidecartest.FakeGkmAuthView
-	entry *sidecar.ConfigHostedMerge
+	world *mergeArrivalFixture
+}
+
+func (self *mergeArrivalTestView) HostedStorageSources() []sidecar.ConfigIndexer {
+	return (&hostedStorageTestView{sidecarIds: self.world.designated}).HostedStorageSources()
+}
+
+func (self *mergeArrivalTestView) OwnersOwnDevice(sidecarId sidecar.Id, at time.Time) bool {
+	return slices.Contains(self.world.owners, sidecarId)
 }
 
 func (self *mergeArrivalFixture) View(networkId sidecar.Id) (sidecar.GkmAuthView, EvsAuthAnswer) {
 	if networkId != self.check.networkId {
 		return nil, EvsAuthUnknown
 	}
-	return &mergeArrivalTestView{FakeGkmAuthView: self.check.auth, entry: self.entry}, EvsAuthAllowed
+	return &mergeArrivalTestView{FakeGkmAuthView: self.check.auth, world: self}, EvsAuthAllowed
 }
 
 func (self *mergeArrivalTestView) HostedStoreMergeOf(sourceGenesisSha256 [sha256.Size]byte) (sidecar.ConfigHostedMerge, bool) {
-	if self.entry == nil || self.entry.SourceGenesisSha256 != sourceGenesisSha256 {
+	if self.world.entry == nil || self.world.entry.SourceGenesisSha256 != sourceGenesisSha256 {
 		return sidecar.ConfigHostedMerge{}, false
 	}
-	return *self.entry, true
+	return *self.world.entry, true
 }
 
 func newMergeArrivalFixture(t *testing.T) *mergeArrivalFixture {
@@ -60,7 +73,10 @@ func newMergeArrivalFixture(t *testing.T) *mergeArrivalFixture {
 	world.entry = &sidecar.ConfigHostedMerge{
 		SourceGenesisSha256: world.genesis, SidecarId: fixture.adminId, MigrationId: fixture.migrationId, At: 1,
 	}
+	world.designated, world.owners = []sidecar.Id{fixture.adminId}, []sidecar.Id{fixture.adminId}
 	fixture.engine.deps.GateViews = world
+	// its own device placed the copy
+	fixture.engine.places.Remember(check.repoId, &sidecar.EvsRepoPlace{ClusterId: "meta-1", CreatorSidecarId: fixture.adminId})
 	fixture.putRepoObject(&protocol.EvsRepoObject{
 		State: protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING, MigrationId: fixture.migrationId.Bytes(),
 		MigrationSourceGenesis: world.genesis[:],
@@ -155,8 +171,18 @@ func (self *mergeArrivalFixture) take(body *protocol.EvsMigrateRequest) *httptes
 	return self.call(self.token, http.MethodPost, "/migrate?migration="+sidecar.EvsKeyId(self.migrationId), body)
 }
 
+// The copy's own device files what it expects, and opens it.
 func (self *mergeArrivalFixture) activate() *httptest.ResponseRecorder {
-	return self.call(self.token, http.MethodPost, self.activationPath(self.activationDigest()), nil)
+	path := self.activationPath(self.activationDigest())
+	if filed := self.call(self.token, http.MethodPut, path, nil); filed.Code != http.StatusOK {
+		return filed
+	}
+	return self.call(self.token, http.MethodPost, path, nil)
+}
+
+// A device opens the copy of the merge by what evs holds.
+func (self *mergeArrivalFixture) openHeld(token string, moveId sidecar.Id) *httptest.ResponseRecorder {
+	return self.call(token, http.MethodPost, "/activate/migration?migration="+sidecar.EvsKeyId(moveId)+"&expect="+sidecar.EvsMergeActivationHeld, nil)
 }
 
 // Whole arrivals use the whole-continuation activation policy.
@@ -268,12 +294,80 @@ func TestMigrateMergeOpensOnlyUnderItsEntry(t *testing.T) {
 	}
 }
 
+// What a hidden copy opens as is filed before the merge entry, by its own device alone, and anew after each change-over
+// that was cut. Another Owner's device opens exactly that, and only under the entry. A copy that got more since, or that
+// nobody vouched for, stays closed.
+func TestMigrateMergeOpensAsItsOwnDeviceFiledIt(t *testing.T) {
+	world := newMergeArrivalFixture(t)
+	repoId, refId, otherId := world.check.repoId, world.check.refId, world.check.signerId
+	world.pushFixture.auth.grant(otherId, repoId, sidecar.AclEvsAdmin)
+	other := world.pushFixture.token(otherId, "admin")
+	entry := world.entry
+	world.entry, world.owners = nil, []sidecar.Id{otherId}
+	const stale, scope, missing = protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE, protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING
+
+	world.requireCommitted(world.take(world.sourceOnlyPush(refId, 0, sidecar.EvsChainStart(repoId, refId))), 1)
+	world.requireCommitted(world.take(&protocol.EvsMigrateRequest{Moved: world.fileBoundary(world.genesis[:])}), 1)
+	requireRefusal(t, world.openHeld(other, world.migrationId), http.StatusConflict, stale)
+	first := world.activationPath(world.activationDigest())
+	requireRefusal(t, world.call(other, http.MethodPut, first, nil), http.StatusForbidden, scope)
+	world.designated = []sidecar.Id{otherId}
+	requireRefusal(t, world.call(world.token, http.MethodPut, first, nil), http.StatusForbidden, scope)
+	requireRefusal(t, world.call(other, http.MethodPut, first, nil), http.StatusForbidden, scope)
+	world.designated = []sidecar.Id{world.adminId}
+	if response := world.call(world.token, http.MethodPut, first, nil); response.Code != http.StatusOK {
+		t.Fatalf("filed before the entry: %d", response.Code)
+	}
+	requireRefusal(t, world.openHeld(other, world.migrationId), http.StatusConflict, missing)
+
+	// the change-over was cut, and the store at home took another write
+	world.requireCommitted(world.take(world.sourceOnlyPush(refId, 1, [sha256.Size]byte(world.head().Head.GetChain()))), 2)
+	world.entry = entry
+	requireRefusal(t, world.openHeld(other, world.migrationId), http.StatusConflict, stale)
+	world.designated = nil
+	requireRefusal(t, world.take(&protocol.EvsMigrateRequest{Moved: world.fileBoundary(world.genesis[:])}), http.StatusConflict, stale)
+	world.designated = []sidecar.Id{world.adminId}
+	world.requireCommitted(world.take(&protocol.EvsMigrateRequest{Moved: world.fileBoundary(world.genesis[:])}), 2)
+	requireRefusal(t, world.openHeld(other, world.migrationId), http.StatusConflict, stale)
+	requireRefusal(t, world.call(other, http.MethodPost, world.activationPath(world.activationDigest()), nil), http.StatusConflict, stale)
+	digest := world.activationDigest()
+	if response := world.call(world.token, http.MethodPut, world.activationPath(digest), nil); response.Code != http.StatusOK {
+		t.Fatalf("filed anew: %d", response.Code)
+	}
+	if state := world.repoObject().GetState(); state != protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING {
+		t.Fatalf("the copy was moved to %s", state)
+	}
+
+	world.owners = nil
+	requireRefusal(t, world.openHeld(other, world.migrationId), http.StatusForbidden, scope)
+	world.owners = []sidecar.Id{otherId}
+	requireRefusal(t, world.openHeld(other, testId("another move")), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+	for range 2 {
+		response := world.openHeld(other, world.migrationId)
+		opened := &protocol.EvsRepoObject{}
+		if response.Code != http.StatusOK || proto.Unmarshal(response.Body.Bytes(), opened) != nil {
+			t.Fatalf("another Owner's device: %d", response.Code)
+		}
+		if arrivalId, expected, ok := sidecar.EvsMergeExpectationOf(opened); !ok || arrivalId != world.migrationId || !bytes.Equal(expected, digest[:]) {
+			t.Fatalf("it opened %s as %x", arrivalId, expected)
+		}
+	}
+	// the copy's own device goes on from its record
+	if response := world.call(world.token, http.MethodPost, world.activationPath(digest), nil); response.Code != http.StatusOK {
+		t.Fatalf("its own device afterwards: %d", response.Code)
+	}
+}
+
 func TestMigrateActivationDoesNotAcknowledgeASmallerCopyOfTheSameArrival(t *testing.T) {
 	world := newMergeArrivalFixture(t)
 	repoId, refId := world.check.repoId, world.check.refId
 	world.requireCommitted(world.take(world.sourceOnlyPush(refId, 0, sidecar.EvsChainStart(repoId, refId))), 1)
 	world.requireCommitted(world.take(&protocol.EvsMigrateRequest{Moved: world.fileBoundary(world.genesis[:])}), 1)
 	fullPath := world.activationPath(world.activationDigest())
+	requireRefusal(t, world.call(world.token, http.MethodPost, fullPath, nil), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
+	if response := world.call(world.token, http.MethodPut, fullPath, nil); response.Code != http.StatusOK {
+		t.Fatalf("filing the expectation: %d", response.Code)
+	}
 	if err := world.cluster.Delete(world.ctx, HeadKey(repoId, refId)); err != nil {
 		t.Fatal(err)
 	}
@@ -285,6 +379,9 @@ func TestMigrateActivationDoesNotAcknowledgeASmallerCopyOfTheSameArrival(t *test
 		t.Fatal(err)
 	}
 	emptyPath := world.activationPath(world.activationDigest())
+	if response := world.call(world.token, http.MethodPut, emptyPath, nil); response.Code != http.StatusOK {
+		t.Fatalf("filing the empty inventory: %d", response.Code)
+	}
 	if response := world.call(world.token, http.MethodPost, emptyPath, nil); response.Code != http.StatusOK {
 		t.Fatalf("activation of an explicitly empty inventory: %d", response.Code)
 	}
