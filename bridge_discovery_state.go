@@ -127,6 +127,11 @@ func (self *bridgeDiscoveryState) oweWithdrawal(share *bridgeDiscoveryShare, now
 	})
 }
 
+// Whether a share holds the route of a rule id: two of one device's names share its address, and so its route.
+func (self *bridgeDiscoveryState) holdsRoute(ruleId string) bool {
+	return ruleId != "" && slices.ContainsFunc(self.Shares, func(held *bridgeDiscoveryShare) bool { return held.RuleId == ruleId })
+}
+
 // Strikes the withdrawal owed for a rule id, filed or no longer to be filed.
 func (self *bridgeDiscoveryState) strikeWithdrawal(ruleId string) {
 	self.Withdrawals = slices.DeleteFunc(self.Withdrawals, func(held *bridgeDiscoveryWithdrawal) bool { return held.RuleId == ruleId })
