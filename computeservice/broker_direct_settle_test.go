@@ -374,6 +374,39 @@ func TestAuthorizeRetryJudgesWhatForgotTheCallMeanwhile(t *testing.T) {
 	}
 }
 
+// A call whose charge is booked, its row gone with it, by a broker that stopped before it forgot the call, is no released
+// one, though the provider has forgotten it: the job and the device's own word both leave the request marked as served,
+// the device is told that it was settled, and its retry is refused with no second hold.
+func TestSettleOfABookedCallTheProviderForgotIsNoRelease(t *testing.T) {
+	for _, byDevice := range []bool{false, true} {
+		world := newTestSettleWorld(t, nil)
+		requestId := testComputeId("request-1")
+		first, authorized := world.admit(requestId, `{}`, 1)
+		opKey, err := sidecar.IdFromBytes(authorized.GetOpKey())
+		if err != nil {
+			t.Fatal(err)
+		}
+		world.ledger.book(opKey)
+		world.adapter.answer(first.GetNonce(), &ComputeUsage{State: ComputeUsageUnknown})
+		world.fixture.clock.Advance(world.settings.Broker.DirectProviderWindow + world.settings.Broker.DirectUnknownGrace)
+		if byDevice {
+			answer := world.settleAnswer(world.settle(testSettleRequestOf(first, authorized, nil)))
+			if answer.GetState() != protocol.InferSettleState_INFER_SETTLE_STATE_SETTLED {
+				t.Errorf("the device is told %v of a call it was charged for", answer.GetState())
+			}
+		} else {
+			world.run()
+		}
+		if pending, inFlight := world.where(first.GetNonce()); pending || inFlight {
+			t.Fatalf("by the device %t: the charged call is still recorded", byDevice)
+		}
+		requireDirectRefusal(t, world.authorize(world.request(requestId, `{}`)), ComputeRefusalInvalid, ComputeDirectInvalidServed)
+		if holds, _, openCount := world.ledger.state(); len(holds) != 1 || openCount != 0 {
+			t.Errorf("by the device %t: %d holds, %d open", byDevice, len(holds), openCount)
+		}
+	}
+}
+
 // An earlier call that was released at no charge, by a broker that stopped before it forgot the call, is signed again also
 // once its row is deleted, as a charged call's row is: nobody was charged, so the retry is no second payment.
 func TestAuthorizeRetryOfAReleasedCallWhoseRowIsGoneIsSigned(t *testing.T) {
