@@ -218,8 +218,8 @@ func storageMigrateListObjects(ctx context.Context, client *EvsClient, repoId Id
 			path:   path,
 			repoId: repoId,
 			role:   evsScopeAdmin,
-			retry:  true,
 		}
+		// asked again by retryRefusingNothing alone: a read's own tries inside each of its own would multiply the two
 		reply := &protocol.EvsObjectsReply{}
 		err := client.retryRefusingNothing(ctx, func() error {
 			reply = &protocol.EvsObjectsReply{}
