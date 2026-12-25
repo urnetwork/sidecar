@@ -255,6 +255,34 @@ func TestIndexMailMaskTakesTheCodeItsSubjectBrings(t *testing.T) {
 	}
 }
 
+// A snippet is cut at its cap wherever that falls. One that ends inside the code its subject brings is withheld as one that
+// shows the whole code is, so mail_list gives no digit of it.
+func TestMailSignInCodeItsSnippetCuts(t *testing.T) {
+	subject := "Your Example sign-in code"
+	greeting := strings.Repeat("Somebody signs in to Example. ", 6)
+	for _, code := range []string{"482 913", "482-913", "48291377", "4Q7KX9TZ"} {
+		for shown := 1; shown <= len(code); shown += 1 {
+			text := greeting + strings.Repeat("-", mailIndexSnippetMaxByteCount-len(greeting)-shown-1) + " " + code + "\n\nExample, 1 Harbor Way"
+			snippet := mailSnippet(text)
+			if !strings.HasSuffix(snippet, " "+code[:shown]) {
+				t.Fatalf("%q shows %q", code, snippet)
+			}
+			if signIn := MailSignInClassify("no-reply@id.example", subject, snippet, ""); signIn.Class != MailSignInCode {
+				t.Errorf("a snippet that ends with %q of %q is %q", code[:shown], code, signIn.Class)
+			}
+			if signIn := MailSignInClassify("no-reply@id.example", "Ferry crossings", snippet, ""); signIn.Class != MailSignInNone {
+				t.Errorf("a snippet that ends with %q under a subject that brings no code is %q", code[:shown], signIn.Class)
+			}
+		}
+	}
+	mail := newTestHarnessMail(t, nil)
+	mail.deposit(testMailIngestMessage(subject, greeting+"Type this now: 482 913\n\nExample, 1 Harbor Way"))
+	listed := mustHarnessMail(t)(mail.tools.List(context.Background(), newTestHarnessMailRun().env, []byte(`{}`)))
+	if entry := testHarnessMailListed(t, listed).Messages[0]; entry.SignIn != string(MailSignInCode) || strings.Contains(entry.Snippet, "482") {
+		t.Errorf("mail_list gives %q, a %q", entry.Snippet, entry.SignIn)
+	}
+}
+
 // The person's switch, allow, lets sign-in mail go to every model: the Harness's tools then withhold nothing, and by
 // default they withhold.
 func TestMailSignInAllowSwitch(t *testing.T) {
