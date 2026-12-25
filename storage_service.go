@@ -300,7 +300,7 @@ func (self *storageServiceStates) follow(ctx context.Context, networkId Id, vers
 	if self.holds(networkId, version) {
 		return true
 	}
-	late := clock.After(timeout)
+	late := ClockAfterAt(clock, clock.Now().Add(timeout))
 	for !self.holds(networkId, version) {
 		select {
 		case <-installed:
@@ -536,16 +536,17 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 	self.auth = NewStorageAuthenticator(self.networkId, self.classifier, self.clock, tuning.Auth)
 	self.auth.moved, self.hostedRepos = self.movedReposFor, args.HostedRepos
 	self.host = &ServiceHost{
-		Authenticator: self.auth,
-		Quota:         self.quota,
-		Metrics:       self.metrics,
-		Tasks:         self.tasks,
-		Redis:         self.memory,
-		Blobs:         self.backend.BlobStore(),
-		ClockCheck:    self.clockCheck.DeletionCheck(),
-		Push:          self.hints,
-		Clock:         self.clock,
-		Gates:         self.gates,
+		Authenticator:     self.auth,
+		Quota:             self.quota,
+		Metrics:           self.metrics,
+		Tasks:             self.tasks,
+		Redis:             self.memory,
+		Blobs:             self.backend.BlobStore(),
+		ClockCheck:        self.clockCheck.DeletionCheck(),
+		RequestClockCheck: self.clockCheck.RequestCheck(),
+		Push:              self.hints,
+		Clock:             self.clock,
+		Gates:             self.gates,
 	}
 	evs, gkm, err := args.Engines(self.host)
 	if err != nil {

@@ -32,6 +32,8 @@ type testUpgradeStore struct {
 	objects   []*protocol.EvsListedObject
 	// answers nothing that says anything
 	down bool
+	// answers moves alone, and no read
+	unread bool
 	// the moves it was asked for, and how many writes of other devices it took
 	moves  []protocol.EvsRepoState
 	writes int
@@ -69,7 +71,7 @@ func (self *testUpgradeStore) ServeHTTP(writer http.ResponseWriter, request *htt
 		status, _ := EvsRefusalStatus(code)
 		reply(status, &protocol.EvsRefusalReply{Code: code})
 	}
-	if self.down {
+	if self.down || self.unread && request.Method == http.MethodGet {
 		writer.WriteHeader(http.StatusInternalServerError)
 		return
 	}
@@ -196,6 +198,24 @@ func TestStorageUpgradeOpensAClosedRepoBeforeItWaits(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// The repo opened with the hosted store and the answer was lost, then a later try is refused. The hosted store takes nothing
+// back, and where it doesn't say why, the one here stays closed: opened again, two stores would take writes. Once it says
+// that the repo is open there, the move goes on.
+func TestStorageUpgradeOpensNothingHereThatMayBeOpenThere(t *testing.T) {
+	run, repo, home, hosted := newTestUpgradeRun(t)
+	run.closeForTest(t, repo, home, SidecarMigrationStepVerified)
+	hosted.set(func() { hosted.state, hosted.unread = protocol.EvsRepoState_EVS_REPO_ACTIVE, true })
+	unpaid := &EvsError{Status: http.StatusPaymentRequired, Code: protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT}
+	stays, err := run.try(t.Context(), repo, func(context.Context, *SidecarMigrationRepo) error { return unpaid })
+	if err == nil || stays != nil || home.write() || repo.Step != SidecarMigrationStepVerified {
+		t.Fatalf("without an answer: %v, %v, the repo here is %s, the record %+v", stays, err, home.state, repo)
+	}
+	hosted.set(func() { hosted.unread = false })
+	if err := run.step(t.Context(), repo); err != nil || home.write() || repo.Step != SidecarMigrationStepActivated || repo.Closed != nil {
+		t.Fatalf("with an answer: %v, the repo here is %s, the record %+v", err, home.state, repo)
 	}
 }
 

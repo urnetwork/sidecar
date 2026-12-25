@@ -7,6 +7,7 @@ package sidecar_test
 
 import (
 	"bytes"
+	"context"
 	"slices"
 	"testing"
 
@@ -42,7 +43,10 @@ func newRecordEvsMergeWorld(t *testing.T) *recordEvsMergeWorld {
 
 // A new life of a device over store, its client's own files gone.
 func (self *recordEvsMergeWorld) start(sidecarId sidecar.Id, store sidecar.SidecarStore) *sidecar.RecordEvsStreams {
-	return self.streamsOn(sidecarId, self.newClient(sidecarId, sidecartest.NewFakeStore().Root()), store)
+	client := self.newClient(sidecarId, sidecartest.NewFakeStore().Root())
+	// a device that only reads a vault leaves a receipt first
+	client.SetReceiptDepositor(func(context.Context, sidecar.Id, sidecar.Id, [][]byte) error { return nil })
+	return self.streamsOn(sidecarId, client, store)
 }
 
 // The merge streams as streams lists them.

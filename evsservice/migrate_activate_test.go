@@ -402,7 +402,7 @@ func TestMigrateActivationRechecksTheProofWhileTheDestinationIsActive(t *testing
 	world.requireCommitted(world.take(world.sourceOnlyPush(refId, 0, sidecar.EvsChainStart(repoId, refId))), 1)
 	world.requireCommitted(world.take(&protocol.EvsMigrateRequest{Moved: world.fileBoundary(world.genesis[:])}), 1)
 	path := world.activationPath(world.activationDigest())
-	if response := world.call(world.token, http.MethodPost, path, nil); response.Code != http.StatusOK {
+	if response := world.activate(); response.Code != http.StatusOK {
 		t.Fatalf("activate the correct copy: %d %s", response.Code, refusalOf(t, response).GetCode())
 	}
 	receipt := world.repoObject().GetMigrationActivationReceipt()

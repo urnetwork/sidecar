@@ -36,6 +36,7 @@ package sidecartest
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -456,10 +457,18 @@ var admissionSigningKeys = func() *sidecar.SigningKeyStore {
 }()
 
 // The suite's stand-in for ACL's compile (C-05) until ACL-M2-04 registers CompileAcl: the log's acl statements as they
-// are, but for the tag owners a head's tags file declares, an AclRows whose atoms replace those of the same atom. Pure
-// and idempotent, as compile must be, since every reader compiles again what the last base compiled.
+// are, sorted as ACL's compile sorts them, but for the tag owners a head's tags file declares, an AclRows whose atoms
+// replace those of the same atom. Pure and idempotent, as compile must be, since every reader compiles again what the
+// last base compiled.
 func admissionAclCompile(head *sidecar.ConfigHead, rows *sidecar.ConfigCompileRows) (*protocol.AclRows, error) {
 	aclRows := proto.Clone(rows.AclStatements).(*protocol.AclRows)
+	slices.SortFunc(aclRows.Repos, func(a *protocol.AclRepo, b *protocol.AclRepo) int { return bytes.Compare(a.GetRepoId(), b.GetRepoId()) })
+	slices.SortFunc(aclRows.Suspensions, func(a *protocol.AclSuspension, b *protocol.AclSuspension) int {
+		return cmp.Or(bytes.Compare(a.GetSubject(), b.GetSubject()), bytes.Compare(a.GetSuspendId(), b.GetSuspendId()))
+	})
+	slices.SortFunc(aclRows.SpentGrants, func(a *protocol.AclSpentGrant, b *protocol.AclSpentGrant) int {
+		return bytes.Compare(a.GetGrantId(), b.GetGrantId())
+	})
 	tagsBytes := head.File(sidecar.ConfigHeadTagsPath)
 	if tagsBytes == nil {
 		return aclRows, nil

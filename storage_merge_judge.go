@@ -245,7 +245,12 @@ func (self *storageComponent) judgeMergeWithLock(ctx context.Context, service St
 	if !mark.of(genesisSha256) {
 		mark = nil
 	}
-	state, asked := self.readMergeLog(ctx, mark.seen())
+	seen := mark.seen()
+	if mark != nil && !mark.Trusted {
+		// a log that nobody here trusts is no floor for the one that is there now
+		seen = nil
+	}
+	state, asked := self.readMergeLog(ctx, seen)
 	if errors.Is(asked, errStorageMergeNoLog) && mark == nil {
 		asked = nil
 	}

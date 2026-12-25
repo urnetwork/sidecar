@@ -404,7 +404,7 @@ func (self *deleteHookCluster) Delete(ctx context.Context, key string) error {
 func removalDeps(host *sidecar.ServiceHost) *EvsShredDeps {
 	deps := (&shredProbe{}).deps(nil)
 	deps.ShredGroup = func(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, final bool) error {
-		keys := []string{sidecar.GkmGenerationPath(testId("group "+string(repoId[:4])), 1)}
+		keys := []string{sidecar.GkmGenerationPath(testId("group "+string(repoId[:10])), 1)}
 		if final {
 			keys = append(keys, gkmservice.GkmFormKey(repoId, 1))
 		}
