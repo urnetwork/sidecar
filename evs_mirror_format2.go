@@ -123,6 +123,10 @@ func (self *evsMirrorRun) holdFormat2(ctx context.Context, head *EvsVerifiedHead
 				})
 			}
 		case evsDropActionCancel:
+			if err := evsDropSignedBy(self.mirror.client.verifier, statement.Statement, self.mirror.repoId, true); errors.Is(err, ErrEvsStatementRefused) {
+				// one its signer might not sign cancels nothing
+				break
+			}
 			kept := self.drops[:0]
 			for _, drop := range self.drops {
 				if drop.RefId != head.RefId || drop.Version != history.GetCancelsVersion() || !bytes.Equal(drop.DropId.Bytes(), history.GetCancelsDropId()) {
@@ -878,7 +882,9 @@ func (self *evsMirrorRun) dropLists(refId Id, isOf func(drop *EvsMirrorDrop) boo
 // path naming it, or when a held DROP whose window passed by this device's clock, with no held cancel, lists each
 // version naming it; else it is the check's failure, as for format 1.
 type evsMirrorCheckLack struct {
-	now     time.Time
+	now time.Time
+	// whether a DROP's signer might sign it, or cancel one: one that might not counts for neither
+	signed  func(statement *EvsStatement, cancel bool) bool
 	changes map[string]uint64
 	// by drop id in hex
 	drops     map[string]*evsMirrorHeldDrop
@@ -903,7 +909,13 @@ type evsMirrorLacking struct {
 
 // The check's judge for one ref.
 func (self *EvsMirror) newCheckLack() *evsMirrorCheckLack {
-	return &evsMirrorCheckLack{now: self.client.clock.Now(), changes: map[string]uint64{}, drops: map[string]*evsMirrorHeldDrop{}, cancelled: map[string]bool{}}
+	signed := func(statement *EvsStatement, cancel bool) bool {
+		return !errors.Is(evsDropSignedBy(self.client.verifier, statement, self.repoId, cancel), ErrEvsStatementRefused)
+	}
+	return &evsMirrorCheckLack{
+		now: self.client.clock.Now(), signed: signed,
+		changes: map[string]uint64{}, drops: map[string]*evsMirrorHeldDrop{}, cancelled: map[string]bool{},
+	}
 }
 
 // Notes a walked version's changes and DROP.
@@ -918,6 +930,9 @@ func (self *evsMirrorCheckLack) note(refId Id, statement *EvsVerifiedStatement, 
 		return
 	}
 	history := checked.Drop.History
+	if !self.signed(statement.Statement, history.GetAction() == evsDropActionCancel) {
+		return
+	}
 	switch history.GetAction() {
 	case evsDropActionDrop:
 		lists, err := NewEvsDropLists(push, checked.Drop.Body)

@@ -178,7 +178,8 @@ func (self *GoApps) start(ctx context.Context, record *goAppRecord, file *GoAppF
 		appKey: record.Key, name: record.Name, repoId: record.RepoId, folder: record.Folder, sha256: file.Sha256,
 		deviceId: deviceId, deviceName: deviceName, acts: acts, log: log, ctx: runCtx, cancel: cancel,
 		grants: grants, deniedKeys: map[string]bool{}, keyQuestions: map[string]*goAppQuestion{}, keyApprovals: map[string]Id{},
-		idCancels: map[uint32]context.CancelFunc{}, idStreams: map[uint64]*goAppStream{}, lastActive: self.parts.clock.Now(), ownQueuedIds: map[Id]bool{},
+		openNames: map[*goAppOpenName]bool{}, visitorSlots: make(chan struct{}, self.parts.settings.StreamMaxCount), lastActive: self.parts.clock.Now(),
+		ownQueuedIds: map[Id]bool{},
 	}
 	run.changed = func() { self.runChanged(record.Key) }
 	if agent != nil {
@@ -206,19 +207,19 @@ func (self *GoApps) start(ctx context.Context, record *goAppRecord, file *GoAppF
 func (self *GoApps) runFile(engine GoAppEngine, live *goAppLive, content []byte) {
 	defer close(live.done)
 	run := live.run
+	pipe := &goAppPipe{run: run}
 	end, err := engine.RunGoApp(run.ctx, &GoAppEngineRun{
-		File: content, Sha256: run.sha256, Args: []string{run.name}, Modules: GoAppModules(),
+		File: content, Sha256: run.sha256, Args: []string{run.name}, Areas: GoAppAreas(), Pipe: pipe,
 		MaxMemoryByteCount: self.parts.settings.MemoryByteCount, MaxFileByteCount: int64(self.parts.settings.FileByteCount),
 		Output: func(isErr bool, content []byte, droppedByteCount int64) {
 			run.active()
 			run.log.write(content, droppedByteCount)
 		},
 		Slow: run.setSlow,
-		Call: run.call,
 	})
 	cause := context.Cause(run.ctx)
 	names := run.names()
-	run.close()
+	run.close(pipe)
 	state, errorText := goAppStateOf(end, err, cause)
 	if state == GoAppStateFailed {
 		// its own words say more than how the engine saw it end
@@ -248,6 +249,8 @@ func (self *GoApps) runFile(engine GoAppEngine, live *goAppLive, content []byte)
 // What an end is to the person, and the words for one that failed; "" where the program's own last line says it.
 func goAppStateOf(end *GoAppEnd, err error, cause error) (string, string) {
 	switch {
+	case errors.Is(cause, errGoAppPipe):
+		return GoAppStateFailed, "it sent what this app can't read"
 	case cause != nil:
 		// it was told to end, however it did
 		return GoAppStateStopped, ""
@@ -282,14 +285,14 @@ func (self *goAppRun) names() []*GoAppName {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	names := []*GoAppName{}
-	for _, stream := range self.idStreams {
-		if stream.result == nil {
+	for open := range self.openNames {
+		if open.published == nil {
 			continue
 		}
-		name := &GoAppName{Url: stream.result.Url, Audience: stream.result.Audience, Name: stream.thing}
-		name.Host, _ = goAppHostOf(stream.result.Url)
-		if !stream.result.Expires.IsZero() {
-			name.ExpiresMillis = stream.result.Expires.UnixMilli()
+		name := &GoAppName{Url: open.published.Url, Audience: open.published.Audience, Name: open.name}
+		name.Host, _ = goAppHostOf(open.published.Url)
+		if !open.published.Expires.IsZero() {
+			name.ExpiresMillis = open.published.Expires.UnixMilli()
 		}
 		names = append(names, name)
 	}

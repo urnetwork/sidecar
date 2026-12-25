@@ -225,8 +225,8 @@ func TestEvsDropPreviewSaysThatSmallFilesStay(t *testing.T) {
 		inlineByteCount uint64
 		want            []string
 	}{
-		{0, []string{EvsDropFullCopiesUnread, EvsDropOfflineDevices}},
-		{64, []string{EvsDropSmallFiles, EvsDropFullCopiesUnread, EvsDropOfflineDevices}},
+		{0, []string{EvsDropFullCopiesUnread, EvsDropOfflineDevices, EvsDropRestorePoints}},
+		{64, []string{EvsDropSmallFiles, EvsDropFullCopiesUnread, EvsDropOfflineDevices, EvsDropRestorePoints}},
 	} {
 		server.stateLock.Lock()
 		server.inlineByteCount = c.inlineByteCount

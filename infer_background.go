@@ -20,6 +20,7 @@ package sidecar
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"time"
 )
@@ -99,7 +100,7 @@ func (self *inferBackground) track(gpu bool, cancel context.CancelFunc) func() {
 
 // The grant settings give platform: iOS's, Android's, and iOS's, the shorter, where the device is not known.
 func (self *inferBackground) settingsGrant(platform string) time.Duration {
-	if platform == "android/arm64" {
+	if strings.HasPrefix(platform, "android/") {
 		return self.settings.BackgroundAndroidGrant
 	}
 	return self.settings.BackgroundIosGrant

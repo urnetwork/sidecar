@@ -1,7 +1,7 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind
 
-// The processes a test's daemon reads its callers' ancestry from. An agent that runs the tests stands above them, and
-// its harness's program would make every caller here the agent's (§16.6), so the test's own process is the top.
+// The processes a test's Sidecars read their callers' ancestry from. An agent that runs the tests stands above them, and
+// its harness's program and mark would make every caller here the agent's (§16.6), so the test's own process is the top.
 
 package sidecartest
 
@@ -12,10 +12,11 @@ import (
 )
 
 func init() {
-	testSidecarProcesses = ProcessesFrom(os.Getpid())
+	ownProcesses = ProcessesFrom(os.Getpid())
 }
 
-// The system's processes with topPid's at the top, as a terminal's shell is: it has no starter.
+// The system's processes with topPid's at the top, as a terminal's shell is: it has no starter and leads its group and
+// its session, and so its own starters and leaders lead nobody. Its environment has no mark.
 func ProcessesFrom(topPid int) sidecar.ProcessTable {
 	return &topProcessTable{system: sidecar.SystemProcessTable(), topPid: topPid}
 }
@@ -30,8 +31,27 @@ func (self *topProcessTable) Process(pid int) (*sidecar.ProcessInfo, error) {
 	if err != nil {
 		return nil, err
 	}
+	top, err := self.system.Process(self.topPid)
+	if err != nil {
+		// the top has ended, and what it started stands alone
+		return process, nil
+	}
+	if process.GroupPid == top.GroupPid {
+		process.GroupPid = self.topPid
+	}
+	if process.SessionPid == top.SessionPid {
+		process.SessionPid = self.topPid
+	}
 	if pid == self.topPid {
 		process.ParentPid = 1
 	}
 	return process, nil
+}
+
+func (self *topProcessTable) Mark(pid int) (string, error) {
+	marks, ok := self.system.(interface{ Mark(pid int) (string, error) })
+	if pid == self.topPid || !ok {
+		return "", nil
+	}
+	return marks.Mark(pid)
 }

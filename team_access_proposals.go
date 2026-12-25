@@ -115,6 +115,7 @@ func (self *TeamAccessView) proposals() []*TeamAccessProposal {
 	return proposals
 }
 
+// A held proposal as the Team access view shows it, with how many signers it needs and has.
 func (self *TeamAccessView) proposal(held *configProposal) *TeamAccessProposal {
 	state := self.source.State
 	proposal := &TeamAccessProposal{
@@ -165,6 +166,7 @@ func teamAccessProposalDigest(proposal *TeamAccessProposal) string {
 	return teamAccessDigest(&said)
 }
 
+// A signer as the view shows it: a device, a recovery, or neither.
 func (self *TeamAccessView) signer(signer ConfigSigner) *TeamAccessSigner {
 	switch signer.Kind {
 	case ConfigSignerSidecar:

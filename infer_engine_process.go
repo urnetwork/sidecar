@@ -10,12 +10,16 @@
 // daemon holds reaches it but paths, pins and the conversation it answers. Where this host cannot confine one, as a
 // Linux kernel without Landlock, Capabilities says why and the router lists no local model. One helper
 // runs one loaded model, up to InferSettings.EngineProcessMaxCount at once, the least recently used idle one stopped to
-// make room. A model's calls share its engines (infer_engine_share.go): up to one a desktop engine, two engines where
-// the device has the memory for both, the rest waiting in arrival order, each call's start sent once it holds a slot.
+// make room, and any stopped once no call has come to it for EngineIdleTimeout. A model's calls share its engines
+// (infer_engine_share.go): up to one a desktop engine, two engines where the device has the memory for both, the rest
+// waiting in arrival order, each call's start sent once it holds a slot.
 //
 // A crash, a leak, a hostile model file or a line past its bound ends the helper, never the daemon: every call on it
 // answers engine_failed, and the model's next call starts a new helper. A canceled call returns at once; its slot is
 // freed once the helper answers the cancel, or once EngineCancelTimeout passes, when the helper is ended.
+//
+// Check starts a helper once with no model and ends it, so what this system or a sandbox around the app refuses is known
+// before a person downloads gigabytes.
 //
 // Call runs one of the helper's extension methods, such as SAFE's classifier's, on a helper of its own with no model.
 //
@@ -25,7 +29,6 @@ package sidecar
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -38,6 +41,7 @@ import (
 	"runtime"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -103,6 +107,10 @@ type InferEngineProcess struct {
 	// counts uses, for least recently used
 	count  uint64
 	closed bool
+	// Check's last look: closed once it has its answer, nil where none was asked for; the answer; and the helper it runs
+	checked  chan struct{}
+	checkErr error
+	checking *inferEngineHelperProcess
 }
 
 // One loaded model's helper.
@@ -118,7 +126,7 @@ type inferEngineModelProcess struct {
 	used  uint64
 }
 
-// The desktop engine over args. Starts no helper until a call needs one.
+// The desktop engine over args. Starts no helper until Check or a call needs one.
 func NewInferEngineProcess(args *InferEngineProcessArgs) (*InferEngineProcess, error) {
 	if args == nil || args.EngineDirectory == "" || args.ModelDirectory == "" || args.StateDirectory == "" {
 		return nil, errors.New("engine process: an engine, a model and a state directory")
@@ -173,19 +181,169 @@ func NewInferEngineProcess(args *InferEngineProcessArgs) (*InferEngineProcess, e
 	}, nil
 }
 
-// See InferLocalEngine: the device as the args gave it, else as its OS reports it; an error where this host cannot run
-// a confined helper, so the router lists local inference unavailable with why (§6.5).
+// See InferLocalEngine: the device as the args gave it, else as its OS reports it, without a GPU this build has no plugin
+// for; an error where this host cannot run a confined helper, so the router lists local inference unavailable with why
+// (§6.5). It waits for a Check that runs, EngineCheckWaitTimeout at most: a page and a remote call read it too.
 func (self *InferEngineProcess) Capabilities(ctx context.Context) (*InferDeviceCapabilities, error) {
+	// a platform no engine is built for has no helper to miss: the catalog says so of the device
+	if !self.unbuilt() {
+		if err := self.helperStands(); err != nil {
+			return nil, err
+		}
+		if err := self.checkAnswer(ctx); err != nil {
+			return nil, err
+		}
+	}
+	device := self.capabilities.clone()
+	if device == nil {
+		var err error
+		if device, err = inferEngineDeviceCapabilities(); err != nil {
+			return nil, err
+		}
+	}
+	// the engine's library runs on the CPU alone, so a GPU counts only where the release pins its plugin
+	if engine := self.manifest.Engine(device.Platform); engine == nil || len(engine.GpuPlugins) == 0 {
+		device.Accelerators = slices.DeleteFunc(device.Accelerators, func(accelerator InferAccelerator) bool {
+			return accelerator == InferAcceleratorGpu
+		})
+	}
+	return device, nil
+}
+
+// Whether no engine is built for this device's platform.
+func (self *InferEngineProcess) unbuilt() bool {
+	platform := runtime.GOOS + "/" + runtime.GOARCH
+	if self.capabilities != nil {
+		platform = self.capabilities.Platform
+	}
+	return slices.Contains(inferUnbuiltPlatforms, platform)
+}
+
+// Nil where the OS offers what confines a helper and its program is at its place.
+func (self *InferEngineProcess) helperStands() error {
 	if err := self.confineAvailable(); err != nil {
-		return nil, err
+		return err
 	}
 	if _, err := os.Stat(self.helperPath); err != nil {
-		return nil, fmt.Errorf("no ur-engine helper at its place beside ur, so this build runs no local model: %w", err)
+		return fmt.Errorf("%w, so this build runs no local model: %w", ErrInferEngineMissing, err)
 	}
-	if self.capabilities != nil {
-		return self.capabilities.clone(), nil
+	return nil
+}
+
+// Looks, in the background, whether a helper starts here, confined, and answers. The kernel offering Landlock does not
+// say it: a sandbox around the app may refuse another step, and a system may have no loader for the program. Capabilities
+// refuses with its answer where that is no. An answer is kept while the daemon runs.
+func (self *InferEngineProcess) Check() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.closed {
+		return
 	}
-	return inferEngineDeviceCapabilities()
+	checked := make(chan struct{})
+	self.checked = checked
+	go func() {
+		defer close(checked)
+		err := self.check()
+		if err != nil {
+			self.log.Infof("[infer]no local model runs here: %s", err)
+		}
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.checkErr = err
+	}()
+}
+
+// What the last Check answered, once it has; nil where none was asked for. A look that did not get to an answer is
+// taken again for the next caller.
+func (self *InferEngineProcess) checkAnswer(ctx context.Context) error {
+	checked := func() chan struct{} {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.checked
+	}()
+	if checked == nil {
+		return nil
+	}
+	select {
+	case <-checked:
+	default:
+		waited := make(chan struct{})
+		stopTimer := self.clock.AfterFunc(self.settings.EngineCheckWaitTimeout, func() { close(waited) })
+		defer stopTimer()
+		select {
+		case <-checked:
+		case <-waited:
+			return errors.New("the engine helper has not answered yet")
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	err, last := func() (error, bool) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.checkErr, self.checked == checked
+	}()
+	if err != nil && last && !errors.Is(err, ErrInferEngineUnconfined) && !errors.Is(err, errInferEngineNotRunnable) {
+		self.Check()
+	}
+	return err
+}
+
+// Starts a helper with no model, asks it what every helper answers, and ends it. Nil where Capabilities refuses before
+// any helper would start.
+func (self *InferEngineProcess) check() error {
+	if self.unbuilt() || self.helperStands() != nil {
+		return nil
+	}
+	// the helper is confined to the two, which the first download makes otherwise
+	for _, directory := range []string{self.engineDirectory, self.modelDirectory} {
+		if err := os.MkdirAll(directory, 0o700); err != nil {
+			return fmt.Errorf("the engine's directories: %w", err)
+		}
+	}
+	helper, err := startInferEngineHelperProcess(self.childSpec(), self.settings, self.clock, self.log)
+	if err != nil {
+		return fmt.Errorf("%w: %s", errInferEngineNotRunnable, err)
+	}
+	closed := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.closed
+	}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.checking = helper
+	}()
+	defer func() {
+		helper.stop(self.settings.EngineStopTimeout)
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.checking == helper {
+			self.checking = nil
+		}
+	}()
+	if closed() {
+		return errors.New("the engine process is closed")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stopTimer := self.clock.AfterFunc(self.settings.EngineCheckTimeout, cancel)
+	defer stopTimer()
+	err = helper.call(ctx, inferEngineMethodCapabilities, struct{}{}, nil, nil)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, context.Canceled):
+		return fmt.Errorf("the engine helper did not answer within %s", self.settings.EngineCheckTimeout)
+	case closed():
+		return errors.New("the engine process is closed")
+	case helper.ended():
+		// it runs nothing where a step of its confinement fails
+		return fmt.Errorf("%w: it ended at its start", ErrInferEngineUnconfined)
+	}
+	// it could not read the device, but it answered, so it is confined
+	return nil
 }
 
 // What runs one local model on this device: the backend, the model's file and the engine's files, and how many engines
@@ -264,7 +422,7 @@ func (self *InferEngineProcess) plan(ctx context.Context, call *InferCall) (*inf
 	// a second engine only where the device holds the model twice over
 	instances := 1
 	for count := 2; count <= self.settings.EngineInstanceMaxCount; count += 1 {
-		if int64(count)*local.MinMemoryByteCount <= device.MemoryByteCount {
+		if device.holdsMemory(int64(count)*local.MinMemoryByteCount, self.settings) {
 			instances = count
 		}
 	}
@@ -349,6 +507,10 @@ func (self *InferEngineProcess) modelProcess(plan *inferEnginePlan) (*inferEngin
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
 			model.users -= 1
+			if model.users == 0 && 0 < self.settings.EngineIdleTimeout {
+				used := model.used
+				self.clock.AfterFunc(self.settings.EngineIdleTimeout, func() { self.endIdle(key, model, used) })
+			}
 		}
 		if model.loadErr == nil && !model.helper.ended() {
 			return model, done, nil
@@ -368,6 +530,22 @@ func (self *InferEngineProcess) modelProcess(plan *inferEnginePlan) (*inferEngin
 		if 0 < attempt {
 			return nil, nil, newInferError(InferErrorEngineFailed, "the engine process ended")
 		}
+	}
+}
+
+// Ends the model's helper under key where no call has come to it since the use counted used.
+func (self *InferEngineProcess) endIdle(key string, model *inferEngineModelProcess, used uint64) {
+	idle := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.models[key] != model || model.users != 0 || model.used != used {
+			return false
+		}
+		delete(self.models, key)
+		return true
+	}()
+	if idle {
+		model.helper.stop(self.settings.EngineStopTimeout)
 	}
 }
 
@@ -488,7 +666,7 @@ func (self *InferEngineProcess) Call(ctx context.Context, method string, params 
 // Ends every helper: each is asked to exit and ended past EngineStopTimeout, once its load has answered. Calls after
 // it refuse.
 func (self *InferEngineProcess) Close() {
-	models, methods := func() ([]*inferEngineModelProcess, *inferEngineHelperProcess) {
+	models, helpers := func() ([]*inferEngineModelProcess, []*inferEngineHelperProcess) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.closed = true
@@ -496,17 +674,19 @@ func (self *InferEngineProcess) Close() {
 		for _, model := range self.models {
 			models = append(models, model)
 		}
-		methods := self.methods
+		helpers := []*inferEngineHelperProcess{self.methods, self.checking}
 		self.models = map[string]*inferEngineModelProcess{}
 		self.methods = nil
-		return models, methods
+		return models, helpers
 	}()
 	for _, model := range models {
 		<-model.loaded
 		model.helper.stop(self.settings.EngineStopTimeout)
 	}
-	if methods != nil {
-		methods.stop(self.settings.EngineStopTimeout)
+	for _, helper := range helpers {
+		if helper != nil {
+			helper.stop(self.settings.EngineStopTimeout)
+		}
 	}
 }
 
@@ -559,9 +739,9 @@ func startInferEngineEndedHelper(err error) *inferEngineHelperProcess {
 }
 
 // Starts the helper as spec says (inferEngineStartChild: confined, with spec's environment alone and no descriptor but
-// its stdio), its stderr kept to the settings' bound.
+// its stdio). Of its stderr only the size is kept, for the log: the engine could print what it was asked.
 func startInferEngineHelperProcess(spec *inferEngineChildSpec, settings *InferSettings, clock Clock, log Logger) (*inferEngineHelperProcess, error) {
-	stderr := &inferEngineBoundedBuffer{maxByteCount: settings.EngineStderrMaxByteCount}
+	stderr := &inferEngineStderrCount{}
 	started := *spec
 	started.Stderr = stderr
 	child, err := inferEngineStartChild(&started)
@@ -589,8 +769,8 @@ func startInferEngineHelperProcess(spec *inferEngineChildSpec, settings *InferSe
 		if err == nil {
 			err = errors.New("the engine helper exited")
 		}
-		if 0 < stderr.Len() && log.V(1).Enabled() {
-			log.Infof("[infer]the engine helper ended (%s); its last words: %s", err, stderr.String())
+		if log.V(1).Enabled() {
+			log.Infof("[infer]the engine helper ended (%s) after %d bytes on its stderr", err, stderr.byteCount.Load())
 		}
 		helper.end(err)
 	}()
@@ -761,33 +941,13 @@ func (self *inferEngineHelperProcess) stop(timeout time.Duration) {
 	<-self.exited
 }
 
-// A buffer keeping the first maxByteCount bytes written to it, for the helper's stderr. Safe for concurrent use.
-type inferEngineBoundedBuffer struct {
-	stateLock    sync.Mutex
-	buffer       bytes.Buffer
-	maxByteCount int
+// The size of what a helper wrote to its stderr, and none of the words.
+type inferEngineStderrCount struct {
+	byteCount atomic.Int64
 }
 
-// Keeps what fits; always reports the whole write taken, so the helper never blocks on its stderr.
-func (self *inferEngineBoundedBuffer) Write(data []byte) (int, error) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if room := self.maxByteCount - self.buffer.Len(); 0 < room {
-		self.buffer.Write(data[:min(room, len(data))])
-	}
+// Takes every write whole, so the helper never blocks on its stderr.
+func (self *inferEngineStderrCount) Write(data []byte) (int, error) {
+	self.byteCount.Add(int64(len(data)))
 	return len(data), nil
-}
-
-// What it kept.
-func (self *inferEngineBoundedBuffer) String() string {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return self.buffer.String()
-}
-
-// How much it kept.
-func (self *inferEngineBoundedBuffer) Len() int {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return self.buffer.Len()
 }

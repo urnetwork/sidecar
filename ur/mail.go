@@ -3,35 +3,39 @@ package ur
 import (
 	"context"
 	"strings"
+
+	"github.com/urnetwork/sidecar/ur/wire"
 )
 
 // A mail to send. It goes out from the person's own address in the network, unless From names another one that this
 // device may use.
 type Mail struct {
-	From    string   `json:"from,omitempty"`
-	To      []string `json:"to"`
-	Cc      []string `json:"cc,omitempty"`
-	Subject string   `json:"subject"`
+	From    string
+	To      []string
+	Cc      []string
+	Subject string
 	// plain text
-	Text string `json:"text"`
+	Text string
 }
 
 // What became of a mail for one recipient.
 type MailRecipient struct {
-	Address string `json:"address"`
+	Address string
 	// "delivered" or "queued"
-	Outcome string `json:"outcome"`
+	Outcome string
 }
 
 // Sends a mail once the person approved it, and waits for that. Each mail asks, unless the person allowed its
 // recipients before; while the Go app serves anybody outside the network, each one asks. ErrUncertain says that it may
 // have gone out: sending it again is a second mail.
 func SendMail(ctx context.Context, mail *Mail) ([]*MailRecipient, error) {
-	head := &struct {
-		Recipients []*MailRecipient `json:"recipients"`
-	}{}
-	if _, err := callHost(ctx, "mail.send", importedMailSend, strings.Join(mail.To, ", "), mail, nil, head); err != nil {
+	result := &wire.MailResult{}
+	if _, err := callHost(ctx, wire.AreaMail, openMail, wire.CallSend, strings.Join(mail.To, ", "), (*wire.MailRequest)(mail), nil, result); err != nil {
 		return nil, err
 	}
-	return head.Recipients, nil
+	recipients := make([]*MailRecipient, len(result.Recipients))
+	for i, recipient := range result.Recipients {
+		recipients[i] = (*MailRecipient)(recipient)
+	}
+	return recipients, nil
 }

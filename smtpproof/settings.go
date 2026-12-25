@@ -252,13 +252,16 @@ func (self *ProofSettings) headerSplit(length int, family ShapeFamily, version u
 	if message == nil || header == nil {
 		return nil, fmt.Errorf("no msg or hdr shape of family %s", family)
 	}
+	return self.headerCut(length, message.recordContentBytes(message.HeadBlocks, version), header.recordContentBytes(header.RestBlocks, version))
+}
+
+// headerSplit's cut at given record sizes: headBytes in the first record and restBytes in each later one.
+func (self *ProofSettings) headerCut(length int, headBytes int, restBytes int) ([]int, error) {
 	if length < self.HeaderLastRecordMinByteCount || self.HeaderBlockMaxByteCount < length {
 		return nil, fmt.Errorf("a header block of %d octets", length)
 	}
-	headBytes := message.recordContentBytes(message.HeadBlocks, version)
-	restBytes := header.recordContentBytes(header.RestBlocks, version)
 	if headBytes < self.HeaderRecordMinByteCount || restBytes < self.HeaderRecordMinByteCount {
-		return nil, errors.New("the shapes' header records are shorter than a record must be")
+		return nil, errors.New("header records shorter than a record must be")
 	}
 	if length <= headBytes {
 		return []int{length}, nil

@@ -321,8 +321,8 @@ func TestAclMailAnAddressOutlivesTheDeviceThatMadeIt(t *testing.T) {
 			view.sidecars[sidecarId].Row.RevokedAt = world.position + 1
 		}},
 		{name: "an ended one", reason: AclReasonExpired, change: func(world *aclCompileWorld, view *aclTestView, rows *protocol.AclRows, sidecarId Id, memberId Id) {
-			// past the clock skew a check allows
-			view.sidecars[sidecarId].Row.NotAfter = aclTestNow.Add(-time.Hour).UnixMilli()
+			// just past the clock skew a check allows
+			view.sidecars[sidecarId].Row.NotAfter = aclTestNow.Add(-DefaultAclEngineSettings().ClockSkew - time.Millisecond).UnixMilli()
 		}},
 		{name: "a parked one", reason: AclReasonParked, change: func(world *aclCompileWorld, view *aclTestView, rows *protocol.AclRows, sidecarId Id, memberId Id) {
 			view.parked[sidecarId] = true

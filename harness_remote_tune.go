@@ -37,6 +37,7 @@ func (self *HarnessRemoteSession) Tune(ctx context.Context, call *HarnessTuneCal
 	return harnessTuneReplyOf(response)
 }
 
+// The answer in a tune response; a host that doesn't know the command counts as outdated.
 func harnessTuneReplyOf(response *HarnessRpcResponse) (*HarnessTuneReply, error) {
 	if !response.Success && strings.HasPrefix(response.Error, harnessRpcUnknownCommand) {
 		return nil, ErrHarnessTuneOutdated
@@ -48,7 +49,7 @@ func harnessTuneReplyOf(response *HarnessRpcResponse) (*HarnessTuneReply, error)
 	return reply, nil
 }
 
-// Tune over the link this view shares.
+// Sends a tune call over the link this view shares.
 func (self *HarnessManagement) Tune(ctx context.Context, call *HarnessTuneCall) (*HarnessTuneReply, error) {
 	var reply *HarnessTuneReply
 	err := self.ask(ctx, self.startTimeout(), func(ctx context.Context, link *HarnessRemoteSession) (err error) {

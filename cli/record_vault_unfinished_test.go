@@ -458,9 +458,57 @@ func (self *testMemberVaultWorld) awaitRestored(begun sidecar.Id, devices ...*si
 	}
 }
 
+// Until a vault is finished another device may put it away, and an entry sealed for it could go to no other. So the
+// device making it seals nothing for it, however long that takes, and what it wrote is in the vault once that is
+// finished, in order.
+func TestNothingIsSealedForAVaultNobodyFinished(t *testing.T) {
+	for _, c := range testVaultMakerStops {
+		t.Run(c.name, func(t *testing.T) {
+			world, first := newTestMemberVaultNetwork(t)
+			begun := world.stopMaker(first, c.plan)
+			record, err := first.Record()
+			if err != nil {
+				t.Fatal(err)
+			}
+			run := &sidecar.SessionRun{RunId: sidecar.NewId()}
+			world.say(first, run, "0000000a", "", "the delivery comes on Tuesday")
+			looks := 0
+			world.await("a while with the vault unfinished", func() (bool, string) {
+				refs, err := record.Writer().Append(&sidecar.RecordDraft{Kind: sidecar.RecordKindNote, Source: sidecar.RecordSourceAgent, NoSession: true,
+					Body: &protocol.CoordinationBody{Text: fmt.Sprintf("note %d", looks)}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(refs) != 1 || !refs[0].Spooled {
+					t.Fatalf("note %d was sealed for a vault nobody finished: %+v", looks, refs[0])
+				}
+				looks++
+				return looks == 200, ""
+			})
+			world.say(first, run, "0000000b", "0000000a", "and somebody has to be there")
+			// a thread can't wait in the spool, and says why
+			_, err = record.Writer().Append(&sidecar.RecordDraft{Kind: sidecar.RecordKindThread, Source: sidecar.RecordSourceObserved, NoSession: true, LogId: &begun,
+				Body: &protocol.ThreadBody{}})
+			if reason := sidecar.RecordVaultWaitingReason(err); reason != sidecar.RecordVaultWaitingNotReady {
+				t.Fatalf("a thread while the vault is unfinished: %q, %v", reason, err)
+			}
+			world.net.Faults().Clear()
+			if vaultId := world.awaitVault(first); vaultId != begun {
+				t.Fatalf("the vault begun was %s and is %s", begun, vaultId)
+			}
+			world.awaitChat(first, run.RunId, "the delivery comes on Tuesday", "and somebody has to be there")
+			refs, err := record.Writer().Append(&sidecar.RecordDraft{Kind: sidecar.RecordKindNote, Source: sidecar.RecordSourceAgent, NoSession: true,
+				Body: &protocol.CoordinationBody{Text: "the last note"}})
+			if err != nil || len(refs) != 1 || refs[0].Spooled || refs[0].LogId != begun {
+				t.Fatalf("a note once the vault is finished: %+v %v", refs, err)
+			}
+		})
+	}
+}
+
 // The device that began the vault is still at it when another one puts it away, and its store takes the vault's last
-// step again just then. evs takes nothing into that vault any more, and what the device had written goes into the new
-// one.
+// step again just then. Either evs takes nothing into that vault any more, and what the device had written goes into
+// the new one, or it had it as active already, and the vault is restored with that in it.
 func TestVaultPutAwayWhileItsMakerIsAtItLosesNothing(t *testing.T) {
 	world, maker := newTestMemberVaultNetwork(t)
 	first, second := world.admitStandingBy("second", maker)
@@ -469,19 +517,28 @@ func TestVaultPutAwayWhileItsMakerIsAtItLosesNothing(t *testing.T) {
 	world.say(first, run, "0000000a", "", "the delivery comes on Tuesday")
 	world.open(second)
 	api := world.engines.Api()
+	landed := make(chan struct{})
 	var lands sync.Once
 	api.RouteConfigDelta(world.networkId, func(ctx context.Context, signedBytes []byte) (*bridge.AuthPin, error) {
 		pin, err := api.AppendStatement(ctx, world.networkId, signedBytes)
 		signed := &bridge.Signed{}
 		if err == nil && proto.Unmarshal(signedBytes, signed) == nil && signed.GetType() == uint32(bridge.SignedType_SIGNED_REPO_DELETE) {
-			lands.Do(world.net.Faults().Clear)
+			lands.Do(func() {
+				world.net.Faults().Clear()
+				close(landed)
+			})
 		}
 		return pin, err
 	})
 	t.Cleanup(func() { api.RouteConfigDelta(world.networkId, nil) })
-	made := world.awaitVaultAfter(begun, first, second)
+	world.awaitClosed("the RepoDelete in the log", landed)
 	world.awaitChat(second, run.RunId, "the delivery comes on Tuesday")
-	if again := world.awaitVaultAfter(begun, first, second); again != made {
+	made := world.awaitVault(first, second)
+	if made == begun {
+		world.awaitRestored(begun, first, second)
+	}
+	world.awaitChat(first, run.RunId, "the delivery comes on Tuesday")
+	if again := world.awaitVault(first, second); again != made {
 		t.Fatalf("the member's vault was %s and is %s", made, again)
 	}
 }
@@ -511,7 +568,7 @@ func (self *testMemberVaultWorld) admitStandingBy(name string, first *sidecar.Si
 }
 
 // A store that lost its repos and is given them back says of a vault in use what it says of one nobody finished. A
-// device without its key leaves it as it is, for as long as the store's config is younger than the vault.
+// device that comes to it later leaves it as it is, for as long as the store's config is younger than the vault.
 func TestVaultInAStoreThatLostItsReposIsLeftAlone(t *testing.T) {
 	world, first := newTestMemberVaultWorld(t)
 	vaultId := world.awaitVault(first)
@@ -522,7 +579,7 @@ func TestVaultInAStoreThatLostItsReposIsLeftAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	second := world.admit("second", first, 0)
+	second := world.admitStanding("second", first)
 	world.instances["first"].Close()
 	delete(world.instances, "first")
 

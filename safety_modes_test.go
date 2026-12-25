@@ -246,7 +246,7 @@ func (self *testSafetyApprovalWorld) offerPolicy(t *testing.T, policyVersion int
 	if err != nil {
 		t.Fatal(err)
 	}
-	signature := testAttestSign(t, self.attest.keys.policy, ComputePolicyNamespace, data)
+	signature := testAttestSign(t, self.attest.keys.release, ComputePolicyNamespace, data)
 	if _, err := self.policy.Offer(data, signature); err != nil {
 		t.Fatal(err)
 	}

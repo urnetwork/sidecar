@@ -68,6 +68,7 @@ func configCompareLogPart(rows *bridge.ProjectionRows, part *bridge.ProjectionRo
 	return nil
 }
 
+// Whether two lists of rows are the same messages in the same order.
 func configRowsEqual[R proto.Message](a []R, b []R) bool {
 	return slices.EqualFunc(a, b, func(a R, b R) bool { return proto.Equal(a, b) })
 }

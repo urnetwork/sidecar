@@ -16,7 +16,7 @@
 // sends, which are all it can read while the holder is away. A mailbox that is no SmtpHolderMailbox is one no other
 // device holds, whose every write commits where it is made.
 //
-// Off the sidecar_http leg: a page Worker sends no mail (§18.10).
+// Off the sidecar_http leg, whose Worker sends no mail (§18.10).
 
 package sidecar
 

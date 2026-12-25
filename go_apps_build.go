@@ -376,7 +376,7 @@ func (self *GoApps) keepBuilt(ctx context.Context, record *goAppRecord, source *
 	file := &GoAppFile{Sha256: goAppSha256(built.File), ByteCount: int64(len(built.File)), GoVersion: built.GoVersion, BuiltAtMillis: self.parts.clock.Now().UnixMilli(),
 		Path: filePath, InVault: inVault, Version: goAppEvsWritten(result), Source: files, Areas: []string{}}
 	for _, module := range built.Modules {
-		if area, ok := strings.CutPrefix(module, goAppModulePrefix); ok && area != "rt" && !slices.Contains(file.Areas, area) {
+		if area, ok := strings.CutPrefix(module, goAppModulePrefix); ok && area != "rt" && area != "pipe" && !slices.Contains(file.Areas, area) {
 			file.Areas = append(file.Areas, area)
 		}
 	}
