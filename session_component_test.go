@@ -1,5 +1,7 @@
 //go:build !js && !ios_extension && !sidecar_http && !sidecar_page
 
+// DESIGN-COMPUTE §24.10's caps row, at the end of the component that runs it: its checks end with it.
+
 package sidecar
 
 import "testing"
