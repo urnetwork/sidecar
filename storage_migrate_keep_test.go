@@ -352,6 +352,63 @@ func TestStoreRemovalStandsUnderItsOwnNamingAlone(t *testing.T) {
 	}
 }
 
+// A removal that nobody has started goes at the first half of a person's naming of a device, whichever it is: its start
+// would be refused for as long as that half stands, and asking for it again would answer the same record. A second
+// designation that stood as it was asked for takes nothing back.
+func TestStoreRemovalNobodyStartedGoesAtANamingsFirstHalf(t *testing.T) {
+	for _, c := range []struct {
+		name          string
+		keeper        bool
+		before, since bool
+	}{
+		{name: "another device, before it was asked for", before: true},
+		{name: "another device, since", since: true},
+		{name: "the device that keeps the store, since", keeper: true, since: true},
+		{name: "nobody"},
+	} {
+		func() {
+			defer nameTestCase(t, c.name)()
+			across := newStorageAcrossTestNet(t)
+			net, held := across.net, across.store(across.holder)
+			named := net.device("another device", net.ownerMemberId)
+			net.admitDevice(net.owner, named, 0)
+			if c.keeper {
+				named = across.next
+			}
+			firstHalf := func() {
+				net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(named))
+			}
+			if c.before {
+				firstHalf()
+			}
+			asked, _ := net.log.State().StoreIndexer()
+			device := newStorageJoinTestDevice(t, net.networkId, across.next)
+			engine := newStorageMigrateDriverTestEngine(t)
+			migration := newStorageRemovalTest(across.holder.sidecarId, across.next.sidecarId)
+			migration.Source, migration.Destination, migration.StoreNamedAt = held, nil, 0
+			migration.Destinations[0].GenesisSha256 = held.GenesisSha256
+			migration.StoreProposedAt, migration.StoreProposedThrough = asked.At, net.log.State().Pin().GetVersion()
+			if err := engine.save(migration); err != nil {
+				t.Fatal(err)
+			}
+			if c.since {
+				firstHalf()
+			}
+			state := net.log.State()
+			if indexer, _ := state.StoreIndexer(); indexer.At != asked.At {
+				t.Fatalf("the store indexer after a first half is %+v", indexer)
+			}
+			standing, err := device.sidecar.standingStoreRemoval(engine, device.sidecar.currentIdentity(), held, state)
+			if err != nil || (standing == nil) != c.since {
+				t.Fatalf("what stands is %+v, %v", standing, err)
+			}
+			if recorded, err := engine.List(); err != nil || (len(recorded) == 0) != c.since {
+				t.Fatalf("%d moves are recorded, %v", len(recorded), err)
+			}
+		}()
+	}
+}
+
 // A daemon that starts again counts the devices a removal leaves before it can read their names: each keeps the name the
 // review had, a new name replaces it, and a device that joined since is named once its name is read.
 func TestStoreRemovalKeepsTheNamesItsReviewHad(t *testing.T) {

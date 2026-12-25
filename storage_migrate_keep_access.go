@@ -238,8 +238,10 @@ func (self *Sidecar) standingStoreRemoval(engine *StorageMigrationEngine, identi
 			standing = migration
 			continue
 		}
+		// a naming counts from its first half on, while the one before it still is the store indexer: the start would be
+		// refused for as long as that half stands, and asking for the removal again answers this same record
 		naming := migration.storeNaming()
-		designated := migration.StoreProposedAt < indexer.At && !(here && naming.stands(indexer))
+		designated := migration.StoreProposedAt < indexer.At && !(here && naming.stands(indexer)) || naming.namedSince(state)
 		if !named || designated || inUse.Mode != StorageModeNetwork || storageMigrateHolder(inUse) != storageMigrateHolder(migration.Source) {
 			if err := engine.withdrawMigration(migration); err != nil {
 				return nil, err
