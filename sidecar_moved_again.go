@@ -14,7 +14,8 @@
 //	base     a config writer asks before each base (movedAgainBeforeBase). One that would pass an end whose EvsMoved is
 //	         owed is held: up to MovedAgainHold where the writer's own loop makes it, up to MovedAgainSaveHold where a
 //	         person's change or a removal waits for it. A repo this device does not read holds the loop's alone. A base
-//	         goes on where nobody may sign or the store is an older one, which no wait would change
+//	         goes on where nobody may sign or the store is an older one, which no wait would change, and where a store
+//	         that is away hides only what nothing tells of.
 //	time     the repos an act or a base concerns are looked at together within MovedAgainWait, those that lose the most
 //	         likely first; what is owed is then signed for as long as the store answers
 
@@ -365,6 +366,10 @@ func (self *EvsClient) holdBaseMovedOwed(ctx context.Context, state *ConfigState
 	}
 	for _, ask := range asks {
 		repoId, owed, err := ask.repoId, ask.owed, ask.err
+		if err != nil && !adminGone(ask) {
+			// some device ended, and nothing tells that it signed here
+			continue
+		}
 		_, end := state.movedRowAdminsGone(repoId, nil)
 		if err == nil {
 			// a base that passed the end already leaves nothing to hold

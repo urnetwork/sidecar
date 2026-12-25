@@ -285,6 +285,34 @@ func TestAHoldBeginsAnewForALaterEnd(t *testing.T) {
 	}
 }
 
+// A store that is away holds no base because some device ended: only where who signed there, or an admin the repo's rows
+// name, is gone. Where it answers that the device signed there after this one's last look, the base is held.
+func TestAStoreThatIsAwayHoldsNoBaseForADeviceThatSignedNothing(t *testing.T) {
+	net := newTestConfigNet(t)
+	phone := net.admitAdmin("lost phone")
+	repoId := net.movedRepo(net.owner, "a repo moved in")
+	store := &testMovedAgainStore{repoId: repoId, signerId: net.owner.sidecarId, state: net.log.State, signErr: errTestMovedAgainAway}
+	client := store.client(net.owner.sidecarId)
+	now := time.UnixMilli(net.log.State().TimeMs())
+	if _, err := client.signMovedAgainPass(t.Context(), net.log.State(), net.owner.sidecarId, now, false); err != nil || store.lookCount != 1 {
+		t.Fatalf("the keeper's first look: %d looks, %v", store.lookCount, err)
+	}
+	net.revokeLost(net.owner, phone.sidecarId)
+	hold := func(own bool) error {
+		return client.holdBaseMovedOwed(t.Context(), net.log.State(), net.owner.sidecarId, own, now)
+	}
+	store.lookErr = errTestMovedAgainAway
+	for _, own := range []bool{false, true} {
+		if err := hold(own); err != nil {
+			t.Errorf("the loop's own %v: %v", own, err)
+		}
+	}
+	store.lookErr, store.signerId = nil, phone.sidecarId
+	if err := hold(false); !errors.Is(err, ErrConfigBaseMovedOwed) {
+		t.Errorf("a base goes on over what the lost phone signed: %v", err)
+	}
+}
+
 // A device that administers a repo by its member's role alone and signed there is named as leaving it, with the store
 // away, once this device has seen that it signed.
 func TestARepoIsNamedWhoseKnownSignerLeavesWhileItsStoreIsAway(t *testing.T) {
