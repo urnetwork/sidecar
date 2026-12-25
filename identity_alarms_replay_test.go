@@ -115,10 +115,12 @@ func TestARecoveryThatABaseFoldedAlarms(t *testing.T) {
 		if !listening {
 			device.sidecar.InstallAuthority(nil)
 		}
+		// the client's follower reads the log at a time of its own, so the device is off until api keeps the base alone
+		world.projection.endBefore(world.net.n + 1)
 		a := world.takesEffect()
 		world.net.fold(world.net.owner, a, 2)
 		world.publish()
-		world.projection.retainedFrom = world.net.n
+		world.projection.retainFrom(world.net.n)
 		testConfigRollbackFollow(t, device.client, nil)
 		if state := device.client.State(); state.n != world.net.n || state.OldestRetained().n != state.n {
 			t.Fatalf("the client starts at %d of %d", state.OldestRetained().n, world.net.n)

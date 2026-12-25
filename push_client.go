@@ -126,7 +126,8 @@ func (self *PushClient) Close() {
 	self.feed.close()
 }
 
-// Whether no durable topic is held in alarm: §8's inbound state fails closed while false (I-16).
+// Whether no durable topic is held in alarm (I-16). The state verified before the alarm stays in force, for §8's gates
+// too: nothing of a lower one is taken (§6.8).
 func (self *PushClient) Consistent() bool {
 	return self.feed.consistent()
 }

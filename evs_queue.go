@@ -10,6 +10,9 @@
 //	         (EVS_HOLDER_OFFLINE), the attempt it may have sent kept with it, or this device has yet to read its
 //	         network's log since it started (config_client_start_read.go); on Pro's and Team's hosted store, on an
 //	         island and on the holder itself nothing queues, and a caller hears every error as before
+//	taken    a device that takes the store over itself, whole, delivers to its own store what it made while another
+//	         device held it: the store kept its Genesis. Until the last of that is in, what it writes goes behind it
+//	         (EvsClient.queuesAt)
 //	record   queue/r/<seq> in the evs component's sealed store: its queue_id (an Id, which §16.5 shows as
 //	         `queued:<id>`), seq, kind, repo and ref, the writes with their bases, the effect key and the provenance its
 //	         push seals (agent, tainted, limited_use), the holder it waits for, and its SENT attempts as the git journal
@@ -535,7 +538,7 @@ func (self *EvsClient) checkQueuedSend(ctx context.Context) error {
 	if selected.owner != self.http || self.http.endpoint.Load() != selected.configured {
 		return errEvsQueueStoreChanged
 	}
-	if _, remote := self.cacheHolderOf(selected.endpoint); remote {
+	if self.queuesAt(selected.endpoint) {
 		return self.checkQueuedRevocations(ctx)
 	}
 	return nil
@@ -572,10 +575,9 @@ func (self *EvsClient) writeQueue() *evsQueue {
 	return queue
 }
 
-// Whether this client queues: its store another device holds (the file header's when row).
+// Whether this client queues (the file header's when row).
 func (self *EvsClient) queueApplies() bool {
-	_, ok := self.cacheHolder()
-	return ok
+	return self.queuesAt(self.http.currentEndpoint())
 }
 
 // Refuses what the cache or the queue would answer or take on a device that knows it is out.
@@ -586,8 +588,8 @@ func (self *EvsClient) checkNotOut() error {
 	return nil
 }
 
-// This client's queue where it queues, nil elsewhere: on Pro's and Team's hosted store, on an island and on the
-// holder, nothing is queued and nothing of the queue is read.
+// This client's queue where it queues, nil elsewhere: on Pro's and Team's hosted store, on an island and on a
+// holder that has delivered what it made before it held the store, nothing is queued and nothing of the queue is read.
 func (self *EvsClient) queueWhereHeld() *evsQueue {
 	if !self.queueApplies() {
 		return nil

@@ -405,6 +405,26 @@ func (self *recordEvsJournal) checkSource(source *evsCacheStoreRef) error {
 	return nil
 }
 
+// checkSource at the endpoint ctx is bound to, whose source is source: an attempt made while another device held the store
+// that this device holds itself now goes on here, a store that moved whole having kept its Genesis.
+func (self *RecordEvsStreams) checkJournal(ctx context.Context, journal *recordEvsJournal, source *evsCacheStoreRef) error {
+	err := journal.checkSource(source)
+	if err != nil && source == nil && journal.Source != nil && self.heldHere(ctx, *journal.Source) {
+		return nil
+	}
+	return err
+}
+
+// Whether the store ctx is bound to is this device's own and the one source names, which another device held then.
+func (self *RecordEvsStreams) heldHere(ctx context.Context, source evsCacheStoreRef) bool {
+	_, endpoint := self.client.http.withQueueEndpoint(ctx)
+	if _, own := self.client.ownHolderOf(endpoint); !own {
+		return false
+	}
+	held, err := self.client.queueSource(endpoint)
+	return err == nil && held.sameStore(source)
+}
+
 // A repo's journal directory, and a push id's prefix in it: <repo>/<push>.<saved ms>, so a listing finds a push id's
 // record and the records past JournalKeep.
 func recordEvsJournalPrefix(repoId Id, pushId *Id) string {
@@ -601,7 +621,7 @@ func (self *RecordEvsStreams) post(ctx context.Context, repoId Id, route string,
 	if err != nil {
 		return nil, err
 	}
-	if err := journal.checkSource(source); err != nil {
+	if err := self.checkJournal(ctx, journal, source); err != nil {
 		return nil, err
 	}
 	receipts, err := journal.receipts()

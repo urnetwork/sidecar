@@ -622,7 +622,7 @@ type evsHttp struct {
 	endpoint atomic.Pointer[evsHttpEndpoint]
 
 	stateLock sync.Mutex
-	// closed and dropped at each setEndpoint, made at the first endpointSwapped; nil while nothing waits
+	// closed and dropped at each setEndpoint, made at the first endpointUntilSwapped; nil while nothing waits
 	swapped chan struct{}
 	// the requests go through a browser's fetch, which answers one error for every loss (answerLost)
 	fetches bool
@@ -693,13 +693,14 @@ func (self *evsHttp) setEndpoint(endpoint StorageEndpoint) {
 	if !endpoint.PeerAuthenticated {
 		transport = wrapSidecarApiTransport(transport)
 	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	// under the lock with the close below, so endpointUntilSwapped never pairs the new endpoint with the old channel
 	self.endpoint.Store(&evsHttpEndpoint{
 		baseUrl: endpoint.Url, transport: transport, serviceToken: endpoint.Token, forgetServiceToken: endpoint.ForgetToken,
 		peerAuthenticated: endpoint.PeerAuthenticated, observeStoreMove: endpoint.observeStoreMove,
 		observeStoreStop: endpoint.observeStoreStop, following: following,
 	})
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
 	if self.swapped != nil {
 		close(self.swapped)
 		self.swapped = nil
@@ -709,12 +710,19 @@ func (self *evsHttp) setEndpoint(endpoint StorageEndpoint) {
 // A channel closed at the next setEndpoint. Taken before currentEndpoint is read, so a swap between the two is not
 // missed: the evs component follows the store's hints by it (evs_component.go).
 func (self *evsHttp) endpointSwapped() <-chan struct{} {
+	_, swapped := self.endpointUntilSwapped()
+	return swapped
+}
+
+// The endpoint an attempt takes now, and a channel closed at the setEndpoint that replaces it. The two are read together:
+// one that keeps something open by the endpoint, as the store's hints stream, is not told of the swap that brought it.
+func (self *evsHttp) endpointUntilSwapped() (*evsHttpEndpoint, <-chan struct{}) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.swapped == nil {
 		self.swapped = make(chan struct{})
 	}
-	return self.swapped
+	return self.currentEndpoint(), self.swapped
 }
 
 // The endpoint an attempt takes now.
