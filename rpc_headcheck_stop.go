@@ -275,8 +275,16 @@ func (self *HeadStopState) SealAllowed(groupId Id) error {
 	if self.state.withheld != nil {
 		return &HeadStopError{Cause: HeadStopWithheld, GroupId: groupId, Since: self.state.withheld.since}
 	}
-	if since := self.lastWitnessWithLock(); !now.Before(since.Add(bound)) {
+	since := self.lastWitnessWithLock()
+	elapsed := headStopElapsed(since, now)
+	if bound <= elapsed {
 		return &HeadStopError{Cause: HeadStopUnwitnessed, GroupId: groupId, Since: since}
+	}
+	if elapsed < 0 {
+		// the clock was set back past it: the run loop's next pass counts from now, and keeps that over a restart
+		self.changed.Update(func(count uint64) uint64 {
+			return count + 1
+		})
 	}
 	return nil
 }
@@ -551,12 +559,13 @@ func (self *HeadStopState) tick() time.Time {
 	changed := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		settled := self.settleTimesWithLock(now)
 		witnessAlarms, witnessNext, witnessWaits := self.witnessTickWithLock(now, myPinBytes)
 		revokerAlarms, revokerNext, revokerRound := self.revokerTickWithLock(now, myPinBytes)
 		alarms = append(witnessAlarms, revokerAlarms...)
 		requestRound = revokerRound
 		next = headStopEarliest(witnessNext, revokerNext)
-		if len(alarms) == 0 && !revokerRound && !witnessWaits {
+		if len(alarms) == 0 && !revokerRound && !witnessWaits && !settled {
 			return false
 		}
 		self.version += 1
