@@ -25,7 +25,7 @@ import (
 var (
 	// The container's repository has no origin in EVS that both ends may write.
 	errThreadContainerRemote = errors.New("this branch's origin is no repository in EVS that this device and the enclave can both write")
-	// The work is on no branch a merge can take.
+	// The work is on no branch a merge can take, in a container or in a folder of a device.
 	errThreadContainerBranch = errors.New("this work isn't on a branch of its own yet")
 	// EVS holds repositories, and no pull requests.
 	errThreadContainerPull = errors.New("a repository in EVS takes no pull request")
@@ -189,6 +189,11 @@ func (self *threadContainerBranch) settle(ctx context.Context, v *ThreadVersion,
 	}
 }
 
+// What a sheet says of work on no branch a merge can take: what to do first, and in which enclave or folder.
+func threadNeedsBranch(where string) string {
+	return fmt.Sprintf("Commit this on a branch of its own in %s, then finish that branch", where)
+}
+
 // Why a Finish of this container's work can't start now, in the person's words; "" where err is another's to say.
 func (self *threadContainerFiles) finishBlocked(err error) string {
 	name := strings.TrimSpace(HarnessSanitizeLine(self.name))
@@ -198,7 +203,7 @@ func (self *threadContainerFiles) finishBlocked(err error) string {
 	case errors.Is(err, errThreadContainerUnreachable):
 		return self.unreachable("finish")
 	case errors.Is(err, errThreadContainerBranch):
-		return fmt.Sprintf("Commit this on a branch of its own in %s, then finish that branch", name)
+		return threadNeedsBranch(name)
 	case errors.Is(err, errThreadContainerPull):
 		return fmt.Sprintf("A repository in EVS takes no pull request. Merge this into %s instead", EvsMainRefName)
 	case errors.Is(err, errThreadContainerRemote):

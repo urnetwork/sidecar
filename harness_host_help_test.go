@@ -146,9 +146,24 @@ func TestHarnessHostsHelpOnlyWhereItCounts(t *testing.T) {
 	}
 }
 
+// Runs a helper in a world of its own at the test's priority, so its code is
+// in memory. The first helper of a process otherwise reads that code from
+// the disk at the lowest I/O priority, behind whatever else reads there: on
+// a loaded device it took longer than a test waits, and no later one did.
+func loadTestHelper(t *testing.T) {
+	t.Helper()
+	_, agent, _, _ := newTestHelpWorld(t)
+	testHelpFiles(t, agent, "0123456789", "a.txt")
+	if got := agent.help(t.Context()); got != 10 {
+		t.Fatalf("a helper at the test's priority read %d bytes, want 10", got)
+	}
+	harnessPriorityWorker(harnessUtility, func() {})
+}
+
 // DUE-22. The helper runs while the model answers, and is gone before the
 // turn goes on.
 func TestHarnessHostsHelpWhileTheModelAnswers(t *testing.T) {
+	loadTestHelper(t)
 	world, agent, pool, sample := newTestHelpWorld(t)
 	testHelpFiles(t, agent, "0123456789", "a.txt")
 	release := make(chan struct{})

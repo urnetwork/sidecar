@@ -12,7 +12,8 @@
 //	          member's approval that came after it. One kept is a ledger row, so no restart and no later answer undoes it
 //	cancel    one on a request nobody decided yet closes it in the ledger too, where a log's is read again at each poll.
 //	          One that takes an approval away is kept before that approval, whether it was delivered after it or is in the
-//	          log alone: an approval is good for a use from the moment it is kept
+//	          log alone, and one that takes a kept approval away before the approval that would complete a set with it: an
+//	          approval is good for a use from the moment it is kept
 //	copy      an answer another member gave than the one this sidecar works for is filed, as signed, in that person's
 //	          vault with source observed, once: their other devices look there, find the request answered and drop its
 //	          card. An answer of the person's own is in that vault already. Only one the ledger kept is copied
@@ -93,11 +94,11 @@ func (self *ApprovalInbox) pollDelivered(ctx context.Context, approvalId Id) err
 	if len(answers) == 0 {
 		return nil
 	}
-	_, request, err := self.heldRequest(approvalId)
+	state, request, err := self.heldRequest(approvalId)
 	if err != nil || request == nil {
 		return err
 	}
-	before, rest, approvals, err := self.orderDelivered(request, answers)
+	before, rest, approvals, err := self.orderDelivered(state, request, answers)
 	if err != nil {
 		return err
 	}
@@ -126,9 +127,9 @@ func (self *ApprovalInbox) pollDelivered(ctx context.Context, approvalId Id) err
 }
 
 // Splits answers for their keeping: what comes before the approvals of a member request names, with every cancel that takes
-// one of those away, though it was delivered after it, and the rest from the first of them on. An approval is good for a use
-// as it is kept, and its waiters hear of it then.
-func (self *ApprovalInbox) orderDelivered(request *StoredApprovalRequest, answers []*ApprovalDeliveredAnswer) (before []*ApprovalDeliveredAnswer, rest []*ApprovalDeliveredAnswer, approvals []*StoredApprovalDecision, err error) {
+// one of those, or one state keeps already, away, though it was delivered after it, and the rest from the first of them on.
+// An approval is good for a use as it is kept, and its waiters hear of it then.
+func (self *ApprovalInbox) orderDelivered(state *ApprovalLedgerState, request *StoredApprovalRequest, answers []*ApprovalDeliveredAnswer) (before []*ApprovalDeliveredAnswer, rest []*ApprovalDeliveredAnswer, approvals []*StoredApprovalDecision, err error) {
 	first := len(answers)
 	for i, answer := range answers {
 		if answer.Cancel {
@@ -149,11 +150,18 @@ func (self *ApprovalInbox) orderDelivered(request *StoredApprovalRequest, answer
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	// answers may lack one kept already, as after a restart while the head that folded it does not read
+	taken := slices.Clone(approvals)
+	for _, keptSigned := range state.Decisions {
+		if kept, err := ParseStoredApprovalDecision(keptSigned); err == nil {
+			taken = append(taken, kept)
+		}
+	}
 	before = slices.Clone(answers[:first])
 	for _, answer := range answers[first:] {
 		signed := &bridge.Signed{}
 		if answer.Cancel && proto.Unmarshal(answer.StoredSigned, signed) == nil && approvalCancelNames(signed, request.ApprovalId()) &&
-			self.cancelTakes(signed, approvals, states) {
+			self.cancelTakes(signed, taken, states) {
 			before = append(before, answer)
 		} else {
 			rest = append(rest, answer)

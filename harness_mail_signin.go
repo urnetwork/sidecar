@@ -299,27 +299,6 @@ func (self *mailSignInMaskedCode) mask(text string) (string, bool) {
 	return builder.String(), true
 }
 
-// Whether text is a start of the code and no more: at least its first character, its characters in order whatever
-// spaces and punctuation stand between them, as mask reads the whole code.
-func (self *mailSignInMaskedCode) start(text string) bool {
-	code := []rune(mailCodeLower(self.code))
-	matched, separators := 0, 0
-	for _, r := range mailCodeLower(text) {
-		if !unicode.IsLetter(r) && !unicode.IsNumber(r) {
-			separators += 1
-			if matched == 0 || mailSignInRules.CodeSeparatorMaxCharacterCount < separators {
-				return false
-			}
-			continue
-		}
-		if matched == len(code) || r != code[matched] {
-			return false
-		}
-		matched, separators = matched+1, 0
-	}
-	return 0 < matched && matched < len(code)
-}
-
 // What one sign-in message carries, masked wherever what the withholding keeps of that message repeats it (see the file
 // header's withhold row): each code, and each link whole, without its scheme, and as HTML writes it. One message's
 // withholding makes and drops it; it holds nothing of any other message.

@@ -78,7 +78,12 @@ func searchMailDisplay(subject string, code string, address string, snippet stri
 	mask.output = &text
 	mask.write([]byte(snippet))
 	mask.finish()
-	return &SearchDisplay{Address: address, Snippet: snippet, matchSnippet: text.String(), matchAddress: string(mask.header([]byte(address)))}
+	match := text.String()
+	if cut := mailSignInRules.mailCodeCutStart(subject, snippet, mask.codes); cut < len(match) {
+		// the first digits of a code the snippet's cap cut, which the writer masked with the rest of it
+		match = match[:cut] + strings.Repeat(" ", len(match)-cut)
+	}
+	return &SearchDisplay{Address: address, Snippet: snippet, matchSnippet: match, matchAddress: string(mask.header([]byte(address)))}
 }
 
 // A host's display fields beyond the row. Implementations are safe for concurrent use.
