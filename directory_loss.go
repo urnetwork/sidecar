@@ -14,7 +14,8 @@
 //	        alarms where the next sync's fails too, so no stream wound back stays unsaid for as long as evs answers so.
 //	        A sync that alarmed over a failed look goes on with the other streams, and the next looks again
 //	reader  the directory's reader has the losses the copy went on from, and the binding's word on any other, for the
-//	        gaps they left in its writers' chains (record_reader_loss.go)
+//	        gaps they left in its writers' chains (record_reader_loss.go). A phone's view reads a copy of its own from the
+//	        start each time it opens, so its reader has that word alone, of the binding its phone reads by
 
 package sidecar
 
@@ -136,6 +137,14 @@ func (self *DirectoryClient) takeLosses(ctx context.Context, cards DirectoryCard
 	return true, nil
 }
 
+// The binding the reader asks of a gap: this client's, or a view's phone's.
+func (self *DirectoryClient) readerLossCards() DirectoryCards {
+	if self.lossCards != nil {
+		return self.lossCards()
+	}
+	return self.boundCards()
+}
+
 // The reader's losses: those this copy went on from.
 func (self directoryReaderStreams) StreamLosses(ctx context.Context, repoId Id) ([]*RecordStreamLoss, error) {
 	losses := []*RecordStreamLoss{}
@@ -147,7 +156,7 @@ func (self directoryReaderStreams) StreamLosses(ctx context.Context, repoId Id) 
 
 // The binding's word, for a copy whose streams state no ref.
 func (self directoryReaderStreams) StreamRefId(ctx context.Context, repoId Id, streamId Id) (Id, bool, error) {
-	if binding, ok := self.client.boundCards().(DirectoryLossCards); ok {
+	if binding, ok := self.client.readerLossCards().(DirectoryLossCards); ok {
 		return binding.StreamRefId(ctx, repoId, streamId)
 	}
 	return Id{}, false, nil
@@ -155,7 +164,7 @@ func (self directoryReaderStreams) StreamRefId(ctx context.Context, repoId Id, s
 
 // The binding's word.
 func (self directoryReaderStreams) StreamCuts(ctx context.Context, repoId Id, refIds []Id) ([]*RecordStreamLoss, error) {
-	if binding, ok := self.client.boundCards().(DirectoryLossCards); ok {
+	if binding, ok := self.client.readerLossCards().(DirectoryLossCards); ok {
 		return binding.StreamCuts(ctx, repoId, refIds)
 	}
 	return nil, nil
