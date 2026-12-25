@@ -38,7 +38,7 @@ func newTestDaemonDevicesWorld(t *testing.T) *testDaemonDevicesWorld {
 func newTestDaemonDevicesWorldOn(t *testing.T, net *testEnclaveNet) *testDaemonDevicesWorld {
 	t.Helper()
 	core := testRemoteHarnessControllerOn(t, net)
-	core.settings = DefaultSidecarSettings()
+	core.settings = testDefaultSettings()
 	core.networkId = &net.networkId
 	world := &testDaemonDevicesWorld{core: core, net: net, desktop: net.admitRemoteHarnessDevice("desktop"), answers: true}
 	if net.log.State().AuthFeatureOn(AuthFeatureEnclaves) {

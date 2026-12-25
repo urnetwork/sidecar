@@ -16,7 +16,7 @@ import (
 // and long after one it took.
 func TestAJoinIsDueLaterWithEachPostThatApiDoesNotTake(t *testing.T) {
 	clock := newTestEnvelopeClock()
-	settings := DefaultSidecarSettings()
+	settings := testDefaultSettings()
 	sidecar := &Sidecar{clock: clock, settings: settings}
 	at := clock.Now().UnixMilli()
 	missed, taken := &sidecarMemberAsk{TriedAtMs: at}, &sidecarMemberAsk{TriedAtMs: at, SentAtMs: at}

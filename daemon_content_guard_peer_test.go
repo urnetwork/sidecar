@@ -25,7 +25,7 @@ func TestDaemonCallerThatEndedGetsNoGatewayToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	network := testNetworkId
-	sidecar := &Sidecar{settings: DefaultSidecarSettings(), networkId: &network}
+	sidecar := &Sidecar{settings: testDefaultSettings(), networkId: &network}
 	sidecar.instance, _, _ = newTestRunStoreOn(t, NewSidecarMemoryBackend())
 	world := &testDaemonPeerWorld{started: startTestDaemon(t, nil)}
 	if err := world.started.daemon.AddSidecar(network, sidecar); err != nil {
