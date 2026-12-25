@@ -347,7 +347,7 @@ type sidecarEgressOnlyExit struct {
 	until    time.Time
 }
 
-// Notes that a session avoiding clientId found no other exit, for EgressOnlyExitKeepTimeout.
+// Notes that a session avoiding clientId alone waited for another exit and none answered, for EgressOnlyExitKeepTimeout.
 func (self *SidecarEgress) foundOnly(country string, clientId Id) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -357,12 +357,16 @@ func (self *SidecarEgress) foundOnly(country string, clientId Id) {
 	self.onlyExits[country] = sidecarEgressOnlyExit{clientId: clientId, until: self.clock.Now().Add(self.settings.EgressOnlyExitKeepTimeout)}
 }
 
-// Whether avoiding these exits was just seen to leave none to open.
-func (self *SidecarEgress) onlyExit(country string, avoid []Id) bool {
+// avoid without the exit just seen to be the country's only one: another would be waited for in vain, as the last
+// session's was.
+func (self *SidecarEgress) withoutOnlyExit(country string, avoid []Id) []Id {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	only, ok := self.onlyExits[country]
-	return ok && slices.Contains(avoid, only.clientId) && self.clock.Now().Before(only.until)
+	if !ok || !self.clock.Now().Before(only.until) {
+		return avoid
+	}
+	return slices.DeleteFunc(avoid, func(clientId Id) bool { return clientId == only.clientId })
 }
 
 // The network's checks, then the window for mode.
@@ -413,9 +417,8 @@ func (self *SidecarEgress) open(ctx context.Context, mode AclComputeEgress, args
 			avoid = append(avoid, *last)
 		}
 	}
-	if len(exclude) == 0 && self.onlyExit(args.Country, avoid) {
-		// another one would be waited for in vain, as the last session's was
-		avoid = nil
+	if len(exclude) == 0 {
+		avoid = self.withoutOnlyExit(args.Country, avoid)
 	}
 	openAuto := func(exclude []Id) (*sidecarEgressWindow, error) {
 		linkArgs := &SidecarEgressLinkArgs{Exclude: exclude, Country: args.Country}
@@ -429,12 +432,11 @@ func (self *SidecarEgress) open(ctx context.Context, mode AclComputeEgress, args
 		})
 	}
 	window, err := openAuto(slices.Concat(exclude, avoid))
+	waited := false
 	if err != nil && 0 < len(avoid) && ctx.Err() == nil && self.ctx.Err() == nil {
 		// no other exit opened: the avoided one is left by after all
+		waited = SidecarEgressCodeOf(err) == SidecarEgressCodeTimeout
 		window, err = openAuto(exclude)
-		if err == nil && len(exclude) == 0 && slices.Contains(avoid, window.clientId) {
-			self.foundOnly(args.Country, window.clientId)
-		}
 	}
 	if err != nil {
 		return nil, err
@@ -445,6 +447,10 @@ func (self *SidecarEgress) open(ctx context.Context, mode AclComputeEgress, args
 	}
 	if args.ClientId == nil {
 		self.chose(args.Country, window.clientId)
+	}
+	if waited && len(exclude) == 0 && len(avoid) == 1 && avoid[0] == window.clientId {
+		// a link that failed at once says nothing of the exits there are, and cost no wait to spare the next session
+		self.foundOnly(args.Country, window.clientId)
 	}
 	session.window = window
 	return session, nil
