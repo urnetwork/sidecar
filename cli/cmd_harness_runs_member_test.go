@@ -15,7 +15,6 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // Every call on the network a person named goes there and nowhere else: a daemon that hosts another one refuses it,
@@ -62,9 +61,7 @@ func TestUrHarnessAsksEveryHostedNetworkForItsCallersHarness(t *testing.T) {
 	ctx, cancel := context.WithTimeout(member.world.ctx, urTestTimeout)
 	defer cancel()
 	network := member.running.Identity().NetworkId.String()
-	net := sidecartest.NewNet(ctx, nil)
-	t.Cleanup(net.Close)
-	other, err := net.AddSidecarIn("agent", sidecar.NewId(), nil)
+	other, err := member.world.net.AddSidecarIn("agent", sidecar.NewId(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
