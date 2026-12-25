@@ -1978,7 +1978,8 @@ names       <net>: a label or alias (§12's ResolveNetworkLabel); <repo>: a disp
             repo, or id:<repo_id>; the first use creates an implicit mount under <state>, with no listener
 fresh       a git session, over git-remote-ur or a mount's own http or ssh front, begins with the refs it follows and
             those the store lists as moved since replayed, so another device's new branch is there with no hint; a
-            front that cannot read the store serves what the device last read, and ssh says so
+            front that cannot read the store serves what the device last read, and ssh says so; on a device that knows it is
+            out of the network it serves nothing then, as git-remote-ur does, and says why
 first key   a device given a repo a moment ago holds no key of it until another device delivers one, seconds after
             the log says so (§10): ur mount add and a git session wait for it, FirstKeyTimeout (20 s) at most, and
             past that say what they wait for; the mount replays by itself once the key comes. A chat a person starts
