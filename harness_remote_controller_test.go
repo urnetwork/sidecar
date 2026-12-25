@@ -123,10 +123,10 @@ func TestRemoteHarnessesListMergesEnclavesAndDevices(t *testing.T) {
 	if _, err := core.AttachRemoteHarness(t.Context(), "enclave:studio", NewId()); !errors.Is(err, ErrRemoteHarnessUnavailable) || opened != 0 {
 		t.Fatal("opened a denied target", err)
 	}
-	// With the enclaves' settings out of reach the devices are listed alone. An enclave that is asked for by its name is not
+	// With the enclaves' settings out of reach the devices are listed alone, and the list says so. An enclave that is asked for by its name is not
 	// refused then: a view of one waits for it.
 	unread = true
-	if list, err := core.RemoteHarnessList(t.Context()); err != nil || len(list.Harnesses) != 2 {
+	if list, err := core.RemoteHarnessList(t.Context()); err != nil || len(list.Harnesses) != 2 || !slices.Contains(list.NotBuilt, "enclaves") {
 		t.Fatalf("the list without the enclaves' settings: %+v, %v", list, err)
 	}
 	if _, err := core.AttachRemoteHarness(t.Context(), "enclave:studio", NewId()); err == nil || harnessSessionRefused(err) || opened != 0 {
