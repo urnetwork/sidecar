@@ -363,7 +363,9 @@ func TestHostLogoutOnARefusedStartEndsTheGeneration(t *testing.T) {
 	}
 	platform := newTestRefusingSidecarPlatform(connect.AuthorizationCloseRevoked)
 	sidecar := newTokenSourceTestSidecarOn(t, source, instance, enrollment, platform)
-	status := awaitSidecarStatus(t, sidecar, atStatus(SidecarStateUnenrolled, 1))
+	// until the start, an enrolled sidecar reads as Unenrolled at the generation it is about to run, for no reason
+	ended := atStatus(SidecarStateUnenrolled, 1)
+	status := awaitSidecarStatus(t, sidecar, func(status SidecarStatus) bool { return ended(status) && status.Reason != "" })
 	if status.Reason != SidecarReasonSessionEnded {
 		t.Errorf("reason %q", status.Reason)
 	}
