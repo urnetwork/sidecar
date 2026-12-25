@@ -91,7 +91,8 @@ func newTestGoneCallerGuard(t *testing.T, kinds map[Id]protocol.RepoKind) (*daem
 		t.Skipf("this system names no process: %v", err)
 	}
 	network := testNetworkId
-	sidecar := &Sidecar{settings: testDefaultSettings(), networkId: &network}
+	// the run is the program's above this one, which testDefaultSettings' ancestry leaves out
+	sidecar := &Sidecar{settings: DefaultSidecarSettings(), networkId: &network}
 	sidecar.instance, _, _ = newTestRunStoreOn(t, NewSidecarMemoryBackend())
 	runs, err := sidecar.Runs()
 	if err != nil {
