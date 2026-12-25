@@ -77,11 +77,15 @@ func TestGoAppTableGivesNothingOfThePersons(t *testing.T) {
 		if (row.tier == goAppTierWrite || row.tier == goAppTierOutward || row.area != goAppAreaDevice) && !needed {
 			t.Errorf("%s.%s needs nothing", row.area, row.name)
 		}
-		if tool, ok := goAppAgentTools[row.area+"."+row.name]; row.need != goAppNeedNothing && (!ok || tool == "") {
+		tool := goAppAgentTools[row.area+"."+row.name]
+		if row.need != goAppNeedNothing && !row.personOnly && tool == "" {
 			t.Errorf("%s.%s has no tool of the agents' that stands for it", row.area, row.name)
 		}
+		if row.personOnly && tool != "" {
+			t.Errorf("%s.%s is the person's only, and %s stands for it", row.area, row.name, tool)
+		}
 	}
-	if got := slices.Sorted(maps.Keys(areas)); !slices.Equal(got, []string{"device", "evs", "mail", "tls"}) {
+	if got := slices.Sorted(maps.Keys(areas)); !slices.Equal(got, []string{"device", "evs", "mail", "net", "tls"}) {
 		t.Errorf("the areas are %v", got)
 	}
 }

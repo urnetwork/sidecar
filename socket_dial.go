@@ -91,6 +91,8 @@ type SocketDialSettings struct {
 	AffinityKey []byte
 	// How long each ticket's open waits for its listener's accept, Hello included.
 	AcceptTimeout time.Duration
+	// The Go app that dials an application name, which the listener's side is told (socket_go_app.go); nil for none.
+	GoApp *SocketGoApp
 }
 
 // What a dialer opens streams through: §6's dispatcher (subprotocolSocketOpener), or a test's pipe.
@@ -401,9 +403,14 @@ func (self *socketDialer) attempt(ctx context.Context, target *socketDialTarget,
 		}
 	}
 
+	metadata, err := settings.GoApp.metadata()
+	if err != nil {
+		return &socketAttempt{kind: socketAttemptRefused}
+	}
 	stream, err := self.opener.open(attemptCtx, listenerClientId, &StreamOpenRequest{
-		Target: target.streamTarget,
-		Ticket: findTicket.Ticket,
+		Target:   target.streamTarget,
+		Metadata: metadata,
+		Ticket:   findTicket.Ticket,
 	})
 	return self.openAttempt(ctx, attemptCtx, stream, err, target, listenerClientId, ticket)
 }
