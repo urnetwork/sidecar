@@ -102,6 +102,9 @@ var goAppAudiences = []string{TlsPublishAudienceMembers, TlsPublishAudienceMembe
 
 // See goAppNetwork. Each audience is held to the rules as the approval itself will be.
 func (self *goAppSidecarNetwork) publishChoices(ctx context.Context, name string) (string, []string, time.Duration, error) {
+	if sidecarEnrolledPageLeg {
+		return "", nil, 0, ErrTlsComponentAbsent
+	}
 	publisher, err := self.sidecar.tlsPublisher()
 	if err != nil {
 		return "", nil, 0, err

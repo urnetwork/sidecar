@@ -114,7 +114,7 @@ func (self *testStorageMover) Others(ctx context.Context) (others []StorageTeamD
 	return
 }
 
-func (self *testStorageMover) GoOnWithout(ctx context.Context, migrationId Id, leave []Id) error {
+func (self *testStorageMover) goOnWithout(ctx context.Context, migrationId Id, leave []Id) error {
 	self.act(ctx, "go_on_without")
 	if self.left != nil && !new(storageWithoutRecord).takesIn(self.left, leave) {
 		return self.left
@@ -212,7 +212,7 @@ func newTestStorageMoves(t *testing.T, ctx context.Context) (*StorageMoves, *tes
 	served := &testStorageMoveServers{answer: &StorageServedMoves{Log: StorageServedLogHosted, Files: StorageServedFilesGo}}
 	mover := &testStorageMover{engine: engine}
 	moves := running.StorageMoves()
-	moves.mover = mover
+	moves.mover, moves.goOnWithout = mover, mover.goOnWithout
 	moves.served, moves.report = served.read, served.report
 	moves.inFront = func() bool { return true }
 	moves.metered = func() bool { return false }
@@ -517,6 +517,27 @@ func TestGoingOnWithoutADeviceIsThePersonsAct(t *testing.T) {
 		synctest.Wait()
 		if asked := served.askedCount(); asked != 2 {
 			t.Errorf("asked %d times", asked)
+		}
+	})
+}
+
+// A program without a mover, as ur.io's page, goes on without a device too. It starts no move.
+func TestWithoutAMoverADeviceIsStillGoneOnWithout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		moves, mover, served := newTestStorageMoves(t, ctx)
+		moves.mover = nil
+		served.set(func() { served.answer = &StorageServedMoves{Log: StorageServedLogDevices, LogDeviceName: "NAS"} })
+		look, err := moves.Look(t.Context())
+		if err != nil || look == nil || look.Blocked != StorageMoveBlockedDevice || look.BlockedName != "NAS" {
+			t.Fatalf("%+v, %v", look, err)
+		}
+		if _, err := moves.Start(t.Context(), look.MigrationId, SidecarActConfirmed, mover.check); err == nil {
+			t.Error("a move started")
+		}
+		if err := moves.GoOnWithout(t.Context(), NewId(), SidecarActConfirmed, mover.check); err != nil || mover.checked != 1 {
+			t.Errorf("%v, checked %d times", err, mover.checked)
 		}
 	})
 }

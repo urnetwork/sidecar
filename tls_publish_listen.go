@@ -33,6 +33,9 @@ func (self *TlsPublishedListener) Close() error {
 // made again after the decision carries on. granted runs once the grant stands and before the name opens, and an error
 // of it opens nothing; nil for none. settings' Target is empty.
 func (self *Sidecar) PublishTlsListen(ctx context.Context, settings *TlsPublishSettings, granted func() error) (*TlsPublishedListener, *TlsPublishResult, error) {
+	if sidecarEnrolledPageLeg {
+		return nil, nil, ErrTlsComponentAbsent
+	}
 	publisher, err := self.tlsPublisher()
 	if err != nil {
 		return nil, nil, err
@@ -97,6 +100,9 @@ func (self *tlsPublisher) release(name string, endpoint tlsPublishEndpoint) {
 // Ends the grant that a publish of this device's activated, as its subject's own filing, whether the name is served now
 // or not.
 func (self *Sidecar) EndTlsPublishGrant(ctx context.Context, grantId []byte) error {
+	if sidecarEnrolledPageLeg {
+		return ErrTlsComponentAbsent
+	}
 	publisher, err := self.tlsPublisher()
 	if err != nil {
 		return err

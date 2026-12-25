@@ -637,8 +637,12 @@ func (self *TlsComponent) CtWatchStatus() TlsCtWatchStatus {
 	return self.ctWatch.Status()
 }
 
-// The Sidecar's tls component, nil when it runs none.
+// The Sidecar's tls component, nil when it runs none. ur.io's page runs none: it listens for mail alone (D-SOCK-18), with the
+// receiver's own key. Said here too, so that its program leaves out what publishes names and serves them.
 func (self *Sidecar) tlsComponent() *TlsComponent {
+	if sidecarEnrolledPageLeg {
+		return nil
+	}
 	leg, ok := self.leg.(*sidecarConnectLeg)
 	if !ok {
 		return nil

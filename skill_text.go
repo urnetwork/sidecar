@@ -140,7 +140,7 @@ func SkillTextForSet(profile SkillProfile, set []*SidecarSkill) (string, error) 
 			lines = append(lines, section.lines...)
 		}
 	}
-	for _, skill := range sidecarSkills {
+	for _, skill := range sidecarSkills() {
 		if skill.Name == SkillName || !slices.ContainsFunc(set, func(entry *SidecarSkill) bool {
 			return entry != nil && entry.Name == skill.Name
 		}) {

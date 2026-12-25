@@ -60,8 +60,11 @@ type ConnectLoopback struct {
 	closed    bool
 }
 
-// A loopback for service's redirect, listening at once; Close ends it.
+// A loopback for service's redirect, listening at once; Close ends it. Refused in ur.io's page, which no redirect reaches so.
 func NewConnectLoopback(service string, settings *OauthSettings) (*ConnectLoopback, error) {
+	if sidecarEnrolledPageLeg {
+		return nil, errors.New("connect loopback: a page has none")
+	}
 	if settings == nil {
 		settings = DefaultOauthSettings()
 	}

@@ -14,8 +14,8 @@ import (
 func testAllEmbeddedSkillSettings() *SidecarSettings {
 	settings := DefaultSidecarSettings()
 	settings.Support.ServiceEnabled = true
-	settings.Skill.Installed = make([]string, 0, len(sidecarSkills))
-	for _, skill := range sidecarSkills {
+	settings.Skill.Installed = make([]string, 0, len(sidecarSkills()))
+	for _, skill := range sidecarSkills() {
 		settings.Skill.Installed = append(settings.Skill.Installed, skill.Name)
 	}
 	return settings
@@ -60,7 +60,10 @@ func TestSkillSetIsTheDesigns(t *testing.T) {
 	if !maps.Equal(settings.Skill.WordCounts, wordCounts) {
 		t.Errorf("configured word counts %v differ from §20.9 %v", settings.Skill.WordCounts, wordCounts)
 	}
-	if got := testSkillNames(SkillSet(settings)); !slices.Equal(got, ordered) || len(got) != len(sidecarSkills) {
+	if len(wordCounts) != len(sidecarSkills()) {
+		t.Errorf("%d word counts for %d skills: a teacher's skill could take the name of one without", len(wordCounts), len(sidecarSkills()))
+	}
+	if got := testSkillNames(SkillSet(settings)); !slices.Equal(got, ordered) || len(got) != len(sidecarSkills()) {
 		t.Errorf("embedded skill order %v differs from §20.9 %v", got, ordered)
 	}
 	if settings.Skill.DescriptionCharCount != 300 || settings.Skill.TextBodyByteCount != 8000 {
