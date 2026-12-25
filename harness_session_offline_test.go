@@ -668,6 +668,44 @@ func TestSessionParkedActionWaitsForTheClaim(t *testing.T) {
 	}
 }
 
+// The app ends as a parked action is approved: the call ends unrun, though this device still has its claim, and doesn't ask for the claim
+// over and over until its agent is closed.
+func TestSessionParkedActionEndsAsTheAppEnds(t *testing.T) {
+	approval := newHarnessApprovalWorld(t, nil)
+	request := approval.request(t)
+	spec := harnessTestSpec(&harnessTestOutwardTool{harnessTestTool: &harnessTestTool{name: "held", tier: HarnessToolTierOutward,
+		outward: func(*HarnessCall, []byte) (*HarnessAuthorizeRequest, error) { return request, nil }}}, false, HarnessProfileLocal)
+	session, world, agent := newTestOfflineAgent(t, approval, map[string]*HarnessToolSpec{spec.Name: spec})
+	log := harnessCollect(t, agent)
+	world.router.script(harnessToolsCall([3]string{"send", spec.Name, "{}"}), harnessTextCall("Waiting."))
+	harnessPromptIdle(t, agent, "Send a note.")
+	parked := log.until(t, HarnessEventCallParked)
+	view := parked[len(parked)-1].ParkedCall()
+	log.until(t, HarnessEventAgentSettled)
+
+	session.first.seal()
+	approval.approvals.decide(view.ApprovalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusApproved)
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		agent.parkedWorkers.Wait()
+	}()
+	evsTestAwait(t, "the end of the call", func() bool {
+		select {
+		case <-ended:
+			return true
+		default:
+			return false
+		}
+	})
+	if !agent.lease.live() || agent.isClosed() {
+		t.Fatal("the claim or the agent ended first, so this tests nothing")
+	}
+	if _, reserves := approval.gate.counts(); reserves != 0 || approval.effect.count() != 0 {
+		t.Fatalf("%d reserves, %d effects", reserves, approval.effect.count())
+	}
+}
+
 // What a device wrote while it was cut off is judged by the network's log and never by the device: the entry comes in as long as the
 // log lets the device write when it is sent, whichever head the device wrote it under. Of one that was revoked meanwhile nothing does.
 func TestSessionEntriesAfterTheDeviceWasRevoked(t *testing.T) {

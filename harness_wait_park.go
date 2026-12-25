@@ -644,13 +644,14 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 		// Remaking bypasses invokeCall. The approval and the invocation keys cannot
 		// prove a suspended device still holds the session after another device took over.
 		stopped = entry.agent.sessionResumes(ctx, entry)
-		if !isHeld || !errors.Is(stopped, ErrSessionActionWaits) || !self.harness.clock.Now().Before(entry.view.Expires) {
+		if !isHeld || !errors.Is(stopped, ErrSessionActionWaits) || !entry.agent.lease.admitsWork() || !self.harness.clock.Now().Before(entry.view.Expires) {
 			break
 		}
 		// the network went while the call waited for its keys: others may have them until it is back
 		release()
 	}
-	if stopped != nil && (ctx.Err() != nil || !entry.agent.lease.open()) {
+	if stopped != nil && (ctx.Err() != nil || !entry.agent.lease.admitsWork()) {
+		// the session is lost, or the app ends: the call ends with it, unrun
 		return true
 	}
 	if !self.harness.clock.Now().Before(entry.view.Expires) {
