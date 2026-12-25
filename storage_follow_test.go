@@ -12,10 +12,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -111,7 +113,7 @@ func (self *storageFollowTestStore) ServeHTTP(w http.ResponseWriter, request *ht
 			return
 		}
 		refusal, _ := proto.Marshal(&protocol.EvsRefusalReply{Code: code})
-		w.WriteHeader(http.StatusConflict)
+		w.WriteHeader(evsRefusalStatuses[code])
 		w.Write(refusal)
 		return
 	}
@@ -429,6 +431,142 @@ func TestStorageFollowWritesNoKeysOnTheHostedStoresEarlierWord(t *testing.T) {
 	}
 }
 
+// The app has just started, and the hosted evs cannot be asked yet where a group's repo is: the hosted gkm's 403, which it
+// gives for the group of any repo it does not hold, is not handed on as a refusal of this device. An evs that refuses for now
+// is waited out as gkm is, by its own status and time.
+func TestStorageFollowTakesNoRefusalOfKeysWhereItCouldNotAsk(t *testing.T) {
+	world := newStorageFollowTestWorld(t)
+	repoId, groupId := NewId(), NewId()
+	world.keys.SetRepoScopes([]GkmRepoScope{{RepoId: repoId, Role: GkmScopeRoleAdmin}})
+	yes, no := true, false
+	world.hosted.gkm = storageFollowTestGkm("hosted", repoId, groupId, &no, &no)
+	world.left.gkm = storageFollowTestGkm("left", repoId, groupId, &yes, &yes)
+	commit := func() error {
+		return world.keys.CommitEpoch(t.Context(), repoId, groupId, 1, &protocol.GkmEpochRequest{})
+	}
+	away := errors.New("the hosted store does not answer")
+	world.serve(repoId, away)
+	if err := commit(); !errors.Is(err, away) || !gkmUnreachable(t.Context(), err) {
+		t.Fatalf("the first commit, the hosted store not to be asked: %v", err)
+	}
+	world.serve(repoId, &EvsError{Status: http.StatusServiceUnavailable, Code: protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE, RetryAfter: 1500 * time.Millisecond})
+	if refused, ok := GkmErrorOf(commit()); !ok || refused.Status != http.StatusServiceUnavailable || refused.RetryAfter != 2*time.Second {
+		t.Fatalf("a commit while the hosted store answers 503: %v", refused)
+	}
+	if calls := append(world.left.took(), world.hosted.took()...); len(calls) != 0 {
+		t.Fatalf("calls went out with nobody to say where the repo is: %v", calls)
+	}
+}
+
+// A repo that comes to the hosted store in the middle of a call, after that store said that it is not there: the call is
+// answered by the store that has it, body and all, and does not say that the repo is not there.
+func TestStorageFollowAnswersACallThatARepoMovedUnder(t *testing.T) {
+	const served = protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED
+	for _, beforeAsk := range []bool{true, false} {
+		world := newStorageFollowTestWorld(t)
+		repoId := NewId()
+		path := "/evs/v1/repos/" + evsUrlId(repoId)
+		world.left.set(path, served)
+		moves := func() {
+			world.hosted.set(path, served)
+			world.left.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED)
+		}
+		transport := world.client.Transport.(*storageFollowTransport)
+		transport.serves = func(*Sidecar, context.Context, Id) (bool, error) {
+			// the repo comes before the ask, or right after its answer
+			serves := beforeAsk
+			moves()
+			return serves, nil
+		}
+		status, answer, err := world.call(t, http.MethodPost, path+"/push", "what is written")
+		if err != nil || status != http.StatusOK || answer != "hosted" {
+			t.Fatalf("a repo that came before the ask %t: %d %q, %v", beforeAsk, status, answer, err)
+		}
+		world.hosted.stateLock.Lock()
+		if bodies := world.hosted.bodies; len(bodies) != 2 || bodies[1] != "what is written" {
+			t.Errorf("a repo that came before the ask %t: the hosted store was sent %q", beforeAsk, bodies)
+		}
+		world.hosted.stateLock.Unlock()
+	}
+}
+
+// A holder at its cap or with no room left refuses a write to a repo that it holds: that is the call's answer, and not that
+// the repo is not there.
+func TestStorageFollowSaysThatItsHolderIsFull(t *testing.T) {
+	world := newStorageFollowTestWorld(t)
+	named, unnamed := "/evs/v1/repos/"+evsUrlId(world.named(t, newTestConfigNet(t))), "/evs/v1/repos/"+evsUrlId(NewId())
+	full := func(path string) {
+		t.Helper()
+		world.left.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT)
+		status, answer, err := world.call(t, http.MethodPost, path+"/push", "what is written")
+		reply := &protocol.EvsRefusalReply{}
+		if err != nil || status != http.StatusForbidden || proto.Unmarshal([]byte(answer), reply) != nil ||
+			reply.GetCode() != protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT {
+			t.Fatalf("a write to a holder that is full: %d %v, %v", status, reply.GetCode(), err)
+		}
+	}
+	full(named)
+	full(unnamed)
+	world.hosted.took()
+	full(unnamed)
+	if calls := world.hosted.took(); len(calls) != 0 {
+		t.Fatalf("the hosted store was sent the write again: %v", calls)
+	}
+	// one that has no right there may have it in the hosted store
+	world.left.set(unnamed, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+	if status, _, err := world.call(t, http.MethodPost, unnamed+"/push", "what is written"); err != nil || status != http.StatusNotFound {
+		t.Fatalf("a write the holder refuses to this device: %d, %v", status, err)
+	}
+}
+
+// A hosted store that answers 503 is asked once ahead of each try of a call: the call's own tries wait it out, and an ask
+// with tries of its own took the time of the one it was made for.
+func TestStorageFollowAsksAStoreThatIsBusyOnce(t *testing.T) {
+	world := newStorageFollowTestWorld(t)
+	device := world.device
+	path := "/evs/v1/repos/" + evsUrlId(NewId())
+	world.left.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED)
+	busy, asked := false, 0
+	hosted := evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if busy {
+			return syntheticResponse(request, http.StatusServiceUnavailable, "", nil), nil
+		}
+		return world.hosted.RoundTrip(request)
+	})
+	device.settings.Evs.ReadRetryWait = 0
+	device.sidecarApi = newTestSidecarApi(t, &scriptedApiTransport{answer: func(request *http.Request, body []byte) (*http.Response, error) {
+		if strings.Contains(request.URL.Path, "/evs/v1/") {
+			asked += 1
+			return hosted.RoundTrip(request)
+		}
+		form, err := url.ParseQuery(string(body))
+		if err != nil {
+			return nil, err
+		}
+		return syntheticResponse(request, http.StatusOK, fmt.Sprintf(`{"access_token":"synthetic-service-token","expires_in":900,"scope":%q}`, form.Get("scope")), nil), nil
+	}})
+	installTestDpopSigner(t, device.sidecarApi)
+	device.applyTransition(sidecarTransition{to: SidecarStateUnenrolled})
+	device.applyTransition(sidecarTransition{to: SidecarStateOffline, generation: 1})
+	handle := &StorageStoreHandle{
+		ref: StorageStoreRef{Mode: StorageModeHosted}, evs: StorageEndpoint{Url: "https://evs.example/base", Transport: hosted},
+	}
+	followedStoreHandle(device, handle)
+	world.client = &http.Client{Transport: handle.evs.Transport}
+	for range 2 {
+		asked = 0
+		if _, answer, err := world.call(t, http.MethodPost, path+"/push", "what is written"); err != nil || answer != "left" || asked != 1 {
+			t.Fatalf("a repo that has not moved: %q, %v, after %d asks", answer, err, asked)
+		}
+	}
+	busy, asked = true, 0
+	world.left.took()
+	status, _, err := world.call(t, http.MethodPost, path+"/push", "what is written")
+	if err != nil || status != http.StatusServiceUnavailable || asked != 1 || len(world.left.took()) != 0 {
+		t.Fatalf("while the hosted store answers 503: %d, %v, after %d asks", status, err, asked)
+	}
+}
+
 // A store that moves up once more, after a move down: evs keeps the first stay's repo as moved, for good, and until its turn
 // comes again the holder reads and writes it. Once the plan names the holder's store again, moved is the way to it.
 func TestStorageFollowReadsWhatMovedDownBeforeAtItsHolder(t *testing.T) {
@@ -586,7 +724,7 @@ func TestStorageFollowSendsAKeyGroupsCallsWhereItsRepoIs(t *testing.T) {
 
 	// where evs does not say, a refusal of the hosted gkm's stands, and a repo that is not there is asked of the holder
 	deniedId := NewId()
-	world.serve(deniedId, errors.New("no right to read there"))
+	world.serve(deniedId, &EvsError{Status: http.StatusForbidden, Code: protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE})
 	world.keys.SetRepoScopes([]GkmRepoScope{{RepoId: deniedId, Role: GkmScopeRoleAdmin}})
 	no := false
 	world.hosted.gkm = storageFollowTestGkm("hosted", deniedId, groupId, &no, &no)

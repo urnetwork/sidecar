@@ -53,6 +53,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -130,7 +131,7 @@ func followedStoreHandle(sidecar *Sidecar, handle *StorageStoreHandle) {
 	}
 	for _, endpoint := range []*StorageEndpoint{&handle.evs, &handle.gkm} {
 		endpoint.Transport = &storageFollowTransport{
-			hosted: wrapSidecarApiTransport(endpoint.Transport), sidecar: weak.Make(sidecar), serves: (*Sidecar).hostedRepoServed,
+			hosted: wrapSidecarApiTransport(endpoint.Transport), sidecar: weak.Make(sidecar), serves: (*Sidecar).hostedRepoServedNow,
 			refusalMaxByteCount: sidecar.settings.Evs.ReplyMaxByteCount,
 		}
 	}
@@ -140,7 +141,7 @@ func followedStoreHandle(sidecar *Sidecar, handle *StorageStoreHandle) {
 type storageFollowTransport struct {
 	hosted  http.RoundTripper
 	sidecar weak.Pointer[Sidecar]
-	// whether the hosted evs serves this device a repo
+	// whether the hosted evs serves this device a repo, asked once
 	serves func(sidecar *Sidecar, ctx context.Context, repoId Id) (bool, error)
 	// the largest refusal read to tell what it says
 	refusalMaxByteCount int64
@@ -231,16 +232,44 @@ func (self *storageFollowTransport) absent(response *http.Response, planned bool
 	return false, nil
 }
 
-// Whether the old holder's evs says that it no longer holds the repo: moved, never there, or refused to this device.
+// Whether the old holder's evs says that it no longer holds the repo: moved, never there, or refused to this device. A store
+// at its cap or its disk's reserve holds the repo, and its 403 is what the person has to read.
 func (self *storageFollowTransport) gone(response *http.Response) (bool, error) {
 	switch response.StatusCode {
-	case http.StatusNotFound, http.StatusForbidden:
+	case http.StatusNotFound:
 		return true, nil
+	case http.StatusForbidden:
+		code, err := self.refusal(response)
+		return code != protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT, err
 	case http.StatusConflict:
 		code, err := self.refusal(response)
 		return code == protocol.EvsRefusalCode_EVS_REFUSAL_MOVED, err
 	}
 	return false, nil
+}
+
+// Whether the hosted store serves this device the repo, asked once ahead of a call. The call goes again itself after a
+// refusal for now, with an ask of its own each time, and an ask that waited too would use up the time of its one try: a
+// store that answers 503 was asked for four times as often, and a call it refused ended as one with no answer.
+func (self *Sidecar) hostedRepoServedNow(ctx context.Context, repoId Id) (bool, error) {
+	return self.askHostedRepoServed(ctx, repoId, false)
+}
+
+// The hosted evs's refusal for now of the ask ahead of a key group's call, as the answer to that call, nil for any other
+// err: nothing was sent, and the gkm client waits it out as its own service's.
+func storageFollowedKeysWait(request *http.Request, err error) *http.Response {
+	refusal, ok := EvsErrorOf(err)
+	if !ok || !refusal.RefusesNothing() {
+		return nil
+	}
+	header := http.Header{}
+	if 0 < refusal.RetryAfter {
+		header.Set("Retry-After", strconv.FormatInt(int64((refusal.RetryAfter+time.Second-1)/time.Second), 10))
+	}
+	return &http.Response{
+		StatusCode: refusal.Status, Status: fmt.Sprintf("%d %s", refusal.Status, http.StatusText(refusal.Status)),
+		Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1, Header: header, Body: http.NoBody, Request: request,
+	}
 }
 
 // Whether a gkm's answer refuses the call as one on a repo it does not hold. Its 409 and 412 name the winner of what the
@@ -271,9 +300,14 @@ func (self *storageFollowTransport) keysRoundTrip(sidecar *Sidecar, store Storag
 		return self.hosted.RoundTrip(request)
 	case err == nil:
 		follow.setBehind(store, key, true)
-	case follow.asksFirst(store, key) && !storageFollowedAnswered(err):
-		// evs said so before and cannot be asked now. The repo may have come since, so nothing is written to its keys at the
-		// holder, and the hosted gkm's refusal would read as one of no right
+	case !storageFollowedAnswered(err):
+		// evs cannot be asked now. It may have said before that the repo is not there, but the repo may have come since, so
+		// nothing is written to its keys at the holder. Nor does the hosted gkm's answer tell, on an app's first call too:
+		// its refusal of a repo still to come would read as one of no right
+		closeRequestBody(request)
+		if wait := storageFollowedKeysWait(request, err); wait != nil {
+			return wait, nil
+		}
 		return nil, err
 	default:
 		follow.setBehind(store, key, false)
@@ -412,10 +446,12 @@ func (self *storageFollowTransport) RoundTrip(request *http.Request) (*http.Resp
 			return nil, err
 		}
 		if absent && response.StatusCode == http.StatusNotFound {
-			// a repo that is there answers so for what it does not have, a snapshot or an object, and no holder is asked for it
+			// a repo that is there answers so for what it does not have, a snapshot or an object, and no holder is asked for
+			// it. It may have come only since that answer, so the call goes there once more
 			if served, err := self.serves(sidecar, request.Context(), repoId); err == nil && served {
 				follow.setLanded(store, repoId)
-				absent = false
+				response.Body.Close()
+				return self.askHostedAgain(request)
 			}
 		}
 		if !absent {
@@ -437,7 +473,7 @@ func (self *storageFollowTransport) RoundTrip(request *http.Request) (*http.Resp
 		return nil, err
 	}
 	gone, err := self.gone(left)
-	if err == nil && refused != nil && left.StatusCode == http.StatusForbidden && sidecar.logNamesRepo(repoId) {
+	if err == nil && gone && refused != nil && left.StatusCode == http.StatusForbidden && sidecar.logNamesRepo(repoId) {
 		// the hosted store refused this device no right, and the holder judges by a log that stopped as its move began, before
 		// this device or its right came: the repo is there, on its way
 		left.Body.Close()
@@ -448,10 +484,15 @@ func (self *storageFollowTransport) RoundTrip(request *http.Request) (*http.Resp
 	if err != nil || gone {
 		left.Body.Close()
 		follow.setBehind(store, key, false)
-		if refused != nil {
-			return refused, nil
+		switch {
+		case refused == nil:
+			return self.hosted.RoundTrip(request)
+		case left.StatusCode == http.StatusConflict:
+			// the repo moved after the hosted store had said that it is not there
+			refused.Body.Close()
+			return self.askHostedAgain(request)
 		}
-		return self.hosted.RoundTrip(request)
+		return refused, nil
 	}
 	if refused != nil {
 		refused.Body.Close()
@@ -459,6 +500,18 @@ func (self *storageFollowTransport) RoundTrip(request *http.Request) (*http.Resp
 	closeRequestBody(request)
 	follow.setBehind(store, key, true)
 	return left, nil
+}
+
+// Sends the hosted store a call that it has answered once, with its body from the start.
+func (self *storageFollowTransport) askHostedAgain(request *http.Request) (*http.Response, error) {
+	again := request.Clone(request.Context())
+	if request.GetBody != nil {
+		var err error
+		if again.Body, err = request.GetBody(); err != nil {
+			return nil, err
+		}
+	}
+	return self.hosted.RoundTrip(again)
 }
 
 // See the file header's joined row: whether response, the hosted store's to a call on key's repo or on a repo's keys, has
