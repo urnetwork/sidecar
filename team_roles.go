@@ -156,10 +156,11 @@ func teamRoleNameValid(text string, settings *TeamRoleSettings) bool {
 	return len(text) <= settings.NameMaxByteCount && aclIsName(text, "-")
 }
 
-// The tags no role may take, since each means something of its own: a member's agents' (§8.5's R-ACL-3) and the
-// enclaves' (§7.7).
+// The tags no role may take, since each means something of its own: a member's agents' (§8.5's R-ACL-3), the enclaves'
+// (§7.7) and the mail indexers', whose devices read the network's mail settings and deposit into its mailboxes by the
+// kind default alone, with no rule that says so (§8.5).
 func teamRoleTagReserved(tag string) bool {
-	return tag == "sidecar" || tag == "enclave" || strings.HasPrefix(tag, "enclave-")
+	return tag == "sidecar" || aclImplicitTagReservedName(tag)
 }
 
 // Whether the role may stand beside roles, none of which is itself: the names, then the range. An error in words for the

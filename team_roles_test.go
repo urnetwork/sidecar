@@ -116,6 +116,8 @@ func TestTeamRoleRulesAreRefusedInWords(t *testing.T) {
 		{role: edited(func(role *TeamRole) { role.Tag = "builders" }), want: ErrTeamRoleName, says: "tag:builders"},
 		{role: edited(func(role *TeamRole) { role.Tag = "sidecar" }), want: ErrTeamRoleName, says: "tag:sidecar"},
 		{role: edited(func(role *TeamRole) { role.Tag = "enclave-1" }), want: ErrTeamRoleName, says: "tag:enclave-1"},
+		// a device with this one is a mail indexer, whatever the rules say (acl_kind.go)
+		{role: edited(func(role *TeamRole) { role.Tag = aclMailIndexerTag }), want: ErrTeamRoleName, says: "tag:mail"},
 		{role: edited(func(role *TeamRole) { role.Group = "a b" }), want: ErrTeamRoleName, says: "identity provider"},
 		{role: edited(func(role *TeamRole) { role.RoleId = Id{} }), want: ErrTeamRoleName, says: "id"},
 		{role: edited(func(role *TeamRole) { role.ManagementRole = bridge.MemberRole_MEMBER_ROLE_MEMBER }), want: ErrTeamRoleName, says: "management"},
