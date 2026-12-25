@@ -8,6 +8,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"io"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -211,6 +212,66 @@ func TestOutboxSendsNoCommandLater(t *testing.T) {
 	}
 	if waiting, err := env.phone.outboxList(); err != nil || len(waiting) != 0 {
 		t.Fatalf("%d messages wait after the flush: %v", len(waiting), err)
+	}
+}
+
+// One update of support names two agents, and evs does not answer for either: both notices wait, under the one id their
+// update gives them, and both land. One an earlier release kept under the id alone lands too and is gone.
+func TestOutboxKeepsAnUpdatesNoticeToEachAgent(t *testing.T) {
+	env := newTestAgentThreadEnv(t)
+	world := env.world
+	update := &SupportUpdate{Product: SupportProductUrnetwork, Entry: "100171", Seq: 2, Type: "note", Status: "in_progress"}
+	thread := AgentSupportThreadId(update.Product, update.Entry)
+	env.away(2)
+	for _, agent := range []AgentName{"fix", "orchestrator"} {
+		if _, err := env.laptop.WriteSupportNotice(world.ctx, agent, update); !errors.Is(err, ErrAgentMessageWaits) {
+			t.Fatalf("a notice to %s evs did not answer: %v", agent, err)
+		}
+	}
+	if landed, err := env.laptop.FlushOutbox(world.ctx); err != nil || len(landed) != 2 {
+		t.Fatalf("the flush landed %d notices: %v", len(landed), err)
+	}
+	if fix, boss := env.fileCount(env.fix.InboxRepoId, thread), env.fileCount(env.boss.InboxRepoId, thread); fix != 1 || boss != 1 {
+		t.Fatalf("fix holds %d notices and orchestrator %d", fix, boss)
+	}
+	update.Seq = 3
+	env.away(1)
+	if _, err := env.laptop.WriteSupportNotice(world.ctx, "fix", update); !errors.Is(err, ErrAgentMessageWaits) {
+		t.Fatal(err)
+	}
+	waiting, err := env.laptop.outboxList()
+	if err != nil || len(waiting) != 1 {
+		t.Fatalf("%d notices wait: %v", len(waiting), err)
+	}
+	store, err := env.laptop.outbox()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, err := store.Open(waiting[0].name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, err := io.ReadAll(reader)
+	reader.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer, err := store.Create(waiting[0].message.Id.String() + agentsOutboxFileSuffix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	if _, err := writer.Write(kept); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(writer.Commit(), store.Remove(waiting[0].name)); err != nil {
+		t.Fatal(err)
+	}
+	if landed, err := env.laptop.FlushOutbox(world.ctx); err != nil || len(landed) != 1 || env.fileCount(env.fix.InboxRepoId, thread) != 2 {
+		t.Fatalf("the flush landed %d notices of an earlier release: %v", len(landed), err)
+	}
+	if waiting, err := env.laptop.outboxList(); err != nil || len(waiting) != 0 {
+		t.Fatalf("%d notices still wait: %v", len(waiting), err)
 	}
 }
 
