@@ -330,6 +330,8 @@ type testEgressLinks struct {
 	country   string
 	asked     []*sidecar.SidecarEgressLinkArgs
 	refuse    error
+	// an ask that leaves no exit opens a link that names none while set, as the live links wait for a provider
+	silent bool
 	// links name no exit while set; askedExit closes at the first such link's first ask
 	unnamed   bool
 	askedExit chan struct{}
@@ -355,12 +357,16 @@ func (self *testEgressLinks) OpenLink(ctx context.Context, args *sidecar.Sidecar
 			break
 		}
 	}
-	if exitId == nil {
+	if exitId == nil && !self.silent {
 		return nil, errors.New("no exit offered")
+	}
+	unnamed := self.unnamed || exitId == nil
+	if exitId == nil {
+		exitId = &sidecar.Id{}
 	}
 	link := newTestEgressLink(ctx, *exitId, self.world.route(*exitId), receive)
 	link.country = self.country
-	if self.unnamed {
+	if unnamed {
 		link.unnamed = true
 		link.askedExit = self.askedExit
 	}
@@ -688,19 +694,43 @@ func TestEgressOnlyExitIsRemembered(t *testing.T) {
 	exitA, exitB := sidecar.NewId(), sidecar.NewId()
 	world.links.exits = []sidecar.Id{exitA}
 	egress := world.egress(nil, nil)
-	// how many links one session asked for, and the exit it left by
+	type opening struct {
+		session *sidecar.SidecarEgressSession
+		err     error
+	}
+	// how many links one session asked for, and the exit it left by, the clock passing the wait for one that names none
 	open := func(args *sidecar.SidecarEgressSessionArgs) (int, sidecar.Id) {
 		t.Helper()
 		before := len(world.links.askedArgs())
-		session, err := egress.Session(context.Background(), args)
-		if err != nil {
-			t.Fatal(err)
+		waits := make(chan struct{})
+		world.links.askedExit = waits
+		openings := make(chan opening, 1)
+		go func() {
+			session, err := egress.Session(context.Background(), args)
+			openings <- opening{session: session, err: err}
+		}()
+		var opened opening
+		select {
+		case opened = <-openings:
+		case <-waits:
+			world.clock.Advance(egress.Settings().EgressWindowOpenTimeout)
+			opened = <-openings
 		}
-		defer session.Close()
-		clientId, _ := session.Exit()
+		if opened.err != nil {
+			t.Fatal(opened.err)
+		}
+		defer opened.session.Close()
+		clientId, _ := opened.session.Exit()
 		return len(world.links.askedArgs()) - before, clientId
 	}
 	avoiding := &sidecar.SidecarEgressSessionArgs{Avoid: &exitA}
+	// links that fail at once say nothing of the exits there are
+	for range 2 {
+		if asked, exit := open(avoiding); asked != 2 || exit != exitA {
+			t.Fatalf("after a link that failed at once a session asked for %d links and left by %s", asked, exit)
+		}
+	}
+	world.links.silent = true
 	for i, want := range []int{2, 1, 1} {
 		if asked, exit := open(avoiding); asked != want || exit != exitA {
 			t.Fatalf("session %d asked for %d links and left by %s", i, asked, exit)
@@ -723,6 +753,19 @@ func TestEgressOnlyExitIsRemembered(t *testing.T) {
 	}
 	if asked, exit := open(avoiding); asked != 1 || exit != exitB {
 		t.Fatalf("with a second exit found, a session asked for %d links and left by %s", asked, exit)
+	}
+
+	// a country's only exit is left by at once, and the last session's exit is still avoided beside it
+	world.links.exits, world.links.country = []sidecar.Id{exitA}, "US"
+	if asked, exit := open(&sidecar.SidecarEgressSessionArgs{Country: "US", Avoid: &exitA}); asked != 2 || exit != exitA {
+		t.Fatalf("a country with one exit: %d links, left by %s", asked, exit)
+	}
+	world.links.exits = []sidecar.Id{exitB, exitA}
+	if _, exit := open(&sidecar.SidecarEgressSessionArgs{}); exit != exitB {
+		t.Fatalf("a session of any country left by %s", exit)
+	}
+	if asked, exit := open(&sidecar.SidecarEgressSessionArgs{Country: "US", Avoid: &exitA, Fresh: true}); asked != 1 || exit != exitA {
+		t.Fatalf("a fresh session beside the country's only exit asked for %d links and left by %s", asked, exit)
 	}
 }
 
