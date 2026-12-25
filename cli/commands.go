@@ -751,17 +751,28 @@ func (self *urCli) awaitDaemon(ctx context.Context, method string, params any, c
 	return client.Call(ctx, method, params, confirmed, result)
 }
 
-// Prints to stdout, for the person.
+// Prints to stdout, for the person, as printed writes it.
+func (self *urCli) printf(format string, args ...any) {
+	fmt.Fprintf(self.printed(), format, args...)
+}
+
+// Stdout for what a person reads, each write a whole text.
 //
 // At a terminal the text takes no control of its own (urTerminalText), since a name, a path, a line or a reason in it is
 // often another member's, an agent's or a server's; a pipe or a file gets it as it is. A view that draws with sequences
 // of its own writes to stdout itself.
-func (self *urCli) printf(format string, args ...any) {
-	if self.stdoutIsTerminal != nil && self.stdoutIsTerminal() {
-		io.WriteString(self.stdout, urTerminalText(fmt.Sprintf(format, args...)))
-		return
-	}
-	fmt.Fprintf(self.stdout, format, args...)
+func (self *urCli) printed() io.Writer {
+	return &urPrinted{out: self.stdout, piped: self.stdoutIsTerminal == nil || !self.stdoutIsTerminal()}
+}
+
+// See urCli.printed.
+type urPrinted struct {
+	out   io.Writer
+	piped bool
+}
+
+func (self *urPrinted) Write(p []byte) (int, error) {
+	return writeUrTerminal(self.out, p, self.piped)
 }
 
 // Decodes exactly one JSON value into value, refusing a field it does not know.

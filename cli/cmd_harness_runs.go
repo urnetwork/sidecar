@@ -67,8 +67,16 @@ func (self *urDaemonNetwork) sessionStorage(network string) (*sidecar.Sidecar, *
 	return running, storage, nil
 }
 
+// As sessionStorage, once the network's log stands: before that the vault whose runs are counted has no name.
+func (self *urDaemonNetwork) standingSessionStorage(ctx context.Context, network string) (*sidecar.Sidecar, *sidecar.SessionStorage, error) {
+	if _, _, err := self.standingRecordOf(ctx, network); err != nil {
+		return nil, nil, err
+	}
+	return self.sessionStorage(network)
+}
+
 func (self *urDaemonNetwork) harnessRuns(ctx context.Context, params *sidecar.HarnessRunsParams) (*sidecar.SessionSizes, error) {
-	_, storage, err := self.sessionStorage(params.Network)
+	_, storage, err := self.standingSessionStorage(ctx, params.Network)
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +89,7 @@ func (self *urDaemonNetwork) harnessRunsUnderHarness(ctx context.Context, call *
 }
 
 func (self *urDaemonNetwork) harnessRunsExpire(ctx context.Context, params *sidecar.HarnessRunsExpireParams, pid int, confirmed bool) (*sidecar.SessionExpired, error) {
-	running, storage, err := self.sessionStorage(params.Network)
+	running, storage, err := self.standingSessionStorage(ctx, params.Network)
 	if err != nil {
 		return nil, err
 	}
@@ -96,8 +104,8 @@ func (self *urDaemonNetwork) harnessRunsAutoExpire(ctx context.Context, params *
 	return storage.SetAutoExpire(params.On, confirmed, running.HarnessAncestor(ctx, pid))
 }
 
-// The record of a hosted network once its log stands, as standingRecord waits for the only one's. A caller that left
-// while it waited is answered an error, so a prune it stopped is not carried out.
+// The record of a hosted network once its log stands, as standingRecord waits for the only one's, and an error for a
+// caller that left meanwhile: a prune that its person stopped erases nothing.
 func urHarnessRunsRecord(ctx context.Context, running *sidecar.Sidecar) (*sidecar.SidecarRecord, error) {
 	if err := awaitUrStanding(ctx, running, defaultUrMountSettings().StandTimeout); err != nil {
 		return nil, err

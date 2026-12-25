@@ -270,6 +270,9 @@ func (self *urDaemonNetwork) addSidecar(networkId sidecar.Id, running *sidecar.S
 	if err := self.daemon.AddSidecar(networkId, running); err != nil {
 		return err
 	}
+	if self.mcpServer != nil {
+		self.mcpServer.Binder().TakeSpooledTaint(running)
+	}
 	if self.searchBudget != nil {
 		if _, err := self.daemon.HostRemoteSearch(networkId, self.searchBudget); err != nil {
 			self.daemon.RemoveSidecar(networkId)
@@ -284,6 +287,15 @@ func (self *urDaemonNetwork) addSidecar(networkId sidecar.Id, running *sidecar.S
 		}
 	}
 	return nil
+}
+
+// Serves mcpServer beside the hosted networks: each one's record, and each later one's, applies the taints that the
+// server's hooks spooled while the network was Locked.
+func (self *urDaemonNetwork) serveMcp(mcpServer *mcp.McpServer) {
+	self.mcpServer = mcpServer
+	for _, network := range self.hosted() {
+		mcpServer.Binder().TakeSpooledTaint(network.Sidecar)
+	}
 }
 
 // The hosted Sidecars, in network order.
@@ -889,9 +901,11 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	}
 	autoSpawned, _ := options.Bool("--auto-spawned")
 	ephemeral, _ := options.Bool("--ephemeral")
+	// what a signal ends; the context the daemon serves on below has ended by its log's end, however it ended
+	stopping := ctx
 	// ends last, after everything this daemon runs has said what it had to
 	logFile := newUrDaemonLogFile(cli.settings.DaemonLog, time.Now)
-	defer func() { logFile.end(runErr) }()
+	defer func() { logFile.end(runErr, urSupportStopReason(stopping, runErr, autoSpawned)) }()
 	log := newUrDaemonLogger(cli.stderr, logFile)
 	defer sidecar.SetProcessLogger(log)()
 	// a cloud VM's first start, its options checked before anything starts (cloud_boot.go)
@@ -1366,7 +1380,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	}
 	// §16's MCP, whatever the networks' states: a call on a Locked or Unenrolled one names what the person runs
 	mcpServer := mcp.NewMcpServer(mcp.DaemonOf(daemon), mcp.NewMcpServerSettings(settings, sidecar.Version))
-	network.mcpServer = mcpServer
+	network.serveMcp(mcpServer)
 	if settings.Directory.SearchInstructions {
 		// §16.11's instructions from M10: search_agents as their tool, and a personal network's text
 		mcpServer.SetClaimsInstructions(mcp.DirectoryInstructionsSearch)

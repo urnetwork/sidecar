@@ -68,18 +68,38 @@ func evsTestDroppedWorldOf(world *evsTestWorld) *evsTestWorld {
 func (self *evsTestWorld) drop(path string, content string) (uint64, Id) {
 	self.t.Helper()
 	self.stateLock.Lock()
+	wrote := []uint64{}
+	for _, version := range self.paths[path].versions {
+		wrote = append(wrote, version.commitVersion)
+	}
+	self.stateLock.Unlock()
+	version, dropId := self.dropAfter(path, content, 0)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, at := range wrote {
+		if !slices.ContainsFunc(self.zeroed[at], func(tokenPath EvsTokenPath) bool { return tokenPath.Compare(self.tokens(path)) == 0 }) {
+			self.zeroed[at] = append(self.zeroed[at], self.tokens(path))
+		}
+	}
+	return version, dropId
+}
+
+// The DROP alone, its window windowMs long: evs still serves what it lists.
+func (self *evsTestWorld) dropAfter(path string, content string, windowMs int64) (uint64, Id) {
+	self.t.Helper()
+	self.stateLock.Lock()
 	state := self.paths[path]
-	listed, wrote := [][]byte{}, []uint64{}
+	listed := [][]byte{}
 	for _, version := range state.versions {
 		digest := sha256.Sum256(version.entryBytes)
-		listed, wrote = append(listed, digest[:]), append(wrote, version.commitVersion)
+		listed = append(listed, digest[:])
 	}
 	through := state.newest + 1
 	self.stateLock.Unlock()
 	dropId := evsTestId("drop of " + path)
 	head, _ := self.head()
 	body := &protocol.EvsDropHistory{
-		DropId: dropId.Bytes(), Action: evsDropActionDrop, NotBeforeMs: 1767225600000 + int64(head+1),
+		DropId: dropId.Bytes(), Action: evsDropActionDrop, NotBeforeMs: 1767225600000 + int64(head+1) + windowMs,
 		Paths: []*protocol.EvsDropPath{{
 			Lineage:        []*protocol.EvsSourcePath{{Epoch: 1, TokenPath: self.tokens(path).Components()}},
 			ThroughVersion: through, Boundary: evsDropBoundaryWritten,
@@ -89,15 +109,7 @@ func (self *evsTestWorld) drop(path string, content string) (uint64, Id) {
 	if err != nil {
 		self.t.Fatal(err)
 	}
-	version := self.pushDrop(body, lists, &evsTestChange{path: path, content: []byte(content)})
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	for _, at := range wrote {
-		if !slices.ContainsFunc(self.zeroed[at], func(tokenPath EvsTokenPath) bool { return tokenPath.Compare(self.tokens(path)) == 0 }) {
-			self.zeroed[at] = append(self.zeroed[at], self.tokens(path))
-		}
-	}
-	return version, dropId
+	return self.pushDrop(body, lists, &evsTestChange{path: path, content: []byte(content)}), dropId
 }
 
 // Pushes a drop of history with its lists, beside changes, and answers its version.

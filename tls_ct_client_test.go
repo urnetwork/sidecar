@@ -387,6 +387,41 @@ func TestTlsCtClientASourceThatFailsIsAnErrorAndNeverACertificate(t *testing.T) 
 	}
 }
 
+// A source that fails partway answers what it read before, with the cursor past it, beside the error: Cert Spotter at an
+// issuance that is none on its second page, crt.sh at a certificate it does not give. The read that goes on from the
+// cursor answers the rest alone. Every read began again from the old cursor, so a source that answered most requests and
+// never all of one read moved nowhere, and what it had shown was dropped.
+func TestTlsCtClientKeepsWhatASourceGaveBeforeItFailed(t *testing.T) {
+	transport := newTlsCtFixtureTransport(t)
+	client := newTlsCtFixtureClient(t, transport, "")
+	const lastCrtShEntry = "7000003"
+	// an issuance on the second page, whose place the fixtures give
+	last := transport.certSpotter[tlsCtTestExpiredCertificate]
+	key, certificate := last["pubkey_sha256"], transport.crtSh.Certificates[lastCrtShEntry]
+	last["pubkey_sha256"] = "zz"
+	delete(transport.crtSh.Certificates, lastCrtShEntry)
+	cursors := []string{}
+	for index, source := range client.Sources() {
+		certificates, cursor, err := source.Issuances(t.Context(), tlsCtTestZone, "")
+		if want := []string{"900002", "7000002"}[index]; !errors.Is(err, ErrTlsCtSource) || len(certificates) != 2 || cursor != want {
+			t.Fatalf("%s: %d certificates to %q, %v, want 2 to %s", source.Name(), len(certificates), cursor, err, want)
+		}
+		// nothing more is read while it fails, so nothing moves
+		if again, next, err := source.Issuances(t.Context(), tlsCtTestZone, cursor); !errors.Is(err, ErrTlsCtSource) || len(again) != 0 || next != "" {
+			t.Fatalf("%s: %d certificates to %q, %v from the cursor", source.Name(), len(again), next, err)
+		}
+		cursors = append(cursors, cursor)
+	}
+	last["pubkey_sha256"] = key
+	transport.crtSh.Certificates[lastCrtShEntry] = certificate
+	for index, source := range client.Sources() {
+		rest, next, err := source.Issuances(t.Context(), tlsCtTestZone, cursors[index])
+		if err != nil || len(rest) != 1 || next != rest[0].SourceId {
+			t.Errorf("%s: the rest is %d certificates to %q, %v", source.Name(), len(rest), next, err)
+		}
+	}
+}
+
 func TestNewTlsCtClientDialsDirectlyAndRefusesBadSettings(t *testing.T) {
 	client, err := NewTlsCtClient(nil)
 	if err != nil {

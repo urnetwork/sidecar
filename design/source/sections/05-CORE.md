@@ -273,6 +273,7 @@ type SidecarStorageState struct { // where a network's content lives, as this de
 	                       // changes wait for (§11.13.1's left row); "": none
 	MovingWait      string // moving, or why the last try did not bring them: slow, disk_full, again
 	HolderReachable bool   // the holder answered within Storage.HolderRetryInterval
+	HolderUnasked   bool   // no dial of the holder ended since this device started: offline is not known yet
 	MigrationBytes  int64  // local content outside the current store, which the migration bar shows; 0: no bar
 	Migrations      int    // migrations listed (5.8's storage.migrations), the bar's count
 	Migration       string // the newest's state: "": none; pending, running, paused, clash (waiting on a
@@ -1066,7 +1067,8 @@ unpair  ur login -> top-level client as the next generation -> remove C
                     volume, outside the incarnation's dm-crypt key, reattached at each restart
                     (DESIGN-COMPUTE.md §11.10)
   lock, log/ (size-bounded: ur.log and three older files, 4 MiB each, 0600; what the daemon says to stderr, with the
-             time, since nobody reads the stderr of one that ur, launchd or Windows started; opaque ids alone, I-13)
+             time, since nobody reads the stderr of one that ur, launchd or Windows started, and last why it ended, so
+             a log without that is one of a daemon that crashed or was killed; opaque ids alone, I-13)
 socket   $XDG_RUNTIME_DIR/ur/<i>.sock; macOS DARWIN_USER_TEMP_DIR (104-byte sun_path), plus, for a
          sandboxed desktop app, a short-named socket in its app-group container, a group the ur
          bundle also claims (§4.10): ~/Library/Group Containers/6BGU69Q742.group.network.ur/
@@ -1201,7 +1203,7 @@ Absent   no sidecar_id recorded in sidecar.json: create U; R_n is created only a
 | Apps, extension | The host's `SidecarKeyStore` (§18.5, §18.7) |
 | Windows | DPAPI |
 | Linux desktop | Secret Service |
-| Linux, either | The store that wraps U is chosen once, before anything is wrapped, and recorded in `<state>/keystore/kind`: a Secret Service that does not answer at a later start is Failed, never Absent, and gives no way to the key file, nor a key file to a Secret Service that answers later |
+| Linux, either | The store that wraps U is chosen once, before anything is wrapped, and recorded in `<state>/keystore/kind`: the Secret Service only where it has a default collection to keep the wrap in. One that does not answer at a later start, or has no default collection then, is Failed, and one whose collection is locked is Locked, though its search finds nothing: never Absent. It gives no way to the key file, nor a key file to a Secret Service that answers later |
 | Linux headless | The pass, else a 0600 key file with a warning; on a cloud indexer the key file, which its cloud can read as it can the VM's memory and disks, as the wizard says (owner decision 817) |
 
 **Forwarding's keys (owner decision 197).** An app's VPN component keeps its forwarding key, forwarding reader key, forwarding clients' ClientKey seeds and tokens, and a forwarding root key that seals its posture, compiled state and config cache by this section's file sealing, apart from the sidecar role's, so neither reads the other's (§18.6); its key sets sit in two slots, current and next, a set promoted only when the component's own state shows its Delegation live, beside the floor, the highest pin it committed, below which a restored store is pending (§18.6's setup and posture; DESIGN-DETAILS.md section 4); it generates them only at a setup, and after one a store state other than Present leaves forwarding pending, never resets it, and only its sidecar's own sign-out wipes it:

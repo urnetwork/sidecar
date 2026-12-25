@@ -17,6 +17,8 @@ import (
 func newTestLogWaitSidecar(t *testing.T, failing time.Duration) (*Sidecar, *SidecarConfigFollower) {
 	t.Helper()
 	running := newTestSidecar(t)
+	// its keychain is open
+	running.applyTransition(sidecarTransition{to: SidecarStateUnenrolled})
 	follower := &SidecarConfigFollower{sidecar: running, clock: running.clock, log: NewNoopLogger(),
 		state: NewMonitorValue(SidecarConfigFollowerCatchingUp), asked: make(chan struct{}, 1)}
 	if 0 < failing {
@@ -140,4 +142,61 @@ func TestConfigFollowerUnreadReasonNamesWhatStopsIt(t *testing.T) {
 	require("a refused log", "the network's log is refused here: another genesis")
 	follower.state.Set(SidecarConfigFollowerStanding)
 	require("a log that stands", "")
+}
+
+// A device whose log only its person can bring on says what they do, and not that it is reading: in the answer and in
+// what they hear as a command waits, whatever its last read met.
+func TestConfigFollowerUnreadReasonNamesWhatAPersonDoes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, failing := range []time.Duration{0, time.Hour} {
+			for _, test := range []struct {
+				name        string
+				transitions []sidecarTransition
+				want        string
+			}{
+				{name: "a locked keychain", transitions: []sidecarTransition{{to: SidecarStateLocked}},
+					want: "its keychain is locked: run ur unlock in your own terminal"},
+				{name: "a sign-in that ended", transitions: []sidecarTransition{
+					{to: SidecarStateOffline, generation: 1}, {to: SidecarStateUnenrolled, reason: SidecarReasonSessionEnded, generation: 1},
+				}, want: "it is signed out of the network: run ur login in your own terminal"},
+				{name: "a lost key store", transitions: []sidecarTransition{{to: SidecarStateUnenrolled, reason: SidecarReasonKeystoreLost}},
+					want: "this computer lost what opens its keychain: run ur unlock with your pass, or ur login to start over, in your own terminal"},
+				{name: "a revoked device", transitions: []sidecarTransition{{to: SidecarStateRevoked, reason: SidecarReasonSigned, verifiedRevocation: true}},
+					want: "it was revoked from the network: run ur login in your own terminal to enroll it anew"},
+			} {
+				running, follower := newTestLogWaitSidecar(t, failing)
+				follower.state.Set(SidecarConfigFollowerWaiting)
+				if failing != 0 {
+					// a client that ran before and reads no more
+					follower.state.Set(SidecarConfigFollowerCatchingUp)
+					follower.reason = "the last read did not end: synthetic"
+				}
+				for _, transition := range test.transitions {
+					if !running.applyTransition(transition) {
+						t.Fatalf("%s: %+v did not move", test.name, transition)
+					}
+				}
+				if got := follower.UnreadReason(); got != test.want {
+					t.Errorf("%s: %q, want %q", test.name, got, test.want)
+				}
+				said := []string{}
+				ctx := withDaemonCall(t.Context(), &DaemonCall{SessionDone: make(chan struct{}), Notify: func(method string, params any) error {
+					said = append(said, params.(*DaemonLogWait).Reason)
+					return nil
+				}})
+				if err := running.AwaitLogStanding(ctx, nil); err != nil {
+					t.Fatalf("%s: %v", test.name, err)
+				}
+				synctest.Wait()
+				if len(said) != 1 || said[0] != test.want {
+					t.Errorf("%s: as the command waits the person reads %q, want %q", test.name, said, test.want)
+				}
+			}
+		}
+		_, starting := newTestLogWaitSidecar(t, 0)
+		starting.state.Set(SidecarConfigFollowerWaiting)
+		if got := starting.UnreadReason(); got != "it is reading it now, so ask again in a moment" {
+			t.Errorf("a device that is only starting: %q", got)
+		}
+	})
 }

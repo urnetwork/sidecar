@@ -79,7 +79,11 @@ func TestAclEnclaveInfersAndSearchesBySponsorsRulesAlone(t *testing.T) {
 	team := newTestAclEnclaveTeam(t)
 	model := func(name string) AclComputeTarget { return AclComputeTarget{Model: name} }
 	resource := func(resource protocol.AclComputeResource) AclComputeTarget {
-		return AclComputeTarget{Resource: resource}
+		target := AclComputeTarget{Resource: resource}
+		if resource == protocol.AclComputeResource_ACL_COMPUTE_RESOURCE_ENCLAVE {
+			target.Shape = "cpu-2"
+		}
+		return target
 	}
 	infer, query := protocol.AclAction_ACL_ACTION_INFER, protocol.AclAction_ACL_ACTION_QUERY
 	state := team.state(t)
