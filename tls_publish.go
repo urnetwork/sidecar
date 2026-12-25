@@ -180,6 +180,9 @@ type TlsPublishResult struct {
 	GuestLink string
 	// The target took the probe's connection.
 	Serving bool
+	// How many visitors' sessions its front served without the post-quantum key exchange, their software lacking it,
+	// since it began to serve (§13.7): only a list fills it in.
+	OlderTlsSessionCount uint64
 }
 
 // What a publish runs on: the Sidecar's parts, or a test's. Safe for concurrent use.
@@ -910,6 +913,9 @@ func (self *tlsPublisher) list() []*TlsPublishResult {
 	for _, publish := range self.publishes {
 		if publish != nil && !publish.isOver() {
 			copied := *publish.result
+			if front, ok := publish.endpoint.(interface{ OlderTlsSessionCount() uint64 }); ok {
+				copied.OlderTlsSessionCount = front.OlderTlsSessionCount()
+			}
 			results = append(results, &copied)
 		}
 	}
@@ -981,6 +987,11 @@ func (self *sidecarTlsPublishEndpoint) Close() error {
 // See tlsPublish.isOver.
 func (self *sidecarTlsPublishEndpoint) isClosed() bool {
 	return self.front.isClosed()
+}
+
+// See TlsPublishResult.OlderTlsSessionCount.
+func (self *sidecarTlsPublishEndpoint) OlderTlsSessionCount() uint64 {
+	return self.front.OlderTlsSessionCount()
 }
 
 // See tlsPublishBackend. ErrSidecarNoIdentity before enrollment.
