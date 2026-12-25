@@ -329,7 +329,10 @@ func TestAnAdminSwitchesGoAppsOff(t *testing.T) {
 	repoId := net.createGeneralRepo("the app's")
 	member, laptop := net.consentedMember("m")
 	delegation := net.allowGoApp(laptop, "notes", member, 4)
-	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_GRANT, &protocol.RepoGrant{Header: net.header(), RepoId: repoId.Bytes(), Subject: delegation.tagIds[0].Bytes(), Role: protocol.RepoGrantRole_REPO_GRANT_ROLE_WRITER})
+	// the person's own too, which a Go app's never goes past
+	for _, subject := range []Id{member, delegation.tagIds[0]} {
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_GRANT, &protocol.RepoGrant{Header: net.header(), RepoId: repoId.Bytes(), Subject: subject.Bytes(), Role: protocol.RepoGrantRole_REPO_GRANT_ROLE_WRITER})
+	}
 	process := net.startGoApp(delegation, "notes 1")
 
 	turn := func(mode protocol.GoAppsMode) {
