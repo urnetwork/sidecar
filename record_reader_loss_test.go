@@ -258,7 +258,7 @@ func (self *testDirectoryLossCards) ReadStreams(ctx context.Context, repoId side
 	for _, stream := range streams {
 		if 0 < self.cut && stream.WriterSidecarId == self.writerId {
 			stream.HeadVersion = self.cut
-			stream.Versions = slices.DeleteFunc(stream.Versions, func(version *sidecar.DirectoryStreamVersion) bool { return self.cut < version.Version })
+			stream.Versions = slices.DeleteFunc(stream.Versions, func(version *sidecar.DirectoryStreamVersion) bool { return self.cut < version.Version.Version })
 		}
 	}
 	return streams, err
