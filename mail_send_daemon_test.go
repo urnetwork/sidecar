@@ -31,7 +31,7 @@ func newMailSendDaemonTestWorld(t *testing.T, backends *DaemonMailSendBackends) 
 	sidecar, _, _ := newIdentityTestSidecar(t)
 	identity := sidecar.Identity()
 	daemon := newDispatchTestDaemon(t)
-	if err := daemon.AddSidecar(identity.NetworkId, sidecar); err != nil {
+	if err := daemon.AddSidecar(identity.NetworkId, withTestRuns(t, sidecar, identity.NetworkId)); err != nil {
 		t.Fatal(err)
 	}
 	for _, method := range DaemonMailSendMethods(backends) {

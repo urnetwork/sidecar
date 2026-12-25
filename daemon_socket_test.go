@@ -305,7 +305,7 @@ func newTestDaemonSockets(t *testing.T) *testDaemonSockets {
 	})
 	network := newTestSocketNet()
 	backend := newTestSocketBackend(network)
-	if err := started.daemon.AddSidecar(testRegistrarNetworkId, &Sidecar{}); err != nil {
+	if err := started.daemon.AddSidecar(testRegistrarNetworkId, withTestRuns(t, &Sidecar{}, testRegistrarNetworkId)); err != nil {
 		t.Fatal(err)
 	}
 	sockets := started.daemon.Sockets()

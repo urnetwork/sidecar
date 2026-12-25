@@ -145,8 +145,8 @@ func TestUrSearchStopsAtGitTopLevel(t *testing.T) {
 	}
 }
 
-// A daemon hosting networks whose rows the label table holds, with a zero Sidecar standing for each, enough for
-// resolution, which reads only which networks are hosted.
+// A daemon hosting networks whose rows the label table holds, with a bare Sidecar standing for each, enough for
+// resolution, which reads only which networks are hosted, and for telling the caller.
 func newProjectTestDaemon(t *testing.T, home string, rows ...NetworkLabelRow) *Daemon {
 	t.Helper()
 	daemon := newDispatchTestDaemon(t)
@@ -155,7 +155,7 @@ func newProjectTestDaemon(t *testing.T, home string, rows ...NetworkLabelRow) *D
 	daemon.settings.LabelRoot = testLabelRoot
 	daemon.settings.Home = home
 	for _, row := range rows {
-		if err := daemon.AddSidecar(row.NetworkId, &Sidecar{}); err != nil {
+		if err := daemon.AddSidecar(row.NetworkId, withTestRuns(t, &Sidecar{}, row.NetworkId)); err != nil {
 			t.Fatal(err)
 		}
 	}

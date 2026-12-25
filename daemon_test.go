@@ -449,8 +449,9 @@ func TestRequestTimeoutAnswers(t *testing.T) {
 // storage has moved doesn't.
 func TestDaemonNamesStorageThatIsMoving(t *testing.T) {
 	started := startTestDaemon(t, nil)
-	sidecar := newTestSidecar(t)
-	if err := started.daemon.AddSidecar(NewId(), sidecar); err != nil {
+	networkId := NewId()
+	sidecar := withTestRuns(t, newTestSidecar(t), networkId)
+	if err := started.daemon.AddSidecar(networkId, sidecar); err != nil {
 		t.Fatal(err)
 	}
 	if err := started.daemon.RegisterMethod(&DaemonMethod{Name: "synthetic.save", Network: true, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {

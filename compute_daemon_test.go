@@ -88,7 +88,7 @@ func newTestComputeDaemonWorldAt(t *testing.T, clock Clock, personal func(contex
 	host.api.SetByJwt(testRecentComputeToken(identity))
 	client := newTestStorageWarningClient(t, host, clock)
 	daemon := newDispatchTestDaemon(t)
-	if err := daemon.AddSidecar(identity.NetworkId, sidecar); err != nil {
+	if err := daemon.AddSidecar(identity.NetworkId, withTestRuns(t, sidecar, identity.NetworkId)); err != nil {
 		t.Fatal(err)
 	}
 	for _, method := range DaemonComputeMethods(&DaemonComputeBackends{

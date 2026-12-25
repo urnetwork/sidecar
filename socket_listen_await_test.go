@@ -195,7 +195,7 @@ func newTestListenAwaitDaemon(t *testing.T, world *testListenGateWorld) *DaemonC
 	started := startTestDaemon(t, func(settings *DaemonSettings) {
 		settings.Clock = newTestArmedClock()
 	})
-	if err := started.daemon.AddSidecar(world.net.networkId, &Sidecar{}); err != nil {
+	if err := started.daemon.AddSidecar(world.net.networkId, withTestRuns(t, &Sidecar{}, world.net.networkId)); err != nil {
 		t.Fatal(err)
 	}
 	backend := &testListenAwaitBackend{testSocketBackend: newTestSocketBackend(newTestSocketNet()), world: world}

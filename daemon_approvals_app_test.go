@@ -22,8 +22,8 @@ import (
 func newTestApprovalsAppDaemon(t *testing.T, world *testApproverWorld) *Daemon {
 	t.Helper()
 	t.Cleanup(world.sidecar.InstallApproverLog(world.log))
-	daemon := newDispatchTestDaemon(t)
-	if err := daemon.AddSidecar(NewId(), world.sidecar); err != nil {
+	daemon, networkId := newDispatchTestDaemon(t), world.sidecar.currentIdentity().NetworkId
+	if err := daemon.AddSidecar(networkId, withTestRuns(t, world.sidecar, networkId)); err != nil {
 		t.Fatal(err)
 	}
 	for _, method := range DaemonApprovalsAppMethods() {

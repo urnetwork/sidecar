@@ -19,16 +19,14 @@ import (
 // answer, each holding numbers and fixed words only; one sent once the call answered is dropped, and the next call's
 // answer is the next line.
 func TestDaemonSearchProgressStreamsBeforeTheAnswer(t *testing.T) {
-	// synthetic.keep has no row
-	withoutTestDaemonRules(t)
 	documents := []*indexPendingDocument{}
 	for index := range 8 {
 		documents = append(documents, testEngineDocument(t, "doc", index, 1, fmt.Sprintf("notes/%d.md", index), "rate limiter notes"))
 	}
 	world := newTestEngineWorld(t, func(settings *SidecarSearchSettings) { settings.PageByteCount = 600 }, documents...)
 	fakes := &testSearchBackends{tools: testSearchTools(t, world)}
-	started := startTestDaemon(t, nil)
-	if err := started.daemon.AddSidecar(NewId(), newSidecarBase(nil, cheapKeychainSettings())); err != nil {
+	started, networkId := startTestDaemon(t, nil), NewId()
+	if err := started.daemon.AddSidecar(networkId, withTestRuns(t, newSidecarBase(nil, cheapKeychainSettings()), networkId)); err != nil {
 		t.Fatal(err)
 	}
 	for _, method := range DaemonSearchMethods(fakes.backends()) {
@@ -95,8 +93,8 @@ func TestDaemonSearchSessionEndEndsCursors(t *testing.T) {
 	backends.sessionEnded = func(session Id) {
 		ended <- session
 	}
-	started := startTestDaemon(t, nil)
-	if err := started.daemon.AddSidecar(NewId(), newSidecarBase(nil, cheapKeychainSettings())); err != nil {
+	started, networkId := startTestDaemon(t, nil), NewId()
+	if err := started.daemon.AddSidecar(networkId, withTestRuns(t, newSidecarBase(nil, cheapKeychainSettings()), networkId)); err != nil {
 		t.Fatal(err)
 	}
 	for _, method := range DaemonSearchMethods(backends) {

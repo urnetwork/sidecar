@@ -141,7 +141,7 @@ func newTestCloudEnclaveDaemonWorld(t *testing.T, role protocol.EnclaveRole) *te
 	world.rebuild(t)
 
 	daemon := newDispatchTestDaemon(t)
-	if err := daemon.AddSidecar(identity.NetworkId, sidecar); err != nil {
+	if err := daemon.AddSidecar(identity.NetworkId, withTestRuns(t, sidecar, identity.NetworkId)); err != nil {
 		t.Fatal(err)
 	}
 	for _, method := range DaemonCloudMethods(&DaemonCloudBackends{Wizard: func(*Sidecar) (*CloudWizard, error) { return world.currentWizard(), nil }}) {

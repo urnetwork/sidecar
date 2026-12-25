@@ -80,7 +80,7 @@ type agentIdTestDaemon struct {
 func newAgentIdTestDaemon(t *testing.T, networkId Id, hosted *Sidecar) *agentIdTestDaemon {
 	t.Helper()
 	self := &agentIdTestDaemon{t: t, daemon: newDispatchTestDaemon(t)}
-	if err := self.daemon.AddSidecar(networkId, hosted); err != nil {
+	if err := self.daemon.AddSidecar(networkId, withTestRuns(t, hosted, networkId)); err != nil {
 		t.Fatal(err)
 	}
 	handler := func(ctx context.Context, call *DaemonCall) (any, error) {
