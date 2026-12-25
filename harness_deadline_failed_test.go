@@ -152,10 +152,31 @@ func TestHarnessDeadlineKeepsAStepWhoseWriteWasRefused(t *testing.T) {
 		{id: "mended", says: "Successfully wrote to a.json", meter: "first pass 0 of 2 · about 10 min for it"},
 		{id: "charts", says: "Successfully wrote to b.json", meter: "first pass 1 of 2 · about 3 min for it"},
 	} {
-		if read := testHarnessAskToolText(t, calls[i+2], each.id); !strings.Contains(read, each.says) || !strings.Contains(read, "0 of 60 min · "+each.meter) {
-			t.Errorf("after %q the agent read %q, not %q with the clock %q", each.id, read, each.says, each.meter)
+		if read := testHarnessAskToolText(t, calls[i+2], each.id); !strings.Contains(read, each.says) {
+			t.Errorf("after %q the agent read %q, not %q", each.id, read, each.says)
+		}
+		if clock := testRefusedClock(t, world, agent, each.id); clock != "0 of 60 min · "+each.meter {
+			t.Errorf("after %q the agent read the clock %q, not %q", each.id, clock, each.meter)
 		}
 	}
+}
+
+// The clock in the journaled result of callId, which the session's renderer adds to the result the agent reads. This
+// world's own renderer leaves it out.
+func testRefusedClock(t *testing.T, world *harnessTestWorld, agent *harnessAgent, callId string) string {
+	t.Helper()
+	world.journal.stateLock.Lock()
+	defer world.journal.stateLock.Unlock()
+	for _, node := range world.journal.runNodes[agent.run.Id()] {
+		if message := node.Entry.Message(); message != nil && message.Role() == HarnessPiRoleToolResult && message.ToolCallId() == callId {
+			if meter := message.TurnMeter(); meter != nil && meter.Clock != nil {
+				return meter.Clock.text()
+			}
+			return ""
+		}
+	}
+	t.Fatalf("no journaled result of %s", callId)
+	return ""
 }
 
 // Both parts of the figures as the agent reports them, each a step of its own.
