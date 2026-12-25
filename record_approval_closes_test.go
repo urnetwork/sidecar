@@ -194,6 +194,55 @@ func TestRequestersMemberCancelsWhatAnotherApproved(t *testing.T) {
 	}
 }
 
+// While a request lacks an approver that its rule asks, a cancel of any member it asks ends it, from the log or sealed to
+// the requester: their lists hold the request no more, so a requester that went on waiting would wait until it expires. A
+// stranger's cancel ends nothing, and once the set is whole an approval is its own approver's to take away.
+func TestAskedMembersCancelEndsARequestThatLacksAnApprover(t *testing.T) {
+	for _, test := range []struct {
+		name          string
+		approverCount int
+		delivered     bool
+		stranger      bool
+		revoked       bool
+		want          ApprovalStatusState
+	}{
+		{name: "in the log", approverCount: 2, want: ApprovalStatusCancelled},
+		{name: "delivered", approverCount: 2, delivered: true, want: ApprovalStatusCancelled},
+		{name: "of a device revoked since", approverCount: 2, revoked: true, want: ApprovalStatusCancelled},
+		{name: "a stranger's", approverCount: 2, stranger: true, want: ApprovalStatusPending},
+		{name: "a stranger's, delivered", approverCount: 2, delivered: true, stranger: true, want: ApprovalStatusPending},
+		{name: "after the whole set", approverCount: 1, want: ApprovalStatusApproved},
+	} {
+		world := newTestDeliveredWorld(t)
+		world.states.rule.count = test.approverCount
+		approvalId := world.request.ApprovalId()
+		if _, err := world.inbox.Receive(t.Context(), world.approve(world.request)); err != nil {
+			t.Fatal(err)
+		}
+		signerId := world.spend.otherDevice
+		if test.stranger {
+			signerId = world.spend.adminDevice
+		}
+		cancel := world.cancel(world.request, signerId)
+		if test.revoked {
+			device := [2]Id{signerId, world.spend.other}
+			delete(world.states.approvalCapable, device)
+			world.states.formerlyCapable = map[[2]Id]bool{device: true}
+		}
+		if test.delivered {
+			world.deliver(cancel, true)
+		} else {
+			world.args.Approvals = &testCancelsLog{testApprovalLog: world.log, cancels: [][]byte{cancel}}
+		}
+		for range 2 {
+			world.poll()
+			if got := world.status(approvalId); got != test.want {
+				t.Errorf("%s: status %s, want %s", test.name, got, test.want)
+			}
+		}
+	}
+}
+
 // A schedule's approval ends with a cancel of a member who may give one, and not with one a sidecar that writes into the
 // vault files in another's name.
 func TestScheduleEndsWithItsMembersCancelAlone(t *testing.T) {

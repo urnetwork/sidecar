@@ -23,7 +23,8 @@
 //	cancel  ReceiveCancel keeps an approver's ApprovalCancel once CheckApprovalCancel passes against a kept decision:
 //	        the poll asks the log for one on each approval it holds a decision for and that has a use left; a cancel
 //	        the log reports before any decision, which no kept decision checks, stops new uses without a ledger row,
-//	        the closed direction
+//	        the closed direction. While the rule still asks for another approver, one of any member the request asks
+//	        ends it, as a denial of theirs does, since every list drops it then
 //	use     after each Outcome, FileUse: the approval_use entry carries the use's action_id, which links it to the
 //	        decision entry whose header names the channel, so a receipt names its evidence (R-MCP-7)
 //	k       where the governing rule asks more than one approver, or an admin beside one, the poll goes on past the first
@@ -846,8 +847,8 @@ func approvalVerifyDecision(decision *StoredApprovalDecision, states SpendState,
 // Takes an approver's ApprovalCancel, its Signed as stored, and answers its approval id: a Cancel row appended under
 // the approval's hold, and the update callbacks run, once CheckApprovalCancel passes against a decision this ledger
 // keeps, or a device signed it that was the approver's until it was revoked (approvalByFormerDevice), or one of this
-// sidecar's own member, or its sponsor, who may cancel what it asked whoever approved it: every list holds the request no
-// more then (recordAnswerCloses). A use reserved before it still completes (§16.6's cancel row). ErrApprovalUnknown for a
+// sidecar's own member, or its sponsor, who may cancel what it asked whoever approved it, or, while the request lacks an
+// approver, one of a member it asks (cancelsLacking): every list holds the request no more then (recordAnswerCloses). A use reserved before it still completes (§16.6's cancel row). ErrApprovalUnknown for a
 // request this ledger never held or one with no decision kept, whose cancel has nothing to take away; a *SpendRefusal for
 // one not kept; nil, writing nothing, when a Cancel is kept already.
 func (self *ApprovalInbox) ReceiveCancel(ctx context.Context, storedSigned []byte) (Id, error) {
@@ -890,7 +891,7 @@ func (self *ApprovalInbox) ReceiveCancel(ctx context.Context, storedSigned []byt
 				break
 			}
 		}
-		if !verified && !approvalByRequesterMember(signed, self.args.SidecarId, states) {
+		if !verified && !approvalByRequesterMember(signed, self.args.SidecarId, states) && !self.cancelsLacking(signed, state, states) {
 			if checkErr == nil {
 				checkErr = fmt.Errorf("%w: no kept decision to check the cancel against", ErrApprovalRefused)
 			}
@@ -930,6 +931,19 @@ func approvalByRequesterMember(signed *bridge.Signed, requesterId Id, states Spe
 	}
 	memberId, ok := members.requesterMember(requesterId)
 	return ok && approvalByFormerDevice(signed, bridge.SignedType_SIGNED_APPROVAL_CANCEL, memberId, states)
+}
+
+// Whether signed, a cancel of the request that state holds, is the word of a member it asks, by an approving device of
+// theirs, also one revoked since, while the request lacks an approver. A no from any of them ends the gathering, and once
+// the set is whole each approval is its own approver's to take away.
+func (self *ApprovalInbox) cancelsLacking(signed *bridge.Signed, state *ApprovalLedgerState, states SpendState) bool {
+	request, err := ParseStoredApprovalRequest(state.Request)
+	if err != nil || self.lacking(state, request, self.args.Clock.Now()) == nil {
+		return false
+	}
+	return slices.ContainsFunc(request.Request.GetApprovers(), func(approver []byte) bool {
+		return approvalByFormerDevice(signed, bridge.SignedType_SIGNED_APPROVAL_CANCEL, recordIdOf(approver), states)
+	})
 }
 
 // Appends the Cancel row of a cancel that checked, under the approval's hold; false where one is kept already.
