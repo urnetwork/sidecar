@@ -266,6 +266,10 @@ func defaultCurveUses() map[string]curveUse {
 			row: "presence",
 			why: "the browser authenticator's presence key, a P-256 point, beside the deciding device's double signature",
 		},
+		"presence_auth_data.go p-256": {
+			row: "presence",
+			why: "a new presence key's P-256 credential key, in its authenticator data",
+		},
 		"presence_credential.go p-256": {
 			row: "presence",
 			why: "checks the current device's WebAuthn public key before listing its live presence key ID (D-MCP-43)",
@@ -301,10 +305,6 @@ func defaultCurveUses() map[string]curveUse {
 		"record_log_note.go ed25519": {
 			row: "record-log",
 			why: "the Ed25519 lines of a checkpoint note and of a witness's cosignature, each beside an ML-DSA-44 line a verifier also needs",
-		},
-		"record_presence_attest.go p-256": {
-			row: "presence",
-			why: "a presence key's WebAuthn attestation and its P-256 credential key",
 		},
 		"record_secret_match.go ed25519": {
 			row: curveUseRestsOnNothing,

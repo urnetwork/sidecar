@@ -20,8 +20,8 @@
 // I-8 channel, not void and within its not_after at the verifying state (TEAM-M2-06's LiveKeys); which device's
 // identity key signed a presence decision, and that it may (record_spend.go); that a statement needs a
 // countersignature at all (§7.9's presence row); and that an ecdsa-p256-sha256 key was created with
-// kSecAccessControlUserPresence, a creation rule no verifier can see, which MCP-M3-09's prompts keep. Labels, attested or
-// asserted, are record_presence_attest.go's.
+// kSecAccessControlUserPresence, a creation rule no verifier can see, which MCP-M3-09's prompts keep. Every key shows
+// under one label, presence (owner decision 608).
 //
 // No key is created, derived or unwrapped here, since these checks take public keys only, so nothing calls
 // testHookSecret. Safe for concurrent use. On every leg: nothing here names a connect type.

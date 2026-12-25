@@ -288,7 +288,11 @@ func (self *evacuateRun) resolveRecord(minute *evacuateMinute, place *protocol.E
 	}
 	repo, err := self.repoOf(record.RepoId, minute.minute)
 	if err != nil || repo == nil {
-		self.alarm("evacuate_repo_place", sidecar.EvsKeyId(record.RepoId), "a record of batch minute %d on cluster %s is of a repo place/ does not name here: it stays", minute.minute, self.clusterId)
+		// alarmed only on what place/ says: a read of it that the store did not answer says nothing of the repo, and
+		// fails the run as any unanswered read does
+		if err == nil || errors.Is(err, sidecar.ErrEvsRepoNotPlaced) || errors.Is(err, sidecar.ErrEvsRepoPlaceInvalid) {
+			self.alarm("evacuate_repo_place", sidecar.EvsKeyId(record.RepoId), "a record of batch minute %d on cluster %s is of a repo place/ does not name here: it stays", minute.minute, self.clusterId)
+		}
 		wait("place/", err)
 		return
 	}

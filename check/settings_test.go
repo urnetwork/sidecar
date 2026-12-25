@@ -530,6 +530,10 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-11-29",
 				why:   "DESIGN-COMPUTE §25.4's table fixes Google's API host and its calendar scopes, which name it, which the test holds the staging definition's fixture to",
 			},
+			"presence_auth_data_test.go ur.io": {
+				since: "2026-11-09",
+				why:   "§16.6's presence profile fixes ur.io as the WebAuthn relying party id, a format constant",
+			},
 			"program_import_change_test.go github.com": {
 				since: "2026-12-19",
 				why:   "§43.6 resolves owner/repo to GitHub. The §43.16 comparison fixture accepts only that source and its two pinned commits.",
@@ -585,10 +589,6 @@ func defaultCheckSettings() *checkSettings {
 			"program_import_words_test.go www.apache.org": {
 				since: "2026-12-23",
 				why:   "the Apache-2.0 licence's own text, which names its URL, as the import reads it",
-			},
-			"record_presence_attest_test.go ur.io": {
-				since: "2026-11-09",
-				why:   "§16.6's presence profile fixes ur.io as the WebAuthn relying party id, a format constant",
 			},
 			"record_presence_test.go app.ur.io": {
 				since: "2026-11-09",

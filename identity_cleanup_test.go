@@ -376,6 +376,63 @@ func TestCleanupListsAllButNewest(t *testing.T) {
 	world.net.everyReaderAgrees()
 }
 
+// The §6.4 state a cleanup's removals are handed to.
+type testCleanupTracker struct {
+	stateLock sync.Mutex
+	positions []uint64
+}
+
+func (self *testCleanupTracker) WitnessedAt() time.Time {
+	return time.Time{}
+}
+
+func (self *testCleanupTracker) Unverified() [][]byte {
+	return nil
+}
+
+func (self *testCleanupTracker) TrackRevocation(position uint64) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.positions = append(self.positions, position)
+}
+
+// The Workers a cleanup removes are removals this device signed, as a device's is: each is tracked once it lands, so a
+// server that hides them from the network's other devices is seen (§6.4's revoker row).
+func TestCleanupTracksEachRemoval(t *testing.T) {
+	var memberM Id
+	var laptopM testConfigDevice
+	var workers []testConfigDevice
+	world := newTestCleanupWorld(t, 6, func(world *testCleanupWorld) {
+		memberM, laptopM, workers, _ = world.memberWithWorkers("m", 2)
+	})
+	world.refreshCap()
+	// a third Worker takes the count to the cap, and the two before it are listed
+	world.net.admitWorker(laptopM, "m worker c", memberM)
+	world.catchUp()
+	tracker := &testCleanupTracker{}
+	t.Cleanup(world.sidecar.InstallHeadCheckStatus(tracker))
+	item := world.cleanupItem()
+	if _, err := world.sidecar.PreviewCleanup(t.Context(), item.ApprovalId); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := world.sidecar.RevokeCleanup(t.Context(), item.ApprovalId, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	world.catchUp()
+	want := []uint64{}
+	for _, worker := range workers {
+		if row := world.net.log.State().SidecarRow(worker.sidecarId); row.GetRevokedAt() != 0 {
+			want = append(want, row.GetRevokedAt())
+		}
+	}
+	slices.Sort(want)
+	tracker.stateLock.Lock()
+	defer tracker.stateLock.Unlock()
+	if len(want) != 2 || !slices.Equal(tracker.positions, want) {
+		t.Fatalf("the removals stand at %v and %v are tracked", want, tracker.positions)
+	}
+}
+
 // Whether two lists name the same members and Workers with the same facts.
 func testCleanupMembersEqual(a []SidecarCleanupMember, b []SidecarCleanupMember) bool {
 	return slices.EqualFunc(a, b, func(x SidecarCleanupMember, y SidecarCleanupMember) bool {

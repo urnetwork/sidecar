@@ -52,14 +52,14 @@ func (self *harnessWatchSender) leave() {
 	}
 }
 
-// The agent's seq before the oldest request that still waits for the person and may cross to another of their devices,
-// and whether one does.
-func (self *HarnessUiBroker) relayedSince(agentId Id) (uint64, bool) {
+// The agent's seq before the oldest request since after that still waits for the person and may cross to another of their
+// devices, and whether one does.
+func (self *HarnessUiBroker) relayedSince(agentId Id, after uint64) (uint64, bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	since, waits := uint64(0), false
 	for _, pending := range self.idPendings {
-		if pending.agentId == agentId && harnessRelayedDialog(pending.request) != nil && (!waits || pending.beforeSeq < since) {
+		if pending.agentId == agentId && after <= pending.beforeSeq && harnessRelayedDialog(pending.request) != nil && (!waits || pending.beforeSeq < since) {
 			since, waits = pending.beforeSeq, true
 		}
 	}
@@ -70,7 +70,9 @@ func (self *HarnessUiBroker) relayedSince(agentId Id) (uint64, bool) {
 // after the caller sees success cannot disappear between read and tail.
 // Without a cursor of the caller's it is the newest event, or the one before
 // the oldest dialog that still waits: nothing else would show the person who
-// attaches now what the agent waits for.
+// attaches now what the agent waits for. So with a cursor the log no longer
+// reaches, where it is also the one before the agent came to rest: a view that
+// took it to be working would have the person's next line wait in its queue.
 func (self *harnessWatchSender) subscribe(ctx context.Context, cmd *HarnessRpcCommand) error {
 	refuse := func() error {
 		return self.codec.WriteResponse(NewHarnessRpcFailure(cmd.Id, cmd.Type, harnessRpcManageRefusal))
@@ -86,8 +88,24 @@ func (self *harnessWatchSender) subscribe(ctx context.Context, cmd *HarnessRpcCo
 	}
 	next := map[Id]uint64{}
 	start := &harnessWatchStart{From: map[string]uint64{}}
+	// seq, or the one before the oldest dialog that still waits and is kept
+	asked := func(id Id, seq uint64) uint64 {
+		if opts.Level != "status" && sshJoinedRun(self.codec.link) == (Id{}) && self.harness.ui != nil {
+			if before, waits := self.harness.ui.relayedSince(id, view.keptAfter(id)); waits {
+				return min(before, seq)
+			}
+		}
+		return seq
+	}
 	follow := func(id Id, after uint64) {
 		from, lost, follows := view.resume(id, after, self.harness.stamper.seqOf(id))
+		if lost && follows {
+			from = asked(id, from)
+			// a status watch takes nothing else, and one that takes everything is spared what a working agent did
+			if before, works, kept := view.workAfter(id); kept && (!works || opts.Level == "status") {
+				from = min(before, from)
+			}
+		}
 		if follows {
 			next[id] = from
 		}
@@ -112,11 +130,8 @@ func (self *harnessWatchSender) subscribe(ctx context.Context, cmd *HarnessRpcCo
 				return refuse()
 			}
 			seq = after
-		} else if opts.Level != "status" && sshJoinedRun(self.codec.link) == (Id{}) && self.harness.ui != nil {
-			before, waits := self.harness.ui.relayedSince(row.Id)
-			if waits && before < seq && !view.read(row.Id, before, 1, self.codec.settings.RpcLineByteCount).gap {
-				seq = before
-			}
+		} else {
+			seq = asked(row.Id, seq)
 		}
 		next[row.Id] = seq
 	}

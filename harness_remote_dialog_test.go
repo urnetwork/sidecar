@@ -172,12 +172,69 @@ func TestHarnessRemoteDialogReachesALaterView(t *testing.T) {
 		t.Fatal(err)
 	}
 	world.goesOn()
-	if since, waits := world.agent.harness.ui.relayedSince(world.agent.Id()); waits {
+	if since, waits := world.agent.harness.ui.relayedSince(world.agent.Id(), 0); waits {
 		t.Fatalf("an answered dialog still waits, since %d", since)
 	}
 }
 
-// Only a request that may cross to another device moves where a watch begins, and the oldest of them does.
+// A dialog raised while the link was down reaches the view over the next one, also where the host no longer has all that
+// the agent did meanwhile, an earlier dialog's request among it. The person may answer both.
+func TestHarnessRemoteDialogReachesAViewPastAGap(t *testing.T) {
+	world := newTestHarnessRemoteDialog(t)
+	first := world.asked(world.control, world.opened)
+	h := world.agent.harness
+	// the person watches the run at its own computer too
+	defer h.ui.AttachPerson(world.agent.run.Id())()
+	id, _ := harnessWatchId(world.opened)
+	host := world.control.views[id].link.host
+	host.lock.Lock()
+	open, link := host.open, host.link
+	host.open = func(context.Context, string) (*HarnessRemoteSession, error) { return nil, errors.New("no route to it") }
+	host.lock.Unlock()
+	link.Close()
+
+	world.log.until(t, HarnessEventUiRequest)
+	h.settings.DaemonViewEventCount = 16
+	for range 20 {
+		if err := h.Emit(world.agent.Id(), NewHarnessQueueUpdateEvent(nil, nil)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	type answered struct {
+		answer *HarnessUiResponse
+		err    error
+	}
+	answers := make(chan answered, 1)
+	go func() {
+		answer, err := h.ui.Ask(t.Context(), world.agent.run.Id(), world.agent.Id(), &HarnessUiRequest{Method: HarnessUiSelect,
+			Title: "The model stopped", Options: []string{HarnessFailureRetry, HarnessFailureLocal}})
+		answers <- answered{answer: answer, err: err}
+	}()
+	world.log.until(t, HarnessEventUiRequest)
+
+	host.lock.Lock()
+	host.open = open
+	host.lock.Unlock()
+	if _, err := world.control.views[id].link.Agents(t.Context()); err != nil {
+		t.Fatalf("an act that dials the host again: %v", err)
+	}
+	second := world.asked(world.control, world.opened)
+	if second.Id == first.Id {
+		t.Fatal("the view is asked the first dialog again")
+	}
+	if err := world.retry(world.control, world.opened, second.Id); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-answers; got.err != nil || got.answer.Value == nil || *got.answer.Value != HarnessFailureRetry {
+		t.Fatalf("the second dialog is answered %+v, %v", got.answer, got.err)
+	}
+	if err := world.retry(world.control, world.opened, first.Id); err != nil {
+		t.Fatal(err)
+	}
+	world.goesOn()
+}
+
+// Only a request that may cross to another device moves where a watch begins, and the oldest of them that is kept does.
 func TestHarnessUiRelayedSince(t *testing.T) {
 	agent, other := NewId(), NewId()
 	choices := []string{HarnessFailureRetry}
@@ -189,10 +246,12 @@ func TestHarnessUiRelayedSince(t *testing.T) {
 		"policy":  {agentId: agent, beforeSeq: 5, request: &HarnessUiRequest{Id: "policy", Method: HarnessUiDisclosure, DisclosureId: "policy", DisclosureVersion: 2}},
 		"others":  {agentId: other, beforeSeq: 1, request: &HarnessUiRequest{Id: "others", Method: HarnessUiSelect, Options: choices}},
 	}
-	if since, waits := broker.relayedSince(agent); !waits || since != 5 {
-		t.Errorf("a watch begins after %d, %t, want 5", since, waits)
+	for after, want := range map[uint64]uint64{0: 5, 5: 5, 6: 7, 8: 0} {
+		if since, waits := broker.relayedSince(agent, after); waits != (want != 0) || since != want {
+			t.Errorf("a watch of what is kept after %d begins after %d, %t, want %d", after, since, waits, want)
+		}
 	}
-	if since, waits := broker.relayedSince(NewId()); waits {
+	if since, waits := broker.relayedSince(NewId(), 0); waits {
 		t.Errorf("a watch of an agent that asks nothing begins after %d", since)
 	}
 }
