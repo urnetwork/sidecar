@@ -10,7 +10,9 @@
 //	        never more than the bound. The receiver writes it from the text its own read parsed, which that read
 //	        holds whole within MailSettings.ReadMaxByteCount; writing it from the message's blob through the Blobs
 //	        streaming seals is not built. An attachment's is its bytes, its transfer encoding undone
-//	error   any other status: mailRemoteError as plain JSON, its code one of mailRemoteCode*, naming no input
+//	error   any other status: mailRemoteError as plain JSON, its code one of mailRemoteCode*, naming no input. A
+//	        message absent from what reads of its month says so beside the code, which a device that knows no such
+//	        word reads as absent
 //
 // A message's IndexEntry crosses as its proto bytes inside the JSON, so it is the entry ingest sealed, byte for byte.
 // Every other value is the call's Go result as JSON, which the sdk's C ABI carries alike.
@@ -206,6 +208,17 @@ var errMailRemoteBurnerLimit = errors.New("mail: the receiver's burner limit ref
 // A refusal's JSON.
 type mailRemoteError struct {
 	Code string `json:"code"`
+	// absent's alone: part of the message's month does not read at the receiver, so it may stand all the same
+	// (errMailViewMonthPart)
+	Part bool `json:"part,omitempty"`
+}
+
+// The error the refusal stands for on the paired device (mailRemoteCodeError).
+func (self *mailRemoteError) asError() error {
+	if self.Code == mailRemoteCodeAbsent && self.Part {
+		return fmt.Errorf("%w: %w", errMailViewMonthPart, ErrMailRemoteRefused)
+	}
+	return mailRemoteCodeError(self.Code)
 }
 
 // One call's reply as the paired device reads it: the JSON part, and the body, which the caller closes.
@@ -242,9 +255,14 @@ func writeMailRemoteReply(w http.ResponseWriter, payload []byte, body io.Reader)
 
 // Writes a refusal under status.
 func writeMailRemoteError(w http.ResponseWriter, status int, code string) {
+	writeMailRemoteRefusal(w, status, &mailRemoteError{Code: code})
+}
+
+// Writes refusal under status.
+func writeMailRemoteRefusal(w http.ResponseWriter, status int, refusal *mailRemoteError) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(&mailRemoteError{Code: code})
+	json.NewEncoder(w).Encode(refusal)
 }
 
 // Reads a 200 reply's frame from body: its JSON, at most jsonMaxByteCount bytes, and the rest, which reads at most
@@ -377,7 +395,7 @@ func mailRemoteErrorCode(err error) (int, string) {
 	case errors.Is(err, ErrSidecarEffectNotDone):
 		return http.StatusConflict, mailRemoteCodeNotDone
 	case errors.Is(err, ErrMailUnbound), errors.Is(err, ErrMailNoMailbox), errors.Is(err, ErrMailNoConfig),
-		errors.Is(err, ErrMailConfigNotSynced), errors.Is(err, ErrMailReposNoState):
+		errors.Is(err, ErrMailConfigNotSynced), errors.Is(err, ErrMailConfigUnopened), errors.Is(err, ErrMailReposNoState):
 		return http.StatusServiceUnavailable, mailRemoteCodeUnavailable
 	}
 	return http.StatusInternalServerError, mailRemoteCodeFailed
@@ -487,18 +505,6 @@ type mailRemoteAttachmentRequest struct {
 	Month MailYearMonth `json:"month"`
 	Id    Id            `json:"id"`
 	Index int           `json:"index"`
-}
-
-// A reply's body from a blob, which closing drops.
-type mailRemoteBlobBody struct {
-	*BlobReader
-	blob *Blob
-}
-
-// See io.Closer.
-func (self *mailRemoteBlobBody) Close() error {
-	self.BlobReader.Close()
-	return self.blob.Close()
 }
 
 // read's reply beside its body, the text: MailReadResult less Text.

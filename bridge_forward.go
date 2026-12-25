@@ -9,8 +9,8 @@
 //
 // One goroutine, run, owns every call into the sink and the store:
 //
-//	follow    at start, on a hint above the newest stored entry, each FollowInterval and at a witness
-//	          (bridge_forward_follow.go)
+//	follow    at start, on a hint above the newest stored entry, each FollowInterval, at a witness, and
+//	          FollowRetryInterval after one that left entries unread (bridge_forward_follow.go)
 //	compile   wanted by the follow, coalesced for CompileDelay, never within CompileMinInterval of the last, one at a
 //	          time; a hint during a compile is followed after it and wants at most one more (bridge_forward_compile.go)
 //	alarms    the sink's decision names the next time its posture raises an alarm, and the loop reads the decision
@@ -164,7 +164,8 @@ type ForwarderSettings struct {
 	CompileApplyRunCount int
 	// How often the role follows the log with no hint: 1 h.
 	FollowInterval time.Duration
-	// How many pages one follow reads before it yields: 64.
+	// How many pages one follow reads before it yields to the loop's other work, the rest read FollowRetryInterval on:
+	// 64.
 	FollowPageMaxCount int
 	// How often config_key_waiting is raised while a generation's key is missing: 10 min.
 	KeyWaitAlarmInterval time.Duration
@@ -172,7 +173,8 @@ type ForwarderSettings struct {
 	HeadCacheCount int
 	// Whether a compile returns its memory to the OS when it ends (debug.FreeOSMemory): the mobile classes.
 	FreeMemoryAfterCompile bool
-	// The longest one follow runs, and the wait after a failed one, doubling to FollowInterval: 60 s and 10 s.
+	// The longest one follow runs, and the wait after a failed one, doubling to FollowInterval, or after one that left
+	// entries unread: 60 s and 10 s.
 	FollowTimeout       time.Duration
 	FollowRetryInterval time.Duration
 	// The longest one read of gkm, of a head or of a binding runs inside a compile: 30 s.
@@ -644,9 +646,11 @@ type Forwarder struct {
 	followWanted bool
 	// the first of the entries up to the tip that api served while it had not shown its log to be the anchored one, 0
 	// for none (noteServedAnchor)
-	servedFrom        uint64
-	followAt          time.Time
-	followRetryCount  int
+	servedFrom       uint64
+	followAt         time.Time
+	followRetryCount int
+	// the last follow ended while its log's reader still had entries past it
+	followMore        bool
 	compileWanted     bool
 	compileWantedAt   time.Time
 	compileLastAt     time.Time

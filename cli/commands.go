@@ -645,25 +645,71 @@ func (self *urCli) connectDaemon(ctx context.Context, hello *sidecar.DaemonHello
 }
 
 // Calls a control method of the instance's daemon, spawning one when none answers. confirmed says the person
-// confirmed it on /dev/tty (D-CORE-13).
+// confirmed it on /dev/tty (D-CORE-13). CallTimeout is of the daemon's own work on it: while the call waits for a person,
+// or a save for a base another device holds, or for the network's log (sayLogWait), the timeout stands still as the
+// daemon's does.
 func (self *urCli) callDaemon(ctx context.Context, method string, params any, confirmed bool, result any, spawnArgs ...string) error {
-	callCtx, cancel := context.WithTimeout(ctx, self.settings.CallTimeout)
+	callCtx, cancel := sidecar.WithRequestTimeout(ctx, nil, self.settings.CallTimeout)
 	defer cancel()
 	client, err := self.connectDaemon(callCtx, self.hello(sidecar.DaemonModeControl), spawnArgs)
 	if err != nil {
-		return err
+		return &urUntakenError{err: err}
 	}
 	defer client.Close()
-	return client.Call(callCtx, method, params, confirmed, result)
+	return client.CallNotified(callCtx, method, params, confirmed, result, self.sayLogWait)
 }
 
-// err, a callDaemon's, with what the person does next where the daemon had not answered within CallTimeout: it finishes a
-// call its caller left, so what was asked for may stand all the same. Any other error, and one of a call ctx ended, is err.
-func (self *urCli) unansweredError(ctx context.Context, err error, next string) error {
-	if !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
-		return err
+// callDaemon's error where no daemon took the call: what it asks for was asked of none, so none of it can stand.
+type urUntakenError struct {
+	err error
+}
+
+// err's text, and for a bare deadline what it means for the person.
+func (self *urUntakenError) Error() string {
+	if errors.Is(self.err, context.DeadlineExceeded) {
+		return "the daemon took no call in time, so nothing was asked of it: run this again"
 	}
-	return fmt.Errorf("the daemon had not answered after %s and may still do it: %s", self.settings.CallTimeout, next)
+	return self.err.Error()
+}
+
+// The error of the connection.
+func (self *urUntakenError) Unwrap() error {
+	return self.err
+}
+
+// Says on stderr that the call waits for the network's log (sidecar.DaemonLogWait), up to when and what keeps this device
+// from it. The daemon tells of that wait as of every other too, so CallTimeout stands still meanwhile.
+func (self *urCli) sayLogWait(notified string, params json.RawMessage) {
+	wait := &sidecar.DaemonLogWait{}
+	if notified != sidecar.DaemonLogWaitMethod || json.Unmarshal(params, wait) != nil || wait.TimeoutMs <= 0 {
+		return
+	}
+	timeout := min(time.Duration(wait.TimeoutMs)*time.Millisecond, self.settings.CallTimeout)
+	line := fmt.Sprintf("ur: waiting up to %d s for this device to read the network's log", int(timeout.Round(time.Second)/time.Second))
+	if wait.Reason != "" {
+		line += ": " + sidecar.HarnessSanitizeLine(wait.Reason)
+	}
+	fmt.Fprintln(self.stderr, line)
+}
+
+// err, a callDaemon's, with what the person does next where a daemon took the call and gave no answer to it, so that what
+// was asked for may stand all the same: CallTimeout passed, the daemon's own shorter bound did (sidecar.DaemonRpcTimeout),
+// after either of which it finishes the call, or the daemon ended. A refusal, a call no daemon took and one ctx ended are
+// err.
+func (self *urCli) unansweredError(ctx context.Context, err error, next string) error {
+	var untaken *urUntakenError
+	var answered *sidecar.DaemonRpcError
+	switch {
+	case ctx.Err() != nil || errors.As(err, &untaken):
+		return err
+	case errors.Is(err, context.DeadlineExceeded):
+		return fmt.Errorf("the daemon had not answered after %s and may still do it: %s", self.settings.CallTimeout, next)
+	case !errors.As(err, &answered):
+		return fmt.Errorf("the daemon left the call without an answer (%w) and may have done it: %s", err, next)
+	case answered.Code == sidecar.DaemonRpcTimeout:
+		return fmt.Errorf("the daemon had not finished in time and may still do it: %s", next)
+	}
+	return err
 }
 
 // callDaemon for a method that waits for the person's approval and then for work with a bound of its own, or for one
@@ -681,17 +727,28 @@ func (self *urCli) awaitDaemon(ctx context.Context, method string, params any, c
 	return client.Call(ctx, method, params, confirmed, result)
 }
 
-// Prints to stdout, for the person.
+// Prints to stdout, for the person, as printed writes it.
+func (self *urCli) printf(format string, args ...any) {
+	fmt.Fprintf(self.printed(), format, args...)
+}
+
+// Stdout for what a person reads, each write a whole text.
 //
 // At a terminal the text takes no control of its own (urTerminalText), since a name, a path, a line or a reason in it is
 // often another member's, an agent's or a server's; a pipe or a file gets it as it is. A view that draws with sequences
 // of its own writes to stdout itself.
-func (self *urCli) printf(format string, args ...any) {
-	if self.stdoutIsTerminal != nil && self.stdoutIsTerminal() {
-		io.WriteString(self.stdout, urTerminalText(fmt.Sprintf(format, args...)))
-		return
-	}
-	fmt.Fprintf(self.stdout, format, args...)
+func (self *urCli) printed() io.Writer {
+	return &urPrinted{out: self.stdout, piped: self.stdoutIsTerminal == nil || !self.stdoutIsTerminal()}
+}
+
+// See urCli.printed.
+type urPrinted struct {
+	out   io.Writer
+	piped bool
+}
+
+func (self *urPrinted) Write(p []byte) (int, error) {
+	return writeUrTerminal(self.out, p, self.piped)
 }
 
 // Decodes exactly one JSON value into value, refusing a field it does not know.

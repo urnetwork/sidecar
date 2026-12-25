@@ -27,6 +27,7 @@ type harnessDrivenTestContainer struct {
 	specs     []*EnclaveContainerExec
 }
 
+// Records the spec and runs the stand-in on its pipes.
 func (self *harnessDrivenTestContainer) Exec(ctx context.Context, spec *EnclaveContainerExec) (EnclaveContainerProcess, error) {
 	self.stateLock.Lock()
 	self.specs = append(self.specs, spec)
@@ -59,11 +60,13 @@ type harnessDrivenTestProcess struct {
 	code   int
 }
 
+// Waits for the end, and answers the exit code.
 func (self *harnessDrivenTestProcess) Wait() (int, error) {
 	<-self.done
 	return self.code, nil
 }
 
+// Ends the stand-in.
 func (self *harnessDrivenTestProcess) Kill() error {
 	self.cancel()
 	return nil
@@ -97,6 +100,7 @@ func newHarnessDrivenTestWorld(t *testing.T, name string, script func(message st
 	return world
 }
 
+// Starts the agent over the stand-in, to be ended with the test.
 func (self *harnessDrivenTestWorld) start(t *testing.T) {
 	t.Helper()
 	self.container = &harnessDrivenTestContainer{program: self.program}
@@ -127,6 +131,7 @@ func (self *harnessDrivenTestWorld) end(driven *HarnessDriven) {
 	}
 }
 
+// The start of the one agent, over the world's container.
 func (self *harnessDrivenTestWorld) startArgs() *HarnessDrivenStart {
 	return &HarnessDrivenStart{Name: "stackpack", Harness: self.program.Name(), Model: harnessTestModel, Container: self.container,
 		User: "agent", Home: "/home/agent", Workspace: "/work", Check: self.check,
@@ -134,6 +139,7 @@ func (self *harnessDrivenTestWorld) startArgs() *HarnessDrivenStart {
 			"CODEX_HOME": "/tmp/other", "HOME": "/root"}}
 }
 
+// Counts the check, and refuses as the test set.
 func (self *harnessDrivenTestWorld) check(ctx context.Context) error {
 	self.checkLock.Lock()
 	defer self.checkLock.Unlock()
@@ -141,18 +147,21 @@ func (self *harnessDrivenTestWorld) check(ctx context.Context) error {
 	return self.refusal
 }
 
+// Has each check refused with err, or allowed with nil.
 func (self *harnessDrivenTestWorld) refuse(err error) {
 	self.checkLock.Lock()
 	defer self.checkLock.Unlock()
 	self.refusal = err
 }
 
+// How often the agent was checked.
 func (self *harnessDrivenTestWorld) checked() int {
 	self.checkLock.Lock()
 	defer self.checkLock.Unlock()
 	return self.checks
 }
 
+// Prompts the agent, which must take it.
 func (self *harnessDrivenTestWorld) say(t *testing.T, text string) {
 	t.Helper()
 	if err := self.driven.agent.Prompt(context.Background(), text, nil); err != nil {
@@ -234,6 +243,7 @@ func (self *harnessDrivenTestWorld) pass(limit time.Duration) {
 	self.clock.Advance(limit)
 }
 
+// A tool's input as JSON.
 func harnessDrivenTestInput(t *testing.T, value any) json.RawMessage {
 	t.Helper()
 	data, err := json.Marshal(value)
@@ -748,7 +758,7 @@ func TestHarnessDrivenAnswersBesideItsReader(t *testing.T) {
 			link = newHarnessCodexLink(driven)
 		}
 		received := make(chan error, 1)
-		held := func() bool {
+		func() {
 			// as while a write waits for the harness to read its input
 			driven.inputLock.Lock()
 			defer driven.inputLock.Unlock()
@@ -758,14 +768,10 @@ func TestHarnessDrivenAnswersBesideItsReader(t *testing.T) {
 				if err != nil {
 					t.Errorf("%s: %s: %v", c.name, c.line, err)
 				}
-				return false
 			case <-time.After(testScaled(60 * time.Second)):
-				return true
+				t.Fatalf("%s: the answer to %s held up the reader", c.name, c.line)
 			}
 		}()
-		if held {
-			t.Fatalf("%s: the answer to %s held up the reader", c.name, c.line)
-		}
 		answer, err := bufio.NewReader(reader).ReadString('\n')
 		if err != nil || !strings.Contains(answer, c.id) {
 			t.Errorf("%s: %s was answered with %q, %v", c.name, c.line, answer, err)
@@ -830,6 +836,7 @@ func TestHarnessDrivenHoldsUpOneThatReadsNoAnswer(t *testing.T) {
 // A container whose program breaks its interface before Exec has answered the process.
 type harnessDrivenHastyContainer struct{}
 
+// Runs a process that ends as its context does.
 func (self *harnessDrivenHastyContainer) Exec(ctx context.Context, spec *EnclaveContainerExec) (EnclaveContainerProcess, error) {
 	life, cancel := context.WithCancel(ctx)
 	process := &harnessDrivenTestProcess{cancel: cancel, done: make(chan struct{})}

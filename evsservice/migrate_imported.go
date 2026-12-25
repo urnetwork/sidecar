@@ -6,8 +6,11 @@
 //	who      the arrival's own driver, a repo admin of the newest state that is the request's signer. Nobody files one
 //	         for a repo that has arrived, so no admin lowers a pin of an active repo by it
 //	carried  while a repo arrives whole, with the log of the store it leaves, its driver files the statement that store
-//	         kept, whoever signed it: a repo admin at its own pin in that log, of the import it names
+//	         kept, whoever signed it: a repo admin, as a reader has it stand, at its own pin in that log or now
+//	         (EvsImportedStatement.Verify), of the import it names
 //	again    one signed again, at a newer pin, stands in place of the one before while the repo arrives
+//	ahead    one pinned above what evs holds of the log yet is judged once evs holds it: 503, and never a refusal, which
+//	         a whole move would take for the store's last word and leave the import behind
 //	ends     with the repo's shred, as reseed/ does
 
 package evsservice
@@ -56,7 +59,11 @@ func (self *EvsEngine) serveImported(request *EvsRequest, repo *protocol.EvsRepo
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
 		return
 	}
-	if err := statement.Verify(view); err != nil {
+	if err := statement.Verify(view); errors.Is(err, sidecar.ErrGkmAuthAhead) {
+		// evs's own log is behind the signer's: the same bytes again shortly
+		request.Unavailable(nil)
+		return
+	} else if err != nil {
 		request.Refuse(newEvsCheckRefusal(EvsCheckReasonSignature, "an import's reseed").Reply(sidecar.Id{}))
 		return
 	}

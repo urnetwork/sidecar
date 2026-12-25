@@ -197,9 +197,9 @@ func TestDaemonStorageStatusCacheAndCap(t *testing.T) {
 // The storage event's wire form carries the state, its times in milliseconds.
 func TestDaemonStorageEventCarriesTheState(t *testing.T) {
 	holderId := NewId()
-	state := &SidecarStorageState{Mode: "network", Holder: "indexer", HolderId: &holderId, Queued: 3}
+	state := &SidecarStorageState{Mode: "network", Holder: "indexer", HolderId: &holderId, HolderUnasked: true, Queued: 3}
 	wire := newDaemonEvent(nil, nil, &SidecarEvent{Kind: SidecarEventStorage, Storage: state})
-	if wire.Kind != "storage" || wire.Storage == nil || wire.Storage.Mode != "network" || wire.Storage.Queued != 3 ||
+	if wire.Kind != "storage" || wire.Storage == nil || wire.Storage.Mode != "network" || wire.Storage.Queued != 3 || !wire.Storage.HolderUnasked ||
 		wire.Storage.HolderId == nil || *wire.Storage.HolderId != holderId {
 		t.Fatalf("wire %+v", wire)
 	}

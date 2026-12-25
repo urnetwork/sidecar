@@ -246,6 +246,34 @@ func TestAgentConfigDirectorySettingsMatchOnBothSurfaces(t *testing.T) {
 	}
 }
 
+// A name that some member's disk opens as an agent-config file is one: Windows drops periods and spaces at a name's end and
+// takes what follows a colon for a stream, and HFS+ ignores some code points. A name that only looks like one is not.
+func TestAgentConfigNamesThatADiskOpensAsOneMatchOnBothSurfaces(t *testing.T) {
+	ingest := sidecar.DefaultSidecarSettings().Ingest
+	for path, want := range map[string]bool{
+		"CLAUDE.md.":                     true,
+		"docs/claude.md ":                true,
+		"AGENTS.md . .":                  true,
+		"CLAUDE.md::$DATA":               true,
+		"CLAU\u200cDE.md":                true,
+		".claude./settings.json":         true,
+		".claude /skills./x/note":        true,
+		".github/hooks./start":           true,
+		"docs/.agents/s\ufeffkills/note": true,
+		"CLAUDE.md.bak":                  false,
+		"CLAUDE .md":                     false,
+		"CLAUDE":                         false,
+		" CLAUDE.md":                     false,
+		"notes:CLAUDE.md":                false,
+		".claude/skills.old/note":        false,
+		"...":                            false,
+	} {
+		if got := sidecar.HarnessAgentConfigPathForTest(ingest, path); got != want || mcp.McpAgentConfigPath(ingest, path) != want {
+			t.Errorf("%q is an agent-config file: %t, want %t on both surfaces", path, got, want)
+		}
+	}
+}
+
 func TestExactAgentConfigDefaultsMatchOnBothSurfaces(t *testing.T) {
 	ingest := sidecar.DefaultSidecarSettings().Ingest
 	protected := []string{

@@ -505,6 +505,11 @@ type scrubShare struct {
 	left    map[string]int
 	// this device's own look at what another rewrites, before it confirms (checked)
 	check *scrubRewrite
+	// since when this device waits for another's word on what its rescan has not read, what it fetched for it that this
+	// release does not read, and the rules it said its own was made with (scrub_rescan.go)
+	rescanSince  time.Time
+	rescanUnread map[Id]bool
+	rescanSaid   int
 	// the vault is read again before the next pass's fold, and when it is with nothing to say that it moved
 	syncDue bool
 	syncAt  time.Time
@@ -513,8 +518,8 @@ type scrubShare struct {
 	syncCount uint64
 	// by erasure this device's reader took no word of (scrubConfirms.unread): the read of the vault that brought its name
 	unread map[Id]uint64
-	// the last whole read of the vault whose decisions the list took, and how many client generations run the pass, for
-	// who waits for the next (awaitTaken)
+	// the last whole read of the vault whose decisions the list took, each of them, and how many client generations run the
+	// pass, for who waits for the next (awaitTaken)
 	taken   *MonitorValue[scrubShareTaken]
 	running atomic.Int32
 	// when the key is looked at next with nothing to say so, and whether the last look left what this device needs
@@ -522,8 +527,9 @@ type scrubShare struct {
 	keysAsked bool
 }
 
-// One whole read of the vault the list took: how many there were before and when it began.
+// One whole read of the vault that a list took: how many there were before and when it began.
 type scrubShareTaken struct {
+	of        *RedactionList
 	syncCount uint64
 	at        time.Time
 }
@@ -559,7 +565,8 @@ func newScrubShare(owner *Sidecar, record *SidecarRecord) *scrubShare {
 }
 
 // Makes the member's `secret` repo for the shared key, which the person's own confirmed decision about a value asked for
-// (redactionListFile.ShareConfirmed): the one statement the pass files, where the evs client has no poster of its own.
+// (redactionListFile.ShareConfirmed): the one statement the pass files, but the withdrawal of an id that another creator
+// holds, where the evs client has no poster of its own.
 // An id beside an error is of a repo that may stand in the log half made, for the next sync to go on with.
 func (self *Sidecar) createRedactionKeyRepo(ctx context.Context, memberId Id) (Id, error) {
 	client := self.EvsClient()
@@ -601,6 +608,7 @@ func (self *scrubShare) step(ctx context.Context) (time.Duration, error) {
 		self.of, self.log, self.values, self.keysAt, self.keysAsked = list, nil, nil, time.Time{}, false
 		self.pending = map[string]*scrubShareVersion{}
 		self.confirms, self.confirmed, self.full, self.rewrite, self.left, self.check = nil, nil, nil, nil, nil, nil
+		self.rescanSince, self.rescanUnread, self.rescanSaid = time.Time{}, nil, 0
 		self.syncDue = true
 		list.wakesShare(self.wake)
 	}
@@ -643,9 +651,6 @@ func (self *scrubShare) stepVault(ctx context.Context, list *RedactionList, vaul
 	if err != nil {
 		return err
 	}
-	if fresh {
-		self.taken.Set(scrubShareTaken{syncCount: self.syncCount, at: self.syncedAt})
-	}
 	confirmed, wants, err := list.wantsShare()
 	if err != nil {
 		return err
@@ -668,6 +673,10 @@ func (self *scrubShare) stepVault(ctx context.Context, list *RedactionList, vaul
 			self.keysAt = now.Add(settings.ShareRetryTimeout)
 		}
 	}
+	if fresh && !merged.missing {
+		// only now: a decision may be sealed under a key that this device got just above, or has yet to get
+		self.taken.Set(scrubShareTaken{of: list, syncCount: self.syncCount, at: self.syncedAt})
+	}
 	auth := writer.auth()
 	device, own := recordProgramVault(auth, writer.sidecarId)
 	_, followed, follows := recordProgramRunnerVault(auth, writer.sidecarId)
@@ -679,6 +688,10 @@ func (self *scrubShare) stepVault(ctx context.Context, list *RedactionList, vaul
 		}
 		if err := self.settle(ctx, list, vault, fresh, merged.full); err != nil {
 			failed = errors.Join(failed, err)
+		}
+		if own && failed == nil && !wants && !merged.missing && !list.following.Load() {
+			// every decision the vault holds is in the list, and the list's in the vault
+			failed = self.rescan(ctx, list, vault)
 		}
 	}
 	if failed == nil && (wants || merged.missing) {
@@ -731,6 +744,7 @@ func (self *scrubShare) read(vault Id) {
 	if self.vault != vault {
 		clear(self.pending)
 		self.confirmed, self.full, self.rewrite, self.check, self.unread = nil, nil, nil, nil, nil
+		self.rescanSince, self.rescanUnread, self.rescanSaid = time.Time{}, nil, 0
 	}
 	entries, _ := reader.EntriesOfKinds(vault, 0, RecordKindRedaction)
 	self.log, self.revision, self.vault, self.pinned = log, revision, vault, pinned
@@ -1060,7 +1074,6 @@ func (self *scrubShare) rewriteHistory(ctx context.Context, list *RedactionList,
 			clean[device] = last
 		}
 	}
-	passes := self.rewrite.await(uncovered)
 	result, err := self.rewrite.run(ctx, list, values, max(sinceMillis, 0), clean)
 	self.left = map[string]int{}
 	for id, left := range result.left {
@@ -1078,6 +1091,8 @@ func (self *scrubShare) rewriteHistory(ctx context.Context, list *RedactionList,
 		// the erasures are read back, and confirmed, at the next pass
 		self.pushed()
 	}
+	// once the scan is over: it read nothing of what was erased as it began
+	passes := self.rewrite.await(uncovered)
 	erasing, err := self.rewrite.erasing(made)
 	if err != nil {
 		return err
@@ -1145,18 +1160,24 @@ func (self *scrubShare) sweep(ctx context.Context, vault Id, redacted map[string
 	return nil
 }
 
-// Waits until the list has taken what the person's other devices decided, from a read of the vault that began less than age
-// ago, and has the pass make one where none did. It waits until ctx ends at most, and not at all while no client
-// generation runs the pass.
-func (self *scrubShare) awaitTaken(ctx context.Context, age time.Duration) {
-	taken, changed := self.taken.Get()
-	if self.running.Load() <= 0 || !taken.at.IsZero() && self.record.writer.clock.Now().Sub(taken.at) < age {
-		return
-	}
-	self.pushed()
-	select {
-	case <-ctx.Done():
-	case <-changed:
+// Waits until list has taken what the person's other devices decided, from a read of the vault that began less than age ago,
+// and has the pass make one where none did. A read from before the device slept is as old as the sleep was long. It waits
+// until ctx ends at most, and not at all while no client generation runs the pass: false then.
+func (self *scrubShare) awaitTaken(ctx context.Context, list *RedactionList, age time.Duration) bool {
+	for {
+		taken, changed := self.taken.Get()
+		if taken.of == list && clockBeforeEnd(self.record.writer.clock.Now(), taken.at.Add(age)) {
+			return true
+		}
+		if self.running.Load() <= 0 {
+			return false
+		}
+		self.pushed()
+		select {
+		case <-ctx.Done():
+			return false
+		case <-changed:
+		}
 	}
 }
 

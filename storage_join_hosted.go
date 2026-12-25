@@ -146,7 +146,7 @@ func (self *Sidecar) storageJoinReadHosted(ctx context.Context, networkId Id, ow
 			}
 		}
 		return sealConfigProjection(projection, store, device.JoinReadPageByteCount)
-	}, device)
+	}, nil, device)
 	return verified, false, err
 }
 

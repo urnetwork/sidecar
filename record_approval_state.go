@@ -23,7 +23,8 @@
 //	cancel  ReceiveCancel keeps an approver's ApprovalCancel once CheckApprovalCancel passes against a kept decision:
 //	        the poll asks the log for one on each approval it holds a decision for and that has a use left; a cancel
 //	        the log reports before any decision, which no kept decision checks, stops new uses without a ledger row,
-//	        the closed direction
+//	        the closed direction. While the rule still asks for another approver, one of any member the request asks
+//	        ends it, as a denial of theirs does, since every list drops it then
 //	use     after each Outcome, FileUse: the approval_use entry carries the use's action_id, which links it to the
 //	        decision entry whose header names the channel, so a receipt names its evidence (R-MCP-7)
 //	k       where the governing rule asks more than one approver, or an admin beside one, the poll goes on past the first
@@ -339,6 +340,24 @@ func approvalUsable(state *ApprovalLedgerState, logCancelled bool, now time.Time
 		notAfterMillis = min(notAfterMillis, kept.decision.Decision.GetNotAfterMillis())
 	}
 	return uint32(len(state.Reserves)) < uses && now.UnixMilli() <= notAfterMillis
+}
+
+// The rows the recorded outcome follows, as a calendar's card reads them. Decisions and receipts written later belong to a
+// different observation.
+func calendarLedgerBeforeOutcome(state *ApprovalLedgerState, recorded *ApprovalOutcome) *ApprovalLedgerState {
+	decisionCount, outcomeIndex := 0, 0
+	for i, row := range state.Rows {
+		switch row.Kind {
+		case ApprovalLedgerDecision:
+			decisionCount += 1
+		case ApprovalLedgerOutcome:
+			if state.Outcomes[outcomeIndex] == recorded {
+				return &ApprovalLedgerState{ApprovalId: state.ApprovalId, Rows: state.Rows[:i], Decisions: state.Decisions[:decisionCount], SetAside: state.SetAside}
+			}
+			outcomeIndex += 1
+		}
+	}
+	return nil
 }
 
 // One kept decision, parsed, with its Signed as stored.
@@ -846,8 +865,9 @@ func approvalVerifyDecision(decision *StoredApprovalDecision, states SpendState,
 // Takes an approver's ApprovalCancel, its Signed as stored, and answers its approval id: a Cancel row appended under
 // the approval's hold, and the update callbacks run, once CheckApprovalCancel passes against a decision this ledger
 // keeps, or a device signed it that was the approver's until it was revoked (approvalByFormerDevice), or one of this
-// sidecar's own member, or its sponsor, who may cancel what it asked whoever approved it: every list holds the request no
-// more then (recordAnswerCloses). A use reserved before it still completes (§16.6's cancel row). ErrApprovalUnknown for a
+// sidecar's own member, or its sponsor, who may cancel what it asked whoever approved it, or one of any member it asks
+// while it waits for more of them: every list holds the request no more then (recordAnswerCloses), so nobody else would
+// answer it. A use reserved before it still completes (§16.6's cancel row). ErrApprovalUnknown for a
 // request this ledger never held or one with no decision kept, whose cancel has nothing to take away; a *SpendRefusal for
 // one not kept; nil, writing nothing, when a Cancel is kept already.
 func (self *ApprovalInbox) ReceiveCancel(ctx context.Context, storedSigned []byte) (Id, error) {
@@ -890,7 +910,7 @@ func (self *ApprovalInbox) ReceiveCancel(ctx context.Context, storedSigned []byt
 				break
 			}
 		}
-		if !verified && !approvalByRequesterMember(signed, self.args.SidecarId, states) {
+		if !verified && !approvalByRequesterMember(signed, self.args.SidecarId, states) && !self.cancelsGathering(signed, state, states) {
 			if checkErr == nil {
 				checkErr = fmt.Errorf("%w: no kept decision to check the cancel against", ErrApprovalRefused)
 			}
@@ -930,6 +950,23 @@ func approvalByRequesterMember(signed *bridge.Signed, requesterId Id, states Spe
 	}
 	memberId, ok := members.requesterMember(requesterId)
 	return ok && approvalByFormerDevice(signed, bridge.SignedType_SIGNED_APPROVAL_CANCEL, memberId, states)
+}
+
+// Whether signed, a cancel, is the word of a member whom state's request asks while the approvals kept do not make the set
+// yet, or no more: a no of any of them ends it, as before the first approved. Once they make the set it takes nothing away.
+func (self *ApprovalInbox) cancelsGathering(signed *bridge.Signed, state *ApprovalLedgerState, states SpendState) bool {
+	request, err := ParseStoredApprovalRequest(state.Request)
+	if err != nil || self.lacking(state, request, self.args.Clock.Now()) == nil {
+		return false
+	}
+	return approvalCancelOfAsked(signed, request, states)
+}
+
+// Whether signed, a cancel, is the word of a member whom request asks, also by a device revoked since.
+func approvalCancelOfAsked(signed *bridge.Signed, request *StoredApprovalRequest, states SpendState) bool {
+	return slices.ContainsFunc(request.Request.GetApprovers(), func(approver []byte) bool {
+		return approvalByFormerDevice(signed, bridge.SignedType_SIGNED_APPROVAL_CANCEL, recordIdOf(approver), states)
+	})
 }
 
 // Appends the Cancel row of a cancel that checked, under the approval's hold; false where one is kept already.
@@ -991,21 +1028,24 @@ func (self *ApprovalInbox) Poll(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		usable, err := self.pollCancel(ctx, approvalId, now)
-		if err != nil {
+		if err := self.pollDecided(ctx, approvalId, now); err != nil {
 			errs = append(errs, err)
-			continue
-		}
-		if usable && self.noteLacking(approvalId) {
-			if err := self.pollOne(ctx, approvalId); err != nil {
-				errs = append(errs, err)
-			}
 		}
 	}
 	if err := self.copyDelivered(ctx, now); err != nil {
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
+}
+
+// Asks for a cancel of a request a decision is kept of, and then for the next approver's decision where the kept ones lack
+// one. The cancel first, everywhere a request is asked for: the decision that completes them is good for a use as it is kept.
+func (self *ApprovalInbox) pollDecided(ctx context.Context, approvalId Id, now time.Time) error {
+	usable, err := self.pollCancel(ctx, approvalId, now)
+	if err != nil || !usable || !self.noteLacking(approvalId) {
+		return err
+	}
+	return self.pollOne(ctx, approvalId)
 }
 
 // Asks the log for a cancel on a decided approval with a use left, keeping one that checks. Whether the approval had a
@@ -1023,29 +1063,29 @@ func (self *ApprovalInbox) pollCancel(ctx context.Context, approvalId Id, now ti
 		}
 		return false, nil
 	}
+	// the log's cancels before what was delivered, whose approval may complete the kept ones
+	cancels, logErr := self.logCancels(ctx, approvalId)
+	for _, storedSigned := range cancels {
+		_, err := self.ReceiveCancel(ctx, storedSigned)
+		if err == nil {
+			return true, nil
+		}
+		if errors.Is(err, ErrApprovalNoState) {
+			return true, err
+		}
+		// another member's, which takes this approval from nobody: its approver's may come after it
+		self.log.Warningf("[approval]a cancel of approval %s was not kept: %s", approvalId, err)
+	}
+	// also where the log did not read: a delivered refusal waits for no log
 	if err := self.pollDelivered(ctx, approvalId); err != nil || self.cancelKept(approvalId) {
 		return true, err
 	}
-	cancels, err := self.logCancels(ctx, approvalId)
 	switch {
-	case err == nil:
-		for _, storedSigned := range cancels {
-			_, err := self.ReceiveCancel(ctx, storedSigned)
-			if err == nil {
-				break
-			}
-			if errors.Is(err, ErrApprovalNoState) {
-				return true, err
-			}
-			// another member's, which takes this approval from nobody: its approver's may come after it
-			self.log.Warningf("[approval]a cancel of approval %s was not kept: %s", approvalId, err)
-		}
-		return true, nil
-	case errors.Is(err, ErrRecordApprovalPending), errors.Is(err, ErrRecordApprovalUndeliverable),
-		errors.Is(err, ErrRecordApprovalUnknown), errors.Is(err, ErrRecordApprovalTeamRoute):
+	case errors.Is(logErr, ErrRecordApprovalPending), errors.Is(logErr, ErrRecordApprovalUndeliverable),
+		errors.Is(logErr, ErrRecordApprovalUnknown), errors.Is(logErr, ErrRecordApprovalTeamRoute):
 		return true, nil
 	}
-	return true, err
+	return true, logErr
 }
 
 // The cancels the log holds on approvalId, the first alone from a log that answers no more.
@@ -1063,12 +1103,15 @@ func (self *ApprovalInbox) logCancels(ctx context.Context, approvalId Id) ([][]b
 // Asks the log for one approval's decision, as Poll does.
 func (self *ApprovalInbox) pollOne(ctx context.Context, approvalId Id) error {
 	// first what an approver sealed to this device: a refusal among it stands before an approval the log also holds
-	if err := self.pollDelivered(ctx, approvalId); err != nil || self.settled(approvalId) || self.cancelKept(approvalId) {
+	if err := self.pollDelivered(ctx, approvalId); err != nil || self.settled(approvalId) || self.cancelKept(approvalId) || self.logCancelled(approvalId) {
 		return err
 	}
 	decisions, err := self.logDecisions(ctx, approvalId)
 	switch {
 	case err == nil:
+		if cancelled, err := self.cancelledUnread(ctx, approvalId, decisions); err != nil || cancelled {
+			return err
+		}
 		if err := self.receiveDecisions(ctx, approvalId, decisions); err != nil || self.settled(approvalId) {
 			return err
 		}
@@ -1095,7 +1138,48 @@ func (self *ApprovalInbox) pollOne(ctx context.Context, approvalId Id) error {
 	return err
 }
 
-// Notes that the log holds a cancel of a request with no decision that counts, and says so once.
+// Whether the log holds, beside decisions just read of a request none is kept of, the cancel that takes them away: this
+// sidecar's own member's, or one of the approver of one of them. Noted then with none of them kept, as with none in the log:
+// the poll after the one that keeps an approval is the first to ask for its cancel, and it would be good for a use until then.
+func (self *ApprovalInbox) cancelledUnread(ctx context.Context, approvalId Id, decisions []*StoredApprovalDecision) (bool, error) {
+	if self.decided(approvalId) || protocol.ApprovalVerdict(decisions[0].Decision.GetDecision()) != protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE {
+		return false, nil
+	}
+	cancels, err := self.logCancels(ctx, approvalId)
+	switch {
+	case errors.Is(err, ErrRecordApprovalPending), errors.Is(err, ErrRecordApprovalUndeliverable),
+		errors.Is(err, ErrRecordApprovalUnknown), errors.Is(err, ErrRecordApprovalTeamRoute):
+		return false, nil
+	case err != nil:
+		return false, err
+	}
+	states, err := self.args.states()
+	if err != nil {
+		return false, err
+	}
+	for _, storedSigned := range cancels {
+		signed := &bridge.Signed{}
+		if proto.Unmarshal(storedSigned, signed) != nil || !approvalCancelNames(signed, approvalId) {
+			continue
+		}
+		if self.cancelTakes(signed, decisions, states) {
+			self.noteLogCancelled(approvalId)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// Whether signed, a cancel of the request decisions answer, takes them away: this sidecar's own member's, or one of the
+// approver of one of them.
+func (self *ApprovalInbox) cancelTakes(signed *bridge.Signed, decisions []*StoredApprovalDecision, states SpendState) bool {
+	return approvalByRequesterMember(signed, self.args.SidecarId, states) || slices.ContainsFunc(decisions, func(decision *StoredApprovalDecision) bool {
+		return CheckApprovalCancel(signed, decision, states) == nil ||
+			approvalByFormerDevice(signed, bridge.SignedType_SIGNED_APPROVAL_CANCEL, recordIdOf(decision.Decision.GetApproverMemberId()), states)
+	})
+}
+
+// Notes that the log holds a cancel of a request with no decision kept, and says so once.
 func (self *ApprovalInbox) noteLogCancelled(approvalId Id) {
 	changed := func() bool {
 		self.stateLock.Lock()

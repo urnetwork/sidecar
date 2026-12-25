@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"maps"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -244,6 +245,8 @@ func TestScrubRecordKindsStayPrivate(t *testing.T) {
 		"a replacement of a log's own kind": {kind: RecordKindRedacted, body: &protocol.RedactedBody{Original: original, OriginalKind: uint32(RecordKindErasure), ErasureId: id, Body: testScrubEncode(t, &protocol.ErasureBody{ErasureId: id, EntryIds: [][]byte{id}, Reason: 1})}},
 		"a replacement of a replacement":    {kind: RecordKindRedacted, body: &protocol.RedactedBody{Original: original, OriginalKind: uint32(RecordKindRedacted), ErasureId: id, Body: []byte{1}}},
 		"a confirmation of nothing":         {kind: RecordKindRedactionConfirm, body: &protocol.RedactionConfirmBody{}},
+		"a rescan of no time":               {kind: RecordKindRedactionConfirm, body: &protocol.RedactionConfirmBody{RulesVersion: 4}},
+		"a rescan of no rules":              {kind: RecordKindRedactionConfirm, body: &protocol.RedactionConfirmBody{RulesReadMs: 1_800_000_000_000}},
 		"a sweep that names no decision":    {kind: RecordKindRedactionConfirm, body: &protocol.RedactionConfirmBody{Sweeps: []*protocol.RedactionSweep{{PlaceCount: 1}}}},
 		"a confirmation of a cut-short id":  {kind: RecordKindRedactionConfirm, body: &protocol.RedactionConfirmBody{DecisionIds: [][]byte{id[:15]}}},
 		"an erasure for a reason past five": {kind: RecordKindErasure, body: &protocol.ErasureBody{ErasureId: id, EntryIds: [][]byte{id}, Reason: 6}},
@@ -251,6 +254,26 @@ func TestScrubRecordKindsStayPrivate(t *testing.T) {
 		if RecordBodyValidate(refused.kind, refused.body) == nil {
 			t.Fatalf("%s was admitted", name)
 		}
+	}
+}
+
+// A device's word that it looked the history through counts only from a writer that could rewrite the vault when it pushed
+// it, the newest rules' over older ones', and names no time after its own push.
+func TestScrubConfirmFoldTakesOnlyARewritersRescan(t *testing.T) {
+	admin, other := NewId(), NewId()
+	word := func(writerId Id, version uint32, readMillis int64) *RecordReadEntry {
+		return &RecordReadEntry{EntryId: NewId(), State: RecordEntryLive, PushTimeMillis: 5000,
+			Body: testScrubEncode(t, &protocol.RedactionConfirmBody{RulesVersion: version, RulesReadMs: readMillis}),
+			Header: &StoredRecordHeader{Header: &protocol.RecordHeader{
+				Kind: uint32(RecordKindRedactionConfirm), WriterSidecarId: writerId.Bytes(),
+			}}}
+	}
+	entries := []*RecordReadEntry{word(other, 4, 3000), word(admin, 3, 2000), word(admin, 4, 9000), word(admin, 3, 4000)}
+	confirms := scrubConfirmFold(entries, nil, func(entry *RecordReadEntry) bool {
+		return Id(entry.Header.Header.GetWriterSidecarId()) == admin
+	})
+	if want := map[Id]scrubRescan{admin: {rulesVersion: 4, readMillis: 5000}}; !maps.Equal(confirms.rescans, want) {
+		t.Fatalf("the vault's words read as %+v, not %+v", confirms.rescans, want)
 	}
 }
 

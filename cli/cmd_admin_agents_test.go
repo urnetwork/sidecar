@@ -23,6 +23,8 @@ type testUrAdminTarget struct {
 	acts        []string
 	delegations []*sidecar.DelegationState
 	revokes     []string
+	// the network each revocation of a Delegation named, by its method
+	networks []string
 }
 
 func (self *testUrAdminTarget) planAgentAct(agentId sidecar.Id, act sidecar.AgentAct, compromise bool, sinceN uint64) (*sidecar.AgentRevokePlan, error) {
@@ -44,7 +46,8 @@ func (self *testUrAdminTarget) delegationStates() ([]*sidecar.DelegationState, e
 	return self.delegations, nil
 }
 
-func (self *testUrAdminTarget) revokeDelegation(ctx context.Context, delegationId []byte, leaked bool, sinceN uint64, since time.Time) error {
+func (self *testUrAdminTarget) revokeDelegation(ctx context.Context, network string, delegationId []byte, leaked bool, sinceN uint64, since time.Time) error {
+	self.networks = append(self.networks, urMethodAdminDelegationRevoke+" "+network)
 	self.revokes = append(self.revokes, hex.EncodeToString(delegationId))
 	return nil
 }

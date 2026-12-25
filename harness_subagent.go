@@ -87,6 +87,9 @@ type HarnessSubagentProgress struct {
 	// Once done or stopped: the run's last answer, and why it ended.
 	Result     string `json:"result,omitempty"`
 	StopReason string `json:"stop_reason,omitempty"`
+	// Why a run that did not end by itself was cut short, as by a failure, a plan's limit or a disclosure that nobody
+	// acknowledged, in the words its person is shown. Empty where its stop reason says it all, as at a turn cap.
+	Failure string `json:"failure,omitempty"`
 	// What the run read that restricts whoever reads the rest (§25.10), every mark where its marks do not read: its
 	// asker's run takes them first, and a caller that cannot carry them is not given the rest.
 	Marks HarnessMark `json:"-"`
@@ -146,6 +149,7 @@ type HarnessSubagent struct {
 	prompts []*harnessSubagentPrompt
 	words   string
 	stop    string
+	failure string
 	// the seq of the run's last event taken in, and its last one when it came to rest: what a wait says of the end is
 	// whole once the first reaches the second
 	seenSeq uint64
@@ -310,7 +314,10 @@ func (self *HarnessSubagent) endWithLock(late bool) {
 	func() {
 		self.agent.stateLock.Lock()
 		defer self.agent.stateLock.Unlock()
-		self.stop = self.agent.lastStopReason
+		self.stop, self.failure = self.agent.lastStopReason, ""
+		if self.stop != HarnessStopEnded {
+			self.failure = self.agent.lastError
+		}
 		if message := self.agent.lastMessage; message != nil && message.Text() != "" {
 			self.words = message.Text()
 		}
@@ -343,7 +350,7 @@ func (self *HarnessSubagent) progress() *HarnessSubagentProgress {
 		case self.stopped:
 			progress.State, progress.Result, progress.StopReason = HarnessSubagentStopped, self.words, HarnessStopAborted
 		case self.ended:
-			progress.State, progress.Result, progress.StopReason = HarnessSubagentDone, self.words, self.stop
+			progress.State, progress.Result, progress.StopReason, progress.Failure = HarnessSubagentDone, self.words, self.stop, self.failure
 		default:
 			progress.Message = self.words
 			if 0 < len(self.prompts) {

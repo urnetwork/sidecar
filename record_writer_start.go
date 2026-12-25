@@ -274,6 +274,23 @@ func (self *Sidecar) Record() (*SidecarRecord, error) {
 	return self.enrolledRecord(newResidentRecordReader)
 }
 
+// Installs what applies a taint the spool took while Locked (§16.7), for this Sidecar's record and for each one a later
+// enrollment opens. The host of its hooks and MCP server gives it, since they alone write such records and can read
+// them. Until then the record's drain stops at the first of them, and nothing captured is sealed.
+func (self *Sidecar) SetSpoolTaintHandler(handler func(id SpoolRecordId, record *SpoolRecord) error) {
+	self.spoolTaintHandler.Store(&handler)
+}
+
+// The record's taint handler: the one SetSpoolTaintHandler installed, read at each record, since a host may install it
+// after the record's first drain, which then goes on at its next try.
+func (self *Sidecar) applySpoolTaint(id SpoolRecordId, record *SpoolRecord) error {
+	handler := self.spoolTaintHandler.Load()
+	if handler == nil || *handler == nil {
+		return fmt.Errorf("%w: a taint record with no handler", errRecordSpoolUnhandled)
+	}
+	return (*handler)(id, record)
+}
+
 // The follower and public accessors share the enrollment cache. Only the
 // first construction invokes the factory, under the records lock. It must
 // not call back into the host or use the live binding before publication.
@@ -362,6 +379,7 @@ func (self *Sidecar) enrolledRecord(newReader recordReaderFactory) (*SidecarReco
 	if err != nil {
 		return nil, err
 	}
+	record.SetSpoolHandlers(self.applySpoolTaint, nil)
 	if recordSidecarHistoryRoom != nil {
 		record.writer.historyRoom = func(logId Id) int64 { return recordSidecarHistoryRoom(self, logId) }
 	}
@@ -382,6 +400,9 @@ func (self *Sidecar) enrolledRecord(newReader recordReaderFactory) (*SidecarReco
 	// Only this enrolled host scans its locally verified history. The
 	// writer's ordinary background passes process one held page at a time.
 	review := &scrubRuleReview{owner: self, record: record}
+	if recordSidecarFlags != nil {
+		review.route = recordSidecarFlags(self, record)
+	}
 	record.tendHooks = append(record.tendHooks, review.step)
 	record.reader.addSyncHook(record.wakeHistory())
 	if recordSidecarSharing != nil {

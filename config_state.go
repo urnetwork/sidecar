@@ -646,6 +646,23 @@ func (self *ConfigState) standingSidecar(sidecarId Id, timeMs int64) (*bridge.Si
 	return row, true
 }
 
+// The other devices of sidecarId's member that stand at timeMs, in the state's order: whom POST /sidecar/wake may summon
+// for it. None for an agent, a paired device, an ephemeral page or a sidecar that does not stand.
+func (self *ConfigState) otherMemberDevices(sidecarId Id, timeMs int64) []Id {
+	own, stands := self.standingSidecar(sidecarId, timeMs)
+	if !stands || !configRowMemberDevice(own) {
+		return nil
+	}
+	var devices []Id
+	for _, otherId := range self.SidecarIds() {
+		row, stands := self.standingSidecar(otherId, timeMs)
+		if stands && otherId != sidecarId && configRowMemberDevice(row) && bytes.Equal(row.GetMemberId(), own.GetMemberId()) {
+			devices = append(devices, otherId)
+		}
+	}
+	return devices
+}
+
 // Whether the sidecar writes config heads: an AdminSet member's member device that is not read_only and no agents'
 // enclave (configRowSigner, DESIGN-COMPUTE §16.6), standing (§7.9's Repo paragraph, §8.8). Before base 1 the genesis
 // owner's device alone, which signs base 1 (§7.9's bootstrap).

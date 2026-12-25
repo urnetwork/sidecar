@@ -41,6 +41,7 @@ type evsTestStandingClock struct {
 	now time.Time
 }
 
+// The one time.
 func (self *evsTestStandingClock) Now() time.Time {
 	return self.now
 }
@@ -96,6 +97,7 @@ type evsTestLfsPush struct {
 	dir       string
 }
 
+// The mount, its commit made and not pushed, over a store that holds the object.
 func newEvsTestLfsPush(t *testing.T) *evsTestLfsPush {
 	t.Helper()
 	publisher := newEvsTestPublisher(t)

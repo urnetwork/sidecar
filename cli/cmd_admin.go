@@ -18,13 +18,13 @@
 //	                                            still admits (QD-1211, QD-1214); then the MemberRevoke the daemon
 //	                                            signs, which is the removal (§7.10): an AdminSet member's as a
 //	                                            proposal its cosigns complete. Held before the server is asked for
-//	                                            anything where a shared inbox would lose its keys with the member's
-//	                                            devices, or a repo what they moved into it, or this device can't tell,
-//	                                            unless --lose-inboxes says to lose it
+//	                                            anything where a shared inbox or the Team's record would lose its keys
+//	                                            with the member's devices, or a repo what they moved into it, or this
+//	                                            device can't tell, unless --lose-inboxes says to lose it
 //	ur admin members role <member_id> <role>    the role change's plan from the verified log, confirmed on /dev/tty,
 //	                                            then the statement the daemon signs, or proposes for the other admins'
 //	                                            ur approve; api is asked for nothing (cmd_admin_member_role.go). Held as a
-//	                                            removal is where the admin inbox would lose its keys with the role, or
+//	                                            removal is where the admin inbox or the Team's record would lose its keys with the role, or
 //	                                            a repo what was moved into it
 //	ur admin oauth-clients [list]               GET /network/oauth-clients
 //	ur admin oauth-clients create --scopes=...  POST /network/oauth-clients, its secret printed once
@@ -389,25 +389,25 @@ func runUrAdminMembers(ctx context.Context, cli *urCli, options docopt.Opts) err
 	return nil
 }
 
-// What ur admin members asks of a target hosting a Sidecar.
+// What ur admin members asks of a target hosting a Sidecar, of the network a call names (namedSidecar).
 type urAdminMembersTarget interface {
-	planMemberRevoke(ctx context.Context, memberId sidecar.Id) (*sidecar.MemberRevokePlan, error)
-	signMemberRevoke(ctx context.Context, memberId sidecar.Id, loseInboxes bool) (*sidecar.MemberRevocation, error)
-	issueMemberInvite(issue *sidecar.MemberInviteIssue) (string, error)
+	planMemberRevoke(ctx context.Context, network string, memberId sidecar.Id) (*sidecar.MemberRevokePlan, error)
+	signMemberRevoke(ctx context.Context, network string, memberId sidecar.Id, loseInboxes bool) (*sidecar.MemberRevocation, error)
+	issueMemberInvite(network string, issue *sidecar.MemberInviteIssue) (string, error)
 }
 
 // The link of an invite api made, which only this computer's own device can admit by. It signs nothing: the person's
 // approval of the invited device does.
-func (self *urDaemonNetwork) issueMemberInvite(issue *sidecar.MemberInviteIssue) (string, error) {
-	running, err := self.onlySidecar()
+func (self *urDaemonNetwork) issueMemberInvite(network string, issue *sidecar.MemberInviteIssue) (string, error) {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return "", err
 	}
 	return running.IssueMemberInvite(issue)
 }
 
-func (self *urDaemonNetwork) planMemberRevoke(ctx context.Context, memberId sidecar.Id) (*sidecar.MemberRevokePlan, error) {
-	running, err := self.onlySidecar()
+func (self *urDaemonNetwork) planMemberRevoke(ctx context.Context, network string, memberId sidecar.Id) (*sidecar.MemberRevokePlan, error) {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return nil, err
 	}
@@ -416,8 +416,8 @@ func (self *urDaemonNetwork) planMemberRevoke(ctx context.Context, memberId side
 
 // A confirmed control call, the person having answered on /dev/tty, under the daemon's presence prompt where the log
 // covers the act: never signed without the check.
-func (self *urDaemonNetwork) signMemberRevoke(ctx context.Context, memberId sidecar.Id, loseInboxes bool) (*sidecar.MemberRevocation, error) {
-	running, err := self.onlySidecar()
+func (self *urDaemonNetwork) signMemberRevoke(ctx context.Context, network string, memberId sidecar.Id, loseInboxes bool) (*sidecar.MemberRevocation, error) {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return nil, err
 	}
@@ -428,6 +428,9 @@ func (self *urDaemonNetwork) signMemberRevoke(ctx context.Context, memberId side
 
 // admin.members.plan's and admin.members.act's params.
 type urMemberRevokeParams struct {
+	// The daemon's network, where it hosts several, or another one than the app's: an app names its own. Empty for the
+	// only one hosted.
+	Network  string     `json:"network,omitempty"`
 	MemberId sidecar.Id `json:"member_id"`
 	// The act's alone: the person read which shared inboxes lose their keys, and which repos what was moved into them, and
 	// removes the member all the same.
@@ -448,10 +451,11 @@ type urMemberRevokePlanReply struct {
 	Inboxes []*urMemberRevokeInbox `json:"inboxes,omitempty"`
 }
 
-// One shared inbox a removal may lose the keys of, or a repo what was moved into it (sidecar.InboxKeys).
+// One shared inbox or the Team's record, which a removal may lose the keys of, or a repo what was moved into it
+// (sidecar.InboxKeys).
 type urMemberRevokeInbox struct {
 	RepoId sidecar.Id `json:"repo_id"`
-	// group or admin, or moved for a repo
+	// group or admin, record for the Team's record, or moved for a repo
 	Inbox string `json:"inbox"`
 	// waiting, nobody or others, and of a moved repo unread
 	Keys   string `json:"keys"`
@@ -471,10 +475,11 @@ func urMemberRevokeInboxesOf(inboxes []*sidecar.InboxKeys) []*urMemberRevokeInbo
 	return replies
 }
 
-// Whether a repo that would lose what was moved into it is among what holds the act.
-func urHeldForMoved(inboxes []*urMemberRevokeInbox) bool {
+// Whether anything but a shared inbox is among what holds the act: the Team's record, or a repo that would lose what was
+// moved into it.
+func urHeldForMore(inboxes []*urMemberRevokeInbox) bool {
 	return slices.ContainsFunc(inboxes, func(inbox *urMemberRevokeInbox) bool {
-		return inbox.Holds && inbox.Inbox == sidecar.DeviceRevokeKindMoved
+		return inbox.Holds && (inbox.Inbox == sidecar.DeviceRevokeKindMoved || inbox.Inbox == sidecar.InboxKindRecord)
 	})
 }
 
@@ -488,6 +493,9 @@ type urMemberRevokeActReply struct {
 // admin.members.invite_link's params: what POST /network/member-invite answered, with the role it was asked for. The
 // bearer is a credential, as the link is.
 type urMemberInviteLinkParams struct {
+	// The daemon's network, where it hosts several, or another one than the app's: an app names its own. Empty for the
+	// only one hosted.
+	Network      string `json:"network,omitempty"`
 	InviteBearer string `json:"invite_bearer"`
 	Role         string `json:"role"`
 	ExpireMillis int64  `json:"expire_ms"`
@@ -512,7 +520,7 @@ func urAdminMemberMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err := decodeUrParams(call, params); err != nil {
 					return nil, err
 				}
-				plan, err := members.planMemberRevoke(ctx, params.MemberId)
+				plan, err := members.planMemberRevoke(ctx, params.Network, params.MemberId)
 				if err != nil {
 					return nil, err
 				}
@@ -536,7 +544,7 @@ func urAdminMemberMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err := decodeUrParams(call, params); err != nil {
 					return nil, err
 				}
-				revocation, err := members.signMemberRevoke(ctx, params.MemberId, params.LoseInboxes)
+				revocation, err := members.signMemberRevoke(ctx, params.Network, params.MemberId, params.LoseInboxes)
 				// signed and kept, its post going again, is no failure: the decision is made
 				if revocation == nil || err != nil && !errors.Is(err, sidecar.ErrSidecarActPending) {
 					return nil, err
@@ -562,7 +570,7 @@ func urAdminMemberMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				link, err := members.issueMemberInvite(&sidecar.MemberInviteIssue{
+				link, err := members.issueMemberInvite(params.Network, &sidecar.MemberInviteIssue{
 					Bearer: params.InviteBearer, Role: role, ExpireTime: time.UnixMilli(params.ExpireMillis),
 				})
 				if err != nil {
@@ -575,10 +583,10 @@ func urAdminMemberMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 }
 
 // A removal nothing was done for: the plan's lines name the inboxes and repos and what to do first.
-var errUrMemberInboxesHeld = errors.New("nothing changed: a shared inbox named above would lose its keys with the member's devices, or a repo what they moved into it; do what its line says and run this again, or remove the member all the same with --lose-inboxes")
+var errUrMemberInboxesHeld = errors.New("nothing changed: a shared inbox named above would lose its keys with the member's devices, or the Team's record would, or a repo what they moved into it; do what its line says and run this again, or remove the member all the same with --lose-inboxes")
 
 // A removal nothing was done for: this computer's device could not say what goes with the member.
-var errUrMemberUnread = errors.New("nothing changed: this device can't tell now whether a shared inbox would lose its keys for good with the member's devices, or a repo what they moved into it; run this again later, or remove the member all the same with --lose-inboxes")
+var errUrMemberUnread = errors.New("nothing changed: this device can't tell now whether a shared inbox or the Team's record would lose its keys for good with the member's devices, or a repo what they moved into it; run this again later, or remove the member all the same with --lose-inboxes")
 
 // A removal nothing was done for: the person said yes to one that takes no device along.
 var errUrMemberAdmittedSince = errors.New("nothing changed: the member was admitted meanwhile, so removing them now does more than you were shown; run this again to see what")
@@ -665,7 +673,7 @@ func runUrAdminMemberRemove(ctx context.Context, cli *urCli, options docopt.Opts
 		}
 		params.LoseInboxes = true
 		question = "remove the member and lose what these inboxes hold?"
-		if urHeldForMoved(plan.Inboxes) {
+		if urHeldForMore(plan.Inboxes) {
 			question = "remove the member and lose what the lines above name?"
 		}
 	}

@@ -78,6 +78,15 @@ type ScrubSettings struct {
 	// How far before the last finished scan of history the next one reads again: 1 hour, past any skew between the
 	// clocks that stamped the two.
 	RewriteScanOverlapTimeout time.Duration
+	// The most entries of a Team's record one notice names to one person: 256. The rest follow once some of these are
+	// erased (§37.21, scrub_flag.go).
+	TeamFlagEntryCount int
+	// The most bytes of a notice: 48 KiB, within the 64 KiB one statement seals (AclApprovalDeliverySettings).
+	TeamFlagByteCount int
+	// How long a notice counts for its recipient: 30 days, so one from a device that is gone ends by itself.
+	TeamFlagLifeTimeout time.Duration
+	// How old a notice may be before its device sends it again, while it says anything: 14 days, well within its life.
+	TeamFlagRenewTimeout time.Duration
 	// The most entries the list keeps: 65,536, a bound on its file; a value met past it is asked about and redacted
 	// at seal, failing closed, and never remembered.
 	ListEntryCount int
@@ -119,6 +128,10 @@ func DefaultScrubSettings() *ScrubSettings {
 		RewriteBodyCount:           8,
 		RewriteTakeoverTimeout:     10 * time.Minute,
 		RewriteScanOverlapTimeout:  time.Hour,
+		TeamFlagEntryCount:         256,
+		TeamFlagByteCount:          48 * 1024,
+		TeamFlagLifeTimeout:        30 * 24 * time.Hour,
+		TeamFlagRenewTimeout:       14 * 24 * time.Hour,
 		ListEntryCount:             65536,
 		ListByteCount:              32 * 1024 * 1024,
 		SeenAgainCount:             16,
@@ -184,6 +197,9 @@ func (self *ScrubSettings) validate() error {
 	}
 	if self.RewriteBatchCount <= 0 || self.RewriteBodyCount <= 0 || self.RewriteTakeoverTimeout <= 0 || self.RewriteScanOverlapTimeout < 0 {
 		return fmt.Errorf("%w: a history rewrite needs an entry a batch and a time to wait", errInvalidSettings)
+	}
+	if self.TeamFlagEntryCount <= 0 || self.TeamFlagByteCount <= 0 || self.TeamFlagRenewTimeout <= 0 || self.TeamFlagLifeTimeout <= self.TeamFlagRenewTimeout {
+		return fmt.Errorf("%w: a Team notice needs an entry, and to be sent again before it ends", errInvalidSettings)
 	}
 	if self.ListEntryCount <= 0 || self.ListByteCount <= 0 {
 		return fmt.Errorf("%w: the list needs room for an entry", errInvalidSettings)

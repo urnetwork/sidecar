@@ -74,7 +74,8 @@
 // ticket's grant_expire_time_millis, and PolicyChanged re-derives each stream's grant (D-SOCK-14), resetting with
 // RST_REVOKED those it no longer allows, as the registrar's revoked answer resets every stream of the entry. The
 // ticket's end is the service's word, so the grant is derived again too when the one this device's own config allowed
-// the stream by ends (I-5): with no other to allow it, the stream ends there, whatever end its ticket names.
+// the stream by ends, or the admission of the sidecar it was given to (I-5): with nothing else to allow it, the stream ends
+// there, whatever end its ticket names.
 //
 // Each end is a wall-clock time, the ticket's this device's reading of the service's milliseconds at admission
 // (socketGrantEndTime), and the wait for it a runtime timer, which stops while the system sleeps, so a stream the
@@ -499,11 +500,17 @@ func (self *SocketListener) acceptStream(ctx context.Context, generation *socket
 		return &StreamRejectError{Code: code}
 	}
 	// A policy update can finish its live-stream scan between the ticket check and tracking this stream. Check again,
-	// as that scan does, once the stream is visible to every later one.
+	// as that scan does and by what it goes by, once the stream is visible to every later one: a save under way takes
+	// away what new opens are admitted by until its detail is read, and refuses this dialer nothing.
 	judgment := self.beginJudgment(tracked)
-	_, current, _ := self.component.current()
-	if !self.judge(tracked, current, judgment) {
+	if !self.judge(tracked, self.component.openStreamPolicy(), judgment) {
 		tracked.end()
+		if self.namespace == SocketNamespaceStore {
+			if err := self.admission.storeCallerError(request); err == nil || errors.Is(err, ErrStoragePeerUnknown) {
+				// a store whose state is not loaded, or was not a moment ago, refused nobody: as at step 6
+				return &StreamRejectError{Code: protocol.StreamRejectCode_SR_RETRY}
+			}
+		}
 		return &StreamRejectError{Code: protocol.StreamRejectCode_SR_DENIED}
 	}
 	self.reportInflight()
@@ -653,8 +660,9 @@ func (self *SocketListener) armGrantEnd(stream *socketListenerStream) {
 }
 
 // The end stream's wait stood for has come: its ticket's resets it with RST_REVOKED, and the end of the grant this
-// device's config allowed it by has it judged again. With no config standing, whatever installs the next one judges
-// every stream. Nothing for a wait that another has taken the place of.
+// device's config allowed it by has it judged again, by a save's rows while the save's detail is read, as every open
+// stream is (openStreamPolicy). With neither, whatever installs the next config judges every stream. Nothing for a wait
+// that another has taken the place of.
 func (self *SocketListener) grantEnded(stream *socketListenerStream, wait uint64) {
 	current, ticketEnded := func() (bool, bool) {
 		self.stateLock.Lock()
@@ -670,7 +678,7 @@ func (self *SocketListener) grantEnded(stream *socketListenerStream, wait uint64
 		return
 	}
 	judgment := self.beginJudgment(stream)
-	_, policy, _ := self.component.current()
+	policy := self.component.openStreamPolicy()
 	if policy == nil {
 		return
 	}

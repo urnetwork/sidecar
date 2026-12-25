@@ -296,7 +296,11 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 		if request.UrUnwaited {
 			ctx = WithoutHolderWait(ctx)
 		}
-		return method.Handler(ctx, call)
+		if bound := daemonRequestBoundOf(ctx); bound != nil && call.Notify != nil && id != nil {
+			// a caller that is gone hears nothing, and its request goes on
+			bound.tellWaits(func(waiting bool) { call.Notify(DaemonNotifyRequestWaits, &DaemonRequestWaits{Waiting: waiting}) })
+		}
+		return method.Handler(withDaemonCall(ctx, call), call)
 	})
 	if timedOut {
 		return answer(DaemonRpcTimeout, "the call timed out")

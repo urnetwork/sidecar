@@ -17,7 +17,7 @@
 //	         holds a RepoCreate of (in a merge, once the driver has filed it, §7.9's merge row), and a deleted repo's
 //	         migration is the migration engine's, which places it arriving and deletes it again by its own row
 //	import   field 10 carries, for a repo that arrives by an import, its driver's Signed EvsReseed over the whole repo and
-//	         the refs it covers (migrate_imported.go)
+//	         the refs it covers, and for one a whole move brings on, the one it came by earlier (migrate_imported.go)
 //	moved    field 8 carries one repo admin's Signed EvsMoved (11.13.1's boundary row), filed over the arriving copy's
 //	         current head for that migration
 //	vouch    the one call an active repo takes: field 8 alone, another repo admin's Signed EvsMoved of the boundary
@@ -284,6 +284,11 @@ func (self *EvsEngine) serveMovedStatement(request *EvsRequest, repo *protocol.E
 		return
 	}
 	boundary, err := sidecar.VerifyEvsMovedInRepo(view, signed, request.RepoId)
+	if errors.Is(err, sidecar.ErrGkmAuthAhead) {
+		// evs's own log is behind the signer's: the same bytes again shortly
+		request.Unavailable(nil)
+		return
+	}
 	if err != nil || !bytes.Equal(boundary.MigrationId.Bytes(), repo.GetMigrationId()) ||
 		sidecar.EvsRepoMergeArrival(repo.GetState()) &&
 			(boundary.Auth == nil || !bytes.Equal(boundary.SourceGenesisSha256, repo.GetMigrationSourceGenesis())) {

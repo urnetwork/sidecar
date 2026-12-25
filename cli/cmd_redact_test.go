@@ -167,6 +167,44 @@ func TestUrRedactionsSayHowFarEachCame(t *testing.T) {
 	}
 }
 
+// What the person flags to the Team, and what the Team flags to them: how to erase it for one who may, and never a value
+// (DESIGN-COMPUTE §37.21; SCRUB-14).
+func TestUrRedactionsShowTheTeamsFlags(t *testing.T) {
+	logId, hers, his, member := sidecar.NewId(), sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+	view := &sidecar.RedactionListView{Entries: []*sidecar.RedactionEntry{}, TeamNoticeCount: 2, TeamDeliveryPending: true}
+	shown := func() string {
+		cli, stdout, _ := newTestUrCli("")
+		printUrRedactions(cli, view)
+		return stdout.String()
+	}
+	if said := shown(); !strings.Contains(said, "Team notices are pending: 2 entries") || strings.Contains(said, "was told") {
+		t.Errorf("notices on their way read %s", said)
+	}
+	view.TeamDeliveryPending, view.TeamFlagMoreCount = false, 3
+	view.TeamFlags = []*sidecar.RedactionTeamFlag{
+		{LogId: logId, EntryId: hers, Fields: []string{"ContextBody.project"}, MemberIds: []sidecar.Id{member}, Erases: true},
+		{LogId: logId, EntryId: his, Fields: []string{"ContextBody.project"}, MemberIds: []sidecar.Id{member}},
+	}
+	said := shown()
+	for _, want := range []string{
+		"The Team was told of 2 entries of its record",
+		"Team record entry " + hers.String() + " holds a value that " + member.String() + " redacted, in ContextBody.project. Erase it with ur record erase --log=" + logId.String() + " --entry=" + hers.String() + ".",
+		"Team record entry " + his.String() + " holds a value that " + member.String() + " redacted, in ContextBody.project. An Owner or Admin of the Team can erase it.",
+		"3 more follow once these are erased.",
+	} {
+		if !strings.Contains(said, want) {
+			t.Errorf("the list does not say %q: %s", want, said)
+		}
+	}
+	if strings.Contains(said, "pending") {
+		t.Errorf("notices that came read as pending: %s", said)
+	}
+	view.TeamNoticeCount, view.TeamFlagMoreCount, view.TeamFlags = 0, 0, nil
+	if said := shown(); strings.Contains(said, "Team") {
+		t.Errorf("nothing is flagged and the list says %s", said)
+	}
+}
+
 // --json prints the list as the daemon gave it, a device's name with no control byte in it.
 func TestUrRedactionsJson(t *testing.T) {
 	entry := &sidecar.RedactionEntry{Id: strings.Repeat("ab", 32), Rule: "redact", Class: sidecar.ScrubClassRedact, State: sidecar.RedactionStateRedact}

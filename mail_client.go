@@ -239,6 +239,9 @@ type MailClientReceiverStatus struct {
 	ApprovalId *Id
 	// Why the receiver does not run or serve, empty when it does. Names no host or key (I-13).
 	Problem string
+	// How many sending servers' sessions it took without the post-quantum key exchange, their software lacking it, since
+	// it started (MailReceiver.OlderTlsSessionCount). A count alone, with nothing of a sender.
+	OlderTlsSessionCount uint64
 }
 
 // What this device's sender says of itself, as the component last saw it: §14's SmtpSender, which the component

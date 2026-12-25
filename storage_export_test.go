@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -684,6 +685,35 @@ func TestStorageExportResumesWithNoStaleObject(t *testing.T) {
 	}
 }
 
+// A person takes the directory a killed export left for a folder to export into. The next export of the folder would go on
+// in that directory and remove all that its store does not hold: it begins anew beside it, and the one inside stays whole.
+func TestStorageExportRemovesNoExportInsideItsUnfinishedOne(t *testing.T) {
+	store := newStorageExportTestStore(t)
+	root := t.TempDir()
+	want := storageExportTestLive(t, store.backend)
+	if _, err := store.export(t, root, int64(len(want)-2)); !errors.Is(err, context.Canceled) {
+		t.Fatalf("the killed export: %v", err)
+	}
+	resume := "ur-store-" + store.networkId.String() + ".resume"
+	unfinished := "ur-store-" + store.networkId.String() + "-" + strings.TrimSuffix(storageExportTestTree(t, root)[resume], "\n")
+	inside, err := store.export(t, filepath.Join(root, unfinished), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beside, err := store.export(t, root, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if beside.Directory == unfinished {
+		t.Fatalf("the next export went on in %s, where another stands", unfinished)
+	}
+	storageExportTestWhole(t, filepath.Join(root, unfinished), inside.Directory, want)
+	storageExportTestWhole(t, root, beside.Directory, want)
+	if _, err := os.Stat(filepath.Join(root, resume)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the resume file after the export: %v", err)
+	}
+}
+
 // A log that does not replay to the tip its objects list, as one caught half written, has no export: an import would
 // refuse it.
 func TestStorageExportRefusesALogThatDoesNotReplay(t *testing.T) {
@@ -852,4 +882,27 @@ func TestStorageExportFolder(t *testing.T) {
 	if files := listed(); len(files) != 1 || files["a/d"] != 4 {
 		t.Fatalf("after the removals the folder lists %v", files)
 	}
+}
+
+// An export's own directory takes no other export: an import of it reads the one its manifest signs, whose list names none
+// of the other's files, and would refuse it for them. The folder that holds the directory takes the next one.
+func TestStorageExportIntoAnExportIsRefused(t *testing.T) {
+	store := newStorageExportTestStore(t)
+	root := t.TempDir()
+	first, err := store.export(t, root, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := storageExportTestTree(t, root)
+	refusal := (*sidecar.StorageRefusalError)(nil)
+	if _, err := store.export(t, filepath.Join(root, first.Directory), 0); !errors.As(err, &refusal) || refusal.Code != sidecar.StorageRefusalFolder {
+		t.Fatalf("an export into %s: %v", first.Directory, err)
+	}
+	if after := storageExportTestTree(t, root); !maps.Equal(after, before) {
+		t.Fatalf("a refused export left %d files where %d were", len(after), len(before))
+	}
+	if second, err := store.export(t, root, 0); err != nil || second.Directory == first.Directory {
+		t.Fatalf("an export beside it: %v", err)
+	}
+	storageExportTestWhole(t, root, first.Directory, storageExportTestLive(t, store.backend))
 }

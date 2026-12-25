@@ -423,6 +423,18 @@ func (self *EvsGitRunner) StartWith(ctx context.Context, dir string, env []strin
 	return &EvsGitProcess{command: command, cancel: cancel, Stdin: stdin, Stdout: stdout}, nil
 }
 
+// Waits for the end of a process whose output was read to its end, nil where git ended well: the output of one that gave up
+// or was killed ends as any other does. Close may still follow.
+func (self *EvsGitProcess) Ended() error {
+	self.Stdin.Close()
+	err := self.command.Wait()
+	self.cancel()
+	if err != nil {
+		return fmt.Errorf("%w: a listing cut short", ErrEvsGitFailed)
+	}
+	return nil
+}
+
 // Ends it: its input closed and the process stopped, so a reader that left output unread never blocks it, then
 // waited for.
 func (self *EvsGitProcess) Close() error {

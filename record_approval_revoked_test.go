@@ -20,6 +20,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
+// Whether the device could approve for the member now or once.
 func (self *testSpendFixtureState) onceApprovalCapable(sidecarId Id, memberId Id) bool {
 	device := [2]Id{sidecarId, memberId}
 	return self.approvalCapable[device] || self.formerlyCapable[device]
@@ -339,6 +340,7 @@ type testAgainLog struct {
 	asked []Id
 }
 
+// Notes what is asked again.
 func (self *testAgainLog) AskAgain(approvalId Id) {
 	self.asked = append(self.asked, approvalId)
 }
@@ -383,6 +385,39 @@ func TestRevokedApproversOtherDevicesAreTold(t *testing.T) {
 		polls("the tablet revoked", ApprovalStatusPending, 2)
 		if slices.ContainsFunc(log.asked, func(asked Id) bool { return asked != approvalId }) {
 			t.Errorf("kept before %t: another request was asked again", keptBefore)
+		}
+	}
+}
+
+// An approval can count for nothing more than once: its phone may approve no more, may again, and then no more. The
+// approvers' devices are told each time, and none is told while it counts.
+func TestApprovalThatLapsesTwiceIsToldTwice(t *testing.T) {
+	world := newTestApprovalWorld(t)
+	log := &testAgainLog{testQuorumAnswers: &testQuorumAnswers{testApprovalLog: world.log, approvalIdLater: map[Id][][]byte{}}}
+	world.args.Approvals = log
+	request := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(world.mailAction("someone@example.com")), nil))
+	approvalId := request.ApprovalId()
+	log.approvalIdLater[approvalId] = [][]byte{
+		world.decision(request, world.spend.phone, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE, 1),
+	}
+	for i, step := range []struct {
+		capable    bool
+		want       ApprovalStatusState
+		askedCount int
+	}{
+		{capable: true, want: ApprovalStatusApproved, askedCount: 0},
+		{capable: false, want: ApprovalStatusPending, askedCount: 1},
+		{capable: true, want: ApprovalStatusApproved, askedCount: 1},
+		{capable: false, want: ApprovalStatusPending, askedCount: 2},
+	} {
+		world.states.approvalCapable[[2]Id{world.spend.phone, world.spend.member}] = step.capable
+		for range 2 {
+			if err := world.inbox.Poll(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := world.status(approvalId); got != step.want || len(log.asked) != step.askedCount {
+			t.Errorf("step %d, the phone may approve %t: status %s, told %d times, want %s and %d", i, step.capable, got, len(log.asked), step.want, step.askedCount)
 		}
 	}
 }

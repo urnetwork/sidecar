@@ -58,6 +58,7 @@ type testImportRepositoryArgs struct {
 	format2 bool
 }
 
+// That world with one repository pushed and connected as args say.
 func newTestImportRepositoryWorld(t *testing.T, args *testImportRepositoryArgs) *testImportRepositoryWorld {
 	t.Helper()
 	ctx := testConnectContext(t)
@@ -162,6 +163,7 @@ func (self *testImportRepositoryWorld) push(name string, messages ...string) (st
 	return self.pushAs(name, &sidecar.GitPushArgs{RunTainted: true, AgentId: &self.agentId}, messages...)
 }
 
+// Pushes messages as commits on the import's branch name, and answers the branch and its tip.
 func (self *testImportRepositoryWorld) pushAs(name string, args *sidecar.GitPushArgs, messages ...string) (string, sidecar.EvsGitOid) {
 	self.t.Helper()
 	branch := "ur/" + self.imported.Name() + "/" + name
@@ -195,10 +197,12 @@ func (self *testImportRepositoryWorld) hostHeads() map[string]string {
 	return heads
 }
 
+// The pushes the host took of branch.
 func (self *testImportRepositoryWorld) hostPushes(branch string) []*computetest.FakeGitPush {
 	return slices.DeleteFunc(self.host.Pushes(), func(push *computetest.FakeGitPush) bool { return push.Ref != sidecar.GitBranchPrefix+branch })
 }
 
+// The pull requests at the host.
 func (self *testImportRepositoryWorld) hostPulls() []*computetest.FakeGitPull {
 	self.t.Helper()
 	pulls, err := self.host.Pulls(testImportHostRepository)

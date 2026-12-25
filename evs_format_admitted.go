@@ -1,5 +1,7 @@
-// What a client answers of §19.11's format2 gate, on every leg, since the write planner asks it on every leg
-// (evs_plan.go). A leg that sets no source (evs_format_client.go) answers false, so it writes format 1.
+//go:build !ios_extension
+
+// What a client answers of §19.11's format2 gate, on every leg that writes (evs_write.go). A leg that sets no
+// source (evs_format_client.go) answers false, so it writes format 1.
 
 package sidecar
 
@@ -22,6 +24,14 @@ func (self *EvsClient) Format2Gate() (admitted bool, known bool) {
 		return false, false
 	}
 	return source()
+}
+
+// Whether this client can come to write format 2: it has a gate to ask, and its own build writes that format.
+func (self *EvsClient) asksFormat2Gate() bool {
+	self.stateLock.Lock()
+	source := self.format2Source
+	self.stateLock.Unlock()
+	return source != nil && (self.settings == nil || 2 <= self.settings.MaxFormat)
 }
 
 // Whether this client can write format 2 on its network. Format-1 and unknown-gate writers stay at format 1.

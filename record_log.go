@@ -45,6 +45,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -83,6 +84,9 @@ var (
 	ErrRecordLogNotCheckpointer = errors.New("record log is another device's to checkpoint")
 	// The reader has not read every stream to its head, so no batch is cut now.
 	ErrRecordLogBehind = errors.New("record log streams not read to their heads")
+	// The log came back without the last batches this device signed, after a site loss or an import, and its log key never
+	// signs another tree at their sizes (section 10.2's lost row): the log goes on once it is turned on again.
+	ErrRecordLogLost = errors.New("record log lost batches this device signed: turn it on again")
 	// The settings asked for break section 10.1's bounds.
 	ErrRecordLogSettings = errors.New("record log settings invalid")
 	// No checkpoint this reader verified covers the entry.
@@ -231,7 +235,9 @@ type recordLogView struct {
 	// one Checkpoint, On or Off at a time
 	checkpointLock sync.Mutex
 
-	cursor     int
+	cursor int
+	// how many losses of the log's refs the reader had gone on from at the last pass (RecordReader.refCuts)
+	lossCount  int
 	entryIds   map[Id]bool
 	settings   []*recordLogSettings
 	candidates map[uint64][]*recordLogCandidate
@@ -284,18 +290,23 @@ func (self *RecordLog) view(logId Id) *recordLogView {
 	defer self.stateLock.Unlock()
 	view, ok := self.views[logId]
 	if !ok {
-		view = &recordLogView{
-			logId:      logId,
-			entryIds:   map[Id]bool{},
-			candidates: map[uint64][]*recordLogCandidate{},
-			tree:       newRecordLogTree(),
-			leafIndexs: map[[sha256.Size]byte]uint64{},
-			frontier:   map[Id]*recordLogFrontierRow{},
-			findingSet: map[string]bool{},
-		}
+		view = &recordLogView{logId: logId, findingSet: map[string]bool{}}
+		view.restartWithLock()
 		self.views[logId] = view
 	}
 	return view
+}
+
+// Forgets what was monitored but what was found, for the next pass to verify the log from its first batch.
+func (self *recordLogView) restartWithLock() {
+	self.cursor = 0
+	self.entryIds = map[Id]bool{}
+	self.settings, self.batches = nil, nil
+	self.candidates = map[uint64][]*recordLogCandidate{}
+	self.tree = newRecordLogTree()
+	self.leafIndexs = map[[sha256.Size]byte]uint64{}
+	self.frontier = map[Id]*recordLogFrontierRow{}
+	self.unbacked = 0
 }
 
 // Holds a log_settings body to section 10.1's bounds: the writer's refusal and the reader's check.
@@ -409,25 +420,33 @@ func recordLogPushesBetween(stream *RecordReadStream, after uint64, through uint
 // What a batch running through frontier takes from the streams this reader holds, in section 10.1's order: streams
 // as the frontier lists them, pushes by version, leaves in their push's order, one already in the tree or earlier in
 // the batch skipped. pending says the reader has not read that far; mismatch names a frontier row whose chain value
-// is not this reader's.
-func (self *recordLogView) deriveWithLock(refStreams map[Id]*RecordReadStream, frontier []*protocol.LogFrontier) (leaves []RecordReadPushLeaf, pending bool, mismatch string) {
+// is not this reader's. lostThrough names the versions of refs whose row went with a loss (recordLogLostThrough): what is
+// left of such a row is taken, through that version.
+func (self *recordLogView) deriveWithLock(refStreams map[Id]*RecordReadStream, frontier []*protocol.LogFrontier, lostThrough map[Id]uint64) (leaves []RecordReadPushLeaf, pending bool, mismatch string) {
 	taken := map[[sha256.Size]byte]bool{}
 	for _, row := range frontier {
 		refId := Id(row.GetRefId())
 		stream, ok := refStreams[refId]
-		if !ok || len(stream.Pushes) == 0 || stream.Pushes[len(stream.Pushes)-1].Version < row.GetVersion() {
-			return nil, true, ""
-		}
 		after := uint64(0)
 		if before, ok := self.frontier[refId]; ok {
 			after = before.version
 		}
-		pushes := recordLogPushesBetween(stream, after, row.GetVersion())
-		if len(pushes) == 0 || pushes[len(pushes)-1].Version != row.GetVersion() {
-			return nil, false, fmt.Sprintf("version %d of ref %s is no push this reader holds", row.GetVersion(), refId)
-		}
-		if chain := pushes[len(pushes)-1].Chain; len(chain) != 0 && !bytes.Equal(chain, row.GetChain()) {
-			return nil, false, fmt.Sprintf("the chain value at version %d of ref %s is not this reader's", row.GetVersion(), refId)
+		var pushes []*RecordReadPush
+		if through, lost := lostThrough[refId]; lost {
+			if ok && after < through {
+				pushes = recordLogPushesBetween(stream, after, through)
+			}
+		} else {
+			if !ok || len(stream.Pushes) == 0 || stream.Pushes[len(stream.Pushes)-1].Version < row.GetVersion() {
+				return nil, true, ""
+			}
+			pushes = recordLogPushesBetween(stream, after, row.GetVersion())
+			if len(pushes) == 0 || pushes[len(pushes)-1].Version != row.GetVersion() {
+				return nil, false, fmt.Sprintf("version %d of ref %s is no push this reader holds", row.GetVersion(), refId)
+			}
+			if chain := pushes[len(pushes)-1].Chain; len(chain) != 0 && !bytes.Equal(chain, row.GetChain()) {
+				return nil, false, fmt.Sprintf("the chain value at version %d of ref %s is not this reader's", row.GetVersion(), refId)
+			}
 		}
 		for _, push := range pushes {
 			for _, leaf := range push.Leaves {
@@ -440,6 +459,40 @@ func (self *recordLogView) deriveWithLock(refStreams map[Id]*RecordReadStream, f
 		}
 	}
 	return leaves, false, ""
+}
+
+// The refs of a frontier whose rows went with a loss, each with the version its ref's history from before that loss ends
+// at: a row past a version refCuts names, and of another chain than the stream now has there, or past the stream's head
+// where complete says each stream was read to it. A ref cut more than once says not which cut a row lay past: depth counts
+// from the highest below the row, and stays at the lowest once past it. Nil where no row went.
+func recordLogLostThrough(refStreams map[Id]*RecordReadStream, complete bool, frontier []*protocol.LogFrontier, refCuts map[Id][]uint64, depth int) map[Id]uint64 {
+	var lostThrough map[Id]uint64
+	for _, row := range frontier {
+		refId := Id(row.GetRefId())
+		cuts := []uint64{}
+		for _, cut := range refCuts[refId] {
+			if cut < row.GetVersion() {
+				cuts = append(cuts, cut)
+			}
+		}
+		if len(cuts) == 0 {
+			continue
+		}
+		at := []*RecordReadPush{}
+		if stream, ok := refStreams[refId]; ok {
+			at = recordLogPushesBetween(stream, row.GetVersion()-1, row.GetVersion())
+		}
+		if len(at) == 0 && !complete || len(at) != 0 && (len(at[0].Chain) == 0 || bytes.Equal(at[0].Chain, row.GetChain())) {
+			continue
+		}
+		slices.Sort(cuts)
+		cuts = slices.Compact(cuts)
+		if lostThrough == nil {
+			lostThrough = map[Id]uint64{}
+		}
+		lostThrough[refId] = cuts[max(0, len(cuts)-1-depth)]
+	}
+	return lostThrough
 }
 
 // The frontier a batch cut now runs through: each stream that moved past the last batch, by ref id, to its newest
@@ -498,8 +551,9 @@ func (self *recordLogView) cutWithLock(streams []*RecordReadStream, leafCount in
 }
 
 // Judges candidate as batch len(batches) + 1 under governing: nil when it is that batch, pending when this reader
-// has not read the streams it runs through, else why it is not.
-func (self *recordLogView) judgeWithLock(candidate *recordLogCandidate, governing *recordLogSettings, refStreams map[Id]*RecordReadStream) (batch *recordLogBatch, leaves [][sha256.Size]byte, unbacked uint64, pending bool, reason string) {
+// has not read the streams it runs through, else why it is not. Its rows that lostThrough names are held to what is left
+// of them (deriveWithLock).
+func (self *recordLogView) judgeWithLock(candidate *recordLogCandidate, governing *recordLogSettings, refStreams map[Id]*RecordReadStream, lostThrough map[Id]uint64) (batch *recordLogBatch, leaves [][sha256.Size]byte, unbacked uint64, pending bool, reason string) {
 	body := candidate.body
 	number := uint64(len(self.batches)) + 1
 	if body.GetBatch() != number {
@@ -542,7 +596,7 @@ func (self *recordLogView) judgeWithLock(candidate *recordLogCandidate, governin
 	if _, _, err := note.SignedByLog([]*RecordLogVerifierKey{governing.logKey, governing.logMlDsaKey}); err != nil {
 		return nil, nil, 0, false, fmt.Sprintf("batch %d's note is not signed by both halves of the governing log key", number)
 	}
-	derived, pending, mismatch := self.deriveWithLock(refStreams, body.GetFrontier())
+	derived, pending, mismatch := self.deriveWithLock(refStreams, body.GetFrontier(), lostThrough)
 	if pending {
 		return nil, nil, 0, true, ""
 	}
@@ -640,7 +694,8 @@ func (self *RecordLog) settingsOf(auth RecordAuthView, logId Id, entry *RecordRe
 }
 
 // Section 10.2's monitor row, run at each sync of logId: takes the log_settings and checkpoint entries read since the
-// last pass, then verifies batches in order as far as they go.
+// last pass, then verifies batches in order as far as they go. A log that came back shorter under a signed loss is
+// verified from its first batch, as after a restart: what the loss took of a batch is no miss (section 10.2's lost row).
 func (self *RecordLog) monitor(ctx context.Context, logId Id) {
 	auth := self.record.writer.auth()
 	if !recordLogVerifiable(auth, logId) {
@@ -648,9 +703,14 @@ func (self *RecordLog) monitor(ctx context.Context, logId Id) {
 	}
 	view := self.view(logId)
 	reader := self.record.reader
+	refCuts, lossCount := reader.refCuts(logId)
 	cursor := func() int {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		if view.lossCount != lossCount {
+			view.restartWithLock()
+			view.lossCount = lossCount
+		}
 		return view.cursor
 	}()
 	entries, next := reader.EntriesOfKinds(logId, cursor, RecordKindLogSettings, RecordKindCheckpoint)
@@ -756,7 +816,16 @@ func (self *RecordLog) monitor(ctx context.Context, logId Id) {
 					// judged against the batch just taken, at the next pass's copy and fork check
 					continue
 				}
-				batch, leaves, unbacked, pending, reason := view.judgeWithLock(candidate, governing, refStreams)
+				lostThrough := recordLogLostThrough(refStreams, complete, candidate.body.GetFrontier(), refCuts, 0)
+				batch, leaves, unbacked, pending, reason := view.judgeWithLock(candidate, governing, refStreams, lostThrough)
+				for depth := 1; reason != "" && lostThrough != nil; depth += 1 {
+					deeper := recordLogLostThrough(refStreams, complete, candidate.body.GetFrontier(), refCuts, depth)
+					if maps.Equal(deeper, lostThrough) {
+						break
+					}
+					lostThrough = deeper
+					batch, leaves, unbacked, pending, reason = view.judgeWithLock(candidate, governing, refStreams, lostThrough)
+				}
 				if pending {
 					continue
 				}
@@ -777,7 +846,16 @@ func (self *RecordLog) monitor(ctx context.Context, logId Id) {
 					view.tree.append(leaf)
 				}
 				for _, row := range candidate.body.GetFrontier() {
-					view.frontier[Id(row.GetRefId())] = &recordLogFrontierRow{version: row.GetVersion(), chain: bytes.Clone(row.GetChain())}
+					refId := Id(row.GetRefId())
+					version, chain := row.GetVersion(), row.GetChain()
+					if through, lost := lostThrough[refId]; lost {
+						// what the ref took in since the loss is at these versions again, in no batch yet
+						version, chain = through, nil
+						if before, ok := view.frontier[refId]; ok && through <= before.version {
+							version, chain = before.version, before.chain
+						}
+					}
+					view.frontier[refId] = &recordLogFrontierRow{version: version, chain: bytes.Clone(chain)}
 				}
 				view.batches = append(view.batches, batch)
 				view.unbacked += unbacked
@@ -810,7 +888,7 @@ func (self *RecordLog) monitor(ctx context.Context, logId Id) {
 			}
 			view.waitingLeafCount, view.waitingOtherCount = 0, 0
 			if frontier, err := view.cutWithLock(streams, int(^uint(0)>>1)); err == nil {
-				waiting, _, _ := view.deriveWithLock(refStreams, frontier)
+				waiting, _, _ := view.deriveWithLock(refStreams, frontier, nil)
 				view.waitingLeafCount = len(waiting)
 				for _, leaf := range waiting {
 					if leaf.Kind != RecordKindCheckpoint {
@@ -842,6 +920,8 @@ type recordLogStateDocument struct {
 	Cosigned             []*recordLogCosignedDocument `json:"cosigned,omitempty"`
 	Witnesses            []*recordLogWitnessDocument  `json:"witnesses,omitempty"`
 	LastCheckpointMillis int64                        `json:"last_checkpoint_millis,omitempty"`
+	// the last batch the key held signed that was filed in the log, 0 for none
+	FiledBatch uint64 `json:"filed_batch,omitempty"`
 }
 
 // A batch signed and not yet filed whole.
@@ -1000,8 +1080,9 @@ func (self *RecordLog) fileSettings(ctx context.Context, logId Id, body *protoco
 }
 
 // Turns the log on, or changes its interval or witnesses: a log_settings naming this device as checkpointer, with
-// its log key, drawn at the first call, governing from the first batch this device has not read (section 10.2's
-// successor row). A log admin's confirmed command, on a device that writes the log.
+// its log key, drawn at the first call and anew where the log lost batches the last one signed (its lost row), governing
+// from the first batch this device has not read (section 10.2's successor row). A log admin's confirmed command, on a
+// device that writes the log.
 func (self *RecordLog) On(ctx context.Context, args *RecordLogOnArgs) error {
 	if args == nil {
 		return fmt.Errorf("%w: no arguments", ErrRecordLogSettings)
@@ -1034,7 +1115,7 @@ func (self *RecordLog) On(ctx context.Context, args *RecordLogOnArgs) error {
 	if err != nil {
 		return err
 	}
-	if state.logKey() == nil {
+	if next, _, _ := self.nextBatch(view); state.logKey() == nil || next <= state.FiledBatch {
 		seed := make([]byte, RecordLogKeySeedByteCount)
 		random := self.record.writer.random
 		if random == nil {
@@ -1045,6 +1126,8 @@ func (self *RecordLog) On(ctx context.Context, args *RecordLogOnArgs) error {
 		}
 		testHookSecret("record_log_key", seed)
 		state.KeySeed = seed
+		// what waits, and what each witness last cosigned, is of the tree the last key signed
+		state.FiledBatch, state.Pending, state.Cosigned, state.Witnesses = 0, nil, nil, nil
 		if err := self.writeState(state); err != nil {
 			return err
 		}
@@ -1165,6 +1248,10 @@ func (self *RecordLog) checkpoint(ctx context.Context, view *recordLogView, forc
 		if !governs(governing) {
 			return nil, ErrRecordLogNotCheckpointer
 		}
+		if number <= state.FiledBatch {
+			// a loss took the batches from number on, and a witness may hold their notes
+			return nil, ErrRecordLogLost
+		}
 		streams, complete := reader.Streams(logId)
 		if !complete {
 			return nil, ErrRecordLogBehind
@@ -1191,7 +1278,7 @@ func (self *RecordLog) checkpoint(ctx context.Context, view *recordLogView, forc
 			defer self.stateLock.Unlock()
 			frontier, cutErr = view.cutWithLock(streams, writer.settings.LeafBatchCount)
 			if cutErr == nil {
-				derived, _, _ = view.deriveWithLock(refStreams, frontier)
+				derived, _, _ = view.deriveWithLock(refStreams, frontier, nil)
 			}
 		}()
 		if cutErr != nil {
@@ -1293,7 +1380,9 @@ func (self *RecordLog) checkpoint(ctx context.Context, view *recordLogView, forc
 	lines := []byte{}
 	if governs(filedGoverning) && 0 < len(filedGoverning.witnesses) {
 		testHookBarrier("record.log.witness.before", hookKey)
-		lines, result.CosignedNames = self.witnessNote(ctx, view, state, filedGoverning, body.GetBatch())
+		if lines, result.CosignedNames, err = self.witnessNote(ctx, view, state, filedGoverning, body.GetBatch()); err != nil {
+			return nil, err
+		}
 		testHookBarrier("record.log.witness.after", hookKey)
 	}
 
@@ -1308,6 +1397,7 @@ func (self *RecordLog) checkpoint(ctx context.Context, view *recordLogView, forc
 		state.Cosigned = append(state.Cosigned, &recordLogCosignedDocument{Batch: body.GetBatch(), Lines: lines})
 	}
 	state.Pending = nil
+	state.FiledBatch = max(state.FiledBatch, body.GetBatch())
 	state.LastCheckpointMillis = writer.clock.Now().UnixMilli()
 	if err := self.writeState(state); err != nil {
 		return nil, err

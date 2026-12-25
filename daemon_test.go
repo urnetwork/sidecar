@@ -337,6 +337,9 @@ func TestIdleExit(t *testing.T) {
 		t.Fatal("exited while busy")
 	default:
 	}
+	if started.daemon.IdledOut() {
+		t.Fatal("a daemon that runs has idled out")
+	}
 	busyLock.Lock()
 	busy = false
 	busyLock.Unlock()
@@ -349,6 +352,37 @@ func TestIdleExit(t *testing.T) {
 		started.ran <- nil
 	case <-time.After(10 * time.Second):
 		t.Fatal("an idle auto-spawned daemon did not exit")
+	}
+	if !started.daemon.IdledOut() {
+		t.Fatal("a daemon that nothing used says that another's word ended it")
+	}
+}
+
+// An auto-spawned daemon that another ur's word ends did not idle out, whatever time passes over it as it closes.
+func TestDaemonAnotherEndedDidNotIdleOut(t *testing.T) {
+	clock := newTokenTestClock()
+	started := startTestDaemon(t, func(settings *DaemonSettings) {
+		settings.AutoSpawned = true
+		settings.Clock = clock
+	})
+	registerTestDaemonEnd(t, started.daemon, nil)
+	client := dialTestDaemon(t, started, DaemonModeControl)
+	reply := &DaemonEndReply{}
+	if err := client.Call(t.Context(), "synthetic.end", nil, false, reply); err != nil || !reply.Ends {
+		t.Fatalf("asked to end: %v, %v", reply.Ends, err)
+	}
+	client.Close()
+	err := <-started.ran
+	started.ran <- err
+	if err != nil {
+		t.Fatal(err)
+	}
+	awaitTestDaemonSessionCount(t, started.daemon, 0)
+	clock.Advance(time.Hour)
+	// a look that read the time as the daemon closed
+	started.daemon.idle()
+	if started.daemon.IdledOut() {
+		t.Error("a daemon that was asked to end says that nothing used it")
 	}
 }
 

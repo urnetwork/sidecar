@@ -24,6 +24,7 @@ type recordPinSession interface {
 	head(index *recordPinIndex, writer Id) (RecordChainHead, error)
 	whole(ctx context.Context, index *recordPinIndex) (*recordPins, error)
 	pin(ctx context.Context, reader *RecordReader, log *recordReadLog) error
+	replace(ctx context.Context, reader *RecordReader, log *recordReadLog, pins *recordPins) error
 	close() error
 }
 

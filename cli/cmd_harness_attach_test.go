@@ -125,3 +125,23 @@ func TestUrHarnessRemoteRedactionKeepsTheAttach(t *testing.T) {
 		}
 	}
 }
+
+// Where the run's host no longer keeps what the agent did while the link was down, the terminal says so and goes on,
+// also where the host came back and numbers the agent's events anew.
+func TestUrHarnessRemoteGapIsSaid(t *testing.T) {
+	cli, out, notices := newTestUrCli("unreachable")
+	agent := sidecar.NewId().String()
+	attach := &urHarnessAttach{view: &urHarnessView{cli: cli, person: true, json: true, network: "example", agent: &sidecar.HarnessAgentReply{Agent: agent}}, name: "enclave:studio", last: 40}
+	event := sidecar.NewHarnessAgentStartEvent()
+	event.Agent, event.Enclave, event.Seq = agent, attach.name, 3
+	raw, err := event.Json()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := attach.show(t.Context(), &sidecar.HarnessRemoteReply{Gap: true, Events: []json.RawMessage{raw}}); err != nil {
+		t.Fatal(err)
+	}
+	if said := out.String() + notices.String(); !strings.Contains(said, urHarnessGapNotice) || !strings.Contains(out.String(), `"agent_start"`) || attach.last != 3 {
+		t.Fatalf("the terminal showed %s and stands at event %d", said, attach.last)
+	}
+}

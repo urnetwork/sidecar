@@ -8,9 +8,9 @@
 // The job runs in the daemon (sidecar.GkmRekey), in pushes of at most 1,024 entry writes and at most 50 files a
 // second, and keeps its place after each push that commits, so the command returns at once and a daemon restarted
 // midway goes on from the last committed push when the command is run again; where the repo's keys turned meanwhile, as
-// after a removal, it begins at the first file again, since what it had rewritten opens with a key the removed reader
-// holds. --ref names a ref by its name (main when none is given) and each path a file or a directory with everything
-// below it.
+// after a removal, it begins at the first file again, stopped or running, since what it had rewritten opens with a key
+// the removed reader holds. --ref names a ref by its name (main when none is given) and each path a file or a
+// directory with everything below it.
 //
 // It covers the refs and paths named and says so, never the whole repo: evs cannot list a repo's refs (question
 // evs1-m2-01-ref-creation-fields), so a ref not named is not walked, and with no path each named ref is walked from

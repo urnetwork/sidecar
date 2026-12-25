@@ -42,6 +42,8 @@ func (self *testOvertakingVault) count() int {
 	return self.overtaken
 }
 
+// Overtakes a read that is due to be: one push lands before its answer and one after it, which the client's pin has
+// seen by the time the answer comes.
 func (self *testOvertakingVault) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	overtakes := evsTestIsRead(request) && func() bool {
 		self.stateLock.Lock()
@@ -146,5 +148,45 @@ func TestModelEnclaveConfigReadsAgainWhatWasOvertaken(t *testing.T) {
 	})
 	if config, err := core.modelEnclaveConfig(ctx); config != nil || !errors.Is(err, ErrPlanEnclave) {
 		t.Fatalf("a suspended incarnation reads %+v: %v", config, err)
+	}
+}
+
+// The sponsor's settings as the agents' role reads them before each step of a run, its files, its instructions and its
+// models with them: a read that the vault's other writers overtook is made again there too, as often and no more, and one
+// overtaken every time ends with its own error, which is no word on the enclave's standing.
+func TestEnclaveSponsorReaderReadsAgainWhatWasOvertaken(t *testing.T) {
+	ctx := t.Context()
+	world := newTestEnclaveSponsorWorld(t)
+	vault := &testOvertakingVault{t: t, world: world.vault, client: world.evs}
+	world.evs.args.Transport.(*evsTestTransport).handler = vault
+	world.evs.settings.ReadStaleRetryCount = 0
+	data, err := MarshalEnclaveSettingsFile(world.file, world.core.settings.Enclave)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settingsPath := EnclaveSettingsPath(world.file.EnclaveId)
+	world.vault.push(
+		&evsTestChange{path: path.Dir(settingsPath), children: []string{path.Base(settingsPath)}},
+		&evsTestChange{path: settingsPath, content: data, segment: true},
+	)
+	read, err := world.core.EnclaveDaemonSponsorReader(world.file.EnclaveId, world.incarnation.sidecarId)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, overtaken := range []int{0, 1} {
+		vault.overtake(overtaken)
+		settings, err := read(ctx)
+		if err != nil || settings.Enclave.EnclaveId != world.file.EnclaveId || vault.count() != overtaken {
+			t.Fatalf("a read overtaken %d times, %d of them met: %+v, %v", overtaken, vault.count(), settings, err)
+		}
+	}
+	attempts := world.core.settings.ModelsKey.ConfigReadAttemptCount
+	vault.overtake(100 * attempts)
+	if settings, err := read(ctx); settings != nil || !errors.Is(err, ErrEvsReadStale) || errors.Is(err, ErrEnclaveSettingsUnavailable) {
+		t.Fatalf("a read overtaken every time gives %+v: %v", settings, err)
+	}
+	if count := vault.count(); count < attempts || 100*attempts <= count {
+		t.Errorf("it was overtaken %d times in %d attempts", count, attempts)
 	}
 }

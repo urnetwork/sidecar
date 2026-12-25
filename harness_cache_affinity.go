@@ -25,8 +25,10 @@
 //	          and provider form (D-CACHE-27). A person's plan speaks Responses; no registered seller speaks either yet
 //	model     a change of model for price is taken only where it pays (HarnessModelSwitchCost.PaysOver, D-CACHE-29): the
 //	          input price gap over the run's remaining input, each model's input blended at the run's hit rate as
-//	          §6.6.1's E blends it, must pass the new model's write of the context. A person's switch shows its cache
-//	          cost first (ModelSwitchCost; the daemon's harness.model_switch; ur harness's /model). A quick question to
+//	          §6.6.1's E blends it, must pass the new model's write of the context. Nothing starts such a change by
+//	          itself: a run keeps the model its person picked. A person's switch shows its cache cost first, and after
+//	          how much more input a lower price makes up for it (ModelSwitchCost; the daemon's harness.model_switch; ur
+//	          harness's /model). A quick question to
 //	          another model goes to a child with a short brief (agent_launch), whose context never takes in its
 //	          parent's (§24.4), never to the run's whole context
 //	mentor    §31.10's mentor and its consults are not built yet: a consult names the run's root and the mentor's own
@@ -197,8 +199,8 @@ func (self *harnessAgent) bindRequest(request *InferRequest) {
 
 // What switching a run to another model costs its cache (entry 25 §50.6, D-CACHE-29): the new model writes the whole
 // context cold, where the current one reads it from its cache. Prices are the catalog's, a write at the new model's
-// input price where it lists no write price, as a seller without one charges it (§50.11), and a read at the current
-// model's cached-input price; a local model's are zero.
+// price for its shortest lifetime, its input price where it lists no write price, as a seller without one charges it
+// (§50.11), and a read at the current model's cached-input price; a local model's are zero.
 type HarnessModelSwitchCost struct {
 	// The canonical names switched from and to.
 	From string `json:"from"`
@@ -210,6 +212,9 @@ type HarnessModelSwitchCost struct {
 	// The new model's write of the context, and the current model's read of it, in nano-USD.
 	WriteNanoUsd uint64 `json:"write_nano_usd"`
 	ReadNanoUsd  uint64 `json:"read_nano_usd"`
+	// The input still to come from which the new model's lower price makes up for that write (PaysOver); 0 for a model
+	// that costs as much or more, which never does.
+	PaysFromTokens int64 `json:"pays_from_tokens,omitempty"`
 
 	// each model's input and cached-input prices, nano-USD per million tokens, and the run's h, for PaysOver
 	fromInput  int64
@@ -228,8 +233,13 @@ func (self *HarnessModelSwitchCost) Text() string {
 	if self.WriteNanoUsd == 0 && self.ReadNanoUsd == 0 {
 		return fmt.Sprintf("%s: no charge, but its first call reads nothing from the cache (%s).", context, cached)
 	}
-	return fmt.Sprintf("%s: %s to write it, where reading it from the cache on %s costs %s (%s).", context,
+	text := fmt.Sprintf("%s: %s to write it, where reading it from the cache on %s costs %s (%s).", context,
 		harnessTerminalUsd(self.WriteNanoUsd), self.From, harnessTerminalUsd(self.ReadNanoUsd), cached)
+	if 0 < self.PaysFromTokens {
+		pays := uint64(self.PaysFromTokens)
+		text += fmt.Sprintf(" Its lower price makes up for that once the run reads about %s more tokens.", harnessMeterTokens(pays, harnessMeterTokenUnit(pays)))
+	}
+	return text
 }
 
 // What the switch costs the cache: the write less the read it replaces, zero where the write costs no more.
@@ -244,18 +254,34 @@ func (self *HarnessModelSwitchCost) CacheNanoUsd() uint64 {
 // gap over them, each model's input blended at the run's h as §6.6.1's E blends it, passes the new model's write of
 // the context. A model that costs as much or more never pays.
 func (self *HarnessModelSwitchCost) PaysOver(remainingInputTokens int64) bool {
-	if remainingInputTokens <= 0 {
-		return false
-	}
-	blend := func(input int64, cached int64) float64 {
-		return float64(input)*(1-self.hitRate) + float64(cached)*self.hitRate
-	}
-	gap := blend(self.fromInput, self.fromCached) - blend(self.toInput, self.toCached)
-	if gap <= 0 {
+	gap := self.inputGap()
+	if remainingInputTokens <= 0 || gap <= 0 {
 		return false
 	}
 	saving := gap * float64(remainingInputTokens) / harnessTokensPerMillion
 	return float64(self.WriteNanoUsd) < saving
+}
+
+// What a million input tokens cost less on the new model, each model's input blended at the run's h, in nano-USD; zero
+// or below where it costs as much or more.
+func (self *HarnessModelSwitchCost) inputGap() float64 {
+	blend := func(input int64, cached int64) float64 {
+		return float64(input)*(1-self.hitRate) + float64(cached)*self.hitRate
+	}
+	return blend(self.fromInput, self.fromCached) - blend(self.toInput, self.toCached)
+}
+
+// The fewest tokens of input still to come over which the change pays; 0 where none do.
+func (self *HarnessModelSwitchCost) paysFrom() int64 {
+	gap := self.inputGap()
+	if gap <= 0 {
+		return 0
+	}
+	tokens := math.Floor(float64(self.WriteNanoUsd)*harnessTokensPerMillion/gap) + 1
+	if math.MaxInt64 <= tokens {
+		return 0
+	}
+	return int64(tokens)
 }
 
 // tokens at perMillion nano-USD per million tokens, rounded down, saturating where it passes 64 bits; zero for a
@@ -278,6 +304,18 @@ func harnessEntryInputPrices(entry *InferCatalogEntry) (int64, int64) {
 		return 0, 0
 	}
 	return entry.Remote.InputNanoUsdPerMillion, entry.Remote.CachedInputNanoUsdPerMillion
+}
+
+// What a remote entry charges to write a million tokens to its cache for the shortest time, its input price where it
+// lists no write price; zero for a local entry or one without prices.
+func harnessEntryWritePrice(entry *InferCatalogEntry) int64 {
+	if entry == nil || entry.Remote == nil {
+		return 0
+	}
+	if short, _ := entry.Remote.Cache.WritePrices(); 0 < short {
+		return short
+	}
+	return entry.Remote.InputNanoUsdPerMillion
 }
 
 // What switching the run to model costs its cache now. Refused for a model the catalog does not name.
@@ -306,14 +344,19 @@ func (self *harnessAgent) ModelSwitchCost(ctx context.Context, model string) (*H
 		hitRate:       InferCacheHitRate(usage.CachedTokens, usage.InputTokens)}
 	cost.fromInput, cost.fromCached = harnessEntryInputPrices(from.Entry)
 	cost.toInput, cost.toCached = harnessEntryInputPrices(to.Entry)
-	cost.WriteNanoUsd = harnessTokensNanoUsd(contextTokens, cost.toInput)
+	cost.WriteNanoUsd = harnessTokensNanoUsd(contextTokens, harnessEntryWritePrice(to.Entry))
 	cost.ReadNanoUsd = harnessTokensNanoUsd(contextTokens, cost.fromCached)
+	if cost.From != cost.To {
+		cost.PaysFromTokens = cost.paysFrom()
+	}
 	return cost, nil
 }
 
 // Weighs changing the run to model for price over remainingInputTokens (D-CACHE-29): the switch's cost now, and
 // whether the change pays, in which case the model is taken at the next call as SetModel takes it, its model_change
 // naming price and the call's miss labeled a model change. A change that does not pay leaves the run on its model.
+// Nothing in the product starts one: no rule could say which other model does the same work, so whoever calls it names
+// the model (§50.6, decided 2026-12-25).
 func (self *harnessAgent) ChangeModelForPrice(ctx context.Context, model string, remainingInputTokens int64) (*HarnessModelSwitchCost, bool, error) {
 	cost, err := self.ModelSwitchCost(ctx, model)
 	if err != nil {

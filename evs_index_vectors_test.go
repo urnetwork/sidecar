@@ -54,6 +54,7 @@ var testIndexVectorFiles = []testIndexVectorFile{
 	{path: "testdata/index/merge/vectors.json", tests: []string{"TestIndexMergeVectors"}},
 	{path: "testdata/index/normalize/vectors.json", tests: []string{"TestNormalizationVectors", "TestLinkedTablesAreNormalizerOne"}},
 	{path: "testdata/index/rollup/vectors.json", tests: []string{"TestIndexRollupVectors"}},
+	{path: "testdata/index/shard/keys.json", tests: []string{"TestShardVectors", "TestIndexMergeVectors"}},
 	{path: "testdata/index/shard/vectors.json", tests: []string{"TestShardVectors"}},
 	{path: "testdata/index/slot/vectors.json", tests: []string{"TestSlotVectors"}},
 }

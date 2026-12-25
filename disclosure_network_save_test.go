@@ -368,3 +368,77 @@ func TestComputeOverrunStopOnVerifiedHead(t *testing.T) {
 		}
 	}
 }
+
+// The network's grant of its indexer enclave's reports reaches every reader through the signed head, in a block-alone
+// record and in a document, beside the acknowledgment that stands there, and moves no one's reach; its end takes it out.
+func TestNetworkSupportIndexerGrantOnVerifiedHead(t *testing.T) {
+	for _, withDocument := range []bool{false, true} {
+		world := newTestNetworkDisclosureSaveWorld(t)
+		if withDocument {
+			if _, err := sidecar.AclSave(world.ctx, world.ownerWriter, world.plan(testAclSavePolicyA)); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			// ending what the network never gave saves nothing
+			_, before := world.head()
+			if err := world.parts().SetSupportIndexer(world.ctx, nil); err != nil {
+				t.Fatal(err)
+			}
+			if _, after := world.head(); after != before || world.block() != nil {
+				t.Fatalf("ending no grant moved the head from %d to %d", before, after)
+			}
+		}
+		world.ack("support:urnetwork")
+		before, err := world.caughtUp(world.client).Acl()
+		if err != nil {
+			t.Fatal(err)
+		}
+		beforeRows := proto.Clone(before.Rows()).(*protocol.AclRows)
+		granted := world.clock.Now().Unix()
+		for _, grant := range []*sidecar.SupportAutoGrant{
+			{GrantedSeconds: granted, ExpiresSeconds: granted + 30*24*60*60},
+			{GrantedSeconds: granted + 60, ExpiresSeconds: granted + 7*24*60*60},
+			nil, nil,
+		} {
+			if err := world.parts().SetSupportIndexer(world.ctx, grant); err != nil {
+				t.Fatalf("document %v, grant %+v: %v", withDocument, grant, err)
+			}
+			current, err := world.caughtUp(world.client).Acl()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if current.HasDocument() != withDocument || !proto.Equal(testNetworkDisclosureReach(beforeRows), testNetworkDisclosureReach(current.Rows())) {
+				t.Fatalf("document %v: the grant moved the rows:\nbefore %v\nafter  %v", withDocument, beforeRows, current.Rows())
+			}
+			support := world.block().Support
+			if grant == nil {
+				if support != nil && support.Indexer != nil {
+					t.Fatalf("document %v: an ended grant stands: %+v", withDocument, support.Indexer)
+				}
+			} else if support == nil || support.Indexer == nil || support.Indexer.GrantedSeconds != grant.GrantedSeconds || support.Indexer.ExpiresSeconds != grant.ExpiresSeconds {
+				t.Fatalf("document %v: the block holds %+v for %+v", withDocument, support, grant)
+			}
+			if entry := world.judged()["support:urnetwork"]; entry == nil || !entry.Stands {
+				t.Fatalf("document %v: the network's acknowledgment after the grant: %+v", withDocument, entry)
+			}
+		}
+	}
+}
+
+// No one but an Owner or Admin on their own device gives the grant: a tagged device's act is refused before anything is
+// read or saved.
+func TestNetworkSupportIndexerGrantIsAnAdmins(t *testing.T) {
+	world := newTestNetworkDisclosureSaveWorld(t)
+	parts := world.parts()
+	parts.SidecarId = sidecar.Id{0x7a}
+	_, before := world.head()
+	granted := world.clock.Now().Unix()
+	for _, grant := range []*sidecar.SupportAutoGrant{{GrantedSeconds: granted, ExpiresSeconds: granted + 60}, nil} {
+		if err := parts.SetSupportIndexer(world.ctx, grant); !errors.Is(err, sidecar.ErrSupportIndexerAdmin) {
+			t.Fatalf("a device no member's changed the grant to %+v: %v", grant, err)
+		}
+	}
+	if _, after := world.head(); after != before {
+		t.Fatalf("the refused act moved the head from %d to %d", before, after)
+	}
+}

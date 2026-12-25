@@ -309,6 +309,20 @@ func (self *EnclaveProvisioner) recordRemoval(ctx context.Context, target Enclav
 	return self.recorder.Removed(ctx, target, approvalId)
 }
 
+// The admission of sidecarId where it is an incarnation the member of identity's device manages: their own agents'
+// enclave's or the network's indexer's, revoked or not. Nil for any other sidecar.
+func enclaveManagedAdmission(state *ConfigState, identity *SidecarIdentity, sidecarId Id) *ConfigEnclaveAdmission {
+	if identity == nil || state == nil || state.NetworkId() != identity.NetworkId {
+		return nil
+	}
+	memberId, member := configRowMember(state.SidecarRow(identity.SidecarId))
+	admission, ok := ConfigRowEnclaveAdmission(state.SidecarRow(sidecarId))
+	if !member || !ok || admission.Agents && admission.MemberId != memberId {
+		return nil
+	}
+	return admission
+}
+
 // Revokes the guests admitted to an agents' enclave after its person removed it. Where self_admit is off another
 // person's cosign admits a guest, and one that came after the removal finds its machine gone and its settings erased,
 // which every other pass goes by. So the removal's own entry names the enclave, and its settings must be erased besides.
@@ -354,14 +368,15 @@ func (self *EnclaveProvisioner) revokeRemoved(ctx context.Context, kept []Id) er
 	return first
 }
 
-// Revokes every guest of an enclave whose settings a removal erased. One whose settings are read again, or that never had
-// any, is left alone.
+// Revokes every guest of an enclave whose removal its person recorded and whose settings are gone, or were never written:
+// one of the person's own cloud has none before its first guest is admitted. One whose settings are read again is left
+// alone.
 func (self *EnclaveProvisioner) revokeErased(ctx context.Context, enclaveId Id) error {
 	read, err := self.store.Read(ctx, enclaveId)
 	if err != nil {
 		return err
 	}
-	if read.File != nil || read.Version == 0 {
+	if read.File != nil {
 		return nil
 	}
 	standing, err := self.standing(enclaveId)

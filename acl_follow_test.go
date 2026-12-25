@@ -282,6 +282,47 @@ func TestAclFollowerKeepsTheEngineOnARowsMismatch(t *testing.T) {
 	}
 }
 
+// A reader that was away past api's retention point starts again at a base, where no entry calls back. The engine takes
+// that state at once, so a device the network removed meanwhile reaches nothing here, however long the network's next
+// entry takes.
+func TestAclFollowerInstallsTheStateItsLogStartsAgainAt(t *testing.T) {
+	world := newTestConfigClientWorld(t)
+	net := world.net
+	_, removed := net.consentedMember("m")
+	world.publish()
+	client := world.client(nil)
+	world.caughtUp(client)
+	engine := NewAclEngine(net.owner.sidecarId, nil, nil, nil)
+	settings := DefaultAclSettings()
+	settings.Clock, settings.Log = newTestConfigClock(), NewNoopLogger()
+	follower, err := NewAclFollower(context.Background(), &AclFollowerArgs{Source: client, Engine: engine, Settings: settings, Emit: func(event SidecarEvent) {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer follower.Close()
+	stood := client.Pin().GetVersion()
+
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(removed, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	net.fold(net.owner, net.n, 2)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_MEMBER_ADMIT, net.memberAdmitStatement("somebody else"))
+	net.fold(net.owner, net.n, 3)
+	world.publish()
+	point := net.log.State().RetentionPoint()
+	if point <= stood+1 {
+		t.Fatalf("the log is kept from %d and the reader stands at %d", point, stood)
+	}
+	func() {
+		world.projection.stateLock.Lock()
+		defer world.projection.stateLock.Unlock()
+		world.projection.retainedFrom = point
+	}()
+	client.ReceiveNotice(PushNotice{Topic: PushTopicTeam, Version: net.n})
+	world.caughtUp(client)
+	if !proto.Equal(engine.Pin(), net.log.Pin()) {
+		t.Errorf("the engine stays at %v, and the log starts again at %v", engine.Pin(), net.log.Pin())
+	}
+}
+
 // The grants view is the installed state as ids, and GrantsChanged moves at each install.
 func TestAclFollowerServesTheGrantsView(t *testing.T) {
 	world := newAclFollowWorld(t)
@@ -432,6 +473,7 @@ type aclTestHeadReader struct {
 	read chan struct{}
 }
 
+// The set error or the head, each read told on read.
 func (self *aclTestHeadReader) ReadConfigHead(ctx context.Context, configVersion uint64, configHeadSha256 []byte) (*ConfigHead, error) {
 	defer func() { self.read <- struct{}{} }()
 	if err := self.fail.Load(); err != nil {

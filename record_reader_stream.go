@@ -8,6 +8,7 @@ package sidecar
 
 import (
 	"context"
+	"math"
 	"slices"
 )
 
@@ -94,4 +95,51 @@ func (self *RecordReader) visitRunBodies(ctx context.Context, logId Id, runId Id
 		visit:        visit,
 	})
 	return err
+}
+
+// How far this reader has read logId's erasure ref, 0 for a log it never read.
+func (self *RecordReader) erasuresRead(logId Id) uint64 {
+	if self == nil {
+		return 0
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if log := self.logs[logId]; log != nil {
+		return log.erasureVersion
+	}
+	return 0
+}
+
+// A run an erasure took entries of, and what names each of those to its ERASE: its id and every copy's key row, no
+// header and no body.
+type recordErasedRun struct {
+	runId   Id
+	entries []*indexRecordEntry
+}
+
+// The runs of which streamSidecarId's stream holds entries of kinds whose keys are gone, each with those entries, in the
+// log's read order. One pass over the log, however many they are.
+func (self *RecordReader) streamErasedRuns(logId Id, streamSidecarId Id, kinds ...RecordKind) []*recordErasedRun {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	log, ok := self.logs[logId]
+	if !ok {
+		return nil
+	}
+	runs := []*recordErasedRun{}
+	held := map[Id]*recordErasedRun{}
+	for _, entry := range log.ordered {
+		runId, ok := recordEntryRunId(entry)
+		if !ok || !entry.State.KeyGone() || !slices.Contains(kinds, entry.Kind()) || !entry.copiedIn(streamSidecarId, 0, math.MaxUint64) {
+			continue
+		}
+		run := held[runId]
+		if run == nil {
+			run = &recordErasedRun{runId: runId}
+			held[runId] = run
+			runs = append(runs, run)
+		}
+		run.entries = append(run.entries, &indexRecordEntry{entryId: entry.EntryId, slotKeys: recordEntrySlotKeys(entry), keyGone: true})
+	}
+	return runs
 }

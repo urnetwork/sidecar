@@ -9,6 +9,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
+	"io/fs"
 	"strings"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -20,6 +22,10 @@ type fileOpenTarget interface {
 	read(ctx context.Context, name string) (*fileEditorVersion, error)
 	save(ctx context.Context, base *fileEditorVersion, content []byte) (*fileEditorVersion, error)
 }
+
+// A mounted folder that its last scan did not reach, as one on a disk that is out, or that is not scanned yet. It refuses
+// as any path without access does, and says nothing of the access itself.
+var errFileFolderUnscanned = fmt.Errorf("%w: the folder is not scanned", fs.ErrPermission)
 
 // Native hosts resolve only mounted folders and their own workspaces.
 var fileLocalOpen func(*Sidecar, string, *FileEditorSettings) (fileOpenTarget, error)
@@ -218,7 +224,7 @@ func (self *fileEvsTarget) save(ctx context.Context, base *fileEditorVersion, co
 		version := base.link.Version
 		write.IfBaseVersion = &version
 	}
-	result, err := repo.WritePaths(withEvsWriteKept(ctx), &EvsWritePathsArgs{RefName: self.refName(), Writes: []*EvsPathWrite{write}})
+	result, err := repo.WritePaths(withEvsWriteKept(ctx), &EvsWritePathsArgs{RefName: self.refName(), Writes: []*EvsPathWrite{write}, saves: true})
 	if err != nil {
 		return nil, fileEvsEditError(err)
 	}

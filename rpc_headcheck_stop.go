@@ -41,6 +41,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -197,6 +198,11 @@ type HeadStopState struct {
 	unwitnessedWake time.Time
 	forks           []*headStopFork
 	revocations     []*headStopRevocation
+	// until when each own device is not summoned for a witness again (takeSummons), over client generations but not a
+	// restart
+	summonsHolds map[Id]time.Time
+	// the group whose content each cause last refused since this process started, which SealStops names while it stands
+	refused map[HeadStopCause]Id
 	// bumped at each change, so a slower write of an older one never lands over a newer
 	version uint64
 
@@ -221,6 +227,8 @@ func NewHeadStopState(ctx context.Context, env *HeadStopStateEnv) (*HeadStopStat
 		loopMark: NewMonitorValue(headStopLoopMark{}),
 
 		peerIdSeenAt: map[Id]time.Time{},
+		summonsHolds: map[Id]time.Time{},
+		refused:      map[HeadStopCause]Id{},
 	}
 	fresh, err := self.load()
 	if err != nil {
@@ -274,6 +282,9 @@ func (self *HeadStopState) SealAllowed(groupId Id) error {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		stopErr := self.sealStopWithLock(groupId, shared, bound, now)
+		if stopErr != nil {
+			self.refused[stopErr.Cause] = groupId
+		}
 		return stopErr, self.roundsBehindWithLock(now) || (stopErr != nil && stopErr.Cause == HeadStopUnwitnessed)
 	}()
 	if roundDue {
@@ -283,6 +294,38 @@ func (self *HeadStopState) SealAllowed(groupId Id) error {
 		return stopErr
 	}
 	return nil
+}
+
+// Why content this device had to seal waits, one stop for each cause, in the causes' order: each cause's last refused
+// group, while its stop stands. Content that nothing refused is no stop to show: a person alone on a network is
+// witnessed by no one and shares nothing.
+func (self *HeadStopState) SealStops() []*HeadStopError {
+	groupIds := func() []Id {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return slices.Collect(maps.Values(self.refused))
+	}()
+	bound := self.witnessBound()
+	now := self.env.Clock.Now()
+	causeStops := map[HeadStopCause]*HeadStopError{}
+	for _, groupId := range groupIds {
+		shared := self.env.SharedGroup(groupId)
+		stopErr := func() *HeadStopError {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			return self.sealStopWithLock(groupId, shared, bound, now)
+		}()
+		if stopErr != nil {
+			causeStops[stopErr.Cause] = stopErr
+		}
+	}
+	stops := []*HeadStopError{}
+	for _, cause := range []HeadStopCause{HeadStopFork, HeadStopWithheld, HeadStopUnwitnessed} {
+		if stopErr := causeStops[cause]; stopErr != nil {
+			stops = append(stops, stopErr)
+		}
+	}
+	return stops
 }
 
 // Asks for the round the device slept past, as a host's check of the clock after a sleep does (core_clock_check.go), so it

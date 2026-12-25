@@ -115,7 +115,7 @@ func (self *MailClient) remoteHandler(judge MailRemoteJudge, statements EvsFileS
 				// the paired device reads the code alone, so what was wrong with its call is told here
 				self.log.Infof("[mail]a paired device's %s call was refused: %v", call, err)
 			}
-			writeMailRemoteError(w, status, code)
+			writeMailRemoteRefusal(w, status, &mailRemoteError{Code: code, Part: errors.Is(err, errMailViewMonthPart)})
 			return
 		}
 		recordPoll()
@@ -213,7 +213,7 @@ func (self *MailClient) serveRemote(ctx context.Context, call string, body []byt
 		if err != nil {
 			return nil, nil, err
 		}
-		return mailRemoteServeJson(part, &mailRemoteBlobBody{BlobReader: content.Reader(), blob: content})
+		return mailRemoteServeJson(part, &mailRemoteBlobBody{reader: NewBlobReader(content), blob: content})
 	case MailRemoteCallUnread:
 		if err := mailRemoteUnjsonRequest(body, &struct{}{}); err != nil {
 			return nil, nil, ErrMailClientInvalid
@@ -1116,7 +1116,7 @@ func (self *mailRemoteFiling) close() {
 	}
 }
 
-// A kept message as a reply's body, its blob closed with it.
+// A kept message or an attachment as a reply's body, its blob closed with it.
 type mailRemoteBlobBody struct {
 	reader *BlobReader
 	blob   *Blob

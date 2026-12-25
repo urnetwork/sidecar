@@ -74,6 +74,38 @@ func TestWaitingDeviceIsAskedAboutOnce(t *testing.T) {
 	}
 }
 
+// A device paired for reach alone is asked about once the network's log names it to take the store over, so a phone, which
+// has no terminal, can let in the server it named. One the log does not name is asked about nowhere.
+func TestThePairedDeviceNamedToTakeTheStoreIsAskedAbout(t *testing.T) {
+	world := newTestDeviceAdmission(t)
+	world.consentSelf()
+	running := world.sidecar
+	thisId := running.currentIdentity().SidecarId
+	running.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	running.setStorageHolderSource(func() (*Id, string, bool) { return &thisId, "phone", true })
+	net := newTestConfigNet(t)
+	server := net.device("paired server", net.ownerMemberId)
+	server.sidecarId = world.api.target
+	net.admitDevice(net.owner, server, configCapabilityPaired)
+	authority := &storageJoinTestAuthority{testActAuthority: world.authority, state: net.log.State()}
+	t.Cleanup(running.InstallAuthority(authority))
+	world.stand(func(row *bridge.SidecarRow) { row.Capabilities = configCapabilityPaired })
+	world.look(t, world.memberId)
+	if items := world.pending(t); len(items) != 0 {
+		t.Fatalf("a device paired for reach alone is asked about: %+v", items[0])
+	}
+
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(server))
+	authority.setState(net.log.State())
+	for range 2 {
+		world.look(t, world.memberId)
+	}
+	items := world.pending(t)
+	if len(items) != 1 || items[0].Kind != SidecarApprovalAdmission || *items[0].SidecarId != world.api.target || items[0].SafetyNumber != world.number {
+		t.Fatalf("%d items ask about the server named: %+v", len(items), items)
+	}
+}
+
 // As many devices of one answer are looked at as the settings say, in the order api names them.
 func TestWaitingDevicesAreLookedAtUpToTheirSetting(t *testing.T) {
 	world := newTestDeviceAdmission(t)
@@ -279,10 +311,12 @@ type testSelfAdmitOffAuthority struct {
 	*testAdmitsAloneAuthority
 }
 
+// None is pending.
 func (self *testSelfAdmitOffAuthority) PendingProposal(proposalId []byte) *bridge.ProposalRow {
 	return nil
 }
 
+// Settings with self_admit off.
 func (self *testSelfAdmitOffAuthority) Settings() *bridge.ProjectionSettings {
 	return &bridge.ProjectionSettings{SelfAdmit: uint32(protocol.SelfAdmitMode_SELF_ADMIT_MODE_OFF)}
 }
