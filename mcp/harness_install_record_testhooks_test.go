@@ -80,6 +80,18 @@ func testInstallStopCases() []*testInstallStopCase {
 	}
 }
 
+// The case of that name. Each has a test of its own, so that they go side by side: one more needs one here.
+func testInstallStopCaseOf(t *testing.T, name string) *testInstallStopCase {
+	t.Helper()
+	if cases := testInstallStopCases(); len(cases) != 7 {
+		t.Fatalf("%d cases, and tests for 7", len(cases))
+	} else if at := slices.IndexFunc(cases, func(one *testInstallStopCase) bool { return one.name == name }); 0 <= at {
+		return cases[at]
+	}
+	t.Fatalf("no case is %q", name)
+	return nil
+}
+
 // The case's home, before any install.
 func (self *testInstallStopCase) home(t *testing.T) string {
 	t.Helper()
@@ -278,69 +290,94 @@ func testInstallStateClean(t *testing.T, what string, state string) {
 
 // Killed at every write in turn, then put back: the home folder is as before, byte for byte, with its modes and links.
 // Once the seal is on disk the install stands whole. A second install after the kill makes what an undisturbed one does.
-func TestHarnessInstallStoppedAtEveryWrite(t *testing.T) {
-	for _, one := range testInstallStopCases() {
-		t.Run(one.name, func(t *testing.T) {
-			t.Parallel()
-			home, state := one.home(t), t.TempDir()
-			before := testInstallTree(t, home)
-			steps, killed := testInstallStopped(t, &testInstallStop{Case: one.name, Home: home, State: state})
-			if killed || steps < one.least {
-				t.Fatalf("%d steps, killed %v", steps, killed)
-			}
-			installed := testInstallTree(t, home)
-			testInstallStateClean(t, "undisturbed", state)
-			for path := range one.links {
-				if installed[path] != before[path] {
-					t.Errorf("the link %s became %s", path, installed[path])
-				}
-			}
-			stood := 0
-			for step := 1; step <= steps && !t.Failed(); step += 1 {
-				what := fmt.Sprintf("killed at %d of %d", step, steps)
-				home, state := one.home(t), t.TempDir()
-				before := testInstallTree(t, home)
-				if _, killed := testInstallStopped(t, &testInstallStop{Case: one.name, Home: home, State: state, Step: step}); !killed {
-					t.Fatalf("%s: it was not", what)
-				}
-				installs, err := UnfinishedHarnessInstalls(state, sidecar.DefaultSidecarSettings().Ingest)
-				if err != nil {
-					t.Fatalf("%s: %v", what, err)
-				}
-				now := testInstallTree(t, home)
-				if len(installs) == 0 {
-					// before its record nothing is written, and after its seal everything is
-					if stood += 1; !maps.Equal(now, before) {
-						testInstallSameTree(t, what+", standing", installed, now)
-					}
-				} else {
-					testInstallUndo(t, state)
-					testInstallSameTree(t, what+", put back", before, testInstallTree(t, home))
-				}
-				testInstallStateClean(t, what, state)
-				if len(installs) == 0 || !one.redo {
-					continue
-				}
-				home, state = one.home(t), t.TempDir()
-				testInstallStopped(t, &testInstallStop{Case: one.name, Home: home, State: state, Step: step})
-				plan, err := one.plan(home, state)
-				if err != nil {
-					t.Fatalf("%s, planned again: %v", what, err)
-				}
-				if changed, err := plan.Changed(); err != nil || !changed {
-					t.Errorf("%s: a second install sees nothing to write: %v", what, err)
-				}
-				if err := plan.Write(); err != nil {
-					t.Fatalf("%s, installed again: %v", what, err)
-				}
-				testInstallSameTree(t, what+", installed again", installed, testInstallTree(t, home))
-				testInstallStateClean(t, what+", installed again", state)
-			}
-			if stood == steps {
-				t.Error("no kill left an unfinished install")
-			}
-		})
+func testInstallStoppedAtEveryWrite(t *testing.T, name string) {
+	t.Parallel()
+	one := testInstallStopCaseOf(t, name)
+	home, state := one.home(t), t.TempDir()
+	before := testInstallTree(t, home)
+	steps, killed := testInstallStopped(t, &testInstallStop{Case: one.name, Home: home, State: state})
+	if killed || steps < one.least {
+		t.Fatalf("%d steps, killed %v", steps, killed)
 	}
+	installed := testInstallTree(t, home)
+	testInstallStateClean(t, "undisturbed", state)
+	for path := range one.links {
+		if installed[path] != before[path] {
+			t.Errorf("the link %s became %s", path, installed[path])
+		}
+	}
+	stood := 0
+	for step := 1; step <= steps && !t.Failed(); step += 1 {
+		what := fmt.Sprintf("killed at %d of %d", step, steps)
+		home, state := one.home(t), t.TempDir()
+		before := testInstallTree(t, home)
+		if _, killed := testInstallStopped(t, &testInstallStop{Case: one.name, Home: home, State: state, Step: step}); !killed {
+			t.Fatalf("%s: it was not", what)
+		}
+		installs, err := UnfinishedHarnessInstalls(state, sidecar.DefaultSidecarSettings().Ingest)
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		now := testInstallTree(t, home)
+		if len(installs) == 0 {
+			// before its record nothing is written, and after its seal everything is
+			if stood += 1; !maps.Equal(now, before) {
+				testInstallSameTree(t, what+", standing", installed, now)
+			}
+		} else {
+			testInstallUndo(t, state)
+			testInstallSameTree(t, what+", put back", before, testInstallTree(t, home))
+		}
+		testInstallStateClean(t, what, state)
+		if len(installs) == 0 || !one.redo {
+			continue
+		}
+		home, state = one.home(t), t.TempDir()
+		testInstallStopped(t, &testInstallStop{Case: one.name, Home: home, State: state, Step: step})
+		plan, err := one.plan(home, state)
+		if err != nil {
+			t.Fatalf("%s, planned again: %v", what, err)
+		}
+		if changed, err := plan.Changed(); err != nil || !changed {
+			t.Errorf("%s: a second install sees nothing to write: %v", what, err)
+		}
+		if err := plan.Write(); err != nil {
+			t.Fatalf("%s, installed again: %v", what, err)
+		}
+		testInstallSameTree(t, what+", installed again", installed, testInstallTree(t, home))
+		testInstallStateClean(t, what+", installed again", state)
+	}
+	if stood == steps {
+		t.Error("no kill left an unfinished install")
+	}
+}
+
+func TestHarnessInstallStoppedAtEveryWriteOfClaudeInADotfilesRepository(t *testing.T) {
+	testInstallStoppedAtEveryWrite(t, "claude, settings in a dotfiles repository")
+}
+
+func TestHarnessInstallStoppedAtEveryWriteOfClaudeNeverRun(t *testing.T) {
+	testInstallStoppedAtEveryWrite(t, "claude, never run")
+}
+
+func TestHarnessInstallStoppedAtEveryWriteOfClaudeInAProject(t *testing.T) {
+	testInstallStoppedAtEveryWrite(t, "claude, a project")
+}
+
+func TestHarnessInstallStoppedAtEveryWriteOfCodex(t *testing.T) {
+	testInstallStoppedAtEveryWrite(t, "codex")
+}
+
+func TestHarnessInstallStoppedAtEveryWriteOfCodexWithItsConfigALink(t *testing.T) {
+	testInstallStoppedAtEveryWrite(t, "codex, its config a link")
+}
+
+func TestHarnessInstallStoppedAtEveryWriteOfCodexThroughTheGateway(t *testing.T) {
+	testInstallStoppedAtEveryWrite(t, "codex, the gateway by default")
+}
+
+func TestHarnessInstallStoppedAtEveryWriteOfGrok(t *testing.T) {
+	testInstallStoppedAtEveryWrite(t, "grok")
 }
 
 // The last step at which a killed install is unfinished: every file is written, and no seal.
@@ -363,32 +400,34 @@ func testInstallLastStop(t *testing.T, one *testInstallStopCase) int {
 }
 
 // Putting back, killed at each of its own writes, ends the same when it is done again.
-func TestHarnessInstallUndoStoppedAtEveryWrite(t *testing.T) {
-	for _, one := range testInstallStopCases() {
-		if one.name != "claude, settings in a dotfiles repository" && one.name != "codex" {
-			continue
-		}
-		t.Run(one.name, func(t *testing.T) {
-			t.Parallel()
-			last := testInstallLastStop(t, one)
-			for step := 1; !t.Failed(); step += 1 {
-				home, state := one.home(t), t.TempDir()
-				before := testInstallTree(t, home)
-				testInstallStopped(t, &testInstallStop{Case: one.name, Home: home, State: state, Step: last})
-				_, killed := testInstallStopped(t, &testInstallStop{Case: one.name, Home: home, State: state, Step: step, Undo: true})
-				testInstallUndo(t, state)
-				what := fmt.Sprintf("the undoing killed at %d", step)
-				testInstallSameTree(t, what, before, testInstallTree(t, home))
-				testInstallStateClean(t, what, state)
-				if !killed {
-					if step < 10 {
-						t.Errorf("only %d steps", step)
-					}
-					return
-				}
+func testInstallUndoStoppedAtEveryWrite(t *testing.T, name string) {
+	t.Parallel()
+	one := testInstallStopCaseOf(t, name)
+	last := testInstallLastStop(t, one)
+	for step := 1; !t.Failed(); step += 1 {
+		home, state := one.home(t), t.TempDir()
+		before := testInstallTree(t, home)
+		testInstallStopped(t, &testInstallStop{Case: one.name, Home: home, State: state, Step: last})
+		_, killed := testInstallStopped(t, &testInstallStop{Case: one.name, Home: home, State: state, Step: step, Undo: true})
+		testInstallUndo(t, state)
+		what := fmt.Sprintf("the undoing killed at %d", step)
+		testInstallSameTree(t, what, before, testInstallTree(t, home))
+		testInstallStateClean(t, what, state)
+		if !killed {
+			if step < 10 {
+				t.Errorf("only %d steps", step)
 			}
-		})
+			return
+		}
 	}
+}
+
+func TestHarnessInstallUndoStoppedAtEveryWriteOfClaudeInADotfilesRepository(t *testing.T) {
+	testInstallUndoStoppedAtEveryWrite(t, "claude, settings in a dotfiles repository")
+}
+
+func TestHarnessInstallUndoStoppedAtEveryWriteOfCodex(t *testing.T) {
+	testInstallUndoStoppedAtEveryWrite(t, "codex")
 }
 
 // A file the person changed after the kill stays as they left it, and is named. The rest goes back. The record is

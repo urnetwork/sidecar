@@ -12,8 +12,9 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
-	"fmt"
+	"os"
 	"runtime"
+	"strconv"
 	"sync"
 	"testing"
 
@@ -73,7 +74,7 @@ func testVoleEach(count int, f func(i int)) {
 	group.Wait()
 }
 
-// B7's tries: 8 pieces of 512, each a subtest that fits a short run alone. Δ's octet for the changed tree is 0
+// B7's tries: 8 pieces of 512, each of which fits a short run alone (SMTPPROOF_VOLE_PIECE="3"). Δ's octet for the changed tree is 0
 // about 1 time in 256, 16 times in all 4,096 tries; where it is, the changed correction must pass, which shows
 // that the refusals elsewhere come from Δ times the change and not from anything else the change broke.
 const (
@@ -96,53 +97,58 @@ func TestVoleRefusesACorrectionChangedBeforeItIsHashed(t *testing.T) {
 		err     error
 		proved  error
 	}
+	only := os.Getenv("SMTPPROOF_VOLE_PIECE")
 	pieces, accepted, zero := 0, 0, 0
 	for piece := range testVoleTamperPieces {
+		if only != "" && only != strconv.Itoa(piece+1) {
+			continue
+		}
 		first := piece * testVoleTamperPieceTries
-		t.Run(fmt.Sprintf("tries %d to %d", first, first+testVoleTamperPieceTries-1), func(t *testing.T) {
-			outcomes := make([]*outcome, testVoleTamperPieceTries)
-			testVoleEach(testVoleTamperPieceTries, func(i int) {
-				try := first + i
-				o := &outcome{target: 1 + try%15}
-				var proof bytes.Buffer
-				o.delta, o.proved = vole.ProveTampered(context.Background(), testVoleSettings(nil), c.prover, &proof, func(tree int, at int, correction []byte) {
-					if tree == o.target && o.changes == 0 {
-						correction[(try*131)%len(correction)] ^= 1 << (try % 8)
-						o.changes += 1
-					}
-				})
-				if o.proved == nil {
-					o.err = c.verify(proof.Bytes())
+		outcomes := make([]*outcome, testVoleTamperPieceTries)
+		testVoleEach(testVoleTamperPieceTries, func(i int) {
+			try := first + i
+			o := &outcome{target: 1 + try%15}
+			var proof bytes.Buffer
+			o.delta, o.proved = vole.ProveTampered(context.Background(), testVoleSettings(nil), c.prover, &proof, func(tree int, at int, correction []byte) {
+				if tree == o.target && o.changes == 0 {
+					correction[(try*131)%len(correction)] ^= 1 << (try % 8)
+					o.changes += 1
 				}
-				outcomes[i] = o
 			})
-			pieceAccepted, pieceZero := 0, 0
-			for i, o := range outcomes {
-				try := first + i
-				if o.proved != nil {
-					t.Fatalf("try %d: %v", try, o.proved)
-				}
-				if o.changes != 1 {
-					t.Fatalf("try %d: the hook changed %d corrections of tree %d", try, o.changes, o.target)
-				}
-				octet := o.delta[o.target]
-				if octet == 0 {
-					pieceZero += 1
-				}
-				switch {
-				case o.err == nil && octet != 0:
-					t.Errorf("try %d: tree %d's correction changed, Δ's octet %#x: ACCEPTED", try, o.target, octet)
-				case o.err != nil && octet == 0:
-					t.Errorf("try %d: tree %d's correction changed where Δ's octet is 0: %v; the hook's account of the verifier is wrong", try, o.target, o.err)
-				case o.err == nil:
-					pieceAccepted += 1
-				}
+			if o.proved == nil {
+				o.err = c.verify(proof.Bytes())
 			}
-			t.Logf("tampered corrections, tries %d to %d: %d accepted, all where Δ's octet was 0 (%d times), expected %.1f (1 in 256)", first, first+testVoleTamperPieceTries-1, pieceAccepted, pieceZero, float64(testVoleTamperPieceTries)/256)
-			pieces += 1
-			accepted += pieceAccepted
-			zero += pieceZero
+			outcomes[i] = o
 		})
+		pieceAccepted, pieceZero := 0, 0
+		for i, o := range outcomes {
+			try := first + i
+			if o.proved != nil {
+				t.Fatalf("try %d: %v", try, o.proved)
+			}
+			if o.changes != 1 {
+				t.Fatalf("try %d: the hook changed %d corrections of tree %d", try, o.changes, o.target)
+			}
+			octet := o.delta[o.target]
+			if octet == 0 {
+				pieceZero += 1
+			}
+			switch {
+			case o.err == nil && octet != 0:
+				t.Errorf("try %d: tree %d's correction changed, Δ's octet %#x: ACCEPTED", try, o.target, octet)
+			case o.err != nil && octet == 0:
+				t.Errorf("try %d: tree %d's correction changed where Δ's octet is 0: %v; the hook's account of the verifier is wrong", try, o.target, o.err)
+			case o.err == nil:
+				pieceAccepted += 1
+			}
+		}
+		t.Logf("tampered corrections, tries %d to %d: %d accepted, all where Δ's octet was 0 (%d times), expected %.1f (1 in 256)", first, first+testVoleTamperPieceTries-1, pieceAccepted, pieceZero, float64(testVoleTamperPieceTries)/256)
+		pieces += 1
+		accepted += pieceAccepted
+		zero += pieceZero
+	}
+	if pieces == 0 {
+		t.Fatalf("no piece is SMTPPROOF_VOLE_PIECE %q", only)
 	}
 	t.Logf("tampered corrections: %d pieces, %d tries, %d accepted, all where Δ's octet was 0 (%d times), expected %.1f (1 in 256)", pieces, pieces*testVoleTamperPieceTries, accepted, zero, float64(pieces*testVoleTamperPieceTries)/256)
 	if pieces == testVoleTamperPieces && zero < testVoleTamperLeastZeros {
