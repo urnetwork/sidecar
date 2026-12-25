@@ -6,8 +6,6 @@ package sidecar
 
 import (
 	"bytes"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -71,13 +69,15 @@ func (self *Sidecar) LocalPresenceKeys(networkId, memberId Id, generation int64)
 	}
 	keys := [][]byte{}
 	for _, row := range authority.LiveKeys(identity.SidecarId) {
-		if row.GetPurpose() != bridge.KeyPurpose_KEY_PURPOSE_PRESENCE || row.GetAlg() != bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256 ||
+		if row.GetPurpose() != bridge.KeyPurpose_KEY_PURPOSE_PRESENCE ||
 			row.GetAt() == 0 || row.GetRevokedAt() != 0 || row.GetNotAfter() <= self.clock.Now().UnixMilli() ||
 			!bytes.Equal(row.GetMemberId(), memberId[:]) || !bytes.Equal(row.GetSigner(), identity.SidecarId[:]) ||
 			len(row.GetKeyId()) == 0 || len(row.GetKeyId()) > configKeyIdMaxByteCount {
 			continue
 		}
-		if _, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), row.GetPublicKey()); err != nil {
+		keyAlg, err := presenceSignedKeyAlg(row.GetAlg())
+		if err != nil || keyAlg != bridge.SignedKeyAlgWebAuthnEs256 && keyAlg != bridge.SignedKeyAlgWebAuthnRs256 ||
+			bridge.CheckPresencePublicKey(keyAlg, row.GetPublicKey()) != nil {
 			continue
 		}
 		keys = append(keys, bytes.Clone(row.GetKeyId()))
