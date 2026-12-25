@@ -56,7 +56,8 @@ type GoAppPermission struct {
 	// names it for keep and withdraw; from its area, thing and device
 	Key  string `json:"key"`
 	Area string `json:"area"`
-	// evs: <repo id>:<path from the repo's root>, its root as <repo id>:. tls: tls/<port>/<host>. mail: an address
+	// evs: <repo id>:<path from the repo's root>, its root as <repo id>:. tls: tls/<port>/<host>. mail: an address.
+	// internet: a host. dial and listen: a name of the network
 	Thing string `json:"thing"`
 	// the thing as a person reads it, untrusted where the program chose it
 	Name   string `json:"name"`

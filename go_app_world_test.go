@@ -454,6 +454,9 @@ type goAppTestNetwork struct {
 	revoked        [][]byte
 	// called once a name has its grant and before its run knows, nil for none
 	published func()
+
+	// what its Go apps connect through (go_app_dial_test.go)
+	connector goAppTestConnector
 }
 
 var _ goAppNetwork = (*goAppTestNetwork)(nil)

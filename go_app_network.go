@@ -18,6 +18,7 @@ import (
 
 // Safe for concurrent use.
 type goAppNetwork interface {
+	goAppConnector
 	// the parts that the agents' tools use, for the same checks
 	design() harnessDesignNetwork
 	// whether a name can be published from here, and by name the person's devices that can
@@ -158,15 +159,7 @@ func (self *goAppSidecarNetwork) approvals() (HarnessApprovals, error) {
 
 // See goAppNetwork. A secret in a call's input is taken out first.
 func (self *goAppSidecarNetwork) record(draft *RecordDraft) error {
-	record, redactor, _, err := self.sidecar.fileRecorder()
-	if err != nil {
-		return err
-	}
-	if body, ok := draft.Body.(*protocol.ToolCallBody); ok {
-		body.Input, _ = redactor.Redact(body.Input)
-	}
-	_, err = record.Writer().Append(draft)
-	return err
+	return self.sidecar.recordRedacted(draft)
 }
 
 // See goAppNetwork.
