@@ -409,7 +409,7 @@ func TestAdminMembersRemoveWhileTheLogCantBeRead(t *testing.T) {
 	if code := cli.main(t.Context(), remove); code == urExitOk || len(*runs) != 0 || len(target.signs) != 0 {
 		t.Fatalf("a log not read: exit %d, %d runs, signs %v", code, len(*runs), target.signs)
 	}
-	for _, words := range []string{"nothing changed", "a shared inbox would lose its keys", "a repo what they moved into it", "--lose-inboxes", away.Error()} {
+	for _, words := range []string{"nothing changed", "a shared inbox or the Team's record would lose its keys", "a repo what they moved into it", "--lose-inboxes", away.Error()} {
 		if !strings.Contains(stderr.String(), words) {
 			t.Errorf("the refusal lacks %q: %s", words, stderr.String())
 		}

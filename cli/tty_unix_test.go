@@ -73,7 +73,8 @@ func TestOsTtyAsksASecretWithEchoOff(t *testing.T) {
 }
 
 // The question a person answers is the one ur asks, whatever the text it quotes holds: a file another member named to
-// climb over the line that says it is destroyed for good, and to turn its name around, shows its plain characters alone.
+// climb over the line that says it is destroyed for good, and to turn its name around, is shown quoted, with each control
+// character spelled out, and any other text shows its plain characters alone.
 // A view that draws the screen itself still moves the cursor.
 func TestOsTtyTakesNoControlFromWhatAQuestionQuotes(t *testing.T) {
 	file, err := os.Create(filepath.Join(t.TempDir(), "terminal"))
@@ -100,7 +101,7 @@ func TestOsTtyTakesNoControlFromWhatAQuestionQuotes(t *testing.T) {
 	}
 	text := shown()
 	for _, want := range []string{
-		"a.txt[1A[2Kkept txt.b2J: the file and its history, 3 version(s), destroyed for good\n", "Ana]0;x\tdesk (one)",
+		"\"a.txt\\x1b[1A\\x1b[2Kkept \\u202etxt.b\\u009b2J\\r\\a\": the file and its history, 3 version(s), destroyed for good\n", "Ana]0;x\tdesk (one)",
 		"Erase [8ma.txt?\nIt is destroyed for good. [y/N] ",
 	} {
 		if !strings.Contains(text, want) {
