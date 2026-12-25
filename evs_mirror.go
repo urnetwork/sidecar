@@ -27,10 +27,11 @@
 // (§19.10's 30-day window) by mirroring the erasure ref like any other.
 //
 // The mirror moves only forward: a head below the version it holds, or the same version on another chain, is evs's
-// lie, alarmed and kept out (I-16). Where an import took the versions held (evs_imported.go) no head is, and all are
-// kept out: the mirror goes on holding what the store in use has not. A ref is raised to the last version whose every named object is held; an object
-// evs answers missing stays named in the mirror's state, which coverage reports (evs_mirror_coverage.go). A hash
-// check (Check) rereads everything held, so a mirror that rotted on disk is reported partial.
+// lie, alarmed and kept out (I-16). Where an import took the versions held (evs_imported.go) no head is a lie, and each
+// is kept out: the mirror goes on holding what the store in use does not. A ref is raised to the last version whose
+// every named object is held; an object evs answers missing stays named in the mirror's state, which coverage reports
+// (evs_mirror_coverage.go). A hash check (Check) rereads everything held, so a mirror that rotted on disk is reported
+// partial.
 //
 // This device's own pins hold each listed head too, as the listing asked at them, taken before it (askRepo), never as
 // another call of the client raised them since: a head below its ref's is a fork, alarmed. A ref the mirror holds
