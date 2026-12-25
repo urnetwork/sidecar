@@ -24,9 +24,11 @@ import (
 type Sidecar struct {
 	// D-PROTO-25's restricted sessions, on for Community only (rpc_restricted.go)
 	restrictedSessions atomic.Bool
-	host               SidecarHost
-	settings           *SidecarSettings
-	log                Logger
+	// Held while an approver's answer is filed for its requester, on the legs that file one (record_approval_deliver.go)
+	approvalDeliveryLock sync.Mutex
+	host                 SidecarHost
+	settings             *SidecarSettings
+	log                  Logger
 	// The sidecar's client of api, on every leg, holding its jwt and DPoP signer (api_client.go).
 	// Set once at construction.
 	sidecarApi *SidecarApi
@@ -56,9 +58,11 @@ type Sidecar struct {
 	clock    Clock
 	// The member's secret repos whose creation stopped halfway, under its own lock.
 	unfinishedSecretRepos unfinishedSecretRepos
-	leg                   sidecarLeg
-	ctx                   context.Context
-	cancel                context.CancelFunc
+	// Held over each write of the approvals mode, which this device's writes take in the order they were made.
+	approvalsModeLock gkmFlowLock
+	leg               sidecarLeg
+	ctx               context.Context
+	cancel            context.CancelFunc
 	// Closed once the run loop has returned, with every generation joined and every component closed.
 	done chan struct{}
 	// D-TRUST-3's scan of this host's credential stores (identity_host_stores.go), which a test replaces.

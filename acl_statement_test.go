@@ -933,6 +933,7 @@ func TestAclReapplyFoldsAsApplyForEveryStatementType(t *testing.T) {
 		{name: "RepoRestore", statement: fixture.statement(bridge.SignedType_SIGNED_REPO_RESTORE, &protocol.RepoRestore{RepoId: deletedId.Bytes(), DeletionId: deletionId.Bytes()}, cast.laptop)},
 		{name: "RepoVersioning", statement: fixture.statement(bridge.SignedType_SIGNED_REPO_VERSIONING, &protocol.RepoVersioning{RepoId: repoId.Bytes(),
 			Lock: protocol.RepoVersioningLock_REPO_VERSIONING_LOCK_LOCKED}, cast.laptop)},
+		{name: "ApprovalDelivery", statement: fixture.statement(bridge.SignedType_SIGNED_APPROVAL_DELIVERY, aclTestDelivery(cast.agent, 1), cast.adminDevice)},
 		{name: "RepoPrefixRules", statement: fixture.statement(bridge.SignedType_SIGNED_REPO_PREFIX_RULES, aclTestPrefixRules(repoId), cast.laptop)},
 		{name: "AuditOptIn", statement: fixture.authorityStatement(bridge.SignedType_SIGNED_AUDIT_OPT_IN, &protocol.AuditOptIn{ReaderAtoms: [][]byte{auditReader.Bytes()},
 			NotAfter: aclTestNow.Add(2 * time.Hour).UnixMilli()}, cast.ownerDevice, cast.adminDevice)},

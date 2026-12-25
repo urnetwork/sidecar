@@ -15,6 +15,7 @@ import (
 	"maps"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -89,7 +90,21 @@ type harnessGradedPass struct {
 type harnessCheckedFiles struct {
 	Commit string            `json:"commit,omitempty"`
 	Branch string            `json:"branch"`
-	Files  map[string][]byte `json:"files"`
+	Files  map[string][]byte `json:"files,omitempty"`
+	// Where there are more than CheckedFileCount files: a line for each with its size and its quoted name, and in the same
+	// order their bytes, one file after the other.
+	Names string `json:"names,omitempty"`
+	Bytes []byte `json:"bytes,omitempty"`
+}
+
+// Holds the files as two texts, however many they are.
+func (self *harnessCheckedFiles) pack() {
+	names := &strings.Builder{}
+	for _, name := range slices.Sorted(maps.Keys(self.Files)) {
+		fmt.Fprintf(names, "%d %s\n", len(self.Files[name]), strconv.Quote(name))
+		self.Bytes = append(self.Bytes, self.Files[name]...)
+	}
+	self.Files, self.Names = nil, names.String()
 }
 
 // Only the Harness can emit evidence of a checkpoint or change its deadline.
@@ -289,6 +304,9 @@ func (self *harnessAgent) checkpointOutputs(ctx context.Context, branch string, 
 
 // Keep one set of checked outputs, and return its entry's id.
 func (self *harnessAgent) journalOutputs(ctx context.Context, outputs harnessCheckedFiles) (string, error) {
+	if self.harness.settings.Deadline.CheckedFileCount < len(outputs.Files) {
+		outputs.pack()
+	}
 	data, err := json.Marshal(outputs)
 	if err != nil {
 		return "", err

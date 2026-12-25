@@ -1,3 +1,5 @@
+//go:build !js && !ios_extension && !sidecar_http
+
 package sidecar_test
 
 import (

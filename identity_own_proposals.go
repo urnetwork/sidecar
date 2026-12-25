@@ -102,6 +102,8 @@ type SidecarProposalProgressAuthority interface {
 
 var _ SidecarProposalProgressAuthority = (*ConfigAuthority)(nil)
 
+// The kind's row in identity_approvals.go's table: nothing to decide while it waits, and the notice taken away once it
+// ended.
 func init() {
 	registerSidecarApprovalKind(SidecarApprovalProposal, &sidecarApprovalKind{
 		decisions: []string{SidecarDecisionDeny},
@@ -524,6 +526,7 @@ func (self *Sidecar) watchOwnProposals() {
 	self.watchOwnProposalsAfter(time.UnixMilli(first.Proposal.NotAfterMs).Add(self.settings.alarmSettings().ProposalLapseMargin).Sub(self.statementTime()))
 }
 
+// The one watch, in place of the one that stood: a read of the log after timeout.
 func (self *Sidecar) watchOwnProposalsAfter(timeout time.Duration) {
 	stop := self.clock.AfterFunc(max(timeout, 0), func() { go self.readLapsedProposals() })
 	self.alarms.stateLock.Lock()
@@ -544,7 +547,10 @@ func (self *Sidecar) readLapsedProposals() {
 		return
 	}
 	retry := self.settings.alarmSettings().ProposalLapseRetryInterval
-	if catchUp, ok := authority.(SidecarAuthorityCatchUp); ok {
+	// SidecarAuthorityCatchUp, which the page Worker's leg does not name
+	if catchUp, ok := authority.(interface {
+		CatchUp(ctx context.Context) error
+	}); ok {
 		ctx, cancel := context.WithCancel(self.ctx)
 		stop := self.clock.AfterFunc(retry, cancel)
 		err := catchUp.CatchUp(ctx)

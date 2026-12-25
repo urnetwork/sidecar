@@ -46,6 +46,7 @@ type harnessRecordedTests struct {
 	Sum []byte `json:"sum"`
 }
 
+// The journal's form of the protected tests, or an error where it holds a name no line can carry or passes byteCount.
 func harnessPinsEncode(protected map[string][sha256.Size]byte, byteCount int) (json.RawMessage, error) {
 	names := slices.Sorted(maps.Keys(protected))
 	tests := &harnessRecordedTests{Names: strings.Join(names, "\n")}

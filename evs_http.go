@@ -60,7 +60,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -95,6 +97,9 @@ var (
 	// An answer whose connection, deadline or caller ended before the whole of it had come, with what did. It says
 	// nothing of the store, as no answer does.
 	ErrEvsReplyCut = errors.New("evs: the answer was cut short")
+	// A request that had no answer yet as EvsSettings.RequestTimeout passed. net/http answers it with the cancel that
+	// ended it, which it still holds, though its caller cancelled nothing.
+	ErrEvsReplyLate = errors.New("evs: no answer in time")
 )
 
 // EVS_HOLDER_OFFLINE, the code of an *EvsHolderOfflineError as a tool, the sdk and the cli name it (§11.20).
@@ -196,9 +201,22 @@ func askStoreAgain(request *http.Request) {
 // Whether err is an answer lost with a connection that stood: it ended, or its read or write failed. A store the dial
 // did not reach, and a call its caller or its deadline ended, are none.
 func storeAnswerLost(err error) bool {
+	return storeAnswerLostOn(runtime.GOOS, err)
+}
+
+// How net/http begins the error of a browser's failed fetch, which says no more of why.
+const storeFetchFailed = "net/http: fetch() failed: "
+
+// storeAnswerLost where goos is the system the device runs on. A browser tells a store it did not reach from an answer
+// it lost no more than it says what cut an answer's body, so there each is a lost answer, unless the call was ended.
+func storeAnswerLostOn(goos string, err error) bool {
 	var transport storeTransportFailure
 	if !errors.As(err, &transport) || errors.Is(err, ErrEvsHolderOffline) {
 		return false
+	}
+	if goos == "js" && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) &&
+		(errors.Is(err, ErrEvsReplyCut) || strings.Contains(err.Error(), storeFetchFailed)) {
+		return true
 	}
 	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 		return true
@@ -1064,6 +1082,9 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*evsHttpRespo
 		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
+		}
+		if callCtx.Err() != nil {
+			err = fmt.Errorf("%w: %w", ErrEvsReplyLate, err)
 		}
 		// a transport error may hold the url, which holds only ids, but never the token
 		return nil, fmt.Errorf("evs %s: %w", call.route, storeTransportFailure{error: err})

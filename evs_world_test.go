@@ -1118,10 +1118,13 @@ func (self *evsTestWorld) ServeHTTP(writer http.ResponseWriter, request *http.Re
 	defer self.stateLock.Unlock()
 	switch {
 	case request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/read"):
-		self.reads += 1
 		body, _ := io.ReadAll(request.Body)
 		read := &protocol.EvsReadRequest{}
 		err := proto.Unmarshal(body, read)
+		// the ask for an import that would explain a head below its pin reads no head
+		if !read.GetImported() {
+			self.reads += 1
+		}
 		if erasureRefId := EvsErasureRefId(self.repoId); err == nil && self.nothingErased && bytes.Equal(read.GetRefId(), erasureRefId.Bytes()) {
 			chain := EvsChainStart(self.repoId, erasureRefId)
 			writer.WriteHeader(http.StatusOK)

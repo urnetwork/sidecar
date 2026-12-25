@@ -39,17 +39,20 @@ type evsHeldErasure struct {
 	Note       []byte              `json:"note,omitempty"`
 }
 
+// One key a held ERASE named: its slot, and which of the slot's keys.
 type evsHeldErasedKey struct {
 	SlotId   Id     `json:"slot_id"`
 	KeyIndex uint16 `json:"key_index"`
 }
 
+// Gives the client and the import their keep, due and again rows (see the file header).
 func init() {
 	evsErasureHeld = holdEvsErasures
 	evsImportedErasuresDue = dueEvsErasures
 	evsImportedErasuresAgain = reapplyEvsErasures
 }
 
+// The file of one held ERASE under directory, its version padded so that a listing reads oldest first.
 func evsErasureFileName(directory string, repoId Id, version uint64) string {
 	return fmt.Sprintf("%s%s/%020d", directory, repoId, version)
 }
@@ -64,6 +67,7 @@ func holdEvsErasures(client *EvsClient, repoId Id, erasures []*EvsErasure) {
 	}
 }
 
+// Writes each of erasures this device does not hold yet, one file an ERASE.
 func (self *EvsPinStore) holdErasures(repoId Id, erasures []*EvsErasure) error {
 	self.erasureLock.Lock()
 	defer self.erasureLock.Unlock()

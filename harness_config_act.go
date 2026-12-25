@@ -14,7 +14,8 @@
 //	ends with    ctx, and the app's or the daemon's lock: what a person asked for before it does not go on after it. So
 //	             does a device that is another network's by then: the change was made in the one it began in
 //	once         a push whose answer was lost may have landed: the next attempt finds its edit in the file and writes
-//	             nothing. Nor does it write over what another device wrote since (harnessConfigAct.change)
+//	             nothing. Nor does it write over what another device wrote since (harnessConfigAct.change). An attempt
+//	             that sent nothing landed nothing, and however often the file was written since, the next one writes
 package sidecar
 
 import (
@@ -23,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 )
 
@@ -40,8 +42,11 @@ type harnessConfigAct struct {
 	// the edits apply last gave, none before, and the path's version they were to be made on
 	given []*MemberHarnessConfigEdit
 	base  uint64
-	// an attempt that gave edits ended with no word on whether its push landed, or lands yet
-	startedOver bool
+	// a push of the edits given last was handed to the store (safetyApprovalScope.sent)
+	sent atomic.Bool
+	// the version that the push of an attempt that ended was to be made on, with no word on whether it landed, or lands
+	// yet; nil for none
+	unanswered *uint64
 }
 
 // One attempt at a person's write. stands checks that the config the attempt was bound to still stands, nil where the
@@ -63,7 +68,10 @@ func (self *Sidecar) harnessConfigAct(ctx context.Context, apply MemberHarnessCo
 	}
 	var timeout <-chan time.Time
 	for {
-		act.startedOver = act.given != nil
+		if act.sent.Swap(false) {
+			base := act.base
+			act.unanswered = &base
+		}
 		stands, err := attempt(act)
 		if err == nil || ctx.Err() != nil || settings.ConfigWriteMovedTimeout <= 0 || !self.harnessConfigMoved(stands, err) {
 			return err
@@ -122,17 +130,22 @@ func (self *harnessConfigAct) owns(identity *SidecarIdentity) error {
 // on: a file two versions past it or more that does not hold the edits may have held them and been written again by a
 // person at another device, even back to what it was, so the write ends there rather than undo a newer one.
 func (self *harnessConfigAct) change(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
-	if self.given != nil {
-		if harnessConfigHolds(config, self.given) {
-			return nil, nil
-		}
-		if self.startedOver && self.base+1 < config.base {
+	if self.given != nil && harnessConfigHolds(config, self.given) {
+		return nil, nil
+	}
+	if self.unanswered != nil {
+		if *self.unanswered+1 < config.base {
 			return nil, self.changed
+		}
+		if *self.unanswered < config.base {
+			// another device's write is the version it was to land as, so it landed nowhere
+			self.unanswered = nil
 		}
 	}
 	edits, err := self.apply(config)
 	if err == nil && len(edits) != 0 {
 		self.given, self.base = edits, config.base
+		self.sent.Store(false)
 	}
 	return edits, err
 }

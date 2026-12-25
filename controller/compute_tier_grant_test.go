@@ -186,3 +186,31 @@ func TestComputeTierPlanChangeGrantsTheDifferenceOnce(t *testing.T) {
 		t.Errorf("four changes granted %d against the largest grant %d", total, ultra)
 	}
 }
+
+// A move up within a month that keeps its end credits the part of the month it charges, whatever is left of it: an
+// hour's difference for the last hour, never a second month's grant.
+func TestComputeTierRestOfMonthIsThePartCharged(t *testing.T) {
+	const hour = int64(time.Hour)
+	const month = 30 * 24 * hour
+	mini, pro, ultra := int64(9_380_000_000), int64(19_380_000_000), int64(74_380_000_000)
+	for name, c := range map[string]struct {
+		newGrant, oldGrant, period, unused, want int64
+	}{
+		"at once":           {newGrant: ultra, oldGrant: pro, period: month, unused: month, want: ultra - pro},
+		"halfway":           {newGrant: pro, oldGrant: mini, period: month, unused: month / 2, want: (pro - mini) / 2},
+		"the last hour":     {newGrant: ultra, oldGrant: mini, period: month, unused: hour, want: (ultra - mini) / 720},
+		"at the period end": {newGrant: ultra, oldGrant: mini, period: month, unused: 0, want: 0},
+		"past the period":   {newGrant: ultra, oldGrant: pro, period: month, unused: 2 * month, want: ultra - pro},
+		"a smaller grant":   {newGrant: mini, oldGrant: ultra, period: month, unused: month, want: 0},
+		"no period":         {newGrant: ultra, oldGrant: mini, period: 0, unused: hour, want: 0},
+	} {
+		if got := ComputeTierRestOfMonth(c.newGrant, c.oldGrant, c.period, c.unused); got != c.want {
+			t.Errorf("%s: %d, want %d", name, got, c.want)
+		}
+	}
+	// two steps in one month credit what one step does, but for a nano-USD of rounding
+	steps := ComputeTierRestOfMonth(pro, mini, month, month/3) + ComputeTierRestOfMonth(ultra, pro, month, month/3)
+	if once := ComputeTierRestOfMonth(ultra, mini, month, month/3); once < steps || steps+1 < once {
+		t.Errorf("two steps credit %d, one %d", steps, once)
+	}
+}

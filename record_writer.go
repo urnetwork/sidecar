@@ -155,6 +155,9 @@ type RecordDraft struct {
 	// The approval family's entry whose approver reads only the team record, an admin's (§16.8): T alone, refused in a
 	// network with none.
 	TeamOnly bool
+	// The approval family's entry that is in the team record as its approver filed it: the vault alone, its requester's
+	// copy of an answer delivered to it (record_approval_delivered.go).
+	VaultOnly bool
 	// The one log the entry goes to, for a kind whose row in RECORD.md section 6.3 is the log it is about: a
 	// disclosure, written to the log disclosed or exported. Nil routes by kind. One entry, no projection and no copy.
 	LogId *Id
@@ -293,6 +296,8 @@ type SidecarRecord struct {
 	// what files the activations this device's approvals left (acl_grant_deliver.go, which no ios_extension leg links),
 	// made as a loop's component attaches: held as any, as reach is
 	activating any
+	// what files the deliveries this device's answers left (record_approval_deliver.go), made and held as activating is
+	delivering any
 }
 
 // The verifiable log (RECORD-M6-05): its monitor runs at each of the reader's syncs.
@@ -928,6 +933,9 @@ func (self *RecordDraft) check() error {
 	if self.TeamOnly && !recordKindApprovalFamily(self.Kind) {
 		return fmt.Errorf("%w: only the approval family goes to the team record alone", ErrRecordDraftInvalid)
 	}
+	if self.VaultOnly && (self.TeamOnly || self.LogId != nil || !recordKindApprovalFamily(self.Kind)) {
+		return fmt.Errorf("%w: only the approval family goes to its vault alone", ErrRecordDraftInvalid)
+	}
 	if self.LogId != nil && (!recordKindNamesItsLog(self.Kind) || self.TeamOnly || self.Projection != nil) {
 		return fmt.Errorf("%w: %s names no log of its own", ErrRecordDraftInvalid, self.Kind)
 	}
@@ -1032,6 +1040,7 @@ type recordSpoolDraft struct {
 	// T's projection as the caller gave it, marshaled once; empty to project the body at sealing.
 	Projection []byte `json:"projection,omitempty"`
 	TeamOnly   bool   `json:"team_only,omitempty"`
+	VaultOnly  bool   `json:"vault_only,omitempty"`
 	// RecordDraft.LogId
 	LogId *Id `json:"log_id,omitempty"`
 	// RecordDraft.Content
@@ -1103,6 +1112,9 @@ func (self *recordWriter) routesOf(draft *recordSpoolDraft) (*recordRoutes, erro
 	routes, err := recordRoutesFor(auth, self.sidecarId, RecordKind(draft.Kind), draft.TeamOnly)
 	if err != nil {
 		return nil, err
+	}
+	if draft.VaultOnly {
+		routes.team = nil
 	}
 	ledgerCopies := func() func(kind RecordKind, runId *Id, body []byte) []Id {
 		self.stateLock.Lock()
@@ -1289,6 +1301,7 @@ func (self *recordWriter) appendBoundDraft(draft *RecordDraft, expectedHead *Rec
 	}
 	spoolDraft.Projection = projection
 	spoolDraft.TeamOnly = draft.TeamOnly
+	spoolDraft.VaultOnly = draft.VaultOnly
 	spoolDraft.LogId = draft.LogId
 	for _, ref := range draft.Content {
 		if ref == nil {

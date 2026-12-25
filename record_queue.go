@@ -422,13 +422,17 @@ func (self *evsQueue) sendRecord(
 			return nil, ErrEvsQueueInvalid
 		}
 		attempt := record.Attempts[0]
+		source, err := self.answeringSource(ctx)
+		if err != nil {
+			return nil, err
+		}
 		reply, err := self.resumeRecord(ctx, writer, plan, record, attempt)
 		if err != nil {
 			return nil, recordEvsRefusal(err)
 		}
 		if plan.Deposit {
 			repo := self.client.Repo(plan.LogId)
-			if err := repo.keepDepositHeadAt(record.Source, attempt.RefId, reply.GetDepositHead()); err != nil {
+			if err := repo.keepDepositHeadAt(source, attempt.RefId, reply.GetDepositHead()); err != nil {
 				return nil, err
 			}
 		} else {
@@ -511,6 +515,17 @@ func (self *evsQueue) resumeRecord(
 	return self.postRecord(ctx, writer, plan, record, attempt, uncertain)
 }
 
+// The store this attempt is sent to. A deposit seals on the head kept of the store as the device that holds it now, so
+// the head an answer names is kept of that one: a plan made before the store moved whole still names its first holder.
+func (self *evsQueue) answeringSource(ctx context.Context) (*evsCacheStoreRef, error) {
+	_, endpoint := self.client.http.withQueueEndpoint(ctx)
+	source, err := self.client.queueSource(endpoint)
+	if err != nil {
+		return nil, err
+	}
+	return &source, nil
+}
+
 // One POST per pump attempt. Do not let a new refusal close an earlier unanswered deposit: it may already have
 // been accepted and consumed. A pending revocation is never a refusal of the statement.
 func (self *evsQueue) postRecord(
@@ -521,6 +536,10 @@ func (self *evsQueue) postRecord(
 		return nil, ErrEvsQueueContent
 	}
 	store, err := self.store()
+	if err != nil {
+		return nil, err
+	}
+	source, err := self.answeringSource(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -577,7 +596,7 @@ func (self *evsQueue) postRecord(
 	}
 	if record.Record.Deposit && refusal.DepositHead != nil {
 		repo := self.client.Repo(record.RepoId)
-		if saveErr := repo.keepDepositHeadAt(record.Source, attempt.RefId, refusal.DepositHead); saveErr != nil {
+		if saveErr := repo.takeDepositHeadAt(source, attempt.RefId, refusal.DepositHead); saveErr != nil {
 			return nil, saveErr
 		}
 	}

@@ -22,6 +22,7 @@ import (
 // The ref prefix at which a mount keeps the tips an import took.
 const evsLocalKeptRefPrefix = evsLocalDaemonRefPrefix + "/kept/"
 
+// The ref that keeps the tip of refId an import took: one for each migration.
 func evsLocalKeptRef(migrationId Id, refId Id) string {
 	return evsLocalKeptRefPrefix + evsUrlId(migrationId) + "/" + evsUrlId(refId)
 }

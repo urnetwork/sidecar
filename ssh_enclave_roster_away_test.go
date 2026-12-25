@@ -32,7 +32,7 @@ func TestSshEnclaveRosterSaysThatItsHolderIsAway(t *testing.T) {
 		t.Fatalf("a member with no enclave has %+v, %v", rows, err)
 	}
 	vault := store.args.Vault
-	store.args.Vault = func(id Id) MemberHarnessConfigVault { return testAwayEnclaveVault{vault(id)} }
+	store.args.Vault = func(id Id) MemberHarnessConfigVault { return testAwayEnclaveVault{MemberHarnessConfigVault: vault(id)} }
 	rows, err := world.core.sshEnclaveRoster(t.Context(), place.memberId)
 	if len(rows) != 0 || !errors.Is(err, ErrRemoteHarnessUnavailable) || harnessSessionRefused(err) {
 		t.Fatalf("with their holder away: %+v, %v", rows, err)

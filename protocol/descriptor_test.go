@@ -486,6 +486,9 @@ func TestPhaseReservations(t *testing.T) {
 		{message: "AclRepo", field: "lock", number: 10},
 		{message: "AclRepo", field: "holders_shrunk_at", number: 11},
 		{message: "CanonicalAction", field: "versioning", number: 37},
+		// owner decision 447 (§8.8, §16.8)
+		{message: "ApprovalDelivery", field: "requester_sidecar_id", number: 2},
+		{message: "ApprovalDelivery", field: "sealed", number: 3},
 		// QD-212's reservation (DESIGN-DETAILS 16.2.2): M2 checks and folds a RepoPrefixRules, M6 enforces it
 		{message: "RepoPrefixRules", field: "repo_id", number: 2},
 		{message: "RepoPrefixRules", field: "sealed_rules", number: 3},
@@ -726,7 +729,7 @@ func TestStatementsOpenWithHeader(t *testing.T) {
 		"IndexerSet", "RecoveryBind", "RecoveryRebind", "KeyRegister", "KeyRevoke", "Delegation", "DelegationRevoke",
 		"AuthorityProposal", "AuthorityCosign", "RecoveryVeto",
 		"GrantActivate", "GrantRevoke", "Suspend", "Unsuspend", "EvsShare", "OwnerConfirm", "RepoCreate", "RepoAdmin",
-		"RepoGrant", "RepoRevoke", "RepoDelete", "RepoRestore", "RepoVersioning", "RepoPrefixRules", "AuditOptIn",
+		"RepoGrant", "RepoRevoke", "RepoDelete", "RepoRestore", "RepoVersioning", "RepoPrefixRules", "ApprovalDelivery", "AuditOptIn",
 		"AuditOptOut",
 		"BridgeAddress", "BridgeRoute", "BridgeMap", "BridgeEgress", "BridgeAlias", "BridgeWithdraw",
 	}
@@ -786,6 +789,8 @@ func TestSealedStatementsShowOnlyIds(t *testing.T) {
 		{message: "RepoVersioning", fields: []string{"header", "lock", "repo_id", "sealed_rules"}},
 		// api-7 sees that a set exists, its signer, position and padded length, never a rule (DESIGN-DETAILS 16.8)
 		{message: "RepoPrefixRules", fields: []string{"header", "repo_id", "sealed_rules"}},
+		// api-7 sees its signer, its requester and the padded length, never whether it approves, denies or cancels (§16.8)
+		{message: "ApprovalDelivery", fields: []string{"header", "requester_sidecar_id", "sealed"}},
 	}
 	for _, c := range cases {
 		messageFields := testMessage(t, c.message).Fields()

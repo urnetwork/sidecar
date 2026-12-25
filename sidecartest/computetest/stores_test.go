@@ -630,15 +630,19 @@ func TestFakePlayRenewalsCarryNewOrderIds(t *testing.T) {
 	}
 
 	// a replacement plan, its new token linked to the old
-	replacement, err := play.Replace(token, &FakePlayPurchase{ProductId: "compute.monthly.25", BasePlanId: "monthly"})
+	expiry := func(subscription map[string]any) any {
+		return subscription["lineItems"].([]any)[0].(map[string]any)["expiryTime"]
+	}
+	_, renewing := testPlayCall(t, play, http.MethodGet, "purchases/subscriptionsv2/tokens/"+token)
+	replacement, err := play.Replace(token, &FakePlayPurchase{ProductId: "compute.monthly.25", BasePlanId: "monthly", KeepsBillingDate: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, replaced := testPlayCall(t, play, http.MethodGet, "purchases/subscriptionsv2/tokens/"+replacement)
-	if replaced["linkedPurchaseToken"] != token {
-		t.Fatalf("the replacement: %v", replaced)
+	if replaced["linkedPurchaseToken"] != token || expiry(replaced) != expiry(renewing) {
+		t.Fatalf("the replacement of %v: %v", renewing, replaced)
 	}
-	if _, old := testPlayCall(t, play, http.MethodGet, "purchases/subscriptionsv2/tokens/"+token); old["subscriptionState"] != "SUBSCRIPTION_STATE_EXPIRED" {
+	if _, old := testPlayCall(t, play, http.MethodGet, "purchases/subscriptionsv2/tokens/"+token); old["subscriptionState"] != "SUBSCRIPTION_STATE_EXPIRED" || expiry(old) == expiry(renewing) {
 		t.Fatalf("the replaced plan: %v", old)
 	}
 	if _, err := play.Renew(token); err == nil {
