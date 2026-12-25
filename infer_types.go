@@ -312,6 +312,13 @@ func (self InferApiForm) changesEffortInBand(entry *InferCatalogEntry) bool {
 	return self.changesSettingsInBand()
 }
 
+// Whether form's usage says how many tokens were written at each lifetime. Responses gives one count for all of a
+// request's writes, so those at a dearer lifetime could not be charged at their price, and none is bought over it
+// (DESIGN-COMPUTE.md §50.9, D-CACHE-13, R-CACHE-6).
+func (self InferApiForm) countsWritesByLifetime() bool {
+	return self == InferApiMessages
+}
+
 // Whether form takes a tool's definition deferred: left out of the prefix, and read where a tool result refers to it, so
 // a load moves no byte that came before it (entry 25 §50.4 rules 1 and 9, D-CACHE-31).
 func (self InferApiForm) defersTools() bool {

@@ -111,8 +111,10 @@ func (self *inferCacheFanout) observe(key inferCacheHead, now time.Time) []time.
 
 // Price just the head, at the moment the route is about to receive
 // the admitted call. A one-shot, a personal or gateway-supplied request,
-// or an unmeasured TEE, never opts into a paid extension here.
-func (self *inferCacheFanout) retention(call *InferCall, mode func(context.Context) string, ctx context.Context) time.Duration {
+// or an unmeasured TEE, never opts into a paid extension here. api is
+// the form the call's route speaks: a dearer lifetime is bought only over
+// one whose usage counts the writes made at it.
+func (self *inferCacheFanout) retention(call *InferCall, api InferApiForm, mode func(context.Context) string, ctx context.Context) time.Duration {
 	if self == nil || mode == nil || self.settings.ActiveHeadCount <= 0 || self.settings.GapCount <= 0 || call == nil || call.Request == nil {
 		return 0
 	}
@@ -121,7 +123,7 @@ func (self *inferCacheFanout) retention(call *InferCall, mode func(context.Conte
 		return 0
 	}
 	quote := inferQuoteCache(call.Entry, false, false)
-	if quote.short <= 0 || quote.long <= quote.short {
+	if quote.short <= 0 || quote.long <= quote.short || quote.write < quote.extended && !api.countsWritesByLifetime() {
 		return 0
 	}
 	key, ok := self.head(call, 0)

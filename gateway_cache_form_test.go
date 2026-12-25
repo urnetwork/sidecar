@@ -134,6 +134,39 @@ func TestGatewayCacheFormCodexDeveloperHead(t *testing.T) {
 	}
 }
 
+// A harness's own breakpoint at Responses' dearer lifetime keeps its place on a shared account and takes the shortest,
+// since the provider's one count of all writes could not say what it cost. On the person's own account it passes as it
+// came. Messages counts an hour's writes apart, so Claude Code's marker passes on either.
+func TestGatewayCacheFormSharedAccountTakesNoDearerResponsesWrite(t *testing.T) {
+	source := []byte(`{"model":"test-synth","instructions":"fixed","input":[{"role":"user","content":"ask","prompt_cache_breakpoint":{"ttl":"12h"}}]}`)
+	responses, _, refusal := gatewayTranslateResponses(source)
+	if refusal != nil {
+		t.Fatal(refusal)
+	}
+	messages, _, refusal := gatewayTranslateMessages([]byte(testGatewayMessagesBody(`[{"role":"user","content":"ask"}]`,
+		`"system":[{"type":"text","text":"fixed","cache_control":{"type":"ephemeral","ttl":"1h"}}]`)))
+	if refusal != nil {
+		t.Fatal(refusal)
+	}
+	for _, test := range []struct {
+		api      InferApiForm
+		request  *InferRequest
+		personal bool
+		want     string
+	}{
+		{api: InferApiResponses, request: responses, want: `"prompt_cache_breakpoint":{"ttl":"30m"}`},
+		{api: InferApiResponses, request: responses, personal: true, want: `"prompt_cache_breakpoint":{"ttl":"12h"}`},
+		{api: InferApiMessages, request: messages, want: `"cache_control":{"type":"ephemeral","ttl":"1h"}`},
+		{api: InferApiMessages, request: messages, personal: true, want: `"cache_control":{"type":"ephemeral","ttl":"1h"}`},
+	} {
+		form := &InferCacheForm{Api: test.api, Settings: DefaultInferCacheFormSettings(), PersonalAccount: test.personal}
+		body := testCacheFormBody(t, form, testCacheFormArgs(test.request))
+		if strings.Count(body, test.want) != 1 || strings.Contains(body, "12h") != strings.Contains(test.want, "12h") {
+			t.Errorf("%s, personal %t: %s", test.api, test.personal, body)
+		}
+	}
+}
+
 // Claude Code marks the text inside its latest tool result, as its recorded
 // second turn does. That marker reaches a Messages upstream where it was, and a
 // Responses upstream on the result's one item. Without it, every later call

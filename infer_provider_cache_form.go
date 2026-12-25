@@ -93,6 +93,8 @@ type inferCacheBlock struct {
 // entries only at markers, so the system text's end takes a mark that is left,
 // or a launched agent would read nothing of the run that launched it.
 // A keep-alive ping marks only the head it renews (§50.9).
+// On an account URnetwork shares, a caller's Responses breakpoint keeps its place and takes the shortest lifetime: the
+// provider's usage does not say what was written at a dearer one, so its price could not be charged (D-CACHE-15).
 // The receipt and the recorded request never acquire any of these fields.
 func (self *InferCacheForm) mark(args *InferProviderRequestArgs, blocks []*inferCacheBlock, head int, summary int, prior int, remaining int) error {
 	request := args.Call.Request
@@ -152,7 +154,7 @@ func (self *InferCacheForm) mark(args *InferProviderRequestArgs, blocks []*infer
 				value = json.RawMessage(`{"ttl":"12h"}`)
 			}
 		}
-		if gateway && self.Api == request.gatewayForm {
+		if gateway && self.Api == request.gatewayForm && (self.PersonalAccount || self.Api.countsWritesByLifetime()) {
 			value = json.RawMessage(block.marker)
 		}
 		block.fields[member] = value

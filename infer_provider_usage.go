@@ -36,9 +36,8 @@ type InferResponsesInputDetails struct {
 
 // The counts as the router carries them. longRetention says the request asked for the model's longer lifetime for all
 // it wrote (prompt_cache_retention past the shortest), so every write it reports is a long one. A request in explicit
-// mode may buy the longer lifetime for its head alone (InferCacheForm, D-CACHE-13), and its usage gives one count for
-// the writes of both: a half passes false for it, which prices the head's write as a shorter one, below what the
-// provider bills. The route that first speaks Responses has to settle how its broker learns the split (§50.11).
+// mode passes false: its usage gives one count for its writes at every lifetime, so it buys the shortest for all of them
+// (InferApiForm.countsWritesByLifetime, §50.9).
 func (self *InferResponsesUsage) Counts(longRetention bool) *InferUsage {
 	usage := &InferUsage{InputTokens: self.InputTokens, OutputTokens: self.OutputTokens}
 	if details := self.InputTokensDetails; details != nil {
