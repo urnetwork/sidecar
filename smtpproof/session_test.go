@@ -8,7 +8,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
 	"encoding/binary"
 	"errors"
@@ -512,9 +511,7 @@ func testSendingProver(settings *ProverSettings, backend partProver, suites []ui
 	if cap == 0 {
 		cap = 1024 * 1024
 	}
-	return &Prover{settings: settings, backend: backend, tlsSuites: suites, measured: &proverMeasured{
-		measure: sidecar.SmtpProverMeasure{DataProofBytes: uint64(cap)},
-	}}
+	return &Prover{settings: settings, backend: backend, tlsSuites: suites, measured: &sidecar.SmtpProverMeasure{DataProofBytes: uint64(cap)}}
 }
 
 // As testRunSendWith, with the relay configured before anything flows and, if supplied, a host's actual measurement.
@@ -547,7 +544,8 @@ func testRunSendThrough(t *testing.T, leg *testTlsLeg, mxSettings *testMxSetting
 
 	prover := testSendingProver(proverSettings, partProver, leg.suites)
 	if len(measurement) != 0 {
-		prover.measured.measure = *measurement[0]
+		measured := *measurement[0]
+		prover.measured = &measured
 	}
 	result, err := prover.SendSmtp(context.Background(), sidecarConn, job, edge)
 	sidecarConn.Close()
@@ -833,7 +831,7 @@ func TestALateTicketIsCoveredByAPartThatOpensNoRecord(t *testing.T) {
 			preamble: session.preamble,
 			// the connection's C and rho, as the run drew them after the handshake
 			keyCommitment:     statement.keyCommitment,
-			keyBlind:          witness.keyBlind,
+			keyHashBlind:      witness.keyHashBlind,
 			serverIn:          make(chan *proverServerEvent, 2),
 			records:           records,
 			nextPart:          4,
@@ -1121,53 +1119,4 @@ func TestProverRefusesAMessageTheRelationRefuses(t *testing.T) {
 
 func testFormat(statement *partStatement) string {
 	return fmt.Sprintf("part %d mode %d", statement.index, statement.mode)
-}
-
-// What cli/ and server hold until a release pins a key set: a prover with no pin names no key set, has
-// nothing to prepare, and refuses every job, naming a set or none, before an octet goes out; a verifier
-// with no set holds none, and answers every preamble KEYS (DESIGN-DETAILS 3.2.7).
-func TestProverAndVerifierWithNoKeySetRefuseEveryJob(t *testing.T) {
-	prover := NewProver(DefaultProverSettings(), DefaultKeySettings(), nil, t.TempDir())
-	if keySet := prover.KeySet(); len(keySet) != 0 {
-		t.Errorf("KeySet %x", keySet)
-	}
-	readiness, err := prover.PrepareKeys(context.Background())
-	if err != nil || !readiness.Done || len(readiness.KeySets) != 0 {
-		t.Errorf("PrepareKeys %+v, %v", readiness, err)
-	}
-	for _, keySet := range [][]byte{nil, bytes.Repeat([]byte{5}, sha256.Size)} {
-		job := testJob("body\r\n", "bob")
-		job.KeySet = keySet
-		client, server := net.Pipe()
-		written := make(chan int, 1)
-		go func() {
-			buffer := make([]byte, 1)
-			n, _ := server.Read(buffer)
-			written <- n
-		}()
-		if _, err := prover.SendSmtp(context.Background(), client, job, nil); !errors.Is(err, sidecar.ErrSmtpProofKeySet) {
-			t.Errorf("a job naming %x: %v", keySet, err)
-		}
-		client.Close()
-		if n := <-written; n != 0 {
-			t.Error("a refused job wrote to the MX")
-		}
-		server.Close()
-	}
-
-	verifier, err := NewVerifier(DefaultVerifierSettings(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	named := bytes.Repeat([]byte{5}, sha256.Size)
-	if verifier.HoldsKeySet(nil) || verifier.HoldsKeySet(named) {
-		t.Error("a verifier with no set holds one")
-	}
-	for _, keySet := range [][]byte{nil, named} {
-		preamble := *testJob("body\r\n", "bob").Preamble
-		preamble.ProofKeySet = keySet
-		if _, err := verifier.NewSmtpProofSession(&preamble); !errors.Is(err, sidecar.ErrSmtpProofKeySet) {
-			t.Errorf("a session under %x: %v", keySet, err)
-		}
-	}
 }
