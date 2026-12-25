@@ -267,7 +267,9 @@ func (self *scrubRewrite) erasing(made []Id) (bool, error) {
 	}
 	reader := self.record.reader
 	return waits || 0 < len(begun) || 0 < len(self.unmade) || 0 < len(reader.redactionsOwed(self.vault)) ||
-		slices.ContainsFunc(slices.Collect(maps.Keys(reader.redactionsOpen(self.vault))), func(id Id) bool { return !slices.Contains(made, id) }), nil
+		slices.ContainsFunc(reader.erasuresOpen(self.vault), func(open recordOpenErasure) bool {
+			return open.redaction && !slices.Contains(made, open.erasureId)
+		}), nil
 }
 
 // How many entries an erasure the search index has no room for took the replacements of (erase).
