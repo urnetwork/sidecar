@@ -74,7 +74,13 @@ func (self *templateToolTestGuest) Fix(ctx context.Context, request ProgramTempl
 			tree[name] = strings.ReplaceAll(text, "hard", "easy\neasy")
 			continue
 		}
-		tree[name] = strings.NewReplacer("easy", "written", "hard", "written").Replace(text)
+		lines := strings.Split(text, "\n")
+		for i, line := range lines {
+			if line == "easy" || line == "hard" {
+				lines[i] = "written"
+			}
+		}
+		tree[name] = strings.Join(lines, "\n")
 	}
 	return tree, ctx.Err()
 }
@@ -133,6 +139,8 @@ func TestProgramTemplateToolsFixFirst(t *testing.T) {
 			want: map[string]string{"api/a.go": "written\n", "api/b.go": "written\n"}, fixed: 2},
 		{name: "a tool that ends", files: map[string]string{"api/a.go": "easy\n"}, tool: "ends", asked: 1, failure: []string{"api/a.go"}, want: map[string]string{"api/a.go": "written\n"}, fixed: 1},
 		{name: "a full pull request", files: map[string]string{"api/a.go": "easy\n", "api/b.go": "easy\n"}, room: 1, want: map[string]string{"api/a.go": "done\n", "api/b.go": "easy\n"}, fixed: 1, left: 1},
+		{name: "a tool that rewrites a line with a suppression", files: map[string]string{"api/a.go": "easy\n", "api/b.go": "easy //nolint:errcheck\neasy\n"}, asked: 1, started: true, failure: []string{"api/b.go"},
+			want: map[string]string{"api/a.go": "done\n", "api/b.go": "easy //nolint:errcheck\nwritten\n"}, fixed: 2},
 		{name: "nothing a tool fixes", files: map[string]string{"api/b.go": "hard\n"}, asked: 1, failure: []string{"api/b.go"}, want: map[string]string{"api/b.go": "written\n"}, fixed: 1},
 	} {
 		func() {
