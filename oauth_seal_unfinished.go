@@ -24,23 +24,27 @@ import (
 func (self *Sidecar) createSecretRepo(ctx context.Context, client *EvsClient, args EvsCreateRepoArgs) (Id, error) {
 	for retryCount := 0; ; retryCount += 1 {
 		repoId := NewEvsRepoId()
-		args.Kind, args.proposedRepoId = protocol.RepoKind_REPO_KIND_SECRET, &repoId
-		self.unfinishedSecretRepos.begin(repoId)
-		_, err := client.CreateRepo(ctx, &args)
-		switch {
-		case err == nil:
-			self.unfinishedSecretRepos.settled(repoId)
-			return repoId, nil
-		case !IsEvsRepoPlaced(err):
-			self.unfinishedSecretRepos.stopped(repoId)
+		if err := self.createSecretRepoAt(ctx, client, repoId, args); !IsEvsRepoPlaced(err) {
 			return repoId, err
-		}
-		self.unfinishedSecretRepos.settled(repoId)
-		if client.settings.RepoPlacedRetryCount <= retryCount {
+		} else if client.settings.RepoPlacedRetryCount <= retryCount {
 			return Id{}, err
 		}
 		client.log.Warningf("[evs]repo %s is placed by another creator: creating under another id", repoId)
 	}
+}
+
+// CreateRepo of a secret repo of the member's under repoId, an id drawn for it, which no read finishes meanwhile.
+func (self *Sidecar) createSecretRepoAt(ctx context.Context, client *EvsClient, repoId Id, args EvsCreateRepoArgs) error {
+	args.Kind, args.proposedRepoId = protocol.RepoKind_REPO_KIND_SECRET, &repoId
+	self.unfinishedSecretRepos.begin(repoId)
+	_, err := client.CreateRepo(ctx, &args)
+	if err == nil {
+		self.unfinishedSecretRepos.settled(repoId)
+	} else if !IsEvsRepoPlaced(err) {
+		self.unfinishedSecretRepos.stopped(repoId)
+	}
+	// a placement never changes hands: an id another creator holds stays taken, or every read would ask evs for it
+	return err
 }
 
 // The device that filed a repo's RepoCreate left the network before evs placed the repo. That device alone would have
@@ -77,8 +81,9 @@ func deviceSealRepoFilerStands(state *ConfigState, repo *protocol.AclRepo) bool 
 }
 
 // Finishes repoId's creation where readErr, a read's, says that it stopped halfway, this device filed it, and it has
-// stood so for DeviceSealSettings.RepoFinishWait. Whether it did, or readErr with why it could not. One whose filer was
-// removed is errDeviceSealRepoAbandoned.
+// stood so for DeviceSealSettings.RepoFinishWait. Whether it did, or readErr with why it could not: one that evs refuses
+// as another creator's, an id createSecretRepo gave up, is not asked for again, and one whose filer was removed is
+// errDeviceSealRepoAbandoned.
 func (self *deviceSealSidecarStore) finishRepo(ctx context.Context, client *EvsClient, repoId Id, readErr error) (bool, error) {
 	if !deviceSealRepoHalfMade(readErr) {
 		if readErr == nil {
@@ -116,7 +121,10 @@ func (self *deviceSealSidecarStore) finishRepo(ctx context.Context, client *EvsC
 		args.FileStatement = self.sidecar.ConfirmedStatements(nil)
 	}
 	if _, err := client.CreateRepo(ctx, args); err != nil {
-		self.sidecar.unfinishedSecretRepos.stopped(repoId)
+		if !IsEvsRepoPlaced(err) {
+			// an id another creator holds stays taken (createSecretRepoAt)
+			self.sidecar.unfinishedSecretRepos.stopped(repoId)
+		}
 		return false, fmt.Errorf("%w; its creation did not finish: %w", readErr, err)
 	}
 	self.sidecar.unfinishedSecretRepos.settled(repoId)

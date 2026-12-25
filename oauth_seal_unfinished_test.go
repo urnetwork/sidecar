@@ -182,6 +182,34 @@ func TestDeviceSealRepoOfARemovedDevice(t *testing.T) {
 	}
 }
 
+// An id that evs holds for another creator is never this device's to place: the reads after the refusal ask no more.
+func TestDeviceSealRepoGivenUpIsAskedForOnce(t *testing.T) {
+	net := newTestConfigNet(t)
+	repoId := testConfigId("an id another creator placed")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{Header: net.header(), RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_SECRET})
+	config := &ConfigClient{args: &ConfigClientArgs{NetworkId: net.networkId}, cancel: func() {}}
+	config.configLog.Store(net.log)
+	putCount := 0
+	test := newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		putCount += 1
+		body, _ := proto.Marshal(&protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED})
+		writer.WriteHeader(http.StatusConflict)
+		writer.Write(body)
+	}), newEvsTestStore(t))
+	store := newTestDeviceSealRepoStore(test.clock, config, net.owner.sidecarId)
+	for readCount := range 4 {
+		finished, err := store.finishRepo(t.Context(), test.client, repoId, errGkmGroupUnformed)
+		// the first read finds it, the second asks for it
+		if refused := readCount == 1; finished || refused != IsEvsRepoPlaced(err) || refused != connectionRepoHoldsNone(err) {
+			t.Errorf("read %d answered %t, %v", readCount+1, finished, err)
+		}
+		test.clock.advance(2 * DefaultDeviceSealSettings().RepoFinishWait)
+	}
+	if putCount != 1 {
+		t.Errorf("evs was asked %d times for an id that another creator holds", putCount)
+	}
+}
+
 // A secret repo's id that another creator placed first (QD-927) is given up for another, as any repo's is, and the last
 // refusal is the caller's with no id: none of them is this member's to finish.
 func TestDeviceSealRepoPicksAnotherIdWhenPlaced(t *testing.T) {
