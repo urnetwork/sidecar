@@ -350,3 +350,25 @@ func TestRevokeAnswerIsNotWrittenForAnotherRemoval(t *testing.T) {
 		t.Errorf("after its 30 days: %v", notKept())
 	}
 }
+
+// An answer that can't be read, or whose step fails, is looked at again: the page says that it is being saved until then.
+func TestRevokeLooksAgainAtAnAnswerThatFailed(t *testing.T) {
+	world := newTestRevokeAnswerWorld(t, `{"version":1}`, `{"version":1,"models":{"tee_only":true}}`)
+	store, err := world.sidecar.revokeAnswers().store()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeStoreFile(t, store, world.member.laptop.String(), []byte("cut short"))
+	if saving := world.saving(t); !slices.Equal(saving, []Id{world.member.laptop}) {
+		t.Fatalf("still being saved: %v", saving)
+	}
+	if !world.sidecar.settleRevokeAnswers(t.Context()) {
+		t.Error("nothing looks at it again")
+	}
+	if err := world.sidecar.revokeAnswers().drop(world.member.laptop); err != nil {
+		t.Fatal(err)
+	}
+	if world.sidecar.settleRevokeAnswers(t.Context()) {
+		t.Error("something is left to do")
+	}
+}
