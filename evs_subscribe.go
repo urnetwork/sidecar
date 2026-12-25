@@ -1705,7 +1705,8 @@ func (self *evsSubscriber) refDiscoveryRetryWait(repoId Id, err error) time.Dura
 		return 0
 	}
 	var transportError net.Error
-	if errors.As(err, &transportError) || errors.Is(err, io.EOF) || errors.Is(err, ErrEvsReplyCut) {
+	if errors.As(err, &transportError) || errors.Is(err, io.EOF) || errors.Is(err, ErrEvsReplyCut) ||
+		self.client.http.answerLost(err) {
 		return wait
 	}
 	return 0
