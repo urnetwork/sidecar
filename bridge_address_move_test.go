@@ -187,10 +187,18 @@ func TestADeviceMovesItsOwnAddressWithItsFirstRole(t *testing.T) {
 	if err != nil || !bytes.Equal(again.RuleId, exposed.RuleId) || world.api.postCount() != posted+1 {
 		t.Fatalf("exposing the port again: %+v, %v", again, err)
 	}
+	// its private name and its router stand there too, and nothing of it at the address it left
 	view := world.view()
-	_, rules := testBridgeCompile(t, &testBridgeCompileView{
-		state: view.state, acl: testBridgeMoveAcl(t, view.state), head: view.head, rows: testBridgeMoveRows(t, view.head), keys: []*EvsRepoKey{testConfigSealKey(1)}, opened: map[string]int{},
+	head, err := view.head.WithFile(ConfigHeadNamesPath, testConfigMarshal(t, &protocol.ConfigNameTable{Names: []*protocol.ConfigName{{SidecarId: world.hostId.Bytes(), Name: "m-laptop"}}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	compiled, rules := testBridgeCompile(t, &testBridgeCompileView{
+		state: view.state, acl: testBridgeMoveAcl(t, view.state), head: head, rows: testBridgeMoveRows(t, head), keys: []*EvsRepoKey{testConfigSealKey(1)}, opened: map[string]int{},
 	}, &BridgeCompileLocal{SidecarId: world.hostId})
+	if addresses := rules.GetAddresses(); len(addresses) != 1 || bridgeAddressOf(addresses[0]) != moved || bridgeAddressOf(compiled.State.GetNames()["m-laptop"]) != moved {
+		t.Fatalf("the device's router stands at %v and its name at %v, the device at %s", addresses, compiled.State.GetNames(), moved)
+	}
 	if maps := rules.GetMaps(); len(maps) != 1 || bridgeAddressOf(maps[0].GetMatchPrefix().GetAddress()) != moved {
 		t.Fatalf("the hook takes the exposed port at %v", rules.GetMaps())
 	}
