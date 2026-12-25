@@ -346,6 +346,95 @@ func TestAStoreThatIsAwayHoldsNoBaseForADeviceThatSignedNothing(t *testing.T) {
 	}
 }
 
+// The rows give no position to the end of a row that counts no more though nothing removed it, as of a Team record's or a
+// directory's maker whose role ended, or of a suspended device. Such an end since the newest base holds the next one, also
+// where the row was removed and filed again before, and one that a base passed holds none: neither where a device that
+// starts finds the store away, nor where what was moved in is owed still, as with nobody who can prove it.
+func TestABaseThatPassedTheEndOfARoleHoldsNoOther(t *testing.T) {
+	for _, kind := range []protocol.RepoKind{
+		protocol.RepoKind_REPO_KIND_TEAM_RECORD, protocol.RepoKind_REPO_KIND_DIRECTORY, protocol.RepoKind_REPO_KIND_GENERAL,
+	} {
+		net := newTestConfigNet(t)
+		member, laptop := net.consentedMember("the member who moved it in")
+		byRole := kind != protocol.RepoKind_REPO_KIND_GENERAL
+		adminSet := func(admins ...[]byte) {
+			t.Helper()
+			net.mustPost(net.owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{
+				Header: net.header(), Owners: [][]byte{net.ownerMemberId.Bytes()}, Admins: admins,
+			})
+		}
+		fold := func() {
+			t.Helper()
+			state := net.log.State()
+			if verdict := net.fold(net.owner, state.Pin().GetVersion(), state.Base().GetConfigVersion()); !verdict.Accepted() {
+				t.Fatalf("%s, a base: %v", kind, verdict.Refusal)
+			}
+		}
+		if byRole {
+			adminSet(member.Bytes())
+		}
+		repoId := testConsentRowsRepo(net, laptop, "a repo moved in", kind)
+		switch kind {
+		case protocol.RepoKind_REPO_KIND_TEAM_RECORD:
+			net.repoAdmin(net.owner, repoId, laptop.sidecarId, protocol.RepoAdminChange_REPO_ADMIN_CHANGE_REMOVE)
+			net.repoAdmin(laptop, repoId, laptop.sidecarId, protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD)
+		case protocol.RepoKind_REPO_KIND_GENERAL:
+			net.mustPost(laptop, bridge.SignedType_SIGNED_REPO_GRANT, &protocol.RepoGrant{
+				Header: net.header(), RepoId: repoId.Bytes(), Subject: net.ownerMemberId.Bytes(), Role: protocol.RepoGrantRole_REPO_GRANT_ROLE_READER,
+			})
+		}
+		fold()
+
+		store := &testMovedAgainStore{repoId: repoId, signerId: laptop.sidecarId, state: net.log.State, signErr: errTestMovedAgainAway}
+		requireHeld := func(name string, client *EvsClient, want bool) {
+			t.Helper()
+			state := net.log.State()
+			err := client.holdBaseMovedOwed(t.Context(), state, net.owner.sidecarId, true, time.UnixMilli(state.TimeMs()))
+			if errors.Is(err, ErrConfigBaseMovedOwed) != want || !want && err != nil {
+				t.Errorf("%s, %s, the store's error %v: %v", kind, name, store.lookErr, err)
+			}
+		}
+		requireStarted := func(name string, want bool) {
+			t.Helper()
+			for _, lookErr := range []error{nil, errTestMovedAgainAway} {
+				store.lookErr = lookErr
+				requireHeld(name, store.client(net.owner.sidecarId), want)
+			}
+			store.lookErr = nil
+		}
+		requireStarted("while the maker stands", false)
+		if byRole {
+			state := net.log.State()
+			end := state.movedRoleChange(MemberRoleMove{MemberId: member, Role: testRoleAdmin, NewRole: testRoleMember})
+			if leaving := end.leavingIds(state, repoId); !slices.Equal(leaving, []Id{laptop.sidecarId}) {
+				t.Errorf("%s: a change of roles ends %v", kind, leaving)
+			}
+			adminSet()
+		} else {
+			net.mustPost(net.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{
+				Header: net.header(), Subject: laptop.sidecarId.Bytes(), SuspendId: aclTestSuspendId("who moved a repo in"),
+			})
+		}
+		// a row removed before names the maker beside the one filed since
+		if gone, at := net.log.State().movedRowAdminsGone(repoId, nil); !slices.Equal(slices.Compact(gone), []Id{laptop.sidecarId}) || at != 0 {
+			t.Fatalf("%s: %v are gone, at %d", kind, gone, at)
+		}
+		requireStarted("an end since the newest base", true)
+		fold()
+		store.lookCount, store.signCount = 0, 0
+		requireStarted("an end that the newest base passed", false)
+		if store.lookCount != 0 {
+			t.Errorf("%s: the store is asked %d times about an end that a base passed", kind, store.lookCount)
+		}
+		looked := store.client(net.owner.sidecarId)
+		looked.movedAgain.keep(repoId, &evsMovedLook{merged: true, signerIds: []Id{laptop.sidecarId}}, net.log.State().Pin().GetVersion())
+		requireHeld("what is owed still past that base", looked, false)
+		if store.lookCount != 1 || store.signCount != 0 {
+			t.Errorf("%s: past that base %d looks and %d signings", kind, store.lookCount, store.signCount)
+		}
+	}
+}
+
 // A device that administers a repo by its member's role alone and signed there is named as leaving it, with the store
 // away, once this device has seen that it signed.
 func TestARepoIsNamedWhoseKnownSignerLeavesWhileItsStoreIsAway(t *testing.T) {

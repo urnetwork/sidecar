@@ -6,7 +6,7 @@
 //	removal  before the MemberRevoke of a person is signed, this device signs for what their devices moved in; what it
 //	         can't sign for holds the removal, unless the person read that and goes on (config_inbox_keys.go's rows)
 //	role     so it does before a change of roles, for the repos the member's devices administer by the old role alone, by
-//	         a row that ends with it too, as the one of the Team record's maker does (aclTeamRecordOwnRow)
+//	         a row that ends with it too, as the one the Team record's or directory's maker filed does (aclTeamOwnRow)
 //	lost     the revocation of a lost or stolen device is signed at once, and this device signs right after it landed,
 //	         before the base that its bridge block takes, which waits for the repos whose signer the log or this device's
 //	         last look tells is gone, and for MovedAgainSaveHold at most; the keeper looks at the others
@@ -427,9 +427,12 @@ func (self *EvsClient) holdBaseMovedOwed(ctx context.Context, state *ConfigState
 			continue
 		}
 		// A row that counted only while its device's member had a role, as the Team record's maker's does, says of no position
-		// that it ended there: the store is asked once a start, and one that is away may hide what that device signed.
+		// that it ended there: the store is asked once a start, and one that is away may hide what that device signed, but
+		// for one that the newest base passed.
 		looked, due := self.movedAgain.due(state, repoId)
-		roleGone := !looked && slices.ContainsFunc(goneIds, func(goneId Id) bool { return state.movedAdminEnd(repoId, goneId) == 0 })
+		roleGone := !looked && slices.ContainsFunc(goneIds, func(goneId Id) bool {
+			return state.movedAdminEnd(repoId, goneId) == 0 && !state.movedEndPassed(repoId, goneId)
+		})
 		if due && (looked || rowGone || roleGone) && !self.movedAgain.streamsAlone(repoId) {
 			asks = append(asks, &evsMovedAsk{repoId: repoId, roleGone: roleGone})
 		}
@@ -452,8 +455,7 @@ func (self *EvsClient) holdBaseMovedOwed(ctx context.Context, state *ConfigState
 		if err == nil {
 			// a base that passed the end already leaves nothing to hold
 			owed = slices.DeleteFunc(owed, func(ref *EvsMovedOwed) bool {
-				end := state.movedAdminEnd(repoId, ref.SignerId)
-				return ref.vouch != nil || end != 0 && end <= passed
+				return ref.vouch != nil || state.movedEndPassed(repoId, ref.SignerId)
 			})
 			if len(owed) == 0 {
 				continue
