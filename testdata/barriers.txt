@@ -824,6 +824,8 @@ barrier mail.erase.orphan.after mail_erase.go
 barrier mail.erase.orphan.before mail_erase.go
 barrier mail.flags.write.after mail_flags.go
 barrier mail.flags.write.before mail_flags.go
+barrier mail.forward.due.after mail_forward_due.go
+barrier mail.forward.due.before mail_forward_due.go
 barrier mail.forward.queue.after mail_forward.go
 barrier mail.forward.queue.before mail_forward.go
 barrier mail.group.ref.remove.after mail_ingest_group.go
@@ -1297,6 +1299,7 @@ barrier tls.cert_promote.after tls_cert_manager.go
 barrier tls.cert_promote.before tls_cert_manager.go
 barrier tls.device_key_put.after tls_key.go
 barrier tls.device_key_put.before tls_key.go
+barrier tls.edge_login_jwks_wait tls_edge_login.go
 barrier tls.front_audience.after tls_audience.go
 barrier tls.front_audience.before tls_audience.go
 barrier tls.front_charge_bind.after tls_charge_bind.go
