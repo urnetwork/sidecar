@@ -806,6 +806,101 @@ func TestStorageFollowDeletesARepoWhereItIs(t *testing.T) {
 	}
 }
 
+// A device that never used the store that moves up made each of its repos in the hosted one, so the hosted store's word that
+// such a repo is not there ends its deletion too, though the holder could answer: a creation that was cut off is deleted with
+// that holder off for good. A device that used that store may have made the repo there, and the deletion goes to the holder.
+func TestStorageFollowAsksNoHolderToDeleteARepoItsDeviceMade(t *testing.T) {
+	world := newStorageFollowTestWorld(t)
+	network := newTestConfigNet(t)
+	repoId := world.named(t, network)
+	network.mustPost(network.owner, bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{
+		Header: network.header(), RepoId: repoId.Bytes(), DeletionId: NewId().Bytes(), Now: true,
+	})
+	world.device.authorities.authority = &storageJoinTestAuthority{state: network.log.State()}
+	path := "/evs/v1/repos/" + evsUrlId(repoId)
+	world.hosted.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)
+	world.left.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED)
+	for _, c := range []struct{ follows, used bool }{{follows: true}, {}, {used: true}} {
+		world.record(t, func(record *StorageStateRecord) {
+			record.NetworkStoreUsed = &c.used
+			if !c.follows {
+				record.StoreFollowed, record.StoreFollowedHeardMs, record.StoreFollowOver = nil, 0, nil
+			}
+		})
+		world.device.storageFollow().beginAgain()
+		world.left.took()
+		status, _, err := world.call(t, http.MethodDelete, path+"?now=1", "")
+		want := http.StatusNotFound
+		if c.used {
+			want = http.StatusOK
+		}
+		if calls := world.left.took(); err != nil || status != want || (len(calls) != 0) != c.used {
+			t.Errorf("%+v: the deletion answered %d, %v, and the holder was asked %v", c, status, err, calls)
+		}
+		if _, follows := world.device.storeFollowed(); follows != (c.follows || c.used) {
+			t.Errorf("%+v: the old store is followed %t", c, follows)
+		}
+	}
+}
+
+// The deletion of the last repo that has not moved cannot reach its holder, which is away, and every other repo stands in the
+// hosted store: nothing is left to wait for, but the move is not known to be over, or the person who asks for the deletion
+// again would be told that the repo is gone. One older than a holder is waited for, one of a repo that this device made in the
+// hosted store and one of a repo that moved first hold nothing open.
+func TestStorageFollowKnowsNoEndWhereADeletionMayWaitForItsHolder(t *testing.T) {
+	const least = 200 * time.Millisecond
+	for _, c := range []struct {
+		name string
+		// how long ago the repo was deleted, that this device never used the store that moves up, and that the hosted store was
+		// seen to hold the repo
+		ago        time.Duration
+		neverThere bool
+		landed     bool
+		over       bool
+	}{
+		{name: "a deletion of just now"},
+		{name: "a deletion of long ago", ago: DefaultSidecarStorageSettings().Migrate.MovedAnswerTime, over: true},
+		{name: "a repo this device made in the hosted store", neverThere: true, over: true},
+		{name: "a repo that moved before its deletion", landed: true, over: true},
+	} {
+		func() {
+			defer nameTestCase(t, c.name)()
+			world := newStorageFollowTestWorld(t)
+			device := world.device
+			network := newTestConfigNet(t)
+			repoId := world.named(t, network)
+			// the deletion is of now by this device's clock too, and the log goes on until it is as old as the case has it
+			network.timeMs = max(network.timeMs, device.clock.Now().UnixMilli())
+			network.mustPost(network.owner, bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{
+				Header: network.header(), RepoId: repoId.Bytes(), DeletionId: NewId().Bytes(), Now: true,
+			})
+			network.timeMs += c.ago.Milliseconds()
+			network.createRepo("another")
+			device.authorities.authority = &storageJoinTestAuthority{state: network.log.State()}
+			store, _ := device.storeFollowed()
+			if c.landed {
+				device.storageFollow().setLanded(store, repoId)
+			}
+			used := !c.neverThere
+			world.record(t, func(record *StorageStateRecord) { record.NetworkStoreUsed = &used })
+			device.storageFollow().serves = func(*Sidecar, context.Context, Id) (bool, error) { return true, nil }
+			path := "/evs/v1/repos/" + evsUrlId(repoId)
+			world.hosted.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)
+			world.listen()
+			wait, _ := device.followStoreMove(t.Context(), least, time.Minute)
+			storageFollowTestPass(device, wait)
+			if _, follows := device.followStoreMove(t.Context(), least, time.Minute); follows || world.over(t) != c.over {
+				t.Fatalf("the move is followed %t, and known to be over %t", follows, world.over(t))
+			}
+			status, _, err := world.call(t, http.MethodDelete, path+"?now=1", "")
+			var offline *EvsHolderOfflineError
+			if c.over && (err != nil || status != http.StatusNotFound) || !c.over && !errors.As(err, &offline) {
+				t.Fatalf("the deletion asked for again: %d, %v", status, err)
+			}
+		}()
+	}
+}
+
 // A device's disk that takes no new file while it is full.
 type storageFollowTestDisk struct {
 	SidecarStoreBackend

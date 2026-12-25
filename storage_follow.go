@@ -44,7 +44,8 @@
 //	         held. A holder not heard for MovedAnswerTime is asked no more, since one whose move ended tells of it no longer:
 //	         the repos that never came were never placed, or left behind, or it is off for good. A call on one of them looks
 //	         for it anew, as the joined row's, and so does one on a repo that this device was let read only after its own
-//	         stood in the hosted store, which says nothing of the others
+//	         stood in the hosted store, which says nothing of the others, and the deletion of a repo no older than
+//	         MovedAnswerTime, which a holder that is away may not have been told of
 //	own      a device that never used that store placed each repo it made in the hosted one. What the hosted store says of
 //	         such a repo stands, and no holder is asked for it: a creation that was cut off is told from a repo that is
 //	         still to move, and goes on. Once that store says that such a repo moved, the network's store was at home since
@@ -1463,8 +1464,9 @@ func (self *storageFollow) goesWithout(store StorageStoreRef, repoId Id) bool {
 }
 
 // Whether the hosted store holds each repo of the log that this device reads, so nothing of the store left is missing here.
-// left is whether that leaves out a repo: one that the holder's last list says the move goes on without, or one that this
-// device does not read, of which nothing tells here. It may be let read that one later, with the move still on.
+// left is whether that leaves out a repo: one that the holder's last list says the move goes on without, one that this
+// device does not read, of which nothing tells here, or one whose deletion may still wait for the holder. It may be let read
+// the second later, with the move still on, and asks for the third again.
 func (self *Sidecar) followedStoreLanded(ctx context.Context, store StorageStoreRef) (landed bool, left bool, err error) {
 	identity := self.currentIdentity()
 	state, err := self.verifiedConfigState()
@@ -1478,7 +1480,8 @@ func (self *Sidecar) followedStoreLanded(ctx context.Context, store StorageStore
 	now := self.clock.Now()
 	follow := self.storageFollow()
 	for _, repoId := range acl.RepoIds() {
-		if !storageFollowedRepoStands(acl.Repo(repoId)) {
+		if repo := acl.Repo(repoId); !storageFollowedRepoStands(repo) {
+			left = left || !follow.hasLanded(store, repoId) && self.deletionMayWait(repoId, repo.GetDeletion())
 			continue
 		}
 		if !acl.EvsAccess(AclSubject{Kind: AclSubjectSidecar, Id: identity.SidecarId}, repoId, AclTokenAudienceEvs, now).Rights.Has(AclEvsRead) {
@@ -1513,6 +1516,14 @@ func (self *Sidecar) followedStoreLanded(ctx context.Context, store StorageStore
 		follow.setLanded(store, repoId)
 	}
 	return true, left, nil
+}
+
+// Whether the deletion of a repo may not have reached the holder of the store that moves up, whose log stopped as the move
+// began: one no older than that holder is waited for, of a repo that may be there. With the move taken for over, the hosted
+// store's word that it holds no such repo would tell the person who asks for the deletion again that the repo is gone.
+func (self *Sidecar) deletionMayWait(repoId Id, deletion *protocol.AclRepoDeletionRow) bool {
+	age := time.UnixMilli(self.logClockMs()).Sub(time.UnixMilli(deletion.GetDeletedTimeMs()))
+	return age < self.movedAnswerTime() && !self.madeRepoHosted(repoId)
 }
 
 // The join's pass for a store that moved up, on the device that followed it and on the one that held it: the wait before the
