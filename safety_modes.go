@@ -224,6 +224,11 @@ func (self *Sidecar) setSafetyApprovalSettingsFrom(ctx context.Context, args *Me
 	if err != nil {
 		return err
 	}
+	endTurn, err := self.approvalsModeTurn(ctx)
+	if err != nil {
+		return err
+	}
+	defer endTurn()
 	// a config that moves on under the write starts it over, whole
 	return self.harnessConfigAct(ctx, safetyApprovalModeChange(mode), ErrSafetyApprovalSettingsChanged, func(act *harnessConfigAct) (func() error, error) {
 		scope, err := takeScope()
@@ -241,6 +246,7 @@ func (self *Sidecar) setSafetyApprovalSettingsFrom(ctx context.Context, args *Me
 		if err := act.owns(scope.identity); err != nil {
 			return stands, err
 		}
+		scope.sent = &act.sent
 		store, err := self.MemberHarnessConfig()
 		if err != nil {
 			return stands, err
@@ -258,6 +264,35 @@ func (self *Sidecar) setSafetyApprovalSettingsFrom(ctx context.Context, args *Me
 		_, err = self.updateSafetyApprovalSettingsAt(ctx, scope, store, place, observeSource, checkScope, nil, act.change)
 		return stands, err
 	})
+}
+
+// Waits for the write's turn behind the choices made on this device before it, one of which may wait out a config that
+// moves on (harnessConfigAct). A choice names no value it replaces, so out of turn a person's last one would find what it
+// asks for in the file and end, and the one they took back with it would land after it. What ends the turn is answered.
+func (self *Sidecar) approvalsModeTurn(ctx context.Context) (func(), error) {
+	var locked <-chan struct{}
+	if self.instance != nil {
+		_, locked = self.instance.State()
+	}
+	began := &harnessConfigAct{identity: self.safetyApprovalIdentity()}
+	testHookBarrier("approvals.mode.turn", "")
+	if err := self.approvalsModeLock.LockWithin(ctx); err != nil {
+		return nil, err
+	}
+	if identity := self.safetyApprovalIdentity(); identity != nil {
+		if err := began.owns(identity); err != nil {
+			self.approvalsModeLock.Unlock()
+			return nil, err
+		}
+	}
+	select {
+	case <-locked:
+		// what a person asked for before the lock does not go on after it
+		self.approvalsModeLock.Unlock()
+		return nil, fmt.Errorf("%w: this device was locked before the change was made", ErrHarnessConfigUnavailable)
+	default:
+	}
+	return self.approvalsModeLock.Unlock, nil
 }
 
 // Binds the confirmed edit to one scope (the native replica's, or the daemon's follower and EVS component) during the
@@ -305,6 +340,7 @@ func (self *Sidecar) updateSafetyApprovalSettingsAt(ctx context.Context, scope s
 				return err
 			}
 			admittedSends.Add(1)
+			scope.noteSent()
 			return nil
 		},
 	}
@@ -421,6 +457,15 @@ type safetyApprovalScope struct {
 	authorityChanges uint64
 	instanceChanged  <-chan struct{}
 	followerChanged  <-chan struct{}
+	// Set before each push of a write bound to the scope is handed to the store, nil where nobody asks.
+	sent *atomic.Bool
+}
+
+// Notes that a push is handed to the store, from where it may land whatever is heard of it.
+func (self safetyApprovalScope) noteSent() {
+	if self.sent != nil {
+		self.sent.Store(true)
+	}
 }
 
 // Reports an observed lifetime change, including a lock followed by an unlock on the same instance.

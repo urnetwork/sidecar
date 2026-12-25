@@ -5,8 +5,9 @@
 //	                       for the time its host sets: past the session's own end and the time a change repeats
 //	                       (ComputeStripeSettings.CheckoutExpireTime and TierChangeRepeatTime, 70 minutes together)
 //
-// It is written before the session's url is answered, so no session anybody can pay is missing from it. What it says is
-// where to look: whether the session is open, paid or over is Stripe's to answer.
+// It is written before the session's url is answered, so no session anybody can pay is missing from it while its Redis
+// keeps it; with none here the host lists the network's sessions at Stripe. What it says is where to look: whether the
+// session is open, paid or over is Stripe's to answer.
 
 package model
 

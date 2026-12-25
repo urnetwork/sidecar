@@ -44,6 +44,7 @@ acl_seats.go
 acl_selector.go
 acl_state.go
 acl_statement.go
+acl_statement_delivery.go
 acl_statement_repo.go
 acl_statement_subject.go
 acl_subject.go

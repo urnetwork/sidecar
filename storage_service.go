@@ -475,6 +475,7 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 		Push:              self.hints,
 		Clock:             self.clock,
 		Gates:             self.gates,
+		Log:               newStorageEngineLogger(self.log),
 	}
 	evs, gkm, err := args.Engines(self.host)
 	if err != nil {

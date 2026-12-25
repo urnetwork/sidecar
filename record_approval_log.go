@@ -9,9 +9,9 @@
 //	           names the author and an admin waits for each where they read; in a network with no team record a request
 //	           that names another than the author is refused and stays pending, failing closed
 //	decision   back through that log, by the approver's device: a member's through the vault, copied to the team
-//	           record; an admin's into the team record, where only a requester that reads it finds it, so a member
-//	           device's admin-approved non-grant action stays pending until the ApprovalDelivery delta exists; read by
-//	           the requester by hint, and by Decision, the poll behind ur://approval/{id}; every one of them by
+//	           record; an admin's into the team record, where only a requester that reads it finds it: the admin's device
+//	           seals it to any other requester (record_approval_deliver.go), which files a copy in its member's vault
+//	           (record_approval_delivered.go); read by the requester by hint, and by Decision, the poll behind ur://approval/{id}; every one of them by
 //	           Decisions where the governing rule asks more than one approver, whose devices are shown the request
 //	           until it has them (record_approval_quorum.go)
 //	use        approval_use, after §16.6's Outcome, never instead of it
@@ -29,10 +29,9 @@
 // ParseStoredApprovalRequest, which recomputes payload_sha256 and action_id and refuses an action version
 // CanonicalActionVersionKnown lacks, so a render shows only daemon-built fields, and summary as untrusted text.
 //
-// A deposit-only requester reads no vault: its grant decisions reach it as §8.8's GrantActivate deltas, which its
-// approver's device files (acl_grant_deliver.go), and a decision on anything else is to reach it as the sealed ApprovalDelivery delta the owner chose
-// (plan-RECORD-deposit-only-decisions), which is not built. Until it is, Decision answers such a requester
-// ErrRecordApprovalUndeliverable, and its non-grant actions stay pending: nothing spends.
+// A deposit-only requester reads no vault: its grant approvals reach it as §8.8's GrantActivate deltas, which its
+// approver's device files (acl_grant_deliver.go), and every other answer as the ApprovalDelivery that device seals to it
+// (owner decision 447). Decision answers such a requester ErrRecordApprovalUndeliverable: its logs hold no answer.
 //
 // Safe for concurrent use.
 
@@ -58,8 +57,8 @@ var (
 	ErrRecordApprovalPending = errors.New("record approval pending")
 	// The request was cancelled.
 	ErrRecordApprovalCancelled = errors.New("record approval cancelled")
-	// The requester reads no vault, so no decision reaches it here: grant decisions arrive as GrantActivate deltas,
-	// and the ApprovalDelivery delta for the rest is not built (plan-RECORD-deposit-only-decisions).
+	// The requester reads no vault, so no decision reaches it here: a grant's approvals arrive as GrantActivate deltas,
+	// and the rest as ApprovalDelivery ones.
 	ErrRecordApprovalUndeliverable = errors.New("record approval decision undeliverable to a deposit-only requester")
 	// The approval's route is the team record, and this network has none, or the log named is neither this device's
 	// vault nor the team record: a tagged sidecar with no sponsor, or an approver who is not the author.

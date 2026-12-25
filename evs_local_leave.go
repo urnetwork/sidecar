@@ -181,6 +181,7 @@ func (self *EvsRepo) fetchLeft(ctx context.Context, dir string, branches []*evsL
 	return fetch, nil
 }
 
+// Fetches branches one after the other until one fails, and tells its waiters and wake that it is done.
 func (self *evsLeftFetch) run(ctx context.Context, dir string, branches []*evsLeftBranch) {
 	for _, branch := range branches {
 		name := EvsGitRefOfName(branch.refName)

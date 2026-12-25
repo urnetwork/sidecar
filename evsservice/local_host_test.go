@@ -170,6 +170,30 @@ func TestLocalEvsRunsTheTurnOnPassOnceItsPurgeIsOn(t *testing.T) {
 	}
 }
 
+// A held store's engine, given no log of its own, says what went wrong in the host's.
+func TestLocalEvsWritesToTheHostsLog(t *testing.T) {
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	fake := sidecartest.NewFakeHost(t.Context(), clock, sidecartest.NewFaultQueue(), nil, nil)
+	sidecartest.RegisterEvsTwins(fake.Redis)
+	host := fake.ServiceHost()
+	var lines []string
+	host.Log = &capturingLogger{lines: &lines}
+	var err error
+	host.Budget, err = NewLocalWriteOrder(clock, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs, err := NewLocalEvs(t.Context(), host, nil, localTestEvsDeps(host))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer evs.Close()
+	evs.log.Errorf("[evs] a fault")
+	if !slices.Equal(lines, []string{"[evs] a fault"}) {
+		t.Fatalf("the host's log holds %q", lines)
+	}
+}
+
 // The person who holds a store turns its purge on while it is open, and the pass that deletes what observing kept runs
 // at once, not at the store's next open.
 func TestLocalEvsRunsTheTurnOnPassAsItsPurgeTurnsOn(t *testing.T) {

@@ -67,6 +67,8 @@ func McpRefusedStatements() []bridge.SignedType {
 		bridge.SignedType_SIGNED_AUDIT_OPT_IN,
 		bridge.SignedType_SIGNED_AUDIT_OPT_OUT,
 		bridge.SignedType_SIGNED_REPO_PREFIX_RULES,
+		// an answer of a person's, which only a person gives
+		bridge.SignedType_SIGNED_APPROVAL_DELIVERY,
 	}
 }
 

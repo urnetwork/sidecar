@@ -60,7 +60,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -193,9 +195,22 @@ func askStoreAgain(request *http.Request) {
 // Whether err is an answer lost with a connection that stood: it ended, or its read or write failed. A store the dial
 // did not reach, and a call its caller or its deadline ended, are none.
 func storeAnswerLost(err error) bool {
+	return storeAnswerLostOn(runtime.GOOS, err)
+}
+
+// How net/http begins the error of a browser's failed fetch, which says no more of why.
+const storeFetchFailed = "net/http: fetch() failed: "
+
+// storeAnswerLost where goos is the system the device runs on. A browser tells a store it did not reach from an answer
+// it lost no more than it says what cut an answer's body, so there each is a lost answer, unless the call was ended.
+func storeAnswerLostOn(goos string, err error) bool {
 	var transport storeTransportFailure
 	if !errors.As(err, &transport) || errors.Is(err, ErrEvsHolderOffline) {
 		return false
+	}
+	if goos == "js" && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) &&
+		(errors.Is(err, ErrEvsReplyCut) || strings.Contains(err.Error(), storeFetchFailed)) {
+		return true
 	}
 	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 		return true

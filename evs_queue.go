@@ -906,6 +906,29 @@ func (self *evsQueue) pathNote(store SidecarStore, name string) (*evsQueuePathNo
 	return note, nil
 }
 
+// Moves the last write an earlier build noted of path into note, the path's note now. That build named its notes by the
+// store's holder too, and a name can't be read back, so each is found as its path changes next.
+func (self *evsQueue) takeEarlierNoteWithLock(
+	store SidecarStore, source *evsCacheStoreRef, repoId Id, refName []byte, path string, note *evsQueuePathNote,
+) error {
+	if note.Written != nil {
+		return nil
+	}
+	name := evsQueuePathPrefix + self.keyed(
+		"evs queue store path", source.HolderId[:], source.GenesisSha256[:], repoId[:], evsQueueRefName(refName), []byte(path),
+	)
+	earlier, err := self.pathNote(store, name)
+	if err != nil || earlier.Written == nil {
+		return err
+	}
+	note.Written, note.WrittenRemoved = earlier.Written, earlier.WrittenRemoved
+	if err := self.writePathNote(store, self.pathName(source, repoId, refName, path), note); err != nil {
+		return err
+	}
+	earlier.Written, earlier.WrittenRemoved = nil, false
+	return self.writePathNote(store, name, earlier)
+}
+
 // Keeps a path's note, removing one that holds nothing.
 func (self *evsQueue) writePathNote(store SidecarStore, name string, note *evsQueuePathNote) error {
 	if note.QueueId == nil && note.Written == nil {
@@ -1005,6 +1028,9 @@ func (self *evsQueue) enqueueWrite(ctx context.Context, repo *EvsRepo, input *ev
 		}
 		note, err := self.pathNote(store, self.pathName(&input.source, repo.repoId, refName, args.Path))
 		if err != nil {
+			return nil, err
+		}
+		if err := self.takeEarlierNoteWithLock(store, &input.source, repo.repoId, refName, args.Path, note); err != nil {
 			return nil, err
 		}
 		if note.QueueId != nil {
@@ -1231,7 +1257,8 @@ func (self *evsQueue) knownVersion(
 	return known
 }
 
-// Whether the mirror cache holds record's version of path from source, the store a queued change was read against.
+// Whether the mirror cache holds record's version of path from source's store, which a queued change was read against,
+// whichever device held it then: a store that moved whole keeps the versions this device read of it.
 func (self *evsQueue) readBaseMatchesStore(repoId, refId Id, path string, record *EvsReadRecord, source evsCacheStoreRef) bool {
 	cache := self.client.mirrorCache()
 	cache.lock.Lock()
@@ -1243,7 +1270,7 @@ func (self *evsQueue) readBaseMatchesStore(repoId, refId Id, path string, record
 	name := cache.versionName(pathKey, record.EntryVersion)
 	cached, err := cache.versionRecordWithLock(repoId, name, cache.pathPage(pathKey))
 	return err == nil && cached != nil && cached.RefId == refId.String() && cached.Path == path &&
-		cached.Version == record.EntryVersion && cached.CommitVersion == record.CommitVersion && cached.Store == source
+		cached.Version == record.EntryVersion && cached.CommitVersion == record.CommitVersion && cached.Store.sameStore(source)
 }
 
 // The size of a queued content chunk: the setting, at least one byte and within a segment's room after the chunk's

@@ -119,7 +119,10 @@ func (self *Sidecar) Devices() ([]MemberDevice, error) {
 			Ephemeral: admission.Ephemeral,
 			State:     memberDeviceState(admission, revokes != nil && revokes.Suspended(sidecarId)),
 		}
-		if revokes != nil {
+		if admittedTimeMs := admission.Row.GetAdmittedTimeMs(); admittedTimeMs != 0 {
+			// the row's time stands whatever entries this device keeps, which are its newest days' alone
+			memberDevice.AdmittedAt = time.UnixMilli(admittedTimeMs)
+		} else if revokes != nil {
 			if admittedAt, ok := revokes.EntryTime(admission.Row.GetAdmittedAt()); ok {
 				memberDevice.AdmittedAt = admittedAt
 			}

@@ -277,7 +277,8 @@ func TestRevokeCompromiseTakesSince(t *testing.T) {
 	if params := previewParams(0); params.Reason != sidecar.DeviceRevokeCompromise || params.SinceN != 17 || params.LostAtMs != 0 {
 		t.Errorf("a position: %+v", params)
 	}
-	if shown := tty.written.String(); !strings.Contains(shown, "as compromise, from entry 17") || !strings.Contains(shown, "parks ") {
+	if shown := tty.written.String(); !strings.Contains(shown, "as compromise, from entry 17 (older than the entries this device keeps") ||
+		!strings.Contains(shown, "parks ") {
 		t.Errorf("the terminal showed %q", shown)
 	}
 	// a plan that voids no recovery binding says nothing of one
