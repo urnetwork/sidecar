@@ -128,7 +128,7 @@ func threadDropRead(root *os.Root, name string, limit int64) ([]byte, fs.FileMod
 }
 
 // Which of saved are missing under root. ErrThreadReviewChanged where something else stands in place of one.
-func threadDropMissing(root *os.Root, saved []threadDropSaved) ([]threadDropSaved, error) {
+func threadDropLacking(root *os.Root, saved []threadDropSaved) ([]threadDropSaved, error) {
 	missing := []threadDropSaved{}
 	for _, file := range saved {
 		data, _, err := threadDropRead(root, file.Name, int64(len(file.Data)))
@@ -261,7 +261,7 @@ func (self *threadDropSnapshot) settleWorktree(ctx context.Context, repo *GitRep
 			return ErrThreadReviewChanged
 		}
 	}
-	link, err := threadDropMissing(tree, []threadDropSaved{{Name: ".git", Data: self.Metadata[".git"], Perm: 0o600}})
+	link, err := threadDropLacking(tree, []threadDropSaved{{Name: ".git", Data: self.Metadata[".git"], Perm: 0o600}})
 	if err != nil {
 		return err
 	}
@@ -300,7 +300,7 @@ func (self *threadDropSnapshot) settleWorktree(ctx context.Context, repo *GitRep
 			saved = append(saved, threadDropSaved{Name: name, Data: self.Metadata[name], Perm: 0o600, Optional: true})
 		}
 	}
-	metadata, err := threadDropMissing(admin, saved)
+	metadata, err := threadDropLacking(admin, saved)
 	if err != nil {
 		return err
 	}
