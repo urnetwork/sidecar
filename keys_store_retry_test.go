@@ -18,6 +18,7 @@ type readCountingKeyStore struct {
 	readCount atomic.Int64
 }
 
+// Counts the reads.
 func (self *readCountingKeyStore) GetSecret(name string) ([]byte, SidecarKeyStoreStatus) {
 	self.readCount.Add(1)
 	return self.fakeKeyStore.GetSecret(name)

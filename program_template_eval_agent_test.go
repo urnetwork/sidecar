@@ -33,6 +33,7 @@ func (self *templateEvalTestRaiser) BudgetRaise(ctx context.Context, raise *Harn
 // A gate that spends every approval on an effect the broker didn't take.
 type templateEvalTestUndoneGate struct{}
 
+// Spends the approval with an uncertain outcome.
 func (self *templateEvalTestUndoneGate) Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
 	action.Outcome = &SidecarOutcome{State: ApprovalOutcomeUncertain, Err: errors.New("the broker is away")}
 	return nil
@@ -212,6 +213,7 @@ type templateEvalTestThreads struct {
 	listed atomic.Int64
 }
 
+// Counts the listing.
 func (self *templateEvalTestThreads) List(ctx context.Context) ([]*ThreadVersion, error) {
 	self.listed.Add(1)
 	return self.ThreadStore.List(ctx)

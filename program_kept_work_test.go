@@ -19,6 +19,7 @@ type testHarnessKeptPrograms struct {
 	works chan *AgentWorkPlan
 }
 
+// Hands the plan to the test.
 func (self *testHarnessKeptPrograms) KeepProgramWork(ctx context.Context, programId Id, plan *AgentWorkPlan) error {
 	self.works <- plan
 	return nil

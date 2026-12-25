@@ -142,12 +142,6 @@ func (self *PlanDeviceForTest) ClientForTest(ctx context.Context, planId string,
 	return self.Renewal.http(ctx, planId, egress)
 }
 
-// How many waits the world's clock was given.
-func (self *ConnectWorldForTest) WaitCount() int {
-	count, _ := self.world.clock.waitCount.Get()
-	return count
-}
-
 // Whether a wait set after the clock's first count is due within timeout, and a channel that closes at the next one set.
 func (self *ConnectWorldForTest) WaitDue(count int, timeout time.Duration) (bool, <-chan struct{}) {
 	return self.world.clock.waitDue(count, self.world.clock.Now().Add(timeout))

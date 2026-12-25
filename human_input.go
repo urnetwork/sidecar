@@ -416,6 +416,10 @@ func (self *HumanInput) noteSavedNames(ctx context.Context, request *HumanInputR
 			continue
 		}
 		saved, err := vault.Binding(ctx, field.Label)
+		if errors.Is(err, errHumanInputUnread) {
+			// the vault waited as long as it does, and would again for each other name while the person sees no dialog
+			return
+		}
 		if (err == nil && saved != nil) || errors.Is(err, ErrHumanInputSavedTwice) {
 			request.SavedNames = append(request.SavedNames, field.Label)
 		}

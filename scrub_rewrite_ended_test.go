@@ -31,6 +31,7 @@ type testShareIndexTap struct {
 	erases    []*sidecar.RecordStreamErase
 }
 
+// Stops the erasure before its push while stopped.
 func (self *testShareIndexTap) DepositRefs(ctx context.Context, repoId sidecar.Id) ([]*sidecar.RecordStreamHead, error) {
 	self.stateLock.Lock()
 	stopped := self.stopped
@@ -41,6 +42,7 @@ func (self *testShareIndexTap) DepositRefs(ctx context.Context, repoId sidecar.I
 	return self.RecordStreams.DepositRefs(ctx, repoId)
 }
 
+// Names the keys again in the next ERASE, and counts those taken.
 func (self *testShareIndexTap) Erase(ctx context.Context, repoId sidecar.Id, erase *sidecar.RecordStreamErase) (*sidecar.RecordStreamCommit, error) {
 	named := *erase
 	self.stateLock.Lock()
@@ -56,6 +58,7 @@ func (self *testShareIndexTap) Erase(ctx context.Context, repoId sidecar.Id, era
 	return commit, err
 }
 
+// Has erasures stop before their push, or go on.
 func (self *testShareIndexTap) stop(stopped bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

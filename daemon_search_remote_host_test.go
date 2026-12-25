@@ -243,10 +243,12 @@ type searchServeTestAuthority struct {
 	callbacks chan SidecarAuthorityEntryFunction
 }
 
+// An authority that holds one follower's callback for the test.
 func newSearchServeTestAuthority() *searchServeTestAuthority {
 	return &searchServeTestAuthority{callbacks: make(chan SidecarAuthorityEntryFunction, 1)}
 }
 
+// Hands callback to the test, which delivers the entries.
 func (self *searchServeTestAuthority) AddEntryCallback(callback SidecarAuthorityEntryFunction) func() {
 	self.callbacks <- callback
 	return func() {}
