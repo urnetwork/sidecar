@@ -131,7 +131,8 @@ func TestEvsReadAsksAgainWhereHttp2LosesItsAnswer(t *testing.T) {
 		front := &evsTestHttp2Front{body: body, ends: test.ends}
 		server := front.start(t)
 		client := newEvsTestClient(t, nil, newEvsTestStore(t))
-		client.client.http.baseUrl, client.client.http.transport = server.URL, server.Client().Transport
+		// net/http's own errors, which no browser's fetch gives, also where the tests run in a Worker's shape
+		client.client.http.baseUrl, client.client.http.transport, client.client.http.fetches = server.URL, server.Client().Transport, false
 		reply := &protocol.EvsRefsReply{}
 		err := client.client.http.callMessage(t.Context(), &evsCall{route: "GET /evs/v1/repos/{repo_id}/refs", method: http.MethodGet,
 			path: "/evs/v1/repos/" + evsUrlId(evsTestId("repo")) + "/refs", repoId: evsTestId("repo"), role: evsScopeRead, retry: !test.push}, reply)

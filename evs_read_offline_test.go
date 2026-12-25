@@ -1178,6 +1178,20 @@ func TestEvsReadOfflineKeepsMirrorDropBeforeAMissingTrailingSegment(t *testing.T
 	}
 	replacement.goAway()
 	storageCurrentRemoteTestCloseIdle(replacementHandle)
+	// the DROP stands in the new Genesis's history too, and the read through it took what the version held out of the cache;
+	// nothing calls the version dropped, since what the mirror proved of the first Genesis is no word of this one's
+	if content, info, err := read(); !errors.Is(err, ErrEvsHolderOffline) || errors.Is(err, ErrEvsDropped) || len(content) != 0 {
+		t.Fatalf("the version whose DROP a read through the new Genesis applied: %d bytes, %+v, %v", len(content), info, err)
+	}
+	replacement.comeBack()
+	if err := replacementDevice.RetryStoreHolder(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := read(); err != nil {
+		t.Fatal(err)
+	}
+	replacement.goAway()
+	storageCurrentRemoteTestCloseIdle(replacementHandle)
 	if content, info, err := read(); err != nil || info.Offline == nil || len(content) == 0 {
 		t.Fatalf("the newly selected Genesis before mirror proof: %d bytes, %+v, %v", len(content), info, err)
 	}

@@ -163,6 +163,8 @@ type evsTestChange struct {
 	content []byte
 	// written to a segment rather than inline
 	segment bool
+	// that segment stands among the push's new objects, as a writer lists what it uploaded, so a mirror asks for it
+	introduced bool
 	// a directory whose delta names these children, which the same push creates
 	children []string
 	// format 2: changes the file's entry version before it is signed, which then builds as a format-2 push
@@ -670,6 +672,24 @@ func (self *evsTestWorld) segmentRecord(keys *evsTestGenerationKeys, fileId Id, 
 	}
 }
 
+// The new-objects item of the segment that holds the one record of the entry version entryBytes.
+func (self *evsTestWorld) introducedSegment(entryBytes []byte) *EvsNewObject {
+	self.t.Helper()
+	entry := &protocol.EvsEntryVersion{}
+	if err := proto.Unmarshal(entryBytes, entry); err != nil {
+		self.t.Fatal(err)
+	}
+	if len(entry.GetChain()) != 1 || protocol.EvsLocatorKind(entry.GetChain()[0].GetKind()) != protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT {
+		self.t.Fatal("a change with no segment of its own introduces none")
+	}
+	id := entry.GetChain()[0].GetId()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return &EvsNewObject{
+		Kind: protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SEGMENT, Id: bytes.Clone(id), PaddedSize: uint64(len(self.segments[string(id)])), UploadDay: 20454,
+	}
+}
+
 // Commits one push of changes on the head, as its signer builds it, and answers its version.
 func (self *evsTestWorld) push(changes ...*evsTestChange) uint64 {
 	self.t.Helper()
@@ -783,6 +803,9 @@ func (self *evsTestWorld) push(changes ...*evsTestChange) uint64 {
 			p.entry = self.chainEntry(change.content, change.fileId, []*protocol.EvsLocator{change.locator}, pushId, baseVersion, entryVersion)
 		case change.content != nil:
 			p.entry = self.fileEntry(change.content, change.segment, entryVersion, pushId, baseVersion, prev)
+			if change.introduced {
+				plan.NewObjects = append(plan.NewObjects, self.introducedSegment(p.entry))
+			}
 			if change.format2 != nil {
 				entry := &protocol.EvsEntryVersion{}
 				if err := proto.Unmarshal(p.entry, entry); err != nil {
@@ -826,6 +849,10 @@ func (self *evsTestWorld) push(changes ...*evsTestChange) uint64 {
 		}
 	}
 	self.commits = append(self.commits, &evsTestCommit{statement: statement.Bytes, parsed: statement, built: built, chain: chain})
+	if len(plan.RefName) != 0 {
+		// a creating push, whose name and base every head after it carries
+		self.sealedRefName, self.base = plan.RefName, plan.Base
+	}
 	for _, p := range pendings {
 		if p.slotId != nil {
 			if self.slots == nil {

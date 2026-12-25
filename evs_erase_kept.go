@@ -102,6 +102,9 @@ func holdEvsErasures(client *EvsClient, repoId Id, erasures []*EvsErasure) {
 
 // Writes each of erasures this device does not hold yet, one file an ERASE.
 func (self *EvsPinStore) holdErasures(repoId Id, erasures []*EvsErasure) error {
+	if err := self.bind(); err != nil {
+		return err
+	}
 	self.erasureLock.Lock()
 	defer self.erasureLock.Unlock()
 	directory := evsHeldErasureDirectory + repoId.String() + "/"
@@ -238,6 +241,10 @@ func dueEvsErasures(client *EvsClient, repoId Id, version uint64) error {
 // The again row: false where nothing is due, another read sends them, or it is too soon.
 func reapplyEvsErasures(ctx context.Context, client *EvsClient, repoId Id) {
 	pins := client.pins
+	if !pins.bound.Load() {
+		// not opened yet: no import it settled is known, and a later read sends what is due
+		return
+	}
 	due := func() *evsDueErasures {
 		pins.stateLock.Lock()
 		defer pins.stateLock.Unlock()

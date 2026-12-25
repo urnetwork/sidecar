@@ -220,9 +220,10 @@ func TestRecordEraseInPartsTakenUpByAnotherDevice(t *testing.T) {
 	}
 }
 
-// The device that erases never named the turns, its index out of reach as it began, and the file that holds them does not
-// read until after its CUT. The erasure is not done before it looked again, and then no turn is left, though they are more
-// than the set holds of one erasure at once.
+// The index of the device that erases is out of reach as it begins, and the erasure waits for it with nothing gone. It then
+// names the turns from the entry's body, and the file that holds them does not read until after its first CUT. The erasure
+// is not done before that part's files read, and then no turn is left, though they are more than the set holds of one
+// erasure at once.
 func TestRecordEraseTakesTheTurnsOfAFileThatReadsLate(t *testing.T) {
 	ctx := t.Context()
 	indexerId := sidecar.NewId()
@@ -233,14 +234,18 @@ func TestRecordEraseTakesTheTurnsOfAFileThatReadsLate(t *testing.T) {
 	if _, err := world.laptop.Eraser().Erase(ctx, world.args()); !errors.Is(err, sidecar.ErrRecordEraseIndexUnavailable) {
 		t.Fatalf("an erasure whose index is out of reach: %v", err)
 	}
+	if erases := world.tap.committed(); len(erases) != 0 || world.held() != 11 {
+		t.Fatalf("an erasure that waits for its index sent %d ERASEs and left %d turns", len(erases), world.held())
+	}
 	world.laptop.SetEraseIndex(world.index.Open(world.laptopId))
 	read := world.index.Unread(world.turns)
 	if err := world.laptop.Eraser().Resume(ctx); err != nil {
 		t.Fatal(err)
 	}
 	erasureId := world.tap.committed()[0].ErasureId
-	if _, complete := world.index.Erases(erasureId); complete || world.index.ErasureDocs(erasureId) == nil {
-		t.Fatalf("while a file did not read: complete %t, listed %v", complete, world.index.ErasureDocs(erasureId))
+	_, complete := world.index.Erases(erasureId)
+	if documentCount, idCount := world.index.ErasureParts(erasureId); complete || documentCount == 0 || 3 < documentCount || idCount != 1 {
+		t.Fatalf("while a file did not read: complete %t, %d documents listed under %d ids", complete, documentCount, idCount)
 	}
 	read()
 	if held := world.held(); held != 11 {

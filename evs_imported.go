@@ -593,6 +593,10 @@ func (self *EvsClient) takeImportForked(ctx context.Context, repoId Id, refId Id
 // Settles the repo's import once due says one may stand, one read of the repo at a time; an *evsImportUnanswered where it
 // is not known. Another repo's ask, which its store may hold open, holds none of this one's reads.
 func (self *EvsClient) takeImport(ctx context.Context, repoId Id, refId Id, migrationId *Id, due func() (bool, error)) (bool, error) {
+	// the first use of the pins may be this read's: what an import settled of them stands with the store they are bound to
+	if err := self.pins.bind(); err != nil {
+		return false, err
+	}
 	storeCount := self.pins.importStores()
 	if ok, err := due(); err != nil || !ok {
 		return false, err
