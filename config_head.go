@@ -894,6 +894,27 @@ func CheckConfigHeadWriter(state *ConfigState, sidecarId Id) error {
 	return nil
 }
 
+// Whether the device, or the person it belongs to, is suspended at state. Whoever keeps the log takes no base from it
+// (ConfigLog.CheckBase). A reader doesn't ask, since a base it refuses is a fork.
+func (self *ConfigState) suspendsWriter(sidecarId Id) bool {
+	if aclRowsSuspends(self.aclRows, sidecarId) {
+		return true
+	}
+	memberId, untagged := configRowMember(self.sidecars[sidecarId])
+	return untagged && aclRowsSuspends(self.aclRows, memberId)
+}
+
+// CheckConfigHeadWriter of a device that would sign a base, which it doesn't while it is suspended.
+func configCheckBaseWriter(state *ConfigState, sidecarId Id) error {
+	if err := CheckConfigHeadWriter(state, sidecarId); err != nil {
+		return err
+	}
+	if state.suspendsWriter(sidecarId) {
+		return fmt.Errorf("%w: %s is suspended at %d", ErrConfigHeadMismatch, sidecarId, state.n)
+	}
+	return nil
+}
+
 // ErrAclPolicyRole's kind, its text the person's own: also an ErrConfigWriterNotWriter, which every caller of a policy
 // save already answers as a device that sets no rule.
 type aclPolicyRoleError struct{}

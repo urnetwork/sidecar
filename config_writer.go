@@ -542,7 +542,7 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 	if fork := self.args.Client.Fork(); fork != nil {
 		return nil, fmt.Errorf("%w: %w", ErrConfigWriterNotWriter, fork)
 	}
-	if err := CheckConfigHeadWriter(state, self.args.SidecarId); err != nil {
+	if err := configCheckBaseWriter(state, self.args.SidecarId); err != nil {
 		if previous != nil {
 			// the head it pushed stands on the ref, and the next writer publishes what of it readers take
 			return nil, fmt.Errorf("%w since this save began, so look whether the change is in force before you save it again: %w",
@@ -1071,7 +1071,7 @@ func (self *ConfigWriter) publishWithTimeout(fold bool) {
 // age makes it due, zero for never.
 func (self *ConfigWriter) foldDue() (bool, time.Time) {
 	state := self.args.Client.State()
-	if state == nil || state.Base() == nil || CheckConfigHeadWriter(state, self.args.SidecarId) != nil || self.leaves(state) {
+	if state == nil || state.Base() == nil || configCheckBaseWriter(state, self.args.SidecarId) != nil || self.leaves(state) {
 		return false, time.Time{}
 	}
 	foldedThrough := state.Base().GetFoldedThrough()
@@ -1107,7 +1107,7 @@ func (self *ConfigWriter) foldDue() (bool, time.Time) {
 // Whether a head the store holds with no base naming it has waited past PendingHeadTimeout (§7.9's state row).
 func (self *ConfigWriter) pendingDue() bool {
 	state := self.args.Client.State()
-	if state == nil || state.Base() == nil || CheckConfigHeadWriter(state, self.args.SidecarId) != nil || self.leaves(state) {
+	if state == nil || state.Base() == nil || configCheckBaseWriter(state, self.args.SidecarId) != nil || self.leaves(state) {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(self.ctx, self.settings.PublishTimeout)

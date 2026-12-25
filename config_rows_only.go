@@ -389,7 +389,8 @@ var ErrConfigTipMoved = errors.New("config tip moved")
 // api's verdict on a base before it appends one (§7.9's base row; DESIGN-DETAILS 5.2.4's ApiAcceptBase), as Check is for
 // a statement, at timeMs, the time_ms api stamps on the entry if it lands: ErrConfigTipMoved when the header's version
 // is not the tip's next or its prev_chain is not A_tip; else what applying it at the next position would find, a
-// signer that is no config writer at S(tip), a bad signature, rows that do not hash to rows_sha256 or do not build,
+// signer that is no config writer at S(tip), or one that is suspended there, which readers don't ask (suspendsWriter),
+// a bad signature, rows that do not hash to rows_sha256 or do not build,
 // either version below the newest base's, a folded_through neither the newest base's nor at or past it, more than
 // 4,096 entries unfolded, tail_verdicts other than api's own verdicts on the tail, or shrunk_repo_ids that are not
 // ascending repo ids of the rows, or a change its signer's member may not make (config_base_changes.go), as an
@@ -426,6 +427,9 @@ func (self *ConfigLog) CheckBase(signedHeader []byte, rows []byte, timeMs int64)
 	}
 	if !state.IsConfigWriter(signerId) {
 		return fmt.Errorf("%w: the base's signer is no config writer at %d", ErrConfigAuthority, state.n)
+	}
+	if state.suspendsWriter(signerId) {
+		return fmt.Errorf("%w: the base's signer is suspended at %d", ErrConfigAuthority, state.n)
 	}
 	var previousHeader *bridge.ProjectionHeader
 	if state.base != nil {
