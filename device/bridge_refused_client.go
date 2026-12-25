@@ -7,10 +7,16 @@
 // the hook again for the contracts it refused, so the flow the person tries next passes.
 //
 // Only a delegation that verified reaches the callbacks, so nobody but a device of the network has a host look one up.
+//
+// A client that a later state binds to the delegation's own device was that device's all along: its refusals leave the
+// principal_mismatch alarm of Bridge.Status, which goes on naming those of every other client (refusedContracts). The
+// hook's own counts keep them all.
 
 package device
 
 import (
+	"sync"
+
 	"github.com/urnetwork/connect"
 )
 
@@ -28,8 +34,74 @@ func (self *Bridge) AddRefusedClientCallback(callback BridgeRefusedClientFunctio
 	}
 }
 
+// One client a contract was sealed to, and the device whose delegation the contract carried.
+type bridgeRefusedContract struct {
+	clientId         connect.Id
+	subjectSidecarId connect.Id
+}
+
+// The contracts refused because the state bound their client to no device, counted by client until a state binds it to
+// their delegation's device.
+type bridgeRefusedContracts struct {
+	stateLock sync.Mutex
+	counts    map[bridgeRefusedContract]uint64
+	// the refusals of clients a later state bound to their delegation's device
+	boundCount uint64
+}
+
+// Counts a refusal, for at most RefusedClientMaxCount clients: one past it is never taken for bound, so its alarm
+// stands.
+func (self *BridgeEgressPolicy) countRefusedClient(refused bridgeRefusedContract) {
+	self.refusedContracts.stateLock.Lock()
+	defer self.refusedContracts.stateLock.Unlock()
+	if self.refusedContracts.counts[refused] == 0 && self.settings.RefusedClientMaxCount <= len(self.refusedContracts.counts) {
+		return
+	}
+	self.refusedContracts.counts[refused] += 1
+	// a state published since the refusal may bind it already
+	self.settleRefusedClientsWithLock()
+}
+
+// Takes the refused clients the state in force binds to their delegation's device out of the standing refusals: at each
+// publish, after its swap.
+func (self *BridgeEgressPolicy) settleRefusedClients() {
+	self.refusedContracts.stateLock.Lock()
+	defer self.refusedContracts.stateLock.Unlock()
+	self.settleRefusedClientsWithLock()
+}
+
+func (self *BridgeEgressPolicy) settleRefusedClientsWithLock() {
+	if len(self.refusedContracts.counts) == 0 {
+		return
+	}
+	state := self.state.Load()
+	clients := state.subjectByClientId
+	if self.settings.DeviceSsh != nil && self.settings.DeviceSsh.Agents {
+		clients = state.harnessByClientId
+	}
+	for refused, count := range self.refusedContracts.counts {
+		if subject := clients[refused.clientId]; subject != nil && subject.sidecarId == refused.subjectSidecarId {
+			self.refusedContracts.boundCount += count
+			delete(self.refusedContracts.counts, refused)
+		}
+	}
+}
+
+// The contracts refused for a client that is not their delegation's device's, less those whose client a later state
+// bound to it: what the principal_mismatch alarm stands on.
+func (self *BridgeEgressPolicy) principalMismatchStanding() uint64 {
+	// a refusal is counted before it can be found bound, so the bound ones read first are never more
+	boundCount := func() uint64 {
+		self.refusedContracts.stateLock.Lock()
+		defer self.refusedContracts.stateLock.Unlock()
+		return self.refusedContracts.boundCount
+	}()
+	return self.principalMismatchCount.Load() - boundCount
+}
+
 // Tells the callbacks that the state binds clientId, a contract's sealed subject, to no device.
 func (self *BridgeEgressPolicy) noteRefusedClient(clientId connect.Id, subjectSidecarId connect.Id) {
+	self.countRefusedClient(bridgeRefusedContract{clientId: clientId, subjectSidecarId: subjectSidecarId})
 	for _, callback := range self.refusedClients.Get() {
 		callback(clientId, subjectSidecarId)
 	}
