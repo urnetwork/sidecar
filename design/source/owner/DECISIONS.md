@@ -8170,7 +8170,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
     - Answer: Every app and `ur` show a line that stays, with the way to update. What still works stays usable.
     - Reason: a version that goes out without the line can never say it later.
-    - It is a condition of the first release. Not joined yet (2026-12-24).
+    - It is a condition of the first release. Written in every app, in `ur` and on ur.io, and none of its tests has run (2026-12-25). DESIGN-COMPUTE.md §16.6 says when the line comes up.
 
 1265. **Can the F-Droid build of the Android app build Go apps?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
@@ -8208,7 +8208,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1271. **Where can a person bring an export back with the 12 words?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
     - Answer: In every app and with `ur`, not on ur.io alone. It extends 1158.
-    - It is a condition of the first release. Not joined yet (2026-12-24).
+    - It is a condition of the first release. The page for every app is written and not joined yet, and none of its tests has run (2026-12-25). §11.13 has how it goes.
 
 1272. **May a desktop app approve this computer’s own lasting requests?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.

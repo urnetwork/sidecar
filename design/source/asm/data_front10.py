@@ -4074,7 +4074,7 @@ INDEX += [
     (1261, 'How long is hosted storage charged after the credits ran out?', 'For the 30 days that its reserve pays, and no longer. No debt builds up. Taken by the lead; written, not joined yet.'),
     (1262, 'May another page reach into a window of ur.io/app?', 'No: /app sends Cross-Origin-Opener-Policy same-origin-allow-popups, once every sign-in and paying were tried with it. Taken by the lead; not joined yet.'),
     (1263, 'What does a device do with keys that a statement brings over from another log?', 'It refuses them unless it made the statement itself, until the merge is built and @@OD:1259@@ takes over. Taken by the lead; not joined yet.'),
-    (1264, 'What does an app say when the network needs a newer version?', 'A line that stays, with the way to update, in every app and in `ur` from the first release on. Taken by the lead; not joined yet.'),
+    (1264, 'What does an app say when the network needs a newer version?', 'A line that stays, with the way to update, in every app and in `ur` from the first release on. Taken by the lead; written, its tests not run yet.'),
     (1265, 'Can the F-Droid build of the Android app build Go apps?', 'Not at first, and neither can the APK on our release page, which is the same build. It runs, shows and edits them. Taken by the lead; not joined yet.'),
     (1266, 'How much of a day’s limit may one network’s open calls to private models hold?', 'At most 5 percent of the day’s limit in dollars, and always at least one call. Taken by the lead; not joined yet.'),
     (1267, 'Does the first release wait for private vaults whose making was cut off?', 'Yes: a first device that is lost in between must not leave the storage shut for good. Taken by the lead; not joined yet.'),
