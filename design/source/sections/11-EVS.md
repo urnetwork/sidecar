@@ -1109,11 +1109,12 @@ keys      no key is a path prefix of another, an existing key followed by / at t
 ```text
 place     PUT /evs/v1/repos/<id> first creates place/<repo_id> {cluster id, creator sidecar_id} on the first
           metadata cluster (If-None-Match), naming the cluster that takes new repos (§19.9); on 412 it reads the
-          object: the same creator continues on the cluster it names, and for the config kind alone, whose id the
-          Genesis fixes, so does any sidecar whose config admin evs's guard honored (every config writer, owner
-          decision 352), place/ keeping the cluster and creator it names, so another config writer places a config
-          repo whose creator is gone with its repo/ unwritten, its create stopped between place/ and repo/ or a
-          restore having brought back place/ alone (owner decision 567); a whole move's driver, a repo admin,
+          object: the same creator continues on the cluster it names, and for the kinds a network holds one of
+          (config, whose id the Genesis fixes, listeners, a Team's directory and its team record), so does any
+          sidecar whose admin of the repo evs's guard honored (in config every config writer, owner decision 352),
+          place/ keeping the cluster and creator it names, so another admin places such a repo whose creator is
+          gone with its repo/ unwritten, its create stopped between place/ and repo/ or a restore having brought
+          back place/ alone (owner decision 567); a whole move's driver, a repo admin,
           continues any repo's, since a store coming back meets the placements it left, whichever device created
           the repo, and repo/ takes it only into its own tombstone (11.13.1); any other gets 409 REPO_PLACED and picks
           another id (owner decision 411); only then does it write

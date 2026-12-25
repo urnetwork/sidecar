@@ -622,8 +622,9 @@ team_record (one live per team network; owner decision 303): filed, and a RepoDe
   Owner's or Admin's sidecar that writes config heads, while consented (8.5) and not read_only, so a Team
   whose creator's device is gone still administers its record; a Network or IT admin's sidecar is none by
   being a config writer, unlike in the directory, since 8.5 lets neither role read the record. While a
-  sidecar that a row lets write the record stands, one that is an admin by role alone files its own entries
-  as deposits; once none stands, each keeps the record: its own stream, ingest and expiry (§16.8)
+  sidecar that a row has administer the record stands, one that is an admin by role alone files its own
+  entries as deposits; once none stands, each keeps the record: its own stream, ingest and expiry (§16.8). One
+  that a row lets only write takes deposits in and expires nothing, so it relieves none of them
 authority statement (purpose authority; §7.9's proposal and cosigns):
 AuditOptIn{reader atoms, not_after} | AuditOptOut                  k of n (§7.9)
 
