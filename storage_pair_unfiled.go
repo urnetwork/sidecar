@@ -43,14 +43,17 @@ const (
 	islandUnfiledRead
 )
 
+// Whether the admission that never landed is the peer's, of this device.
 func (self islandPairingUnfiled) byPeer() bool {
 	return self.flags&islandUnfiledByPeer != 0
 }
 
+// The record as it is kept: the flags, then the peer's key hash.
 func (self islandPairingUnfiled) encode() []byte {
 	return append([]byte{self.flags}, self.peerKeySha256[:]...)
 }
 
+// Reads encode's record: ErrSidecarStoreFailed for another length or a flag this build does not know.
 func decodeIslandPairingUnfiled(record []byte) (islandPairingUnfiled, error) {
 	unfiled := islandPairingUnfiled{}
 	if len(record) != 1+len(unfiled.peerKeySha256) || record[0]&^(islandUnfiledByPeer|islandUnfiledTold|islandUnfiledRead) != 0 {
