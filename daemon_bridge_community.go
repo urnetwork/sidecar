@@ -155,6 +155,7 @@ type daemonForwardingCommunityRuns struct {
 	runs      map[*Sidecar]*daemonForwardingCommunityRun
 }
 
+// No hand is under way yet. A nil hand is the Sidecar's own, HandForwardingCommunity, for the networkId of the call.
 func newDaemonForwardingCommunityRuns(hand daemonForwardingCommunityHand) *daemonForwardingCommunityRuns {
 	if hand == nil {
 		hand = func(ctx context.Context, sidecar *Sidecar, networkId Id, hand ForwardingCommunityHand) (*ForwardingCommunityHandResult, error) {
