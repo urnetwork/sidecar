@@ -1077,9 +1077,9 @@ func (self *AgentStatusWriter) takeDue(now time.Time) ([]*agentStatusJob, time.T
 
 // Records a job's outcome on its line: written, lost to another write, or another network's agent, left alone.
 func (self *AgentStatusWriter) settle(job *agentStatusJob, err error) {
-	defer self.settled.NotifyAll()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	defer self.settled.NotifyAll()
 	line := self.lines[job.name]
 	if line == nil {
 		return

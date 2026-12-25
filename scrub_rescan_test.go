@@ -183,3 +183,38 @@ func TestRescanPassesToTheNext(t *testing.T) {
 	}
 	second.entry(sidecar.RedactionStateAsked)
 }
+
+// A rescan that ends while a pass over the vault is under way: what it asks about at its end is the next pass's to write,
+// and so is its word, or the other device would take the word and end its own rescan with the value unasked.
+func TestRescanIsSaidAfterItsLastQuestion(t *testing.T) {
+	world, devices, _ := testRescanWorld(t, 2)
+	most, other := devices[0], devices[1]
+	if _, err := most.record.Reader().FetchBodies(t.Context(), world.vaultId, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := other.list.JoinKeysForTest(most.list); err != nil {
+		t.Fatal(err)
+	}
+	// a value redacted on the other device, which the pass has this one confirm
+	other.seal("the deploy key is "+testShareToken(42), sidecar.NewId())
+	other.decide(sidecar.RedactionAnswerRedact)
+	testShareSettle(1, other)
+	ended := false
+	most.tap.pushing = func(repoId sidecar.Id) {
+		most.tap.pushing = nil
+		pending, err := most.share.Review(t.Context(), world.vaultId)
+		ended = err == nil && !pending
+	}
+	most.step()
+	if !ended || most.openAsks() != 1 {
+		t.Fatalf("the rescan ended in the pass %t, with %d questions", ended, most.openAsks())
+	}
+	if said, asked := world.rescans(most), len(world.decisions(most.sidecarId)); said != 0 && asked == 0 {
+		t.Error("the vault holds the word on a rescan and not the question that came of it")
+	}
+	testShareSettle(3, most, other)
+	if count := world.rescans(most); count != 1 || other.review() || other.openAsks() != 1 {
+		t.Errorf("%d words on the rescan, and %d questions on the other device", count, other.openAsks())
+	}
+	testShareAlarms(t, most.testRecordDevice, other.testRecordDevice)
+}

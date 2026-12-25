@@ -930,6 +930,68 @@ func TestDirectoryRunWithdrawnByAStartIsAnnouncedAgainWithNoEndBetween(t *testin
 	}
 }
 
+// A run that ended, or went under off, while the directory was away, and whose session started again before that was
+// written, is announced afresh once the directory is back: after the end of its first item, under another id and once. One
+// that ended again meanwhile is not.
+func TestDirectoryRunStartedAgainWhileItsEndIsOwed(t *testing.T) {
+	away := &sidecar.RecordStreamRefusal{Code: protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE}
+	for name, leave := range map[string]func(env *testRunsEnv, start *sidecar.DirectoryRunStart) error{
+		"ended": func(env *testRunsEnv, start *sidecar.DirectoryRunStart) error { return env.runs.Ended(start.RunId) },
+		"under off": func(env *testRunsEnv, start *sidecar.DirectoryRunStart) error {
+			return env.runs.Started(&sidecar.DirectoryRunStart{RunId: start.RunId, Claims: sidecar.DirectoryRunClaimsOff, ProjectKey: start.ProjectKey})
+		},
+	} {
+		for _, endsAgain := range []bool{false, true} {
+			env := newTestRunsEnv(t)
+			start := env.start(sidecar.DirectoryRunClaimsAuto)
+			env.clock.Advance(10 * time.Second)
+			env.writer.appendErr = away
+			if err := leave(env, start); !errors.Is(err, away) {
+				t.Fatalf("%s while the directory is away: %v", name, err)
+			}
+			again := *start
+			if err := env.runs.Started(&again); err != nil {
+				t.Fatal(err)
+			}
+			if endsAgain {
+				if err := env.runs.Ended(start.RunId); !errors.Is(err, away) {
+					t.Fatalf("%s, and ended again while the directory is away: %v", name, err)
+				}
+			}
+			env.runs.Moved(start.RunId)
+			env.clock.Advance(time.Minute)
+			if items := env.writer.items(t); len(items) != 1 {
+				t.Fatalf("%s: %d items while the directory is away", name, len(items))
+			}
+			env.writer.appendErr = nil
+			for range 2 {
+				if err := env.runs.Reconcile(); err != nil {
+					t.Fatal(err)
+				}
+				env.clock.Advance(10 * time.Second)
+			}
+			items := env.writer.items(t)
+			want := 3
+			if endsAgain {
+				want = 2
+			}
+			if len(items) != want {
+				t.Fatalf("%s, ended again %t: %d items once the directory is back, want %d", name, endsAgain, len(items), want)
+			}
+			if last := items[1]; last.GetState() == uint32(sidecar.DirectoryAnnouncementStateActive) || !bytes.Equal(last.GetAnnouncementId(), items[0].GetAnnouncementId()) {
+				t.Errorf("%s: the first item's end: %v", name, last)
+			}
+			if endsAgain {
+				continue
+			}
+			if fresh := items[2]; fresh.GetState() != uint32(sidecar.DirectoryAnnouncementStateActive) || fresh.GetVersion() != 1 ||
+				bytes.Equal(fresh.GetAnnouncementId(), items[0].GetAnnouncementId()) || fresh.GetWhat().GetTitle() != start.Title {
+				t.Errorf("%s: the run's new item: %v", name, fresh)
+			}
+		}
+	}
+}
+
 // A withdrawn item that a release before kept, which did not say whose withdrawal it was, holds its run back as the
 // person's own does: an update of ur announces nothing that its person took away.
 func TestDirectoryRunWithdrawalOfAnEarlierReleaseHoldsTheRunBack(t *testing.T) {

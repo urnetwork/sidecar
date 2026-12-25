@@ -981,13 +981,13 @@ func (self *evsMirrorCacheDropStore) cancelRecord(
 	}
 }
 
-// Keeps what a sync's walk verified, and says of a cancel that it is one where the cache holds versions back for DROPs whose
-// lists it has not read (evs_mirror_cache_destroyed.go).
+// Keeps what a sync's walk verified, and says of a cancel that it is one, and which DROP it took back, where the cache holds
+// versions back for DROPs whose lists it has not read (evs_mirror_cache_destroyed.go).
 func (self *evsMirrorCacheDropStore) keepWalked(walked *EvsVerifiedStatement, drop *EvsCheckedDrop, target *EvsStatement) error {
 	if err := self.keep(walked, drop, target); err != nil || !drop.Cancel() {
 		return err
 	}
-	return self.cache.noteCancel(self.head.RepoId, self.head.RefId, evsCacheReseedOf(self.head), walked)
+	return self.cache.noteCancel(self.head.RepoId, self.head.RefId, evsCacheReseedOf(self.head), walked, drop.History.GetCancelsVersion(), target)
 }
 
 // Keeps a verified DROP or cancel under the source of the mirror's pinned head.

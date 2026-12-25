@@ -179,13 +179,14 @@ func (self *evsLocalState) journalRefIds() ([]Id, error) {
 	return refIds, nil
 }
 
-// The bound operation's remote journal source. Hosted and local stores retain their existing journal behavior.
+// The bound operation's queued journal source: another device's store, and this device's own while changes made before it held
+// that store wait for it (EvsClient.queuesAt). Hosted and other local stores retain their existing journal behavior.
 func (self *EvsClient) gitJournalSource(ctx context.Context) (*evsCacheStoreRef, error) {
 	endpoint, err := self.http.endpointFor(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if _, remote := self.cacheHolderOf(endpoint); !remote {
+	if !self.queuesAt(endpoint) {
 		return nil, nil
 	}
 	source, err := self.queueSource(endpoint)

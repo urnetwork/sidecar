@@ -193,7 +193,7 @@ func (self *FakeReleaseComputer) put(release *FakeRelease) error {
 	case FakeInstallByImage:
 		folder = "/usr/lib/ur/" + release.Version
 		links[self.form.ur] = folder + "/ur"
-		files["../../../../etc/ur/image"] = FakePackFile{Data: []byte("indexer " + release.Version + "\n")}
+		files["../../../../etc/ur/image"] = FakePackFile{Data: []byte("ur-indexer " + release.Version + " gcp\n")}
 	case FakeInstallByCopy:
 		folder = path.Dir(self.form.ur)
 	default:

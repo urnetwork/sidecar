@@ -763,15 +763,20 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 // The process's support log for the store about to open, nil for none. A store that doesn't open is told there once and
 // not at each later try (retryOpen), which would leave the log's room to little else within hours.
 func (self *storageComponent) openSupportLog() SupportLogWriter {
-	if self.sidecar.settings == nil || self.sidecar.settings.SupportLog == nil {
-		return nil
-	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.notOpen == "" {
-		return self.sidecar.settings.SupportLog
+	return self.supportLogOfOpen(self.notOpen != "")
+}
+
+// The process's support log for a store about to open, nil for none, notOpen saying that an earlier try did not open it.
+func (self *storageComponent) supportLogOfOpen(notOpen bool) SupportLogWriter {
+	switch {
+	case self.sidecar.settings == nil || self.sidecar.settings.SupportLog == nil:
+		return nil
+	case notOpen:
+		return &storageRetrySupportLog{SupportLogWriter: self.sidecar.settings.SupportLog}
 	}
-	return &storageRetrySupportLog{SupportLogWriter: self.sidecar.settings.SupportLog}
+	return self.sidecar.settings.SupportLog
 }
 
 // The support log of a store that is tried again: all it tells but that it did not open.
