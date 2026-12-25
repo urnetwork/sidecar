@@ -243,8 +243,13 @@ func (self *testConfigNet) generateRepos(seed uint64, count int) map[bridge.Sign
 			}
 			post(self.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, self.compromise(lost, 1+uint64(pick(int(self.n)))))
 		case 13:
-			previousBase := max(self.log.State().Base().GetVersion(), 1)
-			self.foldKept(previousBase + uint64(pick(int(self.n-previousBase)+1)))
+			header := self.log.State().base.header
+			if 0 < header.GetFoldedThrough() && pick(3) == 0 {
+				// as after a changed setting
+				self.foldKept(header.GetFoldedThrough())
+				continue
+			}
+			self.foldKept(header.GetVersion() + uint64(pick(int(self.n-header.GetVersion())+1)))
 		}
 	}
 	self.foldKept(self.n)
@@ -395,6 +400,66 @@ func TestAStartAsksTheBaseWhetherAnAgentCreatedARepo(t *testing.T) {
 	if len(source.decided) != 1 || source.decided[0].N != refusedAt || source.decided[0].Took {
 		t.Errorf("decided %+v, the refused creation at %d", source.decided, refusedAt)
 	}
+}
+
+// Two bases that fold through the same entry, the later one after a changed setting: its retention point is past the
+// earlier one's, so a removed admin and an old forwarding Delegation leave with it alone, and a start takes both. By then
+// no base says any more that an agent's first try to create its repo was refused, and the second one stands.
+func TestAStartTakesABaseWhoseFoldDidNotMove(t *testing.T) {
+	net := newTestConfigNet(t)
+	memberId, laptop := net.consentedMember("m")
+	phone := net.device("m phone", memberId)
+	net.admitDevice(laptop, phone, 0)
+	agent := net.device("m agent", memberId)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(agent, nil, true, net.timeMs+100*time.Hour.Milliseconds(), 0))
+	repoId := testConfigId("agent repo")
+	create := func() *protocol.RepoCreate {
+		return &protocol.RepoCreate{Header: net.header(), RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL}
+	}
+	net.mustRefuse(agent, bridge.SignedType_SIGNED_REPO_CREATE, create(), ErrConfigAuthority)
+	net.withAclRows(func(rows *protocol.AclRows) {
+		rows.Rules = append(rows.Rules, &protocol.AclRule{
+			RuleId: testConfigId("agents' rule").Bytes(), SrcAtoms: [][]byte{AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_EPHEMERAL).Bytes()},
+			Targets: []*protocol.AclTarget{aclWildcardRepoTarget()}, Actions: []uint32{uint32(protocol.AclAction_ACL_ACTION_ADMIN)},
+		})
+	})
+	createdAt := net.mustPost(agent, bridge.SignedType_SIGNED_REPO_CREATE, create()).Pin.GetVersion()
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_GRANT, &protocol.RepoGrant{
+		Header: net.header(), RepoId: repoId.Bytes(), Subject: laptop.sidecarId.Bytes(), Role: protocol.RepoGrantRole_REPO_GRANT_ROLE_READER,
+	})
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_REVOKE, &protocol.RepoRevoke{Header: net.header(), RepoId: repoId.Bytes(), Subject: laptop.sidecarId.Bytes()})
+	first := net.forward(phone, "first")
+	net.forward(phone, "second")
+	sharedId := testConsentRowsRepo(net, net.owner, "shared", protocol.RepoKind_REPO_KIND_GENERAL)
+	for _, change := range []protocol.RepoAdminChange{protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD, protocol.RepoAdminChange_REPO_ADMIN_CHANGE_REMOVE} {
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_ADMIN, &protocol.RepoAdmin{Header: net.header(), RepoId: sharedId.Bytes(), SidecarId: laptop.sidecarId.Bytes(), Change: change})
+	}
+	for last := net.n; net.n <= last+configStatementWindow; {
+		net.tick(&bridge.ApiTick{})
+	}
+	holds := func(admins int, forwarding bool) {
+		t.Helper()
+		state := net.log.State()
+		if shared := state.Repo(sharedId); len(shared.GetAdmins()) != admins || (state.Delegation(first.id) != nil) != forwarding {
+			t.Fatalf("the base at %d holds %d admins, the first forwarding %t", state.n, len(shared.GetAdmins()), state.Delegation(first.id) != nil)
+		}
+		if repo := state.Repo(repoId); repo.GetHoldersShrunkAt() == 0 || len(repo.GetAdmins()) != 1 || repo.GetAdmins()[0].GetAt() != createdAt {
+			t.Fatalf("the agent's repo %v, created at %d", repo, createdAt)
+		}
+		source := net.recordsSource()
+		log, err := net.startsAt(source, net.entries)
+		if err != nil {
+			t.Fatalf("a start at %d: %v", state.n, err)
+		}
+		if admins := log.State().Repo(repoId).GetAdmins(); len(admins) != 1 || admins[0].GetAt() != createdAt {
+			t.Errorf("a start at %d has the agent's repo with %v", state.n, admins)
+		}
+	}
+	foldedThrough := net.n
+	net.foldKept(foldedThrough)
+	holds(2, true)
+	net.foldKept(foldedThrough)
+	holds(1, false)
 }
 
 // What a repo's row says of its creation, once the ring names it no longer.

@@ -62,6 +62,7 @@ type configReplaySaved struct {
 	Outcomes         []byte                        `json:"outcomes,omitempty"`
 	DoubtedProposals [][]byte                      `json:"doubted_proposals,omitempty"`
 	DoubtedEnclaves  []*configSavedEnclave         `json:"doubted_enclaves,omitempty"`
+	DoubtedRepos     []Id                          `json:"doubted_repos,omitempty"`
 	Decided          []*ConfigBaseDecided          `json:"decided,omitempty"`
 	Recovery         []*configClientRecoveryRecord `json:"recovery,omitempty"`
 	// The head's own signed records, and which of them a base so far took.
@@ -136,6 +137,9 @@ func (self *configRecordsReplay) saved() (*configReplaySaved, error) {
 	}
 	for id := range self.doubtedProposals {
 		saved.DoubtedProposals = append(saved.DoubtedProposals, bytes.Clone(id[:]))
+	}
+	for repoId := range self.doubtedRepos {
+		saved.DoubtedRepos = append(saved.DoubtedRepos, repoId)
 	}
 	for key := range self.unrecorded.doubted {
 		saved.DoubtedEnclaves = append(saved.DoubtedEnclaves, &configSavedEnclave{Scope: uint32(key.scope), EnclaveId: key.enclaveId})
@@ -295,6 +299,9 @@ func (self *configRecordsReplay) take(base *configBase) error {
 			return errors.New("a proposal's id")
 		}
 		self.doubtedProposals[[sha256.Size]byte(id)] = true
+	}
+	for _, repoId := range saved.DoubtedRepos {
+		self.doubtedRepos[repoId] = true
 	}
 	for _, enclave := range saved.DoubtedEnclaves {
 		if enclave == nil {

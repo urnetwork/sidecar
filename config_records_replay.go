@@ -85,7 +85,9 @@ type configRecordsReplay struct {
 	unjudged map[uint64][sha256.Size]byte
 	// proposals taken as open without the base's word for it
 	doubtedProposals map[[sha256.Size]byte]bool
-	decided          []*ConfigBaseDecided
+	// repos taken as created without it
+	doubtedRepos map[Id]bool
+	decided      []*ConfigBaseDecided
 	// what the head holds under a signature of its own, nil before holdHead
 	headRecords []*configReplayHeadRecord
 
@@ -123,6 +125,7 @@ func newConfigRecordsReplay(log *ConfigLog, args *configRecordsReplayArgs) *conf
 		entryAt:                 log.keptEntry,
 		unjudged:                map[uint64][sha256.Size]byte{},
 		doubtedProposals:        map[[sha256.Size]byte]bool{},
+		doubtedRepos:            map[Id]bool{},
 		ctx:                     context.Background(),
 	}
 }
@@ -334,6 +337,9 @@ func (self *configRecordsReplay) applyStatement(next *configStateBuilder, entry 
 		return next, nil
 	}
 	statement, decided, err := self.judge(entry)
+	if err != nil && self.takesBackRepo(next, statement) {
+		statement, decided, err = self.judge(entry)
+	}
 	outcome.decided = decided
 	if err != nil {
 		return refused(err, false)

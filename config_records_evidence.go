@@ -146,7 +146,29 @@ func (self *configRecordsReplay) doubt(statement *configStatement) {
 		if enclaveId, err := IdFromBytes(body.GetEnclaveId()); err == nil {
 			self.unrecorded.doubted[configIndexerKey{scope: body.GetScope(), enclaveId: enclaveId}] = true
 		}
+	case *protocol.RepoCreate:
+		self.doubtedRepos[configIdOrZero(body.GetRepoId())] = true
 	}
+}
+
+// Whether the statement, refused here, creates a repo that an earlier one was taken for without the base's word, and the
+// base says that this one did. The earlier one was refused then, and its repo leaves next and the state here.
+func (self *configRecordsReplay) takesBackRepo(next *configStateBuilder, statement *configStatement) bool {
+	if statement == nil {
+		return false
+	}
+	create, ok := statement.body.(*protocol.RepoCreate)
+	repoId := configIdOrZero(create.GetRepoId())
+	if !ok || !self.doubtedRepos[repoId] || self.evidence(statement) != configEvidenceTook {
+		return false
+	}
+	delete(self.doubtedRepos, repoId)
+	aclRows := aclRowsCopy(self.state.aclRows)
+	aclRows.Repos = slices.DeleteFunc(slices.Clone(aclRows.Repos), func(repo *protocol.AclRepo) bool { return bytes.Equal(repo.GetRepoId(), create.GetRepoId()) })
+	self.state = configCopyState(self.state)
+	self.state.aclRows = aclRows
+	next.setAclRows(aclRows)
+	return true
 }
 
 // Several of a statement's signers may meet a rule that reads the policy, and the row names one: the one the base's
@@ -314,7 +336,7 @@ func (self *configRecordsReplay) checkRows() error {
 	held := configGenesisCompileRows(self.state.genesis, self.state.genesisChain)
 	if self.state.base != nil {
 		held = configCompileLogRows(self.state.logRows())
-		held.Delegations = configKeptDelegationRows(held.Delegations, configRetentionPointAt(self.state.base, self.Header.GetFoldedThrough()))
+		held.Delegations = configKeptDelegationRows(held.Delegations, self.baseRetentionPoint())
 	}
 	// what was taken without the base's word may be missing there
 	held.Proposals = slices.DeleteFunc(held.Proposals, func(row *bridge.ProposalRow) bool {
@@ -348,6 +370,22 @@ func (self *configRecordsReplay) checkRows() error {
 	return configCompareAclPart(self.Folded.aclRows, aclRows, self.state.genesis)
 }
 
+// The retention point of the base being checked, for the state at its fold. The base before it gives that point
+// (foldRows): one in its tail where the fold didn't move, as after a changed setting, and else the newest here.
+func (self *configRecordsReplay) baseRetentionPoint() uint64 {
+	foldedThrough := self.Header.GetFoldedThrough()
+	for n := foldedThrough + 1; n < self.Base.n; n += 1 {
+		kept := self.entryAt(n)
+		if kept == nil {
+			break
+		}
+		if kept.entry.GetKind() == bridge.AuthEntryKindBase {
+			return foldedThrough + 1
+		}
+	}
+	return configRetentionPointAt(self.state.base, foldedThrough)
+}
+
 // The access rows that the log gives a base which folds through the state here, each person's own repos with the devices
 // consented for that person now.
 func (self *configRecordsReplay) keptAclRows() (*protocol.AclRows, error) {
@@ -358,7 +396,7 @@ func (self *configRecordsReplay) keptAclRows() (*protocol.AclRows, error) {
 	if err != nil {
 		return nil, err
 	}
-	kept := aclRowsCopy(configFoldedAclRows(self.state.aclRows, configRetentionPointAt(self.state.base, self.Header.GetFoldedThrough()), self.state.timeMs))
+	kept := aclRowsCopy(configFoldedAclRows(self.state.aclRows, self.baseRetentionPoint(), self.state.timeMs))
 	// the entries list them as they come (configAdvanceConsents), and a replay once, here
 	kept.Repos, _ = acl.listConsentedOwnerDevices(kept.GetRepos())
 	return kept, nil

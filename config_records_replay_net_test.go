@@ -113,7 +113,8 @@ func (self *testConfigNet) noteRowsByHand(entry *bridge.AuthEntry) {
 	}
 }
 
-// A base of the owner that folds through foldedThrough, over what an honest compile keeps of the access rows there.
+// A base of the owner that folds through foldedThrough, over what an honest compile keeps of the Delegations and the access
+// rows there.
 func (self *testConfigNet) foldKept(foldedThrough uint64) {
 	self.t.Helper()
 	folded := self.statesAt[foldedThrough]
@@ -122,6 +123,7 @@ func (self *testConfigNet) foldKept(foldedThrough uint64) {
 		self.t.Fatal(err)
 	}
 	rows := folded.Rows()
+	rows.Delegations = kept.Delegations
 	rows.Acl = testConfigMarshal(self.t, configFoldedAclRows(kept.AclStatements, 0, folded.timeMs))
 	verdict := self.pushBase(self.owner, rows, foldedThrough, self.log.State().Base().GetConfigVersion()+1, folded.threshold)
 	if !verdict.Accepted() {
