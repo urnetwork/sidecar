@@ -18,10 +18,14 @@
 //	          recorded DATA cap fits, which takes it over by the same hash among the hosts that fit, and nothing tells
 //	          the person of it; too_large, with its DSN, stands only when none fits (§14.5): none did as the send found
 //	          it, none records such a cap any more, or none sent it by the message's give-up time (§14.4's 5 days),
-//	          when the ordinary pick takes the entry again to end it
+//	          when the ordinary pick takes the entry again to end it. The message's other domains do not wait that long
+//	          for a host that is away: once they are due and those hosts have let their time pass, one whose cap does
+//	          not fit sends them, and leaves the domain as it stands (takesBeside)
 //	end       an entry past its send_before_ms is never sent: an automatic unsubscribe reply waits 7 days for a host,
 //	          then its decision fails and removes it (D-BW-9), which a device back after them would else race
-//	hold      a SmtpStatus hint on topic mail holds the whole queue until its retry_after_ms (SmtpStatusHold)
+//	hold      a SmtpStatus hint on topic mail holds the whole queue until its retry_after_ms (SmtpStatusHold). A hold
+//	          outlasts no message's give-up time (§14.4: held mail still ends at 5 days): once a RetryFirstTimeout a
+//	          held pass ends each entry past it with its DSN, nothing dialed, and removes what has ended
 //	remove    o/ goes once every domain's outcome is an end and the approval's retry window, its not_after, has
 //	          passed (§15.7, D-MCP-11); or/ stays its 30 days
 //	holder    on Community, where another device holds the member's store (D-SMTP-24; owner decision 816), the mailbox is
@@ -252,8 +256,10 @@ type SmtpOutboxPass struct {
 	Refused int
 	// o/ entries removed: every outcome an end, past the approval's window.
 	Removed int
-	// The queue was held for this whole pass.
+	// The queue was held for this whole pass, which sent nothing.
 	Held bool
+	// Entries a held pass ended with their DSNs, past their give-up time.
+	Ended int
 	// The holder of the mailbox's store was away: only the entries this host's write queue holds were read.
 	Away bool
 	// The mailbox was read-only for this whole pass, its hosted store in a grace (the file header's grace row).
@@ -276,6 +282,8 @@ type SmtpOutboxRunner struct {
 
 	// one pass at a time
 	passLock sync.Mutex
+	// under passLock: from when a held pass looks for entries past their give-up time again
+	heldEndTime time.Time
 }
 
 // A runner over args, whose Sender, Mailbox, MemberDeviceKey, Consented and Settings must be set.
@@ -333,11 +341,16 @@ func smtpOutcomesEnded(outcomes []*SmtpDomainOutcome, domainCount int) bool {
 func smtpCapDeferredByteCount(outcomes []*SmtpDomainOutcome) uint64 {
 	byteCount := uint64(0)
 	for _, outcome := range outcomes {
-		if outcome.Outcome == SmtpOutcomeDeferred && outcome.CapByteCount == 0 {
+		if smtpCapDeferred(outcome) {
 			byteCount = max(byteCount, outcome.ByteCount)
 		}
 	}
 	return byteCount
+}
+
+// Whether outcome leaves its domain to a host whose cap fits: deferred with its bytes and no cap.
+func smtpCapDeferred(outcome *SmtpDomainOutcome) bool {
+	return outcome.Outcome == SmtpOutcomeDeferred && outcome.CapByteCount == 0 && outcome.ByteCount != 0
 }
 
 // The hosts of records whose recorded DATA cap fits byteCount, this one left out: its own cap is OwnCap's to say.
@@ -397,7 +410,7 @@ func (self *SmtpOutboxRunner) takes(message *SmtpOutboundMessage, outcomes []*Sm
 			}
 			candidates = fitting
 		} else if len(fitting) != 0 {
-			return false
+			return self.takesBeside(message, outcomes, records, fitting, now)
 		}
 		// no host records a cap that fits any more, a device removed or measured anew: the ordinary pick takes the
 		// entry, whose send ends the domain as too_large
@@ -409,6 +422,43 @@ func (self *SmtpOutboxRunner) takes(message *SmtpOutboundMessage, outcomes []*Sm
 	}
 	// the pick never started: another host takes over once it has been silent that long
 	return !now.Before(smtpOutboxSilentSince(message, outcomes).Add(self.settings.OutboxTakeoverTimeout))
+}
+
+// Whether this host, whose cap does not fit a domain of the entry that waits for one of fitting, takes the entry for its
+// other domains. Each host of fitting comes before it, the pick as they are due and any other OutboxTakeoverTimeout after,
+// and among the hosts that do not fit the hash picks the first one again.
+func (self *SmtpOutboxRunner) takesBeside(message *SmtpOutboundMessage, outcomes []*SmtpDomainOutcome, records map[Id]*SmtpProverRecord, fitting map[Id]*SmtpProverRecord, now time.Time) bool {
+	due := time.Time{}
+	for _, outcome := range outcomes {
+		dueTime := outcome.UpdateTime
+		switch {
+		case outcome.Outcome == SmtpOutcomeQueued:
+		case outcome.Outcome == SmtpOutcomeDeferred && !smtpCapDeferred(outcome):
+			dueTime = dueTime.Add(outcome.RetryAfter)
+		default:
+			continue
+		}
+		if due.IsZero() || dueTime.Before(due) {
+			due = dueTime
+		}
+	}
+	if due.IsZero() {
+		return false
+	}
+	wait := self.settings.OutboxTakeoverTimeout
+	if 1 < len(fitting) {
+		wait += self.settings.OutboxTakeoverTimeout
+	}
+	others := map[Id]*SmtpProverRecord{}
+	for sidecarId, record := range records {
+		if fitting[sidecarId] == nil {
+			others[sidecarId] = record
+		}
+	}
+	if picked, ok := smtpRendezvousHost(message.EffectKey, others); ok && picked != self.args.SidecarId {
+		wait += self.settings.OutboxTakeoverTimeout
+	}
+	return !now.Before(due.Add(wait))
 }
 
 // The send's leavesTooLarge over records: whether a domain of byteCount, past this host's DATA cap, goes to another
@@ -442,7 +492,11 @@ func (self *SmtpOutboxRunner) RunOnce(ctx context.Context) (*SmtpOutboxPass, err
 	if self.args.Hold != nil {
 		if held, _ := self.args.Hold.Held(); held {
 			pass.Held = true
-			return pass, nil
+			now := self.clock.Now()
+			if now.Before(self.heldEndTime) {
+				return pass, nil
+			}
+			self.heldEndTime = now.Add(self.settings.RetryFirstTimeout)
 		}
 	}
 	if self.args.Waits != nil && self.args.Waits() {
@@ -523,6 +577,18 @@ func (self *SmtpOutboxRunner) passEntry(ctx context.Context, effectKey []byte, r
 	}
 	now := self.clock.Now()
 	domainCount := smtpDomainCount(message.Recipients)
+	if domainCount == 0 {
+		// no recipient a transaction carries: the person is told of each before the entry goes, never after
+		if pass.Away || !self.takes(message, outcomes, records, now) || !self.args.Sender.endUnsendable(ctx, message) {
+			pass.Left += 1
+			return nil
+		}
+		if err := self.args.Mailbox.RemoveOutbox(ctx, effectKey); err != nil {
+			return err
+		}
+		pass.Removed += 1
+		return nil
+	}
 	if smtpOutcomesEnded(outcomes, domainCount) {
 		if message.ApprovalNotAfter.IsZero() || !now.Before(message.ApprovalNotAfter) {
 			removed, err := self.removeCompleted(ctx, file, message.SendId, domainCount)
@@ -537,6 +603,10 @@ func (self *SmtpOutboxRunner) passEntry(ctx context.Context, effectKey []byte, r
 	}
 	if !message.SendBefore.IsZero() && !now.Before(message.SendBefore) {
 		// the file header's end row
+		pass.Left += 1
+		return nil
+	}
+	if pass.Held && !self.pastGiveUp(message, now) {
 		pass.Left += 1
 		return nil
 	}
@@ -563,6 +633,7 @@ func (self *SmtpOutboxRunner) passEntry(ctx context.Context, effectKey []byte, r
 		}}
 	}
 	message.leavesTooLarge = self.leavesTooLarge(message, records)
+	message.givenUp = pass.Held
 	_, err = self.args.Sender.sendClaimed(ctx, message, verified.signedBody, claim)
 	if err != nil && claim != nil && own && SmtpMailboxHolderAway(err) {
 		// the holder went away since the listing: this host's own entry goes as it does while the holder is away
@@ -573,6 +644,10 @@ func (self *SmtpOutboxRunner) passEntry(ctx context.Context, effectKey []byte, r
 			self.log.Infof("[smtp]outbox %s: not sent: %v\n", hex.EncodeToString(effectKey), err)
 		}
 		pass.Left += 1
+		return nil
+	}
+	if pass.Held {
+		pass.Ended += 1
 		return nil
 	}
 	pass.Sent += 1

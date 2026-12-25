@@ -268,6 +268,18 @@ type MailForwardSettings struct {
 	// How many wrong codes a pending address takes before its code is spent and another must be sent: 5, so a guesser
 	// reaches at most 5 of the 10^6 codes a code sent.
 	CodeAttemptMaxCount int
+	// How long after a forward or a relay that could not be decided it is tried again (mail_forward_due.go): 1 minute, a
+	// failed read's usual end, doubling up to DueRetryMaxInterval.
+	DueRetryInterval time.Duration
+	// The longest wait between two tries: 4 h, as §14.4's sending waits.
+	DueRetryMaxInterval time.Duration
+	// How long a message stays due: §14.4's 5 days, past which its forward would be news to nobody.
+	DueLifetime time.Duration
+	// How long a message due that the mailbox does not hold stays so: 1 h, longer than a push takes. Its deposit stands
+	// if the push never committed, and is noted again with it.
+	DueAbsentTimeout time.Duration
+	// The most failed tries of one component pass: 16, so an outage that fails them all costs a pass 16 reads.
+	DueFailureMaxCount int
 }
 
 // The one default.
@@ -276,12 +288,19 @@ func DefaultMailForwardSettings() *MailForwardSettings {
 		CodeDigitCount:      6,
 		CodeLifetime:        time.Hour,
 		CodeAttemptMaxCount: 5,
+		DueRetryInterval:    time.Minute,
+		DueRetryMaxInterval: 4 * time.Hour,
+		DueLifetime:         5 * 24 * time.Hour,
+		DueAbsentTimeout:    time.Hour,
+		DueFailureMaxCount:  16,
 	}
 }
 
-// Whether every value is in range: a code of 4 to 9 digits, which a uint32 holds.
+// Whether every value is in range: a code of 4 to 9 digits, which a uint32 holds, and a retry within its bounds.
 func (self *MailForwardSettings) valid() bool {
-	return self != nil && 4 <= self.CodeDigitCount && self.CodeDigitCount <= 9 && 0 < self.CodeLifetime && 0 < self.CodeAttemptMaxCount
+	return self != nil && 4 <= self.CodeDigitCount && self.CodeDigitCount <= 9 && 0 < self.CodeLifetime && 0 < self.CodeAttemptMaxCount &&
+		0 < self.DueRetryInterval && self.DueRetryInterval <= self.DueRetryMaxInterval && self.DueRetryMaxInterval < self.DueLifetime &&
+		0 < self.DueAbsentTimeout && 0 < self.DueFailureMaxCount
 }
 
 // The receiver's wakes for the closed apps of the devices paired with it (mail_remote_wake.go; QD-1684). Every value

@@ -305,6 +305,42 @@ func TestGkmRecoveryCreationFormChecksItsOwnSignerAndPin(t *testing.T) {
 	}
 }
 
+// A device that recovers by code and that another device admitted meanwhile: the anchor runs on its member's own wrap as
+// for one a recovery key admitted, and from there on it is a device as any other. It commits nothing itself, since a
+// self-join is a recovery key's device's alone; a leaf adds it once its KeyPackages are up. Another member's device
+// anchors on no code of this member's.
+func TestARecoveringDeviceAnotherAdmittedAnchorsAndIsAdded(t *testing.T) {
+	other := newGkmRecoveryWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	other.r.row.AdmissionSigners = [][]byte{other.a.id.Bytes()}
+	other.r.row.MemberId = other.memberId.Bytes()
+	other.stateFor()
+	if err := other.r.client.AnchorRecovery(other.ctx, other.args()); !errors.Is(err, sidecar.ErrGkmWait) || len(other.anchored) != 0 {
+		t.Fatalf("another member's device: %v", err)
+	}
+
+	world := newGkmRecoveryWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	r := world.r
+	r.row.AdmissionSigners = [][]byte{world.a.id.Bytes()}
+	view := world.stateFor()
+	if err := r.client.AnchorRecovery(world.ctx, world.args()); err != nil {
+		t.Fatalf("the anchor of a device another admitted: %v", err)
+	}
+	if len(world.anchored) != 1 || !bytes.Equal(world.anchored[0].Commitment(), world.storedGeneration(view, 2).Rotate.GetCommitment()) {
+		t.Fatal("the anchor was not given the config group's newest key")
+	}
+	progress, err := r.client.RunRecovery(world.ctx, world.args())
+	if err != nil || len(progress) != 0 || slices.Contains(world.store.callsOf("r"), "CommitEpoch") {
+		t.Fatalf("the pass: %v %v, calls %v", progress, err, world.store.callsOf("r"))
+	}
+	world.store.publishKeyPackages(r.gkmWorldDevice, 1, false)
+	if err := world.flows[world.a].client.RunPending(world.ctx, world.repoId); err != nil {
+		t.Fatal(err)
+	}
+	if labels := world.rosterLabels(world.engineGroup(world.a)); !slices.Contains(labels, "r") {
+		t.Errorf("the tree after a leaf's next commit: %v", labels)
+	}
+}
+
 // TestARecoverySelfJoinCarriesNoGenWrapOverLostLeaves, the clean half (DESIGN-DETAILS 6.6): with every leaf a key
 // holder at the recovered device's state, its self-join carries the newest generation with its GenWrap, as a resync
 // does, with no other leaf online; every other leaf then adopts it.

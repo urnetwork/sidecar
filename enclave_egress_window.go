@@ -97,7 +97,9 @@ func (self *EnclaveEgressWindow) run(ctx context.Context) {
 	for ctx.Err() == nil {
 		link, err := self.links.OpenLink(ctx, &SidecarEgressLinkArgs{}, self.receive)
 		if err != nil {
-			self.log.V(1).Infof("[enclave]no link to a public exit opened: %v", err)
+			if self.log.V(1).Enabled() {
+				self.log.Infof("[enclave]no link to a public exit opened: %v", err)
+			}
 		} else {
 			self.hold(ctx, link)
 		}

@@ -457,13 +457,14 @@ func TestHarnessDeadlineLaterItemIsReviewed(t *testing.T) {
 	for _, each := range []struct {
 		name, file, reply string
 		spent, asked      int
-		ahead, kept       bool
+		ahead, kept, late bool
 		detail            string
 	}{
 		{name: "passed", file: "out.json", reply: pass, asked: 1, kept: true},
 		{name: "failed", file: "out.json", reply: fail, asked: 1, detail: harnessLaterReviewFailed},
 		{name: "malformed twice", file: "out.json", reply: "yes", asked: 2, detail: harnessLaterReviewNone},
 		{name: "no check left", file: "out.json", reply: pass, spent: 1, detail: harnessLaterReviewSpent},
+		{name: "passed after the deadline", file: "out.json", reply: pass, asked: 1, late: true, detail: "The deadline has passed."},
 		{name: "beside the first pass", file: "extra.json", reply: fail, kept: true},
 		{name: "before the prompt's own delivery", file: "out.json", reply: fail, ahead: true, kept: true},
 	} {
@@ -491,6 +492,9 @@ func TestHarnessDeadlineLaterItemIsReviewed(t *testing.T) {
 		budget := &harnessReviewBudget{checks: 1 + each.spent, cost: 40}
 		agent.reviewer = &harnessDeliveryReviewer{agent: agent, model: selection, budget: budget, dispatch: func(ctx context.Context, request *InferRequest, expected *InferCatalogResolution, receive func(*InferEvent)) error {
 			asked = append(asked, request.Messages[1].Text())
+			if each.late {
+				world.clock.Advance(3 * time.Hour)
+			}
 			receive(&InferEvent{Kind: InferEventText, Text: each.reply})
 			receive(&InferEvent{Kind: InferEventUsage, Usage: &InferUsage{}})
 			receive(&InferEvent{Kind: InferEventEnd})

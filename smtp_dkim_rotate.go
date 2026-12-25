@@ -25,6 +25,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -144,9 +145,21 @@ func (self *SmtpDkimKeys) sendPendingWithPublishLock(ctx context.Context, record
 	return record, nil
 }
 
-// Sends the retire of each record, which are all written retiring already, under publishLock, and
-// writes them retired on the answer.
+// Sends the retire of each record, which are all written retiring already, under publishLock, at most
+// DkimRetireMaxCount a call, and writes a call's records retired on its answer. A failed call ends it, with
+// what it and the calls after it name left retiring: a device away while more burners burned than one call
+// takes retires them all, where one call past the server's bound would be refused every time.
 func (self *SmtpDkimKeys) sendRetireWithPublishLock(ctx context.Context, retiring []*smtpDkimRecord, now time.Time) error {
+	for batch := range slices.Chunk(retiring, max(1, self.settings.DkimRetireMaxCount)) {
+		if err := self.sendRetireBatchWithPublishLock(ctx, batch, now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// One call of sendRetireWithPublishLock.
+func (self *SmtpDkimKeys) sendRetireBatchWithPublishLock(ctx context.Context, retiring []*smtpDkimRecord, now time.Time) error {
 	args := &SmtpDkimKeysArgs{}
 	for _, record := range retiring {
 		args.Retire = append(args.Retire, &SmtpDkimKeyRetire{Selector: record.Selector, Domain: record.Domain})

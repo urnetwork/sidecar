@@ -136,7 +136,9 @@ type mcpBridgeRuleOut struct {
 	// active, pending, void or withdrawn.
 	State    string   `json:"state"`
 	Prefixes []string `json:"prefixes,omitempty"`
-	Ports    []string `json:"ports,omitempty"`
+	// The prefix of the block that reaches a remapped route's subnet, host bits kept; empty for any other rule.
+	Exposed string   `json:"exposed,omitempty"`
+	Ports   []string `json:"ports,omitempty"`
 	// A standing grant covers it, with no approval.
 	Standing bool `json:"standing,omitempty"`
 	// When a map ends, RFC 3339; empty for none.
@@ -328,7 +330,7 @@ func addBridgeTools(catalog *McpCatalog, bridges func() McpBridges) {
 			for _, rule := range list.Rules {
 				out.Rules = append(out.Rules, &mcpBridgeRuleOut{
 					RuleId: rule.RuleId, Kind: rule.Kind, Owner: rule.Owner.String(), Own: rule.Own, State: rule.State,
-					Prefixes: rule.Prefixes, Ports: rule.Ports, Standing: rule.Standing, Expires: mcpBridgeTimeText(rule.ExpiresMs),
+					Prefixes: rule.Prefixes, Exposed: rule.Exposed, Ports: rule.Ports, Standing: rule.Standing, Expires: mcpBridgeTimeText(rule.ExpiresMs),
 				})
 			}
 		}

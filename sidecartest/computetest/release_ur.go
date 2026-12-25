@@ -61,7 +61,7 @@ const (
 	fakeReleaseRegionMagic = "ur computetest release region 01"
 	// The region: the magic, eight bytes of length and the JSON, zeros after it. Room for a featured list of every
 	// reserved name.
-	fakeReleaseRegionByteCount = 1 << 20
+	fakeReleaseRegionByteCount = 1024 * 1024
 )
 
 // The region's JSON, which the overlay's own type repeats.

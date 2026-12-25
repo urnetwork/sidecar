@@ -49,3 +49,23 @@ func TestHarnessShowMasksRedactedValues(t *testing.T) {
 		t.Fatalf("an item that cannot be checked reads %+v", reply.Nodes[1])
 	}
 }
+
+// `ur harness show` asks this device's mailbox whether the mail a call read still stands, so that an erased message is
+// shown erased.
+func TestHarnessShowAsksWhetherMailStands(t *testing.T) {
+	core := testComputeSidecar()
+	if args := core.harnessShowRebuildArgs(nil, NewId(), &SessionRunView{}, &SessionReadCall{}); args.Mail != nil {
+		t.Fatal("a Sidecar with no mail tools asks for mail")
+	}
+	core.compute.Store(newSidecarComputeComponents(core, []*sidecarComputeRegistration{
+		newSidecarComputeRegistration(harnessMailComponentName, newSidecarHarnessMailTools, nil),
+	}))
+	tools, err := core.HarnessMailTools()
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := core.harnessShowRebuildArgs(nil, NewId(), &SessionRunView{}, &SessionReadCall{})
+	if presence, ok := args.Mail.(*HarnessMailPresence); !ok || presence.tools != tools || args.OtherRun == nil {
+		t.Fatalf("the rebuild asks %T", args.Mail)
+	}
+}

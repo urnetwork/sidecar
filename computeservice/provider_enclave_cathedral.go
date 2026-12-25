@@ -34,7 +34,8 @@
 //	            is lost (§11.11). A word the table does not hold is an error, never a state guessed
 //	delete      DELETE /v1/sandboxes/{id} under an idempotency key of its own; a room already gone (404) is deleted
 //	list        GET /v1/sandboxes, every room of the account, which the orchestrator's reconciliation pages on where
-//	            URnetwork made no such room (§10.5): on a shared guest an unknown room is a co-tenant
+//	            URnetwork made no such room (§10.5; enclave_lost_rooms.go): on a shared guest an unknown room is a
+//	            co-tenant. A list that says it goes on, or holds no rooms' field at all, is refused as half a list
 //	payment     the account key's USD at launch, gamma later (Q-CATH-5): the deployment's payment setup, as every
 //	            adapter's; an operator pays when the low-balance page fires (QD-1637). Cathedral documents no balance
 //	            route the adapter reads, so Balance refuses, naming that, until one is
@@ -624,10 +625,15 @@ func (self *CathedralEnclaveProvider) ListVms(ctx context.Context) ([]*ComputeVm
 		return nil, self.statusError(http.MethodGet, computeCathedralSandboxesPath, status, answer)
 	}
 	listed := &struct {
-		Data []*computeCathedralRoom `json:"data"`
+		Data    []*computeCathedralRoom `json:"data"`
+		HasMore bool                    `json:"has_more"`
 	}{}
 	if err := json.Unmarshal(answer, listed); err != nil {
 		return nil, fmt.Errorf("%w: a list that does not parse", ErrCathedralAnswer)
+	}
+	if listed.Data == nil || listed.HasMore {
+		// a room's absence from the list settles a lost create, so half a list is none
+		return nil, fmt.Errorf("%w: a list that is not whole", ErrCathedralAnswer)
 	}
 	vms := []*ComputeVm{}
 	readTime := self.now()
