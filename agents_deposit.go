@@ -175,11 +175,12 @@ func (self *AgentsClient) IngestDeposits(ctx context.Context, args *AgentIngestA
 	if err != nil {
 		return nil, err
 	}
-	repoIds, err := self.ingestRepos(ctx, place, args, self.cardReader(ctx, place))
-	if err != nil {
-		return nil, err
+	repoIds, readErr := self.ingestRepos(ctx, place, args, self.cardReader(ctx, place))
+	result, err := self.ingestAll(ctx, place, repoIds)
+	if err == nil {
+		err = readErr
 	}
-	return self.ingestAll(ctx, place, repoIds)
+	return result, err
 }
 
 // IngestDeposits of repoIds.
@@ -195,7 +196,8 @@ func (self *AgentsClient) ingestAll(ctx context.Context, place *agentsPlace, rep
 	return result, firstErr
 }
 
-// The repos args names that this sidecar ingests, each card as the pass's reader answers it: see IngestDeposits.
+// The repos args names that this sidecar ingests, each card as the pass's reader answers it: see IngestDeposits. With the
+// first failure, those whose cards could be read: one agent's unread card holds up no other agent's deposits.
 func (self *AgentsClient) ingestRepos(ctx context.Context, place *agentsPlace, args *AgentIngestArgs,
 	readCard func(name AgentName) (*AgentCardRead, error)) ([]Id, error) {
 	untagged := place.authority.UntaggedConsented(place.sidecarId, place.memberId)
@@ -212,10 +214,14 @@ func (self *AgentsClient) ingestRepos(ctx context.Context, place *agentsPlace, a
 		}
 		repoIds = append(repoIds, repoId)
 	}
+	var firstErr error
 	for _, name := range args.Agents {
 		read, err := readCard(name)
 		if err != nil {
-			return nil, err
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
 		}
 		if read.Card == nil || read.Card.Person() || (read.Card.SidecarId != place.sidecarId && !untagged) {
 			continue
@@ -223,17 +229,23 @@ func (self *AgentsClient) ingestRepos(ctx context.Context, place *agentsPlace, a
 		add(read.Card)
 	}
 	if args.Me && untagged {
-		views, _, err := self.cardsRead(ctx, place, false, readCard)
-		if err != nil {
-			return nil, err
-		}
+		views, left, err := self.cardsRead(ctx, place, false, readCard)
+		found := false
 		for _, view := range views {
 			if view.Card.Person() {
+				found = true
 				add(view.Card)
 			}
 		}
+		if err == nil && !found {
+			// the list went on without a card that may be the person's
+			err = left.unread()
+		}
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
 	}
-	return repoIds, nil
+	return repoIds, firstErr
 }
 
 // One repo's depositors, each one's standing deposits ingested and its settled ones consumed, at most
@@ -627,14 +639,15 @@ func (self *AgentDepositWatch) pass() (*AgentIngestResult, error) {
 	if self.args.AgentsNow != nil {
 		ingest.Agents = slices.Concat(ingest.Agents, self.args.AgentsNow())
 	}
-	repoIds, err := self.client.ingestRepos(self.ctx, place, &ingest, self.cards.cardReader(self.ctx, place))
-	if err != nil {
-		return nil, err
-	}
+	repoIds, readErr := self.client.ingestRepos(self.ctx, place, &ingest, self.cards.cardReader(self.ctx, place))
 	for _, repoId := range repoIds {
 		self.lease(repoId)
 	}
-	return self.client.ingestAll(self.ctx, place, repoIds)
+	result, err := self.client.ingestAll(self.ctx, place, repoIds)
+	if err == nil {
+		err = readErr
+	}
+	return result, err
 }
 
 // Leases repoId whole, every ref, once: a deposit ref's change signals the watch.
