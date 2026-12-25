@@ -293,7 +293,12 @@ func TestSearchReportLoopBalancesTheDayBefore(t *testing.T) {
 	check("with the day unread", true, day)
 	signer.dayErr = nil
 	check("at the next pull", false, day)
+	unbalanced("before a second read", 0)
+	check("within the minute", false)
+	fixture.clock.Advance(admission.settings.ReconcileConfirmInterval)
+	check("a minute later", false, day)
 	unbalanced("with an answer that has yet to reach the signer", 1)
+	fixture.clock.Advance(admission.settings.ReconcileConfirmInterval)
 	check("within the hour", false)
 	signer.day.AttributedCount, signer.day.AttributedValue = 1, 10_000
 	fixture.clock.Advance(admission.settings.ReconcileRepeatInterval)
@@ -308,17 +313,76 @@ func TestSearchReportLoopBalancesTheDayBefore(t *testing.T) {
 	check("with no charges to read", false)
 }
 
-// A day is balanced within the day after it, while its charges still live.
+// The signer counts an answer the moment the broker sends it, and compute_settle writes its charge seconds later, so a
+// day read in between, as the first read after an outage is, pages nobody; nor does one whose totals still move. A gap
+// that two reads a minute apart find alike pages once, and a new day's first read confirms nothing of the day before's.
+func TestSearchReportLoopTellsOfNoGapWhileChargesAreBooked(t *testing.T) {
+	fixture := newComputeSearchFixture(t, nil)
+	admission := fixture.admission()
+	signer := &testDaySigner{fakeSearchSigner: fixture.signer, day: &protocol.SearchSignerDay{
+		SettledCount: 3, SettledValue: 30_000, AttributedCount: 3, AttributedValue: 30_000,
+	}}
+	admission.signer = signer
+	charges := &fakeReconcileCharges{}
+	admission.engine.deps.testSearch.charges = charges
+	loop := admission.Reports()
+	fixture.clock.AdvanceTo(fixture.clock.Now().UTC().Truncate(24 * time.Hour).Add(28 * time.Hour))
+	confirm := admission.settings.ReconcileConfirmInterval
+	for _, step := range []struct {
+		when string
+		// what passes before the read, and the charges it finds
+		wait    time.Duration
+		charged int64
+		// the read tells of the day, whose gauge then reads unbalanced and whose gaps so far are pages
+		told       bool
+		unbalanced float64
+		pages      float64
+	}{
+		{when: "right after the outage's reports were answered", charged: 0},
+		{when: "with one charge written", wait: confirm, charged: 1},
+		{when: "with each charge written", wait: confirm, charged: 3, told: true},
+		{when: "an hour later, with a charge gone", wait: admission.settings.ReconcileRepeatInterval, charged: 2},
+		{when: "with the charge still gone", wait: confirm, charged: 2, told: true, unbalanced: 1, pages: 1},
+		{when: "an hour later, with another gone", wait: admission.settings.ReconcileRepeatInterval, charged: 1, unbalanced: 1, pages: 1},
+		{when: "at the next day's first read, with the same totals", wait: 24 * time.Hour, charged: 1, unbalanced: 1, pages: 1},
+		{when: "at the next day's second", wait: confirm, charged: 1, told: true, unbalanced: 1, pages: 2},
+	} {
+		fixture.clock.Advance(step.wait)
+		charges.day = &ComputeSearchChargeDay{Count: step.charged, CostNanoUsd: step.charged * 10_000_000, AmountNanoUsd: step.charged * 12_000_000}
+		signer.asked = nil
+		if err := loop.pass(t.Context()); err != nil {
+			t.Fatalf("%s: %v", step.when, err)
+		}
+		if len(signer.asked) != 1 {
+			t.Fatalf("%s the broker read %v", step.when, signer.asked)
+		}
+		if told := loop.balance.unconfirmed == nil; told != step.told {
+			t.Errorf("%s the day was told %t, want %t", step.when, told, step.told)
+		}
+		if unbalanced := fixture.metrics.Value("urnetwork_compute_search_day_unbalanced"); unbalanced != step.unbalanced {
+			t.Errorf("%s the day's gauge reads %v, want %v", step.when, unbalanced, step.unbalanced)
+		}
+		if pages := fixture.metrics.Value("urnetwork_compute_alarms_total", ComputeAlarmSearchDayGap); pages != step.pages {
+			t.Errorf("%s %v gaps were paged, want %v", step.when, pages, step.pages)
+		}
+	}
+}
+
+// A day is balanced within the day after it, while its charges still live, and a gap confirmed before its next read.
 func TestSearchReconcileSettingsRefuse(t *testing.T) {
 	for _, change := range []func(settings *ComputeSearchSettings){
 		func(settings *ComputeSearchSettings) { settings.ReconcileAfterDay = -time.Second },
 		func(settings *ComputeSearchSettings) { settings.ReconcileAfterDay = 24 * time.Hour },
 		func(settings *ComputeSearchSettings) { settings.ReconcileRepeatInterval = 0 },
+		func(settings *ComputeSearchSettings) { settings.ReconcileConfirmInterval = 0 },
+		func(settings *ComputeSearchSettings) {
+			settings.ReconcileConfirmInterval = settings.ReconcileRepeatInterval + time.Second
+		},
 	} {
 		settings := DefaultComputeSearchSettings()
 		change(settings)
 		if settings.Validate() == nil {
-			t.Fatalf("%s after the day and every %s validate", settings.ReconcileAfterDay, settings.ReconcileRepeatInterval)
+			t.Fatalf("%s after the day, every %s and confirmed after %s validate", settings.ReconcileAfterDay, settings.ReconcileRepeatInterval, settings.ReconcileConfirmInterval)
 		}
 	}
 }

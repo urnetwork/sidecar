@@ -18,6 +18,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -31,11 +32,18 @@ type osKeyStoreArgs struct {
 	AccessGroup string
 	// A headless Linux keeps U in a 0600 key file when no Secret Service answers. False: the pass only (§5.9).
 	KeyFileFallback bool
+	// The instance's state, which on Linux says whether a store wraps U already, so the daemon keeps to that one
+	// (keychain_choice.go). Nil for a caller with items of its own.
+	Backend sidecar.SidecarStoreBackend
+	// The most connecting to Linux's Secret Service, and each read, write or delete there, may take: urSettings'
+	// KeyStoreOperationTimeout.
+	OperationTimeout time.Duration
 	// Nil: no logging. Never stdout.
 	Log sidecar.Logger
 }
 
-// Which store wraps U, which `ur status` names, warning for a key file (§5.9).
+// Which store wraps U, which `ur status` names, warning for a key file (§5.9). keychain_choice.go adds the one that cannot
+// be told.
 type osKeyStoreKind string
 
 const (

@@ -47,7 +47,10 @@ func (self *EnclaveProvisioner) bindLifecycle() {
 	next := keeper.StartNext
 	lifecycle.Keeper = &keeper
 	self.revoke = prior.Revoke
-	lifecycle.finish, lifecycle.revokeEnded = self.finish, self.revokeEnded
+	lifecycle.finish, lifecycle.revokeEnded, lifecycle.revokeRemoved = self.finish, self.revokeEnded, self.revokeRemoved
+	if self.recorder != nil {
+		lifecycle.recordRemoval = self.recordRemoval
+	}
 	keeper.StartNext = func(ctx context.Context, target EnclaveLifecycleTarget, makeBeforeBreak bool) error {
 		provider, err := self.controlProvider(ctx, target)
 		if err != nil {

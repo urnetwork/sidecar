@@ -56,7 +56,7 @@ func (self *testMcpEnclaveScene) requireState(label string, ref EnclaveIncarnati
 }
 
 // §51.6: the born incarnation is the network's first device, so it reports itself running, once its room took its B.
-// Such an enclave once timed out in attesting and was removed.
+// One that does not times out in attesting and is removed.
 func TestMcpEnclaveBornReportsItself(t *testing.T) {
 	scene, _ := newTestMcpEnclaveAgentScene(t)
 	record := scene.born()
@@ -203,7 +203,7 @@ func TestMcpEnclaveReportsItsSuccessor(t *testing.T) {
 
 // §51.6: the report that ends a replacement answers for it. While the predecessor cannot be removed, as beside its
 // interval meter's lease, or after a person attached, the answer is no success, and the running incarnation's repeat
-// finishes it. A repeat once ended the replacement never, and the network ran and paid for both.
+// finishes it. A repeat that does not would leave the network running, and paying for, both.
 func TestMcpEnclaveSuccessorsReportEndsTheReplacement(t *testing.T) {
 	for _, attached := range []bool{false, true} {
 		scene, _ := newTestMcpEnclaveAgentScene(t)

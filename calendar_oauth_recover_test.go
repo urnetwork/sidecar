@@ -306,6 +306,7 @@ func testCalendarGoogleOccurrence(t *testing.T, id string, allDay bool) {
 	}
 }
 
+// One occurrence of a series on Google, by the id the series has there.
 func TestCalendarGoogleOccurrence(t *testing.T) {
 	testCalendarGoogleOccurrence(t, "standup00001", false)
 }

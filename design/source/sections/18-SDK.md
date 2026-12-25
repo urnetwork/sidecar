@@ -260,6 +260,8 @@ func (self *Sidecar) SignEdgeLogin(origin string, nonceBase64 string, callback S
 	// the app's UI; an unconfirmed call signs nothing (owner decision 489)
 func (self *Sidecar) CheckClock() // never blocks; at the app's foreground and at a clock change, the core's check
 	// ends the role's streams whose grants lapsed while the device slept (§13.17, §17.8; owner decision 803)
+func (self *Sidecar) DeviceClock() (string, error) // whether this device's clock is wrong, by how much, and the text
+	// (urnetwork/localizations' key) to show in place of "can't reach" or of a write that waits (DESIGN-MCP.md 51.27)
 func (self *Sidecar) GetSidecarId() *Id
 func (self *Sidecar) GetEvs() *SidecarEvs   // nil unless registered
 func (self *Sidecar) Storage() *SidecarStorage // nil unless evs is registered: where this network's store lives, its
@@ -483,6 +485,11 @@ type SidecarStorageStatus struct { // json in the C ABI and js; §5.4's SidecarS
 	QueuedByteCount    int64
 	LeftCount          int32  // changes made for a store that left this device, which the storage it uses now
 	                          // does not hold; ExportLeft writes them out
+	RefusedCount       int32  // §5.4's Refused: queued files and messages that ended refused in the last 7 days with
+	                          // nobody waiting for the answer; the newest's repo, path ("": a message) and code follow
+	RefusedRepo        string
+	RefusedPath        string
+	RefusedCode        string
 	MigrationPending   bool   // the bar: local content outside the network's current store that this device holds,
 	                          // or whose holder it drives
 	MigrationCount     int32

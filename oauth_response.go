@@ -11,8 +11,9 @@
 //	         unsupported_content
 //	masked   each of the definition's masked members, at any depth and in any case, its whole value, as [credential
 //	         removed]; and in every string, member name and header the daemon's credentials in any form they match, the
-//	         call's own token among them, and whatever the record's redaction patterns take for a token, percent-encoded
-//	         forms too. A body that is not JSON loses the masked members it writes as JSON does
+//	         call's own token among them, and whatever the record's redaction patterns take for a token. A string that
+//	         holds one of the credentials only once it is percent-decoded, however often it was encoded and whatever else
+//	         stands in it, goes whole. A body that is not JSON loses the masked members it writes as JSON does
 //	never    any other header, so no token, Authorization, WWW-Authenticate or Set-Cookie; a redirect's path or query
 //	write    its status, ETag and the body's top-level id and etag alone, each a printable token with no space of at most
 //	         WriteValueMaxByteCount, else left out; the body past its bound or unreadable gives its status alone
@@ -32,9 +33,9 @@ import (
 	"io"
 	"mime"
 	"net/http"
-	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -101,18 +102,33 @@ func (self *serviceMask) holds(text []byte) bool {
 	return false
 }
 
-// Masks every credential and token form in text: all of it where one shows only once it is percent-decoded.
-func (self *serviceMask) text(text string) string {
-	if strings.Contains(text, "%") {
-		if decoded, err := url.PathUnescape(text); err == nil && decoded != text && self.holds([]byte(decoded)) && !self.holds([]byte(text)) {
-			return ServiceCredentialRemoved
+// text with every percent-encoded byte decoded, one whose decoding makes another among them, and each % that encodes
+// nothing left as it stands.
+func servicePercentDecoded(text []byte) []byte {
+	decoded := make([]byte, 0, len(text))
+	for _, b := range text {
+		decoded = append(decoded, b)
+		for 3 <= len(decoded) && decoded[len(decoded)-3] == '%' {
+			value, err := strconv.ParseUint(string(decoded[len(decoded)-2:]), 16, 8)
+			if err != nil {
+				break
+			}
+			decoded = append(decoded[:len(decoded)-3], byte(value))
 		}
 	}
+	return decoded
+}
+
+// Masks every credential and token form in text: all of it where a credential shows only once it is percent-decoded.
+func (self *serviceMask) text(text string) string {
 	masked := []byte(text)
 	for _, form := range self.forms {
 		if bytes.Contains(masked, form) {
 			masked = bytes.ReplaceAll(masked, form, []byte(ServiceCredentialRemoved))
 		}
+	}
+	if bytes.IndexByte(masked, '%') != -1 && self.holds(servicePercentDecoded(masked)) {
+		return ServiceCredentialRemoved
 	}
 	matches, _ := findRedactMatches(masked, false)
 	if len(matches) == 0 {

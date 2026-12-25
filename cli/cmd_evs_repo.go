@@ -14,7 +14,8 @@
 //	                                                          --cut ends a push at a commit, --force lets the first
 //	                                                          push leave an owned target's line, --abandon ends an
 //	                                                          unfinished import, deleting its helper refs
-//	ur evs export <repo_id> <dir> [--ref=<ref>]...            plain git rebuilt, with git's own oids
+//	ur evs export <repo_id> <dir> [--ref=<ref>]...            plain git rebuilt, with git's own oids: every branch and
+//	                                                          tag, or the refs named; what is left out is said
 //	ur evs retry <repo_id> [--ref=<ref>]                      an owned ref's held queue released (DESIGN-DETAILS 8.2.8)
 //	ur evs status <repo_id>                                   the mount's open work: unfinished imports and leftover
 //	                                                          helper refs, conflict branches, refs stopped at a refused
@@ -32,6 +33,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/docopt/docopt-go"
@@ -207,6 +209,9 @@ func urEvsRepoMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			if err != nil {
 				return nil, err
 			}
+			if err := urEvsAbsoluteDir(params.Dir); err != nil {
+				return nil, err
+			}
 			args := &sidecar.EvsExportArgs{Dir: params.Dir}
 			for _, ref := range params.Refs {
 				args.RefNames = append(args.RefNames, []byte(ref))
@@ -215,14 +220,7 @@ func urEvsRepoMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			if err != nil {
 				return nil, err
 			}
-			lines := []string{}
-			for _, ref := range result.Refs {
-				lines = append(lines, fmt.Sprintf("%s at %s, %d version(s)", ref.GitRef, ref.Tip, ref.Versions))
-				for _, refusal := range ref.Refused {
-					lines = append(lines, fmt.Sprintf("  version %d refused: %s", refusal.Version, refusal.Reason))
-				}
-			}
-			return lines, nil
+			return urEvsExportLines(result), nil
 		})),
 		method(urMethodEvsRetry, false, func(ctx context.Context, params *urEvsRepoParams) ([]string, error) {
 			mount, err := urEvsMountOf(evs, params)
@@ -384,6 +382,36 @@ func urEvsLogLines(history *sidecar.EvsHistory) []string {
 	return lines
 }
 
+// What ur says of an export: each ref written with its tip, and below it what of its history is not as the repo has it;
+// then each ref that was not written, so nobody takes a part of a repo for the whole.
+func urEvsExportLines(result *sidecar.EvsExportResult) []string {
+	lines := []string{}
+	for _, ref := range result.Refs {
+		lines = append(lines, fmt.Sprintf("%s at %s, %d version(s)", ref.GitRef, ref.Tip, ref.Versions))
+		if 0 < ref.Rewritten {
+			lines = append(lines, fmt.Sprintf("  %d commit(s) have a new id: a file in them was erased, and git notes --ref=ur names the old id of each", ref.Rewritten))
+		}
+		for _, refusal := range ref.Refused {
+			lines = append(lines, fmt.Sprintf("  version %d refused: %s", refusal.Version, refusal.Reason))
+		}
+		for _, ignored := range ref.Ignored {
+			lines = append(lines, fmt.Sprintf("  version %d not written whole: %s", ignored.Version, ignored.Reason))
+		}
+	}
+	for _, left := range result.LeftOut {
+		lines = append(lines, fmt.Sprintf("not exported: %s, %s", left.GitRef, left.Reason))
+	}
+	return lines
+}
+
+// Refuses a folder named by a relative path: the daemon has another working directory than the person who named it.
+func urEvsAbsoluteDir(dir string) error {
+	if !filepath.IsAbs(dir) {
+		return errors.New("name the folder by an absolute path")
+	}
+	return nil
+}
+
 // A listing's path as ur prints it.
 func listingPath(path string) string {
 	if path == "" {
@@ -418,7 +446,14 @@ func runUrEvsRepo(ctx context.Context, cli *urCli, options docopt.Opts, part str
 	params.Refs = strings("--ref")
 	params.Ref = first("--ref")
 	params.Path = first("<path>")
-	params.Dir = first("<dir>")
+	if dir := first("<dir>"); dir != "" {
+		// against ur's own working directory, since the daemon has another
+		absolute, err := filepath.Abs(dir)
+		if err != nil {
+			return err
+		}
+		params.Dir = absolute
+	}
 	params.Target = first("--target")
 	params.Cuts = strings("--cut")
 	params.Long = urOptionBool(options, "-l")

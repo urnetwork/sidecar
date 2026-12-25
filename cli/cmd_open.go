@@ -97,6 +97,8 @@ func runUrOpen(ctx context.Context, cli *urCli, options docopt.Opts) error {
 // person's explicit selection is already the request to open it.
 func (self *urFileEditor) openCard(ctx context.Context, getenv func(string) string, card *sidecar.FileCard, selection sidecar.FileOpenArgs, confirm bool) error {
 	tty := self.tty
+	// no editor shows an image or an archive, so the card itself has its Export (§39.14)
+	exports := card.HandOver && card.Kind != ""
 	if confirm {
 		fmt.Fprintf(tty, "%s  %s  %d bytes\n", urSearchSafe(card.Name), urSearchSafe(card.Location), card.Size)
 		if card.ChangedSeconds != 0 || card.Writer != "" {
@@ -122,13 +124,20 @@ func (self *urFileEditor) openCard(ctx context.Context, getenv func(string) stri
 		if card.OpenIn != "" {
 			fmt.Fprintf(tty, "Open in %s on %s\n", urSearchSafe(card.OpenIn), urSearchSafe(card.OpenOn))
 		}
-		line, err := self.ask(ctx, fmt.Sprintf("Open %s? [Enter to open, Esc to the prompt] ", urSearchSafe(card.Path)))
+		question := "Open %s? [Enter to open, Esc to the prompt] "
+		if exports {
+			question = "Export %s? [Enter to export, Esc to the prompt] "
+		}
+		line, err := self.ask(ctx, fmt.Sprintf(question, urSearchSafe(card.Path)))
 		if err != nil || line != "" {
 			return err
 		}
+	} else if exports {
+		fmt.Fprintf(tty, "%s  %s\n", urSearchSafe(card.Name), urSearchSafe(card.ReadOnly))
 	}
+	selection.HandOver = exports
 	args := &sidecar.FileEditorCall{FileOpenArgs: selection}
-	if len(card.DraftIds) > 1 {
+	if len(card.DraftIds) > 1 && !exports {
 		index, err := self.askNumber(ctx, fmt.Sprintf("%d drafts. Open draft number ", len(card.DraftIds)), len(card.DraftIds))
 		if err != nil {
 			return err
@@ -147,6 +156,13 @@ func (self *urFileEditor) openCard(ctx context.Context, getenv func(string) stri
 	defer func() {
 		self.call(context.WithoutCancel(ctx), "files.leave", &sidecar.FileEditorCall{SessionId: self.opened.SessionId})
 	}()
+	if exports {
+		name, err := self.export(ctx)
+		if name != "" {
+			self.say("Exported to " + name)
+		}
+		return err
+	}
 	command := urFileCommand(getenv, exec.LookPath)
 	if command == "" || self.opened.ReadOnly != "" {
 		return self.builtin(ctx, self.opened.Text, "")
@@ -179,6 +195,14 @@ func (self *urFileEditor) selectFile(ctx context.Context, cwd, words string) (*s
 		candidate = filepath.ToSlash(filepath.Clean(candidate))
 	}
 	reply, err := self.call(ctx, "files.card", &sidecar.FileEditorCall{FileOpenArgs: sidecar.FileOpenArgs{Host: self.host, Path: candidate}})
+	if !uri && self.host == "" && filepath.IsAbs(filepath.FromSlash(candidate)) && (err != nil || reply.Card == nil || len(reply.Card.Cards) == 0) {
+		// a folder is known by its own path, and the person may stand in it through a link
+		if folder, linkErr := filepath.EvalSymlinks(filepath.Dir(candidate)); linkErr == nil {
+			if resolved := filepath.ToSlash(filepath.Join(folder, filepath.Base(candidate))); resolved != candidate {
+				reply, err = self.call(ctx, "files.card", &sidecar.FileEditorCall{FileOpenArgs: sidecar.FileOpenArgs{Host: self.host, Path: resolved}})
+			}
+		}
+	}
 	if !uri && !strings.ContainsAny(words, "/\\") && (err != nil || reply.Card == nil || len(reply.Card.Cards) == 0) {
 		reply, err = self.call(ctx, "files.card", &sidecar.FileEditorCall{FileOpenArgs: sidecar.FileOpenArgs{Host: self.host, Query: words}})
 	}
@@ -335,6 +359,76 @@ func (self *urFileEditor) displaced(ctx context.Context, result *sidecar.FileEdi
 	return nil
 }
 
+// The one name a private copy of a file has in its folder, false for a name that is no plain one.
+func urFileCopyName(target string) (string, bool) {
+	name := path.Base(target)
+	return name, name != "." && filepath.IsLocal(name) && name == filepath.Base(name) && !strings.ContainsAny(name, "\\:")
+}
+
+// Opens the file again where the daemon no longer knows this editor, as after it restarted. The edit goes on only from
+// the version it began on. Over a later one a save would take back what changed since, so the text stays here then.
+func (self *urFileEditor) reattach(ctx context.Context) bool {
+	current := self.opened
+	answer, err := self.call(ctx, "files.status", &sidecar.FileEditorCall{SessionId: current.SessionId})
+	if err == nil && answer != nil && answer.Editor != nil || err != nil && strings.Contains(err.Error(), sidecar.ErrFileEditorBusy.Error()) {
+		// the daemon has the editor, or still works on the last draft, so opening the file again mends nothing
+		return false
+	}
+	selection := self.selection
+	selection.DraftId = current.DraftId
+	answer, err = self.call(ctx, "files.open", &sidecar.FileEditorCall{FileOpenArgs: selection})
+	if err != nil || answer == nil || answer.Editor == nil || answer.Editor.SessionId == "" {
+		return false
+	}
+	next := answer.Editor
+	if next.Path != current.Path || next.Version != current.Version || next.ReadOnly != "" {
+		self.call(ctx, "files.leave", &sidecar.FileEditorCall{SessionId: next.SessionId})
+		return false
+	}
+	reopened := *current
+	reopened.SessionId, reopened.DraftId = next.SessionId, next.DraftId
+	self.opened = &reopened
+	return true
+}
+
+// Seals the person's text as their draft, in a new editor where the daemon lost the one it had.
+func (self *urFileEditor) keep(ctx context.Context, text string) error {
+	draft := func() error {
+		_, err := self.call(ctx, "files.draft", &sidecar.FileEditorCall{SessionId: self.opened.SessionId, Text: text})
+		return err
+	}
+	err := draft()
+	if err != nil && self.reattach(ctx) {
+		err = draft()
+	}
+	return err
+}
+
+// The last place for text the daemon did not take, as ur's own editor closes. Nothing else holds it, so it goes to a
+// private file, and the error says where that is.
+func (self *urFileEditor) rescue(ctx context.Context, text string, cause error) error {
+	if self.keep(context.WithoutCancel(ctx), text) == nil {
+		return nil
+	}
+	dir, err := makeUrHarnessInstructionsEditDirectory()
+	if err != nil {
+		return errors.Join(cause, err)
+	}
+	name, ok := urFileCopyName(self.opened.Path)
+	if !ok {
+		name = "draft.txt"
+	}
+	file := filepath.Join(dir, name)
+	release, err := prepareUrHarnessInstructionsEditFile(file, text)
+	if release != nil {
+		release()
+	}
+	if err != nil {
+		return errors.Join(cause, err)
+	}
+	return fmt.Errorf("could not keep the draft. Recover it from %s: %w", urSearchSafe(file), cause)
+}
+
 // Give the terminal to a waiting editor, using a copy for EVS, an
 // attached host or a draft that must never overwrite the base on open.
 func (self *urFileEditor) external(ctx context.Context, command string) error {
@@ -363,8 +457,8 @@ func (self *urFileEditor) external(ctx context.Context, command string) error {
 		self.report(finished.Editor, elapsed)
 		return editErr
 	}
-	name := path.Base(self.opened.Path)
-	if name == "." || !filepath.IsLocal(name) || name != filepath.Base(name) || strings.ContainsAny(name, "\\:") {
+	name, ok := urFileCopyName(self.opened.Path)
+	if !ok {
 		return sidecar.ErrFileEditorReadOnly
 	}
 	var file, dir string
@@ -423,7 +517,7 @@ func (self *urFileEditor) external(ctx context.Context, command string) error {
 		self.report(&unchanged, elapsed)
 		return editErr
 	}
-	if _, err := self.call(context.WithoutCancel(ctx), "files.draft", &sidecar.FileEditorCall{SessionId: id, Text: text}); err != nil {
+	if err := self.keep(context.WithoutCancel(ctx), text); err != nil {
 		clean = false
 		return fmt.Errorf("could not keep the draft. Recover it from %s: %w", urSearchSafe(file), err)
 	}

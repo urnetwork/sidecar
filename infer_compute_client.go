@@ -287,6 +287,7 @@ func (self *ComputeServiceClient) call(ctx context.Context, method string, path 
 	target := *self.base
 	target.Path = path
 	renewed := false
+	var first *ComputeServiceError
 	for attempt := 0; ; attempt += 1 {
 		status, answerBody, answerHeader, err := self.send(ctx, method, target.String(), header, body, maxByteCount)
 		if err != nil {
@@ -318,10 +319,19 @@ func (self *ComputeServiceClient) call(ctx context.Context, method string, path 
 		case refusal.Code == ComputeRefusalPaused:
 			return refusal
 		case status == http.StatusServiceUnavailable && attempt < self.settings.ComputeServiceRetryCount:
+			if first == nil {
+				first = refusal
+			}
 			if err := self.wait(ctx, refusal.RetryAfter); err != nil {
 				return err
 			}
 			continue
+		}
+		if first != nil && first.Code == refusal.Code {
+			// The first refusal ended the operation at the broker, so the same request asked again reads only that it
+			// ended (a search's hold released, reason ledger): what stopped it is the first one's reason.
+			first.RetryAfter = refusal.RetryAfter
+			return first
 		}
 		return refusal
 	}

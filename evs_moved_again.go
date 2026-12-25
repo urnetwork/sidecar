@@ -41,6 +41,8 @@ var (
 	ErrEvsMovedNotActive = errors.New("evs: the repo is not active in the store")
 	// The store takes no EvsMoved again, an older one.
 	ErrEvsMovedAgainUnsupported = errors.New("evs: the store takes no EvsMoved again")
+	// The server did not answer for another ref or repo, so it was not asked about this one.
+	errEvsMovedAway = fmt.Errorf("evs: not asked, since an answer before it did not come: %w", context.DeadlineExceeded)
 )
 
 // One merged ref whose EvsMoved another repo admin has to sign again.
@@ -53,6 +55,8 @@ type EvsMovedOwed struct {
 	Err error
 
 	boundary *EvsMovedBoundary
+	// a look shows a ref whose signer stands too
+	owed bool
 }
 
 // The signer of a Signed EvsMoved, unverified.
@@ -95,6 +99,18 @@ func (self *EvsRepo) MovedOwed(ctx context.Context, leavingIds []Id) ([]*EvsMove
 	return look.owed, nil
 }
 
+// Runs one step of a look or a signing within MovedAgainWait: a store that does not answer ends it, where a repo of many
+// refs takes as long as its store needs for all of them.
+func (self *EvsRepo) movedStep(ctx context.Context, step func(ctx context.Context) error) error {
+	stepCtx, cancel := context.WithTimeout(ctx, self.client.settings.MovedAgainWait)
+	defer cancel()
+	err := step(stepCtx)
+	if err != nil && stepCtx.Err() != nil && !errors.Is(err, stepCtx.Err()) {
+		return fmt.Errorf("%w: %w", stepCtx.Err(), err)
+	}
+	return err
+}
+
 // MovedOwed with who signed every ref's.
 func (self *EvsRepo) lookMoved(ctx context.Context, leavingIds []Id) (*evsMovedLook, error) {
 	state, err := self.client.verifier.config()
@@ -103,9 +119,11 @@ func (self *EvsRepo) lookMoved(ctx context.Context, leavingIds []Id) (*evsMovedL
 	}
 	path := "/evs/v1/repos/" + evsUrlId(self.repoId)
 	repo := &protocol.EvsRepoObject{}
-	if err := self.client.http.callMessage(ctx, &evsCall{
-		route: "GET /evs/v1/repos/{repo_id}", method: http.MethodGet, path: path, repoId: self.repoId, role: evsScopeRead, retry: true,
-	}, repo); err != nil {
+	if err := self.movedStep(ctx, func(ctx context.Context) error {
+		return self.client.http.callMessage(ctx, &evsCall{
+			route: "GET /evs/v1/repos/{repo_id}", method: http.MethodGet, path: path, repoId: self.repoId, role: evsScopeRead, retry: true,
+		}, repo)
+	}); err != nil {
 		return nil, err
 	}
 	if repo.GetState() != protocol.EvsRepoState_EVS_REPO_ACTIVE {
@@ -117,37 +135,60 @@ func (self *EvsRepo) lookMoved(ctx context.Context, leavingIds []Id) (*evsMovedL
 		return look, nil
 	}
 	refs := &protocol.EvsRefsReply{}
-	if err := self.client.http.callMessage(ctx, &evsCall{
-		route: "GET /evs/v1/repos/{repo_id}/refs", method: http.MethodGet, path: path + "/refs", repoId: self.repoId, role: evsScopeRead, retry: true,
-	}, refs); err != nil {
+	if err := self.movedStep(ctx, func(ctx context.Context) error {
+		return self.client.http.callMessage(ctx, &evsCall{
+			route: "GET /evs/v1/repos/{repo_id}/refs", method: http.MethodGet, path: path + "/refs", repoId: self.repoId, role: evsScopeRead, retry: true,
+		}, refs)
+	}); err != nil {
 		return nil, err
 	}
+	refIds := []Id{}
 	for _, ref := range refs.GetRefs() {
-		refId, err := IdFromBytes(ref.GetRefId())
-		if err != nil || ref.GetVersion() == 0 {
-			continue
+		if refId, err := IdFromBytes(ref.GetRefId()); err == nil && ref.GetVersion() != 0 {
+			refIds = append(refIds, refId)
 		}
-		served, err := self.servedMoved(ctx, refId)
-		if err != nil {
-			return nil, err
+	}
+	// what each ref shows, nil for one no merge moved
+	shown := make([]*EvsMovedOwed, len(refIds))
+	errs := make([]error, len(refIds))
+	evsMovedEach(len(refIds), self.client.settings.MovedAgainParallelCount, func(i int) bool {
+		shown[i], errs[i] = self.lookMovedRef(ctx, state, refIds[i], leavingIds)
+		return errs[i] == nil
+	})
+	for i, ref := range shown {
+		switch {
+		case errs[i] != nil:
+			return nil, errs[i]
+		case ref != nil:
+			look.signerIds = append(look.signerIds, ref.SignerId)
+			if ref.owed {
+				look.owed = append(look.owed, ref)
+			}
 		}
-		if len(served) == 0 {
-			continue
-		}
-		_, boundary, err := parseEvsMoved(served)
-		if err != nil || boundary.RepoId != self.repoId || boundary.RefId != refId {
-			continue
-		}
-		look.signerIds = append(look.signerIds, boundary.SignerId)
-		if !slices.Contains(leavingIds, boundary.SignerId) && EvsRepoAdminStands(state, self.repoId, boundary.SignerId) {
-			continue
-		}
-		look.owed = append(look.owed, &EvsMovedOwed{
-			RefId: refId, Version: boundary.Version, SignerId: boundary.SignerId, boundary: boundary,
-			Err: self.proveMoved(ctx, state, boundary),
-		})
 	}
 	return look, nil
+}
+
+// The ref as the store shows it, owed where its signer leaves or stands no more, with its proof looked for; nil for one
+// that no merge moved.
+func (self *EvsRepo) lookMovedRef(ctx context.Context, state GkmAuthView, refId Id, leavingIds []Id) (*EvsMovedOwed, error) {
+	var served []byte
+	if err := self.movedStep(ctx, func(ctx context.Context) error {
+		var err error
+		served, err = self.servedMoved(ctx, refId)
+		return err
+	}); err != nil || len(served) == 0 {
+		return nil, err
+	}
+	_, boundary, err := parseEvsMoved(served)
+	if err != nil || boundary.RepoId != self.repoId || boundary.RefId != refId {
+		return nil, nil
+	}
+	ref := &EvsMovedOwed{RefId: refId, Version: boundary.Version, SignerId: boundary.SignerId, boundary: boundary}
+	if slices.Contains(leavingIds, boundary.SignerId) || !EvsRepoAdminStands(state, self.repoId, boundary.SignerId) {
+		ref.owed, ref.Err = true, self.proveMoved(ctx, state, boundary)
+	}
+	return ref, nil
 }
 
 // The Signed EvsMoved the store serves with the ref's head, nil for none: a read above every version, which sends no
@@ -194,8 +235,12 @@ func (self *EvsRepo) proveMovedByPin(ctx context.Context, boundary *EvsMovedBoun
 	}
 	version, chain := boundary.Version, boundary.Chain
 	for version < pin.Version {
-		page, _, err := self.client.http.logPage(ctx, self.repoId, boundary.RefId, version, evsLogPageLimits{through: pin.Version})
-		if err != nil {
+		var page *protocol.EvsLogReply
+		if err := self.movedStep(ctx, func(ctx context.Context) error {
+			var err error
+			page, _, err = self.client.http.logPage(ctx, self.repoId, boundary.RefId, version, evsLogPageLimits{through: pin.Version})
+			return err
+		}); err != nil {
 			return err
 		}
 		before := version
@@ -236,7 +281,8 @@ func parseEvsStatementForChain(statementBytes []byte) (*EvsStatement, error) {
 }
 
 // Signs each owed ref's boundary again at this device's newest pin and files it, each ref's Err saying what came of it.
-// The error is one that ends the whole repo: the context's, or that this device may not sign for it at all.
+// A store that does not answer for one is asked for no other. The error is one that ends the whole repo: the context's, or
+// that this device may not sign for it at all.
 func (self *EvsRepo) SignMovedAgain(ctx context.Context, owed []*EvsMovedOwed) error {
 	proven := slices.DeleteFunc(slices.Clone(owed), func(ref *EvsMovedOwed) bool { return ref.Err != nil })
 	if len(proven) == 0 {
@@ -259,8 +305,10 @@ func (self *EvsRepo) SignMovedAgain(ctx context.Context, owed []*EvsMovedOwed) e
 		if !ok || !config.movedAdminMayAdd(self.repoId, identity.SidecarId) || file == nil {
 			return ErrEvsMovedNotAdmin
 		}
-		if err := file(ctx, bridge.SignedType_SIGNED_REPO_ADMIN, &protocol.RepoAdmin{
-			RepoId: self.repoId.Bytes(), SidecarId: identity.SidecarId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD,
+		if err := self.movedStep(ctx, func(ctx context.Context) error {
+			return file(ctx, bridge.SignedType_SIGNED_REPO_ADMIN, &protocol.RepoAdmin{
+				RepoId: self.repoId.Bytes(), SidecarId: identity.SidecarId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD,
+			})
 		}); err != nil {
 			return fmt.Errorf("evs: RepoAdmin: %w", err)
 		}
@@ -269,11 +317,16 @@ func (self *EvsRepo) SignMovedAgain(ctx context.Context, owed []*EvsMovedOwed) e
 		}
 	}
 	for _, ref := range proven {
-		if ref.Err = self.signMovedAgain(ctx, state.Pin(), ref.boundary); ctx.Err() != nil {
-			return ctx.Err()
-		}
+		// one that is not come to
+		ref.Err = errEvsMovedAway
 	}
-	return nil
+	auth := state.Pin()
+	evsMovedEach(len(proven), self.client.settings.MovedAgainParallelCount, func(i int) bool {
+		ref := proven[i]
+		ref.Err = self.movedStep(ctx, func(ctx context.Context) error { return self.signMovedAgain(ctx, auth, ref.boundary) })
+		return !errors.Is(ref.Err, context.DeadlineExceeded) && ctx.Err() == nil
+	})
+	return ctx.Err()
 }
 
 // signMovedRef of a boundary the store holds already, filed and kept as this reader's own.

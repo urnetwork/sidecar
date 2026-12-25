@@ -146,6 +146,8 @@ while the bridge is on (§5.8).
 ur tun [--network=<name>]               bring the tun up over the network's bridge, and show what it carries
 ur tun down                             end it, removing its routes
 ur tun ip [<ip>] [--network=<name>]     show this host's overlay address and the block, or claim <ip>, or auto
+ur tun ip (<ip> | auto) --device=<device> [--network=<name>]
+                                        give another of the network's devices an address, an admin's
 ```
 
 - The daemon needs CAP_NET_ADMIN or root: `sudo setcap cap_net_admin=ep "$(command -v ur)"` grants it to the ur the
@@ -170,6 +172,10 @@ ur tun ip [<ip>] [--network=<name>]     show this host's overlay address and the
 - `ip <ip>` must lie in the block's lower /17, outside `<block>.0.0/24`, and not end in .0 or .255 (§17.4); the first
   claim in the log wins. `ip auto` refuses until the check that no browser leaks an overlay address through WebRTC has
   passed (QD-424).
+- `ip <ip> --device=<device>` is an admin's assignment (§17.4), confirmed on /dev/tty: the device by its private name, its
+  address or its sidecar's id, to an address by the same rules, or with `auto` to a free one, in the range of the
+  device's first role where it has one. A device that holds an address where it belongs keeps it, and the command says so.
+  One whose first role changed while it was off is moved into that role's range so; it does so itself once it is back.
 
 ## ur bridge (§17.11)
 

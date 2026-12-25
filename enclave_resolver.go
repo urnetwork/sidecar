@@ -52,7 +52,7 @@ type EnclaveResolverSettings struct {
 	// 512: 1232, what crosses every path unfragmented. A larger answer says to ask again over TCP.
 	QuestionMaxByteCount  int
 	UdpAnswerMaxByteCount int
-	// TCP connections at once: 16, and how long one may wait between questions: 10 s.
+	// TCP connections at once: 16, and how long one may wait between questions, or leave an answer unread: 10 s.
 	ConnectionMaxCount int
 	ConnectionTimeout  time.Duration
 }
@@ -356,7 +356,9 @@ func (self *EnclaveResolver) Answer(ctx context.Context, message []byte, udp boo
 	if private != nil && private.Resolver.IsValid() && EgressPrivateName(name, private.Zones) {
 		answer, err := self.forward(ctx, private.Resolver, message, udp)
 		if err != nil {
-			self.log.V(1).Infof("[enclave]the overlay's resolver did not answer the container: %v", err)
+			if self.log.V(1).Enabled() {
+				self.log.Infof("[enclave]the overlay's resolver did not answer the container: %v", err)
+			}
 			return reply.pack(dnsmessage.RCodeServerFailure, nil, 0)
 		}
 		return answer
@@ -658,6 +660,8 @@ func (self *EnclaveResolver) serveConnections(ctx context.Context, connections n
 				}
 				answer := self.Answer(ctx, message, false)
 				<-self.questions
+				// an answer that is not read holds its connection's place no longer than a question that does not come
+				connection.SetWriteDeadline(RealClock{}.Now().Add(self.settings.ConnectionTimeout))
 				if answer == nil || writeEnclaveResolverTcp(connection, answer) != nil {
 					return
 				}

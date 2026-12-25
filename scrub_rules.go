@@ -39,8 +39,9 @@ const (
 )
 
 // The version of the rule set: 2 since §37.5's generic kinds, decoding and pairs joined §16.7's subset, 3 since a known
-// token ends at the mark or bracket prose puts after it. A version number.
-const ScrubRulesVersion = 3
+// token ends at the mark or bracket prose puts after it, 4 since a value is found across the lines its encoding is
+// printed in. A version number.
+const ScrubRulesVersion = 4
 
 // The rule ids the redactor writes beside the rules' own. Format values.
 const (

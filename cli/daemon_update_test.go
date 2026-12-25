@@ -233,6 +233,65 @@ func TestUpdateRestartNowRestartsAtOnce(t *testing.T) {
 	}
 }
 
+// A `--restart now` asked for while the computer's clock ran ahead is dated after every daemon started once the clock is
+// right. The daemon it was asked of has restarted; the ones after it stay, and still take a new ask.
+func TestUpdateRestartNowAskedUnderAClockThatRanAhead(t *testing.T) {
+	world := newTestUpdateWorld(t, testUpdateOld)
+	world.installScript(testUpdateOld)
+	world.promote(testUpdateOld, 1, testUpdateStart.Add(-time.Hour), false)
+	clock := sidecartest.NewFakeClock(world.clock)
+	ctx := context.Background()
+	now := world.host.now
+	world.host.now = func() time.Time { return testUpdateStart.Add(30 * 24 * time.Hour) }
+	if code, _, stderr := world.update(nil, "--restart", "now"); code != urExitOk {
+		t.Fatalf("--restart now under the clock that ran ahead: %d %q", code, stderr)
+	}
+	world.host.now = now
+
+	restarts := &testUpdateRestarts{}
+	job := newTestUpdateJob(t, world, clock, restarts.args(false, true))
+	for range 3 {
+		clock.Advance(time.Minute)
+		job.step(ctx)
+	}
+	if _, stops := restarts.counts(); stops != 0 {
+		t.Fatalf("a daemon started after the ask ended %d times", stops)
+	}
+	if code, _, stderr := world.update(nil, "--restart", "now"); code != urExitOk {
+		t.Fatalf("--restart now: %d %q", code, stderr)
+	}
+	job.step(ctx)
+	if _, stops := restarts.counts(); stops != 1 {
+		t.Fatalf("after a new ask the daemon ended %d times", stops)
+	}
+}
+
+// A daemon that started while the computer's clock ran ahead takes `--restart now` asked for once it is right, though the
+// ask is dated before its start, and takes it once.
+func TestUpdateRestartNowReachesADaemonOfAClockThatRanAhead(t *testing.T) {
+	world := newTestUpdateWorld(t, testUpdateOld)
+	world.installScript(testUpdateOld)
+	world.promote(testUpdateOld, 1, testUpdateStart.Add(-time.Hour), false)
+	clock := sidecartest.NewFakeClock(testUpdateStart.Add(30 * 24 * time.Hour))
+	restarts := &testUpdateRestarts{}
+	job := newTestUpdateJob(t, world, clock, restarts.args(false, true))
+	ctx := context.Background()
+	world.host.now = func() time.Time { return testUpdateStart }
+	clock.Advance(time.Minute)
+	job.step(ctx)
+	if _, stops := restarts.counts(); stops != 0 {
+		t.Fatalf("with nothing asked the daemon ended %d times", stops)
+	}
+	if code, _, stderr := world.update(nil, "--restart", "now"); code != urExitOk {
+		t.Fatalf("--restart now: %d %q", code, stderr)
+	}
+	job.step(ctx)
+	job.step(ctx)
+	if _, stops := restarts.counts(); stops != 1 {
+		t.Fatalf("the daemon ended %d times", stops)
+	}
+}
+
 // UPD-9: a daemon whose next check was drawn long before draws it again at its first look after `ur update --daily on`,
 // so the check comes within the day the command names, not once the time it had drawn has come.
 func TestUpdateDaemonChecksWithinTheDayAfterDailyOn(t *testing.T) {

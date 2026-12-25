@@ -543,3 +543,46 @@ func TestRunEndedByIdlingStartsAgainWhenItMoves(t *testing.T) {
 		t.Errorf("%d items after the start again, %d before", len(items), before)
 	}
 }
+
+// §16.11's where for a run in an evs repo: with the repo not announced its item names the repo's id and private, and
+// one whose repo this device cannot tell names no repo, project or branch; neither the repo's name nor the branch is
+// in any entry, though the start of the first carries them to DirectoryRuns for the day the repo is announced.
+func TestLifecycleNamesAnEvsRepoByItsIdAlone(t *testing.T) {
+	repoId := sidecar.NewId()
+	for _, known := range []bool{true, false} {
+		env := newDirectoryLifecycleEnv(t, sidecar.SidecarClaimsAuto)
+		env.resolution.EvsRepo = true
+		env.resolution.ProjectLabel = ""
+		if known {
+			env.resolution.RepoId, env.resolution.ProjectLabel = &repoId, "canary-launch-plan"
+		}
+		runId := sidecar.NewId()
+		env.lifecycle.RunStarted(withHookHello(t.Context(), &sidecar.DaemonHello{Mode: sidecar.DaemonModeHook, Cwd: env.cwd}), env.networkId, &RunLifecycleStart{
+			RunId: runId, Harness: "claude", Title: "Fix the login flow", Project: "canary-directory", Branch: "canary-branch",
+		})
+		env.clock.Advance(directoryStartDelay())
+		items := env.items(t)
+		if len(items) != 1 {
+			t.Fatalf("known %t: %d items", known, len(items))
+		}
+		where := items[0].GetWhere()
+		if where.GetProject() != "" || where.GetBranch() != "" || where.GetPrivate() != known || (0 < len(where.GetRepoId())) != known {
+			t.Errorf("known %t: the item's where %v", known, where)
+		}
+		if known && string(where.GetRepoId()) != string(repoId[:]) {
+			t.Errorf("the item names another repo: %v", where)
+		}
+		encoded, err := proto.Marshal(items[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(encoded), "canary") {
+			t.Errorf("known %t: a name of the repo reached an entry: %v", known, items[0])
+		}
+		starts := env.runs.started()
+		if len(starts) != 1 || (known && (starts[0].RepoId == nil || starts[0].Project != "canary-launch-plan")) ||
+			(!known && (starts[0].RepoId != nil || starts[0].Project != "" || starts[0].Branch != "")) {
+			t.Errorf("known %t: the starts %+v", known, *starts[0])
+		}
+	}
+}

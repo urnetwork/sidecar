@@ -438,6 +438,11 @@ func (self *ApprovalInbox) standingState(state *ApprovalLedgerState, request *St
 	return &standing
 }
 
+// approvalKeptDecisions of what a use of state would find now, those that its status counts (standingState).
+func (self *ApprovalInbox) standingDecisions(state *ApprovalLedgerState, request *StoredApprovalRequest) ([]*approvalKeptDecision, bool) {
+	return approvalKeptDecisions(self.standingState(state, request, self.args.Clock.Now()))
+}
+
 // Whether an approval that uses were reserved on lapsed since, with none in its place: the spend check refuses the uses
 // it has left, and its approvers read that it was used, so an action that would spend one asks afresh.
 func (self *ApprovalInbox) lapsedInUse(state *ApprovalLedgerState, request *StoredApprovalRequest, now time.Time) bool {
@@ -467,8 +472,72 @@ func (self *ApprovalInbox) noteLacking(approvalId Id) bool {
 	defer self.stateLock.Unlock()
 	if indexed, ok := self.approvalIdRequests[approvalId]; ok {
 		indexed.lacking = lacking
+		if !lacking {
+			indexed.askedAgainCount = 0
+		}
 	}
 	return lacking
+}
+
+// What an ApprovalLog may also do: have the approvers' other devices told that a request waits for them again.
+type approvalAgainLog interface {
+	AskAgain(approvalId Id)
+}
+
+var _ approvalAgainLog = (*RecordApprovals)(nil)
+
+// How many of decisions are approvals of approvalId that count for nothing (approvalLapsed), kept or not. Zero where no
+// verified state or no rule says so, since nobody is asked then.
+func (self *ApprovalInbox) lapsedCount(approvalId Id, decisions []*StoredApprovalDecision) int {
+	state, err := self.args.Ledger.State(approvalId)
+	if err != nil || state.Request == nil {
+		return 0
+	}
+	request, err := ParseStoredApprovalRequest(state.Request)
+	if err != nil {
+		return 0
+	}
+	states, err := self.args.states()
+	if err != nil {
+		return 0
+	}
+	requesterId := recordIdOf(request.Request.GetRequesterSidecarId())
+	if _, err := states.Govern(request.Action, requesterId, self.args.Clock.Now()); err != nil {
+		return 0
+	}
+	lapsedCount := 0
+	for _, decision := range decisions {
+		if protocol.ApprovalVerdict(decision.Decision.GetDecision()) == protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE &&
+			approvalLapsed(decision, request, states, requesterId) {
+			lapsedCount += 1
+		}
+	}
+	return lapsedCount
+}
+
+// Has the approvers' devices told, once for each approval more that counts for nothing, that approvalId waits for them
+// again. decisions are what its log holds, just read, one that this device passed over among them, and do not settle the
+// request: told before the log is read, they would be woken for a request that one of them has answered meanwhile. The
+// device whose approval counts for nothing said that the request was decided, and nothing else wakes an app that is closed.
+func (self *ApprovalInbox) askAgain(approvalId Id, decisions []*StoredApprovalDecision) {
+	log, ok := self.args.Approvals.(approvalAgainLog)
+	if !ok {
+		return
+	}
+	lapsedCount := self.lapsedCount(approvalId, decisions)
+	due := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		indexed, ok := self.approvalIdRequests[approvalId]
+		if !ok || lapsedCount <= indexed.askedAgainCount {
+			return false
+		}
+		indexed.askedAgainCount = lapsedCount
+		return true
+	}()
+	if due {
+		log.AskAgain(approvalId)
+	}
 }
 
 // approvalStatusOf for one of this inbox's requests: pending while it lacks an approver.

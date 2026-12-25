@@ -989,6 +989,9 @@ func (self *socketRegistrarState) roundCall(nowMs int64) *socketRegistrarCall {
 	}
 	if start < end {
 		self.round.sentAny = true
+		// from here on, since a page whose answer is lost may have been taken: an unlisten that comes before the round
+		// ends still tells the service, which would hold the name for a whole lease otherwise
+		self.serverMayHold = true
 	}
 	return self.pageCall(rows[start:end], self.round.keyStart, keyEnd, self.round.setVersion, self.round)
 }

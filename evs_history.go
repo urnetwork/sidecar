@@ -172,6 +172,7 @@ func (self *EvsRepo) historyAt(ctx context.Context, refId Id, args *EvsReadArgs,
 				return nil, err
 			}
 			if stands {
+				history.underDirectory = true
 				break
 			}
 		}

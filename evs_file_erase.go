@@ -41,6 +41,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -267,9 +268,16 @@ func evsFileEraseStands(version *EvsHistoryVersion) bool {
 
 // The greatest padded size of the versions with content.
 func (self *evsFileEraseTarget) paddedSize() uint64 {
+	return self.paddedSizeThrough(math.MaxUint64)
+}
+
+// paddedSize of the versions up to through, those an erasure of through took: a file written at the path since is none.
+func (self *evsFileEraseTarget) paddedSizeThrough(through uint64) uint64 {
 	size := uint64(0)
 	for _, version := range self.versions {
-		size = max(size, version.paddedSize)
+		if version.Version <= through {
+			size = max(size, version.paddedSize)
+		}
 	}
 	return size
 }
@@ -395,7 +403,7 @@ func (self *EvsRepo) fileEraseReadTarget(ctx context.Context, refName []byte, pa
 				target.keys = append(target.keys, &EvsErasedKey{SlotId: slotId, KeyIndex: evsChainSlotKeyIndex})
 			}
 		}
-		if standing || 0 < len(version.SlotIds) {
+		if standing || target.route != EvsFileEraseHistory {
 			// a slot may hold its key until a drop's job or a purge deletes it
 			gone = false
 		}
@@ -753,16 +761,38 @@ func (self *EvsRepo) fileEraseCarryOn(ctx context.Context, target *evsFileEraseT
 }
 
 // Has evs finish the slots of a complete erasure whose first ERASE said so already, as a format-1 network's one ERASE
-// does: nil once no key of it stands. Any other was completed after its slots.
+// does: nil once no key of it stands. Any other was completed after its slots, and one of which no ERASE committed is
+// over once the search index's erasure set lists nothing of it (fileEraseUnlist).
 func (self *EvsRepo) fileEraseAgain(ctx context.Context, target *evsFileEraseTarget, erasureId Id) error {
 	if target.route != EvsFileEraseKeys {
 		return nil
 	}
 	committed, err := self.fileEraseCommitted(ctx, erasureId)
-	if err != nil || committed.erase == nil || !committed.erase.Complete {
+	switch {
+	case err != nil:
 		return err
+	case committed.erase == nil:
+		return self.fileEraseUnlist(ctx, target, erasureId)
+	case !committed.erase.Complete:
+		return nil
 	}
 	_, err = self.fileEraseCarryOn(ctx, target, erasureId, committed)
+	return err
+}
+
+// Ends in the search index an erasure of which no ERASE committed, since a purge, a drop or a later erasure of the path
+// took its content first: it may have committed its CUT, and what that listed leaves the erasure set once no index file
+// holds it (IndexEraser.Unlist). The set has room for few erasures, and one that nothing ends would stay in it for good.
+func (self *EvsRepo) fileEraseUnlist(ctx context.Context, target *evsFileEraseTarget, erasureId Id) error {
+	index, err := self.fileEraseIndex(ctx, target, erasureId)
+	if err != nil || index == nil {
+		return err
+	}
+	note := &evsFileEraseNote{refId: target.refId, version: target.version.Version, path: target.path}
+	unlisted, err := index.eraser.Unlist(ctx, erasureId, note.bytes())
+	if err == nil && !unlisted {
+		err = fmt.Errorf("%w: its search index waits", ErrEvsFileEraseUnfinished)
+	}
 	return err
 }
 
@@ -771,23 +801,25 @@ func (self *EvsRepo) fileEraseAgain(ctx context.Context, target *evsFileEraseTar
 // erasure of the path since, which named all of its history, or a second device's of this same one. evs and every reader
 // take a completion for any key its erasure's own ERASE named, so long as no completion named that key since. False where
 // the erasure is not complete after it. One of which no ERASE committed has nothing to complete, and is over where gone
-// says that its content and keys went before it.
-func (self *EvsRepo) fileEraseComplete(ctx context.Context, erasureId Id, note []byte, gone bool) (bool, error) {
+// says that its content and keys went before it, once the index's erasure set lists nothing of it any more.
+func (self *EvsRepo) fileEraseComplete(ctx context.Context, index *evsFileEraseIndex, erasureId Id, note []byte, gone bool) (bool, error) {
 	committed, err := self.fileEraseCommitted(ctx, erasureId)
 	switch {
 	case err != nil:
 		return false, err
+	case committed.erase == nil && gone:
+		return index.eraser.Unlist(ctx, erasureId, note)
 	case committed.erase == nil:
-		return gone, nil
+		return false, nil
 	case committed.complete:
 		return true, nil
 	}
-	index := slices.IndexFunc(committed.erase.Keys, func(key *EvsErasedKey) bool { return !committed.completed[*key] })
-	if index < 0 {
+	at := slices.IndexFunc(committed.erase.Keys, func(key *EvsErasedKey) bool { return !committed.completed[*key] })
+	if at < 0 {
 		return false, nil
 	}
 	if _, err := self.Erase(ctx, &EvsEraseArgs{
-		ErasureId: erasureId, Keys: committed.erase.Keys[index : index+1], Complete: true, Note: note, Completion: true,
+		ErasureId: erasureId, Keys: committed.erase.Keys[at : at+1], Complete: true, Note: note, Completion: true,
 	}); err != nil {
 		return false, err
 	}
@@ -862,7 +894,7 @@ func (self *EvsRepo) fileEraseRewrite(ctx context.Context, index *evsFileEraseIn
 		erased.State, erased.NextTry, erased.Finish = standing.State, standing.NextTry, standing.Finish
 		if standing.State == SidecarErasureRewriting && standing.NextTry.IsZero() && !resumed.Rewrite.Unproven {
 			// no index file holds an erased version, and no ERASE could say so
-			completed, err := self.fileEraseComplete(ctx, erasureId, note, gone)
+			completed, err := self.fileEraseComplete(ctx, index, erasureId, note, gone)
 			if err != nil {
 				self.client.log.Warningf("[evs]a file erasure was not completed: %s", err)
 			}
@@ -915,6 +947,13 @@ func (self *EvsRepo) fileEraseChunkCount(target *evsFileEraseTarget) (uint32, er
 		return 0, fmt.Errorf("%w: %d documents, at most %d", ErrEvsFileEraseTooLarge, count, most)
 	}
 	return count, nil
+}
+
+// The greatest padded size fileEraseChunkCount takes: no erasure of a larger file was begun.
+func (self *EvsRepo) fileEraseMaxPaddedSize() uint64 {
+	settings := self.client.settings
+	most := uint64(max(0, settings.FileEraseDocumentMaxCount)) * uint64(max(1, settings.FileErasePartMaxCount))
+	return most * uint64(max(1, DefaultIndexFormatSettings().ChunkByteCount)) / uint64(max(1, settings.FileEraseTextGrowthFactor))
 }
 
 // Who this device is to the erasure (§11.12's reconcile row): its eraser, another admin's device, or any admin's once

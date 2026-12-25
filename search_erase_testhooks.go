@@ -121,6 +121,8 @@ type searchTestErasureErase struct {
 	signer    Id
 	erased    *indexEraseErased
 	at        time.Time
+	// It carried its caller's note.
+	noted bool
 }
 
 // What an eraser spent of its allowance on one UTC day.
@@ -560,8 +562,8 @@ func (self *searchTestEraseStore) Progress(ctx context.Context, erasureId Id) (*
 	progress.completionKey, _ = evsCompletionKeyOf(self.erasure.erases, erasureId, func(erase *searchTestErasureErase) (Id, []*EvsErasedKey) {
 		return erase.erasureId, erase.erased.keys
 	})
-	progress.parts = indexEraseParts(self.erasure.erases, erasureId, func(erase *searchTestErasureErase) (Id, bool, int64) {
-		return erase.erasureId, erase.erased.complete, erase.erased.timeMs
+	progress.parts = indexEraseParts(self.erasure.erases, erasureId, func(erase *searchTestErasureErase) (Id, bool, bool, int64) {
+		return erase.erasureId, erase.erased.complete, erase.noted, erase.erased.timeMs
 	})
 	for _, closure := range self.erasure.closures {
 		if closure.erasureId == erasureId {
@@ -695,7 +697,7 @@ func (self *searchTestEraseStore) Erase(ctx context.Context, erase *indexErasePu
 	}
 	now := erasure.world.clock.Now()
 	erasure.erases = append(erasure.erases, &searchTestErasureErase{
-		erasureId: erase.erasureId, signer: self.signer, at: now,
+		erasureId: erase.erasureId, signer: self.signer, at: now, noted: 0 < len(erase.note),
 		erased: &indexEraseErased{keys: slices.Clone(erase.keys), complete: erase.complete, timeMs: now.UnixMilli()},
 	})
 	return nil

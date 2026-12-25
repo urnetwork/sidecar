@@ -517,7 +517,7 @@ func (self *gkmGroupManager) postCreate(ctx context.Context, state GkmAuthView, 
 				return false, err
 			}
 			continue
-		case refused && gkmError.Status == http.StatusTooManyRequests && shedCount+1 < client.settings.CreateShedSendCount:
+		case refused && gkmError.Status == http.StatusTooManyRequests && shedCount+1 < client.settings.ShedSendCount:
 			shedCount += 1
 			if err := client.waitShed(ctx, gkmError); err != nil {
 				return false, err

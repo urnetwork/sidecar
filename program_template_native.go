@@ -475,27 +475,35 @@ func (self *programTemplateNativeGuest) files(ctx context.Context) (map[string]s
 
 // Runs one check on its own copy of the tree, under the pinned commands alone.
 func (self *programTemplateNativeGuest) check(ctx context.Context, tree map[string]string, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) ([]byte, int, error) {
+	if err := self.lay(ctx, check, pin); err != nil {
+		return nil, 0, err
+	}
+	self.ran = self.ran || self.attempted && check.Whole
+	return self.sandbox.check(ctx, tree, self.tree, check, env)
+}
+
+// Puts the pinned commands where the next check finds them, that check's own among them, held to its pin.
+func (self *programTemplateNativeGuest) lay(ctx context.Context, check ProgramTemplateCheck, pin ProgramSha256) error {
 	tool := self.pinned[templateToolKey(check.Tool, check.Version)]
 	if tool == nil || !slices.Contains(self.used, tool) {
-		return nil, 0, ErrProgramTemplateUnavailable
+		return ErrProgramTemplateUnavailable
 	}
 	if digest, ok := tool.digest(); !ok || digest != pin {
-		return nil, 0, ErrProgramTemplateUnavailable
+		return ErrProgramTemplateUnavailable
 	}
 	if self.ran && !check.Whole {
 		// a suite's verdict rests on the work's own tests, and any other check's on nothing they could write to
 		if err := self.renew(ctx); err != nil {
-			return nil, 0, err
+			return err
 		}
 	}
 	if !self.laid {
 		if err := self.native.tools.lay(ctx, self.sandbox, self.used); err != nil {
-			return nil, 0, err
+			return err
 		}
 		self.laid = true
 	}
-	self.ran = self.ran || self.attempted && check.Whole
-	return self.sandbox.check(ctx, tree, self.tree, check, env)
+	return nil
 }
 
 // Gives the checks that follow a directory of their own that nothing has run beside: their tools are laid again from the

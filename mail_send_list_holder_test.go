@@ -7,6 +7,8 @@ package sidecar
 
 import "testing"
 
+// Away from the mailbox's holder the open sends are those this device queued, and the list says that others may be
+// missing.
 func TestMailListSendsTellsItsOwnQueueWhileTheHolderIsAway(t *testing.T) {
 	world := newMailSentHolderWorld(t)
 	sent, _, _ := world.queue()
