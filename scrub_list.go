@@ -816,6 +816,13 @@ func (self *RedactionList) settleWithLock(value []byte, now time.Time) *Redactio
 	return found
 }
 
+// Whether a value is redacted that earlier history may hold.
+func (self *RedactionList) redactsHistory() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.historyRedacted
+}
+
 // Whether this list only follows what the person's devices decided, as on their agents' enclave (DESIGN-COMPUTE §37.6):
 // a value the person redacts is its marker there too, one they keep goes as written, and every other match is redacted
 // at seal, as on any tagged sidecar (§37.5's tagged row). It asks nothing, remembers no value of its own, refuses every
