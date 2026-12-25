@@ -38,6 +38,7 @@ type DaemonEndReply struct {
 	Ends bool `json:"ends"`
 }
 
+// What the daemon's host settles for EndMethod as it registers it, and no caller can change.
 type DaemonEndArgs struct {
 	// The method's name.
 	Name string

@@ -63,10 +63,12 @@ type fetchedBody struct {
 	stop func() bool
 }
 
+// Watches ctx from here on, until the reader closes what it returns.
 func newFetchedBody(ctx context.Context, body io.ReadCloser) *fetchedBody {
 	return &fetchedBody{ReadCloser: body, ctx: ctx, stop: context.AfterFunc(ctx, func() { body.Close() })}
 }
 
+// A read that fails or finds the end once ctx has ended answers ctx's error, so a cut answer never passes for a whole one.
 func (self *fetchedBody) Read(p []byte) (int, error) {
 	count, err := self.ReadCloser.Read(p)
 	if err != nil && self.ctx.Err() != nil {
@@ -76,6 +78,7 @@ func (self *fetchedBody) Read(p []byte) (int, error) {
 	return count, err
 }
 
+// Stops watching ctx as well.
 func (self *fetchedBody) Close() error {
 	self.stop()
 	return self.ReadCloser.Close()
