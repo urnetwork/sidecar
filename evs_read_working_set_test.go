@@ -139,6 +139,7 @@ func (self *evsTestUnflushedBackend) SyncDirectory(path string) error {
 	return nil
 }
 
+// A file whose Sync does nothing: the test reads what was written, never after a power loss.
 type evsTestUnflushedFile struct {
 	SidecarStoreBackendFile
 }
@@ -147,6 +148,7 @@ func (self *evsTestUnflushedFile) Sync() error {
 	return nil
 }
 
+// The evs store of an enrolled device whose files are on backend.
 func evsReadWorkingSetStoreOn(t *testing.T, backend SidecarStoreBackend) SidecarStore {
 	t.Helper()
 	instance := newInstanceOn(t, backend, newFakeKeyStore())

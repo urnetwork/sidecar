@@ -2561,10 +2561,15 @@ log first  the device files §8.8's RepoDelete{repo_id, deletion_id, now} or Rep
            the access log, then calls the route, which requires that statement in evs's newest projection
            (AclRepo) and takes deletion_id, now and time from its entry, else 409 STATEMENT_MISSING; taskworker's
            reconciler applies a projected statement repo/ lacks, so a device killed between the two leaves a
-           state the log records, and a re-seed after a site loss can trust the log (§19.10)
+           state the log records, and a re-seed after a site loss can trust the log (§19.10); a person who asks
+           again before that walk needs no second statement, which the log would refuse: a device whose state holds
+           the deletion, or its restore, already calls the route alone
 delete     DELETE /evs/v1/repos/<id> (admin; ur evs delete): active -> deleted; members get a hint and stop syncing,
            and stored bytes count until the shred (§20.7); with now (?now=1, --now): active, or deleted under a
-           newer RepoDelete{now}, -> shredding at once, never restorable; a keying repo refuses it (409 REPO_KEYING),
+           newer RepoDelete{now}, -> shredding at once, never restorable; deleted under a later RepoDelete without
+           now -> deleted{the later one}, whose own 7 days run: the log takes that statement only after the
+           RepoRestore of the one before it, which repo/ never got, and an entry time no later than repo/'s, a
+           projection that trails it, changes nothing; a keying repo refuses it (409 REPO_KEYING),
            and one never placed (404): evs holds no content of either, so the device takes its RepoDelete for done
 refused    evs and gkm refuse every route but restore and DELETE with now while deleted, reads and subscriptions
            included (11.9; owner decision 379), except /reseed, its segment uploads and gkm's
@@ -2583,7 +2588,7 @@ re-seed    PUT .../segments, the one route of the exception that takes more than
            other route keeps the whole-set rule, so that admin reads, writes and deposits nothing, and a repo
            re-seeded as deleted takes its segments back in a recovery (11.13; owner decision 565)
 restore    POST /evs/v1/repos/<id>/restore (admin; ur evs restore): deleted -> active by If-Match on the deleted
-           object read; a repo past deleted answers 409 SHREDDING; §19.10's groups step sends it, the route alone,
+           object read, under the restored deletion or one before it; a repo past deleted answers 409 SHREDDING; §19.10's groups step sends it, the route alone,
            for a repo its state shows restored, so a repo/ a recovery's place created deleted while evs's
            projection trailed the RepoRestore returns without waiting for the reconciler's daily walk (owner
            decision 618)

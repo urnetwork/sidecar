@@ -15,6 +15,8 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// A store's second format in its header, each choice read back as it was written. A header twice, empty or in words
+// that turn nothing on reads as off, and a later release's word is passed over.
 func TestStorageFormat2HeaderSaysTheChoice(t *testing.T) {
 	for value, format2 := range map[string]StorageFormat2{
 		"off":             {},

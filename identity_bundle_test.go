@@ -558,6 +558,8 @@ func (self *testCommitFaultBackend) CreateTemp() (SidecarStoreBackendFile, error
 	return &testCommitFaultFile{SidecarStoreBackendFile: file, backend: self}, nil
 }
 
+// A file whose rename onto state.json fails once while its backend is armed, as a process that ends right before its
+// commit.
 type testCommitFaultFile struct {
 	SidecarStoreBackendFile
 	backend *testCommitFaultBackend

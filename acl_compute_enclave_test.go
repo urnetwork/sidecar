@@ -71,6 +71,8 @@ func (self *testAclEnclaveTeam) state(t *testing.T) *AclState {
 	return state
 }
 
+// An agents' enclave calls a model and searches where its sponsor's own rules let the sponsor, and nowhere else. It
+// creates, administers and buys nothing by them, and once halted it calls no model.
 func TestAclEnclaveInfersAndSearchesBySponsorsRulesAlone(t *testing.T) {
 	team := newTestAclEnclaveTeam(t)
 	model := func(name string) AclComputeTarget { return AclComputeTarget{Model: name} }
