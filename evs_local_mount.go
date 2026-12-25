@@ -105,6 +105,8 @@ type EvsLocalRepo struct {
 	httpSecret []byte
 	// how long, in nanoseconds, the next fetch into the mount may go without a word, once one ended at that
 	fetchSilence atomic.Int64
+	// whether a git command may have left a pack half written that nothing removed yet
+	partialPacks atomic.Bool
 
 	leftLock sync.Mutex
 	// the branches of a store left that are being fetched into this mount, nil for none (evs_local_leave.go)
@@ -159,18 +161,22 @@ func (self *EvsLocalRepo) writePack(write func() error) error {
 		return write()
 	}()
 	if err != nil {
+		self.partialPacks.Store(true)
+	}
+	if self.partialPacks.Load() {
 		self.removePartialPacks()
 	}
 	return err
 }
 
 // Removes every pack a git command left half written in the bare repository. While another writes one nothing goes, and
-// what stays is taken after the next failure, or by git's gc.
+// the last that writes takes what stays as it ends: the fetch of a store left may write for days.
 func (self *EvsLocalRepo) removePartialPacks() {
 	if !self.locks.packLock.TryLock() {
 		return
 	}
 	defer self.locks.packLock.Unlock()
+	self.partialPacks.Store(false)
 	// tmp_ as each command names what it writes, .tmp- as git gc names a pack until it takes its place. Listed, not
 	// matched: a pattern would take the brackets of a folder's name for its own
 	dir := filepath.Join(self.BareDir, "objects", "pack")
