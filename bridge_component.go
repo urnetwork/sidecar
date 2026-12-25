@@ -1356,14 +1356,14 @@ func (self *BridgeComponent) loadBindings(env *SidecarEnv) {
 }
 
 // The binding fetcher: after each compile, and each BindingRefreshInterval, every binding a compile waits for and every
-// current one past its refresh, verified and kept, a share link host's under the network and key its alias pinned; that
-// of each client the device role refused (bridge_refused_client.go); and the rows of the shares a compile waits for,
-// and each ShareTableRefreshInterval those it compiled. A change wants a compile, from the pass's reading of the clock,
-// taken before its first fetch (wantCompileAt). Off the compile's path. No pass starts once the component has closed, a
-// wake or a timer taken as it closed included, so no binding expires and no cache is saved past the end, and a closed
-// component asks the clock for nothing.
+// current one past its refresh, one loaded from the store included, verified and kept, a share link host's under the
+// network and key its alias pinned; that of each client the device role refused
+// (bridge_refused_client.go); and the rows of the shares a compile waits for, and each ShareTableRefreshInterval those it
+// compiled. A change wants a compile, from the pass's reading of the clock, taken before its first fetch
+// (wantCompileAt). Off the compile's path. No pass starts once the component has closed, a wake or a timer taken as it
+// closed included, so no binding expires and no cache is saved past the end, and a closed component asks the clock for
+// nothing.
 func (self *BridgeComponent) fetchBindings() {
-	fetchedAt := map[Id]time.Time{}
 	// a share link host's network and pinned key, by its sidecar_id, kept for its refreshes
 	shareHosts := map[Id]BridgeCompileWait{}
 	sharesRefreshedAt := time.Time{}
@@ -1405,57 +1405,61 @@ func (self *BridgeComponent) fetchBindings() {
 				wanted = append(wanted, wait.SidecarId)
 			}
 		}
-		for sidecarId, at := range fetchedAt {
-			if api != nil && self.settings.BindingRefreshInterval <= now.Sub(at) && !slices.Contains(wanted, sidecarId) {
-				wanted = append(wanted, sidecarId)
+		if api != nil {
+			for _, sidecarId := range self.bindings.Due(now, self.settings.BindingRefreshInterval) {
+				if !slices.Contains(wanted, sidecarId) {
+					wanted = append(wanted, sidecarId)
+				}
 			}
 		}
 		slices.SortFunc(wanted, Id.Cmp)
-		changed := false
+		// whether api answered for a sidecar, whose time the store keeps, and whether a compile's input changed
+		read, changed := false, false
 		for _, sidecarId := range wanted {
-			binding, err := func() (*BridgeBinding, error) {
-				ctx, cancel := context.WithTimeout(self.ctx, self.settings.BindingFetchTimeout)
-				defer cancel()
-				record, err := api.GetIdentity(ctx, sidecarId, 0)
-				if err != nil {
-					return nil, err
-				}
-				networkId, identityKey := self.args.NetworkId, state.IdentityKey(sidecarId)
-				if host, ok := shareHosts[sidecarId]; ok && len(identityKey) == 0 {
-					// a share link's host, a sidecar of the sharing network, under the key the alias pinned (QD-077)
-					networkId, identityKey = host.NetworkId, []byte(host.IdentityPublicKey)
-				}
-				return VerifyBridgeBinding(record.Binding, networkId, sidecarId, identityKey)
-			}()
+			binding, err := self.fetchBinding(api, state, shareHosts, sidecarId)
 			if err != nil {
 				if self.log.V(1).Enabled() {
 					self.log.Infof("[bridge]%s no binding for %s: %v", self.args.NetworkId, sidecarId, err)
 				}
 				continue
 			}
-			fetchedAt[sidecarId] = now
+			read = true
 			changed = self.bindings.Record(binding, now) || changed
 		}
 		if api != nil {
-			read, readChanged := self.fetchRefusedClients(api, state, now)
-			for _, sidecarId := range read {
-				fetchedAt[sidecarId] = now
-			}
-			changed = readChanged || changed
+			refusedRead, refusedChanged := self.fetchRefusedClients(api, state, now)
+			read, changed = refusedRead || read, refusedChanged || changed
 		}
 		changed = self.bindings.Expire(now) || changed
 		changed = self.refreshShareTables(compiled, now, &sharesRefreshedAt) || changed
-		if !changed {
-			continue
-		}
-		if store != nil {
+		if store != nil && (read || changed) {
 			if err := self.bindings.Save(store); err != nil {
 				self.log.Warningf("[bridge]%s the binding cache was not kept: %v", self.args.NetworkId, err)
 			}
 		}
+		if !changed {
+			continue
+		}
 		// from the pass's reading: api saw its fetches, and the store shows the cache saved, before this
 		self.onRun(func() { self.wantCompileAt(now) })
 	}
+}
+
+// A sidecar's current binding as api answers it now, verified under the identity key the config admits, or for a share
+// link's host, by shareHosts, under the network and key its alias pinned. On the binding fetcher's goroutine.
+func (self *BridgeComponent) fetchBinding(api *SidecarApi, state *ConfigState, shareHosts map[Id]BridgeCompileWait, sidecarId Id) (*BridgeBinding, error) {
+	ctx, cancel := context.WithTimeout(self.ctx, self.settings.BindingFetchTimeout)
+	defer cancel()
+	record, err := api.GetIdentity(ctx, sidecarId, 0)
+	if err != nil {
+		return nil, err
+	}
+	networkId, identityKey := self.args.NetworkId, state.IdentityKey(sidecarId)
+	if host, ok := shareHosts[sidecarId]; ok && len(identityKey) == 0 {
+		// a share link's host, a sidecar of the sharing network, under the key the alias pinned (QD-077)
+		networkId, identityKey = host.NetworkId, []byte(host.IdentityPublicKey)
+	}
+	return VerifyBridgeBinding(record.Binding, networkId, sidecarId, identityKey)
 }
 
 // The rows of the shares a compile waits for, and each ShareTableRefreshInterval those it compiled, fetched into the

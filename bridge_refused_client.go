@@ -116,9 +116,9 @@ func (self *BridgeComponent) bindingsTimeout() time.Duration {
 	return self.settings.BindingRefreshInterval
 }
 
-// Looks up each refused client that waits (the file's comment) and answers the devices whose bindings it read, and
-// whether one changed the cache. On the binding fetcher's goroutine.
-func (self *BridgeComponent) fetchRefusedClients(api *SidecarApi, state *ConfigState, now time.Time) (read []Id, changed bool) {
+// Looks up each refused client that waits (the file's comment) and answers whether a binding was read, and
+// whether one changed what a compile reads. On the binding fetcher's goroutine.
+func (self *BridgeComponent) fetchRefusedClients(api *SidecarApi, state *ConfigState, now time.Time) (read bool, changed bool) {
 	waiting := func() []bridgeRefusedClient {
 		self.refusedClients.stateLock.Lock()
 		defer self.refusedClients.stateLock.Unlock()
@@ -144,7 +144,7 @@ func (self *BridgeComponent) fetchRefusedClients(api *SidecarApi, state *ConfigS
 			continue
 		}
 		self.refusedClients.alarmed = slices.DeleteFunc(self.refusedClients.alarmed, func(held bridgeRefusedClient) bool { return held == refused })
-		read = append(read, refused.sidecarId)
+		read = true
 		changed = self.bindings.Record(binding, now) || changed
 	}
 	switch {
