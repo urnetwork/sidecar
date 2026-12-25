@@ -36,11 +36,14 @@ type evsMovedAgainState struct {
 	passedId Id
 	// a base was held, so what it was for is still to be saved
 	held bool
+	// one value once a base is held, which starts the wait before it is saved again
+	heldSignal chan struct{}
 	// one signing at a time, so that this device files one RepoAdmin of itself
 	signing chan struct{}
-	// a test's store, in place of EvsRepo's calls
+	// a test's store, in place of EvsRepo's calls, and its writer
 	look func(ctx context.Context, repoId Id, leavingIds []Id) (*evsMovedLook, error)
 	sign func(ctx context.Context, repoId Id, owed []*EvsMovedOwed) error
+	save func(ctx context.Context)
 }
 
 // What this device's last look at the repo found, nil for none.
@@ -126,11 +129,27 @@ func (self *evsMovedAgainState) clearSeen(repoId Id) {
 
 // Sets whether a base was held, answering what was set before.
 func (self *evsMovedAgainState) swapHeld(held bool) bool {
+	before := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		before := self.held
+		self.held = held
+		return before
+	}()
+	if held {
+		configSignal(self.heldBase())
+	}
+	return before
+}
+
+// Holds one value once a base was held since it was last read.
+func (self *evsMovedAgainState) heldBase() chan struct{} {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	before := self.held
-	self.held = held
-	return before
+	if self.heldSignal == nil {
+		self.heldSignal = make(chan struct{}, 1)
+	}
+	return self.heldSignal
 }
 
 // repoIds from the one after where the last pass ended, and round.

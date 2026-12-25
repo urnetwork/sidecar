@@ -11,12 +11,14 @@
 //	         last look tells is gone, and for MovedAgainSaveHold at most; the keeper looks at the others
 //	keep     every device looks once at each repo it may sign in, remembers who signed there, and looks again as a move of
 //	         the log ends one of them or any device. What is owed it signs (ConfigState.movedSigners): in turn by id,
-//	         MovedAgainTurnWait apart, and again after a failure until it stands
+//	         MovedAgainTurnWait apart, and again after a failure until it stands, which delays no turn in another repo
+//	         and no device that ends meanwhile
 //	base     a config writer asks before each base (movedAgainBeforeBase). One that would pass an end whose EvsMoved is
 //	         owed is held: up to MovedAgainHold where the writer's own loop makes it, up to MovedAgainSaveHold where a
 //	         person's change or a removal waits for it. A repo this device does not read holds the loop's alone. A base
 //	         goes on where nobody may sign or the store is an older one, which no wait would change, and where a store
-//	         that is away hides only what nothing tells of.
+//	         that is away hides only what nothing tells of. What a held base was for is saved again MovedAgainRetryWait
+//	         after it was held (runHeldBase)
 //	time     the repos an act or a base concerns are looked at together within MovedAgainWait, those that lose the most
 //	         likely first; what is owed is then signed for as long as the store answers
 
@@ -251,30 +253,62 @@ func (self *EvsClient) signMovedAgainPass(ctx context.Context, state *ConfigStat
 	return wait, errors.Join(errs...)
 }
 
+// When runMovedAgain makes its next pass after one that failed.
+type evsMovedAgainRetry struct {
+	wait time.Duration
+	at   time.Time
+	// the newest end of any device as the failed pass saw it
+	end uint64
+}
+
+// How long a pass waits at now, zero for none. A device that ended since the failed pass waits for none of its failures.
+func (self *evsMovedAgainRetry) left(now time.Time, newestEnd uint64) time.Duration {
+	if self.end < newestEnd {
+		*self = evsMovedAgainRetry{}
+	}
+	return max(self.at.Sub(now), 0)
+}
+
+// Takes what a pass answered at now, and answers how long until the next, zero for none: turnWait until this device's
+// turn, and after a failure MovedAgainRetryWait, doubled each time to at most MovedAgainMaxRetryWait, or that turn where
+// it comes first, since one repo that fails keeps no other waiting.
+func (self *evsMovedAgainRetry) passed(settings *EvsSettings, now time.Time, newestEnd uint64, turnWait time.Duration, failed bool) time.Duration {
+	if !failed {
+		*self = evsMovedAgainRetry{}
+		return turnWait
+	}
+	self.wait = min(max(settings.MovedAgainRetryWait, 2*self.wait), settings.MovedAgainMaxRetryWait)
+	next := self.wait
+	if 0 < turnWait {
+		next = min(next, turnWait)
+	}
+	self.at, self.end = now.Add(next), newestEnd
+	return next
+}
+
 // EvsClientArgs.runMovedAgain: a pass at each move of the log and of the installed authority, at this device's turn, and
 // after a failure again, until ctx ends.
 func (self *Sidecar) runMovedAgain(ctx context.Context, client *EvsClient) {
-	var retryWait time.Duration
-	var retryTime time.Time
+	go self.runHeldBase(ctx, client)
+	retry := evsMovedAgainRetry{}
 	for {
 		followed, authorityChanged, standingChanged := self.watchStandingConfig()
 		var positionChanged <-chan struct{}
 		var again <-chan time.Time
 		if followed != nil {
 			_, positionChanged = followed.position.Get()
-			state, identity, now := followed.State(), self.currentIdentity(), self.clock.Now()
-			if left := retryTime.Sub(now); 0 < left {
-				again = self.clock.After(left)
-			} else if state != nil && identity != nil {
-				wait, err := client.signMovedAgainPass(ctx, state, identity.SidecarId, now, false)
-				if err != nil && ctx.Err() == nil {
-					retryWait = min(max(client.settings.MovedAgainRetryWait, 2*retryWait), client.settings.MovedAgainMaxRetryWait)
-					retryTime = self.clock.Now().Add(retryWait)
-					self.log.Warningf("[evs]signing for what a removed device moved in goes again in %s: %v", retryWait, err)
-					wait = retryWait
-				} else if err == nil {
-					retryWait, retryTime = 0, time.Time{}
-					if wait == 0 && client.movedAgain.swapHeld(false) {
+			if state, identity := followed.State(), self.currentIdentity(); state != nil && identity != nil {
+				now, newestEnd := self.clock.Now(), state.newestDeviceEnd()
+				wait := retry.left(now, newestEnd)
+				if wait == 0 {
+					var err error
+					wait, err = client.signMovedAgainPass(ctx, state, identity.SidecarId, now, false)
+					wait = retry.passed(client.settings, self.clock.Now(), newestEnd, wait, err != nil)
+					switch {
+					case ctx.Err() != nil:
+					case err != nil:
+						self.log.Warningf("[evs]signing for what a removed device moved in goes again in %s: %v", wait, err)
+					case wait == 0 && client.movedAgain.swapHeld(false):
 						self.saveHeldBase(ctx, followed)
 					}
 				}
@@ -290,6 +324,32 @@ func (self *Sidecar) runMovedAgain(ctx context.Context, client *EvsClient) {
 		case <-standingChanged:
 		case <-positionChanged:
 		case <-again:
+		}
+	}
+}
+
+// Saves again what a held base was for MovedAgainRetryWait after it was held, and after that each time it is held still,
+// until ctx ends. Nothing in the log says that another device signed for what was owed or that the hold is over, and a repo
+// that nobody can sign for keeps no base from another's.
+func (self *Sidecar) runHeldBase(ctx context.Context, client *EvsClient) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-client.movedAgain.heldBase():
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-self.clock.After(client.settings.MovedAgainRetryWait):
+		}
+		if !client.movedAgain.swapHeld(false) {
+			continue
+		}
+		if save := client.movedAgain.save; save != nil {
+			save(ctx)
+		} else if followed, _, _ := self.watchStandingConfig(); followed != nil {
+			self.saveHeldBase(ctx, followed)
 		}
 	}
 }

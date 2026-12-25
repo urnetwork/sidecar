@@ -421,3 +421,81 @@ func TestAKeyServerThatIsAwayIsAskedOnceInAPass(t *testing.T) {
 		t.Errorf("in two passes the keys are asked about %d times, %d looks, %d signed for", keys.askCount, len(lookedIds), len(signedIds))
 	}
 }
+
+// A pass that failed goes again later each time, but no later than this device's turn in another repo, and at once for a
+// device that ended since.
+func TestAFailedPassKeepsNoOtherRepoWaiting(t *testing.T) {
+	settings := DefaultEvsSettings()
+	now := time.UnixMilli(testConfigStartMs)
+	retry := evsMovedAgainRetry{}
+	want := settings.MovedAgainRetryWait
+	for try := range 8 {
+		if wait := retry.passed(settings, now, 5, 0, true); wait != want || retry.left(now, 5) != want || retry.left(now.Add(want), 5) != 0 {
+			t.Fatalf("failure %d: again in %s, want %s", try+1, wait, want)
+		}
+		want = min(2*want, settings.MovedAgainMaxRetryWait)
+	}
+	if want != settings.MovedAgainMaxRetryWait {
+		t.Fatalf("eight failures wait %s", want)
+	}
+	if wait := retry.passed(settings, now, 5, settings.MovedAgainTurnWait, true); wait != settings.MovedAgainTurnWait || retry.left(now, 5) != wait {
+		t.Errorf("its turn in another repo comes in %s", wait)
+	}
+	if left := retry.left(now, 6); left != 0 {
+		t.Errorf("a device that ended since waits %s", left)
+	}
+	if wait := retry.passed(settings, now, 6, 0, true); wait != settings.MovedAgainRetryWait {
+		t.Errorf("its own first failure waits %s", wait)
+	}
+	if wait := retry.passed(settings, now, 6, time.Minute, false); wait != time.Minute || retry.left(now, 6) != 0 {
+		t.Errorf("a pass that did not fail waits %s", wait)
+	}
+}
+
+// What a held base was for is saved again after each wait while it is held, with nothing moving in the log, and once more
+// as nothing holds it.
+func TestAHeldBaseIsSavedAgainAfterAWait(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), ScaledForTest(10*time.Second))
+	defer cancel()
+	clock := newTestConfigClock()
+	client := &EvsClient{settings: DefaultEvsSettings(), log: NewNoopLogger()}
+	saves, saveCount := make(chan struct{}, 8), 0
+	client.movedAgain.save = func(ctx context.Context) {
+		if saveCount += 1; saveCount < 3 {
+			// its base is held as well
+			client.movedAgain.swapHeld(true)
+		}
+		saves <- struct{}{}
+	}
+	running := &Sidecar{clock: clock}
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		running.runHeldBase(ctx, client)
+	}()
+	client.movedAgain.swapHeld(true)
+	for save := range 3 {
+		select {
+		case wait := <-clock.armed:
+			if wait != client.settings.MovedAgainRetryWait {
+				t.Fatalf("save %d waits %s", save+1, wait)
+			}
+		case <-ctx.Done():
+			t.Fatalf("nobody saves what the held base was for a %d. time", save+1)
+		}
+		if len(saves) != 0 {
+			t.Fatalf("save %d did not wait", save+1)
+		}
+		clock.Advance(client.settings.MovedAgainRetryWait)
+		select {
+		case <-saves:
+		case <-ctx.Done():
+			t.Fatalf("save %d did not follow its wait", save+1)
+		}
+	}
+	if client.movedAgain.swapHeld(false) {
+		t.Error("held after a save that nothing held")
+	}
+	cancel()
+	<-ended
+}

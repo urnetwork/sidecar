@@ -112,6 +112,15 @@ func (self *ConfigState) movedAdminEnd(repoId Id, sidecarId Id) uint64 {
 	return end
 }
 
+// The newest position at which any device was revoked or parked.
+func (self *ConfigState) newestDeviceEnd() uint64 {
+	newest := uint64(0)
+	for _, row := range self.sidecars {
+		newest = max(newest, row.GetRevokedAt(), row.GetParkedAt())
+	}
+	return newest
+}
+
 // The newest end of whoever signed what is owed in the repo, 0 where the log names none.
 func (self *ConfigState) movedOwedEnd(repoId Id, owed []*EvsMovedOwed) uint64 {
 	newest := uint64(0)
@@ -124,10 +133,7 @@ func (self *ConfigState) movedOwedEnd(repoId Id, owed []*EvsMovedOwed) uint64 {
 // The newest position at which any device was revoked or parked or a RepoAdmin of the repo removed: whoever signed a
 // moved history may be gone since.
 func (self *ConfigState) movedNewestEnd(repoId Id) uint64 {
-	newest := uint64(0)
-	for _, row := range self.sidecars {
-		newest = max(newest, row.GetRevokedAt(), row.GetParkedAt())
-	}
+	newest := self.newestDeviceEnd()
 	if acl, err := self.Acl(); err == nil {
 		for _, admin := range acl.Repo(repoId).GetAdmins() {
 			newest = max(newest, admin.GetRemovedAt())
