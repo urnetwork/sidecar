@@ -27,6 +27,9 @@ type HarnessDrivenSettings struct {
 	// How long the harness's question or permission prompt waits for the person (K-124): 10 minutes, time to reach a
 	// phone. Unanswered, it is denied. Non-positive denies each at once.
 	PromptTimeout time.Duration
+	// How many of the harness's prompts may wait for the person at once: 64, past what a pack's agents ask side by side.
+	// One past them is denied. Below one is one.
+	PromptMaxCount int
 	// How long the harness may take to open its conversation: 2 minutes. Non-positive starts none.
 	StartTimeout time.Duration
 	// How long a stopped turn, or a closing harness, has to end by itself before it is killed: 10 seconds.
@@ -45,6 +48,7 @@ type HarnessDrivenSettings struct {
 func DefaultHarnessDrivenSettings() *HarnessDrivenSettings {
 	return &HarnessDrivenSettings{
 		PromptTimeout:     10 * time.Minute,
+		PromptMaxCount:    64,
 		StartTimeout:      2 * time.Minute,
 		StopTimeout:       10 * time.Second,
 		LineMaxByteCount:  32 * 1024 * 1024,

@@ -503,6 +503,7 @@ type harnessTestRefusingRecord struct {
 	refuses atomic.Bool
 }
 
+// Refuses a context entry while the test says so.
 func (self *harnessTestRefusingRecord) Append(draft *RecordDraft) ([]*RecordEntryRef, error) {
 	if draft.Kind == RecordKindContext && self.refuses.Load() {
 		return nil, ErrRecordDraftInvalid

@@ -859,7 +859,7 @@ func (self *mailImapSession) fetchMessage(w *imapserver.FetchWriter, seqNum uint
 		}
 	}
 	if options.BodyStructure != nil {
-		response.WriteBodyStructure(mailImapBodyStructure(raw))
+		response.WriteBodyStructure(mailImapBodyStructure(raw, self.server.settings))
 	}
 	for _, section := range options.BodySection {
 		if err := mailImapFetchSection(response, raw, section); err != nil {

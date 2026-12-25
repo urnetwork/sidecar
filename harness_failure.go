@@ -103,6 +103,12 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 			if err := self.pickLocal(ctx); err == nil {
 				return true, nil
 			}
+			if ctx.Err() != nil {
+				return false, self.aborted()
+			}
+			// asked again, and told why: the choice that did nothing is offered no more
+			message += " " + harnessFailureNoLocal
+			options = slices.DeleteFunc(options, func(option string) bool { return option == HarnessFailureLocal })
 		case HarnessFailureAddCredit:
 			// the app's purchase sheet takes it from here; the choice stands until the person retries
 		case HarnessFailureRaiseBudget:
@@ -118,6 +124,9 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 		}
 	}
 }
+
+// What a person who chose HarnessFailureLocal is told where the catalog recommends no local model for this device.
+const harnessFailureNoLocal = "This device can run no local model now."
 
 // The title of the question that follows HarnessFailureAnotherModel, whose options are the catalog's model names.
 const harnessFailureModelTitle = "Another model"

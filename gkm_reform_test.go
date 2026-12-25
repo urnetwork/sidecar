@@ -603,6 +603,7 @@ type gkmKeptAbsenceApi struct {
 	placed    bool
 }
 
+// Counts the read; not found until the repo's place was read again.
 func (self *gkmKeptAbsenceApi) LatestGroupForm(ctx context.Context, repoId sidecar.Id) (*bridge.Signed, error) {
 	self.readCount += 1
 	if !self.placed {
@@ -611,6 +612,7 @@ func (self *gkmKeptAbsenceApi) LatestGroupForm(ctx context.Context, repoId sidec
 	return self.LatestMigrationForm(ctx, repoId)
 }
 
+// Has the repo's place read, then reforms its group.
 func (self *gkmKeptAbsenceApi) Reform(ctx context.Context, repoId sidecar.Id, request *protocol.GkmGroupReformRequest) error {
 	self.placed = true
 	return self.gkmFakeApi.Reform(ctx, repoId, request)
