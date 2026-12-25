@@ -146,21 +146,16 @@ func agentAboveOn(ctx context.Context, table ProcessTable, ingest *SidecarIngest
 	return err != nil || agentAbove(ctx, ancestors)
 }
 
-// Whether pid runs under a harness of any hosted network's runs, wherever the call acts. While no network is hosted, or
-// none that has a store and so keeps runs, no run file names a harness, and a harness's program or mark alone tells one.
-// True where pid's ancestry does not read.
+// Whether pid runs under a harness of any hosted network's runs, wherever the call acts. While no network is hosted no run
+// file names a harness, and a harness's program or mark alone tells one. True where pid's ancestry does not read.
 func (self *Daemon) HarnessAncestor(ctx context.Context, pid int) bool {
-	keepsRuns := false
-	for _, network := range self.Sidecars() {
-		if network.Sidecar == nil || network.Sidecar.instance == nil {
-			continue
-		}
-		keepsRuns = true
+	networks := self.Sidecars()
+	for _, network := range networks {
 		if network.Sidecar.HarnessAncestor(ctx, pid) {
 			return true
 		}
 	}
-	if keepsRuns {
+	if 0 < len(networks) {
 		return false
 	}
 	ingest := DefaultSidecarSettings().Ingest
