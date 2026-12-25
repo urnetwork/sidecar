@@ -19,7 +19,7 @@
 //	ur mail ls, unread, read, search   a mailbox's or category's messages (cmd_mail_read.go)
 //	ur mail save                       the files of one message (cmd_mail_save.go)
 //	ur mail send, reply                writes one (cmd_mail_write.go)
-//	ur mail delete, block, blocked, unblock
+//	ur mail delete, block, blocked, unblock, rule, keep
 //	                                   puts messages in Trash, and refuses a sender's mail (cmd_mail_change.go)
 //
 // `ur status` prints a mail line from the same method for each hosted network, and the prompt while it holds. The
@@ -146,16 +146,18 @@ type urMailEnableReply struct {
 // mail.status's reply: the status, ids and flags only. Receiving to Problem are this device's receiver; Sender is its
 // sender, nil from a daemon that says nothing of one, whose status then prints no sender line.
 type urMailStatusReply struct {
-	Enabled      bool        `json:"enabled"`
-	NetworkKnown bool        `json:"network_known"`
-	StorageFull  bool        `json:"storage_full,omitempty"`
-	Spent        bool        `json:"spent,omitempty"`
-	DirectMx     bool        `json:"direct_mx,omitempty"`
-	Receiving    bool        `json:"receiving"`
-	Listening    bool        `json:"listening"`
-	Serving      bool        `json:"serving"`
-	ApprovalId   *sidecar.Id `json:"approval_id,omitempty"`
-	Refused      bool        `json:"refused,omitempty"`
+	Enabled      bool `json:"enabled"`
+	NetworkKnown bool `json:"network_known"`
+	StorageFull  bool `json:"storage_full,omitempty"`
+	Spent        bool `json:"spent,omitempty"`
+	DirectMx     bool `json:"direct_mx,omitempty"`
+	Receiving    bool `json:"receiving"`
+	Listening    bool `json:"listening"`
+	Serving      bool `json:"serving"`
+	// While it starts, when mail comes in, 0 where that isn't known.
+	ServeTimeMillis int64       `json:"serve_time_ms,omitempty"`
+	ApprovalId      *sidecar.Id `json:"approval_id,omitempty"`
+	Refused         bool        `json:"refused,omitempty"`
 	// Mail was turned off on this device.
 	OffHere bool `json:"off_here,omitempty"`
 	// When an Owner or Admin turned mail off for the whole network, 0 where none did or it is on again.
@@ -323,6 +325,9 @@ func urMailStatusReplyOf(status *sidecar.MailClientStatus) *urMailStatusReply {
 		MailIndexerKnown: status.MailIndexerKnown,
 		Prompt:           status.Prompt,
 		Rules:            status.Rules,
+	}
+	if !status.Receiver.ServeTime.IsZero() {
+		reply.ServeTimeMillis = status.Receiver.ServeTime.UnixMilli()
 	}
 	if !status.Receiver.GrantEndTime.IsZero() {
 		reply.ReceiveEndTimeMillis = status.Receiver.GrantEndTime.UnixMilli()
@@ -553,7 +558,7 @@ func runUrMailCommand(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	case options["place"] == true:
 		return runUrMailPlace(ctx, cli, network)
 	}
-	return errors.New("ur mail takes address add, address ls, address rm, ls, unread, read, search, send, reply, delete, block, blocked, unblock, waiting, cancel, enable, disable, status, credential, recipients rm, records, place, indexer grant or indexer revoke")
+	return errors.New("ur mail takes address add, address ls, address rm, ls, unread, read, search, send, reply, delete, block, blocked, unblock, rule, keep, waiting, cancel, enable, disable, status, credential, recipients rm, records, place, indexer grant or indexer revoke")
 }
 
 // urApproveWhere's words for the approval that the receiver waits for, "" for none.
@@ -612,6 +617,8 @@ func formatUrMailStatus(reply *urMailStatusReply, approveWhere string) []string 
 		receiver = "receiving until " + time.UnixMilli(reply.ReceiveEndTimeMillis).UTC().Format(time.RFC3339) + ", as an admin's rule allows"
 	case reply.Serving:
 		receiver = "receiving until mail is turned off here (ur mail disable)"
+	case reply.Receiving && reply.ServeTimeMillis != 0:
+		receiver = "starting: mail comes in from " + time.UnixMilli(reply.ServeTimeMillis).UTC().Format(time.RFC3339) + ", once this device's key is known everywhere; senders try again until then"
 	case reply.Receiving:
 		receiver = "starting"
 	}

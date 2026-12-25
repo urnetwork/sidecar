@@ -1,3 +1,5 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind
+
 // An invited person's first device (identity_member_invite.go), on real Sidecars whose authority is a log every reader
 // verifies and whose joins the fake api carries as server does: what one yes signs, and what no proof, a wrong one, a
 // refusal, an ended invite, a removal or a lost post leaves (DESIGN §7.5, §8.5; DESIGN-UI TM3).

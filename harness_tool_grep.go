@@ -410,6 +410,8 @@ func (self *harnessFindTool) Execute(ctx context.Context, callId string, args []
 			} else {
 				coverage = append(coverage, "Session history unavailable")
 			}
+			options.Mail = harnessFindMail(ctx, call, network.sidecar)
+			coverage = append(coverage, network.sidecar.matchFileMail(ctx, options, settings, now, candidates)...)
 		}
 	}
 	found, err := findFileNames(ctx, options, settings, now, candidates, turns, include)

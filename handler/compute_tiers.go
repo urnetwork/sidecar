@@ -27,6 +27,10 @@ type ComputeNetworkPlanSettings struct {
 	TeamSeatYearNanoUsd  int64
 	// a TiB past the pool of a Team paid by the month
 	TeamTransferTibNanoUsd int64
+	// the bytes stored without credit: Pro's, which a compute plan includes with Pro, and a Team's
+	// for each paid seat
+	ProStorageByteCount      int64
+	TeamSeatStorageByteCount int64
 }
 
 // The decided prices (owner decision 922), for tests alone. An answer's prices are the
@@ -41,6 +45,9 @@ func DefaultComputeNetworkPlanSettings() *ComputeNetworkPlanSettings {
 		TeamSeatMonthNanoUsd:   10_000_000_000,
 		TeamSeatYearNanoUsd:    80_000_000_000,
 		TeamTransferTibNanoUsd: 3_000_000_000,
+
+		ProStorageByteCount:      10_000_000_000,
+		TeamSeatStorageByteCount: 10_000_000_000,
 	}
 }
 
@@ -180,7 +187,7 @@ func ComputePublicTiersOf(env operator.Env, ctx context.Context, list *model.Com
 	ledger := model.DefaultComputeLedgerSettings()
 	plans := []*sidecar.ComputePlan{
 		{Plan: "community", Name: "Community"},
-		{Plan: "network_pro", Name: "Pro", MonthNanoUsd: settings.ProMonthNanoUsd, YearNanoUsd: settings.ProYearNanoUsd},
+		{Plan: "network_pro", Name: "Pro", MonthNanoUsd: settings.ProMonthNanoUsd, YearNanoUsd: settings.ProYearNanoUsd, StorageByteCount: settings.ProStorageByteCount},
 	}
 	price := &computeSheetPrice{list: list}
 	for _, product := range sidecar.ComputeStoreProducts(controller.ComputeTierProductSettings(ledger)) {
@@ -191,13 +198,14 @@ func ComputePublicTiersOf(env operator.Env, ctx context.Context, list *model.Com
 		plans = append(plans, &sidecar.ComputePlan{
 			Plan: product.Tier.String(), Name: product.Tier.Name(), Tier: product.Tier.String(),
 			MonthNanoUsd: product.PriceNanoUsd, ComputeCredits: product.ComputeCredits, GrantNanoUsd: grant.GrantNanoUsd,
-			AppStoreProductId: product.ProductId, PlayProductId: product.ProductId,
+			AppStoreProductId: product.ProductId, PlayProductId: product.ProductId, StorageByteCount: settings.ProStorageByteCount,
 		})
 	}
 	plans = append(plans, &sidecar.ComputePlan{
 		Plan: "team", Name: "Team", MonthNanoUsd: settings.TeamMonthNanoUsd, YearNanoUsd: settings.TeamYearNanoUsd,
 		IncludedSeats: settings.TeamIncludedSeats, SeatMonthNanoUsd: settings.TeamSeatMonthNanoUsd,
 		SeatYearNanoUsd: settings.TeamSeatYearNanoUsd, TransferTibNanoUsd: settings.TeamTransferTibNanoUsd,
+		StorageByteCount: settings.TeamSeatStorageByteCount,
 	})
 	return &ComputePublicTiers{Plans: plans, PriceList: list}, nil
 }

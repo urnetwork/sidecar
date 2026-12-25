@@ -171,8 +171,8 @@ func (self *ConfigState) checkStoreIndexerSet(statement *configStatement, subjec
 
 // The hosted designation's verdicts (the file header): neither store nor services; one device's signature, an Owner's
 // device, or its own subject's to retire it; one for each device, naming a standing device that keeps a store: neither
-// ephemeral, read_only, paired nor an enclave's incarnation. Its retirement asks nothing of the subject, which may be
-// gone by then.
+// ephemeral, read_only, paired nor an enclave's incarnation. A retirement that an Owner's device signs asks nothing of the
+// subject, which may be gone by then; the subject's own takes a standing one.
 func (self *ConfigState) checkHostedIndexerSet(statement *configStatement, subjectId Id) error {
 	designation := statement.body.(*protocol.IndexerSet)
 	switch {
@@ -186,7 +186,8 @@ func (self *ConfigState) checkHostedIndexerSet(statement *configStatement, subje
 		if !moving {
 			return fmt.Errorf("%w: no hosted designation of that device stands", ErrConfigRule)
 		}
-		if statement.signers[0].SidecarId == subjectId {
+		if _, standing := self.standingSidecar(subjectId, statement.timeMs); standing && !self.Suspended(subjectId) &&
+			statement.signers[0].SidecarId == subjectId {
 			return nil
 		}
 	} else {
@@ -202,7 +203,7 @@ func (self *ConfigState) checkHostedIndexerSet(statement *configStatement, subje
 		}
 	}
 	if _, ok := self.anyMemberDevice(statement.signers, statement.timeMs, func(signerId Id, memberId Id, role bridge.MemberRole) bool {
-		return role == bridge.MemberRole_MEMBER_ROLE_OWNER
+		return role == bridge.MemberRole_MEMBER_ROLE_OWNER && !self.Suspended(signerId) && !self.Suspended(memberId)
 	}); !ok {
 		return fmt.Errorf("%w: a hosted designation needs an Owner's device", ErrConfigAuthority)
 	}

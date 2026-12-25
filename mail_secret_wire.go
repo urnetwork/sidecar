@@ -24,6 +24,13 @@ const (
 	DaemonMethodMailPasskeyCreate = "mail.vault.passkey.create"
 	// Asks the person for the computer's unlock and signs in once with one login's passkey.
 	DaemonMethodMailPasskeyAssert = "mail.vault.passkey.assert"
+	// What the end of one login will do, the act itself after the computer's unlock, its steps while it runs, the logins
+	// in Trash, and one of them put back (mail_login_end_daemon.go).
+	DaemonMethodMailLoginEndReview = "mail.login_end.review"
+	DaemonMethodMailLoginEnd       = "mail.login_end"
+	DaemonMethodMailLoginEndState  = "mail.login_end.state"
+	DaemonMethodMailLoginTrash     = "mail.login_trash"
+	DaemonMethodMailLoginPutBack   = "mail.login_put_back"
 )
 
 var (
@@ -86,6 +93,43 @@ type DaemonMailPasskeyAssertParams struct {
 	DaemonMailPasskeyClient
 	// The credential ids the site allows; none allows the login's.
 	AllowCredentialIds [][]byte `json:"allow_credential_ids,omitempty"`
+}
+
+// mail.login_end.review's, mail.login_end.state's and mail.login_put_back's params: the one login.
+type DaemonMailLoginParams struct {
+	MemberReviewScope
+	EntryId Id `json:"entry_id"`
+}
+
+// mail.login_end's params: the login, and the review that the person confirmed (MailLoginEndReview.Review).
+type DaemonMailLoginEndParams struct {
+	MemberReviewScope
+	EntryId Id     `json:"entry_id"`
+	Review  string `json:"review"`
+}
+
+// mail.login_trash's params.
+type DaemonMailLoginTrashParams struct {
+	MemberReviewScope
+}
+
+// The answer of a login's end: the review, or the steps, or why there is neither.
+type DaemonMailLoginEndReply struct {
+	Review *MailLoginEndReview `json:"review,omitempty"`
+	State  *MailLoginEndState  `json:"state,omitempty"`
+	// The act stopped at the step that State says failed.
+	Failed bool `json:"failed,omitempty"`
+	// See DaemonMailSecretReply. changed: the login isn't what the person was shown any more.
+	Refused       PersonUnlockReason `json:"refused,omitempty"`
+	LostNetworkId *Id                `json:"lost_network_id,omitempty"`
+}
+
+// The logins in Trash, the last deleted first; none after one was put back.
+type DaemonMailLoginTrashReply struct {
+	Logins []*MailTrashedLogin `json:"logins,omitempty"`
+	// See DaemonMailSecretReply.
+	Refused       PersonUnlockReason `json:"refused,omitempty"`
+	LostNetworkId *Id                `json:"lost_network_id,omitempty"`
 }
 
 // mail.vault.passkey.create's reply: a registration with nothing secret in it, or why there is none.

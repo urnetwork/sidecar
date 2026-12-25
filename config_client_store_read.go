@@ -197,7 +197,7 @@ func (self *configClientStoredLog) readDocument(reader io.Reader) (*configClient
 	var pin *bridge.AuthPin
 	err := readConfigClientFields(wire, []string{
 		"version", "network_id", "signed_genesis", "pin", "entries", "rows", "verified_heads", "auth_features", "left_out",
-		"refused_base", "decided",
+		"refused_base", "decided", "held",
 	}, func(name string) error {
 		var err error
 		switch name {
@@ -290,6 +290,15 @@ func (self *configClientStoredLog) readDocument(reader io.Reader) (*configClient
 				}
 				return err
 			})
+		case "held":
+			if absent, err := wire.ReadNull(); err != nil || absent {
+				document.Held = nil
+				return err
+			}
+			if document.Held == nil {
+				document.Held = &configHeldRecord{}
+			}
+			return readConfigHeldRecord(wire, document.Held)
 		default:
 			return wire.SkipValue()
 		}
@@ -315,6 +324,53 @@ func (self *configClientStoredLog) readDocument(reader io.Reader) (*configClient
 		document.Pin = &sidecarConfigPinReply{N: pin.GetVersion(), Chain: pin.GetChain()}
 	}
 	return document, nil
+}
+
+// Reads the hold a log was kept with (config_held.go).
+func readConfigHeldRecord(wire *bridge.ConfigLogJSONReader, held *configHeldRecord) error {
+	return readConfigClientFields(wire, []string{"n", "chain", "features", "word", "reason", "through", "through_chain", "removals"}, func(name string) error {
+		var err error
+		switch name {
+		case "n":
+			return readConfigClientScalar(wire, &held.N)
+		case "chain":
+			held.Chain, err = wire.ReadBytes(sha256.Size)
+		case "features":
+			return readConfigClientScalar(wire, &held.Features)
+		case "word":
+			return readConfigClientScalar(wire, &held.Word)
+		case "reason":
+			held.Reason, err = wire.ReadBytes(configRefusedReasonMaxByteCount)
+		case "through":
+			return readConfigClientScalar(wire, &held.Through)
+		case "through_chain":
+			held.ThroughChain, err = wire.ReadBytes(sha256.Size)
+		case "removals":
+			return readConfigClientRecords(wire, &held.Removals, func(removal *configHeldRemoval) error {
+				return readConfigClientFields(wire, []string{"member_id", "sidecar_id", "n", "time_ms", "reason", "parked"}, func(name string) error {
+					switch name {
+					case "member_id":
+						return readConfigClientScalar(wire, &removal.MemberId)
+					case "sidecar_id":
+						return readConfigClientScalar(wire, &removal.SidecarId)
+					case "n":
+						return readConfigClientScalar(wire, &removal.N)
+					case "time_ms":
+						return readConfigClientScalar(wire, &removal.TimeMs)
+					case "reason":
+						return readConfigClientScalar(wire, &removal.Reason)
+					case "parked":
+						return readConfigClientScalar(wire, &removal.Parked)
+					default:
+						return wire.SkipValue()
+					}
+				})
+			})
+		default:
+			return wire.SkipValue()
+		}
+		return err
+	})
 }
 
 // Opens one position of the retained entry or row list.

@@ -9,7 +9,10 @@
 // network, so they share neither a verb nor a file, and the web search is `ur web-search` (compute-plan-ur-search-
 // collision, QD-1382). The MCP tool keeps its name, web_search. --network names the network as ur search's does.
 //
-//	disclosure  at a terminal no run binds, a first search shows search:parallel's whole text on /dev/tty and takes the
+//	page        where the policy has the page of the privacy tiers, a first search shows that page instead and takes its
+//	            one yes, which is for every model and provider (cmd_models_tiers.go); web search is of the tier Not
+//	            private, and none is sent while that is off
+//	disclosure  before that page, at a terminal no run binds, a first search shows search:parallel's whole text on /dev/tty and takes the
 //	            person's acknowledgment by CTRUST's flow (urAskDisclosureOnTty), then asks again; without a terminal
 //	            it answers disclosure_required naming `ur disclosures ack search:parallel`; with a harness process
 //	            among its ancestors the daemon never asks, so nothing is shown, and its refusal names ur disclosures

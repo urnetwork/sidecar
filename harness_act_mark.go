@@ -234,6 +234,8 @@ type harnessOpenActs struct {
 	isNamed bool
 	// what was read from a record has a mark in it
 	isMarked bool
+	// by request of this process, what it told the person of a device that was away (harness_act_shown.go)
+	shownIds map[Id][]Id
 	// told of an act that the record says the end of, nil for nobody
 	heard func(act *harnessOpenAct, evidence protocol.ApprovalEarlierEvidence)
 }
@@ -840,6 +842,8 @@ type harnessActStep struct {
 	sha256 []byte
 	// the open act that this one may repeat, nil for none; it stays until the person has decided, though another act settles it meanwhile
 	open *harnessOpenAct
+	// with an open act of a device that was away: all that it may have done, as far as is known
+	awayIds []Id
 	// only a person's word lets the act go on, though nothing is open: the agent is a child that no record can name
 	asksPerson bool
 	// this act once it began
@@ -896,6 +900,10 @@ func (self *harnessActStep) look(ctx context.Context) *ApprovalEarlierAct {
 			open = &other
 		}
 		self.open = open
+	}
+	self.awayIds = nil
+	if self.open != nil && self.open.isAway() {
+		self.awayIds = self.agent.awayIdsOf(self.open.deviceId)
 	}
 	return self.open.earlier(self.sha256)
 }
@@ -1362,6 +1370,11 @@ func (self *Harness) StopAskingAwayActs(ctx context.Context, agentId Id) error {
 	if !ok {
 		return ErrHarnessAgentUnknown
 	}
+	return self.stopAskingAway(ctx, agent, func(act *harnessOpenAct) bool { return true })
+}
+
+// Asks in agent's session no more about those that isMeant names of the devices that were away.
+func (self *Harness) stopAskingAway(ctx context.Context, agent *harnessAgent, isMeant func(act *harnessOpenAct) bool) error {
 	agents := agent.sessionAgents()
 	defer func() {
 		for _, agent := range agents {
@@ -1371,6 +1384,9 @@ func (self *Harness) StopAskingAwayActs(ctx context.Context, agentId Id) error {
 	isSent := self.sending(ctx)
 	for _, agent := range agents {
 		for _, act := range agent.run.openActs.awayActs() {
+			if !isMeant(act) {
+				continue
+			}
 			if act.isChild {
 				// what is known of it by now goes on being asked about, and all of it where that can't be found out
 				self.readChildActs(ctx, agent.run, act, isSent)

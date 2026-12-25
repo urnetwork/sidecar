@@ -67,6 +67,10 @@ func (self *InferModelsEntry) usable() bool {
 	return self.Kind != InferCatalogKindLocal || self.Local != nil && self.Local.State == InferPullFileWhole
 }
 
+// A refusal by the network's own switch of a tier, among the reasons a list keeps (limit): the person's is
+// ComputeModelRuleTier.
+const inferRefusedNetworkTier = "network_tier"
+
 // Why catalog offers nothing of URnetwork's, and for rules whose they are: refused holds the reasons its models were
 // refused with (inferSourceChecker.limit).
 func inferNoModelWhy(catalog *InferCatalog) (string, string) {
@@ -79,10 +83,10 @@ func inferNoModelWhy(catalog *InferCatalog) (string, string) {
 		})
 	}
 	switch {
-	case has(ComputeModelRuleTeeOnly, ComputeModelRuleAllow):
+	case has(ComputeModelRuleTier, ComputeModelRuleAllow):
 		// a model the network's rules let through, and the person's own don't
 		return InferNoModelRules, InferNoModelRulesPerson
-	case has(ComputeModelRuleFloor, ComputeModelRuleProvider):
+	case has(ComputeModelRuleFloor, ComputeModelRuleProvider, inferRefusedNetworkTier):
 		return InferNoModelRules, InferNoModelRulesNetwork
 	}
 	return InferNoModelNoneYet, ""

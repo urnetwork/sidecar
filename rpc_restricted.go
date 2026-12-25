@@ -157,7 +157,7 @@ func (self *Subprotocol) restrictedStands(sourceId connect.Id, peer *Subprotocol
 		return true
 	}
 	stateVersion := authority.Pin().GetVersion()
-	if stateVersion == peer.AdmissionVersion {
+	if stateVersion == peer.AdmissionVersion && authorityRemovedThrough(authority) == 0 {
 		return true
 	}
 	if self.admissions.Admitted() && admissionStanding(admissionForKeyHash(authority, peer.SidecarId), peer.SidecarId, self.clock.Now().UnixMilli()) == nil {

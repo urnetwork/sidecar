@@ -129,7 +129,11 @@ func (self *urCli) planAclEdits(ctx context.Context, params *sidecar.DaemonTeamR
 		if err := self.callDaemon(ctx, sidecar.DaemonMethodTeamRulesPlan, params, false, plan); err != nil {
 			return nil, err
 		}
-		if emails := urAclUnknownPeople(params.Editing.Edits, plan.Refusals); !lookedUp && len(emails) != 0 {
+		if emails := urAclUnknownPeople(params.Editing.Edits, plan.Refusals); len(emails) != 0 {
+			if lookedUp {
+				return nil, errors.New(sidecar.ApprovalPrintable("nothing saved: not in the network whose rules you change: " + strings.Join(emails, ", ") +
+					". The member list is of the network that you signed in to in the browser, so sign in to this one there"))
+			}
 			lookedUp = true
 			members, err := self.aclMemberProposals(ctx, emails)
 			if err != nil {
@@ -211,7 +215,7 @@ func urAclChangeLines(changes []*sidecar.AclPolicyEditChange) []string {
 			add("+", change.After)
 		}
 		if change.Before == "" && change.After == "" {
-			add("*", strings.TrimSpace(strings.ReplaceAll(change.Act, "_", " ")+" "+change.Email+change.Group))
+			add("*", strings.TrimSpace(strings.ReplaceAll(change.Act, "_", " ")+" "+change.Email+change.Group+change.Role))
 		}
 	}
 	return lines
@@ -226,18 +230,20 @@ var urAclFieldOptions = map[string]string{
 
 // Why the core refuses an edit, by its reason; "" for one whose own words say it best.
 var urAclRefusalTexts = map[string]string{
-	sidecar.AclPolicyRefusedText:      "a rule can't name this",
-	sidecar.AclPolicyRefusedPlace:     "this can't stand here",
-	sidecar.AclPolicyRefusedEmpty:     "every rule needs it",
-	sidecar.AclPolicyRefusedDirectory: "your sign-in provider keeps this group, so its people change there",
-	sidecar.AclPolicyRefusedRole:      "a role of the team is made of this group. Remove the role first",
-	sidecar.AclPolicyRefusedRule:      "the parts of this rule don't go together",
-	sidecar.AclPolicyRefusedPerson:    "nobody of this network has this address",
-	sidecar.AclPolicyRefusedGroup:     "there is no such group",
-	sidecar.AclPolicyRefusedTag:       "there is no such tag",
-	sidecar.AclPolicyRefusedNetwork:   "this network isn't known here",
-	sidecar.AclPolicyRefusedRepo:      "there is no such repository",
-	sidecar.AclPolicyRefusedLimit:     "that is more than your plan allows",
+	sidecar.AclPolicyRefusedText:       "a rule can't name this",
+	sidecar.AclPolicyRefusedPlace:      "this can't stand here",
+	sidecar.AclPolicyRefusedEmpty:      "every rule needs it",
+	sidecar.AclPolicyRefusedDirectory:  "your sign-in provider keeps this group, so its people change there",
+	sidecar.AclPolicyRefusedRole:       "a role of the team is made of this group. Remove the role first",
+	sidecar.AclPolicyRefusedRule:       "the parts of this rule don't go together",
+	sidecar.AclPolicyRefusedPerson:     "nobody of this network has this address",
+	sidecar.AclPolicyRefusedGroup:      "there is no such group",
+	sidecar.AclPolicyRefusedTag:        "there is no such tag",
+	sidecar.AclPolicyRefusedNetwork:    "this network isn't known here",
+	sidecar.AclPolicyRefusedRoleRights: "this role still gives rights. Take them first: ur acl role rights <role> --none",
+	sidecar.AclPolicyRefusedName:       "no role can have this name, or another one has it. Choose another name",
+	sidecar.AclPolicyRefusedRepo:       "there is no such repository",
+	sidecar.AclPolicyRefusedLimit:      "that is more than your plan allows",
 }
 
 // Why the policy doesn't take an edit, as ur prints it.
@@ -250,8 +256,16 @@ func urAclRefusalLine(edits []*sidecar.AclPolicyEdit, refusal *sidecar.AclPolicy
 		what = strings.TrimSpace(what + " " + refusal.Value)
 	}
 	why := urAclRefusalTexts[refusal.Reason]
+	ofRole := 0 <= refusal.Edit && refusal.Edit < len(edits) && strings.HasPrefix(edits[refusal.Edit].Act, "role_")
+	if ofRole && slices.Contains([]string{sidecar.AclPolicyRefusedText, sidecar.AclPolicyRefusedRule, sidecar.AclPolicyRefusedLimit, sidecar.AclPolicyRefusedEmpty}, refusal.Reason) {
+		// those words are for a rule; the core says what a role lacks
+		why = ""
+		if refusal.Text == "" {
+			why = "a role can't have this"
+		}
+	}
 	switch {
-	case refusal.Reason == sidecar.AclPolicyRefusedFeature && 0 <= refusal.Edit && refusal.Edit < len(edits) && strings.HasPrefix(edits[refusal.Edit].Act, "role_"):
+	case refusal.Reason == sidecar.AclPolicyRefusedFeature && ofRole:
 		why = "this team hasn't turned on roles of its own. An Owner or Admin does: ur admin settings --feature=team_roles"
 	case why == "":
 		why = refusal.Text

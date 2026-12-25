@@ -190,7 +190,7 @@ var (
 		return computeApiMaySee(caller)
 	}
 	computeApiMayRefund = func(caller *ComputeApiCaller) *ComputeApiRefusal {
-		if !caller.hasRole(bridge.MemberRole_MEMBER_ROLE_OWNER, bridge.MemberRole_MEMBER_ROLE_BILLING_ADMIN) {
+		if !caller.managesBilling() {
 			return computeApiRefusal(http.StatusForbidden, ComputeApiRefusalRoleRequired)
 		}
 		return nil

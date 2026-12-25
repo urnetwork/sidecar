@@ -268,7 +268,7 @@ func runUrAclGroup(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return urAclEditError(sidecar.ErrAclPolicyEditNoDocument)
 	}
 	if act == sidecar.AclPolicyEditPersonRemove && !slices.ContainsFunc(change.access.Roles, func(role *sidecar.TeamAccessRole) bool {
-		return role.Key == group
+		return role.Key == group || role.Group == group
 	}) {
 		return errors.New(sidecar.ApprovalPrintable("the rules have no " + group))
 	}

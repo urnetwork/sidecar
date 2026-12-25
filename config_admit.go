@@ -642,8 +642,9 @@ func (self *ConfigState) canAdmitSidecar(admit *protocol.SidecarAdmit, admission
 		// Only a later pairing may lift an explicit unpairing. Never turn a full admission into a pair.
 		return configUnpairedAdmission(row, id) && row.GetRevokedAt() <= at && memberId == admission.memberId
 	}
-	// The ordinary member admission at a join replaces a standing bit-5 admission under the same key.
-	return row.GetRevokedAt() == 0 && row.GetRevokeReason() == 0 && row.GetAdmittedAt() <= at &&
+	// The ordinary member admission at a join replaces a standing bit-5 admission under the same key, as the member that
+	// paired it.
+	return row.GetRevokedAt() == 0 && row.GetRevokeReason() == 0 && row.GetAdmittedAt() <= at && memberId == admission.memberId &&
 		admit.GetCapabilities()&^configKnownCapabilities == 0
 }
 
@@ -682,12 +683,11 @@ func (self *ConfigState) checkAdmissionPosition(admit *protocol.SidecarAdmit, ad
 		return standing && configSameDesignation(then, prior, current)
 	}
 	// a network whose storage moves to the hosted store has no store indexer to join (owner decision 1322): its hosted
-	// designation stands in for one, for a device of the member that paired it
-	return bytes.Equal(row.GetMemberId(), admission.memberId.Bytes()) &&
-		slices.ContainsFunc(then.HostedStorageSources(), func(prior ConfigIndexer) bool {
-			current, standing := self.hostedStorageSourceOf(prior.SidecarId)
-			return standing && configSameDesignation(then, prior, current)
-		})
+	// designation stands in for one
+	return slices.ContainsFunc(then.HostedStorageSources(), func(prior ConfigIndexer) bool {
+		current, standing := self.hostedStorageSourceOf(prior.SidecarId)
+		return standing && configSameDesignation(then, prior, current)
+	})
 }
 
 // Whether current is the designation prior that stood at then.
@@ -710,7 +710,8 @@ func (self *ConfigState) checkPairReplacementSigners(statement *configStatement,
 		return fmt.Errorf("%w: a paired device's full admission takes devices' signatures", ErrConfigSigner)
 	}
 	if _, ok := self.anyMemberDevice(statement.signers, statement.timeMs, func(signerId Id, memberId Id, role bridge.MemberRole) bool {
-		return signerId != admission.sidecarId && role == bridge.MemberRole_MEMBER_ROLE_OWNER
+		return signerId != admission.sidecarId && role == bridge.MemberRole_MEMBER_ROLE_OWNER &&
+			!self.Suspended(signerId) && !self.Suspended(memberId)
 	}); !ok {
 		return fmt.Errorf("%w: a paired device's full admission needs an Owner's device", ErrConfigAuthority)
 	}
