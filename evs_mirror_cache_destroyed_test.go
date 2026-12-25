@@ -184,6 +184,7 @@ func TestEvsCacheLetsErasedKeysGo(t *testing.T) {
 		t.Fatalf("the slot copies past the ERASE: %v", slots)
 	}
 	before := asked.Load()
+	test.reader.clock.advance(client.settings.QueueRetryInterval)
 	test.expect(client, "other.txt", []byte("keyed in another"))
 	if asked.Load() != before {
 		t.Fatal("a read asked again for an ERASE that is applied")
