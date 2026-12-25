@@ -169,7 +169,7 @@ func dnsEdgeReportSuiteCases() []dnsEdgeReportSuiteCase {
 			},
 		},
 		{
-			name: "an entry is kept for keep after its report time and gone after, and none from after now is read",
+			name: "an entry is kept for keep after its report time and gone after, and one from after now is read",
 			run: func(ctx context.Context, store dnsservice.DnsEdgeReportStore, root string) error {
 				report := dnsEdgeReportSuiteReport("edge-a", "g1", 9, suiteTime)
 				if err := store.RecordEdgeReport(ctx, root, report, keep); err != nil {
@@ -180,7 +180,8 @@ func dnsEdgeReportSuiteCases() []dnsEdgeReportSuiteCase {
 					keep time.Duration
 					want int
 				}{
-					{now: suiteTime.Add(-time.Second), keep: keep, want: 0},
+					// another API block's clock may run ahead of the reader's, and a block left out is waited for by nobody
+					{now: suiteTime.Add(-time.Second), keep: keep, want: 1},
 					{now: suiteTime, keep: keep, want: 1},
 					{now: suiteTime.Add(keep), keep: keep, want: 1},
 					{now: suiteTime.Add(keep + time.Second), keep: keep, want: 0},
