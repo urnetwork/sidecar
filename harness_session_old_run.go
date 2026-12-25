@@ -383,6 +383,7 @@ func (self *harnessActStep) alreadyDone(ctx context.Context, approvalIds []Id) e
 	self.settleOpen(ctx, done.id, true)
 	if self.run.emit != nil {
 		for _, approvalId := range approvalIds {
+			self.run.setCard(approvalId, false)
 			self.run.emit(self.run.agentId, NewHarnessApprovalResolvedEvent(&HarnessApprovalResolved{ApprovalId: approvalId,
 				State: HarnessApprovalAlreadyDone, Earlier: done.earlier(self.sha256)}))
 		}

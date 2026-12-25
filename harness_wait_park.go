@@ -857,8 +857,12 @@ func harnessParkedResultText(text string, limit int) string {
 	return text[:cut] + fmt.Sprintf(" [sidecar] … %d more bytes of the result are in the record.", len(text)-cut)
 }
 
-// Ends entry with outcome: call_resumed, and the message.
+// Ends entry, which did not run, with outcome: its approval's card, call_resumed, and the message.
 func (self *harnessParkedCalls) settle(ctx context.Context, entry *harnessParkedCall, outcome HarnessParkedOutcome, what string) {
+	self.stateLock.Lock()
+	approvalIds := slices.Clone(entry.approvalIds)
+	self.stateLock.Unlock()
+	entry.agent.run.emitLeft(approvalIds)
 	self.settleWithCalendar(ctx, entry, outcome, what, nil, []string{entry.toolCall.Id})
 }
 

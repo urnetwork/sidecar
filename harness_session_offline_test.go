@@ -622,6 +622,7 @@ func TestSessionParkedActionWaitsForTheClaim(t *testing.T) {
 				outward: func(*HarnessCall, []byte) (*HarnessAuthorizeRequest, error) { return request, nil }}}, false, HarnessProfileLocal)
 			session, world, agent := newTestOfflineAgent(t, approval, map[string]*HarnessToolSpec{spec.Name: spec})
 			log := harnessCollect(t, agent)
+			thread := agent.harness.threadLog()
 			world.router.script(harnessToolsCall([3]string{"send", spec.Name, "{}"}), harnessTextCall("Waiting."), harnessTextCall("Done."))
 			harnessPromptIdle(t, agent, "Send a note.")
 			parked := log.until(t, HarnessEventCallParked)
@@ -659,6 +660,9 @@ func TestSessionParkedActionWaitsForTheClaim(t *testing.T) {
 			agent.parkedWorkers.Wait()
 			if approval.effect.count() != effects {
 				t.Fatal("the action ran later")
+			}
+			if thread.waits(agent.id) {
+				t.Fatal("a thread opened after the call's end still shows an approval to answer")
 			}
 		}()
 	}
