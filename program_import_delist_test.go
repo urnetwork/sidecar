@@ -11,8 +11,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"golang.org/x/crypto/ssh"
 )
 
 // The hash names testFeaturedReview's synthetic release only.
@@ -59,7 +57,7 @@ func TestProgramFeaturedWithdrawalReader(t *testing.T) {
 func TestProgramFeaturedWithdrawalBuilder(t *testing.T) {
 	for _, staging := range []bool{false, true} {
 		world := newTestAttestStoreWorld(t)
-		args := &ComputePolicyBuilderArgs{Staging: staging, ReleaseKeys: []ssh.PublicKey{world.keys.release.PublicKey()}, Clock: world.clock}
+		args := &ComputePolicyBuilderArgs{Staging: staging, ReleaseKeys: world.keys.releaseKeys(), Clock: world.clock}
 		guarded := NewComputePolicyBuilder(args)
 		args.Settings = DefaultComputePolicyBuildSettings()
 		args.Settings.FeaturedDelistingsSignable = true
@@ -122,14 +120,14 @@ func TestProgramFeaturedLocalWithdrawal(t *testing.T) {
 	}
 	settings := DefaultComputePolicyBuildSettings()
 	settings.FeaturedDelistingsSignable = true
-	builder := NewComputePolicyBuilder(&ComputePolicyBuilderArgs{Settings: settings, ReleaseKeys: []ssh.PublicKey{world.keys.release.PublicKey()}, Clock: world.clock})
+	builder := NewComputePolicyBuilder(&ComputePolicyBuilderArgs{Settings: settings, ReleaseKeys: world.keys.releaseKeys(), Clock: world.clock})
 	offer := func(changes *ComputePolicyChangeSet) {
 		t.Helper()
 		built, err := builder.Build(&ComputePolicyBuildArgs{Previous: store.Newest(), Changes: changes, NotAfter: testAttestNow.Add(24 * time.Hour)})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := store.Offer(built.Document, testAttestSign(t, world.keys.policy, ComputePolicyNamespace, built.Document)); err != nil {
+		if _, err := store.Offer(built.Document, testAttestSign(t, world.keys.release, ComputePolicyNamespace, built.Document)); err != nil {
 			t.Fatal(err)
 		}
 	}

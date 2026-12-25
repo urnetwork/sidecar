@@ -358,7 +358,8 @@ func TestRunnerBindsChildProcess(t *testing.T) {
 }
 
 // The environment the harness takes names the runner's base URL and key under ur's names and the OpenAI-compatible
-// ones the listed harnesses read, Goose's host without /v1; and only those names are the runner's.
+// ones the listed harnesses read, Goose's host without /v1, and ur's mark of an agent's programs; and only those names
+// are the runner's.
 func TestRunnerEnvironment(t *testing.T) {
 	environment := GatewayRunEnvironment("http://127.0.0.1:41000/v1", "synthetic-key")
 	want := map[string]string{
@@ -369,6 +370,7 @@ func TestRunnerEnvironment(t *testing.T) {
 		"OPENAI_HOST":             "http://127.0.0.1:41000",
 		"OPENAI_API_KEY":          "synthetic-key",
 		"UR_API_KEY":              "synthetic-key",
+		"UR_AGENT":                "1",
 	}
 	if len(environment) != len(want) {
 		t.Fatalf("%d variables", len(environment))

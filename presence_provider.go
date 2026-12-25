@@ -76,6 +76,15 @@ type PresenceProvider interface {
 	Remove(keyId []byte) error
 }
 
+// A provider whose own prompt shows words, so that the person reads there what they sign: a Mac app's, over
+// LocalAuthentication. An app asks it once, where every other provider's prompt follows the computer's unlock
+// (approvals_unlock.go).
+type PresenceWordsProvider interface {
+	PresenceProvider
+	// Assert, its prompt showing words.
+	AssertWords(ctx context.Context, keyId []byte, message []byte, words string) (*bridge.WebAuthnEvidence, error)
+}
+
 var (
 	// No presence authenticator is set on this host.
 	ErrPresenceUnavailable = errors.New("no presence authenticator on this host")
@@ -83,6 +92,23 @@ var (
 	ErrPresenceNoKey = errors.New("this host holds no live presence key of this sidecar's member")
 	// What a registration's authenticator answered is no §16.6 presence key.
 	ErrPresenceKeyInvalid = errors.New("the authenticator's key is no presence key")
+)
+
+// A provider's error that says why its key signed nothing, for a page to say it in its own words. Any other error is a
+// failure.
+type PresenceRefusal interface {
+	error
+	// One of PresenceRefused, PresenceLockedOut and PresenceUnsupported.
+	PresenceRefused() string
+}
+
+const (
+	// The person said no, or nobody answered in time.
+	PresenceRefused = "refused"
+	// The key takes no more tries.
+	PresenceLockedOut = "locked_out"
+	// No key here that checks who the person is.
+	PresenceUnsupported = "unsupported"
 )
 
 // This sidecar's member and standing to register or revoke a key: a consented, approval-capable device (§16.6's
@@ -121,6 +147,48 @@ func (self *Sidecar) heldPresenceKey(provider PresenceProvider) (*bridge.KeyRow,
 		}
 	}
 	return nil, ErrPresenceNoKey
+}
+
+// One assertion over message by the key of this sidecar's that provider holds, asked for until ctx ends. A provider that
+// shows words shows these, "" for none.
+func (self *Sidecar) assertHeldPresence(ctx context.Context, provider PresenceProvider, message []byte, words string) (*bridge.WebAuthnEvidence, error) {
+	if provider == nil {
+		return nil, ErrPresenceUnavailable
+	}
+	key, err := self.heldPresenceKey(provider)
+	if err != nil {
+		return nil, err
+	}
+	assert := provider.Assert
+	if shows, ok := provider.(PresenceWordsProvider); ok && words != "" {
+		assert = func(ctx context.Context, keyId []byte, message []byte) (*bridge.WebAuthnEvidence, error) {
+			return shows.AssertWords(ctx, keyId, message, words)
+		}
+	}
+	evidence, err := assert(ctx, bytes.Clone(key.GetKeyId()), bytes.Clone(message))
+	if err != nil {
+		return nil, err
+	}
+	if evidence == nil || len(evidence.GetSignature()) == 0 {
+		return nil, fmt.Errorf("%w: the authenticator answered no signature", ErrSidecarActPresence)
+	}
+	answered := proto.Clone(evidence).(*bridge.WebAuthnEvidence)
+	answered.KeyId = bytes.Clone(key.GetKeyId())
+	return answered, nil
+}
+
+// The same approver side, which approves by a key that provider holds too, where a desktop app asks (record_approval_key.go);
+// nil for a computer that has none. The receiver is not changed.
+func (self *ApprovalApprover) WithPresence(provider PresenceProvider) *ApprovalApprover {
+	clone := self.clone()
+	clone.keyHeld = nil
+	if provider != nil && self.sidecar != nil {
+		clone.keyHeld = func() bool {
+			_, err := self.sidecar.heldPresenceKey(provider)
+			return err == nil
+		}
+	}
+	return clone
 }
 
 // The key_id a presence check of this sidecar's asks provider for: its first live key provider holds. ErrPresenceNoKey

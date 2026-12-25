@@ -4,8 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"net"
 	"net/http"
@@ -16,8 +16,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"golang.org/x/crypto/ssh"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/sidecartest"
@@ -32,50 +30,31 @@ const (
 // Signs the existing policy fixture under new test keys and verifies it using the normal policy builder.
 type testTunnelPolicies struct {
 	builder  *sidecar.ComputePolicyBuilder
-	signer   ssh.Signer
+	release  *sidecar.ComputePolicySigningKeys
+	clock    sidecar.Clock
 	document []byte
 }
 
 func newTestTunnelPolicies(t *testing.T) *testTunnelPolicies {
 	t.Helper()
-	newKey := func() ssh.Signer {
-		_, key, err := ed25519.GenerateKey(rand.Reader)
-		if err != nil {
-			t.Fatal(err)
-		}
-		signer, err := ssh.NewSignerFromKey(key)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return signer
-	}
-	root, key := newKey(), newKey()
-	start := sidecartest.DefaultClockStart()
-	certificate := &ssh.Certificate{
-		Key:             key.PublicKey(),
-		CertType:        ssh.UserCert,
-		KeyId:           "tunnel-fixture",
-		ValidPrincipals: []string{sidecar.ComputePolicyNamespace},
-		ValidAfter:      uint64(start.Add(-time.Hour).Unix()),
-		ValidBefore:     uint64(start.Add(24 * time.Hour).Unix()),
-	}
-	if err := certificate.SignCert(rand.Reader, root); err != nil {
-		t.Fatal(err)
-	}
-	signer, err := ssh.NewCertSigner(certificate, key)
+	release, err := sidecar.NewComputePolicySigningKeys(sha256.Sum256([]byte("synthetic tunnel policies release")))
 	if err != nil {
 		t.Fatal(err)
 	}
+	releaseKeys := release.Public()
+	start := sidecartest.DefaultClockStart()
 	document, err := os.ReadFile("../testdata/attest/policy/policy.json")
 	if err != nil {
 		t.Fatal(err)
 	}
+	clock := sidecartest.NewFakeClock(start)
 	return &testTunnelPolicies{
 		builder: sidecar.NewComputePolicyBuilder(&sidecar.ComputePolicyBuilderArgs{
-			ReleaseKeys: []ssh.PublicKey{root.PublicKey()},
-			Clock:       sidecartest.NewFakeClock(start),
+			ReleaseKeys: &releaseKeys,
+			Clock:       clock,
 		}),
-		signer:   signer,
+		release:  release,
+		clock:    clock,
 		document: document,
 	}
 }
@@ -100,11 +79,11 @@ func (self *testTunnelPolicies) evidence(t *testing.T, version uint64, host stri
 	if err != nil {
 		t.Fatal(err)
 	}
-	signature, err := sidecar.ComputeSshsigSign(rand.Reader, self.signer, self.builder.Namespace(), document)
+	signatures, err := self.release.Sign(rand.Reader, self.builder.Namespace(), self.clock.Now(), document)
 	if err != nil {
 		t.Fatal(err)
 	}
-	verified, err := self.builder.Verify(document, signature, nil)
+	verified, err := self.builder.Verify(document, signatures[0])
 	if err != nil {
 		t.Fatal(err)
 	}

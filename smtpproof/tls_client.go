@@ -56,8 +56,8 @@ func defaultTlsClientSettings() *tlsClientSettings {
 }
 
 // E1's suites in the order a client offers them (DESIGN-DETAILS 3.2.6), ProverSettings.SuiteOrder's default: TLS 1.3's
-// AES-128-GCM first, whose octet costs 80 witness bits of keystream against ChaCha20-Poly1305's 163 (PROOF-V2.md 12.3),
-// then 1.3's ChaCha20-Poly1305 and TLS 1.2's two AES-128-GCM suites. A fresh slice each call.
+// AES-128-GCM first, whose octet costs 67 witness bits of keystream over F2 against ChaCha20-Poly1305's 157, then
+// ChaCha20-Poly1305 and TLS 1.2's two AES-128-GCM suites. A fresh slice each call.
 func defaultTlsSuiteOrder() []uint16 {
 	return []uint16{
 		tlsSuiteAes128GcmSha256,

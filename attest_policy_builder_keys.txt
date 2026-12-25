@@ -1,0 +1,3 @@
+# The build machine's public keys for the compute policy (attest_policy_root.go), as factury/release's
+# compute-policy builder-keys writes them: "policy <kind> <key id> <base64>", at least one of each kind.
+# None yet: until they are here, a device takes the owner's signatures alone.

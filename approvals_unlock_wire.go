@@ -19,21 +19,6 @@ var (
 	ErrApprovalsUnlockInvalid = errors.New("an approval by the computer's unlock takes one request and the review of what was shown")
 )
 
-// Why a request was not approved, beside a PersonUnlock's own reasons (PersonUnlockChanged among them, for a request
-// that is not what was shown). The first four end before a prompt appears, or once more after it.
-const (
-	// The request waits no more: decided, withdrawn or expired.
-	ApprovalsUnlockGone PersonUnlockReason = "gone"
-	// Not a request of this computer's own, or one that asks another person.
-	ApprovalsUnlockNotOwn PersonUnlockReason = "not_own"
-	// Its action lasts, or covers more than one act: another device approves it, or a presence key.
-	ApprovalsUnlockNotSingle PersonUnlockReason = "not_single"
-	// The network's policy takes no approval by the computer's unlock for it.
-	ApprovalsUnlockPolicy PersonUnlockReason = "policy"
-	// This computer can't show the request whole, so nobody approves it here.
-	ApprovalsUnlockUnshown PersonUnlockReason = "unshown"
-)
-
 // approvals.unlock's params.
 type DaemonApprovalsUnlockParams struct {
 	Network    string `json:"network,omitempty"`

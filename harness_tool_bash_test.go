@@ -220,7 +220,7 @@ func TestHarnessBashTimeout(t *testing.T) {
 			}
 			exec := execs[0]
 			if !slices.Equal(exec.Argv, []string{"/bin/bash", "-c", "make test"}) || exec.User != "root" ||
-				!slices.Equal(exec.Env, []string{"HOME=/root"}) || exec.Dir != "" || exec.Stdin != nil {
+				!slices.Equal(exec.Env, []string{"HOME=/root", "UR_AGENT=1"}) || exec.Dir != "" || exec.Stdin != nil {
 				t.Errorf("the command ran as %+v", exec)
 			}
 			if !slices.Contains(world.run.TaintReasons(), harnessContainerTaint) {

@@ -299,6 +299,44 @@ control mode       (CLI, apps) authority statements, admissions, OwnerConfirm, K
 - *Only what can be taken back (owner decision 1277).* Until the list below is there, such a key approves only what already has a place to take it back: shared links, schedules and repositories.
 - *Where an admin switched off the unlock (owner decision 1288; not joined yet).* With `evidenceUnlock` off, such a key may approve one single act in the app too, but only where the policy accepts keys, and with the same two prompts as `ur approve`; the app says which of the two is used.
 
+*How the unlock and the key are held in the app (owner decisions 1269, 1272, 1277, 1288; record_approval_key.go, approvals_unlock.go; written, not joined yet, 2026-12-24).*
+
+```text
+one call     the app sends the request's id and its review, and nothing else: approvals.unlock to ur daemon, and
+             Sidecar.ApproveWithUnlockAndKey in an app that runs its sidecar inside itself without a socket (the
+             Mac apps; the Windows and Linux apps carry ur daemon's assembly and its own checks of a caller)
+order        the core asks for the unlock first, whose prompt has the act, the agent, the code and that it is the
+             key that approves, and then for the key. No key is asked before the unlock of this very request has
+             passed. Nothing is kept between the two that another call could use. Where the key's own prompt shows
+             these words, as a Mac's can, it is the only one
+re-read      the request is read again after the unlock and after the key, and must be the same, open and under the
+             same policy
+lasting      only a kind that StandingApprovalKindOf names: a shared link, a schedule, a repository on the person's
+             list. One function answers it, closed by default; the rule holds no list of its own
+one act      only where the policy takes presence and refuses unlock, and one person's yes is enough. Not a
+             repository for one session, nor the mail listen
+words        from the action's own fields. A schedule's name everything its program reaches without a question. An
+             act whose words don't fit the prompt whole (400 characters) takes no key here
+the list     channel presence with the reason the unlock doesn't approve it (not_single, policy), or no channel, the
+             reason, and what approves it instead. The app's own Decide approves neither
+no helper    Linux without ur-unlock answers not_installed before any prompt, and the request stays
+```
+
+| What an agent's program tries | What holds it, on every system |
+|---|---|
+| calls the approval itself | `approvals.unlock` refuses, before any prompt, a caller that is an agent, a container, below a known harness's process, or whose process can't be told. A Mac app listens nowhere, and a call that a program made is refused inside it too |
+| presses the app's button | the press alone approves nothing: the system's prompt comes next, with the act and the code |
+| answers the system's prompt | it takes the person's face, finger, PIN, password or touch of the security key |
+| asks the system by itself for the key's signature under ur.io, and the person says yes | that signature is no approval: the decision also takes this device's identity key over the same bytes, and only the process that holds `ur`'s keys makes it |
+| changes the request while a prompt stands | it is compared again before each signature and before the decision is filed |
+
+What isn't held:
+
+- *A prompt the person didn't ask for.* A program they started themselves, or a harness that never used `ur`, can bring up the prompt for a request that really waits. Only its words protect them then, so they name the act and its target exactly.
+- *A program that draws over the app's window.* The code and the act in the system's prompt are what it can't change.
+- *`ur`'s own keys on Windows and Linux.* A program of the same person that reads `ur`'s memory or its key store there has the identity key. It then needs one yes to a key prompt that names only ur.io, and for a single act, where the policy takes the unlock, none. This is so without 1272 too. Closing it takes keys that such a program can't use: a store that gives them to `ur`'s signed program alone, or a signature made in the computer's security chip. A Mac's keychain does the first already for what the signed bundle stores.
+- *On Linux* every program of the person can call `ur-unlock` on the system bus and have it open the password window with words of its own. The window is the system's, nothing is handed over, and the answer goes to that program alone, so it approves nothing.
+
 **What a person allowed for good (owner decision 1277; a condition of the first release, not built yet, 2026-12-24).** One list, under Settings, Approvals, in every app and in `ur`, shows each lasting approval: templates, access to a device or a socket, shares with another network, and “Always finish work in this repository”. Each line says what is allowed, on which computer, since when, and until when or for how many uses, and has Take back. “Always finish work in this repository” ends by itself, as its text promises, and the core has to hold it to that.
 
 **The person's language (owner decision 1161; not built, 2026-12-24).** The core writes an approval page's text in English today: its reasons, its warnings and what approving means. It is to give each such sentence an id with the values in it, and the apps show the sentence in the person's language. What the request itself holds, such as a command or an address, is shown as it is. The core's English text stays on the page, closed at first, behind “Full text”. A sentence whose id an app doesn't know shows in English rather than not at all. Nothing is released before every kind of request has this.
@@ -502,9 +540,13 @@ one act      alias_create without a group, alias_delete, dns_set, dns_delete, ma
              enclave_delete, fetch_unlisted_url, tainted_send, calendar_write, service_write, support_send,
              mail_unsubscribe, delivery_review, git_push, and threads_finish for one Finish. A push says the
              worst it does: deletes, replaces commits, moves a tag, else pushes. A template, a schedule, a
-             standing Finish, an agent's use of a git repository, reach, a share, an invite, a publish, an egress change, an agent's configuration
+             standing Finish, reach, a share, an invite, a publish, an egress change, an agent's configuration
              and a budget are refused: an unlock never gives a lasting permission. A new kind is refused until
              this list names it
+one session  git_repository_use, only where the repository is on the person's list already: a session that has read
+             text from outside asks again, or a scheduled program asks for one that wasn't chosen for it. The yes
+             ends with that session or run (owner decision 1212). Putting a repository on the list, or letting it
+             onto the person's cloud computers, lasts and is refused
 exception    the listen for this device's own mail, smtp/25/mx or a scope's beneath it (owner decisions 1151,
              1152). It lasts until mail is turned off, it receives and never sends, and the prompt says which
              addresses, that it lasts and how to turn it off
@@ -512,8 +554,11 @@ kept         nothing. A recipient, a destination or a program that another devic
              after an unlock, and no standing approval (DESIGN-COMPUTE.md §29.10) rests on one
 presence     where this sidecar registered a presence key, that key's prompt stays what it is and nothing asks
              twice: approvals.unlock is one more way, never one after the other
-admins       a network that names its kinds of proof (§8.5's evidenceDefault, a rule's evidence) and leaves unlock
-             out refuses it. The switch for a Team's admins is not built yet
+admins       the policy's evidenceUnlock (§8.5), true where it is left out: false refuses every unlock, whatever a
+             list names, and leaves automatic approvals as they are (owner decision 1209). A network that names its
+             kinds of proof (evidenceDefault, a rule's evidence) and leaves unlock out refuses it too. An app turns
+             it with approvals.unlock.set, against the digest of the plan that approvals.unlock.policy answered,
+             through the policy's own save
 ```
 
 What this does not stop. The computer vouches for itself, so a gate takes its word as it takes `harness`'s: the rows cannot tell a document that names the three other channels from one that names none, and there the computer that asks is the only one that refuses. Another program of the same person can raise the prompt for a real open request, draw its own window over the app, or have an agent file the request it wants approved; it cannot approve without the unlock, nor change the request between the prompt and the signature. A program that reads `ur`'s memory or key store can sign with no prompt at all. Windows Hello with a face may unlock for somebody who only looks at the screen. The refusal of an agent's shell knows harnesses as 16.6's An agent's shell says, with the same limits.
@@ -697,9 +742,32 @@ run file    <state>/net/<network_id>/runs/<run_id>, file class run (§5.9): {run
 write-ahead tainted = true is fsynced before the daemon returns untrusted data to the agent or acks a hook
             reporting a web tool; if that write fails, the call fails, and so does a ur command's call whose
             process has ended or whose ancestry does not read up to its top (5.8)
-limit       a program whose starter has ended has another parent, on Windows none that reads, so ur started by
-            `(ur ... &)` in an agent's shell reads as the person's: it taints no run and passes for the person
-            wherever a rule asks for the ancestry alone
+starter     a program whose starter has ended has another parent, on Windows none that reads. What leads its
+            process group and what leads its session count as what started it while they run, so ur started by
+            `(ur ... &)` in an agent's shell binds to the run while that shell runs, and afterwards where the
+            shell was in the harness's own group. A harness that only shares the session does not count: a
+            person's terminal has both
+mark        where no run is found there and no harness's program stands above the caller or leads it, a variable a
+            harness puts into the environment of what it starts says that an agent did (agent_mark.go, one line a
+            harness with the version it was read at): Claude Code, Codex, Gemini CLI, Copilot CLI, OpenCode, Qwen
+            Code, Cursor's agent, and ur's own for `ur gateway run`, `ur claude` and the agents' container. It is
+            read of the caller and of the leaders of its group and session; the call counts as an agent's, one
+            that had to taint a run fails, and the refusal names the variable. A mark only ever adds: without one
+            nothing is said. A caller whose environment does not read counts as an agent's; on macOS, which hides
+            those of Apple's programs, only once its session's leader has ended, and on Windows, which hides those
+            of programs run as administrator, only once its starter has. A leader's that does not read adds
+            nothing. ur's daemon drops the marks as it starts, so what it starts later is the person's
+alone       what is the person's alone also refuses a caller above which, or above whose leaders, a harness's program
+            stands by its name (agent_mark.go), or that has a mark, whether or not ur's hooks reach that harness;
+            the refusal names the program or the variable. So it refuses ur typed at a harness's own prompt, and
+            in a terminal, a tmux server or an editor that an agent started; the person runs it in a terminal
+            they opened themselves. node is no such name, since an editor's terminals on another computer run in
+            it, and neither is ur. A read that had to taint a run finds none in a harness without ur's hooks and
+            is answered
+limit       what is left looks like the person's: a program whose starter and leaders have ended (Windows knows no
+            leaders) and that has no mark, since its harness gives none that its maker names (Antigravity), or
+            since the agent took it out (`env -i`); and such a program under a harness that runs in node, or
+            under a name ur does not know, without ur's hooks
 rejoin      after a daemon or relay restart a session rejoins its run by (harness, session_id) at the next
             hook event; until one binds it, it is unbound and so tainted; a missing or unreadable run file
             means tainted; every session or event under a harness process binds to the union of that
@@ -731,7 +799,7 @@ TS1         once a run is tainted, no outward action in it passes the gate on a 
             the taint only completes (spend step 2)
 ```
 
-**An agent's shell (I-7, I-9; owner decision 47).** An agent of a harness on this computer can also run `ur` in its shell, or `git` over `git-remote-ur`, and reaches the daemon by the person's own socket. The daemon tells such a call by the caller's process, which the system names: a harness process of one of its runs is the process or one of its ancestors (16.7), and a caller whose process, or one of those above it, cannot be read counts as one, however many programs stand between the agent and `ur`. That call is held to the guard's table above, as the agent's own evs tools are. A read of a file at any version, by a command, an export or git-lfs, asks the table of the repo's kind and the path before anything is opened and taints the runs before the first byte of an untrusted push; a list and a history ask it of each name; an export, a mount, a git session and git's credential ask it of the repo at their start, since they serve what the disk holds already. An export of a repo the agent may read is made and always taints. A git session or a mount taints where a ref it follows holds a version that was ever untrusted, which the mount keeps beside the ref, and a mount from before that was kept counts as one. A replay beside a session may bring such a version before git reads the refs, so the session asks again at its end. The programs above the caller are read once, at the start, and kept with their start times, so the runs are tainted though the client is gone by then; a taint that fails there is logged, since its bytes were given. No agent's shell takes a mailbox or the vault as a whole, or changes one: their rows go by path, and an export, a mount, a git session or push, an import, a delete and a restore are asked of the repo alone. A version whose read names no file is refused for the same reason. What an agent's shell sends carries the tainted bit of the runs above it in the push's provenance, as its tools' writes do, so the next run that reads it takes the taint: a file it writes, a git push, and a push that waits in the queue or ends on a conflict branch. An agent no run is known of, by its harness's name alone or by programs that do not read, is taken as tainted. A git commit cannot carry the `limited_use` mark (DESIGN-COMPUTE.md §25.10), so a marked run's git push and import are refused, as its tools' writes to a git branch are. A push by a mount's own local address, over HTTP or SSH, names no process and carries no bit. A read of the vault or of a mailbox marks the runs private. An ordinary code repo stays what it was to an agent: cloned, fetched, pushed, mounted and read with git-lfs, untainted while its pushes are the member's own. While a network's keys are lost on the computer its run files don't open, and a caller is judged for this table by the names of the harness programs above it instead, so that the person's git, exports and mail of their other networks go on. A daemon that hosts no network has no run files either, and the first network is started, joined or recovered on one, so there the same names judge a caller. A name is a weaker sign: only Claude Code's and Codex's are known, and a renamed program has none. It stands for this table alone: a login's secret is shown to no caller until those keys are back (owner decision 1102).
+**An agent's shell (I-7, I-9; owner decision 47).** An agent of a harness on this computer can also run `ur` in its shell, or `git` over `git-remote-ur`, and reaches the daemon by the person's own socket. The daemon tells such a call by the caller's process, which the system names: a harness process of one of its runs is the process or one of its ancestors (16.7), and a caller whose process, or one of those above it, cannot be read counts as one, however many programs stand between the agent and `ur`. That call is held to the guard's table above, as the agent's own evs tools are. A read of a file at any version, by a command, an export or git-lfs, asks the table of the repo's kind and the path before anything is opened and taints the runs before the first byte of an untrusted push; a list and a history ask it of each name; an export, a mount, a git session and git's credential ask it of the repo at their start, since they serve what the disk holds already. An export of a repo the agent may read is made and always taints. A git session or a mount taints where a ref it follows holds a version that was ever untrusted, which the mount keeps beside the ref, and a mount from before that was kept counts as one. A replay beside a session may bring such a version before git reads the refs, so the session asks again at its end. The programs above the caller are read once, at the start, and kept with their start times, so the runs are tainted though the client is gone by then; a taint that fails there is logged, since its bytes were given. No agent's shell takes a mailbox or the vault as a whole, or changes one: their rows go by path, and an export, a mount, a git session or push, an import, a delete and a restore are asked of the repo alone. A version whose read names no file is refused for the same reason. What an agent's shell sends carries the tainted bit of the runs above it in the push's provenance, as its tools' writes do, so the next run that reads it takes the taint: a file it writes, a git push, and a push that waits in the queue or ends on a conflict branch. An agent no run is known of, by its harness's program or mark alone or by programs that do not read, is taken as tainted. A git commit cannot carry the `limited_use` mark (DESIGN-COMPUTE.md §25.10), so a marked run's git push and import are refused, as its tools' writes to a git branch are. A push by a mount's own local address, over HTTP or SSH, names no process and carries no bit. A read of the vault or of a mailbox marks the runs private. An ordinary code repo stays what it was to an agent: cloned, fetched, pushed, mounted and read with git-lfs, untainted while its pushes are the member's own. While a network's keys are lost on the computer its run files don't open, and a caller is judged for this table by the names of the harness programs above it instead, so that the person's git, exports and mail of their other networks go on. A daemon that hosts no network has no run files either, and the first network is started, joined or recovered on one, so there the same names judge a caller. A name is a weaker sign: only Claude Code's and Codex's are known, and a renamed program has none. It stands for this table alone: a login's secret is shown to no caller until those keys are back (owner decision 1102).
 
 Every method of the daemon has a row in one table: whether it gives content or a secret, whether its handler asks for the caller's ancestry or taints, whether it needs a confirmation or an unlock, and whether the daemon refuses an agent's shell, taints or marks it before the handler runs, or puts the guard over the reads it makes. An agent's shell is refused a method without a row, and a test holds the table to the methods the daemon registers. A daemon built without the guard, which no shipped build is, takes every caller for an agent's. A person's calls, and an app's, go through as they did.
 
@@ -739,7 +807,7 @@ A method that needs a person's confirmation (§5.8) is refused to an agent's she
 
 The same holds for a method that does what an outward (O) tool does and waits for an approval: `tls.publish`, `bridge.expose`, `bridge.forward`, `id.create`, `burner.create` and `compute.budget.raise`. The gate reads a daemon call as the person's own, so a request made this way by an agent's shell would name no agent and carry no taint. The shell is refused instead, and the refusal names the agent's own tool where there is one. A person's call files its request and waits as before. A test holds every O tool to the daemon methods for the same act.
 
-**What this does not stop.** The daemon knows a harness that has `ur`'s hooks, since only those have run files. A process that detaches itself from its harness looks like the person's own, and a program of the same user can read `ur`'s memory, its key store and its files. The guard stops misuse by an agent that calls `ur` as it calls any program. It does not stop a hostile one, and no text may say that it does.
+**What this does not stop.** The daemon knows a harness that has `ur`'s hooks, since only those have run files. A process that detaches itself from its harness looks like the person's own once what led its group and its session has ended too and it carries no mark, and a program of the same user can read `ur`'s memory, its key store and its files. The guard stops misuse by an agent that calls `ur` as it calls any program. It does not stop a hostile one, and no text may say that it does.
 
 **Identity (X10)** follows §5.5 and §5.8: in-daemon agents are `agent_asserted` labels behind the uid-checked socket, inside the trust boundary (owner decision 47; D-CORE-4).
 

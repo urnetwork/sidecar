@@ -1,6 +1,7 @@
-// How often one network may send Chutes a sealed call it can't use. Such a call costs its sender nothing, since nothing
-// ran for it, but Chutes counts each against URnetwork's one account. No app of ours sends one, so a network that sends
-// RefusedCallMaxCount of them within RefusedCallWindow waits until that window is over, at prepare and at invoke, as it
+// How often one network may make a call that costs it nothing though it reached Chutes. Nobody is charged for a sealed
+// call Chutes can't use, an answer without a count, an empty one or one Chutes broke off, and Chutes counts each against
+// URnetwork's one account. An app of ours makes one only where Chutes itself fails, so a network that has made
+// UnpaidCallMaxCount of them within UnpaidCallWindow waits until that window is over, at prepare and at invoke, as it
 // would for a short account. Kept by each host alone, for its own calls.
 //
 // Safe for concurrent use.
@@ -14,14 +15,14 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-// The refused calls of the networks that sent any lately. Its zero value is ready to use.
-type computeTeeRefusals struct {
+// The calls that cost nothing of the networks that made any lately. Its zero value is ready to use.
+type computeTeeUnpaid struct {
 	stateLock sync.Mutex
-	windows   map[sidecar.Id]*computeTeeRefusalWindow
+	windows   map[sidecar.Id]*computeTeeUnpaidWindow
 }
 
 // One network's calls since its first of them.
-type computeTeeRefusalWindow struct {
+type computeTeeUnpaidWindow struct {
 	until time.Time
 	count int
 }
@@ -33,7 +34,7 @@ func computeTeeBodyRefused(status int) bool {
 }
 
 // Counts one such call of networkId's.
-func (self *computeTeeRefusals) note(networkId sidecar.Id, now time.Time, window time.Duration) {
+func (self *computeTeeUnpaid) note(networkId sidecar.Id, now time.Time, window time.Duration) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	for id, current := range self.windows {
@@ -44,16 +45,16 @@ func (self *computeTeeRefusals) note(networkId sidecar.Id, now time.Time, window
 	current := self.windows[networkId]
 	if current == nil {
 		if self.windows == nil {
-			self.windows = map[sidecar.Id]*computeTeeRefusalWindow{}
+			self.windows = map[sidecar.Id]*computeTeeUnpaidWindow{}
 		}
-		current = &computeTeeRefusalWindow{until: now.Add(window)}
+		current = &computeTeeUnpaidWindow{until: now.Add(window)}
 		self.windows[networkId] = current
 	}
 	current.count += 1
 }
 
 // How long networkId has to wait before its next call; 0 where it need not.
-func (self *computeTeeRefusals) wait(networkId sidecar.Id, now time.Time, maxCount int) time.Duration {
+func (self *computeTeeUnpaid) wait(networkId sidecar.Id, now time.Time, maxCount int) time.Duration {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	current := self.windows[networkId]

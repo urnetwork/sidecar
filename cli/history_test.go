@@ -84,7 +84,7 @@ func TestHistoryLines(t *testing.T) {
 	}
 	preview.FullCopies = sidecar.EvsDropFullCopies
 	shown := urHistoryPreviewLines(preview)
-	stays := []string{sidecar.EvsDropSmallFiles, sidecar.EvsDropFullCopies, sidecar.EvsDropOfflineDevices}
+	stays := []string{sidecar.EvsDropSmallFiles, sidecar.EvsDropFullCopies, sidecar.EvsDropOfflineDevices, sidecar.EvsDropRestorePoints}
 	if len(shown) < len(stays) || !slices.Equal(shown[len(shown)-len(stays):], stays) {
 		t.Errorf("the dry run ends with %q, want %q", shown, stays)
 	}

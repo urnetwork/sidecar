@@ -1012,7 +1012,7 @@ func (self *aclCompiler) compileRequest(ruleId Id, request *AclRequest) (*protoc
 		AdmitsUnlock: self.policy.unlockDefault(),
 	}
 	if request.Evidence != nil {
-		local.AdmitsUnlock = slices.Contains(request.Evidence, AclEvidenceUnlock)
+		local.AdmitsUnlock = !self.policy.EvidenceUnlockOff && slices.Contains(request.Evidence, AclEvidenceUnlock)
 	}
 	if err := self.checkComputeActions(request.Allow); err != nil {
 		return nil, local, err

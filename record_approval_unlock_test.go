@@ -291,7 +291,7 @@ var testUnlockKinds = map[SidecarActionKind]bool{
 	SidecarActionDeliveryReview:         true,
 	// one plan alone: TestUnlockTakesOneFinishAndNoStandingOne
 	SidecarActionThreadsFinish: false,
-	// a repository's use lasts, and each push to it is asked for by itself
+	// by why it is asked: TestUnlockTakesARepositoryOfTheListForOneSession
 	SidecarActionGitRepositoryUse: false,
 	SidecarActionGitPush:          true,
 }
@@ -459,6 +459,43 @@ func TestUnlockTakesOneFinishAndNoStandingOne(t *testing.T) {
 		}
 		if err := approvalUnlockTakes(action, NewId()); always != errors.Is(err, ErrApprovalUnlockLasting) || !always && err != nil {
 			t.Errorf("a finish, always %t: %v", always, err)
+		}
+	}
+}
+
+// A git repository that is on the person's list already may be used for the session or the run that asks (owner decision
+// 1212). One that isn't, or that isn't let onto their cloud computers yet, would stay allowed, so an unlock takes neither.
+func TestUnlockTakesARepositoryOfTheListForOneSession(t *testing.T) {
+	for reason, act := range map[GitHostAskReason]string{
+		GitHostAskFirst:     "",
+		GitHostAskCloud:     "",
+		GitHostAskAgain:     "let one session use the git repository code.example/acme/app",
+		GitHostAskScheduled: "let one run of a scheduled program use the git repository code.example/acme/app",
+	} {
+		action, err := NewGitRepositoryUseAction(&GitRepositoryUse{
+			Repository: "code.example/acme/app", Reason: reason, AlsoRead: []string{"code.example/acme/private"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		world := newTestUnlockWorld(t)
+		asked := world.checkUnlock(action, nil, act == "")
+		if got := approvalUnlockAct(action.Action); got != act || asked != nil && asked.Act != act {
+			t.Errorf("%s: %q, asked %+v", reason, got, asked)
+		}
+		if asked == nil {
+			continue
+		}
+		if err := world.remote.ApproveUnlocked(t.Context(), asked, nil); err != nil || world.decisionCount() != 1 {
+			t.Fatalf("%s: %v, %d decisions", reason, err, world.decisionCount())
+		}
+		if refused := spendUnlockRules(world.lastDecision(), world.hostId, action, world.hostId); refused != nil {
+			t.Errorf("%s: the unlock's decision is not spent: %v", reason, refused)
+		}
+		// words that don't follow from the reason are no request of the core's
+		action.Action.DeviceAction.Title = "Let agents use a git repository"
+		if err := approvalUnlockTakes(action, world.hostId); !errors.Is(err, ErrApprovalUnlockLasting) {
+			t.Errorf("%s under another title: %v", reason, err)
 		}
 	}
 }
@@ -650,7 +687,7 @@ func TestUnlockActSaysWhatIsDone(t *testing.T) {
 		"ur was asked to approve: send mail to dana@example.com, for the agent \"le?ad\" on this computer (request 7F3KQM). The agent had read content from outside. ": func(prompt *PersonUnlockPrompt) {
 			prompt.Purpose, prompt.Agent = PersonUnlockApproveOutside, "le\"ad"
 		},
-		"ur was asked to let this computer receive mail sent to addresses at acme.example, for the agent \"lead\" on this computer (request 7F3KQM). This lasts until you turn it off with \"ur mail disable\". ": func(prompt *PersonUnlockPrompt) {
+		"ur was asked to let this computer receive mail sent to addresses at acme.example, for the agent \"lead\" on this computer (request 7F3KQM). This lasts until you stop receiving mail on this computer, in the app or with \"ur mail disable\". ": func(prompt *PersonUnlockPrompt) {
 			prompt.Purpose, prompt.Act = PersonUnlockMailReceive, "receive mail sent to addresses at acme.example"
 		},
 	} {

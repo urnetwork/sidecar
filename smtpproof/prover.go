@@ -32,9 +32,8 @@ type ProverSettings struct {
 	// The proofs' limits, which the verifier's must equal (DESIGN-DETAILS 3.2.8).
 	Proof *ProofSettings
 	// The TLS suites the client offers, in its order (DESIGN-DETAILS 3.2.6): TLS 1.3's AES-128-GCM first, since an
-	// octet of its keystream costs 80 witness bits against ChaCha20-Poly1305's 163 (PROOF-V2.md 12.3) and an MX that
-	// follows the client's preference then takes the smaller proof, then 1.3's ChaCha20-Poly1305 and TLS 1.2's two
-	// AES-128-GCM suites.
+	// octet under it costs 67 witness bits of keystream against ChaCha20-Poly1305's 157 and an MX that follows the
+	// client's preference then takes the shorter proof, then ChaCha20-Poly1305 and TLS 1.2's two AES-128-GCM suites.
 	SuiteOrder []uint16
 	// Proofs at once in one send: 1. Non-positive is 1.
 	ProveConcurrency int

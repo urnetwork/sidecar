@@ -1,6 +1,6 @@
 //go:build sidecar_testhooks
 
-// The fake's verifier and a device over it (DESIGN-COMPUTE §5.4, §18): ATTEST's verifier pinning the test release key
+// The fake's verifier and a device over it (DESIGN-COMPUTE §5.4, §18): ATTEST's verifier pinning the test release keys
 // through the seam only the sidecar_testhooks build has (sidecar.NewComputePolicyVerifierForTest), and a device's
 // store, gate and fetcher over it, as a Sidecar's attest component wires them. policy_untagged.go is the untagged
 // build's half.
@@ -10,19 +10,17 @@ package computetest
 import (
 	"context"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-// ATTEST's verifier with the test release key pinned, for a production build's namespace or, with staging, a staging
+// ATTEST's verifier with the test release keys and the build machine's pinned, for a production build's namespace or, with staging, a staging
 // build's, under the fake's AttestSettings.
 func (self *FakeComputePolicy) Verifier(staging bool) (*sidecar.ComputePolicyVerifier, error) {
-	return sidecar.NewComputePolicyVerifierForTest(self.settings.Attest, []ssh.PublicKey{self.keys.Release.PublicKey()}, staging), nil
+	return sidecar.NewComputePolicyVerifierOfBothForTest(self.settings.Attest, self.keys.Release.Public(), self.keys.Builder.Public(), staging), nil
 }
 
-// A device's policy store, gate and fetcher over args, verifying under the test release key: the store's release copy
+// A device's policy store, gate and fetcher over args, verifying under the test release keys: the store's release copy
 // is args.Release, or none; the gate's refresh is the fetcher's pass over args.Sources; its early-ticket alarms are
 // kept (FakePolicyDevice.Alarms).
 func (self *FakeComputePolicy) NewDevice(args *FakePolicyDeviceArgs) (*FakePolicyDevice, error) {

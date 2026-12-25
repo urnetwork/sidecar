@@ -115,7 +115,7 @@ func TestUrLaErrorsAreRefusals(t *testing.T) {
 		0: sidecar.PersonUnlockFailed, -999: sidecar.PersonUnlockFailed,
 	} {
 		var refusal *sidecar.PersonUnlockRefusal
-		if err := urLaErrorRefusal(code); !errors.As(err, &refusal) || refusal.Reason != reason {
+		if err := sidecar.PersonUnlockLaError(code); !errors.As(err, &refusal) || refusal.Reason != reason {
 			t.Errorf("LAError %d: %v, want %q", code, err, reason)
 		}
 	}

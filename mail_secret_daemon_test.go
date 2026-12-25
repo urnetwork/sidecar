@@ -166,7 +166,7 @@ type testMailSecretWorld struct {
 	instance *SidecarInstance
 	scope    MemberReviewScope
 	methods  map[string]*DaemonMethod
-	desk     *personUnlockDesk
+	desk     *PersonUnlockDesk
 
 	stateLock sync.Mutex
 	// the daemon hosts another Sidecar on the network now
@@ -504,7 +504,7 @@ func TestMailSecretDaemonRefusesWithoutAnUnlock(t *testing.T) {
 		world.untouched(string(refusal.reason))
 	}
 	world := newTestMailSecretWorld(t)
-	desk := &personUnlockDesk{unlock: func() PersonUnlock { return nil }, clock: world.clock, log: world.log, settings: DefaultPersonUnlockSettings()}
+	desk := &PersonUnlockDesk{unlock: func() PersonUnlock { return nil }, clock: world.clock, log: world.log, settings: DefaultPersonUnlockSettings()}
 	var refused *PersonUnlockRefusal
 	if err := desk.ask(t.Context(), &PersonUnlockPrompt{}); !errors.As(err, &refused) || refused.Reason != PersonUnlockUnsupported {
 		t.Errorf("a system with none: %v", err)

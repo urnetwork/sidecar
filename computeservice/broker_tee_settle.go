@@ -425,11 +425,12 @@ func (self *computeTeeBroker) sent(ctx context.Context, engine *ComputeEngine) (
 }
 
 // Gives the authority what an answer that alone says it used, read as far as cut says: the last count of an answer read
-// to its end, and of any other what was made of it, by its last count, or by its bytes where it told none (owner
-// decision 1283). One rule for every answer, whoever ended it, so that cutting answers off is never cheaper than reading
-// them. The counts are held to the admitted limits, past which the relay ends the answer, so nobody pays more than the
-// hold they saw. Of an answer nothing came of, both holds go back at once; it isn't told as a refusal, since the call
-// may have run, so nothing repeats it by itself (owner decision 1246). An error leaves nothing to settle.
+// to its end, and of one that was cut off what was made of it (owner decision 1283), whether the person, the deadline, a
+// limit or a deployment ended it, so that cutting answers off is never cheaper than reading them. The counts are held to
+// the admitted limits, past which the relay ends the answer, so nobody pays more than the hold they saw. Nothing is
+// charged for an answer without a count, of which the device got nothing either, nor, unless ChargeBrokenOff says so,
+// for one the provider broke off: both holds go back at once. That isn't told as a refusal, since the call may have run,
+// so nothing repeats it by itself (owner decision 1246). An error leaves nothing to settle.
 func (self *computeTeeBroker) relayed(ctx context.Context, op computeTeeOperation, reply *ComputeInvokeStream, cut error, engine *ComputeEngine) error {
 	log := engine.log
 	authority, ok := self.authority.(computeTeeServedAuthority)
@@ -437,22 +438,29 @@ func (self *computeTeeBroker) relayed(ctx context.Context, op computeTeeOperatio
 		log.Warningf("[compute] nothing here settles a Chutes call by its answer: %s", op.opKey)
 		return errComputeTeePending
 	}
-	usage, err := reply.meter.counted()
-	if cut != nil || err != nil {
-		var made bool
-		if usage, made = reply.meter.passed(); !made {
-			log.Warningf("[compute] nothing came of a Chutes answer, so it is given up at no charge: %s: %v", op.opKey, errors.Join(cut, err))
-			if self.release(ctx, op, true) != nil {
-				return errComputeTeePending
-			}
-			return errComputeTeeUnserved
+	usage, counted := reply.meter.counted()
+	if cut != nil {
+		usage, counted = reply.meter.made()
+	}
+	brokenOff := errors.Is(cut, errComputeInferBrokenOff) && !self.settings.ChargeBrokenOff
+	if !counted || brokenOff {
+		switch {
+		case errors.Is(cut, errComputeInferUncounted):
+			// Chutes writes a count before every piece: its form changed, or an app asked for an answer that hides its count
+			engine.alarm("chutes_usage", "a Chutes answer came without a count, so none of it went on and it costs nothing: %s", op.opKey)
+		case counted:
+			log.Warningf("[compute] Chutes broke an answer off, so it costs nothing: %s: %v", op.opKey, cut)
+		default:
+			log.Warningf("[compute] nothing came of a Chutes answer, so it costs nothing: %s: %v", op.opKey, cut)
 		}
-		if cut == nil {
-			// Chutes writes a count before every piece, so its format changed: nobody's calls are priced right until it is read
-			engine.alarm("chutes_usage", "a whole Chutes answer told no usage, so it is settled by its bytes: %s", op.opKey)
-		} else {
-			log.Warningf("[compute] a Chutes answer was cut off, so it is settled by what was made: %s: %v", op.opKey, cut)
+		engine.teeUnpaid.note(op.grant.pick.terms.request.networkId, self.now(), self.settings.UnpaidCallWindow)
+		if self.release(ctx, op, true) != nil {
+			return errComputeTeePending
 		}
+		return errComputeTeeUnserved
+	}
+	if cut != nil {
+		log.Warningf("[compute] a Chutes answer was cut off, so it costs what was made of it: %s: %v", op.opKey, cut)
 	}
 	terms := op.grant.pick.terms
 	if uint64(terms.contextWindow) < usage.InputTokens || uint64(terms.maxOutput) < usage.OutputTokens {

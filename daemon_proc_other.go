@@ -12,6 +12,14 @@ import (
 // No walk gets as far as a parent here.
 const processKeepsExitedParent = false
 
+// No environment is readable here.
+const processHidesEnvironment = false
+
+// No environment is readable here.
+func systemProcessMark(pid int) (string, error) {
+	return "", ErrProcessUnknown
+}
+
 // No process is readable here.
 func systemProcess(pid int) (*ProcessInfo, error) {
 	return nil, ErrProcessUnknown

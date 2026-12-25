@@ -28,10 +28,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"slices"
-
-	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -70,24 +67,13 @@ func NewPresencePrompt(running *Sidecar, provider PresenceProvider) SidecarPrese
 // request ctx carries, if any (daemonPersonWait, QD-518).
 func newPresencePromptWithin(ctx context.Context, running *Sidecar, provider PresenceProvider) SidecarPresenceCheck {
 	return func(message []byte) (*bridge.WebAuthnEvidence, error) {
-		key, err := running.heldPresenceKey(provider)
-		if err != nil {
+		if _, err := running.heldPresenceKey(provider); err != nil {
 			return nil, err
 		}
 		promptCtx, cancel := context.WithTimeout(ctx, running.settings.Ingest.PresencePromptTimeout)
 		defer cancel()
-		resume := daemonPersonWait(ctx)
-		evidence, err := provider.Assert(promptCtx, bytes.Clone(key.GetKeyId()), bytes.Clone(message))
-		resume()
-		if err != nil {
-			return nil, err
-		}
-		if evidence == nil || len(evidence.GetSignature()) == 0 {
-			return nil, fmt.Errorf("%w: the authenticator answered no signature", ErrSidecarActPresence)
-		}
-		answered := proto.Clone(evidence).(*bridge.WebAuthnEvidence)
-		answered.KeyId = bytes.Clone(key.GetKeyId())
-		return answered, nil
+		defer daemonPersonWait(ctx)()
+		return running.assertHeldPresence(promptCtx, provider, message, "")
 	}
 }
 

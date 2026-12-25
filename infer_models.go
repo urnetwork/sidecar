@@ -154,6 +154,8 @@ type InferModelsListing struct {
 	// Why the list holds no local model, or no remote one, where it says.
 	LocalUnavailable  string `json:"local_unavailable,omitempty"`
 	RemoteUnavailable string `json:"remote_unavailable,omitempty"`
+	// Set where the person has no model at all: why, and what gives them one (infer_no_model.go).
+	NoModel *InferNoModel `json:"no_model,omitempty"`
 	// Endpoints with a price and a matching disclosure under the current search policy.
 	Search []InferModelsSearchEntry `json:"search,omitempty"`
 }
@@ -344,6 +346,7 @@ func (self *Sidecar) InferModels(ctx context.Context, filter *InferModelsFilter,
 	self.publishInferModelsTEE(catalog, filter, listing)
 	self.appendGooglePlanModels(ctx, filter, listing)
 	self.appendAttachedModels(ctx, filter, listing)
+	self.addInferNoModel(ctx, catalog, filter, listing, pull)
 	if filter != nil && filter.Tuned {
 		self.addHarnessTuned(ctx, catalog, listing)
 	}

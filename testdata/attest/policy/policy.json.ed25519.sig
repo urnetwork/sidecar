@@ -1,0 +1,7 @@
+ur-compute-policy-signature 1
+namespace ur-compute-policy
+signed 2026-12-01T00:00:00Z
+document 69a55c89883bf52f6a634224e972e1fe1bb572c0879eb7dd102c3b10b3cec4e2
+salt 5931efd92ebd7791378e9ebbbee2d243
+urnetwork-signatures 1
+ed25519 add91fd573127689 mh3mYw/uiNMPjGi5YsruURWlfutdcnG3gaadXY/hviQlTpmnPYcBRzTq4Rk8FvRb7m8BJGB0AgHbjUdOgYjNDw==
