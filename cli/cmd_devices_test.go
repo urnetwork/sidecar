@@ -337,19 +337,22 @@ func TestRevokeSaysWhatAVoidedRecoveryCodeLeaves(t *testing.T) {
 	}
 }
 
-// §7.9. A lost device's revocation is never held for the keys of a shared inbox, and confirming its plan confirms their loss,
-// so the terminal says before the question what each row means.
+// §7.9. A lost device's revocation is never held for the keys of a shared inbox or of the Team's record, and confirming its
+// plan confirms their loss, so the terminal says before the question what each row means.
 func TestRevokeSaysWhatASharedInboxLoses(t *testing.T) {
 	words := map[string]string{
-		sidecar.InboxKeysNobody:  "its mail becomes unreadable for everyone",
-		sidecar.InboxKeysWaiting: "or the key server did not answer: its mail may become unreadable for everyone",
-		sidecar.InboxKeysOthers:  "it can't tell whether those who do have its keys",
+		"admin " + sidecar.InboxKeysNobody:   "its mail becomes unreadable for everyone",
+		"admin " + sidecar.InboxKeysWaiting:  "or the key server did not answer: its mail may become unreadable for everyone",
+		"admin " + sidecar.InboxKeysOthers:   "this device doesn't read an inbox named others: it can't tell whether those who do have its keys",
+		"record " + sidecar.InboxKeysNobody:  "nobody else reads the Team's record: what it holds becomes unreadable for everyone",
+		"record " + sidecar.InboxKeysWaiting: "or the key server did not answer: what it holds may become unreadable for everyone",
+		"record " + sidecar.InboxKeysOthers:  "this device doesn't read the Team's record: it can't tell whether those who do have its keys",
 	}
-	for keys := range words {
+	for name := range words {
 		phoneId := sidecar.NewId()
 		plan := testDevicesPlan(phoneId)
 		plan.Items = []*sidecar.DaemonDeviceRevokeItem{
-			{Effect: sidecar.DeviceRevokeEffectLose, Kind: sidecar.DeviceRevokeKindInbox, Id: hex.EncodeToString(sidecar.NewId().Bytes()), Name: "admin " + keys},
+			{Effect: sidecar.DeviceRevokeEffectLose, Kind: sidecar.DeviceRevokeKindInbox, Id: hex.EncodeToString(sidecar.NewId().Bytes()), Name: name},
 		}
 		daemon := startTestDevicesDaemon(t, &testUrDevices{preview: &sidecar.DaemonDevicesPreviewReply{Plan: plan}})
 		cli, _, stderr := newTestUrCli(daemon.socketPath)
@@ -360,8 +363,8 @@ func TestRevokeSaysWhatASharedInboxLoses(t *testing.T) {
 		}
 		shown := tty.written.String()
 		for row, said := range words {
-			if strings.Contains(shown, said) != (row == keys) {
-				t.Errorf("a plan with an inbox named %s: %q", keys, shown)
+			if strings.Contains(shown, said) != (row == name) {
+				t.Errorf("a plan with a row named %s: %q", name, shown)
 			}
 		}
 	}

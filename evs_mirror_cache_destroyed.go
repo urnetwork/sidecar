@@ -15,6 +15,8 @@
 //	         shown away from the holder, since the list may name it. A cancel takes back a DROP still waiting
 //	gap      a head past the catch-up budget comes without the statements before it: the repo's drop table names the
 //	         DROPs among them
+//	lost     a repo this device may read no longer, or that is deleted, leaves the cache whole as the config log says so
+//	         (search_lost_read.go), a queued write's files aside (§5.9's delete row, §11.12's start row)
 //	late     a read that began before the ERASE or the DROP keeps nothing: what it fetched may be what went
 //
 // <repo>/cache/destroyed holds what was noted, so a restart loses none of it. It holds no path. A note or a removal that
@@ -553,6 +555,57 @@ func (self *evsMirrorCache) dropListedWithLock(repoId Id, refId Id, lists []*Evs
 		}
 		return false
 	})
+}
+
+// The lost row: lets go of what the cache holds of each repo that readable does not name, a queued write's files aside.
+// genesis is the log's that readable was judged by: a repo with a version read in another store, as before an export was
+// brought back, is that store's log to judge, and stays.
+func (self *EvsClient) cacheDropUnread(genesis []byte, readable map[Id]bool) error {
+	cache := self.mirrorCache()
+	cache.lock.Lock()
+	defer cache.lock.Unlock()
+	if made, err := cache.loadIfMadeWithLock(); err != nil || !made {
+		return err
+	}
+	errs := []error{}
+	repoIdKept := map[Id]bool{}
+	for page := range cache.pages {
+		if cache.pages[page].fileCount == 0 {
+			continue
+		}
+		entries, err := cache.readPage(page)
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			if readable[entry.repoId] || repoIdKept[entry.repoId] {
+				continue
+			}
+			repoIdKept[entry.repoId] = false
+			if entry.kind != evsCacheVersion {
+				continue
+			}
+			store, err := cache.repoStore(entry.repoId)
+			if err != nil {
+				return err
+			}
+			record, err := evsCacheReadVersionRecord(store, entry.name)
+			if err != nil {
+				errs = append(errs, err)
+				repoIdKept[entry.repoId] = true
+				continue
+			}
+			if record != nil && record.Store.GenesisSha256 != ([sha256.Size]byte{}) && !bytes.Equal(record.Store.GenesisSha256[:], genesis) {
+				repoIdKept[entry.repoId] = true
+			}
+		}
+	}
+	for repoId, kept := range repoIdKept {
+		if !kept {
+			errs = append(errs, cache.sweepWithLock(repoId, func(*evsCacheEntry) bool { return true }))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // A name shortened, so that a large cache's names take little memory while its files are held to them.

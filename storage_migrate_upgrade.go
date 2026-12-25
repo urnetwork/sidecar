@@ -353,11 +353,12 @@ func (self *Sidecar) askHostedRepo(ctx context.Context, repoId Id, again bool) (
 	return err == nil, false, err
 }
 
-// Whether the hosted store says that the repo moved away from it, as the network's store takes each along as it moves down.
-// Of a repo it never had, or one still in the making, it says something else. Asked once.
+// Whether the hosted store says that the repo moved away from it, as the network's store takes each along as it moves down,
+// or that the move of a whole store brings it back. Of a repo it never had, or one still in the making, it says something
+// else. Asked once.
 func (self *Sidecar) hostedRepoMoved(ctx context.Context, repoId Id) (bool, error) {
 	err := self.readHostedRepo(ctx, repoId, false)
-	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED) {
+	if refusal, ok := EvsErrorOf(err); ok && (refusal.Code == protocol.EvsRefusalCode_EVS_REFUSAL_MOVED || refusal.Arriving) {
 		return true, nil
 	}
 	if storageFollowedAnswered(err) {

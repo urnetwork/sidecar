@@ -50,23 +50,34 @@ type fileMountedTarget struct {
 
 // The mount must still exist under this enrollment at the time of use.
 func (self *fileMountedTarget) admitted() bool {
+	registered, ready := self.mounted()
+	return registered && ready
+}
+
+// Whether the mount still exists under this enrollment, and whether its last scan reached it.
+func (self *fileMountedTarget) mounted() (registered, ready bool) {
 	identity := self.sidecar.Identity()
 	if identity == nil || identity.SidecarId != self.folder.deviceId {
-		return false
+		return false, false
 	}
 	registry := self.sidecar.folderSet()
 	registry.stateLock.Lock()
 	held := registry.folders[self.folder.root]
 	registry.stateLock.Unlock()
-	ready, _ := self.folder.coverage()
-	return held == self.folder && ready
+	ready, _ = self.folder.coverage()
+	return held == self.folder, ready
 }
 
 // A directory not yet indexed or a replaced root cannot be a target.
 func (self *fileMountedTarget) open(name string) (*fileDiskTarget, string, error) {
 	relative, ok := strings.CutPrefix(name, self.folder.root+"/")
-	if !ok || !indexNameAllowed(relative) || !self.admitted() {
+	if !ok || !indexNameAllowed(relative) {
 		return nil, "", fs.ErrPermission
+	}
+	if registered, ready := self.mounted(); !registered {
+		return nil, "", fs.ErrPermission
+	} else if !ready {
+		return nil, "", errFileFolderUnscanned
 	}
 	root, err := os.OpenRoot(filepath.FromSlash(self.folder.root))
 	if err != nil {

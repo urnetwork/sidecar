@@ -138,8 +138,9 @@ func (self *approvalOwnAnswer) approves() bool {
 
 // What an ApproverLog may also do: name the answers one device signed, so that one whose delivery failed is filed again.
 type approverOwnAnswers interface {
-	// The request of approvalId that logId holds, nil for none.
-	storedRequest(logId Id, approvalId Id) *StoredApprovalRequest
+	// The request of approvalId in logId that storedSigned, an answer of this device's, answers, the first under the id
+	// where none is that one, nil for none.
+	storedRequest(logId Id, approvalId Id, storedSigned []byte) *StoredApprovalRequest
 	// Each answer signerId signed on a request that has not expired, once, as this device last read the logs.
 	answersOf(signerId Id) ([]*approvalOwnAnswer, error)
 }
@@ -147,8 +148,15 @@ type approverOwnAnswers interface {
 var _ approverOwnAnswers = (*RecordApprovals)(nil)
 
 // See approverOwnAnswers.
-func (self *RecordApprovals) storedRequest(logId Id, approvalId Id) *StoredApprovalRequest {
-	entry, _, ok := self.requestEntry(logId, approvalId)
+func (self *RecordApprovals) storedRequest(logId Id, approvalId Id, storedSigned []byte) *StoredApprovalRequest {
+	kind := RecordKindApprovalDecision
+	if _, err := ParseStoredApprovalDecision(storedSigned); err != nil {
+		kind = RecordKindApprovalCancel
+	}
+	entry, _, ok := self.answeredRequestEntry(logId, approvalId, kind, storedSigned)
+	if !ok {
+		entry, _, ok = self.requestEntry(logId, approvalId)
+	}
 	if !ok {
 		return nil
 	}
@@ -178,7 +186,7 @@ func (self *RecordApprovals) answersOf(signerId Id) ([]*approvalOwnAnswer, error
 				answers[i].logIds = append(answers[i].logIds, logId)
 				continue
 			}
-			request := self.storedRequest(logId, approvalId)
+			request := self.storedRequest(logId, approvalId, entry.Body)
 			if request == nil || request.Request.GetNotAfterMillis() <= nowMs {
 				continue
 			}
@@ -311,7 +319,7 @@ func (self *ApprovalApprover) deliverFiled(ctx context.Context, authority Sideca
 // deliverFiled for a cancel, whose request its log holds.
 func (self *ApprovalApprover) deliverCancel(ctx context.Context, authority SidecarAuthority, ref *RecordEntryRef, approvalId Id, storedSigned []byte) {
 	if log, ok := self.log.(approverOwnAnswers); ok && ref != nil && !ref.Spooled {
-		self.deliverFiled(ctx, authority, ref, log.storedRequest(ref.LogId, approvalId), storedSigned)
+		self.deliverFiled(ctx, authority, ref, log.storedRequest(ref.LogId, approvalId, storedSigned), storedSigned)
 	}
 }
 

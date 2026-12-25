@@ -287,15 +287,15 @@ func TestAPersonFilesTheNextTeamRecord(t *testing.T) {
 	newTestTeamRepoDevice(t, team, team.owner, newEvsTestStore(t)).filer.pass(t.Context(), quotaTierTeam)
 	recordId := team.log.State().teamRepo(protocol.RepoKind_REPO_KIND_TEAM_RECORD).GetRepoId()
 	admin := &testTeamDirectoryFiler{net: team, device: adminDevice}
-	if repoId, err := fileNewTeamRecord(t.Context(), admin.args()); !errors.Is(err, ErrTeamRecordStands) || strings.Contains(err.Error(), "this device filed") || len(admin.posted) != 0 {
+	if repoId, err := fileNewTeamRepo(t.Context(), protocol.RepoKind_REPO_KIND_TEAM_RECORD, admin.args()); !errors.Is(err, ErrTeamRecordStands) || strings.Contains(err.Error(), "this device filed") || len(admin.posted) != 0 {
 		t.Fatalf("beside a live one of another device's: %s, %v", repoId, err)
 	}
 	team.mustPost(adminDevice, bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{Header: team.header(), RepoId: recordId, DeletionId: NewId().Bytes()})
 	other := &testTeamDirectoryFiler{net: team, device: networkAdmin}
-	if repoId, err := fileNewTeamRecord(t.Context(), other.args()); !errors.Is(err, ErrTeamDirectoryNotWriter) || len(other.posted) != 0 {
+	if repoId, err := fileNewTeamRepo(t.Context(), protocol.RepoKind_REPO_KIND_TEAM_RECORD, other.args()); !errors.Is(err, ErrTeamDirectoryNotWriter) || len(other.posted) != 0 {
 		t.Fatalf("a network admin's device: %s, %v", repoId, err)
 	}
-	repoId, err := fileNewTeamRecord(t.Context(), admin.args())
+	repoId, err := fileNewTeamRepo(t.Context(), protocol.RepoKind_REPO_KIND_TEAM_RECORD, admin.args())
 	live := team.log.State().teamRepo(protocol.RepoKind_REPO_KIND_TEAM_RECORD)
 	if err != nil || repoId == Id(recordId) || Id(live.GetRepoId()) != repoId || teamRepoDeleted(live) || !teamRepoCreatedBy(live, adminDevice.sidecarId) {
 		t.Fatalf("the next record: %s, %v, %v", repoId, live, err)
@@ -304,26 +304,81 @@ func TestAPersonFilesTheNextTeamRecord(t *testing.T) {
 		t.Fatalf("the device created %v", admin.createdRepos)
 	}
 	// asked again, after an answer that was lost say, it names the one that stands as this device's own
-	if again, err := fileNewTeamRecord(t.Context(), admin.args()); !errors.Is(err, ErrTeamRecordStands) || !strings.Contains(err.Error(), repoId.String()+", which this device filed") {
+	if again, err := fileNewTeamRepo(t.Context(), protocol.RepoKind_REPO_KIND_TEAM_RECORD, admin.args()); !errors.Is(err, ErrTeamRecordStands) || !strings.Contains(err.Error(), repoId.String()+", which this device filed") {
 		t.Fatalf("a second one: %s, %v", again, err)
 	}
 	team.everyReaderAgrees()
 }
 
-// A new team record that landed is told as filed whatever became of the rest: one whose RepoCreate's answer was lost is
-// this device's own, not another's, and one that could not be placed yet is named with what happened.
+// A directory whose maker's device died before it was active keeps a Team without one until a person acts: once it is
+// deleted no device files another unasked, a person's own word files the next from any config writer's device, a Network
+// admin's too, and the deleted one comes back no more beside it.
+func TestAPersonFilesTheNextTeamDirectory(t *testing.T) {
+	team, adminDevice, networkAdmin := newTestTeamRepoAdmins(t)
+	_, member := team.consentedMember("a member")
+	kind := protocol.RepoKind_REPO_KIND_DIRECTORY
+	died := &testTeamDirectoryFiler{net: team, device: team.owner, createError: ErrEvsRepoKeying}
+	stalled, err := FileTeamDirectory(t.Context(), died.args())
+	if !errors.Is(err, ErrEvsRepoKeying) || !stalled.Filed {
+		t.Fatalf("the directory its maker left: %+v, %v", stalled, err)
+	}
+	next := &testTeamDirectoryFiler{net: team, device: networkAdmin}
+	if repoId, err := fileNewTeamRepo(t.Context(), kind, next.args()); !errors.Is(err, ErrTeamDirectoryStands) || len(next.posted) != 0 {
+		t.Fatalf("beside a live one: %s, %v", repoId, err)
+	}
+
+	deletionId := NewId().Bytes()
+	team.mustPost(adminDevice, bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{Header: team.header(), RepoId: stalled.RepoId.Bytes(), DeletionId: deletionId})
+	for _, device := range []testConfigDevice{team.owner, adminDevice, networkAdmin} {
+		if TeamDirectoryDue(team.log.State(), device.sidecarId) {
+			t.Errorf("%s finds a deleted directory due", device.sidecarId)
+		}
+		unasked := &testTeamDirectoryFiler{net: team, device: device}
+		if found, err := FileTeamDirectory(t.Context(), unasked.args()); err != nil || found.Filed || found.RepoId != stalled.RepoId || len(unasked.posted) != 0 {
+			t.Errorf("%s unasked: %+v, %v", device.sidecarId, found, err)
+		}
+	}
+	plain := &testTeamDirectoryFiler{net: team, device: member}
+	if repoId, err := fileNewTeamRepo(t.Context(), kind, plain.args()); !errors.Is(err, ErrTeamDirectoryNotWriter) || len(plain.posted) != 0 {
+		t.Fatalf("a member's device: %s, %v", repoId, err)
+	}
+
+	repoId, err := fileNewTeamRepo(t.Context(), kind, next.args())
+	live := team.log.State().teamRepo(kind)
+	if err != nil || repoId == stalled.RepoId || Id(live.GetRepoId()) != repoId || teamRepoDeleted(live) || !teamRepoCreatedBy(live, networkAdmin.sidecarId) {
+		t.Fatalf("the next directory: %s, %v, %v", repoId, live, err)
+	}
+	if len(next.createdRepos) != 1 || next.createdRepos[0].Kind != kind || *next.createdRepos[0].ResumeRepoId != repoId {
+		t.Fatalf("the device created %v", next.createdRepos)
+	}
+	if directory, ok := NewDirectoryAuthView(team.log.State()).Directory(); !ok || directory != repoId {
+		t.Errorf("a reader's directory is %s, %t", directory, ok)
+	}
+	if again, err := fileNewTeamRepo(t.Context(), kind, next.args()); !errors.Is(err, ErrTeamDirectoryStands) {
+		t.Fatalf("a second one: %s, %v", again, err)
+	}
+	team.mustRefuse(adminDevice, bridge.SignedType_SIGNED_REPO_RESTORE,
+		&protocol.RepoRestore{Header: team.header(), RepoId: stalled.RepoId.Bytes(), DeletionId: deletionId}, ErrConfigRule)
+	team.everyReaderAgrees()
+}
+
+// A new team record or directory that landed is told as filed whatever became of the rest: one whose RepoCreate's answer
+// was lost is this device's own, not another's, and one that could not be placed yet is named with what happened.
 func TestAPersonsNewTeamRecordIsTheirsOnceItLanded(t *testing.T) {
 	lost := errors.New("no answer")
 	for _, one := range []struct {
 		name string
+		kind protocol.RepoKind
 		// what the poster answers though the statement landed, and what the repo's creation answers
 		postErr   error
 		createErr error
 		want      error
 	}{
-		{name: "a lost answer", postErr: lost},
-		{name: "a repo not placed", createErr: lost, want: ErrTeamRecordUnfinished},
-		{name: "both", postErr: lost, createErr: lost, want: ErrTeamRecordUnfinished},
+		{name: "a lost answer", kind: protocol.RepoKind_REPO_KIND_TEAM_RECORD, postErr: lost},
+		{name: "a repo not placed", kind: protocol.RepoKind_REPO_KIND_TEAM_RECORD, createErr: lost, want: ErrTeamRecordUnfinished},
+		{name: "both", kind: protocol.RepoKind_REPO_KIND_TEAM_RECORD, postErr: lost, createErr: lost, want: ErrTeamRecordUnfinished},
+		{name: "a directory's lost answer", kind: protocol.RepoKind_REPO_KIND_DIRECTORY, postErr: lost},
+		{name: "a directory not placed", kind: protocol.RepoKind_REPO_KIND_DIRECTORY, createErr: lost, want: ErrTeamDirectoryUnfinished},
 	} {
 		team, adminDevice, _ := newTestTeamRepoAdmins(t)
 		args := (&testTeamDirectoryFiler{net: team, device: adminDevice}).args()
@@ -335,9 +390,9 @@ func TestAPersonsNewTeamRecordIsTheirsOnceItLanded(t *testing.T) {
 			return one.postErr
 		}
 		args.CreateRepo = func(ctx context.Context, args *EvsCreateRepoArgs) (*EvsRepo, error) { return nil, one.createErr }
-		repoId, err := fileNewTeamRecord(t.Context(), args)
-		live := team.log.State().teamRepo(protocol.RepoKind_REPO_KIND_TEAM_RECORD)
-		if live == nil || repoId != Id(live.GetRepoId()) || !errors.Is(err, one.want) || errors.Is(err, ErrTeamRecordStands) {
+		repoId, err := fileNewTeamRepo(t.Context(), one.kind, args)
+		live := team.log.State().teamRepo(one.kind)
+		if live == nil || repoId != Id(live.GetRepoId()) || !errors.Is(err, one.want) || errors.Is(err, ErrTeamRecordStands) || errors.Is(err, ErrTeamDirectoryStands) {
 			t.Errorf("%s: %s of %v, %v", one.name, repoId, live, err)
 		}
 	}

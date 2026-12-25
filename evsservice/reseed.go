@@ -1353,6 +1353,10 @@ func (self *EvsEngine) fileReseedStatement(request *EvsRequest, refId sidecar.Id
 					// Preserve a valid witness even when the retry offers a new pin or signature.
 					request.Reply(&protocol.EvsPushReply{Version: version})
 					return
+				} else if errors.Is(err, sidecar.ErrGkmAuthAhead) {
+					// a block that stands behind the one that took it: the same bytes again shortly
+					request.Unavailable(nil)
+					return
 				} else if !errors.Is(err, sidecar.ErrGkmAuthNotRetained) || held.GetAuth() == nil ||
 					offered.GetAuth().GetVersion() <= held.GetAuth().GetVersion() {
 					request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)

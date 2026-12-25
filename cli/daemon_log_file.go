@@ -1,6 +1,7 @@
 // The daemon's own log on disk (DESIGN 5.9's log/): each line it says to stderr is also written to <state>/log/ur.log,
 // with its time, since nobody reads the stderr of a daemon that ur started by itself, that launchd runs or that Windows
-// starts at logon. A person who asks why their daemon stopped reads it there.
+// starts at logon. A person who asks why their daemon stopped reads it there: each one that ends says so and why, and
+// where the last line is no such end, the daemon crashed or was killed.
 //
 //	bound     ur.log that would pass FileMaxByteCount becomes ur.log.1, each older file moving up one, and the oldest of
 //	          FileMaxCount goes, so the folder never holds more than the two multiplied
@@ -22,6 +23,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/urnetwork/sidecar"
 )
 
 // Under <state>.
@@ -66,6 +69,7 @@ type urDaemonLogFile struct {
 	byteCount int
 }
 
+// A log that keeps its lines in memory until at and start say where it stands and that it may write.
 func newUrDaemonLogFile(settings *urDaemonLogSettings, now func() time.Time) *urDaemonLogFile {
 	return &urDaemonLogFile{settings: settings, now: now, closed: settings.FileMaxCount < 1}
 }
@@ -110,17 +114,30 @@ func (self *urDaemonLogFile) drop() {
 	self.closeWithLock()
 }
 
-// The daemon ends, for err, or as it was asked for nil. One that ends before it held its lock writes what waited too.
-func (self *urDaemonLogFile) end(err error) {
+// The daemon ends, for err, or for nil as reason says. One that fails before it held its lock writes what waited too.
+func (self *urDaemonLogFile) end(err error, reason sidecar.SupportLogStopReason) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if err != nil && !self.closed {
+	line := "I [ur]the daemon ended: " + urDaemonLogStopText(reason)
+	if err != nil {
 		self.startWithLock()
-		if self.open {
-			self.appendWithLock(self.lineOf("E [ur]the daemon ended: " + urDaemonLogText(err.Error())))
-		}
+		line = "E [ur]the daemon ended: " + urDaemonLogText(err.Error())
+	}
+	if self.open && !self.closed {
+		self.appendWithLock(self.lineOf(line))
 	}
 	self.closeWithLock()
+}
+
+// Why a daemon that did not fail ended.
+func urDaemonLogStopText(reason sidecar.SupportLogStopReason) string {
+	switch reason {
+	case sidecar.SupportLogStopReasonIdle:
+		return "nothing used it, and the next ur starts it again"
+	case sidecar.SupportLogStopReasonSignal:
+		return "a signal stopped it, as at a sign-out, a shutdown or Ctrl-C"
+	}
+	return "it was closed"
 }
 
 // text as the file holds it, with the time.

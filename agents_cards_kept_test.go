@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -204,6 +205,26 @@ func TestAgentStatusReadsACardAgainOnlyOnceItMoved(t *testing.T) {
 	}
 	if count := reads("a status after another card moved", names[4], "local-gemma"); count != 0 {
 		t.Errorf("a card that did not move was read again, %d reads", count)
+	}
+	// none is written under the kept card of an agent that retired since, or whose sidecar the config no longer gives the
+	// member, and the card of one that stands again is read
+	refused := func(what string, name AgentName) {
+		t.Helper()
+		if read, err := env.client.statusCard(t.Context(), env.place, name); !errors.Is(err, ErrAgentCardAbsent) {
+			t.Errorf("%s: %+v, %v, want %v", what, read, err, ErrAgentCardAbsent)
+		}
+	}
+	env.write(t, &AgentCard{Name: names[5], Model: "local-gemma", Retired: time.Unix(1700003600, 0).UTC()})
+	refused("a status of an agent that retired", names[5])
+	env.write(t, &AgentCard{Name: names[5], Model: "local-gemma"})
+	if reads("a status once the agent stands again", names[5], "local-gemma") == 0 {
+		t.Error("the card that stands again came of no read")
+	}
+	delete(env.world.members, env.signerId)
+	refused("a status after the config gave the sidecar up", names[4])
+	env.world.members[env.signerId] = env.place.memberId
+	if count := reads("a status once the config gives the sidecar again", names[4], "local-gemma"); count != 0 {
+		t.Errorf("a card judged anew was read again, %d reads", count)
 	}
 	// one write beside another reads for itself
 	env.client.statusCardsToken <- struct{}{}
