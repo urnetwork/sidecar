@@ -69,6 +69,7 @@ func (self *aclCompiler) compileComputeBlock(rows *protocol.AclRows) error {
 	}
 	computeRows := &protocol.AclComputeRows{
 		Residency:             string(block.Residency),
+		Tiers:                 aclTierRows(block.Tiers),
 		AssuranceFloor:        block.AssuranceFloor,
 		EnclaveAssuranceFloor: block.EnclaveAssuranceFloor,
 		Providers:             aclSortedStrings(block.Providers),
@@ -100,6 +101,33 @@ func (self *aclCompiler) compileComputeBlock(rows *protocol.AclRows) error {
 	rows.ComputeRows = computeRows
 	self.local.Compute = block
 	return nil
+}
+
+// The block's tiers as rows hold them: in the pills' order, nil where every one is on.
+func aclTierRows(tiers []ModelTier) []string {
+	if tiers == nil {
+		return nil
+	}
+	var rows []string
+	for _, tier := range modelTiersSetting(tiers) {
+		rows = append(rows, string(tier))
+	}
+	return rows
+}
+
+// The tiers rows leave on, nil for every one (ComputeNetworkModels.Tiers). A word this build doesn't know allows
+// nothing.
+func ComputeRowsTiers(rows *protocol.AclComputeRows) []ModelTier {
+	if len(rows.GetTiers()) == 0 {
+		return nil
+	}
+	tiers := []ModelTier{}
+	for _, row := range rows.GetTiers() {
+		if tier := ModelTier(row); tier.Valid() {
+			tiers = append(tiers, tier)
+		}
+	}
+	return tiers
 }
 
 // A list sorted and without repeats, nil for none.

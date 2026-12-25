@@ -35,6 +35,9 @@ import (
 // Where a person makes a Team, updates its payment method and sees its plan, signed in.
 const urAdminTeamPageUrl = "https://ur.io/app/account/team"
 
+// Why the server sells no plan: the network's log and files are on its own devices.
+const urAdminTeamOwnStorage = "own_storage"
+
 const (
 	urAdminTeamMonth = "month"
 	urAdminTeamYear  = "year"
@@ -90,10 +93,18 @@ type urAdminTeamBilling struct {
 		Waiting int64 `json:"waiting"`
 		// the plan is from before seats were sold
 		Fixed bool `json:"fixed"`
+		// what the paid seats include with URnetwork, 0 for nothing
+		StorageByteCount int64 `json:"storage_byte_count"`
 	} `json:"seats"`
-	PaymentDue bool              `json:"payment_due"`
-	Offer      *urAdminTeamOffer `json:"offer"`
-	Pro        []*urAdminTeamPro `json:"pro"`
+	// what each paid seat includes
+	SeatStorageByteCount int64             `json:"seat_storage_byte_count"`
+	PaymentDue           bool              `json:"payment_due"`
+	Offer                *urAdminTeamOffer `json:"offer"`
+	Pro                  []*urAdminTeamPro `json:"pro"`
+	// why nothing is for sale to this network, "" for no reason of its own
+	NotForSale string `json:"not_for_sale"`
+	// its storage can move to URnetwork, which takes that reason away
+	Move bool `json:"move"`
 }
 
 // What a change of the seats costs, as POST /network/team-seats takes it back.
@@ -137,11 +148,26 @@ func printUrAdminTeamBilling(out io.Writer, billing *urAdminTeamBilling) {
 		} else {
 			fmt.Fprintln(out, "This network is no team.")
 		}
-		if !printUrAdminTeamOffer(out, billing.Offer, "") {
+		ownStorage := billing.NotForSale == urAdminTeamOwnStorage
+		if ownStorage && !billing.Move {
+			fmt.Fprintln(out, "This network's settings and files are kept on your own devices. A plan needs them with URnetwork, and moving them isn't possible yet.")
+			return
+		}
+		offered := printUrAdminTeamOffer(out, billing.Offer, "")
+		if offered {
+			if 0 < billing.SeatStorageByteCount {
+				fmt.Fprintf(out, "Each seat includes %s of storage with URnetwork. More than that is paid from your credit.\n", urStorageGbText(billing.SeatStorageByteCount))
+			}
+			printUrAdminTeamPros(out, billing.Pro)
+		}
+		if ownStorage {
+			fmt.Fprintln(out, "Your storage moves to URnetwork first: ur storage migrate. You pay nothing before your settings have arrived.")
+			return
+		}
+		if !offered {
 			fmt.Fprintln(out, "The Team plan: coming soon.")
 			return
 		}
-		printUrAdminTeamPros(out, billing.Pro)
 		if billing.Team {
 			fmt.Fprintln(out, "To buy it: ur admin team buy")
 		} else {
@@ -166,6 +192,9 @@ func printUrAdminTeamBilling(out io.Writer, billing *urAdminTeamBilling) {
 		fmt.Fprintf(out, "%d of %d seats used\n", seats.Used, seats.Paid)
 		if 0 < seats.Waiting {
 			fmt.Fprintf(out, "Waiting for a seat: %d\n", seats.Waiting)
+		}
+		if 0 < seats.StorageByteCount && 0 < billing.SeatStorageByteCount {
+			fmt.Fprintf(out, "Storage with URnetwork: %s included, %s for each seat\n", urStorageGbText(seats.StorageByteCount), urStorageGbText(billing.SeatStorageByteCount))
 		}
 	}
 	switch {
@@ -321,7 +350,7 @@ func runUrAdminTeamSeats(ctx context.Context, cli *urCli, options docopt.Opts) e
 		fmt.Fprintln(tty, "Nothing is charged now.")
 	}
 	if seats < quote.FromSeats {
-		fmt.Fprintf(tty, "Removed seats stay until %s. Nothing is refunded.\n", renews)
+		fmt.Fprintf(tty, "Removed seats stay until %s. Nothing is refunded.\n%s", renews, urAdminTeamStorageAfter(ctx, cli, quote.FromSeats, seats, renews))
 	}
 	if quote.FromNextSeats < seats {
 		fmt.Fprintf(tty, "From %s on, they're billed with the plan.\n", renews)
@@ -357,6 +386,22 @@ func runUrAdminTeamSeats(ctx context.Context, cli *urCli, options docopt.Opts) e
 	return nil
 }
 
+// What fewer seats take of the storage that the plan includes, from the plans the daemon reads: one more question to the
+// server would ask for the person's agreement once more. "" where a seat includes none.
+func urAdminTeamStorageAfter(ctx context.Context, cli *urCli, seats int64, after int64, renews string) string {
+	plans := &sidecar.ComputeTiers{}
+	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeTiers, &sidecar.DaemonComputeParams{}, false, plans); err != nil {
+		return fmt.Sprintf("From %s on, your plan includes less storage with URnetwork. More than that is paid from your credit.\n", renews)
+	}
+	for _, plan := range plans.Plans {
+		if seat := plan.StorageByteCount; plan.Plan == "team" && 0 < seat && seats <= math.MaxInt64/seat {
+			return fmt.Sprintf("Your plan includes %s of storage with URnetwork now, and %s from %s on. More than that is paid from your credit.\n",
+				urStorageGbText(seats*seat), urStorageGbText(after*seat), renews)
+		}
+	}
+	return ""
+}
+
 // A refusal in the apps' words, the server's own for a code they have none for. Where the server may have acted and its
 // answer didn't come, the person reads the seats before they try again.
 func urAdminTeamError(err error) error {
@@ -364,6 +409,8 @@ func urAdminTeamError(err error) error {
 	if errors.As(err, &refusal) {
 		text := ""
 		switch refusal.code {
+		case urAdminTeamOwnStorage:
+			text = "this network's settings and files are kept on your own devices, and a plan needs them with URnetwork. Nothing was charged. Whether they can move there: ur storage migrate"
 		case "not_team":
 			text = "this network is no team. Make it one first: ur admin team create"
 		case "checkout_required":

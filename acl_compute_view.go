@@ -158,7 +158,8 @@ func (self *ComputePolicyView) NetworkModels() *ComputeNetworkModels {
 	// An ordinary policy edit can be an Admin's. There is no separate
 	// Owner attestation or billing eligibility producer on this version.
 	models.AnonymousEu = self.block.AnonymousEu != nil && *self.block.AnonymousEu
-	models.AnonymousPrivate = self.block.AnonymousPrivate != nil && *self.block.AnonymousPrivate
+	models.Tiers = slices.Clone(self.block.Tiers)
+	models.PrivateNamedOnly = self.block.Tiers == nil && self.block.AnonymousPrivate != nil && !*self.block.AnonymousPrivate
 	models.Floor = computePolicyLabel(self.block.AssuranceFloor, models.Floor)
 	models.DirectStopped = slices.Clone(self.block.DirectStopped)
 	if self.block.Providers != nil {
@@ -204,6 +205,9 @@ type ComputeSearchPolicy struct {
 	Modes []string
 	// 0 for the broker's own cap.
 	DayMax uint32
+	// Why no search may go out now though the network has it on: Not private is off, by the person's switch or the
+	// network's, or their settings don't read. Set for a device's own searches (webSearchSidecarNetworkPolicy).
+	refused error
 }
 
 // Search: on, every mode, the broker's cap, unless the block says.

@@ -1,0 +1,86 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind
+
+// The runs above a caller, whichever of a daemon's networks they are in. A computer can host several networks, and an
+// agent whose run is in one of them can have `ur` read or write in another. It is none the less an agent there, and what
+// it reads there taints and marks its run. So the three questions that the daemon's methods ask of a caller's process
+// ask every hosted network, through whichever Sidecar and in whichever context they are asked:
+//
+//	Sidecar.HarnessAncestor    whether an agent calls
+//	Sidecar.TaintAncestorRuns  taints the runs above the caller
+//	Sidecar.MarkAncestorRuns   marks them
+//
+// The daemon tells each Sidecar of the others as it takes one on or lets one go. A Sidecar that no daemon hosts, a
+// phone's or a page's, stands alone. TestCallersRunsAreAskedForInOnePlace holds every other look for a caller's runs to
+// a list with its reason.
+
+package sidecar
+
+import (
+	"context"
+)
+
+// A run that stands above a caller, in its own network's store.
+type callerRun struct {
+	hosted *Sidecar
+	runs   *RunStore
+	runId  Id
+}
+
+// Tells each hosted Sidecar of the others. One that left keeps its last list, for the calls still under way. With
+// stateLock held.
+func (self *Daemon) tellHostedWithLock() {
+	for _, sidecar := range self.networkIdSidecars {
+		beside := []*Sidecar{}
+		for _, other := range self.networkIdSidecars {
+			// one without a store keeps no runs
+			if other != sidecar && other.instance != nil {
+				beside = append(beside, other)
+			}
+		}
+		sidecar.hostedBeside.Store(&beside)
+	}
+}
+
+// The Sidecars that the same daemon hosts for other networks.
+func (self *Sidecar) besideSidecars() []*Sidecar {
+	if beside := self.hostedBeside.Load(); beside != nil {
+		return *beside
+	}
+	return nil
+}
+
+// The runs of the other hosted networks whose harness is one of ancestors, as toldProcessAncestors answers them. While
+// another network's keys are lost nobody can tell or taint its runs, so an agent's call fails and a person's goes on
+// (HarnessAncestorOrNamed).
+func (self *Sidecar) besideRuns(ctx context.Context, ancestors []*ProcessInfo) ([]*callerRun, error) {
+	bound := []*callerRun{}
+	for _, other := range self.besideSidecars() {
+		runs, err := other.Runs()
+		runIds := []Id{}
+		if err == nil {
+			runIds, err = runs.processRuns(ctx, ancestorRunProcesses(ancestors))
+		}
+		if err != nil {
+			if other.lostKeys(err) && !agentAbove(ctx, ancestors) {
+				continue
+			}
+			return nil, err
+		}
+		for _, runId := range runIds {
+			bound = append(bound, &callerRun{hosted: other, runs: runs, runId: runId})
+		}
+	}
+	return bound, nil
+}
+
+// besideRuns of the process pid.
+func (self *Sidecar) callerRunsBeside(ctx context.Context, pid int) ([]*callerRun, error) {
+	if len(self.besideSidecars()) == 0 {
+		return nil, nil
+	}
+	ancestors, err := toldProcessAncestors(ctx, self.settings.Ingest.processTable(), pid, self.settings.Ingest.AncestorDepthCount)
+	if err != nil {
+		return nil, err
+	}
+	return self.besideRuns(ctx, ancestors)
+}

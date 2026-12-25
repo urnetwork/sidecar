@@ -1,7 +1,7 @@
 //go:build sidecar_testhooks
 
 // A proof system for tests in other modules that compose this module's Prover, Verifier and gate with an engine, where
-// Groth16 has no keys to run on (no setup has run, SMTP-M9-27), such as server's T3 of FS-31 (SMTP-M9-30;
+// real proofs would cost minutes, such as server's T3 of FS-31 (SMTP-M9-30;
 // server/cli/smtpedge/fs31_test.go): a key set whose proof is a handle on the witness its part was proven with, valid
 // in this process alone, and whose verifier holds the part to the reference relation over the edge's own statement,
 // as session_test.go's backend does. Everything around the proof is the real thing: the TLS client, the planner, the
@@ -17,12 +17,10 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/binary"
-	"encoding/hex"
 	"errors"
 	"net"
 	"slices"
 	"sync"
-	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -60,10 +58,8 @@ func (self *RelationKeySet) NewVerifier(settings *VerifierSettings) *Verifier {
 	}
 	return &Verifier{
 		settings: settings,
-		now:      time.Now,
-		keySets: map[string]*verifierKeySet{
-			hex.EncodeToString(self.id): {id: bytes.Clone(self.id), proof: settings.Proof, backend: self.backend},
-		},
+		version:  bytes.Clone(self.id),
+		backend:  self.backend,
 	}
 }
 
@@ -77,9 +73,7 @@ func (self *RelationKeySet) NewProver(settings *ProverSettings) sidecar.SmtpProv
 	if cap == 0 {
 		cap = 1024 * 1024
 	}
-	prover := &Prover{settings: settings, backend: self.backend, measured: &proverMeasured{
-		measure: sidecar.SmtpProverMeasure{DataProofBytes: uint64(cap)},
-	}}
+	prover := &Prover{settings: settings, backend: self.backend, measured: &sidecar.SmtpProverMeasure{DataProofBytes: uint64(cap)}}
 	return &relationProver{prover: prover, keySet: bytes.Clone(self.id)}
 }
 
@@ -120,8 +114,7 @@ func (self *relationBackend) verifyPart(ctx context.Context, statement *partStat
 	return nil
 }
 
-// A prover that names its set as its key set: a Prover with no keys proves a job naming none under its own backend,
-// so the job goes to it with the set's id taken off, after the id is checked.
+// A prover that names its set as its key set: a Prover proves a job naming none under its own backend, so the job goes to it with the set's id taken off, after the id is checked.
 type relationProver struct {
 	prover *Prover
 	keySet []byte

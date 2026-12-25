@@ -168,7 +168,7 @@ func (self *ComputePersonalDisclosureReview) read(ctx context.Context, locale st
 		return nil, err
 	}
 	file := self.readMarksWithLock()
-	changed, keepIds, added := file.changed(snapshot.disclosures, versions)
+	changed, keepIds, added := file.changed(snapshot.disclosures, versions, marks.now().UnixMilli())
 	if added {
 		if err := self.writeMarksWithLock(ctx, file, keepIds, snapshot, nil); err != nil {
 			return nil, err
@@ -294,7 +294,7 @@ func (self *ComputePersonalDisclosureReview) OpenShown(ctx context.Context, show
 		keepIds = append(keepIds, disclosure.Id.String())
 	}
 	file := self.readMarksWithLock()
-	file.opened(shown.Id, shown.Version)
+	file.opened(shown.Id, shown.Version, marks.now().UnixMilli())
 	if err := self.writeMarksWithLock(ctx, file, keepIds, snapshot, &shown); err != nil {
 		return err
 	}
