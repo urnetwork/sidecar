@@ -13024,7 +13024,7 @@ the bound      64 parts (a settings field), so 16,384 documents. An erasure of m
 
 **A card folds without the erased entries from the first part's CUT on** (15.2.8's erased at E): the set lists a part of the erasure, or an ERASE completed one.
 
-**The turns that began in an erased entry.** The eraser destroys an entry's key before its CUT, and the entry's body is what tells which turns began in it. So the eraser keeps the turns' doc_keys in its journal before it drops the body. A device that never read the body, one that takes the erasure up or one that meets a late copy, reads the index instead for the documents of the run's turns, by the names in their rows, and lists each it finds, also one the parts before passed by.
+**The turns that began in an erased entry.** The eraser destroys an entry's key before its CUT, and the entry's body is what tells which turns began in it. So the eraser keeps the turns' doc_keys in its journal before it drops the body. A device that never read the body, one that takes the erasure up or one that meets a late copy, reads the index instead for the documents of the run's turns, by the names in their rows, and lists each it finds, also one the parts before passed by. A file that does not read may hold more of them. So what the others tell is listed, the erasure stays unproven, and each try looks again, for what the index held before the newest CUT, until every file reads. No ERASE says complete before that.
 
 **Settings.** `RecordEraserSettings.CutDocumentCount` 256 and `CutPartCount` 64; `EvsSettings.FileEraseDocumentMaxCount` 256 and `FileErasePartMaxCount` 64. A mail message has at most 200 documents, so mail erasures keep one CUT each.
 

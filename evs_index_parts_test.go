@@ -7,7 +7,8 @@ package sidecar
 // the erasure than it may nor one document twice, and nothing says the erasure complete before its last CUT; a wait
 // stops it and another device goes on where it stood, whichever way the first part had left the set; a CUT that meets a
 // part nobody ended takes its documents along; a second device that divides them otherwise loses none; the parts' own
-// ids tell an erasure from its reopened self; and a card's builder reads the entries erased from the first part on.
+// ids tell an erasure from its reopened self; a look at the index that did not read every file is taken again, after the
+// CUT too; and a card's builder reads the entries erased from the first part on.
 
 import (
 	"context"
@@ -206,6 +207,10 @@ func TestIndexResumeWaitsWhilePartsMove(t *testing.T) {
 	cutAt := world.at
 	resumed, err := world.eraserAs(t, evsTestId("sibling"), nil).Resume(ctx, &IndexResumeArgs{
 		ErasureId: evsTestId("erasure"), Role: IndexResumeMember, Documents: documents, DocumentCount: 2, Complete: true,
+		Find: func(ctx context.Context, fenced bool) ([]*IndexCutDocument, error) {
+			t.Error("the index was read for an erasure not yet the sibling's")
+			return documents, nil
+		},
 	})
 	if err != nil || resumed.NotBefore.Before(cutAt) {
 		t.Fatalf("a sibling took up a part just cut: %+v, %v", resumed, err)
@@ -265,12 +270,57 @@ func TestIndexCutPartsTakeWhatEarlierPartsPassedBy(t *testing.T) {
 	}
 	resumed, err := world.eraserJudging(t, evsTestId("desktop"), nil, complete).Resume(ctx, &IndexResumeArgs{
 		ErasureId: erasureId, Role: IndexResumeAny, Documents: documents[3:], DocumentCount: 2, Complete: true,
-		Find: func(ctx context.Context) ([]*IndexCutDocument, error) { return documents, nil },
+		Find: func(ctx context.Context, fenced bool) ([]*IndexCutDocument, error) { return documents, nil },
 	})
 	if err != nil || !resumed.Listed || world.completed(erasureId) != 1 {
 		t.Fatalf("%+v, %v", resumed, err)
 	}
 	world.checkParts(t, erasureId, documents, 2)
+}
+
+// A look at the index that did not read every file tells what the others hold. That is listed and rewritten, but nothing
+// says the erasure complete, though the rewrite reads every file. The next look, after the CUT, lists the rest.
+func TestIndexResumeLooksAgainAfterAFileDidNotRead(t *testing.T) {
+	ctx := context.Background()
+	erasureId := evsTestId("erasure")
+	world, documents := testPartsWorld(t, "d", 5)
+	for _, document := range documents {
+		document.Held = true
+	}
+	// the erasure's first ERASE, of the entry's own keys, went before its device did
+	if err := world.evs.as(evsTestId("laptop")).Erase(ctx, &indexErasePush{erasureId: erasureId, keys: []*EvsErasedKey{{SlotId: evsTestId("entry body slot")}}, note: []byte("note")}); err != nil {
+		t.Fatal(err)
+	}
+	unread, looks := true, []bool{}
+	args := &IndexResumeArgs{
+		ErasureId: erasureId, Role: IndexResumeAny, Documents: documents[:1], Relist: true, Complete: true, Note: []byte("note"),
+		Find: func(ctx context.Context, fenced bool) ([]*IndexCutDocument, error) {
+			looks = append(looks, fenced)
+			if unread {
+				return documents[:2], errIndexDocumentsUnread
+			}
+			return documents, nil
+		},
+	}
+	desktop := world.eraserJudging(t, evsTestId("desktop"), nil, world.completingEraser(t).args.complete)
+	resumed, err := desktop.Resume(ctx, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resumed.Cut == nil || resumed.Rewrite == nil || !resumed.Rewrite.Unproven || resumed.Rewrite.FileCount == 0 || world.completed(erasureId) != 0 {
+		t.Fatalf("while a file did not read: %+v, complete %d", resumed.Rewrite, world.completed(erasureId))
+	}
+	unread = false
+	if resumed, err = desktop.Resume(ctx, args); err != nil {
+		t.Fatal(err)
+	}
+	if resumed.Cut == nil || resumed.Rewrite == nil || !resumed.Rewrite.Completed || world.completed(erasureId) != 1 {
+		t.Fatalf("once it reads: %+v, complete %d", resumed.Rewrite, world.completed(erasureId))
+	}
+	if !slices.Equal(looks, []bool{false, true}) {
+		t.Fatalf("looks at the index, fenced once a CUT stands: %v", looks)
+	}
+	world.checkParts(t, erasureId, documents, 5)
 }
 
 // What the erasure ref says of an erasure's parts: how far the complete ones reach, nothing once an ERASE of the

@@ -34,7 +34,6 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
-	"fmt"
 	"math"
 	"slices"
 
@@ -352,7 +351,8 @@ func indexCompleteParts(erasureIds []Id, complete map[Id]bool) {
 
 // The doc_keys of the documents the index holds at its head whose stream is refId's and whose name begins with prefix,
 // by key: what a device lists of an erasure whose bodies no longer tell their names. fenced takes only versions of an
-// epoch below the head's, those written before the newest CUT. Fails closed where a file does not read.
+// epoch below the head's, those written before the newest CUT. Where a file does not read, those of the files that do
+// come beside errIndexDocumentsUnread, so its caller lists them and looks again.
 func (self *IndexEraser) DocumentsNamed(ctx context.Context, refId Id, prefix []byte, fenced bool) ([][indexIdByteCount]byte, error) {
 	for range self.settings.RewriteAttemptCount {
 		// a file collected under the read lists again
@@ -385,6 +385,7 @@ func (self *IndexEraser) documentsNamed(ctx context.Context, refId Id, prefix []
 			named[key] = true
 		}
 	}
+	unread := false
 	shards := func(viewShards []*indexViewShard) error {
 		for _, shard := range viewShards {
 			decoded, err := view.shard(ctx, shard)
@@ -392,7 +393,8 @@ func (self *IndexEraser) documentsNamed(ctx context.Context, refId Id, prefix []
 				return err
 			}
 			if decoded == nil {
-				return fmt.Errorf("%w: a shard", errIndexDocumentsUnread)
+				unread = true
+				continue
 			}
 			for _, document := range decoded.documents {
 				take(document.key, document.version, document.row)
@@ -422,5 +424,8 @@ func (self *IndexEraser) documentsNamed(ctx context.Context, refId Id, prefix []
 		keys = append(keys, key)
 	}
 	slices.SortFunc(keys, compareIndexKeys)
+	if unread || indexViewLacksDocuments(view) {
+		return keys, errIndexDocumentsUnread
+	}
 	return keys, nil
 }
