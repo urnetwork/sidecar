@@ -1041,7 +1041,8 @@ unpair  ur login -> top-level client as the next generation -> remove C
                     store (§11.13.1's whole moves) it is kept in that store's too, so a restart there
                     still holds the store to the pin this device had. A device stopped after its clients
                     switched and before that copy was whole starts from the store it left, whose copy goes
-                    only once the new one is there. A device that joined the log at its
+                    only once the new one is there. A file of vetoes (§7.9) stays in each store the log left
+                    until the one in use holds the same, over a restart too. A device that joined the log at its
                     holder goes on in the hosted store on that join's genesis and head, its enrollment's
                     naming the island it had before
     approvals/ runs/ restore/ <component>/   §16's approval ledger, run taint and restore points, and

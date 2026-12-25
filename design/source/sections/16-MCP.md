@@ -619,7 +619,8 @@ taint       once the run reads untrusted data through ur (outside mail, files fr
             version's trust read from its push's sealed provenance, its tainted bit, signer and import label, and
             every version untrusted where that provenance cannot be read (owner decisions 245, 470), flagged
             entries, untrusted search hits' text, 16.10, the team directory's announcement, request and decision
-            prose, 16.11), by MCP or by a ur command whose process ancestry binds it to the run (16.7), or a hook
+            prose, 16.11), by MCP or by a ur command whose process ancestry binds it to the run (16.7), a run of
+            any network the daemon hosts, whichever one the command names, or a hook
             reports a web tool (WebFetch, WebSearch, curl), and while hook coverage lapses: no hook event bound
             it, none came within 60 s of a tool call, or a harness config hash changed, skill files included
             (owner decision 819; checked at SessionStart and every 5 min)

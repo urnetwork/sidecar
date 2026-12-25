@@ -87,7 +87,8 @@ type HarnessSubagentProgress struct {
 	// Once done or stopped: the run's last answer, and why it ended.
 	Result     string `json:"result,omitempty"`
 	StopReason string `json:"stop_reason,omitempty"`
-	// Why a run that ended with HarnessStopError did, in the words its person is shown.
+	// Why a run that did not end by itself was cut short, as by a failure, a plan's limit or a disclosure that nobody
+	// acknowledged, in the words its person is shown. Empty where its stop reason says it all, as at a turn cap.
 	Failure string `json:"failure,omitempty"`
 	// What the run read that restricts whoever reads the rest (§25.10), every mark where its marks do not read: its
 	// asker's run takes them first, and a caller that cannot carry them is not given the rest.
@@ -314,7 +315,7 @@ func (self *HarnessSubagent) endWithLock(late bool) {
 		self.agent.stateLock.Lock()
 		defer self.agent.stateLock.Unlock()
 		self.stop, self.failure = self.agent.lastStopReason, ""
-		if self.stop == HarnessStopError {
+		if self.stop != HarnessStopEnded {
 			self.failure = self.agent.lastError
 		}
 		if message := self.agent.lastMessage; message != nil && message.Text() != "" {

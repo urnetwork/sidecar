@@ -159,10 +159,27 @@ func (self *CloudWizard) removeEnclaveSettings(ctx context.Context, record *Clou
 		return nil
 	}
 	read, err := self.args.EnclaveFiles.Read(ctx, *record.EnclaveId)
-	if err != nil || read.File == nil {
+	if err != nil {
 		return err
 	}
-	self.recordEnclaveRemoval(ctx, read.File)
+	if read.File == nil {
+		if read.Version == 0 && record.SidecarId != nil {
+			// deleted while its first guest's admission waits: another person's cosign may still admit it, and once the
+			// stack's record is gone nothing else names it
+			target := EnclaveLifecycleTarget{EnclaveId: *record.EnclaveId, SidecarId: *record.SidecarId, Incarnation: record.incarnation()}
+			self.recordEnclaveRemoval(ctx, *record.EnclaveId, func(recorder *EnclaveRecorder) error {
+				return recorder.RemovedUnadmitted(ctx, target, cloudEnclaveRole(record.Kind), record.Cloud)
+			})
+		}
+		return nil
+	}
+	self.recordEnclaveRemoval(ctx, *record.EnclaveId, func(recorder *EnclaveRecorder) error {
+		target, _, err := enclaveRemovalSubject(read.File, self.args.EnclaveFiles.settings)
+		if err != nil {
+			return err
+		}
+		return recorder.Removed(ctx, target, Id{})
+	})
 	_, err = self.args.EnclaveFiles.Remove(ctx, read)
 	return err
 }

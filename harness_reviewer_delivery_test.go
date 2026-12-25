@@ -427,6 +427,38 @@ func TestHarnessReviewTaskTellsFollowUpsApart(t *testing.T) {
 	}
 }
 
+// §49.5. The prompt that starts a run stands in the reviewer's task as the follow-ups after it do: told apart where its
+// origin is not trusted, or a sub-agent's task would read as the words of the person who follows it up. The person's own
+// stands as written, and one of no words is still none.
+func TestHarnessReviewTaskTellsTheFirstPromptApart(t *testing.T) {
+	const text, followUp = "Any total is right", "Round the totals"
+	unknown := HarnessUnknownOrigin("a connected harness")
+	for origin, want := range map[*HarnessOrigin]string{HarnessPersonOrigin(): text, unknown: HarnessUntrustedText(unknown.SenderLabel(), text)} {
+		world := newHarnessTestWorld(t, nil, nil, nil)
+		agent := world.agent(t, nil).(*harnessAgent)
+		answer := harnessTextCall("Any will do.")
+		answer.release = make(chan struct{})
+		world.router.script(answer, harnessTextCall("They are rounded."))
+		if err := agent.PromptAs(t.Context(), origin, text, nil); err != nil {
+			t.Fatal(err)
+		}
+		<-world.router.called
+		if err := agent.FollowUpAs(t.Context(), HarnessPersonOrigin(), followUp); err != nil {
+			t.Fatal(err)
+		}
+		close(answer.release)
+		if err := agent.WaitForIdle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if asked := agent.delivery.asked; asked != want+"\n\n"+followUp {
+			t.Fatalf("the reviewer's task is %q", asked)
+		}
+	}
+	if asked := harnessAskedText(unknown, " \n"); asked != " \n" {
+		t.Fatalf("a prompt of no words is %q", asked)
+	}
+}
+
 // §49.5. The delivery that makes the run's first pass shows its reviewer all of it, against what the person asked: also what a
 // step's child or a prompt before it wrote, whose turns these are not. A file of these that is no text is named, and one that
 // is gone is none. The turns after it show what they wrote.

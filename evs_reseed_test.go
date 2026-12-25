@@ -445,6 +445,9 @@ func (self *evsTestLostSite) ServeHTTP(writer http.ResponseWriter, request *http
 	if head.GetVersion() < read.GetPinVersion() {
 		frames = append(frames, after...)
 	}
+	if read.GetImported() {
+		frames = append(frames, evsTestImportedFrame(self.world.repoId, nil))
+	}
 	frames = append(frames, &protocol.EvsReadFrame{End: true})
 	writer.WriteHeader(http.StatusOK)
 	for _, frame := range frames {

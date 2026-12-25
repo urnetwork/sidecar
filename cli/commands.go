@@ -31,7 +31,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/docopt/docopt-go"
@@ -647,7 +646,8 @@ func (self *urCli) connectDaemon(ctx context.Context, hello *sidecar.DaemonHello
 
 // Calls a control method of the instance's daemon, spawning one when none answers. confirmed says the person
 // confirmed it on /dev/tty (D-CORE-13). CallTimeout is of the daemon's own work on it: while the call waits for a person,
-// or a save for a base another device holds, the timeout stands still as the daemon's does.
+// or a save for a base another device holds, or for the network's log (sayLogWait), the timeout stands still as the
+// daemon's does.
 func (self *urCli) callDaemon(ctx context.Context, method string, params any, confirmed bool, result any, spawnArgs ...string) error {
 	callCtx, cancel := sidecar.WithRequestTimeout(ctx, nil, self.settings.CallTimeout)
 	defer cancel()
@@ -656,7 +656,7 @@ func (self *urCli) callDaemon(ctx context.Context, method string, params any, co
 		return &urUntakenError{err: err}
 	}
 	defer client.Close()
-	return self.callWaiting(ctx, callCtx, client, method, params, confirmed, result)
+	return client.CallNotified(callCtx, method, params, confirmed, result, self.sayLogWait)
 }
 
 // callDaemon's error where no daemon took the call: what it asks for was asked of none, so none of it can stand.
@@ -677,44 +677,19 @@ func (self *urUntakenError) Unwrap() error {
 	return self.err
 }
 
-// Runs one call on client under callCtx's deadline, moved out by each wait for the network's log that the daemon tells of
-// (sidecar.DaemonLogWait), which the person reads on stderr: what is left of CallTimeout is the call's own work's. Ends
-// with ctx.
-func (self *urCli) callWaiting(ctx context.Context, callCtx context.Context, client *sidecar.DaemonClient, method string, params any,
-	confirmed bool, result any) error {
-	waitingCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	left := self.settings.CallTimeout
-	if deadline, ok := callCtx.Deadline(); ok {
-		left = time.Until(deadline)
+// Says on stderr that the call waits for the network's log (sidecar.DaemonLogWait), up to when and what keeps this device
+// from it. The daemon tells of that wait as of every other too, so CallTimeout stands still meanwhile.
+func (self *urCli) sayLogWait(notified string, params json.RawMessage) {
+	wait := &sidecar.DaemonLogWait{}
+	if notified != sidecar.DaemonLogWaitMethod || json.Unmarshal(params, wait) != nil || wait.TimeoutMs <= 0 {
+		return
 	}
-	var expired atomic.Bool
-	timer := time.AfterFunc(left, func() {
-		expired.Store(true)
-		cancel()
-	})
-	defer timer.Stop()
-	started := time.Now()
-	err := client.CallNotified(waitingCtx, method, params, confirmed, result, func(notified string, params json.RawMessage) {
-		wait := &sidecar.DaemonLogWait{}
-		if notified != sidecar.DaemonLogWaitMethod || json.Unmarshal(params, wait) != nil || wait.TimeoutMs <= 0 {
-			return
-		}
-		timeout := min(time.Duration(wait.TimeoutMs)*time.Millisecond, self.settings.CallTimeout)
-		if timer.Stop() {
-			left += timeout
-			timer.Reset(left - time.Since(started))
-		}
-		line := fmt.Sprintf("ur: waiting up to %d s for this device to read the network's log", int(timeout.Round(time.Second)/time.Second))
-		if wait.Reason != "" {
-			line += ": " + sidecar.HarnessSanitizeLine(wait.Reason)
-		}
-		fmt.Fprintln(self.stderr, line)
-	})
-	if errors.Is(err, context.Canceled) && expired.Load() && ctx.Err() == nil {
-		return context.DeadlineExceeded
+	timeout := min(time.Duration(wait.TimeoutMs)*time.Millisecond, self.settings.CallTimeout)
+	line := fmt.Sprintf("ur: waiting up to %d s for this device to read the network's log", int(timeout.Round(time.Second)/time.Second))
+	if wait.Reason != "" {
+		line += ": " + sidecar.HarnessSanitizeLine(wait.Reason)
 	}
-	return err
+	fmt.Fprintln(self.stderr, line)
 }
 
 // err, a callDaemon's, with what the person does next where a daemon took the call and gave no answer to it, so that what
