@@ -1497,6 +1497,8 @@ func (self *SupportClient) post(owner supportWriteOwner, item *supportOutboxItem
 			stored.Hold = ""
 			if SupportRefusalOf(err) == SupportRefusalPaused {
 				stored.Hold = SupportHoldPaused
+			} else if SupportRefusalOf(err) == SupportRefusalSecretInMessage {
+				stored.Hold = SupportHoldSecret
 			}
 			stored.Attempts = attempts
 			if givenUp {

@@ -86,8 +86,8 @@ type SidecarStorageState struct {
 	// Pushes in the write queue, not yet delivered to the holder (§11.11): the quiet sync status, never the migration
 	// bar.
 	Queued int
-	// Changes this device made for a store that left it and its own island could not take in: they stay on it, to read
-	// and to export (storage_left.go).
+	// Changes this device made for a store that left it, which the store in use, an island or the network's, does not
+	// hold, and those an import set aside: they stay on it, to read and to export (storage_left.go).
 	Left int
 	// The network's store is the island this device began once a store left it, named the network's in place, so what
 	// waited for that store is on its way here as on the island (storage_leave.go).

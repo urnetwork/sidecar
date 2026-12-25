@@ -1047,13 +1047,16 @@ type MemberDevice struct {
 
 // One row of a DeviceRevokePlan.
 type DeviceRevokeItem struct {
-	// park, void, stands, reseal (§5.9's backup rule) or key (offered for KeyRevoke).
+	// park, void, stands, reseal (§5.9's backup rule), key (offered for KeyRevoke) or lose: what goes with the device for
+	// good, which holds no revocation.
 	Effect string
-	// What the row names: device, delegation, recovery_binding, key, evs_share, grant, and so on.
+	// What the row names: device, delegation, recovery_binding, key, evs_share, grant, and so on; of a lose row inbox or
+	// moved (DeviceRevokeKindInbox, DeviceRevokeKindMoved).
 	Kind string
 	// An Id's 16 bytes, a recovery_binding's 32-byte key hash or a key's key_id (§6.9).
 	Id []byte
-	// A device's or key's name, or an EvsShare's repo.
+	// A device's or key's name, or an EvsShare's repo; of a lose row where the keys or the history stand
+	// (config_inbox_keys.go).
 	Name string
 	// The entry that carries it.
 	Position uint64

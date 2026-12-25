@@ -132,6 +132,8 @@ type testSenderWorld struct {
 	stub     *sidecartest.StubSmtpEdgeDialer
 	prover   *sidecartest.FakeSmtpProver
 	mailbox  *sidecartest.FakeSmtpMailbox
+	// the mailbox's
+	faults   *sidecartest.FaultQueue
 	pins     *sidecar.SmtpPinStore
 	settings *sidecar.SmtpSenderSettings
 	sender   *sidecar.SmtpSender
@@ -164,7 +166,8 @@ func newTestSenderWorld(t *testing.T, options *testSenderOptions) *testSenderWor
 		self.prover = sidecartest.NewFakeSmtpProver(options.prover)
 		prover = self.prover
 	}
-	self.mailbox = sidecartest.NewFakeSmtpMailbox(nil)
+	self.faults = sidecartest.NewFaultQueue()
+	self.mailbox = sidecartest.NewFakeSmtpMailbox(self.faults)
 	self.pins = sidecar.NewSmtpPinStore(tls.store.Root(), self.settings, tls.clock, nil)
 	mtaSts := sidecar.NewSmtpMtaSts(tls.zone, tls.world.MtaStsTransport(), tls.store.Root(), self.settings, tls.clock)
 	dane := sidecar.NewSmtpDane(tls.anchors, tls.clock, nil)

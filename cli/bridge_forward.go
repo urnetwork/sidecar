@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"strconv"
 	"sync"
 
@@ -352,9 +353,13 @@ func (self *urBridgeBackend) ForwardRoute(ctx context.Context, request *sidecar.
 }
 
 // Dials over ur tun while it carries this network, whose routes hold the network's addresses, and over the userspace
-// stack otherwise, which takes the bridge's receiver (the file's comment).
+// stack otherwise, which takes the bridge's receiver (the file's comment). An address ur tun does not carry, inside a
+// block it leaves to another network or a route another program holds, is refused: the OS would send it elsewhere.
 func (self *urBridgeBackend) DialForward(ctx context.Context, network string, address netip.AddrPort) (net.Conn, error) {
 	if tun := self.backends.bridges.tunStatus(); tun != nil && tun.NetworkId == self.network.networkId {
+		if !urTunCarries(tun, address.Addr()) {
+			return nil, fmt.Errorf("%w: %s", errUrTunCarriesNot, address.Addr())
+		}
 		dialer := &net.Dialer{}
 		return dialer.DialContext(ctx, network, address.String())
 	}
@@ -378,6 +383,14 @@ func (self *urBridgeBackend) DialForward(ctx context.Context, network string, ad
 	}
 	stack.attach()
 	return stack.dial(ctx, network, address)
+}
+
+// Whether one of the routes the tun put on the host holds address.
+func urTunCarries(status *urTunStatus, address netip.Addr) bool {
+	return slices.ContainsFunc(status.Routes, func(route string) bool {
+		prefix, err := netip.ParsePrefix(route)
+		return err == nil && prefix.Contains(address.Unmap())
+	})
 }
 
 // Ends the backend's stack.

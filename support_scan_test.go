@@ -129,7 +129,7 @@ func TestSupportScanReadsAMessageThatWaited(t *testing.T) {
 	world.clock.advance(world.client.settings.RetryMaxInterval)
 	world.pass()
 	for _, ref := range refs[:2] {
-		if message := testSupportOutboxMessage(world.outbox(), ref); message == nil || message.State != "not_sent" {
+		if message := testSupportOutboxMessage(world.outbox(), ref); message == nil || message.State != "not_sent" || message.Hold != SupportHoldSecret {
 			t.Errorf("with its value hidden the message is %+v", message)
 		}
 	}
@@ -143,6 +143,29 @@ func TestSupportScanReadsAMessageThatWaited(t *testing.T) {
 	world.pass()
 	if texts := posted(); !slices.Equal(texts, []string{"I mean " + hidden, "the sync stops at " + hidden}) {
 		t.Fatalf("after the person sent it again %q left", texts)
+	}
+
+	// one given up for the network alone told its person of no value, so their Resend is no answer about one
+	hide := world.host.scanShared
+	world.host.scanShared, world.service.failNext = nil, 1<<20
+	unsent, err := world.send(testSupportPersonArgs("later I saw " + hidden))
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.passTheWindow()
+	if message := testSupportOutboxMessage(world.outbox(), unsent.ClientRef); message == nil || message.State != "not_sent" || message.Hold != "" {
+		t.Fatalf("after its window the message is %+v", message)
+	}
+	world.host.scanShared, world.service.failNext = hide, 0
+	for _, sent := range []bool{false, true} {
+		if _, err := world.client.Resend(t.Context(), unsent.ClientRef); err != nil {
+			t.Fatal(err)
+		}
+		world.pass()
+		message := testSupportOutboxMessage(world.outbox(), unsent.ClientRef)
+		if left := slices.Contains(posted(), "later I saw "+hidden); left != sent || !sent && (message == nil || message.Hold != SupportHoldSecret) {
+			t.Fatalf("sent again, it left: %t, want %t, and it is %+v", left, sent, message)
+		}
 	}
 }
 

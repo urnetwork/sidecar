@@ -358,6 +358,8 @@ type SidecarMigration struct {
 	// under, and of the one its start named this device by, 0 before; another designation since gives it up.
 	StoreProposedAt uint64 `json:"store_proposed_at,omitempty"`
 	StoreNamedAt    uint64 `json:"store_named_at,omitempty"`
+	// The log's position as it was proposed: a second designation from before it is no word given since.
+	StoreProposedThrough uint64 `json:"store_proposed_through,omitempty"`
 	// The nonce of the designation its start signed, kept before the post, nil before: a stop that left StoreNamedAt
 	// unset leaves the removal's own word told from one a person gave since.
 	StoreNamingNonce []byte `json:"store_naming_nonce,omitempty"`
@@ -986,9 +988,10 @@ type StorageMigrationProposal struct {
 	// the destination (listeners_merge.go), is not recorded. Only for a merge, since a whole move carries the store as
 	// it is.
 	LeaveEmptyVaults bool
-	// A store removal's: the position of the store indexer's designation, and the devices it leaves.
-	StoreProposedAt uint64
-	Leaves          []*SidecarMigrationLeave
+	// A store removal's: the position of the store indexer's designation, the log's own, and the devices it leaves.
+	StoreProposedAt      uint64
+	StoreProposedThrough uint64
+	Leaves               []*SidecarMigrationLeave
 }
 
 // Records a pending migration, which nothing moves until the person starts it. A proposal of an id already held
@@ -1042,7 +1045,7 @@ func (self *StorageMigrationEngine) propose(ctx context.Context, proposal *Stora
 		MigrationId: proposal.MigrationId, Reason: proposal.Reason, State: SidecarMigrationPending,
 		Source: proposal.Source.clone(), Destinations: storageMigrateCloneStores(proposal.Destinations), RoomByteCount: -1,
 		SourceExportMillis: proposal.SourceExportMillis, DestinationExportMillis: proposal.DestinationExportMillis, Whole: whole,
-		StoreProposedAt: proposal.StoreProposedAt, Leaves: cloneStorageMigrationLeaves(proposal.Leaves),
+		StoreProposedAt: proposal.StoreProposedAt, StoreProposedThrough: proposal.StoreProposedThrough, Leaves: cloneStorageMigrationLeaves(proposal.Leaves),
 	}
 	for _, repo := range repos {
 		copied := repo.clone()

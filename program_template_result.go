@@ -379,12 +379,12 @@ func (self *ProgramTemplateRunResult) redacted(redact func(text string) string) 
 
 // The result with its words redacted for record, whose writer seals an entry as it is given.
 func (self *ProgramTemplateRunResult) redactedFor(record *SidecarRecord) *ProgramTemplateRunResult {
-	spool := record.writer.spool
-	if spool == nil {
+	redactor := record.exportRedactor(nil)
+	if redactor == nil {
 		return self
 	}
 	return self.redacted(func(text string) string {
-		words, _ := spool.Redactor().RedactKind(RecordKindProgramSchedule, []byte(text))
+		words, _ := redactor.RedactKind(RecordKindProgramSchedule, []byte(text))
 		return string(words)
 	})
 }

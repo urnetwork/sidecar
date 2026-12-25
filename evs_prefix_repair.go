@@ -948,7 +948,7 @@ func evsPrefixSubjectOf(state *ConfigState, local *AclLocalPolicy, text string) 
 			continue
 		}
 		for _, memberBytes := range atom.GetMemberIds() {
-			if memberId, err := IdFromBytes(memberBytes); err == nil {
+			if memberId, err := IdFromBytes(memberBytes); err == nil && state.Member(memberId) != nil {
 				groupErr.Members = append(groupErr.Members, evsPrefixMemberText(local, memberId))
 			}
 		}

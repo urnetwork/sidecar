@@ -31,7 +31,6 @@ import (
 	standardAcme "golang.org/x/crypto/acme"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/protocol"
 )
 
 // RFC 8555's problem type prefix.
@@ -486,24 +485,21 @@ func urTlsAccountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				} else if existing != nil {
 					return nil, sidecar.ErrTlsCustomAccountExists
 				}
-				// 17.2.13 step 1: the admin's own secret repo, made when the member has none
-				secret := call.Sidecar.TlsCustomSecretRepo()
+				// 17.2.13 step 1: the admin's secret repo of account key files, made when the member has none
+				secret, err := call.Sidecar.TlsCustomSecretRepo(ctx)
+				if err != nil {
+					return nil, err
+				}
 				if secret == nil || secret.MemberId == (sidecar.Id{}) {
 					return nil, errors.New("this sidecar's admission names no member, whose secret repo would hold the key")
 				}
 				reply := &urTlsAccountCreateReply{}
 				repoId := secret.RepoId
 				if repoId == (sidecar.Id{}) {
-					memberId := secret.MemberId
-					repo, err := host.evs.CreateRepo(ctx, &sidecar.EvsCreateRepoArgs{
-						Kind:          protocol.RepoKind_REPO_KIND_SECRET,
-						OwnerMemberId: &memberId,
-						Confirmed:     call.Confirmed,
-					})
+					repoId, err = call.Sidecar.CreateTlsCustomSecretRepo(ctx, host.evs, secret.MemberId, call.Confirmed)
 					if err != nil {
 						return nil, err
 					}
-					repoId = repo.RepoId()
 					reply.RepoCreated = true
 				}
 				account, err := host.orderer.CreateAccount(ctx, params.Domain, repoId, secret.ShrunkAt)

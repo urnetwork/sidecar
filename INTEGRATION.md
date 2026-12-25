@@ -3381,7 +3381,7 @@ number without a row of its own was replaced by the one its row names.
 | 57 | How soon does a device try a holder again after a long sleep? | Taken: after 1 s and then at steps up to 30 s while a person waits, else on the long schedule | DESIGN §9.9, §5.4 |
 | 58 | How long may `ur history drop`'s first look take? | Taken: 20 to 30 s, at erasing's low priority, whoever waits | DESIGN §11.13 |
 | 59 | How often does gkm pass on a device's ask? | Taken: at most every 30 s, half of the pace at which devices ask, so that none is lost for coming a moment early | DESIGN §10.6 |
-| 60 | Does an image update keep a store on its enclave's disk? | No. It is refused, and the store is moved away first | DESIGN §11.12; [ENC-6](#enc-6) |
+| 60 | Does an image update keep a store on its enclave's disk? | No. It is refused, and the store is moved away first | DESIGN-COMPUTE §11.11; [ENC-6](#enc-6) |
 | 61 | Which TLS has git over https at home? | Taken: the post-quantum one alone, which the git of macOS and of Debian 13 lacks. git over ssh works there | DESIGN §2.6, §11.11 |
 | 62 | Which mail apps connect over the home network? | Taken: any with TLS 1.3, the post-quantum key exchange first, an older app named as the exception. **Owner**: refuse those too, or keep them | DESIGN §2.6, §15.10, D-MAIL-11; [MAIL-7](#mail-7) |
 | 63 | Is a template's agent kept apart from the container that checks its work? | Not fully: it is root there, though its work is judged from a clean folder with nothing of it running. **Owner**: a room of its own costs agents the installing of system packages | DESIGN-COMPUTE §41 |
@@ -20186,6 +20186,9 @@ sees the sheet.
   ran out. Compute Pro adds 15 compute credits each month: open sidecar, or run `ur compute plan`."
 - Dana's devices raise `compute_needed`: a notification while the app is closed, and the tier sheet when it opens.
 - Nothing is bought by the harnesses.
+
+The notification while the app is closed waits for the design: no push kind carries `compute_needed` to a closed app, and
+none is built (10.9, choice 13). `TestE2eUserTier14`, which stands for it, is not scheduled.
 
 *Uses* sdk: `Compute` (Upsell), `AddEventListener`; CLI: `ur gateway run`; services: compute, api, push; outside:
 recorded harnesses.
