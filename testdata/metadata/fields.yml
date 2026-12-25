@@ -1006,8 +1006,8 @@ rows:
   # (CTEST-M12-04, whose computetest.ComputePrivacy holds the broker's live stores to compute-1 to compute-11, D-CSRV-2)
   compute-5: {planned: M14}
   compute-8: {planned: M12}
-  # DESIGN-COMPUTE.md §14.6's compute-12 (owner decision 795; QD-1409): the api's model mirror, which the model
-  # routes and compute_model_mirror bring at M11 (CSRV-M11-01, CSRV-M11-02)
+  # DESIGN-COMPUTE.md §14.6's compute-12 (owner decisions 795 and 1278): the model files config holds, which the
+  # model routes bring at M11 (CSRV-M11-01)
   compute-12: {planned: M11}
   # DESIGN-COMPUTE.md §28.15's rows (owner decisions 783, 784): what FB's feedback service, URnetwork's own to build,
   # holds of the sidecar's support client, each until M13b's support skill posts to it (DESIGN-COMPUTE §28.21)

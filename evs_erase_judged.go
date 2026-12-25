@@ -48,6 +48,7 @@ type evsErasureJudgedRecord struct {
 	Unchecked []uint64 `json:"unchecked,omitempty"`
 }
 
+// Whether the statement is a push that erases.
 func evsIsErase(statement *EvsVerifiedStatement) bool {
 	return statement.Statement.Push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_ERASE) != 0
 }
@@ -132,6 +133,7 @@ type evsErasureJudges struct {
 	repos     map[Id]*evsErasureJudged
 }
 
+// The client's record of judged erasures, made on first use.
 func (self *EvsClient) erasureJudgesOf() *evsErasureJudges {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -284,6 +286,7 @@ func (self *EvsRepo) readErasureJudged() *evsErasureJudgedRecord {
 	return record
 }
 
+// Saves what has been judged for a repo in the client's store.
 func (self *EvsRepo) keepErasureJudged(record *evsErasureJudgedRecord) error {
 	data, err := json.Marshal(record)
 	if err != nil {

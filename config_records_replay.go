@@ -479,6 +479,9 @@ func (self *configRecordsReplay) checkBase(n uint64, header *bridge.ProjectionHe
 	if err := self.checkTail(n, header); err != nil {
 		return self.refuse(n, &signerId, "%v", err)
 	}
+	if err := configCheckHeaderFeaturesKept(previousHeader, header); err != nil {
+		return self.refuse(n, &signerId, "%v", err)
+	}
 	// an AdminSet in the tail counts again after the base, so its header has to give the number of the newest before
 	if self.adminSetAt <= header.GetFoldedThrough() {
 		after := configCopyState(self.state)

@@ -13,7 +13,7 @@
 //	          allowed repository never leads to a second one unasked. A scheduled program's run asks for each one the
 //	          person didn't choose for it, whatever it has read
 //	push      git-receive-pack runs for a push the person approved, of this very repository, alone; what it may update
-//	          is held to the approval as it is sent (git_host_push.go)
+//	          is held to the approval as it is sent (approval_git_host_push.go)
 //	host      its key is pinned and checked before the person's key is opened (git_host_key.go)
 //	record    the repository is noted in the run's file and the run tainted, fsynced, before the program starts
 //	program   one session channel and one exec, git-upload-pack or git-receive-pack with the path as the list holds
@@ -69,10 +69,12 @@ type GitHostAskError struct {
 	Reason  GitHostAskReason
 }
 
+// Says that the person has to be asked.
 func (self *GitHostAskError) Error() string {
 	return ErrGitHostAsk.Error()
 }
 
+// Matches ErrGitHostAsk.
 func (self *GitHostAskError) Unwrap() error {
 	return ErrGitHostAsk
 }
@@ -385,10 +387,12 @@ func (self *gitHostSession) watch(requests <-chan *ssh.Request, said <-chan stru
 	<-said
 }
 
+// Reads what the program on the host prints.
 func (self *gitHostSession) Read(p []byte) (int, error) {
 	return self.channel.Read(p)
 }
 
+// Sends to the program on the host.
 func (self *gitHostSession) Write(p []byte) (int, error) {
 	return self.channel.Write(p)
 }
@@ -427,6 +431,7 @@ type gitHostConn struct {
 	last        time.Time
 }
 
+// A host's connection whose end is set, from now, by the session timeout.
 func newGitHostConn(conn net.Conn, settings *GitHostSettings) *gitHostConn {
 	return &gitHostConn{Conn: conn, idleTimeout: settings.IdleTimeout, last: (RealClock{}).Now().Add(settings.SessionTimeout)}
 }
@@ -440,6 +445,7 @@ func (self *gitHostConn) extend() error {
 	return self.Conn.SetDeadline(deadline)
 }
 
+// Puts the deadline on again, then reads.
 func (self *gitHostConn) Read(p []byte) (int, error) {
 	if err := self.extend(); err != nil {
 		return 0, err
@@ -447,6 +453,7 @@ func (self *gitHostConn) Read(p []byte) (int, error) {
 	return self.Conn.Read(p)
 }
 
+// Puts the deadline on again, then writes.
 func (self *gitHostConn) Write(p []byte) (int, error) {
 	if err := self.extend(); err != nil {
 		return 0, err
@@ -462,6 +469,7 @@ type gitHostMessages struct {
 	kept      []byte
 }
 
+// Keeps what still fits and always reports the whole write as done.
 func (self *gitHostMessages) Write(p []byte) (int, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

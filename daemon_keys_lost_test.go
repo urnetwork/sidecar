@@ -73,7 +73,8 @@ func TestDaemonOpensLostKeysByCode(t *testing.T) {
 		t.Fatalf("the ordinary unlock: %v", err)
 	}
 	logged := &testLineLogger{}
-	started, _ := startTestKeysLostDaemon(t, record.NetworkId, newTestLostHostSidecar(instance, record.NetworkId, logged), logged, nil)
+	host := newTestLostHostSidecar(instance, record.NetworkId, logged)
+	started, _ := startTestKeysLostDaemon(t, record.NetworkId, host, logged, nil)
 	client := dialTestDaemon(t, started, DaemonModeControl)
 	said := []string{}
 	call := func(client *DaemonClient, memberId Id, words string, confirmed bool) error {
@@ -108,6 +109,9 @@ func TestDaemonOpensLostKeysByCode(t *testing.T) {
 	}
 	requireState(t, instance, SidecarInstanceOpen)
 	requireRecoveryUnlockIdentity(t, instance, record)
+	// this device has no run loop, which leaves Locked once the keys are open: the next request would wait for that
+	host.applyTransition(sidecarTransition{to: SidecarStateUnenrolled})
+	host.applyTransition(sidecarTransition{to: SidecarStateOffline, generation: 1})
 	requireTestDaemonRefusal(t, call(client, testRecoveryMemberId, words, true), ErrSidecarRecoveryUnlockUnavailable)
 	for _, word := range strings.Fields(words + " " + other) {
 		// a shorter word is in ordinary text

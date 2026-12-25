@@ -44,7 +44,7 @@ func (self *sinkTestLog) Decision(ctx context.Context, approvalId sidecar.Id) (*
 	return nil, sidecar.ErrRecordApprovalPending
 }
 
-func (self *sinkTestLog) Cancel(ctx context.Context, approvalId sidecar.Id) ([]byte, error) {
+func (self *sinkTestLog) Cancels(ctx context.Context, approvalId sidecar.Id) ([][]byte, error) {
 	return nil, sidecar.ErrRecordApprovalPending
 }
 

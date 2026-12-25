@@ -144,6 +144,8 @@ func TestHookWaitsWhereItsEntryIsNeeded(t *testing.T) {
 		send        func(claude *sidecartest.FakeHarness) error
 		isOff       bool
 		followCount int
+		// whether the payload is past the bytes that may follow
+		isPastBytes bool
 		isFollowing bool
 	}{
 		{name: "a tool's result", team: known, send: tool, followCount: 1, isFollowing: true},
@@ -153,6 +155,7 @@ func TestHookWaitsWhereItsEntryIsNeeded(t *testing.T) {
 		{name: "no verified state", send: tool, followCount: 1},
 		{name: "the switch off", team: known, send: tool, isOff: true, followCount: 1},
 		{name: "the bound reached", team: known, send: tool},
+		{name: "the bytes reached", team: known, send: tool, followCount: 1, isPastBytes: true},
 		{name: "a prompt", team: known, send: hook("UserPromptSubmit", map[string]any{"prompt": "go on"}), followCount: 1},
 		{name: "a start", team: known, send: hook("SessionStart", map[string]any{"source": "resume"}), followCount: 1},
 		{name: "a question", team: known, followCount: 1,
@@ -167,6 +170,9 @@ func TestHookWaitsWhereItsEntryIsNeeded(t *testing.T) {
 		env.team.settings = test.team
 		env.server.settings.Ingest.HookAnswersFirst = !test.isOff
 		env.server.settings.Ingest.HookFollowCount = test.followCount
+		if test.isPastBytes {
+			env.server.settings.Ingest.HookFollowByteCount = 1
+		}
 		claude := env.claude()
 		if err := claude.SessionStart("s1", "startup"); err != nil {
 			t.Fatalf("%s: %v", test.name, err)
@@ -203,16 +209,17 @@ func TestHookFollowsOnlyWhereTheNextCallIsNamed(t *testing.T) {
 // A run's captures run one after another in the order of their hooks, another run's beside them, up to the bound.
 func TestHookFollowersKeepEachRunsOrder(t *testing.T) {
 	followers := &hookFollowers{}
+	limit := hookFollowLimit{count: 5, byteCount: 64}
 	one, two := restorePointKey{runId: sidecar.NewId()}, restorePointKey{runId: sidecar.NewId()}
 	release, twoDone := make(chan struct{}), make(chan struct{})
-	if followers.follow(one, 5, func() {}) {
+	if followers.follow(one, 1, limit, func() {}) {
 		t.Fatal("followed in a run not known to be open")
 	}
 	followers.noteOpen(one)
 	followers.noteOpen(two)
 	order := []int{}
 	for i := range 4 {
-		if !followers.follow(one, 5, func() {
+		if !followers.follow(one, 1, limit, func() {
 			if i == 0 {
 				<-release
 			}
@@ -221,7 +228,7 @@ func TestHookFollowersKeepEachRunsOrder(t *testing.T) {
 			t.Fatal("refused under its bound")
 		}
 	}
-	if !followers.follow(two, 5, func() { close(twoDone) }) {
+	if !followers.follow(two, 1, limit, func() { close(twoDone) }) {
 		t.Fatal("refused under its bound")
 	}
 	// the other run's ends with the first run's still held
@@ -229,7 +236,7 @@ func TestHookFollowersKeepEachRunsOrder(t *testing.T) {
 	if err := followers.wait(t.Context(), two); err != nil {
 		t.Fatal(err)
 	}
-	if !followers.follow(two, 5, func() {}) || followers.follow(two, 1, func() {}) {
+	if !followers.follow(two, 1, limit, func() {}) || followers.follow(two, 1, hookFollowLimit{count: 1, byteCount: 64}, func() {}) {
 		t.Error("the bound is not on the captures under way")
 	}
 	ended, cancel := context.WithCancel(t.Context())
@@ -244,11 +251,42 @@ func TestHookFollowersKeepEachRunsOrder(t *testing.T) {
 	if !slices.Equal(order, []int{0, 1, 2, 3}) {
 		t.Errorf("one run's captures ran as %v", order)
 	}
-	if len(followers.runDones) != 0 || len(followers.runCounts) != 0 || followers.count != 0 {
-		t.Errorf("%d runs and %d captures are left", len(followers.runDones), followers.count)
+	if len(followers.runDones) != 0 || len(followers.runCounts) != 0 || followers.count != 0 || followers.byteCount != 0 {
+		t.Errorf("%d runs and %d captures of %d bytes are left", len(followers.runDones), followers.count, followers.byteCount)
 	}
-	if !followers.noteCovered(one, false) || followers.follow(one, 5, func() {}) {
+	if !followers.noteCovered(one, false) || followers.follow(one, 1, limit, func() {}) {
 		t.Error("followed in a covered run")
+	}
+}
+
+// The payloads that captures hold until they run are bounded in bytes over every run: one that does not fit waits for its
+// own entry, and there is room again once a capture is done.
+func TestHookFollowersHoldSoManyBytes(t *testing.T) {
+	followers := &hookFollowers{}
+	limit := hookFollowLimit{count: 8, byteCount: 100}
+	one, two := restorePointKey{runId: sidecar.NewId()}, restorePointKey{runId: sidecar.NewId()}
+	followers.noteOpen(one)
+	followers.noteOpen(two)
+	release := make(chan struct{})
+	hold := func() { <-release }
+	if followers.follow(one, 101, limit, hold) {
+		t.Error("a payload past the bound by itself follows")
+	}
+	if !followers.follow(one, 60, limit, hold) || !followers.follow(two, 40, limit, hold) {
+		t.Fatal("refused within the bound")
+	}
+	if followers.follow(two, 1, limit, hold) {
+		t.Error("another run's payload follows past the bound")
+	}
+	close(release)
+	if err := followers.waitAll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !followers.follow(two, 100, limit, hold) {
+		t.Error("no room once the captures are done")
+	}
+	if err := followers.waitAll(t.Context()); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -259,7 +297,7 @@ func TestIngestCloseWaitsForItsFollowers(t *testing.T) {
 	captured := false
 	key := restorePointKey{networkId: env.networkId, runId: sidecar.NewId()}
 	env.server.hooks.followers.noteOpen(key)
-	if !env.server.hooks.followers.follow(key, 1, func() {
+	if !env.server.hooks.followers.follow(key, 1, hookFollowLimit{count: 1, byteCount: 1}, func() {
 		<-release
 		captured = true
 	}) {

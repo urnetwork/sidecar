@@ -151,7 +151,7 @@ func (self *ConfigState) founded(sidecarId Id) bool {
 	return self != nil && bytes.Equal(self.genesis.GetOwnerSidecarId(), sidecarId.Bytes())
 }
 
-// foundedAlone of an authority that answers it. One that does not reads no log of its own device's.
+// Asks an authority whether the sidecar founded alone. One that can't say reads no log of its own device's.
 func foundedAlone(authority SidecarAuthority, sidecarId Id) bool {
 	reader, ok := authority.(interface{ foundedAlone(Id) bool })
 	return ok && reader.foundedAlone(sidecarId)
@@ -309,13 +309,13 @@ func (self *ConfigAuthority) MemberRole(memberId Id) (bridge.MemberRole, bool) {
 	return member.GetRole(), member != nil
 }
 
-// What signerId's signature is worth on a MemberAdmit of memberId; nothing before the first read.
-func (self *ConfigAuthority) MemberAdmitSigning(signerId Id, memberId Id) SidecarAdmissionSigning {
+// What signerId's signature is worth on a MemberAdmit that gives memberId role; nothing before the first read.
+func (self *ConfigAuthority) MemberAdmitSigning(signerId Id, memberId Id, role bridge.MemberRole) SidecarAdmissionSigning {
 	state := self.client.State()
 	if state == nil {
 		return SidecarAdmissionSigning{}
 	}
-	return state.MemberAdmitSigning(signerId, memberId)
+	return state.MemberAdmitSigning(signerId, memberId, role)
 }
 
 // The admissions that wait for further signers, oldest first.

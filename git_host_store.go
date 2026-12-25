@@ -39,6 +39,7 @@ type gitHostHistory struct {
 	named map[EvsGitOid]byte
 }
 
+// Starts with no object seen.
 func newGitHostHistory(settings *GitHostSettings) *gitHostHistory {
 	return &gitHostHistory{settings: settings, kinds: map[EvsGitOid]byte{}, named: map[EvsGitOid]byte{}}
 }

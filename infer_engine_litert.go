@@ -1,7 +1,8 @@
-//go:build ur_engine && !ios_extension && !sidecar_http
+//go:build (ur_engine || darwin || (android && (arm64 || amd64))) && !ios_extension && !sidecar_http
 
-// LiteRT-LM's C API through purego (DESIGN-COMPUTE §6.5, D-INFER-2): the backend the ur-engine helper drives, and the
-// helper's main. Only the ur_engine build tag builds this file, which the helper's executable sets, so ur and the sdk
+// LiteRT-LM's C API through purego (DESIGN-COMPUTE §6.5, D-INFER-2): the backend the ur-engine helper drives, and the one
+// the phones' and the macOS apps drive in their own process, over the library in their bundle (infer_engine_bundled.go).
+// On Linux and Windows only the ur_engine build tag builds this file, which the helper's executable sets, so ur and the sdk
 // link no binding and no LiteRT-LM symbol, and nothing here runs with the daemon's keys. The executable is cli built
 // with that tag, whose cli/main_ur_engine.go calls InferEngineHelperMain (QD-1401). There is no cgo: purego loads the C
 // library and calls it, and one callback, made once, carries every stream's chunks by an integer key.
@@ -11,32 +12,32 @@
 //   - The helper checked every file against its pin before load is called (infer_engine_helper.go); load then opens
 //     Dawn's library and the GPU plugins it pins first, by their checked paths, so the engine's own loads of them by
 //     name find those, and the engine's C library last.
-//   - The library must answer litert_lm_get_api_version with major version 1, the C API 1.0.0's (C API versioning:
-//     a library that does not export it is older than 1.0.0 and incompatible). Every symbol the binding uses is
-//     resolved before the first call, so a library without one is refused whole at load, never at a later call.
+//   - The library must answer litert_lm_get_api_version with major version 1 and minor version 2 or later (C API
+//     versioning: a library that does not export it is older than 1.0.0 and incompatible). Every symbol the binding uses
+//     is resolved before the first call, so a library without one is refused whole at load, never at a later call.
 //   - One conversation lives on one engine and an engine runs one call at a time (#2807): the helper's pool keeps it so.
 //     A cancel calls litert_lm_conversation_cancel_process, the one call a stream allows from outside it, and the
 //     conversation is then only deleted.
 //   - No speculative decoding, so never multi-token prediction with clone (#4641), and no clone.
+//   - Nothing is written: the engine keeps no cache of the weights it packs, since its confinement gives it no place to
+//     write one, and by default it would put one beside the model.
+//   - The library logs nothing below a fatal fault: its log lines hold parts of the messages and tools it is given, and
+//     the helper's stderr goes to the daemon's log. Every other fault comes back as a call's status or a chunk's error.
 //
-// The symbols and their signatures are the C API's as the research notes give c/engine.h and c/conversation.h
-// (research_notes/Compute extension building blocks/litert_lm.md, section 2): functions that can fail return a
-// LiteRtLmStatusCode, 0 for success, with results in out parameters. The notes elide the stream chunk accessors' prefix
-// and the callback's arguments after its callback_data; this binding reads them as litert_lm_conversation_stream_chunk_*
-// and (callback_data, chunk). The 1.0.0 header and a hand run on each desktop confirm them (External, INFER-M11-04):
-// until then a mismatch fails the load naming the symbol, or crashes the helper, never the daemon. Structured output
-// waits for the header's constraint calls and answers engine_failed; tokens are not counted, so a local call reports
-// no usage.
+// The symbols and their signatures are those of LiteRT-LM v0.21.0's own headers, c/engine.h, c/conversation.h and
+// c/error_reporter.h, C API 1.2.0: every function answers a LiteRtLmStatusCode, 0 for success, with its result in an out
+// parameter; a stream's chunks are a message's JSON each, the final one empty but for an error or why the turn ended.
+// The last error is kept a thread, so it is read on the thread whose call failed.
 
 package sidecar
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"os"
+	"runtime"
 	"sync"
+	"sync/atomic"
+	"unsafe"
 
 	"github.com/ebitengine/purego"
 )
@@ -44,76 +45,150 @@ import (
 // LiteRtLmStatusCode's success.
 const inferEngineLiteRtStatusOk = 0
 
-// The C API's major version this binding speaks.
-const inferEngineLiteRtApiMajor = 1
+// The C API's version this binding speaks: the major one, and the least minor one, 1.2.0's litert_lm_stream_chunk_get_finish_reason
+// being the newest function it calls.
+const inferEngineLiteRtApiMajor, inferEngineLiteRtApiMinMinor = 1, 2
 
-// The C API's functions this binding calls.
+// kLiteRtLmLogSeverityFatal, kLiteRtLmConstraintProviderTypeLlGuidance, kLiteRtLmConstraintTypeJsonSchema and
+// kLiteRtLmSamplerTypeTopP, the C API's enum values the binding passes.
+const (
+	inferEngineLiteRtLogFatal             = 5
+	inferEngineLiteRtConstraintLlGuidance = 1
+	inferEngineLiteRtConstraintJsonSchema = 2
+	inferEngineLiteRtSamplerTopP          = 2
+	inferEngineLiteRtCacheNone            = ":nocache"
+	inferEngineLiteRtFinishContextWindow  = "max_tokens"
+	inferEngineLiteRtSamplerTopK          = 64
+	inferEngineLiteRtSamplerDefaultTopP   = 0.95
+	inferEngineLiteRtSamplerDefaultHeat   = 1
+)
+
+// The C API's functions this binding calls. An out parameter for a string is a pointer into the library's memory, valid
+// as long as what it was read from.
 type inferEngineLiteRtApi struct {
 	getApiVersion                 func(major *int32, minor *int32, patch *int32) int32
-	engineSettingsCreate          func(modelPath string, backend string, visionBackend string, audioBackend string, out *uintptr) int32
+	setMinLogLevel                func(level int32) int32
+	engineSettingsCreate          func(modelPath string, backend string, visionBackend uintptr, audioBackend uintptr, out *uintptr) int32
 	engineSettingsSetMaxNumTokens func(settings uintptr, maxNumTokens int32) int32
+	engineSettingsSetCacheDir     func(settings uintptr, cacheDir string) int32
 	engineSettingsDelete          func(settings uintptr)
 	engineCreate                  func(settings uintptr, out *uintptr) int32
 	engineDelete                  func(engine uintptr)
-	conversationConfigCreate      func(engine uintptr, out *uintptr) int32
-	conversationConfigSetSystem   func(config uintptr, json string) int32
-	conversationConfigSetMessages func(config uintptr, json string) int32
-	conversationConfigSetTools    func(config uintptr, json string) int32
+	samplerParamsCreate           func(samplerType int32, out *uintptr) int32
+	samplerParamsSetTopK          func(params uintptr, topK int32) int32
+	samplerParamsSetTopP          func(params uintptr, topP float32) int32
+	samplerParamsSetTemperature   func(params uintptr, temperature float32) int32
+	samplerParamsDelete           func(params uintptr)
+	sessionConfigCreate           func(out *uintptr) int32
+	sessionConfigSetSamplerParams func(config uintptr, params uintptr) int32
+	sessionConfigDelete           func(config uintptr)
+	thinkingConfigCreate          func(out *uintptr) int32
+	thinkingConfigSetEnable       func(config uintptr, enable bool) int32
+	thinkingConfigDelete          func(config uintptr)
+	conversationConfigCreate      func(out *uintptr) int32
+	conversationConfigSetSession  func(config uintptr, sessionConfig uintptr) int32
+	conversationConfigSetSystem   func(config uintptr, contentJson string) int32
+	conversationConfigSetMessages func(config uintptr, messagesJson string) int32
+	conversationConfigSetTools    func(config uintptr, toolsJson string) int32
 	conversationConfigSetDecoding func(config uintptr, enable bool) int32
+	conversationConfigSetProvider func(config uintptr, provider int32) int32
+	conversationConfigSetThinking func(config uintptr, thinkingConfig uintptr) int32
 	conversationConfigDelete      func(config uintptr)
 	conversationCreate            func(engine uintptr, config uintptr, out *uintptr) int32
 	conversationDelete            func(conversation uintptr)
-	conversationSendStream        func(conversation uintptr, message string, args uintptr, callback uintptr, callbackData uintptr) int32
-	conversationCancel            func(conversation uintptr)
+	conversationSendStream        func(conversation uintptr, messageJson string, extraContext uintptr, args uintptr, callback uintptr, callbackData uintptr) int32
+	conversationCancel            func(conversation uintptr) int32
+	conversationGetTokenCount     func(conversation uintptr, out *uintptr) int32
 	optionalArgsCreate            func(out *uintptr) int32
 	optionalArgsSetMaxOutput      func(args uintptr, maxOutputTokens int32) int32
-	optionalArgsSetToolChoice     func(args uintptr, toolChoice string) int32
+	optionalArgsSetToolChoice     func(args uintptr, toolChoiceJson string) int32
+	optionalArgsSetConstraint     func(args uintptr, constraintType int32, constraint string) int32
 	optionalArgsDelete            func(args uintptr)
-	chunkGetText                  func(chunk uintptr) string
-	chunkIsFinal                  func(chunk uintptr) bool
-	chunkGetError                 func(chunk uintptr) string
+	chunkGetText                  func(chunk uintptr, out **byte) int32
+	chunkIsFinal                  func(chunk uintptr, out *bool) int32
+	chunkGetError                 func(chunk uintptr, out **byte) int32
+	chunkGetFinishReason          func(chunk uintptr, out **byte) int32
+	chunkGetExecutorStats         func(chunk uintptr, out **byte) int32
 	lastErrorMessage              func() string
 }
 
-// Each function's symbol, by the field it fills.
-func (self *inferEngineLiteRtApi) symbols() []struct {
+// A function's symbol and the field it fills.
+type inferEngineLiteRtSymbolOf struct {
 	name     string
 	function any
-} {
-	return []struct {
-		name     string
-		function any
-	}{
+}
+
+// Each function's symbol, by the field it fills.
+func (self *inferEngineLiteRtApi) symbols() []inferEngineLiteRtSymbolOf {
+	return []inferEngineLiteRtSymbolOf{
 		{name: "litert_lm_get_api_version", function: &self.getApiVersion},
+		{name: "litert_lm_set_min_log_level", function: &self.setMinLogLevel},
 		{name: "litert_lm_engine_settings_create", function: &self.engineSettingsCreate},
 		{name: "litert_lm_engine_settings_set_max_num_tokens", function: &self.engineSettingsSetMaxNumTokens},
+		{name: "litert_lm_engine_settings_set_cache_dir", function: &self.engineSettingsSetCacheDir},
 		{name: "litert_lm_engine_settings_delete", function: &self.engineSettingsDelete},
 		{name: "litert_lm_engine_create", function: &self.engineCreate},
 		{name: "litert_lm_engine_delete", function: &self.engineDelete},
+		{name: "litert_lm_sampler_params_create", function: &self.samplerParamsCreate},
+		{name: "litert_lm_sampler_params_set_top_k", function: &self.samplerParamsSetTopK},
+		{name: "litert_lm_sampler_params_set_top_p", function: &self.samplerParamsSetTopP},
+		{name: "litert_lm_sampler_params_set_temperature", function: &self.samplerParamsSetTemperature},
+		{name: "litert_lm_sampler_params_delete", function: &self.samplerParamsDelete},
+		{name: "litert_lm_session_config_create", function: &self.sessionConfigCreate},
+		{name: "litert_lm_session_config_set_sampler_params", function: &self.sessionConfigSetSamplerParams},
+		{name: "litert_lm_session_config_delete", function: &self.sessionConfigDelete},
+		{name: "litert_lm_thinking_config_create", function: &self.thinkingConfigCreate},
+		{name: "litert_lm_thinking_config_set_enable_thinking", function: &self.thinkingConfigSetEnable},
+		{name: "litert_lm_thinking_config_delete", function: &self.thinkingConfigDelete},
 		{name: "litert_lm_conversation_config_create", function: &self.conversationConfigCreate},
+		{name: "litert_lm_conversation_config_set_session_config", function: &self.conversationConfigSetSession},
 		{name: "litert_lm_conversation_config_set_system_message", function: &self.conversationConfigSetSystem},
 		{name: "litert_lm_conversation_config_set_messages", function: &self.conversationConfigSetMessages},
 		{name: "litert_lm_conversation_config_set_tools", function: &self.conversationConfigSetTools},
 		{name: "litert_lm_conversation_config_set_enable_constrained_decoding", function: &self.conversationConfigSetDecoding},
+		{name: "litert_lm_conversation_config_set_constraint_provider", function: &self.conversationConfigSetProvider},
+		{name: "litert_lm_conversation_config_set_thinking_config", function: &self.conversationConfigSetThinking},
 		{name: "litert_lm_conversation_config_delete", function: &self.conversationConfigDelete},
 		{name: "litert_lm_conversation_create", function: &self.conversationCreate},
 		{name: "litert_lm_conversation_delete", function: &self.conversationDelete},
 		{name: "litert_lm_conversation_send_message_stream", function: &self.conversationSendStream},
 		{name: "litert_lm_conversation_cancel_process", function: &self.conversationCancel},
+		{name: "litert_lm_conversation_get_token_count", function: &self.conversationGetTokenCount},
 		{name: "litert_lm_conversation_optional_args_create", function: &self.optionalArgsCreate},
 		{name: "litert_lm_conversation_optional_args_set_max_output_tokens", function: &self.optionalArgsSetMaxOutput},
 		{name: "litert_lm_conversation_optional_args_set_tool_choice", function: &self.optionalArgsSetToolChoice},
+		{name: "litert_lm_conversation_optional_args_set_constraint", function: &self.optionalArgsSetConstraint},
 		{name: "litert_lm_conversation_optional_args_delete", function: &self.optionalArgsDelete},
-		{name: "litert_lm_conversation_stream_chunk_get_text", function: &self.chunkGetText},
-		{name: "litert_lm_conversation_stream_chunk_is_final", function: &self.chunkIsFinal},
-		{name: "litert_lm_conversation_stream_chunk_get_error", function: &self.chunkGetError},
+		{name: "litert_lm_stream_chunk_get_text", function: &self.chunkGetText},
+		{name: "litert_lm_stream_chunk_is_final", function: &self.chunkIsFinal},
+		{name: "litert_lm_stream_chunk_get_error", function: &self.chunkGetError},
+		{name: "litert_lm_stream_chunk_get_finish_reason", function: &self.chunkGetFinishReason},
+		{name: "litert_lm_stream_chunk_get_executor_stats_json", function: &self.chunkGetExecutorStats},
 		{name: "litert_lm_get_last_error_message", function: &self.lastErrorMessage},
 	}
 }
 
-// The C library's last error on this thread, for an error's text.
-func (self *inferEngineLiteRtApi) failed(call string, status int32) error {
-	return fmt.Errorf("%s answered %d: %s", call, status, self.lastErrorMessage())
+// Runs call, the C API's function name, and answers its failure with the library's own text, which it keeps for the
+// thread that called.
+func (self *inferEngineLiteRtApi) do(name string, call func() int32) error {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if status := call(); status != inferEngineLiteRtStatusOk {
+		return inferEngineFault(fmt.Sprintf("%s answered %d: %s", name, status, self.lastErrorMessage()))
+	}
+	return nil
+}
+
+// A C string's copy, empty for none.
+func inferEngineLiteRtString(text *byte) string {
+	if text == nil {
+		return ""
+	}
+	length := 0
+	for *(*byte)(unsafe.Add(unsafe.Pointer(text), length)) != 0 {
+		length += 1
+	}
+	return string(unsafe.Slice(text, length))
 }
 
 // The backend: the C API, bound at the first load, and the one stream callback.
@@ -163,13 +238,16 @@ func (self *inferEngineLiteRt) bind(params *inferEngineLoadParams) (*inferEngine
 	for _, symbol := range api.symbols() {
 		address, err := inferEngineLiteRtSymbol(library, symbol.name)
 		if err != nil {
-			return nil, fmt.Errorf("the engine library has no %s, which C API 1.0.0 exports", symbol.name)
+			return nil, fmt.Errorf("the engine library has no %s, which C API %d.%d exports", symbol.name, inferEngineLiteRtApiMajor, inferEngineLiteRtApiMinMinor)
 		}
 		purego.RegisterFunc(symbol.function, address)
 	}
 	major, minor, patch := int32(0), int32(0), int32(0)
-	if status := api.getApiVersion(&major, &minor, &patch); status != inferEngineLiteRtStatusOk || major != inferEngineLiteRtApiMajor {
-		return nil, fmt.Errorf("the engine library's C API is %d.%d.%d, not %d.x", major, minor, patch, inferEngineLiteRtApiMajor)
+	if status := api.getApiVersion(&major, &minor, &patch); status != inferEngineLiteRtStatusOk || major != inferEngineLiteRtApiMajor || minor < inferEngineLiteRtApiMinMinor {
+		return nil, fmt.Errorf("the engine library's C API is %d.%d.%d, not %d.%d or a later %d", major, minor, patch, inferEngineLiteRtApiMajor, inferEngineLiteRtApiMinMinor, inferEngineLiteRtApiMajor)
+	}
+	if err := api.do("litert_lm_set_min_log_level", func() int32 { return api.setMinLogLevel(inferEngineLiteRtLogFatal) }); err != nil {
+		return nil, err
 	}
 	self.callback = purego.NewCallback(self.chunk)
 	self.api = api
@@ -196,19 +274,28 @@ func (self *inferEngineLiteRt) load(params *inferEngineLoadParams) ([]inferEngin
 	return models, nil
 }
 
-// One engine over the model.
+// One engine over the model, for text alone: a manifest that lists images waits for a vision backend here.
 func (self *inferEngineLiteRt) loadOne(api *inferEngineLiteRtApi, params *inferEngineLoadParams) (*inferEngineLiteRtModel, error) {
 	settings := uintptr(0)
-	if status := api.engineSettingsCreate(params.Model.Path, params.Settings.Backend, "", "", &settings); status != inferEngineLiteRtStatusOk {
-		return nil, api.failed("litert_lm_engine_settings_create", status)
+	if err := api.do("litert_lm_engine_settings_create", func() int32 {
+		return api.engineSettingsCreate(params.Model.Path, params.Settings.Backend, 0, 0, &settings)
+	}); err != nil {
+		return nil, err
 	}
 	defer api.engineSettingsDelete(settings)
-	if status := api.engineSettingsSetMaxNumTokens(settings, int32(params.Settings.MaxTokenCount)); status != inferEngineLiteRtStatusOk {
-		return nil, api.failed("litert_lm_engine_settings_set_max_num_tokens", status)
+	if err := api.do("litert_lm_engine_settings_set_max_num_tokens", func() int32 {
+		return api.engineSettingsSetMaxNumTokens(settings, int32(params.Settings.MaxTokenCount))
+	}); err != nil {
+		return nil, err
+	}
+	if err := api.do("litert_lm_engine_settings_set_cache_dir", func() int32 {
+		return api.engineSettingsSetCacheDir(settings, inferEngineLiteRtCacheNone)
+	}); err != nil {
+		return nil, err
 	}
 	engine := uintptr(0)
-	if status := api.engineCreate(settings, &engine); status != inferEngineLiteRtStatusOk {
-		return nil, api.failed("litert_lm_engine_create", status)
+	if err := api.do("litert_lm_engine_create", func() int32 { return api.engineCreate(settings, &engine) }); err != nil {
+		return nil, err
 	}
 	return &inferEngineLiteRtModel{backend: self, api: api, engine: engine}, nil
 }
@@ -219,6 +306,8 @@ type inferEngineLiteRtStream struct {
 	done  chan struct{}
 	once  sync.Once
 	err   error
+	// the tokens the engine decoded, by its own count at the final chunk
+	outputTokenCount uint64
 }
 
 // The one callback: hands a chunk to the stream its callback_data names. It returns at once, as the C API asks, since
@@ -232,43 +321,42 @@ func (self *inferEngineLiteRt) chunk(callbackData uintptr, chunk uintptr) uintpt
 	if stream == nil || chunk == 0 {
 		return 0
 	}
-	failed := ""
-	if message := self.api.chunkGetError(chunk); message != "" {
-		failed = message
-	} else if text := self.api.chunkGetText(chunk); text != "" {
-		stream.chunk(inferEngineLiteRtChunkOf(text))
+	var failed error
+	var text *byte
+	if self.api.chunkGetError(chunk, &text); text != nil {
+		failed = inferEngineFault(inferEngineLiteRtString(text))
+	} else if self.api.chunkGetText(chunk, &text); text != nil {
+		received, err := inferEngineChunkOf(inferEngineLiteRtString(text))
+		if err != nil {
+			failed = err
+		} else {
+			stream.chunk(received)
+		}
 	}
-	if self.api.chunkIsFinal(chunk) || failed != "" {
+	final := false
+	self.api.chunkIsFinal(chunk, &final)
+	outputTokenCount := uint64(0)
+	if final && failed == nil {
+		if self.api.chunkGetExecutorStats(chunk, &text); text != nil {
+			outputTokenCount = inferEngineOutputTokenCount(inferEngineLiteRtString(text))
+		}
+		if self.api.chunkGetFinishReason(chunk, &text); inferEngineLiteRtString(text) == inferEngineLiteRtFinishContextWindow {
+			failed = newInferError(InferErrorContextLength, "the conversation filled the model's window")
+		}
+	}
+	if final || failed != nil {
 		func() {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
 			delete(self.streams, callbackData)
 		}()
 		stream.once.Do(func() {
-			if failed != "" {
-				stream.err = errors.New(failed)
-			}
+			stream.err = failed
+			stream.outputTokenCount = outputTokenCount
 			close(stream.done)
 		})
 	}
 	return 0
-}
-
-// A chunk's text as the conversation streams it: a message delta, its tool calls parsed whole by the engine, or text.
-func inferEngineLiteRtChunkOf(text string) *inferEngineChunk {
-	message := &struct {
-		Content   string                     `json:"content"`
-		Thinking  string                     `json:"thinking"`
-		ToolCalls []*inferEngineFunctionCall `json:"tool_calls"`
-	}{}
-	if err := json.Unmarshal([]byte(text), message); err != nil {
-		return &inferEngineChunk{Text: text}
-	}
-	chunk := &inferEngineChunk{Text: message.Content, Reasoning: message.Thinking}
-	for _, call := range message.ToolCalls {
-		chunk.ToolCalls = append(chunk.ToolCalls, &inferEngineToolCall{Name: call.Function.Name, Arguments: call.Function.Arguments})
-	}
-	return chunk
 }
 
 // One engine.
@@ -280,42 +368,114 @@ type inferEngineLiteRtModel struct {
 
 // See inferEngineModel.
 func (self *inferEngineLiteRtModel) open(config *inferEngineConversationConfig) (inferEngineConversation, error) {
-	if config.Mode == inferEngineModeSchema {
-		return nil, errors.New("structured output waits for the C API's constraint calls, which this binding does not yet bind")
-	}
 	api := self.api
 	conversationConfig := uintptr(0)
-	if status := api.conversationConfigCreate(self.engine, &conversationConfig); status != inferEngineLiteRtStatusOk {
-		return nil, api.failed("litert_lm_conversation_config_create", status)
+	if err := api.do("litert_lm_conversation_config_create", func() int32 { return api.conversationConfigCreate(&conversationConfig) }); err != nil {
+		return nil, err
 	}
 	defer api.conversationConfigDelete(conversationConfig)
+	if err := self.setSampling(conversationConfig, config.Sampling); err != nil {
+		return nil, err
+	}
+	thinkingConfig := uintptr(0)
+	if err := api.do("litert_lm_thinking_config_create", func() int32 { return api.thinkingConfigCreate(&thinkingConfig) }); err != nil {
+		return nil, err
+	}
+	defer api.thinkingConfigDelete(thinkingConfig)
+	if err := api.do("litert_lm_thinking_config_set_enable_thinking", func() int32 {
+		return api.thinkingConfigSetEnable(thinkingConfig, config.Thinking)
+	}); err != nil {
+		return nil, err
+	}
+	if err := api.do("litert_lm_conversation_config_set_thinking_config", func() int32 {
+		return api.conversationConfigSetThinking(conversationConfig, thinkingConfig)
+	}); err != nil {
+		return nil, err
+	}
 	if config.System != "" {
-		system, err := json.Marshal(&inferEngineMessage{Role: string(InferRoleSystem), Content: []*inferEngineContentPart{{Type: "text", Text: config.System}}})
+		// the message's content alone
+		system, err := json.Marshal([]*inferEngineContentPart{{Type: "text", Text: config.System}})
 		if err != nil {
 			return nil, err
 		}
-		if status := api.conversationConfigSetSystem(conversationConfig, string(system)); status != inferEngineLiteRtStatusOk {
-			return nil, api.failed("litert_lm_conversation_config_set_system_message", status)
+		if err := api.do("litert_lm_conversation_config_set_system_message", func() int32 {
+			return api.conversationConfigSetSystem(conversationConfig, string(system))
+		}); err != nil {
+			return nil, err
 		}
 	}
 	if config.History != nil {
-		if status := api.conversationConfigSetMessages(conversationConfig, string(config.History)); status != inferEngineLiteRtStatusOk {
-			return nil, api.failed("litert_lm_conversation_config_set_messages", status)
+		if err := api.do("litert_lm_conversation_config_set_messages", func() int32 {
+			return api.conversationConfigSetMessages(conversationConfig, string(config.History))
+		}); err != nil {
+			return nil, err
 		}
 	}
-	if config.Mode == inferEngineModeTools {
-		if status := api.conversationConfigSetTools(conversationConfig, string(config.Tools)); status != inferEngineLiteRtStatusOk {
-			return nil, api.failed("litert_lm_conversation_config_set_tools", status)
+	switch config.Mode {
+	case inferEngineModeTools:
+		if err := api.do("litert_lm_conversation_config_set_tools", func() int32 {
+			return api.conversationConfigSetTools(conversationConfig, string(config.Tools))
+		}); err != nil {
+			return nil, err
 		}
-		if status := api.conversationConfigSetDecoding(conversationConfig, true); status != inferEngineLiteRtStatusOk {
-			return nil, api.failed("litert_lm_conversation_config_set_enable_constrained_decoding", status)
+		if err := api.do("litert_lm_conversation_config_set_enable_constrained_decoding", func() int32 {
+			return api.conversationConfigSetDecoding(conversationConfig, true)
+		}); err != nil {
+			return nil, err
+		}
+	case inferEngineModeSchema:
+		if err := api.do("litert_lm_conversation_config_set_constraint_provider", func() int32 {
+			return api.conversationConfigSetProvider(conversationConfig, inferEngineLiteRtConstraintLlGuidance)
+		}); err != nil {
+			return nil, err
 		}
 	}
 	conversation := uintptr(0)
-	if status := api.conversationCreate(self.engine, conversationConfig, &conversation); status != inferEngineLiteRtStatusOk {
-		return nil, api.failed("litert_lm_conversation_create", status)
+	if err := api.do("litert_lm_conversation_create", func() int32 {
+		return api.conversationCreate(self.engine, conversationConfig, &conversation)
+	}); err != nil {
+		return nil, err
 	}
-	return &inferEngineLiteRtConversation{model: self, conversation: conversation}, nil
+	return &inferEngineLiteRtConversation{model: self, conversation: conversation, schema: string(config.Schema)}, nil
+}
+
+// Gives conversationConfig the call's temperature and top-p, each the model's usual one where the call names the other
+// alone; neither leaves the model's own sampling.
+func (self *inferEngineLiteRtModel) setSampling(conversationConfig uintptr, sampling *InferSampling) error {
+	if sampling == nil || (sampling.Temperature == nil && sampling.TopP == nil) {
+		return nil
+	}
+	api := self.api
+	temperature, topP := float32(inferEngineLiteRtSamplerDefaultHeat), float32(inferEngineLiteRtSamplerDefaultTopP)
+	if sampling.Temperature != nil {
+		temperature = float32(*sampling.Temperature)
+	}
+	if sampling.TopP != nil {
+		topP = float32(*sampling.TopP)
+	}
+	params := uintptr(0)
+	if err := api.do("litert_lm_sampler_params_create", func() int32 { return api.samplerParamsCreate(inferEngineLiteRtSamplerTopP, &params) }); err != nil {
+		return err
+	}
+	defer api.samplerParamsDelete(params)
+	if err := api.do("litert_lm_sampler_params_set_top_k", func() int32 { return api.samplerParamsSetTopK(params, inferEngineLiteRtSamplerTopK) }); err != nil {
+		return err
+	}
+	if err := api.do("litert_lm_sampler_params_set_top_p", func() int32 { return api.samplerParamsSetTopP(params, topP) }); err != nil {
+		return err
+	}
+	if err := api.do("litert_lm_sampler_params_set_temperature", func() int32 { return api.samplerParamsSetTemperature(params, temperature) }); err != nil {
+		return err
+	}
+	sessionConfig := uintptr(0)
+	if err := api.do("litert_lm_session_config_create", func() int32 { return api.sessionConfigCreate(&sessionConfig) }); err != nil {
+		return err
+	}
+	defer api.sessionConfigDelete(sessionConfig)
+	if err := api.do("litert_lm_session_config_set_sampler_params", func() int32 { return api.sessionConfigSetSamplerParams(sessionConfig, params) }); err != nil {
+		return err
+	}
+	return api.do("litert_lm_conversation_config_set_session_config", func() int32 { return api.conversationConfigSetSession(conversationConfig, sessionConfig) })
 }
 
 // See inferEngineModel.
@@ -327,27 +487,56 @@ func (self *inferEngineLiteRtModel) close() {
 type inferEngineLiteRtConversation struct {
 	model        *inferEngineLiteRtModel
 	conversation uintptr
+	// schema mode: the JSON schema each answer follows
+	schema   string
+	canceled atomic.Bool
 }
 
-// See inferEngineConversation.
+// The tokens the conversation holds, 0 where the engine doesn't say.
+func (self *inferEngineLiteRtConversation) tokenCount() uint64 {
+	count := uintptr(0)
+	if self.model.api.conversationGetTokenCount(self.conversation, &count) != inferEngineLiteRtStatusOk {
+		return 0
+	}
+	return uint64(count)
+}
+
+// See inferEngineConversation. Its usage is the engine's own: what the conversation holds after the turn, less the tokens
+// it decoded, is the input, and what it held before is the part it reused.
 func (self *inferEngineLiteRtConversation) send(message json.RawMessage, args *inferEngineSendArgs, chunk func(chunk *inferEngineChunk)) (*InferUsage, error) {
 	api := self.model.api
 	backend := self.model.backend
 	optionalArgs := uintptr(0)
-	if status := api.optionalArgsCreate(&optionalArgs); status != inferEngineLiteRtStatusOk {
-		return nil, api.failed("litert_lm_conversation_optional_args_create", status)
+	if err := api.do("litert_lm_conversation_optional_args_create", func() int32 { return api.optionalArgsCreate(&optionalArgs) }); err != nil {
+		return nil, err
 	}
 	defer api.optionalArgsDelete(optionalArgs)
 	if 0 < args.MaxOutput {
-		if status := api.optionalArgsSetMaxOutput(optionalArgs, int32(args.MaxOutput)); status != inferEngineLiteRtStatusOk {
-			return nil, api.failed("litert_lm_conversation_optional_args_set_max_output_tokens", status)
+		if err := api.do("litert_lm_conversation_optional_args_set_max_output_tokens", func() int32 {
+			return api.optionalArgsSetMaxOutput(optionalArgs, int32(args.MaxOutput))
+		}); err != nil {
+			return nil, err
 		}
 	}
 	if args.ToolChoice != "" {
-		if status := api.optionalArgsSetToolChoice(optionalArgs, args.ToolChoice); status != inferEngineLiteRtStatusOk {
-			return nil, api.failed("litert_lm_conversation_optional_args_set_tool_choice", status)
+		toolChoice, err := inferEngineToolChoiceJson(args.ToolChoice)
+		if err != nil {
+			return nil, err
+		}
+		if err := api.do("litert_lm_conversation_optional_args_set_tool_choice", func() int32 {
+			return api.optionalArgsSetToolChoice(optionalArgs, string(toolChoice))
+		}); err != nil {
+			return nil, err
 		}
 	}
+	if self.schema != "" {
+		if err := api.do("litert_lm_conversation_optional_args_set_constraint", func() int32 {
+			return api.optionalArgsSetConstraint(optionalArgs, inferEngineLiteRtConstraintJsonSchema, self.schema)
+		}); err != nil {
+			return nil, err
+		}
+	}
+	heldTokenCount := self.tokenCount()
 	stream := &inferEngineLiteRtStream{chunk: chunk, done: make(chan struct{})}
 	key := func() uintptr {
 		backend.stateLock.Lock()
@@ -356,50 +545,42 @@ func (self *inferEngineLiteRtConversation) send(message json.RawMessage, args *i
 		backend.streams[backend.nextKey] = stream
 		return backend.nextKey
 	}()
-	if status := api.conversationSendStream(self.conversation, string(message), optionalArgs, backend.callback, key); status != inferEngineLiteRtStatusOk {
+	if err := api.do("litert_lm_conversation_send_message_stream", func() int32 {
+		return api.conversationSendStream(self.conversation, string(message), 0, optionalArgs, backend.callback, key)
+	}); err != nil {
 		func() {
 			backend.stateLock.Lock()
 			defer backend.stateLock.Unlock()
 			delete(backend.streams, key)
 		}()
-		return nil, api.failed("litert_lm_conversation_send_message_stream", status)
+		return nil, err
+	}
+	if self.canceled.Load() {
+		// told to stop before the stream was there to be stopped
+		api.conversationCancel(self.conversation)
 	}
 	<-stream.done
+	if self.canceled.Load() {
+		return nil, errInferEngineCanceled
+	}
 	if stream.err != nil {
 		return nil, stream.err
 	}
-	return nil, nil
+	usage := &InferUsage{OutputTokens: stream.outputTokenCount, CachedTokens: heldTokenCount}
+	if tokenCount := self.tokenCount(); usage.OutputTokens < tokenCount {
+		usage.InputTokens = tokenCount - usage.OutputTokens
+	}
+	usage.CachedTokens = min(usage.CachedTokens, usage.InputTokens)
+	return usage, nil
 }
 
 // See inferEngineConversation: the stream ends with a final chunk, after which the conversation is only deleted.
 func (self *inferEngineLiteRtConversation) cancel() {
+	self.canceled.Store(true)
 	self.model.api.conversationCancel(self.conversation)
 }
 
 // See inferEngineConversation.
 func (self *inferEngineLiteRtConversation) close() {
 	self.model.api.conversationDelete(self.conversation)
-}
-
-// The ur-engine helper's main: confines itself to what its environment names before it loads anything, running
-// nothing where it cannot (infer_engine_confine.go), then serves the protocol on its stdio over LiteRT-LM until its
-// input ends, and answers the process's exit code. Its settings are the defaults, whose protocol bounds the daemon's
-// share.
-func InferEngineHelperMain() int {
-	settings := DefaultInferSettings()
-	confinement, err := parseInferEngineConfineEnvironment(os.Environ())
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "ur-engine: %s, so it runs nothing\n", err)
-		return 2
-	}
-	if err := inferEngineConfine(confinement, settings, os.Args, os.Environ()); err != nil {
-		fmt.Fprintf(os.Stderr, "ur-engine: %s, so it runs nothing\n", err)
-		return 1
-	}
-	err = inferEngineHelperServe(context.Background(), os.Stdin, os.Stdout, newInferEngineLiteRt(), inferEngineMethods, settings)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "ur-engine: %s\n", err)
-		return 1
-	}
-	return 0
 }

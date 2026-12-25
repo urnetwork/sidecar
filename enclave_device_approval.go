@@ -59,6 +59,7 @@ func (self *Sidecar) enclaveDeviceDecision(ctx context.Context, canonical []byte
 		return nil, err
 	}
 	id := request.ApprovalId()
+	enclaveRequestFiled(ctx, id, request.Sha256())
 	self.emitEvent(SidecarEvent{Kind: SidecarEventApprovalPending, ApprovalId: &id})
 	for {
 		if err := ctx.Err(); err != nil {

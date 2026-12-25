@@ -149,6 +149,7 @@ var recordApartReaders = map[string]string{
 	"record_erase_run.go WithSessionBlobs":             "erases",
 	"record_erase_run.go SessionImpact":                "erases",
 	"support_erase.go supportEraseEntriesOf":           "erases",
+	"record_hidden.go HiddenCounts":                    "shows who hides what",
 	"record_retention.go due":                          "expires",
 	"record_retention.go retentionBasePaths":           "removes what is erased",
 	"session_cap.go sessionReadVault":                  "expires",

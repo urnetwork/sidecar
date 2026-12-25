@@ -327,6 +327,40 @@ func TestSmtpOutboxComposerSendsItsOwn(t *testing.T) {
 	}
 }
 
+// What an app says as it is quit (Sidecar.EndingStopsMail): the host that sends an entry says so while a domain is put
+// off, and no longer once the entry is gone or its last domain has an end. The other host never does.
+func TestSmtpOutboxSaysThatItsHostIsSending(t *testing.T) {
+	world := newTestSenderWorld(t, &testSenderOptions{noProver: true})
+	script := sidecartest.DefaultMxScript()
+	script.RcptReplies["dave"] = "450 mailbox temporarily unavailable"
+	world.addDomain(testDataDomain, testDataHost, testDataAddress, script)
+	member := &testOutboxMember{devices: map[sidecar.Id][]byte{}}
+	composer := world.addHost(member, 1024*1024, nil)
+	other := world.addHost(member, 1024*1024, nil)
+	pass := func(sending bool) {
+		t.Helper()
+		world.runOnce(composer)
+		world.runOnce(other)
+		if composer.runner.Sending() != sending || other.runner.Sending() {
+			t.Errorf("sending: the composer %t, the other host %t", composer.runner.Sending(), other.runner.Sending())
+		}
+	}
+	pass(false)
+	putOff := world.message([]string{"dave@" + testDataDomain}, nil, "body\r\n")
+	world.queue(composer.device, putOff)
+	pass(true)
+	pass(true)
+	if err := world.mailbox.RemoveOutbox(context.Background(), putOff.EffectKey); err != nil {
+		t.Fatal(err)
+	}
+	pass(false)
+	world.queue(composer.device, world.message([]string{"bob@" + testTlsDomain}, nil, "body\r\n"))
+	pass(false)
+	if len(world.mx.Transactions()) != 1 {
+		t.Errorf("%d transactions", len(world.mx.Transactions()))
+	}
+}
+
 // Two hosts racing on one entry, neither yet in p/ so each takes it: both may prove, and one alone gives the message to
 // the server.
 func TestSmtpOutboxTwoHostsRacingSendOnce(t *testing.T) {

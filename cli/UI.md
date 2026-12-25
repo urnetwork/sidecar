@@ -496,6 +496,38 @@ ur uninstall <harness> --gateway        take out only the local gateway's settin
   whole-uninstall plan covers them. `ur uninstall` with no name, `--all`, `--yes` and `--dry-run` are
   DESIGN-COMPUTE §38.13's (second-pass entry 8) and not built.
 
+## ur acl: rules and groups (§7.5, §8.4 to §8.8; owner decision 1286)
+
+```text
+ur acl start [--network=<name>]         the rules a new team starts with, on a network that has none
+ur acl rule add --src=<who>... --dst=<what>... --allow=<act>... [--ports=<ports>]... [--via=<who>]...
+                [--expires=<time>] [--note=<text>] [--network=<name>]
+                                        a rule: whoever --src names may do --allow on --dst
+ur acl rule ask --src=<who>... --dst=<what>... --allow=<act>... --approver=<who>... [--approvers=<count>]
+                [--max-expiry=<duration>] [--note=<text>] [--network=<name>]
+                                        a rule by which they may ask for it, and --approver decides
+ur acl rule set <rule> [the same options]
+                                        other values for a rule
+ur acl rule remove <rule>
+ur acl group add <group> [<email>...]   people into a group, made if there is none of that name
+ur acl group remove <group> [<email>...]
+                                        people out of a group, or the whole group with nobody named
+```
+
+- The words are the policy file's own (§8.4, §8.5). An option can be given more than once, or once with commas. In `set` an
+  option takes the place of all of that part, one that isn't there leaves its part alone, and `none` ends `--ports`, `--via`,
+  `--expires` and `--note`.
+- A rule is named by the rule_id that `ur acl show` prints, or by the id its writer gave it. A rule_id follows from what the
+  rule says, so a rule that somebody changed meanwhile isn't found.
+- Each change is an edit of the policy in force: every other byte of it stays, comments too. `ur` shows what changes in the
+  document, whom it lets in and whom it shuts out, and what to think of twice. It asks on /dev/tty, first for each warning
+  that takes a yes of its own, then for the change. It saves by the digest of what it showed, with one signature by an
+  Owner, Admin or Network admin. `ur acl push` shows the same for a whole file.
+- Nothing is saved while a test of the policy fails or the policy names somebody who left. `ur` offers to take such people
+  out of the rules. A person whom the rules name for the first time is looked up in the team's member list, by a yes in the
+  browser.
+- The daemon refuses every save and signature under an agent's shell, and no MCP tool reaches any of it.
+
 ## ur admin settings (§7.9)
 
 ServiceSettings' Settings fields, each network-wide and signed by an Owner's or Admin's device (owner decisions 302
@@ -551,21 +583,64 @@ ur admin scopes add <label> (--member=<member_id> | --tag=<tag>) [--network=<nam
   owner, a brand-confusable one, a client name, a host the policy publishes, a member the network does not hold and a
   tag the policy declares no owners of.
 
-## ur admin mail disable (§15.15)
+## ur admin mail disable, enable (§15.15)
 
-Mail off for the whole network, where `ur mail disable` turns it off on this device alone (owner decision 1166).
+Mail off for the whole network, where `ur mail disable` turns it off on this device alone (owner decision 1166), and on
+again (owner decision 1257).
 
 ```text
 ur admin mail disable [--network=<name>] [--device]
                                         POST /mail/disable, after a yes on /dev/tty and in the browser
+ur admin mail enable [--network=<name>] [--device]
+                                        POST /mail/enable-again, after the same two
 ```
 
 - The question says what stops: mail to every address is refused, codes with it, while the addresses and the saved mail
   stay. It names the custom domains, whose MX records only their owner can take out of their DNS.
 - The daemon refuses a caller with a harness process among its ancestors before anything is asked. The server takes the
   command only from a person: a personal network's owner, or a Team's Owner or Admin.
-- Afterwards the daemon reads the network's status again, so this device stops receiving at once. Where that status
-  still says on, the browser approved the command for another network, and `ur` says so.
+- Afterwards the daemon reads the network's status again, so this device stops or starts receiving at once. Where that
+  status hasn't changed, the browser approved the command for another network, and `ur` says so.
+- While that off stands, `ur mail enable` and `ur mail address add` turn nothing on, on any device: they say that an
+  Owner or Admin turned mail off, and `ur mail status` says it too. The very first time stays `ur mail enable`'s.
+
+## ur approve on a computer in several networks (§5.8)
+
+A person's own network and a Team's, for one. An approval's id doesn't say its network, so `ur approve` asks each one.
+
+- The list has a line `network <id>` and what waits there, "nothing waits for this device's decision" included. A network
+  that can't be asked is told on stderr, and the others list.
+- `ur approve <id>`, `cancel`, `device` and a revocation proposal's id go to the network that holds them, and the
+  question starts with `In network <id>:`. So does an approval that another command of `ur` asks for on its own terminal.
+- With one network nothing names it, as before.
+
+## ur approvals lasting, ur approvals take-back (§16.6; owner decision 1277)
+
+Everything the person approved for longer than one time, on any of their devices. The apps' page Lasting approvals.
+
+```text
+ur approvals lasting [--json] [--network=<net>]       approvals.standing
+ur approvals take-back <id> [--network=<net>]         approvals.take_back, after a yes on /dev/tty
+```
+
+- Each approval, the newest first: what it is and for what, the device, on which device and when it was approved, when it
+  ends, and the whole command that takes it back. Where this device can't, the line says where it can be done instead.
+  Those taken back follow under "No longer allowed".
+- "Nothing is allowed for longer than one time" only when every kind was read. Otherwise the list says that it isn't
+  complete.
+- The take-back shows the approval and what its end means before it asks. One that ended meanwhile is no failure: "this
+  had already ended".
+- The daemon refuses both to a caller with a harness process among its ancestors.
+
+## A network that needs a newer version (owner decision 1264; DESIGN-UI.md D-UI-153)
+
+"this network needs a newer version of URnetwork: ur update", or "update the URnetwork app" where the app runs the
+daemon. It stays as long as the daemon's status says `update_required`, and closes nothing.
+
+- `ur status`: a line `version:` under the network. `ur doctor`: a finding.
+- Bare `ur`: a line of its own above the pills, read again with the open threads.
+- Every other command: once on stderr after its work, and only where stdout is a terminal, so no script and no agent
+  reads it. It asks a daemon that runs and starts none.
 
 ## ur admin members --after (§7.5, §7.8)
 
