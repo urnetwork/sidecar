@@ -393,6 +393,61 @@ func TestSmtpProofStreamStopsAPartItsHeadRefused(t *testing.T) {
 	}
 }
 
+// A pipe's end that says after each write how many octets have gone in all.
+type testSmtpProofCountedConn struct {
+	net.Conn
+	byteCount int
+	wrote     func(byteCount int)
+}
+
+func (self *testSmtpProofCountedConn) Write(p []byte) (int, error) {
+	n, err := self.Conn.Write(p)
+	self.byteCount += n
+	self.wrote(self.byteCount)
+	return n, err
+}
+
+// A part whose octets fill its last record: the edge answers it before the sender has looked for more of it, and that is
+// the answer to the whole part.
+func TestSmtpProofStreamTakesTheAnswerToAPartOfFullRecords(t *testing.T) {
+	const recordCount = 2
+	head, err := EncodeSmtpProofPartHead(testSmtpProofSendId, testSmtpProofPart((recordCount-1)*SmtpProofRecordPayloadMaxByteCount+1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	part := testSmtpProofPart(recordCount*SmtpProofRecordPayloadMaxByteCount - len(head))
+	sidecarEnd, edgeEnd := net.Pipe()
+	conn := &testSmtpProofCountedConn{Conn: sidecarEnd}
+	stream := NewSmtpProofStream(conn, testSmtpProofSendId, DefaultSmtpSenderSettings(), nil)
+	isWhole := false
+	conn.wrote = func(byteCount int) {
+		if byteCount != recordCount*(SmtpProofRecordHeaderByteCount+SmtpProofRecordPayloadMaxByteCount) {
+			return
+		}
+		isWhole = true
+		for deadline := time.Now().Add(testScaled(10 * time.Second)); len(stream.answers) == 0 && time.Now().Before(deadline); {
+			time.Sleep(time.Millisecond)
+		}
+	}
+	served := make(chan error, 1)
+	go func() {
+		edge := &testSmtpProofEdge{conn: edgeEnd}
+		if _, err := edge.part(); err != nil {
+			served <- err
+			return
+		}
+		served <- edge.answerPart(uint32(protocol.SmtpProofCode_SMTP_PROOF_OK), 0)
+	}()
+	if err := stream.SubmitPart(context.Background(), part); err != nil || !isWhole {
+		t.Errorf("a part of %d full records, whole %t: %v", recordCount, isWhole, err)
+	}
+	stream.Close()
+	edgeEnd.Close()
+	if err := <-served; err != nil {
+		t.Errorf("the edge: %v", err)
+	}
+}
+
 // What breaks the protocol ends the stream, for the TLS client and for the call that waits.
 func TestSmtpProofStreamEndsOutsideTheProtocol(t *testing.T) {
 	small := DefaultSmtpSenderSettings()

@@ -329,7 +329,7 @@ development (every sidecar branch and main)
                                                                        and the subset, never required by path
   replaces   a nested module repeats the root's sibling replaces one level up, plus this repository's own, the
              two forks' as ../third_party/go-smtp and ../third_party/mox
-  consumers  require v0.0.0 with ../sidecar (server and sn also ../sidecar/smtpproof), as for connect, and
+  consumers  require v0.0.0 with ../sidecar (server, sn and the four sdk modules also ../sidecar/smtpproof), as for connect, and
              operator-core v0.0.0 with ../operator-core, which sidecar's root brings into every consumer's
              module graph; server, sn and the four sdk modules repeat the forks' replaces as
              ../sidecar/third_party/go-smtp and ../sidecar/third_party/mox
@@ -387,7 +387,7 @@ runs        every leg compiles, 32-bit android/arm among them; tests run on each
             leg it cannot run reports as §22.4's T1 says
 ```
 
-- **Consumers:** server, sn (sn/go.mod:207), build/all/acceptance and four sdk modules add the require and replace above, server and sn also for `smtpproof`, and operator-core's beside them, since a replace is not inherited (owner decision 251); server, sn and the sdk modules repeat the two forks' replaces, and sdk's `license.yml` is regenerated in the same change, since its `go run ./licenses -check` compares the text of every module a local directory replaces, sidecar's LICENSE and NOTICE among them, with the catalog's, so a changed text fails `TestLicenseYmlUpToDate` until the catalog is regenerated (owner decision 901); lock.yml, a pinned entry for sidecar and one for operator-core (source_graph_test.go:145-151), and, once connect's main is merged in, one for quic-go (owner decision 903) and `./cli/<svc>` (service_compile_test.go:13); build/.gitmodules, a `sidecar` and an `operator-core` submodule; run.sh, 4.9's release steps, operator-core's after connect's and sidecar's after it and before sdk's, and `warpctl build` per service (:3398-3477); deploy-rollout.zsh, a class per service (:23-40). server's competition graph and sn's release gates take sidecar too, as 4.8 states (owner decision 267).
+- **Consumers:** server, sn (sn/go.mod:207), build/all/acceptance and four sdk modules add the require and replace above, all but the acceptance module also for `smtpproof` (the sdk's since each device proves its own outside mail, owner decision 1214), and operator-core's beside them, since a replace is not inherited (owner decision 251); server, sn and the sdk modules repeat the two forks' replaces, and sdk's `license.yml` is regenerated in the same change, since its `go run ./licenses -check` compares the text of every module a local directory replaces, sidecar's LICENSE and NOTICE among them, with the catalog's, so a changed text fails `TestLicenseYmlUpToDate` until the catalog is regenerated (owner decision 901); lock.yml, a pinned entry for sidecar and one for operator-core (source_graph_test.go:145-151), and, once connect's main is merged in, one for quic-go (owner decision 903) and `./cli/<svc>` (service_compile_test.go:13); build/.gitmodules, a `sidecar` and an `operator-core` submodule; run.sh, 4.9's release steps, operator-core's after connect's and sidecar's after it and before sdk's, and `warpctl build` per service (:3398-3477); deploy-rollout.zsh, a class per service (:23-40). server's competition graph and sn's release gates take sidecar too, as 4.8 states (owner decision 267).
 
 ### 4.8 Branches and cross-repo pinning
 
@@ -449,7 +449,7 @@ fixture    the tags, operator-core's among them, served through GOPROXY=file:// 
            with a TMPDIR of about 70 bytes or less for the socket tests' sun_path limit (owner decision 555):
            root, protocol and an engine package, the first <svc>service it finds, import at the tag, ur
            builds from cli/, go list -m all shows one sidecar path, each descriptor registers once, and
-           sdk's go mod graph holds no smtpproof or prover dependency. Stripping every replace proves module
+           the sdk's modules take smtpproof at its tag, once. Stripping every replace proves module
            paths and nothing about the forks: the root at its tag links upstream go-smtp, whose server
            mail_smtp_serve.go refuses, closed (4.7), while ur as run.sh builds it keeps go_mod_edit_gvisor's
            pin and the rebased sctp replace, which go version -m shows; its copy of each repository names its
@@ -493,7 +493,7 @@ The checkout holds documents only, on `main` (§4.3): at the root, README.md (it
 |---|---|---|---|
 | Scrub, then publish a filtered clone (D-REPO-8 as drafted) | Business material stays private | A second repository, a rewrite and a path allowlist | Rejected (owner decision 117) |
 | `/v2026` in development paths | One identity in every build | Breaks connect's and sdk's convention and consumers' v0.0.0 requires; the rewrite already publishes `/v2026` | Rejected (D-REPO-1) |
-| `cli/` in the root module | One module | The root requires `smtpproof`, whose requirements then enter every consumer's graph, sdk's legs included | Rejected (D-REPO-2; owner decision 104) |
+| `cli/` in the root module | One module | The root requires `smtpproof`, and every consumer builds what only `ur`, the apps and the edge use | Rejected (D-REPO-2; owner decision 104) |
 | Host interfaces declared in sidecar (`ServiceHost`), each engine's store implemented by server | No new repository | Sidecar's SQL and migrations live in server; each extension declares a host of its own | Rejected (D-REPO-3; owner decision 251) |
 | The root keeps its own `Id` on every leg, operator-core's converting to it | The page Worker links no connect package | Two id types at every boundary between sidecar, operator-core and server | Not taken, but for the page Worker's leg, which meets no such boundary and keeps a twin (owner decisions 251, 276) |
 | Package-level service functions, as server has (`server.Db`, `server.Tx`) | No factory to pass | One shared namespace per process, so no host can give an extension instances of its own | Rejected (owner decision 251) |
@@ -550,8 +550,8 @@ The checkout holds documents only, on `main` (§4.3): at the root, README.md (it
 
 ### 4.15 Departures from PLAN.md
 
-- **PLAN.md:13** ("all service code goes in the root"): engines live in `<svc>service` child packages and the X7 prover in a nested module, so no mobile or wasm build links them (owner decision 104; Q-REPO-5), and the forwarding role's packet side in the leaf `device/`, so the iOS extension links of the root only its forwarding files (Q-SDK-5, closed by peer review; D-SDK-20; owner decision 197).
-- **PLAN.md:9-21** (the tree) stands; `cli/` carries its own go.mod so the prover's requirements stay out of consumers' module graphs (owner decision 104).
+- **PLAN.md:13** ("all service code goes in the root"): engines live in `<svc>service` child packages and the X7 prover in a nested module, so no mobile or wasm build links an engine and the sdk alone brings the prover into the apps and ur.io's page (owner decisions 104, 1214; Q-REPO-5), and the forwarding role's packet side in the leaf `device/`, so the iOS extension links of the root only its forwarding files (Q-SDK-5, closed by peer review; D-SDK-20; owner decision 197).
+- **PLAN.md:9-21** (the tree) stands; `cli/` carries its own go.mod, so that a consumer of the root takes the prover only where it asks for it (owner decision 104).
 
 ### 4.16 Interfaces
 
