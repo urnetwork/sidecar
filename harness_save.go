@@ -22,7 +22,9 @@
 //	          identity, the config pin and the follower, before and after the signature and at each send
 //
 // An access rule that a person adds from Bridge is asked for in the same way (owner decision 1165; listeners_rule_plan.go),
-// though no agent follows it.
+// though no agent follows it. So is each change of who may do what in a Team: a role, another admin's change, the rights
+// of an own role (owner decision 1316; identity_role_change.go). The network's log asks a countersignature for most of
+// them, but only of a device that has a presence key, and a browser without one would sign with nobody asked.
 //
 // An app and ur ask for none here: their own confirmation stands before the save. They are asked once a host sets who
 // asks the person (SetHarnessSavePresence).
@@ -65,6 +67,8 @@ const (
 	HarnessSavePolicy HarnessSave = "policy"
 	// The rule that opens a blocked endpoint, added to the network's policy.
 	HarnessSaveAccessRule HarnessSave = "access_rule"
+	// A change of who may do what in the Team, by its exact statements.
+	HarnessSaveTeamChange HarnessSave = "team_change"
 
 	// The one approvals setting. A browser only turns it to ask, which takes no presence.
 	harnessSaveApprovals HarnessSave = "approvals"

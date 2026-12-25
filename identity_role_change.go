@@ -249,11 +249,21 @@ func (self *Sidecar) SignRoleChange(ctx context.Context, memberId Id, role bridg
 	return self.runRoleAct(ctx, act, check)
 }
 
+// Runs an act that changes who may do what in the network. The log asks a presence check for most of them, of a device
+// with a live presence key alone. In a browser the person's key confirms every one (owner decision 1316): where the log
+// asks nothing, it confirms the act's own countersigned bytes before anything is signed, and a browser without a key
+// signs nothing.
 func (self *Sidecar) runRoleAct(ctx context.Context, act *sidecarAct, check SidecarPresenceCheck) (*SidecarRoleResult, error) {
-	if _, covered, err := act.CountersignedBytes(); err != nil {
+	countersigned, covered, err := act.CountersignedBytes()
+	if err != nil {
 		return nil, err
-	} else if covered && check == nil {
-		return nil, ErrSidecarActPresence
+	}
+	if covered {
+		if check == nil {
+			return nil, ErrSidecarActPresence
+		}
+	} else if err := self.confirmTeamAct(ctx, countersigned); err != nil {
+		return nil, err
 	}
 	result := &SidecarRoleResult{ProposalId: hex.EncodeToString(act.proposalId(0))}
 	pins, err := act.Run(ctx, check)
@@ -268,6 +278,17 @@ func (self *Sidecar) runRoleAct(ctx context.Context, act *sidecarAct, check Side
 		result.Entry = pins[0]
 	}
 	return result, nil
+}
+
+// Has the person's presence key confirm an act's countersigned bytes where a browser runs this. ErrSidecarActPresence for
+// every answer but their yes.
+func (self *Sidecar) confirmTeamAct(ctx context.Context, countersigned []byte) error {
+	gate, err := self.openHarnessSave(&harnessSaving{save: HarnessSaveTeamChange, content: countersigned})
+	if err != nil || !gate.waits(nil) {
+		return err
+	}
+	// the act is the network's, which every question names, and in no vault
+	return gate.confirm(ctx, Id{})
 }
 
 // The changes of people that wait for signatures, as TeamAccess lists them: roles, admissions and removals.
