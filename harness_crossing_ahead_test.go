@@ -7,6 +7,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -155,6 +156,75 @@ func TestHarnessCrossingOfAnEarlyReadWaitsForItsResponse(t *testing.T) {
 				t.Fatalf("an early read whose response was cut %t: %v", cut, err)
 			}
 		})
+	}
+}
+
+// An opening's container whose role says when it was first asked what its enclave reaches.
+type testHarnessReachingContainer struct {
+	*testHarnessOpeningContainer
+	viewed chan struct{}
+	once   sync.Once
+}
+
+func (self *testHarnessReachingContainer) crossingView(ctx context.Context) (*harnessCrossingView, error) {
+	self.once.Do(func() { close(self.viewed) })
+	return self.testHarnessOpeningContainer.crossingView(ctx)
+}
+
+// Two early reads of one response take turns at the crossing, and the one whose turn it is waits for the response. Where
+// that is cut, or stops at its limit, both are let go before either is waited for, whichever has the turn, and the agent
+// goes on.
+func TestHarnessCrossingOfEarlyReadsEndsWithTheirResponse(t *testing.T) {
+	for _, limit := range []bool{false, true} {
+		_, role, _ := newTestHarnessCrossing(t)
+		role.view.mode = EnclaveEgressAuto
+		container := &testHarnessReachingContainer{viewed: make(chan struct{}),
+			testHarnessOpeningContainer: &testHarnessOpeningContainer{view: role.view, before: func(string) {}}}
+		diary := &harnessTestTool{name: "diary", execute: func(ctx context.Context, callId string, _ []byte, _ func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+			if callId == "first" {
+				// the second has the turn, and the first is waited for before it
+				select {
+				case <-container.viewed:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}
+			call, _ := HarnessCallFromContext(ctx)
+			if err := call.Run().Mark(ctx, HarnessMarkPrivate); err != nil {
+				return nil, err
+			}
+			return &HarnessToolResult{Text: "the diary's page", Trust: HarnessToolTrusted}, nil
+		}}
+		entry := testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh)
+		entry.MaxOutput = 100
+		router := newHarnessScriptedRouter(t, entry)
+		world := newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{
+			harnessToolBash: harnessToolSpecs[harnessToolBash],
+			"diary":         harnessTestSpec(&harnessLoopIndependentTool{HarnessTool: diary}, true, HarnessProfileEnclave),
+		}, &HarnessArgs{Container: container})
+		// a cut response is asked for again at once
+		world.harness.settings.RetryBase = 0
+		reads := harnessToolsCall([3]string{"first", "diary", `{}`}, [3]string{"second", "diary", `{}`})
+		// its last two events are its usage and its end
+		if usage := len(reads.events) - 2; limit {
+			reads.events[usage].Usage.OutputTokens = int64(entry.MaxOutput)
+		} else {
+			reads.events = append(reads.events[:usage], &InferEvent{Kind: InferEventError, Error: &InferError{Code: InferErrorEngineFailed, Message: "the stream was cut"}})
+		}
+		router.script(harnessToolsCall([3]string{"shell", harnessToolBash, `{"command":"true"}`}), reads, harnessTextCall("Done."))
+		agent := world.agent(t, nil)
+		events := harnessAmplifierPrompt(t, agent)
+		if reason := harnessStopReason(events[len(events)-1]); reason != HarnessStopEnded || len(router.made()) != 3 {
+			t.Errorf("a response that stopped at its limit %t: the run ended %q after %d calls", limit, reason, len(router.made()))
+		}
+		select {
+		case <-container.viewed:
+		default:
+			t.Error("no read came to the crossing before its response ended")
+		}
+		if marks, err := agent.Run().Marks(); err != nil || marks&HarnessMarkPrivate != 0 {
+			t.Errorf("a read whose response was cut gave the run its mark: %v, %v", marks, err)
+		}
 	}
 }
 
