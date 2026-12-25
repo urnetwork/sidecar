@@ -86,6 +86,8 @@ var (
 	ErrConfigClientGenesis = errors.New("config client: another genesis")
 	// api serves less than this device holds proof of: a hint's position, or a pin it held, is past what api serves.
 	ErrConfigClientWithheld = errors.New("config client: withheld")
+	// The call ended while another follow still read the log: it read nothing itself.
+	errConfigFollowBusy = errors.New("another read of the log goes on")
 )
 
 // What GET /network/config/projection?after= answers (§7.9's read row; plan-TEAM-genesis-custody #3).
@@ -345,7 +347,8 @@ type ConfigClient struct {
 	callbacks *CallbackList[SidecarAuthorityEntryFunction]
 	// a hint or a CatchUp asks for a follow now
 	wake chan struct{}
-	// serializes follows: the log has one applying goroutine at a time
+	// serializes follows: the log has one applying goroutine at a time. A follow holds it for as long as the holder of
+	// the log takes to answer, up to FollowTimeout, so a call with a limit of its own waits within that limit
 	followLock sync.Mutex
 	// a write to authlog/ failed, so the store is behind the log until the next follow writes it; under followLock
 	saveDue bool
@@ -742,7 +745,7 @@ func (self *ConfigClient) waitApplied(ctx context.Context, n uint64) (*ConfigSta
 	}
 }
 
-// SidecarAuthorityCatchUp: one follow now, answering once it ran.
+// SidecarAuthorityCatchUp: one follow now, answering once it ran, and as ctx ends where another follow has the log.
 func (self *ConfigClient) CatchUp(ctx context.Context) error {
 	followCtx, cancel := context.WithTimeout(ctx, self.settings.FollowTimeout)
 	defer cancel()
@@ -764,18 +767,8 @@ func (self *ConfigClient) newestState(ctx context.Context) (*ConfigState, error)
 	for {
 		before := self.State()
 		known, _ := named()
-		// the follower's own follow of a store that hangs may hold followLock past this call's end
-		caughtUp := make(chan error, 1)
-		go func() {
-			caughtUp <- self.CatchUp(ctx)
-		}()
-		select {
-		case err := <-caughtUp:
-			if err != nil {
-				return nil, err
-			}
-		case <-ctx.Done():
-			return nil, ctx.Err()
+		if err := self.CatchUp(ctx); err != nil {
+			return nil, err
 		}
 		state := self.State()
 		newest, withheld := named()
@@ -889,8 +882,12 @@ func (self *ConfigClient) run() {
 	}
 }
 
-// Keeps what the last follow ended with (FollowError).
+// Keeps what the last follow ended with (FollowError). A call that waited for another's follow until its own end ran
+// none, and says nothing of the log.
 func (self *ConfigClient) noteFollowed(err error) {
+	if errors.Is(err, errConfigFollowBusy) {
+		return
+	}
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -961,9 +958,14 @@ func (self *ConfigClient) takeConfigKeyWait() <-chan struct{} {
 
 // One follow: pages of entries after this device's pin until api has no more, each applied as §7.9's apply row says.
 // A fork it records, or its start meets, wakes every wait as it ends, and stops every follow after it, but one that
-// refused an activation, past which each follow looks for its reversal (passRefused).
+// refused an activation, past which each follow looks for its reversal (passRefused). errConfigFollowBusy where ctx ends
+// while another follow has the log.
 func (self *ConfigClient) follow(ctx context.Context) error {
-	self.followLock.Lock()
+	if !self.followLock.TryLock() {
+		if err := recordLockContext(ctx, &self.followLock); err != nil {
+			return fmt.Errorf("%w: %w", errConfigFollowBusy, err)
+		}
+	}
 	defer self.followLock.Unlock()
 	defer self.noteStopped()
 	self.saveDueVetoes()

@@ -91,6 +91,7 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	// what wakes a run goes on with the prompt before it and its pins, and is the first prompt of a run that had none
 	pins := !input.wake || self.run.promptCount.Load() == 0 && self.delivery.protected == nil && !self.delivery.unread
 	self.startDeadline(input)
+	self.noteAsked(input.text, false)
 	finishReports := self.reportHosts(ctx)
 	defer finishReports()
 	if pins && self.workspace != nil {
@@ -109,13 +110,12 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	}
 	defer self.releaseWorkSlot()
 	self.run.startPrompt()
-	before := self.reviewer
 	if err := self.beginDeliveryReview(ctx, input.text); err != nil {
 		self.settle(ctx, nil, &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: err.Error()})
 		return
 	}
 	if input.wake {
-		self.followDelivery(before)
+		self.followDelivery()
 	}
 	defer self.leaveDeliveryReview()
 	started := NewHarnessAgentStartEvent()
@@ -775,6 +775,8 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 		if len(pending) == 0 {
 			// the end-of-run check (harness_thread_check.go): a strong harness's one follow-up takes another turn
 			if self.threadsEndCheck(ctx, newMessages) {
+				// its answer needs a check, which no item takes from it
+				self.followDelivery()
 				continue
 			}
 			return &harnessRunEnd{stopReason: HarnessStopEnded}
@@ -790,9 +792,15 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				return &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: err.Error()}
 			}
 			self.pinReviewCheckout(ctx, before)
+			if self.delivery.laterActive == 0 {
+				// the items of the prompt before go on beside a follow-up queued while the run worked
+				if first.origin != nil && first.origin.Kind == HarnessOriginPerson {
+					self.noteAsked(first.text, true)
+				}
+				self.followDelivery()
+			}
 		} else {
-			// the turns this starts end in a delivery of their own
-			self.followDelivery(self.reviewer)
+			self.followDelivery()
 		}
 		self.progress = harnessProgress{}
 		self.startThreadCheck()

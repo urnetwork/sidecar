@@ -1,0 +1,199 @@
+//go:build !sidecar_http && !ios_extension && !js
+
+// When the record's loop goes on with an erasure a kill cut off or a wrong clock put off (record_erase.go's journal row),
+// and what a late copy's part ends of an erasure its own device did not (the late row). Every value is made up.
+
+package sidecar_test
+
+import (
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/sidecartest"
+)
+
+// Rewrites the journal of one erasure in device's store with change made to it.
+func (self *testRecordDevice) changeErasure(erasureId sidecar.Id, change func(journal map[string]any)) {
+	self.t.Helper()
+	name := "erase/" + hex.EncodeToString(erasureId[:])
+	reader, err := self.store.Open(name)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	content, err := io.ReadAll(reader)
+	reader.Close()
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	journal := map[string]any{}
+	if err := json.Unmarshal(content, &journal); err != nil {
+		self.t.Fatal(err)
+	}
+	change(journal)
+	if content, err = json.Marshal(journal); err != nil {
+		self.t.Fatal(err)
+	}
+	writer, err := self.store.Create(name)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	defer writer.Close()
+	if _, err := writer.Write(content); err != nil {
+		self.t.Fatal(err)
+	}
+	if err := writer.Commit(); err != nil {
+		self.t.Fatal(err)
+	}
+}
+
+// Whether device's store still holds the journal of an erasure.
+func (self *testRecordDevice) erasing(erasureId sidecar.Id) bool {
+	self.t.Helper()
+	files, err := self.store.List("erase/")
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return slices.ContainsFunc(files, func(file sidecar.SidecarStoreEntry) bool {
+		return file.Name == "erase/"+hex.EncodeToString(erasureId[:])
+	})
+}
+
+// A device that erases count notes of its vault, one erasure each, whose index parts all wait: the erasures, by id.
+func testEraseWaiting(t *testing.T, count int) (*testRecordWorld, *testRecordDevice, *sidecar.RecordEraseTestIndex, *sidecar.SidecarRecord, []sidecar.Id) {
+	t.Helper()
+	world := newTestRecordWorld(t)
+	device, _ := world.eraserDevice()
+	index := sidecar.NewRecordEraseTestIndex(t, protocol.RepoKind_REPO_KIND_VAULT, device.sidecarId)
+	testEraseIndexTapOn(device, index)
+	record := testEraseIndexOpen(device, index)
+	erasureIds := []sidecar.Id{}
+	for range count {
+		ref := testRecordAppend(t, record, testRecordNote(nil, "a note"))
+		if err := record.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		index.FailNext("cut", sidecar.ErrIndexErasureSetFull)
+		result, err := record.Eraser().Erase(t.Context(), &sidecar.RecordEraseArgs{
+			LogId: world.vaultId, EntryIds: []sidecar.Id{ref.EntryId}, Reason: sidecar.RecordErasureReasonPerson, Confirmed: true,
+		})
+		if err != nil || result.Index == nil || !result.Index.Waiting {
+			t.Fatalf("an erasure with no room in the index: %+v, %v", result, err)
+		}
+		erasureIds = append(erasureIds, result.ErasureId)
+	}
+	slices.SortFunc(erasureIds, sidecar.Id.Cmp)
+	return world, device, index, record, erasureIds
+}
+
+// A kill leaves an erasure with no next try. A restart goes on with it only where no erasure before it fails, as with the
+// store away, so the record's loop does at its next pass, and not first at the next restart.
+func TestRecordEraseCutOffGoesOnBehindAnotherThatFails(t *testing.T) {
+	world, device, index, _, erasureIds := testEraseWaiting(t, 2)
+	device.changeErasure(erasureIds[1], func(journal map[string]any) { delete(journal, "next_try_ms") })
+	record := testEraseIndexOpen(device, index)
+	index.FailNext("cut", errTestEraseIndexKilled)
+	if err := record.Eraser().Resume(t.Context()); !errors.Is(err, errTestEraseIndexKilled) {
+		t.Fatalf("the restart: %v", err)
+	}
+	world.clock.Advance(time.Second)
+	if err := record.Eraser().ResumeDueForTest(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if device.erasing(erasureIds[1]) || !device.erasing(erasureIds[0]) {
+		t.Fatalf("the cut off erasure waits %t, the one that failed %t", device.erasing(erasureIds[1]), device.erasing(erasureIds[0]))
+	}
+}
+
+// A wait that a clock a year ahead set is over once the clock is set back.
+func TestRecordEraseGoesOnOnceTheClockIsSetBack(t *testing.T) {
+	world, device, _, record, erasureIds := testEraseWaiting(t, 1)
+	if err := record.Eraser().ResumeDueForTest(t.Context()); err != nil || !device.erasing(erasureIds[0]) {
+		t.Fatalf("the erasure did not wait: %v", err)
+	}
+	device.changeErasure(erasureIds[0], func(journal map[string]any) {
+		ahead := world.clock.Now().Add(365 * 24 * time.Hour)
+		journal["deferred_ms"] = ahead.UnixMilli()
+		journal["next_try_ms"] = ahead.Add(10 * time.Minute).UnixMilli()
+	})
+	if err := record.Eraser().ResumeDueForTest(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if device.erasing(erasureIds[0]) {
+		t.Fatal("the erasure still waits once the clock is right")
+	}
+}
+
+// An eraser that went away before its CUT listed nothing of what it erased. A late copy of the entry then lands, and the
+// admin that erases it ends the erasure with that copy's part, so that part lists the rest too: nobody would take the
+// erasure up any more, and the index would list what it took for good.
+func TestRecordEraseLateCopyOfAnUnfinishedErasureListsAllOfIt(t *testing.T) {
+	ctx := t.Context()
+	world := newTestTeamWorld(t)
+	member := world.memberDevice(true)
+	eraser, other, third := world.teamEraser(), world.teamEraser(), world.teamEraser()
+	index := sidecar.NewRecordEraseTestIndex(t, protocol.RepoKind_REPO_KIND_TEAM_RECORD, eraser.sidecarId, other.sidecarId, third.sidecarId)
+	testEraseIndexTapOn(eraser, index)
+	testEraseIndexTapOn(third, index)
+	runId := sidecar.NewId()
+	world.runs.StartRun(runId)
+	memberRecord := member.open()
+	drafts := testEraseTeamRunDrafts(&runId, "c0ffeequokka")
+	testRecordAppendAll(t, memberRecord, drafts[0])
+	change := testEraseIndexRefIn(t, testRecordAppendAll(t, memberRecord, drafts[1]), world.teamRecordId)
+	if err := memberRecord.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	eraserRecord, otherRecord, thirdRecord := testEraseIndexOpen(eraser, index), other.open(), testEraseIndexOpen(third, index)
+	// the second ingester's copies wait in its writer; the third's land, and it indexes its stream's card
+	testEraseIngest(t, otherRecord, world.teamRecordId, false)
+	for _, flush := range []bool{true, false} {
+		for _, record := range []*sidecar.SidecarRecord{eraserRecord, thirdRecord} {
+			testEraseIngest(t, record, world.teamRecordId, flush)
+		}
+	}
+	if err := thirdRecord.Reader().Sync(ctx, world.teamRecordId); err != nil {
+		t.Fatal(err)
+	}
+	thirdRef := sidecartest.FakeRecordStreamRefId(world.teamRecordId, third.sidecarId)
+	indexed := index.PrepareCard(thirdRecord.Reader(), world.teamRecordId, third.sidecarId, thirdRef, runId, third.sidecarId, nil)
+	if indexed == nil {
+		t.Fatal("no card to index")
+	}
+	if err := indexed.Send(); err != nil {
+		t.Fatal(err)
+	}
+	index.FailNext("cut", errTestEraseIndexKilled)
+	if _, err := eraserRecord.Eraser().Erase(ctx, &sidecar.RecordEraseArgs{
+		LogId: world.teamRecordId, EntryIds: []sidecar.Id{change.EntryId}, Reason: sidecar.RecordErasureReasonModeration, Confirmed: true,
+	}); !errors.Is(err, errTestEraseIndexKilled) {
+		t.Fatalf("the erasure killed before its CUT: %v", err)
+	}
+	// the late copy lands, and the eraser never comes back
+	if err := otherRecord.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	lates, err := thirdRecord.Eraser().EraseLateCopies(ctx, world.teamRecordId)
+	if err != nil || len(lates) != 1 {
+		t.Fatalf("the late copies' erasures: %+v, %v", lates, err)
+	}
+	if _, complete := index.Erases(lates[0].ErasureId); !complete {
+		t.Fatal("the late copy's part did not end the erasure")
+	}
+	listed := index.ErasureDocs(lates[0].ErasureId)
+	for _, device := range []*testRecordDevice{eraser, other, third} {
+		key := index.CardKey(sidecartest.FakeRecordStreamRefId(world.teamRecordId, device.sidecarId), runId)
+		if version, ok := listed[key]; !ok {
+			t.Fatalf("the erasure ended with a card of its entry unlisted: %d listed", len(listed))
+		} else if card := testEraseIndexOneAbove(t, index, key, version); testEraseIndexHolds(card.Keys, index.TextKeys("c0ffeequokka")) {
+			t.Fatal("a card still holds the erased change")
+		}
+	}
+	index.Sweep()
+}

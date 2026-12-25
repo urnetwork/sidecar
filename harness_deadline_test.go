@@ -367,7 +367,7 @@ func TestHarnessDeadlineLaterRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	prompt := &harnessDeliveryReviewer{agent: agent}
-	prompt.task.Task.Request = "Prepare the output"
+	agent.delivery.asked = "Prepare the output"
 	for i, defect := range []string{"syntax", "changed test", "past limit"} {
 		if err := agent.openLaterWorkspace(t.Context()); err != nil {
 			t.Fatal(err)
@@ -467,7 +467,7 @@ func TestHarnessDeadlineLaterItemIsReviewed(t *testing.T) {
 		agent.reviewer.task.Task.Request = "Sort it"
 		// the first pass took one of the run's two checks, and an item before this one maybe the other
 		before := &harnessDeliveryReviewer{agent: agent, budget: &harnessReviewBudget{checks: 1, cost: 40}, earlierChecks: each.spent}
-		before.task.Task.Request = "Prepare the output"
+		agent.delivery.asked = "Prepare the output"
 		agent.pinReviewCheckout(t.Context(), before)
 		if each.ahead {
 			agent.reviewer.judged = false

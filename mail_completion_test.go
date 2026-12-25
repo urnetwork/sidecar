@@ -355,6 +355,11 @@ func testMailCompletionRefusal(t *testing.T, step string) {
 		signed = host.approve(request)
 		if step == "revoke" {
 			delete(world.states.approvalCapable, [2]Id{world.spend.phone, world.spend.member})
+			// the approval counts for nothing: the request waits for another, here until it is withdrawn
+			if status, err := world.inbox.Status(id); err != nil || status.State != ApprovalStatusPending {
+				t.Fatal("a revoked device's approval still counts", status, err)
+			}
+			client.WithdrawApproval(id)
 		}
 	})
 	if id == (Id{}) || err == nil || result != nil || len(world.state(id).Reserves) != 0 || len(host.parts.snapshot()) != 0 ||

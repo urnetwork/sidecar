@@ -150,7 +150,8 @@ func (self *EvsLocalRepo) fetchPack(ctx context.Context, dir string, refspec str
 }
 
 // Runs write, one git command that writes a pack in the bare repository. git leaves the pack of one that failed half
-// written until a gc weeks later, so on a full disk each try would take what room was made for it: it goes at once.
+// written until a gc weeks later, so on a full disk each try would take what room was made for it: it goes at once, and
+// that of one a stop cut off at the next start.
 func (self *EvsLocalRepo) writePack(write func() error) error {
 	err := func() error {
 		self.locks.packLock.RLock()

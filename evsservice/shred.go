@@ -458,7 +458,7 @@ func (self *evsShredRun) holdsAtDelete(ctx context.Context) error {
 
 // Step 5's families under a repo's prefix, on its metadata cluster and on the segment cluster.
 var (
-	evsShredMetadataFamilies = []string{indexKeyPrefix, headKeyPrefix, logKeyPrefix, pathMapKeyPrefix, migrationPathMapPrefix, pidxKeyPrefix, spidxKeyPrefix, parcelKeyPrefix, reseedKeyPrefix, sidecar.EvsMovedRefreshKeyPrefix}
+	evsShredMetadataFamilies = []string{indexKeyPrefix, headKeyPrefix, logKeyPrefix, pathMapKeyPrefix, migrationPathMapPrefix, pidxKeyPrefix, spidxKeyPrefix, parcelKeyPrefix, reseedKeyPrefix, reseedImportKeyPrefix, sidecar.EvsMovedRefreshKeyPrefix}
 	evsShredSegmentFamilies  = []string{segmentKeyPrefix, packKeyPrefix, dropscanKeyPrefix}
 )
 

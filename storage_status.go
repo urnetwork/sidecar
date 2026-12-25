@@ -111,6 +111,12 @@ type SidecarStorageState struct {
 	// export was taken; "" and the zero time for none, and once it is the store in use (storage_restore.go).
 	Restored       string
 	RestoredExport time.Time
+	// When the newest export was taken that brought a repo of the store in use back to an older history than this device
+	// had read, the zero time for none; with it how many files' later versions and undelivered changes this device keeps
+	// aside, which Left counts too, and how many it knew of and does not hold (evs_imported_aside.go).
+	ImportExport time.Time
+	ImportKept   int
+	ImportUnkept int
 }
 
 // What the store an export brought back waits for, on every leg.
@@ -215,8 +221,10 @@ type sidecarStorageDevice struct {
 	record storageStateCache
 	// serializes storage.state's writes, outside stateLock
 	recordLock sync.Mutex
-	// the network the store components were last told is open; the run loop's alone
-	openedFor *Id
+	// the network the store components were last told is open, and the sidecar_id they were told this device has since;
+	// the run loop's alone
+	openedFor    *Id
+	identifiedAs *Id
 	// a test's app stands in for a phone on a build that is none (storage_phone_testhooks.go)
 	phoneHost bool
 	// Island pairing's engine for the open network, typed in storage_pair.go on the legs that have it.
