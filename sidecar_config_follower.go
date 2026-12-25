@@ -476,16 +476,57 @@ func (self *SidecarConfigFollower) Status() SidecarConfigFollowerStatus {
 // Why this device has not read the network's log, in words for the person who waits for it: empty once it stands or is
 // closed.
 func (self *SidecarConfigFollower) UnreadReason() string {
+	switch self.state.Value() {
+	case SidecarConfigFollowerStanding, SidecarConfigFollowerClosed:
+		return ""
+	}
+	if cause := self.unreadCause(); cause != "" {
+		return cause
+	}
+	return "it is reading it now, so ask again in a moment"
+}
+
+// What keeps this device from the network's log, in words for its person: empty while a read is under way that none
+// before it failed. What only a person can end comes before what the last read met, since every read meets that until
+// they do.
+func (self *SidecarConfigFollower) unreadCause() string {
 	status := self.Status()
 	switch {
 	case status.State == SidecarConfigFollowerStanding || status.State == SidecarConfigFollowerClosed:
 		return ""
 	case status.State == SidecarConfigFollowerRefused:
 		return "the network's log is refused here: " + status.Reason
+	case status.Reason == sidecarConfigDiskFullReason:
+		return status.Reason
+	}
+	if cause := sidecarUnattachedCause(self.sidecar.Status()); cause != "" {
+		return cause
+	}
+	switch {
+	case self.AwaitsAdmission():
+		return "it waits for approval by another of your devices, or by your Team's admin"
+	case self.awaitsConfigKey():
+		return "it is approved, and waits for a device of the network that is on to hand it the network's key"
 	case !status.FailingSince.IsZero():
 		return status.Reason
 	}
-	return "it is reading it now, so ask again in a moment"
+	return ""
+}
+
+// What a person does for a device that has no way to api, so that nothing reads its log: empty for one that is only
+// starting.
+func sidecarUnattachedCause(status SidecarStatus) string {
+	switch {
+	case status.State == SidecarStateLocked:
+		return "its keychain is locked: run ur unlock in your own terminal"
+	case status.State == SidecarStateRevoked:
+		return "it was revoked from the network: run ur login in your own terminal to enroll it anew"
+	case status.State == SidecarStateUnenrolled && status.Reason == SidecarReasonKeystoreLost:
+		return "this computer lost what opens its keychain: run ur unlock with your pass, or ur login to start over, in your own terminal"
+	case status.State == SidecarStateUnenrolled && status.Reason != "":
+		return "it is signed out of the network: run ur login in your own terminal"
+	}
+	return ""
 }
 
 // Whether this device waits for its admission: a joining device's rows-only pass (QD-817) read the network's log, and
@@ -493,22 +534,38 @@ func (self *SidecarConfigFollower) UnreadReason() string {
 // nothing is read yet, once the log admits the device and only the config repo's key is still to come, and once the
 // follower stands, refused or closed.
 func (self *SidecarConfigFollower) AwaitsAdmission() bool {
+	client, row := self.joiningClient()
+	return client != nil && row == nil
+}
+
+// Whether this device is admitted and lacks the config repo's key alone, which a device that holds it hands over.
+func (self *SidecarConfigFollower) awaitsConfigKey() bool {
+	client, row := self.joiningClient()
+	return client != nil && row != nil && row.GetRevokedAt() == 0 && client.lacksConfigKey()
+}
+
+// The client of a joining device whose rows-only pass (QD-817) read the network's log, with that log's row for this
+// device, nil where it has none. No client while nothing is read yet, and once the follower stands, refused or closed.
+func (self *SidecarConfigFollower) joiningClient() (*ConfigClient, *bridge.SidecarRow) {
 	identity := self.sidecar.Identity()
 	if identity == nil {
-		return false
+		return nil, nil
 	}
 	self.stateLock.Lock()
 	client, state := self.client, self.state.Value()
 	self.stateLock.Unlock()
 	if client == nil || state != SidecarConfigFollowerCatchingUp {
-		return false
+		return nil, nil
 	}
 	log := client.unconfirmed.Load()
 	if log == nil {
-		return false
+		return nil, nil
 	}
 	read := log.State()
-	return read != nil && read.SidecarRow(identity.SidecarId) == nil
+	if read == nil {
+		return nil, nil
+	}
+	return client, read.SidecarRow(identity.SidecarId)
 }
 
 // The client, once the follower stands; nil before, after a refusal and once closed.

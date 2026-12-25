@@ -90,9 +90,9 @@ func (self *Sidecar) reconcileOpen() {
 	secrets := self.instance.secrets(*networkId, sidecarCoreSecretsNamespace)
 	restored := self.instance.networkRestored(networkId)
 	if runGeneration && self.runningGeneration() == nil && self.enrollLock.TryLock() {
-		bound, err := self.resumeBinding(self.ctx, networkId, false, sidecarBindingSource{operation: bindingRecovery}, nil)
+		bound, err := self.recoverBinding(networkId)
 		unfinished := err != nil && !errors.Is(err, ErrSidecarStoreFailed) && !errors.Is(err, ErrSidecarKeystoreLost) &&
-			!errors.Is(err, ErrSidecarStoreLocked) && !restored && !(sidecarBearerRefused(err) && self.committedBindingStands(self.ctx, secrets))
+			!errors.Is(err, ErrSidecarStoreLocked) && !restored && !self.goesOnBeforeBinding(self.ctx, secrets, err)
 		if unfinished {
 			// under enrollLock still, so a logout that holds the identity again for its sign-out does not lose it here
 			self.setIdentity(nil, nil)
@@ -109,6 +109,10 @@ func (self *Sidecar) reconcileOpen() {
 		if unfinished {
 			self.log.Warningf("[identity]the pending binding did not finish: %s", err)
 			self.leaveForUnenrolled("")
+			if !errors.Is(err, ErrSidecarRestored) {
+				// another machine's candidate is never this one's to finish
+				self.retryPendingBinding()
+			}
 			return
 		}
 	}
@@ -160,6 +164,7 @@ func (self *Sidecar) reconcileOpen() {
 		return
 	}
 	self.reconcileStoreIdentity(record.identity.SidecarId)
+	self.raiseMissedAlarms()
 
 	identity := record.identity
 	if identity.Generation <= endedGeneration {
@@ -204,6 +209,10 @@ func (self *Sidecar) reconcileOpen() {
 		return
 	}
 	self.instance.finishStartOverReceipt(*networkId, secrets)
+	if self.isSigningOut() {
+		// the logout wakes the loop as it ends
+		return
+	}
 	if !runGeneration || (foreground != nil && !foreground.allowsItem()) {
 		if self.runningGeneration() == nil {
 			self.publishPausedEnrollment(identity.Generation)

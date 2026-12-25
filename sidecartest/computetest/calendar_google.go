@@ -149,6 +149,9 @@ type fakeGoogleAttendee struct {
 	Self           bool   `json:"self,omitempty"`
 	Optional       bool   `json:"optional,omitempty"`
 	ResponseStatus string `json:"responseStatus"`
+	Comment        string `json:"comment,omitempty"`
+	// further guests the attendee brings
+	AdditionalGuests int `json:"additionalGuests,omitempty"`
 }
 
 type fakeGoogleReminderOverride struct {
@@ -827,6 +830,27 @@ func (self *FakeCalendarServer) googleInsert(w *fakeCalendarWriter, r *http.Requ
 	fakeGoogleJson(w, http.StatusOK, answer)
 }
 
+// Joins a patch's time to the one standing, as Google does: each field it names, a null one cleared.
+func fakeGooglePatchTime(standing *fakeGoogleTime, raw json.RawMessage) (*fakeGoogleTime, error) {
+	fields := map[string]*string{}
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil, err
+	}
+	joined := fakeGoogleTime{}
+	if standing != nil {
+		joined = *standing
+	}
+	for name, into := range map[string]*string{"date": &joined.Date, "dateTime": &joined.DateTime, "timeZone": &joined.TimeZone} {
+		if value, ok := fields[name]; ok {
+			*into = ""
+			if value != nil {
+				*into = *value
+			}
+		}
+	}
+	return &joined, nil
+}
+
 // Applies a patch's fields to event; null clears one. Answers the names it touched.
 func fakeGooglePatchFields(event *fakeGoogleEvent, patch map[string]json.RawMessage) ([]string, error) {
 	touched := []string{}
@@ -850,6 +874,18 @@ func fakeGooglePatchFields(event *fakeGoogleEvent, patch map[string]json.RawMess
 				*typed = nil
 			}
 			return nil
+		}
+		if at, ok := into.(**fakeGoogleTime); ok {
+			joined, err := fakeGooglePatchTime(*at, raw)
+			if err != nil {
+				return err
+			}
+			*at = joined
+			return nil
+		}
+		if attendees, ok := into.(*[]*fakeGoogleAttendee); ok {
+			// a list replaces the one standing whole, no attendee's fields joined to another's
+			*attendees = nil
 		}
 		return json.Unmarshal(raw, into)
 	}

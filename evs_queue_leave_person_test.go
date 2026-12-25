@@ -453,12 +453,44 @@ func TestEvsQueueKeepsAChangeTheIslandsStoreRefusesEachTime(t *testing.T) {
 		t.Fatalf("%d changes are left over, %v", len(records), err)
 	}
 	record := records[0]
-	if record.Failures != 0 {
-		t.Errorf("the store left would count %d failures of the island's", record.Failures)
+	if record.Failures != 0 || record.IslandFailures != 0 {
+		t.Errorf("the store left would count %d failures of the island's, and the next island %d", record.Failures, record.IslandFailures)
 	}
 	if err := device.test.client.writeQueue().checkContent(record.RepoId, record.QueueId, record.Writes[0].Content); err != nil {
 		t.Errorf("what the change that stays holds does not read: %v", err)
 	}
+}
+
+// The store left failed a change as often as a change is tried, with a push of it unanswered, so it waits still. The
+// island's store refuses it once, as a race with what the person writes does: that is the first of its own tries, and the
+// next brings the change.
+func TestEvsQueueCountsTheIslandsRefusalsApart(t *testing.T) {
+	device := newEvsQueueTestIsland(t)
+	change := device.waits(t, "trip/plan.txt", []byte("the plan"))
+	record := device.waitingRecord(t, change)
+	record.Failures = device.test.client.settings.QueueFailureCount
+	if err := device.test.client.writeQueue().keep(record); err != nil {
+		t.Fatal(err)
+	}
+	device.leave(t, device.left)
+	device.start(t)
+	func() {
+		device.server.stateLock.Lock()
+		defer device.server.stateLock.Unlock()
+		device.server.pushRefusals = append(device.server.pushRefusals, &evsTestRefusal{
+			status: http.StatusConflict, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_DIRECTORY_FULL},
+		})
+	}()
+	taken, err := device.test.client.writeQueue().takeLeft(t.Context(), device.own, evsQueueTestNoneGone, func(_ context.Context, repo *evsQueueLeftRepo) error {
+		repo.IslandRepoId = device.world.repoId
+		return nil
+	})
+	if taken || !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_DIRECTORY_FULL) {
+		t.Fatalf("one refusal leaves the queue taken %t, %v", taken, err)
+	}
+	device.take(t, "", 0)
+	device.requireStays(t)
+	device.requireRead(t, "trip/plan.txt", []byte("the plan"))
 }
 
 // A full store refuses nothing for good: a change waits for room on the island past any count of tries, and none stays.

@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -201,5 +202,70 @@ func TestComputeBlockCarryRecordKeepsItsText(t *testing.T) {
 	}
 	if _, err := AclComputeCarryRecord(document, []byte(`{"compute": {}, "grants": []}`)); !errors.Is(err, ErrAclComputeEditInvalid) {
 		t.Errorf("a record that is no record: %v", err)
+	}
+}
+
+// The network's grant for its indexer enclave is set, replaced and taken out in place, every other byte as written,
+// where the document has no block, a block with no support and a support of its own.
+func TestComputeBlockSupportIndexerEdit(t *testing.T) {
+	grant := &AclComputeSupportIndexer{GrantedSeconds: 1_790_000_000, ExpiresSeconds: 1_792_592_000}
+	const entry = `"indexer": {"granted": 1790000000, "expires": 1792592000}`
+	withSupport := strings.Replace(testComputeEditDocument, `    "assurance_floor": "AP",`, `    "support": {"egress": "persons", /* since May */ "logs": false},
+    "assurance_floor": "AP",`, 1)
+	for _, c := range []struct {
+		name     string
+		source   string
+		inserted string
+	}{
+		{name: "no block", source: `{"grants": []}`, inserted: `, "compute": {"support": {` + entry + `}}`},
+		{name: "no support", source: testComputeEditDocument, inserted: ` "support": {` + entry + `},`},
+		{name: "a support of its own", source: withSupport, inserted: `, ` + entry},
+	} {
+		given, err := editSupportIndexer([]byte(c.source), grant)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		block := testComputeBlockParsed(t, string(given))
+		if block.Support == nil || block.Support.Indexer == nil || *block.Support.Indexer != *grant {
+			t.Fatalf("%s: the grant reads %+v in\n%s", c.name, block.Support, given)
+		}
+		if strings.Contains(c.source, "persons") && (block.Support.Egress != "persons" || block.Support.Logs == nil || *block.Support.Logs) {
+			t.Fatalf("%s: the other support settings read %+v", c.name, block.Support)
+		}
+		// nothing but the entry was put in: without white space the edit is the source and the entry
+		bare := func(text string) string { return strings.Join(strings.Fields(text), "") }
+		if !testComputeEditInserted([]byte(bare(c.source)), []byte(bare(string(given))), bare(c.inserted)) &&
+			!testComputeEditInserted([]byte(bare(c.source)), []byte(bare(string(given))), bare(strings.Trim(c.inserted, ", ")+",")) &&
+			!testComputeEditInserted([]byte(bare(c.source)), []byte(bare(string(given))), bare(","+strings.Trim(c.inserted, ", "))) {
+			t.Errorf("%s: the edit changed more than the entry:\n%s", c.name, given)
+		}
+		later := &AclComputeSupportIndexer{GrantedSeconds: 1_791_000_000, ExpiresSeconds: 1_791_604_800}
+		moved, err := editSupportIndexer(given, later)
+		if err != nil || strings.Replace(string(given), "1790000000, \"expires\": 1792592000", "1791000000, \"expires\": 1791604800", 1) != string(moved) {
+			t.Fatalf("%s: moving the grant: %v\n%s", c.name, err, moved)
+		}
+		ended, err := editSupportIndexer(moved, nil)
+		if err != nil || bytes.Contains(ended, []byte("indexer")) {
+			t.Fatalf("%s: ending the grant: %v\n%s", c.name, err, ended)
+		}
+		if again, err := editSupportIndexer(ended, nil); err != nil || !bytes.Equal(again, ended) {
+			t.Fatalf("%s: ending it again: %v\n%s", c.name, err, again)
+		}
+	}
+	record, err := editSupportIndexer(nil, grant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if block, err := ParseAclComputeRecord(record); err != nil || block.Support == nil || block.Support.Indexer == nil || *block.Support.Indexer != *grant {
+		t.Fatalf("the block-alone record %s: %v", record, err)
+	}
+	if none, err := editSupportIndexer(nil, nil); err != nil || len(none) != 0 {
+		t.Fatalf("ending nothing wrote %q, %v", none, err)
+	}
+	// a grant every reader refuses is never written
+	for _, refused := range []*AclComputeSupportIndexer{{}, {GrantedSeconds: 10}, {GrantedSeconds: 10, ExpiresSeconds: 10}, {GrantedSeconds: -1, ExpiresSeconds: 10}} {
+		if edited, err := editSupportIndexer([]byte(testComputeEditDocument), refused); !errors.Is(err, ErrAclComputeEditInvalid) {
+			t.Errorf("a grant from %d to %d was written: %s, %v", refused.GrantedSeconds, refused.ExpiresSeconds, edited, err)
+		}
 	}
 }

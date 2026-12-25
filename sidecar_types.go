@@ -120,6 +120,8 @@ type Sidecar struct {
 	apiRemovalRetry sidecarRetryLoop
 	// The statements a post left pending, retried one loop at a time (identity_pending.go).
 	pendingStatementRetry sidecarRetryLoop
+	// The binding that a start did not finish, tried again by one loop at a time (identity_binding_retry.go).
+	pendingBindingRetry sidecarRetryLoop
 	// A code-only recovery's seams and its one-at-a-time lock (identity_recover.go).
 	recoveries sidecarRecoveries
 	// §5.9's search state, the index cache and §5.4's search seams (sidecar_search.go), made on first use. Held as any,
@@ -185,6 +187,9 @@ type Sidecar struct {
 	ephemeralClose string
 	// this device's own client once api removed it on its signed sign-out (identity_remove_api.go)
 	removedClientId *Id
+	// A logout installed the client's token itself, no client running, and the run loop starts none until it ended: one
+	// that fails to start takes the token away again (identity_logout.go).
+	signingOut bool
 	// The network this sidecar is enrolled in: the host store's, or the one Enroll recorded. Nil before.
 	networkId *Id
 	// The client generation running, which only the run loop starts and ends. Nil when none runs.
@@ -859,8 +864,8 @@ type SidecarEvent struct {
 	HeadAlarm SidecarHeadAlarm
 	// head_alarm: this device's pin and the peer's or api's, as §6.5 encodes them (AuthPin, GroupHead,
 	// GenHead or RefHead), or for a push topic's rollback the TopicVersion held and the one offered, as protobuf bytes;
-	// recovery_rebind at a void: the AuthPins at which keychain.wrap was sealed to the voided binding and
-	// re-sealed (§5.9); ct_alarm: [0], the leaf's SHA-256.
+	// recovery_rebind at a void and at a compromise rebind: the AuthPins at which keychain.wrap was sealed to the binding
+	// that went and re-sealed (§5.9), none where it never was; ct_alarm: [0], the leaf's SHA-256.
 	Evidence [2][]byte
 	// erasure: its id, state and what is left (§11.12, §11.13's wait).
 	Erasure *SidecarErasure

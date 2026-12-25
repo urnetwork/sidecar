@@ -22,15 +22,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// The fixtures' certificates, by their place in certspotter.json: the zone's certificate, which crt.sh also lists as a
-// precertificate; a second for the same names on another key; the custom host's; and one past its validity.
-const (
-	tlsCtTestZoneCertificate = iota
-	tlsCtTestSecondCertificate
-	tlsCtTestCustomCertificate
-	tlsCtTestExpiredCertificate
-)
-
 // Identity keys and when each was first pinned, as a test sets them.
 type tlsCtTestIdentities struct {
 	stateLock sync.Mutex
