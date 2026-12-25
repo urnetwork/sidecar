@@ -30,7 +30,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 )
 
 // What a store removal needs beside the whole move.
@@ -40,14 +39,16 @@ type StorageMigrationRemoval struct {
 	// errStorageRemovalGivenUp where a person named this device again since.
 	Name func(ctx context.Context, destination StorageStoreRef, naming StorageRemovalNaming, signs func(nonce []byte) error) (uint64, error)
 	// Leaves every other device, retires the designation and has this device's clients use the store as its island, from
-	// any point it stopped at. errStorageRemovalGivenUp where another designation than namedAt's stands.
-	Keep func(ctx context.Context, destination StorageStoreRef, namedAt uint64) error
+	// any point it stopped at. errStorageRemovalGivenUp where another designation than naming's stands.
+	Keep func(ctx context.Context, destination StorageStoreRef, naming StorageRemovalNaming) error
 }
 
 // How the log names the device a store removal keeps the store at, which tells the removal's own word from a person's.
 type StorageRemovalNaming struct {
 	// The position of the store indexer's designation that stood as the removal was asked for.
 	ProposedAt uint64
+	// The log's position then, 0 in a record of an older build: no designation up to it is a word since.
+	ProposedThrough uint64
 	// The position of the designation the removal goes on, 0 while none is recorded.
 	NamedAt uint64
 	// The nonce of the designation the removal signed, nil for none.
@@ -76,15 +77,31 @@ func (self *StorageRemovalNaming) at(state *ConfigState, keeperId Id) (uint64, e
 		return indexer.At, nil
 	case indexer.SidecarId == keeperId:
 		return 0, errStorageRemovalGivenUp
-	case self.NamedAt != 0 || self.ProposedAt < indexer.At:
+	case self.NamedAt != 0 || self.ProposedAt < indexer.At || self.namedSince(state, keeperId):
 		return 0, errStorageWholeNotNamed
 	}
 	return 0, nil
 }
 
+// Whether state holds a naming of another device than keeperId as the store's holder since the removal was asked for, or
+// since it named keeperId. A naming and the end of the designation before it land one after the other, and until the
+// second the older one still is the store indexer. One from before is no word since: two devices that each named a holder
+// at once leave a second designation, which stands until somebody names a holder again.
+func (self *StorageRemovalNaming) namedSince(state *ConfigState, keeperId Id) bool {
+	through := max(self.ProposedAt, self.ProposedThrough, self.NamedAt)
+	for _, indexer := range state.Indexers() {
+		if indexer.Store && indexer.SidecarId != keeperId && through < indexer.At {
+			return true
+		}
+	}
+	return false
+}
+
 // How the log names the device migration, a removal, keeps the store at.
 func (self *SidecarMigration) storeNaming() StorageRemovalNaming {
-	return StorageRemovalNaming{ProposedAt: self.StoreProposedAt, NamedAt: self.StoreNamedAt, Nonce: self.StoreNamingNonce}
+	return StorageRemovalNaming{
+		ProposedAt: self.StoreProposedAt, ProposedThrough: self.StoreProposedThrough, NamedAt: self.StoreNamedAt, Nonce: self.StoreNamingNonce,
+	}
 }
 
 // Whether the removal's start came as far as its naming of the device.
@@ -156,7 +173,7 @@ func (self *storageMigrationRun) keepRemoval(ctx context.Context) error {
 	if err := self.barrier(ctx, StorageMigrateBarrierKeep, Id{}); err != nil {
 		return err
 	}
-	err := self.engine.args.Removal.Keep(ctx, *migration.Destination, migration.StoreNamedAt)
+	err := self.engine.args.Removal.Keep(ctx, *migration.Destination, migration.storeNaming())
 	if errors.Is(err, errStorageRemovalGivenUp) {
 		migration.becomeMove()
 		return nil
@@ -166,14 +183,6 @@ func (self *storageMigrationRun) keepRemoval(ctx context.Context) error {
 		return errors.Join(errStorageMigrateRetryPending, err)
 	}
 	return err
-}
-
-// Whether state holds a naming of a store indexer newer than the one at namedAt. A naming and the end of the designation
-// before it land one after the other, and until the second the older one still is the store indexer.
-func storeNamedSince(state *ConfigState, namedAt uint64) bool {
-	return slices.ContainsFunc(state.Indexers(), func(indexer ConfigIndexer) bool {
-		return indexer.Store && namedAt < indexer.At
-	})
 }
 
 // Whether indexer, which names the device this removal keeps the store at, is a person's word since the removal began.
@@ -188,7 +197,7 @@ func (self *SidecarMigration) becomeMove() {
 	for i := range self.Destinations {
 		self.Destinations[i].Mode = StorageModeNetwork
 	}
-	self.Leaves, self.StoreProposedAt, self.StoreNamedAt, self.StoreNamingNonce = nil, 0, 0, nil
+	self.Leaves, self.StoreProposedAt, self.StoreProposedThrough, self.StoreNamedAt, self.StoreNamingNonce = nil, 0, 0, 0, nil
 }
 
 // What a store removal does, in the words every surface shows before its start (DESIGN-UI ST15): what moves and where,

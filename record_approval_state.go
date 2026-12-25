@@ -403,6 +403,9 @@ type approvalIndexed struct {
 	// whether the decisions kept for it lacked an approver its rule asks for as they were last counted
 	// (ApprovalInbox.noteLacking), so its log is still asked
 	lacking bool
+	// how many approvals counted for nothing when the approvers' devices were last told that it waits for them again,
+	// zero since it lacked none (ApprovalInbox.askAgain)
+	askedAgainCount int
 	// whether a Cancel row is kept for it
 	cancelled bool
 }
@@ -1023,6 +1026,7 @@ func (self *ApprovalInbox) pollOne(ctx context.Context, approvalId Id) error {
 				self.noteLogCancelled(approvalId)
 				return nil
 			}
+			self.askAgain(approvalId, len(decisions))
 		}
 		// the approvers still asked may answer where this device does not read
 		return self.pollActivation(ctx, approvalId)

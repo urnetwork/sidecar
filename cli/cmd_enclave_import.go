@@ -12,11 +12,11 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-// urEnclaveImportDriver makes the driver of an import's harness from the running daemon. Nil until this release has
+// Makes the driver of an import's harness from the running daemon. Nil until this release has
 // one, and a room without one refuses every setup and restore.
 var urEnclaveImportDriver func(boot *urEnclaveBootState) (sidecar.ProgramImportDriver, error)
 
-// startUrEnclaveImport hosts the room and answers it as the service the daemon watches: the room ends with its
+// Hosts the room and answers it as the service the daemon watches: the room ends with its
 // container, and the enclave with the room. start starts the agents' container with its socket and Harness.
 func startUrEnclaveImport(ctx context.Context, boot *urEnclaveBootState, binding *sidecar.EnclaveSshBinding, enclaveId sidecar.Id, incarnation uint64, input *sidecar.EnclaveInputWatch,
 	start func(ctx context.Context) (*sidecar.EnclaveContainer, *sidecar.EnclaveDaemonService, error)) (*sidecar.EnclaveDaemonService, error) {

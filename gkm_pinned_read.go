@@ -46,13 +46,14 @@ func (self *GkmApi) PinnedEpochs(ctx context.Context, repoId Id, groupId Id, aft
 	return self.epochs(ctx, scopes, path, false)
 }
 
-// GET /gkm/repos/<id>/drop-key?since=&pinned=1: DropKeys, answered over a repo held whole alone.
+// GET /gkm/repos/<id>/drop-key?since=&first=1&pinned=1: DropKeysFrom, answered over a repo held whole alone. The pin is
+// the first after since, and an answer of the newest alone would lack it once more than a page stands past it.
 func (self *GkmApi) PinnedDropKeys(ctx context.Context, repoId Id, since uint64) (*protocol.GkmGenerationsReply, error) {
 	scopes, err := self.scopesFor(&repoId, GkmScopeRoleDeposit)
 	if err != nil {
 		return nil, err
 	}
-	path := "/gkm/repos/" + gkmUrlId(repoId) + "/drop-key?since=" + strconv.FormatUint(since, 10) + gkmPinnedReadQuery
+	path := "/gkm/repos/" + gkmUrlId(repoId) + "/drop-key?since=" + strconv.FormatUint(since, 10) + gkmDropKeyFirstQuery + gkmPinnedReadQuery
 	return self.dropKeys(ctx, scopes, path, false)
 }
 

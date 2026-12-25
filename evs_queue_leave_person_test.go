@@ -221,3 +221,104 @@ func TestEvsQueueDeliversWhatFollowedAChangeTheIslandTook(t *testing.T) {
 		t.Errorf("the change after one made on version %d ended %s %s", base, entry.State, entry.Code)
 	}
 }
+
+// A removal made after a change that stays, stays with it, of the file or of the directory it is in: should the store left
+// take the device back, it would get the older text with nothing to remove it again, and a file the person deleted would
+// come back. A removal that follows no such change has nothing left to do.
+func TestEvsQueueKeepsARemovalMadeAfterAChangeThatStays(t *testing.T) {
+	device := newEvsQueueTestIsland(t)
+	stays := []Id{
+		device.waits(t, "notes.txt", []byte("the older line")), device.waits(t, "notes.txt", nil),
+		device.waits(t, "trip/plan.txt", []byte("the older plan")), device.waits(t, "trip", nil),
+	}
+	done := device.waits(t, "hers.txt", nil)
+	device.leave(t, device.left)
+	device.start(t)
+	for _, path := range []string{"notes.txt", "trip/plan.txt", "hers.txt"} {
+		device.commit(t, path, []byte("the person's own"))
+	}
+	device.take(t, "", 0)
+	for _, path := range []string{"notes.txt", "trip/plan.txt", "hers.txt"} {
+		device.requireRead(t, path, []byte("the person's own"))
+	}
+	device.requireStays(t, stays...)
+	if entry := device.entry(t, done); entry.State != EvsQueueCommitted {
+		t.Errorf("a removal of what the island holds as the person wrote it ended %s %s", entry.State, entry.Code)
+	}
+}
+
+// A change stays for what the person wrote on one island. The store left takes the device back, is away again before the
+// change lands there, and leaves once more: the island the device goes to now holds nothing of the person's, so the change
+// goes onto it as every other does.
+func TestEvsQueueBringsOntoTheNextIslandWhatStayedForTheLast(t *testing.T) {
+	device := newEvsQueueTestIsland(t)
+	stays := device.waits(t, "notes.txt", []byte("the older line"))
+	device.leave(t, device.left)
+	device.start(t)
+	device.commit(t, "notes.txt", []byte("the person's own"))
+	device.take(t, "", 0)
+	device.requireStays(t, stays)
+
+	device.hold(t)
+	for range 2 {
+		// again after a stop
+		device.leave(t, device.left)
+	}
+	device.start(t)
+	state := &SidecarStorageState{Mode: string(StorageModeIsland)}
+	if device.test.client.fillQueueStatus(state); state.Queued != 1 || state.Left != 0 {
+		t.Errorf("once the store left again %d changes are on their way and %d stay", state.Queued, state.Left)
+	}
+}
+
+// A second store leaves the device before everything made for the first came onto the island, and more waits for it as well.
+// The island the device goes to now takes the changes of both, what stayed for the person's on the island before among
+// them, the first store's first.
+func TestEvsQueueBringsTheChangesOfTwoStoresOntoTheNextIsland(t *testing.T) {
+	device := newEvsQueueTestIsland(t)
+	stayed := device.waits(t, "notes.txt", []byte("the older line"))
+	first := device.waits(t, "draft.txt", []byte("a draft for the first"))
+	device.leave(t, device.left)
+	device.start(t)
+	device.commit(t, "notes.txt", []byte("the person's own"))
+	device.take(t, "left.apply", 2)
+
+	joined := [32]byte{5}
+	device.holder.genesis = joined
+	device.hold(t)
+	second := device.waits(t, "plan.txt", []byte("a plan for the second"))
+	for range 2 {
+		// again after a stop
+		device.leave(t, joined)
+	}
+	device.own = [32]byte{6}
+	device.start(t)
+	queue := device.test.client.writeQueue()
+	store, err := queue.store()
+	if err != nil {
+		t.Fatal(err)
+	}
+	left, err := evsCacheReadJson[evsQueueLeft](store, evsQueueLeftName)
+	if err != nil || left == nil || len(left.Repos) != 2 {
+		t.Fatalf("the note is %+v, %v", left, err)
+	}
+	for i, genesis := range [][32]byte{device.left, joined} {
+		if repo := left.Repos[i]; left.genesisOf(repo) != genesis || repo.Name != "notes" || repo.Begun || repo.Made {
+			t.Errorf("the repo of store %d is noted as %+v", i, repo)
+		}
+	}
+	state := &SidecarStorageState{Mode: string(StorageModeIsland)}
+	if device.test.client.fillQueueStatus(state); state.Queued != 3 || state.Left != 0 {
+		t.Errorf("%d changes are on their way and %d stay", state.Queued, state.Left)
+	}
+	device.take(t, "", 0)
+	for _, change := range []Id{first, second} {
+		if entry := device.entry(t, change); entry.State != EvsQueueCommitted {
+			t.Errorf("change %s ended %+v", change, entry)
+		}
+	}
+	device.requireRead(t, "draft.txt", []byte("a draft for the first"))
+	device.requireRead(t, "plan.txt", []byte("a plan for the second"))
+	// the one world stands in for both islands, so the person's line is on this one too
+	device.requireStays(t, stayed)
+}

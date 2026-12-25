@@ -14,6 +14,8 @@
 //	           add budgets the broker alone counts, across devices. An agents' enclave's calls are its sponsor's spend
 //	           (§9.4), so its sponsor's rows bind them too, but for a per subject one, which is each device's own
 //	run        a Harness's or a gateway grant's budget for its run, which its holder passes
+//	grant      a gateway grant's by UTC day and month (§8.6): its own amount, and never more than its agent's budget of
+//	           that period, which is the grant's where it names no amount. The device's alone; the broker holds the agent's
 //	raises     an approved kind-21 raise lifts the one budget it names, for its period, until its expiry (§7.4, §8.6)
 //
 // ClampGrant holds a gateway grant's or a Harness agent's budget to the default for its agent unless an approved
@@ -79,6 +81,8 @@ const (
 	ComputeBudgetNameNetwork = "network"
 	// A Harness's or a gateway grant's run.
 	ComputeBudgetNameRun = "run"
+	// A gateway grant's, over the calls made under it.
+	ComputeBudgetNameGrant = "grant"
 )
 
 // One budget that caps a call.
@@ -107,6 +111,18 @@ type ComputeBudgetRun struct {
 	CapNanoUsd uint64
 }
 
+// A gateway grant's budget, as the device's store holds it.
+type ComputeBudgetGrant struct {
+	Id Id
+	// The agent whose budget the grant's calls spend too.
+	AgentId Id
+	// The harness and the agent label it was made for, as a person reads them.
+	Name string
+	// Its own amounts, 0 for its agent's budget.
+	DayNanoUsd   uint64
+	MonthNanoUsd uint64
+}
+
 // An approved kind-21 raise in force: the budget it lifts, by name, subject and period, to CapNanoUsd until NotAfter.
 type ComputeBudgetRaise struct {
 	Name       string
@@ -131,6 +147,8 @@ type ComputeBudgetCall struct {
 	Policy []*protocol.AclComputeBudgetRow
 	// The run's budget, nil for none.
 	Run *ComputeBudgetRun
+	// The gateway grant the call is made under, nil for none.
+	Grant *ComputeBudgetGrant
 	// Approved kind-21 raises, in force or not: those past their expiry lift nothing.
 	Raises []*ComputeBudgetRaise
 }
@@ -210,6 +228,30 @@ func ComputeBudgetsFor(call *ComputeBudgetCall, settings *BudgetSettings, now ti
 				now.Before(raise.NotAfter) && budget.CapNanoUsd < raise.CapNanoUsd {
 				budget.CapNanoUsd, budget.RaisedUntil = raise.CapNanoUsd, raise.NotAfter
 			}
+		}
+	}
+	if call.Grant != nil {
+		// after its agent's own, so a call past both is refused in the agent's name, which a raise lifts
+		budgets = append(budgets, call.Grant.budgets(budgets)...)
+	}
+	return budgets
+}
+
+// The grant's budgets beside held, those of the call it is made for, its agent's among them, raised already.
+func (self *ComputeBudgetGrant) budgets(held []*ComputeBudget) []*ComputeBudget {
+	budgets := []*ComputeBudget{}
+	for _, item := range []struct {
+		period     ComputeBudgetPeriod
+		capNanoUsd uint64
+	}{{period: ComputeBudgetPeriodDay, capNanoUsd: self.DayNanoUsd}, {period: ComputeBudgetPeriodMonth, capNanoUsd: self.MonthNanoUsd}} {
+		budget := &ComputeBudget{Name: ComputeBudgetNameGrant, SubjectId: self.Id, Period: item.period, CapNanoUsd: item.capNanoUsd, DeviceCounts: true}
+		for _, agent := range held {
+			if agent.Name == ComputeBudgetNameAgent && agent.Period == item.period && (budget.CapNanoUsd == 0 || agent.CapNanoUsd < budget.CapNanoUsd) {
+				budget.CapNanoUsd, budget.RaisedUntil = agent.CapNanoUsd, agent.RaisedUntil
+			}
+		}
+		if budget.CapNanoUsd != 0 {
+			budgets = append(budgets, budget)
 		}
 	}
 	return budgets

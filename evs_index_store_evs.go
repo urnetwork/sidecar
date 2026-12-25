@@ -671,12 +671,12 @@ func (self *indexEvsStore) Progress(ctx context.Context, erasureId Id) (*indexEr
 	progress.completionKey, _ = evsCompletionKeyOf(erasures, erasureId, func(erased *EvsErasure) (Id, []*EvsErasedKey) {
 		return erased.ErasureId, erased.Keys
 	})
-	progress.parts = indexEraseParts(erasures, erasureId, func(erased *EvsErasure) (Id, bool, int64) {
+	progress.parts = indexEraseParts(erasures, erasureId, func(erased *EvsErasure) (Id, bool, bool, int64) {
 		id, complete, applies := erased.completionState()
 		if !applies {
-			return Id{}, false, 0
+			return Id{}, false, false, 0
 		}
-		return id, complete, erased.Time.UnixMilli()
+		return id, complete, 0 < len(erased.Note), erased.Time.UnixMilli()
 	})
 	for _, closure := range closures {
 		if closure.ErasureId == erasureId {
