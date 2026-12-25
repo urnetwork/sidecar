@@ -2,6 +2,8 @@
 
 package sidecar_test
 
+// The record entries a device that left writes out.
+
 import (
 	"bytes"
 	"encoding/json"

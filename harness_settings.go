@@ -227,6 +227,10 @@ type HarnessSettings struct {
 	// (RecordBodySettings.SessionItemByteCount), so the summary's entry journals within it beside its fence.
 	// Non-positive refuses every summary.
 	ContextEditSummaryByteCount int
+	// The most replaced entries that the first entry of a compaction's or an edit's branch lists each: 512, about a third
+	// of the session record's item (RecordBodySettings.SessionItemByteCount). It names more of them as one text, which the
+	// journal can set apart.
+	ContextEditTargetCount int
 	// Bytes counted as one token where the Harness estimates a text's tokens itself (a schema, the skill, a message
 	// before a provider has counted it): 4, Pi's chars/4 estimate. Below 1 counts each byte a token.
 	TokenEstimateByteCount int
@@ -532,6 +536,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		ContextEditIdCount:          64,
 		ContextEditIdByteCount:      128,
 		ContextEditSummaryByteCount: 8 * 1024,
+		ContextEditTargetCount:      512,
 
 		TokenEstimateByteCount:  4,
 		ToolCallSlowAfter:       10 * time.Second,

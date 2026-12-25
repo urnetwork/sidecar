@@ -2,6 +2,8 @@
 
 package sidecar
 
+// Which files another device's pushes touched since a device's last look (evs_touched.go).
+
 import (
 	"context"
 	"testing"

@@ -2,6 +2,8 @@
 
 package sidecar_test
 
+// The turn a crossing's card counts up to.
+
 import (
 	"context"
 	"testing"

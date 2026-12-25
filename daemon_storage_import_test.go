@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The daemon's storage import: how long it runs, and what it holds up meanwhile.
+
 import (
 	"context"
 	"encoding/json"

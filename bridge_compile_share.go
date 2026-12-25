@@ -84,7 +84,7 @@ func (self *bridgeCompiler) hostedShares() ([]*bridge.BridgeRuleShare, []*bridge
 				Index:         target.GetIndex(),
 				AliasHostBits: alias.GetAliasHostBits(),
 				Length:        alias.GetLength(),
-				Target:        bridgeCompileClonePrefix(target.GetPrefix()),
+				Target:        self.shareTarget(target.GetPrefix()),
 				Protocol:      target.GetProtocol(),
 				Ports:         bridgeCompileClonePorts(target.GetPorts()),
 			})
@@ -96,6 +96,18 @@ func (self *bridgeCompiler) hostedShares() ([]*bridge.BridgeRuleShare, []*bridge
 		keys = append(keys, &bridge.BridgeShareKey{ShareId: shareId.Bytes(), KeySha256: bytes.Clone(grant.GetShareKeySha256())})
 	}
 	return shares, keys
+}
+
+// What a shared target's flows reach here: its prefix as the share's tables sealed it, but a /32 of the network's block,
+// this host's address when it was shared, reads as the address this host holds now, so a share stands through a move
+// (§17.4's Role ranges), as BridgeLedger.MapMatch reads a map. Only where the network turned moves on.
+func (self *bridgeCompiler) shareTarget(prefix *bridge.BridgeIpv4Prefix) *bridge.BridgeIpv4Prefix {
+	hostBits, held := prefix.GetAddress()&0xffff, self.ledger.Address(self.self)
+	if prefix.GetLength() != 32 || held == nil || held.HostBits == hostBits || !self.state.AuthFeatureOn(AuthFeatureAddressMoves) ||
+		!self.inBlocks(prefix.GetAddress()) || self.ledger.upperRangeHolding(hostBits, hostBits) != nil {
+		return bridgeCompileClonePrefix(prefix)
+	}
+	return &bridge.BridgeIpv4Prefix{Address: bridgeCompileInBlock(self.blocks[0], held.HostBits), Length: 32}
 }
 
 // The share's row among the local tables, nil for none.

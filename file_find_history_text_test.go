@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A find over the text of sessions this device has not opened.
+
 import (
 	"crypto/sha256"
 	"slices"
@@ -60,8 +62,8 @@ func testFileHistoryWords(t *testing.T, history *fileHistory) string {
 	return strings.Join(words, ", ")
 }
 
-// A find looks in the words of a session no one opened on this device, whose text is filed apart from its entry. It
-// used to find a session only by what its tool calls named (FILE-4). The next find fetches none of it again.
+// A find looks in the words of a session no one opened on this device, whose text is filed apart from its entry, and
+// not only in what its tool calls named (FILE-4). The next find fetches none of it again.
 func TestFileHistoryHoldsUnopenedSessions(t *testing.T) {
 	host, streams := testUnopenedSessions(t)
 	for range 2 {

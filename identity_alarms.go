@@ -376,7 +376,7 @@ func sidecarReadAlarmFacts(authority SidecarAuthority, identity *SidecarIdentity
 		}
 		admittedId, err := IdFromBytes(admit.GetSidecarId())
 		admittedMemberId, memberErr := IdFromBytes(admit.GetMemberId())
-		if err != nil || memberErr != nil || admittedMemberId != facts.memberId || admittedId == identity.SidecarId {
+		if err != nil || memberErr != nil || admittedMemberId != facts.memberId || admittedId == identity.SidecarId || entry.admitsReversed(admittedId) {
 			continue
 		}
 		devices := slices.DeleteFunc(authority.MemberDevices(facts.memberId), func(device *AclSidecar) bool {

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// Which incarnation a member's device takes for the network's indexer (enclave_indexer_verify.go).
+
 import (
 	"bytes"
 	"context"

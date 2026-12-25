@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The statement that shares a repo, by its kind (evs_repo_share.go).
+
 import (
 	"context"
 	"errors"
