@@ -2416,20 +2416,25 @@ file      a person erases one file, standing or removed, of a general repo's sha
           EvsSettings.FileEraseRetryInterval (10 min) later, doubling to 6 h. A try goes on only where the act would be
           let through now and the path is still removed at the version confirmed. Where the file was written again, the
           repo is locked or the device administers it no more, the erasure is held and shown stalled, no later right
-          resuming it, until a later erasure of the path, any device's, has taken its versions; and where the removal
-          never committed nothing is done. Until then only that device can list it, and erasing the path again
-          finishes it from any admin's. A file
-          written again holds back only content that still stands: once the erasure's ERASE committed, a try names
-          the ERASE's keys to evs again, which finishes any slot the commit left unwritten, then rewrites the index
-          files that hold the erased versions, leaves the new file as it is, and ends the erasure, as it does where a
-          directory took the path or the new file was erased since, whose own ERASE leaves out the keys an earlier
-          erasure's named, so that each keeps one its completion can name. Where every key was named again all the
-          same, by a try that finished a slot, by an older build's erasure of the path or by two devices at once, its
-          completion names one that no completion has named since. A lock or a lost right puts such a try off for as
-          long as it lasts, and a device that erases the path takes up an earlier erasure of it that evs lists
-          unfinished, so that one ends though the device that began it is gone. A removed file whose versions wait
-          for their drop opens until then, so erasing it drops them at once. The ERASE's erasure_note, and the
-          DROP's, the one DROP that carries one, name in sealed metadata the ref, that
+          resuming it, until a later erasure of the path, any device's, has taken its versions, which its device looks
+          for at least every 6 h, whether it may still erase there or not; and where the removal never committed
+          nothing is done. Until then only that device can list it, and erasing the path again finishes it from any
+          admin's. A file written again holds back only content that still stands: once the erasure's ERASE committed,
+          a try names the keys of each ERASE of it, those of its index files' old versions too, to evs again, which
+          finishes any slot a commit left unwritten, then rewrites the index files that hold the erased versions,
+          leaves the new file as it is, and ends the erasure, as it does where a directory took the path or the new
+          file was erased since, whose own ERASE leaves out the keys an earlier erasure's named, so that each keeps one
+          its completion can name. Where every key was named again all the same, by a try that finished a slot, by an
+          older build's erasure of the path or by two devices at once, its completion names one that no completion has
+          named since. A lock or a lost right puts such a try off for as long as it lasts, or until another device
+          ended the erasure. A device that erases the path takes up each earlier erasure of it that evs lists
+          unfinished, and so does one that may erase there and lists the repo's erasures for a person, once an erasure
+          has had no ERASE for 25 h: each ends though the device that began it is gone, and no file made at the path
+          since need be erased for it. An erasure whose content something else deleted with its keys, a versionless
+          file's purge or a drop's job, commits no ERASE, and is over once its index is rewritten; a slot missing under
+          a version that stands ends none, since a re-seed may bring it back. A removed file whose versions wait for
+          their drop opens until then, so erasing it drops them at once. The ERASE's erasure_note, and the DROP's, the
+          one DROP that carries one, name in sealed metadata the ref, that
           version, the removal's ref version and the path, by which every reader lists the erasure with the drop's
           state: rewriting until evs reports the drop done, stalled where a lock refused it; a DROP whose note names a
           path its lineages do not is listed as no erasure. What the path no longer names is not erased with it: a life
@@ -5257,7 +5262,10 @@ cut       an erasure's first push on the index's ref (the entry's own, or ur/ind
           push but a CLOSURE built before it is refused and rebuilt without them (commit path's epoch row); readers
           mask each listed document, at or below its version, from the CUT on, a run card being listed through the
           epoch its CUT names, so at every version of that epoch or an older one (owner decision 459); a set
-          version from a signer who may not erase its documents is ignored and alarms (the directory, §16.11); a
+          version from a signer who may not erase its documents is ignored and alarms (the directory, §16.11), the
+          signer of a CUT judged at its push's own auth pin, one pinned before the device's window taken unjudged as
+          every such statement is (11.9's judged row), so a set goes on counting once the admin who signed it has
+          gone, and another admin's erasures and the ref's index go on over it; a
           CUT that lists documents again for an erasure already complete, a late copy's or the directory's
           30-day sweep's later-signed card's, has its call's rewrite list again (erase, below; owner decision 673),
           a rewrite that finds the erasure dropped from the set since, by another erasure's CUT, saying so, and
