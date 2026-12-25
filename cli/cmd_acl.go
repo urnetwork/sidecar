@@ -423,7 +423,13 @@ func runUrAclPush(ctx context.Context, cli *urCli, network string, path string) 
 				return errors.New("the daemon requested a member the policy does not name")
 			}
 		}
-		params.Members, err = cli.aclMemberProposals(ctx, plan.NeedMembers)
+		// a directory read from another network would put its people's ids in this one's policy
+		directory, err := cli.adminNetwork(ctx, network, true)
+		if err != nil {
+			return fmt.Errorf("nothing saved: %w", err)
+		}
+		params.Network = directory.networkId.String()
+		params.Members, err = cli.aclMemberProposals(ctx, directory, plan.NeedMembers)
 		if err != nil {
 			return err
 		}
@@ -465,8 +471,8 @@ func runUrAclPush(ctx context.Context, cli *urCli, network string, path string) 
 // no page read yet and api says more follow, up to the settings' AclMemberPageCount. A page must hold only members past
 // the one it reads after, in member_id order, so a directory that answers a page again or out of order is refused
 // rather than read forever. Only the policy's named, admitted candidates cross the local control socket. The writer
-// independently checks each id against the signed state.
-func (self *urCli) aclMemberProposals(ctx context.Context, emails []string) (map[string]sidecar.Id, error) {
+// independently checks each id against the signed state. Each sign-in must be for network, the one the policy is of.
+func (self *urCli) aclMemberProposals(ctx context.Context, network *urAdminNetwork, emails []string) (map[string]sidecar.Id, error) {
 	wanted := make(map[string]bool, len(emails))
 	for _, email := range emails {
 		wanted[email] = true
@@ -500,7 +506,7 @@ func (self *urCli) aclMemberProposals(ctx context.Context, emails []string) (map
 			} `json:"members"`
 			More bool `json:"more"`
 		}
-		if err := urAdminRun(ctx, self, nil, command, &roster); err != nil {
+		if err := urAdminRunOn(ctx, self, nil, command, network, &roster); err != nil {
 			return nil, err
 		}
 		for _, row := range roster.Members {

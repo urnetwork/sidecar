@@ -30,7 +30,8 @@
 // replaces the shard's sums for the night there, but only when every run of the chain counted every repo it listed
 // with no read failing. The night's closing job, which the start queues last, writes each network's count once every
 // shard of every metadata cluster this process holds has reported, which for taskworker is every one
-// (nightly_sums.go). No run of the pass writes a count.
+// (nightly_sums.go). No run of the pass writes a count. A held store keeps no network's count, its cap counting its own
+// files each night (storage_cap.go; D-QUOTA-3), so its nights sum nothing and close nothing (NoStoredCounts).
 //
 // Safe for concurrent use: each Run holds its own state, and one run per cluster and shard is the job's once key.
 
@@ -163,6 +164,10 @@ type NightlyPassDeps struct {
 	Collector *MarkerCollectorSettings
 	// See OrphanGcDeps.
 	SegmentClusterBusy func(ctx context.Context, clusterId string) bool
+	// No network's stored count is kept here, as in a held store, whose cap counts its own files: the nightly start's
+	// shards write no sums and no closing job waits for them. One would raise an alarm for a count nobody lost each
+	// time a device slept, or its app stayed closed, past the 48 h that the night's sums live.
+	NoStoredCounts bool
 	// Alarms and what a run did. nil discards.
 	Log sidecar.Logger
 	// a test's: called at each barrier, an error stopping the run there as a kill would
@@ -659,7 +664,8 @@ func EvsNightlyStartTaskRequest(runAt time.Time) *sidecar.TaskRequest {
 
 // One run of evs.nightly. With no args it is the nightly start: it queues itself an interval on, then each shard of
 // each metadata cluster now, carrying the night, the start's own time, and last the night's closing job, so a start
-// that fails partway leaves no closing job waiting on a shard it never queued. With a shard's args it is that
+// that fails partway leaves no closing job waiting on a shard it never queued. Where no stored count is kept
+// (NoStoredCounts) it queues no closing job, and its shards report nothing. With a shard's args it is that
 // shard's run, which queues itself again from the key it reached when it stopped at its bound, and replaces the
 // shard's sums for the night once its chain has listed the shard whole. The result is nil for the start.
 func RunNightlyPass(ctx context.Context, host *sidecar.ServiceHost, deps *NightlyPassDeps, args []byte) (*NightlyResult, error) {
@@ -686,7 +692,7 @@ func RunNightlyPass(ctx context.Context, host *sidecar.ServiceHost, deps *Nightl
 				return nil, fmt.Errorf("%w: a metadata cluster id %q that no args can carry", ErrNightlyPassSettings, clusterId)
 			}
 			for _, shard := range pass.settings.Shards() {
-				shardArgs := &EvsNightlyShardArgs{ClusterId: clusterId, Shard: shard, Night: night, Whole: true}
+				shardArgs := &EvsNightlyShardArgs{ClusterId: clusterId, Shard: shard, Night: night, Whole: !pass.deps.NoStoredCounts}
 				if err := host.Tasks.Schedule(ctx, EvsNightlyTaskRequest(shardArgs, now, pass.settings)); err != nil {
 					return nil, err
 				}
@@ -694,7 +700,7 @@ func RunNightlyPass(ctx context.Context, host *sidecar.ServiceHost, deps *Nightl
 			}
 		}
 		// a closing job with no shard to wait on would write zero for every network that holds a count
-		if 0 < len(shardFields) {
+		if 0 < len(shardFields) && !pass.deps.NoStoredCounts {
 			closeArgs := &EvsNightlyCloseArgs{Night: night, ShardFields: shardFields}
 			request := EvsNightlyCloseTaskRequest(closeArgs, now.Add(pass.settings.NightlyCloseRetryInterval), pass.settings)
 			if err := host.Tasks.Schedule(ctx, request); err != nil {

@@ -366,7 +366,7 @@ func runUrEnclaveLaunch(ctx context.Context, cli *urCli, options docopt.Opts) er
 		return cli.awaitDaemon(ctx, urEnclaveLaunchMethod, params, true, reply)
 	}
 	if review.NeedsKey {
-		err = urEnclaveLaunchWithKey(ctx, cli, options, params.Network, review.EnclaveId, launch)
+		err = urEnclaveLaunchWithKey(ctx, cli, options, params.Network, review.NetworkId, review.EnclaveId, launch)
 	} else {
 		err = launch(ctx)
 	}

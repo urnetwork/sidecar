@@ -72,6 +72,7 @@ func urcliLogin(ctx context.Context, cli *urCli, invite string) (authKey string,
 		return "", nil, err
 	}
 	env.inviteBearer = inviteBearer
+	env.network = cli.loginNetwork
 	command, err := urcliLoginCommand()
 	if err != nil {
 		return "", nil, err

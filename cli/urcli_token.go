@@ -104,8 +104,11 @@ type urcliEnv struct {
 	// the bearer of the Team invite the person accepts on the approval page (urcli_login.go), "" for none. It goes
 	// after the address's #, which no request carries
 	inviteBearer string
-	random       io.Reader
-	now          func() time.Time
+	// the network the daemon does the command's other half on (cmd_admin_same_network.go), which a token must be for;
+	// nil for a command with no such half
+	network *urAdminNetwork
+	random  io.Reader
+	now     func() time.Time
 	// the person's terminal: stderr, never stdout, which an MCP relay owns
 	out io.Writer
 }
@@ -136,6 +139,14 @@ var newUrcliEnv = func(cli *urCli) (*urcliEnv, error) {
 		return nil, errors.New("the host list names no api or auth host")
 	}
 	return env, nil
+}
+
+// Says before a sign-in which network it must be for, where the command has a half in the daemon: the issuer takes no
+// network from ur, so the person is the one who picks it.
+func (self *urcliEnv) sayNetwork() {
+	if self.network != nil {
+		fmt.Fprintf(self.out, "Sign in to the network this computer acts on:\n\n  %s\n\n", self.network)
+	}
 }
 
 // Opens url in the platform's browser, best effort: ur has printed it already.
@@ -285,7 +296,8 @@ type urcliCallback struct {
 }
 
 // Gets an admin token for command: the authorization with its consent code in the browser, then the code grant
-// with a proof by a DPoP key made here. The caller runs the command and erases the grant.
+// with a proof by a DPoP key made here. A token for another network than env's is refused unused. The caller runs the
+// command and erases the grant.
 func urcliAdminToken(ctx context.Context, env *urcliEnv, command *sidecar.AdminCommand) (*urcliAdminGrant, error) {
 	metadata, err := env.discover(ctx)
 	if err != nil {
@@ -381,6 +393,7 @@ func urcliAdminToken(ctx context.Context, env *urcliEnv, command *sidecar.AdminC
 		authorizationUrl += "#" + urcliInviteFragmentName + "=" + env.inviteBearer
 	}
 
+	env.sayNetwork()
 	fmt.Fprintf(env.out, "Approve in your browser. If it does not open, open:\n\n  %s\n\n", authorizationUrl)
 	fmt.Fprintf(env.out, "Approve only if the page shows this code:\n\n  %s\n\n", consentCode)
 	if err := env.openBrowser(authorizationUrl); err != nil {
@@ -433,6 +446,9 @@ func urcliAdminToken(ctx context.Context, env *urcliEnv, command *sidecar.AdminC
 	}
 	if tokenResponse.TokenType != "DPoP" {
 		return nil, errors.New("ur-cli: the token is not DPoP-bound")
+	}
+	if err := env.network.checkToken(tokenResponse.AccessToken); err != nil {
+		return nil, err
 	}
 	grant.accessToken = tokenResponse.AccessToken
 	grant.expireTime = env.now().Add(time.Duration(tokenResponse.ExpiresIn) * time.Second)

@@ -93,7 +93,8 @@ func callUrComputeView(ctx context.Context, cli *urCli, options docopt.Opts, met
 func urComputeReadSignedIn(ctx context.Context, cli *urCli, options docopt.Opts, command *sidecar.AdminCommand) ([]byte, error) {
 	// on stderr, as the consent is, so --json prints the view alone
 	fmt.Fprintf(cli.stderr, "On this network this takes your own sign-in, for this one read.\n")
-	body, err := urAdminRunCommand(ctx, cli, command, urOptionBool(options, "--device"))
+	// the command names its network, which the api holds the sign-in to
+	body, err := urAdminRunCommand(ctx, cli, command, nil, urOptionBool(options, "--device"))
 	if httpErr := (*urcliHttpError)(nil); errors.As(err, &httpErr) && httpErr.Status == http.StatusForbidden {
 		return nil, errUrComputeSignInNotOwner
 	}

@@ -44,6 +44,11 @@ func (self *testUrNamedTarget) take() []string {
 	return calls
 }
 
+func (self *testUrNamedTarget) adminNetwork(hello *sidecar.DaemonHello, network string) (*urAdminNetworkReply, error) {
+	self.named("network", network)
+	return &urAdminNetworkReply{NetworkId: &self.networkId, Name: network}, nil
+}
+
 func (self *testUrNamedTarget) pendingApprovals(network string) ([]*sidecar.SidecarApprovalItem, error) {
 	self.named("approvals", network)
 	return nil, nil
@@ -316,7 +321,8 @@ func (self *testUrNamedTarget) recordRetentionSet(ctx context.Context, params *u
 // Every command on the team's people, a member's keys and recovery code, the access policy and the record takes
 // --network, and each of its calls names that network to the daemon, the one that shows for whom a proposal waits among
 // them; without the option each names none, which a daemon that hosts one network answers and one that hosts several
-// refuses (TestEveryNamedActIsRefusedUnnamedAmongSeveral).
+// refuses (TestEveryNamedActIsRefusedUnnamedAmongSeveral). An invite and a removal, whose other half is the api's, ask
+// which network that is first, and every later call names it by its id.
 func TestCommandsNameTheNetworkOfTheirOption(t *testing.T) {
 	installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string {
 		if command.Path == "/network/member-invite" {
@@ -341,9 +347,11 @@ func TestCommandsNameTheNetworkOfTheirOption(t *testing.T) {
 			// what the person types, a yes when nil
 			typed []string
 			want  []string
+			// whether it asks which network the option names, and then names that one's id
+			byId bool
 		}{
-			{line: "admin members invite person@example.com", want: []string{"member link"}},
-			{line: "admin members remove " + id, want: []string{"member plan", "member act", "approvals"}},
+			{line: "admin members invite person@example.com", want: []string{"member link"}, byId: true},
+			{line: "admin members remove " + id, want: []string{"member plan", "member act", "approvals"}, byId: true},
 			{line: "admin members role " + id + " admin", want: []string{"role plan", "role act", "approvals"}},
 			{line: "admin agents suspend " + id, want: []string{"agent", "agent plan", "agent", "agent act"}},
 			{line: "admin delegations", want: []string{"delegations"}},
@@ -395,9 +403,12 @@ func TestCommandsNameTheNetworkOfTheirOption(t *testing.T) {
 			if code != urExitOk {
 				t.Errorf("%s: exit %d: %s%s", strings.Join(args, " "), code, stdout, stderr)
 			}
-			want := []string{}
+			want, called := []string{}, network
+			if one.byId {
+				want, called = append(want, "network "+network), target.networkId.String()
+			}
 			for _, call := range one.want {
-				want = append(want, call+" "+network)
+				want = append(want, call+" "+called)
 			}
 			if !slices.Equal(calls, want) {
 				t.Errorf("%s reached %q, want %q", strings.Join(args, " "), calls, want)
