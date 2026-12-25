@@ -896,6 +896,8 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"support.watch":                           methodContent | methodTaints,
 	"team.access":                             methodContent | methodPersonOnly,
 	"team.access.check":                       methodContent | methodPersonOnly,
+	"team.access.edit.plan":                   methodContent | methodPersonOnly,
+	"team.access.edit.save":                   methodAsksAncestry | methodConfirm,
 	"team.access.sessions.plan":               methodContent | methodPersonOnly,
 	"team.access.sessions.save":               methodAsksAncestry | methodConfirm,
 	"team.read.roles":                         methodPlain,
