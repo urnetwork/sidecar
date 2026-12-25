@@ -132,9 +132,9 @@ func TestProgramImportProviderGateway(t *testing.T) {
 	row.Kind = InferCatalogKindLocal
 	deny("local model")
 	row.Kind = InferCatalogKindDirect
-	settings.TeeOnly = true
+	row.Tier, settings.Tiers = ModelTierNotPrivate, []ModelTier{ModelTierEnterprise, ModelTierLight}
 	deny("wrong trust label")
-	settings.TeeOnly = false
+	settings.Tiers = nil
 	row.Signed = false
 	deny("unsigned model")
 	row.Signed = true
