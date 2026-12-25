@@ -48,6 +48,7 @@ barrier api.set_by_jwt.after api_client.go
 barrier api.set_by_jwt.before api_client.go
 barrier approval.notice.after record_approval_notice.go
 barrier approval.notice.before record_approval_notice.go
+barrier approvals.mode.turn safety_modes.go
 barrier attest_collateral.keep.after attest_collateral.go
 barrier attest_collateral.keep.before attest_collateral.go
 barrier attest_pass_cache.keep.after attest_pass_cache.go
