@@ -179,6 +179,7 @@ func TestUrBridgePublicTlsStopAndStatus(t *testing.T) {
 			return &sidecar.DaemonTlsStatusReply{
 				Publishes: []*sidecar.DaemonTlsPublishStatus{{
 					Name: "tls/443/blog", Url: "https://blog.abcdefghij.sidecar.example", Audience: "public", Passthrough: sidecar.TlsPublishPassthrough, Serving: true,
+					OlderTlsSessionCount: 3,
 				}},
 				Certificates:    []*sidecar.DaemonTlsCertificateStatus{{CertId: certId, State: "issued", NotAfterMs: notAfter.UnixMilli(), Presented: true}},
 				CtWatchDegraded: true,
@@ -203,7 +204,8 @@ func TestUrBridgePublicTlsStopAndStatus(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, stderr.String())
 	}
 	printed := out.String()
-	for _, want := range []string{"published  https://blog.abcdefghij.sidecar.example", "audience   public", "certificate  " + certId.String() + "  network  issued until 2026-06-01T00:00:00Z, presented", "CT watch degraded"} {
+	for _, want := range []string{"published  https://blog.abcdefghij.sidecar.example", "audience   public",
+		"older TLS  3 visitor sessions had no post-quantum protection", "certificate  " + certId.String() + "  network  issued until 2026-06-01T00:00:00Z, presented", "CT watch degraded"} {
 		if !strings.Contains(printed, want) {
 			t.Fatalf("no %q in: %s", want, printed)
 		}

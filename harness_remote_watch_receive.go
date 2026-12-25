@@ -68,6 +68,16 @@ func (self *harnessWatchSender) subscribe(ctx context.Context, cmd *HarnessRpcCo
 		return refuse()
 	}
 	next := map[Id]uint64{}
+	start := &harnessWatchStart{From: map[string]uint64{}}
+	follow := func(id Id, after uint64) {
+		from, lost, follows := view.resume(id, after, self.harness.stamper.seqOf(id))
+		if follows {
+			next[id] = from
+		}
+		if lost {
+			start.Lost = append(start.Lost, id.String())
+		}
+	}
 	for _, row := range rows.Agents {
 		name := row.Id.String()
 		if len(opts.Agents) > 0 && !slices.Contains(opts.Agents, name) {
@@ -75,7 +85,12 @@ func (self *harnessWatchSender) subscribe(ctx context.Context, cmd *HarnessRpcCo
 		}
 		seq := self.harness.stamper.seqOf(row.Id)
 		view.open(row.Id, seq)
-		if after, specified := opts.From[name]; specified {
+		after, specified := opts.From[name]
+		if opts.resume != "" && (specified || opts.resume == harnessWatchResumeAll) {
+			follow(row.Id, after)
+			continue
+		}
+		if specified {
 			if after > seq || view.read(row.Id, after, 1, self.codec.settings.RpcLineByteCount).gap {
 				return refuse()
 			}
@@ -83,14 +98,19 @@ func (self *harnessWatchSender) subscribe(ctx context.Context, cmd *HarnessRpcCo
 		}
 		next[row.Id] = seq
 	}
-	if len(opts.Agents) > 0 && len(opts.Agents) != len(next) {
+	if opts.resume == "" && len(opts.Agents) > 0 && len(opts.Agents) != len(next) {
 		return refuse()
 	}
-	for name := range opts.From {
+	for name, after := range opts.From {
 		id, _ := harnessWatchId(name)
-		if _, open := next[id]; !open {
+		if _, open := next[id]; open || slices.Contains(start.Lost, name) {
+			continue
+		}
+		if opts.resume == "" {
 			return refuse()
 		}
+		// it ended since, and what is left of it, its end with it, is still read
+		follow(id, after)
 	}
 	if !self.allowed(ctx) {
 		return refuse()
@@ -99,7 +119,6 @@ func (self *harnessWatchSender) subscribe(ctx context.Context, cmd *HarnessRpcCo
 	self.cancel, self.options = cancel, opts
 	var data any
 	if cmd.Type == HarnessRpcManageSubscribe {
-		start := &harnessWatchStart{From: map[string]uint64{}}
 		for id, seq := range next {
 			start.From[id.String()] = seq
 		}
