@@ -45,18 +45,20 @@ func (self *RunStore) SetProcess(ctx context.Context, runId Id, process ProcessI
 }
 
 // Taints, fsynced, every run whose harness process is an ancestor of pid, of this network and of each other that the
-// daemon hosts (record_run_beside.go): what a control-mode read of untrusted data runs before it answers (§16.6's taint row, "by a ur command whose process ancestry binds it to the
-// run"), failing that read when a taint fails. A caller whose process has ended, or whose ancestry reads in part alone,
-// fails it too (ErrProcessUnknown, ErrProcessAncestryUntold): a run may be above what reads, and a program can connect,
-// leave the connection to another and end. A command that ended early loses an answer nobody reads.
+// daemon hosts (record_run_beside.go): what a control-mode read of untrusted data runs before it answers (§16.6's taint
+// row, "by a ur command whose process ancestry binds it to the run"), failing that read when a taint fails. A caller
+// whose process has ended, or whose ancestry reads in part alone, fails it too (ErrProcessUnknown,
+// ErrProcessAncestryUntold): a run may be above what reads, and a program can connect, leave the connection to another
+// and end. A command that ended early loses an answer nobody reads.
 func (self *Sidecar) TaintAncestorRuns(ctx context.Context, pid int) error {
 	return self.eachAncestorRun(ctx, pid, func(runs *RunStore, runId Id) error {
 		return runs.Taint(ctx, runId, RunTaintUntrustedData)
 	})
 }
 
-// Gives every run that TaintAncestorRuns would taint the mark, fsynced (RunStore.Mark): what a control-mode read of a limited_use service's data runs before it answers, as TaintAncestorRuns taints (DESIGN-COMPUTE
-// §25.10), failing that read when a mark fails. It reads the ancestry as TaintAncestorRuns does.
+// Gives every run that TaintAncestorRuns would taint the mark, fsynced (RunStore.Mark): what a control-mode read of
+// private data or of a limited_use service's runs before it answers (DESIGN-COMPUTE §7.8, §25.10), failing that read
+// when a mark fails. It reads the ancestry as TaintAncestorRuns does.
 func (self *Sidecar) MarkAncestorRuns(ctx context.Context, pid int, mark string) error {
 	return self.eachAncestorRun(ctx, pid, func(runs *RunStore, runId Id) error {
 		return runs.Mark(ctx, runId, mark)

@@ -26,7 +26,8 @@ type callerRun struct {
 	runId  Id
 }
 
-// Tells each hosted Sidecar of the others. With stateLock held.
+// Tells each hosted Sidecar of the others. One that left keeps its last list, for the calls still under way. With
+// stateLock held.
 func (self *Daemon) tellHostedWithLock() {
 	for _, sidecar := range self.networkIdSidecars {
 		beside := []*Sidecar{}
