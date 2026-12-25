@@ -37,13 +37,16 @@
 //
 // A vault merge's streams (RecordMergeStreams; §11.12's vault row, §11.13.1's boundary row, RECORD.md section 4.1,
 // D-RECORD-16): a merge stream is read once its EvsMoved closes it, never while it is open, which neither alarms nor
-// leaves the log incomplete. The EvsMoved verifies under a repo admin's identity key in the state now, names this log,
-// the stream's ref and migration, and the head the binding states, v and C_v. The binding's verified history must
-// reach that exact boundary before any of its entries can be read at no pin (D-EVS-82):
+// leaves the log incomplete. The EvsMoved verifies under its signer's identity key, a repo admin in the state now or the
+// device of the log's merge entry (record_merge_vouched.go), names this log, the stream's ref and migration, and the
+// head the binding states, v and C_v. One at a pin this state hasn't reached waits, with the log incomplete and no
+// alarm. The binding's verified history must reach that exact boundary before any of its entries can be read at no pin
+// (D-EVS-82):
 //
-//	2 header  verifies under its writer's identity key in the state now, signed by its writer, and names this log or
-//	          the merge's source vault, the first entry naming another log fixing it for the stream; a writer this
-//	          state holds a compromise revocation of from at or before the merge push's pin is refused
+//	2 header  verifies under its writer's identity key in the state now, or under the key the merge entry's device
+//	          vouches for, signed by its writer, and names this log or the merge's source vault, the first entry naming
+//	          another log fixing it for the stream; a writer this state holds a compromise revocation of from at or
+//	          before the merge push's pin is refused
 //	3 right   no pin judged and no right asked: the writer's right was judged in the source's log, where its pins
 //	          lie; nor section 6.3's narrowing, which judges at the entry's policy_version, a position of that log
 //	4 chain   each writer's chain in the entry's own log: a writer's merged chain from another log is kept apart from
@@ -52,7 +55,9 @@
 //	5 body    as any entry's, with the merge stream's slot rows; a merged entry with no row, as the merge files an
 //	          entry the source erased, reads erased; one filed apart is refused, as a merge stream holds no body file
 //	erasure   a merged erasure entry erases only the entries merged from its own log, an expiry reading expired: its
-//	          right was its source's, so it erases nothing this log's own writers wrote
+//	          right was its source's, so it erases nothing this log's own writers wrote. One of a writer vouched for
+//	          erases nothing: what it named came without its key
+//	coverage  a merged coverage entry says nothing of its writer's bodies here: its seqs are its own log's
 //
 // Each merged copy sits under RecordMergeStreamId, never a sidecar's id. RecordReadEntry.SourceLogId tells a merged
 // entry.
@@ -197,6 +202,9 @@ type RecordReadEntry struct {
 	// What this reader knows of its writer's right at its own pin (record_unchecked.go). Entries and every other reader
 	// answer judged ones alone, and EntriesApart the rest.
 	Right RecordEntryRight
+	// The device whose merge entry vouches for its writer, whom this log never admitted, zero for any other entry: Right
+	// is then RecordEntryRightVouched for good (record_merge_vouched.go).
+	VouchedBy Id
 	// The eraser whose ERASE hides it, zero for any other entry (record_hidden.go).
 	HiddenBy Id
 	// Every copy, first read first.
@@ -527,6 +535,8 @@ type recordReadLog struct {
 	writerDroppedRanges map[Id][]*protocol.SeqRange
 	// each merge stream's source vault, the log its first merged entry naming another log named
 	mergeSourceLogIds map[Id]Id
+	// each closed merge stream's writers its device vouches for, as its boundary was last judged, nil for none
+	mergeVouched map[Id]*recordMergeVouched
 	// the writer each merged chain is of, by the id it is kept under (recordMergedChainId), for its alarms
 	chainWriterIds map[Id]Id
 	// the entries a merged erasure entry named, each with the log that erasure's log_id names, and true where its
@@ -650,6 +660,7 @@ func (self *RecordReader) readLog(logId Id) *recordReadLog {
 			streamCounterEntries: map[Id]map[uint64]*RecordReadEntry{},
 			writerDroppedRanges:  map[Id][]*protocol.SeqRange{},
 			mergeSourceLogIds:    map[Id]Id{},
+			mergeVouched:         map[Id]*recordMergeVouched{},
 			chainWriterIds:       map[Id]Id{},
 			mergedErasedEntryIds: map[recordMergedErased]bool{},
 		}
@@ -1339,7 +1350,7 @@ func (self *RecordReader) readVersionFrom(ctx context.Context, streams RecordStr
 				return nil
 			}
 			held = true
-			if !arrival.verified.RightUnchecked {
+			if !arrival.verified.RightUnchecked && arrival.verified.VouchedBy == (Id{}) && entry.VouchedBy == (Id{}) {
 				log.judgeEntryWithLock(arrival.chainId, entry)
 			}
 			repeated := false
@@ -1392,6 +1403,9 @@ func (self *RecordReader) readVersionFrom(ctx context.Context, streams RecordStr
 		}
 		if arrival.verified.RightUnchecked {
 			entry.Right = RecordEntryRightUnchecked
+		}
+		if vouchedBy := arrival.verified.VouchedBy; vouchedBy != (Id{}) {
+			entry.Right, entry.VouchedBy = RecordEntryRightVouched, vouchedBy
 		}
 		skew := self.settings.TimeSkewTimeout
 		entry.Skewed = time.Duration(header.Header.GetTimeMillis()-version.TimeMillis)*time.Millisecond > skew
@@ -1612,7 +1626,8 @@ func (self *RecordReader) applyReadEntry(log *recordReadLog, writerId Id, entry 
 
 // Reads the log's merge streams past what this reader read (the file header's merge row): each closed one's history
 // after checking its history reaches its EvsMoved; an open one waits unread. False where the marker or the history
-// disagrees with the closed head, with an alarm for each such stream.
+// disagrees with the closed head, with an alarm for each such stream, and where one closed at a pin this state hasn't
+// reached waits, with none.
 func (self *RecordReader) readMerged(ctx context.Context, merge RecordMergeStreams, streams RecordStreams, auth RecordAuthView, log *recordReadLog) (bool, error) {
 	heads, err := merge.MergedStreams(ctx, log.logId)
 	if err != nil {
@@ -1632,7 +1647,11 @@ func (self *RecordReader) readMerged(ctx context.Context, merge RecordMergeStrea
 			continue
 		}
 		ingesterId := head.SidecarId
-		boundary, err := recordMergeBoundary(auth, log.logId, head)
+		boundary, vouched, err := recordMergeBoundary(auth, log.logId, head)
+		if errors.Is(err, ErrRecordAuthAhead) {
+			complete = false
+			continue
+		}
 		if err != nil {
 			if self.log.V(1).Enabled() {
 				self.log.Infof("[record]a merge stream of log %s refused: %s", log.logId, err)
@@ -1649,6 +1668,7 @@ func (self *RecordReader) readMerged(ctx context.Context, merge RecordMergeStrea
 				log.streamRefIds[streamId] = head.RefId
 				log.searchChangedWithLock()
 			}
+			log.mergeVouched[streamId] = vouched
 			return log.streamVersions[streamId]
 		}()
 		pinned, err := self.pinnedVersion(log, streamId)
@@ -1712,30 +1732,32 @@ func recordMergeHistoryReaches(versions []*RecordStreamVersion, afterVersion uin
 }
 
 // A merge stream's EvsMoved checked for logId's reader (the file header's merge row): signed under evs-moved by a
-// repo admin of the log in auth, its identity key there verifying it, naming the log, the stream's ref and migration,
-// and the exact head the binding states, v and C_v. The boundary it names, or ErrRecordEntryRefused.
-func recordMergeBoundary(auth RecordAuthView, logId Id, head *RecordMergeHead) (*EvsMovedBoundary, error) {
+// device that may close it (judgeRecordMergeSigner), its identity key in auth verifying it, naming the log, the
+// stream's ref and migration, and the exact head the binding states, v and C_v. The boundary it names and whom its
+// signer vouches for, ErrRecordAuthAhead for one this state can't judge yet, or ErrRecordEntryRefused.
+func recordMergeBoundary(auth RecordAuthView, logId Id, head *RecordMergeHead) (*EvsMovedBoundary, *recordMergeVouched, error) {
 	signed, boundary, err := parseEvsMoved(head.Moved)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrRecordEntryRefused, err)
+		return nil, nil, fmt.Errorf("%w: %w", ErrRecordEntryRefused, err)
 	}
 	if boundary.RepoId != logId || boundary.MigrationId != head.MigrationId || head.RefId == (Id{}) || boundary.RefId != head.RefId || boundary.SignerId != head.SidecarId {
-		return nil, fmt.Errorf("%w: an EvsMoved of another log, ref, migration or owner", ErrRecordEntryRefused)
+		return nil, nil, fmt.Errorf("%w: an EvsMoved of another log, ref, migration or owner", ErrRecordEntryRefused)
 	}
 	if head.Version != boundary.Version || !bytes.Equal(head.Chain, boundary.Chain[:]) {
-		return nil, fmt.Errorf("%w: an EvsMoved of another head than the stream's", ErrRecordEntryRefused)
+		return nil, nil, fmt.Errorf("%w: an EvsMoved of another head than the stream's", ErrRecordEntryRefused)
 	}
-	if !auth.Admins(logId, boundary.SignerId) {
-		return nil, fmt.Errorf("%w: an EvsMoved by a non-admin", ErrRecordEntryRefused)
+	vouched, err := judgeRecordMergeSigner(auth, logId, boundary, head.WriterKeys)
+	if err != nil {
+		return nil, nil, err
 	}
 	key := auth.IdentityKey(boundary.SignerId)
 	if len(key) == 0 {
-		return nil, fmt.Errorf("%w: no identity key for an EvsMoved's signer", ErrRecordEntryRefused)
+		return nil, nil, fmt.Errorf("%w: no identity key for an EvsMoved's signer", ErrRecordEntryRefused)
 	}
 	if err := bridge.VerifySigned(signed, evsMovedPurpose, bridge.SignedType_SIGNED_EVS_MOVED, bridge.SignedKeyAlgSigning, key); err != nil {
-		return nil, fmt.Errorf("%w: an EvsMoved's signature: %w", ErrRecordEntryRefused, err)
+		return nil, nil, fmt.Errorf("%w: an EvsMoved's signature: %w", ErrRecordEntryRefused, err)
 	}
-	return boundary, nil
+	return boundary, vouched, nil
 }
 
 // Steps 2 and 3 for one entry of a merge stream (the file header's merge row): its verified header and the chain it
@@ -1744,19 +1766,22 @@ func (self *RecordReader) verifyMerged(auth RecordAuthView, log *recordReadLog, 
 	if fields.bodyApart {
 		return nil, Id{}, fmt.Errorf("%w: a merged entry filed apart", ErrRecordEntryRefused)
 	}
-	sourceLogId, fixed := func() (Id, bool) {
+	sourceLogId, fixed, vouched := func() (Id, bool, *recordMergeVouched) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		sourceLogId, fixed := log.mergeSourceLogIds[streamId]
-		return sourceLogId, fixed
+		return sourceLogId, fixed, log.mergeVouched[streamId]
 	}()
 	var source *Id
 	if fixed {
 		source = &sourceLogId
 	}
-	verified, entryLogId, err := verifyRecordMergedEntry(auth, log.logId, fields.signed, source, version.AuthPin.GetVersion())
+	verified, entryLogId, err := verifyRecordMergedEntry(auth, log.logId, fields.signed, source, version.AuthPin.GetVersion(), vouched)
 	if err != nil {
 		return nil, Id{}, err
+	}
+	if verified.VouchedBy != (Id{}) && log.payloadReserved {
+		return nil, Id{}, fmt.Errorf("%w: a private payload generation has no place apart for an entry not judged", ErrRecordEntryRefused)
 	}
 	if entryLogId != log.logId && !fixed {
 		func() {
@@ -1773,9 +1798,10 @@ func (self *RecordReader) verifyMerged(auth RecordAuthView, log *recordReadLog, 
 // section 4.1): its Signed is a record header signed by its writer, verifying under the writer's identity key in the
 // state now; its log_id names logId or sourceLogId, any other log where sourceLogId is nil; and no compromise
 // revocation of the writer reaches position, the merge push's pin, 0 for a push with none, which nothing passes. No
-// pin is judged and no right asked: the entry's were judged in its source's log (D-EVS-82). Its verified header and
-// the log its log_id names, or ErrRecordEntryRefused.
-func verifyRecordMergedEntry(auth RecordAuthView, logId Id, signedBytes []byte, sourceLogId *Id, position uint64) (*RecordVerifiedHeader, Id, error) {
+// pin is judged and no right asked: the entry's were judged in its source's log (D-EVS-82). An entry of another log
+// whose writer vouched names verifies under that key instead, whatever the state says of the id
+// (record_merge_vouched.go). Its verified header and the log its log_id names, or ErrRecordEntryRefused.
+func verifyRecordMergedEntry(auth RecordAuthView, logId Id, signedBytes []byte, sourceLogId *Id, position uint64, vouched *recordMergeVouched) (*RecordVerifiedHeader, Id, error) {
 	header, signed, err := recordSignedHeader(signedBytes)
 	if err != nil {
 		return nil, Id{}, fmt.Errorf("%w: %v", ErrRecordEntryRefused, err)
@@ -1794,17 +1820,26 @@ func verifyRecordMergedEntry(auth RecordAuthView, logId Id, signedBytes []byte, 
 	if position == 0 {
 		return nil, Id{}, fmt.Errorf("%w: no push pin", ErrRecordEntryRefused)
 	}
-	if since, compromised := auth.CompromisedSince(writerId); compromised && since <= position {
-		return nil, Id{}, fmt.Errorf("%w: its writer's compromise revocation reaches the merge", ErrRecordEntryRefused)
+	verified := &RecordVerifiedHeader{Header: header, Signed: signed, SignedBytes: bytes.Clone(signedBytes)}
+	var key []byte
+	if entryLogId != logId {
+		key = vouched.key(writerId)
 	}
-	key := auth.IdentityKey(writerId)
+	if key != nil {
+		verified.VouchedBy = vouched.deviceId
+	} else {
+		if since, compromised := auth.CompromisedSince(writerId); compromised && since <= position {
+			return nil, Id{}, fmt.Errorf("%w: its writer's compromise revocation reaches the merge", ErrRecordEntryRefused)
+		}
+		key = auth.IdentityKey(writerId)
+	}
 	if len(key) == 0 {
 		return nil, Id{}, fmt.Errorf("%w: no identity key for its writer", ErrRecordEntryRefused)
 	}
 	if err := verifyRecordSignature(signed, key); err != nil {
 		return nil, Id{}, fmt.Errorf("%w: its signature: %v", ErrRecordEntryRefused, err)
 	}
-	return &RecordVerifiedHeader{Header: header, Signed: signed, SignedBytes: bytes.Clone(signedBytes)}, entryLogId, nil
+	return verified, entryLogId, nil
 }
 
 // The label recordMergedChainId digests under, a format value of this device's own.
@@ -2050,7 +2085,8 @@ func (self *recordReadLog) chainEntryWithLock(chainId, writerId Id, entry *Recor
 	}
 	seq := entry.Header.Header.GetSeq()
 	verdict := chain.add(seq, [sha256.Size]byte(entry.Header.Header.GetPrevSha256()), entry.Leaf)
-	if entry.Right != RecordEntryRightJudged && !verdict.forked {
+	// one a device vouches for is never judged, so nothing here may settle it (record_merge_vouched.go)
+	if entry.Right != RecordEntryRightJudged && entry.VouchedBy == (Id{}) && !verdict.forked {
 		if chain.unjudged == nil {
 			chain.unjudged = map[uint64]*RecordReadEntry{}
 		}
@@ -2128,8 +2164,11 @@ func recordSeqInRanges(ranges []*protocol.SeqRange, seq uint64) bool {
 }
 
 // A coverage entry's bodies_dropped (DESIGN-COMPUTE §24.10): its writer's withheld bodies at those seqs read dropped,
-// and so do any whose headers come later.
+// and so do any whose headers come later. A merged one names seqs of the log it came from, never this log's.
 func (self *RecordReader) applyCoverageEntry(log *recordReadLog, writerId Id, coverage *RecordReadEntry) {
+	if _, merged := coverage.SourceLogId(); merged {
+		return
+	}
 	body := &protocol.Coverage{}
 	if err := proto.Unmarshal(coverage.Body, body); err != nil || len(body.GetBodiesDropped()) == 0 {
 		return

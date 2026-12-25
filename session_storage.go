@@ -82,6 +82,9 @@ type SessionRunSize struct {
 	ErasedCount   int `json:"erased_count,omitempty"`
 	// Entries and blobs whose writer's right this device could not judge (record_unchecked.go): shown, and named so.
 	UncheckedCount int `json:"unchecked_count,omitempty"`
+	// The device whose merge brought the run in and vouches for its writer, nil for any other run
+	// (record_merge_vouched.go).
+	VouchedBy *Id `json:"vouched_by,omitempty"`
 	// Open in this device's Harness now.
 	Open bool `json:"open,omitempty"`
 	// The current verified claim, independent of Open and WriterSidecarId.
@@ -373,6 +376,9 @@ func sessionRunSizeAdd(run *SessionRunSize, runId Id, open bool, entry *RecordRe
 	}
 	if entry.Right == RecordEntryRightUnchecked {
 		run.UncheckedCount += 1
+	}
+	if vouchedBy := entry.VouchedBy; vouchedBy != (Id{}) {
+		run.VouchedBy = &vouchedBy
 	}
 	if entry.Kind() == RecordKindSessionEntry {
 		run.NodeCount += 1

@@ -156,6 +156,7 @@ func (self *storageComponent) giveStoreOver(ctx context.Context, service *Storag
 		return err
 	}
 	next.Network = network
+	testHookBarrier("storage_merge.sent.before", migrationId.String())
 	service.writes.judge(true, false)
 	if err := self.sidecar.updateStorageStateRecordFor(&service.networkId, func(record *StorageStateRecord) { record.StoreMerge = next }); err != nil {
 		return err

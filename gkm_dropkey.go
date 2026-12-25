@@ -15,6 +15,24 @@
 //	            ladder holds the pinned statement as the old group did, and the pin's group follows the chain from
 //	            it (KEYS-M2-25; gkm_reform.go)
 //
+// A depositor reads the ladder in order, a page at a time (gkmDropKeyPager), from its pin or from generation 1, and
+// refuses an answer that leaves a generation out, puts it elsewhere or serves another in its place: it never begins at
+// what an answer happens to hold.
+//
+// A repo of another store came with the ladder of that store's log (§7.9's join row, §10.5's merge row). A depositor
+// reads no GroupForm, so nothing it may ask tells it which generations were carried. Its own log does tell that a store
+// was given over (ConfigState.HostedStoreMerges). Under such an entry alone:
+//
+//	carried   a depositor without a pin passes generations this log can't judge, signed by a sidecar it has no row for or
+//	          pinned off its chain, and takes from each its number and commitment alone. It seals to none of them
+//	first     the first generation under a pin of this log ends them: its signer's key and its pin are this log's, and
+//	          it holds the one before it by its commitment. From there on a signer this log doesn't know is refused
+//	waits     until there is such a one, and where the first one's cause would have to be REMOVE for anything a member
+//	          could read of it and isn't. A member reads the form and poisons a wrong cause itself
+//
+// A pin is of this log (startRecordsLog), so past one nothing is carried. One of another log's record still ends the
+// flow: that depositor is connected again (owner decision 1394).
+//
 // A pin of the repo this depositor saw fork stops its deposits as it stops a writer's seals (ErrGkmForked), until
 // the chain extends the pin.
 //
@@ -41,6 +59,36 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// How many generations one page of the drop-key route holds at most: §10.14's bound on its answer.
+const gkmDropKeyPageCount = 64
+
+// An API that serves the drop-key route's ladder in order: the GenRotates after since up to until.
+type gkmDropKeyPager interface {
+	DropKeyPage(ctx context.Context, repoId Id, since uint64, until uint64) (*protocol.GkmGenerationsReply, error)
+}
+
+var _ gkmDropKeyPager = (*GkmApi)(nil)
+
+// Whether another log's ladders may stand among the repos of state's. Under a state that tells of no store given over
+// every generation answers to its log.
+func gkmStateMerged(state GkmAuthView) bool {
+	view, ok := state.(gkmMergeView)
+	return ok && 0 < len(view.HostedStoreMerges())
+}
+
+// Where a generation a depositor reads stands with its log.
+type gkmDropStanding int
+
+const (
+	// signed under a key this log admits. Its pin is on this log's chain, or is judged where the generation is
+	gkmDropOwn gkmDropStanding = iota
+	// signed so, under a pin before what this state retains: this log's or another's
+	gkmDropUntold
+	// of another log
+	gkmDropCarried
 )
 
 // The newest generation's drop key, under §10.5's depositor rule. See the file header.
@@ -129,7 +177,7 @@ func (self *gkmGroupManager) newestDropGenerationInFlow(ctx context.Context, sta
 		return nil, err
 	}
 	var parent *GkmGeneration
-	parentPoisoned := false
+	parentPoisoned, parentStanding := false, gkmDropOwn
 	since := uint64(0)
 	if 0 < pins.generation {
 		pinned, err := client.heldGeneration(self.repoId, pins.generation)
@@ -140,10 +188,13 @@ func (self *gkmGroupManager) newestDropGenerationInFlow(ctx context.Context, sta
 		since = pins.generation - 1
 		parent, parentPoisoned = pinned.generation, pinned.poisoned
 	}
+	// the carried row: only ahead of the first generation of this log, which a pin is or follows
+	mayCarry := pins.generation == 0 && gkmStateMerged(state)
 	var newest *GkmGeneration
+	newestStanding := gkmDropOwn
 	first := true
 	for pageCount := 0; pageCount < client.settings.GenerationPageMaxCount; pageCount += 1 {
-		reply, err := client.args.Api.DropKeys(ctx, self.repoId, since)
+		reply, err := client.dropKeyPage(ctx, self.repoId, since)
 		if err != nil {
 			return nil, err
 		}
@@ -152,22 +203,11 @@ func (self *gkmGroupManager) newestDropGenerationInFlow(ctx context.Context, sta
 			break
 		}
 		for _, signed := range page {
-			body := &protocol.GenRotate{}
-			if err := proto.Unmarshal(signed.GetBody(), body); err != nil {
-				return nil, fmt.Errorf("%w: a GenRotate", ErrGkmReplyInvalid)
-			}
-			groupId, err := IdFromBytes(body.GetGroupId())
-			if err != nil || !bytes.Equal(body.GetRepoId(), self.repoId.Bytes()) {
-				return nil, fmt.Errorf("%w: a GenRotate of another repo", ErrGkmReplyInvalid)
-			}
-			signedBytes, err := gkmSignedBytes(signed)
+			generation, standing, err := self.servedDropGeneration(state, signed, since+1, mayCarry)
 			if err != nil {
 				return nil, err
 			}
-			generation, err := ParseGenRotate(signedBytes, groupId, since+1, GkmIdentityKeys(state))
-			if err != nil {
-				return nil, err
-			}
+			groupId := Id(generation.Rotate.GetGroupId())
 			since += 1
 			if first && 0 < pins.generation {
 				// the pinned generation, as gkm serves it now
@@ -180,12 +220,15 @@ func (self *gkmGroupManager) newestDropGenerationInFlow(ctx context.Context, sta
 			}
 			first = false
 			if newest != nil {
-				parent, parentPoisoned = newest, false
+				parent, parentPoisoned, parentStanding = newest, false, newestStanding
 			}
 			if parent != nil && !bytes.Equal(generation.Rotate.GetParentCommitment(), parent.Rotate.GetCommitment()) {
 				return nil, client.pinForked(self.repoId, pins, HeadForkGen, pins.genHead(), nil, nil, true, "gen/ does not chain from this depositor's pin")
 			}
-			newest = generation
+			newest, newestStanding = generation, standing
+			if standing == gkmDropOwn {
+				mayCarry = false
+			}
 		}
 	}
 	if first && 0 < pins.generation {
@@ -198,15 +241,24 @@ func (self *gkmGroupManager) newestDropGenerationInFlow(ctx context.Context, sta
 		}
 		return nil, fmt.Errorf("%w: gkm holds no generation of the repo", ErrGkmWait)
 	}
+	if newestStanding != gkmDropOwn {
+		return nil, fmt.Errorf("%w: no generation of the repo is known to be of this log yet", ErrGkmWait)
+	}
 	if newest.Rotate.GetGeneration() == 1 {
 		parent = nil
 	}
 	verdict, err := CheckRotation(state, &GkmRotationCheckArgs{
 		RepoId: self.repoId, Generation: newest, Parent: parent, ParentPoisoned: parentPoisoned,
+		parentChainOnly: parentStanding != gkmDropOwn,
 		DropKeyLifetime: client.settings.DropKeyLifetime, Now: client.clock.Now(),
 	})
 	if err != nil {
 		return nil, err
+	}
+	if parentStanding != gkmDropOwn && !verdict.Refused {
+		if err := gkmCheckFirstOwnRotation(state, self.repoId, newest.Rotate, parent.Rotate, parentStanding); err != nil {
+			return nil, err
+		}
 	}
 	held := &gkmHeldGeneration{generation: newest, poisoned: verdict.Refused}
 	if err := client.putHeldGeneration(self.repoId, held); err != nil {
@@ -233,6 +285,91 @@ func (self *gkmGroupManager) newestDropGenerationInFlow(ctx context.Context, sta
 		return nil, err
 	}
 	return held, nil
+}
+
+// The drop-key route's generations after since, in order.
+func (self *GkmGroupClient) dropKeyPage(ctx context.Context, repoId Id, since uint64) (*protocol.GkmGenerationsReply, error) {
+	if pager, ok := self.args.Api.(gkmDropKeyPager); ok {
+		return pager.DropKeyPage(ctx, repoId, since, since+gkmDropKeyPageCount)
+	}
+	return self.args.Api.DropKeys(ctx, repoId, since)
+}
+
+// The GenRotate gkm serves at generation, held to its repo, its number and its signer's key, and where it stands with
+// state's log. With mayCarry one of a sidecar that log has no row for is held to its format, repo and number alone:
+// nothing here verifies such a signature.
+func (self *gkmGroupManager) servedDropGeneration(state GkmAuthView, signed *bridge.Signed, generation uint64, mayCarry bool) (*GkmGeneration, gkmDropStanding, error) {
+	body := &protocol.GenRotate{}
+	if err := proto.Unmarshal(signed.GetBody(), body); err != nil {
+		return nil, 0, fmt.Errorf("%w: a GenRotate", ErrGkmReplyInvalid)
+	}
+	groupId, err := IdFromBytes(body.GetGroupId())
+	if err != nil || !bytes.Equal(body.GetRepoId(), self.repoId.Bytes()) {
+		return nil, 0, fmt.Errorf("%w: a GenRotate of another repo", ErrGkmReplyInvalid)
+	}
+	if body.GetGeneration() != generation {
+		return nil, 0, fmt.Errorf("%w: gen/%d where gen/%d follows", ErrGkmReplyInvalid, body.GetGeneration(), generation)
+	}
+	if signerId, err := IdFromBytes(signed.GetSignerId()); mayCarry && err == nil && state.SidecarRow(signerId) == nil && len(state.IdentityKey(signerId)) == 0 {
+		if signed.GetType() != uint32(bridge.SignedType_SIGNED_GEN_ROTATE) || len(signed.GetSignature()) == 0 {
+			return nil, 0, fmt.Errorf("%w: a carried GenRotate's envelope", ErrGkmReplyInvalid)
+		}
+		rotate, err := parseGkmGenRotateBody(signed)
+		if err != nil {
+			return nil, 0, err
+		}
+		return &GkmGeneration{Signed: signed, SignerId: signerId, Rotate: rotate}, gkmDropCarried, nil
+	}
+	signedBytes, err := gkmSignedBytes(signed)
+	if err != nil {
+		return nil, 0, err
+	}
+	served, err := ParseGenRotate(signedBytes, groupId, generation, GkmIdentityKeys(state))
+	if err != nil {
+		return nil, 0, err
+	}
+	if !mayCarry {
+		return served, gkmDropOwn, nil
+	}
+	// a device of both logs signs in either
+	switch standing := gkmPinStanding(state, served.Rotate.GetAuth()); {
+	case standing == nil:
+		return served, gkmDropOwn, nil
+	case errors.Is(standing, ErrGkmAuthOffChain):
+		return served, gkmDropCarried, nil
+	}
+	return served, gkmDropUntold, nil
+}
+
+// The time and the cause of the first generation of this log over parent, which isn't known to be of it. Nothing says
+// from which position on this log's drops count for it, so every one of them does. What can't be told is no refusal:
+// ErrGkmWait, for a writer's next rotation.
+func gkmCheckFirstOwnRotation(state GkmAuthView, repoId Id, rotate *protocol.GenRotate, parent *protocol.GenRotate, parentStanding gkmDropStanding) error {
+	if rotate.GetTimeMs() < parent.GetTimeMs() {
+		return fmt.Errorf("%w: gen/%d before the time another log's states", ErrGkmWait, rotate.GetGeneration())
+	}
+	if GkmCause(rotate.GetCause()) == GkmCauseRemove {
+		return nil
+	}
+	at, err := state.At(rotate.GetAuth())
+	if err != nil {
+		return err
+	}
+	floor := &bridge.AuthPin{}
+	if parentStanding == gkmDropUntold {
+		floor = parent.GetAuth()
+	} else if GkmCause(rotate.GetCause()) == GkmCauseSchedule {
+		// a member poisons it (CheckRotation's cause row)
+		return fmt.Errorf("%w: a carried ladder's first rotation is a scheduled rotation", ErrGkmWait)
+	}
+	due, err := GkmRemoveDue(at, repoId, floor, time.UnixMilli(parent.GetTimeMs()), time.UnixMilli(rotate.GetTimeMs()))
+	if err != nil {
+		return err
+	}
+	if due {
+		return fmt.Errorf("%w: gen/%d over another log's may need cause REMOVE", ErrGkmWait, rotate.GetGeneration())
+	}
+	return nil
 }
 
 // The renewal: a SCHEDULE rotation when this device writes a repo whose kind takes deposits and the newest

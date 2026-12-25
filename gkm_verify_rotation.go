@@ -45,6 +45,9 @@ type GkmRotationCheckArgs struct {
 	ParentPoisoned bool
 	// The verified moved GroupForm that carried the parent into this rotation's authorization log.
 	movedParent *gkmVerifiedForm
+	// The parent isn't known to be of this log and no form says so: its number, repo and commitment hold the rotation,
+	// and nothing else it states poisons one. The caller judges the floors and the cause (gkm_dropkey.go).
+	parentChainOnly bool
 	// The STAGED deliveries of g this device read, each parsed (ParseGkmDelivery): its own, and others' when it
 	// answers wrap-pending.
 	StagedDeliveries []*GkmDelivery
@@ -117,6 +120,9 @@ func CheckRotation(view GkmAuthView, args *GkmRotationCheckArgs) (GkmVerdict, er
 		if args.movedParent != nil {
 			floor = args.movedParent.auth
 		}
+		if args.parentChainOnly {
+			break
+		}
 		if rotate.GetAuth().GetVersion() < floor.GetVersion() {
 			return poison(GkmRefusalPinFloor, "pin %d below the parent's floor %d", rotate.GetAuth().GetVersion(), floor.GetVersion())
 		}
@@ -151,7 +157,7 @@ func CheckRotation(view GkmAuthView, args *GkmRotationCheckArgs) (GkmVerdict, er
 	}
 
 	// cause
-	if 1 < generation {
+	if 1 < generation && !args.parentChainOnly {
 		parent := args.Parent.Rotate
 		var required bool
 		var err error

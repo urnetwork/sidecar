@@ -21,6 +21,9 @@ type StorageMigrationMergeAuthority struct {
 		migrationId Id,
 		repoId Id,
 	) error
+	// The merge of this device's own store into the hosted store (storage_upgrade_second.go): its source is opened as
+	// openStorageMergeSource does, and opened is given both stores' clients.
+	opened func(source *StorageMigrationStoreClients, destination *StorageMigrationStoreClients)
 }
 
 // Opens the verified clients needed by the engine's cross-log merge.
@@ -48,12 +51,18 @@ func (self *Sidecar) ScopedStorageMigrationAccess(authority StorageMigrationMerg
 		groups := &StorageMigrateGkmCarryArgs{
 			Destination: target.Gkm, SourceGenesis: sourceGenesis, DestinationGenesis: destinationGenesis,
 		}
+		var from *StorageMigrationStoreClients
 		if sourceNeeded {
-			old, err := self.OpenStorageMigrationStore(ctx, source)
+			openSource := self.OpenStorageMigrationStore
+			if authority.opened != nil {
+				openSource = self.openStorageMergeSource
+			}
+			old, err := openSource(ctx, source)
 			if err != nil {
 				target.Close()
 				return nil, err
 			}
+			from = old
 			access.Source = old.Evs
 			access.Close = func() {
 				old.Close()
@@ -96,6 +105,9 @@ func (self *Sidecar) ScopedStorageMigrationAccess(authority StorageMigrationMerg
 			return nil, err
 		}
 		access.Keys = keys
+		if authority.opened != nil && sourceNeeded {
+			authority.opened(from, target)
+		}
 		return access, nil
 	}
 }

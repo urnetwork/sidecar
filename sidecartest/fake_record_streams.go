@@ -34,7 +34,8 @@
 //     CONSUME at rw; a merge stream takes pushes from its own sidecar alone at rw, as a stream does, until its close,
 //     REF_MODE after; the close, at admin, takes a Signed EvsMoved of the stream's head, its repo, ref id, v, C_v and
 //     migration the stream's and its signer the closing sidecar, INVALID otherwise, its signature left to readers as
-//     every statement's is; the same EvsMoved again answers as the first did, another PATH_CONFLICT.
+//     every statement's is; the same EvsMoved with the same keys again answers as the first did, another
+//     PATH_CONFLICT.
 //
 // It holds no format code: entries, slot rows, batches and notes are the caller's bytes, kept and returned as they
 // came, and nothing is sealed, tokenized or verified. A deposit's slot holds one key at index 0 with no bytes, which an
@@ -146,6 +147,8 @@ type fakeRecordMergeKey struct {
 type fakeRecordMergeStream struct {
 	stream *fakeRecordStream
 	moved  []byte
+	// the keys its close carried
+	writerKeys [][]byte
 }
 
 // The value a repo's push sequence starts at, as a master's clock in µs × 1,000 would be (§11.10's sequence row): a
@@ -1370,7 +1373,7 @@ func (self *fakeRecordStreamsClient) AppendMerged(ctx context.Context, repoId si
 }
 
 // Closes this sidecar's merge stream of migrationId with moved: see the file header's merge row.
-func (self *fakeRecordStreamsClient) CloseMerged(ctx context.Context, repoId sidecar.Id, migrationId sidecar.Id, moved []byte) error {
+func (self *fakeRecordStreamsClient) CloseMerged(ctx context.Context, repoId sidecar.Id, migrationId sidecar.Id, moved []byte, writerKeys [][]byte) error {
 	_, err := self.mutate("close_merged", repoId, func() (*sidecar.RecordStreamCommit, error) {
 		repo, ok := self.world.repos[repoId]
 		if !ok {
@@ -1385,7 +1388,7 @@ func (self *fakeRecordStreamsClient) CloseMerged(ctx context.Context, repoId sid
 			return nil, fakeRecordReadRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		}
 		if merged.moved != nil {
-			if bytes.Equal(merged.moved, moved) {
+			if bytes.Equal(merged.moved, moved) && slices.EqualFunc(merged.writerKeys, writerKeys, bytes.Equal) {
 				return nil, nil
 			}
 			return nil, fakeRecordReadRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT)
@@ -1400,7 +1403,7 @@ func (self *fakeRecordStreamsClient) CloseMerged(ctx context.Context, repoId sid
 			!bytes.Equal(body.GetMigrationId(), migrationId[:]) {
 			return nil, fakeRecordReadRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		}
-		merged.moved = bytes.Clone(moved)
+		merged.moved, merged.writerKeys = bytes.Clone(moved), fakeRecordCloneKeys(writerKeys)
 		repo.raiseWithLock(FakeRecordRef{Kind: FakeRecordRefMergeStream, SidecarId: self.sidecarId, Name: migrationId.String()})
 		return nil, nil
 	})
@@ -1418,6 +1421,7 @@ func (self *fakeRecordStreamsClient) MergedStreams(ctx context.Context, repoId s
 			heads = append(heads, &sidecar.RecordMergeHead{
 				SidecarId: key.sidecarId, MigrationId: key.migrationId, Version: merged.stream.version,
 				Chain: bytes.Clone(merged.stream.chain[:]), RefId: merged.stream.refId, Moved: bytes.Clone(merged.moved),
+				WriterKeys: fakeRecordCloneKeys(merged.writerKeys),
 			})
 		}
 		return nil
@@ -1448,6 +1452,15 @@ func (self *fakeRecordStreamsClient) ReadMerged(ctx context.Context, repoId side
 		return nil, err
 	}
 	return versions, nil
+}
+
+// The keys copied, nil for none.
+func fakeRecordCloneKeys(keys [][]byte) [][]byte {
+	cloned := [][]byte(nil)
+	for _, key := range keys {
+		cloned = append(cloned, bytes.Clone(key))
+	}
+	return cloned
 }
 
 // Merge heads in sidecar then migration order.

@@ -50,6 +50,7 @@ func (self *Sidecar) evsClientArgs(gkm GkmClient, config EvsConfigFunction, file
 		ForgetServiceToken: endpoint.ForgetToken,
 		PeerAuthenticated:  endpoint.PeerAuthenticated,
 		observeStoreMove:   endpoint.observeStoreMove,
+		repoRoute:          endpoint.repoRoute,
 		Sign:               self.Sign,
 		Identity:           self.currentIdentity,
 		Gkm:                gkm,
@@ -95,6 +96,7 @@ func (self *Sidecar) GkmApiArgs() (*GkmApiArgs, error) {
 		GrantedServiceToken: endpoint.GrantedToken,
 		ForgetServiceToken:  GkmForgetServiceTokenFunction(endpoint.ForgetToken),
 		PeerAuthenticated:   endpoint.PeerAuthenticated,
+		repoRoute:           endpoint.repoRoute,
 		Settings:            self.settings.Gkm,
 		Clock:               self.clock,
 	}, nil

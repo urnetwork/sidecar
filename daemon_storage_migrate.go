@@ -232,9 +232,13 @@ type DaemonStorageMigration struct {
 	Stage         string `json:"stage,omitempty"`
 	KeptByteCount int64  `json:"kept_byte_count,omitempty"`
 	KeptCount     int64  `json:"kept_count,omitempty"`
-	// What can't be restored from this device's trash after its change-over, and what is connected again then.
-	TrashNames     []string `json:"trash_names,omitempty"`
-	ReconnectNames []string `json:"reconnect_names,omitempty"`
+	// What can't be restored from this device's trash after its change-over, what is connected again then, and what of
+	// that can't deliver into the merged folders until it is.
+	TrashNames      []string `json:"trash_names,omitempty"`
+	ReconnectNames  []string `json:"reconnect_names,omitempty"`
+	DepositingNames []string `json:"depositing_names,omitempty"`
+	// Who can read this device's folders by the network's rules once they're there, and couldn't until now.
+	ReaderNames []string `json:"reader_names,omitempty"`
 	// What the plan keeps without credit, and what the rest of the files costs a month out of it, 0 for nothing or not
 	// known.
 	IncludedByteCount int64 `json:"included_byte_count,omitempty"`
@@ -488,7 +492,8 @@ func newDaemonStorageMigration(migration *SidecarMigration, driverId *Id, job *d
 	if migration.Stage != "" {
 		wire.LogStep, wire.RepoCount = migration.Stage.LogStep(), len(wire.Repos)
 		wire.Stage, wire.KeptByteCount, wire.KeptCount = string(migration.Stage), migration.KeptByteCount, migration.KeptCount
-		wire.TrashNames, wire.ReconnectNames = migration.TrashNames, migration.ReconnectNames
+		wire.TrashNames, wire.ReconnectNames, wire.DepositingNames = migration.TrashNames, migration.ReconnectNames, migration.DepositingNames
+		wire.ReaderNames = migration.ReaderNames
 		if migration.Stage == StorageMoveStageCleaning && migration.State == SidecarMigrationRunning {
 			// everything has moved: what is left to clean here is nobody's concern
 			wire.State = string(SidecarMigrationDone)

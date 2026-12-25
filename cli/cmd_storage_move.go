@@ -186,6 +186,10 @@ func urStorageMoveLines(migration *sidecar.DaemonStorageMigration) []string {
 	if trash := urStorageMoveTrashLine(migration); trash != "" {
 		lines = append(lines, trash)
 	}
+	if migration.Stage == string(sidecar.StorageMoveStageAsk) && 0 < len(migration.ReaderNames) {
+		lines = append(lines, fmt.Sprintf("By the network's rules these can read the folders of this computer once they're there: %s.", urStorageMoveNames(migration.ReaderNames)))
+	}
+	lines = append(lines, urStorageMoveReconnectLines(migration)...)
 	return append(lines, urStorageMoveDeviceLines(migration)...)
 }
 
@@ -195,6 +199,19 @@ func urStorageMoveTrashLine(migration *sidecar.DaemonStorageMigration) string {
 		return ""
 	}
 	return fmt.Sprintf("These are still in the trash on this computer and can't be restored once it has changed over: %s. Restore now what you want to keep.", urStorageMoveNames(migration.TrashNames))
+}
+
+// Which agents and servers the person connects again once this computer has changed over, and which of them can't deliver
+// into its folders until then, nil for none.
+func urStorageMoveReconnectLines(migration *sidecar.DaemonStorageMigration) []string {
+	lines := []string{}
+	if 0 < len(migration.ReconnectNames) {
+		lines = append(lines, "Connect these again: "+urStorageMoveNames(migration.ReconnectNames))
+	}
+	if 0 < len(migration.DepositingNames) {
+		lines = append(lines, fmt.Sprintf("These can't deliver into the folders of this computer until you've connected them again: %s.", urStorageMoveNames(migration.DepositingNames)))
+	}
+	return lines
 }
 
 func urStorageMoveNames(names []string) string {

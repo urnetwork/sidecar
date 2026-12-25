@@ -312,9 +312,8 @@ func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.Blo
 		case !same:
 			return false, true, nil
 		case len(migration.sourceGenesis) != 0:
-			same = sidecar.EvsRepoMergeArrival(held.GetState()) && bytes.Equal(held.GetMigrationId(), object.GetMigrationId()) &&
-				bytes.Equal(held.GetMigrationSourceGenesis(), migration.sourceGenesis)
-			return same, true, nil
+			same, err = self.mergeArrives(request, cluster, held, migration)
+			return same, true, err
 		case !migration.whole && sidecar.EvsRepoWholeArrival(held.GetState()):
 			return false, true, nil
 		}
@@ -487,7 +486,29 @@ func mergeArrivalGivenOver(view sidecar.GkmAuthView, sourceGenesis []byte, migra
 		return false
 	}
 	entry, given := merged.HostedStoreMergeOf([sha256.Size]byte(sourceGenesis))
-	return given && entry.EndedAt == 0 && entry.MigrationId == migrationId
+	return given && entry.EndedAt == 0 && entry.Brings(migrationId)
+}
+
+// Whether what stands of a repo is this merge's hidden copy, or turned into it: the tombstone of the copy before it, once
+// nothing of that one is left.
+func (self *EvsEngine) mergeArrives(request *EvsRequest, cluster sidecar.BlobCluster, held *protocol.EvsRepoObject, migration evsMigrationPlacement) (bool, error) {
+	returned := false
+	if held.GetState() == protocol.EvsRepoState_EVS_REPO_MOVED {
+		arrived, err := transitionRepo(request.Ctx, cluster, self.repos, request.RepoId, self.settings.RepoTransitionRetryCount,
+			self.p0Class(cluster, sidecar.WriteP0KindLifecycle), decideMergeArriveAgain(migration, request.Now()))
+		if err != nil {
+			return false, err
+		}
+		returned = evsRemovalDeleteWait <= request.Now().Sub(time.UnixMilli(held.GetStateMs()))
+		held = arrived.Object
+	}
+	if !evsMergeArrivesUnder(held, migration) {
+		return false, nil
+	}
+	if held.GetState() != protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING {
+		return true, nil
+	}
+	return true, self.awaitRemovedCopy(request, cluster, held, returned)
 }
 
 // Holds a merge arrival's placement to mergeArrivalDesignated; false once it has answered the refusal.

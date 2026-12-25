@@ -104,6 +104,9 @@ type SessionPage struct {
 	// Of TotalCount, the nodes whose writer's right this device could not judge (record_unchecked.go): shown, and named
 	// so once for the run.
 	UncheckedCount int `json:"unchecked,omitempty"`
+	// The device whose merge brought the run in and vouches for its writer, nil for any other run
+	// (record_merge_vouched.go).
+	VouchedBy *Id `json:"vouched_by,omitempty"`
 }
 
 // The other run a run continues, and the node it goes on from.
@@ -1202,6 +1205,9 @@ func (self *sessionPageRead) fill(ctx context.Context, page *SessionPage, refs [
 					for _, entry := range nodes {
 						if entry.Right == RecordEntryRightUnchecked {
 							page.UncheckedCount += 1
+						}
+						if vouchedBy := entry.VouchedBy; vouchedBy != (Id{}) {
+							page.VouchedBy = &vouchedBy
 						}
 					}
 				} else {

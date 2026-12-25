@@ -1,0 +1,184 @@
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+	"time"
+)
+
+// A hosted store that answers for a list of repos, and what the device's log says.
+type testHostedStand struct {
+	view    *storageHostedView
+	there   map[Id]bool
+	err     error
+	asked   [][]Id
+	caught  int
+	settled int
+}
+
+func newTestHostedRepos(t *testing.T, store SidecarStore, clock *evsTestClock, stand *testHostedStand) *storageHostedRepos {
+	t.Helper()
+	return newStorageHostedRepos(&storageHostedReposArgs{
+		Store: func() (SidecarStore, error) { return store, nil },
+		View:  func() *storageHostedView { return stand.view },
+		Ask: func(ctx context.Context, configRepoId Id, repoIds []Id) (map[Id]bool, error) {
+			stand.asked = append(stand.asked, repoIds)
+			return stand.there, stand.err
+		},
+		CatchUp: func(ctx context.Context) error { stand.caught += 1; return nil },
+		Settled: func() error { stand.settled += 1; return nil },
+		Ctx:     t.Context, Clock: clock, Log: loggerOrDefault(nil),
+	})
+}
+
+// Runs a wake, and the question it may have begun, to its end.
+func (self *storageHostedRepos) wakeForTest() {
+	self.wake()
+	self.asking <- struct{}{}
+	<-self.asking
+}
+
+// The list outlives a start, and one that can't be read is none.
+func TestStorageHostedReposAreKept(t *testing.T) {
+	store, clock, stand := newEvsTestStore(t), newEvsTestClock(), &testHostedStand{}
+	first, second := NewId(), NewId()
+	repos := newTestHostedRepos(t, store, clock, stand)
+	repos.add(first, second)
+	repos.setLog(true)
+	repos.remove(first)
+	repos = newTestHostedRepos(t, store, clock, stand)
+	if repos.has(first) || !repos.has(second) || !repos.hasLog() {
+		t.Fatalf("after a start: %v, log %t", repos.repoIds, repos.hasLog())
+	}
+	repos.clear()
+	if repos = newTestHostedRepos(t, store, clock, stand); repos.any() || repos.hasLog() {
+		t.Fatalf("after clear: %v", repos.repoIds)
+	}
+	writer, err := store.Create(storageHostedReposFileName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	if _, err := writer.Write([]byte("{\"version\":1,\"repo_ids\":\"AAAA\"}")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if repos = newTestHostedRepos(t, store, clock, stand); repos.any() {
+		t.Fatal("a list that doesn't decode was read")
+	}
+}
+
+// The hosted store is asked at the first use and when a source goes, never without a move, and a call that home didn't
+// answer has it asked at most once a minute. A question that fails changes nothing.
+func TestStorageHostedReposAreAskedFor(t *testing.T) {
+	configId, first, second, source := NewId(), NewId(), NewId(), NewId()
+	clock := newEvsTestClock()
+	stand := &testHostedStand{view: &storageHostedView{configRepoId: configId, repoIds: []Id{configId, first, second}}}
+	repos := newTestHostedRepos(t, newEvsTestStore(t), clock, stand)
+	repos.wakeForTest()
+	repos.ask(t.Context())
+	if len(stand.asked) != 0 {
+		t.Fatal("the hosted store was asked with no move known of")
+	}
+	stand.view = &storageHostedView{configRepoId: configId, repoIds: []Id{configId, first, second}, sources: []Id{source}}
+	stand.there = map[Id]bool{configId: true, first: true}
+	repos.wakeForTest()
+	repos.wakeForTest()
+	if len(stand.asked) != 1 || !slices.Equal(stand.asked[0], stand.view.repoIds) || !repos.has(first) || repos.has(second) || !repos.hasLog() {
+		t.Fatalf("asked %d times, %v", len(stand.asked), repos.repoIds)
+	}
+	stand.there = map[Id]bool{second: true}
+	repos.ask(t.Context())
+	if len(stand.asked) != 1 {
+		t.Fatal("asked twice in a minute")
+	}
+	clock.advance(storageHostedReposAskInterval)
+	stand.err = errors.New("away")
+	repos.ask(t.Context())
+	if len(stand.asked) != 2 || !repos.has(first) || repos.has(second) {
+		t.Fatalf("after a failed question: asked %d times, %v", len(stand.asked), repos.repoIds)
+	}
+	clock.advance(storageHostedReposAskInterval)
+	stand.err = nil
+	repos.ask(t.Context())
+	if !repos.has(first) || !repos.has(second) || stand.settled != 0 {
+		t.Fatalf("%v, settled %d times", repos.repoIds, stand.settled)
+	}
+	// the source goes: asked anew, a minute after the last time, and the log is read before the change
+	stand.view = &storageHostedView{configRepoId: configId, repoIds: stand.view.repoIds}
+	repos.wakeForTest()
+	if len(stand.asked) != 3 {
+		t.Fatal("asked within a minute")
+	}
+	clock.advance(storageHostedReposAskInterval)
+	repos.wakeForTest()
+	repos.wakeForTest()
+	if len(stand.asked) != 4 || stand.caught != 1 || stand.settled != 1 {
+		t.Fatalf("asked %d times, read %d, settled %d", len(stand.asked), stand.caught, stand.settled)
+	}
+}
+
+// A source that ends before the settings arrived, as "Not now" ends one, changes no store.
+func TestStorageHostedReposDontSettleWithoutTheSettings(t *testing.T) {
+	configId, first := NewId(), NewId()
+	stand := &testHostedStand{view: &storageHostedView{configRepoId: configId, repoIds: []Id{configId, first}}}
+	repos := newTestHostedRepos(t, newEvsTestStore(t), newEvsTestClock(), stand)
+	repos.add(first)
+	repos.wakeForTest()
+	if len(stand.asked) != 1 || stand.settled != 0 || stand.caught != 0 {
+		t.Fatalf("asked %d times, settled %d", len(stand.asked), stand.settled)
+	}
+	clock := repos.args.Clock.(*evsTestClock)
+	clock.advance(24 * time.Hour)
+	repos.wakeForTest()
+	if len(stand.asked) != 1 {
+		t.Fatal("asked again with nothing new")
+	}
+}
+
+// A repo that comes to the list has its hints asked for where it is now, once.
+func TestStorageHostedReposTellWhatCame(t *testing.T) {
+	stand := &testHostedStand{view: &storageHostedView{configRepoId: NewId()}, there: map[Id]bool{}}
+	repos := newTestHostedRepos(t, newEvsTestStore(t), newEvsTestClock(), stand)
+	told := 0
+	repos.args.Added = func() { told += 1 }
+	repoId := NewId()
+	repos.add(repoId)
+	repos.add(repoId)
+	if told != 1 {
+		t.Fatalf("told %d times", told)
+	}
+}
+
+// A second device's store goes over at once and under another log: nothing of it is looked up per repo, not by a list that
+// was kept, nor by an answer that was on its way as the merge began, and its log stays its own.
+func TestStorageHostedReposRestWhileAStoreIsMerged(t *testing.T) {
+	repoId, configRepoId := NewId(), NewId()
+	view := &storageHostedView{configRepoId: configRepoId, repoIds: []Id{configRepoId, repoId}, hosted: true}
+	stand := &testHostedStand{view: view, there: map[Id]bool{repoId: true, configRepoId: true}}
+	repos := newTestHostedRepos(t, newEvsTestStore(t), newEvsTestClock(), stand)
+	merging := false
+	repos.args.Merging = func() bool { return merging }
+	ask := repos.args.Ask
+	repos.args.Ask = func(ctx context.Context, configRepoId Id, repoIds []Id) (map[Id]bool, error) {
+		merging = true
+		return ask(ctx, configRepoId, repoIds)
+	}
+	repos.wakeForTest()
+	merged := &StorageLogMovedError{}
+	if len(stand.asked) != 1 || repos.heard(merged) || repos.left(t.Context(), repoId, merged) || repos.has(repoId) || repos.hasLog() {
+		t.Fatalf("asked %d times, %t, log %t", len(stand.asked), repos.has(repoId), repos.hasLog())
+	}
+	merging = false
+	if repos.any() || repos.hasLog() || stand.settled != 0 {
+		t.Fatalf("the merge left %v, log %t, settled %d", repos.repoIds, repos.hasLog(), stand.settled)
+	}
+	// taken back, or done: the lookup goes on
+	if !repos.heard(merged) || !repos.hasLog() {
+		t.Fatal("without a merge the log's word doesn't count")
+	}
+}

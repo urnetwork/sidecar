@@ -130,6 +130,7 @@ func (self *storageUpgradeRun) step(ctx context.Context, repo *SidecarMigrationR
 
 // Where a test stops the run, by the migration's own id.
 func (self *storageUpgradeRun) barrier(ctx context.Context, barrier StorageMigrateBarrier, repoId Id) error {
+	testHookBarrier("storage_upgrade.barrier", string(barrier)+" "+repoId.String())
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -173,7 +174,7 @@ func (self *storageUpgradeRun) nextStep(ctx context.Context, one *storageMigrati
 		if err := one.move(ctx, self.source, repo.RepoId, protocol.EvsRepoState_EVS_REPO_MOVED, protocol.EvsStoreMode_EVS_STORE_HOSTED); err != nil {
 			return "", err
 		}
-		return SidecarMigrationStepFreed, self.dropCopy(one, repo.RepoId)
+		return SidecarMigrationStepFreed, one.dropCopy(repo.RepoId)
 	}
 	return "", fmt.Errorf("%w: step %q", ErrStorageMigrationState, repo.Step)
 }
@@ -363,7 +364,7 @@ func (self *storageUpgradeRun) takeBack(ctx context.Context, repo *SidecarMigrat
 		return err
 	}
 	// first, since what is missing may be the room that it takes
-	dropErr := self.dropCopy(one, repo.RepoId)
+	dropErr := one.dropCopy(repo.RepoId)
 	home, err := self.homeRepo(ctx, repo.RepoId)
 	if err != nil {
 		return err
@@ -380,8 +381,8 @@ func (self *storageUpgradeRun) takeBack(ctx context.Context, repo *SidecarMigrat
 }
 
 // Removes this device's copy of the repo for the way.
-func (self *storageUpgradeRun) dropCopy(one *storageMigrationRun, repoId Id) error {
-	mirror, err := one.mirror(repoId)
+func (self *storageMigrationRun) dropCopy(repoId Id) error {
+	mirror, err := self.mirror(repoId)
 	if err != nil {
 		return err
 	}

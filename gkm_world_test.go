@@ -58,6 +58,8 @@ type gkmWorld struct {
 	readerExpiries map[sidecar.Id]time.Time
 	delegations    []*bridge.DelegationRow
 	atomRepos      map[sidecar.Id][]sidecar.Id
+	// the stores given over to the log's own, by its merge entries (gkm_dropkey_test.go)
+	merges []sidecar.ConfigHostedMerge
 	// the readers the audit block makes readers of the repo, once a base compiled it (gkm_audit_test.go)
 	auditReaders []sidecar.Id
 }
@@ -182,6 +184,7 @@ func (self *gkmWorld) state() *sidecartest.FakeGkmAuthView {
 		RepoReaderExpiries: map[sidecar.Id]map[sidecar.Id]time.Time{self.repoId: self.readerExpiries},
 		AtomRepos:          self.atomRepos,
 		AuditReaders:       map[sidecar.Id][]sidecar.Id{self.repoId: self.auditReaders},
+		HostedStoreMerges:  self.merges,
 	}
 	return self.log.Append(fixture)
 }

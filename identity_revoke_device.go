@@ -61,6 +61,20 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
+// The network's storage still comes from that device while it moves to the hosted store: what isn't there yet is on that
+// device alone. The person goes on without it instead (StorageTeamMover.GoOnWithout), which ends that first.
+var ErrStorageMoveSource = errors.New("the network's storage still comes from this device")
+
+// Whether the network's storage comes from sidecarId now.
+func (self *Sidecar) isStorageMoveSource(sidecarId Id) bool {
+	state, err := self.verifiedConfigState()
+	if err != nil {
+		return false
+	}
+	source, moves := state.HostedStorageSource()
+	return moves && source.SidecarId == sidecarId
+}
+
 // A key id RevokeDevice was asked to revoke that the plan does not list.
 var ErrSidecarRevokeKey = errors.New("the key is no key item of the plan")
 
@@ -487,6 +501,9 @@ func (self *Sidecar) revokeDevicePlan(ctx context.Context, planId Id, revokeKeyI
 	preview := self.revokePreview(planId)
 	if preview == nil {
 		return nil, &DeviceRevokeError{Code: DeviceRevokeCodeStale}
+	}
+	if self.isStorageMoveSource(preview.plan.SidecarId) {
+		return nil, ErrStorageMoveSource
 	}
 	vaultRead := self.readVaultBeforeRevoke(ctx)
 	derivation, err := self.deriveDeviceRevoke(authority, identity, preview.plan.SidecarId, preview.plan.Reason, time.Time{}, preview.plan.SinceN, true)
