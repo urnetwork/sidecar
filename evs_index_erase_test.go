@@ -938,6 +938,30 @@ func TestIndexResumeCommitsAMissingCut(t *testing.T) {
 	world.evs.sweep(t, world.listed(t))
 }
 
+// The set lists an erasure without a document of it, one a late copy's ERASE took before its device stopped: a resume that
+// asks for it lists that document too before it rewrites, and with none missing it CUTs nothing again.
+func TestIndexResumeListsWhatALateCopyLeftOut(t *testing.T) {
+	world := testEraseWorldWithCopies(t)
+	late := &IndexCutDocument{Key: testIndexId("big", 0), Version: 1}
+	documents := []*IndexCutDocument{{Key: testIndexId("d", 0), Version: 1}, late}
+	testCut(t, world.eraser(t, nil), "erasure", documents[0])
+	args := &IndexResumeArgs{ErasureId: evsTestId("erasure"), Role: IndexResumeAny, Documents: documents, Relist: true, Complete: true}
+	resumed, err := world.eraser(t, nil).Resume(context.Background(), args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resumed.Cut == nil || !resumed.Cut.Pushed || !resumed.Rewrite.Completed {
+		t.Fatalf("the resume: %+v", resumed)
+	}
+	if version, ok := world.listed(t)[late.Key]; !ok || version != late.Version {
+		t.Fatalf("the set lists the late copy's document at %d: %t", version, ok)
+	}
+	world.evs.sweep(t, world.listed(t))
+	if resumed, err = world.eraser(t, nil).Resume(context.Background(), args); err != nil || resumed.Cut != nil {
+		t.Fatalf("a resume with every document listed: %+v, %v", resumed, err)
+	}
+}
+
 // A hold keeps an absorbed slot's version after its writer reused the slot, and a large entry its writer removed once
 // absorbed: the reused slot's path is rewritten with its live bytes under a fresh key and its old key destroyed, the
 // removed path's key destroyed with no CLOSURE, and no version the hold keeps opens a listed entry (§11.14's erase row's

@@ -1930,7 +1930,7 @@ func (self *RecordEraser) ResumeOthers(ctx context.Context, logId Id) ([]*Record
 		}
 		testHookBarrier("record.erase.resume.before", recordChainIdText(logId))
 		resumed, err := index.Resume(ctx, &IndexResumeArgs{
-			ErasureId: erasureId, Role: role, Documents: cutDocuments, Complete: true, Note: bytes.Clone(first.SealedNote),
+			ErasureId: erasureId, Role: role, Documents: cutDocuments, Relist: true, Complete: true, Note: bytes.Clone(first.SealedNote),
 		})
 		testHookBarrier("record.erase.resume.after", recordChainIdText(logId))
 		switch {

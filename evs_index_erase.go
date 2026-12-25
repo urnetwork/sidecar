@@ -51,7 +51,8 @@
 //	         lists again and finds the file clean, and a duplicate ERASE's NOTHING_TO_ERASE counts done. The eraser's
 //	         device resumes at its start,
 //	         another device of its member ResumeAfter (25 h) after its CUT or last ERASE, any device that may erase once
-//	         its eraser is gone, each committing the CUT itself where a crash or a full set left it missing
+//	         its eraser is gone, each committing the CUT itself where a crash or a full set left it missing, and where the
+//	         set lists the erasure without a document the caller names, if it asks for that (IndexResumeArgs.Relist)
 //	re-entry each run card the CUT lists through its epoch is folded again at its stream's head and entered full in the
 //	         eraser's own head, in a push built in a companion push's order that carries no other document and names
 //	         the epoch; a quota refusal waits, holding back no file of the erasure, whose listed card versions the
@@ -903,6 +904,10 @@ type IndexResumeArgs struct {
 	// The erasure's documents as its caller reads them from its ERASEs' notes, which the CUT lists where a crash or a
 	// full set left it missing; nil where the caller cannot, and then a missing CUT is ErrIndexEraseNotCut.
 	Documents []*IndexCutDocument
+	// CUT again too where the set lists the erasure without one of Documents, as after a late copy whose eraser stopped
+	// between its ERASE, which opened the erasure again, and its CUT (DESIGN-DETAILS 15.2.10): the rewrite would end the
+	// erasure with that copy's document in the files. False takes a listed erasure as whole.
+	Relist bool
 	// As IndexRewriteArgs'.
 	Complete   bool
 	Note       []byte
@@ -913,7 +918,7 @@ type IndexResumeArgs struct {
 type IndexResumeResult struct {
 	// Not yet this device's: another device of the member resumes only from then.
 	NotBefore time.Time
-	// The CUT it committed, nil where the set listed the erasure.
+	// The CUT it committed, nil where the set listed the erasure, whole as far as Relist asks.
 	Cut     *IndexCutResult
 	Rewrite *IndexRewriteResult
 }
@@ -952,7 +957,7 @@ func (self *IndexEraser) Resume(ctx context.Context, args *IndexResumeArgs) (*In
 			return result, nil
 		}
 	}
-	if erasure == nil && !progress.complete() {
+	if !progress.complete() && (erasure == nil || args.Relist && indexEraseLacks(erasure, args.Documents)) {
 		if len(args.Documents) == 0 {
 			return result, ErrIndexEraseNotCut
 		}
@@ -964,8 +969,24 @@ func (self *IndexEraser) Resume(ctx context.Context, args *IndexResumeArgs) (*In
 	}
 	result.Rewrite, err = self.Rewrite(ctx, &IndexRewriteArgs{
 		ErasureId: args.ErasureId, Complete: args.Complete, Note: args.Note, Completion: args.Completion,
+		Relisted: erasure != nil && result.Cut != nil,
 	})
 	return result, err
+}
+
+// Whether erasure, as the set lists it, is without one of documents, or lists it below its version. A card counts as
+// listed through whichever epoch: one folded since leaves out what the erasure's ERASEs name.
+func indexEraseLacks(erasure *protocol.IndexErasure, documents []*IndexCutDocument) bool {
+	listed := map[[indexIdByteCount]byte]uint64{}
+	for _, erased := range erasure.GetDocs() {
+		if len(erased.GetDocKey()) == indexIdByteCount {
+			listed[[indexIdByteCount]byte(erased.GetDocKey())] = erased.GetVersion()
+		}
+	}
+	return slices.ContainsFunc(documents, func(document *IndexCutDocument) bool {
+		version, ok := listed[document.Key]
+		return !ok || !document.ThroughEpoch && version < document.Version
+	})
 }
 
 // One run card a re-entry folds again.
