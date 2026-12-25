@@ -29,9 +29,11 @@ type FakeRecordRepoAuth struct {
 	// Devices of the repo's admins (§8.6).
 	Admins     []sidecar.Id
 	Depositors []sidecar.Id
-	// Writers of the Team record by their members' role alone while a device a row lets write it stands (§8.8's
+	// Writers of the Team record by their members' role alone while a device that a row has administer it stands (§8.8's
 	// team_record row), whose own entries go there as deposits.
 	ByRole []sidecar.Id
+	// The admins that no row of the repo's access log names.
+	RoleAdmins []sidecar.Id
 	// Depositors whose deposits are read receipts alone (§11.12).
 	ReceiptOnly []sidecar.Id
 	// Consented devices of the repo's owner (§8.5).
@@ -91,6 +93,7 @@ func (self *FakeRecordAuthFixture) clone() *FakeRecordAuthFixture {
 			Admins:       slices.Clone(repo.Admins),
 			Depositors:   slices.Clone(repo.Depositors),
 			ByRole:       slices.Clone(repo.ByRole),
+			RoleAdmins:   slices.Clone(repo.RoleAdmins),
 			ReceiptOnly:  slices.Clone(repo.ReceiptOnly),
 			Consented:    slices.Clone(repo.Consented),
 			AuditReaders: slices.Clone(repo.AuditReaders),
@@ -269,6 +272,11 @@ func (self *fakeRecordAuthView) Writes(repoId sidecar.Id, sidecarId sidecar.Id) 
 // The fixture's writers by their role alone (the record's recordKeepsStream).
 func (self *fakeRecordAuthView) WritesByRole(repoId sidecar.Id, sidecarId sidecar.Id) bool {
 	return slices.Contains(self.repo(repoId).ByRole, sidecarId)
+}
+
+// The fixture's admins that a row names (the record's recordAdminsByRow).
+func (self *fakeRecordAuthView) AdminsByRow(repoId sidecar.Id, sidecarId sidecar.Id) bool {
+	return self.Admins(repoId, sidecarId) && !slices.Contains(self.repo(repoId).RoleAdmins, sidecarId)
 }
 
 func (self *fakeRecordAuthView) Admins(repoId sidecar.Id, sidecarId sidecar.Id) bool {

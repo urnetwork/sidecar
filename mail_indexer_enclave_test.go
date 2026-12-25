@@ -8,9 +8,9 @@ import (
 	"time"
 )
 
-// A Team's indexer enclave is designated by its enclave, never by the device an incarnation is, and the readers of the
-// devices' designations missed it: it was sent no block set, so mail of a sender the member had blocked went on being
-// taken, and with no other indexer her app went on asking for one. It counts from the end of the Team's notice.
+// A Team's indexer enclave is designated by its enclave, never by the device an incarnation is, so the devices'
+// designations do not name it. It counts as a receiver from the end of the Team's notice: the block set goes to it, so
+// it takes no mail of a sender the member blocked, and her app asks for no other indexer.
 func TestIndexerEnclaveCountsAmongTheReceivers(t *testing.T) {
 	net, gate, world := testEnclaveMailGate(t, true)
 	designation, ok := net.log.State().EnclaveIndexer(net.timeMs, gate.Settings.IndexerTeamReceptionDelay, nil)

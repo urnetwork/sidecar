@@ -177,20 +177,28 @@ func (self *HarnessDriven) run(ctx context.Context) error {
 		return err
 	}
 	life, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	process, err := self.start.Container.Exec(life, &EnclaveContainerExec{
-		User: self.start.User, Argv: self.link.command(), Env: self.environment(), Dir: self.start.Workspace,
-		// a file, which the process gets as it is: with nothing left to copy to it, its end is seen at once
-		Stdin:  reader,
-		Stdout: &harnessDrivenLines{driven: self},
-		Stderr: &harnessDrivenErrors{driven: self},
-	})
+	process, err := func() (EnclaveContainerProcess, error) {
+		// what the harness asks as it starts is answered once its process and input stand
+		self.inputLock.Lock()
+		defer self.inputLock.Unlock()
+		process, err := self.start.Container.Exec(life, &EnclaveContainerExec{
+			User: self.start.User, Argv: self.link.command(), Env: self.environment(), Dir: self.start.Workspace,
+			// a file, which the process gets as it is: with nothing left to copy to it, its end is seen at once
+			Stdin:  reader,
+			Stdout: &harnessDrivenLines{driven: self},
+			Stderr: &harnessDrivenErrors{driven: self},
+		})
+		if err == nil {
+			self.process, self.cancel, self.input = process, cancel, writer
+		}
+		return process, err
+	}()
 	if err != nil {
 		cancel()
 		reader.Close()
 		writer.Close()
 		return fmt.Errorf("%w: %w", ErrHarnessDrivenStart, err)
 	}
-	self.process, self.cancel, self.input = process, cancel, writer
 	go func() {
 		code, err := process.Wait()
 		self.fail(harnessDrivenExit(code, err))

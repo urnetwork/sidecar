@@ -512,6 +512,7 @@ func TestEvsImportSignedAheadOfTheLogWaitsOnlyItsBound(t *testing.T) {
 	check.bringBack(t, check.admin)
 	ahead := proto.Clone(world.config.Pin()).(*bridge.AuthPin)
 	ahead.Version += 5
+	world.config.aheadFrom = ahead.Version
 	imported, err := SignEvsImported(check.admin.sign, world.repoId, ahead, &EvsImportedArgs{
 		MigrationId: evsTestId("migration"), SourceGenesisSha256: evsMovedTestArgs(world, check.version, check.chain).SourceGenesisSha256,
 		ExportTime: check.at, Refs: evsImportedTestRows(&EvsPin{RefId: world.refId, Version: check.version, Chain: check.chain}),

@@ -164,6 +164,12 @@ type TeamDirectoryArgs struct {
 	FileStatement EvsFileStatementFunction
 	// Places, keys and activates a filed repo: EvsClient.CreateRepo, always called with ResumeRepoId.
 	CreateRepo func(ctx context.Context, args *EvsCreateRepoArgs) (*EvsRepo, error)
+	// Goes on with a repo another device filed as well, where this device administers it: its caller found it unplaced
+	// or keying, its creator gone (team_repos.go).
+	FinishAnothers bool
+	// A person's own word for a new team record in place of the one the Team deleted, whose RepoDelete stands without it
+	// (owner decision 303).
+	InPlaceOfDeleted bool
 }
 
 // What FileTeamDirectory or FileTeamRecord did.
@@ -227,7 +233,7 @@ func fileTeamRepo(ctx context.Context, args *TeamDirectoryArgs, kind protocol.Re
 	if _, err := state.Acl(); err != nil {
 		return nil, fmt.Errorf("%s: %w: %w", name, ErrTeamDirectoryNoState, err)
 	}
-	if existing := state.teamRepo(kind); existing != nil {
+	if existing := state.teamRepo(kind); existing != nil && !(args.InPlaceOfDeleted && teamRepoDeleted(existing)) {
 		return resumeTeamRepo(ctx, args, existing)
 	}
 	if !state.IsConfigWriter(args.SidecarId) {
@@ -245,7 +251,7 @@ func fileTeamRepo(ctx context.Context, args *TeamDirectoryArgs, kind protocol.Re
 			}
 		}
 		if after := args.State(); after != nil {
-			if existing := after.teamRepo(kind); existing != nil {
+			if existing := after.teamRepo(kind); existing != nil && !(args.InPlaceOfDeleted && teamRepoDeleted(existing)) {
 				return resumeTeamRepo(ctx, args, existing)
 			}
 		}
@@ -258,8 +264,8 @@ func fileTeamRepo(ctx context.Context, args *TeamDirectoryArgs, kind protocol.Re
 	return &TeamDirectoryResult{RepoId: repoId, Filed: true}, nil
 }
 
-// The directory or team record that stands: resumed through CreateRepo where this device filed it and it is not
-// deleted, else left as it is.
+// The directory or team record that stands: resumed through CreateRepo where this device filed it, or finishes another's
+// and administers it, and it is not deleted; else left as it is.
 func resumeTeamRepo(ctx context.Context, args *TeamDirectoryArgs, repo *protocol.AclRepo) (*TeamDirectoryResult, error) {
 	name := teamRepoName(repo.GetKind())
 	repoId, err := IdFromBytes(repo.GetRepoId())
@@ -267,7 +273,8 @@ func resumeTeamRepo(ctx context.Context, args *TeamDirectoryArgs, repo *protocol
 		return nil, fmt.Errorf("%s: a row of %d bytes: %w", name, len(repo.GetRepoId()), err)
 	}
 	result := &TeamDirectoryResult{RepoId: repoId}
-	if teamRepoDeleted(repo) || !teamRepoCreatedBy(repo, args.SidecarId) {
+	finishes := args.FinishAnothers && EvsRepoAdminIn(args.State(), repoId, args.SidecarId)
+	if teamRepoDeleted(repo) || !finishes && !teamRepoCreatedBy(repo, args.SidecarId) {
 		return result, nil
 	}
 	if _, err := args.CreateRepo(ctx, &EvsCreateRepoArgs{Kind: repo.GetKind(), ResumeRepoId: &repoId}); err != nil {

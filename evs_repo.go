@@ -530,7 +530,12 @@ func (self *EvsRepo) Delete(ctx context.Context, now bool) error {
 	if err != nil {
 		return err
 	}
-	return self.callLifecycle(ctx, call)
+	err = self.callLifecycle(ctx, call)
+	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING) || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND) {
+		// its creation never ended, so evs holds nothing of it, and the statement alone deletes it
+		return nil
+	}
+	return err
 }
 
 // Delete by any consented device of an owner-bound repo's owner, not only the one that made it: a device that is no

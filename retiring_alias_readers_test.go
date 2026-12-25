@@ -341,8 +341,8 @@ func TestNetworkLabelZoneRowTakesTheZonesAndTheTablesRetiringAliases(t *testing.
 }
 
 // A device opened again with no network lists its member's addresses, spelled under the label its table kept from the
-// last start, where before the row stayed empty and the app listed none until a pass reached the zone. The first pass
-// that reads the zone takes its row, and one that then fails keeps it.
+// last start, so the app lists them before a pass has reached the zone. The first pass that reads the zone takes its
+// row, and one that then fails keeps it.
 func TestMailListsItsAddressesAfterAStartWithNoNetwork(t *testing.T) {
 	clock := newTestLabelClock()
 	first := newTestRetiringAliasMail(t, clock, &DnsZone{Root: testMailConfigRoot, Label: "acme", Alias: "widgets", Version: 1})

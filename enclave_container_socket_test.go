@@ -16,7 +16,6 @@ import (
 	"errors"
 	"io"
 	"net"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -699,10 +698,13 @@ func TestEnclaveContainerSocketParkedAnswerPassesAWaitingHook(t *testing.T) {
 	// until the event is queued for the lock, which refuses every new holder from then on
 	lock, release := test.socket.harnessLock(test.harness)
 	defer release()
-	for lock.lock.TryRLock() {
+	awaitTestState(t, "the hook's event queued for the lock", func() bool {
+		if !lock.lock.TryRLock() {
+			return true
+		}
 		lock.lock.RUnlock()
-		runtime.Gosched()
-	}
+		return false
+	})
 	for _, method := range []string{"tools/call", "tools/list"} {
 		close(host.gates[method])
 		if result, code := session.answer(); code != 0 || string(result) != `"`+method+`"` {

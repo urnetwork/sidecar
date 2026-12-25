@@ -284,6 +284,7 @@ func (self *tlsEdgeConnection) serve() string {
 		return tlsConnectionResultSetupFailed
 	}
 	self.stream = stream
+	service.negativeCache.Answered(serverName, self.port)
 	self.listenerClientId, self.listenerKnown = tlsEdgeStreamListener(stream)
 
 	// §13.6: the listening network pays for every byte, the hello's included, until a charge bind moves the rest
