@@ -300,6 +300,51 @@ func TestEvsFileEraseFinishesEachEraseItCommittedEndToEnd(t *testing.T) {
 	}
 }
 
+// evs records each ERASE that finds nothing left, and holds the repo's next one back while such a record is fresh or it
+// keeps all it may. The try after a cut names the keys of every ERASE its erasure committed at once, so it meets one such
+// answer, whatever their number, and its completion goes out right after.
+func TestEvsFileEraseNamesTheKeysOfItsErasesTogetherEndToEnd(t *testing.T) {
+	path := "team/secret.txt"
+	world := newFileEraseWorld(t)
+	w, v := world.format2Device("w"), world.format2Device("v")
+	if _, err := w.write(path, []byte("secret")); err != nil {
+		t.Fatal(err)
+	}
+	// stand for index files' old versions
+	indexPaths := []string{"team/index1.bin", "team/index2.bin", "team/index3.bin"}
+	for _, indexPath := range indexPaths {
+		if _, err := w.write(indexPath, []byte("postings")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.eraseFileCutOff(path)
+	erasureId := v.onlyErasure().ErasureId
+	for _, indexPath := range indexPaths {
+		keys, err := w.repo.SlotKeysOf(world.ctx, nil, []string{indexPath})
+		if err != nil || len(keys) != 1 {
+			t.Fatalf("%d keys: %v", len(keys), err)
+		}
+		if _, err := w.repo.Erase(world.ctx, &sidecar.EvsEraseArgs{ErasureId: erasureId, Keys: keys}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	world.clock.Advance(sidecar.DefaultEvsSettings().FileEraseRetryInterval)
+	eraseCount := atomic.Int32{}
+	world.setIntercept(func(device *epochDevice, request *http.Request) error {
+		if device == w && fileEraseIsErase(request) {
+			eraseCount.Add(1)
+		}
+		return nil
+	})
+	next, err := w.client.ResumeFileErasures(world.ctx)
+	world.setIntercept(nil)
+	// the one that names every key, and the completion
+	if err != nil || !next.IsZero() || eraseCount.Load() != 2 {
+		t.Fatalf("the next try: due %s, %v, %d ERASEs", next, err, eraseCount.Load())
+	}
+	v.requireErased("after the next try", 1)
+}
+
 // The purge deletes a removed file whose versioning is off, its slot with it, a minute after the removal. An erasure cut
 // off between the two finds no key to destroy at its next start, and ends.
 func TestEvsFileEraseEndsThoughItsContentWasPurgedEndToEnd(t *testing.T) {

@@ -722,20 +722,28 @@ func (self *EvsRepo) fileEraseCommitted(ctx context.Context, erasureId Id) (*evs
 
 // Ends an erasure whose ERASE committed, reading nothing of its path. evs rewrites the slots after the commit, so an
 // ERASE whose answer never came may have left a key in one, of the file or of an index file that held it: each one's keys
-// are named to evs again first, which finishes the slot or answers that nothing is left. Only then may the erasure be said
-// to be complete, so that ERASE says no more than the newest does, and what follows completes it.
+// are named to evs again first, which finishes the slot or answers that nothing is left. They go together, in as few
+// ERASEs as hold them: evs keeps a record of each answer that nothing is left, and holds every ERASE of the repo back
+// while it keeps all it may (evsservice/refuse.go). Only then may the erasure be said to be complete, so that ERASE says no
+// more than the newest does, and what follows completes it.
 func (self *EvsRepo) fileEraseCarryOn(ctx context.Context, target *evsFileEraseTarget, erasureId Id, committed *evsFileEraseCommitted) (*EvsFileErased, error) {
 	note := fileEraseNoteOf(target, committed)
 	named := map[EvsErasedKey]bool{}
+	keys := []*EvsErasedKey{}
 	for _, erase := range committed.erases {
-		keys := slices.DeleteFunc(slices.Clone(erase.Keys), func(key *EvsErasedKey) bool { return named[*key] })
-		if len(keys) == 0 {
-			continue
+		for _, key := range erase.Keys {
+			if !named[*key] {
+				named[*key] = true
+				keys = append(keys, key)
+			}
 		}
-		for _, key := range keys {
-			named[*key] = true
-		}
-		if _, err := self.Erase(ctx, &EvsEraseArgs{ErasureId: erasureId, Keys: keys, Complete: committed.complete, Note: note}); err != nil {
+	}
+	keyCount := self.client.settings.FileEraseKeyCount
+	if keyCount <= 0 {
+		keyCount = max(1, len(keys))
+	}
+	for some := range slices.Chunk(keys, keyCount) {
+		if _, err := self.Erase(ctx, &EvsEraseArgs{ErasureId: erasureId, Keys: some, Complete: committed.complete, Note: note}); err != nil {
 			return nil, err
 		}
 	}
