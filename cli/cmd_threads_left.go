@@ -7,6 +7,8 @@ package cli
 import (
 	"context"
 	"fmt"
+
+	"github.com/urnetwork/sidecar"
 )
 
 // The kind of the request that such a message waits as.
@@ -20,13 +22,14 @@ type urHeldCount struct {
 	refused bool
 }
 
-func urHeldMessages(ctx context.Context, cli *urCli) urHeldCount {
-	items, err := urPendingRequests(ctx, cli)
-	if err != nil {
+// Of one network, by the list that names it: ur approve's own is of the only network here.
+func urHeldMessages(ctx context.Context, cli *urCli, network string) urHeldCount {
+	reply := &sidecar.DaemonApprovalsAppReply{}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodApprovalsAppRequests, &sidecar.DaemonApprovalsAppParams{Network: network}, false, reply); err != nil {
 		return urHeldCount{refused: isUrPersonOnly(err)}
 	}
 	held := urHeldCount{read: true}
-	for _, item := range items {
+	for _, item := range reply.Items {
 		if item != nil && item.Kind == urHeldMessageKind {
 			held.count += 1
 		}
@@ -59,7 +62,7 @@ type urLeftHere struct {
 }
 
 func urLeftHereOf(ctx context.Context, cli *urCli, network string) urLeftHere {
-	return urLeftHere{kept: urKeptCounts(ctx, cli, []string{network})[0], held: urHeldMessages(ctx, cli)}
+	return urLeftHere{kept: urKeptCounts(ctx, cli, []string{network})[0], held: urHeldMessages(ctx, cli, network)}
 }
 
 // Whether it is known that there is none of it.

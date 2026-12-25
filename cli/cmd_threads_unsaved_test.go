@@ -19,7 +19,7 @@ type testUrKept struct {
 	kept     *sidecar.HarnessKept
 	countErr error
 	listErr  error
-	requests []*urRequestItem
+	requests []*sidecar.DaemonApprovalsAppItem
 	heldErr  error
 	push     *sidecar.HarnessKeptPush
 	refusal  *sidecar.GitHostRefusal
@@ -34,7 +34,7 @@ func newTestUrKept(t *testing.T) *testUrKept {
 	self := &testUrKept{t: t, asked: map[string]int{}, kept: &sidecar.HarnessKept{Folders: []*sidecar.HarnessKeptFolder{}}}
 	started := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
 		for _, name := range []string{sidecar.ThreadDaemonList, sidecar.DaemonMethodKeptCount, sidecar.DaemonMethodKeptList,
-			sidecar.DaemonMethodKeptPush, sidecar.DaemonMethodKeptSend, sidecar.DaemonMethodKeptDelete, urMethodApprovalsRequests} {
+			sidecar.DaemonMethodKeptPush, sidecar.DaemonMethodKeptSend, sidecar.DaemonMethodKeptDelete, sidecar.DaemonMethodApprovalsAppRequests} {
 			if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: name, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				return self.answer(name, call)
 			}}); err != nil {
@@ -48,8 +48,8 @@ func newTestUrKept(t *testing.T) *testUrKept {
 
 func (self *testUrKept) answer(name string, call *sidecar.DaemonCall) (any, error) {
 	self.asked[name] += 1
-	if name == urMethodApprovalsRequests {
-		return &urRequestsReply{Items: self.requests}, self.heldErr
+	if name == sidecar.DaemonMethodApprovalsAppRequests {
+		return &sidecar.DaemonApprovalsAppReply{Items: self.requests}, self.heldErr
 	}
 	params, reply := &sidecar.DaemonKeptParams{}, &sidecar.DaemonKeptReply{}
 	act := name == sidecar.DaemonMethodKeptSend || name == sidecar.DaemonMethodKeptDelete
@@ -126,14 +126,14 @@ func TestUrThreadsNeverSaysNothingIsLeftUnread(t *testing.T) {
 		t.Errorf("two folders: %q", out)
 	}
 	// a message that a run would send and that waits for the person's yes counts, and another request doesn't
-	kept.kept.Folders, kept.requests = nil, []*urRequestItem{{Kind: "bash"}}
+	kept.kept.Folders, kept.requests = nil, []*sidecar.DaemonApprovalsAppItem{{Kind: "bash"}}
 	if _, out, _ = kept.run(""); !strings.Contains(out, nothing) {
 		t.Errorf("a request that is no message: %q", out)
 	}
 	if name := protocol.SidecarActionKind_name[int32(sidecar.SidecarActionDeliveryReview)]; name != "SIDECAR_ACTION_KIND_"+strings.ToUpper(urHeldMessageKind) {
 		t.Fatalf("a message that waits is a request of the kind %s", name)
 	}
-	kept.requests = append(kept.requests, &urRequestItem{Kind: urHeldMessageKind})
+	kept.requests = append(kept.requests, &sidecar.DaemonApprovalsAppItem{Kind: urHeldMessageKind})
 	_, out, _ = kept.run("")
 	kept.wants("a message that waits", out, "1 message", "ur approve")
 	if strings.Contains(out, nothing) {
