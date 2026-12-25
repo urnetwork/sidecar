@@ -13,7 +13,8 @@
 //	           which files no directory (§7.5). A device cannot tell a personal network from a team outside the team
 //	           tier, so a personal network refuses --private too, where it marks nothing: a personal network has no
 //	           directory and announces no repo (owner decision 55)
-//	deleted    a team whose directory is deleted takes no second one, so it refuses
+//	deleted    a team whose directory is deleted takes the next only from a person's command (ur admin directory new), so
+//	           it refuses until one stands
 //	unknown    a state, a tier, a view or an identity that cannot be read refuses, so a private repo is never filed
 //	           where its marker could not follow
 //
@@ -81,7 +82,7 @@ func directoryReadyPrivateRepo(ctx context.Context, client *EvsClient, kind prot
 			return fmt.Errorf("%w: this network has none, and is not on the team tier, the only one that files one; a personal network announces no repo", ErrDirectoryPrivateNeedsDirectory)
 		}
 	} else if _, live := NewDirectoryAuthView(state).Directory(); !live {
-		return fmt.Errorf("%w: the team's directory is deleted", ErrDirectoryPrivateNeedsDirectory)
+		return fmt.Errorf("%w: the team's directory is deleted, and an admin's ur admin directory new files the next", ErrDirectoryPrivateNeedsDirectory)
 	}
 	poster := args.fileStatement
 	if poster == nil {

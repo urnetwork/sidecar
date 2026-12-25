@@ -441,9 +441,10 @@ func runUrHistoryDrop(ctx context.Context, cli *urCli, options docopt.Opts) erro
 }
 
 // name as a person reads it and types it to confirm: itself, or quoted where it holds what a terminal does not show or a
-// typed line cannot carry. So it never passes for another name, and nothing is past confirming for what it is called.
+// typed line cannot carry, or reads as quoted already. So it never passes for another name, and nothing is past
+// confirming for what it is called.
 func urTypedName(name string) string {
-	if name != "" && urSearchSafe(name) == name && strings.TrimSpace(name) == name {
+	if name != "" && !strings.HasPrefix(name, `"`) && urSearchSafe(name) == name && strings.TrimSpace(name) == name {
 		return name
 	}
 	return strconv.Quote(name)

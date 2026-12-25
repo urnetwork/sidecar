@@ -184,6 +184,60 @@ func TestComputePolicyHttpSourceRefuses(t *testing.T) {
 	}
 }
 
+// A platform whose host sends the compute client's requests itself, as ur.io's page Worker's does, and what it sent.
+type testAttestComputePlatform struct {
+	*testSidecarPlatform
+
+	stateLock sync.Mutex
+	asked     []string
+}
+
+// See SidecarComputePlatform.
+func (self *testAttestComputePlatform) ComputeTransport() http.RoundTripper {
+	return self
+}
+
+// Keeps the url asked, and holds no file.
+func (self *testAttestComputePlatform) RoundTrip(request *http.Request) (*http.Response, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.asked = append(self.asked, request.URL.String())
+	return &http.Response{StatusCode: http.StatusNotFound, Header: http.Header{}, Body: http.NoBody, Request: request}, nil
+}
+
+// A Sidecar fetches the policy the way its compute client reaches the broker: where the platform carries those requests,
+// by the platform's transport alone. A page has no other way out, and a transport of the source's own would pass its
+// network's TLS group gate by.
+func TestSidecarFetchesThePolicyByItsPlatformsTransport(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	platform := &testAttestComputePlatform{testSidecarPlatform: newTestSidecarPlatform()}
+	settings := testSidecarSettings(platform)
+	settings.Attest = DefaultAttestSettings()
+	settings.Attest.FetchBaseUrls = []string{"https://key-origin.example" + testAttestPolicyBasePath}
+	// the refusal of a policy nobody serves is what ends the fetch, so no schedule is needed
+	settings.Attest.FetchInterval = 0
+	sidecar := newTestRunningSidecar(t, instance, &enrollment.networkId, settings)
+	gate, err := sidecar.ComputePolicyGate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := gate.RemoteWork(t.Context(), ComputeRemoteSearch); !errors.Is(err, ErrComputeRemoteLapsed) {
+		t.Fatalf("remote work with no policy: %v", err)
+	}
+	platform.stateLock.Lock()
+	defer platform.stateLock.Unlock()
+	policies := 0
+	for _, asked := range platform.asked {
+		if strings.HasPrefix(asked, "https://key-origin.example"+testAttestPolicyBasePath+"/") {
+			policies += 1
+		}
+	}
+	// the tickets of the days a window covers, and the version after the one held
+	if want := int(settings.Attest.TicketMaxWindow/computePolicyDay) + 1; policies != want {
+		t.Errorf("the platform carried %d of the policy's requests, not %d: %v", policies, want, platform.asked)
+	}
+}
+
 // A source in memory, as another device of the network passing on its newest current ticket would be.
 type testAttestMemorySource struct {
 	tickets  map[string][]byte

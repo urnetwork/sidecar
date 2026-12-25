@@ -156,20 +156,26 @@ func cloudRevokeTestEffect(entry *SidecarAuthorityEntry, signed *bridge.Signed, 
 	}}
 }
 
+// Runs before between a statement's post and its reply. A request without a body posts nothing, as a read of the api's
+// limits, and has no such moment.
 type cloudRevokeTestTransport struct {
 	delta  *testDeltaApi
 	before func()
 }
 
 func (self *cloudRevokeTestTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	posted := request.Body != nil
 	reply, err := self.delta.RoundTrip(request)
-	self.before()
+	if posted {
+		self.before()
+	}
 	return reply, err
 }
 
+// Bounds a wait that only a hang reaches, so a loaded machine never decides a test.
 func cloudRevokeTestWait(t *testing.T) context.Context {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(testScaled(30 * time.Second))
 	if testDeadline, ok := t.Deadline(); ok && testDeadline.Before(deadline) {
 		deadline = testDeadline
 	}

@@ -943,7 +943,9 @@ func (self *ConnectionStore) nextToken(ctx context.Context, args *ConnectionWrit
 				connection.State, connection.Reason = ConnectionStateActive, ""
 			}
 		case ServiceRotationRotating:
-			if now.Before(time.UnixMilli(standing.IssuedMs).Add(self.settings.RotatingWriteBackAge)) {
+			// a token issued later than now was written by a clock that ran ahead: kept until that date, it could end
+			// at its service first, and with it the connection of every device that reads it
+			if issued := time.UnixMilli(standing.IssuedMs); !now.Before(issued) && now.Before(issued.Add(self.settings.RotatingWriteBackAge)) {
 				return nil, ConnectionTokenKept, nil
 			}
 		}

@@ -606,8 +606,8 @@ func (self *evsQueue) passLeft(store SidecarStore, record *evsQueueRecord, why s
 	err := func() error {
 		self.lock.Lock()
 		defer self.lock.Unlock()
-		// a store it goes to later counts its own refusals
-		record.Passed, record.Failures = true, 0
+		// the next island counts its own refusals
+		record.Passed, record.IslandFailures = true, 0
 		if err := self.writeRecord(store, record); err != nil {
 			self.loaded = false
 			return err
@@ -737,7 +737,7 @@ func (self *evsQueue) pushLeft(ctx context.Context, store SidecarStore, genesis 
 	}
 	if evsQueueLeftRefused(err) {
 		// one refusal may be of a race with what the person writes, which the next try is planned past
-		if record.Failures += 1; record.Failures < self.client.settings.QueueFailureCount {
+		if record.IslandFailures += 1; record.IslandFailures < self.client.settings.QueueFailureCount {
 			return errors.Join(err, self.keep(record))
 		}
 		return self.passLeft(store, record, "the island's store refused it each time")

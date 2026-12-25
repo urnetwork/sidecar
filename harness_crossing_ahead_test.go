@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -169,6 +170,109 @@ func TestHarnessCrossingAheadAsksForWhatRuns(t *testing.T) {
 	}
 	if err := call.crossAhead(t.Context(), &harnessTestTool{name: "diary"}, nil); err != nil {
 		t.Fatalf("a tool outside the container: %v", err)
+	}
+}
+
+// An opening's container that tells the test of each look a call takes at what its enclave reaches. A crossing looks
+// before it asks its person anything.
+type testHarnessWatchedContainer struct {
+	*testHarnessOpeningContainer
+	looked func(ctx context.Context)
+}
+
+// Tells of the look, then answers as the role does.
+func (self *testHarnessWatchedContainer) crossingView(ctx context.Context) (*harnessCrossingView, error) {
+	self.looked(ctx)
+	return self.testHarnessOpeningContainer.crossingView(ctx)
+}
+
+// ENC-3, sections 34.6 and 35.15. A person takes their time over a crossing, so a private run's command comes to it before
+// it takes room on a host, which other runs' commands wait for, and before a call with background: true is a job, which
+// could ask nobody. Where the enclave reaches nothing the command goes on from there, as the job its call asked for.
+func TestHarnessCrossingAheadOfRoomAndJob(t *testing.T) {
+	// what the command held when it looked
+	type standing struct {
+		leaseCount int
+		jobCount   int
+	}
+	const commandId = "command"
+	for _, background := range []bool{false, true} {
+		for _, reaches := range []bool{false, true} {
+			ctx, cancel := context.WithTimeout(t.Context(), ScaledForTest(15*time.Second))
+			defer cancel()
+			_, role, _ := newTestHarnessCrossing(t)
+			if reaches {
+				role.view.mode = EnclaveEgressAuto
+			}
+			container := &testHarnessWatchedContainer{looked: func(context.Context) {},
+				testHarnessOpeningContainer: &testHarnessOpeningContainer{view: role.view, before: func(string) {}}}
+			world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{harnessToolBash: harnessToolSpecs[harnessToolBash]},
+				&HarnessArgs{Container: container})
+			// a job's end wakes its agent
+			world.router.script(harnessTextCall("Got the job."))
+			sample := testHarnessHostSample(world.clock, Id{1})
+			pool := testHarnessHostPool(t, world.clock, &sample).hosts
+			world.harness.hosts = pool
+			agent := world.agent(t, nil).(*harnessAgent)
+			if err := agent.run.Mark(ctx, HarnessMarkPrivate); err != nil {
+				t.Fatal(err)
+			}
+			jobCount := func() int {
+				agent.jobs.stateLock.Lock()
+				defer agent.jobs.stateLock.Unlock()
+				return len(agent.jobs.idJobs)
+			}
+			leaseCount := func() int {
+				pool.stateLock.Lock()
+				defer pool.stateLock.Unlock()
+				return len(pool.hosts[sample.SidecarId].active)
+			}
+			looks := make(chan standing, 8)
+			container.looked = func(ctx context.Context) {
+				if call, ok := HarnessCallFromContext(ctx); ok && call.ToolCallId() == commandId {
+					looks <- standing{leaseCount: leaseCount(), jobCount: jobCount()}
+				}
+			}
+
+			args, err := json.Marshal(map[string]any{"command": "true", "background": background})
+			if err != nil {
+				t.Fatal(err)
+			}
+			result := agent.runCall(ctx, agent.run, &HarnessPiToolCall{Id: commandId, Name: harnessToolBash, Arguments: args})
+			agent.jobs.workers.Wait()
+			if err := agent.WaitForIdle(ctx); err != nil {
+				t.Fatal(err)
+			}
+			close(looks)
+			got := []standing{}
+			for look := range looks {
+				got = append(got, look)
+			}
+
+			want := []standing{{}}
+			if !reaches {
+				// the tool crosses too, as it starts
+				started := standing{leaseCount: 1}
+				if background {
+					started.jobCount = 1
+				}
+				want = append(want, started)
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("a command, background %t, reaching out %t, came to its crossing holding %+v, want %+v", background, reaches, got, want)
+			}
+			// nobody can be asked here, so a crossing that must ask is refused, and not as a job's
+			refused := result.isError && strings.Contains(result.text, "private_container") && !strings.Contains(result.text, "again without background")
+			if refused != reaches || (len(container.ran(false)) != 0) == reaches {
+				t.Errorf("a command, background %t, reaching out %t, ran %q and answered %s", background, reaches, container.ran(false), result.text)
+			}
+			if job := jobCount() != 0; job != (background && !reaches) {
+				t.Errorf("a command, background %t, reaching out %t, was a job: %t", background, reaches, job)
+			}
+			if held := leaseCount(); held != 0 {
+				t.Errorf("a command, background %t, reaching out %t, left %d holds on its host", background, reaches, held)
+			}
+		}
 	}
 }
 

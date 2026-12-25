@@ -118,7 +118,9 @@ Readings:
   occurrence bucket and the first day, ur's format-checked version, OS and arch, the sender and the disclosure version;
   posted from the outbox, tier auto, on the person's limits. The person's at a terminal, confirmed; an agent's needs
   FB's `feedback.auto` grant, the person's own (support_auto.go; DESIGN-COMPUTE §28.6), and is refused
-  `grant_required` (registry version 2 adds the value) without one that covers it. The conversation and the vault show
+  `grant_required` (registry version 2 adds the value) without one that covers it. The network's indexer enclave, which
+  is no one member's, reports its own failures under the network's grant, `support.indexer` in the compute block, an
+  Owner's or Admin's act (support_sources_indexer.go). The conversation and the vault show
   it as one line: code, severity, occurrences and day.
 - **The remote `Support()`** calls the daemon's methods: reads unconfirmed, `send`, `delete` and `set` confirmed (the
   person's acts in the app's UI); its listener long-polls `support.watch` on a session of its own (`dialOwn`), so the

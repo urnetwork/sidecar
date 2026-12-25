@@ -286,17 +286,23 @@ type testSupportHost struct {
 	noRecords bool
 	// what the person's list and patterns find, nil for nothing
 	scanShared func(text []byte) ([]RedactMatch, error)
-	// brings what the person decided on their other devices, nil for nothing, and how often it was asked for
+	// brings what the person decided on their other devices, nil for nothing, how often it was asked for, and whether it does
+	// not come
 	takeDecisions      func()
 	takeDecisionsCount int
+	takeDecisionsFails bool
 }
 
-// Counts the call, and runs what the test set.
-func (self *testSupportHost) supportTakeDecisions(ctx context.Context) {
+// Counts the call, and runs what the test set unless the decisions are not to come.
+func (self *testSupportHost) supportTakeDecisions(ctx context.Context) bool {
 	self.takeDecisionsCount += 1
+	if self.takeDecisionsFails {
+		return false
+	}
 	if self.takeDecisions != nil {
 		self.takeDecisions()
 	}
+	return true
 }
 
 // The test's scan, nothing found where it set none.
@@ -1020,6 +1026,30 @@ func TestSupportLimitsAnAgentsMessagesAndTheOutbox(t *testing.T) {
 	}
 	if _, err := world.send(world.harnessArgs("message", testSupportCleanRun("wait-10"))); SupportRefusalOf(err) != SupportRefusalQueueFull {
 		t.Fatalf("an eleventh waiting: %v", err)
+	}
+}
+
+// Messages sent while the clock ran ahead keep nobody from support once it is right: the hour's and the day's counts
+// begin anew, and hold from there.
+func TestSupportLimitsCountNoMessageOfAClockThatRanAhead(t *testing.T) {
+	world := newTestSupportWorld(t)
+	const ahead = 400 * 24 * time.Hour
+	world.clock.advance(ahead)
+	for i := range 5 {
+		if _, err := world.send(world.harnessArgs("message", testSupportCleanRun(fmt.Sprint("ahead-", i)))); err != nil {
+			t.Fatal(err)
+		}
+		world.pass()
+	}
+	world.clock.advance(-ahead)
+	for i := range 5 {
+		if _, err := world.send(world.harnessArgs("message", testSupportCleanRun(fmt.Sprint("right-", i)))); err != nil {
+			t.Fatalf("message %d once the clock was right: %v", i+1, err)
+		}
+		world.pass()
+	}
+	if _, err := world.send(world.harnessArgs("message", testSupportCleanRun("right-5"))); SupportRefusalOf(err) != SupportRefusalRateLimited {
+		t.Fatalf("a sixth in the right hour: %v", err)
 	}
 }
 
