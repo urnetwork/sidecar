@@ -433,6 +433,10 @@ func (self *Harness) ChangeDeadline(ctx context.Context, agentId, runId Id, chan
 		return nil, err
 	}
 	children := agent.boundDescendants(now)
+	// the run's status tells its clock to the person's other devices, and an agent that waits writes no other one soon
+	for _, changed := range append([]*harnessAgent{agent}, children...) {
+		agentsHarnessTurnHook.noteWork(changed)
+	}
 	if change.Stop {
 		agent.Abort()
 	}
