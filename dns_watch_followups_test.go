@@ -444,6 +444,7 @@ func TestDnsWatchPassesWaitAtLeastPassMinWait(t *testing.T) {
 		func(settings *DnsWatchSettings) { settings.Interval = 0 },
 		func(settings *DnsWatchSettings) { settings.Jitter = -time.Second },
 		func(settings *DnsWatchSettings) { settings.PassMinWait = 0 },
+		func(settings *DnsWatchSettings) { settings.StartMinWait = -time.Second },
 		func(settings *DnsWatchSettings) { settings.LookupTimeout = 0 },
 		func(settings *DnsWatchSettings) { settings.NameMaxCount = 0 },
 	} {
@@ -455,6 +456,81 @@ func TestDnsWatchPassesWaitAtLeastPassMinWait(t *testing.T) {
 	}
 	if DefaultDnsWatchSettings().PassMinWait != time.Second {
 		t.Errorf("the default floor is %s", DefaultDnsWatchSettings().PassMinWait)
+	}
+}
+
+// A host that restarts more often than the watch's Interval still passes once Interval has gone by since the last pass:
+// a restart waits only for what is left of it, and StartMinWait when nothing is. A degraded pass is run again soon after
+// a restart, and one that heard every resolver begins the count again. The first wait began at Interval with every
+// start, so a daemon restarted within it never passed, and nobody was told.
+func TestDnsWatchRestartedWithinItsIntervalStillPasses(t *testing.T) {
+	settings := DefaultDnsWatchSettings()
+	settings.Jitter = 0
+	if settings.StartMinWait != 5*time.Minute {
+		t.Fatalf("the default first wait is %s at the least", settings.StartMinWait)
+	}
+	resolvers := newTestDnsWatchResolvers(2)
+	testDnsWatchFollowupHealthy(resolvers)
+	zone := testDnsWatchFollowupZone(NewId())
+	store := newTestDnsMemoryStore()
+	now := newTokenTestClock().Now()
+	// one start of the host at now, on the one store, its first wait answered
+	start := func() (*DnsWatch, *tokenTestClock, time.Duration) {
+		clock := newTokenTestClock()
+		clock.Advance(now.Sub(clock.Now()))
+		watch, err := NewDnsWatch(t.Context(), &DnsWatchArgs{
+			Resolver: resolvers,
+			Store:    store,
+			Zone: func(ctx context.Context) (*DnsZone, error) {
+				return zone, nil
+			},
+			PublishedHosts: func() []string { return []string{testDnsWatchHost} },
+			Settings:       settings,
+			Clock:          clock,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(watch.Close)
+		return watch, clock, clock.awaitArmed(t, 1)
+	}
+	for index, c := range []struct {
+		// since the start before, or the pass before
+		elapsed time.Duration
+		want    time.Duration
+		// the start stays up for its first pass, and the second resolver does not answer it
+		pass     bool
+		degraded bool
+	}{
+		{elapsed: 0, want: 6 * time.Hour},
+		{elapsed: 2 * time.Hour, want: 4 * time.Hour},
+		{elapsed: 3 * time.Hour, want: time.Hour},
+		{elapsed: 59 * time.Minute, want: 5 * time.Minute},
+		{elapsed: 20 * time.Hour, want: 5 * time.Minute, pass: true, degraded: true},
+		{elapsed: time.Minute, want: 5 * time.Minute, pass: true},
+		{elapsed: time.Hour, want: 5 * time.Hour},
+		// the clock set back past the pass
+		{elapsed: -30 * time.Hour, want: 6 * time.Hour},
+		{elapsed: time.Hour, want: 5 * time.Hour},
+	} {
+		now = now.Add(c.elapsed)
+		watch, clock, wait := start()
+		if wait != c.want {
+			t.Fatalf("start %d waits %s for its first pass, want %s", index, wait, c.want)
+		}
+		if c.pass {
+			if c.degraded {
+				resolvers.queue(1, testDnsWatchHost, DnsWatchTypeA, nil)
+				resolvers.queue(1, testDnsWatchHost, DnsWatchTypeAaaa, nil)
+			}
+			clock.Advance(wait)
+			awaitTestDnsWatchNextWait(t, clock, 1, settings.Interval)
+			if status := watch.Status(); status.PassTime.IsZero() || status.Degraded != c.degraded {
+				t.Fatalf("start %d passed with status %+v", index, status)
+			}
+			now = now.Add(wait)
+		}
+		watch.Close()
 	}
 }
 

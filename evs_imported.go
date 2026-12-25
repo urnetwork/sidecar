@@ -114,6 +114,8 @@ type EvsImportTaken struct {
 	// and how many this device knew of and no longer holds (evs_imported_aside.go).
 	KeptCount   int `json:"kept_count,omitempty"`
 	UnkeptCount int `json:"unkept_count,omitempty"`
+	// The version the export's erasure ref ends at, 0 for none held and for an import settled before this was kept.
+	ErasureVersion uint64 `json:"erasure_version,omitempty"`
 }
 
 // One ref an import holds an older history of.
@@ -653,6 +655,7 @@ func (self *EvsClient) settleImport(ctx context.Context, repoId Id, refId Id, mi
 	} else if begun != nil {
 		taken = begun
 	}
+	taken.ErasureVersion, _, _ = statement.Ref(EvsErasureRefId(repoId))
 	heads := &evsImportHeads{client: self, repoId: repoId}
 	lowered := []*EvsPin{}
 	for _, pin := range pins {
@@ -683,8 +686,7 @@ func (self *EvsClient) settleImport(ctx context.Context, repoId Id, refId Id, mi
 	}
 	if evsImportedErasuresDue != nil {
 		// also where no pin falls: this device's own ERASE raised none, unless its ref was read since
-		version, _, _ := statement.Ref(EvsErasureRefId(repoId))
-		if err := evsImportedErasuresDue(self, repoId, version); err != nil {
+		if err := evsImportedErasuresDue(self, repoId, taken.ErasureVersion); err != nil {
 			return err
 		}
 	}
@@ -854,6 +856,27 @@ func (self *EvsPinStore) loadImports() (map[Id][]*EvsImportTaken, error) {
 		repoIdImports[repoId] = imports
 	}
 	return repoIdImports, nil
+}
+
+// The newest import of the repo this device settled under a driver's statement, and the last version of the erasure ref
+// that the exports of all of them held, up to which every store the repo was in numbers its ERASEs alike: a later version
+// is another ERASE in each. False with none settled.
+func (self *EvsPinStore) importedErasures(repoId Id) (migrationId Id, version uint64, imported bool, err error) {
+	imports, err := self.Imports(repoId)
+	if err != nil {
+		return Id{}, 0, false, err
+	}
+	for _, taken := range imports {
+		if !taken.Settled || len(taken.SourceGenesisSha256) == 0 {
+			// a merge of a store that stands took no version back
+			continue
+		}
+		if !imported || taken.ErasureVersion < version {
+			version = taken.ErasureVersion
+		}
+		migrationId, imported = taken.MigrationId, true
+	}
+	return migrationId, version, imported, nil
 }
 
 // One import's loss of one ref.

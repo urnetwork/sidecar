@@ -28,6 +28,7 @@ type testScanDelivery struct {
 	valid  bool
 }
 
+// A repo whose deliveries are scanned, its source in a member's directory.
 func newTestScanDelivery(t *testing.T) *testScanDelivery {
 	t.Helper()
 	net := newTestConfigNet(t)

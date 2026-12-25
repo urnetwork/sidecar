@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -38,6 +39,7 @@ type testTeamRepoDevice struct {
 	looked     int
 }
 
+// The filer of one device's team repos over net, whose filings and creations the test makes fail.
 func newTestTeamRepoDevice(t *testing.T, net *testConfigNet, device testConfigDevice, store SidecarStore) *testTeamRepoDevice {
 	self := &testTeamRepoDevice{
 		clock:        newTestEnvelopeClock(),
@@ -96,6 +98,7 @@ func (self *testTeamRepoDevice) requirePass(t *testing.T, step string, tier stri
 	}
 }
 
+// Whether got holds the kinds of want in their order.
 func equalRepoKinds(got []protocol.RepoKind, want []protocol.RepoKind) bool {
 	if len(got) != len(want) {
 		return false
@@ -208,6 +211,61 @@ func TestAnAdminNoMoreLeavesItsUnfinishedTeamRecordToTheOwners(t *testing.T) {
 	owner.requirePass(t, "the Owner's device", quotaTierTeam, 0, nil, testTeamRepoKinds)
 }
 
+// A directory of another device's that this one cannot finish, its creator having formed the group and passed the key on
+// to nobody, or that evs does not answer for, holds up no team record, which is filed and finished all the same. The
+// directory is asked for again after the wait every failure has.
+func TestAnothersUnfinishedDirectoryHoldsUpNoTeamRecord(t *testing.T) {
+	record := testTeamRepoKinds[1:]
+	for name, fail := range map[string]func(admin *testTeamRepoDevice){
+		"a group without a key": func(admin *testTeamRepoDevice) {
+			admin.unfinished = true
+			admin.createErrors[protocol.RepoKind_REPO_KIND_DIRECTORY] = ErrGkmGroupFormed
+		},
+		"evs does not answer": func(admin *testTeamRepoDevice) { admin.standsErr = errors.New("evs did not answer") },
+	} {
+		team := newTestConfigTeam(t)
+		if _, err := FileTeamDirectory(t.Context(), (&testTeamDirectoryFiler{net: team.testConfigNet, device: team.owner}).args()); err != nil {
+			t.Fatal(err)
+		}
+		admin := newTestTeamRepoDevice(t, team.testConfigNet, team.adminB, newEvsTestStore(t))
+		fail(admin)
+		admin.requirePass(t, name+", the first look", quotaTierTeam, time.Minute, nil, nil)
+		admin.clock.Advance(time.Minute)
+		admin.requirePass(t, name+", a minute on", quotaTierTeam, 10*time.Second, record, record)
+		admin.clock.Advance(10 * time.Second)
+		admin.requirePass(t, name+", the next try", quotaTierTeam, 20*time.Second, record, record)
+		if admin.looked != 2 {
+			t.Errorf("%s: the device asked evs %d times for the directory", name, admin.looked)
+		}
+		team.everyReaderAgrees()
+	}
+}
+
+// A team record deleted as another admin's device is about to finish it is not finished, nor taken for it: once the Team
+// restores it, that device goes on with it.
+func TestARecordDeletedBeforeItIsFinishedIsFinishedOnceRestored(t *testing.T) {
+	team := newTestConfigTeam(t)
+	newTestTeamRepoDevice(t, team.testConfigNet, team.owner, newEvsTestStore(t)).filer.pass(t.Context(), quotaTierTeam)
+	recordId := team.log.State().teamRepo(protocol.RepoKind_REPO_KIND_TEAM_RECORD).GetRepoId()
+	admin := newTestTeamRepoDevice(t, team.testConfigNet, team.adminB, newEvsTestStore(t))
+	admin.unfinished = true
+	admin.requirePass(t, "the first look", quotaTierTeam, time.Minute, nil, nil)
+	admin.clock.Advance(time.Minute)
+	stands, deletionId := admin.filer.stands, NewId().Bytes()
+	admin.filer.stands = func(ctx context.Context, repoId Id) (bool, error) {
+		if repoId == Id(recordId) {
+			team.mustPost(team.owner, bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{Header: team.header(), RepoId: recordId, DeletionId: deletionId})
+		}
+		return stands(ctx, repoId)
+	}
+	admin.requirePass(t, "the record deleted meanwhile", quotaTierTeam, 0, nil, testTeamRepoKinds[:1])
+	admin.filer.stands = stands
+	admin.requirePass(t, "the record deleted", quotaTierTeam, 0, nil, testTeamRepoKinds[:1])
+	team.mustPost(team.owner, bridge.SignedType_SIGNED_REPO_RESTORE, &protocol.RepoRestore{Header: team.header(), RepoId: recordId, DeletionId: deletionId})
+	admin.requirePass(t, "the record restored", quotaTierTeam, 0, nil, testTeamRepoKinds)
+	team.everyReaderAgrees()
+}
+
 // evs not answering is no word that a repo was left: the look goes again after the wait, and creates nothing.
 func TestALookThatFailsFinishesNothing(t *testing.T) {
 	team := newTestConfigTeam(t)
@@ -229,8 +287,8 @@ func TestAPersonFilesTheNextTeamRecord(t *testing.T) {
 	newTestTeamRepoDevice(t, team, team.owner, newEvsTestStore(t)).filer.pass(t.Context(), quotaTierTeam)
 	recordId := team.log.State().teamRepo(protocol.RepoKind_REPO_KIND_TEAM_RECORD).GetRepoId()
 	admin := &testTeamDirectoryFiler{net: team, device: adminDevice}
-	if repoId, err := fileNewTeamRepo(t.Context(), protocol.RepoKind_REPO_KIND_TEAM_RECORD, admin.args()); !errors.Is(err, ErrTeamRecordStands) || len(admin.posted) != 0 {
-		t.Fatalf("beside a live one: %s, %v", repoId, err)
+	if repoId, err := fileNewTeamRepo(t.Context(), protocol.RepoKind_REPO_KIND_TEAM_RECORD, admin.args()); !errors.Is(err, ErrTeamRecordStands) || strings.Contains(err.Error(), "this device filed") || len(admin.posted) != 0 {
+		t.Fatalf("beside a live one of another device's: %s, %v", repoId, err)
 	}
 	team.mustPost(adminDevice, bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{Header: team.header(), RepoId: recordId, DeletionId: NewId().Bytes()})
 	other := &testTeamDirectoryFiler{net: team, device: networkAdmin}
@@ -245,7 +303,8 @@ func TestAPersonFilesTheNextTeamRecord(t *testing.T) {
 	if len(admin.createdRepos) != 1 || *admin.createdRepos[0].ResumeRepoId != repoId {
 		t.Fatalf("the device created %v", admin.createdRepos)
 	}
-	if again, err := fileNewTeamRepo(t.Context(), protocol.RepoKind_REPO_KIND_TEAM_RECORD, admin.args()); !errors.Is(err, ErrTeamRecordStands) {
+	// asked again, after an answer that was lost say, it names the one that stands as this device's own
+	if again, err := fileNewTeamRepo(t.Context(), protocol.RepoKind_REPO_KIND_TEAM_RECORD, admin.args()); !errors.Is(err, ErrTeamRecordStands) || !strings.Contains(err.Error(), repoId.String()+", which this device filed") {
 		t.Fatalf("a second one: %s, %v", again, err)
 	}
 	team.everyReaderAgrees()
@@ -301,6 +360,42 @@ func TestAPersonFilesTheNextTeamDirectory(t *testing.T) {
 	team.mustRefuse(adminDevice, bridge.SignedType_SIGNED_REPO_RESTORE,
 		&protocol.RepoRestore{Header: team.header(), RepoId: stalled.RepoId.Bytes(), DeletionId: deletionId}, ErrConfigRule)
 	team.everyReaderAgrees()
+}
+
+// A new team record or directory that landed is told as filed whatever became of the rest: one whose RepoCreate's answer
+// was lost is this device's own, not another's, and one that could not be placed yet is named with what happened.
+func TestAPersonsNewTeamRecordIsTheirsOnceItLanded(t *testing.T) {
+	lost := errors.New("no answer")
+	for _, one := range []struct {
+		name string
+		kind protocol.RepoKind
+		// what the poster answers though the statement landed, and what the repo's creation answers
+		postErr   error
+		createErr error
+		want      error
+	}{
+		{name: "a lost answer", kind: protocol.RepoKind_REPO_KIND_TEAM_RECORD, postErr: lost},
+		{name: "a repo not placed", kind: protocol.RepoKind_REPO_KIND_TEAM_RECORD, createErr: lost, want: ErrTeamRecordUnfinished},
+		{name: "both", kind: protocol.RepoKind_REPO_KIND_TEAM_RECORD, postErr: lost, createErr: lost, want: ErrTeamRecordUnfinished},
+		{name: "a directory's lost answer", kind: protocol.RepoKind_REPO_KIND_DIRECTORY, postErr: lost},
+		{name: "a directory not placed", kind: protocol.RepoKind_REPO_KIND_DIRECTORY, createErr: lost, want: ErrTeamDirectoryUnfinished},
+	} {
+		team, adminDevice, _ := newTestTeamRepoAdmins(t)
+		args := (&testTeamDirectoryFiler{net: team, device: adminDevice}).args()
+		file := args.FileStatement
+		args.FileStatement = func(ctx context.Context, signedType bridge.SignedType, body proto.Message) error {
+			if err := file(ctx, signedType, body); err != nil {
+				return err
+			}
+			return one.postErr
+		}
+		args.CreateRepo = func(ctx context.Context, args *EvsCreateRepoArgs) (*EvsRepo, error) { return nil, one.createErr }
+		repoId, err := fileNewTeamRepo(t.Context(), one.kind, args)
+		live := team.log.State().teamRepo(one.kind)
+		if live == nil || repoId != Id(live.GetRepoId()) || !errors.Is(err, one.want) || errors.Is(err, ErrTeamRecordStands) || errors.Is(err, ErrTeamDirectoryStands) {
+			t.Errorf("%s: %s of %v, %v", one.name, repoId, live, err)
+		}
+	}
 }
 
 // A stop between the two, or before a repo filed is active, leaves the rest to the next run, which files no kind twice.

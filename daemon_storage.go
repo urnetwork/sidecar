@@ -103,10 +103,11 @@ type DaemonStorageState struct {
 	MovingWait  string `json:"moving_wait,omitempty"`
 	// an import's loss: when its export was taken, and what later versions this device keeps aside and what it no longer
 	// holds (SidecarStorageState.ImportExport)
-	ImportExportMs  int64 `json:"import_export_ms,omitempty"`
-	ImportKept      int   `json:"import_kept,omitempty"`
-	ImportUnkept    int   `json:"import_unkept,omitempty"`
-	HolderReachable bool  `json:"holder_reachable,omitempty"`
+	ImportExportMs  int64  `json:"import_export_ms,omitempty"`
+	ImportKept      int    `json:"import_kept,omitempty"`
+	ImportUnkept    int    `json:"import_unkept,omitempty"`
+	NotOpen         string `json:"not_open,omitempty"`
+	HolderReachable bool   `json:"holder_reachable,omitempty"`
 	// storage.status's alone: the holder neither answered nor failed a dial since this device started, so that it does not
 	// read reachable says nothing of it yet
 	HolderUnasked  bool   `json:"holder_unasked,omitempty"`
@@ -169,6 +170,7 @@ func NewDaemonStorageState(state *SidecarStorageState) *DaemonStorageState {
 		ImportUnkept:    state.ImportUnkept,
 		MovingRepo:      state.MovingRepo,
 		MovingWait:      state.MovingWait,
+		NotOpen:         state.NotOpen,
 		HolderReachable: state.HolderReachable,
 		MigrationBytes:  state.MigrationBytes,
 		Migrations:      state.Migrations,

@@ -28,11 +28,13 @@ type testRecordContentReader struct {
 	runsVisited []Id
 }
 
+// Counts the sync; the log is the test's.
 func (self *testRecordContentReader) Sync(ctx context.Context, logId Id) error {
 	self.syncs += 1
 	return nil
 }
 
+// Notes the run and visits its bodies that are held apart.
 func (self *testRecordContentReader) visitRunBodies(ctx context.Context, logId Id, runId Id, visit func(entry *RecordReadEntry) error) error {
 	self.runsVisited = append(self.runsVisited, runId)
 	for _, entry := range self.Entries(logId) {

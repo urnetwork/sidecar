@@ -923,6 +923,7 @@ type testApprovalHintStreams struct {
 	followed, released chan struct{}
 }
 
+// Keeps callback for the log's hints until it is stopped, each told.
 func (self *testApprovalHintStreams) Subscribe(repoId Id, callback func(repoId Id)) func() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -936,6 +937,7 @@ func (self *testApprovalHintStreams) Subscribe(repoId Id, callback func(repoId I
 	}
 }
 
+// Hints that the log changed.
 func (self *testApprovalHintStreams) hint(repoId Id) {
 	self.stateLock.Lock()
 	callback := self.callbacks[repoId]
@@ -949,6 +951,7 @@ type testApprovalHintLog struct {
 	streams *testApprovalHintStreams
 }
 
+// The streams and the one log its answers are in.
 func (self *testApprovalHintLog) AnswerLogs() (RecordStreams, uint64, []Id) {
 	return self.streams, 1, []Id{testApprovalLogId}
 }

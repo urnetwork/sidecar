@@ -204,7 +204,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 **The list** (the only TTL table; I-18):
 
 ```yaml
-# metadata_list.yml v105; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
+# metadata_list.yml v106; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # §7.9, §10, §11). v6 adds to v5 (2026-11-04) connect-1's ShareCert, api-6's push-token slot sentinels, api-7's
 # {acl_}q, cascade signers, recovery bindings, restored bindings' recovery windows and orphaned networks, api-13's
 # per-eraser closure counters, evs-1's secret kind and orphans, evs-3's creation block, fence time, deleted flag
@@ -642,6 +642,8 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # adds no row: api-7 shows whom such an answer is for and its padded length.
 # v105, updated 2026-12-24 for a person the team's IdP provisions before they join (§7.6), adds no row: api-3 keeps, with an
 # invitation, the opaque id the IdP was answered for the person, so that what the IdP says of it later reaches the member.
+# v106, updated 2026-12-25 for a direct call asked for again just after it settled (DESIGN-COMPUTE §6.6), adds no row: compute-1
+# keeps, for at most an hour, that a request was served, with no nonce.
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
 # their ids so citations resolve. Public: this list ships in DESIGN.md on the public sidecar repo (owner

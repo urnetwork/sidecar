@@ -24,7 +24,7 @@ func (self *testUrAdminDirectoryNewTarget) fileNewTeamDirectory(ctx context.Cont
 }
 
 // ur admin directory new files one only on the person's yes at the terminal, and names the directory it filed; beside a
-// live one it says how that one is deleted.
+// live one it says how that one is deleted, and one filed that is not ready yet is named with what the device does.
 func TestUrAdminDirectoryNewAsksAPerson(t *testing.T) {
 	for _, one := range []struct {
 		name   string
@@ -38,6 +38,7 @@ func TestUrAdminDirectoryNewAsksAPerson(t *testing.T) {
 		{name: "no", tty: true, answer: "n", says: "nothing changed"},
 		{name: "yes", tty: true, answer: "y", filed: 1, says: "the team directory is "},
 		{name: "one stands", tty: true, answer: "y", err: fmt.Errorf("%w: here", sidecar.ErrTeamDirectoryStands), filed: 1, says: "ur evs delete"},
+		{name: "not ready", tty: true, answer: "y", err: fmt.Errorf("%w: no answer", sidecar.ErrTeamDirectoryUnfinished), filed: 1, says: "goes on with it by itself"},
 	} {
 		t.Run(one.name, func(t *testing.T) {
 			target := &testUrAdminDirectoryNewTarget{repoId: sidecar.NewId(), err: one.err}
@@ -59,7 +60,7 @@ func TestUrAdminDirectoryNewAsksAPerson(t *testing.T) {
 			}
 			code := cli.main(t.Context(), []string{"ur", "admin", "directory", "new"})
 			said := stdout.String() + stderr.String()
-			if (code == urExitOk) != (one.tty && one.err == nil) || target.filed != one.filed || !strings.Contains(said, one.says) {
+			if (code == urExitOk) != (one.tty && !errors.Is(one.err, sidecar.ErrTeamDirectoryStands)) || target.filed != one.filed || !strings.Contains(said, one.says) {
 				t.Errorf("exit %d after %d filings: %q", code, target.filed, said)
 			}
 			if one.name == "yes" && !strings.Contains(said, target.repoId.String()) {

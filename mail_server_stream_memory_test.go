@@ -53,7 +53,7 @@ func TestMailImapFetchWorkingSetStaysUnder4MiB(t *testing.T) {
 	var sectionErr error
 	growth := evsHeapGrowthWhile(t, func() {
 		_, envelopeOk = mailImapEnvelope(raw)
-		structure = mailImapBodyStructure(raw)
+		structure = mailImapBodyStructure(raw, DefaultMailImapServerSettings())
 		if sectionErr = mailImapWriteSection(partHash, raw, part); sectionErr != nil {
 			return
 		}

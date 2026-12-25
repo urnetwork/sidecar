@@ -356,6 +356,11 @@ func (self *testBridgeShareModeConfig) AddEntryCallback(callback SidecarAuthorit
 	}
 }
 
+// The log judges each rule at its entry, with every key it needs.
+func (self *testBridgeShareModeConfig) AddBridgeJudgedCallback(callback func()) func() {
+	return func() {}
+}
+
 // The log's state once it holds n; a log behind n waits for ctx, since this log moves only by the test's posts.
 func (self *testBridgeShareModeConfig) WaitFor(ctx context.Context, n uint64) (*ConfigState, error) {
 	if state := self.net.log.State(); n <= state.Pin().GetVersion() {

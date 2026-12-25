@@ -33,6 +33,8 @@ func (self *urDaemonNetwork) fileNewTeamDirectory(ctx context.Context) (sidecar.
 	if err != nil {
 		return sidecar.Id{}, err
 	}
+	// before the log is read nobody knows whether a directory stands
+	awaitUrStanding(ctx, running, defaultUrMountSettings().StandTimeout)
 	client, err := self.evsClient()
 	if err != nil {
 		return sidecar.Id{}, err
@@ -47,6 +49,8 @@ func (self *urDaemonNetwork) fileNewTeamDirectory(ctx context.Context) (sidecar.
 // admin.directory.new's answer.
 type urAdminDirectoryNewReply struct {
 	RepoId sidecar.Id `json:"repo_id"`
+	// RepoId was filed and is not ready yet: what the daemon says of that, empty for one that is.
+	Unfinished string `json:"unfinished,omitempty"`
 }
 
 func urAdminDirectoryNewMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
@@ -57,11 +61,16 @@ func urAdminDirectoryNewMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	return []*sidecar.DaemonMethod{{
 		Name:    urMethodAdminDirectoryNew,
 		Confirm: true,
+		// it waits for the log and for the person's presence, and a directory once filed is placed though its caller left
+		Finishes: true,
 		Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			repoId, err := directories.fileNewTeamDirectory(ctx)
 			if errors.Is(err, sidecar.ErrTeamDirectoryStands) {
 				// said here, since a command reads the daemon's error as text alone
 				return nil, fmt.Errorf("%w; ur evs delete deletes it", err)
+			}
+			if errors.Is(err, sidecar.ErrTeamDirectoryUnfinished) {
+				return &urAdminDirectoryNewReply{RepoId: repoId, Unfinished: err.Error()}, nil
 			}
 			if err != nil {
 				return nil, err
@@ -82,9 +91,12 @@ func runUrAdminDirectoryNew(ctx context.Context, cli *urCli) error {
 		return nil
 	}
 	reply := &urAdminDirectoryNewReply{}
-	if err := cli.callDaemon(ctx, urMethodAdminDirectoryNew, nil, true, reply); err != nil {
+	if err := cli.awaitDaemon(ctx, urMethodAdminDirectoryNew, nil, true, reply); err != nil {
 		return err
 	}
 	cli.printf("the team directory is %s\n", reply.RepoId)
+	if reply.Unfinished != "" {
+		cli.printf("%s\n", sidecar.HarnessSanitizeLine(reply.Unfinished))
+	}
 	return nil
 }
