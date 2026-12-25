@@ -1403,16 +1403,17 @@ func (self *Harness) stopAskingAway(ctx context.Context, agent *harnessAgent, is
 	}()
 	isSent := self.sending(ctx)
 	for _, agent := range agents {
-		for _, act := range agent.run.openActs.awayActs() {
-			if !isMeant(act) {
-				continue
+		for _, child := range agent.run.openActs.unreadChildren() {
+			isHere := slices.ContainsFunc(agents, func(other *harnessAgent) bool { return other.run.runId == child.id })
+			if isMeant(child) && !child.isLinked && (child.isUnheard || !isHere) {
+				// also one that nothing was asked about since the app started: only its claim says that it may do more
+				self.readChildActs(ctx, agent.run, child, isSent)
 			}
-			if act.isChild {
-				// what is known of it by now goes on being asked about, and all of it where that can't be found out
-				self.readChildActs(ctx, agent.run, act, isSent)
-				if agent.run.openActs.isUnread(act.id) {
-					continue
-				}
+		}
+		for _, act := range agent.run.openActs.awayActs() {
+			// what is known of a child by now goes on being asked about, and all of it where that can't be found out
+			if !isMeant(act) || act.isChild && agent.run.openActs.isUnread(act.id) {
+				continue
 			}
 			if err := agent.stopAskingAway(ctx, act); err != nil {
 				return err
