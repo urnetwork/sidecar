@@ -262,12 +262,6 @@ func (self *Sidecar) closeComputeComponents() {}
 // These legs register no compute listener for applied authority entries.
 func (self *Sidecar) notifySidecarEntryListeners(entry *SidecarAuthorityEntry) {}
 
-// These legs let in no device and turn no feature on, so they read core at its notices and hourly alone
-// (sidecar_core_standing.go).
-func (self *Sidecar) coreStanding() sidecarCoreStanding {
-	return sidecarCoreUnadmitted
-}
-
 // These legs hold no device-sealed connection or calendar values.
 func (self *Sidecar) gkmReaderKeyHeld(keySha256 []byte) (bool, error) {
 	return false, nil
