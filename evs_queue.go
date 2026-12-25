@@ -206,7 +206,7 @@ type evsQueueRecord struct {
 	Kept   *evsQueueAside `json:"kept,omitempty"`
 	MadeMs int64          `json:"made_ms"`
 	// made for a store that left this device, and stays with it: the person has changed its path on this device's own island
-	// since, or the island takes no such change (evs_queue_leave.go)
+	// since, or the island takes no such change or git push (evs_queue_leave.go)
 	Passed bool `json:"passed,omitempty"`
 	// the push last built for it on this device's own island, kept before it is sent, so a stop or a lost answer leaves
 	// the island's history to say whether it landed

@@ -22,7 +22,7 @@
 //	         one that the island's store refuses for good at QueueFailureCount tries, with a file more than its directory
 //	         takes, say: it would hold back every later change of its repo
 //	again    a device that a second store leaves goes to one more island: what waited for the second goes there, and so does
-//	         what an earlier one still had on its way or had stay, each repo of each store made there anew
+//	         what an earlier one still had on its way or had stay, git pushes too, each repo of each store made there anew
 //	refused  a repo that cannot be made or written yet keeps none of the others back. One the person deletes on the island
 //	         while its changes still come is not made again: what had not come stays
 //	git      before a repo's files: each branch with a push waiting comes whole, with its history, out of the bare
@@ -423,7 +423,35 @@ func (self *evsQueue) carryLeftGit(ctx context.Context, store SidecarStore, gene
 	err = carrier.carryGit(ctx, repo.IslandRepoId, records)
 	if errors.Is(err, errEvsQueueGitStays) {
 		self.client.log.Warningf("[evs]%d git pushes stay with the store that left this device: %v", len(records), err)
+		return self.passLeftGit(store, records)
+	}
+	return err
+}
+
+// Has records, git pushes that the island in use cannot take, stay, so that an island this device goes to later, where the
+// branch may be free, is asked for them again. Each is read anew: its mount wrote to it since records were read.
+func (self *evsQueue) passLeftGit(store SidecarStore, records []*evsQueueRecord) error {
+	err := func() error {
+		self.lock.Lock()
+		defer self.lock.Unlock()
+		kept, err := self.waitingWithLock(store, func(record *evsQueueRecord) bool {
+			return slices.ContainsFunc(records, func(stays *evsQueueRecord) bool { return stays.QueueId == record.QueueId })
+		})
+		if err != nil {
+			return err
+		}
+		for _, record := range kept {
+			record.Passed = true
+			if err := self.writeRecord(store, record); err != nil {
+				self.loaded = false
+				return err
+			}
+			self.goesNoMoreWithLock(record.QueueId)
+		}
 		return nil
+	}()
+	if err == nil {
+		self.changed()
 	}
 	return err
 }
