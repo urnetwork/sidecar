@@ -53,7 +53,7 @@ func DefaultMailPageDohSettings() *MailPageDohSettings {
 		},
 		Stagger:              1500 * time.Millisecond,
 		ResponseMaxByteCount: 64 * 1024,
-		Client:               http.DefaultClient,
+		Client:               &http.Client{Transport: defaultPageTransport()},
 	}
 }
 
