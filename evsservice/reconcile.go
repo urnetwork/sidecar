@@ -5,7 +5,7 @@
 //	apply  the newest projection's RepoDelete a repo/ lacks is applied as DELETE would apply it (decideDelete), from
 //	       its row's time and signer on any day (QD-743, QD-798), so a RepoDelete whose entry the gate's log no longer
 //	       keeps, or never held, still reaches deleted and its shred's start; and a projected RepoRestore of the
-//	       deletion repo/ shows as restore would (decideRestore), each P0 lifecycle
+//	       deletion repo/ shows, or of a later one, as restore would (decideRestore), each P0 lifecycle
 //	queue  each deleted repo's start, 7 d 10 min after its RepoDelete's entry, each shredding repo's shred, and the
 //	       frees of each moved repo that has objects or keys left, under the shred's once keys (shred.go). The hosted
 //	       evs has no queue of its own (it holds no Postgres), so there this walk is what frees a repo that moved home.
@@ -126,10 +126,12 @@ func reconcileRepo(ctx context.Context, host *sidecar.ServiceHost, deletions Evs
 		var decide repoDecide
 		switch {
 		case deletion == nil:
-		case deletion.Restored && object.GetState() == protocol.EvsRepoState_EVS_REPO_DELETED && evsRepoNamesDeletion(object, deletion.DeletionId):
+		case deletion.Restored && object.GetState() == protocol.EvsRepoState_EVS_REPO_DELETED &&
+			(evsRepoNamesDeletion(object, deletion.DeletionId) || evsRepoDeletedBefore(object, deletion)):
 			decide = decideRestore(deletion, host.ClockOrReal().Now())
 		case !deletion.Restored && !evsRepoNamesDeletion(object, deletion.DeletionId) &&
-			(object.GetState() == protocol.EvsRepoState_EVS_REPO_ACTIVE || object.GetState() == protocol.EvsRepoState_EVS_REPO_DELETED && deletion.Now):
+			(object.GetState() == protocol.EvsRepoState_EVS_REPO_ACTIVE ||
+				object.GetState() == protocol.EvsRepoState_EVS_REPO_DELETED && (deletion.Now || evsRepoDeletedBefore(object, deletion))):
 			decide = decideDelete(deletion, host.ClockOrReal().Now())
 		}
 		if decide != nil {

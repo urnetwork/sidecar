@@ -80,11 +80,14 @@ func (self *templateTestHistory) threads(t *testing.T, store *ThreadStore) map[s
 	return named
 }
 
+// What a run says of a finding its agent left for the person, at line.
 func templateTestQuestion(line string) ProgramTemplateRunNote {
 	return ProgramTemplateRunNote{Kind: ProgramTemplateNoteQuestion, Rule: "SA4006", Place: "api/user.go:42", Text: "Suppress SA4006 at api/user.go:42?",
 		Reason: "the value is read by reflection", Line: templateLineDigest(line)}
 }
 
+// A finding the agent left is one question that follows its line. Only a run that read every check closes it, and one
+// the person dropped stays dropped.
 func TestTemplateThreadsAskAboutWhatTheAgentLeft(t *testing.T) {
 	clock := newTemplateTestDelivery(t).clock
 	store, _ := newThreadTestStore(clock)
@@ -210,6 +213,8 @@ func TestTemplateStandingNamesEveryFinding(t *testing.T) {
 	}
 }
 
+// A check that can't run is one problem however often it breaks. Its person alone closes it, a later break opens it
+// again, and a crash that does not reproduce waits with its counts.
 func TestTemplateThreadsTellWhatIsBroken(t *testing.T) {
 	clock := newTemplateTestDelivery(t).clock
 	store, _ := newThreadTestStore(clock)
@@ -253,6 +258,8 @@ func TestTemplateThreadsTellWhatIsBroken(t *testing.T) {
 	}
 }
 
+// A kept branch's thread follows it through draft, review and merge. One closed without a merge waits for its person's
+// word, and a declined branch opens none.
 func TestTemplateThreadsFollowTheBranch(t *testing.T) {
 	clock := newTemplateTestDelivery(t).clock
 	store, _ := newThreadTestStore(clock)

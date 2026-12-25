@@ -74,6 +74,8 @@ func (self *threadCarryApprovals) decide(state ApprovalStatusState) {
 	}
 }
 
+// A Finish that waits for its approval goes on from the answer by itself. A second tap joins the first, and it runs
+// once at most.
 func TestThreadFinishGoesOnFromItsApproval(t *testing.T) {
 	for _, verdict := range []ApprovalStatusState{ApprovalStatusApproved, ApprovalStatusDenied} {
 		clock := newHarnessTestClock()

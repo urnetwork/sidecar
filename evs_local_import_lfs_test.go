@@ -103,6 +103,7 @@ func (self *evsTestLfsImport) checkWhole(t *testing.T, result *EvsImportResult, 
 	}
 }
 
+// An import whose network's gate is not known yet asks until it is, and then brings the objects too.
 func TestEvsLocalImportWaitsForTheGateBeforeItsLfsObjects(t *testing.T) {
 	importing := newEvsTestLfsImport(t, 4)
 	importing.giveSourceObject(t)
@@ -110,6 +111,8 @@ func TestEvsLocalImportWaitsForTheGateBeforeItsLfsObjects(t *testing.T) {
 	importing.checkWhole(t, result, err)
 }
 
+// An import whose gate stays unknown ends at ImportGateWaitTimeout with nothing pushed, and the same command goes
+// through once the device is online.
 func TestEvsLocalImportStopsWhileTheGateIsUnknown(t *testing.T) {
 	importing := newEvsTestLfsImport(t, -1)
 	importing.giveSourceObject(t)
@@ -126,6 +129,7 @@ func TestEvsLocalImportStopsWhileTheGateIsUnknown(t *testing.T) {
 	importing.checkWhole(t, result, err)
 }
 
+// An import whose git-lfs object neither store holds is refused before it pushes.
 func TestEvsLocalImportRefusesAnLfsObjectNoStoreHolds(t *testing.T) {
 	importing := newEvsTestLfsImport(t, 0)
 	result, err := importing.run()

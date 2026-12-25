@@ -54,6 +54,8 @@ func newEvsTestDroppedWorld(t *testing.T) *evsTestWorld {
 	return evsTestDroppedWorldOf(newEvsTestWorld(t))
 }
 
+// The world with a format 2 reader, its signer as the repo's admin and no content zeroed yet, which is what a DROP
+// needs.
 func evsTestDroppedWorldOf(world *evsTestWorld) *evsTestWorld {
 	world.format2Reader = true
 	world.config.repo.Admins = []*protocol.AclRepoAdminRow{{SidecarId: world.signer.sidecarId.Bytes()}}

@@ -11,6 +11,8 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
+// A network's first head turns on the formats of authFeaturesFirstHead alone, though this release implements a later
+// one.
 func TestAuthFeatureFirstHeadKeepsALaterFormatOff(t *testing.T) {
 	const later = AuthFeature(1 << 6)
 	restore := AddLaterAuthFeatureForTest("later_format", later)
