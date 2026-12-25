@@ -10,6 +10,7 @@ package sidecar_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -141,6 +142,86 @@ func TestRecordFlushLeavesWhatIsSealedWhileItSends(t *testing.T) {
 	}
 	if count := held() - before; count != 4 {
 		t.Fatalf("evs holds %d entries after the next flush, not both requests in both logs", count)
+	}
+}
+
+// A device's streams before the key of one repo came to it: a read of its own stream there is refused as gkm's client
+// refuses it.
+type testRecordUnkeyedStreams struct {
+	sidecar.RecordStreams
+
+	repoId sidecar.Id
+	keyed  bool
+}
+
+func (self *testRecordUnkeyedStreams) refusal(repoId sidecar.Id) error {
+	if repoId != self.repoId || self.keyed {
+		return nil
+	}
+	return fmt.Errorf("%w: no generation of the repo is held", sidecar.ErrGkmUnavailable)
+}
+
+func (self *testRecordUnkeyedStreams) Streams(ctx context.Context, repoId sidecar.Id) ([]*sidecar.RecordStreamHead, error) {
+	if err := self.refusal(repoId); err != nil {
+		return nil, err
+	}
+	return self.RecordStreams.Streams(ctx, repoId)
+}
+
+func (self *testRecordUnkeyedStreams) ReadStream(ctx context.Context, repoId sidecar.Id, writerSidecarId sidecar.Id, afterVersion uint64) ([]*sidecar.RecordStreamVersion, error) {
+	if err := self.refusal(repoId); err != nil {
+		return nil, err
+	}
+	return self.RecordStreams.ReadStream(ctx, repoId, writerSidecarId, afterVersion)
+}
+
+// A phone added to a Team a moment ago has its person's vault and waits for the directory's key. What it files in the
+// vault is sent, and the flush says so: it answered "gkm unavailable" for the directory, where nothing waited, so an
+// answer that had landed read as one that had not (TestE2eUserPar1). A note for the directory does wait, and is said.
+func TestRecordFlushIsNotHeldByALogWhoseKeyIsAwaited(t *testing.T) {
+	world := newTestRecordWorld(t)
+	phone := world.device(true)
+	directoryId, err := world.streams.NewRepo(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.fixture.Repos[directoryId] = &sidecartest.FakeRecordRepoAuth{Writers: []sidecar.Id{phone.sidecarId}}
+	world.fixture.Logs = &sidecar.RecordLogIds{Team: true, DirectoryId: &directoryId}
+	if err := world.streams.Grant(directoryId, phone.sidecarId, sidecartest.RecordStreamsScope{Read: true, Write: true}); err != nil {
+		t.Fatal(err)
+	}
+	world.publish()
+	record := phone.cold()
+	streams := &testRecordUnkeyedStreams{RecordStreams: phone.tap, repoId: directoryId}
+	record.Bind(streams, nil)
+	if err := record.PrepareDirectWrites(t.Context()); !errors.Is(err, sidecar.ErrGkmUnavailable) {
+		t.Fatalf("the directory's stream was read without its key: %v", err)
+	}
+	runId := sidecar.NewId()
+	world.runs.StartRun(runId)
+	if refs := testRecordAppendAll(t, record, testTeamRunDrafts(&runId)[0]); len(refs) != 1 || refs[0].Spooled || refs[0].LogId != world.vaultId {
+		t.Fatalf("the vault did not take the run: %+v", refs)
+	}
+	if err := record.Flush(t.Context()); err != nil {
+		t.Fatalf("a flush that sent all there was: %v", err)
+	}
+	if stored := world.storedEntries(phone.sidecarId); len(stored) != 1 {
+		t.Fatalf("the vault holds %d entries of the phone's, want one", len(stored))
+	}
+
+	if refs := testRecordAppendAll(t, record, testRecordNote(&runId, "a note to the team")); len(refs) == 0 || !refs[0].Spooled {
+		t.Fatalf("a note was sealed for a log whose stream was not read: %+v", refs)
+	}
+	if err := record.Flush(t.Context()); !errors.Is(err, sidecar.ErrGkmUnavailable) {
+		t.Fatalf("a flush that left the note behind answered %v", err)
+	}
+	streams.keyed = true
+	if err := record.Flush(t.Context()); err != nil {
+		t.Fatalf("the flush once the key came: %v", err)
+	}
+	versions, err := world.streams.For(phone.sidecarId).ReadStream(t.Context(), directoryId, phone.sidecarId, 0)
+	if err != nil || len(versions) != 1 || len(versions[0].Entries) != 1 {
+		t.Fatalf("the directory holds %d versions of the phone's, want one of one note: %v", len(versions), err)
 	}
 }
 

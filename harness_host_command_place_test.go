@@ -265,6 +265,50 @@ func TestHarnessHostsCommandOutlastsLostReports(t *testing.T) {
 	result.lease.close()
 }
 
+// One lost report of the enclave that holds the data does not end the wait for
+// it: the build goes there once it reports that it freed in time, and to the
+// next one at five seconds where it stays silent.
+func TestHarnessHostsCommandWaitOutlastsItsHostsLostReport(t *testing.T) {
+	for _, silent := range []bool{false, true} {
+		func() {
+			defer nameTestCase(t, map[bool]string{false: "one report lost", true: "silent from then on"}[silent])()
+			world := newTestCommandWorld(t, 1, .1)
+			placed := world.place(t, false)
+			world.awaitWait(t, "K-98")
+			pool := world.world.harness.hosts
+			ctx := context.WithValue(world.ctx, harnessSchedulerAgent{}, world.agent)
+			world.sleep(0, true)
+			world.world.clock.Advance(500 * time.Millisecond)
+			if _, err := pool.refresh(ctx, pool.sourceSnapshot()[Id{1}], false); err == nil {
+				t.Fatal("the lost report arrived")
+			}
+			// Another report wakes the queue, as each one does.
+			if _, err := pool.refresh(ctx, pool.sourceSnapshot()[Id{2}], false); err != nil {
+				t.Fatal(err)
+			}
+			want := "build2"
+			if silent {
+				world.world.clock.Advance(5 * time.Second)
+			} else {
+				want = "build1"
+				world.load(0, .1)
+				world.sleep(0, false)
+				if _, err := pool.refresh(ctx, pool.sourceSnapshot()[Id{1}], false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			result := <-placed
+			if result.err != nil || result.host != want {
+				t.Fatalf("the build went to %q, wanted %q, %v", result.host, want, result.err)
+			}
+			defer result.lease.close()
+			if held := result.lease.admitted.Sub(result.lease.request.asked); silent && held < pool.settings.LocalityWait {
+				t.Fatalf("the build left its data's host after %s", held)
+			}
+		}()
+	}
+}
+
 // An enclave whose report never comes holds a command up no longer than the
 // time between two reports.
 func TestHarnessHostsCommandLeavesOutSilentHosts(t *testing.T) {

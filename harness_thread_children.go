@@ -130,9 +130,16 @@ func (self *harnessChildThreads) merged(finding *Thread) bool {
 	return false
 }
 
+// Whether the finding was work in the child's own copy alone and is no more: the copy of a closed child goes only once its
+// files and commits are on EVS, on the branch its parent merges or on one that a thread of its own names (§36.7).
+func (self *harnessChildThreads) saved(finding *Thread) bool {
+	return self.child.workspaceSaved.Load() && (finding.What == ThreadWhatUncommitted || finding.What == ThreadWhatUnpushed)
+}
+
 // Files what the children left and is still open, and returns its keys. scanned holds the repositories the root's own
 // scans covered, whose findings they already filed. A child's own copy is read again, since its parent may have finished
-// the work after the child named it; one that cannot be read stands as the child saw it.
+// the work after the child named it; one that cannot be read stands as the child saw it, but for what the child's close
+// saved and what its parent merged.
 func (self *harnessAgent) fileChildThreads(ctx context.Context, children []*harnessChildThreads, scanned map[string]bool) map[string]bool {
 	keys := map[string]bool{}
 	store := self.harness.threads.store
@@ -159,7 +166,11 @@ func (self *harnessAgent) fileChildThreads(ctx context.Context, children []*harn
 			}
 			scan := self.threadsScan(ctx, repository, known)
 			if scan == nil {
-				pending = append(pending, left[repository]...)
+				for _, finding := range left[repository] {
+					if !child.saved(finding) && !child.merged(finding) {
+						pending = append(pending, finding)
+					}
+				}
 				continue
 			}
 			_, err := ThreadReconcile(ctx, &ThreadReconcileArgs{

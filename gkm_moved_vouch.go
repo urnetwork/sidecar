@@ -19,6 +19,17 @@ import (
 // that may has signed a generation yet. One may come.
 var ErrGkmMovedFormUnvouched = fmt.Errorf("%w: a moved GroupForm whose signer may form the group no more", ErrGkmWait)
 
+// What a key client does about the group and the keys a merge gave a repo: GkmGroupClient, and a host's key client over one.
+// Both askers, the device that merged (takeMovedRepo) and the one that looks after what a removed device moved in
+// (evsMovedKeys), take a client that is none for one with nothing to do.
+type GkmMovedKeys interface {
+	AdoptReform(ctx context.Context, repoId Id) (adopted bool, err error)
+	MovedFormOwed(ctx context.Context, state GkmAuthView, repoId Id) (voucherId Id, owed bool, err error)
+	VouchMovedForm(ctx context.Context, repoId Id) error
+}
+
+var _ GkmMovedKeys = (*GkmGroupClient)(nil)
+
 // What a state that retains earlier ones answers with, of which each may judge a signer (config_state_at.go).
 type gkmRetainedView interface {
 	OldestRetainedView() GkmAuthView

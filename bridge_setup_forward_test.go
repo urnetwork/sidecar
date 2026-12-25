@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -709,6 +710,51 @@ func TestForwardingSetupStartsOverInAnotherStoresLog(t *testing.T) {
 		again, err := world.sidecar.SetUpForwarding(ctx, world.networkId(), keys)
 		if err != nil || !bytes.Equal(again.GetPending().GetForwardDelegationId(), live) || len(world.record().GenesisSha256) == 0 {
 			t.Errorf("%s: a repeat over this log's own unnamed record: %v", c.name, err)
+		}
+	}
+}
+
+// Every page a role hands a Community network's component names the log of the store it reads: the store's own Genesis
+// chain, which a device that has just joined it knows before its config follows it, and the verified state's where the
+// store's is not known yet (owner decision 816).
+func TestForwardingCommunityPagesNameTheirStoresLog(t *testing.T) {
+	world := newTestForwardingWorld(t)
+	setup, identity, err := world.sidecar.forwardingSetupFor(world.networkId())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tracker := world.sidecar.storeTracker()
+	tracker.stateLock.Lock()
+	tracker.initialized, tracker.selection, tracker.inUse = true, 1, StorageStoreRef{Mode: StorageModeNetwork}
+	tracker.stateLock.Unlock()
+	state := world.net.log.State()
+	joined := bytes.Repeat([]byte{0x5a}, sha256.Size)
+	for _, c := range []struct {
+		name  string
+		known []byte
+		want  []byte
+	}{
+		{name: "the store's is known", known: joined, want: joined},
+		{name: "the store's is not known", want: state.GenesisSha256()},
+	} {
+		var handed []*ForwarderCommunityPage
+		run := &forwardingCommunityRun{
+			sidecar: world.sidecar, networkId: world.networkId(), identity: identity, setup: setup, state: state,
+			handle:   &StorageStoreHandle{ref: StorageStoreRef{Mode: StorageModeNetwork, GenesisSha256: c.known}, selection: 1},
+			settings: DefaultForwardingCommunityHandSettings(), result: &ForwardingCommunityHandResult{},
+			hand: func(ctx context.Context, page *ForwarderCommunityPage) (*ForwarderCommunityStanding, error) {
+				handed = append(handed, page)
+				return &ForwarderCommunityStanding{Community: true, PageByteCount: 1024 * 1024}, nil
+			},
+		}
+		for _, page := range []*ForwarderCommunityPage{{}, {Entries: [][]byte{[]byte("entry")}}} {
+			if err := run.send(t.Context(), page); err != nil {
+				t.Fatalf("%s: %v", c.name, err)
+			}
+			last := handed[len(handed)-1]
+			if !bytes.Equal(last.GenesisSha256, c.want) || !slices.EqualFunc(last.Entries, page.Entries, bytes.Equal) || last.Empty() != page.Empty() {
+				t.Errorf("%s: a page names %x, want %x", c.name, last.GenesisSha256, c.want)
+			}
 		}
 	}
 }

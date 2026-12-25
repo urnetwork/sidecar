@@ -300,6 +300,12 @@ func (self *gkmGroupManager) formedElsewhereInFlow(ctx context.Context, state Gk
 		return key, err
 	}
 	signed, err := self.client.serviceForm(ctx, self.repoId, Id{})
+	if IsGkmStatus(err, http.StatusNotFound) {
+		// gkm answers a read by the 404 it cached for 5 s (§11.8's resolve row), here of a sync that came between the
+		// RepoCreate and the placement this creation follows. The group's POST reads the placement anew, and is told of
+		// another's group by a 409
+		return nil, nil
+	}
 	if err != nil || signed == nil {
 		return nil, err
 	}

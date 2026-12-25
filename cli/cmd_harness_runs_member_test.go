@@ -42,7 +42,9 @@ func TestUrHarnessRunsKeepToTheNetworkNamed(t *testing.T) {
 		reply := json.RawMessage{}
 		err := member.cli.callDaemon(ctx, call.method, call.params, call.confirmed, &reply)
 		var refusal *sidecar.DaemonRpcError
-		if !errors.As(err, &refusal) || len(reply) != 0 {
+		// refused for the network it names: a call that found the hosted one's run may refuse it for something else
+		if !errors.As(err, &refusal) || len(reply) != 0 ||
+			!strings.Contains(refusal.Message, "no network of this client goes by that name") {
 			t.Errorf("%s on a network this daemon does not host answered %s, %v", call.method, reply, err)
 		}
 	}

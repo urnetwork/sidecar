@@ -13,6 +13,10 @@
 //	          log api serves then may be another store's, moved up before this device joined it, so the tier's record
 //	          stays, and with it the device's leave to join (ForwarderStoreHeldLocally), until api's log has shown
 //	          itself the anchored one: its Genesis, or an entry of api's the sink stands on (noteServedAnchor)
+//	store     every page names the log it was read from by its Genesis chain. One of another log than the anchored one is
+//	          another store's, which this device joined while the component still waits for that store's hand-off (owner
+//	          decision 816): it is refused, an empty one too, and nothing of it is judged, so a device that changes its
+//	          store raises no fork. A page that names no log, an older role's, is held to the chain alone
 //	log       a page's genesis, entries and rows, held at intake as the follow holds api's: the genesis to the
 //	          anchor, the entries this network's, consecutive and chained, the first onto the Forwarder's tip, the
 //	          feed's newest entry or the anchored genesis, or a base (a retention point); each base with its rows,
@@ -184,6 +188,10 @@ func (self *ForwarderCommunitySettings) Validate() error {
 
 // One page a sidecar role hands its VPN component (the device RPC's ForwardingCommunity), each field proto bytes.
 type ForwarderCommunityPage struct {
+	// The Genesis chain C_0 of the log the page's store holds (StorageStoreRef.GenesisSha256), by which the component
+	// tells another store's page from a fork of its own store's log; nil from an older role. No part of what the page
+	// carries: Empty and ByteCount leave it out.
+	GenesisSha256 []byte
 	// The Signed Genesis, verbatim, which must hash to the anchor's genesis_sha256.
 	SignedGenesis []byte
 	// AuthEntries at consecutive positions, verbatim, as a projection serves them.
@@ -741,9 +749,12 @@ func (self *ForwarderCommunity) dropAllWithLock() error {
 // A page the role handed (the file's comment), held at intake and kept, or refused whole: ErrForwarderCommunityRefused
 // for a page past its bounds, off the anchored chain or of a kind the feed does not know, and unless api answered the
 // Forwarder's projection read with its local_store marker: while api serves the log, and before api has answered at
-// all, so a Pro or Team network's store never holds a record of the feed's. tip is the Forwarder's newest stored
-// entry, nil before one.
+// all, so a Pro or Team network's store never holds a record of the feed's. A page of another store's log is refused
+// whether or not it carries anything (the file's store row). tip is the Forwarder's newest stored entry, nil before one.
 func (self *ForwarderCommunity) Take(page *ForwarderCommunityPage, tip *bridge.AuthPin) error {
+	if page != nil && len(page.GenesisSha256) != 0 && !bytes.Equal(page.GenesisSha256, self.args.Pending.GetGenesisSha256()) {
+		return fmt.Errorf("%w: a page of another store's log than the anchored one", ErrForwarderCommunityRefused)
+	}
 	if page == nil || page.Empty() {
 		return nil
 	}

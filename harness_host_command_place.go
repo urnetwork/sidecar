@@ -292,7 +292,9 @@ func (self *harnessAgent) watchCommandHosts(ctx context.Context, targets []harne
 					return
 				}
 				if source, ok := pool.sourceSnapshot()[target.id]; ok && pool.sampleAge(source) >= interval {
-					_, _ = pool.refresh(watch, source, false)
+					if _, err := pool.refresh(watch, source, false); err != nil && watch.Err() == nil && self.harness.log != nil {
+						self.harness.log.Infof("[harness]%s gave no report to a command that waits for a host: %v", source.SidecarId, err)
+					}
 				}
 			}
 		})
