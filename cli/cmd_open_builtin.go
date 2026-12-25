@@ -96,7 +96,7 @@ func (self *urFileEditor) builtin(ctx context.Context, text, choice string) erro
 		case "save":
 			return self.save(ctx, string(view.text), choice)
 		case "export":
-			if err := self.export(ctx); err != nil {
+			if _, err := self.export(ctx); err != nil {
 				return err
 			}
 		default:
@@ -289,14 +289,15 @@ func urFilePaste(reader *bufio.Reader, limit int) ([]rune, error) {
 }
 
 // Write an explicit copy and report the disclosure only on completion.
-func (self *urFileEditor) export(ctx context.Context) error {
+// Answers the path of the copy, "" where none was made.
+func (self *urFileEditor) export(ctx context.Context) (string, error) {
 	name, err := filepath.Abs(filepath.Base(filepath.FromSlash(self.opened.Path)))
 	if err != nil {
-		return err
+		return "", err
 	}
 	selection, err := self.ask(ctx, fmt.Sprintf("%s\nExport to [%s] ", sidecar.FileExportWarning, urSearchSafe(name)))
 	if err != nil {
-		return err
+		return "", err
 	}
 	if selection != "" {
 		name = selection
@@ -304,22 +305,22 @@ func (self *urFileEditor) export(ctx context.Context) error {
 	var expected os.FileInfo
 	if info, err := os.Lstat(name); err == nil {
 		if !info.Mode().IsRegular() {
-			return errors.New("select a regular file")
+			return "", errors.New("select a regular file")
 		}
 		consent, err := self.ask(ctx, fmt.Sprintf("Replace %s? [y/N] ", urSearchSafe(name)))
 		if err != nil || !strings.EqualFold(consent, "y") {
-			return err
+			return "", err
 		}
 		expected = info
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
+		return "", err
 	}
 	answer, err := self.call(ctx, "files.export", &sidecar.FileEditorCall{SessionId: self.opened.SessionId, Choice: "export"})
 	if err != nil {
-		return err
+		return "", err
 	}
 	if answer.Export == nil || answer.Export.Ticket == "" {
-		return sidecar.ErrFileExportCanceled
+		return "", sidecar.ErrFileExportCanceled
 	}
 	report := &sidecar.FileEditorCall{SessionId: self.opened.SessionId, Ticket: answer.Export.Ticket}
 	err = urFileWriteExport(name, answer.Export.Content, expected)
@@ -332,9 +333,9 @@ func (self *urFileEditor) export(ctx context.Context) error {
 	}
 	_, recordErr := self.call(context.WithoutCancel(ctx), "files.disclose", report)
 	if err != nil {
-		return err
+		return "", err
 	}
-	return recordErr
+	return name, recordErr
 }
 
 // A new path is create-only. Replacement requires the same file the

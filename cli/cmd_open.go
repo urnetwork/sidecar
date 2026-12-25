@@ -122,13 +122,21 @@ func (self *urFileEditor) openCard(ctx context.Context, getenv func(string) stri
 		if card.OpenIn != "" {
 			fmt.Fprintf(tty, "Open in %s on %s\n", urSearchSafe(card.OpenIn), urSearchSafe(card.OpenOn))
 		}
-		line, err := self.ask(ctx, fmt.Sprintf("Open %s? [Enter to open, Esc to the prompt] ", urSearchSafe(card.Path)))
+		question := "Open %s? [Enter to open, Esc to the prompt] "
+		if card.HandOver {
+			question = "Export %s? [Enter to export, Esc to the prompt] "
+		}
+		line, err := self.ask(ctx, fmt.Sprintf(question, urSearchSafe(card.Path)))
 		if err != nil || line != "" {
 			return err
 		}
+	} else if card.HandOver {
+		fmt.Fprintf(tty, "%s  %s\n", urSearchSafe(card.Name), urSearchSafe(card.ReadOnly))
 	}
+	// no editor takes an image or an archive, so the card itself has its Export (§39.14)
+	selection.HandOver = card.HandOver
 	args := &sidecar.FileEditorCall{FileOpenArgs: selection}
-	if len(card.DraftIds) > 1 {
+	if len(card.DraftIds) > 1 && !card.HandOver {
 		index, err := self.askNumber(ctx, fmt.Sprintf("%d drafts. Open draft number ", len(card.DraftIds)), len(card.DraftIds))
 		if err != nil {
 			return err
@@ -147,6 +155,13 @@ func (self *urFileEditor) openCard(ctx context.Context, getenv func(string) stri
 	defer func() {
 		self.call(context.WithoutCancel(ctx), "files.leave", &sidecar.FileEditorCall{SessionId: self.opened.SessionId})
 	}()
+	if card.HandOver {
+		name, err := self.export(ctx)
+		if name != "" {
+			self.say("Exported to " + name)
+		}
+		return err
+	}
 	command := urFileCommand(getenv, exec.LookPath)
 	if command == "" || self.opened.ReadOnly != "" {
 		return self.builtin(ctx, self.opened.Text, "")

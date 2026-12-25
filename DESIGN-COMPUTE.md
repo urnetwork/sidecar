@@ -17366,7 +17366,8 @@ export    a copy saved to another place or app: Save to Files and Open in… on 
           picker on Android, a save panel on desktops, Downloads on ur.io
 console   Export writes a copy to a path the person types, the current folder and the file's name offered,
           never over an existing file without asking; Share isn't offered at a terminal, which has no share
-          sheet (Q-OPEN-9)
+          sheet (Q-OPEN-9); on the card of a file no editor takes (39.14) Enter exports it, and `ur open` of
+          one asks at once where the copy goes
 line      under both, "Exported files are no longer protected by sidecar.": the plaintext leaves sidecar's
           encrypted storage, so no redaction, erasure or access rule reaches the copy
 who       the person's own acts, in the app's UI or the console, never an agent's; each is recorded, an
