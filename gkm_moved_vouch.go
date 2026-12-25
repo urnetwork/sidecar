@@ -19,11 +19,33 @@ import (
 // that may has signed a generation yet. One may come.
 var ErrGkmMovedFormUnvouched = fmt.Errorf("%w: a moved GroupForm whose signer may form the group no more", ErrGkmWait)
 
-// gkmParseGroupForm for a form gkm serves this device, a moved one vouched for by a later generation too.
+// What a state that retains earlier ones answers with, of which each may judge a signer (config_state_at.go).
+type gkmRetainedView interface {
+	OldestRetainedView() GkmAuthView
+}
+
+// Whether this device takes form, which nobody vouches for, so that it can do so itself (VouchMovedForm): it may form the
+// group now, and form's signer might in the oldest state this device retains, which is past the form's pin. That is the
+// proof it signs a merged history again by (§11.13.1's proof row). Else a device that was away for the move, and heard of
+// the signer's end before it took the form, waited without end for a voucher, which it was the one to be.
+func (self *GkmGroupClient) takesToVouch(state GkmAuthView, repoId Id, form *gkmVerifiedForm) bool {
+	retained, ok := state.(gkmRetainedView)
+	if !ok || GkmFormSignerAllowed(state, repoId, self.args.SidecarId) != nil {
+		return false
+	}
+	oldest := retained.OldestRetainedView()
+	return oldest != nil && GkmFormSignerAllowed(oldest, repoId, form.signerId) == nil
+}
+
+// gkmParseGroupForm for a form gkm serves this device, a moved one vouched for by a later generation too, or taken so that
+// this device vouches for it.
 func (self *GkmGroupClient) parseVouchedForm(ctx context.Context, state GkmAuthView, repoId Id, signed *bridge.Signed) (*gkmVerifiedForm, error) {
 	form, err := gkmParseGroupForm(state, repoId, signed)
 	if errors.Is(err, ErrGkmMovedFormUnvouched) {
 		_, err = self.checkMovedFormVouched(ctx, state, repoId, form)
+		if errors.Is(err, ErrGkmMovedFormUnvouched) && self.takesToVouch(state, repoId, form) {
+			err = nil
+		}
 	}
 	if err != nil {
 		return nil, err

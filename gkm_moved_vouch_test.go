@@ -170,6 +170,37 @@ func TestGkmMovedFormIsTakenBeforeItIsVouchedFor(t *testing.T) {
 	}
 }
 
+// A base passed the form's pin while the laptop was away, and it hears of the phone's end before it took the form. It
+// retains a state in which the phone might sign one, so it takes the form and turns the key: nobody else could. A writer,
+// who may not form the group, waits for it. A laptop that retains no such state has no proof, and waits too.
+func TestGkmMovedFormIsTakenByADeviceThatSawItsSignerStand(t *testing.T) {
+	for _, seen := range []bool{true, false} {
+		world := newGkmMovedVouchWorld(t)
+		world.advance(true)
+		world.revoke(world.a)
+		view := world.advance(!seen)
+		world.requireOwed(world.laptop, view, true, nil)
+		if _, err := world.writer.client.RepoKey(world.ctx, world.repoId, 1); !errors.Is(err, sidecar.ErrGkmMovedFormUnvouched) {
+			t.Errorf("the phone seen to stand %t: the writer takes a form nobody vouches for: %v", seen, err)
+		}
+		err := world.laptop.client.VouchMovedForm(world.ctx, world.repoId)
+		if !seen {
+			if !errors.Is(err, sidecar.ErrGkmWait) {
+				t.Errorf("a laptop that never saw the phone stand vouches for its form: %v", err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("the laptop turns the key: %v", err)
+		}
+		view = world.advance(true)
+		world.requireOwed(world.laptop, view, false, world.laptop)
+		if err := world.join(); err != nil {
+			t.Errorf("a device that joins once the laptop turned the key: %v", err)
+		}
+	}
+}
+
 // The source's key turned while the repo moved, so the phone signed two forms more, each over the group before. A device
 // that took the first and slept past a base, the phone gone, follows them to the newest, where alone somebody vouches.
 func TestGkmMovedFormsAreFollowedToTheOneThatIsVouchedFor(t *testing.T) {
