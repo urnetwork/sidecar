@@ -207,7 +207,7 @@ func TestHarnessCrossingOfEarlyReadsEndsWithTheirResponse(t *testing.T) {
 		reads := harnessToolsCall([3]string{"first", "diary", `{}`}, [3]string{"second", "diary", `{}`})
 		// its last two events are its usage and its end
 		if usage := len(reads.events) - 2; limit {
-			reads.events[usage].Usage.OutputTokens = int64(entry.MaxOutput)
+			reads.events[usage].Usage.OutputTokens = uint64(entry.MaxOutput)
 		} else {
 			reads.events = append(reads.events[:usage], &InferEvent{Kind: InferEventError, Error: &InferError{Code: InferErrorEngineFailed, Message: "the stream was cut"}})
 		}

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The mentors a member's config names (harness_mentor_config.go).
+
 import (
 	"errors"
 	"testing"

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The network's label in a program's share.
+
 import (
 	"errors"
 	"testing"

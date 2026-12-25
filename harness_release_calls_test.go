@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The calls whose file versions a run holds, read back from its record.
+
 import (
 	"context"
 	"encoding/json"

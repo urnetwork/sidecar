@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A waiting review woken by another device's write.
+
 import (
 	"context"
 	"slices"

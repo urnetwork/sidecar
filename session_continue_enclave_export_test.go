@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A roster with one admitted agents' enclave, for the tests outside the package.
+
 import "sync/atomic"
 
 // A roster with one admitted agents' enclave, as the live one answers for it: a tagged device its sponsor's vault takes

@@ -35,6 +35,10 @@ func TestEvsRepoTransitionsTakeOnlyTheMachinesEdges(t *testing.T) {
 	active := evsTestRepoObject(protocol.EvsRepoState_EVS_REPO_ACTIVE, "")
 	deleted := evsTestRepoObject(protocol.EvsRepoState_EVS_REPO_DELETED, "deletion 1")
 	shredding := evsTestRepoObject(protocol.EvsRepoState_EVS_REPO_SHREDDING, "deletion 1")
+	deletedLater := evsTestRepoObject(protocol.EvsRepoState_EVS_REPO_DELETED, "deletion 2")
+	deletedLater.StateMs = deleted.GetStateMs() + 1
+	deletedLaterUnsigned := evsTestRepoObject(protocol.EvsRepoState_EVS_REPO_DELETED, "deletion 2")
+	deletedLaterUnsigned.StateMs, deletedLaterUnsigned.StateSigner = deletedLater.GetStateMs(), nil
 	shreddingOther := evsTestRepoObject(protocol.EvsRepoState_EVS_REPO_SHREDDING, "deletion 2")
 	shredded := evsTestRepoObject(protocol.EvsRepoState_EVS_REPO_SHREDDED, "deletion 1")
 	shreddedOther := evsTestRepoObject(protocol.EvsRepoState_EVS_REPO_SHREDDED, "deletion 2")
@@ -50,6 +54,9 @@ func TestEvsRepoTransitionsTakeOnlyTheMachinesEdges(t *testing.T) {
 		{name: "restore", prior: deleted, next: active, ok: true},
 		{name: "start", prior: deleted, next: shredding, ok: true},
 		{name: "a newer now", prior: deleted, next: shreddingOther, ok: true},
+		{name: "a later deletion", prior: deleted, next: deletedLater, ok: true},
+		{name: "a later deletion with no signer", prior: deleted, next: deletedLaterUnsigned},
+		{name: "an earlier deletion", prior: deletedLater, next: deleted},
 		{name: "tombstone", prior: shredding, next: shredded, ok: true},
 		{name: "another deletion's tombstone", prior: shredding, next: shreddedOther},
 		{name: "keying to deleted", prior: keying, next: deleted},

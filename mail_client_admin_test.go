@@ -51,6 +51,8 @@ func testMailAdminInboxClient(t *testing.T, world *mailClientTestWorld, sidecarI
 	return client
 }
 
+// The admins' inbox is read by every admin's device and by no ordinary member's, and the device that made it takes its
+// mail in.
 func TestMailClientAdminInboxIsEveryAdminsOwn(t *testing.T) {
 	world := newMailClientTestWorld(t)
 	fixture := world.repos.fixture

@@ -211,6 +211,19 @@ func TestHarnessCutTextsHideAValueAcrossTheCut(t *testing.T) {
 	}
 }
 
+// A running command's output shows no line of an encoding whose next one may end a value it began.
+func TestHarnessSoFarHoldsAWrappedEncoding(t *testing.T) {
+	agent := newTestScrubCutAgent(t, rgWalkWorkspaceFixture(t, map[string]string{"a.txt": "a\n"}), DefaultHarnessSettings())
+	plain := strings.Repeat("a", 45) + " " + testScrubCutHidden + strings.Repeat(" c d", 40)
+	lines := strings.SplitAfter(testScrubWrapped(t, plain, testScrubCutHidden)["base64"][0], "\n")
+	if got := agent.run.checkedSoFar("reading\n" + lines[0]); got != "reading\n" {
+		t.Errorf("with one line written it shows %q", got)
+	}
+	if got := agent.run.checkedSoFar("reading\n" + strings.Join(lines, "") + "\ndone\n"); !strings.HasSuffix(got, "\ndone\n") || strings.Count(got, "[REDACTED:") != 1 {
+		t.Errorf("with every line written it shows %q", got)
+	}
+}
+
 // One of ur's own tokens at the end of a cut text goes with no list, and prose stays.
 func TestScrubUncutTakesABegunTokenAlone(t *testing.T) {
 	for text, want := range map[string]string{
