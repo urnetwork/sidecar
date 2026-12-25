@@ -1,7 +1,8 @@
 //go:build !sidecar_http && !ios_extension
 
-// Who sends the member's mail to addresses outside the network (§14.5, D-SMTP-18): a phone or a browser only queues it,
-// so an app says before the person writes that such mail needs a computer running `ur` (MailClient.OutsideSender).
+// Who sends the member's mail to addresses outside the network (§14.5, D-SMTP-18): this device, where it proves (owner
+// decision 1214), or another of the member's. An app says from it whether it must stay open for a mail
+// (MailClient.OutsideSender).
 
 package sidecar
 

@@ -637,13 +637,15 @@ type MailRemoteFiling interface {
 // on this client, an error where this device proves nothing. Nil on the page Worker's leg.
 var mailRemoteProveFor func(client *MailClient) (mailRemoteProve, error)
 
-// Whether this device proves its own sends, a desktop, the input mailRemoteSendModeFor reads of the paired device: its
-// binding names a remote sender, or its host composes one (mail_remote_prover.go). Nil on the page Worker's leg.
+// Whether this device can prove its own sends: its binding names a remote sender, or its host composes one
+// (mail_remote_prover.go). Nil on the page Worker's leg.
 var mailRemoteProvesFor func(client *MailClient) bool
 
-// See mailRemoteProvesFor.
+// Whether this device proves its own sends, a desktop, the input mailRemoteSendModeFor reads of the paired device. A
+// phone leaves its own to the receiver's outbox: no restart takes a proved send up again (mail_remote_prover.go), and a
+// phone's app may end at any time.
 func (self *MailClient) remoteProves() bool {
-	return mailRemoteProveFor != nil && mailRemoteProvesFor != nil && mailRemoteProvesFor(self)
+	return !self.Profile().ForegroundOnly() && mailRemoteProveFor != nil && mailRemoteProvesFor != nil && mailRemoteProvesFor(self)
 }
 
 // An alias act's effect on this device's gate: the remote call carrying the use's effect key, whose answer is the
