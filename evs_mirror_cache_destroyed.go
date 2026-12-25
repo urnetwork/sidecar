@@ -18,7 +18,8 @@
 //	         DROPs among them
 //	lost     a repo this device may read no longer, or that is deleted, leaves the cache whole as the config log says so
 //	         (search_lost_read.go), a queued write's files aside (§5.9's delete row, §11.12's start row)
-//	late     a read that began before the ERASE or the DROP keeps nothing: what it fetched may be what went
+//	late     a read that began before the ERASE, the DROP or the look that found the repo lost keeps nothing: what it
+//	         fetched may be what went
 //
 // <repo>/cache/destroyed holds what was noted, so a restart loses none of it. It holds no path. A note or a removal that
 // fails is logged and tried again by a later read, one in EvsSettings.QueueRetryInterval; the read that met it is answered
@@ -37,6 +38,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"time"
 
@@ -597,6 +599,9 @@ func (self *EvsClient) cacheDropUnread(genesis []byte, readable map[Id]bool) err
 	cache := self.mirrorCache()
 	cache.lock.Lock()
 	defer cache.lock.Unlock()
+	// before the cache is looked at: a read under way may be the one that makes it
+	cache.unreadGenesis, cache.unreadReadable = bytes.Clone(genesis), maps.Clone(readable)
+	cache.unreadCount.Add(1)
 	if made, err := cache.loadIfMadeWithLock(); err != nil || !made {
 		return err
 	}
@@ -639,6 +644,12 @@ func (self *EvsClient) cacheDropUnread(genesis []byte, readable map[Id]bool) err
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// The late row's question of a repo lost: whether a look since the one a read of store counted as it began found that this
+// device may not read the repo.
+func (self *evsMirrorCache) lostSinceWithLock(unreadCount uint64, repoId Id, store evsCacheStoreRef) bool {
+	return self.unreadCount.Load() != unreadCount && !self.unreadReadable[repoId] && bytes.Equal(self.unreadGenesis, store.GenesisSha256[:])
 }
 
 // A name shortened, so that a large cache's names take little memory while its files are held to them.

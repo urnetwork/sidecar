@@ -509,6 +509,46 @@ func TestEvsCacheLetsGoOfARepoItMayNotRead(t *testing.T) {
 	runtime.KeepAlive(test.device)
 }
 
+// A repo lost while a file and a folder of it are being read: both began before the cache let the repo go, so they are
+// answered and keep nothing. The reads after the repo is granted again are kept.
+func TestEvsCacheKeepsNothingOfAReadItsRepoWasLostIn(t *testing.T) {
+	world := newEvsTestWorld(t)
+	world.push(&evsTestChange{path: "notes", children: []string{"a.txt"}}, &evsTestChange{path: "notes/a.txt", content: []byte("inline")})
+	var losing atomic.Pointer[func()]
+	test := newEvsCacheDestroyedTest(t, world, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if lose := losing.Load(); lose != nil {
+			(*lose)()
+		}
+		world.ServeHTTP(writer, request)
+	}))
+	client, genesis := test.reader.client, test.holder.genesis
+	lookAt := func(readable map[Id]bool) {
+		if err := client.cacheDropUnread(genesis[:], readable); err != nil {
+			t.Error(err)
+		}
+	}
+	read := func() {
+		t.Helper()
+		test.expect(client, "notes/a.txt", []byte("inline"))
+		if listing, err := client.Repo(world.repoId).List(t.Context(), &EvsReadArgs{Path: "notes", Fresh: true}); err != nil || evsTestListedNames(listing) != "a.txt" {
+			t.Fatalf("the folder: %+v %v", listing, err)
+		}
+	}
+	lose := func() { lookAt(map[Id]bool{}) }
+	losing.Store(&lose)
+	read()
+	losing.Store(nil)
+	if entries := test.indexed(); len(entries) != 0 {
+		t.Fatalf("of a repo lost meanwhile the cache holds %v", entries)
+	}
+	lookAt(map[Id]bool{world.repoId: true})
+	read()
+	if entries := test.indexed(); len(entries) == 0 {
+		t.Fatal("the cache keeps nothing of a repo granted again")
+	}
+	runtime.KeepAlive(test.device)
+}
+
 // Dana's grant to a repo ends while her laptop's index cache cannot open, as with a locked keychain: the cache of the
 // other device's store is told at once which repos she still reads, and again at each look until the index went too.
 func TestALostReadReachesTheEvsCacheWithoutTheIndex(t *testing.T) {

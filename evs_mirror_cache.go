@@ -87,6 +87,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/protobuf/encoding/protowire"
@@ -360,6 +361,11 @@ type evsMirrorCache struct {
 	destroyed  map[Id]*evsCacheDestroyedRecord
 	applying   map[Id]bool
 	applyAfter map[Id]time.Time
+	// the looks at what this device may read (cacheDropUnread), counted for the reads that begin; and the last one's: the
+	// Genesis of the log it was judged by, and the repos it named readable
+	unreadCount    atomic.Uint64
+	unreadGenesis  []byte
+	unreadReadable map[Id]bool
 	// the reads waiting for an away holder now, and the last holder one waited for: under a lock of their own, so the
 	// apps' status never waits out a copy into the cache
 	waitLock    sync.Mutex
@@ -1466,7 +1472,7 @@ func (self *evsMirrorCache) putVersionWithLock(repoId Id, cached *evsCachedVersi
 // and slots, then the version. Each segment the mirror's family or the cache holds whole is named, never copied.
 func (self *EvsClient) cacheRead(
 	ctx context.Context, repoId Id, result *evsReadResult, verified *EvsVerifiedPath, args *EvsReadArgs, info *EvsFileInfo,
-	store evsCacheStoreRef, erasurePin *EvsPin, swapped <-chan struct{},
+	store evsCacheStoreRef, erasurePin *EvsPin, swapped <-chan struct{}, unreadCount uint64,
 ) error {
 	now := self.clock.Now()
 	pins := self.cacheRepoPins(repoId)
@@ -1534,6 +1540,9 @@ func (self *EvsClient) cacheRead(
 	}
 	if gone, err := cache.destroyedSinceWithLock(repoId, erasurePin, result.head); err != nil || gone {
 		return err
+	}
+	if cache.lostSinceWithLock(unreadCount, repoId, store) {
+		return nil
 	}
 	if cache.offline[repoId] {
 		pins |= EvsCachePinOffline
