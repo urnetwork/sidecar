@@ -37,7 +37,9 @@
 //	           head under a new push id; anything else moved the tip, ErrEvsGitTipMoved, the caller's `ng
 //	           non-fast-forward` (the tip CAS, owner decision 141). A pin push is the UPDATE of one tip, old_tip =
 //	           new_tip, carrying nothing (8.2.10), so a push that loses its turn to one is never non-fast-forward
-//	           (8.2.10's losing row)
+//	           (8.2.10's losing row). An import or a site loss that took b itself moved the tip too, where the ref's
+//	           pin fell for it and the head stands on another push at b; with no pin fallen, versions that do not
+//	           follow C_b are refused, with an alarm
 //	           412 PATH_EPOCH is the sender's retoken, a first push planned again; SEGMENT_STALE, SEGMENT_GONE,
 //	           SLOT_STALE, TIME_STALE and GATE_CLOSED build again under a new push id, at most PushRebuildCount
 //	           times; 412 PATH_EPOCH_DUE, a mapper's block, waits as WritePaths does, ErrEvsPathEpochDue past its
@@ -921,7 +923,7 @@ func (self *evsGitPublishUpdate) signImport(git *protocol.EvsGitUpdate) ([]byte,
 
 // Judges a head past the update's base by the versions between, walked from the base's chain (8.2.5's 409 row):
 // committed when one is a push this update sent, commitless when each is a PATH_EPOCH, a REKEY or a pin push, which
-// move no tip.
+// move no tip. Neither, the tip having moved, where the base went with a history the ref's pin fell from (baseLost).
 func (self *evsGitPublishUpdate) judgeMoved(ctx context.Context, moved *EvsGitHeadMovedError, chain [sha256.Size]byte) (*EvsGitPublishResult, bool, error) {
 	repo := self.repo
 	head := moved.Head
@@ -930,6 +932,17 @@ func (self *evsGitPublishUpdate) judgeMoved(ctx context.Context, moved *EvsGitHe
 	}
 	statements, err := repo.client.readLog(ctx, repo.repoId, self.refId, moved.BaseVersion+1, head.Version)
 	if err != nil {
+		return nil, false, err
+	}
+	if head.ask != nil && repo.client.pins.fellSince(repo.repoId, self.refId, head.ask) {
+		// the pin fell since the head was read, which may be of the history lost: judged at evs's head as it stands now
+		if moved.Head, err = repo.readHeadAlone(ctx, self.refId, true); err != nil {
+			return nil, false, err
+		}
+		return self.judgeMoved(ctx, moved, chain)
+	}
+	lost, err := self.baseLost(ctx, head, moved.BaseVersion, chain, statements)
+	if err != nil || lost {
 		return nil, false, err
 	}
 	walked, err := repo.client.verifier.walk(ctx, repo.repoId, self.refId, moved.BaseVersion, chain, statements, head.Version)
@@ -960,6 +973,31 @@ func (self *evsGitPublishUpdate) judgeMoved(ctx context.Context, moved *EvsGitHe
 		}
 	}
 	return nil, commitless, nil
+}
+
+// Whether the update's base, chain at version, went with a history the ref's pin fell from: the pin holds a loss, and the
+// verified head stands on another push at version, by statements, evs's log after it. The first of them names C at version
+// as the head's history has it, which holds only where the walk from there reaches the head's own chain. False for any
+// other log, which the walk from chain then judges, with its alarm.
+func (self *evsGitPublishUpdate) baseLost(ctx context.Context, head *EvsVerifiedHead, version uint64, chain [sha256.Size]byte, statements []*protocol.EvsReadStatement) (bool, error) {
+	repo := self.repo
+	pin, pinned, err := repo.client.pins.Pin(repo.repoId, self.refId)
+	if err != nil || !pinned || pin.Loss == nil || len(statements) == 0 {
+		return false, err
+	}
+	first, err := ParseEvsStatementFormat2(statements[0].GetStatement())
+	if err != nil || first.Push.GetBaseVersion() != version {
+		return false, nil
+	}
+	stands, err := EvsChainFromBytes(first.Push.GetBaseChain())
+	if err != nil || stands == chain {
+		return false, nil
+	}
+	walked, err := repo.client.verifier.walk(ctx, repo.repoId, self.refId, version, stands, statements, head.Version)
+	if err != nil {
+		return false, err
+	}
+	return walked[len(walked)-1].Chain == head.Chain, nil
 }
 
 // Whether a version moves its ref's tip, by its push record's sealed update: a REKEY moves none, and neither does a pin
