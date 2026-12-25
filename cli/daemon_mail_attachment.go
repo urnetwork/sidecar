@@ -5,7 +5,8 @@
 //	                 it, to a new file in a folder of the person's (MailClient.SaveAttachment): a Confirm method for a
 //	                 known caller outside the hosted networks' Harness runs, as mail.flags is, so no MCP session, hook or
 //	                 ur command reaches it and ur native-host relays none. An agent lists attachments and opens none; it
-//	                 asks the person to (DESIGN-COMPUTE.md §23.4)
+//	                 asks the person to (DESIGN-COMPUTE.md §23.4). A Long method, a large attachment over a slow line
+//	                 taking minutes: the app's session ending stops it, and leaves no file
 //
 // Params are read strictly. The reply names the file, for the app to open or show; nothing logs it (I-13).
 
@@ -55,6 +56,7 @@ func urMailAttachmentMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		{
 			Name:    urMethodMailAttachment,
 			Confirm: true,
+			Long:    true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				pid := urCallPid(call)
 				if !call.Confirmed || pid <= 0 {

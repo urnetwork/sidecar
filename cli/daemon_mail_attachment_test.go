@@ -53,7 +53,7 @@ func TestUrMailAttachmentSavesForAPersonAlone(t *testing.T) {
 	client := &testUrMailAttachmentClient{saved: saved}
 	target := &testUrMailAttachmentTarget{client: client}
 	methods := urMailAttachmentMethods(target)
-	if len(methods) != 1 || methods[0].Name != "mail.attachment" || !methods[0].Confirm {
+	if len(methods) != 1 || methods[0].Name != "mail.attachment" || !methods[0].Confirm || !methods[0].Long {
 		t.Fatalf("the methods %+v", methods)
 	}
 	handler := methods[0].Handler

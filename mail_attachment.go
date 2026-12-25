@@ -171,7 +171,8 @@ func (self *MailClient) attachmentOf(content BlobSource, index int, out io.Write
 	return part, nil
 }
 
-// The receiver's answer, its body to out: never one that ended before the bytes its reply counts.
+// The receiver's answer, its body to out: never one that ended before the bytes its reply counts. A receiver that goes away
+// within it is offline, as one that never answered.
 func (self *mailRemoteCall) writeAttachment(ctx context.Context, args *MailAttachmentArgs, out io.Writer) (*MailAttachmentPart, error) {
 	if err := self.awayError(); err != nil {
 		return nil, err
@@ -180,7 +181,11 @@ func (self *mailRemoteCall) writeAttachment(ctx context.Context, args *MailAttac
 	if err != nil {
 		return nil, err
 	}
-	reply, err := self.send(ctx, MailRemoteCallAttachment, request)
+	reply, err := self.sendLong(ctx, MailRemoteCallAttachment, request)
+	if errors.Is(err, ErrMailClientInvalid) {
+		// the request is in shape, so what the receiver does not know is the call: its build is an earlier one
+		return nil, fmt.Errorf("%w: the receiver's build saves no attachments, and an update of it does", ErrMailUnbound)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +197,14 @@ func (self *mailRemoteCall) writeAttachment(ctx context.Context, args *MailAttac
 	copied := int64(0)
 	if reply.Body != nil {
 		if copied, err = io.Copy(out, reply.Body); err != nil {
-			return nil, err
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if errors.Is(err, ErrMailAttachmentFolder) || errors.Is(err, ErrMailRemoteRefused) {
+				return nil, err
+			}
+			self.client.noteRemoteAnswer(false)
+			return nil, self.offline(err)
 		}
 	}
 	if copied != part.ByteCount {
