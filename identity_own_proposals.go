@@ -449,6 +449,11 @@ func (self *Sidecar) applyOwnProposalEntry(authority SidecarAuthority, entry *Si
 	if !fresh {
 		return
 	}
+	if entry.Landed {
+		// what ended them came in no entry here
+		self.settleOwnProposals(authority, nil, false)
+		return
+	}
 	if entry.Signed != nil && sidecarSignedBy(entry.Signers, identity.SidecarId) {
 		if item := self.ownProposalOfEntry(authority, entry); item != nil {
 			if _, err := self.openOwnProposal(item); err != nil {
