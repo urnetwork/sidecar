@@ -24,7 +24,7 @@ func TestAclApprovalDeliverySignersAndShape(t *testing.T) {
 	cast := newAclStatementCast()
 	fixture := cast.fixture
 	enclave := fixture.device(cast.member, cast.laptop.Bytes())
-	fixture.admission(enclave).Row.Ephemeral = true
+	fixture.admission(enclave).Ephemeral = true
 	unconsented := fixture.device(cast.admin, nil)
 	state := fixture.state(t)
 	state, _ = fixture.apply(t, state, fixture.statement(bridge.SignedType_SIGNED_SUSPEND,

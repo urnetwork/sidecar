@@ -293,8 +293,12 @@ func TestApproverDeliversWhatItsRequesterCannotRead(t *testing.T) {
 			continue
 		}
 		delivered := world.delivered()
-		if len(delivered) != c.deliveries || (0 < c.deliveries && !bytes.Equal(delivered[0], world.lastDecision().Bytes)) {
+		if len(delivered) != c.deliveries {
 			t.Errorf("%s: %d deliveries, want %d", c.name, len(delivered), c.deliveries)
+			continue
+		}
+		if 0 < c.deliveries && (world.decisionCount() != 1 || !bytes.Equal(delivered[0], world.log.decisions[0])) {
+			t.Errorf("%s: what it delivered is not the decision it filed, %d in the log", c.name, world.decisionCount())
 		}
 	}
 }
