@@ -2,12 +2,12 @@
 
 // SMTP-M9-07's connection driver over a real ur/smtpedge stream on sidecartest's Net (owner decision 624, QD-1089): a
 // Sidecar's dispatcher dials the edge's platform client by §9's ticket path (PlatformDialOn), the daemon's own stream
-// carries the preamble and the TLS, the parts and the SHTS go as calls marked for the edge to the handlers on the
-// edge's dispatcher, and the outcome as SendEdge's NO_REPLY envelope to its HandleNoReply function, all over connect's
+// carries the preamble, the TLS and the proof records between them (owner decision 1214), and the outcome goes as
+// SendEdge's NO_REPLY envelope to its HandleNoReply function, all over connect's
 // Required sessions and Service contracts both ways. Behind the edge's dispatcher StubSmtpEdge serves the stream and
 // checks the parts, so what this adds to TestSmtpConnectionSendsThroughTheStub is §6 between the two ends: before
-// owner decision 624 every part's call ran a Hello the edge drops and failed at its deadline, so nothing past the
-// handshake reached the MX, and the outcome had no way to go. The engine's own functions on a real dispatcher are
+// owner decision 624 a call to an edge ran a Hello the edge drops and failed at its deadline, so the outcome had no
+// way to go. The engine's own functions on a real dispatcher are
 // smtpedgeservice's TestSmtpSenderOverRealDispatchersReachesAcceptOutcome.
 //
 // Every wait is on what the run delivers, bounded only so a broken run fails rather than hangs.
@@ -141,7 +141,7 @@ func (self *testLateSmtpEdgeDialer) DialSmtpEdge(ctx context.Context) (sidecar.S
 	return dialer.DialSmtpEdge(ctx)
 }
 
-// One call or NO_REPLY envelope the edge's dispatcher handed a function.
+// One NO_REPLY envelope the edge's dispatcher handed a function.
 type testEdgeArrival struct {
 	sourceId    sidecar.Id
 	messageType protocol.MessageType
@@ -149,17 +149,22 @@ type testEdgeArrival struct {
 }
 
 // A send over a real stream: the stream opens on its ticket, the preamble is answered OK, the SHTS and every part
-// reach the edge's handlers as calls from the sidecar's client with no Hello, the MX takes the one transaction, and
+// reach the edge on that stream and nowhere else, a part of 3 MB among them, the MX takes the one transaction, and
 // the SmtpOutcome reaches the edge's NO_REPLY function from the same client, naming the send at its level and mode.
 func TestSmtpConnectionSendsOverARealEdgeStream(t *testing.T) {
 	late := &testLateSmtpEdgeDialer{}
-	world := newTestSenderWorld(t, &testSenderOptions{dialer: func(stub *sidecartest.StubSmtpEdgeDialer) sidecar.SmtpEdgeDialer {
-		return late
-	}})
+	proverSettings := sidecartest.DefaultFakeSmtpProverSettings()
+	proverSettings.ProofByteCount = 3 * 1024 * 1024
+	world := newTestSenderWorld(t, &testSenderOptions{
+		prover: proverSettings,
+		dialer: func(stub *sidecartest.StubSmtpEdgeDialer) sidecar.SmtpEdgeDialer {
+			return late
+		},
+	})
 	edgeNet := newTestSmtpEdgeNet(t)
 	late.set(sidecar.NewSmtpEdgeDialerOn(edgeNet.dial, edgeNet.laptop.Subprotocol(), world.settings))
 
-	// the edge: StubSmtpEdge serves each stream its listener accepts, and its handlers answer the parts and the SHTS.
+	// the edge: StubSmtpEdge serves each stream its listener accepts, its parts and SHTS included.
 	// Closing the edge's dispatcher ends every stream, so a run that failed half way leaves no Serve waiting.
 	var serving sync.WaitGroup
 	t.Cleanup(func() {
@@ -178,31 +183,6 @@ func TestSmtpConnectionSendsOverARealEdgeStream(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(removeListen)
-	arrivals := make(chan *testEdgeArrival, 64)
-	removeProof, err := edgeNet.edge.Handle(protocol.MessageType_SMTP_PROOF, func(ctx context.Context, request *sidecar.SubprotocolRequest) ([]byte, error) {
-		arrivals <- &testEdgeArrival{sourceId: request.SourceId, messageType: request.MessageType}
-		proof := &protocol.SmtpProof{}
-		if err := proto.Unmarshal(request.Body, proof); err != nil {
-			return nil, &sidecar.SubprotocolError{Code: protocol.ErrorCode_ERR_INVALID_ARGUMENT}
-		}
-		return proto.Marshal(world.edge.SubmitProof(ctx, proof))
-	}, &sidecar.HandleOptions{Mutating: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(removeProof)
-	removeHandshake, err := edgeNet.edge.Handle(protocol.MessageType_SMTP_HANDSHAKE, func(ctx context.Context, request *sidecar.SubprotocolRequest) ([]byte, error) {
-		arrivals <- &testEdgeArrival{sourceId: request.SourceId, messageType: request.MessageType}
-		handshake := &protocol.SmtpHandshake{}
-		if err := proto.Unmarshal(request.Body, handshake); err != nil {
-			return nil, &sidecar.SubprotocolError{Code: protocol.ErrorCode_ERR_INVALID_ARGUMENT}
-		}
-		return proto.Marshal(world.edge.Handshake(ctx, handshake))
-	}, &sidecar.HandleOptions{Mutating: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(removeHandshake)
 	outcomes := make(chan *testEdgeArrival, 4)
 	removeOutcome, err := edgeNet.edge.HandleNoReply(protocol.MessageType_SMTP_OUTCOME, func(ctx context.Context, message *sidecar.SubprotocolNoReply) {
 		outcome := &protocol.SmtpOutcome{}
@@ -231,23 +211,11 @@ func TestSmtpConnectionSendsOverARealEdgeStream(t *testing.T) {
 		t.Fatalf("transactions %+v", transactions)
 	}
 
-	// past the handshake: the SHTS and the parts each came as a call from the sidecar's own client
+	// the SHTS and every part the prover made came on the stream
 	laptopClientId := sidecar.Id(edgeNet.laptop.ClientId())
-	handshakeCount, proofCount := 0, 0
-	for len(arrivals) != 0 {
-		arrival := <-arrivals
-		if arrival.sourceId != laptopClientId {
-			t.Errorf("a %v call from %s", arrival.messageType, arrival.sourceId)
-		}
-		switch arrival.messageType {
-		case protocol.MessageType_SMTP_HANDSHAKE:
-			handshakeCount += 1
-		case protocol.MessageType_SMTP_PROOF:
-			proofCount += 1
-		}
-	}
-	if handshakeCount != 1 || proofCount == 0 {
-		t.Errorf("%d handshakes and %d parts reached the edge's handlers", handshakeCount, proofCount)
+	handshakeCount, proofCount := world.edge.ProofCounts()
+	if sends := world.prover.Sends(); len(sends) != 1 || handshakeCount != 1 || proofCount == 0 || proofCount != len(sends[0].Parts) {
+		t.Errorf("%d handshakes and %d parts reached the edge", handshakeCount, proofCount)
 	}
 
 	// and the outcome, by SendEdge, reached the NO_REPLY function, not the stub's own path
