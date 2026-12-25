@@ -963,8 +963,9 @@ func (self *Sidecar) DesignateIndexerSidecar(ctx context.Context, designation *I
 		// the store indexer's re-designation keeps store: dropping it is a migration's act (storage-moves)
 		if state, err := self.verifiedConfigState(); err == nil && designation.Scope == protocol.IndexerScope_INDEXER_SCOPE_NETWORK {
 			if indexer, ok := state.StoreIndexer(); ok && indexer.SidecarId == subjectId {
-				if slices.ContainsFunc(state.Indexers(), func(other ConfigIndexer) bool { return other.Store && other.SidecarId != subjectId }) {
-					// signed again, this one is the newest and the store the other's, which is no word of the person's here
+				if 0 < len(state.otherStoreDesignations(subjectId)) {
+					// signed again, this one is the newest and the store the other's, a suspended or parked device's once that
+					// ends, which is no word of the person's here
 					return indexerStoreRefused(indexerStoreRefusedSeveral)
 				}
 				statement.Store = true

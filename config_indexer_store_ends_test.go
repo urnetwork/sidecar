@@ -3,10 +3,12 @@
 package sidecar
 
 // What a naming of the network's store does with the store designations of devices that cannot serve (config_indexer.go's
-// indexerStoreEnds and DesignateIndexerSidecar; owner decision 816): a suspended one keeps the store from no other, and
-// a paired one ends with no service. Synthetic values only.
+// indexerStoreEnds and DesignateIndexerSidecar; owner decision 816): a suspended one keeps the store from no other, a
+// paired one ends with no service, and one suspended beside the holder counts as standing. Synthetic values only.
 
 import (
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -86,5 +88,21 @@ func TestStoreNamingEndsAPairedDevicesDesignationWhole(t *testing.T) {
 	}
 	if others := log.net.log.State().otherStoreDesignations(log.next.sidecarId); len(posts) != 3 || holds != log.next.sidecarId || len(others) != 0 {
 		t.Errorf("after %d posts the store is %s's, and %d other store designations stand", len(posts), holds, len(others))
+	}
+}
+
+// The holder's designation for its services is refused beside a store designation whose device is suspended too: signed
+// again it would be the newer of the two, and the store the other's once the suspension ends.
+func TestStoreHoldersServicesWaitForASuspendedDevicesEnd(t *testing.T) {
+	log := newStoreDesignationLogTest(t)
+	log.net.mustPost(log.net.owner, bridge.SignedType_SIGNED_INDEXER_SET, log.net.storeIndexerSet(log.next))
+	log.suspend(log.next, "the other store device")
+	log.follow()
+	err := log.sidecar.DesignateIndexerSidecar(t.Context(), &IndexerDesignation{
+		SidecarId: log.holder.sidecarId, Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK,
+		Services: []protocol.IndexerService{protocol.IndexerService_INDEXER_SERVICE_MAIL},
+	}, SidecarActConfirmed, nil)
+	if !errors.Is(err, ErrIndexerStoreRefused) || !strings.HasSuffix(err.Error(), indexerStoreRefusedSeveral) || len(log.deltaApi.postsSoFar()) != 0 {
+		t.Errorf("beside a suspended device's store designation: %v after %d posts", err, len(log.deltaApi.postsSoFar()))
 	}
 }
