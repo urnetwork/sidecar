@@ -111,6 +111,11 @@ var supportLogVersionPattern = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`^v?[0-9]{1,6}(\.[0-9]{1,6}){0,3}([+-][0-9a-f]{1,16})?$`)
 })
 
+// A harness's name as a report's client fields take it: the service's own form (FB section 10.3).
+var supportHarnessPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,31}$`)
+})
+
 // One field of an event. Only the registry's constructors build one (support_log_registry.go), and Event takes nothing
 // else: the zero value names no field and is refused.
 type SupportLogField struct {

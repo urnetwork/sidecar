@@ -126,6 +126,40 @@ func TestMatchAclRequestPicksTheRule(t *testing.T) {
 	}
 }
 
+// A requests rule over every repo takes no ask for the network's admin inbox, which its Owners and Admins read alone, so
+// no other approver opens it to an agent; a rule that names that inbox takes it.
+func TestMatchAclRequestLeavesTheAdminInboxToARuleThatNamesIt(t *testing.T) {
+	cast := newAclStatementCast()
+	fixture := cast.fixture
+	read := protocol.AclAction_ACL_ACTION_READ
+	tagged := AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_TAGGED)
+	groupInbox, groupRow := fixture.repo(protocol.RepoKind_REPO_KIND_GENERAL, Id{})
+	groupRow.Inbox = protocol.RepoInbox_REPO_INBOX_GROUP
+	adminInbox, adminRow := fixture.repo(protocol.RepoKind_REPO_KIND_GENERAL, Id{})
+	adminRow.Inbox = protocol.RepoInbox_REPO_INBOX_ADMIN
+	everyRepo := fixture.requestRule([]Id{tagged}, []*protocol.AclTarget{aclWildcardRepoTarget()}, []protocol.AclAction{read}, nil, 0)
+	state := fixture.state(t)
+	ask := func(repoIds ...Id) *AclGrantAsk {
+		ask := &AclGrantAsk{Subject: cast.agent, Allow: []protocol.AclAction{read}}
+		for _, repoId := range repoIds {
+			ask.Dst = append(ask.Dst, aclRepoTarget(repoId))
+		}
+		return ask
+	}
+	if match, err := MatchAclRequest(state, ask(groupInbox), aclTestNow); err != nil || !bytes.Equal(match.Rule.GetRuleId(), everyRepo) {
+		t.Fatalf("a group's inbox under a rule over every repo: %v", err)
+	}
+	for _, repoIds := range [][]Id{{adminInbox}, {groupInbox, adminInbox}} {
+		if _, err := MatchAclRequest(state, ask(repoIds...), aclTestNow); !errors.Is(err, ErrAclRequestNoMatch) {
+			t.Errorf("the admin inbox under a rule over every repo: %v", err)
+		}
+	}
+	named := fixture.requestRule([]Id{tagged}, []*protocol.AclTarget{aclRepoTarget(adminInbox)}, []protocol.AclAction{read}, nil, 0)
+	if match, err := MatchAclRequest(fixture.state(t), ask(adminInbox), aclTestNow); err != nil || !bytes.Equal(match.Rule.GetRuleId(), named) {
+		t.Errorf("a rule that names the admin inbox: %v", err)
+	}
+}
+
 // A grant lasts what it asks, else expiresDefault, never past maxExpiry, and never one already over.
 func TestMatchAclRequestLifetime(t *testing.T) {
 	cast := newAclStatementCast()

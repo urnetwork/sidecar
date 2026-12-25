@@ -736,7 +736,7 @@ func (self *inferTeePath) send(ctx context.Context, call *InferCall, plan *infer
 		return err
 	}
 	now := plan.verifier.clock.Now()
-	if !now.Before(invocation.expires) || invocation.selection == nil || !invocation.selection.covered(now) {
+	if !clockBeforeEnd(now, invocation.expires) || invocation.selection == nil || !invocation.selection.covered(now) {
 		return inferTeeRefuse(SupportLogTeeRefusalExpired, newInferError(InferErrorTeeUnverified, "the TEE selection expired before sealing"))
 	}
 	if err := call.allowsVerifiedPlacement(current, invocation, now); err != nil {

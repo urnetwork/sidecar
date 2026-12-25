@@ -4,6 +4,9 @@
 // install's yes turns the recording on, so it makes the vault too, where the member has none: record.vault, a Confirm
 // method, asked of the daemon that already runs. With no daemon, or on a device that is no member's own, there is
 // nothing to make and nothing is said.
+//
+// ur harness needs the vault too, since a session's claim is written there before its first entry, so its first session
+// asks for the yes itself (harnessRecordVault).
 
 package main
 
@@ -15,8 +18,17 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-// The control method that makes the vault.
-const urMethodRecordVault = "record.vault"
+// The control methods that make the vault, and that say whether it waits for its person's yes.
+const (
+	urMethodRecordVault      = "record.vault"
+	urMethodRecordVaultWants = "record.vault.wants"
+)
+
+// What ur harness asks before a member's first session, whose claim is written in the vault.
+const urHarnessRecordVaultQuestion = "Your sessions are kept in your network's vault, and you have none yet. Make it now?"
+
+// A first session with no vault, whose person did not say yes or is at no terminal.
+var errUrHarnessNoVault = errors.New("a session needs your vault, which is not made yet: ur harness at a terminal asks to make it")
 
 // What the install says above its question, since the yes covers it.
 const urInstallRecordVaultLine = "Its sessions are recorded in your network's vault, which your yes makes if you have none."
@@ -28,6 +40,8 @@ func init() {
 // A target that makes the member's vault on network, a hosted one by name, or, empty, §5.8's pick.
 type urRecordVaultTarget interface {
 	fileRecordVault(ctx context.Context, network string) error
+	// Whether the member has no vault and this device files it only with their yes.
+	recordVaultWants(network string) (bool, error)
 }
 
 // record.vault's reply: why there is no vault, empty where one stands.
@@ -44,7 +58,21 @@ func (self *urDaemonNetwork) fileRecordVault(ctx context.Context, network string
 	return running.FileMemberVaultConfirmed(ctx)
 }
 
-// record.vault over target, where it hosts Sidecars.
+// See urRecordVaultTarget.
+func (self *urDaemonNetwork) recordVaultWants(network string) (bool, error) {
+	running, err := self.mailSidecar(network)
+	if err != nil {
+		return false, err
+	}
+	return running.MemberVaultWantsConfirmation()
+}
+
+// record.vault.wants's reply.
+type urRecordVaultWantsReply struct {
+	Wants bool `json:"wants"`
+}
+
+// record.vault and record.vault.wants over target, where it hosts Sidecars.
 func urRecordVaultMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	vaults, ok := target.(urRecordVaultTarget)
 	if !ok {
@@ -64,7 +92,49 @@ func urRecordVaultMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			}
 			return &urRecordVaultReply{}, nil
 		},
+	}, {
+		Name: urMethodRecordVaultWants,
+		Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			params := &urNetworkParams{}
+			if err := decodeUrParams(call, params); err != nil {
+				return nil, err
+			}
+			wants, err := vaults.recordVaultWants(params.Network)
+			if err != nil {
+				return nil, err
+			}
+			return &urRecordVaultWantsReply{Wants: wants}, nil
+		},
 	}}
+}
+
+// Asks the person at the terminal for the vault their first session needs, and makes it with their yes: a daemon files
+// none by itself, so on a network whose devices all run ur the session could not start. A daemon that can't tell is
+// asked nothing, since the session's own start then says what is wrong.
+func (self *urCli) harnessRecordVault(ctx context.Context, network string) error {
+	if self.container {
+		return nil
+	}
+	params := &urNetworkParams{Network: network}
+	state := &urRecordVaultWantsReply{}
+	if err := self.callDaemon(ctx, urMethodRecordVaultWants, params, false, state); err != nil || !state.Wants {
+		return nil
+	}
+	yes, err := confirmOnTty(self, urHarnessRecordVaultQuestion)
+	if errors.Is(err, errUrNoTty) || err == nil && !yes {
+		return errUrHarnessNoVault
+	}
+	if err != nil {
+		return err
+	}
+	reply := &urRecordVaultReply{}
+	if err := self.callDaemon(ctx, urMethodRecordVault, params, true, reply); err != nil {
+		return err
+	}
+	if reply.Problem != "" {
+		return fmt.Errorf("your vault is not made yet: %s", sidecar.HarnessSanitizeLine(reply.Problem))
+	}
+	return nil
 }
 
 // Makes the vault through the daemon that runs, after the install's yes; says why where it could not, since the

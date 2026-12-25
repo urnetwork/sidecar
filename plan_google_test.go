@@ -435,3 +435,28 @@ func TestGooglePlanChallengeIdentity(t *testing.T) {
 		t.Fatal("unverified install command")
 	}
 }
+
+// GPLAN-1. The laptop dates its offer by its own clock, and its phone may be a little behind it. The offer a list shows
+// is the one a task may use, so both take the time the same way, and a machine hours off is out of both.
+func TestGooglePlanOfferOfAMachineWhoseClockIsAhead(t *testing.T) {
+	world := newTestGoogleWorld(t, false)
+	world.connect()
+	settings, now := DefaultGooglePlanSettings(), world.clock.Now()
+	for _, dated := range []struct {
+		apart time.Duration
+		err   error
+	}{
+		{},
+		{apart: time.Second},
+		{apart: settings.GreyAfter - time.Second},
+		{apart: settings.GreyAfter, err: ErrGooglePlanMachine},
+		{apart: -time.Second},
+		{apart: -settings.GreyAfter, err: ErrGooglePlanMachine},
+	} {
+		offer := *world.last
+		offer.UpdatedAtMs = now.Add(dated.apart).UnixMilli()
+		if err := offer.eligible(now, "1.5.22", settings); !errors.Is(err, dated.err) || (err == nil) != (dated.err == nil) {
+			t.Errorf("an offer dated %s from now: %v, want %v", dated.apart, err, dated.err)
+		}
+	}
+}

@@ -72,7 +72,6 @@ package sidecar
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -312,7 +311,10 @@ type storageJoin struct {
 	takenBack []byte
 	// when the move the tier asks for was last looked for (offerTierMove), zero for not under this tier
 	tierMoveOfferedAt time.Time
-	rebinding         atomic.Bool
+	// when it is next looked for whether another device's store moved up while its holder answers (lookForStoreUpgrade),
+	// zero for at once
+	upgradeLookAt time.Time
+	rebinding     atomic.Bool
 
 	stateLock sync.Mutex
 	started   bool
@@ -853,7 +855,7 @@ func (self *Sidecar) storageJoinPassWithLock(ctx context.Context) time.Duration 
 	}
 	join.stateLock.Unlock()
 	if tierMoved {
-		join.tierMoveOfferedAt = time.Time{}
+		join.tierMoveOfferedAt, join.upgradeLookAt = time.Time{}, time.Time{}
 		join.listIdentities.close()
 		join.changed()
 	}
@@ -895,21 +897,9 @@ func (self *Sidecar) storageJoinPassWithLock(ctx context.Context) time.Duration 
 		if wait, waits := self.storageJoinServe(ctx, settings, device); waits {
 			return wait
 		}
-		// A store another device held says where it went only while that device answers.
-		if _, silentFor := self.silentStoreBeforeUpgrade(); silentFor != nil {
-			defaults := DefaultSidecarStorageSettings()
-			least := cmp.Or(max(settings.HolderRetryInterval, 0), defaults.HolderRetryInterval)
-			most := max(least, cmp.Or(max(settings.HolderRetryMaxInterval, 0), defaults.HolderRetryMaxInterval))
-			readCtx, cancel := context.WithTimeout(ctx, least)
-			err := self.followStoreUpgrade(readCtx)
-			cancel()
-			if err != nil && ctx.Err() == nil {
-				self.log.Infof("[storage]whether the store of a device that is away moved up is not known yet: %s", err)
-			}
-			if _, silentFor := self.silentStoreBeforeUpgrade(); silentFor != nil {
-				// by how long it has been away, so no other wake puts the next look off
-				return min(max(least, *silentFor), most, interval)
-			}
+		// A store another device held says where it went only while that device answers, and knows of the move.
+		if wait, looks := self.lookForStoreUpgrade(ctx, settings, interval, forced); looks {
+			return min(wait, hostedWait)
 		}
 		if joinsHosted {
 			return hostedWait
@@ -929,6 +919,8 @@ func (self *Sidecar) storageJoinPassWithLock(ctx context.Context) time.Duration 
 	self.storageJoinObserve()
 	self.storageJoinKeep()
 	if wait, waits := self.storageJoinServe(ctx, settings, device); waits {
+		// what waited for this device's own store needs no listener
+		self.takeLeftNamed(ctx)
 		return wait
 	}
 	if self.storageRestoredPass(ctx, settings, device) {
@@ -944,6 +936,9 @@ func (self *Sidecar) storageJoinPassWithLock(ctx context.Context) time.Duration 
 		}
 		if wait, asked := self.askStoreTakenBack(ctx, settings, device); asked {
 			return min(wait, interval)
+		}
+		if !self.takeLeftNamed(ctx) {
+			return join.nextRetry(settings, interval)
 		}
 		join.resetRetry()
 		return interval

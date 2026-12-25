@@ -880,6 +880,23 @@ func (self *Sidecar) FileMemberVaultConfirmed(ctx context.Context) error {
 	return models.fileVault(ctx, models.confirmedStatements())
 }
 
+// Whether the member of this device has no vault yet and the device may file one, but not without their yes: what
+// ur harness asks before a first session, whose claim is written there. False wherever it can't be told, since the
+// session's own start then says what is wrong.
+func (self *Sidecar) MemberVaultWantsConfirmation() (bool, error) {
+	models, err := self.models()
+	if err != nil {
+		return false, err
+	}
+	authority, ok := self.authority().(*ConfigAuthority)
+	client, identity := self.EvsClient(), self.Identity()
+	if !ok || client == nil || identity == nil {
+		return false, nil
+	}
+	return client.args.FileStatement == nil &&
+		recordVaultMayFile(NewRecordAuthView(authority.client.State()), models, identity.SidecarId), nil
+}
+
 // RecordVaultAuthority: a consented device of the member that is not read_only, which approval-capable says.
 func (self *sidecarModels) VaultCreator(sidecarId Id, memberId Id) bool {
 	authority, err := self.authority()
@@ -909,7 +926,8 @@ func (self *Sidecar) MemberHarnessConfig() (*MemberHarnessConfig, error) {
 // The person's models key as this device reads it now (§16.4): the defaults on a sidecar that reads no vault and where
 // no file or key stands, an unreadable key where the file or the key does not read. An error reads nothing: no
 // verified state or evs client, or a read of the vault that failed. A run reads it for each prompt and model call, so
-// while the store is away or slow it is the key as last read here (MemberHarnessConfig.ReadKept).
+// while the store is away or slow it is the key as last read here (MemberHarnessConfig.ReadKept). An agents' enclave
+// keeps none: it reads its sponsor's key from the vault each time (readModelEnclaveConfig).
 func (self *Sidecar) ModelsKey(ctx context.Context) (*HarnessModelsKeyRead, error) {
 	if source := self.enclaveInferenceSponsor(); source != nil {
 		config, err := source.sponsorConfig(ctx)

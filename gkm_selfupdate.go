@@ -123,7 +123,7 @@ func (self *GkmGroupClient) RunSelfUpdate(ctx context.Context, repoId Id) error 
 	if err != nil || !due {
 		return err
 	}
-	if err := manager.runPendingInFlow(ctx); err != nil {
+	if err := manager.runPendingInFlow(ctx, false); err != nil {
 		return err
 	}
 	pins, group, due, err := leaf()

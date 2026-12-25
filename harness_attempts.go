@@ -268,7 +268,7 @@ git rev-parse --verify HEAD`
 	for i := range count {
 		id := NewId()
 		suffix := hex.EncodeToString(id.Bytes())
-		dir := "/tmp/ur-attempt-" + suffix
+		dir := self.harness.copies.add(harnessCopyAttempt, id)
 		if _, ok := self.attemptCommand(ctx, "mkdir -m 700 -- "+dir); !ok {
 			return ctx.Err()
 		}

@@ -119,8 +119,11 @@ func (self *threadContainerBranch) read(ctx context.Context, v *ThreadVersion, s
 		}
 	}
 	merged, err := newGitMergeGraph(merge.git.objects).reaches(ctx, *merge.target.Tip, inspected)
-	if err != nil || merged {
+	if err != nil {
 		return nil, errors.Join(err, ErrThreadReviewChanged)
+	}
+	if merged {
+		return nil, &threadFinishHeldError{target: *merge.target.Tip}
 	}
 	merge.updated, merge.conflict, merge.tree, err = threadMergeResult(ctx, merge.git, inspected, *merge.target.Tip)
 	return merge, err

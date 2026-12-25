@@ -36,6 +36,11 @@ type SkillSettings struct {
 	NameSuffixMax int
 	// How long a card waits with no status before any device of its member retires it (§20.5): 30 days. Positive.
 	RetireAfterIdle time.Duration
+	// How often a Sidecar looks for cards to retire (agents_retire.go), besides each time its network's authority is
+	// installed: daily, as against RetireAfterIdle's 30 days. Positive.
+	RetireCheckInterval time.Duration
+	// How soon it looks again after a look that failed: 15 minutes. Positive.
+	RetireRetryWait time.Duration
 	// How long after a card is retired its name may be taken by another agent (§20.5, as an overlay address's tombstone
 	// is, DESIGN §17.4): 30 days. Not negative.
 	NameReuseAfter time.Duration
@@ -295,6 +300,8 @@ func DefaultSkillSettings() *SkillSettings {
 		NameDerivedWordCount:  4,
 		NameSuffixMax:         99,
 		RetireAfterIdle:       30 * 24 * time.Hour,
+		RetireCheckInterval:   24 * time.Hour,
+		RetireRetryWait:       15 * time.Minute,
 		NameReuseAfter:        30 * 24 * time.Hour,
 		CardMaxByteCount:      4 * 1024,
 		CardFieldMaxByteCount: 128,

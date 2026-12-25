@@ -295,13 +295,15 @@ func loadOrCreateTlsDeviceKeys(secrets SidecarSecrets, now time.Time) (*tlsDevic
 }
 
 // Sets a pending successor made at now for reason, unless one is pending already, which it answers unchanged: one
-// order at a time, and a second request needs nothing the first does not give. The current key keeps serving.
+// order at a time, and a second request needs nothing the first does not give. A suspicion does: it replaces a successor
+// pending for any other reason, which lay in the same record as the suspected key, with one that revokes what it
+// replaces. The current key keeps serving.
 func rotateTlsDeviceKey(secrets SidecarSecrets, now time.Time, reason TlsKeyRotationReason) (*tlsDeviceKeys, error) {
 	if reason == TlsKeyRotationNone || !reason.valid() {
 		return nil, ErrTlsKeyRotationReason
 	}
 	keys, err := loadOrCreateTlsDeviceKeys(secrets, now)
-	if err != nil || keys.pending != nil {
+	if err != nil || keys.pending != nil && (reason != TlsKeyRotationSuspicion || keys.pending.reason == TlsKeyRotationSuspicion) {
 		return keys, err
 	}
 	pending, err := newTlsDeviceKey(now, reason)

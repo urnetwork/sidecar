@@ -151,6 +151,11 @@ func gkmRowMemberDevice(row *bridge.SidecarRow) bool {
 	return row != nil && len(row.GetTagIds()) == 0 && len(row.GetMemberId()) == len(Id{}) && !row.GetEphemeral()
 }
 
+// Whether a row is a device of the member.
+func gkmRowDeviceOf(row *bridge.SidecarRow, memberId Id) bool {
+	return gkmRowMemberDevice(row) && bytes.Equal(row.GetMemberId(), memberId.Bytes())
+}
+
 // Whether a row is a read_only device's (D-TEAM-24): it signs no rotation, delivery, Add or Remove.
 func gkmRowReadOnly(row *bridge.SidecarRow) bool {
 	return row != nil && row.GetCapabilities()&uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY) != 0

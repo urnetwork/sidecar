@@ -199,6 +199,11 @@ func (self *listenersDesktopTestAuthority) ApprovalCapable(sidecarId Id) bool {
 	return gkmRowStanding(row) && gkmRowMemberDevice(row) && !gkmRowReadOnly(row)
 }
 
+// Every device of the fixture is its member's own.
+func (self *listenersDesktopTestAuthority) Unconsented(sidecarId Id, memberId Id) bool {
+	return false
+}
+
 // A network identifier on a separate synthetic member-config authority, for an otherwise valid foreign ACK.
 type listenersDesktopTestForeignAuthority struct {
 	MemberHarnessConfigAuthority

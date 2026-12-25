@@ -438,6 +438,11 @@ func (self *ApprovalInbox) standingState(state *ApprovalLedgerState, request *St
 	return &standing
 }
 
+// approvalKeptDecisions of what a use of state would find now, those that its status counts (standingState).
+func (self *ApprovalInbox) standingDecisions(state *ApprovalLedgerState, request *StoredApprovalRequest) ([]*approvalKeptDecision, bool) {
+	return approvalKeptDecisions(self.standingState(state, request, self.args.Clock.Now()))
+}
+
 // Whether an approval that uses were reserved on lapsed since, with none in its place: the spend check refuses the uses
 // it has left, and its approvers read that it was used, so an action that would spend one asks afresh.
 func (self *ApprovalInbox) lapsedInUse(state *ApprovalLedgerState, request *StoredApprovalRequest, now time.Time) bool {
@@ -462,13 +467,52 @@ func (self *ApprovalInbox) noteLacking(approvalId Id) bool {
 	if err != nil {
 		return false
 	}
-	lacking := self.lacking(state, request, self.args.Clock.Now()) != nil
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if indexed, ok := self.approvalIdRequests[approvalId]; ok {
-		indexed.lacking = lacking
+	tally := self.lacking(state, request, self.args.Clock.Now())
+	lacking := tally != nil
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if indexed, ok := self.approvalIdRequests[approvalId]; ok {
+			indexed.lacking = lacking
+			if !lacking {
+				indexed.askedAgainCount = 0
+			}
+		}
+	}()
+	if lacking && tally.lapsed {
+		self.askAgain(approvalId, len(state.Decisions))
 	}
 	return lacking
+}
+
+// What an ApprovalLog may also do: have the approvers' other devices told that a request waits for them again.
+type approvalAgainLog interface {
+	AskAgain(approvalId Id)
+}
+
+var _ approvalAgainLog = (*RecordApprovals)(nil)
+
+// Has the approvers' devices told, once for each approval more, that approvalId waits for them again: approvalCount
+// approvals of it were given, and one counts for nothing. The device that gave it said that the request was decided, and
+// nothing else wakes an app that is closed.
+func (self *ApprovalInbox) askAgain(approvalId Id, approvalCount int) {
+	log, ok := self.args.Approvals.(approvalAgainLog)
+	if !ok {
+		return
+	}
+	due := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		indexed, ok := self.approvalIdRequests[approvalId]
+		if !ok || approvalCount <= indexed.askedAgainCount {
+			return false
+		}
+		indexed.askedAgainCount = approvalCount
+		return true
+	}()
+	if due {
+		log.AskAgain(approvalId)
+	}
 }
 
 // approvalStatusOf for one of this inbox's requests: pending while it lacks an approver.

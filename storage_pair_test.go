@@ -81,6 +81,13 @@ func (self *islandPairTestClock) AfterFunc(timeout time.Duration, function func(
 	}
 }
 
+// Sets the time read, firing no timer, as a device that wakes: its timers slept too.
+func (self *islandPairTestClock) set(at time.Time) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.current = at
+}
+
 // Moves the clock, firing every timer it passes, outside its lock.
 func (self *islandPairTestClock) advance(timeout time.Duration) {
 	self.stateLock.Lock()
@@ -2332,5 +2339,28 @@ func TestStoragePairAfterExplicitUnpair(t *testing.T) {
 	}
 	if !a.admission(b).standing || !b.admission(a).standing || a.engine.peerRefused(b.sidecarId) || b.engine.peerRefused(a.sidecarId) {
 		t.Fatal("a fresh pairing did not restore reach")
+	}
+}
+
+// The window a person opened closes at the time they were shown, also on a device that slept through it: its timers
+// and its own clock stand still while it sleeps, so the island went on taking a pairing for as long as it had slept.
+func TestStoragePairWindowClosesOverADevicesSleep(t *testing.T) {
+	world := newIslandPairTestWorld(t)
+	a := world.island("a")
+	at := time.Now()
+	world.clock.set(at)
+	until, err := a.engine.open(SidecarActConfirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	timeout := until.Sub(at)
+
+	world.clock.set(testClockSlept(t, at, time.Second, timeout-2*time.Second))
+	if !a.engine.isOpen() {
+		t.Fatal("the window closed a second before its end")
+	}
+	world.clock.set(testClockSlept(t, at, time.Second, timeout))
+	if a.engine.isOpen() {
+		t.Fatal("the window stood past the end shown to the person, by the time the device had slept")
 	}
 }

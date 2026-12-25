@@ -456,7 +456,7 @@ func (self *FakeGitHost) Commit(ctx context.Context, args *FakeGitCommitArgs) (s
 	if err != nil {
 		return "", err
 	}
-	return commit, self.moveRefs(ctx, repository, committer.args.Login, []*fakeGitRefMove{{ref: ref, old: old, new: commit}})
+	return commit, self.moveRefsWithLock(ctx, repository, committer.args.Login, []*fakeGitRefMove{{ref: ref, old: old, new: commit}})
 }
 
 // A commit's own parts.
@@ -563,7 +563,7 @@ func (self *FakeGitHost) DeleteBranch(ctx context.Context, fullName string, bran
 	if refusal := self.judgeMove(ctx, repository, person, move); refusal != "" {
 		return fakeGitRefuse(http.StatusUnprocessableEntity, "%s", refusal)
 	}
-	return self.moveRefs(ctx, repository, person.login, []*fakeGitRefMove{move})
+	return self.moveRefsWithLock(ctx, repository, person.login, []*fakeGitRefMove{move})
 }
 
 // One ref moved: made where old is empty, deleted where new is.
@@ -578,7 +578,7 @@ type fakeGitRefMove struct {
 
 // Moves the refs at once, each from what it is said to hold, then does what a forge does after a push: pull requests
 // follow their branches and close with them, and CI starts. The caller holds gitLock and has judged each.
-func (self *FakeGitHost) moveRefs(ctx context.Context, repository *fakeGitRepository, login string, moves []*fakeGitRefMove) error {
+func (self *FakeGitHost) moveRefsWithLock(ctx context.Context, repository *fakeGitRepository, login string, moves []*fakeGitRefMove) error {
 	if len(moves) == 0 {
 		return nil
 	}
@@ -609,7 +609,7 @@ func (self *FakeGitHost) moveRefs(ctx context.Context, repository *fakeGitReposi
 		if !ok {
 			continue
 		}
-		if err := self.followBranch(ctx, repository, login, branch, move); err != nil {
+		if err := self.followBranchWithLock(ctx, repository, login, branch, move); err != nil {
 			return err
 		}
 		if move.new != "" {

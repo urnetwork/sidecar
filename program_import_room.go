@@ -78,6 +78,14 @@ type ProgramImportRoomSettings struct {
 	// The most a reviewed pack and one public read hold.
 	PackMaxByteCount int64
 	ReadMaxByteCount int64
+	// The most read of a file the room changes: the container's list of its users or groups, a trust file or a harness's
+	// configuration, and a harness's own state, which grows with its use. A larger one fails the step.
+	UserFileMaxByteCount  int64
+	TrustFileMaxByteCount int64
+	StateFileMaxByteCount int64
+	// How long ago a file must have changed for its digest to be kept. It is past the step of any file system's clock, in
+	// which a second change would leave the file's time as it was.
+	DigestKeepAge time.Duration
 	// Calls served at once, reads among them. A call past them waits its turn, or is refused where the room is busy with
 	// a step.
 	CallMaxCount int
@@ -93,7 +101,8 @@ type ProgramImportRoomSettings struct {
 func DefaultProgramImportRoomSettings() *ProgramImportRoomSettings {
 	return &ProgramImportRoomSettings{
 		Wire: DefaultProgramImportWireSettings(), Gate: DefaultProgramImportGateSettings(), Layer: DefaultProgramImportLayerSettings(),
-		User: ProgramImportUserSettings{Name: "agent", Uid: 1000, Gid: 1000}, PackMaxByteCount: 256 << 20, ReadMaxByteCount: 64 << 20,
+		User: ProgramImportUserSettings{Name: "agent", Uid: 1000, Gid: 1000}, PackMaxByteCount: 256 * 1024 * 1024, ReadMaxByteCount: 64 * 1024 * 1024,
+		UserFileMaxByteCount: 1024 * 1024, TrustFileMaxByteCount: 8 * 1024 * 1024, StateFileMaxByteCount: 64 * 1024 * 1024, DigestKeepAge: time.Minute,
 		CallMaxCount: 16, StopTimeout: 30 * time.Second, Transient: []string{"run", "tmp", "var/tmp", "var/log"},
 		LinkMaxCount: 40,
 	}
@@ -748,7 +757,7 @@ func (self *ProgramImportRoom) placeInstall(ctx context.Context, files *programI
 // Writes a trust file, over what setup may have written of its name: a setup's own settings of the harness's stay beside
 // the approved ones, and the approved ones win.
 func (self *ProgramImportRoom) mergeTrust(files *programImportRoomFiles, target string, text []byte, mode os.FileMode, harness bool) error {
-	held, err := files.read(target, 64<<20)
+	held, err := files.read(target, files.settings.StateFileMaxByteCount)
 	if err != nil {
 		return err
 	}

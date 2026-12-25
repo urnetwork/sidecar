@@ -275,12 +275,7 @@ func (self *configHeldVetoes) standing(state *ConfigState) []configStandingRecov
 				recoveries = append(recoveries, configStandingRecovery{veto: held, at: proposal.closedAt})
 			}
 		} else if held.inForce(state) {
-			// a base folded it: its device's row names where, and for another statement no row does
-			at := state.n
-			if held.sidecarId != nil {
-				at = state.sidecars[*held.sidecarId].GetAdmittedAt()
-			}
-			recoveries = append(recoveries, configStandingRecovery{veto: held, at: at})
+			recoveries = append(recoveries, configStandingRecovery{veto: held, at: held.foldedAt(state)})
 		}
 	}
 	return recoveries
@@ -479,16 +474,50 @@ func (self *configHeldVeto) settled(state *ConfigState) bool {
 	return proposal == nil || !proposal.open(state.timeMs)
 }
 
-// Whether state holds the proposal's activation applied though this device held the veto in time: one that nothing it
-// changed could reverse, or one the log was applying as the veto came to be held, or applied while the veto did not
-// read. Not one this reader refused and saw reversed, nor one state holds reversed, as of a veto an older store brought
-// back. Under configHeldVetoes' stateLock.
-func (self *configHeldVeto) appliedAgainst(state *ConfigState) bool {
-	proposal := state.proposals[self.proposalId]
-	if self.late || proposal == nil || proposal.closed != ConfigProposalActivated {
-		return false
+// The proposal as state holds it, or where state's base folded it closed, as the last state before that base did, while
+// this reader retains that one. Nil for none.
+func (self *ConfigState) retainedProposal(proposalId []byte) *configProposal {
+	if len(proposalId) != sha256.Size {
+		return nil
 	}
-	return !self.reversible() || self.passed < proposal.closedAt && !self.undone(state, proposal.closedAt)
+	id := [sha256.Size]byte(proposalId)
+	if proposal := self.proposals[id]; proposal != nil || self.base == nil || self.base.n == 0 || self.history == nil {
+		return proposal
+	}
+	if before, retained := self.history.stateAt(self.base.n - 1); retained {
+		return before.proposals[id]
+	}
+	return nil
+}
+
+// Where an activation in force in state, whose rows no longer name the proposal, took effect: its device's row names it,
+// and for another statement no row does, so the newest position it can be.
+func (self *configHeldVeto) foldedAt(state *ConfigState) uint64 {
+	if self.sidecarId != nil {
+		return state.sidecars[*self.sidecarId].GetAdmittedAt()
+	}
+	return state.n
+}
+
+// Whether state holds the proposal's activation applied though this device held the veto in time, and where: one that
+// nothing it changed could reverse, or one the log was applying as the veto came to be held, or applied while the veto
+// did not read, a base that has folded it since among them. Not one this reader refused and saw reversed, nor one state
+// holds reversed, as of a veto an older store brought back. Under configHeldVetoes' stateLock.
+func (self *configHeldVeto) appliedAgainst(state *ConfigState) (uint64, bool) {
+	if self.late {
+		return 0, false
+	}
+	proposal := state.proposals[self.proposalId]
+	if proposal == nil {
+		if self.passed != 0 || !self.inForce(state) {
+			return 0, false
+		}
+		return self.foldedAt(state), true
+	}
+	if proposal.closed != ConfigProposalActivated {
+		return 0, false
+	}
+	return proposal.closedAt, !self.reversible() || self.passed < proposal.closedAt && !self.undone(state, proposal.closedAt)
 }
 
 // Verifies a Signed RecoveryVeto at state: of an open proposal a window holds there, signed by whom its rule allows,
@@ -562,10 +591,7 @@ func (self *ConfigLog) holdVeto(signedVeto []byte, own bool, late bool, maxPeerC
 	}
 	veto := message.(*protocol.RecoveryVeto)
 	activated := func(state *ConfigState) *configProposal {
-		if len(veto.GetProposalId()) != sha256.Size {
-			return nil
-		}
-		if proposal := state.proposals[[sha256.Size]byte(veto.GetProposalId())]; proposal != nil && proposal.closed == ConfigProposalActivated {
+		if proposal := state.retainedProposal(veto.GetProposalId()); proposal != nil && proposal.closed == ConfigProposalActivated {
 			return proposal
 		}
 		return nil
@@ -577,8 +603,13 @@ func (self *ConfigLog) holdVeto(signedVeto []byte, own bool, late bool, maxPeerC
 		if !retained {
 			return false, fmt.Errorf("%w: a veto of a proposal activated at %d, before what this reader keeps", ErrConfigRule, proposal.closedAt)
 		}
-		if _, err := open.verifyVeto(signedVeto, signed, veto); err != nil {
+		held, err := open.verifyVeto(signedVeto, signed, veto)
+		if err != nil {
 			return false, err
+		}
+		if held.reversible() && held.undone(state, proposal.closedAt) {
+			// a peer that has not read the reversal yet, or a veto brought back since: nothing is left to revoke
+			return false, fmt.Errorf("%w: a veto of an activation at %d, which the log reversed", ErrConfigRule, proposal.closedAt)
 		}
 		return false, fmt.Errorf("%w at %d", ErrConfigVetoLate, proposal.closedAt)
 	}

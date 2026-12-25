@@ -349,6 +349,12 @@ func urStorageHolderText(state *sidecar.DaemonStorageState) string {
 	}
 }
 
+// Whether another device that this one knows holds the network's store: only of that one can it be said whether it answers.
+// Before this device has a network of its own, its state names an island and no holder.
+func urStorageHeldElsewhere(state *sidecar.DaemonStorageState) bool {
+	return state.Mode == "network" && state.HolderId != nil && !state.HolderThis
+}
+
 // The owner's words for where a Community network's data lives (§18.5's fixed "where"; DESIGN-UI.md's ST3; owner
 // decision 816's answer 16), and the one line of a hosted store, which names no plan: a compute plan or a Team keeps one,
 // and so does a network for a while after either ended (ST3, ST14).
@@ -409,24 +415,29 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 		return []string{"the daemon answered no storage state"}
 	}
 	lines := append(urStorageWhereLines(state), "mode:       "+state.Mode)
-	refused := []string{}
+	// what became of this device's own changes, whatever holds the network's store
+	changes := []string{}
 	if text := urStorageRefusedText(state); text != "" {
-		refused = append(refused, "refused:    "+text)
+		changes = append(changes, "refused:    "+text)
+	}
+	if state.ImportExportMs != 0 {
+		changes = append(changes, "older:      "+urStorageImportText(state))
+	}
+	if left := state.Left - state.ImportKept; 0 < left {
+		changes = append(changes, fmt.Sprintf("left over:  %s made for storage this device used before, which the storage it uses now does not hold: ur storage left shows them", urStorageChangesText(left)))
 	}
 	if state.Mode == "hosted" {
-		// no holder of the person's to wait for, but what this device still has to send, or keeps for a store it used
-		// before, is as much on it alone
+		// no holder of the person's to wait for, but what this device still has to send is as much on it alone
 		if 0 < state.Queued {
 			lines = append(lines, "queued:     "+urStorageWaitingText(state.Queued))
 		}
-		lines = append(append(lines, refused...), urStorageKeptLines(state)...)
-		return append(append(lines, urStorageGraceLines(state)...), urStorageMigrationLines(state)...)
+		return append(append(append(lines, changes...), urStorageGraceLines(state)...), urStorageMigrationLines(state)...)
 	}
 	holder := urStorageHolderText(state)
 	if state.HolderId != nil {
 		holder += " " + state.HolderId.String()
 	}
-	if !state.HolderThis {
+	if urStorageHeldElsewhere(state) {
 		if state.HolderReachable {
 			holder += ", online"
 		} else {
@@ -464,7 +475,7 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 	if 0 < state.Queued {
 		lines = append(lines, fmt.Sprintf("queued:     %s for %s", urStorageWaitingText(state.Queued), urStorageHolderText(state)))
 	}
-	lines = append(append(lines, refused...), urStorageKeptLines(state)...)
+	lines = append(lines, changes...)
 	if text := urStorageMovingText(state); text != "" {
 		lines = append(lines, "coming:     "+text)
 	}
@@ -474,19 +485,6 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 	lines = append(append(lines, urStorageGraceLines(state)...), urStorageMigrationLines(state)...)
 	if text := urStorageRestoredText(state.Restored); text != "" {
 		lines = append(lines, fmt.Sprintf("import:     the store of the export of %s: %s", time.UnixMilli(state.RestoredMs).UTC().Format(time.DateOnly), text))
-	}
-	return lines
-}
-
-// What this device alone keeps, whatever store it uses now: what an import of an older export set aside, and what it made
-// for a store it used before. None where it keeps nothing.
-func urStorageKeptLines(state *sidecar.DaemonStorageState) []string {
-	lines := []string{}
-	if state.ImportExportMs != 0 {
-		lines = append(lines, "older:      "+urStorageImportText(state))
-	}
-	if left := state.Left - state.ImportKept; 0 < left {
-		lines = append(lines, fmt.Sprintf("left over:  %s made for storage this device used before, which the storage it uses now does not hold: ur storage left shows them", urStorageChangesText(left)))
 	}
 	return lines
 }

@@ -33,6 +33,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/urnetwork/connect"
+
 	"github.com/urnetwork/sidecar"
 )
 
@@ -310,10 +312,19 @@ func runUrBridgeEndShare(ctx context.Context, cli *urCli, network string, shareI
 }
 
 // Runs renewer until ctx ends, and wakes it at each generation of the config the device takes: a signer certified for an
-// older one ends with it (DESIGN-DETAILS 12.2.7's renew row).
-func renewUrBridgeShareSigners(ctx context.Context, renewer *sidecar.BridgeShareSignerRenewer, follower *sidecar.SidecarConfigFollower) {
+// older one ends with it (DESIGN-DETAILS 12.2.7's renew row). A renewer that panics ends alone, logged: the daemon and
+// its other networks go on, and the signers it renewed last until their own end. follower is a SidecarConfigFollower.
+func renewUrBridgeShareSigners(ctx context.Context, renewer *sidecar.BridgeShareSignerRenewer, follower interface {
+	ConfigKeyTaken() <-chan struct{}
+}) {
 	wake := make(chan struct{}, 1)
-	go renewer.Run(ctx, wake)
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		connect.HandleError(func() {
+			renewer.Run(ctx, wake)
+		})
+	}()
 	for {
 		// armed before the pass it asks for, so a generation taken during that pass asks for another
 		taken := follower.ConfigKeyTaken()
@@ -322,7 +333,7 @@ func renewUrBridgeShareSigners(ctx context.Context, renewer *sidecar.BridgeShare
 		default:
 		}
 		select {
-		case <-ctx.Done():
+		case <-ended:
 			return
 		case <-taken:
 		}

@@ -211,7 +211,8 @@ func (self *ThreadStore) redactWords(thread *Thread) {
 	redact(&thread.Why, settings.WhyMaxCharCount)
 	redact(&thread.Next, settings.NextMaxCharCount)
 	redact(&thread.DefaultChoice, settings.DefaultMaxCharCount)
-	if thread.Kind == ThreadKindQuestion {
+	if thread.Kind == ThreadKindQuestion || thread.What == ThreadWhatStash {
+		// a stash's own words, which name nothing: its commit does
 		redact(&thread.Where.Message, settings.WhereMaxCharCount)
 	}
 	if thread.Close != nil {
@@ -235,11 +236,9 @@ func (self *ThreadStore) Words(runId *Id, text string, maxCharCount int) string 
 	return words
 }
 
-// Words for a text read again at every pass, which no run's coverage counts.
+// Words for a text read again at every pass, which no run's coverage counts. A short one is redacted here too: each pass
+// holds it to what File kept, and another text than that is a change it would write every time.
 func (self *ThreadStore) cutRead(text string, maxCharCount int) string {
-	if utf8.RuneCountInString(text) <= maxCharCount {
-		return threadTextCut(text, maxCharCount)
-	}
 	words, _ := self.cutWords(text, maxCharCount)
 	return words
 }

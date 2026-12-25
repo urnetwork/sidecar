@@ -80,6 +80,15 @@ func ClockAfterFuncAtAsync(clock Clock, at time.Time, function func()) (stop fun
 	return stop
 }
 
+// Whether now comes before end by the process's own clock and by the wall clock both: what a window asks that may stay
+// open no longer than it was said to, as evidence's, a pass's or a pairing's. A time read by time.Now carries a reading of
+// a clock that stops while the device sleeps, and Before compares that reading alone wherever both times have one, so
+// such a window outlasted its end by as long as the device had slept; and the wall clock alone would stretch it by what
+// that clock is set back meanwhile. A time with no such reading, one that was stored, is the wall clock's in both.
+func clockBeforeEnd(now time.Time, end time.Time) bool {
+	return now.Before(end) && now.Round(0).Before(end.Round(0))
+}
+
 // One wait for a time on a clock whose timers count elapsed time.
 type clockReachedWait struct {
 	clock    Clock
