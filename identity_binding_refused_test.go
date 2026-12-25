@@ -346,3 +346,25 @@ func TestAKillAfterACandidateWasPassedKeepsItsRemoval(t *testing.T) {
 		t.Errorf("removed %v, want %v", removed, want)
 	}
 }
+
+// A logout whose removal of a pending binding's client api never answers still wipes within its caller's time: the device
+// is signed out by then, and one that kept its keys could not be asked to log out again.
+func TestLogoutWipesInTimeWhereAPendingBindingsRemovalHangs(t *testing.T) {
+	world := newPairTestWorld(t)
+	first := world.sidecar.currentIdentity()
+	<-world.sidecar.runningGeneration().replacedDone
+	world.installAuthority(t, nil)
+	candidateByJwt := testPairChildToken(world.api.networkId, NewId(), true)
+	world.loseBind(false)
+	if err := world.sidecar.Pair(t.Context(), candidateByJwt); !errors.Is(err, ErrSidecarBindingPending) {
+		t.Fatalf("a bind with no answer: %v", err)
+	}
+	world.sidecar.settings.ReplacedRemoveTimeout = testScaled(time.Minute)
+	world.api.hangRemovalsOf(candidateByJwt)
+	if err := world.logoutWithin(t, testScaled(6*time.Second)); err != nil {
+		t.Fatalf("the logout: %v", err)
+	}
+	if files := networkFiles(t, world.backend, first.NetworkId); len(files) != 0 {
+		t.Errorf("the logout left %d network files", len(files))
+	}
+}

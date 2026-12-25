@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 )
 
 // An outstanding operation owns its client until replay determines the outcome.
@@ -197,7 +198,14 @@ func (self *Sidecar) removePendingBindingClient(ctx context.Context, secrets Sid
 	if pending.MachineIdHash != stateMachineIdHash(self.instance.currentDocument().InstanceId, self.instance.machineId) {
 		return
 	}
-	if err := self.removeReplacedClient(ctx, pending.ByJwt); err != nil {
+	removeCtx, cancel := ctx, func() {}
+	if deadline, ok := ctx.Deadline(); ok {
+		// half of what the caller has left at most: the device is signed out by now, and a logout whose time ends before
+		// the wipe leaves its keys behind with no identity to log out again
+		removeCtx, cancel = context.WithTimeout(ctx, time.Until(deadline)/2)
+	}
+	defer cancel()
+	if err := self.removeReplacedClient(removeCtx, pending.ByJwt); err != nil {
 		self.log.Infof("[identity]the removal of a pending binding's client did not reach api before the wipe: %s", err)
 		return
 	}
