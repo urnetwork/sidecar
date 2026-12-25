@@ -104,7 +104,7 @@ func (self *ConfigSequencer) StopForHosted(ctx context.Context, id Id, sourceId 
 
 // Lets this store's log go on at the tip it stopped at for migrationId, whose reservation api has ended: the caller
 // heard that from api, and never takes a missing answer for it. Nil where the log is not stopped; refused where it is
-// stopped for another move or went on at the hosted store.
+// stopped for another move, or the hosted store was once seen to have it.
 func (self *ConfigSequencer) TakeBackFromHosted(ctx context.Context, id Id, migrationId Id) error {
 	if migrationId == (Id{}) {
 		return configLogBadRequest(errors.New("a stop for the hosted store is taken back by the move it names"))
@@ -121,7 +121,8 @@ func (self *ConfigSequencer) TakeBackFromHosted(ctx context.Context, id Id, migr
 	if checkpoint.Moved == nil {
 		return nil
 	}
-	if checkpoint.Moved.HolderId != (Id{}) || checkpoint.Moved.MigrationId != migrationId || checkpoint.restoring() {
+	if checkpoint.Moved.HolderId != (Id{}) || checkpoint.Moved.MigrationId != migrationId || checkpoint.Moved.Hosted ||
+		checkpoint.Arriving != nil || checkpoint.restoring() {
 		return ErrConfigHostedLog
 	}
 	if err := self.catchUp(ctx, network); err != nil {
@@ -130,7 +131,7 @@ func (self *ConfigSequencer) TakeBackFromHosted(ctx context.Context, id Id, migr
 	if network.log == nil || !equalConfigAdoptionPin(network.log.Pin(), checkpoint.Moved.Tip) {
 		return ErrConfigHostedLog
 	}
-	checkpoint.Moved, checkpoint.Arriving = nil, nil
+	checkpoint.Moved = nil
 	return self.checkpointWrite(ctx, network, checkpoint)
 }
 
@@ -141,6 +142,10 @@ func (self *ConfigSequencer) askHosted(ctx context.Context, network *configSeque
 		return nil
 	}
 	hosted, err := self.hostedAnswer(ctx, network.id, sha256.Sum256(network.genesis))
+	if err != nil && ctx.Err() != nil {
+		// the caller left, which says nothing of api
+		return configSequencerUnavailable(network.log.Pin(), ctx.Err())
+	}
 	switch {
 	case errors.Is(err, ErrConfigHostedNotConnected) && now.Before(self.openedAt.Add(configHostedAskInterval)):
 		return configSequencerUnavailable(network.log.Pin(), err)
@@ -247,10 +252,10 @@ type ConfigLogFollowArgs struct {
 }
 
 // Reads on where the hosted store's log went since this store's stopped, and answers the state at its tip, which the
-// store's gates judge by from then on (the file header's follow row). It reads from this store's own tip on, and the
-// whole log where the hosted store no longer keeps that entry or has another there, or a cut left this store's half
-// written. Refused for a log that is not stopped for the hosted store, and ErrConfigNotYetHosted before that store has
-// it. One call at a time.
+// store's gates judge by from then on (the file header's follow row). It reads what comes after this store's own tip,
+// with that entry itself until the hosted store was seen to have it, and the whole log where that store no longer keeps
+// it or has another there, or a cut left this store's half written. Refused for a log that is not stopped for the hosted
+// store, and ErrConfigNotYetHosted before that store has it. One call at a time.
 func (self *ConfigSequencer) FollowHosted(ctx context.Context, id Id, args *ConfigLogFollowArgs) (*ConfigState, error) {
 	if args == nil || args.Source == nil || args.ConfigPushes == nil || len(args.GenesisSha256) != sha256.Size || !validConfigAdoptionPin(args.Floor) {
 		return nil, errors.New("following the hosted log needs its source, the config repo and this device's own Genesis and pin")
@@ -262,9 +267,26 @@ func (self *ConfigSequencer) FollowHosted(ctx context.Context, id Id, args *Conf
 	if checkpoint.Moved == nil || checkpoint.Moved.HolderId != (Id{}) {
 		return nil, ErrConfigHandoffNotStarted
 	}
+	run, err := self.followRun(ctx, id, args, checkpoint)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err != nil {
+		delete(self.hostedTips, id)
+		return nil, err
+	}
+	if self.hostedTips == nil {
+		self.hostedTips = map[Id]*bridge.AuthPin{}
+	}
+	self.hostedTips[id] = run.Tip()
+	return run.State(), nil
+}
+
+// The run that FollowHosted read and wrote.
+func (self *ConfigSequencer) followRun(ctx context.Context, id Id, args *ConfigLogFollowArgs, checkpoint ConfigSequencerCheckpoint) (*ConfigAdoptedRun, error) {
 	var own *bridge.AuthPin
 	if !checkpoint.restoring() {
 		var run *ConfigAdoptedRun
+		var err error
 		run, own, err = self.readHostedOn(ctx, id, args)
 		if storageLogNotAtHosted(err) && checkpoint.Arriving == nil && !checkpoint.Moved.Hosted && args.Floor.GetVersion() <= own.GetVersion() {
 			return nil, ErrConfigNotYetHosted
@@ -273,14 +295,15 @@ func (self *ConfigSequencer) FollowHosted(ctx context.Context, id Id, args *Conf
 			err = self.writeRun(ctx, id, run, configAdoptArriving)
 		}
 		if err == nil {
-			return run.State(), nil
+			return run, nil
 		}
 		if !errors.Is(err, ErrConfigAdoptDisagrees) {
 			return nil, err
 		}
 	}
+	// held to this device's pin below: on a forked log's device that pin lies on the fork too
 	run, err := self.readHandoff(ctx, id, &ConfigLogTakeOverArgs{
-		Source: configHostedLogSource{args.Source}, GenesisSha256: args.GenesisSha256, Floor: args.Floor,
+		Source: configHostedLogSource{args.Source}, GenesisSha256: args.GenesisSha256, Floor: &bridge.AuthPin{Chain: args.GenesisSha256},
 		ConfigPushes: func(ctx context.Context, base *bridge.ProjectionHeader) ([][]byte, error) {
 			return args.ConfigPushes(ctx, 0, base)
 		},
@@ -288,16 +311,26 @@ func (self *ConfigSequencer) FollowHosted(ctx context.Context, id Id, args *Conf
 	if err != nil {
 		return nil, err
 	}
-	if own != nil && run.Tip().GetVersion() < own.GetVersion() && !checkpoint.Moved.Hosted {
-		// that store went on from this store's tip, so this is an answer from before it did
+	if own != nil {
+		forked := run.entries[0].position <= own.GetVersion() && !run.onChain(own)
+		if run.Tip().GetVersion() < own.GetVersion() {
+			// that store went on from the tip this store stopped at, so a log that ends before is an old answer, but for one
+			// that this store went on with on a disk that knew of no stop
+			forked = checkpoint.Moved.Hosted
+		}
+		if forked {
+			return nil, &ConfigHostedForkError{Own: own, Hosted: run.Tip()}
+		}
+	}
+	if !run.holds(args.Floor) {
 		return nil, ErrConfigHandoffLog
 	}
-	if err := self.writeRun(ctx, id, run, configAdoptArriving); errors.Is(err, ErrConfigAdoptDisagrees) && own != nil {
-		return nil, &ConfigHostedForkError{Own: own, Hosted: run.Tip()}
-	} else if err != nil {
-		return nil, err
-	}
-	return run.State(), nil
+	return run, self.writeRun(ctx, id, run, configAdoptArriving)
+}
+
+// Whether the run reaches pin and has it.
+func (self *ConfigAdoptedRun) holds(pin *bridge.AuthPin) bool {
+	return pin.GetVersion() <= self.Tip().GetVersion() && self.onChain(pin)
 }
 
 // The hosted log from this store's tip on, verified on this store's own verifier, and that tip.
@@ -314,9 +347,17 @@ func (self *ConfigSequencer) readHostedOn(ctx context.Context, id Id, args *Conf
 	}); err != nil {
 		return nil, nil, err
 	}
+	self.stateLock.Lock()
+	seen := equalConfigAdoptionPin(self.hostedTips[id], from)
+	self.stateLock.Unlock()
+	after := from.GetVersion()
+	if !seen {
+		// this store's own last entry too, so that a log which is another one shows
+		after -= 1
+	}
+	first := after + 1
 	var entries, rows [][]byte
-	// this store's own last entry again, so a log that is another one shows
-	for after := from.GetVersion() - 1; ; {
+	for {
 		page, err := args.Source.ReadConfigProjection(ctx, after)
 		if err != nil {
 			return nil, from, err
@@ -331,7 +372,7 @@ func (self *ConfigSequencer) readHostedOn(ctx context.Context, id Id, args *Conf
 		}
 		after = page.Tip.GetVersion()
 	}
-	if len(entries) == 0 {
+	if len(entries) == 0 && !seen {
 		return nil, from, ErrConfigAdoptDisagrees
 	}
 	var newest *bridge.ProjectionHeader
@@ -340,7 +381,7 @@ func (self *ConfigSequencer) readHostedOn(ctx context.Context, id Id, args *Conf
 		if err != nil {
 			return nil, from, err
 		}
-		if i == 0 && from.GetVersion() < entry.pin.GetVersion() {
+		if i == 0 && first < entry.pin.GetVersion() {
 			return nil, from, ErrConfigAdoptDisagrees
 		}
 		if entry.header != nil && from.GetVersion() < entry.pin.GetVersion() {
@@ -365,7 +406,7 @@ func (self *ConfigSequencer) readHostedOn(ctx context.Context, id Id, args *Conf
 	}); err != nil {
 		return nil, from, err
 	}
-	if run.Tip().GetVersion() < args.Floor.GetVersion() || !run.onChain(args.Floor) {
+	if !run.holds(args.Floor) {
 		// an answer from before what this device has seen itself
 		return nil, from, ErrConfigHandoffLog
 	}

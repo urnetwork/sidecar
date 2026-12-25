@@ -31,6 +31,8 @@ type ConfigSequencer struct {
 	stateLock sync.Mutex
 	networks  map[Id]*configSequencerNetwork
 	idle      chan struct{}
+	// each followed log's tip that the hosted store was seen to have (FollowHosted)
+	hostedTips map[Id]*bridge.AuthPin
 }
 
 // The sequencer's limits and parts: the attempts at an append and at a
