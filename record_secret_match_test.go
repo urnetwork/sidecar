@@ -311,6 +311,48 @@ func TestSecretMatcherFindsTokenForms(t *testing.T) {
 	}
 }
 
+// A result is checked as its reader decodes it: a token that begins a line, which JSON writes after \n, a credential JSON
+// escapes, and either among the bytes a value encodes are each found, by no matcher's credentials too; a quoted name
+// that only a generic rule takes for a value, plain text and a harmless file are not, and JSON that does not decode is
+// refused.
+func TestSecretMatcherReadsAResultDecoded(t *testing.T) {
+	credential := []byte("a \"synthetic\" credential <of the daemon>")
+	matcher := NewSecretMatcher([][]byte{credential}, nil)
+	token := "ur_sk_" + "synthetic0value"
+	result := func(text string) []byte {
+		data, err := json.Marshal(map[string]any{"content": text, "size": 7})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	for _, c := range []struct {
+		name    string
+		data    []byte
+		encoded []byte
+		holds   bool
+	}{
+		{name: "a token that begins a line", data: result("the first line\n" + token + "\n"), holds: true},
+		{name: "a token after a tab", data: result("name\t" + token), holds: true},
+		{name: "a token between angle brackets", data: result("<" + token + ">"), holds: true},
+		{name: "a credential with quotes", data: result("it is\n" + string(credential)), holds: true},
+		{name: "a credential in a file's bytes", data: result("//4="), encoded: append([]byte{0xff, 0xfe}, credential...), holds: true},
+		{name: "a token in a file's bytes", data: result("//4="), encoded: append([]byte{0xff, 0xfe, '\n'}, token...), holds: true},
+		{name: "a quoted name", data: result("line\ncache_key = \"a1b2c3d4e5f6-east\"\n")},
+		{name: "plain text", data: result("the first line\nand \"the second\"")},
+		{name: "a harmless file", data: result("//4="), encoded: []byte{0xff, 0xfe, 0, 1, 2}},
+		{name: "no JSON", data: []byte(`{"content": "\n`), holds: true},
+	} {
+		if held := matcher.MatchesDecoded(c.data, c.encoded); held != c.holds {
+			t.Errorf("%s holds a secret: %t", c.name, held)
+		}
+	}
+	var none *SecretMatcher
+	if !none.MatchesDecoded(result("line\n"+token)) || !none.MatchesDecoded(result("x"), []byte(token)) || none.MatchesDecoded(result("line\nline")) {
+		t.Error("with no credentials the token forms are not what is found")
+	}
+}
+
 // The connect identity seed a keychain keeps is a credential on every leg, matched in each encoding once kept; a
 // keychain keeping none lists nothing.
 func TestConnectIdentityCredentialsHoldTheKeptSeed(t *testing.T) {

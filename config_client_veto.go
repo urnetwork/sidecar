@@ -542,6 +542,13 @@ func (self *ConfigClient) refusedState() *ConfigState {
 	return view.state
 }
 
+// See headCheckReadPastSource: the log past the activation this device refuses, as far as it read it. Safe for concurrent
+// use.
+func (self *ConfigClient) ReadPast(pin *bridge.AuthPin) bool {
+	state := self.refusedState()
+	return state != nil && state.OnChain(pin)
+}
+
 // The recovery this device refuses and stands before, for a person's status, or once that is reversed another that still
 // holds it; nil while it refuses none. Safe for concurrent use.
 func (self *ConfigClient) Refusal() *ConfigRecoveryAlarm {

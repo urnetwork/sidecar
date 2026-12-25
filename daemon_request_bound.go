@@ -5,8 +5,9 @@
 // (daemonPersonWait) the bound stands still, the request's own work so far staying counted, and once the last wait
 // under way ends it runs on with what that work left of it, expiring at once where nothing is left. The daemon's
 // presence prompt is such a wait (daemon_presence.go), whether it runs on the handler's goroutine or on a held act's
-// run for the call that drives the act (daemon_approvals.go). Once the bound expired or its request ended, a wait
-// changes nothing.
+// run for the call that drives the act (daemon_approvals.go). A wait with an end of its own stands outside it too, as a
+// save's whose base is held (pauseRequest, request_pause.go). Once the bound expired or its request ended, a wait changes
+// nothing.
 //
 // Safe for concurrent use.
 
@@ -159,7 +160,8 @@ type daemonRequestBoundKey struct{}
 
 // ctx, carrying bound as its request's, nil for none.
 func withDaemonRequestBound(ctx context.Context, bound *daemonRequestBound) context.Context {
-	return context.WithValue(ctx, daemonRequestBoundKey{}, bound)
+	ctx = context.WithValue(ctx, daemonRequestBoundKey{}, bound)
+	return withRequestPause(ctx, func() func() { return daemonPersonWait(ctx) })
 }
 
 // The bound of the request ctx carries, nil for none.

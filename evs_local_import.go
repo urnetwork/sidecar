@@ -200,6 +200,19 @@ func (self *EvsMounts) gitSync() EvsGitSync {
 	return self.sync
 }
 
+// The ref of refId as sync applied it. A mount follows main, the refs it holds a record of and what changes while it runs, so
+// a ref that it holds nothing of, which another device may have made while this one was off, is replayed first.
+func evsGitRefNow(ctx context.Context, sync EvsGitSync, refId Id) (*EvsGitRefState, error) {
+	state, err := sync.Ref(ctx, refId)
+	if err != nil || state.Version != 0 || state.Files {
+		return state, err
+	}
+	if err := sync.Replay(ctx, refId); err != nil {
+		return nil, err
+	}
+	return sync.Ref(ctx, refId)
+}
+
 // EvsRepo.Import on a desktop leg: see the file header.
 func (self *EvsMounts) importRepo(ctx context.Context, repo *EvsRepo, args *EvsImportArgs) (*EvsImportResult, error) {
 	mount, ok := self.Get(repo.repoId)
@@ -413,7 +426,7 @@ func (self *evsImporter) begin(ctx context.Context, args *EvsImportArgs, sourceR
 	if err != nil {
 		return err
 	}
-	state, err := self.sync.Ref(ctx, targetId)
+	state, err := evsGitRefNow(ctx, self.sync, targetId)
 	if err != nil {
 		return err
 	}
@@ -845,7 +858,7 @@ func (self *evsImporter) publish(ctx context.Context, name []byte, refId Id, new
 	}
 	if new != nil && state.Files {
 		// since the import began
-		return errEvsImportIntoFiles
+		return fmt.Errorf("%w; what came stays, and --abandon ends the import", errEvsImportIntoFiles)
 	}
 	if new != nil && state.Tip != nil {
 		if follows, err := self.follows(ctx, name, *state.Tip, *new); err != nil {

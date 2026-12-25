@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/urnetwork/connect"
+
 	"github.com/urnetwork/sidecar"
 )
 
@@ -85,7 +87,12 @@ func (self *urDesktopTls) run(ctx context.Context, log sidecar.Logger) {
 		served := make(chan struct{})
 		go func() {
 			defer close(served)
-			self.serve(serveCtx, follower, log)
+			// a serve takes in what a certificate authority and DNS answer, and the daemon serves more than TLS
+			connect.HandleError(func() {
+				self.serve(serveCtx, follower, log)
+			}, func(panicked error) {
+				log.Warningf("[ur]TLS is not served until this network's config is followed anew: %v", panicked)
+			})
 		}()
 		select {
 		case <-replaced:

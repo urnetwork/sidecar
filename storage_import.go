@@ -13,6 +13,8 @@
 //	          (SidecarAnchor) and this device's log's where it holds either, its tip the manifest's, and the
 //	          manifest's signature under the identity key that log admits for its signer, who is neither revoked nor
 //	          parked there. Any failure is ErrStorageExportInvalid, and nothing has been written
+//	folder    the folder that holds the export, the newest of the network's where it holds several, or the export's own
+//	          directory, which is what an export names as it ends and the way to an older one (storageImportFolder)
 //	read-only OpenStorageExportReadOnly opens and lists and calls nothing else of its folder: no lock file, nothing
 //	          written, so an import never changes the export it reads
 //	offer     a checked export is a migration source. A whole move into a new holder, which continues its log, is
@@ -32,7 +34,6 @@
 // statement takes such a slot over and evacuation never deletes it, the closed direction (evsservice's slot_origin.go).
 //
 // Incomplete: the restore itself shows no bar, since it runs before any move of the engine's is recorded.
-// Sidecar.StorageImport takes the newest of several exports of the network in one folder.
 
 package sidecar
 
@@ -97,22 +98,7 @@ func OpenStorageExportReadOnly(folder StorageFolder, directory string, settings 
 	if !ok {
 		return nil, fmt.Errorf("%w: %q is no export's directory", ErrStorageExportInvalid, directory)
 	}
-	file, byteCount, err := folder.OpenFile(directory + "/" + StorageExportManifestName)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("%w: no manifest", ErrStorageExportInvalid)
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-	if int64(settings.ManifestMaxByteCount) < byteCount {
-		return nil, fmt.Errorf("%w: a manifest of %d bytes", ErrStorageExportInvalid, byteCount)
-	}
-	signedBytes, err := io.ReadAll(io.LimitReader(file, int64(settings.ManifestMaxByteCount)+1))
-	if err != nil {
-		return nil, err
-	}
-	signed, manifest, err := ParseStorageExportManifest(signedBytes)
+	signed, manifest, err := readStorageExportManifest(folder, directory+"/"+StorageExportManifestName, settings)
 	if err != nil {
 		return nil, err
 	}
@@ -122,6 +108,83 @@ func OpenStorageExportReadOnly(folder StorageFolder, directory string, settings 
 	return &StorageExportReader{
 		folder: folder, directory: directory, signed: signed, manifest: manifest, settings: settings, networkId: networkId,
 	}, nil
+}
+
+// The manifest at name in folder, parsed and nothing more.
+func readStorageExportManifest(folder StorageFolder, name string, settings *StorageExportSettings) (*bridge.Signed, *protocol.EvsStoreManifest, error) {
+	file, byteCount, err := folder.OpenFile(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, fmt.Errorf("%w: no manifest", ErrStorageExportInvalid)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	defer file.Close()
+	if int64(settings.ManifestMaxByteCount) < byteCount {
+		return nil, nil, fmt.Errorf("%w: a manifest of %d bytes", ErrStorageExportInvalid, byteCount)
+	}
+	signedBytes, err := io.ReadAll(io.LimitReader(file, int64(settings.ManifestMaxByteCount)+1))
+	if err != nil {
+		return nil, nil, err
+	}
+	return ParseStorageExportManifest(signedBytes)
+}
+
+// An export's own directory read as the folder that holds it and nothing else. Read only.
+type storageExportItself struct {
+	folder    StorageFolder
+	directory string
+}
+
+var _ StorageFolder = (*storageExportItself)(nil)
+
+// The folder an import reads for the one a person named: that one, or, where it is itself an export's directory, by the
+// manifest at its top and whatever it is called now, one that holds this export alone.
+func storageImportFolder(folder StorageFolder, settings *StorageExportSettings) StorageFolder {
+	_, manifest, err := readStorageExportManifest(folder, StorageExportManifestName, storageExportSettingsOrDefault(settings))
+	if err != nil {
+		return folder
+	}
+	networkId, networkErr := IdFromBytes(manifest.GetNetworkId())
+	exportId, exportErr := IdFromBytes(manifest.GetExportId())
+	if networkErr != nil || exportErr != nil {
+		return folder
+	}
+	return &storageExportItself{folder: folder, directory: StorageExportDirectoryName(networkId, exportId)}
+}
+
+// Refused.
+func (self *storageExportItself) CreateFile(name string) (StorageFolderWriter, error) {
+	return nil, ErrStorageExportReadOnly
+}
+
+// The export's file at name: see StorageFolder.
+func (self *storageExportItself) OpenFile(name string) (io.ReadCloser, int64, error) {
+	inside, ok := strings.CutPrefix(name, self.directory+"/")
+	if !ok {
+		return nil, 0, fs.ErrNotExist
+	}
+	return self.folder.OpenFile(inside)
+}
+
+// The export's files under prefix: see StorageFolder.
+func (self *storageExportItself) ListFiles(prefix string, visit func(name string, byteCount int64) error) error {
+	inside := ""
+	if prefix != "" && prefix != self.directory {
+		var ok bool
+		if inside, ok = strings.CutPrefix(prefix, self.directory+"/"); !ok {
+			return nil
+		}
+	}
+	return self.folder.ListFiles(inside, func(name string, byteCount int64) error {
+		return visit(self.directory+"/"+name, byteCount)
+	})
+}
+
+// Whether the folder an import was given is the export's own directory (storageImportFolder).
+func (self *StorageExportReader) IsItsFolder() bool {
+	_, itself := self.folder.(*storageExportItself)
+	return itself
 }
 
 // The export's directory in its folder.
@@ -717,6 +780,9 @@ func (self *Sidecar) StorageImport(ctx context.Context, folder StorageFolder, or
 		if service := storage.Service(); service != nil {
 			settings = service.ExportSettings()
 		}
+	}
+	if folder != nil {
+		folder = storageImportFolder(folder, settings)
 	}
 	// A device that keeps a store of its own, or uses the network's, takes another log's export too, held to its own
 	// Genesis alone here and to the words' genesis_sig before it is used; one whose store has no log yet knows no other.

@@ -532,9 +532,13 @@ func (self *EvsRepo) Delete(ctx context.Context, now bool) error {
 	if err != nil {
 		return err
 	}
-	err = self.callLifecycle(ctx, call)
+	return evsDeleteOutcome(self.callLifecycle(ctx, call))
+}
+
+// What a filed RepoDelete's route call says of the deletion.
+func evsDeleteOutcome(err error) error {
 	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING) || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND) {
-		// its creation never ended, so evs holds nothing of it, and the statement alone deletes it
+		// the repo's creation never ended, so evs holds nothing of it, and the statement alone deletes it
 		return nil
 	}
 	return err
@@ -559,10 +563,10 @@ func (self *EvsRepo) DeleteOwned(ctx context.Context, now bool) error {
 	if err != nil {
 		return err
 	}
-	return self.callFreshAdmin(ctx, call, func(err error) bool {
+	return evsDeleteOutcome(self.callFreshAdmin(ctx, call, func(err error) bool {
 		return IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE) ||
 			errors.Is(err, errEvsNoServiceToken) && sidecarServiceTokenRefusalOf(err).scopeRefused
-	})
+	}))
 }
 
 // Whether the newest verified state names this device an admin of the repo that stands; true too where the client

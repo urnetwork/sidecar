@@ -300,6 +300,8 @@ type harnessAgent struct {
 	reviewStart harnessReviewStart
 	reviewer    *harnessDeliveryReviewer
 	amplifier   harnessAmplifier
+	// How many commands of its own the agent has ended, over all its prompts. Its amplifier holds a prompt's by digest.
+	commandCount int
 	// The immutable teacher pack whose lines this prompt actually advertised.
 	taught   HarnessTeacherPack
 	guidance harnessRepositoryGuidance
@@ -1174,13 +1176,19 @@ func (self *harnessQueued) isPrompt() bool {
 	return self != nil && self.job == "" && self.step == nil && !self.wake
 }
 
-// The words of the new prompts among queued, which one turn takes together, in order.
+// The words of the new prompts among queued, which one turn takes together, in order. Those whose origin is not trusted
+// stand between the markers the model reads them in (HarnessUntrustedText), or they would pass for the person's beside them.
 func harnessQueuedPrompts(queued []*harnessQueued) []string {
 	prompts := []string{}
 	for _, item := range queued {
-		if item.isPrompt() {
-			prompts = append(prompts, item.text)
+		if !item.isPrompt() {
+			continue
 		}
+		text := item.text
+		if !item.origin.Trusted() {
+			text = HarnessUntrustedText(item.origin.SenderLabel(), text)
+		}
+		prompts = append(prompts, text)
 	}
 	return prompts
 }
@@ -1491,6 +1499,10 @@ func (self *harnessAgent) queuedTextWithLock(origin *HarnessOrigin, text string)
 
 // Takes the steering queue.
 func (self *harnessAgent) takeSteering() []*harnessQueued {
+	// what the jobs did whose results the agent took itself, before its next answer is checked against it
+	for _, result := range self.jobs.takeHanded() {
+		self.recordOutcome(result)
+	}
 	taken := func() []*harnessQueued {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -1502,7 +1514,8 @@ func (self *harnessAgent) takeSteering() []*harnessQueued {
 		steering, followUps := self.queues()
 		self.emit(NewHarnessQueueUpdateEvent(steering, followUps))
 	}
-	return taken
+	// a job's notice whose result the agent took itself would only tell it again
+	return slices.DeleteFunc(taken, func(item *harnessQueued) bool { return self.jobs.handed(item.job) })
 }
 
 // Takes the follow-up queue.

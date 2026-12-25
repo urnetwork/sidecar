@@ -72,6 +72,7 @@ func (self *McpServer) attachHandshake(ctx context.Context, session *McpSession,
 		self.attached.closeSession(ctx, session)
 		return
 	}
+	session.setHarnessVersion(version, self.settings.Ingest.ContextHarnessVersionByteCount)
 	networkId, err := self.daemon.ResolveNetwork(hello, "")
 	self.attached.noteUnselected(session, err)
 	if err != nil {

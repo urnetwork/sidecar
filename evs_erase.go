@@ -526,7 +526,12 @@ var ErrEvsSlotKeysIncomplete = errors.New("evs: a path's history not walked to i
 // The authenticated versions an eraser may use for slot discovery. A displayable prefix does not prove that
 // all older keys were found. Keep the proof and the versions from the same fresh walk.
 func (self *EvsRepo) erasureVersions(ctx context.Context, refName []byte, path string) ([]*EvsHistoryVersion, error) {
-	history, err := self.History(ctx, &EvsReadArgs{RefName: refName, Path: path, Fresh: true})
+	return self.erasureVersionsThrough(ctx, refName, path, 0)
+}
+
+// erasureVersions from the path's version through down, 0 for its newest.
+func (self *EvsRepo) erasureVersionsThrough(ctx context.Context, refName []byte, path string, through uint64) ([]*EvsHistoryVersion, error) {
+	history, err := self.History(ctx, &EvsReadArgs{RefName: refName, Path: path, Version: through, Fresh: true})
 	if err != nil {
 		return nil, err
 	}
