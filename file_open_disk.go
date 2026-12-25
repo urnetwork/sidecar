@@ -26,6 +26,8 @@ type fileDiskTarget struct {
 	settings  *FileEditorSettings
 	writeLock *sync.Mutex
 	allowed   func(name string, create bool) bool
+	// Names the staged file without replacing one. Nil is the root's own hard link.
+	link func(staged, target string) error
 }
 
 // Validate every component at the time of use. A symlink into the same
@@ -164,10 +166,43 @@ func (self *fileDiskTarget) save(ctx context.Context, name string, expected, dat
 	}
 	target := filepath.FromSlash(name)
 	if expected == nil {
-		if err := self.root.Link(tmp, target); err != nil {
+		link := self.root.Link
+		if self.link != nil {
+			link = self.link
+		}
+		err := link(tmp, target)
+		if err == nil {
+			return nil
+		}
+		if errors.Is(err, fs.ErrExist) {
 			return ErrFileVersionChanged
 		}
+		return self.create(target, data)
 	} else if err := self.root.Rename(tmp, target); err != nil {
+		return fs.ErrPermission
+	}
+	return nil
+}
+
+// Writes a new file in place, for a file system without hard links, as a memory stick's often is. It never replaces
+// one, and a write that fails leaves none.
+func (self *fileDiskTarget) create(target string, data []byte) error {
+	file, err := self.root.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if errors.Is(err, fs.ErrExist) {
+		return ErrFileVersionChanged
+	}
+	if err != nil {
+		return fs.ErrPermission
+	}
+	_, err = file.Write(data)
+	if err == nil {
+		err = file.Sync()
+	}
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		_ = self.root.Remove(target)
 		return fs.ErrPermission
 	}
 	return nil

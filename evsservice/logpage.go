@@ -598,7 +598,7 @@ func (self *Folder) runPageAhead(ref foldRef, clusterId string) {
 		self.declareBacklog(clusterId)
 		self.backgroundCount.Update(func(count int) int { return count + 1 })
 	}()
-	err := func() error {
+	err := runOffReplyPath(func() error {
 		cluster, err := self.blobs.Cluster(clusterId)
 		if err != nil {
 			return err
@@ -659,7 +659,7 @@ func (self *Folder) runPageAhead(ref foldRef, clusterId string) {
 			state.aheadPage = &sum
 		}
 		return nil
-	}()
+	})
 	if err != nil && self.ctx.Err() == nil {
 		self.log.Warningf("[evs] the page-out behind repo %s ref %s: %v", sidecar.EvsKeyId(ref.repoId), sidecar.EvsKeyId(ref.refId), err)
 	}

@@ -246,6 +246,15 @@ func (self *codeRecoveryAuthority) PendingProposal(proposalId []byte) *bridge.Pr
 	return proposal.row
 }
 
+// Reports how the recovery's statement stands in the selected log.
+func (self *codeRecoveryAuthority) recoveryStanding(statementId []byte) (sidecarRecoveryStanding, bool) {
+	log := self.log()
+	if log == nil {
+		return sidecarRecoveryStanding{}, false
+	}
+	return log.State().recoveryStanding(statementId), true
+}
+
 // Checks a signed statement at the current recovery log tip without appending it.
 func (self *codeRecoveryAuthority) JudgeStatement(signedBytes []byte) error {
 	self.client.followLock.Lock()

@@ -186,7 +186,7 @@ func (self *Sidecar) recoverImported(ctx context.Context, identity *SidecarIdent
 	if err != nil {
 		return nil, true, err
 	}
-	if record != nil && !bytes.Equal(record.KeySha256, keys.KeySha256()) {
+	if record != nil && record.Phase != SidecarRecoveryPending && record.byOtherCode(keys) {
 		return nil, true, ErrSidecarRecoveryOtherCode
 	}
 	store := &storageJoinRecoveryStore{sidecar: self, entry: storageRestoredEntry(identity.SidecarId, restored)}

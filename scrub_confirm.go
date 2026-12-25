@@ -233,20 +233,22 @@ func (self *scrubConfirms) progress(value *scrubShareValue, holders []scrubHolde
 }
 
 // Says what a redaction not swept yet waits for beside the confirmations, so the person reads it: a device that may erase,
-// where none of holders does; those among them that go on with the search index's part of an erasure of open, a redaction's
-// first and any other where nothing else is waited for; and where nothing is, on a device deviceId that may not rewrite the
-// history itself, those that may, since one of them has the rest to do and nobody else can.
+// where none of holders does; those among them that go on with the search index's part of an erasure of open, its eraser or,
+// once that one is gone or may erase no more, each that may, a redaction's first and any other where nothing else is waited
+// for; and where nothing is, on a device deviceId that may not rewrite the history itself, those that may, since one of them
+// has the rest to do and nobody else can.
 func (self *RedactionProgress) waits(open []recordOpenErasure, holders []scrubHolder, deviceId Id) {
 	if self.swept {
 		return
 	}
 	admins := slices.DeleteFunc(slices.Clone(holders), func(holder scrubHolder) bool { return !holder.admin })
 	self.NoneErases = len(admins) == 0
+	goesOn := func(holder scrubHolder, erasure recordOpenErasure) bool {
+		return holder.id == erasure.eraserId || !slices.ContainsFunc(admins, func(admin scrubHolder) bool { return admin.id == erasure.eraserId })
+	}
 	index := func(redaction bool) {
-		for _, holder := range holders {
-			if slices.ContainsFunc(open, func(erasure recordOpenErasure) bool {
-				return erasure.eraserId == holder.id && erasure.redaction == redaction
-			}) &&
+		for _, holder := range admins {
+			if slices.ContainsFunc(open, func(erasure recordOpenErasure) bool { return erasure.redaction == redaction && goesOn(holder, erasure) }) &&
 				!slices.ContainsFunc(self.WaitingFor, func(waits RedactionHolder) bool { return waits.SidecarId == holder.id }) {
 				self.WaitingFor = append(self.WaitingFor, RedactionHolder{SidecarId: holder.id, Indexing: true})
 			}

@@ -445,15 +445,17 @@ type evsLocalImporter interface {
 
 // What Export writes (§11.12's export row).
 type EvsExportArgs struct {
-	// The new bare repository's directory, which must not hold one already.
+	// The new bare repository's directory, which must not hold one already. What an export that did not finish left there
+	// is made anew.
 	Dir string
-	// The refs' name bytes; nil exports every ref but ur/index and ur/lfs.
+	// The refs' name bytes; nil exports every branch and tag, main first, but those LeftOut names (evs_export_refs.go).
 	RefNames [][]byte
 }
 
-// What Export wrote: each ref's git name and tip.
+// What Export wrote: each ref's git name and tip, and each ref it did not write with why.
 type EvsExportResult struct {
-	Refs []*EvsExportedRef
+	Refs    []*EvsExportedRef
+	LeftOut []*EvsExportLeftOut
 }
 
 // One exported ref.
@@ -530,9 +532,13 @@ func (self *EvsRepo) Delete(ctx context.Context, now bool) error {
 	if err != nil {
 		return err
 	}
-	err = self.callLifecycle(ctx, call)
+	return evsDeleteOutcome(self.callLifecycle(ctx, call))
+}
+
+// What a filed RepoDelete's route call says of the deletion.
+func evsDeleteOutcome(err error) error {
 	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING) || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND) {
-		// its creation never ended, so evs holds nothing of it, and the statement alone deletes it
+		// the repo's creation never ended, so evs holds nothing of it, and the statement alone deletes it
 		return nil
 	}
 	return err
@@ -557,10 +563,10 @@ func (self *EvsRepo) DeleteOwned(ctx context.Context, now bool) error {
 	if err != nil {
 		return err
 	}
-	return self.callFreshAdmin(ctx, call, func(err error) bool {
+	return evsDeleteOutcome(self.callFreshAdmin(ctx, call, func(err error) bool {
 		return IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE) ||
 			errors.Is(err, errEvsNoServiceToken) && sidecarServiceTokenRefusalOf(err).scopeRefused
-	})
+	}))
 }
 
 // Whether the newest verified state names this device an admin of the repo that stands; true too where the client
@@ -576,14 +582,30 @@ func (self *EvsRepo) administers() bool {
 	return EvsRepoAdminIn(state, self.repoId, identity.SidecarId)
 }
 
-// Files RepoDelete{repo_id, a new deletion_id, now} and answers the DELETE that follows it.
+// Whether the newest verified state holds an unrestored RepoDelete of the repo with this now: one filed before, whose
+// call may have never reached evs. The log refuses another of the same repo.
+func (self *EvsRepo) deleteStands(now bool) bool {
+	if self.client.args.Config == nil {
+		return false
+	}
+	state := self.client.args.Config()
+	if state == nil {
+		return false
+	}
+	deletion := state.Repo(self.repoId).GetDeletion()
+	return len(deletion.GetDeletionId()) != 0 && deletion.GetRestoredAt() == 0 && deletion.GetNow() == now
+}
+
+// Files RepoDelete{repo_id, a new deletion_id, now}, unless one stands already, and answers the DELETE that follows it.
 func (self *EvsRepo) fileDelete(ctx context.Context, now bool) (*evsCall, error) {
 	if self.statements() == nil {
 		return nil, ErrEvsNoStatementPoster
 	}
-	deletion := &protocol.RepoDelete{RepoId: self.repoId.Bytes(), DeletionId: NewEvsRepoId().Bytes(), Now: now}
-	if err := self.statements()(ctx, bridge.SignedType_SIGNED_REPO_DELETE, deletion); err != nil {
-		return nil, fmt.Errorf("evs: RepoDelete: %w", err)
+	if !self.deleteStands(now) {
+		deletion := &protocol.RepoDelete{RepoId: self.repoId.Bytes(), DeletionId: NewEvsRepoId().Bytes(), Now: now}
+		if err := self.statements()(ctx, bridge.SignedType_SIGNED_REPO_DELETE, deletion); err != nil {
+			return nil, fmt.Errorf("evs: RepoDelete: %w", err)
+		}
 	}
 	path := "/evs/v1/repos/" + evsUrlId(self.repoId)
 	if now {
@@ -599,7 +621,9 @@ func (self *EvsRepo) fileDelete(ctx context.Context, now bool) (*evsCall, error)
 }
 
 // §11.12's restore: files RepoRestore of the deletion the newest verified config state holds for the repo, then
-// POST /evs/v1/repos/<id>/restore. A repo past deleted answers 409 SHREDDING.
+// POST /evs/v1/repos/<id>/restore. A deletion that state shows restored already is not filed again, which the log
+// would refuse: the route alone goes, since the call after that statement may have never reached evs, and a repo that
+// stands active answers it as done. A repo past deleted answers 409 SHREDDING.
 func (self *EvsRepo) Restore(ctx context.Context) error {
 	if self.statements() == nil {
 		return ErrEvsNoStatementPoster
@@ -612,12 +636,14 @@ func (self *EvsRepo) Restore(ctx context.Context) error {
 		return ErrEvsNoConfig
 	}
 	deletion := state.Repo(self.repoId).GetDeletion()
-	if len(deletion.GetDeletionId()) == 0 || deletion.GetNow() || deletion.GetRestoredAt() != 0 {
+	if len(deletion.GetDeletionId()) == 0 || deletion.GetNow() {
 		return fmt.Errorf("%w: the repo has no restorable deletion", errInvalidSettings)
 	}
-	restore := &protocol.RepoRestore{RepoId: self.repoId.Bytes(), DeletionId: deletion.GetDeletionId()}
-	if err := self.statements()(ctx, bridge.SignedType_SIGNED_REPO_RESTORE, restore); err != nil {
-		return fmt.Errorf("evs: RepoRestore: %w", err)
+	if deletion.GetRestoredAt() == 0 {
+		restore := &protocol.RepoRestore{RepoId: self.repoId.Bytes(), DeletionId: deletion.GetDeletionId()}
+		if err := self.statements()(ctx, bridge.SignedType_SIGNED_REPO_RESTORE, restore); err != nil {
+			return fmt.Errorf("evs: RepoRestore: %w", err)
+		}
 	}
 	return self.callLifecycle(ctx, &evsCall{
 		route:  "POST /evs/v1/repos/{repo_id}/restore",

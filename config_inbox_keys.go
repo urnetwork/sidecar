@@ -255,7 +255,7 @@ func (self *Sidecar) inboxKeysAfter(ctx context.Context, state *ConfigState, rev
 		return nil, ErrSidecarNoIdentity
 	}
 	inboxes, err := self.inboxKeysLost(ctx, state.inboxesLosingDevices(revokedIds, memberId, identity.SidecarId), timeout)
-	moved, movedErr := self.movedReposAfter(ctx, state, revokedIds, memberId)
+	moved, movedErr := self.movedReposAfter(ctx, state, state.movedRemoval(revokedIds, memberId))
 	if err == nil {
 		err = movedErr
 	}

@@ -1,0 +1,162 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+)
+
+// The files under state's log folder, by name.
+func testUrDaemonLogs(t *testing.T, state string) map[string]string {
+	t.Helper()
+	logs := map[string]string{}
+	entries, err := os.ReadDir(filepath.Join(state, urDaemonLogDirectoryName))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		contents, err := os.ReadFile(filepath.Join(state, urDaemonLogDirectoryName, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		logs[entry.Name()] = string(contents)
+	}
+	return logs
+}
+
+func testUrDaemonLogNow() time.Time {
+	return time.Date(2026, 12, 24, 21, 30, 0, 0, time.UTC)
+}
+
+// What a daemon says stands in <state>/log with its time, beside stderr: what it said before it held its lock first,
+// and why it ended last, each credential covered in both.
+func TestUrDaemonLogHoldsWhatStderrGets(t *testing.T) {
+	state := t.TempDir()
+	stderr := &bytes.Buffer{}
+	file := newUrDaemonLogFile(defaultUrDaemonLogSettings(), testUrDaemonLogNow)
+	log := newUrDaemonLogger(stderr, file)
+	// made up
+	key := "ur-authkey-" + strings.Repeat("a", 64)
+	log.Warningf("[ur]no key store: %s", "synthetic")
+	file.at(state)
+	if logs := testUrDaemonLogs(t, state); len(logs) != 0 {
+		t.Fatalf("a daemon without its lock wrote %v", logs)
+	}
+	file.start()
+	log.Infof("[ur]joining with %s", key)
+	log.Errorf("[ur]two\nlines")
+	file.end(errors.New("synthetic end"))
+	log.Infof("[ur]after the end")
+
+	want := []string{"W [ur]no key store: synthetic", "I [ur]joining with ", "E [ur]two", "  lines", "E [ur]the daemon ended: synthetic end"}
+	lines := strings.Split(strings.TrimSpace(testUrDaemonLogs(t, state)[urDaemonLogFileName]), "\n")
+	if len(lines) != len(want) {
+		t.Fatalf("the log: %q", lines)
+	}
+	for index, line := range lines {
+		if stamped := "2026-12-24T21:30:00.000Z " + want[index]; !strings.HasPrefix(line, stamped) && line != want[index] {
+			t.Errorf("line %d: %q, want %q", index, line, stamped)
+		}
+	}
+	if said := stderr.String() + strings.Join(lines, "\n"); strings.Contains(said, strings.Repeat("a", 64)) {
+		t.Fatalf("a key reached the log: %s", said)
+	}
+	if runtime.GOOS != "windows" {
+		for path, mode := range map[string]fs.FileMode{urDaemonLogDirectoryName: 0o700, filepath.Join(urDaemonLogDirectoryName, urDaemonLogFileName): 0o600} {
+			if info, err := os.Stat(filepath.Join(state, path)); err != nil || info.Mode().Perm() != mode {
+				t.Errorf("%s: %v %v, want %v", path, info.Mode(), err, mode)
+			}
+		}
+	}
+}
+
+// However much a daemon says, over however many starts, its folder holds the newest lines within the bound.
+func TestUrDaemonLogIsBounded(t *testing.T) {
+	state := t.TempDir()
+	settings := &urDaemonLogSettings{FileMaxByteCount: 200, FileMaxCount: 3, PendingMaxCount: 2}
+	for start := range 4 {
+		file := newUrDaemonLogFile(settings, testUrDaemonLogNow)
+		file.at(state)
+		file.start()
+		for index := range 50 {
+			file.write(fmt.Sprintf("I line %d of start %d", index, start))
+		}
+		file.write("I " + strings.Repeat("x", 1000))
+		file.write(fmt.Sprintf("I last of start %d", start))
+		file.end(nil)
+		logs := testUrDaemonLogs(t, state)
+		if len(logs) != settings.FileMaxCount {
+			t.Fatalf("start %d keeps %d files: %v", start, len(logs), logs)
+		}
+		for name, contents := range logs {
+			if settings.FileMaxByteCount < len(contents) || !strings.HasSuffix(contents, "\n") {
+				t.Fatalf("start %d: %s holds %d bytes: %q", start, name, len(contents), contents)
+			}
+		}
+		if !strings.HasSuffix(logs[urDaemonLogFileName], fmt.Sprintf("I last of start %d\n", start)) || !strings.Contains(logs[urDaemonLogFileName+".1"], "xxx") ||
+			!strings.Contains(logs[urDaemonLogFileName+".2"], fmt.Sprintf("I line 49 of start %d", start)) {
+			t.Fatalf("start %d: the newest lines are not the ones kept: %v", start, logs)
+		}
+	}
+}
+
+// A daemon that finds another running, and one that keeps its state in memory, write nothing. One that ends before it
+// held its lock writes what it had said and why it ended.
+func TestUrDaemonLogBeforeTheLock(t *testing.T) {
+	settings := &urDaemonLogSettings{FileMaxByteCount: 1000, FileMaxCount: 2, PendingMaxCount: 2}
+	second, state := newUrDaemonLogFile(settings, testUrDaemonLogNow), t.TempDir()
+	second.at(state)
+	second.write("I synthetic")
+	second.drop()
+	second.write("I synthetic")
+	second.end(errors.New("a daemon already runs"))
+	if logs := testUrDaemonLogs(t, state); len(logs) != 0 {
+		t.Fatalf("a second daemon wrote %v", logs)
+	}
+
+	failed := newUrDaemonLogFile(settings, testUrDaemonLogNow)
+	failed.at(state)
+	for index := range 5 {
+		failed.write(fmt.Sprintf("I line %d", index))
+	}
+	failed.end(errors.New("no state"))
+	contents := testUrDaemonLogs(t, state)[urDaemonLogFileName]
+	if strings.Count(contents, "\n") != 3 || !strings.Contains(contents, "I line 0") || !strings.Contains(contents, "I line 1") ||
+		!strings.HasSuffix(contents, "E [ur]the daemon ended: no state\n") {
+		t.Fatalf("a daemon that never held its lock wrote %q", contents)
+	}
+}
+
+// A folder that cannot be made loses lines and nothing else, and the log goes on once it can be.
+func TestUrDaemonLogGoesOnWhenItsFolderIsBack(t *testing.T) {
+	state := t.TempDir()
+	blocked := filepath.Join(state, urDaemonLogDirectoryName)
+	if err := os.WriteFile(blocked, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	file := newUrDaemonLogFile(defaultUrDaemonLogSettings(), testUrDaemonLogNow)
+	file.at(state)
+	file.start()
+	file.write("I lost")
+	if _, written := urDaemonLogPath(state); written {
+		t.Fatal("a log that was never written is named")
+	}
+	if err := os.Remove(blocked); err != nil {
+		t.Fatal(err)
+	}
+	file.write("I kept")
+	file.end(nil)
+	if contents := testUrDaemonLogs(t, state)[urDaemonLogFileName]; contents != "2026-12-24T21:30:00.000Z I kept\n" {
+		t.Fatalf("the log: %q", contents)
+	}
+	if path, written := urDaemonLogPath(state); !written || path != filepath.Join(blocked, urDaemonLogFileName) {
+		t.Fatalf("the log's place: %s %t", path, written)
+	}
+}

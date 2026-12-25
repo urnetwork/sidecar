@@ -174,7 +174,7 @@ func (self *harnessAgent) fileChildThreads(ctx context.Context, children []*harn
 				},
 			})
 			if err != nil {
-				self.harness.log.Warningf("[harness]the end check did not file what a child left in %s: %v", repository, err)
+				self.harness.log.Warningf("[harness]the end check did not file what child %s left in one repository: %v", child.child.id, err)
 			}
 		}
 		for _, thread := range pending {

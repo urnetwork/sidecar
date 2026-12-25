@@ -15,10 +15,10 @@
 //	save     SaveTeamRole, for a person's confirmation alone, plans again and saves only what the person was shown, by
 //	         the plan's digest. Of two admins' saves over one head one lands and the other is refused as stale; planned
 //	         again it stands on the first one's head, its default range drawn past the first one's
-//	range    where none is named, a new role takes the lowest /24 where nobody stands (chooseTeamRoleRange); a length
-//	         alone, /23, chooses one of that size, or for a role that stands, the range of that size around its own. A
-//	         changed range must hold every device that stands in the old one: a device moves with its role, never
-//	         with the range
+//	range    where none is named, a new role takes a /24 where nobody stands, with room to grow (chooseTeamRoleRange); a
+//	         length alone, /23, chooses one of that size, or for a role that stands, the range of that size around its
+//	         own. A changed range must hold every device that stands in the old one: a device moves with its role,
+//	         never with the range
 //	moves    a device whose first role changes takes an address of the new one's range, by a statement of its own
 //	         (bridge_address_move.go), once the network turned address_moves on (§7.9's Authorization features). A save
 //	         turns it on beside the role, in the same head, where api lists no device of the team that lacks it, and its
@@ -160,8 +160,9 @@ type TeamRolePlan struct {
 	Previous *TeamRoleView
 	Role     *TeamRoleView
 	Save     *AclSavePlan
-	// Whether addresses move with their devices' first roles, as the plan found it: the save turns them on where they
-	// are Ready and the change leaves a role to move to.
+	// Whether addresses move with their devices' first roles: Ready where this save turns that on, whether it changes a
+	// role or takes one away. Nil where they do not move and the change leaves no role to move to: such a save turns
+	// nothing on, and there is nothing to say of moves.
 	Moves *TeamAddressMoves
 	// What SaveTeamRole takes back: the head, the policy save's preview and the roles.
 	Digest [sha256.Size]byte
@@ -452,6 +453,10 @@ func teamRoleSettings(head *ConfigHead, change *TeamRoleChange, role *TeamRole) 
 	roles, stands := teamRoleRowsOf(settings)
 	index := slices.IndexFunc(roles, func(other *TeamRole) bool { return other.RoleId == role.RoleId })
 	row := role.wire()
+	if 0 <= index {
+		// what a later build says of the role stays, whatever this one changes of it
+		row.ProtoReflect().SetUnknown(slices.Clone(stands[index].ProtoReflect().GetUnknown()))
+	}
 	switch {
 	case change.Remove:
 		settings.TeamRoles = slices.DeleteFunc(settings.TeamRoles, func(other *protocol.TeamRole) bool { return other == stands[index] })
@@ -517,8 +522,8 @@ func (self *Sidecar) teamRolePlanAtRef(ctx context.Context, change *TeamRoleChan
 }
 
 // Plans change over the head tip names, whose policy document it holds, at state, with the addresses view knows, for
-// view's device, which is refused unless it may sign the record, turning address moves on where moves finds them ready;
-// planSave plans the edited document's save over that head.
+// view's device, which is refused unless it may sign the record, turning address moves on where moves finds them ready
+// and a role is left to move to; planSave plans the edited document's save over that head.
 func planTeamRole(change *TeamRoleChange, state *ConfigState, tip *ConfigHeadTip, view *bridgeFileView, moves *TeamAddressMoves, planSave func(source []byte) (*AclSavePlan, error)) (*TeamRolePlan, error) {
 	if err := configServiceSettingsSigner(state, view.self); err != nil {
 		return nil, err
@@ -555,7 +560,12 @@ func planTeamRole(change *TeamRoleChange, state *ConfigState, tip *ConfigHeadTip
 	if err != nil {
 		return nil, err
 	}
-	if moves.Ready && 0 < len(settings.GetTeamRoles()) {
+	switch {
+	case moves.On:
+	case len(settings.GetTeamRoles()) == 0:
+		// the last role goes, so the save turns nothing on and its plan says nothing of moves
+		moves = nil
+	case moves.Ready:
 		// the bit and the role land in one head, so no base holds the role's new devices with moves off
 		settings.AuthFeatures, changed = settings.AuthFeatures|uint32(AuthFeatureAddressMoves), true
 	}

@@ -244,6 +244,29 @@ func (self *mailBlockPublication) save(ctx context.Context, vault *MailVault) er
 	return nil
 }
 
+// Whether one of her devices has read the receipt's repo: it keeps the marks' key before it writes the first set there, and
+// a receipt from before the marks says the version of a set that stood.
+func (self *mailBlockPublication) repoRead() bool {
+	return self.Version != 0 || len(self.MarkKey) != 0
+}
+
+// Answers err, what making or reading the set's repo ended with. Where the repo of the receipt's id is never made, since
+// the device that filed it was removed before that or another creator holds the id, the receipt takes another id first,
+// and the publish goes again (publishMailBlockBook): every one of her devices would else fail on the first for good. Of
+// two that find so at once, one writes the receipt and the other goes again on its id. A repo that one of her devices has
+// read was made: evs lost it, as with its site, until a device that mirrors it brings it back, and it keeps its id. The sets
+// of another repo would begin at version 1, which no receiver takes over the one it holds.
+func (self *mailBlockPublication) renewRepo(ctx context.Context, vault *MailVault, err error) error {
+	if !errors.Is(err, errDeviceSealRepoAbandoned) && !IsEvsRepoPlaced(err) || self.repoRead() {
+		return err
+	}
+	self.Repo, self.SharesBy, self.SharesUntil = NewEvsRepoId(), Id{}, 0
+	if saveErr := self.save(ctx, vault); saveErr != nil {
+		return saveErr
+	}
+	return fmt.Errorf("%w: the block set takes another repo: %w", errDeviceSealConflict, err)
+}
+
 // The device cannot tell yet which devices receive the mailbox's mail.
 var errMailReceiversUnknown = fmt.Errorf("%w: the mail indexers are not all known yet", ErrMailUnbound)
 
@@ -337,8 +360,10 @@ func mailBlockShareChanges(state *AclState, member, repo Id, devices []Id) (miss
 	return missing, departed
 }
 
-// Withdraws departed receivers and grants access only to current non-owner receivers, once claim lets this device file.
-func mailBlockShares(ctx context.Context, binding *MailBinding, state *AclState, member, repo Id, devices []Id, claim func() error) error {
+// Withdraws departed receivers and grants access only to current non-owner receivers, once claim lets this device file. A
+// share waits until reads says that the repo stands at evs: one of a repo that nobody makes would stay in the network's log
+// for good, and its receiver would ask evs for that repo's changes without end. A withdrawal waits for no read.
+func mailBlockShares(ctx context.Context, binding *MailBinding, state *AclState, member, repo Id, devices []Id, reads func() error, claim func() error) error {
 	row := state.repos[repo]
 	if row == nil || row.kind != protocol.RepoKind_REPO_KIND_SECRET || row.deleted || row.ownerId != member || binding.FileStatement == nil {
 		return fmt.Errorf("%w: the block set's repo does not stand yet", ErrMailUnbound)
@@ -347,6 +372,13 @@ func mailBlockShares(ctx context.Context, binding *MailBinding, state *AclState,
 	if len(missing) == 0 && len(departed) == 0 {
 		return nil
 	}
+	var readErr error
+	if 0 < len(missing) {
+		readErr = reads()
+	}
+	if readErr != nil && len(departed) == 0 {
+		return readErr
+	}
 	if err := claim(); err != nil {
 		return err
 	}
@@ -354,6 +386,9 @@ func mailBlockShares(ctx context.Context, binding *MailBinding, state *AclState,
 		if err := binding.FileStatement(ctx, bridge.SignedType_SIGNED_REPO_REVOKE, &protocol.RepoRevoke{RepoId: repo.Bytes(), Subject: device.Bytes()}); err != nil {
 			return err
 		}
+	}
+	if readErr != nil {
+		return readErr
 	}
 	for _, device := range missing {
 		if err := binding.FileStatement(ctx, bridge.SignedType_SIGNED_EVS_SHARE, &protocol.EvsShare{RepoId: repo.Bytes(), Subject: device.Bytes()}); err != nil {
@@ -530,8 +565,8 @@ func (self *MailClient) publishMailBlocksOnce(ctx context.Context, book *mailBlo
 	}
 	repo := publication.Repo
 	if state.repos[repo] == nil {
-		_, err := binding.Evs.CreateRepo(ctx, &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_SECRET, OwnerMemberId: &owner, Confirmed: true, proposedRepoId: &repo})
-		if err := mailBlockRepoCreated(err); err != nil {
+		err := self.sidecar.createSecretRepoAt(ctx, binding.Evs, repo, EvsCreateRepoArgs{OwnerMemberId: &owner, Confirmed: true})
+		if err := publication.renewRepo(ctx, book.vault, mailBlockRepoCreated(err)); err != nil {
 			return err
 		}
 		state = binding.Engine.State()
@@ -539,8 +574,15 @@ func (self *MailClient) publishMailBlocksOnce(ctx context.Context, book *mailBlo
 			return fmt.Errorf("%w: no network state is verified yet", ErrMailUnbound)
 		}
 	}
+	store := deviceSealSidecarStore{sidecar: self.sidecar}
+	// the set that stands in the repo, nil for none yet; one that nobody makes gives way to another
+	read := func() (*deviceSealFile, error) {
+		file, err := store.readFile(ctx, repo, mailBlockFile, self.settings.Vault.blockSettings().FileMaxByteCount)
+		return file, publication.renewRepo(ctx, book.vault, err)
+	}
+	reads := func() error { _, err := read(); return err }
 	claim := func() error { return publication.claimShares(ctx, book.vault, self.sidecarId) }
-	if err := mailBlockShares(ctx, binding, state, owner, repo, devices, claim); err != nil {
+	if err := mailBlockShares(ctx, binding, state, owner, repo, devices, reads, claim); err != nil {
 		return err
 	}
 	keyDigest := sha256.Sum256(key)
@@ -554,8 +596,7 @@ func (self *MailClient) publishMailBlocksOnce(ctx context.Context, book *mailBlo
 		defer clear(key)
 		keyDigest = sha256.Sum256(key)
 	}
-	store := deviceSealSidecarStore{sidecar: self.sidecar}
-	previous, err := store.readFile(ctx, repo, mailBlockFile, self.settings.Vault.blockSettings().FileMaxByteCount)
+	previous, err := read()
 	if err != nil {
 		return err
 	}

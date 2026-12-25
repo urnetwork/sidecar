@@ -37,6 +37,7 @@ func testRecordWalkStream(t *testing.T, count int) (*evsTestWorld, *evsTestClien
 	return world, reader, streams
 }
 
+// Pushes entry n of a record's log.
 func testRecordWalkPush(world *evsTestWorld, n int) {
 	world.push(&evsTestChange{path: fmt.Sprintf("e/0/0/%d", n), content: []byte(fmt.Sprintf("entry %d", n))})
 }

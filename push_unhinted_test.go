@@ -7,11 +7,13 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/urnetwork/connect"
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -21,7 +23,9 @@ type unhintedTestWorld struct {
 	started time.Time
 	// the route's next page, nil while the service gives no answer
 	versions map[string]uint64
-	epoch    uint64
+	// how long each answer takes
+	hold  time.Duration
+	epoch uint64
 	// how long after the start each request came, since the last take
 	asked []time.Duration
 }
@@ -43,6 +47,9 @@ func newUnhintedTestWorld(t *testing.T, interval time.Duration, versions map[str
 
 func (self *unhintedTestWorld) answer(ctx context.Context, cursor []byte) (*protocol.PollResponse, error) {
 	self.asked = append(self.asked, time.Since(self.started))
+	if 0 < self.hold {
+		<-time.After(self.hold)
+	}
 	if self.versions == nil {
 		return nil, errors.New("no answer")
 	}
@@ -158,6 +165,21 @@ func TestPushFeedAsksASilentServiceEverLess(t *testing.T) {
 	})
 }
 
+// A person who turns to the page while a request hangs is asked for as soon as it fails, not after its backoff.
+func TestPushFeedAsksForAPersonWhoTurnedWhileARequestHung(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		world := newUnhintedTestWorld(t, 15*time.Second, nil)
+		defer world.feed.close()
+		requireUnhintedAsks(t, "at start", world.take(), 0)
+		world.hold = 40 * time.Second
+		requireUnhintedAsks(t, "a request that hangs", world.pass(time.Second), time.Second)
+		requireUnhintedAsks(t, "they turn to the page", world.setUnhinted(true))
+		world.pass(5 * time.Second)
+		world.hold = 0
+		requireUnhintedAsks(t, "it fails", world.pass(35*time.Second), 41*time.Second)
+	})
+}
+
 // api keeps what a client was hinted for an hour from its making, so a hint of its last seconds shows in no page. The
 // page that omits a topic the one before it showed tells the subscribers of all it omits to look, once. Pages an hour
 // apart, beside a resident's hints, tell no one.
@@ -267,6 +289,22 @@ func TestPushPageOfCoresClockKeepsNothing(t *testing.T) {
 	}
 }
 
+// A page whose socket is refused learns at a versions page that its account was closed or its session ended: the 401 asks
+// for a refresh, and the refresh's refusal ends the generation, so the page says that it is signed out and asks no more. A
+// native client hears it from the platform (TestUnavailableCloseDuringTheStartAsksForNothing holds it to that).
+func TestAPageWithoutASocketEndsWithItsAccount(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	platform := newTestRefusingSidecarPlatform(connect.AuthorizationCloseUnavailable)
+	settings := testSidecarSettings(platform)
+	settings.ProtocolSettings.UnhintedRefetchInterval = 15 * time.Second
+	sidecar := newTestRunningSidecar(t, instance, &enrollment.networkId, settings)
+	atRefusal := atStatus(SidecarStateUnenrolled, 1)
+	status := awaitSidecarStatus(t, sidecar, func(status SidecarStatus) bool { return atRefusal(status) && status.Reason != "" })
+	if status.Reason != SidecarReasonRefused {
+		t.Errorf("reason %q", status.Reason)
+	}
+}
+
 // A generation tells its push client that a person waits with no push to reach them: while its client is not connected
 // and the app is in front, as a page's frame reports its tabs, and at no other time.
 func TestAGenerationSaysWhenNoPushReachesItsPerson(t *testing.T) {
@@ -301,4 +339,59 @@ func TestAGenerationSaysWhenNoPushReachesItsPerson(t *testing.T) {
 		sidecar.SetSearchForeground(false)
 		await(false, "they look away")
 	}
+}
+
+// What moved while the device was away is in the page the feed asks for as it starts, which may be applied, and kept as
+// applied, before a component of the generation subscribes. One that subscribes late is told of each of its topics that
+// page moved, once and at the version held now, and of none that stands where it was; a later page tells it of what that
+// page moves alone.
+func TestPushFeedTellsALateComponentWhatMovedBeforeIt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		moved, still, first := PushTopicEvs(NewId()), PushTopicEvs(NewId()), PushTopicEvs(NewId())
+		store := newTestPushStore()
+		if err := storePushVersions(store, map[string]uint64{moved: 5, still: 4, PushTopicCompute: 9}); err != nil {
+			t.Fatal(err)
+		}
+		world := &unhintedTestWorld{started: time.Now(), versions: map[string]uint64{moved: 7, still: 4, first: 1, PushTopicCompute: 9, PushTopicSupport: 3}}
+		feed, err := newPushFeed(t.Context(), DefaultPushClientSettings(), store, nil, NewNoopLogger(), nil, world.answer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer feed.close()
+		synctest.Wait()
+		if kept, err := loadPushVersions(store); err != nil || kept[moved] != 7 {
+			t.Fatalf("the page's versions were not applied before anyone subscribed: %v, %v", kept, err)
+		}
+		notices := []PushNotice{}
+		for _, topic := range []string{PushTopicEvsPrefix, PushTopicCompute, PushTopicSupport} {
+			remove, err := feed.subscribeCaughtUp(topic, func(notice PushNotice) { notices = append(notices, notice) })
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer remove()
+		}
+		told := func() map[string]uint64 {
+			versions := map[string]uint64{}
+			for _, notice := range notices {
+				if _, twice := versions[notice.Topic]; twice || !notice.Resync {
+					t.Errorf("notice %+v", notice)
+				}
+				versions[notice.Topic] = notice.Version
+			}
+			notices = nil
+			return versions
+		}
+		if got, want := told(), map[string]uint64{moved: 7, first: 1, PushTopicSupport: 3}; !maps.Equal(got, want) {
+			t.Errorf("told %v of the page before it, want %v", got, want)
+		}
+		world.versions[still], world.versions[PushTopicCompute] = 6, 10
+		feed.resync()
+		synctest.Wait()
+		if got, want := told(), map[string]uint64{still: 6, PushTopicCompute: 10}; !maps.Equal(got, want) {
+			t.Errorf("told %v of the next page, want %v", got, want)
+		}
+		if _, err := feed.subscribeCaughtUp("evs:not-an-id", func(notice PushNotice) {}); !errors.Is(err, ErrSidecarPushTopic) {
+			t.Errorf("a topic no registry names: %v", err)
+		}
+	})
 }

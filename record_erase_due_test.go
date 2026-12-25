@@ -250,6 +250,44 @@ func TestRecordEraseOpenedAgainByALateCopyIsTakenUp(t *testing.T) {
 	}
 }
 
+// The person erases an entry by its id while its one copy is still on its way from the phone, so the erasure finds no key
+// and makes no ERASE. Its erasure entry names it, by which every reader counts it erased. The copy that lands then is
+// erased as any late one, under that erasure: it would open for good, and hold each redaction of the vault open.
+func TestRecordEraseTakesAnEntryThatWasStillOnItsWay(t *testing.T) {
+	ctx := t.Context()
+	world, index, devices, taps := testShareIndexed(t)
+	laptop, desktop := devices[0], devices[1]
+	phone := world.device(true)
+	phoneRecord := phone.open()
+	ref := testRecordAppend(t, phoneRecord, testRecordNote(nil, "a note"))
+	result, err := laptop.record.Eraser().Erase(ctx, &sidecar.RecordEraseArgs{
+		LogId: world.vaultId, EntryIds: []sidecar.Id{ref.EntryId}, Reason: sidecar.RecordErasureReasonPerson, Confirmed: true,
+	})
+	if err != nil || !slices.Equal(result.Missing, []sidecar.Id{ref.EntryId}) || len(taps[0].erases) != 0 {
+		t.Fatalf("the erasure of an entry nobody sent yet: %+v, %v, %d ERASEs", result, err, len(taps[0].erases))
+	}
+	if err := laptop.record.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := phoneRecord.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if stored := testEraseStored(world, phone.sidecarId)[ref.EntryId]; stored == nil || stored.body == nil {
+		t.Fatal("the phone's entry did not land")
+	}
+	lates, err := desktop.record.Eraser().EraseLateCopies(ctx, world.vaultId)
+	if err != nil || len(lates) != 1 || lates[0].ErasureId != result.ErasureId || lates[0].Index == nil || !lates[0].Index.Completed {
+		t.Fatalf("the look for late copies: %+v, %v", lates, err)
+	}
+	if stored := testEraseStored(world, phone.sidecarId)[ref.EntryId]; stored == nil || stored.body != nil {
+		t.Fatal("the entry the person erased still opens")
+	}
+	index.Sweep()
+	if lates, err = laptop.record.Eraser().EraseLateCopies(ctx, world.vaultId); err != nil || len(lates) != 0 {
+		t.Fatalf("a look after that: %+v, %v", lates, err)
+	}
+}
+
 // A device erased an entry and went away before the index's part. The weekly BASE of another leaves the entry's file where
 // it is until that part is done: whoever does it lists the index's documents by the entry's copies, and with the file gone
 // would find none to list, for good.

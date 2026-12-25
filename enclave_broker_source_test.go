@@ -467,6 +467,8 @@ func TestEnclaveBrokerSourceRemovesOneThatNeverRan(t *testing.T) {
 	test.seen.State = protocol.EnclaveState_ENCLAVE_STATE_FAILED
 	expect("failed, with the first still admitted", target, EnclaveRemovalStatus{Known: true})
 	test.revoked()
+	test.seen.State = protocol.EnclaveState_ENCLAVE_STATE_DELETING
+	expect("its delete asked and not confirmed", target, EnclaveRemovalStatus{Known: true, Revoked: true})
 	test.seen.State, test.cards = protocol.EnclaveState_ENCLAVE_STATE_DELETED, true
 	expect("revoked and deleted", target, EnclaveRemovalStatus{Known: true, Revoked: true, VmGone: true, CardsRetired: true})
 	if err := test.retire(ctx, target, nil); err != nil || !slices.Equal(test.retired, []Id{test.incarnate.sidecarId}) {

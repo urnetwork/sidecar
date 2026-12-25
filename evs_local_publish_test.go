@@ -45,7 +45,7 @@ func newEvsTestMount(t *testing.T) *evsTestMount {
 	t.Helper()
 	git := evsTestGitRunner(t)
 	dir := filepath.Join(t.TempDir(), "mount.git")
-	if _, err := git.Run(context.Background(), "", "init", "--bare", "--quiet", "--object-format=sha1", dir); err != nil {
+	if _, err := git.Run(context.Background(), "", "init", "--bare", "--quiet", "--object-format=sha1", "--template=", dir); err != nil {
 		t.Fatal(err)
 	}
 	repo := &EvsLocalRepo{BareDir: dir, git: git, locks: NewEvsRefLocks(DefaultEvsSettings(), nil)}

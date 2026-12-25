@@ -31,6 +31,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -293,6 +294,42 @@ func (self *Sidecar) designateStoreHolder(ctx context.Context, designation *Inde
 		return err
 	}
 	return nil
+}
+
+// Has a device's older word end no newer one (endsNewerStoreNaming).
+func init() {
+	storeDesignationNamedSince = (*Sidecar).endsNewerStoreNaming
+}
+
+// Whether pending ends the store designation of a device that was named the store's holder again since pending was signed.
+// A naming is signed with the ends of those before it, and a stop or a lost answer leaves those to be posted later: past a
+// newer naming of that device they would leave the network no store. A statement read back from the records is judged on
+// the log's newest state, and waits while the log does not answer.
+func (self *Sidecar) endsNewerStoreNaming(ctx context.Context, pending *sidecarPendingStatement) (bool, error) {
+	set := pending.networkIndexer()
+	if set == nil || set.GetStore() {
+		return false, nil
+	}
+	subjectId, err := IdFromBytes(set.GetSidecarId())
+	if err != nil {
+		// an enclave's own designation, which holds no store
+		return false, nil
+	}
+	if follower := self.ConfigFollower(); pending.stored && follower != nil && follower.Client() != nil {
+		if err := follower.Client().CatchUp(ctx); err != nil {
+			return false, err
+		}
+	}
+	state, err := self.verifiedConfigState()
+	if err != nil {
+		if pending.stored {
+			return false, err
+		}
+		return false, nil
+	}
+	return slices.ContainsFunc(state.Indexers(), func(indexer ConfigIndexer) bool {
+		return indexer.Store && indexer.SidecarId == subjectId && set.GetHeader().GetAt().GetVersion() < indexer.At
+	}), nil
 }
 
 // A store designation the signer refused, as its refusal: the signer's reason without the sentinel's own words.

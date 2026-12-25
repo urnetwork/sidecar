@@ -89,6 +89,20 @@ type mailComponentSmtp struct {
 	sender    *SmtpSender
 	dkim      *SmtpDkimKeys
 	close     func()
+	// what its mailbox was read through when it was built
+	base mailRunBase
+}
+
+// The repos and the state a part of a generation was built over. A change of store replaces both in the middle of a
+// generation, and the client that is left reaches nothing any more (RetireStorageClientEndpoints), so a pass builds the
+// part again over what is bound now.
+type mailRunBase struct {
+	evs    *EvsClient
+	engine *AclEngine
+}
+
+func mailRunBaseOf(binding *MailBinding) mailRunBase {
+	return mailRunBase{evs: binding.Evs, engine: binding.Engine}
 }
 
 // Builds a receiver for the component, and what closes its parts once the receiver has ended.
@@ -121,14 +135,19 @@ type mailComponentRun struct {
 	recordsWake chan struct{}
 	// A fill read installed the verified read dependencies while this run was waiting for its regular bind.
 	fillBinding *MailBinding
-	// the ingestor running and its repo
+	// the ingestor running, its repo, what it was built over, the user root its addresses are under, which a device's
+	// first pass may not know yet, and what closes once it has ended
 	ingestRepoId Id
+	ingestBase   mailRunBase
+	ingestRoot   string
 	ingestCancel context.CancelFunc
+	ingestDone   chan struct{}
 	ingestor     *MailIngestor
 	// each group repo's goroutine, by repo (mail_component_group.go)
 	groupInboxes map[Id]*mailGroupInbox
-	// the receiver running, what ends it, and what closes its parts after
+	// the receiver running, what it was built over, what ends it, and what closes its parts after
 	receiver       *MailReceiver
+	receiverBase   mailRunBase
 	receiverCancel context.CancelFunc
 	receiverClose  func()
 	// the receiver's MTA-STS system publish while it serves one, the zones it was started for, and when a refused one is
@@ -719,7 +738,8 @@ func (self *MailClient) passSmtp(run *mailComponentRun, binding *MailBinding) {
 		self.setSenderStatus(run, MailClientSenderStatus{Problem: why})
 		return
 	}
-	if run.smtp != nil && run.smtp.mailboxId == mailboxId && run.smtp.memberId == memberId {
+	base := mailRunBaseOf(binding)
+	if run.smtp != nil && run.smtp.mailboxId == mailboxId && run.smtp.memberId == memberId && run.smtp.base == base {
 		self.setSenderStatus(run, MailClientSenderStatus{Running: true})
 		return
 	}
@@ -732,6 +752,7 @@ func (self *MailClient) passSmtp(run *mailComponentRun, binding *MailBinding) {
 		self.setSenderStatus(run, MailClientSenderStatus{Problem: err.Error()})
 		return
 	}
+	smtp.base = base
 	self.replaceSmtp(run, smtp)
 	self.setSenderStatus(run, MailClientSenderStatus{Running: true})
 }
@@ -886,20 +907,26 @@ func (self *MailClient) bindFromSidecar(ctx context.Context, env *SidecarEnv) bo
 	return !appPass || (binding.Evs != nil && binding.Engine != nil)
 }
 
-// Starts the member's mailbox's ingestor, or moves it to a new mailbox, once the mailbox stands.
+// Starts the member's mailbox's ingestor once the mailbox stands, and starts it again for a new mailbox, over another
+// store's repos and state, and once the user root is known. One reads the mailbox at a time.
 func (self *MailClient) passIngest(run *mailComponentRun, binding *MailBinding) {
 	mailboxId, err := self.mailboxId()
 	if err != nil {
 		return
 	}
-	_, parts, err := self.bound()
+	bound, parts, err := self.bound()
 	if err != nil {
+		return
+	}
+	base, root := mailRunBaseOf(binding), self.networkRow().Root
+	if mailRunBaseOf(bound) != base {
+		// a bind came since this pass began, and its own pass follows
 		return
 	}
 	running := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return run.ingestCancel != nil && run.ingestRepoId == mailboxId
+		return run.ingestCancel != nil && run.ingestRepoId == mailboxId && run.ingestBase == base && run.ingestRoot == root
 	}()
 	if running {
 		return
@@ -910,19 +937,24 @@ func (self *MailClient) passIngest(run *mailComponentRun, binding *MailBinding) 
 		return
 	}
 	ingestCtx, ingestCancel := context.WithCancel(run.ctx)
-	previous := func() context.CancelFunc {
+	ingestDone := make(chan struct{})
+	previousCancel, previousDone := func() (context.CancelFunc, chan struct{}) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		previous := run.ingestCancel
-		run.ingestCancel = ingestCancel
-		run.ingestRepoId = mailboxId
+		previousCancel, previousDone := run.ingestCancel, run.ingestDone
+		run.ingestCancel, run.ingestDone = ingestCancel, ingestDone
+		run.ingestRepoId, run.ingestBase, run.ingestRoot = mailboxId, base, root
 		run.ingestor = ingestor
-		return previous
+		return previousCancel, previousDone
 	}()
-	if previous != nil {
-		previous()
+	if previousCancel != nil {
+		previousCancel()
+		<-previousDone
 	}
-	go ingestor.Run(ingestCtx)
+	go func() {
+		defer close(ingestDone)
+		ingestor.Run(ingestCtx)
+	}()
 }
 
 // Both the personal inbox and group repositories judge deposits at their signed pins.
@@ -1130,11 +1162,16 @@ func (self *MailClient) passReceive(run *mailComponentRun, binding *MailBinding)
 	case self.inBackground():
 		why = "an app listens only while it is open"
 	}
-	receiver := func() *MailReceiver {
+	receiver, base := func() (*MailReceiver, mailRunBase) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return run.receiver
+		return run.receiver, run.receiverBase
 	}()
+	if receiver != nil && why == "" && base != mailRunBaseOf(binding) {
+		// it writes to the store this device left
+		self.stopReceiver(run)
+		receiver = nil
+	}
 	if why != "" {
 		if receiver != nil {
 			self.stopReceiver(run)
@@ -1220,6 +1257,7 @@ func (self *MailClient) startReceiver(run *mailComponentRun, binding *MailBindin
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		run.receiver = receiver
+		run.receiverBase = mailRunBaseOf(binding)
 		run.receiverCancel = receiverCancel
 		run.receiverClose = func() {
 			<-receiver.done
