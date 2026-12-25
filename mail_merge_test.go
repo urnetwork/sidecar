@@ -31,17 +31,26 @@ type mailMergeTestSource struct {
 	repo *mailIngestTestRepo
 	// told of each read of a message's body, by its path
 	onRead func(path string)
+	// what a read of a path answers instead of its content
+	readErrs map[string]error
+}
+
+func (self *mailMergeTestSource) Read(ctx context.Context, path string, maxByteCount int) ([]byte, uint64, error) {
+	if err := self.readErrs[path]; err != nil {
+		return nil, 0, err
+	}
+	return self.mailTestStore.Read(ctx, path, maxByteCount)
 }
 
 func (self *mailMergeTestSource) ReadBlob(ctx context.Context, path string, maxByteCount int64) (*Blob, uint64, error) {
 	if self.onRead != nil && strings.HasPrefix(path, mailMessageFamily+"/") {
 		self.onRead(path)
 	}
-	return self.mailTestStore.ReadBlob(ctx, path, maxByteCount)
+	return mailTestReadBlob(ctx, self, path, maxByteCount)
 }
 
-func (self *mailMergeTestSource) UnfiledCount(ctx context.Context) (int, error) {
-	return (&mailMergeEvsSource{deposits: self.repo}).UnfiledCount(ctx)
+func (self *mailMergeTestSource) UnfiledCount(ctx context.Context, isErased func(messageId Id, opens bool) bool) (int, error) {
+	return (&mailMergeEvsSource{deposits: self.repo}).UnfiledCount(ctx, isErased)
 }
 
 func (self *mailMergeTestSource) Erasures(ctx context.Context, afterVersion uint64) ([]*EvsErasure, error) {
@@ -109,7 +118,7 @@ func (self *mailMergeTestDestination) Erasures(ctx context.Context, afterVersion
 func (self *mailMergeTestDestination) DepositedIds(ctx context.Context) (map[Id]bool, error) {
 	ids := map[Id]bool{}
 	settings := DefaultMailMergeSettings()
-	err := mailMergeDeposits(ctx, self.world.repo, self.merger, func(body BlobSource) error {
+	err := mailMergeDeposits(ctx, self.world.repo, self.merger, func(messageId Id, body BlobSource) error {
 		_, deposit, err := mailOpenDeposit(body, settings.DepositMaxByteCount, settings.TrailerMaxByteCount)
 		if err != nil {
 			return err

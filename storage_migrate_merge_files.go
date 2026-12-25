@@ -323,6 +323,9 @@ func (self *storageMergeMailcfgJudge) record(ctx context.Context, filePath strin
 		if errors.Is(err, ErrEvsReadTooLarge) {
 			return nil, &storageMergeRecordBehind{why: "a record past its bound"}
 		}
+		if self.args.LeaveBehind && storageMergeUnreadable(err) {
+			return nil, &storageMergeRecordBehind{why: "a record that can't be read"}
+		}
 		return nil, err
 	}
 	var message proto.Message

@@ -651,6 +651,10 @@ func storageMergeOwnName(ctx context.Context, args *StorageMergeArgs) (*StorageM
 func storageMergeOwnNameUnsigned(ctx context.Context, args *StorageMergeArgs, sourceSidecarId Id, sidecarId Id) (*StorageMergeResult, error) {
 	result := &StorageMergeResult{}
 	isNamed, err := storageConfigNamesSidecar(ctx, args.Source, sourceSidecarId, args.Settings.ConfigPolicyMaxByteCount)
+	if storageMergeUnreadable(err) || errors.Is(err, ErrEvsReadTooLarge) || errors.Is(err, ErrConfigHeadMalformed) {
+		result.leaveBehind(StorageMergeBehindDeviceName)
+		return result, nil
+	}
 	if err != nil {
 		return nil, err
 	}

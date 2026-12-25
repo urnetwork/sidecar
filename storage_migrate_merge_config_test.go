@@ -488,6 +488,8 @@ func TestStorageMigrateMergeConfigWholeWithoutASeam(t *testing.T) {
 	require("no names", &StorageMergeResult{})
 	test.write(test.source, ConfigHeadNamesPath, names(evsTestId("phone")))
 	require("another device's", &StorageMergeResult{})
+	test.write(test.source, ConfigHeadNamesPath, []byte{0xff})
+	require("names that don't read", &StorageMergeResult{Behind: 1, BehindNames: []string{StorageMergeBehindDeviceName}})
 	test.write(test.source, ConfigHeadNamesPath, names(evsTestId("phone"), me))
 	require("this device's", &StorageMergeResult{Behind: 1, BehindNames: []string{StorageMergeBehindDeviceName}})
 	test.write(test.destination, ConfigHeadNamesPath, names(test.destination.test.client.args.Identity().SidecarId))

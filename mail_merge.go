@@ -29,25 +29,29 @@
 //	          those of the last 30 days (or/ before o/, so no send goes twice), the reverse aliases (ra/), the choices
 //	          about senders (bw/), forwarding, the spam model and the inbox preferences, each created in the destination
 //	          where its path never stood: a path both hold keeps the destination's, and one removed or erased there
-//	          stays so. One that does not read, an entry the source erased, is passed over, so it stays erased
+//	          stays so. One whose key an erasure destroyed is passed over, so it stays erased
 //	left      a standing rule's record in bw/ and the approved recipients (rcpt/) stay with the source, since they let
 //	          something be done unasked and the destination's settings count (decision 1347); so do p/, which each host
 //	          measures anew, r/, which follows from the group's own reference sync, and Block Wizard's key and receipt
 //	          in vault/, which name a repo of the source's network: the destination publishes its choices anew
 //	behind    a message past DepositMaxByteCount, a file past its bound, a waiting send of a device the destination's
-//	          log does not know, and mail the source had not filed yet when it was closed can't be carried: they refuse
-//	          the merge, or with LeaveBehind are named
+//	          log does not know or whose outcome stays behind, and mail the source had not filed yet when it was closed
+//	          can't be carried, nor can a message, a file or a flag segment that is damaged or lost with no erasure
+//	          naming it (storageMergeUnreadable), nor a message under m/ that no row of its month leads to, as a damaged
+//	          index segment leaves it: they refuse the merge, or with LeaveBehind are named. What the destination holds
+//	          already is none of them
 //	judged    before anything is written every row is walked once and the merge refuses (ErrStorageMergeRefused,
 //	          which reopens the clash without merge): a device that does not read the source or does not read and
 //	          write the destination, past MessageMaxCount rows or VaultEntryMaxCount files, or anything behind where
 //	          that refuses. A row that does not parse, or whose time is not its segment's month, is passed over as a
-//	          list passes it over; one with no 16-byte id names no message
+//	          list passes it over; one with no 16-byte id names no message. Damage shows only when a file is read, so a
+//	          merge that leaves nothing out may refuse for it after its first writes
 //	compare   with Compare nothing is written: the same walk counts what the destination, read at its holder, lacks. A
 //	          message deposited and not yet ingested is missing until ingest has filed it
 //	rerun     every write is a deposit ingest takes once by its m/ path, or create-only, so a rerun after a kill, or a
 //	          run beside another, writes nothing twice: a message deposited twice is found standing by ingest, which
 //	          only consumes the second
-//	memory    one segment of at most 1 MiB, one month's ids and the listings of the destination's directories it met
+//	memory    one segment of at most 1 MiB, one month's ids and the listings of both sides' directories it met
 //	          that month are held at once, for flags one source segment's ops with the SHA-256 of each op the
 //	          destination's month holds, and each side's erased message ids; a message or a waiting send goes from the
 //	          source's blob to the destination's write, never whole in memory (R-EVS-14, owner decision 815)
@@ -150,9 +154,10 @@ type MailMergeSource interface {
 	List(ctx context.Context, directory string) ([]string, error)
 	// The committed ERASEs after afterVersion of the repo's erasure ref, oldest first.
 	Erasures(ctx context.Context, afterVersion uint64) ([]*EvsErasure, error)
-	// How many of the repo's deposits still open and were never filed: mail that came in and that no ingest read
-	// before the source was closed. It is in no index, so no merge finds it by its row.
-	UnfiledCount(ctx context.Context) (int, error)
+	// How many of the repo's deposits were never filed: mail that came in and that no ingest read before the source was
+	// closed. It is in no index, so no merge finds it by its row. One that does not open counts too. isErased says of
+	// each, and whether it opens, that an erasure took it: ingest would only consume it.
+	UnfiledCount(ctx context.Context, isErased func(messageId Id, opens bool) bool) (int, error)
 }
 
 // What a mail merge writes into its destination repo through this device. Implementations are safe for concurrent
@@ -203,6 +208,8 @@ type mailMergeErasure struct {
 type mailMergeErased struct {
 	messageIdErasures map[Id]*mailMergeErasure
 	paths             map[string]bool
+	// The messages that only an erasure names which nobody there can vouch for: such a one stands while it opens.
+	uncheckedIds map[Id]bool
 }
 
 // Reads one side's erasures. One that nobody there can vouch for erases nothing (evs_erase_judged.go).
@@ -211,8 +218,14 @@ func mailMergeReadErased(ctx context.Context, erasures func(ctx context.Context,
 	if err != nil {
 		return nil, err
 	}
-	erased := &mailMergeErased{messageIdErasures: map[Id]*mailMergeErasure{}, paths: map[string]bool{}}
+	erased := &mailMergeErased{messageIdErasures: map[Id]*mailMergeErasure{}, paths: map[string]bool{}, uncheckedIds: map[Id]bool{}}
 	for _, erasure := range read {
+		if erasure.Unchecked {
+			messages, _, _ := parseMailErasureNote(erasure.Note)
+			for _, message := range messages {
+				erased.uncheckedIds[message.MessageId] = true
+			}
+		}
 		if erasure.Unchecked || erasure.Completion {
 			continue
 		}
@@ -232,6 +245,11 @@ func mailMergeReadErased(ctx context.Context, erasures func(ctx context.Context,
 		}
 	}
 	return erased, nil
+}
+
+// Whether an erasure there took the message: one that nobody can vouch for takes only what doesn't open any more.
+func (self *mailMergeErased) took(messageId Id, opens bool) bool {
+	return self.messageIdErasures[messageId] != nil || !opens && self.uncheckedIds[messageId]
 }
 
 // The erased messages of month, in id order.
@@ -282,7 +300,9 @@ type mailMergeRun struct {
 	destinationErased *mailMergeErased
 	// what an earlier run deposited and ingest has not filed yet
 	depositedIds map[Id]bool
-	result       *StorageMergeResult
+	// the outcomes in or/ that stay behind, by their name, whose sends stay with them
+	behindOutcomeNames map[string]bool
+	result             *StorageMergeResult
 }
 
 // The union of a mail repo's messages and files into another's: see the file header. The result counts the messages
@@ -292,7 +312,7 @@ func MailMerge(ctx context.Context, args *MailMergeArgs) (*StorageMergeResult, e
 	if args == nil || args.Source == nil || args.Destination == nil {
 		return nil, fmt.Errorf("%w: no source or destination", ErrStorageMergeRefused)
 	}
-	run := &mailMergeRun{args: args, settings: args.Settings, result: &StorageMergeResult{}}
+	run := &mailMergeRun{args: args, settings: args.Settings, behindOutcomeNames: map[string]bool{}, result: &StorageMergeResult{}}
 	if run.settings == nil {
 		run.settings = DefaultMailMergeSettings()
 	}
@@ -356,8 +376,10 @@ func (self *mailMergeRun) erased(messageId Id) bool {
 func (self *mailMergeRun) judge(ctx context.Context, months []MailYearMonth, paths []string) error {
 	rowCount := 0
 	for _, month := range months {
+		rowIds := map[Id]bool{}
 		err := mailMergeRows(ctx, self.args.Source, month, func(entry *protocol.IndexEntry, id Id) error {
 			rowCount += 1
+			rowIds[id] = true
 			if self.settings.MessageMaxCount < rowCount {
 				return fmt.Errorf("%w: past %d messages", ErrStorageMergeRefused, self.settings.MessageMaxCount)
 			}
@@ -369,8 +391,11 @@ func (self *mailMergeRun) judge(ctx context.Context, months []MailYearMonth, pat
 		if err != nil {
 			return err
 		}
+		if err := self.unlisted(ctx, month, rowIds); err != nil {
+			return err
+		}
 	}
-	unfiledCount, err := self.args.Source.UnfiledCount(ctx)
+	unfiledCount, err := self.args.Source.UnfiledCount(ctx, self.sourceErased.took)
 	if err != nil {
 		return err
 	}
@@ -387,7 +412,7 @@ func (self *mailMergeRun) judge(ctx context.Context, months []MailYearMonth, pat
 			continue
 		}
 		content, _, err := self.args.Source.ReadBlob(ctx, path, self.settings.maxByteCountOf(path))
-		if mailBodyGone(err) || errors.Is(err, ErrMailStoreTooLarge) {
+		if storageMergeGone(err) || storageMergeUnreadable(err) || errors.Is(err, ErrMailStoreTooLarge) {
 			// the file's own turn says what becomes of it
 			continue
 		}
@@ -403,11 +428,62 @@ func (self *mailMergeRun) judge(ctx context.Context, months []MailYearMonth, pat
 	return nil
 }
 
-// The months a merge goes through, oldest first: those of the source's rows and flags, and those of the messages it
-// erased.
+// Leaves behind each of the source's messages of month under m/ that none of the month's rows leads to and the
+// destination doesn't hold: no list shows it, so no row carries it, and without its name it would go with its store.
+func (self *mailMergeRun) unlisted(ctx context.Context, month MailYearMonth, rowIds map[Id]bool) error {
+	listings := &mailMergeListings{destination: self.args.Destination, directoryNames: map[string]map[string]bool{}}
+	directory := mailMessageFamily + "/" + month.String()
+	shards, err := self.args.Source.List(ctx, directory)
+	if errors.Is(err, ErrEvsPathAbsent) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, shard := range shards {
+		names, err := self.args.Source.List(ctx, directory+"/"+shard)
+		if errors.Is(err, ErrEvsPathAbsent) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		for _, name := range names {
+			path := directory + "/" + shard + "/" + name
+			_, id, ok := ParseMailMessagePath(path)
+			if !ok || rowIds[id] || self.erased(id) {
+				continue
+			}
+			present, err := listings.holds(ctx, path)
+			if err != nil {
+				return err
+			}
+			if present {
+				continue
+			}
+			if self.sourceErased.uncheckedIds[id] {
+				// one that opens no more is gone, whoever erased it
+				content, _, err := self.args.Source.ReadBlob(ctx, path, self.settings.DepositMaxByteCount)
+				if err == nil {
+					content.Close()
+				}
+				if mailBodyGone(err) {
+					continue
+				}
+			}
+			if err := self.behind(StorageMergeBehindUnfiledMail, "a message that no row of its month leads to"); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// The months a merge goes through, oldest first: those of the source's rows, flags and messages, and those of the
+// messages it erased.
 func (self *mailMergeRun) months(ctx context.Context) ([]MailYearMonth, error) {
 	months := []MailYearMonth{}
-	for _, family := range []string{mailIndexFamily, mailFlagFamily} {
+	for _, family := range []string{mailIndexFamily, mailFlagFamily, mailMessageFamily} {
 		names, err := self.args.Source.List(ctx, family)
 		if errors.Is(err, ErrEvsPathAbsent) {
 			continue
@@ -430,7 +506,8 @@ func (self *mailMergeRun) months(ctx context.Context) ([]MailYearMonth, error) {
 
 // Calls each with every row of month's i/ in segment order that names a message there, the first row of an id
 // alone: one that does not parse, has no 16-byte id or a time outside month is passed over, as a list passes it
-// over, and a segment past the readers' bound is closed and passed over, as the index build passes it.
+// over, and a segment past the readers' bound is closed and passed over, as the index build passes it, and so is one
+// that can't be read: unlisted finds the messages that no row leads to for it.
 func mailMergeRows(ctx context.Context, source MailMergeSource, month MailYearMonth, each func(entry *protocol.IndexEntry, id Id) error) error {
 	names, err := source.List(ctx, MailIndexDirectory(month))
 	if errors.Is(err, ErrEvsPathAbsent) {
@@ -442,7 +519,7 @@ func mailMergeRows(ctx context.Context, source MailMergeSource, month MailYearMo
 	seen := map[Id]bool{}
 	for _, n := range mailSegmentNumbers(names) {
 		segment, _, err := source.Read(ctx, MailIndexPath(month, n), mailIndexSegmentReadMaxByteCount)
-		if errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrMailStoreTooLarge) {
+		if storageMergeGone(err) || storageMergeUnreadable(err) || errors.Is(err, ErrMailStoreTooLarge) {
 			continue
 		}
 		if err != nil {
@@ -535,21 +612,17 @@ func (self *mailMergeRun) file(ctx context.Context, path string, listings *mailM
 			return nil
 		}
 	}
-	family, _, _ := strings.Cut(path, "/")
+	family, name, _ := strings.Cut(path, "/")
 	content, _, err := self.args.Source.ReadBlob(ctx, path, self.settings.maxByteCountOf(path))
-	if mailBodyGone(err) {
+	if storageMergeGone(err) {
 		// gone since its listing, or erased: it stays so
 		return nil
 	}
 	if errors.Is(err, ErrMailStoreTooLarge) {
-		name := StorageMergeBehindMailFile
-		switch family {
-		case mailVaultFamily:
-			name = StorageMergeBehindSavedLogin
-		case mailOutboxFamily:
-			name = StorageMergeBehindWaitingMail
-		}
-		return self.behind(name, "a file past its bound")
+		return self.fileBehind(ctx, path, "a file past its bound")
+	}
+	if storageMergeUnreadable(err) {
+		return self.fileBehind(ctx, path, "a file that can't be read")
 	}
 	if err != nil {
 		return err
@@ -567,7 +640,11 @@ func (self *mailMergeRun) file(ctx context.Context, path string, listings *mailM
 			return nil
 		}
 		if !self.args.Destination.SendsFor(signerId) {
-			return self.behind(StorageMergeBehindWaitingMail, "a waiting send of a device the destination does not know")
+			return self.fileBehind(ctx, path, "a waiting send of a device the destination does not know")
+		}
+		if self.behindOutcomeNames[name] {
+			// without what became of it a prover host there would send it again
+			return self.fileBehind(ctx, path, "a waiting send whose outcome stays behind")
 		}
 	}
 	if self.args.Compare {
@@ -584,6 +661,29 @@ func (self *mailMergeRun) file(ctx context.Context, path string, listings *mailM
 		self.result.Kept += 1
 	}
 	return nil
+}
+
+// Leaves one of the source's files behind by what it is to the person, or counts it kept where the destination has or
+// had one at its path, which counts.
+func (self *mailMergeRun) fileBehind(ctx context.Context, path string, why string) error {
+	stood, err := self.args.Destination.Stood(ctx, path)
+	if err != nil {
+		return err
+	}
+	if stood {
+		self.result.Kept += 1
+		return nil
+	}
+	family, name, _ := strings.Cut(path, "/")
+	switch family {
+	case mailVaultFamily:
+		return self.behind(StorageMergeBehindSavedLogin, why)
+	case mailOutboxFamily:
+		return self.behind(StorageMergeBehindWaitingMail, why)
+	case mailOutcomeFamily:
+		self.behindOutcomeNames[name] = true
+	}
+	return self.behind(StorageMergeBehindMailFile, why)
 }
 
 // Whether a bw/ record is a standing rule's own (mail_list_rule.go), which would act unasked in the destination.
@@ -640,9 +740,12 @@ func (self *mailMergeRun) messages(ctx context.Context, month MailYearMonth, lis
 			return self.behind(entry.GetSubject(), "a message past the deposit's bound")
 		}
 		message, _, err := self.args.Source.ReadBlob(ctx, path, self.settings.DepositMaxByteCount)
-		if mailBodyGone(err) {
+		if storageMergeGone(err) || self.sourceErased.uncheckedIds[id] && mailBodyGone(err) {
 			// a row whose message is gone, an erasure's since the read: nothing to carry
 			return nil
+		}
+		if storageMergeUnreadable(err) {
+			return self.behind(entry.GetSubject(), "a message that can't be read")
 		}
 		if errors.Is(err, ErrMailStoreTooLarge) {
 			return tooLarge()
@@ -707,7 +810,13 @@ func (self *mailMergeRun) flags(ctx context.Context, month MailYearMonth, listin
 	}
 	for _, n := range mailSegmentNumbers(names) {
 		segment, _, err := self.args.Source.Read(ctx, MailFlagPath(month, n), mailFlagSegmentReadMaxByteCount)
-		if errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrMailStoreTooLarge) {
+		if storageMergeGone(err) || errors.Is(err, ErrMailStoreTooLarge) {
+			continue
+		}
+		if storageMergeUnreadable(err) {
+			if err := self.behind(StorageMergeBehindMailFile, "flags that can't be read"); err != nil {
+				return err
+			}
 			continue
 		}
 		if err != nil {
@@ -763,21 +872,22 @@ func mailMergeTrailer(entry *protocol.IndexEntry) ([]byte, error) {
 	return binary.BigEndian.AppendUint32(trailer, uint32(len(trailer))), nil
 }
 
-// Each standing deposit of depositorId in repo that opens, given to visit: one whose key is gone holds no mail, and
-// ingest consumes it with no message.
-func mailMergeDeposits(ctx context.Context, repo mailIngestRepo, depositorId Id, visit func(body BlobSource) error) error {
+// Each standing deposit of depositorId in repo given to visit by its message's id, body nil for one that never opens,
+// its key gone or its bytes damaged.
+func mailMergeDeposits(ctx context.Context, repo mailIngestRepo, depositorId Id, visit func(messageId Id, body BlobSource) error) error {
 	for afterVersion := uint64(0); ; {
 		err := repo.ReadDeposits(ctx, depositorId, afterVersion, func(deposit *EvsDeposit, body BlobSource) error {
-			return visit(body)
+			return visit(Id(deposit.EntryId), body)
 		})
-		var unopened *EvsDepositOpenError
-		if !errors.As(err, &unopened) {
+		var openError *EvsDepositOpenError
+		if !errors.As(err, &openError) || openError.Deposit == nil || openError.Deposit.Version <= afterVersion ||
+			!storageMergeGone(openError.Err) && !storageMergeUnreadable(openError.Err) {
 			return err
 		}
-		if !mailBodyGone(unopened.Err) {
+		if err := visit(Id(openError.Deposit.EntryId), nil); err != nil {
 			return err
 		}
-		afterVersion = unopened.Deposit.Version
+		afterVersion = openError.Deposit.Version
 	}
 }
 
@@ -788,15 +898,17 @@ type mailMergeEvsSource struct {
 }
 
 // See MailMergeSource.
-func (self *mailMergeEvsSource) UnfiledCount(ctx context.Context) (int, error) {
+func (self *mailMergeEvsSource) UnfiledCount(ctx context.Context, isErased func(messageId Id, opens bool) bool) (int, error) {
 	depositorIds, err := self.deposits.Depositors(ctx)
 	if err != nil {
 		return 0, err
 	}
 	count := 0
 	for _, depositorId := range depositorIds {
-		err := mailMergeDeposits(ctx, self.deposits, depositorId, func(body BlobSource) error {
-			count += 1
+		err := mailMergeDeposits(ctx, self.deposits, depositorId, func(messageId Id, body BlobSource) error {
+			if !isErased(messageId, body != nil) {
+				count += 1
+			}
 			return nil
 		})
 		if err != nil {
@@ -835,7 +947,10 @@ func (self *mailMergeEvsDestination) Erasures(ctx context.Context, afterVersion 
 // See MailMergeDestination: the row in the trailer of each of this device's standing deposits.
 func (self *mailMergeEvsDestination) DepositedIds(ctx context.Context) (map[Id]bool, error) {
 	depositedIds := map[Id]bool{}
-	err := mailMergeDeposits(ctx, &mailIngestEvsRepo{repo: self.repo}, self.sidecarId, func(body BlobSource) error {
+	err := mailMergeDeposits(ctx, &mailIngestEvsRepo{repo: self.repo}, self.sidecarId, func(messageId Id, body BlobSource) error {
+		if body == nil {
+			return nil
+		}
 		_, deposit, err := mailOpenDeposit(body, self.mergeSettings.DepositMaxByteCount, self.mergeSettings.TrailerMaxByteCount)
 		if err != nil {
 			// no deposit of a merge's

@@ -46,10 +46,11 @@
 //	          and files stay with the source, an agent with no free suffix or whose repo has no target or label, a
 //	          message or a file with versions nobody can judge. The names go by what the destination's log and cards
 //	          gave an agent already, for all of them first, then the first free suffix, so a name is the same after
-//	          any cut (AgentsMergeLabel). A copy is written only where its path never stood, so an agent, a message
-//	          or a file taken away in the destination stays away, with everything of that agent. A file both hold
-//	          with other content goes beside the destination's under the source's suffix, "notes (Pixel).md", once.
-//	          A card whose parent stays behind names none
+//	          any cut (AgentsMergeLabel). What is damaged or lost with no erasure naming it (storageMergeUnreadable)
+//	          is named the same way, a status or summary by its agent. A copy is written only where its path never
+//	          stood, so an agent, a message or a file taken away in the destination stays away, with everything of
+//	          that agent. A file both hold with other content goes beside the destination's under the source's
+//	          suffix, "notes (Pixel).md", once. A card whose parent stays behind names none
 //	compare   with StorageMergeArgs.Compare the same plan is made, the destination read at its holder, and nothing is
 //	          written or bound: each card, status, summary, message and file whose path the destination never held is
 //	          missing
@@ -502,11 +503,27 @@ func (self *agentsMergeAtHolder) WritePaths(ctx context.Context, args *EvsWriteP
 // is no refusal: a transport's error, which a later run may not meet, is never what stays behind.
 func (self *agentsMergeRun) leaveOut(name string, err error) error {
 	if !self.merge.LeaveBehind || !errors.Is(err, ErrStorageMergeRefused) && !errors.Is(err, ErrStorageMigrationIncomplete) &&
-		!errors.Is(err, ErrAgentCardUnfinished) {
+		!errors.Is(err, ErrAgentCardUnfinished) && !storageMergeUnreadable(err) {
 		return err
 	}
 	self.result.leaveBehind(name)
 	return nil
+}
+
+// leaveOut for a file that goes to filePath, counted kept where the destination has or had one there.
+func (self *agentsMergeRun) leaveOutAt(ctx context.Context, name string, filePath string, err error) error {
+	if !self.merge.LeaveBehind {
+		return err
+	}
+	stood, stoodErr := self.stood(ctx, filePath)
+	if stoodErr != nil {
+		return stoodErr
+	}
+	if stood {
+		self.result.Kept += 1
+		return nil
+	}
+	return self.leaveOut(name, err)
 }
 
 // Whether filePath stands in the destination, by its directory's listing, or ever stood there: one removed since
@@ -1112,7 +1129,12 @@ func (self *agentsMergeRun) plan(ctx context.Context) (*AgentsMergePlan, error) 
 		}
 		status, err := agentsReadStatus(ctx, self.source, self.sourceAuthority, self.memberId, read.Card,
 			settings, self.now, nil)
-		if err != nil {
+		if storageMergeUnreadable(err) {
+			if err := self.leaveOutAt(ctx, string(agent.From), agentStatusPath(agent.To), err); err != nil {
+				return nil, err
+			}
+			status = &AgentStatusRead{}
+		} else if err != nil {
 			return nil, err
 		}
 		if status.Status != nil {
@@ -1140,7 +1162,12 @@ func (self *agentsMergeRun) plan(ctx context.Context) (*AgentsMergePlan, error) 
 			}
 		}
 		summary, err := agentsReadSummary(ctx, self.source, self.sourceAuthority, self.memberId, read.Card, settings, nil)
-		if err != nil {
+		if storageMergeUnreadable(err) {
+			if err := self.leaveOutAt(ctx, string(agent.From), AgentSummaryPath(agent.To), err); err != nil {
+				return nil, err
+			}
+			summary = &AgentSummaryRead{}
+		} else if err != nil {
 			return nil, err
 		}
 		if summary.Summary != nil {
@@ -1384,8 +1411,8 @@ func (self *agentsMergeRun) other(ctx context.Context, filePath string) error {
 // beside it, or held it beside once and removed it. A refusal where another file has the kept copy's name.
 func (self *agentsMergeRun) beside(ctx context.Context, filePath string, version *EvsHistoryVersion) (string, error) {
 	source, err := self.source.ReadHead(ctx, &EvsReadArgs{Path: filePath, Version: version.Version}, io.Discard)
-	if mailBodyGone(err) {
-		// the caller's own read says what became of it
+	if storageMergeGone(err) {
+		// erased or taken away in the source: nothing goes beside
 		return "", nil
 	}
 	if err != nil {

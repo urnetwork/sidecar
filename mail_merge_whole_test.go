@@ -362,8 +362,13 @@ func TestMailMergeNamesWhatStaysBehind(t *testing.T) {
 		}},
 		"never filed": {behind: StorageMergeBehindUnfiledMail, messageCount: 3, change: func(mailbox *mailMergeTestMailbox, target *mailMergeTestDestination, args *MailMergeArgs) {
 			mailbox.depositMessage(testMailIngestMessage("Late", "body"))
-			// one whose key is gone holds no mail
-			mailbox.depositMessage(testMailIngestMessage("Erased", "body")).slotGone = true
+			// one that an erasure names is gone, whoever may vouch for it, and one with its key too where somebody can
+			for _, erased := range []struct{ unchecked, slotGone bool }{{false, false}, {false, true}, {true, true}} {
+				deposit := mailbox.depositMessage(testMailIngestMessage("Erased", "body"))
+				deposit.slotGone = erased.slotGone
+				mailbox.repo.erase(NewId(), mailErasureNote([]mailErasedMessage{{Month: mailbox.month, MessageId: deposit.id}}, nil))
+				mailbox.repo.erasures[len(mailbox.repo.erasures)-1].Unchecked = erased.unchecked
+			}
 		}},
 		"an unknown sender": {behind: StorageMergeBehindWaitingMail, messageCount: 3, change: func(mailbox *mailMergeTestMailbox, target *mailMergeTestDestination, args *MailMergeArgs) {
 			target.senders = nil
@@ -387,6 +392,103 @@ func TestMailMergeNamesWhatStaysBehind(t *testing.T) {
 		}
 		mailMergeTestCompare(t, args, 0, 1)
 	}
+}
+
+// What is damaged or lost with no erasure naming it is no mail that is gone: a message, a saved login, flags, a deposit
+// never filed, and a message whose row a broken index segment lost are left out by name and the rest comes over, so the
+// comparing pass keeps the source from being freed; a merge that may leave nothing out refuses each. A send stays with
+// the outcome that can't be read. A message whose key an erasure destroyed is gone.
+func TestMailMergeNamesWhatCantBeRead(t *testing.T) {
+	for name, item := range map[string]struct {
+		change func(mailbox *mailMergeTestMailbox, source *mailMergeTestSource)
+		behind []string
+		// what the destination holds in the end
+		messageCount int
+	}{
+		"a message whose object is missing": {behind: []string{"First"}, messageCount: 2, change: func(mailbox *mailMergeTestMailbox, source *mailMergeTestSource) {
+			source.readErrs[MailMessagePath(mailbox.month, mailbox.ids[0])] = ErrEvsObjectMissing
+		}},
+		"a message that doesn't open": {behind: []string{"First"}, messageCount: 2, change: func(mailbox *mailMergeTestMailbox, source *mailMergeTestSource) {
+			source.readErrs[MailMessagePath(mailbox.month, mailbox.ids[0])] = &evsSlotKeyGoneError{}
+		}},
+		"a message that is refused": {behind: []string{"First"}, messageCount: 2, change: func(mailbox *mailMergeTestMailbox, source *mailMergeTestSource) {
+			source.readErrs[MailMessagePath(mailbox.month, mailbox.ids[0])] = ErrEvsEntryRefused
+		}},
+		"a message whose key is destroyed": {messageCount: 2, change: func(mailbox *mailMergeTestMailbox, source *mailMergeTestSource) {
+			source.readErrs[MailMessagePath(mailbox.month, mailbox.ids[0])] = ErrEvsErased
+		}},
+		"a broken index segment": {behind: []string{StorageMergeBehindUnfiledMail}, messageCount: 2, change: func(mailbox *mailMergeTestMailbox, source *mailMergeTestSource) {
+			path := MailIndexPath(mailbox.month, 0)
+			segment := mailbox.store.file(path).content
+			mailbox.store.put(path, segment[:len(segment)-1])
+		}},
+		"an index segment that doesn't open": {
+			behind: []string{StorageMergeBehindUnfiledMail, StorageMergeBehindUnfiledMail, StorageMergeBehindUnfiledMail},
+			change: func(mailbox *mailMergeTestMailbox, source *mailMergeTestSource) {
+				source.readErrs[MailIndexPath(mailbox.month, 0)] = ErrEvsSealInvalid
+			},
+		},
+		"flags that don't open": {behind: []string{StorageMergeBehindMailFile}, messageCount: 3, change: func(mailbox *mailMergeTestMailbox, source *mailMergeTestSource) {
+			source.readErrs[MailFlagPath(mailbox.month, 0)] = ErrEvsSealInvalid
+		}},
+		"a saved login that doesn't open": {behind: []string{StorageMergeBehindSavedLogin}, messageCount: 3, change: func(mailbox *mailMergeTestMailbox, source *mailMergeTestSource) {
+			path := MailVaultPath(NewId())
+			mailbox.store.put(path, []byte("a damaged login"))
+			source.readErrs[path] = ErrEvsObjectMissing
+		}},
+		"an outcome that doesn't open": {behind: []string{StorageMergeBehindMailFile, StorageMergeBehindWaitingMail}, messageCount: 3, change: func(mailbox *mailMergeTestMailbox, source *mailMergeTestSource) {
+			path := mailShardedPath(mailOutcomeFamily, "waits")
+			mailbox.store.put(path, []byte("sent already"))
+			source.readErrs[path] = ErrEvsSealInvalid
+		}},
+		"a deposit that doesn't open": {behind: []string{StorageMergeBehindUnfiledMail}, messageCount: 3, change: func(mailbox *mailMergeTestMailbox, source *mailMergeTestSource) {
+			mailbox.depositMessage(testMailIngestMessage("Late", "body")).slotGone = true
+		}},
+	} {
+		mailbox := newMailMergeTestMailbox(t)
+		target, args := mailbox.merge()
+		source := args.Source.(*mailMergeTestSource)
+		source.readErrs = map[string]error{}
+		item.change(mailbox, source)
+		if whole := *args; 0 < len(item.behind) {
+			other, _ := mailbox.merge()
+			whole.Destination, whole.LeaveBehind = other, false
+			if _, err := MailMerge(t.Context(), &whole); !errors.Is(err, ErrStorageMergeRefused) {
+				t.Fatalf("%s: a merge that leaves nothing out: %v", name, err)
+			}
+		}
+		result, err := MailMerge(t.Context(), args)
+		if err != nil || result.Behind != len(item.behind) || !slices.Equal(result.BehindNames, item.behind) {
+			t.Fatalf("%s: %+v, %v", name, result, err)
+		}
+		target.ingest()
+		if rows := mailMergeTestRows(t, target.world); len(rows) != item.messageCount {
+			t.Fatalf("%s: %d rows", name, len(rows))
+		}
+		if left := mailMergeTestCompare(t, args, 0, len(item.behind)); !slices.Equal(left.BehindNames, item.behind) {
+			t.Fatalf("%s: the comparing pass: %+v", name, left)
+		}
+	}
+}
+
+// A damaged copy in the source is nothing left behind where the destination holds the message and the file.
+func TestMailMergeNamesNoDamageTheDestinationMakesGood(t *testing.T) {
+	mailbox := newMailMergeTestMailbox(t)
+	target, args := mailbox.merge()
+	if _, err := MailMerge(t.Context(), args); err != nil {
+		t.Fatal(err)
+	}
+	target.ingest()
+	source := args.Source.(*mailMergeTestSource)
+	source.readErrs = map[string]error{
+		MailMessagePath(mailbox.month, mailbox.ids[0]): ErrEvsObjectMissing,
+		MailReverseAliasKeyPath():                      ErrEvsSealInvalid,
+		MailIndexPath(mailbox.month, 0):                ErrEvsSealInvalid,
+	}
+	if result, err := MailMerge(t.Context(), args); err != nil || result.Written != 0 || result.Behind != 0 {
+		t.Fatalf("the rerun: %+v, %v", result, err)
+	}
+	mailMergeTestCompare(t, args, 0, 0)
 }
 
 // Files both sides hold keep the destination's, whatever the source's say.

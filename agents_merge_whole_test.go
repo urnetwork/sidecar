@@ -311,6 +311,36 @@ func TestAgentsMergeWholeLeavesWhatTheDestinationTookAway(t *testing.T) {
 	}
 }
 
+// A status, a message and a file that are damaged or lost with no erasure naming them are left out by name and the rest
+// comes over: the comparing pass keeps the source from being freed. A merge that may leave nothing out fails.
+func TestAgentsMergeWholeNamesWhatCantBeRead(t *testing.T) {
+	for _, readErr := range []error{ErrEvsObjectMissing, ErrEvsSealInvalid} {
+		test := newAgentsMergeTestWhole(t)
+		source := test.world.repo(test.sourceId)
+		for _, path := range []string{agentStatusPath("ana"), "notes/plan.md", test.messagePath} {
+			source.newest(path).readErr = readErr
+		}
+		test.join()
+		test.leaveBehind = false
+		if _, err := test.carry(); !errors.Is(err, readErr) {
+			t.Fatalf("%v: a merge that leaves nothing out: %v", readErr, err)
+		}
+		test.leaveBehind = true
+		behindNames := []string{"ana", "notes/plan.md", test.messagePath}
+		test.requireCompare(3, 3)
+		result, err := test.carry()
+		if err != nil || result.Written != 3 || result.Beside != 0 || result.Kept != 1 || !slices.Equal(result.BehindNames, behindNames) {
+			t.Fatalf("%v: the merge: %+v, %v", readErr, result, err)
+		}
+		if card := test.landedCard("ana-2"); card.AgentId != test.ana || test.holds(agentStatusPath("ana-2")) {
+			t.Fatalf("%v: ana-2: %+v", readErr, card)
+		}
+		if left := test.requireCompare(0, 3); !slices.Equal(left.BehindNames, behindNames) {
+			t.Fatalf("%v: the comparing pass: %+v", readErr, left)
+		}
+	}
+}
+
 // The merge's place in the registry takes the args the engine gives it: a comparing pass over no repos refuses.
 func TestAgentsMergeLabelRefusesWithoutRepos(t *testing.T) {
 	if _, _, err := AgentsMergeLabel(t.Context(), nil, NewId()); !errors.Is(err, ErrStorageMergeRefused) {

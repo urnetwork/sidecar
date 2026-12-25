@@ -30,6 +30,8 @@ type testAgentsVersion struct {
 	removed bool
 	created bool
 	data    []byte
+	// what a read of its content answers instead, nil for the content
+	readErr error
 	// the authorization pin its push was signed at
 	authVersion uint64
 	// the push's sealed provenance: the run's bit and the agent it names; noProvenance where evs gives none
@@ -122,6 +124,9 @@ func (self *testAgentsRepoAs) ReadHead(ctx context.Context, args *EvsReadArgs, o
 	}()
 	if version == nil || version.removed {
 		return nil, ErrEvsPathAbsent
+	}
+	if version.readErr != nil {
+		return nil, version.readErr
 	}
 	if _, err := out.Write(version.data); err != nil {
 		return nil, err
