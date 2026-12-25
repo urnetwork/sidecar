@@ -8,7 +8,8 @@
 //
 //   - List: the member's consented devices find their connections by reading connection.json in each of the member's
 //     own secret repos in the verified state, where one stands (the same kind holds calendar links and the ACME key), at
-//     most the seal's RepoScanMaxCount repos in id order, as its keeper scans them. Read reads one repo's record for any
+//     most the seal's RepoScanMaxCount repos in id order, as its keeper scans them, and again while another of their
+//     devices is making or deleting one, ListRepoWaitCount times. Read reads one repo's record for any
 //     sidecar that reads the repo, a Team's audit reader among them, which opens no token.
 //   - Save: a person, on their own device that is not read_only, after a sign-in (CONN-M13-05; Confirmed): a new repo,
 //     the record and its credentials written in it create-only before any token is used, at most ConnectionMaxCount a
@@ -246,7 +247,25 @@ func (self *ConnectionStore) List(ctx context.Context) ([]*ConnectionEntry, erro
 	if err != nil {
 		return nil, err
 	}
-	return self.listKind(ctx, memberId, ConnectionKindService)
+	return self.listServices(ctx, memberId)
+}
+
+// The member's connections of services in list's order, read again while one of the repos is still settling
+// (connectionRepoUnsettled), ListRepoWaitCount times: another of the person's devices makes or deletes a secret repo of
+// any kind at that moment, and it must cost neither a sign-in, whose token is lost when its save fails, nor the call of
+// a tool that looks for its connection.
+func (self *ConnectionStore) listServices(ctx context.Context, memberId Id) ([]*ConnectionEntry, error) {
+	for waitCount := 0; ; waitCount += 1 {
+		entries, err := self.listKind(ctx, memberId, ConnectionKindService)
+		if err == nil || !connectionRepoUnsettled(err) || self.settings.ListRepoWaitCount <= waitCount {
+			return entries, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-self.clock.After(self.settings.ListRepoWait):
+		}
+	}
 }
 
 // The connections of kind among memberId's secret repos, in list's order.
@@ -585,7 +604,7 @@ func (self *ConnectionStore) Save(ctx context.Context, args *ConnectionSaveArgs)
 	self.saveLock.Lock()
 	defer self.saveLock.Unlock()
 	// a plan's login counts toward no member's connections, and its label is the plan's (§30.6)
-	entries, err := self.listKind(ctx, memberId, ConnectionKindService)
+	entries, err := self.listServices(ctx, memberId)
 	if err != nil {
 		return nil, err
 	}
