@@ -12,7 +12,8 @@
 //	          signer's removal is passed over and the record stands as it was. The network's own admin@ is its
 //	          Owners' and Admins' to give, whoever made it (§15.8): an Owner's removal at its path ends the record,
 //	          an Admin's where its maker is neither Owner nor Admin now, and whoever may end it that way may also
-//	          make it anew where somebody took its file. A versionless version counts for nothing. Every version passed over raises one alarm. A writer whose versions can't count is never read:
+//	          make it anew where somebody took its file. A versionless version counts for nothing. Every version
+//	          passed over raises one alarm. A writer whose versions can't count is never read:
 //	          its name on them is enough, and past ReplayVersionMaxCount of them one alarm stands for a whole run
 //	          (mail_config_versions.go)
 //	lives     History walks every life of the path, below each creation into the removal that ended the life

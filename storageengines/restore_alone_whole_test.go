@@ -23,6 +23,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
@@ -135,6 +136,19 @@ func (self *testIsland) everything(mail *sidecar.MailClient) map[string]string {
 	return held
 }
 
+// The person's yes to their own address, which a host's gate would ask for.
+type testYesGate struct{}
+
+func (testYesGate) Authorize(ctx context.Context, action *sidecar.SidecarAction, decision *bridge.Signed) error {
+	key := action.PayloadSha256()
+	effectRef, err := action.Effect.Run(ctx, key[:])
+	if err != nil {
+		return err
+	}
+	action.Outcome = &sidecar.SidecarOutcome{State: sidecar.ApprovalOutcomeDone, EffectRef: effectRef}
+	return nil
+}
+
 // The mail of this device, once it is on.
 func (self *testIsland) mail() *sidecar.MailClient {
 	self.t.Helper()
@@ -142,9 +156,11 @@ func (self *testIsland) mail() *sidecar.MailClient {
 	if err != nil {
 		self.t.Fatal(err)
 	}
-	// it runs as one of the device's components, which the app adds
-	if _, err := self.running.AddComponent(mail); err != nil {
-		self.t.Fatalf("the mail's start: %v", err)
+	// it runs as one of the device's components, which the app adds, and so does what reads the network's name
+	for _, component := range []sidecar.SidecarComponent{mail, self.running.NewNetworkLabelRefreshComponent(nil)} {
+		if _, err := self.running.AddComponent(component); err != nil {
+			self.t.Fatalf("the mail's start: %v", err)
+		}
 	}
 	for {
 		if _, err = mail.Enable(self.ctx); err == nil {
@@ -161,7 +177,13 @@ func (self *testIsland) mail() *sidecar.MailClient {
 // Three messages, which came in: one with a file, and one that the person put in Trash.
 func (self *testIsland) receiveMail(mail *sidecar.MailClient) {
 	self.t.Helper()
-	address, err := mail.CreateAlias(self.ctx, &sidecar.MailAliasCreateArgs{LocalPart: "ann"})
+	defer self.running.InstallGate(testYesGate{})()
+	var address *sidecar.MailAddressLookup
+	var err error
+	self.until("the network has its name", func() bool {
+		address, err = mail.CreateAlias(self.ctx, &sidecar.MailAliasCreateArgs{LocalPart: "ann"})
+		return !errors.Is(err, sidecar.ErrMailConfigNoZone)
+	})
 	if err != nil {
 		self.t.Fatalf("the address: %v", err)
 	}

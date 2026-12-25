@@ -36,6 +36,12 @@ func modelTierOf(policy *ComputePolicy, entry *InferCatalogEntry) ModelTier {
 	return ModelTierNotPrivate
 }
 
+// The most a model that provider serves in protected hardware may show under this policy, what the broker holds a
+// network's switches to (§59.5): the device's own word may only be lower.
+func (self *ComputePolicy) TeeModelTier(provider string, model string) ModelTier {
+	return modelTierOf(self, &InferCatalogEntry{Kind: InferCatalogKindTee, Provider: provider, Model: model})
+}
+
 // The tier of entry under the policy it was joined with. A call judges it under the policy that admits it.
 func (self *InferCatalogEntry) modelTier() ModelTier {
 	if self.policyModel == nil {

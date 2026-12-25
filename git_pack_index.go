@@ -383,10 +383,13 @@ func (self *gitPackIndexer) applyTo(base []byte, at int32, kind string) ([]byte,
 // The content of the last entry of path: kept, or made again from the nearest one kept.
 func (self *gitPackIndexer) content(ctx context.Context, path []int32, kind string) ([]byte, error) {
 	from := len(path) - 1
-	for ; 0 < from && self.contents[path[from]] == nil; from -= 1 {
+	for ; 0 < from; from -= 1 {
+		if _, kept := self.contents[path[from]]; kept {
+			break
+		}
 	}
-	content := self.contents[path[from]]
-	if content == nil {
+	content, kept := self.contents[path[from]]
+	if !kept {
 		entry := &self.entries[path[0]]
 		if err := self.work(entry.size); err != nil {
 			return nil, err
@@ -412,9 +415,10 @@ func (self *gitPackIndexer) content(ctx context.Context, path []int32, kind stri
 	return content, nil
 }
 
-// Keeps an entry's content for the deltas on it, letting go of the others from the one kept longest.
+// Keeps an entry's content, which may be empty, for the deltas on it, letting go of the others from the one kept
+// longest. One that is kept already stays where it is: recent names each once.
 func (self *gitPackIndexer) keep(at int32, content []byte) {
-	if self.limits.cacheByteCount < int64(len(content)) || self.contents[at] != nil {
+	if _, kept := self.contents[at]; kept || self.limits.cacheByteCount < int64(len(content)) {
 		return
 	}
 	for self.limits.cacheByteCount < self.keptByteCount+int64(len(content)) && 0 < len(self.recent) {

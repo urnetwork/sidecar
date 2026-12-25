@@ -2,7 +2,8 @@
 //
 //	ur storage status          where the network's content lives, as this device sees it: the owner's sentence and
 //	                           which device holds it, then the mode, its holder, the holder's disk figures, this
-//	                           device's cache, the queue and the migrations waiting (storage.status)
+//	                           device's cache, the queue and the migrations waiting (storage.status), and how a move to
+//	                           URnetwork stands
 //	ur storage cap <size>|none the held store's cap, which refuses the network's writes that add payload once
 //	                           reached: asked y/N on /dev/tty, then sent confirmed (storage.cap, a Confirm method)
 //	ur storage cache <size>|none|default
@@ -75,7 +76,7 @@ func runUrStorage(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		if reply.Refusal != nil {
 			return urStorageRefusalError(reply.Refusal)
 		}
-		for _, line := range urStorageStatusLines(reply.Storage) {
+		for _, line := range slices.Concat(urStorageStatusLines(reply.Storage), urStorageStatusMoveLines(ctx, cli, network)) {
 			cli.printf("%s\n", line)
 		}
 		return nil
@@ -208,6 +209,11 @@ func urParseStorageSize(size string) (int64, error) {
 		return 0, fmt.Errorf("%q is too large", size)
 	}
 	return count * unit, nil
+}
+
+// The storage that a plan includes, in the decimal GB it is sold in.
+func urStorageGbText(byteCount int64) string {
+	return strconv.FormatFloat(math.Round(float64(byteCount)/1e8)/10, 'f', -1, 64) + " GB"
 }
 
 // A byte count as a person reads it, in the largest binary unit it reaches.

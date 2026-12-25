@@ -8,7 +8,7 @@
 //	           asks of a new commit's committer. The author can still be another person
 //	bookmarks  templates.git_push_bookmark, so `jj git push -c` makes a bookmark under ur/<sidecar_id>/, this sidecar's
 //	           own refs (§11.8), which a non-admin may amend and push again
-//	enclave    snapshot.auto-track none() in an agents' enclave alone, so an agent adds files by name (Q-JJ-5)
+//	left alone snapshot.auto-track, everywhere: jj goes on taking new files by itself, for agents too (Q-JJ-5)
 //	restated   a change made before the settings keeps its old committer, which pre-receive refuses: setup has jj
 //	           rewrite those no remote bookmark holds, one operation `jj undo` takes back. Their authors stay
 //	refused    a git under 2.42, which jj needs and is above the local tier's own floor; a repo whose tip requires
@@ -81,8 +81,6 @@ type EvsJjIdentity struct {
 	SidecarId Id
 	// user.name. Empty is the sidecar's id, as a mount's label is.
 	AgentLabel string
-	// An agents' enclave, where jj must not snapshot a file nobody added (Q-JJ-5).
-	Enclave bool
 }
 
 // What setup writes, in order: see the file header. The first two are what a push needs.
@@ -91,15 +89,11 @@ func EvsJjSettingsOf(identity *EvsJjIdentity) []*EvsJjSetting {
 	if label == "" {
 		label = identity.SidecarId.String()
 	}
-	settings := []*EvsJjSetting{
+	return []*EvsJjSetting{
 		newEvsJjSetting("user.name", label),
 		newEvsJjSetting("user.email", SidecarCommitterEmail(identity.ClientId)),
 		newEvsJjSetting("templates.git_push_bookmark", strconv.Quote(string(EvsOwnedRefName(identity.SidecarId, "")))+" ++ change_id.short()"),
 	}
-	if identity.Enclave {
-		settings = append(settings, newEvsJjSetting("snapshot.auto-track", "none()"))
-	}
-	return settings
 }
 
 // A setting of text.
