@@ -109,6 +109,41 @@ func TestHarnessCrossingAheadHoldsForEachAttempt(t *testing.T) {
 	}
 }
 
+// A run that turns private, or an enclave that changes, once a call has started is asked about by its tool. That yes too
+// holds for the attempt after a memory kill, which may be a job's by then and could ask nobody. One to private data into
+// the run says nothing of the container.
+func TestHarnessCrossingAskedByTheToolHoldsForEachAttempt(t *testing.T) {
+	const gib = int64(1) << 30
+	for _, private := range []bool{false, true} {
+		world, value := newHarnessWorkEventWorld(t, nil)
+		agent := value.(*harnessAgent)
+		sample := testHarnessHostSample(world.clock, Id{1})
+		sample.Available = sample.Total
+		world.harness.hosts = testHarnessHostPool(t, world.clock, &sample).hosts
+		world.harness.container, agent.profile = newTestHarnessBashContainer(), HarnessProfileEnclave
+		call := NewHarnessCall(&HarnessCallArgs{Run: agent.run, Profile: HarnessProfileEnclave, ToolCallId: "build", ToolName: harnessToolBash})
+		call.agent, call.tier = agent, HarnessToolTierWrite
+		yes := &harnessCrossingView{}
+		held := []*harnessCrossingView{}
+		tool := &harnessTestTool{name: harnessToolBash, tier: HarnessToolTierWrite, execute: func(context.Context, string, []byte, func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+			held = append(held, call.crossed)
+			call.crossed = nil
+			if len(held) == 1 {
+				// its person says yes while the command waits
+				call.agreedTo(yes, private)
+				call.memoryKill.set(10 * gib)
+			}
+			return &HarnessToolResult{Text: "{}", Trust: HarnessToolUntrusted}, nil
+		}}
+		if _, err := call.executeOnHost(t.Context(), tool, []byte(`{"command":"make"}`), nil); err != nil || len(held) != 2 {
+			t.Fatalf("a command killed once ran %d times: %v", len(held), err)
+		}
+		if held[0] != nil || (held[1] == yes) == private {
+			t.Errorf("a yes to a crossing, private %t, given in the first attempt: the attempts hold %v", private, held)
+		}
+	}
+}
+
 // Only a private run's call that gets as far as the container is asked about before it starts.
 func TestHarnessCrossingAheadAsksForWhatRuns(t *testing.T) {
 	run, role, call := newTestHarnessCrossing(t)

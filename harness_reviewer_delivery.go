@@ -505,7 +505,7 @@ func (self *harnessDeliveryReviewer) input(ctx context.Context, answer string, p
 		}
 		input.hold(name, data)
 		if !slices.ContainsFunc(input.Result.Files, func(file harnessReviewFile) bool { return file.Name == name }) {
-			input.Result.Files = append(input.Result.Files, harnessReviewFile{Name: name, Content: string(data)})
+			input.Result.Files = append(input.Result.Files, harnessReviewFile{Name: name, Content: string(data), others: !guard.files[name]})
 		}
 	}
 	if base := self.agent.reviewBase.Load(); changes == nil && base != nil {
