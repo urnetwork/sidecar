@@ -174,6 +174,8 @@ type SmtpDkimFixtureOptions struct {
 	SignTime time.Time
 	// x=. Zero leaves x= out.
 	ExpireTime time.Time
+	// Whether h= comes right after c=, as in §14.6's second signature.
+	HeadersThird bool
 }
 
 // One header field as the fixture signer reads it.
@@ -279,16 +281,21 @@ func SignSmtpDkimFixture(message []byte, key *SmtpDkimFixtureKey, options *SmtpD
 		"v=1",
 		"a=" + key.Algorithm,
 		"c=" + canon(options.HeaderRelaxed) + "/" + canon(options.BodyRelaxed),
-		"d=" + key.Domain,
-		"s=" + key.Selector,
 	}
+	if options.HeadersThird {
+		tags = append(tags, "h="+strings.Join(headerNames, ":"))
+	}
+	tags = append(tags, "d="+key.Domain, "s="+key.Selector)
 	if !options.SignTime.IsZero() {
 		tags = append(tags, fmt.Sprintf("t=%d", options.SignTime.Unix()))
 	}
 	if !options.ExpireTime.IsZero() {
 		tags = append(tags, fmt.Sprintf("x=%d", options.ExpireTime.Unix()))
 	}
-	tags = append(tags, "h="+strings.Join(headerNames, ":"), "bh="+base64.StdEncoding.EncodeToString(bodyHash[:]), "b=")
+	if !options.HeadersThird {
+		tags = append(tags, "h="+strings.Join(headerNames, ":"))
+	}
+	tags = append(tags, "bh="+base64.StdEncoding.EncodeToString(bodyHash[:]), "b=")
 	unsigned := "DKIM-Signature: " + strings.Join(tags, "; ")
 	fields := fixtureHeaderFields(header)
 	taken := make([]bool, len(fields))

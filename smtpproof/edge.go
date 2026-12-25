@@ -881,7 +881,7 @@ func (self *edgeSession) releaseWithLock() ([][]byte, error) {
 	return forward, nil
 }
 
-// The most chunk octets a body record can carry to the MX (SPEC.md 9.5).
+// The most chunk octets a body record can carry to the MX (SPEC.md 9.7).
 func (self *edgeSession) maxBodyOctets(record []byte) (uint64, error) {
 	overhead := tlsRecordHeaderBytes + tlsAeadTagBytes + tlsInnerTypeBytes
 	if self.version == tlsVersion12 {

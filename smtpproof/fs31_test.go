@@ -584,7 +584,7 @@ func fs31Rows() []*fs31Row {
 			expect: fs31RefusedAt(3, checkE3),
 		},
 
-		// BDAT's unopened body (SPEC.md 9.5)
+		// BDAT's unopened body (SPEC.md 9.7)
 		{
 			name: "BDAT body records padded past QUIT, a second transaction in them", group: "body records", clause: "padded BDAT body records", applies: fs31Bdat13, endAtQuit: true,
 			message: fs31BodyMessage(strings.Repeat("a body line, unopened as BDAT's body is\r\n", 8)),
@@ -681,7 +681,7 @@ func fs31ExpectNoTransaction(t *testing.T, name string, outcome *fs31Outcome) {
 
 // A malicious sender rewriting the one BDAT body record: rewrite returns its new inner plaintext, type octet and any
 // padding included, as long as the honest record's content and type octet; the proven QUIT goes straight after it,
-// without waiting for the MX's reply to the chunk, as a sender trying to end the chunk early would (SPEC.md 9.5).
+// without waiting for the MX's reply to the chunk, as a sender trying to end the chunk early would (SPEC.md 9.7).
 func fs31BodyRewriter(rewrite func(content []byte) []byte) *fs31Adversary {
 	return &fs31Adversary{record: func(attack *fs31Attack, seq uint64, record []byte) [][]byte {
 		last := attack.lastPart()

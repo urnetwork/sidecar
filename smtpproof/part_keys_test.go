@@ -62,6 +62,9 @@ func TestZ1CircuitIn12DerivesARealConnectionsKeys(t *testing.T) {
 		{name: "another master secret", mutate: func(_ *partStatement, witness *partWitness) { witness.masterSecret[0] ^= 1 }},
 		{name: "a substituted client key", mutate: func(_ *partStatement, witness *partWitness) { witness.clientKey[0] ^= 1 }},
 		{name: "a substituted server key", mutate: func(_ *partStatement, witness *partWitness) { witness.serverKey = testFlipFirst(witness.serverKey) }},
+		{name: "another client random", mutate: func(statement *partStatement, _ *partWitness) {
+			statement.session.clientRandom = testFlipFirst(statement.session.clientRandom)
+		}},
 		{name: "another server random", mutate: func(statement *partStatement, _ *partWitness) {
 			statement.session.serverRandom = testFlipFirst(statement.session.serverRandom)
 		}},
@@ -143,22 +146,25 @@ func TestZ1CircuitRefusesTheKeyThatOpensARecordBenignly(t *testing.T) {
 func TestKeyPartBindsBothDirections(t *testing.T) {
 	t.Parallel()
 	for _, leg := range testTlsLegs() {
-		for _, direction := range []string{"client", "server"} {
+		for name, value := range map[string]func(witness *partWitness) *[]byte{
+			"client key": func(witness *partWitness) *[]byte { return &witness.clientKey },
+			"client IV":  func(witness *partWitness) *[]byte { return &witness.clientIv },
+			"server key": func(witness *partWitness) *[]byte { return &witness.serverKey },
+			"server IV":  func(witness *partWitness) *[]byte { return &witness.serverIv },
+		} {
 			statement, witness := testBdatCapture(t, leg).part(t, 1)
 			other := testCloneWitness(witness)
-			if direction == "client" {
-				other.clientKey[0] ^= 1
-			} else {
-				other.serverKey = testFlipFirst(other.serverKey)
-			}
+			*value(other) = testFlipFirst(*value(other))
 			forged, err := commitKeysHash(other.clientKey, other.clientIv, other.serverKey, other.serverIv, other.keyHashBlind)
 			if err != nil {
 				t.Fatal(err)
 			}
 			statement.keyCommitment = forged
-			testCircuitAgrees(t, fmt.Sprintf("%s: a C that holds another %s key", leg.name, direction), statement, witness, false, checkZ1)
-			// nor does a witness that claims that key alongside it: the derivation refuses it
-			testCircuitAgrees(t, fmt.Sprintf("%s: another %s key, claimed too", leg.name, direction), statement, other, false)
+			testCircuitAgrees(t, fmt.Sprintf("%s: a C that holds another %s", leg.name, name), statement, witness, false, checkZ1)
+			// nor does a witness that claims it alongside, over an EHLO sealed to match: C opens and every record
+			// reads as it should, and the derivation alone refuses it
+			testSeal(t, statement, statement.clientRecords[0], other.clientKey, other.clientIv, other.clientPlaintexts[0])
+			testCircuitAgrees(t, fmt.Sprintf("%s: another %s, claimed too", leg.name, name), statement, other, false, checkZ1)
 		}
 	}
 }
