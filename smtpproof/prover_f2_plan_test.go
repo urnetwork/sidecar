@@ -10,8 +10,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/urnetwork/sidecar"
 )
 
 func TestTheNewPlannersPartsFollowTheSend(t *testing.T) {
