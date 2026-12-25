@@ -45,6 +45,7 @@ type standingApprovalFact struct {
 	unjudged bool
 }
 
+// The ID of the request's approval.
 func (self *standingApprovalFact) approvalId() Id {
 	return self.request.ApprovalId()
 }
@@ -54,6 +55,7 @@ func (self *standingApprovalFact) stands() bool {
 	return self.approved() && !self.closed
 }
 
+// Whether a decision was made and it approved.
 func (self *standingApprovalFact) approved() bool {
 	return self.decision != nil
 }

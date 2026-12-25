@@ -1738,7 +1738,7 @@ An enclave is inside its member's TB1 like a cloud agent's VM ([owner decision 4
 | api's tokens and `rev/` objects (§7.8) | RSA-3072 and ML-DSA-65, both of which must verify (D-TEAM-43) | never; DPoP's proof, by the ClientKey, guards only a stolen token; an ID token for an outside relying party is RS256 |
 | Visitor tokens (§13.7) | HS256 only, a compact JWT with HMAC-SHA256 under a fresh 32-byte secret for each endpoint generation (QD-1781, QD-2170). It expires within five minutes and by the end of both the session and the grant. | never |
 | Socket tickets (§9.6) | HMAC-SHA256 under the listener's lease key (D-SOCK-23) | the Ed25519 signature beside it, kept as evidence, which admits nothing |
-| Presence keys (§16.6) | P-256, always beside the deciding device's double signature (D-MCP-43) | that a person was there, never the decision |
+| Presence keys (§16.6) | P-256, or RSA of 2,048 to 4,096 bits where Windows Hello makes no other kind, always beside the deciding device's double signature (D-MCP-43) | that a person was there, never the decision |
 | Published names' certificates, the mail host's, DNSSEC (§12.6, §13.8, §15.5) | ECDSA P-384 | a visitor's or a sender's own session where its software has no ML-KEM, and whatever CA that software trusts |
 | DKIM (§14.6) | RSA-2048 | never |
 | Mail's zero-knowledge proofs (§14.5) | BN254 in the code; SHA-256 with AES-128 or ChaCha12 and no curve once [owner decision 1214](#od-1214)'s proof is built | that a proof is true, so abuse control alone; what it hides stays hidden ([owner decision 821](#od-821)'s answer 8). Never, with the new proof |
@@ -6621,15 +6621,15 @@ A woken device resyncs with its holder, never with api, and api's resets and `ve
 message Signed {
   bytes body = 1; bytes signer_id = 2; bytes key_id = 3; bytes signature = 4;
   WebAuthnEvidence webauthn = 5;   // a presence key's evidence: for Signed's own signature
-                                   //   by a webauthn-es256 key, or, key_id set, §7.9's
+                                   //   by a WebAuthn key, or, key_id set, §7.9's
                                    //   presence countersignature beside an identity key's
   uint32 type = 6;                 // SignedType (§6.11)
   bytes public_key = 7;            // the signing key (below), where a verifier may hold only its hash
 }  // signed bytes: "urnetwork-sidecar-v1/" || purpose || 0x00 || u32be(type) || body
 message WebAuthnEvidence {
-  bytes authenticator_data = 1; bytes client_data_json = 2;   // webauthn-es256 keys only
+  bytes authenticator_data = 1; bytes client_data_json = 2;   // webauthn-es256 and webauthn-rs256 keys only
   bytes key_id = 3;              // countersignature: the presence key's KeyRegister key_id
-  bytes signature = 4;           // countersignature: its DER ECDSA P-256 signature (§16.6)
+  bytes signature = 4;           // countersignature: its signature, as the key's profile has it (§16.6)
   uint32 act_size = 5;           // m, the act's statements: 1 to 65,535
   uint32 act_index = 6;          // this statement's leaf, 0 to m - 1
   repeated bytes act_path = 7;   // its RFC 9162 §2.1.3 inclusion path, at most 16 hashes
@@ -7390,9 +7390,9 @@ RecoveryBind{member_id, xwing_public_key, signing_public_key,          the membe
              reason: routine | lost | compromise} succeeds it          prev_sha256 and the signing key's hash
                                                                        show, the rest sealed as rule bodies
                                                                        are (§17.8)
-KeyRegister{member_id, key_id, alg (webauthn-es256 | ecdsa-p256-sha256 the member's consented, approval-capable
-            | an ssh key's), public_key, attestation,                   device after a device or presence
-            purpose (presence | sshsig), not_after}                     decision, never harness (a first
+KeyRegister{member_id, key_id, alg (webauthn-es256 | webauthn-rs256    the member's consented, approval-capable
+            | ecdsa-p256-sha256 | an ssh key's), public_key,            device after a device or presence
+            attestation, purpose (presence | sshsig), not_after}        decision, never harness (a first
   | KeyRevoke{key_id}                                                    presence key: after a /dev/tty-
                                                                          confirmed command or in ur login),
                                                                          carrying the new key's own presence
@@ -7727,6 +7727,7 @@ enum KeyAlg {
   KEY_ALG_UNSPECIFIED = 0; KEY_ALG_WEBAUTHN_ES256 = 1; KEY_ALG_ECDSA_P256_SHA256 = 2; KEY_ALG_SSH_ED25519 = 3;
   KEY_ALG_SSH_RSA = 4; KEY_ALG_SSH_MLDSA44_ED25519 = 5;   // RSA of 3,072 bits or more; OpenSSH's composite
                                        //   (owner decision 821): sshsig evidence alone
+  KEY_ALG_WEBAUTHN_RS256 = 6;          // webauthn-rs256 (§16.6): a presence key, public_key its RSA modulus
 }
 enum KeyPurpose { KEY_PURPOSE_UNSPECIFIED = 0; KEY_PURPOSE_PRESENCE = 1; KEY_PURPOSE_SSHSIG = 2;
   KEY_PURPOSE_SSH = 3;                 // own SSH key under enclaves (DESIGN-COMPUTE §§11.7, 12.5, QD-1243)
@@ -7960,7 +7961,7 @@ presence    (owner decisions 185, 187; D-TEAM-32) a statement listed in covers, 
             MTH(d_0..d_{m-1}), and the key signs, by its §16.6 profile with UV, the countersigned bytes
             "urnetwork-sidecar-v1/presence-act" || 0x00 || signer_id || u32be(m) || root, "presence-act"
             being no §6.11 purpose; each statement carries key_id, signature (with authenticator_data and
-            client_data_json for webauthn-es256), m, its index and its inclusion path, so it verifies
+            client_data_json for a WebAuthn key), m, its index and its inclusion path, so it verifies
             alone, whichever of the act's statements land and in whatever order
   verify    from its own leaf through its path to the root (RFC 9162 §2.1.3.2), then §16.6's countersign
             check over those bytes, UV set and signCount not compared, the statement's nonce and the replay
@@ -20702,6 +20703,17 @@ webauthn-es256 (COSE -7)  FIDO2 keys and Windows Hello through the platform WebA
                           version, so those of before and after a rotation are both listed. The app reads
                           this table through the sdk and keeps none of its own. Exact match, no subdomain or
                           wildcard; tests use fixture origins in testdata/
+webauthn-rs256 (COSE -257)  Windows Hello on the many computers whose security chip makes no P-256 key for it:
+                          webauthn-es256's rows hold, but for the key and its signature
+  key                     KeyRegister.public_key is the RSA modulus alone, big-endian with no zero in front, 2,048
+                          to 4,096 bits, odd; the exponent is 65537 and is no part of the key, so one key has one
+                          form. The key's row fixes its kind: a key_id registers once, so a key of one kind never
+                          becomes another's, and what a key of one kind signed is refused under a row of any other
+  registration            no attestation, KeyRegister.attestation empty: one that carries any is labelled refused
+  per use                 the signature is RSASSA-PKCS1-v1_5 with SHA-256 over authenticatorData ||
+                          SHA-256(clientDataJSON), as WebAuthn has RS256; no other padding or hash is taken
+  asked for               second, after webauthn-es256, so a computer that makes both keeps the P-256 one (built,
+                          not tried on a real Windows yet, 2026-12-24)
 ecdsa-p256-sha256         Secure Enclave keys created with kSecAccessControlUserPresence: the iOS app, and
                           the macOS ur bundle through purego (D-CORE-12); the iOS app's key is also made
                           with kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, under one name for each
@@ -20712,8 +20724,8 @@ ecdsa-p256-sha256         Secure Enclave keys created with kSecAccessControlUser
                           device, and none is asked; its label is presence, as every key's is (owner decision 608)
   per use                 DER ECDSA P-256 over §6.9's signed bytes; presence is the registering device's assertion
 countersign               (§7.9's presence row; owner decisions 185, 187) a key's per-use check over an act's
-                          countersigned bytes in place of §6.9's signed bytes, the webauthn-es256 challenge being
-                          base64url(SHA-256(those bytes)), with UV: webauthn-es256 with UV set, and
+                          countersigned bytes in place of §6.9's signed bytes, a WebAuthn key's challenge being
+                          base64url(SHA-256(those bytes)), with UV: a WebAuthn key with UV set, and
                           ecdsa-p256-sha256 only from a key created with kSecAccessControlUserPresence, used
                           through a fresh LAContext with no reuse duration, so each act asks for biometry or the
                           passcode; signCount is not compared, each statement carrying its own nonce (§7.9's
@@ -21146,7 +21158,7 @@ Sources (2026-11-03; edit payloads and `session_title` re-read 2026-11-05): http
 | Run announcement | SessionStart's title, project and branch (team networks, `claims` auto; 16.11) | the team directory (an `announce` entry at M6, the card from M10); nothing else from the session (I-20) |
 | Approvals | PermissionRequest events, permission modes, I-8 decisions | team record (single-member networks: vault) |
 
-- **How.** `ur hook` passes its stdin to the daemon (hello mode `hook`) and exits 0 within 300 ms, answered once the event's taint and the holds of its paths are durable, its entry following in the run's order (DESIGN-COMPUTE.md §53.10, decided 2026-12-23; `Ingest.HookAnswersFirst`). A daemon killed before that entry is durable counts `downtime` at the run's next event, so the answer waits for the entry too wherever that gap would not show, at a run's first event, its first after a Coverage and its first after a restart, and no Coverage is written while an answered event's entry is still to come. It also waits where it needs the entry, at a session's start, a prompt or a question to the person, under a mode that asks nothing, at a tool's end where the harness does not name its calls before they run, past `Ingest.HookFollowCount` (256) entries still to follow, and where the network's Team requires the record or its settings are not known. A PreToolUse waits for the run's entries before it, so no tool changes a file under the scan of the one before. There are two exceptions to the 300 ms: a PreToolUse waits until the daemon holds the paths it names (else their before is unknown, below), and, on a host holding M's presence key, a PermissionRequest (Grok Build: `beforeMCPExecution`) for an O tool waits until the presence prompt ends, at most `Ingest.PresencePromptTimeout` (60 s): the key signed, allow (`decision.behavior: allow`; Grok Build `permission: allow`); the person refused, deny; the bound reached or no prompt available, no decision (Claude Code and Codex exit 0 with no output, the normal flow; Grok Build `permission: ask`), the O call then returning pending for `ur approve`; nothing is signed on a refusal or a timeout. `ur install` writes `timeout: 75` on those hook entries, since Claude Code and Codex default to 600 s and Cursor's hooks, the format Grok Build reads, state only a platform default, and EXT-1 checks that an allow suppresses the harness's own prompt under `permissions.ask`, which Claude Code still evaluates: should a prompt still show, the person sees two and the key alone counts. Events bind to a run by (harness, `session_id`), and an MCP session joins it through the peer pids' ancestry.
+- **How.** `ur hook` passes its stdin to the daemon (hello mode `hook`) and exits 0 within 300 ms, answered once the event's taint and the holds of its paths are durable, its entry following in the run's order (DESIGN-COMPUTE.md §53.10, decided 2026-12-23; `Ingest.HookAnswersFirst`). A daemon killed before that entry is durable counts `downtime` at the run's next event, so the answer waits for the entry too wherever that gap would not show, at a run's first event, its first after a Coverage and its first after a restart, and no Coverage is written while an answered event's entry is still to come. It also waits where it needs the entry, at a session's start, a prompt or a question to the person, under a mode that asks nothing, at a tool's end where the harness does not name its calls before they run, past `Ingest.HookFollowCount` (256) entries still to follow or `Ingest.HookFollowByteCount` (64 MiB) of their payloads, and where the network's Team requires the record or its settings are not known. A PreToolUse waits for the run's entries before it, so no tool changes a file under the scan of the one before; where `ur hook` lets the tool begin first, the run counts `hook_failure`, and the scans still to come read what they find as foreign. An entry that fails after its answer, or whose network has locked meanwhile, is spooled or is a gap, held in memory while the run's file cannot take it and counted at the run's next event, and no Coverage is written while the network is locked. There are two exceptions to the 300 ms: a PreToolUse waits until the daemon holds the paths it names (else their before is unknown, below), and, on a host holding M's presence key, a PermissionRequest (Grok Build: `beforeMCPExecution`) for an O tool waits until the presence prompt ends, at most `Ingest.PresencePromptTimeout` (60 s): the key signed, allow (`decision.behavior: allow`; Grok Build `permission: allow`); the person refused, deny; the bound reached or no prompt available, no decision (Claude Code and Codex exit 0 with no output, the normal flow; Grok Build `permission: ask`), the O call then returning pending for `ur approve`; nothing is signed on a refusal or a timeout. `ur install` writes `timeout: 75` on those hook entries, since Claude Code and Codex default to 600 s and Cursor's hooks, the format Grok Build reads, state only a platform default, and EXT-1 checks that an allow suppresses the harness's own prompt under `permissions.ask`, which Claude Code still evaluates: should a prompt still show, the person sees two and the key alone counts. Events bind to a run by (harness, `session_id`), and an MCP session joins it through the peer pids' ancestry.
 - **Spool.** Capture spools locally, encrypted (1 GiB cap); a locked daemon seals to a spool public key (`crypto/hpke`, rotated at each unlock), so capture continues while locked. On Community the pushes built from it wait in the write queue while the store's holder is unreachable, never evicted (§11.11; [owner decision 816](#od-816)).
 - **A harness while the keychain is closed.** The run files can't be read then, so a harness is told by its process name alone (`HarnessProgramNames`), and one that isn't in the list looks like the person's own program (§5.9).
 - **Redact before seal.** The `urn_`, `ur-authkey-` (with any `#` bundle) and `ur_sk_` formats and PEM private keys become `[REDACTED:<rule>:<8 hex of HMAC(K_r, value)>]`, K_r the member's redaction key, always and with no ask; any other match of the secret rules, a vendored gitleaks rule subset (MIT), JWTs, high-entropy assignments and DESIGN-COMPUTE.md §37.5's additions, each matched in its decoded forms too, becomes that marker once the member chooses to redact it, and until they answer is sealed as written and asked about once, the member's decision kept on their redaction list by the value's keyed hash, never the value, and a value redacted later rewritten in every entry that holds it (16.8; DESIGN-COMPUTE.md §37.5 to §37.9, CO-74, CO-75); a tagged sidecar, which holds no redaction key, redacts every match, as before; under the harness config's `record.redact.pii`, `hash` by default from M3, email addresses and E.164 phone numbers become that marker with rule `pii-email` or `pii-phone`, each a redaction in the run's Coverage, but not in RECORD.md's kinds 54 and 55, the session entries, which keep them as written, the secret rules applying still; `ur harness export` and `ur record export --bodies` hash them in what they write, and disclosure packets carry them as sealed, their confirmations counting them ([owner decision 757](#od-757), which amends [owner decision 452](#od-452)'s PII hashing; DESIGN-COMPUTE.md §24.9); shared writes refuse on a match the member hasn't kept (DESIGN-COMPUTE.md §37.7).

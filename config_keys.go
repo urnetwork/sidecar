@@ -2,7 +2,8 @@
 // §16.6):
 //
 //	KeyRegister  the member's consented, approval-capable device: a key_id no key held before; a presence key
-//	               webauthn-es256 or ecdsa-p256-sha256, a 65-byte SEC 1 point (protos-bridge-presence-gaps #1),
+//	               webauthn-es256 or ecdsa-p256-sha256, a 65-byte SEC 1 point (protos-bridge-presence-gaps #1), or
+//	               webauthn-rs256, an RSA modulus of 2,048 to 4,096 bits (bridge.CheckPresencePublicKey),
 //	               carrying its own signature over the body before field 9 (#3, VerifyPresenceRegistration); an sshsig
 //	               key with no such proof, of a form below; a not_after after the entry's time
 //	KeyRevoke    a consented, approval-capable device of the key's member; a revoked key takes it again as nothing
@@ -35,9 +36,7 @@ package sidecar
 
 import (
 	"bytes"
-	"crypto/ecdsa"
 	"crypto/ed25519"
-	"crypto/elliptic"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -119,13 +118,12 @@ func configCheckKeyRegister(state *ConfigState, statement *configStatement) erro
 	}
 	switch register.GetPurpose() {
 	case bridge.KeyPurpose_KEY_PURPOSE_PRESENCE:
-		switch register.GetAlg() {
-		case bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256, bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256:
-		default:
+		keyAlg, err := presenceSignedKeyAlg(register.GetAlg())
+		if err != nil {
 			return fmt.Errorf("%w: a presence key of algorithm %s", ErrConfigRule, register.GetAlg())
 		}
-		if _, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), register.GetPublicKey()); err != nil {
-			return fmt.Errorf("%w: a presence key's point: %w", ErrConfigRule, err)
+		if err := bridge.CheckPresencePublicKey(keyAlg, register.GetPublicKey()); err != nil {
+			return fmt.Errorf("%w: a presence key's public key: %w", ErrConfigRule, err)
 		}
 		if statement.signed == nil {
 			return fmt.Errorf("%w: a presence key's registration rides no proposal", ErrConfigRule)

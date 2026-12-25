@@ -60,6 +60,7 @@ type MailFindResult struct {
 	Kept bool `json:"-"`
 }
 
+// Whether a search has text to look for and is within the settings' bounds.
 func (self *MailFindSettings) argsValid(args *MailFindArgs) bool {
 	return args != nil && strings.TrimSpace(args.Text) != "" && len(args.Text) <= self.TextMaxByteCount && utf8.ValidString(args.Text) &&
 		len(args.RepoIds) <= self.RepoMaxCount && 0 <= args.SinceMillis
@@ -81,6 +82,7 @@ func (self *MailClient) Find(ctx context.Context, args *MailFindArgs) (*MailFind
 	return self.findHere(ctx, args)
 }
 
+// Searches the member's own mail repos on this device.
 func (self *MailClient) findHere(ctx context.Context, args *MailFindArgs) (*MailFindResult, error) {
 	settings := self.findSettings()
 	ctx, cancel := context.WithTimeout(ctx, settings.Timeout)
