@@ -19,6 +19,8 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// A subagent a connected harness starts is tainted from its start, names the asking session in its file, reads its task
+// between the markers and bills the asker's agent.
 func TestHarnessSubagentStartsTaintedNamingItsAsker(t *testing.T) {
 	ctx := context.Background()
 	router := newHarnessScriptedRouter(t)

@@ -292,10 +292,6 @@ func testHarnessReviewSend(t *testing.T, judge func(receive func(*InferEvent)) e
 		return judge(receive)
 	}}
 	reviewer.task.Task.Request = "Send the release note for version two."
-	if choice == "" {
-		// an earlier delivery passed at the run's second check, so nobody is asked about this one
-		reviewer.budget.checks, reviewer.last = 2, &HarnessReview{Verdict: HarnessReviewVerdict{Pass: true}}
-	}
 	agent.reviewer = reviewer
 	if _, err := agent.workspace.WriteFile("notes.md", []byte("Version one.\n")); err != nil {
 		t.Fatal(err)
@@ -318,6 +314,10 @@ func testHarnessReviewAttended(t *testing.T, choice string) (*harnessAgent, *Har
 		receive(&InferEvent{Kind: InferEventEnd})
 		return nil
 	})
+	if choice == "" {
+		// an earlier delivery passed at the run's second check, so nobody is asked about this one
+		agent.reviewer.budget.checks, agent.reviewer.last = 2, &HarnessReview{Verdict: HarnessReviewVerdict{Pass: true}}
+	}
 	broker := world.harness.UiBroker()
 	defer broker.AttachPerson(agent.run.Id())()
 	asked := make(chan *HarnessUiRequest, 1)

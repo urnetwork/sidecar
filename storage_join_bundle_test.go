@@ -28,6 +28,7 @@ type storageJoinBundleTestClock struct {
 	timers []*storageJoinBundleTestTimer
 }
 
+// One wait of the test's clock: how long, what it runs, and whether it was stopped.
 type storageJoinBundleTestTimer struct {
 	timeout  time.Duration
 	function func()

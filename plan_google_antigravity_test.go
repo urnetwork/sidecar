@@ -40,6 +40,7 @@ type testAntigravityAsk struct {
 	answer chan testAntigravityAnswer
 }
 
+// The person's answer to a prompt, and what kind of act it was given by.
 type testAntigravityAnswer struct {
 	origin sidecar.SidecarActOrigin
 	allow  bool

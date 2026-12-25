@@ -21,6 +21,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -117,14 +118,13 @@ func (self *tlsHttpNotice) accept(w http.ResponseWriter, r *http.Request, view *
 		tlsHttpAnswer(w, http.StatusForbidden)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, int64(self.front.settings.ReturnPathMaxByteCount))
+	r.Body = http.MaxBytesReader(w, r.Body, tlsNoticeFormMaxByteCount(self.front.settings.ReturnPathMaxByteCount))
 	if err := r.ParseForm(); err != nil {
 		tlsHttpAnswer(w, http.StatusBadRequest)
 		return
 	}
 	returnPath := r.PostForm.Get(tlsNoticeReturnField)
-	if returnPath == "" || !strings.HasPrefix(returnPath, "/") || strings.HasPrefix(returnPath, "//") ||
-		strings.HasPrefix(returnPath, "/\\") || tlsHttpFrontPath(returnPath) {
+	if !tlsNoticeReturnPathValid(returnPath, self.front.settings.ReturnPathMaxByteCount) {
 		returnPath = "/"
 	}
 	http.SetCookie(w, &http.Cookie{
@@ -140,6 +140,24 @@ func (self *tlsHttpNotice) accept(w http.ResponseWriter, r *http.Request, view *
 	header.Set("Cache-Control", "no-store")
 	header.Set("Location", returnPath)
 	w.WriteHeader(http.StatusSeeOther)
+}
+
+// The most bytes the notice's form is read to: its one field holding a return path of returnPathMaxByteCount, each byte
+// of which a browser may send as a %XX of three. A bound on the path's own length would refuse the page's form for a
+// long url, and the visitor there could never pass the notice.
+func tlsNoticeFormMaxByteCount(returnPathMaxByteCount int) int64 {
+	return int64(len(tlsNoticeReturnField)) + 1 + 3*int64(returnPathMaxByteCount)
+}
+
+// Whether the notice may send a visitor to returnPath: a path on this origin, no longer than the page writes one, that
+// is not the front's. A browser reads /\ as //, which names a host, and drops tabs and line breaks from a url before it
+// reads it, so a path with a control character, which no request's url holds, could come to the same.
+func tlsNoticeReturnPathValid(returnPath string, maxByteCount int) bool {
+	if maxByteCount < len(returnPath) || !strings.HasPrefix(returnPath, "/") || strings.HasPrefix(returnPath, "//") ||
+		strings.HasPrefix(returnPath, "/\\") || strings.ContainsFunc(returnPath, unicode.IsControl) {
+		return false
+	}
+	return !tlsHttpFrontPath(returnPath)
 }
 
 // The notice's page. {{to}} is the escaped return path.
