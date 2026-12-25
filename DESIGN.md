@@ -1731,7 +1731,7 @@ An enclave is inside its member's TB1 like a cloud agent's VM ([owner decision 4
 | api's tokens and `rev/` objects (§7.8) | RSA-3072 and ML-DSA-65, both of which must verify (D-TEAM-43) | never; DPoP's proof, by the ClientKey, guards only a stolen token; an ID token for an outside relying party is RS256 |
 | Visitor tokens (§13.7) | HS256 only, a compact JWT with HMAC-SHA256 under a fresh 32-byte secret for each endpoint generation (QD-1781, QD-2170). It expires within five minutes and by the end of both the session and the grant. | never |
 | Socket tickets (§9.6) | HMAC-SHA256 under the listener's lease key (D-SOCK-23) | the Ed25519 signature beside it, kept as evidence, which admits nothing |
-| Presence keys (§16.6) | P-256, always beside the deciding device's double signature (D-MCP-43) | that a person was there, never the decision |
+| Presence keys (§16.6) | P-256, or RSA of 2,048 to 4,096 bits where Windows Hello makes no other kind, always beside the deciding device's double signature (D-MCP-43) | that a person was there, never the decision |
 | Published names' certificates, the mail host's, DNSSEC (§12.6, §13.8, §15.5) | ECDSA P-384 | a visitor's or a sender's own session where its software has no ML-KEM, and whatever CA that software trusts |
 | DKIM (§14.6) | RSA-2048 | never |
 | Mail's zero-knowledge proofs (§14.5) | BN254 in the code; SHA-256 with AES-128 or ChaCha12 and no curve once [owner decision 1214](#od-1214)'s proof is built | that a proof is true, so abuse control alone; what it hides stays hidden ([owner decision 821](#od-821)'s answer 8). Never, with the new proof |
@@ -6603,15 +6603,15 @@ A woken device resyncs with its holder, never with api, and api's resets and `ve
 message Signed {
   bytes body = 1; bytes signer_id = 2; bytes key_id = 3; bytes signature = 4;
   WebAuthnEvidence webauthn = 5;   // a presence key's evidence: for Signed's own signature
-                                   //   by a webauthn-es256 key, or, key_id set, §7.9's
+                                   //   by a WebAuthn key, or, key_id set, §7.9's
                                    //   presence countersignature beside an identity key's
   uint32 type = 6;                 // SignedType (§6.11)
   bytes public_key = 7;            // the signing key (below), where a verifier may hold only its hash
 }  // signed bytes: "urnetwork-sidecar-v1/" || purpose || 0x00 || u32be(type) || body
 message WebAuthnEvidence {
-  bytes authenticator_data = 1; bytes client_data_json = 2;   // webauthn-es256 keys only
+  bytes authenticator_data = 1; bytes client_data_json = 2;   // webauthn-es256 and webauthn-rs256 keys only
   bytes key_id = 3;              // countersignature: the presence key's KeyRegister key_id
-  bytes signature = 4;           // countersignature: its DER ECDSA P-256 signature (§16.6)
+  bytes signature = 4;           // countersignature: its signature, as the key's profile has it (§16.6)
   uint32 act_size = 5;           // m, the act's statements: 1 to 65,535
   uint32 act_index = 6;          // this statement's leaf, 0 to m - 1
   repeated bytes act_path = 7;   // its RFC 9162 §2.1.3 inclusion path, at most 16 hashes
@@ -7370,9 +7370,9 @@ RecoveryBind{member_id, xwing_public_key, signing_public_key,          the membe
              reason: routine | lost | compromise} succeeds it          prev_sha256 and the signing key's hash
                                                                        show, the rest sealed as rule bodies
                                                                        are (§17.8)
-KeyRegister{member_id, key_id, alg (webauthn-es256 | ecdsa-p256-sha256 the member's consented, approval-capable
-            | an ssh key's), public_key, attestation,                   device after a device or presence
-            purpose (presence | sshsig), not_after}                     decision, never harness (a first
+KeyRegister{member_id, key_id, alg (webauthn-es256 | webauthn-rs256    the member's consented, approval-capable
+            | ecdsa-p256-sha256 | an ssh key's), public_key,            device after a device or presence
+            attestation, purpose (presence | sshsig), not_after}        decision, never harness (a first
   | KeyRevoke{key_id}                                                    presence key: after a /dev/tty-
                                                                          confirmed command or in ur login),
                                                                          carrying the new key's own presence
@@ -7705,6 +7705,7 @@ enum KeyAlg {
   KEY_ALG_UNSPECIFIED = 0; KEY_ALG_WEBAUTHN_ES256 = 1; KEY_ALG_ECDSA_P256_SHA256 = 2; KEY_ALG_SSH_ED25519 = 3;
   KEY_ALG_SSH_RSA = 4; KEY_ALG_SSH_MLDSA44_ED25519 = 5;   // RSA of 3,072 bits or more; OpenSSH's composite
                                        //   (owner decision 821): sshsig evidence alone
+  KEY_ALG_WEBAUTHN_RS256 = 6;          // webauthn-rs256 (§16.6): a presence key, public_key its RSA modulus
 }
 enum KeyPurpose { KEY_PURPOSE_UNSPECIFIED = 0; KEY_PURPOSE_PRESENCE = 1; KEY_PURPOSE_SSHSIG = 2;
   KEY_PURPOSE_SSH = 3;                 // own SSH key under enclaves (DESIGN-COMPUTE §§11.7, 12.5, QD-1243)
@@ -7938,7 +7939,7 @@ presence    (owner decisions 185, 187; D-TEAM-32) a statement listed in covers, 
             MTH(d_0..d_{m-1}), and the key signs, by its §16.6 profile with UV, the countersigned bytes
             "urnetwork-sidecar-v1/presence-act" || 0x00 || signer_id || u32be(m) || root, "presence-act"
             being no §6.11 purpose; each statement carries key_id, signature (with authenticator_data and
-            client_data_json for webauthn-es256), m, its index and its inclusion path, so it verifies
+            client_data_json for a WebAuthn key), m, its index and its inclusion path, so it verifies
             alone, whichever of the act's statements land and in whatever order
   verify    from its own leaf through its path to the root (RFC 9162 §2.1.3.2), then §16.6's countersign
             check over those bytes, UV set and signCount not compared, the statement's nonce and the replay
@@ -20624,6 +20625,17 @@ webauthn-es256 (COSE -7)  FIDO2 keys and Windows Hello through the platform WebA
                           version, so those of before and after a rotation are both listed. The app reads
                           this table through the sdk and keeps none of its own. Exact match, no subdomain or
                           wildcard; tests use fixture origins in testdata/
+webauthn-rs256 (COSE -257)  Windows Hello on the many computers whose security chip makes no P-256 key for it:
+                          webauthn-es256's rows hold, but for the key and its signature
+  key                     KeyRegister.public_key is the RSA modulus alone, big-endian with no zero in front, 2,048
+                          to 4,096 bits, odd; the exponent is 65537 and is no part of the key, so one key has one
+                          form. The key's row fixes its kind: a key_id registers once, so a key of one kind never
+                          becomes another's, and what a key of one kind signed is refused under a row of any other
+  registration            no attestation, KeyRegister.attestation empty: one that carries any is labelled refused
+  per use                 the signature is RSASSA-PKCS1-v1_5 with SHA-256 over authenticatorData ||
+                          SHA-256(clientDataJSON), as WebAuthn has RS256; no other padding or hash is taken
+  asked for               second, after webauthn-es256, so a computer that makes both keeps the P-256 one (the check
+                          is built, ur's asking for it on Windows is not, 2026-12-24)
 ecdsa-p256-sha256         Secure Enclave keys created with kSecAccessControlUserPresence: the iOS app, and
                           the macOS ur bundle through purego (D-CORE-12); the iOS app's key is also made
                           with kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, under one name for each
@@ -20634,8 +20646,8 @@ ecdsa-p256-sha256         Secure Enclave keys created with kSecAccessControlUser
                           device, and none is asked; its label is presence, as every key's is (owner decision 608)
   per use                 DER ECDSA P-256 over §6.9's signed bytes; presence is the registering device's assertion
 countersign               (§7.9's presence row; owner decisions 185, 187) a key's per-use check over an act's
-                          countersigned bytes in place of §6.9's signed bytes, the webauthn-es256 challenge being
-                          base64url(SHA-256(those bytes)), with UV: webauthn-es256 with UV set, and
+                          countersigned bytes in place of §6.9's signed bytes, a WebAuthn key's challenge being
+                          base64url(SHA-256(those bytes)), with UV: a WebAuthn key with UV set, and
                           ecdsa-p256-sha256 only from a key created with kSecAccessControlUserPresence, used
                           through a fresh LAContext with no reuse duration, so each act asks for biometry or the
                           passcode; signCount is not compared, each statement carrying its own nonce (§7.9's
