@@ -197,6 +197,9 @@ type HeadStopState struct {
 	unwitnessedWake time.Time
 	forks           []*headStopFork
 	revocations     []*headStopRevocation
+	// until when each own device is not summoned for a witness again (takeSummons), over client generations but not a
+	// restart
+	summonsHolds map[Id]time.Time
 	// bumped at each change, so a slower write of an older one never lands over a newer
 	version uint64
 
@@ -221,6 +224,7 @@ func NewHeadStopState(ctx context.Context, env *HeadStopStateEnv) (*HeadStopStat
 		loopMark: NewMonitorValue(headStopLoopMark{}),
 
 		peerIdSeenAt: map[Id]time.Time{},
+		summonsHolds: map[Id]time.Time{},
 	}
 	fresh, err := self.load()
 	if err != nil {

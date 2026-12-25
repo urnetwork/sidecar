@@ -79,8 +79,9 @@ type HeadCheckEnv struct {
 	// §6.4's Bound from M8: POST /sidecar/wake for a silent own app host (SidecarApi.WakeSidecar,
 	// rpc_headcheck_wake.go). Nil summons no one.
 	Wake func(ctx context.Context, sidecarId Id) error
-	// Whether an own pick is an app host, which a wake may summon: never a desktop. Nil names none, so with
-	// no source of it no one is summoned, the closed default.
+	// Whether an own pick may be an app host, which a wake may summon. No row says which device is a phone, so the
+	// product names the member's other devices, and api pushes only to one that holds a wake token, never a desktop.
+	// Nil names none, so with no source of it no one is summoned, the closed default.
 	AppHost func(sidecarId Id) bool
 }
 

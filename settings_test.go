@@ -467,6 +467,8 @@ func TestDefaultProtocolSettingsMatchDesign(t *testing.T) {
 		HeadCheckFetchTimeout:            10 * time.Minute,
 		HeadCheckMaxProofByteCount:       1024 * 1024,
 		HeadCheckUnwitnessedInterval:     10 * time.Minute,
+		HeadCheckWakeAge:                 12 * time.Hour,
+		HeadCheckWakeInterval:            4 * time.Hour,
 		WakeInterval:                     1 * time.Hour,
 		SyncRefetchInterval:              1 * time.Hour,
 		// §6.5's StreamOpen budget (QD-702: protocol limits are settings)
