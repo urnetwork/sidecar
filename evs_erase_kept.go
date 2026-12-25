@@ -8,7 +8,8 @@
 //	         writer) or a read of the repo's erasure ref verified it (EvsRepo.ReadErasures)
 //	due      as an import lowers the repo's pins (evs_imported.go), and before any falls, each ERASE past the version of
 //	         the erasure ref the export held moves to erasures-due/<repo_id>/. A repo the import holds no erasure ref of
-//	         has all of them due
+//	         has all of them due. The store in use numbers its ERASEs anew, so an ERASE that still waits from an earlier
+//	         import may have the number of another that falls due: each keeps a file of its own, and both go
 //	again    then StorageImportResidual.Reapply sends them to the store in use, oldest first, before the read that met
 //	         the import returns; each is destroyed again, or found gone. What fails, for a holder that is away, is tried
 //	         again at a read of the repo ImportedAgainInterval later, until all went. A device that is no repo admin
@@ -20,6 +21,8 @@
 package sidecar
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -57,6 +60,20 @@ func evsErasureFileName(directory string, repoId Id, version uint64) string {
 	return fmt.Sprintf("%s%s/%020d", directory, repoId, version)
 }
 
+// The file of another ERASE of a version that waits already, of an earlier import's store: the count-th beside it.
+func evsErasureFileNameBeside(name string, count int) string {
+	if count == 0 {
+		return name
+	}
+	return fmt.Sprintf("%s-%d", name, count)
+}
+
+// One held ERASE's file.
+type evsErasureFile struct {
+	name    string
+	version uint64
+}
+
 // The keep row. What cannot be kept is logged: the ERASE itself stands.
 func holdEvsErasures(client *EvsClient, repoId Id, erasures []*EvsErasure) {
 	if client.pins == nil || len(erasures) == 0 {
@@ -73,13 +90,13 @@ func (self *EvsPinStore) holdErasures(repoId Id, erasures []*EvsErasure) error {
 	defer self.erasureLock.Unlock()
 	held := self.repoIdHeldErasures[repoId]
 	if held == nil {
-		versions, err := self.erasureVersions(evsHeldErasureDirectory, repoId)
+		files, err := self.erasureFiles(evsHeldErasureDirectory, repoId)
 		if err != nil {
 			return err
 		}
 		held = map[uint64]bool{}
-		for _, version := range versions {
-			held[version] = true
+		for _, file := range files {
+			held[file.version] = true
 		}
 		self.repoIdHeldErasures[repoId] = held
 	}
@@ -105,34 +122,42 @@ func (self *EvsPinStore) holdErasures(repoId Id, erasures []*EvsErasure) error {
 	return nil
 }
 
-// The versions held in directory, oldest first.
-func (self *EvsPinStore) erasureVersions(directory string, repoId Id) ([]uint64, error) {
+// The files held in directory, the oldest version first.
+func (self *EvsPinStore) erasureFiles(directory string, repoId Id) ([]evsErasureFile, error) {
 	prefix := directory + repoId.String() + "/"
 	entries, err := self.store.List(prefix)
 	if err != nil {
 		return nil, err
 	}
-	versions := []uint64{}
+	files := []evsErasureFile{}
 	for _, entry := range entries {
-		version, err := strconv.ParseUint(strings.TrimPrefix(entry.Name, prefix), 10, 64)
+		number, _, _ := strings.Cut(strings.TrimPrefix(entry.Name, prefix), "-")
+		version, err := strconv.ParseUint(number, 10, 64)
 		if err != nil {
 			continue
 		}
-		versions = append(versions, version)
+		files = append(files, evsErasureFile{name: entry.Name, version: version})
 	}
-	slices.Sort(versions)
-	return versions, nil
+	slices.SortFunc(files, func(a evsErasureFile, b evsErasureFile) int {
+		return cmp.Or(cmp.Compare(a.version, b.version), cmp.Compare(a.name, b.name))
+	})
+	return files, nil
 }
 
 // The ERASEs held in directory, oldest first.
 func (self *EvsPinStore) erasures(directory string, repoId Id) ([]*EvsErasure, error) {
-	versions, err := self.erasureVersions(directory, repoId)
+	files, err := self.erasureFiles(directory, repoId)
 	if err != nil {
 		return nil, err
 	}
+	return self.erasuresOf(files)
+}
+
+// The ERASEs files hold, in their order.
+func (self *EvsPinStore) erasuresOf(files []evsErasureFile) ([]*EvsErasure, error) {
 	erasures := []*EvsErasure{}
-	for _, version := range versions {
-		data, err := self.readFile(evsErasureFileName(directory, repoId, version))
+	for _, file := range files {
+		data, err := self.readFile(file.name)
 		if err != nil {
 			return nil, err
 		}
@@ -140,7 +165,7 @@ func (self *EvsPinStore) erasures(directory string, repoId Id) ([]*EvsErasure, e
 		if err := json.Unmarshal(data, one); err != nil {
 			return nil, fmt.Errorf("%w: a held erasure does not parse", ErrSidecarStoreFailed)
 		}
-		erasure := &EvsErasure{Version: version, ErasureId: one.ErasureId, Complete: one.Complete, Completion: one.Completion, Note: one.Note}
+		erasure := &EvsErasure{Version: file.version, ErasureId: one.ErasureId, Complete: one.Complete, Completion: one.Completion, Note: one.Note}
 		for _, key := range one.Keys {
 			erasure.Keys = append(erasure.Keys, &EvsErasedKey{SlotId: key.SlotId, KeyIndex: key.KeyIndex})
 		}
@@ -165,7 +190,7 @@ func dueEvsErasures(client *EvsClient, repoId Id, version uint64) error {
 		if err != nil {
 			return err
 		}
-		if err := pins.writeFile(evsErasureFileName(evsDueErasureDirectory, repoId, erasure.Version), data); err != nil {
+		if err := pins.writeDueErasure(repoId, erasure.Version, data); err != nil {
 			return err
 		}
 		if err := pins.store.Remove(name); err != nil {
@@ -176,6 +201,24 @@ func dueEvsErasures(client *EvsClient, repoId Id, version uint64) error {
 	delete(pins.repoIdHeldErasures, repoId)
 	delete(pins.repoIdDueErasures, repoId)
 	return nil
+}
+
+// Writes one due ERASE's file, data, beside any that waits under its version from an earlier import. One moved before a
+// stop part way is the same file again.
+func (self *EvsPinStore) writeDueErasure(repoId Id, version uint64, data []byte) error {
+	first := evsErasureFileName(evsDueErasureDirectory, repoId, version)
+	for count := 0; ; count += 1 {
+		name := evsErasureFileNameBeside(first, count)
+		waiting, err := self.readFile(name)
+		switch {
+		case errors.Is(err, ErrSidecarStoreAbsent):
+			return self.writeFile(name, data)
+		case err != nil:
+			return err
+		case bytes.Equal(waiting, data):
+			return nil
+		}
+	}
 }
 
 // The again row: false where nothing is due, another read sends them, or it is too soon.
@@ -213,9 +256,13 @@ func reapplyEvsErasures(ctx context.Context, client *EvsClient, repoId Id) {
 
 // Sends every due ERASE again and lets it go. True once none is left.
 func (self *EvsClient) reapplyErasures(ctx context.Context, repoId Id) (bool, error) {
-	erasures, err := self.pins.erasures(evsDueErasureDirectory, repoId)
-	if err != nil || len(erasures) == 0 {
+	files, err := self.pins.erasureFiles(evsDueErasureDirectory, repoId)
+	if err != nil || len(files) == 0 {
 		return err == nil, err
+	}
+	erasures, err := self.pins.erasuresOf(files)
+	if err != nil {
+		return false, err
 	}
 	state, err := self.verifier.config()
 	if err != nil {
@@ -231,8 +278,8 @@ func (self *EvsClient) reapplyErasures(ctx context.Context, repoId Id) (bool, er
 	if err != nil {
 		return false, err
 	}
-	for _, erasure := range erasures {
-		if err := self.pins.store.Remove(evsErasureFileName(evsDueErasureDirectory, repoId, erasure.Version)); err != nil {
+	for _, file := range files {
+		if err := self.pins.store.Remove(file.name); err != nil {
 			return false, err
 		}
 	}

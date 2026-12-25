@@ -98,3 +98,44 @@ func TestEvsErasuresKeptGoWithTheRepo(t *testing.T) {
 		}
 	}
 }
+
+// A second older import while the ERASEs of the first still wait: the store in use numbers its ERASEs anew, so each
+// import has a version 1 of its own, and both ERASEs go to the store, neither in the other's place. One moved again
+// after a stop part way is the same one, and goes once.
+func TestEvsASecondImportKeepsTheErasuresThatStillWait(t *testing.T) {
+	check := newEvsImportedTestCase(t)
+	world := check.world
+	client := check.device(t, newEvsTestStore(t)).client
+	pins := client.pins
+	erasure := func(name string, index uint16) *EvsErasure {
+		return &EvsErasure{
+			Version: 1, ErasureId: evsTestId(name), Keys: []*EvsErasedKey{{SlotId: evsTestId("slot"), KeyIndex: index}}, Complete: true,
+		}
+	}
+	for index, name := range []string{"before the first import", "between the imports", "between the imports"} {
+		if err := pins.holdErasures(world.repoId, []*EvsErasure{erasure(name, uint16(min(index, 1)))}); err != nil {
+			t.Fatal(err)
+		}
+		if err := dueEvsErasures(client, world.repoId, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	due, err := pins.erasures(evsDueErasureDirectory, world.repoId)
+	if err != nil || len(due) != 2 {
+		t.Fatalf("%d erasures wait after two imports: %v", len(due), err)
+	}
+	for index, waiting := range due {
+		if len(waiting.Keys) != 1 || waiting.Keys[0].KeyIndex != uint16(index) {
+			t.Errorf("the erasure that waits at %d: %+v", index, waiting)
+		}
+	}
+	if held, err := pins.erasures(evsHeldErasureDirectory, world.repoId); err != nil || len(held) != 0 {
+		t.Errorf("%d erasures are held after they fell due: %v", len(held), err)
+	}
+	if err := pins.Forget(world.repoId); err != nil {
+		t.Fatal(err)
+	}
+	if left, err := pins.erasures(evsDueErasureDirectory, world.repoId); err != nil || len(left) != 0 {
+		t.Errorf("%d erasures of a repo that is gone wait: %v", len(left), err)
+	}
+}
