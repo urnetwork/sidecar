@@ -6,6 +6,8 @@ import (
 	"errors"
 	"testing"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -142,6 +144,11 @@ func TestEvsRepoMigrationTransitionsTakeOnlyTheirEdges(t *testing.T) {
 	moved := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVED, "m1", protocol.EvsStoreMode_EVS_STORE_NETWORK)
 	arriving := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_ARRIVING, "m2", 0)
 	wholeArriving := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING, "m1", 0)
+	registering := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING, "m1", 0)
+	registering.MigrationGroupForms, registering.MigrationWitnessRevision = make([]byte, GkmWholeFormsInventoryByteCount), 1
+	registering.MigrationWitnessUpdate = make([]byte, EvsWholeWitnessUpdateByteCount)
+	sealed := proto.CloneOf(registering)
+	sealed.State, sealed.MigrationWitnessUpdate = protocol.EvsRepoState_EVS_REPO_WHOLE_SEALED, nil
 	cases := []struct {
 		prior, next *protocol.EvsRepoObject
 		ok          bool
@@ -164,6 +171,10 @@ func TestEvsRepoMigrationTransitionsTakeOnlyTheirEdges(t *testing.T) {
 		{prior: moved, next: evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVED, "m1", protocol.EvsStoreMode_EVS_STORE_ISLAND)},
 		// a whole arrival is given back by its own migration alone, naming the store that keeps the repo
 		{prior: wholeArriving, next: moved, ok: true},
+		// what a registration that was cut off has still to write goes with the copy, and holds up every other end
+		{prior: registering, next: moved, ok: true},
+		{prior: registering, next: sealed},
+		{prior: sealed, next: moved},
 		{prior: wholeArriving, next: evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVED, "m3", protocol.EvsStoreMode_EVS_STORE_ISLAND)},
 		{prior: wholeArriving, next: evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVED, "m1", 0)},
 		{prior: arriving, next: evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVED, "m2", protocol.EvsStoreMode_EVS_STORE_ISLAND)},

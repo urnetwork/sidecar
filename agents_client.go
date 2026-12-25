@@ -134,6 +134,8 @@ type AgentsClient struct {
 	outboxUndropped map[string]bool
 	// Has runOutbox flush: a message was left in the outbox, or the device can reach its repos now.
 	outboxWake chan struct{}
+	// Has runOutbox end its wait: another message landed, so the device reaches its stores again.
+	outboxAnswered chan struct{}
 	// Has runRetire make a pass (agents_retire.go).
 	retireWake chan struct{}
 }
@@ -157,7 +159,7 @@ func NewAgentsClient(args *AgentsClientArgs) (*AgentsClient, error) {
 	client := &AgentsClient{args: args, settings: settings, clock: clock, alarmedPushIds: map[Id]bool{},
 		unread: map[agentsUnreadKey]*agentsUnread{}, teamInboxToken: make(chan struct{}, 1), parentCardsToken: make(chan struct{}, 1),
 		outboxLanding: map[AgentMessageId]int{}, outboxUndropped: map[string]bool{}, outboxWake: make(chan struct{}, 1),
-		retireWake: make(chan struct{}, 1)}
+		outboxAnswered: make(chan struct{}, 1), retireWake: make(chan struct{}, 1)}
 	client.parentCards = newAgentCardsKept(client)
 	return client, nil
 }

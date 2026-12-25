@@ -13,7 +13,8 @@
 //	          still, writes into the same directory, only what it lacks: an object
 //	          whose file has the snapshot's size and SHA-256 is kept, any other written again whole, and a name the
 //	          new snapshot lacks removed first, a killed write's leavings among them, so no stale object stays. A
-//	          folder that cannot remove (StorageFolderRemover) gets a new directory each run
+//	          folder that cannot remove (StorageFolderRemover) gets a new directory each run, and so does one whose
+//	          unfinished export somebody exported into since, whose files are not this export's to remove
 //	no seal   nothing is sealed again: whoever holds the export sees what §11.5 says a hosted server sees, and the
 //	          members' RecoveryWraps travel in it as the store holds them
 //	streams   every object is copied a chunk of CopyByteCount at a time, the snapshot is read a page at a time, and the
@@ -143,7 +144,12 @@ func ExportStorage(ctx context.Context, args *StorageExportArgs) (*StorageExport
 		chunk:     make([]byte, settings.CopyByteCount),
 	}
 	if resumed {
-		if err := run.removeStale(); err != nil {
+		err := run.removeStale()
+		if errors.Is(err, errStorageExportHoldsAnother) {
+			exportId, err = storageExportNew(args.Folder, resumeName)
+			run.directory, run.progress.ExportId = StorageExportDirectoryName(networkId, exportId), exportId
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -218,22 +224,28 @@ func storageFolderWrite(folder StorageFolder, name string, content []byte) error
 // The export to write: the unfinished one the folder's file resumeName names, resumed, else a new one, which that file
 // names from here on where the folder can remove what a resume must.
 func storageExportBegin(folder StorageFolder, networkId Id, resumeName string) (exportId Id, resumed bool, err error) {
-	_, removes := folder.(StorageFolderRemover)
-	if removes {
+	if _, removes := folder.(StorageFolderRemover); removes {
 		exportId, resumed, err = storageExportUnfinished(folder, networkId, resumeName)
 		if err != nil || resumed {
 			return exportId, resumed, err
 		}
 	}
+	exportId, err = storageExportNew(folder, resumeName)
+	return exportId, false, err
+}
+
+// A new export's id, which the folder's file resumeName names where the folder can remove what a resume must.
+func storageExportNew(folder StorageFolder, resumeName string) (Id, error) {
+	var exportId Id
 	if _, err := rand.Read(exportId[:]); err != nil {
-		return Id{}, false, err
+		return Id{}, err
 	}
-	if removes {
+	if _, removes := folder.(StorageFolderRemover); removes {
 		if err := storageFolderWrite(folder, resumeName, []byte(exportId.String()+"\n")); err != nil {
-			return Id{}, false, err
+			return Id{}, err
 		}
 	}
-	return exportId, false, nil
+	return exportId, nil
 }
 
 // The unfinished export the folder's resume file names, false for none.
@@ -400,8 +412,12 @@ func (self *storageExportRun) write(name string, object *StorageObject) error {
 // Ends a pass over the folder once it has gathered its names.
 var errStorageExportStalePage = errors.New("storage export: a page of stale names")
 
+// The unfinished export's directory holds an export of its own, which is no leaving of this one's.
+var errStorageExportHoldsAnother = errors.New("storage export: another export stands in the unfinished one's directory")
+
 // Removes every file of the export's directory the snapshot has no object for: one a killed earlier run wrote of a key
 // since gone, or left half written. The list and the manifest stay. StaleCount names a pass, until a pass finds none.
+// errStorageExportHoldsAnother where another export stands there, none of whose files is removed.
 func (self *storageExportRun) removeStale() error {
 	remover, ok := self.args.Folder.(StorageFolderRemover)
 	if !ok {
@@ -415,6 +431,9 @@ func (self *storageExportRun) removeStale() error {
 			}
 			if name == self.directory+"/"+StorageExportListName || name == self.directory+"/"+StorageExportManifestName {
 				return nil
+			}
+			if strings.HasPrefix(name, self.directory+"/"+StorageExportDirectoryPrefix) {
+				return errStorageExportHoldsAnother
 			}
 			if key, ok := storageExportObjectKey(self.directory, name); ok && EvsStoreObjectExportable(key) {
 				object, err := self.args.Source.Stat(self.ctx, key)

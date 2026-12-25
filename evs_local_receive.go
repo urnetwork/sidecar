@@ -94,10 +94,12 @@ type EvsGitReceiver struct {
 	// a client generation began since the queue's last round, whose next round releases the holds offline left
 	// (reconnected)
 	reconnectDue bool
-	// the refs whose restart steps did not end, as on a full disk, each with the last update the restart found: a round
-	// from recoverAt on tries them again (recoverOwed)
-	recoverThrough map[Id]uint64
-	recoverAt      time.Time
+	// the refs whose restart steps did not end, as on a full disk, each with what the restart found: a round from
+	// recoverAt on tries them again (recoverOwed)
+	recoverRefs map[Id]*evsGitRestart
+	recoverAt   time.Time
+	// when the restart began, until the refs that had a journal are listed; 0 then
+	restartMs int64
 	// why the last try failed, which is logged once
 	recoverSaid string
 	// the refs that had a journal at the restart, until the conflict branches that had none are queued; nil then
@@ -111,7 +113,7 @@ func newEvsGitReceiver(mounts *EvsMounts, mount *EvsLocalRepo) *EvsGitReceiver {
 	self := &EvsGitReceiver{
 		mounts: mounts, mount: mount, client: mounts.client, repo: mounts.client.Repo(mount.RepoId), engine: mount.sync,
 		settings: mounts.client.settings, clock: mounts.client.clock, queueDue: map[Id]time.Time{},
-		queueWakeup: make(chan struct{}, 1), queuedAt: map[Id]time.Time{}, recoverThrough: map[Id]uint64{},
+		queueWakeup: make(chan struct{}, 1), queuedAt: map[Id]time.Time{}, recoverRefs: map[Id]*evsGitRestart{},
 	}
 	mount.sync.setQueueWake(func(refId Id) { self.queue(refId, 0) })
 	return self
@@ -1099,7 +1101,7 @@ func (self *EvsGitReceiver) queueRound(ctx context.Context) time.Time {
 		}
 	}
 	if due, _ := self.recoverDue(); due {
-		if err := self.recoverOwed(ctx); err != nil && ctx.Err() == nil && self.recoverSaidNew(err) {
+		if err := self.recoverOwed(ctx, false); err != nil && ctx.Err() == nil && self.recoverSaidNew(err) {
 			self.client.log.Warningf("[evs]the restart of repo %s, trying again every %s: %v", self.mount.RepoId, self.settings.QueueRetryInterval, err)
 		}
 	}
@@ -1111,7 +1113,12 @@ func (self *EvsGitReceiver) queueRound(ctx context.Context) time.Time {
 		if err := self.publishQueued(ctx, refId); err != nil && ctx.Err() == nil {
 			self.client.log.Warningf("[evs]the queue of repo %s ref %s: %v", self.mount.RepoId, refId, err)
 			// tried again at the interval; a final refusal, and no enrolled client, hold instead (publishQueued)
-			self.queue(refId, self.settings.QueueInterval)
+			delay := self.settings.QueueInterval
+			if refusal, ok := EvsErrorOf(err); ok && evsLocalNoRoom(refusal) {
+				// each try seals and sends the whole push, and room takes somebody to make it
+				delay = self.settings.QueueRetryInterval
+			}
+			self.queue(refId, delay)
 		}
 	}
 	return next
@@ -1499,10 +1506,12 @@ func (self *EvsGitReceiver) publishPrefix(ctx context.Context, refId Id, first *
 	}
 	if evsError, ok := EvsErrorOf(err); ok {
 		switch {
+		case first != nil && evsError.RefusesNothing() && !evsError.storeFull():
+			return errors.Join(err, self.takeBack(ctx, refId, last))
 		case evsLocalNoRoom(evsError):
 			if first != nil {
 				// the device's own write queue waits on it, and sends what makes room meanwhile (evs_queue_deliver.go)
-				return err
+				return errors.Join(err, self.takeBack(ctx, refId, last))
 			}
 			// asked again by itself, but not every QueueInterval: each time seals and sends the whole push again
 			self.client.log.Warningf("[evs]the queue of repo %s ref %s waits for room: %v", self.mount.RepoId, refId, err)
@@ -1531,6 +1540,28 @@ func (self *EvsGitReceiver) publishPrefix(ctx context.Context, refId Id, first *
 		return self.hold(ctx, refId, evsOneLine(err.Error()), heldTip)
 	}
 	return err
+}
+
+// Takes back the linked push that carried the updates through last and that evs refused for now: each send of it was
+// answered (EvsErrorOf), so it lands nowhere (I-EVS-3), and its updates wait as LOCAL again. Left SENT they would be
+// asked of the history until the statement's bound and JournalResolveMargin have passed, and the push would not go though
+// the store takes it, nor would the write queue hear that it waits for room.
+func (self *EvsGitReceiver) takeBack(ctx context.Context, refId Id, last *EvsJournalUpdate) error {
+	return self.withApply(ctx, refId, func() error {
+		journal, err := self.engine.state.journal(refId)
+		if err != nil {
+			return err
+		}
+		for _, update := range journal.Updates {
+			if update.State == EvsJournalSent && update.Seq <= last.Seq {
+				update.State = EvsJournalLocal
+			}
+		}
+		journal.Attempts = slices.DeleteFunc(journal.Attempts, func(attempt *EvsJournalAttempt) bool {
+			return attempt.Through == last.Seq
+		})
+		return self.engine.state.writeJournal(refId, journal)
+	})
 }
 
 // Holds an owned ref's queue on a final refusal: `ur status` shows the code, and the queue waits for the local ref to
@@ -1669,44 +1700,82 @@ func (self *EvsGitReceiver) release(ctx context.Context, held func(journal *EvsJ
 	return released, nil
 }
 
+// What a restart found in one ref's journal, on which alone its steps act: a later update is a live receive's.
+type evsGitRestart struct {
+	// when each update came, by its seq, for a journal emptied meanwhile numbers its updates from the first again; nil
+	// where the journal did not read
+	receivedMs map[uint64]int64
+	// when the restart began
+	startedMs int64
+}
+
+// Whether update stood in the journal at the restart.
+func (self *evsGitRestart) found(update *EvsJournalUpdate) bool {
+	if self.receivedMs == nil {
+		return update.ReceivedMs < self.startedMs
+	}
+	receivedMs, ok := self.receivedMs[update.Seq]
+	return ok && receivedMs == update.ReceivedMs
+}
+
 // The restart's receive steps (see the file header's restart row), the sync engine's own having run. A ref whose steps
 // fail holds back no other: the error joins those of each, and the queue's rounds try them again each
-// QueueRetryInterval, on the updates that stood here alone, since a later one is a live receive's.
+// QueueRetryInterval.
 func (self *EvsGitReceiver) Start(ctx context.Context) error {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.restartMs = self.clock.Now().UnixMilli()
+	}()
+	return self.recoverOwed(ctx, true)
+}
+
+// Lists the refs with a journal for the restart that began at startedMs. Only as it starts is each journal what the
+// restart left: later a live receive may have come first, and an update's time says which it is.
+func (self *EvsGitReceiver) findRestart(startedMs int64, starting bool) error {
 	refIds, err := self.engine.state.journalRefIds()
 	if err != nil {
 		return err
 	}
-	failures := []error{}
-	through, restartRefIds := map[Id]uint64{}, map[Id]bool{}
+	found, restartRefIds := map[Id]*evsGitRestart{}, map[Id]bool{}
 	for _, refId := range refIds {
-		restartRefIds[refId] = true
-		journal, err := self.engine.state.journal(refId)
-		if err != nil {
-			failures = append(failures, err)
+		restart := &evsGitRestart{startedMs: startedMs}
+		found[refId], restartRefIds[refId] = restart, true
+		if !starting {
 			continue
 		}
-		through[refId] = journal.NextSeq
-		for _, update := range journal.Updates {
-			through[refId] = max(through[refId], update.Seq)
+		// one that does not read is read again at each try of its steps, which say so
+		if journal, err := self.engine.state.journal(refId); err == nil {
+			restart.receivedMs = map[uint64]int64{}
+			for _, update := range journal.Updates {
+				restart.receivedMs[update.Seq] = update.ReceivedMs
+			}
 		}
 	}
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		self.recoverThrough, self.restartRefIds = through, restartRefIds
-	}()
-	return errors.Join(append(failures, self.recoverOwed(ctx))...)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.recoverRefs, self.restartRefIds, self.restartMs = found, restartRefIds, 0
+	return nil
 }
 
-// Tries the restart's steps on each ref that still needs them, then on the conflict branches a crash left unqueued. What
-// fails is tried again after QueueRetryInterval.
-func (self *EvsGitReceiver) recoverOwed(ctx context.Context) error {
-	through, restartRefIds := func() (map[Id]uint64, map[Id]bool) {
+// Tries the restart's steps on each ref that still needs them, then on the conflict branches a crash left unqueued;
+// starting for the restart's own try. What fails is tried again after QueueRetryInterval.
+func (self *EvsGitReceiver) recoverOwed(ctx context.Context, starting bool) error {
+	startedMs := func() int64 {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.recoverAt = self.clock.Now().Add(self.settings.QueueRetryInterval)
-		return maps.Clone(self.recoverThrough), self.restartRefIds
+		return self.restartMs
+	}()
+	if startedMs != 0 {
+		if err := self.findRestart(startedMs, starting); err != nil {
+			return err
+		}
+	}
+	restarts, restartRefIds := func() (map[Id]*evsGitRestart, map[Id]bool) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return maps.Clone(self.recoverRefs), self.restartRefIds
 	}()
 	ctx, _ = self.client.http.withQueueEndpoint(ctx)
 	source, err := self.client.gitJournalSource(ctx)
@@ -1714,17 +1783,17 @@ func (self *EvsGitReceiver) recoverOwed(ctx context.Context) error {
 		return err
 	}
 	failures := []error{}
-	refIds := slices.Collect(maps.Keys(through))
+	refIds := slices.Collect(maps.Keys(restarts))
 	slices.SortFunc(refIds, func(a Id, b Id) int { return bytes.Compare(a[:], b[:]) })
 	for _, refId := range refIds {
-		if err := self.recoverRef(ctx, refId, source, through[refId]); err != nil {
+		if err := self.recoverRef(ctx, refId, source, restarts[refId]); err != nil {
 			failures = append(failures, fmt.Errorf("ref %s: %w", refId, err))
 			continue
 		}
 		func() {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
-			delete(self.recoverThrough, refId)
+			delete(self.recoverRefs, refId)
 		}()
 	}
 	// with a source, a conflict branch without a journal has no authenticated remote origin after a restart
@@ -1745,7 +1814,7 @@ func (self *EvsGitReceiver) recoverOwed(ctx context.Context) error {
 func (self *EvsGitReceiver) recoverDue() (bool, time.Time) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if len(self.recoverThrough) == 0 && self.restartRefIds == nil {
+	if len(self.recoverRefs) == 0 && self.restartRefIds == nil && self.restartMs == 0 {
 		return false, time.Time{}
 	}
 	return !self.clock.Now().Before(self.recoverAt), self.recoverAt
@@ -1760,9 +1829,9 @@ func (self *EvsGitReceiver) recoverSaidNew(err error) bool {
 	return self.recoverSaid != said
 }
 
-// One ref's steps of a restart, on its updates up to through. A journal of another store than the one in use is left to
+// One ref's steps of a restart, on the updates it found. A journal of another store than the one in use is left to
 // the queue, which holds it.
-func (self *EvsGitReceiver) recoverRef(ctx context.Context, refId Id, source *evsCacheStoreRef, through uint64) error {
+func (self *EvsGitReceiver) recoverRef(ctx context.Context, refId Id, source *evsCacheStoreRef, restart *evsGitRestart) error {
 	if err := self.recoverGitTransfer(ctx, refId, source); err != nil {
 		if errors.Is(err, errEvsQueueStoreChanged) {
 			self.queue(refId, 0)
@@ -1789,7 +1858,7 @@ func (self *EvsGitReceiver) recoverRef(ctx context.Context, refId Id, source *ev
 		_, owned := EvsOwnedRefOwner(journal.RefName)
 		changed := false
 		for _, update := range slices.Clone(journal.Updates) {
-			if through < update.Seq {
+			if !restart.found(update) {
 				// a live receive's, which its own steps end
 				continue
 			}
