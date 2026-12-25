@@ -187,30 +187,40 @@ type GitUnsupportedError struct {
 	Supported []string
 	// What does the job instead, "" for nothing to say.
 	Hint string
+	// The tool that answers: "" for git, "jj" for ur jj (jj_args.go).
+	tool string
 }
 
 // The answer, one line, and the hint on its own.
 func (self *GitUnsupportedError) Error() string {
+	tool, phrase := "git", gitUnsupportedPhrase
+	if self.tool != "" {
+		tool, phrase = self.tool, "not supported by ur "+self.tool+"; supported: "
+	}
 	what := ""
 	switch {
 	case self.Command == "" && self.Flag == "":
-		what = "git: a command is needed, which is "
+		what = tool + ": a command is needed, which is "
 	case self.Command == "":
-		what = fmt.Sprintf("git: '%s' is ", self.Flag)
+		what = fmt.Sprintf("%s: '%s' is ", tool, self.Flag)
 	case self.Flag == "":
-		what = fmt.Sprintf("git: '%s' is ", self.Command)
+		what = fmt.Sprintf("%s: '%s' is ", tool, self.Command)
 	default:
-		what = fmt.Sprintf("git %s: '%s' is ", self.Command, self.Flag)
+		what = fmt.Sprintf("%s %s: '%s' is ", tool, self.Command, self.Flag)
 	}
-	text := what + gitUnsupportedPhrase + strings.Join(self.Supported, "; ")
+	text := what + phrase + strings.Join(self.Supported, "; ")
 	if self.Hint != "" {
 		text += "\nhint: " + self.Hint
 	}
 	return text
 }
 
-// The exit status the answer carries: git's for a command it does not know (1), its parse-options' for a flag (129).
+// The exit status the answer carries: git's for a command it does not know (1), its parse-options' for a flag (129),
+// jj's for either (2).
 func (self *GitUnsupportedError) ExitCode() int {
+	if self.tool != "" {
+		return 2
+	}
 	if self.Flag == "" {
 		return 1
 	}
