@@ -65,6 +65,10 @@ func (self *testUrAgentsDaemon) register(daemon *sidecar.Daemon) {
 				{Thread: "11", Seq: 2, Kind: "reply", From: "fix", Trust: "untrusted", To: "me", Body: testUrAgentsUntrusted},
 			}}}}, nil
 		}},
+		{Name: sidecar.DaemonMethodAgentsRevoke, Confirm: true, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			record(sidecar.DaemonMethodAgentsRevoke, call)
+			return &sidecar.DaemonAgentsRevokeReply{Agent: "fix", AgentId: "33"}, nil
+		}},
 	}
 	for _, method := range methods {
 		if err := daemon.RegisterMethod(method); err != nil {
@@ -222,5 +226,33 @@ func TestAgentsInboxPrintsSafeText(t *testing.T) {
 	}
 	if !slices.ContainsFunc(fake.calls, func(call testUrAgentsCall) bool { return call.method == sidecar.DaemonMethodAgentsInbox }) {
 		t.Fatal("no inbox call")
+	}
+}
+
+// ur agents revoke asks on the terminal first, sends a yes confirmed, and nothing on a no or with no terminal.
+func TestAgentsRevokeAsksFirst(t *testing.T) {
+	fake, cli, stdout, stderr := testUrAgentsWorld(t, true)
+	tty := &testTty{lines: []string{"n"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	if code := testUrRun(cli, "agents", "revoke", "fix"); code == urExitOk || len(fake.callsOf(sidecar.DaemonMethodAgentsRevoke)) != 0 {
+		t.Fatalf("a no: exit %d, %+v", code, fake.calls)
+	}
+	cli.openTty = func() (urTty, error) { return nil, errUrNoTty }
+	if code := testUrRun(cli, "agents", "revoke", "fix"); code == urExitOk || len(fake.callsOf(sidecar.DaemonMethodAgentsRevoke)) != 0 {
+		t.Fatalf("no terminal: exit %d, %+v", code, fake.calls)
+	}
+	tty = &testTty{lines: []string{"y"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	if code := testUrRun(cli, "agents", "revoke", "fix"); code != urExitOk {
+		t.Fatalf("a yes: exit %d: %s", code, stderr.String())
+	}
+	calls := fake.callsOf(sidecar.DaemonMethodAgentsRevoke)
+	if len(calls) != 1 || !calls[0].confirmed || !strings.Contains(string(calls[0].params), `"agent":"fix"`) ||
+		!strings.Contains(stdout.String(), "ended the registration of fix on this device") {
+		t.Fatalf("the revocation: %+v, printed %q", calls, stdout.String())
+	}
+	// the word alone is no task to search for
+	if code := testUrRun(cli, "agents", "revoke"); code != urExitUsage || len(fake.callsOf(sidecar.DaemonMethodSearchAgents)) != 0 {
+		t.Fatalf("ur agents revoke alone: exit %d, %+v", code, fake.calls)
 	}
 }
