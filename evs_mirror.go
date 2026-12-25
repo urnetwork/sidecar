@@ -781,7 +781,7 @@ func (self *evsMirrorRun) mirrorVersion(
 	mirror := self.mirror
 	push := statement.Statement.Push
 	refId := head.RefId
-	if err := mirror.store.Put(EvsMirrorStatementKey(refId, statement.Version), bytes.NewReader(statement.Statement.Bytes)); err != nil {
+	if err := self.putStatement(refId, statement); err != nil {
 		return false, false, err
 	}
 	self.result.VersionCount += 1
@@ -835,6 +835,33 @@ func (self *evsMirrorRun) mirrorVersion(
 		}
 	}
 	return segmentsWhole && slotsWhole && mapWhole, records, nil
+}
+
+// Puts a walked version's statement. A sync that found the version's objects missing left its statement and did not raise
+// the ref, and an import may have taken that version since: the store in use has another there, which takes its place.
+// With no import another statement is the conflict it is.
+func (self *evsMirrorRun) putStatement(refId Id, statement *EvsVerifiedStatement) error {
+	mirror := self.mirror
+	key := EvsMirrorStatementKey(refId, statement.Version)
+	put := func() error { return mirror.store.Put(key, bytes.NewReader(statement.Statement.Bytes)) }
+	conflict := put()
+	if !errors.Is(conflict, ErrEvsMirrorConflict) {
+		return conflict
+	}
+	if _, _, imported, err := mirror.client.pins.importedErasures(mirror.repoId); err != nil {
+		return err
+	} else if !imported {
+		return conflict
+	}
+	if held, ok, err := mirror.store.Ref(refId); err != nil {
+		return err
+	} else if ok && statement.Version <= held.Version {
+		return conflict
+	}
+	if err := mirror.store.Remove(key); err != nil {
+		return err
+	}
+	return put()
 }
 
 // Asks gkm for a generation's key, which its keychain keeps as the RK ladder; the mirror keeps no key itself.

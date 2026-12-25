@@ -464,3 +464,39 @@ func TestEvsMirrorTellsAnImportsHistoryWhateverTheClockSaid(t *testing.T) {
 	version, chain = check.world.head()
 	check.mirrored(t, mirror, version, chain)
 }
+
+// A sync that found a version's objects missing keeps the version's statement, and an import then takes the version: the
+// one the store in use has there takes its place, and the mirror goes on.
+func TestEvsMirrorTakesAnotherVersionWhereAnImportTookOneHeldInPart(t *testing.T) {
+	check := newEvsImportedTestCase(t)
+	world := check.world
+	check.export = world.snapshot()
+	check.version, check.chain = world.head()
+	device := check.device(t, newEvsTestStore(t))
+	mirror, sync := check.mirror(t, device)
+	sync()
+	world.push(&evsTestChange{path: "c.txt", content: []byte("c after the export"), segment: true})
+	world.missingObjects = true
+	if result := sync(); result.MissingCount == 0 {
+		t.Fatalf("a version whose segment is not served: %+v", result)
+	}
+	check.mirrored(t, mirror, check.version, check.chain)
+	world.missingObjects = false
+	if _, _, err := evsTestRead(t, device, world, "c.txt"); err != nil {
+		t.Fatal(err)
+	}
+	check.bringBack(t, check.admin)
+	world.pushLabel = " in the new store"
+	world.push(&evsTestChange{path: "a.txt", content: []byte("a in the new store")})
+	if _, _, err := evsTestRead(t, device, world, "a.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if result := sync(); len(result.LowerRefIds) != 0 || result.MissingCount != 0 {
+		t.Fatalf("a sync past the import: %+v", result)
+	}
+	version, chain := world.head()
+	check.mirrored(t, mirror, version, chain)
+	if held, err := mirror.Check(t.Context()); err != nil || len(held.Failures) != 0 {
+		t.Errorf("what the mirror holds: %+v %v", held, err)
+	}
+}
