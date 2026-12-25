@@ -526,7 +526,7 @@ type recordReadLog struct {
 	// the reader's stateLock guards the rest
 	// With an index, pins holds only the local head used by program views.
 	pinIndex *recordPinIndex
-	// how many syncs of this log have begun to read its streams, and which of them last read them all
+	// how many syncs of this log have begun, and which of them last read all its streams
 	syncCount      uint64
 	readSyncNumber uint64
 	pins           *recordPins
@@ -743,6 +743,14 @@ func (self *RecordReader) syncLogThen(ctx context.Context, logId Id, payloads *r
 		return err
 	}
 	defer log.syncLock.Unlock()
+	// Before anything of this sync is read: a caller that asks once the rights or the store it reads with changed comes
+	// after this number, and so takes no answer read with those from before.
+	number := func() uint64 {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		log.syncCount += 1
+		return log.syncCount
+	}()
 	if payloads != nil {
 		log.payloads = payloads
 		defer func() { log.payloads = nil }()
@@ -782,12 +790,6 @@ func (self *RecordReader) syncLogThen(ctx context.Context, logId Id, payloads *r
 		return nil
 	}
 	streams := self.streams()
-	number := func() uint64 {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		log.syncCount += 1
-		return log.syncCount
-	}()
 	heads, err := streams.Streams(ctx, logId)
 	if err != nil {
 		return err

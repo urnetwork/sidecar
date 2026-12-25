@@ -207,3 +207,36 @@ func TestRecordSyncsAskedTogetherReadTheLogOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A sync judges what it reads by the rights it finds as it begins. A caller that asks once those have changed reads for
+// itself, though the sync from before ends whole while it waits.
+func TestRecordSyncAskedAfterTheRightsChangedReadsForItself(t *testing.T) {
+	world, reader, record, streams := newTestCountedReader(t)
+	logId := world.auth.logId
+	asks, answers := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	record.Bind(streams, func() RecordAuthView {
+		once.Do(func() {
+			asks <- struct{}{}
+			<-answers
+		})
+		return world.auth
+	})
+	synced := make(chan error, 2)
+	go func() { synced <- reader.Sync(t.Context(), logId) }()
+	<-asks
+	changed := *world.auth
+	record.Bind(streams, func() RecordAuthView { return &changed })
+	waits := make(chan struct{})
+	go func() { synced <- reader.Sync(&testSyncWaitContext{Context: t.Context(), waits: waits}, logId) }()
+	<-waits
+	close(answers)
+	for range 2 {
+		if err := <-synced; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if streams.listed != 2 {
+		t.Fatalf("the log's streams were listed %d times, want once by the rights before and once by those after", streams.listed)
+	}
+}
