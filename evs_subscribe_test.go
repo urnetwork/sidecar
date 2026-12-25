@@ -1073,6 +1073,10 @@ type evsTestFollowingTransport struct {
 
 func (self *evsTestFollowingTransport) followsStore() bool { return self.follows }
 
+func (self *evsTestFollowingTransport) leftHints() (StorageHintSource, <-chan struct{}) {
+	return nil, nil
+}
+
 func (self *evsTestFollowingTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	if self.refuses == protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED || request.URL.Path != "/evs/v1/subscriptions" {
 		return self.RoundTripper.RoundTrip(request)
@@ -1108,6 +1112,10 @@ func TestEvsSubscriptionOutwaitsItsReposMoveUp(t *testing.T) {
 		subscription, err := repo.Subscribe(ctx, args)
 		if err != nil {
 			t.Fatalf("a subscription in a repo to come, refused %v: %v", code, err)
+		}
+		// what was written before the lease that the store left took is read soon after
+		if request := subscriber.syncs[world.repoId]; request == nil || !request.fresh || request.dueAt.IsZero() {
+			t.Fatalf("a subscription in a repo to come, refused %v, has no read queued: %+v", code, request)
 		}
 		for range 12 {
 			test.clock.advance(test.client.settings.SubscribeRetryMaxWait)

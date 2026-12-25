@@ -15,6 +15,10 @@
 //	keys     a key group's call goes where its repo is, which the hosted evs says before each one until it serves the repo:
 //	         gkm's own answers do not tell. The hosted gkm refuses a group whose repo is not there as it refuses one of no
 //	         right (403), answers an arriving repo from the keys that came so far, and the holder's gkm names no move
+//	hints    a push to a repo still at the holder is hinted by the holder alone. Its hints stream stays open from here
+//	         until the move is over (evs_holder_hints.go), and a lease that the hosted store refuses for a repo to come goes
+//	         to the holder as well, at each of its tries up to SubscribeRetryMaxWait apart. The holder refuses it once the
+//	         repo moved, and the hosted store takes it soon after
 //	asks     the holder's migrations go on being listed and driven from here (storage_migrate_jobs.go), and the storage join's
 //	         pass asks for them on its own, HolderRetryInterval apart and doubling to HolderRetryMaxInterval while the holder
 //	         is away, so the bar follows the move and shows its end with no act of the person's
@@ -74,6 +78,8 @@ type storageFollow struct {
 	retry time.Duration
 	// since when it has given no answer, zero after one
 	silentSince time.Time
+	// closed and dropped as this device begins or ends to follow a move, made at the first ask; nil while nothing waits
+	changed chan struct{}
 	// whether the hosted evs serves this device a repo, where the move's end is read from the hosted store
 	serves func(sidecar *Sidecar, ctx context.Context, repoId Id) (bool, error)
 }
@@ -135,11 +141,34 @@ func (self *storageFollowTransport) followsStore() bool {
 	return followed
 }
 
+// See storageFollowingTransport.
+func (self *storageFollowTransport) leftHints() (StorageHintSource, <-chan struct{}) {
+	sidecar := self.sidecar.Value()
+	if sidecar == nil {
+		return nil, nil
+	}
+	// taken before the record is read, so an end between the two is not missed
+	changed := sidecar.storageFollow().changes()
+	store, followed := sidecar.storeFollowed()
+	if !followed {
+		return nil, changed
+	}
+	handle := sidecar.StoreHandle(store)
+	if handle.Err() != nil {
+		return nil, changed
+	}
+	source, _ := handle.Evs().Transport.(StorageHintSource)
+	return source, changed
+}
+
 // What an evs route on a repo begins with, and a key of storageFollow's behind for a repo's keys.
 const (
 	storageFollowedRepoPath = "/evs/v1/repos/"
 	storageFollowedKeysPath = "/gkm/repos/"
 )
+
+// The evs route of a client's leases, whose body names the repo.
+const storageFollowedLeasesPath = "/evs/v1/subscriptions"
 
 // The repo an evs call is on, as its path names it, "" for a call that is the hosted store's alone: one on none, and one
 // that places a repo there.
@@ -273,12 +302,39 @@ func (self *storageFollowTransport) keysRoundTrip(sidecar *Sidecar, store Storag
 	return refused, nil
 }
 
+// See the file header's hints row: a lease, or the end of one, in a repo that the hosted store does not hold yet goes to the
+// old holder as well. The answer stays the hosted store's, so the caller goes on asking until the repo came.
+func (self *storageFollowTransport) leaseRoundTrip(sidecar *Sidecar, store StorageStoreRef, request *http.Request) (*http.Response, error) {
+	response, err := self.hosted.RoundTrip(request)
+	if err != nil || request.Method == http.MethodGet ||
+		response.StatusCode != http.StatusNotFound && response.StatusCode != http.StatusConflict {
+		return response, err
+	}
+	// read whole, so that it stands whatever the holder takes of the call's time
+	if _, err := self.refusal(response); err != nil {
+		response.Body.Close()
+		return nil, err
+	}
+	absent, err := self.absent(response, storageRefHosted(sidecar.currentStoreRef()))
+	if err != nil {
+		response.Body.Close()
+		return nil, err
+	}
+	if absent {
+		if left, err := self.askLeft(sidecar, store, request); err == nil {
+			left.Body.Close()
+		}
+	}
+	return response, nil
+}
+
 // See the file header's reads row. A request whose body cannot be sent again goes to the hosted store alone.
 func (self *storageFollowTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	sidecar := self.sidecar.Value()
 	key := storageFollowedCall(request.Method, request.URL.Path)
 	keysRepoId, keys := gkmCallRepo(request.Context())
-	if sidecar == nil || key == "" && !keys || request.Body != nil && request.GetBody == nil {
+	leases := strings.HasSuffix(request.URL.Path, storageFollowedLeasesPath)
+	if sidecar == nil || key == "" && !keys && !leases || request.Body != nil && request.GetBody == nil {
 		return self.hosted.RoundTrip(request)
 	}
 	store, followed := sidecar.storeFollowed()
@@ -287,6 +343,9 @@ func (self *storageFollowTransport) RoundTrip(request *http.Request) (*http.Resp
 	}
 	if keys {
 		return self.keysRoundTrip(sidecar, store, keysRepoId, request)
+	}
+	if leases {
+		return self.leaseRoundTrip(sidecar, store, request)
 	}
 	follow := sidecar.storageFollow()
 	repoId, err := ParseId(strings.TrimPrefix(key, storageFollowedRepoPath))
@@ -436,9 +495,28 @@ func (self *storageFollow) beginAgain() {
 	defer self.stateLock.Unlock()
 	self.behind, self.landed = map[string]bool{}, map[Id]bool{}
 	self.retry, self.silentSince = 0, time.Time{}
+	self.changeWithLock()
 }
 
 var _ storageStoreFollower = (*storageFollow)(nil)
+
+// Closes as this device begins or ends to follow a move.
+func (self *storageFollow) changes() <-chan struct{} {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.changed == nil {
+		self.changed = make(chan struct{})
+	}
+	return self.changed
+}
+
+// Tells those that wait on changes. Under stateLock.
+func (self *storageFollow) changeWithLock() {
+	if self.changed != nil {
+		close(self.changed)
+		self.changed = nil
+	}
+}
 
 // Whether the old holder answered for key last.
 func (self *storageFollow) asksFirst(store StorageStoreRef, key string) bool {
@@ -607,6 +685,7 @@ func (self *Sidecar) endStoreFollowed(store StorageStoreRef, done *SidecarMigrat
 	follow.followWithLock(store)
 	follow.held, follow.done = nil, done
 	follow.behind, follow.landed = map[string]bool{}, map[Id]bool{}
+	follow.changeWithLock()
 	follow.stateLock.Unlock()
 	self.storeTracker().closeStoresLeft()
 	self.storageFollowMoved()
