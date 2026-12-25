@@ -468,7 +468,7 @@ func (self *storageMigrationRun) wholeStep(ctx context.Context, repo *SidecarMig
 // Whether err leaves a whole move to be tried again where it stands: a store that did not answer, or one stopped
 // between two states the next run settles.
 func storageMigrateWholeRetryable(err error) bool {
-	return errors.Is(err, errStorageMigrateRetryPending) || storageMigrateRetryableRepoError(err)
+	return errors.Is(err, errStorageMigrateRetryPending) || StoreUnanswered(err)
 }
 
 // Records a whole move of proposal's source pending: every repo, in §19.10's order, after the log and the config. A

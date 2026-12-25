@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"time"
 
@@ -43,6 +44,14 @@ func (self *ScrubShareForTest) Step(ctx context.Context) (time.Duration, error) 
 // One pass, as after a change of the list alone.
 func (self *ScrubShareForTest) StepLocal(ctx context.Context) (time.Duration, error) {
 	return self.share.step(ctx)
+}
+
+// Which scan of the vault's history this device made last, 0 for none: another number is another scan.
+func (self *ScrubShareForTest) ScanForTest() uintptr {
+	if self.share.rewrite == nil {
+		return 0
+	}
+	return reflect.ValueOf(self.share.rewrite.placed).Pointer()
 }
 
 // The scan of the vault that follows a rule update (scrub_review.go), over the bodies this device holds, with encoded

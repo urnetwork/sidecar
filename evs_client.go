@@ -33,6 +33,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -344,6 +345,7 @@ func NewEvsClient(args *EvsClientArgs) (*EvsClient, error) {
 			forgetServiceToken: args.ForgetServiceToken,
 			settings:           args.Settings,
 			clock:              clock,
+			fetches:            runtime.GOOS == "js",
 		},
 		pins:           sharedEvsClientPinStore(args.Store, args.Settings),
 		hintedVersions: map[evsRefKey]uint64{},
@@ -381,8 +383,12 @@ func (self *EvsClient) SetStoreEndpoint(endpoint StorageEndpoint) error {
 	if err := checkServiceUrl("EvsUrl", endpoint.Url, "http", "https"); err != nil {
 		return err
 	}
+	held := self.http.currentEndpoint().peerAuthenticated
 	self.http.setEndpoint(endpoint)
 	self.pins.forgetImportAsked()
+	if held && !endpoint.PeerAuthenticated {
+		self.subscriber.leaseAgain()
+	}
 	return nil
 }
 
@@ -677,8 +683,6 @@ func (self *EvsClient) placeFiledRepo(ctx context.Context, repoId Id) error {
 // apart until ExchangeScopeWaitTimeout has passed since the first, the last try at its end (QD-1226).
 func (self *EvsRepo) callFreshAdmin(ctx context.Context, call *evsCall, lagging func(err error) bool) error {
 	clock, settings := self.client.clock, self.client.settings
-	// one wait covers each of them, not one a try beside it
-	call.callerWaits = lagging
 	// the end of the scope's wait, zero while nothing refused it
 	var scopeWaitEnd time.Time
 	for {
