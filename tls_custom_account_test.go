@@ -564,3 +564,36 @@ func TestTlsCustomKeyChangeReadsTheRowUnderItsClaim(t *testing.T) {
 		t.Errorf("%v, the lock held %t", err, world.api.held)
 	}
 }
+
+// Two of an admin's desktops made the domain's account at once, and the one the row does not name wrote the repo's file
+// last. The other puts its own back at its next pass, so every orderer reads the key again, but not while the CA does
+// not answer, nor over the keys of an account that is alive.
+func TestTlsCustomAccountKeyFileIsPutBackOverALostCreations(t *testing.T) {
+	ctx := context.Background()
+	world := newTlsCustomAccountWorld(t)
+	world.orderer.deps.Repos = tlsCustomOwnRepos{}
+	if _, err := world.create(); err != nil {
+		t.Fatal(err)
+	}
+	made := slices.Clone(world.keys.files[world.repoId])
+	der, thumbprint := tlsCustomAccountTestKey(t)
+	uri := "https://ca.example/acct/other"
+	world.ca.accounts[uri] = thumbprint
+	world.put(t, &TlsCustomKeyFile{Format: tlsCustomKeyFileFormat, Domain: tlsCustomAccountTestDomain, Ca: "letsencrypt", AccountUri: uri, KeySeq: 1, Key: der})
+	other := slices.Clone(world.keys.files[world.repoId])
+	pass := func(want []byte, when string) {
+		t.Helper()
+		if _, err := world.orderer.RunOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(world.keys.files[world.repoId], want) {
+			t.Errorf("%s: the repo holds another file", when)
+		}
+	}
+	pass(other, "the other account alive")
+	world.ca.accounts[uri] = nil
+	world.ca.outage = context.DeadlineExceeded
+	pass(other, "no answer from the CA")
+	world.ca.outage = nil
+	pass(made, "the other account ended")
+}

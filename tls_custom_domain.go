@@ -530,18 +530,24 @@ func (self *TlsCustomDomainOrderer) wait(ctx context.Context, timeout time.Durat
 // against the row (17.2.3); the local copy is replaced after each read that passes.
 func (self *TlsCustomDomainOrderer) accountKey(ctx context.Context, account *TlsCustomAccount) (*TlsCustomKeyFile, *ecdsa.PrivateKey, uint64, error) {
 	candidates := [][]byte{}
+	// the file of the repo the row names, where that is another account's
+	var other *TlsCustomKeyFile
 	for _, repoId := range []Id{account.KeyRepoId, account.NextKeyRepoId} {
 		if repoId == (Id{}) {
 			continue
 		}
 		if data, err := self.deps.Keys.ReadKeyFile(ctx, repoId, account.Domain); err == nil {
 			candidates = append(candidates, data)
+			if file, err := ParseTlsCustomKeyFile(data, account.Domain); err == nil && repoId == account.KeyRepoId && file.AccountUri != "" && file.AccountUri != account.AccountUri {
+				other = file
+			}
 		}
 	}
+	repoCount := len(candidates)
 	if local := self.deps.Keys.LocalKeyFile(account.Domain); local != nil {
 		candidates = append(candidates, local)
 	}
-	for _, data := range candidates {
+	for index, data := range candidates {
 		file, err := ParseTlsCustomKeyFile(data, account.Domain)
 		if err != nil {
 			continue
@@ -568,9 +574,33 @@ func (self *TlsCustomDomainOrderer) accountKey(ctx context.Context, account *Tls
 			file, keySeq, data = numbered, numbered.KeySeq, mustMarshalTlsCustomKeyFile(numbered)
 		}
 		self.deps.Keys.SetLocalKeyFile(account.Domain, data)
+		if other != nil && repoCount <= index {
+			self.restoreKeyFile(ctx, account, other, key, data)
+		}
 		return file, key, keySeq, nil
 	}
 	return nil, nil, 0, ErrTlsCustomKeyUnavailable
+}
+
+// Puts data, this desktop's copy of account's key file whose key is key, back in the repo the row names, where other
+// stands in its place: two of an admin's desktops that create the domain's account at once write one path, and the one
+// whose account the row does not name may write last, which leaves every other desktop without the key. Only this user's
+// own repo is written, and only once the CA answers that key is account's and that other's keys are no account's, so the
+// server's word alone replaces no key. What fails is tried again at the next read.
+func (self *TlsCustomDomainOrderer) restoreKeyFile(ctx context.Context, account *TlsCustomAccount, other *TlsCustomKeyFile, key *ecdsa.PrivateKey, data []byte) {
+	if self.deps.Repos == nil {
+		return
+	}
+	if targetRepoId, _, err := self.deps.Repos.RollTarget(ctx, account.KeyRepoId); err != nil || targetRepoId != account.KeyRepoId {
+		return
+	}
+	if err := self.deps.Acme.Account(ctx, key, account.AccountUri); err != nil {
+		return
+	}
+	if live, err := self.liveKeyOf(ctx, other); live != nil || err != nil {
+		return
+	}
+	self.deps.Keys.WriteKeyFile(ctx, account.KeyRepoId, account.Domain, data)
 }
 
 // The challenge path this desktop has for row: TLS-ALPN-01 when its host is ready and this desktop holds port 443's
