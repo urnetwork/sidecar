@@ -169,6 +169,8 @@ func (self *testCloudEnclaveDaemonWorld) rebuild(t *testing.T) {
 	wizard.enclaveDisclosure = func(ctx context.Context, id string) (*ComputeDisclosureVerdict, error) {
 		return &ComputeDisclosureVerdict{Id: id, Asks: true, Version: 1, Covered: true, Acknowledged: 1, Scope: ComputeDisclosureScopePerson}, nil
 	}
+	// this world's Sidecar has no config state, from which the network's tiers are read
+	wizard.enclaveTier = func(context.Context, string, string) (ModelTier, error) { return ModelTierEnterprise, nil }
 	self.wizard = wizard
 }
 

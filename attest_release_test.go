@@ -56,7 +56,7 @@ func TestComputeReleaseSignatureRefusesAnotherKey(t *testing.T) {
 	sums, signature := testAttestVector(t, "SHA256SUMS"), testAttestVector(t, "SHA256SUMS.operator.sig")
 	testComputeReleaseWantRefused(t, VerifyComputeReleaseSignature(sums, signature, []ssh.PublicKey{other.PublicKey()}), errComputeReleaseKey)
 
-	certificate := &ssh.Certificate{Key: other.PublicKey(), Serial: 1, CertType: ssh.UserCert, KeyId: "test", ValidBefore: ssh.CertTimeInfinity}
+	certificate := &ssh.Certificate{Key: other.PublicKey(), Serial: 1, CertType: ssh.UserCert, KeyId: "test", ValidPrincipals: []string{"test"}, ValidBefore: ssh.CertTimeInfinity}
 	if err := certificate.SignCert(testAttestRandom("certificate"), operator); err != nil {
 		t.Fatal(err)
 	}
