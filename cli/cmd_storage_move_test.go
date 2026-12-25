@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -87,6 +88,25 @@ func TestUrStorageMoveOffersThenStopsAtThePayment(t *testing.T) {
 	}
 }
 
+// The person may take longer at the computer's own prompt than a call takes.
+func TestUrStorageMoveWaitsForThePersonAtThePrompt(t *testing.T) {
+	scene := newTestUrMigrationScene()
+	asks, done := scene.move(sidecar.SidecarMigrationRunning, false, ""), scene.move(sidecar.SidecarMigrationDone, false, "")
+	asks.Stage = string(sidecar.StorageMoveStageAsk)
+	const callTimeout = time.Second
+	migrations := &testUrMigrations{
+		lists:    [][]*sidecar.DaemonStorageMigration{{asks}},
+		acts:     []*sidecar.DaemonStorageMigrateReply{{Migration: done}},
+		afterAct: func(call *testUrStorageCall) { time.Sleep(2 * callTimeout) },
+	}
+	daemon := startTestMigrationsDaemon(t, migrations)
+	cli, stdout, _, stderr := newTestMigrateUrCli(daemon.socketPath, "y")
+	cli.settings.CallTimeout = callTimeout
+	if code := cli.main(t.Context(), []string{"ur", "storage", "migrate"}); code != urExitOk || !strings.Contains(stdout.String(), "done: ") {
+		t.Errorf("exit %d: %q, %q", code, stdout, stderr)
+	}
+}
+
 // A paid plan's files follow by themselves, so nobody is asked to pay on the way. The offer names each device that follows
 // and each that the yes gives full access.
 func TestUrStorageMoveOfAPaidPlan(t *testing.T) {
@@ -115,11 +135,11 @@ func TestUrStorageMoveOfAPaidPlan(t *testing.T) {
 		"  Your mail, sessions and files follow right after. You can use everything meanwhile.\n",
 		"  " + urStorageMoveInAppWords + "\n",
 		"  10 GB of storage with URnetwork is included in your plan.\n  What's above that is paid from your credit: less than $0.01 a month.\n",
-		"  What's on nas follows as soon as URnetwork is open there.",
+		"  What's on nas follows once you open URnetwork there and agree.",
 		"  sam-tablet gets full access: it can then read all your mail, sessions and files. To take that back, you remove the device. Paired on 2027-01-15T08:00:00Z.\n",
 		"  Another admin has to approve it too.\n",
 		"can't be restored once it has changed over: plans.md, old notes. Restore now",
-		"Some of it couldn't be read or compared and stays on this computer (1 MiB).\nConnect these again: calendar\nYour devices:\n  this computer: moved\n  nas: starts when URnetwork is open there\n",
+		"Some of it couldn't be read or compared and stays on this computer (1 MiB).\nConnect these again: calendar\nYour devices:\n  this computer: moved\n  nas: starts once you agree there\n",
 	} {
 		if strings.Count(out, want) != 1 {
 			t.Errorf("%q isn't there once:\n%s", want, out)
@@ -274,6 +294,49 @@ func TestUrStorageMoveAsksWhatOnlyThePersonKnows(t *testing.T) {
 		if !slices.Equal(methods, test.methods) || !strings.Contains(out, test.says) || strings.Count(asked, "[") != test.asked {
 			t.Errorf("%v: acts %v, asked %q, said:\n%s", test.answers, methods, asked, out)
 		}
+	}
+}
+
+// The person's second device brings in what it stores after their own yes on it, once they read what of it is lost. Status
+// says that it waits for that, and there is nothing to pause before it.
+func TestUrStorageMoveAsksOnTheSecondDevice(t *testing.T) {
+	scene := newTestUrMigrationScene()
+	asks := scene.move(sidecar.SidecarMigrationRunning, false, "")
+	asks.Stage, asks.TrashNames, asks.ReconnectNames = string(sidecar.StorageMoveStageAsk), []string{"old\nnotes"}, []string{"calendar"}
+	asks.Devices = []*sidecar.StorageMoveDevice{{This: true, State: sidecar.StorageMoveDeviceWaiting}, {Name: "sam-phone", State: sidecar.StorageMoveDeviceMoving, ByteCount: 1 << 20}}
+	files, done := scene.move(sidecar.SidecarMigrationRunning, true, ""), scene.move(sidecar.SidecarMigrationDone, false, "")
+	for _, test := range []struct {
+		answer string
+		says   string
+		acts   int
+	}{{answer: "n", says: "stopped; nothing on this computer moved, and it works as before\n"}, {answer: "", says: "stopped; nothing"}, {answer: "y", says: "done: ", acts: 1}} {
+		migrations := &testUrMigrations{
+			lists: [][]*sidecar.DaemonStorageMigration{{asks}, {files}, {done}},
+			acts:  []*sidecar.DaemonStorageMigrateReply{{Migration: files}},
+		}
+		out, asked := testUrMove(t, startTestMigrationsDaemon(t, migrations), test.answer)
+		acts := migrations.actsTaken()
+		if !strings.HasPrefix(out, "What's on this computer (3 MiB) then joins what's already with URnetwork") || strings.Count(out, "changed over: old notes. Restore now") != 1 ||
+			!strings.Contains(out, "\nConnect these again afterwards: calendar\n"+urStorageMoveRunsWords+"\n") || !strings.Contains(out, test.says) ||
+			asked != "Move this computer's storage to URnetwork too? [y/N] " || len(acts) != test.acts {
+			t.Errorf("%q: %d acts, asked %q, said:\n%s", test.answer, len(acts), asked, out)
+		}
+		for _, act := range acts {
+			if act.method != sidecar.DaemonMethodStorageApproveSecond || !act.confirmed || testUrParams(t, act)["migration"] != scene.migrationId.String() {
+				t.Errorf("act %+v", act)
+			}
+		}
+	}
+
+	migrations := &testUrMigrations{lists: [][]*sidecar.DaemonStorageMigration{{asks}}, status: testUrStorageIsland()}
+	daemon := startTestMigrationsDaemon(t, migrations)
+	cli, stdout, _, stderr := newTestMigrateUrCli(daemon.socketPath)
+	if code := cli.main(t.Context(), []string{"ur", "storage", "status"}); code != urExitOk || !strings.Contains(stdout.String(), "move:       "+urStorageMoveAskWords+"\n") || !strings.Contains(stdout.String(), "  this computer: starts once you agree here\n") {
+		t.Errorf("status, exit %d %q:\n%s", code, stderr, stdout)
+	}
+	cli, stdout, _, stderr = newTestMigrateUrCli(daemon.socketPath)
+	if code := cli.main(t.Context(), []string{"ur", "storage", "migrate", "pause"}); code != urExitOk || stdout.String() != "no migration is moving\n" || len(migrations.actsTaken()) != 0 {
+		t.Errorf("pause, exit %d: %q %q", code, stdout, stderr)
 	}
 }
 

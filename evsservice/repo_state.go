@@ -170,7 +170,8 @@ func decideActivate(groupReady func() (bool, error), at time.Time) repoDecide {
 //
 //	to moving   active to moving{migrationId}; moving under it done; moving under another, or moved, refused
 //	to moved    moving under it to moved{migrationId, movedTo}; moved under it done; active refused 409 BUSY, since the
-//	            completion follows the cut-over, never skips it
+//	            completion follows the cut-over, never skips it. At the destination an arrival under it that never
+//	            opened is given up (takeBackArrival)
 //	to active   moving under it back to active (the abort); active done; moved refused MOVED, the completion final
 //
 // A state no migration moves (keying, deleted, shredding, shredded, arriving) answers its own refusal: a deleted repo
@@ -203,6 +204,10 @@ func decideMove(migrationId sidecar.Id, to protocol.EvsRepoState, movedTo protoc
 				next.State = protocol.EvsRepoState_EVS_REPO_MOVED
 				next.MovedTo = movedTo
 				return next, nil
+			case evsRepoHiddenCopy(state) && sameMigration:
+				return takeBackArrival(object, movedTo, at), nil
+			case evsRepoHiddenCopy(state):
+				return nil, otherMigration()
 			case state == protocol.EvsRepoState_EVS_REPO_MOVED && sameMigration:
 				return nil, nil
 			case state == protocol.EvsRepoState_EVS_REPO_MOVING:
@@ -229,21 +234,57 @@ func decideMove(migrationId sidecar.Id, to protocol.EvsRepoState, movedTo protoc
 	}
 }
 
+// Whether a repo is the hidden copy of an ordinary or a whole move, which nobody but its migration reads. A copy that is
+// merged from another log has rules of its own.
+func evsRepoHiddenCopy(state protocol.EvsRepoState) bool {
+	return state == protocol.EvsRepoState_EVS_REPO_ARRIVING || sidecar.EvsRepoWholeArrival(state)
+}
+
+// The tombstone of a hidden copy that never opened and never will: the repo stays where it was, at movedTo. The copy isn't
+// whole, so its frees count as begun from the first moment, and the repo arrives again only once they ended.
+func takeBackArrival(object *protocol.EvsRepoObject, movedTo protocol.EvsStoreMode, at time.Time) *protocol.EvsRepoObject {
+	next := cloneEvsRepoObject(object)
+	if sidecar.EvsRepoWholeArrival(object.GetState()) {
+		next.MigrationGroupForms = nil
+		next.MigrationWitnessRevision = 0
+		next.MigrationWitnessUpdate = nil
+		next.MovedGkmFloor = 0
+	}
+	next.State = protocol.EvsRepoState_EVS_REPO_MOVED
+	next.MovedTo = movedTo
+	next.MovedFrees = protocol.EvsMovedFrees_EVS_MOVED_FREES_BEGUN
+	next.StateMs = at.UnixMilli()
+	return next
+}
+
+// The reconciler's decision for a hidden copy whose repo the log deletes before it opened: it is given up, and the
+// deletion runs where the repo is.
+func decideTakeBackDeleted(at time.Time) repoDecide {
+	return func(read *EvsRepoRead) (*protocol.EvsRepoObject, error) {
+		if !evsRepoHiddenCopy(read.Object.GetState()) {
+			return nil, nil
+		}
+		return takeBackArrival(read.Object, protocol.EvsStoreMode_EVS_STORE_ISLAND, at), nil
+	}
+}
+
 // What a return is told to wait while the frees delete the history it left. No hold keeps them from their end (held.go).
 const evsReturnRetryAfter = time.Minute
 
 // A move back up's decision (QD-1559; place.go): a moved tombstone under another migration turns arriving under
 // migrationId; arriving under it done; one whose frees have begun and not ended waits, 429 BUSY; anything else refused
-// 409 REPO_PLACED, a placed repo this store already holds.
-func decideArriveAgain(migrationId sidecar.Id, at time.Time) repoDecide {
+// 409 REPO_PLACED, a placed repo this store already holds. A whole arrival begins in an empty place: it waits for the end
+// of the frees, begun or not, and is refused where the tombstone keeps a generation floor.
+func decideArriveAgain(migrationId sidecar.Id, whole bool, at time.Time) repoDecide {
 	return func(read *EvsRepoRead) (*protocol.EvsRepoObject, error) {
 		object := read.Object
 		sameMigration := bytes.Equal(object.GetMigrationId(), migrationId.Bytes())
 		switch {
-		case object.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING && sameMigration:
+		case evsRepoArrives(object.GetState(), whole) && sameMigration:
 			return nil, nil
-		case object.GetState() == protocol.EvsRepoState_EVS_REPO_MOVED && !sameMigration:
-			if object.GetMovedFrees() == protocol.EvsMovedFrees_EVS_MOVED_FREES_BEGUN {
+		case object.GetState() == protocol.EvsRepoState_EVS_REPO_MOVED && !sameMigration && !(whole && object.GetMovedGkmFloor() != 0):
+			frees := object.GetMovedFrees()
+			if frees == protocol.EvsMovedFrees_EVS_MOVED_FREES_BEGUN || whole && frees != protocol.EvsMovedFrees_EVS_MOVED_FREES_DONE {
 				refusal := newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_BUSY, "the copy that moved away is still being removed")
 				refusal.RetryAfter = evsReturnRetryAfter
 				return nil, refusal
@@ -251,6 +292,9 @@ func decideArriveAgain(migrationId sidecar.Id, at time.Time) repoDecide {
 			next := cloneEvsRepoObject(object)
 			next.MovedFrees = protocol.EvsMovedFrees_EVS_MOVED_FREES_UNSPECIFIED
 			next.State = protocol.EvsRepoState_EVS_REPO_ARRIVING
+			if whole {
+				next.State = protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING
+			}
 			next.MigrationId = migrationId.Bytes()
 			next.MovedTo = protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED
 			next.MigrationSourceCut = nil
@@ -259,6 +303,14 @@ func decideArriveAgain(migrationId sidecar.Id, at time.Time) repoDecide {
 		}
 		return nil, newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED, "repo/ %s is no tombstone to arrive in", object.GetState())
 	}
+}
+
+// Whether state is an arrival of the kind that whole says.
+func evsRepoArrives(state protocol.EvsRepoState, whole bool) bool {
+	if whole {
+		return sidecar.EvsRepoWholeArrival(state)
+	}
+	return state == protocol.EvsRepoState_EVS_REPO_ARRIVING
 }
 
 // The frees' own writes of a moved repo (shred.go): how far they have come, under the migration they run for. Refused

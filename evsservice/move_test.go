@@ -621,6 +621,82 @@ func TestMoveBackUpFindsAllOfTheHistoryOrNone(t *testing.T) {
 	}
 }
 
+// A hidden copy that never opened is given up under its own migration alone, and as often as it is asked. Its place takes
+// the repo again, as either kind, once nothing of it is left. One whose repo the log deletes is given up by the reconciler.
+func TestMoveGivesUpAHiddenCopy(t *testing.T) {
+	for _, whole := range []bool{false, true} {
+		fixture := newEvsFixture(t)
+		repoId, admin := testId("repo"), testId("sidecar-a")
+		fixture.activeRepo(repoId, admin)
+		first := testId("first")
+		// the store holds the repo's tombstone, with nothing left of it
+		fixture.moveOut(repoId, admin, first, protocol.EvsStoreMode_EVS_STORE_ISLAND)
+		host := fixture.host.ServiceHost()
+		free := func(migrationId sidecar.Id) {
+			t.Helper()
+			fixture.clock.Advance(evsShredSettleWait)
+			for _, final := range []bool{false, true} {
+				if _, err := RunShred(fixture.ctx, host, removalDeps(host), EvsShredArgs(repoId, migrationId, final)); err != nil {
+					t.Fatalf("whole %t: final %t: %v", whole, final, err)
+				}
+				fixture.clock.Advance(evsShredStragglerWait)
+			}
+		}
+		free(first)
+		place := func(migrationId sidecar.Id) *httptest.ResponseRecorder {
+			kind := ""
+			if whole {
+				kind = "whole-"
+			}
+			return fixture.serve(http.MethodPut, "/evs/v1/repos/"+sidecar.EvsKeyId(repoId)+"?migration="+kind+sidecar.EvsKeyId(migrationId),
+				fixture.token(admin, repoScope(repoId, "admin")), nil)
+		}
+		// the first call after a removal names a wait, which the next one is past
+		arrive := func(migrationId sidecar.Id) {
+			t.Helper()
+			recorder := place(migrationId)
+			if recorder.Code == http.StatusTooManyRequests {
+				fixture.clock.Advance(evsShredSettleWait)
+				recorder = place(migrationId)
+			}
+			if state := fixture.repoObject(repoId).GetState(); recorder.Code != http.StatusOK || !evsRepoArrives(state, whole) {
+				t.Fatalf("whole %t: %d, repo/ %s", whole, recorder.Code, state)
+			}
+		}
+		giveUp := func(migrationId sidecar.Id) *httptest.ResponseRecorder {
+			return fixture.serve(http.MethodPost, "/evs/v1/repos/"+sidecar.EvsKeyId(repoId)+"/move", fixture.token(admin, repoScope(repoId, "admin")),
+				mustMarshal(t, &protocol.EvsMoveRequest{MigrationId: migrationId.Bytes(), To: protocol.EvsRepoState_EVS_REPO_MOVED, MovedTo: protocol.EvsStoreMode_EVS_STORE_ISLAND}))
+		}
+
+		second := testId("second")
+		arrive(second)
+		if recorder := giveUp(first); recorder.Code == http.StatusOK || !evsRepoArrives(fixture.repoObject(repoId).GetState(), whole) {
+			t.Fatalf("whole %t: another migration gave the copy up: %d", whole, recorder.Code)
+		}
+		for range 2 {
+			if recorder := giveUp(second); recorder.Code != http.StatusOK {
+				t.Fatalf("whole %t: %d", whole, recorder.Code)
+			}
+			if object := fixture.repoObject(repoId); object.GetState() != protocol.EvsRepoState_EVS_REPO_MOVED || object.GetMovedFrees() != protocol.EvsMovedFrees_EVS_MOVED_FREES_BEGUN {
+				t.Fatalf("whole %t: repo/ %v", whole, object)
+			}
+		}
+		third := testId("third")
+		requireRefusal(t, place(third), http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY)
+		free(second)
+		arrive(third)
+
+		deletion := &EvsRepoDeletionFacts{DeletionId: testId("deletion"), SignerSidecarId: admin, Time: fixture.clock.Now()}
+		fixture.projectDeletion(repoId, deletion)
+		if counts, err := RunReconcile(fixture.ctx, host, &EvsReconcileDeps{Deletions: &fixtureDeletions{auth: fixture.auth}}); err != nil || counts.Failed != 0 || counts.Applied != 1 {
+			t.Fatalf("whole %t: reconcile: %+v %v", whole, counts, err)
+		}
+		if state := fixture.repoObject(repoId).GetState(); state != protocol.EvsRepoState_EVS_REPO_MOVED {
+			t.Fatalf("whole %t: a deleted repo's hidden copy is %s", whole, state)
+		}
+	}
+}
+
 // A copy whose removal has not begun on its history keeps no repo from coming back: the arrival waits the same time and
 // no longer.
 // And a repo that is new here waits for nothing, whatever its own arrival has copied.

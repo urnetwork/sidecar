@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // This device's designation ended before anything had moved.
@@ -46,6 +47,12 @@ type storageUpgradeRun struct {
 	held        *storageUpgradeSource
 	source      *EvsClient
 	destination *EvsClient
+	// the runner's, nil for a call without one
+	door *storageMoveDoor
+	// how many versions the hidden copy at hand had after its last round
+	arrivedVersionCount uint64
+	// where the log stood as the repos were last looked up in it (takeRepos)
+	lookedPin *bridge.AuthPin
 }
 
 // See StorageTeamMover.
@@ -64,9 +71,10 @@ func (self *storageTeamMover) GoOn(ctx context.Context, migrationId Id) error {
 	if err != nil {
 		return err
 	}
-	if migration.State != SidecarMigrationRunning {
+	if migration.State != SidecarMigrationRunning && migration.closedRepo() == nil {
 		return nil
 	}
+	door := storageMoveDoorOf(ctx)
 	if hold := engine.args.Hold; hold != nil {
 		held, release := hold(ctx)
 		defer release()
@@ -81,6 +89,7 @@ func (self *storageTeamMover) GoOn(ctx context.Context, migrationId Id) error {
 	}
 	run, err := self.newRun(ctx, engine, migration)
 	if err == nil {
+		run.door = door
 		err = run.goOn(ctx)
 	}
 	return storageUpgradeMissing(err)
@@ -123,7 +132,7 @@ func (self *storageTeamMover) heldSource(migration *SidecarMigration) (*storageU
 // err as the runner reads it: what the hosted store or the connection lacks now is no end of the move.
 func storageUpgradeMissing(err error) error {
 	switch {
-	case err == nil, errors.Is(err, ErrStorageMoveAway), errors.Is(err, ErrStorageMoveApproval), errors.Is(err, ErrStorageMoveUnpaid),
+	case err == nil, errors.Is(err, errStorageMoveStopped), errors.Is(err, ErrStorageMoveAway), errors.Is(err, ErrStorageMoveApproval), errors.Is(err, ErrStorageMoveUnpaid),
 		errors.Is(err, ErrStorageDiskFull), errors.Is(err, syscall.ENOSPC):
 		return err
 	case IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT):
@@ -137,6 +146,7 @@ func storageUpgradeMissing(err error) error {
 
 // Records where the move is, before its next step.
 func (self *storageUpgradeRun) save() error {
+	self.door.set(self.migration.closedRepo() != nil)
 	return self.engine.save(self.migration)
 }
 
@@ -295,8 +305,7 @@ func (self *storageUpgradeRun) finishLetIn(ctx context.Context) error {
 		designated[designation.SidecarId] = true
 	}
 	if !designated[self.held.identity.SidecarId] {
-		// somebody ended it, and nothing is reserved: all is as before the yes
-		return errors.Join(errStorageUpgradeEnded, self.engine.forget(self.migration.MigrationId))
+		return self.endBeforeStop(ctx, errStorageUpgradeEnded, false)
 	}
 	proposed := map[Id]bool{}
 	for _, proposal := range state.AdmissionProposals() {
@@ -312,11 +321,8 @@ func (self *storageUpgradeRun) finishLetIn(ctx context.Context) error {
 		case configRowPaired(row) && proposed[device.SidecarId]:
 			waiting = true
 		case configRowPaired(row):
-			// the yes can't be kept any more, and the page asks for another one
-			if err := self.mover.endDesignations(ctx, self.held); err != nil {
-				return err
-			}
-			return errors.Join(errStorageUpgradeNotLetIn, self.engine.forget(self.migration.MigrationId))
+			// the yes can't be kept any more
+			return self.endBeforeStop(ctx, errStorageUpgradeNotLetIn, true)
 		case !designated[device.SidecarId]:
 			missing = append(missing, device.SidecarId)
 		}
@@ -351,6 +357,31 @@ func (self *storageUpgradeRun) finishLetIn(ctx context.Context) error {
 	return nil
 }
 
+// Ends a move whose log never stopped, cause saying why. A cut may have left its reservation at api, which goes first, then
+// this device's designation where it still stands: all is as before the yes. The record stays as failed with cause, which the person reads, and the
+// next yes takes its place. Where api has gone on from the reservation this store is from before that, and learns it.
+func (self *storageUpgradeRun) endBeforeStop(ctx context.Context, cause error, designated bool) error {
+	upgrade := self.migration.Upgrade
+	err := self.held.api.CancelConfigLogMove(ctx, &upgrade.LogMoveId)
+	switch {
+	case isConfigLogMoveCode(err, configLogMoveUnknownCode), isConfigLogMoveCode(err, configLogMoveEndedCode):
+	case isConfigLogMoveCode(err, configLogMoveWritingCode), isConfigLogMoveCode(err, configLogAdoptedCode):
+		if err := self.held.service.AskHostedLog(ctx); err != nil {
+			return err
+		}
+		return fmt.Errorf("%w: our servers hold the log already", ErrStorageMoveAway)
+	case err != nil:
+		return err
+	}
+	if designated {
+		if err := self.mover.endDesignations(ctx, self.held); err != nil {
+			return err
+		}
+	}
+	upgrade.Ended = true
+	return errors.Join(cause, self.save())
+}
+
 // Moves the config repo, which every device reads its settings from: right after the log and before anything is paid.
 func (self *storageUpgradeRun) moveSettings(ctx context.Context) error {
 	upgrade := self.migration.Upgrade
@@ -379,7 +410,11 @@ func (self *storageUpgradeRun) try(ctx context.Context, repo *SidecarMigrationRe
 			return nil, ctx.Err()
 		}
 		if missing := storageUpgradeMissing(cause); !storageUpgradeRepoFailed(missing) {
-			return nil, missing
+			goesOn, err := self.hold(ctx, repo, missing)
+			if goesOn {
+				continue
+			}
+			return nil, err
 		}
 		moves, err := self.giveUp(ctx, repo, cause)
 		if err != nil {
@@ -401,6 +436,20 @@ func (self *storageUpgradeRun) moveFiles(ctx context.Context) error {
 		open := slices.DeleteFunc(slices.Clone(self.migration.Repos), func(repo *SidecarMigrationRepo) bool {
 			return repo.Finished() || failed[repo.RepoId] != nil
 		})
+		if closed := self.migration.closedRepo(); closed != nil {
+			// it may be closed no longer than it has to be, so the others wait
+			stays, err := self.try(ctx, closed, self.moveRepo)
+			if err != nil {
+				return err
+			}
+			if stays != nil {
+				failed[closed.RepoId] = stays
+			}
+			if self.migration.closedRepo() == nil && !self.door.allows(ctx) {
+				return errStorageMoveStopped
+			}
+			continue
+		}
 		if len(open) == 0 {
 			if self.migration.Upgrade.Closed || len(failed) != 0 {
 				break
@@ -436,12 +485,13 @@ func (self *storageUpgradeRun) moveFiles(ctx context.Context) error {
 
 // Whether err is about the repo at hand alone, so that the others go on.
 func storageUpgradeRepoFailed(err error) bool {
-	for _, wait := range []error{ErrStorageMoveAway, ErrStorageMoveApproval, ErrStorageMoveUnpaid, ErrStorageDiskFull, syscall.ENOSPC} {
+	for _, wait := range []error{errStorageMoveStopped, ErrStorageMoveAway, ErrStorageMoveApproval, ErrStorageMoveUnpaid, ErrStorageDiskFull, syscall.ENOSPC} {
 		if errors.Is(err, wait) {
 			return false
 		}
 	}
-	return true
+	// an answer of api's or a connection to it, which the runner waits for too
+	return storageMoveAwayWait(err) == StorageMoveWaitNone
 }
 
 // Brings the record's repos up to the log: those that were made since come in, and one that was deleted before it opened
@@ -451,6 +501,7 @@ func (self *storageUpgradeRun) takeRepos(ctx context.Context) error {
 	if err != nil {
 		return errors.Join(ErrStorageMoveAway, err)
 	}
+	self.lookedPin = state.Pin()
 	acl, err := state.Acl()
 	if err != nil {
 		return err
@@ -466,6 +517,16 @@ func (self *storageUpgradeRun) takeRepos(ctx context.Context) error {
 				return err
 			}
 			continue
+		}
+		if repo.Step == SidecarMigrationStepNone || repo.Step == SidecarMigrationStepInventoried {
+			home, err := self.homeRepo(ctx, repo.RepoId)
+			if err != nil {
+				return err
+			}
+			if home.GetState() == protocol.EvsRepoState_EVS_REPO_KEYING {
+				// as one that nobody has written to below, though the yes listed it
+				continue
+			}
 		}
 		kept = append(kept, repo)
 	}
@@ -495,6 +556,10 @@ func (self *storageUpgradeRun) takeRepos(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
+		}
+		if object.GetState() == protocol.EvsRepoState_EVS_REPO_MOVING {
+			// by a move whose record is lost
+			repo.Closed = &SidecarMigrationClosed{AtMillis: self.nowMillis()}
 		}
 		self.migration.Repos = append(self.migration.Repos, repo)
 	}

@@ -1,0 +1,92 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http && !sidecar_page && !windows
+
+// When ur daemon asks the person to unlock this computer for a move to our servers, and what it does where the computer
+// can't ask (daemon_storage_move.go): a move that lets no other device in begins without it, everything else is refused.
+
+package sidecar
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"testing"
+)
+
+func TestDaemonAsksForTheUnlockOfAMove(t *testing.T) {
+	refuses := func(reason PersonUnlockReason) func(ctx context.Context) error {
+		return func(ctx context.Context) error { return &PersonUnlockRefusal{Reason: reason} }
+	}
+	tablet := StorageTeamDevice{ClientId: NewId(), Name: "sam-tablet", PairedMillis: 1_800_000_000_000}
+	for _, test := range []struct {
+		name   string
+		letIn  []StorageTeamDevice
+		method string
+		answer func(ctx context.Context) error
+		// what the mover was asked for, "" for nothing
+		act  string
+		code string
+	}{
+		{name: "a move", method: DaemonMethodStorageMigrate, act: "agree"},
+		{name: "a move that lets a device in", letIn: []StorageTeamDevice{tablet}, method: DaemonMethodStorageMigrate, act: "agree"},
+		{name: "a move, declined", method: DaemonMethodStorageMigrate, answer: refuses(PersonUnlockDeclined), code: StorageRefusalNotUnlocked},
+		{name: "a move where nothing can ask", method: DaemonMethodStorageMigrate, answer: refuses(PersonUnlockNoDisplay), act: "agree"},
+		{name: "a move that lets a device in where nothing can ask", letIn: []StorageTeamDevice{tablet}, method: DaemonMethodStorageMigrate, answer: refuses(PersonUnlockNoDisplay), code: StorageRefusalNoUnlock},
+		{name: "the second device", method: DaemonMethodStorageApproveSecond, act: "approve_second"},
+		{name: "the second device, declined", method: DaemonMethodStorageApproveSecond, answer: refuses(PersonUnlockTimedOut), code: StorageRefusalNotUnlocked},
+		{name: "the second device where nothing can ask", method: DaemonMethodStorageApproveSecond, answer: refuses(PersonUnlockNotSetUp), code: StorageRefusalNoUnlock},
+		{name: "going on without", method: DaemonMethodStorageGoOnWithout, act: "go_on_without"},
+		{name: "going on without where nothing can ask", method: DaemonMethodStorageGoOnWithout, answer: refuses(PersonUnlockNoAgent), code: StorageRefusalNoUnlock},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			moves, mover, _ := newTestStorageMoves(t, nil)
+			daemon := newDispatchTestDaemon(t)
+			unlock := &testRecoveryUnlock{}
+			unlock.setAnswer(test.answer)
+			daemon.SetPersonUnlock(unlock)
+			methods := daemonStorageMigrateMethodsByName(daemon)
+
+			migrationId, purpose := NewId(), PersonUnlockStorageMove
+			var params any = &DaemonStorageMigrationParams{}
+			switch test.method {
+			case DaemonMethodStorageMigrate:
+				mover.look = &StorageTeamLook{LetIn: test.letIn}
+				look, err := moves.Look(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				params = &DaemonStorageMigrateParams{Migration: look.MigrationId.String(), Destination: DaemonStorageDestinationHosted}
+			case DaemonMethodStorageApproveSecond:
+				part := testStorageMove(StorageMoveStageAsk)
+				if err := mover.engine.save(part); err != nil {
+					t.Fatal(err)
+				}
+				params = &DaemonStorageMigrationParams{Migration: part.MigrationId.String()}
+			case DaemonMethodStorageGoOnWithout:
+				params, purpose = &DaemonStorageMigrationParams{Migration: migrationId.String()}, PersonUnlockStorageMoveWithout
+			}
+			raw, err := json.Marshal(params)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := methods[test.method].Handler(t.Context(), &DaemonCall{
+				daemon: daemon, Hello: &DaemonHello{Mode: DaemonModeControl}, Params: raw, Sidecar: moves.sidecar, NetworkId: testNetworkId, Confirmed: true,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			code, acts := "", []string{}
+			if refusal := result.(*DaemonStorageMigrateReply).Refusal; refusal != nil {
+				code = refusal.Code
+			}
+			if test.act != "" {
+				acts = append(acts, test.act)
+			}
+			if taken := mover.actsTaken(); code != test.code || !slices.Equal(taken, acts) {
+				t.Errorf("acts %v, refused as %q", taken, code)
+			}
+			if prompts := unlock.shown(); len(prompts) != 1 || prompts[0].Purpose != purpose {
+				t.Errorf("the prompts %+v", prompts)
+			}
+		})
+	}
+}

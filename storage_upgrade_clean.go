@@ -80,7 +80,16 @@ func (self *storageUpgradeRun) homeEmpty(ctx context.Context) (bool, error) {
 			case protocol.EvsRepoState_EVS_REPO_DELETED, protocol.EvsRepoState_EVS_REPO_SHREDDING:
 				return false, nil
 			default:
-				// the log named it to no look (takeRepos), so nothing says where it belongs
+				// the log named it to no look (takeRepos)
+				tip, err := self.held.service.sequencer.Tip(ctx, self.held.service.networkId)
+				if err != nil {
+					return false, err
+				}
+				if self.lookedPin.GetVersion() < tip.GetVersion() {
+					// this device's log is behind the store's, and the next look finds it
+					return false, nil
+				}
+				// nothing says where it belongs
 				return false, fmt.Errorf("%w: repo %s is still in use on this device", ErrStorageMigrationState, repoId)
 			}
 		}

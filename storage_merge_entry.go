@@ -19,7 +19,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"errors"
-	"fmt"
 	"slices"
 
 	"google.golang.org/protobuf/proto"
@@ -33,6 +32,9 @@ var (
 	ErrStorageMergeNotDesignated = errors.New("storage: it is not this device's turn to give its store over")
 	// This device's person is no Owner by the hosted store's log, or did not agree to this device.
 	ErrStorageMergeNotOwner = errors.New("storage: a store is given over by an Owner's own device")
+	// Nothing this device knows says whose log the hosted store keeps. The person compares its number
+	// (Sidecar.StorageMergeNumber).
+	ErrStorageMergeNotTrusted = errors.New("storage: this device did not come to trust the hosted store's log")
 	// The entry is not known to stand. Home takes no writes until the log says what became of it.
 	ErrStorageMergeWaits = errors.New("storage: the hosted store's log does not say yet that this store was given over")
 )
@@ -50,10 +52,24 @@ type storageMergeLook struct {
 	own                 *ConfigState
 	mark                *storageMergeMark
 	hosted              *ConfigState
+	// this device or its person came to trust the hosted store's log
+	trusted bool
 }
 
 // Reads both logs, and refuses a hosted log that this device did not come to trust.
 func (self *storageComponent) lookAtMerge(ctx context.Context, service *StorageService) (*storageMergeLook, error) {
+	look, err := self.lookAtBothLogs(ctx, service)
+	if err != nil {
+		return nil, err
+	}
+	if !look.trusted {
+		return nil, ErrStorageMergeNotTrusted
+	}
+	return look, nil
+}
+
+// Reads both logs, and whether the hosted one is trusted.
+func (self *storageComponent) lookAtBothLogs(ctx context.Context, service *StorageService) (*storageMergeLook, error) {
 	genesisSha256, own, begun, err := service.ownGenesis(ctx)
 	if err != nil {
 		return nil, err
@@ -77,11 +93,12 @@ func (self *storageComponent) lookAtMerge(ctx context.Context, service *StorageS
 	if err != nil {
 		return nil, err
 	}
-	trusts := mark != nil && mark.Trusted && bytes.Equal(mark.HostedGenesisSha256, hosted.genesisChain[:])
-	if !trusts && !self.merge.log.trusted(own, identity.SidecarId, self.sidecar.clock.Now()) {
-		return nil, fmt.Errorf("%w: this device did not come to trust the hosted store's log", ErrStorageMigrationIncomplete)
-	}
-	return &storageMergeLook{ownId: identity.SidecarId, ownKey: identity.IdentityPublicKey, sourceGenesisSha256: genesisSha256, own: own, mark: mark, hosted: hosted}, nil
+	trusted := mark != nil && mark.Trusted && bytes.Equal(mark.HostedGenesisSha256, hosted.genesisChain[:]) ||
+		self.merge.log.trusted(own, identity.SidecarId, self.sidecar.clock.Now())
+	return &storageMergeLook{
+		ownId: identity.SidecarId, ownKey: identity.IdentityPublicKey, sourceGenesisSha256: genesisSha256, own: own, mark: mark,
+		hosted: hosted, trusted: trusted,
+	}, nil
 }
 
 // Stops the held store's log at its tip for the move migrationId. The mark names the move before that, so a cut in between

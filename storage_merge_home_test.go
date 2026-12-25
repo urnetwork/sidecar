@@ -729,6 +729,76 @@ func TestStorageMergeAnUntrustedLogIsUndoneWhole(t *testing.T) {
 	home.takes("opened again with no answer", true)
 }
 
+// A log that nobody here trusts can name any move's id. What another move stopped stays stopped once that log is gone.
+func TestStorageMergeAnUntrustedLogTakesNoOtherStopBack(t *testing.T) {
+	world := newStorageMergeHomeWorld(t)
+	// a laptop that isn't paired with the phone
+	world.home = newStorageJoinTestNet(t, "merge network", "laptop")
+	world.file(world.laptop, world.laptop)
+	home := world.atHome()
+	home.hostedPlan()
+	if home.look() != storageMergeHomeGiven {
+		t.Fatal("home stays open under an entry that names it")
+	}
+	if err := home.service().StopLogForMerge(t.Context(), world.moveId, world.home.log.Pin()); err != nil {
+		t.Fatal(err)
+	}
+
+	home.reopenOn(newTestConfigProjection(newStorageJoinTestNet(t, "merge network", "somebody else")))
+	if home.look() != storageMergeHomeInUse || home.mark() != nil {
+		t.Fatalf("the mark outlasts its log: %+v", home.mark())
+	}
+	if moveId, stopped, err := home.service().HostedLogMove(t.Context()); err != nil || !stopped || moveId != world.moveId {
+		t.Fatalf("the other move's stop is %v for %s, %v", stopped, moveId, err)
+	}
+}
+
+// A laptop that nothing ties to the hosted log enters nothing there until its person compared the number, on this device.
+func TestStorageMergeAComparedNumberIsTrust(t *testing.T) {
+	world := newStorageMergeHomeWorld(t)
+	// a laptop that isn't paired with the phone
+	world.home = newStorageJoinTestNet(t, "merge network", "laptop")
+	home := world.atHome()
+	if err := home.give(); !errors.Is(err, ErrStorageMergeNotTrusted) {
+		t.Fatalf("given over to a log that nobody here trusts: %v", err)
+	}
+	home.takes("after the refusal", true)
+
+	number, err := home.sidecar.StorageMergeNumber(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want, err := SafetyNumber(world.hosted.chain0(), bridge.SigningKeyHash(world.laptop.publicKey())); err != nil || number != want {
+		t.Fatalf("the number is %q, want %q, %v", number, want, err)
+	}
+	if err := home.sidecar.ConfirmStorageMergeNumber(t.Context(), number, SidecarActMcp); !errors.Is(err, ErrSidecarActMode) {
+		t.Fatalf("an agent compared the number: %v", err)
+	}
+	other, err := SafetyNumber(world.home.chain0(), bridge.SigningKeyHash(world.laptop.publicKey()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := home.sidecar.ConfirmStorageMergeNumber(t.Context(), other, SidecarActConfirmed); !errors.Is(err, ErrStorageJoinMismatch) || home.mark() != nil {
+		t.Fatalf("another number: %v, the mark %+v", err, home.mark())
+	}
+
+	if err := home.sidecar.ConfirmStorageMergeNumber(t.Context(), FormatSafetyNumber(number), SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	if mark := home.mark(); mark == nil || !mark.Trusted || !mark.valid() || mark.home() != storageMergeHomeInUse {
+		t.Fatalf("the mark %+v", mark)
+	}
+	home.reopen()
+	home.takes("after the number", true)
+	if number, err := home.sidecar.StorageMergeNumber(t.Context()); err != nil || number != "" {
+		t.Fatalf("the number is asked again: %q, %v", number, err)
+	}
+	if err := home.give(); err != nil {
+		t.Fatal(err)
+	}
+	home.takes("given over", false)
+}
+
 // An entry under this device's id and another key isn't this device's word.
 func TestStorageMergeAnotherKeyOfThisDeviceIsForeign(t *testing.T) {
 	world := newStorageMergeHomeWorld(t)

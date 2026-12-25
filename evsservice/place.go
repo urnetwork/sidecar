@@ -311,31 +311,29 @@ func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.Blo
 		switch {
 		case !same:
 			return false, true, nil
-		case migration.whole:
-			// Protected whole moves start in a new repo. A retry may find its own arrival already sealed.
-			return sidecar.EvsRepoWholeArrival(held.GetState()) && bytes.Equal(held.GetMigrationId(), object.GetMigrationId()), true, nil
 		case len(migration.sourceGenesis) != 0:
 			same = sidecar.EvsRepoMergeArrival(held.GetState()) && bytes.Equal(held.GetMigrationId(), object.GetMigrationId()) &&
 				bytes.Equal(held.GetMigrationSourceGenesis(), migration.sourceGenesis)
 			return same, true, nil
-		case sidecar.EvsRepoWholeArrival(held.GetState()):
+		case !migration.whole && sidecar.EvsRepoWholeArrival(held.GetState()):
 			return false, true, nil
 		}
-		isArrival := held.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING
+		// a retry of a whole one may find its own arrival already sealed
+		isArrival := evsRepoArrives(held.GetState(), migration.whole)
 		returned := false
 		if isMigration && (!isArrival || !bytes.Equal(held.GetMigrationId(), object.GetMigrationId())) {
 			// the same repo, but not this migration's arrival: a moved tombstone a move back up turns arriving
 			// again (QD-1559), and any other state a repo the destination already holds, which the same-id rule
 			// leaves to the migration engine (§11.12's same-id row), never this place row
 			arrived, err := transitionRepo(request.Ctx, cluster, self.repos, repoId, self.settings.RepoTransitionRetryCount,
-				self.p0Class(cluster, sidecar.WriteP0KindLifecycle), decideArriveAgain(migration.id, request.Now()))
+				self.p0Class(cluster, sidecar.WriteP0KindLifecycle), decideArriveAgain(migration.id, migration.whole, request.Now()))
 			if err != nil {
 				return false, true, err
 			}
 			// a removal's first delete comes evsShredSettleWait after the move away at the earliest
 			returned = evsRemovalDeleteWait <= request.Now().Sub(time.UnixMilli(held.GetStateMs()))
 			held = arrived.Object
-			same = held.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING
+			same = evsRepoArrives(held.GetState(), migration.whole)
 		}
 		if isMigration && same {
 			if err := self.awaitRemovedCopy(request, cluster, held, returned); err != nil {
@@ -475,8 +473,32 @@ func mergeArrivalDesignated(view sidecar.GkmAuthView, sidecarId sidecar.Id, sour
 		slices.ContainsFunc(hosted.HostedStorageSources(), func(source sidecar.ConfigIndexer) bool { return source.SidecarId == sidecarId })
 }
 
+// What a network's newest state says of the stores that were given over to this one (sidecar.ConfigState).
+type evsHostedMergeView interface {
+	HostedStoreMergeOf(sourceGenesisSha256 [sha256.Size]byte) (sidecar.ConfigHostedMerge, bool)
+}
+
+// Whether what came under migrationId from the log sourceGenesis begins may open here, by this network's state: only
+// while the entry stands that gives that very store over in this very move (owner decision 1347). Until then the store
+// at home takes writes, and two would. Once the entry's designation ended, what was left there is never merged.
+func mergeArrivalGivenOver(view sidecar.GkmAuthView, sourceGenesis []byte, migrationId sidecar.Id) bool {
+	merged, ok := view.(evsHostedMergeView)
+	if !ok || len(sourceGenesis) != sha256.Size || migrationId == (sidecar.Id{}) {
+		return false
+	}
+	entry, given := merged.HostedStoreMergeOf([sha256.Size]byte(sourceGenesis))
+	return given && entry.EndedAt == 0 && entry.MigrationId == migrationId
+}
+
 // Holds a merge arrival's placement to mergeArrivalDesignated; false once it has answered the refusal.
 func (self *EvsEngine) placeMergeArrival(request *EvsRequest, migration evsMigrationPlacement) bool {
+	return self.mergeArrivalStated(request, func(view sidecar.GkmAuthView) bool {
+		return mergeArrivalDesignated(view, request.SidecarId, migration.sourceGenesis, migration.id)
+	})
+}
+
+// Whether the network's newest state says of a merge arrival what stated asks; false once it has answered the refusal.
+func (self *EvsEngine) mergeArrivalStated(request *EvsRequest, stated func(view sidecar.GkmAuthView) bool) bool {
 	if self.deps.GateViews == nil {
 		request.Unavailable(nil)
 		return false
@@ -486,7 +508,7 @@ func (self *EvsEngine) placeMergeArrival(request *EvsRequest, migration evsMigra
 		request.Unavailable(nil)
 		return false
 	}
-	if !mergeArrivalDesignated(view, request.SidecarId, migration.sourceGenesis, migration.id) {
+	if !stated(view) {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING)
 		return false
 	}

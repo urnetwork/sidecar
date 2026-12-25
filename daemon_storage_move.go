@@ -15,7 +15,8 @@
 //
 // A confirmation is any program's to send. So the person unlocks this computer before the yes to a move, the second
 // device's own yes and going on without a device, as a phone asks for its lock. A computer that can't ask begins a move
-// without it, as it does a network, and refuses the other two (StorageRefusalNoUnlock).
+// without it, as it does a network, unless the yes gives another device full access. That and the other two it refuses
+// (StorageRefusalNoUnlock).
 //
 // A move that another device makes is a row too, with its holder, the holder's name in source.name and no repos: our
 // servers know counts alone.
@@ -186,8 +187,7 @@ func (self *daemonStorageJobs) goOnWithout(ctx context.Context, call *DaemonCall
 	}
 	moves := running.StorageMoves()
 	device := "another device of yours"
-	served, _ := moves.Elsewhere()
-	for _, move := range served {
+	for _, move := range moves.Elsewhere().Moves {
 		if move.MigrationId == migrationId && mailSecretLine(move.DeviceName) != "" {
 			device = move.DeviceName
 		}
@@ -263,7 +263,7 @@ func (self *daemonStorageJobs) moveOn(ctx context.Context, call *DaemonCall, mov
 		return self.moveReply(call.Sidecar, migration, err)
 	}
 	err = call.askPerson(ctx, &PersonUnlockPrompt{Purpose: PersonUnlockStorageMove, Network: call.promptNetwork()})
-	if refusal := (*PersonUnlockRefusal)(nil); errors.As(err, &refusal) && refusal.Reason.Unavailable() {
+	if refusal := (*PersonUnlockRefusal)(nil); errors.As(err, &refusal) && refusal.Reason.Unavailable() && !moves.LetsIn(migrationId) {
 		call.Sidecar.log.Infof("[storage]a move begins without an unlock, which this computer can't ask for: %s", refusal.Reason)
 		err = nil
 	}
@@ -292,7 +292,7 @@ func (self *daemonStorageJobs) showMove(running *Sidecar, wire *DaemonStorageMig
 	}
 	view := moves.View(wire.MigrationId)
 	wire.WaitsFor, wire.WaitsForName = string(view.WaitsFor), view.WaitsForName
-	wire.WaitsForCount = view.WaitsForCount
+	wire.WaitsForCount, wire.ClosedName = view.WaitsForCount, view.ClosedName
 	wire.NeedNanoUsd, wire.Running = view.NeedNanoUsd, view.Active
 	wire.LogStep, wire.Plan = view.LogStep(StorageMoveStage(wire.Stage)), moves.Plan()
 	wire.InApp = self.inApp
@@ -306,8 +306,8 @@ func daemonStorageMoveElsewhere(ctx context.Context, running *Sidecar) *DaemonSt
 	if move == nil {
 		return nil
 	}
-	_, files := moves.Elsewhere()
-	state, logStep, waitsFor := move.Shown(running.clock.Now(), files)
+	served := moves.Elsewhere()
+	state, logStep, waitsFor := move.Shown(running.clock.Now(), served.Files)
 	clientId := move.ClientId
 	return &DaemonStorageMigration{
 		MigrationId: move.MigrationId, Reason: string(SidecarMigrationUpgrade), State: string(state),
@@ -320,7 +320,7 @@ func daemonStorageMoveElsewhere(ctx context.Context, running *Sidecar) *DaemonSt
 		Holder: &clientId, HolderPhone: move.Phone,
 		LogStep: logStep, WaitsFor: string(waitsFor), RepoCount: int(move.RepoCount),
 		HeardAtMs: move.HeardAtMs, Lost: move.Lost, LostChanges: move.LostChanges, Plan: moves.Plan(),
-		Devices: moves.Devices(ctx, nil),
+		NeedNanoUsd: served.NeedNanoUsd, Devices: moves.Devices(ctx, nil),
 	}
 }
 

@@ -497,12 +497,7 @@ func (self *Sidecar) ConfirmStoreJoin(holderId Id, number string, origin Sidecar
 	if origin != SidecarActConfirmed {
 		return ErrSidecarActMode
 	}
-	digits := make([]byte, 0, sidecarSafetyNumberDigitCount)
-	for _, c := range []byte(number) {
-		if '0' <= c && c <= '9' {
-			digits = append(digits, c)
-		}
-	}
+	digits := safetyNumberDigits(number)
 	join := self.storageJoin()
 	err := func() error {
 		join.stateLock.Lock()
@@ -535,6 +530,17 @@ func (self *Sidecar) ConfirmStoreJoin(holderId Id, number string, origin Sidecar
 		self.startStorageJoin()
 	}
 	return err
+}
+
+// What a person typed or an app passed of a safety number: its digits alone.
+func safetyNumberDigits(number string) []byte {
+	digits := make([]byte, 0, sidecarSafetyNumberDigitCount)
+	for _, c := range []byte(number) {
+		if '0' <= c && c <= '9' {
+			digits = append(digits, c)
+		}
+	}
+	return digits
 }
 
 // The person declined the store holderId lists (origin, never MCP or a hook): nothing of it is admitted or moved, and
