@@ -45,7 +45,7 @@ func (self *EvsEngine) migrationPriorWitness(view sidecar.GkmAuthView, repoId si
 	if err != nil {
 		return nil, err
 	}
-	if statement.RepoId != repoId || !sidecar.EvsRepoAdminIn(view, repoId, statement.SignerSidecarId) {
+	if statement.RepoId != repoId || !sidecar.EvsRepoAdminOnce(view, repoId, statement.SignerSidecarId) {
 		return nil, sidecar.ErrEvsStatementRefused
 	}
 	if err := statement.Verify(view.IdentityKey(statement.SignerSidecarId)); err != nil {

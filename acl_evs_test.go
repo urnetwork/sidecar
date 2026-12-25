@@ -657,8 +657,8 @@ type aclDeletedRepoWorld struct {
 	// vault
 	vaultId, vaultAdmin, vaultOwnerDevice, vaultStrangerAdmin, vaultFriend Id
 	// team record and mailcfg
-	teamRecordId, teamRecordAdmin, teamRecordReader Id
-	mailcfgId, mailcfgAdmin, mailcfgWriter          Id
+	teamRecordId, teamRecordAdmin, teamRecordReader, teamRecordFormerAdmin Id
+	mailcfgId, mailcfgAdmin, mailcfgWriter                                 Id
 }
 
 func newAclDeletedRepoWorld() *aclDeletedRepoWorld {
@@ -726,7 +726,12 @@ func newAclDeletedRepoWorld() *aclDeletedRepoWorld {
 	world.teamRecordReader = fixture.device(owner)
 	teamRecordId, teamRecord := fixture.repo(protocol.RepoKind_REPO_KIND_TEAM_RECORD, Id{})
 	world.teamRecordId = teamRecordId
-	teamRecord.Admins = []*protocol.AclRepoAdminRow{adminRow(world.teamRecordAdmin)}
+	world.teamRecordFormerAdmin = fixture.device(member)
+	// an Owner's device named a member's device its admin, whose row stands as any other's; one that a device filed for
+	// itself while its member was an Owner or Admin ended with that role
+	named := adminRow(world.teamRecordAdmin)
+	named.Signer = world.teamRecordReader.Bytes()
+	teamRecord.Admins = []*protocol.AclRepoAdminRow{named, adminRow(world.teamRecordFormerAdmin)}
 
 	world.mailcfgAdmin = fixture.device(member)
 	world.mailcfgWriter = fixture.device(member)
@@ -785,6 +790,7 @@ func TestAclEvsAccessDeletedRepoGivesItsStandingAdminsAdminAlone(t *testing.T) {
 		{name: "vault admin row of another member's device", repoId: world.vaultId, sidecarId: world.vaultStrangerAdmin},
 		{name: "vault share", repoId: world.vaultId, sidecarId: world.vaultFriend, live: AclEvsRead | AclEvsDeposit},
 		{name: "team record admin", repoId: world.teamRecordId, sidecarId: world.teamRecordAdmin, live: all | AclEvsDeposit, admin: true},
+		{name: "team record former admin", repoId: world.teamRecordId, sidecarId: world.teamRecordFormerAdmin, live: AclEvsDeposit},
 		{name: "team record reader", repoId: world.teamRecordId, sidecarId: world.teamRecordReader, live: AclEvsRead | AclEvsDeposit},
 		{name: "mailcfg admin", repoId: world.mailcfgId, sidecarId: world.mailcfgAdmin, live: all, admin: true},
 		{name: "mailcfg writer", repoId: world.mailcfgId, sidecarId: world.mailcfgWriter, live: AclEvsRead | AclEvsWrite},
