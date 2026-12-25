@@ -120,6 +120,10 @@ type McpResult struct {
 	offline *McpHolderOffline
 	// A compatible Community read supplies its own measurement, even when incomplete.
 	evsRead *mcpEvsReadReport
+	// UnderReadFloor's: what held as the tool began, nil for a tool that reads nothing of the network's, and what a
+	// tool that has acted answers where it holds no longer
+	readFloor    *mcpReadBinding
+	readFloorRan *McpError
 }
 
 // The store's holder a Community result or refusal names while it is away (§16.5's offline row, D-MCP-36): its config

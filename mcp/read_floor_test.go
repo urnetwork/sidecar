@@ -210,3 +210,118 @@ func TestMcpReadFloorKeepsMailAndSearchPrivate(t *testing.T) {
 		t.Fatalf("search called %d times", len(search.args))
 	}
 }
+
+// An enclave whose command ends as the floor or the session's grant changes.
+type testMcpFloorCommandNetwork struct {
+	*testMcpEnclaveCommandNetwork
+	after func()
+}
+
+func (self *testMcpFloorCommandNetwork) HumanBash(ctx context.Context, params *sidecar.HumanBashParams, run, agent sidecar.Id) (*sidecar.HumanBashResult, error) {
+	out, err := self.testMcpEnclaveCommandNetwork.HumanBash(ctx, params, run, agent)
+	if self.after != nil {
+		self.after()
+	}
+	return out, err
+}
+
+// enclave_exec's output is the network's files and data, so TEE only refuses it to a session without the gateway's
+// handle in both its forms, before any command runs, and serves it to one with the handle.
+func TestMcpFloorHoldsAnEnclaveCommandsOutput(t *testing.T) {
+	env := newTestToolEnvWith(t, addEnclaveTools)
+	host := &testMcpEnclaveCommandNetwork{fakeMcpToolNetwork: env.tools, id: env.networkId}
+	env.daemon.hostNetwork(env.networkId, host)
+	const version = "2026-07-28"
+	conn := env.conn(version)
+	harness := env.claude.Process().Identity
+	isolated := sidecar.HumanBashParams{Command: "cat notes.md"}
+	for _, args := range []any{isolated, map[string]any{"name": "studio", "command": "cat notes.md"}} {
+		env.tools.setReadFloor(sidecar.ComputeModelRuleTeeOnly, harness, sidecar.Id{}, nil)
+		wantMcpError(t, env.callTool(conn, version, "enclave_exec", args), McpCodeRefused, "turn TEE only off")
+		env.tools.setReadFloor(sidecar.ComputeModelRuleFloor, harness, sidecar.Id{}, nil)
+		wantMcpError(t, env.callTool(conn, version, "enclave_exec", args), McpCodeRefused, "Your team")
+		env.tools.setReadFloor("", harness, sidecar.NewId(), errors.New("unreadable"))
+		wantMcpError(t, env.callTool(conn, version, "enclave_exec", args), McpCodeRefused, "cannot verify")
+	}
+	host.check(t, env.runId, 0, 0, sidecar.HumanBashParams{})
+	if env.network.runs.Tainted(env.runId) {
+		t.Fatal("a refused command tainted its run")
+	}
+	env.tools.setReadFloor(sidecar.ComputeModelRuleTeeOnly, harness, sidecar.NewId(), nil)
+	testEnvelopeOf(t, env.callTool(conn, version, "enclave_exec", isolated))
+	host.check(t, env.runId, 1, 0, isolated)
+}
+
+// A command that ran while its session lost the gateway's handle prints nothing to it, and the answer says that it ran,
+// so that its agent does not send it again. One that never ran keeps its own refusal.
+func TestMcpFloorChangedWhileACommandRan(t *testing.T) {
+	env := newTestToolEnvWith(t, addEnclaveTools)
+	harness := env.claude.Process().Identity
+	host := &testMcpFloorCommandNetwork{
+		testMcpEnclaveCommandNetwork: &testMcpEnclaveCommandNetwork{fakeMcpToolNetwork: env.tools, id: env.networkId},
+		after: func() {
+			env.tools.setReadFloor(sidecar.ComputeModelRuleTeeOnly, harness, sidecar.Id{}, nil)
+		},
+	}
+	env.daemon.hostNetwork(env.networkId, host)
+	const version = "2026-07-28"
+	conn := env.conn(version)
+	env.tools.setReadFloor(sidecar.ComputeModelRuleTeeOnly, harness, sidecar.NewId(), nil)
+	ran := sidecar.HumanBashParams{Command: "make deploy"}
+	response := env.callTool(conn, version, "enclave_exec", ran)
+	wantMcpError(t, response, McpCodeRefused, "the command ran")
+	if strings.Contains(response.Error.Message, "Try again") || bytes.Contains(response.Result, []byte(McpUntrustedBegin)) ||
+		bytes.Contains(response.Error.Data, []byte(McpUntrustedBegin)) {
+		t.Fatalf("a command that ran answered %s %+v", response.Result, response.Error)
+	}
+	host.check(t, env.runId, 1, 0, ran)
+	env.tools.setReadFloor(sidecar.ComputeModelRuleTeeOnly, harness, sidecar.NewId(), nil)
+	wantMcpError(t, env.callTool(conn, version, "enclave_exec", sidecar.HumanBashParams{Command: "decline"}), McpCodeUnavailable, "declined")
+}
+
+// The connected services' stand-in, whose read ends as the floor changes.
+type testMcpFloorServiceTools struct {
+	*testMcpServiceTools
+	after func()
+}
+
+func (self *testMcpFloorServiceTools) Call(ctx context.Context, env *sidecar.ServiceToolEnv, raw []byte) (*sidecar.HarnessToolResult, error) {
+	answer, err := self.testMcpServiceTools.Call(ctx, env, raw)
+	if self.after != nil {
+		self.after()
+	}
+	return answer, err
+}
+
+// What a connected service answers a read is the person's own mail or calendar, so the floor refuses it, unread, to a
+// session without the gateway's handle, whatever the service's own model rule. A write keeps its own gate: it still
+// waits for the person's approval, and its answer names only what it did.
+func TestMcpFloorHoldsAServicesAnswer(t *testing.T) {
+	env, _, tools := newTestMcpServiceEnv(t, &sidecar.ServiceDefinition{ModelRule: sidecar.ServiceModelAny})
+	floored := &testMcpFloorServiceTools{testMcpServiceTools: tools}
+	mcpServiceToolsOf = func(call *McpCall) (mcpServiceTools, error) { return floored, nil }
+	const version = "2025-06-18"
+	conn := env.conn(version)
+	harness := env.claude.Process().Identity
+	read := map[string]any{"connection": "personal", "method": "GET", "path": "/calendar/v3/users/me/calendarList"}
+	env.tools.setReadFloor(sidecar.ComputeModelRuleTeeOnly, harness, sidecar.Id{}, nil)
+	wantMcpError(t, env.callTool(conn, version, sidecar.ServiceToolCall, read), McpCodeRefused, "turn TEE only off")
+	if tools.readCount != 0 || env.network.runs.Tainted(env.runId) {
+		t.Fatalf("a refused read was made %d times", tools.readCount)
+	}
+	written := testEnvelopeOf(t, env.callTool(conn, version, sidecar.ServiceToolCall, map[string]any{"connection": "personal",
+		"method": "POST", "path": "/calendar/v3/calendars/primary/events", "body": map[string]any{"summary": "Lunch with Bo"}}))
+	if !bytes.Contains(written.Data, []byte(mcpServiceStatusApprovalPending)) {
+		t.Fatalf("a write under the floor answered %s", written.Data)
+	}
+	env.tools.setReadFloor(sidecar.ComputeModelRuleTeeOnly, harness, sidecar.NewId(), nil)
+	testEnvelopeOf(t, env.callTool(conn, version, sidecar.ServiceToolCall, read))
+	floored.after = func() {
+		env.tools.setReadFloor(sidecar.ComputeModelRuleFloor, harness, sidecar.Id{}, nil)
+	}
+	response := env.callTool(conn, version, sidecar.ServiceToolCall, read)
+	wantMcpError(t, response, McpCodeRefused, "Your team")
+	if tools.readCount != 2 || bytes.Contains(response.Result, []byte(McpUntrustedBegin)) {
+		t.Fatalf("read %d times and answered %s", tools.readCount, response.Result)
+	}
+}
