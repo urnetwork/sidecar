@@ -42,34 +42,9 @@ func (self *storageMigrationRun) verify(ctx context.Context, repo *SidecarMigrat
 		return err
 	}
 	if key == "" {
-		return self.carryImported(ctx, repo.RepoId)
+		return nil
 	}
 	return self.migrateMismatch(ctx, repo, key)
-}
-
-// A whole move takes along the import a repo came into its store by, before the repo is activated (carryEvsImported). A
-// merge brings the repo into another log, where its own driver signs what holds there (fileImported).
-func (self *storageMigrationRun) carryImported(ctx context.Context, repoId Id) error {
-	if self.mergeAccess != nil {
-		return nil
-	}
-	mirror, err := self.mirror(repoId)
-	if err != nil {
-		return err
-	}
-	var refId Id
-	err = mirror.store.visitMigrationRefInventory(ctx, evsMigrationCopiedRefs, func(ref EvsMirrorRef) error {
-		refId = ref.RefId
-		return errStorageMigrateStop
-	})
-	if errors.Is(err, ErrSidecarStoreAbsent) || err == nil {
-		// a repo with no refs came by no import
-		return nil
-	}
-	if !errors.Is(err, errStorageMigrateStop) {
-		return err
-	}
-	return carryEvsImported(ctx, self.source, self.destination.Repo(repoId), refId, self.migration.MigrationId)
 }
 
 // Returns a mismatching repo to active at its source, then records the clash.
@@ -213,6 +188,12 @@ func (self *storageMigrationRun) activate(ctx context.Context, repo *SidecarMigr
 		return err
 	}
 	destination := self.destination.Repo(repo.RepoId)
+	if self.whole != nil {
+		// the import the repo came into its store by goes along, before any device reads the repo here
+		if err := carryEvsImported(ctx, self.source, destination, self.migration.MigrationId); err != nil {
+			return err
+		}
+	}
 	if self.mergeAccess == nil {
 		return destination.callLifecycle(ctx, evsActivateCall(repo.RepoId))
 	}

@@ -11,7 +11,8 @@
 //	settled   a veto goes once the log this device stands on closed its window, whichever way
 //	unread    a file or a second record that does not read, as while the keychain is locked, is written over by nothing
 //	            (D-CORE-15): it is read again at the next follow and before any write, and what it holds is held then.
-//	            One in a store the log left meanwhile is read there, and stays there until the new store holds the same
+//	            One in a store the log left meanwhile is read there, and stays there until the new store holds the same,
+//	            over a restart too (ConfigClientArgs.leftStores)
 //
 // A device whose log starts again past a, api keeping the entries no more, judges the rows it starts at: where they
 // hold what a changed, it refuses them as it would a.
@@ -58,9 +59,11 @@ var errConfigVetoDocument = errors.New("config client: the vetoes authlog/ holds
 
 // authlog/'s file.
 type configVetoDocument struct {
-	Version   int                 `json:"version"`
-	NetworkId Id                  `json:"network_id"`
-	Vetoes    []*configVetoRecord `json:"vetoes"`
+	Version   int `json:"version"`
+	NetworkId Id  `json:"network_id"`
+	// the log's, since an island's and the network store's go by one network id; empty from an older build
+	GenesisSha256 []byte              `json:"genesis_sha256,omitempty"`
+	Vetoes        []*configVetoRecord `json:"vetoes"`
 }
 
 // One veto held: configHeldVeto's fields.
@@ -136,16 +139,20 @@ type configRefusedView struct {
 	standing []configStandingRecovery
 }
 
-// The vetoes authlog/ holds, and this device's own from their second record, taken before the log is restored. What
-// does not decode or cannot be read is reported, and the other is taken all the same.
+// The vetoes authlog/ holds, those in a folder the log left before this start, and this device's own from their second
+// record, taken before the log is restored. What does not decode or cannot be read is reported, and the others are taken
+// all the same.
 func (self *ConfigClient) restoreVetoes() error {
 	keeper := &self.vetoes
 	keeper.storeLock.Lock()
 	defer keeper.storeLock.Unlock()
 	keeper.store, keeper.record = self.args.Store, self.args.OwnVetoes
 	keeper.storeUnread, keeper.recordUnread = keeper.store != nil, keeper.record != nil
+	keeper.leftUnread = slices.Clone(self.args.leftStores)
 	err := self.readVetoesWithLock()
-	keeper.due = keeper.storeUnread || keeper.recordUnread
+	// what a store the log left before this start held is in this one's file only once written there
+	keeper.storeDue = 0 < len(self.args.leftStores)
+	keeper.due = keeper.storeUnread || keeper.recordUnread || keeper.storeDue
 	return err
 }
 
@@ -158,6 +165,9 @@ func (self *ConfigClient) readVetoesWithLock() error {
 	var storeErr, recordErr error
 	leftErrs := []error{}
 	keeper.leftUnread = slices.DeleteFunc(keeper.leftUnread, func(left SidecarStore) bool {
+		if configStoreOfOtherLog(left, self.args.GenesisChain) {
+			return true
+		}
 		_, err := self.readStoredVetoes(left)
 		leftErrs = append(leftErrs, err)
 		return !unread(err)
@@ -200,10 +210,45 @@ func (self *ConfigClient) readStoredVetoes(store SidecarStore) (bool, error) {
 	return true, self.takeVetoes(encoded)
 }
 
+// Whether the document names another log than genesisChain's. One of an older build names none.
+func (self *configVetoDocument) ofOtherLog(genesisChain [sha256.Size]byte) bool {
+	return len(self.GenesisSha256) != 0 && !bytes.Equal(self.GenesisSha256, genesisChain[:])
+}
+
+// Whether store holds a file of vetoes, or one that does not open now, as while the keychain is locked.
+func configStoreMayHoldVetoes(store SidecarStore) bool {
+	reader, err := store.Open(configVetoFileName)
+	if err != nil {
+		return !errors.Is(err, ErrSidecarStoreAbsent)
+	}
+	reader.Close()
+	return true
+}
+
+// Whether store keeps another log of the network than genesisChain's, by the copy of it there or else by its vetoes: what
+// it holds is that log's, which the device may go back to. False while neither reads.
+func configStoreOfOtherLog(store SidecarStore, genesisChain [sha256.Size]byte) bool {
+	if store == nil {
+		return false
+	}
+	if kept, keeps := configClientKeptChain(store); keeps {
+		return kept != genesisChain
+	}
+	reader, err := store.Open(configVetoFileName)
+	if err != nil {
+		return false
+	}
+	defer reader.Close()
+	document := &configVetoDocument{}
+	err = json.NewDecoder(io.LimitReader(reader, configVetoDocumentMaxByteCount)).Decode(document)
+	return err == nil && document.ofOtherLog(genesisChain)
+}
+
 // Holds the vetoes a document of this network's names.
 func (self *ConfigClient) takeVetoes(encoded []byte) error {
 	document := &configVetoDocument{}
-	if json.Unmarshal(encoded, document) != nil || document.Version != configVetoDocumentVersion || document.NetworkId != self.args.NetworkId {
+	if json.Unmarshal(encoded, document) != nil || document.Version != configVetoDocumentVersion || document.NetworkId != self.args.NetworkId ||
+		document.ofOtherLog(self.args.GenesisChain) {
 		return errConfigVetoDocument
 	}
 	for _, record := range document.Vetoes {
@@ -223,7 +268,7 @@ func (self *ConfigClient) takeVetoes(encoded []byte) error {
 
 // The document of the held vetoes that take says, nil for none.
 func (self *ConfigClient) vetoDocument(take func(veto *configHeldVeto) bool) ([]byte, error) {
-	document := &configVetoDocument{Version: configVetoDocumentVersion, NetworkId: self.args.NetworkId}
+	document := &configVetoDocument{Version: configVetoDocumentVersion, NetworkId: self.args.NetworkId, GenesisSha256: self.args.GenesisChain[:]}
 	for _, veto := range self.vetoes.held.all() {
 		if !take(veto) {
 			continue

@@ -3517,8 +3517,9 @@ backup    a phone's island rides its iCloud or Google backup, its sealed objects
           encrypted backup with Apple or Google if backup is on"
 designate an Owner designates the store indexer from one of their devices, the designating device, by an IndexerSet
           with store (§7.9's Indexers paragraph) in that device's island's config; that island seeds the network
-          store, moving whole to the indexer as the network store's first migration (moves, below), and every other
-          island then shows the bar; the subject is an always-on `ur daemon` the person runs, a desktop, NAS or VPS, a
+          store: it becomes it in place at once, under its own Genesis, the designating device holding it until the
+          indexer takes it over by the network store's first migration (the whole move to another device, below), and
+          every other island then shows the bar; the subject is an always-on `ur daemon` the person runs, a desktop, NAS or VPS, a
           cloud indexer among them (cloud, below), or the network's indexer enclave (enclave, below), never an app, a
           browser or an ephemeral or read_only sidecar; of several indexers only the one whose IndexerSet carries
           store holds it, the first designated unless an Owner chooses another; the designation retires the pairings
@@ -3838,9 +3839,10 @@ older     an import merges a store as old as its export, so a device that went o
           ascending by ref id. The migrate route takes it with those rows from that driver alone and only while the
           repo arrives under the migration, and evs keeps both at reseed-import/<repo>/_, for a reader that asks.
           A device asks once a migration, at its first read of the repo that shows the EvsMoved, or a head below its
-          pin. An ask that is refused, cut, held open or answered with junk explains nothing: the head is judged as
-          with no import, a fork and alarmed, the refusal saying what became of the ask; one ask ends within 30 s, and
-          with half of what its caller has left, and the next is made 10 s later. A statement signed at a pin above
+          pin. An ask that is refused, cut, held open or answered with junk, or by an evs from before imports with
+          no word of one, explains nothing: the head is judged as with no import, a fork and alarmed, the refusal
+          saying what became of the ask; one ask ends within 30 s, and with half of what its caller has left, and
+          the next is made 10 s later. A statement signed at a pin above
           the device's log, and an ask that ends because its caller goes, withhold the read with no alarm for one
           follow's bound, 60 s, and past it explain nothing: the statement from when it was first seen, such asks once
           they stood open for as long in all, however far apart they were. The device judges the signer as an
@@ -3852,11 +3854,13 @@ older     an import merges a store as old as its export, so a device that went o
           chain is another history: nothing falls, and the head is refused as forked. The device keeps the migration
           as settled, also where it lowered nothing or held no pin, and never lowers a pin by it again, so a later
           head below a pin is a rollback as ever. Nobody files one for an active repo, and nothing but an import
-          does. A whole move of the store takes the statement along: its driver files it as it was signed once the
-          repo's copy is verified, and evs keeps it whoever signed it, judged at its own pin of the log that comes
-          along; one the destination refuses stays behind, and the move goes on, while one signed past what the
-          destination holds of the log yet is no refusal and is sent again. What the device had read past the
-          export it
+          does. A whole move of the store takes the statement along, since the EvsMoved it carries still name the
+          import to a device that was away since before it: its driver files it as it was signed once the repo's copy
+          is verified and before the repo is activated, and evs keeps it whoever signed it, judged at its own pin of
+          the log that comes along or now. One the destination refuses as invalid, as an evs from before imports
+          does, stays behind, and the move goes on; one signed past what the destination holds of the log yet is no
+          refusal and is sent again, and any other refusal stops the move there, to be tried again. What the device
+          had read past the export it
           keeps aside before any pin falls, from its cache: each file's newest version, and each change that waited
           for the old store, listed and exported as a left device's changes are (`ur storage left`), merged nowhere
           and never dropped unsaid. A git mount keeps the tip each ref had, as a push of that list, and applies the ref
@@ -3931,7 +3935,8 @@ vouch     a device that starts at a newer base than an EvsMoved's pin takes it o
                     change each 5 s, with the head it pushed kept as its own and none of it counted against its request's
                     bound (§5.8), the loop at each look, and what a removal needs saved each 10 s, since no entry says
                     that another device signed. A hold counts from the end
-                    it is for: once a base passed that, a later end is held anew. It asks again at each tip it plans at,
+                    it is for: once a base passed that, a later end is held anew, one with no position, as a role's, where
+                    this device had not seen it owed before. It asks again at each tip it plans at,
                     so a removal that lands while it plans is seen. The end of a row that counts only with a role has no
                     position in the rows, so for such a one it asks the store once a start, and holds the base where the
                     store is away, unless the newest base passed that end: the state there did not count the row either.
@@ -4220,6 +4225,19 @@ named     an Owner's confirmed choice of another store indexer (`ur indexer add 
           then the old one's without, its services kept, or its retirement where it runs none. The new one is an
           Owner's own consented daemon: never a member's device, a paired one or an app's, and no enclave on either
           side. The choice moves nothing yet, and choosing the old holder again before the move starts takes it back
+first     the network's first store indexer signs one designation, and the store it takes over is the designating
+          device's island, which becomes the network store in place and is held there until it is taken, over
+          restarts and an upgrade too. The one named is an Owner's own daemon, which the designating device may have
+          paired with: then it joins by the pairing's standing, or, where its admission is still for reach alone, once
+          a device of the Owner's admits it, which the designating device asks about by itself, a phone included. A
+          phone or a browser that names one holds the store until then as it held its island, only while its app is
+          open, in the same backup, and never another device's store
+joiner    the device named finds the holder in the listeners list and joins there, for the store's log names it and an
+          Owner's consented device lists it. Any other device refuses that listing, as the log names another holder,
+          and sees the store indexer offline until the store has moved
+undone    the designating device takes a paired device's place by choosing itself, which a phone or a browser cannot.
+          Removing the device named before it joined makes the store an island again, in place, unless another member
+          device is on it. One suspended or parked keeps its naming
 who       the device chosen pulls the store by its own hand, with what the store already lets it read and administer,
           and joins the admins of the rest as a move up's repos row says.
           It proposes the move once the log it follows names it, and takes the proposal back if the log stops doing so
@@ -4295,7 +4313,7 @@ back      by the ordinary pairing alone. An admission by an Admin gives a left d
           (§7.9's consent row): the member consents again
 ```
 
-Not built, and refused as an incomplete migration: the first move of an island whole into another device's new store (§11.12).
+Not built, and refused as an incomplete migration: the first move of an island whole into the network's indexer enclave (§11.12), which pulls nothing and opens its volume only for a store that is the network's already.
 
 **Upgrade, downgrade and the hosted deletion** (D-EVS-80):
 
