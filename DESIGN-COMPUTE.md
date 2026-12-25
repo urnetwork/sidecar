@@ -4995,7 +4995,7 @@ The broker carries B's hash, the nonce, the evidence and the sealed bundle, and 
 - `ur uninstall-daemon` names each enclave this computer keeps and what follows for it, asks once on `/dev/tty`, together with the indexer designations it retires (DESIGN §5.8), and ends each appointment before the daemon goes. As with those, a no or no terminal to ask on leaves everything as it was.
 - Retiring a designation (`ur indexer rm`, an uninstall, a store that moves off its device) ends, in the same act, the appointments that nothing else holds. `ur indexer rm` names them in its question. An appointment written at a later position of the network's log than the retirement stands: a person made it on another device meanwhile, as after naming the computer an indexer anew.
 - The device writes the end itself, as `ur enclave keeper <name> off` does, and changes nothing else: no machine starts or stops, and a reservation stays.
-- A person can always uninstall, also with no network. The question then names what the daemon last read, the appointment stays in the settings, and the command says that it does and how it ends: at the next look of a daemon that runs here with a network, or by `off` on another of the person's devices, the only way left after `--purge`.
+- A person can always uninstall, also with no network. The question then names what the daemon last read, the appointment stays in the settings, and the command says that it does and how it ends: at the next look of a daemon that runs here with a network, or by `off` on another of the person's devices. After `--purge` the computer has left the network and keeps nothing.
 - A daemon looks at its first pass in each network and then at each one while an enclave names it. It ends an appointment that nothing holds any more, so one whose designation another device retired ends too. It leaves one that was written at a later position of the network's log than it has read itself, since the writer may have read a designation it has not, and one where it can't tell.
 - A device removed from the network keeps nothing. Every device reads that from the network's log, so each card says at once that no device keeps the enclave, with nothing written; the next write of the enclave's settings, whatever it is for, takes the name out. A device that is only offline stays the keeper. A suspended one does too, but watches nothing until it is restored, and the card says so.
 
@@ -22593,7 +22593,7 @@ It changes no amplifier's rule but §42.13's: the mentor's delivery consult is s
 
 The Harness builds the reviewer's one call from three things and nothing else (D-IREV-2; Q-IREV-1):
 - **The task.** The person's request, as the run's first message holds it, and the program's goal, from its manifest (§29.4); a schedule's task as it was set.
-- **The result.** What the run would report done: its answer, and each file it wrote or changed, whole.
+- **The result.** What the run would report done: its answer, and each file it wrote or changed, whole. The delivery that makes §35.7's first pass shows all of that pass, also what a step's sub-agent or a turn before it wrote, against what the person asked, follow-ups included.
 - **The evidence.** The deterministic checks' output (§31.7): the diff, the test command and its output, the build's result; the sources a research result cites, fetched again by the Harness, not the run's copies; and the preview of each outward action the run would take, the message with its recipients, the pull request's diff and target, the payment's amount and payee, the share's scope.
 
 Never the transcript, the run's reasoning, its plan, its tool calls, the mentor's advice or criteria, its memory notes or the person's earlier sessions. §37's redactor runs over the call before it leaves, as over any model call, so a secret reaches it as its marker. Evidence past the reviewer's context is cut, with a line saying what was cut, and a reviewer may fail a result for missing evidence.
@@ -22603,6 +22603,8 @@ The reviewer writes its own yes-or-no criteria from the task, as §42.13's check
 ### 49.6 When it checks
 
 **Once, at delivery** (D-IREV-3; Q-IREV-2). After the run's own checks pass and before either of: the run reporting its result done, or its first outward action of the delivery, a send, a merge, a payment, a publish or a share. A run whose delivery has several outward actions is reviewed once, with every preview in its evidence. Under §35.7's passes, the first pass's delivery is the one reviewed; a later pass that changes the first's own work is reviewed again, within the hold (49.12), before it is kept: where it fails, or the hold has no check left, it stays on its own branch and the delivery that passed stands. A sub-agent whose later item ends after the run has ended wakes it: the item is reviewed the same way, against the person's request, and never with the check that the woken run's own delivery needs. Nothing earlier: no step reviews, no consults.
+
+A run may answer once more after its last check, as to the end-of-run check or to a job that ended. Where that answer changed no file and asks for no outward action, the delivery that passed stands and the run ends on it, with "No check was left to review its last answer." Anything else it did since is kept and not reported done: the run ends with "No check was left to review what the run did last."
 
 ### 49.7 The verdict
 
@@ -22664,7 +22666,7 @@ No agent turns it on or off, and a manifest an agent wrote doesn't either. A pro
 
 ### 49.12 Cost
 
-At the run's start, the reviewer's worst case for two checks, the first and a retry's, at its model's catalog price for its context and output, is held from the run's budget, as §9.7 holds a call, so the review always runs (D-IREV-11; Q-IREV-12). On by default, the hold is part of each setup's estimate, so the budget the person approves covers it. A run whose budget can't hold it doesn't start; it offers a budget raise, kind 21, or the switch off. The meter shows its own line, "reviewer 1 check, $0.12", and the hold's unused part returns at the run's end. A plan model as the reviewer costs no balance within its plan's limits (§30.7).
+At the run's start, the reviewer's worst case for two checks, the first and a retry's, at its model's catalog price for its context and output, is held from the run's budget, as §9.7 holds a call, so the review always runs (D-IREV-11; Q-IREV-12). On by default, the hold is part of each setup's estimate, so the budget the person approves covers it. A run whose budget can't hold it doesn't start; it offers a budget raise, kind 21, or the switch off. An agreed later item goes on under the same two checks and holds none of its own. The meter shows its own line, "reviewer 1 check, $0.12", and the hold's unused part returns at the run's end. A plan model as the reviewer costs no balance within its plan's limits (§30.7).
 
 ### 49.13 The bench and the picker
 

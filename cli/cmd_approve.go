@@ -453,7 +453,7 @@ func urOwnProposal(ctx context.Context, cli *urCli, match func(item *urApprovalI
 		return nil
 	}
 	index := slices.IndexFunc(reply.Items, func(item *urApprovalItem) bool {
-		return item.Kind == sidecar.SidecarApprovalProposal && match(item)
+		return item.Kind == sidecar.SidecarApprovalProposal && item.ProposalId != "" && match(item)
 	})
 	if index < 0 {
 		return nil

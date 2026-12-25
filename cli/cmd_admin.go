@@ -33,7 +33,7 @@
 //	ur admin idp add --issuer= --client-id=     POST /network/idp, a private_key_jwt IdP; a client_secret IdP is
 //	                                            refused here, before any consent, since the authorization URL and
 //	                                            the consent page carry the command's body: the console adds it
-//	ur admin idp remove <idp_id>                POST /network/idp-remove {idp_id}: the team's domains lead to its next
+//	ur admin idp remove <idp_id> [--dry-run]    POST /network/idp-remove {idp_id, plan}: the team's domains lead to its next
 //	                                            IdP from then on (§7.6). The server refuses it while the team requires
 //	                                            an IdP that the next one can't stand in for
 //	ur admin idp require|optional               POST /network/sso-required {required}: whether the team refuses every
@@ -152,7 +152,7 @@ var (
 		usage: []string{
 			"  ur admin idp [list] [--device]",
 			"  ur admin idp add --issuer=<issuer> --client-id=<client_id> [--client-auth=<client_auth>] [--device]",
-			"  ur admin idp remove <idp_id> [--device]",
+			"  ur admin idp remove <idp_id> [--dry-run] [--device]",
 			"  ur admin idp require [--device]",
 			"  ur admin idp optional [--device]",
 		},
@@ -888,9 +888,10 @@ func runUrAdminIdp(ctx context.Context, cli *urCli, options docopt.Opts) error {
 }
 
 // ur admin idp [list] and remove <idp_id>: one route, which without an IdP removes none and answers the team's. After a
-// removal the command says what went with the IdP and who has to act.
+// removal the command says what went with the IdP, who has to act and whose access stays open; with --dry-run it says
+// what would, and removes none.
 func runUrAdminIdpRemove(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	remove := urOptionBool(options, "remove")
+	remove, dryRun := urOptionBool(options, "remove"), urOptionBool(options, "--dry-run")
 	body := map[string]any{}
 	if remove {
 		text, _ := options.String("<idp_id>")
@@ -899,6 +900,9 @@ func runUrAdminIdpRemove(ctx context.Context, cli *urCli, options docopt.Opts) e
 			return fmt.Errorf("an IdP is its idp_id, which ur admin idp lists: %q", text)
 		}
 		body["idp_id"] = idpId.String()
+		if dryRun {
+			body["plan"] = true
+		}
 	}
 	command, err := urAdminCommand("POST", "/network/idp-remove", body)
 	if err != nil {
@@ -917,26 +921,56 @@ func runUrAdminIdpRemove(ctx context.Context, cli *urCli, options docopt.Opts) e
 		FreedMemberCount    int  `json:"freed_member_count"`
 		UnlinkedMemberCount int  `json:"unlinked_member_count"`
 		LapsedMemberCount   int  `json:"lapsed_member_count"`
+		// the first of those counted, by what the removal leaves their access at
+		Members []struct {
+			MemberId       string    `json:"member_id"`
+			Email          *string   `json:"email"`
+			Role           string    `json:"role"`
+			Access         string    `json:"access"`
+			ReauthDeadline time.Time `json:"reauth_deadline"`
+		} `json:"members"`
+		MoreMembers bool `json:"more_members"`
 	}{}
 	if err := urAdminRun(ctx, cli, options, command, result); err != nil {
 		return err
 	}
-	if result.Removed != remove {
+	if result.Removed != (remove && !dryRun) {
 		return errors.New("the answer to POST /network/idp-remove does not say what it was asked for")
 	}
 	if remove {
-		cli.printf("removed %s: it signs nobody in any more\n", body["idp_id"])
+		gone := "went"
+		if dryRun {
+			gone = "goes"
+			cli.printf("nothing is removed yet. Without %s:\n", body["idp_id"])
+		} else {
+			cli.printf("removed %s: it signs nobody in any more\n", body["idp_id"])
+		}
 		if result.ScimRemoved {
-			cli.printf("the SCIM bearer went with it: ur admin scim-token issue makes the next directory's\n")
+			cli.printf("the SCIM bearer %s with it: ur admin scim-token issue makes the next directory's\n", gone)
 		}
-		if 0 < result.UnlinkedMemberCount {
-			cli.printf("people who lose the team at their deadline unless they sign in through the next IdP: %d\n", result.UnlinkedMemberCount)
+		people := func(access string, count int, line string) {
+			if count == 0 {
+				return
+			}
+			cli.printf("%s\n", line)
+			for _, member := range result.Members {
+				if member.Access != access {
+					continue
+				}
+				email := ""
+				if member.Email != nil {
+					email = " " + *member.Email
+				}
+				cli.printf("  %s%s %s, whose sign-in there held to %s\n", member.MemberId, email, member.Role, member.ReauthDeadline.UTC().Format(time.RFC3339))
+			}
 		}
-		if 0 < result.FreedMemberCount {
-			cli.printf("people whose access no longer ends by itself: %d; remove whoever the IdP had ended\n", result.FreedMemberCount)
-		}
-		if 0 < result.LapsedMemberCount {
-			cli.printf("people past their deadline, who stay out: %d\n", result.LapsedMemberCount)
+		people("open", result.FreedMemberCount,
+			fmt.Sprintf("people whose access no longer ends by itself: %d; ur admin members remove takes out whoever the IdP had ended", result.FreedMemberCount))
+		people("bounded", result.UnlinkedMemberCount,
+			fmt.Sprintf("people who lose the team at their deadline unless they sign in through the next IdP: %d", result.UnlinkedMemberCount))
+		people("over", result.LapsedMemberCount, fmt.Sprintf("people past their deadline, who stay out: %d", result.LapsedMemberCount))
+		if result.MoreMembers {
+			cli.printf("more people than are named here: once it is removed ur admin events names each whose access no longer ends by itself\n")
 		}
 	}
 	if len(result.Providers) == 0 {

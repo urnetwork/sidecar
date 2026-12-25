@@ -508,6 +508,9 @@ func TestAdminMemberMethodsAreConfirmOnly(t *testing.T) {
 func TestAdminIdpDomainAndAuditCommandsAreOneTokensCommand(t *testing.T) {
 	webhookId := sidecar.NewId()
 	idpId, nextIdpId := sidecar.NewId(), sidecar.NewId()
+	freedMemberId, unlinkedMemberId := sidecar.NewId(), sidecar.NewId()
+	freed := `{"member_id":"` + freedMemberId.String() + `","email":"riley@corp.example","role":"member","access":"open","reauth_deadline":"2026-12-26T08:00:00Z"}`
+	unlinked := `{"member_id":"` + unlinkedMemberId.String() + `","role":"owner","access":"bounded","reauth_deadline":"2026-12-30T08:00:00Z"}`
 	runs := installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string {
 		switch command.Path {
 		case "/network/idp":
@@ -515,7 +518,11 @@ func TestAdminIdpDomainAndAuditCommandsAreOneTokensCommand(t *testing.T) {
 		case "/network/idp-remove":
 			next := `{"idp_id":"` + nextIdpId.String() + `","issuer":"https://next.example","client_id":"next-client"}`
 			if strings.Contains(string(command.Body), "idp_id") {
-				return `{"removed":true,"providers":[` + next + `],"sso_required":true,"scim_removed":true,"unlinked_member_count":3,"freed_member_count":1,"lapsed_member_count":2}`
+				if strings.Contains(string(command.Body), `"plan":true`) {
+					return `{"removed":false,"providers":[` + next + `],"sso_required":true,"scim_removed":true,"freed_member_count":1,"members":[` + freed + `]}`
+				}
+				return `{"removed":true,"providers":[` + next + `],"sso_required":true,"scim_removed":true,"unlinked_member_count":3,"freed_member_count":1,"lapsed_member_count":2,` +
+					`"members":[` + freed + `,` + unlinked + `],"more_members":true}`
 			}
 			return `{"removed":false,"providers":[{"idp_id":"` + idpId.String() + `","issuer":"https://idp.example","client_id":"synthetic-client"},` + next + `],"sso_required":false}`
 		case "/network/sso-required":
@@ -552,6 +559,7 @@ func TestAdminIdpDomainAndAuditCommandsAreOneTokensCommand(t *testing.T) {
 		{args: []string{"ur", "admin", "idp"}, method: "POST", path: "/network/idp-remove", body: map[string]any{}},
 		{args: []string{"ur", "admin", "idp", "list", "--device"}, method: "POST", path: "/network/idp-remove", body: map[string]any{}, device: true},
 		{args: []string{"ur", "admin", "idp", "remove", idpId.String()}, method: "POST", path: "/network/idp-remove", body: map[string]any{"idp_id": idpId.String()}},
+		{args: []string{"ur", "admin", "idp", "remove", idpId.String(), "--dry-run"}, method: "POST", path: "/network/idp-remove", body: map[string]any{"idp_id": idpId.String(), "plan": true}},
 		{args: []string{"ur", "admin", "idp", "require"}, method: "POST", path: "/network/sso-required", body: map[string]any{"required": true}},
 		{args: []string{"ur", "admin", "idp", "optional", "--device"}, method: "POST", path: "/network/sso-required", body: map[string]any{"required": false}, device: true},
 		{args: []string{"ur", "admin", "domains", "add", "corp.example"}, method: "POST", path: "/network/domain-add", body: map[string]any{"domain": "corp.example"}},
@@ -600,9 +608,12 @@ func TestAdminIdpDomainAndAuditCommandsAreOneTokensCommand(t *testing.T) {
 		nextIdpId.String() + " https://next.example, client_id next-client\n",
 		"removed " + idpId.String() + ": it signs nobody in any more",
 		"the SCIM bearer went with it",
-		"unless they sign in through the next IdP: 3",
-		"whose access no longer ends by itself: 1",
+		"unless they sign in through the next IdP: 3\n  " + unlinkedMemberId.String() + " owner, whose sign-in there held to 2026-12-30T08:00:00Z\n",
+		"whose access no longer ends by itself: 1; ur admin members remove takes out whoever the IdP had ended\n  " +
+			freedMemberId.String() + " riley@corp.example member, whose sign-in there held to 2026-12-26T08:00:00Z\n",
 		"who stay out: 2",
+		"more people than are named here",
+		"nothing is removed yet. Without " + idpId.String() + ":\nthe SCIM bearer goes with it",
 		nextIdpId.String() + " https://next.example, client_id next-client, where the team's domains lead, required\n",
 		"the team takes only its IdP's sign-ins from now on",
 		"the team takes its members' other sign-ins again",
