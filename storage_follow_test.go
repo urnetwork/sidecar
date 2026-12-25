@@ -47,6 +47,8 @@ type storageFollowTestStore struct {
 	untold bool
 	// the store refuses every call of the device's
 	denies bool
+	// the store ends the connection of every call once it took it
+	breaks bool
 }
 
 // What the store says of path from now on.
@@ -96,6 +98,9 @@ func (self *storageFollowTestStore) ServeHTTP(w http.ResponseWriter, request *ht
 	self.calls = append(self.calls, request.Method+" "+request.URL.Path)
 	self.bodies = append(self.bodies, string(body))
 	self.headers = append(self.headers, request.Header.Clone())
+	if self.breaks {
+		panic(http.ErrAbortHandler)
+	}
 	if self.denies {
 		w.WriteHeader(http.StatusForbidden)
 		return
@@ -539,6 +544,37 @@ func TestStorageFollowSaysThatARepoStillMovesAfterAReadOfIt(t *testing.T) {
 		if calls := world.hosted.took(); len(calls) != 0 {
 			t.Fatalf("write %d went to the store that does not hold the repo: %v", i, calls)
 		}
+	}
+}
+
+// A holder whose app ends with a call in hand, before its answer, may have done what the call asked: the call ends as one
+// with no answer, which its client sends again as it was, and not by the hosted store's word that the repo is not there.
+func TestStorageFollowTakesNoLostAnswerForARefusal(t *testing.T) {
+	world := newStorageFollowTestWorld(t)
+	repoId := world.named(t, newTestConfigNet(t))
+	func() {
+		world.left.stateLock.Lock()
+		defer world.left.stateLock.Unlock()
+		world.left.breaks = true
+	}()
+	var offline *EvsHolderOfflineError
+	status, _, err := world.call(t, http.MethodPost, "/evs/v1/repos/"+evsUrlId(repoId)+"/push", "what is written")
+	if err == nil || errors.As(err, &offline) {
+		t.Fatalf("a write whose holder ended before it answered: %d, %v", status, err)
+	}
+	if calls := world.left.took(); len(calls) != 1 {
+		t.Fatalf("the holder was sent the write as %v", calls)
+	}
+
+	no := false
+	world.hosted.gkm = storageFollowTestGkm("hosted", repoId, repoId, &no, &no)
+	world.keys.SetRepoScopes([]GkmRepoScope{{RepoId: repoId, Role: GkmScopeRoleAdmin}})
+	err = world.keys.CommitEpoch(t.Context(), repoId, repoId, 1, &protocol.GkmEpochRequest{})
+	if _, refused := GkmErrorOf(err); err == nil || refused || !gkmUnreachable(t.Context(), err) {
+		t.Fatalf("a commit whose holder ended before it answered: %v", err)
+	}
+	if calls := world.left.took(); len(calls) != 1 {
+		t.Fatalf("the holder was sent the commit as %v", calls)
 	}
 }
 
