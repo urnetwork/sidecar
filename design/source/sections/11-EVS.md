@@ -3826,32 +3826,40 @@ vouch     a device that starts at a newer base than an EvsMoved's pin takes it o
           who       a device that administers the repo now, by a RepoAdmin or the network's policy; where none does, a
                     device that §8.8 lets add itself, a consented device of an owner-bound repo's owner or else a
                     config writer that reads the repo, files its own RepoAdmin{add} first, with nobody asked
-          removal   the device that signs a MemberRevoke first signs for what that member's devices moved in, within
-                    MovedAgainWait, 10 s. The removal is held, nothing signed, where it can't, or where nobody who
-                    stays can: the review in ur and the apps names each such repo and what is lost, as it does a shared
-                    inbox's keys (§10.6), and the person may go on all the same. A device's sign-out names them too, and
-                    the proposal that another admin is asked to cosign
+          removal   the device that signs a MemberRevoke first signs for what that member's devices moved in: it looks at
+                    all those repos within MovedAgainWait, 10 s, four at once, and signs for as long as their stores
+                    answer. The removal is held, nothing signed, where it can't, or where nobody who stays can: the
+                    review in ur and the apps names each such repo and what is lost, as it does a shared inbox's keys
+                    (§10.6), and the person may go on all the same. A device's sign-out names them too, and the proposal
+                    that another admin is asked to cosign
           role      a change of roles goes the same way, for the repos that the member's devices administer by the old
                     role alone, by the policy or as a Team record's admins, and not by the new one: signed for first,
                     named and held as a removal is. A device that a RepoAdmin row names stays an admin whatever the
                     role, but in the admin inbox
           lost      the revocation of a lost or stolen device waits for nothing: its plan names those repos, it is
                     signed at once, and the device that signed it signs for them as soon as it has read it, before the
-                    base its bridge block takes. The plan asks the store within MovedAgainWait in all; where it can't,
-                    it names the repos whose rows alone make the device an admin
+                    base its bridge block takes, where the log or its last look tells that who signed is gone, and for
+                    MovedAgainSaveHold, 1 min, at most. The plan asks the store within MovedAgainWait in all; where it
+                    can't, it names the repos whose rows make the device an admin and those it saw the device sign for
           keep      every device looks once a start at each repo it may sign in, remembers who signed each EvsMoved
                     there, and looks again once one of them administers it no more, by any road, a RepoAdmin{remove}, a
                     change of role or of the policy among them, or any device ended. What is owed it signs: the devices
                     that may in id order, MovedAgainTurnWait, 1 min, apart, a failure going again after 10 s, doubled
-                    to 10 min, until it stands. A signer who goes in turn is signed for the same way
+                    to 10 min, until it stands, which delays no turn in another repo and no device that ends meanwhile.
+                    A signer who goes in turn is signed for the same way
           keys      the moved GroupForm's signer goes the same way: in the same turns a device that may form the group
                     turns the repo's key once on the ladder the form carried (§10.5's merge row)
           base      a config writer signs, or sees it signed, before a base that passes the end of a repo admin: it
                     holds a base over an owed one, its own loop's for up to MovedAgainHold, 1 h, and one a person's
-                    change or a removal waits for for MovedAgainSaveHold, 1 min, trying again meanwhile. It asks again
-                    at each tip it plans at, so a removal that lands while it plans is seen. For a repo it does not
-                    read it holds its loop's alone. Nothing is held where nobody may sign or the store is an older one.
-                    A base that passed all the same costs nothing while a device with the proof above remains
+                    change or a removal waits for for MovedAgainSaveHold, 1 min, trying again meanwhile: the person's
+                    change each 5 s, with the head it pushed kept as its own and none of it counted against its request's
+                    bound (§5.8), the loop at each look, and what a removal needs saved each 10 s, since no entry says
+                    that another device signed. A hold counts from the end
+                    it is for: once a base passed that, a later end is held anew. It asks again at each tip it plans at,
+                    so a removal that lands while it plans is seen. For a repo it does not read it holds its loop's
+                    alone. Nothing is held where nobody may sign or the store is an older one, or where the store is
+                    away and neither the log nor its last look tells that who signed is gone. A base that passed all the
+                    same costs nothing while a device with the proof above remains
 keys      repos keep their ids and keys: each moved repo's readers under the destination's config receive RK_g by
           §10.5's LATE deliveries, which the driver, or any device holding the repo's keys, makes, and after a merge
           its first writer there rotates the group at the destination's pin, cause REMOVE where a source holder is no
