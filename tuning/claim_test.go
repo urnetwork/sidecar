@@ -169,7 +169,7 @@ func TestClaimOfAKey(t *testing.T) {
 	} {
 		world := newTestWorld(t, testMediumIsBetter)
 		world.models.entry = testKeyEntry(test.label, test.name, testPrice(1, .1, 1.25, 5))
-		started, err := world.tuner.Start(t.Context(), test.label+"-"+test.name, Limit{NanoUsd: 100_000_000_000})
+		started, err := world.tuner.Start(t.Context(), test.label+"-"+test.name, Limit{NanoUsd: testAmpleNanoUsd})
 		if err != nil {
 			t.Fatal(err)
 		}
