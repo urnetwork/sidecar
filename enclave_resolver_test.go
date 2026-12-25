@@ -495,7 +495,9 @@ func (self *testEnclaveResolverPackets) ReadFrom([]byte) (int, net.Addr, error) 
 	return 0, nil, net.ErrClosed
 }
 
-func (self *testEnclaveResolverPackets) Close() error { return self.testEnclaveResolverListener.Close() }
+func (self *testEnclaveResolverPackets) Close() error {
+	return self.testEnclaveResolverListener.Close()
+}
 
 // A connection from address, with no buffer: a write stands until it is read.
 type testEnclaveResolverConn struct {
