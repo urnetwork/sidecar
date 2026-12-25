@@ -543,9 +543,10 @@ func (self *directoryHost) WorkerServing(ctx context.Context) (*DirectoryWorkerS
 	return serving, nil
 }
 
-// Hosts an app replica's directory while the replica lives: no loop and no worker item, the person's own asks alone.
+// Hosts an app replica's directory while the replica lives: no loop and no worker item, the person's own asks alone. A
+// panic in it ends the app's hosting of this directory, not the app.
 func (self *MemberReplica) hostDirectory() {
-	go func() {
+	go connect.HandleError(func() {
 		config, err := self.follower.WaitStanding(self.ctx)
 		if err != nil {
 			return
@@ -554,5 +555,5 @@ func (self *MemberReplica) hostDirectory() {
 		if err := self.running.FollowDirectory(self.ctx, &DirectoryHostArgs{Config: config, Evs: self.evs, Grants: grants}); err != nil && self.ctx.Err() == nil {
 			self.running.log.Warningf("[directory]the app hosts no team directory: %s", err)
 		}
-	}()
+	})
 }
