@@ -379,12 +379,19 @@ No released version contains the sidecar core, so repairs to it come with this r
 - a session that an app gets back after it was killed (owner decision 1275);
 - the list of what a person allowed for good, with Take back (owner decision 1277);
 - a Team's access control whole, in every app, with editing the access rules and with roles that a Team makes itself (owner decision 1286, the owner's own), the management rights of such roles included (owner decision 1290, the owner's own);
-- the privacy tiers of models and providers, the heading of ur.io's privacy page, and Go apps' new bridge, with a device and a sidecar for each run (owner decision 1303; DESIGN-COMPUTE.md §58, §59).
+- the privacy tiers of models and providers, the heading of ur.io's privacy page, and Go apps' new bridge, with a device and a sidecar for each run (owner decision 1303; DESIGN-COMPUTE.md §58, §59);
+- the move of a network's storage and log from the person's own devices to our servers, so that everybody can buy a Team (owner decision 1322, the owner's own; §20.4);
+- one Owner's signature for making or removing an Owner (owner decision 1315, the owner's own), and a Team's access managed on ur.io too, with a passkey at every change (owner decision 1316, the owner's own);
+- the network's sign-in no longer kept on disk by the desktop apps on Windows and Linux (owner decision 1304, the owner's own), and the proof of outside mail made in every app and on ur.io (owner decision 1321).
 
 Asked on 2026-12-25 whether a Team's own roles and rules and the models on the device may come later, the owner answered “Keep everything” (owner decision 1297).
 
 **The owner's design of 2026-12-24 is built with it** (owner decision 1301): the privacy tiers, Go apps' new bridge, ur.io's new privacy and products pages, and five features of the apps, which DESIGN-UI.md has. The questions that it left to the build stand on their recommended answers (owner decision 1302). The products page's screens and the five features are written in the same batch, and the release doesn't wait for one that isn't finished (owner decision 1303). The tests are written with the code and run in one batch. Being built (2026-12-25).
 
 The other decisions of that day belong to the thing that they change: the Android build without the Go compiler (owner decision 1265), and the calls to private models, their limit and their form (owner decisions 1266, 1268; DESIGN-COMPUTE.md §4.7, §58.3). The forms of Git and sign-ins and of Unsaved work are accepted as built (owner decision 1274).
+
+**Taken on 2026-12-25 about the work itself.** Today's main branch of every repository joins before the one test batch, so all tests run once on the joined code (owner decision 1311). All of this release's own tests may run on the computer where the work is done, also those that sign out, delete or wipe (owner decision 1317, the owner's own). One small repair to the Android app went to its main branch ahead of the release (owner decision 1323). The choice to stop the questions about another device's acts comes to ur.io too, and the release doesn't wait for it (owner decision 1310; DESIGN-COMPUTE.md §7.5). Six sentences of the apps that said "sidecar" say "URnetwork" (owner decision 1308).
+
+**ur.io's pages.** The owner approved two texts for the privacy page: where Burner and Bot keep things, which goes online with them (owner decision 1318), and what others see of a mail sent from ur.io, which goes online with that sending (owner decision 1324). The products page keeps its sample network, which is the owner's; before the page goes online we check that the name is registered (owner decision 1325).
 
 23.6 is re-read at every Gn-in; work after M9 and M10, RS3 included, is 23.4's "Later"; M10's later cases are re-read at M5's, M6's, M7's and M8's Gn-in; owner decision 816's placement (D-PHASE-13), the owner's answer 17, is re-read at M2's and M5's Gn-in, and its last round's (D-PHASE-15) at M5's, M7's and M8's; owner decision 817's (R-PHASE-14, D-PHASE-14) is re-read at M8's Gn-in, with Google's verification (23.7).
