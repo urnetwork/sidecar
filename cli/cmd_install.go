@@ -455,7 +455,7 @@ func urInstallReaders(cli *urCli, whoReads, harness string, rule sidecar.Compute
 	case sidecar.ComputeModelRuleFloor:
 		cli.printf("Where your team requires a model in a TEE or on your device, ")
 	case sidecar.ComputeModelRuleTeeOnly:
-		cli.printf("With TEE only on, ")
+		cli.printf("With Not private off, ")
 	default:
 		return
 	}

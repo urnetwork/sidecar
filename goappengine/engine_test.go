@@ -25,7 +25,7 @@ import (
 	"github.com/tetratelabs/wazero/experimental/sys"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/ur/wire"
+	"github.com/urnetwork/sidecar/protocol/wire"
 )
 
 // The tests' file, built once by the installed Go: the engine doesn't care which Go it came from.

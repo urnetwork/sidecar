@@ -83,6 +83,7 @@ func (self *goAppSource) quotesOutside() bool {
 	return false
 }
 
+// The source's files, none for no source.
 func (self *goAppSource) list() []*GoAppSourceFile {
 	if self == nil {
 		return nil
@@ -394,6 +395,7 @@ func (self *GoApps) keepBuilt(ctx context.Context, record *goAppRecord, source *
 // Takes what is written to it and keeps none of it.
 type discardWriter struct{}
 
+// See io.Writer.
 func (self discardWriter) Write(content []byte) (int, error) {
 	return len(content), nil
 }
@@ -446,6 +448,7 @@ func (self *GoApps) BuildForAgent(ctx context.Context, key string, agent *GoAppA
 	return &shown, nil
 }
 
+// Whether a build of the Go app is out here.
 func (self *GoApps) isBuilding(key string) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -453,6 +456,7 @@ func (self *GoApps) isBuilding(key string) bool {
 	return building != nil && building.shown.Phase != ""
 }
 
+// The Go apps with a build that is out or whose end is still shown, in the keys' order.
 func (self *GoApps) buildingKeys() []string {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -496,6 +500,7 @@ const (
 	GoAppChangeRemoved = "removed"
 )
 
+// One file of the source that isn't as the person last saw it.
 type GoAppChange struct {
 	Path string `json:"path"`
 	Kind string `json:"kind"`
@@ -540,6 +545,7 @@ func (self *GoApps) Review(ctx context.Context, key string) (*GoAppReview, error
 	return review, nil
 }
 
+// What the person sees before the record's file runs.
 func (self *GoApps) review(ctx context.Context, record *goAppRecord) (*GoAppReview, error) {
 	if record.File == nil {
 		return nil, goAppRefusal(GoAppRefusedGone, "there is no file yet: build it first", nil)

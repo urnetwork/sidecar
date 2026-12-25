@@ -111,20 +111,30 @@ func (self *harnessParkedCalls) withdraw(agentId, runId, id Id) ([]Id, bool) {
 	return approvalIds, true
 }
 
-// Withdraws every call of a stopped agent that still waits, and ends one that runs again now.
-func (self *harnessParkedCalls) stop(agentId Id) {
+// Withdraws every call of a stopped agent that still waits, and ends one that runs again now. Answers every request the
+// withdrawn ones waited on.
+func (self *harnessParkedCalls) stop(agentId Id) []Id {
 	if self == nil {
-		return
+		return nil
 	}
 	self.stateLock.Lock()
 	entries := slices.Collect(maps.Values(self.agents[agentId]))
 	self.stateLock.Unlock()
+	asked := []Id{}
 	for _, entry := range entries {
 		// the ids of an entry never change
-		if _, withdrawn := self.withdraw(agentId, entry.view.RunId, entry.view.Id); !withdrawn {
+		approvalIds, withdrawn := self.withdraw(agentId, entry.view.RunId, entry.view.Id)
+		if !withdrawn {
 			entry.cancel()
+			continue
+		}
+		for _, approvalId := range approvalIds {
+			if !slices.Contains(asked, approvalId) {
+				asked = append(asked, approvalId)
+			}
 		}
 	}
+	return asked
 }
 
 // Recheck after acquiring the invocation keys. A late approval cannot

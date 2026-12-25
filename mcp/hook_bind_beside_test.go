@@ -225,7 +225,7 @@ func TestMcpCallWhileAnotherNetworksRunsDontRead(t *testing.T) {
 	if call := world.secondCall(session); call.Tainted() || call.LimitedUse() {
 		t.Fatal("the run is tainted before anything was read")
 	}
-	world.second.failure = sidecar.ErrSidecarKeystoreLost
+	world.second.failure = &sidecar.NetworkKeysLostError{NetworkId: world.networkId, Err: sidecar.ErrSidecarKeystoreLost}
 	call := world.secondCall(session)
 	if !call.Tainted() || !call.LimitedUse() {
 		t.Error("the run reads clean while the other network's can't be read")
@@ -268,8 +268,13 @@ func TestLockedTaintReachesAnotherNetworksRun(t *testing.T) {
 		t.Error("the replayed taint didn't reach the first network's run")
 	}
 	// one that can't be written there doesn't hold up this network's calls
-	world.second.failure = sidecar.ErrSidecarKeystoreLost
+	world.second.failure = &sidecar.NetworkKeysLostError{NetworkId: world.networkId, Err: sidecar.ErrSidecarKeystoreLost}
 	if err := handler(sidecar.SpoolRecordId{}, record); err != nil {
 		t.Errorf("a replay while the other network's keys are lost: %v", err)
+	}
+	// any other failure keeps the record for the next replay
+	world.second.failure = errors.New("a full disk")
+	if err := handler(sidecar.SpoolRecordId{}, record); !errors.Is(err, world.second.failure) {
+		t.Errorf("a replay that another failure stopped: %v", err)
 	}
 }

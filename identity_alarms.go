@@ -219,7 +219,9 @@ func (self *Sidecar) wakeForAdmittedStartOver(authority SidecarAuthority) {
 
 // Whether authority's log shows this device admitted by an act of the network's, and not only by having started that log.
 func (self *Sidecar) letInBy(authority SidecarAuthority) bool {
-	return self.admittedBy(authority) && !foundedAlone(authority, self.currentIdentity().SidecarId)
+	// a sign-out may end the identity between the two looks at the log
+	identity := self.currentIdentity()
+	return identity != nil && self.admittedBy(authority) && !foundedAlone(authority, identity.SidecarId)
 }
 
 // The record as persisted, or a fresh one.

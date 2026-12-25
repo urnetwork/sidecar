@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
-	"github.com/urnetwork/sidecar/ur/wire"
+	"github.com/urnetwork/sidecar/protocol/wire"
 )
 
 // The person's vault, which all of their devices share. A change tells whoever watches.

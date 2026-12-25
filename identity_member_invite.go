@@ -876,7 +876,7 @@ func (self *Sidecar) AskToJoin(ctx context.Context, invite *MemberInvite, member
 		return err
 	}
 	defer done()
-	if err := self.putMemberAsk(&sidecarMemberAsk{
+	if err := putMemberAsk(secrets, &sidecarMemberAsk{
 		Version: sidecarMemberAskVersion, NetworkId: identity.NetworkId, SidecarId: identity.SidecarId, InviteId: invite.InviteId(),
 		MemberId: memberId, Mac: mac, AskedAtMs: self.clock.Now().UnixMilli(),
 	}); err != nil {
@@ -896,13 +896,13 @@ func (self *Sidecar) takeMemberAskTurn(ctx context.Context) (func(), error) {
 	return func() { <-self.memberAskTurn }, nil
 }
 
-// Stores the ask to join that this device made.
-func (self *Sidecar) putMemberAsk(ask *sidecarMemberAsk) error {
+// Stores the ask to join that this device made in its network's secrets.
+func putMemberAsk(secrets SidecarSecrets, ask *sidecarMemberAsk) error {
 	record, err := json.Marshal(ask)
 	if err != nil {
 		return err
 	}
-	return self.currentCoreSecrets().Put(sidecarMemberAskRecordName, record)
+	return secrets.Put(sidecarMemberAskRecordName, record)
 }
 
 // Sends the join this device asked for again, which api answers alike, and forgets it once the log holds the device.
@@ -918,12 +918,17 @@ func (self *Sidecar) ResendJoin(ctx context.Context) error {
 
 // ResendJoin in the caller's turn.
 func (self *Sidecar) resendJoin(ctx context.Context) error {
+	// the network that the ask was read in, whatever this device is in once api answered
+	secrets := self.currentCoreSecrets()
+	if secrets == nil {
+		return ErrSidecarNoIdentity
+	}
 	ask, err := self.memberAsk()
 	if err != nil || ask == nil {
 		return err
 	}
 	if authority := self.authority(); authority != nil && authority.Admission(ask.SidecarId) != nil {
-		return self.currentCoreSecrets().Delete(sidecarMemberAskRecordName)
+		return secrets.Delete(sidecarMemberAskRecordName)
 	}
 	if self.sidecarApi == nil {
 		return ErrSidecarClosed
@@ -934,7 +939,7 @@ func (self *Sidecar) resendJoin(ctx context.Context) error {
 		ask.SentAtMs = ask.TriedAtMs
 	}
 	// a record that keeps no time sends the join sooner again
-	if putErr := self.putMemberAsk(ask); putErr != nil {
+	if putErr := putMemberAsk(secrets, ask); putErr != nil {
 		self.log.Warningf("[identity]the time of a join was not kept: %s", putErr)
 	}
 	return err

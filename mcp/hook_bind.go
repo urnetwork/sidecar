@@ -607,6 +607,10 @@ func (self *RunBinder) spoolTaintHandler(ctx context.Context, network McpNetwork
 		}
 		caller := mcpCallerProcess{ancestors: spooled.Ancestors}
 		if err := taintBeside(ctx, network, caller, reason); err != nil {
+			var lost *sidecar.NetworkKeysLostError
+			if !errors.As(err, &lost) {
+				return err
+			}
 			// it would hold up every call of this network; the other's run catches up from this one's when it acts
 			self.server.log.Warningf("[mcp]a taint taken while locked did not reach another network's run: %s", err)
 		}

@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/urnetwork/sidecar/ur/wire"
+	"github.com/urnetwork/sidecar/protocol/wire"
 )
 
 // A call as the test's app sees it.
@@ -423,19 +423,19 @@ func TestWatchTakesWhatChanged(t *testing.T) {
 	expect("over")
 }
 
-// Every Go app carries what this package imports, so it is the standard library and ur/wire alone (§58.5): the network's
+// Every Go app carries what this package imports, so it is the standard library and protocol/wire alone (§58.5): the network's
 // engine in a file was measured at 61.7 MB.
 func TestItImportsNoEngine(t *testing.T) {
 	context := build.Default
 	context.GOOS, context.GOARCH, context.CgoEnabled = "wasip1", "wasm", false
-	for _, directory := range []string{".", "wire"} {
+	for _, directory := range []string{".", "../protocol/wire"} {
 		files, err := context.ImportDir(directory, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, importPath := range files.Imports {
 			first, _, _ := strings.Cut(importPath, "/")
-			if strings.Contains(first, ".") && !(directory == "." && strings.HasSuffix(importPath, "/ur/wire")) {
+			if strings.Contains(first, ".") && !(directory == "." && strings.HasSuffix(importPath, "/protocol/wire")) {
 				t.Errorf("%s imports %s", directory, importPath)
 			}
 		}

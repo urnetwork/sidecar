@@ -56,6 +56,9 @@ func init() {
 
 var errUrGoNoToolchain = errors.New("this ur came without the Go compiler: install ur again from a release")
 
+// An enclave's ur is built without the compiler and the library. It runs what was built elsewhere.
+var errUrGoNotInEnclave = errors.New("no Go app is built in an enclave: build it on one of your computers, and run the file here")
+
 // Runs Go apps, by the bridge and its permissions (§58.4 to §58.6).
 type urGoAppHost interface {
 	run(ctx context.Context, cli *urCli, args *urGoRunArgs) error
@@ -168,6 +171,9 @@ func LinkGoToolchain(linked *LinkedGoToolchain) {
 var openUrGoToolchain = func() (*goappbuilder.DesktopToolchain, error) {
 	linked := urLinkedGoToolchain
 	if linked == nil {
+		if urContainerSocketPath != "" {
+			return nil, errUrGoNotInEnclave
+		}
 		return nil, errUrGoNoToolchain
 	}
 	program, err := urItsOwnProgram()

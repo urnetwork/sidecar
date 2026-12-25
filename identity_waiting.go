@@ -203,6 +203,7 @@ type sidecarRecoveryTold struct {
 	phase          SidecarRecoveryPhase
 	ended          SidecarRecoveryEnd
 	activatesAfter int64
+	alone          bool
 }
 
 // Tells the host once each time Waiting is another than it heard last.
@@ -213,7 +214,7 @@ func (self *Sidecar) tellWaiting() {
 		now.admission = *waiting.Admission
 	}
 	if waiting.Recovery != nil {
-		now.recovery = sidecarRecoveryTold{phase: waiting.Recovery.Phase, ended: waiting.Recovery.Ended}
+		now.recovery = sidecarRecoveryTold{phase: waiting.Recovery.Phase, ended: waiting.Recovery.Ended, alone: waiting.Recovery.Alone}
 		if !waiting.Recovery.ActivatesAfter.IsZero() {
 			now.recovery.activatesAfter = waiting.Recovery.ActivatesAfter.UnixMilli()
 		}

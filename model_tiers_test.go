@@ -65,17 +65,17 @@ func TestModelTiersOnePill(t *testing.T) {
 		entry  *InferCatalogEntry
 		want   ModelTier
 	}{
-		{"a model on the device", policy, &InferCatalogEntry{Kind: InferCatalogKindLocal, Label: ComputeLabelLocal}, ModelTierEnterprise},
-		{"measured code, no custody record", policy, testInferRemoteEntry("tinfoil", "gpt-oss-120b", ComputeLabelA1), ModelTierLight},
-		{"measured code and custody", vouched, testInferRemoteEntry("tinfoil", "gpt-oss-120b", ComputeLabelA1), ModelTierEnterprise},
-		{"custody without measured code", vouched, testInferRemoteEntry("chutes", "qwen3.8-27b-tee", ComputeLabelAp), ModelTierLight},
-		{"a catalog that claims a holder and A2", policy, claims, ModelTierLight},
-		{"a model the policy doesn't list", policy, testInferRemoteEntry("chutes", "kimi-k3-tee", ComputeLabelAp), ModelTierNotPrivate},
-		{"a direct provider", policy, testInferRemoteEntry("engy", "glm-5.2", ComputeLabelNone), ModelTierNotPrivate},
-		{"a plan", policy, &InferCatalogEntry{Kind: InferCatalogKindPlan, Provider: "chatgpt"}, ModelTierNotPrivate},
-		{"a key", policy, &InferCatalogEntry{Kind: InferCatalogKindKey, Provider: "anthropic"}, ModelTierNotPrivate},
-		{"no policy", nil, testInferRemoteEntry("tinfoil", "gpt-oss-120b", ComputeLabelA1), ModelTierNotPrivate},
-		{"no model", policy, nil, ModelTierNotPrivate},
+		{name: "a model on the device", policy: policy, entry: &InferCatalogEntry{Kind: InferCatalogKindLocal, Label: ComputeLabelLocal}, want: ModelTierEnterprise},
+		{name: "measured code, no custody record", policy: policy, entry: testInferRemoteEntry("tinfoil", "gpt-oss-120b", ComputeLabelA1), want: ModelTierLight},
+		{name: "measured code and custody", policy: vouched, entry: testInferRemoteEntry("tinfoil", "gpt-oss-120b", ComputeLabelA1), want: ModelTierEnterprise},
+		{name: "custody without measured code", policy: vouched, entry: testInferRemoteEntry("chutes", "qwen3.8-27b-tee", ComputeLabelAp), want: ModelTierLight},
+		{name: "a catalog that claims a holder and A2", policy: policy, entry: claims, want: ModelTierLight},
+		{name: "a model the policy doesn't list", policy: policy, entry: testInferRemoteEntry("chutes", "kimi-k3-tee", ComputeLabelAp), want: ModelTierNotPrivate},
+		{name: "a direct provider", policy: policy, entry: testInferRemoteEntry("engy", "glm-5.2", ComputeLabelNone), want: ModelTierNotPrivate},
+		{name: "a plan", policy: policy, entry: &InferCatalogEntry{Kind: InferCatalogKindPlan, Provider: "chatgpt"}, want: ModelTierNotPrivate},
+		{name: "a key", policy: policy, entry: &InferCatalogEntry{Kind: InferCatalogKindKey, Provider: "anthropic"}, want: ModelTierNotPrivate},
+		{name: "no policy", policy: nil, entry: testInferRemoteEntry("tinfoil", "gpt-oss-120b", ComputeLabelA1), want: ModelTierNotPrivate},
+		{name: "no model", policy: policy, entry: nil, want: ModelTierNotPrivate},
 	} {
 		if got := modelTierOf(c.policy, c.entry); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
@@ -86,8 +86,12 @@ func TestModelTiersOnePill(t *testing.T) {
 		label    ComputeLabel
 		want     ModelTier
 	}{
-		{"gcp", ComputeLabelA1, ModelTierEnterprise}, {"gcp", ComputeLabelAp, ModelTierLight}, {"gcp", ComputeLabelNone, ModelTierLight},
-		{"cathedral", "", ModelTierLight}, {"cathedral", ComputeLabelA1, ModelTierLight}, {"somebody", ComputeLabelA2, ModelTierNotPrivate},
+		{provider: "gcp", label: ComputeLabelA1, want: ModelTierEnterprise},
+		{provider: "gcp", label: ComputeLabelAp, want: ModelTierLight},
+		{provider: "gcp", label: ComputeLabelNone, want: ModelTierLight},
+		{provider: "cathedral", label: "", want: ModelTierLight},
+		{provider: "cathedral", label: ComputeLabelA1, want: ModelTierLight},
+		{provider: "somebody", label: ComputeLabelA2, want: ModelTierNotPrivate},
 	} {
 		if got := enclaveTierOf(policy, c.provider, c.label); got != c.want {
 			t.Errorf("an enclave of %s at %q: %q, want %q", c.provider, c.label, got, c.want)
@@ -450,9 +454,9 @@ func TestModelTiersPageRead(t *testing.T) {
 		on, used, teamOff bool
 		companies         []string
 	}{
-		{"de enterprise", false, false, false, []string{"own_device Local models", "model Tinfoil", "own_cloud Google Cloud"}},
-		{"de light", true, true, false, []string{"model Chutes", "enclave Cathedral"}},
-		{"de not private", true, false, true, []string{"model engy", "plan ChatGPT", "harness Claude Code", "search Parallel", "key Provider keys"}},
+		{text: "de enterprise", on: false, used: false, teamOff: false, companies: []string{"own_device Local models", "model Tinfoil", "own_cloud Google Cloud"}},
+		{text: "de light", on: true, used: true, teamOff: false, companies: []string{"model Chutes", "enclave Cathedral"}},
+		{text: "de not private", on: true, used: false, teamOff: true, companies: []string{"model engy", "plan ChatGPT", "harness Claude Code", "search Parallel", "key Provider keys"}},
 	} {
 		state, companies := page.Tiers[i], []string{}
 		for _, company := range state.Companies {

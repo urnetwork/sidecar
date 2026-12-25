@@ -6,7 +6,7 @@ import (
 	"context"
 	"net"
 
-	"github.com/urnetwork/sidecar/ur/wire"
+	"github.com/urnetwork/sidecar/protocol/wire"
 )
 
 // The Go app and the place it runs in.
