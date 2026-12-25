@@ -196,9 +196,11 @@ func (self *EvsRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsWriteRe
 	}
 	var queue *evsQueue
 	var source evsCacheStoreRef
-	if _, remote := self.client.cacheHolderOf(endpoint); remote {
+	_, remote := self.client.cacheHolderOf(endpoint)
+	approvedRun := ctx.Value(evsExecutionCheckKey{}) != nil
+	if remote || !approvedRun && self.client.queuesAt(endpoint) {
 		// A delayed write could outlive the import's single approved run.
-		if ctx.Value(evsExecutionCheckKey{}) != nil {
+		if approvedRun {
 			return nil, ErrEvsWriteInvalid
 		}
 		queue = self.client.writeQueue()

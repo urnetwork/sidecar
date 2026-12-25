@@ -16,9 +16,11 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"net"
 	"net/http"
 	"slices"
+	"sync/atomic"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -101,6 +103,8 @@ type storageOwnTransport struct {
 	transport http.RoundTripper
 	service   *StorageService
 	peer      *StoragePeer
+	// the Genesis of the service's log once it was read: a service serves one log for as long as it is open
+	genesis atomic.Pointer[[sha256.Size]byte]
 }
 
 var _ StorageHintSource = (*storageOwnTransport)(nil)
@@ -123,6 +127,21 @@ func (self *storageOwnTransport) CloseIdleConnections() {
 // The holder is the peer's own sidecar: the service runs in its process.
 func (self *storageOwnTransport) HintHolderId() Id {
 	return self.peer.SidecarId
+}
+
+// The Genesis of the log the service holds, by which this device's clients tell that what they made for the store while
+// another device held it goes here now (EvsClient.queueSource). Zero while the service has no log or cannot read it.
+func (self *storageOwnTransport) StorageGenesisSha256() [sha256.Size]byte {
+	if genesis := self.genesis.Load(); genesis != nil {
+		return *genesis
+	}
+	state, err := self.service.ConfigSequencer().State(self.service.ctx, self.service.networkId)
+	if err != nil || state == nil {
+		return [sha256.Size]byte{}
+	}
+	genesis := state.genesisChain
+	self.genesis.Store(&genesis)
+	return genesis
 }
 
 // Keeps one kind 2 stream to the service open into lane, in process, until ctx ends or stop
