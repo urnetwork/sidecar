@@ -85,7 +85,7 @@ func newTestCheckingVerifier(t testing.TB, partMaxByteCount int) *testCheckingVe
 		t.Fatal(err)
 	}
 	settings := proofprocess.DefaultSettings()
-	settings.Path, settings.Args = path, []string{smtpproof.ExportTestCheckProgramArg}
+	settings.Path, settings.Args = path, []string{testCheckProgramArg}
 	settings.ProofMaxByteCount = int64(partMaxByteCount)
 	checker := proofprocess.NewChecker(settings)
 	self := &testCheckingVerifier{}
