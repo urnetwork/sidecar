@@ -184,6 +184,8 @@ type EnclaveProviderParams struct {
 type EnclaveProviderAnswer struct {
 	// nobody provides an enclave yet
 	None bool `json:"none"`
+	// the person's own agents' enclave takes templates, whatever None says of imports
+	Templates bool `json:"templates,omitempty"`
 }
 
 // Whether nobody provides an enclave for a template or an import to this device yet: exactly while
