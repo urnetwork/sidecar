@@ -141,6 +141,10 @@ type SidecarConfigFollowerSettings struct {
 	// ur device's, from ur login or ur connect, which shows its SafetyNumber for its admitter to compare. False follows
 	// nothing until an anchor is recorded.
 	TrustFirstUse bool
+	// Whether the client follows at its short interval while the Sidecar is not online, when no hint reaches it: a
+	// browser's, whose socket to the platform an environment or a network between may refuse while its fetches pass, and
+	// where a person waits for what another device writes.
+	FollowUnhinted bool
 	// The client's tunables; nil is DefaultConfigClientSettings. Its log is the Sidecar's where it names none.
 	ConfigClient *ConfigClientSettings
 	// The acl follower's and its engine's; nil is their defaults, on the Sidecar's clock and log.
@@ -1110,6 +1114,11 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 		Clock:      self.clock,
 		Settings:   settings,
 		beforeWork: self.sidecar.awaitWorkItem,
+	}
+	if self.settings.FollowUnhinted {
+		clientArgs.Hinted = func() bool {
+			return self.sidecar.Status().State == SidecarStateOnline
+		}
 	}
 	if identity := self.sidecar.currentIdentity(); identity != nil && identity.NetworkId == networkId {
 		clientArgs.sidecarId = identity.SidecarId
