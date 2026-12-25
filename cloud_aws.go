@@ -143,6 +143,8 @@ type CloudAwsSettings struct {
 	// and the evidence lines (question storage-plan-cloud-evidence-channel). The engine's ConsoleReadMaxByteCount
 	// bounds it further.
 	ConsoleOutputByteCount int64
+	// The most bytes of AWS's own words for why a VM stopped that a status carries: 256. Longer words are left out.
+	ReasonMaxByteCount int
 	// How far a session's client certificate starts before the device's clock, so an AWS clock a little behind it
 	// still takes the certificate; never before the stack CA's own start.
 	LeafBackdate time.Duration
@@ -171,6 +173,7 @@ func DefaultCloudAwsSettings() *CloudAwsSettings {
 		AnchorTagConditioned:   true,
 		ResponseByteCount:      1024 * 1024,
 		ConsoleOutputByteCount: 64 * 1024,
+		ReasonMaxByteCount:     256,
 		LeafBackdate:           5 * time.Minute,
 		SessionRenewBefore:     time.Minute,
 		StopPollInterval:       5 * time.Second,

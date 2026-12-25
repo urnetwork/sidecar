@@ -100,7 +100,8 @@ func (self *Sidecar) reconcileOpen() {
 			self.lockFailedKeychain(err)
 			return
 		}
-		if err != nil && !errors.Is(err, ErrSidecarKeystoreLost) && !errors.Is(err, ErrSidecarStoreLocked) && !restored {
+		if err != nil && !errors.Is(err, ErrSidecarKeystoreLost) && !errors.Is(err, ErrSidecarStoreLocked) && !restored &&
+			!(sidecarBearerRefused(err) && self.committedBindingStands(self.ctx, secrets)) {
 			self.log.Warningf("[identity]the pending binding did not finish: %s", err)
 			self.setIdentity(nil, nil)
 			self.leaveForUnenrolled("")

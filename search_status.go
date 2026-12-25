@@ -94,8 +94,19 @@ func (self *SearchEngine) refStatus(entry *searchScopedRef) (*SearchStatus, stri
 	if self.args.Uncovered != nil && !searchRootCompanion(snapshot.manifest.Root) {
 		status.Uncovered = self.args.Uncovered(repoId, refId, snapshot.Pin().Version) + snapshot.Unindexed(refId)
 	}
+	held, err := self.args.Cache.Ref(repoId, entry.ref.indexId())
+	if err != nil {
+		return nil, "", err
+	}
+	kept := map[SearchVersionFile]bool{}
+	if held != nil {
+		for _, file := range held.Files {
+			kept[SearchVersionFile{Path: file.Key.Path, Version: file.Key.Version}] = true
+		}
+	}
 	for _, file := range snapshot.manifest.Files {
-		if file.Partition.All && file.State == SearchManifestHeld {
+		// an all the cache evicted is missing, though the manifest names it until the next round
+		if file.Partition.All && file.State == SearchManifestHeld && kept[SearchVersionFile{Path: file.Path, Version: file.Version}] {
 			status.AllCachedByteCount += file.ByteCount
 		}
 	}

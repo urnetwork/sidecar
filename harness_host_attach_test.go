@@ -6,6 +6,7 @@ package sidecar
 import (
 	"context"
 	"testing"
+	"time"
 )
 
 // Two authorized attachments to one signer have independent lifetimes.
@@ -95,5 +96,46 @@ func TestHarnessHostsAttachmentDeadline(t *testing.T) {
 	defer closeLink()
 	if _, err := pool.refresh(t.Context(), pool.sourceSnapshot()[peer.SidecarId], false); err == nil || pool.hosts[peer.SidecarId].reachable {
 		t.Fatal("answer after timeout reached scheduler")
+	}
+}
+
+// DUE-17. Two devices' clocks are never one. A host measures while the scheduler waits for it, so a host whose clock is
+// ahead or behind takes work like any other, and its room still grows old by the scheduler's clock.
+func TestHarnessHostsAttachmentClockApart(t *testing.T) {
+	for _, apart := range []time.Duration{time.Second, 10 * time.Minute, -time.Second, -10 * time.Minute} {
+		clock := newHarnessTestClock()
+		local, peer := testHarnessHostSample(clock, Id{1}), testHarnessHostSample(clock, Id{2})
+		h := testHarnessHostPool(t, clock, &local)
+		pool := h.hosts
+		var measured time.Time
+		detach, err := pool.attach(HarnessHostSource{SidecarId: peer.SidecarId, Allowed: func(context.Context) bool { return true },
+			Sample: func(context.Context) (*HarnessHostSample, error) {
+				clock.Advance(time.Second)
+				answer := peer.clone()
+				measured = clock.Now()
+				answer.At = measured.Add(apart)
+				clock.Advance(time.Second)
+				return &answer, nil
+			}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sample, err := pool.refresh(t.Context(), pool.sourceSnapshot()[peer.SidecarId], false)
+		if err != nil {
+			t.Fatalf("a host whose clock is %s from this one was not read: %v", apart, err)
+		}
+		if off := sample.At.Sub(measured).Abs(); time.Second < off {
+			t.Fatalf("a host whose clock is %s from this one is dated %s from its measurement", apart, off)
+		}
+		lease, err := h.reserveHost(t.Context(), testHarnessHostWork(peer.SidecarId, "read"))
+		if err != nil {
+			t.Fatalf("no work went to a host whose clock is %s from this one: %v", apart, err)
+		}
+		lease.close()
+		clock.Advance(pool.settings.MaximumAge + time.Second)
+		if stale, reachable := pool.stale(pool.sourceSnapshot()[peer.SidecarId]); !stale || !reachable {
+			t.Fatalf("a host whose clock is %s from this one, not heard since: stale %t, reachable %t", apart, stale, reachable)
+		}
+		detach()
 	}
 }

@@ -300,6 +300,8 @@ type harnessAgent struct {
 	reviewStart harnessReviewStart
 	reviewer    *harnessDeliveryReviewer
 	amplifier   harnessAmplifier
+	// How many commands of its own the agent has ended, over all its prompts. Its amplifier holds a prompt's by digest.
+	commandCount int
 	// The immutable teacher pack whose lines this prompt actually advertised.
 	taught   HarnessTeacherPack
 	guidance harnessRepositoryGuidance
@@ -1174,13 +1176,19 @@ func (self *harnessQueued) isPrompt() bool {
 	return self != nil && self.job == "" && self.step == nil && !self.wake
 }
 
-// The words of the new prompts among queued, which one turn takes together, in order.
+// The words of the new prompts among queued, which one turn takes together, in order. Those whose origin is not trusted
+// stand between the markers the model reads them in (HarnessUntrustedText), or they would pass for the person's beside them.
 func harnessQueuedPrompts(queued []*harnessQueued) []string {
 	prompts := []string{}
 	for _, item := range queued {
-		if item.isPrompt() {
-			prompts = append(prompts, item.text)
+		if !item.isPrompt() {
+			continue
 		}
+		text := item.text
+		if !item.origin.Trusted() {
+			text = HarnessUntrustedText(item.origin.SenderLabel(), text)
+		}
+		prompts = append(prompts, text)
 	}
 	return prompts
 }

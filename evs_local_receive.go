@@ -1158,10 +1158,27 @@ func evsLocalOfflineHeld(journal *EvsJournalRef) bool {
 	return journal.HoldCode == evsLocalOfflineHoldCode
 }
 
-// The final refusals that hold an owned ref's queue until its local ref moves or `ur evs retry` (8.2.8's queue rows).
+// The final refusals that hold an owned ref's queue until its local ref moves or `ur evs retry` (8.2.8's queue rows): a
+// limit of the network's plan among them, which no wait of this device's lifts.
 var evsLocalQueueHoldCodes = []protocol.EvsRefusalCode{
 	protocol.EvsRefusalCode_EVS_REFUSAL_REF_MODE, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE,
 	protocol.EvsRefusalCode_EVS_REFUSAL_VERSIONING, protocol.EvsRefusalCode_EVS_REFUSAL_FORMAT_UNSUPPORTED,
+	protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT,
+}
+
+// What `ur status` shows of a hold on evs's final refusal: its code, and the limit it met in words.
+func evsLocalRefusalHoldCode(refusal *EvsError) string {
+	code := strings.TrimPrefix(refusal.Code.String(), "EVS_REFUSAL_")
+	if sentence := LimitSentence(refusal.quotaRefusal()); sentence != "" {
+		code += ": " + strings.TrimSuffix(sentence, ".")
+	}
+	return code
+}
+
+// Whether refusal is for want of room where the repo is kept, its device's or the service's own, which somebody else
+// makes: the same push lands once it is there.
+func evsLocalNoRoom(refusal *EvsError) bool {
+	return refusal.storeFull() || refusal.Code == protocol.EvsRefusalCode_EVS_REFUSAL_CLUSTER_FULL && !refusal.OutcomeUnknown
 }
 
 // The hold of an owned ref's queue whose push the token exchange refused for good (sidecarServiceTokenRefusalOf's final
@@ -1468,8 +1485,20 @@ func (self *EvsGitReceiver) publishPrefix(ctx context.Context, refId Id, first *
 		self.queue(refId, self.settings.QueueInterval)
 		return nil
 	}
-	if evsError, ok := EvsErrorOf(err); ok && slices.Contains(evsLocalQueueHoldCodes, evsError.Code) {
-		return self.hold(ctx, refId, strings.TrimPrefix(evsError.Code.String(), "EVS_REFUSAL_"), heldTip)
+	if evsError, ok := EvsErrorOf(err); ok {
+		switch {
+		case evsLocalNoRoom(evsError):
+			if first != nil {
+				// the device's own write queue waits on it, and sends what makes room meanwhile (evs_queue_deliver.go)
+				return err
+			}
+			// asked again by itself, but not every QueueInterval: each time seals and sends the whole push again
+			self.client.log.Warningf("[evs]the queue of repo %s ref %s waits for room: %v", self.mount.RepoId, refId, err)
+			self.queue(refId, self.client.settings.QueueRetryInterval)
+			return nil
+		case slices.Contains(evsLocalQueueHoldCodes, evsError.Code):
+			return self.hold(ctx, refId, evsLocalRefusalHoldCode(evsError), heldTip)
+		}
 	}
 	if code, ok := evsLocalExchangeHoldCode(err); ok {
 		// the token exchange refused the push's scope for good, as evs's 403 SCOPE refuses its right: held the same way

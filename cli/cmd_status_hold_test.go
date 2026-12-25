@@ -58,6 +58,26 @@ func TestStatusNamesARefusedRecovery(t *testing.T) {
 	}
 }
 
+// A device an Admin alone let in says under its network what its person has yet to approve, and the number to compare
+// there, until they have (DESIGN §8.5).
+func TestStatusNamesTheApprovalADeviceWaitsFor(t *testing.T) {
+	network := &urNetworkStatus{Config: string(sidecar.SidecarConfigFollowerStanding), ConfigPin: 40}
+	stdout := &bytes.Buffer{}
+	printUrNetworkConfig(&urCli{stdout: stdout}, network)
+	if screen := stdout.String(); strings.Contains(screen, "approval:") {
+		t.Errorf("a device that waits for nobody reads %q", screen)
+	}
+	number := strings.Repeat("12345", 12)
+	network.ApproveSafetyNumber = number
+	stdout.Reset()
+	printUrNetworkConfig(&urCli{stdout: stdout}, network)
+	for _, want := range []string{"  approval: ", sidecar.ErrDeviceUnconsented.Error(), "none of their agents, mail or model settings open here", sidecar.FormatSafetyNumber(number)} {
+		if screen := stdout.String(); !strings.Contains(screen, want) {
+			t.Errorf("a waiting device reads %q, want %q in it", screen, want)
+		}
+	}
+}
+
 // A key change that no Owner's or Admin's device made for a day shows under the network's config line until one does.
 func TestStatusNamesAnOverdueSocketKey(t *testing.T) {
 	network := &urNetworkStatus{Config: string(sidecar.SidecarConfigFollowerStanding), ConfigPin: 40}

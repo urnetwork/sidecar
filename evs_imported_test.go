@@ -32,6 +32,8 @@ type evsImportedTestSite struct {
 	askCount  int
 	// what each ask for the import gets in place of its answer, nil for the answer
 	unanswered func(writer http.ResponseWriter, request *http.Request)
+	// whether the heads are not listed
+	unlisted bool
 	// each ERASE's keys and statement, in the order taken, and whether the next is refused
 	erased  [][]*EvsErasedKey
 	stated  []*EvsStatement
@@ -136,6 +138,13 @@ func (self *evsImportedTestSite) leaveUnanswered(unanswered func(writer http.Res
 	self.unanswered = unanswered
 }
 
+// Whether the store gives no listing of its heads from here on.
+func (self *evsImportedTestSite) leaveUnlisted(unlisted bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.unlisted = unlisted
+}
+
 func (self *evsImportedTestSite) asks() int {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -148,6 +157,13 @@ func (self *evsImportedTestSite) ServeHTTP(writer http.ResponseWriter, request *
 		return
 	}
 	if request.Method != http.MethodPost || !strings.HasSuffix(request.URL.Path, "/read") {
+		self.stateLock.Lock()
+		unlisted := self.unlisted && strings.HasSuffix(request.URL.Path, "/refs")
+		self.stateLock.Unlock()
+		if unlisted {
+			writer.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		self.world.ServeHTTP(writer, request)
 		return
 	}
@@ -503,9 +519,200 @@ func TestEvsImportAskHeldOpenLeavesTheAlarm(t *testing.T) {
 	}
 }
 
+// A read of device whose caller goes once the ask for the import has stood open for stood.
+func (self *evsImportedTestCase) leaveAsk(t *testing.T, device *evsTestClient, stood time.Duration) error {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	self.site.leaveUnanswered(func(_ http.ResponseWriter, request *http.Request) {
+		device.clock.advance(stood)
+		cancel()
+		<-request.Context().Done()
+	})
+	_, err := device.client.Repo(self.world.repoId).ReadHead(ctx, &EvsReadArgs{Path: "a.txt"}, io.Discard)
+	return err
+}
+
+// A read whose caller goes while the store is asked for the import says nothing of the store: it ends as its caller did,
+// with no alarm, however long after another such read, and the next read asks at once. A store that holds each ask open
+// until the caller goes keeps the alarm away by it no longer, in all, than the bound a reader waits for its log.
+func TestEvsImportAskItsCallerLeftRaisesNoAlarm(t *testing.T) {
+	check := newEvsImportedTestCase(t)
+	device := check.device(t, newEvsTestStore(t))
+	check.bringBack(t, check.admin)
+	for range 2 {
+		if err := check.leaveAsk(t, device, time.Second); !errors.Is(err, context.Canceled) || errors.Is(err, ErrEvsHeadForked) || evsImportedTestAlarms(device) != 0 {
+			t.Fatalf("a read its caller left: %v, %d alarms", err, evsImportedTestAlarms(device))
+		}
+		device.clock.advance(device.client.settings.AuthPinWaitTimeout)
+	}
+	if asks := check.site.asks(); asks != 2 {
+		t.Errorf("two reads asked for the import %d times", asks)
+	}
+	check.site.leaveUnanswered(nil)
+	if got, _, err := evsTestRead(t, device, check.world, "a.txt"); err != nil || string(got) != "a 2" {
+		t.Errorf("the next read: %q %v", got, err)
+	}
+
+	held := newEvsImportedTestCase(t)
+	reader := held.device(t, newEvsTestStore(t))
+	held.bringBack(t, held.admin)
+	stood := reader.client.settings.ImportAskTimeout
+	for all := stood; all < reader.client.settings.AuthPinWaitTimeout; all += stood {
+		if err := held.leaveAsk(t, reader, stood); evsImportedTestAlarms(reader) != 0 {
+			t.Fatalf("within the bound: %v, %d alarms", err, evsImportedTestAlarms(reader))
+		}
+	}
+	if err := held.leaveAsk(t, reader, stood); err == nil || evsImportedTestAlarms(reader) == 0 {
+		t.Errorf("past the bound: %v, %d alarms", err, evsImportedTestAlarms(reader))
+	}
+}
+
+// A repo whose import is being settled, its ask held open by the store, holds up no read of another repo that came back
+// from the same export.
+func TestEvsImportOfOneRepoWaitsForNoOther(t *testing.T) {
+	check := newEvsImportedTestCase(t)
+	device := check.device(t, newEvsTestStore(t))
+	check.bringBack(t, check.admin)
+	device.client.pins.importTurn(evsTestId("another repo")) <- struct{}{}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	var content bytes.Buffer
+	if _, err := device.client.Repo(check.world.repoId).ReadHead(ctx, &EvsReadArgs{Path: "a.txt"}, &content); err != nil || content.String() != "a 2" {
+		t.Errorf("a read while another repo's import is settled: %q %v", content.String(), err)
+	}
+}
+
+// What an ask learned of the store the client has left since says nothing of the store in use: the next read asks that
+// one at once and takes its import, whether the other had said that it keeps none or had answered nothing.
+func TestEvsImportAnswerOfTheStoreLeftIsForgotten(t *testing.T) {
+	for _, answered := range []bool{true, false} {
+		check := newEvsImportedTestCase(t)
+		device := check.device(t, newEvsTestStore(t))
+		check.bringBack(t, check.admin)
+		check.site.serve(nil, check.site.imported)
+		check.site.leaveUnanswered(func(writer http.ResponseWriter, request *http.Request) {
+			device.client.pins.forgetImportAsked()
+			if !answered {
+				writer.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			// as a store that keeps none
+			(&evsImportedTestSite{world: check.world}).ServeHTTP(writer, request)
+		})
+		if _, _, err := evsTestRead(t, device, check.world, "a.txt"); !errors.Is(err, ErrEvsHeadForked) {
+			t.Fatalf("a head of the store left, its ask answered %t: %v", answered, err)
+		}
+		check.site.leaveUnanswered(nil)
+		if got, _, err := evsTestRead(t, device, check.world, "a.txt"); err != nil || string(got) != "a 2" {
+			t.Errorf("the store in use after an ask answered %t: %q %v", answered, got, err)
+		}
+	}
+}
+
+// A store in use that answers no ask for a while, but whose heads hide nothing, is read on in, and the pins rise there.
+// Once it answers, the import takes none of that history for a loss, nor that of a ref made since, which the export does
+// not name: only what the old store alone held falls.
+func TestEvsImportAnsweredLateLosesNothingOfTheStoreInUse(t *testing.T) {
+	check := newEvsImportedTestCase(t)
+	world := check.world
+	world.restore(check.export)
+	device := evsTestReaderThrough(t, world, check.site, newEvsTestStore(t), world.gkm, evsTestId("device"))
+	if got, _, err := evsTestRead(t, device, world, "a.txt"); err != nil || string(got) != "a 2" {
+		t.Fatalf("a.txt in the old store: %q %v", got, err)
+	}
+	old := evsTestId("a branch of the old store")
+	if err := device.client.pins.Raise(&EvsPin{RepoId: world.repoId, RefId: old, Version: 3, Chain: sha256.Sum256(old[:])}); err != nil {
+		t.Fatal(err)
+	}
+	check.bringBack(t, check.admin)
+	check.site.leaveUnanswered(func(writer http.ResponseWriter, _ *http.Request) { writer.WriteHeader(http.StatusServiceUnavailable) })
+	world.push(&evsTestChange{path: "a.txt", content: []byte("a in the new store")})
+	if got, _, err := evsTestRead(t, device, world, "a.txt"); err != nil || string(got) != "a in the new store" {
+		t.Fatalf("a.txt in the new store, its import not known: %q %v", got, err)
+	}
+	// two refs made in the new store and read there to their third version, one nearer its start since, one its head
+	made := []Id{}
+	for name, laterPushes := range map[string]int{"made there": 5, "made there too": 1} {
+		ref := world.otherRef([]byte(name))
+		for range 3 {
+			ref.push(&evsTestChange{path: "c.txt", content: []byte("c in the new store")})
+		}
+		version, chain := ref.head()
+		if err := device.client.pins.Raise(&EvsPin{RepoId: world.repoId, RefId: ref.refId, Version: version, Chain: chain}); err != nil {
+			t.Fatal(err)
+		}
+		for range laterPushes {
+			ref.push(&evsTestChange{path: "c.txt", content: []byte("c later in the new store")})
+		}
+		made = append(made, ref.refId)
+	}
+	world.push(&evsTestChange{path: "a.txt", content: []byte("a again in the new store")})
+
+	check.site.leaveUnanswered(nil)
+	device.clock.advance(device.client.settings.ImportAskAgainInterval)
+	if got, _, err := evsTestRead(t, device, world, "a.txt"); err != nil || string(got) != "a again in the new store" {
+		t.Fatalf("a.txt once the ask is answered: %q %v", got, err)
+	}
+	if pin, _, _ := device.client.pins.Pin(world.repoId, world.refId); pin.Version != 4 || pin.Loss != nil {
+		t.Errorf("the pin that rose in the new store: %+v, loss %+v", pin, pin.Loss)
+	}
+	for _, refId := range made {
+		if pin, _, _ := device.client.pins.Pin(world.repoId, refId); pin.Version != 3 || pin.Loss != nil {
+			t.Errorf("the pin of a ref made in the new store: %+v, loss %+v", pin, pin.Loss)
+		}
+	}
+	if pin, _, _ := device.client.pins.Pin(world.repoId, old); pin.Version != 0 || pin.Loss == nil {
+		t.Errorf("the pin of a ref the old store alone held: %+v", pin)
+	}
+	imports, err := device.client.pins.Imports(world.repoId)
+	if err != nil || len(imports) != 1 || !imports[0].Settled || len(imports[0].Losses) != 1 || *imports[0].Losses[0] != (EvsImportLoss{RefId: old, FromVersion: 3}) {
+		t.Errorf("what the device holds of the import: %+v %v", imports, err)
+	}
+	if alarms := evsImportedTestAlarms(device); alarms != 0 {
+		t.Errorf("%d alarms", alarms)
+	}
+}
+
+// Whether a pin past the export is a loss is judged on the store's own heads, so while it does not list them no pin
+// falls, and a head below one is the fork it is with no import.
+func TestEvsImportLowersNoPinBeforeTheStoreListsItsHeads(t *testing.T) {
+	check := newEvsImportedTestCase(t)
+	world := check.world
+	device := check.device(t, newEvsTestStore(t))
+	check.bringBack(t, check.admin)
+	check.site.leaveUnlisted(true)
+	if _, _, err := evsTestRead(t, device, world, "a.txt"); !errors.Is(err, ErrEvsHeadForked) || !strings.Contains(err.Error(), "the ask for an import") {
+		t.Errorf("with no listing: %v", err)
+	}
+	if pin, _, _ := device.client.pins.Pin(world.repoId, world.refId); pin.Version != 4 || pin.Loss != nil {
+		t.Errorf("the pin with no listing: %+v", pin)
+	}
+	if imports, err := device.client.pins.Imports(world.repoId); err != nil || len(imports) != 0 {
+		t.Errorf("what the device holds of an import it could not judge: %+v %v", imports, err)
+	}
+	check.site.leaveUnlisted(false)
+	device.clock.advance(device.client.settings.ImportAskAgainInterval)
+	if got, _, err := evsTestRead(t, device, world, "a.txt"); err != nil || string(got) != "a 2" {
+		t.Errorf("once the heads are listed: %q %v", got, err)
+	}
+	if pin, _, _ := device.client.pins.Pin(world.repoId, world.refId); pin.Loss == nil || pin.Loss.FromVersion != 4 {
+		t.Errorf("the pin once the heads are listed: %+v", pin)
+	}
+}
+
 // An import signed at a position this device's log has not reached may be a true one the log is about to explain, so the
-// read waits with no alarm; past the bound a reader waits for its log, it explains nothing, and the alarm stands.
+// read waits with no alarm; past the bound a reader waits for its log, it explains nothing, and the alarm stands. That
+// bound begins as the statement is first seen, not with a read whose caller left before.
 func TestEvsImportSignedAheadOfTheLogWaitsOnlyItsBound(t *testing.T) {
+	for _, left := range []bool{false, true} {
+		evsImportedTestAhead(t, left)
+	}
+}
+
+// The case above, with left after a read that its caller left as long before as the bound.
+func evsImportedTestAhead(t *testing.T, left bool) {
+	t.Helper()
 	check := newEvsImportedTestCase(t)
 	world := check.world
 	device := check.device(t, newEvsTestStore(t))
@@ -521,12 +728,19 @@ func TestEvsImportSignedAheadOfTheLogWaitsOnlyItsBound(t *testing.T) {
 		t.Fatal(err)
 	}
 	check.site.serve(check.site.moved, imported)
+	if left {
+		if err := check.leaveAsk(t, device, time.Second); !errors.Is(err, context.Canceled) || evsImportedTestAlarms(device) != 0 {
+			t.Fatalf("a read its caller left: %v, %d alarms", err, evsImportedTestAlarms(device))
+		}
+		check.site.leaveUnanswered(nil)
+		device.clock.advance(device.client.settings.AuthPinWaitTimeout)
+	}
 	if _, _, err := evsTestRead(t, device, world, "a.txt"); !errors.Is(err, ErrGkmAuthAhead) || evsImportedTestAlarms(device) != 0 {
-		t.Errorf("within the bound: %v, %d alarms", err, evsImportedTestAlarms(device))
+		t.Errorf("within the bound, after a read left %t: %v, %d alarms", left, err, evsImportedTestAlarms(device))
 	}
 	device.clock.advance(device.client.settings.AuthPinWaitTimeout)
 	if _, _, err := evsTestRead(t, device, world, "a.txt"); !errors.Is(err, ErrEvsHeadForked) || evsImportedTestAlarms(device) == 0 {
-		t.Errorf("past the bound: %v, %d alarms", err, evsImportedTestAlarms(device))
+		t.Errorf("past the bound, after a read left %t: %v, %d alarms", left, err, evsImportedTestAlarms(device))
 	}
 }
 

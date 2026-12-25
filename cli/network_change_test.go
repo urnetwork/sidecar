@@ -342,6 +342,42 @@ func TestNetworkWatchSaysOnceWhereNoNoticesCome(t *testing.T) {
 	}
 }
 
+// A system whose reading panics, of the notices or of the routes.
+type testPanickingNetworkHost struct {
+	*testNetworkHost
+	notices, routes bool
+}
+
+func (self *testPanickingNetworkHost) WatchLocal(ctx context.Context, changed func()) error {
+	if self.notices {
+		panic("a notice the reader did not expect")
+	}
+	return self.testNetworkHost.WatchLocal(ctx, changed)
+}
+
+func (self *testPanickingNetworkHost) DefaultRoutes() ([]urDefaultRoute, error) {
+	if self.routes {
+		panic("a table the reader did not expect")
+	}
+	return self.testNetworkHost.DefaultRoutes()
+}
+
+// A reader that panics over what the system wrote is said once, as a system without notices is, and the daemon goes on.
+func TestNetworkWatchThatPanicsLeavesTheDaemon(t *testing.T) {
+	for _, system := range []*testPanickingNetworkHost{
+		{testNetworkHost: newTestNetworkHost(), notices: true},
+		{testNetworkHost: newTestNetworkHost(), routes: true},
+	} {
+		log := &testNetworkLog{Logger: sidecar.NewNoopLogger()}
+		newUrNetworkWatch(&urNetworkWatchArgs{System: system, Log: log, Changed: func() {
+			t.Error("a change that was not read")
+		}}).run(t.Context())
+		if len(log.warnings) != 1 || !strings.Contains(log.warnings[0], "no notice of a changed network") || !strings.Contains(log.warnings[0], "did not expect") {
+			t.Fatalf("%q", log.warnings)
+		}
+	}
+}
+
 // The daemon's own watch tells connect, whose transports then dial again at once, and this platform answers it.
 func TestNetworkWatchTellsConnect(t *testing.T) {
 	told := 0

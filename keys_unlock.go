@@ -440,6 +440,35 @@ func SidecarUnlockItemNames(backend SidecarStoreBackend, settings *SidecarKeycha
 	return names, nil
 }
 
+// Whether a key store wraps the U of the instance whose state is in backend. A host that can no longer reach that key
+// store hands the instance one that answers Failed, never none and never another, whose Absent would read as the loss of
+// U (D-CORE-15).
+func SidecarKeyStoreWrapsUnlockKey(backend SidecarStoreBackend) (bool, error) {
+	encoded, err := readBackendFile(backend, unlockWrapPath, unlockWrapMaxByteCount)
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	wrap, err := decodeUnlockWrap(encoded)
+	if err != nil {
+		return false, err
+	}
+	return wrap.store != nil, nil
+}
+
+// Whether a pass opens this instance's U, one that a key store opens too among them.
+func (self *SidecarInstance) PassSet() (bool, error) {
+	self.operationLock.Lock()
+	defer self.operationLock.Unlock()
+	wrap, err := self.readUnlockWrap()
+	if err != nil {
+		return false, err
+	}
+	return wrap != nil && wrap.pass != nil, nil
+}
+
 // Reads unlock.wrap. nil with no error means it is not there.
 func (self *SidecarInstance) readUnlockWrap() (*unlockWrap, error) {
 	encoded, err := readBackendFile(self.backend, unlockWrapPath, unlockWrapMaxByteCount)
@@ -512,6 +541,7 @@ func (self *SidecarInstance) unlockWithLock(passphrase []byte) error {
 	if self.keyStore != nil {
 		value, status = self.keyStore.GetSecret(unlockStoreItemName(self.currentDocument().InstanceId, storeGeneration))
 		defer clear(value)
+		self.noteStoreAnswer(status)
 	}
 	switch status {
 	case SidecarKeyStorePresent:
@@ -703,7 +733,9 @@ func (self *SidecarInstance) createUnlockKeyWithLock(passphrase []byte) error {
 	}
 	if self.keyStore != nil {
 		itemName := unlockStoreItemName(self.currentDocument().InstanceId, wrap.store.generation)
-		switch self.keyStore.PutSecret(itemName, storeKey) {
+		status := self.keyStore.PutSecret(itemName, storeKey)
+		self.noteStoreAnswer(status)
+		switch status {
 		case SidecarKeyStoreOk:
 		case SidecarKeyStoreLocked:
 			return self.settle(SidecarInstanceLocked, ErrSidecarStoreLocked)
@@ -747,6 +779,7 @@ func (self *SidecarInstance) openWithLock(wrap *unlockWrap, unlockKey []byte) er
 	}()
 	self.touch()
 	self.autoLocked.Store(false)
+	self.storeRefusal.Set(SidecarKeyStoreOk)
 	self.state.Set(SidecarInstanceOpen)
 	return nil
 }

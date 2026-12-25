@@ -347,6 +347,18 @@ func urStorageHolderText(state *sidecar.DaemonStorageState) string {
 	}
 }
 
+// Whether another device that this one knows holds the network's store: only of that one can it be said whether it answers.
+// Before this device has a network of its own, its state names an island and no holder.
+func urStorageHeldElsewhere(state *sidecar.DaemonStorageState) bool {
+	return state.Mode == "network" && state.HolderId != nil && !state.HolderThis
+}
+
+// Whether that device was asked and does not answer. Of one nobody asked yet, as while the daemon starts, nobody can say
+// that it is offline.
+func urStorageHolderAway(state *sidecar.DaemonStorageState) bool {
+	return urStorageHeldElsewhere(state) && !state.HolderReachable && !state.HolderUnasked
+}
+
 // The owner's words for where a Community network's data lives (§18.5's fixed "where"; DESIGN-UI.md's ST3; owner
 // decision 816's answer 16), and Pro's and Team's one line (ST3).
 const (
@@ -406,22 +418,32 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 		return []string{"the daemon answered no storage state"}
 	}
 	lines := append(urStorageWhereLines(state), "mode:       "+state.Mode)
-	refused := []string{}
+	// what became of this device's own changes, whatever holds the network's store
+	changes := []string{}
 	if text := urStorageRefusedText(state); text != "" {
-		refused = append(refused, "refused:    "+text)
+		changes = append(changes, "refused:    "+text)
+	}
+	if state.ImportExportMs != 0 {
+		changes = append(changes, "older:      "+urStorageImportText(state))
+	}
+	if left := state.Left - state.ImportKept; 0 < left {
+		changes = append(changes, fmt.Sprintf("left over:  %s made for storage this device used before, which the storage it uses now does not hold: ur storage left shows them", urStorageChangesText(left)))
 	}
 	if state.Mode == "hosted" {
-		return append(append(append(lines, refused...), urStorageGraceLines(state)...), urStorageMigrationLines(state)...)
+		return append(append(append(lines, changes...), urStorageGraceLines(state)...), urStorageMigrationLines(state)...)
 	}
 	holder := urStorageHolderText(state)
 	if state.HolderId != nil {
 		holder += " " + state.HolderId.String()
 	}
-	if !state.HolderThis {
-		if state.HolderReachable {
+	if urStorageHeldElsewhere(state) {
+		switch {
+		case state.HolderReachable:
 			holder += ", online"
-		} else {
+		case urStorageHolderAway(state):
 			holder += ", offline"
+		default:
+			holder += ", not asked yet"
 		}
 	}
 	lines = append(lines, "holder:     "+holder)
@@ -459,13 +481,7 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 	if 0 < state.Queued {
 		lines = append(lines, fmt.Sprintf("queued:     %s for %s", urStorageWaitingText(state.Queued), urStorageHolderText(state)))
 	}
-	lines = append(lines, refused...)
-	if state.ImportExportMs != 0 {
-		lines = append(lines, "older:      "+urStorageImportText(state))
-	}
-	if left := state.Left - state.ImportKept; 0 < left {
-		lines = append(lines, fmt.Sprintf("left over:  %s made for storage this device used before, which the storage it uses now does not hold: ur storage left shows them", urStorageChangesText(left)))
-	}
+	lines = append(lines, changes...)
 	if text := urStorageMovingText(state); text != "" {
 		lines = append(lines, "coming:     "+text)
 	}

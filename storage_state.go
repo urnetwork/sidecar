@@ -153,6 +153,14 @@ func (self *StorageStateRecord) ownStoreBegun() *storageStateOwnStore {
 	return &self.StoresOwn[len(self.StoresOwn)-1]
 }
 
+// Whether the store of genesisSha256 is an island this device began once a store left it (storage_leave.go), under
+// whichever name its person has it now.
+func (self *StorageStateRecord) beganOwnStore(genesisSha256 []byte) bool {
+	return self != nil && len(genesisSha256) == sha256.Size && slices.ContainsFunc(self.StoresOwn, func(own storageStateOwnStore) bool {
+		return bytes.Equal(own.GenesisSha256, genesisSha256)
+	})
+}
+
 // The store an export brought back, as storage.state keeps it, from before its first object for as long as the store
 // stands: its Genesis names its directory (storage_component_restored.go).
 type storageStateRestored struct {

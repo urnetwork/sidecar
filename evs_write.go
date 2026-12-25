@@ -77,6 +77,24 @@ import (
 type evsFileWriteGuard struct {
 	sign       func(plan *EvsPushPlan, sign func() (*bridge.Signed, error)) (*bridge.Signed, error)
 	beforeSend func(statement *EvsStatement) error
+	// Hears that evs refused every push sent so far, so that none of them landed or will, nil where nobody asks. The next
+	// push goes through beforeSend again.
+	refused func()
+	// a push was sent that landed, or of which nothing is known
+	open bool
+}
+
+// Notes how an attempt built under the guard ended.
+func (self *evsFileWriteGuard) ended(attempt *evsPushAttempt, err error) {
+	if self == nil || attempt.sends.Load() == 0 {
+		return
+	}
+	if !attempt.refusedWhole(err) {
+		self.open = true
+	}
+	if !self.open && self.refused != nil {
+		self.refused()
+	}
 }
 
 // What WritePaths writes.

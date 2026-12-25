@@ -485,6 +485,11 @@ type SidecarStorageStatus struct { // json in the C ABI and js; §5.4's SidecarS
 	QueuedByteCount    int64
 	LeftCount          int32  // changes made for a store that left this device, which the storage it uses now
 	                          // does not hold; ExportLeft writes them out
+	RefusedCount       int32  // §5.4's Refused: queued files and messages that ended refused in the last 7 days with
+	                          // nobody waiting for the answer; the newest's repo, path ("": a message) and code follow
+	RefusedRepo        string
+	RefusedPath        string
+	RefusedCode        string
 	MigrationPending   bool   // the bar: local content outside the network's current store that this device holds,
 	                          // or whose holder it drives
 	MigrationCount     int32

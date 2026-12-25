@@ -86,11 +86,15 @@ type SidecarStorageState struct {
 	// Pushes in the write queue, not yet delivered to the holder (§11.11): the quiet sync status, never the migration
 	// bar.
 	Queued int
-	// Changes this device made for a store that left it and its own island could not take in: they stay on it, to read
-	// and to export (storage_left.go).
+	// Changes this device made for a store that left it, which the store in use, an island or the network's, does not
+	// hold, and those an import set aside: they stay on it, to read and to export (storage_left.go).
 	Left int
+	// The network's store is the island this device began once a store left it, named the network's in place, so what
+	// waited for that store is on its way here as on the island (storage_leave.go).
+	takesLeft bool
 	// Files and deposits this device queued that the holder refused for good, or that never got an answer, in the last
-	// QueueOutcomeKeep: nobody waited for them any more, and this device sends none of them again. Then the newest's repo by
+	// QueueOutcomeKeep: nobody waited for them any more, and this device sends none of them again. A file that a later
+	// change on this device saved is none of them any more. Then the newest's repo by
 	// the name it has here, "" for none known, its path, "" for a deposit, and its code, an evs refusal's or EVS_QUEUE_*.
 	Refused     int
 	RefusedRepo string
@@ -295,6 +299,11 @@ func (self *Sidecar) StorageStatus() *SidecarStorageState {
 // holding storageJoinHolder judges (storage_join.go). Nil in a build that joins no store.
 var storageStatusHolderInUse func(sidecar *Sidecar) *Id
 
+// Whether this device knows how holderId, which holds its network's store, stands: false from a start until the holder
+// answered, or a first dial of it failed, for which HolderReachable alone reads as a holder that is away
+// (storage_holder_asked.go). Nil in a build that dials no store.
+var storageStatusHolderAsked func(sidecar *Sidecar, holderId Id) bool
+
 // The mode and holder this device derives (StorageMode), and the backup switch storage.state keeps. A device the store's
 // log names next holds the store once a person moved it there: until then the holder told is the one in use.
 func (self *Sidecar) storageBaseState() *SidecarStorageState {
@@ -324,6 +333,8 @@ func (self *Sidecar) storageBaseState() *SidecarStorageState {
 	if record, err := self.storageStateRecord(); err == nil {
 		state.CacheCapBytes = record.cacheByteCount(self.storageSettings())
 		state.Restored, state.RestoredExport = record.restoredStatus()
+		kept := record.StoreInUse
+		state.takesLeft = state.HolderThis && mode == StorageModeNetwork && kept != nil && kept.Mode == mode && record.beganOwnStore(kept.GenesisSha256)
 	}
 	if mode == StorageModeIsland && self.storagePhone() {
 		state.Backup = self.storageBackupOn()

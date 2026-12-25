@@ -52,6 +52,8 @@ var (
 	_ sidecarRecoveryStore      = (*storageJoinRecoveryStore)(nil)
 	_ SidecarAuthorityProposals = (*storageJoinRecoveryStore)(nil)
 	_ SidecarAuthorityRecovery  = (*storageJoinRecoveryStore)(nil)
+
+	_ sidecarRecoveryStandingAuthority = (*storageJoinRecoveryStore)(nil)
 )
 
 // The store the person confirmed and that is not in use yet, its log read now; nil for none. island says whether this
@@ -177,6 +179,11 @@ func (self *storageJoinRecoveryStore) PendingProposal(proposalId []byte) *bridge
 		return nil
 	}
 	return proto.Clone(window.Row).(*bridge.ProposalRow)
+}
+
+// How a recovery's statement stands at the newest read.
+func (self *storageJoinRecoveryStore) recoveryStanding(statementId []byte) (sidecarRecoveryStanding, bool) {
+	return self.state().recoveryStanding(statementId), true
 }
 
 // A copy of the values the store's log is judged by.

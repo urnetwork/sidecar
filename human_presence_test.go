@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -379,5 +380,80 @@ func testHumanInputDeviceKeyBeforePrompt(t *testing.T, fault string) {
 	}
 	if _, err := device.Prompt(t.Context(), request); !errors.Is(err, ErrHumanInputUnavailable) {
 		t.Fatal("accepted an unusable key")
+	}
+}
+
+// A presence check that fails or is dismissed declines nothing in an app either (§37.15): the dialog asks again, says
+// that nothing was sent, and the answer that verifies is the one that goes. The first one's buffer is cleared.
+func TestHumanInputDeviceAsksAgain(t *testing.T) {
+	device, world, request := newTestHumanDevice(t)
+	verify := device.check
+	checkCount := 0
+	check := func(message []byte) (*bridge.WebAuthnEvidence, error) {
+		checkCount++
+		if checkCount <= 3 {
+			return nil, errors.New("the person dismissed the check")
+		}
+		return verify(message)
+	}
+	typed, unverified := [][]byte{}, []bool{}
+	dialog := func(_ context.Context, shown *HumanInputRequest) (*HumanInputAnswer, error) {
+		unverified = append(unverified, shown.Unverified)
+		value := []byte("synthetic-try-" + string(rune('1'+len(typed))))
+		typed = append(typed, value)
+		return &HumanInputAnswer{Uses: []string{""}, Values: [][]byte{value}}, nil
+	}
+	var host HumanInputHost = &humanInputAppDevice{&humanInputDevice{owner: world.sidecar, dialog: dialog, check: check}}
+	answer, err := host.Prompt(t.Context(), request)
+	if err != nil || string(answer.Values[0]) != "synthetic-try-4" || !slices.Equal(unverified, []bool{false, true, true, true}) || request.Unverified {
+		t.Fatalf("after three failed checks the dialogs were %v, the caller's request %t: %v", unverified, request.Unverified, err)
+	}
+	for i, value := range typed[:3] {
+		if !bytes.Equal(value, make([]byte, len(value))) {
+			t.Fatalf("try %d kept what was typed", i+1)
+		}
+	}
+	transcript, err := request.Approval(answer.Uses)
+	if err != nil || host.Verify(t.Context(), answer.DeviceId, transcript, answer.Proof) != nil {
+		t.Fatalf("the verified answer does not fill the call: %v", err)
+	}
+	if ready, ok := host.(HumanInputReadiness); !ok || !ready.HumanInputReady() {
+		t.Fatal("the app's host no longer says that it can ask")
+	}
+}
+
+// Only the person's Cancel, the call's end or its deadline ends the tries, and none of them waits for another answer.
+func TestHumanInputDeviceTriesEnd(t *testing.T) {
+	for _, ending := range []string{"cancel", "call", "deadline"} {
+		device, world, request := newTestHumanDevice(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		dialogCount := 0
+		device.dialog = func(context.Context, *HumanInputRequest) (*HumanInputAnswer, error) {
+			dialogCount++
+			if dialogCount == 2 && ending == "cancel" {
+				return nil, ErrHumanInputDeclined
+			}
+			return &HumanInputAnswer{Uses: []string{""}, Values: [][]byte{[]byte("synthetic-private-response")}}, nil
+		}
+		device.check = func([]byte) (*bridge.WebAuthnEvidence, error) {
+			if dialogCount == 2 {
+				switch ending {
+				case "call":
+					cancel()
+				case "deadline":
+					world.sidecar.clock.(*identityTestClock).advance(time.Minute)
+				}
+			}
+			return nil, errors.New("the person dismissed the check")
+		}
+		host := &humanInputAppDevice{device}
+		answer, err := host.Prompt(ctx, request)
+		cancel()
+		if answer != nil || !errors.Is(err, ErrHumanInputDeclined) || errors.Is(err, errHumanInputUnverified) || dialogCount != 2 {
+			t.Fatalf("%s: %d dialogs, then %v", ending, dialogCount, err)
+		}
+		if _, err := host.Prompt(t.Context(), nil); !errors.Is(err, ErrHumanInputUnavailable) {
+			t.Fatalf("%s: no request: %v", ending, err)
+		}
 	}
 }

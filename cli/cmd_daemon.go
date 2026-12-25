@@ -92,8 +92,10 @@ type urStatusReply struct {
 	Generation int64             `json:"generation,omitempty"`
 	// Why no Sidecar runs, when none does.
 	NoSidecar string `json:"no_sidecar,omitempty"`
-	// Which store wraps U: keychain, dpapi, secret_service, key_file or pass.
+	// Which store wraps U: keychain, dpapi, secret_service, key_file, pass, or unavailable where that cannot be told.
 	KeyStore string `json:"key_store"`
+	// locked or failed: why that store does not open U now, so the instance stays locked until it does.
+	KeyStoreRefusal string `json:"key_store_refusal,omitempty"`
 	// app, extension: stores on this host holding a network credential (D-TRUST-3), by kind alone.
 	CredentialStores []string              `json:"credential_stores,omitempty"`
 	Stats            *sidecar.SidecarStats `json:"stats,omitempty"`
@@ -133,6 +135,10 @@ type urNetworkStatus struct {
 	// Since when the network's K_sock has been due to change with no Owner's or Admin's device having done it (§9.4's
 	// socket_key_overdue), unix milliseconds. Absent while it is not overdue.
 	SocketKeyOverdueSinceMs int64 `json:"socket_key_overdue_since_ms,omitempty"`
+	// The number the person compares on another of their devices before they approve this one there, 60 digits: the device
+	// is on the network, and nothing of their own opens to it until then (DESIGN §8.5). Empty for a device that waits for
+	// nobody.
+	ApproveSafetyNumber string `json:"approve_safety_number,omitempty"`
 	// The search index's share of the network's storage as the Sidecar last read it (D-QUOTA-10): counts and a time,
 	// nothing secret. Absent before any read.
 	IndexShare *sidecar.SidecarIndexShare `json:"index_share,omitempty"`
@@ -193,6 +199,12 @@ type urDaemonTarget interface {
 type urNetworksTarget interface {
 	networkStatuses() []urNetworkStatus
 	localListeners() []sidecar.DaemonLocalListenerStatus
+}
+
+// A target whose key store may refuse to open U, for status.
+type urKeyStoreTarget interface {
+	// urKeyStoreLocked or urKeyStoreFailed, empty while it refuses nothing.
+	keyStoreRefusal() string
 }
 
 // The daemon's instance and its Sidecars, one per network (CORE-M6-01), and the unenrolled one a further network's
@@ -308,6 +320,7 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 		if identity := network.Sidecar.Identity(); identity != nil {
 			networkStatus.SidecarId = &identity.SidecarId
 		}
+		networkStatus.ApproveSafetyNumber = urApproveSafetyNumber(network.Sidecar)
 		if follower := network.Sidecar.ConfigFollower(); follower != nil {
 			followerStatus := follower.Status()
 			networkStatus.Config, networkStatus.ConfigReason = string(followerStatus.State), followerStatus.Reason
@@ -368,7 +381,22 @@ func (self *urDaemonNetwork) stats() sidecar.SidecarStats {
 // U opens every network's keychain at once (§5.9): the instance's unlock, then each Sidecar looks again, and IMAP
 // opens where a network serves it (cmd_mail_credential.go).
 func (self *urDaemonNetwork) unlock(pass []byte) error {
+	if len(pass) == 0 {
+		// with no pass typed only the key store may open it, and never where the person set a pass
+		if set, err := self.instance.PassSet(); err != nil {
+			return err
+		} else if set {
+			return errUrPassNeeded
+		}
+	}
 	if err := self.instance.Unlock(pass); err != nil {
+		if refusal := self.keyStoreRefusal(); refusal != "" {
+			return fmt.Errorf("%w: the system's key store holds what opens it, and %s", err, urKeyStoreRefusalText(refusal))
+		}
+		if len(pass) == 0 && errors.Is(err, sidecar.ErrSidecarStoreLocked) {
+			// no key store here, and no pass yet either
+			return errUrPassNeeded
+		}
 		return err
 	}
 	for _, network := range self.hosted() {
@@ -380,6 +408,43 @@ func (self *urDaemonNetwork) unlock(pass []byte) error {
 
 func (self *urDaemonNetwork) lock() {
 	self.instance.Lock()
+}
+
+// ur unlock with no pass, on a keychain that only a pass opens again.
+var errUrPassNeeded = errors.New("this keychain opens by a pass: type it")
+
+// Why the key store that holds the unlock key does not open it now, locked or failed, empty where it does or where the
+// person locked the keychain.
+func (self *urDaemonNetwork) keyStoreRefusal() string {
+	if self.instance == nil {
+		return ""
+	}
+	switch refusal, _ := self.instance.StoreRefusal(); refusal {
+	case sidecar.SidecarKeyStoreLocked:
+		return urKeyStoreLocked
+	case sidecar.SidecarKeyStoreFailed:
+		return urKeyStoreFailed
+	}
+	return ""
+}
+
+// Opens IMAP, as an unlock does, once a key store that was locked or away as the daemon started has opened the keychain.
+func (self *urDaemonNetwork) startMailOnceOpen(ctx context.Context) {
+	for {
+		state, changed := self.instance.State()
+		if state == sidecar.SidecarInstanceOpen {
+			for _, network := range self.hosted() {
+				network.Sidecar.Unlock(nil)
+			}
+			self.startMailImapIfServing()
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-changed:
+		}
+	}
 }
 
 // Enrolls credential: into the hosted network named, re-enrolling it; else, with no network named, into the only
@@ -599,6 +664,9 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 				reply.Generation = status.Generation
 				reply.NoSidecar = noSidecar
 				reply.KeyStore = string(keyStoreKind)
+				if keyStore, ok := target.(urKeyStoreTarget); ok {
+					reply.KeyStoreRefusal = keyStore.keyStoreRefusal()
+				}
 				for _, store := range hostStores() {
 					reply.CredentialStores = append(reply.CredentialStores, store.Kind)
 				}
@@ -623,8 +691,8 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 			Name: urMethodUnlock,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				params := &urPassParams{}
-				if err := decodeUrParams(call, params); err != nil || len(params.Pass) == 0 {
-					return nil, errors.New("unlock takes a pass")
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, errors.New("unlock takes a pass, or none for a keychain its key store opens")
 				}
 				defer clear(params.Pass)
 				return nil, target.unlock(params.Pass)
@@ -858,16 +926,6 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		keyStoreKind = "memory"
 		backend = sidecar.NewSidecarMemoryBackend()
 	} else {
-		keyStore, keyStoreKind, err = newOsKeyStore(&osKeyStoreArgs{
-			Directory:       filepath.Join(stateDirectory, urKeyStoreDirectoryName),
-			KeyFileFallback: true,
-			Log:             log,
-		})
-		if err != nil {
-			log.Warningf("[ur]no OS key store: the pass alone wraps the unlock key: %s", err)
-			keyStore = nil
-			keyStoreKind = osKeyStorePass
-		}
 		backend, err = sidecar.NewSidecarOsBackend(stateDirectory)
 		if err != nil {
 			return err
@@ -938,6 +996,18 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	defer func() { stopSupportLog(urSupportStopReason(ctx, runErr, autoSpawned)) }()
 	// §16.6's presence prompt: the host's authenticator, nil where it has none (presence.go)
 	daemon.SetPresenceProvider(urPlatformPresenceProvider(stateDirectory, settings.Ingest, log))
+	if !ephemeral {
+		// under the instance's lock, since the first choice of a store is written down
+		keyStore, keyStoreKind = daemonKeyStore(backend, log, func() (sidecar.SidecarKeyStore, osKeyStoreKind, error) {
+			return newOsKeyStore(&osKeyStoreArgs{
+				Directory:        filepath.Join(stateDirectory, urKeyStoreDirectoryName),
+				KeyFileFallback:  true,
+				Backend:          backend,
+				OperationTimeout: cli.settings.KeyStoreOperationTimeout,
+				Log:              log,
+			})
+		})
+	}
 	instance, err := sidecar.NewSidecarInstance(hosted.ctx, &sidecar.SidecarInstanceArgs{
 		Backend:   backend,
 		KeyStore:  keyStore,
@@ -1189,8 +1259,12 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			}
 		}
 		// the key store's wrap of U; a pass-only instance stays Locked until ur unlock
-		if err := instance.Unlock(nil); err != nil && log.V(1).Enabled() {
-			log.Infof("[ur]the keychain stays locked: %s", err)
+		if err := instance.Unlock(nil); err != nil {
+			if log.V(1).Enabled() {
+				log.Infof("[ur]the keychain stays locked: %s", err)
+			}
+			// a key store that was locked or away opens it later (the root's daemon_idle.go), and mail with it
+			go network.startMailOnceOpen(ctx)
 		}
 	}
 	if err := daemon.RegisterMode(sidecar.DaemonModeGit, sidecar.NewDaemonGitMode(daemon, urDaemonGitService)); err != nil {

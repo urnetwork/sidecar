@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -44,6 +45,40 @@ func TestUrOpenSelection(t *testing.T) {
 	}
 	if urFileCommand(get, func(string) (string, error) { return "", os.ErrNotExist }) != "" {
 		t.Fatal("expected built-in editor")
+	}
+}
+
+// A person who stands in a folder through a link opens its files by their own paths. The path as typed comes first, and
+// no name that only looks like the file's is searched for.
+func TestUrOpenThroughALinkedFolder(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, link := filepath.Join(root, "project"), filepath.Join(root, "link")
+	if err := os.MkdirAll(filepath.Join(project, "docs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(project, link); err != nil {
+		t.Skip("this system makes no links")
+	}
+	file := filepath.ToSlash(filepath.Join(project, "docs", "notes.md"))
+	var asked []string
+	editor := &urFileEditor{call: func(_ context.Context, method string, args *sidecar.FileEditorCall) (*sidecar.FileEditorAnswer, error) {
+		asked = append(asked, args.Path+args.Query)
+		if method != "files.card" || args.Path != file {
+			return nil, errors.New("not allowed")
+		}
+		return &sidecar.FileEditorAnswer{Card: &sidecar.FileCardResult{Cards: []*sidecar.FileCard{{Path: file}}}}, nil
+	}}
+	typed := filepath.ToSlash(filepath.Join(link, "docs", "notes.md"))
+	card, err := editor.selectFile(t.Context(), link, "docs/notes.md")
+	if err != nil || card.Path != file || !slices.Equal(asked, []string{typed, file}) {
+		t.Fatalf("asked for %q and opened %v, %v", asked, card, err)
+	}
+	asked = nil
+	if _, err := editor.selectFile(t.Context(), project, "docs/other.md"); err == nil || len(asked) != 1 {
+		t.Fatalf("a file that is not there was asked for as %q, %v", asked, err)
 	}
 }
 
@@ -131,6 +166,30 @@ func TestUrOpenExportAndPrivateCopy(t *testing.T) {
 	got, err = urReadEditorCopy(dir, name, 32)
 	if err != nil || got != "new file" {
 		t.Fatalf("crossing file %q %v", got, err)
+	}
+}
+
+// A copy goes to a folder whose file system has no hard links, as a memory stick's often has none. It replaces no file
+// there either, and leaves nothing beside it.
+func TestUrOpenExportWithoutHardLinks(t *testing.T) {
+	link := urFileLink
+	t.Cleanup(func() { urFileLink = link })
+	urFileLink = func(old, name string) error {
+		return &os.LinkError{Op: "link", Old: old, New: name, Err: errors.ErrUnsupported}
+	}
+	dir := t.TempDir()
+	target := filepath.Join(dir, "123.md")
+	if err := urFileWriteExport(target, []byte("first"), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := urFileWriteExport(target, []byte("second"), nil); !errors.Is(err, os.ErrExist) {
+		t.Errorf("a second copy answered %v", err)
+	}
+	if holds, err := os.ReadFile(target); err != nil || string(holds) != "first" {
+		t.Errorf("the copy holds %q, %v", holds, err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+		t.Errorf("the folder holds %v, %v", entries, err)
 	}
 }
 

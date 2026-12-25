@@ -18,6 +18,11 @@
 //	         settlement with neither a charge nor an unattributed count booked as unattributed, which the expense here
 //	         already counts
 //
+// The two sides are not read at one time, and the signer counts an answer as attributed the moment the broker sends it,
+// before compute_settle has written its charge: a day read right after a pull that answered an outage's reports, or
+// while another instance answers them, differs though nothing is wrong. So the broker tells of a gap, and of that day's
+// values, only once a second read ReconcileConfirmInterval after the first finds the same totals.
+//
 // The charges' amounts less their cost is the markup, kept apart from the cost; the provider's cost is the charges'
 // cost plus the unattributed expense. A month balances as its days do (ComputeSearchReconcileMonth). The run reads no
 // per-search row past its 72 hours, so a day older than the ledger's SearchChargePurgeAge refuses.
@@ -36,6 +41,7 @@ import (
 	"time"
 
 	operator "github.com/urnetwork/operator-core"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/model"
@@ -218,8 +224,19 @@ type ComputeSearchReconcileResult struct {
 	UnattributedPage bool
 }
 
-// The UTC day dayStart, which must be a UTC midnight whose day has ended and whose per-search rows still live.
+// The UTC day dayStart, which must be a UTC midnight whose day has ended and whose per-search rows still live, read once
+// and told to the gauges and the alarms.
 func (self *ComputeSearchReconcileDay) Run(ctx context.Context, dayStart time.Time) (*ComputeSearchReconcileResult, error) {
+	result, err := self.read(ctx, dayStart)
+	if err != nil {
+		return nil, err
+	}
+	self.tell(result)
+	return result, nil
+}
+
+// Run's reads and its arithmetic, telling nobody.
+func (self *ComputeSearchReconcileDay) read(ctx context.Context, dayStart time.Time) (*ComputeSearchReconcileResult, error) {
 	dayStart = dayStart.UTC()
 	if !dayStart.Equal(dayStart.Truncate(computeSearchDay)) {
 		return nil, fmt.Errorf("compute search: a reconciliation's day starts at a UTC midnight")
@@ -242,7 +259,11 @@ func (self *ComputeSearchReconcileDay) Run(ctx context.Context, dayStart time.Ti
 	if err != nil {
 		return nil, err
 	}
-	result := ComputeSearchReconcile(self.settings, dayStart, signerDay, charges)
+	return ComputeSearchReconcile(self.settings, dayStart, signerDay, charges), nil
+}
+
+// Sets the gauges to what a day came to, and raises its alarms.
+func (self *ComputeSearchReconcileDay) tell(result *ComputeSearchReconcileResult) {
 	if self.settled != nil {
 		self.settled.Set(float64(result.SettledNanoUsd))
 		self.unattributed.Set(float64(result.UnattributedNanoUsd))
@@ -258,7 +279,6 @@ func (self *ComputeSearchReconcileDay) Run(ctx context.Context, dayStart time.Ti
 	if !result.Balanced {
 		self.alarm(ComputeAlarmSearchDayGap, "a web search day does not balance")
 	}
-	return result, nil
 }
 
 // Raises kind's alarm, with its line, which names no network.
@@ -267,6 +287,11 @@ func (self *ComputeSearchReconcileDay) alarm(kind string, message string) {
 		self.alarms.Add(1, kind)
 	}
 	self.log.Errorf("[compute-search] %s", message)
+}
+
+// Whether both reads of a day found the same totals on either side.
+func (self *ComputeSearchReconcileResult) sameTotals(other *ComputeSearchReconcileResult) bool {
+	return proto.Equal(self.Signer, other.Signer) && *self.Charges == *other.Charges
 }
 
 // The day's arithmetic (see the file header): a pure function of the signer's totals and the day's charges.
@@ -342,15 +367,22 @@ type computeSearchDayBalance struct {
 	// The newest day read, and when.
 	day    time.Time
 	readAt time.Time
+	// That read, where it did not balance and none before it found the same: told to nobody yet, nil for none
+	unconfirmed *ComputeSearchReconcileResult
 }
 
 // Balances the newest day that ended ReconcileAfterDay ago, where this instance has not within ReconcileRepeatInterval.
-// One that could not be read is read again at the next call.
+// One that could not be read is read again at the next call, and one that does not balance ReconcileConfirmInterval
+// later, until two reads in a row find the same: a charge on its way to compute_charge is no gap (see the file header).
 func (self *computeSearchDayBalance) pass(ctx context.Context) error {
 	engine, settings := self.admission.engine, self.admission.settings
 	now := engine.clock.Now().UTC()
 	day := now.Add(-settings.ReconcileAfterDay).Truncate(computeSearchDay).Add(-computeSearchDay)
-	if self.day.Equal(day) && now.Before(self.readAt.Add(settings.ReconcileRepeatInterval)) {
+	interval := settings.ReconcileRepeatInterval
+	if self.unconfirmed != nil {
+		interval = settings.ReconcileConfirmInterval
+	}
+	if self.day.Equal(day) && now.Before(self.readAt.Add(interval)) {
 		return nil
 	}
 	if !engine.GroupLinked(ComputeMigrationGroupC1) {
@@ -371,9 +403,16 @@ func (self *computeSearchDayBalance) pass(ctx context.Context) error {
 		}
 		self.reconcile = reconcile
 	}
-	if _, err := self.reconcile.Run(ctx, day); err != nil {
+	result, err := self.reconcile.read(ctx, day)
+	if err != nil {
 		return err
 	}
-	self.day, self.readAt = day, now
+	confirmed := result.Balanced || self.unconfirmed != nil && self.day.Equal(day) && result.sameTotals(self.unconfirmed)
+	self.day, self.readAt, self.unconfirmed = day, now, nil
+	if !confirmed {
+		self.unconfirmed = result
+		return nil
+	}
+	self.reconcile.tell(result)
 	return nil
 }

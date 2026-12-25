@@ -2,6 +2,8 @@
 
 package sidecar
 
+// What a command says while its device has not read the network's log yet.
+
 import (
 	"errors"
 	"strings"
