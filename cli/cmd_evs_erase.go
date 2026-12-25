@@ -357,7 +357,7 @@ func urEvsErasureState(erasure *urEvsErasure) string {
 	case sidecar.SidecarErasureStalled:
 		if erasure.Path == "" {
 			// a message's, a card's or a record's: its own feature takes it up from what evs holds, and there is no path to erase
-			return "stalled; a repo admin's device ends it by itself once one is online"
+			return "stalled; a device of the person who erased it ends it by itself once one is online, as does any other device that may finish it"
 		}
 		// an admin's device that lists it takes it up, but for one that destroyed nothing, whose path was written again
 		return "stalled; ur evs erasures on a repo admin's device goes on with it; if it stays stalled there, erase the path again, which erases the file there now too"
