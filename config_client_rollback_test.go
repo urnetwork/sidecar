@@ -51,6 +51,7 @@ func (self *testConfigCutProjection) cutWith(err error) {
 	self.err = err
 }
 
+// The error while one is set, else the page of the reader behind it.
 func (self *testConfigCutProjection) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
 	err := func() error {
 		self.stateLock.Lock()
@@ -82,6 +83,7 @@ type testConfigHolderProjection struct {
 	away atomic.Bool
 }
 
+// The reader's page marked as a holder's, or the holder's absence.
 func (self *testConfigHolderProjection) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
 	if self.away.Load() {
 		return nil, errTestConfigHolderAway

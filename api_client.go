@@ -320,6 +320,13 @@ func (self *SidecarApi) statementOffset() time.Duration {
 	return self.apiClockLowerOffset
 }
 
+// Whether an answer of api's has given its clock, which statementOffset then goes by.
+func (self *SidecarApi) clockRead() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return !self.apiDateReceivedAt.IsZero()
+}
+
 // Whether requestUrl is on one of api's own origins, whose answers give api's clock. Another
 // service's answer, such as sockets', gives its own, which the registrar keeps.
 func (self *SidecarApi) isApiOrigin(requestUrl string) bool {

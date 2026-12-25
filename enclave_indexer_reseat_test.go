@@ -34,6 +34,7 @@ func (self *testIndexerGrantWorld) readers(t *testing.T) []Id {
 	return access.readers(self.consent.EnclaveId)
 }
 
+// One look of the grant at its reseat waits.
 func (self *testIndexerGrantWorld) look(t *testing.T, waits *enclaveIndexerReseatWait) time.Duration {
 	t.Helper()
 	return self.grant.look(t.Context(), waits, NewNoopLogger())

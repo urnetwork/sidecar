@@ -87,6 +87,8 @@ type mcpSessionBinding struct {
 	// the run the session acts in while unbound, which no store saw
 	placeholderRunId sidecar.Id
 	bound            bool
+	// the run last given the version that the session's harness told of itself; zero for none
+	versionRunId sidecar.Id
 }
 
 // Whether a harness's config changed since `ur install` sealed its hashes (MCP-M3-16's HarnessConfigHashes),
@@ -103,13 +105,15 @@ type RunBinder struct {
 
 	stateLock    sync.Mutex
 	storeIndexes map[*sidecar.RunStore]*runIndex
-	// networks whose spool holds no taint taken while Locked that this process has not applied
-	replayDoneNetworks map[McpNetwork]bool
-	// the taints of no run this process knew that each network's spool did not take, until a replay applies them: they
-	// stand nowhere else, where a known run's stands in its store's memory
-	unspooledTaints map[McpNetwork][]*hookSpooledTaint
+	// the run stores of the networks whose spool holds no taint taken while Locked that this process has not applied. A
+	// network is known by its run store, one for each Sidecar, as in storeIndexes: the daemon answers a new McpNetwork at
+	// each call, and a hook's is another one still
+	replayDoneStores map[*sidecar.RunStore]bool
+	// the taints of no run this process knew that each network's spool did not take, by its run store, until a replay
+	// applies them: they stand nowhere else, where a known run's stands in its store's memory
+	unspooledTaints map[*sidecar.RunStore][]*hookSpooledTaint
 	// how many taints each network was given to spool, by which a replay tells that one came while it ran
-	spoolTaintCounts map[McpNetwork]int
+	spoolTaintCounts map[*sidecar.RunStore]int
 	// nil reads every config changed, the closed direction until MCP-M3-16 seals hashes
 	configCheck HarnessConfigCheck
 	// nil leaves the context entries without a config hash
@@ -119,11 +123,11 @@ type RunBinder struct {
 // A binder for server.
 func newRunBinder(server *McpServer) *RunBinder {
 	return &RunBinder{
-		server:             server,
-		storeIndexes:       map[*sidecar.RunStore]*runIndex{},
-		replayDoneNetworks: map[McpNetwork]bool{},
-		unspooledTaints:    map[McpNetwork][]*hookSpooledTaint{},
-		spoolTaintCounts:   map[McpNetwork]int{},
+		server:           server,
+		storeIndexes:     map[*sidecar.RunStore]*runIndex{},
+		replayDoneStores: map[*sidecar.RunStore]bool{},
+		unspooledTaints:  map[*sidecar.RunStore][]*hookSpooledTaint{},
+		spoolTaintCounts: map[*sidecar.RunStore]int{},
 	}
 }
 
@@ -372,6 +376,10 @@ func (self *RunBinder) bindEvent(ctx context.Context, runs *sidecar.RunStore, in
 // process now running it, as a resume in another process does.
 func (self *RunBinder) rejoin(ctx context.Context, runs *sidecar.RunStore, index *runIndex, runId sidecar.Id,
 	process sidecar.ProcessIdentity, harnessProcess sidecar.ProcessIdentity, key runSessionKey, event *HookEvent) error {
+	if !harnessProcess.Known() {
+		// an event from outside every harness, as a hook whose harness is gone, moves its session's run nowhere
+		harnessProcess = process
+	}
 	file, err := runs.Get(runId)
 	if errors.Is(err, sidecar.ErrSidecarStoreAbsent) {
 		err = runs.CreateLost(ctx, &sidecar.RunFile{
@@ -385,7 +393,9 @@ func (self *RunBinder) rejoin(ctx context.Context, runs *sidecar.RunStore, index
 		if err != nil && !errors.Is(err, sidecar.ErrRunExists) {
 			return err
 		}
-		self.moveRun(index, runId, key, harnessProcess)
+		if process != harnessProcess {
+			self.moveRun(index, runId, key, harnessProcess)
+		}
 		return nil
 	}
 	if err != nil {
@@ -398,13 +408,20 @@ func (self *RunBinder) rejoin(ctx context.Context, runs *sidecar.RunStore, index
 			return err
 		}
 	}
-	if !harnessProcess.Known() || process == harnessProcess {
+	if !harnessProcess.Known() {
 		return nil
 	}
-	if err := runs.SetProcess(ctx, runId, harnessProcess); err != nil {
-		return err
+	filed := sidecar.ProcessIdentity{Pid: file.ProcessId, StartMillis: file.ProcessStartMillis}
+	if filed != harnessProcess {
+		// a resume in another process, or the file a taint wrote anew, which names none: after a restart the ancestry rules
+		// know the process by the file alone
+		if err := runs.SetProcess(ctx, runId, harnessProcess); err != nil {
+			return err
+		}
 	}
-	self.moveRun(index, runId, key, harnessProcess)
+	if process != harnessProcess {
+		self.moveRun(index, runId, key, harnessProcess)
+	}
 	return nil
 }
 
@@ -452,6 +469,10 @@ func (self *RunBinder) readyCall(ctx context.Context, call *McpCall) error {
 	bound := func() bool {
 		session.stateLock.Lock()
 		defer session.stateLock.Unlock()
+		if len(processRuns) == 0 {
+			// its run went on in another harness process, and no session of this one's has started since
+			binding.bound = false
+		}
 		return binding.bound
 	}()
 	if !bound && 0 < len(processRuns) {
@@ -462,17 +483,12 @@ func (self *RunBinder) readyCall(ctx context.Context, call *McpCall) error {
 				return err
 			}
 		}
-		harnessVersion := func() string {
+		func() {
 			session.stateLock.Lock()
 			defer session.stateLock.Unlock()
 			binding.bound = true
-			return session.harnessVersion
 		}()
 		bound = true
-		if harnessVersion != "" {
-			// for an agent's report of a failure alone, which without it names the harness and no version
-			runs.SetHarnessVersion(ctx, processRuns[len(processRuns)-1], harnessVersion)
-		}
 	}
 	if !bound {
 		// the placeholder reads tainted by itself, and its unknown id is no taint for the runs above it to take; an
@@ -486,7 +502,28 @@ func (self *RunBinder) readyCall(ctx context.Context, call *McpCall) error {
 	if err := self.syncMembers(ctx, runs, call.members); err != nil {
 		return err
 	}
+	session.noteHarnessVersion(ctx, runs, binding, call.RunId)
 	return self.boundCall(ctx, runs, index, call)
+}
+
+// Notes on a call's run the version that the session's harness told of itself, for an agent's report of a failure alone,
+// which without it names the harness and no version. One connection serves every session its harness starts, so each run
+// is given it at its first call. A failure refuses nothing, and the next call tries again.
+func (self *McpSession) noteHarnessVersion(ctx context.Context, runs *sidecar.RunStore, binding *mcpSessionBinding, runId sidecar.Id) {
+	version := func() string {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if binding.versionRunId == runId {
+			return ""
+		}
+		return self.harnessVersion
+	}()
+	if version == "" || runs.SetHarnessVersion(ctx, runId, version) != nil {
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	binding.versionRunId = runId
 }
 
 // Taints the call's run write-ahead (D-MCP-16), and every run of a harness above its session, each fsynced: what a
@@ -514,8 +551,12 @@ func (self *McpCall) Tainted() bool {
 
 // The run a control-mode caller acts in, its SidecarAction.RunId: the newest run of the nearest of its ancestors that
 // is a run's harness process, caught up to its members' taint, so an agent's shell cannot run an outward command
-// outside its run's taint. Nil for none: an app, or a command a person typed outside any harness.
+// outside its run's taint. A taint taken while Locked is applied first, as before a call or an event: such a command may
+// be the first thing after the unlock. Nil for none: an app, or a command a person typed outside any harness.
 func (self *RunBinder) RunForPid(ctx context.Context, network McpNetwork, pid int) (*sidecar.Id, error) {
+	if err := self.replaySpooledTaint(ctx, network); err != nil {
+		return nil, err
+	}
 	runs, err := network.Runs()
 	if err != nil {
 		return nil, err
@@ -610,23 +651,28 @@ func (self *RunBinder) spoolTaint(network McpNetwork, runId sidecar.Id, spooled 
 		}
 		return spool.Append(&sidecar.SpoolRecord{Kind: sidecar.SpoolRecordTaint, RunId: runId, Bytes: encoded})
 	}()
+	runs, runsErr := network.Runs()
+	if runsErr != nil {
+		// a network with no run store, one not enrolled, has no spool either; what a spool took waits in it
+		return err
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if err != nil && runId == (sidecar.Id{}) && !slices.ContainsFunc(self.unspooledTaints[network], spooled.same) {
-		self.unspooledTaints[network] = append(self.unspooledTaints[network], spooled)
+	if err != nil && runId == (sidecar.Id{}) && !slices.ContainsFunc(self.unspooledTaints[runs], spooled.same) {
+		self.unspooledTaints[runs] = append(self.unspooledTaints[runs], spooled)
 	}
-	self.spoolTaintCounts[network] += 1
-	delete(self.replayDoneNetworks, network)
+	self.spoolTaintCounts[runs] += 1
+	delete(self.replayDoneStores, runs)
 	return err
 }
 
-// Applies the taints network's spool did not take, each let go once its runs hold it.
-func (self *RunBinder) applyUnspooledTaints(ctx context.Context, network McpNetwork, runs *sidecar.RunStore, index *runIndex) error {
+// Applies the taints the spool beside runs did not take, each let go once its runs hold it.
+func (self *RunBinder) applyUnspooledTaints(ctx context.Context, runs *sidecar.RunStore, index *runIndex) error {
 	for {
 		unspooled := func() *hookSpooledTaint {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
-			if taints := self.unspooledTaints[network]; 0 < len(taints) {
+			if taints := self.unspooledTaints[runs]; 0 < len(taints) {
 				return taints[0]
 			}
 			return nil
@@ -640,9 +686,9 @@ func (self *RunBinder) applyUnspooledTaints(ctx context.Context, network McpNetw
 		func() {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
-			self.unspooledTaints[network] = slices.DeleteFunc(self.unspooledTaints[network], func(other *hookSpooledTaint) bool { return other == unspooled })
-			if len(self.unspooledTaints[network]) == 0 {
-				delete(self.unspooledTaints, network)
+			self.unspooledTaints[runs] = slices.DeleteFunc(self.unspooledTaints[runs], func(other *hookSpooledTaint) bool { return other == unspooled })
+			if len(self.unspooledTaints[runs]) == 0 {
+				delete(self.unspooledTaints, runs)
 			}
 		}()
 	}
@@ -654,20 +700,23 @@ func (self *RunBinder) applyUnspooledTaints(ctx context.Context, network McpNetw
 // read the network Locked just before, waits for the next replay. The answer is an error when a taint did not apply,
 // which refuses what waited on it.
 func (self *RunBinder) replaySpooledTaint(ctx context.Context, network McpNetwork) error {
+	runs, err := network.Runs()
+	if errors.Is(err, sidecar.ErrSidecarStoreLocked) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
 	done, spoolTaintCount := func() (bool, int) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return self.replayDoneNetworks[network], self.spoolTaintCounts[network]
+		return self.replayDoneStores[runs], self.spoolTaintCounts[runs]
 	}()
 	if done {
 		return nil
 	}
 	spool, err := network.Spool()
 	if err == nil {
-		runs, runsErr := network.Runs()
-		if runsErr != nil {
-			return runsErr
-		}
 		index, indexErr := self.indexFor(ctx, runs)
 		if indexErr != nil {
 			return indexErr
@@ -677,7 +726,7 @@ func (self *RunBinder) replaySpooledTaint(ctx context.Context, network McpNetwor
 			err = nil
 		}
 		if err == nil {
-			err = self.applyUnspooledTaints(ctx, network, runs, index)
+			err = self.applyUnspooledTaints(ctx, runs, index)
 		}
 	} else if errors.Is(err, sidecar.ErrSidecarStoreLocked) {
 		err = nil
@@ -687,8 +736,8 @@ func (self *RunBinder) replaySpooledTaint(ctx context.Context, network McpNetwor
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.spoolTaintCounts[network] == spoolTaintCount && len(self.unspooledTaints[network]) == 0 {
-		self.replayDoneNetworks[network] = true
+	if self.spoolTaintCounts[runs] == spoolTaintCount && len(self.unspooledTaints[runs]) == 0 {
+		self.replayDoneStores[runs] = true
 	}
 	return nil
 }

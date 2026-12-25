@@ -24,6 +24,7 @@ type storageRemovalTestSteps struct {
 	nonce []byte
 }
 
+// Has the naming signed where a nonce is set, and answers where it stands.
 func (self *storageRemovalTestSteps) Name(_ context.Context, _ StorageStoreRef, naming StorageRemovalNaming, signs func(nonce []byte) error) (uint64, error) {
 	if self.nonce != nil {
 		if err := signs(self.nonce); err != nil {
@@ -33,6 +34,7 @@ func (self *storageRemovalTestSteps) Name(_ context.Context, _ StorageStoreRef, 
 	return max(naming.NamedAt, 7), self.nameErr
 }
 
+// Records the position the store is kept from.
 func (self *storageRemovalTestSteps) Keep(_ context.Context, _ StorageStoreRef, naming StorageRemovalNaming) error {
 	self.kept = append(self.kept, naming.NamedAt)
 	return self.keepErr

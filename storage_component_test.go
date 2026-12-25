@@ -181,7 +181,7 @@ func TestStorageComponentOpensTheIslandAtUnlock(t *testing.T) {
 	sidecar := newTestStorageSidecar(t, instance, thisId)
 	if err := sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
 		record.LastMode, record.LastHolderId = string(StorageModeIsland), &thisId
-		record.CapSet, record.CapByteCount = true, 1<<20
+		record.CapSet, record.CapByteCount = true, 1024*1024
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +198,7 @@ func TestStorageComponentOpensTheIslandAtUnlock(t *testing.T) {
 		t.Fatal("opening the store started a generation")
 	}
 	state := sidecar.StorageStatus()
-	if state.Mode != "island" || !state.HolderThis || state.CapBytes != 1<<20 || !state.HolderReachable || state.DiskBytes <= 0 {
+	if state.Mode != "island" || !state.HolderThis || state.CapBytes != 1024*1024 || !state.HolderReachable || state.DiskBytes <= 0 {
 		t.Fatalf("state %+v", state)
 	}
 	// an island takes no hold: its device locks as before
@@ -834,7 +834,7 @@ func TestStorageComponentCountsAnAppsIsland(t *testing.T) {
 	sidecar.ctx = t.Context()
 	if err := sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
 		record.LastMode, record.LastHolderId = string(StorageModeIsland), &thisId
-		record.CapSet, record.CapByteCount = true, 1<<20
+		record.CapSet, record.CapByteCount = true, 1024*1024
 	}); err != nil {
 		t.Fatal(err)
 	}

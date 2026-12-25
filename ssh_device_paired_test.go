@@ -31,6 +31,7 @@ type testSshPaired struct {
 	agent   *harnessAgent
 }
 
+// A laptop paired into a network of another person's, and that network's own config.
 func newTestSshPaired(t *testing.T) *testSshPaired {
 	t.Helper()
 	network := newTestEnclaveNet(t)
@@ -43,6 +44,7 @@ func newTestSshPaired(t *testing.T) *testSshPaired {
 	return paired
 }
 
+// The key made of label, the same in every run.
 func testSshPairedKey(label string) ed25519.PrivateKey {
 	return testConfigDeviceKey(label)
 }

@@ -39,7 +39,7 @@ func printUrStatusInfer(ctx context.Context, cli *urCli) {
 
 // Each mismatch as a line: what was charged against what this device counted, and the dispute's outcome.
 func printUrInferReply(cli *urCli, reply *sidecar.DaemonInferChargeReply) {
-	counts := func(usage sidecar.DaemonInferChargeUsage) string {
+	counts := func(usage sidecar.InferChargeUsageView) string {
 		return fmt.Sprintf("%d in, %d cached, %d out", usage.InputTokens, usage.CachedTokens, usage.OutputTokens)
 	}
 	for _, network := range reply.Networks {
@@ -49,11 +49,11 @@ func printUrInferReply(cli *urCli, reply *sidecar.DaemonInferChargeReply) {
 				outcome = "not disputed yet: " + mismatch.DisputeError
 			}
 			if 0 < mismatch.ChargedSearches {
-				fmt.Fprintf(cli.stdout, "inference:  charge_mismatch on %s, request %s: %d charged, none in your records; %s\n",
+				cli.printf("inference:  charge_mismatch on %s, request %s: %d charged, none in your records; %s\n",
 					mismatch.Name, mismatch.RequestId, mismatch.ChargedSearches, outcome)
 				continue
 			}
-			fmt.Fprintf(cli.stdout, "inference:  charge_mismatch on %s, request %s: charged %s; this device counted %s; %s\n",
+			cli.printf("inference:  charge_mismatch on %s, request %s: charged %s; this device counted %s; %s\n",
 				mismatch.Name, mismatch.RequestId, counts(mismatch.Charged), counts(mismatch.Device), outcome)
 		}
 	}

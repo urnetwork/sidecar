@@ -26,6 +26,11 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
+// The formats a network's first head turns on, as DESIGN-COMPUTE.md 16.6 names them (QD-1672), whatever else the release
+// implements: a later one, such as implicit_tag_owners or address_moves, is off until it is turned on by its own act.
+const testFirstHeadAuthFeatures = sidecar.AuthFeatureAgentRepos | sidecar.AuthFeatureComputePolicy |
+	sidecar.AuthFeatureListeners | sidecar.AuthFeatureEnclaves
+
 // A publisher whose every base is lost before api takes it: a bootstrap cut short before base 1.
 type testBootstrapLostPublisher struct{}
 
@@ -317,14 +322,14 @@ func TestBootstrapNetworkRefusesImplicitTagSettingsInFiles(t *testing.T) {
 func TestBootstrapNetworkRefusesInitializedImplicitTagSettings(t *testing.T) {
 	fixture := newTestBootstrapImplicitTagFixture(t)
 	called := 0
-	// the first head's defaults: every implemented feature but implicit_tag_owners, which only a reviewed activation
-	// turns on (QD-1801)
-	historic := uint32(sidecar.AuthFeaturesImplemented() &^ sidecar.AuthFeatureImplicitTagOwners)
+	// the first head's defaults, without implicit_tag_owners, which only a reviewed activation turns on (QD-1801)
+	historic := uint32(testFirstHeadAuthFeatures)
 	fixture.args.First.Initialize = func(_ context.Context, _ *sidecar.ConfigState, head *sidecar.ConfigHead) (*sidecar.ConfigHead, error) {
 		called++
 		settings, _, err := head.ServiceSettings()
 		if err != nil || historic&16 != 0 || settings.GetAuthFeatures() != historic {
-			t.Fatalf("the initializer did not see the ordinary defaults: %v", err)
+			t.Fatalf("the initializer saw %s, not the ordinary defaults %s: %v",
+				sidecar.AuthFeature(settings.GetAuthFeatures()), sidecar.AuthFeature(historic), err)
 		}
 		return head.WithFile(sidecar.ConfigHeadServiceSettingsPath, fixture.sealedSettings)
 	}
