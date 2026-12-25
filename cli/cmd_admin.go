@@ -358,6 +358,7 @@ type urMemberRevokePlanReply struct {
 	Role          string       `json:"role"`
 	AdminSet      bool         `json:"admin_set,omitempty"`
 	Signatures    int          `json:"signatures"`
+	NeedsOwner    bool         `json:"needs_owner,omitempty"`
 	DeviceIds     []sidecar.Id `json:"device_ids"`
 	AgentIds      []sidecar.Id `json:"agent_ids"`
 	ReposRotating []sidecar.Id `json:"repos_rotating"`
@@ -394,6 +395,7 @@ func urAdminMemberMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					Role:          strings.ToLower(strings.TrimPrefix(plan.Role.String(), "MEMBER_ROLE_")),
 					AdminSet:      plan.AdminSet,
 					Signatures:    plan.Signatures,
+					NeedsOwner:    plan.NeedsOwner,
 					DeviceIds:     plan.DeviceIds,
 					AgentIds:      plan.AgentIds,
 					ReposRotating: plan.ReposRotating,
