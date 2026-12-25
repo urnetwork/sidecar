@@ -23,6 +23,8 @@ import (
 func testPartsWorld(t testing.TB, label string, count int) (*testEraseWorld, []*IndexCutDocument) {
 	t.Helper()
 	world := testNewEraseWorld()
+	// each of the devices that take an erasure up from one another may erase
+	world.admins = append(world.admins, evsTestId("laptop"), evsTestId("desktop"), evsTestId("sibling"))
 	documents := []*IndexCutDocument{}
 	for index := range count {
 		writer := evsTestId(fmt.Sprintf("writer %d", index%2))

@@ -38,7 +38,8 @@ type testEraseTurnsWorld struct {
 	index           *sidecar.RecordEraseTestIndex
 	laptop, desktop *sidecar.SidecarRecord
 	tap             *testEraseIndexTap
-	entry, note     *sidecar.RecordEntryRef
+	runId           sidecar.Id
+	entry           *sidecar.RecordEntryRef
 	turns           [][16]byte
 }
 
@@ -61,7 +62,8 @@ func newTestEraseTurnsWorld(t *testing.T, turnCount int, documentCount int) *tes
 		record.SetEraserSettingsForTest(settings)
 	}
 	world.entry = testRecordAppend(t, world.laptop, testEraseTurnsDraft(&runId, turnCount))
-	world.note = testRecordAppend(t, world.laptop, testRecordNote(&runId, "kept beside it"))
+	world.runId = runId
+	testRecordAppend(t, world.laptop, testRecordNote(&runId, "kept beside it"))
 	if err := world.laptop.Flush(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -191,8 +193,18 @@ func TestRecordEraseOfARunOfMoreTurnsThanTheSetHolds(t *testing.T) {
 	settings := sidecar.DefaultRecordEraserSettings()
 	settings.CutDocumentCount, settings.CutPartCount, settings.EntryCount = 3, 6, 1
 	world.laptop.SetEraserSettingsForTest(settings)
+	// a source of the run's card beside the turns' entry, which a note is not: its erasure lists the card and every turn
+	draft := testRecordNote(&world.runId, "handed on")
+	draft.Kind = sidecar.RecordKindHandoff
+	handoff := testRecordAppend(t, world.laptop, draft)
+	if err := world.laptop.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.laptop.Reader().Sync(t.Context(), world.vaultId); err != nil {
+		t.Fatal(err)
+	}
 	args := world.args()
-	args.EntryIds = []sidecar.Id{world.note.EntryId, world.entry.EntryId}
+	args.EntryIds = []sidecar.Id{handoff.EntryId, world.entry.EntryId}
 	results, err := world.laptop.Eraser().EraseAll(t.Context(), args)
 	if err != nil || len(results) != 2 {
 		t.Fatalf("%d erasures: %v", len(results), err)

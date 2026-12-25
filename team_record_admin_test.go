@@ -188,7 +188,11 @@ func TestTeamRecordAdminEndsWithItsRole(t *testing.T) {
 			net.mustPost(net.owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{
 				Header: net.header(), Owners: [][]byte{net.ownerMemberId.Bytes()}, Admins: [][]byte{adminId.Bytes()},
 			})
-			recordId := testConsentRowsRepo(net, net.owner, "the team's record", protocol.RepoKind_REPO_KIND_TEAM_RECORD)
+			maker := net.device("the owner's second computer", net.ownerMemberId)
+			net.admitDevice(net.owner, maker, 0)
+			recordId := testConsentRowsRepo(net, maker, "the team's record", protocol.RepoKind_REPO_KIND_TEAM_RECORD)
+			// beside its maker's computer the role alone erases nothing (TestTeamRecordKeepsItsAdminsOnceItsCreatorIsGone)
+			net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(maker, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
 			before := net.apiAtTip().State()
 			judged := func(state *ConfigState) map[string]bool {
 				acl, err := state.Acl()
