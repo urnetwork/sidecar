@@ -129,9 +129,18 @@ var (
 	ErrStorageMoveApproval = errors.New("storage: another admin has to approve the move")
 	// The plan that keeps the files ended while they moved. The repo at hand is finished first.
 	ErrStorageMoveUnpaid = errors.New("storage: the plan that keeps the files isn't paid")
-	// This device changes over once no session runs on it.
-	ErrStorageMoveSession = errors.New("storage: a session still runs on this device")
 )
+
+// This device changes over once no session runs on it.
+type StorageMoveSessionError struct {
+	// The first of them, and how many there are.
+	Name  string
+	Count int
+}
+
+func (self *StorageMoveSessionError) Error() string {
+	return "storage: a session still runs on this device"
+}
 
 // A device that was removed on this device still stands in the network's list: the person says whether it goes there too.
 type StorageMoveRemovedDeviceError struct {
@@ -202,6 +211,9 @@ type StorageTeamMover interface {
 	Next(ctx context.Context) (*SidecarMigration, error)
 	// The person's answer to a *StorageMoveRemovedDeviceError: the device leaves the network, or stays in it.
 	AnswerRemovedDevice(ctx context.Context, migrationId Id, remove bool) error
+	// Ends the answer of the session that a *StorageMoveSessionError names, as Stop does in the session. The person can go
+	// on in it after the change-over.
+	PauseSession(ctx context.Context, migrationId Id) error
 	// The devices whose storage has still to come, as the log says, this one not among them. It asks nobody.
 	Others(ctx context.Context) ([]StorageTeamDevice, error)
 	// Goes on without the device that did the moving (owner decision 1292), signed by this one.
@@ -215,9 +227,11 @@ var newStorageTeamMover func(sidecar *Sidecar) StorageTeamMover
 // What the runner knows of a move beside its record.
 type StorageMoveView struct {
 	WaitsFor StorageMoveWait
-	// The device that StorageMoveWaitRemovedDevice is about.
-	WaitsForName string
-	NeedNanoUsd  int64
+	// The device that StorageMoveWaitRemovedDevice is about, or the first session of StorageMoveWaitSession and how many
+	// there are.
+	WaitsForName  string
+	WaitsForCount int
+	NeedNanoUsd   int64
 	// Its run stands, at a step or at a wait.
 	Active bool
 }
@@ -277,8 +291,9 @@ type storageMoveJob struct {
 	// something that it waits for may have changed
 	wake chan struct{}
 	view StorageMoveView
-	// the device that its last step asks about
-	removedName string
+	// the device or the session that its last step waits for
+	waitsForName  string
+	waitsForCount int
 	// what the last report said, and when
 	reported   StorageMoveReport
 	reportedAt time.Time
@@ -672,6 +687,19 @@ func (self *StorageMoves) UseMetered(migrationId Id, origin SidecarActOrigin) (*
 
 // The person's answer about the device that StorageMoveWaitRemovedDevice names, and the move goes on.
 func (self *StorageMoves) AnswerRemovedDevice(ctx context.Context, migrationId Id, remove bool, origin SidecarActOrigin) (*SidecarMigration, error) {
+	return self.answer(migrationId, origin, func(mover StorageTeamMover) error {
+		return mover.AnswerRemovedDevice(ctx, migrationId, remove)
+	})
+}
+
+// Ends the answer of the session that StorageMoveWaitSession names, and the move goes on.
+func (self *StorageMoves) PauseSession(ctx context.Context, migrationId Id, origin SidecarActOrigin) (*SidecarMigration, error) {
+	return self.answer(migrationId, origin, func(mover StorageTeamMover) error {
+		return mover.PauseSession(ctx, migrationId)
+	})
+}
+
+func (self *StorageMoves) answer(migrationId Id, origin SidecarActOrigin, act func(mover StorageTeamMover) error) (*SidecarMigration, error) {
 	engine, err := self.engineFor(origin)
 	if err != nil {
 		return nil, err
@@ -679,7 +707,7 @@ func (self *StorageMoves) AnswerRemovedDevice(ctx context.Context, migrationId I
 	if self.mover == nil {
 		return nil, ErrStorageMigrationIncomplete
 	}
-	if err := self.mover.AnswerRemovedDevice(ctx, migrationId, remove); err != nil {
+	if err := act(self.mover); err != nil {
 		return nil, err
 	}
 	self.goOn()
@@ -972,12 +1000,19 @@ func (self *StorageMoves) runStep(job *storageMoveJob, engine *StorageMigrationE
 	stopped := ctx.Err() != nil
 	cancel()
 	<-watched
-	var removed *StorageMoveRemovedDeviceError
-	if errors.As(err, &removed) {
+	waitsFor := func(wait StorageMoveWait, name string, count int) (StorageMoveWait, error) {
 		self.stateLock.Lock()
-		job.removedName = removed.Name
+		job.waitsForName, job.waitsForCount = name, count
 		self.stateLock.Unlock()
-		return StorageMoveWaitRemovedDevice, nil
+		return wait, nil
+	}
+	var removed *StorageMoveRemovedDeviceError
+	var session *StorageMoveSessionError
+	switch {
+	case errors.As(err, &removed):
+		return waitsFor(StorageMoveWaitRemovedDevice, removed.Name, 1)
+	case errors.As(err, &session):
+		return waitsFor(StorageMoveWaitSession, session.Name, session.Count)
 	}
 	switch {
 	case err == nil, stopped:
@@ -987,8 +1022,6 @@ func (self *StorageMoves) runStep(job *storageMoveJob, engine *StorageMigrationE
 		return StorageMoveWaitApproval, nil
 	case errors.Is(err, ErrStorageMoveUnpaid):
 		return StorageMoveWaitPayment, nil
-	case errors.Is(err, ErrStorageMoveSession):
-		return StorageMoveWaitSession, nil
 	case errors.Is(err, syscall.ENOSPC):
 		return StorageMoveWaitRoom, nil
 	}
@@ -1027,8 +1060,8 @@ func storageMoveAwayWait(err error) StorageMoveWait {
 func (self *StorageMoves) show(job *storageMoveJob, wait StorageMoveWait, needNanoUsd int64) {
 	view := StorageMoveView{WaitsFor: wait, NeedNanoUsd: needNanoUsd, Active: true}
 	self.stateLock.Lock()
-	if wait == StorageMoveWaitRemovedDevice {
-		view.WaitsForName = job.removedName
+	if wait == StorageMoveWaitRemovedDevice || wait == StorageMoveWaitSession {
+		view.WaitsForName, view.WaitsForCount = job.waitsForName, job.waitsForCount
 	}
 	changed := job.view != view
 	job.view = view

@@ -419,7 +419,7 @@ func TestUrStorageMigrateExportPollsUntilDone(t *testing.T) {
 	}
 	if got, want := stdout.String(), "exporting: 0 objects, 0 B listed, 0 B written\n"+
 		"exporting: 3 objects, 3 MiB listed, 1 MiB written\n"+
-		"exported 3 objects, 3 MiB, into "+filepath.Join(dir, "urnetwork-export")+" (2 MiB written now, 1 MiB already there)\n"; got != want {
+		"exported 3 objects, 3 MiB, into "+filepath.Join(dir, "urnetwork-export")+" (2 MiB written now, 1 MiB already there)\n"+urStorageExportRestores+"\n"; got != want {
 		t.Errorf("stdout %q, want %q", got, want)
 	}
 	calls := migrations.taken()
