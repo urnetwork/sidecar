@@ -34,7 +34,8 @@
 //
 // The bindings a compile waits for are fetched on a goroutine of their own (GET /sidecar/identity), verified under the
 // identity key the config admits (VerifyBridgeBinding), kept in the cache and the component's store, and only change
-// the compile's inputs. Community paired reach answers are fetched separately and refreshed on storage changes.
+// the compile's inputs. So are the exits the person chose for models, which a compile takes as last read, and a change
+// of which wants another. Community paired reach answers are fetched separately and refreshed on storage changes.
 // Logs and alarms name opaque ids, never a prefix, an address or a name (I-13).
 //
 // Safe for concurrent use.
@@ -266,6 +267,12 @@ type BridgeComponent struct {
 	requests chan func()
 	// Local selection changes share the compile's normal coalescing and rate limit.
 	modelExitsChanged chan time.Time
+	// The model exits as last read, and the read that runs (readModelExits), run's own.
+	modelExitIds     []Id
+	modelExitsReads  chan bridgeModelExitsRead
+	modelExitsRuns   bool
+	modelExitsWanted bool
+	modelExitsDone   sync.WaitGroup
 	// moves when the entry callback adds to pending
 	tip          *MonitorValue[uint64]
 	removeEntry  func()
@@ -350,6 +357,7 @@ func NewBridgeComponent(ctx context.Context, args *BridgeComponentArgs) (*Bridge
 		done:              make(chan struct{}),
 		requests:          make(chan func()),
 		modelExitsChanged: make(chan time.Time, 1),
+		modelExitsReads:   make(chan bridgeModelExitsRead, 1),
 		tip:               NewMonitorValue[uint64](0),
 		bindings:          NewBridgeBindingCache(settings.BindingRetainTimeout, settings.BindingMaxCount),
 		bindingsWake:      make(chan struct{}, 1),
@@ -681,6 +689,7 @@ func (self *BridgeComponent) Close() {
 		self.removeEntry()
 	}
 	<-self.done
+	self.modelExitsDone.Wait()
 	<-self.shareMode.done
 	<-self.bindingsDone
 	if self.paired != nil {
@@ -770,7 +779,10 @@ func (self *BridgeComponent) run() {
 			work()
 		case <-tipChanged:
 		case at := <-self.modelExitsChanged:
+			self.readModelExits()
 			self.wantCompileAt(at)
+		case read := <-self.modelExitsReads:
+			self.takeModelExits(read)
 		case at := <-pairedChanged:
 			self.holdPairedReach(self.currentSink())
 			self.wantCompileAt(at)
@@ -788,6 +800,44 @@ func (self *BridgeComponent) RefreshModelExits() {
 	select {
 	case self.modelExitsChanged <- self.clock.Now():
 	default:
+	}
+}
+
+// A read of the model exits, and the clock before anybody could see its end (wantCompileAt).
+type bridgeModelExitsRead struct {
+	ids []Id
+	at  time.Time
+}
+
+// Reads the model exits beside run: they are the person's, kept in their vault, and neither an entry nor a compile waits
+// for a store that doesn't answer. One read at a time, and one more where another was wanted meanwhile. On run's goroutine.
+func (self *BridgeComponent) readModelExits() {
+	if self.args.ModelExitIds == nil {
+		return
+	}
+	if self.modelExitsRuns {
+		self.modelExitsWanted = true
+		return
+	}
+	self.modelExitsRuns = true
+	self.modelExitsDone.Go(func() {
+		ctx, cancel := context.WithTimeout(self.ctx, self.settings.BindingFetchTimeout)
+		defer cancel()
+		ids := self.args.ModelExitIds(ctx)
+		self.modelExitsReads <- bridgeModelExitsRead{ids: ids, at: self.clock.Now()}
+	})
+}
+
+// Takes a read's end: other exits than the last compile had want another. On run's goroutine.
+func (self *BridgeComponent) takeModelExits(read bridgeModelExitsRead) {
+	self.modelExitsRuns = false
+	if !slices.Equal(read.ids, self.modelExitIds) {
+		self.modelExitIds = read.ids
+		self.wantCompileAt(read.at)
+	}
+	if self.modelExitsWanted {
+		self.modelExitsWanted = false
+		self.readModelExits()
 	}
 }
 
@@ -1038,6 +1088,7 @@ func (self *BridgeComponent) compileNow() {
 		return
 	}
 	self.anchor(sink)
+	self.readModelExits()
 	err := func() error {
 		ctx, cancel := context.WithTimeout(self.ctx, self.settings.BindingFetchTimeout)
 		defer cancel()
@@ -1066,9 +1117,7 @@ func (self *BridgeComponent) compileNow() {
 			// a daemon's egress leaves by the compute block's exits under exits (QD-1478)
 			LinkComputeExits: true,
 			DedicatedHarness: bridgeSupportsDedicatedHarness(sink),
-		}
-		if self.args.ModelExitIds != nil {
-			local.ModelExitIds = self.args.ModelExitIds(ctx)
+			ModelExitIds:     self.modelExitIds,
 		}
 		if self.args.DaemonListeners != nil {
 			local.DaemonListeners = self.args.DaemonListeners()

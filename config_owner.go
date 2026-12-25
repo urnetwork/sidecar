@@ -42,6 +42,7 @@ import (
 // A statement of the file header's kinds that no Owner signed: an ErrConfigAuthority too.
 var ErrConfigNeedsOwner = fmt.Errorf("%w: this takes an Owner's signature", ErrConfigAuthority)
 
+// Whether a member of the network is an Owner.
 func (self *ConfigState) hasOwner() bool {
 	for _, member := range self.members {
 		if member.GetRole() == bridge.MemberRole_MEMBER_ROLE_OWNER {

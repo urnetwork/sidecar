@@ -177,10 +177,12 @@ type storageMergeRecordBehind struct {
 	why string
 }
 
+// See error.
 func (self *storageMergeRecordBehind) Error() string {
 	return ErrStorageMergeRefused.Error() + ": " + self.why
 }
 
+// The refusal beneath, where one is.
 func (self *storageMergeRecordBehind) Unwrap() error {
 	return ErrStorageMergeRefused
 }

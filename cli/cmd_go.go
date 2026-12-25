@@ -107,6 +107,9 @@ func runUrGo(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		built, err := buildUrGoApp(ctx, cli, &urGoBuildArgs{
 			network: network, folder: folder, addModules: urOptionBool(options, "--add-modules"), offline: urOptionBool(options, "--offline"), quiet: true,
 		})
+		if ctx.Err() != nil {
+			return errUrGoInterrupted
+		}
 		if err != nil {
 			return err
 		}
@@ -194,7 +197,7 @@ func urItsOwnProgram() (string, error) {
 			return running, nil
 		}
 	}
-	return os.Executable()
+	return urRunningExecutable()
 }
 
 // A desktop's settings, with ur's own limit of one module: it comes in one answer of the daemon's, in base64 inside one

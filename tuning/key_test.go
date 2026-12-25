@@ -43,6 +43,10 @@ func testKeyUsage(entry *sidecar.InferCatalogEntry, times uint64, salt uint64) s
 
 const testKeyModel = "anthropickey-glm-5.2"
 
+// A limit that no tuning on a key reaches, however many tasks the set has: 288 runs of testKeyUsage cost $112 at $1 and
+// $5, and $335 at $3 and $15.
+const testAmpleNanoUsd = 1_000_000_000_000
+
 // A person's own key is tuned within money at the price they entered: the estimate, what was spent and the limit are in
 // dollars, and today's price is the one that counts. Without a price nothing starts.
 func TestTuningOfAnOwnKey(t *testing.T) {

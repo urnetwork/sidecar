@@ -343,11 +343,14 @@ func TestProviderKeyCallMarksAndGateway(t *testing.T) {
 	world.block.network.Providers = []string{computeEveryProvider}
 	runId := NewId()
 	world.marks.mark(runId, inferMarkLimitedUse)
-	for name, request := range map[string]*InferRequest{
-		"limited use": {Model: testProviderKeyOpus, RunId: &runId, Messages: testProviderKeyAsk().Messages},
-		"the gateway": {Model: testProviderKeyOpus, Binding: &InferBinding{Handle: "h"}, Messages: testProviderKeyAsk().Messages},
+	for name, test := range map[string]struct {
+		request *InferRequest
+		code    InferErrorCode
+	}{
+		"limited use": {request: &InferRequest{Model: testProviderKeyOpus, RunId: &runId, Messages: testProviderKeyAsk().Messages}, code: InferErrorServiceModel},
+		"the gateway": {request: &InferRequest{Model: testProviderKeyOpus, Binding: &InferBinding{Handle: "h"}, Messages: testProviderKeyAsk().Messages}, code: InferErrorModelRefused},
 	} {
-		if _, err := world.router.Infer(t.Context(), request); InferErrorCodeOf(err) != InferErrorModelRefused {
+		if _, err := world.router.Infer(t.Context(), test.request); InferErrorCodeOf(err) != test.code {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -457,7 +460,7 @@ func TestProviderKeyCallAnswers(t *testing.T) {
 		"it has no room":                {answers: []http.HandlerFunc{testProviderKeyAnswer(http.StatusServiceUnavailable, `{"type":"error","error":{"type":"api_error","message":"later"}}`)}, code: InferErrorEngineFailed, sent: 1},
 		"cut short":                     {answers: []http.HandlerFunc{testProviderKeyStreams(cut)}, code: InferErrorEngineFailed, sent: 1, most: true},
 		"the connection drops":          {answers: []http.HandlerFunc{func(writer http.ResponseWriter, request *http.Request) { panic(http.ErrAbortHandler) }}, code: InferErrorEngineFailed, sent: 1, most: true},
-		"an error inside the answer":    {answers: []http.HandlerFunc{testProviderKeyStreams(cut + testProviderKeyEvents(`{"type":"error","error":{"type":"overloaded_error","message":"later"}}`))}, sent: 1, most: true, code: InferErrorCapacity},
+		"an error inside the answer":    {answers: []http.HandlerFunc{testProviderKeyStreams(cut + testProviderKeyEvents(`{"type":"error","error":{"type":"overloaded_error","message":"later"}}`))}, sent: 1, most: true, code: InferErrorEngineFailed},
 	} {
 		t.Log(name)
 		world := newTestProviderKeyCallWorld(t, test.answers...)
@@ -600,11 +603,14 @@ func TestProviderKeyRowsLimited(t *testing.T) {
 	delete(world.acks.versions, "key:custom")
 	why := func(catalog *InferCatalog, model string) string {
 		t.Helper()
-		resolved, err := catalog.Resolve(model, "")
-		if err != nil {
+		_, err := catalog.Resolve(model, "")
+		if err == nil {
+			return ""
+		}
+		if !errors.Is(err, ErrInferModelUnavailable) {
 			t.Fatal(err)
 		}
-		return resolved.Entry.Unavailable
+		return err.Error()
 	}
 	named, err := world.router.catalogForModel(t.Context(), testProviderKeyOpus)
 	if err != nil || why(named, testProviderKeyOpus) != "" || world.broker.asked != 0 {

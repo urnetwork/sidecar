@@ -117,6 +117,9 @@ EvsSubscription.prefix: {number: 3, type: EvsTokenPath, row: evs-8, sees: "up to
 EvsSubscription.expires_ms: {number: 4, type: int64, row: evs-8, sees: "each lease's expiry"}
 EvsSubscriptionsReply.subscriptions: {number: 1, type: repeated EvsSubscription, row: evs-8, sees: "per client, the repos, refs, path epochs and up to 16 token prefixes it follows"}
 
+EvsActiveReposRequest.repo_ids: {number: 1, type: repeated bytes, row: evs-1, sees: "repo_id"}
+EvsActiveReposReply.repo_ids: {number: 1, type: repeated bytes, row: evs-1, sees: "state (keying, active, deleted"}
+
 EvsPushReply.version: {number: 1, type: uint64, row: evs-3, sees: "version v"}
 EvsPushReply.place: {number: 2, type: EvsPlace, row: evs-3, sees: "the batch place of its statement and payload"}
 EvsPushReply.deposit_head: {number: 3, type: EvsDepositHead, row: evs-3, sees: "chain C_v"}

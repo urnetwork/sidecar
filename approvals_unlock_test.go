@@ -155,6 +155,10 @@ func TestNothingButTheAppNamesItsUnlock(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, path := range paths {
+			// a test of theirs may stand in for the approver
+			if strings.HasSuffix(path, "_test.go") {
+				continue
+			}
 			text, err := os.ReadFile(path)
 			if err != nil {
 				t.Fatal(err)

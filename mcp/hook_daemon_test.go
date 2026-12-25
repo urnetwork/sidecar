@@ -8,6 +8,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -31,6 +32,7 @@ func TestHookMethodThroughDaemon(t *testing.T) {
 		StateDirectory: directory,
 		SocketPath:     socketPath,
 		Local:          sidecar.DefaultSidecarSettings().LocalSettings,
+		Ingest:         sidecartest.IngestFrom(os.Getpid()),
 		Version:        sidecar.Version,
 	})
 	if err != nil {

@@ -507,6 +507,7 @@ type ProgramSkillOpenings struct {
 	Gain float64 `json:"gain"`
 }
 
+// Counts one more task: the skills it opened, those it should have, and whether it passed.
 func (self *ProgramSkillOpenings) add(opened int, known int, passed int) {
 	self.TaskOpened = append(self.TaskOpened, opened)
 	self.TaskKnown = append(self.TaskKnown, known)
@@ -552,6 +553,7 @@ func (self *ProgramSkillOpenings) rare(below float64) bool {
 	return self != nil && 0 < self.Known && float64(self.Opened) < below*float64(self.Known)
 }
 
+// A copy that shares no list with this one.
 func (self *ProgramSkillOpenings) clone() *ProgramSkillOpenings {
 	if self == nil {
 		return nil

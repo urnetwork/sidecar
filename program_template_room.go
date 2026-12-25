@@ -19,6 +19,7 @@ import (
 	"time"
 )
 
+// What a template's room is made of.
 type templateRoomArgs struct {
 	device    *Sidecar
 	container HarnessContainer
@@ -29,6 +30,7 @@ type templateRoomArgs struct {
 	permits func(peer Id) bool
 }
 
+// The room in an enclave in which a template's checks run, for one device's schedules.
 type templateRoom struct {
 	templateRoomArgs
 	rooms  *templateRooms
@@ -92,6 +94,7 @@ func (self *templateRoom) hold(work io.Closer) error {
 	return nil
 }
 
+// The work has closed itself, so the room needn't.
 func (self *templateRoom) forget(work io.Closer) {
 	self.lock.Lock()
 	defer self.lock.Unlock()
@@ -280,6 +283,7 @@ type templateRoomInstall struct {
 
 var _ ProgramTemplateInstaller = (*templateRoomInstall)(nil)
 
+// Opens the installation of a template that the person approved, and of no other.
 func (self *templateRoom) install(ctx context.Context, target ProgramTemplateCheckout) (*templateRoomInstall, error) {
 	if target.InstallEntryId == (Id{}) || target.Scope.RunId != (Id{}) || target.Scope.ScheduleId == (Id{}) || target.Scope.ProgramId == (Id{}) || target.Scope.ApprovalId == (Id{}) {
 		return nil, ErrProgramStandingNotCovered
@@ -323,6 +327,7 @@ func (self *templateRoom) approved(ctx context.Context, target ProgramTemplateCh
 	return (&programTemplateInstall{preview: preview}).planned(), nil
 }
 
+// See ProgramTemplateInstaller.
 func (self *templateRoomInstall) Current(ctx context.Context, target ProgramTemplateCheckout) error {
 	self.lock.Lock()
 	closed := self.closed
@@ -342,6 +347,7 @@ func (self *templateRoomInstall) Tool(ctx context.Context, tool string, version 
 	return self.room.tool(tool, version)
 }
 
+// The tool's bytes at one version of the release, with their hash.
 func (self *templateRoom) tool(tool string, version string) (templateToolSource, ProgramSha256, error) {
 	stack, err := self.rooms.tools.stack(tool, version)
 	if err != nil {
@@ -355,6 +361,7 @@ func (self *templateRoom) tool(tool string, version string) (templateToolSource,
 	return source, last.Sha256, nil
 }
 
+// See ProgramTemplateInstaller.
 func (self *templateRoomInstall) Prepare(ctx context.Context, files map[string]string) error {
 	ctx, cancel := self.room.within(ctx)
 	defer cancel()
@@ -391,6 +398,7 @@ func (self *templateRoomInstall) Prepare(ctx context.Context, files map[string]s
 	return nil
 }
 
+// See ProgramTemplateInstaller.
 func (self *templateRoomInstall) Check(ctx context.Context, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) ([]byte, int, error) {
 	ctx, cancel := self.room.within(ctx)
 	defer cancel()
@@ -426,6 +434,8 @@ func (self *templateRoomInstall) Changes(ctx context.Context) (map[string]string
 	return maps.Clone(changes), nil
 }
 
+// The files that are new or changed: of the new ones those that were planned or that the guest keeps. An error where
+// one is gone.
 func (self *templateRoomTree) changes(ctx context.Context, planned map[string]string) (map[string]string, error) {
 	now, err := self.guest.read(ctx, self.links)
 	if err != nil {
@@ -470,16 +480,20 @@ const (
 	templateReceiptTrailer = "Install-Receipt: "
 )
 
+// The branch that has the template's receipts.
 func templateReceiptBranch(template string) string { return "ur/" + template + "/receipts" }
 
+// Where the receipts of one release under one schedule are.
 func templateReceiptFolder(scheduleId Id, release string) string {
 	return scheduleId.String() + "/" + release
 }
 
+// Where the checkout's receipt is.
 func templateReceiptPath(target ProgramTemplateCheckout) string {
 	return templateReceiptFolder(target.Scope.ScheduleId, target.ReleaseSha256) + "/" + target.InstallEntryId.String() + ".json"
 }
 
+// A receipt from its file, refusing one that is too long or has members nobody knows.
 func readTemplateReceipt(text string) (*templateReceipt, error) {
 	receipt := &templateReceipt{}
 	if len(text) > templateReceiptByteCount || strictProgramJson([]byte(text), receipt) != nil || receipt.Format != 1 {
@@ -565,6 +579,7 @@ func (self *templateRoomInstall) branchReceipt(ctx context.Context, host *enclav
 	return receipt, text, nil
 }
 
+// Where the repository has the state that the template's findings are held against.
 func templateBaselinePath(template string) string { return ".ur/" + template + "/baseline.json" }
 
 // Pushes the reviewed files as one commit on the base and signs the receipt. What is pushed is what this enclave read
@@ -754,6 +769,7 @@ var templateRoomErrors = []struct {
 	{"unavailable", ErrProgramTemplateUnavailable},
 }
 
+// The word by which the error crosses between the room and the device.
 func templateRoomWord(err error) string {
 	for _, row := range templateRoomErrors {
 		if errors.Is(err, row.err) {
@@ -763,6 +779,7 @@ func templateRoomWord(err error) string {
 	return "unavailable"
 }
 
+// The error that the word stands for.
 func templateRoomError(word string) error {
 	for _, row := range templateRoomErrors {
 		if row.word == word {

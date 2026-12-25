@@ -86,7 +86,7 @@ func newTestInferModelsPublicationFixture(t *testing.T, world *testAttestGateWor
 		router.remote = []*InferCatalogEntry{tee, direct}
 		router.checker = &testInferModelsPublicationChecker{teeReason: reason, refuseDirect: refuseDirect}
 	})
-	core := &Sidecar{log: NewNoopLogger(), settings: DefaultSidecarSettings()}
+	core := &Sidecar{log: NewNoopLogger(), settings: testDefaultSettings()}
 	core.compute.Store(newSidecarComputeComponents(core, []*sidecarComputeRegistration{
 		newSidecarComputeRegistration(computeAttestComponentName, func(*Sidecar) (*ComputeAttest, error) {
 			return &ComputeAttest{store: world.policyStore, gate: world.gate}, nil
@@ -180,7 +180,7 @@ func testInferModelsOfferPolicy(t *testing.T, world *testAttestGateWorld, change
 	if err != nil {
 		t.Fatal(err)
 	}
-	policy, err := world.policyStore.Offer(built.Document, testAttestSign(t, world.keys.release, world.verifier.Namespace(), built.Document))
+	policy, err := world.policyStore.Offer(built.Document, testAttestSignAt(t, world.keys.release, world.verifier.Namespace(), built.Document, world.clock.Now()))
 	if err != nil {
 		t.Fatal(err)
 	}

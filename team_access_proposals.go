@@ -41,6 +41,8 @@ const (
 	TeamAccessChangeUnsuspend    = "unsuspend"
 	// the rights of one of the network's own roles, and who holds them
 	TeamAccessChangeRoleRights = "role_rights"
+	// a person's recovery code, which the first one or another in its place opens their account with
+	TeamAccessChangeRecoveryCode = "recovery_code"
 	// every other type, which Shown is false for
 	TeamAccessChangeOther = "other"
 )
@@ -349,6 +351,11 @@ func (self *TeamAccessView) describe(proposal *TeamAccessProposal, statement *co
 	case *bridge.SidecarRevoke:
 		shown(TeamAccessChangeDeviceRevoke, &proposal.SidecarId, body.GetSidecarId())
 		proposal.Compromised = body.GetReason() == bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE
+	case *protocol.RecoveryBind:
+		shown(TeamAccessChangeRecoveryCode, &proposal.MemberId, body.GetMemberId())
+	case *protocol.RecoveryRebind:
+		shown(TeamAccessChangeRecoveryCode, &proposal.MemberId, body.GetMemberId())
+		proposal.Compromised = body.GetReason() == bridge.RecoveryRebindReason_RECOVERY_REBIND_REASON_COMPROMISE
 	case *bridge.Suspend:
 		shown(TeamAccessChangeSuspend, &proposal.SidecarId, body.GetSubject())
 	case *bridge.Unsuspend:

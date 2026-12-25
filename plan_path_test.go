@@ -302,14 +302,14 @@ func TestPlanRefusalsRuleByRule(t *testing.T) {
 	path.answer()
 }
 
-// No plan can meet a TEE assurance floor.
+// No plan can meet a TEE assurance floor, nor the tiers of a person who has Not private off.
 func TestPlanFloorAndTeeOnlyRefuse(t *testing.T) {
 	path := newTestPlanPath(t)
 	path.router.Network.Floor = sidecar.ComputeLabelAp
 	path.refused("floor")
 	path.router.Network.Floor = sidecar.ComputeLabelNone
 	path.router.Key.TeeOnly = true
-	path.refused("tee_only")
+	path.refused("tier")
 }
 
 // The signed exception list for other model paths never admits a plan.

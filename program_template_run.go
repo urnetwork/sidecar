@@ -144,6 +144,7 @@ func (self *templateRun) verify(ctx context.Context) error {
 	return nil
 }
 
+// Whether the run may change files, as one does whose work says nothing of it.
 func (self *templateRun) fixes() bool {
 	fixer, ok := self.work.(templateFixer)
 	return !ok || fixer.Fixes()

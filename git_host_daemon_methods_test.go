@@ -17,7 +17,7 @@ import (
 
 // A Sidecar whose git setup is the device's.
 func testGitHostSidecar(device *testGitHostSetupDevice) *Sidecar {
-	core := &Sidecar{log: NewNoopLogger()}
+	core := &Sidecar{log: NewNoopLogger(), settings: cheapKeychainSettings()}
 	core.compute.Store(newSidecarComputeComponents(core, []*sidecarComputeRegistration{
 		newSidecarComputeRegistration(gitHostComponentName, func(sidecar *Sidecar) (*GitHostSetup, error) { return device.setup, nil }, nil),
 	}))

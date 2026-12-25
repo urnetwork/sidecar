@@ -168,6 +168,7 @@ barrier cloud.create.designate cloud_wizard.go
 barrier cloud.create.enroll cloud_wizard.go
 barrier cloud.create.evidence cloud_wizard.go
 barrier cloud.create.invite cloud_wizard.go
+barrier cloud.delete.vm cloud_claim.go
 barrier cloud.delete.vm cloud_wizard.go
 barrier cloud.enclave.admit.after cloud_enclave.go
 barrier cloud.enclave.admit.before cloud_enclave.go
@@ -272,6 +273,8 @@ barrier config_sequencer.adopt.published storage_log_adopt.go
 barrier config_sequencer.adopt.verified storage_log_adopt.go
 barrier config_sequencer.adopt.written storage_log_adopt.go
 barrier config_sequencer.appended storage_log.go
+barrier config_sequencer.handoff.after storage_log_handoff.go
+barrier config_sequencer.handoff.before storage_log_handoff.go
 barrier config_sequencer.put.after storage_log.go
 barrier config_sequencer.put.before storage_log.go
 barrier config_sequencer.verified storage_log.go
@@ -663,6 +666,7 @@ barrier gkm.wrap_put.before gkmservice/recovery.go
 barrier gkm.wrap_put.before gkmservice/wraps.go
 barrier harness.evidence.after mcp/harness_evidence.go
 barrier harness.evidence.before mcp/harness_evidence.go
+barrier harness.install.step mcp/harness_install_record.go
 barrier harness.shutdown.waiting_agent harness_agent.go
 barrier harness.work_subscribe.registered harness_work.go
 barrier harness.work_subscribe.registered harness_work_observation.go
@@ -723,6 +727,9 @@ barrier identity.revoke.sign.after identity_revoke_device.go
 barrier identity.revoke.sign.before identity_revoke_device.go
 barrier identity.stale.recheck.after identity_act_stale.go
 barrier identity.stale.recheck.before identity_act_stale.go
+barrier identity.take_back.close.before identity_start_over_back.go
+barrier identity.take_back.remove.after identity_start_over_back.go
+barrier identity.take_back.remove.before identity_start_over_back.go
 barrier infer.background.grant.end infer_background.go
 barrier infer.disclosure.ask.before infer_check_disclosure.go
 barrier infer.dispatch.before infer_router.go
@@ -778,10 +785,14 @@ barrier mail.auth.check.after mail_auth.go
 barrier mail.auth.check.before mail_auth.go
 barrier mail.auth.slots.take.after mail_auth_slots.go
 barrier mail.auth.slots.take.before mail_auth_slots.go
+barrier mail.burner.bounce.after mail_burner_bounce.go
+barrier mail.burner.bounce.before mail_burner_bounce.go
 barrier mail.burner.retire.after mail_burner_reply.go
 barrier mail.burner.retire.before mail_burner_reply.go
 barrier mail.burner.rotation.end.after mail_burner_rotate.go
 barrier mail.burner.rotation.end.before mail_burner_rotate.go
+barrier mail.burner.take_back.after mail_burner_bounce.go
+barrier mail.burner.take_back.before mail_burner_bounce.go
 barrier mail.client.bind.after mail_client.go
 barrier mail.client.bind.before mail_client.go
 barrier mail.client.config.install.after mail_client.go
@@ -836,6 +847,12 @@ barrier mail.ingest.consume.after mail_ingest.go
 barrier mail.ingest.consume.before mail_ingest.go
 barrier mail.ingest.push.after mail_ingest.go
 barrier mail.ingest.push.before mail_ingest.go
+barrier mail.login_end.burn.after mail_login_end.go
+barrier mail.login_end.burn.before mail_login_end.go
+barrier mail.login_end.trash.after mail_login_end.go
+barrier mail.login_end.trash.before mail_login_end.go
+barrier mail.outbox.cancel.after mail_send_cancel.go
+barrier mail.outbox.cancel.before mail_send_cancel.go
 barrier mail.outbox.claim.after mail_smtp_mailbox.go
 barrier mail.outbox.claim.before mail_smtp_mailbox.go
 barrier mail.outbox.dsn.after mail_smtp_mailbox.go
@@ -872,6 +889,7 @@ barrier mail.send.watch.after mail_send_result.go
 barrier mail.send.watch.before mail_send_result.go
 barrier mail.spam.teach.after mail_spam.go
 barrier mail.spam.teach.before mail_spam.go
+barrier mail.trash.erase.before mail_erase_trash.go
 barrier mail.unsubscribe.effect.after mail_unsubscribe.go
 barrier mail.unsubscribe.effect.before mail_unsubscribe.go
 barrier mail.unsubscribe.gate.after mail_unsubscribe.go
@@ -957,7 +975,8 @@ barrier program.page.subscription.held.after program_page_leg.go
 barrier program.page.subscription.held.before program_page_leg.go
 barrier program.share.render.after program_share.go
 barrier program.share.render.before program_share.go
-barrier prover_load.wait smtpproof/prover_load.go
+barrier provider_key.write.after provider_key_store.go
+barrier provider_key.write.before provider_key_store.go
 barrier pushservice.hint.after pushservice/hint_writer.go
 barrier pushservice.hint.before pushservice/hint_writer.go
 barrier pushservice.long_poll.hold pushservice/long_poll.go
@@ -1123,10 +1142,6 @@ barrier searchsigner.sign.issue.after searchsigner/sign.go
 barrier searchsigner.sign.issue.before searchsigner/sign.go
 barrier session.search.member.delivery.before session_search_member.go
 barrier session_journal.work_check.after_pending session_journal.go
-barrier setup_cache.rename.after smtpproof/setup_cache.go
-barrier setup_cache.rename.before smtpproof/setup_cache.go
-barrier setup_keys.shape_state.after smtpproof/setup_keys.go
-barrier setup_keys.shape_state.before smtpproof/setup_keys.go
 barrier sidecar.attach.after sidecar_component.go
 barrier sidecar.attach.before sidecar_component.go
 barrier sidecar.authorize.after sidecar_gate.go
@@ -1243,6 +1258,9 @@ barrier storage_join.authority.before_publish sidecar_config_follower.go
 barrier storage_join.restore.before_publish storage_join_anchor.go
 barrier storage_memory.sequence_ceiling.after storage_memory_script.go
 barrier storage_memory.sequence_ceiling.before storage_memory_script.go
+barrier storage_merge.posted.after storage_merge_entry.go
+barrier storage_merge.sent.after storage_merge_entry.go
+barrier storage_merge.sent.before storage_merge_entry.go
 barrier storage_migrate.publish.after storage_migrate.go
 barrier storage_push.hint.after storage_push.go
 barrier storage_push.hint.before storage_push.go
@@ -1255,6 +1273,7 @@ barrier storage_stream.open.after storage_stream.go
 barrier storage_stream.open.before storage_stream.go
 barrier storage_tasks.run.after storage_tasks.go
 barrier storage_tasks.run.before storage_tasks.go
+barrier storage_upgrade.barrier storage_upgrade_repo.go
 barrier stream.accept.after stream_listen.go
 barrier stream.accept.before stream_listen.go
 barrier stream.keepalive_reset.after stream_keepalive.go
@@ -1330,8 +1349,8 @@ secret K_seal socket_name.go
 secret K_sock socket_key_ring.go
 secret K_sock socket_name.go
 secret K_tok socket_name.go
+secret K_unlock_previous keys_lost.go
 secret K_unlock_previous keys_rotate.go
-secret K_unlock_previous keys_unlock.go
 secret RK_g gkm_create.go
 secret RK_g gkm_delivery.go
 secret RK_g gkm_keys.go
@@ -1341,10 +1360,10 @@ secret R_n keys_root.go
 secret R_n keys_rotate.go
 secret ReaderKey identity_enroll.go
 secret ReaderKey record_secret_match.go
-secret U keys_recovery_unlock.go
+secret U keys_lost.go
 secret U keys_rotate.go
 secret U keys_unlock.go
-secret W keys_recovery_unlock.go
+secret W keys_lost.go
 secret W keys_unlock.go
 secret acme_account_key certsservice/accounts.go
 secret acme_eab_mac_key certsservice/accounts.go
@@ -1360,6 +1379,7 @@ secret bridge-share-table-key bridge_share_seal.go
 secret by_client_jwt api_client.go
 secret by_client_jwt api_routes_core.go
 secret by_client_jwt api_token_manager.go
+secret by_client_jwt daemon_network_start.go
 secret by_client_jwt daemon_pair.go
 secret by_client_jwt identity_pair.go
 secret by_jwt api_token_source.go
@@ -1436,6 +1456,7 @@ secret git_host_key git_host_setup_key.go
 secret identity_key identity_keys.go
 secret init_secret mls_keyschedule.go
 secret invite_join_secret config_invite.go
+secret invite_join_secret identity_member_invite.go
 secret joiner_secret mls_welcome.go
 secret mail_forward_code mail_forward.go
 secret mail_local_credential mail_local_credential.go
@@ -1457,6 +1478,8 @@ secret program.import.review program_import.go
 secret program.page.schedule.review program_page_leg.go
 secret program.schedule.review program_schedule_sheet.go
 secret program.share.review program_share.go
+secret provider_key provider_key_check.go
+secret provider_key provider_key_store.go
 secret pushservice.apns_key pushservice/wake_vendor_apns.go
 secret pushservice.apns_provider_token pushservice/wake_vendor_apns.go
 secret pushservice.fcm_access_token pushservice/wake_vendor_fcm.go

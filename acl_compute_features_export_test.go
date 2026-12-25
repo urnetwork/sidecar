@@ -60,6 +60,6 @@ func WithLaterAuthFeatureForTest(run func()) {
 	defer func() {
 		authFeatureRegistrations = saved
 	}()
-	authFeatureRegistrations = append(slices.Clone(saved), &authFeatureRegistration{feature: 1 << 6})
+	authFeatureRegistrations = append(slices.Clone(saved), &authFeatureRegistration{feature: authFeaturesKnown + 1})
 	run()
 }

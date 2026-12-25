@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -323,6 +324,7 @@ func (self *testCloudBootWorld) start() *urDaemonNetwork {
 		StateDirectory: directory,
 		SocketPath:     filepath.Join(directory, "s"),
 		Local:          sidecar.DefaultSidecarSettings().LocalSettings,
+		Ingest:         sidecartest.IngestFrom(os.Getpid()),
 		Version:        sidecar.Version,
 	})
 	if err != nil {

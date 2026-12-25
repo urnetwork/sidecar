@@ -524,6 +524,8 @@ func (self *evsHttp) setEndpoint(endpoint StorageEndpoint) {
 	}
 }
 
+// A store's endpoint as the client calls it. One whose peer isn't proved by its address goes through the sidecar api's
+// checks.
 func evsHttpEndpointOf(endpoint StorageEndpoint) *evsHttpEndpoint {
 	transport := endpoint.Transport
 	if !endpoint.PeerAuthenticated {

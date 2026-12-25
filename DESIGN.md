@@ -3199,7 +3199,7 @@ compute-8:
   owner: DESIGN-COMPUTE §14.6 (§6.7)
 compute-9:
   service: compute (the collateral cache)
-  store: Redis {cmpc_<sha256>} (collateral items by hash) and {cmpv} (the signed compute policy a process holds, and the highest version seen)
+  store: Redis {cmpc_<sha256>} (collateral items by hash), {cmpv} (the signed compute policy a process holds) and {cmpv}:v (the highest version seen)
   sees: "collateral items by hash (public vendor data), and the public signed compute policy; no requester"
   why: devices verify evidence against vendors' collateral without each asking the vendor (DESIGN-COMPUTE §5.7)
   ttl: each item's expiry
@@ -8955,6 +8955,8 @@ removal    a signed revocation binds the holder and every device, never api, whi
 
 What no other device holds is lost with the old one, an entry of the log too: a person or device whose removal nobody else has seen is in again until it is removed again. If the old device was only switched off, it goes on with the old log for devices that haven't heard of the new one, and they alarm once they see both. The page says all this before the person decides; DESIGN-UI.md has its words.
 
+**Going on without a lost device whose storage was moving to URnetwork (2026-12-25).** A folder is given up as one that only the lost device can read where that is known. gkm says whether another device of the network was given the folder's keys or made them. Where gkm doesn't say it, the page names the network's other devices that may read the folder, and says to turn them on first. The second yes stays away until our servers heard each of them for three minutes after the keys were first missed, or it is removed from the network. A device can also be lost before its person said yes on it. Our servers then offer to go on without it as well, once it wasn't heard for a day or was removed. Removing it ends its turn by itself where nothing it stored is known to the network, so the devices after it don't wait. The unlock that the second yes asks for says which device leaves and how many folders go to the trash.
+
 **Recovery** (owner decisions [3](#od-3), [62](#od-62), [112](#od-112), [126](#od-126)-[128](#od-128), [592](#od-592); D-TEAM-21). A member M's recovery key (`RecoveryBind`) admits M's new untagged device:
 
 ```text
@@ -12235,6 +12237,9 @@ use       the recipient opens only a delivery to itself and to a key it holds wh
                                                written (D-KEYS-27)
   GET  /gkm/groups/<id>                        the GroupForm that names the group, and nothing else
   GET  /gkm/repos/<id>/forms                   r, rw, admin: the repo's Signed GroupForms, oldest first
+  GET  /gkm/repos/<id>/holder?without=         r, rw, admin, from an Owner's own device alone: whether another device
+                                               than the caller and without was given a generation or made one, and
+                                               which; 503 where gkm can't tell
   POST /gkm/repos/<id>/forms                   admin: a re-form only (10.8), writing the new group's owner
                                                marker first; 409 on other bytes, and at the marker for a group
                                                id another repo's marker holds (D-KEYS-27)
@@ -35093,6 +35098,7 @@ Compiled from the sections' Interfaces subsections and the tables they point to 
 | `POST /gkm/groups/<id>/gen/<g>` | Client (gkm token) | Claim generation g with its GenRotate: 201, or 412 with the winner | §10.14 |
 | `POST /gkm/groups/<id>/wraps/<g>/<c8>`; `/welcome/<n>`, `/group-info`, `/ack` | Client (gkm token) | Staged or late ReaderWraps and DelegationWraps (201, 412 with the winner, 403, 409 for a stale kind, generation or key, 429); Welcomes, sealed GroupInfo, acks (Redis soft state) | §10.14 |
 | `GET /gkm/groups/<id>/gen?since=`, `/wraps/<g>?recipient=&want=<k8>&since=`, `/drop-key?since=<g>`, `/group-info?want=<epoch>`; `GET /gkm/welcomes` | Client (gkm token; drop-key also `deposit`) | Generations; the caller's deliveries of g, the object at want first and its prefix on a miss, which hints wrap-pending (§10.6's late wraps); the newest GenRotate for depositors (up to 64 after since), sealed GroupInfo on demand (an older one also hints wrap-pending, KF5), pending Welcomes | §10.14 |
+| `GET /gkm/repos/<id>/holder?without=` | Client (gkm token), an Owner's own device | Whether another device has the repo's keys, before a lost device's copy of it is given up; nothing of a key | §10.14 |
 | `GET\|POST\|DELETE /gkm/recovery/<member_id>/wraps` | Client (gkm token); GET also under an unadmitted client's `recovery:<member_id>` scope, for that member's own wraps | Recovery wraps; the bindings are config-repo records (§7.9) | §10.14 |
 | `PUT\|GET\|DELETE /evs/v1/repos/<id>[?now=1]`; `POST /evs/v1/repos/<id>/restore`, `/reseed` | Client (evs token; DELETE, restore and reseed `admin`) | Create, read, soft-delete (or shred at once) a repo, DELETE and restore only after their projected RepoDelete or RepoRestore (else 409 STATEMENT_MISSING); restore within 7 days (409 SHREDDING past it); re-seed after a site loss, a repo soft-deleted under 7 days coming back deleted (§19.10) | §11.12, §11.20 |
 | `PUT /evs/v1/repos/<id>/segments/<sid>?push=<push_id>`; `POST /evs/v1/repos/<id>/push`, `/push/<push_id>/<k>`, `/push/<push_id>/lease`, `/path-epoch` | Client (evs token, `rw`; deposits to the caller's deposit ref) | Upload a segment for an `EvsUploadReceipt`; commit a push with its statement, payload and receipts, in parts when over 1 MiB (D-EVS-20); a git-mode seal lease; rotate the path key; every refusal carries the push id: 409 and 412 refuse, 429 waits refuse nothing, 503 leaves the outcome unknown | §11.20 |

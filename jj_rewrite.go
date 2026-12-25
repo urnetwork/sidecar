@@ -151,15 +151,14 @@ func (self *jjCommand) short(oid EvsGitOid) string {
 	return oid.String()[:self.settings.Jj.IdLength]
 }
 
-// A commit as a conflict's markers call it.
+// Commits as a conflict's markers call them, one alone with what its description opens with.
 func (self *jjCommand) label(commits ...*jjCommit) string {
 	names := make([]string, len(commits))
 	for i, commit := range commits {
-		subject := "(no description set)"
-		if commit.subject() != "" {
-			subject = `"` + commit.subject() + `"`
+		names[i] = commit.change[:self.settings.Jj.IdLength] + " " + self.short(commit.oid)
+		if commit.subject() != "" && len(commits) == 1 {
+			names[i] += ` "` + commit.subject() + `"`
 		}
-		names[i] = commit.change[:self.settings.Jj.IdLength] + " " + self.short(commit.oid) + " " + subject
 	}
 	return strings.Join(names, ", ")
 }
@@ -279,6 +278,9 @@ func (self *jjCommand) rewrite(ctx context.Context, old *jjCommit, alter func(ne
 	if err != nil || written.oid == old.oid {
 		return written, err
 	}
+	// a change put back as it was, within the second it was written in, is the commit it was, which stands again
+	delete(self.replaced, written.oid)
+	delete(self.abandoned, written.oid)
 	self.replaced[old.oid] = []EvsGitOid{written.oid}
 	self.former[written.oid.String()] = append(self.former[written.oid.String()], old.oid.String())
 	return written, nil
@@ -298,6 +300,14 @@ func (self *jjCommand) now(oid EvsGitOid) []EvsGitOid {
 	return self.nowAll(next)
 }
 
+// oids as a commit's parents: git has no merge with the root, so it stands only alone, as stock jj has it.
+func jjWithoutRoot(oids []EvsGitOid) []EvsGitOid {
+	if 1 < len(oids) {
+		oids = slices.DeleteFunc(oids, jjIsRoot)
+	}
+	return oids
+}
+
 // What stands in oids' place, each once, the root only where it is alone.
 func (self *jjCommand) nowAll(oids []EvsGitOid) []EvsGitOid {
 	all := []EvsGitOid{}
@@ -308,10 +318,7 @@ func (self *jjCommand) nowAll(oids []EvsGitOid) []EvsGitOid {
 			}
 		}
 	}
-	if 1 < len(all) {
-		all = slices.DeleteFunc(all, jjIsRoot)
-	}
-	return all
+	return jjWithoutRoot(all)
 }
 
 // Refuses what may not be rewritten.
@@ -351,10 +358,12 @@ func (self *jjCommand) rebase(ctx context.Context, parents map[EvsGitOid][]EvsGi
 		return 0, err
 	}
 	count := 0
+	// what the command wrote so far comes after what was replaced too
+	made := jjSetOf(self.made...)
 	seen, open := jjCommitSet{}, jjCommitSet{}
 	var visit func(oid EvsGitOid) error
 	visit = func(oid EvsGitOid) error {
-		if _, gone := self.replaced[oid]; gone || seen[oid] || !mutable[oid] {
+		if _, gone := self.replaced[oid]; gone || seen[oid] || !mutable[oid] && !made[oid] {
 			return nil
 		}
 		if open[oid] {
@@ -385,9 +394,11 @@ func (self *jjCommand) rebase(ctx context.Context, parents map[EvsGitOid][]EvsGi
 		count += 1
 		return self.move(ctx, commit, wanted, skipEmptied)
 	}
-	for oid := range mutable {
-		if err := visit(oid); err != nil {
-			return 0, err
+	for _, held := range []jjCommitSet{mutable, made} {
+		for oid := range held {
+			if err := visit(oid); err != nil {
+				return 0, err
+			}
 		}
 	}
 	return count, self.update(ctx)

@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,6 +27,7 @@ import (
 // Each command by its full name; each answers what its operation is called.
 var jjCommands map[string]func(self *jjCommand, ctx context.Context) (string, error)
 
+// Lists the commands here, since they themselves look at the list.
 func init() {
 	jjCommands = map[string]func(self *jjCommand, ctx context.Context) (string, error){
 		"status": (*jjCommand).status, "diff": (*jjCommand).diff, "show": (*jjCommand).show, "log": (*jjCommand).log, "evolog": (*jjCommand).evolog,
@@ -218,13 +220,25 @@ func (self *jjCommand) count(flag string) (int, error) {
 
 // The change from one tree to another at paths, in the form the flags ask for.
 func (self *jjCommand) sayDiff(ctx context.Context, from jjTree, to jjTree, paths []string) error {
-	before, _, err := self.trees.materialize(ctx, from)
+	before, beforeFiles, err := self.trees.materialize(ctx, from)
 	if err != nil {
 		return err
 	}
-	after, _, err := self.trees.materialize(ctx, to)
+	after, afterFiles, err := self.trees.materialize(ctx, to)
 	if err != nil {
 		return err
+	}
+	// one conflict on both sides is no change, whatever its markers call the versions
+	alike := map[string]jjValue{}
+	for name, file := range afterFiles {
+		if held := beforeFiles[name]; held != nil && slices.Equal(held.values, file.values) {
+			alike[name] = held.written
+		}
+	}
+	if 0 < len(alike) {
+		if after, err = self.trees.edit(ctx, after, alike); err != nil {
+			return err
+		}
 	}
 	lineCount, err := self.count("--context")
 	if err != nil {
@@ -801,9 +815,6 @@ func (self *jjCommand) start(ctx context.Context) (string, error) {
 	if len(parents) == 0 {
 		return "", errors.New("the revision names no commit")
 	}
-	if 1 < len(parents) && slices.ContainsFunc(parents, jjIsRoot) {
-		return "", errors.New("the root commit can't be one of several parents")
-	}
 	children := []EvsGitOid{}
 	for oid := range moved {
 		children = append(children, oid)
@@ -811,7 +822,14 @@ func (self *jjCommand) start(ctx context.Context) (string, error) {
 	if err := self.checkMutable(ctx, children); err != nil {
 		return "", err
 	}
-	commit, err := self.create(ctx, parents, nil, jjMessage(self.parsed.flags["-m"]))
+	looping, err := self.between(ctx, jjSetOf(children...), jjSetOf(parents...))
+	if err != nil {
+		return "", err
+	}
+	for oid := range looping {
+		return "", fmt.Errorf("Refusing to create a loop: commit %s would be both an ancestor and a descendant of the new commit", self.short(oid))
+	}
+	commit, err := self.create(ctx, jjWithoutRoot(slices.Clone(parents)), nil, jjMessage(self.parsed.flags["-m"]))
 	if err != nil {
 		return "", err
 	}
@@ -941,9 +959,6 @@ func (self *jjCommand) squash(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if len(sources) == 0 {
-		return "", errJjNothing
-	}
 	var into EvsGitOid
 	if self.parsed.has("-f") || self.parsed.has("-t") {
 		if self.parsed.has("-r") {
@@ -952,6 +967,8 @@ func (self *jjCommand) squash(ctx context.Context) (string, error) {
 		if into, err = self.revision(ctx, self.valueOr("-t", "@")); err != nil {
 			return "", err
 		}
+	} else if len(sources) == 0 {
+		return "", errJjNothing
 	} else {
 		source, err := self.commit(ctx, sources[len(sources)-1])
 		if err != nil {
@@ -965,9 +982,8 @@ func (self *jjCommand) squash(ctx context.Context) (string, error) {
 		}
 		into = source.parents[0]
 	}
-	if slices.Contains(sources, into) {
-		return "", errors.New("Source and destination cannot be the same")
-	}
+	// the destination's own change stays in it
+	sources = slices.DeleteFunc(sources, func(oid EvsGitOid) bool { return oid == into })
 	if err := self.checkMutable(ctx, append(slices.Clone(sources), into)); err != nil {
 		return "", err
 	}
@@ -991,7 +1007,17 @@ func (self *jjCommand) squash(ctx context.Context) (string, error) {
 			continue
 		}
 		changed = true
-		terms, labels = append(terms, base, taken), append(labels, "parents of squashed revision", "squashed revision")
+		parents := make([]*jjCommit, len(source.parents))
+		for i, parent := range source.parents {
+			if parents[i], err = self.commit(ctx, parent); err != nil {
+				return "", err
+			}
+		}
+		baseLabel, takenLabel := self.label(parents...)+" (parents of squashed revision)", "selected changes for squash (from "+self.label(source)+")"
+		if taken.same(source.tree) {
+			takenLabel = self.label(source) + " (squashed revision)"
+		}
+		terms, labels = append(terms, base, taken), append(labels, baseLabel, takenLabel)
 		if below, err := self.source.reachedBy(ctx, oid, []EvsGitOid{into}); err != nil {
 			return "", err
 		} else if below {
@@ -1004,7 +1030,7 @@ func (self *jjCommand) squash(ctx context.Context) (string, error) {
 			self.abandon(source)
 			continue
 		}
-		rest, err := self.trees.merge(ctx, []jjTree{source.tree, taken, base}, []string{self.label(source), "selected changes for squash", "parents of squashed revision"})
+		rest, err := self.trees.merge(ctx, []jjTree{source.tree, taken, base}, []string{self.label(source), takenLabel, baseLabel})
 		if err != nil {
 			return "", err
 		}
@@ -1177,33 +1203,32 @@ func (self *jjCommand) rebaseTo(ctx context.Context) (string, error) {
 			onto = append(onto, oid)
 		}
 	}
-	if 1 < len(onto) && slices.ContainsFunc(onto, jjIsRoot) {
-		return "", errors.New("the root commit can't be one of several parents")
-	}
 	if 1 < min(1, len(self.parsed.flags["-r"]))+min(1, len(self.parsed.flags["-s"]))+min(1, len(self.parsed.flags["-b"])) {
 		return "", errors.New("-r, -s and -b go one at a time")
 	}
 	moved, err := map[EvsGitOid][]EvsGitOid{}, error(nil)
+	var named []EvsGitOid
 	switch {
 	case self.parsed.has("-r"):
-		moved, err = self.extracted(ctx, onto)
+		if named, err = self.revisions(ctx, self.parsed.flags["-r"]); err == nil {
+			moved, err = self.extracted(ctx, named, onto)
+		}
 	case self.parsed.has("-s"):
-		var oids []EvsGitOid
-		oids, err = self.revisions(ctx, self.parsed.flags["-s"])
-		for _, oid := range oids {
+		named, err = self.revisions(ctx, self.parsed.flags["-s"])
+		for _, oid := range named {
 			moved[oid] = onto
 		}
 	default:
-		named := self.parsed.flags["-b"]
-		if len(named) == 0 {
-			named = []string{"@"}
+		texts := self.parsed.flags["-b"]
+		if len(texts) == 0 {
+			texts = []string{"@"}
 		}
-		var oids []EvsGitOid
-		if oids, err = self.revisions(ctx, named); err != nil {
+		tips, err := self.revisions(ctx, texts)
+		if err != nil {
 			return "", err
 		}
 		var branch, before jjCommitSet
-		if branch, err = self.apart(ctx, jjSetOf(oids...), jjSetOf(onto...)); err != nil {
+		if branch, err = self.apart(ctx, jjSetOf(tips...), jjSetOf(onto...)); err != nil {
 			return "", err
 		}
 		for oid := range branch {
@@ -1222,14 +1247,13 @@ func (self *jjCommand) rebaseTo(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	oids := []EvsGitOid{}
-	for oid := range moved {
+	for _, oid := range named {
+		// one that only gives way to these may be where they go
 		if slices.Contains(onto, oid) {
 			return "", fmt.Errorf("Cannot rebase %s onto itself", self.short(oid))
 		}
-		oids = append(oids, oid)
 	}
-	if err := self.checkMutable(ctx, oids); err != nil {
+	if err := self.checkMutable(ctx, slices.Collect(maps.Keys(moved))); err != nil {
 		return "", err
 	}
 	self.keepBookmarks = true
@@ -1244,13 +1268,9 @@ func (self *jjCommand) rebaseTo(ctx context.Context) (string, error) {
 	return "rebase commits", nil
 }
 
-// Where rebase -r puts each commit it moves: those named, in their own order, onto what they are given, and what comes
-// after one onto what that stood on.
-func (self *jjCommand) extracted(ctx context.Context, onto []EvsGitOid) (map[EvsGitOid][]EvsGitOid, error) {
-	oids, err := self.revisions(ctx, self.parsed.flags["-r"])
-	if err != nil {
-		return nil, err
-	}
+// Where rebase -r puts each commit it moves: oids, in their own order, onto what they are given, and what comes after one
+// onto what that stood on.
+func (self *jjCommand) extracted(ctx context.Context, oids []EvsGitOid, onto []EvsGitOid) (map[EvsGitOid][]EvsGitOid, error) {
 	if err := self.checkMutable(ctx, oids); err != nil {
 		return nil, err
 	}

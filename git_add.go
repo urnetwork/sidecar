@@ -24,7 +24,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"path"
 	"slices"
 	"strings"
@@ -135,7 +134,7 @@ func (self *GitRepository) Add(ctx context.Context, args *GitAddArgs) error {
 			if state, err = self.worktree.EntryState(ctx, entry, indexTime); err != nil {
 				return err
 			}
-		} else if _, err := self.fileSystem.Lstat(entry.Path); errors.Is(err, fs.ErrNotExist) {
+		} else if _, err := self.fileSystem.Lstat(entry.Path); gitNothingStands(err) {
 			state = GitEntryDeleted
 		}
 		switch state {

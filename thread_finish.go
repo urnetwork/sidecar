@@ -37,6 +37,8 @@ type threadWorkHost struct {
 	policy  threadFinishPolicies
 	drops   *threadDrops
 	approve func(ctx context.Context, action *SidecarAction) error
+	// takes threadFinishLookup from the gate again; nil where none was put there
+	unregister func()
 }
 
 // The exact versions that produced this preview. A device never accepts this map over a wire.
@@ -242,6 +244,12 @@ type threadFinishEffect struct {
 	canonical []byte
 	decision  *threadDecision
 	host      *threadWorkHost
+}
+
+// Where an approved finish stands whose outcome was lost: nothing says how much of it happened, so it stays uncertain, and
+// a retry finishes the threads that nobody has claimed yet (threadFinishEffect.Run).
+func threadFinishLookup(ctx context.Context, canonical []byte, effectKey []byte) (*SidecarOutcome, error) {
+	return &SidecarOutcome{State: ApprovalOutcomeUncertain}, nil
 }
 
 // The spend and effect key must both belong to the canonical approved action.

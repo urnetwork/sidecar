@@ -164,7 +164,18 @@ func TestUrProviderKeyList(t *testing.T) {
 	stand.views[0].Unconfirmed = &sidecar.ProviderKeyUnconfirmedView{ProviderKeyLimitView: sidecar.ProviderKeyLimitView{NoLimit: true}, SavedMs: 7}
 	stand.views[0].FormerSidecarIds = []sidecar.Id{testUrProviderKeyFormer, sidecar.NewId()}
 	code, out, _ = stand.run(t, nil)
-	for _, words := range []string{"2 devices you removed had this key", "https://keys.example.com/page", "ur provider-key keep anthropickey", "anthropickey", "use unknown", "up to $20.00 a month", "a device you removed typed it", "without a limit", "answer anthropickey (keep | drop)"} {
+	for _, words := range []string{"anthropickey", "use unknown", "up to $20.00 a month", "a device you removed typed it", "without a limit", "answer anthropickey (keep | drop)"} {
+		if code != urExitOk || !strings.Contains(out, words) {
+			t.Errorf("exit %d, without %q: %s", code, words, out)
+		}
+	}
+	// a key that waits to be typed again has no use to go on with
+	if strings.Contains(out, "had this key") {
+		t.Errorf("a key to type again is offered to keep: %s", out)
+	}
+	stand.views[0].State = sidecar.ProviderKeyViewActive
+	code, out, _ = stand.run(t, nil)
+	for _, words := range []string{"2 devices you removed had this key", "https://keys.example.com/page", "ur provider-key keep anthropickey"} {
 		if code != urExitOk || !strings.Contains(out, words) {
 			t.Errorf("exit %d, without %q: %s", code, words, out)
 		}
@@ -419,7 +430,7 @@ func TestUrProviderKeyUsage(t *testing.T) {
 
 // Every method is there for a daemon that hosts networks, and for no other.
 func TestUrProviderKeyMethodsHosted(t *testing.T) {
-	if methods := urProviderKeyMethods(&urDaemonNetwork{}); len(methods) != 11 {
+	if methods := urProviderKeyMethods(&urDaemonNetwork{}); len(methods) != 13 {
 		t.Errorf("%d methods", len(methods))
 	}
 	if methods := urProviderKeyMethods(nil); methods != nil {

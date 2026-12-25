@@ -202,12 +202,17 @@ func TestARequestOpensAKeychainThatTheIdleTimeClosed(t *testing.T) {
 func calledFrom(name string, parents ...string) func(settings *DaemonSettings) {
 	table := testProcessTable{}
 	pid := os.Getpid()
+	// the caller is the process that connected, so its start is this one's (DaemonPeerStands)
+	startMillis := int64(1000)
+	if own, err := SystemProcessTable().Process(pid); err == nil {
+		startMillis = own.Identity.StartMillis
+	}
 	for i, name := range append([]string{name}, parents...) {
 		parentPid := 1
 		if i < len(parents) {
 			parentPid = math.MaxInt32 - i
 		}
-		table.add(pid, parentPid, int64(1000-i), name)
+		table.add(pid, parentPid, startMillis-int64(i), name)
 		pid = parentPid
 	}
 	return func(settings *DaemonSettings) { settings.Processes = table }

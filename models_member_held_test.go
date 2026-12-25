@@ -117,6 +117,8 @@ func TestHarnessConfigHeldSaysWhatIsUnread(t *testing.T) {
 		check := func(label string, isAsked bool) {
 			t.Helper()
 			world.vault.err = nil
+			// the look before found nobody there, and until this has passed the copy answers
+			world.clock.Advance(world.settings.ConfigSilenceTimeout)
 			fresh, err := store.ReadOnDevice(ctx)
 			if err != nil || fresh.OnDevice || len(fresh.Unconfirmed) == 0 || fresh.isAsked("models", "allow") != isAsked {
 				t.Fatalf("%d %s, from the vault: %+v %v", looseCount, label, fresh, err)

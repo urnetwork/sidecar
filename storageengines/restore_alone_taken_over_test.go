@@ -86,6 +86,10 @@ func TestADeviceThatStartsOverTakesTheRestoredStorageOver(t *testing.T) {
 	if err := alone.running.Enroll(ctx, &sidecar.SidecarEnrollCredential{AuthKey: api.NewAuthKey(&sidecartest.FakeApiAuthKeyArgs{NetworkId: networkId})}); err != nil {
 		t.Fatalf("the new device signs in: %v", err)
 	}
+	if err := sidecartest.AwaitSidecarState(ctx, alone.running, sidecar.SidecarStateOnline); err != nil {
+		t.Fatal(err)
+	}
+	alone.open()
 	asked := func(when string) {
 		t.Helper()
 		if status := alone.untilPhase(sidecar.StorageRestoreAloneLocked); status.Admitted || status.Lapsed || status.AdmitsAt != nil {

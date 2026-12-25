@@ -73,10 +73,12 @@ type aclRoleRange struct {
 	last  uint32
 }
 
+// Whether the host bits lie in the range.
 func (self aclRoleRange) has(hostBits uint32) bool {
 	return self.first <= hostBits && hostBits <= self.last
 }
 
+// Whether the two ranges share a host.
 func (self aclRoleRange) overlaps(other aclRoleRange) bool {
 	return self.first <= other.last && other.first <= self.last
 }
@@ -215,6 +217,7 @@ func parseAclRoleName(text string) (string, error) {
 	return text, nil
 }
 
+// A role's id from the policy's text, never zero.
 func parseAclRoleId(text string) (Id, error) {
 	id, err := ParseId(text)
 	if err != nil || id == (Id{}) {

@@ -258,10 +258,12 @@ type aclPolicyUnknownWord struct {
 	reason string
 }
 
+// See error.
 func (self *aclPolicyUnknownWord) Error() string {
 	return ErrAclPolicyInvalid.Error() + ": " + self.reason
 }
 
+// The refusal beneath, where one is.
 func (self *aclPolicyUnknownWord) Unwrap() []error {
 	return []error{ErrAclPolicyInvalid, ErrAclPolicyUnknownWord}
 }

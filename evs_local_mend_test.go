@@ -10,6 +10,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -35,7 +36,9 @@ func evsTestStoreStands(t *testing.T, mount *EvsLocalRepo) {
 	if stands, err := mount.holdsMount(); err != nil || !stands || !mount.holdsHooks() {
 		t.Fatalf("the bare repository stands %t, %v", stands, err)
 	}
-	if fsck := evsTestFsck(t, mount.BareDir); strings.Join(fsck, "") != "" {
+	// one whose main nobody has pushed is whole, and git says beside it that HEAD names no commit yet
+	fsck := slices.DeleteFunc(evsTestFsck(t, mount.BareDir), func(line string) bool { return line == "notice: HEAD points to an unborn branch (main)" })
+	if strings.Join(fsck, "") != "" {
 		t.Fatalf("git fsck %v", fsck)
 	}
 }
@@ -366,6 +369,63 @@ func TestEvsStoreLostPushDoesNotBlockTheHoldersQueue(t *testing.T) {
 			t.Fatalf("%s: the push again: %s", how, out)
 		}
 		if local := receiver.local("refs/heads/main"); receiver.headVersion("main") != 2 || !evsOidEqual(local, &waiting) {
+			t.Fatalf("%s: main at %d is %v", how, receiver.headVersion("main"), local)
+		}
+	}
+}
+
+// A force push back to a published commit, waiting behind a push whose commit went with the store: its base is gone, so it
+// moves nothing and ends as a push that the tip refused, and what waits behind it goes on. Pushed again it stands.
+func TestEvsStoreLostUnderAWaitingForcePushDoesNotBlockTheHoldersQueue(t *testing.T) {
+	for _, how := range evsTestStoreLosses {
+		publisher := newEvsTestPublisher(t)
+		receiver := newEvsTestReceiver(t, publisher)
+		writer := evsGitQueueWriter(t, publisher)
+		dir := receiver.clone()
+		published := []EvsGitOid{}
+		for _, text := range []string{"first", "second"} {
+			published = append(published, receiver.commit(dir, map[string]string{"edit.txt": text}))
+			if out, ok := receiver.push(dir, "origin", "HEAD:refs/heads/main"); !ok {
+				t.Fatal(out)
+			}
+		}
+		writer.holder.goAway()
+		receiver.commit(dir, map[string]string{"edit.txt": "waiting"})
+		if out, ok := receiver.push(dir, "origin", "HEAD:refs/heads/main"); !ok {
+			t.Fatal(out)
+		}
+		back := published[0].String() + ":refs/heads/main"
+		if out, ok := receiver.push(dir, "--force", "origin", back); !ok {
+			t.Fatal(out)
+		}
+		file, err := evsGitQueueFile(t, writer)
+		if err != nil || file.Queued == nil {
+			t.Fatalf("FILE: %+v, %v", file, err)
+		}
+		changes, err := writer.test.client.QueueWaiting(false)
+		if err != nil || len(changes) != 3 {
+			t.Fatalf("waiting: %+v, %v", changes, err)
+		}
+		evsTestLoseStore(t, receiver.mount, how)
+		writer.holder.comeBack()
+		if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+			t.Fatalf("%s: %v", how, err)
+		}
+		if entry := writer.entry(t, changes[0].QueueId); entry.State != EvsQueueRefused || entry.Code != EvsQueueCodeContent {
+			t.Fatalf("%s: the lost push %+v", how, entry)
+		}
+		if entry := writer.entry(t, changes[1].QueueId); entry.State != EvsQueueConflict || entry.Code != "TIP" {
+			t.Fatalf("%s: the force push %+v", how, entry)
+		}
+		writer.requireCommitted(t, file.Queued.QueueId)
+		if writer.test.client.QueueCount() != 0 || receiver.headVersion("main") != 2 {
+			t.Fatalf("%s: %d wait, main at %d", how, writer.test.client.QueueCount(), receiver.headVersion("main"))
+		}
+		evsTestStoreStands(t, receiver.mount)
+		if out, ok := receiver.push(dir, "--force", "origin", back); !ok {
+			t.Fatalf("%s: the force push again: %s", how, out)
+		}
+		if local := receiver.local("refs/heads/main"); receiver.headVersion("main") != 3 || !evsOidEqual(local, &published[0]) {
 			t.Fatalf("%s: main at %d is %v", how, receiver.headVersion("main"), local)
 		}
 	}

@@ -155,7 +155,9 @@ func ExportSplitNameMxCapture(t *testing.T, legName string, data bool, mx sideca
 		t.Fatalf("no leg %s", legName)
 	}
 	job := testMessageJob(testCutHeaderBlock(testSplitNameTail, testSplitNameOctets)+testExportBody, data)
-	send := testRunSendToMx(t, leg.suites, mx, testMxModeSettings(data), job)
+	settings := testMxModeSettings(data)
+	settings.testHeaderRecordByteCount = testHeadByteCount
+	send := testRunSendToMx(t, leg.suites, mx, settings, job)
 	if send.err != nil || !send.result.Accepted {
 		t.Fatalf("%s: %+v, %v (edge: %v)", legName, send.result, send.err, send.edge.failure())
 	}

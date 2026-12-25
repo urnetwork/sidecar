@@ -131,7 +131,7 @@ func TestMcpCatalogDocumentRowsAndModes(t *testing.T) {
 	if evsRead := byName["evs_read"]; evsRead == nil || evsRead.Local != McpAvailabilityServed || evsRead.Hosted != McpAvailabilityNeedsEnclave {
 		t.Errorf("evs_read is %+v", evsRead)
 	}
-	if enclaveCreate := byName["enclave_create"]; enclaveCreate == nil || enclaveCreate.Local != McpAvailabilityNotAvailableYet || enclaveCreate.Milestone != "M14" {
+	if enclaveCreate := byName["enclave_create"]; enclaveCreate == nil || enclaveCreate.Local != McpAvailabilityServed || enclaveCreate.Hosted != McpAvailabilityControlPlane || enclaveCreate.HostedMilestone != "M14" {
 		t.Errorf("enclave_create is %+v", enclaveCreate)
 	}
 	for _, name := range []string{"disclosure_ack", "approval_answer"} {
@@ -236,7 +236,8 @@ func TestMcpCatalogPlaceholdersListAndAnswer(t *testing.T) {
 		data.NextTool != "enclave_create" || data.Install != McpCatalogInstallUrl {
 		t.Errorf("ur answers %+v", data)
 	}
-	if data := answerOf("thread_file", map[string]any{}); data.Answer != McpAvailabilityNotAvailableYet || data.Milestone != "M11" {
+	// a tool that has landed names no milestone where a daemon leaves it out
+	if data := answerOf("thread_file", map[string]any{}); data.Answer != McpAvailabilityNotAvailableYet || data.Milestone != "" {
 		t.Errorf("thread_file answers %+v", data)
 	}
 	if sunk := env.sink.sunk(); len(sunk) != 0 {

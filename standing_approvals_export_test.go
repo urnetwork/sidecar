@@ -92,6 +92,7 @@ func NewStandingFinishForTest(t *testing.T, host *Sidecar, clock Clock) *Standin
 			return host.Authorize(ctx, action, nil)
 		},
 	}}}
+	t.Cleanup(host.RegisterEffectLookup(SidecarActionThreadsFinish, threadFinishLookup))
 	return &StandingFinishForTest{t: t, harness: harness, store: store, runner: runner}
 }
 
@@ -131,10 +132,11 @@ func (self *StandingFinishForTest) Revoke(policy ThreadFinishPolicy) error {
 	return self.harness.RevokeThreadFinish(policy, SidecarActConfirmed)
 }
 
-// GitHostSetupsForTest is what two devices of one person's set up for git hosts, with a key.
-func GitHostSetupsForTest(t *testing.T) (*GitHostSetup, *GitHostSetup) {
+// GitHostSetupsForTest is what two devices of one person's set up for git hosts, with a key, on clock.
+func GitHostSetupsForTest(t *testing.T, clock Clock) (*GitHostSetup, *GitHostSetup) {
 	t.Helper()
 	_, _, phone, laptop := newTestGitHostSetup(t)
+	phone.setup.clock, laptop.setup.clock = clock, clock
 	phone.makeKey(t, "")
 	return laptop.setup, phone.setup
 }

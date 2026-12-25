@@ -200,6 +200,7 @@ func (self *EvsComponent) holderHintsOpened() {
 	self.client.renewLeases()
 }
 
+// Tells the client of repos that came to the hosted service, so that it asks there next.
 func init() {
 	sidecarHostedReposCame = func(sidecar *Sidecar) {
 		if client := sidecar.EvsClient(); client != nil {

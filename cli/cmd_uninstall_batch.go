@@ -59,10 +59,8 @@ func urUninstallSelect(ctx context.Context, cli *urCli, options docopt.Opts, hom
 			if dir == "" {
 				continue
 			}
-			if project != "" {
-				_, err := os.Lstat(dir)
-				missing = errors.Is(err, os.ErrNotExist)
-			}
+			_, err := os.Lstat(dir)
+			missing = errors.Is(err, os.ErrNotExist)
 			if !missing {
 				if list.notes == "" {
 					list.notes = "In projects, left as they are (committed files your team may share):\n"

@@ -19,8 +19,9 @@ func SkillRead(set []*SidecarSkill, name string, profile SkillProfile) (string, 
 	}
 	var selected *SidecarSkill
 	var available []*SidecarSkill
-	for i := range sidecarSkills {
-		skill := &sidecarSkills[i]
+	skills := sidecarSkills()
+	for i := range skills {
+		skill := &skills[i]
 		if !slices.ContainsFunc(set, func(entry *SidecarSkill) bool {
 			return entry != nil && entry.Name == skill.Name && entry.source == skill.source
 		}) {

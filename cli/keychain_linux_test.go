@@ -182,6 +182,10 @@ func TestTheSecretServiceOverARealBus(t *testing.T) {
 	set(true, false)
 	requireRead("closed, and not the default one", "", sidecar.SidecarKeyStoreLocked, osKeyStoreWaitClosed)
 	service.setClosed(false, false)
+	if status := store.PutSecret("synthetic-item", []byte("another")); status != sidecar.SidecarKeyStoreOk {
+		t.Errorf("a put with no default collection: %d", status)
+	}
+	requireRead("put with no default collection", "another", sidecar.SidecarKeyStorePresent, "")
 	set(false, false)
 	if status := store.DeleteSecret("synthetic-item"); status != sidecar.SidecarKeyStoreOk {
 		t.Errorf("delete: %d", status)
@@ -192,6 +196,38 @@ func TestTheSecretServiceOverARealBus(t *testing.T) {
 	requireRead("no keyring at all", "", sidecar.SidecarKeyStoreAbsent, "")
 	if status := store.PutSecret("synthetic-item", []byte("synthetic")); status == sidecar.SidecarKeyStoreOk {
 		t.Error("a put with no keyring at all")
+	}
+}
+
+// With no default collection an item goes into the first open one, and stays in the one that has it once another is the
+// default.
+func TestTheSecretServiceWithNoDefaultCollection(t *testing.T) {
+	bus := startTestBus(t)
+	service := startTestSecretService(t, bus)
+	connection, err := connectSecretServiceAt(t.Context(), []string{bus}, os.Geteuid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.close()
+	set := func(isUnnamed bool, extraClosed bool) {
+		service.stateLock.Lock()
+		defer service.stateLock.Unlock()
+		service.isUnnamed, service.hasClosedOther = isUnnamed, extraClosed
+	}
+	set(true, true)
+	if isLocked, err := connection.put("synthetic-item", []byte("first")); err != nil || isLocked {
+		t.Fatalf("a put beside a closed collection: locked %t, %v", isLocked, err)
+	}
+	service.setDefault(testOtherCollectionPath)
+	if isLocked, err := connection.put("synthetic-item", []byte("second")); err != nil || isLocked {
+		t.Fatalf("a put once another is the default: locked %t, %v", isLocked, err)
+	}
+	if value, ok, isLocked, err := connection.get("synthetic-item"); string(value) != "second" || !ok || isLocked || err != nil {
+		t.Errorf("read %q %t %t %v", value, ok, isLocked, err)
+	}
+	service.setClosed(true, true)
+	if isLocked, err := connection.put("other-item", []byte("synthetic")); err != nil || !isLocked {
+		t.Errorf("a put with every collection closed: locked %t, %v", isLocked, err)
 	}
 }
 
@@ -303,6 +339,10 @@ type testSecretService struct {
 	isSilent bool
 	// no collection has the name default
 	isUnnamed bool
+	// a second collection, before the first and always closed
+	hasClosedOther bool
+	// the default collection, empty for the first
+	defaultPath dbus.ObjectPath
 	// a desktop that never kept a secret has no collection but the session's
 	isMissing bool
 	// the prompts shown and those dismissed, and what the person does with the next one
@@ -349,6 +389,9 @@ func (self *testSecretService) dismiss() *dbus.Error {
 func (self *testSecretService) readAlias(name string) (dbus.ObjectPath, *dbus.Error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.defaultPath != "" {
+		return self.defaultPath, nil
+	}
 	if self.isMissing || self.isUnnamed {
 		return secretServiceNoObject, nil
 	}
@@ -359,13 +402,25 @@ func (self *testSecretService) collections(iface string, property string) (dbus.
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	paths := []dbus.ObjectPath{secretServiceSessionCollection}
+	if self.hasClosedOther {
+		paths = append(paths, testOtherCollectionPath)
+	}
 	if !self.isMissing {
 		paths = append(paths, testCollectionPath)
 	}
 	return dbus.MakeVariant(paths), nil
 }
 
-const testCollectionPath = dbus.ObjectPath("/org/freedesktop/secrets/collection/synthetic")
+func (self *testSecretService) setDefault(path dbus.ObjectPath) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.defaultPath = path
+}
+
+const (
+	testCollectionPath      = dbus.ObjectPath("/org/freedesktop/secrets/collection/synthetic")
+	testOtherCollectionPath = dbus.ObjectPath("/org/freedesktop/secrets/collection/other")
+)
 
 func startTestSecretService(t *testing.T, bus string) *testSecretService {
 	t.Helper()
@@ -403,6 +458,11 @@ func startTestSecretService(t *testing.T, bus string) *testSecretService {
 			return dbus.MakeVariant(service.isClosed), nil
 		},
 	}, testCollectionPath, "org.freedesktop.DBus.Properties"); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.ExportMethodTable(map[string]any{
+		"Get": func(iface string, property string) (dbus.Variant, *dbus.Error) { return dbus.MakeVariant(true), nil },
+	}, testOtherCollectionPath, "org.freedesktop.DBus.Properties"); err != nil {
 		t.Fatal(err)
 	}
 	if err := conn.ExportSubtreeMethodTable(map[string]any{"Delete": service.deleteItem}, testCollectionPath, secretItemInterface); err != nil {

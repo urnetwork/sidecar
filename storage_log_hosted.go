@@ -60,10 +60,12 @@ type ConfigHostedForkError struct {
 	Own, Hosted *bridge.AuthPin
 }
 
+// See error.
 func (self *ConfigHostedForkError) Error() string {
 	return fmt.Sprintf("%s: %d here, %d there", ErrConfigFork, self.Own.GetVersion(), self.Hosted.GetVersion())
 }
 
+// The refusal beneath, where one is.
 func (self *ConfigHostedForkError) Unwrap() error {
 	return ErrConfigFork
 }
@@ -156,6 +158,7 @@ func (self *ConfigSequencer) askHosted(ctx context.Context, network *configSeque
 	return self.keepHostedAnswer(ctx, network, hosted)
 }
 
+// Asks the hosted service, for a while, whether it has the network's log.
 func (self *ConfigSequencer) hostedAnswer(ctx context.Context, id Id, genesisSha256 [sha256.Size]byte) (ConfigHostedLog, error) {
 	ctx, cancel := context.WithTimeout(ctx, configHostedAskTimeout)
 	defer cancel()
@@ -418,6 +421,7 @@ type configHostedLogSource struct {
 	ConfigProjectionReader
 }
 
+// Refused: a log that the hosted service has is handed over there.
 func (self configHostedLogSource) PostConfigHandoff(context.Context, *bridge.AuthPin) error {
 	return &ConfigSequencerError{Status: http.StatusConflict, Code: configHandoffNotStartedCode, Err: ErrConfigHandoffNotStarted}
 }

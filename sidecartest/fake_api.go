@@ -123,10 +123,11 @@ type fakeApiClient struct {
 	deviceId  sidecar.Id
 	sessionId sidecar.Id
 	// §7.4's marks, which a client's children inherit; forwardOnly a sidecar's forwarding client's, and its children's
-	strictExp    bool
-	adminRefused bool
-	forwardOnly  bool
-	pageReader   bool
+	strictExp        bool
+	adminRefused     bool
+	forwardOnly      bool
+	declaresNoEgress bool
+	pageReader       bool
 	// the parent of a child client, zero for a top-level one
 	sourceClientId sidecar.Id
 	// whose client it is, which its tokens and its children's name: zero for the network's owner as SetPersonalOwner or

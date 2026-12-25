@@ -63,6 +63,7 @@ func mailFileNames(texts ...string) []string {
 	return names
 }
 
+// Whether the name looks like a file's: one with an ending, or a ur:// link into a repo.
 func mailFileNameFits(name string) bool {
 	if rest, ok := strings.CutPrefix(name, "ur://"); ok {
 		return 2 <= strings.Count(strings.Trim(rest, "/"), "/")

@@ -432,6 +432,8 @@ func (self *testInferIdleClock) AfterFunc(timeout time.Duration, function func()
 // one has come since. The next call loads the model again.
 func TestEngineProcessEndsAnIdleHelper(t *testing.T) {
 	world := newTestInferEngineProcessWorld(t, true)
+	// another than the load's bound, so that the clock tells the two apart
+	world.process.settings.EngineIdleTimeout = world.process.settings.EngineLoadTimeout + time.Minute
 	clock := &testInferIdleClock{timeout: world.process.settings.EngineIdleTimeout}
 	world.process.clock = clock
 	loadCount := 0

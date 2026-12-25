@@ -51,6 +51,7 @@ type templateRoomRequest struct {
 	Files map[string][]byte `json:"files,omitempty"`
 }
 
+// The room's answer to one call.
 type templateRoomAnswer struct {
 	// a word of templateRoomErrors, "" where the call was done
 	Error  string                 `json:"error,omitempty"`
@@ -75,6 +76,7 @@ func templateRoomFiles(files map[string]string) map[string][]byte {
 	return bytesOf
 }
 
+// The files' contents as texts.
 func templateRoomTexts(files map[string][]byte) map[string]string {
 	texts := map[string]string{}
 	for name, content := range files {
@@ -83,6 +85,7 @@ func templateRoomTexts(files map[string][]byte) map[string]string {
 	return texts
 }
 
+// Writes one message, its length first.
 func writeTemplateRoomMessage(stream io.Writer, message any) error {
 	raw, err := json.Marshal(message)
 	if err != nil {
@@ -95,6 +98,7 @@ func writeTemplateRoomMessage(stream io.Writer, message any) error {
 	return err
 }
 
+// Reads one message, refusing a length above the limit.
 func readTemplateRoomMessage(stream io.Reader, message any) error {
 	var size [4]byte
 	if _, err := io.ReadFull(stream, size[:]); err != nil {
@@ -235,6 +239,7 @@ func answerTemplateInstall(ctx context.Context, stream io.Writer, install Progra
 	return writeTemplateRoomMessage(stream, answer)
 }
 
+// Answers a call for a tool with its hash, and then its bytes.
 func answerTemplateTool(ctx context.Context, stream io.Writer, install ProgramTemplateInstaller, request *templateRoomRequest) error {
 	source, pin, err := install.Tool(ctx, request.Tool, request.Version)
 	if err != nil {
@@ -266,6 +271,7 @@ type templateRoomRemote struct {
 
 var _ ProgramTemplateInstaller = (*templateRoomRemote)(nil)
 
+// Opens the installation in the room of the enclave that the runner names.
 func (self *enclaveRoomHost) openRemoteTemplateInstall(ctx context.Context, target ProgramTemplateCheckout, runner *templateRunner) (ProgramTemplateInstaller, error) {
 	link, clientId, err := self.RoomPeer(ctx, runner.target)
 	if err != nil {
@@ -292,6 +298,7 @@ func openTemplateRoomRemote(ctx context.Context, stream net.Conn, target Program
 	return remote, nil
 }
 
+// Sends one call and waits for its answer. The stream closes when ctx ends first.
 func (self *templateRoomRemote) call(ctx context.Context, request *templateRoomRequest) (*templateRoomAnswer, error) {
 	stop := context.AfterFunc(ctx, func() { self.stream.Close() })
 	defer stop()
@@ -310,6 +317,7 @@ func (self *templateRoomRemote) call(ctx context.Context, request *templateRoomR
 	return answer, nil
 }
 
+// See ProgramTemplateInstaller.
 func (self *templateRoomRemote) Current(ctx context.Context, target ProgramTemplateCheckout) error {
 	if target != self.target {
 		return ErrProgramStandingNotCovered
@@ -334,17 +342,20 @@ func (self *templateRoomRemote) Tool(ctx context.Context, tool string, version s
 	return reader, answer.Pin, nil
 }
 
+// A tool's bytes as they come from the room.
 type templateRoomToolReader struct {
 	content io.Reader
 	stop    func() bool
 	once    func() error
 }
 
+// See io.Reader.
 func (self *templateRoomToolReader) Read(data []byte) (int, error) { return self.content.Read(data) }
 
 // Reads past what the caller left.
 func (self *templateRoomToolReader) Close() error { return self.once() }
 
+// See ProgramTemplateInstaller.
 func (self *templateRoomRemote) Receipt(ctx context.Context) (*ProgramTemplateResult, error) {
 	answer, err := self.call(ctx, &templateRoomRequest{Call: templateRoomCallReceipt})
 	if err != nil {
@@ -353,11 +364,13 @@ func (self *templateRoomRemote) Receipt(ctx context.Context) (*ProgramTemplateRe
 	return answer.Result, nil
 }
 
+// See ProgramTemplateInstaller.
 func (self *templateRoomRemote) Prepare(ctx context.Context, files map[string]string) error {
 	_, err := self.call(ctx, &templateRoomRequest{Call: templateRoomCallPrepare, Files: templateRoomFiles(files)})
 	return err
 }
 
+// See ProgramTemplateInstaller.
 func (self *templateRoomRemote) Check(ctx context.Context, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) ([]byte, int, error) {
 	answer, err := self.call(ctx, &templateRoomRequest{Call: templateRoomCallCheck, Check: &check, Pin: pin, Env: env})
 	if err != nil {
@@ -366,6 +379,7 @@ func (self *templateRoomRemote) Check(ctx context.Context, check ProgramTemplate
 	return answer.Output, answer.Exit, nil
 }
 
+// See ProgramTemplateInstaller.
 func (self *templateRoomRemote) Changes(ctx context.Context) (map[string]string, error) {
 	answer, err := self.call(ctx, &templateRoomRequest{Call: templateRoomCallChanges})
 	if err != nil {
@@ -374,6 +388,7 @@ func (self *templateRoomRemote) Changes(ctx context.Context) (map[string]string,
 	return templateRoomTexts(answer.Files), nil
 }
 
+// See ProgramTemplateInstaller.
 func (self *templateRoomRemote) Commit(ctx context.Context, target ProgramTemplateCheckout, delivery *ProgramTemplateDelivery) error {
 	if target != self.target || delivery == nil {
 		return ErrProgramStandingNotCovered
@@ -384,6 +399,7 @@ func (self *templateRoomRemote) Commit(ctx context.Context, target ProgramTempla
 	return err
 }
 
+// See io.Closer.
 func (self *templateRoomRemote) Close() error { return self.stream.Close() }
 
 // Serves the person's templates beside the agents of the enclave that this device is, until ctx or the answer ends it.

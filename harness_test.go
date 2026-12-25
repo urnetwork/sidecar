@@ -342,6 +342,18 @@ func (self *harnessTestJournal) Render(ctx context.Context, args *HarnessRenderA
 				request.Messages = append(request.Messages, &InferMessage{Role: InferRoleUser, Parts: []*InferPart{{Kind: InferPartText, Text: text}}})
 			case HarnessPiRoleAssistant:
 				rendered := &InferMessage{Role: InferRoleAssistant, Parts: []*InferPart{{Kind: InferPartText, Text: text}}}
+				// what the model thought goes back by the real renderer's rule
+				item, err := json.Marshal(node.Entry)
+				if err != nil {
+					return nil, err
+				}
+				real, err := sessionHarnessMessage(&SessionRenderItem{Item: item, Untrusted: node.Untrusted, Sender: node.Sender}, false, false)
+				if err != nil {
+					return nil, err
+				}
+				if real != nil {
+					rendered.planReasoning = real.planReasoning
+				}
 				for _, toolCall := range message.ToolCalls() {
 					rendered.ToolCalls = append(rendered.ToolCalls, &InferToolCall{Id: toolCall.Id, Name: toolCall.Name, Arguments: string(toolCall.Arguments)})
 				}

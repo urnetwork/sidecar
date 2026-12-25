@@ -71,6 +71,7 @@ func (self *SidecarMigrationSecond) closedHere() bool {
 	return self != nil && self.Closed && !self.Given
 }
 
+// A copy that shares nothing with this one, nil for nil.
 func (self *SidecarMigrationSecond) clone() *SidecarMigrationSecond {
 	if self == nil {
 		return nil
@@ -164,10 +165,12 @@ func (self *storageTeamMover) goOnSecond(ctx context.Context, engine *StorageMig
 	return storageUpgradeMissing(err)
 }
 
+// Writes the move down as it stands.
 func (self *storageSecondRun) save() error {
 	return self.engine.save(self.migration)
 }
 
+// Goes to the stage, which is written down before anything of it is done.
 func (self *storageSecondRun) begin(stage StorageMoveStage) error {
 	self.migration.Stage = stage
 	return self.save()

@@ -46,8 +46,8 @@ func TestSkillDirectoryIsItsName(t *testing.T) {
 		}
 		directories = append(directories, entry.Name())
 	}
-	embedded := make([]string, 0, len(sidecarSkills))
-	for _, skill := range sidecarSkills {
+	embedded := make([]string, 0, len(sidecarSkills()))
+	for _, skill := range sidecarSkills() {
 		embedded = append(embedded, skill.Name)
 		source, err := testSkillSourceFiles.ReadFile(path.Join("skill", skill.Name, "SKILL.md"))
 		if err != nil || string(source) != skill.source {
@@ -112,7 +112,7 @@ func TestSkillWordCountPerProfile(t *testing.T) {
 // Each skill's description, as the Harness's list section names it (SidecarSkill.Description), is the one YAML reads
 // from its front matter.
 func TestSkillDescriptionsReadAsYaml(t *testing.T) {
-	for _, skill := range sidecarSkills {
+	for _, skill := range sidecarSkills() {
 		text, _ := strings.CutPrefix(skill.source, "---\n")
 		front, _, _ := strings.Cut(text, "\n---\n")
 		var metadata struct {

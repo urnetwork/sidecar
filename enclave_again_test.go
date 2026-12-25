@@ -607,7 +607,9 @@ func TestNewEnclaveUsesTheLastTerms(t *testing.T) {
 	test := newTestEnclaveAgain(t)
 	test.seed(t, "studio", func(file *EnclaveSettingsFile) { file.Accepted.AtMs = 3_000 })
 	test.seed(t, "build-box", func(file *EnclaveSettingsFile) { file.Accepted.AtMs = 2_000 })
-	test.seed(t, "studio-2", func(file *EnclaveSettingsFile) { file.Accepted = nil })
+	// an agent's one has no accepted price, so the broker's word gives it
+	id := test.seed(t, "studio-2", func(file *EnclaveSettingsFile) { file.Accepted = nil })
+	test.states[id] = protocol.EnclaveState_ENCLAVE_STATE_RUNNING
 	if offer := test.offer(t, ""); offer.Name != "studio-3" {
 		t.Fatalf("offer %+v", offer)
 	}

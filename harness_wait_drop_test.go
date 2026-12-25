@@ -422,7 +422,7 @@ func TestHarnessActionThatExpiresClosesItsCard(t *testing.T) {
 	}
 	world.laptop.router.script(harnessTextCall("It expired."))
 	world.approval.clock.advance(status.NotAfter.Sub(world.approval.clock.Now()) + time.Second)
-	world.clock.Advance(calls[0].Expires.Sub(world.clock.Now()))
+	world.laptop.clock.Advance(calls[0].Expires.Sub(world.laptop.clock.Now()))
 	ended := world.events.until(t, HarnessEventCallResumed)
 	if call := ended[len(ended)-1].ParkedCall(); call == nil || call.Outcome != HarnessParkedExpired {
 		t.Fatalf("the call ended as %+v", call)

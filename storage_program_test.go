@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -111,7 +112,7 @@ func (self *storageProgramTest) keep(component *storageComponent) {
 
 func awaitStorageProgram(t *testing.T, what string, done func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(sidecarTestTimeout); !done(); time.Sleep(time.Millisecond) {
+	for deadline := time.Now().Add(sidecarTestTimeout); !done(); runtime.Gosched() {
 		if time.Now().After(deadline) {
 			t.Fatalf("waited for %s", what)
 		}

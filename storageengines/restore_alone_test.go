@@ -41,7 +41,8 @@ func newTestIsland(t *testing.T, ctx context.Context, net *sidecartest.Net, netw
 	return newTestIslandOn(t, ctx, net, networkId, name, disk)
 }
 
-// The same with its storage on disk, or where that is nil beside its state, as a phone's is.
+// The same with its storage on disk, or where that is nil beside its state, as a phone's is, and with a phone's settings
+// for its files.
 func newTestIslandOn(t *testing.T, ctx context.Context, net *sidecartest.Net, networkId sidecar.Id, name string, disk sidecar.StorageFs) *testIsland {
 	t.Helper()
 	island := &testIsland{t: t, ctx: ctx, net: net, networkId: networkId, directory: t.TempDir()}
@@ -55,6 +56,9 @@ func newTestIslandOn(t *testing.T, ctx context.Context, net *sidecartest.Net, ne
 		Settings: func() *sidecar.SidecarSettings {
 			settings := sidecar.DefaultSidecarSettings()
 			sidecar.ApplyAppHostStorageSettings(settings.Storage)
+			if disk == nil {
+				sidecar.ApplyMobileEvsSettings(settings.Evs)
+			}
 			settings.Connect.StorageFs = disk
 			settings.Connect.StorageEngines = New(settings.Storage)
 			return settings

@@ -33,11 +33,12 @@ type DaemonTeamRightsParams struct {
 	MemberIds []Id     `json:"member_ids"`
 	// By member id, the address that was shown for each person who gains something, empty for one the server's member list
 	// gives none.
-	Addresses map[Id]string `json:"addresses,omitempty"`
+	Addresses DaemonTeamAddresses `json:"addresses,omitempty"`
 	// The change's alone: the plan the person confirmed.
 	Digest string `json:"digest,omitempty"`
 }
 
+// The rights that the call names, or an error for a name that isn't one.
 func (self *DaemonTeamRightsParams) rights() (MemberRights, error) {
 	rights := MemberRights(0)
 	for _, name := range self.Rights {

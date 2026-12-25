@@ -49,7 +49,11 @@ var testCloudEnvironmentReaders = []string{
 	// ur gateway run's runner, which passes its whole environment on to the harness it starts, less the names it sets
 	// to its own base URL and session key, reading no variable (DESIGN-COMPUTE §8.8, Q-GW-6; GW-M12-08)
 	"cli/cmd_gateway_run.go",
+	// asks an installed harness for its version, with the environment that the person's programs have
+	"cli/cmd_gateway_status.go",
 	"cli/commands.go",
+	// APPIMAGE alone, the file that the Linux app was started from
+	"cli/in_app.go",
 	"cli/keychain_linux.go",
 	"cli/unit_linux.go",
 	// The Linux file editor uses only XDG_RUNTIME_DIR for its temporary directory.
@@ -63,10 +67,13 @@ var testCloudEnvironmentReaders = []string{
 	"identity_host_stores.go",
 	// the ur-engine helper's main, which reads what to confine itself to, three directories, and passes its whole
 	// environment on to its exec into the confined image (INFER-M11-05)
-	"infer_engine_litert.go",
+	"infer_engine_helper_main.go",
 	"mcp/restore_point.go",
 	// The Antigravity desktop passes only the fixed session names checked below.
 	"plan_google_process_unix.go",
+	// ProgramEnvironment, the environment for git and the person's other programs less what an AppImage put there. Who
+	// calls it is in this list too.
+	"program_environment.go",
 	"state_dir.go",
 }
 
@@ -366,6 +373,9 @@ func TestNoKeyInAgentEnv(t *testing.T) {
 					name = fun.Name
 				case *ast.SelectorExpr:
 					name = fun.Sel.Name
+				}
+				if name == "ProgramEnvironment" {
+					readers[file] = true
 				}
 				if lowered := strings.ToLower(name); lowered != "getenv" && lowered != "lookupenv" {
 					return true

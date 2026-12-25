@@ -115,9 +115,10 @@ func newTestTwoStores(t *testing.T, homeIds []Id, hostedIds []Id) *testTwoStores
 		return StorageEndpoint{Url: "https://gkm.example", Transport: stores.hosted, Token: test.tokens.token}, nil
 	}
 	home := StorageEndpoint{Url: StorageServiceUrl, Transport: stores.home, PeerAuthenticated: true}
+	alone := home
 	stores.repos.args.AskHome = func(ctx context.Context, repoId Id) error {
 		http := &evsHttp{settings: stores.client.settings, clock: stores.clock}
-		http.setEndpoint(home)
+		http.setEndpoint(alone)
 		return http.callMessage(ctx, testRepoCall(repoId), nil)
 	}
 	home.repoRoute = stores.repos

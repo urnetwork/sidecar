@@ -66,6 +66,8 @@ func startTestInferRunBounded(t *testing.T, model string, script testInferScript
 		}
 	})
 
+	// the call is recorded, and the record is the enrolled identity's
+	awaitSidecarStatus(t, sidecar, func(SidecarStatus) bool { return sidecar.Identity() != nil })
 	methods := DaemonInferMethods(nil)
 	run := slices.IndexFunc(methods, func(method *DaemonMethod) bool { return method.Name == DaemonMethodInferRun })
 	if run < 0 {
@@ -240,7 +242,7 @@ func TestDaemonInferKnowsAnAgentOfAnotherNetwork(t *testing.T) {
 	started := startTestDaemon(t, nil)
 	sidecars := map[Id]*Sidecar{}
 	for _, network := range []Id{first, second} {
-		sidecars[network] = &Sidecar{settings: DefaultSidecarSettings(), networkId: &network, instance: instance}
+		sidecars[network] = &Sidecar{settings: testDefaultSettings(), networkId: &network, instance: instance}
 		if err := started.daemon.AddSidecar(network, sidecars[network]); err != nil {
 			t.Fatal(err)
 		}

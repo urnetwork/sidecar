@@ -21,6 +21,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -228,6 +229,39 @@ func (self *ConfigAuthority) RevokeSignatures(targetId Id) int {
 		return k
 	}
 	return 1
+}
+
+// SidecarProposalAuthority over ConfigState: whether the signer alone falls short of what the log asks for a device's
+// revocation (RevokeSignatures), or for the recovery code of a member who is an AdminSet member or holds rights
+// (configCheckRecoveryBinding), so that the statement goes as a proposal that others sign too. false for every other
+// type, whose acts plan their own signatures.
+func (self *ConfigAuthority) ProposalRequired(statement *SidecarStatement) bool {
+	state := self.client.State()
+	if state == nil || statement == nil {
+		return false
+	}
+	switch statement.Type {
+	case bridge.SignedType_SIGNED_SIDECAR_REVOKE:
+		revoke := &bridge.SidecarRevoke{}
+		if proto.Unmarshal(statement.Body, revoke) != nil {
+			return false
+		}
+		targetId, err := IdFromBytes(revoke.GetSidecarId())
+		return err == nil && 1 < self.RevokeSignatures(targetId)
+	case bridge.SignedType_SIGNED_RECOVERY_BIND, bridge.SignedType_SIGNED_RECOVERY_REBIND:
+		var body proto.Message = &protocol.RecoveryBind{}
+		if statement.Type == bridge.SignedType_SIGNED_RECOVERY_REBIND {
+			body = &protocol.RecoveryRebind{}
+		}
+		if proto.Unmarshal(statement.Body, body) != nil {
+			return false
+		}
+		memberBytes, _, _, _, _ := configRecoveryBindingFields(body)
+		memberId, err := IdFromBytes(memberBytes)
+		signers := []ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: statement.SignerId}}
+		return err == nil && state.memberProtected(memberId) && !state.authorityAt(signers, ConfigTargets{}, state.TimeMs())
+	}
+	return false
 }
 
 // SidecarRevokeAuthority over ConfigState: the registered keys whose KeyRow names the sidecar as signer, by key_id.

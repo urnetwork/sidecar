@@ -347,6 +347,7 @@ func (self *storageSecondRun) open(ctx context.Context) error {
 	return nil
 }
 
+// Lets go of both storages.
 func (self *storageSecondRun) close() {
 	if self.move != nil {
 		self.move.mergeAccess.Close()
@@ -673,6 +674,7 @@ func (self *storageSecondRun) copyFiles(ctx context.Context) error {
 	return self.begin(StorageMoveStageSwitch)
 }
 
+// Copies one repo until both storages have the same, or takes the copy back where it was given up.
 func (self *storageSecondRun) copyRepo(ctx context.Context, repo *SidecarMigrationRepo) error {
 	for {
 		if repo.GivenUp {

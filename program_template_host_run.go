@@ -135,6 +135,7 @@ type programTemplateRun struct {
 	retained  bool
 }
 
+// See templateFixer.
 func (self *programTemplateRun) Fixes() bool {
 	fixer, ok := self.private.(templateFixer)
 	return !ok || fixer.Fixes()

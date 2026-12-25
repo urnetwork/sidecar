@@ -27,7 +27,7 @@ func TestDaemonSaysWhereADeviceStands(t *testing.T) {
 	mine := DaemonRecoveryScope{ExpectedMemberId: world.sidecar.Enrollment().MemberId}
 
 	tip := &ConfigClient{}
-	world.sidecar.configFollower.Store(&SidecarConfigFollower{client: tip})
+	world.sidecar.configFollower.Store(&SidecarConfigFollower{client: tip, state: NewMonitorValue(SidecarConfigFollowerCatchingUp)})
 	reply, err := ask(&DaemonNetworkWaitingParams{DaemonRecoveryScope: mine})
 	if err != nil || reply.State != string(SidecarWaitUnknown) || reply.SidecarId != "" || reply.SafetyNumber != "" {
 		t.Fatalf("before the log was read: %+v, %v", reply, err)

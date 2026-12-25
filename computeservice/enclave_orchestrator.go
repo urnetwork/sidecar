@@ -92,6 +92,9 @@ type EnclaveChainStop interface {
 type EnclaveLaunchRequest struct {
 	// Derived solely from a verified start, independent of the month reserve choice.
 	keeperRestart bool
+	// The launch of an agent-only network, which has nobody to approve one: its agent's call is the approval
+	// (DESIGN-MCP.md §51.6). Set by McpEnclaveBroker alone, once it knows the network for one.
+	agentOnly bool
 	// An authenticated route can narrow admission again after a wait.
 	recheck             func(context.Context) error
 	NetworkId           sidecar.Id

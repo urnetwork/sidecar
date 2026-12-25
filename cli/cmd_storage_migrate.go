@@ -230,6 +230,9 @@ func (self *urStorageWizard) sendOrAsk(ctx context.Context, method string, param
 	if err := self.cli.callDaemonUnlocking(ctx, method, params, reply); err != nil {
 		return nil, err
 	}
+	if reply.Refusal != nil && 0 < len(reply.TurnOn) {
+		return nil, &urStorageTurnOnError{devices: reply.TurnOn, cause: urStorageRefusalError(reply.Refusal)}
+	}
 	if reply.Refusal != nil && 0 < len(reply.Left) && ask != nil {
 		next, err := ask(reply.Left)
 		if err != nil {

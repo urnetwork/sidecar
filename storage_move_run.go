@@ -150,6 +150,7 @@ type StorageMoveSessionError struct {
 	Count int
 }
 
+// See error.
 func (self *StorageMoveSessionError) Error() string {
 	return "storage: a session still runs on this device"
 }
@@ -160,6 +161,7 @@ type StorageMoveRemovedDeviceError struct {
 	Name     string
 }
 
+// See error.
 func (self *StorageMoveRemovedDeviceError) Error() string {
 	return "storage: a device that was removed here still stands in the network's list"
 }
@@ -206,7 +208,7 @@ type StorageTeamLook struct {
 
 // The move itself, by the engine of the store that this device holds, which owns the record. Each call ends soon after
 // ctx does, wherever it is, and can be made again. What a person's act signs (Agree, ApproveSecondStorage,
-// AnswerRemovedDevice, GoOnWithout) is signed under the ctx that it gets, which has their presence check where the log asks
+// AnswerRemovedDevice) is signed under the ctx that it gets, which has their presence check where the log asks
 // for one (withStorageMoveCheck).
 type StorageTeamMover interface {
 	// What this device would move: nil where it holds no storage of the network's own. It writes nothing, and asks our
@@ -237,13 +239,10 @@ type StorageTeamMover interface {
 	PauseSession(ctx context.Context, migrationId Id) error
 	// The devices whose storage has still to come, as the log says, this one not among them. It asks nobody.
 	Others(ctx context.Context) ([]StorageTeamDevice, error)
-	// Goes on without the device that did the moving (owner decision 1292), signed by this one. A *StorageMoveLeftError
-	// names what can't be kept, and nothing is given up: it goes on once a yes names all of that in leave.
-	GoOnWithout(ctx context.Context, migrationId Id, leave []Id) error
 }
 
-// Makes a Sidecar's mover: the engine's file sets it. Nil on a build whose engine makes no such move, where what would
-// move is refused.
+// Makes a Sidecar's mover: storage_upgrade.go sets it. Nil in ur.io's page, whose program opens no store: nothing moves from
+// there, and our servers say which device moves what.
 var newStorageTeamMover func(sidecar *Sidecar) StorageTeamMover
 
 // What the runner knows of a move beside its record.
@@ -294,7 +293,13 @@ const (
 // One Sidecar's moves to a Team's storage. Safe for concurrent use.
 type StorageMoves struct {
 	sidecar *Sidecar
-	mover   StorageTeamMover
+	// nil in ur.io's page
+	mover StorageTeamMover
+	// Goes on without the device that did the moving (storage_upgrade_without.go), in every program. A *StorageMoveLeftError
+	// names what can't be kept, and nothing is given up: it goes on once a yes names all of that in leave. A
+	// *StorageMoveHoldersError names the devices that have to be on before it can say what can't be. Signed as the mover's
+	// acts are.
+	goOnWithout func(ctx context.Context, migrationId Id, leave []Id) error
 	// The seams that a test replaces.
 	served  func(ctx context.Context) (*StorageServedMoves, error)
 	report  func(ctx context.Context, report *StorageMoveReport) error
@@ -335,9 +340,8 @@ type storageMoveJob struct {
 	reportedAt time.Time
 }
 
-// This build moves what it stores where its engine does.
 func init() {
-	storageMovesToHosted = func() bool { return newStorageTeamMover != nil }
+	storageMovesToHosted = true
 }
 
 // ctx for what a person's act signs: where the log asks for their presence key, check answers, and each statement asks it.
@@ -366,8 +370,10 @@ type storageMoveDoor struct {
 	closed     atomic.Bool
 }
 
+// The context's key for a move's door.
 type storageMoveDoorKey struct{}
 
+// A context whose calls go through the door.
 func withStorageMoveDoor(ctx context.Context, door *storageMoveDoor) context.Context {
 	return context.WithValue(ctx, storageMoveDoorKey{}, door)
 }
@@ -398,7 +404,8 @@ func (self *Sidecar) StorageMoves() *StorageMoves {
 		return moves
 	}
 	moves := &StorageMoves{
-		sidecar: self,
+		sidecar:     self,
+		goOnWithout: (&storageMoveWithout{sidecar: self}).goOnWithout,
 		served: func(ctx context.Context) (*StorageServedMoves, error) {
 			if api := self.computeApi(); api != nil {
 				return api.StorageMoves(ctx)
@@ -908,6 +915,7 @@ func (self *StorageMoves) PauseSession(ctx context.Context, migrationId Id, orig
 	})
 }
 
+// Gives the person's answer to the mover, goes on, and reads the move again.
 func (self *StorageMoves) answer(migrationId Id, origin SidecarActOrigin, act func(mover StorageTeamMover) error) (*SidecarMigration, error) {
 	engine, err := self.engineFor(origin)
 	if err != nil {
@@ -929,10 +937,7 @@ func (self *StorageMoves) GoOnWithout(ctx context.Context, migrationId Id, origi
 	if err := storageMigrateConfirmed(origin); err != nil {
 		return err
 	}
-	if self.mover == nil {
-		return ErrStorageMigrationIncomplete
-	}
-	if err := self.mover.GoOnWithout(withStorageMoveCheck(ctx, check), migrationId, leave); err != nil {
+	if err := self.goOnWithout(withStorageMoveCheck(ctx, check), migrationId, leave); err != nil {
 		return err
 	}
 	// our servers say it otherwise now

@@ -586,6 +586,14 @@ func (self *urStorageWizard) moveElsewhere(ctx context.Context, migration *sidec
 		self.cli.printf("no folder was given up; the move waits for %s\n", device)
 		return nil
 	}
+	if turnOn := (*urStorageTurnOnError)(nil); errors.As(err, &turnOn) {
+		self.cli.printf("Another computer of your network may still be able to read what %s brought. Turn these on first, leave them on for a few minutes, and then run this again:\n", device)
+		for _, holder := range turnOn.devices {
+			self.cli.printf("  %s\n", urStorageTurnOnWords(holder))
+		}
+		self.cli.printf("Remove any that won't come back from your network. No folder was given up.\n")
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -594,6 +602,34 @@ func (self *urStorageWizard) moveElsewhere(ctx context.Context, migration *sidec
 		self.printMove(answered)
 	}
 	return nil
+}
+
+// The refusal of a yes that has to wait for computers to be on.
+type urStorageTurnOnError struct {
+	devices []*sidecar.DaemonStorageTurnOn
+	cause   error
+}
+
+func (self *urStorageTurnOnError) Error() string {
+	return self.cause.Error()
+}
+
+func (self *urStorageTurnOnError) Unwrap() error {
+	return self.cause
+}
+
+func urStorageTurnOnWords(device *sidecar.DaemonStorageTurnOn) string {
+	name := urLastingDevice(device.Name, nil)
+	if name == "" {
+		name = "a device without a name"
+	}
+	if device.Phone {
+		name += " (phone)"
+	}
+	if device.HeardAtMs != 0 {
+		name += ", last online " + urLastingTime(device.HeardAtMs)
+	}
+	return name
 }
 
 // The lines ur storage status adds for each move to URnetwork that has begun. Without an answer it has none: the state

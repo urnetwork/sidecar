@@ -76,6 +76,7 @@ func (self *goAppWriter) goApp() []byte {
 	return sum[:goAppDelegationIdByteCount]
 }
 
+// Where the vault has the writer of an app's tag.
 func goAppWriterPath(tagId Id) string {
 	return goAppVaultWriterDirectory + "/" + tagId.String()
 }

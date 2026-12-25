@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -37,57 +38,56 @@ func TestDaemonAsksForTheUnlockOfAMove(t *testing.T) {
 		{name: "going on without", method: DaemonMethodStorageGoOnWithout, act: "go_on_without"},
 		{name: "going on without where nothing can ask", method: DaemonMethodStorageGoOnWithout, answer: refuses(PersonUnlockNoAgent), code: StorageRefusalNoUnlock},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			moves, mover, _ := newTestStorageMoves(t, nil)
-			daemon := newDispatchTestDaemon(t)
-			unlock := &testRecoveryUnlock{}
-			unlock.setAnswer(test.answer)
-			daemon.SetPersonUnlock(unlock)
-			methods := daemonStorageMigrateMethodsByName(daemon)
+		t.Log(test.name)
+		moves, mover, _ := newTestStorageMoves(t, nil)
+		daemon := newDispatchTestDaemon(t)
+		unlock := &testRecoveryUnlock{}
+		unlock.setAnswer(test.answer)
+		daemon.SetPersonUnlock(unlock)
+		methods := daemonStorageMigrateMethodsByName(daemon)
 
-			migrationId, purpose := NewId(), PersonUnlockStorageMove
-			var params any = &DaemonStorageMigrationParams{}
-			switch test.method {
-			case DaemonMethodStorageMigrate:
-				mover.look = &StorageTeamLook{LetIn: test.letIn}
-				look, err := moves.Look(t.Context())
-				if err != nil {
-					t.Fatal(err)
-				}
-				params = &DaemonStorageMigrateParams{Migration: look.MigrationId.String(), Destination: DaemonStorageDestinationHosted}
-			case DaemonMethodStorageApproveSecond:
-				part := testStorageMove(StorageMoveStageAsk)
-				if err := mover.engine.save(part); err != nil {
-					t.Fatal(err)
-				}
-				params = &DaemonStorageApproveSecondParams{Migration: part.MigrationId.String()}
-			case DaemonMethodStorageGoOnWithout:
-				params, purpose = &DaemonStorageMigrationParams{Migration: migrationId.String()}, PersonUnlockStorageMoveWithout
-			}
-			raw, err := json.Marshal(params)
+		migrationId, purpose := NewId(), PersonUnlockStorageMove
+		var params any = &DaemonStorageMigrationParams{}
+		switch test.method {
+		case DaemonMethodStorageMigrate:
+			mover.look = &StorageTeamLook{LetIn: test.letIn}
+			look, err := moves.Look(t.Context())
 			if err != nil {
 				t.Fatal(err)
 			}
-			result, err := methods[test.method].Handler(t.Context(), &DaemonCall{
-				daemon: daemon, Hello: &DaemonHello{Mode: DaemonModeControl}, Params: raw, Sidecar: moves.sidecar, NetworkId: testNetworkId, Confirmed: true,
-			})
-			if err != nil {
+			params = &DaemonStorageMigrateParams{Migration: look.MigrationId.String(), Destination: DaemonStorageDestinationHosted}
+		case DaemonMethodStorageApproveSecond:
+			part := testStorageMove(StorageMoveStageAsk)
+			if err := mover.engine.save(part); err != nil {
 				t.Fatal(err)
 			}
-			code, acts := "", []string{}
-			if refusal := result.(*DaemonStorageMigrateReply).Refusal; refusal != nil {
-				code = refusal.Code
-			}
-			if test.act != "" {
-				acts = append(acts, test.act)
-			}
-			if taken := mover.actsTaken(); code != test.code || !slices.Equal(taken, acts) {
-				t.Errorf("acts %v, refused as %q", taken, code)
-			}
-			if prompts := unlock.shown(); len(prompts) != 1 || prompts[0].Purpose != purpose {
-				t.Errorf("the prompts %+v", prompts)
-			}
+			params = &DaemonStorageApproveSecondParams{Migration: part.MigrationId.String()}
+		case DaemonMethodStorageGoOnWithout:
+			params, purpose = &DaemonStorageMigrationParams{Migration: migrationId.String()}, PersonUnlockStorageMoveWithout
+		}
+		raw, err := json.Marshal(params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := methods[test.method].Handler(t.Context(), &DaemonCall{
+			daemon: daemon, Hello: &DaemonHello{Mode: DaemonModeControl}, Params: raw, Sidecar: moves.sidecar, NetworkId: testNetworkId, Confirmed: true,
 		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		code, acts := "", []string{}
+		if refusal := result.(*DaemonStorageMigrateReply).Refusal; refusal != nil {
+			code = refusal.Code
+		}
+		if test.act != "" {
+			acts = append(acts, test.act)
+		}
+		if taken := mover.actsTaken(); code != test.code || !slices.Equal(taken, acts) {
+			t.Errorf("acts %v, refused as %q", taken, code)
+		}
+		if prompts := unlock.shown(); len(prompts) != 1 || prompts[0].Purpose != purpose {
+			t.Errorf("the prompts %+v", prompts)
+		}
 	}
 }
 
@@ -150,11 +150,19 @@ func TestDaemonNamesWhatGoingOnWithoutADeviceGivesUp(t *testing.T) {
 			t.Fatal(err)
 		}
 		reply := result.(*DaemonStorageMigrateReply)
+		prompts := unlock.shown()
 		if goesOn {
 			if reply.Refusal != nil || len(reply.Left) != 0 {
 				t.Fatalf("the second yes: %+v", reply.Refusal)
 			}
+			// without a log to read, both count as this person's
+			if asked := prompts[len(prompts)-1]; len(prompts) != 2 || asked.Purpose != PersonUnlockStorageMoveLeave || asked.FolderCount != 2 || asked.ClosedCount != 0 || !strings.Contains(asked.Words(), "put 2 folders in the trash") {
+				t.Fatalf("the second yes was asked as %+v", asked)
+			}
 			continue
+		}
+		if len(prompts) != 1 || prompts[0].Purpose != PersonUnlockStorageMoveWithout {
+			t.Fatalf("the first yes was asked as %+v", prompts)
 		}
 		if reply.Refusal == nil || len(reply.Left) != 2 || *reply.Left[0] != (DaemonStorageLeft{RepoId: closed}) || *reply.Left[1] != (DaemonStorageLeft{RepoId: keyless, Keyless: true}) {
 			t.Fatalf("the first yes: %+v, left %+v", reply.Refusal, reply.Left)
@@ -162,5 +170,30 @@ func TestDaemonNamesWhatGoingOnWithoutADeviceGivesUp(t *testing.T) {
 		for _, left := range reply.Left {
 			params.Leave = append(params.Leave, left.RepoId)
 		}
+	}
+}
+
+// Where another computer may have the keys, the refusal names the computers that have to be on, and no folder to give up.
+func TestDaemonNamesTheComputersToTurnOnFirst(t *testing.T) {
+	moves, mover, _ := newTestStorageMoves(t, nil)
+	mover.holders = &StorageMoveHoldersError{RepoIds: []Id{NewId()}, Devices: []*StorageServedDevice{{DeviceName: "nas", HeardAtMs: 7}, {DeviceName: "phone", Phone: true}}}
+	daemon := newDispatchTestDaemon(t)
+	unlock := &testRecoveryUnlock{}
+	unlock.setAnswer(nil)
+	daemon.SetPersonUnlock(unlock)
+	raw, err := json.Marshal(&DaemonStorageGoOnWithoutParams{Migration: NewId().String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := daemonStorageMigrateMethodsByName(daemon)[DaemonMethodStorageGoOnWithout].Handler(t.Context(), &DaemonCall{
+		daemon: daemon, Hello: &DaemonHello{Mode: DaemonModeControl}, Params: raw, Sidecar: moves.sidecar, NetworkId: testNetworkId, Confirmed: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply := result.(*DaemonStorageMigrateReply)
+	if reply.Refusal == nil || reply.Refusal.Code != StorageRefusalRefused || len(reply.Left) != 0 || len(reply.TurnOn) != 2 ||
+		*reply.TurnOn[0] != (DaemonStorageTurnOn{Name: "nas", HeardAtMs: 7}) || *reply.TurnOn[1] != (DaemonStorageTurnOn{Name: "phone", Phone: true}) {
+		t.Fatalf("%+v, %+v", reply.Refusal, reply.TurnOn)
 	}
 }

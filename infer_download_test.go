@@ -98,6 +98,8 @@ func newTestInferDownloadWorld(t *testing.T, byteCount int64, chunkByteCount int
 	t.Helper()
 	settings := DefaultInferSettings()
 	settings.ModelChunkMinByteCount = 1
+	// the release's chunks are of its settings' size, by which a listing counts what is done
+	settings.ModelChunkByteCount = chunkByteCount
 	settings.ModelFetchRetryInterval = 0
 	settings.ModelRetryAfterMaxDuration = 0
 	content := testInferModelIndexContent(byteCount)

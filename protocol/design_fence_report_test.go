@@ -388,7 +388,7 @@ func TestComputeDifferencesAreReportedAndTheRestFail(t *testing.T) {
 		},
 		{
 			name: "the network residency field renumbered",
-			want: "AclComputeRows.residency is 11, and its fence writes 10", mutate: renumber("protocol/acl.proto", "AclComputeRows", "residency", 11),
+			want: "AclComputeRows.residency is 12, and its fence writes 10", mutate: renumber("protocol/acl.proto", "AclComputeRows", "residency", 12),
 		},
 		{
 			name: "a field added to the catalog model", compute: true,

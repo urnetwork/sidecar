@@ -88,6 +88,7 @@ func configLogSuiteCases() []configLogSuiteCase {
 		{name: "a timeout with another entry there is a loss, and the statement lands next", run: caseConfigLogTimeoutLoss},
 		{name: "a statement refused at the tip answers 403 with the tip and writes nothing", run: caseConfigLogRefused},
 		{name: "a base lands, one signed at an old tip answers 409, and a stale compile 403", run: caseConfigLogBases},
+		{name: "a base signed past what an api instance has read lands there", run: caseConfigLogBaseAhead},
 		{name: "a base whose config pushes do not walk to its head answers 403 and writes nothing", run: caseConfigLogDescent},
 		{name: "two genesis race base 1 and one wins", run: caseConfigLogGenesisRace},
 		{name: "a base 1 whose genesis step failed finishes on its retry", run: caseConfigLogGenesisRetry},
@@ -788,6 +789,29 @@ func caseConfigLogRefused(env *configLogSuiteEnv) error {
 		return fmt.Errorf("a refused statement was written: %v", err)
 	}
 	return nil
+}
+
+// Its writer read the log at one instance and posts the base to another, which last looked two entries before.
+func caseConfigLogBaseAhead(env *configLogSuiteEnv) error {
+	first, second := env.sequencer(), env.sequencer()
+	if err := env.start(first); err != nil {
+		return err
+	}
+	for _, sequencer := range []ConfigLogSequencer{second, first, first} {
+		if _, err := env.post(sequencer, env.memberAdmit()); err != nil {
+			return err
+		}
+	}
+	rows, err := env.foldRows(4)
+	if err != nil {
+		return err
+	}
+	signedHeader := env.base(env.owner, env.tip, rows, 4, 2)
+	pin, err := second.AppendBase(env.ctx, env.networkId, signedHeader, rows, nil, env.configRepo.pushes(1, 2))
+	if err != nil {
+		return fmt.Errorf("a base two entries ahead: %w", err)
+	}
+	return env.checkEntry(pin, bridge.AuthEntryKindBase, signedHeader)
 }
 
 func caseConfigLogBases(env *configLogSuiteEnv) error {

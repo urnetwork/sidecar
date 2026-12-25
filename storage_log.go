@@ -707,6 +707,22 @@ func (self *ConfigSequencer) catchUp(ctx context.Context, network *configSequenc
 	return nil
 }
 
+// Handles a base the verifier refused at the cached tip while its header names
+// a position past the next one: its writer read entries that another sequencer
+// over this store appended. Where the store holds them they are applied and the
+// append judges again (true). Anything else leaves the refusal standing (false).
+func (self *ConfigSequencer) followBase(ctx context.Context, network *configSequencerNetwork, signedHeader []byte) (bool, error) {
+	tip := network.log.Pin()
+	header, err := configBaseHeader(signedHeader)
+	if err != nil || header.GetVersion() <= tip.GetVersion()+1 {
+		return false, nil
+	}
+	if err := self.catchUp(ctx, network); err != nil {
+		return false, configSequencerUnavailable(tip, err)
+	}
+	return tip.GetVersion() < network.log.Pin().GetVersion(), nil
+}
+
 // Runs visit on the network's verifier, caught up to the store, under the
 // network's gate. The log is nil for a network that has none yet and is
 // borrowed for the call: visit must not keep it, nor call the sequencer for
@@ -863,6 +879,15 @@ func (self *ConfigSequencer) append(ctx context.Context, id Id, request configSe
 		if err != nil {
 			if request.kind == bridge.AuthEntryKindStatement && (errors.Is(err, ErrConfigReplay) || errors.Is(err, ErrConfigSigner)) {
 				progressed, followErr := self.followStatementPin(ctx, network, request.body, timeMs)
+				if followErr != nil {
+					return nil, followErr
+				}
+				if progressed {
+					continue
+				}
+			}
+			if request.kind == bridge.AuthEntryKindBase && errors.Is(err, ErrConfigTipMoved) {
+				progressed, followErr := self.followBase(ctx, network, request.body)
 				if followErr != nil {
 					return nil, followErr
 				}

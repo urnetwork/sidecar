@@ -553,6 +553,7 @@ func (self *TeamAccessView) openOwnRoles() {
 	self.roles = slices.Insert(self.roles, len(teamAccessBuiltInRoles), own...)
 }
 
+// The key under which a role's own access is listed.
 func teamAccessOwnRoleKey(roleId Id) string {
 	return "role:" + roleId.String()
 }

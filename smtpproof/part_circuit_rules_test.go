@@ -37,8 +37,18 @@ func TestPartCircuitRefusesWhatTheRelationRefuses(t *testing.T) {
 			t.Errorf("%s: Z2: accepted", leg.name)
 		}
 
-		// Z2 and Z1's substituted key: another key does not open the record to the literal
+		// Z2 and Z1's substituted key. Part 1's circuit makes the keys from the secret and reads no key of the
+		// witness, so there another secret; a later part's keys are the ones that C holds
 		statement, witness = capture.part(t, 1)
+		if statement.session.version == tlsVersion13 {
+			witness.handshakeSecret[0] ^= 1
+		} else {
+			witness.masterSecret[0] ^= 1
+		}
+		if err := testPartSolved(statement, witness); err == nil {
+			t.Errorf("%s: a substituted secret: accepted", leg.name)
+		}
+		statement, witness = capture.part(t, 2)
 		witness.clientKey[0] ^= 1
 		if err := testPartSolved(statement, witness); err == nil {
 			t.Errorf("%s: a substituted key: accepted", leg.name)

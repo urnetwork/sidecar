@@ -30,7 +30,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"slices"
 	"strings"
 )
@@ -330,7 +329,7 @@ func (self *GitRepository) checkoutTwoWay(ctx context.Context, target *EvsGitOid
 		}
 		if _, err := self.fileSystem.Lstat(path); err == nil {
 			return true, nil
-		} else if !errors.Is(err, fs.ErrNotExist) {
+		} else if !gitNothingStands(err) {
 			return false, err
 		}
 		return false, nil

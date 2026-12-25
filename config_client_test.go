@@ -219,7 +219,7 @@ func newTestConfigProjection(net *testConfigNet) *testConfigProjection {
 func (self *testConfigProjection) publish(net *testConfigNet) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.entries = append([][]byte(nil), net.entries...)
+	self.signedGenesis, self.entries = net.signedGenesis, append([][]byte(nil), net.entries...)
 	self.rows = map[[sha256.Size]byte][]byte{}
 	for rowsSha256, rows := range net.source.rows {
 		self.rows[rowsSha256] = rows

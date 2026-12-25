@@ -457,11 +457,11 @@ func TestChutesAdapterRefusesAnAnswerThatFailsItsIntegrity(t *testing.T) {
 	}
 }
 
-// A policy that pins another envelope format for Chutes, its streamed form included, which this build does not seal,
-// refuses tee_unverified before anything leaves the device.
+// A policy that pins another envelope format for Chutes than the two this build seals refuses tee_unverified before
+// anything leaves the device.
 func TestChutesAdapterRefusesAnEnvelopeFormatThePolicyDoesNotPin(t *testing.T) {
 	world := newTestChutesAdapterWorld(t, &testChutesAdapterInstance{}, func(world *testTeePathWorld) {
-		world.provider(inferChutesProvider).transport.Envelope = "chutes-e2e-stream-v1"
+		world.provider(inferChutesProvider).transport.Envelope = "chutes-e2e-buffered-v2"
 	})
 	events, err := world.infer(t, inferChutesProvider)
 	testInferErrorOf(t, err, InferErrorTeeUnverified)

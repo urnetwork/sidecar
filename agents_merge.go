@@ -467,20 +467,24 @@ type agentsMergeAtHolder struct {
 	AgentsRepoAccess
 }
 
+// The same read, asked of the holder and not of what this device has cached.
 func (self *agentsMergeAtHolder) fresh(args *EvsReadArgs) *EvsReadArgs {
 	fresh := *args
 	fresh.Fresh = true
 	return &fresh
 }
 
+// See AgentsRepoAccess.
 func (self *agentsMergeAtHolder) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
 	return self.AgentsRepoAccess.History(ctx, self.fresh(args))
 }
 
+// See AgentsRepoAccess.
 func (self *agentsMergeAtHolder) ReadHead(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error) {
 	return self.AgentsRepoAccess.ReadHead(ctx, self.fresh(args), out)
 }
 
+// See AgentsRepoAccess. It doesn't wait for a holder that is away.
 func (self *agentsMergeAtHolder) List(ctx context.Context, args *EvsReadArgs) (*EvsListing, error) {
 	fresh := self.fresh(args)
 	fresh.NoWait = true

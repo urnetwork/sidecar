@@ -173,7 +173,7 @@ func TestIndexWriterRefusesIdentityLossAfterView(t *testing.T) {
 	}
 	retireAtView := true
 	core := &Sidecar{
-		settings: DefaultSidecarSettings(),
+		settings: testDefaultSettings(),
 		log:      NewNoopLogger(),
 		clock: &testIndexWriterViewClock{
 			Clock: writer.test.clock,

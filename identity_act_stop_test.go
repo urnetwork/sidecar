@@ -44,7 +44,7 @@ func TestADeviceStoppedAtAForkSignsOnlyWhatTakesRightsAway(t *testing.T) {
 	held := world.caughtUp(client).Pin().GetVersion()
 	newAct := func(client *ConfigClient) *sidecarAct {
 		return &sidecarAct{
-			sidecar:   &Sidecar{settings: DefaultSidecarSettings(), clock: RealClock{}},
+			sidecar:   &Sidecar{settings: testDefaultSettings(), clock: RealClock{}},
 			authority: client.Authority(),
 			origin:    SidecarActConfirmed,
 			identity:  &SidecarIdentity{NetworkId: net.networkId, SidecarId: net.owner.sidecarId},

@@ -125,6 +125,9 @@ func (self *testProgramRunner) sheet() *sidecar.ProgramSchedules {
 			Ref: sidecar.StorageStoreRef{Mode: sidecar.StorageModeHosted}, MemberId: w.records.memberId, Rows: []*bridge.SidecarRow{row},
 		}}, nil
 	}, func(ctx context.Context, id sidecar.Id) ([]byte, error) {
+		if decided, ok := self.decided[id]; ok {
+			return bytes.Clone(decided), nil
+		}
 		if id != w.gate.approvalId || len(w.gate.presented) == 0 {
 			return nil, sidecar.ErrProgramStandingHistoryUnproved
 		}
@@ -300,6 +303,7 @@ func TestSchedulePausesWhenItsProgramChanged(t *testing.T) {
 	// what they allowed was the earlier version, so this one needs an approval of its own
 	w, sheet := r.world, r.sheet()
 	w.records.clock.Advance(time.Minute)
+	r.decided = map[sidecar.Id][]byte{w.gate.approvalId: w.gate.presented[0]}
 	w.gate.approvalId, w.gate.presented = sidecar.NewId(), nil
 	review, err := sheet.Review(t.Context(), w.program.Id, r.draft())
 	if err != nil || review.Narrows || review.Unchanged {

@@ -1313,7 +1313,7 @@ func (self *EvsGitReceiver) publishPrefix(ctx context.Context, refId Id, first *
 					if err != nil {
 						return err
 					}
-					advance, err := self.mount.ancestorOf(ctx, old, next)
+					advance, err := self.mount.baseReaches(ctx, old, next)
 					if err != nil {
 						return err
 					}
@@ -1341,7 +1341,7 @@ func (self *EvsGitReceiver) publishPrefix(ctx context.Context, refId Id, first *
 					if err != nil {
 						return err
 					}
-					forward, err := self.mount.ancestorOf(ctx, original, firstTip)
+					forward, err := self.mount.baseReaches(ctx, original, firstTip)
 					if err != nil {
 						return err
 					}

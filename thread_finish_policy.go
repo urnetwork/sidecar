@@ -72,6 +72,7 @@ func (self *harnessThreads) installWorkHost() {
 		self.work.approve = func(ctx context.Context, action *SidecarAction) error {
 			return host.sidecar.Authorize(ctx, action, nil)
 		}
+		self.work.unregister = host.sidecar.registerEffectLookup(SidecarActionThreadsFinish, threadFinishLookup, true)
 	}
 }
 

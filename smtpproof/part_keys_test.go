@@ -16,6 +16,9 @@ type testKeyMutation struct {
 }
 
 // Holds the key part of a real connection to its circuit, then each mutation of it to a refusal, by the relation too.
+// None is a key or an IV of the witness alone: this circuit makes them from the secret and reads none, so the statement
+// stays as true as it was. What a sidecar gains by another key beside a C or a record that fits it is held to a refusal
+// below (TestKeyPartBindsBothDirections), and so is each one that a later part reads (TestLaterPartOpensTheKeyPartsCommitment).
 func testKeyPartRefuses(t *testing.T, leg *testTlsLeg, mutations []testKeyMutation) {
 	t.Helper()
 	capture := testBdatCapture(t, leg)
@@ -39,10 +42,6 @@ func TestZ1CircuitDerivesARealConnectionsKeys(t *testing.T) {
 	for _, leg := range testTlsLegs()[:2] {
 		testKeyPartRefuses(t, leg, []testKeyMutation{
 			{name: "another HS", mutate: func(_ *partStatement, witness *partWitness) { witness.handshakeSecret[0] ^= 1 }},
-			{name: "a substituted client key", mutate: func(_ *partStatement, witness *partWitness) { witness.clientKey[0] ^= 1 }},
-			{name: "a substituted client iv", mutate: func(_ *partStatement, witness *partWitness) { witness.clientIv = testFlipFirst(witness.clientIv) }},
-			{name: "a substituted server key", mutate: func(_ *partStatement, witness *partWitness) { witness.serverKey = testFlipFirst(witness.serverKey) }},
-			{name: "a substituted server iv", mutate: func(_ *partStatement, witness *partWitness) { witness.serverIv = testFlipFirst(witness.serverIv) }},
 			{name: "another H_shts", mutate: func(statement *partStatement, _ *partWitness) {
 				statement.session.shtsHash = testFlipFirst(statement.session.shtsHash)
 			}},
@@ -60,8 +59,6 @@ func TestZ1CircuitIn12DerivesARealConnectionsKeys(t *testing.T) {
 	t.Parallel()
 	testKeyPartRefuses(t, testTlsLegs()[2], []testKeyMutation{
 		{name: "another master secret", mutate: func(_ *partStatement, witness *partWitness) { witness.masterSecret[0] ^= 1 }},
-		{name: "a substituted client key", mutate: func(_ *partStatement, witness *partWitness) { witness.clientKey[0] ^= 1 }},
-		{name: "a substituted server key", mutate: func(_ *partStatement, witness *partWitness) { witness.serverKey = testFlipFirst(witness.serverKey) }},
 		{name: "another client random", mutate: func(statement *partStatement, _ *partWitness) {
 			statement.session.clientRandom = testFlipFirst(statement.session.clientRandom)
 		}},
@@ -79,6 +76,12 @@ func TestZ1CircuitIn12DerivesARealConnectionsKeys(t *testing.T) {
 		{name: "another transcript", mutate: func(statement *partStatement, _ *partWitness) {
 			state := *statement.session.preFinishedState
 			state.chaining[0] ^= 1
+			// the relation hashes on from the marshaled form of the same state
+			marshaled, err := marshalSha256State(&state)
+			if err != nil {
+				t.Fatal(err)
+			}
+			state.marshal = marshaled
 			statement.session.preFinishedState = &state
 		}},
 	})

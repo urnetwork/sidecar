@@ -120,7 +120,9 @@ func TestUrConsoleKeepsTheNewerVersionLine(t *testing.T) {
 		after := frame.layout(size, "the transcript")
 		lines := len(urHarnessConsoleWrap(line, columns-1))
 		text := strings.Join(after.rows, "\n")
-		if joined := strings.Join(strings.Fields(text), " "); !strings.Contains(joined, line) || !strings.Contains(joined, "a passing hint") || !strings.Contains(joined, "> a draft") {
+		// the console wraps by cells, in a word too
+		joined := func(text string) string { return strings.Join(strings.Fields(text), "") }
+		if !strings.Contains(joined(text), joined(line)) || !strings.Contains(text, "a passing hint") || !strings.Contains(text, "> a draft") {
 			t.Errorf("%d columns:\n%s", columns, text)
 		}
 		if after.cursorRow != before.cursorRow || after.cursorColumn != before.cursorColumn || after.transcriptRows != before.transcriptRows-lines ||

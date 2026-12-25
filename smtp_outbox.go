@@ -315,6 +315,7 @@ func (self *SmtpOutboxRunner) Sending() bool {
 	return 0 < len(self.sending)
 }
 
+// Notes whether the mail of effectKey still has to go to somebody.
 func (self *SmtpOutboxRunner) setSending(effectKey []byte, sending bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
