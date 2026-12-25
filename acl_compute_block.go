@@ -569,7 +569,13 @@ func (self *aclPolicyReader) readComputeProviders(settings *AclComputeBlockSetti
 			return nil, self.refuse(aclPolicyRefusal("a list that names no provider"))
 		}
 	}
-	return names, self.checkComputeNames(named, settings.ProviderMaxCount)
+	if err := self.checkComputeNames(named, settings.ProviderMaxCount); err != nil {
+		return nil, err
+	}
+	if slices.Contains(named, AclComputeNoProviderKeys) {
+		return nil, self.refuse(aclPolicyRefusal("a name given twice"))
+	}
+	return names, nil
 }
 
 // One budget.
