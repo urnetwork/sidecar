@@ -290,6 +290,7 @@ func (self *evsQueue) asideOf(repoId Id, migrationId Id, genesisSha256 []byte) (
 			return nil, 0, err
 		}
 		self.keptCount.Add(1)
+		self.goesNoMoreWithLock(record.QueueId)
 	}
 	return paths, waited, nil
 }

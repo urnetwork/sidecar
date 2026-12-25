@@ -60,7 +60,7 @@ func (self *evsTestLeftPush) leave(t *testing.T) {
 // One pass, and how many pushes stay for good after it.
 func (self *evsTestLeftPush) take(t *testing.T) (taken bool, stays int, err error) {
 	t.Helper()
-	taken, err = self.queue.takeLeft(t.Context(), [32]byte{3}, func(context.Context, *evsQueueLeftRepo) error { return nil })
+	taken, err = self.queue.takeLeft(t.Context(), [32]byte{3}, evsQueueTestNoneGone, func(context.Context, *evsQueueLeftRepo) error { return nil })
 	records, _, leftErr := self.queue.leftBehind([32]byte{3})
 	if leftErr != nil {
 		t.Fatal(leftErr)
@@ -236,7 +236,7 @@ func TestEvsQueueOfALeftDeviceBringsOtherReposPastAWaitingBranch(t *testing.T) {
 	}
 
 	for range 2 {
-		taken, err := queue.takeLeft(t.Context(), [32]byte{3}, func(_ context.Context, repo *evsQueueLeftRepo) error {
+		taken, err := queue.takeLeft(t.Context(), [32]byte{3}, evsQueueTestNoneGone, func(_ context.Context, repo *evsQueueLeftRepo) error {
 			if repo.RepoId != waitingId {
 				// the world's one repo stands in for the island's
 				repo.IslandRepoId = writer.world.repoId

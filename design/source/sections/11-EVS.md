@@ -3525,9 +3525,11 @@ move      moving store to another indexer, or removing the store indexer, moves 
           mount has no bound while git says something new: it ends after GitCommandTimeout of silence, and each
           that ends so gives the next twice as long, up to GitFetchSilentMaxTimeout. Until a repo's branches are
           there its file changes wait, and storage.status and `ur status` name it with why: its branches are on
-          their way, git was silent for too long, the disk is full, or another failure. What stays goes to the
-          store left should that take the
-          device back. Until then storage.status counts it (left, apart from queued), `ur storage left` lists it by kind,
+          their way, git was silent for too long, the disk is full, or another failure. A repo that cannot be
+          made or written yet keeps no other's back either, and one the person deletes on the island before all of it
+          came is not made again: what had not come stays. What stays goes to the store left should that take the
+          device back. Until then storage.status counts it (left, apart from queued, which on an island counts what is
+          still on its way there), `ur storage left` lists it by kind,
           repo, name and time, and `ur storage left <dir>` writes it into a new folder, the files and messages as
           they are, the branches as a git bundle, the entries as the record's export writes them: the person's own
           act, for text leaves the sealed store. What no longer reads stops nothing else: the folder's index names it
@@ -4093,6 +4095,9 @@ last      once the store is in use at the keeper and the old one has given its r
 give up   any device that may name a store indexer names one: the removal ends as an ordinary move of the store. While
           the store's log is on its way it takes no statement, so the keeper's own naming is signed and waits, and the
           keeper sends it ahead of the last step, which waits for it
+          The removal goes on under its own naming alone, whose nonce it keeps before the post, so a stop right after it
+          takes no later naming of a person's for its own. A person who names a device drops what the same device still
+          has waiting of an older naming. A removal nobody has started goes with any naming made since it was asked for
 left      each other device begins a new island, with a directory, a Genesis and an anchor of its own, never one it had
           before. What it had signed in the store left stands there. That store's holder answers it one read, the log
           up to its own leave (GET /network/config/projection), so a device that was away learns why it is refused:
