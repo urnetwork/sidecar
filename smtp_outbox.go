@@ -14,9 +14,11 @@
 //	          sends (plan-SMTP-small-readings#10), so two hosts rarely collide; another takes over only once the
 //	          picked one has shown no progress in or/ for OutboxTakeoverTimeout, or none at all that long after
 //	          the entry's creation. A collision may send twice, which §22.7 allows
-//	cap       a domain the sender found too_large is left, as deferred with its bytes, to a consented host whose
-//	          recorded DATA cap fits, which takes it over by the same hash among the hosts that fit; too_large
-//	          stands only when none fits (§14.5)
+//	cap       a domain past the sending host's DATA cap is left, as deferred with its bytes, to a consented host whose
+//	          recorded DATA cap fits, which takes it over by the same hash among the hosts that fit, and nothing tells
+//	          the person of it; too_large, with its DSN, stands only when none fits (§14.5): none did as the send found
+//	          it, none records such a cap any more, or none sent it by the message's give-up time (§14.4's 5 days),
+//	          when the ordinary pick takes the entry again to end it
 //	end       an entry past its send_before_ms is never sent: an automatic unsubscribe reply waits 7 days for a host,
 //	          then its decision fails and removes it (D-BW-9), which a device back after them would else race
 //	hold      a SmtpStatus hint on topic mail holds the whole queue until its retry_after_ms (SmtpStatusHold)
@@ -338,6 +340,47 @@ func smtpCapDeferredByteCount(outcomes []*SmtpDomainOutcome) uint64 {
 	return byteCount
 }
 
+// The hosts of records whose recorded DATA cap fits byteCount, this one left out: its own cap is OwnCap's to say.
+func (self *SmtpOutboxRunner) otherFittingRecords(records map[Id]*SmtpProverRecord, byteCount uint64) map[Id]*SmtpProverRecord {
+	fitting := map[Id]*SmtpProverRecord{}
+	for sidecarId, record := range records {
+		if sidecarId != self.args.SidecarId && byteCount <= record.Measure.DataProofBytes {
+			fitting[sidecarId] = record
+		}
+	}
+	return fitting
+}
+
+// Whether the message is past its give-up time, from when a domain no host has sent ends whoever could still prove it.
+func (self *SmtpOutboxRunner) pastGiveUp(message *SmtpOutboundMessage, now time.Time) bool {
+	return !now.Before(NewSmtpRetryPolicy(self.settings).GiveUpTime(message.CreateTime))
+}
+
+// Since when the picked host has been silent on the entry: its last write of or/, or, where every domain left waits for
+// its own retry, the first of those retries, before which there is nothing to show. Counted from the write alone, a
+// second host would be due with the pick at each retry, and both would send at once.
+func smtpOutboxSilentSince(message *SmtpOutboundMessage, outcomes []*SmtpDomainOutcome) time.Time {
+	newest, firstRetryTime := message.CreateTime, time.Time{}
+	due := false
+	for _, outcome := range outcomes {
+		if outcome.UpdateTime.After(newest) {
+			newest = outcome.UpdateTime
+		}
+		switch outcome.Outcome {
+		case SmtpOutcomeQueued:
+			due = true
+		case SmtpOutcomeDeferred:
+			if retryTime := outcome.UpdateTime.Add(outcome.RetryAfter); firstRetryTime.IsZero() || retryTime.Before(firstRetryTime) {
+				firstRetryTime = retryTime
+			}
+		}
+	}
+	if !due && firstRetryTime.After(newest) {
+		return firstRetryTime
+	}
+	return newest
+}
+
 // Whether this host takes the entry now: the hash picks it among the hosts that fit the entry's needs, or the
 // pick has shown no progress for OutboxTakeoverTimeout.
 func (self *SmtpOutboxRunner) takes(message *SmtpOutboundMessage, outcomes []*SmtpDomainOutcome, records map[Id]*SmtpProverRecord, now time.Time) bool {
@@ -345,56 +388,35 @@ func (self *SmtpOutboxRunner) takes(message *SmtpOutboundMessage, outcomes []*Sm
 		return false
 	}
 	candidates := records
-	if needed := smtpCapDeferredByteCount(outcomes); needed != 0 {
+	if needed := smtpCapDeferredByteCount(outcomes); needed != 0 && !self.pastGiveUp(message, now) {
 		// a domain left for a host whose cap fits: the hash runs over those alone
-		candidates = map[Id]*SmtpProverRecord{}
-		for sidecarId, record := range records {
-			if needed <= record.Measure.DataProofBytes {
-				candidates[sidecarId] = record
+		fitting := self.otherFittingRecords(records, needed)
+		if self.args.OwnCap != nil && needed <= self.args.OwnCap() {
+			if own, ok := records[self.args.SidecarId]; ok {
+				fitting[self.args.SidecarId] = own
 			}
-		}
-		if self.args.OwnCap == nil || self.args.OwnCap() < needed {
+			candidates = fitting
+		} else if len(fitting) != 0 {
 			return false
 		}
+		// no host records a cap that fits any more, a device removed or measured anew: the ordinary pick takes the
+		// entry, whose send ends the domain as too_large
 	}
 	picked, ok := smtpRendezvousHost(message.EffectKey, candidates)
 	if !ok || picked == self.args.SidecarId {
 		// no host recorded p/ yet, or this one is the pick
 		return true
 	}
-	// the pick never started: another host takes over once the entry is that old
-	newest := message.CreateTime
-	for _, outcome := range outcomes {
-		if outcome.UpdateTime.After(newest) {
-			newest = outcome.UpdateTime
-		}
-	}
-	return !now.Before(newest.Add(self.settings.OutboxTakeoverTimeout))
+	// the pick never started: another host takes over once it has been silent that long
+	return !now.Before(smtpOutboxSilentSince(message, outcomes).Add(self.settings.OutboxTakeoverTimeout))
 }
 
-// Rewrites each too_large domain as deferred with its bytes when a consented host's recorded cap fits it, so that
-// host takes it over; too_large stands where none does.
-func (self *SmtpOutboxRunner) leaveTooLarge(ctx context.Context, message *SmtpOutboundMessage, result *SmtpSendResult, records map[Id]*SmtpProverRecord) error {
-	changed := false
-	for _, outcome := range result.Domains {
-		if outcome.Outcome != SmtpOutcomeTooLarge {
-			continue
-		}
-		for sidecarId, record := range records {
-			if sidecarId != self.args.SidecarId && outcome.ByteCount <= record.Measure.DataProofBytes {
-				outcome.Outcome = SmtpOutcomeDeferred
-				outcome.CapByteCount = 0
-				outcome.RetryAfter = 0
-				outcome.UpdateTime = self.clock.Now()
-				changed = true
-				break
-			}
-		}
+// The send's leavesTooLarge over records: whether a domain of byteCount, past this host's DATA cap, goes to another
+// host whose recorded cap fits it. Past the message's give-up time none is waited for, and too_large stands.
+func (self *SmtpOutboxRunner) leavesTooLarge(message *SmtpOutboundMessage, records map[Id]*SmtpProverRecord) func(byteCount uint64) bool {
+	return func(byteCount uint64) bool {
+		return !self.pastGiveUp(message, self.clock.Now()) && len(self.otherFittingRecords(records, byteCount)) != 0
 	}
-	if !changed {
-		return nil
-	}
-	return self.args.Mailbox.WriteOutcomes(ctx, message.EffectKey, result.Domains)
 }
 
 // The durable mailbox can bind an older receipt to this verified message in the same write that removes the entry.
@@ -540,10 +562,11 @@ func (self *SmtpOutboxRunner) passEntry(ctx context.Context, effectKey []byte, r
 			return !smtpOutcomesEnded(standing, domainCount) && self.takes(message, standing, records, now)
 		}}
 	}
-	result, err := self.args.Sender.sendClaimed(ctx, message, verified.signedBody, claim)
+	message.leavesTooLarge = self.leavesTooLarge(message, records)
+	_, err = self.args.Sender.sendClaimed(ctx, message, verified.signedBody, claim)
 	if err != nil && claim != nil && own && SmtpMailboxHolderAway(err) {
 		// the holder went away since the listing: this host's own entry goes as it does while the holder is away
-		result, err = self.args.Sender.sendClaimed(ctx, message, verified.signedBody, nil)
+		_, err = self.args.Sender.sendClaimed(ctx, message, verified.signedBody, nil)
 	}
 	if err != nil {
 		if self.log.V(1).Enabled() {
@@ -551,9 +574,6 @@ func (self *SmtpOutboxRunner) passEntry(ctx context.Context, effectKey []byte, r
 		}
 		pass.Left += 1
 		return nil
-	}
-	if err := self.leaveTooLarge(ctx, message, result, records); err != nil {
-		return err
 	}
 	pass.Sent += 1
 	return nil

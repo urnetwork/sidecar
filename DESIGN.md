@@ -4467,9 +4467,9 @@ fixture    the tags, operator-core's among them, served through GOPROXY=file:// 
 
 | OS | Artifacts and signing | Path |
 |---|---|---|
-| macOS | one `.pkg` and one `.tar.gz` per architecture, no universal binary, of a Developer ID bundle, `ur.app`, id `network.ur.cli`, with a provisioning profile and hardened runtime (D-CORE-12), claiming both app groups, `6BGU69Q742.group.network.ur` and `6BGU69Q742.group.com.bringyour.urnetwork`, so a direct-download app reaches the daemon's app-group socket; notarized and stapled (run.sh's notarize step) | `/usr/local/lib/ur/ur.app`, with `/usr/local/bin/ur` and `/usr/local/bin/git-remote-ur` as links to its executable |
+| macOS | one `.pkg` and one `.tar.gz` per architecture, no universal binary, of a Developer ID bundle, `ur.app`, id `network.ur.cli`, with a provisioning profile and hardened runtime (D-CORE-12), claiming both app groups, `6BGU69Q742.group.network.ur` and `6BGU69Q742.group.com.bringyour.urnetwork`, so a direct-download app reaches the daemon's app-group socket; notarized and stapled (run.sh's notarize step) | `/usr/local/lib/ur/ur.app`, with `/usr/local/bin/ur`, `/usr/local/bin/git-remote-ur` and `/usr/local/bin/git-credential-ur` as links to its executable |
 | Linux | `.deb`, `.rpm`, `.pkg.tar.zst` (nfpm) and `.tar.gz`, direct downloads through `install.sh`'s verified path, with no apt or yum repository, GPG key or repository host ([owner decision 213](#od-213)), which `ur update` updates (CO-105; DESIGN-COMPUTE.md §45) | `/usr/bin/ur` from a package; the script puts each release in `/usr/local/lib/ur/<version>/` and links `/usr/local/bin/ur` to it (DESIGN-COMPUTE.md §45.6) |
-| Windows | `.zip` holding `ur.exe`, a copied `git-remote-ur.exe`, `LICENSE` and a README naming the folder and the PATH step, with no `wintun.dll` ([owner decision 222](#od-222)); winget later; signtool SHA-256 with a timestamp (windows/app/SIGNING.md:17), the step failing when no signing thumbprint is set, unlike windows/app/build.ps1 | `%LOCALAPPDATA%\Programs\URnetwork\ur.exe` |
+| Windows | `.zip` holding `ur.exe`, `git-remote-ur.exe` and `git-credential-ur.exe` copied from it, `LICENSE` and a README naming the folder and the PATH step, with no `wintun.dll` ([owner decision 222](#od-222)); winget later; signtool SHA-256 with a timestamp (windows/app/SIGNING.md:17), the step failing when no signing thumbprint is set, unlike windows/app/build.ps1 | `%LOCALAPPDATA%\Programs\URnetwork\ur.exe` |
 
 - **`git-remote-ur`** ships beside `ur` in every package as a link to the same binary, which dispatches on argv[0] (a copy in the Windows zip); git runs it for `ur://` URLs from PATH (gitremote-helpers(7); §11.11), so Windows users add the zip's directory to PATH. **`git-credential-ur`** ships the same way: a local credential helper that `ur mount add` and `ur mount share` configure (§11.11's binding). **`ur-engine`**, the local inference engine's helper, ships in each desktop package: on macOS inside `ur.app` with its own identifier, the hardened runtime, the App Sandbox and, for it alone, library validation off, holding no app group or keychain access; confined on Linux and Windows too (owner decisions [733](#od-733), [741](#od-741); DESIGN-COMPUTE.md §6.5).
 - **Artifacts.** `ur-<version>-<os>-<arch>.tar.gz` and `.pkg`, `ur_<version>_<arch>.deb`, `ur-<version>.<rpmarch>.rpm`, `ur-<version>-<pkgarch>.pkg.tar.zst` and `ur-<version>-windows-<arch>.zip`, following build/all/linux/README.md's spellings: 14 files for the six targets; each release's `SHA256SUMS` also lists the uninstall scripts, `uninstall.sh` and `uninstall.ps1` (Uninstall, below).
@@ -15075,12 +15075,16 @@ sweep     evacuation, resolving each committed push or seal record that lists ca
           runbook step that sets format2.purge to on, schedules EvsSweepTurnOnTaskRequest, a monitor row watching
           for observe's retained count staying flat while purge is on (owner decision 206), whose start reads the
           purge mode of the taskworker running it and, while that host reads anything but on, returns ErrSweepRetry
-          for server/task's backoff, queueing one scan per metadata cluster only once it reads on, so a turn-on
-          never finishes under observe having deleted nothing (owner decision 412); neither pass takes a version
-          that reads do not answer `collected` yet, a minute after the end of the minute that replaced it: such a
-          version stays for its readers in flight, and the pass runs once more, from the first of them to the same
-          end, when the last of them is past it; §22.8's testHookBarrier sites include the purge's hold/ reread and
-          evacuation's staged decision
+          for server/task's backoff, queueing one scan per metadata cluster only once it reads on, and each repo's
+          run waits the same way on the taskworker that takes it, so a turn-on never finishes under observe having
+          deleted nothing (owner decision 412); neither pass takes a version that reads do not answer `collected`
+          yet, a minute after the end of the minute that replaced it: such a version stays for its readers in
+          flight, and the pass runs once more, from the first of them to the same end, when the last of them is
+          past it; what another hold keeps gets that next pass too, when the last hold that keeps it ends, since
+          that hold's own pass starts 26 h before its placement and content replaced earlier would stay for good
+          (§21.9's overlap row); a hold/ that does not answer the sweep or a pass is a retry, never a hold, as is
+          an object there that no reader can read, for a pass; §22.8's testHookBarrier sites include the purge's
+          hold/ reread and evacuation's staged decision
 budget    the purge is P2 work that u pays for at admission (accounts, above); HDD DELETEs spend no NVMe budget,
           and a candidate slot's DELETE writes ~3.5 KiB a drive
 ```

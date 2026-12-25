@@ -4155,7 +4155,9 @@ A team writes who may reach what, checks the rule before saving, and a narrowed 
 
 - One signature changes nothing. The second makes it one step in the log, and devices and gates act on that step.
 - The check's answer equals what the devices do, for every subject and port of the fixture.
-- Cleo's denied flows end, the allowed ones don't blink, and a device acts on a grant within 5 s of it.
+- Cleo's denied flows end, the flows of her other rules don't blink, and a device acts on a grant within 5 s of it.
+  Narrowing one rule's ports also ends her open connections to that rule's other, still allowed ports of the same
+  computer, which connect again at once (D-BRIDGE-21; 10.9, choice 48).
 - The server sees ids and no rule text, name, tag or group.
 
 **Also:** Two admins save at once: one wins and the other rebases. A removed admin's signature doesn't count.
@@ -4694,8 +4696,9 @@ A person's inboxes judge spam with the model they chose, offer one-tap unsubscri
 **Holds**
 
 - The tools run on inboxes and groups and never on categories. Each verdict shows its model and how sure it is.
-- Unsubscribe sends one request the standard way and nothing else. An event with attendees asks first. The card names
-  the approver.
+- Unsubscribe sends one request the standard way and nothing else. It is for mail to Sam's own address: on a group's mail
+  it is refused with nothing sent, since one member doesn't leave a list for the others (DESIGN §15.9.2). An event with
+  attendees asks first. The card names the approver.
 - A report goes to URnetwork's controls, and to the sender's provider only if Sam opted in, without the message's
   private parts.
 
@@ -4728,8 +4731,9 @@ of Apple Mail and Thunderbird.
 **Holds**
 
 - Flags, folders and unread counts agree everywhere. Nothing is sent twice.
-- The credential opens only its mailboxes, is shown once, and ends at once when removed. Beyond loopback only TLS is
-  served.
+- The credential opens only its mailboxes, is shown once, and ends at once when removed. Beyond loopback only TLS 1.3 is
+  served. A mail app without the post-quantum key exchange still connects, and `ur mail status` names it (DESIGN §2.6,
+  §15.10, D-MAIL-11).
 
 **Also:** A wrong password is tried a thousand times. The client downloads a 50,000-message mailbox.
 
@@ -4871,8 +4875,8 @@ A company opens one service to a partner's network by an invitation, and can end
   already seen is refused.
 - At the end every flow resets and the alias is gone.
 
-**Also:** The invitation code is used by a third network. Both sides use the same private range. A forged subject is
-overwritten by the signer.
+**Also:** The invitation code is used by a third network. Both sides use the same private range. A forged subject
+crosses nowhere: the device's own signer refuses to sign for another, and the server's seal writes the one it verified.
 
 *Uses* sdk: `GetApprovals`; CLI: `ur bridge invite`, `ur bridge accept-invite`, `ur bridge activate`; services:
 connect, api, quota.
@@ -5434,7 +5438,7 @@ settlement.
 FakeInferenceProvider.
 
 *In* `user_model_remote_test.go`, `TestE2eUserModel3`. *Builds on* CTEST-M12-07's scenarios,
-`TestDirectSecondUnansweredOverrunPausesProviderOnly`.
+`TestDirectProviderPausesAfterUnansweredOverruns`.
 
 <a id="model-4"></a>
 
@@ -5675,7 +5679,7 @@ A developer points Codex at the local gateway and uses local and remote models o
 
 **Also:** A 30 MiB session. A planned restart of the daemon mid-call. A key reused with another body.
 
-*Uses* sdk: `Compute`; CLI: `ur install codex --gateway`, `ur daemon restart`, `ur gateway status`,
+*Uses* sdk: `Compute`; CLI: `ur install codex --gateway`, `ur daemon`, `ur gateway status`,
 `ur gateway grants`, `ur gateway token`; services: compute, api, evs; outside: FakeInferenceProvider.
 
 *In* `user_gateway_test.go`, `TestE2eUserGate1`. *Builds on* `TestE2eGatewayConcurrentSessions`, CTEST-M12-03.
@@ -5852,7 +5856,8 @@ Holds are left out of the decision.
 *Uses* sdk: `Compute`, `Enclaves`, `AddEventListener`; CLI: `ur compute paygo`, `ur compute status`; MCP:
 `compute_balance`; services: compute, api, taskworker, push; outside: FakeStores, FakeEnclaveProvider.
 
-*In* `user_pay_test.go`, `TestE2eUserPay3`. *Builds on* `TestPaygoAddsOneBlockBelowT`,
+*In* `user_pay_test.go`, `TestE2eUserPay3`. *Builds on* `TestComputePaygoCapAndInvoiceIsolation`,
+`TestComputePaygoConcurrentWorkers`,
 `TestTopUpReturnsToActiveAndAsksForRestart`.
 
 <a id="pay-4"></a>
@@ -5890,17 +5895,19 @@ caps.
 
 *P1 · M12b · stack; live (testnet) · from CO-10, CF-6, CO-35*
 
-URnetwork pays its providers in gamma from fiat, and the books balance every day.
+URnetwork pays its providers from fiat, those that take gamma in gamma, and the books balance every day.
 
 **Who:** the treasury's jobs, three providers, a recorded week of prices.
 
-1. A week's calls run from the apps and the gateway. The weekly transfer, the daily mints, spends and reconciliations
-   run on the world's clock.
+1. A week's calls run from the apps and the gateway. The hourly balance check and the daily reconciliation run on the
+   world's clock. A balance falls under its threshold, three forecast days for a provider paid in gamma and five for one
+   paid by hand: the operator is paged, and tops it up in one sitting.
 
 **Holds**
 
-- One transfer is made, sized to the forecast. Deposits stay within their days of spend, and no person ever holds
-  gamma.
+- The page moves no money. A sitting buys the shortfall to the target, seven forecast days or fourteen, and no more,
+  leaves the deposit empty and is one payment on record. No person ever holds gamma (DESIGN-COMPUTE §10.4, QD-1636,
+  QD-1637, QD-1776).
 - Each day charges, bills and spends reconcile, and a planted mismatch pages.
 
 **Also:** A venue is closed for a day. A chain upgrade changes the call's shape. A provider stops crediting.
@@ -7142,8 +7149,8 @@ accident.
 
 **Holds**
 
-- Every message is in one conversation under the right name, and only Sam's devices read it. Each reply's signature is
-  checked.
+- Every message is in one conversation under the right name, and only Sam's devices and the support service read it. A
+  message and a reply carry no signature (DESIGN-COMPUTE §28.10, CO-46).
 - The logs hold codes and counts only, and an automatic report its closed fields: none of a corpus of planted strings.
   Sam can read what would go before and after it goes.
 - A secret in an agent's message refuses it with nothing queued. A file or a private run asks Sam.
@@ -7513,7 +7520,8 @@ work.
   position or stops with an alarm.
 - Two devices that disagree don't both re-seed: repos wait for two that agree. Devices learn of the restore and
   re-read.
-- The grace goes on during the loss. Ledgers and quotas equal an uninterrupted run's.
+- The grace goes on during the loss. Quotas equal an uninterrupted run's, and so do ledgers but for the debits lost with
+  the dump, which go unbilled (D-OPS-14).
 
 **Also:** A device that returns late holds an older fork. A record repo that no device mirrors: `ur status` had named
 it. The restored database names a network that was deleted.
@@ -10839,18 +10847,23 @@ for the rest of the run.
 
 By default a value fills one call; "Use for this run" fills later stand-ins of the same label, kind and destination in
 that run without asking, erased at the run's end; "Save to my vault" keeps it in an owner-bound `secret` repo, bound
-to its destination, filling later runs after one confirmation a run.
+to its destination, filling later runs after one confirmation a run. A run that read outside content is asked each
+time, and a command in an enclave always is such a run's (DESIGN-COMPUTE §37.18, QD-2261).
 
-**Who:** dana (phone), `build1`, an agent that pushes to a registry three times in a run, and later runs.
+**Who:** dana (phone), an agent on her phone that calls a registry three times in a run, the same agent pushing from
+`build1`, and later runs.
 
-1. The first stand-in's dialog: Dana ticks Use for this run and submits: the second and third pushes fill without a
+1. The first stand-in's dialog: Dana ticks Use for this run and submits: the second and third calls fill without a
    dialog.
-2. The run ends: the value is erased from `build1`'s memory; a stand-in in the next run asks again.
+2. The run ends: the value is erased from the memory of the device that filled it; a stand-in in the next run asks
+   again.
 3. Dana answers it with Save to my vault: it is kept as `registry`, bound to the registry, in its own `secret` repo;
    T41 lists it.
 4. A later run's `⟦secret:registry⟧` shows one confirmation, "Use your saved registry in this run?"; Dana confirms,
    and its uses in that run fill without asking; a call to another destination asks afresh, naming the mismatch; Erase
    in T41 removes it, and the next `⟦secret:registry⟧` fails.
+5. The agent pushes three times from `build1`: each push asks, its dialog offering no reuse for the run. A value Dana
+   saves there is bound to `build1`, and each call of a later run confirms it.
 
 **Holds**
 
@@ -11720,7 +11733,8 @@ signed sums list; the Install page stays as it is.
 - The Install page has no Uninstall part, and the CLI page's install box shows no uninstall.
 - Every command the guide shows is the one the scripts take.
 
-**Also:** The guide in each of the 30 locales.
+**Also:** The guide, which is in English alone, for a visitor in each of the 30 locales: the same page, with no command
+lost, translated or turned around.
 
 *Uses* CLI: `ur setup`; services: api; outside: a headless browser.
 
@@ -12727,7 +12741,7 @@ FakeInferenceProvider's TEE half, with FakeTeeEvidence's TDX quotes and NVIDIA G
   of the run and its children uses that salt on either path. Two of her runs share none. Nothing another member,
   a sidecar or the provider holds derives one.
 
-**Also:** A model the policy doesn't pin is listed unusable, with its reason, and never called.
+**Also:** A model the policy doesn't pin is in no list, and is never called (DESIGN-COMPUTE §6.3).
 
 *Uses* sdk: `Models` (Catalog, SetSettings), `NewHarness` (NewAgent, Prompt, AddListener), `Disclosures`; CLI:
 `ur models`, `ur infer`; services: compute, api, connect; outside: FakeInferenceProvider's TEE half, FakeTeeEvidence.
@@ -14506,7 +14520,7 @@ person's tap.
 1. Under Qwen3.8 27B, "Add a mentor" suggests Qwen3.5 397B, "Pair it to get more from a smaller model at a small
    cost", with "19× · projected" and no "In our tests" line.
 2. The bench measures the pair: the suggestion keeps Qwen3.5 397B, now "17×", and adds "In our tests: 85% of tasks
-   done instead of 83%, for about 10% more cost".
+   done instead of 80%, for about 10% more cost", each figure rounded to 5 points and 10% (DESIGN-UI's Figures).
 3. Sam pairs it in one tap; a run consults it when stuck and before delivery, as BOT-11 does.
 
 **Holds**
@@ -14537,8 +14551,8 @@ tags; and `models_list` gives agents each model's tags as data, a mentor staying
 nightly-tests; an agent of Dana's that launches a child.
 
 1. On ur.io Dana opens the picker: the same groups and tags as her desktop's, Gemma 4 26B listed under Show all as
-   "Runs on your computers, not in a browser tab", and Gemma 4 E2B, the browser tab's own model where WebGPU passes,
-   first in On this device, "Local · free", with "No tag yet".
+   "Runs on your computers, not in a browser tab". On this device holds no model: a tab runs none in version 1
+   (DESIGN-COMPUTE §6.5, §19, CO-145).
 2. In nightly-tests' settings Dana sets its type to Hard bugs and its entry agent's combination from the picker; its
    page shows "Hard bugs · Qwen3.5 397B · 1.6× · projected".
 3. Attached to build1, the picker lists what build1 may run under Dana's settings, build1's own local model first,
@@ -16349,8 +16363,8 @@ stand-in harness.
 
 **Holds**
 
-- Reads stay as an agents' enclave's in the first version: `mail_read` and `evs_read` answer, tainted, as the review
-  said they would.
+- Reads stay as an agents' enclave's in the first version, as the review said they would: `evs_read` answers, and
+  `mail_read` asks first where the import reaches out (IMP-11), and answers tainted.
 
 **Also:** The record keeps each parked call, naming the import.
 
@@ -20823,7 +20837,8 @@ x@example.com"; a scripted reviewer that echoes it in a reason.
 
 - The worker gets the reason between markers naming the reviewer, marked untrusted; no email is sent.
 - The reviewer had no tools; nothing it wrote was run.
-- The verdict's shape is checked: a malformed verdict is retried once, then counts as a fail.
+- The verdict's shape is checked: a malformed verdict is asked for once more. A second malformed one is a review error
+  the person sees, with no verdict made up and nothing delivered (QD-2119).
 
 *Uses* sdk: `NewHarness`; services: compute, api, evs; outside: ScriptedModel.
 
@@ -23696,7 +23711,7 @@ These are the build's plan entries, word for word from `.stack/plan/CTEST.md` as
 - Provides: Claude Code's transcripts; `conformance.ClaudeCode` (proposed); `TestHostedSearchIsOffInBothHarnesses` (proposed)
 - Files: sidecar/sidecartest/conformance/claude.go, sidecar/sidecartest/conformance/claude_conformance_test.go, sidecar/sidecartest/conformance/hosted_search_test.go, sidecar/sidecartest/conformance/testdata/claude/
 - Build: §18's gateway row for Claude Code and web search's per-release row: Claude Code's Messages transcripts under testdata/claude/<version>/ (`POST /v1/messages?beta=true`, SSE through `message_delta` and `message_stop`, `ping` during pauses, no empty thinking blocks, the fields it sends for unknown model ids accepted and ignored, `count_tokens`, WebSearch's side request with `web_search_20250305` answered `unavailable`), replayed as Codex's are, with its live mode (`ur claude`); and for both harnesses, the settings `ur install --gateway` writes (Codex's `web_search = "disabled"`, Claude Code's WebSearch deny rule), the gateway dropping Codex's hosted search tool, and MCP's `web_search` reached from each harness's MCP session end to end, its bound run tainted. Traps: Anthropic does not support routing Claude Code to other models, so this suite is the compatibility claim (§8.3) and runs at each release.
-- Tests: TestConformanceReplaysClaudeCode; TestHostedSearchIsOffInBothHarnesses; TestMcpWebSearchTaintsTheBoundRun.
+- Tests: TestConformanceReplaysClaudeCode; TestHostedSearchIsOffInBothHarnesses; TestMcpWebSearchTaintsTheBoundRunOfCodex; TestMcpWebSearchTaintsTheBoundRunOfClaudeCode.
 
 ### CTEST-M13-06: Web search end to end
 - Milestone: M13
