@@ -910,7 +910,7 @@ func (self *RecordApprovals) requestPlaces(ctx context.Context, approvalId Id) (
 	}
 	authorId, hasAuthor := recordApprovalAuthor(self.writer.auth(), self.writer.sidecarId)
 	places := []*recordApprovalPlace{}
-	own := false
+	own, repeats := false, false
 	for _, logId := range logIds {
 		if err := self.reader.Sync(ctx, logId); err != nil {
 			return nil, err
@@ -920,7 +920,7 @@ func (self *RecordApprovals) requestPlaces(ctx context.Context, approvalId Id) (
 			// what an earlier log showed was another's
 			own, places = true, nil
 		}
-		if !ok && !own {
+		if !ok && !own && !repeats {
 			entry, request, ok = self.requestEntry(logId, approvalId)
 		}
 		if !ok {
@@ -929,7 +929,11 @@ func (self *RecordApprovals) requestPlaces(ctx context.Context, approvalId Id) (
 		places = append(places, &recordApprovalPlace{logId: logId, entry: entry})
 		if _, others := recordApprovalNames(request, authorId); hasAuthor && !others {
 			// the author's answer goes by the vault, and the team record only repeats it
-			break
+			if own {
+				break
+			}
+			// this is another's, and this device's own, where it asks an admin alone, stands in the team record only
+			repeats = true
 		}
 	}
 	switch {
