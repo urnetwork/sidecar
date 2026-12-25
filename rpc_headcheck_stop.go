@@ -130,7 +130,8 @@ type HeadStopStateEnv struct {
 	// Takes each head_alarm, on whatever goroutine raised it. It must not block, as
 	// SidecarEventFunction's rule says.
 	Alarm func(event SidecarEvent)
-	// Asks the transport for a HeadCheck round now: the revoker's retries. It must not block.
+	// Asks the transport for a HeadCheck round now: the revoker's retries, and a seal's where the rounds fell behind
+	// (SealAllowed). It must not block.
 	RequestRound func()
 }
 
@@ -187,6 +188,8 @@ type HeadStopState struct {
 	witnessPin  *bridge.AuthPin
 	// when each peer last answered an exchange, since this process started
 	peerIdSeenAt map[Id]time.Time
+	// when the last round began, zero for none since this process started, whose transport owes one at its start
+	roundAt time.Time
 	// when the unwitnessed clock started on a device never witnessed: this state's first start
 	unwitnessedSince   time.Time
 	unwitnessedAlarmed bool
@@ -256,14 +259,36 @@ func (self *HeadStopState) mine() *headCheckMine {
 // where new content is sealed, after GkmClient.EnsureWritable's commits and rotations, so one check
 // covers evs_ and record_ (KEYS-M2-22 and EVS1's push path add the call). Rotations, Removes and
 // revocations never call it: they only shrink exposure, and owner decision 129 has them never stop.
+//
+// The bound counts the time a device slept, and the rounds that find a witness run on a timer that does not. So a seal
+// asks for a round where the last one began a HeadCheckInterval ago by the wall clock, and where it is refused for want of
+// a witness: a laptop opened after days asleep seals again once a peer answers, not once it was awake for an hour. The
+// transport keeps such rounds HeadCheckTimeout apart.
 func (self *HeadStopState) SealAllowed(groupId Id) error {
 	testHookBarrier("rpc.seal_stop", groupId.String())
 	shared := self.env.SharedGroup(groupId)
 	bound := self.witnessBound()
 	now := self.env.Clock.Now()
 
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
+	stopErr, roundDue := func() (*HeadStopError, bool) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		stopErr := self.sealStopWithLock(groupId, shared, bound, now)
+		interval := self.env.Settings.HeadCheckInterval
+		behind := 0 < interval && !self.roundAt.IsZero() && interval <= headStopElapsed(self.roundAt, now)
+		return stopErr, behind || (stopErr != nil && stopErr.Cause == HeadStopUnwitnessed)
+	}()
+	if roundDue {
+		self.env.RequestRound()
+	}
+	if stopErr != nil {
+		return stopErr
+	}
+	return nil
+}
+
+// What stops new content in the group at now, nil for nothing (SealAllowed).
+func (self *HeadStopState) sealStopWithLock(groupId Id, shared bool, bound time.Duration, now time.Time) *HeadStopError {
 	for _, fork := range self.forks {
 		if (fork.fork.Kind == HeadForkAuth && shared) || (fork.fork.Kind != HeadForkAuth && fork.fork.GroupId == groupId) {
 			return &HeadStopError{Cause: HeadStopFork, GroupId: groupId, Since: fork.at}
@@ -435,6 +460,12 @@ func (self *HeadStopState) caughtUp(act headCheckAct, outcome HeadCheckCatchUp) 
 // Each HeadCheckInterval and at each start (headCheckRound), and drops the forks whose peer is now
 // revoked or parked.
 func (self *HeadStopState) round() headCheckStep {
+	now := self.env.Clock.Now()
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.roundAt = now
+	}()
 	step, _ := self.step(func(state headCheckState, mine *headCheckMine) (headCheckState, headCheckStep, error) {
 		next, step := headCheckRound(state, mine)
 		return next, step, nil
