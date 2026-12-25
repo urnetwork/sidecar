@@ -220,14 +220,19 @@ func sshSameOwner(first *SidecarIdentity, second *SidecarIdentity) bool {
 		bytes.Equal(first.ClientPublicKey, second.ClientPublicKey)
 }
 
+// This Sidecar's SSH settings, the defaults where it holds none.
+func (self *SshKeys) settings() *SshSettings {
+	if held := self.sidecar.settings; held != nil && held.Ssh != nil {
+		return held.Ssh
+	}
+	return DefaultSshSettings()
+}
+
 // Takes the enrollment for a moment. The check of a member's scope holds it that long too (member_team_scope.go), and
 // every link to another device makes one, so a check is waited out. What holds it longer, as an enrollment or a logout
 // does, refuses. locks are taken in their order, or none of them.
 func (self *SshKeys) lockEnrollment(locks ...*sync.Mutex) bool {
-	sidecar, settings := self.sidecar, DefaultSshSettings()
-	if held := sidecar.settings; held != nil && held.Ssh != nil {
-		settings = held.Ssh
-	}
+	sidecar, settings := self.sidecar, self.settings()
 	ctx := sidecar.ctx
 	if ctx == nil {
 		ctx = context.Background()
@@ -383,6 +388,10 @@ func (self *SshKeys) Register(ctx context.Context, origin SidecarActOrigin, chec
 
 // The same authority and presence requirements apply to a reviewed
 // key. When a review is supplied its original seed must still exist.
+//
+// Another device's entry, as the registration of that one's own key, may reach this device meanwhile, and until it is
+// followed the checks refuse. They wait for it, for a bounded time, and are made again under it. A person already asked
+// for their presence is not asked a second time, so a configuration that moved during the prompt refuses.
 func (self *SshKeys) register(ctx context.Context, origin SidecarActOrigin, check SidecarPresenceCheck, review *sshKeyReview) error {
 	if origin != SidecarActConfirmed {
 		return ErrSidecarActMode
@@ -405,29 +414,50 @@ func (self *SshKeys) register(ctx context.Context, origin SidecarActOrigin, chec
 	if !ok {
 		return ErrSidecarActNoAuthority
 	}
-	owner, _, err := self.owner()
+	var settled error
+	err := sshCheckFollowed(ctx, authority.client, self.settings(), func() error {
+		asked, err := self.registerFollowed(ctx, authority, origin, check, review)
+		if asked || !errors.Is(err, ErrSshDeviceKeyRefused) {
+			settled = err
+			return nil
+		}
+		return err
+	})
 	if err != nil {
 		return err
+	}
+	return settled
+}
+
+// One registration under the configuration this device follows now, and whether the person was asked for their presence.
+// Repeated after a refusal it signs nothing twice: a statement it filed is found registered, or still pending.
+func (self *SshKeys) registerFollowed(ctx context.Context, authority *ConfigAuthority, origin SidecarActOrigin,
+	check SidecarPresenceCheck, review *sshKeyReview,
+) (asked bool, err error) {
+	sidecar := self.sidecar
+	owner, _, err := self.owner()
+	if err != nil {
+		return false, err
 	}
 	state, row, err := self.registrationState(authority, owner)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return false, err
 	}
 	signer, err := self.readSigner(review == nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !owner.matches(signer.owner) || review != nil && !review.matches(signer, authority, state) {
-		return ErrSshDeviceKeyRefused
+		return asked, ErrSshDeviceKeyRefused
 	}
 	// One key id for this SSH client key. The log itself refuses a duplicate id.
 	keyIdBody := append([]byte("urnetwork-sidecar-v1/ssh-client-key\x00"), owner.identity.SidecarId[:]...)
 	keyId := sha256.Sum256(append(keyIdBody, signer.public...))
 	if key := state.RegisteredKey(keyId[:]); key != nil {
-		return self.checkRegisteredKey(ctx, authority, owner, keyId[:], signer.public)
+		return asked, self.checkRegisteredKey(ctx, authority, owner, keyId[:], signer.public)
 	}
 	// A KeyRegister needs an expiry. A client key lasts as long as its admission, with no separate expiry on a
 	// permanent admission. The key and the admission can both be revoked.
@@ -445,49 +475,50 @@ func (self *SshKeys) register(ctx context.Context, origin SidecarActOrigin, chec
 	}
 	pending, err := self.pendingRegistration(owner.identity, register)
 	if err != nil {
-		return err
+		return asked, err
 	}
 	var act *sidecarAct
 	if pending == nil {
 		act, err = sidecar.newAct(origin)
 		if err != nil {
-			return err
+			return asked, err
 		}
 		if act.authority != authority || !sshSameOwner(owner.identity, act.identity) || !proto.Equal(state.Pin(), act.at) {
-			return ErrSshDeviceKeyRefused
+			return asked, ErrSshDeviceKeyRefused
 		}
 		if err := act.Add(bridge.SignedType_SIGNED_KEY_REGISTER, register); err != nil {
-			return err
+			return asked, err
 		}
 		// Take the act's presence proof before excluding enrollment changes during signing and posting.
 		countersigned, presence, err := act.CountersignedBytes()
 		if err != nil {
-			return err
+			return asked, err
 		}
 		if presence {
 			if check == nil {
-				return ErrSidecarActPresence
+				return asked, ErrSidecarActPresence
 			}
+			asked = true
 			evidence, err := presenceCheckWithin(ctx, check)(countersigned)
 			if err != nil {
-				return fmt.Errorf("%w: %w", ErrSidecarActPresence, err)
+				return asked, fmt.Errorf("%w: %w", ErrSidecarActPresence, err)
 			}
 			if err := act.Countersign(evidence); err != nil {
-				return err
+				return asked, err
 			}
 		}
 	}
 	pin, err := self.postRegistration(ctx, authority, owner, state, act, pending, keyId[:], signer.public, review)
 	if err != nil {
-		return err
+		return asked, err
 	}
 	// A reply from api names a position. Only the follower's verified row makes the key usable.
 	if pin != nil && authority.client.Pin().GetVersion() < pin.GetVersion() {
 		if _, err := authority.client.WaitFor(ctx, pin.GetVersion()); err != nil {
-			return fmt.Errorf("%w: %w", ErrSidecarActPending, err)
+			return asked, fmt.Errorf("%w: %w", ErrSidecarActPending, err)
 		}
 	}
-	return self.checkRegisteredKey(ctx, authority, owner, keyId[:], signer.public)
+	return asked, self.checkRegisteredKey(ctx, authority, owner, keyId[:], signer.public)
 }
 
 // Posts one confirmed statement under its original enrollment. A retry only uses the already confirmed bytes.
