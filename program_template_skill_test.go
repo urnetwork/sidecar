@@ -264,6 +264,56 @@ func TestSko3PlacedNeverPasted(t *testing.T) {
 	}
 }
 
+// A repository whose two skill folders are one, by a link, holds a placed skill once.
+func TestSkillPlacedWhereOneFolderLinksToTheOther(t *testing.T) {
+	plan := testEvalSkillPlan(t, 12)
+	for _, link := range [][2]string{{".claude/skills", ".agents/skills"}, {".agents/skills", ".claude/skills"}} {
+		checkout := t.TempDir()
+		for name, content := range map[string]string{"widgets": "an older text", "verify": "---\nname: verify\n---\n\nVerify it.\n"} {
+			if err := os.MkdirAll(filepath.Join(checkout, link[1], name), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(checkout, link[1], name, "SKILL.md"), []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(checkout, link[0])), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join("..", link[1]), filepath.Join(checkout, link[0])); err != nil {
+			t.Fatal(err)
+		}
+		checkoutRoot, err := os.OpenRoot(checkout)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer checkoutRoot.Close()
+		homeRoot, err := os.OpenRoot(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer homeRoot.Close()
+		place := &skillPlace{checkout: checkoutRoot, home: homeRoot, fileByteCount: 1 << 20}
+		for _, text := range []string{testEvalSkillText, ""} {
+			placement := plan.placement(text)
+			if err := place.put(placement); err != nil {
+				t.Fatal(err)
+			}
+			reach, err := place.reach(placement)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reach.HistoryRemoved = true
+			if err := reach.check(placement, plan.arms[1:]); err != nil {
+				t.Errorf("%s as a link, an arm of %d bytes: %v, within reach %+v", link[0], len(text), err, reach.Folders)
+			}
+			if count := 1 + min(1, len(text)); len(reach.Folders) != count {
+				t.Errorf("%s as a link, an arm of %d bytes: %d folders within reach", link[0], len(text), len(reach.Folders))
+			}
+		}
+	}
+}
+
 // The practice runs of a skill's drafts, and the sources that give them.
 type testEvalPractice struct {
 	// By the number of a run, whether it passed, opened the skill and hit its limit.
@@ -337,16 +387,19 @@ func TestSko6DraftsSeeWhatFailed(t *testing.T) {
 	}{
 		"opened and failed": {func(int) SkillOpening { return SkillOpened }, []string{programEvalScopeAgents, programEvalScopeRepository}},
 		"never opened":      {func(int) SkillOpening { return SkillNotOpened }, []string{programEvalScopeDescription}},
-		// 9 of 27 opened it, and three of these failed
+		// 9 of 27 opened it, and five of these failed
 		"rarely opened": {func(run int) SkillOpening {
 			if run%3 == 0 {
 				return SkillOpened
 			}
 			return SkillNotOpened
 		}, []string{programEvalScopeDescription, programEvalScopeRepository}},
-		// no failure in a run that opened it
+		// no failure in a run that opened it, which 13 of the 26 known ones did
 		"opened and passed": {func(run int) SkillOpening {
-			if run%2 == 0 {
+			switch {
+			case run == 0:
+				return SkillOpeningNotKnown
+			case run%2 == 0:
 				return SkillNotOpened
 			}
 			return SkillOpened
@@ -406,8 +459,8 @@ func TestSko7CommandsRunFirst(t *testing.T) {
 	for i := range 36 {
 		tasks = append(tasks, ProgramEvalTask{Name: fmt.Sprintf("task-%02d", i), Module: fmt.Sprintf("module-%d", i), BaseCommit: "base"})
 	}
-	described := testEvalSkillDescribed("Anything about widgets: build, check or name one.")
-	long := testEvalSkillDescribed(strings.Repeat("widgets ", 60))
+	described := testEvalSkillDescribed("Anything about widgets, to build, check or name one.")
+	long := testEvalSkillDescribed(strings.Repeat("widgets.", 60))
 	for name, c := range map[string]struct {
 		answers  []ProgramEvalDraftAnswer
 		drafts   int
@@ -465,7 +518,8 @@ Check a kit with its own command.
 Never copy a kit's files.
 `
 
-// A library's plan over n tasks that use it.
+// A library's plan over n tasks that use it, some of whose practice tasks fail without a skill (testTeachPractice). The
+// tasks are drawn at random, so a draw without one is drawn again.
 func testTeachPlan(t *testing.T, n int) (*templateTeachPlan, error) {
 	t.Helper()
 	price := PickerClasses{Fresh: 1, Output: 1}
@@ -477,15 +531,25 @@ func testTeachPlan(t *testing.T, n int) (*templateTeachPlan, error) {
 		task := ProgramEvalTask{Name: fmt.Sprintf("task-%d", i), Module: fmt.Sprintf("module-%d", i), BaseCommit: fmt.Sprintf("base-%d", i)}
 		args.Examples = append(args.Examples, templateEvalExample{task: task, manual: i%2 == 0, merged: true, failedBefore: true, passedAfter: true, uses: i < n})
 	}
-	return newTemplateTeachPlan(args, nil)
+	for {
+		plan, err := newTemplateTeachPlan(args, nil)
+		if err != nil || slices.ContainsFunc(plan.source, func(task ProgramEvalTask) bool { return testTeachTask(task)%2 != 0 }) {
+			return plan, err
+		}
+	}
+}
+
+// The number in a task's name.
+func testTeachTask(task ProgramEvalTask) int {
+	var number int
+	fmt.Sscanf(task.Name, "task-%d", &number)
+	return number
 }
 
 // The practice runs a library's plan was given, as the worker's own grades say.
 func testTeachPractice(plan *templateTeachPlan, always bool) *testEvalPractice {
 	return &testEvalPractice{library: "the source", answers: []ProgramEvalDraftAnswer{{Text: testTeachSkill, Commands: []string{"make widgets"}}}, passed: func(run int) bool {
-		var task int
-		fmt.Sscanf(plan.source[run/3].Name, "task-%d", &task)
-		return always || task%2 == 0
+		return always || testTeachTask(plan.source[run/3])%2 == 0
 	}}
 }
 

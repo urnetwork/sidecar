@@ -244,6 +244,12 @@ func TestTheKeysAskingsTakeNoMoreThanTheyShow(t *testing.T) {
 		{purpose: "network_start", name: `acme" now`, answer: answerYes, details: map[string]string{"network": `"acme? now"`}},
 		{purpose: "network_start", answer: answerFailed},
 		{purpose: "network_start", name: "acme", detail: "ada", answer: answerFailed},
+		{purpose: "storage_move", name: `acme" now`, answer: answerYes, details: map[string]string{"network": `"acme? now"`}},
+		{purpose: "storage_move", answer: answerFailed},
+		{purpose: "storage_move", name: "acme", detail: "ada", answer: answerFailed},
+		{purpose: "storage_move_without", name: `nas" now`, answer: answerYes, details: map[string]string{"device": `"nas? now"`}},
+		{purpose: "storage_move_without", answer: answerFailed},
+		{purpose: "storage_move_without", name: "nas", detail: "ada", answer: answerFailed},
 	} {
 		self, checks := newTestUnlocker(&polkitResult{IsChallenge: true}, &polkitResult{IsAuthorized: true})
 		answer, _ := self.Ask(c.purpose, c.name, c.detail, ":1.9")
