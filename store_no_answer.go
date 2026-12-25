@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !js && !sidecar_http && !ios_extension
 
 // Whether a call to the store went without an answer, which alone lets a device go on offline (DESIGN-COMPUTE 7.10).
 //
