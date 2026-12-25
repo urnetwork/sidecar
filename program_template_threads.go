@@ -171,7 +171,7 @@ func (self *templateThreadRuns) wanted(settings *ThreadSettings, cut func(text s
 	}
 	program := self.program.String()
 	if self.result.State == ProgramTemplateRunBroken {
-		add(templateThreadId(self.schedule, "broken", self.result.Words), &Thread{Kind: ThreadKindProblem, Title: self.result.Words, Next: harnessProblemBlocks,
+		add(templateThreadId(self.schedule, "broken", threadWordsUnkeyed(self.result.Words)), &Thread{Kind: ThreadKindProblem, Title: self.result.Words, Next: harnessProblemBlocks,
 			Where: ThreadWhere{Message: program}})
 	}
 	for i := range self.result.Notes {
@@ -282,8 +282,9 @@ func (self *ThreadVersion) template(thread *Thread) *Thread {
 		}
 		// a finding that went and came back
 		return thread
-	case held.Title == thread.Title && held.What == thread.What && held.Next == thread.Next && held.WaitsOn == thread.WaitsOn && held.State == thread.State &&
-		held.Where.Message == thread.Where.Message && held.Where.PullRequest == thread.Where.PullRequest && held.Where.Branch == thread.Where.Branch &&
+	case threadWordsUnkeyed(held.Title) == threadWordsUnkeyed(thread.Title) && held.What == thread.What &&
+		threadWordsUnkeyed(held.Next) == threadWordsUnkeyed(thread.Next) && held.WaitsOn == thread.WaitsOn && held.State == thread.State &&
+		threadWordsUnkeyed(held.Where.Message) == threadWordsUnkeyed(thread.Where.Message) && held.Where.PullRequest == thread.Where.PullRequest && held.Where.Branch == thread.Where.Branch &&
 		held.sameStateAs(thread):
 		return nil
 	}

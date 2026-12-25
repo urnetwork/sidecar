@@ -146,3 +146,52 @@ func TestTemplateThreadWithAValueIsWrittenOnce(t *testing.T) {
 		}
 	}
 }
+
+// Two of the person's devices hide a value under a key each until they share one. Neither writes a thread again for the
+// other's marker, wherever the title's cut falls in it: each writing would be a change the other answers with its own.
+func TestTemplateThreadIsWrittenOnceByTwoDevices(t *testing.T) {
+	settings := DefaultThreadSettings()
+	stores := []*ThreadStore{}
+	for range 2 {
+		_, _, spool := newTestSpool(t, testSpoolSettings())
+		spoolTestTexts(t, spool, "threads")
+		store, err := NewThreadStore(&SidecarRecord{writer: &recordWriter{spool: spool}}, settings, RealClock{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		stores = append(stores, store)
+	}
+	apart := 0
+	for lead := range settings.TitleMaxCharCount + 1 {
+		text := strings.Repeat("x", lead) + " ur_sk_" + strings.Repeat("ab", 16) + " again"
+		runs := &templateThreadRuns{run: NewId(), runner: NewId(), schedule: NewId(), program: NewId(), result: &ProgramTemplateRunResult{
+			Notes: []ProgramTemplateRunNote{{Kind: ProgramTemplateNoteOwner, Rule: "secret", Place: "api/user.go:42", Text: text}},
+		}}
+		filed := runs.wanted(settings, stores[0].cutRead)[0].Clone()
+		stores[0].redactWords(filed)
+		other := runs.wanted(settings, stores[1].cutRead)[0]
+		if filed.Title != other.Title {
+			apart++
+		}
+		if again := (&ThreadVersion{Thread: filed}).template(other); again != nil {
+			t.Errorf("the second device changes %q to %q", filed.Title, again.Title)
+		}
+		if !stores[1].holds(filed.Title, text, settings.TitleMaxCharCount) {
+			t.Errorf("the second device doesn't know %q", filed.Title)
+		}
+	}
+	if apart == 0 {
+		t.Fatal("both devices hide the value under one key")
+	}
+
+	// a runner whose key turned since says that the same thing is broken
+	runs := &templateThreadRuns{run: NewId(), runner: NewId(), schedule: NewId(), program: NewId()}
+	ids := map[Id]bool{}
+	for _, hash := range []string{"0a1b2c3d", "4e5f6071"} {
+		runs.result = &ProgramTemplateRunResult{State: ProgramTemplateRunBroken, Words: "The host refused [REDACTED:ur-oauth-secret:" + hash + "]"}
+		ids[runs.wanted(settings, threadTextCut)[0].Id] = true
+	}
+	if len(ids) != 1 {
+		t.Errorf("one broken host is %d problems", len(ids))
+	}
+}

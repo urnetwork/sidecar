@@ -28,6 +28,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"sync"
 	"time"
@@ -248,8 +249,20 @@ func (self *ThreadStore) holds(field string, text string, maxCharCount int) bool
 		return true
 	}
 	kept, _ := self.cutWords(text, maxCharCount)
-	return field == kept
+	return threadWordsUnkeyed(field) == threadWordsUnkeyed(kept)
 }
+
+// text, a thread's words as some device kept them, without the hash in each marker. That hash is under the key of the
+// device that wrote it: each has its own until the person's devices share one, and a new one after a rotation, so the
+// same words kept by two of them are told apart by nothing else.
+func threadWordsUnkeyed(text string) string {
+	return threadMarkerHash().ReplaceAllString(text, "${1}${2}")
+}
+
+// A marker's hash, whole or as far as threadTextCut left it.
+var threadMarkerHash = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(\[REDACTED:[a-z0-9-]+):[0-9a-f]{1,8}(\]|…$)`)
+})
 
 // text as File keeps it, redacted and then cut, and the values the redactor met in it.
 func (self *ThreadStore) cutWords(text string, maxCharCount int) (string, int) {
