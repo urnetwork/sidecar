@@ -234,6 +234,8 @@ type EvsVerifiedHead struct {
 	// A walk read a page at a time, which keeps no statement: C at each version after FromVersion it passed, in order,
 	// where Statements is empty (evsWalkTrail), what its raise is judged by
 	walkChains [][sha256.Size]byte
+	// and its DROPs, for the cache (evs_mirror_cache_destroyed.go)
+	walkDrops []*EvsVerifiedStatement
 	// The walk starts at its reader's own verified state, a copy's, a mirror's, a mount's or a replay's, not at a pin
 	// of this store's: a start above the pin that nothing the store holds places raises as Raise raises one
 	ownStart bool
@@ -1279,6 +1281,10 @@ func (self *EvsVerifier) Pin(verified *EvsVerifiedHead) error {
 	barrierKey := verified.RepoId.String() + ":" + verified.RefId.String()
 	testHookBarrier("evs.pin.raise.before", barrierKey)
 	defer testHookBarrier("evs.pin.raise.after", barrierKey)
+	if evsCacheDestroyed != nil {
+		// first, so that a kill between the two leaves no pin past an ERASE or a DROP the cache never heard of
+		evsCacheDestroyed(self.client, verified)
+	}
 	if verified.ask != nil {
 		standing, mine, err := self.client.pins.raiseRead(pin, verified)
 		if err != nil {
