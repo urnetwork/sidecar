@@ -17,6 +17,7 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -452,6 +453,10 @@ func TestReadTakesTheSlotsItNamesTogether(t *testing.T) {
 	slotIds[absent], slotBodies[absent] = testId("no slot").Bytes(), nil
 	token := fixture.token(fixture.check.signerId, "r")
 	parked := parkStoreReads(t, fixture, "slot/")
+	// slots read one after another never fill a turn: past the bound every parked read is let on, and the answer comes
+	// before its turns
+	timer := time.AfterFunc(sidecartest.Scaled(10*time.Second), parked.stop)
+	defer timer.Stop()
 	done := make(chan struct{})
 	var recorder *httptest.ResponseRecorder
 	go func() {
