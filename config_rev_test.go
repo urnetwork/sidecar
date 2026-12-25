@@ -35,6 +35,14 @@ var (
 // The stand-in signature: an object is this prefix and its payload.
 const testRevSignature = "test-signed:"
 
+func mustTestHoldId(idStr string) sidecar.Id {
+	id, err := sidecar.ParseId(idStr)
+	if err != nil {
+		panic(err)
+	}
+	return id
+}
+
 func testRevSign(payload []byte) []byte {
 	return append([]byte(testRevSignature), payload...)
 }
