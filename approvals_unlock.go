@@ -181,17 +181,34 @@ func (self *approvalsUnlockAsking) unlocked(ctx context.Context, params *DaemonA
 	return nil
 }
 
+// err as the page says it: a key that isn't here, though it was when the request was read, is no change of the request. An
+// error that gives no reason stays, and is a prompt that failed.
+func approvalsUnlockKeyRefused(err error) error {
+	refused := func(reason PersonUnlockReason) error { return &PersonUnlockRefusal{Reason: reason, Err: err} }
+	var refusal PresenceRefusal
+	if errors.As(err, &refusal) {
+		switch refusal.PresenceRefused() {
+		case PresenceRefused:
+			return refused(PersonUnlockDeclined)
+		case PresenceLockedOut:
+			return refused(PersonUnlockKeyLocked)
+		case PresenceUnsupported:
+			return refused(PersonUnlockNoKey)
+		}
+	}
+	if errors.Is(err, ErrPresenceNoKey) || errors.Is(err, ErrPresenceUnavailable) {
+		return refused(PersonUnlockNoKey)
+	}
+	return err
+}
+
 // The key's signature for prompt's request, asked for at the desk.
 func (self *approvalsUnlockAsking) keyCheck(ctx context.Context, prompt *PersonUnlockPrompt) SidecarPresenceCheck {
 	return func(message []byte) (*bridge.WebAuthnEvidence, error) {
 		var evidence *bridge.WebAuthnEvidence
 		if err := self.desk.askBy(ctx, prompt, personUnlockFunc(func(ctx context.Context, prompt *PersonUnlockPrompt) (err error) {
 			evidence, err = self.key.assert(ctx, message, prompt.Words())
-			if errors.Is(err, ErrPresenceNoKey) || errors.Is(err, ErrPresenceUnavailable) {
-				// the key was held when the request was read
-				return &PersonUnlockRefusal{Reason: PersonUnlockChanged}
-			}
-			return err
+			return approvalsUnlockKeyRefused(err)
 		})); err != nil {
 			return nil, err
 		}

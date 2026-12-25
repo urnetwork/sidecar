@@ -94,6 +94,23 @@ var (
 	ErrPresenceKeyInvalid = errors.New("the authenticator's key is no presence key")
 )
 
+// A provider's error that says why its key signed nothing, for a page to say it in its own words. Any other error is a
+// failure.
+type PresenceRefusal interface {
+	error
+	// One of PresenceRefused, PresenceLockedOut and PresenceUnsupported.
+	PresenceRefused() string
+}
+
+const (
+	// The person said no, or nobody answered in time.
+	PresenceRefused = "refused"
+	// The key takes no more tries.
+	PresenceLockedOut = "locked_out"
+	// No key here that checks who the person is.
+	PresenceUnsupported = "unsupported"
+)
+
 // This sidecar's member and standing to register or revoke a key: a consented, approval-capable device (§16.6's
 // register row). ErrSidecarApprovalNotEligible where it is not.
 func (self *Sidecar) presenceStanding() (SidecarAuthority, *SidecarIdentity, *AclSidecar, error) {

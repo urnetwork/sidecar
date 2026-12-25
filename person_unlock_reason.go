@@ -60,6 +60,11 @@ const (
 	// the person's own programs and asks for no unlock. The reply names the network, which the person recovers or starts
 	// over first.
 	PersonUnlockKeysLost PersonUnlockReason = "keys_lost"
+	// Where a key of the person's was to sign after the unlock: none that this device registered answered, as a security key
+	// that isn't plugged in, or none here checks who the person is.
+	PersonUnlockNoKey PersonUnlockReason = "no_key"
+	// That key takes no more tries. Waiting doesn't open it, unlike PersonUnlockTooMany's pause.
+	PersonUnlockKeyLocked PersonUnlockReason = "key_locked"
 )
 
 // Whether this computer could not ask the person at all, or its prompt failed. Every other reason is of an asking that

@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"reflect"
 	"slices"
@@ -46,6 +47,17 @@ func (self *testKeyPrompt) Assert(ctx context.Context, keyId []byte, message []b
 func (self *testKeyPrompt) assertCountNow() int {
 	_, count := self.counts()
 	return count
+}
+
+// A provider's error that says why its key signed nothing.
+type testPresenceRefusal string
+
+func (self testPresenceRefusal) Error() string {
+	return "the key signed nothing"
+}
+
+func (self testPresenceRefusal) PresenceRefused() string {
+	return string(self)
 }
 
 // A key whose own prompt shows words, as the Mac app's does.
@@ -359,6 +371,28 @@ func TestAKeyIsAskedRightAfterTheUnlockAndNeverWithoutIt(t *testing.T) {
 		shown.answer <- nil
 		end(t, self, PersonUnlockDeclined, 1)
 	})
+	for name, test := range map[string]struct {
+		err    error
+		reason PersonUnlockReason
+	}{
+		"a key that isn't plugged in":      {fmt.Errorf("%w: unplugged", ErrPresenceUnavailable), PersonUnlockNoKey},
+		"another key plugged in":           {ErrPresenceNoKey, PersonUnlockNoKey},
+		"a key that checks nobody":         {testPresenceRefusal(PresenceUnsupported), PersonUnlockNoKey},
+		"no finger in time":                {fmt.Errorf("assert: %w", testPresenceRefusal(PresenceRefused)), PersonUnlockDeclined},
+		"a key that takes no more tries":   {testPresenceRefusal(PresenceLockedOut), PersonUnlockKeyLocked},
+		"a reason that nobody knows":       {testPresenceRefusal("later"), PersonUnlockFailed},
+		"a key that fails and says no why": {errors.New("the device answered 0x7f"), PersonUnlockFailed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			self, shown := start(t, nil)
+			self.key.refuse = test.err
+			shown.answer <- nil
+			end(t, self, test.reason, 1)
+			if _, err := self.remote.UnlockAsk(t.Context(), self.request.ApprovalId()); err != nil {
+				t.Errorf("the request waits no more: %v", err)
+			}
+		})
+	}
 	t.Run("changed under the unlock", func(t *testing.T) {
 		self, shown := start(t, nil)
 		self.change(func(waiting *RecordPendingApproval) { waiting.Flagged = true })
