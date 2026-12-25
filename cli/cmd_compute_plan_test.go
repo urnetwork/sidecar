@@ -164,19 +164,25 @@ func TestUrComputePlanSaysComputePlansIncludePro(t *testing.T) {
 	}
 }
 
-// A smaller plan starts at the renewal, so neither the question nor the answer speaks of a charge today.
+// A smaller plan starts at the renewal, so neither the question nor the answer speaks of a charge today. On a cancelled
+// plan both say what ends when, since the change turns no renewal on again.
 func TestUrComputePlanNamesTheRenewalOfASmallerPlan(t *testing.T) {
 	end := time.Date(2027, 1, 14, 0, 0, 0, 0, time.UTC)
 	for _, c := range []struct {
-		current, tier, asked, answered string
+		current, state, tier, asked, answered string
 	}{
-		{"ultra", "pro", "Compute Pro starts when Compute Ultra renews on Jan 14, 2027; nothing is charged today.", "changed    Compute Pro starts when Compute Ultra renews on Jan 14, 2027\n"},
-		{"ultra", "ultra", "Compute Ultra renews on Jan 14, 2027; nothing is charged today.", "changed    Compute Ultra renews on Jan 14, 2027\n"},
-		{"mini", "pro", "A prorated invoice may be charged immediately.", "changed    Compute Pro on Stripe, prorated; its grant lands once the invoice is paid\n"},
+		{"ultra", "active", "pro", "Compute Pro starts when Compute Ultra renews on Jan 14, 2027; nothing is charged today.", "changed    Compute Pro starts when Compute Ultra renews on Jan 14, 2027\n"},
+		{"ultra", "active", "ultra", "Compute Ultra renews on Jan 14, 2027; nothing is charged today.", "changed    Compute Ultra renews on Jan 14, 2027\n"},
+		{"mini", "active", "pro", "A prorated invoice may be charged immediately.", "changed    Compute Pro on Stripe, prorated; its grant lands once the invoice is paid\n"},
+		{"ultra", "ending", "pro", "Compute Ultra was cancelled and ends on Jan 14, 2027, and Compute Pro starts then only if renewal is turned on again; nothing is charged today.",
+			"changed    Compute Ultra was cancelled and ends on Jan 14, 2027, and Compute Pro starts then only if renewal is turned on again\n"},
+		{"mini", "ending", "pro", "A prorated invoice may be charged immediately. Compute Mini was cancelled, so Compute Pro ends on Jan 14, 2027 too, unless its renewal is turned on again.",
+			"changed    Compute Pro on Stripe, prorated; its grant lands once the invoice is paid\n" +
+				"ending     Compute Mini was cancelled, so Compute Pro ends on Jan 14, 2027 too, unless its renewal is turned on again\n"},
 	} {
 		stand := newTestUrComputeStand()
 		tiers := stand.replies[sidecar.DaemonMethodComputeTiers][0].(*sidecar.ComputeTiers)
-		tiers.Period = &sidecar.ComputePeriod{Tier: c.current, State: "active", Market: "stripe", EndMs: end.UnixMilli()}
+		tiers.Period = &sidecar.ComputePeriod{Tier: c.current, State: c.state, Market: "stripe", EndMs: end.UnixMilli()}
 		stand.replies[sidecar.DaemonMethodComputeCheckout] = []any{&sidecar.ComputeCheckout{Changed: true}}
 		cli, out := testUrComputeCli(t, stand)
 		tty := &testTty{lines: []string{"yes"}}
