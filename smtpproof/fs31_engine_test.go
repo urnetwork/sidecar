@@ -596,9 +596,10 @@ func fs31SendThroughTheEngine(t *testing.T, edge *fs31EngineEdgeWorld, keySet *s
 // FS-31's last clause from the sender's side: an honest TLS 1.2 MX answers the message 451 while the edge forges 250
 // for it. The edge holds no key, so its forgery is a record sealed under a key of its own, and it reads nothing of the
 // MX's replies; it cannot tell the 451 it replaced from a 250. The sidecar's own SmtpSender, through the real engine
-// over this package's Prover under a relation key set, keeps the message, deferred to a retry and never sent, and the
-// MX took no transaction. The control beside it, the same world with an honest edge and an MX taking the message,
-// sends it.
+// over this package's Prover under a relation key set, never takes the message for sent. The MX had the whole of it and
+// no answer of its own reached the sender, so the send ends unconfirmed, which the person is told and no device sends
+// again by itself (smtp_once_test.go); and the MX took no transaction. The control beside it, the same world with an
+// honest edge and an MX taking the message, sends it.
 func TestFs31TheSenderKeepsAMessageTheEdgeForgedSent(t *testing.T) {
 	for _, forged := range []bool{false, true} {
 		script := sidecartest.DefaultMxScript()
@@ -647,7 +648,7 @@ func TestFs31TheSenderKeepsAMessageTheEdgeForgedSent(t *testing.T) {
 			}
 			continue
 		}
-		if outcome.Outcome != sidecar.SmtpOutcomeDeferred || outcome.RetryAfter <= 0 || outcome.ReplyCode == 250 {
+		if outcome.Outcome != sidecar.SmtpOutcomeUnconfirmed || outcome.RetryAfter != 0 || outcome.ReplyCode == 250 {
 			t.Errorf("a forged 250: %+v", outcome)
 		}
 		if len(transactions) != 0 {
