@@ -21,6 +21,10 @@
 //	              so readers refuse the stream with an alarm (record_reader.go's merge row)
 //	admin         evs asks a stream's push for rw alone, so the binding holds the close to the driver's standing as a
 //	              repo admin in its verified state, as each reader holds the EvsMoved's signer
+//	vouch         another repo admin's EvsMoved of a closed stream's boundary, held to the admin row as the close is:
+//	              the one push, of the one body file s/1, of an owned ref of its signer's,
+//	              ur/<sidecar_id>/merge-vouch/<migration_id>/<ingester's sidecar_id>. It is no ref of the stream's, which
+//	              its ingester alone may push, and a reader that knows no vouches passes over the name
 //
 // On desktop and mobile legs. Safe for concurrent use.
 
@@ -35,6 +39,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -48,10 +53,12 @@ import (
 const (
 	// a merge stream's ref name after its ingester's ur/<Id.String()>/, and before its migration's Id.String()
 	recordMergeStreamRefNameRest = "merge/"
+	// a vouch's ref name after its signer's ur/<Id.String()>/, and before the migration's and the ingester's Id.String()
+	recordMergeVouchRefNameRest = "merge-vouch/"
 	// the merge refs' directory in the binding's store
 	recordEvsMergeDirectory = "evs-merge/"
 	recordEvsMergeVersion   = 1
-	// the counter of the one body file a merge stream's close files, its Signed EvsMoved
+	// the counter of the one body file a merge stream's close files, and a vouch, its Signed EvsMoved
 	recordMergeMovedCounter = 1
 )
 
@@ -75,6 +82,33 @@ func recordMergeStreamOf(refName []byte) (ingesterSidecarId Id, migrationId Id, 
 		return Id{}, Id{}, false
 	}
 	return ingesterId, id, true
+}
+
+// The ref name of signerSidecarId's vouch for an ingester's merge stream: ur/<sidecar_id>/merge-vouch/<migration_id>/
+// <ingester's sidecar_id>, each as Id.String().
+func recordMergeVouchRefName(signerSidecarId Id, migrationId Id, ingesterSidecarId Id) []byte {
+	return EvsOwnedRefName(signerSidecarId, recordMergeVouchRefNameRest+migrationId.String()+"/"+ingesterSidecarId.String())
+}
+
+// The signer a vouch's ref name says, and the migration and ingester of the stream it vouches for; false for any other
+// name.
+func recordMergeVouchOf(refName []byte) (signerSidecarId Id, migrationId Id, ingesterSidecarId Id, ok bool) {
+	signerId, ok := EvsOwnedRefOwner(refName)
+	if !ok {
+		return Id{}, Id{}, Id{}, false
+	}
+	rest, ok := strings.CutPrefix(string(refName), string(EvsOwnedRefName(signerId, recordMergeVouchRefNameRest)))
+	if !ok {
+		return Id{}, Id{}, Id{}, false
+	}
+	migration, ingester, _ := strings.Cut(rest, "/")
+	migrationId, migrationErr := ParseId(migration)
+	ingesterSidecarId, ingesterErr := ParseId(ingester)
+	if migrationErr != nil || ingesterErr != nil || migrationId == (Id{}) || ingesterSidecarId == (Id{}) ||
+		!bytes.Equal(recordMergeVouchRefName(signerId, migrationId, ingesterSidecarId), refName) {
+		return Id{}, Id{}, Id{}, false
+	}
+	return signerId, migrationId, ingesterSidecarId, true
 }
 
 // A ref of a repo.
@@ -458,7 +492,57 @@ func (self *RecordEvsStreams) CloseMerged(ctx context.Context, repoId Id, migrat
 	return err
 }
 
-// The repo's merge streams, each found by the name its head seals: see the file header's merge stream and close rows.
+// Files this sidecar's vouch for the ingester's closed merge stream of migrationId: see the file header's vouch row.
+func (self *RecordEvsStreams) VouchMerged(ctx context.Context, repoId Id, ingesterSidecarId Id, migrationId Id, moved []byte) error {
+	refused := func(code protocol.EvsRefusalCode) error { return &RecordStreamRefusal{Code: code} }
+	state, err := self.client.verifier.config()
+	if err != nil {
+		return err
+	}
+	sidecarId, err := self.ownSidecarId()
+	if err != nil {
+		return err
+	}
+	if !EvsRepoAdminIn(state, repoId, sidecarId) {
+		return refused(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+	}
+	_, vouched, err := parseEvsMoved(moved)
+	if err != nil || migrationId == (Id{}) || ingesterSidecarId == (Id{}) || self.settings.MovedMaxByteCount < int64(len(moved)) || vouched.SignerId != sidecarId {
+		return refused(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+	}
+	stream, err := self.mergeStreamHead(ctx, recordStreamKey{repoId: repoId, writerSidecarId: ingesterSidecarId, migrationId: migrationId})
+	if err != nil {
+		return err
+	}
+	if _, closed, err := recordMergeClosed(repoId, stream); err != nil || !recordMergeSameBoundary(closed, vouched) {
+		return refused(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+	}
+	key := recordStreamKey{repoId: repoId, writerSidecarId: sidecarId, migrationId: migrationId, vouchedSidecarId: ingesterSidecarId}
+	head, err := self.mergeStreamHead(ctx, key)
+	if err != nil {
+		return err
+	}
+	if head.Moved != nil {
+		if _, stands, err := parseEvsMoved(head.Moved); err != nil || !recordMergeSameBoundary(stands, vouched) {
+			return refused(protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT)
+		}
+		return nil
+	}
+	path, err := RecordBodyPath(recordMergeMovedCounter)
+	if err != nil {
+		return err
+	}
+	// a listing from before the push does not hold the ref it makes
+	self.takeListing(repoId)
+	_, err = self.append(ctx, key, &RecordStreamPush{
+		PushId: NewEvsPushId(), WriterSidecarId: sidecarId, AuthPin: state.Pin(),
+		Bodies: []*RecordStreamBody{{Path: path, Body: BlobOf(moved)}},
+	})
+	return err
+}
+
+// The repo's merge streams, each found by the name its head seals, with the vouches found the same way: see the file
+// header's merge stream, close and vouch rows.
 func (self *RecordEvsStreams) MergedStreams(ctx context.Context, repoId Id) ([]*RecordMergeHead, error) {
 	listed := self.takeListing(repoId)
 	if listed == nil {
@@ -470,6 +554,8 @@ func (self *RecordEvsStreams) MergedStreams(ctx context.Context, repoId Id) ([]*
 	repo := self.client.Repo(repoId)
 	keys := newEvsReadKeys(repo)
 	heads := []*RecordMergeHead{}
+	// each vouch by its signer and the stream it is for
+	keyVouches := map[recordStreamKey][]byte{}
 	for _, head := range listed {
 		if head.GetRefKind() != protocol.EvsRefKind_EVS_REF_OWNED || head.GetVersion() == 0 {
 			continue
@@ -485,6 +571,10 @@ func (self *RecordEvsStreams) MergedStreams(ctx context.Context, repoId Id) ([]*
 		if err != nil {
 			return nil, err
 		}
+		if key.vouchedSidecarId != (Id{}) {
+			keyVouches[key] = merged.Moved
+			continue
+		}
 		heads = append(heads, merged)
 	}
 	slices.SortFunc(heads, func(a *RecordMergeHead, b *RecordMergeHead) int {
@@ -493,6 +583,20 @@ func (self *RecordEvsStreams) MergedStreams(ctx context.Context, repoId Id) ([]*
 		}
 		return a.MigrationId.Cmp(b.MigrationId)
 	})
+	vouchKeys := slices.SortedFunc(maps.Keys(keyVouches), func(a recordStreamKey, b recordStreamKey) int {
+		return a.writerSidecarId.Cmp(b.writerSidecarId)
+	})
+	for _, key := range vouchKeys {
+		// a ref with nothing of a vouch in it, or another's word, vouches for nothing
+		if signerId, err := EvsMovedSignerId(keyVouches[key]); err != nil || signerId != key.writerSidecarId {
+			continue
+		}
+		for _, head := range heads {
+			if head.Moved != nil && head.SidecarId == key.vouchedSidecarId && head.MigrationId == key.migrationId {
+				head.Vouches = append(head.Vouches, keyVouches[key])
+			}
+		}
+	}
 	return heads, nil
 }
 
@@ -538,8 +642,9 @@ func (self *RecordEvsStreams) takeListing(repoId Id) []*protocol.EvsHeadSummary 
 	return listing.heads
 }
 
-// The merge stream a listed owned ref is, false for any other. The name says it, and it must name the owner evs lists
-// and be the name of that ref, else the ref is no merge stream. A ref's name never changes, so each is opened once.
+// The merge stream, or the vouch for one, that a listed owned ref is, false for any other. The name says it, and it must
+// name the owner evs lists and be the name of that ref, else the ref is neither. A ref's name never changes, so each is
+// opened once.
 func (self *RecordEvsStreams) mergeStreamKeyOf(ctx context.Context, repo *EvsRepo, keys *evsReadKeys, head *protocol.EvsHeadSummary) (recordStreamKey, bool, error) {
 	refId, err := IdFromBytes(head.GetRefId())
 	if err != nil {
@@ -569,13 +674,19 @@ func (self *RecordEvsStreams) mergeStreamKeyOf(ctx context.Context, repo *EvsRep
 		if err != nil {
 			return recordStreamKey{}, false, err
 		}
-		if ingesterId, migrationId, ok := recordMergeStreamOf(refName); ok && ingesterId == ownerId {
+		named := recordStreamKey{repoId: repo.repoId}
+		if ingesterId, migrationId, ok := recordMergeStreamOf(refName); ok {
+			named.writerSidecarId, named.migrationId = ingesterId, migrationId
+		} else if signerId, migrationId, ingesterId, ok := recordMergeVouchOf(refName); ok {
+			named.writerSidecarId, named.migrationId, named.vouchedSidecarId = signerId, migrationId, ingesterId
+		}
+		if named.migrationId != (Id{}) && named.writerSidecarId == ownerId {
 			namedRefId, err := repo.resolveRefId(ctx, refName, nil)
 			if err != nil {
 				return recordStreamKey{}, false, err
 			}
 			if namedRefId == refId {
-				key.migrationId = migrationId
+				key = named
 			}
 		}
 	}

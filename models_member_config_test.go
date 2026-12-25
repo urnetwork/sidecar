@@ -171,6 +171,7 @@ func (self *testMemberConfigAuthority) ApprovalCapable(sidecarId Id) bool {
 	return self.approvalCapable[sidecarId] && !self.enclaves[sidecarId]
 }
 
+// Whether the device is this member's and has not consented yet.
 func (self *testMemberConfigAuthority) Unconsented(sidecarId Id, memberId Id) bool {
 	return self.unconsented[sidecarId] && self.members[sidecarId] == memberId
 }

@@ -169,6 +169,7 @@ func (self *testDnsBlock) setZoneVersion(version uint64) {
 	self.zone.Version = version
 }
 
+// Whether the resolver says from here on that a name has no address.
 func (self *testDnsBlock) setTellsNone(tellsNone bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

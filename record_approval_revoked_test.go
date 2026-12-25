@@ -340,6 +340,7 @@ type testAgainLog struct {
 	asked []Id
 }
 
+// Notes what is asked again.
 func (self *testAgainLog) AskAgain(approvalId Id) {
 	self.asked = append(self.asked, approvalId)
 }
