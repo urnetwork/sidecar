@@ -35,6 +35,7 @@ const (
 	templateDraftAttemptCount = 4
 )
 
+// Registers the rooms, which every Sidecar on a compute leg then constructs.
 func init() {
 	registerComputeComponent(templateRoomsComponentName, func(sidecar *Sidecar) (*templateRooms, error) {
 		return &templateRooms{device: sidecar, tools: releaseTemplateTools(), openTool: openTemplateToolFile}, nil
@@ -63,6 +64,7 @@ type templateOfferKey struct {
 	task       string
 }
 
+// Keeps the offer as the newest, the oldest going first where there are too many.
 func (self *templateRooms) remember(key templateOfferKey) {
 	self.lock.Lock()
 	defer self.lock.Unlock()
@@ -73,10 +75,12 @@ func (self *templateRooms) remember(key templateOfferKey) {
 	}
 }
 
+// This device's rooms, an error where it has none.
 func (self *Sidecar) templateRooms() (*templateRooms, error) {
 	return sidecarComputeComponent[templateRooms](self, templateRoomsComponentName)
 }
 
+// Closes the room and what runs in it. None opens after that.
 func (self *templateRooms) close() {
 	self.lock.Lock()
 	room := self.room
@@ -467,6 +471,7 @@ func templateRevision(offer *ProgramTemplateOffer, runner *templateRunner, pins 
 	return IdFromBytes(digest[:len(Id{})])
 }
 
+// What the template would do in the repository, for the person to approve.
 func (self *enclaveRoomHost) TemplateOffer(ctx context.Context, owner ProgramTemplateOwner, repository string, task string) (*ProgramTemplateOffer, error) {
 	offer, _, err := self.templateOffer(ctx, owner, repository, task, "")
 	if err != nil {

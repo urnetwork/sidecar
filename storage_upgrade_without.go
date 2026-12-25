@@ -53,6 +53,7 @@ type StorageMoveLeftError struct {
 	KeylessIds []Id
 }
 
+// See error.
 func (self *StorageMoveLeftError) Error() string {
 	parts := []string{}
 	for _, part := range []struct {
@@ -74,10 +75,12 @@ func (self *StorageMoveLeftError) All() []Id {
 	return slices.Concat(self.RepoIds, self.KeylessIds)
 }
 
+// The refusal beneath, where one is.
 func (self *StorageMoveLeftError) Unwrap() error {
 	return ErrStorageMigrationIncomplete
 }
 
+// What the person's yes to go on without a device is kept as.
 type storageWithoutRecord struct {
 	MigrationId Id `json:"migration_id"`
 	SidecarId   Id `json:"sidecar_id"`
@@ -110,6 +113,7 @@ func (self *storageTeamMover) GoOnWithout(ctx context.Context, migrationId Id, l
 	return storageUpgradeMissing(self.goOnWithout(ctx, migrationId, leave))
 }
 
+// Goes on without the devices that don't answer, after the person's yes to what that leaves behind.
 func (self *storageTeamMover) goOnWithout(ctx context.Context, migrationId Id, leave []Id) error {
 	identity, follower := self.sidecar.currentIdentity(), self.sidecar.ConfigFollower()
 	if identity == nil || follower == nil || follower.Client() == nil {
@@ -427,6 +431,7 @@ func addLostRepoDelete(act *sidecarAct, repo *protocol.AclRepo, ownId Id) error 
 	return act.Add(bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{RepoId: repo.GetRepoId(), DeletionId: NewEvsRepoId().Bytes()})
 }
 
+// Adds this device as an admin of the repo.
 func addOwnRepoAdmin(act *sidecarAct, repo *protocol.AclRepo, ownId Id) error {
 	return act.Add(bridge.SignedType_SIGNED_REPO_ADMIN, &protocol.RepoAdmin{
 		RepoId: repo.GetRepoId(), SidecarId: ownId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD,

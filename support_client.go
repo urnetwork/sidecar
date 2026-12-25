@@ -146,6 +146,7 @@ const (
 // The notice type of an item's one fix check, "did the fix work?", sent when support first marks it fixed (§51.24).
 const SupportUpdateFixCheck = "fix_check"
 
+// What is new of an item that agents wrote to support about.
 type SupportUpdate struct {
 	Product string `json:"product"`
 	Entry   string `json:"entry"`

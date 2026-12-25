@@ -14,6 +14,7 @@ import (
 	"sync"
 )
 
+// One scheduled run of a template in the room, which finds and never fixes.
 type templateRoomRun struct {
 	room   *templateRoom
 	target ProgramTemplateCheckout
@@ -50,6 +51,7 @@ func (self *enclaveRoomHost) OpenTemplateRun(ctx context.Context, target Program
 	return run, nil
 }
 
+// Whether the run may still go on for this checkout.
 func (self *templateRoomRun) Current(ctx context.Context, target ProgramTemplateCheckout) error {
 	self.lock.Lock()
 	closed := self.closed
@@ -61,6 +63,7 @@ func (self *templateRoomRun) Current(ctx context.Context, target ProgramTemplate
 	return err
 }
 
+// The tool's bytes at one version of the release, with their hash.
 func (self *templateRoomRun) Tool(ctx context.Context, tool string, version string) (io.ReadCloser, ProgramSha256, error) {
 	return self.room.tool(tool, version)
 }
@@ -109,6 +112,7 @@ func (self *templateRoomRun) Meter(ctx context.Context) (uint64, int, error) {
 	return self.left, max(1, harness.settings.MaxTurnCount), ctx.Err()
 }
 
+// Runs one check over the files of tree.
 func (self *templateRoomRun) CheckTree(ctx context.Context, tree map[string]string, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) ([]byte, int, error) {
 	ctx, cancel := self.room.within(ctx)
 	defer cancel()
@@ -136,16 +140,20 @@ func (self *templateRoomRun) CheckTree(ctx context.Context, tree map[string]stri
 	return self.room.runCheck(ctx, guest, self.target.Template, check, pin, env)
 }
 
+// See templateFixer.
 func (self *templateRoomRun) Fixes() bool { return false }
 
+// None is made in the room.
 func (self *templateRoomRun) Fix(ctx context.Context, request ProgramTemplateFixRequest) (map[string]string, error) {
 	return nil, ErrProgramTemplateUnavailable
 }
 
+// Not told by the room, which makes no fix.
 func (self *templateRoomRun) RegressionFailures(ctx context.Context, base map[string]string, candidate map[string]string) (map[string]bool, error) {
 	return nil, ErrProgramTemplateUnavailable
 }
 
+// Not told by the room, which makes no fix.
 func (self *templateRoomRun) FinishEvidence(ctx context.Context, base map[string]string, candidate map[string]string) (ProgramTemplateFinishEvidence, error) {
 	return ProgramTemplateFinishEvidence{}, ErrProgramTemplateUnavailable
 }
@@ -158,6 +166,7 @@ func (self *templateRoomRun) Retain(ctx context.Context, target ProgramTemplateC
 	return ctx.Err()
 }
 
+// Ends the run and what it has open.
 func (self *templateRoomRun) Close() error {
 	self.lock.Lock()
 	defer self.lock.Unlock()

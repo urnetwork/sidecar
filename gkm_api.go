@@ -363,6 +363,7 @@ func (self *GkmApi) SetStoreEndpoint(endpoint StorageEndpoint) error {
 	return nil
 }
 
+// A store's endpoint as the key service's client calls it.
 func gkmApiEndpointOf(endpoint StorageEndpoint) *gkmApiEndpoint {
 	return &gkmApiEndpoint{
 		baseUrl: endpoint.Url, transport: endpoint.Transport,
@@ -1588,6 +1589,7 @@ func (self *GkmApi) DropKeyPage(ctx context.Context, repoId Id, since uint64, un
 	return self.dropKeys(ctx, repoId, "?since="+strconv.FormatUint(since, 10)+"&until="+strconv.FormatUint(until, 10))
 }
 
+// The generations of the repo's drop key that query asks for.
 func (self *GkmApi) dropKeys(ctx context.Context, repoId Id, query string) (*protocol.GkmGenerationsReply, error) {
 	scopes, err := self.scopesFor(&repoId, GkmScopeRoleDeposit)
 	if err != nil {

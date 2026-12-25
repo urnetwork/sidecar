@@ -28,10 +28,12 @@ type storageSecondMismatchError struct {
 	key  string
 }
 
+// See error.
 func (self *storageSecondMismatchError) Error() string {
 	return fmt.Sprintf("%s: repo %s: %s", ErrStorageMigrateMismatch, self.repo.RepoId, self.key)
 }
 
+// The refusal beneath, where one is.
 func (self *storageSecondMismatchError) Unwrap() error {
 	return ErrStorageMigrateMismatch
 }

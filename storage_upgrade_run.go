@@ -95,6 +95,7 @@ func (self *storageTeamMover) GoOn(ctx context.Context, migrationId Id) error {
 	return storageUpgradeMissing(err)
 }
 
+// One run of the move on this device, with the storage it leaves.
 func (self *storageTeamMover) newRun(ctx context.Context, engine *StorageMigrationEngine, migration *SidecarMigration) (*storageUpgradeRun, error) {
 	held, err := self.heldSource(migration)
 	if err != nil {
@@ -157,11 +158,13 @@ func (self *storageUpgradeRun) save() error {
 	return self.engine.save(self.migration)
 }
 
+// Goes to the stage, which is written down before anything of it is done.
 func (self *storageUpgradeRun) begin(stage StorageMoveStage) error {
 	self.migration.Stage = stage
 	return self.save()
 }
 
+// Does what the move's stage asks for, from where it stopped.
 func (self *storageUpgradeRun) goOn(ctx context.Context) error {
 	if self.migration.Stage == StorageMoveStageLog {
 		if err := self.moveLog(ctx); err != nil {

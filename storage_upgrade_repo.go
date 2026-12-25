@@ -140,6 +140,7 @@ func (self *storageUpgradeRun) barrier(ctx context.Context, barrier StorageMigra
 	return nil
 }
 
+// Does the repo's next step, and says which one it has done.
 func (self *storageUpgradeRun) nextStep(ctx context.Context, one *storageMigrationRun, repo *SidecarMigrationRepo) (SidecarMigrationStep, error) {
 	switch repo.Step {
 	case SidecarMigrationStepNone, SidecarMigrationStepInventoried:

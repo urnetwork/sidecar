@@ -65,6 +65,7 @@ func (self *goAppOwnWrites) begin(repoId Id) func(result *EvsWriteResult) {
 	}
 }
 
+// Keeps a push of the app's own, the oldest going first where there are too many.
 func (self *goAppOwnWrites) noteWithLock(push goAppPush) {
 	if self.pushes[push] {
 		return
@@ -77,6 +78,7 @@ func (self *goAppOwnWrites) noteWithLock(push goAppPush) {
 	}
 }
 
+// Whether the app itself made the push.
 func (self *goAppOwnWrites) noted(push goAppPush) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -119,6 +121,7 @@ func (self *goAppOwnWrites) made(ctx context.Context, push goAppPush, look func(
 	return self.noted(push)
 }
 
+// The keys whose values takes accepts.
 func goAppKeysWhere[K comparable, V any](keyValues map[K]V, takes func(value V) bool) []K {
 	keys := []K{}
 	for key, value := range keyValues {

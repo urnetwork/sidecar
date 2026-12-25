@@ -53,6 +53,7 @@ umount /mnt
 cd "$work"
 exec setpriv --reuid="$ids" --regid="$ids" --clear-groups --no-new-privs --inh-caps=-all --bounding-set=-all -- "$@"`
 
+// One folder in the agents' container, in which a template's tools run.
 type templateGuest struct {
 	container HarnessContainer
 	id        Id
@@ -90,6 +91,7 @@ chown "$2:$2" "$1/work" "$1/home" "$1/tmp"`
 	return guest, nil
 }
 
+// The folder of the checked out files.
 func (self *templateGuest) work() string { return path.Join(self.dir, "work") }
 
 // Runs a fixed script of this file as the container's root, outside the guest's own view: $1 is the folder, $2 its user.
@@ -133,6 +135,7 @@ type templateGuestOutput struct {
 	over   bool
 }
 
+// Keeps the output up to its limit and says afterwards whether there was more.
 func (self *templateGuestOutput) Write(data []byte) (int, error) {
 	keep := min(len(data), max(0, self.limit-self.buffer.Len()))
 	self.buffer.Write(data[:keep])
@@ -272,6 +275,8 @@ func (self *templateGuest) read(ctx context.Context, links map[string]string) (m
 	return read.files, read.err
 }
 
+// The files of the guest's archive, by path. It refuses a link that isn't among links, and whatever is above a tree's
+// limits.
 func readTemplateGuestTar(reader io.Reader, links map[string]string) (map[string]string, error) {
 	files, byteCount := map[string]string{}, int64(0)
 	in := tar.NewReader(reader)

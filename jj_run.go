@@ -26,6 +26,7 @@ import (
 // Each command by its full name; each answers what its operation is called.
 var jjCommands map[string]func(self *jjCommand, ctx context.Context) (string, error)
 
+// Lists the commands here, since they themselves look at the list.
 func init() {
 	jjCommands = map[string]func(self *jjCommand, ctx context.Context) (string, error){
 		"status": (*jjCommand).status, "diff": (*jjCommand).diff, "show": (*jjCommand).show, "log": (*jjCommand).log, "evolog": (*jjCommand).evolog,

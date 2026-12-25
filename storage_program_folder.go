@@ -44,6 +44,7 @@ type storageProgramFolderRef struct {
 	Removes bool `json:"removes"`
 }
 
+// One file of a folder, as the call about it names it.
 type storageProgramFile struct {
 	FolderId  Id     `json:"folder_id"`
 	Name      string `json:"name"`
@@ -143,6 +144,7 @@ func addStorageProgramFolderCalls(side *storageProgramSide, folders *storageProg
 	})
 }
 
+// A folder's body that the page is asked to sign.
 type storageProgramSign struct {
 	FolderId Id     `json:"folder_id"`
 	Body     []byte `json:"body"`

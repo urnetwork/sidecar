@@ -79,6 +79,7 @@ func (self *storageMergeWatch) atHome() storageMergeHome {
 	return self.home
 }
 
+// Keeps where the storage is, and says whether that is new.
 func (self *storageMergeWatch) set(home storageMergeHome) (changed bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

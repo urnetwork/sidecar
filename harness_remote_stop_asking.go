@@ -17,6 +17,7 @@ const HarnessRemoteStopAsking = "stop_asking"
 // The other device is from before it, so its session still asks.
 var ErrHarnessStopAskingOutdated = errors.New("the other device needs an update before a session there can be told from here to stop asking")
 
+// The person's word, given on another device, to ask no more about devices that were away.
 type HarnessStopAskingCall struct {
 	// the request that told the person of a device that was offline
 	Approval string `json:"approval"`
@@ -44,6 +45,7 @@ func (self *HarnessRemoteSession) StopAsking(ctx context.Context, call *HarnessS
 	return harnessStopAskingErrorOf(response)
 }
 
+// Why the other device didn't take the word, nil where it did.
 func harnessStopAskingErrorOf(response *HarnessRpcResponse) error {
 	switch {
 	case response.Success:
@@ -54,7 +56,7 @@ func harnessStopAskingErrorOf(response *HarnessRpcResponse) error {
 	return ErrHarnessRpcRefused
 }
 
-// StopAsking over the link this view shares.
+// Says it over the link that this view shares.
 func (self *HarnessManagement) StopAsking(ctx context.Context, call *HarnessStopAskingCall) error {
 	return self.ask(ctx, self.startTimeout(), func(ctx context.Context, link *HarnessRemoteSession) error {
 		return link.StopAsking(ctx, call)

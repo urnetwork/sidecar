@@ -73,6 +73,7 @@ func (self *Sidecar) checkRevokeMoving(sidecarId Id, reason string) error {
 	return checkDeviceRevokeMoving(state, sidecarId, reason)
 }
 
+// Refuses to revoke the device whose storage is moving to the hosted service, unless it is compromised.
 func checkDeviceRevokeMoving(state *ConfigState, sidecarId Id, reason string) error {
 	if source, moves := state.HostedStorageSource(); moves && source.SidecarId == sidecarId && reason != DeviceRevokeCompromise {
 		return &DeviceRevokeError{Code: DeviceRevokeCodeMoving}

@@ -150,6 +150,7 @@ type StorageMoveSessionError struct {
 	Count int
 }
 
+// See error.
 func (self *StorageMoveSessionError) Error() string {
 	return "storage: a session still runs on this device"
 }
@@ -160,6 +161,7 @@ type StorageMoveRemovedDeviceError struct {
 	Name     string
 }
 
+// See error.
 func (self *StorageMoveRemovedDeviceError) Error() string {
 	return "storage: a device that was removed here still stands in the network's list"
 }
@@ -366,8 +368,10 @@ type storageMoveDoor struct {
 	closed     atomic.Bool
 }
 
+// The context's key for a move's door.
 type storageMoveDoorKey struct{}
 
+// A context whose calls go through the door.
 func withStorageMoveDoor(ctx context.Context, door *storageMoveDoor) context.Context {
 	return context.WithValue(ctx, storageMoveDoorKey{}, door)
 }
@@ -908,6 +912,7 @@ func (self *StorageMoves) PauseSession(ctx context.Context, migrationId Id, orig
 	})
 }
 
+// Gives the person's answer to the mover, goes on, and reads the move again.
 func (self *StorageMoves) answer(migrationId Id, origin SidecarActOrigin, act func(mover StorageTeamMover) error) (*SidecarMigration, error) {
 	engine, err := self.engineFor(origin)
 	if err != nil {

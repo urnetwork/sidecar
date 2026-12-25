@@ -366,6 +366,7 @@ func configCheckHeaderAuthFeatures(previous *bridge.ProjectionHeader, header *br
 	return configCheckHeaderFeaturesKept(previous, header)
 }
 
+// Refuses a header that clears a feature of the network which the base before it set.
 func configCheckHeaderFeaturesKept(previous *bridge.ProjectionHeader, header *bridge.ProjectionHeader) error {
 	if cleared := previous.GetAuthFeatures() &^ header.GetAuthFeatures(); cleared != 0 {
 		return fmt.Errorf("%w: the header clears %s, which the base before set", ErrConfigRule, AuthFeature(cleared))

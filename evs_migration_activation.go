@@ -87,6 +87,7 @@ func (self *EvsRepo) callMergeActivation(ctx context.Context, method string, mig
 	return mergeActivationError(self.callLifecycle(ctx, self.mergeActivationCall(method, migrationId, hex.EncodeToString(digest))))
 }
 
+// The call about a migration's activation, by its method.
 func (self *EvsRepo) mergeActivationCall(method string, migrationId Id, expect string) *evsCall {
 	return &evsCall{
 		route: method + " /evs/v1/repos/{repo_id}/activate/migration", method: method,
@@ -96,6 +97,7 @@ func (self *EvsRepo) mergeActivationCall(method string, migrationId Id, expect s
 	}
 }
 
+// Marks the refusals that say that the repo isn't as the move left it.
 func mergeActivationError(err error) error {
 	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED) ||
 		IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND) ||

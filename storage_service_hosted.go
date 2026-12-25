@@ -39,6 +39,7 @@ func (self *StorageService) hostedLogAnswer(ask func(ctx context.Context, genesi
 	}
 }
 
+// The network's log is at the hosted service by now; whoever waits for that is woken once.
 func (self *StorageService) noteLogAtHosted() {
 	if !self.logAtHosted.Swap(true) {
 		self.WakeHosted()

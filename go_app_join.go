@@ -445,6 +445,7 @@ func (self *goAppSidecarMember) signNothing(purpose string, signedType bridge.Si
 	return nil, fmt.Errorf("%w: a Go app signs no type %#x", ErrSidecarSignRefused, int32(signedType))
 }
 
+// Signs as the app's device, for the one purpose. An error once it has left.
 func (self *goAppSidecarMember) signAs(purpose string, signedType bridge.SignedType, body []byte) (*bridge.Signed, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -721,6 +722,7 @@ func (self *goAppMemberRepo) heard(change *EvsRepoChange) {
 	client.subscriber.noteResync(change.RepoId, change.Version)
 }
 
+// A folder's follower with the subscription by which it hears of changes.
 type goAppFolderFollower struct {
 	EvsFolderFollower
 	heard *EvsSubscription
