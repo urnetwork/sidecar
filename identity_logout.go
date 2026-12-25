@@ -17,8 +17,10 @@
 // clients or by the reaper. A generation a confirmed rejection already ended has no client of its own to remove, and no
 // token to post with, so its state is wiped once a replaced client's removal has gone, by that one's own token, and its
 // devices see it revoked only when another device revokes it as lost.
-// Nor has a device the log holds removed, by another device or by a sign-out whose answer was lost: api ended its client
-// on that entry and refuses its token, so nothing more is posted, and the refusal ends the removal.
+// Nor has a device the log holds removed, by another device or by a sign-out whose answer was lost: on hosted api ended
+// its client on that entry and refuses its token, so nothing more is posted, and the refusal ends the removal. Off
+// hosted api reads no log, and the signed removal may not have reached it, so a refused token ends the removal there only
+// where api refuses its refresh too (ownClientEnded).
 // Nothing here names a connect type, so it builds on every leg.
 
 package sidecar
@@ -91,8 +93,8 @@ func (self *Sidecar) Logout(ctx context.Context) error {
 			testHookBarrier("identity.logout.remove.before", record.identity.SidecarId.String())
 			err := self.sidecarApi.withByJwt(byJwt).RemoveClient(ctx, record.identity.ClientId)
 			testHookBarrier("identity.logout.remove.after", record.identity.SidecarId.String())
-			// with its removal in the log, a client whose token api refuses is gone already
-			if err != nil && !(removed && sidecarBearerRefused(err)) {
+			// with its removal in the log, a client whose token api refuses may be gone already
+			if err != nil && !(removed && sidecarBearerRefused(err) && self.ownClientEnded(ctx, record.keys, byJwt)) {
 				return err
 			}
 		}

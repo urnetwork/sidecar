@@ -125,7 +125,11 @@ type testEnrollApi struct {
 	signedRemovals [][]byte
 	// a signed removal is refused in its 200, as one api's rows do not admit
 	signedRemovalRefused bool
-	goneBearers          map[string]bool
+	// a signed removal is applied and its answer lost
+	signedRemovalLost bool
+	// GET /auth/refresh answers with the token it came with, as for a client that stands
+	refreshes   bool
+	goneBearers map[string]bool
 	// the bearers of GET /sidecar/limits, which every generation's storage component asks on its own (QD-1887): no
 	// act's request, so kept apart from paths, and answered 404
 	limitsBearers []string
@@ -262,6 +266,10 @@ func (self *testEnrollApi) RoundTrip(request *http.Request) (*http.Response, err
 		chain := make([]byte, 32)
 		chain[0] = byte(len(self.deltaPosts))
 		return testApiAnswer(http.StatusOK, map[string]any{"n": 100 + len(self.deltaPosts), "chain": chain})
+	case "/auth/refresh":
+		if self.refreshes {
+			return testApiAnswer(http.StatusOK, map[string]string{"by_jwt": bearer})
+		}
 	case "/network/remove-client":
 		if self.removeRefusal != nil {
 			return testApiAnswer(self.removeRefusal.status, map[string]string{"error": "synthetic refusal", "code": self.removeRefusal.code})
@@ -283,6 +291,9 @@ func (self *testEnrollApi) RoundTrip(request *http.Request) (*http.Response, err
 				self.goneBearers = map[string]bool{}
 			}
 			self.goneBearers[bearer] = true
+			if self.signedRemovalLost {
+				return nil, errors.New("the answer was lost")
+			}
 			return testApiAnswer(http.StatusOK, map[string]any{})
 		}
 		self.removed = append(self.removed, wire.ClientId)

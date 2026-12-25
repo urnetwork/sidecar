@@ -42,6 +42,7 @@ package sidecar
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net/http"
@@ -333,6 +334,28 @@ func (self *Sidecar) removeReplacedClient(ctx context.Context, byJwt string) err
 	}
 	self.log.Infof("[identity]api refused the removal of the previous client, and the reaper will remove it: %s", err)
 	return nil
+}
+
+// Whether api ended this device's own client, whose removal it answered with a 401 for byJwt while the log holds the
+// device removed. On hosted it did, by that entry. Off hosted only a signed removal ends it, which may have reached api
+// or not, and a live client's token meets a 401 too, at a host of api's whose clock runs behind its issue or that does
+// not hold its key yet. So there it is what ends a generation, api's 401 for the token's refresh (D-CORE-8): taken for
+// ended, a live client would lose both its token and the signed removal to the wipe.
+func (self *Sidecar) ownClientEnded(ctx context.Context, keys *sidecarIdentityKeys, byJwt string) bool {
+	if mode, _, _ := self.knownStorageModeAndHolder(); mode == StorageModeHosted {
+		return true
+	}
+	api := self.sidecarApi.withByJwt(byJwt)
+	signer, err := newDpopSigner(keys.clientKeySeed, self.clock.Now, api.currentApiClockOffset, rand.Reader)
+	if err != nil {
+		return false
+	}
+	api.setDpopSigner(signer)
+	if _, err = api.Refresh(ctx); sidecarBearerRefused(err) {
+		return true
+	}
+	self.log.Infof("[identity]api refused this device's token for the removal of its client and not for its refresh, so nothing is wiped: %v", err)
+	return false
 }
 
 // Whether signedBytes is a SidecarRevoke of this device itself.
