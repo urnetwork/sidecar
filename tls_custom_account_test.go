@@ -813,6 +813,67 @@ func TestTlsCustomAccountKeyFileIsPutBackOverAFileOfNoUse(t *testing.T) {
 	}
 }
 
+// The repo is put back to a day before a key change that has not ended, and holds the current key alone. The desktop that
+// began the change still holds the next one in its own copy, which no read of the repo's file writes over: the change
+// goes on to its end wherever it stood, the CA asked to require the next key only once the repo holds it again.
+func TestTlsCustomKeyChangeGoesOnOverARepoPutBack(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		name string
+		// the CA made the change, and the file was written with the next key as its own
+		made    bool
+		written bool
+	}{
+		{name: "the CA not asked yet"},
+		{name: "the CA's change made", made: true},
+		{name: "the file at the next key", made: true, written: true},
+	} {
+		world := newTlsCustomKeyChangeWorld(t)
+		world.orderer.deps.Repos = tlsCustomOwnRepos{}
+		held, earlier := world.file(t), world.file(t)
+		next := held.Next.Key
+		earlier.Next = nil
+		if c.made {
+			world.ca.accounts[world.api.row.AccountUri] = world.api.row.NextKeyThumbprint
+		}
+		if c.written {
+			held.KeySeq, held.Key, held.Next = 2, next, nil
+		}
+		local, err := held.Marshal()
+		if err != nil {
+			t.Fatal(err)
+		}
+		world.keys.locals[tlsCustomAccountTestDomain] = local
+		world.put(t, earlier)
+		// the last question of an account before the CA changes its key is the change's own
+		repoHeldNext := false
+		world.ca.asked = func(accountUri string) {
+			file, err := ParseTlsCustomKeyFile(world.keys.files[world.repoId], tlsCustomAccountTestDomain)
+			repoHeldNext = err == nil && file.Next != nil && bytes.Equal(file.Next.Key, next)
+		}
+
+		// a person looks at the account first, which reads the file too
+		if statuses, err := world.orderer.AccountStatus(ctx, "", tlsCustomOwnRepos{}); err != nil || len(statuses) != 1 || statuses[0].KeySeq == 0 {
+			t.Fatalf("%s: the status %+v, %v", c.name, statuses, err)
+		}
+		for range 2 {
+			if _, err := world.orderer.RunOnce(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if 0 < len(world.alarms) || world.api.row.KeySeq != 2 || slices.Contains(world.api.ops, TlsCustomAccountRollAbort) {
+			t.Fatalf("%s: alarms %q, the row at key sequence %d, account operations %q", c.name, world.alarms, world.api.row.KeySeq, world.api.ops)
+		}
+		file := world.file(t)
+		if key, _ := file.KeyFor(world.api.row); key == nil || !bytes.Equal(file.Key, next) || file.Next != nil {
+			t.Errorf("%s: the repo's file does not hold the next key alone", c.name)
+		}
+		if !c.made && (world.ca.keyChanges != 1 || !repoHeldNext) {
+			t.Errorf("%s: %d changes at the CA, the next key in the repo as it was asked %t", c.name, world.ca.keyChanges, repoHeldNext)
+		}
+	}
+}
+
 // While the CA answers for the keys, another desktop puts the file back and begins a key change, whose next key stands
 // in that file alone: it is not written over, and neither is a file of a format this build does not read.
 func TestTlsCustomAccountKeyFileIsNotPutBackOverAChange(t *testing.T) {

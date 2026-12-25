@@ -1460,7 +1460,8 @@ func (self *SupportClient) post(owner supportWriteOwner, item *supportOutboxItem
 	if err == nil {
 		told := *item
 		err = self.checkHidden(owner, item, false)
-		if SupportRefusalOf(err) == SupportRefusalSecretInMessage && (item.Recorded || 0 < item.Attempts) {
+		// a Resend counts the tries from none again, and the vault's entry may not have been written
+		if SupportRefusalOf(err) == SupportRefusalSecretInMessage && (item.Recorded || 0 < item.Attempts || 0 < item.WindowMillis) {
 			answer, err = self.arrived(owner, item, told, host, token, err)
 		}
 	}

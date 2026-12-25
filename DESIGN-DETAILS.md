@@ -15157,6 +15157,8 @@ A new row is at key_seq 1, whatever the file it was made from says, and the file
 
 Two of an admin's desktops that create the account at once write one path, and the one that lost may write last, or end before its account is named; and a repo put back to an earlier day holds a key the account has left. A desktop of the repo's owner whose local copy passes against the row while the repo's file does not puts its copy back, once the CA answers for its key and refuses both of the file's. A file with no account URI is replaced without that question, since the URI stands in the file before any row names it. The desktop reads the file again right before it writes: one that changed meanwhile may hold another desktop's next key. A file of a format this build does not know stays.
 
+A repo put back to a day before a key change that has not ended holds the current key and lacks the next. The desktop's local copy, where it holds the next key the row records and neither repo's file does, is read before them and never replaced by them: the CA may take that key alone by now. The change goes on from the copy, and the copy is written to the repo again before the CA is asked to require the key.
+
 **When a key change is due.** For the key file's repo R, on an ordering desktop's own verified projection: R's `holders_shrunk_at` is above the file's `shrunk_at` (a holder was removed, or a share ended, since the key was made), or R's owner is no longer a member of the network. A desktop that sees it due and may not make it sends `rollover_due`.
 
 **Who makes it.** A network admin's ordering desktop: one of R's owner, while the owner is a member; any that holds the key, from R or from its local copy, once the owner is not. The second kind moves the key into its own user's secret repo T, since a share's subject cannot write R. For the first kind T is R.
@@ -15174,8 +15176,9 @@ R6  write to T {key_seq: s + 1, key: K', next: null, shrunk_at}; wait for the co
 R7  POST /tls/custom-account {roll_end, key_seq: s, thumbprint(K'), T, claim_seq}: key_seq is s + 1
 
 resume, by any admin's ordering desktop that reads a `next` in the file or in the row, after R1:
-    acme.Account(K_s) answers the account: the change was not made. Go on at R5 if the row has the next. If it
-        has none, go on at R4 with the K' in T's file, or at R3 where T's holders shrank since it was put there.
+    acme.Account(K_s) answers the account: the change was not made. Go on at R5 if the row has the next, T's
+        file holding K' or written with it again first. If it has none, go on at R4 with the K' in T's file, or at
+        R3 where T's holders shrank since it was put there.
         If this desktop cannot read K' (the row names a next the file lacks): roll_abort, then R2
     it answers unauthorized, and acme.NewAccount(K', onlyReturnExisting) returns this account's URI:
         the change was made. Go on at R6, after roll_begin where the row has no next

@@ -20,6 +20,8 @@
 //	                                                each listing; keyed as ver/'s names are
 //	  <repo>/cache/erased                           the repo's ERASEs as the last read of its erasure ref verified them,
 //	                                                without their keys, and the head read (evs_erase_offline.go)
+//	  <repo>/cache/destroyed                        what this device learned was erased or dropped, and what of it is still
+//	                                                to leave the cache (evs_mirror_cache_destroyed.go)
 //	  cache/index/<page>                            the index: each file's size, coarse last access and pins
 //	  cache/key                                     the key a version's name is keyed under, and the page count
 //	  cache/offline                                 the repos the person keeps offline
@@ -353,6 +355,11 @@ type evsMirrorCache struct {
 	offline      map[Id]bool
 	pages        []evsCachePageSummary
 	total        evsCachePageSummary
+	// what was destroyed of each repo, as its file holds it, the repos a read applies it to now, and when one where that
+	// failed is tried again (evs_mirror_cache_destroyed.go)
+	destroyed  map[Id]*evsCacheDestroyedRecord
+	applying   map[Id]bool
+	applyAfter map[Id]time.Time
 	// the reads waiting for an away holder now, and the last holder one waited for: under a lock of their own, so the
 	// apps' status never waits out a copy into the cache
 	waitLock    sync.Mutex
@@ -1279,21 +1286,12 @@ func (self *evsMirrorCache) versionRecordWithLock(repoId Id, name string, page i
 	if err != nil {
 		return nil, err
 	}
-	reader, err := store.Open(name)
-	if errors.Is(err, ErrSidecarStoreAbsent) {
+	record, err := evsCacheReadVersionRecord(store, name)
+	if err != nil {
+		return nil, err
+	}
+	if record == nil {
 		return nil, self.removeWithLock(repoId, name, page)
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer reader.Close()
-	data, err := io.ReadAll(reader)
-	if err != nil {
-		return nil, err
-	}
-	record := &evsCachedVersionRecord{}
-	if err := json.Unmarshal(data, record); err != nil {
-		return nil, fmt.Errorf("%w: a cached version that does not parse", ErrSidecarStoreFailed)
 	}
 	return record, nil
 }
@@ -1532,6 +1530,9 @@ func (self *EvsClient) cacheRead(
 	default:
 	}
 	if err := cache.loadWithLock(); err != nil {
+		return err
+	}
+	if gone, err := cache.destroyedSinceWithLock(repoId, erasurePin, result.head); err != nil || gone {
 		return err
 	}
 	if cache.offline[repoId] {

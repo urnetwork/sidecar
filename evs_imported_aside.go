@@ -196,7 +196,14 @@ func (self *EvsRepo) keepPathAside(ctx context.Context, path *evsImportedPath, v
 			return nil, err
 		}
 		cached, _, err := cache.versionWithLock(self.repoId, path.refId, path.path, path.entryVersion)
-		return cached, err
+		if err != nil || cached == nil {
+			return nil, err
+		}
+		if maybe, err := cache.maybeDroppedWithLock(self.repoId, cached, client.clock.Now()); err != nil || maybe {
+			// a person may have dropped it: it is not brought back
+			return nil, err
+		}
+		return cached, nil
 	}()
 	if err != nil {
 		client.log.Warningf("[evs]the cache of repo %s: %v", self.repoId, err)

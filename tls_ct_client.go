@@ -10,7 +10,8 @@
 //
 // A source's answer is an outside party's word, read under bounds: a response past ResponseMaxByteCount, a page or
 // certificate count past its bound, or an entry that does not parse is the source failing, never a certificate. A
-// keyless query is best effort, so a failure here is what the watch shows as degraded, and never an alarm.
+// keyless query is best effort, so a failure here is what the watch shows as degraded, and never an alarm. What was read
+// before a failure is answered beside it with its cursor, so a source that fails now and then still moves on.
 //
 // A query never rides a URnetwork proxy (§2.8 ext-1): with no Transport given the client dials directly, with no
 // proxy of any kind, the environment's included. A query's url carries the domain asked about, which is what ext-1
@@ -107,7 +108,8 @@ type TlsCtSource interface {
 	// TlsCtSourceCertSpotter or TlsCtSourceCrtSh.
 	Name() string
 	// The certificates logged for domain, its subdomains and the wildcards over them, past cursor, and the cursor
-	// past them. cursor is the source's own, "" from the start. An error wraps ErrTlsCtSource and moves no cursor.
+	// past them. cursor is the source's own, "" from the start. An error wraps ErrTlsCtSource; the certificates read
+	// before it come beside it with the cursor past them, and with none the cursor is "", which moves nothing.
 	Issuances(ctx context.Context, domain string, cursor string) (certificates []*TlsCtCertificate, next string, err error)
 }
 
@@ -229,6 +231,15 @@ func tlsCtParseSha256(value string) ([sha256.Size]byte, bool) {
 	return [sha256.Size]byte(decoded), true
 }
 
+// What a source answers when it fails partway: the certificates it read before err and the cursor past them, or none of
+// either.
+func tlsCtReadBefore(certificates []*TlsCtCertificate, cursor string, err error) ([]*TlsCtCertificate, string, error) {
+	if len(certificates) == 0 {
+		return nil, "", err
+	}
+	return certificates, cursor, err
+}
+
 // Cert Spotter's issuances.
 type tlsCtCertSpotter struct {
 	client *TlsCtClient
@@ -264,11 +275,11 @@ func (self *tlsCtCertSpotter) Issuances(ctx context.Context, domain string, curs
 		}
 		body, err := self.client.get(ctx, settings.CertSpotterUrl+"?"+query.Encode(), self.client.certSpotterKey)
 		if err != nil {
-			return nil, "", err
+			return tlsCtReadBefore(certificates, cursor, err)
 		}
 		issuances := []*tlsCtCertSpotterIssuance{}
 		if err := json.Unmarshal(body, &issuances); err != nil {
-			return nil, "", fmt.Errorf("%w: not a listing", ErrTlsCtSource)
+			return tlsCtReadBefore(certificates, cursor, fmt.Errorf("%w: not a listing", ErrTlsCtSource))
 		}
 		if len(issuances) == 0 {
 			return certificates, cursor, nil
@@ -276,7 +287,7 @@ func (self *tlsCtCertSpotter) Issuances(ctx context.Context, domain string, curs
 		for _, issuance := range issuances {
 			certificate, err := issuance.certificate()
 			if err != nil {
-				return nil, "", err
+				return tlsCtReadBefore(certificates, cursor, err)
 			}
 			certificates = append(certificates, certificate)
 			cursor = issuance.Id
@@ -379,11 +390,11 @@ func (self *tlsCtCrtSh) Issuances(ctx context.Context, domain string, cursor str
 		query.Set("d", sourceId)
 		body, err := self.client.get(ctx, settings.CrtShUrl+"?"+query.Encode(), "")
 		if err != nil {
-			return nil, "", err
+			return tlsCtReadBefore(certificates, strconv.FormatInt(after, 10), err)
 		}
 		certificate, err := parseTlsCtCertificate(body)
 		if err != nil {
-			return nil, "", err
+			return tlsCtReadBefore(certificates, strconv.FormatInt(after, 10), err)
 		}
 		certificate.Source = TlsCtSourceCrtSh
 		certificate.SourceId = sourceId

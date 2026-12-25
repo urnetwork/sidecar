@@ -49,6 +49,30 @@ func (self *AclState) tlsPublishSupersededGrants(subjectId Id, action *protocol.
 	return grantIds
 }
 
+// The rules in force at nowMs, standing ones and activated grants alike, that give the publisher's raw link publish of
+// socketName to the client key spkiSha256 names. A rule counts whether or not the gate passes the publish on it now,
+// beside a rule that disagrees or for a device suspended for a while: it takes no other key once the gate does.
+func (self *AclState) tlsPublishLinkKeyGrants(subjectId Id, socketName string, spkiSha256 []byte, nowMs int64) [][]byte {
+	host, ok := aclPublishSocketHost(socketName)
+	if self == nil || !ok || len(spkiSha256) == 0 {
+		return nil
+	}
+	subject := AclSidecarSubject(subjectId)
+	resolved := self.resolve(&subject, nowMs)
+	if resolved.sidecar == nil {
+		return nil
+	}
+	grantIds := [][]byte{}
+	self.findResourceRule(&resolved, nowMs, protocol.AclAction_ACL_ACTION_PUBLISH, func(rule *aclRule) bool {
+		if bytes.Equal(rule.row.GetLinkSpkiSha256(), spkiSha256) && aclPublishClass(rule, socketName, host, false) != aclPublishClassNone {
+			grantIds = append(grantIds, bytes.Clone(rule.row.GetRuleId()))
+		}
+		// every rule is read
+		return false
+	})
+	return grantIds
+}
+
 // Finds the exact finite HTTP publish-and-listen grant the publisher may replace at this state. A second effective
 // grant or publisher makes it unsafe to change the endpoint's grant fields. The publisher separately verifies its
 // live listener and keeps it for the lifetime of the operation.
