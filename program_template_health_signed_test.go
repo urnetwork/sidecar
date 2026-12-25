@@ -105,6 +105,17 @@ func (self *testTemplateLog) decide(request *StoredApprovalRequest, member Id, d
 	return self.add(device, NewId(), RecordKindApprovalDecision, RecordSourceApprover, testConfigMarshal(t, signed), request.Request.GetActionId())
 }
 
+// A second request under the same id in writer's stream, before every other entry of the log.
+func (self *testTemplateLog) askAgain(request *StoredApprovalRequest, writer testConfigDevice) *RecordReadEntry {
+	t := self.t
+	t.Helper()
+	again := proto.Clone(request.Request).(*protocol.ApprovalRequest)
+	again.RequesterSidecarId = writer.sidecarId.Bytes()
+	entry := self.add(writer, NewId(), RecordKindApproval, RecordSourceApprover, testConfigMarshal(t, again), again.GetActionId())
+	self.log.ordered = append([]*RecordReadEntry{entry}, self.log.ordered[:len(self.log.ordered)-1]...)
+	return entry
+}
+
 // A cancel of the request in writer's stream, in signer's name and by key, which need not be signer's own.
 func (self *testTemplateLog) cancel(request *StoredApprovalRequest, writer testConfigDevice, signer Id, key ed25519.PrivateKey) *RecordReadEntry {
 	t := self.t
@@ -405,8 +416,8 @@ func TestProgramTemplateVaultSignedHistory(t *testing.T) {
 }
 
 // The history a run's observation rests on is lost to the answers that end its schedule alone: a cancel or an earlier
-// denial of the member's own device. What was filed in that device's name, a second device's answer beside the first's and
-// a cancel given once the run was over leave the program as it was.
+// denial of the member's own device. What was filed in that device's name, a second device's answer beside the first's,
+// another request under the same id and a cancel given once the run was over leave the program as it was.
 func TestProgramTemplateVaultAnswers(t *testing.T) {
 	const label = "template second phone"
 	approve, deny := protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE, protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY
@@ -444,6 +455,15 @@ func TestProgramTemplateVaultAnswers(t *testing.T) {
 		}},
 		{name: "the second phone's later denial", beside: func(self *testTemplateHistory, request *StoredApprovalRequest, second testConfigDevice) {
 			self.decide(request, self.net.member, second, deny)
+		}},
+		{name: "a deposited request under the same id", beside: func(self *testTemplateHistory, request *StoredApprovalRequest, second testConfigDevice) {
+			self.askAgain(request, second).Copies[0].StreamSidecarId = self.sponsor.sidecarId
+		}},
+		{name: "the second phone's request under the same id", beside: func(self *testTemplateHistory, request *StoredApprovalRequest, second testConfigDevice) {
+			self.askAgain(request, second)
+		}},
+		{name: "a request under the same id after the run", later: func(self *testTemplateHistory, request *StoredApprovalRequest, second testConfigDevice) {
+			self.askAgain(request, second)
 		}},
 		{name: "the second phone's earlier denial", lost: true, before: func(self *testTemplateHistory, request *StoredApprovalRequest, second testConfigDevice) {
 			self.decide(request, self.net.member, second, deny)
