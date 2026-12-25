@@ -77,6 +77,9 @@ func CheckServiceSettings(settings *protocol.ServiceSettings) error {
 	if _, known := protocol.SelfAdmitMode_name[int32(settings.GetSelfAdmit())]; !known {
 		return fmt.Errorf("%w: self_admit %d", ErrConfigRule, settings.GetSelfAdmit())
 	}
+	if _, known := protocol.GoAppsMode_name[int32(settings.GetGoApps())]; !known {
+		return fmt.Errorf("%w: go_apps %d", ErrConfigRule, settings.GetGoApps())
+	}
 	if hours := settings.GetWitnessBoundHours(); hours != 0 && (hours < format.WitnessBoundMinHours || format.WitnessBoundMaxHours < hours) {
 		return fmt.Errorf("%w: witness_bound_hours %d outside %d-%d", ErrConfigRule, hours, format.WitnessBoundMinHours, format.WitnessBoundMaxHours)
 	}
@@ -106,14 +109,15 @@ func CheckServiceSettings(settings *protocol.ServiceSettings) error {
 	return nil
 }
 
-// The settings a head's ServiceSettings compiles to in rows: self_admit, scim_signer and auth_features, the zero value
-// for none. A build from before auth_features compiles rows without it, so its compile of a base turning a feature on
+// The settings a head's ServiceSettings compiles to in rows: self_admit, scim_signer, auth_features and go_apps, the
+// zero value for none. A build from before auth_features compiles rows without it, so its compile of a base turning a feature on
 // differs from the base's rows and it goes no further there (§16.6's older row).
 func ConfigProjectionSettings(settings *protocol.ServiceSettings) *bridge.ProjectionSettings {
 	return &bridge.ProjectionSettings{
 		SelfAdmit:    uint32(settings.GetSelfAdmit()),
 		ScimSigner:   bytes.Clone(settings.GetScimSigner()),
 		AuthFeatures: settings.GetAuthFeatures(),
+		GoApps:       uint32(settings.GetGoApps()),
 	}
 }
 
@@ -122,6 +126,9 @@ func ConfigProjectionSettings(settings *protocol.ServiceSettings) *bridge.Projec
 func configCheckRowsSettings(settings *bridge.ProjectionSettings) error {
 	if _, known := protocol.SelfAdmitMode_name[int32(settings.GetSelfAdmit())]; !known {
 		return fmt.Errorf("rows: settings.self_admit %d", settings.GetSelfAdmit())
+	}
+	if _, known := protocol.GoAppsMode_name[int32(settings.GetGoApps())]; !known {
+		return fmt.Errorf("rows: settings.go_apps %d", settings.GetGoApps())
 	}
 	if scimSigner := settings.GetScimSigner(); len(scimSigner) != 0 && len(scimSigner) != len(Id{}) {
 		return fmt.Errorf("rows: settings.scim_signer of %d bytes", len(scimSigner))
@@ -211,6 +218,8 @@ type ConfigTeamSettings struct {
 	// Each member's ur install writes fail-closed hooks, and the daemon's config check reads a fail-open install
 	// as changed (§16.7; owner decision 305): off unless the head sets it.
 	RecordRequired bool
+	// The members' Go apps may join the network: on unless the head turns them off (CO-201).
+	GoApps bool
 }
 
 // The newest base's Settings fields as this state holds them, with their defaults where the head leaves them unset and
@@ -223,6 +232,7 @@ func (self *ConfigState) TeamSettings() *ConfigTeamSettings {
 	honored.MailStrict = self.headSettings.GetMailStrict()
 	honored.RecordCost = self.headSettings.GetRecordCost() != protocol.RecordCostMode_RECORD_COST_MODE_OFF
 	honored.RecordRequired = self.headSettings.GetRecordRequired()
+	honored.GoApps = self.headSettings.GetGoApps() != protocol.GoAppsMode_GO_APPS_MODE_OFF
 	return honored
 }
 

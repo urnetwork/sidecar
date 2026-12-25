@@ -363,7 +363,8 @@ func TestLoginDoneMailsAListThatTakesNoPost(t *testing.T) {
 		settings := *world.client.inboxSettings()
 		settings.LoginEnd = DefaultMailLoginEndSettings()
 		if !sends {
-			settings.LoginEnd.UnsubscribeTimeout = 300 * time.Millisecond
+			// real time, in which the mail is written and queued too before it is waited for
+			settings.LoginEnd.UnsubscribeTimeout = testScaled(2 * time.Second)
 		}
 		world.client.settings.Inbox = &settings
 		shape := testMailUnsubscribeDefault()

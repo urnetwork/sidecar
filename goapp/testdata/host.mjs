@@ -255,7 +255,7 @@ function evsWatch(args, stream) {
     if (!stream.takeHead()) return;
     askedCount += 1;
     setTimeout(() => {
-      if (askedCount === 1) stream.message({ events: [{ op: 'written', path: 'a.txt', version: String(Number(args.since) + 1) }] });
+      if (askedCount === 1) stream.message({ events: [{ op: 'written', path: 'a.txt', version: String(Number(args.since) + 1), own: !args.skipOwn }] });
       else stream.close(REFUSED);
     }, 20);
   };

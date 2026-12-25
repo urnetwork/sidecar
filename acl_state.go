@@ -260,7 +260,9 @@ type aclSidecarState struct {
 	ephemeral  bool
 	readOnly   bool
 	// capability bit 5 on an untagged, non-ephemeral admission: AclSubjectClassPaired
-	paired   bool
+	paired bool
+	// a Go app's Delegation admitted it (acl_go_app.go)
+	goApp    bool
 	memberId Id
 	// the one standing vault the agents' incarnation may use inside its signed interval (QD-1987)
 	agentsVaultId Id
@@ -1050,6 +1052,10 @@ func (self *AclState) newSidecarState(sidecarId Id, facts *AclSidecar, listedAto
 		readOnly:     facts.hasCapability(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY),
 		memberId:     facts.MemberId,
 		configWriter: self.view.IsConfigWriter(sidecarId),
+	}
+	// a Go app's sidecar takes the one atom of its file and no autogroup (acl_go_app.go)
+	if self.indexGoApp(&sidecar) {
+		return sidecar
 	}
 	// Only an ordinary admission takes a subject class and rule atoms. indexAgentsVaults judges the dual rows.
 	sidecar.valid = sidecar.tagged != (facts.MemberId != Id{})
