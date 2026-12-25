@@ -1,5 +1,5 @@
-// Following a folder of EVS (§58.5): what changed in it, whoever changed it, the person, an agent, a member or the same
-// Go app on another device.
+// Following a folder of EVS (§58.5.1, CO-199): what changed in it, whoever changed it, the person, an agent, a member or
+// the same Go app on another device.
 //
 //	watcher, err := ur.Watch("notes/", ur.Since(last))
 //	if err != nil {

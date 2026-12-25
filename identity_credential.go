@@ -43,11 +43,61 @@ var (
 	ErrSidecarEnrollFirstEphemeral = errors.New("an agent's program signs in only an ephemeral machine that never had a network, with a key for an ephemeral device")
 )
 
-// A store on this host holding a readable network by_jwt (D-TRUST-3): its kind, never its path or value.
+// A SidecarHostCredentialStore's kinds.
+const (
+	hostStoreKindApp       = "app"
+	hostStoreKindExtension = "extension"
+)
+
+// A store on this host holding a readable network by_jwt (D-TRUST-3): what it is, never its path or value.
 type SidecarHostCredentialStore struct {
 	// app: a URnetwork app's .by/.auth_state or legacy .by/.by_jwt; extension: the URnetwork browser extension.
 	Kind string
+	// An extension's browser as a person knows it ("Microsoft Edge") and its version there; "" for an app.
+	Browser string
+	Version string
+	// The first version of the extension that holds no such credential, "" while none is out.
+	CleanVersion string
 }
+
+// The store in a person's words: what holds the sign-in, and what to do about it.
+func (self SidecarHostCredentialStore) Advice() string {
+	if self.Kind != hostStoreKindExtension {
+		return "A URnetwork app on this computer keeps your account's sign-in where other programs can read it. " +
+			"Update the app and open it once while online, or remove the app. " +
+			"An account that has no way to sign in yet needs one first: add it in the app's account settings."
+	}
+	browser, version, update := "a browser", "", "Update the extension"
+	if self.Browser != "" {
+		browser = self.Browser
+	}
+	if self.Version != "" {
+		version = " (version " + self.Version + ")"
+	}
+	if self.CleanVersion != "" {
+		update += " to version " + self.CleanVersion + " or later"
+	}
+	return "The URnetwork extension in " + browser + version +
+		" keeps your account's sign-in where other programs can read it. " + update + " and restart the browser, or remove the extension."
+}
+
+// The refusal's reason beside the daemon's answer (DaemonRpcErrorData).
+const SidecarHostCredentialStoreRefused = "host_credential_store"
+
+// The refusal to enroll beside such stores: ErrSidecarHostCredentialStore, with each store and what to do about it.
+type SidecarHostCredentialStoreError struct {
+	Stores []SidecarHostCredentialStore
+}
+
+func (self *SidecarHostCredentialStoreError) Error() string {
+	advice := make([]string, 0, len(self.Stores))
+	for _, store := range self.Stores {
+		advice = append(advice, store.Advice())
+	}
+	return strings.Join(advice, " ") + " Then try again."
+}
+
+func (self *SidecarHostCredentialStoreError) Unwrap() error { return ErrSidecarHostCredentialStore }
 
 // What §5.6's paths enroll with. Enroll erases it, whatever the outcome. Printing one shows none of it.
 type SidecarEnrollCredential struct {

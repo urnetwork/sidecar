@@ -21,6 +21,8 @@
 //	answers   200 {migrations} or {migration}, or {refusal} naming the engine's refusal: refused, unknown, state,
 //	          running, incomplete, clash_open, clash_choice, not_held, destination, invalid; the driver's client turns
 //	          each back into the engine's error, so a remote act fails as a local one does
+//	disk      an iPhone's or iPad's answers give no room for a move into its own store, -1 as where it isn't known: that
+//	          room follows from its disk's free space (storageDiskStaysHere)
 //	moves     the mover moves only the repos it administers and names the rest with a device that can: each repo's
 //	          admin and admin_device_id, from the inventory (storage_migrate_inventory.go)
 //
@@ -119,6 +121,8 @@ type storageMigrateDriverRoute struct {
 	move   func(ctx context.Context, params *StorageMoveParams, driverId Id, driverKey []byte) (*SidecarMigration, error)
 	// the largest request body
 	requestMaxByteCount int64
+	// storageDiskStaysHere, but in a test
+	diskStaysHere bool
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -147,6 +151,7 @@ func newStorageMigrateDriverRoute(sidecar *Sidecar) *storageMigrateDriverRoute {
 		engine:              sidecar.StorageMigrations,
 		move:                sidecar.proposeStoreMove,
 		requestMaxByteCount: storageMigrateDriverSettings(sidecar.storageMigrateSettings()).DriverRequestMaxByteCount,
+		diskStaysHere:       storageDiskStaysHere,
 		ctx:                 ctx,
 		cancel:              cancel,
 	}
@@ -229,7 +234,23 @@ func (self *storageMigrateDriverRoute) ServeHTTP(w http.ResponseWriter, request 
 		}
 		answer = &StorageMigrateDriverAnswer{Migration: answer.Migration, Refusal: refusal}
 	}
+	if self.diskStaysHere {
+		answer.Migration = storageMigrateWithoutDisk(answer.Migration)
+		for index, migration := range answer.Migrations {
+			answer.Migrations[index] = storageMigrateWithoutDisk(migration)
+		}
+	}
 	writeStorageMigrateDriverAnswer(w, http.StatusOK, answer)
+}
+
+// migration without the room of a held store it moves into, its own record unchanged. The hosted store's room is api's word.
+func storageMigrateWithoutDisk(migration *SidecarMigration) *SidecarMigration {
+	if migration == nil || migration.Destination == nil || migration.Destination.Mode == StorageModeHosted || migration.Destination.Mode == "" {
+		return migration
+	}
+	shown := migration.clone()
+	shown.RoomByteCount = -1
+	return shown
 }
 
 // One call's act, its answer carrying the record where the act has one even when it refuses.

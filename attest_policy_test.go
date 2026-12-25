@@ -1,7 +1,7 @@
 //go:build !ios_extension && !sidecar_http
 
 // The policy's format (ATTEST-M11-01): the strict parse, each line's rules, the disclosures line and the raw lines
-// kept verbatim. The refusals a signed document can carry are signed by the test compute-policy key and refused by the
+// kept verbatim. The refusals a signed document can carry are signed by the tests' release keys and refused by the
 // verifier, so a correct signature carries no malformed policy through.
 
 package sidecar
