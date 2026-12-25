@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,10 +27,38 @@ type storageMergeHomeWorld struct {
 	laptop testConfigDevice
 	moveId Id
 	// what the hosted store serves of its log
-	served *testConfigProjection
+	served *storageMergeTestSource
 	// what becomes of an entry that is posted, and the last one posted
 	land   func(signed []byte) error
 	posted []byte
+}
+
+// The hosted store's log with the keys that its entries named, all but the ones that it doesn't answer.
+type storageMergeTestSource struct {
+	*testConfigProjection
+	world  *storageMergeHomeWorld
+	missed atomic.Pointer[[bridge.SigningKeyHashSize]byte]
+}
+
+// The hosted store answers no more for device's key, and for every key again with nil.
+func (self *storageMergeTestSource) miss(device *testConfigDevice) {
+	if device == nil {
+		self.missed.Store(nil)
+		return
+	}
+	keyHash := bridge.SigningKeyHash(device.publicKey())
+	self.missed.Store(&keyHash)
+}
+
+// See SigningKeyFetcher.
+func (self *storageMergeTestSource) GetSigningKey(ctx context.Context, keyHash [bridge.SigningKeyHashSize]byte) ([]byte, error) {
+	if missed := self.missed.Load(); missed != nil && *missed == keyHash {
+		return nil, context.DeadlineExceeded
+	}
+	if publicKey := self.world.hosted.log.State().signingKey(keyHash[:]); publicKey != nil {
+		return publicKey, nil
+	}
+	return nil, ErrSigningKeyUnknown
 }
 
 func newStorageMergeHomeWorld(t *testing.T) *storageMergeHomeWorld {
@@ -42,7 +71,7 @@ func newStorageMergeHomeWorld(t *testing.T) *storageMergeHomeWorld {
 	self.home.admitDevice(self.home.owner, self.hosted.owner, configCapabilityPaired)
 	self.hosted.admitDevice(self.hosted.owner, self.laptop, 0)
 	self.designate()
-	self.served = newTestConfigProjection(self.hosted)
+	self.served = &storageMergeTestSource{testConfigProjection: newTestConfigProjection(self.hosted), world: self}
 	self.land = self.append
 	return self
 }
@@ -107,7 +136,7 @@ func (self *storageMergeHomeWorld) judge(when string, mark *storageMergeMark, st
 	if mark != nil {
 		before = *mark.clone()
 	}
-	home, next := judgeStorageMergeHome(mark, self.laptop.sidecarId, [sha256.Size]byte(self.home.chain0()), state)
+	home, next := judgeStorageMergeHome(mark, self.laptop.sidecarId, self.laptop.publicKey(), [sha256.Size]byte(self.home.chain0()), state)
 	if home != want {
 		self.t.Fatalf("%s: home is %d, want %d", when, home, want)
 	}
@@ -289,11 +318,43 @@ func (self *storageMergeTestHome) service() *StorageService {
 	return service
 }
 
-// The store opens again, as after a restart.
+// The store opens again as after a restart, reading the hosted store's log from its beginning.
 func (self *storageMergeTestHome) reopen() {
 	self.t.Helper()
+	self.reopenOn(self.component.merge.source)
+}
+
+// reopen with the hosted store's log as source serves it.
+func (self *storageMergeTestHome) reopenOn(source ConfigProjectionReader) {
+	self.t.Helper()
 	self.component.Locked()
+	// nothing follows the merge while the store is closed
+	self.component.merge.source = source
+	self.component.merge.log.log, self.component.merge.log.keys = nil, nil
 	self.component.Opened(&SidecarStoreEnv{NetworkId: self.home.networkId})
+}
+
+// The mark on the disk, nil for none.
+func (self *storageMergeTestHome) mark() *storageMergeMark {
+	self.t.Helper()
+	record, err := self.sidecar.storageStateRecord()
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return record.StoreMerge
+}
+
+func (self *storageMergeTestHome) setMark(mark *storageMergeMark) {
+	self.t.Helper()
+	if err := self.sidecar.updateStorageStateRecord(func(record *StorageStateRecord) { record.StoreMerge = mark }); err != nil {
+		self.t.Fatal(err)
+	}
+}
+
+// The plan made the hosted store current, so the hosted store's log is asked.
+func (self *storageMergeTestHome) hostedPlan() {
+	hosted := true
+	self.sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierPro, StorageHosted: &hosted})
 }
 
 // The judgement as of now.
@@ -440,8 +501,7 @@ func TestStorageMergeCutBeforeSentOpensHome(t *testing.T) {
 	if _, stopped, err := home.service().HostedLogMove(t.Context()); err != nil || !stopped {
 		t.Fatalf("the log stopped is %v, %v", stopped, err)
 	}
-	home.component.merge.source = &testConfigProjection{withheldFrom: 1}
-	home.reopen()
+	home.reopenOn(&testConfigProjection{withheldFrom: 1})
 	home.takes("after the cut, with no answer", true)
 }
 
@@ -484,8 +544,7 @@ func TestStorageMergeBackupClosesAtTheFirstContact(t *testing.T) {
 	world := newStorageMergeHomeWorld(t)
 	home := world.atHome()
 	world.file(world.laptop, world.laptop)
-	hosted := true
-	home.sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierPro, StorageHosted: &hosted})
+	home.hostedPlan()
 	if home.look() != storageMergeHomeGiven {
 		t.Fatal("home stays open under its entry")
 	}
@@ -493,8 +552,7 @@ func TestStorageMergeBackupClosesAtTheFirstContact(t *testing.T) {
 	if moveId, stopped, err := home.service().HostedLogMove(t.Context()); err != nil || !stopped || moveId != world.moveId {
 		t.Fatalf("the log stopped is %v for %s, %v", stopped, moveId, err)
 	}
-	home.component.merge.source = &testConfigProjection{withheldFrom: 1}
-	home.reopen()
+	home.reopenOn(&testConfigProjection{withheldFrom: 1})
 	home.takes("opened again with no answer", false)
 }
 
@@ -583,4 +641,122 @@ func TestStorageMergeLogReadsOn(t *testing.T) {
 	}
 	world.served.withhold(0)
 	expect("whole again")
+}
+
+// A key that the hosted store doesn't answer hides the entries it signed, so what was read without it says nothing of the
+// merge: home stays as its mark says, whether the log is read whole or on, and the next reading judges.
+func TestStorageMergeAMissedKeyIsNoAnswer(t *testing.T) {
+	world := newStorageMergeHomeWorld(t)
+	tablet := world.hosted.device("tablet", world.hosted.ownerMemberId)
+	world.hosted.admitDevice(world.hosted.owner, tablet, 0)
+	world.retire()
+	world.hosted.foldPast(world.hosted.n)
+	base := world.hosted.n
+	beforeDesignation := world.hosted.log.Pin()
+	world.hosted.mustPost(tablet, bridge.SignedType_SIGNED_INDEXER_SET, world.hosted.hostedIndexerSet(world.laptop, false))
+	world.publish()
+	sent := world.sent()
+	world.file(world.laptop, world.laptop)
+	world.served.retainedFrom = base
+	read := func(log *storageMergeLog) (*ConfigState, error) {
+		return log.read(t.Context(), testConfigLogSettings(), world.hosted.networkId, 8, world.served, nil)
+	}
+	for _, missed := range []testConfigDevice{tablet, world.laptop} {
+		for _, readsOn := range []bool{false, true} {
+			log := &storageMergeLog{}
+			if readsOn {
+				world.served.withhold(beforeDesignation.GetVersion() + 1)
+				if state, err := read(log); err != nil || state.n != beforeDesignation.GetVersion() {
+					t.Fatalf("up to the designation: %v", err)
+				}
+				world.served.withhold(0)
+			}
+			world.served.miss(&missed)
+			state, err := read(log)
+			if state != nil || err == nil {
+				t.Fatalf("read on is %v: a log that missed a key is an answer", readsOn)
+			}
+			world.judge("a key missed", sent, state, storageMergeHomeWaits)
+			world.served.miss(nil)
+			if state, err = read(log); err != nil {
+				t.Fatalf("read on is %v, with every key: %v", readsOn, err)
+			}
+			world.judge("with every key", sent, state, storageMergeHomeGiven)
+		}
+	}
+
+	// the same after a restart, the answer to the entry lost
+	home := world.atHome()
+	home.setMark(sent)
+	world.served.miss(&tablet)
+	home.reopen()
+	if home.look() != storageMergeHomeWaits {
+		t.Fatal("a missed key opened a store that was given over")
+	}
+	home.takes("with a key missed", false)
+	world.served.miss(nil)
+	if home.look() != storageMergeHomeGiven {
+		t.Fatal("home does not see its entry")
+	}
+	home.takes("with every key", false)
+}
+
+// The word of a log that nobody here trusts closes the store to writes and does no more: its own log isn't stopped, and
+// once that log is gone the store is in use again, at the next opening too.
+func TestStorageMergeAnUntrustedLogIsUndoneWhole(t *testing.T) {
+	world := newStorageMergeHomeWorld(t)
+	// a laptop that isn't paired with the phone
+	world.home = newStorageJoinTestNet(t, "merge network", "laptop")
+	world.file(world.laptop, world.laptop)
+	home := world.atHome()
+	home.hostedPlan()
+	if home.look() != storageMergeHomeGiven {
+		t.Fatal("home stays open under an entry that names it")
+	}
+	home.takes("by a log that isn't trusted", false)
+	if mark := home.mark(); mark == nil || mark.Trusted {
+		t.Fatalf("the mark %+v", mark)
+	}
+	if _, stopped, err := home.service().HostedLogMove(t.Context()); err != nil || stopped {
+		t.Fatalf("the store's own log stopped is %v, %v", stopped, err)
+	}
+
+	home.reopenOn(newTestConfigProjection(newStorageJoinTestNet(t, "merge network", "somebody else")))
+	if home.look() != storageMergeHomeInUse || home.mark() != nil {
+		t.Fatalf("the mark outlasts its log: %+v", home.mark())
+	}
+	home.takes("another log", true)
+	home.reopenOn(&testConfigProjection{withheldFrom: 1})
+	home.takes("opened again with no answer", true)
+}
+
+// An entry under this device's id and another key isn't this device's word.
+func TestStorageMergeAnotherKeyOfThisDeviceIsForeign(t *testing.T) {
+	world := newStorageMergeHomeWorld(t)
+	world.hosted = newStorageJoinTestNet(t, "merge network", "somebody else")
+	madeUp := testConfigDevice{sidecarId: world.laptop.sidecarId, memberId: world.laptop.memberId, key: testConfigDeviceKey("another key")}
+	world.hosted.admitDevice(world.hosted.owner, madeUp, 0)
+	world.hosted.mustPost(world.hosted.owner, bridge.SignedType_SIGNED_INDEXER_SET, world.hosted.hostedIndexerSet(madeUp, false))
+	world.file(madeUp, madeUp)
+	world.judge("another key's entry", nil, world.hosted.log.State(), storageMergeHomeForeign)
+}
+
+// A store that was given over and whose log can't be stopped opens and can be read. It takes no writes.
+func TestStorageMergeAStoreWhoseLogCannotStopIsRead(t *testing.T) {
+	world := newStorageMergeHomeWorld(t)
+	home := world.atHome()
+	sent := world.sent()
+	world.file(world.laptop, world.laptop)
+	given := world.judge("the entry stands", sent, world.hosted.log.State(), storageMergeHomeGiven)
+	floor := &bridge.AuthPin{Version: world.home.n + 1, Chain: slices.Repeat([]byte{1}, sha256.Size)}
+	if err := home.service().ConfigSequencer().RequireRestore(t.Context(), world.home.networkId, floor); err != nil {
+		t.Fatal(err)
+	}
+	home.setMark(given)
+	home.reopen()
+	home.takes("with a restore due", false)
+	if home.look() != storageMergeHomeGiven {
+		t.Fatal("a log that can't be stopped opened the store")
+	}
+	home.takes("after the next look", false)
 }

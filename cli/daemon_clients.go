@@ -1054,6 +1054,17 @@ func (self *urNetworkGkm) ForgetRepo(ctx context.Context, repoId sidecar.Id) err
 	return group.ForgetRepo(ctx, repoId)
 }
 
+var _ sidecar.GkmLogForgetter = (*urNetworkGkm)(nil)
+
+// The group client's, ErrGkmUnavailable before it is built.
+func (self *urNetworkGkm) ForgetRepoIn(ctx context.Context, repoId sidecar.Id, genesisSha256 []byte) error {
+	group, err := self.group()
+	if err != nil {
+		return err
+	}
+	return group.ForgetRepoIn(ctx, repoId, genesisSha256)
+}
+
 // The head reader urDaemonConfigHeads answers for a network: sidecar.EvsConfigHeadReader over the network's EvsClient
 // (evsClient, on the key client urDaemonGkmClient gives) and the config repo the trusted genesis names, built at the
 // first read. A read it cannot make, with no key client, no EvsClient or no genesis known yet, is unavailable, which
