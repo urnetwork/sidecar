@@ -14890,7 +14890,11 @@ all       Finish all, for a group or the whole list, is one plan: a run for each
           outward kind 32, `threads_finish` (§16.3), on an approval-capable device, and that approval covers
           the batch's outward steps; in an attached session whose harness lets a hook allow a command, Claude
           Code's PreToolUse among them, sidecar's hook allows exactly the previewed `git` commands, in that
-          repository, for that run, and the session's other prompts come to the person as before (Q-THR-3)
+          repository, for that run, and the session's other prompts come to the person as before (Q-THR-3);
+          each branch of a checkout is merged on the merge before it (QD-2162), and work that merges into the
+          same branch and can't be, a branch's uncommitted files beside its commits or another checkout of the
+          repository, is left out of the plan: its base would have moved, so it could only stop there. The
+          preview says of all that is left out why it stays open
 standing  "Always for this repository" on the approval makes it a standing approval for that repository's
           Finish, which Settings › Agents lists with Revoke; a repository with one skips the approval
 draft     a draft of `open`'s editor (§39.16) opens in the editor, and its Save, with the save's conflict

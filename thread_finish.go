@@ -283,32 +283,44 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 				return err
 			}
 		}
-		if covered && !v.Flagged && !choice.Always {
-			d.work.standing[step.Thread] = true
-			d.preview.Lines = append(d.preview.Lines, step.Repository+" — Finish without asking")
-		}
 		key := threadRepositoryKey(step.Repository)
 		prior, found := previous[key]
+		// a branch's commits and its uncommitted files are two threads and one branch, which no step merges twice
+		again := slices.ContainsFunc(plan.Items, func(item ThreadFinishStep) bool {
+			return threadRepositoryKey(item.Repository) == key && item.Branch == step.Branch
+		})
 		if session, ok := runner.(threadSessionExecution); found && ok && choice.All && step.Practice == ThreadFinishMerge {
 			if choice.Always || covered || d.work.standing[prior.Thread] || v.Flagged || d.work.versions[prior.Thread].Flagged {
 				return ErrThreadNeedsOwner
 			}
-			step.After = prior.Thread
-			step.Update = true
-			if !step.follows(prior) || !session.linkableThreadFinish(prior, *step) {
-				return ErrThreadReviewChanged
+			if again {
+				if !slices.ContainsFunc(plan.Items, step.mergesBeside) {
+					return ErrThreadReviewChanged
+				}
+			} else {
+				step.After = prior.Thread
+				step.Update = true
+				if !step.follows(prior) || !session.linkableThreadFinish(prior, *step) {
+					return ErrThreadReviewChanged
+				}
 			}
-		} else if merger, ok := runner.(threadFinishMerger); found && ok && choice.All && !choice.Always && !covered && !d.work.standing[prior.Thread] {
-			// two branches of two enclaves are not one checkout's, nor are a branch's commits and its uncommitted files two
-			// branches: the later one then stops at its base
+		} else if merger, ok := runner.(threadFinishMerger); found && ok && choice.All && !again && !choice.Always && !covered && !d.work.standing[prior.Thread] {
+			// two branches of two enclaves are not one checkout's
 			linked := *step
 			linked.After, linked.Update = prior.Thread, true
-			again := slices.ContainsFunc(plan.Items, func(item ThreadFinishStep) bool {
-				return threadRepositoryKey(item.Repository) == key && item.Branch == linked.Branch
-			})
-			if !again && linked.follows(prior) && merger.linkableThreadFinish(prior, linked) {
+			if linked.follows(prior) && merger.linkableThreadFinish(prior, linked) {
 				*step = linked
 			}
+		}
+		if _, ok := runner.(threadFinishFollower); ok && step.After == "" && slices.ContainsFunc(plan.Items, step.mergesBeside) {
+			// an earlier step moves the base this one was reviewed at, so it could only stop there, and with it every
+			// later step of its repository
+			blocked(v, "", fmt.Sprintf("Other work is merged into %s first. Finish this after it", HarnessSanitizeLine(step.Target)))
+			continue
+		}
+		if covered && !v.Flagged && !choice.Always {
+			d.work.standing[step.Thread] = true
+			d.preview.Lines = append(d.preview.Lines, step.Repository+" — Finish without asking")
 		}
 		previous[key] = *step
 		d.work.versions[step.Thread] = v
@@ -335,6 +347,19 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 	d.preview.Plan = plan
 	d.preview.Lines = append(d.preview.Lines, plan.Lines()...)
 	return nil
+}
+
+// Whether both steps merge into one branch of one repository, whichever checkout each is made from and however its
+// remote names the network.
+func (self ThreadFinishStep) mergesBeside(other ThreadFinishStep) bool {
+	repository := func(destination string) string {
+		if address, err := ParseGitRemoteUrl(destination); err == nil {
+			return address.RepoId.String()
+		}
+		return threadRepositoryKey(destination)
+	}
+	return self.Practice == ThreadFinishMerge && other.Practice == ThreadFinishMerge && self.Target == other.Target &&
+		repository(self.Destination) == repository(other.Destination)
 }
 
 // The line of a batch's sheet for work that stays open.

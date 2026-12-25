@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -258,6 +259,67 @@ func TestThreadContainerFinishAllOfOneRepository(t *testing.T) {
 	}
 	if open := world.threads.Open(t); len(open) != 0 {
 		t.Errorf("%d are open after all were merged: %+v", len(open), open[0].Thread)
+	}
+}
+
+// A branch's commits and its uncommitted files are two threads and one branch, which one Finish all merges once: the
+// other stays open with a word, and the repository's other branch is merged after it. That other thread was in the plan
+// at a base the first merge had moved, so the plan the person approved stopped there and left the later branch as well.
+func TestThreadContainerFinishAllOfABranchWithUncommittedFiles(t *testing.T) {
+	world := newThreadContainerFinishWorld(t)
+	world.git(t, "switch", "-c", "add-notes")
+	world.write(t, "notes.txt", "water the plants\n")
+	world.git(t, "add", "notes.txt")
+	world.git(t, "commit", "-m", "add the notes")
+	world.git(t, "switch", "main")
+	world.branch(t)
+	world.write(t, "draft.txt", "added by nobody yet\n")
+	filed := map[string]*sidecar.ThreadVersion{}
+	for _, work := range []struct {
+		name   string
+		what   sidecar.ThreadWhat
+		branch string
+	}{
+		{name: "commits", what: sidecar.ThreadWhatUnpushed, branch: "fix-cache"},
+		{name: "files", what: sidecar.ThreadWhatUncommitted, branch: "fix-cache"},
+		{name: "notes", what: sidecar.ThreadWhatUnpushed, branch: "add-notes"},
+	} {
+		filing := world.threads.File(t, work.what, work.branch)
+		if filing == nil {
+			t.Fatalf("the scan did not find the %s", work.name)
+		}
+		filed[work.name] = filing.Version
+	}
+	sheet, err := world.threads.FinishAll(t, world.runner)
+	if err != nil {
+		t.Fatalf("finish all: %v", err)
+	}
+	items := sheet.Plan.Items
+	if len(items) != 2 || items[0].Branch == items[1].Branch || items[0].After != "" || items[1].After != items[0].Thread {
+		t.Fatalf("the plan %+v", items)
+	}
+	if want := "Stays open: /workspace  fix-cache. Other work is merged into main first. Finish this after it"; !slices.Contains(sheet.Lines, want) {
+		t.Errorf("the sheet does not say %q:\n%s", want, strings.Join(sheet.Lines, "\n"))
+	}
+	for name, want := range map[string]string{"cache.json": "{\"fixed\":true}\n", "notes.txt": "water the plants\n"} {
+		if content, _, _ := world.merged(t, name); content != want {
+			t.Errorf("main's %s is %q", name, content)
+		}
+	}
+	if notes := world.threads.Now(t, filed["notes"]); notes.State != sidecar.ThreadStateFinished {
+		t.Errorf("the other branch is left %+v", notes)
+	}
+	// two threads filed in one millisecond are finished in either order. The files' merge holds the commits, whose
+	// thread the enclave's look then closes, and the commits' merge leaves the files open as they were
+	files := world.threads.Now(t, filed["files"])
+	if _, merged, _ := world.merged(t, "draft.txt"); merged != (files.State == sidecar.ThreadStateFinished) {
+		t.Errorf("main holds the uncommitted file: %t, and its thread is left %+v", merged, files)
+	}
+	if !files.State.Counted() {
+		return
+	}
+	if files.State != sidecar.ThreadStateOpen || files.Close != nil || world.threads.Now(t, filed["commits"]).State != sidecar.ThreadStateFinished {
+		t.Errorf("the files are left %+v", files)
 	}
 }
 
