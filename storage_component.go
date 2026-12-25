@@ -156,6 +156,7 @@ func init() {
 	sidecarStorageAppOpen = func(sidecar *Sidecar) {
 		if storage := sidecar.storageComponent(); storage != nil {
 			storage.syncAppOpen()
+			sidecar.wakeStorageMoves()
 		}
 	}
 }
@@ -268,6 +269,8 @@ func (self *storageComponent) limitsAnswered() {
 			self.sidecar.log.Warningf("[storage]the designated move was not recorded: %s", err)
 		}
 	}
+	// the Team may be paid since, and a move that the last process left goes on
+	self.sidecar.wakeStorageMoves()
 }
 
 // Starts the downgrade grace's source and warnings for the open instance, once an Open transition: on an Owner's

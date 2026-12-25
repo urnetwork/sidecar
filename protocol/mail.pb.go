@@ -2513,7 +2513,8 @@ type VaultEntry struct {
 	Created         uint64                 `protobuf:"varint,11,opt,name=created,proto3" json:"created,omitempty"` // ms since the epoch
 	Updated         uint64                 `protobuf:"varint,12,opt,name=updated,proto3" json:"updated,omitempty"` // ms since the epoch
 	State           VaultEntryState        `protobuf:"varint,13,opt,name=state,proto3,enum=urnetwork.sidecar.VaultEntryState" json:"state,omitempty"`
-	Passkey         *VaultPasskey          `protobuf:"bytes,14,opt,name=passkey,proto3" json:"passkey,omitempty"` // the site's one passkey (15.8), the vault's own: a Put never sets it
+	Passkey         *VaultPasskey          `protobuf:"bytes,14,opt,name=passkey,proto3" json:"passkey,omitempty"`  // the site's one passkey (15.8), the vault's own: a Put never sets it
+	Trashed         uint64                 `protobuf:"varint,15,opt,name=trashed,proto3" json:"trashed,omitempty"` // ms since the epoch the login went to Trash (15.9's end of a login), 0 while it stands: a Put never sets it
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -2644,6 +2645,13 @@ func (x *VaultEntry) GetPasskey() *VaultPasskey {
 		return x.Passkey
 	}
 	return nil
+}
+
+func (x *VaultEntry) GetTrashed() uint64 {
+	if x != nil {
+		return x.Trashed
+	}
+	return 0
 }
 
 type VaultPasskey struct {
@@ -3945,7 +3953,7 @@ const file_protocol_mail_proto_rawDesc = "" +
 	"\fMailGroupRef\x12\x17\n" +
 	"\arepo_id\x18\x01 \x01(\fR\x06repoId\x12\x1d\n" +
 	"\n" +
-	"message_id\x18\x02 \x01(\fR\tmessageId\"\xf8\x03\n" +
+	"message_id\x18\x02 \x01(\fR\tmessageId\"\x92\x04\n" +
 	"\n" +
 	"VaultEntry\x12\x19\n" +
 	"\bentry_id\x18\x01 \x01(\fR\aentryId\x12\x18\n" +
@@ -3962,7 +3970,8 @@ const file_protocol_mail_proto_rawDesc = "" +
 	"\acreated\x18\v \x01(\x04R\acreated\x12\x18\n" +
 	"\aupdated\x18\f \x01(\x04R\aupdated\x128\n" +
 	"\x05state\x18\r \x01(\x0e2\".urnetwork.sidecar.VaultEntryStateR\x05state\x129\n" +
-	"\apasskey\x18\x0e \x01(\v2\x1f.urnetwork.sidecar.VaultPasskeyR\apasskey\"\xc1\x01\n" +
+	"\apasskey\x18\x0e \x01(\v2\x1f.urnetwork.sidecar.VaultPasskeyR\apasskey\x12\x18\n" +
+	"\atrashed\x18\x0f \x01(\x04R\atrashed\"\xc1\x01\n" +
 	"\fVaultPasskey\x12#\n" +
 	"\rcredential_id\x18\x01 \x01(\fR\fcredentialId\x12\x13\n" +
 	"\x05rp_id\x18\x02 \x01(\tR\x04rpId\x12\x1f\n" +

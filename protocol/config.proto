@@ -68,6 +68,9 @@ enum IndexerScope {
   INDEXER_SCOPE_UNSPECIFIED = 0;
   INDEXER_SCOPE_NETWORK = 1;
   INDEXER_SCOPE_MEMBER = 2;
+  // no indexer: the network's storage belongs to the hosted store, and what hasn't arrived there is with the subject,
+  // whose store it was (§7.9's upgrade row). store and services empty
+  INDEXER_SCOPE_HOSTED = 3;
 }
 
 // Readers ignore a value they do not know; embed comes later.
