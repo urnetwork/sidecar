@@ -303,11 +303,12 @@ func TestHarnessDeadlineLaterItemIsHeldToTheWholeFirstPass(t *testing.T) {
 		}
 	}
 	world.router.script(harnessToolsCall([3]string{"plan", AgentToolWorkPlan, plan}),
-		harnessToolsCall([3]string{"a", "write", `{"path":"a.json","content":"{}"}`}), harnessTextCall("The rest is under way."))
+		harnessToolsCall([3]string{"a", "write", `{"path":"a.json","content":"{}"}`}, [3]string{"notes", "write", `{"path":"notes.json","content":"{}"}`}),
+		harnessTextCall("The rest is under way."))
 	harnessPromptIdle(t, agent, asked)
 	settled()
 
-	// a step's child wrote with its own tools, and the last step's file comes with the wake
+	// no step names the notes. A step's child wrote with its own tools, and the last step's file comes with the wake.
 	if _, err := agent.workspace.WriteFile("b.json", []byte("{}")); err != nil {
 		t.Fatal(err)
 	}
@@ -329,7 +330,7 @@ func TestHarnessDeadlineLaterItemIsHeldToTheWholeFirstPass(t *testing.T) {
 	close(release)
 	log.until(t, HarnessEventAgentSettled)
 	settled()
-	for _, name := range []string{"a.json", "b.json", "c.json"} {
+	for _, name := range []string{"a.json", "notes.json", "b.json", "c.json"} {
 		if !agent.delivery.first[name] {
 			t.Errorf("the first pass lacks %s: %v", name, agent.delivery.first)
 		}
