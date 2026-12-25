@@ -85,7 +85,7 @@ func TestAclComputeDescriptor(t *testing.T) {
 	testComputeMessageFields(t, testAclProtoPath, "AclComputeRows", 1, protowire.MaxValidNumber, []string{
 		"1 assurance_floor ComputeAssurance", "2 enclave_assurance_floor ComputeAssurance", "3 providers repeated string",
 		"4 enclave_shapes repeated string", "5 search_enabled bool", "6 search_day_max uint32",
-		"7 budgets repeated AclComputeBudgetRow", "8 programs_share ProgramsShareMode", "9 direct_stopped repeated string", "10 residency string",
+		"7 budgets repeated AclComputeBudgetRow", "8 programs_share ProgramsShareMode", "9 direct_stopped repeated string", "10 residency string", "11 tiers repeated string",
 	})
 	testComputeMessageFields(t, testAclProtoPath, "AclComputeBudgetRow", 1, protowire.MaxValidNumber, []string{
 		"1 subject bytes", "2 per uint32", "3 day_nano_usd uint64", "4 month_nano_usd uint64",
