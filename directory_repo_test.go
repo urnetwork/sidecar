@@ -8,6 +8,7 @@ package sidecar_test
 
 import (
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -637,6 +638,42 @@ func TestDirectoryMaintainReposAnnouncesPredatingRepos(t *testing.T) {
 	otherDevice.mustSync(t)
 	if writes, err := otherDevice.client.MaintainRepos(t.Context()); err != nil || len(writes) != 0 {
 		t.Errorf("another admin's device writes %d: %v", len(writes), err)
+	}
+}
+
+// A repo whose item cannot be written, its name on this device past the cap, holds up no other repo's: each other
+// predating repo is announced, whichever of them comes first.
+func TestDirectoryMaintainReposGoesPastARepoItCannotWrite(t *testing.T) {
+	world := newTestDirectoryWorld(t, nil)
+	writer := world.memberWriter(sidecar.NewId())
+	world.publish()
+	names := map[sidecar.Id]string{}
+	for index := range 5 {
+		names[world.createRepo(protocol.RepoKind_REPO_KIND_GENERAL, nil, writer)] = fmt.Sprintf("project %d", index)
+	}
+	world.directoryFixture.Repos[world.directoryId].Admins[0].At = world.directoryAuth.Tip().Pin().GetVersion() + 1
+	world.publish()
+	// the first in the state's own order, so every other comes after it
+	refused := sidecar.Id{}
+	for _, repo := range world.directoryAuth.Tip().Repos() {
+		if _, ok := names[repo.RepoId]; ok {
+			refused = repo.RepoId
+			break
+		}
+	}
+	names[refused] = strings.Repeat("a long name ", 20)
+	device := world.deviceWith(writer, &testDirectoryClientOptions{repoDisplayName: func(repoId sidecar.Id) string { return names[repoId] }})
+	device.mustSync(t)
+	writes, err := device.client.MaintainRepos(t.Context())
+	if err == nil {
+		t.Fatal("a name past the cap was written")
+	}
+	written := map[sidecar.Id]bool{}
+	for _, write := range writes {
+		written[sidecar.Id(write.Item.GetWhere().GetRepoId())] = true
+	}
+	if len(writes) != len(names)-1 || len(written) != len(writes) || written[refused] {
+		t.Fatalf("%d of %d other repos announced: %v", len(writes), len(names)-1, err)
 	}
 }
 

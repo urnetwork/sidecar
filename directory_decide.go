@@ -26,6 +26,9 @@
 //	refused      a grant the log refuses, or one whose not_after passed before it landed, never lands: a refused row
 //	             ends the decision that signed it, nothing files those bytes again, and the person is asked about the
 //	             request anew, to approve it with another grant or to deny it
+//	unsigned     a decision of which nothing was signed yet binds nobody: what the person decides next, the other way or
+//	             on other terms, takes its place, after the same row. An approval whose presence check was refused or
+//	             missing ends with that row at once, so no resume signs what the person did not confirm
 //
 //	duplicates   a decision on a decided notice signs nothing. Racing deciders meet at the rewrite, each rereading on
 //	             a conflict: a denial that finds it decided is void, shown superseded; an approval that finds it
@@ -65,7 +68,8 @@ const (
 	DirectoryDecideStepStatement = 2
 	DirectoryDecideStepEntry     = 3
 	DirectoryDecideStepNotice    = 4
-	// The log refused the decision's grant: the rows before this one count no more.
+	// The log refused the decision's grant, the person did not confirm it, or they decided anew before anything was
+	// signed: the rows before this one count no more.
 	DirectoryDecideStepRefused = 5
 )
 
@@ -235,7 +239,13 @@ func (self *DirectoryDecideJournal) append(requestId Id, step int, payload any, 
 	return self.ledger.Append(requestId, &DirectoryDecideRow{RequestId: requestId, Step: step, Payload: encoded, PushId: pushId, Millis: millis})
 }
 
-// A request's journal folded, nil when the ledger holds no decide row for it, or none since its last grant was refused.
+// Whether something of the decision is signed: its statement, or its entry, which a denial's is alone.
+func (self *directoryDecideState) signed() bool {
+	return self.statement != nil || self.entry != nil || self.ended != ""
+}
+
+// A request's journal folded, nil when the ledger holds no decide row for it, or none since its last decision ended
+// with nothing filed (DirectoryDecideStepRefused).
 func (self *DirectoryDecideJournal) state(requestId Id) (*directoryDecideState, error) {
 	ledgerState, err := self.ledger.State(requestId)
 	if err != nil {
@@ -463,12 +473,12 @@ func (self *DirectoryAccessRequests) Decide(ctx context.Context, args *Directory
 	if journal == nil {
 		return nil, ErrDirectoryJournalUnbound
 	}
-	// a decision this device already journaled is taken up, never made again
+	// a decision this device already signed is taken up, never made again
 	state, err := journal.state(args.RequestId)
 	if err != nil {
 		return nil, err
 	}
-	if state != nil {
+	if state != nil && state.signed() {
 		if (DirectoryOutcome(state.intent.Outcome) == DirectoryOutcomeApproved) != args.Approve {
 			return nil, fmt.Errorf("%w: this device decided it otherwise", ErrDirectoryRequestDecided)
 		}
@@ -570,6 +580,12 @@ func (self *DirectoryAccessRequests) Decide(ctx context.Context, args *Directory
 	if err != nil {
 		return nil, err
 	}
+	if state != nil {
+		// an earlier decision that stopped before it signed anything: this one is what the person says
+		if err := journal.append(args.RequestId, DirectoryDecideStepRefused, nil, Id{}, nowMillis); err != nil {
+			return nil, err
+		}
+	}
 	hookKey := recordChainIdText(args.RequestId)
 	testHookBarrier("directory.decide.intent.before", hookKey)
 	err = journal.append(args.RequestId, DirectoryDecideStepIntent, intent, noticePushId, nowMillis)
@@ -660,6 +676,10 @@ func (self *DirectoryAccessRequests) advance(ctx context.Context, journal *Direc
 			testHookBarrier("directory.decide.statement.after", hookKey)
 			if err != nil {
 				state.statement = nil
+				if errors.Is(err, ErrSidecarActPresence) || errors.Is(err, ErrApprovalOwnRequest) {
+					// the person let the check go, or this host has none: they decided nothing, and are asked anew
+					err = errors.Join(err, journal.append(requestId, DirectoryDecideStepRefused, nil, Id{}, nowMillis))
+				}
 				return decided, err
 			}
 			signedSha256 := sha256.Sum256(state.statement.Signed)
