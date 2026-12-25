@@ -123,6 +123,22 @@ func (self *storageMergeLog) read(ctx context.Context, settings *ConfigLogSettin
 	return self.answer()
 }
 
+// The state read last, nil for none and while the log is being read. It asks nobody and waits for nobody.
+func (self *storageMergeLog) state() *ConfigState {
+	if !self.readLock.TryLock() {
+		return nil
+	}
+	defer self.readLock.Unlock()
+	if self.log == nil {
+		return nil
+	}
+	state, err := storageMergeLogState(self.log)
+	if err != nil {
+		return nil
+	}
+	return state
+}
+
 // What the log just read says; nothing of it is kept where that is no answer. For a reader that holds readLock.
 func (self *storageMergeLog) answer() (*ConfigState, error) {
 	state, err := storageMergeLogState(self.log)

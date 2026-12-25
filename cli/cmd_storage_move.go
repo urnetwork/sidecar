@@ -173,6 +173,9 @@ func urStorageMoveLines(migration *sidecar.DaemonStorageMigration) []string {
 	if trash := urStorageMoveTrashLine(migration); trash != "" {
 		lines = append(lines, trash)
 	}
+	if migration.Stage == string(sidecar.StorageMoveStageAsk) && 0 < len(migration.ReaderNames) {
+		lines = append(lines, fmt.Sprintf("By the network's rules these can read the folders of this computer once they're there: %s.", urStorageMoveNames(migration.ReaderNames)))
+	}
 	lines = append(lines, urStorageMoveReconnectLines(migration)...)
 	return append(lines, urStorageMoveDeviceLines(migration)...)
 }

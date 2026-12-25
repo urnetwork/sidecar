@@ -1,0 +1,443 @@
+//go:build !sidecar_http && !ios_extension
+
+// The change-over of a second device from its own store to the hosted one (storage_upgrade_second.go):
+//
+//	quiet     no session answers here, no mail is on its way out, and no write waits. Else it isn't begun
+//	closed    the store here takes no write, each repo that moves is closed for the move, and the store's log stops at its tip
+//	compared  one last round, every object in both directions, and the keys
+//	asked     at the stopped tip once more: removed devices, repos that the network's log shows as deleted, new ones here
+//	sent      the merge entry (storage_merge_entry.go). Until it was sent, every fault, end or refusal opens the store
+//	          here again, as it was
+//	opened    once the entry stands: each hidden copy opens, which is never compared with home again and never deleted, and
+//	          this device follows the network's log from then on. What was written meanwhile waited in the queue, and
+//	          lands there
+//
+// After "sent" every error is a wait: the store here stays closed to writes and can be read.
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+const (
+	// The most that the change-over waits for the writes under way here to end.
+	storageSecondCloseTimeout = 30 * time.Second
+	// The most that opening the store here again takes, whatever became of the caller.
+	storageSecondReopenTimeout = time.Minute
+	// How long the change-over waits for this device to follow the network's log before it leaves that to the next run.
+	storageSecondFollowTimeout = 15 * time.Second
+)
+
+// Something here has to end before the change-over.
+var errStorageSecondBusy = fmt.Errorf("%w: something is still written on this device", ErrStorageMoveAway)
+
+// An error after the entry was sent: nothing ends the move any more.
+func storageSecondPending(err error) error {
+	if err == nil || errors.Is(err, ErrStorageMoveAway) || errors.Is(storageUpgradeMissing(err), ErrStorageMoveUnpaid) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", ErrStorageMoveAway, err)
+}
+
+// Stops where a session answers, mail goes out or a write waits on this device.
+func (self *storageSecondRun) quiet(ctx context.Context) error {
+	sidecar := self.mover.sidecar
+	if running := self.mover.runningSessions(); 0 < len(running) {
+		sessionId := running[0].Id()
+		self.migration.Second.AskedSessionId = &sessionId
+		if err := self.save(); err != nil {
+			return err
+		}
+		return &StorageMoveSessionError{Name: running[0].Name(), Count: len(running)}
+	}
+	evs := sidecar.EvsClient()
+	if evs == nil || sidecar.EndingStopsMail() {
+		return errStorageSecondBusy
+	}
+	record, err := sidecar.Record()
+	if err != nil {
+		return errors.Join(errStorageSecondBusy, err)
+	}
+	if err := record.writer.Flush(ctx); err != nil {
+		return errors.Join(errStorageSecondBusy, err)
+	}
+	if record.writer.backlogged() {
+		return errStorageSecondBusy
+	}
+	status, err := evs.QueueStatus()
+	if err != nil {
+		return err
+	}
+	if 0 < status.Count {
+		return errStorageSecondBusy
+	}
+	return nil
+}
+
+// Changes over, or goes on with it from what the hosted store's log says.
+func (self *storageSecondRun) changeOver(ctx context.Context) error {
+	// nobody else judges the store until this ends
+	self.component.merge.judgeLock.Lock()
+	defer self.component.merge.judgeLock.Unlock()
+	home, err := self.component.judgeMergeWithLock(ctx, self.service, self.network)
+	if err != nil {
+		return storageUpgradeMissing(err)
+	}
+	switch home {
+	case storageMergeHomeInUse:
+		look, err := self.look(ctx)
+		if err != nil {
+			return err
+		}
+		if !storageSecondDesignated(look) {
+			return self.begin(StorageMoveStageWait)
+		}
+		goesOn, err := self.giveOver(ctx)
+		if err != nil || !goesOn {
+			return err
+		}
+	case storageMergeHomeWaits:
+		// it was sent, and its answer was lost or it was refused: the same move's entry anew
+		if err := self.open(ctx); err != nil {
+			return storageSecondPending(err)
+		}
+		if err := self.sendEntry(ctx); err != nil {
+			if self.component.merge.atHome() == storageMergeHomeInUse {
+				// its designation ended, and the store here is in use again
+				return errors.Join(err, self.reopenHome(ctx))
+			}
+			return storageSecondPending(err)
+		}
+	case storageMergeHomeGiven:
+	default:
+		return ErrStorageMergeNotDesignated
+	}
+	if !self.migration.Second.Given {
+		self.migration.Second.Given = true
+		if err := self.save(); err != nil {
+			return storageSecondPending(err)
+		}
+	}
+	return storageSecondPending(self.takeUp(ctx))
+}
+
+// Closes the store here, compares, and files the merge entry. goesOn is false where the record went back a stage, for a
+// repo that was made here meanwhile. Any error leaves the store here in use, unless the entry was sent.
+func (self *storageSecondRun) giveOver(ctx context.Context) (goesOn bool, err error) {
+	if err := self.quiet(ctx); err != nil {
+		return false, err
+	}
+	if err := self.open(ctx); err != nil {
+		return false, err
+	}
+	// a change-over that was cut left them closed
+	if err := self.reopenHome(ctx); err != nil {
+		return false, err
+	}
+	for _, repo := range self.migration.Repos {
+		if repo.Finished() {
+			continue
+		}
+		if repo.Step != SidecarMigrationStepCopied {
+			return false, self.begin(StorageMoveStageFiles)
+		}
+		// what is new since goes over while the store still takes writes, so that it's closed for as short as it can be
+		if err := self.move.copyRounds(ctx, repo); err != nil {
+			if gone, goneErr := self.deletedHere(ctx, repo.RepoId); goneErr == nil && gone {
+				err = self.leaveDeleted(ctx, repo)
+			}
+			if err != nil {
+				return false, err
+			}
+		}
+	}
+	closeCtx, cancel := context.WithTimeout(ctx, storageSecondCloseTimeout)
+	openWrites, err := self.service.writes.close(closeCtx)
+	cancel()
+	if err != nil {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		return false, errors.Join(errStorageSecondBusy, err)
+	}
+	defer openWrites()
+	goesOn, err = self.giveClosed(ctx)
+	if err == nil && goesOn {
+		return true, nil
+	}
+	if self.component.merge.atHome() == storageMergeHomeInUse {
+		// nothing was sent. The run's own end doesn't keep the store closed
+		reopenCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storageSecondReopenTimeout)
+		defer cancel()
+		if home, judgeErr := self.component.judgeMergeWithLock(reopenCtx, self.service, self.network); home != storageMergeHomeInUse {
+			return false, storageSecondPending(errors.Join(err, judgeErr))
+		}
+		return false, errors.Join(err, self.reopenHome(reopenCtx))
+	}
+	return false, storageSecondPending(err)
+}
+
+// giveOver from the closed store on.
+func (self *storageSecondRun) giveClosed(ctx context.Context) (goesOn bool, err error) {
+	// whatever came between the first look and the closing
+	if err := self.quiet(ctx); err != nil {
+		return false, err
+	}
+	for _, repo := range self.migration.Repos {
+		if repo.Finished() {
+			continue
+		}
+		if err := self.move.cutOver(ctx, repo); err != nil {
+			return false, err
+		}
+		repo.Step = SidecarMigrationStepCut
+		if err := self.save(); err != nil {
+			return false, err
+		}
+	}
+	if err := self.component.stopMergedLog(ctx, self.service, self.network, self.migration.MigrationId); err != nil {
+		return false, err
+	}
+	for _, repo := range self.migration.Repos {
+		if repo.Finished() {
+			continue
+		}
+		if err := self.move.copyRound(ctx, repo); err != nil {
+			return false, err
+		}
+		if err := self.compareClosed(ctx, repo); err != nil {
+			return false, err
+		}
+		repo.Step = SidecarMigrationStepVerified
+		if err := self.save(); err != nil {
+			return false, err
+		}
+	}
+	// at the stopped tip nothing changes here any more
+	look, err := self.look(ctx)
+	if err != nil {
+		return false, err
+	}
+	if err := self.checkRemoved(look); err != nil {
+		return false, err
+	}
+	split, own, _, err := self.split(ctx)
+	if err != nil {
+		return false, err
+	}
+	if err := storageSecondDeletedError(split.deletedThere); err != nil {
+		return false, err
+	}
+	for _, repo := range split.moving {
+		if known := self.migration.repo(repo.RepoId); known == nil || known.Step != SidecarMigrationStepVerified {
+			// made here since the copies: it's entered and copied first
+			return false, self.begin(StorageMoveStageWait)
+		}
+	}
+	for _, pair := range split.pairs {
+		if !slices.ContainsFunc(self.migration.Second.Pairs, func(known *SidecarMigrationPair) bool { return known.RepoId == pair.RepoId }) {
+			return false, self.begin(StorageMoveStageWait)
+		}
+	}
+	if err := self.checkEntered(own); err != nil {
+		return false, err
+	}
+	if err := self.sendEntry(ctx); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// Whether the hidden copy is the closed repo, its content and its keys. It changes nothing on either side.
+func (self *storageSecondRun) compareClosed(ctx context.Context, repo *SidecarMigrationRepo) error {
+	key, err := storageMigrateCompare(ctx, self.move.source, self.move.destination, repo.RepoId, true)
+	if err != nil {
+		return err
+	}
+	if key == "" {
+		err := self.move.keys.checkCutover(ctx, self.migration.MigrationId, repo.RepoId)
+		if !errors.Is(err, ErrGkmReformRefused) {
+			return err
+		}
+		// somebody was removed here since the copy got its keys
+		key = "gkm"
+	}
+	// The servers can't make a hidden copy anew under the same move yet, so the move ends here, and the store here
+	// stays in use.
+	repo.MismatchKey = key
+	return fmt.Errorf("%w: repo %s: %s", ErrStorageMigrateMismatch, repo.RepoId, key)
+}
+
+// Opens the repos here again that a change-over closed, before anything was sent. The store's log is taken back by the
+// judgement (settleMergedLog).
+func (self *storageSecondRun) reopenHome(ctx context.Context) error {
+	if self.migration.Second.Given {
+		return fmt.Errorf("%w: a store that was given over is never opened again", ErrStorageMigrationState)
+	}
+	if err := self.open(ctx); err != nil {
+		return err
+	}
+	for _, repo := range self.migration.Repos {
+		switch repo.Step {
+		case SidecarMigrationStepCut, SidecarMigrationStepFinal, SidecarMigrationStepVerified:
+		case SidecarMigrationStepCopied:
+			if repo.SourceCutId == nil {
+				continue
+			}
+		default:
+			continue
+		}
+		if err := self.move.move(ctx, self.move.source, repo.RepoId, protocol.EvsRepoState_EVS_REPO_ACTIVE, protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED); err != nil {
+			return err
+		}
+		repo.Step, repo.SourceCutId = SidecarMigrationStepCopied, nil
+		if err := self.save(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Files the merge entry, with the writers of this device's sessions that the network's log doesn't know.
+func (self *storageSecondRun) sendEntry(ctx context.Context) error {
+	writers := []ConfigHostedMergeWriter{}
+	for _, pair := range self.migration.Second.Pairs {
+		if pair.Kind != protocol.RepoKind_REPO_KIND_VAULT {
+			continue
+		}
+		seam, err := self.vaultSeam()
+		if err != nil {
+			return err
+		}
+		sessionWriters, err := seam.Writers(ctx, self.mergeArgs(pair))
+		if err != nil {
+			return err
+		}
+		writers, _ = RecordMergeEntryWriters(sessionWriters)
+	}
+	return self.component.giveStoreOver(ctx, self.service, self.api, self.network, self.migration.MigrationId, writers)
+}
+
+// Opens the hidden copies under the standing entry, and has this device follow the network's log.
+func (self *storageSecondRun) takeUp(ctx context.Context) error {
+	if err := self.open(ctx); err != nil {
+		return err
+	}
+	var failed error
+	for _, repo := range self.migration.Repos {
+		if storageSecondOpened(repo) {
+			continue
+		}
+		if repo.Step != SidecarMigrationStepVerified || repo.SourceCutId == nil {
+			failed = errors.Join(failed, fmt.Errorf("%w: repo %s was given over at step %q", ErrStorageMigrationState, repo.RepoId, repo.Step))
+			continue
+		}
+		if err := self.openCopy(ctx, repo); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			failed = errors.Join(failed, fmt.Errorf("repo %s: %w", repo.RepoId, err))
+			continue
+		}
+		repo.Step = SidecarMigrationStepFreeing
+		if err := self.save(); err != nil {
+			return err
+		}
+	}
+	if failed != nil {
+		return failed
+	}
+	if err := self.follow(ctx); err != nil {
+		return err
+	}
+	return self.begin(StorageMoveStageTogether)
+}
+
+// Whether the repo is open with the hosted store, or isn't brought over.
+func storageSecondOpened(repo *SidecarMigrationRepo) bool {
+	return repo.Finished() || repo.canDeliverWithoutSource()
+}
+
+// The engine's activation (storageMigrationRun.activate) under a standing entry, where no mismatch may open the store here
+// again or drop the copy: it stays pending, whatever it is.
+func (self *storageSecondRun) openCopy(ctx context.Context, repo *SidecarMigrationRepo) error {
+	migrationId, destination := self.migration.MigrationId, self.move.destination.Repo(repo.RepoId)
+	if len(repo.ActivationDigest) == 0 {
+		if err := self.move.keys.prepareActivationDeliveries(ctx, migrationId, repo.RepoId); err != nil {
+			return err
+		}
+		digest, err := self.move.fileMoved(ctx, repo.RepoId)
+		if err != nil {
+			return err
+		}
+		repo.BoundaryFiled, repo.ActivationDigest = true, digest[:]
+		if err := self.save(); err != nil {
+			return err
+		}
+	}
+	err := destination.callMergeActivation(ctx, http.MethodPost, migrationId, repo.ActivationDigest)
+	if !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE) {
+		return err
+	}
+	// its boundaries were filed anew since: the same ones, or nothing opens
+	digest, fileErr := self.move.fileMoved(ctx, repo.RepoId)
+	if fileErr != nil {
+		return errors.Join(err, fileErr)
+	}
+	if !bytes.Equal(digest[:], repo.ActivationDigest) {
+		return errors.Join(errStorageMigrateActivationChanged, err)
+	}
+	return destination.callMergeActivation(ctx, http.MethodPost, migrationId, repo.ActivationDigest)
+}
+
+// This device's clients use the hosted store from here on, and take up the groups that the merge formed there before
+// anything else is written.
+func (self *storageSecondRun) follow(ctx context.Context) error {
+	sidecar := self.mover.sidecar
+	if inUse, _ := sidecar.storageJoinInUse(); !storageRefHosted(inUse) {
+		if _, err := sidecar.CompleteStoreMoveTo(self.migration.Destination.clone()); err != nil {
+			return err
+		}
+	}
+	followCtx, cancel := context.WithTimeout(ctx, storageSecondFollowTimeout)
+	defer cancel()
+	for {
+		state, err := sidecar.verifiedConfigState()
+		if err == nil && bytes.Equal(state.genesisChain[:], self.migration.Destination.GenesisSha256) {
+			break
+		}
+		select {
+		case <-followCtx.Done():
+			return errors.Join(fmt.Errorf("%w: this device doesn't follow the network's log yet", ErrStorageMoveAway), err)
+		case <-sidecar.clock.After(storageUpgradeRetryWait):
+		}
+	}
+	evs := sidecar.EvsClient()
+	if evs == nil {
+		return ErrStorageMoveAway
+	}
+	groups, ok := evs.args.Gkm.(interface {
+		AdoptReform(ctx context.Context, repoId Id) (adopted bool, err error)
+	})
+	if !ok {
+		return fmt.Errorf("%w: this device's keys can't follow the merge", ErrStorageMigrationIncomplete)
+	}
+	for _, repo := range self.migration.Repos {
+		if repo.Step == SidecarMigrationStepSkipped {
+			continue
+		}
+		if _, err := groups.AdoptReform(ctx, repo.RepoId); err != nil {
+			return fmt.Errorf("repo %s: %w", repo.RepoId, err)
+		}
+	}
+	return nil
+}

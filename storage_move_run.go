@@ -1082,6 +1082,10 @@ func (self *StorageMoves) await(job *storageMoveJob, interval time.Duration) {
 // The next step of the move, or what it waits for. An error ends the move as failed.
 func (self *StorageMoves) step(job *storageMoveJob, engine *StorageMigrationEngine, migration *SidecarMigration) (wait StorageMoveWait, needNanoUsd int64, err error) {
 	switch migration.Stage {
+	case StorageMoveStageAsk:
+		// it asks once more (storage_second_enter.go), and nothing runs until the person said yes
+		self.show(job, StorageMoveWaitNone, 0)
+		return StorageMoveWaitNone, 0, nil
 	case StorageMoveStageLog, StorageMoveStageCleaning, StorageMoveStageWait:
 		// the log is small, and the person waits for it on the page: it doesn't wait for another connection. The cleaning
 		// needs none

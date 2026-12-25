@@ -308,6 +308,10 @@ type SidecarMigration struct {
 	ReconnectNames []string `json:"reconnect_names,omitempty"`
 	// Those of ReconnectNames that only deliver into folders, which they can't do in the merged ones until then.
 	DepositingNames []string `json:"depositing_names,omitempty"`
+	// Who can read this device's folders by the network's rules and couldn't here. The person's yes names exactly them.
+	ReaderNames []string `json:"reader_names,omitempty"`
+	// Such a move's own (storage_upgrade_second.go), nil for every other migration.
+	Second *SidecarMigrationSecond `json:"second,omitempty"`
 }
 
 // A deep copy, which a caller may change without changing the engine's record.
@@ -334,6 +338,8 @@ func (self *SidecarMigration) clone() *SidecarMigration {
 	copied.Upgrade = self.Upgrade.clone()
 	copied.TrashNames, copied.ReconnectNames = slices.Clone(self.TrashNames), slices.Clone(self.ReconnectNames)
 	copied.DepositingNames = slices.Clone(self.DepositingNames)
+	copied.ReaderNames = slices.Clone(self.ReaderNames)
+	copied.Second = self.Second.clone()
 	return &copied
 }
 

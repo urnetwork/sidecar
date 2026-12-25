@@ -1,37 +1,436 @@
 //go:build !sidecar_http && !ios_extension
 
 // The person's later devices, each bringing its own storage into the log that the first one's move left with the hosted
-// store (owner decision 1339). Not here yet: no record of it is ever made, so nothing of it asks anybody.
+// store (owner decision 1339; STORE-MOVE.md). The hosted store's log names the device (its designation), and the person
+// says yes once more on the device itself (owner decision 1357). One stage after the other, each going on from the record:
+//
+//	ask       nothing of this device is entered anywhere
+//	wait      until it's this device's turn. Then its repos are entered in the network's log (storage_second_enter.go)
+//	files     a hidden copy of each there, while this device goes on using its own store
+//	switch    the change-over, in about a minute without writes (storage_second_switch.go). Until the merge entry was sent
+//	          every fault opens the store here again. Once it stands, nothing goes back
+//	together  what both sides have once is brought together, and what moved goes here (storage_second_together.go)
+//
+// What can't be brought over stays on this device, is counted and never deleted. In doubt nothing is filed, nobody is let
+// in, and the store here stays in use.
 
 package sidecar
 
-import "context"
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
 
-// Goes on with a second device's record, whose run the caller has claimed.
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// The network's log shows repos as deleted that this device still uses, and here is their only whole copy. The person
+// deletes them here too, or saves their files, and tries again.
+var ErrStorageMergeDeletedThere = errors.New("storage: the network deleted folders that this device still uses")
+
+// What the record of a second device's storage holds beside every migration's. Its Repos are those that keep their ids.
+type SidecarMigrationSecond struct {
+	// What both sides have once, each with the network's own, which it's brought together with after the change-over.
+	Pairs []*SidecarMigrationPair `json:"pairs,omitempty"`
+	// Repos that stay on this device: the network's log has no place for them, or they aren't this person's to move.
+	StayIds []Id `json:"stay_ids,omitempty"`
+	// The devices removed here that stay in the network by the person's answer.
+	KeptIds []Id `json:"kept_ids,omitempty"`
+	// The device or the session that the person was asked about last. An answer is about no other.
+	AskedDeviceId  *Id `json:"asked_device_id,omitempty"`
+	AskedSessionId *Id `json:"asked_session_id,omitempty"`
+	// Those of ReaderNames, as the person's yes was asked for them.
+	ReaderIds []Id `json:"reader_ids,omitempty"`
+	// The merge entry stands: the store here is never opened again.
+	Given bool `json:"given,omitempty"`
+}
+
+// A repo that both sides have once.
+type SidecarMigrationPair struct {
+	RepoId     Id                `json:"repo_id"`
+	WithRepoId Id                `json:"with_repo_id"`
+	Kind       protocol.RepoKind `json:"kind"`
+	ByteCount  int64             `json:"byte_count,omitempty"`
+	// The pass that only compares found nothing missing, and how much can't be brought over.
+	Compared    bool `json:"compared,omitempty"`
+	BehindCount int  `json:"behind_count,omitempty"`
+}
+
+func (self *SidecarMigrationSecond) clone() *SidecarMigrationSecond {
+	if self == nil {
+		return nil
+	}
+	copied := *self
+	copied.Pairs = make([]*SidecarMigrationPair, len(self.Pairs))
+	for i, pair := range self.Pairs {
+		pairCopy := *pair
+		copied.Pairs[i] = &pairCopy
+	}
+	copied.StayIds, copied.KeptIds, copied.ReaderIds = slices.Clone(self.StayIds), slices.Clone(self.KeptIds), slices.Clone(self.ReaderIds)
+	copied.AskedDeviceId, copied.AskedSessionId = storageMigrateCloneId(self.AskedDeviceId), storageMigrateCloneId(self.AskedSessionId)
+	return &copied
+}
+
+// One call of GoOn for a second device's record.
+type storageSecondRun struct {
+	mover     *storageTeamMover
+	engine    *StorageMigrationEngine
+	migration *SidecarMigration
+	component *storageComponent
+	service   *StorageService
+	network   bool
+	identity  *SidecarIdentity
+	api       *SidecarApi
+	// Both stores as open made them, nil before.
+	move   *storageMigrationRun
+	home   *StorageMigrationStoreClients
+	hosted *StorageMigrationStoreClients
+}
+
+// The held store that migration brings in, whichever store this device uses by now.
+func (self *storageTeamMover) newSecondRun(ctx context.Context, engine *StorageMigrationEngine, migration *SidecarMigration) (*storageSecondRun, error) {
+	identity, api, component := self.sidecar.currentIdentity(), self.sidecar.computeApi(), self.sidecar.storageComponent()
+	if identity == nil || api == nil || component == nil {
+		return nil, ErrStorageMoveAway
+	}
+	service, network := component.held()
+	if service == nil {
+		return nil, fmt.Errorf("%w: the store that is brought in is not open", ErrStorageMoveAway)
+	}
+	genesisSha256, _, begun, err := service.ownGenesis(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !begun || migration.Second == nil || migration.Destination == nil || migration.Destination.Mode != StorageModeHosted ||
+		migration.Source.HolderId == nil || *migration.Source.HolderId != identity.SidecarId || service.networkId != identity.NetworkId ||
+		!bytes.Equal(migration.Source.GenesisSha256, genesisSha256[:]) || bytes.Equal(migration.Destination.GenesisSha256, genesisSha256[:]) {
+		return nil, fmt.Errorf("%w: this device doesn't hold the store that is brought in", ErrStorageMigrationState)
+	}
+	return &storageSecondRun{
+		mover: self, engine: engine, migration: migration, component: component, service: service, network: network,
+		identity: identity, api: api,
+	}, nil
+}
+
+// Goes on with a second device's record, whose run the caller has claimed. One stage a call: the runner asks before each
+// whether the files may go.
 func (self *storageTeamMover) goOnSecond(ctx context.Context, engine *StorageMigrationEngine, migration *SidecarMigration) error {
-	return ErrStorageMigrationIncomplete
+	if migration.Stage == StorageMoveStageAsk {
+		return nil
+	}
+	run, err := self.newSecondRun(ctx, engine, migration)
+	if err != nil {
+		return storageUpgradeMissing(err)
+	}
+	defer run.close()
+	switch migration.Stage {
+	case StorageMoveStageWait:
+		err = run.wait(ctx)
+	case StorageMoveStageFiles:
+		err = run.copyFiles(ctx)
+	case StorageMoveStageSwitch:
+		err = run.changeOver(ctx)
+	case StorageMoveStageTogether:
+		err = run.bringTogether(ctx)
+	default:
+		err = ErrStorageMigrationState
+	}
+	return storageUpgradeMissing(err)
 }
 
-// See StorageTeamMover.
+func (self *storageSecondRun) save() error {
+	return self.engine.save(self.migration)
+}
+
+func (self *storageSecondRun) begin(stage StorageMoveStage) error {
+	self.migration.Stage = stage
+	return self.save()
+}
+
+// Both logs as they are now. The hosted store's has to be the one that the person said yes to.
+func (self *storageSecondRun) look(ctx context.Context) (*storageMergeLook, error) {
+	look, err := self.component.lookAtMerge(ctx, self.service)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(look.hosted.genesisChain[:], self.migration.Destination.GenesisSha256) {
+		return nil, fmt.Errorf("%w: the hosted store keeps another log", ErrStorageMigrationState)
+	}
+	return look, nil
+}
+
+// See StorageTeamMover. A store that the hosted log says was given over, and whose record is lost, is not gone on with: it
+// stays closed to writes, and nothing of it is deleted.
 func (self *storageTeamMover) Next(ctx context.Context) (*SidecarMigration, error) {
-	return nil, nil
+	engine, component := self.sidecar.StorageMigrations(), self.sidecar.storageComponent()
+	if engine == nil || component == nil {
+		return nil, nil
+	}
+	record, err := self.sidecar.storageStateRecord()
+	if err != nil {
+		if errors.Is(err, errStorageStateNoNetwork) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if !component.mergeMayStand(record.StoreMerge) {
+		return nil, nil
+	}
+	if busy, err := self.busy(); err != nil || busy {
+		return nil, err
+	}
+	source, err := self.source()
+	if err != nil || source == nil {
+		return nil, err
+	}
+	look, err := component.lookAtMerge(ctx, source.service)
+	switch {
+	case errors.Is(err, errStorageMergeNoLog), errors.Is(err, ErrStorageMergeNotTrusted), errors.Is(err, ErrStorageMigrationIncomplete):
+		// nothing there yet, or the person compares its number first (Sidecar.StorageMergeNumber)
+		return nil, nil
+	case err != nil:
+		return nil, err
+	}
+	if !storageSecondDesignated(look) {
+		return nil, nil
+	}
+	return self.recordSecond(ctx, engine, source, look)
 }
 
+// Whether the hosted store's log names this device as one whose store is still to come.
+func storageSecondDesignated(look *storageMergeLook) bool {
+	if look.hosted.genesisChain == look.sourceGenesisSha256 {
+		// the first device's own move
+		return false
+	}
+	home, _ := judgeStorageMergeHome(look.mark, look.ownId, look.ownKey, look.sourceGenesisSha256, look.hosted)
+	return home == storageMergeHomeInUse && hostedStorageComesFrom(look.hosted, look.ownId)
+}
+
+// Files the record that asks for the person's yes.
+func (self *storageTeamMover) recordSecond(ctx context.Context, engine *StorageMigrationEngine, source *storageUpgradeSource, look *storageMergeLook) (*SidecarMigration, error) {
+	now := self.sidecar.clock.Now()
+	held, err := self.inventory(ctx, source, now)
+	if err != nil {
+		return nil, err
+	}
+	split, err := splitStorageSecond(look.own, look.hosted, look.ownId, held)
+	if err != nil {
+		return nil, err
+	}
+	destination := StorageStoreRef{Mode: StorageModeHosted, GenesisSha256: bytes.Clone(look.hosted.genesisChain[:])}
+	migration := &SidecarMigration{
+		MigrationId: NewId(), Reason: SidecarMigrationUpgrade, State: SidecarMigrationRunning, Stage: StorageMoveStageAsk,
+		Detected: true, Source: source.ref.clone(), Destinations: []StorageStoreRef{destination}, Destination: &destination,
+		RoomByteCount: -1, Second: &SidecarMigrationSecond{},
+	}
+	if strings.TrimSpace(migration.Source.Name) == "" {
+		// what is brought over is told apart by it: "notes (Laptop)"
+		migration.Source.Name = self.sidecar.deviceNames()[look.ownId]
+	}
+	split.record(migration, self.byteRate())
+	if err := self.nameReconnects(migration, look, now); err != nil {
+		return nil, err
+	}
+	return migration.clone(), engine.save(migration)
+}
+
+// Names the clients that are connected again after the change-over (owner decisions 1347 and 1394).
+func (self *storageTeamMover) nameReconnects(migration *SidecarMigration, look *storageMergeLook, now time.Time) error {
+	repoIds := []Id{}
+	for _, repo := range migration.Repos {
+		repoIds = append(repoIds, repo.RepoId)
+	}
+	_, head, _ := self.sidecar.computeConfigHead()
+	reconnect, err := StorageMergeReconnects(look.own, head, look.hosted, repoIds, now)
+	if err != nil {
+		return err
+	}
+	migration.ReconnectNames, migration.DepositingNames = reconnect.Names, reconnect.DepositingNames
+	return nil
+}
+
+// See StorageTeamMover. The yes counts for what the record names and nothing else: what turns out different later asks
+// again (storage_second_enter.go).
 func (self *storageTeamMover) ApproveSecondStorage(ctx context.Context, migrationId Id) error {
-	return ErrStorageMigrationIncomplete
+	engine := self.sidecar.StorageMigrations()
+	if engine == nil {
+		return ErrStorageMoveAway
+	}
+	migration, err := engine.Get(migrationId)
+	if err != nil {
+		return err
+	}
+	if migration.Stage != StorageMoveStageAsk || migration.Second == nil || migration.State != SidecarMigrationRunning {
+		return ErrStorageMigrationState
+	}
+	run, err := self.newSecondRun(ctx, engine, migration)
+	if err != nil {
+		return err
+	}
+	look, err := run.look(ctx)
+	if err != nil {
+		return err
+	}
+	if !storageSecondDesignated(look) {
+		return ErrStorageMergeNotDesignated
+	}
+	approved := false
+	if _, err := engine.updateRecord(migrationId, func(current *SidecarMigration) {
+		if current.Stage == StorageMoveStageAsk && slices.Equal(current.ReaderNames, migration.ReaderNames) {
+			current.Stage, approved = StorageMoveStageWait, true
+		}
+	}); err != nil {
+		return err
+	}
+	if !approved {
+		return ErrStorageMigrationState
+	}
+	return nil
 }
 
-// See StorageTeamMover.
+// A second device's running record, for an answer to what its run asked.
+func (self *storageTeamMover) askingSecond(migrationId Id) (*StorageMigrationEngine, *SidecarMigration, error) {
+	engine := self.sidecar.StorageMigrations()
+	if engine == nil {
+		return nil, nil, ErrStorageMoveAway
+	}
+	migration, err := engine.Get(migrationId)
+	if err != nil {
+		return nil, nil, err
+	}
+	if migration.Second == nil || migration.State != SidecarMigrationRunning {
+		return nil, nil, ErrStorageMigrationState
+	}
+	return engine, migration, nil
+}
+
+// See StorageTeamMover. The answer is about the device that the run asked about last, whatever else was removed since.
 func (self *storageTeamMover) AnswerRemovedDevice(ctx context.Context, migrationId Id, remove bool) error {
-	return ErrStorageMigrationIncomplete
+	engine, migration, err := self.askingSecond(migrationId)
+	if err != nil {
+		return err
+	}
+	if migration.Second.AskedDeviceId == nil {
+		return ErrStorageMigrationState
+	}
+	deviceId := *migration.Second.AskedDeviceId
+	if remove {
+		run, err := self.newSecondRun(ctx, engine, migration)
+		if err != nil {
+			return err
+		}
+		if _, err := run.look(ctx); err != nil {
+			return err
+		}
+		network, err := self.sidecar.OpenStorageMergeDestination(ctx, *migration.Destination)
+		if err != nil {
+			return err
+		}
+		defer network.Close()
+		if row := network.Config.State().SidecarRow(deviceId); gkmRowStanding(row) {
+			if err := self.fileAt(ctx, network, storageSecondStatement{
+				signedType: bridge.SignedType_SIGNED_SIDECAR_REVOKE,
+				body:       &bridge.SidecarRevoke{SidecarId: deviceId.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED},
+			}); err != nil {
+				return err
+			}
+			if gkmRowStanding(network.Config.State().SidecarRow(deviceId)) {
+				return fmt.Errorf("%w: the network's log doesn't show the removal yet", ErrStorageMoveAway)
+			}
+		}
+	}
+	_, err = engine.updateRecord(migrationId, func(current *SidecarMigration) {
+		if current.Second.AskedDeviceId == nil || *current.Second.AskedDeviceId != deviceId {
+			return
+		}
+		current.Second.AskedDeviceId = nil
+		if !remove && !slices.Contains(current.Second.KeptIds, deviceId) {
+			current.Second.KeptIds = append(current.Second.KeptIds, deviceId)
+		}
+	})
+	return err
 }
 
 // See StorageTeamMover.
 func (self *storageTeamMover) PauseSession(ctx context.Context, migrationId Id) error {
-	return ErrStorageMigrationIncomplete
+	_, migration, err := self.askingSecond(migrationId)
+	if err != nil {
+		return err
+	}
+	if migration.Second.AskedSessionId == nil {
+		return ErrStorageMigrationState
+	}
+	for _, agent := range self.runningSessions() {
+		if agent.Id() == *migration.Second.AskedSessionId {
+			agent.AbortAs(&HarnessOrigin{Kind: HarnessOriginPerson})
+		}
+	}
+	return nil
 }
 
-// See StorageTeamMover.
+// The sessions that answer on this device now, the oldest first. It starts no session component.
+func (self *storageTeamMover) runningSessions() []HarnessAgent {
+	component, err := sidecarComputeComponent[sidecarHarness](self.sidecar, harnessComponentName)
+	if err != nil {
+		return nil
+	}
+	running := []HarnessAgent{}
+	for _, agent := range component.harness.Agents() {
+		if agent.Running() {
+			running = append(running, agent)
+		}
+	}
+	slices.SortFunc(running, func(a HarnessAgent, b HarnessAgent) int { return strings.Compare(a.Id().String(), b.Id().String()) })
+	return running
+}
+
+// See StorageTeamMover. A device is named only where this one let it in itself: the log tells no client's id.
 func (self *storageTeamMover) Others(ctx context.Context) ([]StorageTeamDevice, error) {
-	return nil, nil
+	component, identity, engine := self.sidecar.storageComponent(), self.sidecar.currentIdentity(), self.sidecar.StorageMigrations()
+	if component == nil || identity == nil || engine == nil {
+		return nil, nil
+	}
+	state := component.merge.log.state()
+	if state == nil {
+		// this device's store has the network's own log, or this device follows the hosted one already
+		verified, err := self.sidecar.verifiedConfigState()
+		if err != nil {
+			return nil, nil
+		}
+		state = verified
+	}
+	migrations, err := engine.List()
+	if err != nil {
+		return nil, err
+	}
+	clientIds := map[Id]Id{}
+	for _, migration := range migrations {
+		if migration.Upgrade != nil {
+			for _, device := range migration.Upgrade.LetIn {
+				clientIds[device.SidecarId] = device.ClientId
+			}
+		}
+	}
+	names := self.sidecar.deviceNames()
+	others := []StorageTeamDevice{}
+	for _, designation := range state.HostedStorageSources() {
+		clientId, known := clientIds[designation.SidecarId]
+		if !known || designation.SidecarId == identity.SidecarId {
+			continue
+		}
+		if _, given := state.HostedStoreMerge(designation.SidecarId); given {
+			// its files are there, and it only brings the rest together
+			continue
+		}
+		others = append(others, StorageTeamDevice{
+			ClientId: clientId, Name: names[designation.SidecarId], PairedMillis: state.SidecarRow(designation.SidecarId).GetAdmittedTimeMs(),
+		})
+	}
+	return others, nil
 }
