@@ -294,6 +294,7 @@ func (self *storeDesignationWorld) end(device testConfigDevice) *protocol.Indexe
 	return &protocol.IndexerSet{SidecarId: device.sidecarId.Bytes(), Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Retire: true}
 }
 
+// The world of a store holder holds, an Owner's device the person names the next one from.
 func newStoreDesignationWorld(t *testing.T) *storeDesignationWorld {
 	t.Helper()
 	sidecar, actAuthority, deltaApi := newActTestSidecar(t)

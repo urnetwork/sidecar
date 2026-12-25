@@ -124,8 +124,8 @@ type SidecarStatementAuthority interface {
 	// The position of the applied statement statementId among the entries the newest state remembers (§7.9's replay
 	// row), false for none.
 	StatementPosition(statementId []byte) (uint64, bool)
-	// Whether StatementPosition knows every statement applied at at or after: a log that grew past the replay row's entries
-	// since then may have taken one and forgotten it.
+	// Whether StatementPosition knows every statement applied from the time at on: a log that grew past the replay row's
+	// entries since then may have taken one and forgotten it.
 	RemembersStatementsSince(at time.Time) bool
 }
 

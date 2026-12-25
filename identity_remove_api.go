@@ -421,7 +421,8 @@ func (self *Sidecar) postRemoves(ctx context.Context, removes []*sidecarPendingR
 
 // Posts every replaced client's removal once more before a logout's wipe takes their tokens, whatever comes of it, and
 // all of them side by side in one removal's time: one that api leaves hanging takes no other's, whose token goes with the
-// wipe, and the logout has the rest of its caller's. From the logout's own secrets: a Sidecar whose pending binding does not finish holds no identity, and so none of its own.
+// wipe, and the logout has the rest of its caller's. From the logout's own secrets: a Sidecar whose pending binding does
+// not finish holds no identity, and so none of its own.
 func (self *Sidecar) postReplacedRemovesBeforeWipe(ctx context.Context, secrets SidecarSecrets) {
 	replacedCtx, cancel := context.WithTimeout(ctx, self.settings.replacedRemoveTimeout())
 	defer cancel()
