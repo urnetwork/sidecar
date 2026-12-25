@@ -17,11 +17,11 @@ import (
 )
 
 // Create one configurable tool and its job controls under a bounded local Harness.
-func testHarnessJobWorld(t *testing.T, tool *harnessTestTool, limit int) (*harnessTestWorld, *harnessAgent) {
+func testHarnessJobWorld(t *testing.T, tool HarnessTool, limit int) (*harnessTestWorld, *harnessAgent) {
 	t.Helper()
 	settings := DefaultHarnessSettings()
 	settings.JobConcurrentCount = limit
-	specs := map[string]*HarnessToolSpec{tool.name: harnessTestSpec(tool, true, HarnessProfileLocal)}
+	specs := map[string]*HarnessToolSpec{tool.Name(): harnessTestSpec(tool, true, HarnessProfileLocal)}
 	for _, name := range []string{HarnessToolJobRead, HarnessToolJobWait, HarnessToolJobStop} {
 		specs[name] = harnessToolSpecs[name]
 	}
@@ -278,6 +278,101 @@ func TestHarnessJobForegroundCallsStartTogether(t *testing.T) {
 	defer agent.jobs.stateLock.Unlock()
 	if agent.jobs.active != 0 || len(agent.jobs.queued) != 0 {
 		t.Fatalf("%d jobs hold a slot and %d wait after the last ended", agent.jobs.active, len(agent.jobs.queued))
+	}
+}
+
+// A tool that keeps the call it runs for, as an enclave's tools are given theirs.
+type harnessCrossingTestTool struct {
+	*harnessTestTool
+	call *HarnessCall
+}
+
+func (self *harnessCrossingTestTool) continuationTier(_ context.Context, call *HarnessCall, _ []byte) (string, error) {
+	self.call = call
+	return HarnessToolTierWrite, nil
+}
+
+// A call that waits for its person's yes to a crossing (ENC-3) is no job however long they take, since the run would go
+// on from the entry the yes is for. Its foreground limit starts again once they answered.
+func TestHarnessJobStaysAtItsCrossing(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), ScaledForTest(10*time.Second))
+	defer cancel()
+	asked, answer, crossed, finish := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
+	tool := &harnessCrossingTestTool{harnessTestTool: &harnessTestTool{name: "compare", tier: HarnessToolTierWrite}}
+	tool.execute = func(ctx context.Context, _ string, _ []byte, _ func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+		leave, err := tool.call.Run().takeCrossing(harnessCallContext(ctx, tool.call))
+		if err != nil {
+			return nil, err
+		}
+		release := sync.OnceFunc(leave)
+		defer release()
+		close(asked)
+		select {
+		case <-answer:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		release()
+		close(crossed)
+		<-finish
+		return &HarnessToolResult{Text: "compared", Trust: HarnessToolTrusted}, nil
+	}
+	world, agent := testHarnessJobWorld(t, tool, 1)
+	defer agent.jobs.workers.Wait()
+	finishOnce := sync.OnceFunc(func() { close(finish) })
+	defer finishOnce()
+	results := make(chan *harnessCallResult, 1)
+	go func() {
+		results <- agent.runCall(ctx, agent.run, &HarnessPiToolCall{Id: "crossing", Name: tool.name, Arguments: json.RawMessage(`{}`)})
+	}()
+	reach := func(what string, reached <-chan struct{}) {
+		t.Helper()
+		select {
+		case <-reached:
+		case <-ctx.Done():
+			t.Fatal(what)
+		}
+	}
+	// waits until the call's limit is over, and says whether it became a job
+	limited := func() bool {
+		t.Helper()
+		for {
+			agent.jobs.stateLock.Lock()
+			over, isJob := tool.call.job.limitOver, tool.call.job.id != ""
+			if agent.jobs.changed == nil {
+				agent.jobs.changed = make(chan struct{})
+			}
+			changed := agent.jobs.changed
+			agent.jobs.stateLock.Unlock()
+			if over || isJob {
+				return isJob
+			}
+			reach("the call's foreground limit never ended", changed)
+		}
+	}
+	limit := world.harness.settings.JobForegroundLimit
+	reach("the call asked for no crossing", asked)
+	if err := world.clock.AwaitTimers(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	world.clock.Advance(3 * limit)
+	if limited() {
+		t.Fatal("a call became a job while its person was asked")
+	}
+	close(answer)
+	reach("the crossing never ended", crossed)
+	if err := world.clock.AwaitTimers(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	world.clock.Advance(limit)
+	select {
+	case result := <-results:
+		view := &harnessJobView{}
+		if err := json.Unmarshal(result.details, view); err != nil || view.Job == "" || view.Status != "running" {
+			t.Fatalf("a call past its foreground limit after the crossing answered %q: %v", result.text, err)
+		}
+	case <-ctx.Done():
+		t.Fatal("a call past its foreground limit after the crossing did not become a job")
 	}
 }
 
