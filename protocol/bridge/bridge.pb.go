@@ -2525,6 +2525,7 @@ func (x *BridgeAddress) GetSealedBody() []byte {
 type BridgeAddressBody struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Ipv4          uint32                 `protobuf:"fixed32,1,opt,name=ipv4,proto3" json:"ipv4,omitempty"`
+	Replaces      uint32                 `protobuf:"fixed32,2,opt,name=replaces,proto3" json:"replaces,omitempty"` // the address the same sidecar holds, which ipv4 takes the place of (§17.4's
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2562,6 +2563,13 @@ func (*BridgeAddressBody) Descriptor() ([]byte, []int) {
 func (x *BridgeAddressBody) GetIpv4() uint32 {
 	if x != nil {
 		return x.Ipv4
+	}
+	return 0
+}
+
+func (x *BridgeAddressBody) GetReplaces() uint32 {
+	if x != nil {
+		return x.Replaces
 	}
 	return 0
 }
@@ -4230,9 +4238,10 @@ const file_protocol_bridge_bridge_proto_rawDesc = "" +
 	"\n" +
 	"sidecar_id\x18\x02 \x01(\fR\tsidecarId\x12\x1f\n" +
 	"\vsealed_body\x18\x03 \x01(\fR\n" +
-	"sealedBody\"'\n" +
+	"sealedBody\"C\n" +
 	"\x11BridgeAddressBody\x12\x12\n" +
-	"\x04ipv4\x18\x01 \x01(\aR\x04ipv4\"\xcb\x01\n" +
+	"\x04ipv4\x18\x01 \x01(\aR\x04ipv4\x12\x1a\n" +
+	"\breplaces\x18\x02 \x01(\aR\breplaces\"\xcb\x01\n" +
 	"\vBridgeRoute\x12:\n" +
 	"\x06header\x18\x01 \x01(\v2\".urnetwork.sidecar.StatementHeaderR\x06header\x12\x19\n" +
 	"\broute_id\x18\x02 \x01(\fR\arouteId\x12\x1e\n" +

@@ -744,6 +744,22 @@ func TestStatementsOpenWithHeader(t *testing.T) {
 	}
 }
 
+// §17.4, owner decisions 909 and 911: an address claim's sealed body names what it claims and, for a move, the one address
+// it takes the place of. Every reader voids a body that holds a field it cannot name, so a third field here is one more
+// format a network turns on (§7.9's Authorization features).
+func TestBridgeAddressBodyNamesOneClaimAndOneReplaced(t *testing.T) {
+	want := map[string]int{"ipv4": 1, "replaces": 2}
+	fields := testMessage(t, "BridgeAddressBody").Fields()
+	if fields.Len() != len(want) {
+		t.Fatalf("BridgeAddressBody has %d fields", fields.Len())
+	}
+	for i := range fields.Len() {
+		if field := fields.Get(i); want[string(field.Name())] != int(field.Number()) || field.Kind() != protoreflect.Fixed32Kind {
+			t.Errorf("%s is field %d, a %s", field.Name(), field.Number(), field.Kind())
+		}
+	}
+}
+
 // D-KEYS-3, owner decision 59: authenticated_data adds only what the gate needs and no roster delta, which §22.7
 // asserts of every stored commit. gkm reads this in the clear, so a field here reaches the server.
 func TestCommitHeaderCarriesOnlyGenerationAndAuth(t *testing.T) {
