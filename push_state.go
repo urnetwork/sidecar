@@ -51,10 +51,14 @@
 // thread, an approval, a file or a mail. It stops as the push reaches the client again or its person turns
 // away, and starts anew, at once where the last answer is that old, when either ends. A failed refetch
 // waits out the same backoff, so a service that answers nothing is asked ever less, up to RetryMaxInterval
-// apart, and a person who turns to the page again asks once more. api keeps {scp_<C>}ver for an hour from
-// its making, so a hint of its last seconds may show in no page: a page that omits a topic the one before
-// it showed tells the subscribers of every topic it omits to look. Core, which every page shows, is told of
+// apart, and a person who turns to the page again asks once more. Core, which every page shows, is told of
 // at the first page and at a hint's version alone (standIn).
+//
+// api keeps {scp_<C>}ver for an hour from its making, so a hint of its last seconds, or of an hour nobody
+// looked, may show in no page. A page that omits a topic the one before it showed, or that comes an hour or
+// more after it, may have missed one, and so may the first page once the push has been away for longer than
+// UnhintedRefetchInterval (setReached). The next page someone looks at, or the first once the push is back,
+// then tells the subscribers of every topic it omits to look. A native client's pages do none of this.
 //
 // A Community device's holder lanes (push_holder.go; §6.8's Local stores, D-PROTO-24) feed the same machine
 // from each holder's evs/store hints stream, by the rules above with three differences. A lane keeps its own
@@ -200,9 +204,16 @@ type pushMachine struct {
 	inputCount uint64
 	// the refetches in a row late pages asked for, each page answering the one before's ask
 	lateRefetchCount int
-	// the topics of the last versions page while pages stand in for hints, nil otherwise (standIn)
-	standInTopics map[string]uint64
-	// the core version those pages last told of
+	// whether the push reaches the client, and since when pages alone tell it what moved: when the push fell away or
+	// the last page was asked for, zero while it reaches the client and has told everything (reach, standIn)
+	reached    bool
+	aloneSince time.Time
+	// the topics of the last versions page since the push fell away, nil for none
+	aloneTopics map[string]uint64
+	// ver may have expired since a page last told its subscribers, with hints no page showed
+	verExpired bool
+	// whether the last versions page stood in for hints, and the core version such a page last told of
+	stoodIn            bool
 	standInCoreVersion uint64
 }
 
@@ -302,39 +313,78 @@ func (self *pushMachine) reset(topicVersions map[string]uint64, inputCount uint6
 	return action
 }
 
-// What a versions page that stands in for hints cannot show, into action. Ver expired since the page before it
-// where it omits a topic that one showed, so any topic it omits may have moved in ver's last seconds, and its
-// subscribers are told to look. And every page answers a core version, api's clock where ver holds none: a
-// clock never answers the same twice, so a core version is a hint's once two pages in a row show it, and is
-// told then, once, rather than fetched after each page. Pages that stand in for none (on false) are hours
-// apart, beside a resident's hints, and compare with nothing.
-func (self *pushMachine) standIn(topicVersions map[string]uint64, on bool, action *pushAction) {
-	last := self.standInTopics
-	self.standInTopics = nil
-	if !on {
+// The push reaches the client, or does not, from at on. The hints it brought while it did are told, so the pages after
+// its fall compare with none from before it, and the first page once it is back still answers for the time it was away.
+func (self *pushMachine) reach(reached bool, at time.Time) {
+	if self.reached == reached {
 		return
 	}
-	self.standInTopics = topicVersions
-	expired := false
+	self.reached = reached
+	switch {
+	case !reached:
+		self.aloneSince, self.aloneTopics, self.verExpired = at, nil, false
+	case !self.verExpired && at.Sub(self.aloneSince) <= self.settings.UnhintedRefetchInterval:
+		// too short a time to have cost a hint, and the next page may be an hour on
+		self.aloneSince, self.aloneTopics = time.Time{}, nil
+	}
+}
+
+// What a versions page asked for at askedAt cannot show of the time pages alone told the client what moved, into
+// action. Ver may have expired since the page before it, with hints neither shows, where this one omits a topic that
+// one showed or comes ver's life or more after it, and since the push fell away where it is the first page after that
+// and no quick one. Then any topic it omits may have moved, and its subscribers are told to look: at once where the
+// page stands in for hints (on) or the push reaches the client again, else at the next page that does either.
+//
+// And every page answers a core version, api's clock where ver holds none: a clock never answers the same twice, so
+// where pages stand in for hints a core version is a hint's once two in a row show it, and is told then, once, rather
+// than fetched after each page.
+func (self *pushMachine) standIn(topicVersions map[string]uint64, askedAt time.Time, on bool, action *pushAction) {
+	stoodIn := self.stoodIn
+	self.stoodIn = on
+	if self.settings.UnhintedRefetchInterval <= 0 || self.aloneSince.IsZero() {
+		return
+	}
+	last, alone, expired := self.aloneTopics, askedAt.Sub(self.aloneSince), self.verExpired
+	if last == nil {
+		expired = expired || self.settings.UnhintedRefetchInterval < alone
+	} else {
+		// api keeps ver as long as a client leaves its topics be, an hour
+		expired = expired || self.settings.SyncRefetchInterval <= alone
+	}
 	for topic := range last {
 		if _, shown := topicVersions[topic]; !shown {
 			expired = true
 		}
 	}
-	coreVersion := topicVersions[PushTopicCore]
-	if last == nil || expired || coreVersion == last[PushTopicCore] && coreVersion != self.standInCoreVersion {
-		self.standInCoreVersion = coreVersion
-	} else {
-		action.notices = slices.DeleteFunc(action.notices, func(notice PushNotice) bool {
-			return notice.Topic == PushTopicCore
-		})
+	self.aloneSince, self.aloneTopics, self.verExpired = askedAt, topicVersions, false
+	if self.reached {
+		self.aloneSince, self.aloneTopics = time.Time{}, nil
+	} else if !on {
+		self.verExpired = expired
+		return
+	}
+	if on {
+		coreVersion := topicVersions[PushTopicCore]
+		if !stoodIn || expired || coreVersion == last[PushTopicCore] && coreVersion != self.standInCoreVersion {
+			self.standInCoreVersion = coreVersion
+		} else {
+			action.notices = slices.DeleteFunc(action.notices, func(notice PushNotice) bool {
+				return notice.Topic == PushTopicCore
+			})
+		}
 	}
 	if !expired {
 		return
 	}
-	for _, topic := range slices.Sorted(maps.Keys(self.topicVersions)) {
+	// a fixed topic this client never held a version of may have had its first hint
+	omitted := map[string]uint64{}
+	for _, topic := range pushFixedTopics {
+		omitted[topic] = 0
+	}
+	maps.Copy(omitted, self.topicVersions)
+	for _, topic := range slices.Sorted(maps.Keys(omitted)) {
 		if _, shown := topicVersions[topic]; !shown {
-			action.notices = append(action.notices, PushNotice{Topic: topic, Version: self.topicVersions[topic], Resync: true})
+			action.notices = append(action.notices, PushNotice{Topic: topic, Version: omitted[topic], Resync: true})
 		}
 	}
 }
@@ -711,6 +761,7 @@ func newPushFeed(ctx context.Context, settings *PushClientSettings, store Sideca
 		unhinted:          NewMonitorValue(false),
 		done:              make(chan struct{}),
 	}
+	self.machine.aloneSince = self.wallNow()
 	go self.run()
 	return self, nil
 }
@@ -749,6 +800,19 @@ func (self *pushFeed) reconnect() {
 // for the hints (the file header). False until told.
 func (self *pushFeed) setUnhinted(unhinted bool) {
 	self.unhinted.Set(unhinted)
+}
+
+// Tells the machine whether the push reaches the client: what it brought is told, and pages answer for the rest (the
+// file header). False until told.
+func (self *pushFeed) setReached(reached bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.machine.reach(reached, self.wallNow())
+}
+
+// Now as a time of day, with no monotonic reading, so that a computer's sleep counts toward ver's hour.
+func (self *pushFeed) wallNow() time.Time {
+	return self.clock.Now().Round(0)
 }
 
 // Whether no durable topic is held in alarm: what §8's inbound state reads, failing closed while false
@@ -939,6 +1003,7 @@ func (self *pushFeed) refetchVersions() error {
 		defer self.stateLock.Unlock()
 		inputCount = self.machine.inputCount
 	}()
+	askedAt := self.wallNow()
 	topicVersions := map[string]uint64{}
 	cursor := []byte(nil)
 	epoch := uint64(0)
@@ -969,7 +1034,7 @@ func (self *pushFeed) refetchVersions() error {
 	standsIn := self.unhinted.Value() && 0 < self.settings.UnhintedRefetchInterval
 	self.apply(func(machine *pushMachine) *pushAction {
 		action := machine.reset(topicVersions, inputCount)
-		machine.standIn(topicVersions, standsIn, action)
+		machine.standIn(topicVersions, askedAt, standsIn, action)
 		return action
 	})
 	return nil
