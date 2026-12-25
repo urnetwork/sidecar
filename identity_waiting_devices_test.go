@@ -84,9 +84,8 @@ func TestWaitingDevicesPassKeepsTheContextItWasAskedUnder(t *testing.T) {
 		defer waiting.stateLock.Unlock()
 		return !waiting.running
 	}
-	// installing the authority asked for a pass, before the Sidecar had a context: one still on its way would take the
-	// test's call as one more of its own
-	awaitTestState(t, "the end of the set-up's own pass", ended)
+	// a call during a pass runs under that one's context, and the world's own authority began a pass
+	awaitTestState(t, "the end of the pass the world's authority began", ended)
 	waiting.set([]SidecarSyncCoreDevice{{SidecarId: world.api.target, MemberId: world.memberId}})
 	read := make(chan any, 8)
 	world.sidecar.sidecarApi.setTransport(evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
