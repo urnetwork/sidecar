@@ -214,8 +214,23 @@ func TestEvsQueueOfALeftDeviceBringsTheLfsObjectsOfItsCheckout(t *testing.T) {
 		content  string
 		maxBytes int64
 		stays    int
+		// where git-lfs keeps the checkout's objects, its own folder where nil
+		lfs func(checkout string) string
 	}{
 		{name: "held", content: "a large object"},
+		{name: "held by the repository the checkout is a worktree of", content: "a large object", lfs: func(checkout string) string {
+			repository := filepath.Join(t.TempDir(), "repository")
+			evsTestGit(t, filepath.Dir(repository), "init", "-q", repository)
+			evsTestGit(t, repository, "-c", "user.name=a", "-c", "user.email=a@a.example", "commit", "-q", "--allow-empty", "-m", "first")
+			evsTestGit(t, repository, "worktree", "add", "-q", "--detach", checkout)
+			return filepath.Join(repository, ".git", "lfs")
+		}},
+		{name: "held where lfs.storage says", content: "a large object", lfs: func(checkout string) string {
+			evsTestGit(t, checkout, "init", "-q")
+			storage := filepath.Join(t.TempDir(), "large files")
+			evsTestGit(t, checkout, "config", "lfs.storage", storage)
+			return storage
+		}},
 		{name: "a broken copy", content: "a large abject", stays: 1},
 		{name: "past the store's bound", content: "a large object", maxBytes: 1, stays: 1},
 	} {
@@ -227,7 +242,11 @@ func TestEvsQueueOfALeftDeviceBringsTheLfsObjectsOfItsCheckout(t *testing.T) {
 			importing.publisher.writer.test.client.settings.LfsObjectMaxByteCount = c.maxBytes
 		}
 		checkout := t.TempDir()
-		folder := filepath.Join(checkout, ".git", "lfs", "objects", oid.String()[0:2], oid.String()[2:4])
+		lfs := filepath.Join(checkout, ".git", "lfs")
+		if c.lfs != nil {
+			lfs = c.lfs(checkout)
+		}
+		folder := filepath.Join(lfs, "objects", oid.String()[0:2], oid.String()[2:4])
 		if err := errors.Join(os.MkdirAll(folder, 0o700), os.WriteFile(filepath.Join(folder, oid.String()), []byte(c.content), 0o600)); err != nil {
 			t.Fatal(err)
 		}
@@ -358,6 +377,61 @@ func TestEvsQueueOfADeviceLeftAgainMakesItsReposAnew(t *testing.T) {
 	}
 }
 
+// A branch renamed below its old name, as work to work/a, leaves a deletion of the old one that waits too. The branch that
+// git answers for the old name is the new one's, so the old one has nothing to bring.
+func TestEvsQueueOfALeftDeviceBringsABranchRenamedBelowItsOldName(t *testing.T) {
+	own, _ := newEvsTestImporter(t)
+	left := newEvsTestLeftPush(t, map[string]string{"edit.txt": "waiting"}, own)
+	dir := left.receiver.clone()
+	tip := left.receiver.commit(dir, map[string]string{"edit.txt": "on work"})
+	for _, name := range []string{"work", "work/a"} {
+		left.writer.world.otherRef([]byte(name))
+	}
+	for _, refspec := range []string{"HEAD:refs/heads/work", ":refs/heads/work", "HEAD:refs/heads/work/a"} {
+		if output, ok := left.receiver.push(dir, "origin", refspec); !ok {
+			t.Fatal(output)
+		}
+	}
+	left.leave(t)
+	if taken, stays, err := left.take(t); err != nil || !taken || stays != 0 {
+		t.Errorf("taken %t, %v, and %d pushes stay", taken, err, stays)
+	}
+	if _, exported := own.export("work/a"); len(exported.Refs) != 1 || exported.Refs[0].Tip != tip {
+		t.Errorf("work/a stands on the island at %+v, want %v", exported.Refs, tip)
+	}
+}
+
+// A power failure takes back what git wrote of a ref and nothing of the queue's record. The branch goes by its last push
+// then, gone or behind as it may be, and no push counts as come that did not.
+func TestEvsQueueOfALeftDeviceBringsAPushWhoseRefAPowerFailureTookBack(t *testing.T) {
+	for name, takeBack := range map[string]func(bareDir string, first EvsGitOid) error{
+		"an emptied ref": func(bareDir string, _ EvsGitOid) error {
+			return os.WriteFile(filepath.Join(bareDir, "refs", "heads", "main"), nil, 0o600)
+		},
+		"a ref as it stood before": func(bareDir string, first EvsGitOid) error {
+			return os.WriteFile(filepath.Join(bareDir, "refs", "heads", "main"), []byte(first.String()+"\n"), 0o600)
+		},
+	} {
+		own, _ := newEvsTestImporter(t)
+		left := newEvsTestLeftPush(t, map[string]string{"edit.txt": "waiting"}, own)
+		dir := left.receiver.clone()
+		tip := left.receiver.commit(dir, map[string]string{"edit.txt": "a second push"})
+		if output, ok := left.receiver.push(dir, "origin", "HEAD:refs/heads/main"); !ok {
+			t.Fatal(output)
+		}
+		left.leave(t)
+		if err := takeBack(left.receiver.mount.BareDir, left.tip); err != nil {
+			t.Fatal(err)
+		}
+		if taken, stays, err := left.take(t); err != nil || !taken || stays != 0 {
+			t.Errorf("%s: taken %t, %v, and %d pushes stay", name, taken, err, stays)
+		}
+		if _, exported := own.export("main"); len(exported.Refs) != 1 || exported.Refs[0].Tip != tip {
+			t.Errorf("%s: main stands on the island at %+v, want %v", name, exported.Refs, tip)
+		}
+	}
+}
+
 // A mount its record names holds its commits though this start has not opened it, so its pushes wait for it. Without a
 // record nothing holds them.
 func TestEvsQueueOfALeftDeviceWaitsForAMountNotOpened(t *testing.T) {
@@ -403,15 +477,37 @@ func TestEvsReplayLeavesNoHalfWrittenPack(t *testing.T) {
 // branch follows: the branch stays, and holds up nothing.
 func TestEvsQueueOfALeftDeviceKeepsABranchWhoseRefKeepsFiles(t *testing.T) {
 	own, sync := newEvsTestImporter(t)
-	refId := own.ref("main").refId
-	files := evsGitRefStateOf(&EvsGitRef{Mode: protocol.EvsRefMode_EVS_REF_FILE, Chain: EvsChainStart(own.writer.world.repoId, refId)})
-	func() {
-		sync.stateLock.Lock()
-		defer sync.stateLock.Unlock()
-		sync.refStates[refId] = files
-	}()
+	own.mainKeepsFiles(sync)
 	left := newEvsTestLeftPush(t, map[string]string{"edit.txt": "waiting"}, own)
 	left.leave(t)
+	if taken, stays, err := left.take(t); err != nil || !taken || stays != 1 {
+		t.Errorf("taken %t, %v, and %d pushes stay", taken, err, stays)
+	}
+}
+
+// Somebody wrote a file into the empty main, as sync replayed it.
+func (self *evsTestPublisher) mainKeepsFiles(sync *evsTestSync) {
+	refId := self.ref("main").refId
+	files := evsGitRefStateOf(&EvsGitRef{Mode: protocol.EvsRefMode_EVS_REF_FILE, Chain: EvsChainStart(self.writer.world.repoId, refId)})
+	sync.stateLock.Lock()
+	defer sync.stateLock.Unlock()
+	sync.refStates[refId] = files
+}
+
+// The same where the import had begun, and a stop came before its first push.
+func TestEvsQueueOfALeftDeviceKeepsABranchWhoseRefCameToKeepFiles(t *testing.T) {
+	own, sync := newEvsTestImporter(t)
+	own.mount.repo.git = evsTestGitFailingOnce(t, "rev-list", "kill -9 $$")
+	left := newEvsTestLeftPush(t, map[string]string{"edit.txt": "waiting"}, own)
+	left.leave(t)
+	if taken, stays, err := left.take(t); err == nil || taken || stays != 0 {
+		t.Fatalf("the cut off pass has the queue taken %t, %v, and %d pushes stay", taken, err, stays)
+	}
+	status, err := own.writer.test.client.localTier.(*EvsMounts).ImportStatus(t.Context(), own.writer.world.repoId)
+	if err != nil || len(status.Unfinished) != 1 || status.Unfinished[0].Reached != nil {
+		t.Fatalf("the island's imports are %+v, %v", status, err)
+	}
+	own.mainKeepsFiles(sync)
 	if taken, stays, err := left.take(t); err != nil || !taken || stays != 1 {
 		t.Errorf("taken %t, %v, and %d pushes stay", taken, err, stays)
 	}

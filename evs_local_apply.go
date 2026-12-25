@@ -753,14 +753,19 @@ func (self *evsLocalReplayStore) forgetReachable() {
 	clear(self.reachable)
 }
 
-// The local ref of gitRef in the bare repository, nil for none.
+// The local ref of gitRef in the bare repository, nil for none. git answers the refs below a name too, as work/a for work,
+// which are no ref of that name.
 func (self *EvsLocalRepo) localRef(ctx context.Context, gitRef string) (*EvsGitOid, error) {
-	out, err := self.Git(ctx, "for-each-ref", "--format=%(objectname)", gitRef)
+	out, err := self.Git(ctx, "for-each-ref", "--format=%(objectname) %(refname)", gitRef)
 	if err != nil {
 		return nil, err
 	}
-	for _, line := range strings.Fields(string(out)) {
-		oid, err := evsGitOidDecodeHex([]byte(line))
+	for _, line := range strings.Split(string(out), "\n") {
+		text, name, _ := strings.Cut(line, " ")
+		if name != gitRef {
+			continue
+		}
+		oid, err := evsGitOidDecodeHex([]byte(text))
 		if err != nil {
 			return nil, fmt.Errorf("%w: for-each-ref answered no oid", ErrEvsGitFailed)
 		}
