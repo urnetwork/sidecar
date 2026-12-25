@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A repo's erasures read again with its store's holder away (evs_erase_offline.go).
+
 import (
 	"errors"
 	"testing"

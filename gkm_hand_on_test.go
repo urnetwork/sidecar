@@ -2,6 +2,8 @@
 
 package sidecar_test
 
+// A repo key handed on by a device about to leave (gkm_hand_on.go).
+
 import (
 	"testing"
 

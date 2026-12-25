@@ -2,6 +2,8 @@
 
 package sidecar
 
+// What the wrong-block count takes from a change (mail_block_counts.go).
+
 import "testing"
 
 // Turning a block into a Keep undoes it as Unblock does, so it counts as one wrong block (D-BW-11): at Done, once, and

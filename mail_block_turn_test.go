@@ -2,6 +2,8 @@
 
 package sidecar
 
+// Two publishes of one block set, one after the other.
+
 import (
 	"context"
 	"errors"

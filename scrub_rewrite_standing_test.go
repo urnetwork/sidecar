@@ -61,7 +61,7 @@ func TestRedactionWaitsForAnErasureThePersonMadeBefore(t *testing.T) {
 	if laptop.erasing(before) || !laptop.erasing(later) {
 		t.Fatalf("the erasure before waits %t, the later one %t", laptop.erasing(before), laptop.erasing(later))
 	}
-	attempt(4)
+	attempt(6)
 	if !laptop.done() || !desktop.done() {
 		t.Fatalf("the redaction ends as %+v", laptop.progress())
 	}

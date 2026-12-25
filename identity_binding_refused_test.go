@@ -112,11 +112,13 @@ func TestEnrollGoesPastACandidateWhoseClientApiRefuses(t *testing.T) {
 
 // A logout removes the client of a re-enrollment whose binding never finished before it wipes that client's token, the
 // only credential that names it: api bound it to nothing, so no sign-out ends it, and after a confirmed rejection none
-// is signed.
+// is signed. It asks for a replaced client's kept removal then too, though the Sidecar holds no identity meanwhile.
 func TestLogoutRemovesThePendingBindingsClient(t *testing.T) {
 	for _, live := range []bool{false, true} {
 		world := newPairTestWorld(t)
 		first := world.sidecar.currentIdentity()
+		// the start's own post of the kept removals has run, so only the logout posts
+		<-world.sidecar.runningGeneration().replacedDone
 		if !live {
 			world.sidecar.runningGeneration().tokenManager.Load().end(SidecarReasonRefused)
 			awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 1))
@@ -126,18 +128,26 @@ func TestLogoutRemovesThePendingBindingsClient(t *testing.T) {
 			defer world.api.stateLock.Unlock()
 			world.api.bindRefusal = &testApiRefusal{status: http.StatusServiceUnavailable, code: "unavailable"}
 		}()
-		candidateId := NewId()
-		want := []Id{candidateId}
+		replacedId, candidateId := NewId(), NewId()
+		replaced := &sidecarPendingRemove{id: replacedId.String(), replacedByJwt: testMemberTokenOf(first.NetworkId, replacedId, nil)}
+		if err := world.sidecar.keepPendingRemove(replaced); err != nil {
+			t.Fatal(err)
+		}
+		want := []Id{replacedId, candidateId}
 		var err error
 		if live {
 			world.installAuthority(t, nil)
-			want = []Id{first.ClientId, candidateId}
+			want = []Id{replacedId, first.ClientId, candidateId}
 			err = world.sidecar.Pair(t.Context(), testPairChildToken(world.api.networkId, candidateId, true))
 		} else {
 			err = world.sidecar.Enroll(t.Context(), testChildCredential(world.api.networkId, NewId(), candidateId))
 		}
 		if !errors.Is(err, ErrSidecarBindingPending) {
 			t.Fatalf("live %t: a bind api could not take: %v", live, err)
+		}
+		if !live {
+			// as the run loop's pass leaves the Sidecar after its own try at the binding
+			world.sidecar.setIdentity(nil, nil)
 		}
 		if err := world.logoutWithin(t, testScaled(20*time.Second)); err != nil {
 			t.Fatalf("live %t: %v", live, err)

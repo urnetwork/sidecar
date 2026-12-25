@@ -2,6 +2,8 @@
 
 package sidecar
 
+// How a run's check shows in its agent's status and on its program's page (agents_status_check.go).
+
 import (
 	"context"
 	"encoding/json"

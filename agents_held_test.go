@@ -61,6 +61,8 @@ func (self *testHeldAgentsRepo) ReadHead(ctx context.Context, args *EvsReadArgs,
 	return self.testAgentsRepoAs.ReadHead(ctx, args, out)
 }
 
+// An enclave's agent that reads the member's agents gets no text the vault holds back: neither in a card, a summary's
+// version or a list, nor by a find that would match a held word.
 func TestAgentsToolsKeepHeldTextFromAnEnclavesModel(t *testing.T) {
 	env := newTestAgentToolsEnv(t)
 	ctx := env.world.ctx

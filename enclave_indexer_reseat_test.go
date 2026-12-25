@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A granted indexer's next incarnation, let in by the member's device (enclave_indexer_reseat.go).
+
 import (
 	"context"
 	"errors"

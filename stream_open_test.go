@@ -924,6 +924,48 @@ func TestStreamEdgeCreditGrowsWithItsStreams(t *testing.T) {
 	}
 }
 
+// A writer whose peer's credit a sibling takes, between two of the reader's reads, goes on to its last byte: the reader's
+// end keeps giving the window the stream started on, with nothing but the reads to ask for it.
+func TestStreamWriterGoesOnWhileASiblingHoldsTheCredit(t *testing.T) {
+	const window = 32 * 1024
+	_, opener, acceptor := newTestStreamSides(t, func(settings *SidecarProtocolSettings) {
+		settings.StreamMinWindowByteCount = window
+		settings.StreamMaxWindowByteCount = 4 * window
+		settings.StreamPeerCreditByteCount = 8 * window
+	})
+	stream, accepted := testStreamOpen(t, opener, acceptor, testStreamAccepting(t, acceptor, testStreamTarget), nil)
+	data := testStreamBytes(6 * window)
+	written := make(chan error, 1)
+	go func() {
+		_, err := stream.Write(data)
+		written <- err
+	}()
+	// less than half of the first window, so the reader asked for no new one before the sibling came
+	got := testStreamReadFull(t, accepted, window/4)
+	const step = 1024
+	siblingByteCount := int64(0)
+	for accepted.peer.credit.commit(step) {
+		siblingByteCount += step
+	}
+	rests := make(chan []byte, 1)
+	go func() {
+		rest := make([]byte, len(data)-len(got))
+		n, _ := io.ReadFull(accepted, rest)
+		rests <- rest[:n]
+	}()
+	if err := testAwait(t, written, "end of the write beside a sibling that holds the credit"); err != nil {
+		t.Fatal(err)
+	}
+	if got = append(got, testAwait(t, rests, "end of the read")...); !bytes.Equal(got, data) {
+		t.Fatalf("read %d B of %d, or others than were written", len(got), len(data))
+	}
+	accepted.peer.credit.release(siblingByteCount)
+	stream.Close()
+	accepted.Close()
+	testStreamsSettled(t, opener)
+	testStreamsSettled(t, acceptor)
+}
+
 // Close joins with bytes held: a dispatcher whose stream holds bytes no one read closes, its waiting
 // reader returns, every byte of credit goes back, and the peer's stream ends too, at its keepalive.
 func TestStreamCloseJoinsWithBytesBuffered(t *testing.T) {

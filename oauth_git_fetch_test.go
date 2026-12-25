@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A git host's fetch answers and packs (oauth_git_fetch.go).
+
 import (
 	"bytes"
 	"compress/zlib"
