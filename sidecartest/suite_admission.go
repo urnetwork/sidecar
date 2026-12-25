@@ -1712,17 +1712,45 @@ func admissionRowOutsideTheAdminSet(t testing.TB, net *AdmissionNet) {
 // A tick activating proposalId: whether it took effect at every reader. Before its window ends api may refuse it
 // (server's does) or land it for readers to refuse (T2's FakeApi does); either is a refusal. On a tier whose api takes
 // no activation, one the window holds due is skipped and logged, never counted a pass.
+//
+// A local store's holder activates a window by itself at its end (storage_log_tick.go), in a job that runs beside the
+// world. Where its tick landed first, the holder refuses this one, whose proposal is closed, and the answer is that
+// tick's: one that names the proposal and landed since the world last read the log.
 func (self *AdmissionNet) Activate(proposalId []byte) bool {
 	self.t.Helper()
+	read := self.applied
 	pin, err := self.Tick(&bridge.ApiTick{ActivatedProposalIds: [][]byte{bytes.Clone(proposalId)}})
 	if err != nil {
 		refusal := &ConfigLogRefusal{}
 		if !errors.As(err, &refusal) || refusal.Status != http.StatusForbidden {
 			self.t.Fatalf("api's answer to a tick: %v", err)
 		}
-		return false
+		return self.activatedAfter(read, proposalId)
 	}
 	return self.VerdictAt(pin.GetVersion()).Accepted()
+}
+
+// Whether a tick past the entry at n activated proposalId at every reader.
+func (self *AdmissionNet) activatedAfter(n uint64, proposalId []byte) bool {
+	self.t.Helper()
+	for n += 1; n <= self.applied; n += 1 {
+		entry := &bridge.AuthEntry{}
+		if err := proto.Unmarshal(self.entries[n], entry); err != nil {
+			self.t.Fatal(err)
+		}
+		if entry.GetKind() != bridge.AuthEntryKindTick {
+			continue
+		}
+		tick := &bridge.ApiTick{}
+		if err := proto.Unmarshal(entry.GetBody(), tick); err != nil {
+			self.t.Fatal(err)
+		}
+		if slices.ContainsFunc(tick.GetActivatedProposalIds(), func(activatedId []byte) bool { return bytes.Equal(activatedId, proposalId) }) &&
+			self.VerdictAt(n).Accepted() {
+			return true
+		}
+	}
+	return false
 }
 
 // The recovery window's state at the tip, failing the row when no window holds the proposal.

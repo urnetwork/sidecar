@@ -263,11 +263,11 @@ func (self *testLogoutCutBackend) eraseNetworkDirectories(networkId Id, keepStor
 	return nil
 }
 
-func (self *testLogoutCutBackend) eraseNetworkStores(networkId Id) error {
+func (self *testLogoutCutBackend) eraseNetworkStores(networkId Id, inUse []Id) error {
 	if self.at == "at the kept store" {
 		return ErrSidecarStoreFailed
 	}
-	return self.osStoreBackend.eraseNetworkStores(networkId)
+	return self.osStoreBackend.eraseNetworkStores(networkId, inUse)
 }
 
 // The person's yes takes the store with the network, its certificates and the bridge's settings. Cut short between the
@@ -321,7 +321,6 @@ func (self *testNetworkEraseWorld) assertStoresAlone(t *testing.T, there bool) {
 // a sign-out changes nothing.
 func TestASignOutKilledBeforeTheMarkIsAskedForAgain(t *testing.T) {
 	world := newTestNetworkEraseWorld(t)
-	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
 	setTestLogoutStorage(t, &SidecarLogoutStorage{State: SidecarLogoutStorageOwn})
 	world.installAuthority(t, nil)
 	// the client is removed, and this device never hears the answer

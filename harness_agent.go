@@ -253,6 +253,8 @@ type harnessAgent struct {
 	stopping bool
 	// the agent was stopped, itself or with one that launched it: what its own work still sends waits for a prompt
 	stopped bool
+	// the process ended under its last prompt, and no other ran since (harness_cut_off.go)
+	cutOff bool
 	// and a person did it
 	stoppedByPerson bool
 	// the idle of that next run, for who already waits on it
@@ -331,6 +333,8 @@ type harnessAgent struct {
 	lastMessage    *HarnessPiMessage
 	lastLeftOpen   []*HarnessThreadView
 	lastStopReason string
+	// what ended the last run, where its stop reason is an error a schedule can tell apart
+	lastStopCause error
 	// A scheduled failed delivery remains failed while the person decides.
 	failedDelivery *HarnessReview
 	// The instant the isolated prompt became idle, under stateLock.
@@ -1223,6 +1227,7 @@ func (self *harnessAgent) startRunWithLock() (context.Context, error) {
 		}
 	}
 	self.running = true
+	self.cutOff = false
 	self.workEntryAgent().workActivity.setRunning(self.id, true)
 	self.idle = self.nextIdle
 	if self.idle == nil {
@@ -1243,6 +1248,8 @@ func (self *harnessAgent) endRun() {
 		self.cancelAhead()
 		self.stopLaunched()
 	}
+	// while it still counts as running, so that no other prompt has begun
+	self.harness.openRunWorking(self, self.leavesWork())
 	self.stateLock.Lock()
 	self.clearCacheHeadWithLock()
 	if self.cancelRun != nil {
@@ -1255,7 +1262,7 @@ func (self *harnessAgent) endRun() {
 		self.attemptIdleAt = self.harness.clock.Now()
 	}
 	close(self.idle)
-	stopped, failed := self.lastStopReason, self.failedDelivery
+	stopped, cause, failed := self.lastStopReason, self.lastStopCause, self.failedDelivery
 	self.providerChoice = nil
 	next, input := self.claimRunMessageWithLock()
 	var stopCtx context.Context
@@ -1292,7 +1299,11 @@ func (self *harnessAgent) endRun() {
 			// nobody came within the pause limit
 			outcome = ErrProgramSchedulePausedTimeout
 		} else if stopped != HarnessStopEnded {
-			outcome = ErrProgramScheduledStopped
+			if stopped == HarnessStopAborted && self.parent != nil {
+				// another agent stopped it, and not a person the whole run
+				stopped = HarnessStopError
+			}
+			outcome = &programScheduledEnd{stopReason: stopped, cause: cause}
 		}
 		self.run.schedule.leave(outcome)
 	}

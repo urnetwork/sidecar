@@ -304,7 +304,7 @@ type SidecarKeychainSettings struct {
 	// a daemon that must keep serving with no person present sets on purpose.
 	AutoLockTimeout time.Duration `settings:"zero"`
 	// On a phone the idle time runs from the person's last touch or request (SidecarInstance.Use), so what the core reads by
-	// itself, as mail does every few minutes, doesn't prolong it. Elsewhere this is off, its zero, and every read does.
+	// itself, as mail does every few minutes, doesn't prolong it. Zero, as elsewhere, lets every read prolong it.
 	AutoLockIgnoresReads bool `settings:"zero"`
 	// How long work that a person started and watches keeps an unlocked keychain open without getting on: 10 min. The
 	// idle time begins then, or a copy whose other device went away would keep the keys in memory for days.

@@ -47,8 +47,8 @@
       "dst": ["autogroup:member", "autogroup:tagged", "sock:*"], "allow": ["dial"],
       "approver": ["autogroup:dst-owner"], "evidence": ["device", "presence"], "maxExpiry": "30d" },
     // +mail_rules
-    // a device asks to receive the network's mail, or a Team scope's (§15.5): an admin approves it on a device or with
-    // a presence key, until it is taken back, as mail_rules' implicit request gives
+    // a device asks to receive the network's mail, or a Team scope's (§15.5): an admin approves it on another device or
+    // with a presence key, until it is taken back. No unlock, as this receiver takes every member's mail
     { "src": ["autogroup:member", "autogroup:tagged"], "dst": ["sock:smtp/*"], "allow": ["listen"],
       "approver": ["autogroup:admin"], "evidence": ["device", "presence"], "maxExpiry": "none" },
     // -mail_rules

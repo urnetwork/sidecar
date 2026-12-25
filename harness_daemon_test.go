@@ -134,13 +134,18 @@ func TestHarnessDaemonMethodsBindNetwork(t *testing.T) {
 		{name: "threads.weekly", confirm: true},
 		{name: "threads.ack"},
 		{name: "kept.list"},
+		{name: "kept.count"},
 		{name: "kept.delete", confirm: true},
 		{name: "kept.push"},
 		{name: "kept.send", confirm: true},
 	}
 	methods := HarnessDaemonMethods()
 	if len(methods) != len(want) {
-		t.Fatalf("got %d methods, want %d", len(methods), len(want))
+		names := []string{}
+		for _, method := range methods {
+			names = append(names, method.Name)
+		}
+		t.Fatalf("got %d methods, want %d: %q", len(methods), len(want), names)
 	}
 	for i, method := range methods {
 		if method.Name != want[i].name || !method.Network || method.Confirm != want[i].confirm {

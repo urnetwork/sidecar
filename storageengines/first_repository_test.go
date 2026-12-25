@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,17 +17,70 @@ import (
 // first repository it makes is stored and reads back. Nothing is asked twice, and no gate is woken by hand: the store has
 // to take what its own device filed a moment ago. The least the free plan owes a person, so every set of the core runs it.
 func TestAFreeNetworkOfOneDeviceStoresItsFirstRepositoryAndReadsItBack(t *testing.T) {
+	world := newTestFreeNetwork(t, 0)
+	world.writeFirstFile("the first thing this person keeps")
+	world.requireFirstFile("the first thing this person keeps")
+}
+
+// A free network of one device, which holds its storage, started and with its file client open.
+type testFreeNetwork struct {
+	t         *testing.T
+	ctx       context.Context
+	net       *sidecartest.Net
+	networkId sidecar.Id
+	running   *sidecar.Sidecar
+	evs       *sidecar.EvsClient
+	repo      *sidecar.EvsRepo
+}
+
+// Waits until is says so, or fails with what the device says of its storage and its log.
+func (self *testFreeNetwork) until(what string, is func() bool) {
+	self.t.Helper()
+	for !is() {
+		select {
+		case <-self.ctx.Done():
+			self.t.Fatalf("waited until %s: %+v, %+v", what, self.running.StorageStatus(), self.running.ConfigFollower().Status())
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+// Makes the first repository and writes its one file.
+func (self *testFreeNetwork) writeFirstFile(text string) {
+	self.t.Helper()
+	created, err := self.evs.CreateRepo(self.ctx, &sidecar.EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_GENERAL})
+	if err != nil {
+		self.t.Fatalf("the first repository: %v", err)
+	}
+	self.repo = self.evs.Repo(created.RepoId())
+	if _, err := self.repo.Write(self.ctx, &sidecar.EvsWriteArgs{Path: "note.txt", Content: strings.NewReader(text), Size: int64(len(text))}); err != nil {
+		self.t.Fatalf("the first file: %v", err)
+	}
+}
+
+// Reads the first file from the store, past any copy the device keeps.
+func (self *testFreeNetwork) requireFirstFile(text string) {
+	self.t.Helper()
+	read := &bytes.Buffer{}
+	if _, err := self.repo.ReadHead(self.ctx, &sidecar.EvsReadArgs{Path: "note.txt", Fresh: true}, read); err != nil || read.String() != text {
+		self.t.Fatalf("the first file reads %q, %v", read.String(), err)
+	}
+}
+
+// The network, its device asking for its plan each planRefresh, the default for 0.
+func newTestFreeNetwork(t *testing.T, planRefresh time.Duration) *testFreeNetwork {
+	t.Helper()
+	directory := t.TempDir()
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Second)
-	defer cancel()
+	t.Cleanup(cancel)
 	net := sidecartest.NewNet(ctx, nil)
-	defer net.Close()
+	t.Cleanup(net.Close)
 	api, err := net.Api()
 	if err != nil {
 		t.Fatal(err)
 	}
 	networkId := sidecar.NewId()
 	api.SetPersonalOwner(networkId, sidecar.NewId())
-	directory := t.TempDir()
 	state, err := sidecar.NewSidecarOsBackend(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -36,6 +90,9 @@ func TestAFreeNetworkOfOneDeviceStoresItsFirstRepositoryAndReadsItBack(t *testin
 		Settings: func() *sidecar.SidecarSettings {
 			settings := sidecar.DefaultSidecarSettings()
 			sidecar.ApplyAppHostStorageSettings(settings.Storage)
+			if 0 < planRefresh {
+				settings.Storage.Device.LimitsRefreshInterval = planRefresh
+			}
 			disk, err := sidecar.NewStorageOsFs(directory)
 			if err != nil {
 				t.Error(err)
@@ -48,7 +105,7 @@ func TestAFreeNetworkOfOneDeviceStoresItsFirstRepositoryAndReadsItBack(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer instance.Close()
+	t.Cleanup(instance.Close)
 	running, err := instance.AddSidecarIn(networkId, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -68,31 +125,22 @@ func TestAFreeNetworkOfOneDeviceStoresItsFirstRepositoryAndReadsItBack(t *testin
 			}
 		}
 	}()
-	defer func() {
+	t.Cleanup(func() {
 		stopTime()
 		<-timeDone
-	}()
-	until := func(what string, is func() bool) {
-		t.Helper()
-		for !is() {
-			select {
-			case <-ctx.Done():
-				t.Fatalf("waited until %s: %+v, %+v", what, running.StorageStatus(), running.ConfigFollower().Status())
-			case <-time.After(20 * time.Millisecond):
-			}
-		}
-	}
+	})
+	world := &testFreeNetwork{t: t, ctx: ctx, net: net, networkId: networkId, running: running}
 
 	// the store opens a moment after the sign-in
 	var replica *sidecar.MemberReplica
-	until("the store is open", func() bool {
+	world.until("the store is open", func() bool {
 		replica, err = running.OpenFullPageMemberReplica(ctx)
 		if err != nil && !errors.Is(err, sidecar.ErrStorageStoreUnreachable) {
 			t.Fatal(err)
 		}
 		return err == nil
 	})
-	until("nobody has started the network", func() bool {
+	world.until("nobody has started the network", func() bool {
 		_, open := running.NetworkStartStore()
 		return open && running.NetworkStart() == sidecar.SidecarNetworkStartAbsent
 	})
@@ -106,22 +154,9 @@ func TestAFreeNetworkOfOneDeviceStoresItsFirstRepositoryAndReadsItBack(t *testin
 		t.Fatalf("the network's start: %v (%+v, %+v)", err, running.ConfigFollower().Status(), running.StorageStatus())
 	}
 
-	var evs *sidecar.EvsClient
-	until("the device has its file client", func() bool {
-		evs = replica.Evs()
-		return evs != nil
+	world.until("the device has its file client", func() bool {
+		world.evs = replica.Evs()
+		return world.evs != nil
 	})
-	created, err := evs.CreateRepo(ctx, &sidecar.EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_GENERAL})
-	if err != nil {
-		t.Fatalf("the first repository: %v", err)
-	}
-	content := []byte("the first thing this person keeps")
-	repo := evs.Repo(created.RepoId())
-	if _, err := repo.Write(ctx, &sidecar.EvsWriteArgs{Path: "note.txt", Content: bytes.NewReader(content), Size: int64(len(content))}); err != nil {
-		t.Fatalf("the first file: %v", err)
-	}
-	read := &bytes.Buffer{}
-	if _, err := repo.ReadHead(ctx, &sidecar.EvsReadArgs{Path: "note.txt", Fresh: true}, read); err != nil || !bytes.Equal(read.Bytes(), content) {
-		t.Fatalf("the first file reads %q, %v", read.Bytes(), err)
-	}
+	return world
 }

@@ -164,6 +164,8 @@ type urMailStatusReply struct {
 	MailIndexer      bool                 `json:"mail_indexer"`
 	MailIndexerKnown bool                 `json:"mail_indexer_known"`
 	Prompt           string               `json:"prompt,omitempty"`
+	// What the network's rules want before the person here can have an address, nil for nothing.
+	Rules *sidecar.MailRulesStatus `json:"rules,omitempty"`
 	// What another device began of turning mail on and never finished, nil for nothing.
 	Unfinished *urMailUnfinishedReply `json:"unfinished,omitempty"`
 	// Where the trash isn't emptied as promised, nil where it is.
@@ -298,6 +300,7 @@ func urMailStatusReplyOf(status *sidecar.MailClientStatus) *urMailStatusReply {
 		Internet:         urMailInternetReplyOf(status.Standing, time.Now()),
 		MailIndexerKnown: status.MailIndexerKnown,
 		Prompt:           status.Prompt,
+		Rules:            status.Rules,
 	}
 	if !status.Receiver.GrantEndTime.IsZero() {
 		reply.ReceiveEndTimeMillis = status.Receiver.GrantEndTime.UnixMilli()
@@ -549,7 +552,7 @@ func formatUrMailStatus(reply *urMailStatusReply, approveWhere string) []string 
 		notes = append(notes, "storage full: receivers defer mail")
 	}
 	if reply.Spent {
-		notes = append(notes, "spent")
+		notes = append(notes, "balance used up: mail for storage at URnetwork is put off, and senders try again for days")
 	}
 	if reply.DirectMx {
 		notes = append(notes, "direct MX")
@@ -598,6 +601,9 @@ func formatUrMailStatus(reply *urMailStatusReply, approveWhere string) []string 
 	if words := urMailInternetWords(reply.Internet); words != "" {
 		lines = append(lines, "internet:   "+words)
 	}
+	if words := urMailRulesWords(reply.Rules); words != "" {
+		lines = append(lines, "rules:      "+words)
+	}
 	if reply.Trash != nil {
 		for _, words := range reply.Trash.words() {
 			lines = append(lines, "trash:      "+words)
@@ -607,6 +613,30 @@ func formatUrMailStatus(reply *urMailStatusReply, approveWhere string) []string 
 		lines = append(lines, "note:       "+reply.Prompt)
 	}
 	return lines
+}
+
+// Why the person here can have no address yet, and what changes it; "" where nothing is in the way.
+func urMailRulesWords(rules *sidecar.MailRulesStatus) string {
+	const older = "this network is older than mail's rules, so nobody can have an address in it yet"
+	switch {
+	case rules == nil:
+		return ""
+	case rules.On:
+		return "this network's own policy gives you no address: an Owner or Admin adds a rule for mail:autogroup:self to it"
+	case rules.ServicesLack:
+		return older + ", and URnetwork's servers can't take the rules yet: try again later"
+	case !rules.MayTurnOn && !rules.Admin:
+		return older + ": an Owner or Admin turns them on, once"
+	}
+	words := older + ": ur admin settings --feature mail_rules turns them on, once"
+	if pausing := len(rules.PausingSidecarIds); 0 < pausing {
+		more := ""
+		if rules.PausingMore {
+			more = "at least "
+		}
+		words += fmt.Sprintf("; devices that stop until they are updated: %s%d", more, pausing)
+	}
+	return words
 }
 
 // ur status's mail lines: the only or picked network's, once mail is on; nothing from a daemon that runs no mail.

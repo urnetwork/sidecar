@@ -319,6 +319,8 @@ func (self *urHarnessView) run(ctx context.Context, client *sidecar.DaemonClient
 			self.notice(urHarnessThreadBadge(left, false))
 		}
 	}
+	humanFeed := self.humanFeed(ctx)
+	var asked []*sidecar.HumanInputRequest
 	eventsDone := make(chan error, 1)
 	go func() {
 		eventsDone <- self.events(ctx, client)
@@ -367,6 +369,15 @@ func (self *urHarnessView) run(ctx context.Context, client *sidecar.DaemonClient
 				continue
 			}
 			self.notice(urHarnessThreadBadge(left, false))
+		case waiting, ok := <-humanFeed:
+			if !ok {
+				humanFeed = nil
+				continue
+			}
+			if urHumanAsksAnew(asked, waiting) {
+				self.notice("An agent asks for private input. Answer it in another terminal: ur secrets answer")
+			}
+			asked = waiting
 		case err := <-eventsDone:
 			return ended(err)
 		case <-self.held:
