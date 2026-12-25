@@ -215,6 +215,8 @@ type WebSearchClient struct {
 	lastExit  string
 	// when the broker last said that it takes this device's searches, zero for never or no longer
 	admittedAt time.Time
+	// how often that yes was dropped: one asked for before a drop and answered after it may be older than what dropped it
+	admissionDropCount uint64
 }
 
 // A client over args.
@@ -331,33 +333,46 @@ func (self *WebSearchClient) setLastExit(exit string) {
 	self.lastExit = exit
 }
 
-// Whether the broker's last yes still stands.
-func (self *WebSearchClient) admissionStands() bool {
+// Whether the broker's last yes still stands, a sleep of the computer's counted, and how often one was dropped so far.
+func (self *WebSearchClient) admission() (stands bool, dropCount uint64) {
 	now := self.clock.Now()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return !self.admittedAt.IsZero() && now.Before(self.admittedAt.Add(self.settings.AdmissionCheckRetention))
+	stands = !self.admittedAt.IsZero() && clockBeforeEnd(now, self.admittedAt.Add(self.settings.AdmissionCheckRetention))
+	return stands, self.admissionDropCount
 }
 
-// Keeps the broker's yes as of at, zero dropping the one kept.
-func (self *WebSearchClient) setAdmittedAt(at time.Time) {
+// Keeps the broker's yes as of askedAt, when dropCount was read, unless a yes was dropped since.
+func (self *WebSearchClient) keepAdmission(askedAt time.Time, dropCount uint64) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.admittedAt = at
+	if self.admissionDropCount == dropCount {
+		self.admittedAt = askedAt
+	}
+}
+
+// Drops the broker's yes, and any that is on its way.
+func (self *WebSearchClient) dropAdmission() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.admittedAt = time.Time{}
+	self.admissionDropCount += 1
 }
 
 // Whether the broker takes this device's searches, asked again as an authorization is where no answer comes. A refusal
 // has ErrWebSearchNotSent beneath it.
 func (self *WebSearchClient) checkAdmission(ctx context.Context) error {
-	if self.admissionStands() {
-		return nil
-	}
 	for retry := 0; ; retry += 1 {
+		stands, dropCount := self.admission()
+		if stands {
+			// kept, or another search's asking brought it meanwhile
+			return nil
+		}
 		// kept from before the asking, so a yes never stands past its time
 		askedAt := self.clock.Now()
 		err := self.broker.CheckAdmission(ctx)
 		if err == nil {
-			self.setAdmittedAt(askedAt)
+			self.keepAdmission(askedAt, dropCount)
 			return nil
 		}
 		if refusal, ok := webSearchBrokerRefusal(err); ok {
@@ -810,7 +825,7 @@ func (self *webSearchRun) authorize(ctx context.Context, requestId []byte, attem
 			switch refusal.Code {
 			case WebSearchCodeSearchOff, WebSearchCodePayeeRefused, WebSearchCodePaused:
 				// the broker takes this device's searches no longer, so the next asks again before its query leaves
-				client.setAdmittedAt(time.Time{})
+				client.dropAdmission()
 				return nil, nil, 0, refusal
 			}
 			var serviceError *ComputeServiceError
