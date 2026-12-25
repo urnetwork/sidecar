@@ -6,13 +6,21 @@
 //
 //	row  by the document's repo, kind and whole path, before its row is masked or checked: mail while the person's
 //	     mcp_mail switch is off, and what MCP's guard refuses
-//	hit  by the exact version, once the query holds in it: what a measured container's held view leaves out
+//	hit  by the exact version, once the query holds in it, or once it is masked: what a measured container's held view
+//	     leaves out. It reads that view, so it has the call's time and not a page's, and a call that ends first said
+//	     nothing of the hit: the next page asks again
 //
 // The tools ask both again of every hit they return, since a hit may wait for a later page.
 
 package sidecar
 
-import "context"
+import (
+	"context"
+	"errors"
+)
+
+// The call ended before its caller's view of a hit answered, so nothing says that the caller may not learn of it.
+var errSearchAdmissionEnded = errors.New("search: the call ended before the view of a hit answered")
 
 // What one call admits; a nil member admits everything.
 type searchAdmission struct {
@@ -23,7 +31,8 @@ type searchAdmission struct {
 // What a ranked candidate's search admits, nil for a search that answers no tool call.
 type searchRankAdmission interface {
 	admitsRow(repoId Id, docKind int, path string) bool
-	admitsHit(ctx context.Context, hit *searchRankedHit) bool
+	// errSearchAdmissionEnded where the call ended first.
+	admitsHit(hit *searchRankedHit) (bool, error)
 }
 
 var _ searchRankAdmission = (*searchEngineStream)(nil)
@@ -60,12 +69,18 @@ func (self *searchEngineStream) admitsRow(repoId Id, docKind int, path string) b
 }
 
 // Asked by a page, under pageLock.
-func (self *searchEngineStream) admitsHit(ctx context.Context, hit *searchRankedHit) bool {
+func (self *searchEngineStream) admitsHit(hit *searchRankedHit) (bool, error) {
 	if self.admission == nil || self.admission.hit == nil {
-		return true
+		return true, nil
 	}
-	return self.admission.hit(ctx, &SearchHitRef{
+	if self.admission.hit(self.callCtx, &SearchHitRef{
 		RepoId: hit.repoId, RefId: hit.refId, RefName: self.refNames[[2]Id{hit.repoId, hit.refId}],
 		Path: hit.row.locator, Version: hit.version, DocKey: hit.key, DocKind: int(hit.row.docKind),
-	})
+	}) {
+		return true, nil
+	}
+	if self.callCtx.Err() != nil {
+		return false, errSearchAdmissionEnded
+	}
+	return false, nil
 }
