@@ -1553,6 +1553,65 @@ func TestGoAppThatBreaksThePipeIsEnded(t *testing.T) {
 	}
 }
 
+// What a file wrote last reaches a visitor who reads it late, whatever the time on the run's clock is, and one who never
+// reads is let go once that clock moved on.
+func TestGoAppsLastWordsReachTheVisitor(t *testing.T) {
+	for _, reads := range []bool{true, false} {
+		clock, over := newTokenTestClock(), make(chan struct{})
+		toApp, toFile := newGoAppTestQueue(), newGoAppTestQueue()
+		working := sync.WaitGroup{}
+		working.Go(func() { toApp.work(over) })
+		working.Go(func() { toFile.work(over) })
+		var app, file *wire.Pipe
+		pass := func(queue *goAppTestQueue, to **wire.Pipe) func(content []byte) {
+			return func(content []byte) {
+				content = slices.Clone(content)
+				queue.add(func() {
+					if err := (*to).Receive(content); err != nil {
+						t.Errorf("the pipe's rules: %v", err)
+					}
+				})
+			}
+		}
+		app = wire.NewPipe(&wire.PipeSettings{IsHost: true, Send: pass(toFile, &file)})
+		file = wire.NewPipe(&wire.PipeSettings{Send: pass(toApp, &app)})
+		written, err := file.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		visitor, err := app.Opened(1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		theirs, ours := net.Pipe()
+		joined := make(chan struct{})
+		go func() {
+			defer close(joined)
+			joinGoAppStream(t.Context(), clock, visitor, theirs)
+		}()
+		if _, err := io.WriteString(written, "the last words"); err != nil {
+			t.Fatal(err)
+		}
+		written.Close()
+		// the file is done with it, and nobody has read yet
+		if timeout := clock.awaitArmed(t, 1); timeout != goAppLingerTimeout {
+			t.Errorf("a visitor has %s", timeout)
+		}
+		want := "the last words"
+		if !reads {
+			clock.Advance(goAppLingerTimeout)
+			<-joined
+			want = ""
+		}
+		if answer, err := io.ReadAll(ours); err != nil || string(answer) != want {
+			t.Errorf("a visitor who reads %v got %q, %v", reads, answer, err)
+		}
+		<-joined
+		close(over)
+		working.Wait()
+	}
+}
+
 // A name on this device's publisher is held while a program serves it, runs what comes before it opens in between, and
 // goes back with the grant left standing.
 func TestTlsPublishListenHoldsTheName(t *testing.T) {

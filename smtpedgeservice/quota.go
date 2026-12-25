@@ -326,10 +326,11 @@ func (self *SmtpQuota) countFleet(ctx context.Context, request *SmtpQuotaRequest
 	return nil
 }
 
-// This process's count of a network's day, or nil with no room left to count a new network.
+// This process's count of a network's day, or nil with no room left to count a new network. A connection from the day
+// before counts on the day already begun, which it must not start over.
 func (self *SmtpQuota) fallbackDayWithLock(networkId sidecar.Id, day int64) *smtpQuotaFallbackDay {
 	fallback, ok := self.networkIdFallbacks[networkId]
-	if ok && fallback.day == day {
+	if ok && day <= fallback.day {
 		return fallback
 	}
 	if !ok && self.settings.QuotaFallbackNetworkMaxCount <= len(self.networkIdFallbacks) {

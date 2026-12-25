@@ -103,6 +103,10 @@ func (self *storageComponent) followHostedLog(ctx context.Context, service Stora
 
 // One read of the hosted log into the held store.
 func (self *storageComponent) readHostedLog(ctx context.Context, service StorageHeld) error {
+	if self.mergeStoppedLog(ctx, service) {
+		service.HostedLogHeard()
+		return nil
+	}
 	self.stateLock.Lock()
 	api := self.api
 	self.stateLock.Unlock()

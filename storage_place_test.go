@@ -349,6 +349,67 @@ func TestAnOldDevicesStorageGoesOnlyWhileNobodyElseUsesIt(t *testing.T) {
 	requireError(t, deleteBy(key, SidecarActConfirmed, false), ErrSidecarNoKeptStorage)
 }
 
+// A write of what this device recorded fails while its person deletes an old device's storage: the delete says that it can't
+// read it, and the storage stays.
+func TestAnOldDevicesStorageStaysWhereTheRecordsFail(t *testing.T) {
+	read := sidecarStorageAt
+	t.Cleanup(func() { sidecarStorageAt = read })
+	world := newTestStorePlaceWorldAfter(t, func(document *sidecarStateDocument) {
+		document.RetainedNetworks = append(document.RetainedNetworks,
+			sidecarRetainedNetwork{NetworkId: testNetworkId, OldSidecarId: NewId(), ReplacementCommitted: true})
+	})
+	file := filepath.Join(world.directory, storePlaceName(testNetworkId, Id{}), "seg", "object")
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("the old device's"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	world.requirePlace(t, world.open(), world.record.SidecarId)
+	sidecar := world.component.sidecar
+	kept := sidecar.KeptStorage()
+	if len(kept) != 1 {
+		t.Fatalf("kept: %+v", kept)
+	}
+	document := world.instance.currentDocument()
+	t.Cleanup(func() { world.instance.setDocument(document) })
+	sidecarStorageAt = func(context.Context, *Sidecar, Id, Id) (*SidecarLogoutStorage, error) {
+		world.instance.setDocument(nil)
+		return &SidecarLogoutStorage{State: SidecarLogoutStorageOwn}, nil
+	}
+	requireError(t, sidecar.DeleteKeptStorageByKey(t.Context(), kept[0].Key, SidecarActConfirmed, false), ErrSidecarKeptStorageUnread)
+	if _, _, err := sidecar.readOldStorage(t.Context(), kept[0]); !errors.Is(err, ErrSidecarKeptStorageUnread) {
+		t.Errorf("what is in it: %v", err)
+	}
+	if _, err := os.Stat(file); err != nil {
+		t.Errorf("the old storage: %v", err)
+	}
+}
+
+// The same write fails while a new device settles whose the storage is: nothing that is kept may go then.
+func TestAnOldStorageIsNotSettledWhereTheRecordsFail(t *testing.T) {
+	storeIsAt := sidecarStoreIsAt
+	t.Cleanup(func() { sidecarStoreIsAt = storeIsAt })
+	oldSidecarId := NewId()
+	world := newTestStorePlaceWorldAfter(t, func(document *sidecarStateDocument) {
+		document.RetainedNetworks = append(document.RetainedNetworks,
+			sidecarRetainedNetwork{NetworkId: testNetworkId, OldSidecarId: oldSidecarId, ReplacementCommitted: true})
+	})
+	sidecar := world.component.sidecar
+	if err := sidecar.updateStorageStateRecord(func(state *StorageStateRecord) {
+		state.LastMode, state.LastHolderId = string(StorageModeNetwork), &oldSidecarId
+	}); err != nil {
+		t.Fatal(err)
+	}
+	document := world.instance.currentDocument()
+	t.Cleanup(func() { world.instance.setDocument(document) })
+	sidecarStoreIsAt = func(*Sidecar, Id, Id) (bool, error) {
+		world.instance.setDocument(nil)
+		return true, nil
+	}
+	requireError(t, sidecar.keepOldStorageApart(testNetworkId), errOldStorageUnsettled)
+}
+
 // After a start over the page says which storage the device goes on in, and only what is certain: its own once that was
 // opened beside the old one, another device's once this one joined it, and nothing where the old device is still named as
 // the holder or nobody started over.

@@ -86,6 +86,7 @@ func (self *storageLocalKeeper) OpenHeld(ctx context.Context, args *StorageHeldA
 		serviceArgs.HolderId = args.Host.HolderId
 		serviceArgs.NetworkStore = func(state *ConfigState) bool { return args.Network }
 		serviceArgs.ClientsGone = args.Host.ClientsGone
+		serviceArgs.HostedLog = args.Host.HostedLog
 	}
 	service, err := OpenStorageService(serviceArgs)
 	if err != nil {
@@ -294,6 +295,16 @@ func (self *StorageService) Standing() bool {
 
 // See StorageHeld. This store asks its host each time.
 func (self *StorageService) HostChanged() {}
+
+// See StorageHeld.
+func (self *StorageService) HostedLogHeard() {
+	self.hostedLogHeard()
+}
+
+// See StorageHeld.
+func (self *StorageService) JudgeWrites(held bool, logStopped bool) {
+	self.writes.judge(held, logStopped)
+}
 
 // See StorageHeld.
 func (self *StorageService) LogState(ctx context.Context) (*ConfigState, error) {

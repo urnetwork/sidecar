@@ -57,6 +57,15 @@ type StorageHeld interface {
 	FollowHostedLog(ctx context.Context, args *ConfigLogFollowArgs) error
 	HostedWoken() <-chan struct{}
 	WakeHosted()
+	// Notes that the store judges by the newest log there is now.
+	HostedLogHeard()
+
+	// What the store's merge into the hosted store asks of it (storage_merge_judge.go): whether it takes writes and its log
+	// answers an append itself (storage_merge_gate.go), the move that its log stopped for, that stop, and the log's going on.
+	JudgeWrites(held bool, logStopped bool)
+	HostedLogMove(ctx context.Context) (migrationId Id, stopped bool, err error)
+	StopLogForMerge(ctx context.Context, migrationId Id, tip *bridge.AuthPin) error
+	TakeBackLog(ctx context.Context, migrationId Id) error
 
 	// Which device the store's lock-down waits for, nil where none stands (storage_recover_alone.go).
 	AloneWaitsFor(ctx context.Context) (*StorageRecoverAlone, error)
@@ -129,6 +138,8 @@ type StorageHeldHost interface {
 	VerifyPairedJoin(ctx context.Context, peer *StoragePeer) bool
 	// See StorageLogClientsGone.
 	ClientsGone(ctx context.Context, sidecarId Id) (bool, error)
+	// Where the network's log is by api. ErrConfigHostedNotConnected before this device reached it.
+	HostedLog(ctx context.Context, genesisSha256 []byte) (ConfigHostedLog, error)
 	// Asks api to wake items' devices, on this Sidecar's token. See StorageWakeSend.
 	SendWakes(ctx context.Context, items []*SidecarHintItem) ([]*SidecarHintItemResult, error)
 }
@@ -201,6 +212,21 @@ func (self storageHeldHost) VerifyPairedJoin(ctx context.Context, peer *StorageP
 // See StorageHeldHost.
 func (self storageHeldHost) ClientsGone(ctx context.Context, sidecarId Id) (bool, error) {
 	return self.sidecar.sidecarClientsGone(ctx, sidecarId)
+}
+
+// See StorageHeldHost.
+func (self storageHeldHost) HostedLog(ctx context.Context, genesisSha256 []byte) (ConfigHostedLog, error) {
+	component := self.sidecar.storageComponent()
+	if component == nil {
+		return ConfigHostedLog{}, ErrConfigHostedNotConnected
+	}
+	component.stateLock.Lock()
+	api := component.api
+	component.stateLock.Unlock()
+	if api == nil {
+		return ConfigHostedLog{}, ErrConfigHostedNotConnected
+	}
+	return api.HostedConfigLog(ctx, genesisSha256)
 }
 
 // See StorageHeldHost.

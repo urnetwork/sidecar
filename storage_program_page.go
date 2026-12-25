@@ -80,11 +80,14 @@ func (self *StorageProgramPage) serveOther(w http.ResponseWriter, request *http.
 
 // What a store asks of its Sidecar.
 type storageProgramAsk struct {
-	StoreId   Id                 `json:"store_id"`
-	SidecarId Id                 `json:"sidecar_id,omitzero"`
-	Version   uint64             `json:"version,omitempty"`
-	Peer      *StoragePeer       `json:"peer,omitempty"`
-	Items     []*SidecarHintItem `json:"items,omitempty"`
+	StoreId   Id           `json:"store_id"`
+	SidecarId Id           `json:"sidecar_id,omitzero"`
+	Version   uint64       `json:"version,omitempty"`
+	Peer      *StoragePeer `json:"peer,omitempty"`
+	// the peer's joinAt, which its JSON leaves out
+	JoinAt        *bridge.AuthPin    `json:"join_at,omitempty"`
+	Items         []*SidecarHintItem `json:"items,omitempty"`
+	GenesisSha256 []byte             `json:"genesis_sha256,omitempty"`
 }
 
 // A line of the other program's log.
@@ -104,7 +107,14 @@ func (self *StorageProgramPage) addHostCalls() {
 		})
 	}
 	self.side.calls["verify_paired_join"] = ask(func(ctx context.Context, store *storageProgramHeldStore, args *storageProgramAsk) (any, error) {
+		if args.Peer == nil {
+			return false, nil
+		}
+		args.Peer.joinAt = args.JoinAt
 		return store.host.VerifyPairedJoin(ctx, args.Peer), nil
+	})
+	self.side.calls["hosted_log"] = ask(func(ctx context.Context, store *storageProgramHeldStore, args *storageProgramAsk) (any, error) {
+		return store.host.HostedLog(ctx, args.GenesisSha256)
 	})
 	self.side.calls["clients_gone"] = ask(func(ctx context.Context, store *storageProgramHeldStore, args *storageProgramAsk) (any, error) {
 		return store.host.ClientsGone(ctx, args.SidecarId)
@@ -432,21 +442,25 @@ func (self *storageProgramHeldStore) ended() {
 
 // What the store's side does on an open store. Each call uses what it needs.
 type storageProgramStoreCall struct {
-	Id        Id                       `json:"id"`
-	Peer      *StoragePeer             `json:"peer,omitempty"`
-	Pattern   string                   `json:"pattern,omitempty"`
-	Access    StorageRouteAccess       `json:"access,omitempty"`
-	MountId   Id                       `json:"mount_id,omitzero"`
-	ByteCount int64                    `json:"byte_count,omitempty"`
-	On        bool                     `json:"on,omitempty"`
-	SidecarId Id                       `json:"sidecar_id,omitzero"`
-	PeerId    Id                       `json:"peer_id,omitzero"`
-	Signed    []byte                   `json:"signed,omitempty"`
-	Folder    *storageProgramFolderRef `json:"folder,omitempty"`
-	Ids       []Id                     `json:"ids,omitempty"`
-	Topic     string                   `json:"topic,omitempty"`
-	Version   uint64                   `json:"version,omitempty"`
-	Chain     []byte                   `json:"chain,omitempty"`
+	Id        Id                 `json:"id"`
+	Peer      *StoragePeer       `json:"peer,omitempty"`
+	Pattern   string             `json:"pattern,omitempty"`
+	Access    StorageRouteAccess `json:"access,omitempty"`
+	MountId   Id                 `json:"mount_id,omitzero"`
+	ByteCount int64              `json:"byte_count,omitempty"`
+	On        bool               `json:"on,omitempty"`
+	// whether the store's log stopped for good, and the move and the tip it stops for
+	LogStopped  bool                     `json:"log_stopped,omitempty"`
+	MigrationId Id                       `json:"migration_id,omitzero"`
+	Tip         *bridge.AuthPin          `json:"tip,omitempty"`
+	SidecarId   Id                       `json:"sidecar_id,omitzero"`
+	PeerId      Id                       `json:"peer_id,omitzero"`
+	Signed      []byte                   `json:"signed,omitempty"`
+	Folder      *storageProgramFolderRef `json:"folder,omitempty"`
+	Ids         []Id                     `json:"ids,omitempty"`
+	Topic       string                   `json:"topic,omitempty"`
+	Version     uint64                   `json:"version,omitempty"`
+	Chain       []byte                   `json:"chain,omitempty"`
 }
 
 func (self *storageProgramHeldStore) call(ctx context.Context, name string, args *storageProgramStoreCall, result any) error {
@@ -709,6 +723,47 @@ func (self *storageProgramHeldStore) FollowHostedLog(ctx context.Context, args *
 	self.page.follows.set(follow.Id, args)
 	defer self.page.follows.remove(follow.Id)
 	return self.page.side.call(ctx, "follow_hosted_log", follow, nil, nil)
+}
+
+// See StorageHeld.
+func (self *storageProgramHeldStore) HostedLogHeard() {
+	if err := self.call(self.hold.ctx, "hosted_log_heard", &storageProgramStoreCall{}, nil); err != nil && self.hold.ctx.Err() == nil {
+		self.page.log.Warningf("[storage]the store did not hear that its log is the newest: %s", err)
+	}
+}
+
+// See StorageHeld. A store that can't be told is let go of, since a write that it took all the same would be lost.
+func (self *storageProgramHeldStore) JudgeWrites(held bool, logStopped bool) {
+	err := self.call(self.hold.ctx, "judge_writes", &storageProgramStoreCall{On: held, LogStopped: logStopped}, nil)
+	if err != nil && self.hold.ctx.Err() == nil {
+		self.page.log.Warningf("[storage]the store did not hear whether it takes writes, and closes: %s", err)
+		self.hold.release()
+	}
+}
+
+// Where a store's log stopped, as it crosses.
+type storageProgramLogMove struct {
+	MigrationId Id   `json:"migration_id"`
+	Stopped     bool `json:"stopped"`
+}
+
+// See StorageHeld.
+func (self *storageProgramHeldStore) HostedLogMove(ctx context.Context) (Id, bool, error) {
+	move := &storageProgramLogMove{}
+	if err := self.call(ctx, "hosted_log_move", &storageProgramStoreCall{}, move); err != nil {
+		return Id{}, false, err
+	}
+	return move.MigrationId, move.Stopped, nil
+}
+
+// See StorageHeld.
+func (self *storageProgramHeldStore) StopLogForMerge(ctx context.Context, migrationId Id, tip *bridge.AuthPin) error {
+	return self.call(ctx, "stop_log_for_merge", &storageProgramStoreCall{MigrationId: migrationId, Tip: tip}, nil)
+}
+
+// See StorageHeld.
+func (self *storageProgramHeldStore) TakeBackLog(ctx context.Context, migrationId Id) error {
+	return self.call(ctx, "take_back_log", &storageProgramStoreCall{MigrationId: migrationId}, nil)
 }
 
 // See StorageHeld.

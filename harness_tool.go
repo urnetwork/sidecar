@@ -140,10 +140,12 @@ type HarnessCall struct {
 	enclaveDir    string
 	guidance      *harnessRepositoryGuidance
 	guidanceBytes int64
-	run           *HarnessRun
-	agentId       Id
-	agentName     string
-	profile       HarnessProfile
+	// how many of a repository's skills its guidance names
+	guidanceSkillCount int
+	run                *HarnessRun
+	agentId            Id
+	agentName          string
+	profile            HarnessProfile
 	// The call's model arguments before any interactive reply, token or
 	// credential substitution by the service.
 	dispatchHash []byte

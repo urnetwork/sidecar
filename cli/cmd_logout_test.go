@@ -96,3 +96,32 @@ func TestLogoutsJsonKeepsWhatIsLostOffStdout(t *testing.T) {
 		t.Errorf("nothing said what is lost: %q", stderr.String())
 	}
 }
+
+// A sign-out whose erase outlasts the call is done: ur says so and exits 0, and says that the rest goes by itself.
+func TestLogoutIsDoneWhileItsEraseGoesOn(t *testing.T) {
+	daemon := &testUrSocketDaemon{}
+	refusal := errors.Join(sidecar.ErrSidecarErasePending, errors.New("a file is still in use"))
+	cli, stdout, stderr := startTestUrSocketCli(t,
+		daemon.method(urMethodLogoutStorage, func(json.RawMessage) (any, error) {
+			return &sidecar.SidecarLogoutStorage{State: sidecar.SidecarLogoutStorageNone}, nil
+		}),
+		daemon.method(urMethodLogout, func(json.RawMessage) (any, error) { return nil, refusal }))
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"y"}}, nil }
+	const goesOn = "still being erased"
+	if code := cli.main(t.Context(), []string{"ur", "logout"}); code != urExitOk ||
+		!strings.HasSuffix(stdout.String(), "logged out\n") || !strings.Contains(stderr.String(), goesOn) {
+		t.Errorf("exit %d: %q, %q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	reply := &urLogoutReply{}
+	code := cli.main(t.Context(), []string{"ur", "logout", "--json"})
+	if err := json.Unmarshal(stdout.Bytes(), reply); err != nil || code != urExitOk || !reply.LoggedOut || !reply.ErasePending {
+		t.Errorf("--json: exit %d, %v: %q", code, err, stdout.String())
+	}
+	// a sign-out that didn't happen stays an error
+	refusal = sidecar.ErrSidecarLogoutPending
+	stdout.Reset()
+	if code := cli.main(t.Context(), []string{"ur", "logout"}); code != urExitFailed || strings.Contains(stdout.String(), "logged out") {
+		t.Errorf("a refused sign-out: exit %d: %q", code, stdout.String())
+	}
+}

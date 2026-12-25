@@ -873,6 +873,14 @@ func TestApprovalMeanings(t *testing.T) {
 	// a harness grant's form is acl_compute_requested.go's test
 	said[ApprovalNoteDoesManageAgents] = true
 	said[ApprovalAdmissionMeaning().Id] = true
+	// a recovery's are TestApprovalRecoveryMeanings'
+	for _, stopBy := range []string{SidecarStopByOwner, SidecarStopByAdmin} {
+		for _, alone := range []bool{true, false} {
+			for _, note := range ApprovalRecoveryMeanings(SidecarApprovalRecoveryWindow, stopBy, alone, 1, alone) {
+				said[note.Id] = true
+			}
+		}
+	}
 	ids := testApprovalConstants(t, "approval_meaning.go", "ApprovalNote")
 	for _, id := range ids {
 		if !said[id] {

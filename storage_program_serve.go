@@ -256,6 +256,24 @@ func (self *StorageProgramStore) addStoreCalls() {
 	calls["ask_hosted_log"] = onStore(func(ctx context.Context, service *StorageService, args *storageProgramStoreCall, tell *storageProgramTell) (any, error) {
 		return nil, service.AskHostedLog(ctx)
 	})
+	calls["hosted_log_heard"] = onStore(func(ctx context.Context, service *StorageService, args *storageProgramStoreCall, tell *storageProgramTell) (any, error) {
+		service.HostedLogHeard()
+		return nil, nil
+	})
+	calls["judge_writes"] = onStore(func(ctx context.Context, service *StorageService, args *storageProgramStoreCall, tell *storageProgramTell) (any, error) {
+		service.JudgeWrites(args.On, args.LogStopped)
+		return nil, nil
+	})
+	calls["hosted_log_move"] = onStore(func(ctx context.Context, service *StorageService, args *storageProgramStoreCall, tell *storageProgramTell) (any, error) {
+		migrationId, stopped, err := service.HostedLogMove(ctx)
+		return &storageProgramLogMove{MigrationId: migrationId, Stopped: stopped}, err
+	})
+	calls["stop_log_for_merge"] = onStore(func(ctx context.Context, service *StorageService, args *storageProgramStoreCall, tell *storageProgramTell) (any, error) {
+		return nil, service.StopLogForMerge(ctx, args.MigrationId, args.Tip)
+	})
+	calls["take_back_log"] = onStore(func(ctx context.Context, service *StorageService, args *storageProgramStoreCall, tell *storageProgramTell) (any, error) {
+		return nil, service.TakeBackLog(ctx, args.MigrationId)
+	})
 	calls["follow_hosted_log"] = storageProgramCallOf(func(ctx context.Context, args *storageProgramFollow, tell *storageProgramTell) (any, error) {
 		served, err := self.stores.get(args.StoreId)
 		if err != nil {
@@ -433,7 +451,7 @@ func (self *storageProgramHost) HolderId() Id {
 // See StorageHeldHost. A page that doesn't answer verified nobody.
 func (self *storageProgramHost) VerifyPairedJoin(ctx context.Context, peer *StoragePeer) bool {
 	verified := false
-	err := self.side.call(ctx, "verify_paired_join", &storageProgramAsk{StoreId: self.storeId, Peer: peer}, &verified, nil)
+	err := self.side.call(ctx, "verify_paired_join", &storageProgramAsk{StoreId: self.storeId, Peer: peer, JoinAt: peer.joinAt}, &verified, nil)
 	return err == nil && verified
 }
 
@@ -442,6 +460,13 @@ func (self *storageProgramHost) ClientsGone(ctx context.Context, sidecarId Id) (
 	gone := false
 	err := self.side.call(ctx, "clients_gone", &storageProgramAsk{StoreId: self.storeId, SidecarId: sidecarId}, &gone, nil)
 	return gone && err == nil, err
+}
+
+// See StorageHeldHost.
+func (self *storageProgramHost) HostedLog(ctx context.Context, genesisSha256 []byte) (ConfigHostedLog, error) {
+	hosted := ConfigHostedLog{}
+	err := self.side.call(ctx, "hosted_log", &storageProgramAsk{StoreId: self.storeId, GenesisSha256: genesisSha256}, &hosted, nil)
+	return hosted, err
 }
 
 // See StorageHeldHost.

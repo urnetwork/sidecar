@@ -7,6 +7,7 @@
 //	passed over  VaultEntries, VaultEntry, a Put, an update, Used at, a sign-up form's choices, one-time codes and the
 //	             passkey ceremonies all read as if no entry stood at its id, so nothing fills it, shows it or signs with it
 //	trash        setTrashed alone writes the field, on the version read; the newest state, a burned one too, is kept
+//	burn         a burn of the address, which another login may share, marks an entry here too (burnTrashed)
 //	put back     the same entry stands again. An address that was burned stays burned: its label is never issued again
 //	end          past the period the entry is in no list and can't be put back, and purgeTrashed deletes it
 
@@ -143,8 +144,47 @@ func (self *MailVault) untrashEntry(ctx context.Context, entryId Id, period time
 	})
 }
 
+// Marks burned each entry in Trash that burns names, so that one put back doesn't read as if its address took mail. Its
+// time in Trash runs on.
+func (self *MailVault) burnTrashed(ctx context.Context, burns func(entry *protocol.VaultEntry) bool) error {
+	entryIds := []Id{}
+	err := self.eachTrashed(ctx, func(entryId Id, entry *protocol.VaultEntry) error {
+		if burns(entry) {
+			entryIds = append(entryIds, entryId)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for _, entryId := range entryIds {
+		err := self.changeEntry(ctx, entryId, func(next *protocol.VaultEntry) error {
+			next.State = protocol.VaultEntryState_VAULT_ENTRY_BURNED
+			return nil
+		})
+		// one deleted meanwhile has nothing to mark
+		if err != nil && !errors.Is(err, ErrMailVaultEntryAbsent) && !errors.Is(err, ErrMailVaultEntryDeleted) {
+			return err
+		}
+	}
+	return nil
+}
+
 // Writes the time that trashed answers for the entry's newest version, and nothing else of it.
 func (self *MailVault) setTrashed(ctx context.Context, entryId Id, trashed func(entry *protocol.VaultEntry) (uint64, error)) error {
+	return self.changeEntry(ctx, entryId, func(next *protocol.VaultEntry) error {
+		at, err := trashed(next)
+		if err != nil {
+			return err
+		}
+		next.Trashed = at
+		return nil
+	})
+}
+
+// Writes what change makes of the entry's newest version, in Trash or not, and nothing where it changes nothing. change
+// may run again, on a newer version.
+func (self *MailVault) changeEntry(ctx context.Context, entryId Id, change func(next *protocol.VaultEntry) error) error {
 	if err := self.consented(); err != nil {
 		return err
 	}
@@ -156,18 +196,16 @@ func (self *MailVault) setTrashed(ctx context.Context, entryId Id, trashed func(
 		if err != nil {
 			return err
 		}
-		at, err := trashed(current)
-		if err != nil {
+		next := proto.Clone(current).(*protocol.VaultEntry)
+		if err := change(next); err != nil {
 			return err
 		}
-		if at == current.GetTrashed() {
+		if proto.Equal(next, current) {
 			return nil
 		}
-		next := proto.Clone(current).(*protocol.VaultEntry)
-		next.Trashed = at
 		next.Updated = max(uint64(max(1, self.clock.Now().UnixMilli())), current.GetUpdated())
 		if _, err = self.writeEntry(ctx, next, version); err == nil {
-			if at == 0 {
+			if next.GetTrashed() == 0 {
 				self.indexEntry(nil, next)
 			} else {
 				self.forgetEntry(MailVaultPath(entryId))

@@ -359,6 +359,7 @@ type goAppEvsRepo interface {
 	ReadVersion(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error)
 	Write(ctx context.Context, args *EvsWriteArgs) (*EvsWriteResult, error)
 	WriteAtTip(ctx context.Context, args *EvsWriteAtTipArgs) (*EvsWriteAtTipResult, error)
+	FollowFolder(ctx context.Context, args *EvsFollowArgs) (EvsFolderFollower, error)
 }
 
 // A file's version as text: what the next write is made on, `queued:<id>` for a change that waits on this device.

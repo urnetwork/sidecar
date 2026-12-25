@@ -94,6 +94,9 @@ type SidecarApprovalItem struct {
 	// them, and whether nobody else has to sign it. Zero for any other kind.
 	StopBy string
 	Alone  bool
+	// When the 72 h are over that a recovery waits out: a recovery_window's, and an admission's that a recovery key
+	// began, whose device gets in then at the earliest, once it has its signatures. The zero time for any other.
+	ActivatesAfter time.Time
 	// An admission's signatures: how many count so far and how many it needs, 1 or the k of an AdminSet member's
 	// device (§7.9). Both 0 for any other kind.
 	SignatureCount   int
@@ -476,9 +479,7 @@ func (self *Sidecar) PendingApprovals() ([]*SidecarApprovalItem, error) {
 		if item.ProposalId != "" {
 			approvalItem.ProposalId, _ = hex.DecodeString(item.ProposalId)
 		}
-		if item.Kind == SidecarApprovalRecoveryWindow {
-			approvalItem.StopBy, approvalItem.Alone = sidecarAuthorityRecoveryRule(authority, approvalItem.ProposalId)
-		}
+		approvalItem.setRecovery(authority, item)
 		if item.Kind == SidecarApprovalAdmission {
 			approvalItem.SignatureCount = item.signatureCount
 			approvalItem.SignaturesNeeded = self.admissionSigning(authority, item).SignaturesNeeded
@@ -490,6 +491,17 @@ func (self *Sidecar) PendingApprovals() ([]*SidecarApprovalItem, error) {
 		items = append(items, approvalItem)
 	}
 	return items, nil
+}
+
+// Fills what a waiting recovery's item says of it: a recovery_window's rule, and the end of the window for one of its
+// kind and for an admission that a recovery key began.
+func (self *SidecarApprovalItem) setRecovery(authority SidecarAuthority, item *sidecarApprovalRecord) {
+	windowTimeMs := item.windowTimeMs
+	if item.Kind == SidecarApprovalRecoveryWindow {
+		rule := sidecarAuthorityRecoveryRule(authority, self.ProposalId)
+		self.StopBy, self.Alone, windowTimeMs = rule.StopBy, rule.Alone, rule.WindowTimeMs
+	}
+	self.ActivatesAfter = sidecarAuthorityWindowEnd(authority, windowTimeMs)
 }
 
 // Decides one open item: decision is one the item's kind takes and this device may make, origin a person's

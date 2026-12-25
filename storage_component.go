@@ -108,6 +108,8 @@ type storageComponent struct {
 	api *SidecarApi
 	// ends the held store's reading on where its log went, and waits for it (storage_log_hosted_follow.go)
 	stopFollow func()
+	// this device's own store's merge into the hosted store (storage_merge_judge.go)
+	merge storageMergeWatch
 	// the store held is the network store
 	network      bool
 	releaseHold  func()
@@ -201,6 +203,7 @@ func (self *storageComponent) Attach(env *SidecarEnv) error {
 	if service != nil {
 		service.WakeHosted()
 	}
+	self.merge.wakeUp()
 	go self.sidecar.runStorageLimits(env.Ctx, env.SidecarApi, self.limitsAnswered)
 	return nil
 }
@@ -284,6 +287,7 @@ func (self *storageComponent) limitsAnswered() {
 	if service := self.held(); service != nil {
 		service.HostChanged()
 	}
+	self.merge.wakeUp()
 	// who lets a recovering device in hangs on the plan
 	self.sidecar.tellWaiting()
 	self.stateLock.Lock()
@@ -412,10 +416,11 @@ func (self *storageComponent) applyRestrictedSessions() {
 }
 
 // Whether this device holds the current store, and whether it is the network store; where the plan made the hosted store
-// current, whether it holds the store its clients still use. An app host's role answers errStorageAppHostNetworkStore
-// where the network store would be its own.
+// current, whether it holds the store its clients still use, or one that is still being merged into the hosted store. An
+// app host's role answers errStorageAppHostNetworkStore where the network store would be its own.
 func (self *storageComponent) holds() (hold bool, network bool, err error) {
-	if _, err := self.sidecar.storageStateRecord(); err != nil {
+	record, err := self.sidecar.storageStateRecord()
+	if err != nil {
 		// Failed is never Absent: a store opened past it could lose the person's cap
 		return false, false, err
 	}
@@ -427,6 +432,9 @@ func (self *storageComponent) holds() (hold bool, network bool, err error) {
 	}
 	mode, own, err := self.sidecar.ownStoreInUse()
 	switch {
+	case err == nil && !own && record.StoreMerge != nil && record.StoreMerge.keepsHomeOpen():
+		// its clients use the hosted store already, and what it holds is still being brought there
+		return true, record.StoreMerge.Network, nil
 	case err != nil || !own:
 		return false, false, err
 	case mode == StorageModeNetwork && self.appHost:
@@ -463,6 +471,11 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 		Host: storageHeldHost{sidecar: self.sidecar},
 	})
 	if err != nil {
+		return err
+	}
+	// before anybody reaches it: a store that was given over takes no write
+	if err := self.openMergedHome(context.Background(), service); err != nil {
+		service.Close()
 		return err
 	}
 	// the pairing route, answered by the Sidecar's pairing engine, never the keyless service (storage_pair_route.go)
@@ -524,21 +537,20 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 	self.removeSource = removeSource
 	self.closeDriver = closeDriver
 	followCtx, cancelFollow := context.WithCancel(context.Background())
-	followed := make(chan struct{})
+	followed := sync.WaitGroup{}
 	self.stopFollow = func() {
 		cancelFollow()
-		<-followed
+		followed.Wait()
 	}
-	go func() {
-		defer close(followed)
-		self.followHostedLog(followCtx, service)
-	}()
+	followed.Go(func() { self.followHostedLog(followCtx, service) })
+	followed.Go(func() { self.followMerge(followCtx, service, network) })
 	self.stateLock.Unlock()
 	// one that ends on its own, with the program that has it (storage_program.go), opens again
 	openedAt := self.sidecar.clock.Now()
 	context.AfterFunc(service.Context(), func() { self.storeEnded(service, openedAt) })
 	self.sidecar.ownStoreOpened()
 	// after the store is published, so a report that came while it opened is not lost
+	service.HostChanged()
 	self.syncAppOpen()
 	self.sidecar.StorageChanged()
 	return nil
@@ -547,14 +559,10 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 // Opens the store again where service was the one held and nobody here closed it. One that ended soon after it opened waits
 // for the next limits answer, so a program that ends each time isn't started without a break.
 func (self *storageComponent) storeEnded(service StorageHeld, openedAt time.Time) {
-	self.stateLock.Lock()
-	lost := self.service == service
-	self.stateLock.Unlock()
-	if !lost {
+	if !self.closeHeld(service) {
 		return
 	}
 	self.sidecar.log.Warningf("[storage]the store ended on its own")
-	self.closeStore()
 	if self.sidecar.clock.Now().Sub(openedAt) < storageReopenMinInterval {
 		self.stateLock.Lock()
 		self.openErr = ErrStorageStoreUnreachable
@@ -567,8 +575,17 @@ func (self *storageComponent) storeEnded(service StorageHeld, openedAt time.Time
 
 // Drains, fsyncs and closes the store held, releasing its hold. Nothing held is nothing to do.
 func (self *storageComponent) closeStore() {
+	self.closeHeld(nil)
+}
+
+// closeStore, for one that ended only while it is still the one held. The answer is whether a store closed.
+func (self *storageComponent) closeHeld(ended StorageHeld) bool {
 	self.stateLock.Lock()
 	service := self.service
+	if ended != nil && service != ended {
+		self.stateLock.Unlock()
+		return false
+	}
 	releaseHold := self.releaseHold
 	removeSource := self.removeSource
 	closeDriver := self.closeDriver
@@ -587,7 +604,7 @@ func (self *storageComponent) closeStore() {
 		pairingListener.Close()
 	}
 	if service == nil {
-		return
+		return false
 	}
 	if stopFollow != nil {
 		stopFollow()
@@ -605,6 +622,7 @@ func (self *storageComponent) closeStore() {
 	if releaseHold != nil {
 		releaseHold()
 	}
+	return true
 }
 
 // Registers the island held on evs/store, marked island with its Genesis digest, or drops the registration, as wanted

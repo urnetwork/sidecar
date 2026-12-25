@@ -190,7 +190,8 @@ func (self *MemberPendingApprovals) readAuthority() {
 		case SidecarApprovalRecoveryWindow:
 			// The stock eligibility reads this same alarm record again. Use its captured AdminSet here.
 			row.Decisions = []string{SidecarDecisionApprove}
-			if (item.SidecarId == nil || *item.SidecarId != identity.SidecarId) && slices.Contains(record.AdminMemberIds, actor.MemberId) {
+			if (item.SidecarId == nil || *item.SidecarId != identity.SidecarId) && slices.Contains(record.AdminMemberIds, actor.MemberId) &&
+				scope.host.mayVetoRecovery(item.ProposalId) {
 				row.Decisions = append(row.Decisions, SidecarDecisionDeny)
 			}
 		default:
@@ -207,6 +208,7 @@ func (self *MemberPendingApprovals) readAuthority() {
 				row.Decisions = slices.DeleteFunc(row.Decisions, func(decision string) bool { return decision == SidecarDecisionRevoke })
 			}
 		}
+		row.setRecovery(scope.authority, item)
 		if item.Kind == SidecarApprovalAdmission {
 			row.SignatureCount = item.signatureCount
 			row.SignaturesNeeded = scope.host.admissionSigning(scope.authority, item).SignaturesNeeded
