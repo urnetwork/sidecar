@@ -1363,6 +1363,42 @@ func TestLogoutGoesOnPastAReplacedClient(t *testing.T) {
 	}
 }
 
+// Two clients an enrollment here replaced, and api never answers the removal of the one that goes first: a logout removes
+// the other all the same, for the wipe takes its token.
+func TestLogoutRemovesAReplacedClientBesideOneThatHangs(t *testing.T) {
+	world := newTestEnrollWorld(t)
+	if err := world.enroll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	awaitTestRunningGeneration(world.sidecar, 1)
+	identity := world.sidecar.currentIdentity()
+	world.sidecar.runningGeneration().tokenManager.Load().end(SidecarReasonRefused)
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 1))
+	awaitTestRunningGeneration(world.sidecar, 0)
+	for range 2 {
+		replacedId := NewId()
+		replaced := &sidecarPendingRemove{id: replacedId.String(), replacedByJwt: testMemberTokenOf(identity.NetworkId, replacedId, nil)}
+		if err := world.sidecar.keepPendingRemove(replaced); err != nil {
+			t.Fatal(err)
+		}
+	}
+	kept, err := world.sidecar.pendingReplacedRemoves()
+	if err != nil || len(kept) != 2 {
+		t.Fatalf("%d removals kept: %v", len(kept), err)
+	}
+	world.sidecar.settings.ReplacedRemoveTimeout = testScaled(200 * time.Millisecond)
+	world.api.hangRemovalsOf(kept[0].replacedByJwt)
+	if err := world.logoutWithin(t, testScaled(20*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if removed := world.api.removedSoFar(); len(removed) != 1 || removed[0].String() != kept[1].id {
+		t.Errorf("removed %v, not %s", removed, kept[1].id)
+	}
+	if files := networkFiles(t, world.backend, identity.NetworkId); len(files) != 0 {
+		t.Errorf("the logout left %d network files", len(files))
+	}
+}
+
 // A logout after a confirmed rejection signs nothing, so nothing at api ends a client an enrollment here replaced: its
 // kept removal goes before the wipe takes its token, and an api that never answers it holds the wipe up no longer than
 // its own time.

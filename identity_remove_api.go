@@ -47,6 +47,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -419,8 +420,8 @@ func (self *Sidecar) postRemoves(ctx context.Context, removes []*sidecarPendingR
 }
 
 // Posts every replaced client's removal once more before a logout's wipe takes their tokens, whatever comes of it, and
-// all of them in one removal's time, so however many api leaves hanging, the logout has the rest of its caller's. From
-// the logout's own secrets: a Sidecar whose pending binding does not finish holds no identity, and so none of its own.
+// all of them side by side in one removal's time: one that api leaves hanging takes no other's, whose token goes with the
+// wipe, and the logout has the rest of its caller's. From the logout's own secrets: a Sidecar whose pending binding does not finish holds no identity, and so none of its own.
 func (self *Sidecar) postReplacedRemovesBeforeWipe(ctx context.Context, secrets SidecarSecrets) {
 	replacedCtx, cancel := context.WithTimeout(ctx, self.settings.replacedRemoveTimeout())
 	defer cancel()
@@ -429,8 +430,14 @@ func (self *Sidecar) postReplacedRemovesBeforeWipe(ctx context.Context, secrets 
 		self.log.Infof("[identity]the replaced clients' removals did not read before the wipe: %s", err)
 		return
 	}
-	for _, remove := range removes {
-		err := self.removeReplacedClient(replacedCtx, remove.replacedByJwt)
+	errs := make([]error, len(removes))
+	var posts sync.WaitGroup
+	for i, remove := range removes {
+		posts.Go(func() { errs[i] = self.removeReplacedClient(replacedCtx, remove.replacedByJwt) })
+	}
+	posts.Wait()
+	for i, remove := range removes {
+		err := errs[i]
 		if err == nil {
 			err = secrets.Delete(remove.recordName())
 		}
