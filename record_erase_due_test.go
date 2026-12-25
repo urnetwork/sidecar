@@ -249,3 +249,31 @@ func TestRecordEraseOpenedAgainByALateCopyIsTakenUp(t *testing.T) {
 		t.Fatalf("a look after its end: %+v, %v", taken, err)
 	}
 }
+
+// A device erased an entry and went away before the index's part. The weekly BASE of another leaves the entry's file where
+// it is until that part is done: whoever does it lists the index's documents by the entry's copies, and with the file gone
+// would find none to list, for good.
+func TestRecordRetentionBaseLeavesAnErasureThatHasNotEnded(t *testing.T) {
+	ctx := t.Context()
+	world, index, devices, _ := testShareIndexed(t)
+	laptop, desktop := devices[0], devices[1]
+	ref := laptop.write(testRecordNote(nil, "a note"))[0]
+	index.FailNext("cut", errTestEraseIndexKilled)
+	if _, err := laptop.record.Eraser().Erase(ctx, &sidecar.RecordEraseArgs{
+		LogId: world.vaultId, EntryIds: []sidecar.Id{ref.EntryId}, Reason: sidecar.RecordErasureReasonPerson, Confirmed: true,
+	}); !errors.Is(err, errTestEraseIndexKilled) {
+		t.Fatalf("the erasure killed before its CUT: %v", err)
+	}
+	base := &testRetentionBase{}
+	desktop.record.Retention().SetBase(base.base)
+	if removed, err := desktop.record.Retention().Base(ctx, world.vaultId); err != nil || removed != 0 {
+		t.Fatalf("a BASE before the erasure's end removed %d files: %v", removed, err)
+	}
+	index.Advance(25*time.Hour + time.Minute)
+	if taken, err := desktop.record.Eraser().ResumeOthers(ctx, world.vaultId); err != nil || len(taken) != 1 || !taken[0].Index.Completed {
+		t.Fatalf("the desktop a day on: %+v, %v", taken, err)
+	}
+	if removed, err := desktop.record.Retention().Base(ctx, world.vaultId); err != nil || removed != 1 {
+		t.Fatalf("a BASE after the erasure's end removed %d files: %v", removed, err)
+	}
+}
