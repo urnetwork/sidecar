@@ -27,7 +27,7 @@ type mcpReadGateway interface {
 var (
 	errMcpFloorUnknown = NewMcpError(McpCodeRefused, "model_refused: cannot verify the current model policy or session. Check your network and model settings, then reconnect the harness.", true)
 	errMcpFloorTeam    = NewMcpError(McpCodeRefused, "model_refused: Your team allows models in a TEE or on your device. Start it with ur claude, codex --profile ur or ur gateway run.", false)
-	errMcpFloorPerson  = NewMcpError(McpCodeRefused, "model_refused: TEE only is on. Start it with ur claude, codex --profile ur or ur gateway run, or turn TEE only off.", false)
+	errMcpFloorPerson  = NewMcpError(McpCodeRefused, "model_refused: Not private is off. Start it with ur claude, codex --profile ur or ur gateway run, or turn Not private on.", false)
 )
 
 // Replacing a grant, process, network or sidecar while a tool is computing a result must not transfer that result.

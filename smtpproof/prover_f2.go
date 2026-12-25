@@ -1,35 +1,15 @@
+//go:build !smtpproof_part
+
 package smtpproof
 
 import (
-	"bytes"
-	"context"
 	"fmt"
 
 	"github.com/urnetwork/sidecar/zk/vole"
 )
 
-// The prover's side of the proof (PROOF-V2.md 12.3c): each part proven by VOLE-in-the-head over its F2
-// circuit, and a bound on a part's witness bits that the planner reads.
-
-// Proves each part through vole over its statement's canonical bytes.
-type f2PartProver struct {
-	settings *vole.ProveSettings
-}
-
-func newF2PartProver(settings *vole.ProveSettings) *f2PartProver {
-	if settings == nil {
-		settings = vole.DefaultProveSettings()
-	}
-	return &f2PartProver{settings: settings}
-}
-
-func (self *f2PartProver) provePart(ctx context.Context, statement *partStatement, witness *partWitness) ([]byte, error) {
-	var proof bytes.Buffer
-	if _, err := provePartF2(ctx, self.settings, statement, witness, &proof); err != nil {
-		return nil, err
-	}
-	return proof.Bytes(), nil
-}
+// The prover's side of the proof (PROOF-V2.md 12.3c): how a send's parts are cut, and a bound on a part's
+// witness bits that the planner reads. part_prover.go makes the proofs.
 
 // An upper bound on a part's witness bits from its public lengths alone, so that the planner can keep
 // every part under the edge's limit without running a circuit. Each term is at least what its gadget
@@ -99,6 +79,12 @@ func partBitBound(statement *partStatement) int {
 // (PROOF-V2.md section 2). voleSettings nil is vole's defaults.
 func NewProverF2(settings *ProverSettings, voleSettings *vole.ProveSettings) *Prover {
 	return &Prover{settings: settings, backend: newF2PartProver(voleSettings)}
+}
+
+// NewProverF2 with each part's proof made by prove, which runs elsewhere: a page has it made in a program of its own
+// (cmd/smtpproofworker), and links neither the circuits nor the proof system.
+func NewProverWith(settings *ProverSettings, prove PartProve) *Prover {
+	return &Prover{settings: settings, backend: &encodedPartProver{prove: prove}}
 }
 
 // The sizes a send's parts are cut to. A circuit is as long as what it opens, so nothing

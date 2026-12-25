@@ -10,7 +10,7 @@ import (
 
 // The edge's check of a part's proof by VOLE-in-the-head (PROOF-V2.md sections 2 and 12; owner decision 1214). Checking
 // costs about what proving did, so a Verifier hands the part's canonical statement and its proof to a check that runs
-// elsewhere: smtpedgeservice/proofprocess, whose child is cmd/smtpproofcheck and calls CheckPart.
+// elsewhere: smtpproof/proofprocess, whose child is cmd/smtpproofcheck and calls CheckPart.
 
 // Verifies parts by a check of the caller's over their canonical statements. Safe for concurrent use, as check must be.
 type partCheckBackend struct {

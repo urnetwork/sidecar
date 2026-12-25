@@ -1,3 +1,5 @@
+//go:build !smtpproof_part
+
 // §14.5's coverage probe for §15's census (D-SMTP-16, D-MAIL-9, R-SMTP-13): for each domain of a list,
 // what its MX offers an outbound send before MAIL. It resolves MX, dials TCP 25, reads the banner,
 // sends EHLO, STARTTLS, handshakes through tlsClient, the provers' own client, with a peer check that

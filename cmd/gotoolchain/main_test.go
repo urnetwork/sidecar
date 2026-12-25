@@ -445,6 +445,9 @@ func TestEmbedPutsTheToolchainInsideUr(t *testing.T) {
 	if names := slices.Sorted(maps.Keys(pathContents)); !slices.Equal(names, []string{"cmd/link/asm.s", "linked.go", "tool/tool.go", "ur-go-library.zip"}) {
 		t.Fatalf("the overlay has %q", names)
 	}
+	if entries, err := os.ReadDir(filepath.Join(folders.into, "cmd", "link")); err != nil || len(entries) != 0 {
+		t.Errorf("the assembler's folder: %v, %v", entries, err)
+	}
 	const packagePath = "sidecar.example/cli/v2026/ur/gotool"
 	if want := strings.ReplaceAll(strings.Replace(string(testCopyFiles["tool/tool.go"]), "\"urgotool/cmd/link\"", "\""+packagePath+"/cmd/link\"", 1), "flags \"urgotool/flag\"", "flags \""+packagePath+"/flag\""); pathContents["tool/tool.go"] != want {
 		t.Errorf("moved\n%s", pathContents["tool/tool.go"])

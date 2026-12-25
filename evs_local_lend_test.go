@@ -137,6 +137,52 @@ func TestEvsLentCloneReadsEveryObject(t *testing.T) {
 	}
 }
 
+// A clone whose disk is away finds everything in the store when it is back within StoreForgetAge, whatever main lost
+// meanwhile. One that stays away longer holds up no prune.
+func TestEvsLentCloneAwayKeepsTheStore(t *testing.T) {
+	mount, _, clone, run := newTestLentClone(t)
+	if lending, err := mount.LendStore(context.Background(), clone); err != nil || !lending.Lent {
+		t.Fatalf("it came to %+v, %v", lending, err)
+	}
+	first := run(mount.BareDir, "rev-list", "--max-parents=0", "refs/heads/main")
+	run(mount.BareDir, "update-ref", "refs/heads/main", first)
+	upkeep := func(forgetAge time.Duration) *gitStoreUpkeepResult {
+		t.Helper()
+		settings := *mount.sync.client.gitSettings()
+		settings.StorePruneAge, settings.StoreForgetAge, settings.Clock = -time.Hour, forgetAge, nil
+		store, err := openGitStore(mount.BareDir, &settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer store.Close()
+		result, err := store.upkeep(context.Background(), &gitStoreUpkeepArgs{prune: true, now: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	away := clone + "-away"
+	if err := os.Rename(clone, away); err != nil {
+		t.Fatal(err)
+	}
+	if result := upkeep(time.Hour); result.Pruned || result.PrunedCount != 0 || result.ForgottenCount != 0 {
+		t.Errorf("a prune with the clone away came to %+v", result)
+	}
+	if err := os.Rename(away, clone); err != nil {
+		t.Fatal(err)
+	}
+	run(clone, "fsck", "--strict", "--connectivity-only")
+	if log := run(clone, "log", "--format=%s"); log != "own\ntwo\none" {
+		t.Errorf("the clone's log: %q", log)
+	}
+	if err := os.Rename(clone, away); err != nil {
+		t.Fatal(err)
+	}
+	if result := upkeep(0); !result.Pruned || result.PrunedCount == 0 || result.ForgottenCount != 1 {
+		t.Errorf("a prune past the forget age came to %+v", result)
+	}
+}
+
 // What can't borrow keeps its own copy and says why, and nothing in it changes.
 func TestEvsClonesThatKeepTheirOwn(t *testing.T) {
 	mount, _, clone, run := newTestLentClone(t)
