@@ -250,6 +250,13 @@ func TestAclGateViewCommunityAnswersOnMembership(t *testing.T) {
 	if decision := view.MayEdgeFind(community, "tls/443/anything", aclTestNow); !decision.Allowed {
 		t.Errorf("an edge Find on Community: %+v", decision)
 	}
+	// a burned address's DNS refusal, asked of a sidecar's id: any device of the network, whoever's label it is
+	if decision := view.MayBurnMailAddress(community, world.stranger, aclTestNow); !decision.Allowed || decision.Reason != AclReasonLocalStore {
+		t.Errorf("a burn on Community: %+v", decision)
+	}
+	if decision := view.MayBurnMailAddress(world.networkId, world.stranger, aclTestNow); decision.Allowed {
+		t.Error("a burn: the Pro twin passed a device its rows deny")
+	}
 	if grant, _ := view.PublishGrant(community, stranger, "tls/443/x", http, aclTestNow); grant == nil || grant.AppMode != http || grant.GrantIds != nil {
 		t.Errorf("Community's grant: %+v", grant)
 	}
