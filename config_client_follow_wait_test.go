@@ -49,18 +49,18 @@ func TestConfigFollowsEndWithTheirCallsWhileAnotherHasTheLog(t *testing.T) {
 			run  func() error
 			want error
 		}{
-			{"another device's approval", func() error {
+			{what: "another device's approval", run: func() error {
 				_, err := owner.PreviewDeviceAdmission(ended, Id{})
 				return err
-			}, ErrDeviceAdmissionTarget},
-			{"a member's removal", func() error {
+			}, want: ErrDeviceAdmissionTarget},
+			{what: "a member's removal", run: func() error {
 				_, err := owner.PlanMemberRemoval(ended, testConfigId("nobody"))
 				return err
-			}, ErrMemberPlanBehind},
-			{"a follow", func() error { return client.CatchUp(ended) }, context.Canceled},
-			{"a follow for a peer's position", func() error {
+			}, want: ErrMemberPlanBehind},
+			{what: "a follow", run: func() error { return client.CatchUp(ended) }, want: context.Canceled},
+			{what: "a follow for a peer's position", run: func() error {
 				return client.FetchAuth(ended, &bridge.AuthPin{Version: world.net.n})
-			}, context.Canceled},
+			}, want: context.Canceled},
 		} {
 			if err := testConfigFollowHeld(t, call.what, call.run); !errors.Is(err, call.want) {
 				t.Errorf("%s: %v, want %v", call.what, err, call.want)
