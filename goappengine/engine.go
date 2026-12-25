@@ -40,10 +40,12 @@ import (
 	"golang.org/x/sys/cpu"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/ur/wire"
 )
 
 const (
 	runtimeModule    = "ur.rt"
+	pipeModule       = "ur.pipe"
 	wasiModule       = wasi_snapshot_preview1.ModuleName
 	memoryPageBytes  = 64 * 1024
 	wasiNotSupported = 58
@@ -53,9 +55,11 @@ const (
 const refusedInvalid = "invalid_file"
 
 type Settings struct {
-	// what one file has open at once, past which the host answers for the app that it is too much
-	OpenCallCount int
-	OpenByteCount int64
+	// how many streams a file may have open, or open without waiting once. The app refuses new ones long before it, so past
+	// it the file is one that never reads an answer, and it is ended
+	OpenStreamCount int
+	// how much of what waits for a file it gets at a time
+	TurnByteCount int
 	// what a file prints: this much at first and this much more in each second. The rest is counted
 	OutputByteCount       int64
 	OutputSecondByteCount int64
@@ -71,8 +75,8 @@ type Settings struct {
 
 func DefaultSettings() *Settings {
 	return &Settings{
-		OpenCallCount:         4096,
-		OpenByteCount:         32 * 1024 * 1024,
+		OpenStreamCount:       4 * wire.OpenStreamCount,
+		TurnByteCount:         1024 * 1024,
 		OutputByteCount:       4 * 1024 * 1024,
 		OutputSecondByteCount: 1024 * 1024,
 		CompileWorkerCount:    max(1, runtime.NumCPU()/2),
@@ -189,7 +193,7 @@ func (self *Engine) RunGoApp(ctx context.Context, run *sidecar.GoAppEngineRun) (
 		}
 		file = done.file
 	}
-	modules, refused := checkImports(file, run.Modules)
+	modules, refused := checkImports(file, run.Areas)
 	if refused != nil {
 		return refused, nil
 	}
@@ -210,6 +214,9 @@ func (self *Engine) RunGoApp(ctx context.Context, run *sidecar.GoAppEngineRun) (
 	if file.ExportedMemories()["memory"] == nil {
 		return &sidecar.GoAppEnd{Reason: sidecar.GoAppEndRefused, Code: refusedInvalid, Message: "it doesn't share its memory"}, nil
 	}
+	if run.Pipe != nil {
+		run.Pipe.Attach(bridge.send)
+	}
 	if run.Started != nil {
 		run.Started(modules)
 	}
@@ -222,7 +229,7 @@ func (self *Engine) RunGoApp(ctx context.Context, run *sidecar.GoAppEngineRun) (
 
 // The app's modules that a file names, or why it isn't run: it names something the host doesn't have, or has in another
 // form.
-func checkImports(file wazero.CompiledModule, offered map[string][]string) ([]string, *sidecar.GoAppEnd) {
+func checkImports(file wazero.CompiledModule, offered []string) ([]string, *sidecar.GoAppEnd) {
 	unknown := func(module string, name string) *sidecar.GoAppEnd {
 		return &sidecar.GoAppEnd{Reason: sidecar.GoAppEndRefused, Code: sidecar.GoAppEndUnknownImport, Message: module + " " + name}
 	}
@@ -243,12 +250,16 @@ func checkImports(file wazero.CompiledModule, offered map[string][]string) ([]st
 			if slices.Equal(function.ParamTypes(), []api.ValueType{api.ValueTypeI64}) && len(function.ResultTypes()) == 0 {
 				continue
 			}
-		case module == runtimeModule && name == "take":
-			if slices.Equal(function.ParamTypes(), callParams) && slices.Equal(function.ResultTypes(), []api.ValueType{api.ValueTypeI32}) {
+		case module == pipeModule && name == "read":
+			if slices.Equal(function.ParamTypes(), placeParams) && slices.Equal(function.ResultTypes(), []api.ValueType{api.ValueTypeI32}) {
 				continue
 			}
-		case module != runtimeModule && slices.Contains(offered[module], name):
-			if slices.Equal(function.ParamTypes(), callParams) && len(function.ResultTypes()) == 0 {
+		case module == pipeModule && name == "write":
+			if slices.Equal(function.ParamTypes(), placeParams) && len(function.ResultTypes()) == 0 {
+				continue
+			}
+		case name == "open" && slices.Contains(offered, module):
+			if slices.Equal(function.ParamTypes(), []api.ValueType{api.ValueTypeI32}) && len(function.ResultTypes()) == 0 {
 				if !slices.Contains(modules, module) {
 					modules = append(modules, module)
 				}
@@ -261,8 +272,8 @@ func checkImports(file wazero.CompiledModule, offered map[string][]string) ([]st
 	return modules, nil
 }
 
-// A call's three numbers: its id, and where its bytes are in the file's memory.
-var callParams = []api.ValueType{api.ValueTypeI32, api.ValueTypeI32, api.ValueTypeI32}
+// Where bytes are in the file's memory, and how many.
+var placeParams = []api.ValueType{api.ValueTypeI32, api.ValueTypeI32}
 
 // The functions of WASI that a file may import. What concerns a socket answers that there is none.
 var wasiFunctions = func() map[string]bool {
