@@ -131,7 +131,7 @@ func runUrDevices(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		cli.printf("what is kept of removed device %s is still being saved\n", sidecarId)
 	}
 	for _, sidecarId := range reply.NotKept {
-		cli.printf("the notes and settings of removed device %s were not kept: another removal of it came first. "+
+		cli.printf("the notes and settings of removed device %s were not kept: another removal of it came first, or this device can't tell which one did. "+
 			"The settings ask again in ur settings, and the notes are in the history of your memory\n", sidecarId)
 	}
 	waiting, err := urWaitingDevices(ctx, cli, network)
