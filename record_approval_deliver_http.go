@@ -13,6 +13,11 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
+// See record_approval_open.go.
+func (self *Sidecar) approvalDeliveries() ApprovalDeliveries {
+	return nil
+}
+
 // See record_approval_deliver.go.
 func approvalSignedBy(storedSigned []byte, signerId Id) bool {
 	signed := &bridge.Signed{}
