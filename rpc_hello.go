@@ -319,6 +319,7 @@ func (self *Subprotocol) runHelloOnce(ctx context.Context, clientId connect.Id, 
 			return errors.Is(err, errHelloSessionProofExporter) && self.ownSessionMoved(clientId, proofEpoch), err
 		}
 		self.markPeerVerifiedAs(clientId, response.clientPublicKey, peer, response.session)
+		self.noteHeard(clientId, true)
 		return false, nil
 	case response.envelope.Type == uint32(protocol.MessageType_ERROR):
 		self.forgetPeer(clientId)
@@ -403,6 +404,7 @@ func (self *Subprotocol) dispatchHello(ctx context.Context, message *subprotocol
 		return
 	}
 	self.markPeerVerifiedAs(message.sourceId, message.clientPublicKey, peer, message.session)
+	self.noteHeard(message.sourceId, false)
 	self.answerHello(subprotocolReply{
 		destinationId: message.sourceId,
 		transferKey:   message.transferKey,

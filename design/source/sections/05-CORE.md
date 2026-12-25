@@ -498,7 +498,8 @@ type SidecarStorageSettings struct { // Community's storage service and cache (o
 	                                  // store's in-process state (leases, the push sequence, hints, the head
 	                                  // cache), inside MemoryBudgetByteCount; pushes stream through §11.15's Blobs
 	HolderRetryInterval time.Duration // 30 s, doubling to 10 min: redialing an unreachable holder, and at once at
-	                                  // a foreground or the person's retry (§9.9)
+	                                  // a foreground, the person's retry, this device's return to the network or
+	                                  // the holder's own word (§9.9)
 	HolderWaitWindow    time.Duration // 1 min: how long after a read, list or search that somebody waits for found
 	                                  // the holder away the redials go from 1 s, doubling to HolderRetryInterval,
 	                                  // instead (§9.9); 0 for never
@@ -895,9 +896,9 @@ waits     a proposal in the log is not its act. From its post on, the device tha
           command that signed, and §18.5's results carry them. The completing cosign, a veto, or a read
           of the log past its not_after, never the device's clock alone, ends it: the approvals event
           goes out, and the item says how it ended until the person takes it away. A revocation, a
-          member's removal or a change of the Owners and Admins, signed as no answer to an approval,
-          whose post was to go again and was then refused or lapsed is told by the same event and
-          item, unless another signature did it meanwhile
+          member's removal, a change of the Owners and Admins or a naming of the network's storage
+          holder, signed as no answer to an approval, whose post was to go again and was then refused
+          or lapsed is told by the same event and item, unless another signature did it meanwhile
 effects   from the revocation's position n', at k > 1 its completing cosign's (§7.10; §10.7's KF4):
           the target leaves every repo's key holders, so a write needs a generation covering n'
           (412; receivers 451); api removes its client, and evs and gkm refuse its tokens through

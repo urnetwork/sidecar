@@ -326,6 +326,8 @@ type urTunLinuxRoute struct {
 	// each next hop's interface and gateway, a gateway invalid where it has none
 	oifs     []int
 	gateways []netip.Addr
+	// its metric, of which the kernel takes the least
+	priority uint32
 }
 
 // Every route of family in every table, AF_UNSPEC for both.
@@ -363,6 +365,10 @@ func urTunLinuxRoutes(family int) ([]urTunLinuxRoute, error) {
 			case unix.RTA_TABLE:
 				if len(attribute.Value) == 4 {
 					route.table = binary.NativeEndian.Uint32(attribute.Value)
+				}
+			case unix.RTA_PRIORITY:
+				if len(attribute.Value) == 4 {
+					route.priority = binary.NativeEndian.Uint32(attribute.Value)
 				}
 			case unix.RTA_OIF:
 				if len(attribute.Value) == 4 {

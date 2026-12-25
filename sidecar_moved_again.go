@@ -78,6 +78,36 @@ func (self *EvsClient) signMovedAgainOwed(ctx context.Context, repoId Id, owed [
 	return errors.Join(errs...)
 }
 
+// The key client's part for the keys a merge carried in (gkm_moved_vouch.go).
+type evsMovedKeys interface {
+	MovedFormOwed(ctx context.Context, state GkmAuthView, repoId Id) (bool, error)
+	VouchMovedForm(ctx context.Context, repoId Id) error
+}
+
+// Whether the keys a merge carried into the repo wait for somebody to vouch for them at state, asked within
+// MovedAgainWait. A base waits for none of it: a reader judges who vouches by its newest state alone.
+func (self *EvsClient) movedKeysOwed(ctx context.Context, state *ConfigState, repoId Id) (bool, error) {
+	if self.args == nil {
+		return false, nil
+	}
+	keys, ok := self.args.Gkm.(evsMovedKeys)
+	if !ok {
+		return false, nil
+	}
+	lookCtx, cancel := context.WithTimeout(ctx, self.settings.MovedAgainWait)
+	defer cancel()
+	return keys.MovedFormOwed(lookCtx, state, repoId)
+}
+
+// Vouches for them within MovedAgainWait.
+func (self *EvsClient) vouchMovedKeys(ctx context.Context, repoId Id) error {
+	vouchCtx, cancel := context.WithTimeout(ctx, self.settings.MovedAgainWait)
+	defer cancel()
+	// whether it stands now is the store's to say
+	defer self.movedAgain.forget(repoId)
+	return self.args.Gkm.(evsMovedKeys).VouchMovedForm(vouchCtx, repoId)
+}
+
 // One look at the repos of state this device may sign in, each once and again as whoever signed there may be gone, and a
 // signing where something is owed and it is this device's turn, or atOnce. Answers how long until its next turn, zero for
 // none, and the failures. A store that does not answer ends the pass; the next goes on after that repo.
@@ -94,13 +124,23 @@ func (self *EvsClient) signMovedAgainPass(ctx context.Context, state *ConfigStat
 			errs = append(errs, fmt.Errorf("repo %s: %w", repoId, err))
 			break
 		}
-		if len(owed) == 0 {
+		keysOwed, err := self.movedKeysOwed(ctx, state, repoId)
+		if err != nil {
+			// asked again with the repo
+			self.movedAgain.forget(repoId)
+			errs = append(errs, fmt.Errorf("repo %s: %w", repoId, err))
+		}
+		if len(owed) == 0 && !keysOwed {
 			self.movedAgain.clearSeen(repoId)
 			continue
 		}
 		turn := slices.Index(state.movedSigners(repoId, nil), ownId)
 		if turn < 0 {
 			continue
+		}
+		if len(owed) == 0 {
+			// looked at again at its turn, not only as a device ends
+			self.movedAgain.forget(repoId)
 		}
 		dueTime := self.movedAgain.seenTime(repoId, now).Add(time.Duration(turn) * self.settings.MovedAgainTurnWait)
 		if left := dueTime.Sub(now); !atOnce && 0 < left {
@@ -109,7 +149,13 @@ func (self *EvsClient) signMovedAgainPass(ctx context.Context, state *ConfigStat
 			}
 			continue
 		}
-		if err := self.signMovedAgainOwed(ctx, repoId, owed); err != nil {
+		if len(owed) != 0 {
+			err = self.signMovedAgainOwed(ctx, repoId, owed)
+		}
+		if err == nil && keysOwed {
+			err = self.vouchMovedKeys(ctx, repoId)
+		}
+		if err != nil {
 			errs = append(errs, fmt.Errorf("repo %s: %w", repoId, err))
 			continue
 		}

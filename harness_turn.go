@@ -662,6 +662,8 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 					reviewed, retry, end := self.reviewToolBatch(toolCtx, message, toolCalls, newMessages, resume)
 					if retry || end != nil {
 						for _, read := range message.earlyReads {
+							// the turn goes on without the read, so its person is not asked for it
+							read.settle(true)
 							read.routeJob(nil, harnessEarlyAccepted)
 						}
 						if !reopenedQuestion {

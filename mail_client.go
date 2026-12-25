@@ -538,14 +538,17 @@ func (self *MailClient) bindWhen(binding *MailBinding, accept func(*MailBinding)
 		self.guidedReview = nil
 		if self.binding != nil && self.binding.Evs == copied.Evs && self.binding.Engine == copied.Engine {
 			// the same repos and state: keep what is built, take the rest
-			if (self.binding.Network == nil && copied.Network != nil) || (self.binding.Gate == nil && copied.Gate != nil) {
+			filled := self.binding
+			self.binding = &copied
+			if !self.standsWithLock(filled) {
 				// a fill binds its readers alone (bindForegroundFill), and a mailcfg reader built over them knows no label
 				// and no gate for as long as it is kept
 				closeConfig = self.config
 				self.config = nil
 				self.configRepoId = Id{}
+				// the fill told nobody that it bound, since that would start a pass
+				self.notifyWithLock()
 			}
-			self.binding = &copied
 			return true
 		}
 		self.binding = &copied
@@ -568,6 +571,15 @@ func (self *MailClient) bindWhen(binding *MailBinding, accept func(*MailBinding)
 		// so a restart reconciles a reserved send with no caller alive
 		self.registerOutboxLookup(copied.Gate)
 	}
+}
+
+// Whether what a caller built over binding may be kept: the client is still bound to its repos and its state, and holds no
+// label or gate that binding lacked. A bind may come between a caller's read of the binding and its install, and what it
+// built over the old one would else be kept until the next change of repos.
+func (self *MailClient) standsWithLock(binding *MailBinding) bool {
+	bound := self.binding
+	return bound != nil && bound.Evs == binding.Evs && bound.Engine == binding.Engine &&
+		(binding.Network != nil || bound.Network == nil) && (binding.Gate != nil || bound.Gate == nil)
 }
 
 // Has the component look now at what this device's own act changed in the group repos, landed whole or in part. evs
@@ -723,7 +735,7 @@ func (self *MailClient) mailRepos() (*MailRepos, *AclState, error) {
 	defer self.stateLock.Unlock()
 	if self.repos == nil {
 		engine := binding.Engine
-		self.repos = parts.repos(&MailReposArgs{
+		repos := parts.repos(&MailReposArgs{
 			State:         engine.State,
 			FileStatement: binding.FileStatement,
 			MailIndexerTag: func(state *AclState) (Id, bool) {
@@ -741,6 +753,10 @@ func (self *MailClient) mailRepos() (*MailRepos, *AclState, error) {
 			SidecarId: self.sidecarId,
 			Log:       self.log,
 		})
+		if !self.standsWithLock(binding) {
+			return repos, state, nil
+		}
+		self.repos = repos
 	}
 	return self.repos, state, nil
 }
@@ -775,7 +791,8 @@ func (self *MailClient) mailboxOf(memberOf func(state *AclState, sidecarId Id) (
 }
 
 // The network's MailConfig, built over its mailcfg repo once that stands, or ErrMailNoConfig; ErrMailUnbound once the
-// client is closed. Two first uses may each build one: the client keeps the one installed first and closes the other.
+// client is closed. Two first uses may each build one: the client keeps the one installed first and closes the other. One
+// built over a binding that a bind replaced meanwhile is closed too, and built again over what is bound now.
 // Only the kept one registers its alias Lookups on the gate, and before any caller has it, since §16.6's gate refuses a
 // kind with no registered Lookup before its Reserve (record_effect.go): a build that registered at construction would
 // take the kept one's Lookups off the gate as it closed, and the gate would refuse every alias and burner creation.
@@ -837,6 +854,9 @@ func (self *MailClient) mailConfig() (*MailConfig, error) {
 		if self.closed {
 			return nil, true
 		}
+		if !self.standsWithLock(binding) {
+			return nil, false
+		}
 		if self.config != nil && self.configRepoId == repoId {
 			return self.config, false
 		}
@@ -849,6 +869,11 @@ func (self *MailClient) mailConfig() (*MailConfig, error) {
 	if closed {
 		config.Close()
 		return nil, fmt.Errorf("%w: the client is closed", ErrMailUnbound)
+	}
+	if winner == nil {
+		// a bind came while it was built
+		config.Close()
+		return self.mailConfig()
 	}
 	// the kept one's Lookups before another closes, so the gate never lacks them while a reader stands
 	self.registerConfigLookups(winner)
