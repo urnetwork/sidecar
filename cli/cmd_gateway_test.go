@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -251,16 +252,18 @@ func (self *testUrGrantsMethod) method() *sidecar.DaemonMethod {
 	}
 }
 
-// ur gateway grants lists each grant with its budget, its pending raise and its unbound tokens with the command that
-// binds them, ur status names a grant with unbound tokens too, as ur gateway status does, which also warns of a harness
-// that still sends its own search, and ur gateway grants revoke revokes the grant named.
+// ur gateway grants lists each grant with its budget, its raises, its pending one and its unbound tokens with the command
+// that binds them, ur status names a grant with unbound tokens too, as ur gateway status does, which also warns of a
+// harness that still sends its own search, and ur gateway grants revoke revokes the grant named.
 func TestGatewayGrantsListsAndRevokes(t *testing.T) {
 	grantId, approvalId, networkId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
 	day := int64(5_000_000_000)
 	grants := &testUrGrantsMethod{reply: &sidecar.GatewayGrantsReply{Grants: []*sidecar.GatewayGrantView{{
 		NetworkId: networkId,
 		Grant: &sidecar.GatewayGrant{GrantId: grantId, Harness: "codex", AgentLabel: "codex", AgentId: sidecar.NewId(), DayNanoUsd: &day,
-			PendingRaises: []*sidecar.GatewayGrantRaise{{Period: "month", AmountNanoUsd: 80_000_000_000, ApprovalId: approvalId}}},
+			PendingRaises: []*sidecar.GatewayGrantRaise{{Period: "month", AmountNanoUsd: 80_000_000_000, ApprovalId: approvalId}},
+			Raises: []*sidecar.GatewayGrantRaise{{Period: "day", AmountNanoUsd: 9_000_000_000, ApprovalId: sidecar.NewId(),
+				UntilMillis: time.Date(2026, time.December, 2, 0, 0, 0, 0, time.UTC).UnixMilli()}}},
 		LiveTokenCount:  3,
 		BoundTokenCount: 1,
 		BindCommand:     "ur gateway token --harness codex",
@@ -278,7 +281,7 @@ func TestGatewayGrantsListsAndRevokes(t *testing.T) {
 		t.Fatalf("exit %d: %q", code, stderr.String())
 	}
 	for _, want := range []string{"grant:      " + grantId.String() + "  codex, agent codex", "$5.00 a day", "the agent's default a month",
-		"raise:    to $80.00 a month waits on approval " + approvalId.String(), "3 live, 1 bound", "2 token(s) bind no harness process",
+		"raise:    to $80.00 a month waits on approval " + approvalId.String(), "raised:   to $9.00 a day until 2026-12-02T00:00:00Z", "3 live, 1 bound", "2 token(s) bind no harness process",
 		"`ur gateway token --harness codex`"} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("the list lacks %q: %q", want, stdout.String())
