@@ -1183,6 +1183,25 @@ func TestStorageFollowIsNotBegunOnceItsMoveIsOver(t *testing.T) {
 	}
 }
 
+// A repo that comes to the hosted store right after that store said it is not there is read there, and nobody is followed
+// for it.
+func TestStorageFollowIsNotBegunForARepoThatJustCame(t *testing.T) {
+	world := newStorageFollowTestWorld(t)
+	repoId := world.named(t, newTestConfigNet(t))
+	path := "/evs/v1/repos/" + evsUrlId(repoId)
+	world.record(t, func(record *StorageStateRecord) { record.StoreFollowed = nil })
+	world.client.Transport.(*storageFollowTransport).serves = func(*Sidecar, context.Context, Id) (bool, error) {
+		world.hosted.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED)
+		return true, nil
+	}
+	if status, answer, err := world.call(t, http.MethodPost, path+"/refs", "a write"); err != nil || status != http.StatusOK || answer != "hosted" {
+		t.Fatalf("a repo that just came: %d %q, %v", status, answer, err)
+	}
+	if _, followed := world.device.storeFollowed(); followed || len(world.left.took()) != 0 {
+		t.Fatalf("a repo that just came has its old holder followed: %t", followed)
+	}
+}
+
 // The bar of a followed move is read again at a storage event, which each step the holder reports raises, and the end, though
 // no field of this device's own state moves with it. A list that says the same raises none.
 func TestStorageFollowRaisesAnEventAsItsMoveGoesOn(t *testing.T) {
