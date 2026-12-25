@@ -411,15 +411,22 @@ func (self *ConfigClient) alarmApplied(state *ConfigState, proposalId []byte) {
 // HeadCheckAuthSource's Vetoes: the Signed RecoveryVetoes this device holds off the log, its own before peers', each
 // oldest first. One it signed too late is no reason for a peer to refuse anything.
 func (self *ConfigClient) Vetoes() [][]byte {
-	vetoes := [][]byte{}
-	for _, own := range []bool{true, false} {
-		for _, veto := range self.vetoes.held.all() {
-			if !veto.late && veto.own == own {
-				vetoes = append(vetoes, bytes.Clone(veto.signed))
-			}
+	own, peers := self.VetoOrigins()
+	return slices.Concat(own, peers)
+}
+
+// HeadCheckVetoOrigins's: Vetoes' two halves.
+func (self *ConfigClient) VetoOrigins() (own [][]byte, peers [][]byte) {
+	for _, veto := range self.vetoes.held.all() {
+		switch {
+		case veto.late:
+		case veto.own:
+			own = append(own, bytes.Clone(veto.signed))
+		default:
+			peers = append(peers, bytes.Clone(veto.signed))
 		}
 	}
-	return vetoes
+	return own, peers
 }
 
 // Lets go of each veto whose window the log this device stands on closed, once that log is kept, so a restart meets no

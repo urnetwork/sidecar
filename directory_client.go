@@ -28,12 +28,17 @@ package sidecar
 import (
 	"context"
 	cryptorand "crypto/rand"
+	"errors"
 	"fmt"
+	"runtime/debug"
 	"sync"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
+
+// A sync of the loop that panicked, which its log line tells more of.
+var errDirectorySyncPanicked = errors.New("directory: the sync panicked")
 
 // What a DirectoryClient reads and writes with.
 type DirectoryClientArgs struct {
@@ -610,23 +615,7 @@ func (self *DirectoryClient) Run(ctx context.Context) {
 				self.lastSyncMillis = nowMillis
 				self.viewPending = false
 			}()
-			err := self.Sync(ctx)
-			if err != nil && self.log.V(1).Enabled() {
-				self.log.Infof("[directory]a sync stopped: %s", err)
-			}
-			if err == nil {
-				// what this device's repo rights call for once it has read the directory (RECORD-M6-15)
-				if _, maintainErr := self.MaintainRepos(ctx); maintainErr != nil {
-					self.log.Infof("[directory]repo items: %s", maintainErr)
-				}
-				if !self.readOnly && self.writer != nil {
-					if err := self.reconcileRuns(); err != nil {
-						self.log.Infof("[directory]run items: %s", err)
-					}
-				}
-				// the worker item's upkeep, the requests' repair and receipts and the decisions' resume
-				self.runSyncHooks(ctx)
-			}
+			err := self.syncAndKeep(ctx)
 			if self.afterSync != nil {
 				self.afterSync(err)
 			}
@@ -640,6 +629,35 @@ func (self *DirectoryClient) Run(ctx context.Context) {
 		}
 		stop()
 	}
+}
+
+// One sync of the loop and what follows it. A panic in it, over what members wrote in the directory, is a sync that
+// stopped: the next one is due as after any other, and the daemon, or the app, and its other networks run on.
+func (self *DirectoryClient) syncAndKeep(ctx context.Context) (err error) {
+	defer func() {
+		if panicked := recover(); panicked != nil {
+			self.log.Warningf("[directory]a sync panicked: %v\n%s", panicked, debug.Stack())
+			err = errDirectorySyncPanicked
+		}
+	}()
+	if err := self.Sync(ctx); err != nil {
+		if self.log.V(1).Enabled() {
+			self.log.Infof("[directory]a sync stopped: %s", err)
+		}
+		return err
+	}
+	// what this device's repo rights call for once it has read the directory (RECORD-M6-15)
+	if _, err := self.MaintainRepos(ctx); err != nil {
+		self.log.Infof("[directory]repo items: %s", err)
+	}
+	if !self.readOnly && self.writer != nil {
+		if err := self.reconcileRuns(); err != nil {
+			self.log.Infof("[directory]run items: %s", err)
+		}
+	}
+	// the worker item's upkeep, the requests' repair and receipts and the decisions' resume
+	self.runSyncHooks(ctx)
+	return nil
 }
 
 // The network's team directory: nil in a personal network, before its directory exists, before the record does, and
