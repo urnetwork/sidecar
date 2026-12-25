@@ -1033,6 +1033,89 @@ func TestEvacuationRetriesABatchDeleteThatFailed(t *testing.T) {
 	fixture.requireRecord(place, recordBytes)
 }
 
+// A place/ the store does not answer for says nothing of where the repo is placed: the run fails and the record stays,
+// with no evacuate_repo_place, which the monitor warns of from its first line, and the next run moves it. A place/ that
+// is gone, is no placement or names another cluster raises it, and the record stays too.
+func TestEvacuationAlarmsARepoPlaceOnlyOnWhatPlaceSays(t *testing.T) {
+	alarmCount := func(lines []string) int {
+		count := 0
+		for _, line := range lines {
+			if strings.Contains(line, "[evs] alarm evacuate_repo_place: ") {
+				count += 1
+			}
+		}
+		return count
+	}
+
+	fixture := newEvacuateFixture(t, nil)
+	place, recordBytes := fixture.commit("a")
+	fixture.age()
+	fired, err := fixture.host.Blobs.Faults().Add(&sidecartest.FaultPlan{Op: sidecartest.FaultOpGet, KeyPrefix: sidecar.EvsPlaceKeyPrefix, Result: sidecartest.FailBeforeApply})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := []string{}
+	evacuator := fixture.evacuator()
+	evacuator.log = &capturingLogger{lines: &lines}
+	result, err := evacuator.Run(fixture.ctx, "meta-1")
+	select {
+	case <-fired:
+	default:
+		t.Fatal("the run read no place/")
+	}
+	if err == nil || result.WaitingCount != 1 || result.MinuteWaitingCount != 1 || result.BatchDeletedCount != 0 {
+		t.Fatalf("the unanswered place/: %v %+v", err, result)
+	}
+	if count := alarmCount(lines); count != 0 {
+		t.Errorf("an unanswered place/ raised %d alarms: %q", count, lines)
+	}
+	fixture.requireRecord(place, recordBytes)
+	if result := fixture.mustRun(); result.KeptCount != 1 || result.BatchDeletedCount != 1 {
+		t.Fatalf("the next run %+v", result)
+	}
+	fixture.requireRecord(place, recordBytes)
+
+	otherBytes, err := (&sidecar.EvsRepoPlace{ClusterId: "meta-2", CreatorSidecarId: fixture.check.signerId}).Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name string
+		// what place/ holds, nil for no object
+		placeBytes []byte
+		// what the run fails with, nil for a run that ends clean
+		wantErr error
+	}{
+		{name: "gone", wantErr: sidecar.ErrEvsRepoNotPlaced},
+		{name: "no placement", placeBytes: []byte("no placement"), wantErr: sidecar.ErrEvsRepoPlaceInvalid},
+		{name: "another cluster", placeBytes: otherBytes},
+	} {
+		fixture := newEvacuateFixture(t, nil)
+		place, recordBytes := fixture.commit("a")
+		fixture.age()
+		objectKey := sidecar.EvsPlaceKey(fixture.check.repoId)
+		if err := fixture.cluster.Delete(fixture.ctx, objectKey); err != nil {
+			t.Fatal(err)
+		}
+		if test.placeBytes != nil {
+			if _, err := fixture.cluster.PutIfNoneMatch(fixture.ctx, objectKey, test.placeBytes, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		lines := []string{}
+		evacuator := fixture.evacuator()
+		evacuator.log = &capturingLogger{lines: &lines}
+		result, err := evacuator.Run(fixture.ctx, "meta-1")
+		if !errors.Is(err, test.wantErr) || result.WaitingCount != 1 || result.BatchDeletedCount != 0 {
+			t.Errorf("%s: %v %+v", test.name, err, result)
+		}
+		if count := alarmCount(lines); count != 1 {
+			t.Errorf("%s raised %d alarms: %q", test.name, count, lines)
+		}
+		fixture.requireRecord(place, recordBytes)
+	}
+}
+
 // A run past its minute bound settles the oldest minutes and says more wait, and the job queues its next run at
 // once; the hourly start queues itself an interval on and each metadata cluster's run.
 func TestEvacuationJobChainsHourlyAndAtOnceWhileMinutesWait(t *testing.T) {
