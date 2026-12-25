@@ -5986,7 +5986,7 @@ This section owns the sidecar's wire protocol on connect's subprotocol layer: id
 - **Registration.** Ids below 1024 are refused, the reserved variants are unexported, and each id has one typed codec (connect/subprotocol.go:46-50, :512-535).
 - **Dispatch.** Inline, with no source check; ControlId refuses sends and has no contract or e2e session (connect/subprotocol.go:590-651, :902-905; connect/transfer_encrypt.go:3684-3686).
 - **Size and order.** A 16 KiB floor and pool classes up to 8 KiB (connect/transfer.go:1700-1724; connect/message_pool.go:423-431); order holds within a send sequence, which 60 s without an ack ends (connect/transfer.go:5781-5796, :904).
-- **Encryption.** Off by default, Opportunistic in the sdk provider (sdk/device_local_provider.go:258). Required holds sends and discards received plaintext after acking it (connect/transfer_encrypt.go:470-497). `Peer` exposes no session key (connect/transfer.go:608-620).
+- **Encryption.** Off by default, Opportunistic in the sdk provider (sdk/device_local_provider.go:258). Required holds sends and discards received plaintext after acking it (connect/transfer_encrypt.go:470-497). Two peers of connect's `sidecar` branch agree in their handshake, by the protocol name `urnetwork/sequence/2`, that the receipts of what a session seals come sealed too; a sender that must seal then takes no other receipt for a sealed message, and one that the peer went past without it ends with an error, never as delivered (connect/transfer_sealed_receipts.go). With a peer that does not name it, receipts go as on main. The owner reads that branch before it is pushed. `Peer` exposes no session key (connect/transfer.go:608-620).
 
 Missing: peer RPC, streams, flow control, application acks, sidecar push (residents send only listener-produced control frames, with no ack callback, server/connect/resident.go:4901-4908, though `Client.Send` takes one per frame, connect/transfer.go:4228-4235), and a source check on ControlId frames over P2P.
 
@@ -15258,7 +15258,9 @@ observe   under §19.11's format2.drop: observe (D-TEST-18), executing ends afte
 preview   a dry run (11.20's preview route, admin) is P2, one at a time a repo and at most
           evs_drop_previews_per_day (20) a repo (§20.4): resolve and mark at a snapshot, reporting per path
           list_match against the client's count and listed_sha256, whether its lineage is linked and the map parts
-          that link it, and the versions, freed, shared, inline, packed and young bytes; a job reuses its marks
+          that link it, and the versions, freed, shared, inline, packed and young bytes; a job reuses its marks.
+          A person who waits for it changes nothing of its priority, so `ur history drop`'s first look can take
+          20 to 30 s
 ```
 
 **Uploads (D-EVS-34):**
@@ -15795,7 +15797,10 @@ driver    the wizard runs on an Owner's consented, not read_only device (§8.5) 
           engine exposing the driver's signed steps, which the driver performs against the destination itself
           (QD-1557): a local source's holder pushes, and for the hosted source the destination's holder pulls; the
           mover moves only repos it holds admin on, in both stores, as re-seeding asks (11.8's Authorization), and
-          names the rest with a device that can (QD-1557), the driver being the mover at M2
+          names the rest with a device that can (QD-1557), the driver being the mover at M2. A migration has one
+          driver for its life: where that device is lost for good in the middle, no other finishes the move or opens
+          the old store for writing again, everything stays readable at the source and the destination, and nothing
+          is deleted. When another Owner's device may take a move over is the owner's to say
 inventory each repo, its size, its destination and the time it should take at the path's measured rate, a vault's
           history shown apart with DESIGN-COMPUTE.md §24.10's offer to expire old blobs before a move into a smaller
           store, against the destination's room: the hosted limit less the network's stored bytes, both read
@@ -15998,7 +16003,9 @@ bar       the engine reports a migration pending, with its bytes, whenever the d
           network's current store: an island once a store indexer is designated, any local store after an upgrade,
           hosted content in a downgrade's grace (on Owners' devices), the old store after a store move or a store
           indexer's removal, and an export being restored; never for the write queue alone; every app shows the bar,
-          whose action opens the wizard, a device whose store another holds driving that holder's migration, and
+          whose action opens the wizard, a device whose store another holds driving that holder's migration, and a
+          device that went over to the new store in the middle of a move still asking the old holder how it goes, until
+          that one says that the move is done, and
           `ur storage status` prints the same state (§18 and DESIGN-UI.md own the bar and the screens)
 ```
 
@@ -24311,7 +24318,7 @@ message Pending {                         // legacy -> pending
 
 **Enclave default (QD-1704).** For enclave egress use the following precedence. Check the sidecar’s own row first, then the network’s `tag:enclave` row, then the sponsor’s `tag:enclave-<id>` row. The sponsor’s choice applies only if the network has no row there. Keep network-wide mandatory egress requirements (DESIGN-COMPUTE §11.8).
 
-- **Permissions** (§8.4): `route` on `ip:<cidr>`, `dial` on the subject for hosted addresses and maps, `autogroup:internet` via the exit, and per forward a requested grant (port, `expires`, 1 h by default; [owner decision 74](#od-74)). §8's contract gate checks pairs, and the hook each flow by the principal a verified `WindowDelegation` names, checked against C13's seal (D-PROTO-19). `forward`, `expose`, `egress` and `invite` are outward actions under `Sidecar.Authorize` (§5, I-8) at every entry point, whose deltas carry the approval (§8.6), in a tainted run only by I-9's evidence ([owner decision 142](#od-142)). Own-resource filings sign from any mode, MCP included (§5.8, §16.6): `bridge_forward` files a `GrantActivate` from its decision and returns its grant_id; `bridge_expose` a `BridgeRoute` or `BridgeMap` under a standing grant or its decision, a map preceded by this host's own `BridgeAddress` where the log holds none for it (17.4), and returns 17.8's rule id; a map's action names in `host` the address it dials, with `/udp` or `/icmp` after it past TCP, so its approver reads which machine a port opens, a yes for a port of the device itself spends on no other machine's, and readers void a map that dials anything else (an action stored before maps named it reads as it did); an exposure asked again with a remap or site its rule in force lacks is refused, naming the rule to close; `bridge_close(grant_id | rule_id)` a `GrantRevoke` of a forward's grant whose subject it is, or a `BridgeWithdraw` of this sidecar's own rule; `block`, `egress`, `invite`, `accept-invite` and `activate` sign only as D-CORE-13 allows.
+- **Permissions** (§8.4): `route` on `ip:<cidr>`, `dial` on the subject for hosted addresses and maps, `autogroup:internet` via the exit, and per forward a requested grant (port, `expires`, 1 h by default; [owner decision 74](#od-74)), which a rule of the policy's `requests` must take: a rule of the document that opens the port by itself is none, so `ur bridge forward` refuses where the policy has no such rule, though a listen and a publish pass on a rule of the document (R-BRIDGE-6). §8's contract gate checks pairs, and the hook each flow by the principal a verified `WindowDelegation` names, checked against C13's seal (D-PROTO-19). `forward`, `expose`, `egress` and `invite` are outward actions under `Sidecar.Authorize` (§5, I-8) at every entry point, whose deltas carry the approval (§8.6), in a tainted run only by I-9's evidence ([owner decision 142](#od-142)). Own-resource filings sign from any mode, MCP included (§5.8, §16.6): `bridge_forward` files a `GrantActivate` from its decision and returns its grant_id; `bridge_expose` a `BridgeRoute` or `BridgeMap` under a standing grant or its decision, a map preceded by this host's own `BridgeAddress` where the log holds none for it (17.4), and returns 17.8's rule id; a map's action names in `host` the address it dials, with `/udp` or `/icmp` after it past TCP, so its approver reads which machine a port opens, a yes for a port of the device itself spends on no other machine's, and readers void a map that dials anything else (an action stored before maps named it reads as it did); an exposure asked again with a remap or site its rule in force lacks is refused, naming the rule to close; `bridge_close(grant_id | rule_id)` a `GrantRevoke` of a forward's grant whose subject it is, or a `BridgeWithdraw` of this sidecar's own rule; `block`, `egress`, `invite`, `accept-invite` and `activate` sign only as D-CORE-13 allows.
 - **Principals** (D-BRIDGE-17). C13's seal is the operator's statement, so a host admits a native flow only from a window client a customer key vouches for:
 
 ```proto
