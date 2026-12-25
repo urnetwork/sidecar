@@ -18,6 +18,7 @@ type testAgentStatusRefusingRepo struct {
 	err      error
 }
 
+// Refuses as many writes as are left to refuse.
 func (self *testAgentStatusRefusingRepo) WritePaths(ctx context.Context, args *EvsWritePathsArgs) (*EvsWritePathsResult, error) {
 	if 0 < *self.refusals {
 		*self.refusals--

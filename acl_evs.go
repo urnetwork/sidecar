@@ -443,13 +443,13 @@ func (self *AclState) sidecarEvsAccess(sidecar *aclSidecarState, repoId Id, audi
 		}
 	case protocol.RepoKind_REPO_KIND_DIRECTORY:
 		// every admitted sidecar of the team reads it and every one not read_only writes its own paths;
-		// admin is its creator's and every config writer's, each while consented and not read_only
+		// admin is every config writer's while consented and not read_only, its creator's while it is one
 		// (D-ACL-24, §8.8)
 		accumulator.add(AclEvsRead, kindDefault)
 		if !sidecar.readOnly {
 			accumulator.add(AclEvsWrite, kindDefault)
 		}
-		if (repo.admins[sidecar.id] || sidecar.configWriter) && consented && !sidecar.readOnly {
+		if sidecar.configWriter && consented && !sidecar.readOnly {
 			accumulator.add(AclEvsAdmin, AclDecision{Reason: AclReasonRepoAdmin})
 		}
 	case protocol.RepoKind_REPO_KIND_LISTENERS:
@@ -620,21 +620,20 @@ func (self *AclState) deletedRepoAccess(sidecar *aclSidecarState, repo *aclRepoS
 }
 
 // Whether §8.8's access log counts the sidecar as one of the repo's admins now, read_only never: in its standing
-// admins; in the directory those and every config writer, each while consented (D-ACL-24); in the Team record those and
-// each Owner's or Admin's device by its role (teamRecordRoleAdmin); in the listeners repo the
-// config writers alone, each while consented (DESIGN-COMPUTE §26.6), its RepoCreate's admin row counting only while
-// its signer is one; in an owner-bound repo, a Team scope's own mailcfg among them (QD-1107), only an admin that is a
-// consented device of its owner. This is the
-// admin right the live table gives from the access log alone, with no rule and no kind default in it, so the config,
-// whose admins are its config writers by kind default (QD-894), has none here, and neither has a kind this code does
-// not know.
+// admins; in the directory (D-ACL-24) and in the listeners repo (DESIGN-COMPUTE §26.6) the config writers alone, each
+// while consented, the RepoCreate's admin row counting only while its signer is one; in the Team record the standing
+// admins and each Owner's or Admin's device by its role (teamRecordRoleAdmin); in an owner-bound repo, a Team scope's
+// own mailcfg among them (QD-1107), only an admin that is a consented device of its owner. This is the admin right the
+// live table gives from the access log alone, with no rule and no kind default in it, so the config, whose admins are
+// its config writers by kind default (QD-894), has none here, and neither has a kind this code does not know.
 func (self *AclState) standingRepoAdmin(sidecar *aclSidecarState, repo *aclRepoState) bool {
 	if sidecar.readOnly {
 		return false
 	}
 	switch {
 	case repo.kind == protocol.RepoKind_REPO_KIND_DIRECTORY:
-		return (repo.admins[sidecar.id] || sidecar.configWriter) && self.sidecarConsented(sidecar)
+		// its access log takes no RepoAdmin add, so its one row is its creator's, whose person may be an admin no more
+		return sidecar.configWriter && self.sidecarConsented(sidecar)
 	case repo.kind == protocol.RepoKind_REPO_KIND_TEAM_RECORD:
 		return repo.administeredBy(sidecar) || self.teamRecordRoleAdmin(sidecar)
 	case aclRepoKindListeners(repo.kind):
@@ -651,27 +650,28 @@ func (self *AclState) standingRepoAdmin(sidecar *aclSidecarState, repo *aclRepoS
 // Whether the sidecar's standing RepoAdmin row in the repo counts. It does in every repo but two. The network's admin
 // inbox's mail is its Owners' and Admins' alone (§8.5, §15.8, Q-UI-5): there it counts only while the sidecar is an
 // untagged device of one, so a member's change of role ends the way in of the device that made the inbox at that
-// position, as it ends autogroup:admin's reader grant, and waits for no RepoAdmin{remove}. In the Team record a row the
-// sidecar filed for itself (aclTeamRecordOwnRow) counts only while it could file it again and is consented (§8.8's
-// team_record row): a device that made the record, or that said it erases there, would else read, erase and delete what
-// approves every member's runs for good after its person's role ended.
+// position, as it ends autogroup:admin's reader grant, and waits for no RepoAdmin{remove}. In a Team's own two repos, its
+// record and its directory, a row the sidecar filed for itself (aclTeamOwnRow) counts only while it could file it again
+// and is consented (§8.8's directory and team_record rows): a device that made the record, or that said it erases there,
+// would else read, erase and delete what approves every member's runs for good after its person's role ended.
 func (self *aclRepoState) administeredBy(sidecar *aclSidecarState) bool {
 	switch {
 	case !self.admins[sidecar.id]:
 		return false
 	case self.row.GetInbox() == protocol.RepoInbox_REPO_INBOX_ADMIN:
 		return sidecar.autogroups&aclAutogroupBit(protocol.AclAutogroup_ACL_AUTOGROUP_ADMIN) != 0
-	case aclTeamRecordOwnRow(self.row, sidecar.id):
+	case aclTeamOwnRow(self.row, sidecar.id):
 		return sidecar.configWriter && sidecar.consented()
 	}
 	return true
 }
 
-// Whether the sidecar's standing admin row in the Team record is one it filed for itself, as the record's RepoCreate or
-// a RepoAdmin of its own, which the log takes of a config writer's device alone. A row that another device filed names
-// it by that person's word, and stands until a RepoAdmin{remove}, as in every other repo.
-func aclTeamRecordOwnRow(repo *protocol.AclRepo, sidecarId Id) bool {
-	return repo.GetKind() == protocol.RepoKind_REPO_KIND_TEAM_RECORD && slices.ContainsFunc(repo.GetAdmins(), func(admin *protocol.AclRepoAdminRow) bool {
+// Whether the sidecar's standing admin row in the Team's record or directory is one it filed for itself, as the repo's
+// RepoCreate or a RepoAdmin of its own, which the log takes of a config writer's device alone. A row that another device
+// filed names it by that person's word, and stands until a RepoAdmin{remove}, as in every other repo; the directory holds
+// none.
+func aclTeamOwnRow(repo *protocol.AclRepo, sidecarId Id) bool {
+	return EvsRepoKindTeams(repo.GetKind()) && slices.ContainsFunc(repo.GetAdmins(), func(admin *protocol.AclRepoAdminRow) bool {
 		return AclRepoAdminStands(admin) && bytes.Equal(admin.GetSidecarId(), sidecarId.Bytes()) && bytes.Equal(admin.GetSigner(), sidecarId.Bytes())
 	})
 }
@@ -719,13 +719,7 @@ func (self *AclState) addOwnerBoundRights(accumulator *aclEvsAccumulator, sideca
 	}
 	for i := range repo.shares {
 		share := &repo.shares[i]
-		if !share.valid || (share.expiresMs != 0 && share.expiresMs <= nowMs) || repo.revoked[sidecar.id] || repo.revoked[share.subject] {
-			// a config writer's standing RepoRevoke voids a share as it voids a RepoGrant, one that names the revoked
-			// sidecar by a tag, a group or its member too, until the owner shares with the revoked subject again (§8.8;
-			// owner decision 332)
-			continue
-		}
-		if self.namesSidecar(sidecar, share.subject, sidecar.ephemeral) {
+		if self.shareReaches(sidecar, repo, share, nowMs) {
 			accumulator.add(shared, AclDecision{Reason: AclReasonEvsShare, At: share.row.GetAt()})
 		}
 	}
@@ -739,6 +733,17 @@ func (self *AclState) addOwnerBoundRights(accumulator *aclEvsAccumulator, sideca
 	if repo.kind == protocol.RepoKind_REPO_KIND_MAILBOX && self.sidecarMarkedMailSend(sidecar, nowMs) {
 		accumulator.add(AclEvsDeposit, kindDefault)
 	}
+}
+
+// Whether an owner-bound repo's EvsShare gives the sidecar its read at nowMs: one whose signer counts, unexpired, whose
+// subject names the sidecar, and which no config writer's standing RepoRevoke voids. A revoke voids a share as it voids
+// a RepoGrant, one that names the revoked sidecar by a tag, a group or its member too, until the owner shares with the
+// revoked subject again (§8.8; owner decision 332).
+func (self *AclState) shareReaches(sidecar *aclSidecarState, repo *aclRepoState, share *aclRepoShare, nowMs int64) bool {
+	if !share.valid || (share.expiresMs != 0 && share.expiresMs <= nowMs) || repo.revoked[sidecar.id] || repo.revoked[share.subject] {
+		return false
+	}
+	return self.namesSidecar(sidecar, share.subject, sidecar.ephemeral)
 }
 
 // Whether the projection marks the sidecar mail_send at nowMs: a send grant with mail_send in force whose source holds

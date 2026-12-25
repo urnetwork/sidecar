@@ -20,6 +20,8 @@ func TestUrStatusStorageLine(t *testing.T) {
 		"storage:    network on indexer":                             {Mode: "network", Holder: "indexer", HolderId: &indexerId, HolderReachable: true},
 		"storage:    network on indexer, offline":                    {Mode: "network", Holder: "indexer", HolderId: &indexerId},
 		"storage:    network on " + indexerId.String() + ", offline": {Mode: "network", HolderId: &indexerId},
+		// one that nobody asked yet, as while the daemon starts
+		"storage:    network on desk": {Mode: "network", Holder: "desk", HolderId: &indexerId, HolderUnasked: true},
 		// nobody known to be away: a device that waits for its approval, and one that read no holder yet
 		"storage:    island on a device not known yet":  {Mode: "island"},
 		"storage:    network on a device not known yet": {Mode: "network"},

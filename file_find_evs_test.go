@@ -27,6 +27,7 @@ type fileNamesTestConfig struct {
 	row       *protocol.AclRepo
 }
 
+// Moves the configuration on, with row as the repo's from now on.
 func (self *fileNamesTestConfig) move(row *protocol.AclRepo) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -34,6 +35,7 @@ func (self *fileNamesTestConfig) move(row *protocol.AclRepo) {
 	self.row = row
 }
 
+// The pin, its chain new with each move.
 func (self *fileNamesTestConfig) Pin() *bridge.AuthPin {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -44,6 +46,7 @@ func (self *fileNamesTestConfig) Pin() *bridge.AuthPin {
 	return pin
 }
 
+// The row set by the last move, or the network's own.
 func (self *fileNamesTestConfig) Repo(repoId Id) *protocol.AclRepo {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

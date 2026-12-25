@@ -347,6 +347,7 @@ type testScriptedListener struct {
 	results chan daemonLocalAccept
 }
 
+// The next scripted result.
 func (self *testScriptedListener) Accept() (net.Conn, error) {
 	result := <-self.results
 	return result.conn, result.err

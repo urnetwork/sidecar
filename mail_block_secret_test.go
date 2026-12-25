@@ -29,10 +29,37 @@ func TestMailBlockStoreTakes(t *testing.T) {
 		evs := &EvsClient{settings: settings, format2Source: func() (bool, bool) { return test.admitted, test.known }}
 		if err := mailBlockStoreTakes(evs); !errors.Is(err, test.want) {
 			t.Errorf("a store that answers %t, %t to format %d: %v, not %v", test.admitted, test.known, test.maxFormat, err, test.want)
+		} else if errors.Is(err, ErrEvsFormat2GateUnknown) == test.known {
+			t.Errorf("a store that answers %t, %t to format %d: %v, which says that an answer is on its way: %t", test.admitted, test.known, test.maxFormat, err, test.known)
 		}
 	}
 	if err := mailBlockStoreTakes(nil); !errors.Is(err, ErrMailUnbound) {
 		t.Errorf("no store: %v", err)
+	}
+}
+
+// Core's answer may come while the store is asked. The choice then goes out or waits a little more, and comes back to the
+// person as refused only where the network's store does not take it.
+func TestMailBlockStoreTakesAnAnswerThatComesMeanwhile(t *testing.T) {
+	for _, admitted := range []bool{true, false} {
+		for heardAt := 1; heardAt <= 4; heardAt += 1 {
+			lookCount := 0
+			evs := &EvsClient{settings: DefaultEvsSettings(), format2Source: func() (bool, bool) {
+				lookCount += 1
+				return admitted && heardAt <= lookCount, heardAt <= lookCount
+			}}
+			err := mailBlockStoreTakes(evs)
+			switch {
+			case errors.Is(err, ErrEvsFormat2GateUnknown) && 1 < heardAt:
+			case err == nil && admitted:
+			case errors.Is(err, ErrMailBlockFormat) && !admitted:
+			default:
+				t.Errorf("a store heard at the %d. look to take blocks, %t: %v", heardAt, admitted, err)
+			}
+		}
+	}
+	if err := mailBlockStoreTakes(&EvsClient{settings: DefaultEvsSettings()}); !errors.Is(err, ErrMailUnbound) || errors.Is(err, ErrEvsFormat2GateUnknown) {
+		t.Errorf("a client with nobody to ask: %v", err)
 	}
 }
 

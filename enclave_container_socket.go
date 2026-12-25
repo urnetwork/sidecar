@@ -31,6 +31,11 @@
 //	           never waits behind one that still waits for another call
 //	inbox      evs_write and evs_delete under inbox/ are refused here (§20.4), by SKILL's guard where it is wired and
 //	           for every repo until then, the closed side
+//	lines      an MCP line goes on only once this has read it as the server will: one request, its names taken exactly.
+//	           A batch, which servers of older protocol versions take, and a line that does not read are refused, since
+//	           a call this did not see would run in no order and by no taint
+//	end        once the server of an MCP session ends, its calls hold nothing and the caller's stream ends with it, so
+//	           no hook of the harness, and no caller, waits for an answer that never comes
 //	secrets    no key, token or link secret crosses it but the gateway's hour-long tokens (IC-11): control answers
 //	           pass the daemon's reply walk, and MCP results its own I-7 rules
 //
@@ -677,6 +682,22 @@ type enclaveContainerRpcMessage struct {
 	UrConfirmed bool            `json:"ur_confirmed"`
 }
 
+// An mcp line as its server reads it: one object, its names exact, the last of two alike. The rest of this package reads
+// JSON names in any case, so a line could name one call here and another there.
+func parseEnclaveContainerMcpMessage(line []byte) (*enclaveContainerRpcMessage, error) {
+	fields := map[string]json.RawMessage{}
+	if err := json.Unmarshal(line, &fields); err != nil {
+		return nil, err
+	}
+	message := &enclaveContainerRpcMessage{Id: fields["id"], Params: fields["params"]}
+	if method, ok := fields["method"]; ok {
+		if err := json.Unmarshal(method, &message.Method); err != nil {
+			return nil, err
+		}
+	}
+	return message, nil
+}
+
 // A message's id as a key: its compact JSON; empty for a notification.
 func (self *enclaveContainerRpcMessage) idKey() string {
 	if len(self.Id) == 0 || bytes.Equal(self.Id, []byte("null")) {
@@ -695,32 +716,37 @@ func enclaveContainerRpcError(id json.RawMessage, code int, message string) []by
 	return append(encoded, '\n')
 }
 
-// Whether an MCP request is an evs write or delete under inbox/ that the guard refuses.
-func (self *EnclaveContainerSocket) inboxRefused(ctx context.Context, message *enclaveContainerRpcMessage) bool {
+// Why an MCP request's evs write or delete is refused, empty for one that goes on: it is under inbox/ and the guard
+// refuses it, or it names no place this can judge.
+func (self *EnclaveContainerSocket) writeRefusal(ctx context.Context, message *enclaveContainerRpcMessage) string {
 	if message.Method != enclaveContainerMcpToolsCall {
-		return false
+		return ""
 	}
-	params := struct {
-		Name      string `json:"name"`
-		Arguments struct {
-			Repo string `json:"repo"`
-			Path string `json:"path"`
-		} `json:"arguments"`
-	}{}
-	if err := json.Unmarshal(message.Params, &params); err != nil {
-		return false
+	// names exact, as the server reads them (parseEnclaveContainerMcpMessage); one it cannot read stays empty here and
+	// is no call there
+	params, arguments := map[string]json.RawMessage{}, map[string]json.RawMessage{}
+	json.Unmarshal(message.Params, &params)
+	text := func(value json.RawMessage) (string, bool) {
+		var read string
+		return read, json.Unmarshal(value, &read) == nil
 	}
-	if params.Name != enclaveContainerMcpEvsWrite && params.Name != enclaveContainerMcpEvsDelete {
-		return false
+	if name, _ := text(params["name"]); name != enclaveContainerMcpEvsWrite && name != enclaveContainerMcpEvsDelete {
+		return ""
 	}
-	cleaned := strings.TrimPrefix(path.Clean("/"+params.Arguments.Path), "/")
+	json.Unmarshal(params["arguments"], &arguments)
+	repo, repoOk := text(arguments["repo"])
+	written, writtenOk := text(arguments["path"])
+	if !repoOk || !writtenOk {
+		return "a write or a delete names its repo and its path, each a string"
+	}
+	cleaned := strings.TrimPrefix(path.Clean("/"+written), "/")
 	if cleaned != enclaveContainerInboxPath && !strings.HasPrefix(cleaned, enclaveContainerInboxPath+"/") {
-		return false
+		return ""
 	}
-	if self.inboxGuard == nil {
-		return true
+	if self.inboxGuard != nil && !self.inboxGuard(ctx, repo, cleaned) {
+		return ""
 	}
-	return self.inboxGuard(ctx, params.Arguments.Repo, cleaned)
+	return "writes and deletes under inbox/ are refused: a message goes by agent_send"
 }
 
 // The writer an MCP session's answers go to: each whole line's id matched to its call, the caller's runs tainted
@@ -900,6 +926,10 @@ func (self *EnclaveContainerSocket) serveMcp(ctx context.Context, caller *Enclav
 	go func() {
 		err := self.host.ServeMcp(ctx, hello, &enclaveContainerMcpStream{reader: pipeReader, writer: writer})
 		pipeReader.CloseWithError(io.ErrClosedPipe)
+		// No call of this session is answered now. The loop below may itself wait behind a hook that waits for one of
+		// them, or for a line of a caller that waits for its answer.
+		writer.releaseAll()
+		conn.Close()
 		served <- err
 	}()
 	readErr := func() error {
@@ -908,10 +938,13 @@ func (self *EnclaveContainerSocket) serveMcp(ctx context.Context, caller *Enclav
 			if err != nil {
 				return err
 			}
-			message := &enclaveContainerRpcMessage{}
-			if err := json.Unmarshal(line, message); err != nil {
-				// the server answers a parse error itself
-				if _, err := pipeWriter.Write(append(line, '\n')); err != nil {
+			if len(bytes.TrimSpace(line)) == 0 {
+				continue
+			}
+			message, err := parseEnclaveContainerMcpMessage(line)
+			if err != nil {
+				// the server may read what this cannot, a batch among it, so it gets none of it
+				if err := writer.answer(enclaveContainerRpcError(json.RawMessage("null"), daemonRpcInvalidRequest, "not one JSON-RPC message on its line")); err != nil {
 					return err
 				}
 				continue
@@ -939,10 +972,10 @@ func (self *EnclaveContainerSocket) serveMcp(ctx context.Context, caller *Enclav
 				}
 				continue
 			}
-			if self.inboxRefused(ctx, message) {
+			if refusal := self.writeRefusal(ctx, message); refusal != "" {
 				writer.releaseKey(key)
 				if key != "" {
-					if err := writer.answer(enclaveContainerRpcError(message.Id, enclaveContainerSocketRefusedCode, "writes and deletes under inbox/ are refused: a message goes by agent_send")); err != nil {
+					if err := writer.answer(enclaveContainerRpcError(message.Id, enclaveContainerSocketRefusedCode, refusal)); err != nil {
 						return err
 					}
 				}

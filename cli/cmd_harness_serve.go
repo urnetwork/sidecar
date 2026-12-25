@@ -34,6 +34,7 @@ func buildUrEnclaveHarness(ctx context.Context, boot *urEnclaveBootState, bindin
 		return nil, err
 	}
 	server := mcp.NewMcpServer(mcp.DaemonOf(daemon), mcp.NewMcpServerSettings(settings, sidecar.Version))
+	server.Binder().TakeSpooledTaint(boot.Sidecar)
 	ingest := mcp.NewIngest(&mcp.IngestArgs{Server: server, Record: settings.Record})
 	var gateway *sidecar.GatewayContainerListener
 	closeHost := sync.OnceFunc(func() {

@@ -7,7 +7,8 @@
 // confirmed on /dev/tty, and stops, saying why, when a retire cannot land or a network's designations cannot be read,
 // since a designation left standing lists a dead indexer (CORE-M2-09). --purge then logs every network out, each
 // signing its SidecarRevoke{removed} first (CORE-M2-07), and stops with everything kept if one cannot; then the unit
-// goes and, with --purge, ur's item in the system's key store and <state>.
+// goes and, with --purge, the daemon that a ur spawned ends too, and then ur's item in the system's key store and
+// <state> go, under the instance's lock.
 //
 // A store indexer's store designation is no retire (owner decision 816; D-CORE-23; storage-daemon-migrate): it goes
 // only with the store's move (§11.12), so uninstall-daemon asks for the move first, walking `ur storage migrate`'s
@@ -146,7 +147,7 @@ func runUrUninstallDaemon(ctx context.Context, cli *urCli, options docopt.Opts) 
 			}
 			if review.loses() {
 				cli.printf("network %s:\n", network.NetworkId)
-				review.print(cli.stdout, network.NetworkId.String())
+				review.print(cli.printed(), network.NetworkId.String())
 			}
 			reviews[network.NetworkId] = review
 		}
@@ -183,11 +184,20 @@ func runUrUninstallDaemon(ctx context.Context, cli *urCli, options docopt.Opts) 
 		if err != nil {
 			return err
 		}
-		if err := deleteKeyStoreItems(cli, stateDirectory); err != nil {
-			return err
+		// a daemon a ur spawned runs from no unit, and one whose unit has gone may still close: neither may write a state
+		// that is being deleted, or go on without one
+		lock, err := cli.lockStateOnceFree(ctx, stateDirectory)
+		if err != nil {
+			return fmt.Errorf("uninstall stopped: the daemon of instance %s did not end, and %s is kept: end its process and run it again (%w)", cli.instance, stateDirectory, err)
 		}
-		if err := os.RemoveAll(stateDirectory); err != nil {
-			return err
+		if lock != nil {
+			if err := deleteKeyStoreItems(cli, stateDirectory); err != nil {
+				lock.Close()
+				return err
+			}
+			if err := sidecar.RemoveDaemonState(stateDirectory, lock); err != nil {
+				return fmt.Errorf("uninstall stopped: %w", err)
+			}
 		}
 	}
 	cli.printf("the daemon unit of instance %s is removed\n", cli.instance)
@@ -219,6 +229,10 @@ func deleteKeyStoreItems(cli *urCli, stateDirectory string) error {
 		return fmt.Errorf("uninstall stopped: the system's key store did not open, and %s is kept until ur's item in it is deleted: %w", stateDirectory, err)
 	}
 	if store == nil {
+		choice := &osKeyStoreChoice{Directory: filepath.Join(stateDirectory, urKeyStoreDirectoryName)}
+		if kind, err := choice.recorded(); err == nil && kind == osKeyStoreSecretService {
+			cli.printf("no Secret Service answers here, so ur's item stays in it, where it opens nothing without this state\n")
+		}
 		return nil
 	}
 	for _, name := range names {

@@ -299,6 +299,11 @@ func (self *Sidecar) StorageStatus() *SidecarStorageState {
 // holding storageJoinHolder judges (storage_join.go). Nil in a build that joins no store.
 var storageStatusHolderInUse func(sidecar *Sidecar) *Id
 
+// Whether this device knows how holderId, which holds its network's store, stands: false from a start until the holder
+// answered, or a first dial of it failed, for which HolderReachable alone reads as a holder that is away
+// (storage_holder_asked.go). Nil in a build that dials no store.
+var storageStatusHolderAsked func(sidecar *Sidecar, holderId Id) bool
+
 // The mode and holder this device derives (StorageMode), and the backup switch storage.state keeps. A device the store's
 // log names next holds the store once a person moved it there: until then the holder told is the one in use.
 func (self *Sidecar) storageBaseState() *SidecarStorageState {

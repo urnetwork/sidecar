@@ -17,6 +17,7 @@ import (
 	"net"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -354,10 +355,12 @@ type testMailSubmissionAnswerGate struct {
 	err error
 }
 
+// Answers the test's error, nil for an action that may go ahead.
 func (self *testMailSubmissionAnswerGate) Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
 	return self.err
 }
 
+// Takes no lookup.
 func (self *testMailSubmissionAnswerGate) RegisterEffectLookup(kind SidecarActionKind, lookup SidecarEffectLookup) func() {
 	return func() {}
 }
@@ -402,6 +405,124 @@ func TestMailSubmissionRefusesForGoodOnlyWhatIsRefused(t *testing.T) {
 	}
 	if err := testMailSubmit(world.signedIn(), []string{testMailIngestRecipient, outside[0]}, message); testMailSubmitCode(err) != 554 || len(world.parts.snapshot()) != 1 {
 		t.Fatalf("a member's mail beside it: %v, %d deposits", err, len(world.parts.snapshot()))
+	}
+}
+
+// A mail client sends the same bytes again until they are taken, so an approved message that went to nobody is never
+// answered 250 for its spent approval: where nothing was tried the person is asked again and it goes, and where a part of
+// it went the client hears that some of its recipients were refused, also from a client opened anew.
+func TestMailSubmissionNeverTakesWhatNeverWent(t *testing.T) {
+	outside := []string{"someone@outside.example"}
+	message := testMailSubmissionMessage(testMailSendFrom, "Plans")
+
+	world := newTestMailSubmissionWorld(t, nil)
+	testMailSendBindOutbox(world.send, newTestMailOutboxSigner(world.send.device), func(ctx context.Context) (*AbuseStatus, error) {
+		return nil, errors.New("the api is away")
+	})
+	if err := testMailSubmit(world.signedIn(), outside, message); testMailSubmitCode(err) != 451 {
+		t.Fatalf("an approved message while the standing does not read: %v", err)
+	}
+	if outcome := world.send.gate.lastAction().Outcome; outcome == nil || outcome.State != ApprovalOutcomeNotDone {
+		t.Errorf("a use that tried nothing ended %+v", outcome)
+	}
+	testMailSendBindOutbox(world.send, newTestMailOutboxSigner(world.send.device), testMailOutboxStanding(AbuseStandingStandard, true))
+	if err := testMailSubmit(world.signedIn(), outside, message); err != nil {
+		t.Errorf("the same bytes once the standing reads: %v", err)
+	}
+	if queued := len(testMailSendOutbox(t, world.send)); queued != 1 {
+		t.Errorf("%d entries queued for a message answered as sent", queued)
+	}
+
+	for _, test := range []struct {
+		name     string
+		standing AbuseStanding
+		queued   int
+	}{
+		{name: "a member's deposit failed beside queued internet mail", standing: AbuseStandingStandard, queued: 1},
+		{name: "a member's deposit failed beside refused internet mail", standing: AbuseStandingProbation, queued: 0},
+	} {
+		world := newTestMailSubmissionWorld(t, nil)
+		testMailSendBindOutbox(world.send, newTestMailOutboxSigner(world.send.device), testMailOutboxStanding(test.standing, true))
+		world.parts.stateLock.Lock()
+		world.parts.failing[world.mailboxId] = true
+		world.parts.stateLock.Unlock()
+		recipients := []string{testMailIngestRecipient, outside[0]}
+		if err := testMailSubmit(world.signedIn(), recipients, message); testMailSubmitCode(err) != 451 {
+			t.Errorf("%s: %v", test.name, err)
+		}
+		if err := testMailSubmit(world.signedIn(), recipients, message); testMailSubmitCode(err) != 554 {
+			t.Errorf("%s, the same bytes again: %v", test.name, err)
+		}
+		if queued := len(testMailSendOutbox(t, world.send)); queued != test.queued || len(world.parts.snapshot()) != 0 {
+			t.Errorf("%s: %d entries and %d deposits", test.name, queued, len(world.parts.snapshot()))
+		}
+		binding, _, err := world.send.client.bound()
+		if err != nil {
+			t.Fatal(err)
+		}
+		reopened := reopenMailSendClient(t, world.send, world.parts, binding)
+		result, err := reopened.SubmitMessage(t.Context(), &MailSubmitArgs{Message: []byte(message), Recipients: recipients})
+		if err != nil || !result.missed {
+			t.Errorf("%s, from a client opened anew: %+v, %v", test.name, result, err)
+		}
+	}
+}
+
+// A gate that has no decision on anything: it asks a person, unless the action says that nobody is to be asked.
+type testMailSubmissionAskGate struct {
+	testMailSubmissionAnswerGate
+	stateLock sync.Mutex
+	asked     int
+}
+
+func (self *testMailSubmissionAskGate) Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
+	if err := action.mayAsk(ctx); err != nil {
+		return err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.asked += 1
+	return &ApprovalPendingError{ApprovalId: evsTestId("pending approval")}
+}
+
+// A device that holds no outbox of its member's, an agent's or an unconsented one, asks nobody to approve internet mail
+// that could not go from it: the message waits, whether a mail client's or a draft. Beside a member it asks as ever.
+func TestMailSubmissionAsksNobodyWhereNothingCanBeQueued(t *testing.T) {
+	world := newTestMailSubmissionWorld(t, nil)
+	gate := &testMailSubmissionAskGate{}
+	testMailSubmitRebind(world.send, gate)
+	world.parts.stateLock.Lock()
+	world.parts.unwritable = map[Id]bool{world.mailboxId: true}
+	world.parts.stateLock.Unlock()
+	message := testMailSubmissionMessage(testMailSendFrom, "Plans")
+	outside := []string{"someone@outside.example"}
+	asked := func() int {
+		gate.stateLock.Lock()
+		defer gate.stateLock.Unlock()
+		return gate.asked
+	}
+	var smtpErr *smtp.SMTPError
+	if err := testMailSubmit(world.signedIn(), outside, message); !errors.As(err, &smtpErr) || smtpErr.Code != 451 ||
+		smtpErr.EnhancedCode != (smtp.EnhancedCode{4, 3, 0}) || asked() != 0 {
+		t.Errorf("a mail client's message: %v, %d asked", err, asked())
+	}
+	draft := testMailSubmitDraft()
+	draft.To, draft.Cc, draft.Bcc = outside, nil, nil
+	result, err := world.send.client.SubmitSend(t.Context(), draft)
+	if err != nil || len(result.Recipients) != 1 || result.Recipients[0].Outcome != MailSendInternetWaits || asked() != 0 {
+		t.Errorf("a draft: %+v, %v, %d asked", result, err, asked())
+	}
+	pending := &ApprovalPendingError{}
+	draft.To = []string{testMailIngestRecipient, outside[0]}
+	if _, err := world.send.client.SubmitSend(t.Context(), draft); !errors.As(err, &pending) || asked() != 1 {
+		t.Errorf("a draft to a member too: %v, %d asked", err, asked())
+	}
+	world.parts.stateLock.Lock()
+	world.parts.unwritable = nil
+	world.parts.stateLock.Unlock()
+	if err := testMailSubmit(world.signedIn(), outside, message); !errors.As(err, &smtpErr) ||
+		smtpErr.EnhancedCode != (smtp.EnhancedCode{4, 7, 1}) || asked() != 2 {
+		t.Errorf("a device with an outbox: %v, %d asked", err, asked())
 	}
 }
 

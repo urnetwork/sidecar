@@ -92,6 +92,16 @@ type urSettings struct {
 	SpawnWaitTimeout time.Duration
 	// How often it dials again while it waits: 50 ms.
 	SpawnRetryInterval time.Duration
+	// How often a unit's daemon that waits for another one to end looks again: 1 s (daemon_once_free.go).
+	UnitWaitInterval time.Duration
+	// How long a unit's daemon that asked the running one to hand over waits before it asks again, for one spawned since:
+	// 20 min, past the keychain's auto-lock, which each question holds off as any request does.
+	HandOverAskInterval time.Duration
+	// How long an auto-spawned daemon asked to hand over was quiet before it ends: 5 s, so that the commands of one task,
+	// a script's or a person's, mostly find the same daemon.
+	HandOverQuietTimeout time.Duration
+	// How long ur uninstall-daemon --purge waits for the instance's daemon to end: 90 s, a unit's own time to stop one.
+	DaemonEndTimeout time.Duration
 	// How long a control call may take, a person's confirmation aside: SidecarLocalSettings.RequestTimeout's 30 s
 	// and a little more, so the daemon's own bound answers first, and so past an events call's wait, which the daemon
 	// caps at EventWaitTimeout's 25 s.
@@ -186,6 +196,10 @@ func defaultUrSettings() *urSettings {
 	return &urSettings{
 		SpawnWaitTimeout:         10 * time.Second,
 		SpawnRetryInterval:       50 * time.Millisecond,
+		UnitWaitInterval:         1 * time.Second,
+		HandOverAskInterval:      20 * time.Minute,
+		HandOverQuietTimeout:     5 * time.Second,
+		DaemonEndTimeout:         90 * time.Second,
 		CallTimeout:              35 * time.Second,
 		KeyStoreOperationTimeout: 4 * time.Second,
 		HostProbeTimeout:         10 * time.Second,
@@ -684,6 +698,15 @@ func (self *urCli) callWaiting(ctx context.Context, callCtx context.Context, cli
 	return err
 }
 
+// err, a callDaemon's, with what the person does next where the daemon had not answered within CallTimeout: it finishes a
+// call its caller left, so what was asked for may stand all the same. Any other error, and one of a call ctx ended, is err.
+func (self *urCli) unansweredError(ctx context.Context, err error, next string) error {
+	if !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+		return err
+	}
+	return fmt.Errorf("the daemon had not answered after %s and may still do it: %s", self.settings.CallTimeout, next)
+}
+
 // callDaemon for a method that waits for the person's approval and then for work with a bound of its own, or for one
 // whose work is as long as what it is given (sidecar.DaemonMethod's Long and Finishes): only the connection is under
 // CallTimeout, and the wait ends with ctx. The daemon finishes a call its caller left, but a Long method's, which it
@@ -699,17 +722,28 @@ func (self *urCli) awaitDaemon(ctx context.Context, method string, params any, c
 	return client.Call(ctx, method, params, confirmed, result)
 }
 
-// Prints to stdout, for the person.
+// Prints to stdout, for the person, as printed writes it.
+func (self *urCli) printf(format string, args ...any) {
+	fmt.Fprintf(self.printed(), format, args...)
+}
+
+// Stdout for what a person reads, each write a whole text.
 //
 // At a terminal the text takes no control of its own (urTerminalText), since a name, a path, a line or a reason in it is
 // often another member's, an agent's or a server's; a pipe or a file gets it as it is. A view that draws with sequences
 // of its own writes to stdout itself.
-func (self *urCli) printf(format string, args ...any) {
-	if self.stdoutIsTerminal != nil && self.stdoutIsTerminal() {
-		io.WriteString(self.stdout, urTerminalText(fmt.Sprintf(format, args...)))
-		return
-	}
-	fmt.Fprintf(self.stdout, format, args...)
+func (self *urCli) printed() io.Writer {
+	return &urPrinted{out: self.stdout, piped: self.stdoutIsTerminal == nil || !self.stdoutIsTerminal()}
+}
+
+// See urCli.printed.
+type urPrinted struct {
+	out   io.Writer
+	piped bool
+}
+
+func (self *urPrinted) Write(p []byte) (int, error) {
+	return writeUrTerminal(self.out, p, self.piped)
 }
 
 // Decodes exactly one JSON value into value, refusing a field it does not know.

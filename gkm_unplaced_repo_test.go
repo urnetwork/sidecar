@@ -28,10 +28,12 @@ type gkmUnplacedApi struct {
 	placed       atomic.Bool
 }
 
+// Whether route is one that answers refusal now.
 func (self *gkmUnplacedApi) refuses(route string) bool {
 	return !self.placed.Load() && (self.refusedRoute == route || self.refusedRoute == "" && route == "LatestGroupForm")
 }
 
+// Refused while the repo is not placed and this route refuses.
 func (self *gkmUnplacedApi) Generations(ctx context.Context, repoId sidecar.Id, groupId sidecar.Id, since uint64) (*protocol.GkmGenerationsReply, error) {
 	if self.refuses("Generations") {
 		return nil, self.refusal
@@ -39,6 +41,7 @@ func (self *gkmUnplacedApi) Generations(ctx context.Context, repoId sidecar.Id, 
 	return self.gkmFakeApi.Generations(ctx, repoId, groupId, since)
 }
 
+// Refused while the repo is not placed and this route refuses.
 func (self *gkmUnplacedApi) Wraps(ctx context.Context, repoId sidecar.Id, groupId sidecar.Id, generation uint64, query *sidecar.GkmWrapsQuery) (*protocol.GkmWrapsReply, error) {
 	if self.refuses("Wraps") {
 		return nil, self.refusal
@@ -46,6 +49,7 @@ func (self *gkmUnplacedApi) Wraps(ctx context.Context, repoId sidecar.Id, groupI
 	return self.gkmFakeApi.Wraps(ctx, repoId, groupId, generation, query)
 }
 
+// Refused while the repo is not placed and this route refuses; the store's newest form after that.
 func (self *gkmUnplacedApi) LatestGroupForm(ctx context.Context, repoId sidecar.Id) (*bridge.Signed, error) {
 	if self.refuses("LatestGroupForm") {
 		return nil, self.refusal

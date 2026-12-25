@@ -8,6 +8,7 @@ package computetest
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -208,6 +209,40 @@ func TestFakeStripeSellsATierAsASubscription(t *testing.T) {
 	}
 	if err := stripe.FinalizeInvoice(draft); err == nil {
 		t.Fatal("an invoice was finalized twice")
+	}
+
+	// set to end on Stripe's page no month follows, whatever its price is moved to, until an update takes that back
+	previously := func() map[string]any {
+		t.Helper()
+		decoded := struct {
+			Data struct {
+				PreviousAttributes map[string]any `json:"previous_attributes"`
+			} `json:"data"`
+		}{}
+		if err := json.Unmarshal(stripe.Events().Last("customer.subscription.updated").Body, &decoded); err != nil {
+			t.Fatal(err)
+		}
+		return decoded.Data.PreviousAttributes
+	}
+	if err := stripe.EndSubscriptionAtPeriodEnd(subscriptionId, true); err != nil {
+		t.Fatal(err)
+	}
+	ends := testStripeEventObject(t, stripe, "customer.subscription.updated")
+	if ends["cancel_at_period_end"] != true || ends["cancel_at"] == nil || ends["status"] != "active" || previously()["cancel_at_period_end"] != false {
+		t.Fatalf("set to end: %v, before it %v", ends, previously())
+	}
+	if moved := change(mini, "none", "mini"); moved["cancel_at_period_end"] != true || len(previously()) != 0 {
+		t.Fatalf("a move of a subscription set to end: %v, before it %v", moved, previously())
+	}
+	if _, err := stripe.BeginRenewal(subscriptionId); !errors.Is(err, ErrFakeStoreState) {
+		t.Fatalf("a month after the end: %v", err)
+	}
+	status, resumed := testStripeCall(t, stripe, http.MethodPost, "/v1/subscriptions/"+subscriptionId, url.Values{"cancel_at_period_end": {"false"}}, "")
+	if status != http.StatusOK || resumed["cancel_at_period_end"] != false || resumed["cancel_at"] != nil || previously()["cancel_at_period_end"] != true {
+		t.Fatalf("renewing again: %d %v, before it %v", status, resumed, previously())
+	}
+	if price := resumed["items"].(map[string]any)["data"].([]any)[0].(map[string]any)["price"].(map[string]any)["unit_amount"]; price != float64(cents(mini)) {
+		t.Fatalf("renewing again moved the price to %v", price)
 	}
 
 	// a renewal on a failing card: Stripe's billing retry, then a new card pays it

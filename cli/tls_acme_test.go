@@ -240,42 +240,6 @@ func TestUrTlsKeyFileIsAbsentOnlyWhereNoneStands(t *testing.T) {
 	}
 }
 
-// A secret repo whose store's holder is away, as sidecar.EvsRepo answers one: a read that does not ask not to wait waits
-// for that device until its context ends, and a write is kept in this device's queue.
-type testTlsCustomRepoAway struct {
-	readCount int
-}
-
-func (self *testTlsCustomRepoAway) ReadHead(ctx context.Context, args *sidecar.EvsReadArgs, out io.Writer) (*sidecar.EvsFileInfo, error) {
-	self.readCount += 1
-	if !args.NoWait {
-		<-ctx.Done()
-		return nil, ctx.Err()
-	}
-	return nil, &sidecar.EvsHolderOfflineError{}
-}
-
-func (self *testTlsCustomRepoAway) Write(ctx context.Context, args *sidecar.EvsWriteArgs) (*sidecar.EvsWriteResult, error) {
-	return &sidecar.EvsWriteResult{Queued: &sidecar.EvsQueued{QueueId: sidecar.NewId(), Count: 1}}, nil
-}
-
-// While the device that holds the network's store is away, a read of a key file answers at once that it cannot be read, so
-// an ordering desktop's pass goes on from its own copy (17.2.3), and says neither that there is none nor that one it wrote
-// has committed.
-func TestUrTlsKeyFileWaitsForNoHolder(t *testing.T) {
-	repo := &testTlsCustomRepoAway{}
-	files := &urTlsCustomRepoFiles{repo: func(sidecar.Id) urTlsCustomRepo { return repo }, settings: sidecar.DefaultTlsCustomSettings()}
-	ctx, cancel := context.WithTimeout(t.Context(), urTestTimeout)
-	defer cancel()
-	_, err := files.ReadKeyFile(ctx, sidecar.NewId(), "customer.example")
-	if ctx.Err() != nil || !errors.Is(err, sidecar.ErrTlsCustomKeyUnavailable) || errors.Is(err, sidecar.ErrTlsCustomKeyFileAbsent) || repo.readCount != 1 {
-		t.Fatalf("after %d reads: %v", repo.readCount, err)
-	}
-	if err := files.WriteKeyFile(ctx, sidecar.NewId(), "customer.example", []byte("{}")); !errors.Is(err, errUrTlsKeyFileQueued) {
-		t.Fatalf("a queued write answers %v", err)
-	}
-}
-
 // A key file kept in this device's queue is not written, or the CA would be asked for a key no other desktop can read.
 func TestUrTlsKeyFileIsWrittenOnceItCommitted(t *testing.T) {
 	failed := errors.New("no push")
@@ -292,5 +256,60 @@ func TestUrTlsKeyFileIsWrittenOnceItCommitted(t *testing.T) {
 		if err := urTlsKeyFileWritten(row.result, row.err); !errors.Is(err, row.want) {
 			t.Errorf("%+v, %v answers %v", row.result, row.err, err)
 		}
+	}
+}
+
+// A secret repo whose store's holder is away: a read that would wait for it says so in waited, and a write is queued.
+type testUrTlsKeyFileRepo struct {
+	away       bool
+	waited     bool
+	writeCount int
+	data       []byte
+}
+
+func (self *testUrTlsKeyFileRepo) ReadHead(ctx context.Context, args *sidecar.EvsReadArgs, out io.Writer) (*sidecar.EvsFileInfo, error) {
+	if self.away {
+		self.waited = self.waited || !args.NoWait
+		return nil, &sidecar.EvsHolderOfflineError{}
+	}
+	if self.data == nil {
+		return nil, sidecar.ErrEvsPathAbsent
+	}
+	_, err := out.Write(self.data)
+	return &sidecar.EvsFileInfo{}, err
+}
+
+func (self *testUrTlsKeyFileRepo) Write(ctx context.Context, args *sidecar.EvsWriteArgs) (*sidecar.EvsWriteResult, error) {
+	self.writeCount += 1
+	if self.away {
+		return &sidecar.EvsWriteResult{Queued: &sidecar.EvsQueued{QueueId: sidecar.NewId(), Count: self.writeCount}}, nil
+	}
+	data, err := io.ReadAll(args.Content)
+	self.data = data
+	return &sidecar.EvsWriteResult{Version: 1}, err
+}
+
+// Away from the store's holder a key file's read ends at once, or the ordering pass would stand until the holder came
+// back and never reach this desktop's local copy, and a write leaves nothing in the device's queue.
+func TestUrTlsKeyFileWaitsForNoHolder(t *testing.T) {
+	ctx := context.Background()
+	repo := &testUrTlsKeyFileRepo{away: true}
+	files := &urTlsCustomRepoFiles{
+		repo:     func(repoId sidecar.Id) urTlsKeyFileRepo { return repo },
+		settings: sidecar.DefaultTlsCustomSettings(),
+	}
+	repoId := sidecar.NewId()
+	if _, err := files.ReadKeyFile(ctx, repoId, "customer.example"); !errors.Is(err, sidecar.ErrTlsCustomKeyUnavailable) || errors.Is(err, sidecar.ErrTlsCustomKeyFileAbsent) || repo.waited {
+		t.Errorf("a read away from the holder: %v, waiting %t", err, repo.waited)
+	}
+	if err := files.WriteKeyFile(ctx, repoId, "customer.example", []byte("key")); !errors.Is(err, sidecar.ErrTlsCustomKeyUnavailable) || repo.writeCount != 0 {
+		t.Errorf("a write away from the holder: %v, %d queued", err, repo.writeCount)
+	}
+	repo.away = false
+	if err := files.WriteKeyFile(ctx, repoId, "customer.example", []byte("key")); err != nil {
+		t.Errorf("a write with the holder back: %v", err)
+	}
+	if data, err := files.ReadKeyFile(ctx, repoId, "customer.example"); err != nil || string(data) != "key" || repo.writeCount != 1 {
+		t.Errorf("the file reads %q, %v after %d writes", data, err, repo.writeCount)
 	}
 }

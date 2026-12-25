@@ -2,10 +2,13 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"net/http"
+	"sync"
 	"testing"
+	"time"
 )
 
 // Records what reaches it, as the page Worker's fetch would see it. Answers 204.
@@ -92,6 +95,86 @@ func TestTransportClosesARefusedBody(t *testing.T) {
 	}
 	if !body.closed {
 		t.Error("a refused request's body stayed open")
+	}
+}
+
+// An answer's body as net/http's js transport gives one: it says first, then nothing, whatever becomes of its request,
+// until it is closed, which ends a read still waiting as the end of the answer does.
+type silentBody struct {
+	first  []byte
+	silent func()
+
+	once   sync.Once
+	closed chan struct{}
+}
+
+// A body that gives first, and runs silent as it goes quiet.
+func newSilentBody(first string, silent func()) *silentBody {
+	return &silentBody{first: []byte(first), silent: silent, closed: make(chan struct{})}
+}
+
+// Gives first, then nothing until the body is closed.
+func (self *silentBody) Read(p []byte) (int, error) {
+	if 0 < len(self.first) {
+		count := copy(p, self.first)
+		self.first = self.first[count:]
+		return count, nil
+	}
+	self.silent()
+	<-self.closed
+	return 0, io.EOF
+}
+
+// Lets a waiting read go.
+func (self *silentBody) Close() error {
+	self.once.Do(func() { close(self.closed) })
+	return nil
+}
+
+// Where requests go out by fetch, a service that falls silent in the middle of its answer holds its reader no longer than
+// the request lasts, and what came is not taken for the whole of it. An answer closed before its request ends is left be.
+func TestTransportEndsASilentAnswerWithItsRequest(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	silent := newSilentBody("half of an answ", cancel)
+	open := func(ctx context.Context, body io.ReadCloser) io.ReadCloser {
+		transport := &absoluteUrlTransport{fetches: true, transport: evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, ContentLength: -1, Body: body, Request: request}, nil
+		})}
+		response, err := transport.RoundTrip(newSyntheticRequest(t, "https://api.example/sidecar/bind").WithContext(ctx))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return response.Body
+	}
+	answer := open(ctx, silent)
+	ended := make(chan error, 1)
+	go func() {
+		read, err := io.ReadAll(answer)
+		if string(read) != "half of an answ" {
+			t.Errorf("read %q", read)
+		}
+		ended <- err
+	}()
+	select {
+	case err := <-ended:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("a silent answer ended with %v", err)
+		}
+	case <-time.After(30 * time.Second):
+		silent.Close()
+		t.Fatal("a silent answer held its reader past its request")
+	}
+
+	whole := &closeRecordingBody{Reader: bytes.NewReader([]byte("whole"))}
+	answer = open(t.Context(), whole)
+	if read, err := io.ReadAll(answer); err != nil || string(read) != "whole" || whole.closed {
+		t.Fatalf("a whole answer read %q, %v, closed %t", read, err, whole.closed)
+	}
+	if err := answer.Close(); err != nil || !whole.closed {
+		t.Fatalf("closed %t, %v", whole.closed, err)
+	}
+	if answer.(*fetchedBody).stop() {
+		t.Fatal("a closed answer still waits for its request's end")
 	}
 }
 

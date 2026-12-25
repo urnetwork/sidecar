@@ -21,22 +21,27 @@ type testHumanBashHost struct {
 	ran int
 }
 
+// The core's one human input.
 func (self *testHumanBashHost) HumanInputFor(*Sidecar) *HumanInput { return self.input }
 
+// Records the request; the host is its own session.
 func (self *testHumanBashHost) Begin(ctx context.Context, request HumanInputRequest, enclave string) (HumanEnclaveSession, error) {
 	self.requests = append(self.requests, request)
 	return self, nil
 }
 
+// A fixed enclave for the dialog to name.
 func (self *testHumanBashHost) Destination() HumanDestination {
 	return HumanDestination{EnclaveId: Id{1}, IncarnationId: Id{2}, Origin: "demo", Provider: "synthetic", Label: "A1", Egress: "none"}
 }
 
+// Counts the command and answers fixed output.
 func (self *testHumanBashHost) Run(ctx context.Context, command string, descriptors []io.Reader) ([]byte, []byte, int, error) {
 	self.ran += 1
 	return []byte("ran"), nil, 0, nil
 }
 
+// Nothing to end: the session is the host itself.
 func (self *testHumanBashHost) Close() {}
 
 // The daemon reads whose a command is from the process that sent it. The person's own that shows no dialog waits for

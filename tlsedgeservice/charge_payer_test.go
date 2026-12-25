@@ -740,6 +740,72 @@ func TestTlsChargeToppedUpNetworkOpensBesideAVisitorPaidConnection(t *testing.T)
 	}
 }
 
+// A connection whose visitor stops paying under ask goes on where the listening network ran out meanwhile and bought
+// more since, as a new connection would: it held only the lease that ran out, and was reset for want of bytes the
+// network had. Its bytes from then on are the listening network's, on the lease the network's others share. With
+// nothing bought it resets with RST_QUOTA.
+func TestTlsChargeFallsBackOnWhatTheListeningNetworkBoughtSince(t *testing.T) {
+	for _, bought := range []bool{true, false} {
+		world := newTestChargeWorld(t, nil)
+		helloLength := len(testEdgeHello(world.name("blog"), []string{"h2", "http/1.1"}, 0))
+		world.host.Quota.SetBalance(connect.Id(world.networkId), int64(2*helloLength+100))
+		paid := world.open(t, "blog", "192.0.2.10")
+		unpaid := world.open(t, "blog", "192.0.2.20")
+		claims := world.claims("blog", "192.0.2.10/32", sidecar.TlsChargeVisitorPaysAsk)
+		claims.ExpireAt = world.clock.Now().Add(10 * time.Minute).Unix()
+		world.mustBind(t, paid, claims)
+		// this spends the listening network out
+		unpaid.stream.listenerWrite(t, bytes.Repeat([]byte{1}, 200))
+		if code := unpaid.stream.awaitReset(t); code != protocol.StreamResetCode_RST_QUOTA {
+			t.Fatalf("bought %t: the listening network's own connection was reset with %v", bought, code)
+		}
+		testAwaitCount(t, world.service.ConnectionEndCountForTest(), 1)
+		world.roundTrip(t, paid, 10)
+
+		leaseCount := world.quota.leaseCount.Load()
+		balance := int64(0)
+		if bought {
+			balance = 1 << 20
+		}
+		world.host.Quota.SetBalance(connect.Id(world.networkId), balance)
+		world.clock.AdvanceTo(claims.ExpireTime())
+		if got := world.chargeEnds("expired", "fallback"); got != 1 {
+			t.Fatalf("bought %t: %v expiries counted", bought, got)
+		}
+		if got := world.quota.leaseCount.Load(); got != leaseCount {
+			t.Fatalf("bought %t: the binding's end asked for %d leases", bought, got-leaseCount)
+		}
+		if !bought {
+			paid.stream.listenerWrite(t, bytes.Repeat([]byte{1}, 200))
+			if code := paid.stream.awaitReset(t); code != protocol.StreamResetCode_RST_QUOTA {
+				t.Fatalf("the connection nobody can pay for was reset with %v", code)
+			}
+			testAwaitCount(t, world.service.ConnectionEndCountForTest(), 2)
+			if _, visitorBytes := world.usedBytes(t); visitorBytes != 10 {
+				t.Fatalf("the visitor's network paid %d past its grant", visitorBytes)
+			}
+			continue
+		}
+		// more than the 100 bytes the first lease had left
+		world.roundTrip(t, paid, 300)
+		world.visitorSend(t, paid, 30)
+		testNotReset(t, paid.stream)
+		// one lease for both directions, and the network's next connection shares it
+		next := world.open(t, "shop", "192.0.2.30")
+		world.roundTrip(t, next, 5)
+		if got := world.quota.leaseCount.Load(); got != leaseCount+1 {
+			t.Fatalf("%d leases asked for after the purchase", got-leaseCount)
+		}
+		world.closeClean(t, paid, 2)
+		world.roundTrip(t, next, 5)
+		world.closeClean(t, next, 3)
+		listening, visitorBytes := world.usedBytes(t)
+		if listening != int64(paid.helloLength+unpaid.helloLength+next.helloLength+340) || visitorBytes != 10 {
+			t.Fatalf("the listening network paid %d and the visitor's %d", listening, visitorBytes)
+		}
+	}
+}
+
 // The visitor's network running out ends every binding it pays for: under ask both fall back.
 func TestTlsChargeSpentVisitorEndsEveryBindingItPays(t *testing.T) {
 	options := defaultTestChargeOptions()

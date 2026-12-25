@@ -122,7 +122,8 @@ caps        phones keep all only below 256 MiB per network and 10% of free space
             all shards unused for 30 days, sdk's host reading free bytes by statfs on StateDir at start and
             before each RunBackgroundSync and passing min(256 MiB, free / 10) in settings, as the core reads
             no platform API; the page Worker keeps 128 MiB per network; a "search more" past a
-            cap searches each all shard as it lands and keeps the youngest within the cap; desktops and
+            cap searches each all shard as it lands and keeps the youngest within the cap, and every
+            "search more" also searches the shards already here that its snapshot leaves out; desktops and
             indexers keep §5.9's Search.CacheByteCount (4 GiB by default; 16 GiB on a daemon designated for
             search, which evicts no all of a repo it serves while under it)
 holder      a device holding its Community store, its island or the network store as the store indexer,
@@ -262,6 +263,8 @@ func (self *Sidecar) SignEdgeLogin(origin string, nonceBase64 string, callback S
 	// the app's UI; an unconfirmed call signs nothing (owner decision 489)
 func (self *Sidecar) CheckClock() // never blocks; at the app's foreground and at a clock change, the core's check
 	// ends the role's streams whose grants lapsed while the device slept (§13.17, §17.8; owner decision 803)
+func (self *Sidecar) DeviceClock() (string, error) // whether this device's clock is wrong, by how much, and the text
+	// (urnetwork/localizations' key) to show in place of "can't reach" or of a write that waits (DESIGN-MCP.md 51.27)
 func (self *Sidecar) GetSidecarId() *Id
 func (self *Sidecar) GetEvs() *SidecarEvs   // nil unless registered
 func (self *Sidecar) Storage() *SidecarStorage // nil unless evs is registered: where this network's store lives, its
@@ -1308,7 +1311,11 @@ community   a Community network's log and config live only in its local store, w
             row names. The role runs every 5 minutes, at once when its log applies an entry or the number of
             devices the island is paired with changes, and after a run that left a part behind, as a paired
             device that did not answer, 2 seconds later, twice as long each time up to the 5 minutes; an
-            answer that states the same as the last compiles nothing. Between the role's runs the component keeps its last verified state, so a policy
+            answer that states the same as the last compiles nothing. A desktop app takes its daemon's pages
+            by bridge.forwarding.community (§5.8's control mode, the paired app alone), a page a call, each
+            call carrying where the component stands after the page before, and waits in
+            bridge.forwarding.changes for the moment the daemon's log applies an entry, so it runs then too.
+            Between the role's runs the component keeps its last verified state, so a policy
             narrowing signed on another device applies at the role's next run, as owner decision 816 accepts
             for Community, while a revocation cuts off at once, the revoking device removing the revoked
             device's clients at api, which every gate then refuses (§7.10, §8.9; D-SDK-35)

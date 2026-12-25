@@ -191,7 +191,7 @@ func (self *Sidecar) ProposeStoreRemoval(ctx context.Context, origin SidecarActO
 		}
 		proposal.Count = self.EvsClient() != nil
 	}
-	migration, err := storageMoveProposeOnce(ctx, engine, proposal, true)
+	migration, err := self.recordStoreRemoval(ctx, engine, identity, inUse, state, proposal)
 	if _, away := EvsHolderOfflineOf(err); away {
 		return nil, &StorageRefusalError{Code: StorageRefusalRefused, Message: storageRemovalRefusedAway}
 	}
@@ -202,6 +202,16 @@ func (self *Sidecar) ProposeStoreRemoval(ctx context.Context, origin SidecarActO
 	self.offerStoreTake(ctx)
 	self.StorageChanged()
 	return migration, nil
+}
+
+// Records proposal, a removal under state, or answers the one recorded that stands under it. One that a naming since took
+// back goes first: this device may read that naming only now, and asking for the removal again would answer the old record,
+// which the next look takes away, so that the person had asked and nothing stood.
+func (self *Sidecar) recordStoreRemoval(ctx context.Context, engine *StorageMigrationEngine, identity *SidecarIdentity, inUse StorageStoreRef, state *ConfigState, proposal *StorageMigrationProposal) (*SidecarMigration, error) {
+	if _, err := self.standingStoreRemoval(engine, identity, inUse, state); err != nil {
+		return nil, err
+	}
+	return storageMoveProposeOnce(ctx, engine, proposal, true)
 }
 
 // The removal recorded here that still stands, nil for none (the file header's give up row): one no one started goes
@@ -238,8 +248,10 @@ func (self *Sidecar) standingStoreRemoval(engine *StorageMigrationEngine, identi
 			standing = migration
 			continue
 		}
+		// a naming counts from its first half on, while the one before it still is the store indexer: the start would be
+		// refused for as long as that half stands, and asking for the removal again answers this same record
 		naming := migration.storeNaming()
-		designated := migration.StoreProposedAt < indexer.At && !(here && naming.stands(indexer))
+		designated := migration.StoreProposedAt < indexer.At && !(here && naming.stands(indexer)) || naming.namedSince(state)
 		if !named || designated || inUse.Mode != StorageModeNetwork || storageMigrateHolder(inUse) != storageMigrateHolder(migration.Source) {
 			if err := engine.withdrawMigration(migration); err != nil {
 				return nil, err
@@ -374,7 +386,7 @@ func (self *Sidecar) keepStoreRemoval(ctx context.Context, destination StorageSt
 		if !named {
 			return errStorageWholeNotNamed
 		}
-		if indexer.SidecarId != identity.SidecarId || indexer.At != naming.NamedAt || naming.namedSince(state, identity.SidecarId) {
+		if indexer.SidecarId != identity.SidecarId || indexer.At != naming.NamedAt || naming.namedSince(state) {
 			return errStorageRemovalGivenUp
 		}
 		if err := self.storageRemovalRefusal(state, identity); err != nil {

@@ -26,6 +26,7 @@ type testYesEnclave struct {
 	after time.Duration
 }
 
+// That enclave admitted, its settings file read as the device has it.
 func newTestYesEnclave(t *testing.T) *testYesEnclave {
 	t.Helper()
 	net := newTestEnclaveNet(t)
@@ -39,6 +40,7 @@ func newTestYesEnclave(t *testing.T) *testYesEnclave {
 		}}}
 }
 
+// What the sponsor's device sees of the crossing now, which must read.
 func (self *testYesEnclave) view() *harnessCrossingView {
 	self.t.Helper()
 	read, file := *self.read, *self.read.File
@@ -50,6 +52,7 @@ func (self *testYesEnclave) view() *harnessCrossingView {
 	return view
 }
 
+// The rights a yes rests on, after the test's delay.
 func (self *testYesEnclave) rights() []harnessYesFact {
 	return harnessYesRights(self.log.State(), self.guest.sidecarId, self.member, self.sponsorDevice.sidecarId, time.UnixMilli(self.timeMs).Add(self.after))
 }
@@ -60,6 +63,7 @@ func (self *testYesEnclave) mapPort(device testConfigDevice) {
 		testBridgeMapBody(testBridgeIpv4(100, 80, 3, 7), 8080, 80)))
 }
 
+// Has the network's owner suspend subject.
 func (self *testYesEnclave) suspend(subject Id) {
 	self.mustPost(self.networkOwner(), bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{Header: self.header(), Subject: subject.Bytes(), SuspendId: testConfigId("suspension").Bytes()})
 }
@@ -238,6 +242,7 @@ type harnessYesTestGate struct {
 	summaries []string
 }
 
+// Records the card, runs the effect and notes its outcome.
 func (self *harnessYesTestGate) Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
 	self.summaries = append(self.summaries, action.Summary)
 	ref, err := action.Effect.Run(ctx, nil)
@@ -251,6 +256,7 @@ type harnessYesTestEffect struct {
 	facts []harnessYesFact
 }
 
+// Says that the yes changed until left is spent, then sends.
 func (self *harnessYesTestEffect) Run(ctx context.Context, effectKey []byte) ([]byte, error) {
 	if 0 < *self.left {
 		*self.left -= 1
@@ -259,10 +265,13 @@ func (self *harnessYesTestEffect) Run(ctx context.Context, effectKey []byte) ([]
 	return []byte("sent"), nil
 }
 
+// Always: a changed yes is asked for again.
 func (self *harnessYesTestEffect) AsksAgain() bool { return true }
 
+// The facts the yes was given for.
 func (self *harnessYesTestEffect) yesFacts() []harnessYesFact { return self.facts }
 
+// Keeps the facts the person was shown.
 func (self *harnessYesTestEffect) askedWith(facts []harnessYesFact) { self.facts = facts }
 
 // A yes that no longer holds is asked for again, on a new card that says what changed, and no more often than the
