@@ -28,7 +28,8 @@ func TestEvsAnswerLostInABrowser(t *testing.T) {
 		{name: "a body the browser saw cut", err: cut(errors.New("network error")), onWeb: true},
 		{name: "a body cut at its connection", err: cut(io.ErrUnexpectedEOF), native: true, onWeb: true},
 		{name: "a connection that ended", err: failed(io.EOF), native: true, onWeb: true},
-		{name: "a store no dial reached", err: failed(&net.OpError{Op: "dial", Err: errors.New("refused")})},
+		// fetch dials for a page and tells it of no dial, so whatever else failed on the way counts as fetch's one failure does
+		{name: "a store no dial reached", err: failed(&net.OpError{Op: "dial", Err: errors.New("refused")}), onWeb: true},
 		{name: "a body its caller ended", err: cut(context.Canceled)},
 		{name: "a body its deadline ended", err: cut(context.DeadlineExceeded)},
 		{name: "a holder's device offline", err: failed(fmt.Errorf("%w: %w", ErrEvsHolderOffline, fetch))},
