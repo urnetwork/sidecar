@@ -243,7 +243,8 @@ func TestFileCardsAtEachLetter(t *testing.T) {
 		t.Errorf("a file that was taken away between two letters: %v", got)
 	}
 	allowed[""] = false
-	if got := typed("room"); len(got) != 0 {
+	// not "room", whose letters stand in order in roofs-gone.md too
+	if got := typed("rooms"); len(got) != 0 {
 		t.Errorf("a repo that was taken away: %v", got)
 	}
 	// typing opens nothing
