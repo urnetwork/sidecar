@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The same run store backs the input witness, rate limits and gate. A
@@ -70,6 +72,10 @@ func testSafetyWorkflowOn(t *testing.T, world *testSafetyDecisionWorld, text str
 	}
 	world.autoOk.verdict = func(args *SafetyAutoArgs) *SafetyVerdict {
 		return SafetyAutoOk(t.Context(), args, env.sources)
+	}
+	// the gate signs only while the same sources still let auto decide, whatever the kind
+	world.stands = func(ctx context.Context, memberId Id, runId Id, action *protocol.CanonicalAction) error {
+		return safetyAutoStands(ctx, memberId, runId, action, env.sources)
 	}
 	return env
 }
