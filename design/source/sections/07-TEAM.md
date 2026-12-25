@@ -1921,6 +1921,7 @@ reverse     device, member or key only ended) is applied with recovery_unseen th
 going on    a device that refuses a stands before it and reads the log past it rows-only, for three things: its
             person's recovery_unseen, which says that the device refuses the recovery and offers to revoke the
             recovered device from a, signed at the position it stands at; ur status's line; and the reversal.
+            A peer's tip it read there is served, never withheld (§6.4).
             At the reversal's entry r it applies a through r, held to the A_r it saw, and nothing (no commit,
             wrap, sealed write or push) acts on a state between, nor does admission_alarm ask about the device
             just revoked; its FORK toward itself ends there (§6.4). Of several refused recoveries each is told,

@@ -332,6 +332,12 @@ func (self *pageWitnessSources) Fork() *ConfigForkError {
 	return nil
 }
 
+// See headCheckReadPastSource.
+func (self *pageWitnessSources) ReadPast(pin *bridge.AuthPin) bool {
+	auth := self.auth()
+	return auth != nil && headCheckReadPast(auth, pin)
+}
+
 // See HeadCheckAuthSource.
 func (self *pageWitnessSources) ChainAt(version uint64) ([]byte, bool) {
 	if auth := self.auth(); auth != nil {
