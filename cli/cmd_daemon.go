@@ -191,6 +191,8 @@ type urNetworkStatus struct {
 	NetworkStarter string `json:"network_starter,omitempty"`
 	// The hash of the person's recovery code that counts now, in hex; none; or "" while that isn't known here.
 	RecoveryKeyHash string `json:"recovery_key_hash,omitempty"`
+	// The hash, in hex, of their newer code that others still have to sign, which doesn't count yet; "" for none.
+	RecoveryKeyWaiting string `json:"recovery_key_waiting,omitempty"`
 	// Where the first record would go: hosted, own, or "" while the plan isn't known or the store takes no log now.
 	NetworkStartStore string `json:"network_start_store,omitempty"`
 	// What is lost with this device alone: access, store, or "" for nothing known.

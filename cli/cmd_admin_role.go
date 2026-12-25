@@ -295,7 +295,8 @@ func runUrAdminChanges(ctx context.Context, cli *urCli, options docopt.Opts) err
 }
 
 // The changes that ur admin changes sign takes, as the core's CosignTeamProposal does. A device's goes by ur approve.
-var urTeamSignedHere = []string{sidecar.TeamAccessChangeRoles, sidecar.TeamAccessChangeMemberAdmit, sidecar.TeamAccessChangeMemberRemove, sidecar.TeamAccessChangeRoleRights}
+var urTeamSignedHere = []string{sidecar.TeamAccessChangeRoles, sidecar.TeamAccessChangeMemberAdmit, sidecar.TeamAccessChangeMemberRemove, sidecar.TeamAccessChangeRoleRights,
+	sidecar.TeamAccessChangeRecoveryCode}
 
 // Signs the waiting change that <change> names.
 func runUrAdminChangeSign(ctx context.Context, cli *urCli, options docopt.Opts, network string) error {
@@ -467,10 +468,14 @@ func (self *urTeamNames) proposalLines(proposal *sidecar.TeamAccessProposal, add
 			lines = append(lines, "because it may be in somebody else's hands: what it signed is set aside too")
 		}
 	case sidecar.TeamAccessChangeRecoveryCode:
-		if lines = append(lines, "gives "+who+" a new recovery code, in the place of any they have"); proposal.Compromised {
+		code := "gives " + who + " a recovery code: they have none now"
+		if proposal.Replaces {
+			code = "gives " + who + " a new recovery code, and their old one stops working"
+		}
+		if lines = append(lines, code); proposal.Compromised {
 			lines = append(lines, "because the old one may be in somebody else's hands")
 		}
-		lines = append(lines, "sign it only if they told you themselves that they asked for it: the code can bring in a device of theirs")
+		lines = append(lines, "whoever has the code can let in their next device. Sign only if they told you themselves that they asked for it")
 	case sidecar.TeamAccessChangeSuspend:
 		lines = append(lines, "suspends "+device)
 	case sidecar.TeamAccessChangeUnsuspend:

@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -30,6 +31,8 @@ type testUrRecoveryTarget struct {
 	offer bool
 	// Why the person did not unlock for the code, empty where they did.
 	unlockRefused sidecar.PersonUnlockReason
+	// where others have to sign the binding first
+	proposalId []byte
 }
 
 // The daemon's own methods over a target.
@@ -72,6 +75,7 @@ func (self *testUrRecoveryTarget) BindRecovery(ctx context.Context, binding *sid
 		KeySha256:         sidecar.RecoveryKeySha256(binding.SigningPublicKey),
 		PreviousKeySha256: self.previousKeySha256,
 		Pending:           self.pending,
+		ProposalId:        self.proposalId,
 		Devices:           self.devices,
 	}, nil
 }
@@ -221,5 +225,32 @@ func TestKeychainRecoveryBindIsConfirmOnly(t *testing.T) {
 	}
 	if methods := urRecoveryMethods(&testUrDaemonTarget{}); len(methods) != 0 {
 		t.Error("a target with no Sidecar serves the recovery methods")
+	}
+}
+
+// A code that an Owner or Admin has to approve is said not to count yet, with what they run, and whether an old one works
+// until then.
+func TestKeychainRecoveryRotateSaysThatTheCodeDoesNotCountYet(t *testing.T) {
+	genesisSha256, proposalId, previous := sha256.Sum256([]byte("a synthetic Signed Genesis")), sha256.Sum256([]byte("a synthetic proposal")), sha256.Sum256([]byte("a synthetic earlier binding"))
+	for _, replaced := range [][]byte{nil, previous[:]} {
+		target := &testUrRecoveryTarget{
+			networkId: sidecar.NewId(), genesisSha256: genesisSha256[:], proposalId: proposalId[:], previousKeySha256: replaced,
+			devices: []sidecar.MemberDevice{{SidecarId: sidecar.NewId(), This: true, State: "live"}},
+		}
+		daemon := startTestControlDaemon(t, target, nil)
+		cli, stdout, _ := newTestUrCli(daemon.socketPath)
+		tty := &testTty{lines: []string{"yes"}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		if code := cli.main(context.Background(), []string{"ur", "keychain", "recovery-rotate"}); code != urExitOk || len(target.bindings) != 1 {
+			t.Fatalf("exit %d, %d bindings", code, len(target.bindings))
+		}
+		written := tty.written.String()
+		if !strings.Contains(written, "This code doesn't count yet.") || !strings.Contains(written, fmt.Sprintf("ur admin changes sign %x", proposalId)) ||
+			strings.Contains(written, "Keep the old code until they do.") != (replaced != nil) || strings.Contains(written, "you have none in effect until they do.") != (replaced == nil) {
+			t.Errorf("replaces %t: %q", replaced != nil, written)
+		}
+		if printed := stdout.String(); !strings.Contains(printed, "recovery code change pending") || strings.Contains(printed, "recovery code rotated") {
+			t.Errorf("replaces %t: %q", replaced != nil, printed)
+		}
 	}
 }

@@ -65,11 +65,15 @@ func runUrKeychainRecoveryRotate(ctx context.Context, cli *urCli, options docopt
 	if err != nil {
 		return fmt.Errorf("%w: %w", errUrNoTty, err)
 	}
-	if urHasNoRecoveryCode(ctx, cli) {
+	noCode, waits := urRecoveryCodeStanding(ctx, cli)
+	if noCode {
 		fmt.Fprintf(tty, "This makes your recovery code for this network: 12 words that let you back in when you have no device left.\n%s\n", sidecar.RecoveryBackupRule)
 	} else {
 		fmt.Fprintf(tty, "This replaces your recovery code for this network. The old code will admit no new device and open nothing new.\n"+
 			"Where a compromise revocation voided your code, you have none in effect until this one lands.\n%s\n", sidecar.RecoveryBackupRule)
+	}
+	if waits {
+		fmt.Fprintf(tty, "A code of yours already waits for an admin's approval. A new one takes its place: the words that wait now never work then.\n")
 	}
 	if compromise {
 		fmt.Fprintf(tty, "As a compromise rotation, every repo you read re-keys at its next rotation, and you should then revoke each device the old code's holder may have reached.\n")
@@ -86,14 +90,15 @@ func runUrKeychainRecoveryRotate(ctx context.Context, cli *urCli, options docopt
 	return drawUrRecoveryCode(ctx, cli, anchor, compromise)
 }
 
-// Whether the daemon's only network says that its person has no recovery code. False where it doesn't say.
-func urHasNoRecoveryCode(ctx context.Context, cli *urCli) bool {
+// Whether the daemon's only network says that its person has no recovery code, and that one waits to be approved. False where
+// it doesn't say.
+func urRecoveryCodeStanding(ctx context.Context, cli *urCli) (none bool, waits bool) {
 	status := &urStatusReply{}
 	if err := cli.callDaemon(ctx, urMethodStatus, &urStatusParams{}, false, status); err != nil || len(status.Networks) != 1 {
-		return false
+		return false, false
 	}
 	standing := status.Networks[0].Standing
-	return standing != nil && standing.NoCode
+	return standing != nil && standing.NoCode, standing != nil && standing.CodeWaits
 }
 
 // Draws a code after its person's yes, has the daemon bind it, and shows its words once, on the terminal.
@@ -145,7 +150,7 @@ func drawUrRecoveryCode(ctx context.Context, cli *urCli, anchor *sidecar.DaemonR
 	}
 	switch {
 	case len(reply.ProposalId) != 0:
-		fmt.Fprintf(tty, "The binding waits for another admin's signature: ur admin changes sign %x on their device.%s it completes.\n", reply.ProposalId, keep)
+		fmt.Fprintf(tty, "This code doesn't count yet. An Owner or another admin has to approve it: ur admin changes sign %x on their device.%s they do.\n", reply.ProposalId, keep)
 	case reply.Pending:
 		fmt.Fprintf(tty, "The binding is signed and its post is still going.%s ur status shows it landed.\n", keep)
 	default:
@@ -215,7 +220,7 @@ func bindExistingRecoveryCode(ctx context.Context, cli *urCli, anchor *sidecar.D
 	}
 	switch {
 	case len(reply.ProposalId) != 0:
-		cli.printf("recovery code binding waits for another admin's signature: ur admin changes sign %x\n", reply.ProposalId)
+		cli.printf("this recovery code doesn't count yet: an Owner or another admin has to approve it with ur admin changes sign %x\n", reply.ProposalId)
 	case reply.Pending || reply.RewrapPending:
 		cli.printf("recovery code bound, pending\n")
 	default:
@@ -233,7 +238,7 @@ func offerUrRecoveryCode(ctx context.Context, cli *urCli, standing *urNetworkSta
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodRecoveryAnchor, nil, false, anchor); err != nil {
 		return nil
 	}
-	none := standing != nil && standing.NoCode
+	none := standing != nil && standing.NoCode && !standing.CodeWaits
 	if !none && !anchor.OfferIslandBind {
 		return nil
 	}

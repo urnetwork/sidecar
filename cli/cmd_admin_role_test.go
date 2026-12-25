@@ -5,6 +5,7 @@ package cli
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -160,6 +161,7 @@ func TestUrAdminChangesSayWhatTheyDo(t *testing.T) {
 		sidecar.TeamAccessChangeMemberRemove: "removes member " + member.String(),
 		sidecar.TeamAccessChangeDeviceAdmit:  "lets in device build-3 (" + device.String() + ") of member " + member.String(),
 		sidecar.TeamAccessChangeDeviceRevoke: "removes device build-3 (" + device.String() + ")",
+		sidecar.TeamAccessChangeRecoveryCode: "gives member " + member.String() + " a recovery code: they have none now",
 		sidecar.TeamAccessChangeSuspend:      "suspends device build-3 (" + device.String() + ")",
 		sidecar.TeamAccessChangeUnsuspend:    "ends the suspension of device build-3 (" + device.String() + ")",
 		"later":                              "a change that this ur can't show: update ur to read it",
@@ -168,6 +170,14 @@ func TestUrAdminChangesSayWhatTheyDo(t *testing.T) {
 		if lines[0] != want || said != (change != "later") {
 			t.Errorf("%s: %q, not %q, words %t", change, lines[0], want, said)
 		}
+	}
+	// a code in the place of another, with what it opens
+	code, _ := names.proposalLines(&sidecar.TeamAccessProposal{Change: sidecar.TeamAccessChangeRecoveryCode, MemberId: &member, Replaces: true}, nil, true)
+	if text := strings.Join(code, "\n"); !strings.Contains(text, "their old one stops working") || !strings.Contains(text, "let in their next device") || !strings.Contains(text, "told you themselves") {
+		t.Errorf("a code in the place of another: %s", text)
+	}
+	if !slices.Contains(urTeamSignedHere, sidecar.TeamAccessChangeRecoveryCode) {
+		t.Error("ur signs no recovery code")
 	}
 	// what a role's people may manage, and who gains it
 	role := sidecar.NewId()
