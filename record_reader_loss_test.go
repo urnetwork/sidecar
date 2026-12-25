@@ -241,6 +241,54 @@ func TestRecordLogGoesOnPastASignedLoss(t *testing.T) {
 	}
 }
 
+// A log whose batches this device filed, and does not read after a restart since another writer's stream came back shorter
+// with nothing said, has lost none of them: a checkpoint waits, and turning the log on draws no other key. Once the stream
+// is served whole again both batches stand with no finding, and the next is the same key's.
+func TestRecordLogOfAStreamWoundBackKeepsItsKey(t *testing.T) {
+	world := newTestLogWorld(t)
+	admin, beside := world.admin(), world.admin()
+	record, other := admin.openWith(testLogNoWitness{t: t}), beside.openWith(testLogNoWitness{t: t})
+	newest := func() uint64 {
+		t.Helper()
+		versions, err := beside.tap.ReadStream(t.Context(), world.teamRecordId, beside.sidecarId, 0)
+		if err != nil || len(versions) == 0 {
+			t.Fatalf("%d pushes, %v", len(versions), err)
+		}
+		return versions[len(versions)-1].Version
+	}
+	testLogOn(t, world, record)
+	testLogEntry(t, other)
+	kept := newest()
+	testLogCheckpoint(t, world, record)
+	testLogEntry(t, other)
+	testLogCheckpoint(t, world, record)
+	key := testLogKey(t, world, admin)
+
+	streams := &testRecordLostStreams{RecordStreams: admin.tap, writerId: beside.sidecarId, cut: kept, lost: newest()}
+	restarted := admin.openOver(streams, testLogNoWitness{t: t})
+	if status := testLogStatus(t, world, restarted); 2 <= status.Batch {
+		t.Fatalf("the log stands at batch %d with a stream wound back, so this test shows nothing", status.Batch)
+	}
+	if _, err := restarted.Log().Checkpoint(t.Context(), world.teamRecordId, true); !errors.Is(err, sidecar.ErrRecordLogBehind) {
+		t.Errorf("a checkpoint while a stream is wound back: %v", err)
+	}
+	if err := restarted.Log().On(t.Context(), &sidecar.RecordLogOnArgs{LogId: world.teamRecordId, Confirmed: true}); !errors.Is(err, sidecar.ErrRecordLogBehind) {
+		t.Errorf("the log turned on while a stream is wound back: %v", err)
+	}
+	if now := testLogKey(t, world, admin); !bytes.Equal(now.Ed25519PublicKey(), key.Ed25519PublicKey()) {
+		t.Error("the log goes on under another key than the one its batches are signed with")
+	}
+
+	streams.lost = 0
+	if status := testLogStatus(t, world, restarted); status.Batch != 2 || len(status.Findings) != 0 {
+		t.Fatalf("the log served whole again stands at batch %d with findings %v", status.Batch, status.Findings)
+	}
+	testLogEntry(t, other)
+	if third := testLogCheckpoint(t, world, restarted); third.Batch != 3 {
+		t.Errorf("batch %d after the stream was served whole again", third.Batch)
+	}
+}
+
 // The directory's evs once a stream of it lost its pushes past cut: evs's pins take the loss at the look at that stream's
 // head.
 type testDirectoryLossCards struct {
