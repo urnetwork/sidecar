@@ -18,7 +18,7 @@ ENGINE_TARGETS ?= darwin/arm64 linux/amd64 linux/arm64 windows/amd64
 # What apps and ur build Go apps with (DESIGN-COMPUTE §58.3; Q-WASM-9): `make go-apps OUT=<directory>` makes the toolchain
 # in <directory>/go-apps, a folder that isn't there yet, which the apps and ur.io take go-tool.wasm and the library from.
 # It also has go-build.wasm, the driver as a program for ur.io (cmd/goappbuild). `make build GO_APPS=<directory>` puts the
-# same compiler and library inside every ur (ur/gotool), so nothing lies beside ur for it: it writes an overlay for go build
+# same compiler and library inside every ur (gotool), so nothing lies beside ur for it: it writes an overlay for go build
 # to <OUT>/ur-overlay first. That names this checkout's path and cli's import path as they are now, and a release makes the
 # toolchain before the module paths take their version, so the overlay belongs to build and not to go-apps. A release's ur
 # always has both, so build stops without GO_APPS; GO_APPS=none builds a ur that builds no Go apps, as an enclave's is. All
@@ -31,7 +31,7 @@ GO_APPS_ROOT ?= $(patsubst %/cmd/gotoolchain/main.go,%,$(firstword $(wildcard ..
 build:
 	@test -n "$(GO_APPS)" || { echo "make build: name the OUT of make go-apps in GO_APPS, or GO_APPS=none" >&2; exit 2; }
 	$(if $(filter none,$(GO_APPS)),,cd "$(GO_APPS_ROOT)" && env GOFLAGS=-mod=readonly GOWORK=off $(GO) run ./cmd/gotoolchain embed \
-		-toolchain "$(abspath $(GO_APPS))/go-apps" -into "$(CURDIR)/ur/gotool" -out "$(abspath $(OUT))/ur-overlay")
+		-toolchain "$(abspath $(GO_APPS))/go-apps" -into "$(CURDIR)/gotool" -out "$(abspath $(OUT))/ur-overlay")
 	@set -e; for target in $(TARGETS); do \
 		os=$${target%/*}; arch=$${target#*/}; suffix=; \
 		if [ "$$os" = windows ]; then suffix=.exe; fi; \
