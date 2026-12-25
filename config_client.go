@@ -35,7 +35,8 @@
 //
 // It neither signs nor posts (C-01): CORE-M2-02's acts do, and read back what landed through State and WaitFor. After
 // each applied entry it calls GkmClient.AuthAdvanced and every AddEntryCallback once, in log order, with the entry's
-// verdict, so CORE-M2-03's alarms and ACL's AclFollower need no second follower. A fork stops the log: the client
+// verdict, so CORE-M2-03's alarms and ACL's AclFollower need no second follower, and once more where the log starts again
+// past api's retention point (tellLanded). A fork stops the log: the client
 // raises head_alarm with both pins and reports it to HeadStopState, which stops sealing in shared groups while
 // rotations, Removes and revocations go on (§6.4), and every wait on a position returns it (WaitFor), though it leaves
 // the position where it was. A fork a start meets (a new device's walk from 1, a joining device's full pass, a restart
@@ -1798,6 +1799,9 @@ func (self *ConfigClient) applyProjection(ctx context.Context, log *ConfigLog, p
 			}
 		}
 		err = self.publish(started, nil, nil, last.sourceSelection)
+		if log != nil {
+			self.tellLanded(started, log.State())
+		}
 		self.position.Set(started.Pin().GetVersion())
 		if fork := started.stopped(); fork != nil {
 			// it stands before the activation it refuses, as the log it was started for did
@@ -2126,6 +2130,21 @@ func (self *ConfigClient) publish(log *ConfigLog, before *ConfigState, verdicts 
 	}
 	self.settleVetoes(state)
 	return saveErr
+}
+
+// Tells the entry callbacks once that the log, which stood at before, starts again at its newest state: a reader away
+// past the holder's retention point gets none of the entries between. Without it the access rules, the directory and the
+// alarms would stay at the state it left until the network's next entry, which may be days away.
+func (self *ConfigClient) tellLanded(log *ConfigLog, before *ConfigState) {
+	state := log.State()
+	if state.n <= before.n || log.beforeReversal() {
+		return
+	}
+	entry := &SidecarAuthorityEntry{Pin: state.Pin(), TimeMs: state.TimeMs(), Kind: bridge.AuthEntryKindBase, Applied: true, Landed: true}
+	entry.countAdmissions(state)
+	for _, callback := range self.callbacks.Get() {
+		callback(entry)
+	}
 }
 
 // A fork or a refused run stops here: head_alarm with both pins, and the fork reported to HeadStopState. A hold stops

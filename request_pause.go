@@ -1,6 +1,7 @@
 // What a wait inside a request asks of the request's own bound, on every leg: a request that somebody bounds, as the
-// daemon does a call at its socket (daemon_request_bound.go), carries here what stands that bound still, so that a wait
-// with an end of its own, as for a held base (ConfigWriterSettings.HeldBaseWait), is not answered as a request that hung.
+// daemon does a call at its socket (daemon_request_bound.go) and its caller the same call (request_timeout.go), carries
+// here what stands that bound still, so that a wait with an end of its own, as for a held base
+// (ConfigWriterSettings.HeldBaseWait), is not answered as a request that hung.
 
 package sidecar
 

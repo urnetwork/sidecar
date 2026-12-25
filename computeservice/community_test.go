@@ -354,7 +354,7 @@ func TestSearchAdmitCommunityCallerTakesTheDefaults(t *testing.T) {
 	settings.Search.ReportPollInterval = 0
 	refusing := &fakeComputeSearchAcl{rows: &protocol.AclComputeRows{SearchEnabled: false, SearchDayMax: 3, Budgets: []*protocol.AclComputeBudgetRow{{}}}}
 	broker := newComputeFixture(t, &computeFixtureOptions{
-		handlers:     map[string]ComputeHandler{ComputeRouteSearchAuthorize: computeSearchAuthorizeHandler},
+		handlers:     map[string]ComputeHandler{ComputeRouteSearchAdmission: computeSearchAdmissionHandler, ComputeRouteSearchAuthorize: computeSearchAuthorizeHandler},
 		settings:     settings,
 		catalogStore: fixture.catalog,
 		sharedWith:   fixture.computeFixture,
@@ -377,7 +377,11 @@ func TestSearchAdmitCommunityCallerTakesTheDefaults(t *testing.T) {
 		body := fixture.request(testSearchRequestId(label), 1)
 		return broker.serve(http.MethodPost, "/v1/search/authorize", broker.token(), string(mustMarshal(t, body)), nil)
 	}
+	check := func() *httptest.ResponseRecorder {
+		return broker.serve(http.MethodGet, "/v1/search/admission", broker.token(), "", nil)
+	}
 	requireComputeSearchRefusal(t, serve("pro"), ComputeRefusalSearchOff, ComputeSearchOffReasonPolicy)
+	requireComputeSearchRefusal(t, check(), ComputeRefusalSearchOff, ComputeSearchOffReasonPolicy)
 
 	ownerId := testComputeId("owner-a")
 	community := &ComputeCaller{
@@ -391,6 +395,9 @@ func TestSearchAdmitCommunityCallerTakesTheDefaults(t *testing.T) {
 	dayMax, refusal := broker.engine.SearchAdmission().checkCaller(fixture.ctx, community, fixture.clock.Now())
 	if dayMax != 0 || refusal != nil {
 		t.Fatalf("the Community caller's state: day max %d, %+v", dayMax, refusal)
+	}
+	if recorder := check(); recorder.Code != http.StatusOK {
+		t.Fatalf("the Community caller's question before a search: %d %s", recorder.Code, recorder.Body.String())
 	}
 	if recorder := serve("community"); recorder.Code != http.StatusOK {
 		t.Fatalf("the Community search: %d %s", recorder.Code, recorder.Body.String())
@@ -406,6 +413,7 @@ func TestSearchAdmitCommunityCallerTakesTheDefaults(t *testing.T) {
 
 	fixture.ledger.setClause(fixture.networkId, false)
 	requireComputeSearchRefusal(t, serve("community without the clause"), ComputeRefusalSearchOff, ComputeSearchOffReasonClause)
+	requireComputeSearchRefusal(t, check(), ComputeRefusalSearchOff, ComputeSearchOffReasonClause)
 	if len(ledger.holdList()) != 1 {
 		t.Fatal("a refused Community search held")
 	}

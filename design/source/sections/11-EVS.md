@@ -1984,7 +1984,8 @@ names       <net>: a label or alias (§12's ResolveNetworkLabel); <repo>: a disp
             repo, or id:<repo_id>; the first use creates an implicit mount under <state>, with no listener
 fresh       a git session, over git-remote-ur or a mount's own http or ssh front, begins with the refs it follows and
             those the store lists as moved since replayed, so another device's new branch is there with no hint; a
-            front that cannot read the store serves what the device last read, and ssh says so
+            front that cannot read the store serves what the device last read, and ssh says so; on a device that knows it is
+            out of the network it serves nothing then, as git-remote-ur does, and says why
 first key   a device given a repo a moment ago holds no key of it until another device delivers one, seconds after
             the log says so (§10): ur mount add and a git session wait for it, FirstKeyTimeout (20 s) at most, and
             past that say what they wait for; the mount replays by itself once the key comes. A chat a person starts
@@ -3199,7 +3200,9 @@ observe   under §19.11's format2.drop: observe (D-TEST-18), executing ends afte
 preview   a dry run (11.20's preview route, admin) is P2, one at a time a repo and at most
           evs_drop_previews_per_day (20) a repo (§20.4): resolve and mark at a snapshot, reporting per path
           list_match against the client's count and listed_sha256, whether its lineage is linked and the map parts
-          that link it, and the versions, freed, shared, inline, packed and young bytes; a job reuses its marks
+          that link it, and the versions, freed, shared, inline, packed and young bytes; a job reuses its marks.
+          A person who waits for it changes nothing of its priority, so `ur history drop`'s first look can take
+          20 to 30 s
 ```
 
 **Uploads (D-EVS-34):**
@@ -3739,7 +3742,10 @@ driver    the wizard runs on an Owner's consented, not read_only device (§8.5) 
           engine exposing the driver's signed steps, which the driver performs against the destination itself
           (QD-1557): a local source's holder pushes, and for the hosted source the destination's holder pulls; the
           mover moves only repos it holds admin on, in both stores, as re-seeding asks (11.8's Authorization), and
-          names the rest with a device that can (QD-1557), the driver being the mover at M2
+          names the rest with a device that can (QD-1557), the driver being the mover at M2. A migration has one
+          driver for its life: where that device is lost for good in the middle, no other finishes the move or opens
+          the old store for writing again, everything stays readable at the source and the destination, and nothing
+          is deleted. When another Owner's device may take a move over is the owner's to say
 inventory each repo, its size, its destination and the time it should take at the path's measured rate, a vault's
           history shown apart with DESIGN-COMPUTE.md §24.10's offer to expire old blobs before a move into a smaller
           store, against the destination's room: the hosted limit less the network's stored bytes, both read
@@ -3957,7 +3963,9 @@ bar       the engine reports a migration pending, with its bytes, whenever the d
           network's current store: an island once a store indexer is designated, any local store after an upgrade,
           hosted content in a downgrade's grace (on Owners' devices), the old store after a store move or a store
           indexer's removal, and an export being restored; never for the write queue alone; every app shows the bar,
-          whose action opens the wizard, a device whose store another holds driving that holder's migration, and
+          whose action opens the wizard, a device whose store another holds driving that holder's migration, and a
+          device that went over to the new store in the middle of a move still asking the old holder how it goes, until
+          that one says that the move is done, and
           `ur storage status` prints the same state (§18 and DESIGN-UI.md own the bar and the screens)
 ```
 
@@ -4092,7 +4100,8 @@ between   a device takes the hosted store with the first repo that moved, and th
           its cut, and its moved answer sends the call back to the hosted store. A process of that store can keep for
           some seconds its answer that the repo is not there or is arriving, so for a repo the log names the call says
           then that it is still moving, as below for a device that joined, and so does one on a repo that the
-          store serves by then, where the process it comes to still calls the repo arriving, but for a restore,
+          store serves by then, where the process it comes to still calls the repo arriving, right after the
+          move's end too, but for a restore,
           which evs answers from its cluster and no process from what it kept. The hosted evs says
           where a repo or a key group's repo is, before each call until it serves the repo, and nothing goes to the holder on an
           earlier word: a holder that came back from an older copy of its store takes writes to a repo that left it,

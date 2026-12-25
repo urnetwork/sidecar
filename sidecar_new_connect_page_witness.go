@@ -17,8 +17,9 @@
 //	         from the persisted state then, and its groups are judged by the state its key client seals by. The page,
 //	         which writes only online, and a local store, whose holder a promotion or a move may change, wait for the
 //	         dispatcher instead
-//
-// The page Worker summons no one: POST /sidecar/wake is an app's (§6.4's Bound), and a page names no app host.
+//	wakes    a native device that needs a witness summons its member's silent devices by POST /sidecar/wake (§6.4's
+//	         Bound, rpc_headcheck_wake.go): any of them but itself may be a phone, and api pushes only to one that holds
+//	         a wake token. The page Worker, open only while a person looks at it, summons no one
 //
 // Safe for concurrent use. Nothing is called out while stateLock is held; startLock, which only the stop state's start
 // takes, is held while that start reads its store.
@@ -742,7 +743,7 @@ func (self *pageWitness) attachCurrentStore(env *SidecarEnv, storeRef StorageSto
 	}
 	api := env.SidecarApi
 	selfId := env.Identity.SidecarId
-	detach, err := env.Subprotocol.AttachHeadCheck(&HeadCheckEnv{
+	headCheckEnv := &HeadCheckEnv{
 		Stop: stop,
 		Candidates: func() []HeadCheckCandidate {
 			return pageWitnessCandidates(self.sources.state(), selfId)
@@ -751,7 +752,15 @@ func (self *pageWitness) attachCurrentStore(env *SidecarEnv, storeRef StorageSto
 		Identity: func(ctx context.Context, sidecarId Id) (*SidecarIdentityRecord, error) {
 			return api.GetIdentity(ctx, sidecarId, 0)
 		},
-	})
+	}
+	if self.native {
+		headCheckEnv.Wake = api.WakeSidecar
+		headCheckEnv.AppHost = func(sidecarId Id) bool {
+			state := self.sources.state()
+			return state != nil && slices.Contains(state.otherMemberDevices(selfId, self.sidecar.clock.Now().UnixMilli()), sidecarId)
+		}
+	}
+	detach, err := env.Subprotocol.AttachHeadCheck(headCheckEnv)
 	if err != nil {
 		self.workers.Done()
 		return nil, err

@@ -400,7 +400,8 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 	if hasObserver {
 		observer = observed.observe
 	}
-	notice := &harnessFirstPassNotice{devices: sidecar.otherDevices, timeout: settings.Deadline.NoticeTimeout, log: sidecar.log,
+	notice := &harnessFirstPassNotice{devices: sidecar.otherDevices, timeout: settings.Deadline.NoticeTimeout,
+		wakeInterval: sidecar.settings.ProtocolSettings.WakeInterval, clock: clock, log: sidecar.log,
 		publish: func(ctx context.Context) error {
 			record, err := sidecar.Record()
 			if err != nil {
