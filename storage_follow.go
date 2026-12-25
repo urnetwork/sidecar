@@ -185,11 +185,15 @@ func (self *storageFollowTransport) absent(response *http.Response, planned bool
 	return false, nil
 }
 
-// Whether the old holder's evs says that it no longer holds the repo: moved, never there, or refused to this device.
+// Whether the old holder's evs says that it no longer holds the repo: moved, never there, or refused to this device. A store
+// at its cap or its disk's reserve holds the repo, and its 403 is what the person has to read.
 func (self *storageFollowTransport) gone(response *http.Response) (bool, error) {
 	switch response.StatusCode {
-	case http.StatusNotFound, http.StatusForbidden:
+	case http.StatusNotFound:
 		return true, nil
+	case http.StatusForbidden:
+		code, err := self.refusal(response)
+		return code != protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT, err
 	case http.StatusConflict:
 		code, err := self.refusal(response)
 		return code == protocol.EvsRefusalCode_EVS_REFUSAL_MOVED, err

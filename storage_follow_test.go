@@ -99,7 +99,7 @@ func (self *storageFollowTestStore) ServeHTTP(w http.ResponseWriter, request *ht
 			return
 		}
 		refusal, _ := proto.Marshal(&protocol.EvsRefusalReply{Code: code})
-		w.WriteHeader(http.StatusConflict)
+		w.WriteHeader(evsRefusalStatuses[code])
 		w.Write(refusal)
 		return
 	}
@@ -439,6 +439,30 @@ func TestStorageFollowAnswersACallThatARepoMovedUnder(t *testing.T) {
 			t.Errorf("a repo that came before the ask %t: the hosted store was sent %q", beforeAsk, bodies)
 		}
 		world.hosted.stateLock.Unlock()
+	}
+}
+
+// A holder at its cap or with no room left refuses a write to a repo that it holds: that is the call's answer, and not that
+// the repo is not there.
+func TestStorageFollowSaysThatItsHolderIsFull(t *testing.T) {
+	world := newStorageFollowTestWorld(t)
+	path := "/evs/v1/repos/" + evsUrlId(NewId())
+	world.left.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT)
+	for range 2 {
+		status, answer, err := world.call(t, http.MethodPost, path+"/push", "what is written")
+		reply := &protocol.EvsRefusalReply{}
+		if err != nil || status != http.StatusForbidden || proto.Unmarshal([]byte(answer), reply) != nil ||
+			reply.GetCode() != protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT {
+			t.Fatalf("a write to a holder that is full: %d %v, %v", status, reply.GetCode(), err)
+		}
+	}
+	if calls := world.hosted.took(); len(calls) != 1 {
+		t.Fatalf("the hosted store was sent the write again: %v", calls)
+	}
+	// one that has no right there may have it in the hosted store
+	world.left.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+	if status, _, err := world.call(t, http.MethodPost, path+"/push", "what is written"); err != nil || status != http.StatusNotFound {
+		t.Fatalf("a write the holder refuses to this device: %d, %v", status, err)
 	}
 }
 
