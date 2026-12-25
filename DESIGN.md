@@ -7648,7 +7648,8 @@ message IndexerSet {
                                        //   incarnation (DESIGN-COMPUTE.md §11.10; QD-1551, past store's 6)
 }
 message IndexerServices { repeated IndexerService services = 1; }
-enum IndexerScope { INDEXER_SCOPE_UNSPECIFIED = 0; INDEXER_SCOPE_NETWORK = 1; INDEXER_SCOPE_MEMBER = 2; }
+enum IndexerScope { INDEXER_SCOPE_UNSPECIFIED = 0; INDEXER_SCOPE_NETWORK = 1; INDEXER_SCOPE_MEMBER = 2;
+                    INDEXER_SCOPE_HOSTED = 3; }  // HOSTED: no indexer; where the storage comes from while it moves up
 enum IndexerService {                  // a reader ignores a value it does not know; embed comes later
   INDEXER_SERVICE_UNSPECIFIED = 0; INDEXER_SERVICE_MAIL = 1; INDEXER_SERVICE_MIRROR = 2;
   INDEXER_SERVICE_SEARCH = 3;

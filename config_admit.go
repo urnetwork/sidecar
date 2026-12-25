@@ -677,11 +677,44 @@ func (self *ConfigState) checkAdmissionPosition(admit *protocol.SidecarAdmit, ad
 	if paired.GetAdmittedAt() != row.GetAdmittedAt() || !bytes.Equal(paired.GetMemberId(), row.GetMemberId()) {
 		return false
 	}
-	prior, held := then.communityStoreIndexerAt(then.timeMs)
-	current, standing := self.communityStoreIndexerAt(timeMs)
-	return held && standing && prior.At <= then.n && prior.At == current.At &&
-		prior.SidecarId == current.SidecarId && len(prior.Nonce) == configNonceByteCount &&
-		bytes.Equal(prior.Nonce, current.Nonce)
+	if prior, held := then.communityStoreIndexerAt(then.timeMs); held {
+		current, standing := self.communityStoreIndexerAt(timeMs)
+		return standing && configSameDesignation(then, prior, current)
+	}
+	// a network whose storage moves to the hosted store has no store indexer to join (owner decision 1322): its hosted
+	// designation stands in for one, for a device of the member that paired it
+	return bytes.Equal(row.GetMemberId(), admission.memberId.Bytes()) &&
+		slices.ContainsFunc(then.HostedStorageSources(), func(prior ConfigIndexer) bool {
+			current, standing := self.hostedStorageSourceOf(prior.SidecarId)
+			return standing && configSameDesignation(then, prior, current)
+		})
+}
+
+// Whether current is the designation prior that stood at then.
+func configSameDesignation(then *ConfigState, prior ConfigIndexer, current ConfigIndexer) bool {
+	return prior.At <= then.n && prior.At == current.At && prior.SidecarId == current.SidecarId &&
+		len(prior.Nonce) == configNonceByteCount && bytes.Equal(prior.Nonce, current.Nonce)
+}
+
+// The signers of a full admission that takes a paired device's place under a hosted designation, beside an ordinary
+// admission's: an Owner's device among them, as for the pairing, since the person compared that device's number for
+// reach alone; no Delegation's key and no recovery key.
+func (self *ConfigState) checkPairReplacementSigners(statement *configStatement, admit *protocol.SidecarAdmit, admission *configAdmission) error {
+	if row := self.sidecars[admission.sidecarId]; row == nil || admit.GetCapabilities() == configCapabilityPaired {
+		return nil
+	}
+	if _, moving := self.HostedStorageSource(); !moving {
+		return nil
+	}
+	if slices.ContainsFunc(statement.signers, func(signer ConfigSigner) bool { return signer.Kind != ConfigSignerSidecar }) {
+		return fmt.Errorf("%w: a paired device's full admission takes devices' signatures", ErrConfigSigner)
+	}
+	if _, ok := self.anyMemberDevice(statement.signers, statement.timeMs, func(signerId Id, memberId Id, role bridge.MemberRole) bool {
+		return signerId != admission.sidecarId && role == bridge.MemberRole_MEMBER_ROLE_OWNER
+	}); !ok {
+		return fmt.Errorf("%w: a paired device's full admission needs an Owner's device", ErrConfigAuthority)
+	}
+	return nil
 }
 
 // A SidecarAdmit: this network; a new sidecar_id or one of the same-key transitions above; a double identity key; a
@@ -698,6 +731,9 @@ func configCheckSidecarAdmit(state *ConfigState, statement *configStatement) err
 	}
 	if !state.checkAdmissionPosition(admit, admission, statement.timeMs) {
 		return fmt.Errorf("%w: a sidecar_id admitted before", ErrConfigRule)
+	}
+	if err := state.checkPairReplacementSigners(statement, admit, admission); err != nil {
+		return err
 	}
 	if !configIdentityKeyValid(admit.GetIdentityPublicKey()) || admit.GetIdentityAlg() != configIdentityAlgDouble {
 		return fmt.Errorf("%w: the identity key", ErrConfigRule)
