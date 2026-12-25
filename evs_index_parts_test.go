@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -122,9 +123,12 @@ func TestIndexCutPartsListsEveryDocument(t *testing.T) {
 		if world.completed(erasureId) != 0 || slices.Contains(world.states(), SidecarErasureDone) {
 			t.Fatal("the erasure read done before its own files were rewritten")
 		}
-		for _, event := range world.events {
+		for index, event := range world.events {
 			if event.ErasureId != erasureId {
 				t.Fatal("an event names a part")
+			}
+			if last := index == len(world.events)-1; (event.State == SidecarErasureFenced) != last {
+				t.Fatalf("event %d of %d is %s: only the erasure's own CUT, the last, fences it", index+1, len(world.events), event.State)
 			}
 		}
 		world.rewrite(t, eraser, "erasure", true)
@@ -478,5 +482,43 @@ func TestEvsErasuresListAnErasureInPartsOnce(t *testing.T) {
 	}
 	if len(listed) != 1 || listed[0].ErasureId != erasureId || listed[0].State != SidecarErasureRewriting {
 		t.Fatalf("the erasures listed: %+v", listed)
+	}
+}
+
+// It is listed so to its end: not done while its own last CUT is out, though each part's last ERASE says that part
+// complete, and not stalled while its parts end one after the other. That an eraser sends these ERASEs is
+// TestIndexCutPartsListsEveryDocument's and, on evs's engine, TestEvsFileEraseOfMoreDocumentsThanOneCutEndsEndToEnd's.
+func TestEvsErasuresListAnErasureInPartsToItsEnd(t *testing.T) {
+	ctx := context.Background()
+	writer, _, _ := newEvsTestDropPusher(t)
+	writer.world.autoRefs = true
+	erasureId := evsTestId("erasure")
+	for index, erase := range []struct {
+		id       Id
+		complete bool
+		state    string
+	}{
+		{id: erasureId, state: SidecarErasureRewriting},
+		{id: indexErasurePartId(erasureId, 0x40), complete: true, state: SidecarErasureRewriting},
+		{id: indexErasurePartId(erasureId, 0x9000_0000), complete: true, state: SidecarErasureRewriting},
+		{id: erasureId, complete: true, state: SidecarErasureDone},
+	} {
+		if _, err := writer.repo.Erase(ctx, &EvsEraseArgs{
+			ErasureId: erase.id, Keys: []*EvsErasedKey{{SlotId: evsTestId(fmt.Sprintf("slot %d", index))}}, Complete: erase.complete,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		// two of these waits are past ErasureStallAfter, one is not
+		writer.test.clock.advance(20 * time.Hour)
+		if erases, err := writer.repo.ReadErasures(ctx, 0); err != nil || len(erases) != index+1 {
+			t.Fatalf("%d of %d ERASEs read: %v", len(erases), index+1, err)
+		}
+		listed, err := writer.repo.Erasures(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(listed) != 1 || listed[0].ErasureId != erasureId || listed[0].State != erase.state {
+			t.Fatalf("after %d ERASEs %d erasures are listed, the first %+v", index+1, len(listed), listed[:min(1, len(listed))])
+		}
 	}
 }
