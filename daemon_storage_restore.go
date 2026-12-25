@@ -1,103 +1,62 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind
 
-// The daemon's restore of a network's storage from an export, for a person with no other device left (§18.8's Islands
-// row, D-EVS-81; storage_recover_alone_act.go), which `ur storage restore` calls:
+// The daemon's methods for a restore from an export by a person who has no other device left (storage_recover_alone_act.go),
+// as `ur storage restore` sends them. The daemon runs it, so a command that ends leaves it running, and the next one finds it
+// (storage_recover_alone_run.go):
 //
-//	storage.restore.state      plain: how far the restore is, what is being done, why the last act did nothing, and what
-//	                           the checked export says of itself
-//	storage.restore.check      Confirm: {dir}. Begins to check the network's export in dir whole, writing nothing
-//	storage.restore.begin      Confirm: {export_id, words}. Begins the restore of the export that was checked last, which
-//	                           export_id names, so that a person's yes counts for the export they were shown
-//	storage.restore.go_on      Confirm: {words}. Begins the words' second entry: it files what a stop left unfiled, or,
-//	                           once this device is let in, opens the storage and ends every other device's access
-//	storage.restore.start_new  Confirm: gives the restore up before one began, so that this device starts new storage
+//	storage.restore.status    plain: where the restore stands, what runs and how far it is, the export that was checked, and
+//	                          what a stopped one left. Every method answers this
+//	storage.restore.check     Confirm: {dir}, an absolute directory. Starts the check of the export there and answers at once
+//	storage.restore.start     Confirm: {export_id, words}. Starts the restore of the export that was checked, which export_id
+//	                          names, so that a person's yes counts for the one they were shown. Answers at once
+//	storage.restore.continue  Confirm: {words}, entered again: files what a stop left unfiled, or, once this device is let in,
+//	                          opens the store and removes every other device. Answers at its end
+//	storage.restore.cancel    Confirm: ends what runs. A restore stops, and goes on with the same export and start
+//	storage.restore.give_up   Confirm: removes what a stopped restore wrote, and nothing else
+//	storage.restore.start_new Confirm: the person restores no export here after all, so a device that signed in for one
+//	                          (SidecarEnrollCredential.HoldsStart) starts new storage as any other
 //
-// An act reads or writes the whole export, so it runs as a job under the daemon's context and each call answers at once
-// with the state; the caller asks for it again until act is empty. A daemon that ends stops the job, and the same export
-// goes on with a restore that was cut. The words become a code here and are cleared with the request that carried them;
-// no error, reply or log line holds one, and an error never says which word was wrong.
+// The acts are the person's (D-CORE-13), as storage.import's. A refusal is an answer: {refusal: {code}} with a
+// StorageRestoreAloneReason or DaemonStorageRestoreUnchecked, and for what ran, reason and reason_act in the status. The words are cleared with the request
+// that carried them, and no reply, error or log line holds one.
 
 package sidecar
 
 import (
 	"context"
 	"errors"
-	"slices"
 )
 
 // The methods.
 const (
-	DaemonMethodStorageRestoreState    = "storage.restore.state"
+	DaemonMethodStorageRestoreStatus   = "storage.restore.status"
 	DaemonMethodStorageRestoreCheck    = "storage.restore.check"
-	DaemonMethodStorageRestoreBegin    = "storage.restore.begin"
-	DaemonMethodStorageRestoreGoOn     = "storage.restore.go_on"
+	DaemonMethodStorageRestoreStart    = "storage.restore.start"
+	DaemonMethodStorageRestoreContinue = "storage.restore.continue"
+	DaemonMethodStorageRestoreCancel   = "storage.restore.cancel"
+	DaemonMethodStorageRestoreGiveUp   = "storage.restore.give_up"
 	DaemonMethodStorageRestoreStartNew = "storage.restore.start_new"
 )
 
-// Where a restore stands (DaemonStorageRestoreReply.State).
-const (
-	// This device's storage isn't read yet: the caller asks again.
-	DaemonStorageRestoreUnknown = ""
-	// This device holds no empty store of its own, so there is nothing to restore into.
-	DaemonStorageRestoreNone = "none"
-	// An export may be restored.
-	DaemonStorageRestoreReady = "ready"
-	// A restore stopped on the way: the same export goes on with it.
-	DaemonStorageRestoreStopped = "stopped"
-	// Restored, and the words are entered again to begin the wait.
-	DaemonStorageRestoreUnfiled = "unfiled"
-	// The store wasn't open in the days the request stood: the words ask again, and the wait starts over.
-	DaemonStorageRestoreLapsed = "lapsed"
-	// Restored, and this device waits to be let in: AdmitsAtMs.
-	DaemonStorageRestoreWaiting = "waiting"
-	// This device is let in, and the words open what was restored.
-	DaemonStorageRestoreAdmitted = "admitted"
-)
+// start's refusal where no export was checked, or another one than the call names.
+const DaemonStorageRestoreUnchecked = "unchecked"
 
-// What is being done, and what the last act was (DaemonStorageRestoreReply.Act and ErrorAct).
-const (
-	DaemonStorageRestoreActCheck = "check"
-	DaemonStorageRestoreActBegin = "begin"
-	DaemonStorageRestoreActGoOn  = "go_on"
-)
-
-// Why the last act did nothing (DaemonStorageRestoreReply.Error).
-const (
-	// Words the export does not know: another person's, or got after it was made.
-	DaemonStorageRestoreErrorWordsOther = "words_other"
-	// Words that were replaced before the export was made.
-	DaemonStorageRestoreErrorWordsReplaced = "words_replaced"
-	// The export binds no recovery code.
-	DaemonStorageRestoreErrorNoWords = "no_words"
-	// Other members are in the network: one of their devices lets this one in.
-	DaemonStorageRestoreErrorMembers = "members"
-	// The store of the export was held by an indexer.
-	DaemonStorageRestoreErrorIndexer = "indexer"
-	// This device is in the export already.
-	DaemonStorageRestoreErrorKnown = "known"
-	// The store holds something, or another program has it open.
-	DaemonStorageRestoreErrorInUse = "in_use"
-	// No export of this network, or a damaged one.
-	DaemonStorageRestoreErrorFiles = "files"
-	// The store has no room for it.
-	DaemonStorageRestoreErrorNoRoom = "no_room"
-	// The export was not checked by this daemon, or another one was since.
-	DaemonStorageRestoreErrorUnchecked = "unchecked"
-	// Anything else: it may be tried again.
-	DaemonStorageRestoreErrorRetry = "retry"
-)
-
-// storage.restore.begin's params and storage.restore.go_on's, which names no export.
+// The params of status, cancel, give_up and start_new.
 type DaemonStorageRestoreParams struct {
-	Network  string `json:"network,omitempty"`
-	ExportId *Id    `json:"export_id,omitempty"`
-	// the 12 words, as the person typed them
-	Words []byte `json:"words"`
+	Network string `json:"network,omitempty"`
 }
 
-func (self *DaemonStorageRestoreParams) daemonSecret() {}
+// start's params, and continue's, which names no export: the code's 12 words as one text, in base64 as json carries bytes,
+// so that they can be cleared.
+type DaemonStorageRestoreWordsParams struct {
+	Network  string `json:"network,omitempty"`
+	ExportId *Id    `json:"export_id,omitempty"`
+	Words    []byte `json:"words"`
+}
 
-// One device the export knows. Its name is sealed until this device is let in.
+func (self *DaemonStorageRestoreWordsParams) daemonSecret() {}
+
+// One device that an export knows.
 type DaemonStorageRestoreDevice struct {
 	SidecarId  Id    `json:"sidecar_id"`
 	AdmittedMs int64 `json:"admitted_ms"`
@@ -105,288 +64,238 @@ type DaemonStorageRestoreDevice struct {
 	Tagged     bool  `json:"tagged,omitempty"`
 }
 
-// What the checked export says of itself. Nothing here can know what came after it.
+// The export that was checked.
 type DaemonStorageRestoreExport struct {
 	ExportId    Id                            `json:"export_id"`
 	TimeMs      int64                         `json:"time_ms"`
+	ByteCount   int64                         `json:"byte_count"`
 	Devices     []*DaemonStorageRestoreDevice `json:"devices"`
 	MemberCount int                           `json:"member_count"`
 	HasCode     bool                          `json:"has_code"`
-	// If it is restored now: from when this device may be let in, and the time by which its storage has to have been
-	// open once after that.
+	// what the restore still writes, and what the disk has free, -1 where it doesn't say
+	NeedByteCount int64 `json:"need_byte_count"`
+	FreeByteCount int64 `json:"free_byte_count"`
+	// if it is restored now: from when this device may be let in, and the time by which the daemon has to have run once
+	// after that
 	AdmitsAtMs int64 `json:"admits_at_ms"`
 	LapsesAtMs int64 `json:"lapses_at_ms"`
 }
 
-// The answer of every method here.
-type DaemonStorageRestoreReply struct {
-	State string `json:"state"`
-	// While waiting, else 0.
+// Where a restore stands, by the phases of StorageRestoreAloneStatus.
+type DaemonStorageRestoreStatus struct {
+	Phase StorageRestoreAlonePhase `json:"phase"`
+	// with no phase: this device is known to have no empty store of its own. Without it, its store isn't read yet: the
+	// store opens a while after the sign-in, and an act closes it for its time
+	InUse bool `json:"in_use,omitempty"`
+	// with the phase locked
+	Admitted   bool  `json:"admitted,omitempty"`
+	Lapsed     bool  `json:"lapsed,omitempty"`
 	AdmitsAtMs int64 `json:"admits_at_ms,omitempty"`
 	LapsesAtMs int64 `json:"lapses_at_ms,omitempty"`
-	// What is being done, "" for nothing, and why the act before it did nothing.
-	Act      string `json:"act,omitempty"`
-	Error    string `json:"error,omitempty"`
-	ErrorAct string `json:"error_act,omitempty"`
-	// The export that was checked last, until it is restored.
-	Export *DaemonStorageRestoreExport `json:"export,omitempty"`
+	// with the phase stopped: when the export was made that goes on with it, and what a give-up removes
+	StoppedExportTimeMs int64 `json:"stopped_export_time_ms,omitempty"`
+	StoppedByteCount    int64 `json:"stopped_byte_count,omitempty"`
+	// what runs, and how far it is
+	Act            StorageRestoreAloneAct `json:"act,omitempty"`
+	DoneByteCount  int64                  `json:"done_byte_count,omitempty"`
+	TotalByteCount int64                  `json:"total_byte_count,omitempty"`
+	// why the last act that ran did nothing
+	Reason    string                      `json:"reason,omitempty"`
+	ReasonAct StorageRestoreAloneAct      `json:"reason_act,omitempty"`
+	Export    *DaemonStorageRestoreExport `json:"export,omitempty"`
 }
 
-// One network's restore as a daemon runs it. Its fields are under daemonStorageJobs.stateLock.
-type daemonStorageRestore struct {
-	running  *Sidecar
-	act      string
-	errorId  string
-	errorAct string
-	offer    *StorageImportOffer
-	export   *DaemonStorageRestoreExport
+// Every method's reply: where the restore stands after the call, or why the call did nothing.
+type DaemonStorageRestoreReply struct {
+	Restore *DaemonStorageRestoreStatus `json:"restore,omitempty"`
+	Refusal *DaemonStorageRefusal       `json:"refusal,omitempty"`
 }
 
-// The daemon's restore methods, registered beside DaemonStorageMigrateMethods. See the file header.
+// The restore's methods on daemon.
 func DaemonStorageRestoreMethods(daemon *Daemon) []*DaemonMethod {
 	jobs := daemonStorageJobsOf(daemon)
-	return []*DaemonMethod{
-		{
-			Name:    DaemonMethodStorageRestoreState,
-			Network: true,
-			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
-				if err := decodeDaemonStorageParams(call, &DaemonStorageStatusParams{}); err != nil {
-					return nil, err
-				}
-				return jobs.restoreReply(ctx, call)
-			},
-		},
-		{
-			Name:    DaemonMethodStorageRestoreCheck,
-			Network: true,
-			Confirm: true,
-			Handler: jobs.checkRestore,
-		},
-		{
-			Name:    DaemonMethodStorageRestoreBegin,
-			Network: true,
-			Confirm: true,
-			Handler: jobs.beginRestore,
-		},
-		{
-			Name:    DaemonMethodStorageRestoreGoOn,
-			Network: true,
-			Confirm: true,
-			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
-				return jobs.goOnRestore(ctx, call, daemon.PresenceProvider())
-			},
-		},
-		{
-			Name:    DaemonMethodStorageRestoreStartNew,
-			Network: true,
-			Confirm: true,
-			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
-				if err := decodeDaemonStorageParams(call, &DaemonStorageStatusParams{}); err != nil {
-					return nil, err
-				}
-				if call.Sidecar == nil {
-					return nil, ErrSidecarNoIdentity
-				}
-				if err := call.Sidecar.ReleaseNetworkStart(daemonStorageOrigin(call)); err != nil {
-					return nil, err
-				}
-				return jobs.restoreReply(ctx, call)
-			},
-		},
+	// act refuses with an error, and the status is its answer otherwise
+	method := func(name string, confirm bool, act func(ctx context.Context, call *DaemonCall) error) *DaemonMethod {
+		return &DaemonMethod{Name: name, Network: true, Confirm: confirm, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+			if call.Sidecar == nil {
+				return nil, ErrSidecarNoIdentity
+			}
+			err := act(ctx, call)
+			if errors.Is(err, errDaemonStorageParams) || errors.Is(err, errDaemonStorageRestoreWords) {
+				return nil, err
+			}
+			reply := &DaemonStorageRestoreReply{}
+			if errors.Is(err, ErrStorageRestoreAloneNoExport) {
+				reply.Refusal = &DaemonStorageRefusal{Code: DaemonStorageRestoreUnchecked}
+			} else if err != nil {
+				reply.Refusal = &DaemonStorageRefusal{Code: StorageRestoreAloneReasonOf(err)}
+			}
+			reply.Restore, err = daemonStorageRestoreStatus(ctx, call.Sidecar)
+			return reply, err
+		}}
 	}
+	plain := func(act func(ctx context.Context, call *DaemonCall) error) func(ctx context.Context, call *DaemonCall) error {
+		return func(ctx context.Context, call *DaemonCall) error {
+			if err := decodeDaemonStorageParams(call, &DaemonStorageRestoreParams{}); err != nil {
+				return err
+			}
+			return act(ctx, call)
+		}
+	}
+	return []*DaemonMethod{
+		method(DaemonMethodStorageRestoreStatus, false, plain(func(ctx context.Context, call *DaemonCall) error { return nil })),
+		method(DaemonMethodStorageRestoreCheck, true, jobs.checkRestore),
+		method(DaemonMethodStorageRestoreStart, true, jobs.startRestore),
+		method(DaemonMethodStorageRestoreContinue, true, func(ctx context.Context, call *DaemonCall) error {
+			_, code, err := daemonStorageRestoreCode(call)
+			if err != nil {
+				return err
+			}
+			defer code.Erase()
+			var check SidecarPresenceCheck
+			if provider := daemon.PresenceProvider(); provider != nil {
+				check = newPresencePromptWithin(ctx, call.Sidecar, provider)
+			}
+			_, err = call.Sidecar.StorageRestoreAloneGoOn(ctx, code, daemonStorageOrigin(call), check)
+			return err
+		}),
+		method(DaemonMethodStorageRestoreCancel, true, plain(func(ctx context.Context, call *DaemonCall) error {
+			run := call.Sidecar.StorageRestoreAloneRun()
+			if run == nil {
+				return ErrStorageStoreUnreachable
+			}
+			run.Cancel()
+			// the status then says what it left
+			run.Wait(ctx)
+			return nil
+		})),
+		method(DaemonMethodStorageRestoreGiveUp, true, plain(func(ctx context.Context, call *DaemonCall) error {
+			run := call.Sidecar.StorageRestoreAloneRun()
+			if run == nil {
+				return ErrStorageStoreUnreachable
+			}
+			return run.GiveUp(ctx, daemonStorageOrigin(call))
+		})),
+		method(DaemonMethodStorageRestoreStartNew, true, plain(func(ctx context.Context, call *DaemonCall) error {
+			return call.Sidecar.ReleaseNetworkStart(daemonStorageOrigin(call))
+		})),
+	}
+}
+
+// Words that are no recovery code. Which one was wrong is not said.
+var errDaemonStorageRestoreWords = errors.New("a restore takes the code's 12 words")
+
+// The export and the code of a call, whose words are cleared with it.
+func daemonStorageRestoreCode(call *DaemonCall) (*Id, *RecoveryCode, error) {
+	defer clear(call.Params)
+	params := &DaemonStorageRestoreWordsParams{}
+	defer func() { clear(params.Words) }()
+	if err := harnessDaemonParams(call, params); err != nil || len(params.Words) == 0 {
+		return nil, nil, errDaemonStorageRestoreWords
+	}
+	code, err := ParseRecoveryCode(string(params.Words))
+	if err != nil {
+		return nil, nil, errDaemonStorageRestoreWords
+	}
+	return params.ExportId, code, nil
 }
 
 // storage.restore.check.
-func (self *daemonStorageJobs) checkRestore(ctx context.Context, call *DaemonCall) (any, error) {
+func (self *daemonStorageJobs) checkRestore(ctx context.Context, call *DaemonCall) error {
 	params := &DaemonStorageFolderParams{}
 	if err := decodeDaemonStorageParams(call, params); err != nil {
-		return nil, err
+		return err
 	}
 	dir, err := daemonStorageDir(params.Dir)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	origin := daemonStorageOrigin(call)
-	return self.runRestore(ctx, call, DaemonStorageRestoreActCheck, func(ctx context.Context, running *Sidecar, restore *daemonStorageRestore) error {
-		folder, err := self.newFolder(dir)
-		if err != nil {
-			return errors.Join(ErrStorageExportInvalid, err)
-		}
-		offer, err := running.StorageImport(ctx, folder, origin)
-		if err != nil {
-			return err
-		}
-		// the offer is read again from its folder: nothing stays open between two acts
-		offer.Reader.Close()
-		export, err := newDaemonStorageRestoreExport(running, offer)
-		if err != nil {
-			return err
-		}
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		restore.offer, restore.export = offer, export
-		return nil
-	})
+	run := call.Sidecar.StorageRestoreAloneRun()
+	if run == nil {
+		return ErrStorageStoreUnreachable
+	}
+	folder, err := self.newFolder(dir)
+	if err != nil {
+		return err
+	}
+	if err := run.Check(folder, daemonStorageOrigin(call)); err != nil {
+		return err
+	}
+	self.holdRestore(run)
+	return nil
 }
 
-// storage.restore.begin.
-func (self *daemonStorageJobs) beginRestore(ctx context.Context, call *DaemonCall) (any, error) {
-	params, code, err := daemonStorageRestoreCode(call)
+// storage.restore.start.
+func (self *daemonStorageJobs) startRestore(ctx context.Context, call *DaemonCall) error {
+	exportId, code, err := daemonStorageRestoreCode(call)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if params.ExportId == nil {
+	if exportId == nil {
 		code.Erase()
-		return nil, errDaemonStorageParams
+		return errDaemonStorageParams
 	}
-	exportId, origin := *params.ExportId, daemonStorageOrigin(call)
-	return self.runRestore(ctx, call, DaemonStorageRestoreActBegin, func(ctx context.Context, running *Sidecar, restore *daemonStorageRestore) error {
-		defer code.Erase()
-		self.stateLock.Lock()
-		offer, export := restore.offer, restore.export
-		self.stateLock.Unlock()
-		if offer == nil || export.ExportId != exportId {
-			return errDaemonStorageRestoreUnchecked
-		}
-		defer offer.Reader.Close()
-		_, err := running.StorageRestoreAlone(ctx, offer, code, origin)
-		if err != nil && !errors.Is(err, ErrStorageRecoverUnfiled) {
-			return err
-		}
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		restore.offer, restore.export = nil, nil
+	run := call.Sidecar.StorageRestoreAloneRun()
+	if run == nil {
+		code.Erase()
+		return ErrStorageStoreUnreachable
+	}
+	if err := run.RestoreExport(ctx, exportId, code, daemonStorageOrigin(call)); err != nil {
 		return err
-	}, code.Erase)
+	}
+	self.holdRestore(run)
+	return nil
 }
 
-// storage.restore.go_on. provider answers a presence key's part, nil for a host with none.
-func (self *daemonStorageJobs) goOnRestore(ctx context.Context, call *DaemonCall, provider PresenceProvider) (any, error) {
-	_, code, err := daemonStorageRestoreCode(call)
-	if err != nil {
-		return nil, err
-	}
-	origin := daemonStorageOrigin(call)
-	return self.runRestore(ctx, call, DaemonStorageRestoreActGoOn, func(ctx context.Context, running *Sidecar, restore *daemonStorageRestore) error {
-		defer code.Erase()
-		var check SidecarPresenceCheck
-		if provider != nil {
-			check = newPresencePromptWithin(ctx, running, provider)
-		}
-		_, err := running.StorageRestoreAloneGoOn(ctx, code, origin, check)
-		return err
-	}, code.Erase)
-}
-
-// The code of call's words, which are cleared.
-func daemonStorageRestoreCode(call *DaemonCall) (*DaemonStorageRestoreParams, *RecoveryCode, error) {
-	defer clear(call.Params)
-	params := &DaemonStorageRestoreParams{}
-	defer func() { clear(params.Words) }()
-	if err := decodeDaemonStorageParams(call, params); err != nil {
-		return nil, nil, err
-	}
-	code, err := ParseRecoveryCode(string(params.Words))
-	return params, code, err
-}
-
-// Runs act for call's network as a job and answers the state. While another act runs nothing begins, and dropped, which
-// may be nothing, lets go of what act would have used.
-func (self *daemonStorageJobs) runRestore(ctx context.Context, call *DaemonCall, act string,
-	run func(ctx context.Context, running *Sidecar, restore *daemonStorageRestore) error, dropped ...func()) (any, error) {
-	running := call.Sidecar
-	begins := func() (*daemonStorageRestore, bool) {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		if running == nil {
-			return nil, false
-		}
-		if self.restores == nil {
-			self.restores = map[Id]*daemonStorageRestore{}
-		}
-		restore := self.restores[call.NetworkId]
-		if restore == nil || restore.running != running {
-			restore = &daemonStorageRestore{running: running}
-			self.restores[call.NetworkId] = restore
-		}
-		if restore.act != "" {
-			return restore, false
-		}
-		restore.act, restore.errorId, restore.errorAct = act, "", ""
-		if act == DaemonStorageRestoreActCheck {
-			restore.offer, restore.export = nil, nil
-		}
-		self.group.Add(1)
-		return restore, true
-	}
-	restore, begun := begins()
-	if !begun {
-		for _, drop := range dropped {
-			drop()
-		}
-		return self.restoreReply(ctx, call)
-	}
+// Keeps the daemon from idling out until what run does has ended.
+func (self *daemonStorageJobs) holdRestore(run *StorageRestoreAloneRun) {
+	self.stateLock.Lock()
+	self.restoreCount += 1
+	self.stateLock.Unlock()
+	self.group.Add(1)
 	go func() {
 		defer self.group.Done()
-		err := run(self.ctx, running, restore)
+		run.Wait(self.ctx)
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		restore.act = ""
-		if err != nil {
-			restore.errorId, restore.errorAct = daemonStorageRestoreError(err), act
-			if restore.errorId == DaemonStorageRestoreErrorRetry {
-				running.log.Warningf("[storage]the restore's %s did not finish: %s", act, err)
-			}
-		}
+		self.restoreCount -= 1
 	}()
-	return self.restoreReply(ctx, call)
 }
 
-// How far the restore of call's network is.
-func (self *daemonStorageJobs) restoreReply(ctx context.Context, call *DaemonCall) (*DaemonStorageRestoreReply, error) {
-	if call.Sidecar == nil {
-		return nil, ErrSidecarNoIdentity
+// Where the restore of running's store stands.
+func daemonStorageRestoreStatus(ctx context.Context, running *Sidecar) (*DaemonStorageRestoreStatus, error) {
+	run := running.StorageRestoreAloneRun()
+	if run == nil {
+		return &DaemonStorageRestoreStatus{InUse: running.holdsNoEmptyStore()}, nil
 	}
-	reply := &DaemonStorageRestoreReply{}
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		restore := self.restores[call.NetworkId]
-		if restore == nil || restore.running != call.Sidecar {
-			return
-		}
-		reply.Act, reply.Error, reply.ErrorAct = restore.act, restore.errorId, restore.errorAct
-		if restore.export != nil {
-			export := *restore.export
-			export.Devices = slices.Clone(export.Devices)
-			reply.Export = &export
-		}
-	}()
-	phase, status, err := call.Sidecar.StorageRestoreAloneStatus(ctx)
-	if err != nil && !errors.Is(err, ErrStorageStoreUnreachable) {
+	standing, err := run.Standing(ctx)
+	if errors.Is(err, ErrStorageStoreUnreachable) {
+		// not open yet, or an act has it
+		standing = &StorageRestoreAloneStanding{Run: run.State()}
+	} else if err != nil {
 		return nil, err
 	}
-	switch {
-	case phase == StorageRestoreAloneNone:
-		// the store opens a while after the sign-in, and an act closes it for its time
-		if call.Sidecar.holdsNoEmptyStore() {
-			reply.State = DaemonStorageRestoreNone
-		}
-	case phase == StorageRestoreAloneReady:
-		reply.State = DaemonStorageRestoreReady
-	case phase == StorageRestoreAloneStopped:
-		reply.State = DaemonStorageRestoreStopped
-	case status.Admitted:
-		reply.State = DaemonStorageRestoreAdmitted
-	case status.Lapsed:
-		reply.State = DaemonStorageRestoreLapsed
-	case status.AdmitsAt == nil || status.LapsesAt == nil:
-		reply.State = DaemonStorageRestoreUnfiled
-	default:
-		reply.State = DaemonStorageRestoreWaiting
-		reply.AdmitsAtMs, reply.LapsesAtMs = status.AdmitsAt.UnixMilli(), status.LapsesAt.UnixMilli()
+	state := standing.Run
+	status := &DaemonStorageRestoreStatus{
+		Phase: standing.Phase, Act: state.Act, DoneByteCount: state.Progress.DoneByteCount, TotalByteCount: state.Progress.TotalByteCount,
+		Reason: StorageRestoreAloneReasonOf(state.Err), ReasonAct: state.ErrAct, Export: newDaemonStorageRestoreExport(state.Export),
 	}
-	return reply, nil
+	if standing.Phase == StorageRestoreAloneNone {
+		status.InUse = running.holdsNoEmptyStore()
+	}
+	if alone := standing.Alone; alone != nil {
+		status.Admitted, status.Lapsed = alone.Admitted, alone.Lapsed
+		if alone.AdmitsAt != nil && alone.LapsesAt != nil {
+			status.AdmitsAtMs, status.LapsesAtMs = alone.AdmitsAt.UnixMilli(), alone.LapsesAt.UnixMilli()
+		}
+	}
+	if unfinished := standing.Unfinished; unfinished != nil {
+		status.StoppedByteCount = unfinished.WrittenByteCount
+		if !unfinished.ExportTime.IsZero() {
+			status.StoppedExportTimeMs = unfinished.ExportTime.UnixMilli()
+		}
+	}
+	return status, nil
 }
 
 // Whether it is known that this device has no empty store of its own: the network keeps its storage elsewhere, or its log
@@ -404,48 +313,20 @@ func (self *Sidecar) holdsNoEmptyStore() bool {
 	return err == nil
 }
 
-func newDaemonStorageRestoreExport(running *Sidecar, offer *StorageImportOffer) (*DaemonStorageRestoreExport, error) {
-	summary := offer.AloneSummary()
-	exportId, err := IdFromBytes(offer.Reader.Manifest().GetExportId())
-	if summary == nil || err != nil {
-		return nil, errors.Join(ErrStorageExportInvalid, err)
+func newDaemonStorageRestoreExport(export *StorageRestoreAloneExport) *DaemonStorageRestoreExport {
+	if export == nil {
+		return nil
 	}
-	admitsAt, lapsesAt := running.StorageRestoreAloneTimes()
-	export := &DaemonStorageRestoreExport{
-		ExportId: exportId, TimeMs: summary.Time.UnixMilli(), Devices: []*DaemonStorageRestoreDevice{},
-		MemberCount: summary.MemberCount, HasCode: summary.HasCode,
-		AdmitsAtMs: admitsAt.UnixMilli(), LapsesAtMs: lapsesAt.UnixMilli(),
+	answer := &DaemonStorageRestoreExport{
+		ExportId: export.ExportId, TimeMs: export.Summary.Time.UnixMilli(), ByteCount: export.ByteCount, Devices: []*DaemonStorageRestoreDevice{},
+		MemberCount: export.Summary.MemberCount, HasCode: export.Summary.HasCode,
+		NeedByteCount: export.Room.NeedByteCount, FreeByteCount: export.Room.FreeByteCount,
+		AdmitsAtMs: export.AdmitsAt.UnixMilli(), LapsesAtMs: export.LapsesAt.UnixMilli(),
 	}
-	for _, device := range summary.Devices {
-		export.Devices = append(export.Devices, &DaemonStorageRestoreDevice{
+	for _, device := range export.Summary.Devices {
+		answer.Devices = append(answer.Devices, &DaemonStorageRestoreDevice{
 			SidecarId: device.SidecarId, AdmittedMs: device.AdmittedTime.UnixMilli(), Ephemeral: device.Ephemeral, Tagged: device.Tagged,
 		})
 	}
-	return export, nil
-}
-
-var errDaemonStorageRestoreUnchecked = errors.New("storage: this export is not the one that was checked")
-
-// Why an act did nothing, as DaemonStorageRestoreError* names it. Which files were damaged is not said.
-func daemonStorageRestoreError(err error) string {
-	for _, known := range []struct {
-		errorId string
-		errs    []error
-	}{
-		{DaemonStorageRestoreErrorUnchecked, []error{errDaemonStorageRestoreUnchecked}},
-		{DaemonStorageRestoreErrorWordsOther, []error{ErrStorageRecoverCodeUnknown, ErrSidecarRecoveryUnbound, ErrSidecarRecoveryOtherCode}},
-		{DaemonStorageRestoreErrorWordsReplaced, []error{ErrStorageRecoverCodeReplaced}},
-		{DaemonStorageRestoreErrorNoWords, []error{ErrStorageRecoverNoCode}},
-		{DaemonStorageRestoreErrorMembers, []error{ErrStorageRecoverMembers}},
-		{DaemonStorageRestoreErrorIndexer, []error{ErrStorageRecoverIndexer}},
-		{DaemonStorageRestoreErrorKnown, []error{ErrStorageRecoverKnown}},
-		{DaemonStorageRestoreErrorInUse, []error{ErrStorageRecoverInUse, ErrStorageHeld, ErrStorageRecoveryOther}},
-		{DaemonStorageRestoreErrorFiles, []error{ErrStorageExportInvalid}},
-		{DaemonStorageRestoreErrorNoRoom, []error{ErrStorageDiskFull}},
-	} {
-		if slices.ContainsFunc(known.errs, func(each error) bool { return errors.Is(err, each) }) {
-			return known.errorId
-		}
-	}
-	return DaemonStorageRestoreErrorRetry
+	return answer
 }

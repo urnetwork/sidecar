@@ -195,6 +195,7 @@ type sidecarProviderKeySpending struct {
 	byNetworks map[Id]*providerKeySpending
 }
 
+// Every device keeps the count of its own keys.
 func init() {
 	registerComputeComponent(providerKeySpendingComponentName, func(sidecar *Sidecar) (*sidecarProviderKeySpending, error) {
 		return &sidecarProviderKeySpending{sidecar: sidecar, byNetworks: map[Id]*providerKeySpending{}}, nil

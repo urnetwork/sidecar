@@ -438,8 +438,8 @@ func (self *ApprovalRender) Text() string {
 	case self.Template:
 		heading += ", a template each use must match"
 	}
-	if self.Meaning != "" {
-		heading += ". " + self.Meaning
+	if meaning := strings.TrimSuffix(strings.TrimSpace(self.Meaning), "."); meaning != "" {
+		heading += ". " + meaning
 	}
 	lines = append(lines, heading+". The action, as this daemon built it:")
 	if self.Compute != nil && self.Compute.DisclosureId != "" {
@@ -489,7 +489,7 @@ func (self *ApprovalRender) Text() string {
 	state := append([]string{"expires " + self.NotAfter.UTC().Format(time.RFC3339)}, approvalNoteTexts(self.asked())...)
 	lines = append(lines, strings.Join(state, "; "))
 	if self.Summary != "" || self.Preview != "" {
-		lines = append(lines, "untrusted text the agent wrote, which is not the action:")
+		lines = append(lines, "untrusted text that came with the request, which is not the action:")
 		if self.Summary != "" {
 			lines = append(lines, "  summary: "+self.Summary)
 		}
