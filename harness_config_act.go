@@ -15,7 +15,8 @@
 //	             does a device that is another network's by then: the change was made in the one it began in
 //	once         a push whose answer was lost may have landed: the next attempt finds its edit in the file and writes
 //	             nothing. Nor does it write over what another device wrote since (harnessConfigAct.change). An attempt
-//	             that sent nothing landed nothing, and however often the file was written since, the next one writes
+//	             that sent nothing, or whose push the store refused, landed nothing, and however often the file was
+//	             written since, the next one writes
 package sidecar
 
 import (
@@ -42,7 +43,7 @@ type harnessConfigAct struct {
 	// the edits apply last gave, none before, and the path's version they were to be made on
 	given []*MemberHarnessConfigEdit
 	base  uint64
-	// a push of the edits given last was handed to the store (safetyApprovalScope.sent)
+	// a push of the edits given last was handed to the store and not refused (safetyApprovalScope.sent)
 	sent atomic.Bool
 	// the version that the push of an attempt that ended was to be made on, with no word on whether it landed, or lands
 	// yet; nil for none
