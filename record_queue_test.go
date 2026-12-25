@@ -74,6 +74,8 @@ type queuedRecordPosts struct {
 	// the deposit ref's head as the store holds it, whichever device has the store: a deposit on another base is refused
 	// with it. Any base lands where it is unset.
 	head *protocol.EvsDepositHead
+	// what evs says of each push where it is set, unspecified to take it
+	refuse func(push *protocol.EvsPush) protocol.EvsRefusalCode
 }
 
 func captureQueuedRecordPosts(t *testing.T, writer *evsQueueTestWriter) *queuedRecordPosts {
@@ -118,6 +120,12 @@ func captureQueuedRecordPosts(t *testing.T, writer *evsQueueTestWriter) *queuedR
 				refusal.Code, refusal.DepositHead = seen.refusal, nil
 			}
 			reply = refusal
+		}
+		if seen.refuse != nil {
+			if code := seen.refuse(statement.Push); code != protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED {
+				response.WriteHeader(http.StatusConflict)
+				reply = &protocol.EvsRefusalReply{PushId: statement.Push.GetPushId(), Code: code, DepositHead: head}
+			}
 		}
 		encoded, err := proto.Marshal(reply)
 		if err != nil {

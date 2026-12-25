@@ -161,13 +161,13 @@ func (self *harnessWatchSender) tail(ctx context.Context, view *harnessViewLog, 
 		view.stateLock.Lock()
 		changed := view.changed
 		view.stateLock.Unlock()
-		rows, err := self.harness.manageListAgents()
+		rows, err := self.harness.manageAgentRows(nil)
 		if err != nil {
 			failed("the agents could not be listed", err)
 			return
 		}
 		active := map[Id]bool{}
-		for _, row := range rows.Agents {
+		for _, row := range rows {
 			if len(self.options.Agents) != 0 && !slices.Contains(self.options.Agents, row.Id.String()) {
 				continue
 			}
