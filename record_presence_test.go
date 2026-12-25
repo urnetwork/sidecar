@@ -20,6 +20,7 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/rsa"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/base64"
@@ -28,8 +29,11 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"math/big"
 	"os"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 
 	"google.golang.org/protobuf/encoding/protowire"
@@ -42,7 +46,12 @@ import (
 //go:embed testdata/presence/vectors.json
 var presenceVectorsJson []byte
 
-var updatePresenceVectors = flag.Bool("update-presence-vectors", false, "rewrite testdata/presence/vectors.json")
+// webauthn-rs256's, a file of their own, so what the two P-256 profiles' vectors hold did not move when it came.
+//
+//go:embed testdata/presence/vectors_rs256.json
+var presenceRs256VectorsJson []byte
+
+var updatePresenceVectors = flag.Bool("update-presence-vectors", false, "rewrite testdata/presence's vectors")
 
 // QD-073's origin for every host but Android, the one the release table holds.
 const testPresenceOrigin = "https://ur.io"
@@ -52,20 +61,71 @@ const testPresenceOrigin = "https://ur.io"
 const (
 	testPresenceScalarDomain = "urnetwork-sidecar-test/presence-key"
 	testPresenceKeyIdDomain  = "urnetwork-sidecar-test/presence-key-id"
+	testPresenceRsaDomain    = "urnetwork-sidecar-test/presence-rsa-key"
 )
 
 // A presence key of one profile, from a seed.
 type testPresenceKey struct {
-	seed       string
-	alg        bridge.KeyAlg
-	keyId      []byte
+	seed  string
+	alg   bridge.KeyAlg
+	keyId []byte
+	// What signs: privateKey, or a webauthn-rs256 key's RSA one, which leaves privateKey nil.
+	signer     crypto.Signer
 	privateKey *ecdsa.PrivateKey
 	publicKey  []byte
 }
 
+// The RSA keys made so far, by seed, since finding two primes takes a while.
+var testPresenceRsaKeys sync.Map
+
+// The RSA-2048 key of seed, for the vectors to stay the same bytes: each of its two primes, "p" and "q", is the first
+// at or after 1,024 bits of SHA-256(domain || seed || "/" || name || "/" || block), blocks "0" to "3", with their two
+// top bits and the last one set.
+func newTestPresenceRsaKey(t testing.TB, seed string) *rsa.PrivateKey {
+	if key, ok := testPresenceRsaKeys.Load(seed); ok {
+		return key.(*rsa.PrivateKey)
+	}
+	const exponent = 65537
+	one, two := big.NewInt(1), big.NewInt(2)
+	primes, totient, modulus := []*big.Int{}, big.NewInt(1), big.NewInt(1)
+	for _, name := range []string{"p", "q"} {
+		candidate := []byte{}
+		for block := range 4 {
+			hash := sha256.Sum256(fmt.Appendf(nil, "%s%s/%s/%d", testPresenceRsaDomain, seed, name, block))
+			candidate = append(candidate, hash[:]...)
+		}
+		candidate[0] |= 0xc0
+		candidate[len(candidate)-1] |= 0x01
+		prime := new(big.Int).SetBytes(candidate)
+		for !prime.ProbablyPrime(20) {
+			prime.Add(prime, two)
+		}
+		primes = append(primes, prime)
+		totient.Mul(totient, new(big.Int).Sub(prime, one))
+		modulus.Mul(modulus, prime)
+	}
+	key := &rsa.PrivateKey{
+		PublicKey: rsa.PublicKey{N: modulus, E: exponent},
+		D:         new(big.Int).ModInverse(big.NewInt(exponent), totient),
+		Primes:    primes,
+	}
+	key.Precompute()
+	if err := key.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	testPresenceRsaKeys.Store(seed, key)
+	return key
+}
+
 // The key of seed for alg: its scalar is SHA-256(domain || seed), its key_id the first 16 bytes of SHA-256(domain ||
-// seed), its public key a SEC 1 uncompressed point (QD-445).
+// seed), its public key a SEC 1 uncompressed point (QD-445). A webauthn-rs256 key is newTestPresenceRsaKey's, its
+// public key the modulus.
 func newTestPresenceKey(t testing.TB, seed string, alg bridge.KeyAlg) *testPresenceKey {
+	keyIdHash := sha256.Sum256([]byte(testPresenceKeyIdDomain + seed))
+	if alg == bridge.KeyAlg_KEY_ALG_WEBAUTHN_RS256 {
+		rsaKey := newTestPresenceRsaKey(t, seed)
+		return &testPresenceKey{seed: seed, alg: alg, keyId: keyIdHash[:16], signer: rsaKey, publicKey: rsaKey.N.Bytes()}
+	}
 	scalar := sha256.Sum256([]byte(testPresenceScalarDomain + seed))
 	privateKey, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), scalar[:])
 	if err != nil {
@@ -75,14 +135,19 @@ func newTestPresenceKey(t testing.TB, seed string, alg bridge.KeyAlg) *testPrese
 	if err != nil {
 		t.Fatal(err)
 	}
-	keyIdHash := sha256.Sum256([]byte(testPresenceKeyIdDomain + seed))
 	return &testPresenceKey{
 		seed:       seed,
 		alg:        alg,
 		keyId:      keyIdHash[:16],
+		signer:     privateKey,
 		privateKey: privateKey,
 		publicKey:  publicKey,
 	}
+}
+
+// Whether the key signs WebAuthn's evidence, whose challenge is checked before the signature.
+func (self *testPresenceKey) webAuthn() bool {
+	return self.alg != bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256
 }
 
 // The row a member device's state holds for the key once its KeyRegister applies.
@@ -98,16 +163,17 @@ func (self *testPresenceKey) row() *bridge.KeyRow {
 	}
 }
 
-// A DER signature over digest; a nil rand makes it RFC 6979 deterministic, so vectors are fixed.
+// A DER signature over digest, a nil rand making it RFC 6979 deterministic, or an RSA key's RSASSA-PKCS1-v1_5 one,
+// which always is, so vectors are fixed.
 func (self *testPresenceKey) signDigest(t testing.TB, digest []byte) []byte {
-	signature, err := self.privateKey.Sign(nil, digest, crypto.SHA256)
+	signature, err := self.signer.Sign(nil, digest, crypto.SHA256)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return signature
 }
 
-// What a webauthn-es256 authenticator reports, each input one a test may spoil.
+// What a WebAuthn authenticator reports, each input one a test may spoil.
 type testPresenceAssertion struct {
 	rpId       string
 	flags      byte
@@ -129,7 +195,7 @@ func testGoodPresenceAssertion() *testPresenceAssertion {
 	}
 }
 
-// The evidence and DER signature the key's assertion makes over message.
+// The evidence and signature the key's assertion makes over message.
 func (self *testPresenceKey) assert(t testing.TB, assertion *testPresenceAssertion, message []byte) (*bridge.WebAuthnEvidence, []byte) {
 	rpIdHash := sha256.Sum256([]byte(assertion.rpId))
 	authenticatorData := append(rpIdHash[:], assertion.flags)
@@ -152,7 +218,7 @@ func (self *testPresenceKey) assert(t testing.TB, assertion *testPresenceAsserti
 	return evidence, self.signDigest(t, digest[:])
 }
 
-// The key's own Signed of a statement (§16.6's per use): for webauthn-es256 an assertion over the signed bytes, for
+// The key's own Signed of a statement (§16.6's per use): for a WebAuthn key an assertion over the signed bytes, for
 // ecdsa-p256-sha256 a DER signature over their SHA-256. assertion is ignored for ecdsa-p256-sha256.
 func (self *testPresenceKey) sign(
 	t testing.TB,
@@ -163,10 +229,9 @@ func (self *testPresenceKey) sign(
 ) *bridge.Signed {
 	signedBytes := bridge.SignedBytes(purpose, signedType, body)
 	signed := &bridge.Signed{Body: bytes.Clone(body), KeyId: bytes.Clone(self.keyId), Type: uint32(signedType)}
-	switch self.alg {
-	case bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256:
+	if self.webAuthn() {
 		signed.Webauthn, signed.Signature = self.assert(t, assertion, signedBytes)
-	default:
+	} else {
 		digest := sha256.Sum256(signedBytes)
 		signed.Signature = self.signDigest(t, digest[:])
 	}
@@ -199,10 +264,9 @@ func (self *testPresenceKey) countersign(t testing.TB, assertion *testPresenceAs
 	countersignedBytes := bridge.PresenceActBytes(signerId, uint32(len(statements)), root)
 	var assertionEvidence *bridge.WebAuthnEvidence
 	var signature []byte
-	switch self.alg {
-	case bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256:
+	if self.webAuthn() {
 		assertionEvidence, signature = self.assert(t, assertion, countersignedBytes)
-	default:
+	} else {
 		digest := sha256.Sum256(countersignedBytes)
 		signature = self.signDigest(t, digest[:])
 	}
@@ -224,7 +288,7 @@ func (self *testPresenceKey) countersign(t testing.TB, assertion *testPresenceAs
 }
 
 // A KeyRegister body that registers the key, with its own proof (QD-086): the deterministic encoding of fields 1 to 8,
-// then field 9's DER signature and, for webauthn-es256, field 10's evidence, over the key-proof signed bytes of the
+// then field 9's signature and, for a WebAuthn key, field 10's evidence, over the key-proof signed bytes of the
 // fields before them.
 func (self *testPresenceKey) registerBody(t testing.TB, assertion *testPresenceAssertion, notAfter int64) []byte {
 	register := &protocol.KeyRegister{
@@ -279,8 +343,13 @@ func testPresenceParseRegister(t testing.TB, body []byte) *protocol.KeyRegister 
 	return message.(*protocol.KeyRegister)
 }
 
-// The two profiles' keys, fixed.
+// Every profile's key, fixed.
 func testPresenceKeys(t testing.TB) []*testPresenceKey {
+	return append(testPresenceP256Keys(t), newTestPresenceKey(t, "webauthn-rs256 key a", bridge.KeyAlg_KEY_ALG_WEBAUTHN_RS256))
+}
+
+// The two P-256 profiles' keys, fixed.
+func testPresenceP256Keys(t testing.TB) []*testPresenceKey {
 	return []*testPresenceKey{
 		newTestPresenceKey(t, "webauthn-es256 key a", bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256),
 		newTestPresenceKey(t, "ecdsa-p256-sha256 key a", bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256),
@@ -436,10 +505,10 @@ func TestVerifyPresenceSignedNeedsBothSignatures(t *testing.T) {
 	otherDevice := testSigningKeyFromSeed(testPresenceOtherDeviceSeed)
 	for _, key := range testPresenceKeys(t) {
 		other := newTestPresenceKey(t, "another key", key.alg)
-		// countersigned bytes other than the key's: webauthn-es256's challenge, checked first, misses them, and an
+		// countersigned bytes other than the key's: a WebAuthn key's challenge, checked first, misses them, and an
 		// ecdsa-p256-sha256 signature fails over them
 		wantOtherBytes := bridge.ErrSignedSignature
-		if key.alg == bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256 {
+		if key.webAuthn() {
 			wantOtherBytes = bridge.ErrSignedEvidence
 		}
 		cases := []struct {
@@ -530,11 +599,10 @@ func TestVerifyPresenceSignedNeedsBothSignatures(t *testing.T) {
 	}
 }
 
-// Each webauthn-es256 input the countersign profile fixes, spoiled alone in a decision's countersignature: UP or UV
+// Each WebAuthn input the countersign profile fixes, spoiled alone in a decision's countersignature: UP or UV
 // clear, another rp id, a create assertion's type, and an origin off the release table, Android's among them until its
 // hash lands (QD-073).
 func TestVerifyPresenceSignedRefusesSpoiledAssertions(t *testing.T) {
-	key := newTestPresenceKey(t, "webauthn-es256 key a", bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
 	androidHash := sha256.Sum256([]byte("synthetic release signing certificate"))
 	cases := []struct {
 		name  string
@@ -557,12 +625,48 @@ func TestVerifyPresenceSignedRefusesSpoiledAssertions(t *testing.T) {
 			},
 		},
 	}
-	for _, c := range cases {
-		assertion := testGoodPresenceAssertion()
-		c.spoil(assertion)
-		err := testVerifyPresenceDecision(key.decide(t, assertion, testPresenceDecisionBody), key.row())
-		if !errors.Is(err, bridge.ErrSignedEvidence) {
-			t.Errorf("%s: %v", c.name, err)
+	for _, key := range testPresenceKeys(t) {
+		if !key.webAuthn() {
+			continue
+		}
+		for _, c := range cases {
+			assertion := testGoodPresenceAssertion()
+			c.spoil(assertion)
+			err := testVerifyPresenceDecision(key.decide(t, assertion, testPresenceDecisionBody), key.row())
+			if !errors.Is(err, bridge.ErrSignedEvidence) {
+				t.Errorf("%s, %s: %v", key.alg, c.name, err)
+			}
+		}
+	}
+}
+
+// The row fixes a key's kind and the message never does: a decision's countersignature decides under no row that has
+// another profile's algorithm, whether the row holds the key that signed or a key of that profile under its key_id.
+func TestVerifyPresenceSignedNeverTakesAKeyAsAnotherKind(t *testing.T) {
+	keys := testPresenceKeys(t)
+	for _, key := range keys {
+		signed := key.decide(t, testGoodPresenceAssertion(), testPresenceDecisionBody)
+		for _, other := range keys {
+			if other.alg == key.alg {
+				continue
+			}
+			asOther := key.row()
+			asOther.Alg = other.alg
+			if err := testVerifyPresenceDecision(signed, asOther); err == nil {
+				t.Errorf("a %s key's decision under its own key as %s", key.alg, other.alg)
+			}
+			exchanged := other.row()
+			exchanged.KeyId = bytes.Clone(key.keyId)
+			if err := testVerifyPresenceDecision(signed, exchanged); err == nil {
+				t.Errorf("a %s key's decision under a %s key with its key_id", key.alg, other.alg)
+			}
+			// nor does a registration's proof hold for another kind
+			body := key.registerBody(t, testGoodPresenceAssertion(), 1798761600000)
+			register := testPresenceParseRegister(t, body)
+			register.Alg = other.alg
+			if err := VerifyPresenceRegistration(register, testPresenceRegisterSigned(body)); !errors.Is(err, ErrPresenceRegistration) {
+				t.Errorf("a %s key's registration read as %s: %v", key.alg, other.alg, err)
+			}
 		}
 	}
 }
@@ -613,7 +717,7 @@ func testPresenceActStatements() []*testPresenceActStatement {
 	return statements
 }
 
-// A five-statement act passes each statement alone, in any order, from the key's row, for both profiles; a
+// A five-statement act passes each statement alone, in any order, from the key's row, for every profile; a
 // countersignature's signCount, low or zero, is never compared.
 func TestVerifyPresenceCountersignatureFiveStatementAct(t *testing.T) {
 	for _, key := range testPresenceKeys(t) {
@@ -642,10 +746,10 @@ func TestVerifyPresenceCountersignatureRefuses(t *testing.T) {
 			key.countersign(t, assertion, []byte("synthetic-signer"), statements)
 			return statements
 		}
-		// countersigned bytes other than the key's: webauthn-es256's challenge, checked first, misses them, and an
+		// countersigned bytes other than the key's: a WebAuthn key's challenge, checked first, misses them, and an
 		// ecdsa-p256-sha256 signature fails over them
 		wantOtherBytes := bridge.ErrSignedSignature
-		if key.alg == bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256 {
+		if key.webAuthn() {
 			wantOtherBytes = bridge.ErrSignedEvidence
 		}
 		cases := []struct {
@@ -713,7 +817,7 @@ func TestVerifyPresenceCountersignatureRefuses(t *testing.T) {
 				want: bridge.ErrSignedAct,
 			},
 		}
-		if key.alg == bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256 {
+		if key.webAuthn() {
 			for _, spoiled := range []struct {
 				name  string
 				spoil func(assertion *testPresenceAssertion)
@@ -748,7 +852,7 @@ func TestVerifyPresenceCountersignatureRefuses(t *testing.T) {
 				spoil func() (*testPresenceActStatement, *bridge.KeyRow)
 				want  error
 			}{
-				name: "an ES256 countersignature as ecdsa-p256-sha256",
+				name: "a WebAuthn countersignature as ecdsa-p256-sha256",
 				spoil: func() (*testPresenceActStatement, *bridge.KeyRow) {
 					row := key.row()
 					row.Alg = bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256
@@ -816,7 +920,7 @@ func TestVerifyPresenceRegistrationRefuses(t *testing.T) {
 			},
 			{name: "a truncated proof", body: good[:len(good)-1]},
 		}
-		if key.alg == bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256 {
+		if key.webAuthn() {
 			cases = append(cases, struct {
 				name string
 				body []byte
@@ -1016,8 +1120,54 @@ var presenceRefusals = map[string]error{
 	"signed_act":            bridge.ErrSignedAct,
 }
 
-// The vectors this leg computes from fixed inputs.
-func testPresenceVectorFile(t *testing.T) *presenceVectorFile {
+// One of the checked-in files: where it stands, what it holds, the keys it is computed from and how it says those are
+// derived.
+type presenceVectorSet struct {
+	path       string
+	encoded    []byte
+	keys       []*testPresenceKey
+	derivation string
+}
+
+// The files of testdata/presence.
+func testPresenceVectorSets(t *testing.T) []*presenceVectorSet {
+	return []*presenceVectorSet{
+		{
+			path:    "testdata/presence/vectors.json",
+			encoded: presenceVectorsJson,
+			keys:    testPresenceP256Keys(t),
+			derivation: "Keys are synthetic: a key's P-256 scalar is SHA-256(\"" + testPresenceScalarDomain + "\" || seed) and its " +
+				"key_id the first 16 bytes of SHA-256(\"" + testPresenceKeyIdDomain + "\" || seed), as " +
+				"sidecartest.FixturePresenceKey derives them; public keys are SEC 1 uncompressed. Signatures are RFC 6979 " +
+				"deterministic, and a device's double signatures deterministic in their ML-DSA half. ",
+		},
+		{
+			path:    "testdata/presence/vectors_rs256.json",
+			encoded: presenceRs256VectorsJson,
+			keys:    []*testPresenceKey{newTestPresenceKey(t, "webauthn-rs256 key a", bridge.KeyAlg_KEY_ALG_WEBAUTHN_RS256)},
+			derivation: "Keys are synthetic: an RSA-2048 key's primes, named p and q, are each the first at or after the 1,024 " +
+				"bits of SHA-256(\"" + testPresenceRsaDomain + "\" || seed || \"/\" || name || \"/\" || block), blocks 0 to 3 in " +
+				"decimal, with the two top bits and the last one set, and its key_id is the first 16 bytes of SHA-256(\"" +
+				testPresenceKeyIdDomain + "\" || seed); a public key is the modulus alone, big-endian, the exponent being 65537. " +
+				"Signatures are RSASSA-PKCS1-v1_5 with SHA-256, and a device's double signatures deterministic in their ML-DSA " +
+				"half. ",
+		},
+	}
+}
+
+// A key's profile as the vectors name it.
+func testPresenceProfileName(alg bridge.KeyAlg) string {
+	switch alg {
+	case bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256:
+		return DaemonPresenceAlgEcdsaP256Sha256
+	case bridge.KeyAlg_KEY_ALG_WEBAUTHN_RS256:
+		return DaemonPresenceAlgWebAuthnRs256
+	}
+	return DaemonPresenceAlgWebAuthnEs256
+}
+
+// The vectors this leg computes from fixed inputs, for one file.
+func testPresenceVectorFile(t *testing.T, set *presenceVectorSet) *presenceVectorFile {
 	t.Helper()
 	marshal := func(signed *bridge.Signed) hexBytes {
 		encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(signed)
@@ -1029,10 +1179,7 @@ func testPresenceVectorFile(t *testing.T) *presenceVectorFile {
 	file := &presenceVectorFile{
 		Comment: "Fixed vectors for the root's VerifyPresenceSigned, VerifyPresenceCountersignature and " +
 			"VerifyPresenceRegistration (§16.6's profiles, §7.9's presence row; D-MCP-19, D-MCP-43, FS-124, QD-086). " +
-			"Keys are synthetic: a key's P-256 scalar is SHA-256(\"" + testPresenceScalarDomain + "\" || seed) and its " +
-			"key_id the first 16 bytes of SHA-256(\"" + testPresenceKeyIdDomain + "\" || seed), as " +
-			"sidecartest.FixturePresenceKey derives them; public keys are SEC 1 uncompressed. Signatures are RFC 6979 " +
-			"deterministic, and a device's double signatures deterministic in their ML-DSA half. Every assertion reports " +
+			set.derivation + "Every assertion reports " +
 			"origin https://ur.io, QD-073's for every host but Android, which the release table holds. A decision is the " +
 			"device's double signature with a key's countersignature over the decision's act of one beside it, checked " +
 			"under the device's public key and the key's row; a presence key's signature alone decides nothing, and no " +
@@ -1040,12 +1187,9 @@ func testPresenceVectorFile(t *testing.T) *presenceVectorFile {
 			"rewrites this file, which is a format change.",
 	}
 	keyNames := map[*testPresenceKey]string{}
-	keys := testPresenceKeys(t)
+	keys := set.keys
 	for _, key := range keys {
-		name := "webauthn-es256"
-		if key.alg == bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256 {
-			name = "ecdsa-p256-sha256"
-		}
+		name := testPresenceProfileName(key.alg)
 		keyNames[key] = name
 		file.Keys = append(file.Keys, &presenceKeyVector{
 			Name:      name,
@@ -1076,14 +1220,14 @@ func testPresenceVectorFile(t *testing.T) *presenceVectorFile {
 	}
 	for _, key := range keys {
 		name := keyNames[key]
-		// webauthn-es256's challenge misses other countersigned bytes before its signature is read
+		// a WebAuthn key's challenge misses other countersigned bytes before its signature is read
 		otherBytesRefusal := "signed_signature"
-		if key.alg == bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256 {
+		if key.webAuthn() {
 			otherBytesRefusal = "signed_evidence"
 		}
 		good := key.decide(t, testGoodPresenceAssertion(), testPresenceDecisionBody)
 		decide(&presenceDecisionVector{Name: name + " decides", Key: name, Signed: marshal(good)})
-		if key.alg == bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256 {
+		if key.webAuthn() {
 			noCounter := testGoodPresenceAssertion()
 			noCounter.signCount = 0
 			decide(&presenceDecisionVector{
@@ -1135,23 +1279,31 @@ func testPresenceVectorFile(t *testing.T) *presenceVectorFile {
 			Signed: marshal(otherKey), Refusal: "signed_signature",
 		})
 	}
-	// an ES256 countersignature presented to an ecdsa-p256-sha256 row: the webauthn-es256 key's decision, under a row
-	// that is the webauthn key's but for its algorithm
-	file.Decisions = append(file.Decisions, &presenceDecisionVector{
-		Name:    "an es256 countersignature as ecdsa-p256-sha256",
-		Device:  "device",
-		Key:     "webauthn-es256 as ecdsa-p256-sha256",
-		Purpose: ApprovalPurpose,
-		Type:    uint32(decision),
-		Signed:  marshal(keys[0].decide(t, testGoodPresenceAssertion(), testPresenceDecisionBody)),
-		Refusal: "signed_evidence",
-	})
+	// a WebAuthn countersignature presented to a row of another kind: the key's decision, under a row that is the key's
+	// but for its algorithm. An ecdsa-p256-sha256 row takes no evidence, and webauthn-es256's takes no modulus
+	asAnother := func(name string, alg string, refusal string) {
+		file.Decisions = append(file.Decisions, &presenceDecisionVector{
+			Name:    name,
+			Device:  "device",
+			Key:     keyNames[keys[0]] + testPresenceVectorAs + alg,
+			Purpose: ApprovalPurpose,
+			Type:    uint32(decision),
+			Signed:  marshal(keys[0].decide(t, testGoodPresenceAssertion(), testPresenceDecisionBody)),
+			Refusal: refusal,
+		})
+	}
+	if keys[0].alg == bridge.KeyAlg_KEY_ALG_WEBAUTHN_RS256 {
+		asAnother("an rs256 countersignature as ecdsa-p256-sha256", DaemonPresenceAlgEcdsaP256Sha256, "signed_evidence")
+		asAnother("an rs256 countersignature as webauthn-es256", DaemonPresenceAlgWebAuthnEs256, "signed_key")
+	} else {
+		asAnother("an es256 countersignature as ecdsa-p256-sha256", DaemonPresenceAlgEcdsaP256Sha256, "signed_evidence")
+	}
 
 	for _, key := range keys {
 		name := keyNames[key]
-		// webauthn-es256's challenge misses other countersigned bytes before its signature is read
+		// a WebAuthn key's challenge misses other countersigned bytes before its signature is read
 		otherBytesRefusal := "signed_signature"
-		if key.alg == bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256 {
+		if key.webAuthn() {
 			otherBytesRefusal = "signed_evidence"
 		}
 		statements := testPresenceActStatements()
@@ -1182,7 +1334,7 @@ func testPresenceVectorFile(t *testing.T) *presenceVectorFile {
 			Name: name + " an act over 65,535", Key: name, Purpose: statements[1].purpose,
 			Signed: marshal(oversized), Refusal: "signed_act",
 		})
-		if key.alg == bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256 {
+		if key.webAuthn() {
 			noUv := testGoodPresenceAssertion()
 			noUv.flags = 0x01
 			spoiled := testPresenceActStatements()
@@ -1218,7 +1370,7 @@ func testPresenceVectorFile(t *testing.T) *presenceVectorFile {
 		file.Registrations = append(file.Registrations, &presenceRegistrationVector{
 			Name: name + " no proof", Key: name, Body: bytes.Clone(good[:prefixSize]), Refusal: "presence_registration",
 		})
-		if key.alg == bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256 {
+		if key.webAuthn() {
 			noUv := testGoodPresenceAssertion()
 			noUv.flags = 0x01
 			file.Registrations = append(file.Registrations, &presenceRegistrationVector{
@@ -1230,21 +1382,24 @@ func testPresenceVectorFile(t *testing.T) *presenceVectorFile {
 	return file
 }
 
+// What stands in a vector's key name between a key and the profile its row says instead of the key's own.
+const testPresenceVectorAs = " as "
+
 // The row a vector's key name gives.
 func testPresenceVectorRow(t *testing.T, file *presenceVectorFile, name string) *bridge.KeyRow {
 	t.Helper()
-	keyName := name
-	asEcdsa := name == "webauthn-es256 as ecdsa-p256-sha256"
-	if asEcdsa {
-		keyName = "webauthn-es256"
-	}
+	keyName, asAlg, exchanged := strings.Cut(name, testPresenceVectorAs)
 	for _, key := range file.Keys {
 		if key.Name != keyName {
 			continue
 		}
-		alg := bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256
-		if key.Alg == "ecdsa-p256-sha256" || asEcdsa {
-			alg = bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256
+		algName := key.Alg
+		if exchanged {
+			algName = asAlg
+		}
+		alg, ok := daemonPresenceKeyAlg(algName)
+		if !ok {
+			t.Fatalf("%q: no profile %q", name, algName)
 		}
 		return &bridge.KeyRow{
 			KeyId:     key.KeyId,
@@ -1277,31 +1432,41 @@ func testPresenceVectorVerdict(t *testing.T, name string, refusal string, err er
 
 // The file as checked in, with what this leg computes from the same inputs beside it.
 func TestPresenceVectorsAreByteEqual(t *testing.T) {
-	encoded, err := json.MarshalIndent(testPresenceVectorFile(t), "", "\t")
-	if err != nil {
-		t.Fatal(err)
-	}
-	encoded = append(encoded, '\n')
-	if *updatePresenceVectors {
-		if err := os.WriteFile("testdata/presence/vectors.json", encoded, 0o644); err != nil {
+	for _, set := range testPresenceVectorSets(t) {
+		encoded, err := json.MarshalIndent(testPresenceVectorFile(t, set), "", "\t")
+		if err != nil {
 			t.Fatal(err)
 		}
-		return
-	}
-	if !bytes.Equal(encoded, presenceVectorsJson) {
-		t.Error("a vector moved: this leg computes other bytes than testdata/presence/vectors.json holds")
+		encoded = append(encoded, '\n')
+		if *updatePresenceVectors {
+			if err := os.WriteFile(set.path, encoded, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		if !bytes.Equal(encoded, set.encoded) {
+			t.Errorf("a vector moved: this leg computes other bytes than %s holds", set.path)
+		}
 	}
 }
 
 // Each checked-in vector gets its verdict from the bytes alone, with every refusal named.
 func TestPresenceVectorsVerify(t *testing.T) {
-	file := &presenceVectorFile{}
-	if err := json.Unmarshal(presenceVectorsJson, file); err != nil {
-		t.Fatal(err)
+	for _, set := range testPresenceVectorSets(t) {
+		testPresenceVectorsVerify(t, set)
 	}
-	if len(file.Keys) != 2 || len(file.Devices) != 1 || len(file.Decisions) == 0 || len(file.Countersignatures) == 0 ||
+}
+
+// One file's vectors.
+func testPresenceVectorsVerify(t *testing.T, set *presenceVectorSet) {
+	t.Helper()
+	file := &presenceVectorFile{}
+	if err := json.Unmarshal(set.encoded, file); err != nil {
+		t.Fatalf("%s: %v", set.path, err)
+	}
+	if len(file.Keys) != len(set.keys) || len(file.Devices) != 1 || len(file.Decisions) == 0 || len(file.Countersignatures) == 0 ||
 		len(file.Registrations) == 0 {
-		t.Fatalf("the file holds %d keys, %d devices, %d decisions, %d countersignatures, %d registrations",
+		t.Fatalf("%s holds %d keys, %d devices, %d decisions, %d countersignatures, %d registrations", set.path,
 			len(file.Keys), len(file.Devices), len(file.Decisions), len(file.Countersignatures), len(file.Registrations))
 	}
 	device := file.Devices[0]
@@ -1343,19 +1508,25 @@ func TestPresenceVectorsVerify(t *testing.T) {
 	}
 	for _, name := range []string{"", "signed_key", "presence_registration", "signed_evidence", "signed_signature", "signed_act"} {
 		if !refusalNames[name] {
-			t.Errorf("no vector of verdict %q", name)
+			t.Errorf("%s: no vector of verdict %q", set.path, name)
 		}
 	}
-	// the two keys are the two profiles, each a 65-byte point
-	algs := []string{}
+	// each file's keys are its profiles, a P-256 one a 65-byte point and an RSA one a modulus of 2,048 bits
+	algs, wantAlgs := []string{}, []string{}
+	for _, key := range set.keys {
+		wantAlgs = append(wantAlgs, testPresenceProfileName(key.alg))
+	}
 	for _, key := range file.Keys {
 		algs = append(algs, key.Alg)
-		if len(key.PublicKey) != 65 || key.PublicKey[0] != 0x04 {
+		if key.Alg == DaemonPresenceAlgWebAuthnRs256 {
+			if len(key.PublicKey) != 256 || key.PublicKey[0]&0x80 == 0 {
+				t.Errorf("%s: a modulus of %d bytes", key.Name, len(key.PublicKey))
+			}
+		} else if len(key.PublicKey) != 65 || key.PublicKey[0] != 0x04 {
 			t.Errorf("%s: public key of %d bytes", key.Name, len(key.PublicKey))
 		}
 	}
-	slices.Sort(algs)
-	if !slices.Equal(algs, []string{"ecdsa-p256-sha256", "webauthn-es256"}) {
-		t.Errorf("profiles %v", algs)
+	if !slices.Equal(algs, wantAlgs) {
+		t.Errorf("%s: profiles %v", set.path, algs)
 	}
 }

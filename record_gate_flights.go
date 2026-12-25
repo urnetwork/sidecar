@@ -16,6 +16,7 @@ import (
 	"sync"
 )
 
+// Lets callers that ask the same thing at once share one flight.
 type approvalFlights struct {
 	stateLock  sync.Mutex
 	keyFlights map[string]*approvalFlight
@@ -32,6 +33,7 @@ type approvalFlight struct {
 	err     error
 }
 
+// Starts with no flight running.
 func newApprovalFlights() *approvalFlights {
 	return &approvalFlights{keyFlights: map[string]*approvalFlight{}}
 }
@@ -48,6 +50,7 @@ func (self *approvalFlights) begin(key string, look bool) (flight *approvalFligh
 	return flight, true, nil
 }
 
+// Takes the flight off the list and wakes those who wait for it.
 func (self *approvalFlights) end(key string, flight *approvalFlight) {
 	func() {
 		self.stateLock.Lock()

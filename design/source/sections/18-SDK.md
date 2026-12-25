@@ -225,6 +225,8 @@ When the corresponding screens are ready, `HarnessRuns()` supplies offers, start
 
 **Planned program controller (CA-120).** For DESIGN-UI T13–T18 the SDK’s `Programs()` controller is to provide `List`, `Show`, `Run`, `Stop`, `Favorite`, `AddListener` and review and confirmation pairs for export, import, trust, share and schedule. This is a planned surface. Keep it out of the implemented API inventory until the SDK declares it.
 
+**A device and a sidecar for each run of a Go app (DESIGN-COMPUTE.md §58.5; being built, 2026-12-25).** Beside the app's own sidecar, the sdk makes a device and a sidecar in memory for each run, and closes both when it ends. The messages of the device's and the sidecar's remotes move to a package that links no engine, since a Go app carries small remotes made from them.
+
 **Device list (QD-1767).** Account sign-out closes Sidecar and keeps the admission. Only this device’s confirmed Sign out uses `Logout`, after the warning and offer to move the last copy in §5.6.
 
 ```go
@@ -1664,7 +1666,7 @@ cost         one narrow-row write per ephemeral page per 5 min (about 33/s for 1
              never takes it in use; no poll writes network_client (§6.16)
 ```
 
-**A Go app on ur.io (DESIGN-COMPUTE.md §58.4; not built yet, 2026-12-24).** It never runs in the key origin's Worker, which holds keys. It runs in a sandboxed frame of an opaque origin, which can reach neither the key origin's storage nor its cookies, and speaks to the page Worker over a `MessagePort`. The toolchain runs in a Worker of its own and is downloaded at first use. The key origin's own policy above stays as it is.
+**A Go app on ur.io (DESIGN-COMPUTE.md §58.4; being built, 2026-12-25).** It never runs in the key origin's Worker, which holds keys. It runs in a sandboxed frame of an opaque origin, which can reach neither the key origin's storage nor its cookies, and speaks to the page Worker over a `MessagePort`. The toolchain runs in a Worker of its own and is downloaded at first use. The key origin's own policy above stays as it is.
 
 ### 18.9 Headless and cloud agents
 

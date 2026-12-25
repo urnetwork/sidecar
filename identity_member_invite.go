@@ -83,22 +83,27 @@ type sidecarMemberInvite struct {
 	UsedBySidecarId *Id `json:"used_by_sidecar_id,omitempty"`
 }
 
+// Prints nothing of the invite, which holds a secret.
 func (self *sidecarMemberInvite) String() string {
 	return "sidecarMemberInvite{}"
 }
 
+// Keeps the invite out of %#v.
 func (self *sidecarMemberInvite) GoString() string {
 	return self.String()
 }
 
+// Zeroes the join secret.
 func (self *sidecarMemberInvite) erase() {
 	clear(self.JoinSecret)
 }
 
+// Whether the invite has expired.
 func (self *sidecarMemberInvite) ended(now time.Time) bool {
 	return self.ExpireAtMs <= now.UnixMilli()
 }
 
+// The invite as others see it, without its secret.
 func (self *sidecarMemberInvite) invite() SidecarMemberInvite {
 	role := bridge.MemberRole(self.Role)
 	return SidecarMemberInvite{
@@ -212,6 +217,7 @@ func (self *Sidecar) KeepMemberInvite(link string, email string, role bridge.Mem
 	})
 }
 
+// Stores an invite among the secrets and clears the encoded copy.
 func (self *Sidecar) putMemberInvite(secrets SidecarSecrets, invite *sidecarMemberInvite) error {
 	record, err := json.Marshal(invite)
 	if err != nil {
@@ -859,6 +865,7 @@ func (self *Sidecar) takeMemberAskTurn(ctx context.Context) (func(), error) {
 	return func() { <-self.memberAskTurn }, nil
 }
 
+// Stores the ask to join that this device made.
 func (self *Sidecar) putMemberAsk(ask *sidecarMemberAsk) error {
 	record, err := json.Marshal(ask)
 	if err != nil {
