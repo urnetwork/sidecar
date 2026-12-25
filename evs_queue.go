@@ -1217,7 +1217,8 @@ func (self *evsQueue) knownVersion(
 	return known
 }
 
-// Whether the mirror cache holds record's version of path from source, the store a queued change was read against.
+// Whether the mirror cache holds record's version of path from source's store, which a queued change was read against,
+// whichever device held it then: a store that moved whole keeps the versions this device read of it.
 func (self *evsQueue) readBaseMatchesStore(repoId, refId Id, path string, record *EvsReadRecord, source evsCacheStoreRef) bool {
 	cache := self.client.mirrorCache()
 	cache.lock.Lock()
@@ -1229,7 +1230,7 @@ func (self *evsQueue) readBaseMatchesStore(repoId, refId Id, path string, record
 	name := cache.versionName(pathKey, record.EntryVersion)
 	cached, err := cache.versionRecordWithLock(repoId, name, cache.pathPage(pathKey))
 	return err == nil && cached != nil && cached.RefId == refId.String() && cached.Path == path &&
-		cached.Version == record.EntryVersion && cached.CommitVersion == record.CommitVersion && cached.Store == source
+		cached.Version == record.EntryVersion && cached.CommitVersion == record.CommitVersion && cached.Store.sameStore(source)
 }
 
 // The size of a queued content chunk: the setting, at least one byte and within a segment's room after the chunk's

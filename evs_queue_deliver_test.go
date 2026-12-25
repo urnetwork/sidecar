@@ -1479,6 +1479,39 @@ func TestEvsQueueKeepsVerifiedReadBaseAfterInlineEviction(t *testing.T) {
 	writer.requireRead(t, path, []byte("second"))
 }
 
+// The version read of a store is the base of an offline edit after the store moved whole to another device too: without
+// it the edit would land over what a second device wrote meanwhile.
+func TestEvsQueueKeepsAReadsBaseAsItsStoreMoves(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	phone := writer.otherWriter(t, "phone")
+	const path = "moved.txt"
+	if _, err := phone.write(t, path, []byte("first")); err != nil {
+		t.Fatal(err)
+	}
+	_, first, err := evsReadOfflineTestRead(t.Context(), writer.test, writer.world.repoId, &EvsReadArgs{Path: path})
+	if err != nil || first == nil || first.Version == 0 {
+		t.Fatalf("the read before the move: %+v, %v", first, err)
+	}
+	writer.holder.holderId = evsTestId("the next holder")
+	writer.hold(t)
+	writer.holder.goAway()
+	id := writer.queue(t, path, []byte("stale edit"), 1, nil)
+	if base := writer.waitingRecord(t, id).Writes[0].IfVersion; base == nil || *base != first.Version {
+		t.Fatalf("the edit is based on %v, and version %d was read", base, first.Version)
+	}
+	if _, err := phone.write(t, path, []byte("second")); err != nil {
+		t.Fatal(err)
+	}
+	writer.holder.comeBack()
+	if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if entry := writer.entry(t, id); entry.State != EvsQueueConflict {
+		t.Fatalf("the edit of an older version: %+v", entry)
+	}
+	writer.requireRead(t, path, []byte("second"))
+}
+
 // A complete queue record, with durable content and its effect index, exists before its first segment reaches EVS.
 func requirePreparedQueueEffect(t *testing.T, client *EvsClient, effectKey string, kind EvsQueueKind) *evsQueueRecord {
 	t.Helper()
