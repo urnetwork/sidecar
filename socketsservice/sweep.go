@@ -45,8 +45,8 @@ import (
 
 // Whether an authorization log entry may take a socket verdict away: DESIGN-DETAILS 13.2.3's kind table, in one
 // function. A statement of a kind that only widens (an activation, an unsuspend, an admission or its confirmations,
-// a key's registration) or that no socket check reads (an EvsShare and the repo statements from RepoCreate through
-// AuditOptOut) cannot; a BASE, a TICK, every other statement and anything this table does not know may, so the
+// a key's registration) or that no socket check reads (an EvsShare, an ApprovalDelivery and the repo statements from
+// RepoCreate through AuditOptOut) cannot; a BASE, a TICK, every other statement and anything this table does not know may, so the
 // table errs toward sweeping. It reads the entry's kind and its statement's type alone.
 func socketEntryMayNarrow(entry *bridge.AuthEntry) bool {
 	if entry.GetKind() != bridge.AuthEntryKindStatement {
@@ -64,7 +64,8 @@ func socketEntryMayNarrow(entry *bridge.AuthEntry) bool {
 		bridge.SignedType_SIGNED_ADMISSION_CONFIRM,
 		bridge.SignedType_SIGNED_OWNER_CONFIRM,
 		bridge.SignedType_SIGNED_KEY_REGISTER,
-		bridge.SignedType_SIGNED_EVS_SHARE:
+		bridge.SignedType_SIGNED_EVS_SHARE,
+		bridge.SignedType_SIGNED_APPROVAL_DELIVERY:
 		return false
 	default:
 		return signedType < bridge.SignedType_SIGNED_REPO_CREATE || bridge.SignedType_SIGNED_AUDIT_OPT_OUT < signedType

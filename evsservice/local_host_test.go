@@ -170,6 +170,30 @@ func TestLocalEvsRunsTheTurnOnPassOnceItsPurgeIsOn(t *testing.T) {
 	}
 }
 
+// A held store's engine, given no log of its own, says what went wrong in the host's.
+func TestLocalEvsWritesToTheHostsLog(t *testing.T) {
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	fake := sidecartest.NewFakeHost(t.Context(), clock, sidecartest.NewFaultQueue(), nil, nil)
+	sidecartest.RegisterEvsTwins(fake.Redis)
+	host := fake.ServiceHost()
+	var lines []string
+	host.Log = &capturingLogger{lines: &lines}
+	var err error
+	host.Budget, err = NewLocalWriteOrder(clock, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs, err := NewLocalEvs(t.Context(), host, nil, localTestEvsDeps(host))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer evs.Close()
+	evs.log.Errorf("[evs] a fault")
+	if !slices.Equal(lines, []string{"[evs] a fault"}) {
+		t.Fatalf("the host's log holds %q", lines)
+	}
+}
+
 // The person who holds a store turns its purge on while it is open, and the pass that deletes what observing kept runs
 // at once, not at the store's next open.
 func TestLocalEvsRunsTheTurnOnPassAsItsPurgeTurnsOn(t *testing.T) {
@@ -414,6 +438,59 @@ func TestLocalEvsTurnOnPassWaitsForAnUnsureClock(t *testing.T) {
 	}
 	if waiting := waits(); len(watched.errs) != 4 || errors.Join(watched.errs...) != nil || len(waiting) != 0 {
 		t.Fatalf("the repo's pass on a sure clock returned %v and left %+v", watched.errs, waiting)
+	}
+}
+
+// A store at home that starts again while a version replaced just now waits for its readers has lost the pass queued for
+// it, and its purge's queue. The pass of its next open leaves that version too, and has one queued again.
+func TestLocalEvsPassesAgainAfterARestartInsideTheReadersAllowance(t *testing.T) {
+	fixture := newEvacuateFixture(t, nil)
+	ref := newRecomputeRef(fixture)
+	host := installFixtureLocalWriteOrder(t, fixture.pushFixture)
+	fixture.engine.Close()
+	fixture.writeRepo(fixture.fullRepo(protocol.EvsRepoState_EVS_REPO_ACTIVE, sidecar.EvsRepoFormat2))
+	gates := sidecar.DefaultStorageGatesSettings()
+	gates.Format2Purge = sidecar.Format2On
+	host.Gates = sidecar.NewStorageGates(fixture.check.networkId, gates)
+	settings := LocalEvsSettings(sidecar.DefaultStorageMemorySettings().MemoryByteCount)
+	x := checkTestPath("x")
+	s1, s2 := fixture.recomputeSegment("s1", 300), fixture.recomputeSegment("s2", 300)
+	ref.push(func(plan *sidecar.EvsPushPlan) []*sidecar.EvsPlannedChange {
+		return []*sidecar.EvsPlannedChange{{TokenPath: x, EntryVersion: recomputeTestEntry(t, plan, 1, true, nil, 0, recomputeTestKind5(s1))}}
+	}, nil)
+	version := ref.push(func(plan *sidecar.EvsPushPlan) []*sidecar.EvsPlannedChange {
+		return []*sidecar.EvsPlannedChange{{TokenPath: x, BaseEntryVersion: 1, EntryVersion: recomputeTestEntry(t, plan, 2, true, &ref.pushIds[0], 1, recomputeTestKind5(s2))}}
+	}, &protocol.EvsPurgeList{Candidates: []*protocol.EvsPurgeCandidate{{TokenPath: x.Components(), ReplacedVersion: 1, SegmentIds: [][]byte{s1}}}})
+	readableUntil := collectedFrom(ref.places[version-1], settings.Engine.ReadCollectedAfter)
+	var tasks *sidecartest.FakeTasks
+	var opened *LocalEvs
+	for range 2 {
+		if opened != nil {
+			opened.Close()
+		}
+		// a holder's queue is in memory, so each open has a new one
+		tasks = sidecartest.NewFakeTasks(fixture.clock, sidecartest.NewFaultQueue(), nil)
+		host.Tasks = tasks
+		var err error
+		if opened, err = NewLocalEvs(fixture.ctx, host, settings, localTestEvsDeps(host)); err != nil {
+			t.Fatal(err)
+		}
+		defer opened.Close()
+		fixture.clock.Advance(time.Second)
+		if _, err := tasks.RunDue(fixture.ctx); err != nil {
+			t.Fatal(err)
+		}
+		waiting := slices.DeleteFunc(tasks.Pending(), func(request *sidecar.TaskRequest) bool { return request.Name != EvsSweepTaskName })
+		if !fixture.recomputeStored(s1) || len(waiting) != 1 || !waiting[0].RunAt.Equal(readableUntil) {
+			t.Fatalf("the pass at the open: the version just replaced stored %t, and %+v waits, not one pass at %s", fixture.recomputeStored(s1), waiting, readableUntil)
+		}
+	}
+	fixture.clock.Advance(readableUntil.Sub(fixture.clock.Now()))
+	if _, err := tasks.RunDue(fixture.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if fixture.recomputeStored(s1) || !fixture.recomputeStored(s2) {
+		t.Fatalf("after the readers' allowance: the replaced version stored %t, the newest %t", fixture.recomputeStored(s1), fixture.recomputeStored(s2))
 	}
 }
 

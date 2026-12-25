@@ -445,9 +445,17 @@ type EvsSettings struct {
 	// walked, which judge a head a raise passed (evs_pin_store.go's header): 1,024, at most about 64 KiB a ref and
 	// none once no read is in flight, the oldest out first, past which such a head is read again.
 	PinChainCount int
+	// How many statements' signatures a client keeps as found good, so that a walk that meets one again computes none
+	// (evs_verified_signatures.go): 8,192, at most about 2 MiB, the pushes of a few busy repos. Non-positive keeps none.
+	VerifiedSignatureCount int
 	// What evs may serve of a repo's import, its refs with it (evs_imported.go), in bytes: 1 MiB, some 18,000 refs, which
 	// is also the most a driver signs for.
 	ImportedMaxByteCount int64
+	// How long one ask for a repo's import may take, its retries with it, before the head it was to explain is judged with
+	// no import (evs_imported.go's unanswered row): 30 s, or half of what its caller has left where that is less.
+	ImportAskTimeout time.Duration
+	// How long after an ask that had no answer a read asks again: 10 s.
+	ImportAskAgainInterval time.Duration
 	// How long after a try that did not send every ERASE an import predates a read of the repo tries again
 	// (evs_erase_kept.go): 1 min.
 	ImportedAgainInterval time.Duration
@@ -732,7 +740,10 @@ func DefaultEvsSettings() *EvsSettings {
 		ReadStaleRetryCount:            4,
 		SearchNoteMaxCount:             256,
 		PinChainCount:                  1024,
+		VerifiedSignatureCount:         8192,
 		ImportedMaxByteCount:           1024 * 1024,
+		ImportAskTimeout:               30 * time.Second,
+		ImportAskAgainInterval:         10 * time.Second,
 		ImportedAgainInterval:          time.Minute,
 		AuthPinWaitTimeout:             DefaultConfigClientSettings().FollowTimeout,
 		LfsPointerMaxByteCount:         1024,

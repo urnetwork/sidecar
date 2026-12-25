@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -88,9 +89,15 @@ func (self *evsTestHold) ServeHTTP(writer http.ResponseWriter, request *http.Req
 	writer.Write(answer.Body.Bytes())
 }
 
-// A head read, POST .../read.
+// A head read, POST .../read, and not the ask for a repo's import that goes to the same path. The body is left to read.
 func evsTestIsRead(request *http.Request) bool {
-	return request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/read")
+	if request.Method != http.MethodPost || !strings.HasSuffix(request.URL.Path, "/read") {
+		return false
+	}
+	body, err := io.ReadAll(request.Body)
+	request.Body = io.NopCloser(bytes.NewReader(body))
+	read := &protocol.EvsReadRequest{}
+	return err == nil && (proto.Unmarshal(body, read) != nil || !read.GetImported())
 }
 
 // A push, POST .../push.

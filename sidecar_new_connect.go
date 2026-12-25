@@ -504,6 +504,12 @@ func (self *sidecarConnectLeg) startGeneration(generation *sidecarGeneration) (s
 		Admissions: sidecarSubprotocolAdmissions{sidecar: self.sidecar},
 		// D-PROTO-25's restricted sessions, on for Community only (Sidecar.SetRestrictedSessions)
 		RestrictedSessions: self.sidecar.RestrictedSessions,
+		// what shows an away holder of the store back (§9.9)
+		PeerHeard: func(peer *SubprotocolPeerIdentity, answer bool) {
+			if storagePeerHeard != nil {
+				storagePeerHeard(self.sidecar, peer.SidecarId, answer)
+			}
+		},
 	})
 	if err != nil {
 		api.Close()

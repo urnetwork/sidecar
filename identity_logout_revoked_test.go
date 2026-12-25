@@ -3,7 +3,9 @@
 package sidecar
 
 import (
+	"bytes"
 	"errors"
+	"net/http"
 	"testing"
 )
 
@@ -87,5 +89,62 @@ func TestLogoutWipesADeviceTheLogHoldsRemoved(t *testing.T) {
 		if files := networkFiles(t, world.backend, identity.NetworkId); len(files) != 0 || world.sidecar.currentIdentity() != nil {
 			t.Errorf("%s: the logout left %d network files", c.name, len(files))
 		}
+	}
+}
+
+// On Community api reads no log, so an entry that removes a device ends no client there: only the signed removal does. A
+// 401 for the device's token says that this one landed where api refuses the token's refresh as well. A token that
+// stands, refused by one host of api's alone, keeps everything, and the next logout's signed removal ends the client.
+func TestLogoutOnCommunityWipesOnlyAClientApiEnded(t *testing.T) {
+	for _, landed := range []bool{true, false} {
+		world := newTestEnrollWorld(t)
+		if err := world.enroll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		awaitTestRunningGeneration(world.sidecar, 1)
+		<-world.sidecar.runningGeneration().pendingDone
+		identity := world.sidecar.currentIdentity()
+		world.installAuthority(t, testAdmissionRow(identity.SidecarId, 0))
+		islandPairTestIslandMode(t, world.sidecar)
+		func() {
+			world.api.stateLock.Lock()
+			defer world.api.stateLock.Unlock()
+			world.api.refreshes = true
+			if landed {
+				world.api.signedRemovalLost = true
+			} else {
+				world.api.removeRefusal = &testApiRefusal{status: http.StatusUnauthorized, code: "unauthorized"}
+			}
+		}()
+		err := world.sidecar.Logout(t.Context())
+		if !landed {
+			if !sidecarBearerRefused(err) || world.sidecar.currentIdentity() == nil || len(networkFiles(t, world.backend, identity.NetworkId)) == 0 {
+				t.Fatalf("a device whose client api never ended signed out: %v", err)
+			}
+			if removes, err := world.sidecar.pendingRemoves(); err != nil || len(removes) != 1 {
+				t.Fatalf("%d signed removals kept: %v", len(removes), err)
+			}
+			world.installAuthority(t, testAdmissionRow(identity.SidecarId, 12))
+			func() {
+				world.api.stateLock.Lock()
+				defer world.api.stateLock.Unlock()
+				world.api.removeRefusal = nil
+			}()
+			err = world.sidecar.Logout(t.Context())
+		}
+		if err != nil {
+			t.Fatalf("landed %t: %v", landed, err)
+		}
+		if files := networkFiles(t, world.backend, identity.NetworkId); len(files) != 0 || world.sidecar.currentIdentity() != nil {
+			t.Errorf("landed %t: the logout left %d network files", landed, len(files))
+		}
+		func() {
+			world.api.stateLock.Lock()
+			defer world.api.stateLock.Unlock()
+			if len(world.api.signedRemovals) != 1 || len(world.api.removed) != 0 ||
+				!bytes.Equal(removeTestRevoke(t, world.api.signedRemovals[0]).GetSidecarId(), identity.SidecarId.Bytes()) {
+				t.Errorf("landed %t: %d signed removals, removed by id %v", landed, len(world.api.signedRemovals), world.api.removed)
+			}
+		}()
 	}
 }

@@ -157,6 +157,44 @@ func TestThreadEndCheckAnswerKeepsItsReview(t *testing.T) {
 	}
 }
 
+// §49.6, §49.12. A run whose delivery failed its review once and passed the next has used both checks. The answer to the end
+// check's follow-up changes nothing, so the run ends on that delivery, and says that nobody reviewed its last answer.
+func TestThreadEndCheckAnswerWithNoCheckLeft(t *testing.T) {
+	const fail = `{"pass":false,"severity":"major","criteria":["Fixed?"],"reasons":[{"criterion":"Fixed?","finding":"It is not.","evidence":"the answer"}]}`
+	world := newHarnessThreadTestWorld(t, false)
+	t.Cleanup(func() { world.world.clock.Advance(time.Second) })
+	native := world.agent.(*harnessAgent)
+	selection, err := native.harness.modelEntry(t.Context(), native.currentModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown := []string{}
+	native.harness.turnHooks = append(native.harness.turnHooks, testTurnStartHook(func(agent *harnessAgent) {
+		if agent.reviewer == nil {
+			agent.reviewer = &harnessDeliveryReviewer{agent: agent, model: selection, budget: &harnessReviewBudget{},
+				dispatch: testReviewDispatch(&shown, fail, `{"pass":true,"severity":"none","criteria":["Fixed?"],"reasons":[]}`)}
+			agent.reviewer.task.Task.Request = "Fix the cache."
+		}
+	}))
+	world.router.script(harnessTextCall("I looked at the cache."), harnessTextCall("I fixed the cache on branch fix-cache."), harnessTextCall("I leave the push to you."))
+	log := harnessCollect(t, world.agent)
+	if err := world.agent.Prompt(t.Context(), "Fix the cache.", nil); err != nil {
+		t.Fatal(err)
+	}
+	events, stop, failure := log.until(t, HarnessEventAgentSettled), "", ""
+	stop = harnessStopReason(events[len(events)-1])
+	events[len(events)-1].Decode("errorMessage", &failure)
+	if err := world.agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if calls := len(world.router.made()); calls != 3 || len(shown) != 2 || stop != HarnessStopEnded || failure != "" {
+		t.Fatalf("%d model calls, %d checks, and the run ended with %s, %q", calls, len(shown), stop, failure)
+	}
+	if detail := native.lastCheck.detail; !strings.HasSuffix(detail, harnessReviewAnswerSpent) {
+		t.Fatalf("the run says %q", detail)
+	}
+}
+
 // A strong run gets one reminder before the harness files any remaining work.
 func TestThreadEndCheckStrongSendsOneFollowUpThenFilesTheRest(t *testing.T) {
 	world := newHarnessThreadTestWorld(t, false)

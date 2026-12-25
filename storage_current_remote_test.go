@@ -1502,6 +1502,151 @@ func TestStorageCurrentRemoteHolderOfflineInEveryClient(t *testing.T) {
 	}
 }
 
+// A device back on the network reaches its holder again at once, however far off the next redial had grown while the device
+// was away, and within a second of a holder that comes back just after it.
+func TestStorageCurrentRemoteDeviceReconnected(t *testing.T) {
+	world := newEvsTestWorld(t)
+	world.push(&evsTestChange{path: "a.txt", content: []byte("1")})
+	holder := newStorageCurrentRemoteTestHolder(t, world)
+	clock := newTestArmedClock()
+	device := newStorageCurrentRemoteTestDevice(t, holder, clock)
+	states := storageCurrentRemoteTestStates(device)
+	reader := world.reader(t, evsTestId("reader"))
+	handle := storageCurrentRemoteTestUse(t, reader, device)
+	generation := &sidecarGeneration{sidecar: device, ctx: t.Context(), core: sidecarCoreSync{requests: NewMonitorValue(sidecarCoreRequest{})}}
+	read := func() error {
+		_, err := reader.client.Repo(world.repoId).ReadHead(t.Context(), &EvsReadArgs{Path: "a.txt", Fresh: true, NoWait: true}, &bytes.Buffer{})
+		return err
+	}
+	if err := read(); err != nil {
+		t.Fatal(err)
+	}
+	storageCurrentRemoteTestAwaitReachable(t, states, true)
+	holder.dialCount()
+	generation.connectionChanged(true)
+	if dials := holder.dialCount(); dials != 0 {
+		t.Fatalf("%d dials of a holder that answers", dials)
+	}
+
+	for _, holderFirst := range []bool{true, false} {
+		holder.goAway()
+		storageCurrentRemoteTestCloseIdle(handle)
+		// past the wait of the round before
+		clock.advance(time.Hour)
+		clock.flushArmed()
+		if err := read(); !errors.Is(err, ErrEvsHolderOffline) {
+			t.Fatalf("a read while the device is offline: %v", err)
+		}
+		storageCurrentRemoteTestAwaitReachable(t, states, false)
+		generation.connectionChanged(false)
+		clock.awaitArmed(t, 30*time.Second)
+		clock.advance(30 * time.Second)
+		clock.awaitArmed(t, time.Minute)
+		if holderFirst {
+			holder.comeBack()
+			generation.connectionChanged(true)
+		} else {
+			generation.connectionChanged(true)
+			clock.awaitArmed(t, time.Second)
+			holder.comeBack()
+			clock.advance(time.Second)
+		}
+		storageCurrentRemoteTestAwaitReachable(t, states, true)
+		if err := read(); err != nil {
+			t.Fatalf("a read once the device is back: %v", err)
+		}
+	}
+}
+
+// The word of a holder that was away for hours reaches its store at once, and where the store opens a moment after it, within
+// a second. No other device's word does, nor that of the device that held the store before.
+func TestStorageCurrentRemoteHolderSpeaks(t *testing.T) {
+	world := newEvsTestWorld(t)
+	world.push(&evsTestChange{path: "a.txt", content: []byte("1")})
+	holder := newStorageCurrentRemoteTestHolder(t, world)
+	clock := newTestArmedClock()
+	device := newStorageCurrentRemoteTestDevice(t, holder, clock)
+	states := storageCurrentRemoteTestStates(device)
+	reader := world.reader(t, evsTestId("reader"))
+	handle := storageCurrentRemoteTestUse(t, reader, device)
+	read := func() error {
+		_, err := reader.client.Repo(world.repoId).ReadHead(t.Context(), &EvsReadArgs{Path: "a.txt", Fresh: true, NoWait: true}, &bytes.Buffer{})
+		return err
+	}
+	if err := read(); err != nil {
+		t.Fatal(err)
+	}
+	storageCurrentRemoteTestAwaitReachable(t, states, true)
+	// speaks as sidecarId, which must bring no dial
+	ignored := func(what string, sidecarId Id) {
+		t.Helper()
+		link := device.storageRemoteInUse().link
+		heardAt := func() time.Time {
+			link.stateLock.Lock()
+			defer link.stateLock.Unlock()
+			return link.heardAt
+		}
+		before := heardAt()
+		storagePeerHeard(device, sidecarId, false)
+		if after := heardAt(); !after.Equal(before) {
+			t.Fatalf("%s's word brought a dial", what)
+		}
+	}
+	for _, storeFirst := range []bool{true, false} {
+		holder.goAway()
+		storageCurrentRemoteTestCloseIdle(handle)
+		clock.flushArmed()
+		if err := read(); !errors.Is(err, ErrEvsHolderOffline) {
+			t.Fatalf("a read while the holder is away: %v", err)
+		}
+		storageCurrentRemoteTestAwaitReachable(t, states, false)
+		for _, wait := range []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 4 * time.Minute, 8 * time.Minute} {
+			clock.awaitArmed(t, wait)
+			clock.advance(wait)
+		}
+		clock.awaitArmed(t, 10*time.Minute)
+		if storeFirst {
+			holder.comeBack()
+		}
+		ignored("another device", evsTestId("another device"))
+		storagePeerHeard(device, holder.holderId, false)
+		if !storeFirst {
+			clock.awaitArmed(t, time.Second)
+			holder.comeBack()
+			clock.advance(time.Second)
+		}
+		storageCurrentRemoteTestAwaitReachable(t, states, true)
+		if err := read(); err != nil {
+			t.Fatalf("a read once the holder is back: %v", err)
+		}
+	}
+
+	// the store moves to another device, which is away: the one that held it speaks for nothing now
+	next := newStorageCurrentRemoteTestHolder(t, world)
+	next.holderId = evsTestId("next store indexer")
+	next.genesis = holder.genesis
+	device.setStorageRemoteDial(func(checked *StorageHolder) StorageHolderDial {
+		if checked.SidecarId == next.holderId {
+			return next.remoteDial(checked)
+		}
+		return holder.remoteDial(checked)
+	})
+	storageCurrentTestDesignate(device, next.holderId, "next desk")
+	if _, err := device.completeStoreJoin(next.genesis, &next.holderId); err != nil {
+		t.Fatal(err)
+	}
+	next.goAway()
+	handle = storageCurrentRemoteTestUse(t, reader, device)
+	if err := read(); !errors.Is(err, ErrEvsHolderOffline) {
+		t.Fatalf("a read while the next holder is away: %v", err)
+	}
+	storageCurrentRemoteTestAwaitReachable(t, states, false)
+	ignored("the device that held the store before", holder.holderId)
+	next.comeBack()
+	storagePeerHeard(device, next.holderId, false)
+	storageCurrentRemoteTestAwaitReachable(t, states, true)
+}
+
 // A holder that is switched off ends none of its streams: a request on one that was open ends by the keepalive, and says
 // the holder is offline, as a dial of it does. Where the holder is back, one that only reads goes again on a new stream
 // and is answered (HOME-7), and one that changes something keeps its own error, since the holder may have taken it.

@@ -15,6 +15,7 @@ import (
 	"maps"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -44,9 +45,11 @@ type harnessDelivery struct {
 	passed   map[string]bool
 	outputs  map[string][sha256.Size]byte
 	// The first pass's own outputs, and whether the later item in hand changed one of them.
-	first     map[string]bool
-	replaced  bool
-	protected map[string][sha256.Size]byte
+	first    map[string]bool
+	replaced bool
+	// The turns in hand made the first pass, so their own delivery is the one that shows it, whoever wrote it.
+	firstInHand bool
+	protected   map[string][sha256.Size]byte
 	// The daemon restarted, and what the run's start pinned did not read back (harness_deadline_pins.go).
 	unread     bool
 	checkpoint string
@@ -89,7 +92,21 @@ type harnessGradedPass struct {
 type harnessCheckedFiles struct {
 	Commit string            `json:"commit,omitempty"`
 	Branch string            `json:"branch"`
-	Files  map[string][]byte `json:"files"`
+	Files  map[string][]byte `json:"files,omitempty"`
+	// Where there are more than CheckedFileCount files: a line for each with its size and its quoted name, and in the same
+	// order their bytes, one file after the other.
+	Names string `json:"names,omitempty"`
+	Bytes []byte `json:"bytes,omitempty"`
+}
+
+// Holds the files as two texts, however many they are.
+func (self *harnessCheckedFiles) pack() {
+	names := &strings.Builder{}
+	for _, name := range slices.Sorted(maps.Keys(self.Files)) {
+		fmt.Fprintf(names, "%d %s\n", len(self.Files[name]), strconv.Quote(name))
+		self.Bytes = append(self.Bytes, self.Files[name]...)
+	}
+	self.Files, self.Names = nil, names.String()
 }
 
 // Only the Harness can emit evidence of a checkpoint or change its deadline.
@@ -289,6 +306,9 @@ func (self *harnessAgent) checkpointOutputs(ctx context.Context, branch string, 
 
 // Keep one set of checked outputs, and return its entry's id.
 func (self *harnessAgent) journalOutputs(ctx context.Context, outputs harnessCheckedFiles) (string, error) {
+	if self.harness.settings.Deadline.CheckedFileCount < len(outputs.Files) {
+		outputs.pack()
+	}
 	data, err := json.Marshal(outputs)
 	if err != nil {
 		return "", err
@@ -368,7 +388,7 @@ func (self *harnessAgent) checkFirstPass(ctx context.Context, report string) err
 	if d.checkout != nil {
 		d.checkout.parent, d.checkout.first = d.checkout.candidate, d.checkout.candidate
 	}
-	d.first = map[string]bool{}
+	d.first, d.firstInHand = map[string]bool{}, true
 	for name, data := range files {
 		d.outputs[name] = sha256.Sum256(data)
 		d.first[name] = true
@@ -734,8 +754,8 @@ func (self *harnessAgent) keepLater(files map[string][]byte) error {
 }
 
 // Counts among the first pass's own files those that the prompt in hand didn't write: what the prompts before it did, and
-// what a step's child made with its own tools. The delivery of these turns shows its reviewer none of them, so an item
-// that changes one is reviewed as it is kept (§49.6).
+// what a step's child made with its own tools. The delivery that makes the pass shows them to its reviewer (§49.5), and an
+// item that changes one after it is reviewed as it is kept (§49.6).
 func (self *harnessAgent) holdFirstPass(steps []AgentWorkStep) {
 	d := &self.delivery
 	names := slices.Collect(maps.Keys(d.earlier))
@@ -750,9 +770,6 @@ func (self *harnessAgent) holdFirstPass(steps []AgentWorkStep) {
 		}
 		if _, held, err := self.workspace.ReadFile(name, self.workspace.CapByteCount()); err == nil && !d.first[held] {
 			d.first[held] = true
-			if self.reviewer != nil {
-				self.reviewer.follows = true
-			}
 		}
 	}
 }

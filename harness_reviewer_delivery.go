@@ -6,8 +6,10 @@ package sidecar
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"slices"
 	"strings"
@@ -391,16 +393,77 @@ func (self *harnessAgent) resumeDeliveryReview(ctx context.Context) error {
 // Read from the owning turn only. A parked call may independently check
 // the immutable snapshot it kept without reading the active turn's map.
 func (self *harnessDeliveryReviewer) sameFiles(ctx context.Context) bool {
-	names := self.agent.amplifier.files
+	names, _ := self.deliveredNames()
 	if len(names) != len(self.files) {
 		return false
 	}
-	for name := range names {
+	for _, name := range names {
 		if _, ok := self.files[name]; !ok {
 			return false
 		}
 	}
 	return self.files.matches(self.agent.checkingWorkspace()) && self.agent.holdsReviewTree(ctx, self.tree)
+}
+
+// The files the turns in hand deliver, by name in order: those they wrote, and those of the first pass where they made it or
+// change it by a later item, which a prompt before them or a step's child wrote (§49.5). Of these last, one that is gone is
+// left out, and unshown names one that is no text.
+func (self *harnessDeliveryReviewer) deliveredNames() (names []string, unshown []string) {
+	agent, d := self.agent, &self.agent.delivery
+	names = slices.Collect(maps.Keys(agent.amplifier.files))
+	if workspace := agent.checkingWorkspace(); workspace != nil && (d.firstInHand || d.laterActive != 0) {
+		for name := range d.first {
+			if agent.amplifier.files[name] {
+				continue
+			}
+			data, _, err := workspace.ReadFile(name, workspace.CapByteCount())
+			switch {
+			case err == nil && utf8.Valid(data):
+				names = append(names, name)
+			case !errors.Is(err, fs.ErrNotExist):
+				unshown = append(unshown, name)
+			}
+		}
+	}
+	slices.Sort(names)
+	slices.Sort(unshown)
+	return names, unshown
+}
+
+// Whether the delivery that the last verdict passed still stands: each file as it was judged, or as a later item the run
+// kept since left it, with none beside them, and in an enclave its checkout.
+func (self *harnessDeliveryReviewer) stands(ctx context.Context) bool {
+	agent := self.agent
+	workspace := agent.checkingWorkspace()
+	if self.last == nil || !self.last.Verdict.Pass || workspace == nil {
+		return false
+	}
+	names := map[string]bool{}
+	for name := range self.files {
+		names[name] = true
+	}
+	maps.Copy(names, agent.amplifier.files)
+	for name := range names {
+		data, _, err := workspace.ReadFile(name, workspace.CapByteCount())
+		if err != nil {
+			return false
+		}
+		digest := sha256.Sum256(data)
+		judged, shown := self.files[name]
+		kept, delivered := agent.delivery.outputs[name]
+		if !(shown && digest == judged) && !(delivered && digest == kept) {
+			return false
+		}
+	}
+	if agent.profile == HarnessProfileEnclave && self.tree == "" {
+		// no tree tells what a command changed there
+		for command := range agent.amplifier.commands {
+			if !self.commands[command] {
+				return false
+			}
+		}
+	}
+	return agent.holdsReviewTree(ctx, self.tree)
 }
 
 // The result and its evidence (§49.5). Deterministic checks record which
@@ -411,6 +474,10 @@ func (self *harnessDeliveryReviewer) input(ctx context.Context, answer string, p
 	input := self.task
 	input.Result.Answer = answer
 	guard := &self.agent.amplifier
+	if d := &self.agent.delivery; d.firstInHand && d.laterActive == 0 && d.asked != "" {
+		// the turns of a wake may be the ones that deliver what the person asked
+		input.Task.Request = d.asked
+	}
 	changes, err := self.checkoutChanges(ctx)
 	if err != nil {
 		return harnessReviewInput{}, ErrHarnessReviewUnavailable
@@ -423,11 +490,10 @@ func (self *harnessDeliveryReviewer) input(ctx context.Context, answer string, p
 		input.tree, input.Evidence.Diff, omitted = changes.tree, changes.diff, changes.omitted
 		input.Result.Files = changes.files
 	}
-	names := make([]string, 0, len(guard.files))
-	for name := range guard.files {
-		names = append(names, name)
+	names, unshown := self.deliveredNames()
+	if changes == nil {
+		omitted = append(omitted, unshown...)
 	}
-	slices.Sort(names)
 	workspace := self.agent.checkingWorkspace()
 	for _, name := range names {
 		if workspace == nil {
@@ -486,6 +552,16 @@ func (self *harnessDeliveryReviewer) delivery(ctx context.Context, answer string
 	if ctx.Err() != nil {
 		return false, agent.aborted()
 	}
+	if errors.Is(err, errHarnessReviewSpent) && len(previews) == 0 && self.stands(ctx) {
+		// The turns after the one that passed, as the end check's or a job's, wrote only an answer. No third check may judge
+		// it (§49.12), so the run ends on the delivery that passed and says so.
+		if detail := strings.TrimSuffix(guard.checks.detail, "."); detail != "" {
+			guard.checks.detail = detail + ". " + harnessReviewAnswerSpent
+		} else {
+			guard.checks.detail = harnessReviewAnswerSpent
+		}
+		return false, nil
+	}
 	if err != nil {
 		return false, &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: err.Error()}
 	}
@@ -497,6 +573,13 @@ func (self *harnessDeliveryReviewer) delivery(ctx context.Context, answer string
 	}
 	return self.retry(ctx, review, messages)
 }
+
+// Both checks held for the run are used, and what it did since is not reviewed (§49.12). The person reads this as why the
+// run ended.
+var errHarnessReviewSpent = errors.New("No check was left to review what the run did last.")
+
+// What a run says whose answer came after its last check, over a delivery that passed.
+const harnessReviewAnswerSpent = "No check was left to review its last answer. The delivery that passed stands."
 
 // What a later item came to that changed the first pass's own work and has no
 // pass of the reviewer's.
@@ -523,18 +606,10 @@ func (self *harnessAgent) reviewLater(ctx context.Context, checks harnessOutcome
 		return harnessLaterReviewSpent
 	}
 	guard := &self.amplifier
-	files, before := guard.files, guard.checks
-	defer func() { guard.files, guard.checks = files, before }()
-	guard.files, guard.checks = map[string]bool{}, checks
-	maps.Copy(guard.files, files)
-	// the result is the first pass's files with the item's, less what the item removed
-	if workspace := self.checkingWorkspace(); workspace != nil {
-		for name := range self.delivery.first {
-			if _, _, err := workspace.ReadFile(name, workspace.CapByteCount()); err == nil {
-				guard.files[name] = true
-			}
-		}
-	}
+	before := guard.checks
+	defer func() { guard.checks = before }()
+	// the result is the first pass's files with the item's, less what the item removed (deliveredNames)
+	guard.checks = checks
 	last, fingerprint, reviewed, tree := reviewer.last, reviewer.fingerprint, reviewer.files, reviewer.tree
 	review, err := reviewer.later(ctx)
 	if err != nil {

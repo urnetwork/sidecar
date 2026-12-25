@@ -68,6 +68,11 @@ func (self *cloudWorldVault) FormerConfigWriter(sidecarId sidecar.Id, memberId s
 	return false
 }
 
+// See MemberHarnessConfigAuthority: no device of this world is ever removed.
+func (self *cloudWorldVault) Removed(sidecarId sidecar.Id) bool {
+	return false
+}
+
 // See MemberHarnessConfigAuthority.
 func (self *cloudWorldVault) ApprovalCapable(sidecarId sidecar.Id) bool {
 	return sidecarId == self.writerId

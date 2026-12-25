@@ -169,7 +169,7 @@ func TestEvsVersioningForRefusesNoSettingAndKeepsWhatItCannotRead(t *testing.T) 
 // Format2Admitted reads core's gates through the composition's source: false with none, true only while the gates
 // list format2, and false at once while the client reaches a held store, whose holder keeps format 2 off.
 func TestEvsFormat2AdmittedReadsCoresGates(t *testing.T) {
-	client := &EvsClient{http: &evsHttp{baseUrl: "https://evs.example"}}
+	client := &EvsClient{http: &evsHttp{baseUrl: "https://evs.example"}, pins: &EvsPinStore{}}
 	if client.Format2Admitted() {
 		t.Error("admitted with no source")
 	}

@@ -272,7 +272,7 @@ func TestHarnessMailWindowHidesAValueAcrossItsEnd(t *testing.T) {
 	call.run = agent.run
 	read := testHarnessMailRead(t, mustHarnessMail(t)(mail.tools.Read(harnessCallContext(t.Context(), call), run.env,
 		fmt.Appendf(nil, `{"id":%q,"max_chars":%d}`, id, cut))))
-	if part := testRgPartOf(read.Text, testScrubCutHidden); part != "" || !strings.HasSuffix(read.Text, " [REDACT") {
+	if part := testRgPartOf(read.Text, testScrubCutHidden); part != "" || !strings.HasSuffix(read.Text, " [REDACTE") {
 		t.Fatalf("the window ends %q and shows %q of the value", read.Text[max(0, len(read.Text)-20):], part)
 	}
 }

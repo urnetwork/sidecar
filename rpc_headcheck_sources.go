@@ -75,8 +75,8 @@ type HeadCheckAuthSource interface {
 	// A_version as the log keeps it (§7.9's retain row), and false for a position it does not keep:
 	// before its retention point, or past its pin.
 	ChainAt(version uint64) ([]byte, bool)
-	// The Signed RecoveryVetoes pending or recently activated in this device's view (§7.9), at most
-	// HeadCheckMaxVetoCount, which its HeadCheck carries.
+	// The Signed RecoveryVetoes pending or recently activated in this device's view (§7.9), in a stable
+	// order, so the transport rotates through them (§6.4).
 	Vetoes() [][]byte
 	// Fetches the entries after this device's pin from api, through.Version at least, and applies them
 	// as §7.9's apply row does. On Community api is the current store's holder: the entries come

@@ -339,6 +339,10 @@ func (self *GkmGroupClient) hintedReformOf(ctx context.Context, repoId Id, group
 		return Id{}, false
 	}
 	form, err := gkmParseGroupForm(state, repoId, newest)
+	if errors.Is(err, ErrGkmMovedFormUnvouched) {
+		// following it judges who vouches for it
+		err = nil
+	}
 	if err != nil || form.previousGroupId == (Id{}) {
 		if self.log.V(1).Enabled() {
 			self.log.Infof("[gkm]%s the newest GroupForm names a hinted group and re-forms none that verifies: %v", repoId, err)
