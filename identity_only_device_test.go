@@ -17,6 +17,7 @@ func TestOnlyDeviceFollowsTheLog(t *testing.T) {
 		networkId:      &net.networkId,
 		identity:       &SidecarIdentity{SidecarId: net.owner.sidecarId, NetworkId: net.networkId},
 		lifecycle:      sidecarLifecycle{state: SidecarStateOnline, generation: 1},
+		clock:          newTestClock(),
 		log:            NewNoopLogger(),
 		eventCallbacks: NewCallbackList[func(sidecarQueuedEvent)](),
 	}
