@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"testing"
@@ -331,7 +332,8 @@ func TestAHoldBeginsAnewForARoleThatEnds(t *testing.T) {
 			Header: net.header(), Owners: [][]byte{net.ownerMemberId.Bytes()}, Admins: admins,
 		})
 	}
-	adminSet(firstId.Bytes(), secondId.Bytes())
+	// the second admin comes as the first goes: with three Owners and Admins a change of them takes two signatures
+	adminSet(firstId.Bytes())
 	repoId := testConsentRowsRepo(net, net.owner, "a Team record moved in", protocol.RepoKind_REPO_KIND_TEAM_RECORD)
 	store := &testMovedAgainStore{repoId: repoId, signerId: first.sidecarId, state: net.log.State, signErr: errTestMovedAgainAway}
 	client := store.client(net.owner.sidecarId)
@@ -607,11 +609,18 @@ func TestAKeyServerThatIsAwayIsAskedOnceInAPass(t *testing.T) {
 	keys := &testMovedKeysAway{}
 	client.args = &EvsClientArgs{Gkm: keys}
 	net.revokeLost(net.owner, phone.sidecarId)
-	state := net.log.State()
-	for range 2 {
+	repoIds := slices.SortedFunc(maps.Keys(stores.signerIds), Id.Cmp)
+	for pass := range 2 {
+		state := net.log.State()
 		_, err := client.signMovedAgainPass(t.Context(), state, net.owner.sidecarId, time.UnixMilli(state.TimeMs()), false)
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("a pass whose keys nobody answered for: %v", err)
+		}
+		if pass == 0 {
+			// a signing makes its device an admin of the repo in the log, which the next pass reads
+			for _, repoId := range repoIds {
+				net.repoAdmin(net.owner, repoId, net.owner.sidecarId, protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD)
+			}
 		}
 	}
 	lookedIds, signedIds := stores.take()
