@@ -28,6 +28,8 @@ type testIsland struct {
 	instance  *sidecartest.TestInstance
 	running   *sidecar.Sidecar
 	replica   *sidecar.MemberReplica
+	// what the last look of a wait answered
+	lastErr error
 }
 
 func newTestIsland(t *testing.T, ctx context.Context, net *sidecartest.Net, networkId sidecar.Id, name string) *testIsland {
@@ -52,7 +54,6 @@ func newTestIslandOn(t *testing.T, ctx context.Context, net *sidecartest.Net, ne
 		Backend: state,
 		Settings: func() *sidecar.SidecarSettings {
 			settings := sidecar.DefaultSidecarSettings()
-			settings.UserRoot = "users.example"
 			sidecar.ApplyAppHostStorageSettings(settings.Storage)
 			settings.Connect.StorageFs = disk
 			settings.Connect.StorageEngines = New(settings.Storage)
@@ -101,7 +102,7 @@ func (self *testIsland) until(what string, is func() bool) {
 	for !is() {
 		select {
 		case <-self.ctx.Done():
-			self.t.Fatalf("waited until %s: %+v, %+v", what, self.running.StorageStatus(), self.running.ConfigFollower().Status())
+			self.t.Fatalf("waited until %s (%v): %+v, %+v", what, self.lastErr, self.running.StorageStatus(), self.running.ConfigFollower().Status())
 		case <-time.After(20 * time.Millisecond):
 		}
 	}

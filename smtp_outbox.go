@@ -254,6 +254,22 @@ type SmtpOutboxPass struct {
 	Away bool
 	// The mailbox was read-only for this whole pass, its hosted store in a grace (the file header's grace row).
 	Waits bool
+	// When the first domain that this host put off is due again, zero for none.
+	RetryTime time.Time
+}
+
+// Keeps the earliest time at which one of outcomes, put off, is due again. One due by now has no time of its own: it was
+// left for another host.
+func (self *SmtpOutboxPass) noteRetry(outcomes []*SmtpDomainOutcome, now time.Time) {
+	for _, outcome := range outcomes {
+		if outcome.Outcome != SmtpOutcomeDeferred {
+			continue
+		}
+		retryTime := outcome.UpdateTime.Add(outcome.RetryAfter)
+		if now.Before(retryTime) && (self.RetryTime.IsZero() || retryTime.Before(self.RetryTime)) {
+			self.RetryTime = retryTime
+		}
+	}
 }
 
 // The claim a send's first write makes at the holder of a mailbox another device may hold (the file header's holder
@@ -615,6 +631,7 @@ func (self *SmtpOutboxRunner) passEntry(ctx context.Context, effectKey []byte, r
 	if err := self.leaveTooLarge(ctx, message, result, records); err != nil && !errors.Is(err, ErrSmtpMailboxNotTaken) {
 		return err
 	}
+	pass.noteRetry(result.Domains, self.clock.Now())
 	pass.Sent += 1
 	return nil
 }
@@ -630,23 +647,28 @@ func smtpDomainCount(recipients []string) int {
 	return len(domains)
 }
 
-// Runs passes until ctx ends: one at once, then each OutboxPollInterval, at a hold's end, and at each wake (a push
-// hint on topic mail, a new o/ entry). Called once, by the daemon's composition. No pass starts once ctx has ended, a
-// wake or a timer taken as it ended included, so nothing due is sent or left on the dead context, and an ended ctx
-// asks the clock for nothing.
+// Runs passes until ctx ends: one at once, then each OutboxPollInterval, at a hold's end, when a mail that this host put
+// off is due again (after a lost connection that is sooner than the interval), and at each wake (a push hint on topic
+// mail, a new o/ entry). Called once, by the daemon's composition. No pass starts once ctx has ended, a wake or a timer
+// taken as it ended included, so nothing due is sent or left on the dead context, and an ended ctx asks the clock for
+// nothing.
 func (self *SmtpOutboxRunner) Run(ctx context.Context, wake <-chan struct{}) {
 	// select takes any of its ready cases at random: a wake or a timer taken as ctx ended reads as the end
 	for ctx.Err() == nil {
-		if _, err := self.RunOnce(ctx); err != nil && ctx.Err() == nil {
+		pass, err := self.RunOnce(ctx)
+		if err != nil && ctx.Err() == nil {
 			self.log.Warningf("[smtp]outbox pass: %v\n", err)
 		}
 		if ctx.Err() != nil {
 			// an outbox that ended as the pass ran asks the clock for nothing
 			return
 		}
-		// the next pass at OutboxPollInterval from now, or at a hold's end where that is sooner: a wait for the earlier
-		// time itself (QD-1425)
+		// the next pass at OutboxPollInterval from now, or at a retry's time or a hold's end where that is sooner: a wait
+		// for the earlier time itself (QD-1425)
 		passAt := self.clock.Now().Add(self.settings.OutboxPollInterval)
+		if pass != nil && !pass.RetryTime.IsZero() && pass.RetryTime.Before(passAt) {
+			passAt = pass.RetryTime
+		}
 		if self.args.Hold != nil {
 			if held, until := self.args.Hold.Held(); held && until.Before(passAt) {
 				passAt = until

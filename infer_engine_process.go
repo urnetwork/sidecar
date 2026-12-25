@@ -334,6 +334,10 @@ func (self *InferEngineProcess) noteTried() {
 func (self *InferEngineProcess) Check() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	self.checkWithLock()
+}
+
+func (self *InferEngineProcess) checkWithLock() {
 	if self.closed {
 		return
 	}
@@ -373,13 +377,12 @@ func (self *InferEngineProcess) checkAnswer(ctx context.Context) error {
 			return ctx.Err()
 		}
 	}
-	err, last := func() (error, bool) {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		return self.checkErr, self.checked == checked
-	}()
-	if err != nil && last && !errors.Is(err, ErrInferEngineUnconfined) && !errors.Is(err, errInferEngineNotRunnable) {
-		self.Check()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	err := self.checkErr
+	// of the callers that waited for one look, the first takes the next
+	if err != nil && self.checked == checked && !errors.Is(err, ErrInferEngineUnconfined) && !errors.Is(err, errInferEngineNotRunnable) {
+		self.checkWithLock()
 	}
 	return err
 }

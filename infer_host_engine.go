@@ -20,9 +20,9 @@
 //   - The host's events come to a listener of the call's own, as InferEvent JSON bounded by EngineAnswerMaxByteCount;
 //     the first end or error ends the call, and anything after it, or after the call was canceled, is dropped, so a
 //     host's late event never reaches another call.
-//   - A canceled call answers at once, the host told to Cancel; the engine is freed once the host ends the generation,
-//     or past EngineCancelTimeout, when the model is unloaded, since a host that does not stop cannot be trusted with
-//     the next call. While the app is away the bound is BackgroundLocalStopTimeout.
+//   - A canceled call answers at once, the host told to Cancel, and again each EngineCancelAgainInterval; the engine is
+//     freed once the host ends the generation, or past EngineCancelTimeout, when the model is unloaded, since a host that
+//     does not stop cannot be trusted with the next call. While the app is away the bound is BackgroundLocalStopTimeout.
 //
 // No host call is made under a lock, the router's or this engine's (§6.5's trap), and nothing here sends a request to a
 // server (IC-5). Safe for concurrent use.
@@ -560,14 +560,26 @@ func (self *inferHostEngine) Generate(ctx context.Context, call *InferCall, emit
 	// answered at once; the engine is freed once the host ends the generation, or past the cancel's bound
 	self.host.Cancel(model.handle)
 	go func() {
-		select {
-		case <-listener.terminal:
-		case <-self.clock.After(self.cancelTimeout()):
-			// a host that does not stop is not trusted with the next call: the model is loaded again
-			listener.end(nil)
-			self.giveUp(model)
+		defer release()
+		late := self.clock.After(self.cancelTimeout())
+		for {
+			var again <-chan time.Time
+			if 0 < self.settings.EngineCancelAgainInterval {
+				again = self.clock.After(self.settings.EngineCancelAgainInterval)
+			}
+			select {
+			case <-listener.terminal:
+				return
+			case <-again:
+				// the host may not have begun the call yet when it was told to stop it. No other call runs on the model
+				self.host.Cancel(model.handle)
+			case <-late:
+				// a host that does not stop is not trusted with the next call: the model is loaded again
+				listener.end(nil)
+				self.giveUp(model)
+				return
+			}
 		}
-		release()
 	}()
 	return callEnded
 }
