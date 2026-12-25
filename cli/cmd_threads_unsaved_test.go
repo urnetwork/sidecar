@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // A daemon that keeps folders of sessions, as the person's terminal asks it.
@@ -18,6 +19,8 @@ type testUrKept struct {
 	kept     *sidecar.HarnessKept
 	countErr error
 	listErr  error
+	requests []*urRequestItem
+	heldErr  error
 	push     *sidecar.HarnessKeptPush
 	refusal  *sidecar.GitHostRefusal
 	// How often each was asked, and the acts it took: the method, the folder, the repository and the digest.
@@ -31,7 +34,7 @@ func newTestUrKept(t *testing.T) *testUrKept {
 	self := &testUrKept{t: t, asked: map[string]int{}, kept: &sidecar.HarnessKept{Folders: []*sidecar.HarnessKeptFolder{}}}
 	started := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
 		for _, name := range []string{sidecar.ThreadDaemonList, sidecar.DaemonMethodKeptCount, sidecar.DaemonMethodKeptList,
-			sidecar.DaemonMethodKeptPush, sidecar.DaemonMethodKeptSend, sidecar.DaemonMethodKeptDelete} {
+			sidecar.DaemonMethodKeptPush, sidecar.DaemonMethodKeptSend, sidecar.DaemonMethodKeptDelete, urMethodApprovalsRequests} {
 			if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: name, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				return self.answer(name, call)
 			}}); err != nil {
@@ -45,6 +48,9 @@ func newTestUrKept(t *testing.T) *testUrKept {
 
 func (self *testUrKept) answer(name string, call *sidecar.DaemonCall) (any, error) {
 	self.asked[name] += 1
+	if name == urMethodApprovalsRequests {
+		return &urRequestsReply{Items: self.requests}, self.heldErr
+	}
 	params, reply := &sidecar.DaemonKeptParams{}, &sidecar.DaemonKeptReply{}
 	act := name == sidecar.DaemonMethodKeptSend || name == sidecar.DaemonMethodKeptDelete
 	if act != call.Confirmed {
@@ -118,6 +124,26 @@ func TestUrThreadsNeverSaysNothingIsLeftUnread(t *testing.T) {
 	kept.wants("two folders", out, "Unsaved work (2)", "ur threads unsaved")
 	if strings.Contains(out, nothing) {
 		t.Errorf("two folders: %q", out)
+	}
+	// a message that a run would send and that waits for the person's yes counts, and another request doesn't
+	kept.kept.Folders, kept.requests = nil, []*urRequestItem{{Kind: "bash"}}
+	if _, out, _ = kept.run(""); !strings.Contains(out, nothing) {
+		t.Errorf("a request that is no message: %q", out)
+	}
+	if name := protocol.SidecarActionKind_name[int32(sidecar.SidecarActionDeliveryReview)]; name != "SIDECAR_ACTION_KIND_"+strings.ToUpper(urHeldMessageKind) {
+		t.Fatalf("a message that waits is a request of the kind %s", name)
+	}
+	kept.requests = append(kept.requests, &urRequestItem{Kind: urHeldMessageKind})
+	_, out, _ = kept.run("")
+	kept.wants("a message that waits", out, "1 message", "ur approve")
+	if strings.Contains(out, nothing) {
+		t.Errorf("a message that waits: %q", out)
+	}
+	kept.heldErr = errors.New("synthetic")
+	_, out, _ = kept.run("")
+	kept.wants("requests that can't be read", out, "Couldn't check for messages")
+	if strings.Contains(out, nothing) {
+		t.Errorf("requests that can't be read: %q", out)
 	}
 	// a list that can't be read is no empty one either
 	kept.listErr = sidecar.ErrHarnessKeptUnread
