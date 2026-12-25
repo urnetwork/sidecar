@@ -26,8 +26,8 @@ func TestForwardingMethodsAnswerThePairedAppAlone(t *testing.T) {
 	ctx := context.Background()
 	paired := false
 	methods := daemonForwardingMethods(func(sidecar *Sidecar) bool { return paired })
-	if len(methods) != 2 || methods[0].Name != DaemonMethodForwardingSetup || methods[1].Name != DaemonMethodForwardingWitness ||
-		!methods[0].Network || !methods[1].Network || len(DaemonForwardingMethods()) != 2 {
+	if len(methods) != 4 || methods[0].Name != DaemonMethodForwardingSetup || methods[1].Name != DaemonMethodForwardingWitness ||
+		!methods[0].Network || !methods[1].Network || len(DaemonForwardingMethods()) != 4 {
 		t.Fatalf("the methods: %+v", methods)
 	}
 	setup, witness := methods[0], methods[1]

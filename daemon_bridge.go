@@ -9,8 +9,11 @@
 //	                           (ConfirmForwardingSetup), which only a confirmed call carries
 //	bridge.forwarding.witness  Sidecar.ForwardingWitness: the pin, whether it is §6.4's witnessed one, a fork, why a
 //	                           setup is due, and the zones the component's names answer under
+//	bridge.forwarding.community, bridge.forwarding.changes
+//	                           a Community network's pages for the component, and when to ask for them again
+//	                           (daemon_bridge_community.go)
 //
-// Both answer a control session alone, for a network whose Sidecar is a paired child (§5.8): a hook session, and a
+// All answer a control session alone, for a network whose Sidecar is a paired child (§5.8): a hook session, and a
 // control session for a sidecar no app paired, are refused; MCP sessions speak MCP and reach no method. The names are
 // proposed (BRIDGE-M8-06). The setup's reply is the one reply that carries a token, F's, which the paired app hands
 // its component and nothing else (DESIGN-DETAILS 4.2.6's S6; I-7): it rides inside the hand-off's encoded bytes and
@@ -82,6 +85,7 @@ func daemonForwardingMethods(paired func(sidecar *Sidecar) bool) []*DaemonMethod
 		}
 		return nil
 	}
+	communityRuns := newDaemonForwardingCommunityRuns()
 	return []*DaemonMethod{
 		{
 			Name:    DaemonMethodForwardingSetup,
@@ -133,6 +137,28 @@ func daemonForwardingMethods(paired func(sidecar *Sidecar) bool) []*DaemonMethod
 					return nil, err
 				}
 				return &DaemonForwardingWitnessReply{Pin: pin, Witnessed: witness.Witnessed, Fork: witness.Fork, SetupDue: string(witness.SetupDue), NameZones: witness.NameZones}, nil
+			},
+		},
+		{
+			Name:    DaemonMethodForwardingCommunity,
+			Network: true,
+			// a page may wait for the store's evs and the paired devices; the run's own RunTimeout bounds it
+			Long: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				if err := check(call); err != nil {
+					return nil, err
+				}
+				return communityRuns.step(ctx, call)
+			},
+		},
+		{
+			Name:    DaemonMethodForwardingChanges,
+			Network: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				if err := check(call); err != nil {
+					return nil, err
+				}
+				return daemonForwardingChanges(ctx, call)
 			},
 		},
 	}
