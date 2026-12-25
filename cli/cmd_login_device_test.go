@@ -27,11 +27,12 @@ const (
 	testUrcliUserCode   = "WDJB-MJHT"
 )
 
-// Poll answers that say nothing of the device code: a connection closed before any answer, one closed inside it, and an
-// issuer that is overloaded or down.
+// Poll answers that say nothing of the device code: a connection closed before any answer, one closed inside it, one closed
+// inside an error's, and an issuer that is overloaded or down.
 const (
 	testUrcliPollDropped     = "dropped"
 	testUrcliPollCut         = "cut"
+	testUrcliPollCutPending  = "cut pending"
 	testUrcliPollLimited     = "limited"
 	testUrcliPollUnavailable = "unavailable"
 )
@@ -141,6 +142,12 @@ func (self *testUrcliDeviceServer) serveDevice(w http.ResponseWriter, r *http.Re
 		case testUrcliPollCut:
 			w.Header().Set("Content-Length", "512")
 			w.Write([]byte(`{"access_token":`))
+			http.NewResponseController(w).Flush()
+			panic(http.ErrAbortHandler)
+		case testUrcliPollCutPending:
+			w.Header().Set("Content-Length", "512")
+			w.WriteHeader(http.StatusBadRequest)
+			w.Write([]byte(`{"error":"authorization_`))
 			http.NewResponseController(w).Flush()
 			panic(http.ErrAbortHandler)
 		case testUrcliPollLimited:
@@ -337,6 +344,34 @@ func TestDeviceGrantPollsAgainAfterALostAnswer(t *testing.T) {
 	}
 	if count := strings.Count(terminal.String(), "keeps asking"); count != 1 {
 		t.Errorf("the person was told %d times:\n%s", count, terminal.String())
+	}
+}
+
+// The answer that the person has not approved yet is an error's, so one cut short on its way ends no sign-in either, and a
+// refusal cut short is read at the next poll.
+func TestDeviceGrantPollsAgainAfterAPendingAnswerCutShort(t *testing.T) {
+	fake := newTestUrcliDeviceServer(t, testUrcliPollCutPending, urcliDeviceAuthorizationPending)
+	terminal, waits := installTestUrcliDeviceEnv(t, fake)
+	authKey, drop, err := urcliDeviceLogin(t.Context(), &urCli{}, "")
+	if drop != nil {
+		drop()
+	}
+	if err != nil || authKey != fake.authKey || fake.commands() != 1 {
+		t.Fatalf("a sign-in past a pending answer cut short: %v after %d polls and %d commands", err, fake.polls(), fake.commands())
+	}
+	if want := []time.Duration{5 * time.Second, 10 * time.Second, 5 * time.Second}; !slices.Equal(*waits, want) {
+		t.Errorf("waits %v, want %v", *waits, want)
+	}
+	if count := strings.Count(terminal.String(), "keeps asking"); count != 1 {
+		t.Errorf("the person was told %d times:\n%s", count, terminal.String())
+	}
+
+	denied := newTestUrcliDeviceServer(t, testUrcliPollCutPending, "access_denied")
+	installTestUrcliDeviceEnv(t, denied)
+	_, _, err = urcliDeviceLogin(t.Context(), &urCli{}, "")
+	var httpErr *urcliHttpError
+	if !errors.As(err, &httpErr) || httpErr.Code != "access_denied" || denied.commands() != 0 {
+		t.Errorf("a refusal after an answer cut short: %v after %d commands", err, denied.commands())
 	}
 }
 
