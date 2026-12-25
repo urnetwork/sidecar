@@ -562,6 +562,12 @@ func (self *harnessDeliveryReviewer) delivery(ctx context.Context, answer string
 		return false, &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: err.Error()}
 	}
 	if review.Verdict.Pass {
+		// the first pass noted its files before its review, so what a retry repaired is noted as it passed
+		for name, digest := range self.files {
+			if _, delivered := agent.delivery.outputs[name]; delivered {
+				agent.delivery.outputs[name] = digest
+			}
+		}
 		return false, nil
 	}
 	if len(previews) > 0 && agent.harness.ui.Attached(agent.run.Id()) {

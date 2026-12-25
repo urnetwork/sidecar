@@ -458,6 +458,48 @@ func TestHarnessReviewShowsTheWholeFirstPass(t *testing.T) {
 	}
 }
 
+// §49.6. The first pass notes its files before its review. Where that failed and the retry passed, the content that failed
+// is not the delivery: put back once both checks are used, it ends the run for want of one.
+func TestHarnessReviewRefusesWhatItFailed(t *testing.T) {
+	const pass = `{"pass":true,"severity":"none","criteria":["Right?"],"reasons":[]}`
+	const fail = `{"pass":false,"severity":"major","criteria":["Right?"],"reasons":[{"criterion":"Right?","finding":"It is not.","evidence":"report.json"}]}`
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent, ctx := world.agent(t, nil).(*harnessAgent), t.Context()
+	selection, err := agent.harness.modelEntry(ctx, agent.currentModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.startAmplifier()
+	replies, messages := []string{fail, pass}, []*HarnessPiMessage{}
+	reviewer := &harnessDeliveryReviewer{agent: agent, model: selection, budget: &harnessReviewBudget{}, dispatch: func(ctx context.Context, request *InferRequest, expected *InferCatalogResolution, receive func(*InferEvent)) error {
+		receive(&InferEvent{Kind: InferEventText, Text: replies[0]})
+		receive(&InferEvent{Kind: InferEventUsage, Usage: &InferUsage{}})
+		receive(&InferEvent{Kind: InferEventEnd})
+		replies = replies[1:]
+		return nil
+	}}
+	agent.reviewer = reviewer
+	reviewer.task.Task.Request = "Prepare the report"
+	const wrong, repaired = `{"total":1}`, `{"total":2}`
+	agent.delivery.outputs = map[string][sha256.Size]byte{"report.json": sha256.Sum256([]byte(wrong))}
+	for _, each := range []struct {
+		content, end string
+		retry        bool
+	}{
+		{content: wrong, retry: true}, {content: repaired}, {content: repaired}, {content: wrong, end: errHarnessReviewSpent.Error()},
+	} {
+		if _, err := agent.workspace.WriteFile("report.json", []byte(each.content)); err != nil {
+			t.Fatal(err)
+		}
+		agent.amplifier.files["report.json"] = true
+		left := len(replies)
+		retry, end := reviewer.delivery(ctx, "It is ready.", nil, &messages)
+		if retry != each.retry || (end != nil) != (each.end != "") || end != nil && end.errorMessage != each.end {
+			t.Fatalf("%s with %d replies left came to %t, %+v", each.content, left, retry, end)
+		}
+	}
+}
+
 // §49.6, §49.12. Once both checks are used, an answer that changed nothing ends the run on the delivery that passed, with a
 // word that nobody reviewed it. Files written since, and an action that would go out, are never taken for reviewed: the run
 // ends for want of a check, and says that and not that its budget is spent.
