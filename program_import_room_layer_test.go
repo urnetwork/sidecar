@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A room's packed layer (program_import_room_layer.go).
+
 import (
 	"archive/tar"
 	"bytes"

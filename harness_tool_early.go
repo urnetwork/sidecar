@@ -40,6 +40,14 @@ func (self *harnessEarlyRead) settle(cut bool) {
 	}
 }
 
+// Settles every read of one response before any is waited for: a read may wait for its turn at the crossing behind
+// another that waits here for the response.
+func settleEarlyReads(reads []*harnessEarlyRead, cut bool) {
+	for _, read := range reads {
+		read.settle(cut)
+	}
+}
+
 // Waits until the response stands, for a read that must ask its person first. A cut response discards the read, so
 // nobody is asked for it and the agent does not wait for them.
 func (self *harnessEarlyRead) awaitResponse(ctx context.Context, call *HarnessCall) error {
@@ -148,9 +156,9 @@ func (self *harnessStream) startReadyReads(ctx context.Context, admission *harne
 // A changing run tier cannot turn a speculative read into an effect.
 type harnessReadOnlyKey struct{}
 
-// Preserve the actual result beside the speculative call, off the context path.
+// Preserve the actual result beside the speculative call, off the context path. The caller settled every read of the
+// response first (settleEarlyReads).
 func (self *harnessEarlyRead) keepAside(ctx context.Context, agent *harnessAgent) error {
-	self.settle(true)
 	self.finished.Wait()
 	defer self.routeJob(nil, harnessEarlyCut)
 	return self.journalAside(ctx, agent, self.result)

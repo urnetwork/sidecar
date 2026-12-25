@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The agents of a test's container that was never measured.
+
 import (
 	"errors"
 	"testing"

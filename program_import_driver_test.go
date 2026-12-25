@@ -2,6 +2,8 @@
 
 package sidecar
 
+// An import's harness started in its room (program_import_driver.go).
+
 import (
 	"errors"
 	"testing"

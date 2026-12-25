@@ -823,6 +823,32 @@ func TestEvsAgentReposFileUnasked(t *testing.T) {
 	}
 }
 
+// A repo whose creation never ended is deleted by its statement alone, since evs holds nothing of it: evs's refusal of a
+// keying repo's delete, or of one it never placed, is no failure of the person's. Any other refusal is.
+func TestEvsDeleteOfARepoNeverMade(t *testing.T) {
+	for _, one := range []struct {
+		code    protocol.EvsRefusalCode
+		status  int
+		deleted bool
+	}{
+		{code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING, status: http.StatusConflict, deleted: true},
+		{code: protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND, status: http.StatusNotFound, deleted: true},
+		{code: protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE, status: http.StatusForbidden},
+	} {
+		test := newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			evsTestRefuse(writer, &evsTestRefusal{status: one.status, reply: &protocol.EvsRefusalReply{Code: one.code}})
+		}), newEvsTestStore(t))
+		person := &evsTestPoster{}
+		err := test.client.Repo(NewId()).FiledBy(person.file).Delete(t.Context(), false)
+		if (err == nil) != one.deleted || !one.deleted && !IsEvsRefusal(err, one.code) {
+			t.Errorf("evs answers %s: %v", one.code, err)
+		}
+		if want := []bridge.SignedType{bridge.SignedType_SIGNED_REPO_DELETE}; !slices.Equal(person.filed, want) {
+			t.Errorf("evs answers %s: filed %v", one.code, person.filed)
+		}
+	}
+}
+
 // QD-927: a placement evs answers 409 REPO_PLACED, its id placed by another creator first, is filed and placed again
 // under another random id, at most RepoPlacedRetryCount times, and the repo made is the one placed; a create resuming
 // its id gets the refusal back with nothing filed; STATEMENT_MISSING keeps the id (the test above).

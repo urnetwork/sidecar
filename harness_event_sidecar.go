@@ -428,9 +428,9 @@ func (self *HarnessEvent) UiRequest() *HarnessUiRequest {
 	return request
 }
 
-// A plan's reset time and the available choices, delivered to every view.
-func NewHarnessPlanLimitEvent(limit *PlanLimit) *HarnessEvent {
-	return newHarnessEventOf(HarnessEventPlanLimit, "plan", limit.Plan, "resetAtMs", limit.ResetAtMs, "wait", limit.Wait, "options", []string{PlanLimitWait, PlanLimitLocal, PlanLimitPaid})
+// A plan's reset time and the choices options, those this device can carry out, delivered to every view.
+func NewHarnessPlanLimitEvent(limit *PlanLimit, options []string) *HarnessEvent {
+	return newHarnessEventOf(HarnessEventPlanLimit, "plan", limit.Plan, "resetAtMs", limit.ResetAtMs, "wait", limit.Wait, "options", options)
 }
 
 // The same for a limit that stopped only the run's mentor, with the choices options: the worker goes on. Once the person

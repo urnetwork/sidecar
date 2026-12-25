@@ -1,5 +1,7 @@
 package sidecar
 
+// A log that the record's own loop finds refused.
+
 import (
 	"context"
 	"errors"

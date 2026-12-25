@@ -12,7 +12,7 @@ import (
 )
 
 func TestAuthFeatureFirstHeadKeepsALaterFormatOff(t *testing.T) {
-	const later = AuthFeature(1 << 5)
+	const later = AuthFeature(1 << 6)
 	restore := AddLaterAuthFeatureForTest("later_format", later)
 	defer restore()
 	if AuthFeaturesImplemented()&later == 0 || later.String() != "later_format" {
@@ -41,7 +41,7 @@ func TestAuthFeatureFirstHeadKeepsALaterFormatOff(t *testing.T) {
 		t.Errorf("the first head turns on %s, not %s", on, authFeaturesFirstHead)
 	}
 	restore()
-	if AuthFeaturesImplemented()&later != 0 || later.String() != "bit5" {
+	if AuthFeaturesImplemented()&later != 0 || later.String() != "bit6" {
 		t.Errorf("the later format outlived its restore: %s", AuthFeaturesImplemented())
 	}
 }

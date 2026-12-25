@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The repository a git remote's address names (thread_host_pulls.go).
+
 import "testing"
 
 // Which repository of which host a remote's address names, however git writes it. A folder, another scheme and a path

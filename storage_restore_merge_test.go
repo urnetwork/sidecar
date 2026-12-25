@@ -2,6 +2,8 @@
 
 package sidecar
 
+// An export merged into the store in use (storage_restore_merge.go).
+
 import (
 	"bytes"
 	"errors"

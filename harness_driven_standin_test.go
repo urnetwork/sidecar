@@ -2,15 +2,17 @@
 
 package sidecar
 
+// What the driven harness's tests use of sidecartest's stand-in, as the root names it.
+
 import (
 	"context"
 	"encoding/json"
 	"io"
 )
 
-// HarnessDrivenProgramForTest is sidecartest/importharness's Program, the stand-in for Claude Code or Codex, as the
-// driven harness's tests use it. harness_driven_importharness_test.go installs it from the external test package, since
-// the root and its internal tests import no sidecartest (§4.4, DESIGN-COMPUTE §3.3).
+// What the driven harness's tests use of sidecartest/importharness's Program, the stand-in for Claude Code or Codex.
+// harness_driven_importharness_test.go installs it from the external test package, since the root and its internal
+// tests import no sidecartest (§4.4, DESIGN-COMPUTE §3.3).
 type HarnessDrivenProgramForTest interface {
 	Name() string
 	// Serves one start until its input ends or ctx does, and answers its exit status.
@@ -27,7 +29,7 @@ type HarnessDrivenProgramForTest interface {
 	Stops() int
 }
 
-// HarnessDrivenProgramArgsForTest is what a stand-in is made of.
+// What a stand-in is made of.
 type HarnessDrivenProgramArgsForTest struct {
 	// HarnessDrivenClaude or HarnessDrivenCodex.
 	Name     string
@@ -38,7 +40,7 @@ type HarnessDrivenProgramArgsForTest struct {
 	Own bool
 }
 
-// HarnessDrivenPackCommandForTest is one command of the pack's, as the program lists it.
+// One command of the pack's, as the program lists it.
 type HarnessDrivenPackCommandForTest struct {
 	Name  string
 	About string
@@ -48,7 +50,7 @@ type HarnessDrivenPackCommandForTest struct {
 	Builtin bool
 }
 
-// HarnessDrivenStepForTest is one response of the model's, and what comes of it.
+// One response of the model's, and what comes of it.
 type HarnessDrivenStepForTest struct {
 	Think string
 	Say   string
@@ -64,7 +66,7 @@ type HarnessDrivenStepForTest struct {
 	Exit int
 }
 
-// HarnessDrivenCallForTest is one call of a tool.
+// One call of a tool.
 type HarnessDrivenCallForTest struct {
 	Tool  string
 	Input json.RawMessage
@@ -76,7 +78,7 @@ type HarnessDrivenCallForTest struct {
 	Failed bool
 }
 
-// HarnessDrivenQuestionForTest is one question.
+// One question.
 type HarnessDrivenQuestionForTest struct {
 	Question string
 	Header   string
@@ -85,13 +87,13 @@ type HarnessDrivenQuestionForTest struct {
 	Options  []*HarnessDrivenOptionForTest
 }
 
-// HarnessDrivenOptionForTest is one choice.
+// One choice of a question.
 type HarnessDrivenOptionForTest struct {
 	Label       string
 	Description string
 }
 
-// HarnessDrivenDecisionForTest is the answer one prompt got.
+// The answer one prompt got.
 type HarnessDrivenDecisionForTest struct {
 	// The tool it was about, "question" for the program's own.
 	Tool    string
@@ -102,5 +104,5 @@ type HarnessDrivenDecisionForTest struct {
 	Answers map[string]string
 }
 
-// NewHarnessDrivenProgramForTest makes a stand-in.
+// Makes a stand-in; harness_driven_importharness_test.go sets it.
 var NewHarnessDrivenProgramForTest func(args *HarnessDrivenProgramArgsForTest) HarnessDrivenProgramForTest

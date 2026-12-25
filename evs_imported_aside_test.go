@@ -2,6 +2,8 @@
 
 package sidecar
 
+// What a device keeps aside as its pins fall to an export (evs_imported_aside.go).
+
 import (
 	"bytes"
 	"io"

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// Group changes at a paired receiver that is a daemon.
+
 import (
 	"context"
 	"testing"

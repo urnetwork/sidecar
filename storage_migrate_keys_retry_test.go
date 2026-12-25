@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A move's key deliveries that wait for a rotation.
+
 import (
 	"context"
 	"errors"

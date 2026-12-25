@@ -139,8 +139,8 @@ func TestHarnessHostCallCutInTheBackgroundIsMadeAgain(t *testing.T) {
 	}
 }
 
-// harnessGlanceHost is a phone whose person looks away and is back before the run has settled: the report of the
-// return reaches the Harness while nothing is paused yet.
+// A phone whose person looks away and is back before the run has settled: the report of the return reaches the Harness
+// while nothing is paused yet.
 type harnessGlanceHost struct {
 	harnessTestHost
 	harness *Harness
@@ -179,8 +179,8 @@ func TestHarnessHostReturnWhileSettlingResumes(t *testing.T) {
 	}
 }
 
-// harnessRestHost is a phone away from its app that notes, when it is asked about an agent whose run is over, whether
-// that agent already reads idle.
+// A phone away from its app that notes, when it is asked about an agent whose run is over, whether that agent already
+// reads idle.
 type harnessRestHost struct {
 	harnessTestHost
 	agent *harnessAgent

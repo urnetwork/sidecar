@@ -9,6 +9,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -116,5 +117,60 @@ func TestDevicesShowAndAreRevokedWhileAFollowHasTheLog(t *testing.T) {
 		return err
 	}); err != nil {
 		t.Errorf("a stolen device's plan: %v", err)
+	}
+}
+
+// The bridges' state is compiled and judged from the kept entries and a base's kept rows, which wait for no follow either.
+func TestBridgesReadTheKeptLogWhileAFollowHasIt(t *testing.T) {
+	client := newTestConfigOldLoss(t).client
+	client.followLock.Lock()
+	defer client.followLock.Unlock()
+	log := client.Log()
+	keptFrom, n := log.keptFrom, log.Pin().GetVersion()
+	if err := testConfigFollowHeld(t, "the bridges' read of the entries", func() error {
+		reads := client.BridgeEntries(1, n+1)
+		if uint64(len(reads)) != n-keptFrom+1 || reads[0].N != keptFrom || reads[len(reads)-1].N != n {
+			return fmt.Errorf("%d entries, want those from %d through %d", len(reads), keptFrom, n)
+		}
+		if last := client.BridgeEntries(n, n); len(last) != 1 || last[0].N != n {
+			return fmt.Errorf("the entry at %d reads as %d entries", n, len(last))
+		}
+		return nil
+	}); err != nil {
+		t.Error(err)
+	}
+	if err := testConfigFollowHeld(t, "the read of the newest base's rows", func() error {
+		if rows, kept := client.keptBaseRows([32]byte(log.State().Base().GetRowsSha256())); !kept || len(rows) == 0 {
+			return errors.New("the newest base's rows are not kept")
+		}
+		return nil
+	}); err != nil {
+		t.Error(err)
+	}
+}
+
+// A device that starts while a follow of a store that hangs has the log, for up to FollowTimeout, serves from what it
+// kept: its bridges hold the denials there and open, and a stolen device is refused as soon.
+func TestTheGateOpensWhileAFollowHasTheLog(t *testing.T) {
+	world := newTestBridgeComponentWorld(t)
+	restoredAt := world.net.n
+	n := world.post(world.host, bridge.SignedType_SIGNED_SIDECAR_REVOKE, world.net.revocation(world.peer, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	pin := &bridge.AuthPin{Version: restoredAt, Chain: make([]byte, 32)}
+	world.sink.decision = BridgeSinkDecision{State: BridgeSinkEnforcing, Pin: pin, StatePin: pin}
+	world.client.followLock.Lock()
+	defer world.client.followLock.Unlock()
+	component := world.component()
+	if err := testConfigFollowHeld(t, "the device role", func() error { return component.SetDeviceRole(world.sink) }); err != nil {
+		t.Fatal(err)
+	}
+	env, end := world.generation()
+	defer end()
+	if err := testConfigFollowHeld(t, "the gate", func() error { return component.Attach(env) }); err != nil {
+		t.Fatal(err)
+	}
+	world.events.waitFor(t, "the provider", func(event string) bool { return event == "provider" })
+	revoke := fmt.Sprintf("revoke %s %x at %d", bridge.SignedType_SIGNED_SIDECAR_REVOKE, world.peer.sidecarId.Bytes(), n)
+	if world.events.index(func(event string) bool { return event == revoke }) == -1 {
+		t.Errorf("the revocation in the kept log is not held: %v", world.events.list())
 	}
 }
