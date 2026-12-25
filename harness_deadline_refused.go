@@ -19,7 +19,8 @@ func (self *harnessAgent) refusedSteps() (ids []string, files []string) {
 	}
 	state := &self.deadline
 	state.lock.Lock()
-	open := state.current.Revision != 0 && state.scope != nil && state.current.FirstReady.IsZero()
+	// a later attempt of a template's run needs no new plan, so its plan is the one before it
+	open := state.current.Revision != 0 && (state.scope != nil || self.template != nil) && state.current.FirstReady.IsZero()
 	state.lock.Unlock()
 	plan, _ := self.run.work.deadlinePlan()
 	if !open || plan == nil {

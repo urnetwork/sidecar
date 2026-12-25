@@ -1,10 +1,11 @@
 //go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
 
-// Who else holds a first pass for a refused file (§35.7): the agent opened again after a restart, and the agents above the
-// one that was refused.
+// Who else holds a first pass for a refused file (§35.7): the agent opened again after a restart, the agents above the one
+// that was refused, and the runner of a template's agent.
 package sidecar
 
 import (
+	"context"
 	"encoding/json"
 	"maps"
 	"slices"
@@ -280,6 +281,62 @@ func TestHarnessDeadlineRefusalEndsWhereTheFileIs(t *testing.T) {
 		}
 		if held := first.refusedFiles()["a.json"]; held != each.first {
 			t.Fatalf("change %d: the first child is held to the file %t", i, held)
+		}
+	}
+}
+
+// An attempt that calls a step done although its file's write was refused is no finished work, whatever the checks would
+// say of the tree without the file. The next attempt reads the open step, passes with the file, and a run whose agent never
+// writes it ends after its attempts by the step's name, with nothing to push.
+func TestProgramTemplateAgentKeepsARefusedFilesStepOpen(t *testing.T) {
+	const open = "finish the first pass first: step a is open\na.json isn't there: its write was refused, since it doesn't parse"
+	for _, mended := range []bool{true, false} {
+		// the file tools are the agents' container's on an enclave alone, so this one works in the test's own folder
+		write := *harnessToolSpecs["write"]
+		write.Profiles = []HarnessProfile{HarnessProfileEnclave}
+		write.New = func(*Harness) (HarnessTool, error) { return &harnessWriteTool{}, nil }
+		calls := []*harnessScriptedCall{
+			harnessToolsCall(testRefusedPlan("doing")),
+			harnessToolsCall([3]string{"broken", "write", `{"path":"a.json","content":"{\"totals\":"}`}, [3]string{"fix", harnessToolBash, `{"command":"fix"}`}),
+			harnessToolsCall(testRefusedPlan("done")),
+			harnessTextCall("Both are ready."),
+		}
+		if mended {
+			calls = append(calls, harnessToolsCall([3]string{"mended", "write", `{"path":"a.json","content":"{\"totals\":[]}"}`}), harnessTextCall("Now both are ready."))
+		} else {
+			calls = append(calls, harnessTextCall("It needs no totals."), harnessTextCall("It needs no totals."))
+		}
+		container := &templateAgentTestContainer{tree: map[string]string{"api/user.go": "old", ".golangci.yml": "errcheck: on"}}
+		ctx, start, run, tools, world := newTemplateAgentTestTools(t, container, map[string]*HarnessToolSpec{
+			harnessToolBash: harnessToolSpecs[harnessToolBash], AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan], "write": &write,
+		}, calls...)
+		run.recheck = func(context.Context) (uint64, int, error) { return 90 * harnessRunBudgetTestWorstCase, 8, nil }
+		agent, err := newProgramTemplateAgent(start, world.harness, templateAgentTestFolder)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(agent.close)
+		work := &templateAgentTestWork{templateTestRunWork: tools, agent: agent, container: container}
+		run.work = work
+		result, err := run.run(ctx)
+		if made := len(world.router.made()); made != len(calls) {
+			t.Fatalf("mended %t: %d calls by the agent, not %d: %+v, error %v", mended, made, len(calls), result, err)
+		}
+		if len(work.requests) < 2 || work.requests[1].Failure != open {
+			t.Fatalf("mended %t: the attempts were asked %+v", mended, work.requests)
+		}
+		outcome := templateRunOutcome("Guardrails", result, err)
+		if mended {
+			if err != nil || result.attempts != 2 || result.fixed != 1 || result.tree["api/user.go"] != "fixed" || outcome.State != ProgramTemplateRunPassed {
+				t.Fatalf("the mended run came to %+v, error %v", result, err)
+			}
+			continue
+		}
+		if err == nil || result.tree != nil || result.attempts != 3 || !slices.Equal(result.failures, []string{open, open, open}) {
+			t.Fatalf("the run without its file came to %+v, error %v", result, err)
+		}
+		if outcome.State != ProgramTemplateRunFailed || outcome.Words != "Check failed: step a is open" {
+			t.Fatalf("its result is %+v", outcome)
 		}
 	}
 }

@@ -177,7 +177,10 @@ func (self *harnessAgent) freezeChecks(ctx context.Context) error {
 func (self *harnessAgent) resetDelivery() {
 	d := &self.delivery
 	*d = harnessDelivery{passed: map[string]bool{}, outputs: map[string][sha256.Size]byte{}, notified: d.notified}
-	self.forgetRefusals()
+	if self.template == nil {
+		// each attempt of a template's run is a prompt of its own, and goes on with the work of the one before it (§41.8)
+		self.forgetRefusals()
+	}
 }
 
 // The tests and the tree the run started with, and the commit its next one follows, without what a pass made of them.

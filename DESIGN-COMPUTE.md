@@ -19070,7 +19070,9 @@ attempt     the agent hears first. The checks then go on in a new directory: the
 work        what a commit in the repository would take of the agent's checkout. A file it wasn't given is left out
             where the base commit's own `.gitignore` files ignore it, whatever the run made of them, and so are the
             reports and sessions of the run's checks. A checkout that still has too many files or bytes, or a file
-            no check can take, is a failed attempt (41.8), and the agent hears which file it is.
+            no check can take, is a failed attempt (41.8), and the agent hears which file it is. So is an attempt whose
+            plan calls a step done without a file of it that was refused (35.7): no check reads its tree, and a run
+            whose last attempt still lacks the file ends as "Check failed: step 1 is open"
 model       the one the person's own picks give the template's task. None is chosen for them, so without a pick the
             preview asks for one first and nothing is filed; an update keeps the model its install was approved with
 tools       fetched by the runner through the enclave's own egress, over https at every step, with no cookie and

@@ -62,6 +62,18 @@ func (self *templateUnreadWork) Error() string {
 	return self.reason + " Remove what isn't part of the fix, or have it written outside the repository."
 }
 
+// Steps of the agent's plan that an attempt called done without a file of theirs, whose write was refused (§35.7).
+type templateOpenWork struct {
+	// The steps for the run's own line, "step 1 is open".
+	open   string
+	reason string
+}
+
+// The words the next attempt gets, and the run's end where it was the last.
+func (self *templateOpenWork) Error() string {
+	return self.reason
+}
+
 // The schedule owner rechecks the active approval, runner, release, base,
 // consent and meter at each boundary. Missing authority stops all work.
 type templateRun struct {
@@ -549,10 +561,15 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 				}
 			}
 			var unread *templateUnreadWork
-			if errors.As(err, &unread) {
-				// no check can take what it left, which it hears as any failed attempt's reason (§41.8)
-				request.Failure, request.Reviewer = unread.Error(), ""
+			var unfinished *templateOpenWork
+			if errors.As(err, &unread) || errors.As(err, &unfinished) {
+				// no check can take what it left, or can tell what it left out, which it hears as any failed attempt's
+				// reason (§41.8)
+				request.Failure, request.Reviewer = err.Error(), ""
 				result.failures = append(result.failures, request.Failure)
+				if unfinished != nil {
+					result.failed = unfinished.open
+				}
 				continue
 			}
 			if err != nil {
