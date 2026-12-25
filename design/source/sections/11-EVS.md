@@ -1939,8 +1939,10 @@ hint     §6.8's PushHint{topic "evs:<repo_id>", version: the push sequence, del
          PushHint.version is the repo's push sequence, coalesced to 10 per second per repo
 gap      hints are lossy (§6): a client catches up at once on repos whose versions moved in §6.8's PushReset,
          reading the window or GET .../log?ref=&since= (<= 1,000 versions a page); its full resync of every
-         subscribed ref, fresh, runs hourly at a random offset, and after an incomplete reset a background daemon
-         first waits a random 0-10 min
+         subscribed ref, fresh, runs hourly at a random offset, and once more as its process starts, after an
+         incomplete reset and after a notice its queue dropped, when a background daemon first waits a random
+         0-10 min: a client keeps a version as applied when it hears it (§6.8), not once it read what moved, so no
+         page names again what an app that was closed in between had yet to read
 loss     leases and the sequence are soft state outside the rdb bundles (owner decision 136); after a loss or
          expiry the sequence restarts above every earlier value, which clients see as a gap, provided the new
          master's clock trails the old one's by less than the lost family's age less 1 µs per 1,000 raises
