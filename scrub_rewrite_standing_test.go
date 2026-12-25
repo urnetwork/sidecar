@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -123,6 +124,60 @@ func TestRedactionWaitsForALateCopyThatStillOpens(t *testing.T) {
 	}
 	if !laptop.done() || !desktop.done() || !phone.done() {
 		t.Fatalf("the redaction ends as %+v", laptop.progress())
+	}
+	world.requireGone("violet key", laptop, desktop, phone)
+	testShareAlarms(t, laptop.testRecordDevice, desktop.testRecordDevice, phone.testRecordDevice)
+}
+
+// Every device confirmed, and the one that rewrites the history went away before it was through. On a phone, which may not
+// rewrite it, the person reads which devices have the rest to do; one of those goes on itself, and names nobody. Once it
+// has, the one that went away holds the old words still, and is all that is waited for.
+func TestRedactionSaysWhoHasTheRestToDo(t *testing.T) {
+	world, _, devices, taps := testShareIndexed(t)
+	laptop, desktop := devices[0], devices[1]
+	phone := world.shareDevice(7, nil)
+	if err := phone.list.JoinKeysForTest(laptop.list); err != nil {
+		t.Fatal(err)
+	}
+	laptop.write(testRecordNote(nil, "the violet key"))
+	taps[0].stop(true)
+	laptop.redact("violet key")
+	for range 4 {
+		// refused while the store takes no ERASE of it
+		laptop.share.Step(t.Context())
+		if err := laptop.record.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		phone.attempt(1)
+		desktop.attempt(1)
+	}
+	names := []string{laptop.sidecarId.String()[:8], desktop.sidecarId.String()[:8]}
+	said, found := strings.CutPrefix(phone.progress().Text(), "Redacting: waits for ")
+	if !found || !slices.Equal(slices.Sorted(slices.Values(strings.Split(said, ", "))), slices.Sorted(slices.Values(names))) {
+		t.Fatalf("on the phone the person reads %q, without %v", phone.progress().Text(), names)
+	}
+	if said := desktop.progress().Text(); said != "Redacting" {
+		t.Fatalf("on the desktop, which goes on itself, the person reads %q", said)
+	}
+	world.clock.Advance(sidecar.DefaultScrubSettings().RewriteTakeoverTimeout + time.Minute)
+	for range 6 {
+		desktop.attempt(1)
+		phone.attempt(1)
+	}
+	// the desktop did it, and the laptop slept through its erasure: it holds the old words until it is back
+	for _, device := range []*testShareDevice{desktop, phone} {
+		if said := device.progress().Text(); device.done() || said != "Redacting: waits for "+names[0] {
+			t.Fatalf("with the laptop away the person reads %q", said)
+		}
+	}
+	taps[0].stop(false)
+	for range 6 {
+		laptop.attempt(1)
+		desktop.attempt(1)
+		phone.attempt(1)
+	}
+	if !laptop.done() || !desktop.done() || !phone.done() {
+		t.Fatalf("the redaction ends as %+v", desktop.progress())
 	}
 	world.requireGone("violet key", laptop, desktop, phone)
 	testShareAlarms(t, laptop.testRecordDevice, desktop.testRecordDevice, phone.testRecordDevice)

@@ -914,7 +914,7 @@ func (self *scrubShare) settle(ctx context.Context, list *RedactionList, vault I
 	for id, value := range redacted {
 		progress[id] = self.confirms.progress(value, holders)
 		progress[id].LeftCount = self.left[id]
-		progress[id].waits(open, holders)
+		progress[id].waits(open, holders, writer.sidecarId)
 	}
 	list.setProgress(progress)
 	return failed
