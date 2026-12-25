@@ -5,6 +5,7 @@
 //	          an Owner
 //	billing   an AdminSet or MemberAdmit that gives or takes Billing admin, and a RoleRights under which anybody gains or
 //	          loses billing: no other built-in role that signs holds it
+//	store     an IndexerSet that names the device whose store the network uses (config_indexer.go)
 //
 // An Owner signs by a device they agreed to (§8.5's consented) or by their recovery key in effect. A device that admins
 // let in under an Owner's name is no Owner's here until one of the Owner's own confirms it: otherwise the admins could
@@ -79,6 +80,8 @@ func (self *ConfigState) takesOwner(body proto.Message) bool {
 	case *bridge.RoleRights:
 		_, changed, err := configRoleRightsChange(self, body)
 		return err == nil && changed.Has(MemberRightBilling)
+	case *protocol.IndexerSet:
+		return body.GetStore() && !body.GetRetire()
 	}
 	return false
 }
@@ -209,7 +212,8 @@ func (self *ConfigState) ownerLeft(memberIds []Id, timeMs int64) bool {
 func configMayTakeOwner(signedType bridge.SignedType) bool {
 	switch signedType {
 	case bridge.SignedType_SIGNED_ADMIN_SET, bridge.SignedType_SIGNED_MEMBER_ADMIT, bridge.SignedType_SIGNED_MEMBER_REVOKE,
-		bridge.SignedType_SIGNED_ROLE_RIGHTS, bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL, bridge.SignedType_SIGNED_AUTHORITY_COSIGN:
+		bridge.SignedType_SIGNED_ROLE_RIGHTS, bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL, bridge.SignedType_SIGNED_AUTHORITY_COSIGN,
+		bridge.SignedType_SIGNED_INDEXER_SET:
 		return true
 	}
 	return false
