@@ -8257,8 +8257,8 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
     - Answer: The way back waits, with the ordinary answer that the store is busy. It never says why, as 184 asks.
     - Minutes of the write batches that wait only for a hold don’t count toward the 1,440 waiting minutes that a run of the hourly evacuation passes over, so a hold on one network holds up no other’s.
-    - Before moving storage home is switched on, 1284 takes the place of this waiting.
-    - Moving storage home is switched off today, so nobody meets this yet. Not joined yet (2026-12-24).
+    - 1284 took the place of this waiting for a hold. The rule for the 1,440 minutes stays.
+    - Moving storage home is switched off today, so nobody meets this yet. In the core, its tests not run yet (2026-12-25).
 
 1280. **How do large files in config reach the hosts?**
     - Statement: the owner’s own, 2026-12-24. Asked whether warp may change for the model files (1278): “Yes, change warp (Recommended)”. Then: “warp can simply hard link between conifg versions of hte sam file”.
@@ -8288,7 +8288,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - It takes the place of the waiting in 1279, and moving storage home isn’t switched on before it is built. Whoever hands out held data has to look in that folder too, and no older server process may run beside the new ones.
     - Open: counsel hasn’t yet confirmed that a copy is as good as the original in its place. That too comes before moving home is switched on.
     - The last batch records of a held repo that was deleted for good are to go into `held/` too. That part waits for counsel as well (1293).
-    - Written, not joined yet (2026-12-24).
+    - In the core, its tests not run yet, and not switched on (2026-12-25). One case is still to be built: a repo that leaves and comes back within about a day under a hold.
 
 1285. **May more of our own sign-out and delete tests run on the computer where this work is done?**
     - Statement: the owner’s own, 2026-12-24: “Yes, both (Recommended)”.
@@ -8303,7 +8303,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1287. **May a network’s log be handed over when it no longer has its first base?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24, following 816, and told the owner, who can change it.
     - Answer: Yes. A log that has dropped its first base may be handed to api from the oldest base it still has. Devices still check all of it, signatures included.
-    - It changes D-TEAM-36 and §7.9. Written, not joined yet (2026-12-24).
+    - It changes D-TEAM-36 and §7.9. In the core, its tests not run yet (2026-12-25). Nothing hands a log over yet.
 
 1288. **What may approve in the app where an admin switched off the computer’s unlock?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
@@ -8336,7 +8336,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1293. **Does the copying of held batch records start with the release?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
     - Answer: No. It is the part of 1284 that doesn’t depend on moving home. A batch that holds records of a held repo that was deleted for good goes on waiting for the hold’s end until counsel has answered.
-    - The code of 1284 doesn’t wait yet, and isn’t joined (2026-12-24).
+    - The code waits: a setting that is off keeps such records in their batches (in the core, its tests not run yet, 2026-12-25).
 
 1294. **For which acts of a Go app does ur.io ask for a passkey?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
