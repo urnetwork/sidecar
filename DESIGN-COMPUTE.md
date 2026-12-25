@@ -13198,7 +13198,7 @@ crossing  a call that waits for its person's yes to a crossing (§7.8) stays a c
           the run stands at (QD-2062); its limit starts again once they answered, and the run's own limit ends
           the ask (§35.9). A call into the agents' container asks before it takes room on a host and, with
           background: true, before it becomes a job. A job that comes to a crossing any other way asks nobody,
-          and tells its agent to call again without background. A read started early (below) asks once its
+          and tells its agent to call again without background. A read started early (above) asks once its
           response stands
 ahead     any call may start as one with background: true, an argument every tool takes; a W or O call
           becomes a job only once it has started, so its approval and keys hold as for any call

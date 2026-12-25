@@ -94,8 +94,10 @@ var storageMigrateDriverRefusals = []struct {
 
 // One call of the route.
 type StorageMigrateDriverRequest struct {
-	Method      string `json:"method"`
-	MigrationId *Id    `json:"migration_id,omitempty"`
+	Method string `json:"method"`
+	// The one act of the person's that this call is, the same where the call comes again (takeAct); nil for a read.
+	ActId       *Id `json:"act_id,omitempty"`
+	MigrationId *Id `json:"migration_id,omitempty"`
 	// start's destination: a holder's sidecar_id, nil for the hosted store.
 	DestinationId *Id `json:"destination_id,omitempty"`
 	// resolve's repo, for a clash a repo's run raised, or its clash, for a detected one.
@@ -126,6 +128,34 @@ type storageMigrateDriverRoute struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	jobs   sync.WaitGroup
+
+	actLock sync.Mutex
+	// the acts taken, the newest last, and how many are kept
+	actIds   []Id
+	actCount int
+}
+
+// Whether the act of call was taken already. A call whose answer was lost comes again (askStoreAgain), perhaps after
+// another act of the person's, which it must not undo: a pause made since, or the answer to a clash raised since.
+func (self *storageMigrateDriverRoute) tookAct(call *StorageMigrateDriverRequest) bool {
+	self.actLock.Lock()
+	defer self.actLock.Unlock()
+	return call.ActId != nil && slices.Contains(self.actIds, *call.ActId)
+}
+
+// Takes the act of call, false where it was taken already.
+func (self *storageMigrateDriverRoute) takeAct(call *StorageMigrateDriverRequest) bool {
+	if call.ActId == nil {
+		return true
+	}
+	self.actLock.Lock()
+	defer self.actLock.Unlock()
+	if slices.Contains(self.actIds, *call.ActId) {
+		return false
+	}
+	self.actIds = append(self.actIds, *call.ActId)
+	self.actIds = slices.Delete(self.actIds, 0, max(0, len(self.actIds)-self.actCount))
+	return true
 }
 
 // Mounts the route on service, the store this device holds. The answer ends the jobs the route started and waits for
@@ -145,12 +175,14 @@ func (self *Sidecar) mountStoreMigrateDriver(service *StorageService) (func(), e
 // The route over this Sidecar.
 func newStorageMigrateDriverRoute(sidecar *Sidecar) *storageMigrateDriverRoute {
 	ctx, cancel := context.WithCancel(context.Background())
+	settings := storageMigrateDriverSettings(sidecar.storageMigrateSettings())
 	return &storageMigrateDriverRoute{
 		admits:              sidecar.storageMigrateDriverAdmits,
 		engine:              sidecar.StorageMigrations,
 		move:                sidecar.proposeStoreMove,
 		movedUp:             sidecar.storeMovedUp,
-		requestMaxByteCount: storageMigrateDriverSettings(sidecar.storageMigrateSettings()).DriverRequestMaxByteCount,
+		requestMaxByteCount: settings.DriverRequestMaxByteCount,
+		actCount:            settings.DriverActCount,
 		ctx:                 ctx,
 		cancel:              cancel,
 	}
@@ -168,6 +200,9 @@ func storageMigrateDriverSettings(settings *SidecarStorageMigrateSettings) *Side
 	}
 	if copied.DriverAnswerMaxByteCount <= 0 {
 		copied.DriverAnswerMaxByteCount = defaults.DriverAnswerMaxByteCount
+	}
+	if copied.DriverActCount <= 0 {
+		copied.DriverActCount = defaults.DriverActCount
 	}
 	return &copied
 }
@@ -274,7 +309,14 @@ func (self *storageMigrateDriverRoute) serve(ctx context.Context, engine *Storag
 	answer.Migration = migration
 	switch call.Method {
 	case StorageMigrateDriverPause:
+		if self.tookAct(call) {
+			return answer, nil
+		}
 		migration, err := engine.Pause(migrationId, SidecarActConfirmed)
+		if err == nil {
+			// a refusal is told again
+			self.takeAct(call)
+		}
 		if migration != nil {
 			answer.Migration = migration
 		}
@@ -288,15 +330,15 @@ func (self *storageMigrateDriverRoute) serve(ctx context.Context, engine *Storag
 		if call.DestinationId != nil {
 			destinationId = *call.DestinationId
 		}
-		self.job(func(ctx context.Context) {
+		self.job(call, func(ctx context.Context) {
 			_, _ = engine.Start(ctx, migrationId, destinationId, SidecarActConfirmed)
 		})
 	case StorageMigrateDriverResume:
-		self.job(func(ctx context.Context) {
+		self.job(call, func(ctx context.Context) {
 			_, _ = engine.Resume(ctx, migrationId, SidecarActConfirmed)
 		})
 	case StorageMigrateDriverApprove:
-		self.job(func(ctx context.Context) {
+		self.job(call, func(ctx context.Context) {
 			_, _ = engine.ApproveReview(ctx, migrationId, SidecarActConfirmed)
 		})
 	case StorageMigrateDriverResolve:
@@ -306,12 +348,12 @@ func (self *storageMigrateDriverRoute) serve(ctx context.Context, engine *Storag
 			if held := migration.clash(clashId); held == nil {
 				return answer, ErrStorageClashChoice
 			}
-			self.job(func(ctx context.Context) {
+			self.job(call, func(ctx context.Context) {
 				_, _ = engine.ResolveClash(ctx, clashId, string(call.Resolution), SidecarActConfirmed)
 			})
 		case call.RepoId != nil && call.ClashId == nil:
 			repoId := *call.RepoId
-			self.job(func(ctx context.Context) {
+			self.job(call, func(ctx context.Context) {
 				_, _ = engine.Resolve(ctx, migrationId, repoId, call.Resolution, SidecarActConfirmed)
 			})
 		default:
@@ -323,8 +365,12 @@ func (self *storageMigrateDriverRoute) serve(ctx context.Context, engine *Storag
 	return answer, nil
 }
 
-// Runs act as a job under the route's lifetime. Its outcome is the engine's record, which the next call answers.
-func (self *storageMigrateDriverRoute) job(act func(ctx context.Context)) {
+// Runs the act of call as a job under the route's lifetime, once however often call comes. Its outcome is the engine's
+// record, which the next call answers.
+func (self *storageMigrateDriverRoute) job(call *StorageMigrateDriverRequest, act func(ctx context.Context)) {
+	if !self.takeAct(call) {
+		return
+	}
 	self.jobs.Add(1)
 	leave := sync.OnceFunc(self.jobs.Done)
 	go func() {
@@ -456,6 +502,8 @@ func (self *StorageMigrateDriver) act(ctx context.Context, call *StorageMigrateD
 	if err := storageMigrateConfirmed(origin); err != nil {
 		return nil, err
 	}
+	actId := NewId()
+	call.ActId = &actId
 	answer, err := self.call(ctx, call)
 	if answer != nil {
 		return answer.Migration, err
@@ -475,7 +523,8 @@ func (self *StorageMigrateDriver) call(ctx context.Context, call *StorageMigrate
 	}
 	request.Header.Set("Content-Type", "application/json")
 	if call.Method != StorageMigrateDriverMove {
-		// each names its migration or only reads, so the mover takes it once however often it comes; a move is a new one
+		// the mover takes each act once however often it comes (takeAct), and a read changes nothing; a move is not told
+		// from another
 		askStoreAgain(request)
 	}
 	response, err := self.endpoint.Transport.RoundTrip(request)
