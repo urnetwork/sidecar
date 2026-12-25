@@ -15213,7 +15213,7 @@ TlsCustomSettings (the ordering desktop)
   LeaseMargin                      10 s             OrderDeadline       10 min
   ChallengeLifetime                10 min           NonceRetryCount     3
   ProbeCount / ProbeTimeout        2 / 10 s         AriRefreshInterval  6 h
-  DeactivateTryCount               3
+  DeactivateTryCount               3                CaRequestTimeout    15 s
   Profile                          "tlsserver"      AuthorizationReuse  7 h (A2; read only by tests)
   the CA's directory URL: CertsSettings' Let's Encrypt value, as certs' own orders use, so a test points it
   at Pebble

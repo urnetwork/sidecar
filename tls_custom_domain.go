@@ -422,6 +422,10 @@ type TlsCustomSettings struct {
 	// A kill deactivates and reads the order again at most this many times, and a creation that lost deactivates its own
 	// account in as many tries.
 	DeactivateTryCount int
+	// One HTTP request to the CA, its answer's body included, lasts at most this: past it the outcome is unknown. A CA
+	// that took the request and never answered would hold the pass, and every domain's renewals with it. acmez sends one
+	// up to three times, after as many for its nonce, which together stay below the lease. Not positive waits for good.
+	CaRequestTimeout time.Duration
 	// The longest key file a read takes from a secret repo: 16 KiB, far past a file's two P-384 keys in base64. A
 	// longer one is a key file this desktop cannot read.
 	KeyFileMaxByteCount int
@@ -449,6 +453,7 @@ func DefaultTlsCustomSettings() *TlsCustomSettings {
 		ProbeTimeout:        10 * time.Second,
 		AriRefreshInterval:  6 * time.Hour,
 		DeactivateTryCount:  3,
+		CaRequestTimeout:    15 * time.Second,
 		KeyFileMaxByteCount: 16 * 1024,
 		Profile:             "tlsserver",
 		AuthorizationReuse:  7 * time.Hour,

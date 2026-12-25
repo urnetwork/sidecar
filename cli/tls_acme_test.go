@@ -11,9 +11,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -291,5 +294,27 @@ func TestUrTlsKeyFileOfAnAwayStoreIsAnsweredAtOnce(t *testing.T) {
 	_, err := files.ReadKeyFile(t.Context(), sidecar.NewId(), "customer.example")
 	if away.waited || !errors.Is(err, sidecar.ErrTlsCustomKeyUnavailable) || errors.Is(err, sidecar.ErrTlsCustomKeyFileAbsent) {
 		t.Errorf("%v, the read waits for the holder %t", err, away.waited)
+	}
+}
+
+// A CA that takes a request and never answers ends it at CaRequestTimeout, as an outcome unknown.
+func TestUrTlsAcmeRequestEndsWhereTheCaNeverAnswers(t *testing.T) {
+	ended := make(chan struct{})
+	ca := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-ended }))
+	defer ca.Close()
+	defer close(ended)
+	settings := sidecar.DefaultTlsCustomSettings()
+	settings.CaRequestTimeout = 20 * time.Millisecond
+	client, err := newUrTlsAcmeClient(ca.URL, nil, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// far past the client's own tries: a request with no end of its own lasts until then
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	_, err = client.TermsOfService(ctx)
+	var problem *sidecar.TlsAcmeProblem
+	if err == nil || ctx.Err() != nil || errors.As(err, &problem) {
+		t.Errorf("a CA that never answers: %v, the caller's own bound reached %t", err, ctx.Err() != nil)
 	}
 }

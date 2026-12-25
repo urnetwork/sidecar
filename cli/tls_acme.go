@@ -44,10 +44,15 @@ type urTlsAcmeClient struct {
 	client *acme.Client
 }
 
-// A client of the CA at directoryUrl over httpClient, nil taking http.DefaultClient's transport.
+// A client of the CA at directoryUrl over httpClient, nil taking http.DefaultClient's transport, each request bounded
+// by settings.CaRequestTimeout.
 func newUrTlsAcmeClient(directoryUrl string, httpClient *http.Client, settings *sidecar.TlsCustomSettings) (*urTlsAcmeClient, error) {
 	if directoryUrl == "" {
 		return nil, errors.New("no ACME directory")
+	}
+	if httpClient == nil {
+		// http.DefaultClient itself waits for an answer for good
+		httpClient = &http.Client{Timeout: max(0, settings.CaRequestTimeout)}
 	}
 	return &urTlsAcmeClient{client: &acme.Client{
 		Directory:    directoryUrl,
