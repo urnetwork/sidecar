@@ -266,6 +266,32 @@ func TestCalendarCaldavKeepsASendersZone(t *testing.T) {
 		"EXDATE;TZID=W. Europe Standard Time:20270401T090000", "TZID:W. Europe Standard Time", "TZOFFSETTO:+0200"); 0 < len(missing) {
 		t.Errorf("the change lost %q:\n%s", missing, object)
 	}
+	// and through the tools, whose change names no zone
+	links := &testCalendarToolLinks{secrets: map[sidecar.Id]string{}}
+	link.Default = true
+	links.add(link, testCalendarPassword)
+	tools, err := sidecar.NewCalendarTools(&sidecar.CalendarToolsArgs{
+		Links:     func() (sidecar.CalendarToolLinks, error) { return links, nil },
+		Transport: func() (*sidecar.CalendarTransport, error) { return stand.transport, nil },
+		Policy:    func() (*sidecar.ComputeRoutePolicy, error) { return stand.policy, nil },
+		Clock:     stand.clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := tools.Write(ctx, stand.env(&testCalendarRun{}, false), sidecar.CalendarToolUpdate,
+		[]byte(`{"changes":[{"uid":"board@calendar.example","series":true,"fields":{"location":"Room 1"}}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if answer := testCalendarAnswers(t, result).Events[0]; answer.State != sidecar.CalendarStateUpdated {
+		t.Fatalf("the tools' change: %+v", answer)
+	}
+	object = testCalendarObject(t, stand)
+	if missing := testCalendarMissing(object, "DTSTART;TZID=W. Europe Standard Time:20261203T090000", "LOCATION:Room 1",
+		"EXDATE;TZID=W. Europe Standard Time:20270401T090000"); 0 < len(missing) {
+		t.Errorf("the tools' change lost %q:\n%s", missing, object)
+	}
 	// 9:00 at the sender's on both sides of the last Sunday of March
 	again, err := client.Get(ctx, "board@calendar.example")
 	if err != nil || !again.Start.Equal(time.Date(2026, time.December, 3, 8, 0, 0, 0, time.UTC)) || len(again.ExceptionDates) != 1 ||

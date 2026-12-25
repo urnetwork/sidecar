@@ -284,6 +284,9 @@ func (self *CalendarTools) fieldsValid(args *calendarEventArgs, tainted bool) bo
 // zone, an end defaulted, the attendees as addresses. False for times that do not read or an end before the start.
 func (self *CalendarTools) applyFields(event *CalendarEvent, args *calendarEventArgs, calendarZone *time.Location) bool {
 	zone := calendarZone
+	// an event whose times name a zone only its sender defines keeps it, so a series' later occurrences stay at the
+	// sender's hour, unless the change names another
+	ofSender := calendarIcsSenderZone(event) != nil && (args.TimeZone == nil || *args.TimeZone == "")
 	if event.Zone != "" {
 		if loaded, err := time.LoadLocation(event.Zone); err == nil {
 			zone = loaded
@@ -344,7 +347,7 @@ func (self *CalendarTools) applyFields(event *CalendarEvent, args *calendarEvent
 		}
 		event.End = end.In(zone)
 	}
-	if event.AllDay {
+	if event.AllDay || ofSender {
 		event.Zone = ""
 	} else {
 		event.Zone = zone.String()
@@ -593,6 +596,7 @@ func (self *CalendarTools) planChange(ctx context.Context, client CalendarClient
 			item.fail(CalendarCodeInvalidEvent)
 			return
 		}
+		calendarSeriesMove(read, &written, NewCalendarIcsCaps(self.settings, 0, 0))
 	}
 	item.event = &written
 }
