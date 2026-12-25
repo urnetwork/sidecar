@@ -955,6 +955,9 @@ func (self *ApprovalInbox) Poll(ctx context.Context) error {
 			}
 		}
 	}
+	if err := self.copyDelivered(ctx, now); err != nil {
+		errs = append(errs, err)
+	}
 	return errors.Join(errs...)
 }
 
