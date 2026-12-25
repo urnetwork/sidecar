@@ -9,6 +9,8 @@
 //
 //	sockets      SocketComponent.CheckClock: each listener's streams, reset with RST_REVOKED at their ticket's
 //	             grant_expire_time_millis (socket_listen.go); Sidecar.CheckClock reaches it as a SidecarClockComponent
+//	pairing      storageComponent.CheckClock: the island's pairing window, whose listing and status follow its end
+//	             (storage_pair.go); Sidecar.CheckClock reaches it as the sockets
 //	forwards     DaemonBridges.CheckClock: the daemon's port forwards, closed at their grant's expiry
 //	             (bridge_daemon_forward.go)
 //	forwarding   Forwarder.CheckClock: the forwarding role's follow, compile and the posture's overdue-alarm points

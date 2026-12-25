@@ -619,8 +619,7 @@ func (self *islandPairingEngine) open(origin SidecarActOrigin) (time.Time, error
 		self.stateLock.Lock()
 		self.openWithLock(self.deps.clock.Now())
 		self.stateLock.Unlock()
-		self.syncListen()
-		self.changed()
+		self.windowEnded()
 	})
 	self.stateLock.Unlock()
 	if stop != nil {
@@ -634,6 +633,32 @@ func (self *islandPairingEngine) open(origin SidecarActOrigin) (time.Time, error
 	}
 	self.changed()
 	return until, nil
+}
+
+// Has the island's listing and the storage status follow a window that ended.
+func (self *islandPairingEngine) windowEnded() {
+	self.syncListen()
+	self.changed()
+}
+
+// Reads the clock again after a sleep or a clock step: a window that ended while its timer stood still is followed now,
+// once, rather than when the timer runs out, which is later by what the device had slept. The listing asks the platform,
+// so it is made on a goroutine of its own and the check never blocks.
+func (self *islandPairingEngine) checkClock() {
+	self.stateLock.Lock()
+	stop := self.stopClose
+	if stop != nil {
+		if self.openWithLock(self.deps.clock.Now()) {
+			stop = nil
+		} else {
+			self.stopClose = nil
+		}
+	}
+	self.stateLock.Unlock()
+	// a timer that ran, or runs now, follows the end itself
+	if stop != nil && stop() {
+		go self.windowEnded()
+	}
 }
 
 // Whether pairing is open now.
@@ -1996,6 +2021,18 @@ func (self *Sidecar) islandPairings() *islandPairingEngine {
 	engine := newIslandPairingEngine(deps)
 	device.pairing = engine
 	return engine
+}
+
+// Reads the clock again for the pairing window (islandPairingEngine.checkClock), making no engine where nothing was
+// paired yet.
+func (self *Sidecar) checkIslandPairingClock() {
+	device := &self.storage
+	device.pairingLock.Lock()
+	pairing, _ := device.pairing.(*islandPairingEngine)
+	device.pairingLock.Unlock()
+	if pairing != nil {
+		pairing.checkClock()
+	}
 }
 
 // Whether peerId receives the network's mail, as this device's own mail reads its place: the receiver it lists, or the
