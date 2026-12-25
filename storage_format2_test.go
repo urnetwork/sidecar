@@ -52,6 +52,7 @@ type storageFormat2TestEngine struct {
 	turnedOn *int
 }
 
+// Counts the turn-on.
 func (self storageFormat2TestEngine) PurgeTurnedOn(ctx context.Context) error {
 	*self.turnedOn += 1
 	return nil
@@ -150,6 +151,7 @@ type storageFormat2FailingEngine struct {
 	turnedOn *int
 }
 
+// Counts the turn-on, or fails to queue it.
 func (self storageFormat2FailingEngine) PurgeTurnedOn(ctx context.Context) error {
 	if *self.failing {
 		return errStorageTestEngine
@@ -226,6 +228,7 @@ type storageFormat2TestHandler struct {
 	format2 *MonitorValue[string]
 }
 
+// The holder's answer under its format's header.
 func (self *storageFormat2TestHandler) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	if value := self.format2.Value(); value != "" {
 		writer.Header().Set(StorageFormat2Header, value)

@@ -55,7 +55,7 @@ func TestHarnessRemoteControlViewKeepsTheTypedName(t *testing.T) {
 		event.Enclave = enclave
 		view.deliver(&HarnessRemoteSession{}, event)
 	}
-	raw, err := view.read()
+	raw, _, err := view.read()
 	if err != nil || len(raw) != 1 {
 		t.Fatalf("%v %v", raw, err)
 	}

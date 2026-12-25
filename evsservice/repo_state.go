@@ -32,6 +32,8 @@ type EvsRepoRefusal struct {
 	Reason string
 	// MOVED's destination mode, as repo/ names it (§11.12's Migration).
 	MovedTo protocol.EvsStoreMode
+	// REPO_KEYING of a repo that the move of its whole store brings here.
+	Arriving bool
 }
 
 // The code and why.
@@ -50,8 +52,9 @@ var ErrEvsRepoBusy = errors.New("evs repo transition busy")
 
 // The refusal §11.12's refused row gives a route that works only on an active repo, for a repo/ in another state:
 // keying 409 REPO_KEYING, deleted 409 REPO_DELETED, shredding and shredded 409 SHREDDING; and §11.12's Migration's:
-// arriving 409 REPO_KEYING, as keying's (every route but the migration's), moving 409 MOVING (a write's; its reads are
-// served as before, which the guard passes), and moved 409 MOVED naming the destination's mode. nil for active.
+// arriving 409 REPO_KEYING, as keying's (every route but the migration's), a whole move's saying so, moving 409 MOVING (a
+// write's; its reads are served as before, which the guard passes), and moved 409 MOVED naming the destination's mode. nil
+// for active.
 func repoStateRefusal(object *protocol.EvsRepoObject) *EvsRepoRefusal {
 	switch object.GetState() {
 	case protocol.EvsRepoState_EVS_REPO_ACTIVE:
@@ -62,7 +65,9 @@ func repoStateRefusal(object *protocol.EvsRepoObject) *EvsRepoRefusal {
 		return newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED, "repo/ deleted")
 	case protocol.EvsRepoState_EVS_REPO_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_SEALED,
 		protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING, protocol.EvsRepoState_EVS_REPO_WHOLE_SEALED:
-		return newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING, "repo/ arriving")
+		refusal := newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING, "repo/ arriving")
+		refusal.Arriving = sidecar.EvsRepoWholeArrival(object.GetState())
+		return refusal
 	case protocol.EvsRepoState_EVS_REPO_MOVING:
 		return newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_MOVING, "repo/ moving")
 	case protocol.EvsRepoState_EVS_REPO_MOVED:
@@ -177,11 +182,12 @@ func decideActivate(groupReady func() (bool, error), at time.Time) repoDecide {
 //
 //	to moving   active to moving{migrationId}; moving under it done; moving under another, or moved, refused
 //	to moved    moving under it to moved{migrationId, movedTo}; moved under it done; active refused 409 BUSY, since the
-//	            completion follows the cut-over, never skips it
+//	            completion follows the cut-over, never skips it. A whole arrival under it, at the destination, is given
+//	            back so: the move left the repo where it was, in the store of mode movedTo
 //	to active   moving under it back to active (the abort); active done; moved refused MOVED, the completion final
 //
-// A state no migration moves (keying, deleted, shredding, shredded, arriving) answers its own refusal: a deleted repo
-// moves deleted by the migration engine's copy, never by a cut, and a shredding one does not move.
+// A state no migration moves (keying, deleted, shredding, shredded, any other arrival) answers its own refusal: a deleted
+// repo moves deleted by the migration engine's copy, never by a cut, and a shredding one does not move.
 func decideMove(migrationId sidecar.Id, to protocol.EvsRepoState, movedTo protocol.EvsStoreMode, at time.Time) repoDecide {
 	return func(read *EvsRepoRead) (*protocol.EvsRepoObject, error) {
 		object := read.Object
@@ -210,9 +216,17 @@ func decideMove(migrationId sidecar.Id, to protocol.EvsRepoState, movedTo protoc
 				next.State = protocol.EvsRepoState_EVS_REPO_MOVED
 				next.MovedTo = movedTo
 				return next, nil
+			case state == protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING && sameMigration:
+				if len(object.GetMigrationWitnessUpdate()) != 0 {
+					return nil, newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_BUSY, "an unsettled witness update")
+				}
+				next.State = protocol.EvsRepoState_EVS_REPO_MOVED
+				next.MovedTo = movedTo
+				next.MigrationGroupForms, next.MigrationWitnessRevision = nil, 0
+				return next, nil
 			case state == protocol.EvsRepoState_EVS_REPO_MOVED && sameMigration:
 				return nil, nil
-			case state == protocol.EvsRepoState_EVS_REPO_MOVING:
+			case state == protocol.EvsRepoState_EVS_REPO_MOVING, state == protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING:
 				return nil, otherMigration()
 			case state == protocol.EvsRepoState_EVS_REPO_ACTIVE:
 				return nil, newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_BUSY, "a completion with no cut-over")

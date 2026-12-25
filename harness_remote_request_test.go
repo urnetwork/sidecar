@@ -27,6 +27,7 @@ type testHarnessManagementOwner struct {
 	expires []time.Time
 }
 
+// An owner whose approval is pending, the source over it.
 func newTestHarnessManagementOwner() *testHarnessManagementOwner {
 	owner := &testHarnessManagementOwner{status: ApprovalStatusPending}
 	owner.source = &harnessManagementSource{

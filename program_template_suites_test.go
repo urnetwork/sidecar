@@ -19,6 +19,7 @@ type templateTestGate struct {
 	home   string
 }
 
+// That repository, committed under names of its own.
 func newTemplateTestGate(t *testing.T, base, change map[string]string) *templateTestGate {
 	t.Helper()
 	self := &templateTestGate{folder: t.TempDir(), home: t.TempDir()}
@@ -33,11 +34,13 @@ func newTemplateTestGate(t *testing.T, base, change map[string]string) *template
 	return self
 }
 
+// An environment with a home of its own, that reads no settings of this computer's.
 func (self *templateTestGate) env() []string {
 	return []string{"HOME=" + self.home, "PATH=" + self.home + "/bin:/usr/bin:/bin", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
 		"GIT_AUTHOR_NAME=dana", "GIT_AUTHOR_EMAIL=dana@example.com", "GIT_COMMITTER_NAME=dana", "GIT_COMMITTER_EMAIL=dana@example.com"}
 }
 
+// Runs git in the checkout, which must succeed.
 func (self *templateTestGate) git(t *testing.T, args ...string) {
 	t.Helper()
 	command := exec.Command("git", args...)
@@ -47,6 +50,7 @@ func (self *templateTestGate) git(t *testing.T, args ...string) {
 	}
 }
 
+// Writes files into the checkout.
 func (self *templateTestGate) write(t *testing.T, files map[string]string) {
 	t.Helper()
 	for name, text := range files {

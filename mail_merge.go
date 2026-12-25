@@ -22,11 +22,19 @@
 //	saved     the source's vault/ files, the member's saved entries and its reverse-alias key, each created in the
 //	          destination where its path stands absent, a path both hold keeping the destination's (MAIL-FORMAT.md's
 //	          create-only key); one that does not read, an entry the source erased, is passed over, so it stays erased
+//	records   what else the member's mailbox holds that no device makes again: each send's outcomes (or/), the
+//	          verified forwarding address and its reverse aliases (forward, ra/), the approved recipients (rcpt/) and
+//	          the inbox preferences (s/inboxes), each created where its path stands absent, the destination's kept
+//	          where both hold one. s/model and p/ stay behind: the destination learns and measures its own
+//	waiting   the mail still to be sent: each o/ entry as its device signed it, after every or/ record, so a domain that
+//	          has it is not sent to again. An entry is created only where the destination never held its effect key,
+//	          so a rerun after one of the member's hosts sent it and removed it creates none
 //	judged    before anything is written every row is walked once and the merge refuses (ErrStorageMergeRefused,
 //	          which reopens the clash without merge): a device that does not read the source or does not read and
-//	          write the destination, past MessageMaxCount rows or VaultEntryMaxCount saved files, or a row past
-//	          DepositMaxByteCount. A row that does not parse, or whose time is not its segment's month, is passed over
-//	          as a list passes it over; one with no 16-byte id names no message
+//	          write the destination, past MessageMaxCount rows, VaultEntryMaxCount saved files or RecordMaxCount
+//	          records and waiting entries, or a row past DepositMaxByteCount. A row that does not parse, or whose time
+//	          is not its segment's month, is passed over as a list passes it over; one with no 16-byte id names no
+//	          message
 //	rerun     every write is a deposit ingest takes once by its m/ path, or create-only, so a rerun after a kill
 //	          writes only what the last run had not: a message deposited and not yet ingested is deposited again, and
 //	          ingest finds the first one's m/ standing and only consumes the second
@@ -73,6 +81,15 @@ type MailMergeSettings struct {
 	VaultEntryMaxCount int
 	// 64 KiB, the vault's EntryMaxByteCount: the most bytes of one saved file the merge reads.
 	VaultEntryMaxByteCount int
+	// 262,144: the most records and waiting entries (or/, ra/, rcpt/, o/) one merge carries, past which it refuses
+	// before it writes.
+	RecordMaxCount int
+	// 64 KiB, the mailbox's own bound of each: the most bytes of one record the merge reads. No device reads one past
+	// it, so it stays behind.
+	RecordMaxByteCount int
+	// 50 MiB + 64 KiB and its length, the outbox's OutboxFileMaxByteCount: the most bytes of one waiting entry. No host
+	// sends one past it, so it stays behind.
+	OutboxMaxByteCount int64
 }
 
 // The mail merge's defaults.
@@ -82,6 +99,9 @@ func DefaultMailMergeSettings() *MailMergeSettings {
 		DepositMaxByteCount:    50*1024*1024 + 64*1024,
 		VaultEntryMaxCount:     64 * 1024,
 		VaultEntryMaxByteCount: 64 * 1024,
+		RecordMaxCount:         256 * 1024,
+		RecordMaxByteCount:     64 * 1024,
+		OutboxMaxByteCount:     int64(DefaultMailOutboxSettings().OutboxFileMaxByteCount),
 	}
 }
 
@@ -109,6 +129,9 @@ type MailMergeDestination interface {
 	Deposit(ctx context.Context, plaintext BlobSource) error
 	// Creates path holding content where it stands absent, answering false where a file stood there already.
 	Create(ctx context.Context, path string, content []byte) (bool, error)
+	// Creates path holding content, read at its offsets, where nothing ever stood there, answering false where a file
+	// stands or one that stood was removed.
+	CreateOnce(ctx context.Context, path string, content BlobSource) (bool, error)
 	// Appends flag op records to month's f/ as they stand, each one month's f/ holds already left out
 	// (MailFlagWriter.Carry), answering how many it appended.
 	AppendFlags(ctx context.Context, month MailYearMonth, records [][]byte) (int, error)
@@ -122,8 +145,8 @@ type MailMergeArgs struct {
 	Settings *MailMergeSettings
 }
 
-// The union of a mail repo's messages and saved entries into another's: see the file header. The result counts the
-// messages deposited and saved files created as Written and those the destination held already as Kept.
+// The union of a mail repo's messages, saved entries, records and waiting mail into another's: see the file header. The
+// result counts the messages deposited and the files created as Written and those the destination held already as Kept.
 func MailMerge(ctx context.Context, args *MailMergeArgs) (*StorageMergeResult, error) {
 	if args == nil || args.Source == nil || args.Destination == nil {
 		return nil, fmt.Errorf("%w: no source or destination", ErrStorageMergeRefused)
@@ -161,6 +184,19 @@ func MailMerge(ctx context.Context, args *MailMergeArgs) (*StorageMergeResult, e
 	if err != nil {
 		return nil, err
 	}
+	recordCount := 0
+	for _, family := range append(slices.Clone(mailMergeRecordFamilies), mailOutboxFamily) {
+		err := mailMergeFamily(ctx, args.Source, family, func(path string) error {
+			recordCount += 1
+			if settings.RecordMaxCount < recordCount {
+				return fmt.Errorf("%w: past %d records", ErrStorageMergeRefused, settings.RecordMaxCount)
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
 
 	result := &StorageMergeResult{}
 	for _, month := range months {
@@ -193,7 +229,109 @@ func MailMerge(ctx context.Context, args *MailMergeArgs) (*StorageMergeResult, e
 			result.Kept += 1
 		}
 	}
+	if err := mailMergeRecords(ctx, args, settings, result); err != nil {
+		return nil, err
+	}
+	if err := mailMergeWaiting(ctx, args, settings, result); err != nil {
+		return nil, err
+	}
 	return result, nil
+}
+
+// The families and the single files the file header's records row carries.
+var (
+	mailMergeRecordFamilies = []string{mailOutcomeFamily, mailReverseAliasFamily, mailRecipientApprovalFamily}
+	mailMergeRecordFiles    = []string{MailForwardPath, MailInboxPreferencesPath}
+)
+
+// Whether err says what stood at a source's path is gone: nothing to carry.
+func mailMergeGone(err error) bool {
+	return errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrEvsSealInvalid) || errors.Is(err, ErrEvsObjectMissing)
+}
+
+// The file header's records row.
+func mailMergeRecords(ctx context.Context, args *MailMergeArgs, settings *MailMergeSettings, result *StorageMergeResult) error {
+	carry := func(path string) error {
+		content, _, err := args.Source.Read(ctx, path, settings.RecordMaxByteCount)
+		if mailMergeGone(err) || errors.Is(err, ErrMailStoreTooLarge) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		created, err := args.Destination.Create(ctx, path, content)
+		if err != nil {
+			return err
+		}
+		if created {
+			result.Written += 1
+		} else {
+			result.Kept += 1
+		}
+		return nil
+	}
+	for _, path := range mailMergeRecordFiles {
+		if err := carry(path); err != nil {
+			return err
+		}
+	}
+	for _, family := range mailMergeRecordFamilies {
+		if err := mailMergeFamily(ctx, args.Source, family, carry); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// The file header's waiting row.
+func mailMergeWaiting(ctx context.Context, args *MailMergeArgs, settings *MailMergeSettings, result *StorageMergeResult) error {
+	return mailMergeFamily(ctx, args.Source, mailOutboxFamily, func(path string) error {
+		entry, _, err := args.Source.ReadBlob(ctx, path, settings.OutboxMaxByteCount)
+		if mailMergeGone(err) || errors.Is(err, ErrMailStoreTooLarge) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		defer entry.Close()
+		created, err := args.Destination.CreateOnce(ctx, path, entry)
+		if err != nil {
+			return err
+		}
+		if created {
+			result.Written += 1
+		} else {
+			result.Kept += 1
+		}
+		return nil
+	})
+}
+
+// Calls each with the path of every file of one of the source's sharded families, <family>/<h>/<name>, one directory's
+// names held at a time.
+func mailMergeFamily(ctx context.Context, source MailMergeSource, family string, each func(path string) error) error {
+	directories, err := source.List(ctx, family)
+	if errors.Is(err, ErrEvsPathAbsent) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, directory := range directories {
+		names, err := source.List(ctx, family+"/"+directory)
+		if errors.Is(err, ErrEvsPathAbsent) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		for _, name := range names {
+			if err := each(family + "/" + directory + "/" + name); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // The source's months with i/ segments, oldest first.
@@ -260,29 +398,16 @@ func mailMergeRows(ctx context.Context, source MailMergeSource, month MailYearMo
 
 // The source's saved files, vault/<h>/<name>, refused past maxCount.
 func mailMergeSavedPaths(ctx context.Context, source MailMergeSource, maxCount int) ([]string, error) {
-	const family = "vault"
-	directories, err := source.List(ctx, family)
-	if errors.Is(err, ErrEvsPathAbsent) {
-		return nil, nil
-	}
+	paths := []string{}
+	err := mailMergeFamily(ctx, source, mailVaultFamily, func(path string) error {
+		paths = append(paths, path)
+		if maxCount < len(paths) {
+			return fmt.Errorf("%w: past %d saved files", ErrStorageMergeRefused, maxCount)
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
-	}
-	paths := []string{}
-	for _, directory := range directories {
-		names, err := source.List(ctx, family+"/"+directory)
-		if errors.Is(err, ErrEvsPathAbsent) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		for _, name := range names {
-			paths = append(paths, family+"/"+directory+"/"+name)
-			if maxCount < len(paths) {
-				return nil, fmt.Errorf("%w: past %d saved files", ErrStorageMergeRefused, maxCount)
-			}
-		}
 	}
 	return paths, nil
 }
@@ -444,6 +569,15 @@ func (self *mailMergeEvsDestination) Deposit(ctx context.Context, plaintext Blob
 func (self *mailMergeEvsDestination) Create(ctx context.Context, path string, content []byte) (bool, error) {
 	_, err := self.store.Write(ctx, []*mailStoreWrite{{Path: path, Content: content}})
 	if mailStoreConflictOn(err, path) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// path created holding content where it never stood: evs holds the write to a path of no history, a removal in it too.
+func (self *mailMergeEvsDestination) CreateOnce(ctx context.Context, path string, content BlobSource) (bool, error) {
+	_, err := self.store.Write(ctx, []*mailStoreWrite{{Path: path, Source: content, CreateOnce: true}})
+	if mailStoreConflictOn(err, path) || errors.Is(err, ErrEvsPathMoved) {
 		return false, nil
 	}
 	return err == nil, err

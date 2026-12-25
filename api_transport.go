@@ -63,10 +63,12 @@ type fetchedBody struct {
 	stop func() bool
 }
 
+// Closes body as ctx ends, until its reader has closed it.
 func newFetchedBody(ctx context.Context, body io.ReadCloser) *fetchedBody {
 	return &fetchedBody{ReadCloser: body, ctx: ctx, stop: context.AfterFunc(ctx, func() { body.Close() })}
 }
 
+// See io.Reader. Once the request's context has ended, its error is why the body ended.
 func (self *fetchedBody) Read(p []byte) (int, error) {
 	count, err := self.ReadCloser.Read(p)
 	if err != nil && self.ctx.Err() != nil {
@@ -76,6 +78,7 @@ func (self *fetchedBody) Read(p []byte) (int, error) {
 	return count, err
 }
 
+// See io.Closer.
 func (self *fetchedBody) Close() error {
 	self.stop()
 	return self.ReadCloser.Close()

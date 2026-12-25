@@ -75,6 +75,9 @@ const (
 	MailRemoteCallAliasRecord = "alias_record"
 	// A search of the receiver's mailbox (MailClient.SearchMessages): never cached, a query being no read of the mailbox
 	MailRemoteCallSearch = "search"
+	// One attachment's bytes, for the file a person saves (MailClient.SaveAttachment): never cached, the file being theirs
+	// to keep
+	MailRemoteCallAttachment = "attachment"
 )
 
 // Whether call is a read, which the paired device caches and may answer from its cache while the receiver is away.
@@ -92,7 +95,8 @@ func mailRemoteCallIsRead(call string) bool {
 func mailRemoteCallKnown(call string) bool {
 	switch call {
 	case MailRemoteCallFlags, MailRemoteCallAliasCreate, MailRemoteCallAliasDelete, MailRemoteCallSend, MailRemoteCallChanges,
-		MailRemoteCallKept, MailRemoteCallLookup, MailRemoteCallAliasRecord, MailRemoteCallSearch:
+		MailRemoteCallKept, MailRemoteCallLookup, MailRemoteCallAliasRecord, MailRemoteCallSearch,
+		MailRemoteCallAttachment:
 		return true
 	}
 	return mailRemoteCallIsRead(call) || mailRemoteAppCallKnown(call) || mailRemoteSendCallKnown(call)

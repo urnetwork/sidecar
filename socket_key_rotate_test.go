@@ -58,6 +58,7 @@ type testSocketKeyRef struct {
 	pushed *sidecar.ConfigHeadPush
 }
 
+// Commits, and keeps the push.
 func (self *testSocketKeyRef) CommitConfigHead(ctx context.Context, push *sidecar.ConfigHeadPush) error {
 	if err := self.ConfigHeadRef.CommitConfigHead(ctx, push); err != nil {
 		return err
@@ -71,6 +72,7 @@ var errTestSocketKeyStopped = errors.New("the writer stopped before its base")
 // A publisher of a device that stops once its head is pushed.
 type testSocketKeyStopped struct{}
 
+// Stopped: the head was pushed and no base follows.
 func (self testSocketKeyStopped) PublishConfigBase(ctx context.Context, base *sidecar.ConfigBasePublish) (*bridge.AuthPin, error) {
 	return nil, errTestSocketKeyStopped
 }

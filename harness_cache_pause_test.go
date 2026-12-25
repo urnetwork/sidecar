@@ -104,6 +104,7 @@ type testHarnessCachePause struct {
 	paid chan uint64
 }
 
+// A router that may keep cached prompts for longer, on the test's clock, over the world's alternates.
 func newTestHarnessCachePause(t *testing.T) *testHarnessCachePause {
 	t.Helper()
 	world := newTestAlternateWorld(t)
