@@ -12,7 +12,6 @@ package sidecar
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"io/fs"
 	"maps"
@@ -518,8 +517,7 @@ g commit-tree "$(g write-tree)" -p `+commit+` -m 'Later item'`)
 
 // Clones the run's repository at one of its commits into a folder of its own.
 func (self *harnessAgent) cloneCheckout(ctx context.Context, commit string) (string, error) {
-	id := NewId()
-	directory := "/tmp/ur-later-" + hex.EncodeToString(id[:])
+	directory := self.harness.copies.add(harnessCopyLater, NewId())
 	_, err := self.checkoutCommand(ctx, `mkdir -m 700 -- `+directory+`
 trap 'rm -rf -- `+directory+`' EXIT
 g clone -q --no-hardlinks --no-checkout --no-recurse-submodules -- /workspace `+directory+`

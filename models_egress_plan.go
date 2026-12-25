@@ -169,13 +169,15 @@ func (self *planModelTransport) RoundTrip(request *http.Request) (*http.Response
 			return nil, planRefusal(PlanCodeUnreachable, self.planId, err, "the plan's exit is not available")
 		}
 	}
-	window, err := self.open(ctx)
+	// the first use of an exit writes it to the login, a request of its own (http_request_trace.go)
+	openCtx := withoutClientTrace(ctx)
+	window, err := self.open(openCtx)
 	if err != nil {
 		closeRequest()
 		return nil, planRefusal(PlanCodeUnreachable, self.planId, err, "the plan's exit is not available")
 	}
 	host := request.URL.Hostname()
-	addrs, err := window.Resolve(ctx, host)
+	addrs, err := window.Resolve(openCtx, host)
 	if err != nil {
 		closeRequest()
 		window.Close()
@@ -189,7 +191,7 @@ func (self *planModelTransport) RoundTrip(request *http.Request) (*http.Response
 			if err != nil || version != self.version || !latest.AllowsUrl(request.URL.String()) || address != net.JoinHostPort(host, "443") {
 				return nil, planRefusal(PlanCodeOff, self.planId, err, "the plan changed while opening the exit")
 			}
-			return window.DialPinned(ctx, host, serviceEgressHttpsPort, addrs)
+			return window.DialPinned(withoutClientTrace(ctx), host, serviceEgressHttpsPort, addrs)
 		},
 	}
 	out := request.Clone(ctx)

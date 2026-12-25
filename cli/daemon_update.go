@@ -11,7 +11,8 @@
 //	          share or storage job (the root's Daemon.Quiet), no Harness run open and no model pull; and once
 //	          RestartTimeout, 24 h, has passed, whatever is open. A rollback before then is a change back, and nothing
 //	          restarts
-//	now       `ur update --restart now`'s time in the person's state, after this daemon started, restarts it at once
+//	now       `ur update --restart now`'s time in the person's state, another than it held as this daemon started,
+//	          restarts it at once
 //	calls     however it ends, the daemon first lets the gateway's calls in flight end (DESIGN-COMPUTE §8.5)
 //	how       a unit-run daemon asks its unit to restart it (unit.go's unitRestartCommand), and where that cannot run it
 //	          ends with an error, which its unit's Restart=on-failure starts again; an auto-spawned daemon ends, and the
@@ -59,10 +60,11 @@ type urDaemonUpdate struct {
 	updater *urUpdater
 	args    *urDaemonUpdateArgs
 	clock   sidecar.Clock
-	// when the daemon started, and the last `--restart now` kept then: a restart asked for before it is no ask of this
-	// daemon, nor is one a clock that ran ahead dated after it, which would restart every daemon until that time came
-	startedAt       time.Time
-	restartAskedFor time.Time
+	// when the daemon started, and the last `--restart now` the state held then, once known: a restart asked for before
+	// it is no ask of this daemon, and any other is, whatever the computer's clock showed at the start or at the ask
+	startedAt         time.Time
+	restartAskedFor   time.Time
+	restartAskedKnown bool
 	// the stable path that named this daemon's release at its start, and the file it resolved to; empty for none
 	stablePath string
 	stableInfo os.FileInfo
@@ -90,7 +92,7 @@ func newUrDaemonUpdate(cli *urCli, args *urDaemonUpdateArgs) *urDaemonUpdate {
 	}
 	job := &urDaemonUpdate{updater: updater, args: args, clock: clock, startedAt: clock.Now()}
 	if state, err := updater.readState(); err == nil {
-		job.restartAskedFor = state.RestartAt
+		job.restartAskedFor, job.restartAskedKnown = state.RestartAt, true
 	}
 	job.watchStablePath()
 	return job
@@ -121,10 +123,22 @@ func (self *urDaemonUpdate) watchStablePath() {
 	}
 }
 
+// Whether the state's `--restart now`, at, was asked for since this daemon started. Of a state that could not be read at
+// the start, the first one read tells by its time.
+func (self *urDaemonUpdate) restartAsked(at time.Time) bool {
+	if !self.restartAskedKnown {
+		self.restartAskedKnown = true
+		if !at.After(self.startedAt) {
+			self.restartAskedFor = at
+		}
+	}
+	return !at.IsZero() && !at.Equal(self.restartAskedFor)
+}
+
 // Why this daemon restarts now, empty while it does not: `--restart now` after its start; or another release at its
 // stable path, at the idle minute or past RestartTimeout.
 func (self *urDaemonUpdate) restartReason(now time.Time) string {
-	if state, err := self.updater.readState(); err == nil && state.RestartAt.After(self.startedAt) && !state.RestartAt.Equal(self.restartAskedFor) {
+	if state, err := self.updater.readState(); err == nil && self.restartAsked(state.RestartAt) {
 		return "ur update --restart now asked for it"
 	}
 	if self.stablePath == "" {
