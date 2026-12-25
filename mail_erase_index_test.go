@@ -187,7 +187,7 @@ func (self *mailEraseIndexTestWorld) lacks(erasureId Id, documents []*IndexCutDo
 	for _, document := range self.listed[erasureId] {
 		erasure.Docs = append(erasure.Docs, &protocol.IndexErased{DocKey: document.Key[:], Version: document.Version})
 	}
-	return indexEraseLacks(erasure, documents)
+	return indexEraseLacks(erasure, documents, indexErasePartProgress{})
 }
 
 // A mail erasure has no part of its own: a file erasure's alone, which this fake does not run.
@@ -196,6 +196,7 @@ func (self *mailEraseIndexTestEraser) CutParts(ctx context.Context, args *IndexC
 	return &IndexCutPartsResult{Cut: cut, Through: err == nil}, err
 }
 
+// Takes the erasure off the list, unless the world is cut off or an index file still holds the documents.
 func (self *mailEraseIndexTestEraser) Unlist(ctx context.Context, erasureId Id, note []byte) (bool, error) {
 	if self.world.cutErr != nil {
 		return false, self.world.cutErr

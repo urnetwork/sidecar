@@ -26,6 +26,7 @@ type configFollowTestDisk struct {
 	refused chan struct{}
 }
 
+// No space, and told, while the disk is full.
 func (self *configFollowTestDisk) CreateTemp() (sidecar.SidecarStoreBackendFile, error) {
 	if self.full.Load() {
 		select {

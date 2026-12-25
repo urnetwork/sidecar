@@ -175,6 +175,7 @@ type testHumanBuffers struct {
 	filled [][]byte
 }
 
+// Reads, and keeps the part of data that was filled.
 func (self *testHumanBuffers) Read(data []byte) (int, error) {
 	count, err := self.Reader.Read(data)
 	self.filled = append(self.filled, data[:count])

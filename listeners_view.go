@@ -564,7 +564,13 @@ func (self *ListenersViewer) readAnswer(target *listenersAskTarget, result *prot
 			continue
 		}
 		cleaned := proto.Clone(entry).(*protocol.ListenersEntry)
-		cleaned.Desc = ListenersCleanDescription(cleaned.GetDesc(), self.settings.DescriptionMaxCharCount)
+		if cleaned.Desc = ListenersCleanDescription(cleaned.GetDesc(), self.settings.DescriptionMaxCharCount); cleaned.Desc == "" {
+			cleaned.DescBy = protocol.ListenersDescriptionSource_LISTENERS_DESCRIPTION_SOURCE_UNSPECIFIED
+		}
+		if !listenersOwnEntryValid(cleaned, self.settings) {
+			// nothing but a file's checks reads an entry, and an own view is in none
+			continue
+		}
 		own = append(own, cleaned)
 	}
 	var askerView *protocol.ListenersAskerView
