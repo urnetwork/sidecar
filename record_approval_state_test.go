@@ -73,11 +73,11 @@ func (self *testApprovalLog) Decision(ctx context.Context, approvalId Id) (*Stor
 	return ParseStoredApprovalDecision(storedSigned)
 }
 
-func (self *testApprovalLog) Cancel(ctx context.Context, approvalId Id) ([]byte, error) {
+func (self *testApprovalLog) Cancels(ctx context.Context, approvalId Id) ([][]byte, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if storedSigned, ok := self.approvalIdCancels[approvalId]; ok {
-		return bytes.Clone(storedSigned), nil
+		return [][]byte{bytes.Clone(storedSigned)}, nil
 	}
 	return nil, ErrRecordApprovalPending
 }

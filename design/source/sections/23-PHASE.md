@@ -378,7 +378,12 @@ No released version contains the sidecar core, so repairs to it come with this r
 - the computer's own unlock asked for by each desktop app (owner decision 1269), an export brought back in every app and with `ur` (owner decision 1271), and "Unsaved work" on the Bot's indicator (owner decision 1273);
 - a session that an app gets back after it was killed (owner decision 1275);
 - the list of what a person allowed for good, with Take back (owner decision 1277);
-- a Team's access control whole, in every app, with editing the access rules and with roles that a Team makes itself (owner decision 1286, the owner's own).
+- a Team's access control whole, in every app, with editing the access rules and with roles that a Team makes itself (owner decision 1286, the owner's own), the management rights of such roles included (owner decision 1290, the owner's own);
+- the privacy tiers of models and providers, the heading of ur.io's privacy page, and Go apps' new bridge, with a device and a sidecar for each run (owner decision 1303; DESIGN-COMPUTE.md §58, §59).
+
+Asked on 2026-12-25 whether a Team's own roles and rules and the models on the device may come later, the owner answered “Keep everything” (owner decision 1297).
+
+**The owner's design of 2026-12-24 is built with it** (owner decision 1301): the privacy tiers, Go apps' new bridge, ur.io's new privacy and products pages, and five features of the apps, which DESIGN-UI.md has. The questions that it left to the build stand on their recommended answers (owner decision 1302). The products page's screens and the five features are written in the same batch, and the release doesn't wait for one that isn't finished (owner decision 1303). The tests are written with the code and run in one batch. Being built (2026-12-25).
 
 The other decisions of that day belong to the thing that they change: the Android build without the Go compiler (owner decision 1265), and the calls to private models, their limit and their form (owner decisions 1266, 1268; DESIGN-COMPUTE.md §4.7, §58.3). The forms of Git and sign-ins and of Unsaved work are accepted as built (owner decision 1274).
 

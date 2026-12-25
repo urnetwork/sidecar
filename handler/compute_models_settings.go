@@ -1,5 +1,5 @@
 // The model routes' settings (DESIGN-COMPUTE §14.3, §6.5; CO-49; QD-702): each route's per-address window and count,
-// apart, the cache lifetime of what they answer, the bounds of what they read from the mirror, and the served files
+// apart, the cache lifetime of what they answer, the bounds of what they read from the store, and the served files
 // they keep in memory.
 
 package handler
@@ -29,12 +29,12 @@ type ComputeModelRouteSettings struct {
 	// chunks never change under its SHA-256, so the caches before the api may keep them as long as they like (§14.8).
 	// Non-positive sends max-age=0, which still marks the answer immutable.
 	CacheMaxAge time.Duration
-	// The Retry-After of an answer the mirror's store or the limit's count could not give: 5 seconds, a retry soon
+	// The Retry-After of an answer the store, as while it checks a file, or the limit's count could not give: 5 seconds, a retry soon
 	// enough that a download barely waits, and late enough that a store in trouble is not asked again at once. Below a
 	// second it is sent as one second.
 	UnavailableRetryAfter time.Duration
 
-	// The largest index the routes read from the mirror: 1 MiB. An index is about 70 bytes a chunk (QD-1408), so this
+	// The largest index the routes read from the store: 1 MiB. An index is about 70 bytes a chunk (QD-1408), so this
 	// holds a 64 GiB file's at 16 MiB chunks nearly four times over; a larger stored index answers 500 and is not
 	// served. INFER-M11-10's ModelIndexMaxByteCount is the format's own bound, and once it lands this default is that
 	// one, so the routes never refuse an index the format allows.

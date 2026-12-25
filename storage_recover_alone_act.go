@@ -121,6 +121,13 @@ func (self *Sidecar) StorageRestoreAlone(ctx context.Context, offer *StorageImpo
 func (self *Sidecar) StorageRestoreAloneGoOn(ctx context.Context, code *RecoveryCode, origin SidecarActOrigin, check SidecarPresenceCheck) (*SidecarRecovery, error) {
 	ctx, release := self.holdOpen(ctx)
 	defer release()
+	if code != nil && origin == SidecarActConfirmed && self.currentIdentity() != nil {
+		// a device that has just started still reads its log, and the person may type faster
+		if err := self.awaitRecoveryAuthority(ctx, DefaultStorageRecoverAloneSettings()); err != nil {
+			code.Erase()
+			return nil, fmt.Errorf("%w: %w", ErrSidecarActNoAuthority, err)
+		}
+	}
 	recovery, err := self.RecoverWithCode(ctx, code, origin)
 	if err != nil || recovery.Phase != SidecarRecoveryAnchored {
 		return recovery, err

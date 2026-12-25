@@ -134,8 +134,9 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				TranscriptTailInterval: 30 * time.Second,
 				HookExitTimeout:        300 * time.Millisecond,
 				// §53.10's Q-MANY-5: its recommended answer, and a reading of its bound
-				HookAnswersFirst: true,
-				HookFollowCount:  256,
+				HookAnswersFirst:    true,
+				HookFollowCount:     256,
+				HookFollowByteCount: 64 * 1024 * 1024,
 				// plan-MCP-presence-hook-timing: the presence prompt's bound
 				PresencePromptTimeout: 60 * time.Second,
 				// MCP.md's MCP-M3-15 readings: a PreToolUse's wait for its paths, and the ancestry walk's bound
@@ -242,6 +243,9 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				// RECORD.md section 18
 				DepositInterval:            5 * time.Minute,
 				DepositByteCount:           1024 * 1024,
+				RefusedEntryCount:          1024,
+				RefusedByteCount:           64 * 1024 * 1024,
+				RefusedAge:                 30 * 24 * time.Hour,
 				ReadBodyByteCount:          1024 * 1024,
 				ReadBodyWholeByteCount:     2 * 1024 * 1024,
 				ReadAgentVersion2ByteCount: 8*1024*1024 + 64*1024,
@@ -471,6 +475,7 @@ func TestDefaultSettingsTheDesignLeavesOpen(t *testing.T) {
 	wantLocal := SidecarLocalSettings{
 		AppGroupLookInterval:   time.Minute,
 		IdleExitTimeout:        10 * time.Minute,
+		UnfinishedEnclaveHold:  24 * time.Hour,
 		RequestByteCount:       4 * 1024 * 1024,
 		RequestTimeout:         30 * time.Second,
 		FirstPort:              17000,

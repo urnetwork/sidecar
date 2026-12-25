@@ -87,6 +87,7 @@ func (self *sidecarMemberJoins) hold(join sidecarMemberJoin) (release func()) {
 	})
 }
 
+// Whether anything holds the join now.
 func (self *sidecarMemberJoins) held(join sidecarMemberJoin) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

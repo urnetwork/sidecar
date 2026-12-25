@@ -125,26 +125,32 @@ func daemonCallGuardOf(daemon *Daemon, hello *DaemonHello) daemonCallGuard {
 // The guard of a build that links none: every caller counts as an agent's, and nothing can be opened or tainted for it.
 type daemonNoGuard struct{}
 
+// No content is admitted without a guard.
 func (self daemonNoGuard) admitContent(ctx context.Context, repo *EvsRepo, use evsContentUse, path string) error {
 	return ErrDaemonMethodUnruled
 }
 
+// Nothing can be tainted without a guard.
 func (self daemonNoGuard) taintContent(ctx context.Context) error {
 	return ErrDaemonMethodUnruled
 }
 
+// Nothing is tainted without a guard.
 func (self daemonNoGuard) contentTainted() bool {
 	return false
 }
 
+// Taken as tainted and of limited use.
 func (self daemonNoGuard) runsProvenance(ctx context.Context) (tainted bool, limitedUse bool) {
 	return true, true
 }
 
+// Every caller counts as a harness.
 func (self daemonNoGuard) harness(ctx context.Context) bool {
 	return true
 }
 
+// Nothing can be marked private without a guard.
 func (self daemonNoGuard) markPrivate(ctx context.Context) error {
 	return ErrDaemonMethodUnruled
 }
@@ -295,8 +301,12 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"approvals.request":         methodConfirm,
 	"approvals.requests":        methodContent | methodTaintsFirst,
 	"approvals.revoke_plan":     methodPlain,
-	"approvals.settings":        methodAsksAncestry,
+	"approvals.settings":        methodPlain,
+	"approvals.standing":        methodContent | methodPersonOnly | methodAsksAncestry,
+	"approvals.take_back":       methodPersonOnly | methodAsksAncestry | methodConfirm,
 	"approvals.unlock":          methodAsksAncestry | methodUnlock | methodConfirm,
+	"approvals.unlock.policy":   methodPlain,
+	"approvals.unlock.set":      methodConfirm,
 	"areas":                     methodPlain,
 	"bridge.accept_invite":      methodConfirm,
 	"bridge.activate":           methodConfirm,
@@ -320,7 +330,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"burner.ls":                         methodPlain,
 	"burner.pause":                      methodConfirm,
 	"burner.rotate":                     methodConfirm,
-	"calendar.link.check":               methodAsksAncestry,
+	"calendar.link.check":               methodAsksAncestry | methodPersonOnly,
 	"calendar.link.default":             methodAsksAncestry | methodConfirm,
 	"calendar.link.ls":                  methodPlain,
 	"calendar.link.member":              methodPlain,
@@ -414,15 +424,15 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"directory.withdraw":                methodPlain,
 	"directory.worker":                  methodPlain,
 	"enclave.change":                    methodAsksAncestry | methodConfirm,
-	"enclave.change_plan":               methodAsksAncestry,
+	"enclave.change_plan":               methodAsksAncestry | methodPersonOnly,
 	"enclave.egress":                    methodAsksAncestry | methodConfirm,
-	"enclave.egress_plan":               methodAsksAncestry,
-	"enclave.held":                      methodAsksAncestry,
+	"enclave.egress_plan":               methodAsksAncestry | methodPersonOnly,
+	"enclave.held":                      methodAsksAncestry | methodPersonOnly,
 	"enclave.indexer_shape":             methodPlain,
 	"enclave.keeper":                    methodAsksAncestry | methodConfirm,
-	"enclave.keeper_plan":               methodAsksAncestry,
+	"enclave.keeper_plan":               methodAsksAncestry | methodPersonOnly,
 	"enclave.launch":                    methodAsksAncestry | methodConfirm,
-	"enclave.launch_plan":               methodAsksAncestry,
+	"enclave.launch_plan":               methodAsksAncestry | methodPersonOnly,
 	"enclave.list":                      methodPlain,
 	"enclave.machines":                  methodPlain,
 	"enclave.provider":                  methodAsksAncestry,
@@ -642,7 +652,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"mail.inbox_settings":                     methodContent | methodPersonOnly | methodConfirm,
 	"mail.inbox_settings.set":                 methodContent | methodPersonOnly | methodConfirm,
 	"mail.indexer_confirm":                    methodAsksAncestry | methodConfirm,
-	"mail.indexer_plan":                       methodAsksAncestry,
+	"mail.indexer_plan":                       methodAsksAncestry | methodPersonOnly,
 	"mail.keep_draft":                         methodPersonOnly | methodAsksAncestry,
 	"mail.list":                               methodContent | methodPersonOnly | methodTaints,
 	"mail.load_pictures":                      methodContent | methodPersonOnly | methodAsksAncestry,
@@ -884,7 +894,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"support.resend":                          methodContent | methodAsksAncestry | methodConfirm,
 	"support.send":                            methodContent | methodAsksAncestry | methodConfirm,
 	"support.set":                             methodContent | methodAsksAncestry | methodConfirm,
-	"support.settings":                        methodContent | methodAsksAncestry,
+	"support.settings":                        methodPlain,
 	"support.show":                            methodContent | methodAsksAncestry | methodTaints,
 	"support.state":                           methodPlain,
 	"support.state_watch":                     methodPlain,

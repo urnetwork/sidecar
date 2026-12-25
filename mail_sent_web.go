@@ -281,6 +281,7 @@ func (self *mailSentLoad) read(ctx context.Context, number int, copyOf func(ctx 
 	return nil, errMailSentPictureUnread
 }
 
+// Removes and gives the address of a numbered picture, so that one caller fetches it.
 func (self *mailSentLoad) take(number int) (string, bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -289,6 +290,7 @@ func (self *mailSentLoad) take(number int) (string, bool) {
 	return address, ok
 }
 
+// Puts a picture's address back to be taken again.
 func (self *mailSentLoad) giveBack(number int, address string) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

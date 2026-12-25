@@ -297,6 +297,8 @@ type MailClientSenderStatus struct {
 	// internet mail waits in the outbox for one (D-SMTP-18), or the error its composition answered, a test binary's
 	// refusal of the public resolvers (ErrMailSenderPublicResolver) among them. Names no host or key (I-13).
 	Problem string
+	// The gate is that this device is no prover host.
+	NoProver bool
 }
 
 // What MailClient.Status answers.
@@ -896,6 +898,7 @@ func (self *MailClient) setEnabledLocally(enabledTime time.Time) error {
 	return nil
 }
 
+// Saves the record that mail is on.
 func (self *MailClient) writeEnabled(record *mailEnabledRecord) error {
 	data, err := json.Marshal(record)
 	if err != nil {
