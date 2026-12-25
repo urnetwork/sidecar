@@ -19,6 +19,7 @@ package sidecar
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"slices"
@@ -240,18 +241,20 @@ func (self *storageSecondRun) retire(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	ownId, migrationId := self.identity.SidecarId, self.migration.MigrationId
+	ownId := self.identity.SidecarId
 	if !hostedStorageComesFrom(hosted, ownId) {
 		return nil
 	}
-	if entry, given := hosted.HostedStoreMerge(ownId); !given || entry.MigrationId != migrationId {
+	entry, given := hosted.HostedStoreMerge(ownId)
+	if !given || entry.SourceGenesisSha256 != [sha256.Size]byte(self.migration.Source.GenesisSha256) {
 		return fmt.Errorf("%w: the network's log doesn't hold this device's merge entry", ErrStorageMigrationState)
 	}
 	if err := self.mover.fileAt(ctx, self.hosted, storageSecondStatement{
 		signedType: bridge.SignedType_SIGNED_INDEXER_SET,
 		body: &protocol.IndexerSet{
 			SidecarId: ownId.Bytes(), Scope: protocol.IndexerScope_INDEXER_SCOPE_HOSTED, Retire: true,
-			Merge: &protocol.HostedMerge{MigrationId: migrationId.Bytes()},
+			// a record from a backup can be of an earlier move
+			Merge: &protocol.HostedMerge{MigrationId: entry.MigrationId.Bytes()},
 		},
 	}); err != nil {
 		return err

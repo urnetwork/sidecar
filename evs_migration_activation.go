@@ -19,6 +19,22 @@ import (
 // The active repo stores the migration ID and the expectation, Genesis, GroupForm and signed boundary digests.
 const EvsMergeActivationReceiptByteCount = len(Id{}) + 4*sha256.Size
 
+// What the receipt begins with, the migration ID and the expectation, is held on a hidden arrival from the moment its
+// own device filed it, before that device's store is given over.
+const EvsMergeExpectationByteCount = len(Id{}) + sha256.Size
+
+// Asks in place of a digest for the one that evs holds: how a device opens a copy that another one made.
+const EvsMergeActivationHeld = "held"
+
+// The arrival and the expectation that a hidden arrival or an opened one holds, false for none.
+func EvsMergeExpectationOf(object *protocol.EvsRepoObject) (arrivalId Id, expected []byte, ok bool) {
+	receipt := object.GetMigrationActivationReceipt()
+	if len(receipt) < EvsMergeExpectationByteCount {
+		return Id{}, nil, false
+	}
+	return Id(receipt[:len(Id{})]), bytes.Clone(receipt[len(Id{}):EvsMergeExpectationByteCount]), true
+}
+
 // The destination's active incarnation differs from the one the mover expects.
 var errStorageMigrateActivationChanged = errors.New("storage: the destination does not prove this activation")
 
@@ -68,19 +84,49 @@ func (self *EvsRepo) callMergeActivation(ctx context.Context, method string, mig
 	if migrationId == (Id{}) || len(digest) != sha256.Size {
 		return ErrStorageMigrationIncomplete
 	}
-	call := &evsCall{
+	return mergeActivationError(self.callLifecycle(ctx, self.mergeActivationCall(method, migrationId, hex.EncodeToString(digest))))
+}
+
+func (self *EvsRepo) mergeActivationCall(method string, migrationId Id, expect string) *evsCall {
+	return &evsCall{
 		route: method + " /evs/v1/repos/{repo_id}/activate/migration", method: method,
 		path: "/evs/v1/repos/" + evsUrlId(self.repoId) + "/activate/migration?migration=" +
-			evsUrlId(migrationId) + "&expect=" + hex.EncodeToString(digest),
+			evsUrlId(migrationId) + "&expect=" + expect,
 		repoId: self.repoId, role: evsScopeAdmin,
 	}
-	err := self.callLifecycle(ctx, call)
+}
+
+func mergeActivationError(err error) error {
 	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED) ||
 		IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND) ||
 		IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_GROUP_NOT_READY) {
 		return errors.Join(errStorageMigrateActivationChanged, err)
 	}
 	return err
+}
+
+// Has evs check the hidden copy against the digest of what this device closed at home, and hold the digest. Its boundaries
+// are filed first. Whoever opens the copy later opens exactly this one.
+func (self *EvsRepo) holdMergeActivation(ctx context.Context, migrationId Id, digest []byte) error {
+	return self.callMergeActivation(ctx, http.MethodPut, migrationId, digest)
+}
+
+// Opens the copy that the merge moveId brought, by the digest that evs holds for it, and answers what it arrived under.
+// evs checks the copy against that digest again. Any Owner's device may ask, once the merge entry stands.
+func (self *EvsRepo) openHeldMerge(ctx context.Context, moveId Id) (arrivalId Id, digest []byte, err error) {
+	if moveId == (Id{}) {
+		return Id{}, nil, ErrStorageMigrationIncomplete
+	}
+	reply := &protocol.EvsRepoObject{}
+	call := self.mergeActivationCall(http.MethodPost, moveId, EvsMergeActivationHeld)
+	if err := self.client.http.callMessage(ctx, call, reply); err != nil {
+		return Id{}, nil, mergeActivationError(err)
+	}
+	arrivalId, digest, ok := EvsMergeExpectationOf(reply)
+	if !ok || !bytes.Equal(reply.GetRepoId(), self.repoId.Bytes()) || !(ConfigHostedMerge{MigrationId: moveId}).Brings(arrivalId) {
+		return Id{}, nil, ErrEvsReplyInvalid
+	}
+	return arrivalId, digest, nil
 }
 
 // Confirms the protected activation on the scoped destination's current repo object.

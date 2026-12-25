@@ -200,7 +200,8 @@ func (self *storageMigrationRun) activate(ctx context.Context, repo *SidecarMigr
 }
 
 // Signs the stopped source's exact refs once their heads agree with the verified mirror, then binds their
-// inventory and the selected destination GroupForm into the activation expectation.
+// inventory and the selected destination GroupForm into the activation expectation. The destination checks the copy
+// against it and holds it: from then on it opens as this and nothing else.
 func (self *storageMigrationRun) fileMoved(ctx context.Context, repoId Id) ([sha256.Size]byte, error) {
 	keys, ok := self.mergeAccess.Keys.(storageMigrateActivationKeys)
 	if !ok {
@@ -249,7 +250,8 @@ func (self *storageMigrationRun) fileMoved(ctx context.Context, repoId Id) ([sha
 	if err != nil {
 		return [sha256.Size]byte{}, err
 	}
-	return EvsMergeActivationDigest(repoId, migration.MigrationId, [sha256.Size]byte(migration.Source.GenesisSha256), refs, group), nil
+	digest := EvsMergeActivationDigest(repoId, migration.MigrationId, [sha256.Size]byte(migration.Source.GenesisSha256), refs, group)
+	return digest, destination.holdMergeActivation(ctx, migration.MigrationId, digest[:])
 }
 
 // Compares the fresh source and verified mirror inventories in ID order before signing any witness.

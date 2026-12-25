@@ -33,6 +33,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"slices"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -160,6 +161,11 @@ func (self *ConfigState) standingHostedMerge(sidecarId Id) *bridge.HostedMergeRo
 		}
 	}
 	return nil
+}
+
+// Whether the sidecar is an Owner's device at that time, by that Owner's own consent.
+func (self *ConfigState) OwnersOwnDevice(sidecarId Id, at time.Time) bool {
+	return self.ownersOwnDevice(sidecarId, max(self.timeMs, at.UnixMilli()))
 }
 
 // Whether the sidecar is an Owner's device by that Owner's own consent (§8.5): one that Admins let in under an Owner's

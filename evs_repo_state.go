@@ -148,9 +148,13 @@ func ParseEvsRepoObject(repoId Id, objectBytes []byte) (*protocol.EvsRepoObject,
 		(state != protocol.EvsRepoState_EVS_REPO_MOVED || frees < 0 || protocol.EvsMovedFrees_EVS_MOVED_FREES_DONE < frees) {
 		return nil, fmt.Errorf("%w: frees %d in state %s", ErrEvsRepoInvalid, frees, state)
 	}
-	if receipt := object.GetMigrationActivationReceipt(); len(receipt) != 0 &&
-		(len(receipt) != EvsMergeActivationReceiptByteCount || state != protocol.EvsRepoState_EVS_REPO_ACTIVE || Id(receipt[:len(Id{})]) == (Id{})) {
-		return nil, fmt.Errorf("%w: an activation receipt outside an active repo", ErrEvsRepoInvalid)
+	if receipt := object.GetMigrationActivationReceipt(); len(receipt) != 0 {
+		opened := state == protocol.EvsRepoState_EVS_REPO_ACTIVE && len(receipt) == EvsMergeActivationReceiptByteCount
+		// what it will be opened by, held from before the merge entry
+		expected := EvsRepoMergeArrival(state) && len(receipt) == EvsMergeExpectationByteCount && bytes.HasPrefix(receipt, object.GetMigrationId())
+		if !opened && !expected || Id(receipt[:len(Id{})]) == (Id{}) {
+			return nil, fmt.Errorf("%w: an activation receipt outside an active repo or an arrival", ErrEvsRepoInvalid)
+		}
 	}
 	updateSize := len(object.GetMigrationWitnessUpdate())
 	if EvsRepoWholeArrival(state) {
@@ -298,7 +302,8 @@ func CheckEvsRepoTransition(prior *protocol.EvsRepoObject, next *protocol.EvsRep
 		if !bytes.Equal(prior.GetDeletionId(), next.GetDeletionId()) || prior.GetStateMs() != next.GetStateMs() ||
 			!bytes.Equal(prior.GetMigrationId(), next.GetMigrationId()) || prior.GetMovedTo() != next.GetMovedTo() ||
 			!bytes.Equal(prior.GetMigrationSourceGenesis(), next.GetMigrationSourceGenesis()) ||
-			!bytes.Equal(prior.GetMigrationActivationReceipt(), next.GetMigrationActivationReceipt()) ||
+			!bytes.Equal(prior.GetMigrationActivationReceipt(), next.GetMigrationActivationReceipt()) &&
+				(from != protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING || len(next.GetMigrationActivationReceipt()) == 0) ||
 			!bytes.Equal(prior.GetMigrationSourceCut(), next.GetMigrationSourceCut()) {
 			return refuse("a write in %s changing its deletion or migration", to)
 		}
@@ -334,8 +339,14 @@ func CheckEvsRepoTransition(prior *protocol.EvsRepoObject, next *protocol.EvsRep
 		return refuse("a state change during a witness update")
 	}
 	receipt := next.GetMigrationActivationReceipt()
-	if mergeActivation && (len(receipt) != EvsMergeActivationReceiptByteCount || !bytes.Equal(receipt[:len(Id{})], prior.GetMigrationId())) ||
-		!mergeActivation && len(receipt) != 0 {
+	mergeSeal := from == protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING && to == protocol.EvsRepoState_EVS_REPO_MERGE_SEALED
+	switch {
+	case mergeActivation:
+		if len(receipt) != EvsMergeActivationReceiptByteCount || !bytes.HasPrefix(receipt, prior.GetMigrationId()) ||
+			!bytes.HasPrefix(receipt, prior.GetMigrationActivationReceipt()) {
+			return refuse("an invalid activation receipt")
+		}
+	case mergeSeal && !bytes.Equal(receipt, prior.GetMigrationActivationReceipt()), !mergeSeal && len(receipt) != 0:
 		return refuse("an invalid activation receipt")
 	}
 	if err := deletionFields(); err != nil {

@@ -5,6 +5,8 @@
 //	quiet     no session answers here, no mail is on its way out, and no write waits. Else it isn't begun
 //	closed    the store here takes no write, each repo that moves is closed for the move, and the store's log stops at its tip
 //	compared  one last round, every object in both directions, and the keys
+//	filed     what each hidden copy holds, signed, and the digest of it, which the hosted store checks and holds. From the
+//	          entry on any Owner's device can open exactly that, whatever becomes of this one
 //	asked     at the stopped tip once more: removed devices, repos that the network's log shows as deleted, new ones here,
 //	          and readers there whom the person's yes didn't name
 //	sent      the merge entry (storage_merge_entry.go). Until it was sent, every fault, end or refusal opens the store
@@ -244,6 +246,11 @@ func (self *storageSecondRun) giveClosed(ctx context.Context) (goesOn bool, err 
 		if err := self.compareClosed(ctx, repo); err != nil {
 			return false, err
 		}
+		digest, err := self.moveOf(repo).fileMoved(ctx, repo.RepoId)
+		if err != nil {
+			return false, err
+		}
+		repo.BoundaryFiled, repo.ActivationDigest = true, digest[:]
 		repo.Step = SidecarMigrationStepVerified
 		if err := self.save(); err != nil {
 			return false, err
@@ -331,6 +338,8 @@ func (self *storageSecondRun) reopenHome(ctx context.Context) error {
 		if repo.Step != SidecarMigrationStepCut && repo.Step != SidecarMigrationStepVerified {
 			continue
 		}
+		// what was filed is filed anew at the next closing: the repo takes writes until then
+		repo.BoundaryFiled, repo.ActivationDigest = false, nil
 		if repo.SourceCutId == nil {
 			object, err := home.Repo(repo.RepoId).object(ctx)
 			if err != nil {
@@ -387,16 +396,36 @@ func (self *storageSecondRun) takeUp(ctx context.Context) error {
 	if err := self.open(ctx); err != nil {
 		return err
 	}
+	// a record that was lost, or a disk from a backup: the hosted store alone knows what was given over
+	behind := self.migration.Second.Rebuilt || slices.ContainsFunc(self.migration.Repos, func(repo *SidecarMigrationRepo) bool {
+		return !storageSecondOpened(repo) && !storageSecondFiled(repo)
+	})
+	entry := ConfigHostedMerge{MigrationId: self.migration.MigrationId}
+	if behind {
+		hosted, err := self.hosted.Refresh(ctx)
+		if err != nil {
+			return err
+		}
+		given := false
+		if entry, given = hosted.HostedStoreMerge(self.identity.SidecarId); !given {
+			return fmt.Errorf("%w: the network's log doesn't hold this device's merge entry", ErrStorageMigrationState)
+		}
+		if err := self.openUnknown(ctx, hosted, entry); err != nil {
+			return err
+		}
+	}
 	var failed error
 	for _, repo := range self.migration.Repos {
 		if storageSecondOpened(repo) {
 			continue
 		}
-		if repo.Step != SidecarMigrationStepVerified || repo.SourceCutId == nil {
-			failed = errors.Join(failed, fmt.Errorf("%w: repo %s was given over at step %q", ErrStorageMigrationState, repo.RepoId, repo.Step))
-			continue
+		var err error
+		if storageSecondFiled(repo) {
+			err = self.openCopy(ctx, repo)
+		} else {
+			err = self.openHeld(ctx, repo, entry.MigrationId)
 		}
-		if err := self.openCopy(ctx, repo); err != nil {
+		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -410,7 +439,6 @@ func (self *storageSecondRun) takeUp(ctx context.Context) error {
 			failed = errors.Join(failed, fmt.Errorf("repo %s: %w", repo.RepoId, err))
 			continue
 		}
-		repo.Step = SidecarMigrationStepFreeing
 		if err := self.save(); err != nil {
 			return err
 		}
@@ -453,25 +481,23 @@ func storageSecondOpened(repo *SidecarMigrationRepo) bool {
 	return repo.Finished() || repo.canDeliverWithoutSource()
 }
 
+// Whether the record holds what was filed of the repo's copy before the entry.
+func storageSecondFiled(repo *SidecarMigrationRepo) bool {
+	return repo.Step == SidecarMigrationStepVerified && repo.SourceCutId != nil && len(repo.ActivationDigest) != 0
+}
+
 // The engine's activation (storageMigrationRun.activate) under a standing entry, where no mismatch may open the store here
-// again or drop the copy: it stays pending, whatever it is.
+// again or drop the copy: it stays pending, whatever it is. Another Owner's device may have opened it meanwhile.
 func (self *storageSecondRun) openCopy(ctx context.Context, repo *SidecarMigrationRepo) error {
 	move := self.moveOf(repo)
 	migrationId, destination := move.migration.MigrationId, move.destination.Repo(repo.RepoId)
-	if len(repo.ActivationDigest) == 0 {
-		if err := move.keys.prepareGivenDeliveries(ctx, migrationId, repo.RepoId); err != nil {
-			return err
-		}
-		digest, err := move.fileMoved(ctx, repo.RepoId)
-		if err != nil {
-			return err
-		}
-		repo.BoundaryFiled, repo.ActivationDigest = true, digest[:]
-		if err := self.save(); err != nil {
-			return err
-		}
+	if err := move.keys.prepareGivenDeliveries(ctx, migrationId, repo.RepoId); err != nil {
+		return err
 	}
 	err := destination.callMergeActivation(ctx, http.MethodPost, migrationId, repo.ActivationDigest)
+	if err == nil {
+		repo.Step = SidecarMigrationStepFreeing
+	}
 	if !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE) {
 		return err
 	}
@@ -483,7 +509,98 @@ func (self *storageSecondRun) openCopy(ctx context.Context, repo *SidecarMigrati
 	if !bytes.Equal(digest[:], repo.ActivationDigest) {
 		return errors.Join(errStorageMigrateActivationChanged, err)
 	}
-	return destination.callMergeActivation(ctx, http.MethodPost, migrationId, repo.ActivationDigest)
+	if err := destination.callMergeActivation(ctx, http.MethodPost, migrationId, repo.ActivationDigest); err != nil {
+		return err
+	}
+	repo.Step = SidecarMigrationStepFreeing
+	return nil
+}
+
+// Opens the repo's copy by what the hosted store holds of it, where the record here doesn't say what was filed. The repo
+// here is freed only if it's still closed for this very copy and its keys are on this device: a disk from a backup may have
+// taken writes since. Else it stays, counted.
+func (self *storageSecondRun) openHeld(ctx context.Context, repo *SidecarMigrationRepo, moveId Id) error {
+	arrivalId, digest, err := self.move.destination.Repo(repo.RepoId).openHeldMerge(ctx, moveId)
+	if err != nil {
+		return err
+	}
+	repo.ArrivalId, repo.BoundaryFiled, repo.ActivationDigest = nil, true, digest
+	if arrivalId != self.migration.MigrationId {
+		repo.ArrivalId = &arrivalId
+	}
+	cutId, gone, err := self.closedCut(ctx, repo.RepoId, arrivalId)
+	if err != nil {
+		return err
+	}
+	keysErr := self.move.keys.takeUpForm(arrivalId, repo.RepoId)
+	if keysErr == nil && !gone {
+		keysErr = self.move.keys.prepareGivenDeliveries(ctx, arrivalId, repo.RepoId)
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if storageMigrateRetryableRepoError(keysErr) {
+		return keysErr
+	}
+	repo.SourceCutId = cutId
+	if cutId != nil && keysErr == nil {
+		repo.Step = SidecarMigrationStepFreeing
+		return nil
+	}
+	repo.Step = SidecarMigrationStepDelivering
+	if !gone {
+		self.migration.KeptCount += 1
+		self.migration.KeptByteCount += repo.ByteCount
+		self.mover.sidecar.log.Warningf("[storage]repo %s is open with our servers and stays on this device too: closed here for that copy %t, its keys: %v", repo.RepoId, cutId != nil, keysErr)
+	}
+	return nil
+}
+
+// The cut by which the store here closed the repo for the copy arrivalId, nil where it isn't closed for that; gone where
+// there is nothing here to free.
+func (self *storageSecondRun) closedCut(ctx context.Context, repoId Id, arrivalId Id) (cutId *Id, gone bool, err error) {
+	home := self.move.source.Repo(repoId)
+	object, err := home.object(ctx)
+	if storageUpgradeGone(err) || storageUpgradeNoRepo(err) {
+		return nil, true, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if object.GetState() != protocol.EvsRepoState_EVS_REPO_MOVING || !bytes.Equal(object.GetMigrationId(), arrivalId.Bytes()) {
+		return nil, false, nil
+	}
+	// the same call names its cut
+	heldId, err := home.moveProtectedSource(ctx, arrivalId, Id{}, protocol.EvsRepoState_EVS_REPO_MOVING, protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED)
+	if err != nil {
+		return nil, false, err
+	}
+	return &heldId, false, nil
+}
+
+// Opens the copies of this device's merge that its record doesn't know and that aren't on this disk: made after the backup
+// that the disk is from. One that isn't whole is named.
+func (self *storageSecondRun) openUnknown(ctx context.Context, hosted *ConfigState, entry ConfigHostedMerge) error {
+	acl, err := hosted.Acl()
+	if err != nil {
+		return err
+	}
+	for _, repoId := range acl.RepoIds() {
+		repo := acl.Repo(repoId)
+		if storageSecondDeleted(repo) || !storageRepoAdminIs(repo, self.identity.SidecarId) || self.migration.repo(repoId) != nil {
+			continue
+		}
+		_, _, err := self.move.destination.Repo(repoId).openHeldMerge(ctx, entry.MigrationId)
+		switch {
+		case err == nil, IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED):
+			// opened, or no copy of this merge
+		case storageMergeNotWhole(err):
+			self.mover.sidecar.log.Warningf("[storage]the copy of repo %s with our servers isn't whole and stays closed: %s", repoId, err)
+		default:
+			return fmt.Errorf("repo %s: %w", repoId, err)
+		}
+	}
+	return nil
 }
 
 // This device's clients use the hosted store from here on, and take up the groups that the merge formed there before

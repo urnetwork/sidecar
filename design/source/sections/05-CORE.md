@@ -873,6 +873,9 @@ codes     REVOKE_SELF         the target is this sidecar: sign out instead
           REVOKE_SINCE        a since_n later than proposed or past the tip, a future loss time, or
                               a compromise with neither a loss time nor a position
           REVOKE_PARKS_SELF   P would hold this sidecar; it names the entry that puts it there
+          REVOKE_MOVING       an ordinary removal of the device that the network's storage still comes
+                              from: go on without it, or remove it as lost or stolen (compromise),
+                              which nothing holds up
           REVOKE_STALE        the plan's PlanId changed at the tip: preview again
           REVOKE_REFUSED      api, on Community the store's holder, or a verifier refused a
                               statement at the tip, or none landed by its not_after

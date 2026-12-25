@@ -90,3 +90,41 @@ func TestDaemonAsksForTheUnlockOfAMove(t *testing.T) {
 		})
 	}
 }
+
+// Going on without a device that brought what can't be kept is refused with each of it by its id, and the next call, which
+// names them, goes on.
+func TestDaemonNamesWhatGoingOnWithoutADeviceGivesUp(t *testing.T) {
+	moves, mover, _ := newTestStorageMoves(t, nil)
+	closed, keyless := NewId(), NewId()
+	mover.left = &StorageMoveLeftError{RepoIds: []Id{closed}, KeylessIds: []Id{keyless}}
+	daemon := newDispatchTestDaemon(t)
+	unlock := &testRecoveryUnlock{}
+	unlock.setAnswer(nil)
+	daemon.SetPersonUnlock(unlock)
+	params := &DaemonStorageGoOnWithoutParams{Migration: NewId().String()}
+	for _, goesOn := range []bool{false, true} {
+		raw, err := json.Marshal(params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := daemonStorageMigrateMethodsByName(daemon)[DaemonMethodStorageGoOnWithout].Handler(t.Context(), &DaemonCall{
+			daemon: daemon, Hello: &DaemonHello{Mode: DaemonModeControl}, Params: raw, Sidecar: moves.sidecar, NetworkId: testNetworkId, Confirmed: true,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply := result.(*DaemonStorageMigrateReply)
+		if goesOn {
+			if reply.Refusal != nil || len(reply.Left) != 0 {
+				t.Fatalf("the second yes: %+v", reply.Refusal)
+			}
+			continue
+		}
+		if reply.Refusal == nil || len(reply.Left) != 2 || *reply.Left[0] != (DaemonStorageLeft{RepoId: closed}) || *reply.Left[1] != (DaemonStorageLeft{RepoId: keyless, Keyless: true}) {
+			t.Fatalf("the first yes: %+v, left %+v", reply.Refusal, reply.Left)
+		}
+		for _, left := range reply.Left {
+			params.Leave = append(params.Leave, left.RepoId)
+		}
+	}
+}

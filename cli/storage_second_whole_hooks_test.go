@@ -4,7 +4,8 @@
 // and a network that another device of the same Owner founded with the hosted service, each store a real evs and gkm engine
 // judging by its own log. The laptop is killed right before its merge entry is written down as sent, right after, and once
 // the entry was posted and its answer lost. It reads its file at each of them, and goes on from its record at the next
-// start. Synthetic values only.
+// start. In a second run the disk loses that record with the last kill: the laptop goes on without another yes, by what the
+// hosted store holds of its copies. Synthetic values only.
 
 package cli
 
@@ -27,6 +28,14 @@ import (
 )
 
 func TestASecondDevicesStorageIsBroughtInWithAKillBeforeAndAfterSent(t *testing.T) {
+	testASecondDevicesStorageIsBroughtIn(t, false)
+}
+
+func TestASecondDevicesStorageIsBroughtInWithoutItsRecord(t *testing.T) {
+	testASecondDevicesStorageIsBroughtIn(t, true)
+}
+
+func testASecondDevicesStorageIsBroughtIn(t *testing.T, loses bool) {
 	starting := true
 	laptop := newTestPhoneIsland(t, func(running *sidecar.Sidecar) error {
 		running.SetMetered(false)
@@ -260,6 +269,11 @@ func TestASecondDevicesStorageIsBroughtInWithAKillBeforeAndAfterSent(t *testing.
 			if given && at.name != barriers[2] {
 				t.Fatalf("%s: the network's log says that the laptop's store was given over", at.name)
 			}
+			if loses && at.name == barriers[2] {
+				if err := sidecar.LoseStorageMigrationForTest(running, migration.MigrationId); err != nil {
+					t.Fatal(err)
+				}
+			}
 			running.Close()
 			at.killed = true
 			close(at.goOn)
@@ -322,6 +336,9 @@ func TestASecondDevicesStorageIsBroughtInWithAKillBeforeAndAfterSent(t *testing.
 	}
 	if source, moving := state.HostedStorageSource(); moving {
 		t.Fatalf("storage is still to come from %s", source.SidecarId)
+	}
+	if migration.Second.Rebuilt != loses {
+		t.Fatalf("the record was made anew: %t", migration.Second.Rebuilt)
 	}
 	for _, repo := range migration.Repos {
 		if repo.Step != sidecar.SidecarMigrationStepFreed {

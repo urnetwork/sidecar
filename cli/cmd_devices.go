@@ -84,6 +84,7 @@ var urDeviceRefusalTexts = map[string]string{
 	sidecar.DeviceRevokeCodeParksSelf:  "from there the revocation would park this device too",
 	sidecar.DeviceRevokeCodeStale:      "the plan changed since it was shown: run the command again and read the new one",
 	sidecar.DeviceRevokeCodeRefused:    "the network refused the statement",
+	sidecar.DeviceRevokeCodeMoving:     "your storage is still moving to URnetwork from that device. If it's lost or stolen, remove it now with --compromise. Otherwise let it finish, or continue without it: ur storage migrate",
 }
 
 // A refusal as ur's error.

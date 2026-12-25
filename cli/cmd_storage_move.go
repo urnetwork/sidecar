@@ -512,6 +512,9 @@ func (self *urStorageWizard) answerMove(ctx context.Context, migration *sidecar.
 	return self.act(ctx, sidecar.DaemonMethodStorageAnswerRemoved, &sidecar.DaemonStorageAnswerRemovedParams{Network: self.network, Migration: id, Remove: index == 0})
 }
 
+// The person kept what a second yes would give up.
+var errUrStorageNothingChanged = errors.New("nothing changed")
+
 // Another device's move: how it stands and, once that device counts as lost, whether it goes on without it.
 func (self *urStorageWizard) moveElsewhere(ctx context.Context, migration *sidecar.DaemonStorageMigration) error {
 	self.printMove(migration)
@@ -536,7 +539,28 @@ func (self *urStorageWizard) moveElsewhere(ctx context.Context, migration *sidec
 		self.cli.printf("nothing changed; the move waits for %s\n", device)
 		return nil
 	}
-	answered, err := self.send(ctx, sidecar.DaemonMethodStorageGoOnWithout, &sidecar.DaemonStorageMigrationParams{Network: self.network, Migration: migration.MigrationId.String()})
+	params := &sidecar.DaemonStorageGoOnWithoutParams{Network: self.network, Migration: migration.MigrationId.String()}
+	answered, err := self.sendOrAsk(ctx, sidecar.DaemonMethodStorageGoOnWithout, params, func(left []*sidecar.DaemonStorageLeft) (any, error) {
+		self.cli.printf("These folders that %s brought can't be kept:\n", device)
+		params.Leave = nil
+		for _, repo := range left {
+			why := "it didn't arrive whole, or is someone else's own"
+			if repo.Keyless {
+				why = "only " + device + " can read it"
+			}
+			self.cli.printf("  %s  %s\n", repo.RepoId, why)
+			params.Leave = append(params.Leave, repo.RepoId)
+		}
+		self.cli.printf("Yours go to the trash for 7 days. If %s can still be turned on, turn it on instead: it goes on by itself.\n", device)
+		if confirmed, err := confirmOnTty(self.cli, "Continue without these folders too?"); err != nil || !confirmed {
+			return nil, err
+		}
+		return params, nil
+	})
+	if errors.Is(err, errUrStorageNothingChanged) {
+		self.cli.printf("no folder was given up; the move waits for %s\n", device)
+		return nil
+	}
 	if err != nil {
 		return err
 	}

@@ -171,6 +171,18 @@ func (self *verifiedStorageMigrateGkmKeys) MarkRotation(ctx context.Context, rep
 	return nil
 }
 
+// The cause that this device signed into the form of this migration's copy.
+func (self *verifiedStorageMigrateGkmKeys) movedFormCause(migrationId Id, repoId Id) (GkmCause, error) {
+	if _, err := self.MigrationGroupFormDigest(migrationId, repoId); err != nil {
+		return 0, err
+	}
+	form, err := self.destination.adoptedForm(repoId)
+	if err != nil {
+		return 0, err
+	}
+	return form.moved.Cause, nil
+}
+
 // Returns the exact signed form selected by the independently verified key carry.
 func (self *verifiedStorageMigrateGkmKeys) MigrationGroupFormDigest(migrationId Id, repoId Id) ([sha256.Size]byte, error) {
 	form, err := self.destination.adoptedForm(repoId)

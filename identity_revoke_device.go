@@ -61,18 +61,23 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// The network's storage still comes from that device while it moves to the hosted store: what isn't there yet is on that
-// device alone. The person goes on without it instead (StorageTeamMover.GoOnWithout), which ends that first.
-var ErrStorageMoveSource = errors.New("the network's storage still comes from this device")
-
-// Whether the network's storage comes from sidecarId now.
-func (self *Sidecar) isStorageMoveSource(sidecarId Id) bool {
+// Refuses the ordinary removal of the device that the network's storage still comes from (REVOKE_MOVING): what isn't with
+// the hosted store yet is on that device alone. The person goes on without it instead (StorageMoves.GoOnWithout), which ends
+// that first. One that is lost or stolen is removed at any time, as a compromise: its designation and its merge entry stay,
+// so going on without it opens what it brought afterwards too.
+func (self *Sidecar) checkRevokeMoving(sidecarId Id, reason string) error {
 	state, err := self.verifiedConfigState()
 	if err != nil {
-		return false
+		return nil
 	}
-	source, moves := state.HostedStorageSource()
-	return moves && source.SidecarId == sidecarId
+	return checkDeviceRevokeMoving(state, sidecarId, reason)
+}
+
+func checkDeviceRevokeMoving(state *ConfigState, sidecarId Id, reason string) error {
+	if source, moves := state.HostedStorageSource(); moves && source.SidecarId == sidecarId && reason != DeviceRevokeCompromise {
+		return &DeviceRevokeError{Code: DeviceRevokeCodeMoving}
+	}
+	return nil
 }
 
 // A key id RevokeDevice was asked to revoke that the plan does not list.
@@ -502,8 +507,8 @@ func (self *Sidecar) revokeDevicePlan(ctx context.Context, planId Id, revokeKeyI
 	if preview == nil {
 		return nil, &DeviceRevokeError{Code: DeviceRevokeCodeStale}
 	}
-	if self.isStorageMoveSource(preview.plan.SidecarId) {
-		return nil, ErrStorageMoveSource
+	if err := self.checkRevokeMoving(preview.plan.SidecarId, preview.plan.Reason); err != nil {
+		return nil, err
 	}
 	vaultRead := self.readVaultBeforeRevoke(ctx)
 	derivation, err := self.deriveDeviceRevoke(authority, identity, preview.plan.SidecarId, preview.plan.Reason, time.Time{}, preview.plan.SinceN, true)

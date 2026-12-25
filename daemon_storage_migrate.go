@@ -270,6 +270,8 @@ type DaemonStorageMigrationsReply struct {
 type DaemonStorageMigrateReply struct {
 	Migration *DaemonStorageMigration `json:"migration,omitempty"`
 	Refusal   *DaemonStorageRefusal   `json:"refusal,omitempty"`
+	// Beside storage.go_on_without's refusal: what can't be kept. The person's next yes names it (leave).
+	Left []*DaemonStorageLeft `json:"left,omitempty"`
 }
 
 // An export job as storage.export answers it.

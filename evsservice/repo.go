@@ -52,6 +52,7 @@ func (self *EvsEngine) repoRoutes() []*EvsRoute {
 		{Method: http.MethodDelete, Pattern: pattern, Name: evsRepoDeleteTemplate, Rights: sidecar.AclEvsAdmin, Write: true, Placed: true, Serve: self.serveDeleteRepo},
 		{Method: http.MethodPost, Pattern: pattern + "/restore", Name: evsRepoRestoreTemplate, Rights: sidecar.AclEvsAdmin, Write: true, Placed: true, Serve: self.serveRestoreRepo},
 		{Method: http.MethodPost, Pattern: pattern + "/activate", Name: evsRepoActivateTemplate, Rights: sidecar.AclEvsAdmin, Write: true, Placed: true, Serve: self.serveActivateRepo},
+		{Method: http.MethodPut, Pattern: pattern + "/activate/migration", Name: evsMergeExpectTemplate, Rights: sidecar.AclEvsAdmin, Write: true, Placed: true, Serve: self.serveExpectMergeActivation},
 		{Method: http.MethodPost, Pattern: pattern + "/activate/migration", Name: evsMergeActivateTemplate, Rights: sidecar.AclEvsAdmin, Write: true, Placed: true, Serve: self.serveActivateMerge},
 		{Method: http.MethodGet, Pattern: pattern + "/activate/migration", Name: evsMergeActivationTemplate, Rights: sidecar.AclEvsAdmin, Placed: true, Serve: self.serveCheckMergeActivation},
 	}

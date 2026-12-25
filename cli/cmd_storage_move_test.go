@@ -391,6 +391,36 @@ func TestUrStorageMoveOfAnotherDevice(t *testing.T) {
 	}
 }
 
+// What can't be kept is named with its reason, and a second yes sends it along. A no gives nothing up.
+func TestUrStorageGoesOnWithoutWhatCantBeKept(t *testing.T) {
+	scene := newTestUrMigrationScene()
+	lost, closed, keyless := scene.moveElsewhere(""), sidecar.NewId(), sidecar.NewId()
+	lost.WaitsFor, lost.Lost = "device", true
+	refused := &sidecar.DaemonStorageMigrateReply{
+		Refusal: &sidecar.DaemonStorageRefusal{Code: sidecar.StorageRefusalRefused, Message: "not everything"},
+		Left:    []*sidecar.DaemonStorageLeft{{RepoId: closed}, {RepoId: keyless, Keyless: true}},
+	}
+	for _, yes := range []bool{false, true} {
+		answers := []string{"y", "n"}
+		if yes {
+			answers[1] = "y"
+		}
+		migrations := &testUrMigrations{lists: [][]*sidecar.DaemonStorageMigration{{lost}}, acts: []*sidecar.DaemonStorageMigrateReply{refused, {}}}
+		out, _ := testUrMove(t, startTestUrMoveDaemon(t, migrations, nil), answers...)
+		acts := migrations.actsTaken()
+		if !strings.Contains(out, closed.String()+"  it didn't arrive whole") || !strings.Contains(out, keyless.String()+"  only sam-phone can read it") ||
+			strings.Contains(out, "the move goes on without sam-phone") != yes || (len(acts) == 2) != yes {
+			t.Fatalf("yes %t: %d acts, said:\n%s", yes, len(acts), out)
+		}
+		if _, named := testUrParams(t, acts[0])["leave"]; named {
+			t.Error("the first yes names folders")
+		}
+		if yes && !strings.Contains(string(acts[1].params), closed.String()) {
+			t.Errorf("the second yes says %s", acts[1].params)
+		}
+	}
+}
+
 // ur storage status says how the move stands under the state, and pause refuses what can't be paused here.
 func TestUrStorageStatusAndPauseOfTheMove(t *testing.T) {
 	scene := newTestUrMigrationScene()

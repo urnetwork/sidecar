@@ -1336,8 +1336,9 @@ func (self *EvsEngine) fileReseedStatement(request *EvsRequest, refId sidecar.Id
 					request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
 					return
 				}
-			case !same || merge == nil || merge.arrival.GetState() != protocol.EvsRepoState_EVS_REPO_MERGE_SEALED ||
-				head.Head.GetAuth() != nil || held.GetVersion() >= offered.GetVersion():
+			case !same || merge == nil || held.GetVersion() >= offered.GetVersion() ||
+				!(merge.ownDevice && merge.arrival.GetState() == protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING) &&
+					(merge.arrival.GetState() != protocol.EvsRepoState_EVS_REPO_MERGE_SEALED || head.Head.GetAuth() != nil):
 				request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
 				return
 			}

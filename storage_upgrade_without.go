@@ -4,6 +4,10 @@
 // Owner's. What only that device held is given up; the list of people and devices, and every repo that arrived, stay.
 //
 //	asks      our servers whose move it is, and whether that device has been away for long enough
+//	opens     where the device gave its store over by a merge entry, what lies whole and closed with the hosted store: by
+//	          the digest that the device filed before that entry (EvsRepo.openHeldMerge). A copy that isn't whole stays
+//	          closed and is named, and so is a repo whose keys that device alone has. Then nothing else is done until the
+//	          person's second yes names each of them. That yes is recorded, and those alone are deleted
 //	records   the device and the repos that aren't in use with the hosted store, before the first entry. A cut goes on from
 //	          there, and never takes in a repo that was made since
 //	deletes   each of those repos, without now, so that for 7 days it can be undone. The hosted store drops a hidden copy
@@ -21,7 +25,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
+	"strings"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -37,19 +44,73 @@ var (
 	ErrStorageMoveSettings = errors.New("storage: the network's settings are on the device that moves the storage alone")
 )
 
+// What keeps this device from going on without the one that gave its store over. The person can turn that one on again, or
+// say yes once more to going on without these repos (GoOnWithout's leave).
+type StorageMoveLeftError struct {
+	// Their copies with the hosted store aren't whole, or are another Owner's own to open.
+	RepoIds []Id
+	// Only the other device has their keys.
+	KeylessIds []Id
+}
+
+func (self *StorageMoveLeftError) Error() string {
+	parts := []string{}
+	for _, part := range []struct {
+		text    string
+		repoIds []Id
+	}{
+		{text: "it stays closed with the hosted store", repoIds: self.RepoIds},
+		{text: "only that device can read it", repoIds: self.KeylessIds},
+	} {
+		for _, repoId := range part.repoIds {
+			parts = append(parts, fmt.Sprintf("%s (%s)", repoId, part.text))
+		}
+	}
+	return "storage: not everything that the device that is gone brought can be kept: " + strings.Join(parts, ", ")
+}
+
+// Every repo that it names.
+func (self *StorageMoveLeftError) All() []Id {
+	return slices.Concat(self.RepoIds, self.KeylessIds)
+}
+
+func (self *StorageMoveLeftError) Unwrap() error {
+	return ErrStorageMigrationIncomplete
+}
+
 type storageWithoutRecord struct {
 	MigrationId Id `json:"migration_id"`
 	SidecarId   Id `json:"sidecar_id"`
-	// What wasn't in use with the hosted store at the person's yes.
+	// What the person's yes gives up: what wasn't in use with the hosted store then, or, of a device that gave its store
+	// over, what they named.
 	RepoIds []Id `json:"repo_ids,omitempty"`
+	// They were named to the person. Those of a yes from before the merge entry weren't.
+	Named bool `json:"named,omitempty"`
+}
+
+// Takes in what the person's yes names in leave, and says whether that and the yes before it name everything in left.
+func (self *storageWithoutRecord) takesIn(left *StorageMoveLeftError, leave []Id) bool {
+	if !self.Named {
+		self.RepoIds, self.Named = nil, true
+	}
+	for _, repoId := range left.All() {
+		if slices.Contains(self.RepoIds, repoId) {
+			continue
+		}
+		if !slices.Contains(leave, repoId) {
+			return false
+		}
+		self.RepoIds = append(self.RepoIds, repoId)
+	}
+	return true
 }
 
 // See StorageTeamMover.
-func (self *storageTeamMover) GoOnWithout(ctx context.Context, migrationId Id) error {
-	return storageUpgradeMissing(self.goOnWithout(ctx, migrationId))
+func (self *storageTeamMover) GoOnWithout(ctx context.Context, migrationId Id, leave []Id) error {
+	return storageUpgradeMissing(self.goOnWithout(ctx, migrationId, leave))
 }
 
-func (self *storageTeamMover) goOnWithout(ctx context.Context, migrationId Id) error {
+func (self *storageTeamMover) goOnWithout(ctx context.Context, migrationId Id, leave []Id) error {
 	identity, follower := self.sidecar.currentIdentity(), self.sidecar.ConfigFollower()
 	if identity == nil || follower == nil || follower.Client() == nil {
 		return ErrStorageMoveAway
@@ -82,10 +143,30 @@ func (self *storageTeamMover) goOnWithout(ctx context.Context, migrationId Id) e
 	}
 	if hostedStorageComesFrom(state, record.SidecarId) {
 		// asked again at each call: the device may have come back since the record was made
-		if err := storageWithoutGiven(state, record.SidecarId); err != nil {
+		goes := []Id{}
+		if entry, given := state.HostedStoreMerge(record.SidecarId); given {
+			opened, left, err := self.openGiven(ctx, state, entry)
+			if err != nil {
+				return err
+			}
+			if !record.takesIn(left, leave) {
+				return left
+			}
+			if err := evsCacheWriteJson(store, storageWithoutFileName, record); err != nil {
+				return err
+			}
+			state, goes = opened, left.All()
+		} else {
+			missing, err := self.notArrived(ctx, state)
+			if err != nil {
+				return err
+			}
+			goes = slices.DeleteFunc(missing, func(repoId Id) bool { return !slices.Contains(record.RepoIds, repoId) })
+		}
+		if err := self.deleteLost(ctx, state, goes); err != nil {
 			return err
 		}
-		if state, err = self.giveUpSource(ctx, state, record); err != nil {
+		if state, err = self.endSource(ctx, state, record.SidecarId); err != nil {
 			return err
 		}
 	}
@@ -118,21 +199,147 @@ func (self *storageTeamMover) beginWithout(ctx context.Context, state *ConfigSta
 		// our servers name the device, and the log has to agree that it is one whose storage was moving
 		return nil, fmt.Errorf("%w: the log names no storage of that device's", ErrStorageMigrationState)
 	}
-	if err := storageWithoutGiven(state, device.SidecarId); err != nil {
-		return nil, err
-	}
 	record := &storageWithoutRecord{MigrationId: migrationId, SidecarId: device.SidecarId}
+	if _, given := state.HostedStoreMerge(device.SidecarId); given {
+		return record, nil
+	}
 	record.RepoIds, err = self.notArrived(ctx, state)
 	return record, err
 }
 
-// Refuses to go on without a device that gave its store over by a merge entry: that store never opens again, so what
-// arrived whole has to open first, and none of it may be deleted.
-func storageWithoutGiven(state *ConfigState, sidecarId Id) error {
-	if _, given := state.HostedStoreMerge(sidecarId); given {
-		return ErrStorageMigrationIncomplete
+// Whether the repo's rows name sidecarId as one of its admins: true for what that device entered itself.
+func storageRepoAdminIs(repo *protocol.AclRepo, sidecarId Id) bool {
+	return slices.ContainsFunc(repo.GetAdmins(), func(admin *protocol.AclRepoAdminRow) bool {
+		return AclRepoAdminStands(admin) && bytes.Equal(admin.GetSidecarId(), sidecarId.Bytes())
+	})
+}
+
+// Whether the hosted store answered that it holds no whole copy to open. A right or an entry that it doesn't know yet is
+// asked for again.
+func storageMergeNotWhole(err error) bool {
+	refusal, ok := EvsErrorOf(err)
+	return ok && !storageMigrateRetryableRepoError(err) &&
+		(refusal.Status == http.StatusConflict && refusal.Code != protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING || storageUpgradeNoRepo(err))
+}
+
+// How this device opens what another one gave over; its calls are seams for tests.
+type storageGivenOpener struct {
+	ownId    Id
+	memberId Id
+	now      time.Time
+	// Opens the repo's copy of the merge moveId by what the hosted store holds of it.
+	open func(ctx context.Context, repoId Id, moveId Id) error
+	// Makes this device the repo's admin, and answers the log that says so.
+	admit func(ctx context.Context, repo *protocol.AclRepo) (*ConfigState, error)
+	// The repo's newest key, ErrGkmKeyMissing where nobody handed it to this device.
+	key func(ctx context.Context, repoId Id) (*EvsRepoKey, error)
+}
+
+// Opens what the device of entry brought and didn't open itself, before anything of that device ends. The answers are the
+// log as it is then, and what can't be kept.
+func (self *storageTeamMover) openGiven(ctx context.Context, state *ConfigState, entry ConfigHostedMerge) (*ConfigState, *StorageMoveLeftError, error) {
+	missing, err := self.notArrived(ctx, state)
+	if err != nil {
+		return nil, nil, err
 	}
-	return nil
+	client, err := self.sidecar.storageMigrationClient(ctx, StorageStoreRef{Mode: StorageModeHosted, GenesisSha256: bytes.Clone(state.genesisChain[:])})
+	if err != nil {
+		return nil, nil, errors.Join(ErrStorageMoveAway, err)
+	}
+	evs, ownId := self.sidecar.EvsClient(), self.sidecar.currentIdentity().SidecarId
+	if evs == nil || evs.args.Gkm == nil {
+		return nil, nil, ErrStorageMoveAway
+	}
+	memberId, _ := configRowMember(state.SidecarRow(ownId))
+	opener := &storageGivenOpener{
+		ownId: ownId, memberId: memberId, now: self.sidecar.clock.Now(), key: evs.args.Gkm.CurrentRepoKey,
+		open: func(ctx context.Context, repoId Id, moveId Id) error {
+			_, _, err := client.Repo(repoId).openHeldMerge(ctx, moveId)
+			if storageMergeNotWhole(err) {
+				self.sidecar.log.Warningf("[storage]the copy of repo %s that the other device brought stays closed: %s", repoId, err)
+			}
+			return err
+		},
+		admit: func(ctx context.Context, repo *protocol.AclRepo) (*ConfigState, error) {
+			return self.becomeAdmin(ctx, repo, ownId)
+		},
+	}
+	return opener.openAll(ctx, state, entry, missing)
+}
+
+// Opens each of missing that the device of entry brought. One whose copy isn't whole is named, and so is one that this
+// device may read and that the other alone could: the network would have it and nobody could open it once that device is
+// removed.
+func (self *storageGivenOpener) openAll(ctx context.Context, state *ConfigState, entry ConfigHostedMerge, missing []Id) (*ConfigState, *StorageMoveLeftError, error) {
+	acl, err := state.Acl()
+	if err != nil {
+		return nil, nil, err
+	}
+	left := &StorageMoveLeftError{}
+	for _, repoId := range missing {
+		repo := acl.Repo(repoId)
+		if !storageRepoAdminIs(repo, entry.SidecarId) {
+			continue
+		}
+		if aclRepoRowOwnerBound(repo) && !bytes.Equal(repo.GetOwnerMemberId(), self.memberId.Bytes()) {
+			// another Owner's own: a device of theirs opens it
+			left.RepoIds = append(left.RepoIds, repoId)
+			continue
+		}
+		if !storageRepoAdminIs(repo, self.ownId) {
+			if state, err = self.admit(ctx, repo); err != nil {
+				return nil, nil, err
+			}
+		}
+		if err := self.open(ctx, repoId, entry.MigrationId); storageMergeNotWhole(err) {
+			left.RepoIds = append(left.RepoIds, repoId)
+		} else if err != nil {
+			return nil, nil, errors.Join(ErrStorageMoveAway, err)
+		}
+	}
+	if left.KeylessIds, err = self.keyless(ctx, state, entry.SidecarId, left.RepoIds); err != nil {
+		return nil, nil, errors.Join(ErrStorageMoveAway, err)
+	}
+	return state, left, nil
+}
+
+// The repos that sidecarId brought, that this device may read, and whose keys nobody handed to it, those left out that
+// are closed. Our servers take a merged repo's keys for others only once it's open, from the device that brought it.
+func (self *storageGivenOpener) keyless(ctx context.Context, state *ConfigState, sidecarId Id, closed []Id) ([]Id, error) {
+	acl, err := state.Acl()
+	if err != nil {
+		return nil, err
+	}
+	keyless := []Id{}
+	for _, repoId := range acl.RepoIds() {
+		repo := acl.Repo(repoId)
+		if storageSecondDeleted(repo) || slices.Contains(closed, repoId) || !storageRepoAdminIs(repo, sidecarId) ||
+			!acl.EvsAccess(AclSidecarSubject(self.ownId), repoId, AclTokenAudienceEvs, self.now).Rights.Has(AclEvsRead) {
+			continue
+		}
+		if _, err := self.key(ctx, repoId); errors.Is(err, ErrGkmKeyMissing) {
+			keyless = append(keyless, repoId)
+		} else if err != nil {
+			return nil, err
+		}
+	}
+	return keyless, nil
+}
+
+// Files this device as the repo's admin, whose word the hosted store takes, and waits for the log to say so.
+func (self *storageTeamMover) becomeAdmin(ctx context.Context, repo *protocol.AclRepo, ownId Id) (*ConfigState, error) {
+	act, err := self.sidecar.newAct(SidecarActConfirmed)
+	if err != nil {
+		return nil, err
+	}
+	if err := addOwnRepoAdmin(act, repo, ownId); err != nil {
+		return nil, err
+	}
+	pins, err := act.Run(ctx, nil)
+	if err != nil {
+		return nil, storageActPending(err)
+	}
+	return self.awaitLog(ctx, pins[len(pins)-1])
 }
 
 // The network's repos that aren't in use with the hosted store, those left out that were deleted.
@@ -158,39 +365,40 @@ func (self *storageTeamMover) notArrived(ctx context.Context, state *ConfigState
 	}), nil
 }
 
-// Deletes what the record names and still isn't there, then ends the device's designation.
-func (self *storageTeamMover) giveUpSource(ctx context.Context, state *ConfigState, record *storageWithoutRecord) (*ConfigState, error) {
-	missing, err := self.notArrived(ctx, state)
-	if err != nil {
-		return nil, err
-	}
+// Deletes each of repoIds that is this person's to delete, so that it can be undone for 7 days.
+func (self *storageTeamMover) deleteLost(ctx context.Context, state *ConfigState, repoIds []Id) error {
 	acl, err := state.Acl()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	ownId := self.sidecar.currentIdentity().SidecarId
 	memberId, _ := configRowMember(state.SidecarRow(ownId))
-	for _, repoId := range missing {
+	for _, repoId := range repoIds {
 		repo := acl.Repo(repoId)
-		if !slices.Contains(record.RepoIds, repoId) || !storageLostRepoGoes(repo, memberId) {
+		if !storageLostRepoGoes(repo, memberId) {
 			continue
 		}
 		act, err := self.sidecar.newAct(SidecarActConfirmed)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if err := addLostRepoDelete(act, repo, ownId); err != nil {
-			return nil, err
+			return err
 		}
 		if _, err := act.Run(ctx, nil); err != nil {
-			return nil, storageActPending(err)
+			return storageActPending(err)
 		}
 	}
+	return nil
+}
+
+// Ends the device's designation, so that nothing is waited for any more.
+func (self *storageTeamMover) endSource(ctx context.Context, state *ConfigState, sidecarId Id) (*ConfigState, error) {
 	act, err := self.sidecar.newAct(SidecarActConfirmed)
 	if err != nil {
 		return nil, err
 	}
-	if err := addHostedDesignation(act, record.SidecarId, true); err != nil {
+	if err := act.Add(bridge.SignedType_SIGNED_INDEXER_SET, hostedDesignationEnd(state, sidecarId)); err != nil {
 		return nil, err
 	}
 	pins, err := act.Run(ctx, nil)
@@ -211,17 +419,18 @@ func storageLostRepoGoes(repo *protocol.AclRepo, memberId Id) bool {
 
 // Adds the repo's deletion, and before it this device's right to it where it has none.
 func addLostRepoDelete(act *sidecarAct, repo *protocol.AclRepo, ownId Id) error {
-	admin := slices.ContainsFunc(repo.GetAdmins(), func(admin *protocol.AclRepoAdminRow) bool {
-		return AclRepoAdminStands(admin) && bytes.Equal(admin.GetSidecarId(), ownId.Bytes())
-	})
-	if !admin {
-		if err := act.Add(bridge.SignedType_SIGNED_REPO_ADMIN, &protocol.RepoAdmin{
-			RepoId: repo.GetRepoId(), SidecarId: ownId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD,
-		}); err != nil {
+	if !storageRepoAdminIs(repo, ownId) {
+		if err := addOwnRepoAdmin(act, repo, ownId); err != nil {
 			return err
 		}
 	}
 	return act.Add(bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{RepoId: repo.GetRepoId(), DeletionId: NewEvsRepoId().Bytes()})
+}
+
+func addOwnRepoAdmin(act *sidecarAct, repo *protocol.AclRepo, ownId Id) error {
+	return act.Add(bridge.SignedType_SIGNED_REPO_ADMIN, &protocol.RepoAdmin{
+		RepoId: repo.GetRepoId(), SidecarId: ownId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD,
+	})
 }
 
 // err, as a wait where the act is signed and goes out by itself.

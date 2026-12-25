@@ -253,6 +253,7 @@ func takeBackArrival(object *protocol.EvsRepoObject, movedTo protocol.EvsStoreMo
 	if sidecar.EvsRepoMergeArrival(object.GetState()) {
 		next.MigrationSourceGenesis = nil
 		next.MigrationWitnessUpdate = nil
+		next.MigrationActivationReceipt = nil
 		next.MovedGkmFloor = 0
 	}
 	next.State = protocol.EvsRepoState_EVS_REPO_MOVED
