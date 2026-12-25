@@ -165,6 +165,15 @@ func (self *PushClient) dispatchHint(ctx context.Context, message *subprotocolMe
 	self.feed.applyHint(hint)
 }
 
+// The push's queue had no place for a frame, as while a burst arrives and the versions of its first hints are being kept.
+// The resident counts the frame as delivered, and the last of a burst leaves no gap in seq that a later one would show,
+// so the client asks for the versions. Inline: it only counts the ask.
+func (self *Subprotocol) notePushDropped() {
+	if client := self.pushClient.Load(); client != nil {
+		client.feed.resync()
+	}
+}
+
 // Calls callback with each notice for topic, an exact one of §6.8's registry or the family gkm: or
 // evs:, through the PushClient serving this Subprotocol: a hint that raised it, or a resync notice that
 // its state may have moved, either of which the subscriber answers by fetching over HTTPS. callback
