@@ -8,7 +8,7 @@ Every test that INTEGRATION.md 10.5 maps to a named flow (F1 to F14), a Communit
 
 What no scheduled test gives, for any row, is the evidence of physical phones, Macs and Windows computers, of live accounts at other companies, and of T6's production-like mail and device wake. No live runner exists (INTEGRATION.md 10.8, item 8).
 
-The next section and the ledger from [Defect-finding test plan](#defect-finding-test-plan) on record runs from 2026-12-03 to 2026-12-05 on the revisions they name. They are kept as evidence. Their counts of cases, variants and passes, and what they call open, not scheduled or missing, are of those days. The tables of flows and use cases between them are current where they carry a later date.
+The next section and the ledger from [Defect-finding test plan](#defect-finding-test-plan) on record runs from 2026-12-03 to 2026-12-05 on the revisions they name. They are kept as evidence. Their counts of cases, variants and passes, and what they call open, not scheduled or missing, are of those days. So are the tests they name: the later planned cases took in several of them, such as `TestE2eUserStart1HostedEnrollment`, which no longer stand under those names. The tables of flows and use cases between them are current where they carry a later date.
 
 ## December 5 development handoff
 
@@ -488,7 +488,28 @@ The original source inventory used Sidecar `ba4cdb97` and Server fixture `bc7013
 | F11 Search and find agents (S11) | [T2 scenario](sidecartest/scenario_s11_test.go), [native CLI encrypted file search](cli/daemon_search_reader_test.go), [passive CLI vault erasure](cli/daemon_search_passive_erase_test.go), and Server `TestE2eSearchCursorExpiresAfterPassiveVaultErase`. The [opt-in two-device vault claim test](cli/daemon_search_claim_test.go) checks agent attribution and same-session record open. | Explicit-sync erasure passed in both formats. Passive format-1 erasure purged the cached record and expired the open cursor on both T2 and T3. The agent-attributed lookup still withheld valid fixture results, and the typed MCP diagnostic reproduced refusal for an ordinary opaque identifier. Passive encrypted-postings eviction, native companion publication, and the remaining S11 clauses on T3 are open. |
 | F12 Phone search more (S12) | [T2 scenario](sidecartest/scenario_s12_test.go) and Server `fs83_t3_test.go`, `TestE2eSdkSearchMoreThroughDesignatedMember` and `TestE2eSdkSearchMorePeerLoss`. | The enrolled SDK app verified the result from a surviving signed designated member, then a separate app downloaded and verified an archive shard after both signed peers closed. Physical phone and a full native indexer corpus remain open. |
 | F13 Announce, find and request (S13) | [T2 announcement and request](sidecartest/s13_test.go), [T2 search](sidecartest/fault/s13_search_test.go), and Server native storage fixtures for FS87 and FS99. | Compose enrolled participants, discovery, user approval, grant verification and worker dial. The native daemon needs to bind [directory cards and request authorization](directory_client.go) and [approval statements](directory_decide.go) to that path. |
-| F14 Write to the network store, and queue while its holder is away (S14) | The guarded T3 `TestE2eScenarioS14SocketJournal` passed in 14.75 seconds. The [scenario registry](sidecartest/scenario.go) holds the T2 and T3 entries at M5-out under owner task EVS1-M5-01. | §22's FS-129, FS-130 and FS-140 composed: a Community device's write to the network store over `evs/store`, and the same write queued while the holder is away and delivered once when it returns, a conflict settled by evs's version checks; L2 and L3 below. |
+| F14 Write to the network store, and queue while its holder is away (S14) | The guarded T3 `TestE2eScenarioS14SocketJournal` passed in 14.75 seconds in December; that test stands no more, and HOME-3, LIFE-7 and PAR-11 now run the flow on the stack (below). The T2 test is `TestScenarioS14` in [scenario_s14_test.go](sidecartest/scenario_s14_test.go). The [scenario registry](sidecartest/scenario.go) holds the T2 and T3 entries at M5-out under owner task EVS1-M5-01. | §22's FS-129, FS-130 and FS-140 composed: a Community device's write to the network store over `evs/store`, and the same write queued while the holder is away and delivered once when it returns, a conflict settled by evs's version checks; L2 and L3 below. |
+
+### The cases that run each flow
+
+What the schedule holds on 2026-12-24, from `server/sidecare2e/scheduled-tests.txt` and INTEGRATION.md 10.5's map. A number counts a case's own test and its further ones. It says that a test is scheduled and nothing of whether it passed: a campaign's summary says that, and `server/sidecare2e/schedule_tables.py HOME` prints one area's tests by name. The reason of each test not scheduled is in the schedule.
+
+| Use case | Cases, each with its scheduled tests and their variants | Not scheduled |
+| --- | --- | --- |
+| F1 | [START-1](INTEGRATION.md#start-1) 3 (hosted, island), [START-2](INTEGRATION.md#start-2) 4 (hosted, store), [START-3](INTEGRATION.md#start-3) 5 (hosted, store), [START-5](INTEGRATION.md#start-5) 6 (hosted, island), [START-6](INTEGRATION.md#start-6) 4 (hosted, store), [HOME-1](INTEGRATION.md#home-1) 5 (island), [TEAM-1](INTEGRATION.md#team-1) 6 (hosted), [TEAM-3](INTEGRATION.md#team-3) 4 (hosted), [SITE-5](INTEGRATION.md#site-5) 1 (node), [LIFE-6](INTEGRATION.md#life-6) 3 (two-versions), [DAY-2](INTEGRATION.md#day-2) 1 (default) | `TestE2eUserLife6HostedEvsProcessRollback` |
+| F2 | [STORE-1](INTEGRATION.md#store-1) 4 (hosted, island, store), [STORE-2](INTEGRATION.md#store-2) 2 (hosted, store), [STORE-3](INTEGRATION.md#store-3) 6 (hosted, island, store), [STORE-4](INTEGRATION.md#store-4) 3 (hosted, store), [STORE-5](INTEGRATION.md#store-5) 1 (hosted, store), [WEB-3](INTEGRATION.md#web-3) 4 (hosted), [REC-4](INTEGRATION.md#rec-4) 3 (hosted, store), [LIFE-5](INTEGRATION.md#life-5) 4 (hosted), [LIFE-6](INTEGRATION.md#life-6) 3 (two-versions), [LIFE-7](INTEGRATION.md#life-7) 5 (default), [DAY-1](INTEGRATION.md#day-1) 1 (default), [DAY-4](INTEGRATION.md#day-4) 2 (default) | `TestE2eUserStore4` on store, `TestE2eUserLife6HostedEvsProcessRollback` |
+| F3 | [START-2](INTEGRATION.md#start-2) 4 (hosted, store), [START-3](INTEGRATION.md#start-3) 5 (hosted, store), [START-6](INTEGRATION.md#start-6) 4 (hosted, store), [TEAM-1](INTEGRATION.md#team-1) 6 (hosted), [TEAM-5](INTEGRATION.md#team-5) 3 (hosted), [LIFE-5](INTEGRATION.md#life-5) 4 (hosted), [DAY-2](INTEGRATION.md#day-2) 1 (default) | — |
+| F4 | [TEAM-7](INTEGRATION.md#team-7) 2 (hosted), [WEB-1](INTEGRATION.md#web-1) 6 (hosted, store), [WEB-2](INTEGRATION.md#web-2) 5 (hosted, store), [WEB-3](INTEGRATION.md#web-3) 4 (hosted), [LIFE-1](INTEGRATION.md#life-1) 4 (hosted), [DAY-1](INTEGRATION.md#day-1) 1 (default) | — |
+| F5 | [MAIL-4](INTEGRATION.md#mail-4) 5 (hosted), [MAIL-7](INTEGRATION.md#mail-7) 4 (hosted, store), [LIFE-2](INTEGRATION.md#life-2) 3 (hosted), [DAY-1](INTEGRATION.md#day-1) 1 (default), [MAILDNS-5](INTEGRATION.md#maildns-5) 1 (hosted), [MAILDNS-10](INTEGRATION.md#maildns-10) 2 (hosted), [MAILDNS-11](INTEGRATION.md#maildns-11) 1 (hosted, store) | — |
+| F6 | [HOME-9](INTEGRATION.md#home-9) 6 (island, store), [TEAM-7](INTEGRATION.md#team-7) 2 (hosted), [MAIL-1](INTEGRATION.md#mail-1) 3 (hosted, store), [MAIL-7](INTEGRATION.md#mail-7) 4 (hosted, store), [MAIL-8](INTEGRATION.md#mail-8) 1 (hosted), [LIFE-2](INTEGRATION.md#life-2) 3 (hosted), [LIFE-7](INTEGRATION.md#life-7) 5 (default), [DAY-4](INTEGRATION.md#day-4) 2 (default), [MAILDNS-2](INTEGRATION.md#maildns-2) 1 (hosted, store), [MAILDNS-11](INTEGRATION.md#maildns-11) 1 (hosted, store) | — |
+| F7 | [HOME-2](INTEGRATION.md#home-2) 7 (hosted, island), [TEAM-4](INTEGRATION.md#team-4) 2 (hosted), [NET-1](INTEGRATION.md#net-1) 4 (hosted, island, store), [NET-2](INTEGRATION.md#net-2) 2 (hosted), [NET-3](INTEGRATION.md#net-3) 2 (hosted, store), [NET-4](INTEGRATION.md#net-4) 2 (hosted), [NET-5](INTEGRATION.md#net-5) 1 (fixture), [NET-7](INTEGRATION.md#net-7) 4 (hosted) | — |
+| F8 | [START-7](INTEGRATION.md#start-7) 2 (hosted), [REC-1](INTEGRATION.md#rec-1) 4 (hosted, island, store), [REC-2](INTEGRATION.md#rec-2) 3 (hosted, island, store), [REC-3](INTEGRATION.md#rec-3) 2 (hosted), [REC-6](INTEGRATION.md#rec-6) 5 (recorded), [REC-7](INTEGRATION.md#rec-7) 1 (hosted), [LIFE-7](INTEGRATION.md#life-7) 5 (default), [DAY-1](INTEGRATION.md#day-1) 1 (default), [INST-8](INTEGRATION.md#inst-8) 1 (default), [INST-13](INTEGRATION.md#inst-13) 1 (default), [INST-22](INTEGRATION.md#inst-22) 2 (default) | — |
+| F9 | [START-4](INTEGRATION.md#start-4) 9 (hosted, store), [START-6](INTEGRATION.md#start-6) 4 (hosted, store), [TEAM-2](INTEGRATION.md#team-2) 2 (hosted), [TEAM-5](INTEGRATION.md#team-5) 3 (hosted), [TEAM-9](INTEGRATION.md#team-9) 5 (hosted), [LIFE-4](INTEGRATION.md#life-4) 5 (hosted, store), [DAY-2](INTEGRATION.md#day-2) 1 (default) | `TestE2eUserLife4ConnectionsEnd` |
+| F10 | [MAIL-2](INTEGRATION.md#mail-2) 5 (hosted, store), [MAIL-3](INTEGRATION.md#mail-3) 2 (hosted, store), [SITE-4](INTEGRATION.md#site-4) 1 (fixture), [SITE-6](INTEGRATION.md#site-6) 2 (node), [MAILDNS-3](INTEGRATION.md#maildns-3) 1 (hosted, store) | `TestE2eUserSite4Fill` |
+| F11 | [FIND-1](INTEGRATION.md#find-1) 5 (hosted, store), [FIND-4](INTEGRATION.md#find-4) 3 (hosted, store) | — |
+| F12 | [FIND-2](INTEGRATION.md#find-2) 3 (hosted, store), [ENC-4](INTEGRATION.md#enc-4) 2 (default) | `TestE2eUserEnc4` |
+| F13 | [TEAM-6](INTEGRATION.md#team-6) 3 (hosted), [DAY-2](INTEGRATION.md#day-2) 1 (default) | — |
+| F14 | [HOME-3](INTEGRATION.md#home-3) 6 (store), [LIFE-7](INTEGRATION.md#life-7) 5 (default), [PAR-11](INTEGRATION.md#par-11) 2 (hosted, store) | — |
 
 ## Assertions that need composed tests
 
@@ -550,6 +571,29 @@ Owner decision 816 (2026-12-01) keeps every EVS repo and object of a Community n
 | L15 Find a store's holder and the mail receiver through sockets' list (answer 23) | FS-149; FS-129's device joining the network store through the list; FS-137's one receiver | On T3 at M5's exit, a device enrolled after a designation listing `evs/store` on the real sockets service over its Redis Cluster, finding the holder marked `network` and joining after the safety number, and a holder that is offline missing from the list; at M7's exit, a second device's listen on `smtp/25/mx` refused while the receiver listens, and mxedge reaching the receiver as before. |
 | L16 Read and send mail through a paired receiver (answer 25) | FS-148's paired mail, reads and burners from M8 and sends from M9; FS-137 | A physical phone paired with a desktop receiver reading, searching and sending mail and making a burner from its password manager sheet, then, with the desktop asleep, showing only what it cached and keeping a draft unsent (DESIGN-UI.md B1, B8), at M8's exit with BS1 and M9's for sends. |
 
+### The cases that run each use case of Community's storage
+
+As of 2026-12-24, counted as [the flows' cases](#the-cases-that-run-each-flow) are. Physical phones and desktops, removable media, the OS backups and T6 stay open, as the table above has them.
+
+| Use case | Cases, each with its scheduled tests and their variants | Not scheduled |
+| --- | --- | --- |
+| L1 | [HOME-1](INTEGRATION.md#home-1) 5 (island), [LIFE-3](INTEGRATION.md#life-3) 2 (hosted, store) | — |
+| L2 | [HOME-3](INTEGRATION.md#home-3) 6 (store), [DAY-3](INTEGRATION.md#day-3) 2 (default) | — |
+| L3 | [HOME-3](INTEGRATION.md#home-3) 6 (store), [DAY-4](INTEGRATION.md#day-4) 2 (default) | — |
+| L4 | [HOME-5](INTEGRATION.md#home-5) 3 (hosted, island, store) | — |
+| L5 | [HOME-4](INTEGRATION.md#home-4) 10 (hosted, store) | — |
+| L6 | [HOME-7](INTEGRATION.md#home-7) 7 (store-to-hosted) | — |
+| L7 | [HOME-8](INTEGRATION.md#home-8) 8 (hosted-to-store), [LIFE-5](INTEGRATION.md#life-5) 4 (hosted) | — |
+| L8 | [HOME-9](INTEGRATION.md#home-9) 6 (island, store) | — |
+| L9 | [HOME-6](INTEGRATION.md#home-6) 7 (island, store), [DAY-3](INTEGRATION.md#day-3) 2 (default) | — |
+| L10 | [HOME-10](INTEGRATION.md#home-10) 1 (island, store) | — |
+| L11 | [HOME-4](INTEGRATION.md#home-4) 10 (hosted, store) | — |
+| L12 | [ENC-4](INTEGRATION.md#enc-4) 2 (default), [ENC-6](INTEGRATION.md#enc-6) 7 (fake-clouds) | `TestE2eUserEnc4`, `TestE2eUserEnc6Live`, `TestE2eUserEnc6DiskRead`, `TestE2eUserEnc6StoreDisk` |
+| L13 | [HOME-11](INTEGRATION.md#home-11) 1 (island) | — |
+| L14 | [HOME-2](INTEGRATION.md#home-2) 7 (hosted, island) | — |
+| L15 | [HOME-3](INTEGRATION.md#home-3) 6 (store) | — |
+| L16 | [HOME-9](INTEGRATION.md#home-9) 6 (island, store) | — |
+
 ## Cloud setup wizard (owner decision 817)
 
 Owner decision 817 (2026-12-01) adds a wizard to the apps that signs in to the person's own Google Cloud project or AWS account from the device and creates an indexer or an enclave there, billed by that cloud. Since 2026-12-24 [ENC-5](INTEGRATION.md#enc-5) (CW1, CW3, CW6) and [ENC-6](INTEGRATION.md#enc-6) (CW2, CW4, CW5) run them on `stack` against fakes of both clouds' APIs. What a real cloud must show is their live leg, which has no accounts yet. Unit tests run against the same fakes, and [§22.9](DESIGN.md#229-conformance-and-platform-budgets)'s clouds row runs smoke tests in test accounts on both clouds at M8's exit.
@@ -562,6 +606,17 @@ Owner decision 817 (2026-12-01) adds a wizard to the apps that signs in to the p
 | CW4 Update an enclave image | FS-145, FS-142 | A planned move to a new image on each cloud, made with a fresh Google sign-in or an AWS stack update since the kept credential makes nothing, that keeps the store on its data disk, with no push lost. *2026-12-24: built for Google Cloud alone, and refused with `CLOUD_HOLDS_STORE` while the enclave holds the store, so the store is moved away first. The move that keeps the store on its disk is not built.* |
 | CW5 Delete a store holder | FS-145, FS-132, FS-138 | The delete is refused until the store moves, or runs only after an export offer and an explicit "delete the store too". |
 | CW6 A cloud account stops the VM | FS-143 | A test account whose quota or billing stops the VM, while the devices work from their caches and queues and the storage screen says why. |
+
+The cases that run each use case, as of 2026-12-24, on the stack's stand-ins for both clouds. The test accounts of the table above stay open.
+
+| Use case | Cases, each with its scheduled tests and their variants | Not scheduled |
+| --- | --- | --- |
+| CW1 | [ENC-5](INTEGRATION.md#enc-5) 10 (fake-clouds) | `TestE2eUserEnc5Live` |
+| CW2 | [ENC-6](INTEGRATION.md#enc-6) 7 (fake-clouds) | `TestE2eUserEnc6Live`, `TestE2eUserEnc6DiskRead`, `TestE2eUserEnc6StoreDisk` |
+| CW3 | [ENC-5](INTEGRATION.md#enc-5) 10 (fake-clouds) | `TestE2eUserEnc5Live` |
+| CW4 | [ENC-6](INTEGRATION.md#enc-6) 7 (fake-clouds) | `TestE2eUserEnc6Live`, `TestE2eUserEnc6DiskRead`, `TestE2eUserEnc6StoreDisk` |
+| CW5 | [ENC-6](INTEGRATION.md#enc-6) 7 (fake-clouds) | `TestE2eUserEnc6Live`, `TestE2eUserEnc6DiskRead`, `TestE2eUserEnc6StoreDisk` |
+| CW6 | [ENC-5](INTEGRATION.md#enc-5) 10 (fake-clouds) | `TestE2eUserEnc5Live` |
 
 No cloud credential may reach URnetwork's servers, so §22.7's privacy scan treats every cloud credential as a canary (FS-144).
 
@@ -701,7 +756,7 @@ The current-pair `TestWebSearchClientPaysOnce` passed with local provider and br
 
 The opt-in Server diagnostic `TestE2eSearchAuthorizationThroughComputeHost` took the offer from the private provider's HTTP 402 response and sent it through the enrolled device proxy to the stock broker. The unauthenticated control returned 401. The enrolled request returned HTTP 503 with code `capacity` and reason `admissions`, before issuing a sealed authorization. The test requires authorization to pass, so this result stays red. It uses the extra build tags `sidecar_ledger_diagnostics` and `sidecar_search_payment_diagnostics`.
 
-The current [harness installer](mcp/harness_install_gateway.go) declines Claude Code gateway installation until the Messages front is available. The existing Codex replay and web-search MCP component tests cover their local scopes. The new CLI integration test `TestMcpWebSearchTaintsTheBoundRun` passed for both harness types. It uses project installation, synthetic hook ancestry, the real Unix MCP relay and the daemon's verified policy. The original bound run persisted both `web_tool` and `untrusted_data` taints after the fixture search. Claude Messages transcript conformance and the paired hosted-search settings check in CTEST-M13-05 remain open.
+The current [harness installer](mcp/harness_install_gateway.go) declines Claude Code gateway installation until the Messages front is available. The existing Codex replay and web-search MCP component tests cover their local scopes. The new CLI integration test `TestMcpWebSearchTaintsTheBoundRun` passed for both harness types; it is now `TestMcpWebSearchTaintsTheBoundRunOfCodex` and `TestMcpWebSearchTaintsTheBoundRunOfClaudeCode`. It uses project installation, synthetic hook ancestry, the real Unix MCP relay and the daemon's verified policy. The original bound run persisted both `web_tool` and `untrusted_data` taints after the fixture search. Claude Messages transcript conformance and the paired hosted-search settings check in CTEST-M13-05 remain open.
 
 Two restored Server cases passed on the guarded current pair. `TestE2eGatewayConcurrentSessions` overlaps Responses and Chat Completions using a scripted model, checks exact retry replay and grant revocation and expiry, and verifies the recorded session history on a second device. It uses simulated Codex ancestry and a fixture recorder. `TestE2eAgentsConcurrentThread` runs three enrolled devices through a real Harness and MCP transport, and verifies converged reply order, model-facing taint handling, the thread limit, and EVS watch lease expiry and reopening.
 

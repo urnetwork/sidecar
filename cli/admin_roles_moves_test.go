@@ -10,7 +10,7 @@ import (
 
 // The list and a change's plan say whether a device's address moves with its role: a device outside its role's range is
 // on its way in only where moves are on and the range has room; while they wait, the devices to update are named; and
-// the change that turns moves on says so before it asks, as the role's end says what its devices' addresses do.
+// the change that turns moves on says so before it asks, a role's end too, which says what its devices' addresses do.
 func TestUrAdminRolesSaysWhetherAddressesMove(t *testing.T) {
 	older := sidecar.NewId()
 	full := testUrAdminRole()
@@ -63,8 +63,14 @@ func TestUrAdminRolesSaysWhetherAddressesMove(t *testing.T) {
 			t.Errorf("%s: the plan says\n%s", test.name, planned)
 		}
 		stand.plan = &sidecar.TeamRolePlanAnswer{Digest: strings.Repeat("ab", 32), Previous: role, Rules: &sidecar.AclSavePreviewAnswer{}, AddressMoves: test.moves}
-		if asked := run("rm", "contractors"); !strings.Contains(asked, test.asks) {
+		asked := run("rm", "contractors")
+		if !strings.Contains(asked, test.asks) {
 			t.Errorf("%s: the role's end asks\n%s", test.name, asked)
+		}
+		// turned on for the whole team and never off again, so it is told before the answer, which here is no
+		turnsOn := strings.Index(asked, "from this save on, a device's address moves with its first role; that is not turned off again\n")
+		if (0 <= turnsOn) != (test.moves == ready) || strings.Index(asked, "nothing changed\n") < turnsOn {
+			t.Errorf("%s: the role's end says of the team's other devices\n%s", test.name, asked)
 		}
 	}
 }

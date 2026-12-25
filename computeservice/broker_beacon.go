@@ -47,6 +47,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/urnetwork/connect"
+
 	"github.com/urnetwork/sidecar"
 )
 
@@ -356,15 +358,29 @@ func (self *computeBeaconEvidence) wait(ctx context.Context, done chan struct{})
 	}
 }
 
+// Runs read, which takes in what a relay or a provider sent, and answers its panic as its error: a fetch is on its own
+// goroutine, where a panic would end the broker for every network, and its entry's askers wait for it to end.
+func computeBeaconRead(read func() error) (err error) {
+	connect.HandleError(func() {
+		err = read()
+	}, func(panicked error) {
+		err = fmt.Errorf("the read panicked: %w", panicked)
+	})
+	return err
+}
+
 // Fetches the window's round and verifies it, then closes the entry's done.
 func (self *computeBeaconEvidence) fetchRound(entry *computeBeaconRoundEntry) {
 	ctx, cancel := context.WithTimeout(context.Background(), self.settings.BeaconFetchTimeout)
 	defer cancel()
-	round, err := self.source.Latest(ctx)
+	var round *sidecar.AttestBeaconRound
 	var nonce [32]byte
-	if err == nil {
-		nonce, err = self.beacon.Verify(round, self.clock.Now())
-	}
+	err := computeBeaconRead(func() (err error) {
+		if round, err = self.source.Latest(ctx); err == nil {
+			nonce, err = self.beacon.Verify(round, self.clock.Now())
+		}
+		return err
+	})
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if err != nil {
@@ -379,10 +395,13 @@ func (self *computeBeaconEvidence) fetchRound(entry *computeBeaconRoundEntry) {
 func (self *computeBeaconEvidence) fetchEvidence(entry *computeBeaconEvidenceEntry, provider ComputeProvider, modelId string, instanceId string, round *computeBeaconRoundEntry, windowStart time.Time) {
 	ctx, cancel := context.WithTimeout(context.Background(), self.settings.BeaconFetchTimeout)
 	defer cancel()
-	evidence, err := provider.Evidence(ctx, modelId, instanceId, round.nonce)
-	if err == nil {
-		err = self.check(evidence)
-	}
+	var evidence *ComputeEvidence
+	err := computeBeaconRead(func() (err error) {
+		if evidence, err = provider.Evidence(ctx, modelId, instanceId, round.nonce); err == nil {
+			err = self.check(evidence)
+		}
+		return err
+	})
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if err != nil {
@@ -398,7 +417,11 @@ func (self *computeBeaconEvidence) fetchEvidence(entry *computeBeaconEvidenceEnt
 func (self *computeBeaconEvidence) fetchModelEvidence(entry *computeBeaconEvidenceEntry, provider computeModelEvidenceProvider, modelId string, round *computeBeaconRoundEntry) {
 	ctx, cancel := context.WithTimeout(context.Background(), self.settings.BeaconFetchTimeout)
 	defer cancel()
-	evidence, err := provider.ModelEvidence(ctx, modelId, round.nonce)
+	var evidence map[string]*ComputeEvidence
+	err := computeBeaconRead(func() (err error) {
+		evidence, err = provider.ModelEvidence(ctx, modelId, round.nonce)
+		return err
+	})
 	kept := map[string]*ComputeEvidence{}
 	for instanceId, instanceEvidence := range evidence {
 		if instanceId != "" && self.check(instanceEvidence) == nil {
