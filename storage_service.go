@@ -575,6 +575,13 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 		Answered: func(ctx context.Context, networkId Id, pin *bridge.AuthPin, state *ConfigState, base bool) error {
 			return self.awaitGate(ctx, pin.GetVersion())
 		},
+		// what takes an Owner's signature (config_owner.go), as api asks it of the logs it keeps
+		CheckStatement: func(ctx context.Context, networkId Id, state *ConfigState, signed []byte, verdict ConfigVerdict, timeMs int64) error {
+			if state == nil {
+				return nil
+			}
+			return state.CheckOwnerSigned(signed, timeMs)
+		},
 		Hosted: self.hostedLogAnswer(args.HostedLog),
 	})
 	self.hostedWake = make(chan struct{}, 1)

@@ -42,8 +42,14 @@ type sidecarAdmissionName struct {
 	askedAt time.Time
 }
 
-// What the open admissions among items say of their devices, by approval id: those of the kinds admission and
-// admission_alarm, others are left out. It waits for a name it hasn't read, all of them side by side and no longer than
+// Whether an item names a device that says something of itself: an admission's, its alarm's and a waiting recovery's,
+// whose person the others can still ask.
+func sidecarApprovalClaims(kind string) bool {
+	return kind == SidecarApprovalAdmission || kind == SidecarApprovalAdmissionAlarm || kind == SidecarApprovalRecoveryWindow
+}
+
+// What the open admissions and recoveries among items say of their devices, by approval id: those of
+// sidecarApprovalClaims' kinds, others are left out. It waits for a name it hasn't read, all of them side by side and no longer than
 // SidecarAlarmSettings.AdmissionNameTimeout; one that didn't come, or is empty, is asked for again once
 // AdmissionNameRetryTimeout passed, and one that came is kept while its device waits.
 func (self *Sidecar) AdmissionClaims(ctx context.Context, items []*SidecarApprovalItem) map[Id]SidecarAdmissionClaims {
@@ -51,7 +57,7 @@ func (self *Sidecar) AdmissionClaims(ctx context.Context, items []*SidecarApprov
 	waiting := map[Id]bool{}
 	admissions := []*SidecarApprovalItem{}
 	for _, item := range items {
-		if item == nil || (item.Kind != SidecarApprovalAdmission && item.Kind != SidecarApprovalAdmissionAlarm) {
+		if item == nil || !sidecarApprovalClaims(item.Kind) {
 			continue
 		}
 		admissions = append(admissions, item)
