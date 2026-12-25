@@ -307,7 +307,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"approvals.take_back":       methodPersonOnly | methodAsksAncestry | methodConfirm,
 	"approvals.unlock":          methodAsksAncestry | methodUnlock | methodConfirm,
 	"approvals.unlock.policy":   methodPlain,
-	"approvals.unlock.set":      methodConfirm,
+	"approvals.unlock.set":      methodAsksAncestry | methodConfirm,
 	"areas":                     methodPlain,
 	"bridge.accept_invite":      methodConfirm,
 	"bridge.activate":           methodConfirm,

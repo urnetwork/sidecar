@@ -39,6 +39,17 @@ func TestAclUnlockSwitchReadsTheDocument(t *testing.T) {
 		if want.rules == 1 && view.Rules[0] != testAutoRequestId(t, source, local, 0) {
 			t.Errorf("%s: names rule %s", source, view.Rules[0])
 		}
+		// the pages about the Team's rules read the same of the document itself
+		var policy *AclPolicy
+		if !view.NoPolicy {
+			var err error
+			if policy, err = ParseAclPolicy([]byte(source)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if state, rules := policy.unlockStands(); state != want.state || rules != want.rules {
+			t.Errorf("%s: the document says %s with %d rules, want %+v", source, state, rules, want)
+		}
 		// what the state says is what a decision meets
 		if admits := local.EvidenceAdmitsUnlock(nil); admits != (want.state == AclUnlockOn) {
 			t.Errorf("%s: state %s, and an unlock counts %t", source, view.State, admits)
