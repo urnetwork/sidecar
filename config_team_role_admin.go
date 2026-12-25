@@ -161,7 +161,7 @@ type TeamRolePlan struct {
 	Role     *TeamRoleView
 	Save     *AclSavePlan
 	// Whether addresses move with their devices' first roles, as the plan found it: the save turns them on where they
-	// are Ready and the change leaves a role to move to.
+	// are Ready. Nil where they are and the change leaves no role to move to, so it turns nothing on.
 	Moves *TeamAddressMoves
 	// What SaveTeamRole takes back: the head, the policy save's preview and the roles.
 	Digest [sha256.Size]byte
@@ -555,9 +555,14 @@ func planTeamRole(change *TeamRoleChange, state *ConfigState, tip *ConfigHeadTip
 	if err != nil {
 		return nil, err
 	}
-	if moves.Ready && 0 < len(settings.GetTeamRoles()) {
+	switch {
+	case !moves.Ready:
+	case 0 < len(settings.GetTeamRoles()):
 		// the bit and the role land in one head, so no base holds the role's new devices with moves off
 		settings.AuthFeatures, changed = settings.AuthFeatures|uint32(AuthFeatureAddressMoves), true
+	default:
+		// a person confirms nothing this change does not do
+		moves = nil
 	}
 	save, err := planSave(edited)
 	if err != nil {

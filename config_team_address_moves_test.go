@@ -56,7 +56,7 @@ func TestAddressMovesWaitForEveryDeviceOfTheTeam(t *testing.T) {
 
 // A change of a role turns moves on in the head it lands the role in, once they are ready, beside whatever the network
 // turned on before, and the digest a person confirms says so; a change while they are not, and one that takes the last
-// role away, turns nothing on.
+// role away, turns nothing on, and the plan of the last names no moves it would turn on.
 func TestARoleChangeTurnsAddressMovesOn(t *testing.T) {
 	team := newTestTeamRoleNet(t)
 	team.person("cleo")
@@ -97,5 +97,12 @@ func TestARoleChangeTurnsAddressMovesOn(t *testing.T) {
 	gone = plan(&TeamAddressMoves{Ready: true}, &TeamRoleChange{Name: "contractors", Remove: true})
 	if on := AuthFeature(gone.Save.settings.GetAuthFeatures()); on&AuthFeatureAddressMoves != 0 {
 		t.Errorf("taking the last role away turns on %s", on)
+	}
+	if answer, err = TeamRolePlanAnswerOf(gone, nil); err != nil || answer.Previous == nil || answer.AddressMoves != nil {
+		t.Errorf("taking the last role away says of moves %+v, %v", answer, err)
+	}
+	gone = plan(&TeamAddressMoves{}, &TeamRoleChange{Name: "contractors", Remove: true})
+	if answer, err = TeamRolePlanAnswerOf(gone, nil); err != nil || answer.AddressMoves == nil || answer.AddressMoves.State != TeamAddressMovesWaiting {
+		t.Errorf("taking the last role away while a device cannot move says %+v, %v", answer, err)
 	}
 }

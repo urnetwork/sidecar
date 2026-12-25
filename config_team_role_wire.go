@@ -162,8 +162,9 @@ type TeamRolePlanAnswer struct {
 	Rules *AclSavePreviewAnswer `json:"rules,omitempty"`
 	// The team's own tests of its rules that would fail, which stop the save.
 	FailedTestCount int `json:"failed_test_count,omitempty"`
-	// Whether a device's address moves with its first role: "ready" where this change turns that on, unless it takes the
-	// team's last role away.
+	// Whether a device's address moves with its first role: "ready" where this change turns that on. Nil where every
+	// device is ready and the change takes the team's last role away, which turns nothing on, and from a daemon from
+	// before moves.
 	AddressMoves *TeamAddressMovesAnswer `json:"address_moves,omitempty"`
 }
 
