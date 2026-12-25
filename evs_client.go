@@ -231,6 +231,8 @@ type EvsClient struct {
 	hintedVersions map[evsRefKey]uint64
 	// what search does with a hinted repo (search_member_host.go), nil for none; never blocks
 	searchHint func(repoId Id)
+	// what search lets go of at an ERASE, by the slot keys it destroyed (search_lost_read.go), nil for none; never blocks
+	searchErased func(repoId Id, keys []*EvsErasedKey)
 	// what search counts of each ref's pushes, ascending by version (evs_search_notes.go)
 	searchNotes map[evsRefKey][]*evsSearchNote
 	// Who hears of each push of a git ref, an *evsGitPublished (repo_index.go, which the forwarding leg links none of).
@@ -846,6 +848,14 @@ func (self *EvsClient) setSearchHint(hint func(repoId Id)) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.searchHint = hint
+}
+
+// Sets what search does with the slot keys an ERASE of a repo destroyed (§5.9's delete row), nil for nothing. It must not
+// block.
+func (self *EvsClient) setSearchErased(erased func(repoId Id, keys []*EvsErasedKey)) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.searchErased = erased
 }
 
 // The versions hints named of a repo's refs, summed: another number once one moved.
