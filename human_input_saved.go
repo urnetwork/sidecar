@@ -235,14 +235,18 @@ func (self *humanSecretStore) write(ctx context.Context, entry *humanSecretEntry
 // save may leave a protective redaction but never an unmasked saved value.
 func (self *humanSecretStore) Save(ctx context.Context, destination HumanDestination, field HumanInputField, value []byte) error {
 	store := self.store
-	store.saveLock.Lock()
-	defer store.saveLock.Unlock()
 	_, member, err := store.member(true)
 	info := HumanSecret{Name: field.Label, Kind: field.Kind, Destination: destination, SavedAtMs: store.clock.Now().UnixMilli()}
-	if err != nil || !store.repos.versionlessAdmitted() || field.Saved || !info.valid() ||
+	if err != nil || field.Saved || !info.valid() ||
 		len(value) == 0 || len(value) > store.settings.Seal.ValueMaxByteCount || !utf8.Valid(value) {
 		return ErrHumanInputUnavailable
 	}
+	// an answer still on its way is waited for: a refusal here drops all that the person typed for the call
+	if store.awaitKept(ctx) != nil {
+		return ErrHumanInputUnavailable
+	}
+	store.saveLock.Lock()
+	defer store.saveLock.Unlock()
 	entries, err := self.entries(ctx, member)
 	if err != nil {
 		return ErrHumanInputUnavailable
@@ -295,7 +299,8 @@ func (self *humanSecretStore) Binding(ctx context.Context, name string) (*HumanS
 func (self *humanSecretStore) Open(ctx context.Context, destination HumanDestination, name string) ([]byte, error) {
 	store := self.store
 	_, member, err := store.member(true)
-	if err != nil || !store.repos.versionlessAdmitted() {
+	// its last use is written back versionless, and an answer still on its way is waited for, as in Save
+	if err != nil || store.awaitKept(ctx) != nil {
 		return nil, ErrHumanInputUnavailable
 	}
 	entries, err := self.entries(ctx, member)

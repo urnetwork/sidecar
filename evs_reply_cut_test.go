@@ -142,6 +142,49 @@ func TestEvsReadPastItsTimeIsLate(t *testing.T) {
 	}
 }
 
+// In a browser a store that falls silent in the middle of its answer holds a read until the request's time is over, which
+// is told as an answer cut short, and is asked for once; a caller that ends the read is answered at once.
+func TestEvsReadOfASilentAnswerInABrowserEnds(t *testing.T) {
+	head, err := EncodeEvsReadFrame(&protocol.EvsReadFrame{Head: &protocol.EvsHeadSummary{RefId: evsTestId("ref").Bytes(), Version: 3}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, byCaller := range []bool{false, true} {
+		client := newEvsTestClient(t, nil, newEvsTestStore(t)).client
+		clock := &evsTestEndingClock{Clock: client.http.clock, timeout: client.http.settings.RequestTimeout}
+		client.http.clock = clock
+		client.http.fetches = true
+		ctx, cancel := context.WithCancel(t.Context())
+		count := 0
+		body := newSilentBody(string(head), func() {
+			if byCaller {
+				cancel()
+			} else {
+				clock.end()
+			}
+		})
+		client.http.transport = &absoluteUrlTransport{fetches: true, transport: evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+			count += 1
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, ContentLength: -1, Body: body, Request: request}, nil
+		})}
+		ended := make(chan error, 1)
+		go func() {
+			_, _, err := client.postRead(ctx, evsTestId("repo"), &protocol.EvsReadRequest{RefId: evsTestId("ref").Bytes()})
+			ended <- err
+		}()
+		select {
+		case err := <-ended:
+			if byCaller && err != context.Canceled || !byCaller && !errors.Is(err, ErrEvsReplyCut) || count != 1 {
+				t.Errorf("by its caller %t: %v after %d requests", byCaller, err, count)
+			}
+		case <-time.After(30 * time.Second):
+			body.Close()
+			t.Fatalf("by its caller %t: the read did not end", byCaller)
+		}
+		cancel()
+	}
+}
+
 // A clock whose waits of timeout end as the test says.
 type evsTestEndingClock struct {
 	Clock

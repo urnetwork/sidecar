@@ -35,7 +35,8 @@ var ErrInferModelCallInvalid = errors.New("model call not recordable")
 type InferModelCallArgs struct {
 	// The call as the router resolved it: its canonical name, its entry's provider and kind.
 	Call *InferCall
-	// The provider's request id as it reports it, or the router's own for a local call.
+	// The provider's request id as it reports it, or the router's own for a local call; "" takes the one the call's usage
+	// carries, a remote call's own, which its charge names.
 	RequestId string
 	// The call's usage, with a remote call's charge; nil for none.
 	Usage *InferUsage
@@ -110,6 +111,9 @@ func InferModelCall(args *InferModelCallArgs) (*protocol.ModelCallBody, error) {
 		body.DurationMillis = uint32(min(args.Duration.Milliseconds(), int64(^uint32(0))))
 	}
 	if usage := args.Usage; usage != nil {
+		if body.RequestId == "" && usage.requestId != (Id{}) {
+			body.RequestId = usage.requestId.String()
+		}
 		body.InputTokens = usage.InputTokens
 		body.OutputTokens = usage.OutputTokens
 		body.CacheReadTokens = usage.CachedTokens

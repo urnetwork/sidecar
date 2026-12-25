@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -133,6 +134,10 @@ func TestUrTlsAccountCreateNeedsTheTermsAndAYes(t *testing.T) {
 	if !strings.Contains(out.String(), "account   https://ca.example/acct/1") {
 		t.Fatalf("the standing account not printed: %s", out.String())
 	}
+	// its records are what a run whose answer was lost never printed
+	if !strings.Contains(out.String(), `customer.example. CAA 0 issue "letsencrypt.org; accounturi=https://ca.example/acct/1"`) {
+		t.Errorf("no CAA records for the standing account: %s", out.String())
+	}
 }
 
 func TestUrTlsAccountRollSaysWhatItDid(t *testing.T) {
@@ -210,5 +215,45 @@ func TestUrDesktopTlsReservesItsDaemonListeners(t *testing.T) {
 	listeners := []sidecar.DaemonLocalListenerStatus{{Addresses: []string{"127.0.0.1:18001", "[::1]:18001", "[::1]:18002"}}}
 	if got := urTlsDaemonPorts(listeners); !slices.Equal(got, []int{18001, 18002}) {
 		t.Fatalf("reserved daemon ports: %v", got)
+	}
+}
+
+// Only a path read as holding nothing is an absent key file, which a creation may write over: a store that does not
+// answer and a file past its bound are ones this desktop cannot read, and no answer names the path.
+func TestUrTlsKeyFileIsAbsentOnlyWhereNoneStands(t *testing.T) {
+	path := sidecar.TlsCustomKeyFilePath("customer.example")
+	for _, row := range []struct {
+		err    error
+		absent bool
+	}{
+		{err: fmt.Errorf("read %s: %w", path, sidecar.ErrEvsPathAbsent), absent: true},
+		{err: fmt.Errorf("read %s: %w", path, sidecar.ErrEvsErased), absent: true},
+		{err: fmt.Errorf("read %s: %w", path, sidecar.ErrEvsObjectMissing)},
+		{err: fmt.Errorf("read %s: %w", path, context.DeadlineExceeded)},
+		{err: errUrTlsKeyFileSize},
+	} {
+		answer := urTlsKeyFileUnread(row.err)
+		if !errors.Is(answer, sidecar.ErrTlsCustomKeyUnavailable) || errors.Is(answer, sidecar.ErrTlsCustomKeyFileAbsent) != row.absent || strings.Contains(answer.Error(), path) {
+			t.Errorf("%v answers %v", row.err, answer)
+		}
+	}
+}
+
+// A key file kept in this device's queue is not written, or the CA would be asked for a key no other desktop can read.
+func TestUrTlsKeyFileIsWrittenOnceItCommitted(t *testing.T) {
+	failed := errors.New("no push")
+	for _, row := range []struct {
+		result *sidecar.EvsWriteResult
+		err    error
+		want   error
+	}{
+		{result: &sidecar.EvsWriteResult{Version: 1}},
+		{result: &sidecar.EvsWriteResult{Queued: &sidecar.EvsQueued{QueueId: sidecar.NewId(), Count: 1}}, want: errUrTlsKeyFileQueued},
+		{want: errUrTlsKeyFileQueued},
+		{err: failed, want: failed},
+	} {
+		if err := urTlsKeyFileWritten(row.result, row.err); !errors.Is(err, row.want) {
+			t.Errorf("%+v, %v answers %v", row.result, row.err, err)
+		}
 	}
 }

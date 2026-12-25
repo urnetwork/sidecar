@@ -312,13 +312,18 @@ func (self *urBridgeBackend) PairedRoutes(ctx context.Context) ([]*sidecar.Bridg
 }
 
 func (self *urBridgeBackend) ResolveSidecar(ctx context.Context, name string) (sidecar.Id, error) {
+	return self.config.resolveSidecar(ctx, name)
+}
+
+// The sidecar a person names, by its id, or by its private name or overlay address in the network.
+func (self *urBridgeConfig) resolveSidecar(ctx context.Context, name string) (sidecar.Id, error) {
 	if id, err := sidecar.ParseId(name); err == nil {
 		return id, nil
 	}
-	if self.config.Resolve == nil {
+	if self.Resolve == nil {
 		return sidecar.Id{}, fmt.Errorf("%q is not a sidecar's id", name)
 	}
-	return self.config.Resolve(ctx, name)
+	return self.Resolve(ctx, name)
 }
 
 func (self *urBridgeBackend) Expose(ctx context.Context, origin *sidecar.BridgeFileOrigin, request *sidecar.BridgeRouteRequest) (*sidecar.BridgeFiling, error) {
