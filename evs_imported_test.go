@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -665,6 +666,40 @@ func TestEvsImportNotLearnedOfTheStoreLeftRaisesNoAlarm(t *testing.T) {
 	}
 	if pin, _, _ := device.client.pins.Pin(world.repoId, world.refId); pin.Version != 4 || pin.Loss != nil {
 		t.Errorf("the pin fell: %+v", pin)
+	}
+}
+
+// The client leaves the store whose heads an import is judged on, before the pins fall by them. The store in use holds what
+// this device read, so no pin falls there, and nothing is told of a loss.
+func TestEvsImportJudgedOnTheHeadsOfTheStoreLeftLosesNothing(t *testing.T) {
+	check := newEvsImportedTestCase(t)
+	world := check.world
+	var device *evsTestClient
+	var inUse *evsTestWorldSnapshot
+	var leaves atomic.Bool
+	device = evsTestReaderThrough(t, world, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		check.site.ServeHTTP(writer, request)
+		if request.Method == http.MethodGet && strings.HasSuffix(request.URL.Path, "/refs") && leaves.CompareAndSwap(true, false) {
+			world.restore(inUse)
+			check.site.serve(nil, nil)
+			device.client.pins.forgetImportAsked()
+		}
+	}), newEvsTestStore(t), world.gkm, evsTestId("device"))
+	if got, _, err := evsTestRead(t, device, world, "a.txt"); err != nil || string(got) != "a after the export" {
+		t.Fatalf("a.txt before: %q %v", got, err)
+	}
+	inUse = world.snapshot()
+	check.bringBack(t, check.admin)
+	check.site.serve(nil, check.site.imported)
+	leaves.Store(true)
+	if got, _, err := evsTestRead(t, device, world, "a.txt"); err != nil || string(got) != "a after the export" || leaves.Load() {
+		t.Errorf("a.txt in the store in use: %q %v, its heads never listed %t", got, err, leaves.Load())
+	}
+	if pin, _, _ := device.client.pins.Pin(world.repoId, world.refId); pin.Version != 4 || pin.Loss != nil {
+		t.Errorf("the pin fell: %+v", pin)
+	}
+	if imports, err := device.client.pins.Imports(world.repoId); err != nil || len(imports) != 0 || evsImportedTestAlarms(device) != 0 {
+		t.Errorf("an import of the store left is kept: %+v %v, %d alarms", imports, err, evsImportedTestAlarms(device))
 	}
 }
 
