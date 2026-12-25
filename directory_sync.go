@@ -342,7 +342,7 @@ func (self *DirectoryClient) syncFrom(ctx context.Context, cards DirectoryCards,
 		}
 	}
 	// the cards ref's read settles an import of the whole directory, the streams' refs among it
-	if taken, err := self.takeLosses(ctx, cards, directoryId, nil); err != nil {
+	if taken, err := self.takeLosses(ctx, cards, directoryId); err != nil {
 		return err
 	} else if taken {
 		return errDirectoryLossTaken
@@ -383,8 +383,12 @@ func (self *DirectoryClient) syncFrom(ctx context.Context, cards DirectoryCards,
 			erasureMoved = erasureMoved || state.ErasureVersion < ref.Version
 		}
 	}
+	looked, err := self.lookAtWound(ctx, cards, directoryId, woundIds)
+	if err != nil {
+		return err
+	}
 	if 0 < len(woundIds) {
-		if taken, err := self.takeLosses(ctx, cards, directoryId, woundIds); err != nil {
+		if taken, err := self.takeLosses(ctx, cards, directoryId); err != nil {
 			return err
 		} else if taken {
 			return errDirectoryLossTaken
@@ -443,18 +447,21 @@ func (self *DirectoryClient) syncFrom(ctx context.Context, cards DirectoryCards,
 	if err := self.reader.Sync(ctx, directoryId); err != nil {
 		return err
 	}
+	// A look that failed is made again where the next sync lists its stream.
+	partial := !looked
 	if len(streamTargets) != 0 {
 		held := self.store.State().StreamVersions
 		for writerId, target := range streamTargets {
-			if held[writerId] < target {
-				// A stream read can still see a cached head older than the
-				// listing. Keep partial progress and list all refs on the next sync.
-				if state.Sequence == 0 {
-					return nil
-				}
-				return self.store.FinishSync(0, false, day)
-			}
+			// A stream read can still see a cached head older than the listing.
+			partial = partial || held[writerId] < target
 		}
+	}
+	if partial {
+		// Keep partial progress and list all refs on the next sync.
+		if state.Sequence == 0 {
+			return nil
+		}
+		return self.store.FinishSync(0, false, day)
 	}
 	return self.store.FinishSync(listing.Sequence, full, day)
 }
