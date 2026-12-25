@@ -262,6 +262,52 @@ func TestHarnessReviewCountsACommandRunAgain(t *testing.T) {
 	}
 }
 
+// §49.6. A command that a stop or the run's end cut short may have changed files before it, though its call failed and names
+// no command that ran. With no tree to tell, the verdict before it passes no answer after it. A call that failed before its
+// command started changed nothing.
+func TestHarnessReviewCountsACommandThatWasStopped(t *testing.T) {
+	container := newTestHarnessBashContainer()
+	container.began = make(chan *testHarnessBashProcess, 1)
+	refusal := errors.New("the container is gone")
+	container.onExec = func(spec *EnclaveContainerExec) error {
+		if strings.Contains(strings.Join(spec.Argv, " "), "never") {
+			return refusal
+		}
+		return nil
+	}
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{harnessToolBash: harnessToolSpecs[harnessToolBash]}, &HarnessArgs{Container: container})
+	agent := world.agent(t, nil).(*harnessAgent)
+	agent.startAmplifier()
+	reviewer := &harnessDeliveryReviewer{agent: agent, last: &HarnessReview{Verdict: HarnessReviewVerdict{Pass: true}}}
+	if !reviewer.stands(t.Context()) {
+		t.Fatal("a delivery with nothing after its verdict does not stand")
+	}
+	bash := func(ctx context.Context, command string) *harnessCallResult {
+		arguments, err := json.Marshal(map[string]string{"command": command})
+		if err != nil {
+			t.Fatal(err)
+		}
+		call := &HarnessPiToolCall{Id: "c", Name: harnessToolBash, Arguments: arguments}
+		return agent.invokeCall(ctx, agent.run, call, arguments, nil)
+	}
+	refused := bash(t.Context(), "never")
+	agent.recordOutcome(refused)
+	if !refused.isError || !reviewer.stands(t.Context()) {
+		t.Fatalf("a command that never started counts as work: %q", refused.text)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	ended := make(chan *harnessCallResult, 1)
+	go func() { ended <- bash(ctx, "make report") }()
+	<-container.began
+	stop()
+	stopped := <-ended
+	agent.recordOutcome(stopped)
+	if !stopped.isError || stopped.executed != nil || reviewer.stands(t.Context()) {
+		t.Fatalf("the verdict passes what a stopped command left: %q", stopped.text)
+	}
+}
+
 // The local file tools keep each file from before the run's first write.
 func TestHarnessReviewEvidenceFiles(t *testing.T) {
 	world := newHarnessTestWorld(t, nil, nil, nil)

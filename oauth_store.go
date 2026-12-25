@@ -313,11 +313,12 @@ func (self *ConnectionStore) list(ctx context.Context, memberId Id) ([]*Connecti
 }
 
 // Whether a read's error says that its repo can hold no connection: gkm holds no group for it, so nothing was ever sealed
-// to it, evs answers that it is deleted, or the device that filed it was removed before it was placed. A repo of the first
-// two kinds stands in the state from its RepoCreate until its group forms, and from its deletion until this device reads
-// the RepoDelete; one of the third stands there until somebody deletes it.
+// to it, evs answers that it is deleted, the device that filed it was removed before it was placed, or evs refused its id
+// as another creator's, whose placement never changes hands. A repo of the first two kinds stands in the state from its
+// RepoCreate until its group forms, and from its deletion until this device reads the RepoDelete; one of the others
+// stands there until somebody deletes it.
 func connectionRepoHoldsNone(err error) bool {
-	return errors.Is(err, errGkmGroupUnformed) || errors.Is(err, errDeviceSealRepoAbandoned) ||
+	return errors.Is(err, errGkmGroupUnformed) || errors.Is(err, errDeviceSealRepoAbandoned) || IsEvsRepoPlaced(err) ||
 		IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED) ||
 		IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_SHREDDING)
 }
@@ -858,6 +859,8 @@ const (
 type ConnectionWriteTokenResult struct {
 	Outcome ConnectionWriteTokenOutcome
 	Entry   *ConnectionEntry
+	// The write made a rejected connection serve again.
+	Restored bool
 }
 
 // Writes a new refresh token as its entry's next generation, or decides not to: see the file header's WriteToken row.
@@ -877,9 +880,12 @@ func (self *ConnectionStore) WriteToken(ctx context.Context, args *ConnectionWri
 	}
 	testHookSecret(connectionCredentialSecretKind, args.RefreshToken)
 	outcome := ConnectionTokenWritten
+	restored := false
 	entry, written, err := self.change(ctx, args.RepoId, me, func(entry *ConnectionEntry, connection *Connection) (*Connection, error) {
+		rejected := connection.State == ConnectionStateRejected
 		next, decided, err := self.nextToken(ctx, args, me, entry, connection)
 		outcome = decided
+		restored = rejected && next != nil && next.State == ConnectionStateActive
 		return next, err
 	})
 	if err != nil {
@@ -888,7 +894,7 @@ func (self *ConnectionStore) WriteToken(ctx context.Context, args *ConnectionWri
 	if written {
 		self.poke()
 	}
-	return &ConnectionWriteTokenResult{Outcome: outcome, Entry: entry}, nil
+	return &ConnectionWriteTokenResult{Outcome: outcome, Entry: entry, Restored: written && restored}, nil
 }
 
 // connection with args' token as its entry's next generation, or nil and why not (WriteToken).
@@ -937,7 +943,9 @@ func (self *ConnectionStore) nextToken(ctx context.Context, args *ConnectionWrit
 				connection.State, connection.Reason = ConnectionStateActive, ""
 			}
 		case ServiceRotationRotating:
-			if now.Before(time.UnixMilli(standing.IssuedMs).Add(self.settings.RotatingWriteBackAge)) {
+			// a token issued later than now was written by a clock that ran ahead: kept until that date, it could end
+			// at its service first, and with it the connection of every device that reads it
+			if issued := time.UnixMilli(standing.IssuedMs); !now.Before(issued) && now.Before(issued.Add(self.settings.RotatingWriteBackAge)) {
 				return nil, ConnectionTokenKept, nil
 			}
 		}

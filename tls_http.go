@@ -23,12 +23,13 @@
 //	   every client-sent Forwarded and X-Forwarded- header, and X-Forwarded-Proto: https and X-Forwarded-Host: <SNI>
 //	   are set; on a sign-in audience's required and optional routes the visitor's own Authorization and every Ur-
 //	   header, in any case, are stripped too, and a session's token goes as Authorization: Bearer, while a public
-//	   route's and a link or public endpoint's requests keep those as sent (owner decision 811); the visitor's address
-//	   goes only as the service asked, a Forwarded header or a PROXY v2 header on each target connection; the answer
-//	   loses its Alt-Svc h3 entries, since the edge carries no QUIC (D-TLS-10), and any Set-Cookie for the front's
-//	   cookies. On a system publish the target's component handler answers in place of the proxy, under the same
-//	   pass, the request stripped alike and carrying no visitor address and no token: the handler reads the visitor
-//	   from the request's context (TlsVisitorOf; TLS-M8-02)
+//	   route's and a link or public endpoint's requests keep those as sent (owner decision 811); a stripped prefix
+//	   goes with underscores in place of its dashes as well, since a CGI or WSGI service reads both as one name
+//	   (HTTP_X_FORWARDED_HOST); the visitor's address goes only as the service asked, a Forwarded header or a PROXY
+//	   v2 header on each target connection; the answer loses its Alt-Svc h3 entries, since the edge carries no QUIC
+//	   (D-TLS-10), and any Set-Cookie for the front's cookies. On a system publish the target's component handler
+//	   answers in place of the proxy, under the same pass, the request stripped alike and carrying no visitor address
+//	   and no token: the handler reads the visitor from the request's context (TlsVisitorOf; TLS-M8-02)
 //
 // A WebSocket upgrade is a request like any other, so it passes only after the check, and the hijacked stream
 // carries bytes only after the target answered it. Each visitor connection has its own target transport, so target
@@ -302,9 +303,11 @@ func tlsHttpPrepareOutgoing(header http.Header, pass *tlsAudiencePass) {
 	}
 }
 
-// Whether a header's name starts with prefix, in any case, as net/http leaves a name it did not canonicalize.
+// Whether a header's name starts with prefix, in any case, as net/http leaves a name it did not canonicalize, and with
+// an underscore for any dash: a service behind CGI or WSGI reads X_Forwarded_Host and X-Forwarded-Host as one variable,
+// so the visitor's would stand beside or in place of the front's.
 func tlsHttpHeaderPrefixed(name string, prefix string) bool {
-	return len(prefix) <= len(name) && strings.EqualFold(name[:len(prefix)], prefix)
+	return len(prefix) <= len(name) && strings.EqualFold(strings.ReplaceAll(name[:len(prefix)], "_", "-"), prefix)
 }
 
 // §13.9's system publish: the component answers the request the check passed, as the proxy would have forwarded it

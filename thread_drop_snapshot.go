@@ -367,12 +367,16 @@ func (self *threadDropLocal) inspect(ctx context.Context, t *Thread) (*threadDro
 				return nil, ErrThreadReviewChanged
 			}
 		}
-		unique, _, err := scan.revList([]EvsGitOid{tip}, others)
-		if err != nil {
-			return nil, err
-		}
-		for _, oid := range unique {
-			out.Loss.Commits = append(out.Loss.Commits, oid.String())
+		if !self.reads {
+			// a Finish takes the branch whole, and its inventory names what the person saw: which other refs hold the
+			// commits changes as soon as the branch is pushed
+			unique, _, err := scan.revList([]EvsGitOid{tip}, others)
+			if err != nil {
+				return nil, err
+			}
+			for _, oid := range unique {
+				out.Loss.Commits = append(out.Loss.Commits, oid.String())
+			}
 		}
 	}
 	what := t.What

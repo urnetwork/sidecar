@@ -283,6 +283,34 @@ func TestEvsLocalImportResumesAfterAKill(t *testing.T) {
 	}
 }
 
+// An import goes on where a stop left it by whatever spelling of its folder it is asked for again: an ur before this one
+// recorded the path as it was typed, and one begun afresh beside it would leave that record unfinished for good.
+func TestEvsLocalImportResumesByAnotherSpellingOfItsFolder(t *testing.T) {
+	publisher, _ := newEvsTestImporter(t)
+	tip := publisher.foreignLine(40, "lib.c", nil)
+	dir := publisher.sourceRepository(tip)
+	killed := errors.New("killed")
+	evsImportKillHook = func(point string) error {
+		if point == "step_sent" {
+			return killed
+		}
+		return nil
+	}
+	t.Cleanup(func() { evsImportKillHook = nil })
+	typed := dir + string(filepath.Separator)
+	if _, err := publisher.writer.repo.Import(t.Context(), &EvsImportArgs{Dir: typed}); !errors.Is(err, killed) {
+		t.Fatalf("the killed run: %v", err)
+	}
+	evsImportKillHook = nil
+	if result, err := publisher.writer.repo.Import(t.Context(), &EvsImportArgs{Dir: dir}); err != nil || result.Tip != tip {
+		t.Fatalf("the rerun %+v %v", result, err)
+	}
+	status, err := publisher.writer.test.client.localTier.(*EvsMounts).ImportStatus(t.Context(), publisher.writer.world.repoId)
+	if err != nil || len(status.Unfinished) != 0 {
+		t.Fatalf("status %+v %v", status, err)
+	}
+}
+
 // A merge of two disjoint histories whose step passes one push comes in through one helper ref: the side brought to
 // the helper by its own cut pushes, the step's push carrying the merge alone and naming the helper as its one source,
 // the helper deleted at the end and replayed from its deleted history by an export.

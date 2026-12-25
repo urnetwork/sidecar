@@ -20,9 +20,11 @@
 // calendar's zone, AllDay set. go-ical's DATE-TIME reader is not used, since it knows only IANA names.
 //
 // Writing. CalendarWriteIcs writes one event, its overrides beside it, with go-ical's encoder: every time with an IANA
-// zone carries its TZID and a VTIMEZONE generated from the release's tzdata (calendarVtimezone), never a sender's;
-// UTC times end in Z; a time at an offset with no zone name is written in UTC; all-day events are dates. Lines are
-// folded at IcsFoldOctetCount octets (RFC 5545 §3.1), which go-ical's encoder leaves to its caller.
+// zone carries its TZID and a VTIMEZONE generated from the release's tzdata (calendarVtimezone), never a sender's for a
+// zone the release has; an event read for a write keeps what its object held beyond the model, a sender's own zone with
+// it (calendar_ical_rest.go); UTC times end in Z; a time at an offset with no zone name is written in UTC; all-day
+// events are dates. Lines are folded at IcsFoldOctetCount octets (RFC 5545 §3.1), which go-ical's encoder leaves to its
+// caller.
 //
 // Nothing here logs, and no error names a value read: each says what was refused.
 
@@ -32,6 +34,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strconv"
@@ -55,6 +58,8 @@ const (
 	calendarIcsDateLayout     = "20060102"
 	calendarIcsDateTimeLayout = "20060102T150405"
 	calendarIcsUtcLayout      = "20060102T150405Z"
+	// The ROLE of an attendee whose coming is not needed.
+	calendarAttendeeOptional = "OPT-PARTICIPANT"
 	// A CAL-ADDRESS's scheme.
 	calendarIcsMailtoScheme = "mailto:"
 	// The VALARM a reminder is written as.
@@ -129,6 +134,11 @@ type CalendarAttendee struct {
 	Role string
 	// The ORGANIZER's SCHEDULE-AGENT a write carries (RFC 6638: SERVER where the server schedules); empty for none.
 	ScheduleAgent string
+	// What else a provider's API says of an attendee, which a change writes back with its list of them: Google's comment
+	// and further guests, and Graph's kind of attendee; empty and 0 from calendar data and for none.
+	Comment    string
+	GuestCount int
+	Kind       string
 }
 
 // The event model every form shares (§23.7): read from iCalendar or a provider's JSON, written as either. Times are
@@ -167,6 +177,13 @@ type CalendarEvent struct {
 	// reference, its href relative to the collection, Google's id or Graph's: the transport's to set, empty from data.
 	Revision string
 	Ref      string
+
+	// What its calendar object holds beyond these fields, read where a write may follow (CalendarParseArgs.KeepRest),
+	// which the write leaves as it stands (calendar_ical_rest.go); nil for none.
+	rest *calendarIcsRest
+	// Google's reminders as read, which a change leaves as they stand unless it names others (calendar_google.go); nil
+	// for none read.
+	googleReminders *calendarGoogleReminders
 }
 
 // What a read takes beside the data.
@@ -176,6 +193,8 @@ type CalendarParseArgs struct {
 	Zone *time.Location
 	// The person's own addresses, whose attendee's answer is the event's OwnAnswer; none reads no answer.
 	OwnAddresses []string
+	// Whether each event keeps what the data says of it beyond the model, for a write over it (calendar_ical_rest.go).
+	KeepRest bool
 }
 
 // What a read found: the data's METHOD and its events, each series with its overrides, sorted by start then uid, and
@@ -217,9 +236,26 @@ func CalendarParseIcs(content []byte, args *CalendarParseArgs) (*CalendarIcs, er
 			ics.Skipped += 1
 			continue
 		}
+		if args.KeepRest {
+			event.rest = reader.rest(child, event)
+		}
 		read = append(read, event)
 	}
+	if 0 < ics.Skipped {
+		// a write over the object would leave out what did not read
+		for _, event := range read {
+			if event.rest != nil {
+				event.rest.partial = true
+			}
+		}
+	}
 	ics.Events = calendarIcsGroup(read)
+	for _, event := range ics.Events {
+		if event.rest != nil && (1 < len(ics.Events) || !event.RecurrenceId.IsZero()) {
+			// occurrences with no series beside them, or two series: an object whose write holds one event of them
+			event.rest.partial = true
+		}
+	}
 	return ics, nil
 }
 
@@ -571,9 +607,12 @@ type calendarIcsObservance struct {
 	dates      []time.Time
 }
 
-// A VTIMEZONE whose TZID names no IANA zone, read for its offsets.
+// A VTIMEZONE whose TZID names no IANA zone, read for its offsets, and as the sender wrote it for a write over an event
+// whose times name it (calendar_ical_rest.go).
 type calendarIcsCustomZone struct {
 	observances []*calendarIcsObservance
+	tzid        string
+	component   *ical.Component
 }
 
 // A UTC-OFFSET value (RFC 5545 §3.3.14), ±HHMM or ±HHMMSS, in seconds.
@@ -614,7 +653,7 @@ func (self *calendarIcsTimeReader) addVtimezone(component *ical.Component) {
 	if _, err := calendarIcsIanaZone(tzid); err == nil {
 		return
 	}
-	zone := &calendarIcsCustomZone{}
+	zone := &calendarIcsCustomZone{tzid: strings.TrimSpace(component.Props.Get(ical.PropTimezoneID).Value), component: component}
 	for _, child := range component.Children {
 		if child.Name != ical.CompTimezoneStandard && child.Name != ical.CompTimezoneDaylight {
 			continue
@@ -910,7 +949,7 @@ func CalendarWriteIcs(event *CalendarEvent, args *CalendarWriteArgs) ([]byte, er
 			return nil, fmt.Errorf("%w: a recurrence that does not expand", ErrCalendarEventInvalid)
 		}
 	}
-	writer := &calendarIcsWriter{settings: args.Settings, zones: map[string]*calendarIcsZoneSpan{}}
+	writer := &calendarIcsWriter{settings: args.Settings, zones: map[string]*calendarIcsZoneSpan{}, senderZones: map[string]*ical.Component{}}
 	calendar := ical.NewCalendar()
 	calendar.Props.SetText(ical.PropProductID, calendarIcsProductId)
 	calendar.Props.SetText(ical.PropVersion, calendarIcsVersion)
@@ -931,6 +970,9 @@ func CalendarWriteIcs(event *CalendarEvent, args *CalendarWriteArgs) ([]byte, er
 	}
 	if err := writer.spanSeries(event); err != nil {
 		return nil, err
+	}
+	for _, tzid := range slices.Sorted(maps.Keys(writer.senderZones)) {
+		calendar.Children = append(calendar.Children, calendarIcsComponentClone(writer.senderZones[tzid]))
 	}
 	names := []string{}
 	for name := range writer.zones {
@@ -956,10 +998,11 @@ type calendarIcsZoneSpan struct {
 	to       time.Time
 }
 
-// A write's state: the zones its times named.
+// A write's state: the zones its times named, and the VTIMEZONEs of those only a sender's names, by TZID.
 type calendarIcsWriter struct {
-	settings *CalendarSettings
-	zones    map[string]*calendarIcsZoneSpan
+	settings    *CalendarSettings
+	zones       map[string]*calendarIcsZoneSpan
+	senderZones map[string]*ical.Component
 }
 
 // The IANA zone a time is written in: the event's Zone where it names one, else the time's own location where that
@@ -1011,6 +1054,14 @@ func (self *calendarIcsWriter) timeProp(name string, event *CalendarEvent, at ti
 		prop.SetDate(at)
 		return prop, nil
 	}
+	if zone := calendarIcsSenderZone(event); zone != nil {
+		if wall, ok := zone.wallAt(at, NewCalendarIcsCaps(self.settings, 0, 0)); ok {
+			prop.Params.Set(ical.ParamTimezoneID, zone.tzid)
+			prop.Value = wall.Format(calendarIcsDateTimeLayout)
+			self.senderZones[zone.tzid] = zone.component
+			return prop, nil
+		}
+	}
 	location, err := self.zoneOf(event, at)
 	if err != nil {
 		return nil, err
@@ -1057,15 +1108,10 @@ func (self *calendarIcsWriter) event(event *CalendarEvent, series *CalendarEvent
 		return nil, err
 	}
 	component.Props.Set(end)
-	if event.Title != "" {
-		component.Props.SetText(ical.PropSummary, calendarIcsTextOut(event.Title))
-	}
-	if event.Location != "" {
-		component.Props.SetText(ical.PropLocation, calendarIcsTextOut(event.Location))
-	}
-	if event.Description != "" {
-		component.Props.SetText(ical.PropDescription, calendarIcsTextOut(event.Description))
-	}
+	self.restProps(component, event)
+	self.text(component, ical.PropSummary, event, event.Title)
+	self.text(component, ical.PropLocation, event, event.Location)
+	self.text(component, ical.PropDescription, event, event.Description)
 	if event.Status != "" {
 		component.Props.SetText(ical.PropStatus, strings.ToUpper(event.Status))
 	}
@@ -1105,8 +1151,7 @@ func (self *calendarIcsWriter) event(event *CalendarEvent, series *CalendarEvent
 		component.Props.Set(recurrenceId)
 	}
 	if event.Organizer != nil && event.Organizer.Address != "" {
-		prop := ical.NewProp(ical.PropOrganizer)
-		prop.Value = calendarIcsMailtoScheme + calendarIcsParamOut(event.Organizer.Address)
+		prop := calendarIcsPersonProp(ical.PropOrganizer, event, event.Organizer.Address)
 		if event.Organizer.Name != "" {
 			prop.Params.Set(ical.ParamCommonName, calendarIcsParamOut(event.Organizer.Name))
 		}
@@ -1119,8 +1164,7 @@ func (self *calendarIcsWriter) event(event *CalendarEvent, series *CalendarEvent
 		if attendee == nil || attendee.Address == "" {
 			continue
 		}
-		prop := ical.NewProp(ical.PropAttendee)
-		prop.Value = calendarIcsMailtoScheme + calendarIcsParamOut(attendee.Address)
+		prop := calendarIcsPersonProp(ical.PropAttendee, event, attendee.Address)
 		if attendee.Name != "" {
 			prop.Params.Set(ical.ParamCommonName, calendarIcsParamOut(attendee.Name))
 		}
@@ -1140,14 +1184,8 @@ func (self *calendarIcsWriter) event(event *CalendarEvent, series *CalendarEvent
 		if minutes < 0 {
 			return nil, fmt.Errorf("%w: a reminder after the start", ErrCalendarEventInvalid)
 		}
-		alarm := ical.NewComponent(ical.CompAlarm)
-		alarm.Props.SetText(ical.PropAction, calendarIcsAlarmAction)
-		alarm.Props.SetText(ical.PropDescription, calendarIcsAlarmDescription)
-		trigger := ical.NewProp(ical.PropTrigger)
-		trigger.Value = "-PT" + strconv.Itoa(minutes) + "M"
-		alarm.Props.Set(trigger)
-		component.Children = append(component.Children, alarm)
 	}
+	component.Children = append(component.Children, calendarIcsAlarms(event)...)
 	return component, nil
 }
 

@@ -10,6 +10,7 @@ package sidecar_test
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -149,5 +150,39 @@ func TestCalendarGraphTransactionId(t *testing.T) {
 	if err != nil || len(listing.Events) != 1 || listing.Events[0].Uid != event.Uid || listing.Events[0].Ref != first.Ref ||
 		!listing.Events[0].Start.Equal(event.Start) || listing.Events[0].Title != "Review" {
 		t.Fatalf("the listing: %+v %v", listing, err)
+	}
+}
+
+// Graph keeps one reminder an event: the one the person approved is written and reads back, an addition that names none
+// takes the calendar's, and one that names two is refused with nothing sent, so none is left out unsaid.
+func TestCalendarGraphReminder(t *testing.T) {
+	fake, client, clock, _ := newTestCalendarGraph(t)
+	ctx := context.Background()
+	reminderOf := func(event *sidecar.CalendarEvent) []int {
+		t.Helper()
+		listing, err := client.List(ctx, &sidecar.CalendarListArgs{Start: event.Start.Add(-time.Minute), End: event.End.Add(time.Minute)})
+		if err != nil || len(listing.Events) != 1 {
+			t.Fatalf("listed %+v, %v", listing, err)
+		}
+		return listing.Events[0].Reminders
+	}
+	reminded, plain := testCalendarGoogleEvent(t, clock, 0), testCalendarGoogleEvent(t, clock, 2)
+	reminded.Reminders = []int{45}
+	for _, event := range []*sidecar.CalendarEvent{reminded, plain} {
+		if _, err := client.Add(ctx, event, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if own := reminderOf(reminded); !slices.Equal(own, []int{45}) {
+		t.Errorf("the approved reminder reads back as %v", own)
+	}
+	writes := fake.Writes()
+	if body := string(writes[len(writes)-1].Body); strings.Contains(body, "eminder") {
+		t.Errorf("an addition that names no reminder sent one: %s", body)
+	}
+	two := testCalendarGoogleEvent(t, clock, 4)
+	two.Reminders = []int{10, 60}
+	if _, err := client.Add(ctx, two, nil); sidecar.CalendarErrorCodeOf(err) != sidecar.CalendarCodeInvalidEvent || len(fake.Writes()) != len(writes) {
+		t.Errorf("two reminders: %v, %d writes", err, len(fake.Writes())-len(writes))
 	}
 }

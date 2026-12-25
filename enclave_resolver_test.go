@@ -476,6 +476,7 @@ type testEnclaveResolverListener struct {
 	closed    chan struct{}
 }
 
+// The next connection handed in, or the listener's close.
 func (self *testEnclaveResolverListener) Accept() (net.Conn, error) {
 	select {
 	case connection := <-self.accepted:
@@ -485,11 +486,13 @@ func (self *testEnclaveResolverListener) Accept() (net.Conn, error) {
 	}
 }
 
+// Lets a waiting accept go.
 func (self *testEnclaveResolverListener) Close() error {
 	self.closeOnce.Do(func() { close(self.closed) })
 	return nil
 }
 
+// The resolver's synthetic address.
 func (self *testEnclaveResolverListener) Addr() net.Addr {
 	return &net.TCPAddr{IP: net.IPv4(192, 0, 2, 53), Port: 53}
 }
@@ -500,11 +503,13 @@ type testEnclaveResolverPackets struct {
 	*testEnclaveResolverListener
 }
 
+// Reads no packet, and ends with the listener.
 func (self *testEnclaveResolverPackets) ReadFrom([]byte) (int, net.Addr, error) {
 	<-self.closed
 	return 0, nil, net.ErrClosed
 }
 
+// Closes the listener whose packets these are.
 func (self *testEnclaveResolverPackets) Close() error {
 	return self.testEnclaveResolverListener.Close()
 }
@@ -517,11 +522,13 @@ type testEnclaveResolverConn struct {
 	closed    chan struct{}
 }
 
+// Closes the connection, and says so once.
 func (self *testEnclaveResolverConn) Close() error {
 	defer self.closeOnce.Do(func() { close(self.closed) })
 	return self.Conn.Close()
 }
 
+// The client the connection came from.
 func (self *testEnclaveResolverConn) RemoteAddr() net.Addr {
 	return net.TCPAddrFromAddrPort(self.address)
 }

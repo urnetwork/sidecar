@@ -13,9 +13,10 @@
 //	in line   a person's call waits for the delivery no longer than ApprovalDeliverTimeout: the answer is in the log
 //	          already, and the rounds below file what gkm or api did not take
 //	again     approvalDeliveryWatch: a requester that has no ReaderKey yet, gkm or api away, a day's statements used up,
-//	          this device suspended or a stop before the filing leaves the answer owed. This device files it again after
-//	          ApprovalActivateRetryWait, doubled each time up to ApprovalActivateRetryLimit, until the request expires. A
-//	          note beside each answer keeps it from being filed twice: written before its post, marked once it landed
+//	          this device suspended, its log held or its store locked, or a stop before the filing leaves the answer
+//	          owed. This device files it again after ApprovalActivateRetryWait, doubled each time up to
+//	          ApprovalActivateRetryLimit, until the request expires. A note beside each answer keeps it from being filed
+//	          twice: written before its post, marked once it landed
 //
 // It authorizes nothing: what the requester does with one is record_approval_delivered.go's. A person's answer stands
 // whether or not it is delivered, so a failure here is logged and never theirs. The seal takes a public key, and nothing
@@ -137,8 +138,9 @@ func (self *approvalOwnAnswer) approves() bool {
 
 // What an ApproverLog may also do: name the answers one device signed, so that one whose delivery failed is filed again.
 type approverOwnAnswers interface {
-	// The request of approvalId that logId holds, nil for none.
-	storedRequest(logId Id, approvalId Id) *StoredApprovalRequest
+	// The request of approvalId in logId that storedSigned, an answer of this device's, answers, the first under the id
+	// where none is that one, nil for none.
+	storedRequest(logId Id, approvalId Id, storedSigned []byte) *StoredApprovalRequest
 	// Each answer signerId signed on a request that has not expired, once, as this device last read the logs.
 	answersOf(signerId Id) ([]*approvalOwnAnswer, error)
 }
@@ -146,8 +148,15 @@ type approverOwnAnswers interface {
 var _ approverOwnAnswers = (*RecordApprovals)(nil)
 
 // See approverOwnAnswers.
-func (self *RecordApprovals) storedRequest(logId Id, approvalId Id) *StoredApprovalRequest {
-	entry, _, ok := self.requestEntry(logId, approvalId)
+func (self *RecordApprovals) storedRequest(logId Id, approvalId Id, storedSigned []byte) *StoredApprovalRequest {
+	kind := RecordKindApprovalDecision
+	if _, err := ParseStoredApprovalDecision(storedSigned); err != nil {
+		kind = RecordKindApprovalCancel
+	}
+	entry, _, ok := self.answeredRequestEntry(logId, approvalId, kind, storedSigned)
+	if !ok {
+		entry, _, ok = self.requestEntry(logId, approvalId)
+	}
 	if !ok {
 		return nil
 	}
@@ -177,7 +186,7 @@ func (self *RecordApprovals) answersOf(signerId Id) ([]*approvalOwnAnswer, error
 				answers[i].logIds = append(answers[i].logIds, logId)
 				continue
 			}
-			request := self.storedRequest(logId, approvalId)
+			request := self.storedRequest(logId, approvalId, entry.Body)
 			if request == nil || request.Request.GetNotAfterMillis() <= nowMs {
 				continue
 			}
@@ -310,7 +319,7 @@ func (self *ApprovalApprover) deliverFiled(ctx context.Context, authority Sideca
 // deliverFiled for a cancel, whose request its log holds.
 func (self *ApprovalApprover) deliverCancel(ctx context.Context, authority SidecarAuthority, ref *RecordEntryRef, approvalId Id, storedSigned []byte) {
 	if log, ok := self.log.(approverOwnAnswers); ok && ref != nil && !ref.Spooled {
-		self.deliverFiled(ctx, authority, ref, log.storedRequest(ref.LogId, approvalId), storedSigned)
+		self.deliverFiled(ctx, authority, ref, log.storedRequest(ref.LogId, approvalId, storedSigned), storedSigned)
 	}
 }
 
@@ -460,6 +469,8 @@ func (self *approvalDeliveryWatch) start() {
 func (self *approvalDeliveryWatch) round(ctx context.Context) (bool, error) {
 	approver, err := self.approver()
 	if err != nil {
+		// no record to read, as while the store is locked, says nothing of what is owed
+		self.again(!errors.Is(err, ErrSidecarNoIdentity))
 		return false, nil
 	}
 	authority, identity, _, err := approver.standing()
@@ -467,16 +478,20 @@ func (self *approvalDeliveryWatch) round(ctx context.Context) (bool, error) {
 		// a start that has not verified the authorization log yet
 		return true, nil
 	}
+	if authority == nil {
+		// a held log names no identity either (standing)
+		identity = self.sidecar.currentIdentity()
+	}
 	log, ok := approver.log.(approverOwnAnswers)
 	if identity == nil || !ok {
 		return false, nil
 	}
 	answers, answersErr := log.answersOf(identity.SidecarId)
 	if err != nil || answersErr != nil {
-		// a suspension or a consent that is missing now may end, and a log that does not read now may later, while the
-		// requester still waits
+		// a suspension or a consent that is missing now may end, as a hold does with an update or the network's next
+		// base, and a log that does not read now may later, while the requester still waits
 		self.again(answersErr != nil || slices.ContainsFunc(answers, func(answer *approvalOwnAnswer) bool {
-			return approver.owesDelivery(authority, identity, answer)
+			return authority == nil || approver.owesDelivery(authority, identity, answer)
 		}))
 		return false, nil
 	}

@@ -23,7 +23,8 @@
 //	cancel  ReceiveCancel keeps an approver's ApprovalCancel once CheckApprovalCancel passes against a kept decision:
 //	        the poll asks the log for one on each approval it holds a decision for and that has a use left; a cancel
 //	        the log reports before any decision, which no kept decision checks, stops new uses without a ledger row,
-//	        the closed direction
+//	        the closed direction. While the rule still asks for another approver, one of any member the request asks
+//	        ends it, as a denial of theirs does, since every list drops it then
 //	use     after each Outcome, FileUse: the approval_use entry carries the use's action_id, which links it to the
 //	        decision entry whose header names the channel, so a receipt names its evidence (R-MCP-7)
 //	k       where the governing rule asks more than one approver, or an admin beside one, the poll goes on past the first

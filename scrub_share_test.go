@@ -452,6 +452,52 @@ func TestRedactionShareIsAwaited(t *testing.T) {
 	laptop.entry(sidecar.RedactionStateRedact)
 }
 
+// Who waits for the decisions goes on only once each of them is in the list: not while one is sealed under a key that this
+// device has yet to get, nor in the pass that gets the key before it took the decision under it.
+func TestRedactionShareIsTakenWithItsKey(t *testing.T) {
+	world := newTestRecordWorld(t)
+	phone := world.shareDevice(1, nil)
+	phone.seal("the deploy key is "+testShareToken(7)+" for now", sidecar.NewId())
+	phone.decide(sidecar.RedactionAnswerRedact)
+	// its key is shared, which the laptop has yet to read
+	if err := phone.list.JoinKeysForTest(phone.list); err != nil {
+		t.Fatal(err)
+	}
+	phone.step()
+
+	const age = time.Hour
+	// ended already, so a wait answers at once what it finds
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	var laptop *testShareDevice
+	stands, looks := false, 0
+	laptop = world.shareDevice(2, func() error {
+		looks += 1
+		if laptop.share.AwaitTaken(ended, age, true) {
+			t.Errorf("look %d at the key: the decisions count as taken before it", looks)
+		}
+		if !stands {
+			return nil
+		}
+		return laptop.list.JoinKeysForTest(phone.list)
+	})
+	if _, err := laptop.share.StepLocal(t.Context()); err == nil {
+		t.Fatal("a pass that lacks the key of a decision is content")
+	}
+	if laptop.share.AwaitTaken(ended, age, true) || looks != 1 {
+		t.Fatalf("after %d looks at a key that is not there the decisions count as taken", looks)
+	}
+	stands = true
+	world.clock.Advance(laptop.list.Settings().ShareRetryTimeout)
+	if _, err := laptop.share.StepLocal(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !laptop.share.AwaitTaken(ended, age, true) || looks != 2 {
+		t.Fatalf("after %d looks the decisions do not count as taken", looks)
+	}
+	laptop.entry(sidecar.RedactionStateRedact)
+}
+
 // A device that cannot read the vault yet, admitted a moment ago, looks again soon and not after a whole interval.
 func TestRedactionShareLooksForItsVault(t *testing.T) {
 	world := newTestRecordWorld(t)

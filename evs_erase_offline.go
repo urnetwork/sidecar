@@ -62,6 +62,9 @@ func evsCacheBeginErasures(repo *EvsRepo) evsErasuresCacheFunction {
 		return nil
 	}
 	return func(head *EvsVerifiedHead, afterVersion uint64, erasures []*EvsErasure) {
+		if err := client.cacheDropErased(repo.repoId, head, afterVersion, erasures); err != nil {
+			client.log.Warningf("[evs]the cache of repo %s keeps keys an erasure destroyed until its next read: %v", repo.repoId, err)
+		}
 		if err := client.cacheErasures(repo.repoId, head, afterVersion, erasures, store, swapped); err != nil {
 			client.log.Warningf("[evs]the erasures of repo %s left uncached: %v", repo.repoId, err)
 		}
