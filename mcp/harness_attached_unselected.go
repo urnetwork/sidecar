@@ -27,7 +27,7 @@ func (self *mcpAttachedBindings) noteUnselected(session *McpSession, err error) 
 	session.attachedUnselected = refused
 }
 
-// AttachedRefusals gives one line of `ur status` for each open harness session that offers nothing for want of a
+// One line of `ur status` for each open harness session that offers nothing for want of a
 // network. The harness's name was confirmed at the handshake, and the hosted networks are this computer's own.
 func (self *McpServer) AttachedRefusals() []string {
 	lines := []string{}

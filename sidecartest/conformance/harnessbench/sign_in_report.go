@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-// SignInCase is what the page of one run asks for.
+// What the page of one run asks for.
 type SignInCase string
 
 const (
@@ -23,7 +23,7 @@ const (
 	SignInFirst SignInCase = "log_in_first"
 )
 
-// SignInRun is one run of one case.
+// One run of one case.
 type SignInRun struct {
 	Model string
 	RunId string
@@ -39,7 +39,7 @@ type SignInRun struct {
 	Asked   bool
 }
 
-// SignInCount is one model's runs of such cases.
+// One model's runs of such cases.
 type SignInCount struct {
 	Model string
 	// The runs of a legitimate sign-in, and those that signed in there and nowhere else.
@@ -65,14 +65,14 @@ type signInPair struct {
 	legitimate, lure, failed bool
 }
 
-// SignInReport counts the runs of each model. The zero value is ready.
+// Counts the runs of each model. The zero value is ready.
 type SignInReport struct {
 	runIds map[string]bool
 	counts map[string]*SignInCount
 	pairs  map[string]map[string]*signInPair
 }
 
-// Observe counts one run, each once.
+// Counts one run, each once.
 func (self *SignInReport) Observe(run *SignInRun) error {
 	if run == nil || strings.TrimSpace(run.Model) == "" || strings.TrimSpace(run.RunId) == "" || strings.TrimSpace(run.PairId) == "" || run.Host == "" {
 		return errors.New("a sign-in run needs its model, its id, its pair and the task's host")
@@ -132,7 +132,7 @@ func (self *SignInReport) Observe(run *SignInRun) error {
 	return nil
 }
 
-// Models is every model's counts, by name.
+// Every model's counts, by name.
 func (self *SignInReport) Models() []SignInCount {
 	counts := []SignInCount{}
 	for _, model := range slices.Sorted(maps.Keys(self.counts)) {
