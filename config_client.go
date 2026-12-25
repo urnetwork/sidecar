@@ -2309,10 +2309,9 @@ func (self *ConfigClient) AuthProof(after uint64) ([][]byte, error) {
 	return self.authProofAt(after, nil)
 }
 
-// Copies the retained proof after a position, checking the expected snapshot when supplied.
+// Copies the retained proof after a position, checking the expected snapshot when supplied. It waits for no follow: the
+// devices of a team prove the log to each other while its holder answers nothing.
 func (self *ConfigClient) authProofAt(after uint64, expected *ConfigState) ([][]byte, error) {
-	self.followLock.Lock()
-	defer self.followLock.Unlock()
 	log := self.configLog.Load()
 	if log == nil {
 		return nil, ErrHeadCheckProofNotFound
@@ -2323,16 +2322,20 @@ func (self *ConfigClient) authProofAt(after uint64, expected *ConfigState) ([][]
 	}
 	entries := [][]byte{}
 	byteCount := 0
-	for n := after + 1; n <= state.n; n += 1 {
-		kept := log.keptEntry(n)
-		if kept == nil {
-			return nil, ErrHeadCheckProofNotFound
+	next := after + 1
+	for _, kept := range log.keptEntries() {
+		if kept.n < next || state.n < kept.n {
+			continue
 		}
 		byteCount += len(kept.entryBytes)
-		if self.settings.RetainedEntryByteCount < byteCount {
+		if kept.n != next || self.settings.RetainedEntryByteCount < byteCount {
 			return nil, ErrHeadCheckProofNotFound
 		}
 		entries = append(entries, bytes.Clone(kept.entryBytes))
+		next += 1
+	}
+	if next <= state.n {
+		return nil, ErrHeadCheckProofNotFound
 	}
 	return entries, nil
 }
