@@ -334,7 +334,7 @@ func (self *connectionLifecycle) run() {
 // Takes note of an entry the authority applied, on the follower's goroutine: a step for one that revokes a device, and for
 // an authority's installation (a nil entry).
 func (self *connectionLifecycle) entryApplied(entry *SidecarAuthorityEntry) {
-	if entry == nil {
+	if entry == nil || entry.Landed {
 		self.wake()
 		return
 	}

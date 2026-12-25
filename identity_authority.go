@@ -58,7 +58,7 @@ type SidecarRecoveryWindow struct {
 	// (QD-1034).
 	RecoverySigned bool
 	// activated: the log reversed it since. This device refused the activation, holding a veto, and applies it only now,
-	// with the reversal (§7.9's precedence row).
+	// with the reversal (§7.9's precedence row), or it reads the activation only after the recovered device was revoked.
 	Reversed bool
 }
 
@@ -116,6 +116,10 @@ type SidecarAuthorityEntry struct {
 	AdmissionCap   int
 	// The AdminSet's members after the entry, whose devices admissions_near_cap alarms.
 	AdminMemberIds []Id
+	// This reader was away past the holder's retention point, so its log starts again at Pin: the entries between never
+	// come here, and what they brought is read from the state. Kind is BASE, and Effects, Windows and VoidedBindings are
+	// empty.
+	Landed bool
 }
 
 // Whether the entry admits sidecarId by a recovery this device refused and applies only with its reversal: its person was
@@ -126,8 +130,8 @@ func (self *SidecarAuthorityEntry) admitsReversed(sidecarId Id) bool {
 	})
 }
 
-// Called once per applied entry, in log order, on the follower's goroutine. It must not block or call back into the
-// authority's writer.
+// Called once per applied entry, in log order, and once where the log starts again further on (Landed), on the
+// follower's goroutine. It must not block or call back into the authority's writer.
 type SidecarAuthorityEntryFunction func(entry *SidecarAuthorityEntry)
 
 // §7.9's state as a device act reads it (C-10). TEAM-M2-10 implements it over ConfigState; sidecartest.FakeAuthority

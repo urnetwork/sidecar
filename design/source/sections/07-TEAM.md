@@ -1493,7 +1493,8 @@ retain     A_k for every k from api's retention point (below) on, and each base'
            reader that cannot fetch an entry it has proof of treats itself as withheld; a reader whose pin
            falls below the retention point restarts at the newest base
            and links its last pin to the retained run, through the head's records where no pin it holds
-           reaches the run (DESIGN-DETAILS.md section 5)
+           reaches the run (DESIGN-DETAILS.md section 5), and what follows its log on the device, the
+           rules and the alarms among it, takes the state it starts again at then, not at the next entry
 check      readers pin (n, A_n) for §6's HeadCheck, which any admitted reader, agents included, may witness;
            unwitnessed, writers in shared groups alarm at 24 h and stop at witness_bound_hours, though
            rotations, Removes and revocations, a RecoveryRebind with reason compromise among them, never stop

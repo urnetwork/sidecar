@@ -5387,7 +5387,11 @@ alarm    M's devices raise admission_alarm for every admission under M that none
          applying the activation; each device that may revoke the recovered device then offers its
          revocation (§7.9); an answer whose statement was refused, lapsed before it landed, or
          went as a proposal that ended without the cosigns it needed, is no answer: the device asks
-         its person again, under a new approval id; every admitted
+         its person again, under a new approval id; what
+         landed while the device was off, or past the point the log is kept from, comes in no entry its
+         alarms see: at its next start, and where its log starts again, it reads the admissions, the
+         rebinds, the voided bindings and the windows since the last entry it alarmed on from the rows
+         of the state it stands on, and raises the same alarms, each once; every admitted
          sidecar raises head_alarm for each of §6.4's alarms:
          FORK, PROOF OF WITHHOLDING, an UNVERIFIED pin, and no consistent witness (5.4)
 reads    every admitted sidecar, ephemeral ones included, reads the config repo and, in a team
@@ -5785,7 +5789,7 @@ Absent   no sidecar_id recorded in sidecar.json: create U; R_n is created only a
 | Apps, extension | The host's `SidecarKeyStore` (§18.5, §18.7) |
 | Windows | DPAPI |
 | Linux desktop | Secret Service |
-| Linux, either | The store that wraps U is chosen once, before anything is wrapped, and recorded in `<state>/keystore/kind`: the Secret Service only where it has a default collection to keep the wrap in. One that does not answer at a later start, or has no default collection then, is Failed, and one whose collection is locked is Locked, though its search finds nothing: never Absent. It gives no way to the key file, nor a key file to a Secret Service that answers later |
+| Linux, either | The store that wraps U is chosen once, before anything is wrapped, and recorded in `<state>/keystore/kind`: a Secret Service that does not answer at a later start is Failed, never Absent, and gives no way to the key file, nor a key file to a Secret Service that answers later |
 | Linux headless | The pass, else a 0600 key file with a warning; on a cloud indexer the key file, which its cloud can read as it can the VM's memory and disks, as the wizard says ([owner decision 817](#od-817)) |
 
 **Forwarding's keys ([owner decision 197](#od-197)).** An app's VPN component keeps its forwarding key, forwarding reader key, forwarding clients' ClientKey seeds and tokens, and a forwarding root key that seals its posture, compiled state and config cache by this section's file sealing, apart from the sidecar role's, so neither reads the other's (§18.6); its key sets sit in two slots, current and next, a set promoted only when the component's own state shows its Delegation live, beside the floor, the highest pin it committed, below which a restored store is pending (§18.6's setup and posture; DESIGN-DETAILS.md section 4); it generates them only at a setup, and after one a store state other than Present leaves forwarding pending, never resets it, and only its sidecar's own sign-out wipes it:
@@ -8294,7 +8298,8 @@ retain     A_k for every k from api's retention point (below) on, and each base'
            reader that cannot fetch an entry it has proof of treats itself as withheld; a reader whose pin
            falls below the retention point restarts at the newest base
            and links its last pin to the retained run, through the head's records where no pin it holds
-           reaches the run (DESIGN-DETAILS.md section 5)
+           reaches the run (DESIGN-DETAILS.md section 5), and what follows its log on the device, the
+           rules and the alarms among it, takes the state it starts again at then, not at the next entry
 check      readers pin (n, A_n) for §6's HeadCheck, which any admitted reader, agents included, may witness;
            unwitnessed, writers in shared groups alarm at 24 h and stop at witness_bound_hours, though
            rotations, Removes and revocations, a RecoveryRebind with reason compromise among them, never stop
@@ -14445,10 +14450,7 @@ cut       a CUT push (flag 512, format 2; admin, and in a directory repo the aut
           own, or, where the set still lists its erasure, joins its documents to that entry, which keeps the
           epoch its first CUT named, so another erasure's CUT may still drop it while it reads complete, and
           a CUT of an erasure the set has dropped adds it again under the epoch that CUT names (reconcile,
-          below; owner decision 675); an erasure that no ERASE of its own will end, since a purge, a drop or a later
-          erasure took its content and keys, is taken off by its own device once no index file holds its documents,
-          by a CUT that lists nothing and raises listed_since past it, without which it would keep its place in the
-          set for good; evs takes a CUT only at the head's index_epoch, which its step 7 sets to
+          below; owner decision 675); evs takes it only at the head's index_epoch, which its step 7 sets to
           the CUT's version (11.8's 5d), else 409 INDEX_EPOCH, or 409 with the paths past those bounds; so no
           index push but a CLOSURE built before it commits after it, and a list of index files taken at or
           after it is complete (11.14's epoch and erase rows); at the storage limit and while spent it is
@@ -14512,9 +14514,7 @@ file      a person erases one file, standing or removed, of a general repo's sha
           for at least every 6 h, whether it may still erase there or not; and where the removal never committed
           nothing is done. Until then only that device can list it, and erasing the path again finishes it from any
           admin's. A file written again holds back only content that still stands: once the erasure's ERASE committed,
-          a try names the keys of each ERASE of it, those of its index files' old versions and of its parts too, to evs
-          again, all together, at most EvsSettings.FileEraseKeyCount (512) an ERASE, since evs keeps a record of each
-          answer that nothing is left and has room for few, which
+          a try names the keys of each ERASE of it, those of its index files' old versions too, to evs again, which
           finishes any slot a commit left unwritten, then rewrites the index files that hold the erased versions,
           leaves the new file as it is, and ends the erasure, as it does where a directory took the path or the new
           file was erased since, whose own ERASE leaves out the keys an earlier erasure's named, so that each keeps one
@@ -14525,8 +14525,7 @@ file      a person erases one file, standing or removed, of a general repo's sha
           unfinished, and so does one that may erase there and lists the repo's erasures for a person, once an erasure
           has had no ERASE for 25 h: each ends though the device that began it is gone, and no file made at the path
           since need be erased for it. An erasure whose content something else deleted with its keys, a versionless
-          file's purge or a drop's job, commits no ERASE, and is over once its index is rewritten and its erasure set
-          lists nothing of it (cut, above); a slot missing under
+          file's purge or a drop's job, commits no ERASE, and is over once its index is rewritten; a slot missing under
           a version that stands ends none, since a re-seed may bring it back. A removed file whose versions wait for
           their drop opens until then, so erasing it drops them at once. The ERASE's erasure_note, and the DROP's, the
           one DROP that carries one, name in sealed metadata the ref, that
@@ -16144,10 +16143,8 @@ joined    a device that joined the network in the middle of the move never used 
           not hold, 404 or arriving there, the device keeps that store in its storage.state and goes on as one that went
           over, unless it knows that store's move to be over. The holder judges by its own log, which stopped as the move began, and so refuses
           a device admitted since: such a call says EVS_HOLDER_OFFLINE, as while the holder is away, and that the repo is
-          still moving, never that it is not there. A repo that this device made itself, having used no network store
-          before, can only be in the hosted store: that store's word on it stands, so a creation that was cut off goes on,
-          until the store says that the repo moved down since. An island's log names no store indexer, so a
-          device that joins while an island moves up is still told that a repo to come is not there
+          still moving, never that it is not there. An island's log names no store indexer, so a device that joins while
+          an island moves up is still told that a repo to come is not there
 bar       the same device goes on asking the old holder for its migrations and sends it the Owner's acts, so the bar,
           the questions and Done stay as the holder reports them (ST1, ST12). It asks on its own every
           HolderRetryInterval, and up to HolderRetryMaxInterval apart while no answer comes, sooner while a person
@@ -16163,9 +16160,7 @@ over      the holder says it for Migrate.MovedAnswerTime, 30 days, after its cli
           for a HolderRetryInterval reads the end from the hosted store: it is over once each repo of the log that this
           device reads stands there, and shown Done as last listed, or once the log no longer has the old holder. A repo
           that the holder's last list left behind, or says no device ever placed, is not waited for. Where one never
-          comes that no list named so, the device stops asking a holder it has not heard for MovedAnswerTime. Only a
-          device that reads every repo of the log knows from the hosted store that the move is over: one that is let
-          read another repo later looks for the old holder again, as the joined row's
+          comes that no list named so, the device stops asking a holder it has not heard for MovedAnswerTime
 ```
 
 **The hosted store's whole move down** (D-EVS-80; the narrowest readings of §7.9's downgrade row and the rows above):
@@ -19000,11 +18995,11 @@ The version 7 request (§16.8) keeps the predecessor’s expiry. While approval 
 `ur bridge public-tls <host>:[<local ip>:]<local port>` (cli/UI.md:47; local ip 127.0.0.1 by default):
 
 1. Check `<host>` against §9.4's grammar, §7.7's client names and 13.9's system host.
-2. Pass §5's `Authorize` (I-8). Without an active approved grant, file §8's request `{dst: [dns:<host>, sock:tls/<port>/<host>], allow: [publish, listen], audience, app_mode, link_spki_sha256, open_routes, visitor_pays, expires}` (§8.5 example 5; the pin only for a raw `link`), print `ur approve <id>` and its approval channels (§16.6; in a tainted run, harness evidence only where the rule names it, [owner decision 142](#od-142)), and wait. Once the grant stands, revoke this device's own earlier requested grants for exactly this host and socket whose audience, app mode, pin, open routes or visitors-pay mode differ, which a daemon that stopped with its publish leaves in force: the front and the gates take a name's grant only where all its rules agree (8.4).
+2. Pass §5's `Authorize` (I-8). Without an active approved grant, file §8's request `{dst: [dns:<host>, sock:tls/<port>/<host>], allow: [publish, listen], audience, app_mode, link_spki_sha256, open_routes, visitor_pays, expires}` (§8.5 example 5; the pin only for a raw `link`), print `ur approve <id>` and its approval channels (§16.6; in a tainted run, harness evidence only where the rule names it, [owner decision 142](#od-142)), and wait.
 3. Get the device certificate if missing, probe the target (13.7), every 10 s while it answers and every 2 s while it does not, then `Listen("tls/<port>/<host>", alpn, app mode)`.
 4. Print the URL (raw `link`: the client-certificate file), expiry, audience and "passthrough: key on this device".
 
-Flags: `--port` (443, or a listed port), `--expires`, `--audience`, `--alpn`, `--tcp` (`AppMode` raw, with `--audience public`, or `link`, which writes a client key and certificate whose `link_spki_sha256` the request carries, and which a publish after a daemon's restart uses again while the certificate runs or a grant pinned to the key covers the publish), `--proxy-protocol`; `--sign-in`, the one switch, which publishes under `accounts`, or `--audience`'s choice, with every route required ([owner decision 811](#od-811)); `--route <prefix>=required|optional|public`, repeatable, which writes the endpoint's route table in the config repo; `--visitors-pay off|ask|required` ([owner decision 812](#od-812)). The MCP tool `tls_publish` passes the same gate (§16.5).
+Flags: `--port` (443, or a listed port), `--expires`, `--audience`, `--alpn`, `--tcp` (`AppMode` raw, with `--audience public`, or `link`, which writes a client key and certificate whose `link_spki_sha256` the request carries), `--proxy-protocol`; `--sign-in`, the one switch, which publishes under `accounts`, or `--audience`'s choice, with every route required ([owner decision 811](#od-811)); `--route <prefix>=required|optional|public`, repeatable, which writes the endpoint's route table in the config repo; `--visitors-pay off|ask|required` ([owner decision 812](#od-812)). The MCP tool `tls_publish` passes the same gate (§16.5).
 
 ### 13.11 Alternatives considered
 

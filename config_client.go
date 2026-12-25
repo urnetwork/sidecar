@@ -35,7 +35,8 @@
 //
 // It neither signs nor posts (C-01): CORE-M2-02's acts do, and read back what landed through State and WaitFor. After
 // each applied entry it calls GkmClient.AuthAdvanced and every AddEntryCallback once, in log order, with the entry's
-// verdict, so CORE-M2-03's alarms and ACL's AclFollower need no second follower. A fork stops the log: the client
+// verdict, so CORE-M2-03's alarms and ACL's AclFollower need no second follower, and once more where the log starts again
+// past api's retention point (tellLanded). A fork stops the log: the client
 // raises head_alarm with both pins and reports it to HeadStopState, which stops sealing in shared groups while
 // rotations, Removes and revocations go on (§6.4), and every wait on a position returns it (WaitFor), though it leaves
 // the position where it was. A fork a start meets (a new device's walk from 1, a joining device's full pass, a restart
@@ -1753,6 +1754,9 @@ func (self *ConfigClient) applyProjection(ctx context.Context, log *ConfigLog, p
 			}
 		}
 		err = self.publish(started, nil, nil, last.sourceSelection)
+		if log != nil {
+			self.tellLanded(started, log.State())
+		}
 		self.position.Set(started.Pin().GetVersion())
 		if fork := started.stopped(); fork != nil {
 			// it stands before the activation it refuses, as the log it was started for did
@@ -2083,6 +2087,21 @@ func (self *ConfigClient) publish(log *ConfigLog, before *ConfigState, verdicts 
 	return saveErr
 }
 
+// Tells the entry callbacks once that the log, which stood at before, starts again at its newest state: a reader away
+// past the holder's retention point gets none of the entries between. Without it the access rules, the directory and the
+// alarms would stay at the state it left until the network's next entry, which may be days away.
+func (self *ConfigClient) tellLanded(log *ConfigLog, before *ConfigState) {
+	state := log.State()
+	if state.n <= before.n || log.beforeReversal() {
+		return
+	}
+	entry := &SidecarAuthorityEntry{Pin: state.Pin(), TimeMs: state.TimeMs(), Kind: bridge.AuthEntryKindBase, Applied: true, Landed: true}
+	entry.standAt(state)
+	for _, callback := range self.callbacks.Get() {
+		callback(entry)
+	}
+}
+
 // A fork or a refused run stops here: head_alarm with both pins, and the fork reported to HeadStopState. A hold stops
 // the log as a fork does, but nothing forked: upgrade_required, and no head_alarm (§16.6's hold).
 func (self *ConfigClient) onApplyError(log *ConfigLog, err error) {
@@ -2200,17 +2219,22 @@ func (self *ConfigClient) authorityEntry(log *ConfigLog, before *ConfigState, af
 		}
 	}
 	entry.VoidedBindings = configVoidedBindings(before, after)
-	for _, sidecarId := range after.SidecarIds() {
-		if row := after.SidecarRow(sidecarId); row.GetRevokedAt() == 0 {
-			entry.AdmissionCount += 1
-		}
-	}
-	for _, memberId := range after.MemberIds() {
-		if configRoleInAdminSet(after.Member(memberId).GetRole()) {
-			entry.AdminMemberIds = append(entry.AdminMemberIds, memberId)
-		}
-	}
+	entry.standAt(after)
 	return entry
+}
+
+// Takes the admissions and the AdminSet's members from state, the one after the entry.
+func (self *SidecarAuthorityEntry) standAt(state *ConfigState) {
+	for _, sidecarId := range state.SidecarIds() {
+		if row := state.SidecarRow(sidecarId); row.GetRevokedAt() == 0 {
+			self.AdmissionCount += 1
+		}
+	}
+	for _, memberId := range state.MemberIds() {
+		if configRoleInAdminSet(state.Member(memberId).GetRole()) {
+			self.AdminMemberIds = append(self.AdminMemberIds, memberId)
+		}
+	}
 }
 
 // A statement that took effect, as an entry's Effects names it.
@@ -2234,29 +2258,32 @@ func configMovedWindows(before *ConfigState, after *ConfigState) []SidecarRecove
 			proto.Equal(previous.row, proposal.row) {
 			continue
 		}
-		window, ok := after.RecoveryWindow(proposalId[:])
-		if !ok {
-			continue
+		if window, ok := after.RecoveryWindow(proposalId[:]); ok {
+			windows = append(windows, configMovedWindow(proposalId[:], window))
 		}
-		state := SidecarRecoveryWindowPending
-		switch {
-		case window.Closed == ConfigProposalActivated:
-			state = SidecarRecoveryWindowActivated
-		case window.Closed == ConfigProposalVetoed:
-			state = SidecarRecoveryWindowVetoed
-		case window.ClosedAt != 0 || window.Expired:
-			state = SidecarRecoveryWindowExpired
-		}
-		windows = append(windows, SidecarRecoveryWindow{
-			ProposalId:     bytes.Clone(proposalId[:]),
-			State:          state,
-			Start:          window.Row.GetWindowEntry(),
-			MemberId:       window.MemberId,
-			SidecarId:      window.SidecarId,
-			RecoverySigned: window.Row.GetWindowEntry() != 0,
-		})
 	}
 	return windows
+}
+
+// A recovery window as an entry's Windows names it.
+func configMovedWindow(proposalId []byte, window *ConfigRecoveryWindow) SidecarRecoveryWindow {
+	state := SidecarRecoveryWindowPending
+	switch {
+	case window.Closed == ConfigProposalActivated:
+		state = SidecarRecoveryWindowActivated
+	case window.Closed == ConfigProposalVetoed:
+		state = SidecarRecoveryWindowVetoed
+	case window.ClosedAt != 0 || window.Expired:
+		state = SidecarRecoveryWindowExpired
+	}
+	return SidecarRecoveryWindow{
+		ProposalId:     bytes.Clone(proposalId),
+		State:          state,
+		Start:          window.Row.GetWindowEntry(),
+		MemberId:       window.MemberId,
+		SidecarId:      window.SidecarId,
+		RecoverySigned: window.Row.GetWindowEntry() != 0,
+	}
 }
 
 // The recovery bindings an entry's cascade voided: a member's newest binding no cascade voided before the entry and one

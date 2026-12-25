@@ -801,7 +801,11 @@ alarm    M's devices raise admission_alarm for every admission under M that none
          applying the activation; each device that may revoke the recovered device then offers its
          revocation (§7.9); an answer whose statement was refused, lapsed before it landed, or
          went as a proposal that ended without the cosigns it needed, is no answer: the device asks
-         its person again, under a new approval id; every admitted
+         its person again, under a new approval id; what
+         landed while the device was off, or past the point the log is kept from, comes in no entry its
+         alarms see: at its next start, and where its log starts again, it reads the admissions, the
+         rebinds, the voided bindings and the windows since the last entry it alarmed on from the rows
+         of the state it stands on, and raises the same alarms, each once; every admitted
          sidecar raises head_alarm for each of §6.4's alarms:
          FORK, PROOF OF WITHHOLDING, an UNVERIFIED pin, and no consistent witness (5.4)
 reads    every admitted sidecar, ephemeral ones included, reads the config repo and, in a team

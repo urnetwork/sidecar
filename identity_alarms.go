@@ -18,10 +18,15 @@
 //
 // §7.9's time row compares device-local application times, never api's entry times, which are server-asserted: so
 // the watcher keeps, per window, the time this device applied p, by its own clock. What it has raised persists in
-// the core namespace's alarms record with the newest entry it applied, so an entry a restarted follower delivers
-// again raises nothing twice (at least once: a kill between an alarm and its record raises it once more). Each alarm
+// the core namespace's alarms record with the newest entry it applied, so an entry that comes again raises nothing twice
+// (at least once: a kill between an alarm and its record raises it once more). Each alarm
 // that a person answers also opens an approval item, which PendingApprovals lists until DecideApproval closes it, and
 // again, under a new id, where the statement of their answer was refused or lapsed (identity_approvals.go).
+//
+// Entries go by without a call: those the log took while this device was off and read before the watcher stood, those
+// past api's retention point, and one a kill came after. What they brought is read from the verified state's rows, at
+// each install and at each entry that does not follow the one recorded (missedAlarmEntries, config_missed_entries.go),
+// so an admission or a recovery nobody at this device saw is told all the same.
 //
 // head_alarm, member_added, member_removed, key_changed and refused come from the components that see them (§6.4's
 // HeadStopState, gkm's upkeep, the MLS groups), which relay them through Sidecar.Alarm. Evidence and events carry
@@ -203,6 +208,9 @@ func (self *Sidecar) authorityInstalled(authority SidecarAuthority) {
 		self.alarms.removeCallback = remove
 	}()
 	// what this authority's state holds already comes in no entry
+	if identity, pin := self.currentIdentity(), authority.Pin(); identity != nil && pin != nil {
+		self.raiseAlarms(authority, identity, self.missedAlarmEntries(authority, identity, pin.GetVersion()))
+	}
 	self.closeSettledItems(authority)
 	self.settleOwnProposals(authority, nil, false)
 	self.watchOwnProposals()
@@ -212,7 +220,7 @@ func (self *Sidecar) authorityInstalled(authority SidecarAuthority) {
 
 // Whether the entry bound, replaced or voided a member's recovery code.
 func sidecarRecoveryBindingMoved(entry *SidecarAuthorityEntry) bool {
-	return 0 < len(entry.VoidedBindings) || slices.ContainsFunc(entry.Effects, func(effect *SidecarAuthorityEffect) bool {
+	return entry.Landed || 0 < len(entry.VoidedBindings) || slices.ContainsFunc(entry.Effects, func(effect *SidecarAuthorityEffect) bool {
 		return effect.Type == bridge.SignedType_SIGNED_RECOVERY_BIND || effect.Type == bridge.SignedType_SIGNED_RECOVERY_REBIND
 	})
 }
@@ -400,8 +408,7 @@ func sidecarEnclaveConsented(authority SidecarAuthority, admit *protocol.Sidecar
 	})
 }
 
-// Applies one entry: raises its alarms, records them and the windows, then emits, once per entry. The verified state
-// is read first, outside the record's lock; the follower delivers one entry at a time.
+// Applies one entry, after what the alarms missed before it; a landing brings nothing but what was missed.
 func (self *Sidecar) applyAlarmEntry(authority SidecarAuthority, entry *SidecarAuthorityEntry) {
 	if entry == nil || entry.Pin == nil {
 		return
@@ -410,7 +417,63 @@ func (self *Sidecar) applyAlarmEntry(authority SidecarAuthority, entry *SidecarA
 	if identity == nil {
 		return
 	}
-	facts := sidecarReadAlarmFacts(authority, identity, entry)
+	through := entry.Pin.GetVersion()
+	if !entry.Landed && 0 < through {
+		through -= 1
+	}
+	self.raiseAlarms(authority, identity, append(self.missedAlarmEntries(authority, identity, through), entry))
+}
+
+// The entries up to through that no callback told these alarms of, as authority's state still shows them: nil where they
+// saw every one, for a device that raises no alarm, and for an authority that is no config follower's. A device's alarms
+// begin at its own admission.
+func (self *Sidecar) missedAlarmEntries(authority SidecarAuthority, identity *SidecarIdentity, through uint64) []*SidecarAuthorityEntry {
+	state := configStateOf(authority)
+	if state == nil {
+		return nil
+	}
+	row := state.SidecarRow(identity.SidecarId)
+	memberId, untagged := configRowMember(row)
+	if !untagged || row.GetRevokedAt() != 0 || row.GetEphemeral() {
+		return nil
+	}
+	var held []*sidecarAlarmWindow
+	appliedThrough, err := func() (uint64, error) {
+		self.alarms.stateLock.Lock()
+		defer self.alarms.stateLock.Unlock()
+		record, err := self.loadAlarmRecord()
+		if err != nil {
+			return 0, err
+		}
+		for _, window := range record.Windows {
+			copied := *window
+			held = append(held, &copied)
+		}
+		return record.AppliedThrough, nil
+	}()
+	if err != nil {
+		self.log.Warningf("[identity]what the alarms missed was not read: %s", err)
+		return nil
+	}
+	if through <= appliedThrough {
+		return nil
+	}
+	entries := state.missedEntries(memberId, max(appliedThrough, configAdmissionSince(row)), through)
+	last := entries[len(entries)-1]
+	last.Windows = append(last.Windows, state.foldedWindows(held, through)...)
+	return entries
+}
+
+// Raises the alarms of entries, in order, records them and the windows, then emits, once per entry. The verified state
+// is read first, outside the record's lock; the follower delivers one entry at a time, and an install may meet one.
+func (self *Sidecar) raiseAlarms(authority SidecarAuthority, identity *SidecarIdentity, entries []*SidecarAuthorityEntry) {
+	if len(entries) == 0 {
+		return
+	}
+	facts := make([]*sidecarAlarmFacts, len(entries))
+	for i, entry := range entries {
+		facts[i] = sidecarReadAlarmFacts(authority, identity, entry)
+	}
 	events := []SidecarEvent{}
 	askedAgain := false
 	err := func() error {
@@ -420,17 +483,25 @@ func (self *Sidecar) applyAlarmEntry(authority SidecarAuthority, entry *SidecarA
 		if err != nil {
 			return err
 		}
-		n := entry.Pin.GetVersion()
-		if n <= record.AppliedThrough {
-			// a follower's redelivery after a restart: raised already
+		applied := false
+		for i, entry := range entries {
+			n := entry.Pin.GetVersion()
+			if n <= record.AppliedThrough {
+				// raised already
+				continue
+			}
+			events = append(events, self.alarmsOfEntry(facts[i], identity, entry, record)...)
+			record.AppliedThrough = n
+			applied = true
+		}
+		if !applied {
 			return nil
 		}
-		events = self.alarmsOfEntry(facts, identity, entry, record)
 		askedAgain = slices.ContainsFunc(record.Items, (*sidecarApprovalRecord).asksAgain)
-		record.AppliedThrough = n
 		return self.persistAlarmRecord(record)
 	}()
 	if err != nil {
+		// the next entry finds this one missed, and raises them again
 		self.log.Warningf("[identity]an entry's alarms were not recorded: %s", err)
 	}
 	for _, event := range events {
