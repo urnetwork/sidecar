@@ -14,6 +14,9 @@
 //	           is not let in behind the person's back
 //	ends       at the entry after which this device stands and nothing the export brought does: every other admission
 //	           revoked or expired, no other proposal open, every Delegation ended (storageAloneEnds)
+//	new code   what is left where the export held a recovery open by a code of the person's. Such a code let this device
+//	           in too, so its veto doesn't end that one (config_recovery_owner.go's contest row). A new code made on it
+//	           does, and from then on this device has the whole veto (StorageAloneStatus.NeedsNewCode)
 //
 // The lock is the recovery's record (storage_recover.go), written before the first object and read as the store opens,
 // before anything is served, so it holds across a restart; a record that does not read fails the open.
@@ -263,6 +266,14 @@ func (self *storageAloneLock) settle(ctx context.Context, state *ConfigState) {
 // that still admits or forwards.
 func storageAloneEnds(state *ConfigState, sidecarId Id, now time.Time) bool {
 	nowMs := now.UnixMilli()
+	return storageAloneStands(state, sidecarId, nowMs) && !slices.ContainsFunc(state.proposalIds(), func(proposalId [sha256.Size]byte) bool {
+		return state.proposals[proposalId].open(nowMs)
+	})
+}
+
+// Whether this device stands in state, and no other admission and no Delegation does: storageAloneEnds but for the
+// proposals.
+func storageAloneStands(state *ConfigState, sidecarId Id, nowMs int64) bool {
 	if state == nil || state.Suspended(sidecarId) {
 		return false
 	}
@@ -274,13 +285,21 @@ func storageAloneEnds(state *ConfigState, sidecarId Id, now time.Time) bool {
 			return false
 		}
 	}
-	for _, proposalId := range state.proposalIds() {
-		if state.proposals[proposalId].open(nowMs) {
-			return false
-		}
-	}
 	return !slices.ContainsFunc(state.Delegations(), func(row *bridge.DelegationRow) bool {
 		return storageAloneDelegationStands(row, nowMs)
+	})
+}
+
+// Whether the proposal is a recovery that this device's veto doesn't end, since a code of the same person's let it in too.
+func storageAloneContests(state *ConfigState, proposalId [sha256.Size]byte, sidecarId Id) bool {
+	return state.contests(state.proposals[proposalId], []ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: sidecarId}})
+}
+
+// Whether a new code made on this device is what is left: nobody else stands in state, and a recovery is open that this
+// device's veto doesn't end.
+func storageAloneNeedsNewCode(state *ConfigState, sidecarId Id, nowMs int64) bool {
+	return storageAloneStands(state, sidecarId, nowMs) && slices.ContainsFunc(state.proposalIds(), func(proposalId [sha256.Size]byte) bool {
+		return state.proposals[proposalId].open(nowMs) && storageAloneContests(state, proposalId, sidecarId)
 	})
 }
 
@@ -305,8 +324,11 @@ type StorageAloneStatus struct {
 	LapsesAt *time.Time
 	// The statement lapsed before the store was open in its days: the words file another, with a wait of its own.
 	Lapsed bool
-	// This device is admitted. While Locked, the others are still to be removed.
+	// This device is admitted. While Locked, the others are still to be removed, or NeedsNewCode says what else is left.
 	Admitted bool
+	// With Admitted: every other device is removed, and the export held a recovery open by a code of the person's, which
+	// only a new code made on this device closes (Sidecar.RotateRecovery). The lock-down ends with it.
+	NeedsNewCode bool
 }
 
 // See StorageAloneStatus. The zero status for a store with no lock-down.
@@ -323,6 +345,7 @@ func (self *StorageService) AloneStatus(ctx context.Context) (*StorageAloneStatu
 		state := log.State()
 		now := self.clock.Now()
 		if _, status.Admitted = state.standingSidecar(self.alone.alone.SidecarId, now.UnixMilli()); status.Admitted {
+			status.NeedsNewCode = storageAloneNeedsNewCode(state, self.alone.alone.SidecarId, now.UnixMilli())
 			return nil
 		}
 		for _, row := range state.PendingProposals() {

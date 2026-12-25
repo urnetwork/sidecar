@@ -13,6 +13,9 @@
 //	go on    StorageRestoreAloneGoOn with the 12 words again, since nothing of them is kept: the anchor and the keys
 //	         (RecoverWithCode), and then every device, request and Delegation the export brought is removed, which ends
 //	         the lock-down
+//	new code a recovery that the export held open by a code of the person's stays, since this device came in by one too and
+//	         its veto would be refused. StorageAloneStatus.NeedsNewCode then asks for a new code (RotateRecovery), which
+//	         closes it and ends the lock-down
 //	take over the store waits for a device that lost its keys or signed out, and serves nobody else, so the one after it on
 //	         the same disk could never be let in. The words that the record names put this one in its place: the store's
 //	         record alone changes, and this device's own statement waits out the whole window. What the other one filed or
@@ -24,6 +27,7 @@ package sidecar
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"time"
@@ -268,7 +272,8 @@ func (self *Sidecar) StorageRestoreAloneStatus(ctx context.Context) (StorageRest
 
 // Removes whoever the export brought beside this device: open requests by a code, Delegations, then every other device.
 // The person said at the restore that none of them is left. A store with no lock-down has nothing to remove, and a stop
-// between two removals leaves the rest for the next call.
+// between two removals leaves the rest for the next call. A recovery that this device can't stop stays, and with it the
+// lock-down, until the person makes a new code: StorageAloneStatus.NeedsNewCode.
 func (self *Sidecar) StorageRestoreAloneEnd(ctx context.Context, origin SidecarActOrigin, check SidecarPresenceCheck) error {
 	if err := storageMigrateConfirmed(origin); err != nil {
 		return err
@@ -296,7 +301,8 @@ func (self *Sidecar) StorageRestoreAloneEnd(ctx context.Context, origin SidecarA
 	nowMs := self.clock.Now().UnixMilli()
 	for _, row := range state.PendingProposals() {
 		window, held := state.RecoveryWindow(row.GetProposalId())
-		if !held || row.GetNotAfterMs() < nowMs || window.SidecarId != nil && *window.SidecarId == identity.SidecarId {
+		if !held || row.GetNotAfterMs() < nowMs || window.SidecarId != nil && *window.SidecarId == identity.SidecarId ||
+			storageAloneContests(state, [sha256.Size]byte(row.GetProposalId()), identity.SidecarId) {
 			continue
 		}
 		if err := self.runOneStatement(ctx, origin, check, bridge.SignedType_SIGNED_RECOVERY_VETO, &protocol.RecoveryVeto{ProposalId: row.GetProposalId()}); err != nil {

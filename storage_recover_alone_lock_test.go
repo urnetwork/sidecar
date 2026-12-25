@@ -230,8 +230,8 @@ func (self *storageRecoverLockTest) hints(t *testing.T, peer *sidecar.StoragePee
 	return <-done
 }
 
-// Lands a statement of the new device's, made at the tip, through the service's own routes.
-func (self *storageRecoverLockTest) post(t *testing.T, statement func(header *bridge.StatementHeader) []byte) {
+// A header at the log's tip.
+func (self *storageRecoverLockTest) header(t *testing.T) *bridge.StatementHeader {
 	t.Helper()
 	tip, err := self.service.ConfigSequencer().Tip(t.Context(), self.alone.store.networkId)
 	if err != nil {
@@ -239,9 +239,37 @@ func (self *storageRecoverLockTest) post(t *testing.T, statement func(header *br
 	}
 	self.alone.tip = tip
 	self.alone.store.world.SetTip(tip)
+	return self.alone.store.world.Header()
+}
+
+// Lands a statement of the new device's, made at the tip, through the service's own routes.
+func (self *storageRecoverLockTest) post(t *testing.T, statement func(header *bridge.StatementHeader) []byte) {
+	t.Helper()
+	signed := statement(self.header(t))
 	client := sidecar.NewStorageLogClient(sidecar.StorageServiceUrl, self.service.Transport(self.own()), nil)
-	if _, err := client.PostConfigDelta(t.Context(), statement(self.alone.store.world.Header())); err != nil {
+	if _, err := client.PostConfigDelta(t.Context(), signed); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The new device's removal of a lost one.
+func (self *storageRecoverLockTest) removal(t *testing.T, sidecarId sidecar.Id) func(header *bridge.StatementHeader) []byte {
+	return func(header *bridge.StatementHeader) []byte {
+		return self.device().sign(t, bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{
+			Header: header, SidecarId: sidecarId.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST,
+		})
+	}
+}
+
+// The person's new recovery code, made on the new device.
+func (self *storageRecoverLockTest) newCode(t *testing.T) func(header *bridge.StatementHeader) []byte {
+	keySha256 := sha256.Sum256([]byte("storage recovery's new code"))
+	return func(header *bridge.StatementHeader) []byte {
+		return self.device().sign(t, bridge.SignedType_SIGNED_RECOVERY_REBIND, &protocol.RecoveryRebind{
+			Header: header, MemberId: self.alone.store.world.OwnerMemberId().Bytes(), PrevSha256: self.alone.keys.KeySha256(),
+			SigningKeySha256: keySha256[:], Reason: bridge.RecoveryRebindReason_RECOVERY_REBIND_REASON_ROUTINE,
+			SealedBody: []byte("fixture recovery binding"),
+		})
 	}
 }
 
@@ -286,8 +314,9 @@ func (self *storageRecoverLockTest) status(t *testing.T) *sidecar.StorageAloneSt
 	return status
 }
 
-// From the restore over the wait and the admission to the last removal, a restart in each part: the devices the export
-// holds get nothing, and the proposal it held open admits nobody, though its window has run.
+// From the restore over the wait and the admission to the last removal and the new code, a restart in each part: the
+// devices the export holds get nothing, and the proposal it held open admits nobody, though its window has run. The new
+// code closes that one.
 func TestStorageRecoverAloneServesItsDeviceUntilNobodyElseStands(t *testing.T) {
 	test := newStorageRecoverLockTest(t)
 	window := sidecar.DefaultConfigRecoverySettings().Window
@@ -335,28 +364,16 @@ func TestStorageRecoverAloneServesItsDeviceUntilNobodyElseStands(t *testing.T) {
 	test.open(t)
 	test.servesAlone(t, "after the wait and a restart")
 
-	owner := test.alone.store.world.OwnerSidecarId()
-	removals := []func(header *bridge.StatementHeader) []byte{
-		func(header *bridge.StatementHeader) []byte {
-			return test.device().sign(t, bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{
-				Header: header, SidecarId: owner.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST,
-			})
-		},
-		func(header *bridge.StatementHeader) []byte {
-			return test.device().sign(t, bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{
-				Header: header, SidecarId: test.second.sidecarId.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST,
-			})
-		},
-		func(header *bridge.StatementHeader) []byte {
-			return test.device().sign(t, bridge.SignedType_SIGNED_RECOVERY_VETO, &protocol.RecoveryVeto{Header: header, ProposalId: test.strangerId})
-		},
+	steps := []func(header *bridge.StatementHeader) []byte{
+		test.removal(t, test.alone.store.world.OwnerSidecarId()), test.removal(t, test.second.sidecarId), test.newCode(t),
 	}
-	for i, removal := range removals {
-		if !test.status(t).Locked {
-			t.Fatalf("the lock-down ended with %d of %d removals to come", len(removals)-i, len(removals))
+	for i, step := range steps {
+		// the new code is asked for once it is all that is left
+		if status := test.status(t); !status.Locked || status.NeedsNewCode != (i == len(steps)-1) {
+			t.Fatalf("with %d of %d steps to come: %+v", len(steps)-i, len(steps), status)
 		}
-		test.servesAlone(t, "between the removals")
-		test.post(t, removal)
+		test.servesAlone(t, "between the steps")
+		test.post(t, step)
 	}
 	if status := test.status(t); status.Locked {
 		t.Fatalf("nobody else stands: %+v", status)
@@ -368,6 +385,42 @@ func TestStorageRecoverAloneServesItsDeviceUntilNobodyElseStands(t *testing.T) {
 	// the store judges a caller by its log again
 	if _, err := test.service.ClassifyCaller(test.others()["a device the log never knew"]); errors.Is(err, sidecar.ErrStoragePeerRefused) {
 		t.Fatalf("a new device's first call: %v", err)
+	}
+}
+
+// A code let the new device in, so it can't stop a recovery that the export held open by the same code: its veto is refused,
+// also with every other device removed, and the store stays locked and asks for a new code.
+func TestStorageRecoverAloneDeviceCantVetoARecoveryByTheSameCode(t *testing.T) {
+	test := newStorageRecoverLockTest(t)
+	test.restore(t)
+	test.open(t)
+	test.post(t, func(*bridge.StatementHeader) []byte {
+		signed, _ := test.alone.proposal(t)
+		return signed
+	})
+	test.clock.Advance(sidecar.DefaultConfigRecoverySettings().Window)
+	test.waitAdmitted(t)
+	refused := func(when string) {
+		t.Helper()
+		veto := test.device().sign(t, bridge.SignedType_SIGNED_RECOVERY_VETO, &protocol.RecoveryVeto{Header: test.header(t), ProposalId: test.strangerId})
+		_, err := test.service.ConfigSequencer().AppendStatement(t.Context(), test.alone.store.networkId, veto)
+		if !errors.Is(err, sidecar.ErrConfigNeedsOwner) {
+			t.Fatalf("%s: a veto by the device that the same code let in: %v", when, err)
+		}
+	}
+	refused("beside the export's devices")
+	test.post(t, test.removal(t, test.alone.store.world.OwnerSidecarId()))
+	test.post(t, test.removal(t, test.second.sidecarId))
+	refused("alone")
+	for range 2 {
+		if status := test.status(t); !status.Locked || !status.Admitted || !status.NeedsNewCode {
+			t.Fatalf("after the refused veto: %+v", status)
+		}
+		test.servesAlone(t, "after the refused veto")
+		test.open(t)
+	}
+	if test.admitted(t, test.stranger.sidecarId) {
+		t.Fatal("the proposal the export held open let its device in")
 	}
 }
 
