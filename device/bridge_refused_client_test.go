@@ -1,13 +1,17 @@
 // The clients a host tells of (bridge_refused_client.go): a contract refused because the state binds its sealed client
 // to no device names that client and its delegation's device to the callbacks, at each refusal; one whose client the
 // state gives another device, whose delegation does not verify, or that passes names none. The refusals of a client a later
-// state binds to that device leave the principal_mismatch alarm, and no others do.
+// state binds to that device leave the principal_mismatch alarm, and no others do. A link whose contract failed the
+// destination check names its target's device.
 
 package device_test
 
 import (
+	"context"
+	"crypto/ed25519"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/connect"
 
@@ -134,5 +138,82 @@ func TestARefusedClientLaterBoundLeavesThePrincipalMismatchAlarm(t *testing.T) {
 	bind(bounded, map[byte][]byte{egressTestUntagged: {strangerSeed, pastSeed}})
 	if !admits(bounded, pastSeed) || !alarmed(bounded) {
 		t.Error("a client past the count is refused once bound, or its refusal was taken for a known one's")
+	}
+}
+
+// A link whose contract carries another client key than the target's binding names, as after the target paired again,
+// names the target's device to the callbacks before it is reported down, at most once a LinkDownTimeout. A contract that
+// passes names nobody, and neither does the link of an app host, whose client key the rules pin themselves.
+func TestAFailedDestinationCheckTellsTheLinksDevice(t *testing.T) {
+	fixture := routeTestFixture()
+	// one entry with a link, so that the bridge's one link is its target's
+	fixture.Entries = fixture.Entries[:3]
+	test := newRouteTest(t, fixture, nil)
+	links := test.bridge.LinksForTest()
+	const link = device.BridgeLinkId(1)
+	// told and down are both written on the links' goroutine, told first
+	told := []connect.Id{}
+	downs := make(chan device.BridgeLinkId, 16)
+	remove := test.bridge.AddRefusedTargetCallback(func(targetSidecarId connect.Id) {
+		told = append(told, targetSidecarId)
+	})
+	links.AddDownCallback(func(link device.BridgeLinkId) {
+		downs <- link
+	})
+	test.awaitLink(routeTestTcp(routeTestSource, "100.80.1.4", 443))
+	if !links.SealForTest(link) {
+		t.Fatal("the target's link is not the bridge's first")
+	}
+	clientId, clientKey := sidecartest.BridgeFixtureClientId(4), linkTestClientKey(4).Public().(ed25519.PublicKey)
+	if allowed, _ := links.DestinationAllowedForTest(link, clientId, clientKey); !allowed {
+		t.Fatal("the target's own client was refused")
+	}
+	awaitDown := func(downs <-chan device.BridgeLinkId) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), sidecartest.Scaled(time.Minute))
+		defer cancel()
+		select {
+		case <-downs:
+		case <-ctx.Done():
+			t.Fatal("the link was not reported down")
+		}
+	}
+	refuse := func() {
+		t.Helper()
+		if allowed, built := links.DestinationAllowedForTest(link, clientId, linkTestClientKey(5).Public().(ed25519.PublicKey)); allowed || !built {
+			t.Fatalf("another client key: allowed %t, built %t", allowed, built)
+		}
+		awaitDown(downs)
+	}
+	deviceId := connect.Id(sidecartest.BridgeFixtureSidecarId(4))
+	refuse()
+	refuse()
+	if !slices.Equal(told, []connect.Id{deviceId}) {
+		t.Fatalf("told of %v after two refusals at once, want %v once", told, deviceId)
+	}
+	test.clock.Advance(device.DefaultBridgeSettings().LinkDownTimeout)
+	refuse()
+	if !slices.Equal(told, []connect.Id{deviceId, deviceId}) {
+		t.Fatalf("told of %v once the link's down time had passed, want %v twice", told, deviceId)
+	}
+	remove()
+	test.clock.Advance(device.DefaultBridgeSettings().LinkDownTimeout)
+	if refuse(); len(told) != 2 {
+		t.Fatalf("a removed callback was told: %v", told)
+	}
+
+	pinned := newLinkTest(t, nil)
+	pinnedTold := 0
+	pinned.manager.AddTargetRefusedCallback(func(device.BridgeLinkTarget) {
+		pinnedTold += 1
+	})
+	target := linkTestAppHostTarget(4)
+	pinnedLink := pinned.manager.Retain([]device.BridgeLinkTarget{target})[target][0].Link
+	pinned.open(pinnedLink)
+	if allowed, _ := pinned.manager.DestinationAllowedForTest(pinnedLink, target.ClientId, linkTestClientKey(5).Public().(ed25519.PublicKey)); allowed {
+		t.Fatal("a substituted host key was allowed")
+	}
+	if awaitDown(pinned.downs); pinnedTold != 0 {
+		t.Fatal("an app host's link asked for a binding the rules do not read")
 	}
 }

@@ -39,8 +39,9 @@
 //
 // The bindings a compile waits for are fetched on a goroutine of their own (GET /sidecar/identity), verified under the
 // identity key the config admits (VerifyBridgeBinding), kept in the cache and the component's store, and only change
-// the compile's inputs. So is the binding of a client the device role refused (bridge_refused_client.go). Community
-// paired reach answers are fetched separately and refreshed on storage changes.
+// the compile's inputs. So are the binding of a client the device role refused and the current one of a link's target
+// whose contract failed the link's destination check (bridge_refused_client.go). Community paired reach answers are
+// fetched separately and refreshed on storage changes.
 // Logs and alarms name opaque ids, never a prefix, an address or a name (I-13).
 //
 // Safe for concurrent use.
@@ -148,7 +149,7 @@ type BridgeComponentSettings struct {
 	BindingMaxCount int
 	// The longest one binding fetch runs: 30 s.
 	BindingFetchTimeout time.Duration
-	// The most clients the device role refused that wait for their lookup (bridge_refused_client.go): 64.
+	// The most clients and link targets the device role refused that wait for their lookup (bridge_refused_client.go): 64.
 	RefusedClientMaxCount int
 	// The longest an island waits for a paired device's reach answer: 10 s.
 	PairedReachTimeout time.Duration
@@ -354,7 +355,8 @@ type BridgeComponent struct {
 
 	// the device role's reach events, noted to the record (bridge_reach.go); its own lock
 	reach bridgeComponentReach
-	// the clients the device role refused, which the binding fetcher looks up (bridge_refused_client.go); its own lock
+	// the clients and the links' targets the device role refused, which the binding fetcher looks up
+	// (bridge_refused_client.go); its own lock
 	refusedClients bridgeComponentRefusedClients
 	// the share signers the newest compiled head carries, and the generations signed with (bridge_share_signer.go);
 	// its own lock
@@ -1357,7 +1359,7 @@ func (self *BridgeComponent) loadBindings(env *SidecarEnv) {
 
 // The binding fetcher: after each compile, and each BindingRefreshInterval, every binding a compile waits for and every
 // current one past its refresh, one loaded from the store included, verified and kept, a share link host's under the
-// network and key its alias pinned; that of each client the device role refused
+// network and key its alias pinned; that of each client or link target the device role refused
 // (bridge_refused_client.go); and the rows of the shares a compile waits for, and each ShareTableRefreshInterval those it
 // compiled. A change wants a compile, from the pass's reading of the clock, taken before its first fetch
 // (wantCompileAt). Off the compile's path. No pass starts once the component has closed, a wake or a timer taken as it
@@ -1427,7 +1429,7 @@ func (self *BridgeComponent) fetchBindings() {
 			changed = self.bindings.Record(binding, now) || changed
 		}
 		if api != nil {
-			refusedRead, refusedChanged := self.fetchRefusedClients(api, state, now)
+			refusedRead, refusedChanged := self.fetchRefusedClients(api, state, shareHosts, now)
 			read, changed = refusedRead || read, refusedChanged || changed
 		}
 		changed = self.bindings.Expire(now) || changed

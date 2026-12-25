@@ -15,7 +15,8 @@
 //	health   a refused contract, a failed destination check, an identity failure, no sealed session 3 s after the
 //	         first packet, or a failed build marks the link down (plan-BRIDGE-small-readings #15); the bridge takes it
 //	         out of new pairs while another advertiser is up, and a failed build is tried again only after
-//	         LinkDownTimeout, while Route answers its packets with rejects
+//	         LinkDownTimeout, while Route answers its packets with rejects. A failed destination check also tells of the
+//	         link's target, whose binding the sidecar role reads again (bridge_refused_client.go)
 //	close    on the manager's own goroutine, outside every lock, never inside a client's callback (CODESTYLE's
 //	         CloseAndWait rule): a client's callbacks only set flags and wake it
 //	share    a share link (§17.9, C18) reaches a host of another network: its target's binding must name that network
@@ -200,6 +201,10 @@ type bridgeLinkBuilt struct {
 	sealed atomic.Bool
 	// a refusal seen and not yet reported
 	refused atomic.Bool
+	// a contract failed the destination check, not yet told of
+	targetRefused atomic.Bool
+	// run's own: until when a failed destination check is not told of again
+	targetToldUntil time.Time
 	// the connect timeout was reported
 	connectTimedOut atomic.Bool
 	// the latest strict_exp a window client was signed for, unix ms, 0 for none
@@ -233,6 +238,8 @@ type BridgeLinkManager struct {
 
 	changeCallbacks *connect.CallbackList[func()]
 	downCallbacks   *connect.CallbackList[func(BridgeLinkId)]
+	// told of each target whose link's contract failed the destination check
+	targetRefusedCallbacks *connect.CallbackList[func(BridgeLinkTarget)]
 	// called after each pass of run and each build's end; nil outside tests
 	passedForTest atomic.Pointer[func()]
 
@@ -268,6 +275,8 @@ func NewBridgeLinkManager(ctx context.Context, host BridgeHost, settings *Bridge
 		changeCallbacks: connect.NewCallbackList[func()](),
 		downCallbacks:   connect.NewCallbackList[func(BridgeLinkId)](),
 		targetLinks:     map[BridgeLinkTarget]*bridgeLink{},
+
+		targetRefusedCallbacks: connect.NewCallbackList[func(BridgeLinkTarget)](),
 	}
 	links := map[BridgeLinkId]*bridgeLink{}
 	self.links.Store(&links)
@@ -338,6 +347,16 @@ func (self *BridgeLinkManager) AddDownCallback(callback func(link BridgeLinkId))
 	callbackId := self.downCallbacks.Add(callback)
 	return func() {
 		self.downCallbacks.Remove(callbackId)
+	}
+}
+
+// Calls callback with a link's target once a contract of the link failed its destination check, as the down callbacks are
+// called and before them, at most once each LinkDownTimeout for one build of the link, which is down for that long; the
+// returned function removes it. A target whose client key the rules pin themselves is not told of.
+func (self *BridgeLinkManager) AddTargetRefusedCallback(callback func(target BridgeLinkTarget)) func() {
+	callbackId := self.targetRefusedCallbacks.Add(callback)
+	return func() {
+		self.targetRefusedCallbacks.Remove(callbackId)
 	}
 }
 
@@ -542,6 +561,7 @@ func (self *BridgeLinkManager) maintain() time.Time {
 	closes := []*bridgeLinkBuilt{}
 	starts := []*bridgeLink{}
 	downs := []BridgeLinkId{}
+	refusedTargets := []BridgeLinkTarget{}
 	changed := false
 	func() {
 		self.stateLock.Lock()
@@ -573,6 +593,10 @@ func (self *BridgeLinkManager) maintain() time.Time {
 			if built := link.built.Load(); built != nil {
 				if built.refused.Swap(false) {
 					downs = append(downs, link.id)
+				}
+				if built.targetRefused.Swap(false) && !link.target.hostClientPinned() && !now.Before(built.targetToldUntil) {
+					built.targetToldUntil = now.Add(self.settings.LinkDownTimeout)
+					refusedTargets = append(refusedTargets, link.target)
 				}
 				if first := built.firstRouteNano.Load(); first != 0 && !built.sealed.Load() && !built.connectTimedOut.Load() {
 					deadline := time.Unix(0, first).Add(self.settings.LinkConnectTimeout)
@@ -697,6 +721,13 @@ func (self *BridgeLinkManager) maintain() time.Time {
 	for _, link := range starts {
 		self.builds.Add(1)
 		go self.build(link)
+	}
+	for _, target := range refusedTargets {
+		for _, callback := range self.targetRefusedCallbacks.Get() {
+			connect.HandleError(func() {
+				callback(target)
+			})
+		}
 	}
 	for _, linkId := range downs {
 		for _, callback := range self.downCallbacks.Get() {
@@ -943,11 +974,14 @@ func (self *bridgeLinkBuilt) sign(windowClientId connect.Id, windowClientPublicK
 
 // connect.ContractDestinationCheckFunction for every window client of the build: the contract's destination must be
 // the target's client, and its stored key the one the target's verified binding names. A refusal marks the link
-// down. Inline on connect's contract paths: compares, one atomic store and a wake that never blocks.
+// down and has the target's binding read again. Inline on connect's contract paths: compares, two atomic stores and a
+// wake that never blocks.
 func (self *bridgeLinkBuilt) destinationAllowed(destinationId connect.Id, destinationClientPublicKey []byte) bool {
 	if destinationId == self.link.target.ClientId && bytes.Equal(destinationClientPublicKey, self.targetClientKey) {
 		return true
 	}
+	// before refuse's own store and wake, so the pass that reports the link down tells of its target too
+	self.targetRefused.Store(true)
 	self.refuse()
 	return false
 }

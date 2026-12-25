@@ -154,6 +154,13 @@ func (self *urBridgeSink) AddRefusedClientCallback(callback sidecar.BridgeRefuse
 	})
 }
 
+// The same source: the devices the bridge's links reach whose contracts failed the links' destination check.
+func (self *urBridgeSink) AddRefusedTargetCallback(callback sidecar.BridgeRefusedTargetFunction) func() {
+	return self.bridge.AddRefusedTargetCallback(func(targetSidecarId connect.Id) {
+		callback(sidecar.Id(targetSidecarId))
+	})
+}
+
 // A device role's reach event as the root reads it. The kinds share RECORD.md section 6.2's numbers, and the root
 // refuses one that is no forward or route.
 func urBridgeReachEvent(event device.BridgeReachEvent) *sidecar.BridgeReachEvent {
