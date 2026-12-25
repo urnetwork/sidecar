@@ -76,6 +76,38 @@ func TestHarnessCrossingAheadCountsOnce(t *testing.T) {
 	}
 }
 
+// A command the kernel killed for memory is queued again as the same call, so the yes its person gave holds for that
+// attempt too, and a job, which can ask nobody, is not refused its second one.
+func TestHarnessCrossingAheadHoldsForEachAttempt(t *testing.T) {
+	const gib = int64(1) << 30
+	world, value := newHarnessWorkEventWorld(t, nil)
+	agent := value.(*harnessAgent)
+	sample := testHarnessHostSample(world.clock, Id{1})
+	sample.Available = sample.Total
+	world.harness.hosts = testHarnessHostPool(t, world.clock, &sample).hosts
+	world.harness.container, agent.profile = newTestHarnessBashContainer(), HarnessProfileEnclave
+	call := NewHarnessCall(&HarnessCallArgs{Run: agent.run, Profile: HarnessProfileEnclave, ToolCallId: "build", ToolName: harnessToolBash})
+	call.agent, call.tier = agent, HarnessToolTierWrite
+	yes := &harnessCrossingView{}
+	call.crossed = yes
+	attempts := 0
+	tool := &harnessTestTool{name: harnessToolBash, tier: HarnessToolTierWrite, execute: func(context.Context, string, []byte, func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+		attempts += 1
+		if call.crossed != yes {
+			t.Errorf("attempt %d holds the yes for %v", attempts, call.crossed)
+		}
+		// its crossing takes the yes
+		call.crossed = nil
+		if attempts == 1 {
+			call.memoryKill.set(10 * gib)
+		}
+		return &HarnessToolResult{Text: "{}", Trust: HarnessToolUntrusted}, nil
+	}}
+	if _, err := call.executeOnHost(t.Context(), tool, []byte(`{"command":"make"}`), nil); err != nil || attempts != 2 {
+		t.Fatalf("a command killed once ran %d times: %v", attempts, err)
+	}
+}
+
 // Only a private run's call that gets as far as the container is asked about before it starts.
 func TestHarnessCrossingAheadAsksForWhatRuns(t *testing.T) {
 	run, role, call := newTestHarnessCrossing(t)
