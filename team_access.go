@@ -123,10 +123,30 @@ type TeamAccess struct {
 	Admins           int `json:"admins"`
 	// Where the switch for people's own Bot sessions stands (acl_attach_switch.go).
 	OwnSessions string `json:"own_sessions"`
+	// Whether the network's own roles are turned on (the team_roles feature), and what each lets its people manage, by
+	// role id, those without rights left out (config_rights.go).
+	OwnRolesOn bool                    `json:"own_roles_on"`
+	RoleRights []*TeamAccessRoleRights `json:"role_rights"`
+	// The rights this device's person may sign for, an Admin's billing among the ones they can't alone; empty for one who
+	// is no Owner or Admin. And those nobody is left to complete a change of.
+	MayGiveRights     []string `json:"may_give_rights"`
+	RightsNotSignable []string `json:"rights_not_signable,omitempty"`
+	// Whether the network has exactly one Owner. If they lose their devices and have no recovery key, nobody can name
+	// another (config_owner.go), so a page advises a second.
+	OneOwner bool `json:"one_owner,omitempty"`
 	// The document's tests, and its other blocks that no page draws, by key (acl_policy_edit_read.go).
 	Tests []*TeamAccessTest `json:"tests,omitempty"`
 	Kept  []string          `json:"kept,omitempty"`
 	Saved *TeamAccessSaved  `json:"saved,omitempty"`
+}
+
+// What one of the network's own roles lets its people manage.
+type TeamAccessRoleRights struct {
+	RoleId    Id       `json:"role_id"`
+	Rights    []string `json:"rights"`
+	MemberIds []Id     `json:"member_ids"`
+	// The entry that gave them.
+	At uint64 `json:"at"`
 }
 
 // One role.
@@ -138,8 +158,10 @@ type TeamAccessRole struct {
 	// A built-in role's name in §7.5's table, or the group's or tag's own.
 	Name string `json:"name"`
 	// Whether a directory keeps the group: SCIM's group:<name>@<domain> (§7.6).
-	Directory bool                `json:"directory,omitempty"`
-	People    []*TeamAccessPerson `json:"people"`
+	Directory bool `json:"directory,omitempty"`
+	// The directory's group that an own role follows, empty for none.
+	DirectoryGroup string              `json:"directory_group,omitempty"`
+	People         []*TeamAccessPerson `json:"people"`
 	// Its people's standing devices, or the standing devices that carry the tag, in id order.
 	DeviceIds []Id `json:"device_ids"`
 	// The selectors a tag's tagOwners entry names, which may apply it.
@@ -162,6 +184,12 @@ type TeamAccessPerson struct {
 	Member bool `json:"member"`
 	// Whether the rows in force hold them in the role: false for one a group lists who joined after the newest base.
 	InForce bool `json:"in_force"`
+	// Every address the policy names this member by, where it is more than one.
+	Addresses []string `json:"addresses,omitempty"`
+	// What they may manage, their built-in role's rights and those the network's own roles give them, and the latter
+	// alone (config_rights.go).
+	Rights      []string `json:"rights,omitempty"`
+	GivenRights []string `json:"given_rights,omitempty"`
 }
 
 // One rule of the document.
@@ -207,6 +235,10 @@ type TeamAccessDevice struct {
 	// Its address in the block, empty for none or one this device cannot read.
 	Address string `json:"address,omitempty"`
 	State   string `json:"state,omitempty"`
+	// Whose device let it in, nil for one a recovery key or an auth key did; and whether its person agreed to it: a device
+	// that others let in under somebody's name isn't theirs until one of their own confirms it.
+	LetInBy *Id  `json:"let_in_by,omitempty"`
+	Agreed  bool `json:"agreed,omitempty"`
 }
 
 // The network's IPv4 block (§17.4).
@@ -382,7 +414,12 @@ func (self *TeamAccessView) openBuiltInRoles(memberDevices map[Id][]Id) {
 		role := &TeamAccessRole{Key: TeamAccessRoleBuiltIn + ":" + builtIn.name, Kind: TeamAccessRoleBuiltIn, Name: builtIn.name}
 		for _, memberId := range state.MemberIds() {
 			if state.Member(memberId).GetRole() == builtIn.role {
-				role.People = append(role.People, &TeamAccessPerson{MemberId: &memberId, Email: emails[memberId], Member: true, InForce: true})
+				person := &TeamAccessPerson{MemberId: &memberId, Email: emails[memberId], Member: true, InForce: true,
+					Rights: state.Rights(memberId).Names(), GivenRights: state.GivenRights(memberId).Names()}
+				if addresses := self.memberAddresses(memberId); 1 < len(addresses) {
+					person.Addresses = addresses
+				}
+				role.People = append(role.People, person)
 			}
 		}
 		self.addRole(role, memberDevices)
@@ -534,6 +571,7 @@ func (self *TeamAccessView) Access() *TeamAccess {
 		HasDocument: self.acl.HasDocument(), Saved: teamAccessSaved(state), Roles: self.roles, Rules: self.rules, Devices: self.devices(plan), Proposals: self.proposals(),
 	}
 	access.SignaturesNeeded, access.Admins = state.Threshold()
+	self.rights(access)
 	document := self.compiler.policy
 	if !access.HasDocument {
 		document = nil
@@ -545,6 +583,39 @@ func (self *TeamAccessView) Access() *TeamAccess {
 			HostCount: bridgeLowerHostCount, Taken: plan.ledger.LowerTakenCount()}
 	}
 	return access
+}
+
+// The rights the network's own roles give, and who may give them.
+func (self *TeamAccessView) rights(access *TeamAccess) {
+	state := self.source.State
+	access.OwnRolesOn = state.AuthFeatureOn(AuthFeatureTeamRoles)
+	access.RoleRights, access.MayGiveRights = []*TeamAccessRoleRights{}, []string{}
+	for _, row := range state.RoleRights() {
+		if row.GetRights() == 0 {
+			continue
+		}
+		role := &TeamAccessRoleRights{RoleId: configIdOrZero(row.GetRoleId()), Rights: MemberRights(row.GetRights()).Names(), At: row.GetAt()}
+		for _, memberBytes := range row.GetMemberIds() {
+			role.MemberIds = append(role.MemberIds, configIdOrZero(memberBytes))
+		}
+		access.RoleRights = append(access.RoleRights, role)
+	}
+	owners := 0
+	for _, member := range state.members {
+		if member.GetRole() == bridge.MemberRole_MEMBER_ROLE_OWNER {
+			owners += 1
+		}
+	}
+	access.OneOwner = owners == 1
+	timeMs := max(state.TimeMs(), self.nowMs)
+	memberId, untagged := configRowMember(state.SidecarRow(self.source.SidecarId))
+	if role := state.Member(memberId).GetRole(); untagged && configAdminSignerRole(role) {
+		// an Admin may begin a change of billing, which an Owner completes
+		access.MayGiveRights = MemberRightsKnown.Names()
+	}
+	if !state.ownerLeft(nil, timeMs) {
+		access.RightsNotSignable = MemberRightBilling.Names()
+	}
 }
 
 // The block with its addresses, nil where the head holds none or this device cannot open the ledger.
@@ -590,6 +661,7 @@ func (self *TeamAccessView) devices(plan *BridgeAddressPlan) []*TeamAccessDevice
 				continue
 			}
 			device.MemberId = &memberId
+			device.LetInBy, device.Agreed = configIdOrNil(row.GetSponsor()), self.acl.ConsentedFor(sidecarId, memberId)
 		}
 		for _, tagBytes := range row.GetTagIds() {
 			if key := self.tagKey(tagBytes); key != "" {
