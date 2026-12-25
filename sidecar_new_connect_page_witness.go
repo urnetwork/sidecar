@@ -306,6 +306,7 @@ func (self *joinedStoreHeadCheckAuth) AuthProof(after uint64) ([][]byte, error) 
 
 var (
 	_ HeadCheckAuthSource  = (*pageWitnessSources)(nil)
+	_ HeadCheckVetoOrigins = (*pageWitnessSources)(nil)
 	_ HeadCheckGenSource   = (*pageWitnessSources)(nil)
 	_ HeadCheckGroupSource = (*pageWitnessSources)(nil)
 	_ HeadCheckRefSource   = (*pageWitnessSources)(nil)
@@ -346,6 +347,14 @@ func (self *pageWitnessSources) Vetoes() [][]byte {
 		return auth.Vetoes()
 	}
 	return nil
+}
+
+// See HeadCheckVetoOrigins.
+func (self *pageWitnessSources) VetoOrigins() (own [][]byte, peers [][]byte) {
+	if auth := self.auth(); auth != nil {
+		return headCheckVetoOrigins(auth)
+	}
+	return nil, nil
 }
 
 // See HeadCheckAuthSource.

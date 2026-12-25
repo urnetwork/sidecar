@@ -612,6 +612,9 @@ func TestOneDevicesVetoesCrowdOutNoOthers(t *testing.T) {
 	if vetoes := client.Vetoes(); len(vetoes) != 3 || !bytes.Equal(vetoes[1], flooding) {
 		t.Fatalf("%d vetoes for the peers, the device's own not first", len(vetoes))
 	}
+	if own, peers := client.VetoOrigins(); len(own) != 1 || len(peers) != 2 || !bytes.Equal(peers[0], flooding) {
+		t.Fatalf("%d vetoes of its own and %d of its peers', want 1 and 2", len(own), len(peers))
+	}
 	before := net.n
 	world.takesEffect()
 	world.refuses(client, before)
