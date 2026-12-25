@@ -242,10 +242,13 @@ func (self *storageComponent) holdsStores() bool {
 
 // What keeps this device's stores, nil on a host that holds none.
 func (self *storageComponent) keeper() StorageKeeper {
-	if self.hostKeeper != nil {
+	switch {
+	case self.hostKeeper != nil:
 		return self.hostKeeper
+	case self.engines == nil || storageLocalKeeperOf == nil:
+		return nil
 	}
-	return newStorageLocalKeeper(self.sidecar, self.engines, self.fs)
+	return storageLocalKeeperOf(self.sidecar, self.engines, self.fs)
 }
 
 // Ends island pairing's engine with the island it pairs to. A host with no engines held no island, and leaves the

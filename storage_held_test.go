@@ -10,6 +10,11 @@ import (
 	"testing"
 )
 
+// This package's tests hold stores with engines of their own.
+func init() {
+	LinkStorageService()
+}
+
 // Runs restore over the closed store's own backend.
 func (self *storageComponent) restoreAlone(ctx context.Context, networkId Id, restore func(backend *StorageBackend) error) error {
 	return self.withAloneDisk(ctx, networkId, func(disk StorageAloneDisk) error {

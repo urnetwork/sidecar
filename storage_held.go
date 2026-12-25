@@ -5,13 +5,10 @@
 // (StorageAloneDisk) and of an export (StorageAloneOffer). Everything behind it is keyless (I-1): an export's manifest is
 // signed on this side, and of a recovery code's 12 words only the hash of the key that they derive crosses.
 //
-// It is there for ur.io's page, whose program is too large with the store in it. Behind the seam are the engines, the
-// store's log, and an export's write, check and restore. The rest of the Sidecar names nothing of them, so the linker drops
-// them where the host sets no engines:
-//
-//	storage_held_local.go  every other host, and the page's program that has the store: StorageService and its backend
-//	storage_held_none.go   the page's program without it: only what the host itself sets keeps a store
-//	                       (SidecarConnectSettings.StorageKeeper)
+// It is there for ur.io's page, whose program is too large with the store in it. Behind the seam (storage_held_local.go) are
+// the engines, the store's log, and an export's write, check and restore. The rest of the Sidecar names nothing of them, so
+// the linker drops them from a program that doesn't import storageengines, whose import links them (LinkStorageService).
+// Such a program keeps a store only by what its host sets (SidecarConnectSettings.StorageKeeper).
 
 package sidecar
 
@@ -161,6 +158,10 @@ type StorageAloneExport struct {
 	ByteCount int64
 	Summary   *StorageImportAloneSummary
 }
+
+// What keeps the stores of a host that sets StorageEngines, nil in a program that links no storage service
+// (LinkStorageService).
+var storageLocalKeeperOf func(sidecar *Sidecar, engines SidecarStorageEngines, storageFs StorageFs) StorageKeeper
 
 // This Sidecar, as its stores ask it.
 type storageHeldHost struct {

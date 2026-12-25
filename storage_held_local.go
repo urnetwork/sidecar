@@ -1,7 +1,7 @@
-//go:build !sidecar_http && !ios_extension && (!sidecar_page || sidecar_store)
+//go:build !sidecar_http && !ios_extension
 
 // The stores that this program keeps itself, with the host's engines (storage_held.go): StorageService for an open one, its
-// backend for a closed one's disk, and StorageImportOffer for an export.
+// backend for a closed one's disk, and StorageImportOffer for an export. Only LinkStorageService names any of it.
 
 package sidecar
 
@@ -23,6 +23,12 @@ var (
 	_ StorageAloneOffer    = (*StorageImportOffer)(nil)
 )
 
+// Lets this program keep the stores of a host that sets StorageEngines, and so links the storage service with all it needs.
+// Package storageengines calls it: a program with no engines carries none of it.
+func LinkStorageService() {
+	storageLocalKeeperOf = newStorageLocalKeeper
+}
+
 // See the file header.
 type storageLocalKeeper struct {
 	// the Sidecar's, which ends its stores' wakes
@@ -35,11 +41,8 @@ type storageLocalKeeper struct {
 	log            Logger
 }
 
-// sidecar's stores, kept with the host's engines on storageFs, or on this system's disk for nil. Nil without engines.
+// sidecar's stores, kept with the host's engines on storageFs, or on this system's disk for nil.
 func newStorageLocalKeeper(sidecar *Sidecar, engines SidecarStorageEngines, storageFs StorageFs) StorageKeeper {
-	if engines == nil {
-		return nil
-	}
 	keeper := &storageLocalKeeper{ctx: sidecar.ctx, engines: engines, fs: storageFs, clock: sidecar.clock, log: sidecar.log}
 	if keeper.ctx == nil {
 		keeper.ctx = context.Background()
