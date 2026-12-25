@@ -4846,6 +4846,11 @@ type SidecarStorageState struct { // where a network's content lives, as this de
 	                       // status, never the migration bar
 	Left            int    // changes made for a store that left this device, which its own island cannot take
 	                       // (§11.13.1's left row): they stay here, listed and exported by 5.8's storage.left
+	Refused         int    // queued files and deposits that ended refused in the last 7 days with no caller to hear of
+	                       // it: this device sends none of them again
+	RefusedRepo     string // the newest's repo by the name it has here, its path, "" for a deposit, and its code
+	RefusedPath     string
+	RefusedCode     string
 	MovingRepo      string // a repo whose branches come over from a store that left this device, which its file
 	                       // changes wait for (§11.13.1's left row); "": none
 	MovingWait      string // moving, or why the last try did not bring them: slow, disk_full, again
@@ -14277,7 +14282,9 @@ send      for internet delivery alone, a desktop queues its sent copy, o/ entry 
           QD-1897). For any same-network deposit require the copy at the holder first (§15.10, QD-2010).
 status    a quiet sync status counts the queue, "N changes waiting for <holder name>", in the apps, `ur storage
           status` and §18's Storage().Status (its queued count and whether the holder is reachable); it is never the
-          migration bar, which shows only for 11.13.1's migrations
+          migration bar, which shows only for 11.13.1's migrations. A queued file or deposit that ends refused with no
+          caller waiting for it is told by `ur status` and `ur storage status` for 7 days: how many, the newest by name
+          with its code, and whether to make it again or, for a deposit nobody answered for, to ask first
 ```
 
 ### 11.12 Repos: kinds, naming, grants, deposits, lifecycle, export
@@ -25123,6 +25130,11 @@ type SidecarStorageStatus struct { // json in the C ABI and js; §5.4's SidecarS
 	QueuedByteCount    int64
 	LeftCount          int32  // changes made for a store that left this device, which the storage it uses now
 	                          // does not hold; ExportLeft writes them out
+	RefusedCount       int32  // §5.4's Refused: queued files and messages that ended refused in the last 7 days with
+	                          // nobody waiting for the answer; the newest's repo, path ("": a message) and code follow
+	RefusedRepo        string
+	RefusedPath        string
+	RefusedCode        string
 	MigrationPending   bool   // the bar: local content outside the network's current store that this device holds,
 	                          // or whose holder it drives
 	MigrationCount     int32
