@@ -292,6 +292,27 @@ func (self *SidecarRecord) Writer() RecordWriter {
 	return self.writer
 }
 
+// Nil once a capture goes into its author's vault at once, and else why it waits in the spool first: no vault takes it
+// yet, which RecordVaultWaitingReason names where it passes by itself, or older captures wait there and couldn't seal
+// just now.
+func (self *SidecarRecord) VaultReady() error {
+	writer := self.writer
+	auth := writer.auth()
+	vault, err := recordVaultRoute(auth, writer.sidecarId)
+	if err != nil {
+		return err
+	}
+	if !vault.deposit {
+		if err := writer.vaultFinished(auth, vault); err != nil {
+			return err
+		}
+	}
+	if writer.backlogged() && !writer.drainDue() {
+		return fmt.Errorf("%w: older captures wait in the spool", ErrRecordVaultNotReady)
+	}
+	return nil
+}
+
 // The record's reader (RECORD-M3-03).
 func (self *SidecarRecord) Reader() *RecordReader {
 	return self.reader
@@ -1014,15 +1035,23 @@ func (self *recordWriter) routesOf(draft *recordSpoolDraft) (*recordRoutes, erro
 	if err != nil || routes.vault == nil || routes.vault.deposit {
 		return routes, err
 	}
+	if err := self.vaultFinished(auth, routes.vault); err != nil {
+		return nil, err
+	}
+	return routes, nil
+}
+
+// Nil unless vault, its author's under auth, may still be put away for one nobody finished (record_vault_unfinished.go).
+func (self *recordWriter) vaultFinished(auth RecordAuthView, vault *recordRoute) error {
 	unfinished := func() func(auth RecordAuthView, logId Id) bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		return self.vaultUnfinished
 	}()
-	if unfinished != nil && unfinished(auth, routes.vault.logId) {
-		return nil, fmt.Errorf("%w: %w: the author's vault is not finished", ErrRecordVaultNotReady, errRecordUnrouted)
+	if unfinished != nil && unfinished(auth, vault.logId) {
+		return fmt.Errorf("%w: %w: the author's vault is not finished", ErrRecordVaultNotReady, errRecordUnrouted)
 	}
-	return routes, nil
+	return nil
 }
 
 // The routes of a spooled draft under auth: its named log's, or its kind's (record_team.go).

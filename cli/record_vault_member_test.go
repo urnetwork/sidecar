@@ -318,6 +318,15 @@ func (self *testUrFollowWorld) awaitVault(engines *enginenet.Engines, devices ..
 		active, err := evs.Repo(vaultId).Activated(self.ctx)
 		return active, fmt.Sprint(err)
 	})
+	// the maker hears that from evs too, a look later, and what it writes before then waits in its spool
+	record, err := maker.Record()
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	member.await("the vault takes the maker's own captures", func() (bool, string) {
+		err := record.VaultReady()
+		return err == nil, fmt.Sprint(err)
+	})
 	// no hint reaches the devices of this world, by which the maker would hear that another waits for the key
 	for _, running := range devices {
 		if running != maker {
