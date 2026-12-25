@@ -4899,7 +4899,8 @@ A person reaches any of their devices by a stable private address and name, from
 - The path is end to end: relays carry sealed frames, and a direct path, where the network runs one, costs no transfer
   balance.
 
-**Also:** The phone changes network mid-download. The laptop has another VPN. Two devices claim one address.
+**Also:** The phone changes network mid-download. The laptop has another VPN. Two devices claim one address. The laptop is
+removed and pairs again: the phone and the server reach it at its new client, with nothing for Dana to restart.
 
 *Uses* sdk: `SetForwardingDevice`, `Listeners`; CLI: `ur tun`, `ur tun ip`, `ur bridge block`; MCP: `bridge_list`;
 services: connect, api, evs, sockets.
