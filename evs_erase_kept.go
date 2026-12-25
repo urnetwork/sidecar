@@ -6,9 +6,9 @@
 //
 //	keep     erasures/<repo_id>/<version>, one file an ERASE, once it committed here (EvsRepo.Erase, the record's
 //	         writer) or a read of the repo's erasure ref verified it (EvsRepo.ReadErasures)
-//	due      as an import lowers the repo's pins (evs_imported.go), and before any falls, each ERASE past the version of
-//	         the erasure ref the export held moves to erasures-due/<repo_id>/. A repo the import holds no erasure ref of
-//	         has all of them due
+//	due      as an import is settled (evs_imported.go), and before any pin falls, each ERASE past the version of the
+//	         erasure ref the export held moves to erasures-due/<repo_id>/. A repo the import holds no erasure ref of has
+//	         all of them due. An ERASE raises no pin before a read of its ref, so one may be due where no pin falls
 //	again    then StorageImportResidual.Reapply sends them to the store in use, oldest first, before the read that met
 //	         the import returns; each is destroyed again, or found gone. What fails, for a holder that is away, is tried
 //	         again at a read of the repo ImportedAgainInterval later, until all went. A device that is no repo admin
@@ -184,8 +184,8 @@ func reapplyEvsErasures(ctx context.Context, client *EvsClient, repoId Id) {
 	due := func() *evsDueErasures {
 		pins.stateLock.Lock()
 		defer pins.stateLock.Unlock()
-		lost := slices.ContainsFunc(pins.repoIdImports[repoId], func(taken *EvsImportTaken) bool { return 0 < len(taken.Losses) })
-		if !lost || slices.ContainsFunc(pins.repoIdImports[repoId], func(taken *EvsImportTaken) bool { return !taken.Settled }) {
+		imports := pins.repoIdImports[repoId]
+		if len(imports) == 0 || slices.ContainsFunc(imports, func(taken *EvsImportTaken) bool { return !taken.Settled }) {
 			return nil
 		}
 		due := pins.repoIdDueErasures[repoId]

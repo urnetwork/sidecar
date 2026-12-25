@@ -100,12 +100,43 @@ func TestEvsErasuresKeptGoWithTheRepo(t *testing.T) {
 	}
 }
 
+// An ERASE this device committed raises no pin before a read of its ref, so an export taken just before it leaves every
+// pin where it stood: the ERASE goes to the store in use again all the same, once, and nothing reads as lost.
+func TestEvsImportSendsAnErasureNoPinTellsOf(t *testing.T) {
+	check := newEvsImportedTestCase(t)
+	world := check.world
+	check.export = world.snapshot()
+	check.version, check.chain = world.head()
+	device := evsTestReaderThrough(t, world, check.site, newEvsTestStore(t), newEvsTestWriteGkm(), check.admin.sidecarId)
+	device.client.args.Sign = check.admin.sign
+	if _, _, err := evsTestRead(t, device, world, "a.txt"); err != nil {
+		t.Fatal(err)
+	}
+	erased := &EvsErasedKey{SlotId: evsTestId("slot"), KeyIndex: 1}
+	device.client.Repo(world.repoId).holdErasures(&EvsErasure{
+		Version: 1, ErasureId: evsTestId("erasure"), Keys: []*EvsErasedKey{erased}, Complete: true,
+	})
+	check.bringBack(t, check.admin)
+	for range 2 {
+		if _, _, err := evsTestRead(t, device, world, "a.txt"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if erases := check.site.erases(); len(erases) != 1 || len(erases[0]) != 1 || *erases[0][0] != *erased {
+		t.Errorf("the erasures sent again: %+v", erases)
+	}
+	imports, err := device.client.pins.Imports(world.repoId)
+	if err != nil || len(imports) != 1 || !imports[0].Settled || len(imports[0].Losses) != 0 {
+		t.Errorf("what is held of the import: %+v %v", imports, err)
+	}
+}
+
 // A store's import is settled repo by repo while reads of its other repos send theirs again.
 func TestEvsErasuresComeDueWhileAnotherReposAreSent(t *testing.T) {
 	check := newEvsImportedTestCase(t)
 	client := check.device(t, newEvsTestStore(t)).client
 	settled, sent := evsTestId("a repo being settled"), evsTestId("a repo being read")
-	if err := client.pins.keepImport(sent, &EvsImportTaken{MigrationId: evsTestId("migration"), At: check.at, Settled: true, Losses: []*EvsImportLoss{{RefId: evsTestId("ref")}}}); err != nil {
+	if err := client.pins.keepImport(sent, &EvsImportTaken{MigrationId: evsTestId("migration"), At: check.at, Settled: true}); err != nil {
 		t.Fatal(err)
 	}
 	const roundCount = 2000
