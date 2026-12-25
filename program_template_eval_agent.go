@@ -171,9 +171,15 @@ func (self *programTemplateEvalAgents) child(ctx context.Context, spec *HarnessA
 	start.taintReasons = []RunTaintReason{harnessContainerTaint, RunTaintUntrustedData}
 	start.link = &HarnessPiLink{To: "parent", AgentId: writer.id, RunId: writer.run.Id(), Place: HarnessLaunchWhereLocal, NodeId: leaf}
 	for count := 1; ; count += 1 {
-		// a store that is behind for a moment ends no evaluation of hours
 		agent, err := self.harness.startAgent(ctx, spec, start)
-		if !errors.Is(err, ErrSessionClaimUnavailable) || self.settings.templateEval().RunStartMaxCount <= count || ctx.Err() != nil {
+		if err != nil && ctx.Err() != nil {
+			// a claim that was stopped says only that the store gave no answer
+			return nil, context.Cause(ctx)
+		}
+		// a store that is behind for a moment ends no evaluation of hours, nor does a read that the batch's other agents
+		// overtook as they claimed their sessions and wrote their cards
+		again := errors.Is(err, ErrSessionClaimUnavailable) || evsReadOvertaken(err)
+		if !again || self.settings.templateEval().RunStartMaxCount <= count {
 			return agent, err
 		}
 	}

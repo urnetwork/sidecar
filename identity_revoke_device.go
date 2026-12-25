@@ -667,7 +667,9 @@ func (self *Sidecar) PreviewApprovalRevoke(approvalId Id) (*DeviceRevokePlan, er
 	}
 	derivation.cloudScope = cloudScope
 	self.keepRevokePreview(derivation)
-	return self.previewCloudRevoke(self.ctx, derivation), nil
+	plan := self.previewCloudRevoke(self.ctx, derivation)
+	plan.Items = append(plan.Items, self.previewInboxKeys(self.ctx, plan)...)
+	return plan, nil
 }
 
 // The plan of an alarm item's revoke answer: compromise, from the position the alarm fixed.

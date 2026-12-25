@@ -456,6 +456,14 @@ func (self *storageComponent) followerStanding() {
 	}
 }
 
+var _ SidecarClockComponent = (*storageComponent)(nil)
+
+// Reads the wall clock again after a sleep or a clock step (SidecarClockComponent; core_clock_check.go): the pairing
+// window the device slept past ends now, and its island is listed no longer.
+func (self *storageComponent) CheckClock() {
+	self.sidecar.checkIslandPairingClock()
+}
+
 // Sets D-PROTO-25's restricted sessions by the mode: on for Community's island and network modes, off for hosted,
 // which every unknown mode reads as (StorageMode). Nothing where the Sidecar has no switch.
 func (self *storageComponent) applyRestrictedSessions() {

@@ -283,6 +283,7 @@ func newWakeWorld(ctx context.Context) (*wakeWorld, error) {
 	if world.approverPhone, err = world.device("approver A's phone", approverMember); err != nil {
 		return nil, err
 	}
+	world.directoryFixture.Sidecars[world.approver.sidecarId].ConfigWriter = true
 	world.directoryFixture.Repos[directoryId] = &sidecartest.FakeDirectoryRepo{
 		Kind:   protocol.RepoKind_REPO_KIND_DIRECTORY,
 		Admins: []sidecartest.FakeDirectoryRepoAdmin{{SidecarId: world.approver.sidecarId, At: 1}},

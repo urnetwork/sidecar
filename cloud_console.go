@@ -112,3 +112,11 @@ func cloudConsoleAfterBoot(output []byte, sidecarId Id) []byte {
 	}
 	return output[end:]
 }
+
+// Whether an enclave's VM booted again since the boot sidecarId enrolled in: each boot writes its evidence before it
+// enrolls, so evidence past that boot's record is a later boot's, whose own record is missing where it had nothing left
+// to enroll with. A console the cloud cleared or cut holds a boot's evidence only beside the record after it.
+func cloudEnclaveBootedAfter(output []byte, sidecarId Id) bool {
+	later := lastCloudEnclaveEvidence(cloudConsoleAfterBoot(output, sidecarId))
+	return bytes.HasPrefix(later, []byte(cloudEnclaveEvidencePrefix+" 1/"))
+}

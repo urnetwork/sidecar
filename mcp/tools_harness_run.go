@@ -447,7 +447,10 @@ func (self *mcpHarnessRun) wait(ctx context.Context, timeout time.Duration) (*mc
 	if progress.State == sidecar.HarnessSubagentDone || progress.State == sidecar.HarnessSubagentStopped {
 		self.runs.finish(self)
 	}
-	return &mcpHarnessRunWaitOut{HarnessSubagentProgress: progress}, nil
+	// one field says why, whichever harness ran the task
+	out := &mcpHarnessRunWaitOut{HarnessSubagentProgress: progress, Reason: progress.Failure}
+	progress.Failure = ""
+	return out, nil
 }
 
 func (self *mcpHarnessRun) steer(ctx context.Context, call *McpCall, text string, followUp bool) (string, error) {
