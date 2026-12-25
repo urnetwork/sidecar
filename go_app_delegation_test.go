@@ -57,16 +57,20 @@ func TestGoAppDelegationAdmitsARun(t *testing.T) {
 		t.Errorf("the tag was granted %v", granted)
 	}
 
-	run := net.device("a run", Id{})
-	identity := &SidecarIdentity{NetworkId: net.networkId, SidecarId: run.sidecarId, IdentityPublicKey: testConfigIdentityKey(run)}
 	end := net.timeMs + testGoAppDay
-	admission, err := held.admit(net.log.State(), identity, end, net.timeMs+60*60*1000)
-	if err != nil {
-		t.Fatal(err)
+	start := func(name string) testConfigDevice {
+		run := net.device(name, Id{})
+		identity := &SidecarIdentity{NetworkId: net.networkId, SidecarId: run.sidecarId, IdentityPublicKey: testConfigIdentityKey(run)}
+		admission, err := held.admit(net.log.State(), identity, end, net.timeMs+60*60*1000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if verdict := net.push(net.makeEntry(bridge.AuthEntryKindStatement, admission)); !verdict.Accepted() {
+			t.Fatalf("the log refused %s: %v", name, verdict.Refusal)
+		}
+		return run
 	}
-	if verdict := net.push(net.makeEntry(bridge.AuthEntryKindStatement, admission)); !verdict.Accepted() {
-		t.Fatalf("the log refused the run: %v", verdict.Refusal)
-	}
+	run := start("a run")
 	if row := net.log.State().SidecarRow(run.sidecarId); !row.GetEphemeral() || row.GetNotAfter() != end || !net.log.State().GoAppAdmitted(run.sidecarId) {
 		t.Errorf("the run's row: %v", row)
 	}
@@ -79,7 +83,13 @@ func TestGoAppDelegationAdmitsARun(t *testing.T) {
 
 	allowed := map[Id]bool{repoId: true}
 	stands := func(held *goAppDelegation, deviceId Id, access map[Id]bool, now time.Time) bool {
-		return held.stands(net.log.State(), deviceId, access, now)
+		return held.stands(net.log.State(), deviceId, held.AppKey, access, now)
+	}
+	// a run that leaves ends its own sidecar, and the file's Delegation serves the next one with the key that it has
+	left := start("a run that left")
+	net.mustPost(left, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(left, goAppLeaveReason))
+	if net.goAppRights(left, repoId) != 0 || net.log.State().SidecarRow(left.sidecarId).GetRevokedAt() == 0 || net.log.State().Delegation(held.Id).GetKeyDroppedAt() != 0 {
+		t.Error("a run that left stands, or took the Delegation's key with it")
 	}
 	for name, one := range map[string]struct {
 		got  bool
@@ -91,6 +101,7 @@ func TestGoAppDelegationAdmitsARun(t *testing.T) {
 		"allowed elsewhere":  {stands(held, net.owner.sidecarId, map[Id]bool{otherId: true}, now()), false},
 		"on another device":  {stands(held, laptop.sidecarId, allowed, now()), false},
 		"shortly before end": {stands(held, net.owner.sidecarId, allowed, time.UnixMilli(held.EndMillis-1000)), false},
+		"for another Go app": {held.stands(net.log.State(), net.owner.sidecarId, "another", allowed, now()), false},
 		"without its keys":   {stands(&goAppDelegation{Id: held.Id, TagId: held.TagId}, net.owner.sidecarId, allowed, now()), false},
 	} {
 		if one.got != one.want {

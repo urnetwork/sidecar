@@ -45,6 +45,9 @@ const (
 	goAppKeyTryCount = 5
 	// api learns that it is a Go app and never which
 	goAppClientDescription = "Go app"
+	// how a run's sidecar ends, as api's tick would end it. As lost or removed it would drop its Delegation's reader key
+	// (configApplySidecarRevoke), so each stop would cost the file its Delegation and the repos a new key
+	goAppLeaveReason = bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REAPED
 )
 
 var (
@@ -566,7 +569,7 @@ func (self *goAppSidecarMember) revoke(ctx context.Context) error {
 	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.SidecarRevoke{
 		Header: &bridge.StatementHeader{NetworkId: self.identity.NetworkId.Bytes(), At: state.Pin(), Nonce: nonce,
 			NotAfterMs: self.network.sidecar.statementNotAfterMs()},
-		SidecarId: self.identity.SidecarId.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED,
+		SidecarId: self.identity.SidecarId.Bytes(), Reason: goAppLeaveReason,
 	})
 	if err != nil {
 		return err

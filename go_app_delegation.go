@@ -156,11 +156,11 @@ func (self *goAppDelegation) erase() {
 	self.SigningSeed, self.ReaderSeed = nil, nil
 }
 
-// Whether a run may still begin on it: it stands in the log, signed by this device, for a while yet, and its tag may do
-// nothing that access doesn't say.
-func (self *goAppDelegation) stands(state *ConfigState, deviceId Id, access map[Id]bool, now time.Time) bool {
+// Whether a run of appKey may still begin on it: it was made for that Go app and not for another one built of the same
+// bytes, it stands in the log, signed by this device, for a while yet, and its tag may do nothing that access doesn't say.
+func (self *goAppDelegation) stands(state *ConfigState, deviceId Id, appKey string, access map[Id]bool, now time.Time) bool {
 	row := state.Delegation(self.Id)
-	if len(self.SigningSeed) == 0 || len(self.ReaderSeed) == 0 || row == nil || row.GetEndedAt() != 0 || row.GetKeyDroppedAt() != 0 ||
+	if self.AppKey != appKey || len(self.SigningSeed) == 0 || len(self.ReaderSeed) == 0 || row == nil || row.GetEndedAt() != 0 || row.GetKeyDroppedAt() != 0 ||
 		row.GetMaxAdmits() <= row.GetAdmissions() || row.GetNotAfter() <= now.Add(goAppDelegationRest).UnixMilli() {
 		return false
 	}
@@ -216,7 +216,7 @@ func (self *goAppDelegations) ensure(ctx context.Context, args *goAppJoinArgs) (
 		}
 		state = client.VerifiedState()
 	}
-	if held != nil && !held.stands(state, identity.SidecarId, access, now) {
+	if held != nil && !held.stands(state, identity.SidecarId, args.appKey, access, now) {
 		if err := self.end(ctx, client, identity, secrets, held); err != nil {
 			return nil, err
 		}
