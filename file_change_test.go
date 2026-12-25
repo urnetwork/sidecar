@@ -207,7 +207,7 @@ func TestFileCardsAtEachLetter(t *testing.T) {
 	core, _, _ := testFileEditorHost(t)
 	allowed := map[string]bool{"": true, "plans/roof.md": true, "plans/rooms.md": true}
 	repo := &FileFindRepo{Remote: EvsRepoRemote{Url: "ur://acme/shared"}, Allow: func(name string) bool { return allowed[name] }}
-	gone := testFileMailCandidate("notes/roofs-gone.md", 1)
+	gone := testFileMailCandidate("notes/roofs-gone.txt", 1)
 	gone.scope = fileScope{where: 3, deviceId: core.Identity().SidecarId}
 	candidates := []*fileCandidate{gone}
 	for _, name := range []string{"plans/roof.md", "plans/rooms.md"} {
@@ -235,11 +235,11 @@ func TestFileCardsAtEachLetter(t *testing.T) {
 		slices.Sort(paths)
 		return paths
 	}
-	if got := typed("roo"); !slices.Equal(got, []string{"notes/roofs-gone.md", "ur://acme/shared/plans/roof.md", "ur://acme/shared/plans/rooms.md"}) {
+	if got := typed("roo"); !slices.Equal(got, []string{"notes/roofs-gone.txt", "ur://acme/shared/plans/roof.md", "ur://acme/shared/plans/rooms.md"}) {
 		t.Errorf("three letters: %v", got)
 	}
 	allowed["plans/roof.md"] = false
-	if got := typed("roof"); !slices.Equal(got, []string{"notes/roofs-gone.md"}) {
+	if got := typed("roof"); !slices.Equal(got, []string{"notes/roofs-gone.txt"}) {
 		t.Errorf("a file that was taken away between two letters: %v", got)
 	}
 	allowed[""] = false
@@ -247,7 +247,7 @@ func TestFileCardsAtEachLetter(t *testing.T) {
 		t.Errorf("a repo that was taken away: %v", got)
 	}
 	// typing opens nothing
-	if _, err := core.FileOpen(t.Context(), FileOpenArgs{Path: "notes/roofs-gone.md", Typing: true}); err == nil {
+	if _, err := core.FileOpen(t.Context(), FileOpenArgs{Path: "notes/roofs-gone.txt", Typing: true}); err == nil {
 		t.Error("a file opened while its name was typed")
 	}
 }
