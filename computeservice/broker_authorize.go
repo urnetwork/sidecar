@@ -668,6 +668,10 @@ func (self *computeDirectAuthorize) retire(request *ComputeRequest, flights *com
 		return nil
 	}
 	record, found, err := flights.call(request.Ctx, earlierNonce)
+	if err == nil && !found {
+		// one whose lookups failed is pending, its hold as open as one in flight
+		record, found, err = flights.pendingCall(request.Ctx, earlierNonce)
+	}
 	if err != nil {
 		return NewComputeRefusal(ComputeRefusalUnavailable)
 	}
@@ -700,6 +704,7 @@ func (self *computeDirectAuthorize) retire(request *ComputeRequest, flights *com
 			return NewComputeRefusal(ComputeRefusalUnavailable)
 		}
 		flights.forget(request.Ctx, earlierNonce, networkId, call.requestId)
+		flights.forgetPending(request.Ctx, earlierNonce)
 		return nil
 	case ComputeUsageInProgress, ComputeUsageFinished:
 		return &ComputeRefusal{Code: ComputeRefusalInvalid, Reason: ComputeDirectInvalidServed}

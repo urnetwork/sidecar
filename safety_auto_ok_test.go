@@ -397,6 +397,56 @@ func TestSafetyAutoOkAskEndsAutoInTheRun(t *testing.T) {
 	}
 }
 
+// Auto stands for a decision only while the person's setting, their acknowledgment, the network's switch and evidence
+// list and the run's flag all let it, read again: each that changed after the verdict, does not read or is not there
+// ends it.
+func TestSafetyAutoStandsReadsEverySourceAgain(t *testing.T) {
+	stands := func(env *testSafetyAutoEnv) error {
+		return safetyAutoStands(t.Context(), env.args.MemberId, env.runId, env.args.Action, env.sources)
+	}
+	env := newTestSafetyAutoEnv(t, DefaultSafetySettings())
+	if verdict := env.decide(); verdict.Verdict != SafetyVerdictAllow {
+		t.Fatalf("the clean request: %s %s", verdictName(verdict), verdict.Reason)
+	}
+	if err := stands(env); err != nil {
+		t.Fatalf("nothing changed: %v", err)
+	}
+	for name, change := range map[string]func(env *testSafetyAutoEnv){
+		"the person set ask":          func(env *testSafetyAutoEnv) { env.sources.Mode = &testSafetyMode{acknowledged: true} },
+		"the acknowledgment is older": func(env *testSafetyAutoEnv) { env.sources.Mode = &testSafetyMode{auto: true} },
+		"the setting does not read": func(env *testSafetyAutoEnv) {
+			env.sources.Mode = &testSafetyMode{auto: true, acknowledged: true, err: errors.New("unread")}
+		},
+		"no reader of the setting": func(env *testSafetyAutoEnv) { env.sources.Mode = nil },
+		"the network asks":         func(env *testSafetyAutoEnv) { env.sources.Policy = &testSafetyPolicy{admits: true} },
+		"the evidence list changed": func(env *testSafetyAutoEnv) {
+			env.sources.Policy = &testSafetyPolicy{kinds: slices.Clone(safetyAutoKinds)}
+		},
+		"the evidence list does not read": func(env *testSafetyAutoEnv) {
+			env.sources.Policy = &testSafetyPolicy{kinds: slices.Clone(safetyAutoKinds), admits: true, err: errors.New("unread")}
+		},
+		"no reader of the network's switch": func(env *testSafetyAutoEnv) { env.sources.Policy = nil },
+		"the person declined in the run": func(env *testSafetyAutoEnv) {
+			if err := env.limits.Flag(t.Context(), env.runId); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"no record of the run's flag": func(env *testSafetyAutoEnv) { env.sources.Limits = nil },
+	} {
+		env := newTestSafetyAutoEnv(t, DefaultSafetySettings())
+		change(env)
+		if err := stands(env); err == nil {
+			t.Errorf("%s: auto still stands", name)
+		}
+	}
+	if err := safetyAutoStands(t.Context(), env.args.MemberId, NewId(), env.args.Action, env.sources); err == nil {
+		t.Error("a run with no file: auto still stands")
+	}
+	if err := safetyAutoStands(t.Context(), env.args.MemberId, env.runId, nil, env.sources); err == nil {
+		t.Error("no action: auto still stands")
+	}
+}
+
 // A span of at least CopiedSpanMinCharCount characters copied from the person's words is left unscored, so the
 // person's own words never make their action ask; a shorter copy is scored as any text.
 func TestSafetyAutoOkCopiedSpan(t *testing.T) {
