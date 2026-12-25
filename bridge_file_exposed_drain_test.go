@@ -56,6 +56,8 @@ func TestBridgeRemapDrawsNoExposedPrefixThatStillDrains(t *testing.T) {
 
 	drained := time.UnixMilli(withdrawnMs).Add(600 * time.Second)
 	world.clock.advance(drained.Add(-time.Millisecond).Sub(world.clock.Now()))
+	// the log was idle meanwhile, and its next entry comes at the present time
+	world.net.timeMs = world.clock.Now().UnixMilli() - 1000
 	if _, camera := remap("192.168.80.7/32"); camera != testBridgeIpv4(100, 80, 128, 3) {
 		t.Errorf("a device shared at the drain's last moment: %x", camera)
 	}
