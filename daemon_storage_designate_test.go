@@ -312,6 +312,13 @@ type storeDesignationLogTest struct {
 // newStoreDesignationTest with the network's log.
 func newStoreDesignationLogTest(t *testing.T) *storeDesignationLogTest {
 	t.Helper()
+	return newStoreDesignationLogTestAfter(t, nil)
+}
+
+// newStoreDesignationLogTest whose log takes what before posts ahead of the holder's designation, nil for nothing: no
+// device pairs once a store designation stands.
+func newStoreDesignationLogTestAfter(t *testing.T, before func(net *testConfigNet)) *storeDesignationLogTest {
+	t.Helper()
 	sidecar, actAuthority, deltaApi := newActTestSidecar(t)
 	t.Cleanup(sidecar.InstallConfigKeys(&testConfigKeys{key: testConfigSealKey(1)}))
 	// the store in use stays api's, which hears the statements here
@@ -324,6 +331,9 @@ func newStoreDesignationLogTest(t *testing.T) *storeDesignationLogTest {
 	holder, next := net.device("holder", net.ownerMemberId), net.device("next holder", net.ownerMemberId)
 	for _, device := range []testConfigDevice{signer, holder, next} {
 		net.admitDevice(net.owner, device, 0)
+	}
+	if before != nil {
+		before(net)
 	}
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(holder))
 	authority := &storageJoinTestAuthority{testActAuthority: actAuthority, state: net.log.State()}
