@@ -643,6 +643,15 @@ func (self *urCli) callDaemon(ctx context.Context, method string, params any, co
 	return client.Call(callCtx, method, params, confirmed, result)
 }
 
+// err, a callDaemon's, with what the person does next where the daemon had not answered within CallTimeout: it finishes a
+// call its caller left, so what was asked for may stand all the same. Any other error, and one of a call ctx ended, is err.
+func (self *urCli) unansweredError(ctx context.Context, err error, next string) error {
+	if !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+		return err
+	}
+	return fmt.Errorf("the daemon had not answered after %s and may still do it: %s", self.settings.CallTimeout, next)
+}
+
 // callDaemon for a method that waits for the person's approval and then for work with a bound of its own, or for one
 // whose work is as long as what it is given (sidecar.DaemonMethod's Long and Finishes): only the connection is under
 // CallTimeout, and the wait ends with ctx. The daemon finishes a call its caller left, but a Long method's, which it
