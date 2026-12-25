@@ -18,10 +18,11 @@
 //
 // Each message carries network_id, this side's auth pin, at most HeadCheckMaxListCount each of groups,
 // gens and refs, rotating per peer so a fork between two communicating peers shows within
-// ceil(shared items / 16) exchanges, at most HeadCheckMaxVetoCount vetoes, rotating too, and the relay rows' proven
-// and unverified (at most HeadCheckMaxUnverifiedSendCount): about 5.2 KB at its caps, which Call chunks
-// into two envelopes. Any admitted sidecar answers, agents and read_only devices included; the sources
-// answer only what both sides hold, so agents and wrap-reading member devices send no group heads.
+// ceil(shared items / 16) exchanges, at most HeadCheckMaxVetoCount vetoes, this device's own before those
+// it holds for others, which rotate in the places left, and the relay rows' proven and unverified (at most
+// HeadCheckMaxUnverifiedSendCount): about 5.2 KB at its caps, which Call chunks into two envelopes. Any
+// admitted sidecar answers, agents and read_only devices included; the sources answer only what both sides
+// hold, so agents and wrap-reading member devices send no group heads.
 //
 // On Community (owner decision 816) the auth rows' api is the current store's holder (D-PROTO-23), whose
 // log routes the auth source fetches through, and the store's devices, the holder among them, witness
@@ -40,6 +41,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -143,7 +145,22 @@ type headCheckRotation struct {
 	groups int
 	gens   int
 	refs   int
-	vetoes int
+	// this device's own vetoes, and those it holds for others
+	ownVetoes  int
+	peerVetoes int
+}
+
+// The next message's vetoes. A peer hears this device's own at each exchange, however many a stolen device had this one
+// hold beside them; others' take turns in the places left, one at least.
+func (self *headCheckRotation) vetoes(own [][]byte, peers [][]byte) [][]byte {
+	ownCount := min(len(own), HeadCheckMaxVetoCount)
+	if 0 < len(peers) {
+		ownCount = min(ownCount, HeadCheckMaxVetoCount-1)
+	}
+	return slices.Concat(
+		headCheckRotate(own, &self.ownVetoes, ownCount),
+		headCheckRotate(peers, &self.peerVetoes, HeadCheckMaxVetoCount-ownCount),
+	)
 }
 
 // Joins HeadCheck to this dispatcher until the answer is called: the HEAD_CHECK and
@@ -252,13 +269,13 @@ func (self *headCheckTransport) message(peerSidecarId Id, otherStore bool) (*pro
 		return nil, errHeadCheckNoState
 	}
 	var groups []*protocol.GroupHead
-	var vetoes [][]byte
+	var ownVetoes, peerVetoes [][]byte
 	gens := self.sources.Gens.GenHeads(peerSidecarId)
 	refs := self.sources.Refs.RefHeads(peerSidecarId)
 	message := &protocol.HeadCheck{NetworkId: self.stop.env.NetworkId.Bytes()}
 	if !otherStore {
 		groups = self.sources.Groups.GroupHeads(peerSidecarId)
-		vetoes = self.sources.Auth.Vetoes()
+		ownVetoes, peerVetoes = headCheckVetoOrigins(self.sources.Auth)
 		message.Auth = headCheckPinCopy(pin)
 		message.Proven, message.Unverified = self.stop.relayed(peerSidecarId)
 	}
@@ -274,7 +291,7 @@ func (self *headCheckTransport) message(peerSidecarId Id, otherStore bool) (*pro
 		message.Gens = headCheckRotate(gens, &rotation.gens, HeadCheckMaxListCount)
 		message.Refs = headCheckRotate(refs, &rotation.refs, HeadCheckMaxListCount)
 		if !otherStore {
-			message.Vetoes = headCheckRotate(vetoes, &rotation.vetoes, HeadCheckMaxVetoCount)
+			message.Vetoes = rotation.vetoes(ownVetoes, peerVetoes)
 		}
 	}()
 	return message, nil

@@ -26,9 +26,11 @@
 //	           search leave it out. Every reader marks these at each sync, from the policies it reads
 //	expiry     once a UTC day on each log admin's daemon, ExpiryDelay's 0 to 10 min after it first syncs the work:
 //	           the expired entries are erased by the record's eraser, reason 2, every copy of each, one erasure entry
-//	           a batch; a pass that finds nothing is done. Another admin's daemon that ran first leaves this one
-//	           nothing, since an erased entry is not expired again. A preservation hold pauses only §11.13's GC, so
-//	           nothing here asks for one. The directory's pass is its erasure runner's (RECORD-M6-20), through Expire
+//	           a batch, a batch of more search documents than one erasure takes in halves, and an entry that alone is
+//	           past that left as it is; a pass that finds nothing is done. Another admin's daemon that ran first
+//	           leaves this one nothing, since an erased entry is not expired again. A preservation hold pauses only
+//	           §11.13's GC, so nothing here asks for one. The directory's pass is its erasure runner's (RECORD-M6-20),
+//	           through Expire
 //	base       weekly, an admin BASE through the seam SetBase binds (EvsRepo.Base) removes from each stream the files
 //	           of entries whose erasure is complete, and never a class 7 entry (QD-783). Unbound, nothing is removed
 //	set        `ur record retention set`: a log admin's device, in a vault a consented device of its owner; never
@@ -158,6 +160,9 @@ type RecordRetentionPass struct {
 	Erasures []*RecordEraseResult
 	// The entries that read archived after it.
 	Archived []Id
+	// Past keep_days and left as they are, each alone more search documents than one erasure takes: every pass tries them
+	// again.
+	Refused []Id
 }
 
 // One expiry pass asked for.
@@ -719,10 +724,22 @@ func (self *RecordRetention) expire(ctx context.Context, args *RecordRetentionEx
 	if batchCount <= 0 {
 		return nil, fmt.Errorf("%w: an expiry batch of no entries", ErrRecordRetentionInvalid)
 	}
-	for start := 0; start < len(expired); start += batchCount {
-		batch := expired[start:min(start+batchCount, len(expired))]
+	batches := slices.Collect(slices.Chunk(expired, batchCount))
+	for 0 < len(batches) {
+		batch := batches[0]
+		batches = batches[1:]
 		testHookBarrier("record.retention.erase.before", recordChainIdText(args.LogId))
 		result, err := eraser.Erase(ctx, &RecordEraseArgs{LogId: args.LogId, EntryIds: batch, Reason: RecordErasureReasonRetention})
+		if errors.Is(err, ErrRecordEraseTooLarge) {
+			// nothing of the batch went: its halves go for themselves, and an entry refused alone holds up no other
+			if half := len(batch) / 2; 0 < half {
+				batches = slices.Insert(batches, 0, batch[:half], batch[half:])
+				continue
+			}
+			writer.log.Warningf("[record]an entry of %s past its keep_days stays: %s", args.LogId, err)
+			pass.Refused = append(pass.Refused, batch...)
+			continue
+		}
 		if err != nil {
 			return pass, fmt.Errorf("record retention: expiry of %s: %w", args.LogId, err)
 		}
