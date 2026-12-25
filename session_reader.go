@@ -64,8 +64,8 @@ type SessionReadNode struct {
 	// What the reader's checks found against the node: a body that did not open or commit, its hashes, its same_as,
 	// its parts or its parent chain, or a writer not the run's. Nil while it passes or its body is not held.
 	Invalid error
-	// Flagged, written by a tagged sidecar other than the member's own enclave (the file header's trust row), or by a
-	// writer whose right was not judged and nothing vouches for.
+	// Flagged, written by a tagged sidecar other than the member's own enclave (the file header's trust row), by a
+	// writer whose right was not judged and nothing vouches for, or by one that only a device's merge vouches for.
 	Untrusted bool
 	// A different writer whose native Harness accounting this device cannot trust.
 	untrustedAccounting bool
@@ -240,6 +240,7 @@ func (self *RecordReader) sessionViewEntries(logId Id, runId Id) []*RecordReadEn
 				EntryId: entry.EntryId, Header: entry.Header, State: entry.State, Flagged: entry.Flagged,
 				BodyInvalid: entry.BodyInvalid, Body: bytes.Clone(entry.Body),
 				BodyBlob: entry.BodyBlob, CommittedBlob: entry.CommittedBlob, Right: entry.Right,
+				VouchedBy: entry.VouchedBy,
 			})
 		}
 	}
@@ -284,7 +285,9 @@ func (self *SessionReader) viewEntries(ctx context.Context, logId Id, runId Id, 
 				Right: entry.Right,
 			}
 			taggedOther := recordWriterTaggedOther(auth, sidecarId, node.WriterSidecarId)
-			node.Untrusted = node.Flagged || taggedOther || node.Right == RecordEntryRightUnchecked
+			// a device's merge vouches for the writer, whatever the log says of its id since (record_merge_vouched.go)
+			vouchedBy := entry.VouchedBy != (Id{})
+			node.Untrusted = node.Flagged || taggedOther || node.Right == RecordEntryRightUnchecked || vouchedBy
 			node.untrustedAccounting = node.Source != RecordSourceObserved || node.Right != RecordEntryRightJudged || (node.WriterSidecarId != sidecarId && taggedOther)
 			switch {
 			case entry.BodyInvalid:

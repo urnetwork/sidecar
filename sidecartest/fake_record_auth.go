@@ -51,6 +51,8 @@ type FakeRecordAuthFixture struct {
 	Logs *sidecar.RecordLogIds
 	// Each member's vault.
 	Vaults map[sidecar.Id]sidecar.Id
+	// The merge entries of stores given over to this log's, each with the writers it vouches for by sidecar_id.
+	Merges []sidecar.ConfigHostedMerge
 	// The time_ms of the entry that made this position, which RightEnded answers.
 	TimeMillis int64
 }
@@ -110,6 +112,10 @@ func (self *FakeRecordAuthFixture) clone() *FakeRecordAuthFixture {
 	}
 	for memberId, vaultId := range self.Vaults {
 		cloned.Vaults[memberId] = vaultId
+	}
+	for _, merge := range self.Merges {
+		merge.Writers = slices.Clone(merge.Writers)
+		cloned.Merges = append(cloned.Merges, merge)
 	}
 	cloned.TimeMillis = self.TimeMillis
 	return cloned
@@ -300,6 +306,17 @@ func (self *fakeRecordAuthView) Logs() *sidecar.RecordLogIds {
 func (self *fakeRecordAuthView) Vault(memberId sidecar.Id) (sidecar.Id, bool) {
 	vaultId, ok := self.fixture.Vaults[memberId]
 	return vaultId, ok
+}
+
+// sidecar.RecordMergeEntries: the fixture's merge entry of the store with this Genesis.
+func (self *fakeRecordAuthView) HostedStoreMergeOf(sourceGenesisSha256 [sha256.Size]byte) (sidecar.ConfigHostedMerge, bool) {
+	for _, merge := range self.fixture.Merges {
+		if merge.SourceGenesisSha256 == sourceGenesisSha256 {
+			merge.Writers = slices.Clone(merge.Writers)
+			return merge, true
+		}
+	}
+	return sidecar.ConfigHostedMerge{}, false
 }
 
 // §16.6's run files as a test drives them: a run starts untainted, may turn tainted and never back, and may lose its

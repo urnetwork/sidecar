@@ -349,10 +349,13 @@ type RecordStreams interface {
 //	merge ref     a deposit ref used only for the merge, one a depositor and migration, ur/<sidecar_id>/merge/
 //	              <migration_id>: the merge's driver deposits every source entry there in time order, each
 //	              RecordDeposit keeping the source's log_id and, where the source erased the entry, its header alone
-//	              with no key or salt (record_merge.go)
+//	              with no key or salt (record_merge.go). A binding may keep it on the depositor's own device, and then
+//	              no other sidecar sees it
 //	merge stream  one an ingester and migration, holding what its ingest of the merge ref filed (record_ingest.go's
 //	              merge ingest) and nothing else, which the merge's EvsMoved closes: a Signed EvsMoved naming the
-//	              stream's head, v and C_v, by a repo admin of the log, after which it takes no push
+//	              stream's head, v and C_v, by a repo admin of the log, after which it takes no push. The close
+//	              carries the full keys of the writers that the log's merge entry vouches for (RecordMergeEntries),
+//	              since the log holds only their hashes
 //
 // Optional: a binding without it holds no merged history, so a vault's merge over it refuses before it writes and a
 // reader reads none there. Calls carry this sidecar's token as RecordStreams' do: a merge deposit and a merge stream's
@@ -373,10 +376,12 @@ type RecordMergeStreams interface {
 	// stream is closed.
 	AppendMerged(ctx context.Context, repoId Id, migrationId Id, push *RecordStreamPush) (*RecordStreamCommit, error)
 	// Closes this sidecar's merge stream of migrationId with moved, a Signed EvsMoved (SignEvsMoved) naming the
-	// stream's head. The same bytes again answer as the first close did; an EvsMoved of another head, ref or
+	// stream's head, and the identity keys of the writers vouched for, each reader holding a key to its hash in the
+	// merge entry. The same bytes and keys again answer as the first close did; an EvsMoved of another head, ref or
 	// migration is INVALID, and a second one of the stream PATH_CONFLICT.
-	CloseMerged(ctx context.Context, repoId Id, migrationId Id, moved []byte) error
-	// The repo's merge streams, each with its EvsMoved once closed.
+	CloseMerged(ctx context.Context, repoId Id, migrationId Id, moved []byte, writerKeys [][]byte) error
+	// The repo's merge streams, each with its EvsMoved once closed. An open one of another sidecar's, which nobody
+	// reads, may be missing.
 	MergedStreams(ctx context.Context, repoId Id) ([]*RecordMergeHead, error)
 	// A merge stream's verified committed pushes after afterVersion, oldest first, with no skipped versions. Each
 	// version gives its verified chain, and each entry is a blob the caller closes (CloseRecordStreamVersions).
@@ -396,6 +401,8 @@ type RecordMergeHead struct {
 	RefId Id
 	// A merge stream's Signed EvsMoved, byte for byte, once closed; nil while it is open, and for a merge ref.
 	Moved []byte
+	// The identity keys its close carried, in its order. None counts by itself (record_merge_vouched.go).
+	WriterKeys [][]byte
 }
 
 // The label RecordMergeStreamId digests under, a format value of this device's own.
@@ -605,6 +612,14 @@ type recordRemovedDevices interface {
 	removedDevices(memberId Id) []*recordRemovedDevice
 	// where the device was admitted, and that entry's time in Unix milliseconds
 	deviceAdmitted(sidecarId Id) (uint64, int64)
+}
+
+// A state that holds the merge entries of §7.9's hosted designation (config_hosted_merge.go): which device gave a store
+// over, in which merge, and the writers of its sessions it vouches for. The config log's does. Over one that does not,
+// nobody vouches for a writer, and a merge stream's signer is judged as of now.
+type RecordMergeEntries interface {
+	// The merge entry of the store with this Genesis, by the SHA-256 of its Signed Genesis; false for none.
+	HostedStoreMergeOf(sourceGenesisSha256 [sha256.Size]byte) (ConfigHostedMerge, bool)
 }
 
 // The state a sidecar reads until TEAM's and ACL's states bind RecordAuthView: no pin, no key, no right and no log,
