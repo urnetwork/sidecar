@@ -87,7 +87,9 @@ type templateRun struct {
 	stepped bool
 	crashes map[int][]templateCrash
 	fuzzed  time.Duration
-	notes   []ProgramTemplateRunNote
+	// How many targets that time went to.
+	fuzzedTargets int
+	notes         []ProgramTemplateRunNote
 	// What the replays of its crashes are timed by, nil for the device's clock.
 	clock Clock
 	// The program's own open branch the run starts from, nil for the base commit's tree (§41.12).
