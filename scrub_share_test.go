@@ -118,7 +118,7 @@ func (self *testRecordWorld) decisions(writerId sidecar.Id) []*testRecordStored 
 	return entries
 }
 
-// A made-up token of a vendor's form.
+// A made-up token of a vendor's form, the same for one seed.
 func testShareToken(seed byte) string {
 	random := mathrand.New(mathrand.NewChaCha8([32]byte{seed, 0x9d}))
 	letters := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
@@ -130,7 +130,7 @@ func testShareToken(seed byte) string {
 	return token.String()
 }
 
-// A made-up block of a private key's form, which holds no key.
+// A made-up block of a private key's form, which holds no key, the same for one seed.
 func testSharePrivateKey(seed byte) string {
 	body := make([]byte, 240)
 	mathrand.NewChaCha8([32]byte{seed, 0x3c}).Read(body)

@@ -28,6 +28,7 @@ func (self *testBridgeComponentWorld) savePortRule(port uint32) (uint64, *AclLoc
 	if err != nil {
 		self.t.Fatal(err)
 	}
+	// the port seeds what the save draws, so a failing run saves the same again
 	plan, err := PlanAclSave(ctx, &AclSaveInput{
 		Policy: []byte(fmt.Sprintf(`{"grants":[{"src":["autogroup:member"],"dst":["autogroup:self"],"allow":["dial"],"ip":["tcp:%d"]}]}`, port)),
 		Head:   head, State: state, Now: self.clock.Now(), Random: mathrand.NewChaCha8([32]byte{byte(port)}),

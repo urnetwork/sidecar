@@ -50,4 +50,4 @@ func TestCloudConsoleKeepsEachBootsLinesApart(t *testing.T) {
 }
 
 // The console bound the test reads under.
-const testCloudConsoleMaxByteCount = 1 << 20
+const testCloudConsoleMaxByteCount = 1024 * 1024

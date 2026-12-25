@@ -39,7 +39,7 @@ func awaitTestParked[T any](t *testing.T, what string, state string, calls strin
 // Whether a goroutine is parked in state, as a stack dump names it (sync.Mutex.Lock, select), with calls on its stack:
 // its functions, the innermost first, each without its package's path and its arguments and with " < " between them.
 func testParkedAt(state string, calls string) bool {
-	dump := make([]byte, 1<<20)
+	dump := make([]byte, 1024*1024)
 	for {
 		byteCount := runtime.Stack(dump, true)
 		if byteCount < len(dump) {

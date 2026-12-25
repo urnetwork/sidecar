@@ -83,7 +83,7 @@ func TestHarnessThreadWorkRefuses(t *testing.T) {
 	store := devices.server.target.threads.store.(*testThreadEnclaveStore)
 	store.asker = Id{}
 	workers := len(world.container.asked)
-	if _, err := ask(t.Context(), request, 1<<20); !errors.Is(err, ErrHarnessRpcRefused) || len(world.container.asked) != workers {
+	if _, err := ask(t.Context(), request, 1024*1024); !errors.Is(err, ErrHarnessRpcRefused) || len(world.container.asked) != workers {
 		t.Errorf("a device that takes no approval: %v after %d workers", err, len(world.container.asked)-workers)
 	}
 	store.asker = devices.net.sponsorDevice.sidecarId
