@@ -27840,7 +27840,7 @@ api        api            next, behind restore_hold, before api's public routes,
                           (behind the head too), projrows/' revoked_at, the restored network_admin_event rows
                           or a restored client's deactivate_time (server/db_migrations.go:3481), their DKIM and
                           TLSA deletions committing as ordinary dns writes; re-creates rev/ objects for those
-                          under 20 min old (§7.8); and raises every sidecar_push_token row's rev by 2^32 and
+                          under 20 min old and for each Suspend as recent (§7.8); and raises every sidecar_push_token row's rev by 2^32 and
                           its update_time to now, so §18.7's sweep re-applies each row above any revision the
                           lost primary applied (FS-42)
 labels     taskworker     re-reads CT for <root> names logged since the sidecar dump's time minus 7 d; a
