@@ -88,6 +88,8 @@ type AgentThreadMessage struct {
 	SenderName      AgentName              `json:"sender_name,omitempty"`
 	SenderPerson    bool                   `json:"sender_person,omitempty"`
 	Trust           AgentMessageTrustClass `json:"trust"`
+	// Its sender's card or key was not given, so its trust may change (AgentMessageTrust.SenderUnread).
+	SenderUnread bool `json:"sender_unread,omitempty"`
 	// To every agent, else the agent named.
 	ToAll   bool      `json:"to_all,omitempty"`
 	ToName  AgentName `json:"to_name,omitempty"`
@@ -103,7 +105,7 @@ func agentThreadMessageOf(read *AgentMessageRead) *AgentThreadMessage {
 		RepoId: read.RepoId, Thread: message.Thread, ThreadHex: message.Thread.String(), MessageId: message.Id,
 		IdHex: message.Id.String(), Seq: message.Seq, Kind: message.Kind, Subject: message.Subject, Body: message.Body,
 		SenderSidecarId: read.Trust.Sender.SidecarId, SenderName: read.Trust.Sender.Name, Trust: read.Trust.Class,
-		ToAll: message.ToAll(), Created: message.Created, Support: message.Support,
+		SenderUnread: read.Trust.SenderUnread, ToAll: message.ToAll(), Created: message.Created, Support: message.Support,
 	}
 	view.SenderPerson = read.isOwnPerson()
 	if message.To != nil {

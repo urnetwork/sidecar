@@ -1346,6 +1346,9 @@ type AgentInboxMessage struct {
 	Trust string `json:"trust"`
 	// Whether from held: its member, sidecar, agent and repo as the config and the cards give them.
 	FromVerified bool `json:"from_verified"`
+	// from does not hold because its store has not given the sender's card or key for a while: a later read may show it
+	// verified.
+	SenderUnread bool `json:"sender_unread,omitempty"`
 	// "*" for every agent, else the agent's name.
 	To      string               `json:"to"`
 	Subject string               `json:"subject,omitempty"`
@@ -1376,8 +1379,8 @@ func agentInboxMessageOf(read *AgentMessageRead) *AgentInboxMessage {
 	trust := read.Trust
 	out := &AgentInboxMessage{
 		Thread: message.Thread.String(), Repo: agentCardIdText(read.RepoId), Id: message.Id.String(), Seq: message.Seq,
-		Kind: string(message.Kind), Trust: string(trust.Class), FromVerified: trust.FromVerified, To: agentMessageToAll,
-		Subject: message.Subject, Body: message.Body, Created: agentCardTimeText(message.Created), Support: message.Support,
+		Kind: string(message.Kind), Trust: string(trust.Class), FromVerified: trust.FromVerified, SenderUnread: trust.SenderUnread,
+		To: agentMessageToAll, Subject: message.Subject, Body: message.Body, Created: agentCardTimeText(message.Created), Support: message.Support,
 		Taints: trust.Taints(),
 	}
 	switch {

@@ -697,7 +697,7 @@ func (self *AgentsClient) threadJudge(ctx context.Context, place *agentsPlace, r
 			if err == nil {
 				self.wasRead(key)
 			} else if self.unreadTooLong(ctx, key) {
-				return false, nil
+				return false, errAgentSenderUnread
 			}
 			return labeled, err
 		},
@@ -706,9 +706,11 @@ func (self *AgentsClient) threadJudge(ctx context.Context, place *agentsPlace, r
 			if err == nil {
 				return read.Card, nil
 			}
-			if errors.Is(err, ErrAgentCardWithheld) || errors.Is(err, ErrAgentsRepoAbsent) ||
-				self.unreadTooLong(ctx, agentsUnreadKey{repoId: place.agentsRepoId, name: name, what: agentsUnreadSenderCard}) {
+			if errors.Is(err, ErrAgentCardWithheld) || errors.Is(err, ErrAgentsRepoAbsent) {
 				return nil, nil
+			}
+			if self.unreadTooLong(ctx, agentsUnreadKey{repoId: place.agentsRepoId, name: name, what: agentsUnreadSenderCard}) {
+				return nil, errAgentSenderUnread
 			}
 			return nil, err
 		}}
