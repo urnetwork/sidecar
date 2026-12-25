@@ -178,6 +178,46 @@ func TestProgramImportRoomsWaking(t *testing.T) {
 	}
 }
 
+// A restore whose device went away leaves an enclave with no harness. Its page says that the start was cut off, never that
+// the harness ended by itself; the device stops it, and the page then offers Retry with the same reason.
+func TestProgramImportRoomsRestoreCutOff(t *testing.T) {
+	world := newImportRoomsTestWorld(t)
+	world.get()
+	world.room.Close()
+	world.start(2)
+	// as the room leaves itself when its restore's call ends before its files are back
+	world.room.failed()
+	observed, err := world.rooms.importObservation(world.ctx, world.target, "2027-01")
+	if err != nil || observed.failure != "cut" || observed.restored || observed.waking {
+		t.Fatal(observed, err)
+	}
+	receipt := &ProgramImportProgress{Reference: &ProgramImportReference{Name: "sketch", Fields: &protocol.ImportFields{Model: "engy-kimi-3-high"}}}
+	registry := &programImportLiveRegistry{programIdControls: map[Id]*programImportControl{}, programIdRefusedStarts: map[Id]*programImportRefusedStart{}}
+	page := func(enclave protocol.EnclaveState) *programImportState {
+		t.Helper()
+		facts := &programImportFacts{target: world.target, view: &protocol.EnclaveView{State: enclave, PricePerHour: 1}, card: &EnclaveKeeperCard{CanStop: true, CanStart: true}, observation: observed}
+		state, err := facts.state(receipt)
+		if err != nil {
+			t.Fatal(enclave, err)
+		}
+		if err := registry.attach(state); err != nil {
+			t.Fatal(enclave, err)
+		}
+		return state
+	}
+	running := page(protocol.EnclaveState_ENCLAVE_STATE_RUNNING)
+	if running.binding.Phase != "failed" || running.failure != "cut" || !running.harnessEnded() || running.canRetry {
+		t.Fatalf("%+v", running)
+	}
+	registry.refuseStart(running.binding, running.binding.Incarnation, observed.failure)
+	if stopped := page(protocol.EnclaveState_ENCLAVE_STATE_STOPPED); stopped.binding.Phase != "failed" || stopped.failure != "cut" || !stopped.canRetry {
+		t.Fatalf("%+v", stopped)
+	}
+	if step, sentence := importFailure("cut"); step != "start" || !strings.Contains(sentence, "cut off") {
+		t.Fatalf("%q %q", step, sentence)
+	}
+}
+
 // An import whose enclave answered before and no longer does, or that the broker does not hear from, is shown with its
 // stop alone. It could not be read at all, so its page and every other import's were gone while it ran and was charged.
 func TestProgramImportRoomsSilent(t *testing.T) {
