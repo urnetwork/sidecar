@@ -486,6 +486,12 @@ fields:
   EvsReseed.version: evs-12
   EvsReseed.chain: evs-12
   EvsReseed.incident_id: evs-12
+  EvsReseed.import: evs-29
+  EvsReseedImport.source_genesis_sha256: evs-29
+  EvsReseedImport.export_time_ms: evs-29
+  EvsReseedImport.ref_count: evs-29
+  EvsReseedImport.refs_sha256: evs-29
+  EvsReseedImport.auth: evs-29
   EvsMoved.repo_id: evs-29
   EvsMoved.ref_id: evs-29
   EvsMoved.version: evs-29

@@ -90,6 +90,7 @@ func (self *FakeRecordAuthFixture) clone() *FakeRecordAuthFixture {
 			Writers:      slices.Clone(repo.Writers),
 			Admins:       slices.Clone(repo.Admins),
 			Depositors:   slices.Clone(repo.Depositors),
+			ByRole:       slices.Clone(repo.ByRole),
 			ReceiptOnly:  slices.Clone(repo.ReceiptOnly),
 			Consented:    slices.Clone(repo.Consented),
 			AuditReaders: slices.Clone(repo.AuditReaders),

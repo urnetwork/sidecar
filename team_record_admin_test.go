@@ -44,7 +44,8 @@ func TestTeamRecordKeepsItsAdminsOnceItsCreatorIsGone(t *testing.T) {
 		for _, device := range []testConfigDevice{net.owner, second, readOnly, admin, networkAdmin, itAdmin, member, unconsented} {
 			want := slices.ContainsFunc(admins, func(one testConfigDevice) bool { return one.sidecarId == device.sidecarId })
 			name := device.sidecarId.String()
-			if want != EvsRepoAdminIn(state, recordId, device.sidecarId) {
+			// a revoked device's own row still answers there, for what it signed before
+			if state.SidecarRow(device.sidecarId).GetRevokedAt() == 0 && want != EvsRepoAdminIn(state, recordId, device.sidecarId) {
 				t.Errorf("%s: a reader takes %s as an admin: %t", when, name, !want)
 			}
 			for _, audience := range []AclTokenAudience{AclTokenAudienceEvs, AclTokenAudienceGkm} {

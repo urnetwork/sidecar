@@ -424,6 +424,9 @@ type EvsImportArgs struct {
 	// Dir is an export a storage merge made of a repo of another store. The merge brings every git-lfs object that store
 	// holds before it imports, so the import asks for none, where a person's own repository is held to what its tip needs.
 	StoreExport bool
+	// Further checkouts or repositories of this device whose git-lfs stores may hold what the tip needs, by their absolute
+	// directories.
+	LfsDirs []string
 }
 
 // What an import did: its id, the pushes it sent, the target's tip at its end, and each helper ref it made, in the

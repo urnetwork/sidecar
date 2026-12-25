@@ -18,14 +18,15 @@ import (
 
 // A statement of anybody's reaches the enclave a moment before the policy compiled from it. An owner who calls the
 // import's room then, or whose setup ends then, is judged by that policy, and not refused for the moment between. It
-// fails closed where the policy never comes, and a device that is not the person's is not waited for.
+// fails closed where the policy never comes, and a device that is not the person's is not waited for. Where that policy
+// takes the owner's device out, the owner is refused, however well the device stood by the one before.
 func TestProgramImportRoomWaitsForTheHeadsPolicy(t *testing.T) {
 	fixture := newTestConnectionServiceWorldOf(t, AuthFeatureComputePolicy|AuthFeatureEnclaves)
 	clock := &testReadRuleClock{}
 	core := fixture.core
 	core.clock = clock
-	statement := func(signedType bridge.SignedType, body proto.Message) {
-		fixture.net.mustPost(fixture.consented, signedType, body)
+	statement := func(signer testConfigDevice, signedType bridge.SignedType, body proto.Message) {
+		fixture.net.mustPost(signer, signedType, body)
 		entry := fixture.net.entries[len(fixture.net.entries)-1]
 		fixture.apply(fixture.member, entry)
 		fixture.apply(fixture.admission, entry)
@@ -33,7 +34,7 @@ func TestProgramImportRoomWaitsForTheHeadsPolicy(t *testing.T) {
 	}
 	admit := func(label string) testConfigDevice {
 		incarnation := fixture.net.incarnation(label)
-		statement(bridge.SignedType_SIGNED_SIDECAR_ADMIT, fixture.net.enclaveAdmission(incarnation, fixture.consented.memberId, testConfigId(label)))
+		statement(fixture.consented, bridge.SignedType_SIGNED_SIDECAR_ADMIT, fixture.net.enclaveAdmission(incarnation, fixture.consented.memberId, testConfigId(label)))
 		return incarnation
 	}
 
@@ -77,12 +78,13 @@ func TestProgramImportRoomWaitsForTheHeadsPolicy(t *testing.T) {
 
 	admit("another enclave")
 	waits := 0
-	clock.waited = func() {
+	installs := func() {
 		waits += 1
 		if waits == 2 {
 			fixture.compileACL()
 		}
 	}
+	clock.waited = installs
 	if !room.args.Authorize(t.Context(), owner) || waits != 2 {
 		t.Fatalf("the owner was refused after %d waits, before the head's policy was installed", waits)
 	}
@@ -98,5 +100,14 @@ func TestProgramImportRoomWaitsForTheHeadsPolicy(t *testing.T) {
 	began = clock.now
 	if room.args.Authorize(ended, owner) || DefaultModelsKeySettings().ReadRuleMovedTimeout <= clock.now.Sub(began) {
 		t.Fatal("a call that ended was waited for to the end")
+	}
+
+	statement(fixture.net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, fixture.net.revocation(fixture.consented, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	waits, clock.waited = 0, installs
+	if room.args.Authorize(t.Context(), owner) || waits != 2 {
+		t.Fatalf("a device that the head takes out was let through, or judged after %d waits, before that policy was installed", waits)
+	}
+	if _, _, err := core.computePolicySnapshot(); err != nil {
+		t.Fatalf("the policy that refused the device is not the head's: %v", err)
 	}
 }
