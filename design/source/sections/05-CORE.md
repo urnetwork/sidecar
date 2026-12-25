@@ -786,8 +786,9 @@ alarm    M's devices raise admission_alarm for every admission under M that none
          min after the device applied p, or though the person vetoed it there, the veto never having
          landed, or if the device first verifies a valid veto only after
          applying the activation; each device that may revoke the recovered device then offers its
-         revocation (§7.9); an answer whose statement was refused, or lapsed before it landed, is no
-         answer: the device asks its person again, under a new approval id; every admitted
+         revocation (§7.9); an answer whose statement was refused, lapsed before it landed, or
+         went as a proposal that ended without the cosigns it needed, is no answer: the device asks
+         its person again, under a new approval id; every admitted
          sidecar raises head_alarm for each of §6.4's alarms:
          FORK, PROOF OF WITHHOLDING, an UNVERIFIED pin, and no consistent witness (5.4)
 reads    every admitted sidecar, ephemeral ones included, reads the config repo and, in a team
@@ -880,6 +881,18 @@ sign      RevokeDevice re-derives the plan at the tip it signs at, answering REV
           selected (§7.9's KeyRegister signer row), else none; and posts each as §7.9's statement,
           keeping its signed bytes in keychain.ur (5.9) until it lands, so a kill or an uncertain
           post retries the same bytes until its not_after
+waits     a proposal in the log is not its act. From its post on, the device that signed it lists it in
+          the approvals as an item of kind proposal, which takes no decision: what the act is, that it
+          has not taken effect, whose signatures may still count and how many it takes, read from the
+          newest verified state, and its not_after. The same holds for every act that goes as an
+          AuthorityProposal (a member's removal or role, the Owners and Admins, a recovery binding, an
+          agents' enclave) and for a cosign that left its proposal open. ur prints the words under the
+          command that signed, and §18.5's results carry them. The completing cosign, a veto, or a read
+          of the log past its not_after, never the device's clock alone, ends it: the approvals event
+          goes out, and the item says how it ended until the person takes it away. A revocation, a
+          member's removal or a change of the Owners and Admins, signed as no answer to an approval,
+          whose post was to go again and was then refused or lapsed is told by the same event and
+          item, unless another signature did it meanwhile
 effects   from the revocation's position n', at k > 1 its completing cosign's (§7.10; §10.7's KF4):
           the target leaves every repo's key holders, so a write needs a generation covering n'
           (412; receivers 451); api removes its client, and evs and gkm refuse its tokens through

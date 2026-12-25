@@ -5365,8 +5365,9 @@ alarm    M's devices raise admission_alarm for every admission under M that none
          min after the device applied p, or though the person vetoed it there, the veto never having
          landed, or if the device first verifies a valid veto only after
          applying the activation; each device that may revoke the recovered device then offers its
-         revocation (§7.9); an answer whose statement was refused, or lapsed before it landed, is no
-         answer: the device asks its person again, under a new approval id; every admitted
+         revocation (§7.9); an answer whose statement was refused, lapsed before it landed, or
+         went as a proposal that ended without the cosigns it needed, is no answer: the device asks
+         its person again, under a new approval id; every admitted
          sidecar raises head_alarm for each of §6.4's alarms:
          FORK, PROOF OF WITHHOLDING, an UNVERIFIED pin, and no consistent witness (5.4)
 reads    every admitted sidecar, ephemeral ones included, reads the config repo and, in a team
@@ -5459,6 +5460,18 @@ sign      RevokeDevice re-derives the plan at the tip it signs at, answering REV
           selected (§7.9's KeyRegister signer row), else none; and posts each as §7.9's statement,
           keeping its signed bytes in keychain.ur (5.9) until it lands, so a kill or an uncertain
           post retries the same bytes until its not_after
+waits     a proposal in the log is not its act. From its post on, the device that signed it lists it in
+          the approvals as an item of kind proposal, which takes no decision: what the act is, that it
+          has not taken effect, whose signatures may still count and how many it takes, read from the
+          newest verified state, and its not_after. The same holds for every act that goes as an
+          AuthorityProposal (a member's removal or role, the Owners and Admins, a recovery binding, an
+          agents' enclave) and for a cosign that left its proposal open. ur prints the words under the
+          command that signed, and §18.5's results carry them. The completing cosign, a veto, or a read
+          of the log past its not_after, never the device's clock alone, ends it: the approvals event
+          goes out, and the item says how it ended until the person takes it away. A revocation, a
+          member's removal or a change of the Owners and Admins, signed as no answer to an approval,
+          whose post was to go again and was then refused or lapsed is told by the same event and
+          item, unless another signature did it meanwhile
 effects   from the revocation's position n', at k > 1 its completing cosign's (§7.10; §10.7's KF4):
           the target leaves every repo's key holders, so a write needs a generation covering n'
           (412; receivers 451); api removes its client, and evs and gkm refuse its tokens through
@@ -25254,7 +25267,10 @@ func (self *SidecarApprovals) GetPending() *SidecarApprovalList // §16.8 reques
                                                                  // AdminSet devices, another AdminSet member's device
                                                                  // revocation proposal this device may cosign (§5.6);
                                                                  // on admin devices, admissions_near_cap's cleanup list
-                                                                 // (§7.10's cleanup row)
+                                                                 // (§7.10's cleanup row); proposal: an act this device's
+                                                                 // person signed that waits for other Owners or Admins, or
+                                                                 // how it ended (§5.6's waits row), deny taking the
+                                                                 // notice away
 func (self *SidecarApprovals) GetPendingUnread() bool // whether that list, or a listener's last, may lack requests: they
 	// could not be read in time, as while a device catches up with a busy record. It then holds those of the last whole
 	// read, a Decide of one that can't be checked signs nothing and answers UNAVAILABLE, and a listener's next read
@@ -25308,7 +25324,8 @@ func (self *SidecarApprovals) RevokeDevice(planId *Id, revokeKeys *SidecarRevoke
 	// after the plan's copy (below) and the person's confirmation: SignWithPresence over the act's bytes where
 	// Presence, then §5.6's statements, each with its countersignature (owner decisions 185, 187); revokeKeys:
 	// the plan's key items the person left selected; the result names
-	// the entry, or authority_pending:<proposal_id> while other AdminSet devices' cosigns are due; refusals carry
+	// the entry, or authority_pending:<proposal_id> while other AdminSet devices' cosigns are due, its Message then
+	// saying for whom it waits and until when (§5.6's waits row), as Decide's does for a revoke answer; refusals carry
 	// §5.6's REVOKE_ codes
 type SidecarDevice struct { // json in the C ABI and js; §5.4's MemberDevice
 	SidecarId        *Id

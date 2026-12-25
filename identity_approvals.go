@@ -75,7 +75,7 @@ var (
 // One item a person decides (§18.5's SidecarApprovalItem).
 type SidecarApprovalItem struct {
 	ApprovalId Id
-	// admission, admission_alarm, recovery_window, recovery_rebind, recovery_unseen; §16's track adds request.
+	// admission, admission_alarm, recovery_window, recovery_rebind, recovery_unseen, proposal; §16's track adds request.
 	Kind string
 	// The device it is about: the admitted, the alarmed, the rebind's signer or the recovered device. Nil for none.
 	SidecarId *Id
@@ -92,6 +92,8 @@ type SidecarApprovalItem struct {
 	// The role an approval also signs the device's person in at, as POST /network/member-invite names it, by this
 	// device's invite (§7.5): member, billing_admin or auditor. Empty for a device of one who is a member already.
 	JoinsAs string
+	// proposal: how the act this device's person signed stands with the others who sign it, nil for any other kind.
+	Proposal *SidecarProposalStanding
 	// What this device may answer it: approve, deny, revoke.
 	Decisions []string
 }
@@ -511,6 +513,7 @@ func (self *Sidecar) PendingApprovals() ([]*SidecarApprovalItem, error) {
 			RaisedAt:     time.UnixMilli(item.RaisedAtMs),
 			SafetyNumber: self.itemSafetyNumber(authority, item),
 			JoinsAs:      memberInviteRoleWord(item.JoinsAs),
+			Proposal:     self.proposalStanding(authority, item),
 			Decisions:    kind.eligible(self, authority, item),
 		}
 		if item.ProposalId != "" {
@@ -656,10 +659,16 @@ func (self *sidecarApprovalRecord) settledBy(authority SidecarAuthority) bool {
 // the most: without it the recovery the person refused takes effect. Nothing for a statement that answers no item, for
 // one whose effect the log holds already, for a window that ended, whose activation alarms by itself
 // (identity_alarms.go), and for an item still open, whose decision answers the refusal itself (DecideApproval).
-func (self *Sidecar) askAgainAfter(pending *sidecarPendingStatement) error {
-	answer := pending.answer()
+func (self *Sidecar) askAgainAfter(pending *sidecarPendingStatement) (bool, error) {
+	return self.askAgain(pending.answer())
+}
+
+// Asks a person again what answer, a statement that will not take effect, was to settle. See askAgainAfter; a proposal
+// in the log that ended without the signatures it needed comes here too (identity_own_proposals.go). Answers whether an
+// item was theirs to answer again.
+func (self *Sidecar) askAgain(answer *sidecarSignedAnswer) (bool, error) {
 	if answer == nil {
-		return nil
+		return false, nil
 	}
 	asked, err := func() (*sidecarApprovalRecord, error) {
 		self.alarms.stateLock.Lock()
@@ -683,21 +692,21 @@ func (self *Sidecar) askAgainAfter(pending *sidecarPendingStatement) error {
 		return asked, self.persistAlarmRecord(record)
 	}()
 	if err != nil || asked == nil {
-		return err
+		return false, err
 	}
 	// the verified state is read outside the record's lock, as an entry's alarms read it (applyAlarmEntry)
 	if authority := self.authority(); authority != nil && asked.settledBy(authority) {
 		self.closeSettledItems(authority)
-		return nil
+		return true, nil
 	}
 	self.askedAgain(asked)
-	return nil
+	return true, nil
 }
 
 // Tells the apps that item waits for a decision again. A browser's admission is asked for where the browser shows its
 // number, not from the approvals.
 func (self *Sidecar) askedAgain(item *sidecarApprovalRecord) {
-	self.log.Infof("[identity]an answer to an approval of kind %s was refused or lapsed before it landed, and the person is asked again", item.Kind)
+	self.log.Infof("[identity]an answer to an approval of kind %s was refused or lapsed before it took effect, and the person is asked again", item.Kind)
 	if item.Browser == nil {
 		self.emitEvent(SidecarEvent{Kind: SidecarEventApprovalPending, SidecarId: item.SidecarId, ApprovalId: &item.ItemId})
 	}

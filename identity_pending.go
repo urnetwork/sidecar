@@ -217,13 +217,18 @@ func (self *Sidecar) dropRefusedStatement(pending *sidecarPendingStatement) erro
 	if err := self.dropFollowUps(pending); err != nil {
 		return err
 	}
-	if err := self.askAgainAfter(pending); err != nil {
+	asked, err := self.askAgainAfter(pending)
+	if err != nil {
 		return err
 	}
 	if err := self.dropPendingStatement(pending); err != nil {
 		return err
 	}
 	self.pairingAdmissionPosted(pending, false)
+	self.ownProposalPosted(pending, nil)
+	if !asked {
+		self.ownActDropped(pending)
+	}
 	return nil
 }
 
@@ -466,6 +471,7 @@ func (self *Sidecar) postPendingStatement(ctx context.Context, pending *sidecarP
 		return nil, err
 	}
 	self.pairingAdmissionPosted(pending, true)
+	self.ownProposalPosted(pending, pin)
 	return pin, nil
 }
 

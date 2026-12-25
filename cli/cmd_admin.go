@@ -691,6 +691,7 @@ func runUrAdminMemberRemove(ctx context.Context, cli *urCli, options docopt.Opts
 	switch {
 	case act.ProposalId != "":
 		cli.printf("the MemberRevoke is proposed (%s): other admins cosign it\n", act.ProposalId)
+		urPrintProposalWaits(ctx, cli, act.ProposalId)
 	case act.Pending:
 		cli.printf("the MemberRevoke is signed; its post goes again\n")
 	default:

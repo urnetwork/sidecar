@@ -115,6 +115,8 @@ type sidecarApprovalRecord struct {
 	DroppedDecision string `json:"dropped_decision,omitempty"`
 	// the id the item was first opened under, once it is asked again under another
 	FirstItemId *Id `json:"first_item_id,omitempty"`
+	// an act of this device's person that waits for others, a proposal item's alone (identity_own_proposals.go)
+	Proposal *sidecarOwnProposal `json:"proposal,omitempty"`
 }
 
 // The persisted record.
@@ -139,6 +141,8 @@ type sidecarAlarms struct {
 	// admissions_near_cap compares the count with where an entry carries no cap of its own: 0 before any read and
 	// for a tier that does not include admissions, -1 for none; either puts nothing near a cap
 	admissionCap int
+	// ends the watch of the acts that wait for others (identity_own_proposals.go)
+	stopProposals func() bool
 }
 
 // §7.10's cleanup on a Sidecar (identity_cleanup.go), under its own lock, which is never held while the alarm lock is
@@ -198,6 +202,7 @@ func (self *Sidecar) authorityInstalled(authority SidecarAuthority) {
 	}()
 	// what this authority's state holds already comes in no entry
 	self.closeSettledItems(authority)
+	self.watchOwnProposals()
 	self.notifySidecarEntryListeners(nil)
 	self.recoveryBindingChanged()
 }
