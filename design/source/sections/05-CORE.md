@@ -264,7 +264,8 @@ type SidecarStorageState struct { // where a network's content lives, as this de
 	Left            int    // changes made for a store that left this device, which its own island cannot take
 	                       // (§11.13.1's left row): they stay here, listed and exported by 5.8's storage.left
 	Refused         int    // queued files and deposits that ended refused in the last 7 days with no caller to hear of
-	                       // it: this device sends none of them again
+	                       // it: this device sends none of them again; a file whose path a later change here saved
+	                       // is none of them any more
 	RefusedRepo     string // the newest's repo by the name it has here, its path, "" for a deposit, and its code
 	RefusedPath     string
 	RefusedCode     string
