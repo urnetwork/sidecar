@@ -101,6 +101,7 @@ type mailRunBase struct {
 	engine *AclEngine
 }
 
+// What is bound now, for a part about to be built over it and for one built before to be held against.
 func mailRunBaseOf(binding *MailBinding) mailRunBase {
 	return mailRunBase{evs: binding.Evs, engine: binding.Engine}
 }

@@ -275,7 +275,8 @@ func harnessEvsRepoOf(network harnessDesignNetwork, repoId Id) (harnessEvsRepo, 
 // device holds the network's store and cannot be reached, and the call needs what this device's cache lacks, so it
 // answers at once rather than wait out the holder, naming the holder by its config device name, quoted, and its
 // sidecar_id, and never a path (I-13). The same call answers once the holder is back. Unwrap gives the store's own
-// *EvsHolderOfflineError.
+// *EvsHolderOfflineError. A holder that is there, and that a repo has yet to leave for the hosted store, is not said to be
+// offline (EvsHolderOfflineError.Moving).
 type harnessHolderOfflineError struct {
 	offline *EvsHolderOfflineError
 }
@@ -285,6 +286,10 @@ func (self *harnessHolderOfflineError) Error() string {
 	holder := "sidecar " + self.offline.HolderId.String()
 	if self.offline.Holder != "" {
 		holder = strconv.Quote(self.offline.Holder) + " (" + holder + ")"
+	}
+	if self.offline.Moving {
+		return EvsHolderOfflineCode + ": the repo is still moving to the hosted store from " + holder +
+			", which does not serve it to this device: send the same call again once the repo has moved"
 	}
 	return EvsHolderOfflineCode + ": the device that holds this network's store, " + holder +
 		", is offline, and this device's cache does not hold what the call needs: send the same call again once it is back"

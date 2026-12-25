@@ -5,7 +5,8 @@
 // nobody writes costs the person a sign-in. So the presentation runs to its answer's write on this device, whatever
 // becomes of the call: a call the person stopped returns at once, and the token it asked for serves the next one. It ends
 // by itself after StrictPresentTimeout, and only the device's own end cuts it off sooner, which its next start recovers as
-// a crash (oauth_strict.go).
+// a crash (oauth_strict.go). One that panics reads as a crash too, its note standing: its call is told so, and the rest of
+// the device goes on.
 //
 // While one runs nobody else on the device refreshes its connection: a caller that holds the connection's slot waits
 // for it here before it reads the record (ConnectionClient.acquire, PlanRenewer.slot), so it never takes a
@@ -15,9 +16,15 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
+
+	"github.com/urnetwork/connect"
 )
+
+// A presentation that ended without an answer: it panicked.
+var errStrictPresentationCut = errors.New("connection client: a strict token's presentation was cut off")
 
 // The presentations under way on this device, one at most for each connection, by a key its caller chooses.
 type strictPresentations struct {
@@ -66,28 +73,40 @@ func (self *strictPresentations) begin(key string) func() {
 	}
 }
 
-// Presents by present, apart from ctx's end, for at most timeout on clock (see the file header): what it answered, or
-// ctx's error where the caller's call ended first, drop then taking the answer nobody waits for. The caller holds key's
-// slot.
+// What a presentation left for its caller.
+type strictPresented[T any] struct {
+	answer T
+	err    error
+}
+
+// Presents by present, apart from ctx's end, for at most timeout on clock (see the file header): what it answered,
+// errStrictPresentationCut where it answered nothing, or ctx's error where the caller's call ended first, drop then taking
+// the answer nobody waits for. The caller holds key's slot.
 func presentStrictToken[T any](ctx context.Context, presentations *strictPresentations, clock Clock, timeout time.Duration, key string, present func(ctx context.Context) T, drop func(answer T)) (T, error) {
-	answers := make(chan T)
+	answers := make(chan strictPresented[T])
 	end := presentations.begin(key)
 	go func() {
 		presentCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 		defer cancel()
 		stop := clock.AfterFunc(timeout, cancel)
 		defer stop()
-		answer := present(presentCtx)
+		presented := strictPresented[T]{err: errStrictPresentationCut}
+		// no caller's goroutine is under this one to take its panic
+		connect.HandleError(func() {
+			presented = strictPresented[T]{answer: present(presentCtx)}
+		})
 		end()
 		select {
-		case answers <- answer:
+		case answers <- presented:
 		case <-ctx.Done():
-			drop(answer)
+			if presented.err == nil {
+				drop(presented.answer)
+			}
 		}
 	}()
 	select {
-	case answer := <-answers:
-		return answer, nil
+	case presented := <-answers:
+		return presented.answer, presented.err
 	case <-ctx.Done():
 		var none T
 		return none, ctx.Err()

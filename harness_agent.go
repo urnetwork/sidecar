@@ -326,6 +326,8 @@ type harnessAgent struct {
 	questionPrompt harnessQuestionPromptPosition
 	// Read before publication and handed to the broker once reopening succeeds.
 	reopenedQuestions []*harnessQuestionWait
+	// The parked calls a restart takes up, watched once the agent is open (harness_wait_reopen.go).
+	reopenedParks []*harnessParkedCall
 	// The run's aggregate usage and the meter's elapsed-time clock.
 	meter harnessMeterAccounting
 	// The worker's last response and its turn in the prompt, for a meter with no tool call after it. The turn loop's own.

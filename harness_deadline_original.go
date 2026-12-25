@@ -9,7 +9,6 @@ package sidecar
 
 import (
 	"context"
-	"encoding/hex"
 	"fmt"
 	"regexp"
 	"slices"
@@ -95,8 +94,7 @@ func (self *harnessAgent) originalOutcome(ctx context.Context, tree string) harn
 	if test == "" {
 		return harnessOutcome{}
 	}
-	id := NewId()
-	directory := "/tmp/ur-later-" + hex.EncodeToString(id[:])
+	directory := self.harness.copies.add(harnessCopyLater, NewId())
 	if _, err := self.checkoutCommand(ctx, fmt.Sprintf(harnessCheckoutOriginal, self.delivery.checkout.original, tree, directory)); err != nil {
 		return failed
 	}

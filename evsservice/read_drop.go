@@ -164,6 +164,7 @@ func (self *readAttempt) dropOf(target *readDropTarget) (*readDropVerdict, error
 		}
 		lists, err := engine.dropIndex.Lists(self.ctx, segmentCluster, self.cluster.ClusterId(), self.repoId, now)
 		if err != nil {
+			noteDropIndexCorrupt(engine.metrics.dropIndexCorrupt, engine.log, self.repoId, err)
 			return nil, err
 		}
 		self.drops.lists = lists

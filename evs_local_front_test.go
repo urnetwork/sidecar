@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"golang.org/x/crypto/ssh"
@@ -179,6 +180,80 @@ func TestEvsLocalHttpsOnASelfSignedCertificate(t *testing.T) {
 	}
 	if local := receiver.local("refs/heads/main"); local == nil || *local != c1 {
 		t.Fatalf("main is %v", local)
+	}
+}
+
+// A fetch through a mount's own fronts shows the branch another device pushed since, though no hint came and the mount's
+// engine does not run, as a fetch over ur:// does; and with the store away git still gets what this device last read.
+func TestEvsLocalFrontsShowAnotherDevicesNewBranch(t *testing.T) {
+	publisher := newEvsTestPublisher(t)
+	c1 := publisher.commit(map[string]string{"README": "hello\n"})
+	if _, err := publisher.publish("main", &c1); err != nil {
+		t.Fatal(err)
+	}
+	client := publisher.writer.test.client
+	holder := &evsQueuedGitTestHolder{holderId: evsTestId("git store holder"), genesis: [32]byte{1}}
+	var away atomic.Bool
+	holder.RoundTripper = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if away.Load() {
+			if request.Body != nil {
+				request.Body.Close()
+			}
+			return nil, &EvsHolderOfflineError{HolderId: holder.holderId, Holder: "desk", Err: ErrStorageHolderOffline}
+		}
+		return client.args.Transport.RoundTrip(request)
+	})
+	if err := client.SetStoreEndpoint(StorageEndpoint{Url: client.args.EvsUrl, Transport: holder, PeerAuthenticated: true}); err != nil {
+		t.Fatal(err)
+	}
+	receiver := newEvsTestReceiver(t, publisher)
+	listener, err := DaemonLocalListen(&DaemonLocalListenArgs{Service: DaemonLocalGitHttp, Listen: []string{"127.0.0.1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	evsTestHttpFront(t, receiver, listener)
+	httpUrl := "http://127.0.0.1:" + strconv.Itoa(listener.Port()) + "/" + evsUrlId(receiver.mount.RepoId) + ".git"
+	heads := func(front string, env []string, args ...string) string {
+		t.Helper()
+		out, ok := evsTestGitWith(t, env, args...)
+		if !ok {
+			t.Fatalf("%s: %s", front, out)
+		}
+		return out
+	}
+	overHttp := func() string {
+		t.Helper()
+		return heads("http", nil, "-c", evsTestBasicHeader(receiver), "ls-remote", "--heads", httpUrl)
+	}
+	if out := overHttp(); !strings.Contains(out, "refs/heads/main") || strings.Contains(out, "refs/heads/draft") {
+		t.Fatalf("before the push: %s", out)
+	}
+	if _, err := publisher.publish("draft", &c1); err != nil {
+		t.Fatal(err)
+	}
+	if out := overHttp(); !strings.Contains(out, "refs/heads/draft") {
+		t.Fatalf("http shows no new branch: %s", out)
+	}
+
+	keyPath, public := evsTestSshKey(t)
+	command, sshUrl := evsTestSshFront(t, receiver, public, keyPath)
+	overSsh := func() string {
+		t.Helper()
+		return heads("ssh", []string{"GIT_SSH_COMMAND=" + command}, "ls-remote", "--heads", sshUrl)
+	}
+	if _, err := publisher.publish("draft-2", &c1); err != nil {
+		t.Fatal(err)
+	}
+	if out := overSsh(); !strings.Contains(out, "refs/heads/draft-2") {
+		t.Fatalf("ssh shows no new branch: %s", out)
+	}
+
+	away.Store(true)
+	if out := overHttp(); !strings.Contains(out, "refs/heads/draft-2") {
+		t.Fatalf("http with the store away: %s", out)
+	}
+	if out := overSsh(); !strings.Contains(out, "refs/heads/draft-2") || !strings.Contains(out, "served as this computer last read it") {
+		t.Fatalf("ssh with the store away: %s", out)
 	}
 }
 

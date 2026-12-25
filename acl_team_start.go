@@ -76,37 +76,48 @@ func aclTeamStartBlockFeatures(names string) (AuthFeature, error) {
 	return features, nil
 }
 
-// source with each feature block kept or dropped for features: a block opens with a line "// +<feature>" and closes
-// with "// -<feature>", one block at a time, kept only where every feature it names is on; a marker naming no feature,
-// a block opened twice or left open is an error.
+// source with each feature block kept or dropped for features, kept only where every feature its marker names is on;
+// the blocks are aclDocumentBlocksFor's, and a marker naming no feature is an error.
 func aclTeamStartDocumentFor(source []byte, features AuthFeature) ([]byte, error) {
+	document, err := aclDocumentBlocksFor(source, func(name string) (bool, error) {
+		feature, err := aclTeamStartBlockFeatures(name)
+		return features&feature == feature, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("Team's starting document: %w", err)
+	}
+	return document, nil
+}
+
+// source with each block kept where keep says so and dropped where not, the marker lines dropped either way: a block
+// opens with a line "// +<name>" and closes with "// -<name>", one block at a time; a name keep does not know, a block
+// opened inside another, one closed under another name or one left open is an error.
+func aclDocumentBlocksFor(source []byte, keep func(name string) (bool, error)) ([]byte, error) {
 	document := []byte{}
-	open := AuthFeature(0)
+	open, kept := "", true
 	for _, line := range bytes.SplitAfter(source, []byte("\n")) {
 		marker := strings.TrimSpace(string(line))
 		if name, opens := strings.CutPrefix(marker, "// +"); opens {
-			feature, err := aclTeamStartBlockFeatures(name)
-			if err != nil || open != 0 {
-				return nil, fmt.Errorf("Team's starting document: a block %q opened inside another or naming no feature", marker)
+			keeps, err := keep(name)
+			if err != nil || open != "" {
+				return nil, fmt.Errorf("a block %q opened inside another or naming nothing known", marker)
 			}
-			open = feature
+			open, kept = name, keeps
 			continue
 		}
 		if name, closes := strings.CutPrefix(marker, "// -"); closes {
-			feature, err := aclTeamStartBlockFeatures(name)
-			if err != nil || feature != open {
-				return nil, fmt.Errorf("Team's starting document: a block %q closing none that is open", marker)
+			if open == "" || name != open {
+				return nil, fmt.Errorf("a block %q closing none that is open", marker)
 			}
-			open = 0
+			open, kept = "", true
 			continue
 		}
-		if features&open != open {
-			continue
+		if kept {
+			document = append(document, line...)
 		}
-		document = append(document, line...)
 	}
-	if open != 0 {
-		return nil, fmt.Errorf("Team's starting document: %s's block is left open", open)
+	if open != "" {
+		return nil, fmt.Errorf("the block %s is left open", open)
 	}
 	return document, nil
 }

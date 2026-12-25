@@ -307,17 +307,23 @@ func (self *templateRun) fuzzStep(ctx context.Context, tree map[string]string, c
 func (self *templateRun) fuzz(ctx context.Context, row int) (*templateMachineReport, error) {
 	check := self.checks[row]
 	report := &templateMachineReport{}
-	targets := templateTargets(check.Language, self.guard.base)
-	for i, target := range targets {
+	// every language's targets share the run's hour, so the first row's can't take what the last row's need
+	sharing := 0
+	for _, other := range self.checks {
+		if other.Reader == templateFuzzReader {
+			sharing += len(templateTargets(other.Language, self.guard.base))
+		}
+	}
+	for _, target := range templateTargets(check.Language, self.guard.base) {
 		remaining := self.settings.TemplateFuzzRunTimeout - self.fuzzed
 		if deadline, ok := ctx.Deadline(); ok {
 			// half of what is left stays for the fix and its checks
 			remaining = min(remaining, deadline.Sub(RealClock{}.Now())/2)
 		}
-		budget := self.settings.templateFuzzBudget(remaining, len(targets))
+		budget := self.settings.templateFuzzBudget(remaining, sharing)
 		if budget < time.Second {
 			self.notes = append(self.notes, ProgramTemplateRunNote{Kind: ProgramTemplateNoteQuiet, Rule: check.Tool, Place: target.String(),
-				Text: fmt.Sprintf("%s: not fuzzed; %d of %d targets took the run's time", target, i, len(targets))})
+				Text: fmt.Sprintf("%s: not fuzzed; %d of %d targets took the run's time", target, self.fuzzedTargets, sharing)})
 			continue
 		}
 		result, err := self.fuzzStep(ctx, self.guard.base, check, target, budget, "")
@@ -325,6 +331,7 @@ func (self *templateRun) fuzz(ctx context.Context, row int) (*templateMachineRep
 			return nil, err
 		}
 		self.fuzzed += max(result.took, 0)
+		self.fuzzedTargets++
 		if result.reproduced() {
 			crash := templateCrash{target: target, name: result.name, input: result.input, hits: result.hits, took: result.took, flat: result.flat, budget: budget}
 			self.crashes[row] = append(self.crashes[row], crash)

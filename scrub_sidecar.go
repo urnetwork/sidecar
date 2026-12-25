@@ -217,6 +217,25 @@ func (self *Sidecar) ScanSharedWrite(text []byte) ([]RedactMatch, error) {
 	return matches, nil
 }
 
+// Has this device's list take what the person decided on their other devices, for what waited here while this one may have
+// been offline: their vault is read again where that was not done a moment ago. It waits HistorySyncTimeout at most and
+// answers nothing: a vault that cannot be read now leaves the list as this device has it.
+func (self *Sidecar) supportTakeDecisions(ctx context.Context) {
+	record, err := self.Record()
+	if err != nil {
+		return
+	}
+	share, ok := record.sharing.(*scrubShare)
+	list := self.activeRedactions()
+	if !ok || list == nil {
+		return
+	}
+	settings := list.Settings()
+	waitCtx, cancel := context.WithTimeout(ctx, settings.HistorySyncTimeout)
+	defer cancel()
+	share.awaitTaken(waitCtx, settings.ShareRetryTimeout)
+}
+
 // Counts the bodies this device may read: what the vault took since its last
 // sync is read first, then the session bodies filed apart, which it fetches,
 // scans and drops (§24.5, §37.10, §37.12). All that reading has one bounded
