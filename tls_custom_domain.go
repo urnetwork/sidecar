@@ -554,7 +554,7 @@ func (self *TlsCustomDomainOrderer) localKeyFile(domain string) ([]byte, error) 
 // against the row (17.2.3); the local copy is replaced after each read that passes.
 func (self *TlsCustomDomainOrderer) accountKey(ctx context.Context, account *TlsCustomAccount) (*TlsCustomKeyFile, *ecdsa.PrivateKey, uint64, error) {
 	candidates := [][]byte{}
-	// the file of the repo the row names, where that is another account's
+	// the file of the repo the row names, where that is another account's, or a creation's that names none yet
 	var other *TlsCustomKeyFile
 	for _, repoId := range []Id{account.KeyRepoId, account.NextKeyRepoId} {
 		if repoId == (Id{}) {
@@ -562,7 +562,7 @@ func (self *TlsCustomDomainOrderer) accountKey(ctx context.Context, account *Tls
 		}
 		if data, err := self.deps.Keys.ReadKeyFile(ctx, repoId, account.Domain); err == nil {
 			candidates = append(candidates, data)
-			if file, err := ParseTlsCustomKeyFile(data, account.Domain); err == nil && repoId == account.KeyRepoId && file.AccountUri != "" && file.AccountUri != account.AccountUri {
+			if file, err := ParseTlsCustomKeyFile(data, account.Domain); err == nil && repoId == account.KeyRepoId && file.AccountUri != account.AccountUri {
 				other = file
 			}
 		}
@@ -612,7 +612,8 @@ func (self *TlsCustomDomainOrderer) accountKey(ctx context.Context, account *Tls
 // stands in its place: two of an admin's desktops that create the domain's account at once write one path, and the one
 // whose account the row does not name may write last, which leaves every other desktop without the key. Only this user's
 // own repo is written, and only once the CA answers that key is account's and that other's keys are no account's, so the
-// server's word alone replaces no key. What fails is tried again at the next read.
+// server's word alone replaces no key. A file that names no account yet, its creation ended there, is of none that any
+// row or CAA record names. What fails is tried again at the next read.
 func (self *TlsCustomDomainOrderer) restoreKeyFile(ctx context.Context, account *TlsCustomAccount, other *TlsCustomKeyFile, key *ecdsa.PrivateKey, data []byte) {
 	if self.deps.Repos == nil {
 		return
@@ -623,8 +624,10 @@ func (self *TlsCustomDomainOrderer) restoreKeyFile(ctx context.Context, account 
 	if err := self.deps.Acme.Account(ctx, key, account.AccountUri); err != nil {
 		return
 	}
-	if live, err := self.liveKeyOf(ctx, other); live != nil || err != nil {
-		return
+	if other.AccountUri != "" {
+		if live, err := self.liveKeyOf(ctx, other); live != nil || err != nil {
+			return
+		}
 	}
 	self.deps.Keys.WriteKeyFile(ctx, account.KeyRepoId, account.Domain, data)
 }

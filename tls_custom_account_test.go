@@ -832,4 +832,11 @@ func TestTlsCustomAccountKeyFileIsPutBackOverALostCreations(t *testing.T) {
 	pass(other, "no answer from the CA")
 	world.ca.outage = nil
 	pass(made, "the other account ended")
+	// the other creation ended before the CA named its account
+	world.put(t, &TlsCustomKeyFile{Format: tlsCustomKeyFileFormat, Domain: tlsCustomAccountTestDomain, Ca: "letsencrypt", KeySeq: 1, Key: der})
+	unnamed := slices.Clone(world.keys.files[world.repoId])
+	world.ca.outage = context.DeadlineExceeded
+	pass(unnamed, "no account named, and no answer from the CA")
+	world.ca.outage = nil
+	pass(made, "no account named")
 }
