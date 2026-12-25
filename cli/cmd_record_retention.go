@@ -108,11 +108,7 @@ func urRecordRetentionPolicyOf(policy *sidecar.RecordRetentionPolicy) *urRecordR
 
 // The hosted record's retention and the log params names, read to its head.
 func (self *urDaemonNetwork) recordRetention(ctx context.Context, params *urRecordRetentionParams) (*sidecar.Sidecar, *sidecar.RecordRetention, sidecar.Id, error) {
-	running, err := self.onlySidecar()
-	if err != nil {
-		return nil, nil, sidecar.Id{}, err
-	}
-	record, err := running.Record()
+	running, record, err := self.standingRecord(ctx)
 	if err != nil {
 		return nil, nil, sidecar.Id{}, err
 	}
