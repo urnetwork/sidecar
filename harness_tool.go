@@ -158,13 +158,13 @@ type HarnessCall struct {
 	crossed       *harnessCrossingView
 	// The enclave of the last yes to a crossing into the container, whether the call asked before it started or its tool
 	// did, for the attempts after it.
-	agreed *harnessCrossingView
-	toolCallId    string
-	toolName      string
-	emit          func(event *HarnessEvent) error
-	ask           func(ctx context.Context, request *HarnessUiRequest) (*HarnessUiResponse, error)
-	attached      func() bool
-	workspace     *harnessWorkspace
+	agreed     *harnessCrossingView
+	toolCallId string
+	toolName   string
+	emit       func(event *HarnessEvent) error
+	ask        func(ctx context.Context, request *HarnessUiRequest) (*HarnessUiResponse, error)
+	attached   func() bool
+	workspace  *harnessWorkspace
 	// Gates apply to calls from a turn, after tool admission.
 	// The native loop observes the before-hook actually waiting for a device decision.
 	approvalWait func(bool)
