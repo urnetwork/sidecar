@@ -1266,6 +1266,7 @@ func TestVerifyPresenceAttestationFromAKeyRegister(t *testing.T) {
 		register(bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256, newTestAttestation(cas, credential).attestation(t, "packed self")),
 		register(bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256, nil),
 		register(bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256, nil),
+		register(bridge.KeyAlg_KEY_ALG_WEBAUTHN_RS256, nil),
 	}
 	for _, format := range testAttestChainedFormats {
 		// nothing is pinned, so a statement that verifies labels asserted, whichever CA made its chain
@@ -1286,6 +1287,7 @@ func TestVerifyPresenceAttestationFromAKeyRegister(t *testing.T) {
 	refused := []*protocol.KeyRegister{
 		nil,
 		register(bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256, newTestAttestation(cas, credential).attestation(t, "none")),
+		register(bridge.KeyAlg_KEY_ALG_WEBAUTHN_RS256, newTestAttestation(cas, credential).attestation(t, "none")),
 		register(bridge.KeyAlg_KEY_ALG_SSH_ED25519, nil),
 		register(bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256, []byte("not an attestation")),
 		// the raw object, the field's shape before QD-730
@@ -1335,8 +1337,8 @@ func TestVerifyPresenceAttestationFromAKeyRegister(t *testing.T) {
 // where it refuses, never asserted in its place. Under the test's roots a forged apple statement, a software key's CA
 // in its chain, shows refused and apple's own attested; under a release that pins that CA as apple's root the two swap;
 // under one that pins no apple root both show asserted. A forged android-key statement shows refused under the test's
-// roots. A statement that does not verify, another key's attestation, the raw object and an ecdsa-p256-sha256 key with
-// an attestation show refused, and fmt none, a packed statement off the vendor list and a key with no attestation
+// roots. A statement that does not verify, another key's attestation, the raw object and an ecdsa-p256-sha256 or
+// webauthn-rs256 key with an attestation show refused, and fmt none, a packed statement off the vendor list and a key with no attestation
 // asserted.
 func TestPresenceKeyLabelShowsARefusedAttestation(t *testing.T) {
 	cas := newTestAttestCas(t)
@@ -1383,6 +1385,9 @@ func TestPresenceKeyLabelShowsARefusedAttestation(t *testing.T) {
 		{name: "a webauthn-es256 key with no attestation", register: webauthn(nil), roots: cas.roots(), want: PresenceLabelAsserted},
 		{name: "an ecdsa-p256-sha256 key", register: register(bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256, nil), roots: cas.roots(), want: PresenceLabelAsserted},
 		{name: "an ecdsa-p256-sha256 key with an attestation", register: register(bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256,
+			newTestAttestation(cas, credential).attestation(t, "none")), roots: cas.roots(), want: PresenceLabelRefused},
+		{name: "a webauthn-rs256 key", register: register(bridge.KeyAlg_KEY_ALG_WEBAUTHN_RS256, nil), roots: cas.roots(), want: PresenceLabelAsserted},
+		{name: "a webauthn-rs256 key with an attestation", register: register(bridge.KeyAlg_KEY_ALG_WEBAUTHN_RS256,
 			newTestAttestation(cas, credential).attestation(t, "none")), roots: cas.roots(), want: PresenceLabelRefused},
 	}
 	for _, c := range cases {

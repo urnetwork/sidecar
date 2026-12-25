@@ -518,21 +518,25 @@ func (self *RecordApprovals) Decision(ctx context.Context, approvalId Id) (*Stor
 	return self.decisionIn(logId, approvalId, requestEntry)
 }
 
-// The requester's poll for a cancel: the first ApprovalCancel on approvalId in its request's log, its Signed as stored,
-// whether or not a decision came before it, which Decision would answer instead. ErrRecordApprovalPending while none
-// is there, and Decision's other errors. That the cancel's signer is its approver's is the requester's to check
-// (§16.6's cancel row, MCP-M3-05's inbox).
-func (self *RecordApprovals) Cancel(ctx context.Context, approvalId Id) ([]byte, error) {
+// The requester's poll for a cancel: every ApprovalCancel on approvalId in its request's log, in read order, each its
+// Signed as stored, whether or not a decision came before it, which Decision would answer instead.
+// ErrRecordApprovalPending while none is there, and Decision's other errors. That a cancel's signer is its approver's is
+// the requester's to check (§16.6's cancel row, MCP-M3-05's inbox): one that isn't stands beside those that are.
+func (self *RecordApprovals) Cancels(ctx context.Context, approvalId Id) ([][]byte, error) {
 	logId, _, err := self.requestLog(ctx, approvalId)
 	if err != nil {
 		return nil, err
 	}
+	storedCancels := [][]byte{}
 	for _, entry := range self.answers(logId) {
 		if answered, ok := recordAnswerApprovalId(entry); ok && answered == approvalId && entry.Kind() == RecordKindApprovalCancel {
-			return bytes.Clone(entry.Body), nil
+			storedCancels = append(storedCancels, bytes.Clone(entry.Body))
 		}
 	}
-	return nil, fmt.Errorf("%w: %s", ErrRecordApprovalPending, approvalId)
+	if len(storedCancels) == 0 {
+		return nil, fmt.Errorf("%w: %s", ErrRecordApprovalPending, approvalId)
+	}
+	return storedCancels, nil
 }
 
 // The log a requester's request of approvalId is in, synced, and its request entry: the author's vault, or the team

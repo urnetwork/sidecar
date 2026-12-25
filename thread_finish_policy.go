@@ -371,7 +371,7 @@ func (self *Sidecar) standingFinishHolds(ctx context.Context, approvalId Id) (bo
 	if err != nil {
 		return false, err
 	}
-	_, err = record.Approvals().Cancel(ctx, approvalId)
+	_, err = record.Approvals().Cancels(ctx, approvalId)
 	if errors.Is(err, ErrRecordApprovalPending) {
 		return true, nil
 	}

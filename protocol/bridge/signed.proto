@@ -14,7 +14,7 @@ message Signed {
                                   // itself riding in public_key (VerifyRecoverySigned)
   bytes signature = 4;
   WebAuthnEvidence webauthn = 5;  // a presence key's evidence: for Signed's own signature by a
-                                  // webauthn-es256 key, or, key_id set, §7.9's presence
+                                  // WebAuthn key, or, key_id set, §7.9's presence
                                   // countersignature beside an identity key's
   uint32 type = 6;                // SignedType (§6.11)
   bytes public_key = 7;           // a double signing key (D-PROTO-27), where a verifier may hold only its hash;
@@ -25,10 +25,10 @@ message Signed {
 // root, root being RFC 9162's MTH over the SHA-256 of each of the act's statements' signed bytes, in
 // act order; "presence-act" is no §6.11 purpose
 message WebAuthnEvidence {
-  bytes authenticator_data = 1;  // webauthn-es256 keys only
-  bytes client_data_json = 2;    // webauthn-es256 keys only
+  bytes authenticator_data = 1;  // webauthn-es256 and webauthn-rs256 keys only
+  bytes client_data_json = 2;    // webauthn-es256 and webauthn-rs256 keys only
   bytes key_id = 3;              // countersignature: the presence key's KeyRegister key_id
-  bytes signature = 4;           // countersignature: its DER ECDSA P-256 signature (§16.6)
+  bytes signature = 4;           // countersignature: its signature, as its profile has it (§16.6)
   uint32 act_size = 5;           // m, the act's statements: 1 to 65,535
   uint32 act_index = 6;          // this statement's leaf, 0 to m - 1
   repeated bytes act_path = 7;   // its RFC 9162 §2.1.3 inclusion path, at most 16 hashes

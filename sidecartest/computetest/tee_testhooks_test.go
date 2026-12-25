@@ -39,9 +39,9 @@ func TestFakeEvidencePassesUnderASignedTestPolicyAlone(t *testing.T) {
 	}
 	requireTeeRefusal(t, verify(testFakeDevice(t, world.policies, nil)), sidecar.AttestTeeCheckPolicy, "")
 
-	// the test release key certified no policy key of the uncertified signer's, so the device holds no policy of its
-	uncertified := testFakeDevice(t, world.policies, &FakePolicyDeviceArgs{Release: testSignedPolicy(t, world.policies, world.policy, FakePolicySignerUncertified)})
-	requireTeeRefusal(t, verify(uncertified), sidecar.AttestTeeCheckPolicy, "")
+	// the device pins the test release's keys alone, so it holds no policy another pair signed
+	otherKeys := testFakeDevice(t, world.policies, &FakePolicyDeviceArgs{Release: testSignedPolicy(t, world.policies, world.policy, FakePolicySignerOther)})
+	requireTeeRefusal(t, verify(otherKeys), sidecar.AttestTeeCheckPolicy, "")
 
 	other, err := NewFakeTeeEvidence(&FakeTeeEvidenceArgs{Seed: "another tee test", Clock: world.clock})
 	if err != nil {

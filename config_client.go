@@ -1908,6 +1908,7 @@ type ConfigStartProgress struct {
 	Total uint64
 }
 
+// Records how far the start has got, for StartProgress to report.
 func (self *ConfigClient) noteStartProgress(done uint64, total uint64) {
 	self.startProgress.Store(&ConfigStartProgress{Done: done, Total: total})
 }

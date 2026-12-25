@@ -151,6 +151,7 @@ func sidecarStorageComponentFor(sidecar *Sidecar, settings *SidecarSettings) Sid
 	return component
 }
 
+// Lets the sidecar tell its storage component that the app opened.
 func init() {
 	sidecarStorageAppOpen = func(sidecar *Sidecar) {
 		if storage := sidecar.storageComponent(); storage != nil {
@@ -342,6 +343,9 @@ func (self *storageComponent) reconcile() {
 		self.stateLock.Lock()
 		self.openErr = nil
 		self.stateLock.Unlock()
+		if err := self.sidecar.keepOldStorageApart(*networkId); err != nil && !errors.Is(err, errOldStorageUnsettled) {
+			self.sidecar.log.Warningf("[storage]the old device's storage was not told apart yet: %s", err)
+		}
 	case same:
 	default:
 		self.closeStore()
@@ -378,37 +382,20 @@ func (self *storageComponent) holds() (hold bool, network bool, err error) {
 		// Failed is never Absent: a store opened past it could lose the person's cap
 		return false, false, err
 	}
-	mode, holderId, _ := self.sidecar.storageModeAndHolder()
+	mode := self.sidecar.StorageMode()
 	identity := self.sidecar.currentIdentity()
 	if volume, confined := self.fs.(storageIndexerVolume); confined &&
 		(mode != StorageModeNetwork || identity == nil || !volume.indexerHolds(identity.NetworkId)) {
 		return false, false, nil
 	}
-	if mode == StorageModeHosted {
-		// what the network stored before its upgrade is in this device's store until a move took it
-		inUse, err := self.sidecar.refreshCurrentStore()
-		if err != nil {
-			return false, false, err
-		}
-		if identity == nil || inUse.HolderId == nil || *inUse.HolderId != identity.SidecarId {
-			return false, false, nil
-		}
-		mode, holderId = inUse.Mode, inUse.HolderId
+	mode, own, err := self.sidecar.ownStoreInUse()
+	switch {
+	case err != nil || !own:
+		return false, false, err
+	case mode == StorageModeNetwork && self.appHost:
+		return false, false, errStorageAppHostNetworkStore
 	}
-	switch mode {
-	case StorageModeIsland:
-		return true, false, nil
-	case StorageModeNetwork:
-		if identity == nil || holderId == nil || *holderId != identity.SidecarId {
-			return false, false, nil
-		}
-		if self.appHost {
-			return false, false, errStorageAppHostNetworkStore
-		}
-		return true, true, nil
-	default:
-		return false, false, nil
-	}
+	return true, mode == StorageModeNetwork, nil
 }
 
 // Opens store/<network_id>/ with the person's cap, holding the instance for the network store. A host with no engines

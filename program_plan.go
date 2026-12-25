@@ -117,8 +117,9 @@ var (
 
 // Each such refusal ends the run, and programScheduleReasonOf says whether the
 // schedule pauses with it. A manual prompt may offer alternatives. An unattended
-// run never retries, waits or switches billing. Nil for a failure that says
-// nothing of the plan or the key, which ends as any model's does.
+// run never waits or switches billing, and tries again only what surely cost
+// nothing (callWithRecovery). Nil for a failure that says nothing of the plan or
+// the key, which ends as any model's does.
 func scheduledPlanError(model string, err error) error {
 	if err == nil || !ProgramPlanModel(model) || programScheduleModelAway(err) {
 		return nil

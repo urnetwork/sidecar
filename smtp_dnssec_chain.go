@@ -22,7 +22,7 @@
 //
 // Work is bounded by SmtpDaneSettings: records, records per RRset, signature checks and CNAME hops.
 //
-// Off the sidecar_http leg: a page Worker sends no mail (§18.10).
+// Off the sidecar_http leg, whose Worker sends no mail (§18.10).
 
 package sidecar
 

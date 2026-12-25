@@ -151,7 +151,7 @@ func (self *ConfigState) founded(sidecarId Id) bool {
 	return self != nil && bytes.Equal(self.genesis.GetOwnerSidecarId(), sidecarId.Bytes())
 }
 
-// foundedAlone of an authority that answers it. One that does not reads no log of its own device's.
+// Asks an authority whether the sidecar founded alone. One that can't say reads no log of its own device's.
 func foundedAlone(authority SidecarAuthority, sidecarId Id) bool {
 	reader, ok := authority.(interface{ foundedAlone(Id) bool })
 	return ok && reader.foundedAlone(sidecarId)
