@@ -186,7 +186,8 @@ func TestHarnessRemoteDialogReachesAViewPastAGap(t *testing.T) {
 	// the person watches the run at its own computer too
 	defer h.ui.AttachPerson(world.agent.run.Id())()
 	id, _ := harnessWatchId(world.opened)
-	host := world.control.views[id].link.host
+	remote := world.control.views[id]
+	host := remote.link.host
 	host.lock.Lock()
 	open, link := host.open, host.link
 	host.open = func(context.Context, string) (*HarnessRemoteSession, error) { return nil, errors.New("no route to it") }
@@ -194,7 +195,12 @@ func TestHarnessRemoteDialogReachesAViewPastAGap(t *testing.T) {
 	link.Close()
 
 	world.log.until(t, HarnessEventUiRequest)
-	h.settings.DaemonViewEventCount = 16
+	func() {
+		// the agent may still emit that it waits, which reads the setting
+		h.emitLock.Lock()
+		defer h.emitLock.Unlock()
+		h.settings.DaemonViewEventCount = 16
+	}()
 	for range 20 {
 		if err := h.Emit(world.agent.Id(), NewHarnessQueueUpdateEvent(nil, nil)); err != nil {
 			t.Fatal(err)
@@ -215,11 +221,17 @@ func TestHarnessRemoteDialogReachesAViewPastAGap(t *testing.T) {
 	host.lock.Lock()
 	host.open = open
 	host.lock.Unlock()
-	if _, err := world.control.views[id].link.Agents(t.Context()); err != nil {
+	if _, err := remote.link.Agents(t.Context()); err != nil {
 		t.Fatalf("an act that dials the host again: %v", err)
 	}
 	second := world.asked(world.control, world.opened)
-	if second.Id == first.Id {
+	// each showing has an id of its own, so only the host's tells the dialogs apart
+	again := func() bool {
+		remote.lock.Lock()
+		defer remote.lock.Unlock()
+		return remote.dialogs[second.Id].request.Id == remote.dialogs[first.Id].request.Id
+	}()
+	if again {
 		t.Fatal("the view is asked the first dialog again")
 	}
 	if err := world.retry(world.control, world.opened, second.Id); err != nil {
