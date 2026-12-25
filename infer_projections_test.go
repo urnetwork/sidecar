@@ -27,7 +27,7 @@ func TestPickerSignedProjections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	signature := testAttestSign(t, keys.policy, ComputePolicyNamespace, document)
+	signature := testAttestSign(t, keys.release, ComputePolicyNamespace, document)
 	if _, err := verifier.VerifyProjections(document, signature, testAttestNow); err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestPickerSignedProjections(t *testing.T) {
 		t.Fatal("accepted another release's prices")
 	}
 	duplicate := bytes.Replace(document, []byte(`"analysis":`), []byte(`"analysis":"x","analysis":`), 1)
-	signed := testAttestSign(t, keys.policy, ComputePolicyNamespace, duplicate)
+	signed := testAttestSign(t, keys.release, ComputePolicyNamespace, duplicate)
 	if _, err := verifier.VerifyProjections(duplicate, signed, testAttestNow); err == nil {
 		t.Fatal("accepted repeated input")
 	}
@@ -74,7 +74,7 @@ func TestPickerPolicyMeasurements(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	signature := testAttestSign(t, keys.policy, ComputePolicyNamespace, document)
+	signature := testAttestSign(t, keys.release, ComputePolicyNamespace, document)
 	checked, err := keys.verifier(false).VerifyTagResults(document, signature, testAttestNow)
 	if err != nil {
 		t.Fatal(err)
@@ -83,7 +83,7 @@ func TestPickerPolicyMeasurements(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	signature = testAttestSign(t, keys.policy, ComputePolicyNamespace, next.Document)
+	signature = testAttestSign(t, keys.release, ComputePolicyNamespace, next.Document)
 	policy, err := keys.verifier(false).Verify(next.Document, signature, testAttestNow)
 	if err != nil {
 		t.Fatal(err)

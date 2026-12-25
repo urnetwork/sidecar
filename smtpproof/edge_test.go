@@ -1011,7 +1011,7 @@ func TestE3APartVerifiedBesideAnotherCannotReplaceIt(t *testing.T) {
 		if errors.Is(err, sidecar.ErrSmtpRecordCut) {
 			t.Errorf("%s: an overlap is no cut", leg.name)
 		}
-		if !bytes.Equal(open.gate.parts[2].part.Proof, fixture.parts[2].Proof) {
+		if open.gate.parts[2].proofSha256 != sha256.Sum256(fixture.parts[2].Proof) || open.gate.parts[2].part.Proof != nil {
 			t.Errorf("%s: the part that landed second replaced the first", leg.name)
 		}
 	}

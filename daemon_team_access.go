@@ -30,15 +30,18 @@ const (
 	DaemonMethodTeamSessionsSave = "team.access.sessions.save"
 )
 
+// What a Team access call takes when it needs only the network.
 type DaemonTeamAccessParams struct {
 	Network string `json:"network,omitempty"`
 }
 
+// A question to check against the Team's access rules.
 type DaemonTeamAccessCheckParams struct {
 	Network  string              `json:"network,omitempty"`
 	Question *TeamAccessQuestion `json:"question"`
 }
 
+// The sessions switch to preview.
 type DaemonTeamSessionsPlanParams struct {
 	Network string `json:"network,omitempty"`
 	On      bool   `json:"on"`
@@ -58,17 +61,20 @@ type DaemonTeamSessionsPlanReply struct {
 	LeftOut []*ConfigLeftOutRecord `json:"left_out,omitempty"`
 }
 
+// The sessions switch to save, with the digest of its preview.
 type DaemonTeamSessionsSaveParams struct {
 	Network string `json:"network,omitempty"`
 	On      bool   `json:"on"`
 	Digest  string `json:"digest"`
 }
 
+// Where the saved change landed and the records it left out.
 type DaemonTeamSessionsSaveReply struct {
 	N       uint64                 `json:"n"`
 	LeftOut []*ConfigLeftOutRecord `json:"left_out,omitempty"`
 }
 
+// The wire form of a planned change, with a digest only when there is something to save.
 func newDaemonTeamSessionsPlanReply(change *AclAttachPlan) *DaemonTeamSessionsPlanReply {
 	reply := &DaemonTeamSessionsPlanReply{From: change.From, To: change.To, Added: append([]string{}, change.Added...), Removed: append([]string{}, change.Removed...)}
 	if change.Save != nil {

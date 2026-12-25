@@ -575,8 +575,8 @@ enum MessageType {
   SMTP_PREAMBLE = 0x1601; SMTP_PREAMBLE_RESULT = 0x1602; SMTP_OUTCOME = 0x1603; // §14; stream to smtpedge, the
                                               // outcome a NO_REPLY envelope to the ticket's listener
   SMTP_STATUS = 0x1604;                       // §14; push mail
-  SMTP_PROOF = 0x1605; SMTP_PROOF_RESULT = 0x1606;                            // §14; BDAT and DATA proofs, RPC to smtpedge, M9
-  SMTP_HANDSHAKE = 0x1607; SMTP_HANDSHAKE_RESULT = 0x1608;                    // §14; TLS 1.3's disclosed SHTS, RPC to smtpedge, M9
+  SMTP_PROOF = 0x1605; SMTP_PROOF_RESULT = 0x1606;                            // §14; BDAT and DATA proofs, on the stream to smtpedge, M9
+  SMTP_HANDSHAKE = 0x1607; SMTP_HANDSHAKE_RESULT = 0x1608;                    // §14; TLS 1.3's disclosed SHTS, on the stream to smtpedge, M9
   MAIL_INGRESS = 0x1701; MAIL_HINT = 0x1702;  // §15; StreamOpen metadata; push mail
   // 0x18 §16 MCP: the directory's notices ride §11's hints (§16.11); DESIGN-COMPUTE.md's support hint takes the first
   SUPPORT_HINT = 0x1801;                      // DESIGN-COMPUTE.md §28.9; push support: {product, entry, seq}
@@ -603,7 +603,8 @@ enum SignedType {
   // 0x11xx §8 acl statements, GrantActivate: 0x1101 to 0x110F in §8.8's row order, then 0x1110
   //   ApprovalDelivery (§16.8; owner decision 447), which signed.proto reserves until its code, and 0x1111
   //   RepoPrefixRules
-  // 0x12xx §7 config records and log statements: 0x1201 to 0x1215 in §7.9's row order
+  // 0x12xx §7 config records and log statements: 0x1201 to 0x1215 in §7.9's row order, then
+  //   SIGNED_ROLE_RIGHTS 0x1216 (7.5's RoleRights; purpose authority)
   // 0x13xx §10: SIGNED_GEN_ROTATE 0x1301, SIGNED_READER_KEY 0x1302, SIGNED_READER_WRAP 0x1303,
   //   SIGNED_DELEGATION_WRAP 0x1304, SIGNED_GROUP_FORM 0x1305 (purpose group-form), SIGNED_UR_MLS_CREDENTIAL
   //   0x1306 (purpose mls-credential; §10.4)
@@ -613,7 +614,8 @@ enum SignedType {
   // 0x15xx §13: SIGNED_TLS_KEY_ATTESTATION 0x1501 (purpose tls-key), SIGNED_TLS_EDGE_LOGIN 0x1502
   //   (edge-login), SIGNED_TLS_LINK 0x1503 (tls-link)
   // 0x16xx §14: SIGNED_SMTP_OUTBOX 0x1601 (purpose smtp-outbox), over §15.7's o/ entry, which signed.proto
-  //   takes with the outbox's sender (owner decision 445); 0x17xx §15, 0x1Bxx §12
+  //   takes with the outbox's sender (owner decision 445)
+  // 0x17xx §15: SIGNED_MAIL_BURNED 0x1701 (purpose mail-burned), over 15.9's MailBurned; 0x1Bxx §12
   // 0x1Axx §5: SIGNED_SIDECAR_BINDING 0x1A01 (purposes binding-client and binding-identity),
   //   0x1A02 withdrawn (agent-cert: an AgentCert carries no signature; owner decision 821), SIGNED_SESSION_PROOF 0x1A03 (purpose session-proof;
   //   owner decision 821)
@@ -653,7 +655,7 @@ TlsChargeBindResult.status (§13)    field 1, TlsChargeBindStatus (TLS_CHARGE_BI
                                     BALANCE_EMPTY 6. Zero and unknown values are protocol errors.
 SmtpPreambleResult.code (§14)       UNSPECIFIED 0, OK 1, HALTED 2, QUOTA 3, DENIED 4, NO_MX 5, NO_TLS 6,
                                     TRY_LATER 7, KEYS 8
-SmtpProofResult.code (§14)          UNSPECIFIED 0, OK 1, INVALID 2
+SmtpProofResult.code (§14)          UNSPECIFIED 0, OK 1, INVALID 2, TRY_LATER 3, QUOTA 4
 SmtpHandshakeResult.code (§14)      UNSPECIFIED 0, OK 1, INVALID 2
 SmtpStatus.kind (§14)               UNSPECIFIED 0, HALTED 1, QUOTA 2, CLEAR 3, in PushHint.hint on topic mail
 TlsEdgeOpen (§13), MailIngress      no code of their own: the listener answers StreamAccept, or StreamReject

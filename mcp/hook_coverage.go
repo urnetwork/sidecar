@@ -108,8 +108,12 @@ func (self *RunBinder) ingestEvent(ctx context.Context, network McpNetwork, netw
 	if event.Kind == HookEventPreToolUse {
 		// the captures before it first, whose scans read the files as the last tool left them: this call's tool starts
 		// at the answer, whether or not it names a path
-		if err := self.server.hooks.followers.wait(ctx, restorePointKey{networkId: networkId, runId: runId}); err != nil {
-			self.server.log.Warningf("[mcp]a PreToolUse did not wait for the captures before it: %s", err)
+		if done := self.server.hooks.followers.newest(restorePointKey{networkId: networkId, runId: runId}); done != nil {
+			// `ur hook` waits only so long and then lets the tool begin
+			if err := waitFollower(ctx, done); err != nil {
+				self.server.log.Warningf("[mcp]a PreToolUse did not wait for the captures before it: %s", err)
+				self.server.hookOvertaken(ctx, network, networkId, runId, done)
+			}
 		}
 		holds := func() HookHolds {
 			self.server.hooks.stateLock.Lock()
@@ -142,7 +146,7 @@ func (self *RunBinder) ingestEvent(ctx context.Context, network McpNetwork, netw
 	followers := &self.server.hooks.followers
 	key := restorePointKey{networkId: networkId, runId: runId}
 	if self.server.captureFollows(network, event, isNew) &&
-		followers.follow(key, self.server.settings.Ingest.HookFollowCount, func() { captureNow(context.WithoutCancel(ctx), true) }) {
+		followers.follow(key, int64(len(payload)), self.server.hookFollowLimit(), func() { captureNow(context.WithoutCancel(ctx), true) }) {
 		return nil
 	}
 	// in its place among the run's captures, however long the hook itself waits

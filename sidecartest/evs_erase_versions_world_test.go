@@ -14,8 +14,11 @@ import (
 	"flag"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -121,6 +124,38 @@ func eraseVersionsLeft(t *testing.T, size *eraseVersionsSize, repo *sidecar.EvsR
 	return len(slotIds), completes
 }
 
+// The oldest and the newest version whose key the ERASEs so far destroyed: the first one's, no version between them left.
+func eraseVersionsTaken(t *testing.T, repo *sidecar.EvsRepo, path string) (uint64, uint64) {
+	t.Helper()
+	erasures, err := repo.ReadErasures(context.Background(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	takenSlotIds := map[sidecar.Id]bool{}
+	for _, erasure := range erasures {
+		for _, key := range erasure.Keys {
+			takenSlotIds[key.SlotId] = true
+		}
+	}
+	oldest, newest := uint64(0), uint64(0)
+	args := &sidecar.EvsReadArgs{Path: path, Fresh: true}
+	for {
+		history, err := repo.History(context.Background(), args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, version := range history.Versions {
+			if slices.ContainsFunc(version.SlotIds, func(slotId sidecar.Id) bool { return takenSlotIds[slotId] }) {
+				oldest, newest = version.Version, max(newest, version.Version)
+			}
+		}
+		if !history.More() {
+			return oldest, newest
+		}
+		args = &sidecar.EvsReadArgs{Path: path, After: history}
+	}
+}
+
 // Lets the first ERASE through and loses every ERASE and push after it, as a device that dies there does.
 func eraseVersionsLoseAfterFirst(transport *mailVaultWorldTransport) error {
 	lost := errors.New("an ERASE lost with its device")
@@ -148,6 +183,10 @@ func eraseVersionsFinish(t *testing.T, size *eraseVersionsSize, writer *sidecar.
 	if left == 0 || len(completes) != 1 || completes[0] {
 		t.Fatalf("after the first ERASE %d keys are left, and its ERASEs say complete %v", left, completes)
 	}
+	oldest, newest := eraseVersionsTaken(t, writer, path)
+	if oldest == 0 || newest < oldest+uint64(size.portionKeyCount) {
+		t.Fatalf("the first ERASE took versions %d to %d, no more than a page", oldest, newest)
+	}
 	eraseVersionsWrite(t, writer, path, 2)
 	_, versionCount := eraseVersionsSlots(t, writer, path)
 	before := len(freshTransport.requests())
@@ -155,12 +194,27 @@ func eraseVersionsFinish(t *testing.T, size *eraseVersionsSize, writer *sidecar.
 	requests := freshTransport.requests()[before:]
 	requestCount := len(requests)
 	routeCounts := map[string]int{}
+	// how often each older version was asked for, by its number
+	readCounts := map[uint64]int{}
 	for _, request := range requests {
-		address, _, _ := bytes.Cut(request, []byte{0})
+		address, body, _ := bytes.Cut(request, []byte{0})
 		route, _, _ := strings.Cut(string(address), "?")
-		routeCounts[route[strings.LastIndex(route, "/")+1:]] += 1
+		route = route[strings.LastIndex(route, "/")+1:]
+		routeCounts[route] += 1
+		if route != "read" {
+			continue
+		}
+		read := &protocol.EvsReadRequest{}
+		if err := proto.Unmarshal(body, read); err != nil {
+			t.Fatal(err)
+		}
+		for _, readPath := range read.GetPaths() {
+			if version := readPath.GetVersion(); version != 0 {
+				readCounts[version] += 1
+			}
+		}
 	}
-	t.Logf("the restart sent %d requests for %d versions: %v", requestCount, versionCount, routeCounts)
+	t.Logf("the restart sent %d requests for %d versions, of which the first ERASE took %d to %d: %v, versions read %v", requestCount, versionCount, oldest, newest, routeCounts, readCounts)
 	left, completes = eraseVersionsLeft(t, size, writer, path)
 	if left != 0 {
 		t.Fatalf("%d keys of %s are left", left, path)
@@ -170,9 +224,24 @@ func eraseVersionsFinish(t *testing.T, size *eraseVersionsSize, writer *sidecar.
 			t.Fatalf("the ERASEs say complete %v", completes)
 		}
 	}
-	// the first ERASE took a portion of lives, two versions each, and the restart doesn't read them again
-	if versionCount-size.portionKeyCount < requestCount {
-		t.Errorf("the restart sent %d requests for %d versions", requestCount, versionCount)
+	// the restart passes over what the first ERASE took: it reads none of it but on the page that comes to it, which is
+	// read whole and holds a portion's count of versions
+	for version := oldest; version+uint64(size.portionKeyCount) <= newest; version += 1 {
+		if 0 < readCounts[version] {
+			t.Errorf("the restart read version %d, whose key was gone, %d times", version, readCounts[version])
+		}
+	}
+	// it reads each other version once, and what it asks beside them, heads, ERASEs and the log, is no more than one
+	// request a version. At the small sizes that part is as large as what the restart is spared
+	versionReadCount := 0
+	for version, readCount := range readCounts {
+		versionReadCount += readCount
+		if 1 < readCount {
+			t.Errorf("the restart read version %d %d times", version, readCount)
+		}
+	}
+	if versionCount < requestCount-versionReadCount {
+		t.Errorf("the restart sent %d requests beside its %d reads of versions, for %d versions", requestCount-versionReadCount, versionReadCount, versionCount)
 	}
 }
 

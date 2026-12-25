@@ -37,10 +37,12 @@ type SessionMovedError struct {
 	Device Id
 }
 
+// Says that the session moved.
 func (self *SessionMovedError) Error() string {
 	return ErrSessionMoved.Error()
 }
 
+// Matches ErrSessionMoved.
 func (self *SessionMovedError) Unwrap() error {
 	return ErrSessionMoved
 }

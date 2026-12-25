@@ -52,6 +52,7 @@ type gitRepositoryUseEffect struct {
 	use     *GitRepositoryUse
 }
 
+// Adds the approved repository to the list unless it was asked for one session, and lets that session read it.
 func (self *gitRepositoryUseEffect) Run(ctx context.Context, effectKey []byte) ([]byte, error) {
 	if self.address.Name() != self.use.Repository {
 		return nil, ErrGitHostAsk

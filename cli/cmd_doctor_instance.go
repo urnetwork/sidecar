@@ -262,6 +262,9 @@ func (self *urDoctor) identity(ctx context.Context) []urDoctorFinding {
 		return []urDoctorFinding{urDoctorFailure("Sign-in unknown. Check ur status after the daemon starts.")}
 	}
 	problems := urDoctorIdentity(status)
+	if line := self.cli.newerVersionLine(status); line != "" {
+		problems = append(problems, urDoctorFailure(strings.ToUpper(line[:1])+line[1:]+"."))
+	}
 	if osKeyStoreKind(status.KeyStore) == osKeyStoreKeyFile && osKeyStoreWait(status.KeyStoreWait) == osKeyStoreWaitFailed {
 		problems = append(problems, urDoctorKeyFile(filepath.Join(self.state, urKeyStoreDirectoryName)))
 	}
@@ -342,8 +345,8 @@ func urDoctorIdentity(status *urStatusReply) []urDoctorFinding {
 		findings = append(findings, urDoctorNote("This ur ignores parts of the list of trusted compute providers that it can't read: "+
 			strings.Join(slices.Compact(policyIgnored), ", ")+". What they offer isn't available here. Run ur update."))
 	}
-	for _, store := range status.CredentialStores {
-		findings = append(findings, urDoctorFailure("Update the "+store+" holding a readable network credential."))
+	for _, advice := range status.CredentialStoreAdvice {
+		findings = append(findings, urDoctorFailure(advice))
 	}
 	return findings
 }

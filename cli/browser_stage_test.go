@@ -129,7 +129,10 @@ func TestStagedBrowserMemberServices(t *testing.T) {
 	}
 	// Deliver the service's own notices to the subscribed stock writer. ReaderWraps are created by
 	// its ordinary handler after the new browser publishes a ReaderKey and asks for a missing wrap.
-	servicePush.forward(t, push, func(clientId connect.Id, h *sidecar.ClientHint) bool {
+	servicePush.forward(t, func(ctx context.Context, clientId connect.Id, hint *sidecar.ClientHint) error {
+		_, err := push.HintClient(ctx, clientId, hint)
+		return err
+	}, func(clientId connect.Id, h *sidecar.ClientHint) bool {
 		if clientId != connect.Id(identity.ClientId) {
 			return false
 		}

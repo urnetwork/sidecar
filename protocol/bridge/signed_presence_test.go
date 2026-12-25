@@ -1,12 +1,13 @@
 // VerifyPresenceCountersign's refusals, an act's tree against RFC 9162, and where the countersigned bytes' domain ends.
 // As in signed_test.go, each refusal asserts why and spoils one input of a countersignature that verifies, so a test
-// cannot pass on an unrelated failure. Both §16.6 profiles run every rule they share, and keys are fixed synthetic
-// values.
+// cannot pass on an unrelated failure. Every §16.6 profile runs every rule they share, and keys are fixed synthetic
+// values, but for webauthn-rs256's, a fresh one each run (signed_presence_rsa_test.go).
 
 package bridge
 
 import (
 	"bytes"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/sha256"
@@ -101,10 +102,10 @@ func testGoodCountersignAssertion(t testing.TB, countersignedBytes []byte) *test
 	}
 }
 
-// webauthn-es256's check, with mutate spoiling one input of the assertion before it is signed.
+// A WebAuthn profile's check by key, P-256 or RSA, with mutate spoiling one input of the assertion before it is signed.
 func testWebAuthnPresenceCheck(
 	t testing.TB,
-	key *ecdsa.PrivateKey,
+	key crypto.Signer,
 	mutate func(assertion *testWebAuthnAssertion),
 ) testPresenceCheck {
 	return func(countersignedBytes []byte) *WebAuthnEvidence {
@@ -119,7 +120,7 @@ func testWebAuthnPresenceCheck(
 	}
 }
 
-// One §16.6 profile, for the rules both share.
+// One §16.6 profile, for the rules they share.
 type testPresenceProfile struct {
 	name      string
 	alg       SignedKeyAlg
@@ -136,8 +137,19 @@ func (self *testPresenceProfile) refusesOtherBytes(err error) bool {
 	return errors.Is(err, ErrSignedEvidence) && strings.Contains(err.Error(), "challenge")
 }
 
-// Both profiles over the fixed P-256 key.
+// Every profile: the two over the fixed P-256 key, and webauthn-rs256.
 func testPresenceProfiles(t testing.TB) []*testPresenceProfile {
+	key, publicKey := testRsaKey(t)
+	return append(testP256PresenceProfiles(t), &testPresenceProfile{
+		name:      "webauthn-rs256",
+		alg:       SignedKeyAlgWebAuthnRs256,
+		publicKey: publicKey,
+		check:     testWebAuthnPresenceCheck(t, key, nil),
+	})
+}
+
+// Both profiles over the fixed P-256 key, whose signatures are the same bytes every run.
+func testP256PresenceProfiles(t testing.TB) []*testPresenceProfile {
 	key, publicKey := testP256Key(t)
 	return []*testPresenceProfile{
 		{
@@ -586,7 +598,7 @@ func TestVerifyPresenceCountersignRefusesAnotherKey(t *testing.T) {
 	}
 }
 
-// Every bit of the signature and of each path hash is covered, on both profiles, and for webauthn-es256 every bit of
+// Every bit of the signature and of each path hash is covered, on every profile, and for the WebAuthn ones every bit of
 // the signed evidence. The walk runs before the signature, so a flip in a path reaches another root.
 func TestVerifyPresenceCountersignRefusesEveryBitFlip(t *testing.T) {
 	origins := testFixtureOrigins(t)
@@ -624,7 +636,7 @@ func TestVerifyPresenceCountersignRefusesEveryBitFlip(t *testing.T) {
 				func(signed *Signed) []byte { return signed.Webauthn.ActPath[hashIndex] },
 			)
 		}
-		if profile.alg == SignedKeyAlgWebAuthnEs256 {
+		if profile.alg != SignedKeyAlgEcdsaP256 {
 			refuseFlips("authenticator data", func(signed *Signed) []byte { return signed.Webauthn.AuthenticatorData })
 			refuseFlips("client data", func(signed *Signed) []byte { return signed.Webauthn.ClientDataJson })
 		}
@@ -881,12 +893,13 @@ func TestVerifyPresenceCountersignWebAuthnProfile(t *testing.T) {
 			want: ErrSignedSignature,
 		},
 	}
-	key, publicKey := testP256Key(t)
-	for _, c := range cases {
-		signed := testCountersignedAct(t, statements, testWebAuthnPresenceCheck(t, key, c.mutate))[0]
-		err := verifyPresenceCountersign(signed, statement.purpose, SignedKeyAlgWebAuthnEs256, publicKey, origins)
-		if !errors.Is(err, c.want) || (c.reason != "" && !strings.Contains(err.Error(), c.reason)) {
-			t.Errorf("%s: got %v, want %v for %q", c.name, err, c.want, c.reason)
+	for _, webAuthnKey := range testWebAuthnKeys(t) {
+		for _, c := range cases {
+			signed := testCountersignedAct(t, statements, testWebAuthnPresenceCheck(t, webAuthnKey.key, c.mutate))[0]
+			err := verifyPresenceCountersign(signed, statement.purpose, webAuthnKey.alg, webAuthnKey.publicKey, origins)
+			if !errors.Is(err, c.want) || (c.reason != "" && !strings.Contains(err.Error(), c.reason)) {
+				t.Errorf("alg %d %s: got %v, want %v for %q", webAuthnKey.alg, c.name, err, c.want, c.reason)
+			}
 		}
 	}
 }
@@ -1051,7 +1064,7 @@ func TestVerifyPresenceCountersignAuthenticatorDataFloor(t *testing.T) {
 }
 
 // The key record fixes the algorithm, never the message: a countersignature of one profile refuses under the other, and
-// nothing but a P-256 presence profile countersigns (§16.6).
+// nothing but a presence profile countersigns (§16.6). webauthn-rs256's cases are signed_presence_rsa_test.go's.
 func TestVerifyPresenceCountersignEvidenceMustFit(t *testing.T) {
 	origins := testFixtureOrigins(t)
 	statements := testActStatements(3)
@@ -1119,7 +1132,7 @@ func TestVerifyPresenceCountersignEvidenceMustFit(t *testing.T) {
 		{
 			name:      "an algorithm past the last",
 			signed:    ecdsaSigned,
-			alg:       SignedKeyAlgWebAuthnEs256 + 1,
+			alg:       SignedKeyAlgWebAuthnRs256 + 1,
 			publicKey: publicKey,
 			want:      ErrSignedKey,
 		},

@@ -302,7 +302,7 @@ func build(goRoot string, folders *buildFolders, nativeTargets []string, sums ma
 		if err != nil {
 			return nil, err
 		}
-		manifest.Packages = append(manifest.Packages, bridge)
+		manifest.Packages = append(manifest.Packages, bridge...)
 	}
 	if folders.driver != "" {
 		driver, err := buildDriver(libraryRoot, folders.driver, outputDirectory)

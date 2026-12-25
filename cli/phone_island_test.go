@@ -65,14 +65,15 @@ func (self *testPhoneIsland) settings() *sidecar.SidecarSettings {
 	return settings
 }
 
-// Lets time pass a second at a time, for the waits between a component's tries, until the function it answers is called.
+// Lets time pass five times as fast as a person's clock, for the waits between a component's tries, until the function it
+// answers is called. The store's limits run on it too: any faster, and a loaded disk's requests end before their answer.
 func (self *testPhoneIsland) passTime() (stop func()) {
 	ctx, cancel := context.WithCancel(self.ctx)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		for ctx.Err() == nil {
-			self.net.Clock().Advance(time.Second)
+			self.net.Clock().Advance(100 * time.Millisecond)
 			select {
 			case <-ctx.Done():
 			case <-time.After(20 * time.Millisecond):

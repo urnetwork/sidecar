@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -23,14 +25,22 @@ const testInferEngineHelperVariable = "UR_TEST_INFER_ENGINE_HELPER"
 // helper's protocol over the stand-in, then exits. A message "crash" ends the process mid-stream; "block" waits for its
 // cancel; any other is echoed. test_environment answers the process's whole environment.
 func TestInferEngineHelperProcess(t *testing.T) {
-	if os.Getenv(testInferEngineHelperVariable) == "" {
+	switch os.Getenv(testInferEngineHelperVariable) {
+	case "":
 		return
+	case "refuse":
+		// as a helper that could not confine itself
+		os.Exit(1)
+	case "silent":
+		io.Copy(io.Discard, os.Stdin)
+		os.Exit(0)
 	}
 	backend := &testInferEngineBackend{}
 	backend.answer = func(conversation *testInferEngineConversation, message *inferEngineMessage, chunk func(chunk *inferEngineChunk)) (*InferUsage, error) {
 		switch message.Content[0].Text {
 		case "crash":
 			chunk(&inferEngineChunk{Text: "partial"})
+			fmt.Fprintln(os.Stderr, "could not go on with: crash")
 			os.Exit(3)
 		case "block":
 			chunk(&inferEngineChunk{Text: "waiting"})
@@ -180,13 +190,18 @@ func TestEngineProcessGeneratesOnItsHelper(t *testing.T) {
 }
 
 // A helper that crashes mid-call answers engine_failed, and the daemon runs on: the model's next call starts a new
-// helper and is answered.
+// helper and is answered. The log says how much the helper wrote to its stderr, never what: it could be a person's text.
 func TestEngineHelperCrashAnswersEngineFailed(t *testing.T) {
 	world := newTestInferEngineProcessWorld(t, true)
+	log := &testCalendarLinkLogger{}
+	world.process.log = log
 	emitted := &testInferEmitted{}
 	err := world.process.Generate(context.Background(), world.callWith("crash"), emitted.emit)
 	if code := InferErrorCodeOf(err); code != InferErrorEngineFailed {
 		t.Fatalf("a crashed helper answered %v", err)
+	}
+	if lines := log.text(); !strings.Contains(lines, " bytes on its stderr") || strings.Contains(lines, "go on with") {
+		t.Errorf("the log says %q", lines)
 	}
 	emitted = &testInferEmitted{}
 	if err := world.process.Generate(context.Background(), world.callWith("after"), emitted.emit); err != nil {
@@ -194,6 +209,166 @@ func TestEngineHelperCrashAnswersEngineFailed(t *testing.T) {
 	}
 	if testInferText(emitted.all()) != "echo: after" {
 		t.Errorf("the next call answered %q", testInferText(emitted.all()))
+	}
+}
+
+// The daemon's look at its helper: one that answers changes nothing; one that ends at its start, as where a sandbox
+// refuses a step of the confinement, or that the system does not run, leaves this device with no model of its own, each
+// with its reason; and one that did not answer in time is looked at again for the next caller.
+func TestEngineProcessCheckSaysWhetherAHelperRuns(t *testing.T) {
+	// a read that comes while the look runs waits for it here
+	newWorld := func(helper string) *testInferEngineProcessWorld {
+		world := newTestInferEngineProcessWorld(t, true)
+		world.process.settings.EngineCheckTimeout = testInferWait
+		world.process.settings.EngineCheckWaitTimeout = testInferWait
+		world.process.helperEnv = []string{testInferEngineHelperVariable + "=" + helper}
+		return world
+	}
+	world := newWorld("on")
+	world.process.Check()
+	if _, err := world.process.Capabilities(t.Context()); err != nil {
+		t.Errorf("a helper that answers: %v", err)
+	}
+
+	world = newWorld("refuse")
+	world.process.Check()
+	if _, err := world.process.Capabilities(t.Context()); inferLocalNoneOf(err) != InferLocalNoneSystem {
+		t.Errorf("a helper that ends at its start: %v", err)
+	}
+
+	world = newWorld("on")
+	world.process.helperPath = filepath.Join(world.process.modelDirectory, "no-program")
+	if err := os.WriteFile(world.process.helperPath, []byte("no program"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	world.process.Check()
+	if _, err := world.process.Capabilities(t.Context()); inferLocalNoneOf(err) != InferLocalNoneUnsupported {
+		t.Errorf("a program that the system does not run: %v", err)
+	}
+
+	world = newWorld("silent")
+	world.process.settings.EngineCheckWaitTimeout = time.Millisecond
+	world.process.Check()
+	if _, err := world.process.Capabilities(t.Context()); err == nil || inferLocalNoneOf(err) != InferLocalNoneUnread {
+		t.Errorf("a read while the look runs: %v", err)
+	}
+	world.process.Close()
+
+	world = newWorld("silent")
+	world.process.settings.EngineCheckTimeout = time.Millisecond
+	world.process.Check()
+	<-world.process.checked
+	world.process.settings.EngineCheckTimeout = testInferWait
+	world.process.helperEnv = []string{testInferEngineHelperVariable + "=on"}
+	if _, err := world.process.Capabilities(t.Context()); err == nil || inferLocalNoneOf(err) != InferLocalNoneUnread {
+		t.Errorf("a helper that does not answer: %v", err)
+	}
+	if _, err := world.process.Capabilities(t.Context()); err != nil {
+		t.Errorf("the next look: %v", err)
+	}
+}
+
+// The app closes while a model loads: the helper ends, and the call that waits for it answers.
+func TestEngineProcessCloseEndsAHelperThatLoads(t *testing.T) {
+	world := newTestInferEngineProcessWorld(t, true)
+	world.process.helperEnv = []string{testInferEngineHelperVariable + "=silent"}
+	loading, answered := make(chan struct{}), make(chan error, 1)
+	call := world.callWith("hello")
+	call.Request.loading = func() { close(loading) }
+	go func() {
+		answered <- world.process.Generate(context.Background(), call, (&testInferEmitted{}).emit)
+	}()
+	<-loading
+	world.process.Close()
+	select {
+	case err := <-answered:
+		if err == nil {
+			t.Error("a call on a helper that never loaded its model answered")
+		}
+	case <-time.After(testInferWait):
+		t.Fatal("the call still waits after Close")
+	}
+}
+
+// Real time, but that a wait of timeout runs only when the test says.
+type testInferIdleClock struct {
+	RealClock
+	timeout time.Duration
+
+	stateLock sync.Mutex
+	functions []func()
+}
+
+func (self *testInferIdleClock) AfterFunc(timeout time.Duration, function func()) (stop func() bool) {
+	if timeout != self.timeout {
+		return self.RealClock.AfterFunc(timeout, function)
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.functions = append(self.functions, function)
+	return func() bool { return false }
+}
+
+// A loaded model's helper ends once no call has come to it for EngineIdleTimeout, giving its memory back, and not where
+// one has come since. The next call loads the model again.
+func TestEngineProcessEndsAnIdleHelper(t *testing.T) {
+	world := newTestInferEngineProcessWorld(t, true)
+	clock := &testInferIdleClock{timeout: world.process.settings.EngineIdleTimeout}
+	world.process.clock = clock
+	loadCount := 0
+	say := func(text string) *inferEngineModelProcess {
+		emitted := &testInferEmitted{}
+		call := world.callWith(text)
+		call.Request.loading = func() { loadCount += 1 }
+		if err := world.process.Generate(t.Context(), call, emitted.emit); err != nil {
+			t.Fatal(err)
+		}
+		if testInferText(emitted.all()) != "echo: "+text {
+			t.Errorf("answered %q", testInferText(emitted.all()))
+		}
+		for _, model := range world.process.models {
+			return model
+		}
+		t.Fatal("no helper runs the model")
+		return nil
+	}
+	first := say("hello")
+	if again := say("again"); again != first {
+		t.Fatal("the second call loaded the model anew")
+	}
+	if len(clock.functions) != 2 || loadCount != 1 {
+		t.Fatalf("%d waits and %d loads told after two calls", len(clock.functions), loadCount)
+	}
+	clock.functions[0]()
+	if first.helper.ended() {
+		t.Error("a helper that a call has come to since was ended")
+	}
+	clock.functions[1]()
+	if !first.helper.ended() || len(world.process.models) != 0 {
+		t.Error("an idle helper kept its memory")
+	}
+	if after := say("after"); after == first || loadCount != 2 {
+		t.Errorf("the next call runs on the helper that ended, or was not told of the load: %d loads told", loadCount)
+	}
+}
+
+// A call canceled while its model loads returns at once; the load goes on, and the next call runs on it.
+func TestEngineProcessCanceledWhileItsModelLoads(t *testing.T) {
+	world := newTestInferEngineProcessWorld(t, true)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	call := world.callWith("hello")
+	call.Request.loading = cancel
+	var inferErr *InferError
+	if err := world.process.Generate(ctx, call, (&testInferEmitted{}).emit); !errors.As(err, &inferErr) || inferErr.Code != InferErrorCanceled {
+		t.Fatalf("a call canceled while its model loads: %v", err)
+	}
+	emitted := &testInferEmitted{}
+	if err := world.process.Generate(t.Context(), world.callWith("again"), emitted.emit); err != nil || testInferText(emitted.all()) != "echo: again" {
+		t.Errorf("the next call: %v, %q", err, testInferText(emitted.all()))
+	}
+	if len(world.process.models) != 1 {
+		t.Errorf("%d helpers for one model", len(world.process.models))
 	}
 }
 

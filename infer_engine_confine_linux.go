@@ -8,7 +8,8 @@
 // thread, sets no_new_privs, restricts that thread with the ruleset, installs the filter and execs the helper again from
 // it: a domain, a filter and no_new_privs all hold across execve, so every thread of the image that loads the engine is
 // a descendant of a confined one. The second stage, which UR_ENGINE_CONFINED marks, proves it is confined (no_new_privs
-// set, a filter in place, a socket refused, the denied directory unlistable) and only then serves.
+// set, a filter in place, a socket refused, the denied directory unlistable), keeps its memory out of any crash dump
+// (PR_SET_DUMPABLE 0) and only then serves.
 //
 // The ruleset handles every file system right the kernel's ABI knows, so nothing is writable, creatable, removable or
 // executable but by a rule, TCP binds and connects from ABI 4 and abstract unix sockets and signals from ABI 6. Its
@@ -77,7 +78,15 @@ func inferEngineConfine(confinement *inferEngineConfinement, settings *InferSett
 		return err
 	}
 	if slices.Contains(env, inferEngineConfinedEnvironment) {
-		return inferEngineConfinedProof(confinement)
+		if err := inferEngineConfinedProof(confinement); err != nil {
+			return err
+		}
+		// a crash leaves no dump of its memory, which would hold a conversation, and no other program of the person's
+		// reads that memory; set here, since an exec sets it back
+		if err := unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0); err != nil {
+			return fmt.Errorf("%w: its memory stays readable: %s", ErrInferEngineUnconfined, err)
+		}
+		return nil
 	}
 	abi, err := inferEngineLandlockAbi()
 	if err != nil {

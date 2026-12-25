@@ -18,34 +18,22 @@ import (
 	"github.com/tetratelabs/wazero/sys"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/ur/wire"
 )
 
-// The code by which the host answers a call that the app never saw: too much is open. The app's own codes are positive.
-const codeOverLimit = -1
-
-// An answer on its way to the file.
-type bridgeAnswer struct {
-	id      uint32
-	code    int32
-	content []byte
-}
-
-// One run's side of the bridge. Everything but answer happens on the run's own goroutine.
+// One run's side of the pipe (§58.5). Everything but send happens on the run's own goroutine.
 type bridge struct {
 	ctx      context.Context
 	settings *Settings
 	request  *sidecar.GoAppEngineRun
 	started  time.Time
 
-	// the open calls with their requests' sizes
-	idByteCounts  map[uint32]int64
-	openByteCount int64
-	// refused since the file last waited
-	refusedCount int
+	// what is open on the pipe, and whether the file holds to its rules
+	check *wire.Check
 	// what the runtime last said of its next timer, -1 for none
 	due int64
-	// the answer that the ur_done that runs may take
-	taking *bridgeAnswer
+	// what the ur_data that runs has to read
+	reading []byte
 	// why the file ends, where it broke a rule
 	failure error
 	// tells that an interpreted file computes for long; nil for one that is compiled
@@ -53,26 +41,27 @@ type bridge struct {
 
 	outputByteCount int64
 
-	// signaled when answers has one
-	answered  chan struct{}
+	// signaled when waiting has something
+	arrived   chan struct{}
 	stateLock sync.Mutex
-	answers   []*bridgeAnswer
-	closed    bool
+	// the app's frames that the file doesn't have yet, as they were sent
+	waiting [][]byte
+	closed  bool
 }
 
 func newBridge(ctx context.Context, settings *Settings, run *sidecar.GoAppEngineRun) *bridge {
-	return &bridge{ctx: ctx, settings: settings, request: run, started: time.Now(), idByteCounts: map[uint32]int64{}, due: -1, answered: make(chan struct{}, 1)}
+	return &bridge{ctx: ctx, settings: settings, request: run, started: time.Now(), check: wire.NewCheck(settings.OpenStreamCount), due: -1, arrived: make(chan struct{}, 1)}
 }
 
-// After it no answer is kept.
+// After it nothing is kept.
 func (self *bridge) close() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.closed, self.answers = true, nil
+	self.closed, self.waiting = true, nil
 }
 
 // Puts the modules that the file may import into its runtime.
-func (self *bridge) offer(ctx context.Context, host wazero.Runtime, modules []string) error {
+func (self *bridge) offer(ctx context.Context, host wazero.Runtime, areas []string) error {
 	wasi := host.NewHostModuleBuilder(wasiModule)
 	wasi_snapshot_preview1.NewFunctionExporter().ExportFunctions(wasi)
 	for name, paramCount := range socketParamCounts {
@@ -88,21 +77,28 @@ func (self *bridge) offer(ctx context.Context, host wazero.Runtime, modules []st
 		NewFunctionBuilder().WithGoFunction(api.GoFunc(func(ctx context.Context, stack []uint64) {
 		self.due = int64(stack[0])
 	}), []api.ValueType{api.ValueTypeI64}, nil).Export("idle").
-		NewFunctionBuilder().WithGoModuleFunction(api.GoModuleFunc(func(ctx context.Context, instance api.Module, stack []uint64) {
-		stack[0] = uint64(self.take(instance, uint32(stack[0]), uint32(stack[1]), uint32(stack[2])))
-	}), callParams, []api.ValueType{api.ValueTypeI32}).Export("take").
 		Instantiate(ctx)
 	if err != nil {
 		return err
 	}
-	for _, module := range modules {
-		builder := host.NewHostModuleBuilder(module)
-		for _, name := range self.request.Modules[module] {
-			builder.NewFunctionBuilder().WithGoModuleFunction(api.GoModuleFunc(func(ctx context.Context, instance api.Module, stack []uint64) {
-				self.call(instance, module, name, uint32(stack[0]), uint32(stack[1]), uint32(stack[2]))
-			}), callParams, nil).Export(name)
-		}
-		if _, err := builder.Instantiate(ctx); err != nil {
+	_, err = host.NewHostModuleBuilder(pipeModule).
+		NewFunctionBuilder().WithGoModuleFunction(api.GoModuleFunc(func(ctx context.Context, instance api.Module, stack []uint64) {
+		stack[0] = uint64(self.read(instance, uint32(stack[0]), uint32(stack[1])))
+	}), placeParams, []api.ValueType{api.ValueTypeI32}).Export("read").
+		NewFunctionBuilder().WithGoModuleFunction(api.GoModuleFunc(func(ctx context.Context, instance api.Module, stack []uint64) {
+		self.write(instance, uint32(stack[0]), uint32(stack[1]))
+	}), placeParams, nil).Export("write").
+		Instantiate(ctx)
+	if err != nil {
+		return err
+	}
+	for _, area := range areas {
+		_, err := host.NewHostModuleBuilder(area).
+			NewFunctionBuilder().WithGoFunction(api.GoFunc(func(ctx context.Context, stack []uint64) {
+			self.open(area, uint32(stack[0]))
+		}), []api.ValueType{api.ValueTypeI32}, nil).Export("open").
+			Instantiate(ctx)
+		if err != nil {
 			return err
 		}
 	}
@@ -136,70 +132,66 @@ func (self *bridge) fail(err error) {
 	panic(err)
 }
 
-func (self *bridge) call(instance api.Module, module string, name string, id uint32, pointer uint32, byteCount uint32) {
-	if _, open := self.idByteCounts[id]; id == 0 || open {
-		self.fail(broken("call %d is not a new one", id))
+func (self *bridge) open(area string, stream uint32) {
+	if err := self.check.Opened(stream); err != nil {
+		self.fail(err)
 	}
-	content, ok := instance.Memory().Read(pointer, byteCount)
-	if !ok {
-		self.fail(broken("a request lies outside of its memory"))
-	}
-	if self.settings.OpenCallCount <= len(self.idByteCounts) || self.settings.OpenByteCount < self.openByteCount+int64(byteCount) {
-		self.refusedCount += 1
-		if self.settings.OpenCallCount < self.refusedCount {
-			self.fail(broken("it went on calling and never waited for an answer"))
-		}
-		self.idByteCounts[id] = 0
-		self.answer(&bridgeAnswer{id: id, code: codeOverLimit})
-		return
-	}
-	self.idByteCounts[id] = int64(byteCount)
-	self.openByteCount += int64(byteCount)
-	once := sync.Once{}
-	self.request.Call(module, name, slices.Clone(content), func(code int32, response []byte) {
-		once.Do(func() { self.answer(&bridgeAnswer{id: id, code: code, content: response}) })
-	})
+	self.request.Pipe.Open(area, stream)
 }
 
-func (self *bridge) answer(answer *bridgeAnswer) {
+func (self *bridge) write(instance api.Module, pointer uint32, byteCount uint32) {
+	content, ok := instance.Memory().Read(pointer, byteCount)
+	if !ok {
+		self.fail(broken("what it writes lies outside of its memory"))
+	}
+	if err := self.check.FromFile(content); err != nil {
+		self.fail(err)
+	}
+	if self.request.Pipe != nil {
+		self.request.Pipe.Write(slices.Clone(content))
+	}
+}
+
+func (self *bridge) read(instance api.Module, pointer uint32, byteCount uint32) uint32 {
+	memory, ok := instance.Memory().Read(pointer, byteCount)
+	if !ok {
+		self.fail(broken("the place for what it reads lies outside of its memory"))
+	}
+	count := copy(memory, self.reading)
+	self.reading = self.reading[count:]
+	return uint32(count)
+}
+
+// Takes the app's frames for the file. It never waits; the app sends no more than the file gave room for.
+func (self *bridge) send(frames []byte) {
 	self.stateLock.Lock()
-	if !self.closed {
-		self.answers = append(self.answers, answer)
+	if !self.closed && 0 < len(frames) {
+		self.waiting = append(self.waiting, slices.Clone(frames))
 	}
 	self.stateLock.Unlock()
 	select {
-	case self.answered <- struct{}{}:
+	case self.arrived <- struct{}{}:
 	default:
 	}
 }
 
-// The next answer, and whether more wait.
-func (self *bridge) nextAnswer() *bridgeAnswer {
+// What the file gets next, nil for nothing.
+func (self *bridge) next() []byte {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if len(self.answers) == 0 {
-		return nil
+	count, byteCount := 0, 0
+	for count < len(self.waiting) && (count == 0 || byteCount+len(self.waiting[count]) <= self.settings.TurnByteCount) {
+		byteCount += len(self.waiting[count])
+		count += 1
 	}
-	answer := self.answers[0]
-	self.answers[0] = nil
-	self.answers = self.answers[1:]
-	return answer
+	frames := slices.Concat(self.waiting[:count]...)
+	clear(self.waiting[:count])
+	self.waiting = self.waiting[count:]
+	return frames
 }
 
-func (self *bridge) take(instance api.Module, id uint32, pointer uint32, byteCount uint32) uint32 {
-	taking := self.taking
-	if taking == nil || taking.id != id {
-		return 0
-	}
-	self.taking = nil
-	if memory, ok := instance.Memory().Read(pointer, byteCount); ok {
-		return uint32(copy(memory, taking.content))
-	}
-	self.fail(broken("an answer's place lies outside of its memory"))
-	return 0
-}
-
-// Runs the instance until it ends: one export at a time, and between them it waits for an answer or for its timer.
+// Runs the instance until it ends: one export at a time, and between them it waits for the app's frames or for its
+// timer.
 func (self *bridge) run(instance api.Module) *sidecar.GoAppEnd {
 	enter := func(name string, params ...uint64) error {
 		function := instance.ExportedFunction(name)
@@ -235,35 +227,43 @@ func (self *bridge) run(instance api.Module) *sidecar.GoAppEnd {
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	for {
-		self.refusedCount = 0
+		self.check.Waited()
 		var due <-chan time.Time
 		if 0 <= self.due {
 			timer.Reset(time.Duration(self.due))
 			due = timer.C
-		} else if len(self.idByteCounts) == 0 {
-			return &sidecar.GoAppEnd{Reason: sidecar.GoAppEndDeadlock}
 		}
-		answer := self.nextAnswer()
-		for answer == nil {
+		frames := self.next()
+		for len(frames) == 0 {
+			// its last streams are over only once it has heard so, which is why this is asked with nothing left to tell it
+			if due == nil && self.check.OpenCount() == 0 {
+				return &sidecar.GoAppEnd{Reason: sidecar.GoAppEndDeadlock}
+			}
 			select {
 			case <-self.ctx.Done():
 				return &sidecar.GoAppEnd{Reason: sidecar.GoAppEndStopped}
-			case <-self.answered:
-				answer = self.nextAnswer()
+			case <-self.arrived:
+				frames = self.next()
 				continue
 			case <-due:
 			}
 			break
 		}
 		var err error
-		if answer == nil {
+		if len(frames) == 0 {
 			err = enter("ur_wake")
 		} else {
-			self.openByteCount -= self.idByteCounts[answer.id]
-			delete(self.idByteCounts, answer.id)
-			self.taking = answer
-			err = enter("ur_done", api.EncodeU32(answer.id), api.EncodeI32(answer.code), api.EncodeU32(uint32(len(answer.content))))
-			self.taking = nil
+			if err := self.check.FromHost(frames); err != nil {
+				// the app's own fault, which no file can make good
+				return &sidecar.GoAppEnd{Reason: sidecar.GoAppEndFailed, Message: "the app: " + err.Error()}
+			}
+			self.reading = frames
+			err = enter("ur_data", api.EncodeU32(uint32(len(frames))))
+			if err == nil && 0 < len(self.reading) {
+				self.failure = broken("it left %d bytes unread", len(self.reading))
+				err = self.failure
+			}
+			self.reading = nil
 		}
 		if err != nil {
 			return self.ended(err)

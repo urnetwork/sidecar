@@ -103,7 +103,7 @@ func TestSignedDisclosureReadbackDoesNotUsePlanDraftAsConnectorConsent(t *testin
 		if err != nil {
 			t.Fatal(err)
 		}
-		return document, testAttestSign(t, world.keys.policy, ComputePolicyNamespace, document)
+		return document, testAttestSign(t, world.keys.release, ComputePolicyNamespace, document)
 	}
 
 	before, beforeSignature := policy(3, notice(connectorId, 0, initialSummary))

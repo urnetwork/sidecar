@@ -122,6 +122,9 @@ const (
 	EvsDropSmallFiles = EvsDropSmallFilesStay + " If one held a password or a key, change it."
 	// Every drop's: a device that has not met it serves its cache.
 	EvsDropOfflineDevices = "A device that is offline can still open old versions it opened before."
+	// Every drop's too: no restore point records which version its copy is of, so an executed drop finds none to remove
+	// (mcp/restore_drop.go).
+	EvsDropRestorePoints = "Copies this device made for undoing an agent's changes stay on it too."
 	// a designation names a device for the repo
 	EvsDropFullCopies = "A device set to keep full copies keeps this content for now."
 	// this device cannot read which devices are set to
@@ -137,7 +140,7 @@ func (self *EvsDropPreview) Stays() []string {
 	if self.FullCopies != "" {
 		sentences = append(sentences, self.FullCopies)
 	}
-	return append(sentences, EvsDropOfflineDevices)
+	return append(sentences, EvsDropOfflineDevices, EvsDropRestorePoints)
 }
 
 // Which of the two holds for repoId at view, services opening the designations.

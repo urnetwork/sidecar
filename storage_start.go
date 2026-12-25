@@ -6,6 +6,7 @@ package sidecar
 
 import "slices"
 
+// The word for where a device's storage went after a start over.
 type SidecarStorageStart string
 
 const (

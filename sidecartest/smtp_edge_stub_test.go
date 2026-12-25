@@ -58,7 +58,7 @@ func testWirePreamble(job *sidecar.SmtpProofJob) *protocol.SmtpPreamble {
 }
 
 // One send as SMTP-M9-07's driver will run it: the preamble frame, its result, then the prover over the
-// same stream, its parts landing on the stub's handlers. Returns once the edge and the MX are done.
+// same stream, its parts on it too. Returns once the edge and the MX are done.
 func (self *testStubWorld) send(t *testing.T, prover *FakeSmtpProver, job *sidecar.SmtpProofJob) (*protocol.SmtpPreambleResult, *sidecar.SmtpProofResult, error) {
 	t.Helper()
 	ctx := context.Background()
@@ -85,7 +85,9 @@ func (self *testStubWorld) send(t *testing.T, prover *FakeSmtpProver, job *sidec
 	job.Preamble.HeloName = result.HeloName
 	job.Preamble.XUrRef = result.XUrRef
 	job.Preamble.FeedbackId = result.FeedbackId
-	proofResult, err := prover.SendSmtp(ctx, sidecarConn, job, self.edge.ProofChannel(result.SendId))
+	stream := sidecar.NewSmtpProofStream(sidecarConn, result.SendId, sidecar.DefaultSmtpSenderSettings(), nil)
+	defer stream.Close()
+	proofResult, err := prover.SendSmtp(ctx, stream, job, stream)
 	return result, proofResult, err
 }
 

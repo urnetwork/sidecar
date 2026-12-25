@@ -977,7 +977,7 @@ func testConnectionServicePolicyDocument(t *testing.T, version int, definitions 
 func (self *testConnectionServiceWorld) offer(version int, definitions []*ServiceDefinition, disclosures ...*ComputePolicyDisclosure) {
 	self.t.Helper()
 	document := testConnectionServicePolicyDocument(self.t, version, definitions, disclosures...)
-	signature := testAttestSign(self.t, self.attest.keys.policy, ComputePolicyNamespace, document)
+	signature := testAttestSign(self.t, self.attest.keys.release, ComputePolicyNamespace, document)
 	if _, err := self.policies.Offer(document, signature); err != nil {
 		self.t.Fatal(err)
 	}
@@ -1236,18 +1236,14 @@ func TestConnectionServicesReturnsAuthorizedEmptyCatalogue(t *testing.T) {
 	fixture.requireRefusal(ErrServiceDefinition)
 }
 
-// The build's release namespace and certificate both matter even for a metadata-only catalogue.
+// The build's release keys and namespace both matter even for a metadata-only catalogue.
 func TestConnectionServicesRefusesForeignCatalogueSignatures(t *testing.T) {
 	fixture := newTestConnectionServiceWorld(t)
 	document := testConnectionServicePolicyDocument(t, 4, testConnectionServiceDefinitions())
 	otherKeys := fixture.attest.keys
-	foreign := testAttestCertify(t, otherKeys.policyKey, otherKeys.otherRelease, testAttestCertificate{
-		principals: []string{ComputePolicyNamespace},
-		validAfter: testAttestNow.Add(-time.Hour), validBefore: testAttestNow.Add(time.Hour),
-	})
 	for _, signature := range [][]byte{
-		testAttestSign(t, foreign, ComputePolicyNamespace, document),
-		testAttestSign(t, otherKeys.staging, ComputePolicyStagingNamespace, document),
+		testAttestSign(t, otherKeys.otherRelease, ComputePolicyNamespace, document),
+		testAttestSign(t, otherKeys.release, ComputePolicyStagingNamespace, document),
 	} {
 		if _, err := fixture.policies.Offer(document, signature); !errors.Is(err, ErrComputePolicyRefused) {
 			t.Fatalf("a foreign catalogue was offered: %v", err)

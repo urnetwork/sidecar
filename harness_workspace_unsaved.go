@@ -95,6 +95,7 @@ type harnessUnsavedReading struct {
 	settings *ThreadSettings
 }
 
+// Counts this network's session folders that hold unsaved work, and those that couldn't be checked.
 func (self *harnessUnsavedReading) read(ctx context.Context, instance *SidecarInstance, networkId Id) (*SidecarUnsavedWork, error) {
 	document := instance.currentDocument()
 	if document == nil {

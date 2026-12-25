@@ -76,9 +76,9 @@ const (
 	MessageType_SMTP_OUTCOME           MessageType = 5635 // §14; stream to smtpedge
 	MessageType_SMTP_STATUS            MessageType = 5636 // §14; push mail
 	MessageType_SMTP_PROOF             MessageType = 5637
-	MessageType_SMTP_PROOF_RESULT      MessageType = 5638 // §14; BDAT and DATA proofs, RPC to smtpedge, M9
+	MessageType_SMTP_PROOF_RESULT      MessageType = 5638 // §14; BDAT and DATA proofs, on the stream to smtpedge, M9
 	MessageType_SMTP_HANDSHAKE         MessageType = 5639
-	MessageType_SMTP_HANDSHAKE_RESULT  MessageType = 5640 // §14; TLS 1.3's disclosed SHTS, RPC to smtpedge, M9
+	MessageType_SMTP_HANDSHAKE_RESULT  MessageType = 5640 // §14; TLS 1.3's disclosed SHTS, on the stream to smtpedge, M9
 	MessageType_MAIL_INGRESS           MessageType = 5889
 	MessageType_MAIL_HINT              MessageType = 5890 // §15; StreamOpen metadata; push mail
 	// 0x18 §16 MCP: the directory's notices ride §11's hints (§16.11); DESIGN-COMPUTE's support hint takes the first

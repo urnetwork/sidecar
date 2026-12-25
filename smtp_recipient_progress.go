@@ -53,9 +53,19 @@ func SmtpMailboxOutcomeRecord(outcomes []*SmtpDomainOutcome, standing *protocol.
 			}
 		case protocol.MailOutcomeKind_MAIL_OUTCOME_REFUSED, protocol.MailOutcomeKind_MAIL_OUTCOME_FAILED, protocol.MailOutcomeKind_MAIL_OUTCOME_TLS_REFUSED:
 			switch public.GetOutcome() {
+			case protocol.MailOutcomeKind_MAIL_OUTCOME_QUEUED, protocol.MailOutcomeKind_MAIL_OUTCOME_DEFERRED, protocol.MailOutcomeKind_MAIL_OUTCOME_TOO_LARGE, protocol.MailOutcomeKind_MAIL_OUTCOME_UNCONFIRMED:
+				public = proto.CloneOf(previous[domain])
+			}
+		case protocol.MailOutcomeKind_MAIL_OUTCOME_UNCONFIRMED:
+			// the attempt it speaks for may still learn its MX's answer, which then stands
+			switch public.GetOutcome() {
 			case protocol.MailOutcomeKind_MAIL_OUTCOME_QUEUED, protocol.MailOutcomeKind_MAIL_OUTCOME_DEFERRED, protocol.MailOutcomeKind_MAIL_OUTCOME_TOO_LARGE:
 				public = proto.CloneOf(previous[domain])
 			}
+		}
+		if smtpOfferOpen(outcome.progress) && public.GetOutcome() != protocol.MailOutcomeKind_MAIL_OUTCOME_QUEUED {
+			// the domain ended elsewhere, so this attempt may not give an MX the message
+			return nil, ErrSmtpMailboxNotTaken
 		}
 		record.Outcomes = append(record.Outcomes, public)
 		switch public.GetOutcome() {
@@ -64,7 +74,7 @@ func SmtpMailboxOutcomeRecord(outcomes []*SmtpDomainOutcome, standing *protocol.
 			if err != nil {
 				return nil, err
 			}
-			if len(progress.GetDelivered())+len(progress.GetRefused()) > 0 {
+			if len(progress.GetDelivered())+len(progress.GetRefused())+len(progress.GetOfferSendId())+len(progress.GetSidecarId()) > 0 {
 				record.RecipientProgress = append(record.RecipientProgress, progress)
 			}
 		}
@@ -72,8 +82,15 @@ func SmtpMailboxOutcomeRecord(outcomes []*SmtpDomainOutcome, standing *protocol.
 	return record, nil
 }
 
+// Whether an MX was given the whole message and its answer is not known.
+func smtpOfferOpen(progress *protocol.MailRecipientProgress) bool {
+	return len(progress.GetOfferSendId()) != 0 && !progress.GetOfferAnswered()
+}
+
 // Monotone merge of two attempts over the same immutable envelope. Confirmed message delivery wins
-// if a concurrent attempt also observed a permanent refusal from a different MX.
+// if a concurrent attempt also observed a permanent refusal from a different MX. An open offer stands until its own
+// attempt writes the answer, and another attempt's offer over it is ErrSmtpMailboxNotTaken: of two devices that send
+// one message at once, one alone gives it to an MX whole.
 func smtpMergeRecipientProgress(earlier, current *protocol.MailRecipientProgress) (*protocol.MailRecipientProgress, error) {
 	if earlier == nil {
 		return proto.CloneOf(current), nil
@@ -97,6 +114,18 @@ func smtpMergeRecipientProgress(earlier, current *protocol.MailRecipientProgress
 	})
 	combined := proto.CloneOf(earlier)
 	combined.Delivered, combined.Refused = delivered, refused
+	if len(current.SidecarId) != 0 {
+		combined.SidecarId = bytes.Clone(current.SidecarId)
+	}
+	switch {
+	case len(current.OfferSendId) == 0:
+	case bytes.Equal(earlier.OfferSendId, current.OfferSendId):
+		combined.OfferAnswered = earlier.OfferAnswered || current.OfferAnswered
+	case !smtpOfferOpen(earlier):
+		combined.OfferSendId, combined.OfferAnswered = bytes.Clone(current.OfferSendId), current.OfferAnswered
+	case !current.OfferAnswered:
+		return nil, ErrSmtpMailboxNotTaken
+	}
 	return combined, nil
 }
 
@@ -171,6 +200,16 @@ func newSmtpRecipientProgress(envelopeHash [sha256.Size]byte, domain *smtpDomain
 		}
 	}
 	return progress, nil
+}
+
+// The MX on the connection sendId is about to have the whole message.
+func (self *smtpRecipientProgress) offer(sendId []byte) {
+	self.record.OfferSendId, self.record.OfferAnswered = bytes.Clone(sendId), false
+}
+
+// What became of the last offer is known: the MX answered it, or it never had the whole message.
+func (self *smtpRecipientProgress) answered() {
+	self.record.OfferAnswered = len(self.record.OfferSendId) != 0
 }
 
 // Every address that still needs delivery, in envelope order.

@@ -147,6 +147,7 @@ type aclSpendAsk struct {
 	unbuilt error
 }
 
+// Asks the wrapped check, and lets an unbuilt check through while keeping its error for the caller to read.
 func (self *aclSpendAsk) Spendable(state *AclState, decision *StoredApprovalDecision, action *StoredCanonicalAction, spender Id, pin *bridge.AuthPin, now time.Time) error {
 	err := self.check.Spendable(state, decision, action, spender, pin, now)
 	if errors.Is(err, ErrAclSpendCheckUnbuilt) {

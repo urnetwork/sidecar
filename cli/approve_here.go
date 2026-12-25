@@ -29,11 +29,13 @@ const (
 // Where the request approvalId can be approved: on this computer, by its person, or elsewhere. What this computer just
 // filed reaches the daemon's list a moment later, about a second with hosted storage, so ur waits for it there.
 func urApprovePlace(ctx context.Context, cli *urCli, approvalId sidecar.Id) string {
+	networks := urApproveNetworks(ctx, cli)
 	waitCtx, cancel := context.WithTimeout(ctx, cli.settings.ApprovalSeenWait)
 	defer cancel()
 	for {
-		items, err := urPendingRequests(ctx, cli)
-		if err != nil {
+		items, err := urPendingRequests(ctx, cli, networks)
+		// one of several networks that can't be asked now need not be the request's
+		if err != nil && len(networks) == 1 {
 			return urApproveSomewhere
 		}
 		at := slices.IndexFunc(items, func(item *urRequestItem) bool { return item.ApprovalId != nil && *item.ApprovalId == approvalId })

@@ -58,7 +58,7 @@ func TestDaemonProgramListRequiresMemberControl(t *testing.T) {
 		{mode: DaemonModeHook, method: DaemonMethodProgramStop, params: `{"program":"` + program + `"}`, confirm: true, code: DaemonRpcFailed, text: "local control session"},
 		{mode: DaemonModeMcp, method: DaemonMethodProgramKeep, params: `{"program":"` + program + `","version":"` + program + `"}`, confirm: true, code: DaemonRpcFailed, text: "local control session"},
 		{mode: DaemonModeControl, method: DaemonMethodProgramKeep, params: `{"program":"` + program + `"}`, confirm: true, code: DaemonRpcFailed, text: "no valid program id"},
-		{mode: DaemonModeControl, method: DaemonMethodProgramKeep, params: `{"program":"` + program + `","version":"` + program + `"}`, code: DaemonRpcFailed, text: "person_act"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramKeep, params: `{"program":"` + program + `","version":"` + program + `"}`, unnamed: true, code: DaemonRpcFailed, text: "person_act"},
 		{mode: DaemonModeControl, method: DaemonMethodProgramKeep, params: `{"program":"` + program + `","version":"` + program + `"}`, confirm: true, code: DaemonRpcFailed, text: "no network"},
 		{mode: DaemonModeControl, method: DaemonMethodProgramList, params: `{"favorites":true,"part":"running"}`, code: DaemonRpcFailed, text: "favorites=true alone"},
 		{mode: DaemonModeControl, method: DaemonMethodProgramList, params: `{"favorites":true,"member":"other"}`, code: DaemonRpcFailed, text: "do not decode"},

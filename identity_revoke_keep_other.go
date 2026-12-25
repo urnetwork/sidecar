@@ -6,8 +6,10 @@ package sidecar
 
 import "context"
 
+// This build reads no files of a removed device.
 type deviceRevokeFiles struct{}
 
+// What a person said about a removed device's files.
 type deviceRevokeAnswer struct {
 	After       uint64
 	UntilMillis int64
@@ -15,19 +17,24 @@ type deviceRevokeAnswer struct {
 	Word        bool
 }
 
+// This build keeps no answer.
 func (self *Sidecar) keepRevokeAnswer(preview *deviceRevokeDerivation, isKept bool, answer *deviceRevokeAnswer) {
 }
 
+// There is no answer to drop.
 func (self *Sidecar) dropRevokeAnswer(deviceId Id) {
 }
 
+// There is nothing to carry out.
 func (self *Sidecar) stepRevokeAnswers(ctx context.Context) {
 }
 
+// No removal is still saving files.
 func (self *Sidecar) DeviceRevokesSaving() ([]Id, error) {
 	return nil, nil
 }
 
+// No removal has files that weren't kept.
 func (self *Sidecar) DeviceRevokesNotKept() ([]Id, error) {
 	return nil, nil
 }

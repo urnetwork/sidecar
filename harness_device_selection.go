@@ -45,22 +45,6 @@ func harnessChooseDevice(rows []*RemoteHarnessView, selector string) (Id, error)
 	return id, nil
 }
 
-// Whether the person has another computer in this network that may be asked to run work: a listing's reading, which asks
-// none of them whether it answers. False where that can't be read.
-func (self *Sidecar) hasOtherComputer(ctx context.Context) bool {
-	identity := self.currentIdentity()
-	state, err := self.verifiedConfigState()
-	if identity == nil || err != nil || state.NetworkId() != identity.NetworkId {
-		return false
-	}
-	member, ok := configRowMember(state.SidecarRow(identity.SidecarId))
-	if !ok {
-		return false
-	}
-	rows, err := self.remoteHarnessViews(ctx, self.CaptureMemberTeamScope, member)
-	return err == nil && 0 < len(rows)
-}
-
 // Derive the target locally from a verified roster. Never resolve a
 // requested grant to another member or infer a name from remote input.
 func (self *Sidecar) harnessDeviceTarget(ctx context.Context, capture memberTeamScopeCapture, selector string) (HarnessDeviceTarget, error) {

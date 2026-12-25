@@ -41,10 +41,10 @@ func TestEnclavesFeatureRegistered(t *testing.T) {
 	rows := testConfigMarshal(t, &bridge.ProjectionRows{
 		Settings: &bridge.ProjectionSettings{AuthFeatures: uint32(state.AuthFeatures() | AuthFeatureEnclaves)},
 	})
-	if err := configCheckBaseAuthFeatures(state, rows, AuthFeaturesImplemented()); err != nil {
+	if err := configCheckBaseAuthFeatures(state, &bridge.ProjectionHeader{}, rows, AuthFeaturesImplemented()); err != nil {
 		t.Fatalf("api's check of a base turning enclaves on: %v", err)
 	}
-	if err := configCheckBaseAuthFeatures(state, rows, AuthFeaturesImplemented()&^AuthFeatureEnclaves); !errors.Is(err, ErrAuthFeatureUnsupported) {
+	if err := configCheckBaseAuthFeatures(state, &bridge.ProjectionHeader{}, rows, AuthFeaturesImplemented()&^AuthFeatureEnclaves); !errors.Is(err, ErrAuthFeatureUnsupported) {
 		t.Fatalf("a release without the feature took the base: %v", err)
 	}
 }

@@ -998,12 +998,12 @@ message MailFlagSegment { repeated MailFlagOp ops = 1; }
 message MailGroupRef { bytes repo_id = 1; bytes message_id = 2; }
 // §15.8's list, its state, whose burned is §15.9's, its totp list, by RFC 6238's hashes, and its used_at list; its
 // passkey is §15.8's Categories' one passkey per site (owner decisions 911, 917; sdk-ui-mail-passkeys), which joins
-// mail.proto with its code, numbered in the order written.
+// mail.proto with its code, numbered in the order written. trashed is §15.9's "Done with this login" (UI-157).
 message VaultEntry {
   bytes entry_id = 1; string address = 2; string title = 3; string username = 4; string password = 5;
   repeated string password_history = 6; VaultTotp totp = 7; repeated string urls = 8; string notes = 9;
   repeated VaultUsedAt used_at = 10; uint64 created = 11; uint64 updated = 12; VaultEntryState state = 13;
-  VaultPasskey passkey = 14;
+  VaultPasskey passkey = 14; uint64 trashed = 15;
 }
 message VaultPasskey {
   bytes credential_id = 1; string rp_id = 2; bytes user_handle = 3; string user_name = 4; bytes private_key = 5;
@@ -1033,6 +1033,7 @@ enum MailSendMode { MAIL_SEND_MODE_UNSPECIFIED = 0; MAIL_SEND_BDAT = 1; MAIL_SEN
 enum MailOutcomeKind {
   MAIL_OUTCOME_KIND_UNSPECIFIED = 0; MAIL_OUTCOME_SENT = 1; MAIL_OUTCOME_QUEUED = 2; MAIL_OUTCOME_DEFERRED = 3;
   MAIL_OUTCOME_TOO_LARGE = 4; MAIL_OUTCOME_REFUSED = 5; MAIL_OUTCOME_TLS_REFUSED = 6; MAIL_OUTCOME_FAILED = 7;
+  MAIL_OUTCOME_CANCELLED = 8; MAIL_OUTCOME_UNCONFIRMED = 9;
 }
 message MailOutcome {
   string domain = 1; MailSendMode mode = 2; uint64 byte_count = 3; uint64 cap_byte_count = 4;
@@ -1042,7 +1043,10 @@ message MailOutcome {
 // The record's send_id is QD-1122's (question mail-m9-06-send-result-owner): the send its o/ entry's Message-ID names.
 message MailOutcomeRecord { repeated MailOutcome outcomes = 1; bytes send_id = 2; repeated MailRecipientProgress recipient_progress = 3; }
 // Optional private progress for partially answered recipient domains, bound to the signed outbox envelope.
-message MailRecipientProgress { string domain = 1; bytes envelope_sha256 = 2; repeated uint32 delivered = 3; repeated uint32 refused = 4; }
+message MailRecipientProgress {
+  string domain = 1; bytes envelope_sha256 = 2; repeated uint32 delivered = 3; repeated uint32 refused = 4;
+  bytes offer_send_id = 5; bool offer_answered = 6; bytes sidecar_id = 7;
+}
 // §15.7's p/ row, with DESIGN-DETAILS 3.7's fields for SMTP-M9-09 in the order it writes them.
 message MailProverRecord {
   uint64 smtp_data_proof_bytes = 1; uint64 data_bytes_per_s = 2; uint64 measure_time_ms = 3;

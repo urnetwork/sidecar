@@ -3,8 +3,8 @@
 // FS-31's edge where the leg links smtpedgeservice's cross-module entry (SmtpEdgeTestListener, which only the
 // sidecar_testhooks build has): the real engine on sidecartest's fakes, in an MxWorld whose recipient domain's MX is
 // the row's, the preamble's gate, quota and issued values as in production, the stream served as the ur/smtpedge
-// listener serves one admitted on a ticket, and each SHTS and part reaching the engine's handlers through the
-// sender's own SmtpProofChannel. The verifier is smtpproof's Verifier holding FS-31's key set over the row's backend,
+// listener serves one admitted on a ticket, and each SHTS and part reaching the engine on it through the
+// sender's own SmtpProofStream. The verifier is smtpproof's Verifier holding FS-31's key set over the row's backend,
 // so every session is edgeSession; what the engine's sessions refused is recorded as they refuse it.
 //
 // A forging edge (ExportedFs31EdgeArgs.ForgeServerFrom) sits between the MX and the engine's socket: from the MX's
@@ -158,7 +158,8 @@ func (self *fs31EngineEdgeWorld) open(ctx context.Context, declared *smtpproof.E
 	opened.FeedbackId = result.GetFeedbackId()
 	opened.MxHost = result.GetMxHost()
 	opened.EnvelopeDomain = "b." + fs31EngineLabel + "." + fs31EngineRoot
-	opened.Channel = sidecar.NewSmtpProofTestChannel(&fs31EngineCaller{edge: self}, self.edgeClientId, result.GetSendId(), sidecar.DefaultSmtpSenderSettings())
+	stream := sidecar.NewSmtpProofStream(sidecarEnd, result.GetSendId(), sidecar.DefaultSmtpSenderSettings(), nil)
+	opened.Conn, opened.Channel = stream, stream
 	return opened, nil
 }
 
@@ -316,19 +317,6 @@ func (self *fs31EngineEdgeWorld) refusal() error {
 	return self.verifier.refusal()
 }
 
-// The sender's calls landing on the engine's handlers as the listener's dispatcher hands them over, from the client
-// the stream's ticket names as dialer.
-type fs31EngineCaller struct {
-	edge *fs31EngineEdgeWorld
-}
-
-func (self *fs31EngineCaller) Call(ctx context.Context, clientId sidecar.Id, messageType protocol.MessageType, body []byte, options *sidecar.CallOptions) ([]byte, error) {
-	if clientId != self.edge.edgeClientId {
-		return nil, errors.New("a call to a client the ticket does not name")
-	}
-	return self.edge.listener.Call(ctx, self.edge.clientId, messageType, body)
-}
-
 // smtpproof's Verifier as the engine holds it, every session it opens recorded.
 type fs31Verifier struct {
 	verifier sidecar.SmtpProofVerifier
@@ -441,6 +429,12 @@ func (self *fs31Session) DiscloseShts(shts []byte) ([][]byte, error) {
 	return forward, err
 }
 
+func (self *fs31Session) OpenPart(part *sidecar.SmtpProofPart) error {
+	err := self.session.OpenPart(part)
+	self.keep(nil, err)
+	return err
+}
+
 func (self *fs31Session) VerifyPart(ctx context.Context, part *sidecar.SmtpProofPart) ([][]byte, error) {
 	forward, err := self.session.VerifyPart(ctx, part)
 	self.keep(forward, err)
@@ -469,7 +463,7 @@ func (self *fs31EngineDialer) DialMx(ctx context.Context, sendingAddress netip.A
 }
 
 // The sidecar's own sender's dialer onto a world's engine: each stream as the ur/smtpedge listener hands one over, and
-// its calls and outcome landing on the engine's handlers from the client the ticket names.
+// its outcome landing on the engine's handler from the client the ticket names.
 type fs31EngineSenderDialer struct {
 	edge *fs31EngineEdgeWorld
 }
@@ -484,10 +478,6 @@ func (self *fs31EngineSenderDialer) DialSmtpEdge(ctx context.Context) (sidecar.S
 type fs31EngineSenderStream struct {
 	net.Conn
 	edge *fs31EngineEdgeWorld
-}
-
-func (self *fs31EngineSenderStream) ProofChannel(sendId []byte) sidecar.SmtpProofChannel {
-	return sidecar.NewSmtpProofTestChannel(&fs31EngineCaller{edge: self.edge}, self.edge.edgeClientId, sendId, sidecar.DefaultSmtpSenderSettings())
 }
 
 func (self *fs31EngineSenderStream) SendOutcome(ctx context.Context, outcome *protocol.SmtpOutcome) error {

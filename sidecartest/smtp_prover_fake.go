@@ -85,10 +85,16 @@ type FakeSmtpProverSettings struct {
 	AwaitHeldEnvelope func(ctx context.Context) error
 	// After successful delivery, read the scripted MX's QUIT reply and let it close first.
 	AwaitMxClose bool
+	// A part's proof octets, FakeSmtpProofByteCount by default.
+	ProofByteCount int
 }
+
+// The octets of a FakeSmtpProver's proof.
+const FakeSmtpProofByteCount = 164
 
 func DefaultFakeSmtpProverSettings() *FakeSmtpProverSettings {
 	return &FakeSmtpProverSettings{
+		ProofByteCount:            FakeSmtpProofByteCount,
 		RecordContentMaxByteCount: 16 * 1024,
 		MaxVersion:                tls.VersionTLS13,
 		DataProofByteCount:        1024 * 1024,
@@ -155,6 +161,9 @@ func (self *FakeSmtpProver) Measure(ctx context.Context) (*sidecar.SmtpProverMea
 	measure := *self.settings.Measure
 	return &measure, nil
 }
+
+// TakeMeasure of sidecar.SmtpProver: the fake's own cap stands, whatever was measured.
+func (self *FakeSmtpProver) TakeMeasure(measure *sidecar.SmtpProverMeasure) {}
 
 func (self *FakeSmtpProver) readyWithLock() bool {
 	return 0 < len(self.settings.KeySets) && self.settings.PrepareShapeCount <= self.preparedShapeCount
@@ -305,6 +314,9 @@ type fakeSmtpProverRun struct {
 	// every reply code read inside TLS, and each RCPT's by the recipient's position, 0 for none read
 	replyCodes     []uint32
 	recipientCodes []uint32
+	// the message's last record went, or may have
+	offered bool
+	mode    sidecar.SmtpMode
 }
 
 func (self *FakeSmtpProver) SendSmtp(ctx context.Context, conn net.Conn, job *sidecar.SmtpProofJob, channel sidecar.SmtpProofChannel) (*sidecar.SmtpProofResult, error) {
@@ -336,6 +348,9 @@ func (self *FakeSmtpProver) SendSmtp(ctx context.Context, conn net.Conn, job *si
 		err = sidecar.ErrSmtpProofKeySet
 	} else {
 		result, err = run.run(ctx, conn)
+	}
+	if result == nil && run.offered {
+		result = &sidecar.SmtpProofResult{Mode: uint32(run.mode), Unconfirmed: true}
 	}
 	if result != nil {
 		result.ReplyCodes = slices.Clone(run.replyCodes)
@@ -561,6 +576,15 @@ func (self *fakeSmtpProverRun) run(ctx context.Context, conn net.Conn) (*sidecar
 		return nil, err
 	}
 	for i, content := range message {
+		if i == len(message)-1 {
+			// the last of the message: the sender writes that down first, as the real prover has it do
+			if job.Offer != nil {
+				if err := job.Offer(ctx); err != nil {
+					return nil, err
+				}
+			}
+			self.offered, self.mode = true, mode
+		}
 		if i == 0 && mode == sidecar.SmtpModeBdat {
 			if err := self.command(content); err != nil {
 				return nil, err
@@ -626,7 +650,7 @@ func (self *fakeSmtpProverRun) submit(ctx context.Context, covered *fakeSmtpPart
 		Mode:        uint32(covered.mode),
 		FirstRecord: self.recordCount + 1,
 		LastRecord:  self.recordCount + covered.recordCount,
-		Proof:       []byte("fake smtp proof"),
+		Proof:       bytes.Repeat([]byte{0x5a}, self.prover.settings.ProofByteCount),
 		Last:        covered.last,
 		ReplyCount:  covered.replyCount,
 	}

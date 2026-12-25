@@ -19,6 +19,11 @@ type Evaluator struct {
 	ProductCount    int
 	ZeroCount       int
 	Gf8ProductCount int
+	// AND gates: products whose output is the Input just before them, as And makes them. The other witness
+	// bits are secrets and hints.
+	AndCount int
+	// Whether the last call was Input.
+	justInput bool
 	// The first constraint that failed, if any.
 	failure error
 }
@@ -33,6 +38,7 @@ func NewLyingEvaluator(lieAt int) *Evaluator {
 }
 
 func (self *Evaluator) Constant(bit uint64) Wire {
+	self.justInput = false
 	return Wire{Bit: bit & 1}
 }
 
@@ -42,6 +48,7 @@ func (self *Evaluator) Input(bit uint64) Wire {
 		bit ^= 1
 	}
 	self.InputCount += 1
+	self.justInput = true
 	if self.KeepWitness {
 		self.Witness = append(self.Witness, uint8(bit))
 	}
@@ -50,6 +57,10 @@ func (self *Evaluator) Input(bit uint64) Wire {
 
 func (self *Evaluator) AssertProduct(a Wire, b Wire, c Wire) {
 	self.ProductCount += 1
+	if self.justInput {
+		self.AndCount += 1
+	}
+	self.justInput = false
 	if a.Bit&b.Bit != c.Bit {
 		self.fail("product %d", self.ProductCount-1)
 	}
@@ -57,6 +68,7 @@ func (self *Evaluator) AssertProduct(a Wire, b Wire, c Wire) {
 
 func (self *Evaluator) AssertZero(a Wire) {
 	self.ZeroCount += 1
+	self.justInput = false
 	if a.Bit != 0 {
 		self.fail("linear constraint %d", self.ZeroCount-1)
 	}
@@ -64,6 +76,7 @@ func (self *Evaluator) AssertZero(a Wire) {
 
 func (self *Evaluator) AssertGf8Product(a *[8]Wire, b *[8]Wire, c *[8]Wire) {
 	self.Gf8ProductCount += 1
+	self.justInput = false
 	if Gf8Multiply(OctetValue(a), OctetValue(b)) != OctetValue(c) {
 		self.fail("field product %d", self.Gf8ProductCount-1)
 	}

@@ -95,11 +95,12 @@ func (self *testConfigNet) registerPresenceKeyCarrying(device testConfigDevice, 
 	return verdict
 }
 
-// Both profiles' keys register with their proofs, each row keeping its signer and position; LiveKeys lists them.
+// Every profile's key registers with its proof, each row keeping its signer and position; LiveKeys lists them.
 func TestAPresenceKeyRegistersWithItsOwnProof(t *testing.T) {
 	net := newTestConfigNet(t)
 	_, laptop := net.consentedMember("m")
-	for _, key := range testPresenceKeys(t) {
+	keys := testPresenceKeys(t)
+	for _, key := range keys {
 		verdict := net.registerPresenceKey(laptop, key)
 		row := net.log.State().RegisteredKey(key.keyId)
 		if row == nil || row.GetAt() != verdict.Pin.GetVersion() || !bytes.Equal(row.GetSigner(), laptop.sidecarId.Bytes()) ||
@@ -107,7 +108,7 @@ func TestAPresenceKeyRegistersWithItsOwnProof(t *testing.T) {
 			t.Errorf("%s: the row %v", key.alg, row)
 		}
 	}
-	if live := net.log.State().LiveKeys(laptop.sidecarId); len(live) != 2 {
+	if live := net.log.State().LiveKeys(laptop.sidecarId); len(live) != len(keys) {
 		t.Errorf("%d live keys", len(live))
 	}
 	if live := net.log.State().LiveKeys(net.owner.sidecarId); len(live) != 0 {
@@ -117,7 +118,7 @@ func TestAPresenceKeyRegistersWithItsOwnProof(t *testing.T) {
 }
 
 // What a KeyRegister is refused for: a proof by another key, a proof missing, an sshsig key carrying one, a malformed
-// point, a key_id registered before, a past not_after, and a signer that is no consented, approval-capable device of
+// point or modulus, a key_id registered before, a past not_after, and a signer that is no consented, approval-capable device of
 // the member, a read_only one included.
 func TestAKeyRegistersOnlyWithItsShapeAndSigner(t *testing.T) {
 	net := newTestConfigNet(t)
@@ -145,6 +146,21 @@ func TestAKeyRegistersOnlyWithItsShapeAndSigner(t *testing.T) {
 	badPoint := testConfigMarshal(t, &protocol.KeyRegister{Header: net.header(), MemberId: member.Bytes(), KeyId: key.keyId, Alg: key.alg,
 		PublicKey: bytes.Repeat([]byte{0x04}, 65), Purpose: bridge.KeyPurpose_KEY_PURPOSE_PRESENCE, NotAfter: notAfter})
 	refuse("a malformed point", laptop, badPoint, ErrConfigRule)
+	rsaKey := newTestPresenceKey(t, "registered rsa key", bridge.KeyAlg_KEY_ALG_WEBAUTHN_RS256)
+	for name, spoiled := range map[string]struct {
+		alg       bridge.KeyAlg
+		publicKey []byte
+	}{
+		"a modulus with a zero in front":     {alg: rsaKey.alg, publicKey: append([]byte{0x00}, rsaKey.publicKey...)},
+		"a modulus of 2,040 bits":            {alg: rsaKey.alg, publicKey: rsaKey.publicKey[1:]},
+		"a point as webauthn-rs256's key":    {alg: rsaKey.alg, publicKey: key.publicKey},
+		"a modulus as webauthn-es256's key":  {alg: bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256, publicKey: rsaKey.publicKey},
+		"a modulus as an algorithm past any": {alg: bridge.KeyAlg_KEY_ALG_WEBAUTHN_RS256 + 1, publicKey: rsaKey.publicKey},
+	} {
+		spoiledKey := *rsaKey
+		spoiledKey.alg, spoiledKey.publicKey = spoiled.alg, spoiled.publicKey
+		refuse(name, laptop, net.presenceRegisterBody(member, &spoiledKey, &spoiledKey, notAfter), ErrConfigRule)
+	}
 	refuse("a past not_after", laptop, net.presenceRegisterBody(member, key, key, net.timeMs), ErrConfigRule)
 	refuse("a read_only device", readOnly, net.presenceRegisterBody(member, key, key, notAfter), ErrConfigReadOnly)
 	refuse("an unconsented device", unconsented, net.presenceRegisterBody(member, key, key, notAfter), ErrConfigAuthority)
@@ -184,7 +200,7 @@ func TestAKeyRevokeEndsItsLife(t *testing.T) {
 	revokeBytes := func(keyId []byte) []byte {
 		return net.sign(laptop, bridge.SignedType_SIGNED_KEY_REVOKE, &protocol.KeyRevoke{Header: net.header(), KeyId: keyId})
 	}
-	// a presence key's KeyRevoke is covered, so with two live keys it carries a countersignature by one
+	// a presence key's KeyRevoke is covered, so with several live keys it carries a countersignature by one
 	statements := []*testPresenceActStatement{testConfigActStatement(t, revokeBytes(keys[0].keyId))}
 	keys[1].countersign(t, testGoodPresenceAssertion(), laptop.sidecarId.Bytes(), statements)
 	revoked := net.push(net.makeEntry(bridge.AuthEntryKindStatement, testConfigMarshal(t, statements[0].signed)))
@@ -192,7 +208,7 @@ func TestAKeyRevokeEndsItsLife(t *testing.T) {
 		t.Fatalf("the KeyRevoke: %v", revoked.Refusal)
 	}
 	state := net.log.State()
-	if state.RegisteredKey(keys[0].keyId).GetRevokedAt() != revoked.Pin.GetVersion() || len(state.LiveKeys(laptop.sidecarId)) != 1 {
+	if state.RegisteredKey(keys[0].keyId).GetRevokedAt() != revoked.Pin.GetVersion() || len(state.LiveKeys(laptop.sidecarId)) != len(keys)-1 {
 		t.Errorf("the revoked key: %v", state.RegisteredKey(keys[0].keyId))
 	}
 	if verdict := net.push(net.makeEntry(bridge.AuthEntryKindStatement, revokeBytes([]byte("no such key")))); verdict.Accepted() {

@@ -369,6 +369,7 @@ type storageExportWriter struct {
 	progressed func()
 }
 
+// Writes through and reports progress when bytes went out.
 func (self *storageExportWriter) Write(data []byte) (int, error) {
 	count, err := self.Writer.Write(data)
 	if 0 < count {

@@ -18,6 +18,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/goappengine"
+	"github.com/urnetwork/sidecar/ur/wire"
 )
 
 // The person's program of WASM-1: Go's own http.Serve on a name of the network, and a note in the storage. ur_standin
@@ -106,6 +107,30 @@ func buildGoAppTestFile(t *testing.T, source string) []byte {
 	return file
 }
 
+// An app's end of the pipe that refuses each call.
+type refusingPipe struct {
+	pipe *wire.Pipe
+}
+
+func (self *refusingPipe) Attach(send func(frames []byte)) {
+	self.pipe = wire.NewPipe(&wire.PipeSettings{IsHost: true, Send: send})
+}
+
+func (self *refusingPipe) Open(area string, id uint32) {
+	stream, err := self.pipe.Opened(id)
+	if err != nil {
+		return
+	}
+	go func() {
+		defer stream.Close()
+		wire.WriteMessage(stream, &wire.AnswerHead{Code: wire.CodeRefused}, nil)
+	}()
+}
+
+func (self *refusingPipe) Write(frames []byte) {
+	self.pipe.Receive(frames)
+}
+
 // WASM-1 with a real file: an API that Go's own http.Serve answers keeps a visitor's note in the storage from a phone.
 // One yes starts the same file on the nas under the same name, and with the phone's app closed the note is still read
 // there. With the storage away it reads what the nas kept, and a save waits. The phone's engine here is the desktops'.
@@ -116,21 +141,17 @@ func TestGoAppServesAndGoesOnElsewhere(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { engine.Close(context.Background()) })
-	modules := map[string][]string{"ur.app": {"cancel"}, "ur.evs": {"read", "write"}, "ur.tls": {"listen", "accept", "read", "write", "close"}}
 	// compiling takes real seconds, which the scene's clock would count as minutes: this run, which is refused its name,
 	// leaves the compiled file to the scene's
 	refused := &bytes.Buffer{}
 	end, err := engine.RunGoApp(t.Context(), &sidecar.GoAppEngineRun{File: file, Args: []string{"notes"}, MaxMemoryByteCount: 256 * 1024 * 1024, MaxFileByteCount: 1024 * 1024,
-		Modules: modules, Started: func(modules []string) {},
-		Output: func(isErr bool, content []byte, droppedByteCount int64) { refused.Write(content) },
-		Call: func(module string, name string, request []byte, answer func(code int32, response []byte)) {
-			answer(int32(sidecar.GoAppCodeRefused), []byte("\x02\x00\x00\x00{}"))
-		}})
+		Areas: sidecar.GoAppAreas(), Pipe: &refusingPipe{}, Started: func(areas []string) {},
+		Output: func(isErr bool, content []byte, droppedByteCount int64) { refused.Write(content) }})
 	if err != nil || end.Reason != sidecar.GoAppEndExited || end.ExitCode != 1 {
 		t.Fatalf("a run that may not publish: %+v, %v\n%s", end, err, refused)
 	}
 
-	scene := sidecar.NewGoAppTestScene(t, engine, file, []string{"ur.app", "ur.evs", "ur.tls"})
+	scene := sidecar.NewGoAppTestScene(t, engine, file, []string{"ur.evs", "ur.tls"})
 	visit := func(onNas bool, method string, content string) <-chan string {
 		answered := make(chan string, 1)
 		go func() {

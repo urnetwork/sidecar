@@ -50,6 +50,7 @@ var errDaemonMembersParams = errors.New("the params name no invite, address, rol
 // The most joins one call takes, over the pages api lists.
 const daemonMembersJoinLimit = 1000
 
+// What a members call takes when it needs only the network.
 type DaemonMembersParams struct {
 	Network string `json:"network,omitempty"`
 }
@@ -73,6 +74,7 @@ func (self *DaemonMembersInviterReply) Inviter() *SidecarInviter {
 	}
 }
 
+// An invite this device made, to be kept with its link, address, role and expiry.
 type DaemonMembersInviteKeepParams struct {
 	Network string `json:"network,omitempty"`
 	// A secret on its way to the invited person.
@@ -88,10 +90,12 @@ func (self *DaemonMembersInviteKeepParams) String() string {
 	return "DaemonMembersInviteKeepParams{}"
 }
 
+// Keeps the invite's link and address out of %#v.
 func (self *DaemonMembersInviteKeepParams) GoString() string {
 	return self.String()
 }
 
+// Names the kept invite to forget.
 type DaemonMembersInviteForgetParams struct {
 	Network  string `json:"network,omitempty"`
 	InviteId Id     `json:"invite_id"`
@@ -117,6 +121,7 @@ func NewDaemonMemberInvite(invite *SidecarMemberInvite) *DaemonMemberInvite {
 	}
 }
 
+// The invites kept, as the daemon answers them.
 type DaemonMembersInviteListReply struct {
 	Invites []*DaemonMemberInvite `json:"invites"`
 }
@@ -129,6 +134,7 @@ type DaemonMemberJoin struct {
 	Mac       []byte `json:"mac"`
 }
 
+// The joins api lists, handed to the daemon to take.
 type DaemonMembersJoinsTakeParams struct {
 	Network string `json:"network,omitempty"`
 	// Every join api lists, all its pages: an item whose join is left out leaves the list.
@@ -143,10 +149,12 @@ type DaemonMemberJoinResult struct {
 	RefusalId string `json:"refusal_id,omitempty"`
 }
 
+// What became of each join that was taken.
 type DaemonMembersJoinsTakeReply struct {
 	Results []*DaemonMemberJoinResult `json:"results"`
 }
 
+// The wire form of each join's result, with a refusal ID in place of the error.
 func newDaemonMembersJoinsTakeReply(results []*SidecarMemberJoinResult) *DaemonMembersJoinsTakeReply {
 	reply := &DaemonMembersJoinsTakeReply{Results: []*DaemonMemberJoinResult{}}
 	for _, result := range results {
@@ -157,6 +165,7 @@ func newDaemonMembersJoinsTakeReply(results []*SidecarMemberJoinResult) *DaemonM
 	return reply
 }
 
+// An accepted invite and the membership it made, to ask to join with.
 type DaemonMembersJoinAskParams struct {
 	Network string `json:"network,omitempty"`
 	// The invite as the person was sent it: a secret, which this device erases once it asked.
@@ -170,6 +179,7 @@ func (self *DaemonMembersJoinAskParams) String() string {
 	return "DaemonMembersJoinAskParams{}"
 }
 
+// Keeps the invite's link out of %#v.
 func (self *DaemonMembersJoinAskParams) GoString() string {
 	return self.String()
 }
@@ -186,6 +196,7 @@ func daemonMembersControl(call *DaemonCall) bool {
 	return call.Hello != nil && call.Hello.Mode == DaemonModeControl
 }
 
+// Decodes a call's params strictly, taking none as all defaults.
 func decodeDaemonMembersParams(call *DaemonCall, params any) error {
 	if len(call.Params) == 0 {
 		return nil
@@ -221,6 +232,7 @@ func DaemonMembersMethods(hosted func() []DaemonNetwork) []*DaemonMethod {
 	return methods
 }
 
+// The daemon methods for inviting members and taking their joins.
 func daemonMembersMethods() []*DaemonMethod {
 	return []*DaemonMethod{
 		{

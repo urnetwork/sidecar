@@ -2,14 +2,16 @@
 
 // §5.4's freshness tickets (DESIGN-COMPUTE §5.4, D-ATTEST-5, IC-9, R2-11), encoded as compute-plan-ticket-
 // distribution's answer gives them (QD-1379): a ComputePolicyTicket in deterministic protobuf (attest.proto), signed
-// whole as the policy is, under the same namespace by the same certified key, and served as a ComputePolicyTicketFile
-// that carries those exact bytes and their armored SSHSIG, at <base>/tickets/<day>.bin. A ticket carries its batch
+// whole as the policy is, under the same namespace by the same signers, and served as a ComputePolicyTicketFile
+// that carries those exact bytes and their signature, at <base>/tickets/<day>.bin. A ticket carries its batch
 // (id, signed_at, expires), the policy version N a device must hold, and its window, every bound in UTC and inside the
 // signature:
 //
-//	batch       expires at most signed_at + 14 days; no ticket of the batch is honored at or after it
+//	batch       expires at most signed_at + 35 days, or 72 hours where the build machine signed it, which signs one
+//	            ticket a night and none in advance; no ticket of the batch is honored at or after it
 //	policy      N: the device must hold version N or a later one
-//	not_before  00:00 UTC of the ticket's day, or signed_at for a revocation batch's first; never before signed_at
+//	not_before  00:00 UTC of the ticket's day, or signed_at for a revocation batch's first and the build machine's;
+//	            never before signed_at
 //	not_after   not_before + 72 hours, cut to the batch's expires
 //
 // VerifyTicket refuses a ticket outside those bounds whatever its signature says: the bounds are settings whose
@@ -25,10 +27,8 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"io"
 	"time"
 
-	"golang.org/x/crypto/ssh"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
@@ -59,7 +59,7 @@ type ComputePolicyTicket struct {
 
 	// The ticket file as verified: what a device keeps and passes on.
 	file []byte
-	// The certified key that signed.
+	// The keys that signed, and when.
 	signer ComputePolicySigner
 }
 
@@ -88,15 +88,17 @@ func (self *ComputePolicyTicket) newerThan(other *ComputePolicyTicket) bool {
 	return self.Batch.SignedAt.After(other.Batch.SignedAt)
 }
 
-// §5.4's bounds: a batch at most TicketBatchMaxLifetime from its sitting, a window at most TicketMaxWindow, starting
-// no earlier than the sitting and ending no later than the batch.
+// §5.4's bounds: a batch at most TicketBatchMaxLifetime from its sitting, or BuilderTicketBatchMaxLifetime where the
+// build machine signed it, a window at most TicketMaxWindow, starting no earlier than the sitting and ending no later
+// than the batch.
 func (self *ComputePolicyTicket) withinBounds(settings *AttestSettings) error {
 	batch := self.Batch
+	lifetime := settings.ticketBatchLifetime(self.signer.Builder)
 	switch {
 	case !batch.SignedAt.Before(batch.Expires):
 		return computePolicyTicketError("its batch expires before it was signed")
-	case settings.TicketBatchMaxLifetime < batch.Expires.Sub(batch.SignedAt):
-		return computePolicyTicketError("its batch expires more than %s after its sitting", settings.TicketBatchMaxLifetime)
+	case lifetime < batch.Expires.Sub(batch.SignedAt):
+		return computePolicyTicketError("its batch expires more than %s after its sitting", lifetime)
 	case self.NotBefore.Before(batch.SignedAt):
 		return computePolicyTicketError("it starts before its batch was signed")
 	case !self.NotBefore.Before(self.NotAfter):
@@ -107,6 +109,14 @@ func (self *ComputePolicyTicket) withinBounds(settings *AttestSettings) error {
 		return computePolicyTicketError("its window passes its batch's expiry")
 	}
 	return nil
+}
+
+// The longest a batch may run by who signs it: the build machine or the owner.
+func (self *AttestSettings) ticketBatchLifetime(builder bool) time.Duration {
+	if builder {
+		return self.BuilderTicketBatchMaxLifetime
+	}
+	return self.TicketBatchMaxLifetime
 }
 
 // A ticket refusal: what was wrong, never a value.
@@ -130,17 +140,18 @@ func (self *ComputePolicyTicket) Marshal() ([]byte, error) {
 	})
 }
 
-// The ticket file for ticket, its bytes signed by signer under namespace, as <day>.bin holds it: for the pipeline and
-// sidecartest's fakes, whose software keys stand in for the holders' tokens.
-func SignComputePolicyTicket(random io.Reader, signer ssh.Signer, namespace string, ticket *ComputePolicyTicket) ([]byte, error) {
-	ticketBytes, err := ticket.Marshal()
+// The ticket's file, as <day>.bin holds it, with signature over its bytes.
+func (self *ComputePolicyTicket) SignedFile(signature []byte) ([]byte, error) {
+	ticketBytes, err := self.Marshal()
 	if err != nil {
 		return nil, err
 	}
-	signature, err := ComputeSshsigSign(random, signer, namespace, ticketBytes)
-	if err != nil {
-		return nil, err
-	}
+	return ComputePolicyTicketSignedFile(ticketBytes, signature)
+}
+
+// The file of the ticket whose bytes, Marshal's, are ticketBytes, with signature over them. It checks neither:
+// ComputePolicyBuilder.VerifyTicket does.
+func ComputePolicyTicketSignedFile(ticketBytes []byte, signature []byte) ([]byte, error) {
 	return proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.ComputePolicyTicketFile{
 		Ticket:    ticketBytes,
 		Signature: signature,

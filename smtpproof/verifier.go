@@ -2,6 +2,7 @@ package smtpproof
 
 import (
 	"bytes"
+	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -77,6 +78,20 @@ type Verifier struct {
 // exists.
 func NewVerifier(settings *VerifierSettings, keySets []*VerifierKeySet) (*Verifier, error) {
 	return newVerifierAt(settings, keySets, time.Now)
+}
+
+// A Verifier of the one proof this release has, VOLE-in-the-head's (owner decision 1214), which takes no key set: it
+// holds PartProofVersion alone, and answers every other preamble ErrSmtpProofKeySet. check says whether a part's proof
+// holds for its statement's canonical octets: nil when it does, sidecar.ErrSmtpPartUnchecked for a fault of its own,
+// and any other error for a proof that doesn't. proofprocess.Checker's Check is one, over cmd/smtpproofcheck.
+func NewPartVerifier(settings *VerifierSettings, check func(ctx context.Context, statement []byte, proof []byte) error) (*Verifier, error) {
+	if check == nil {
+		return nil, errors.New("smtpproof: a verifier with no check")
+	}
+	version := PartProofVersion()
+	return &Verifier{settings: settings, now: time.Now, keySets: map[string]*verifierKeySet{
+		hex.EncodeToString(version[:]): {id: version[:], proof: settings.Proof, backend: &partCheckBackend{check: check}},
+	}}, nil
 }
 
 func newVerifierAt(settings *VerifierSettings, keySets []*VerifierKeySet, now func() time.Time) (*Verifier, error) {

@@ -57,6 +57,9 @@ type InferSettings struct {
 	// classes, so a laptop or desktop below the next floor still gets the largest default its memory fits. Empty
 	// recommends nothing.
 	LocalDefaults []*InferLocalDefault
+	// How much of the memory a device is sold with it may keep back from what it reports, as a fraction: 0.125, past what
+	// phones and laptops with shared graphics hold (5.4 of 6 GiB, 14.9 of 16). Clamped to 0 to 1.
+	DeviceMemoryHeldFraction float64
 
 	// §6.4's stream. The events a call's channel holds ahead of its reader: 64, a few seconds of a fast local model's
 	// deltas at the Harness's 30 renders a second, past which the router holds them, folding text, reasoning and
@@ -87,9 +90,26 @@ type InferSettings struct {
 	// How long a canceled call's helper may take to stop it before the helper is ended, which frees its engine: 10
 	// seconds, many times a stream's cancel. Non-positive ends the helper at once.
 	EngineCancelTimeout time.Duration
+	// Wait before a call asks again for an engine that a feature's question still lets go of (infer_question_line.go): 50
+	// milliseconds. Non-positive asks again at once.
+	EngineQuestionRetryInterval time.Duration
 	// How long a helper asked to exit, its input closed, may take before it is killed: 5 seconds. Non-positive kills it
 	// at once.
 	EngineStopTimeout time.Duration
+	// How long a helper may take to start, confine itself and answer when the daemon looks whether one runs here, with
+	// no model: 20 seconds, a slow disk's read of its program. Past it nothing is known yet. Non-positive ends every such
+	// look at once.
+	EngineCheckTimeout time.Duration
+	// How long a read of what this device can run waits for that look: 2 seconds. Past it the read says that nothing is
+	// known yet, and the next one asks again. Non-positive waits for none.
+	EngineCheckWaitTimeout time.Duration
+	// How long a loaded model stays with no call on it: 5 minutes. It holds gigabytes, and the next call loads it again
+	// in under a minute. Non-positive keeps it loaded.
+	EngineIdleTimeout time.Duration
+	// The memory the system must still leave an app that runs its engine itself before it loads a model, as a part of the
+	// model file's length: 1, since the engine packs the weights in memory of its own. Only iOS says what it leaves. Not
+	// measured on a phone yet: weights that stay mapped from the file would need less. Non-positive loads in any case.
+	EngineAppMemoryFraction float64
 	// §6.5's confinement on Linux (INFER-M11-05; infer_engine_confine_linux.go): the system's paths the helper may read
 	// beneath once Landlock holds it, beside its engine and model directories, each passed over where it is not there:
 	// the loader's libraries and cache, the GPU's loaders and their tables, and the processor, memory and device facts
@@ -99,8 +119,6 @@ type InferSettings struct {
 	// passed over where it is not there: the GPU's render nodes and NVIDIA's and AMD's compute nodes, and the null,
 	// zero and random devices libraries open. A device node holds no file, so nothing on disk becomes writable.
 	EngineConfineDevicePaths []string
-	// The bytes of a helper's stderr the daemon keeps for its log when the helper ends: 64 KiB. Non-positive keeps none.
-	EngineStderrMaxByteCount int
 
 	// §6.5's engine files on a desktop (INFER-M11-06's InferPull): the C library, its GPU plugins and Dawn, each whole
 	// from LiteRT-LM's release at the manifest's https url. How long one file's download may take: 30 minutes, an
@@ -124,9 +142,16 @@ type InferSettings struct {
 	BackgroundIosGrant time.Duration
 	// The same on Android: 3 minutes, a short foreground service's time.
 	BackgroundAndroidGrant time.Duration
+	// How long a call on a local model may run on, and the model stay loaded, once a phone's app leaves the foreground: 3
+	// seconds, a glance elsewhere. A loaded model holds gigabytes, and the OS ends first the app that holds the most. The
+	// harness makes the call again once the app is back. Non-positive ends both at once.
+	BackgroundLocalGrant time.Duration
+	// How long the engine may then take to stop that call before its model is let go under it: 2 seconds, so that all of
+	// it fits in the few seconds an app gets. Non-positive lets the model go at once.
+	BackgroundLocalStopTimeout time.Duration
 
 	// §6.5's model downloads (CO-49): the chunk index's format (compute-plan-model-index-format, QD-1408), whose bounds
-	// are format limits both ends read, the release tooling and the api's mirror (CSRV-M11-01, CSRV-M11-02) as every
+	// are format limits both ends read, the api (server's ComputeModelConfigStore) as every
 	// device and the browser's engine Worker (INFER-M13-02) does. The chunk size InferModelIndexBuild writes an index
 	// with, in bytes: 16 MiB, §6.5's, the last chunk shorter. Non-positive builds no index.
 	ModelChunkByteCount int64
@@ -150,9 +175,9 @@ type InferSettings struct {
 	// stops with download_corrupt naming it: 2, §6.5's "fetched again, twice". Negative counts as 0.
 	ModelChunkRetryCount int
 	// The timeouts and 5xx answers in a row, a connection dropped mid-answer among them, after which the api counts as
-	// unreachable and the chunks come from the hub (D-INFER-12): 3, so one slow answer or a restart of one api host does
-	// not move a download. A connection refused, no route or no name counts as unreachable at once. Below 1 counts the
-	// api unreachable at its first.
+	// unreachable and the download stops with download_unavailable: 3, so one slow answer or a restart of one api host
+	// does not end a download. A connection refused, no route or no name counts as unreachable at once. Below 1 counts
+	// the api unreachable at its first.
 	ModelApiUnreachableCount int
 	// How long the index's fetch may take, its answer read whole: 30 seconds, an index being at most a megabyte.
 	// Past it the fetch counts as unanswered. Non-positive leaves only the caller's context.
@@ -165,7 +190,7 @@ type InferSettings struct {
 	// download starts only with the file's size free and a tenth more (§6.5), as the browser's probe asks. Negative
 	// counts as 0.
 	ModelFreeSpaceMarginFraction float64
-	// How long a download waits before it asks a source again after a timeout, a 5xx or a dropped connection: 2
+	// How long a download waits before it asks the api again after a timeout, a 5xx or a dropped connection: 2
 	// seconds. Non-positive asks again at once.
 	ModelFetchRetryInterval time.Duration
 	// The longest Retry-After a 429 is waited out for: 1 minute, the api's per-address window (CSRV-M11-01). A longer
@@ -174,25 +199,6 @@ type InferSettings struct {
 	// The 429s in a row one chunk or the index may take before the download stops with download_unavailable: 10, ten
 	// windows of the api's limit with no progress. Negative counts as 0.
 	ModelRateLimitedMaxCount int
-
-	// §6.5's fallback (D-INFER-12): where the api cannot be reached, the daemon and the apps take the same chunks from
-	// the manifest's Hugging Face URL at its pinned commit, by Range requests, checked against the same index; the
-	// browser never does (its download is JS, INFER-M13-02). Whether this host falls back: true, every Go host's.
-	ModelHubFallback bool
-	// While the chunks come from the hub, how often the api is asked again whether it answers, before a chunk, so the
-	// download goes back to it at the next chunk once it does: 30 seconds. Non-positive asks before every chunk.
-	ModelApiProbeInterval time.Duration
-	// The failed requests in a row at the hub, timeouts, 5xx answers and dropped or refused connections alike, before
-	// the download stops with download_unavailable: 3. Below 1 stops at the first.
-	ModelHubFailureMaxCount int
-	// The redirects one hub request may follow: 3, room for a renamed repository's and the hub's redirect to its CDN.
-	// Each must be https, to the manifest URL's own host or to one under ModelHubRedirectHostSuffixes. Negative counts
-	// as 0.
-	ModelHubRedirectMaxCount int
-	// The hosts a hub request may be redirected to besides the manifest URL's own: each a domain, matching itself and
-	// every name under it, Hugging Face's own and its CDN's as of 2026-11-25 (huggingface.co, and hf.co, which serves
-	// its large files). Every other redirect is refused. Empty allows the manifest URL's own host alone.
-	ModelHubRedirectHostSuffixes []string
 
 	// ur.io's browser view of the catalog (INFER-M13-01; §6.5's In the browser block, Q-INFER-9). The least
 	// navigator.deviceMemory, in GiB as the browser reports it, at which local-gemma-4-e4b-off is offered beside the
@@ -346,7 +352,7 @@ type InferLocalDefault struct {
 	Name string
 	// The device classes it is for.
 	DeviceClasses []InferDeviceClass
-	// The least memory the device must have, in bytes.
+	// The least memory the device must have, in bytes, as the device is sold (InferSettings.DeviceMemoryHeldFraction).
 	MinMemoryByteCount int64
 	// Whether the memory must be unified, shared by CPU and GPU.
 	UnifiedMemory bool
@@ -374,6 +380,11 @@ func DefaultInferSettings() *InferSettings {
 		EngineLoadTimeout:           5 * time.Minute,
 		EngineCancelTimeout:         10 * time.Second,
 		EngineStopTimeout:           5 * time.Second,
+		EngineQuestionRetryInterval: 50 * time.Millisecond,
+		EngineCheckTimeout:          20 * time.Second,
+		EngineCheckWaitTimeout:      2 * time.Second,
+		EngineIdleTimeout:           5 * time.Minute,
+		EngineAppMemoryFraction:     1,
 		EngineConfineSystemReadPaths: []string{
 			"/lib", "/lib64", "/usr/lib", "/usr/lib64", "/usr/local/lib",
 			"/etc/ld.so.cache", "/etc/ld.so.conf", "/etc/ld.so.conf.d",
@@ -386,13 +397,14 @@ func DefaultInferSettings() *InferSettings {
 			"/dev/nvidia0", "/dev/nvidia1", "/dev/nvidia2", "/dev/nvidia3",
 			"/dev/null", "/dev/zero", "/dev/urandom",
 		},
-		EngineStderrMaxByteCount:           64 * 1024,
 		EngineDownloadTimeout:              30 * time.Minute,
 		EngineDownloadRedirectMaxCount:     3,
 		EngineDownloadRedirectHostSuffixes: []string{"github.com", "githubusercontent.com"},
 		HostLoadedModelMaxCount:            1,
 		BackgroundIosGrant:                 30 * time.Second,
 		BackgroundAndroidGrant:             3 * time.Minute,
+		BackgroundLocalGrant:               3 * time.Second,
+		BackgroundLocalStopTimeout:         2 * time.Second,
 		ModelChunkByteCount:                16 * 1024 * 1024,
 		ModelChunkMinByteCount:             1024 * 1024,
 		ModelChunkMaxByteCount:             64 * 1024 * 1024,
@@ -407,11 +419,6 @@ func DefaultInferSettings() *InferSettings {
 		ModelFetchRetryInterval:               2 * time.Second,
 		ModelRetryAfterMaxDuration:            time.Minute,
 		ModelRateLimitedMaxCount:              10,
-		ModelHubFallback:                      true,
-		ModelApiProbeInterval:                 30 * time.Second,
-		ModelHubFailureMaxCount:               3,
-		ModelHubRedirectMaxCount:              3,
-		ModelHubRedirectHostSuffixes:          []string{"huggingface.co", "hf.co"},
 		BrowserLargeModelMemoryGiB:            16,
 		BrowserMinDecodeTokensPerSecond:       8,
 		CacheSaltRunMaxCount:                  4096,
@@ -453,6 +460,7 @@ func DefaultInferSettings() *InferSettings {
 		CacheShare:                     DefaultInferCacheShareSettings(),
 		CacheForm:                      DefaultInferCacheFormSettings(),
 		CacheFanout:                    DefaultInferCacheFanoutSettings(),
+		DeviceMemoryHeldFraction:       0.125,
 		LocalDefaults: []*InferLocalDefault{
 			{
 				Name:               "local-gemma-4-26b-a4b-off",

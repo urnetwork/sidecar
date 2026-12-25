@@ -42,14 +42,17 @@ type sessionClaimError struct {
 	cause error
 }
 
+// The general refusal's text, which leaves the cause out.
 func (self *sessionClaimError) Error() string {
 	return ErrSessionClaimUnavailable.Error()
 }
 
+// Matches ErrSessionClaimUnavailable.
 func (self *sessionClaimError) Is(target error) bool {
 	return target == ErrSessionClaimUnavailable
 }
 
+// The underlying cause.
 func (self *sessionClaimError) Unwrap() error {
 	return self.cause
 }

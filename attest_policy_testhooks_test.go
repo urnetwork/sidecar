@@ -4,8 +4,6 @@ package sidecar
 
 import (
 	"testing"
-
-	"golang.org/x/crypto/ssh"
 )
 
 // The settings seam a test that opens a whole Sidecar stands its release in through (QD-1821): settings carrying a test
@@ -28,13 +26,13 @@ func TestComputeAttestTestReleaseStandsInThroughSettings(t *testing.T) {
 	}
 
 	trusted := DefaultAttestSettings()
-	trusted.SetTestReleaseForTest([]ssh.PublicKey{world.keys.release.PublicKey()}, false, document, signature)
+	trusted.SetTestReleaseForTest(world.keys.release.Public(), false, document, signature)
 	if version := testAttestNewestVersion(open(trusted)); version != 5 {
 		t.Fatalf("the stood-in release's copy: version %d", version)
 	}
 
 	other := DefaultAttestSettings()
-	other.SetTestReleaseForTest([]ssh.PublicKey{world.keys.otherRelease.PublicKey()}, false, document, signature)
+	other.SetTestReleaseForTest(world.keys.otherRelease.Public(), false, document, signature)
 	if version := testAttestNewestVersion(open(other)); version != 0 {
 		t.Fatalf("a copy no key of the settings' release signed was taken: version %d", version)
 	}

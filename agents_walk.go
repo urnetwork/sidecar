@@ -83,6 +83,7 @@ type agentsSigner struct {
 	enclaveKey string
 }
 
+// Works out what a sidecar's signature stands for to a member: theirs, an enclave they sponsor, or one let through untagged.
 func newAgentsSigner(authority AgentsAuthority, memberId Id, sidecarId Id) agentsSigner {
 	signer := agentsSigner{isConsented: authority.UntaggedConsented(sidecarId, memberId)}
 	if signerMember, found := authority.MemberOf(sidecarId); found {
@@ -211,6 +212,7 @@ type agentsWalks struct {
 	messages  map[agentPathKey]*agentMessageWalk
 }
 
+// Starts with nothing read yet.
 func newAgentsWalks() *agentsWalks {
 	return &agentsWalks{
 		files: newVaultFileWalks(), cards: map[agentPathKey]*agentCardWalk{}, messages: map[agentPathKey]*agentMessageWalk{},

@@ -1,9 +1,8 @@
 // The engine's streams (§14.4, §9.4, D-SMTP-1, C9; SMTP-M9-13): the ur/smtpedge listener, each stream's preamble
-// and its connection, the connections by send_id for the RPCs, and the drain.
+// and its connection, the connections by send_id, and the drain.
 //
 // Serve listens as ur/smtpedge through a SocketPlatformListener on the host's platform clients in
-// urnetwork-edge (SOCK-M9-01), registers the SMTP_PROOF and SMTP_HANDSHAKE handlers and SMTP_OUTCOME's NO_REPLY
-// function on each client's dispatcher in the edge role (proof_rpc.go's registerHandlers, outcome.go), and serves
+// urnetwork-edge (SOCK-M9-01), registers SMTP_OUTCOME's NO_REPLY function on each client's dispatcher in the edge role (handlers.go's registerHandlers, outcome.go), and serves
 // each admitted stream: its network, client and sidecar come from the
 // ticket admission verified, never from the sidecar. The sidecar, the §8 subject mail_send is judged for, is the
 // ticket's dialer_sidecar_id, which sockets filled at Find from the caller's token and signed with the rest, so the
@@ -258,13 +257,6 @@ func (self *SmtpEdgeService) unregister(connection *smtpEdgeConnection) {
 		close(self.connectionsChanged)
 		self.connectionsChanged = make(chan struct{})
 	}
-}
-
-// The live connection of a send_id.
-func (self *SmtpEdgeService) connection(sendId []byte) *smtpEdgeConnection {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return self.sendIdConnections[string(sendId)]
 }
 
 // Every live connection.

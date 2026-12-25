@@ -827,6 +827,7 @@ func (self *ConfigClient) followWithLock(ctx context.Context) error {
 	defer self.noteStopped()
 	if fork := self.stop(); fork != nil {
 		self.uncover()
+		self.followHeld(ctx, fork)
 		if self.saveDue {
 			// what a restart needs to stop here again
 			self.saveDue = self.save(nil, 0) != nil
@@ -842,11 +843,68 @@ func (self *ConfigClient) followWithLock(ctx context.Context) error {
 		}
 	}
 	err := self.followPages(ctx)
+	if fork := self.stop(); fork != nil {
+		self.followHeld(ctx, fork)
+	}
 	if err == nil && self.saveDue {
 		// nothing new was applied and kept since: the follower tries again at its retry interval
 		err = saveErr
 	}
 	return err
+}
+
+// Reads on past hold for the removals of people and devices alone (config_held.go), and tells of them as publish tells of
+// entries: kept first, then each entry's callbacks, then KEYS's AuthAdvanced with the state that no longer holds them.
+// The position stays. For a fork, a joining device and a start that met the hold before any log stood it does nothing.
+// Under followLock. A read that failed is tried again by the next follow, which a stopped client starts as any does.
+func (self *ConfigClient) followHeld(ctx context.Context, hold *ConfigForkError) {
+	log := self.configLog.Load()
+	if log == nil || log.rowsOnly || !hold.Held() || hold.Rederiving {
+		return
+	}
+	before := log.held.Load()
+	walks := log.startHeld(hold)
+	for range max(self.settings.MaxPagesPerFollow, 1) {
+		if !walks {
+			break
+		}
+		after := log.heldPosition()
+		projection, err := self.readProjection(ctx, after)
+		if err != nil {
+			break
+		}
+		steps, err := log.walkHeld(projection, self.pageRowsSource(ctx, projection))
+		if len(steps) != 0 {
+			before = log.held.Load()
+			self.publishHeld(log, steps)
+		}
+		walks = projection.More && log.heldPosition() != after
+		if err = projection.finish(err); err != nil {
+			self.onApplyError(log, err)
+			break
+		}
+	}
+	if log.held.Load() != before {
+		// what a restart needs to go on here, and to answer the hold before its first read
+		self.saveDue = self.save(nil, 0) != nil
+	}
+}
+
+// Keeps and tells what entries past a hold removed.
+func (self *ConfigClient) publishHeld(log *ConfigLog, steps []*configHeldStep) {
+	if err := self.save(nil, 0); err != nil {
+		self.saveDue = true
+		self.log.Warningf("[config]%s the removals past the hold were not kept: %v", self.args.NetworkId, err)
+	}
+	for _, step := range steps {
+		entry := step.authorityEntry()
+		for _, callback := range self.callbacks.Get() {
+			callback(entry)
+		}
+	}
+	if self.args.Gkm != nil {
+		self.args.Gkm.AuthAdvanced(log.State())
+	}
 }
 
 // Moves what the waits watch beside the position to the fork that stopped this client (Fork), waking every wait once a
@@ -1562,6 +1620,11 @@ func (self *ConfigClient) publish(log *ConfigLog, before *ConfigState, verdicts 
 	if confirming {
 		testHookBarrier("config_client.confirm.before", self.args.NetworkId.String())
 	}
+	if previous := self.configLog.Load(); previous != nil && previous != log {
+		// a hold the log this one replaces was kept with, unless this one stands past all it read
+		log.adoptHeld(previous.held.Load())
+		state = log.State()
+	}
 	self.configLog.Store(log)
 	if state.base != nil && (before == nil || before.base == nil || before.base.n != state.base.n) {
 		vaultSupport{log: self.args.SupportLog}.configBase()
@@ -1586,7 +1649,8 @@ func (self *ConfigClient) publish(log *ConfigLog, before *ConfigState, verdicts 
 	previous := before
 	for _, verdict := range verdicts {
 		after, err := state.StateAt(verdict.Pin)
-		if err != nil {
+		if err != nil || verdict.Pin.GetVersion() == state.n {
+			// the newest: a log kept with a hold answers it without the people and devices removed since
 			after = state
 		}
 		if previous != nil {
@@ -1651,7 +1715,7 @@ func (self *ConfigClient) raiseUpgradeRequired(hold *ConfigForkError) {
 	if !first {
 		return
 	}
-	self.log.Warningf("[config]%s holds at base %d: this release lacks %s", self.args.NetworkId, hold.N, hold.UpgradeRequired)
+	self.log.Warningf("[config]%s holds at base %d: %s", self.args.NetworkId, hold.N, hold.Reason)
 	self.emit(authFeatureUpgradeEvent(hold))
 }
 
@@ -1881,6 +1945,9 @@ func (self *configClientRowsSource) checkHead(check configHeadVerification) (*Co
 	if check.records != nil {
 		check.records.ctx, check.records.progress = self.ctx, self.client.noteStartProgress
 		defer self.client.startProgress.Store(nil)
+		if err := check.records.holdHead(head); err != nil {
+			return nil, err
+		}
 		self.client.keepReplay(check.records)
 	}
 	facts, err := checkConfigBase(head, check, check.CompileRows)
@@ -1908,6 +1975,7 @@ type ConfigStartProgress struct {
 	Total uint64
 }
 
+// Records how far the start has got, for StartProgress to report.
 func (self *ConfigClient) noteStartProgress(done uint64, total uint64) {
 	self.startProgress.Store(&ConfigStartProgress{Done: done, Total: total})
 }

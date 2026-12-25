@@ -12,7 +12,7 @@
 // whose rdata does not parse, fails the whole chain. Nothing here is trusted: smtp_dnssec_chain.go
 // decides what validates.
 //
-// Off the sidecar_http leg: a page Worker sends no mail (§18.10).
+// Off the sidecar_http leg, whose Worker sends no mail (§18.10).
 
 package sidecar
 

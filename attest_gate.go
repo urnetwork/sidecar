@@ -7,14 +7,15 @@
 //   - Current. Remote work runs only while the device holds a ticket with not_before <= now < not_after, inside its
 //     batch's expiry, and a policy of the ticket's version N or later that is the newest version it has seen and is
 //     not past its own not_after: a ticket never extends or revives a policy.
-//   - Bounds. A ticket whose window passes 72 hours or its batch's expiry, or whose batch expires more than 14 days
-//     after its sitting, is refused, whatever its signature says (AttestSettings, §5.4's numbers).
+//   - Bounds. A ticket whose window passes 72 hours or its batch's expiry, or whose batch expires more than 35 days
+//     after its sitting, 72 hours where the build machine signed it, is refused, whatever its signature says
+//     (AttestSettings, §5.4's numbers).
 //   - The clock. Now is the device's clock, but never earlier than the not_before of the newest ticket verified as
 //     current, persisted, nor, once the device has seen its held ticket lapse, earlier than that ticket's not_after,
 //     so a clock set back revives no ticket. The second floor is this file's reading of §5.4's "a clock set back
 //     revives no ticket", which its first floor alone would leave to a clock set back inside a lapsed ticket's window.
 //   - Early tickets. A ticket whose not_before is still ahead is neither used, kept nor passed on; one more than
-//     TicketEarlyAlarm early, which only a leak from the ticket host or a wrong clock explains, raises an alarm.
+//     TicketEarlyAlarm early, which only a leak from the release Mac or a wrong clock explains, raises an alarm.
 //   - A newer version seen. Once anything verified names N+1, no remote work runs under N, and no ticket naming less
 //     is honored, until N+1 is held, which the fetcher takes from any path; the answer says why meanwhile.
 //
@@ -149,8 +150,8 @@ func (self ComputeRemoteLapseReason) fetchable() bool {
 	return self != ComputeRemoteLapseOperationUnknown
 }
 
-// A ticket offered more than TicketEarlyAlarm before its not_before: a leak from the ticket host, or this device's
-// clock wrong.
+// A ticket offered more than TicketEarlyAlarm before its not_before: a leak from the release Mac, which signs up to 35
+// days ahead, or this device's clock wrong.
 type ComputePolicyAlarm struct {
 	// The ticket's batch and window.
 	BatchId   Id
@@ -302,7 +303,7 @@ func (self *ComputePolicyGate) OfferTicket(file []byte) (*ComputePolicyTicket, e
 		early := ticket.NotBefore.Sub(now)
 		if self.settings.TicketEarlyAlarm < early {
 			alarm := &ComputePolicyAlarm{BatchId: ticket.Batch.Id, NotBefore: ticket.NotBefore, Now: now}
-			self.log.Warningf("[attest]a freshness ticket arrived %s before its start: a leak from the ticket host or a wrong clock", early)
+			self.log.Warningf("[attest]a freshness ticket arrived %s before its start: a leak from where it was signed or a wrong clock", early)
 			if self.alarm != nil {
 				self.alarm(alarm)
 			}

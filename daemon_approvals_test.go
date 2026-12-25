@@ -666,14 +666,22 @@ func TestCosignByTwoCalls(t *testing.T) {
 // KeyRegister carrying that proof. A second key, covered by the app's live one, carries its countersignature. A proof
 // that does not verify, and a call out of order, sign nothing.
 func TestAppKeyRegisterByThreeCalls(t *testing.T) {
+	for _, alg := range []bridge.KeyAlg{bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256, bridge.KeyAlg_KEY_ALG_WEBAUTHN_RS256} {
+		t.Run(testPresenceProfileName(alg), func(t *testing.T) { testAppKeyRegisterByThreeCalls(t, alg) })
+	}
+}
+
+// TestAppKeyRegisterByThreeCalls with keys of one algorithm.
+func testAppKeyRegisterByThreeCalls(t *testing.T, alg bridge.KeyAlg) {
+	algName := testPresenceProfileName(alg)
 	world := newPresenceActTestWorld(t)
 	world.authority.edit(func() { world.authority.covered[bridge.SignedType_SIGNED_KEY_REGISTER] = true })
-	app := newTestPresenceProvider(t, bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
+	app := newTestPresenceProvider(t, alg)
 	register := func(handle *PresenceKeyHandle, prove func(message []byte) []byte, countersign func(message []byte) []byte) (*DaemonKeysPresenceReply, *DaemonPresenceBeginReply) {
 		t.Helper()
 		begin := &DaemonKeysPresenceBeginReply{}
 		if rpcErr := world.appCall(t, DaemonMethodKeysPresenceBegin, &DaemonKeysPresenceBeginParams{
-			KeyId: handle.KeyId, Alg: DaemonPresenceAlgWebAuthnEs256, PublicKey: handle.PublicKey,
+			KeyId: handle.KeyId, Alg: algName, PublicKey: handle.PublicKey,
 		}, begin); rpcErr != nil || begin.ActId == nil || len(begin.Proof) == 0 {
 			t.Fatalf("the first call: %+v, %v", begin, rpcErr)
 		}
@@ -750,7 +758,7 @@ func TestAppKeyRegisterByThreeCalls(t *testing.T) {
 	// the third call before the second spends the act
 	begin := &DaemonKeysPresenceBeginReply{}
 	if rpcErr := world.appCall(t, DaemonMethodKeysPresenceBegin, &DaemonKeysPresenceBeginParams{
-		KeyId: third.KeyId, Alg: DaemonPresenceAlgWebAuthnEs256, PublicKey: third.PublicKey,
+		KeyId: third.KeyId, Alg: algName, PublicKey: third.PublicKey,
 	}, begin); rpcErr != nil || begin.ActId == nil {
 		t.Fatalf("the first call: %+v, %v", begin, rpcErr)
 	}

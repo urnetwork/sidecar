@@ -88,6 +88,7 @@ func (self *SidecarInstance) finishKeptRemovals(removeStoreAt func(networkId Id,
 	return failed
 }
 
+// Removes what was kept for an old device: its keys first, then its store unless another uses the place.
 func (self *SidecarInstance) finishKeptRemovalWithLock(removed sidecarRetainedNetwork, removeStoreAt func(networkId Id, placeId Id) error) error {
 	same := func(retained sidecarRetainedNetwork) bool {
 		return retained.NetworkId == removed.NetworkId && retained.OldSidecarId == removed.OldSidecarId

@@ -10,11 +10,11 @@
 //     scripted_model_router.go, under sidecar_testhooks, puts it behind INFER's own router
 //     (sidecar.NewInferRouterForTest), so the Harness, the gateway, the skill and the classifier's callers run unchanged
 //     against it; the untagged build's Router answers ErrScriptedRouterUnlinked.
-//   - policy.go, FakeComputePolicy: §5.4's signed objects made with test keys from a seed: FakePolicyKeys, a test
-//     release key certifying a test compute-policy key and a test staging key; policies built through ATTEST's own
-//     ComputePolicy type and signed through its SSHSIG signer; freshness tickets as a sitting's batch; and
+//   - policy.go, FakeComputePolicy: §5.4's signed objects made with test keys from a seed: FakePolicyKeys, test
+//     release keys of both kinds; policies built through ATTEST's own ComputePolicy type and signed through its
+//     ComputePolicySigningKeys; freshness tickets as a sitting's batch; and
 //     FakeTicketHost, the ticket host and its serving path on the test's clock, a sidecar.ComputePolicySource.
-//     policy_testhooks.go, under sidecar_testhooks, gives the verifier that pins the test release key
+//     policy_testhooks.go, under sidecar_testhooks, gives the verifier that pins the test release keys
 //     (sidecar.NewComputePolicyVerifierForTest) and a device's policy store, gate and fetcher over it; the untagged
 //     build's answer ErrFakeComputePolicyUnlinked.
 //   - calendar*.go, FakeCalendarServer: the calendars a calendar link reaches (§23.7), one loopback HTTPS listener
@@ -117,7 +117,7 @@
 //     untagged build the same call answers a named error, never a quiet default.
 //   - Every value is synthetic: .example hosts, RFC 5737 and RFC 3849 addresses where one is needed, and keys, hashes and
 //     nonces drawn from a seed, so two fakes of one seed and one clock make the same bytes and vectors hold. A production
-//     build trusts none of these keys: its verifier pins the release key alone (attest_policy_root.go).
+//     build trusts none of these keys: its verifier pins the release's keys alone (attest_policy_root.go).
 //   - Each fake has a settings struct whose defaults only its Default...Settings sets (QD-702), a format's limits read
 //     from the format owner's settings, which each fake's settings carry, and each takes the injected clock
 //     (sidecartest.Clock). Nothing here sleeps: a stall is a barrier the test releases.

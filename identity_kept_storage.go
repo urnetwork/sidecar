@@ -75,6 +75,7 @@ func (self *Sidecar) DeleteKeptStorageByKey(ctx context.Context, key string, ori
 	return nil
 }
 
+// The kept storage with this key.
 func (self *Sidecar) keptStorageOf(key string) (SidecarKeptStorage, error) {
 	if self.instance == nil {
 		return SidecarKeptStorage{}, ErrSidecarClosed

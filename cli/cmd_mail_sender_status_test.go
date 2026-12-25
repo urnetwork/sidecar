@@ -67,8 +67,8 @@ func TestUrMailStatusSaysThatThisUrSendsNothingOutside(t *testing.T) {
 	if sender < 0 || internet < sender || strings.Contains(strings.Join(lines, "\n"), "synthetic reason") {
 		t.Errorf("the lines %q", lines)
 	}
-	if !strings.Contains(urMailExamplesText(false), urMailNoProver) || strings.Contains(urMailExamplesText(true), urMailNoProver) {
-		t.Error("the help doesn't follow the prover")
+	if strings.Contains(urMailExamples, urMailNoProver) {
+		t.Error("the help says that ur sends no mail outside the network")
 	}
 }
 
@@ -119,5 +119,27 @@ func TestUrMailStatusTellsATrashThatIsNotEmptied(t *testing.T) {
 	}
 	if told := lines(&sidecar.MailTrashStatus{Left: sidecar.MailTrashLeftClock, SinceTime: since, UnerasedCount: 3}); len(told) != 2 || !strings.Contains(told[1], "3 deleted messages") {
 		t.Errorf("a clock ahead and three messages left: %q", told)
+	}
+}
+
+// A receiver that starts says from when mail comes in, where that is known, and says nothing of it once it receives.
+func TestUrMailStatusSaysWhenMailComesIn(t *testing.T) {
+	serveTime := time.UnixMilli(1798156800000)
+	for _, c := range []struct {
+		receiver sidecar.MailClientReceiverStatus
+		millis   int64
+		line     string
+	}{
+		{receiver: sidecar.MailClientReceiverStatus{Running: true, Listening: true}, line: "receiver:   starting"},
+		{
+			receiver: sidecar.MailClientReceiverStatus{Running: true, Listening: true, ServeTime: serveTime}, millis: serveTime.UnixMilli(),
+			line: "receiver:   starting: mail comes in from 2026-12-25T00:00:00Z, once this device's key is known everywhere; senders try again until then",
+		},
+		{receiver: sidecar.MailClientReceiverStatus{Running: true, Listening: true, Serving: true}, line: "receiver:   receiving until mail is turned off here (ur mail disable)"},
+	} {
+		reply := urMailStatusReplyOf(&sidecar.MailClientStatus{Enabled: true, Receiver: c.receiver})
+		if lines := formatUrMailStatus(reply, ""); reply.ServeTimeMillis != c.millis || !slices.Contains(lines, c.line) {
+			t.Errorf("%+v reads %d and %q", c.receiver, reply.ServeTimeMillis, lines)
+		}
 	}
 }

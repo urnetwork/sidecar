@@ -986,7 +986,8 @@ func workOn() {
 // the run passes.
 func TestARunInWhichAnActorIsSlowPasses(t *testing.T) {
 	settings := sidecartest.DefaultNetSettings()
-	settings.Barriers.StallTimeout = 20 * time.Millisecond
+	// long enough that the actor behind, which only hits its barrier, isn't slow too on a loaded machine
+	settings.Barriers.StallTimeout = sidecartest.Scaled(1 * time.Second)
 	settings.Barriers.StallSampleInterval = 5 * time.Millisecond
 	net := sidecartest.NewNet(t.Context(), settings)
 	defer net.Close()

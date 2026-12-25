@@ -1,6 +1,6 @@
 // TLS_CHARGE_BIND's handler (§13.7; owner decisions 812 and 813): the front's call, on the pair's Service
 // contract, to the tlsedge client that opened a connection, naming TlsEdgeOpen's connection id and the visitor's
-// TlsChargeGrant. smtpedge's proof_rpc.go is the model: Inbound opens the pool's clients to the call, and
+// TlsChargeGrant. Inbound opens the pool's clients to the call, and
 // RegisterChargeHandlers puts the handler on one client's dispatcher, which the host does for each of its K.
 //
 // The handler refuses a body past ChargeBindMaxByteCount before decoding it. It finds the connection by id and

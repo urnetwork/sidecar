@@ -304,6 +304,30 @@ func (self *Sidecar) StorageStoreRefs() (current StorageStoreRef, inUse StorageS
 	return tracker.current.clone(), tracker.inUse.clone()
 }
 
+// The mode of the store that this device's clients use, and whether this device holds it. Where the plan made the hosted store
+// current, that is the one the network used before, until a move took what is in it.
+func (self *Sidecar) ownStoreInUse() (mode StorageMode, own bool, err error) {
+	mode, holderId, _ := self.storageModeAndHolder()
+	identity := self.currentIdentity()
+	if mode == StorageModeHosted {
+		inUse, err := self.refreshCurrentStore()
+		if err != nil {
+			return mode, false, err
+		}
+		if identity == nil || inUse.HolderId == nil || *inUse.HolderId != identity.SidecarId {
+			return mode, false, nil
+		}
+		mode, holderId = inUse.Mode, inUse.HolderId
+	}
+	switch mode {
+	case StorageModeIsland:
+		return mode, true, nil
+	case StorageModeNetwork:
+		return mode, identity != nil && holderId != nil && *holderId == identity.SidecarId, nil
+	}
+	return mode, false, nil
+}
+
 // Whether the mode is known: api answered the limits, or storage.state kept the last answer's mode. Until then
 // StorageMode reads hosted for want of an answer, which says nothing of where the network's content is.
 func (self *Sidecar) storageModeKnown() bool {

@@ -9,8 +9,6 @@ import (
 	"errors"
 	"testing"
 	"time"
-
-	"golang.org/x/crypto/ssh"
 )
 
 // With no policy ever verified every provider is used. One that a policy turned off stays off after that policy's end,
@@ -23,7 +21,7 @@ func TestProviderKeyPolicyStaysAway(t *testing.T) {
 		t.Fatalf("with no policy ever: %v", err)
 	}
 	settings := DefaultComputePolicyBuildSettings()
-	args := &ComputePolicyBuilderArgs{Settings: settings, ReleaseKeys: []ssh.PublicKey{world.keys.release.PublicKey()}, Clock: world.clock}
+	args := &ComputePolicyBuilderArgs{Settings: settings, ReleaseKeys: world.keys.releaseKeys(), Clock: world.clock}
 	changes := testAttestFirstChanges()
 	changes.ProviderKeys = json.RawMessage(`{"off":["openrouter"]}`)
 	if _, err := NewComputePolicyBuilder(args).Build(&ComputePolicyBuildArgs{Changes: changes, NotAfter: testAttestNow.Add(24 * time.Hour)}); !errors.Is(err, errComputePolicyBuildProviderKeys) {
@@ -37,7 +35,7 @@ func TestProviderKeyPolicyStaysAway(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := store.Offer(built.Document, testAttestSign(t, world.keys.policy, ComputePolicyNamespace, built.Document)); err != nil {
+		if _, err := store.Offer(built.Document, testAttestSign(t, world.keys.release, ComputePolicyNamespace, built.Document)); err != nil {
 			t.Fatal(err)
 		}
 	}

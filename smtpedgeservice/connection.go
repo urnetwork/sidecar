@@ -5,14 +5,16 @@
 //	sidecar -> MX   whole records (record_split.go) through SmtpProofSession.ClientRecord; only what the session
 //	                clears goes to the MX, in the session's order
 //	MX -> sidecar   whole records through ServerRecord before each is relayed, so a part can cover them
-//	parts           the SMTP_PROOF handler's VerifyPart, and SMTP_HANDSHAKE's DiscloseShts, whose cleared
-//	                records go to the MX the same way (proof_rpc.go)
+//	parts           proof records of the sidecar's stream, which no session or MX sees: a part's OpenPart and
+//	                VerifyPart and the SHTS's DiscloseShts, whose cleared records go to the MX the same way
+//	                (proof_stream.go)
 //
 // ClientRecord, VerifyPart and DiscloseShts each run with the write of what they cleared under mxWriteLock, so
 // the MX gets exactly the session's order; ServerRecord takes no part of that lock, so server records keep
 // flowing while a part verifies. When the client octets the session holds reach ConnectionHeldMaxByteCount the
 // sidecar's stream is not read until a part clears some: back-pressure, never a buffer, and no byte of either raw
-// stream is ever dropped (connect/CODESTYLE.md).
+// stream is ever dropped (connect/CODESTYLE.md). A part comes ahead of the records it clears on that same stream, so
+// a prover never waits on itself.
 //
 // MailForwarded's first true debits the unit (SmtpQuota.DebitMail, §14.7), and the end closes the quota with the
 // octets relayed both ways. Every record's octets are spent from the sending network's lease first (lease.go).
@@ -27,7 +29,7 @@
 // engine's close. Either socket's end closes the other. The send record then goes to the send log, holding
 // smtp-3's fields alone: the MX's name and never its IP, and no ciphertext, record length or SHTS (D-SMTP-10).
 //
-// Safe for concurrent use: its methods run from its two goroutines, its watcher and the RPC handlers.
+// Safe for concurrent use: its methods run from its two goroutines, its watcher and its part's check.
 
 package smtpedgeservice
 
@@ -56,9 +58,18 @@ type smtpEdgeConnection struct {
 	startTime   time.Time
 	// closed once the connection ended
 	done chan struct{}
+	// ends with the connection: what a part's waits and check run under
+	ctx    context.Context
+	cancel context.CancelFunc
+	// the part being read (proof_stream.go); relayClient's goroutine alone uses it
+	intake *smtpPartIntake
+	// a part's check and its timer, begun by relayClient's goroutine alone
+	checking sync.WaitGroup
 
 	// held across a session call that can clear records and the write of what it cleared
 	mxWriteLock sync.Mutex
+	// one whole record at a time to the sidecar: the MX's and the parts' answers
+	sidecarWriteLock sync.Mutex
 
 	stateLock      sync.Mutex
 	ended          bool
@@ -70,15 +81,20 @@ type smtpEdgeConnection struct {
 	heldByteCount  int
 	byteCount      uint64
 	partCount      int
-	mailDebited    bool
-	tlsVersion     uint16
+	// a part is being read or checked, so no other may begin
+	partBusy    bool
+	mailDebited bool
+	tlsVersion  uint16
 	// closed and replaced when the held octets fall, or at the end
 	heldChanged chan struct{}
 }
 
 func newSmtpEdgeConnection(service *SmtpEdgeService, stream *smtpPreambleStream, sidecarConn io.ReadWriteCloser, outcome *smtpPreambleOutcome, lease *smtpEdgeLease) *smtpEdgeConnection {
 	now := service.clock.Now()
+	ctx, cancel := context.WithCancel(service.ctx)
 	return &smtpEdgeConnection{
+		ctx:            ctx,
+		cancel:         cancel,
 		service:        service,
 		stream:         stream,
 		sidecarConn:    sidecarConn,
@@ -110,12 +126,24 @@ func (self *smtpEdgeConnection) run() {
 	self.relayClient()
 	<-relayed
 	<-watched
+	// the connection has ended, which ends what still runs for a part
+	self.dropPart()
+	self.checking.Wait()
 	self.finish()
 }
 
 // Ends the connection with result, once: both sockets close, so both goroutines stop. A clean end closes the
 // sidecar's stream with a FIN after every relayed byte, any other resets it.
 func (self *smtpEdgeConnection) end(result string) {
+	self.endStream(result, result == smtpConnectionResultSent || result == smtpConnectionResultRefused)
+}
+
+// end after an answer the sidecar has yet to read: the stream closes with a FIN behind it, whatever the result.
+func (self *smtpEdgeConnection) endAnswered(result string) {
+	self.endStream(result, true)
+}
+
+func (self *smtpEdgeConnection) endStream(result string, clean bool) {
 	first := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -135,26 +163,34 @@ func (self *smtpEdgeConnection) end(result string) {
 		return
 	}
 	close(self.done)
+	self.cancel()
 	self.mx.conn.Close()
-	switch result {
-	case smtpConnectionResultSent, smtpConnectionResultRefused:
+	if aborter, ok := self.sidecarConn.(interface{ Abort() error }); ok && !clean {
+		aborter.Abort()
+	} else {
 		self.sidecarConn.Close()
-	default:
-		if aborter, ok := self.sidecarConn.(interface{ Abort() error }); ok {
-			aborter.Abort()
-		} else {
-			self.sidecarConn.Close()
-		}
 	}
 }
 
-// Ends on a session's error: ErrSmtpRecordCut is §14.7's cut, anything else ends uncounted.
-func (self *smtpEdgeConnection) endSession(err error) {
+// How an error of the session ends a connection: ErrSmtpRecordCut is §14.7's cut, anything else ends uncounted.
+func smtpConnectionEndOf(err error) string {
 	if errors.Is(err, sidecar.ErrSmtpRecordCut) {
-		self.end(smtpConnectionResultCut)
-		return
+		return smtpConnectionResultCut
 	}
-	self.end(smtpConnectionResultEnded)
+	return smtpConnectionResultEnded
+}
+
+// Ends on a session's error.
+func (self *smtpEdgeConnection) endSession(err error) {
+	self.end(smtpConnectionEndOf(err))
+}
+
+// The session cut the connection, whatever ends it first: a sender that leaves as its false part is found out has
+// still sent one.
+func (self *smtpEdgeConnection) markCut() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.cut = true
 }
 
 // Whether the connection ended.
@@ -171,6 +207,14 @@ func (self *smtpEdgeConnection) touch(server bool, byteCount int) {
 	self.lastRecordTime = self.service.clock.Now()
 	self.lastServer = server
 	self.byteCount += uint64(byteCount)
+}
+
+// A proof record's arrival, which restarts the client's idle limit. Its octets are no relayed ones (proof_stream.go).
+func (self *smtpEdgeConnection) touchProof() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.lastRecordTime = self.service.clock.Now()
+	self.lastServer = false
 }
 
 // When the connection's limits end it: the idle limit after its last record or its lifetime, the earlier.
@@ -304,6 +348,11 @@ func (self *smtpEdgeConnection) relayClient() {
 			return
 		}
 		record, err := splitter.next()
+		if errors.Is(err, io.EOF) && self.intake != nil {
+			// the rest of a part that will never come
+			self.end(smtpConnectionResultEnded)
+			return
+		}
 		if errors.Is(err, io.EOF) {
 			// the sidecar closed its half at a record boundary, after QUIT as a rule: the MX's close ends the
 			// connection, or a limit does, and the MX hears the same half-close where its socket can say it
@@ -316,6 +365,13 @@ func (self *smtpEdgeConnection) relayClient() {
 			// the sidecar broke its stream inside a record: nothing it sent is half-forwarded
 			self.end(smtpConnectionResultEnded)
 			return
+		}
+		if sidecar.IsSmtpProofRecord(record) {
+			self.touchProof()
+			if !self.takeProofRecord(record) {
+				return
+			}
+			continue
 		}
 		self.touch(false, len(record))
 		if !self.service.leases.spend(self.lease, len(record)) {
@@ -367,6 +423,11 @@ func (self *smtpEdgeConnection) relayServer() {
 			}
 			return
 		}
+		if sidecar.IsSmtpProofRecord(record) {
+			// an MX writes TLS alone: this would pass for the edge's own answer
+			self.end(smtpConnectionResultEnded)
+			return
+		}
 		self.touch(true, len(record))
 		if !self.service.leases.spend(self.lease, len(record)) {
 			self.end(smtpConnectionResultQuota)
@@ -385,76 +446,11 @@ func (self *smtpEdgeConnection) relayServer() {
 			self.endSession(err)
 			return
 		}
-		if _, err := self.sidecarConn.Write(record); err != nil {
+		if err := self.writeSidecar(record); err != nil {
 			self.end(smtpConnectionResultEnded)
 			return
 		}
 	}
-}
-
-// Checks a part and writes what it clears (proof_rpc.go). Any error ends the connection; ErrSmtpRecordCut is a
-// cut.
-func (self *smtpEdgeConnection) verifyPart(ctx context.Context, part *sidecar.SmtpProofPart) error {
-	start := self.service.clock.Now()
-	mailNow, err := func() (bool, error) {
-		self.mxWriteLock.Lock()
-		defer self.mxWriteLock.Unlock()
-		if self.isEnded() {
-			return false, errSmtpConnectionEnded
-		}
-		cleared, err := self.session.VerifyPart(ctx, part)
-		if err != nil {
-			return false, err
-		}
-		return self.writeMxWithLock(cleared)
-	}()
-	elapsed := self.service.clock.Now().Sub(start)
-	self.service.metrics.verifySeconds.Observe(elapsed.Seconds())
-	if err != nil {
-		if !errors.Is(err, errSmtpConnectionEnded) {
-			self.endSession(err)
-		}
-		return err
-	}
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		self.partCount += 1
-		// DATA's connection lives DataConnectionTimeout (§14.4, D-SMTP-20)
-		if sidecar.SmtpMode(part.Mode) == sidecar.SmtpModeData {
-			self.dataMode = true
-		}
-	}()
-	if mailNow {
-		self.debitMail()
-	}
-	return nil
-}
-
-// Hands the session TLS 1.3's disclosed SHTS (E2) and writes what it clears. Any error ends the connection.
-func (self *smtpEdgeConnection) discloseShts(shts []byte) error {
-	mailNow, err := func() (bool, error) {
-		self.mxWriteLock.Lock()
-		defer self.mxWriteLock.Unlock()
-		if self.isEnded() {
-			return false, errSmtpConnectionEnded
-		}
-		cleared, err := self.session.DiscloseShts(shts)
-		if err != nil {
-			return false, err
-		}
-		return self.writeMxWithLock(cleared)
-	}()
-	if err != nil {
-		if !errors.Is(err, errSmtpConnectionEnded) {
-			self.endSession(err)
-		}
-		return err
-	}
-	if mailNow {
-		self.debitMail()
-	}
-	return nil
 }
 
 // Settles an ended connection: the quota closed with its octets, the lease given back, its send record to the

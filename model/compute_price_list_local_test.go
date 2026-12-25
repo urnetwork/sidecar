@@ -37,8 +37,8 @@ func TestComputePriceListIncludesTheCatalogAndPackageLimits(t *testing.T) {
 	}
 }
 
-// Source builds have an empty manifest. At release every listed context
-// must match a package that the native engine actually loads.
+// Every listed context must match a package that the native engine actually
+// loads, and every package that ships must be listed.
 func TestComputePriceListMatchesPinnedLocalPackages(t *testing.T) {
 	manifest, err := sidecar.InferReleaseManifest(sidecar.DefaultInferSettings())
 	if err != nil {
@@ -49,12 +49,19 @@ func TestComputePriceListMatchesPinnedLocalPackages(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(manifest.Models) == 0 {
-		return
+		t.Fatal("the release pins no local model, and the price list names some")
 	}
+	listed := map[string]bool{}
 	for _, entry := range release.Packages {
+		listed[entry.Model] = true
 		pinned := manifest.Model(entry.Model)
 		if pinned == nil || pinned.ContextWindow != entry.ContextWindow {
 			t.Errorf("update the price list release data for %s", entry.Model)
+		}
+	}
+	for _, pinned := range manifest.Models {
+		if !listed[pinned.Model] {
+			t.Errorf("the price list does not name %s", pinned.Model)
 		}
 	}
 }

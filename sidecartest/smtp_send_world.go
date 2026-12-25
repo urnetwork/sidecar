@@ -116,7 +116,7 @@ type SmtpSendWorld struct {
 type SmtpSendHost struct {
 	SidecarId sidecar.Id
 	key       *bridge.SigningSeamKey
-	// Nil on a phone.
+	// Nil on a phone, and for a prover of the test's own (AddProverHost).
 	Prover     *FakeSmtpProver
 	ProverHost *sidecar.SmtpProverHost
 	Sender     *sidecar.SmtpSender
@@ -388,6 +388,25 @@ func (self *SmtpSendWorld) ReachNotes() []*sidecar.RecordReachNote {
 // logger. hold may be nil.
 func (self *SmtpSendWorld) AddHost(proverSettings *FakeSmtpProverSettings, hold *sidecar.SmtpStatusHold, log sidecar.Logger) *SmtpSendHost {
 	self.t.Helper()
+	if proverSettings == nil {
+		return self.AddProverHost(nil, hold, log)
+	}
+	if proverSettings.Measure == nil {
+		proverSettings.Measure = &sidecar.SmtpProverMeasure{
+			DataProofBytes: proverSettings.DataProofByteCount, DataBytesPerSecond: 512, MeasureTime: self.Clock.Now(), UnitTime: 5 * time.Second,
+			HeadByteCount: 831, HeaderRecordByteCount: 1199, EnvelopeGroupCount: 13,
+		}
+	}
+	prover := NewFakeSmtpProver(proverSettings)
+	host := self.AddProverHost(prover, hold, log)
+	host.Prover = prover
+	return host
+}
+
+// A device of the member whose prover is the test's own, such as smtpproof's: AddHost's in all else. prover nil is a
+// phone's, which only queues.
+func (self *SmtpSendWorld) AddProverHost(prover sidecar.SmtpProver, hold *sidecar.SmtpStatusHold, log sidecar.Logger) *SmtpSendHost {
+	self.t.Helper()
 	seed := make([]byte, bridge.SigningSeedByteCount)
 	if _, err := rand.Read(seed); err != nil {
 		self.t.Fatal(err)
@@ -434,16 +453,9 @@ func (self *SmtpSendWorld) AddHost(proverSettings *FakeSmtpProverSettings, hold 
 		Clock:    self.Clock,
 		Log:      log,
 	}
-	if proverSettings != nil {
-		if proverSettings.Measure == nil {
-			proverSettings.Measure = &sidecar.SmtpProverMeasure{
-				DataProofBytes: proverSettings.DataProofByteCount, DataBytesPerSecond: 512, MeasureTime: self.Clock.Now(), UnitTime: 5 * time.Second,
-				HeadByteCount: 831, HeaderRecordByteCount: 1199, EnvelopeGroupCount: 13,
-			}
-		}
-		host.Prover = NewFakeSmtpProver(proverSettings)
+	if prover != nil {
 		proverHost, err := sidecar.NewSmtpProverHost(&sidecar.SmtpProverHostArgs{
-			Prover: host.Prover, Mailbox: self.Mailbox, SidecarId: host.SidecarId, MailEnabled: func() bool { return true },
+			Prover: prover, Mailbox: self.Mailbox, SidecarId: host.SidecarId, MailEnabled: func() bool { return true },
 			Settings: self.Settings, Clock: self.Clock, Log: log,
 		})
 		if err != nil {
@@ -453,7 +465,7 @@ func (self *SmtpSendWorld) AddHost(proverSettings *FakeSmtpProverSettings, hold 
 			self.t.Fatal(err)
 		}
 		host.ProverHost = proverHost
-		args.Prover = host.Prover
+		args.Prover = prover
 		args.Measure = proverHost.Measure
 		args.ReadyKeySets = proverHost.ReadyKeySets
 		args.SendHold = proverHost.HoldForSend
@@ -463,7 +475,7 @@ func (self *SmtpSendWorld) AddHost(proverSettings *FakeSmtpProverSettings, hold 
 		self.t.Fatal(err)
 	}
 	host.Sender = sender
-	if proverSettings != nil {
+	if prover != nil {
 		host.Runner, err = sidecar.NewSmtpOutboxRunner(&sidecar.SmtpOutboxRunnerArgs{
 			Sender: sender, Mailbox: self.Mailbox, SidecarId: host.SidecarId, MemberDeviceKey: self.MemberDeviceKey,
 			Consented: func() bool { return true }, Hold: hold, OwnCap: host.ProverHost.Cap, Settings: self.Settings,

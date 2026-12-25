@@ -121,7 +121,7 @@ func (self *keychainWrap) isUnder(unlock *unlockWrap) bool {
 	return slices.ContainsFunc(self.roots, func(root keychainRoot) bool { return unlock.holds(root.unlockGeneration) })
 }
 
-// KeptDevices of this Sidecar's network, for a status and before the act. Once the start over stands, only those that
+// The kept devices of this Sidecar's network, for a status and before the act. Once the start over stands, only those that
 // don't go with the new device's admission.
 func (self *Sidecar) KeptDevices() []SidecarKeptDevice {
 	networkId := self.enrolledNetworkId()

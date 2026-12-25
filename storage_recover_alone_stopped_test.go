@@ -6,8 +6,10 @@ package sidecar
 // that it did. The room that a restore needs. Synthetic values only.
 
 import (
+	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -130,16 +132,72 @@ func TestStorageRestoreAloneGivesUpWhatStopped(t *testing.T) {
 	}
 }
 
-// Nothing goes from a store that isn't a stopped restore of this device: one with objects and no mark, one that is restored,
-// and one with another device's mark.
+// The person signed out while it was stopped and in again, so its mark names the device this one was before: what stopped is
+// shown and given up all the same.
+func TestStorageRestoreAloneGivesUpAfterANewSignIn(t *testing.T) {
+	test := newStorageStoppedTest(t)
+	run := test.run()
+	test.leave(test.record(StorageRecoveryRestoring, NewId()), map[string]string{"seg/restored": "restored"})
+	standing, err := run.Standing(t.Context())
+	if err != nil || standing.Phase != StorageRestoreAloneStopped || standing.Unfinished == nil || standing.Unfinished.WrittenByteCount <= 0 {
+		t.Fatalf("where it stands: %+v, %v", standing, err)
+	}
+	if err := run.GiveUp(t.Context(), SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	if objectCount, marked := test.left(); objectCount != 0 || marked || test.component.Service() == nil {
+		t.Fatalf("%d objects are left, the mark %t", objectCount, marked)
+	}
+}
+
+// A give-up that is cut leaves a stopped restore with less in it, which the next one finishes.
+func TestStorageRestoreAloneGiveUpCutInTheMiddle(t *testing.T) {
+	const objectCount, cutCount = 9, 4
+	test := newStorageStoppedTest(t)
+	bodies := map[string]string{}
+	for range objectCount {
+		bodies["seg/"+NewId().String()] = "restored"
+	}
+	test.leave(test.record(StorageRecoveryRestoring, test.thisId), bodies)
+	ctx, cut := context.WithCancel(t.Context())
+	defer cut()
+	removedCount := 0
+	ctx = context.WithValue(ctx, workProgressKey{}, func() {
+		if removedCount += 1; removedCount == cutCount {
+			cut()
+		}
+	})
+	err := test.component.restoreAlone(t.Context(), testNetworkId, func(backend *StorageBackend) error {
+		record, err := readStorageRecovery(t.Context(), backend, testNetworkId)
+		if err != nil {
+			return err
+		}
+		return removeStoppedRestore(ctx, backend, record)
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("the cut give-up: %v", err)
+	}
+	if leftCount, marked := test.left(); leftCount != objectCount-cutCount || !marked {
+		t.Fatalf("the cut left %d objects, the mark %t", leftCount, marked)
+	}
+	if test.component.Service() != nil || !test.component.restoreStopped() {
+		t.Fatal("a store with a cut give-up opened")
+	}
+	if err := test.sidecar.StorageRestoreAloneGiveUp(t.Context(), SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	if leftCount, marked := test.left(); leftCount != 0 || marked || test.component.Service() == nil {
+		t.Fatalf("%d objects are left, the mark %t", leftCount, marked)
+	}
+}
+
+// Nothing goes from a store that isn't a stopped restore: one with objects and no mark, one that is restored, and one that
+// another device gave its log.
 func TestStorageRestoreAloneGivesUpNothingElse(t *testing.T) {
 	for name, mark := range map[string]func(test *storageStoppedTest) *StorageRecoveryRecord{
 		"no mark": func(test *storageStoppedTest) *StorageRecoveryRecord { return nil },
 		"restored": func(test *storageStoppedTest) *StorageRecoveryRecord {
 			return test.record(StorageRecoveryRestored, test.thisId)
-		},
-		"another device's mark": func(test *storageStoppedTest) *StorageRecoveryRecord {
-			return test.record(StorageRecoveryRestoring, NewId())
 		},
 		"no device's mark": func(test *storageStoppedTest) *StorageRecoveryRecord {
 			record := test.record(StorageRecoveryRestoring, test.thisId)
@@ -161,6 +219,131 @@ func TestStorageRestoreAloneGivesUpNothingElse(t *testing.T) {
 				t.Errorf("%d objects are left, the mark %t", objectCount, marked)
 			}
 		})
+	}
+}
+
+// The component's run, as a host has it.
+func (self *storageStoppedTest) run() *StorageRestoreAloneRun {
+	self.component.restoreRun = newStorageRestoreAloneRun(self.sidecar)
+	return self.component.restoreRun
+}
+
+const storageRunTestByteCount = 1_000_000
+
+// Stands for an export that was checked whole.
+func (self *StorageRestoreAloneRun) offerForTest() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.offer = &StorageImportOffer{Reader: &StorageExportReader{byteCount: storageRunTestByteCount, manifest: &protocol.EvsStoreManifest{ObjectCount: 1}}}
+	self.state.Export = &StorageRestoreAloneExport{ByteCount: storageRunTestByteCount, Room: &StorageRestoreAloneRoom{NeedByteCount: 1, FreeByteCount: 1 << 40}}
+}
+
+// Begins act with work that lasts until it is ended.
+func (self *StorageRestoreAloneRun) beginForTest(t *testing.T, act StorageRestoreAloneAct) {
+	t.Helper()
+	begun := make(chan struct{})
+	if err := self.begin(act, StorageRestoreAloneRunState{Act: act, Export: self.State().Export}, func(ctx context.Context, running *storageRestoreAloneRunning) error {
+		close(begun)
+		<-ctx.Done()
+		return ctx.Err()
+	}); err != nil {
+		t.Fatal(err)
+	}
+	<-begun
+}
+
+// What runs ends as the store is locked. The checked export stays while the network does, and goes with it.
+func TestStorageRestoreAloneRunEndsAtTheLock(t *testing.T) {
+	test := newStorageStoppedTest(t)
+	run := test.run()
+	for _, networkEnded := range []bool{false, true} {
+		run.offerForTest()
+		run.beginForTest(t, StorageRestoreAloneActRestore)
+		if networkEnded {
+			test.sidecar.stateLock.Lock()
+			test.sidecar.networkId, test.sidecar.identity = nil, nil
+			test.sidecar.stateLock.Unlock()
+		}
+		test.component.Locked()
+		if state := run.State(); state.Act != StorageRestoreAloneActNone || state.Err != nil || (state.Export == nil) != networkEnded {
+			t.Fatalf("after the lock, the network ended %t: %+v", networkEnded, state)
+		}
+	}
+	if err := run.begin(StorageRestoreAloneActRestore, StorageRestoreAloneRunState{}, nil); !errors.Is(err, ErrStorageRestoreAloneNoExport) {
+		t.Fatalf("a restore of an export that went with its network: %v", err)
+	}
+	run.close()
+	if err := run.begin(StorageRestoreAloneActCheck, StorageRestoreAloneRunState{}, nil); !errors.Is(err, ErrSidecarClosed) {
+		t.Fatalf("a check after the close: %v", err)
+	}
+}
+
+// A sign-out that is refused leaves a restore running. One that is agreed to ends it before anything is signed, lets none
+// begin, and reads the storage again, since the restore may have finished just before.
+func TestASignOutEndsARestoreThatRuns(t *testing.T) {
+	test := newStorageStoppedTest(t)
+	run := test.run()
+	held := &SidecarLogoutStorage{State: SidecarLogoutStorageUnknown}
+	setTestLogoutStorage(t, held)
+	run.offerForTest()
+	run.beginForTest(t, StorageRestoreAloneActRestore)
+	if _, _, err := test.sidecar.agreedLogoutStorage(t.Context(), testNetworkId, &SidecarLogoutArgs{}); !errors.Is(err, ErrSidecarLogoutStorageUnknown) {
+		t.Fatalf("a sign-out that nobody agreed to: %v", err)
+	}
+	if run.State().Act != StorageRestoreAloneActRestore {
+		t.Fatal("a refused sign-out ended the restore")
+	}
+	storage, release, err := test.sidecar.agreedLogoutStorage(t.Context(), testNetworkId, testLogoutKeeps)
+	if err != nil || storage.State != SidecarLogoutStorageUnknown || run.State().Act != StorageRestoreAloneActNone {
+		t.Fatalf("an agreed sign-out: %+v, %v, the run %+v", storage, err, run.State())
+	}
+	if err := run.begin(StorageRestoreAloneActRestore, StorageRestoreAloneRunState{}, nil); !errors.Is(err, ErrSidecarClosed) {
+		t.Fatalf("a restore while the sign-out lands: %v", err)
+	}
+	release()
+
+	// the sign-out failed, so the person goes on, and this one finishes before the next is agreed to
+	readCount := 0
+	sidecarLogoutStorage = func(ctx context.Context, sidecar *Sidecar, networkId Id) (*SidecarLogoutStorage, error) {
+		if readCount += 1; readCount == 1 {
+			return held, nil
+		}
+		return &SidecarLogoutStorage{State: SidecarLogoutStorageShared}, nil
+	}
+	run.beginForTest(t, StorageRestoreAloneActRestore)
+	if _, _, err := test.sidecar.agreedLogoutStorage(t.Context(), testNetworkId, testLogoutKeeps); !errors.Is(err, ErrSidecarLogoutStorageShared) || readCount != 2 {
+		t.Fatalf("a sign-out from a restored store: %v after %d readings", err, readCount)
+	}
+	run.beginForTest(t, StorageRestoreAloneActRestore)
+	run.close()
+}
+
+// A checked export stays over a give-up, needs its whole room again, and is no longer refused for what stopped. Nothing is
+// given up while a restore waits for its turn.
+func TestStorageRestoreAloneRunKeepsTheExportOverAGiveUp(t *testing.T) {
+	test := newStorageStoppedTest(t)
+	run := test.run()
+	run.offerForTest()
+	run.beginForTest(t, StorageRestoreAloneActRestore)
+	if err := run.GiveUp(t.Context(), SidecarActConfirmed); !errors.Is(err, ErrStorageRestoreAloneRuns) {
+		t.Fatalf("a give-up beside a restore: %v", err)
+	}
+	run.Cancel()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if err := run.Wait(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("the cancelled restore: %v", err)
+	}
+	test.leave(test.record(StorageRecoveryRestoring, test.thisId), map[string]string{"seg/restored": "restored"})
+	run.stateLock.Lock()
+	run.state.ErrAct, run.state.Err = StorageRestoreAloneActRestore, ErrStorageRecoveryOther
+	run.stateLock.Unlock()
+	if err := run.GiveUp(t.Context(), SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	state := run.State()
+	if state.Err != nil || state.ErrAct != StorageRestoreAloneActNone || state.Export == nil || state.Export.Room.NeedByteCount != storageRunTestByteCount+storageRestoreObjectOverheadByteCount {
+		t.Fatalf("after the give-up: %+v", state)
 	}
 }
 

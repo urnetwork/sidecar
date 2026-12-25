@@ -43,8 +43,7 @@ func TestInferCatalogTeeDaemonForUr(t *testing.T) {
 	offer := func(version int, joined bool) {
 		t.Helper()
 		document := testInferModelsTeePolicyDocument(t, version, joined)
-		signer, namespace := world.signer()
-		if _, err := world.policyStore.Offer(document, testAttestSign(t, signer, namespace, document)); err != nil {
+		if _, err := world.policyStore.Offer(document, testAttestSign(t, world.keys.release, world.verifier.Namespace(), document)); err != nil {
 			t.Fatal(err)
 		}
 	}

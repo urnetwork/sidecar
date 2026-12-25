@@ -75,6 +75,7 @@ func (self *unlockWrap) openKeys(unlockKey []byte) (map[uint64][]byte, error) {
 	return generationUnlockKeys, nil
 }
 
+// Zeroes every unlock key in the map.
 func clearUnlockKeys(generationUnlockKeys map[uint64][]byte) {
 	for _, unlockKey := range generationUnlockKeys {
 		clear(unlockKey)

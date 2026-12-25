@@ -221,7 +221,7 @@ func TestComputePolicyStoreNamesTheLinesItIgnores(t *testing.T) {
 		t.Errorf("no policy: %q", store.IgnoredOptionalLines())
 	}
 	document := testAttestPolicyOptional(t, `{"later_line": {}}`)
-	if _, err := store.Offer(document, testAttestSign(t, world.keys.policy, ComputePolicyNamespace, document)); err != nil {
+	if _, err := store.Offer(document, testAttestSign(t, world.keys.release, ComputePolicyNamespace, document)); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(store.IgnoredOptionalLines(), []string{"later_line"}) || !slices.Contains(warnings.lines, "later_line") {

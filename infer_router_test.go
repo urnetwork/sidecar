@@ -5,6 +5,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -768,6 +769,19 @@ func TestRouterLocalUnavailableSaysWhy(t *testing.T) {
 	_, err = world.router.Infer(context.Background(), testInferRequest("local-gemma-4-e4b-off", ""))
 	if refused := testInferErrorOf(t, err, InferErrorModelRefused); !strings.Contains(refused.Message, "sysctl refused") {
 		t.Errorf("with no capabilities: %+v", refused)
+	}
+	for _, c := range []struct {
+		engine *testInferEngine
+		none   InferLocalNone
+	}{
+		{engine: &testInferEngine{capabilitiesErr: errors.New("sysctl refused")}, none: InferLocalNoneUnread},
+		{engine: &testInferEngine{capabilitiesErr: fmt.Errorf("%w: no Landlock", ErrInferEngineUnconfined)}, none: InferLocalNoneSystem},
+		{engine: &testInferEngine{capabilitiesErr: fmt.Errorf("%w: gone", ErrInferEngineMissing)}, none: InferLocalNoneEngineMissing},
+	} {
+		world.router.setLocalEngine(c.engine)
+		if catalog, _ := world.router.Catalog(context.Background()); catalog.LocalNone() != c.none {
+			t.Errorf("%v is the reason %q", c.engine.capabilitiesErr, catalog.LocalNone())
+		}
 	}
 
 	small := &testInferEngine{

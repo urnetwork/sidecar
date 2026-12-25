@@ -414,7 +414,7 @@ func (self *computeTunnel) providerEvidencePolicy(ctx context.Context, target *s
 	case <-ctx.Done():
 		return nil
 	}
-	if ctx.Err() != nil || policy == nil || policy.Signer().Fingerprint == "" || !policy.Current(self.engine.clock.Now()) {
+	if ctx.Err() != nil || policy == nil || policy.Signer().SignedAt.IsZero() || !policy.Current(self.engine.clock.Now()) {
 		return nil
 	}
 	for _, provider := range policy.Providers {

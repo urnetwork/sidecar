@@ -24,8 +24,9 @@ const (
 	labelLeaf = "urnetwork vole 1 leaf"
 )
 
-// SHA-256 over a label and fields: the label and then each field as an 8-octet little-endian length and its octets, so
-// no two sequences of fields hash the same input. A field may be written in pieces after its length is.
+// SHA-256 over a label and fields: the label and then each field, every one of them the label included as an 8-octet
+// little-endian length and its octets, so no two sequences of fields hash the same input. A field may be written in
+// pieces after its length is.
 type transcript struct {
 	h hash.Hash
 }

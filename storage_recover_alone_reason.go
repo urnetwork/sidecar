@@ -37,11 +37,32 @@ const (
 	StorageRestoreAloneReasonRetry = "retry"
 )
 
+// Why another process's act did nothing, which told only the reason.
+type StorageRestoreAloneRefused struct {
+	Reason string
+}
+
+// Names the reason, which is all that the other process told.
+func (self *StorageRestoreAloneRefused) Error() string {
+	return "storage: a restore did nothing: " + self.Reason
+}
+
+// A StorageRestoreAloneReason as an error, nil for none.
+func storageRestoreAloneRefusedOf(reason string) error {
+	if reason == StorageRestoreAloneReasonNone {
+		return nil
+	}
+	return &StorageRestoreAloneRefused{Reason: reason}
+}
+
 // The StorageRestoreAloneReason of err. Which files were damaged is not said.
 func StorageRestoreAloneReasonOf(err error) string {
+	var refused *StorageRestoreAloneRefused
 	switch {
 	case err == nil:
 		return StorageRestoreAloneReasonNone
+	case errors.As(err, &refused):
+		return refused.Reason
 	case errors.Is(err, ErrStorageRecoverCodeUnknown), errors.Is(err, ErrSidecarRecoveryUnbound), errors.Is(err, ErrSidecarRecoveryOtherCode):
 		return StorageRestoreAloneReasonWordsOther
 	case errors.Is(err, ErrStorageRecoverCodeReplaced):

@@ -1339,6 +1339,7 @@ func (self *harnessAgent) FollowUpAs(ctx context.Context, origin *HarnessOrigin,
 	return self.sendText(ctx, origin, text, false)
 }
 
+// Queues or steers the text; a person's text that finds no run to take it starts one.
 func (self *harnessAgent) sendText(ctx context.Context, origin *HarnessOrigin, text string, steer bool) error {
 	if origin == nil || origin.Kind != HarnessOriginPerson {
 		return self.queueText(ctx, origin, text, steer)
@@ -1403,6 +1404,7 @@ func (self *harnessAgent) queuePersonText(ctx context.Context, origin *HarnessOr
 	return queued, err
 }
 
+// Adds to what steers the current turn or to what follows it.
 func (self *harnessAgent) queueWithLock(item *harnessQueued, steer bool) {
 	if steer {
 		self.steering = append(self.steering, item)
@@ -1583,6 +1585,7 @@ func (self *harnessAgent) abortUntilStopped(ctx context.Context, origin *Harness
 	return self.waitUntilStopped(waitCtx)
 }
 
+// Aborts the agent, and for this package's own agent also waits until it has stopped.
 func harnessAbortUntilStopped(ctx context.Context, agent HarnessAgent, origin *HarnessOrigin) error {
 	if native, ok := agent.(*harnessAgent); ok {
 		return native.abortUntilStopped(ctx, origin)

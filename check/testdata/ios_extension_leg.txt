@@ -121,6 +121,7 @@ config_leaves.go
 config_member_remove.go
 config_names.go
 config_names_none.go
+config_owner.go
 config_presence.go
 config_projection_local_extents.go
 config_projection_values.go
@@ -135,6 +136,7 @@ config_recovery_veto.go
 config_replay.go
 config_replay_indexed.go
 config_retain.go
+config_rights.go
 config_rows_only.go
 config_seal.go
 config_settings.go

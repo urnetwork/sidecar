@@ -152,6 +152,7 @@ type CloudSignInNamed interface {
 	SignsIn() bool
 }
 
+// The context key for the wait on a cloud sign in.
 type cloudSignInWaitKey struct{}
 
 // ctx under which an adapter that waits for its loopback's redirect waits as wait says: under the context it answers,

@@ -56,10 +56,10 @@ type testDisk struct {
 	dieAt             int
 	faultAt           int
 	faultAppliesFirst bool
-	// every sync of a file or a directory fails
-	failsSyncs bool
-	dead       bool
-	trace      []string
+	// which syncs of files and directories fail, one in this many: 1 for all, 0 for none
+	syncFaultInterval int
+	dead              bool
+	trace             []string
 	// how many times each kind of step ran: "sync", "dirsync" and the rest
 	kindCounts map[string]int
 	// the bytes written to files of any kind
@@ -106,7 +106,8 @@ func (self *testDisk) stepWithLock(kind string, name string, change func()) erro
 		}
 		return errMediumFault
 	}
-	if self.failsSyncs && (kind == "sync" || kind == "dirsync") {
+	if isSync := kind == "sync" || kind == "dirsync"; isSync && 0 < self.syncFaultInterval &&
+		(self.kindCounts["sync"]+self.kindCounts["dirsync"])%self.syncFaultInterval == 0 {
 		return errMediumFault
 	}
 	change()

@@ -80,7 +80,7 @@ func newMailRemoteSidecarSender(client *MailClient, filing MailRemoteFiling) (Ma
 	dkim.SetDomainAnswers(&SmtpDkimDomainAnswers{Doh: resolver.Doh, Root: client.networkRow().Root})
 	sender, err := NewSmtpSender(&SmtpSenderArgs{
 		Dialer: NewSidecarSmtpEdgeDialer(sidecar, settings), Prover: prover, Policy: policy, Pins: pins, Dkim: dkim,
-		Mailbox: mailbox, MemberDevice: func(id Id) bool { return id == client.sidecarId },
+		Mailbox: mailbox, SidecarId: client.sidecarId, MemberDevice: func(id Id) bool { return id == client.sidecarId },
 		Measure: host.Measure, ReadyKeySets: host.ReadyKeySets, SendHold: host.HoldForSend,
 		Events: sidecar.emitEvent, ReachGrant: client.smtpReachGrant, Store: store,
 		Reach: func(note *RecordReachNote) error {

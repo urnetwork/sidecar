@@ -527,7 +527,7 @@ func TestStorageRecoverAloneLeavesAStoreInUse(t *testing.T) {
 	}
 }
 
-// A restore cut short serves nobody, is finished by the same device alone, and stands locked then.
+// A restore cut short serves nobody, is finished by the same device, and stands locked for that one then.
 func TestStorageRecoverAloneGoesOnAfterAKill(t *testing.T) {
 	test := newStorageRecoverLockTest(t)
 	args, closeBackend := test.args(t)
@@ -553,17 +553,46 @@ func TestStorageRecoverAloneGoesOnAfterAKill(t *testing.T) {
 		args, closeBackend = test.args(t)
 		args.RecoveryId = recoveryId
 	}
+	if _, err := sidecar.RestoreStorageRecovery(t.Context(), args); err != nil {
+		t.Fatal(err)
+	}
 	other := *args
 	other.Alone = &sidecar.StorageRecoverAlone{SidecarId: sidecar.NewId(), MemberId: args.Alone.MemberId, KeySha256: args.Alone.KeySha256}
 	if _, err := sidecar.RestoreStorageRecovery(t.Context(), &other); !errors.Is(err, sidecar.ErrStorageRecoveryOther) {
-		t.Errorf("another device's go at it: %v", err)
-	}
-	if _, err := sidecar.RestoreStorageRecovery(t.Context(), args); err != nil {
-		t.Fatal(err)
+		t.Errorf("another device's go at the restored store: %v", err)
 	}
 	closeBackend()
 	test.open(t)
 	test.servesAlone(t, "after the finished restore")
+}
+
+// The person signed in anew after the restore stopped, so this device has another id: the same export and words go on with
+// it, and the store is this device's then. Another export doesn't.
+func TestStorageRecoverAloneGoesOnAfterANewSignIn(t *testing.T) {
+	test := newStorageRecoverLockTest(t)
+	args, closeBackend := test.args(t)
+	killed := errors.New("killed")
+	before := *args
+	before.Alone = &sidecar.StorageRecoverAlone{SidecarId: sidecar.NewId(), MemberId: args.Alone.MemberId, KeySha256: args.Alone.KeySha256}
+	before.Barrier = func(barrier sidecar.StorageRecoverBarrier, recoveryId sidecar.Id) error { return killed }
+	if _, err := sidecar.RestoreStorageRecovery(t.Context(), &before); !errors.Is(err, killed) {
+		t.Fatalf("the kill: %v", err)
+	}
+	another := *args
+	another.RecoveryId = sidecar.NewId()
+	if _, err := sidecar.RestoreStorageRecovery(t.Context(), &another); !errors.Is(err, sidecar.ErrStorageRecoveryOther) {
+		t.Errorf("another recovery's go at it: %v", err)
+	}
+	record, err := sidecar.RestoreStorageRecovery(t.Context(), args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record.Alone.SidecarId != args.Alone.SidecarId || record.Phase != sidecar.StorageRecoveryRestored {
+		t.Fatalf("the record is %+v of %+v", record, record.Alone)
+	}
+	closeBackend()
+	test.open(t)
+	test.servesAlone(t, "after the restore that a new sign-in finished")
 }
 
 // The list is held to the manifest on each reading: one that lost a line after the whole check restores no store.

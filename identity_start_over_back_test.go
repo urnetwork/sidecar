@@ -12,6 +12,8 @@ import (
 	"crypto/rand"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -885,6 +887,112 @@ func TestAStartOverThatCannotBeTakenBack(t *testing.T) {
 	awaitSidecarStatus(t, world.sidecar, startOverTestWaiting)
 	requireError(t, world.takeBack(t, world.code()), ErrSidecarRestored)
 	world.requireRetained(t)
+}
+
+// The person bought a plan that stores on the service, nothing was moved off this device yet, and then its keys were lost.
+// The new device starts the service's log and lets another one in, which is an admission as any other: the old device's keys,
+// its files and its storage stay all the same, through a restart too, and both are listed. With no storage here they go.
+func TestAnAdmissionOnAHostedPlanLeavesAStorageThatWasNeverMoved(t *testing.T) {
+	for _, stored := range []bool{true, false} {
+		world := newStartedOverTestWorld(t, true)
+		newSidecarId := world.sidecar.Identity().SidecarId
+		storeName := storePlaceName(world.api.networkId, Id{})
+		file := filepath.Join(world.backend.directory, storeTreeName, storeName, "seg", "object")
+		if stored {
+			if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(file, []byte("before the purchase"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := world.sidecar.updateStorageStateRecord(func(state *StorageStateRecord) {
+			state.LastMode = string(StorageModeHosted)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		authority := world.install(t)
+		authority.founderId.Store(&newSidecarId)
+		authority.admit(newSidecarId, 0)
+		world.requireRetained(t)
+		authority.shared.Store(true)
+		authority.admit(newSidecarId, 0)
+		if !stored {
+			awaitSearchState(t, "the old device's files to go", func() bool {
+				return world.instance.currentDocument().retainedNetworkIndex(world.api.networkId) < 0
+			})
+			world.requireRemoved(t)
+			continue
+		}
+		awaitSearchState(t, "the old storage to be told apart", func() bool {
+			record, _ := world.sidecar.networkRecordOf(world.api.networkId)
+			return record.StorePlaceId == newSidecarId
+		})
+		requireKept := func() {
+			t.Helper()
+			world.requireRetained(t)
+			if kept := world.sidecar.KeptDevices(); len(kept) != 1 || kept[0].OldSidecarId != world.oldSidecarId || !kept[0].CodeOpens || !kept[0].PassOpens {
+				t.Fatalf("the devices kept: %+v", kept)
+			}
+			if kept := world.sidecar.KeptStorage(); len(kept) != 1 || kept[0].OldSidecarId != world.oldSidecarId || kept[0].ByteCount != int64(len("before the purchase")) {
+				t.Fatalf("the storage kept: %+v", kept)
+			}
+			if content, err := os.ReadFile(file); err != nil || string(content) != "before the purchase" {
+				t.Fatalf("the old storage holds %q, %v", content, err)
+			}
+		}
+		requireKept()
+		world.restart(t)
+		world.awaitDevice(t, newSidecarId)
+		authority = world.install(t)
+		authority.shared.Store(true)
+		authority.admit(newSidecarId, 0)
+		requireKept()
+	}
+}
+
+// A storage whose directory can't be read isn't one that is not there: an admission takes nothing then. Once it reads, the
+// next wake tells it apart.
+func TestAnAdmissionTakesNothingWhileTheStorageHereDoesNotRead(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every directory")
+	}
+	world := newStartedOverTestWorld(t, true)
+	newSidecarId := world.sidecar.Identity().SidecarId
+	directory := filepath.Join(world.backend.directory, storeTreeName, storePlaceName(world.api.networkId, Id{}))
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(directory, "object"), []byte("before the purchase"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.sidecar.updateStorageStateRecord(func(state *StorageStateRecord) {
+		state.LastMode = string(StorageModeHosted)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(directory, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(directory, 0o700) })
+	if there, err := world.instance.storeIsAt(world.api.networkId, Id{}); there || !errors.Is(err, ErrSidecarStoreFailed) {
+		t.Fatalf("a directory that doesn't read is there: %t, %v", there, err)
+	}
+	authority := world.install(t)
+	authority.admit(newSidecarId, 0)
+	world.sidecar.dropAdmittedStartOver(world.api.networkId)
+	world.requireRetained(t)
+	if record, _ := world.sidecar.networkRecordOf(world.api.networkId); record.StorePlaceId != (Id{}) || !world.instance.keepsForAdmission(world.api.networkId) {
+		t.Fatalf("a place was chosen without reading: %+v", record)
+	}
+	if err := os.Chmod(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	world.sidecar.dropAdmittedStartOver(world.api.networkId)
+	world.requireRetained(t)
+	if record, _ := world.sidecar.networkRecordOf(world.api.networkId); record.StorePlaceId != newSidecarId || world.instance.keepsForAdmission(world.api.networkId) {
+		t.Fatalf("the storage reads again and wasn't told apart: %+v", record)
+	}
 }
 
 // The process stops after each of the act's steps, and the next one finds the new device or the old one, whole. Where the

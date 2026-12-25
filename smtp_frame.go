@@ -11,7 +11,7 @@
 // sidecar's ClientHello follows the result on the same stream. A length over the bound is refused
 // before anything is allocated for it.
 //
-// Off the sidecar_http leg: a page Worker sends no mail (§18.10).
+// Off the sidecar_http leg, whose Worker sends no mail (§18.10).
 
 package sidecar
 

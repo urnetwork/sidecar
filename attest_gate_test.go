@@ -12,8 +12,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"golang.org/x/crypto/ssh"
 )
 
 // A test's world for the gate: the store's world, a store holding version 3, and a gate over it.
@@ -56,27 +54,17 @@ func (self *testAttestGateWorld) reopen(t *testing.T) {
 	self.gate = gate
 }
 
-// The vector at version, signed by the world's policy key, or its staging key in a staging world.
+// The vector at version, signed under the world's namespace.
 func (self *testAttestGateWorld) policy(t *testing.T, version int) ([]byte, []byte) {
 	t.Helper()
 	document := testAttestPolicyVersion(t, version)
-	signer, namespace := self.signer()
-	return document, testAttestSign(t, signer, namespace, document)
-}
-
-// The key and namespace the world's policies and tickets are signed with.
-func (self *testAttestGateWorld) signer() (ssh.Signer, string) {
-	if self.staging {
-		return self.keys.staging, ComputePolicyStagingNamespace
-	}
-	return self.keys.policy, ComputePolicyNamespace
+	return document, testAttestSign(t, self.keys.release, self.verifier.Namespace(), document)
 }
 
 // The batch of a sitting at signedAt naming version.
 func (self *testAttestGateWorld) batch(t *testing.T, signedAt time.Time, version uint64, revocation bool) []*testAttestTicket {
 	t.Helper()
-	signer, namespace := self.signer()
-	return testAttestBatch(t, signer, namespace, signedAt, version, revocation)
+	return testAttestBatch(t, self.keys.release, self.verifier.Namespace(), signedAt, version, revocation)
 }
 
 // Offers ticket at the clock's now, which must keep it.
@@ -112,7 +100,7 @@ func (self *testAttestGateWorld) wantLapsed(t *testing.T, at time.Time, reason C
 	}
 }
 
-// R2-11: the batch issued in full, a revocation at once whose new policy and batch are withheld, the ticket host
+// R2-11: the batch issued in full, a revocation at once whose new policy and batch are withheld, the signer's store
 // deleting the old batch's unreleased tickets. The last ticket released before the revocation is honored until 72
 // hours after its start, and refused at that instant, for every remote operation.
 func TestTicketReleasedHonoredFor72Hours(t *testing.T) {
@@ -157,13 +145,13 @@ func TestTicketUnreleasedRefusedBeforeStart(t *testing.T) {
 	world.wantRemoteWork(t, unreleased.ticket.NotBefore)
 }
 
-// The batch's last ticket is honored a second before the batch's expiry, 14 days after its sitting, and refused at
+// The batch's last ticket is honored a second before the batch's expiry, 35 days after its sitting, and refused at
 // it, for every remote operation.
 func TestTicketLastOfBatchUntilExpires(t *testing.T) {
 	world := newTestAttestGateWorld(t, false)
 	batch := world.batch(t, testAttestSitting, 3, false)
 	last := batch[len(batch)-1]
-	expires := testAttestSitting.Add(14 * 24 * time.Hour)
+	expires := testAttestSitting.Add(35 * 24 * time.Hour)
 	if !last.ticket.NotAfter.Equal(expires) {
 		t.Fatalf("the last ticket ends at %s", last.ticket.NotAfter)
 	}
@@ -363,13 +351,10 @@ func TestRemoteWorkRefreshesAtMostOncePerInterval(t *testing.T) {
 	<-gate.refreshSlot
 }
 
-// On a Sidecar the gate is built with the store, and in a build from this tree, which pins no release key, every
+// On a Sidecar the gate is built with the store, and in a build from this tree, whose embedded policy is empty, every
 // remote operation is refused for want of a policy, no policy is current and no staging banner shows; with no serving
 // path set, the refresh it asks fetches nothing.
-func TestSidecarComputePolicyGateRefusesWithNoRoot(t *testing.T) {
-	if computePolicyReleaseKeys != "" {
-		t.Skip("this build pins a release key")
-	}
+func TestSidecarComputePolicyGateRefusesWithNoPolicy(t *testing.T) {
 	instance, enrollment := newTestEnrolledInstance(t)
 	settings := testSidecarSettings(newTestSidecarPlatform())
 	settings.Attest = DefaultAttestSettings()

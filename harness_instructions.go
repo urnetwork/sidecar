@@ -75,6 +75,7 @@ func (self *Sidecar) harnessStartInstructions(ctx context.Context) (*HarnessInst
 	return self.harnessInstructions(ctx, true)
 }
 
+// Reads the member's instructions, from a held copy when orHeld allows it and the store doesn't answer.
 func (self *Sidecar) harnessInstructions(ctx context.Context, orHeld bool) (*HarnessInstructions, error) {
 	store, err := self.MemberHarnessConfig()
 	if err != nil {

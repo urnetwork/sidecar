@@ -592,6 +592,7 @@ func (self *MailRepos) keepAdmin(repoId Id) error {
 	return nil
 }
 
+// Records that this device was or is an admin of the mail repo.
 func (self *MailRepos) noteAdmin(repoId Id) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

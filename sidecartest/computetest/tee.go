@@ -34,9 +34,9 @@
 // encoder the vendored libraries ship for use writes.
 //
 // The test-root seam (ATTEST C§5.3): ATTEST's verifier reads every root from the newest verified policy, so evidence
-// here passes only under a policy whose roots line pins FakeTeeRoots, and only FakeComputePolicy's test release key,
-// which only the sidecar_testhooks build pins (sidecar.NewComputePolicyVerifierForTest), signs one a device takes. A
-// production build pins the release key alone (attest_policy_root.go) and refuses every quote here.
+// here passes only under a policy whose roots line pins FakeTeeRoots, and only FakeComputePolicy's test release keys,
+// which only the sidecar_testhooks build pins (sidecar.NewComputePolicyVerifierForTest), sign one a device takes. A
+// production build pins the release's keys alone (attest_policy_root.go) and refuses every quote here.
 //
 // The fixture generator and FakeEnclaveProvider, which uses it for its VMs' evidence, build on the native test legs.
 //

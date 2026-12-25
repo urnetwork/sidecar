@@ -25,9 +25,9 @@ type AttestSettings struct {
 	// none: some thirty times what the launch's providers, profiles and §2.8's disclosure texts in a few locales take.
 	// A larger one is refused before it is decoded. Non-positive refuses every policy.
 	PolicyMaxByteCount int
-	// The largest detached signature, <version>.json.sig, a parse reads, in bytes: 16 KiB, a reading: an armored
-	// SSHSIG carrying an OpenSSH certificate of a 4096-bit RSA key takes under 4 KiB. Non-positive refuses every
-	// signature.
+	// The largest detached signature, <version>.json.sig, a parse reads, in bytes: 16 KiB, a reading: an
+	// ML-DSA-87 signature in base64 is 6 KiB, and a sitting's statement lists some fifteen documents in 1 KiB more.
+	// Non-positive refuses every signature.
 	SignatureMaxByteCount int
 	// The deepest the policy's JSON nests, objects and arrays counted alike: 32, a reading, three times the deepest
 	// line §5.4 gives, so the search and services lines, which their owners decode, have room. Deeper is refused.
@@ -46,28 +46,33 @@ type AttestSettings struct {
 	// to 0 and no higher. A longer grace is refused, so no policy carries an old acknowledgment further than §2.8
 	// lets it.
 	DisclosureGraceMaxDays int
-	// The longest an OpenSSH certificate of the compute-policy key or the staging key may be valid, from its
-	// valid_after to its valid_before: a year, 366 days so a leap year's fits, as §5.4 has the release key certify
-	// the key "for a year". A certificate valid longer, or forever, is refused. Non-positive refuses every one.
-	CertificateMaxValidity time.Duration
-	// The fewest bits an RSA key that signs a policy may have: 3072, a reading, NIST's floor past 2030 for keys that
-	// last a year; Ed25519 and ECDSA keys, a hardware token's usual kinds, are not counted in bits. A smaller RSA key
-	// is refused.
-	RsaMinBitCount int
+	// How long a signature is good from its signing: a year, 366 days so a leap year's fits, which D-ATTEST-9 sets so
+	// that none is good forever. An older one is refused, whatever it signs. Non-positive refuses every one.
+	SignatureMaxAge time.Duration
+	// How far a signature's time may be ahead of the device's clock: a day, a reading, for a device whose clock is
+	// behind. Past it the clock is wrong, and a policy's dates mean nothing under it.
+	SignatureClockAllowance time.Duration
+	// The longest a policy may run from its signing to its not_after: 90 days, §5.4's, which the pipeline holds every
+	// policy to and a device checks again. Non-positive refuses every policy.
+	PolicyMaxLifetime time.Duration
 	// The largest state file the store reads back, in bytes: 4 MiB, room for a policy of PolicyMaxByteCount and its
 	// signature as base64 with what the store keeps beside them. A larger one is dropped as unreadable.
 	StateMaxByteCount int
 
 	// §5.4's freshness tickets (ATTEST-M12-01). The largest ticket file, <day>.bin, a parse reads, in bytes: 16 KiB,
-	// a reading: a ticket is under 100 bytes beside its armored signature, which SignatureMaxByteCount bounds.
+	// a reading: a ticket is under 100 bytes beside its signature, some 7 KiB, which SignatureMaxByteCount bounds.
 	// Non-positive refuses every ticket.
 	TicketMaxByteCount int
 	// The longest window a ticket may carry, not_before to not_after: 72 hours, §5.4's, which a device enforces
 	// whatever a signed ticket claims. Shorter refuses more; non-positive refuses every ticket.
 	TicketMaxWindow time.Duration
-	// The longest a batch may run from its sitting to its expiry: 14 days, §5.4's, which bounds how long a withheld
-	// revocation lasts if the ticket host is taken too (IC-9). Non-positive refuses every ticket.
+	// The longest a batch the owner signed may run from its sitting to its expiry: 35 days, so they sign about once a
+	// month (owner decision 1216), which bounds how long a withheld revocation lasts if whoever withholds it also holds
+	// the release Mac's unreleased tickets (IC-9). Non-positive refuses every ticket of theirs.
 	TicketBatchMaxLifetime time.Duration
+	// The same for a batch the build machine signed: 72 hours, one ticket's window, so none it signed is held in
+	// advance (owner decision 1217). Non-positive refuses every ticket of its.
+	BuilderTicketBatchMaxLifetime time.Duration
 	// How far ahead of its not_before a ticket may arrive before the gate raises an alarm: an hour, §5.4's, past which
 	// only a leak from the ticket host or a wrong clock explains it. An early ticket is refused whatever this is.
 	TicketEarlyAlarm time.Duration
@@ -75,8 +80,10 @@ type AttestSettings struct {
 	// days, §5.4's (D-ATTEST-8). Production builds do not read it.
 	StagingPolicyLifetime time.Duration
 	// The serving paths policies and tickets are fetched from, each <base>/<version>.json, its .sig and
-	// <base>/tickets/<day>.bin (QD-1379): ur.io's, https://ur.io/compute/policy/v1 (§5.4's Distribution), and any
-	// mirror after it. The signature is what is trusted, so a mirror widens nothing. Empty fetches nothing.
+	// <base>/tickets/<day>.bin (QD-1379): https://apt.ur.io/compute/policy/v1 (§5.4's Distribution), the bucket that
+	// factury/release's compute-policy publishes to beside the package repository, or staging's path there in a staging
+	// build, and any mirror after it. The signature is what is trusted, so a mirror widens nothing. Empty fetches
+	// nothing.
 	FetchBaseUrls []string
 	// The longest one fetch of one file takes: 30 s, a reading, room for a policy of PolicyMaxByteCount on a slow link.
 	// Non-positive leaves a fetch to its caller's context alone.
@@ -263,19 +270,22 @@ func DefaultAttestSettings() *AttestSettings {
 		PolicyMaxStringByteCount: 8 * 1024,
 		PolicyMaxIdByteCount:     256,
 		DisclosureGraceMaxDays:   14,
-		CertificateMaxValidity:   366 * 24 * time.Hour,
-		RsaMinBitCount:           3072,
+		SignatureMaxAge:          366 * 24 * time.Hour,
+		SignatureClockAllowance:  24 * time.Hour,
+		PolicyMaxLifetime:        90 * 24 * time.Hour,
 		StateMaxByteCount:        4 * 1024 * 1024,
 		TicketMaxByteCount:       16 * 1024,
 		TicketMaxWindow:          72 * time.Hour,
-		TicketBatchMaxLifetime:   14 * 24 * time.Hour,
+		TicketBatchMaxLifetime:   35 * 24 * time.Hour,
 		TicketEarlyAlarm:         time.Hour,
 		StagingPolicyLifetime:    7 * 24 * time.Hour,
-		FetchBaseUrls:            []string{"https://ur.io/compute/policy/v1"},
+		FetchBaseUrls:            []string{computePolicyBuildServingUrl},
 		FetchTimeout:             30 * time.Second,
 		FetchMinInterval:         time.Minute,
 		FetchInterval:            6 * time.Hour,
 		FetchMaxPolicySteps:      16,
+
+		BuilderTicketBatchMaxLifetime: 72 * time.Hour,
 
 		PolicyMaxHostByteCount:      253,
 		PolicyMaxHostLabelByteCount: 63,

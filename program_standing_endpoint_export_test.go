@@ -76,7 +76,7 @@ func standingHostFromIdentity(t *testing.T, instance *SidecarInstance, identity 
 		Store: storeOf(t, instance, network, computePolicyStoreClass), Settings: DefaultAttestSettings(),
 		Verifier: authority.verifier(false), Clock: clock,
 		releaseGiven: true, releaseDocument: document,
-		releaseSignature: testAttestSign(t, authority.policy, ComputePolicyNamespace, document),
+		releaseSignature: testAttestSign(t, authority.release, ComputePolicyNamespace, document),
 	})
 	if err != nil || policy.Newest() == nil || !policy.Newest().Current(clock.Now()) {
 		t.Fatalf("synthetic policy verification: %v", err)

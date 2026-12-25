@@ -24,6 +24,7 @@ func testCapture(t *testing.T, leg *testTlsLeg, mxSettings *testMxSettings, sett
 	t.Helper()
 	send := testRunSend(t, leg, mxSettings, settings, job)
 	testExpectOneTransaction(t, leg, send, job)
+	testRegisterHashOpenings(t, send.backend.statements, send.backend.proved)
 	return &testCapturedParts{leg: leg, statements: send.backend.statements, witnesses: send.backend.proved}
 }
 
@@ -126,13 +127,14 @@ func testServerContent(statement *partStatement, content string) []byte {
 	return plaintext
 }
 
-// Requires exactly one failing check, the named one.
+// Requires exactly one failing check, the named one, and the F2 circuit to refuse too.
 func testExpectOnly(t *testing.T, name string, statement *partStatement, witness *partWitness, check relationCheck) {
 	t.Helper()
 	failures := relationCheckPart(statement, witness)
 	if len(failures) != 1 || failures[0].check != check {
 		t.Errorf("%s: want only %s to refuse, got %v", name, check, failures)
 	}
+	testF2CircuitAgrees(t, name, statement, witness)
 }
 
 func testBdatCapture(t *testing.T, leg *testTlsLeg) *testCapturedParts {
@@ -587,6 +589,7 @@ func TestZ7SkipsATicket(t *testing.T) {
 		if failures := relationCheckPart(statement, witness); len(failures) != 0 {
 			t.Errorf("%s: %v", leg.name, failures)
 		}
+		testF2CircuitAgrees(t, leg.name+": a late ticket", statement, witness)
 	}
 }
 

@@ -338,7 +338,7 @@ func TestMailFormatLabelTableIsTheCodes(t *testing.T) {
 		}
 		tabled = append(tabled, strings.Trim(name, "`"))
 	}
-	coded := []string{MailLabelSent, MailLabelSpam, MailLabelNotSpam, MailLabelArchive}
+	coded := []string{MailLabelSent, MailLabelSpam, MailLabelNotSpam, MailLabelArchive, MailLabelRuleUnopened}
 	if !slices.Equal(tabled, coded) {
 		t.Errorf("MAIL-FORMAT.md's label table names %v, and the code %v", tabled, coded)
 	}

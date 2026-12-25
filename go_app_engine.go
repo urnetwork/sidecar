@@ -39,19 +39,33 @@ type GoAppEngineRun struct {
 	Sha256 string
 	// the program's arguments, its name first. It gets no environment
 	Args []string
-	// each import module the app offers with its functions. A file that names another isn't started
-	Modules            map[string][]string
+	// the import modules that the app offers, as "ur.evs", each with its one function, open. A file that names another
+	// isn't started
+	Areas []string
+	// the app's end of the pipe to the file; nil without Areas
+	Pipe               GoAppPipe
 	MaxMemoryByteCount int64
 	MaxFileByteCount   int64
-	// the modules that the file imports, before its first instruction
-	Started func(modules []string)
+	// the areas that the file imports, before its first instruction
+	Started func(areas []string)
 	// what it printed, and how much more it printed than the engine passes on
 	Output func(isErr bool, content []byte, droppedByteCount int64)
 	// once, from any goroutine: this device interprets the file, and that has made the person wait. An engine that compiles
 	// never calls it. nil where nobody asks
 	Slow func()
-	// a call; answer is called once, later, from any goroutine
-	Call func(module string, name string, request []byte, answer func(code int32, response []byte))
+}
+
+// The app's end of the pipe between a file and its app (§58.5; its format is ur/wire's). An engine passes frames on and
+// changes none. None of the functions waits, since the first two hold the file's one thread, and none is called once
+// RunGoApp has returned.
+type GoAppPipe interface {
+	// Once, before the file's first instruction. send takes whole frames to the file, in the order of its calls and from any
+	// goroutine; frames is not its own once it returned. After the file has ended it does nothing.
+	Attach(send func(frames []byte))
+	// The file opened a stream of an area, before it writes to it.
+	Open(area string, stream uint32)
+	// Whole frames from the file. They are the receiver's own.
+	Write(frames []byte)
 }
 
 type GoAppEnd struct {

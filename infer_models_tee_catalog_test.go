@@ -101,8 +101,7 @@ func TestInferModelsTeeRowsFollowTheSignedPolicyAndCatalog(t *testing.T) {
 	offer := func(version int, chutes bool) *ComputePolicy {
 		t.Helper()
 		document := testInferModelsTeePolicyDocument(t, version, chutes)
-		signer, namespace := world.signer()
-		policy, err := world.policyStore.Offer(document, testAttestSign(t, signer, namespace, document))
+		policy, err := world.policyStore.Offer(document, testAttestSign(t, world.keys.release, world.verifier.Namespace(), document))
 		if err != nil {
 			t.Fatal(err)
 		}

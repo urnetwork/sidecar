@@ -78,6 +78,7 @@ func (self *Sidecar) readVaultBeforeRevoke(ctx context.Context) bool {
 	}
 }
 
+// How long a read of the vault may take, taking the default settings on first use.
 func (self *Sidecar) vaultReadTimeout() time.Duration {
 	self.revokePlans.stateLock.Lock()
 	defer self.revokePlans.stateLock.Unlock()

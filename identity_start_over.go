@@ -192,11 +192,15 @@ func (self *Sidecar) persistFirstEnrollment(ctx context.Context, enrollment *sid
 }
 
 // Removes what the network's start overs kept that goes with an admission, once the installed state names this device
-// admitted.
+// admitted. A storage that this device doesn't go on in is told apart first, and then stays with its keys.
 func (self *Sidecar) dropAdmittedStartOver(networkId Id) {
 	identity := self.currentIdentity()
 	if !self.instance.keepsForAdmission(networkId) || identity == nil || identity.NetworkId != networkId ||
 		!self.letInBy(self.authority()) {
+		return
+	}
+	if err := self.keepOldStorageApart(networkId); err != nil {
+		self.log.Warningf("[identity]retained network files stay until it is known whose the storage here is: %s", err)
 		return
 	}
 	if err := self.instance.removeRetainedStartOvers(networkId, identity.SidecarId); err != nil {

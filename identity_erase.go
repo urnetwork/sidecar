@@ -49,6 +49,8 @@ type sidecarEraseBackend interface {
 	eraseNetworkStores(networkId Id, inUse []Id) error
 	// the one at placeId's place (storePlaceName), and nil where there is none
 	eraseNetworkStoreAt(networkId Id, placeId Id) error
+	// whether the one at placeId's place holds a byte, and an error where that can't be read
+	hasNetworkStoreAt(networkId Id, placeId Id) (bool, error)
 	// what the files of its stores take, those that can't be read left out
 	networkStoresByteCount(networkId Id, inUse []Id) int64
 	networkStoreByteCountAt(networkId Id, placeId Id) int64
@@ -271,12 +273,14 @@ func (self *SidecarInstance) leaveSessionFolders(networkId Id, left bool) {
 	self.leftFolderNetworkIds[networkId] = true
 }
 
+// Whether session folders were left behind for the network.
 func (self *SidecarInstance) leavesSessionFolders(networkId Id) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.leftFolderNetworkIds[networkId]
 }
 
+// Finishes a pending erase of the network, if there is one.
 func (self *SidecarInstance) finishNetworkEraseWithLock(networkId Id) error {
 	if !self.networkErasePending(networkId) {
 		return nil
@@ -287,6 +291,7 @@ func (self *SidecarInstance) finishNetworkEraseWithLock(networkId Id) error {
 	return nil
 }
 
+// Erases a network from this instance, its key wraps first.
 func (self *SidecarInstance) eraseNetworkWithLock(networkId Id) error {
 	// the keys first: whatever a kill leaves of the rest, nothing here opens it
 	wrapPaths := []string{keychainWrapPath(networkId)}

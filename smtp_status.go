@@ -10,7 +10,7 @@
 // hold covers the network's whole queue, so a label's halt holds more than it must, the closed direction, until the
 // status read lands (a reading).
 //
-// Off the sidecar_http leg: a page Worker sends no mail (§18.10). Safe for concurrent use; Notice never blocks.
+// Off the sidecar_http leg, whose Worker sends no mail (§18.10). Safe for concurrent use; Notice never blocks.
 
 package sidecar
 

@@ -12,7 +12,7 @@
 // refused there, logged with no name and dropped, and the send goes on (a reading: §16.8 names no peer form for a
 // recipient). The relay is the MX host the edge dialed. Nothing here is server-visible: the record is sealed in evs.
 //
-// Off the sidecar_http leg: a page Worker sends no mail (§18.10).
+// Off the sidecar_http leg, whose Worker sends no mail (§18.10).
 
 package sidecar
 

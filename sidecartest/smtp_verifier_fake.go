@@ -47,6 +47,11 @@ type FakeSmtpProofScript struct {
 	// Key sets the verifier does not hold: HoldsKeySet answers false and NewSmtpProofSession
 	// ErrSmtpProofKeySet for a preamble naming one. Every other set, none included, is held.
 	RefuseKeySets [][]byte
+	// The error OpenPart returns for a part's index, which ends the session before any of its proof is read.
+	RefuseOpen map[uint32]error
+	// Runs inside VerifyPart with the session unlocked, as a real check does: it may wait, and its error ends the
+	// session. Nil checks nothing.
+	Check func(ctx context.Context, part *sidecar.SmtpProofPart) error
 	// Called when ClientRecord holds a record. Must return without blocking.
 	OnRecordHeld func()
 }
@@ -63,7 +68,7 @@ func (self *FakeSmtpProofScript) holdsKeySet(keySet []byte) bool {
 
 // One call a session took, with what it returned.
 type FakeSmtpProofCall struct {
-	// ClientRecord, ServerRecord, ServerClosed, DiscloseShts or VerifyPart.
+	// ClientRecord, ServerRecord, ServerClosed, DiscloseShts, OpenPart or VerifyPart.
 	Method string
 	// The record or SHTS passed, copied.
 	Data []byte
@@ -289,7 +294,28 @@ func (self *FakeSmtpProofSession) DiscloseShts(shts []byte) ([][]byte, error) {
 	return nil, nil
 }
 
+func (self *FakeSmtpProofSession) OpenPart(part *sidecar.SmtpProofPart) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	call := &FakeSmtpProofCall{Method: "OpenPart", Part: part}
+	defer func() { self.recordWithLock(call) }()
+	if self.ended {
+		call.Err = errFakeSmtpProofSessionEnded
+		return call.Err
+	}
+	if err := self.script.RefuseOpen[part.Index]; err != nil {
+		self.ended = true
+		call.Err = err
+		return err
+	}
+	return nil
+}
+
 func (self *FakeSmtpProofSession) VerifyPart(ctx context.Context, part *sidecar.SmtpProofPart) ([][]byte, error) {
+	var checked error
+	if self.script.Check != nil {
+		checked = self.script.Check(ctx, part)
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	call := &FakeSmtpProofCall{Method: "VerifyPart", Part: part}
@@ -301,6 +327,11 @@ func (self *FakeSmtpProofSession) VerifyPart(ctx context.Context, part *sidecar.
 	if self.ended {
 		call.Err = errFakeSmtpProofSessionEnded
 		return nil, call.Err
+	}
+	if checked != nil {
+		self.ended = true
+		call.Err = checked
+		return nil, checked
 	}
 	if err := self.script.RefuseParts[part.Index]; err != nil {
 		self.ended = true

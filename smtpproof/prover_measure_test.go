@@ -6,9 +6,13 @@ package smtpproof
 import (
 	"context"
 	"errors"
+	"fmt"
+	"math"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar"
 )
 
 // A clock that only moves when told.
@@ -55,6 +59,15 @@ func (self *testClockedBackend) provePart(ctx context.Context, statement *partSt
 	return []byte("measured"), nil
 }
 
+// A clocked backend that proves over the F2 circuits' hash commitments, as the new proof's does.
+type testClockedHashBackend struct {
+	*testClockedBackend
+}
+
+func (self *testClockedHashBackend) hashCommitments() bool {
+	return true
+}
+
 func testMeasuringProver(costs map[uint16]time.Duration) (*Prover, *testClockedBackend) {
 	clock := &testClock{now: time.Date(2026, 11, 8, 0, 0, 0, 0, time.UTC)}
 	backend := &testClockedBackend{clock: clock, costs: costs}
@@ -69,22 +82,107 @@ func testMeasureCapacity(family ShapeFamily) int {
 
 func TestMeasurePartsFillTheirShapesAndSatisfyTheRelation(t *testing.T) {
 	// a measuring part is a real body part of its shape, so its cost is that shape's unit
+	// under the new proof, its key commitment and carries are the hash commitments the F2 circuits open, and
+	// its canonical statement names a send, and the edge would take a proof of it: the old catalog's shapes are the
+	// Pedersen circuits', so a part of the new proof is held to the part limit instead
 	proof := DefaultProofSettings()
-	for _, shape := range partShapes(proof) {
-		if shape.kind != partKindBody {
-			continue
+	for _, hashCommitments := range []bool{false, true} {
+		for _, shape := range partShapes(proof) {
+			if shape.kind != partKindBody {
+				continue
+			}
+			name := fmt.Sprintf("%s, hash commitments %t", partShapeName(shape), hashCommitments)
+			statement, witness, err := newMeasurePart(proof, shape, hashCommitments)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if failures := relationCheckPart(statement, witness); len(failures) != 0 {
+				t.Errorf("%s: %v", name, failures)
+			}
+			commitmentBytes := 2 * 32
+			if hashCommitments {
+				commitmentBytes = hashCommitmentBytes
+				encoded, err := encodePartStatement(statement)
+				if err != nil {
+					t.Errorf("%s: no canonical statement: %v", name, err)
+					continue
+				}
+				witnessBits, _, _, err := partCost(context.Background(), DefaultPartVerifySettings(), encoded)
+				if err != nil {
+					t.Errorf("%s: the edge would take no proof of it: %v", name, err)
+				}
+				if bound := partBitBound(statement); bound < witnessBits || partWitnessBitMaxCount < bound {
+					t.Errorf("%s: %d witness bits, the planner's bound %d, the part limit %d", name, witnessBits, bound, partWitnessBitMaxCount)
+				}
+				t.Logf("%s: %d witness bits", name, witnessBits)
+			} else {
+				found, err := partShapeFor(proof, statement)
+				if err != nil || *found != *shape {
+					t.Errorf("%s: found %+v, %v", name, found, err)
+				}
+			}
+			if len(statement.keyCommitment) != commitmentBytes || len(statement.carryIn) != commitmentBytes || len(statement.carryOut) != commitmentBytes {
+				t.Errorf("%s: commitments of %d, %d and %d octets, want %d", name, len(statement.keyCommitment), len(statement.carryIn), len(statement.carryOut), commitmentBytes)
+			}
 		}
-		statement, witness, err := newMeasurePart(proof, shape)
+	}
+}
+
+func TestMeasureProvesWithTheBackendsCommitments(t *testing.T) {
+	// a backend of the new proof is measured on parts it can prove: hash commitments, not Pedersen ones
+	prover, backend := testMeasuringProver(map[uint16]time.Duration{
+		tlsSuiteAes128GcmSha256:        10 * time.Second,
+		tlsSuiteChacha20Poly1305Sha256: 5 * time.Second,
+	})
+	prover.backend = &testClockedHashBackend{testClockedBackend: backend}
+	if _, err := prover.Measure(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(backend.statements) != 2 {
+		t.Fatalf("proved %d parts, want one body unit a family", len(backend.statements))
+	}
+	for _, statement := range backend.statements {
+		if len(statement.keyCommitment) != hashCommitmentBytes || len(statement.carryIn) != hashCommitmentBytes || len(statement.carryOut) != hashCommitmentBytes {
+			t.Errorf("suite %#x: commitments of %d, %d and %d octets, want the hash commitments' %d", statement.session.suite, len(statement.keyCommitment), len(statement.carryIn), len(statement.carryOut), hashCommitmentBytes)
+		}
+	}
+}
+
+func TestMeasureHoldsDataToTheDevicesCeiling(t *testing.T) {
+	// whatever the host measured, a DATA mail is held to the most its kind of device may prove (decision
+	// 1215): 100 KiB by default; 0 or less is no DATA at all
+	if ceiling := DefaultProverSettings().DataProofMaxByteCount; ceiling != 100*1024 {
+		t.Errorf("default ceiling %d, want decision 1215's 100 KiB", ceiling)
+	}
+	capacity := min(testMeasureCapacity(ShapeFamilyAes128Gcm), testMeasureCapacity(ShapeFamilyChacha20))
+	measured := uint64(capacity * 2 * 60 * 60)
+	for _, ceiling := range []int{100 * 1024, 1000, 1, 0, -1, math.MaxInt} {
+		prover, _ := testMeasuringProver(map[uint16]time.Duration{
+			tlsSuiteAes128GcmSha256:        time.Second,
+			tlsSuiteChacha20Poly1305Sha256: time.Second,
+		})
+		prover.settings.DataProofMaxByteCount = ceiling
+		measure, err := prover.Measure(context.Background())
 		if err != nil {
 			t.Fatal(err)
 		}
-		if failures := relationCheckPart(statement, witness); len(failures) != 0 {
-			t.Errorf("%s: %v", partShapeName(shape), failures)
+		want := uint64(0)
+		if 0 < ceiling {
+			want = min(measured, uint64(ceiling))
 		}
-		found, err := partShapeFor(proof, statement)
-		if err != nil || *found != *shape {
-			t.Errorf("%s: found %+v, %v", partShapeName(shape), found, err)
+		if measure.DataProofBytes != want {
+			t.Errorf("ceiling %d: cap %d, want %d of the %d measured", ceiling, measure.DataProofBytes, want, measured)
 		}
+		if settings := prover.sendSettings(); uint64(settings.DataProofBytes) != want {
+			t.Errorf("ceiling %d: a send would run with cap %d", ceiling, settings.DataProofBytes)
+		}
+		// the rate is the host's whatever the ceiling
+		if measure.DataBytesPerSecond != uint64(capacity) || measure.UnitTime != time.Second {
+			t.Errorf("ceiling %d: rate %d, unit %v", ceiling, measure.DataBytesPerSecond, measure.UnitTime)
+		}
+	}
+	if measured <= 100*1024 {
+		t.Errorf("the measured %d doesn't reach the default ceiling, so the test doesn't show it holds", measured)
 	}
 }
 
@@ -146,7 +244,8 @@ func TestMeasureSetsTheLimitsAndThePriceByTheSlowestFamily(t *testing.T) {
 	if measure.DataBytesPerSecond != uint64(capacity/20) {
 		t.Errorf("rate %d", measure.DataBytesPerSecond)
 	}
-	if measure.DataProofBytes != uint64(capacity/20*2*60*60) {
+	// 2 hours at that rate, under the device's ceiling (TestMeasureHoldsDataToTheDevicesCeiling)
+	if measure.DataProofBytes != min(uint64(capacity/20*2*60*60), uint64(DefaultProverSettings().DataProofMaxByteCount)) {
 		t.Errorf("cap %d", measure.DataProofBytes)
 	}
 	if !measure.MeasureTime.Equal(backend.clock.read()) {
@@ -217,6 +316,29 @@ func TestMeasureClosesDataWhereAUnitCannotProveInTime(t *testing.T) {
 	backend = newTestWitnessBackend()
 	send = testRunSendThrough(t, testTlsLegs()[0], testMxDefaults(), settings, job, backend, backend, nil, measure)
 	testExpectOneTransaction(t, testTlsLegs()[0], send, job)
+}
+
+// A device started again sends with the measure its record holds, and no record opens more DATA than this release allows
+// its kind of device.
+func TestAProverStartedAgainTakesItsRecordedMeasure(t *testing.T) {
+	for _, vector := range []struct {
+		ceiling, recorded, cap uint64
+	}{
+		{ceiling: 100 * 1024, recorded: 9000, cap: 9000},
+		{ceiling: 100 * 1024, recorded: math.MaxUint64, cap: 100 * 1024},
+		{ceiling: 100 * 1024, recorded: 0, cap: 0},
+		{ceiling: 0, recorded: 9000, cap: 0},
+	} {
+		prover, _ := testMeasuringProver(nil)
+		prover.settings.DataProofMaxByteCount = int(vector.ceiling)
+		if prover.sendSettings() != nil {
+			t.Fatal("a prover that has measured nothing would send")
+		}
+		prover.TakeMeasure(&sidecar.SmtpProverMeasure{DataProofBytes: vector.recorded, UnitTime: time.Second})
+		if settings := prover.sendSettings(); settings == nil || uint64(settings.DataProofBytes) != vector.cap {
+			t.Errorf("a record of %d under a ceiling of %d: %+v", vector.recorded, vector.ceiling, settings)
+		}
+	}
 }
 
 func TestMeasuredPositiveDataLimitIsAppliedBeforeMail(t *testing.T) {

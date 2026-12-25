@@ -973,7 +973,8 @@ func (self *HarnessTerminalRenderer) uiResponseWithLock(prefix string, event *Ha
 	switch {
 	case acknowledged:
 		self.noteWithLock(prefix, "  (acknowledged)")
-	case cancelled:
+	case cancelled || len(event.FieldNames()) == 1:
+		// also of another device's agent, where the answer isn't told
 		self.noteWithLock(prefix, "  (the dialog closed)")
 	default:
 		self.noteWithLock(prefix, "  (answered)")

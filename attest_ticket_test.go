@@ -14,14 +14,13 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/ssh"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The test sitting: 2026-12-01 10:00 UTC, its batch expiring 14 days later.
+// The test sitting: 2026-12-01 10:00 UTC, its batch expiring 35 days later.
 var testAttestSitting = time.Date(2026, time.December, 1, 10, 0, 0, 0, time.UTC)
 
 // A test ticket and its file.
@@ -43,25 +42,29 @@ func testAttestDay(at time.Time) time.Time {
 	return time.Date(at.Year(), at.Month(), at.Day(), 0, 0, 0, 0, time.UTC)
 }
 
-// ticket's file, signed by signer under namespace.
-func testAttestSignTicket(t testing.TB, signer ssh.Signer, namespace string, ticket *ComputePolicyTicket) []byte {
+// ticket's file, signed by both of keys under namespace at its batch's time.
+func testAttestSignTicket(t testing.TB, keys *ComputePolicySigningKeys, namespace string, ticket *ComputePolicyTicket) []byte {
 	t.Helper()
-	file, err := SignComputePolicyTicket(testAttestRandom("ticket"), signer, namespace, ticket)
+	message, err := ticket.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := ticket.SignedFile(testAttestSignAt(t, keys, namespace, message, ticket.Batch.SignedAt))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return file
 }
 
-// A sitting's batch as §5.4 makes it: signed at signedAt, expiring 14 days later, naming version; one ticket for
+// A sitting's batch as §5.4 makes it: signed at signedAt, expiring 35 days later, naming version; one ticket for
 // each day from the day after the sitting until it expires, each starting 00:00 UTC, ending 72 hours later cut to
 // the batch's expiry; a revocation's batch starts its first ticket at signedAt.
-func testAttestBatch(t testing.TB, signer ssh.Signer, namespace string, signedAt time.Time, version uint64, revocation bool) []*testAttestTicket {
+func testAttestBatch(t testing.TB, keys *ComputePolicySigningKeys, namespace string, signedAt time.Time, version uint64, revocation bool) []*testAttestTicket {
 	t.Helper()
 	batch := ComputePolicyTicketBatch{
 		Id:       testAttestBatchId(signedAt.Format(time.RFC3339) + namespace),
 		SignedAt: signedAt,
-		Expires:  signedAt.Add(14 * 24 * time.Hour),
+		Expires:  signedAt.Add(35 * 24 * time.Hour),
 	}
 	starts := []time.Time{}
 	if revocation {
@@ -78,7 +81,7 @@ func testAttestBatch(t testing.TB, signer ssh.Signer, namespace string, signedAt
 			NotBefore:     start,
 			NotAfter:      computePolicyMinTime(start.Add(72*time.Hour), batch.Expires),
 		}
-		tickets = append(tickets, &testAttestTicket{ticket: ticket, file: testAttestSignTicket(t, signer, namespace, ticket)})
+		tickets = append(tickets, &testAttestTicket{ticket: ticket, file: testAttestSignTicket(t, keys, namespace, ticket)})
 	}
 	return tickets
 }
@@ -95,13 +98,13 @@ func testAttestTicketAt(t testing.TB, tickets []*testAttestTicket, start time.Ti
 	return nil
 }
 
-// A sitting's batch holds one ticket a day from the day after the sitting, each verifying under the same key and
-// namespace as the policy, its window 72 hours cut to the batch's expiry 14 days after the sitting.
+// A sitting's batch holds one ticket a day from the day after the sitting, each verifying under the same keys and
+// namespace as the policy, its window 72 hours cut to the batch's expiry 35 days after the sitting.
 func TestTicketBatchVerifies(t *testing.T) {
 	keys := newTestAttestKeys(t)
 	verifier := keys.verifier(false)
-	tickets := testAttestBatch(t, keys.policy, ComputePolicyNamespace, testAttestSitting, 3, false)
-	if len(tickets) != 14 {
+	tickets := testAttestBatch(t, keys.release, ComputePolicyNamespace, testAttestSitting, 3, false)
+	if len(tickets) != 35 {
 		t.Fatalf("%d tickets", len(tickets))
 	}
 	for _, made := range tickets {
@@ -115,10 +118,10 @@ func TestTicketBatchVerifies(t *testing.T) {
 		}
 	}
 	last := tickets[len(tickets)-1].ticket
-	if !last.NotBefore.Equal(time.Date(2026, time.December, 15, 0, 0, 0, 0, time.UTC)) || !last.NotAfter.Equal(testAttestSitting.Add(14*24*time.Hour)) {
+	if !last.NotBefore.Equal(time.Date(2027, time.January, 5, 0, 0, 0, 0, time.UTC)) || !last.NotAfter.Equal(testAttestSitting.Add(35*24*time.Hour)) {
 		t.Errorf("the last ticket's window %s to %s", last.NotBefore, last.NotAfter)
 	}
-	revocation := testAttestBatch(t, keys.policy, ComputePolicyNamespace, testAttestSitting, 4, true)
+	revocation := testAttestBatch(t, keys.release, ComputePolicyNamespace, testAttestSitting, 4, true)
 	if !revocation[0].ticket.NotBefore.Equal(testAttestSitting) {
 		t.Errorf("a revocation's first ticket starts at %s", revocation[0].ticket.NotBefore)
 	}
@@ -136,10 +139,10 @@ func testAttestWantTicketRefused(t *testing.T, name string, file []byte) {
 // A window past 72 hours, past its batch's expiry, empty, or starting before its sitting is refused, signature or not.
 func TestTicketWindowPastBoundsRefused(t *testing.T) {
 	keys := newTestAttestKeys(t)
-	batch := ComputePolicyTicketBatch{Id: testAttestBatchId("bounds"), SignedAt: testAttestSitting, Expires: testAttestSitting.Add(14 * 24 * time.Hour)}
+	batch := ComputePolicyTicketBatch{Id: testAttestBatchId("bounds"), SignedAt: testAttestSitting, Expires: testAttestSitting.Add(35 * 24 * time.Hour)}
 	start := testAttestDay(testAttestSitting).AddDate(0, 0, 1)
 	sign := func(notBefore time.Time, notAfter time.Time) []byte {
-		return testAttestSignTicket(t, keys.policy, ComputePolicyNamespace, &ComputePolicyTicket{Batch: batch, PolicyVersion: 3, NotBefore: notBefore, NotAfter: notAfter})
+		return testAttestSignTicket(t, keys.release, ComputePolicyNamespace, &ComputePolicyTicket{Batch: batch, PolicyVersion: 3, NotBefore: notBefore, NotAfter: notAfter})
 	}
 	if _, err := keys.verifier(false).VerifyTicket(sign(start, start.Add(72*time.Hour)), testAttestSitting); err != nil {
 		t.Fatalf("a window of exactly 72 hours: %v", err)
@@ -151,33 +154,33 @@ func TestTicketWindowPastBoundsRefused(t *testing.T) {
 	testAttestWantTicketRefused(t, "before its sitting", sign(testAttestSitting.Add(-time.Millisecond), start))
 }
 
-// A batch whose expiry falls more than 14 days after its sitting is refused, every ticket of it.
-func TestTicketBatchPastFourteenDaysRefused(t *testing.T) {
+// A batch whose expiry falls more than 35 days after its sitting is refused, every ticket of it.
+func TestTicketBatchPastThirtyFiveDaysRefused(t *testing.T) {
 	keys := newTestAttestKeys(t)
 	start := testAttestDay(testAttestSitting).AddDate(0, 0, 1)
 	sign := func(expires time.Time) []byte {
 		batch := ComputePolicyTicketBatch{Id: testAttestBatchId("long"), SignedAt: testAttestSitting, Expires: expires}
-		return testAttestSignTicket(t, keys.policy, ComputePolicyNamespace, &ComputePolicyTicket{Batch: batch, PolicyVersion: 3, NotBefore: start, NotAfter: start.Add(24 * time.Hour)})
+		return testAttestSignTicket(t, keys.release, ComputePolicyNamespace, &ComputePolicyTicket{Batch: batch, PolicyVersion: 3, NotBefore: start, NotAfter: start.Add(24 * time.Hour)})
 	}
-	if _, err := keys.verifier(false).VerifyTicket(sign(testAttestSitting.Add(14*24*time.Hour)), testAttestSitting); err != nil {
-		t.Fatalf("a batch of exactly 14 days: %v", err)
+	if _, err := keys.verifier(false).VerifyTicket(sign(testAttestSitting.Add(35*24*time.Hour)), testAttestSitting); err != nil {
+		t.Fatalf("a batch of exactly 35 days: %v", err)
 	}
-	testAttestWantTicketRefused(t, "15 days", sign(testAttestSitting.Add(15*24*time.Hour)))
-	testAttestWantTicketRefused(t, "a millisecond past 14 days", sign(testAttestSitting.Add(14*24*time.Hour+time.Millisecond)))
+	testAttestWantTicketRefused(t, "36 days", sign(testAttestSitting.Add(36*24*time.Hour)))
+	testAttestWantTicketRefused(t, "a millisecond past 35 days", sign(testAttestSitting.Add(35*24*time.Hour+time.Millisecond)))
 	testAttestWantTicketRefused(t, "expiring before its sitting", sign(testAttestSitting.Add(-time.Hour)))
 }
 
 // A ticket's bytes are one encoding: an unknown field, another order of the same fields, or a field missing is
-// refused, as is a ticket the staging key signed in a production build.
+// refused, as is a staging ticket in a production build.
 func TestTicketParsesStrictly(t *testing.T) {
 	keys := newTestAttestKeys(t)
-	made := testAttestBatch(t, keys.policy, ComputePolicyNamespace, testAttestSitting, 3, false)[0]
+	made := testAttestBatch(t, keys.release, ComputePolicyNamespace, testAttestSitting, 3, false)[0]
 	ticketBytes, err := made.ticket.Marshal()
 	if err != nil {
 		t.Fatal(err)
 	}
 	sign := func(ticketBytes []byte) []byte {
-		signature := testAttestSign(t, keys.policy, ComputePolicyNamespace, ticketBytes)
+		signature := testAttestSign(t, keys.release, ComputePolicyNamespace, ticketBytes)
 		file, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.ComputePolicyTicketFile{Ticket: ticketBytes, Signature: signature})
 		if err != nil {
 			t.Fatal(err)
@@ -206,8 +209,8 @@ func TestTicketParsesStrictly(t *testing.T) {
 	}
 	testAttestWantTicketRefused(t, "another order", sign(append(append([]byte{}, notAfterField...), reordered...)))
 	missing := &ComputePolicyTicket{Batch: made.ticket.Batch, NotBefore: made.ticket.NotBefore, NotAfter: made.ticket.NotAfter}
-	testAttestWantTicketRefused(t, "no policy version", testAttestSignTicket(t, keys.policy, ComputePolicyNamespace, missing))
-	stagingSigned := testAttestSignTicket(t, keys.staging, ComputePolicyStagingNamespace, made.ticket)
+	testAttestWantTicketRefused(t, "no policy version", testAttestSignTicket(t, keys.release, ComputePolicyNamespace, missing))
+	stagingSigned := testAttestSignTicket(t, keys.release, ComputePolicyStagingNamespace, made.ticket)
 	ticket, err := keys.verifier(false).VerifyTicket(stagingSigned, testAttestSitting)
 	testAttestWantRefused(t, nil, err, errComputePolicyNamespace)
 	if ticket != nil {
@@ -216,7 +219,7 @@ func TestTicketParsesStrictly(t *testing.T) {
 }
 
 // Strict parsing keeps a ticket from passing for a policy and a policy for a ticket, though both are signed by the
-// same key under the same namespace.
+// same keys under the same namespace.
 func TestTicketAndPolicyNeverPassForEachOther(t *testing.T) {
 	keys := newTestAttestKeys(t)
 	verifier := keys.verifier(false)
@@ -232,7 +235,7 @@ func TestTicketAndPolicyNeverPassForEachOther(t *testing.T) {
 	if ticket, err := verifier.VerifyTicket(asTicket, testAttestNow); ticket != nil || !errors.Is(err, errComputePolicyTicketFormat) {
 		t.Errorf("a policy as a ticket: %v, %v", ticket, err)
 	}
-	made := testAttestBatch(t, keys.policy, ComputePolicyNamespace, testAttestSitting, 3, false)[0]
+	made := testAttestBatch(t, keys.release, ComputePolicyNamespace, testAttestSitting, 3, false)[0]
 	envelope := &protocol.ComputePolicyTicketFile{}
 	if err := proto.Unmarshal(made.file, envelope); err != nil {
 		t.Fatal(err)
@@ -244,16 +247,16 @@ func TestTicketAndPolicyNeverPassForEachOther(t *testing.T) {
 
 // The ticket vectors, beside the policy's (testdata/attest/ticket/): the batch's ticket of 2026-12-03, its last, and a
 // revocation's first at 15:00 that day naming version 4, each a <day>.bin file as ur.io serves it, signed by the test
-// compute-policy key. SIDECAR_WRITE_ATTEST_VECTORS=1 rewrites them.
+// release keys. SIDECAR_WRITE_ATTEST_VECTORS=1 rewrites them.
 const testAttestTicketVectorDirectory = "testdata/attest/ticket"
 
 // Every ticket vector, by file name, as the test keys make them.
 func testAttestTicketVectors(t testing.TB) map[string][]byte {
 	t.Helper()
 	keys := newTestAttestKeys(t)
-	batch := testAttestBatch(t, keys.policy, ComputePolicyNamespace, testAttestSitting, 3, false)
+	batch := testAttestBatch(t, keys.release, ComputePolicyNamespace, testAttestSitting, 3, false)
 	revocationAt := time.Date(2026, time.December, 3, 15, 0, 0, 0, time.UTC)
-	revocation := testAttestBatch(t, keys.policy, ComputePolicyNamespace, revocationAt, 4, true)
+	revocation := testAttestBatch(t, keys.release, ComputePolicyNamespace, revocationAt, 4, true)
 	return map[string][]byte{
 		"2026-12-03.bin":            testAttestTicketAt(t, batch, time.Date(2026, time.December, 3, 0, 0, 0, 0, time.UTC)).file,
 		"2026-12-15.last.bin":       batch[len(batch)-1].file,
@@ -276,6 +279,8 @@ func TestTicketVectorsAreCurrent(t *testing.T) {
 		return
 	}
 	verifier := newTestAttestKeys(t).verifier(false)
+	// after the revocation's sitting, and before any of the batches ends
+	now := testAttestSitting.AddDate(0, 0, 3)
 	for name, data := range files {
 		committed, err := os.ReadFile(filepath.Join(testAttestTicketVectorDirectory, name))
 		if err != nil {
@@ -285,7 +290,7 @@ func TestTicketVectorsAreCurrent(t *testing.T) {
 		if string(committed) != string(data) {
 			t.Errorf("%s differs from what the test keys make (rewrite with %s=1)", name, testAttestWriteVectorsEnvironment)
 		}
-		if _, err := verifier.VerifyTicket(committed, testAttestSitting); err != nil {
+		if _, err := verifier.VerifyTicket(committed, now); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
 	}

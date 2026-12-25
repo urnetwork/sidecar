@@ -38,12 +38,6 @@ const (
 	DaemonMethodStorageCap    = "storage.cap"
 )
 
-// A storage refusal as a reply carries it.
-type DaemonStorageRefusal struct {
-	Code    string `json:"code"`
-	Message string `json:"message,omitempty"`
-}
-
 // §5.4's SidecarStorageState as the methods and events carry it, its times in unix milliseconds.
 type DaemonStorageState struct {
 	Mode            string `json:"mode"`

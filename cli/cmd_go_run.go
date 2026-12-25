@@ -280,13 +280,14 @@ func (self *urGoRunning) start(ctx context.Context) error {
 
 var urGoAreaWords = map[string]string{
 	"tls": "publish web addresses", "evs": "read and write files in your network's storage", "mail": "send mail",
+	"net": "talk to devices in your network",
 }
 
 func urGoAreasSentence(areas []string) string {
 	words := []string{}
 	for _, area := range areas {
-		// app gives a program its own name and place, which needs no word
-		if area != "app" {
+		// device gives a program its own name and place, and Go's own net the public internet, which any program has
+		if area != "device" {
 			said := urGoAreaWords[area]
 			if said == "" {
 				said = area

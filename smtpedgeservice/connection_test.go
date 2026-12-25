@@ -1,8 +1,8 @@
 // The edge connection (SMTP-M9-13) on FakeSmtpProofVerifier, FakeSmtpProver and ScriptedMx in the MX world:
 // only what the session clears reaches the MX, a cut counts and another refusal does not, the MX's close makes
 // parts moot, the idle limits run on the fake clock, the send log holds smtp-3's fields, the lease spends and
-// reports, a part with no client record reaches the session, an oversized proof request ends its connection,
-// KEYS costs nothing, and the session's hold stops the sidecar's stream being read.
+// reports, a part with no client record reaches the session, KEYS costs nothing, and the session's hold stops the
+// sidecar's stream being read. A part's own way through the engine is proof_stream_test.go's.
 
 package smtpedgeservice_test
 
@@ -30,64 +30,54 @@ import (
 	"github.com/urnetwork/sidecar/smtpedgeservice"
 )
 
-// A sender's channel landing as the RPCs would on the engine's handlers, from the world's client.
+// A sender's channel on its own stream, and what a test does to its parts on their way.
 type testProofChannel struct {
 	w      *edgeWorld
-	sendId []byte
-	// replaces a part's encoding when set
-	rewrite func(part *protocol.SmtpProof) []byte
+	stream *sidecar.SmtpProofStream
+	// the stream's own end, which a test writes records of its own to
+	conn net.Conn
+	// changes the prover's part, a copy, when set
+	change func(part *sidecar.SmtpProofPart)
+	// runs before a part goes when set; its error stands for the part's answer
+	before func(ctx context.Context, part *sidecar.SmtpProofPart) error
+	// How many octets of its parts' records the sender writes before it stops, 0 for all of them.
+	partRecordByteCount int
+}
+
+// A sender's end that stops in the middle of a part: past left octets of part records nothing more goes out, and the
+// stream stays open, so the prover waits for the edge's answer.
+type testStoppingConn struct {
+	net.Conn
+	left int
+}
+
+func (self *testStoppingConn) Write(p []byte) (int, error) {
+	if len(p) == 0 || p[0] != sidecar.SmtpProofRecordPart {
+		return self.Conn.Write(p)
+	}
+	if self.left < len(p) {
+		self.left = 0
+		return 0, errors.New("the sender stopped")
+	}
+	self.left -= len(p)
+	return self.Conn.Write(p)
 }
 
 func (self *testProofChannel) DiscloseShts(ctx context.Context, shts []byte) error {
-	body, err := proto.Marshal(&protocol.SmtpHandshake{SendId: self.sendId, Shts: shts})
-	if err != nil {
-		return err
-	}
-	answer, err := self.w.service.HandleHandshakeForTest(ctx, self.w.clientId, body)
-	if err != nil {
-		return err
-	}
-	result := &protocol.SmtpHandshakeResult{}
-	if err := proto.Unmarshal(answer, result); err != nil || result.GetCode() != uint32(protocol.SmtpHandshakeCode_SMTP_HANDSHAKE_OK) {
-		return errors.New("the handshake was refused")
-	}
-	return nil
+	return self.stream.DiscloseShts(ctx, shts)
 }
 
 func (self *testProofChannel) SubmitPart(ctx context.Context, part *sidecar.SmtpProofPart) error {
-	proof := &protocol.SmtpProof{
-		SendId:            self.sendId,
-		Index:             part.Index,
-		Mode:              part.Mode,
-		FirstRecord:       part.FirstRecord,
-		LastRecord:        part.LastRecord,
-		Proof:             part.Proof,
-		Last:              part.Last,
-		ServerRecordCount: part.ServerRecordCount,
-		Records:           part.Records,
-		KeyCommitment:     part.KeyCommitment,
-		ReplyCount:        part.ReplyCount,
-		HeaderRecordCount: part.HeaderRecordCount,
-		Carry:             part.Carry,
-	}
-	var body []byte
-	if self.rewrite != nil {
-		body = self.rewrite(proof)
-	} else {
-		var err error
-		if body, err = proto.Marshal(proof); err != nil {
+	changed := *part
+	if self.before != nil {
+		if err := self.before(ctx, &changed); err != nil {
 			return err
 		}
 	}
-	answer, err := self.w.service.HandleProofForTest(ctx, self.w.clientId, body)
-	if err != nil {
-		return err
+	if self.change != nil {
+		self.change(&changed)
 	}
-	result := &protocol.SmtpProofResult{}
-	if err := proto.Unmarshal(answer, result); err != nil || result.GetCode() != uint32(protocol.SmtpProofCode_SMTP_PROOF_OK) {
-		return errors.New("the part was refused")
-	}
-	return nil
+	return self.stream.SubmitPart(ctx, &changed)
 }
 
 // A message whose body holds canary, from n1.root.example.
@@ -102,10 +92,17 @@ type testSplice struct {
 	err         error
 }
 
-// Runs one send as SMTP-M9-07's driver will: the preamble frame, its result, then the prover over the same
-// stream, its parts landing on the engine's handlers. Returns once the connection has ended and the MX is done.
+// Runs one send as SMTP-M9-07's driver does: the preamble frame, its result, then the prover and its parts over the
+// same stream. Returns once the connection has ended and the MX is done.
 func (self *edgeWorld) splice(prover *sidecartest.FakeSmtpProver, message []byte, channel *testProofChannel) *testSplice {
 	self.t.Helper()
+	splice := self.spliceFrom(self.networkId, self.clientId, self.sidecarId, prover, message, channel)
+	self.world.Wait()
+	return splice
+}
+
+// splice as another network's sidecar, without the wait for the MX.
+func (self *edgeWorld) spliceFrom(networkId sidecar.Id, clientId sidecar.Id, sidecarId sidecar.Id, prover *sidecartest.FakeSmtpProver, message []byte, channel *testProofChannel) *testSplice {
 	preamble := self.preamble()
 	preamble.MessageByteCount = uint64(len(message))
 	preamble.ProofKeySet = sidecartest.FakeSmtpProverKeySet()
@@ -113,7 +110,7 @@ func (self *edgeWorld) splice(prover *sidecartest.FakeSmtpProver, message []byte
 	served := make(chan struct{})
 	go func() {
 		defer close(served)
-		self.service.ServeTestStream(self.networkId, self.clientId, self.sidecarId, edgeEnd)
+		self.service.ServeTestStream(networkId, clientId, sidecarId, edgeEnd)
 	}()
 	splice := &testSplice{}
 	func() {
@@ -125,12 +122,13 @@ func (self *edgeWorld) splice(prover *sidecartest.FakeSmtpProver, message []byte
 			}
 			sidecarEnd.Close()
 		}()
-		if err := sidecar.WriteSmtpPreamble(sidecarEnd, preamble, nil); err != nil {
-			self.t.Fatal(err)
+		if splice.err = sidecar.WriteSmtpPreamble(sidecarEnd, preamble, nil); splice.err != nil {
+			return
 		}
 		result, err := sidecar.ReadSmtpPreambleResult(sidecarEnd, nil)
 		if err != nil {
-			self.t.Fatal(err)
+			splice.err = err
+			return
 		}
 		splice.result = result
 		if result.GetCode() != uint32(protocol.SmtpPreambleCode_SMTP_PREAMBLE_OK) {
@@ -162,11 +160,15 @@ func (self *edgeWorld) splice(prover *sidecartest.FakeSmtpProver, message []byte
 			channel = &testProofChannel{}
 		}
 		channel.w = self
-		channel.sendId = result.GetSendId()
-		splice.proofResult, splice.err = prover.SendSmtp(self.ctx, sidecarEnd, job, channel)
+		channel.conn = sidecarEnd
+		var conn net.Conn = sidecarEnd
+		if 0 < channel.partRecordByteCount {
+			conn = &testStoppingConn{Conn: sidecarEnd, left: channel.partRecordByteCount}
+		}
+		channel.stream = sidecar.NewSmtpProofStream(conn, result.GetSendId(), sidecar.DefaultSmtpSenderSettings(), nil)
+		splice.proofResult, splice.err = prover.SendSmtp(self.ctx, channel.stream, job, channel)
 	}()
 	<-served
-	self.world.Wait()
 	return splice
 }
 
@@ -325,26 +327,19 @@ func TestConnectionPartWithNoClientRecordReachesTheSession(t *testing.T) {
 	w := newEdgeWorld(t, nil)
 	w.verifier.SetScript(&sidecartest.FakeSmtpProofScript{HoldAfterClientRecords: 3, MailForwardedAtClientRecord: 5})
 	channel := &testProofChannel{}
-	sent := false
-	channel.rewrite = func(proof *protocol.SmtpProof) []byte {
-		if !sent && proof.GetIndex() == 2 {
-			sent = true
-			// before part 2, a part of its own that opens nothing
-			empty := proto.Clone(proof).(*protocol.SmtpProof)
-			empty.Index = 2
-			empty.LastRecord = empty.FirstRecord - 1
-			empty.Records = nil
-			body, _ := proto.Marshal(empty)
-			answer, err := channel.w.service.HandleProofForTest(channel.w.ctx, channel.w.clientId, body)
-			result := &protocol.SmtpProofResult{}
-			if err != nil || proto.Unmarshal(answer, result) != nil || result.GetCode() != uint32(protocol.SmtpProofCode_SMTP_PROOF_OK) {
-				channel.w.t.Errorf("the empty part was refused: %v", err)
-			}
+	channel.before = func(ctx context.Context, part *sidecar.SmtpProofPart) error {
+		if part.Index != 2 {
+			return nil
 		}
-		body, _ := proto.Marshal(proof)
-		return body
+		// before part 2, a part of its own that opens nothing
+		empty := *part
+		empty.LastRecord = empty.FirstRecord - 1
+		empty.Records = nil
+		return channel.stream.SubmitPart(ctx, &empty)
 	}
-	w.splice(sidecartest.NewFakeSmtpProver(nil), testSpliceMessage("x"), channel)
+	if splice := w.splice(sidecartest.NewFakeSmtpProver(nil), testSpliceMessage("x"), channel); splice.err != nil {
+		t.Fatalf("the empty part was refused: %v", splice.err)
+	}
 	session := w.verifier.Sessions()[0]
 	for _, call := range session.Calls() {
 		if call.Method == "VerifyPart" && call.Part.LastRecord+1 == call.Part.FirstRecord && call.Err == nil {
@@ -352,60 +347,6 @@ func TestConnectionPartWithNoClientRecordReachesTheSession(t *testing.T) {
 		}
 	}
 	t.Fatal("no part with no client record reached the session")
-}
-
-// A proof request over ProofMaxByteCount is refused and its connection reset.
-func TestConnectionOversizedProofResetsTheStream(t *testing.T) {
-	w := newEdgeWorld(t, nil)
-	w.verifier.SetScript(&sidecartest.FakeSmtpProofScript{HoldAfterClientRecords: 3, MailForwardedAtClientRecord: 5})
-	channel := &testProofChannel{rewrite: func(proof *protocol.SmtpProof) []byte {
-		if proof.GetIndex() == 2 {
-			proof.Proof = make([]byte, 20*1024)
-		}
-		body, _ := proto.Marshal(proof)
-		return body
-	}}
-	splice := w.splice(sidecartest.NewFakeSmtpProver(nil), testSpliceMessage("x"), channel)
-	if splice.err == nil {
-		t.Fatal("the send went on past an oversized part")
-	}
-	for _, call := range w.verifier.Sessions()[0].Calls() {
-		if call.Method == "VerifyPart" && call.Part.Index == 2 {
-			t.Fatal("the oversized part reached the session")
-		}
-	}
-	sends := w.loggedSends()
-	if len(sends) != 1 || sends[0].Result != "ended" || w.quotaField("c:") != "" {
-		t.Fatalf("sends %+v, debit %q", sends, w.quotaField("c:"))
-	}
-}
-
-// Another client's call never reaches a connection.
-func TestConnectionTakesPartsFromItsDialerOnly(t *testing.T) {
-	w := newEdgeWorld(t, nil)
-	w.verifier.SetScript(&sidecartest.FakeSmtpProofScript{HoldAfterClientRecords: 3, MailForwardedAtClientRecord: 5})
-	channel := &testProofChannel{}
-	stranger := sidecar.NewId()
-	channel.rewrite = func(proof *protocol.SmtpProof) []byte {
-		body, _ := proto.Marshal(proof)
-		if proof.GetIndex() == 1 {
-			answer, _ := channel.w.service.HandleProofForTest(channel.w.ctx, stranger, body)
-			result := &protocol.SmtpProofResult{}
-			if proto.Unmarshal(answer, result) != nil || result.GetCode() != uint32(protocol.SmtpProofCode_SMTP_PROOF_INVALID) {
-				channel.w.t.Errorf("a stranger's part answered %d", result.GetCode())
-			}
-		}
-		return body
-	}
-	splice := w.splice(sidecartest.NewFakeSmtpProver(nil), testSpliceMessage("x"), channel)
-	if splice.err != nil || !splice.proofResult.Accepted {
-		t.Fatalf("the dialer's send: %+v %v", splice.proofResult, splice.err)
-	}
-	for _, call := range w.verifier.Sessions()[0].Calls() {
-		if call.Method == "VerifyPart" && call.Err != nil {
-			t.Fatalf("a part was refused: %v", call.Err)
-		}
-	}
 }
 
 // KEYS: a preamble naming a key set the verifier lacks is answered before any dial and costs nothing, a burst

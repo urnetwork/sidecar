@@ -10,8 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
@@ -37,10 +35,10 @@ func newTestFakeBatch(t *testing.T, fake *FakeComputePolicy, args *FakeTicketBat
 	return batch
 }
 
-// A sitting's tickets cover every instant from the first one's start to the batch's expiry, 14 days after the sitting
+// A sitting's tickets cover every instant from the first one's start to the batch's expiry, 35 days after the sitting
 // and no later: one ticket for each UTC day from the day after the sitting, each starting at 00:00 UTC and current for
 // 72 hours cut to the expiry, none at or after it; a revocation's batch starts its first ticket at the sitting itself.
-func TestFakeTicketsCoverFourteenDays(t *testing.T) {
+func TestFakeTicketsCoverThirtyFiveDays(t *testing.T) {
 	fake, clock := newTestFakeComputePolicy(t, "")
 	attest := fake.Settings().Attest
 	sitting := clock.Now()
@@ -50,12 +48,12 @@ func TestFakeTicketsCoverFourteenDays(t *testing.T) {
 		first time.Time
 		count int
 	}{
-		// a sitting at 03:04:05: days 1 to 14, the last cut at the expiry that day
-		{args: &FakeTicketBatchArgs{PolicyVersion: 1}, first: fakeUtcDay(sitting).AddDate(0, 0, 1), count: 14},
-		// a sitting at midnight: days 1 to 13, the expiry falling at day 14's start
-		{args: &FakeTicketBatchArgs{PolicyVersion: 1, SignedAt: fakeUtcDay(sitting)}, first: fakeUtcDay(sitting).AddDate(0, 0, 1), count: 13},
-		// a revocation's batch at 15:04:05 the next day: the sitting itself, then days 1 to 14 after it
-		{args: &FakeTicketBatchArgs{PolicyVersion: 2, Revocation: true, SignedAt: sitting.Add(36 * time.Hour)}, first: sitting.Add(36 * time.Hour), count: 15},
+		// a sitting at 03:04:05: days 1 to 35, the last cut at the expiry that day
+		{args: &FakeTicketBatchArgs{PolicyVersion: 1}, first: fakeUtcDay(sitting).AddDate(0, 0, 1), count: 35},
+		// a sitting at midnight: days 1 to 34, the expiry falling at day 35's start
+		{args: &FakeTicketBatchArgs{PolicyVersion: 1, SignedAt: fakeUtcDay(sitting)}, first: fakeUtcDay(sitting).AddDate(0, 0, 1), count: 34},
+		// a revocation's batch at 15:04:05 the next day: the sitting itself, then days 1 to 35 after it
+		{args: &FakeTicketBatchArgs{PolicyVersion: 2, Revocation: true, SignedAt: sitting.Add(36 * time.Hour)}, first: sitting.Add(36 * time.Hour), count: 36},
 	}
 	for i, c := range cases {
 		batch := newTestFakeBatch(t, fake, c.args)
@@ -146,7 +144,7 @@ func TestFakeTicketHostReleasesOneADay(t *testing.T) {
 			t.Fatalf("day %d: the serving path does not hold that day's ticket alone", n)
 		}
 	}
-	// the next sitting, at day 7's noon: the first batch's days 8 to 14 are deleted, never to be released
+	// the next sitting, at day 7's noon: the first batch's days from 8 on are deleted, never to be released
 	clock.Advance(12 * time.Hour)
 	second := newTestFakeBatch(t, fake, &FakeTicketBatchArgs{PolicyVersion: 1})
 	host.Sit(second)
@@ -215,20 +213,17 @@ func TestFakeTicketHostServesPoliciesItHolds(t *testing.T) {
 	}
 }
 
-// Every key, certificate, document, signature and ticket is drawn from the seed, so two fakes of one seed and one clock
+// Every key, document, signature and ticket is drawn from the seed, so two fakes of one seed and one clock
 // make the same bytes, and another seed other keys and signatures.
 func TestFakePolicyKeysAreStable(t *testing.T) {
-	// the release key, each certificate, a policy's document and signatures, and a batch's ticket files
+	// each key's public half, a policy's document and signatures, and a batch's ticket files
 	made := func(seed string) [][]byte {
 		fake, _ := newTestFakeComputePolicy(t, seed)
 		keys := fake.Keys()
-		out := [][]byte{
-			keys.Release.PublicKey().Marshal(),
-			keys.OtherRelease.PublicKey().Marshal(),
-			keys.Policy.PublicKey().Marshal(),
-			keys.Staging.PublicKey().Marshal(),
-			keys.Uncertified.PublicKey().Marshal(),
-			keys.ReleaseLine(),
+		out := [][]byte{}
+		for _, pair := range []*sidecar.ComputePolicySigningKeys{keys.Release, keys.Builder, keys.OtherRelease} {
+			public := pair.Public()
+			out = append(out, public.Ed25519[0], public.MlDsa87[0].Bytes())
 		}
 		policy, err := fake.Sign(fake.NewPolicy(1), FakePolicySignerPolicy)
 		if err != nil {
@@ -254,16 +249,6 @@ func TestFakePolicyKeysAreStable(t *testing.T) {
 		if bytes.Equal(first[i], other[i]) {
 			t.Fatalf("another seed made the same bytes at %d", i)
 		}
-	}
-	// the uncertified key is the compute-policy key itself, its certificate by another authority
-	fake, _ := newTestFakeComputePolicy(t, "stable")
-	keys := fake.Keys()
-	policyCertificate, policyOk := keys.Policy.PublicKey().(*ssh.Certificate)
-	uncertifiedCertificate, uncertifiedOk := keys.Uncertified.PublicKey().(*ssh.Certificate)
-	if !policyOk || !uncertifiedOk || !bytes.Equal(policyCertificate.Key.Marshal(), uncertifiedCertificate.Key.Marshal()) ||
-		!bytes.Equal(policyCertificate.SignatureKey.Marshal(), keys.Release.PublicKey().Marshal()) ||
-		!bytes.Equal(uncertifiedCertificate.SignatureKey.Marshal(), keys.OtherRelease.PublicKey().Marshal()) {
-		t.Fatal("the certificates do not name the keys the file header says")
 	}
 }
 

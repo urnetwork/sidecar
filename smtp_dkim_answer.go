@@ -27,7 +27,7 @@
 // key (SmtpDkimKeyRecordHolds), the rule api's GET /network/dns reads a domain's owed CNAMEs by. Logs name
 // selectors, never a domain (I-13).
 //
-// Off the sidecar_http leg: a page Worker sends no mail (§18.10).
+// Off the sidecar_http leg, whose Worker sends no mail (§18.10).
 
 package sidecar
 

@@ -66,6 +66,7 @@ type deviceRevokeAnswerFile struct {
 	Data       []byte `json:"data"`
 }
 
+// Where the removal that an answer belongs to stands.
 type deviceRevokeStanding int
 
 const (
@@ -102,6 +103,7 @@ func (self *deviceRevokeAnswer) standing(authority SidecarAuthority) deviceRevok
 	return deviceRevokeOther
 }
 
+// The stored form of a file to carry over, or nil for none.
 func newDeviceRevokeAnswerFile(carry *memberFileCarry) *deviceRevokeAnswerFile {
 	if carry == nil {
 		return nil
@@ -109,6 +111,7 @@ func newDeviceRevokeAnswerFile(carry *memberFileCarry) *deviceRevokeAnswerFile {
 	return &deviceRevokeAnswerFile{Version: carry.read.Version, TimeMillis: carry.read.TimeMillis, Data: carry.read.data}
 }
 
+// Rebuilds from the stored file what there is to carry over.
 func (self *deviceRevokeAnswer) carry(path string, file *deviceRevokeAnswerFile) (*memberFileCarry, error) {
 	if file == nil {
 		return nil, nil
@@ -132,6 +135,7 @@ type deviceRevokeAnswers struct {
 	now       func() time.Time
 }
 
+// The kept answers, over this sidecar's local store, record and clock.
 func (self *Sidecar) revokeAnswers() *deviceRevokeAnswers {
 	return &deviceRevokeAnswers{
 		store: func() (SidecarStore, error) {
@@ -169,6 +173,7 @@ func (self *deviceRevokeAnswers) keep(answer *deviceRevokeAnswer) error {
 	return writer.Commit()
 }
 
+// Removes the answer kept for a device.
 func (self *deviceRevokeAnswers) drop(deviceId Id) error {
 	store, err := self.store()
 	if err != nil {

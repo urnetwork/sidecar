@@ -142,6 +142,45 @@ func TestSmtpSenderOutcomesReachTheResult(t *testing.T) {
 	}
 }
 
+// A domain known under its MTA-STS policy, whose policy has run out and can't be fetched: whoever is on the way can cause
+// that at will, so the mail waits and goes once the policy is there, and is given back only at the end of the retries.
+func TestSmtpSenderHoldsAMailWhosePolicyCannotBeFetched(t *testing.T) {
+	world := newTestSenderWorld(t, nil)
+	world.tls.publishPolicy(t, "20261108", testTlsPolicy)
+	send := func(message *sidecar.SmtpOutboundMessage) *sidecar.SmtpDomainOutcome {
+		t.Helper()
+		return testDomainOutcome(t, world.send(message), testTlsDomain)
+	}
+	if outcome := send(world.message([]string{"bob@" + testTlsDomain}, nil, "body\r\n")); outcome.Outcome != sidecar.SmtpOutcomeSent || outcome.TlsLevel != sidecar.SmtpTlsLevelMtaSts {
+		t.Fatalf("under the policy: %+v", outcome)
+	}
+
+	world.tls.clock.Advance(testTlsPolicyMaxAge + time.Minute)
+	world.tls.mtaStsWay.down.Store(true)
+	message := world.message([]string{"bob@" + testTlsDomain}, nil, "body\r\n")
+	held := send(message)
+	if held.Outcome != sidecar.SmtpOutcomeDeferred || held.RetryAfter <= 0 || len(world.mx.Transactions()) != 1 || len(world.mailbox.Dsns()) != 0 {
+		t.Fatalf("with no policy: %+v, %d transactions, dsns %s", held, len(world.mx.Transactions()), testDsnText(world.mailbox.Dsns()))
+	}
+	world.tls.mtaStsWay.down.Store(false)
+	world.tls.clock.Advance(held.RetryAfter + world.settings.MtaStsFetchRetryTimeout)
+	if outcome := send(message); outcome.Outcome != sidecar.SmtpOutcomeSent || outcome.TlsLevel != sidecar.SmtpTlsLevelMtaSts || len(world.mx.Transactions()) != 2 {
+		t.Fatalf("with the policy again: %+v, %d transactions", outcome, len(world.mx.Transactions()))
+	}
+
+	world.tls.clock.Advance(testTlsPolicyMaxAge + time.Minute)
+	world.tls.mtaStsWay.down.Store(true)
+	message = world.message([]string{"bob@" + testTlsDomain}, nil, "body\r\n")
+	if outcome := send(message); outcome.Outcome != sidecar.SmtpOutcomeDeferred {
+		t.Fatalf("with no policy: %+v", outcome)
+	}
+	world.tls.clock.Advance(world.settings.RetryGiveUpTimeout)
+	outcome := send(message)
+	if dsns := world.mailbox.Dsns(); outcome.Outcome != sidecar.SmtpOutcomeTlsRefused || len(world.mx.Transactions()) != 2 || len(dsns) != 1 || !bytes.Contains(dsns[0].Dsn, []byte(sidecar.SmtpTlsRefusalStatus)) {
+		t.Fatalf("at the end: %+v, %d transactions, dsns %s", outcome, len(world.mx.Transactions()), testDsnText(dsns))
+	}
+}
+
 // A host with no ready key set only queues: no dial, no or/, nothing else.
 func TestSmtpSenderWithNoProverQueues(t *testing.T) {
 	world := newTestSenderWorld(t, &testSenderOptions{noProver: true})
@@ -166,12 +205,12 @@ func TestSmtpSenderWithNoProverQueues(t *testing.T) {
 	}
 }
 
-// A crash between MAIL and the result leaves or/ queued; the replay, once the take-over time has passed, sends at most
-// once more and says so, and a replay of a sent message sends nothing.
+// An attempt that ended before the server had the message leaves or/ queued; the replay, once the take-over time has
+// passed, sends it and says so, and a replay of a sent message sends nothing (smtp_once_test.go has the rest).
 func TestSmtpSenderReplaySendsAtMostOnceMore(t *testing.T) {
 	world := newTestSenderWorld(t, nil)
 	message := world.message([]string{"bob@" + testTlsDomain}, nil, "body\r\n")
-	// what a crash after MAIL leaves: queued, never rewritten
+	// what it leaves: queued, never rewritten
 	crashed := &sidecar.SmtpDomainOutcome{Domain: testTlsDomain, Outcome: sidecar.SmtpOutcomeQueued, UpdateTime: world.tls.clock.Now()}
 	if err := world.mailbox.WriteOutcomes(context.Background(), message.EffectKey, []*sidecar.SmtpDomainOutcome{crashed}); err != nil {
 		t.Fatal(err)
@@ -400,6 +439,9 @@ func TestSmtpSenderFs123SenderHalf(t *testing.T) {
 		check.Domains[1].ByteCount != measure.DataProofBytes+1024 || check.Domains[1].CapByteCount != measure.DataProofBytes {
 		t.Errorf("before any mode is known: %+v %+v", check.Domains[0], check.Domains[1])
 	}
+	if check.Domains[0].UploadByteCount != 0 || check.Domains[1].UploadByteCount != 0 {
+		t.Errorf("an upload before any mode is known: %d and %d", check.Domains[0].UploadByteCount, check.Domains[1].UploadByteCount)
+	}
 	result := world.send(message)
 	if testDomainOutcome(t, result, testTlsDomain).Outcome != sidecar.SmtpOutcomeSent {
 		t.Errorf("the CHUNKING domain: %+v", result.Domains)
@@ -421,6 +463,9 @@ func TestSmtpSenderFs123SenderHalf(t *testing.T) {
 	}
 	if check.Domains[0].ExpectedDelay <= 0 || check.Domains[1].ExpectedDelay <= check.Domains[0].ExpectedDelay {
 		t.Errorf("delays %v and %v", check.Domains[0].ExpectedDelay, check.Domains[1].ExpectedDelay)
+	}
+	if check.Domains[0].UploadByteCount == 0 || check.Domains[1].UploadByteCount < check.Domains[0].UploadByteCount {
+		t.Errorf("uploads %d and %d", check.Domains[0].UploadByteCount, check.Domains[1].UploadByteCount)
 	}
 	dsns := world.mailbox.Dsns()
 	if len(dsns) != 1 || !bytes.Contains(dsns[0].Dsn, []byte(testDataDomain)) {
@@ -459,6 +504,81 @@ func TestSmtpCheckPricesTheGateSendInUnits(t *testing.T) {
 	// DATA's envelope holds DATA too: the gate's header block and 10 recipients, 3 units before the body
 	if got := sidecar.SmtpSendUnitsForTest(10, 4095, sidecar.SmtpModeData, aes); got != 6 {
 		t.Errorf("DATA: %d units", got)
+	}
+}
+
+// The upload Check and SendResult tell is whole MB near what real proofs came to: 3.3 MB for a short mail in BDAT, 3.6
+// in DATA, 4.2 for D-SMTP-16's gate send, and 22.9 for 99,264 octets in DATA (smtpproof's sends, header blocks of about
+// 2,900 octets but the gate's). BDAT's grows by the message alone, and an unknown mode has none.
+func TestSmtpUploadIsNearTheMeasuredSends(t *testing.T) {
+	for _, c := range []struct {
+		recipients int
+		header     uint64
+		body       uint64
+		mode       sidecar.SmtpMode
+		want       uint64
+	}{
+		{recipients: 1, header: 2900, body: 264, mode: sidecar.SmtpModeBdat, want: 3_000_000},
+		{recipients: 1, header: 2900, body: 264, mode: sidecar.SmtpModeData, want: 4_000_000},
+		{recipients: 10, header: 3979, body: 264, mode: sidecar.SmtpModeBdat, want: 4_000_000},
+		{recipients: 1, header: 2900, body: 99264, mode: sidecar.SmtpModeData, want: 23_000_000},
+		{recipients: 1, header: 2900, body: 99264, mode: sidecar.SmtpModeBdat, want: 3_000_000},
+		{recipients: 1, header: 2900, body: 25_000_000, mode: sidecar.SmtpModeBdat, want: 28_000_000},
+		{recipients: 1, header: 2900, body: 264, mode: sidecar.SmtpModeUnknown, want: 0},
+	} {
+		if got := sidecar.SmtpUploadByteCountForTest(c.recipients, c.header, c.body, c.mode); got != c.want {
+			t.Errorf("%d recipients, %d header and %d body octets in mode %d: %d, want %d", c.recipients, c.header, c.body, c.mode, got, c.want)
+		}
+	}
+}
+
+// Calls onDial ahead of every dial.
+type testDialHook struct {
+	sidecar.SmtpEdgeDialer
+	onDial func()
+}
+
+func (self *testDialHook) DialSmtpEdge(ctx context.Context) (sidecar.SmtpEdgeStream, error) {
+	self.onDial()
+	return self.SmtpEdgeDialer.DialSmtpEdge(ctx)
+}
+
+// While this device sends a queued message, its result tells what it uploads, once the domain's mode is known: not on
+// the first send to a domain, on the second, and no longer once the send has ended.
+func TestSmtpSenderTellsWhatAQueuedSendUploads(t *testing.T) {
+	var onDial func()
+	world := newTestSenderWorld(t, &testSenderOptions{
+		dialer: func(stub *sidecartest.StubSmtpEdgeDialer) sidecar.SmtpEdgeDialer {
+			return &testDialHook{SmtpEdgeDialer: stub, onDial: func() { onDial() }}
+		},
+	})
+	read := func(message *sidecar.SmtpOutboundMessage) *sidecar.SmtpDomainOutcome {
+		t.Helper()
+		outcomes, err := world.mailbox.ReadOutcomes(context.Background(), message.EffectKey)
+		if err != nil || len(outcomes) != 1 {
+			t.Fatalf("outcomes %v: %v", outcomes, err)
+		}
+		world.sender.FillUploadsForTest(message.EffectKey, outcomes)
+		return outcomes[0]
+	}
+	for i, wantUpload := range []bool{false, true} {
+		message := world.message([]string{"bob@" + testTlsDomain}, nil, "body\r\n")
+		dials := 0
+		onDial = func() {
+			dials += 1
+			if outcome := read(message); outcome.Outcome != sidecar.SmtpOutcomeQueued || (outcome.UploadByteCount != 0) != wantUpload {
+				t.Errorf("send %d as it dials: %+v", i, outcome)
+			}
+		}
+		if outcome := testDomainOutcome(t, world.send(message), testTlsDomain); outcome.Outcome != sidecar.SmtpOutcomeSent {
+			t.Fatalf("send %d: %+v", i, outcome)
+		}
+		if dials == 0 {
+			t.Fatalf("send %d dialed nothing", i)
+		}
+		if outcome := read(message); outcome.Outcome != sidecar.SmtpOutcomeSent || outcome.UploadByteCount != 0 {
+			t.Errorf("send %d once it ended: %+v", i, outcome)
+		}
 	}
 }
 

@@ -4,8 +4,8 @@
 // (SMTP-M9-07). It speaks the frames (smtp_frame.go), resolves and dials through the seams
 // (SmtpMxResolver and SmtpMxDialer, MxWorld in tests), runs the pre-TLS dialog itself, and splices
 // whole TLS records through a SmtpProofSession, so nothing reaches the MX that the session did not
-// clear. SubmitProof and Handshake are SMTP_PROOF's and SMTP_HANDSHAKE's handlers, and ProofChannel
-// lands a sender's calls on them as smtpProofChannel's RPCs would, every SmtpProof field included.
+// clear. The SHTS and the parts come as proof records on the same stream (smtp_proof_record.go) and are
+// checked in its reading loop, one at a time, without the engine's limits, charge or wait.
 // Dialer gives a sidecar.SmtpEdgeDialer whose streams the stub serves, keeping each SmtpOutcome.
 //
 // A preamble naming a key set the verifier does not hold is answered KEYS before any MX is dialed
@@ -44,6 +44,7 @@ var (
 	errSmtpPreTlsNoStartTls = errors.New("smtp pre-tls: no STARTTLS offered")
 	errSmtpPreTlsInjected   = errors.New("smtp pre-tls: octets after STARTTLS's 220")
 	errStubSmtpEdgeNoSend   = errors.New("stub smtp edge: no such send")
+	errStubSmtpEdgeAnswered = errors.New("stub smtp edge: a part answered by the settings")
 )
 
 // The lowercase unpadded base32 the issued values use.
@@ -70,6 +71,11 @@ type StubSmtpEdgeSettings struct {
 	// The most octets one TLS record may hold on the wire, header included: 2^14 + 2,048 of ciphertext
 	// (RFC 5246 §6.2.3) and the 5-octet header, past any 1.3 record's 2^14 + 256.
 	RecordMaxByteCount int
+	// The most octets of a part's head: 64 KiB, the engine's.
+	PartHeadMaxByteCount int
+	// Answers a whole part in place of the session, which then never sees it, and ends the connection: a TRY_LATER, a
+	// QUOTA or a code of no meaning. Nil, or a nil answer, leaves the part to the session.
+	AnswerPart func(part *sidecar.SmtpProofPart) *protocol.SmtpProofResult
 }
 
 func DefaultStubSmtpEdgeSettings() *StubSmtpEdgeSettings {
@@ -79,11 +85,14 @@ func DefaultStubSmtpEdgeSettings() *StubSmtpEdgeSettings {
 		HeloName:           "o1.out.root.example",
 		EnvelopeDomain:     "b.n1.root.example",
 		RecordMaxByteCount: 5 + 16*1024 + 2048,
+
+		PartHeadMaxByteCount: 64 * 1024,
 	}
 }
 
 // One connection the stub spliced.
 type stubSmtpConnection struct {
+	sendId  []byte
 	session sidecar.SmtpProofSession
 	mxConn  net.Conn
 	// ClientRecord, VerifyPart and DiscloseShts each write what they clear under this, so the MX
@@ -91,6 +100,26 @@ type stubSmtpConnection struct {
 	writeLock sync.Mutex
 	closeOnce sync.Once
 	sidecar   net.Conn
+	// one record at a time to the sidecar: the MX's and the answers
+	sidecarWriteLock sync.Mutex
+	// the part being read, its head's octets and then its proof's; the loop reading the sidecar alone uses them
+	gathered []byte
+	part     *sidecar.SmtpProofPart
+}
+
+func (self *stubSmtpConnection) writeSidecar(record []byte) error {
+	self.sidecarWriteLock.Lock()
+	defer self.sidecarWriteLock.Unlock()
+	_, err := self.sidecar.Write(record)
+	return err
+}
+
+func (self *stubSmtpConnection) answerPart(result *protocol.SmtpProofResult) error {
+	record, err := sidecar.EncodeSmtpProofResultRecord(result)
+	if err != nil {
+		return err
+	}
+	return self.writeSidecar(record)
 }
 
 func (self *stubSmtpConnection) close() {
@@ -116,11 +145,12 @@ type StubSmtpEdge struct {
 	verifier sidecar.SmtpProofVerifier
 	settings *StubSmtpEdgeSettings
 
-	stateLock   sync.Mutex
-	preambles   []*protocol.SmtpPreamble
-	results     []*protocol.SmtpPreambleResult
-	connections map[string]*stubSmtpConnection
-	outcomes    []*protocol.SmtpOutcome
+	stateLock      sync.Mutex
+	preambles      []*protocol.SmtpPreamble
+	results        []*protocol.SmtpPreambleResult
+	outcomes       []*protocol.SmtpOutcome
+	handshakeCount int
+	partCount      int
 }
 
 // A nil settings takes DefaultStubSmtpEdgeSettings.
@@ -128,7 +158,7 @@ func NewStubSmtpEdge(resolver sidecar.SmtpMxResolver, dialer sidecar.SmtpMxDiale
 	if settings == nil {
 		settings = DefaultStubSmtpEdgeSettings()
 	}
-	return &StubSmtpEdge{resolver: resolver, dialer: dialer, verifier: verifier, settings: settings, connections: map[string]*stubSmtpConnection{}}
+	return &StubSmtpEdge{resolver: resolver, dialer: dialer, verifier: verifier, settings: settings}
 }
 
 // Every preamble read, in order.
@@ -227,17 +257,7 @@ func (self *StubSmtpEdge) Serve(ctx context.Context, conn net.Conn) error {
 		mxConn.Close()
 		return refuse(protocol.SmtpPreambleCode_SMTP_PREAMBLE_TRY_LATER)
 	}
-	connection := &stubSmtpConnection{session: session, mxConn: mxConn, sidecar: conn}
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		self.connections[string(sendId)] = connection
-	}()
-	defer func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		delete(self.connections, string(sendId))
-	}()
+	connection := &stubSmtpConnection{sendId: sendId, session: session, mxConn: mxConn, sidecar: conn}
 	if err := answer(result); err != nil {
 		connection.close()
 		return err
@@ -392,7 +412,7 @@ func (self *StubSmtpEdge) splice(connection *stubSmtpConnection) {
 			if err := connection.session.ServerRecord(record); err != nil {
 				return
 			}
-			if _, err := connection.sidecar.Write(record); err != nil {
+			if err := connection.writeSidecar(record); err != nil {
 				return
 			}
 		}
@@ -403,6 +423,12 @@ func (self *StubSmtpEdge) splice(connection *stubSmtpConnection) {
 			record, err := readSmtpTlsRecord(connection.sidecar, self.settings.RecordMaxByteCount)
 			if err != nil {
 				return
+			}
+			if sidecar.IsSmtpProofRecord(record) {
+				if err := self.takeProofRecord(connection, record); err != nil {
+					return
+				}
+				continue
 			}
 			err = func() error {
 				connection.writeLock.Lock()
@@ -421,123 +447,106 @@ func (self *StubSmtpEdge) splice(connection *stubSmtpConnection) {
 	<-done
 }
 
-func (self *StubSmtpEdge) connection(sendId []byte) *stubSmtpConnection {
+// One proof record of the sidecar's stream, as the engine takes it (smtpedgeservice's proof_stream.go): the SHTS, or a
+// part's next octets, whose whole part the session checks here and now. Each is answered on the stream, and an error
+// ends the connection after its answer.
+func (self *StubSmtpEdge) takeProofRecord(connection *stubSmtpConnection, record []byte) error {
+	recordType, payload, err := sidecar.DecodeSmtpProofRecord(record)
+	if err != nil {
+		return err
+	}
+	switch recordType {
+	case sidecar.SmtpProofRecordHandshake:
+		handshake := &protocol.SmtpHandshake{}
+		if err := proto.Unmarshal(payload, handshake); err != nil {
+			return err
+		}
+		code := protocol.SmtpHandshakeCode_SMTP_HANDSHAKE_OK
+		checked := self.clear(connection, handshake.GetSendId(), func() ([][]byte, error) {
+			return connection.session.DiscloseShts(handshake.GetShts())
+		})
+		if checked != nil {
+			code = protocol.SmtpHandshakeCode_SMTP_HANDSHAKE_INVALID
+		}
+		self.countProof(func() { self.handshakeCount += 1 })
+		answer, err := sidecar.EncodeSmtpHandshakeResultRecord(&protocol.SmtpHandshakeResult{Code: uint32(code)})
+		if err != nil {
+			return err
+		}
+		return errors.Join(checked, connection.writeSidecar(answer))
+	case sidecar.SmtpProofRecordPart:
+	default:
+		return fmt.Errorf("stub smtp edge: a record of type %#x from a sidecar", recordType)
+	}
+	connection.gathered = append(connection.gathered, payload...)
+	if connection.part == nil {
+		part, byteCount, err := sidecar.TakeSmtpProofPartHead(connection.gathered, self.settings.PartHeadMaxByteCount)
+		if err != nil || part == nil {
+			return err
+		}
+		if err := connection.session.OpenPart(part); err != nil {
+			return errors.Join(err, connection.answerPart(&protocol.SmtpProofResult{Code: uint32(protocol.SmtpProofCode_SMTP_PROOF_INVALID)}))
+		}
+		connection.part = part
+		connection.gathered = connection.gathered[byteCount:]
+	}
+	part := connection.part
+	if uint64(len(connection.gathered)) < part.ProofByteCount {
+		return nil
+	}
+	part.Proof = connection.gathered[:part.ProofByteCount]
+	excess := uint64(len(connection.gathered)) - part.ProofByteCount
+	connection.part, connection.gathered = nil, nil
+	result := &protocol.SmtpProofResult{Code: uint32(protocol.SmtpProofCode_SMTP_PROOF_OK)}
+	if self.settings.AnswerPart != nil {
+		if answer := self.settings.AnswerPart(part); answer != nil {
+			return errors.Join(errStubSmtpEdgeAnswered, connection.answerPart(answer))
+		}
+	}
+	checked := self.clear(connection, part.SendId, func() ([][]byte, error) {
+		if 0 < excess {
+			return nil, sidecar.ErrSmtpProofRecord
+		}
+		return connection.session.VerifyPart(context.Background(), part)
+	})
+	if checked != nil {
+		result.Code = uint32(protocol.SmtpProofCode_SMTP_PROOF_INVALID)
+	}
+	self.countProof(func() { self.partCount += 1 })
+	return errors.Join(checked, connection.answerPart(result))
+}
+
+// Runs one session call for the connection's own send and writes what it clears.
+func (self *StubSmtpEdge) clear(connection *stubSmtpConnection, sendId []byte, call func() ([][]byte, error)) error {
+	if !bytes.Equal(sendId, connection.sendId) {
+		return errStubSmtpEdgeNoSend
+	}
+	connection.writeLock.Lock()
+	defer connection.writeLock.Unlock()
+	cleared, err := call()
+	if err != nil {
+		return err
+	}
+	return connection.writeClearedWithLock(cleared)
+}
+
+func (self *StubSmtpEdge) countProof(count func()) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.connections[string(sendId)]
+	count()
 }
 
-// SMTP_PROOF's handler: the part checked by the connection's session, what it clears written to the
-// MX, and the connection cut on a refusal (§14.7).
-func (self *StubSmtpEdge) SubmitProof(ctx context.Context, proof *protocol.SmtpProof) *protocol.SmtpProofResult {
-	invalid := &protocol.SmtpProofResult{Code: uint32(protocol.SmtpProofCode_SMTP_PROOF_INVALID)}
-	connection := self.connection(proof.GetSendId())
-	if connection == nil {
-		return invalid
-	}
-	part := &sidecar.SmtpProofPart{
-		SendId:            proof.GetSendId(),
-		Index:             proof.GetIndex(),
-		Mode:              proof.GetMode(),
-		FirstRecord:       proof.GetFirstRecord(),
-		LastRecord:        proof.GetLastRecord(),
-		Proof:             proof.GetProof(),
-		Last:              proof.GetLast(),
-		ServerRecordCount: proof.GetServerRecordCount(),
-		Records:           proof.GetRecords(),
-		KeyCommitment:     proof.GetKeyCommitment(),
-		ReplyCount:        proof.GetReplyCount(),
-		HeaderRecordCount: proof.GetHeaderRecordCount(),
-		Carry:             proof.GetCarry(),
-	}
-	err := func() error {
-		connection.writeLock.Lock()
-		defer connection.writeLock.Unlock()
-		cleared, err := connection.session.VerifyPart(ctx, part)
-		if err != nil {
-			return err
-		}
-		return connection.writeClearedWithLock(cleared)
-	}()
-	if err != nil {
-		connection.close()
-		return invalid
-	}
-	return &protocol.SmtpProofResult{Code: uint32(protocol.SmtpProofCode_SMTP_PROOF_OK)}
+// How many SHTS and whole parts came on the streams the stub served.
+func (self *StubSmtpEdge) ProofCounts() (handshakeCount int, partCount int) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.handshakeCount, self.partCount
 }
 
-// SMTP_HANDSHAKE's handler: E2 over the disclosed SHTS, which the session uses and forgets.
-func (self *StubSmtpEdge) Handshake(ctx context.Context, handshake *protocol.SmtpHandshake) *protocol.SmtpHandshakeResult {
-	invalid := &protocol.SmtpHandshakeResult{Code: uint32(protocol.SmtpHandshakeCode_SMTP_HANDSHAKE_INVALID)}
-	connection := self.connection(handshake.GetSendId())
-	if connection == nil {
-		return invalid
-	}
-	err := func() error {
-		connection.writeLock.Lock()
-		defer connection.writeLock.Unlock()
-		cleared, err := connection.session.DiscloseShts(handshake.GetShts())
-		if err != nil {
-			return err
-		}
-		return connection.writeClearedWithLock(cleared)
-	}()
-	if err != nil {
-		connection.close()
-		return invalid
-	}
-	return &protocol.SmtpHandshakeResult{Code: uint32(protocol.SmtpHandshakeCode_SMTP_HANDSHAKE_OK)}
-}
-
-// A sender's channel for one send, landing as smtpProofChannel's RPCs would on the two handlers.
-func (self *StubSmtpEdge) ProofChannel(sendId []byte) sidecar.SmtpProofChannel {
-	return &stubSmtpProofChannel{edge: self, sendId: bytes.Clone(sendId)}
-}
-
-type stubSmtpProofChannel struct {
-	edge   *StubSmtpEdge
-	sendId []byte
-}
-
-func (self *stubSmtpProofChannel) DiscloseShts(ctx context.Context, shts []byte) error {
-	result := self.edge.Handshake(ctx, &protocol.SmtpHandshake{SendId: self.sendId, Shts: shts})
-	if result.GetCode() != uint32(protocol.SmtpHandshakeCode_SMTP_HANDSHAKE_OK) {
-		return fmt.Errorf("%w: handshake answered %d", errStubSmtpEdgeNoSend, result.GetCode())
-	}
-	return nil
-}
-
-func (self *stubSmtpProofChannel) SubmitPart(ctx context.Context, part *sidecar.SmtpProofPart) error {
-	result := self.edge.SubmitProof(ctx, &protocol.SmtpProof{
-		SendId:            self.sendId,
-		Index:             part.Index,
-		Mode:              part.Mode,
-		FirstRecord:       part.FirstRecord,
-		LastRecord:        part.LastRecord,
-		Proof:             part.Proof,
-		Last:              part.Last,
-		ServerRecordCount: part.ServerRecordCount,
-		Records:           part.Records,
-		KeyCommitment:     part.KeyCommitment,
-		ReplyCount:        part.ReplyCount,
-		HeaderRecordCount: part.HeaderRecordCount,
-		Carry:             part.Carry,
-	})
-	if result.GetCode() != uint32(protocol.SmtpProofCode_SMTP_PROOF_OK) {
-		return fmt.Errorf("%w: part %d answered %d", errStubSmtpEdgeNoSend, part.Index, result.GetCode())
-	}
-	return nil
-}
-
-// One stream a sender dialed to the stub: the sidecar's end of a pipe whose far end the stub serves, its channel
-// landing on the stub's handlers.
+// One stream a sender dialed to the stub: the sidecar's end of a pipe whose far end the stub serves.
 type stubSmtpEdgeStream struct {
 	net.Conn
 	edge *StubSmtpEdge
-}
-
-func (self *stubSmtpEdgeStream) ProofChannel(sendId []byte) sidecar.SmtpProofChannel {
-	return self.edge.ProofChannel(sendId)
 }
 
 func (self *stubSmtpEdgeStream) SendOutcome(ctx context.Context, outcome *protocol.SmtpOutcome) error {

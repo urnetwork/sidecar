@@ -31,6 +31,7 @@ func RegisterSmtpQuotaScripts(redis *FakeRedis) {
 	redis.RegisterScript(smtpedgeservice.SmtpQuotaReserveScript.Name, smtpQuotaReserveTwin)
 	redis.RegisterScript(smtpedgeservice.SmtpQuotaDebitScript.Name, smtpQuotaDebitTwin)
 	redis.RegisterScript(smtpedgeservice.SmtpQuotaCloseScript.Name, smtpQuotaCloseTwin)
+	redis.RegisterScript(smtpedgeservice.SmtpQuotaProofScript.Name, smtpQuotaProofTwin)
 	redis.RegisterScript(smtpedgeservice.SmtpQuotaHaltScript.Name, smtpQuotaHaltTwin)
 	redis.RegisterScript(smtpedgeservice.SmtpHourCountScript.Name, smtpHourCountTwin)
 	redis.RegisterScript(smtpedgeservice.SmtpHourUncountScript.Name, smtpHourUncountTwin)
@@ -328,6 +329,45 @@ func smtpQuotaCloseTwin(call *FakeRedisScriptCall) (*sidecar.RedisReply, error) 
 		}
 	}
 	return RedisIntegerReply(1), nil
+}
+
+// smtpedgeservice.SmtpQuotaProofScript.
+func smtpQuotaProofTwin(call *FakeRedisScriptCall) (*sidecar.RedisReply, error) {
+	if len(call.Keys) != 1 || len(call.Args) != 4 {
+		return nil, errSmtpTwinArguments
+	}
+	key := call.Keys[0]
+	now := call.Now().UnixMilli()
+	field := "v:" + call.Args[0]
+	bytes, err := smtpTwinArg(call, 1)
+	if err != nil {
+		return nil, err
+	}
+	limit, err := smtpTwinArg(call, 2)
+	if err != nil {
+		return nil, err
+	}
+	keyTtl, err := smtpTwinArg(call, 3)
+	if err != nil {
+		return nil, err
+	}
+	used, err := smtpTwinHashNumber(call, key, field)
+	if err != nil {
+		return nil, err
+	}
+	if limit != -1 && limit < used+bytes {
+		return smtpTwinReply(int64(3), (now/86400000+1)*86400000-now), nil
+	}
+	if _, err := smtpTwinHashAdd(call, key, field, bytes); err != nil {
+		return nil, err
+	}
+	if err := call.HashExpire(key, []string{field}, time.Duration(keyTtl)*time.Millisecond); err != nil {
+		return nil, err
+	}
+	if _, err := call.Expire(key, time.Duration(keyTtl)*time.Millisecond); err != nil {
+		return nil, err
+	}
+	return smtpTwinReply(int64(1), int64(0)), nil
 }
 
 // smtpedgeservice.SmtpQuotaHaltScript.

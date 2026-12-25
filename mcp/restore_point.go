@@ -168,6 +168,8 @@ type RestorePoint struct {
 	ledger    *restoreLedgerState
 	// a scan after a restart or a coverage gap attributes every change foreign
 	foreignPending bool
+	// until it closes, a scan reads each change it finds foreign: the run's next tool began before it (NoteOvertaken)
+	overtakenDone <-chan struct{}
 	// by tool_use_id
 	holds map[string]*restoreHold
 	// the tool calls under way, by tool_use_id: each PreToolUse's time (ToolInFlight)

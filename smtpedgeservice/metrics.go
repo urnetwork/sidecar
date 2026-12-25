@@ -73,6 +73,8 @@ type smtpMetrics struct {
 	proofSeconds sidecar.MetricsHistogram
 	// Time to verify one part, unlabelled (DESIGN-DETAILS 3.7).
 	verifySeconds sidecar.MetricsHistogram
+	// Parts answered, by why (proof_stream.go's set).
+	proofParts sidecar.MetricsCounter
 	// The parts one connection took, unlabelled (DESIGN-DETAILS 3.7).
 	connectionParts sidecar.MetricsHistogram
 	// Cuts and outcomes handed to §14.8's ladder, by how each went.
@@ -88,6 +90,7 @@ func newSmtpMetrics(metrics sidecar.Metrics) *smtpMetrics {
 		connections:   metrics.Counter("urnetwork_smtpedge_connections_total", "Connections ended, by result, mode and TLS level.", "result", "mode", "tls_level"),
 		proofSeconds:  metrics.Histogram("urnetwork_smtpedge_proof_seconds", "Time to verify one proof part, by mode.", nil, "mode"),
 		verifySeconds: metrics.Histogram("urnetwork_smtpedge_part_verify_seconds", "Time to verify one proof part.", nil),
+		proofParts:    metrics.Counter("urnetwork_smtpedge_proof_parts_total", "Proof parts answered, by result.", "result"),
 		connectionParts: metrics.Histogram("urnetwork_smtpedge_connection_parts", "Proof parts one connection took.",
 			[]float64{1, 2, 4, 8, 16, 32, 64, 128}),
 		haltEvents: metrics.Counter("urnetwork_smtpedge_halt_events_total", "Cuts and outcomes handed to the halt rule, by result.", "result"),

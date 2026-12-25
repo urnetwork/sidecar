@@ -22,7 +22,7 @@
 //	remove    RemovePresenceKey: §16.6's remove row for a presence key, on a phone as on a computer. The daemon's
 //	          RevokePresenceKey is it, and takes the member's SSH keys besides
 //
-// A webauthn-es256 proof verifies only from an origin of §16.6's list, read from the client data's origin alone: a
+// A WebAuthn key's proof verifies only from an origin of §16.6's list, read from the client data's origin alone: a
 // browser ceremony runs in the protected top-level https://ur.io document, and one a frame of another origin ran is
 // refused whatever top origin it names. A failed or refused check signs nothing. A key the authenticator made for a
 // registration that then signed nothing is taken off it again. Nothing here holds a private key: the authenticator
@@ -48,15 +48,15 @@ import (
 type PresenceKeyHandle struct {
 	// The authenticator's name for it, at most 64 bytes: a credential id, or a hash of the key.
 	KeyId []byte
-	// webauthn-es256 or ecdsa-p256-sha256.
+	// webauthn-es256, webauthn-rs256 or ecdsa-p256-sha256.
 	Alg bridge.KeyAlg
-	// A SEC 1 uncompressed point, 65 bytes (QD-445).
+	// A SEC 1 uncompressed point, 65 bytes (QD-445), or for webauthn-rs256 the RSA modulus (bridge.CheckPresencePublicKey).
 	PublicKey []byte
 	// KeyRegister.attestation's bytes for a webauthn-es256 key: EncodePresenceAttestation's map of the create ceremony's
 	// attestation object and its client data, the clientDataJSON a platform API returned or the JSON a CTAP2 client
 	// hashed (QD-730). The object is the authenticator's own, statement included, where its format is one §16.6 names
 	// (QD-885): one that verifies and chains to no pinned root still registers, labelled asserted.
-	// Empty for an ecdsa-p256-sha256 key, which carries none, and for a client that kept none.
+	// Empty for an ecdsa-p256-sha256 or webauthn-rs256 key, which carries none, and for a client that kept none.
 	Attestation []byte
 }
 
@@ -67,8 +67,8 @@ type PresenceProvider interface {
 	// Whether it holds the key of keyId.
 	Holds(keyId []byte) bool
 	// One assertion of keyId over message, asking the person afresh, never a reused authentication: for
-	// webauthn-es256 the authenticator_data and client_data_json of a webauthn.get whose challenge is
-	// base64url(SHA-256(message)), and the DER signature over authenticator_data || SHA-256(client_data_json); for
+	// a WebAuthn key the authenticator_data and client_data_json of a webauthn.get whose challenge is
+	// base64url(SHA-256(message)), and the signature over authenticator_data || SHA-256(client_data_json); for
 	// ecdsa-p256-sha256 the DER signature over SHA-256(message). key_id and signature are set in the evidence. An
 	// error when the person refused, the bound passed or the key failed.
 	Assert(ctx context.Context, keyId []byte, message []byte) (*bridge.WebAuthnEvidence, error)
@@ -335,7 +335,8 @@ func (self *Sidecar) registerPresenceKey(
 			}
 		}
 	}()
-	if _, err := presenceSignedKeyAlg(handle.Alg); err != nil || len(handle.PublicKey) != 65 ||
+	keyAlg, err := presenceSignedKeyAlg(handle.Alg)
+	if err != nil || bridge.CheckPresencePublicKey(keyAlg, handle.PublicKey) != nil ||
 		len(handle.KeyId) == 0 || configKeyIdMaxByteCount < len(handle.KeyId) {
 		return nil, fmt.Errorf("%w: alg %s, key_id %d bytes, public key %d bytes", ErrPresenceKeyInvalid, handle.Alg, len(handle.KeyId), len(handle.PublicKey))
 	}

@@ -366,17 +366,30 @@ func TestInferLocalCatalogWithoutAnEngine(t *testing.T) {
 	cases := []struct {
 		device *InferDeviceCapabilities
 		reason string
+		none   InferLocalNone
 	}{
-		{device: testInferDevice("darwin/amd64", InferDeviceClassDesktop, 64, false), reason: "darwin/amd64"},
-		{device: testInferDevice("windows/arm64", InferDeviceClassLaptop, 32, false), reason: "windows/arm64"},
-		{device: testInferDevice("windows/amd64", InferDeviceClassDesktop, 64, false), reason: "pins no local engine"},
-		{device: testInferDevice("", InferDeviceClassDesktop, 64, false), reason: "platform is unknown"},
-		{device: nil, reason: "platform is unknown"},
+		{device: testInferDevice("darwin/amd64", InferDeviceClassDesktop, 64, false), reason: "darwin/amd64", none: InferLocalNoneUnsupported},
+		{device: testInferDevice("windows/arm64", InferDeviceClassLaptop, 32, false), reason: "windows/arm64", none: InferLocalNoneUnsupported},
+		{device: testInferDevice("windows/amd64", InferDeviceClassDesktop, 64, false), reason: "pins no local engine", none: InferLocalNoneUnsupported},
+		{device: testInferDevice("", InferDeviceClassDesktop, 64, false), reason: "platform is unknown", none: InferLocalNoneUnread},
+		{device: nil, reason: "platform is unknown", none: InferLocalNoneUnread},
 	}
 	for _, c := range cases {
 		catalog := testInferLocalCatalog(t, testInferManifest(), c.device)
 		if len(catalog.Entries()) != 0 || !strings.Contains(catalog.LocalUnavailable(), c.reason) {
 			t.Errorf("%+v: %d entries, %q", c.device, len(catalog.Entries()), catalog.LocalUnavailable())
+		}
+		// a filter and the remote entries joined after keep the reason, which the picker carries
+		joined, err := catalog.Join(testInferRemoteEntries())
+		if err != nil {
+			t.Fatal(err)
+		}
+		picker, err := BuildInferPicker(InferModelsListingOf(joined, nil, nil, nil), nil, PickerChat, true, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if catalog.LocalNone() != c.none || joined.LocalNone() != c.none || picker.LocalNone != c.none {
+			t.Errorf("%+v: the reason %q, joined %q, the picker's %q", c.device, catalog.LocalNone(), joined.LocalNone(), picker.LocalNone)
 		}
 		if _, err := catalog.Resolve("local-gemma-4-e2b-off", ""); !errors.Is(err, ErrInferModelUnknown) {
 			t.Errorf("%+v resolved a local model: %v", c.device, err)
@@ -977,5 +990,41 @@ func TestInferCatalogHarnessStrengthRefusesMalformedManifest(t *testing.T) {
 	manifest.Models[0].HarnessStrength = HarnessStrength("unknown")
 	if _, err := NewInferLocalCatalog(manifest, testInferDevice("linux/amd64", InferDeviceClassLaptop, 24, false), settings); !errors.Is(err, ErrInferManifestInvalid) {
 		t.Errorf("local catalog with a malformed manifest strength: %v", err)
+	}
+}
+
+// A device is judged by the memory it was sold with, not by the part its system reports: a laptop of 16 GiB says 15.4 or
+// less, a phone of 6 GiB about 5.4. One sold with less than a model needs is still told so.
+func TestInferLocalModelsAtTheMemoryASystemReports(t *testing.T) {
+	const gib = 1024 * 1024 * 1024
+	for _, c := range []struct {
+		platform string
+		class    InferDeviceClass
+		reported float64
+		want     string
+	}{
+		{platform: "linux/amd64", class: InferDeviceClassLaptop, reported: 15.4, want: "local-gemma-4-e4b-off"},
+		{platform: "windows/amd64", class: InferDeviceClassLaptop, reported: 14, want: "local-gemma-4-e4b-off"},
+		{platform: "linux/amd64", class: InferDeviceClassLaptop, reported: 11.6, want: "local-gemma-4-e2b-off"},
+		{platform: "android/arm64", class: InferDeviceClassPhone, reported: 5.4, want: "local-gemma-4-e2b-off"},
+		{platform: "android/amd64", class: InferDeviceClassPhone, reported: 7.6, want: "local-gemma-4-e2b-off"},
+		{platform: "ios/arm64", class: InferDeviceClassPhone, reported: 5.5, want: "local-gemma-4-e2b-off"},
+		{platform: "android/arm64", class: InferDeviceClassPhone, reported: 3.7, want: ""},
+	} {
+		manifest := testInferManifest()
+		if manifest.Engine(c.platform) == nil {
+			manifest.Engines = append(manifest.Engines, &InferManifestEngine{Platform: c.platform, Version: "v0.21.0", Libraries: manifest.Engines[0].Libraries})
+		}
+		device := testInferDevice(c.platform, c.class, 0, false)
+		device.MemoryByteCount = int64(c.reported * gib)
+		catalog := testInferLocalCatalog(t, manifest, device)
+		if name, _ := catalog.Recommended(); name != c.want {
+			t.Errorf("%s with %.1f GiB reported: %q, want %q", c.platform, c.reported, name, c.want)
+		}
+		for _, entry := range catalog.Entries() {
+			if entry.Model == "gemma-4-26b-a4b" && entry.Unavailable == "" {
+				t.Errorf("%s with %.1f GiB is offered the largest model", c.platform, c.reported)
+			}
+		}
 	}
 }

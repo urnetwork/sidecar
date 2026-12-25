@@ -334,6 +334,15 @@ func (self *FetchClient) GetOpening(ctx context.Context, rawUrl string, open Fet
 	return self.get(ctx, rawUrl, open, true)
 }
 
+// The key of a fetch that leaves by another exit than the last one.
+type fetchAnotherExitKey struct{}
+
+// ctx for a fetch that a SidecarEgressFetchOpener opens by an exit other than the one its egress last chose, where
+// another opens: a second try after the first one's way failed.
+func withFetchAnotherExit(ctx context.Context) context.Context {
+	return context.WithValue(ctx, fetchAnotherExitKey{}, true)
+}
+
 // The opener of a session of egress leaving by route: the policy's auto, or exits with its exit. A run's fetches share
 // the window kept for it (fetch_egress_kept.go).
 func SidecarEgressFetchOpener(egress *SidecarEgress, route *ComputeRoutePolicy) FetchSessionOpener {
@@ -341,7 +350,9 @@ func SidecarEgressFetchOpener(egress *SidecarEgress, route *ComputeRoutePolicy) 
 		if egress == nil || route == nil {
 			return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, nil, "no egress to fetch through")
 		}
-		session, err := egress.Session(ctx, &SidecarEgressSessionArgs{Egress: route.Egress, Exit: route.Exit, Keep: deviceCallKeep(ctx)})
+		session, err := egress.Session(ctx, &SidecarEgressSessionArgs{
+			Egress: route.Egress, Exit: route.Exit, Keep: deviceCallKeep(ctx), Fresh: ctx.Value(fetchAnotherExitKey{}) != nil,
+		})
 		if err != nil {
 			return nil, err
 		}

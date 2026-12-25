@@ -184,6 +184,7 @@ type gitHostSender struct {
 	err    error
 }
 
+// Writes on, keeping the last error that the writer gave.
 func (self *gitHostSender) Write(p []byte) (int, error) {
 	count, err := self.writer.Write(p)
 	if err != nil {

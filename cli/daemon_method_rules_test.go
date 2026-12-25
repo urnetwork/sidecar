@@ -42,6 +42,15 @@ func TestDaemonMethodsHaveTheirRules(t *testing.T) {
 	}
 }
 
+// Who reaches what in a Team is the person's alone, by whichever method it's told: an agent's shell reads none of them.
+func TestWhoReachesWhatIsThePersonsAlone(t *testing.T) {
+	for _, method := range []string{"acl.push.plan", "acl.source", "team.access", "team.access.check", "team.access.edit.plan", "team.access.sessions.plan", "team.roles.plan"} {
+		if !sidecar.DaemonMethodRefusesAgents(method) {
+			t.Errorf("%s answers an agent's shell", method)
+		}
+	}
+}
+
 // What an agent does through an outward tool waits for the person (§16.5), and the daemon's methods for the same act take
 // their caller for the person. So each outward tool names those methods here, and every one is refused to an agent's
 // shell; a tool the daemon has no method for says so.
@@ -54,7 +63,7 @@ func TestAnOutwardToolsMethodsRefuseAnAgentsShell(t *testing.T) {
 		"bridge_forward":    {"bridge.forward"},
 		"bridge_expose":     {"bridge.expose"},
 		"directory_request": {"directory.request"},
-		"enclave_create":    {"cloud.create", "enclave.launch"},
+		"enclave_create":    {"cloud.create", "enclave.again", "enclave.launch"},
 		"enclave_start":     {"cloud.start"},
 		"enclave_delete":    {"cloud.delete", "cloud.stop"},
 		"support_send":      {"support.send"},

@@ -41,6 +41,10 @@ const (
 	// passkey's private key (mail_passkey_daemon.go).
 	PersonUnlockPasskeyUse PersonUnlockPurpose = "passkey"
 	PersonUnlockPasskeyNew PersonUnlockPurpose = "passkey_new"
+	// The end of a login (mail_login_end.go): its lists left, its address burned for good and the login put in Trash, and
+	// the same for a login whose address stays or is gone already.
+	PersonUnlockLoginEnd   PersonUnlockPurpose = "login_end"
+	PersonUnlockLoginTrash PersonUnlockPurpose = "login_trash"
 	// A link to another device of the person, whose agent sessions the app then opens and controls. Whoever asks keeps
 	// the end that the prompt says.
 	PersonUnlockDeviceLink PersonUnlockPurpose = "device_link"
@@ -181,6 +185,10 @@ func (self *PersonUnlockPrompt) Words() string {
 		words = "sign in with a passkey"
 	case PersonUnlockPasskeyNew:
 		words = "make a passkey"
+	case PersonUnlockLoginEnd:
+		words = "burn the address for good and delete the login"
+	case PersonUnlockLoginTrash:
+		words = "delete the login"
 	}
 	switch {
 	case self.Site != "" && self.Account != "":
