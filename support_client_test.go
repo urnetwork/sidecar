@@ -284,6 +284,7 @@ type testSupportHost struct {
 	takeDecisionsCount int
 }
 
+// Counts the call, and runs what the test set.
 func (self *testSupportHost) supportTakeDecisions(ctx context.Context) {
 	self.takeDecisionsCount += 1
 	if self.takeDecisions != nil {

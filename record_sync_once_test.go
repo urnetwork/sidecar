@@ -226,6 +226,7 @@ type testHeldSyncContext struct {
 	once  sync.Once
 }
 
+// Waits at its first question until the test lets it go.
 func (self *testHeldSyncContext) Err() error {
 	self.once.Do(func() {
 		self.waits <- struct{}{}
