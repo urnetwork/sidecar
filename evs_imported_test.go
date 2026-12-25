@@ -524,6 +524,10 @@ func TestEvsImportAskHeldOpenLeavesTheAlarm(t *testing.T) {
 	device.clock.advance(10 * 365 * 24 * time.Hour)
 	ctx, cancel := context.WithDeadline(t.Context(), device.clock.Now().Add(4*time.Second))
 	defer cancel()
+	// an ask that is never ended fails the checks below in place of holding up the tests after it
+	guard, end := context.WithTimeout(t.Context(), 30*time.Second)
+	defer end()
+	defer context.AfterFunc(guard, cancel)()
 	device.client.clock = &evsImportedTestClock{evsTestClock: device.clock, ends: 2 * time.Second}
 	_, err := device.client.Repo(check.world.repoId).ReadHead(ctx, &EvsReadArgs{Path: "a.txt"}, io.Discard)
 	if !errors.Is(err, ErrEvsHeadForked) || evsImportedTestAlarms(device) == 0 {

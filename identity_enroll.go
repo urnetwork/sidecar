@@ -239,10 +239,9 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 		return err
 	}
 	enrollApi := self.sidecarApi.withByJwt(result.ByClientJwt)
-	// keeps nothing, removes the new client best effort, and answers cause. A caller that is gone, as one whose request
-	// ran out while the log was read, still leaves no client behind
+	// keeps nothing, removes the new client best effort, and answers cause
 	abandon := func(cause error) error {
-		removeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), self.bundleSettings().AbandonTimeout)
+		removeCtx, cancel := self.abandonContext(ctx)
 		defer cancel()
 		if err := enrollApi.RemoveClient(removeCtx, result.ClientId); err != nil {
 			self.log.Warningf("[identity]an abandoned enrollment's client was not removed: %s", err)
@@ -374,6 +373,12 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 		bundleAdmission = nil
 	}
 	return nil
+}
+
+// The context that a failed enrollment, pairing or re-enrollment removes its unused client under: a caller that is gone,
+// as one whose request ran out while api or the log was asked, still leaves no client behind.
+func (self *Sidecar) abandonContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), self.bundleSettings().AbandonTimeout)
 }
 
 // Whether this sidecar's client is a child of a device client, paired or an sdk host's: sidecar.json's mark, which a
