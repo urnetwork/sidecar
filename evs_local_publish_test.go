@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -1538,5 +1539,56 @@ func TestEvsLocalPublishPrefixHeldDeviceTags(t *testing.T) {
 	}
 	if ref := device.ref("main"); ref.Version != 5 || *ref.Tip != m3 {
 		t.Fatalf("main past the FORCE: %+v", ref)
+	}
+}
+
+// A git push while an import takes the ref back below the version the push is built on, after its plan read the ref's
+// head and before it has the content of the file it changes: the push is planned again and refused as one whose tip
+// moved, which has the person fetch first, with nothing sent. It ended as a stale read.
+func TestEvsLocalPublishPlansAgainAfterAnImport(t *testing.T) {
+	publisher := newEvsTestPublisher(t)
+	writer := publisher.writer
+	writer.countRangesAsked(t)
+	world, client := writer.world, writer.test.client
+	c1 := publisher.commit(map[string]string{"a.txt": "in the export\n"})
+	if _, err := publisher.publish("main", &c1); err != nil {
+		t.Fatal(err)
+	}
+	export := world.snapshot()
+	version, chain := world.head()
+	// past what an entry holds inline, so the next push's plan asks for it in a round of its own
+	c2 := publisher.commit(map[string]string{"a.txt": string(evsReadWorkingSetContent("after the export", 256*1024))}, c1)
+	if _, err := publisher.publish("main", &c2); err != nil {
+		t.Fatal(err)
+	}
+	segmentId := evsTestVersionlessId(t, world, "a.txt")
+	c3 := publisher.commit(map[string]string{"a.txt": "after the import\n"}, c2)
+	posted := publisher.posted()
+	var fetched atomic.Bool
+	world.beforeRead = func(read *protocol.EvsReadRequest) {
+		if len(read.GetRanges()) == 0 || !fetched.CompareAndSwap(false, true) {
+			return
+		}
+		world.restore(export)
+		func() {
+			world.stateLock.Lock()
+			defer world.stateLock.Unlock()
+			delete(world.segments, segmentId)
+		}()
+		// as another call of the client settles the import (settleImport)
+		pin := &EvsPin{RepoId: world.repoId, RefId: world.refId, Version: version, Chain: chain}
+		if err := client.pins.lowerByReseed(pin, evsTestId("migration").Bytes(), writer.test.clock.Now(), 1); err != nil {
+			t.Error(err)
+		}
+		client.forgetRefHead(world.repoId, world.refId, version)
+	}
+	if _, err := publisher.publish("main", &c3); !errors.Is(err, ErrEvsGitTipMoved) || !fetched.Load() {
+		t.Errorf("the push: %v, the content of what it changes fetched %t", err, fetched.Load())
+	}
+	if got := publisher.posted() - posted; got != 0 {
+		t.Errorf("%d pushes sent", got)
+	}
+	if alarms := writer.test.alarms(); len(alarms) != 0 {
+		t.Errorf("alarms %v", alarms)
 	}
 }
