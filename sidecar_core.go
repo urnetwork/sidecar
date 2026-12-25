@@ -213,6 +213,7 @@ func (self *Sidecar) reconcile(instanceState SidecarInstanceState) {
 // A leg whose components may serve from the instance's store with no generation (SidecarStoreComponent).
 type sidecarStoreLeg interface {
 	storeOpened(networkId Id)
+	storeIdentified()
 	storeLocked()
 }
 
@@ -235,13 +236,29 @@ func (self *Sidecar) reconcileStoreOpen() {
 	leg.storeOpened(*networkId)
 }
 
+// The device's identity, to the store components, once per Open transition and identity, and before a generation starts:
+// what a component opened before the keychain was read could not know that this device is the one that holds the
+// network's store, and only a limits answer looked again, which api never gives a device that is offline or whose
+// account is closed. Runs on the run loop only.
+func (self *Sidecar) reconcileStoreIdentity(sidecarId Id) {
+	leg, ok := self.leg.(sidecarStoreLeg)
+	if !ok || self.storage.openedFor == nil {
+		return
+	}
+	if identified := self.storage.identifiedAs; identified != nil && *identified == sidecarId {
+		return
+	}
+	self.storage.identifiedAs = &sidecarId
+	leg.storeIdentified()
+}
+
 // The instance left Open: the store components close what they serve, after the generation ended. Runs on the run loop
 // only.
 func (self *Sidecar) reconcileStoreLocked() {
 	if self.storage.openedFor == nil {
 		return
 	}
-	self.storage.openedFor = nil
+	self.storage.openedFor, self.storage.identifiedAs = nil, nil
 	self.forgetStorageStateRecord()
 	if leg, ok := self.leg.(sidecarStoreLeg); ok {
 		leg.storeLocked()

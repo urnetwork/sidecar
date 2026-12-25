@@ -120,6 +120,9 @@ type EvsHolderOfflineError struct {
 	Since time.Time
 	// The dial's own error, for errors.Is and errors.As: ErrStorageHolderOffline, a socket code, or another.
 	Err error
+	// The request had gone out on a stream that the holder then fell silent on, and the dial only asked why: the holder may
+	// have done what it was asked. False where the dial failed for the request itself, which then reached nobody.
+	Unanswered bool
 }
 
 // The code and what it means, with nothing of the holder's.
@@ -323,7 +326,8 @@ func (self *evsUnsettledPushError) Error() string {
 // The failure of the push's last send.
 func (self *evsUnsettledPushError) Unwrap() error { return self.cause }
 
-// A push whose holder no send of it reached: each one that failed ended at the dial, or was refused with nothing applied.
+// A push whose holder no send of it reached: each one that failed ended at the dial, or before it for a revocation that goes
+// first or a store that changed, or was refused with nothing applied.
 type evsUnsentPushError struct{ cause error }
 
 // Says that the push never left, with the failure of its last send.

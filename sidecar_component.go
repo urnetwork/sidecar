@@ -60,6 +60,14 @@ type SidecarStoreComponent interface {
 	Locked()
 }
 
+// Optional beside SidecarStoreComponent: a component whose store depends on which device this is, as the network store does
+// on the device its log designates. At a process's first Open the keychain is not read yet, so Opened runs while the
+// Sidecar names its network and no identity. The run loop calls Identified once it read the identity, after Opened and
+// before that open's first generation starts, under Opened's rules.
+type SidecarStoreIdentityComponent interface {
+	Identified()
+}
+
 // What a SidecarStoreComponent's Opened gets: the network the open instance holds, with no client, token or key.
 type SidecarStoreEnv struct {
 	NetworkId Id
@@ -72,6 +80,15 @@ func (self *sidecarConnectLeg) storeOpened(networkId Id) {
 		if storeComponent, ok := component.(SidecarStoreComponent); ok {
 			testHookBarrier("sidecar.store_opened.before", component.Name())
 			storeComponent.Opened(&SidecarStoreEnv{NetworkId: networkId, Log: self.sidecar.log})
+		}
+	}
+}
+
+// Calls each listed SidecarStoreIdentityComponent's Identified, in the order they were added.
+func (self *sidecarConnectLeg) storeIdentified() {
+	for _, component := range self.componentList() {
+		if storeComponent, ok := component.(SidecarStoreIdentityComponent); ok {
+			storeComponent.Identified()
 		}
 	}
 }
