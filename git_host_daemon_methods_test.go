@@ -38,7 +38,7 @@ func TestDaemonGitHostsOverTheSocket(t *testing.T) {
 			confirms = append(confirms, method.Name)
 		}
 	}
-	if err := started.daemon.AddSidecar(networkId, testGitHostSidecar(phone)); err != nil {
+	if err := started.daemon.AddSidecar(networkId, withTestRuns(t, testGitHostSidecar(phone), networkId)); err != nil {
 		t.Fatal(err)
 	}
 	client := dialTestDaemon(t, started, DaemonModeControl)
@@ -156,7 +156,7 @@ func TestDaemonGitRepositoriesOverTheSocket(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := started.daemon.AddSidecar(networkId, testGitHostSidecar(phone)); err != nil {
+	if err := started.daemon.AddSidecar(networkId, withTestRuns(t, testGitHostSidecar(phone), networkId)); err != nil {
 		t.Fatal(err)
 	}
 	client := dialTestDaemon(t, started, DaemonModeControl)

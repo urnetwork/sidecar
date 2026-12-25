@@ -17,7 +17,7 @@ type ConnectDaemonForTest struct {
 // The device behind a daemon that serves DaemonConnectionMethods, as `ur daemon` does under its guard.
 func (self *ConnectDeviceForTest) Daemon(t *testing.T) *ConnectDaemonForTest {
 	t.Helper()
-	core := testComputeSidecar()
+	core := withTestRuns(t, testComputeSidecar(), NewId())
 	core.compute.Store(newSidecarComputeComponents(core, []*sidecarComputeRegistration{
 		newSidecarComputeRegistration(connectComponentName, func(*Sidecar) (*connectComponent, error) {
 			return &connectComponent{connector: self.Connector, client: self.Client, authorizer: &connectAuthorizerHolder{}}, nil
@@ -29,7 +29,7 @@ func (self *ConnectDeviceForTest) Daemon(t *testing.T) *ConnectDaemonForTest {
 // The device behind a daemon that serves DaemonPlanMethods, its plans' sign-ins and ends being end's (TestSignin).
 func (self *PlanDeviceForTest) Daemon(t *testing.T, end *PlanEnd) *ConnectDaemonForTest {
 	t.Helper()
-	core := testComputeSidecar()
+	core := withTestRuns(t, testComputeSidecar(), NewId())
 	core.compute.Store(newSidecarComputeComponents(core, []*sidecarComputeRegistration{
 		newSidecarComputeRegistration(planComponentName, func(*Sidecar) (*sidecarPlans, error) {
 			return &sidecarPlans{store: self.Plans, end: end}, nil

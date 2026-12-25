@@ -46,7 +46,7 @@ func TestDaemonSocketListenAsksItsExpires(t *testing.T) {
 		settings.Clock = clock
 	})
 	backend := &testExpiresSocketBackend{testSocketBackend: newTestSocketBackend(newTestSocketNet()), approvalId: NewId()}
-	if err := started.daemon.AddSidecar(testRegistrarNetworkId, &Sidecar{}); err != nil {
+	if err := started.daemon.AddSidecar(testRegistrarNetworkId, withTestRuns(t, &Sidecar{}, testRegistrarNetworkId)); err != nil {
 		t.Fatal(err)
 	}
 	sockets := started.daemon.Sockets()

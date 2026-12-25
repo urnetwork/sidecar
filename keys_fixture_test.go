@@ -195,6 +195,30 @@ func newInstanceOn(t *testing.T, backend SidecarStoreBackend, keyStore SidecarKe
 	return openTestInstance(t, backend, keyStore, settings, newTestClock())
 }
 
+// Gives a bare Sidecar what every Sidecar that a daemon hosts has: its network, and an open store that keeps its runs. The
+// daemon reads them to tell an agent's call from a person's, and takes every caller for an agent's where they don't read
+// (Daemon.HarnessAncestor). No run is in it, so a call of the test's own process is the person's.
+func withTestRuns(t *testing.T, sidecar *Sidecar, networkId Id) *Sidecar {
+	t.Helper()
+	if sidecar.settings == nil {
+		sidecar.settings = cheapKeychainSettings()
+	}
+	if sidecar.log == nil {
+		sidecar.log = NewNoopLogger()
+	}
+	if sidecar.networkId == nil {
+		sidecar.networkId = &networkId
+	}
+	if sidecar.instance == nil {
+		sidecar.instance = newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore())
+		if err := sidecar.instance.Unlock(nil); err != nil {
+			t.Fatal(err)
+		}
+		enrollTestNetwork(t, sidecar.instance, *sidecar.networkId)
+	}
+	return sidecar
+}
+
 // Every file and its bytes, for proving nothing changed.
 func backendSnapshot(t *testing.T, backend SidecarStoreBackend) map[string][]byte {
 	t.Helper()

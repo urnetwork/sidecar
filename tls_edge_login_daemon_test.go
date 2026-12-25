@@ -54,7 +54,7 @@ func newTlsEdgeLoginDaemonTestWorld(t *testing.T) *tlsEdgeLoginDaemonTestWorld {
 	authority := &tlsEdgeLoginDaemonTestAuthority{testActAuthority: newTestActAuthority()}
 	t.Cleanup(sidecar.InstallAuthority(authority))
 	daemon := newDispatchTestDaemon(t)
-	if err := daemon.AddSidecar(identity.NetworkId, sidecar); err != nil {
+	if err := daemon.AddSidecar(identity.NetworkId, withTestRuns(t, sidecar, identity.NetworkId)); err != nil {
 		t.Fatal(err)
 	}
 	for _, method := range DaemonTlsEdgeLoginMethods() {

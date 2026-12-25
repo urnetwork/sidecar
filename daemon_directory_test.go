@@ -67,7 +67,7 @@ func newTestDirectoryDaemon(t *testing.T, fakes *testDirectoryBackends, backends
 	t.Helper()
 	daemon := newDispatchTestDaemon(t)
 	networkId := NewId()
-	if err := daemon.AddSidecar(networkId, newSidecarBase(nil, cheapKeychainSettings())); err != nil {
+	if err := daemon.AddSidecar(networkId, withTestRuns(t, newSidecarBase(nil, cheapKeychainSettings()), networkId)); err != nil {
 		t.Fatal(err)
 	}
 	for _, method := range DaemonDirectoryMethods(daemon, backends) {
