@@ -25,18 +25,22 @@ const harnessKeptBranchByteCount = 8
 // a repository that isn't on their list is refused rather than asked about.
 type harnessKeptPerson struct{}
 
+// Nothing a person opens is tainted.
 func (self *harnessKeptPerson) Tainted() bool {
 	return false
 }
 
+// A person's own act is no scheduled run.
 func (self *harnessKeptPerson) Scheduled() bool {
 	return false
 }
 
+// Every repository counts as opened for the person.
 func (self *harnessKeptPerson) GitHostOpened(name string) (bool, error) {
 	return true, nil
 }
 
+// Opening needs nothing more for the person.
 func (self *harnessKeptPerson) OpenGitHost(ctx context.Context, name string) error {
 	return nil
 }

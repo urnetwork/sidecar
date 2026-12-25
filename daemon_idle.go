@@ -26,6 +26,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
+// Counts a sidecar with any indexer designation as busy indexing.
 func init() {
 	sidecarIndexerBusy = func(sidecar *Sidecar) bool {
 		designations, _ := sidecar.IndexerDesignations()

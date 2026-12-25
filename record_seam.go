@@ -553,6 +553,7 @@ const (
 	recordPastYes
 )
 
+// The answer as a word: no, yes or unknown.
 func (self recordPastAnswer) String() string {
 	switch self {
 	case recordPastNo:

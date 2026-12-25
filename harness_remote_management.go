@@ -301,6 +301,7 @@ func (self *harnessManagementHost) shutdownWithLock() {
 	self.grant = nil
 }
 
+// Stops an owner and takes it out of the host.
 func (self *harnessManagementHost) dropWithLock(owner *HarnessManagement) {
 	owner.stop()
 	owner.listener = nil
@@ -432,6 +433,7 @@ func (self *HarnessManagement) ask(ctx context.Context, limit time.Duration, cal
 	return self.askInTurn(ctx, &harnessLinkTurn{limit: self.answerTimeout()}, limit, call)
 }
 
+// Makes a call over the link when its turn comes, connecting again for a stop that waited on a call never answered.
 func (self *HarnessManagement) askInTurn(ctx context.Context, turn *harnessLinkTurn, limit time.Duration, call func(ctx context.Context, link *HarnessRemoteSession) error) error {
 	host := self.host
 	end, ok := host.turn(ctx, turn)
