@@ -61,7 +61,8 @@ type LocalEvsDeps struct {
 	Revocations  EvsRevocationReader
 	ShredGroup   func(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, final bool) error
 	DropVerifier DropVerifier
-	Log          sidecar.Logger
+	// nil is the host's
+	Log sidecar.Logger
 	// The store's network, whose Owner's consented devices may export it (store_objects.go); the zero id lets none.
 	NetworkId sidecar.Id
 	// Takes the store's snapshot for the device exporting it (EvsEngineDeps.StoreHold); nil keeps none.
@@ -98,6 +99,9 @@ func NewLocalEvs(ctx context.Context, host *sidecar.ServiceHost, settings *Local
 	}
 	if deps.Revocations == nil || deps.ShredGroup == nil || settings.Engine.InstanceFormat == sidecar.EvsRepoFormat2 && deps.DropVerifier == nil {
 		return nil, errors.New("local evs needs state revocations, group shredding, and a verifier for format 2 drops")
+	}
+	if deps.Log == nil {
+		deps.Log = host.Log
 	}
 	localHost := *host
 	localHost.Quota = localUsageQuota{Quota: host.Quota}
