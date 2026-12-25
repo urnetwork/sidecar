@@ -479,8 +479,8 @@ type socketShares struct {
 	failedTokens map[string]bool
 	// tokens an add is writing, which a load leaves to it
 	pendingTokens map[string]bool
-	// tokens ur share rm ended whose record kept neither the Remove nor its deletion: never served by this process,
-	// each load trying the deletion again. nil until the first
+	// tokens ur share rm ended, or an add gave up, whose record kept neither the Remove nor its deletion: never served by
+	// this process, each load trying the deletion again. nil until the first
 	unremovedTokens map[string]bool
 }
 
@@ -942,12 +942,13 @@ func (self *socketShares) add(ctx context.Context, params *DaemonShareAddParams)
 	share := &socketShare{shares: self, token: params.Token, log: log, state: newSocketShareState(), conns: map[*SocketConn]bool{}}
 	// the Share row guards the listen: once it is fsynced, a restart serves the share
 	if err := appendSocketShareRow(log, share.state, record); err != nil {
-		ledger.remove(params.Token)
+		// the row may be on the medium, and no link names it, so no load of this daemon takes it up
+		self.removeRecord(ledger, params.Token)
 		return nil, err
 	}
 	if err := share.listenOnce(ctx); err != nil {
 		appendSocketShareRow(log, share.state, &socketShareRemove{Millis: self.clock.Now().UnixMilli()})
-		ledger.remove(params.Token)
+		self.removeRecord(ledger, params.Token)
 		return nil, err
 	}
 	self.adopt(share)

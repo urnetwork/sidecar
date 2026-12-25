@@ -981,6 +981,30 @@ func TestShareRmThatCannotBeSavedSaysSoAndServesNoMore(t *testing.T) {
 	}
 }
 
+// An add that failed gave nobody a link. Where its Share row is on the medium all the same and could not be deleted, no
+// load takes it up, so nothing listens on it or keeps the daemon up, and it goes once the store answers.
+func TestShareAddThatFailedIsNeverServed(t *testing.T) {
+	fixture, faults := newTestShareFaultFixture(t)
+	params := fixture.params(fixture.file("data.bin", testShareContent), 1, time.Hour)
+	faults.set(func(faults *testShareFaults) { faults.failAppendAt, faults.keepRow, faults.failRemove = -1, true, true })
+	if _, err := fixture.shares.add(t.Context(), params); err == nil {
+		t.Fatal("a share whose record failed was added")
+	}
+	if fixture.record(params.Token) == nil {
+		t.Fatal("the row is not on the medium")
+	}
+	for _, failRemove := range []bool{true, false} {
+		faults.set(func(faults *testShareFaults) { faults.failRemove = failRemove })
+		fixture.shares.load()
+		if fixture.shares.liveCount() != 0 || fixture.net.listening(socketShareNamePrefix+params.Token) {
+			t.Error("a share that nobody has a link of is served")
+		}
+	}
+	if fixture.record(params.Token) != nil {
+		t.Error("the record of the failed add stays")
+	}
+}
+
 // A record that ended between a load's listing and its read is passed over: no failed record is shown for it, which a
 // person would find in every ur share ls and could not remove.
 func TestShareLoadPassesOverARecordGoneSinceItsListing(t *testing.T) {
