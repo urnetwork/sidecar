@@ -207,6 +207,16 @@ func mailForwardCodeSha256(salt []byte, code string) []byte {
 	return hash.Sum(nil)
 }
 
+// ErrMailOnReceiver on a device whose mail is on another: the forwarding entry and every message it judges are the
+// receiver's, which has no call for it, so a code mailed from here could never be confirmed.
+func (self *MailClient) forwardsHere(ctx context.Context) error {
+	remote, err := self.remoteFor(ctx)
+	if err != nil || remote == nil {
+		return err
+	}
+	return &MailOnReceiverError{Receiver: remote.place.Receiver}
+}
+
 // Sets the mailbox's forwarding address, pending its code (see the file header's confirm row): the code is drawn and
 // sent, and ConfirmForward takes it. *ApprovalPendingError while the code's send waits for a person's decision, the
 // code kept for the SetForward of the same address and burners that follows it, which sends it. A code sent replaces one
@@ -216,6 +226,9 @@ func (self *MailClient) SetForward(ctx context.Context, args *MailSetForwardArgs
 		return nil, ErrMailForwardAddressRefused
 	}
 	if err := self.awaitSeat(ctx, mailSeatConfig); err != nil {
+		return nil, err
+	}
+	if err := self.forwardsHere(ctx); err != nil {
 		return nil, err
 	}
 	row := self.networkRow()
@@ -359,6 +372,9 @@ func (self *MailClient) readForwardFile(name string, value any) (bool, error) {
 
 // The mailbox's forwarding as its signed entry holds it, nil for none.
 func (self *MailClient) Forward(ctx context.Context) (*protocol.MailForward, error) {
+	if err := self.forwardsHere(ctx); err != nil {
+		return nil, err
+	}
 	mailboxId, err := self.mailboxId()
 	if err != nil {
 		return nil, err
@@ -391,6 +407,9 @@ func mailForwardRead(ctx context.Context, store mailStore, settings *MailOutboxS
 // ErrMailForwardCodeWrong for another code, which counts a try, and ErrMailForwardNoCode for none pending or one past
 // its life or tries.
 func (self *MailClient) ConfirmForward(ctx context.Context, code string) (*protocol.MailForward, error) {
+	if err := self.forwardsHere(ctx); err != nil {
+		return nil, err
+	}
 	settings := self.forwardSettings()
 	pending, err := self.forwardPending()
 	if err != nil {
