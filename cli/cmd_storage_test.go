@@ -209,9 +209,15 @@ func TestUrStorageStatusPrintsTheState(t *testing.T) {
 		t.Errorf("this device's network store: %q", this)
 	}
 	hosted := urStorageStatusLines(&sidecar.DaemonStorageState{Mode: "hosted"})
-	if len(hosted) != 2 || hosted[0] != "Pro and Team keep a hosted copy of your storage, encrypted so only your devices can read it." ||
+	if len(hosted) != 2 || hosted[0] != "Your network's storage is hosted by URnetwork, encrypted so only your devices can read it." ||
 		hosted[1] != "mode:       hosted" {
 		t.Errorf("hosted: %q", hosted)
+	}
+	// what a device keeps for a store it used before a plan began is on it alone there too, and so is what it has yet to send
+	kept := urStorageStatusLines(&sidecar.DaemonStorageState{Mode: "hosted", Queued: 1, Left: 5, ImportKept: 3, ImportExportMs: 1700000000000})
+	if len(kept) != 5 || kept[2] != "queued:     1 change waiting" || !strings.Contains(kept[3], "this device keeps 3 changes of it aside: ur storage left shows them") ||
+		kept[4] != "left over:  2 changes made for storage this device used before, which the storage it uses now does not hold: ur storage left shows them" {
+		t.Errorf("hosted with changes kept on the device: %q", kept)
 	}
 	// a plan that began while a device still holds the store: the move that waits is told there too
 	upgraded := urStorageStatusLines(&sidecar.DaemonStorageState{Mode: "hosted", Migrations: 1, Migration: "pending", MigrationBytes: 2 << 10})

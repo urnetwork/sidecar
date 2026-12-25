@@ -41,11 +41,8 @@
 // answers the record or its refusal; storage.migrations names why the holder's are missing where it did not answer
 // (holder_error). A whole move's start is refused at once, here or on the holder (storage_migrate_whole.go).
 //
-// Incomplete: storage.import registers nothing as a migration source. The engine reads its sources as a store's evs
-// clients, which an export is not (storage_import.go's incomplete), so the call answers the check and then
-// STORAGE_REFUSED, and the bar does not rise for an import. A raised clash's retry or skip, a review's approval and a
-// merge's config review are the engine's acts as built; a config merge's review approval (ApproveConfigMerge) has no
-// daemon method here.
+// Incomplete: an export of the very log this device's store has is checked, and answered STORAGE_REFUSED, since nothing
+// brings it back over the store in use.
 
 package sidecar
 

@@ -331,7 +331,7 @@ func urStorageSizeText(byteCount int64) string {
 
 // The holder as a sentence names it.
 func urStorageHolderText(state *sidecar.DaemonStorageState) string {
-	name := state.Holder
+	name := urSearchSafe(state.Holder)
 	if name == "" && state.HolderId != nil {
 		name = state.HolderId.String()
 	}
@@ -348,10 +348,11 @@ func urStorageHolderText(state *sidecar.DaemonStorageState) string {
 }
 
 // The owner's words for where a Community network's data lives (§18.5's fixed "where"; DESIGN-UI.md's ST3; owner
-// decision 816's answer 16), and Pro's and Team's one line (ST3).
+// decision 816's answer 16), and the one line of a hosted store, which names no plan: a compute plan or a Team keeps one,
+// and so does a network for a while after either ended (ST3, ST14).
 const (
 	urStorageWhereCommunity = "Your data lives on your devices, and in your phone's encrypted backup with Apple or Google if backup is on."
-	urStorageWhereHosted    = "Pro and Team keep a hosted copy of your storage, encrypted so only your devices can read it."
+	urStorageWhereHosted    = "Your network's storage is hosted by URnetwork, encrypted so only your devices can read it."
 )
 
 // Where the data lives: the owner's sentence for the mode, then, on Community, which device holds the store, as the
@@ -411,7 +412,13 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 		refused = append(refused, "refused:    "+text)
 	}
 	if state.Mode == "hosted" {
-		return append(append(append(lines, refused...), urStorageGraceLines(state)...), urStorageMigrationLines(state)...)
+		// no holder of the person's to wait for, but what this device still has to send, or keeps for a store it used
+		// before, is as much on it alone
+		if 0 < state.Queued {
+			lines = append(lines, "queued:     "+urStorageWaitingText(state.Queued))
+		}
+		lines = append(append(lines, refused...), urStorageKeptLines(state)...)
+		return append(append(lines, urStorageGraceLines(state)...), urStorageMigrationLines(state)...)
 	}
 	holder := urStorageHolderText(state)
 	if state.HolderId != nil {
@@ -455,13 +462,7 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 	if 0 < state.Queued {
 		lines = append(lines, fmt.Sprintf("queued:     %s for %s", urStorageWaitingText(state.Queued), urStorageHolderText(state)))
 	}
-	lines = append(lines, refused...)
-	if state.ImportExportMs != 0 {
-		lines = append(lines, "older:      "+urStorageImportText(state))
-	}
-	if left := state.Left - state.ImportKept; 0 < left {
-		lines = append(lines, fmt.Sprintf("left over:  %s made for storage this device used before, which the storage it uses now does not hold: ur storage left shows them", urStorageChangesText(left)))
-	}
+	lines = append(append(lines, refused...), urStorageKeptLines(state)...)
 	if text := urStorageMovingText(state); text != "" {
 		lines = append(lines, "coming:     "+text)
 	}
@@ -471,6 +472,19 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 	lines = append(append(lines, urStorageGraceLines(state)...), urStorageMigrationLines(state)...)
 	if text := urStorageRestoredText(state.Restored); text != "" {
 		lines = append(lines, fmt.Sprintf("import:     the store of the export of %s: %s", time.UnixMilli(state.RestoredMs).UTC().Format(time.DateOnly), text))
+	}
+	return lines
+}
+
+// What this device alone keeps, whatever store it uses now: what an import of an older export set aside, and what it made
+// for a store it used before. None where it keeps nothing.
+func urStorageKeptLines(state *sidecar.DaemonStorageState) []string {
+	lines := []string{}
+	if state.ImportExportMs != 0 {
+		lines = append(lines, "older:      "+urStorageImportText(state))
+	}
+	if left := state.Left - state.ImportKept; 0 < left {
+		lines = append(lines, fmt.Sprintf("left over:  %s made for storage this device used before, which the storage it uses now does not hold: ur storage left shows them", urStorageChangesText(left)))
 	}
 	return lines
 }
