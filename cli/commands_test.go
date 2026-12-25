@@ -70,7 +70,8 @@ type testUrDaemon struct {
 // Starts a daemon in directory, with register run on it before it serves.
 func startTestUrDaemon(t *testing.T, directory string, register func(daemon *sidecar.Daemon)) *testUrDaemon {
 	t.Helper()
-	return startTestUrDaemonWith(t, directory, nil, register)
+	// its callers are the test's own processes, whoever started the test
+	return startTestUrDaemonWith(t, directory, sidecartest.ProcessesFrom(os.Getpid()), register)
 }
 
 func startTestUrDaemonWith(t *testing.T, directory string, processes sidecar.ProcessTable, register func(daemon *sidecar.Daemon)) *testUrDaemon {
