@@ -255,3 +255,24 @@ func TestDaemonAgentsWatchTellsAllPastAnEarlierWatch(t *testing.T) {
 		}
 	}
 }
+
+// A gap says that messages past the cursor are held no longer, and nothing else: a change of the view before a message
+// takes a number too, and loses none.
+func TestDaemonAgentsWatchGapIsOfMessagesAlone(t *testing.T) {
+	env := newTestAgentsPersonStateEnv(t)
+	env.world.settings.DaemonWatchMessageCount = 2
+	watch := newDaemonAgentsHubWatch(env.reader)
+	cursor := watch.seq
+	watch.changed()
+	for count, gap := range []bool{false, false, true} {
+		watch.told(&AgentThreadMessage{Trust: AgentMessageTrustPerson, Subject: "one more"}, nil)
+		reply, _ := watch.answer(cursor, true)
+		if reply.Gap != gap || !reply.Changed || len(reply.Messages) != min(count+1, 2) {
+			t.Errorf("after a change and %d messages, two of them held: %+v", count+1, reply)
+		}
+	}
+	// a caller that read the first message misses none of the two held
+	if reply, _ := watch.answer(cursor+2, true); reply.Gap || reply.Changed || len(reply.Messages) != 2 {
+		t.Errorf("past the message held no longer: %+v", reply)
+	}
+}

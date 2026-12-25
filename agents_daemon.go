@@ -407,6 +407,8 @@ type daemonAgentsHubWatch struct {
 	// the number of the newest message told, and the held ones, oldest first
 	seq      uint64
 	messages []*daemonAgentsHubMessage
+	// the number of the newest message held no longer, 0 for none
+	droppedSeq uint64
 	// the number the view last changed at
 	changedSeq uint64
 	updated    chan struct{}
@@ -525,8 +527,9 @@ func (self *daemonAgentsHubWatch) told(message *AgentThreadMessage, notification
 	self.messages = append(self.messages, &daemonAgentsHubMessage{seq: self.seq, taints: message.Trust != AgentMessageTrustPerson &&
 		message.Trust != AgentMessageTrustMemberRun && message.Trust != AgentMessageTrustSupport,
 		message: &DaemonAgentsWatchMessage{Message: message, Notification: notification}})
-	if limit := max(self.client.settings.DaemonWatchMessageCount, 1); limit < len(self.messages) {
-		self.messages = self.messages[len(self.messages)-limit:]
+	if overflow := len(self.messages) - max(self.client.settings.DaemonWatchMessageCount, 1); 0 < overflow {
+		self.droppedSeq = self.messages[overflow-1].seq
+		self.messages = self.messages[overflow:]
 	}
 	close(self.updated)
 	self.updated = make(chan struct{})
@@ -562,7 +565,7 @@ func (self *daemonAgentsHubWatch) answer(cursor uint64, include bool) (*DaemonAg
 	if cursor < self.changedSeq {
 		reply.Changed = true
 	}
-	if 0 < len(self.messages) && cursor+1 < self.messages[0].seq && cursor < self.seq {
+	if cursor < self.droppedSeq {
 		reply.Gap = true
 	}
 	for _, held := range self.messages {
