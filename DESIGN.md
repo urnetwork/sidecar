@@ -15106,8 +15106,9 @@ move      per repo, the kept records, one pack or parcel per repo a run across a
 delete    once every repo of a minute directory is moved, DELETE each of its batches, whole (I-EVS-7)
 skip      every P2 write for a repo (folds, moves, packing, copies) rereads repo/ when issued, not when queued (cached
           at most 5 s), and proceeds only while it shows active or deleted, or, for moves and packing, shredding
-          while a hold/ has the repo in scope (§21.9); so an unheld repo in shredding or shredded loses its batched
-          records here, and no write re-creates its objects after its shred; a deleted, restorable repo keeps them;
+          or moved (11.12's Migration) while a hold/ has the repo in scope (§21.9); so an unheld repo in shredding,
+          shredded or moved loses its batched records here, a moved one's standing at its destination, and no write
+          re-creates its objects after its shred or its move's frees; a deleted, restorable repo keeps them;
           a held network's records, a shredding repo's included, are moved as usual and nothing deletes them while
           the hold stands; phases 5-6 remove a shredding repo's once it ends (11.12)
 index     pidx/<repo>/<ref>/<v_first>-<id> (v_first zero-padded to 20 digits, <id> the container's pack_id or
