@@ -49,7 +49,7 @@ func runUrSupportAuto(ctx context.Context, cli *urCli, options docopt.Opts, para
 		return err
 	}
 	if jsonOutput, _ := options.Bool("--json"); jsonOutput {
-		return urSupportPrintJson(cli.stdout, reply)
+		return urSupportPrintJson(cli.printed(), reply)
 	}
 	renderUrSupportAuto(cli, reply)
 	return nil
