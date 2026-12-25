@@ -354,14 +354,15 @@ func (self *EnclaveProvisioner) revokeRemoved(ctx context.Context, kept []Id) er
 	return first
 }
 
-// Revokes every guest of an enclave whose settings a removal erased. One whose settings are read again, or that never had
-// any, is left alone.
+// Revokes every guest of an enclave whose removal its person recorded and whose settings are gone, or were never written:
+// one of the person's own cloud has none before its first guest is admitted. One whose settings are read again is left
+// alone.
 func (self *EnclaveProvisioner) revokeErased(ctx context.Context, enclaveId Id) error {
 	read, err := self.store.Read(ctx, enclaveId)
 	if err != nil {
 		return err
 	}
-	if read.File != nil || read.Version == 0 {
+	if read.File != nil {
 		return nil
 	}
 	standing, err := self.standing(enclaveId)

@@ -7,7 +7,8 @@
 //	       ended, or whose append failed, between the two makes the entry when it is gone on with
 //	stops  the person's stop of the incarnation that runs, before it is revoked: by Stop, by Delete, or by a restart. A
 //	       stop goes on where its entry cannot be made, since the VM is charged until then
-//	goes   the person's Delete, once its machine is gone and before its settings are erased. It goes on as a stop does
+//	goes   the person's Delete, once its machine is gone and before its settings are erased, also where it has none yet,
+//	       its first guest's admission waiting. It goes on as a stop does
 //
 // An indexer enclave has no file in a vault, and no record of its own here.
 
@@ -117,18 +118,14 @@ func (self *CloudWizard) recordEnclaveStop(ctx context.Context, stack *CloudStac
 	}
 }
 
-// Records the person's removal of file's enclave, which its settings are about to stop naming.
-func (self *CloudWizard) recordEnclaveRemoval(ctx context.Context, file *EnclaveSettingsFile) {
+// Records the person's removal of an enclave, which nothing but its entry is about to name, as removed writes it.
+func (self *CloudWizard) recordEnclaveRemoval(ctx context.Context, removed func(recorder *EnclaveRecorder) error) {
 	err := func() error {
-		target, _, err := enclaveRemovalSubject(file, self.args.EnclaveFiles.settings)
-		if err != nil {
-			return err
-		}
 		record, err := self.enclaveRecord()
 		if err != nil {
 			return err
 		}
-		return record.Recorder.Removed(ctx, target, Id{})
+		return removed(record.Recorder)
 	}()
 	if err != nil && self.args.Sidecar != nil {
 		self.args.Sidecar.log.Warningf("[enclave]the removal of an own-cloud enclave was not recorded: %v", err)
