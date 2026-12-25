@@ -1,6 +1,6 @@
 // The key store of a desktop's session: the Secret Service (freedesktop.org's API 0.2) as a program meets it on the
-// session bus, with one collection, open until SetCollection says otherwise, and no prompt. It speaks what a client of it needs of D-Bus and nothing
-// else: a call it does not know is refused, and kept as a problem for the test to read.
+// session bus, with one collection, open until SetCollection says otherwise, and no prompt. It speaks what a client of
+// it needs of D-Bus and nothing else: a call it does not know is refused, and kept as a problem for the test to read.
 
 package computer
 
