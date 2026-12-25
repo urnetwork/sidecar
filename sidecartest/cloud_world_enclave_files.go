@@ -78,6 +78,11 @@ func (self *cloudWorldVault) ApprovalCapable(sidecarId sidecar.Id) bool {
 	return sidecarId == self.writerId
 }
 
+// See MemberHarnessConfigAuthority: this world's member confirmed each of their devices.
+func (self *cloudWorldVault) Unconsented(sidecarId sidecar.Id, memberId sidecar.Id) bool {
+	return false
+}
+
 // The path's versions, newest first.
 func (self *cloudWorldVault) History(ctx context.Context, args *sidecar.EvsReadArgs) (*sidecar.EvsHistory, error) {
 	self.stateLock.Lock()

@@ -34,6 +34,8 @@ type SupportReportArgs struct {
 	Code string
 	// What the report's client fields say of the host; its version is format-checked.
 	Host *SupportLogBundleHost
+	// The run the caller's process belongs to, whose harness and version the report names; nil for none.
+	Run *RunFile
 }
 
 // FB section 10.3's report fields.
@@ -142,7 +144,7 @@ func (self *SupportClient) Report(ctx context.Context, args *SupportReportArgs) 
 	if refusal := self.limitRefusal(state, "", false); refusal != nil {
 		return nil, self.refuse(sendArgs, refusal)
 	}
-	body, err := self.reportBody(failure, args.Host, &SupportBodySender{Person: true}, disclosureVersion)
+	body, err := self.reportBody(failure, args.Host, args.Run, &SupportBodySender{Person: true}, disclosureVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -183,7 +185,7 @@ func (self *SupportClient) reportedCode(name string) (*supportLogFailure, bool) 
 
 // One report of failure as it leaves, under a client_ref of its own: every field from the registry, the ring's counts,
 // the host's release and platform, and sender, which holds no text of anyone's.
-func (self *SupportClient) reportBody(failure *supportLogFailure, host *SupportLogBundleHost, sender *SupportBodySender, disclosureVersion uint32) (*SupportReportBody, error) {
+func (self *SupportClient) reportBody(failure *supportLogFailure, host *SupportLogBundleHost, run *RunFile, sender *SupportBodySender, disclosureVersion uint32) (*SupportReportBody, error) {
 	component, name, severity, ok := supportLogRegistry.code(failure.code)
 	if !ok {
 		return nil, supportRefused(SupportRefusalNotFound)
@@ -213,10 +215,24 @@ func (self *SupportClient) reportBody(failure *supportLogFailure, host *SupportL
 			Occurrences:  supportLogBucketLabel(countBuckets, supportLogBucketIndex(countBuckets, uint64(failure.count))),
 			FirstSeenDay: time.Unix(failure.first, 0).UTC().Format(time.DateOnly),
 		},
-		Client:     &SupportReportClient{Version: version, Os: runtime.GOOS, Arch: runtime.GOARCH},
+		Client:     self.reportClient(version, run),
 		Sender:     sender,
 		Disclosure: disclosureVersion,
 	}, nil
+}
+
+// A report's client fields: ur's version, and the harness run names. A name or a version of another form than the
+// schema's is left out, so no text of a harness's rides a report, and a report is never refused for it.
+func (self *SupportClient) reportClient(version string, run *RunFile) *SupportReportClient {
+	client := &SupportReportClient{Version: version, Os: runtime.GOOS, Arch: runtime.GOARCH}
+	if run == nil || !supportHarnessPattern().MatchString(run.Harness) {
+		return client
+	}
+	client.Harness = run.Harness
+	if supportLogVersionValid(run.HarnessVersion, self.settings) {
+		client.HarnessVersion = run.HarnessVersion
+	}
+	return client
 }
 
 // What a person reads of an enumerated report in the conversation and the vault, from its body: its code, severity,

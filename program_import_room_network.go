@@ -39,7 +39,7 @@ type ProgramImportGateSettings struct {
 	// The resolver's port, which every library asks.
 	DnsPort uint16
 	// How many names one setup may be given an address for, and how many of its connections run at once. A connection
-	// past them waits in its listener.
+	// past them waits until one ends. A name nobody is connected to takes no place among them.
 	HostMaxCount       int
 	ConnectionMaxCount int
 	QueryMaxCount      int
@@ -50,6 +50,8 @@ type ProgramImportGateSettings struct {
 	HalfCloseTimeout time.Duration
 	// How long a program may keep an answer.
 	AnswerTtl time.Duration
+	// The most bytes of one question by datagram. What is past them is dropped, and the question then has no answer.
+	QueryMaxByteCount int
 }
 
 // The defaults: a loopback range no program uses by itself.
@@ -58,6 +60,7 @@ func DefaultProgramImportGateSettings() *ProgramImportGateSettings {
 		HostPrefix: netip.MustParsePrefix("127.83.1.0/24"), DnsPort: 53,
 		HostMaxCount: 250, ConnectionMaxCount: 64, QueryMaxCount: 64,
 		QueryTimeout: 20 * time.Second, DialTimeout: 30 * time.Second, HalfCloseTimeout: 2 * time.Minute, AnswerTtl: time.Minute,
+		QueryMaxByteCount: 4096,
 	}
 }
 
@@ -190,18 +193,18 @@ func (self *programImportGate) accept(listener net.Listener, slots chan struct{}
 	self.running.Go(func() {
 		defer self.drop(listener)
 		for {
-			select {
-			case slots <- struct{}{}:
-			case <-self.ctx.Done():
-				return
-			}
 			conn, err := listener.Accept()
 			if err != nil {
-				<-slots
 				return
 			}
 			if !self.hold(conn) {
-				<-slots
+				return
+			}
+			// taken for a connection and never for the wait for one, or as many quiet names as slots would end every other
+			select {
+			case slots <- struct{}{}:
+			case <-self.ctx.Done():
+				self.drop(conn)
 				return
 			}
 			self.running.Go(func() {
@@ -240,7 +243,7 @@ func (self *programImportGate) answerStream(conn net.Conn) {
 // Answers each datagram. An answer holds one address, so none is cut.
 func (self *programImportGate) answerPackets(packets net.PacketConn) {
 	defer self.drop(packets)
-	buffer := make([]byte, 4096)
+	buffer := make([]byte, self.settings.QueryMaxByteCount)
 	for {
 		n, from, err := packets.ReadFrom(buffer)
 		if err != nil {

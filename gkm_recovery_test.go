@@ -305,6 +305,42 @@ func TestGkmRecoveryCreationFormChecksItsOwnSignerAndPin(t *testing.T) {
 	}
 }
 
+// A device that recovers by code and that another device admitted meanwhile: the anchor runs on its member's own wrap as
+// for one a recovery key admitted, and from there on it is a device as any other. It commits nothing itself, since a
+// self-join is a recovery key's device's alone; a leaf adds it once its KeyPackages are up. Another member's device
+// anchors on no code of this member's.
+func TestARecoveringDeviceAnotherAdmittedAnchorsAndIsAdded(t *testing.T) {
+	other := newGkmRecoveryWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	other.r.row.AdmissionSigners = [][]byte{other.a.id.Bytes()}
+	other.r.row.MemberId = other.memberId.Bytes()
+	other.stateFor()
+	if err := other.r.client.AnchorRecovery(other.ctx, other.args()); !errors.Is(err, sidecar.ErrGkmWait) || len(other.anchored) != 0 {
+		t.Fatalf("another member's device: %v", err)
+	}
+
+	world := newGkmRecoveryWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	r := world.r
+	r.row.AdmissionSigners = [][]byte{world.a.id.Bytes()}
+	view := world.stateFor()
+	if err := r.client.AnchorRecovery(world.ctx, world.args()); err != nil {
+		t.Fatalf("the anchor of a device another admitted: %v", err)
+	}
+	if len(world.anchored) != 1 || !bytes.Equal(world.anchored[0].Commitment(), world.storedGeneration(view, 2).Rotate.GetCommitment()) {
+		t.Fatal("the anchor was not given the config group's newest key")
+	}
+	progress, err := r.client.RunRecovery(world.ctx, world.args())
+	if err != nil || len(progress) != 0 || slices.Contains(world.store.callsOf("r"), "CommitEpoch") {
+		t.Fatalf("the pass: %v %v, calls %v", progress, err, world.store.callsOf("r"))
+	}
+	world.store.publishKeyPackages(r.gkmWorldDevice, 1, false)
+	if err := world.flows[world.a].client.RunPending(world.ctx, world.repoId); err != nil {
+		t.Fatal(err)
+	}
+	if labels := world.rosterLabels(world.engineGroup(world.a)); !slices.Contains(labels, "r") {
+		t.Errorf("the tree after a leaf's next commit: %v", labels)
+	}
+}
+
 // TestARecoverySelfJoinCarriesNoGenWrapOverLostLeaves, the clean half (DESIGN-DETAILS 6.6): with every leaf a key
 // holder at the recovered device's state, its self-join carries the newest generation with its GenWrap, as a resync
 // does, with no other leaf online; every other leaf then adopts it.
@@ -681,5 +717,54 @@ func TestARebindSurvivesAKillBetweenItsSteps(t *testing.T) {
 	}
 	if len(world.store.recoveryWrapsOf(newKeySha256)) != 0 || len(world.store.recoveryWrapsOf(thirdKeySha256)) == 0 {
 		t.Errorf("after a compromise rebind: %d of the retired binding's wraps stand", len(world.store.recoveryWrapsOf(newKeySha256)))
+	}
+}
+
+// A gkm that some of the member's groups have yet to move to, which checks the coverage of those it holds.
+type gkmMovingApi struct {
+	*gkmUnplacedApi
+	checkCount int
+}
+
+func (self *gkmMovingApi) CheckRecoveryCoverage(ctx context.Context, memberId sidecar.Id, bindingKeySha256 []byte) error {
+	self.checkCount += 1
+	if self.placed.Load() && len(self.store.recoveryWrapsOf(bindingKeySha256)) == 0 {
+		return &sidecar.GkmError{Status: http.StatusConflict}
+	}
+	return nil
+}
+
+// A repo that is still moving to this gkm keeps a rebind from none of the member's other groups: the rebind goes on to the
+// check of those, stays unfinished, and rotates the repo once it came.
+func TestARebindGoesOnPastARepoThatIsStillMoving(t *testing.T) {
+	world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	a := world.flows[world.a]
+	privateKey, keySha256 := gkmTestRecoveryKey(t, "the binding")
+	world.members[0].RecoveryKeySha256 = keySha256
+	world.members[0].Bindings = []*bridge.RecoveryBindingRow{{KeySha256: keySha256, Signer: world.a.id.Bytes(), At: world.nextPosition()}}
+	recoveryKey := &sidecar.GkmRecoveryKey{XwingPublicKey: privateKey.PublicKey().Bytes(), BindingKeySha256: keySha256}
+	world.recoveryKeys[world.memberId] = recoveryKey
+	moving := &gkmMovingApi{gkmUnplacedApi: &gkmUnplacedApi{
+		gkmFakeApi: a.api, refusal: &sidecar.EvsHolderOfflineError{Holder: "Laptop", Moving: true}, refusedRoute: "Generations",
+	}}
+	a.groupApi = moving
+	a.recoveryKeyAt = func(sidecar.GkmAuthView, sidecar.Id) (*sidecar.GkmRecoveryKey, error) { return recoveryKey, nil }
+	a.restart()
+	world.stateFor()
+
+	err := a.client.RebindRecovery(world.ctx, &sidecar.GkmRecoveryRebindArgs{MemberId: world.memberId, New: recoveryKey})
+	if offline, ok := sidecar.EvsHolderOfflineOf(err); !errors.Is(err, sidecar.ErrGkmWait) || !ok || !offline.Moving {
+		t.Fatalf("a rebind with a repo still moving: %v", err)
+	}
+	if moving.checkCount == 0 || len(world.store.recoveryWrapsOf(keySha256)) != 0 {
+		t.Fatalf("a rebind with a repo still moving checked its other groups %d times and wrote %v", moving.checkCount, world.store.recoveryWrapsOf(keySha256))
+	}
+
+	moving.placed.Store(true)
+	if resumed, err := a.client.ResumeRecoveryRebind(world.ctx); !resumed || err != nil {
+		t.Fatalf("the rebind once the repo came: resumed %t, %v", resumed, err)
+	}
+	if len(world.store.recoveryWrapsOf(keySha256)) == 0 || world.store.newestGeneration(world.groupId) != 2 {
+		t.Fatalf("after the repo came: wraps %v, generation %d", world.store.recoveryWrapsOf(keySha256), world.store.newestGeneration(world.groupId))
 	}
 }

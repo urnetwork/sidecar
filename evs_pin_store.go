@@ -129,7 +129,9 @@ type EvsPinLoss struct {
 	IncidentId []byte
 	// The pin it lowered from.
 	FromVersion uint64
-	At          time.Time
+	// The head it lowered to, whose history stands; 0 in a loss stored before this was kept.
+	ToVersion uint64
+	At        time.Time
 }
 
 // The file version actually returned, at the ref and policy the reader verified. No file body is retained.
@@ -197,6 +199,7 @@ type evsPinRecord struct {
 	VerifiedSince int64  `json:"verified_since_ms,omitempty"`
 	LossIncident  string `json:"loss_incident,omitempty"`
 	LossFrom      uint64 `json:"loss_from,omitempty"`
+	LossTo        uint64 `json:"loss_to,omitempty"`
 	LossAtMs      int64  `json:"loss_at_ms,omitempty"`
 }
 
@@ -263,14 +266,18 @@ type evsPinAuthority struct {
 	refReadCounts map[evsRefKey]int
 	refChains     map[evsRefKey]*evsRefChains
 	// per repo, the imports this device settled, and the repos evs answered of, in memory only, that it keeps none to
-	// take (evs_imported.go). importTurn holds one while a read settles one
+	// take (evs_imported.go)
 	repoIdImports     map[Id][]*EvsImportTaken
 	repoIdImportAsked map[Id]bool
-	// per repo, in memory only, the last ask that had no answer, and since when its import stands at a pin above this
-	// device's log
+	// per repo, in memory only, the last ask that had no answer; and until its import is judged, since when that is signed
+	// above this device's log, and how long the asks that ended with their callers stood open in all
 	repoIdImportUnanswered map[Id]*evsImportUnanswered
 	repoIdImportAhead      map[Id]time.Time
-	importTurn             chan struct{}
+	repoIdImportLeft       map[Id]time.Duration
+	// how often a client reached another store: what an ask under way then learns is not noted
+	importStoreCount uint64
+	// per repo, a channel that holds one while a read settles the repo's import, made on first use
+	repoIdImportTurn map[Id]chan struct{}
 	// The ERASEs held for an import (evs_erase_kept.go): their files' names per repo, under erasureLock with the files,
 	// and each repo's due ones, under stateLock.
 	erasureLock        sync.Mutex
@@ -325,7 +332,8 @@ func newEvsPinAuthority() *evsPinAuthority {
 
 		repoIdImportUnanswered: map[Id]*evsImportUnanswered{},
 		repoIdImportAhead:      map[Id]time.Time{},
-		importTurn:             make(chan struct{}, 1),
+		repoIdImportLeft:       map[Id]time.Duration{},
+		repoIdImportTurn:       map[Id]chan struct{}{},
 
 		repoIdHeldErasures: map[Id]map[string]bool{},
 		repoIdDueErasures:  map[Id]*evsDueErasures{},
@@ -534,7 +542,7 @@ func (self *evsPinRecord) pin(repoId Id) (*EvsPin, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%w: an evs pin's loss", ErrSidecarStoreFailed)
 		}
-		pin.Loss = &EvsPinLoss{IncidentId: incident, FromVersion: self.LossFrom, At: time.UnixMilli(self.LossAtMs)}
+		pin.Loss = &EvsPinLoss{IncidentId: incident, FromVersion: self.LossFrom, ToVersion: self.LossTo, At: time.UnixMilli(self.LossAtMs)}
 	}
 	return pin, nil
 }
@@ -556,6 +564,7 @@ func evsPinRecordOf(pin *EvsPin) *evsPinRecord {
 	if pin.Loss != nil {
 		record.LossIncident = hex.EncodeToString(pin.Loss.IncidentId)
 		record.LossFrom = pin.Loss.FromVersion
+		record.LossTo = pin.Loss.ToVersion
 		record.LossAtMs = pin.Loss.At.UnixMilli()
 	}
 	return record
@@ -941,7 +950,7 @@ func (self *EvsPinStore) lowerByReseed(pin *EvsPin, incidentId []byte, at time.T
 		lowered := pin.clone()
 		if held != nil {
 			if pin.Version < held.Version {
-				lowered.Loss = &EvsPinLoss{IncidentId: slices.Clone(incidentId), FromVersion: held.Version, At: at}
+				lowered.Loss = &EvsPinLoss{IncidentId: slices.Clone(incidentId), FromVersion: held.Version, ToVersion: pin.Version, At: at}
 			} else if lowered.Loss == nil {
 				// a second read that met the same head before the first lowered the pin
 				lowered.Loss = held.Loss

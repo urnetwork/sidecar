@@ -13,11 +13,13 @@
 //	repos     every repo the store's verified config names, the config repo first, listed again at the start and once
 //	          the log stopped, so none made meanwhile is left behind. One this device does not administer stops the
 //	          move before its log leaves, as a clash naming a device that does
-//	follow    another device of a store that moved up takes the hosted store once the holder it used no longer answers
-//	          and the hosted store has the network's log: api serves the one of the same Genesis as far as this device
-//	          verified it, and evs its config repo. After a renewal both still have the start of a log a device's store
-//	          keeps, api's ending there and evs's config repo a tombstone. It looks when the holder falls silent, then
-//	          at the wait a redial takes; the holder's own moved answer switches it sooner
+//	follow    another device of a store that moved up takes the hosted store once that has the network's log: api serves
+//	          the one of the same Genesis as far as this device verified it, and evs its config repo. After a renewal
+//	          both still have the start of a log a device's store keeps, api's ending there and evs's config repo a
+//	          tombstone. The holder's own moved answer switches it soonest. It looks itself as well: at a start and a
+//	          foreground, when the holder falls silent, then at the wait a redial takes, when the holder is back, and
+//	          every Storage.Device.ListenersListInterval while it answers. A holder that came back from a copy of its
+//	          store older than the move knows of none, and takes writes that never reach the hosted store
 //	withdraw  a tier that falls again before the log was handed over takes the pending proposal back: the store is
 //	          where the network's content belongs
 //
@@ -29,6 +31,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -218,9 +221,9 @@ func (self *AclState) takesRepoAdmin(sidecarId Id, repoId Id, n uint64, now time
 	return err == nil
 }
 
-// The store of another device's this device still uses though the tier names the hosted one, and how long its holder
-// has not answered: it may have moved up. Nil for any other, or one whose holder answers.
-func (self *Sidecar) silentStoreBeforeUpgrade() (StorageStoreRef, *time.Duration) {
+// The store of another device's this device still uses though the tier names the hosted one: it may have moved up. Nil
+// for any other.
+func (self *Sidecar) remoteStoreBeforeUpgrade() (StorageStoreRef, *storageRemoteStore) {
 	if !self.storageModeKnown() || !storageRefHosted(self.currentStoreRef()) || self.sidecarApi == nil {
 		return StorageStoreRef{}, nil
 	}
@@ -234,13 +237,56 @@ func (self *Sidecar) silentStoreBeforeUpgrade() (StorageStoreRef, *time.Duration
 	if remote == nil {
 		return StorageStoreRef{}, nil
 	}
-	return inUse, remote.silentFor()
+	return inUse, remote
+}
+
+// Looks whether the store of another device's that this device still uses moved up (the file header's follow row), and
+// answers the wait before the next look; false where this device uses none, or took the hosted store now. Each pass looks
+// while the holder is silent. While it answers a pass looks once its time came, or at once where now, a person having
+// opened the app. Under the join's passLock.
+func (self *Sidecar) lookForStoreUpgrade(ctx context.Context, settings *SidecarStorageSettings, interval time.Duration, now bool) (time.Duration, bool) {
+	join := self.storageJoin()
+	_, remote := self.remoteStoreBeforeUpgrade()
+	if remote == nil {
+		join.upgradeLookAt = time.Time{}
+		return 0, false
+	}
+	if wait := join.upgradeLookAt.Sub(self.clock.Now()); remote.silentFor() == nil && !now && 0 < wait {
+		return wait, true
+	}
+	defaults := DefaultSidecarStorageSettings()
+	least := cmp.Or(max(settings.HolderRetryInterval, 0), defaults.HolderRetryInterval)
+	most := max(least, cmp.Or(max(settings.HolderRetryMaxInterval, 0), defaults.HolderRetryMaxInterval))
+	readCtx, cancel := context.WithTimeout(ctx, least)
+	err := self.followStoreUpgrade(readCtx)
+	cancel()
+	if err != nil && ctx.Err() == nil {
+		self.log.Infof("[storage]whether the store another device holds moved up is not known yet: %s", err)
+	}
+	if _, remote = self.remoteStoreBeforeUpgrade(); remote == nil {
+		join.upgradeLookAt = time.Time{}
+		return 0, false
+	}
+	if silentFor := remote.silentFor(); silentFor != nil {
+		// by how long it has been away, so no other wake puts the next look off; once it is back this look counts for the
+		// shortest wait alone, since what comes back may be an older copy
+		join.upgradeLookAt = self.clock.Now().Add(min(least, interval))
+		return min(max(least, *silentFor), most, interval), true
+	}
+	wait := interval
+	if err != nil {
+		wait = join.nextRetry(settings, interval)
+	} else {
+		join.resetRetry()
+	}
+	join.upgradeLookAt = self.clock.Now().Add(wait)
+	return wait, true
 }
 
 // Has this device follow a store another device held up to the hosted store (the file header's follow row).
 func (self *Sidecar) followStoreUpgrade(ctx context.Context) error {
-	inUse, silentFor := self.silentStoreBeforeUpgrade()
-	if silentFor == nil {
+	inUse, remote := self.remoteStoreBeforeUpgrade()
+	if remote == nil {
 		return nil
 	}
 	held, err := self.sidecarApi.ReadConfigProjection(ctx, 0)

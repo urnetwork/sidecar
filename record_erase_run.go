@@ -393,6 +393,13 @@ func (self *SidecarRecord) SessionPruneEntries(ctx context.Context, spec *Sessio
 // What pruning spec would erase and cut, listed before the person confirms: nothing is erased. Refused under a harness
 // process, as a person's erasure is.
 func (self *SidecarRecord) SessionPrunePlan(ctx context.Context, spec *SessionPruneSpec, harnessAncestor bool) (*SessionPrunePlan, error) {
+	return self.SessionPrunePlanWithStatements(ctx, spec, harnessAncestor, nil)
+}
+
+// SessionPrunePlan on a device that may still have to file its admin row, as SessionPruneWithStatements does with
+// statements: the plan says no to a device that could not erase, and files nothing.
+func (self *SidecarRecord) SessionPrunePlanWithStatements(ctx context.Context, spec *SessionPruneSpec, harnessAncestor bool,
+	statements EvsFileStatementFunction) (*SessionPrunePlan, error) {
 	logId, entryIds, err := self.SessionPruneEntries(ctx, spec)
 	if err != nil {
 		return nil, err
@@ -402,7 +409,8 @@ func (self *SidecarRecord) SessionPrunePlan(ctx context.Context, spec *SessionPr
 		return plan, nil
 	}
 	eraser := self.Eraser()
-	planned, err := eraser.PlanAll(ctx, &RecordEraseArgs{LogId: logId, EntryIds: entryIds, Reason: RecordErasureReasonPerson, HarnessAncestor: harnessAncestor})
+	planned, err := eraser.PlanAll(ctx, &RecordEraseArgs{LogId: logId, EntryIds: entryIds, Reason: RecordErasureReasonPerson, HarnessAncestor: harnessAncestor,
+		Statements: statements})
 	if err != nil {
 		return nil, err
 	}
@@ -420,6 +428,13 @@ func (self *SidecarRecord) SessionPrunePlan(ctx context.Context, spec *SessionPr
 // Erases what spec names, the person's act confirmed on /dev/tty or in an app (RECORD.md section 8): every entry in as
 // many erasures as it takes.
 func (self *SidecarRecord) SessionPrune(ctx context.Context, spec *SessionPruneSpec, confirmed bool, harnessAncestor bool) (*SessionPruned, error) {
+	return self.SessionPruneWithStatements(ctx, spec, confirmed, harnessAncestor, nil)
+}
+
+// SessionPrune where the device's admin row is filed with statements, as RecordEraseArgs.Statements says: a daemon's,
+// whose EVS client holds no poster of the person's own.
+func (self *SidecarRecord) SessionPruneWithStatements(ctx context.Context, spec *SessionPruneSpec, confirmed bool, harnessAncestor bool,
+	statements EvsFileStatementFunction) (*SessionPruned, error) {
 	logId, entryIds, err := self.SessionPruneEntries(ctx, spec)
 	if err != nil {
 		return nil, err
@@ -429,7 +444,7 @@ func (self *SidecarRecord) SessionPrune(ctx context.Context, spec *SessionPruneS
 		return pruned, nil
 	}
 	results, err := self.Eraser().EraseAll(ctx, &RecordEraseArgs{LogId: logId, EntryIds: entryIds, Reason: RecordErasureReasonPerson,
-		Confirmed: confirmed, HarnessAncestor: harnessAncestor})
+		Confirmed: confirmed, HarnessAncestor: harnessAncestor, Statements: statements})
 	for _, result := range results {
 		pruned.ErasureIds = append(pruned.ErasureIds, result.ErasureId)
 		pruned.Erased = append(pruned.Erased, result.Erased...)

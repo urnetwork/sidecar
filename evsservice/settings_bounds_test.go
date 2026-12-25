@@ -94,6 +94,7 @@ func TestEvsSettingsRefuseASettingPastItsBound(t *testing.T) {
 		}},
 		{name: "no object list ceiling", adjust: func(settings *EvsSettings) { settings.ObjectListMaxCount = 0 }},
 		{name: "no store key bound", adjust: func(settings *EvsSettings) { settings.StoreObjectKeyMaxByteCount = 0 }},
+		{name: "a look for absences through less than none", adjust: func(settings *EvsSettings) { settings.ReadAbsenceScanCount = -1 }},
 	}
 	for _, c := range cases {
 		settings := DefaultEvsSettings()

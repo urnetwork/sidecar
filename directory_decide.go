@@ -21,6 +21,10 @@
 // names its header's hash, which this device reads back from its own stream, so the rewrite waits for the entry to
 // land and a sync to read it.
 //
+//	refused      a grant the log refuses, or one whose not_after passed before it landed, never lands: a refused row
+//	             ends the decision that signed it, nothing files those bytes again, and the person is asked about the
+//	             request anew, to approve it with another grant or to deny it
+//
 //	duplicates   a decision on a decided notice signs nothing. Racing deciders meet at the rewrite, each rereading on
 //	             a conflict: a denial that finds it decided is void, shown superseded; an approval that finds it
 //	             approved is a duplicate; a repo approval that finds it denied rewrites it to approved naming itself,
@@ -59,6 +63,8 @@ const (
 	DirectoryDecideStepStatement = 2
 	DirectoryDecideStepEntry     = 3
 	DirectoryDecideStepNotice    = 4
+	// The log refused the decision's grant: the rows before this one count no more.
+	DirectoryDecideStepRefused = 5
 )
 
 // How a journal ended at its notice.
@@ -227,7 +233,7 @@ func (self *DirectoryDecideJournal) append(requestId Id, step int, payload any, 
 	return self.ledger.Append(requestId, &DirectoryDecideRow{RequestId: requestId, Step: step, Payload: encoded, PushId: pushId, Millis: millis})
 }
 
-// A request's journal folded, nil when the ledger holds no decide row for it.
+// A request's journal folded, nil when the ledger holds no decide row for it, or none since its last grant was refused.
 func (self *DirectoryDecideJournal) state(requestId Id) (*directoryDecideState, error) {
 	ledgerState, err := self.ledger.State(requestId)
 	if err != nil {
@@ -277,6 +283,9 @@ func (self *DirectoryDecideJournal) state(requestId Id) (*directoryDecideState, 
 				return nil, fmt.Errorf("%w: a decide notice row that does not read", ErrSidecarStoreFailed)
 			}
 			state.ended = ended
+		case DirectoryDecideStepRefused:
+			// the rows after it, where the person decided again, are another decision's
+			state = nil
 		}
 	}
 	if state != nil && state.intent == nil {
@@ -348,16 +357,32 @@ func (self *DirectoryAccessRequests) journal() *DirectoryDecideJournal {
 	return NewDirectoryDecideJournal(self.bound().Journal)
 }
 
-// Whether this device's decision on the request is signed and appended, so that nothing but its notice waits: the person
-// has answered, though the notice reads pending until a sync reads the entry back. A decision that stopped before its
-// entry can be made again, and so can one whose journal does not read.
+// Whether this device's decision on the request is signed and appended, or the grant it signed goes again by itself: the
+// person has answered, though the notice reads pending until a sync reads the entry back. A decision that stopped before
+// its entry otherwise can be made again, and so can one whose journal does not read; one whose grant was refused is none.
 func (self *DirectoryAccessRequests) answered(requestId Id) bool {
 	journal := self.journal()
 	if journal == nil {
 		return false
 	}
 	state, err := journal.state(requestId)
-	return err == nil && state != nil && state.entry != nil
+	if err != nil || state == nil {
+		return false
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return state.entry != nil || state.statement != nil && !state.intent.Reach && !self.unfiled[requestId]
+}
+
+// Notes how the last filing of a request's grant ended (answered).
+func (self *DirectoryAccessRequests) noteFiling(requestId Id, err error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err == nil || errors.Is(err, ErrSidecarActPending) {
+		delete(self.unfiled, requestId)
+	} else {
+		self.unfiled[requestId] = true
+	}
 }
 
 // Holds a worker approval to the services its worker announces: the request's ports each a bridge port of the
@@ -644,9 +669,14 @@ func (self *DirectoryAccessRequests) advance(ctx context.Context, journal *Direc
 			if err == nil && position == 0 {
 				err = fmt.Errorf("%w: a filed statement with no position", ErrDirectoryStatementsUnbound)
 			}
-			if err == nil {
+			self.noteFiling(requestId, err)
+			switch {
+			case err == nil:
 				state.statement = &directoryDecideStatement{Signed: state.statement.Signed, Position: position}
 				err = journal.append(requestId, DirectoryDecideStepStatement, state.statement, Id{}, nowMillis)
+			case errors.Is(err, ErrSidecarActRefused):
+				// the person hears of the refusal and may deny the request next: the same grant must not go again
+				err = errors.Join(err, journal.append(requestId, DirectoryDecideStepRefused, nil, Id{}, nowMillis))
 			}
 			testHookBarrier("directory.decide.file.after", hookKey)
 			if err != nil {

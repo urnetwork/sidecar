@@ -1595,6 +1595,30 @@ func TestSocketRegistrarLoopMakesRowsAgainForANewRingOrKey(t *testing.T) {
 	world.answerAndSettle(t, kept, kept.answerOf(SocketRegistrationStatusOk))
 }
 
+// A page whose answer never came may have been taken, so an unlisten that comes before the next try still sends the
+// empty set: with none, the service would hold the name for its whole lease and give out tickets nobody answers. Once
+// the empty set lands, nothing goes again.
+func TestSocketRegistrarUnlistensAPageWhoseAnswerWasLost(t *testing.T) {
+	state := newTestSocketState(nil, 0.5)
+	entry := addTestSocketEntry(t, state, newTestSocketSigner("a"), nil, testSocketArgs("tls/443/blog"), testSocketNow)
+	call, _ := state.next(testSocketNow)
+	if call == nil || len(call.args.Registrations) != 1 {
+		t.Fatalf("the first page %+v", call)
+	}
+	state.finish(call, nil, context.DeadlineExceeded, testSocketNow, testSocketNow)
+	if !state.removeEntry(entry.listenId) {
+		t.Fatal("the entry was not there")
+	}
+	call, _ = state.next(state.retryAt)
+	if call == nil || len(call.args.Registrations) != 0 || call.args.KeyStart != nil || call.args.KeyEnd != nil {
+		t.Fatalf("no empty set after the unlisten: %+v", call)
+	}
+	state.finish(call, testSocketAnswer(call, SocketRegistrationStatusOk), nil, state.retryAt, state.retryAt)
+	if call, wakeAt := state.next(testSocketNow.Add(time.Hour)); call != nil || !wakeAt.IsZero() {
+		t.Errorf("after the empty set landed: a call %+v, or a wait until %v", call, wakeAt)
+	}
+}
+
 // A Listen waiting for its verdict ends when its entry is removed or the registrar closes, never with a verdict it
 // did not get.
 func TestSocketRegistrarVerdictEndsWithTheEntry(t *testing.T) {

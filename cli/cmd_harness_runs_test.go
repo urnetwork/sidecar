@@ -23,6 +23,8 @@ type testUrHarnessRunsTarget struct {
 	asked          []*sidecar.HarnessRunsParams
 	expiries       []bool
 	switches       []bool
+	planned        []*sidecar.SessionPruneSpec
+	pruned         []*sidecar.SessionPruneSpec
 	underHarness   bool
 	ancestryChecks int
 }
@@ -61,12 +63,26 @@ func (self *testUrHarnessRunsTarget) harnessRunsAutoExpire(ctx context.Context, 
 	return nil
 }
 
+func (self *testUrHarnessRunsTarget) harnessRunsPrunePlan(_ context.Context, _ *sidecar.Sidecar, spec *sidecar.SessionPruneSpec) (*sidecar.SessionPrunePlan, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.planned = append(self.planned, spec)
+	return &sidecar.SessionPrunePlan{}, nil
+}
+
+func (self *testUrHarnessRunsTarget) harnessRunsPrune(_ context.Context, _ *sidecar.Sidecar, spec *sidecar.SessionPruneSpec) (*sidecar.SessionPruned, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.pruned = append(self.pruned, spec)
+	return &sidecar.SessionPruned{Erased: spec.EntryIds}, nil
+}
+
 // A hosted network can near its cap by bytes no expiry frees: the warning still names the largest run, and offers none.
 func TestUrHarnessRunsOffersNoEmptyExpiry(t *testing.T) {
 	cli, stdout, _ := newTestUrCli("")
 	run := &sidecar.SessionRunSize{RunId: sidecar.NewId(), NodeCount: 1, NodeByteCount: 1024}
 	printUrHarnessRuns(cli, &sidecar.SessionSizes{Runs: []*sidecar.SessionRunSize{run}, Largest: []*sidecar.SessionRunSize{run}, Caps: &sidecar.SessionCapState{
-		StorageLimit: 8 << 20, NetworkCap: 7 << 20, NetworkUsed: 7 << 20, MemberShare: 1, MemberCap: 8 << 20, MemberUsed: 1 << 20, Warning: sidecar.SessionCapNetwork}})
+		StorageLimit: 8 * 1024 * 1024, NetworkCap: 7 * 1024 * 1024, NetworkUsed: 7 * 1024 * 1024, MemberShare: 1, MemberCap: 8 * 1024 * 1024, MemberUsed: 1024 * 1024, Warning: sidecar.SessionCapNetwork}})
 	out := stdout.String()
 	if !strings.Contains(out, "warning: history is near the network cap; the largest runs:\n  "+run.RunId.String()) ||
 		!strings.Contains(out, "expiring blobs frees nothing") || strings.Contains(out, "frees 0 B") {

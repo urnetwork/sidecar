@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -394,6 +395,16 @@ func (self *gkmFakeApi) CreateGroup(ctx context.Context, repoId sidecar.Id, requ
 			return gkmFakeRefusal(http.StatusBadRequest, nil)
 		}
 		groupId := sidecar.Id(form.GetGroupId())
+		rotate := &protocol.GenRotate{}
+		if err := proto.Unmarshal(request.GetGenRotate().GetBody(), rotate); err != nil {
+			return gkmFakeRefusal(http.StatusBadRequest, nil)
+		}
+		// gen/1's time is held to gkm's clock, but for one that stands with these bytes
+		generations := store.groupGenerations[groupId]
+		if stands := 0 < len(generations) && proto.Equal(generations[0], request.GetGenRotate()); !stands &&
+			sidecar.GkmClockSkew < store.clock.Now().Sub(time.UnixMilli(rotate.GetTimeMs())).Abs() {
+			return gkmFakeRefusal(http.StatusForbidden, nil)
+		}
 		// the owner marker first: a group belongs to one repo
 		if ownerRepoId, taken := store.groupOwnerRepoIds[groupId]; taken && ownerRepoId != repoId {
 			return gkmFakeRefusal(http.StatusConflict, nil)
@@ -403,10 +414,6 @@ func (self *gkmFakeApi) CreateGroup(ctx context.Context, repoId sidecar.Id, requ
 			store.repoForms[repoId] = []*bridge.Signed{request.GetForm()}
 		} else if !proto.Equal(forms[0], request.GetForm()) {
 			return gkmFakeRefusal(http.StatusConflict, forms[0])
-		}
-		rotate := &protocol.GenRotate{}
-		if err := proto.Unmarshal(request.GetGenRotate().GetBody(), rotate); err != nil {
-			return gkmFakeRefusal(http.StatusBadRequest, nil)
 		}
 		epochZero := &protocol.GkmEpochObject{
 			Header:              &protocol.GkmCommitHeader{Generation: 1, Auth: rotate.GetAuth()},
@@ -422,7 +429,7 @@ func (self *gkmFakeApi) CreateGroup(ctx context.Context, repoId sidecar.Id, requ
 		} else if !bytes.Equal(epochs[0].GetGenWrap(), epochZero.GetGenWrap()) || !bytes.Equal(epochs[0].GetSealedGroupInfo(), epochZero.GetSealedGroupInfo()) {
 			return gkmFakeRefusal(http.StatusConflict, epochs[0])
 		}
-		if generations := store.groupGenerations[groupId]; len(generations) == 0 {
+		if len(generations) == 0 {
 			store.groupGenerations[groupId] = []*bridge.Signed{request.GetGenRotate()}
 		} else if !proto.Equal(generations[0], request.GetGenRotate()) {
 			return gkmFakeRefusal(http.StatusConflict, generations[0])
@@ -563,7 +570,7 @@ func (self *gkmFakeApi) PinnedEpochs(ctx context.Context, repoId sidecar.Id, gro
 func (self *gkmFakeApi) PinnedDropKeys(ctx context.Context, repoId sidecar.Id, since uint64) (*protocol.GkmGenerationsReply, error) {
 	var reply *protocol.GkmGenerationsReply
 	err := self.pinned("PinnedDropKeys", func() (err error) {
-		reply, err = self.DropKeys(ctx, repoId, since)
+		reply, err = self.DropKeysFrom(ctx, repoId, since)
 		return err
 	})
 	return reply, err
@@ -880,9 +887,21 @@ func (self *gkmFakeApi) UploadGroupInfo(ctx context.Context, repoId sidecar.Id, 
 	})
 }
 
+// The most GenRotates one drop-key answer carries (§10.14).
+const gkmFakeDropKeyMaxCount = 64
+
 func (self *gkmFakeApi) DropKeys(ctx context.Context, repoId sidecar.Id, since uint64) (*protocol.GkmGenerationsReply, error) {
+	return self.dropKeys("DropKeys", repoId, since, false)
+}
+
+func (self *gkmFakeApi) DropKeysFrom(ctx context.Context, repoId sidecar.Id, since uint64) (*protocol.GkmGenerationsReply, error) {
+	return self.dropKeys("DropKeysFrom", repoId, since, true)
+}
+
+// The newest page of the GenRotates after since, or their first.
+func (self *gkmFakeApi) dropKeys(route string, repoId sidecar.Id, since uint64, first bool) (*protocol.GkmGenerationsReply, error) {
 	reply := &protocol.GkmGenerationsReply{}
-	err := self.call("DropKeys", func() error {
+	err := self.call(route, func() error {
 		store := self.store
 		forms := store.repoForms[repoId]
 		if len(forms) == 0 {
@@ -894,8 +913,15 @@ func (self *gkmFakeApi) DropKeys(ctx context.Context, repoId sidecar.Id, since u
 		}
 		generations := store.groupGenerations[sidecar.Id(form.GetGroupId())]
 		if since < uint64(len(generations)) {
-			// the route's bound
-			reply.Generations = slices.Clone(generations[since:min(uint64(len(generations)), since+64)])
+			after := generations[since:]
+			if gkmFakeDropKeyMaxCount < len(after) {
+				if first {
+					after = after[:gkmFakeDropKeyMaxCount]
+				} else {
+					after = after[len(after)-gkmFakeDropKeyMaxCount:]
+				}
+			}
+			reply.Generations = slices.Clone(after)
 		}
 		return nil
 	})

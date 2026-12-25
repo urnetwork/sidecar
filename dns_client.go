@@ -47,6 +47,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"sync"
@@ -148,11 +149,12 @@ type DnsClient struct {
 	stateLock sync.Mutex
 	zone      *DnsZone
 	fetchTime time.Time
-	// a hint above the cached version arrived, or a resync notice: the next Zone fetches
+	// a hint above the cached version arrived, a resync notice, or a write of this client's: the next Zone fetches
 	stale bool
 	// The system publish stops advertising stale names immediately, even before a resync changes the version.
 	mailPolicyChanged chan struct{}
-	// A response crossing a resync or behind a removal notice cannot reactivate a custom policy.
+	// Moves each time the zone turns stale. A response crossing a move was perhaps read before the change behind it, so
+	// it leaves the zone stale, and one crossing a resync or behind a removal notice cannot reactivate a custom policy.
 	mailPolicyGeneration uint64
 	mailPolicyMinVersion uint64
 	// the label table each fetch feeds, and its root
@@ -321,7 +323,9 @@ func (self *DnsClient) fetchZone(ctx context.Context) (*DnsZone, error) {
 		if self.zone == nil || self.zone.Version <= zone.Version {
 			self.zone = zone
 			self.fetchTime = self.clock.Now()
-			self.stale = false
+			// a write or a notice that came while this answer was on its way may be of a change the block had not
+			// read: the next Zone asks again, or a client with no hints would show the old zone until the resync
+			self.stale = generation != self.mailPolicyGeneration
 			self.notifyMailPolicyWithLock()
 			self.version.Set(zone.Version)
 		} else {
@@ -338,6 +342,22 @@ func (self *DnsClient) fetchZone(ctx context.Context) (*DnsZone, error) {
 		}
 	}
 	return cloneDnsZone(zone), nil
+}
+
+// The user's RRset of owner and recordType as the zone holds it now, and the zone's version with it, past the cache and
+// whatever this sidecar may see of the zone. An error from a block that tells no single RRset.
+func (self *DnsClient) namedRecordSet(ctx context.Context, owner string, recordType string) (*DnsZoneNamed, uint64, error) {
+	query := url.Values{DnsZoneNameQuery: {owner}, DnsZoneTypeQuery: {recordType}}
+	answer, err := self.do(ctx, "GET "+DnsZonePath, http.MethodGet, DnsZonePath+"?"+query.Encode(), nil, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	zone := &DnsZone{}
+	if err := json.Unmarshal(answer, zone); err != nil || zone.NetworkId != self.networkId ||
+		zone.Named == nil || zone.Named.Name != owner || zone.Named.Type != recordType {
+		return nil, 0, fmt.Errorf("%w: GET %s", ErrDnsClientReply, DnsZonePath)
+	}
+	return zone.Named, zone.Version, nil
 }
 
 // End this snapshot's use by a listening mail receiver. The next reader subscribes to the next snapshot.
@@ -504,12 +524,70 @@ type DnsRecordEffect struct {
 	// the use's CanonicalAction as stored
 	canonical     []byte
 	expectVersion *uint64
+
+	stateLock sync.Mutex
+	// the newest version of the zone read at which what the action leaves did not stand, 0 for none
+	endedVersion uint64
 }
 
 // The effect of a dns_set or dns_delete whose action is canonical, as stored, compare-and-swapped on expectVersion
 // when it is set.
 func (self *DnsClient) RecordEffect(canonical []byte, expectVersion *uint64) *DnsRecordEffect {
 	return &DnsRecordEffect{client: self, canonical: append([]byte{}, canonical...), expectVersion: expectVersion}
+}
+
+var _ SidecarEndedEffect = (*DnsRecordEffect)(nil)
+
+// Whether what a done write left stands no more: a later write of the zone removed the RRset or gave it another value,
+// or set one again where this one had deleted it. The same write asked for again is then a new act, which a person
+// decides again, and never the outcome of the first, which would answer written with nothing there. A zone that does not
+// answer, that is older than the write or whose block tells no single RRset says nothing.
+//
+// The gate asks this more than once within one call, of the same use again and of the older ones. An ended write stays
+// ended, so what one read of the zone showed stands for every write before that version: a read that failed after it
+// would else hand out the outcome of a write known to be gone.
+func (self *DnsRecordEffect) Ended(ctx context.Context, effectRef []byte, doneAt time.Time) bool {
+	written, err := parseDnsRecordsAnswer(effectRef)
+	if err != nil {
+		return false
+	}
+	known := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return written.Version < self.endedVersion
+	}()
+	if known {
+		return true
+	}
+	version, stands, err := self.stands(ctx)
+	if err != nil || version <= written.Version || stands {
+		return false
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.endedVersion = max(self.endedVersion, version)
+	return true
+}
+
+// Whether the zone holds now what the action leaves, a set's one value or a delete's nothing, and the zone's version.
+func (self *DnsRecordEffect) stands(ctx context.Context) (uint64, bool, error) {
+	request, err := dnsRecordsRequestOfAction(self.canonical)
+	if err != nil {
+		return 0, false, err
+	}
+	if len(request.Deletes) == 1 {
+		named, version, err := self.client.namedRecordSet(ctx, request.Deletes[0].Name, request.Deletes[0].Type)
+		if err != nil {
+			return 0, false, err
+		}
+		return version, len(named.Values) == 0, nil
+	}
+	upsert := request.Upserts[0]
+	named, version, err := self.client.namedRecordSet(ctx, upsert.Name, upsert.Type)
+	if err != nil {
+		return 0, false, err
+	}
+	return version, len(named.Values) == 1 && dnsRecordValuesEqual(upsert.Type, named.Values[0], upsert.Values[0]), nil
 }
 
 // The write, idempotent per effectKey through the server's use row: under a standing grant, effectKey empty, the

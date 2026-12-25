@@ -122,6 +122,34 @@ func (self *hookTestEnv) call(session *McpSession) *McpCall {
 	return call
 }
 
+// The version a harness gave of itself at its MCP handshake reaches its run's file at the session's first call there, for
+// an agent's report of a failure to name; a session that gave none leaves the file's as it was.
+func TestRunNamesTheVersionOfItsSessionsHarness(t *testing.T) {
+	env := newHookTestEnv(t)
+	claude := env.harness("claude")
+	if err := claude.Hook(claude.Payload("s1", "SessionStart", map[string]any{"source": "startup"})); err != nil {
+		t.Fatal(err)
+	}
+	version := func() string {
+		t.Helper()
+		run, err := env.network.runs.Get(env.runOf("claude", "s1"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return run.HarnessVersion
+	}
+	session := env.server.newSession(claude.RelayHello("builder"))
+	session.setHarnessVersion("2.1.334", env.server.settings.Ingest.ContextHarnessVersionByteCount)
+	if version() != "" {
+		t.Fatalf("a run took the version of a session that made no call: %q", version())
+	}
+	env.call(session)
+	env.call(env.server.newSession(claude.RelayHello("builder")))
+	if version() != "2.1.334" {
+		t.Fatalf("the run's harness says version %q", version())
+	}
+}
+
 // A seed payload of testdata/harness.
 func harnessSeed(t *testing.T, name string) []byte {
 	t.Helper()
@@ -628,6 +656,53 @@ func TestCorruptRunFileIsTainted(t *testing.T) {
 	claude.ToolCall("s1", false, "Edit", map[string]any{"file_path": hookTestCwd + "/a.go"})
 	if !env.network.runs.Tainted(runId) {
 		t.Error("the rejoined run reads untainted")
+	}
+}
+
+// RECORD.md's binding row: a session whose run lost its file keeps its run, and the file written anew says what the loss
+// reads as: tainted, every mark, its automatic approvals back to the person, and the gap. So it is where the session's
+// own event writes it, and where a taint wrote it before any event could, which names no session.
+func TestLostRunFileRejoinsClosed(t *testing.T) {
+	for _, taintedFirst := range []bool{false, true} {
+		env := newHookTestEnv(t)
+		claude := env.harness(sidecartest.FakeHarnessClaudeCode)
+		if err := claude.SessionStart("s1", "startup"); err != nil {
+			t.Fatal(err)
+		}
+		runId := env.runOf("claude", "s1")
+		if env.network.runs.Tainted(runId) {
+			t.Fatal("a fresh run reads tainted")
+		}
+		if err := env.network.store.Root().Remove("runs/" + runId.String()); err != nil {
+			t.Fatal(err)
+		}
+		if taintedFirst {
+			call := &McpCall{Session: env.server.newSession(claude.RelayHello("")), NetworkId: env.networkId, Network: env.network, RunId: runId}
+			if err := call.Taint(context.Background(), sidecar.RunTaintUntrustedData); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := claude.ToolCall("s1", false, "Edit", map[string]any{"file_path": hookTestCwd + "/a.go"}); err != nil {
+			t.Fatal(err)
+		}
+		file, err := env.network.runs.Get(runId)
+		if err != nil {
+			t.Fatalf("tainted first %t: %s", taintedFirst, err)
+		}
+		if !file.Tainted || !slices.Contains(file.TaintReasons, sidecar.RunTaintFileMissing) || !file.AutoFlagged ||
+			!slices.Contains(file.Gaps, sidecar.RecordCoverageGapRunFileMissing) {
+			t.Errorf("tainted first %t: the file written anew: %+v", taintedFirst, file)
+		}
+		if marks := sidecar.HarnessMarkOf(file.Marks); marks != sidecar.HarnessMarkLimitedUse|sidecar.HarnessMarkPrivate {
+			t.Errorf("tainted first %t: the file written anew holds the marks %v", taintedFirst, file.Marks)
+		}
+		if file.Harness != "claude" || !slices.Equal(file.SessionIds, []string{"s1"}) {
+			t.Errorf("tainted first %t: the file written anew names %q %v", taintedFirst, file.Harness, file.SessionIds)
+		}
+		env.restart()
+		if rejoined := env.runOf("claude", "s1"); rejoined != runId {
+			t.Errorf("tainted first %t: after a restart the session is run %s, not %s", taintedFirst, rejoined, runId)
+		}
 	}
 }
 

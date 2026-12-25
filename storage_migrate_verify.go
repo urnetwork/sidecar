@@ -42,9 +42,34 @@ func (self *storageMigrationRun) verify(ctx context.Context, repo *SidecarMigrat
 		return err
 	}
 	if key == "" {
-		return nil
+		return self.carryImported(ctx, repo.RepoId)
 	}
 	return self.migrateMismatch(ctx, repo, key)
+}
+
+// A whole move takes along the import a repo came into its store by, before the repo is activated (carryEvsImported). A
+// merge brings the repo into another log, where its own driver signs what holds there (fileImported).
+func (self *storageMigrationRun) carryImported(ctx context.Context, repoId Id) error {
+	if self.mergeAccess != nil {
+		return nil
+	}
+	mirror, err := self.mirror(repoId)
+	if err != nil {
+		return err
+	}
+	var refId Id
+	err = mirror.store.visitMigrationRefInventory(ctx, evsMigrationCopiedRefs, func(ref EvsMirrorRef) error {
+		refId = ref.RefId
+		return errStorageMigrateStop
+	})
+	if errors.Is(err, ErrSidecarStoreAbsent) || err == nil {
+		// a repo with no refs came by no import
+		return nil
+	}
+	if !errors.Is(err, errStorageMigrateStop) {
+		return err
+	}
+	return carryEvsImported(ctx, self.source, self.destination.Repo(repoId), refId, self.migration.MigrationId)
 }
 
 // Returns a mismatching repo to active at its source, then records the clash.

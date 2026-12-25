@@ -272,6 +272,8 @@ type discoveryTestWorld struct {
 	viewer   *BridgeDiscoveryComponent
 	hostId   Id
 	viewerId Id
+	// A's client in B's routes, under stateLock
+	hostClientId Id
 	// what B's resolver holds, at each OnView
 	view *MonitorValue[string]
 
@@ -332,6 +334,7 @@ func newDiscoveryTestWorldOf(t *testing.T, options *discoveryTestWorldOptions) *
 		net:          newDiscoveryTestNet(),
 		hostId:       Id{0xA1},
 		viewerId:     Id{0xB1},
+		hostClientId: Id{0xA2},
 		view:         NewMonitorValue("[]"),
 		reachesHost:  true,
 		routesSubnet: true,
@@ -389,7 +392,7 @@ func newDiscoveryTestWorldOf(t *testing.T, options *discoveryTestWorldOptions) *
 		if world.reachesHost {
 			routes.Hosts = []BridgeDiscoveryHost{{
 				SidecarId: world.hostId,
-				ClientId:  Id{0xA2},
+				ClientId:  world.hostClientId,
 				Prefixes:  []netip.Prefix{netip.PrefixFrom(hostAddress, 32), hostSubnet},
 				Name:      "host-a",
 			}}
@@ -480,6 +483,35 @@ func TestBridgeDiscoveryViewerKeepsOnlyWhatItsHostServes(t *testing.T) {
 	if devices := world.viewer.Devices(); len(devices.Remote) != 1 || devices.Remote[0].DroppedCount != 1 {
 		t.Fatalf("the viewer's listing: %+v", devices.Remote)
 	}
+}
+
+// A enrolls again, or is paired, and runs under a new client of the same sidecar (§5.8): B asks it there, so what A shares
+// stays listed at B and keeps changing with A's LAN.
+func TestBridgeDiscoveryWatchFollowsAHostToItsNewClient(t *testing.T) {
+	world := newDiscoveryTestWorld(t)
+	world.attach()
+	both := "[Host Files@100.80.1.2:445 Synthetic Printer@192.168.50.20:631]"
+	world.awaitView(both)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	if err := world.host.attach(ctx, world.net.dispatcher(world.hostId, Id{0xA3})); err != nil {
+		t.Fatal(err)
+	}
+	world.net.setDown(Id{0xA2}, true)
+	func() {
+		world.stateLock.Lock()
+		defer world.stateLock.Unlock()
+		world.hostClientId = Id{0xA3}
+	}()
+	world.viewer.ViewingChanged()
+	own := discoveryTestGathered("Host Files", "_smb._tcp", 445, "Host-A", "192.168.50.2")
+	own.Own = true
+	printer := discoveryTestGathered("Synthetic Printer", "_ipp._tcp", 631, "printer", "192.168.50.20")
+	// a call the last client still held may answer the first change; the second reaches the new client's watch alone
+	world.gatherer.set(own)
+	world.awaitView("[Host Files@100.80.1.2:445]")
+	world.gatherer.set(own, printer)
+	world.awaitView(both)
 }
 
 // A's hook decides who sees what: a viewer it lets reach nothing gets nothing; then a compile whose rows no longer

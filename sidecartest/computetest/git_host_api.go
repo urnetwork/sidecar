@@ -642,7 +642,7 @@ func (self *fakeGitCall) serveDeleteRef(repository *fakeGitRepository) {
 		move := &fakeGitRefMove{ref: ref, old: old}
 		refused := self.host.judgeMove(self.r.Context(), repository, self.principal, move)
 		if refused == "" {
-			if err := self.host.moveRefs(self.r.Context(), repository, self.principal.login, []*fakeGitRefMove{move}); err != nil {
+			if err := self.host.moveRefsWithLock(self.r.Context(), repository, self.principal.login, []*fakeGitRefMove{move}); err != nil {
 				return nil, err
 			}
 			self.applied()

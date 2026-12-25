@@ -533,10 +533,10 @@ func (self *AgentsClient) landMessage(ctx context.Context, repoId Id, repo Agent
 			landed, err := landedAlready()
 			if landed || errors.Is(err, ErrAgentMessageIdTaken) {
 				if landed {
-					self.outboxLanded(message.Id)
+					self.outboxLanded(repoId, message)
 					return true, nil
 				}
-				self.outboxRemove(message.Id)
+				self.outboxDrop(agentsOutboxName(repoId, message))
 				return false, err
 			}
 		}
@@ -552,24 +552,24 @@ func (self *AgentsClient) landMessage(ctx context.Context, repoId Id, repo Agent
 			Tainted: tainted,
 		})
 		if err == nil {
-			self.outboxLanded(message.Id)
+			self.outboxLanded(repoId, message)
 			return false, nil
 		}
 		lastErr = err
 		if agentsWriteConflict(err) {
 			landed, err := landedAlready()
 			if landed {
-				self.outboxLanded(message.Id)
+				self.outboxLanded(repoId, message)
 				return true, nil
 			}
 			if errors.Is(err, ErrAgentMessageIdTaken) {
-				self.outboxRemove(message.Id)
+				self.outboxDrop(agentsOutboxName(repoId, message))
 			}
 			return false, err
 		}
 		if errors.Is(err, ErrEvsInboxMessagesOnly) {
 			// refused for good: never retried from the outbox
-			self.outboxRemove(message.Id)
+			self.outboxDrop(agentsOutboxName(repoId, message))
 			return false, err
 		}
 		if ctx.Err() != nil {
@@ -670,6 +670,10 @@ func (self *AgentsClient) readMessage(ctx context.Context, place *agentsPlace, r
 		read.Rewritten = append(read.Rewritten, later.Version)
 		self.alarmReason(repoId, later, SidecarRecordAlarmPathRule)
 	}
+	if _, err := self.followState(place); err != nil {
+		return nil, err
+	}
+	judge.authority = place.authority
 	if agentMessageIngested(place.authority, place.memberId, repoId, message, first.version.SignerSidecarId, first.provenance) {
 		// an ingest wrote it: its ingester's word for its depositor (agents_deposit.go)
 		read.Trust, err = judge.judgeDeposited(message)

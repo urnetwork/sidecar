@@ -280,8 +280,8 @@ func (self *testEraseStore) Progress(ctx context.Context, erasureId Id) (*indexE
 	progress.completionKey, _ = evsCompletionKeyOf(self.evs.erases, erasureId, func(erase *testEraseErase) (Id, []*EvsErasedKey) {
 		return erase.erasureId, erase.erased.keys
 	})
-	progress.parts = indexEraseParts(self.evs.erases, erasureId, func(erase *testEraseErase) (Id, bool, int64) {
-		return erase.erasureId, erase.erased.complete, erase.erased.timeMs
+	progress.parts = indexEraseParts(self.evs.erases, erasureId, func(erase *testEraseErase) (Id, bool, bool, int64) {
+		return erase.erasureId, erase.erased.complete, 0 < len(erase.note), erase.erased.timeMs
 	})
 	for _, closure := range self.evs.closures {
 		if closure.erasureId == erasureId {
@@ -1708,6 +1708,77 @@ func TestIndexRewriteLeavesAnErasureRewritingWhereEvsTakesNoCompletion(t *testin
 	if len(world.evs.erases) != 1 || world.evs.erases[0].erased.complete {
 		t.Fatalf("%d ERASEs committed", len(world.evs.erases))
 	}
+}
+
+// An erasure whose content and keys went before any ERASE of its own named them, by a purge, a drop or a later erasure:
+// nothing says it complete, so no CUT would drop it and it would keep its place in the set for good. Unlist takes it off,
+// its parts with it, by a CUT that lists nothing and sends no ERASE, and leaves the other pending erasure listed; asked
+// again it pushes nothing. Where an index file still holds a document of it, that is rewritten first, and its ERASE ends
+// the erasure as any; where the list cannot be proven whole, or a pair waits, the erasure stays listed.
+func TestIndexUnlistTakesOffAnErasureNoEraseEnds(t *testing.T) {
+	ctx := context.Background()
+	erasureId := evsTestId("erasure")
+	reader := evsTestId("reader")
+	absent := []*IndexCutDocument{}
+	for index := range 5 {
+		absent = append(absent, &IndexCutDocument{Key: testIndexId("never indexed", index), Version: 1})
+	}
+	for _, documentCount := range []int{0, 2} {
+		world := testEraseWorldWithCopies(t)
+		eraser := world.completingEraser(t)
+		testCut(t, eraser, "pending", &IndexCutDocument{Key: testIndexId("other", 0), Version: 1})
+		if _, err := eraser.CutParts(ctx, &IndexCutPartsArgs{ErasureId: erasureId, Documents: absent, DocumentCount: documentCount, FirstOnly: true}); err != nil {
+			t.Fatal(err)
+		}
+		before := world.view(t, reader)
+		epoch := uint64(0)
+		for _, listed := range testErasureSetOf(t, before).Erasures {
+			if Id(listed.ErasureId) != evsTestId("pending") {
+				epoch = listed.Epoch
+			}
+		}
+		if count := len(testErasureSetOf(t, before).Erasures); count != 2 || epoch == 0 {
+			t.Fatalf("%d erasures listed before", count)
+		}
+		world.evs.retainedIncomplete = true
+		if unlisted, err := eraser.Unlist(ctx, erasureId, []byte("note")); err != nil || unlisted || world.view(t, reader).head.version != before.head.version {
+			t.Fatalf("a history not walked whole: %t, %v", unlisted, err)
+		}
+		world.evs.retainedIncomplete = false
+		if unlisted, err := eraser.Unlist(ctx, erasureId, []byte("note")); err != nil || !unlisted || len(world.evs.erases) != 0 {
+			t.Fatalf("in CUTs of %d: %t, %d ERASEs, %v", documentCount, unlisted, len(world.evs.erases), err)
+		}
+		after := world.view(t, reader)
+		set := testErasureSetOf(t, after)
+		if len(set.Erasures) != 1 || Id(set.Erasures[0].ErasureId) != evsTestId("pending") || set.ListedSince <= epoch {
+			t.Fatalf("the set after: %d erasures, listed since %d", len(set.Erasures), set.ListedSince)
+		}
+		if after.head.indexEpoch != after.head.version || after.head.version != before.head.version+1 {
+			t.Fatalf("the CUT moved the epoch to %d at version %d", after.head.indexEpoch, after.head.version)
+		}
+		if unlisted, err := eraser.Unlist(ctx, erasureId, nil); err != nil || !unlisted || world.view(t, reader).head.version != after.head.version {
+			t.Fatalf("asked again: %t, %v", unlisted, err)
+		}
+	}
+
+	world := testEraseWorldWithCopies(t)
+	eraser := world.completingEraser(t)
+	testCut(t, eraser, "erasure", &IndexCutDocument{Key: testIndexId("d", 0), Version: 1})
+	listed := world.listed(t)
+	world.evs.closureRefusals = []error{&indexRefusal{kind: indexRefusalRetry, retryAfter: 1}}
+	if unlisted, err := eraser.Unlist(ctx, erasureId, []byte("note")); err != nil || unlisted || len(world.listed(t)) != 1 {
+		t.Fatalf("a pair that waits: %t, %v", unlisted, err)
+	}
+	if unlisted, err := eraser.Unlist(ctx, erasureId, []byte("note")); err != nil || !unlisted || world.completed(erasureId) != 1 {
+		t.Fatalf("a document the index held: %t, %d complete ERASEs, %v", unlisted, world.completed(erasureId), err)
+	}
+	if last := world.evs.erases[len(world.evs.erases)-1]; string(last.note) != "note" {
+		t.Fatalf("the last ERASE's note %q", last.note)
+	}
+	if held := world.holding(t, listed); len(held) != 0 {
+		t.Fatalf("files still hold the document: %v", held)
+	}
+	world.evs.sweep(t, listed)
 }
 
 // The world's eraser as the directory's, the record's and mail's bindings build theirs: an erasure's progress read by

@@ -366,6 +366,40 @@ func TestHarnessHostsStoppedBeforeItsProcess(t *testing.T) {
 	}
 }
 
+// DUE-21. The harness of an agents' enclave asks its sponsor's settings again before each command. A test run stopped to
+// give its room back while it asks is queued again too, and isn't taken for one whose container is gone.
+func TestHarnessHostsStoppedAsItsContainerIsAsked(t *testing.T) {
+	world, value := newHarnessWorkEventWorld(t, nil)
+	agent := value.(*harnessAgent)
+	sample := testHarnessHostSample(world.clock, Id{1})
+	pool := testHarnessHostPool(t, world.clock, &sample).hosts
+	container := newTestHarnessBashContainer()
+	container.onExec = func(*EnclaveContainerExec) error { return errors.New("the test starts no process") }
+	world.harness.hosts, world.harness.container, agent.profile = pool, container, HarnessProfileEnclave
+	asked := 0
+	role := &enclaveHarnessRole{active: &enclaveHarnessService{ctx: t.Context(), container: container, mark: func() {}, check: func(context.Context) error {
+		asked++
+		if asked == 1 {
+			pool.pressure(sample.SidecarId, true)
+			pool.pressure(sample.SidecarId, false)
+		}
+		return nil
+	}}}
+	bash := &harnessBashTool{settings: DefaultHarnessSettings(), clock: world.clock, container: role}
+	call := NewHarnessCall(&HarnessCallArgs{Run: agent.run, Profile: HarnessProfileEnclave, ToolCallId: "check", ToolName: harnessToolBash})
+	call.agent, call.tier = agent, HarnessToolTierWrite
+	runs := 0
+	tool := &harnessTestTool{name: harnessToolBash, tier: HarnessToolTierWrite, execute: func(ctx context.Context, _ string, _ []byte, _ func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+		runs++
+		_, err := bash.executeCommand(ctx, []string{"make", "test"}, time.Minute)
+		return nil, err
+	}}
+	_, err := call.executeOnHost(t.Context(), tool, []byte(`{"command":"make test"}`), nil)
+	if runs != 2 || asked != 2 || err == nil || err.Error() != "the test starts no process" {
+		t.Fatalf("after it was stopped, %d runs, %d of them asked, %v", runs, asked, err)
+	}
+}
+
 // A command killed for memory runs again with its figure raised, and stops
 // where the figure is more than any host has.
 func TestHarnessHostsMemoryKillQueuesAgain(t *testing.T) {

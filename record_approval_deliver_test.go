@@ -561,6 +561,48 @@ func TestDeliveredRefusalStandsBeforeALaterApproval(t *testing.T) {
 	}
 }
 
+// An admin's delivered denial, or cancel, stands though the admin's device was revoked before the requester read it: the
+// member's later approval opens nothing, and the vault gets the copy once. The same device's cancel of another request
+// closes neither.
+func TestDeliveredRefusalOfADeviceRevokedSinceStands(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		cancel  bool
+		another bool
+		want    ApprovalStatusState
+		copies  int
+	}{
+		{name: "a denial", want: ApprovalStatusDenied, copies: 1},
+		{name: "a cancel", cancel: true, want: ApprovalStatusCancelled, copies: 1},
+		{name: "a cancel of another request", cancel: true, another: true, want: ApprovalStatusApproved},
+	} {
+		world := newTestDeliveredWorld(t)
+		approvalId := world.request.ApprovalId()
+		answer := testQuorumDecision(t, world.spend, world.request, world.spend.other, world.spend.otherDevice, protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY)
+		if test.cancel {
+			cancelledId := approvalId
+			if test.another {
+				cancelledId = NewId()
+			}
+			answer = testDeliveryCancel(t, world.spend, cancelledId, world.spend.otherDevice)
+		}
+		world.deliver(answer, test.cancel)
+		device := [2]Id{world.spend.otherDevice, world.spend.other}
+		delete(world.states.approvalCapable, device)
+		world.states.formerlyCapable = map[[2]Id]bool{device: true}
+		world.log.putDecision(approvalId, world.approve(world.request))
+		for range 2 {
+			world.poll()
+		}
+		if got := world.status(approvalId); got != test.want || len(world.copies.copies) != test.copies {
+			t.Errorf("%s: status %s, want %s, %d copies in the vault, want %d", test.name, got, test.want, len(world.copies.copies), test.copies)
+		}
+		if err := world.gate.Authorize(t.Context(), world.action(world.stored), nil); (err == nil) != test.another {
+			t.Errorf("%s: the action: %v", test.name, err)
+		}
+	}
+}
+
 // An admin's delivered approval of an action that asks no grant is its requester's to spend, once, though it comes twice
 // and in the vault as well.
 func TestDeliveredApprovalCountsOnce(t *testing.T) {
@@ -841,4 +883,52 @@ func TestConfigClientAnswersTheDeliveriesToASidecar(t *testing.T) {
 	client = folded
 	check("folded", 0, first, second)
 	check("past the folded one", first, second)
+}
+
+// A folded delivery is held to where its signer stood when it was filed: one of a device that was suspended, or parked
+// since another device let it in and was stolen, is answered from no head, as the log refused it, and what the same
+// device filed before stays.
+func TestAFoldedDeliveryOfADeviceHeldBackIsNotAnswered(t *testing.T) {
+	world := newTestConfigClientWorld(t)
+	net := world.net
+	requester := net.admitMemberDevice("requester")
+	suspended, phone, tablet := net.device("owner desktop", net.ownerMemberId), net.device("owner phone", net.ownerMemberId), net.device("owner tablet", net.ownerMemberId)
+	net.admitDevice(net.owner, suspended, 0)
+	net.admitDevice(net.owner, phone, 0)
+	since := net.n
+	net.admitDevice(phone, tablet, 0)
+	file := func(signer testConfigDevice) uint64 {
+		t.Helper()
+		delivery := aclTestDelivery(requester.sidecarId, 4)
+		delivery.Header = net.header()
+		net.post(signer, bridge.SignedType_SIGNED_APPROVAL_DELIVERY, delivery)
+		return net.n
+	}
+	took := func(n uint64) bool { return net.verdicts[n].Accepted() }
+	stood := []uint64{file(suspended), file(tablet)}
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{Header: net.header(), Subject: suspended.sidecarId.Bytes(), SuspendId: aclTestSuspendId("delivery")})
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{
+		Header: net.header(), SidecarId: phone.sidecarId.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE, SinceN: since,
+	})
+	if !net.log.State().Parked(tablet.sidecarId) {
+		t.Fatal("the tablet a stolen phone let in is not parked")
+	}
+	held := []uint64{file(suspended), file(tablet)}
+	if !took(stood[0]) || !took(stood[1]) || took(held[0]) || took(held[1]) {
+		t.Fatalf("the log took %t, %t, %t and %t", took(stood[0]), took(stood[1]), took(held[0]), took(held[1]))
+	}
+	if verdict := net.fold(net.owner, net.n, 2); !verdict.Accepted() {
+		t.Fatal(verdict.Refusal)
+	}
+	world.publish()
+	client := world.client(nil)
+	world.caughtUp(client)
+	deliveries, through, err := client.approvalDeliveries(t.Context(), requester.sidecarId, 0)
+	positions := []uint64{}
+	for _, delivery := range deliveries {
+		positions = append(positions, delivery.n)
+	}
+	if err != nil || !slices.Equal(positions, stood) || through != net.n {
+		t.Errorf("%v through %d, want %v through %d: %v", positions, through, stood, net.n, err)
+	}
 }

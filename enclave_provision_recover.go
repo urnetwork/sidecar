@@ -6,6 +6,7 @@
 //
 //	an admitted guest whose room ended      revoked, since a destroyed machine cannot revoke itself
 //	an earlier incarnation still admitted   revoked before the next one is admitted
+//	a guest admitted after its removal      revoked, by the removal's own entry in the member's record
 //	a room that runs and is charged, whose settings the device had no time to write   its settings and record are
 //	                                        finished, so that it can be stopped
 //	a running step whose record was never made   recorded, where the member's record holds none and the room still runs
@@ -56,12 +57,18 @@ func (self *EnclaveProvisioner) revokeStanding(ctx context.Context, enclaveId Id
 	if err != nil {
 		return ErrEnclaveSettingsInvalid
 	}
+	return self.revokeEach(ctx, enclaveId, standing, key)
+}
+
+// Revokes standing, every incarnation of the enclave still admitted, and requires that none is left.
+func (self *EnclaveProvisioner) revokeEach(ctx context.Context, enclaveId Id, standing []Id, key []byte) error {
 	for _, sidecarId := range standing {
 		if err := self.revoke(ctx, EnclaveLifecycleTarget{EnclaveId: enclaveId, SidecarId: sidecarId}, key); err != nil {
 			return err
 		}
 	}
-	if standing, err = self.standing(enclaveId); err != nil {
+	standing, err := self.standing(enclaveId)
+	if err != nil {
 		return err
 	}
 	if len(standing) != 0 {
@@ -289,6 +296,83 @@ func (self *EnclaveProvisioner) revokeEnded(ctx context.Context, enclaveId Id) e
 		return ErrSidecarGateDenied
 	}
 	return self.revokeStanding(ctx, enclaveId, last.EffectKey)
+}
+
+// Writes target's removal to the member's record, once: one asked for again after this step finds its entry.
+func (self *EnclaveProvisioner) recordRemoval(ctx context.Context, target EnclaveLifecycleTarget, approvalId Id) error {
+	if self.stops != nil {
+		// a record that does not read here takes a second entry rather than none
+		if entries, own, err := self.stops.Entries(ctx); err == nil && slices.Contains(enclaveRecordedRemovals(entries, own), target.EnclaveId) {
+			return nil
+		}
+	}
+	return self.recorder.Removed(ctx, target, approvalId)
+}
+
+// Revokes the guests admitted to an agents' enclave after its person removed it. Where self_admit is off another
+// person's cosign admits a guest, and one that came after the removal finds its machine gone and its settings erased,
+// which every other pass goes by. So the removal's own entry names the enclave, and its settings must be erased besides.
+// kept are the enclaves whose settings stand.
+func (self *EnclaveProvisioner) revokeRemoved(ctx context.Context, kept []Id) error {
+	state, err := self.device.verifiedConfigState()
+	if err != nil {
+		return err
+	}
+	if state == nil {
+		return ErrEnclaveSettingsUnavailable
+	}
+	identity, tagIds := self.device.currentIdentity(), map[Id]bool{}
+	for _, sidecarId := range state.SidecarIds() {
+		admission := enclaveManagedAdmission(state, identity, sidecarId)
+		if admission != nil && admission.Agents && state.SidecarRow(sidecarId).GetRevokedAt() == 0 {
+			tagIds[admission.EnclaveTagId] = true
+		}
+	}
+	for _, enclaveId := range kept {
+		delete(tagIds, EnclaveIdTagAtom(enclaveId))
+	}
+	if len(tagIds) == 0 {
+		// no guest stands whose settings are gone, so the record is not read
+		return nil
+	}
+	if self.stops == nil || self.revoke == nil {
+		return ErrEnclaveSettingsUnavailable
+	}
+	entries, own, err := self.stops.Entries(ctx)
+	if err != nil {
+		return err
+	}
+	var first error
+	for _, enclaveId := range enclaveRecordedRemovals(entries, own) {
+		if !tagIds[EnclaveIdTagAtom(enclaveId)] {
+			continue
+		}
+		if err := self.revokeErased(ctx, enclaveId); err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
+}
+
+// Revokes every guest of an enclave whose settings a removal erased. One whose settings are read again, or that never had
+// any, is left alone.
+func (self *EnclaveProvisioner) revokeErased(ctx context.Context, enclaveId Id) error {
+	read, err := self.store.Read(ctx, enclaveId)
+	if err != nil {
+		return err
+	}
+	if read.File != nil || read.Version == 0 {
+		return nil
+	}
+	standing, err := self.standing(enclaveId)
+	if err != nil || len(standing) == 0 {
+		return err
+	}
+	if !enclaveHousekeepCurrent(ctx) {
+		return ErrSidecarGateDenied
+	}
+	// the settings held the effect's key, and each revocation is this device's own signed act
+	return self.revokeEach(ctx, enclaveId, standing, nil)
 }
 
 // Ends what a launch that failed past its room's proof leaves: the room, which no other device may finish, and the

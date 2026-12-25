@@ -22,9 +22,9 @@
 // and the gate's retry completes it under the same key. An answer that is not this raise's (another approval, period or
 // amount) is refused as the broker's fault and leaves the use uncertain.
 //
-// A raise of period run, and a gateway grant's, which names no agent the broker reads, come back device_only: the
-// broker kept the use and raised nothing, and the Harness's run budget or the grant's own takes the raise (CACL's and
-// HARN's budgets read the outcome). Nothing here logs a decision or the action.
+// A raise of period run comes back device_only, as does a gateway grant's that names no agent: the broker kept the use
+// and raised nothing, and the Harness's run budget takes the raise (CACL's and HARN's budgets read the outcome). A
+// grant's names its agent (QD-1436), whose budgets the broker lifts. Nothing here logs a decision or the action.
 
 package sidecar
 

@@ -874,7 +874,8 @@ name = "y"
 	}
 }
 
-// A project may be nested. Only complete raw names match, and a directory needs a file below it.
+// A project may be nested. Only complete names match, in any case, since a member's disk may open one case as another,
+// and a directory needs a file below it.
 func TestAgentConfigPaths(t *testing.T) {
 	ingest := sidecar.DefaultSidecarSettings().Ingest
 	check := func(path string, want bool) {
@@ -886,6 +887,8 @@ func TestAgentConfigPaths(t *testing.T) {
 	for _, entry := range ingest.AgentConfigPaths {
 		check(entry, true)
 		check("docs/project/"+entry, true)
+		check(strings.ToUpper(entry), true)
+		check("docs/project/"+strings.ToLower(entry), true)
 		check("x"+entry, false)
 		check(entry+".bak", false)
 		check(entry+"/note", false)
@@ -895,6 +898,7 @@ func TestAgentConfigPaths(t *testing.T) {
 			dir := root + "/" + content
 			check(dir+"/note", true)
 			check("apps/x/"+root+"/config/sub/"+content+"/topic/example/note", true)
+			check(strings.ToUpper(dir)+"/note", true)
 			check(dir, false)
 			check(dir+"/", false)
 			check("x"+dir+"/note", false)
@@ -905,14 +909,18 @@ func TestAgentConfigPaths(t *testing.T) {
 	for _, hooks := range ingest.AgentConfigHookDirectories {
 		check(hooks+"/start", true)
 		check("apps/x/"+hooks+"/local/start", true)
+		check("apps/x/"+strings.ToUpper(hooks)+"/local/start", true)
 		check(hooks, false)
 		check(hooks+"/", false)
 		check("x"+hooks+"/start", false)
 		check(hooks+"-old/start", false)
 	}
+	for _, path := range []string{"claude.md", "Agents.md", ".agents/Skills/x/note", ".Agents/skills/x/note", "AGENT\u017f.md"} {
+		check(path, true)
+	}
 	for _, path := range []string{
-		"", "README.md", "claude.md", "settings.json", "skills/x/SKILL.md", ".claude/skill/note",
-		".agents/Skills/x/note", ".Agents/skills/x/note", ".copilot/skills/note", ".agents/hooks/start",
+		"", "README.md", "settings.json", "skills/x/SKILL.md", ".claude/skill/note",
+		".copilot/skills/note", ".agents/hooks/start",
 		".github/project/hooks/start", "apps/.github/./copilot-instructions.md", `.agents\skills\note`,
 	} {
 		check(path, false)
