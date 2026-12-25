@@ -41,6 +41,8 @@ type harnessCallResult struct {
 	resumeError error
 	readback    harnessReadback
 	writtenPath string
+	// The file a refused write or edit would have left unparseable, empty for any other result.
+	unparsedPath string
 	// Typed invocation that produced the completed result, absent on a job receipt.
 	executed *HarnessPiToolCall
 	// A command of the bash tool's started, though the call failed or was stopped after that.
@@ -227,6 +229,9 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 	if err != nil {
 		result.text = err.Error()
 		result.isError = true
+		if unparsed := (*harnessUnparsedError)(nil); errors.As(err, &unparsed) {
+			result.unparsedPath = unparsed.path
+		}
 		return result
 	}
 	result.taintJob = ran.taintJob
