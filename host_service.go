@@ -39,6 +39,9 @@ type ServiceHost struct {
 	Blobs BlobStore
 	// How far this process's clock may be from true time (§19.6).
 	ClockCheck ClockCheck
+	// The same as what answers a request reads it, where the jobs that delete ask more: a store that a device holds takes
+	// writes whatever its clock did (storage_clock.go). Nil is ClockCheck.
+	RequestClockCheck ClockCheck
 	// Server to client (X8).
 	Push Push
 	// jwt and urls for the engine's connect client.
@@ -59,6 +62,14 @@ type ServiceHost struct {
 // The clock a host gave its engines: Clock, or real time when the host set none.
 func (self *ServiceHost) ClockOrReal() Clock {
 	return clockOrReal(self.Clock)
+}
+
+// The clock check of what answers a request: RequestClockCheck, or ClockCheck when the host set none, which may be nil.
+func (self *ServiceHost) RequestClock() ClockCheck {
+	if self.RequestClockCheck != nil {
+		return self.RequestClockCheck
+	}
+	return self.ClockCheck
 }
 
 // The gates a host gave its engines: Gates, or every gate closed when the host set none.
