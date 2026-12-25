@@ -120,10 +120,16 @@ type EvsHolderOfflineError struct {
 	// The request had gone out on a stream that the holder then fell silent on, and the dial only asked why: the holder may
 	// have done what it was asked. False where the dial failed for the request itself, which then reached nobody.
 	Unanswered bool
+	// The holder is there, and serves this device nothing of a repo that is still on its way to the hosted store
+	// (storage_follow.go's joined row).
+	Moving bool
 }
 
 // The code and what it means, with nothing of the holder's.
 func (self *EvsHolderOfflineError) Error() string {
+	if self.Moving {
+		return EvsHolderOfflineCode + ": the repo is still moving from its holder to the hosted store"
+	}
 	return EvsHolderOfflineCode + ": the store's holder is offline"
 }
 

@@ -13,17 +13,22 @@ package sidecar
 import (
 	"context"
 	"sync"
+	"time"
 )
 
 // The hints stream of the store the client reaches now: nil for the hosted store, whose hints are api's, and for a
-// transport that carries none.
-func (self *EvsClient) storeHintSource() StorageHintSource {
+// transport that carries none. On a device that went over to the hosted store while the store it left still moves up it is
+// that store's, which alone has hints of the repos still there; changed closes as that begins or ends, nil where it cannot.
+func (self *EvsClient) storeHintSource() (source StorageHintSource, changed <-chan struct{}) {
 	endpoint := self.http.currentEndpoint()
 	if !endpoint.peerAuthenticated {
-		return nil
+		if endpoint.following == nil {
+			return nil, nil
+		}
+		return endpoint.following.leftHints()
 	}
-	source, _ := endpoint.transport.(StorageHintSource)
-	return source
+	source, _ = endpoint.transport.(StorageHintSource)
+	return source, nil
 }
 
 // Keeps the hints stream of the store the client reaches open into a holder lane of subprotocol's push feed, following
@@ -37,7 +42,8 @@ func (self *EvsClient) runHolderHints(ctx context.Context, subprotocol *Subproto
 		// before the endpoint is read, so a swap between the two is not missed
 		swapped := self.http.endpointSwapped()
 		stop := func() {}
-		if source := self.storeHintSource(); source != nil {
+		source, changed := self.storeHintSource()
+		if source != nil {
 			lane, err := subprotocol.HolderLane(source.HintHolderId())
 			if err != nil {
 				return
@@ -52,6 +58,7 @@ func (self *EvsClient) runHolderHints(ctx context.Context, subprotocol *Subproto
 		select {
 		case <-ctx.Done():
 		case <-swapped:
+		case <-changed:
 		}
 		// waits for the stream to close, so a device holds at most one hints stream to a holder (§9.9's count)
 		stop()
@@ -63,7 +70,9 @@ func (self *EvsClient) runHolderHints(ctx context.Context, subprotocol *Subproto
 // round lists the caller's live leases on each subscribed repo, leases again each one the holder no longer holds and
 // reads the repo fresh, as the hourly resync does; a holder that kept them is asked a listing a repo and nothing more.
 // A store's handful of devices makes no storm of it, so no random wait comes first, as one does after api's incomplete
-// reset on a background daemon. A device with no subscription asks nothing. It never blocks.
+// reset on a background daemon. A device with no subscription asks nothing. A subscription in a repo that a followed
+// move has yet to bring up is owed its lease all the while, whose tries stand up to SubscribeRetryMaxWait apart: it is
+// asked for at once too, since that ask is what leases it at the holder (storage_follow.go's hints row). It never blocks.
 func (self *EvsClient) holderHintsOpened() {
 	subscriber := self.subscriber
 	owed := func() bool {
@@ -73,6 +82,13 @@ func (self *EvsClient) holderHintsOpened() {
 			return false
 		}
 		now := self.clock.Now()
+		if following := self.http.currentEndpoint().following; following != nil {
+			for _, state := range subscriber.subscriptions {
+				if state.leasedAt.IsZero() {
+					state.leaseDueAt = time.Time{}
+				}
+			}
+		}
 		if subscriber.resetResyncAt.IsZero() || now.Before(subscriber.resetResyncAt) {
 			subscriber.resetResyncAt = now
 		}

@@ -220,6 +220,10 @@ func (self *StorageMigrationJobs) List(ctx context.Context, running *Sidecar) (*
 		held, err = driver.Migrations(WithHolderWait(heldCtx))
 		cancel()
 		held = running.noteHeldMigrations(held, err)
+		if errors.Is(err, errStorageStoreMovedUp) {
+			// the move's end, which followedStoreDone shows
+			err = nil
+		}
 		running.NameStorageMigrations(held)
 		for _, migration := range held {
 			state, _ := storageHeldAnswer(holderId, migration, nil)

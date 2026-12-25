@@ -143,6 +143,9 @@ type evsSubscriptionState struct {
 	// when an owed lease may be tried next, and how many tries in a row failed
 	leaseDueAt        time.Time
 	leaseFailureCount int
+	// the hosted store said that the repo is still to come, and what was there before the lease at the old holder is read
+	// (storage_follow.go's hints row); false once a lease stands
+	behind bool
 	// the first of the token exchange's invalid_scope answers to its lease since its last 200 or final refusal, zero
 	// for none: the lease is tried again within ExchangeScopeWaitTimeout of it (lease)
 	scopeRefusedAt time.Time
@@ -1092,6 +1095,11 @@ func (self *evsSubscriber) lease(ctx context.Context, id Id) (bool, error) {
 			// a repo whose store still moves up is asked for again as one that did not answer, so its lease stands soon
 			// after it came
 			final = final && !toCome
+			if toCome && !state.behind {
+				// the same ask leased it at the store left, as the lease that stands there now is read after once
+				state.behind = true
+				self.queueRereadWithLock(state, now.Add(settings.SubscribeRereadDelay))
+			}
 			if scopeRefused {
 				if state.scopeRefusedAt.IsZero() {
 					state.scopeRefusedAt = now
@@ -1121,14 +1129,10 @@ func (self *evsSubscriber) lease(ctx context.Context, id Id) (bool, error) {
 		state.renewAt = time.Time{}
 		state.leaseDueAt = time.Time{}
 		state.leaseFailureCount = 0
+		state.behind = false
 		state.scopeRefusedAt = time.Time{}
 		retired = state.takeRetiredLeases()
-		rereadAt := now.Add(settings.SubscribeRereadDelay)
-		if state.refId == nil {
-			self.queueDiscoveryWithLock(state.repoId, evsDiscoverMoved, true, rereadAt)
-		} else {
-			self.queueSyncWithLock(state.repoId, state.refId, true, rereadAt)
-		}
+		self.queueRereadWithLock(state, now.Add(settings.SubscribeRereadDelay))
 	}()
 	if !obsolete {
 		if err != nil {
@@ -1142,6 +1146,15 @@ func (self *evsSubscriber) lease(ctx context.Context, id Id) (bool, error) {
 		self.deleteLeases(ctx, lease.repoId, lease.refId, lease.pathEpoch, self.unsharedPrefixes(lease))
 	}
 	return false, nil
+}
+
+// Queues the read of what a subscription follows, due at dueAt, for what came before its lease stood. Under stateLock.
+func (self *evsSubscriber) queueRereadWithLock(state *evsSubscriptionState, dueAt time.Time) {
+	if state.refId == nil {
+		self.queueDiscoveryWithLock(state.repoId, evsDiscoverMoved, true, dueAt)
+	} else {
+		self.queueSyncWithLock(state.repoId, state.refId, true, dueAt)
+	}
 }
 
 // A lease request's body: no prefix for a subscription of the whole ref, else its prefixes, an empty one standing
