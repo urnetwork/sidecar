@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -255,30 +256,57 @@ func (self *testStatementBackend) verifyPart(ctx context.Context, statement *par
 	return self.testWitnessBackend.verifyPart(ctx, statement, proof)
 }
 
-// The edge, which hands over the part of one index only once the gate holds a server record that no part covers and the
-// prover had time to read it, so that a late record falls between two parts of a message.
+// The edge, which hands over the part of one index, and gives octets of a message past an offset, only once the gate
+// holds a server record that no part covers and the prover had time to read it, so that a late record falls inside a
+// message.
 type testLateRecordChannel struct {
 	*testEdge
-	t         *testing.T
+	t *testing.T
+	// 0 for none
 	partIndex uint32
+
+	message *bytes.Reader
+	// where a reader waits, once
+	messageOffset int64
+	parted        atomic.Bool
+	waited        atomic.Bool
+}
+
+func (self *testLateRecordChannel) awaitLateRecord() {
+	late := func() bool {
+		self.session.stateLock.Lock()
+		defer self.session.stateLock.Unlock()
+		return self.session.coveredServer < uint64(len(self.session.serverRecords))
+	}
+	for end := time.Now().Add(time.Minute); !late(); time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			self.t.Error("the MX sent no late record")
+			return
+		}
+	}
+	time.Sleep(50 * time.Millisecond)
 }
 
 func (self *testLateRecordChannel) SubmitPart(ctx context.Context, part *sidecar.SmtpProofPart) error {
 	if part.Index == self.partIndex {
-		late := func() bool {
-			self.session.stateLock.Lock()
-			defer self.session.stateLock.Unlock()
-			return self.session.coveredServer < uint64(len(self.session.serverRecords))
-		}
-		for end := time.Now().Add(time.Minute); !late(); time.Sleep(time.Millisecond) {
-			if time.Now().After(end) {
-				self.t.Error("the MX sent no late record")
-				break
-			}
-		}
-		time.Sleep(50 * time.Millisecond)
+		self.awaitLateRecord()
 	}
-	return self.testEdge.SubmitPart(ctx, part)
+	err := self.testEdge.SubmitPart(ctx, part)
+	if part.Last {
+		self.parted.Store(true)
+	}
+	return err
+}
+
+func (self *testLateRecordChannel) Size() int64 {
+	return self.message.Size()
+}
+
+func (self *testLateRecordChannel) ReadAt(p []byte, offset int64) (int, error) {
+	if self.message != nil && self.messageOffset <= offset && self.parted.Load() && self.waited.CompareAndSwap(false, true) {
+		self.awaitLateRecord()
+	}
+	return self.message.ReadAt(p, offset)
 }
 
 // A NewSessionTicket while a message of several parts is on its way: a part of its own covers it, and each part after it
@@ -310,6 +338,30 @@ func TestTheProverProvesTheLaterPartsAgainPastATicketInAMessage(t *testing.T) {
 					t.Errorf("%s: part %d: index %d over %d server records", leg.name, i+1, part.Index, part.ServerRecordCount)
 				}
 			}
+		}
+	}
+}
+
+// A NewSessionTicket while a BDAT message's body goes out: the edge holds the body behind it, up to 256 KiB, so the
+// prover covers it before the next record rather than once the body has gone.
+func TestTheProverCoversATicketInsideABdatBody(t *testing.T) {
+	for _, leg := range testMxLegs()[:2] {
+		// EHLO, MAIL, RCPT and BDAT, then the header block's record, after which the ticket comes
+		mx, err := sidecartest.NewRecordMx(testMxHost, nil, &sidecartest.RecordMxSettings{Version: leg.version, Suite: leg.suite, TicketAfterClientRecord: 5})
+		if err != nil {
+			t.Fatal(err)
+		}
+		job := testJob(strings.Repeat("a line of a body the edge can't hold whole\r\n", 512*1024/44), "bob")
+		message := &testLateRecordChannel{t: t, message: bytes.NewReader(job.Message), messageOffset: 64 * 1024}
+		job.Source = message
+		backend := newTestStatementBackend()
+		send := testRunSendToMxThrough(t, leg.suites, mx, DefaultProverSettings(), job, backend, backend, func(edge *testEdge) sidecar.SmtpProofChannel {
+			message.testEdge = edge
+			return message
+		})
+		testExpectMxTransaction(t, leg.name, send, mx.Transactions(), job)
+		if parts := send.edge.parts; len(parts) != 4 || !parts[2].Last || len(parts[3].Records) != 0 || parts[3].ServerRecordCount != parts[2].ServerRecordCount+1 {
+			t.Errorf("%s: %q", leg.name, testPublicParts(parts))
 		}
 	}
 }
