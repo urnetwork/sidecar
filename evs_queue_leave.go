@@ -63,7 +63,9 @@ type evsQueueLeftRepo struct {
 	RepoId       Id     `json:"repo_id"`
 	Name         string `json:"name,omitempty"`
 	IslandRepoId Id     `json:"island_repo_id"`
-	Made         bool   `json:"made,omitempty"`
+	// its making has begun, so an island may hold it, and it is whole there
+	Begun bool `json:"begun,omitempty"`
+	Made  bool `json:"made,omitempty"`
 	// its git pushes came over, or never will
 	GitDone bool `json:"git_done,omitempty"`
 }
@@ -261,8 +263,8 @@ func (self *evsQueue) noteLeftWithLock(store SidecarStore, genesis [sha256.Size]
 		}
 		left = &evsQueueLeft{Version: evsQueueLeftVersion, GenesisSha256: genesis, Names: names}
 	}
-	// made on the island this device had before the store took it back: the island it goes to now is another
-	left.Repos = slices.DeleteFunc(left.Repos, func(repo *evsQueueLeftRepo) bool { return repo.Made })
+	// begun on the island this device had before the store took it back: the island it goes to now is another
+	left.Repos = slices.DeleteFunc(left.Repos, func(repo *evsQueueLeftRepo) bool { return repo.Begun || repo.Made })
 	if left.Names == nil {
 		left.Names = map[string]string{}
 	}
@@ -351,6 +353,12 @@ func (self *evsQueue) leftFetched() {
 // Makes repo on the island, where it is not made yet, and brings its changes over, git's first.
 func (self *evsQueue) takeLeftRepo(ctx context.Context, store SidecarStore, left *evsQueueLeft, repo *evsQueueLeftRepo, place func(ctx context.Context, repo *evsQueueLeftRepo) error) error {
 	if !repo.Made {
+		if !repo.Begun {
+			repo.Begun = true
+			if err := self.writeLeft(store, left); err != nil {
+				return err
+			}
+		}
 		if err := place(ctx, repo); err != nil {
 			return err
 		}
