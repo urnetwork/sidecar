@@ -125,6 +125,47 @@ func (self *testParkedDaemon) thread(t *testing.T) *Thread {
 	return versions[0].Thread
 }
 
+// Names the request that the gate files and spends next.
+func (self *testParkedDaemon) presents(approvalId Id) {
+	self.approval.gate.stateLock.Lock()
+	defer self.approval.gate.stateLock.Unlock()
+	self.approval.gate.approvalId = approvalId
+}
+
+// Refuses the nodes that gate answers an error for, none where it is nil.
+func (self *testParkedDaemon) refuses(gate func(node *HarnessJournalNode) error) {
+	self.world.journal.stateLock.Lock()
+	defer self.world.journal.stateLock.Unlock()
+	self.world.journal.gate = gate
+}
+
+// Parks one more call, which asks for a request of its own, and lets its turn end.
+func (self *testParkedDaemon) parksAnother(t *testing.T, callId string, args string) *HarnessParkedCall {
+	t.Helper()
+	self.presents(NewId())
+	log := harnessCollect(t, self.agent)
+	self.world.router.script(harnessToolsCall([3]string{callId, self.view.ToolName, args}), harnessTextCall("Waiting for both."))
+	harnessPromptIdle(t, self.agent, "send another")
+	parked := log.until(t, HarnessEventCallParked)
+	log.until(t, HarnessEventAgentSettled)
+	if err := self.agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return parked[len(parked)-1].ParkedCall()
+}
+
+// Decides the request and waits for the turn in which the agent reads what came of it, while other calls still wait.
+func (self *testParkedDaemon) decides(t *testing.T, approvalId Id, state ApprovalStatusState) {
+	t.Helper()
+	log := harnessCollect(t, self.agent)
+	self.world.router.script(harnessTextCall("Understood."))
+	self.approval.approvals.decide(approvalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, state)
+	log.until(t, HarnessEventAgentSettled)
+	if err := self.agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // The person approves while the daemon is down. The next one runs the call once and tells the agent, and the one after
 // that does neither again.
 func TestHarnessParkedCallApprovedWhileDaemonDown(t *testing.T) {
@@ -262,5 +303,48 @@ func TestHarnessReopenGoesOnPastParkedRecord(t *testing.T) {
 	calls := daemon.world.router.made()
 	if !slices.ContainsFunc(calls[len(calls)-1].Messages, func(message *InferMessage) bool { return message.Text() == "Waiting." }) {
 		t.Fatal("the reopened run lost its last reply")
+	}
+}
+
+// A model may give two calls one id. The message that ends the first says nothing of the second, so a restart takes the
+// second up, and its decision still reaches it.
+func TestHarnessParkedCallsOfOneIdEndApart(t *testing.T) {
+	daemon := newTestParkedDaemon(t, nil)
+	second := daemon.parksAnother(t, daemon.view.CallId, "{}")
+	daemon.decides(t, daemon.view.ApprovalId, ApprovalStatusDenied)
+	daemon.restart(t)
+	waiting := daemon.harness.ParkedCalls(daemon.agent.run.Id())
+	if len(waiting) != 1 || waiting[0].Id != second.Id || waiting[0].ApprovalId != second.ApprovalId {
+		t.Fatalf("after the restart %+v, before it %+v", waiting, second)
+	}
+	daemon.world.router.script(harnessTextCall("Sent."))
+	daemon.approval.approvals.decide(second.ApprovalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusApproved)
+	daemon.settled(t)
+	if runs := daemon.approval.effect.count(); runs != 1 || !strings.Contains(daemon.heard(), "it was approved and ran") {
+		t.Fatalf("the second call ran %d times, and the agent heard %q", runs, daemon.heard())
+	}
+}
+
+// A call's request can change long after the call, and a later call may share its id. After a restart each is still made
+// with the arguments of its own message.
+func TestHarnessParkedCallChangedKeepsItsArguments(t *testing.T) {
+	daemon := newTestParkedDaemon(t, nil)
+	later := daemon.parksAnother(t, daemon.view.CallId, `{"later":true}`)
+	changed := NewId()
+	daemon.presents(changed)
+	// the gate asks for another request, so the approved call waits on
+	daemon.decides(t, daemon.view.ApprovalId, ApprovalStatusApproved)
+	daemon.restart(t)
+	first, other := func() (*harnessParkedCall, *harnessParkedCall) {
+		daemon.harness.parked.stateLock.Lock()
+		defer daemon.harness.parked.stateLock.Unlock()
+		entries := daemon.harness.parked.agents[daemon.agent.id]
+		return entries[daemon.view.Id], entries[later.Id]
+	}()
+	if first == nil || other == nil || first.view.ApprovalId != changed {
+		t.Fatalf("after the restart %+v", daemon.harness.ParkedCalls(daemon.agent.run.Id()))
+	}
+	if mine, its := string(first.toolCall.Arguments), string(other.toolCall.Arguments); mine != "{}" || its != `{"later":true}` {
+		t.Fatalf("the changed call is made with %s and the later one with %s", mine, its)
 	}
 }

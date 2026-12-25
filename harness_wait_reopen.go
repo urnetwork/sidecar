@@ -110,12 +110,7 @@ func (self *harnessParkedCalls) keep(entry *harnessParkedCall, view HarnessParke
 	}
 	data, err := json.Marshal(record)
 	if err == nil {
-		leaf := func() string {
-			agent.stateLock.Lock()
-			defer agent.stateLock.Unlock()
-			return agent.leafNodeId
-		}()
-		journaled := NewHarnessPiCustomEntry(NewHarnessPiEntryId(), leaf, self.harness.clock.Now(), harnessParkedCallEntry, data)
+		journaled := NewHarnessPiCustomEntry(NewHarnessPiEntryId(), entry.askedAt, self.harness.clock.Now(), harnessParkedCallEntry, data)
 		err = agent.appendJournalNode(agent.lifeCtx, journaled, nil, false, "", nil)
 	}
 	if err != nil && !errors.Is(err, context.Canceled) {
@@ -181,9 +176,18 @@ func (self *harnessParkedCalls) restore(ctx context.Context, agent *harnessAgent
 		keyNodes[node.Entry.Id()] = node
 		if message := node.Entry.Message(); message != nil && message.Role() == HarnessPiRoleUser {
 			text := message.Text()
-			waiting = slices.DeleteFunc(waiting, func(call *waitingCall) bool {
+			ended := func(call *waitingCall) bool {
 				return strings.Contains(text, harnessParkedEndText(call.record.Call, call.record.Tool))
-			})
+			}
+			// a model may give two calls one id, and the message names the request of the one it ends
+			named := func(call *waitingCall) bool {
+				return ended(call) && call.record.Approval != (Id{}) && strings.Contains(text, call.record.Approval.String())
+			}
+			if slices.ContainsFunc(waiting, named) {
+				waiting = slices.DeleteFunc(waiting, named)
+			} else {
+				waiting = slices.DeleteFunc(waiting, ended)
+			}
 			continue
 		}
 		if withdrawn := agent.withdrawnParkOf(node); withdrawn != (Id{}) {
@@ -212,7 +216,8 @@ func (self *harnessParkedCalls) restore(ctx context.Context, agent *harnessAgent
 func (self *harnessParkedCalls) restored(ctx context.Context, agent *harnessAgent, record *harnessParkedRecord, node *HarnessJournalNode,
 	keyNodes map[string]*HarnessJournalNode) *harnessParkedCall {
 	pending, cancel := context.WithCancel(agent.lifeCtx)
-	entry := &harnessParkedCall{pending: pending, cancel: cancel, agent: agent, tier: record.Tier, lost: true,
+	askedAt, _ := node.Entry.ParentId()
+	entry := &harnessParkedCall{pending: pending, cancel: cancel, agent: agent, tier: record.Tier, lost: true, askedAt: askedAt,
 		toolCall: &HarnessPiToolCall{Id: record.Call, Name: record.Tool},
 		view: HarnessParkedCall{Later: record.Later, Id: record.Parked, RunId: record.Run, AgentId: record.Agent, CallId: record.Call,
 			ToolName: record.Tool, Row: record.Row, ApprovalId: record.Approval, WaitingOn: "you", ParkedAt: record.ParkedAt, Expires: record.Expires}}
