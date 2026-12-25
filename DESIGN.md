@@ -15972,9 +15972,16 @@ between   a device takes the hosted store with the first repo that moved, and th
           move down counts as not there while the plan names the hosted store. A new repo is placed in the hosted
           store. While the old holder is away such a call says so, for a repo the log names, and never that the repo
           is not there. The device's subscriptions are leased at the hosted store as it goes over, and those of a
-          repo still to come are asked for again at most SubscribeRetryMaxWait apart until it is there. Until then
-          what others write in that repo is heard at the hourly resync (§11.10), since no hint of the old holder's
-          reaches a device that went over
+          repo still to come are asked for again at most SubscribeRetryMaxWait apart until it is there. Each ask that
+          the hosted store answers so leases the repo at the old holder too, whose hint stream the device keeps open
+          until the move is over, so it hears at once what others write there
+joined    a device that joined the network in the middle of the move never used the old store. The log goes on naming its
+          holder as the store indexer: at the first call on a repo of the log, or on its keys, that the hosted store does
+          not hold, the device keeps that store in its storage.state and goes on as one that went over, unless it knows
+          that store's move to be over. The holder judges by its own log, which stopped as the move began, and so refuses
+          a device admitted since: such a call says EVS_HOLDER_OFFLINE, as while the holder is away, and that the repo is
+          still moving, never that it is not there. An island's log names no store indexer, so a device that joins while
+          an island moves up is still told that a repo to come is not there
 bar       the same device goes on asking the old holder for its migrations and sends it the Owner's acts, so the bar,
           the questions and Done stay as the holder reports them (ST1, ST12). It asks on its own every
           HolderRetryInterval, and up to HolderRetryMaxInterval apart while no answer comes, sooner while a person
@@ -15982,10 +15989,14 @@ bar       the same device goes on asking the old holder for its migrations and s
 over      the holder says it for Migrate.MovedAnswerTime, 30 days, after its clients took the hosted store: it closes
           its store to the network's devices, stops listening as the network's store and listens on evs/store under
           the mark moved. There it answers an admitted Owner's device, judged by the log that went on, with the
-          whole move of that store alone; every other route, act and hint stream is refused. A device that the
-          holder refuses, as one of no Owner's, or that hears nothing from it for a HolderRetryInterval reads the end
-          from the hosted store: it is over once each repo of the log that this device reads stands there, and shown
-          Done as last listed, or once the log no longer has the old holder
+          whole move of that store alone; every other route, act and hint stream is refused. A refusal under that mark
+          says that the move is over as well. The 30 days run by the holder's clock, or by the log's newest entry where
+          that is later; a clock found ahead since the move's end has them run from the log's newest entry at that end.
+          A device that the holder refuses under the mark network, as one of no Owner's, or that hears nothing from it
+          for a HolderRetryInterval reads the end from the hosted store: it is over once each repo of the log that this
+          device reads stands there, and shown Done as last listed, or once the log no longer has the old holder. A repo
+          that the holder's last list left behind, or says no device ever placed, is not waited for. Where one never
+          comes that no list named so, the device stops asking a holder it has not heard for MovedAnswerTime
 ```
 
 **The hosted store's whole move down** (D-EVS-80; the narrowest readings of §7.9's downgrade row and the rows above):

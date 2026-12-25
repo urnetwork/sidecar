@@ -1213,9 +1213,7 @@ func TestLogoutKeepsEverythingWhenRemovalFails(t *testing.T) {
 	if err := world.sidecar.Logout(context.Background()); err == nil {
 		t.Fatal("a refused removal logged out")
 	}
-	if after := backendSnapshot(t, world.backend); !snapshotsEqual(before, after) {
-		t.Error("a failed logout changed the disk")
-	}
+	requireSameBackend(t, before, world.backend)
 	if world.sidecar.currentIdentity() == nil || world.instance.Networks()[0].SidecarId != identity.SidecarId {
 		t.Error("a failed logout dropped the identity")
 	}

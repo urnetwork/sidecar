@@ -94,6 +94,14 @@ type StorageHintSource interface {
 	FeedHints(ctx context.Context, lane *PushHolderLane, opened func()) (stop func(), err error)
 }
 
+// A storageFollowingTransport that gives the hints of the store followed.
+type storageFollowingHints interface {
+	storageFollowingTransport
+	// The hints stream of the store left, whose holder alone hears of a push to a repo still there; nil while no move is
+	// followed. changed closes as a move begins or ends to be followed.
+	leftHints() (source StorageHintSource, changed <-chan struct{})
+}
+
 // One service a client reaches: its base url and transport, and on hosted, today's token functions. A
 // peer-authenticated endpoint carries no token function: its clients send no Authorization and re-mint nothing on 401.
 type StorageEndpoint struct {
@@ -741,6 +749,10 @@ func (self *storageStoreTracker) moveWithNotifyLock(current *StorageStoreRef, ge
 			}
 			if keepSelection && moved {
 				record.StoreFollowed, record.StoreMovedUp = followed, movedUp
+				record.StoreFollowOver, record.StoreFollowedHeardMs = nil, 0
+				if followed != nil {
+					record.StoreFollowedHeardMs = sidecar.clock.Now().UnixMilli()
+				}
 			}
 			record.StoreMoveOpen = moving
 			if !moving {
