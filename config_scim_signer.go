@@ -207,7 +207,7 @@ func (self *ConfigScimSigner) Pass(ctx context.Context) (*ConfigScimSignerPass, 
 		case member == nil:
 			pass.Gone = append(pass.Gone, memberId)
 			continue
-		case configRoleInAdminSet(member.GetRole()):
+		case state.memberManages(memberId):
 			pass.AdminSet = append(pass.AdminSet, memberId)
 			continue
 		}
@@ -236,13 +236,13 @@ func (self *ConfigState) ScimSignerStanding(sidecarId Id, at time.Time) bool {
 	return configScimSignerSigns(self, []ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: sidecarId}}, at.UnixMilli())
 }
 
-// The members this state holds outside the AdminSet, in id order: those whose MemberRevoke the scim_signer may sign at
+// The members this state holds outside the AdminSet and without a right that changes the network, in id order: those whose MemberRevoke the scim_signer may sign at
 // once (D-TEAM-25), and so the members whose queued SCIM removals GET /sidecar/scim-changes answers (QD-829). A member
 // the state no longer holds, removed already or never admitted, is none of them.
 func (self *ConfigState) ScimSignerMemberIds() []Id {
 	memberIds := []Id{}
 	for _, memberId := range self.MemberIds() {
-		if !configRoleInAdminSet(self.members[memberId].GetRole()) {
+		if !self.memberManages(memberId) {
 			memberIds = append(memberIds, memberId)
 		}
 	}

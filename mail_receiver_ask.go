@@ -58,6 +58,7 @@ func (self *mailReceiverAsk) unheard(now time.Time, unanswered time.Duration) bo
 	return !self.Granted && !self.Refused && !now.Before(time.UnixMilli(self.AskTimeMillis).Add(unanswered))
 }
 
+// The stored form of the asks.
 type mailReceiverAskFile struct {
 	Format int                `json:"format"`
 	Asks   []*mailReceiverAsk `json:"asks"`
@@ -74,6 +75,7 @@ type mailReceiverAsks struct {
 	once func() bool
 }
 
+// Keeps the asks in store, or in memory alone when it is nil.
 func newMailReceiverAsks(store SidecarStore) *mailReceiverAsks {
 	return &mailReceiverAsks{store: store, hostAsks: map[string]*mailReceiverAsk{}}
 }
@@ -175,6 +177,7 @@ func (self *mailReceiverAsks) forgetGranted() error {
 	return self.forget(func(ask *mailReceiverAsk) bool { return ask.Granted })
 }
 
+// Drops the asks that are over, and writes only when that changes something or nothing was loaded.
 func (self *mailReceiverAsks) forget(over func(ask *mailReceiverAsk) bool) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -193,6 +196,7 @@ func (self *mailReceiverAsks) forget(over func(ask *mailReceiverAsk) bool) error
 	return self.writeWithLock(kept)
 }
 
+// Writes the asks with this one in its host's place.
 func (self *mailReceiverAsks) putWithLock(ask *mailReceiverAsk) error {
 	hostAsks := map[string]*mailReceiverAsk{}
 	for host, kept := range self.hostAsks {
@@ -202,6 +206,7 @@ func (self *mailReceiverAsks) putWithLock(ask *mailReceiverAsk) error {
 	return self.writeWithLock(hostAsks)
 }
 
+// Reads the stored asks, once.
 func (self *mailReceiverAsks) loadWithLock() error {
 	if self.loaded {
 		return nil

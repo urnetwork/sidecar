@@ -757,7 +757,7 @@ func (self *aclPolicyComparison) warnings(state *ConfigState, effects []*AclPoli
 	// the classes of the devices of those who may change the rules
 	admins := map[*aclPolicyEffectClass][]Id{}
 	for _, id := range ids {
-		if owner, found := self.owners[id]; found && aclPolicyRole(state.Member(owner).GetRole()) {
+		if owner, found := self.owners[id]; found && configPolicySigns(state, owner) {
 			if class := askerOf[id]; !slices.Contains(admins[class], owner) {
 				admins[class] = append(admins[class], owner)
 			}

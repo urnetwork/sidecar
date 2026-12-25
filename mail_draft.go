@@ -56,6 +56,7 @@ func DefaultMailDraftSettings() *MailDraftSettings {
 	return &MailDraftSettings{MaxCount: 200, MaxByteCount: 4 * 1024 * 1024, ErasedTimeout: 3 * time.Second, FileMaxCount: 50, FilesMaxByteCount: 35 * 1000 * 1000}
 }
 
+// Whether the settings exist and every limit is positive.
 func (self *MailDraftSettings) valid() bool {
 	return self != nil && 0 < self.MaxCount && 0 < self.MaxByteCount && 0 < self.ErasedTimeout &&
 		0 < self.FileMaxCount && 0 < self.FilesMaxByteCount
@@ -101,6 +102,7 @@ type mailDraftFile struct {
 	Draft    *MailDraft `json:"draft"`
 }
 
+// The draft settings, or the defaults when none are set.
 func (self *MailClient) draftSettings() *MailDraftSettings {
 	if settings := self.settings.Draft; settings != nil {
 		return settings
@@ -121,6 +123,7 @@ func (self *MailClient) draftMember() (Id, error) {
 	return memberId, nil
 }
 
+// The store name of a draft.
 func mailDraftName(id Id) string {
 	return mailDraftPrefix + id.String()
 }
@@ -248,6 +251,7 @@ func (self *MailClient) KeepDraft(ctx context.Context, draft *MailDraft) error {
 	return nil
 }
 
+// Writes a draft to the client's store.
 func (self *MailClient) writeDraft(name string, data []byte) error {
 	writer, err := self.store.Create(name)
 	if err != nil {
@@ -268,6 +272,7 @@ func (self *MailClient) DropDraft(ctx context.Context, id Id) error {
 	return self.removeDraft(id)
 }
 
+// Reads a stored draft, refusing one that is over the size limit or doesn't match its name.
 func (self *MailClient) readDraft(name string) (*mailDraftFile, error) {
 	reader, err := self.store.Open(name)
 	if err != nil {

@@ -1,5 +1,5 @@
 // The daemon's methods for a remote-mode app's Team pages (DESIGN-UI TM5 to TM7): the root's team.access methods
-// (daemon_team_access.go).
+// (daemon_team_access.go), and those of a person's role and of a waiting change (daemon_team_roles.go).
 
 package cli
 
@@ -17,6 +17,7 @@ func urTeamAccessMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	if !ok || network.devicesDaemon() == nil {
 		return nil
 	}
-	return append(sidecar.DaemonTeamAccessMethods(network.devicesDaemon().Sidecars),
-		sidecar.DaemonTeamRulesMethods(network.devicesDaemon().Sidecars)...)
+	methods := sidecar.DaemonTeamAccessMethods(network.devicesDaemon().Sidecars)
+	methods = append(methods, sidecar.DaemonTeamRulesMethods(network.devicesDaemon().Sidecars)...)
+	return append(methods, sidecar.DaemonTeamRoleMethods(network.devicesDaemon())...)
 }

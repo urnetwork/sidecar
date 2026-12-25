@@ -408,8 +408,8 @@ ur mail unblock <sender> [--network=<net>]
 - The sender line says whether this device sends the member's internet mail (§14), and where it does not, why: a gate
   it does not pass, such as mail enabled on another device alone, or the error its composition answered. A daemon from
   before the line prints none.
-- A `ur` with no prover (§14.9) says so in plain words, and that mail inside the network works: in the sender line, in
-  `ur mail --help`, and in `send` and `reply` before they read the text. A message that would only go outside is refused
+- A `ur` with no prover (§14.9) says so in plain words, and that mail inside the network works: in the sender line, and in
+  `send` and `reply` before they read the text. Only an ephemeral `ur` has none (owner decision 1214). A message that would only go outside is refused
   there; one that also goes to somebody inside names who won't get it. This comes before the `internet:` line's day.
 - The `internet:` line, only while the network can't mail the internet, says from when it can (§21.7, §14.7): a network
   7 days old, its mail on for 24 hours, and an account with a verified email address or phone number or a payment. The
@@ -551,21 +551,64 @@ ur admin scopes add <label> (--member=<member_id> | --tag=<tag>) [--network=<nam
   owner, a brand-confusable one, a client name, a host the policy publishes, a member the network does not hold and a
   tag the policy declares no owners of.
 
-## ur admin mail disable (§15.15)
+## ur admin mail disable, enable (§15.15)
 
-Mail off for the whole network, where `ur mail disable` turns it off on this device alone (owner decision 1166).
+Mail off for the whole network, where `ur mail disable` turns it off on this device alone (owner decision 1166), and on
+again (owner decision 1257).
 
 ```text
 ur admin mail disable [--network=<name>] [--device]
                                         POST /mail/disable, after a yes on /dev/tty and in the browser
+ur admin mail enable [--network=<name>] [--device]
+                                        POST /mail/enable-again, after the same two
 ```
 
 - The question says what stops: mail to every address is refused, codes with it, while the addresses and the saved mail
   stay. It names the custom domains, whose MX records only their owner can take out of their DNS.
 - The daemon refuses a caller with a harness process among its ancestors before anything is asked. The server takes the
   command only from a person: a personal network's owner, or a Team's Owner or Admin.
-- Afterwards the daemon reads the network's status again, so this device stops receiving at once. Where that status
-  still says on, the browser approved the command for another network, and `ur` says so.
+- Afterwards the daemon reads the network's status again, so this device stops or starts receiving at once. Where that
+  status hasn't changed, the browser approved the command for another network, and `ur` says so.
+- While that off stands, `ur mail enable` and `ur mail address add` turn nothing on, on any device: they say that an
+  Owner or Admin turned mail off, and `ur mail status` says it too. The very first time stays `ur mail enable`'s.
+
+## ur approve on a computer in several networks (§5.8)
+
+A person's own network and a Team's, for one. An approval's id doesn't say its network, so `ur approve` asks each one.
+
+- The list has a line `network <id>` and what waits there, "nothing waits for this device's decision" included. A network
+  that can't be asked is told on stderr, and the others list.
+- `ur approve <id>`, `cancel`, `device` and a revocation proposal's id go to the network that holds them, and the
+  question starts with `In network <id>:`. So does an approval that another command of `ur` asks for on its own terminal.
+- With one network nothing names it, as before.
+
+## ur approvals lasting, ur approvals take-back (§16.6; owner decision 1277)
+
+Everything the person approved for longer than one time, on any of their devices. The apps' page Lasting approvals.
+
+```text
+ur approvals lasting [--json] [--network=<net>]       approvals.standing
+ur approvals take-back <id> [--network=<net>]         approvals.take_back, after a yes on /dev/tty
+```
+
+- Each approval, the newest first: what it is and for what, the device, on which device and when it was approved, when it
+  ends, and the whole command that takes it back. Where this device can't, the line says where it can be done instead.
+  Those taken back follow under "No longer allowed".
+- "Nothing is allowed for longer than one time" only when every kind was read. Otherwise the list says that it isn't
+  complete.
+- The take-back shows the approval and what its end means before it asks. One that ended meanwhile is no failure: "this
+  had already ended".
+- The daemon refuses both to a caller with a harness process among its ancestors.
+
+## A network that needs a newer version (owner decision 1264; DESIGN-UI.md D-UI-153)
+
+"this network needs a newer version of URnetwork: ur update", or "update the URnetwork app" where the app runs the
+daemon. It stays as long as the daemon's status says `update_required`, and closes nothing.
+
+- `ur status`: a line `version:` under the network. `ur doctor`: a finding.
+- Bare `ur`: a line of its own above the pills, read again with the open threads.
+- Every other command: once on stderr after its work, and only where stdout is a terminal, so no script and no agent
+  reads it. It asks a daemon that runs and starts none.
 
 ## ur admin members --after (§7.5, §7.8)
 

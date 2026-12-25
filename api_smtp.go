@@ -21,7 +21,7 @@
 //     with a 4xx and a code, and nothing in it applies;
 //   - the answer echoes every selector it published and every one it retired.
 //
-// Off the sidecar_http leg: a page Worker sends no mail (§18.10).
+// Off the sidecar_http leg, whose Worker sends no mail (§18.10).
 
 package sidecar
 

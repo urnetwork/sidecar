@@ -110,6 +110,7 @@ func newApprovalsUnlockKey(sidecar *Sidecar, presence PresenceProvider) *approva
 // A PersonUnlock that is a key's prompt, so that it stands at the desk as every other does.
 type personUnlockFunc func(ctx context.Context, prompt *PersonUnlockPrompt) error
 
+// Shows the prompt by calling the function.
 func (self personUnlockFunc) Unlock(ctx context.Context, prompt *PersonUnlockPrompt) error {
 	return self(ctx, prompt)
 }
