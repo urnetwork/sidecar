@@ -295,6 +295,10 @@ type SidecarMigration struct {
 	// What stays on this device because it couldn't be read or compared.
 	KeptByteCount int64 `json:"kept_byte_count,omitempty"`
 	KeptCount     int64 `json:"kept_count,omitempty"`
+	// The second device alone: what is in its trash and can't be restored once it has changed over, and the agents and
+	// servers that it alone had let in, which are connected again afterwards.
+	TrashNames     []string `json:"trash_names,omitempty"`
+	ReconnectNames []string `json:"reconnect_names,omitempty"`
 }
 
 // A deep copy, which a caller may change without changing the engine's record.
@@ -318,6 +322,7 @@ func (self *SidecarMigration) clone() *SidecarMigration {
 		copied.Clashes[i] = clash.clone()
 	}
 	copied.Readmit = cloneStorageMigrateReadmit(self.Readmit)
+	copied.TrashNames, copied.ReconnectNames = slices.Clone(self.TrashNames), slices.Clone(self.ReconnectNames)
 	return &copied
 }
 

@@ -868,6 +868,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"storage.pair.finish":                     methodConfirm,
 	"storage.pairings":                        methodPlain,
 	"storage.pause":                           methodConfirm,
+	"storage.pause_session":                   methodConfirm,
 	"storage.restore.cancel":                  methodConfirm,
 	"storage.restore.check":                   methodConfirm,
 	"storage.restore.continue":                methodConfirm,
