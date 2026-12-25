@@ -75,8 +75,9 @@ func TestStoreMovesOffASuspendedDeviceWhoseServicesDoNotOpen(t *testing.T) {
 // only services: such an end is refused there, and the designation would stand and hold the store once those before it
 // end.
 func TestStoreNamingEndsAPairedDevicesDesignationWhole(t *testing.T) {
-	log := newStoreDesignationLogTest(t)
-	log.designate(t, log.net.admitPaired("paired daemon"), testConfigSealKey(1))
+	var paired testConfigDevice
+	log := newStoreDesignationLogTestAfter(t, func(net *testConfigNet) { paired = net.admitPaired("paired daemon") })
+	log.designate(t, paired, testConfigSealKey(1))
 	log.follow()
 	if err := log.sidecar.DesignateStoreHolder(t.Context(), &log.next.sidecarId, nil, SidecarActConfirmed, nil); err != nil {
 		t.Fatal(err)

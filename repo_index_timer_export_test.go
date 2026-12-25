@@ -100,10 +100,11 @@ func (self *RepoIndexRunForTest) AwaitStep(t *testing.T, act func()) {
 // Does act, which moves the clock, and returns once the host has looked at the repo since.
 func (self *RepoIndexRunForTest) AwaitLook(t *testing.T, act func()) {
 	t.Helper()
-	// a look that ended puts the next one a whole interval past its end
+	// a look that ended puts the next one a whole interval past its end, and act moves the clock, so a look since puts it
+	// past next. The look before may have ended at this very reading of a clock that moves in steps: its next one is at next
 	next := self.client.clock.Now().Add(self.host.settings.LookInterval)
 	act()
-	self.await(t, "look at the repo", func(stepCount int, repo *repoIndexRepo) bool { return !repo.lookAt.Before(next) })
+	self.await(t, "look at the repo", func(stepCount int, repo *repoIndexRepo) bool { return repo.lookAt.After(next) })
 }
 
 // Has evs tell the device that the ref reached version, does act, which moves the clock, and returns once the host took

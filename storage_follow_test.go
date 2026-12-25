@@ -970,6 +970,12 @@ func TestStorageFollowKnowsNoEndWhereADeletionMayWaitForItsHolder(t *testing.T) 
 			device := world.device
 			network := newTestConfigNet(t)
 			repoId := world.named(t, network)
+			// the store that moves up is the network's own, whose log this is
+			world.record(t, func(record *StorageStateRecord) {
+				genesis := network.log.State().genesisChain
+				record.StoreFollowed.GenesisSha256 = genesis[:]
+			})
+			device.storageFollow().beginAgain()
 			// the deletion is of now by this device's clock too, and the log goes on until it is as old as the case has it
 			network.timeMs = max(network.timeMs, device.clock.Now().UnixMilli())
 			network.mustPost(network.owner, bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{

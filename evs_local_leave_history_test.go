@@ -23,6 +23,13 @@ func TestEvsLocalDamagedIsOfTheBranchsOwnHistory(t *testing.T) {
 	from := left.receiver.mount
 	blob := strings.TrimSpace(evsTestGit(t, from.BareDir, "rev-parse", "refs/heads/main:edit.txt"))
 	tree := strings.TrimSpace(evsTestGit(t, from.BareDir, "rev-parse", "refs/heads/main^{tree}"))
+	// git fsck finds this whichever branch it is asked about, though no word of it is on that branch
+	breakOther := func(mount *EvsLocalRepo) error {
+		other := strings.TrimSpace(evsTestGit(t, mount.BareDir, "hash-object", "-w", "HEAD"))
+		evsTestGit(t, mount.BareDir, "update-ref", "refs/ur/other", other)
+		evsTestGit(t, mount.BareDir, "repack", "-adq")
+		return evsTestBreakInPack(t, mount.BareDir, other)
+	}
 	for _, c := range []struct {
 		name string
 		// what befalls a copy of the mount's repository, and the branch's tip after it where that moved
@@ -90,19 +97,16 @@ func TestEvsLocalDamagedIsOfTheBranchsOwnHistory(t *testing.T) {
 			mount.git = evsTestGitFailingOnce(t, "fsck", "kill -9 $$")
 			return nil, nil
 		}},
-		{name: "no memory to read it with, beside another branch's commit gone", waits: true, befalls: func(mount *EvsLocalRepo, _ func(string) string) (*EvsGitOid, error) {
+		{name: "no memory to read it with, beside another branch's file broken inside a pack", waits: true, befalls: func(mount *EvsLocalRepo, _ func(string) string) (*EvsGitOid, error) {
 			mount.git = evsTestGitFailingOnce(t, "rev-list", "echo 'fatal: Out of memory, malloc failed (tried to allocate 8 bytes)' >&2; exit 128")
-			return nil, os.WriteFile(filepath.Join(mount.BareDir, "refs", "heads", "gone"), []byte(strings.Repeat("12", 20)+"\n"), 0o600)
+			return nil, breakOther(mount)
 		}},
-		{name: "no open file to read it with, which git tells of beside a mismatch and goes on, beside another branch's commit gone", waits: true, befalls: func(mount *EvsLocalRepo, _ func(string) string) (*EvsGitOid, error) {
+		{name: "no open file to read it with, which git tells of beside a mismatch and goes on, beside another branch's file broken inside a pack", waits: true, befalls: func(mount *EvsLocalRepo, _ func(string) string) (*EvsGitOid, error) {
 			mount.git = evsTestGitFailingOnce(t, "rev-list", "echo 'error: unable to open the object: Too many open files' >&2; echo 'error: hash mismatch "+blob+"' >&2; exit 0")
-			return nil, os.WriteFile(filepath.Join(mount.BareDir, "refs", "heads", "gone"), []byte(strings.Repeat("12", 20)+"\n"), 0o600)
+			return nil, breakOther(mount)
 		}},
 		{name: "another branch's file broken inside a pack", befalls: func(mount *EvsLocalRepo, _ func(string) string) (*EvsGitOid, error) {
-			other := strings.TrimSpace(evsTestGit(t, mount.BareDir, "hash-object", "-w", "HEAD"))
-			evsTestGit(t, mount.BareDir, "update-ref", "refs/ur/other", other)
-			evsTestGit(t, mount.BareDir, "repack", "-adq")
-			return nil, evsTestBreakInPack(t, mount.BareDir, other)
+			return nil, breakOther(mount)
 		}},
 		{name: "a read that failed for a moment", befalls: func(mount *EvsLocalRepo, _ func(string) string) (*EvsGitOid, error) {
 			mount.git = evsTestGitFailingOnce(t, "fsck", "exit 2")

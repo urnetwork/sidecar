@@ -1836,7 +1836,8 @@ func supportLeavingDraft(item *supportOutboxItem, body *SupportBody) *RecordDraf
 // entry and seq it was given and its status, joined to the message's own entry by its client_ref, whose text that one
 // holds.
 func (self *SupportClient) recordAcknowledged(records RecordWriter, item *supportOutboxItem, answer *supportEntryAnswer) {
-	if records == nil {
+	if records == nil || self.currentSources().isIndexer() {
+		// as where it left (recordLeaving)
 		return
 	}
 	settings := DefaultRecordBodySettings()

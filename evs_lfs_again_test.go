@@ -9,6 +9,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"net/http"
 	"reflect"
 	"strings"
 	"testing"
@@ -219,8 +220,8 @@ func TestEvsLocalReceiveQueueTouchesWhatAgedWhileItWaited(t *testing.T) {
 	}
 }
 
-// A shared ref's push built again after days, evs's gate having refused its first statement, looks again too: refused
-// with the command that uploads what went, nothing of it on evs and nothing of it left in the journal.
+// A shared ref's push built again after days, evs having refused the time of its first statement, looks again too:
+// refused with the command that uploads what went, nothing of it on evs and nothing of it left in the journal.
 func TestEvsLocalReceiveRefusesARebuiltPushWhoseObjectWent(t *testing.T) {
 	push := newEvsTestLfsPush(t)
 	server := push.publisher.writer.server
@@ -229,7 +230,8 @@ func TestEvsLocalReceiveRefusesARebuiltPushWhoseObjectWent(t *testing.T) {
 		push.prune(t)
 		server.stateLock.Lock()
 		defer server.stateLock.Unlock()
-		server.pushRefusals = evsTestClosedGate(1)
+		server.pushRefusals = []*evsTestRefusal{{status: http.StatusConflict,
+			reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_TIME_STALE, Recorded: true}}}
 	})
 	out, ok := push.receiver.push(push.dir, "origin", "HEAD:refs/heads/main")
 	if ok || !strings.Contains(out, evsLfsTipCheckRefusal) || !strings.Contains(out, "git lfs push --object-id <remote> "+push.oid.String()) {
