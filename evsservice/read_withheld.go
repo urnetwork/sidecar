@@ -8,10 +8,6 @@
 
 package evsservice
 
-import (
-	"github.com/urnetwork/sidecar"
-)
-
 // The current set for the object about to be served, including every segment in a record's staged tail.
 func (self *readAttempt) withheldIds() (map[DropScanId]bool, error) {
 	if !self.engine.format2Instance() {
@@ -32,10 +28,4 @@ func (self *readAttempt) withheldIds() (map[DropScanId]bool, error) {
 func (self *readAttempt) withheldSegment(segmentId [32]byte) (bool, error) {
 	ids, err := self.withheldIds()
 	return ids[DropSegmentId(segmentId)], err
-}
-
-// Whether the read withholds the slot.
-func (self *readAttempt) withheldSlot(slotId sidecar.Id) (bool, error) {
-	ids, err := self.withheldIds()
-	return ids[DropSlotId(slotId)], err
 }

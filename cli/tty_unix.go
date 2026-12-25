@@ -16,6 +16,8 @@ import (
 type osTty struct {
 	file   *os.File
 	reader *bufio.Reader
+	// a view draws the screen with sequences of its own (urFileSurface), so what it writes goes as it is
+	drawn bool
 }
 
 // Opens /dev/tty, which fails with no controlling terminal: never a fallback to stdin.
@@ -28,7 +30,7 @@ func openOsTty() (urTty, error) {
 }
 
 func (self *osTty) Write(p []byte) (int, error) {
-	return self.file.Write(p)
+	return writeUrTerminal(self.file, p, self.drawn)
 }
 
 // Asked and typed with ECHO off, the terminal's settings put back after.

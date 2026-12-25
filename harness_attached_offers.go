@@ -182,15 +182,17 @@ func (self *Sidecar) attachedVault() (*attachedVault, error) {
 	return &attachedVault{vaultId: id, place: place, agents: agents, repo: repo, paths: paths, redact: self.attachedRedact}, nil
 }
 
-// attachedVault.redact on this Sidecar. Nothing of text is left where the check cannot be made.
+// attachedVault.redact on this Sidecar. Where the check cannot be made nothing of text is left but the marker that says so,
+// since no words at all would read as a run that said nothing.
 func (self *Sidecar) attachedRedact(text string) string {
+	unavailable, _ := scrubUnavailable([]byte(text))
 	list, err := self.appliedRedactions()
 	if err != nil {
-		return ""
+		return string(unavailable)
 	}
 	check, err := NewScrubLiveCheck(func() *RedactionList { return list }, nil, rand.Reader)
 	if err != nil {
-		return ""
+		return string(unavailable)
 	}
 	return check.RedactText(text, nil, nil, nil)
 }

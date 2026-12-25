@@ -525,6 +525,12 @@ func (self *sidecarConnectLeg) startGeneration(generation *sidecarGeneration) (s
 	pushClientSettings := DefaultPushClientSettings()
 	pushClientSettings.SyncRefetchInterval = settings.ProtocolSettings.SyncRefetchInterval
 	pushClientSettings.UnhintedRefetchInterval = settings.ProtocolSettings.UnhintedRefetchInterval
+	var refused func()
+	if generation.coreByRequests {
+		// a page whose socket is refused hears of a closed account or an ended session by its requests alone: a 401 asks
+		// for a refresh and nothing more, whose own refusal ends the generation (§5.6)
+		refused = func() { generation.authorizationClosed(false) }
+	}
 	pushClient, err := NewPushClient(generation.ctx, &PushClientEnv{
 		Subprotocol: subprotocol,
 		Store:       store,
@@ -535,6 +541,7 @@ func (self *sidecarConnectLeg) startGeneration(generation *sidecarGeneration) (s
 		Event:       self.sidecar.emitEvent,
 		// a resident made again may follow a loss of what the platform kept of this client
 		ResidentStarted: keyListing.residentStarted,
+		Refused:         refused,
 	})
 	if err != nil {
 		subprotocol.Close()

@@ -52,7 +52,7 @@ func (self *FakeAntigravity) Watch() (*FakeAntigravityWatch, error) {
 
 // Reads the events that are there.
 func (self *FakeAntigravityWatch) drain() error {
-	buffer := make([]byte, 64<<10)
+	buffer := make([]byte, 64*1024)
 	for {
 		n, err := syscall.Read(self.descriptor, buffer)
 		if errors.Is(err, syscall.EAGAIN) {

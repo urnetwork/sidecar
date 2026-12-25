@@ -251,8 +251,8 @@ func TestStreamOpenToAListenerRestartedUnderItsIdentity(t *testing.T) {
 
 // A listener restarted under its identity holds none of the streams it accepted before, while its answers to the
 // opener's other calls keep the pair's traffic coming, so no silence would ever end them at the opener. Connect's word
-// that it lost its session with this client ends the one opened to end with its session. Beside it a stream opened
-// without that, whose peer may have kept it, and one with another peer go on.
+// that it lost its session with this client ends the one opened to end with its session at once. Beside it a stream
+// opened without that, whose peer let the session go and kept the stream, and one with another peer go on.
 func TestStreamEndsWithThePeersLostSession(t *testing.T) {
 	pair := newTestRpcPair(t)
 	listenerId, listenerIdentity := connect.NewId(), newTestRpcIdentity()
@@ -261,7 +261,8 @@ func TestStreamEndsWithThePeersLostSession(t *testing.T) {
 	incomings := testStreamAccepting(t, listener, testStreamTarget)
 	ending := &StreamOpenRequest{Target: testStreamTarget, EndsWithSession: true}
 	ended, _ := testStreamOpen(t, opener, listener, incomings, ending)
-	plain, _ := testStreamOpen(t, opener, listener, incomings, nil)
+	keeper := pair.add(nil, nil)
+	plain, plainAccepted := testStreamOpen(t, opener, keeper, testStreamAccepting(t, keeper, testStreamTarget), nil)
 	kept, keptAccepted := testStreamOpen(t, opener, other, testStreamAccepting(t, other, testStreamTarget), ending)
 
 	reads := make(chan error, 1)
@@ -274,6 +275,7 @@ func TestStreamEndsWithThePeersLostSession(t *testing.T) {
 	restarted := pair.addClient(listenerId, listenerIdentity, nil)
 	incomings = testStreamAccepting(t, restarted, testStreamTarget)
 	opener.losePeerSession(listenerId)
+	opener.losePeerSession(keeper.clientId)
 	var resetErr *StreamResetError
 	if err := testAwait(t, reads, "the end of the stream the restarted peer lost"); !errors.As(err, &resetErr) ||
 		resetErr.Code != protocol.StreamResetCode_RST_PEER_TIMEOUT || !resetErr.Local {
@@ -281,7 +283,10 @@ func TestStreamEndsWithThePeersLostSession(t *testing.T) {
 	}
 
 	if _, err := plain.Write([]byte("still")); err != nil {
-		t.Errorf("a stream that does not end with its session: %v", err)
+		t.Fatalf("a stream that does not end with its session: %v", err)
+	}
+	if got := string(testStreamReadFull(t, plainAccepted, 5)); got != "still" {
+		t.Errorf("the peer that kept its stream read %q", got)
 	}
 	if _, err := kept.Write([]byte("still")); err != nil {
 		t.Fatalf("a stream with another peer: %v", err)
@@ -290,7 +295,7 @@ func TestStreamEndsWithThePeersLostSession(t *testing.T) {
 		t.Errorf("the other peer read %q", got)
 	}
 	fresh, freshAccepted := testStreamOpen(t, opener, restarted, incomings, ending)
-	for _, stream := range []*SubprotocolStream{plain, kept, keptAccepted, fresh, freshAccepted} {
+	for _, stream := range []*SubprotocolStream{plain, plainAccepted, kept, keptAccepted, fresh, freshAccepted} {
 		stream.Close()
 	}
 }

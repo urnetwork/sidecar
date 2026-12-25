@@ -67,6 +67,11 @@ func (self ProgramTemplateCheck) step() bool {
 	return self.Reader == templateFuzzReader || self.Reader == templateApiReader
 }
 
+// Whether the row is a formatter's, which settles how code looks and nothing else.
+func (self ProgramTemplateCheck) formats() bool {
+	return self.Reader == "paths" || self.Reader == "format-diff" || self.When == "biome-format" || self.Tool == "SwiftFormat"
+}
+
 // The rows every read of a tree runs, in their order.
 func templateReadChecks(checks []ProgramTemplateCheck) []ProgramTemplateCheck {
 	return slices.DeleteFunc(slices.Clone(checks), ProgramTemplateCheck.step)

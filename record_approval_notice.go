@@ -17,6 +17,8 @@
 //	          record writes none here
 //	answer    the deciding device rewrites the notice to decided once its decision has landed; the device that files a
 //	          cancel removes it once the cancel has landed; neither writes a notice where none stands
+//	again     where an approval counts for nothing any more, its device revoked, the requester writes the notice pending
+//	          again over the decided one, once for each such approval, which wakes the approver's other devices
 //	repair    the requester's daemon, at the record loop's first pass and every RepairInterval after, re-creates the
 //	          pending notice of each of its own requests still pending and before not_after, from its request entry,
 //	          where the path holds none or a version no rule takes, which also repairs a crash between the entry and
@@ -498,6 +500,28 @@ func (self *RecordApprovals) approvalPhoneLogs() ([]ApprovalPhoneLog, error) {
 	return logs, nil
 }
 
+// Owes the pending notice of a request of this device's own again (the file header's again row). Nothing for one whose
+// notice this device does not write: filed by deposit, to the team record or by another device.
+func (self *RecordApprovals) AskAgain(approvalId Id) {
+	notices := self.noticesPart()
+	if notices == nil {
+		return
+	}
+	route, err := self.route()
+	if err != nil || route.deposit {
+		return
+	}
+	entry, _, ok := self.requestEntry(route.logId, approvalId)
+	if !ok || recordIdOf(entry.Header.Header.GetWriterSidecarId()) != self.writer.sidecarId {
+		return
+	}
+	request, err := ParseStoredApprovalRequest(entry.Body)
+	if err != nil {
+		return
+	}
+	notices.noteRequest(&RecordEntryRef{LogId: route.logId, EntryId: entry.EntryId, Seq: entry.Header.Header.GetSeq()}, request)
+}
+
 // Asks the push loop for the author's vault where no device has made it, and says whether it is still to be made: see
 // record_approval_app.go's phone row.
 func (self *RecordApprovals) AskVault() bool {
@@ -678,7 +702,8 @@ func (self *ApprovalNotices) apply(ctx context.Context, item *approvalNoticeOwed
 	}
 	switch item.kind {
 	case RecordKindApproval:
-		if current != nil && approvalNoticeNames(current, item.notice) && file.SignerSidecarId == self.approvals.writer.sidecarId {
+		if current != nil && approvalNoticeNames(current, item.notice) && file.SignerSidecarId == self.approvals.writer.sidecarId &&
+			ApprovalNoticeState(current.GetState()) == ApprovalNoticeStatePending {
 			return true, nil
 		}
 		err = self.put(ctx, vault, path, ifVersion, item.notice, settings)

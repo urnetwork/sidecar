@@ -9,6 +9,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -28,8 +29,11 @@ type mcpReadGateway interface {
 // Constant refusals name the rule and its fix without returning a tool argument or any protected result.
 var (
 	errMcpFloorUnknown = NewMcpError(McpCodeRefused, "model_refused: cannot verify the current model policy or session yet. Try again in a moment. If this goes on, check your network and model settings, then reconnect the harness.", true)
-	errMcpFloorTeam    = NewMcpError(McpCodeRefused, "model_refused: Your team allows models in a TEE or on your device. Start it with ur claude, codex --profile ur or ur gateway run.", false)
-	errMcpFloorPerson  = NewMcpError(McpCodeRefused, "model_refused: TEE only is on. Start it with ur claude, codex --profile ur or ur gateway run, or turn TEE only off.", false)
+	// An Admin admitted the device in its person's name, so it reads none of their settings before they consent to it
+	// (DESIGN §8.5): waiting changes nothing, their approval does.
+	errMcpFloorUnconsented = NewMcpError(McpCodeRefused, "model_refused: "+sidecar.ErrDeviceUnconsented.Error()+". ur status shows the safety number to compare.", false)
+	errMcpFloorTeam        = NewMcpError(McpCodeRefused, "model_refused: Your team allows models in a TEE or on your device. Start it with ur claude, codex --profile ur or ur gateway run.", false)
+	errMcpFloorPerson      = NewMcpError(McpCodeRefused, "model_refused: TEE only is on. Start it with ur claude, codex --profile ur or ur gateway run, or turn TEE only off.", false)
 )
 
 // A command that ran while the floor or the session's gateway handle changed: what it printed is not returned, and the
@@ -91,6 +95,9 @@ func mcpReadFloor(ctx context.Context, call *McpCall) (mcpReadBinding, error) {
 		return mcpReadBinding{}, errMcpFloorUnknown
 	}
 	rule, err := source.McpModelFloor(ctx, call.NetworkId)
+	if errors.Is(err, sidecar.ErrDeviceUnconsented) {
+		return mcpReadBinding{}, errMcpFloorUnconsented
+	}
 	if err != nil {
 		return mcpReadBinding{}, errMcpFloorUnknown
 	}
@@ -191,7 +198,7 @@ func (self *McpServer) ReadRefusals(ctx context.Context, networkId sidecar.Id) [
 		}
 		call := &McpCall{Session: session, NetworkId: networkId, Network: network}
 		_, err := mcpReadFloor(ctx, call)
-		if err != errMcpFloorTeam && err != errMcpFloorPerson && err != errMcpFloorUnknown {
+		if err != errMcpFloorTeam && err != errMcpFloorPerson && err != errMcpFloorUnknown && err != errMcpFloorUnconsented {
 			continue
 		}
 		name := "harness"

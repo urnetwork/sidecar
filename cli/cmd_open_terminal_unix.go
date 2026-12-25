@@ -16,6 +16,8 @@ func urFileSurface(tty urTty) (*bufio.Reader, int, int, error) {
 	if !ok {
 		return nil, 0, 0, errUrNoTty
 	}
+	// what the view writes from here on is its own drawing, each text in it cleaned as it is placed
+	term.drawn = true
 	return term.reader, int(term.file.Fd()), int(term.file.Fd()), nil
 }
 

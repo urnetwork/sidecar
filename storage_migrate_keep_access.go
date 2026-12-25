@@ -37,12 +37,12 @@ func storageMigrationRemovalOf(held func() (*Sidecar, error)) *StorageMigrationR
 			}
 			return sidecar.nameStoreRemoval(ctx, destination, naming, signs)
 		},
-		Keep: func(ctx context.Context, destination StorageStoreRef, namedAt uint64) error {
+		Keep: func(ctx context.Context, destination StorageStoreRef, naming StorageRemovalNaming) error {
 			sidecar, err := held()
 			if err != nil {
 				return err
 			}
-			return sidecar.keepStoreRemoval(ctx, destination, namedAt)
+			return sidecar.keepStoreRemoval(ctx, destination, naming)
 		},
 	}
 }
@@ -183,7 +183,7 @@ func (self *Sidecar) ProposeStoreRemoval(ctx context.Context, origin SidecarActO
 		Destinations: []StorageStoreRef{{
 			Mode: StorageModeIsland, HolderId: &keeperId, Name: self.storageHolderConfigName(keeperId), GenesisSha256: bytes.Clone(state.genesisChain[:]),
 		}},
-		Repos: []*SidecarMigrationRepo{}, StoreProposedAt: indexer.At, Leaves: self.storageRemovalLeaves(state, keeperId),
+		Repos: []*SidecarMigrationRepo{}, StoreProposedAt: indexer.At, StoreProposedThrough: state.n, Leaves: self.storageRemovalLeaves(state, keeperId),
 	}
 	if *inUse.HolderId != keeperId {
 		if proposal.Repos, err = self.storageWholeReposOf(state, keeperId); err != nil {
@@ -351,7 +351,7 @@ func (self *Sidecar) nameStoreRemoval(ctx context.Context, destination StorageSt
 
 // StorageMigrationRemoval's Keep (the file header's keep row). Each round reads the log and signs what it still lacks,
 // so a run that a kill or a lost answer cut off goes on from there.
-func (self *Sidecar) keepStoreRemoval(ctx context.Context, destination StorageStoreRef, namedAt uint64) error {
+func (self *Sidecar) keepStoreRemoval(ctx context.Context, destination StorageStoreRef, naming StorageRemovalNaming) error {
 	if err := self.settleStoreNaming(ctx); err != nil {
 		return err
 	}
@@ -374,7 +374,7 @@ func (self *Sidecar) keepStoreRemoval(ctx context.Context, destination StorageSt
 		if !named {
 			return errStorageWholeNotNamed
 		}
-		if indexer.SidecarId != identity.SidecarId || indexer.At != namedAt || storeNamedSince(state, namedAt) {
+		if indexer.SidecarId != identity.SidecarId || indexer.At != naming.NamedAt || naming.namedSince(state, identity.SidecarId) {
 			return errStorageRemovalGivenUp
 		}
 		if err := self.storageRemovalRefusal(state, identity); err != nil {
@@ -436,7 +436,8 @@ func (self *Sidecar) leaveStoreDevices(ctx context.Context, devices []Id, epheme
 	return err
 }
 
-// Retires this device's designation as the store indexer, keeping the services it runs for the network.
+// Retires this device's designation as the store indexer, keeping the services it runs for the network, after every other
+// store designation that still stands behind it, an older word, which would hold the store from then on.
 func (self *Sidecar) retireStoreIndexer(ctx context.Context, state *ConfigState, identity *SidecarIdentity) error {
 	services, err := self.indexerStandingServices(state, identity.SidecarId, protocol.IndexerScope_INDEXER_SCOPE_NETWORK)
 	if err != nil {
@@ -446,22 +447,28 @@ func (self *Sidecar) retireStoreIndexer(ctx context.Context, state *ConfigState,
 	if err != nil {
 		return err
 	}
-	designation := &protocol.IndexerSet{SidecarId: identity.SidecarId.Bytes(), Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Retire: len(services) == 0}
-	if len(services) == 0 {
-		err = act.Add(bridge.SignedType_SIGNED_INDEXER_SET, designation)
-	} else {
-		follower := self.ConfigFollower()
-		if follower == nil {
-			return errConfigIndexerNoKey
-		}
-		repoKey, keyErr := follower.CurrentConfigKey(ctx)
-		if keyErr != nil {
-			return fmt.Errorf("%w: %w", errConfigIndexerNoKey, keyErr)
-		}
-		err = act.addIndexerDesignation(designation, services, repoKey)
-	}
+	ends, err := self.indexerStoreEnds(state, identity.SidecarId)
 	if err != nil {
 		return err
+	}
+	designation := &protocol.IndexerSet{SidecarId: identity.SidecarId.Bytes(), Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Retire: len(services) == 0}
+	for _, end := range append(ends, &indexerStoreEnd{statement: designation, services: services}) {
+		if len(end.services) == 0 {
+			err = act.Add(bridge.SignedType_SIGNED_INDEXER_SET, end.statement)
+		} else {
+			follower := self.ConfigFollower()
+			if follower == nil {
+				return errConfigIndexerNoKey
+			}
+			repoKey, keyErr := follower.CurrentConfigKey(ctx)
+			if keyErr != nil {
+				return fmt.Errorf("%w: %w", errConfigIndexerNoKey, keyErr)
+			}
+			err = act.addIndexerDesignation(end.statement, end.services, repoKey)
+		}
+		if err != nil {
+			return err
+		}
 	}
 	pins, err := act.Run(ctx, nil)
 	if err != nil {
