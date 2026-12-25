@@ -320,6 +320,13 @@ func TestPollTakesAnActivationWhileItsOwnLogHoldsNoDecision(t *testing.T) {
 	}
 }
 
+// An authority whose log is held at a feature this release lacks, which an update or the network's next base ends.
+func testHeldAuthority() SidecarAuthority {
+	client := &ConfigClient{}
+	client.keptHold.Store(&ConfigForkError{UpgradeRequired: AuthFeatureAgentRepos})
+	return &ConfigAuthority{client: client}
+}
+
 // The approver fixture's clock, which notes each wait that is set and never ends one.
 type testActivationClock struct {
 	*identityTestClock

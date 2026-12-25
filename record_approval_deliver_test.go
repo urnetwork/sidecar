@@ -539,6 +539,53 @@ func TestOwedApprovalDeliveryOutlastsItsDevicesSuspension(t *testing.T) {
 	}
 }
 
+// A log that is held and a store that is locked say nothing of what a device owes: it looks again, and delivers its
+// answer once they end, though nothing else happens then. A device that answered nothing looks no more.
+func TestOwedApprovalDeliveryOutlastsAHeldLogAndALockedStore(t *testing.T) {
+	for _, locked := range []bool{false, true} {
+		world := newTestDeliverWorld(t)
+		var approverErr error
+		watch := newApprovalDeliveryWatch(world.sidecar, nil, func() (*ApprovalApprover, error) { return world.approver, approverErr })
+		keeps := func(kept bool) {
+			switch {
+			case locked && kept:
+				approverErr = ErrSidecarStoreLocked
+			case locked:
+				approverErr = nil
+			case kept:
+				world.sidecar.setAuthority(testHeldAuthority())
+			default:
+				world.sidecar.setAuthority(world.authority)
+			}
+		}
+		round := func(name string, owed bool, deliveries int) {
+			t.Helper()
+			if left, err := watch.round(t.Context()); left || err != nil || (watch.wait != 0) != owed || len(world.delivered()) != deliveries {
+				t.Errorf("locked %t, %s: %t, %v, the next round after %s, %d deliveries", locked, name, left, err, watch.wait, len(world.delivered()))
+			}
+		}
+		request := world.put(world.requesterId, testApproverDnsSet(t, "198.51.100.7"), "")
+		world.keys.err = errApprovalDeliveryKey
+		if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionDeny}, SidecarActConfirmed, nil); err != nil {
+			t.Fatal(err)
+		}
+		world.keys.err = nil
+		keeps(true)
+		round("while it is kept from it", true, 0)
+		round("while it still is", true, 0)
+		keeps(false)
+		round("once it is not", false, 1)
+	}
+
+	world := newTestDeliverWorld(t)
+	watch := newApprovalDeliveryWatch(world.sidecar, nil, func() (*ApprovalApprover, error) { return world.approver, nil })
+	world.put(world.requesterId, testApproverDnsSet(t, "198.51.100.7"), "")
+	world.sidecar.setAuthority(testHeldAuthority())
+	if left, err := watch.round(t.Context()); left || err != nil || watch.wait != 0 {
+		t.Errorf("a held log with no answer of this device's: %t, %v, the next round after %s", left, err, watch.wait)
+	}
+}
+
 // The answers a requester was delivered, as the log's reader answers them, and the copies it filed in the vault.
 type testDeliveredAnswers struct {
 	approvalIdAnswers map[Id][]*ApprovalDeliveredAnswer
