@@ -3364,7 +3364,7 @@ number without a row of its own was replaced by the one its row names.
 | 37 | Where does a mail draft live? | Taken: in the app's memory alone, until AN-74 names a store | DESIGN §18.5, DESIGN-UI's AN-74; [NOTICE-12](#notice-12) |
 | 38 | Does ur.io show its two rows for personal readers? | Hidden. **Owner**: approve their words | [FL-10](#fl-10) |
 | 39 | May a provider's first return packets be readable to the relay? | As on main today: a provider in opportunistic mode sends a few before it seals. **Owner**: decide whether providers hold them back, since it changes how every provider sends | connect's `OpportunisticEstablishHold` |
-| 41 | How does a redaction's flag reach a Team's admins? | Taken: it doesn't yet. The design has no authenticated route | QD-2051; [SCRUB-14](#scrub-14) |
+| 41 | How does a redaction's flag reach a Team's admins? | Taken: as an `ApprovalDelivery`, the statement a member's device seals to another member's (DESIGN-COMPUTE §37.21) | QD-2051; [SCRUB-14](#scrub-14) |
 | 42 | Who pays from the terminal on Community, and on Pro with its store at home? | Taken: the owner's own browser sign-in, with one consent for each act. Other devices read the balance and the plans | DESIGN-COMPUTE §14.3 |
 | 44 | May one member unsubscribe a group from a list? | Taken: no, refused on a group's mail with nothing sent | DESIGN §15.9.2; [MAIL-6](#mail-6) |
 | 45, 52 | Who manages an enclave's agents under a written policy? | Taken: its sponsor, from their own approved devices, where a rule allows it. The rules the product writes have that rule, and nothing falls back to a hidden default. Another member needs the sponsor's approval each time | QD-2083, DESIGN-COMPUTE §12.5, §16.5 |
@@ -22772,7 +22772,7 @@ no count of passes stands here.
 | PAR | 17 | 3 | 13 | 1 | 18 | 18 | 21 | 0 | 0 |
 | DUE | 30 | 7 | 21 | 2 | 30 | 30 | 29 | 0 | 0 |
 | THR | 17 | 8 | 9 | 0 | 17 | 17 | 5 | 0 | 0 |
-| SCRUB | 18 | 7 | 11 | 0 | 18 | 16 | 11 | 2 | 0 |
+| SCRUB | 18 | 7 | 11 | 0 | 18 | 17 | 11 | 1 | 0 |
 | HUMAN | 10 | 4 | 6 | 0 | 10 | 6 | 20 | 4 | 0 |
 | INST | 27 | 10 | 16 | 1 | 30 | 29 | 3 | 2 | 0 |
 | FILE | 11 | 5 | 6 | 0 | 11 | 11 | 6 | 0 | 0 |
@@ -22797,7 +22797,7 @@ no count of passes stands here.
 | SCOPE | 15 | 10 | 5 | 0 | 15 | 14 | 10 | 1 | 0 |
 | ATTACH | 17 | 11 | 6 | 0 | 17 | 17 | 4 | 0 | 0 |
 | NOTICE | 14 | 11 | 3 | 0 | 14 | 14 | 0 | 1 | 0 |
-| **All** | **623** | **293** | **309** | **21** | **713** | **685** | **619** | **58** | **52** |
+| **All** | **623** | **293** | **309** | **21** | **713** | **686** | **619** | **57** | **52** |
 <!-- /schedule -->
 
 ### 11.3 The tables by area
@@ -23188,7 +23188,7 @@ no count of passes stands here.
 | [SCRUB-11](#scrub-11) | P1 | default | — | — |
 | [SCRUB-12](#scrub-12) | P1 | default | `Laptop` (default) | — |
 | [SCRUB-13](#scrub-13) | P1 | default | — | — |
-| [SCRUB-14](#scrub-14) | P1 | none | `Lists` (default) | every variant: the design has no route yet for a flag to a Team's admins (DESIGN-COMPUTE.md 37.9, QD-2051) |
+| [SCRUB-14](#scrub-14) | P1 | default | `Lists` (default) | — |
 | [SCRUB-15](#scrub-15) | P1 | default | `Program`, `Reasoning` (default) | — |
 | [SCRUB-16](#scrub-16) | P1 | default | — | — |
 | [SCRUB-17](#scrub-17) | P1 | default | `Coverage` (default) | — |
