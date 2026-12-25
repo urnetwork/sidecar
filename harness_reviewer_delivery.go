@@ -578,12 +578,19 @@ func (self *harnessDeliveryReviewer) later(ctx context.Context) (*HarnessReview,
 	return review, nil
 }
 
+// Whether a failed delivery gets its one repair: an attempt is left, and a check to judge it by. A later item may have
+// taken the check that a retry needs (§49.6), and work nobody can judge any more is not asked for.
+func (self *harnessDeliveryReviewer) mayRetry() bool {
+	checked := self.budget != nil && 2 <= self.budget.checks
+	return !self.retried && !checked && self.agent.amplifier.attempts < self.agent.harness.settings.CheckAttemptCount
+}
+
 // At most one repair after a valid delivery failure. Declining, dismissing
 // or exhausting the attempt limit cannot consume another attempt.
 func (self *harnessDeliveryReviewer) retry(ctx context.Context, review *HarnessReview, messages *[]*HarnessPiMessage) (bool, *harnessRunEnd) {
 	agent := self.agent
 	guard := &agent.amplifier
-	if self.retried || guard.attempts >= agent.harness.settings.CheckAttemptCount {
+	if !self.mayRetry() {
 		return false, &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: "Didn't pass review"}
 	}
 	self.retried = true

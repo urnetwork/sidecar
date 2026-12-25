@@ -381,7 +381,7 @@ func (self *evsQueue) failed(ctx context.Context, record *evsQueueRecord, err er
 	}
 	if _, offline := EvsHolderOfflineOf(err); offline || ctx.Err() != nil || errors.Is(err, ErrConfigStartUnread) ||
 		errors.Is(err, errEvsQueueStoreChanged) || errors.Is(err, errEvsQueueFirst) {
-		if offline && evsQueueFileUnapplied(record, err) {
+		if evsQueueFileUnapplied(record, err) {
 			return errors.Join(err, self.keep(record))
 		}
 		return err

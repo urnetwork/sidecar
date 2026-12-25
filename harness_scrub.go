@@ -58,7 +58,7 @@ func harnessRunOf(ctx context.Context) *HarnessRun {
 	return call.Run()
 }
 
-// checkedText for a command of the enclave's own container, whose run its host does not know.
+// A tool's text from a command of the enclave's own container, checked as a run's own is: its host does not know the run.
 func (self *Harness) checkedText(text string) string {
 	return self.liveCheck.RedactText(text, &RedactWhere{Place: harnessScrubPlaceToolResult}, nil, nil)
 }

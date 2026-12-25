@@ -529,7 +529,7 @@ func (self *EvsRepo) postPushBody(
 		if unsettled {
 			return nil, &evsUnsettledPushError{cause: err}
 		}
-		if queued && errors.Is(err, ErrEvsHolderOffline) {
+		if queued && (errors.Is(err, ErrEvsHolderOffline) || errors.Is(err, errEvsQueueFirst) || errors.Is(err, errEvsQueueStoreChanged)) {
 			return nil, &evsUnsentPushError{cause: err}
 		}
 		return nil, err
@@ -541,6 +541,10 @@ func (self *EvsRepo) postPushBody(
 func evsPushMayHaveCommitted(err error) bool {
 	if refusal, ok := EvsErrorOf(err); ok {
 		return refusal.OutcomeUnknown || (refusal.Status >= http.StatusInternalServerError && !refusal.RefusesNothing())
+	}
+	if offline, away := EvsHolderOfflineOf(err); away && !errors.Is(err, errEvsQueueFirst) {
+		// a revocation that goes first may be what the holder left unanswered, and this push was not sent then
+		return offline.Unanswered
 	}
 	// These failures are returned before a write can reach the holder.
 	return !(errors.Is(err, errEvsNoServiceToken) || errors.Is(err, ErrEvsUnauthorized) ||

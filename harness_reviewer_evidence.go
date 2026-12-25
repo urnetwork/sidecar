@@ -14,7 +14,6 @@ package sidecar
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -282,9 +281,9 @@ func (self *harnessAgent) pinReviewCheckout(ctx context.Context, before *harness
 	}
 	if self.delivery.laterActive != 0 {
 		// the prompt's delivery is behind it, so the item is reviewed as it is kept (reviewLater)
-		reviewer.judged = true
+		reviewer.judged, reviewer.request = true, self.delivery.asked
 		if before != nil {
-			reviewer.checkout, reviewer.request = before.checkout, before.asked()
+			reviewer.checkout = before.checkout
 			reviewer.earlierChecks, reviewer.earlierCost = before.spent()
 		}
 		if checkout := self.delivery.checkout; checkout != nil && reviewer.checkout == nil {
@@ -304,23 +303,35 @@ func (self *harnessAgent) pinReviewCheckout(ctx context.Context, before *harness
 	}
 }
 
-// Starts the reviewer of a wake's turns, before being the reviewer of the turns ahead of them. Where the run has made a
-// delivery, an item that lands in them changes that one, so it is reviewed on its own, against what the person asked:
-// the turns' own answer is to the wake.
-func (self *harnessAgent) followDelivery(before *harnessDeliveryReviewer) {
-	reviewer := self.reviewer
-	if reviewer == nil || self.template != nil {
+// Starts the turns of a wake, a queued follow-up or the end check, which go on with a run that answered before. They end
+// in a delivery of their own, which shows only what they wrote. Where the run has a first pass, an item that lands in them
+// changes that one, so it is reviewed on its own, against what the person asked: the turns' own answer is to what started
+// them. It comes before the turns' first message, which starts their own list of files.
+func (self *harnessAgent) followDelivery() {
+	if self.template != nil {
 		return
 	}
-	reviewer.judged, reviewer.follows = false, self.delivery.checkpoint != ""
-	if reviewer != before && before != nil && reviewer.follows {
-		reviewer.request = before.asked()
+	d := &self.delivery
+	if d.checkpoint == "" {
+		if d.earlier == nil {
+			d.earlier = map[string]bool{}
+		}
+		maps.Copy(d.earlier, self.amplifier.files)
+	}
+	if reviewer := self.reviewer; reviewer != nil {
+		reviewer.judged, reviewer.follows, reviewer.request = false, d.checkpoint != "", d.asked
 	}
 }
 
-// What the person asked, whose words the task holds but for a later item's or a wake's turns.
-func (self *harnessDeliveryReviewer) asked() string {
-	return cmp.Or(self.request, self.task.Task.Request)
+// Takes in what starts a prompt: a new request stands alone, a follow-up queued while the run worked adds to it, and a
+// wake asks for nothing. The words of a wake stand where the run has none of a person's or a program's.
+func (self *harnessAgent) noteAsked(text string, followUp bool) {
+	d := &self.delivery
+	if followUp && d.asked != "" {
+		d.asked += "\n\n" + text
+	} else if d.asked == "" {
+		d.asked = text
+	}
 }
 
 // Back from a later item's copy to the prompt's own files, where the work to check is the delivery again: the person's
