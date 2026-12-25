@@ -22,9 +22,8 @@
 //	          verified as one from the vault is. The approval then spends as any other: the grant component finds its
 //	          grant_id in the log and files nothing (aclGrantEffect.Run)
 //
-// A denial, a cancel and a decision on an action that carries no grant activate nothing, so they still reach a
-// deposit-only requester only by the ApprovalDelivery delta, which is not built (plan-RECORD-deposit-only-decisions):
-// its request waits until it expires, the closed direction. Nothing here creates, derives or unwraps a key. Safe for
+// A denial, a cancel and a decision on an action that carries no grant activate nothing: the approver's device seals them
+// to such a requester (record_approval_deliver.go). Nothing here creates, derives or unwraps a key. Safe for
 // concurrent use.
 
 package sidecar

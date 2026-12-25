@@ -122,5 +122,6 @@ func (self *MemberReplica) installRecovery(group *GkmGroupClient) {
 func (self *SidecarConfigFollower) attachRecord(record *SidecarRecord) (func(), error) {
 	record.SetVaultFiler(self.sidecar.fileMemberVault)
 	record.watchGrantActivations(self.sidecar)
+	record.watchApprovalDeliveries(self.sidecar)
 	return self.sidecar.AddComponent(NewRecordComponent(record))
 }
