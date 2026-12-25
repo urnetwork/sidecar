@@ -404,6 +404,17 @@ ur admin members [list] [--after=<member_id>] [--device]
   and each page takes its own consent in the browser. `ur acl push` reads pages the same way while a member its policy
   names is on none read yet, at most `AclMemberPageCount` (8), and sends no email of the policy's in any of them.
 
+## ur acl show (§8.8's Saving)
+
+```text
+ur acl show                             the network's access policy, to edit and save with ur acl push
+```
+
+- The document alone on stdout, so `ur acl show > policy.hujson` is a file to change; on stderr, that it is the policy
+  saved, with its config version, or that the network has none yet and this says what holds without one.
+- With none, the document is one `ur acl push` takes as it is on the network's plan. Where the plan could not be read it
+  is the one every plan takes, and stderr says so.
+
 ## ur support (DESIGN-COMPUTE §28.4)
 
 URnetwork's support conversation, the one the app's support tab shows, and the support log. The commands take FB's

@@ -137,6 +137,8 @@ type Sidecar struct {
 	forwardingSetup atomic.Value
 	// Told when a VPN component may lack something of this role's (AddForwardingCallback).
 	forwardingCallbacks CallbackList[func()]
+	// How often they were told, which a paired app that missed one compares (daemon_bridge_community.go).
+	forwardingChangeCount atomic.Uint64
 	// The network's config follower, which a host starts (sidecar_config_follower.go). Held as any, as search is: the
 	// forwarding-only leg builds none.
 	configFollower atomic.Value
