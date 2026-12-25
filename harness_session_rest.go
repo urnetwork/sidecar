@@ -258,7 +258,7 @@ func (self *harnessAgent) fatalEnd(ctx context.Context, err error) *harnessRunEn
 	if ctx.Err() != nil && !errors.Is(err, ErrSessionMoved) && !errors.Is(err, ErrSessionClaimHeld) {
 		return self.aborted()
 	}
-	end := &harnessRunEnd{stopReason: harnessSessionStop(err), errorMessage: err.Error()}
+	end := &harnessRunEnd{stopReason: harnessSessionStop(err), errorMessage: err.Error(), cause: err}
 	var moved *SessionMovedError
 	var held *SessionClaimHeldError
 	switch {

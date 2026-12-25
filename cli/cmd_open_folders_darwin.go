@@ -2,9 +2,9 @@
 
 package cli
 
-import "github.com/urnetwork/sidecar"
+import "github.com/urnetwork/sidecar/macfolders"
 
 // Register the file-level stream only on a desktop macOS build.
 func init() {
-	urFileFolderNative = sidecar.MacFolderEvents
+	urFileFolderNative = macfolders.Events
 }

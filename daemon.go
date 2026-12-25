@@ -158,6 +158,8 @@ type Daemon struct {
 	personUnlock PersonUnlock
 	// its prompts, one at a time for every method that asks; made on first use
 	unlockDesk *PersonUnlockDesk
+	// the last unlock for each network's first set-up (daemon_network_start.go)
+	networkIdStartUnlocks map[Id]*daemonStartUnlock
 }
 
 // Takes the instance's lock and listens on its socket or pipe. ErrDaemonRunning when another daemon holds the lock.

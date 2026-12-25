@@ -80,10 +80,11 @@ const (
 // A link to another device of the person. Every other purpose is a saved login's.
 const purposeDeviceLink = "device_link"
 
-// The first pass over all of ur's keys on this computer, and a recovery code of a network.
+// The first pass over all of ur's keys on this computer, a recovery code of a network, and a network's first set-up.
 const (
 	purposeFirstPass    = "first_pass"
 	purposeRecoveryCode = "recovery_code"
+	purposeNetworkStart = "network_start"
 )
 
 // The purposes, each with its action in network.ur.unlock.policy, whose message has the words.
@@ -105,6 +106,7 @@ var actions = map[string]string{
 
 	purposeFirstPass:    "network.ur.unlock.first-pass",
 	purposeRecoveryCode: "network.ur.unlock.recovery-code",
+	purposeNetworkStart: "network.ur.unlock.network-start",
 }
 
 // The purposes that are a request's.
@@ -160,7 +162,7 @@ func (self *unlocker) Ask(purpose string, name string, detail string, caller dbu
 			return answerFailed, nil
 		}
 		details = map[string]string{}
-	case purposeRecoveryCode:
+	case purposeRecoveryCode, purposeNetworkStart:
 		if !says(name) || detail != "" {
 			return answerFailed, nil
 		}

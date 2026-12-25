@@ -112,7 +112,13 @@ func TestARecoveryCodesPromptNamesTheNetwork(t *testing.T) {
 	if want := `make a recovery code for the network "acme? now", in the place of any older one. Whoever has the code can sign a device in as you`; prompt.Words() != want || !prompt.whole() {
 		t.Errorf("%q, whole %t", prompt.Words(), prompt.whole())
 	}
-	if (&PersonUnlockPrompt{Purpose: PersonUnlockRecoveryCode, Network: " \n"}).whole() {
-		t.Error("a prompt that names no network is one to answer")
+	start := &PersonUnlockPrompt{Purpose: PersonUnlockNetworkStart, Network: "acme\" now"}
+	if want := `set up Burner, Bot and Storage for the network "acme? now" on this computer, as its first device`; start.Words() != want || !start.whole() {
+		t.Errorf("%q, whole %t", start.Words(), start.whole())
+	}
+	for _, purpose := range []PersonUnlockPurpose{PersonUnlockRecoveryCode, PersonUnlockNetworkStart} {
+		if (&PersonUnlockPrompt{Purpose: purpose, Network: " \n"}).whole() {
+			t.Errorf("a prompt for %s that names no network is one to answer", purpose)
+		}
 	}
 }

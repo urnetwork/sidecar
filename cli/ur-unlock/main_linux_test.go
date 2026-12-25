@@ -227,8 +227,8 @@ func TestRequestNamesTheActAndWhoAsks(t *testing.T) {
 	}
 }
 
-// The two askings about ur's keys: the first pass takes no words of the asker's at all, and a recovery code only the
-// network's name.
+// The askings about ur's keys: the first pass takes no words of the asker's at all, and a recovery code and a network's
+// first set-up only the network's name.
 func TestTheKeysAskingsTakeNoMoreThanTheyShow(t *testing.T) {
 	for _, c := range []struct {
 		purpose, name, detail, answer string
@@ -241,6 +241,9 @@ func TestTheKeysAskingsTakeNoMoreThanTheyShow(t *testing.T) {
 		{purpose: "recovery_code", answer: answerFailed},
 		{purpose: "recovery_code", name: " \t", answer: answerFailed},
 		{purpose: "recovery_code", name: "acme", detail: "ada", answer: answerFailed},
+		{purpose: "network_start", name: `acme" now`, answer: answerYes, details: map[string]string{"network": `"acme? now"`}},
+		{purpose: "network_start", answer: answerFailed},
+		{purpose: "network_start", name: "acme", detail: "ada", answer: answerFailed},
 	} {
 		self, checks := newTestUnlocker(&polkitResult{IsChallenge: true}, &polkitResult{IsAuthorized: true})
 		answer, _ := self.Ask(c.purpose, c.name, c.detail, ":1.9")
@@ -267,7 +270,8 @@ func TestPackagedFilesNameTheProgram(t *testing.T) {
 		}
 	}
 	if strings.Count(policy, "<action ") != len(actions) || strings.Count(policy, ">auth_self<") != 3*len(actions) ||
-		strings.Count(policy, "$(login). ") != len(actions)-3-len(requestPurposes) || strings.Count(policy, "the network $(network), ") != 1 || strings.Count(policy, "$(device). ") != 1 ||
+		strings.Count(policy, "$(login). ") != 5 || strings.Count(policy, "$(device). ") != 1 ||
+		strings.Count(policy, " the network $(network)") != 2 ||
 		strings.Count(policy, " $(act), $(asker) (request $(code)). ") != len(requestPurposes) ||
 		strings.Count(policy, " Your key approves this, and it lasts until you take it back in the app. ") != 2 ||
 		strings.Count(policy, " Your key approves this: your network takes no approval by this computer's unlock alone. ") != 2 ||

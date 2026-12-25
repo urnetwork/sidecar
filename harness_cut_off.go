@@ -1,0 +1,74 @@
+//go:build !ios_extension && !sidecar_http
+
+// A prompt that ended with its process (owner decision 1260): the app was quit, the system ended it, or the computer
+// lost power. No app asks before it closes; at the next start the session says that it stopped, and the person has it
+// go on with a message of their own. Nothing goes on by itself, since what the prompt did may have had its effect.
+//
+// The mark is in the run's registry record while a prompt runs, or waits paused for the app to come back. A prompt that
+// ended or that the person stopped takes it away. The end of the process leaves it, and the reopen reads it.
+
+package sidecar
+
+import (
+	"fmt"
+)
+
+// The production registry keeps whether a run's prompt is under way.
+type harnessWorkingStore interface {
+	// The rest of the run's record stays as it stands.
+	workingUpdate(runId Id, working bool) error
+}
+
+// See harnessWorkingStore.
+func (self *harnessStoreOpenRuns) workingUpdate(runId Id, working bool) error {
+	store, err := self.store()
+	if err != nil {
+		return err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	run, err := readHarnessOpenRun(store, harnessOpenRunName(runId))
+	if err != nil {
+		return err
+	}
+	if run.RunId != runId {
+		return fmt.Errorf("%w: the working run changed", ErrHarnessRunInvalid)
+	}
+	if run.Working == working {
+		return nil
+	}
+	run.Working = working
+	_, err = self.putWithLock(store, run)
+	return err
+}
+
+// Whether the prompt that is ending leaves work behind: it waits paused, or the process ends under it. One that came to
+// its end or that the person stopped leaves none, and as nothing closes, neither does one that failed.
+func (self *harnessAgent) leavesWork() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.paused != nil || self.closed && !self.stopping && self.lastStopReason != HarnessStopEnded
+}
+
+// Records whether agent's prompt is under way, as it starts and as it ends. A record that does not write is logged: the
+// run goes on, and a cut would then go unsaid.
+func (self *Harness) openRunWorking(agent *harnessAgent, working bool) {
+	store, ok := self.openRuns.(harnessWorkingStore)
+	if !ok || agent.run == nil || agent.spec == nil || agent.spec.attemptDir != "" {
+		return
+	}
+	if err := store.workingUpdate(agent.run.Id(), working); err != nil {
+		self.log.Warningf("[harness]an open run's work was not recorded: %v", err)
+	}
+}
+
+// Whether the last prompt of an agent ended with the process that ran it, and no other has run since.
+func HarnessAgentCutOff(agent HarnessAgent) bool {
+	held, ok := agent.(*harnessAgent)
+	if !ok {
+		return false
+	}
+	held.stateLock.Lock()
+	defer held.stateLock.Unlock()
+	return held.cutOff && !held.running
+}

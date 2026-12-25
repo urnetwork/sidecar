@@ -23,15 +23,21 @@ import (
 func newTestDefaultPolicyGateWorld(t *testing.T) *testListenGateWorld {
 	t.Helper()
 	world := newTestListenGateWorld(t)
-	policy := newAclCompileWorld("default policy")
-	policy.authFeatures = AuthFeatureMailRules
-	implicit := policy.compile(t)
-	world.net.withAclRows(func(rows *protocol.AclRows) {
-		rows.Rules, rows.Requests, rows.EvidenceDefault = implicit.GetRules(), implicit.GetRequests(), implicit.GetEvidenceDefault()
-	})
-	world.install()
+	world.useDefaultPolicy()
 	world.member, world.laptop = world.net.ownerMemberId, world.net.owner
 	return world
+}
+
+// The rows of a network that saved no policy and has mail's rules, installed.
+func (self *testListenGateWorld) useDefaultPolicy() {
+	self.t.Helper()
+	policy := newAclCompileWorld("default policy")
+	policy.authFeatures = AuthFeatureMailRules
+	implicit := policy.compile(self.t)
+	self.net.withAclRows(func(rows *protocol.AclRows) {
+		rows.Rules, rows.Requests, rows.EvidenceDefault = implicit.GetRules(), implicit.GetRequests(), implicit.GetEvidenceDefault()
+	})
+	self.install()
 }
 
 // The owner's no to request, read by the requester's inbox.
@@ -43,6 +49,7 @@ func (self *testListenGateWorld) deny(request *StoredApprovalRequest) {
 		RequestSha256:      requestSha256[:],
 		PayloadSha256:      payloadSha256[:],
 		Decision:           uint32(protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY),
+		NotAfterMillis:     request.Request.GetNotAfterMillis(),
 		ApproverMemberId:   self.member.Bytes(),
 		Channel:            uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE),
 		RequesterSidecarId: request.Request.GetRequesterSidecarId(),
@@ -76,6 +83,57 @@ func (self *testListenGateWorld) receiverListen(listener MailReceiverListener) f
 		}
 		self.t.Cleanup(func() { registered.Close() })
 		return listener, nil
+	}
+}
+
+// A person whose one computer receives their mail says yes there, by its unlock, and once: the log takes the grant and
+// it has no end (owner decisions 1151 and 1152).
+func TestMailReceiverListenIsApprovedByItsOwnUnlock(t *testing.T) {
+	fileWorld := newTestBridgeFileWorld(t, true)
+	fileWorld.net.log.settings.AclSpendCheck = NewSpendCheck(nil)
+	world := newTestListenGateWorldOf(t, fileWorld, DefaultSidecarSocketSettings())
+	world.useDefaultPolicy()
+	settings := &SocketListenSettings{
+		Protocol: socketListenSmtpProtocol, MaxStreams: DefaultMailReceiverSettings().MaxStreams, ExpiresAt: AclGrantNoEnd(world.clock.Now()),
+	}
+	_, err := world.listen(aclMailReceiverName, settings)
+	request := world.pendingRequest(err)
+	requestSha256, payloadSha256 := request.Sha256(), request.Action.PayloadSha256()
+	body, err := proto.Marshal(&protocol.ApprovalDecision{
+		ApprovalId:         request.Request.GetApprovalId(),
+		RequestSha256:      requestSha256[:],
+		PayloadSha256:      payloadSha256[:],
+		Decision:           uint32(protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE),
+		Uses:               1,
+		NotAfterMillis:     request.Request.GetNotAfterMillis(),
+		ApproverMemberId:   world.net.ownerMemberId.Bytes(),
+		Channel:            uint32(ApprovalChannelUnlock),
+		RequesterSidecarId: request.Request.GetRequesterSidecarId(),
+		AuthPin:            world.net.log.State().Pin(),
+		Version:            approvalDecisionVersionUnlock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed, err := world.sidecar.Sign(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, body, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := proto.Marshal(signed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.approvals.putDecision(request.ApprovalId(), stored)
+	if err := world.inbox.Poll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := world.listen(aclMailReceiverName, settings)
+	if err != nil {
+		t.Fatalf("the listen after the unlock's yes: %v", err)
+	}
+	defer listener.Close()
+	if !world.mayListen(aclMailReceiverName, world.clock.Now().Add(10*365*24*time.Hour)) {
+		t.Error("the permission ends by itself")
 	}
 }
 
@@ -175,9 +233,11 @@ func TestMailReachesAReceiverUnderTheDefaultPolicy(t *testing.T) {
 	if _, err := world.receivers.handshake(world.receivers.edgeNetworkId); err != nil {
 		t.Fatalf("a sender's TLS: %v", err)
 	}
-	<-world.receivers.streams
 	if status := world.pass(); !status.Listening || !status.Serving || status.ApprovalId != nil || status.Refused || !status.GrantEndTime.IsZero() {
 		t.Fatalf("the approved receiver: %+v", status)
+	}
+	if !world.gate.mayListen(aclMailReceiverName, world.gate.clock.Now().Add(10*365*24*time.Hour)) {
+		t.Error("the permission ends by itself")
 	}
 }
 

@@ -18,11 +18,14 @@ import (
 	"github.com/urnetwork/sidecar/bench"
 )
 
+// ModelView.Pays for a person's own key.
+const paysKey = "key"
+
 // What a program's tuning is built on.
 type ServiceArgs struct {
 	// A folder of the program's own, made when the first tuning asks for it.
-	StateDirectory   string
-	Version, Channel string
+	StateDirectory string
+	Version        string
 	// How long tune.status waits for a change.
 	WatchWait time.Duration
 }
@@ -129,7 +132,7 @@ func (self *Service) tuner(target *sidecar.Sidecar) (*Tuner, error) {
 		return nil, errors.New("tuning needs an enrolled computer")
 	}
 	tuner, err := NewTuner(&TunerArgs{Models: target, Store: target.LocalStore(), Folder: filepath.Join(self.args.StateDirectory, "tuning", networkId.String()),
-		Tasks: tasks, Version: self.args.Version, Channel: self.args.Channel, Slot: &self.slot})
+		Tasks: tasks, Version: self.args.Version, Slot: &self.slot})
 	if err != nil {
 		return nil, err
 	}
@@ -268,7 +271,7 @@ func modelView(entry *sidecar.InferCatalogEntry) *ModelView {
 	case sidecar.InferCatalogKindTee, sidecar.InferCatalogKindDirect:
 		view.Pays = "balance"
 	default:
-		view.Pays = "key"
+		view.Pays = paysKey
 	}
 	switch {
 	case view.Why != "":
@@ -277,7 +280,7 @@ func modelView(entry *sidecar.InferCatalogEntry) *ModelView {
 		view.WhyId, view.Why = WhyProgram, "it runs in its own program, which our settings don't reach"
 	case !entry.Tools:
 		view.WhyId, view.Why = WhyTools, "it calls no tools"
-	case subject.Charged() && (subject.Price == nil || subject.Price.Input <= 0 && subject.Price.Output <= 0):
+	case !subject.priceKnown():
 		view.WhyId, view.Why = WhyPrice, "its price isn't known"
 	}
 	return view
