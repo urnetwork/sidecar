@@ -539,7 +539,7 @@ func TestProgramImportRoomsSetup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if data, root, host, err := guest.PublicArchive(world.ctx, "code.example/sketch", "c0ffee", 1<<20); err != nil || root != "root" || host != "code.example" || string(data) != "archive of code.example/sketch at c0ffee" {
+	if data, root, host, err := guest.PublicArchive(world.ctx, "code.example/sketch", "c0ffee", 1024*1024); err != nil || root != "root" || host != "code.example" || string(data) != "archive of code.example/sketch at c0ffee" {
 		t.Fatal(string(data), root, host, err)
 	}
 	usage, err := world.setup(guest)
@@ -592,7 +592,7 @@ func TestProgramImportRoomsSetup(t *testing.T) {
 	if again, err := world.rooms.importObservation(world.ctx, world.target, "2026-12"); err != nil || again.revision != seen.revision {
 		t.Fatal("an unchanged import changed its revision", err)
 	}
-	archive, err := world.rooms.importArchive(world.ctx, world.target, NewId(), snapshot, 1<<20)
+	archive, err := world.rooms.importArchive(world.ctx, world.target, NewId(), snapshot, 1024*1024)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -835,7 +835,7 @@ func TestProgramImportRoomsStrangers(t *testing.T) {
 			t.Fatal(err)
 		}
 		// a refusal reaches a caller that is still sending
-		if err := world.rooms.call(world.ctx, target, programImportOpSetup, struct{}{}, bytes.NewReader(make([]byte, 1<<20)), nil, 0, nil); !errors.Is(err, ErrProgramImportChanged) {
+		if err := world.rooms.call(world.ctx, target, programImportOpSetup, struct{}{}, bytes.NewReader(make([]byte, 1024*1024)), nil, 0, nil); !errors.Is(err, ErrProgramImportChanged) {
 			t.Fatal("with a body", err)
 		}
 	}
@@ -971,11 +971,7 @@ func TestProgramImportRoomsRuntime(t *testing.T) {
 	if err := check(world.ctx); err == nil {
 		t.Fatal("a turn started with its owner away")
 	}
-	for deadline := time.Now().Add(10 * time.Second); member.ProgramImportWrites().host != nil; {
-		if time.Now().After(deadline) {
-			t.Fatal("the scope is still bound")
-		}
-	}
+	awaitTestState(t, "the scope's release", func() bool { return member.ProgramImportWrites().host == nil })
 }
 
 // The reserved scope refuses until the room is known, is none for an ordinary room, and only the newest link holds it.

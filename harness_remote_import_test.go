@@ -2,6 +2,8 @@
 
 package sidecar
 
+// An import's name in a view of its enclave from another device (harness_remote_import.go).
+
 import (
 	"encoding/json"
 	"testing"

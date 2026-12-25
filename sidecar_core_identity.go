@@ -91,6 +91,12 @@ func (self *Sidecar) reconcileOpen() {
 	restored := self.instance.networkRestored(networkId)
 	if runGeneration && self.runningGeneration() == nil && self.enrollLock.TryLock() {
 		bound, err := self.resumeBinding(self.ctx, networkId, false, sidecarBindingSource{operation: bindingRecovery}, nil)
+		unfinished := err != nil && !errors.Is(err, ErrSidecarStoreFailed) && !errors.Is(err, ErrSidecarKeystoreLost) &&
+			!errors.Is(err, ErrSidecarStoreLocked) && !restored && !(sidecarBearerRefused(err) && self.committedBindingStands(self.ctx, secrets))
+		if unfinished {
+			// under enrollLock still, so a logout that holds the identity again for its sign-out does not lose it here
+			self.setIdentity(nil, nil)
+		}
 		self.enrollLock.Unlock()
 		if bound != nil {
 			// finishBinding woke the loop after installing every local record.
@@ -100,9 +106,8 @@ func (self *Sidecar) reconcileOpen() {
 			self.lockFailedKeychain(err)
 			return
 		}
-		if err != nil && !errors.Is(err, ErrSidecarKeystoreLost) && !errors.Is(err, ErrSidecarStoreLocked) && !restored {
+		if unfinished {
 			self.log.Warningf("[identity]the pending binding did not finish: %s", err)
-			self.setIdentity(nil, nil)
 			self.leaveForUnenrolled("")
 			return
 		}

@@ -72,6 +72,9 @@ type HumanInputRequest struct {
 	// The names this call asks for that the person has already saved, which a typed value cannot be saved over
 	// (CanSave). For the dialog's choices alone and unsigned, as AgentName is; the broker refuses that Save itself.
 	SavedNames []string `json:"-"`
+	// The person's presence did not verify on their last try: nothing was sent, and the dialog says so as it asks again.
+	// For the dialog alone and unsigned, as AgentName is.
+	Unverified bool `json:"-"`
 }
 
 // Whether the dialog may offer "Save to my vault" for a field: never for a code or a saved reference, nor for a value
@@ -373,6 +376,9 @@ func (self *HumanInput) askAfresh(ctx context.Context, request *HumanInputReques
 			continue
 		}
 		saved, err := vault.Binding(ctx, field.Label)
+		if errors.Is(err, ErrHumanInputSavedTwice) {
+			return nil, ErrHumanInputSavedTwice
+		}
 		if err != nil || saved == nil {
 			return nil, ErrHumanInputUnavailable
 		}
@@ -409,7 +415,8 @@ func (self *HumanInput) noteSavedNames(ctx context.Context, request *HumanInputR
 		if !request.CanSave(field) {
 			continue
 		}
-		if saved, err := vault.Binding(ctx, field.Label); err == nil && saved != nil {
+		saved, err := vault.Binding(ctx, field.Label)
+		if (err == nil && saved != nil) || errors.Is(err, ErrHumanInputSavedTwice) {
 			request.SavedNames = append(request.SavedNames, field.Label)
 		}
 	}

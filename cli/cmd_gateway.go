@@ -255,6 +255,10 @@ func urGatewayGrantLines(reply *sidecar.GatewayGrantsReply) []string {
 		lines = append(lines, fmt.Sprintf("  models:   %s", models))
 		lines = append(lines, fmt.Sprintf("  budget:   %s, %s; expires %s", urGatewayBudgetText(grant.DayNanoUsd, "day"),
 			urGatewayBudgetText(grant.MonthNanoUsd, "month"), expires))
+		for _, raise := range grant.Raises {
+			lines = append(lines, fmt.Sprintf("  raised:   to %s a %s until %s", sidecar.ComputeMoneyText(raise.AmountNanoUsd), raise.Period,
+				time.UnixMilli(raise.UntilMillis).UTC().Format(time.RFC3339)))
+		}
 		for _, raise := range grant.PendingRaises {
 			lines = append(lines, fmt.Sprintf("  raise:    to %s a %s waits on approval %s: run ur approve %s on an approval-capable device",
 				sidecar.ComputeMoneyText(raise.AmountNanoUsd), raise.Period, raise.ApprovalId, raise.ApprovalId))

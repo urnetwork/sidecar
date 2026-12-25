@@ -93,9 +93,9 @@ func recordIsTeamLog(auth RecordAuthView, logId Id) bool {
 // Whether the sidecar keeps a stream of its own in a team log: it files its entries there rather than depositing them,
 // takes in the others' deposits and runs the log's expiry. That is each device that writes the log, but in the Team
 // record an Owner's or Admin's that writes it by its role alone (§8.8's team_record row) deposits, as a member's does,
-// while a device a row lets write stands: the record's creator, mostly. Once none does, each keeps the log, so its
-// deposits go on being taken in and its entries go on expiring after the creator's device is gone. Readers judge an
-// entry by Writes, which holds either way.
+// while a device that a row has administer it stands: the record's creator, mostly. Once none does, each keeps the log,
+// so its deposits go on being taken in and its entries go on expiring after the creator's device is gone. Readers judge
+// an entry by Writes, which holds either way.
 func recordKeepsStream(auth RecordAuthView, sidecarId Id, logId Id) bool {
 	if view, ok := auth.(interface {
 		WritesByRole(repoId Id, sidecarId Id) bool
@@ -103,6 +103,17 @@ func recordKeepsStream(auth RecordAuthView, sidecarId Id, logId Id) bool {
 		return false
 	}
 	return auth.Writes(logId, sidecarId)
+}
+
+// Whether the log's access log names the sidecar as an admin, for a view that tells: one that does not has no admins
+// but those.
+func recordAdminsByRow(auth RecordAuthView, sidecarId Id, logId Id) bool {
+	if view, ok := auth.(interface {
+		AdminsByRow(repoId Id, sidecarId Id) bool
+	}); ok {
+		return view.AdminsByRow(logId, sidecarId)
+	}
+	return auth.Admins(logId, sidecarId)
 }
 
 // Whether logId is one of the network's other ledgers, a `record` repo (RECORD.md section 6.5).

@@ -107,7 +107,9 @@ type testBridgeFileApi struct {
 	net       *testConfigNet
 	answers   []string
 	// every post's Signed, in order
-	posts      [][]byte
+	posts [][]byte
+	// what another device files as the next post is on its way, once; nil for nothing
+	beforePost func()
 	authClient func(wire *sidecarAuthClientWire) (int, any)
 }
 
@@ -136,17 +138,22 @@ func (self *testBridgeFileApi) RoundTrip(request *http.Request) (*http.Response,
 	if err := json.Unmarshal(body, wire); err != nil {
 		return nil, err
 	}
-	answer := func() string {
+	answer, beforePost := func() (string, func()) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.posts = append(self.posts, bytes.Clone(wire.Signed))
+		beforePost := self.beforePost
+		self.beforePost = nil
 		if len(self.answers) == 0 {
-			return "ok"
+			return "ok", beforePost
 		}
 		answer := self.answers[0]
 		self.answers = self.answers[1:]
-		return answer
+		return answer, beforePost
 	}()
+	if beforePost != nil {
+		beforePost()
+	}
 	switch answer {
 	case "dropped":
 		return nil, errors.New("the post was lost")
@@ -815,7 +822,7 @@ func TestBridgeFilerRefusesWhatIsNotItsOwn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := world.filer.claimAddress(ctx, world.mcp(), view, world.laptop.sidecarId, testBridgeIpv4(100, 80, 3, 7)); !errors.Is(err, ErrBridgeFileRefused) {
+	if _, err := world.filer.claimAddress(ctx, world.mcp(), view, world.laptop.sidecarId, testBridgeIpv4(100, 80, 3, 7), 0); !errors.Is(err, ErrBridgeFileRefused) {
 		t.Errorf("an address for another sidecar_id: %v", err)
 	}
 	for _, act := range []SidecarActOrigin{SidecarActMcp, SidecarActHook} {
@@ -833,7 +840,7 @@ func TestBridgeFilerRefusesWhatIsNotItsOwn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := world.filer.claimAddress(ctx, world.mcp(), view, world.hostId, testBridgeIpv4(100, 80, 3, 9)); !errors.Is(err, ErrBridgeFileRefused) {
+	if _, err := world.filer.claimAddress(ctx, world.mcp(), view, world.hostId, testBridgeIpv4(100, 80, 3, 9), 0); !errors.Is(err, ErrBridgeFileRefused) {
 		t.Errorf("a second address through the map's path: %v", err)
 	}
 

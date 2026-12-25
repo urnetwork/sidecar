@@ -10,7 +10,7 @@ import (
 )
 
 func TestMcpExactAgentConfigToolsKeepApprovalScope(t *testing.T) {
-	checkMcpAgentConfigTools(t, "apps/example/GEMINI.md", "apps/example/.github/copilot-instructions.md")
+	checkMcpAgentConfigTools(t, "apps/example/GEMINI.md", "apps/example/.github/copilot-instructions.md", "apps/example/claude.md")
 }
 
 func TestMcpAgentConfigDirectoryToolsKeepApprovalScope(t *testing.T) {

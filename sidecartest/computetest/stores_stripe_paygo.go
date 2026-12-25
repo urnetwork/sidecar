@@ -10,7 +10,9 @@
 //	              usage not yet invoiced reaches the threshold (subscription_threshold), and one at each period's end
 //	              (subscription_cycle, Renew) with the rest and, for a Team, its base and seats; each charged to the
 //	              account's card, paid or failed; Retry pays a failed one, and Uncollectible and Void end it. After
-//	              KeepDrafts each waits as a draft, as Stripe keeps one for about an hour, until Finalize charges it
+//	              KeepDrafts each waits as a draft, as Stripe keeps one for about an hour, until Finalize charges it.
+//	              What the customer's balance owes them comes off the charge first (stores_stripe_balance.go), and a
+//	              subscription cancelled with invoice_now bills the usage no invoice has yet
 //
 // Two ways to use it. EnablePaygo serves every customer's setup from then on, the way a world runs: the account is
 // found by its customer (Paygo) once the product asked for it. OpenPaygo, CompletePaygo, InvoicePaygo and PaygoUsage are
@@ -140,7 +142,9 @@ type fakeStripePaygoInvoice struct {
 	nextEnd       time.Time
 	paymentIntent string
 	attemptCount  int
-	metadata      map[string]string
+	// what the customer's balance paid of it
+	credited int64
+	metadata map[string]string
 }
 
 // An invoice as a test reads it.
@@ -155,6 +159,8 @@ type FakeStripePaygoInvoice struct {
 	// What it bills, in cents: the blocks alone, and all of it.
 	BlocksAmount int64
 	Amount       int64
+	// What it asks of the card: all of it less what the customer's balance paid.
+	AmountDue int64
 	// The usage it bills was reported from UsageStart to before UsageEnd.
 	UsageStart time.Time
 	UsageEnd   time.Time
@@ -269,7 +275,7 @@ func (self *FakeStripePaygo) Invoices() []*FakeStripePaygoInvoice {
 	invoices := make([]*FakeStripePaygoInvoice, len(self.invoices))
 	for i, invoice := range self.invoices {
 		invoices[i] = &FakeStripePaygoInvoice{Id: invoice.id, Reason: invoice.reason, Status: invoice.status, Blocks: invoice.blocks,
-			Seats: invoice.seats, BlocksAmount: invoice.blocksAmount(), Amount: invoice.amount(), UsageStart: invoice.usageStart,
+			Seats: invoice.seats, BlocksAmount: invoice.blocksAmount(), Amount: invoice.amount(), AmountDue: invoice.due(), UsageStart: invoice.usageStart,
 			UsageEnd: invoice.usageEnd, AttemptCount: invoice.attemptCount}
 	}
 	return invoices
@@ -377,6 +383,19 @@ func (self *FakeStripePaygo) Uncollectible(invoiceId string) error {
 	return self.endInvoice(invoiceId, "uncollectible", "invoice.marked_uncollectible")
 }
 
+// Charges invoiceId's invoice, written off as uncollectible, to the account's card after all, as its payer may from
+// Stripe's own page: whether it is paid.
+func (self *FakeStripePaygo) PayWrittenOff(invoiceId string) (bool, error) {
+	self.stripe.stateLock.Lock()
+	defer self.stripe.stateLock.Unlock()
+	invoice, err := self.invoiceInWithLock(invoiceId, "uncollectible")
+	if err != nil {
+		return false, err
+	}
+	self.chargeWithLock(invoice)
+	return invoice.status == "paid", nil
+}
+
 // Voids invoiceId's open invoice, as support does.
 func (self *FakeStripePaygo) Void(invoiceId string) error {
 	return self.endInvoice(invoiceId, "void", "invoice.voided")
@@ -436,6 +455,18 @@ func (self *FakeStripePaygo) invoiceWithLock(reason string, start time.Time, end
 	return invoice
 }
 
+// The end of an invoice of every block reported: the second after the newest, since Stripe's times are whole seconds and
+// an end is past what it bills; a block may name a time after this clock's.
+func (self *FakeStripePaygo) usageEndWithLock() time.Time {
+	end := self.stripe.clock.Now()
+	for _, reported := range self.usage {
+		if end.Before(reported.time) {
+			end = reported.time
+		}
+	}
+	return end.Truncate(time.Second).Add(time.Second)
+}
+
 // Charges a new invoice at once, or leaves it a draft after KeepDrafts.
 func (self *FakeStripePaygo) billWithLock(invoice *fakeStripePaygoInvoice) {
 	if self.keepDrafts {
@@ -475,10 +506,11 @@ func (self *fakeStripePaygoInvoice) amount() int64 {
 // Charges invoice to the account's card: paid, or open with the failure's event and the subscription past due; an
 // invoice of nothing is paid with no charge.
 func (self *FakeStripePaygo) chargeWithLock(invoice *fakeStripePaygoInvoice) {
+	invoice.applyBalanceWithLock()
 	invoice.attemptCount += 1
 	paid := true
-	if 0 < invoice.amount() {
-		intent := &fakeStripePaymentIntent{id: self.stripe.newIdWithLock("pi"), created: self.stripe.clock.Now().Unix(), amount: invoice.amount(),
+	if 0 < invoice.due() {
+		intent := &fakeStripePaymentIntent{id: self.stripe.newIdWithLock("pi"), created: self.stripe.clock.Now().Unix(), amount: invoice.due(),
 			currency: "usd", captureMethod: "automatic", status: "requires_payment_method", customer: self.customer, offSession: true,
 			metadata: map[string]string{}}
 		self.stripe.paymentIntents = append(self.stripe.paymentIntents, intent)
@@ -527,10 +559,10 @@ func (self *fakeStripePaygoInvoice) renderWithLock(form url.Values) map[string]a
 	}
 	paid := int64(0)
 	if self.status == "paid" {
-		paid = self.amount()
+		paid = self.due()
 	}
 	rendered := map[string]any{"id": self.id, "object": "invoice", "created": self.created.Unix(), "customer": account.customer, "currency": "usd",
-		"status": self.status, "billing_reason": self.reason, "subtotal": self.amount(), "total": self.amount(), "amount_due": self.amount(),
+		"status": self.status, "billing_reason": self.reason, "subtotal": self.amount(), "total": self.amount(), "amount_due": self.due(),
 		"amount_paid": paid, "attempt_count": self.attemptCount, "livemode": false,
 		"lines": fakeStripeList(lines, "/v1/invoices/"+self.id+"/lines"),
 		"parent": map[string]any{"type": "subscription_details", "subscription_details": map[string]any{
@@ -605,6 +637,10 @@ func (self *FakeStripe) servePaygo(request *http.Request, form url.Values) (int,
 		if account := self.paygoSubscriptionWithLock(request.PathValue("id")); account != nil {
 			if account.status == "canceled" {
 				return fakeStripeInvalid("The subscription is canceled already.")
+			}
+			if form.Get("invoice_now") == "true" && account.invoicing && account.invoicedCount < len(account.usage) {
+				// the usage no invoice has yet, billed as the subscription ends
+				account.billWithLock(account.invoiceWithLock(fakeStripeBillingReasonCycle, account.periodStart, account.usageEndWithLock()))
 			}
 			account.status = "canceled"
 			rendered := account.renderSubscriptionWithLock()
@@ -699,16 +735,7 @@ func (self *FakeStripe) servePaygoUsageWithLock(request *http.Request, form url.
 		}
 		account.usage = append(account.usage, event)
 		if account.invoicing && 0 < account.threshold && account.threshold <= int64(len(account.usage)-account.invoicedCount) {
-			// to the second after the newest usage, since Stripe's times are whole seconds and an end is past what it bills;
-			// a block may name a time after this clock's
-			end := self.clock.Now()
-			for _, reported := range account.usage {
-				if end.Before(reported.time) {
-					end = reported.time
-				}
-			}
-			end = end.Truncate(time.Second).Add(time.Second)
-			account.billWithLock(account.invoiceWithLock(fakeStripeBillingReasonThreshold, account.periodStart, end))
+			account.billWithLock(account.invoiceWithLock(fakeStripeBillingReasonThreshold, account.periodStart, account.usageEndWithLock()))
 		}
 	}
 	return http.StatusOK, map[string]any{"identifier": reference, "event_name": eventName}

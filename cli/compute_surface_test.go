@@ -121,6 +121,7 @@ var urComputeCommandDesign = []urComputeCommandForm{
 	{form: "agents broadcast", owner: "SKILL-M11-08"},
 	{form: "agents inbox --thread", owner: "SKILL-M11-08"},
 	{form: "agents reply", owner: "SKILL-M11-08"},
+	{form: "agents revoke", owner: "SKILL-M11-08"},
 	// web search (§21.6), under a verb of its own (QD-1382), and web fetch (§22)
 	{form: "web-search --objective --mode --json", owner: "SRCH-M13-11"},
 	{form: "fetch --json", owner: "FETCH-M13-03"},

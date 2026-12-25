@@ -244,6 +244,12 @@ func (self *SafetyComponent) AutoOk(ctx context.Context, args *SafetyAutoArgs) *
 	return SafetyAutoOk(ctx, args, self.AutoSources())
 }
 
+// Why auto may no longer decide action for memberId in runId, nil where it may: read as the decision is signed
+// (safetyAutoStands).
+func (self *SafetyComponent) AutoStands(ctx context.Context, memberId Id, runId Id, action *protocol.CanonicalAction) error {
+	return safetyAutoStands(ctx, memberId, runId, action, self.AutoSources())
+}
+
 // The network's approvals switch at the Sidecar's verified config head.
 type sidecarSafetyPolicy struct {
 	sidecar *Sidecar

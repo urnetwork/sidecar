@@ -17,13 +17,15 @@ type ProgramImportRoomsSettings struct {
 	StepTimeout time.Duration
 	// The most the sealed files of an import come to on the wire.
 	ConfigurationMaxByteCount int64
+	// The most bytes this device's record of one import's enclave takes. A larger one is damaged.
+	RecordMaxByteCount int64
 }
 
 // The defaults: §43.7's snapshot, and a room that answers within its enclave's own start.
 func DefaultProgramImportRoomsSettings() *ProgramImportRoomsSettings {
 	return &ProgramImportRoomsSettings{
 		Wire: DefaultProgramImportWireSettings(), Layer: DefaultProgramImportLayerSettings(), ReachTimeout: 2 * time.Minute, RetryInterval: 2 * time.Second,
-		StepTimeout: 20 * time.Minute, ConfigurationMaxByteCount: 128 << 20,
+		StepTimeout: 20 * time.Minute, ConfigurationMaxByteCount: 128 * 1024 * 1024, RecordMaxByteCount: 1024 * 1024,
 	}
 }
 
@@ -58,7 +60,8 @@ type ProgramImportLayerSettings struct {
 
 // The design's 2 GiB, and bounds on what it unpacks to that a toolchain stays far below.
 func DefaultProgramImportLayerSettings() *ProgramImportLayerSettings {
-	return &ProgramImportLayerSettings{PackedMaxByteCount: 2 << 30, EntryMaxCount: 2_000_000, UnpackedMaxByteCount: 32 << 30, WindowMaxByteCount: 64 << 20}
+	return &ProgramImportLayerSettings{PackedMaxByteCount: 2 * 1024 * 1024 * 1024, EntryMaxCount: 2_000_000,
+		UnpackedMaxByteCount: 32 * 1024 * 1024 * 1024, WindowMaxByteCount: 64 * 1024 * 1024}
 }
 
 // The bounds of the kept setups.
@@ -72,5 +75,5 @@ type ProgramImportSetupSettings struct {
 
 // The defaults: readings, each a page's worth.
 func DefaultProgramImportSetupSettings() *ProgramImportSetupSettings {
-	return &ProgramImportSetupSettings{RecordMaxCount: 64, RecordTimeout: 30 * 24 * time.Hour, RecordMaxByteCount: 1 << 20}
+	return &ProgramImportSetupSettings{RecordMaxCount: 64, RecordTimeout: 30 * 24 * time.Hour, RecordMaxByteCount: 1024 * 1024}
 }

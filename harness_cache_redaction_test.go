@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The cache miss that a redaction of sent history causes (harness_cache_redaction.go).
+
 import (
 	"context"
 	"crypto/rand"

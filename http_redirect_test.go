@@ -2,6 +2,8 @@
 
 package sidecar
 
+// Clients that send a credential and follow no redirect (http_redirect.go).
+
 import (
 	"io"
 	"net/http"

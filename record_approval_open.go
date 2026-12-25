@@ -37,7 +37,7 @@ const approvalDeliveryCopiedPrefix = "approval-delivery/copied/"
 // A delivery that this sidecar's keys do not open, or that holds no answer of its signer's.
 var errApprovalDeliveryUnopened = errors.New("an approval delivery that holds no answer of its signer's")
 
-// One ApprovalDelivery that took effect, as the log holds it.
+// One ApprovalDelivery as the log holds it.
 type configApprovalDelivery struct {
 	n        uint64
 	timeMs   int64
@@ -46,37 +46,39 @@ type configApprovalDelivery struct {
 }
 
 // The deliveries to requesterId past position after, in the log's order, and the position they reach: the entries this
-// client keeps and, where its base folded some past after, its head's records. Beside an error, what was read, and after.
+// client keeps and, where its base folded some past after, its head's records. A head holds every entry of the log and no
+// verdict, one that was refused among them, so a folded delivery is held to its signer again (foldedDeliveryStands).
+// It waits for no follow and reads what the client kept (KeptState): none yet, and after, where the page a follow is
+// applying dropped entries not read here for a base that is not kept. Beside an error, what was read, and after.
 func (self *ConfigClient) approvalDeliveries(ctx context.Context, requesterId Id, after uint64) ([]*configApprovalDelivery, uint64, error) {
 	deliveries := []*configApprovalDelivery{}
-	take := func(n uint64, timeMs int64, signed *bridge.Signed) {
+	parse := func(n uint64, timeMs int64, signed *bridge.Signed) *configApprovalDelivery {
 		delivery := &protocol.ApprovalDelivery{}
 		if signed.GetType() != uint32(bridge.SignedType_SIGNED_APPROVAL_DELIVERY) || proto.Unmarshal(signed.GetBody(), delivery) != nil ||
 			!bytes.Equal(delivery.GetRequesterSidecarId(), requesterId.Bytes()) {
-			return
-		}
-		deliveries = append(deliveries, &configApprovalDelivery{n: n, timeMs: timeMs, signerId: recordIdOf(signed.GetSignerId()), delivery: delivery})
-	}
-	state := func() *ConfigState {
-		self.followLock.Lock()
-		defer self.followLock.Unlock()
-		log := self.configLog.Load()
-		if log == nil {
 			return nil
 		}
-		for _, kept := range log.kept {
-			if statement := kept.statement; statement != nil && after < statement.n && statement.signed != nil && kept.verdict.Accepted() {
-				take(statement.n, statement.timeMs, statement.signed)
-			}
-		}
-		return log.State()
-	}()
-	if state == nil {
+		return &configApprovalDelivery{n: n, timeMs: timeMs, signerId: recordIdOf(signed.GetSignerId()), delivery: delivery}
+	}
+	state, log := self.KeptState(), self.configLog.Load()
+	if state == nil || log == nil {
 		return nil, after, nil
 	}
-	base := state.Base()
+	base, through := state.Base(), state.Pin().GetVersion()
+	entries, first := log.keptEntries(), max(after, base.GetFoldedThrough())+1
+	if first <= through && (len(entries) == 0 || first < entries[0].n) {
+		// in the head of the base that dropped them at the next read, once that is kept
+		return nil, after, nil
+	}
+	for _, kept := range entries {
+		if statement := kept.statement; statement != nil && after < statement.n && statement.n <= through && statement.signed != nil && kept.verdict.Accepted() {
+			if delivery := parse(statement.n, statement.timeMs, statement.signed); delivery != nil {
+				deliveries = append(deliveries, delivery)
+			}
+		}
+	}
 	if base == nil || base.GetFoldedThrough() <= after || self.args.Heads == nil {
-		return deliveries, state.Pin().GetVersion(), nil
+		return deliveries, through, nil
 	}
 	head, err := self.args.Heads.ReadConfigHead(ctx, base.GetConfigVersion(), base.GetConfigHeadSha256())
 	if err != nil {
@@ -84,14 +86,25 @@ func (self *ConfigClient) approvalDeliveries(ctx context.Context, requesterId Id
 	}
 	keptDeliveries := deliveries
 	deliveries = []*configApprovalDelivery{}
+	var waits error
 	err = head.eachRecord(func(record *protocol.ConfigRecord) bool {
 		signed := &bridge.Signed{}
-		if after < record.GetN() && record.GetN() <= base.GetFoldedThrough() && record.GetKind() == bridge.AuthEntryKindStatement &&
-			proto.Unmarshal(record.GetBody(), signed) == nil {
-			take(record.GetN(), record.GetTimeMs(), signed)
+		if record.GetN() <= after || base.GetFoldedThrough() < record.GetN() || record.GetKind() != bridge.AuthEntryKindStatement ||
+			proto.Unmarshal(record.GetBody(), signed) != nil {
+			return true
+		}
+		delivery := parse(record.GetN(), record.GetTimeMs(), signed)
+		if delivery == nil {
+			return true
+		}
+		if stands, err := state.foldedDeliveryStands(delivery, signed); err != nil {
+			waits = err
+		} else if stands {
+			deliveries = append(deliveries, delivery)
 		}
 		return true
 	})
+	err = errors.Join(err, waits)
 	for _, kept := range keptDeliveries {
 		if base.GetFoldedThrough() < kept.n {
 			deliveries = append(deliveries, kept)
@@ -100,7 +113,28 @@ func (self *ConfigClient) approvalDeliveries(ctx context.Context, requesterId Id
 	if err != nil {
 		return deliveries, after, err
 	}
-	return deliveries, state.Pin().GetVersion(), nil
+	return deliveries, through, nil
+}
+
+// Whether delivery, which a head holds as signed, is its signer's statement, filed while the signer stood as far as the
+// rows still tell: before its revocation, before the park it is under and before each Suspend of it in force, past any of
+// which the log refused it. An error where this reader cannot tell the signer's key yet.
+func (self *ConfigState) foldedDeliveryStands(delivery *configApprovalDelivery, signed *bridge.Signed) (bool, error) {
+	signer, err := self.verifySigner(signed, bridge.SignedPurposeAcl, bridge.SignedType_SIGNED_APPROVAL_DELIVERY, delivery.timeMs)
+	if errors.Is(err, ErrConfigSignerKeyWaits) {
+		return false, err
+	}
+	if err != nil || signer.Kind != ConfigSignerSidecar {
+		return false, nil
+	}
+	row := self.SidecarRow(signer.SidecarId)
+	heldFrom := []uint64{row.GetRevokedAt(), row.GetParkedAt()}
+	for _, suspension := range self.aclRows.GetSuspensions() {
+		if bytes.Equal(suspension.GetSubject(), signer.SidecarId.Bytes()) {
+			heldFrom = append(heldFrom, suspension.GetAt())
+		}
+	}
+	return !slices.ContainsFunc(heldFrom, func(at uint64) bool { return at != 0 && at < delivery.n }), nil
 }
 
 // Where the deliveries to a sidecar are read: *ConfigClient, or a test's.

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// What a watching device masks of another's run (harness_remote_shown.go).
+
 import (
 	"encoding/json"
 	"strings"

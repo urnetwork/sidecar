@@ -14,6 +14,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"maps"
+	"slices"
 	"testing"
 	"time"
 
@@ -763,5 +764,120 @@ func TestRecordApprovalsCancelAfterDecision(t *testing.T) {
 	found, err := requesterRecord.Approvals().Cancel(t.Context(), request.ApprovalId())
 	if err != nil || !bytes.Equal(found, cancel) {
 		t.Errorf("the cancel: %v", err)
+	}
+}
+
+// An answer that a writer of the vault files in the phone's name, a cancel or a denial its key did not sign, and a
+// denial of the phone's own that names other bytes, close nothing: the phone still lists the request, and the requester
+// reads the phone's approval past them, and a second approver's after it. The phone's own cancel and denial close it.
+func TestRecordApprovalsAnswerInAnothersNameClosesNothing(t *testing.T) {
+	cancelled, decided := sidecar.RecordKindApprovalCancel, sidecar.RecordKindApprovalDecision
+	for _, test := range []struct {
+		name       string
+		kind       sidecar.RecordKind
+		forged     bool
+		otherBytes bool
+	}{
+		{name: "a forged cancel", kind: cancelled, forged: true},
+		{name: "a forged denial", kind: decided, forged: true},
+		{name: "a denial of other bytes", kind: decided, otherBytes: true},
+		{name: "the phone's cancel", kind: cancelled},
+		{name: "the phone's denial", kind: decided},
+	} {
+		closes := !test.forged && !test.otherBytes
+		world := newTestRecordWorld(t)
+		requester, phone, tablet, writer := world.device(true), world.device(true), world.device(true), world.device(true)
+		records := map[*testRecordDevice]*sidecar.SidecarRecord{}
+		for _, device := range []*testRecordDevice{requester, phone, tablet, writer} {
+			records[device] = device.open()
+		}
+		request := testRecordParsedRequest(t, world.approvalRequest(requester, testRecordDnsSet(t, "198.51.100.7").Bytes, "set app.example", nil))
+		if _, err := records[requester].Approvals().FileRequest(request); err != nil {
+			t.Fatal(err)
+		}
+		if err := records[requester].Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		files := func(device *testRecordDevice, kind sidecar.RecordKind, stored []byte) {
+			t.Helper()
+			var err error
+			if kind == cancelled {
+				_, err = records[device].Approvals().FileCancel(t.Context(), world.vaultId, stored)
+			} else {
+				_, err = records[device].Approvals().FileDecision(t.Context(), world.vaultId, stored, nil)
+			}
+			if err != nil {
+				t.Fatalf("%s: %v", test.name, err)
+			}
+			if err := records[device].Flush(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		signer := phone
+		if test.forged {
+			signer = writer
+		}
+		answer := &bridge.Signed{}
+		if test.kind == cancelled {
+			if err := proto.Unmarshal(signer.cancel(request), answer); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			denial := &protocol.ApprovalDecision{}
+			if err := proto.Unmarshal(phone.decide(request), answer); err != nil {
+				t.Fatal(err)
+			}
+			if err := proto.Unmarshal(answer.GetBody(), denial); err != nil {
+				t.Fatal(err)
+			}
+			denial.Decision, denial.Uses = uint32(protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY), 0
+			if test.otherBytes {
+				denial.RequestSha256 = make([]byte, sha256.Size)
+			}
+			body, err := proto.MarshalOptions{Deterministic: true}.Marshal(denial)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if answer, err = signer.sign(sidecar.ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, body, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		answer.SignerId = phone.sidecarId.Bytes()
+		stored, err := proto.Marshal(answer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files(writer, test.kind, stored)
+
+		pending, err := records[phone].Approvals().Pending(t.Context())
+		if err != nil || (len(pending) == 0) != closes {
+			t.Fatalf("%s: the phone lists %d requests: %v", test.name, len(pending), err)
+		}
+		decisions, err := records[requester].Approvals().Decisions(t.Context(), request.ApprovalId())
+		if cancels := errors.Is(err, sidecar.ErrRecordApprovalCancelled); cancels != (closes && test.kind == cancelled) {
+			t.Errorf("%s: the requester reads %d decisions: %v", test.name, len(decisions), err)
+		}
+		if found, err := records[requester].Approvals().Cancel(t.Context(), request.ApprovalId()); (err == nil) != (closes && test.kind == cancelled) {
+			t.Errorf("%s: the requester reads a cancel of %d bytes: %v", test.name, len(found), err)
+		}
+		if closes {
+			continue
+		}
+		for _, approver := range []*testRecordDevice{phone, tablet} {
+			approval := approver.decide(request)
+			files(approver, decided, approval)
+			decisions, err := records[requester].Approvals().Decisions(t.Context(), request.ApprovalId())
+			if err != nil || len(decisions) == 0 {
+				t.Fatalf("%s: the requester reads %d decisions after an approval: %v", test.name, len(decisions), err)
+			}
+			last := decisions[len(decisions)-1]
+			if !bytes.Equal(last.Signed.GetSignerId(), approver.sidecarId.Bytes()) || last.Decision.GetDecision() != uint32(protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE) {
+				t.Errorf("%s: the requester's last decision is not the approval just filed", test.name)
+			}
+		}
+		if !slices.Contains(requester.alarmReasons(), sidecar.SidecarRecordAlarmBadDecision) {
+			t.Errorf("%s: the requester's record raised no alarm", test.name)
+		}
 	}
 }

@@ -582,18 +582,18 @@ func (self *harnessCodexLink) asked(message *harnessCodexMessage, params *harnes
 	switch message.Method {
 	case "item/commandExecution/requestApproval", "item/fileChange/requestApproval":
 		if turn == nil || params == nil {
-			go self.log(decide(false, ""))
+			self.answer(func() error { return decide(false, "") })
 			return
 		}
 		act := self.act(message.Method, params)
 		if act == nil {
-			go self.log(decide(false, ""))
+			self.answer(func() error { return decide(false, "") })
 			return
 		}
 		turn.ask(newHarnessDrivenPermission(id, act, turn.agent.run.checkedText, decide))
 	case "item/tool/requestUserInput":
 		if turn == nil || params == nil {
-			go self.log(reply(map[string]any{"answers": map[string]any{}}))
+			self.answer(func() error { return reply(map[string]any{"answers": map[string]any{}}) })
 			return
 		}
 		turn.ask(self.questions(id, params.Questions, turn.agent.run.checkedText, reply))
@@ -601,13 +601,20 @@ func (self *harnessCodexLink) asked(message *harnessCodexMessage, params *harnes
 		self.elicited(id, params, turn, reply)
 	case "item/permissions/requestApproval":
 		// a grant that outlasts one act is never given
-		go self.log(reply(map[string]any{"permissions": map[string]any{}, "scope": "turn"}))
+		self.answer(func() error { return reply(map[string]any{"permissions": map[string]any{}, "scope": "turn"}) })
 	default:
 		// no credential, attestation or tool of this side's is Codex's to ask for
-		go self.log(self.driven.write(map[string]any{"id": message.Id, "error": map[string]any{
-			"code": harnessCodexNoMethod, "message": "sidecar does not serve " + message.Method,
-		}}))
+		self.answer(func() error {
+			return self.driven.write(map[string]any{"id": message.Id, "error": map[string]any{
+				"code": harnessCodexNoMethod, "message": "sidecar does not serve " + message.Method,
+			}})
+		})
 	}
+}
+
+// Answers a request nobody is asked about, beside receive (HarnessDriven.answer).
+func (self *harnessCodexLink) answer(write func() error) {
+	self.driven.answer(write, self.log)
 }
 
 // Notes an answer that did not reach the harness, whose end says so to the person.
@@ -697,11 +704,11 @@ func (self *harnessCodexLink) elicited(id string, params *harnessCodexParams, tu
 	}
 	meta := map[string]json.RawMessage{}
 	if params == nil || turn == nil || json.Unmarshal(params.Meta, &meta) != nil || string(meta["codex_approval_kind"]) != `"mcp_tool_call"` {
-		go self.log(answer(false, ""))
+		self.answer(func() error { return answer(false, "") })
 		return
 	}
 	if params.ServerName == "ur" {
-		go self.log(answer(true, ""))
+		self.answer(func() error { return answer(true, "") })
 		return
 	}
 	shown := "server: " + params.ServerName + "\n" + params.Message

@@ -83,6 +83,9 @@ type AgentListEntry struct {
 	Task      string `json:"task,omitempty"`
 	Run       string `json:"run,omitempty"`
 	Updated   string `json:"updated,omitempty"`
+	// When the run is due and how far its first pass is (AgentStatus), "" for a run with no deadline.
+	Deadline  string `json:"deadline,omitempty"`
+	FirstPass string `json:"first_pass,omitempty"`
 	// What the run's own check found when it last ended.
 	Check      *AgentStatusCheck `json:"check,omitempty"`
 	Summary    string            `json:"summary,omitempty"`
@@ -170,6 +173,9 @@ func agentListEntryOf(read *AgentRead, now time.Time) *AgentListEntry {
 		entry.Updated = agentCardTimeText(status.Time)
 		if status.Status.RunId != (Id{}) {
 			entry.Run = agentCardIdText(status.Status.RunId)
+		}
+		if !status.Status.Deadline.IsZero() {
+			entry.Deadline, entry.FirstPass = agentCardTimeText(status.Status.Deadline), status.Status.FirstPass
 		}
 	}
 	entry.statusHeld = read.Status != nil && read.Status.Held
@@ -301,6 +307,9 @@ func agentListEntryText(agent *AgentListEntry) string {
 	}
 	if agent.Task != "" {
 		lines = append(lines, "  task: "+agent.Task)
+	}
+	if clock := AgentClockText(agent.Deadline, agent.FirstPass, time.UTC); clock != "" {
+		lines = append(lines, "  deadline: "+clock+" UTC")
 	}
 	if agent.Check.Told() {
 		lines = append(lines, "  last run: "+agent.Check.Text())

@@ -117,3 +117,50 @@ func TestEnclaveCathedralRecordedUnattested(t *testing.T) {
 		t.Fatal("wrong dedicated host record", err)
 	}
 }
+
+// The removal's entry names the decision it ran under, and the newest incarnation's sidecar where one was ever admitted.
+// A target the settings no longer name writes nothing.
+func TestEnclaveRemovalRecordScope(t *testing.T) {
+	approvalId := testConfigId("the removal's decision")
+	for _, step := range []int{EnclaveStepRunning, EnclaveStepCreate} {
+		world := newTestEnclaveStoreWorld()
+		world.vault.writer = world.phone
+		store := world.storeOf(t, world.phone)
+		file, _, _ := testEnclaveSettingsFile(t, step)
+		wantId := []byte(nil)
+		if step == EnclaveStepRunning {
+			guestId := testConfigId("the admitted guest")
+			file.Incarnations[0].SidecarId, wantId = &guestId, guestId.Bytes()
+		} else {
+			file.Incarnations[0].SidecarId = nil
+		}
+		read, err := store.Read(t.Context(), file.EnclaveId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.Write(t.Context(), read, file); err != nil {
+			t.Fatal(err)
+		}
+		target, _, err := enclaveRemovalSubject(file, store.settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		drafts := []*RecordDraft{}
+		recorder := &EnclaveRecorder{Store: store, Append: func(draft *RecordDraft) ([]*RecordEntryRef, error) {
+			drafts = append(drafts, draft)
+			return nil, draft.check()
+		}}
+		if err := recorder.Removed(t.Context(), target, approvalId); err != nil || len(drafts) != 1 || !drafts[0].NoSession {
+			t.Fatalf("step %d: %d drafts, %v", step, len(drafts), err)
+		}
+		body := drafts[0].Body.(*protocol.EnclaveEntryBody)
+		if body.GetEvent() != enclaveRecordRemove || body.GetCause() != enclaveRecordPerson || !bytes.Equal(body.GetApprovalId(), approvalId.Bytes()) ||
+			!bytes.Equal(body.GetEnclaveId(), file.EnclaveId.Bytes()) || !bytes.Equal(body.GetSidecarId(), wantId) || body.GetProvider() != file.Provider {
+			t.Errorf("step %d: %v", step, body)
+		}
+		target.Incarnation++
+		if err := recorder.Removed(t.Context(), target, approvalId); !errors.Is(err, ErrEnclaveSettingsConflict) || len(drafts) != 1 {
+			t.Errorf("step %d, another incarnation: %d drafts, %v", step, len(drafts), err)
+		}
+	}
+}

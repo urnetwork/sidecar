@@ -318,8 +318,7 @@ func TestAttachedCrossedMessages(t *testing.T) {
 }
 
 // The poll of an open session reads each card once, however many tasks wait,
-// and an ended task no more: it read both again for every task the session ever
-// had, each second.
+// and an ended task no more.
 func TestAttachedInboxReadsOnce(t *testing.T) {
 	d := newTestAttachedDispatch(t)
 	request := *d.sent.Message.Run
@@ -368,9 +367,9 @@ func TestAttachedInboxReadsOnce(t *testing.T) {
 	}
 }
 
-// Each run's thread holds a word from its session's agent, whose card confirms the sender. A list of three runs reads that
-// card as often as a list of one: it was read again for every run, by the app every two seconds and by the session's
-// device every second.
+// Each run's thread holds a word from its session's agent, whose card confirms the sender. A list of three runs reads
+// that card as often as a list of one, since the app asks for the list every two seconds and the session's device every
+// second.
 func TestAttachedCardsJudgedByOneRead(t *testing.T) {
 	env := newTestAgentThreadEnv(t)
 	ctx := t.Context()

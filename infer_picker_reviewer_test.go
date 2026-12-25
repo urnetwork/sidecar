@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The reviewer the picker names beside a combination (infer_picker_reviewer.go).
+
 import (
 	"testing"
 )

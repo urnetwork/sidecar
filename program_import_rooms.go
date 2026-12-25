@@ -255,8 +255,9 @@ func (self *ProgramImportRooms) record(enclaveId Id) (*programImportRoomRecord, 
 		return nil, err
 	}
 	defer file.Close()
-	raw, err := io.ReadAll(io.LimitReader(file, 1<<20+1))
-	if err != nil || 1<<20 < len(raw) {
+	limit := self.settings.RecordMaxByteCount
+	raw, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil || limit < int64(len(raw)) {
 		return nil, ErrSidecarStoreFailed
 	}
 	record := &programImportRoomRecord{}
@@ -634,6 +635,10 @@ func (self *ProgramImportRooms) importObservation(ctx context.Context, target En
 	observation.unlinked = observed.Phase == programImportRoomReady && !observed.Bound
 	if observed.Phase == programImportRoomFailed {
 		observation.failure = "run"
+		if !observed.Restored {
+			// its device went away while it restored, or was refused and could not stop it: no harness ran in it
+			observation.failure = "cut"
+		}
 	}
 	if observed.IdleMillis != nil {
 		idle := time.Duration(*observed.IdleMillis) * time.Millisecond

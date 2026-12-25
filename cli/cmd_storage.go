@@ -3,8 +3,8 @@
 //	ur storage status          where the network's content lives, as this device sees it: the owner's sentence and
 //	                           which device holds it, then the mode, its holder, the holder's disk figures, this
 //	                           device's cache, the queue and the migrations waiting (storage.status); then, for a
-//	                           hosted store on credits, what it holds, what is set aside for it and why
-//	                           (DESIGN-COMPUTE.md §48.11)
+//	                           hosted store on credits, what it holds, what is set aside for it and why, and while
+//	                           the network is suspended the day its files are deleted (DESIGN-COMPUTE.md §48.11)
 //	ur storage join [<device>] joins the network's store another device holds (cmd_storage_join.go)
 //	ur storage cap <size>|none the held store's cap, which refuses the network's writes that add payload once
 //	                           reached: asked y/N on /dev/tty, then sent confirmed (storage.cap, a Confirm method)
@@ -117,18 +117,20 @@ func runUrStorage(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	}
 }
 
-// What a hosted store on credits holds and has set aside: the balance's reserve, none before the store's first hour. A
-// balance that cannot be read says so and leaves the status, which is already printed, standing.
+// What a hosted store on credits holds and has set aside: the balance's reserve, none before the store's first hour, and
+// the day a suspension deletes the files, as ur compute status names it. A balance that cannot be read says so and leaves
+// the status, which is already printed, standing.
 func printUrStorageReserve(ctx context.Context, cli *urCli, network string) error {
 	balance := &sidecar.ComputeBalance{}
 	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeBalance, &sidecar.DaemonComputeParams{Network: network}, false, balance); err != nil {
 		cli.printf("What is set aside for it cannot be read now: %v\n", err)
 		return nil
 	}
-	if balance.StorageReserve == nil {
-		return nil
+	lines := urComputeStorageDeleteLines(balance)
+	if balance.StorageReserve != nil {
+		lines = append(sidecar.DefaultComputeStoragePrice().ReserveText(balance.StorageReserve), lines...)
 	}
-	for _, line := range sidecar.DefaultComputeStoragePrice().ReserveText(balance.StorageReserve) {
+	for _, line := range lines {
 		cli.printf("%s\n", line)
 	}
 	return nil
@@ -331,7 +333,7 @@ func urStorageSizeText(byteCount int64) string {
 
 // The holder as a sentence names it.
 func urStorageHolderText(state *sidecar.DaemonStorageState) string {
-	name := state.Holder
+	name := urSearchSafe(state.Holder)
 	if name == "" && state.HolderId != nil {
 		name = state.HolderId.String()
 	}
@@ -347,11 +349,24 @@ func urStorageHolderText(state *sidecar.DaemonStorageState) string {
 	}
 }
 
+// Whether another device that this one knows holds the network's store: only of that one can it be said whether it answers.
+// Before this device has a network of its own, its state names an island and no holder.
+func urStorageHeldElsewhere(state *sidecar.DaemonStorageState) bool {
+	return state.Mode == "network" && state.HolderId != nil && !state.HolderThis
+}
+
+// Whether that device was asked and does not answer. Of one nobody asked yet, as while the daemon starts, nobody can say
+// that it is offline.
+func urStorageHolderAway(state *sidecar.DaemonStorageState) bool {
+	return urStorageHeldElsewhere(state) && !state.HolderReachable && !state.HolderUnasked
+}
+
 // The owner's words for where a Community network's data lives (§18.5's fixed "where"; DESIGN-UI.md's ST3; owner
-// decision 816's answer 16), and Pro's and Team's one line (ST3).
+// decision 816's answer 16), and the one line of a hosted store, which names no plan: a compute plan or a Team keeps one,
+// and so does a network for a while after either ended (ST3, ST14).
 const (
 	urStorageWhereCommunity = "Your data lives on your devices, and in your phone's encrypted backup with Apple or Google if backup is on."
-	urStorageWhereHosted    = "Pro and Team keep a hosted copy of your storage, encrypted so only your devices can read it."
+	urStorageWhereHosted    = "Your network's storage is hosted by URnetwork, encrypted so only your devices can read it."
 )
 
 // Where the data lives: the owner's sentence for the mode, then, on Community, which device holds the store, as the
@@ -406,18 +421,36 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 		return []string{"the daemon answered no storage state"}
 	}
 	lines := append(urStorageWhereLines(state), "mode:       "+state.Mode)
+	// what became of this device's own changes, whatever holds the network's store
+	changes := []string{}
+	if text := urStorageRefusedText(state); text != "" {
+		changes = append(changes, "refused:    "+text)
+	}
+	if state.ImportExportMs != 0 {
+		changes = append(changes, "older:      "+urStorageImportText(state))
+	}
+	if left := state.Left - state.ImportKept; 0 < left {
+		changes = append(changes, fmt.Sprintf("left over:  %s made for storage this device used before, which the storage it uses now does not hold: ur storage left shows them", urStorageChangesText(left)))
+	}
 	if state.Mode == "hosted" {
-		return append(append(lines, urStorageGraceLines(state)...), urStorageMigrationLines(state)...)
+		// no holder of the person's to wait for, but what this device still has to send is as much on it alone
+		if 0 < state.Queued {
+			lines = append(lines, "queued:     "+urStorageWaitingText(state.Queued))
+		}
+		return append(append(append(lines, changes...), urStorageGraceLines(state)...), urStorageMigrationLines(state)...)
 	}
 	holder := urStorageHolderText(state)
 	if state.HolderId != nil {
 		holder += " " + state.HolderId.String()
 	}
-	if !state.HolderThis {
-		if state.HolderReachable {
+	if urStorageHeldElsewhere(state) {
+		switch {
+		case state.HolderReachable:
 			holder += ", online"
-		} else {
+		case urStorageHolderAway(state):
 			holder += ", offline"
+		default:
+			holder += ", not asked yet"
 		}
 	}
 	lines = append(lines, "holder:     "+holder)
@@ -451,12 +484,7 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 	if 0 < state.Queued {
 		lines = append(lines, fmt.Sprintf("queued:     %s for %s", urStorageWaitingText(state.Queued), urStorageHolderText(state)))
 	}
-	if state.ImportExportMs != 0 {
-		lines = append(lines, "older:      "+urStorageImportText(state))
-	}
-	if left := state.Left - state.ImportKept; 0 < left {
-		lines = append(lines, fmt.Sprintf("left over:  %s made for storage this device used before, which the storage it uses now does not hold: ur storage left shows them", urStorageChangesText(left)))
-	}
+	lines = append(lines, changes...)
 	if text := urStorageMovingText(state); text != "" {
 		lines = append(lines, "coming:     "+text)
 	}
@@ -481,6 +509,29 @@ func urStorageChangesText(count int) string {
 		return "1 change"
 	}
 	return fmt.Sprintf("%d changes", count)
+}
+
+// What became of the changes this device queued that ended refused, by the newest of them, and what the person can do:
+// nobody waited for them any more, so no other place says it. "" for none.
+func urStorageRefusedText(state *sidecar.DaemonStorageState) string {
+	if state.Refused <= 0 {
+		return ""
+	}
+	name, place, again := urSearchSafe(state.RefusedPath), " in ", "make the change again"
+	if name == "" {
+		name, place, again = "a message", " for ", "send it again"
+	}
+	if repo := urSearchSafe(state.RefusedRepo); repo != "" {
+		name += place + repo
+	}
+	text := fmt.Sprintf("%s was not saved (%s), and this device does not try again: %s where it is still needed", name, urSearchSafe(state.RefusedCode), again)
+	if state.RefusedCode == sidecar.EvsQueueCodeUncertain {
+		text = name + " may have arrived or not, and this device does not send it again: ask there before you do"
+	}
+	if 1 < state.Refused {
+		text = fmt.Sprintf("%s did not go through, the newest: %s", urStorageChangesText(state.Refused), text)
+	}
+	return text
 }
 
 // What a store that came back from an older export says of what this device had after it (evs_imported_aside.go).

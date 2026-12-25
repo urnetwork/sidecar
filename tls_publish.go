@@ -522,23 +522,22 @@ func tlsPublishClientCertificateFile(directory string, plan *tlsPublishPlan) str
 	return filepath.Join(directory, "link-"+strconv.Itoa(plan.port)+"-"+host+".pem")
 }
 
-// A raw link's client key and certificate at path: read back when the file is there, so the call made again after an
-// approval pins the same key, else made and written, mode 0600, never replacing a file. Answers the key's SPKI pin.
+// A raw link's client key and certificate at path: read back while the file holds a whole pair whose certificate has not
+// ended, so the call made again after an approval pins the same key; else made and written, mode 0600. A file a crash
+// cut short holds no key a guest could use, and one past its certificate's end, left by a daemon that stopped with its
+// publish, holds a key an earlier publish's guests were given: each gives way to a new key, and an endpoint whose file
+// is damaged is never refused for good. Answers the key's SPKI pin.
 func tlsPublishClientCertificate(path string, serverName string, now time.Time, lifetime time.Duration) ([]byte, error) {
-	if encoded, err := os.ReadFile(path); err == nil {
-		for block, rest := pem.Decode(encoded); block != nil; block, rest = pem.Decode(rest) {
-			if block.Type != "CERTIFICATE" {
-				continue
-			}
-			certificate, err := x509.ParseCertificate(block.Bytes)
-			if err != nil {
-				break
-			}
-			spkiSha256 := sha256.Sum256(certificate.RawSubjectPublicKeyInfo)
-			return spkiSha256[:], nil
+	encoded, err := os.ReadFile(path)
+	switch {
+	case err == nil:
+		if spkiSha256 := tlsPublishClientCertificatePin(encoded, now); spkiSha256 != nil {
+			return spkiSha256, nil
 		}
-		return nil, fmt.Errorf("%w: the client-certificate file does not read back", ErrTlsPublishUnavailable)
-	} else if !errors.Is(err, os.ErrNotExist) {
+		if err := os.Remove(path); err != nil {
+			return nil, fmt.Errorf("%w: the ended client-certificate file cannot be replaced", ErrTlsPublishUnavailable)
+		}
+	case !errors.Is(err, os.ErrNotExist):
 		return nil, fmt.Errorf("%w: the client-certificate file does not read back", ErrTlsPublishUnavailable)
 	}
 	key, err := ecdsa.GenerateKey(elliptic.P384(), cryptorand.Reader)
@@ -570,7 +569,7 @@ func tlsPublishClientCertificate(path string, serverName string, now time.Time, 
 	if err != nil {
 		return nil, err
 	}
-	encoded := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certificateDer})
+	encoded = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certificateDer})
 	encoded = append(encoded, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDer})...)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("%w: the client-certificate file cannot be written", ErrTlsPublishUnavailable)
@@ -586,6 +585,21 @@ func tlsPublishClientCertificate(path string, serverName string, now time.Time, 
 	}
 	spkiSha256 := sha256.Sum256(certificate.RawSubjectPublicKeyInfo)
 	return spkiSha256[:], nil
+}
+
+// The SPKI pin of the client certificate encoded holds with its key, or nil when it holds no whole pair or one whose
+// certificate has ended at now.
+func tlsPublishClientCertificatePin(encoded []byte, now time.Time) []byte {
+	pair, err := tls.X509KeyPair(encoded, encoded)
+	if err != nil {
+		return nil
+	}
+	certificate, err := x509.ParseCertificate(pair.Certificate[0])
+	if err != nil || !now.Before(certificate.NotAfter) {
+		return nil
+	}
+	spkiSha256 := sha256.Sum256(certificate.RawSubjectPublicKeyInfo)
+	return spkiSha256[:]
 }
 
 // Holds name for a publish on its way; false when the name is published or another publish of it is running. One that

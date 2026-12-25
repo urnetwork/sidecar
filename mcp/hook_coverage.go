@@ -19,8 +19,9 @@
 //	             be all it meant, so the members are tainted with a hook_failure gap; the event still binds (MCP-M3-28)
 //
 // A web tool's taint is fsynced before the hook's ack, and a failure fails the ack (§16.6's write-ahead row); while the
-// network is Locked it goes to the spool instead, fsynced, and to this process's memory where the run is known. Time
-// is the server's Clock.
+// network is Locked it goes to this process's memory where the run is known and then to the spool, fsynced, and so does
+// the taint of an event missed or misread then, by the payload, unknown and drift rows: what it meant may have been a
+// web tool. Time is the server's Clock.
 
 package mcp
 
@@ -33,7 +34,7 @@ import (
 )
 
 // One hook event, read: its run bound and caught up, a web tool's taint fsynced, the coverage rules run and its paths
-// held, each before the answer. While the network is Locked only a web tool's taint is kept, in the spool.
+// held, each before the answer. While the network is Locked only an event's taint is kept, in the spool.
 func (self *RunBinder) ingestEvent(ctx context.Context, network McpNetwork, networkId sidecar.Id, adapter HookAdapter,
 	caller mcpCallerProcess, event *HookEvent, payload []byte) error {
 	now := self.server.clock.Now()
@@ -138,9 +139,9 @@ func (self *RunBinder) ingestEvent(ctx context.Context, network McpNetwork, netw
 	return nil
 }
 
-// A hook event while network is Locked: its run files cannot be read or written, so a web tool's taint goes to the
-// spool, fsynced, naming the run where the index knew it, and into this process's memory for each member the index
-// names; the event otherwise binds nothing until unlock.
+// A hook event while network is Locked: its run files cannot be read or written, so a web tool's taint, or a missed or
+// misread event's, goes into this process's memory for each member the index names and then to the spool, fsynced,
+// naming the run where the index knew it; the event otherwise binds nothing until unlock.
 func (self *RunBinder) ingestLocked(ctx context.Context, network McpNetwork, caller mcpCallerProcess, event *HookEvent, now time.Time) error {
 	runId := sidecar.Id{}
 	members := []sidecar.Id{}
@@ -167,25 +168,50 @@ func (self *RunBinder) ingestLocked(ctx context.Context, network McpNetwork, cal
 			members = self.members(index, runId, caller)
 		}
 	}
-	if !event.WebTool {
-		return nil
+	reasons := []sidecar.RunTaintReason{}
+	if event.WebTool {
+		reasons = append(reasons, sidecar.RunTaintWebTool)
 	}
-	if err := self.spoolTaint(network, runId, event, caller, sidecar.RunTaintWebTool); err != nil {
-		return err
+	if event.Unknown || event.Drifted {
+		// its gap is counted with the other events seen while Locked, once the run binds (Ingest.noteLockedEvent)
+		reasons = append(reasons, sidecar.RunTaintCoverageLapse)
 	}
-	// the files refuse a write while Locked, and the store's memory still takes the taint first
-	for _, member := range members {
-		runs.Taint(ctx, member, sidecar.RunTaintWebTool)
+	for _, reason := range reasons {
+		self.taintLockedMembers(ctx, runs, members, reason)
+		if err := self.spoolTaint(network, runId, &hookSpooledTaint{
+			Version:   hookSpooledTaintVersion,
+			Harness:   event.Harness,
+			SessionId: event.SessionId,
+			Ancestors: caller.ancestors,
+			Reason:    reason,
+			Process:   caller.harness,
+			Cwd:       event.Cwd,
+		}); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
+// Taints members in this process's memory while their files refuse a write, which each Taint's error says and no caller
+// needs: before the spool takes the record, so a full spool or a failed fsync leaves the runs tainted here, since the
+// harness passes over a hook that fails and the tool runs all the same.
+func (self *RunBinder) taintLockedMembers(ctx context.Context, runs *sidecar.RunStore, members []sidecar.Id, reason sidecar.RunTaintReason) {
+	for _, member := range members {
+		runs.Taint(ctx, member, reason)
+	}
+}
+
 // Counts a coverage gap on every run of a hook's harness process, as a payload no adapter could read is, and taints
-// each, since the event is missed and a run that lacks full hook coverage loses its outward actions (I-9). Nothing
-// while the network is Locked or the process unknown, since no run can be named.
+// each, since the event is missed and a run that lacks full hook coverage loses its outward actions (I-9). While the
+// network is Locked both wait in the spool, as a web tool's taint does. Nothing while the process is unknown, since no
+// run can be named.
 func (self *RunBinder) gapProcess(ctx context.Context, network McpNetwork, caller mcpCallerProcess, code string) error {
-	if !caller.harness.Known() || network.Status().State == sidecar.SidecarStateLocked {
+	if !caller.harness.Known() {
 		return nil
+	}
+	if network.Status().State == sidecar.SidecarStateLocked {
+		return self.gapProcessLocked(ctx, network, caller, code)
 	}
 	runs, err := network.Runs()
 	if err != nil {
@@ -200,6 +226,29 @@ func (self *RunBinder) gapProcess(ctx context.Context, network McpNetwork, calle
 		errs = append(errs, runs.Taint(ctx, runId, sidecar.RunTaintCoverageLapse), runs.AddGap(ctx, runId, code))
 	}
 	return errors.Join(errs...)
+}
+
+// gapProcess while network is Locked: the taint in this process's memory for each run of the harness process the index
+// names, then the taint and the gap in the spool, fsynced, for that process's runs once the files read again.
+func (self *RunBinder) gapProcessLocked(ctx context.Context, network McpNetwork, caller mcpCallerProcess, code string) error {
+	if runs, err := network.Runs(); err == nil {
+		index, ok := func() (*runIndex, bool) {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			index, ok := self.storeIndexes[runs]
+			return index, ok
+		}()
+		if ok {
+			self.taintLockedMembers(ctx, runs, self.processRuns(index, caller.harness), sidecar.RunTaintCoverageLapse)
+		}
+	}
+	return self.spoolTaint(network, sidecar.Id{}, &hookSpooledTaint{
+		Version:   hookSpooledTaintVersion,
+		Ancestors: []sidecar.ProcessIdentity{caller.harness},
+		Reason:    sidecar.RunTaintCoverageLapse,
+		Process:   caller.harness,
+		Gap:       code,
+	})
 }
 
 // A call of an unbound session: a coverage lapse, so its placeholder is tainted, fsynced, before anything runs.

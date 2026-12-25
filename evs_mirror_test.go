@@ -337,3 +337,46 @@ func TestEvsMirrorHostRefusesAScheduleThatNeverRuns(t *testing.T) {
 		t.Errorf("no client: %v", err)
 	}
 }
+
+// A mirror that held a ref past an export keeps what it held once the export is read into a store in use, whether its
+// own listing or a read is the first to meet the import, and however far that store goes on. With no driver's statement
+// the lower head is the fork it was.
+func TestEvsMirrorKeepsWhatAnImportTook(t *testing.T) {
+	for _, signed := range []bool{true, false} {
+		check := newEvsImportedTestCase(t)
+		world := check.world
+		device := check.device(t, newEvsTestStore(t))
+		mirror, err := NewEvsMirror(device.client, world.repoId, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		version, chain := world.head()
+		if err := mirror.Store().RaiseRef(&EvsMirrorRef{RefId: world.refId, Version: version, Chain: chain, MirroredAt: device.clock.Now()}); err != nil {
+			t.Fatal(err)
+		}
+		device.clock.advance(time.Minute)
+		signer := check.admin
+		if !signed {
+			signer = nil
+		}
+		check.bringBack(t, signer)
+		for _, laterPushes := range []int{0, 4} {
+			for range laterPushes {
+				world.push(&evsTestChange{path: "a.txt", content: []byte("a in the new store")})
+			}
+			if !signed && 0 < laterPushes {
+				continue
+			}
+			result, err := mirror.Sync(t.Context())
+			if err != nil || !slices.Equal(result.LowerRefIds, []Id{world.refId}) {
+				t.Fatalf("a sync %d pushes past the import, signed %t: %+v %v", laterPushes, signed, result, err)
+			}
+			if held, ok, err := mirror.Store().Ref(world.refId); err != nil || !ok || held.Version != version || held.Chain != chain {
+				t.Errorf("what the mirror holds %d pushes past the import: %+v %v", laterPushes, held, err)
+			}
+		}
+		if alarms := evsImportedTestAlarms(device); (alarms == 0) != signed {
+			t.Errorf("%d alarms, the import signed %t", alarms, signed)
+		}
+	}
+}

@@ -339,7 +339,12 @@ func (self *HarnessManagement) currentWithLock(ctx context.Context) (*HarnessRem
 			return nil, &harnessRemoteUnsent{err: ErrHarnessRpcRefused}
 		}
 		if ctx.Err() == nil && host.core != nil && host.core.log != nil {
-			host.core.log.Infof("[harness]the link to %s may not be used: %v", host.name, err)
+			// by its id: an enclave's name is what its person calls it (I-13)
+			target := Id{}
+			if host.grant != nil {
+				target = host.grant.target
+			}
+			host.core.log.Infof("[harness]the link to %s may not be used: %v", target, err)
 		}
 		return nil, ErrHarnessRpcRefused
 	}

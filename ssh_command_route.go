@@ -78,7 +78,7 @@ func (self *Sidecar) sshNoRoute(why string) error {
 // resolveSshCommand under the configuration that stands now.
 func (self *Sidecar) sshCommandRouteNow(ctx context.Context, name, user string) (*sshCommandRoute, error) {
 	// before the key, which such a device cannot register
-	if self.deviceUnconsented() {
+	if self.DeviceUnconsented() {
 		return nil, sshEnclaveRefusal(name, ErrDeviceUnconsented)
 	}
 	local, err := self.sshAttachIdentity()

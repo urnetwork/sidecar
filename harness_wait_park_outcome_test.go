@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The check of a parked write once its person decided.
+
 import (
 	"context"
 	"strings"

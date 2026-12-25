@@ -131,8 +131,8 @@ func TestBridgeForwardAskedAgainRidesItsActivatedGrant(t *testing.T) {
 
 // A save's new base stands before this device has read its rules' ports. In that moment a forward by a rule with ports
 // is not judged, whether the device holds no detail or an older head's; once it holds the head's own, the forward is
-// live by the port the rule still names and not by the one it lost. A save that left the rule alone used to end every
-// such forward, since a rule with no ports in hand read as a rule that opens none.
+// live by the port the rule still names and not by the one it lost. A rule with no ports in hand reads as one that
+// opens none, so judging it then would end every such forward at a save that left the rule alone.
 func TestBridgeForwardWaitsForItsRulesPorts(t *testing.T) {
 	world := newTestBridgeFileWorld(t, false)
 	ctx := t.Context()

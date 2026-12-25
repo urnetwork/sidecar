@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The socket key of a first config draft pushed again.
+
 import (
 	"bytes"
 	"encoding/json"

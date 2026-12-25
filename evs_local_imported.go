@@ -9,7 +9,12 @@
 //	restart  the ref's record goes back to version 0, its tips log, tip index, held paths and born journal emptied, and
 //	         the replay that found it goes on from there: settle then moves the local branch back where it stood at the
 //	         tip applied last, as for a FORCE, and leaves a clone's own commits to the person's next push
-//	once     the record names the import, so a later replay goes on from what this one applied
+//	gone     a ref the store in use holds no version of, one the export did not hold, restarts too, and its local ref goes
+//	         as after a DELETE, with the refs/ur/evs/ tip that said evs holds its commits: a push of the branch, or of
+//	         another that grew from it, carries them again
+//	once     the record names the newest import, so a later replay goes on from what this one applied. A mount that
+//	         replayed nothing while several came is held to each it does not name, oldest first, and keeps its tip
+//	         under the first that took a version it applied
 
 package sidecar
 
@@ -27,10 +32,24 @@ func evsLocalKeptRef(migrationId Id, refId Id) string {
 	return evsLocalKeptRefPrefix + evsUrlId(migrationId) + "/" + evsUrlId(refId)
 }
 
-// The ref's record, started again where an import took versions it stands on: see the file header.
-func (self *EvsGitSyncEngine) restartPastImport(ctx context.Context, ref *EvsGitRef) (*EvsGitRef, error) {
-	taken, loss, err := self.client.pins.importLoss(self.mount.RepoId, ref.RefId)
-	if err != nil || taken == nil || ref.ImportId != nil && *ref.ImportId == taken.MigrationId {
+// The replay of a ref evs holds no version of: see the file header's gone row.
+func (self *EvsGitSyncEngine) replayGone(ctx context.Context, ref *EvsGitRef) (*EvsGitRef, error) {
+	ref, err := self.restartPastImport(ctx, ref, true)
+	if err != nil || ref.ImportId == nil || evsOidEqual(ref.Tip, ref.AppliedTip) {
+		return ref, err
+	}
+	// or a stop came between the two
+	if err := self.settle(ctx, ref.RefId); err != nil {
+		return nil, err
+	}
+	return self.loadRef(ctx, ref.RefId)
+}
+
+// The ref's record, started again where an import took versions it stands on, gone where evs holds none of the ref: see
+// the file header.
+func (self *EvsGitSyncEngine) restartPastImport(ctx context.Context, ref *EvsGitRef, gone bool) (*EvsGitRef, error) {
+	losses, err := self.client.pins.importLosses(self.mount.RepoId, ref.RefId, ref.ImportId)
+	if err != nil || len(losses) == 0 {
 		return ref, err
 	}
 	release, err := self.mount.locks.LockApply(ctx, ref.RefId)
@@ -42,16 +61,33 @@ func (self *EvsGitSyncEngine) restartPastImport(ctx context.Context, ref *EvsGit
 	if err != nil {
 		return nil, err
 	}
-	migrationId := taken.MigrationId
-	if stored.Version <= loss.Version {
-		stored.ImportId = &migrationId
+	newestId := losses[len(losses)-1].taken.MigrationId
+	at := slices.IndexFunc(losses, func(lost *evsImportLost) bool { return lost.loss.Version < stored.Version })
+	if at < 0 {
+		stored.ImportId = &newestId
 		return stored, self.state.writeGitRef(stored)
 	}
+	lines := []string{}
 	if stored.Tip != nil {
-		if err := self.mount.updateRefs(ctx, []string{"update " + evsLocalKeptRef(migrationId, ref.RefId) + " " + stored.Tip.String()}); err != nil {
+		lines = append(lines, "update "+evsLocalKeptRef(losses[at].taken.MigrationId, ref.RefId)+" "+stored.Tip.String())
+	}
+	if gone {
+		evsRef := evsLocalEvsRefPrefix + evsUrlId(ref.RefId)
+		tip, err := self.mount.localRef(ctx, evsRef)
+		if err != nil {
 			return nil, err
 		}
-		if err := self.client.writeQueue().keepGitAside(self.mount.RepoId, stored, taken); err != nil {
+		if tip != nil {
+			lines = append(lines, evsUpdateRefLine(evsRef, nil, tip))
+		}
+	}
+	if 0 < len(lines) {
+		if err := self.mount.updateRefs(ctx, lines); err != nil {
+			return nil, err
+		}
+	}
+	if stored.Tip != nil {
+		if err := self.client.writeQueue().keepGitAside(self.mount.RepoId, stored, losses[at].taken); err != nil {
 			return nil, err
 		}
 	}
@@ -60,7 +96,11 @@ func (self *EvsGitSyncEngine) restartPastImport(ctx context.Context, ref *EvsGit
 	}
 	restarted := newEvsGitRef(self.mount.RepoId, ref.RefId)
 	restarted.AppliedTip, restarted.SettleStopped, restarted.AppliedOrder = stored.AppliedTip, stored.SettleStopped, stored.AppliedOrder
-	restarted.ImportId = &migrationId
+	restarted.ImportId = &newestId
+	if gone {
+		// no version of the store in use gives them again, and settle asks for them
+		restarted.Name, restarted.Kind, restarted.OwnerSidecarId = stored.Name, stored.Kind, stored.OwnerSidecarId
+	}
 	if err := self.state.writeGitRef(restarted); err != nil {
 		return nil, err
 	}
@@ -103,26 +143,27 @@ func (self *evsLocalState) emptyRef(ref *EvsGitRef) error {
 	return self.writeBorn(ref.RefId, map[string]uint64{})
 }
 
-// Keeps the tip a mount's ref had as a git push set aside, once an import (evs_local_imported.go).
+// Keeps the tip a mount's ref had as a git push set aside, once an import (evs_local_imported.go), and counts it with
+// what the import kept, once too: a stop between the two leaves the count to the next replay.
 func (self *evsQueue) keepGitAside(repoId Id, ref *EvsGitRef, taken *EvsImportTaken) error {
-	kept, err := func() (bool, error) {
+	err := func() error {
 		self.lock.Lock()
 		defer self.lock.Unlock()
 		if err := self.loadWithLock(); err != nil {
-			return false, err
+			return err
 		}
 		store, err := self.store()
 		if err != nil {
-			return false, err
+			return err
 		}
 		records, err := self.waitingWithLock(store, func(record *evsQueueRecord) bool {
 			return record.RepoId == repoId && record.Kept != nil && record.Kept.MigrationId == taken.MigrationId && record.Git != nil && record.Git.RefId == ref.RefId
 		})
 		if err != nil || 0 < len(records) {
-			return false, err
+			return err
 		}
 		if err := self.keyWithLock(store); err != nil {
-			return false, err
+			return err
 		}
 		seq, queueId := self.nextWithLock()
 		record := &evsQueueRecord{
@@ -135,11 +176,10 @@ func (self *evsQueue) keepGitAside(repoId Id, ref *EvsGitRef, taken *EvsImportTa
 			record.RepoName = named(repoId)
 		}
 		_, err = self.stageWithLock(store, record, nil, nil)
-		return err == nil, err
+		return err
 	}()
-	if err != nil || !kept {
+	if err != nil {
 		return err
 	}
-	taken.KeptCount += 1
-	return self.client.pins.keepImport(repoId, taken)
+	return self.client.pins.countKeptTip(repoId, taken.MigrationId, ref.RefId)
 }

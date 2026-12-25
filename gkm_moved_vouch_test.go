@@ -2,6 +2,8 @@
 
 package sidecar_test
 
+// Who vouches for a moved repo's group once the device that moved it is gone.
+
 import (
 	"bytes"
 	"errors"

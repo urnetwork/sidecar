@@ -2,6 +2,8 @@
 
 package sidecar
 
+// What a crossing's approval shows of the enclave it goes to (harness_crossing_view.go).
+
 import (
 	"bytes"
 	"errors"

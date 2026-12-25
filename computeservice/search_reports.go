@@ -7,7 +7,8 @@
 //
 // A report the broker could not answer (the ledger or {cmpa} did not), is left out of the answers and comes again at
 // the next pull. A pull that cannot reach the signer counts and waits for the next. The loop runs on the engine's
-// context, so the engine's Close ends it, and gives its lease up as it ends.
+// context, so the engine's Close ends it, and gives its lease up as it ends. After a pull that went through, the loop
+// balances the day before where that is due (search_reconcile.go).
 //
 // Nothing here logs a report: its counts go to urnetwork_compute_search_authorizations_total (search_admit.go).
 // Safe for concurrent use; one pull at a time an instance.
@@ -37,6 +38,8 @@ type ComputeSearchPull struct {
 type ComputeSearchReportLoop struct {
 	admission *ComputeSearchAdmission
 	holder    []byte
+	// the loop's own, or a test's that starts none
+	balance *computeSearchDayBalance
 	// one pull at a time on this instance
 	pullLock sync.Mutex
 }
@@ -60,7 +63,7 @@ func newComputeSearchReportLoop(admission *ComputeSearchAdmission) *ComputeSearc
 		// no token, no lease: this instance never pulls, and another does
 		holder = nil
 	}
-	self := &ComputeSearchReportLoop{admission: admission, holder: holder}
+	self := &ComputeSearchReportLoop{admission: admission, holder: holder, balance: &computeSearchDayBalance{admission: admission}}
 	engine := admission.engine
 	if 0 < admission.settings.ReportPollInterval && admission.signer != nil && engine.deps.AdmissionsRedis != nil && holder != nil {
 		go self.run(engine.ctx)
@@ -83,10 +86,18 @@ func (self *ComputeSearchReportLoop) run(ctx context.Context) {
 			return
 		case <-engine.clock.After(self.admission.settings.ReportPollInterval):
 		}
-		if _, err := self.Pull(ctx); err != nil && !errors.Is(err, errComputeSearchRecovery) && ctx.Err() == nil {
+		if err := self.pass(ctx); err != nil && !errors.Is(err, errComputeSearchRecovery) && ctx.Err() == nil {
 			engine.metrics.alarms.Add(1, "search_report_pull")
 		}
 	}
+}
+
+// A pull, and then the day's balance: a day whose answers wait at this broker is not read as one that lacks them.
+func (self *ComputeSearchReportLoop) pass(ctx context.Context) error {
+	if _, err := self.Pull(ctx); err != nil {
+		return err
+	}
+	return self.balance.pass(ctx)
 }
 
 // One pull (see the file header): what it did, and an error where it could not lease, read or answer the signer.

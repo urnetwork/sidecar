@@ -11,7 +11,11 @@
 //	          opened from its RecoveryWrap against gen/<g>'s C_g, goes to §7.9's anchor check, which is CORE-M2-06's
 //	          (CONTRACTS.md). Until it passes the device uploads its ReaderKey and no KeyPackage (upkeep's
 //	          AwaitingAnchor). A failed check raises head_alarm (fork), drops what was opened and stops recovery in
-//	          this keychain for good; a check that could not run changes nothing. Nothing below runs before it passes
+//	          this keychain for good; a check that could not run changes nothing. Nothing below runs before it passes.
+//	          A device that filed a recovery and that another device or an admin admitted meanwhile anchors the same
+//	          way, by its member's own wrap: the code's genesis_sig, and not who signed the admission, says which
+//	          network this is. From there on it is a device as any other, which its admission's signer adds and
+//	          delivers to, and RunRecovery has nothing to do for it
 //	open      every other group's RecoveryWrap is opened the same way, its generation judged by the rotation checks,
 //	          kept, and its ladder walked
 //	self-join by external commit, the config group if this device is leaf-entitled there and every group it writes,
@@ -482,8 +486,8 @@ func (self *GkmGroupClient) AnchorRecovery(ctx context.Context, args *GkmRecover
 		return err
 	}
 	row := state.SidecarRow(self.args.SidecarId)
-	if !confirmed && joiningRepo != args.ConfigRepoId || !gkmRowStanding(row) || !gkmRecoveryAdmitted(state, row) {
-		return fmt.Errorf("%w: the recovery admission for the config repo is not present", ErrGkmWait)
+	if !confirmed && joiningRepo != args.ConfigRepoId || !gkmRowStanding(row) || !gkmRowDeviceOf(row, args.Binding.MemberId) {
+		return fmt.Errorf("%w: no admission of this device as the member's is present for the config repo", ErrGkmWait)
 	}
 	if state.Repo(args.ConfigRepoId) == nil {
 		return fmt.Errorf("%w: repo %s", ErrGkmNoRepo, args.ConfigRepoId)
@@ -573,6 +577,15 @@ func (self *GkmGroupClient) RunRecovery(ctx context.Context, args *GkmRecoverArg
 		return nil, ErrGkmRecoveryStopped
 	default:
 		return nil, ErrGkmRecoveryNotAnchored
+	}
+	state, err := self.currentState()
+	if err != nil {
+		return nil, err
+	}
+	if row := state.SidecarRow(self.args.SidecarId); gkmRowStanding(row) && !gkmRecoveryAdmitted(state, row) {
+		// admitted by another device or an admin, which adds it and delivers to it (the anchor row): the self-join is a
+		// recovery key's device's alone, and every verifier refuses it of any other (§10.8)
+		return []*GkmRecoveryRepo{}, nil
 	}
 	if _, err := self.recoveryState(); err != nil {
 		return nil, err
@@ -707,7 +720,7 @@ func (self *gkmGroupManager) recoverInFlow(ctx context.Context, args *GkmRecover
 	if err := self.syncEpochsInFlow(ctx, state); err != nil {
 		return finish(err)
 	}
-	return finish(self.runPendingInFlow(ctx))
+	return finish(self.runPendingInFlow(ctx, false))
 }
 
 // §10.8's self-join of this repo's group by external commit. joined is false, with no error, for a device the

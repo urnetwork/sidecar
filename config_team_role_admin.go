@@ -15,9 +15,15 @@
 //	save     SaveTeamRole, for a person's confirmation alone, plans again and saves only what the person was shown, by
 //	         the plan's digest. Of two admins' saves over one head one lands and the other is refused as stale; planned
 //	         again it stands on the first one's head, its default range drawn past the first one's
-//	range    where none is named, a new role takes the lowest /24 where nobody stands (chooseTeamRoleRange); a length
-//	         alone, /23, chooses one of that size, or for a role that stands, the range of that size around its own. A
-//	         changed range must hold every device that stands in the old one, since a device's address stays
+//	range    where none is named, a new role takes a /24 where nobody stands, with room to grow (chooseTeamRoleRange); a
+//	         length alone, /23, chooses one of that size, or for a role that stands, the range of that size around its
+//	         own. A changed range must hold every device that stands in the old one: a device moves with its role,
+//	         never with the range
+//	moves    a device whose first role changes takes an address of the new one's range, by a statement of its own
+//	         (bridge_address_move.go), once the network turned address_moves on (§7.9's Authorization features). A save
+//	         turns it on beside the role, in the same head, where api lists no device of the team that lacks it, and its
+//	         plan says so for the person to confirm; while one lacks it, devices keep their addresses, and the list and
+//	         the plan name those to update (TeamAddressMoves)
 //	rights   the record says which built-in role's management rights the role's people are given; each person holds them
 //	         once that built-in role is theirs by its own signed change (ChangeMemberRole), never by the group, so an
 //	         identity provider that adds a person to the group gives them no management right (§7.6). TeamRoles says whose
@@ -92,7 +98,7 @@ type TeamRolePerson struct {
 type TeamRoleDevice struct {
 	SidecarId Id
 	// Its overlay address, invalid while it has none, and whether the address stands in the role's range: a device that
-	// had one before the role was its first keeps it.
+	// had one before the role was its first keeps it until it moves.
 	Address netip.Addr
 	InRange bool
 }
@@ -112,12 +118,52 @@ type TeamRoleView struct {
 	HostCount int
 }
 
+// Whether the addresses of a Team's devices move with their first role (the file's moves row).
+type TeamAddressMoves struct {
+	// On for the network, for good.
+	On bool
+	// Off, and a change of a role made on this device now turns them on: it is an Owner's or Admin's, the services
+	// implement moves, and api lists no device that lacks them.
+	Ready bool
+	// Off, the devices whose last stated features lack moves, as api lists them to an Owner's or Admin's device, to be
+	// updated first, and whether more do; none elsewhere and while no answer of api's is current.
+	LackingSidecarIds []Id
+	LackingMore       bool
+}
+
+// Whether addresses move at state, by the core answer core, nil while none is current, for the device sidecarId of a
+// release implementing implemented.
+func teamAddressMovesAt(state *ConfigState, core *SidecarSyncCore, sidecarId Id, implemented AuthFeature) *TeamAddressMoves {
+	status := authFeatureStatusAt(state, core, sidecarId, implemented, AuthFeatureAddressMoves)
+	if status.On {
+		return &TeamAddressMoves{On: true}
+	}
+	return &TeamAddressMoves{
+		Ready:             status.MayTurnOn && status.PausingKnown && !status.PausingMore && len(status.PausingSidecarIds) == 0,
+		LackingSidecarIds: status.PausingSidecarIds, LackingMore: status.PausingMore,
+	}
+}
+
+// Whether the addresses of the team's devices move with their first role now: ErrSidecarActNoAuthority before a verified
+// state.
+func (self *Sidecar) TeamAddressMoves() (*TeamAddressMoves, error) {
+	state, err := self.configState()
+	if err != nil {
+		return nil, ErrSidecarActNoAuthority
+	}
+	return teamAddressMovesAt(state, self.authFeatureCore(), self.authFeatureSidecarId(), AuthFeaturesImplemented()), nil
+}
+
 // What a change does, for the person to confirm.
 type TeamRolePlan struct {
 	// The role as it stands, nil for a new one, and as it will be, nil for one taken away.
 	Previous *TeamRoleView
 	Role     *TeamRoleView
 	Save     *AclSavePlan
+	// Whether addresses move with their devices' first roles: Ready where this save turns that on, whether it changes a
+	// role or takes one away. Nil where they do not move and the change leaves no role to move to: such a save turns
+	// nothing on, and there is nothing to say of moves.
+	Moves *TeamAddressMoves
 	// What SaveTeamRole takes back: the head, the policy save's preview and the roles.
 	Digest [sha256.Size]byte
 }
@@ -407,6 +453,10 @@ func teamRoleSettings(head *ConfigHead, change *TeamRoleChange, role *TeamRole) 
 	roles, stands := teamRoleRowsOf(settings)
 	index := slices.IndexFunc(roles, func(other *TeamRole) bool { return other.RoleId == role.RoleId })
 	row := role.wire()
+	if 0 <= index {
+		// what a later build says of the role stays, whatever this one changes of it
+		row.ProtoReflect().SetUnknown(slices.Clone(stands[index].ProtoReflect().GetUnknown()))
+	}
 	switch {
 	case change.Remove:
 		settings.TeamRoles = slices.DeleteFunc(settings.TeamRoles, func(other *protocol.TeamRole) bool { return other == stands[index] })
@@ -460,7 +510,8 @@ func (self *Sidecar) teamRolePlanAtRef(ctx context.Context, change *TeamRoleChan
 	if err != nil {
 		return nil, nil, err
 	}
-	plan, err := planTeamRole(change, state, tip, view, func(source []byte) (*AclSavePlan, error) {
+	moves := teamAddressMovesAt(state, self.authFeatureCore(), view.self, AuthFeaturesImplemented())
+	plan, err := planTeamRole(change, state, tip, view, moves, func(source []byte) (*AclSavePlan, error) {
 		return self.aclWriterPlan(ctx, source, subjects, state, head)
 	})
 	if err != nil {
@@ -471,9 +522,9 @@ func (self *Sidecar) teamRolePlanAtRef(ctx context.Context, change *TeamRoleChan
 }
 
 // Plans change over the head tip names, whose policy document it holds, at state, with the addresses view knows, for
-// view's device, which is refused unless it may sign the record; planSave plans the edited document's save over that
-// head.
-func planTeamRole(change *TeamRoleChange, state *ConfigState, tip *ConfigHeadTip, view *bridgeFileView, planSave func(source []byte) (*AclSavePlan, error)) (*TeamRolePlan, error) {
+// view's device, which is refused unless it may sign the record, turning address moves on where moves finds them ready
+// and a role is left to move to; planSave plans the edited document's save over that head.
+func planTeamRole(change *TeamRoleChange, state *ConfigState, tip *ConfigHeadTip, view *bridgeFileView, moves *TeamAddressMoves, planSave func(source []byte) (*AclSavePlan, error)) (*TeamRolePlan, error) {
 	if err := configServiceSettingsSigner(state, view.self); err != nil {
 		return nil, err
 	}
@@ -509,6 +560,15 @@ func planTeamRole(change *TeamRoleChange, state *ConfigState, tip *ConfigHeadTip
 	if err != nil {
 		return nil, err
 	}
+	switch {
+	case moves.On:
+	case len(settings.GetTeamRoles()) == 0:
+		// the last role goes, so the save turns nothing on and its plan says nothing of moves
+		moves = nil
+	case moves.Ready:
+		// the bit and the role land in one head, so no base holds the role's new devices with moves off
+		settings.AuthFeatures, changed = settings.AuthFeatures|uint32(AuthFeatureAddressMoves), true
+	}
 	save, err := planSave(edited)
 	if err != nil {
 		return nil, err
@@ -517,7 +577,7 @@ func planTeamRole(change *TeamRoleChange, state *ConfigState, tip *ConfigHeadTip
 		save.settings = settings
 	}
 	save.ref = tip
-	plan := &TeamRolePlan{Save: save}
+	plan := &TeamRolePlan{Save: save, Moves: moves}
 	if previous != nil {
 		if plan.Previous, err = teamRoleViewOf(previous, head, state, view); err != nil {
 			return nil, err

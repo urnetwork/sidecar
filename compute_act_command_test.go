@@ -2,6 +2,8 @@
 
 package sidecar
 
+// An act's signed command, read back as the network and the body it was made for (compute_act_command.go).
+
 import (
 	"bytes"
 	"errors"

@@ -132,6 +132,10 @@ Readings:
   decision, not the action's.
 - **A message given up** after 7 days, or a request with no decision in 7 days, stays in the outbox, shown as not
   sent, until the person removes it; a posted message's bundle and files go after 7 days.
+- **A message that waited** is scanned again as it leaves. With what its person hid meanwhile it is given up, hold
+  `secret_in_message`, and their Resend sends it as it is; what they decided to send goes while no more of it is hidden.
+  One an earlier try brought to support, its answer lost, is asked about there and taken as posted. A device that cannot
+  scan keeps it, hold `scan_unavailable`. A person's enumerated report has no words and is not scanned.
 - **The person's support key** is kept in the client's sealed state until the harness config's `support` key exists
   (DESIGN §16.6's harness/ path), written only by the person's own act (`ur support set` on /dev/tty, `SetSettings`).
 - **`ur support send` from a harness's process** is the run's message under the session agent's name, kind 27, and at

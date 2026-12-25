@@ -463,9 +463,9 @@ func (self *cloudGcpApi) status(ctx context.Context, token []byte, stack *cloudG
 	case "RUNNING":
 		state = cloudGcpVmRunning
 	case "TERMINATED", "SUSPENDED":
-		state, reason = cloudGcpVmStopped, cloudWords(instance.StatusMessage)
+		state, reason = cloudGcpVmStopped, cloudWords(instance.StatusMessage, self.settings.ReasonMaxByteCount)
 	case "STOPPING", "SUSPENDING":
-		state, reason = cloudGcpVmStopping, cloudWords(instance.StatusMessage)
+		state, reason = cloudGcpVmStopping, cloudWords(instance.StatusMessage, self.settings.ReasonMaxByteCount)
 	case "PROVISIONING", "STAGING", "REPAIRING":
 		state = cloudGcpVmStarting
 	default:

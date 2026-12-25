@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The devices that wait for an admission, and what their members are asked (identity_waiting_devices.go).
+
 import (
 	"bytes"
 	"context"
@@ -69,6 +71,34 @@ func TestWaitingDeviceIsAskedAboutOnce(t *testing.T) {
 	world.look(t, world.memberId)
 	if items := world.pending(t); len(items) != 0 {
 		t.Fatalf("an admitted device left %+v", items[0])
+	}
+}
+
+// As many devices of one answer are looked at as the settings say, in the order api names them.
+func TestWaitingDevicesAreLookedAtUpToTheirSetting(t *testing.T) {
+	world := newTestDeviceAdmission(t)
+	if count := world.sidecar.settings.waitingDeviceCount(); count != 16 || (&SidecarSettings{}).waitingDeviceCount() != count {
+		t.Fatalf("by default %d devices are looked at", count)
+	}
+	world.consentSelf()
+	waiting := &world.sidecar.waitingDevices
+	awaitTestState(t, "the end of the pass the world's authority began", func() bool {
+		waiting.stateLock.Lock()
+		defer waiting.stateLock.Unlock()
+		return !waiting.running
+	})
+	// api names this device too, which asks about nothing, before the one that waits
+	waiting.set([]SidecarSyncCoreDevice{
+		{SidecarId: world.sidecar.currentIdentity().SidecarId, MemberId: world.memberId}, {SidecarId: world.api.target, MemberId: world.memberId},
+	})
+	for looked, want := range []int{0, 1} {
+		world.sidecar.settings.WaitingDeviceCount = 1 + looked
+		if err := world.sidecar.openWaitingDevicesPass(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if items := world.pending(t); len(items) != want {
+			t.Errorf("%d devices looked at ask %d questions, want %d", 1+looked, len(items), want)
+		}
 	}
 }
 
@@ -195,7 +225,7 @@ func TestWaitingDeviceIsAskedAboutAgainOnceItsApprovalCannotLand(t *testing.T) {
 	}
 }
 
-// A device whose approval was lost before this release, its item closed and nothing pending for it, is let in by a person
+// A device whose item an earlier release closed, its approval lost and nothing pending for it, is let in by a person
 // who names it, and so is one closed by an admission that the log no longer shows.
 func TestWaitingDeviceNamedOpensAnAnswerWithNothingBehindIt(t *testing.T) {
 	for _, decision := range []string{SidecarDecisionApprove, "closed"} {

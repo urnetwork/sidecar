@@ -169,8 +169,8 @@ func TestBrowserBurnerApprovalConfirmsMailboxScopeAndReplaysGrant(t *testing.T) 
 	testBrowserApproval(t, BrowserAdmissionBurner, false)
 }
 
-// A browser confirmed once, its admission refused after its answer was lost, is admitted by the next confirmation: it
-// answered "pending" for good, with nothing pending.
+// A browser confirmed once, its admission refused after its answer was lost, is admitted by the next confirmation, and
+// does not answer "pending" for good with nothing pending.
 func TestBrowserConfirmedAgainAfterItsAdmissionNeverLanded(t *testing.T) {
 	testBrowserApproval(t, BrowserAdmissionPage, true)
 	testBrowserApproval(t, BrowserAdmissionBurner, true)

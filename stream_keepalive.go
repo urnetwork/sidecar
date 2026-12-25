@@ -22,7 +22,8 @@
 // unless its own wake came first.
 //
 // The same wake times the frames a sidecar stream holds for a Hello to prove a new epoch of its session, and has this
-// side prove its own session afresh under its streams (stream_session.go).
+// side prove its own session afresh under its streams (stream_session.go), and asks a peer that may have restarted which
+// of its streams it still holds (stream_restart.go).
 //
 // One loop per dispatcher, started with the first stream, which waits on the clock, a change to the
 // streams or the dispatcher's end, so it never spins.
@@ -75,6 +76,7 @@ func (self *Subprotocol) runStreamKeepalive() {
 			// a dispatcher that closed as the acts ran asks the clock for nothing
 			return
 		}
+		self.streamProbeWake()
 		if held := self.streamSessionWake(now); !held.IsZero() && (next.IsZero() || held.Before(next)) {
 			next = held
 		}

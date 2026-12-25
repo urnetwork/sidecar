@@ -3,15 +3,19 @@
 // The raises a person approved, on the device that asked (DESIGN-COMPUTE §16.3, §16.4). The broker lifts its own cap
 // when kind 21's use reaches it. The device's ledger holds the same caps ahead of the broker, so it reads the same
 // answer: from the use as it completes, and after a restart from the approval ledger's outcomes. A raise lifts its
-// subject's budgets of its period until that period ends. A run's and a grant's are not the ledger's to lift.
+// subject's budgets of its period until that period ends. A run's is not the ledger's to lift. A gateway grant's names
+// its agent beside it, whose budgets it lifts here and at the broker (QD-1436), and the grant keeps its approval, by which
+// the same raise lifts the grant's own amount for as long, however late the person approved it.
 //
 // filedBudgetRaises is what a raise asked for again is matched to: the approvals that can still answer it.
 //
-// ComputeBudgets is the device's view for `ur compute budget`: each budget this device counts, its cap and its room.
+// ComputeBudgets is the device's view for `ur compute budget`: each budget this device counts, its gateway grants' among
+// them, its cap and its room.
 
 package sidecar
 
 import (
+	"errors"
 	"slices"
 	"time"
 
@@ -39,18 +43,20 @@ func computeBudgetRaisesOf(answer *protocol.ComputeBudgetRaiseAnswer, sidecarId 
 	if subjectId == sidecarId {
 		names = []string{ComputeBudgetNameDevice, ComputeBudgetNameCeiling, ComputeBudgetNameSubject, ComputeBudgetNameTagged}
 	}
+	// zero for an answer that names none
+	approvalId, _ := IdFromBytes(answer.GetApprovalId())
 	raises := []*ComputeBudgetRaise{}
 	for _, name := range names {
 		raises = append(raises, &ComputeBudgetRaise{
 			Name: name, SubjectId: subjectId, Period: period, CapNanoUsd: answer.GetAmount(),
-			NotAfter: time.UnixMilli(min(endsMs, answer.GetExpireMs())),
+			NotAfter: time.UnixMilli(min(endsMs, answer.GetExpireMs())), ApprovalId: approvalId,
 		})
 	}
 	return raises
 }
 
-// Whether action's raise, taken at taken, has ended by now: a day's or a month's with its UTC period. A gateway grant
-// keeps the amount it was raised to, and a run's budget ends with the run.
+// Whether action's raise, taken at taken, has ended by now: a day's or a month's with its UTC period, a gateway grant's
+// with its agent's. One that names no agent, as a grant's did before QD-1436, stands, and a run's budget ends with the run.
 func budgetRaiseEnded(action *StoredCanonicalAction, taken time.Time, now time.Time) bool {
 	budget := action.Action.GetBudget()
 	period := ComputeBudgetPeriod(budget.GetPeriod())
@@ -215,10 +221,11 @@ func (self *Sidecar) noteComputeBudgetRaise(answer *protocol.ComputeBudgetRaiseA
 
 // One budget this device counts.
 type ComputeBudgetRow struct {
-	// The budget's name: agent, device, ceiling, subject or tagged.
+	// The budget's name: agent, device, ceiling, subject, tagged or grant.
 	Subject   string `json:"subject"`
 	SubjectId Id     `json:"subject_id"`
-	// The agent's name while it runs here; empty for the device's own budgets and for an agent that ended.
+	// The agent's name while it runs here, or the harness and agent label of a gateway grant; empty for the device's own
+	// budgets and for an agent that ended.
 	Name string `json:"name,omitempty"`
 	// day or month.
 	Period      string `json:"period"`
@@ -228,8 +235,37 @@ type ComputeBudgetRow struct {
 	RaisedUntilMs int64 `json:"raised_until_ms,omitempty"`
 }
 
-// The device's budgets now: its own, then those of agentId, or of each agent it runs, spent for or raised where nil.
-// What is left is what this device recorded; the broker holds every cap whole.
+// The gateway grants that stand on sidecar's network, on a build that serves a gateway (gateway_grant.go).
+var computeBudgetGrantSource func(sidecar *Sidecar) ([]*ComputeBudgetGrant, error)
+
+// This device's gateway grants, none on a build without a gateway.
+func (self *Sidecar) computeBudgetGrants() ([]*ComputeBudgetGrant, error) {
+	if computeBudgetGrantSource == nil {
+		return nil, nil
+	}
+	return computeBudgetGrantSource(self)
+}
+
+// The grant a call spends, nil for a call under none. An error where the grant no longer stands, or its store does not
+// read: a call never passes a budget it has not read.
+func (self *Sidecar) computeBudgetGrantOf(budget *InferBudgetRef) (*ComputeBudgetGrant, error) {
+	if budget == nil || budget.Kind != InferBudgetGrant || computeBudgetGrantSource == nil {
+		return nil, nil
+	}
+	grants, err := self.computeBudgetGrants()
+	if err != nil {
+		return nil, err
+	}
+	for _, grant := range grants {
+		if grant.Id == budget.Id {
+			return grant, nil
+		}
+	}
+	return nil, errors.New("the gateway grant was revoked or has expired")
+}
+
+// The device's budgets now: its own, then those of agentId, or of each agent it runs, spent for or raised where nil, and
+// then its gateway grants'. What is left is what this device recorded; the broker holds every cap whole.
 func (self *Sidecar) ComputeBudgets(agentId *Id) ([]*ComputeBudgetRow, error) {
 	budgets, err := sidecarComputeComponent[sidecarBudgets](self, budgetComponentName)
 	if err != nil {
@@ -280,7 +316,47 @@ func (self *Sidecar) ComputeBudgets(agentId *Id) ([]*ComputeBudgetRow, error) {
 			rows = append(rows, row)
 		}
 	}
+	if agentId != nil {
+		return rows, nil
+	}
+	grants, err := self.computeBudgetGrants()
+	if err != nil {
+		self.log.Warningf("[infer]the gateway grants' budgets do not read, so the device's are listed without them: %v", err)
+		return rows, nil
+	}
+	for _, grant := range grants {
+		call, err := self.computeBudgetCall(&grant.AgentId, now)
+		if err != nil {
+			return nil, err
+		}
+		call.Grant = grant
+		rows = append(rows, computeBudgetGrantRows(grant, ComputeBudgetsFor(call, self.settings.Budget, now), ledger)...)
+	}
 	return rows, nil
+}
+
+// A grant's rows among budgets, those of a call made under it. Its agent may have spent outside the grant, so no more is
+// left of the grant's than of its agent's.
+func computeBudgetGrantRows(grant *ComputeBudgetGrant, budgets []*ComputeBudget, ledger *BudgetLedger) []*ComputeBudgetRow {
+	rows := []*ComputeBudgetRow{}
+	for _, budget := range budgets {
+		if budget.Name != ComputeBudgetNameGrant {
+			continue
+		}
+		left := ledger.Room(budget)
+		for _, agent := range budgets {
+			if agent.Name == ComputeBudgetNameAgent && agent.Period == budget.Period {
+				left = min(left, ledger.Room(agent))
+			}
+		}
+		row := &ComputeBudgetRow{Subject: budget.Name, SubjectId: grant.Id, Name: grant.Name, Period: budget.Period.String(),
+			CapNanoUsd: int64(budget.CapNanoUsd), LeftNanoUsd: int64(left)}
+		if !budget.RaisedUntil.IsZero() {
+			row.RaisedUntilMs = budget.RaisedUntil.UnixMilli()
+		}
+		rows = append(rows, row)
+	}
+	return rows
 }
 
 // The agents the device knows by its tallies, its Harness and its raises, in id order, and the names of those that run

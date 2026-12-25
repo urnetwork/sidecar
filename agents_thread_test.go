@@ -11,6 +11,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"math"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -254,6 +255,42 @@ func TestFirstVersionIsTheMessage(t *testing.T) {
 	}
 	if world.alarmCount() != 1 {
 		t.Fatalf("%d alarms for one rewrite", world.alarmCount())
+	}
+}
+
+// A writer picks its message's seq, so a thread may hold the last number there is. It is still answered, and closed.
+func TestThreadAtTheLastSeqIsAnswered(t *testing.T) {
+	env := newTestAgentThreadEnv(t)
+	world := env.world
+	sent, err := env.laptop.Send(world.ctx, &AgentSendArgs{From: "orchestrator", To: "fix", Body: "run the tests"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := NewAgentMessageId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := &AgentMessage{Id: id, Thread: sent.Message.Thread, Seq: math.MaxUint64, From: AgentMessageFrom{MemberId: world.member, Person: true},
+		To: sent.Message.To, Kind: AgentMessageKindReply, Body: "the last number", Created: world.now()}
+	data, err := EncodeAgentMessage(last, world.settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	func() {
+		world.stateLock.Lock()
+		defer world.stateLock.Unlock()
+		world.repo(sent.RepoId).put(world.phone, last.Path(), data)
+	}()
+	if _, err := env.laptop.Send(world.ctx, &AgentSendArgs{From: "fix", To: "orchestrator", Thread: sent.Message.Thread,
+		ThreadRepoId: sent.RepoId, Body: "all pass"}); err != nil {
+		t.Fatalf("an answer past the last number: %v", err)
+	}
+	if _, err := env.laptop.Close(world.ctx, &AgentCloseArgs{From: "fix", To: "orchestrator", Thread: sent.Message.Thread, RepoId: sent.RepoId}); err != nil {
+		t.Fatalf("a close past the last number: %v", err)
+	}
+	thread, err := env.phone.Thread(world.ctx, sent.RepoId, sent.Message.Thread)
+	if err != nil || len(thread.Messages) != 4 || !thread.Closed {
+		t.Fatalf("the thread: %+v, %v", thread, err)
 	}
 }
 

@@ -1,5 +1,5 @@
 // `ur status`'s storage line (§5.4's SidecarStorageState; owner decision 816): where the network's content lives, as
-// the daemon's network sees it, and the quiet sync status, so a person learns from ur status alone that an island holds
+// the daemon's network sees it, the quiet sync status and the queued changes that ended refused, so a person learns from ur status alone that an island holds
 // the data, that its holder is offline or that changes wait for it. Nothing when the daemon hosts several networks and
 // none is named, or answers no storage state.
 
@@ -29,7 +29,7 @@ func urStatusStorageLine(state *sidecar.DaemonStorageState) string {
 	line := "storage:    " + state.Mode
 	if state.Mode != "hosted" {
 		line += " on " + urStorageHolderText(state)
-		if !state.HolderThis && !state.HolderReachable {
+		if urStorageHolderAway(state) {
 			// so git and the tools answer from what this device holds, which may be old (§11.11's offline row)
 			line += ", offline"
 		}
@@ -43,6 +43,9 @@ func urStatusStorageLine(state *sidecar.DaemonStorageState) string {
 			line += "\n            " + text
 		}
 	}
+	if text := urStorageRefusedText(state); text != "" {
+		line += "\n            " + text
+	}
 	return line
 }
 
@@ -51,14 +54,15 @@ func urStorageMovingText(state *sidecar.DaemonStorageState) string {
 	if state.MovingRepo == "" {
 		return ""
 	}
+	repo := urSearchSafe(state.MovingRepo)
 	why := "its branches did not come over from the storage that left this device. That is tried again"
 	switch state.MovingWait {
 	case sidecar.StorageMovingNow:
-		return state.MovingRepo + ": its branches are coming over from the storage that left this device, and its other changes wait for them"
+		return repo + ": its branches are coming over from the storage that left this device, and its other changes wait for them"
 	case sidecar.StorageMovingSlow:
 		why = "git fetched its branches for a long time and then said nothing new. That is tried again, with more time"
 	case sidecar.StorageMovingDiskFull:
 		why = "this device's disk is full. Make room, and its branches come over by themselves"
 	}
-	return state.MovingRepo + " waits, with all its changes: " + why
+	return repo + " waits, with all its changes: " + why
 }

@@ -112,6 +112,14 @@ type sidecarGeneration struct {
 	// closed once the start's post of the replaced clients' removals has returned (identity_remove_api.go)
 	replacedDone chan struct{}
 	core         sidecarCoreSync
+	// whether api is asked for core while the client is not connected too: a page's, whose requests pass where its
+	// socket is refused (§6.8's pages in place of hints)
+	coreByRequests bool
+	// hands core's raise of the secure floor to the leg's dispatcher (§6.4), and answers whether it is past this release's
+	// own secure_version; set by the leg as it starts, nil on one with no Hello
+	applySecureFloor func(floor uint32) (updateDue bool)
+	// the newest core answer's floor is past this release, which ur status shows
+	secureUpdateDue atomic.Bool
 }
 
 // connect's AuthorizationClosed for this generation's client: a close for unavailability is ignored, and anything
@@ -230,6 +238,7 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 		ctx:                 generationCtx,
 		cancel:              cancel,
 		core:                sidecarCoreSync{requests: NewMonitorValue(sidecarCoreRequest{})},
+		coreByRequests:      0 < self.settings.ProtocolSettings.UnhintedRefetchInterval,
 	}
 	if self.leg != nil {
 		testHookBarrier("sidecar.generation.start.before", args.identity.SidecarId.String())
