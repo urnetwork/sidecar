@@ -2,6 +2,9 @@
 
 package sidecar
 
+// Which shared inboxes a removal, a change of roles or a sign-out may leave without a reader or without their keys:
+// what the person reads before they sign, and that nothing is signed until they did.
+
 import (
 	"context"
 	"errors"

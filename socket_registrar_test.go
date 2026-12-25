@@ -1619,6 +1619,31 @@ func TestSocketRegistrarUnlistensAPageWhoseAnswerWasLost(t *testing.T) {
 	}
 }
 
+// A device's own clock stands still while it sleeps, and its heartbeat's time carries a reading of that clock. Once the
+// device slept past its leases the set is due all the same at the next look, and so is a try again it slept past.
+func TestSocketRegistrarCountsTheSleepTowardsItsHeartbeat(t *testing.T) {
+	state := newTestSocketState(nil, 0.5)
+	at := time.Now()
+	addTestSocketEntry(t, state, newTestSocketSigner("a"), nil, testSocketArgs("tls/443/blog"), at)
+	runTestSocketRound(t, state, at)
+	if call, wakeAt := state.next(at.Add(time.Second)); call != nil || !wakeAt.Equal(state.heartbeatAt) {
+		t.Fatalf("a second on, awake: a call %+v, or a wait until %v", call, wakeAt)
+	}
+	woken := testClockSlept(t, at, time.Second, time.Minute)
+	call, _ := state.next(woken)
+	if call == nil || len(call.args.Registrations) != 1 {
+		t.Fatalf("a second on by the device's own clock and a minute by the wall's: %+v", call)
+	}
+
+	state.finish(call, nil, context.DeadlineExceeded, woken, woken)
+	if call, _ := state.next(woken); call != nil {
+		t.Fatal("no wait after a failed call")
+	}
+	if call, _ := state.next(testClockSlept(t, woken, time.Millisecond, time.Minute)); call == nil || len(call.args.Registrations) != 1 {
+		t.Errorf("a try again the device slept past: %+v", call)
+	}
+}
+
 // A Listen waiting for its verdict ends when its entry is removed or the registrar closes, never with a verdict it
 // did not get.
 func TestSocketRegistrarVerdictEndsWithTheEntry(t *testing.T) {

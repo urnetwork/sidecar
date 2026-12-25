@@ -249,6 +249,37 @@ func TestDaemonBuildsEachNetworksClients(t *testing.T) {
 	}
 }
 
+// Each generation asks for all its groups' state once as it attaches, rather than an hour later: the notices of its start
+// may have come before it listened, and here none come at all, its dispatcher having no push client.
+func TestDaemonAsksForItsGroupsStateAsEachGenerationAttaches(t *testing.T) {
+	world := newTestUrFollowWorld(t, 1)
+	running := world.host(world.networks[0], nil)
+	world.standing(running, world.networks[0])
+	clients := testUrClientsOf(running)
+	_, hints, err := clients.intake()
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := make(chan struct{}, 1)
+	hints.AddResync(func(ctx context.Context) {
+		select {
+		case asked <- struct{}{}:
+		default:
+		}
+	})
+	component := &urNetworkClientsComponent{clients: clients}
+	for generation := range 2 {
+		if err := component.Attach(&sidecar.SidecarEnv{Ctx: world.ctx, Subprotocol: &sidecar.Subprotocol{}}); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-asked:
+		case <-world.ctx.Done():
+			t.Fatalf("generation %d asked for nothing: %v", generation, world.ctx.Err())
+		}
+	}
+}
+
 // urDaemonEvsClient refuses a network whose follower refused its log, naming the refusal, and git's service through the
 // daemon answers that network's session with git's ERR line saying so; a standing network's session goes to its own
 // evs client's git service, which answers with its local tier's own reason where evs serves nothing, its mount's hooks

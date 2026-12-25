@@ -463,6 +463,10 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 	if 0 < state.DiskBytes {
 		store += fmt.Sprintf("; disk %s, %s free", urStorageSizeText(state.DiskBytes), urStorageSizeText(state.FreeBytes))
 	}
+	if text := urStorageNotOpenText(state); text != "" {
+		// the sizes are the open store's to tell
+		store = "store:      not open: " + text
+	}
 	lines = append(lines, store)
 	if state.Format2 {
 		lines = append(lines, "format:     "+urStorageFormat2Text(state))

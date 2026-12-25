@@ -276,8 +276,10 @@ type testTemplateEvalBarrier struct {
 	refuse                   error
 }
 
+// The batch's size.
 func (self *testTemplateEvalBarrier) Batch() int { return self.batch }
 
+// Adds one to count, and notes one that came out of order.
 func (self *testTemplateEvalBarrier) count(count *int, ordered func() bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -285,6 +287,7 @@ func (self *testTemplateEvalBarrier) count(count *int, ordered func() bool) {
 	self.misordered = self.misordered || !ordered()
 }
 
+// Opens a room once every room of the batch was asked for, before any agent works.
 func (self *testTemplateEvalBarrier) Admit(ctx context.Context, task ProgramEvalTask) (ProgramEvalSnapshot, error) {
 	self.admits.Done()
 	self.admits.Wait()
@@ -292,6 +295,7 @@ func (self *testTemplateEvalBarrier) Admit(ctx context.Context, task ProgramEval
 	return ProgramEvalSnapshot{Guest: NewId(), BaseCommit: task.BaseCommit, DependenciesReady: true, RemoteRemoved: true, LaterHistoryRemoved: true, Egress: "none", Tainted: true}, self.refuse
 }
 
+// Works once every agent of the batch has begun, after all rooms are open.
 func (self *testTemplateEvalBarrier) Work(ctx context.Context, snapshot ProgramEvalSnapshot, name, text string) error {
 	self.works.Done()
 	self.works.Wait()
@@ -299,6 +303,7 @@ func (self *testTemplateEvalBarrier) Work(ctx context.Context, snapshot ProgramE
 	return nil
 }
 
+// Grades once the whole batch worked.
 func (self *testTemplateEvalBarrier) Grade(ctx context.Context, snapshot ProgramEvalSnapshot) (PickerCounts, error) {
 	self.count(&self.graded, func() bool { return self.worked == self.batch })
 	return PickerCounts{Worker: PickerUsage{Tokens: PickerClasses{Fresh: 1}, ActiveMs: 1}, ElapsedMs: 1}, nil

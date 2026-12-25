@@ -2,8 +2,11 @@
 
 package sidecar
 
+// A re-enrollment that never finished: the next one goes past it, and a logout removes the client it left.
+
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -205,6 +208,76 @@ func TestPairAfterAPairingThatGotNoAnswer(t *testing.T) {
 		if removed := world.api.removedSoFar(); !slices.Equal(removed, want) {
 			t.Errorf("%s: removed %v, want %v", c.name, removed, want)
 		}
+	}
+}
+
+// A pairing tried again with the very child whose bind got no answer never goes past that child, where one host of api's
+// refuses its token for a while: api binds a client once, and the removal of the one passed would end the one the device
+// then runs on. It is told of the refusal, and the next try finishes the child.
+func TestPairWithTheSameChildNeverGoesPastIt(t *testing.T) {
+	for _, landed := range []bool{false, true} {
+		world := newPairTestWorld(t)
+		first := world.sidecar.currentIdentity()
+		childId := NewId()
+		childByJwt := testPairChildToken(world.api.networkId, childId, true)
+		world.loseBind(landed)
+		if err := world.sidecar.Pair(t.Context(), childByJwt); !errors.Is(err, ErrSidecarBindingPending) {
+			t.Fatalf("landed %t: a bind with no answer: %v", landed, err)
+		}
+		world.bindAgain(true, childByJwt)
+		if err := world.sidecar.Pair(t.Context(), childByJwt); !errors.Is(err, ErrSidecarBindingPending) || !sidecarBearerRefused(err) {
+			t.Fatalf("landed %t: the same child while api refuses its token: %v", landed, err)
+		}
+		func() {
+			world.api.stateLock.Lock()
+			defer world.api.stateLock.Unlock()
+			world.api.goneBearers = nil
+		}()
+		if err := world.sidecar.Pair(t.Context(), childByJwt); err != nil {
+			t.Fatalf("landed %t: the same child once api takes its token: %v", landed, err)
+		}
+		awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 2))
+		<-world.sidecar.runningGeneration().replacedDone
+		if identity := world.sidecar.currentIdentity(); identity.ClientId != childId || identity.SidecarId != first.SidecarId {
+			t.Errorf("landed %t: paired as %+v after %+v", landed, identity, first)
+		}
+		if removed := world.api.removedSoFar(); !slices.Equal(removed, []Id{first.ClientId}) {
+			t.Errorf("landed %t: removed %v, want the old client %s alone and not the child %s", landed, removed, first.ClientId, childId)
+		}
+	}
+}
+
+// A candidate that an earlier build wrote as going past its own client ends without a removal of that client.
+func TestABindingThatPassedItsOwnClientKeepsIt(t *testing.T) {
+	world := newPairTestWorld(t)
+	first := world.sidecar.currentIdentity()
+	childId := NewId()
+	childByJwt := testPairChildToken(world.api.networkId, childId, true)
+	world.loseBind(false)
+	if err := world.sidecar.Pair(t.Context(), childByJwt); !errors.Is(err, ErrSidecarBindingPending) {
+		t.Fatalf("a bind with no answer: %v", err)
+	}
+	secrets := world.instance.secrets(first.NetworkId, sidecarCoreSecretsNamespace)
+	pending, err := loadSidecarPendingBinding(secrets)
+	if err != nil || pending == nil {
+		t.Fatalf("the candidate was not kept: %v", err)
+	}
+	pending.PassedByJwt = childByJwt
+	encoded, err := json.Marshal(pending)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := secrets.Put(sidecarPendingBindingName, encoded); err != nil {
+		t.Fatal(err)
+	}
+	world.bindAgain(false, "")
+	if err := world.sidecar.Pair(t.Context(), childByJwt); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 2))
+	<-world.sidecar.runningGeneration().replacedDone
+	if removed := world.api.removedSoFar(); !slices.Equal(removed, []Id{first.ClientId}) {
+		t.Errorf("removed %v, want the old client %s alone and not the child %s", removed, first.ClientId, childId)
 	}
 }
 

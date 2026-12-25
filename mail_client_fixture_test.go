@@ -88,6 +88,7 @@ func (self *mailClientTestApi) MailEnable(ctx context.Context) (*MailEnabled, er
 	return &MailEnabled{EnabledTime: time.UnixMilli(testMailIngestPushMillis)}, nil
 }
 
+// Turns mail off, or refuses as the test set.
 func (self *mailClientTestApi) MailDisable(ctx context.Context) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

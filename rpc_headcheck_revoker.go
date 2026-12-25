@@ -2,7 +2,7 @@
 // HeadCheck peer holds an auth pin at or past its position. Until then the revoker asks the transport
 // for a round at once, each HeadCheckUnwitnessedInterval and at each start, and alarms once after
 // HeadCheckRevocationAlarmTimeout, so a server that hides the revocation from every other device is
-// seen. CORE-M2-05's RevokeDevice calls TrackRevocation once its revocation lands.
+// seen. Every revocation this device signed calls TrackRevocation once it lands (Sidecar.trackRevocation).
 //
 // HeadStopState's methods, with its rules (rpc_headcheck_stop.go). No connect type appears here.
 

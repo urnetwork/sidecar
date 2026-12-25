@@ -120,6 +120,8 @@ barrier bridge_share.alias.after bridge_share_invite.go
 barrier bridge_share.alias.before bridge_share_invite.go
 barrier bridge_share.complete.after bridge_share_invite.go
 barrier bridge_share.complete.before bridge_share_invite.go
+barrier bridge_share.end.after bridge_share_invite.go
+barrier bridge_share.end.before bridge_share_invite.go
 barrier bridge_share.grant_file.after bridge_share_invite.go
 barrier bridge_share.grant_file.before bridge_share_invite.go
 barrier bridge_share.invite.after bridge_share_invite.go
@@ -824,6 +826,8 @@ barrier mail.erase.orphan.after mail_erase.go
 barrier mail.erase.orphan.before mail_erase.go
 barrier mail.flags.write.after mail_flags.go
 barrier mail.flags.write.before mail_flags.go
+barrier mail.forward.due.after mail_forward_due.go
+barrier mail.forward.due.before mail_forward_due.go
 barrier mail.forward.queue.after mail_forward.go
 barrier mail.forward.queue.before mail_forward.go
 barrier mail.group.ref.remove.after mail_ingest_group.go
@@ -1105,6 +1109,7 @@ barrier safety.limits.take.after safety_limits.go
 barrier safety.limits.take.before safety_limits.go
 barrier safety.request.journaled record_approval_log.go
 barrier safety.verdict.journaled safety_verdict_entry.go
+barrier scrub.rewrite.scan scrub_rewrite.go
 barrier scrub_key.write.after scrub_key.go
 barrier scrub_key.write.before scrub_key.go
 barrier search.cache.cut.applied state_search_delete.go
@@ -1297,6 +1302,7 @@ barrier tls.cert_promote.after tls_cert_manager.go
 barrier tls.cert_promote.before tls_cert_manager.go
 barrier tls.device_key_put.after tls_key.go
 barrier tls.device_key_put.before tls_key.go
+barrier tls.edge_login_jwks_wait tls_edge_login.go
 barrier tls.front_audience.after tls_audience.go
 barrier tls.front_audience.before tls_audience.go
 barrier tls.front_charge_bind.after tls_charge_bind.go

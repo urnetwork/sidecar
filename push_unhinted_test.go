@@ -47,6 +47,7 @@ func newUnhintedTestWorld(t *testing.T, interval time.Duration, versions map[str
 	return world
 }
 
+// Notes the ask, and answers the versions set or nothing.
 func (self *unhintedTestWorld) answer(ctx context.Context, cursor []byte) (*protocol.PollResponse, error) {
 	self.asked = append(self.asked, time.Since(self.started))
 	if 0 < self.hold {
@@ -73,18 +74,21 @@ func (self *unhintedTestWorld) pass(by time.Duration) []time.Duration {
 	return self.take()
 }
 
+// The times asked since the last take.
 func (self *unhintedTestWorld) take() []time.Duration {
 	asked := self.asked
 	self.asked = nil
 	return asked
 }
 
+// Turns the slower asks on or off, and answers what was asked by then.
 func (self *unhintedTestWorld) setUnhinted(unhinted bool) []time.Duration {
 	self.feed.setUnhinted(unhinted)
 	synctest.Wait()
 	return self.take()
 }
 
+// Requires the asks to have come at want.
 func requireUnhintedAsks(t *testing.T, what string, asked []time.Duration, want ...time.Duration) {
 	t.Helper()
 	if !slices.Equal(asked, want) {
@@ -551,6 +555,8 @@ func TestAGenerationSaysWhenNoPushReachesItsPerson(t *testing.T) {
 	platform := newTestSidecarPlatform()
 	sidecar := newTestRunningSidecar(t, instance, &enrollment.networkId, testSidecarSettings(platform))
 	awaitSidecarStatus(t, sidecar, atStatus(SidecarStateOffline, 1))
+	// the status names a generation before its leg has started, and it is published only then
+	awaitTestRunningGeneration(sidecar, 1)
 	feed := sidecar.runningGeneration().leg.(*sidecarConnectGeneration).pushClient.feed
 	reached := func() bool {
 		feed.stateLock.Lock()

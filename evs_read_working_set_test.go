@@ -127,6 +127,7 @@ type evsTestUnflushedBackend struct {
 	SidecarStoreBackend
 }
 
+// A file that is never flushed.
 func (self *evsTestUnflushedBackend) CreateTemp() (SidecarStoreBackendFile, error) {
 	file, err := self.SidecarStoreBackend.CreateTemp()
 	if err != nil {
@@ -135,6 +136,7 @@ func (self *evsTestUnflushedBackend) CreateTemp() (SidecarStoreBackendFile, erro
 	return &evsTestUnflushedFile{SidecarStoreBackendFile: file}, nil
 }
 
+// Nothing: the test reads no disk after a loss of power.
 func (self *evsTestUnflushedBackend) SyncDirectory(path string) error {
 	return nil
 }
@@ -144,6 +146,7 @@ type evsTestUnflushedFile struct {
 	SidecarStoreBackendFile
 }
 
+// Nothing, for the same reason.
 func (self *evsTestUnflushedFile) Sync() error {
 	return nil
 }

@@ -719,13 +719,7 @@ func (self *AclState) addOwnerBoundRights(accumulator *aclEvsAccumulator, sideca
 	}
 	for i := range repo.shares {
 		share := &repo.shares[i]
-		if !share.valid || (share.expiresMs != 0 && share.expiresMs <= nowMs) || repo.revoked[sidecar.id] || repo.revoked[share.subject] {
-			// a config writer's standing RepoRevoke voids a share as it voids a RepoGrant, one that names the revoked
-			// sidecar by a tag, a group or its member too, until the owner shares with the revoked subject again (§8.8;
-			// owner decision 332)
-			continue
-		}
-		if self.namesSidecar(sidecar, share.subject, sidecar.ephemeral) {
+		if self.shareReaches(sidecar, repo, share, nowMs) {
 			accumulator.add(shared, AclDecision{Reason: AclReasonEvsShare, At: share.row.GetAt()})
 		}
 	}
@@ -739,6 +733,17 @@ func (self *AclState) addOwnerBoundRights(accumulator *aclEvsAccumulator, sideca
 	if repo.kind == protocol.RepoKind_REPO_KIND_MAILBOX && self.sidecarMarkedMailSend(sidecar, nowMs) {
 		accumulator.add(AclEvsDeposit, kindDefault)
 	}
+}
+
+// Whether an owner-bound repo's EvsShare gives the sidecar its read at nowMs: one whose signer counts, unexpired, whose
+// subject names the sidecar, and which no config writer's standing RepoRevoke voids. A revoke voids a share as it voids
+// a RepoGrant, one that names the revoked sidecar by a tag, a group or its member too, until the owner shares with the
+// revoked subject again (§8.8; owner decision 332).
+func (self *AclState) shareReaches(sidecar *aclSidecarState, repo *aclRepoState, share *aclRepoShare, nowMs int64) bool {
+	if !share.valid || (share.expiresMs != 0 && share.expiresMs <= nowMs) || repo.revoked[sidecar.id] || repo.revoked[share.subject] {
+		return false
+	}
+	return self.namesSidecar(sidecar, share.subject, sidecar.ephemeral)
 }
 
 // Whether the projection marks the sidecar mail_send at nowMs: a send grant with mail_send in force whose source holds

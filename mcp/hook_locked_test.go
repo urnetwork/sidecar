@@ -443,3 +443,77 @@ func TestLockedTaintSpooledDuringAReplayIsReplayed(t *testing.T) {
 		t.Error("the taint spooled during the replay was left for the next start")
 	}
 }
+
+// A hosted network as the daemon answers it to an MCP call: a new object at each, over the one Sidecar.
+type testNetworkView struct {
+	McpNetwork
+}
+
+// A hook names its network by the Sidecar and an MCP call by a view of it made for that call alone. A taint the hook's
+// spool did not take, after a restart that knows no run yet, is the MCP call's to apply all the same where it comes first,
+// and the calls after it find the replay done.
+func TestLockedTaintOfAHookReachesAnMcpCallFirst(t *testing.T) {
+	env := newLockedHookTestEnv(t)
+	claude := env.harness(sidecartest.FakeHarnessClaudeCode)
+	if err := claude.SessionStart("s1", "startup"); err != nil {
+		t.Fatal(err)
+	}
+	runId := env.runOf("claude", "s1")
+	env.lock()
+	network := env.restarted()
+	settings := sidecar.DefaultSidecarSettings().Ingest
+	settings.SpoolByteCount = 1
+	spool, err := sidecar.NewSpool(network.hosted.LocalStore(), settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	network.spool = spool
+	env.host(network)
+	if err := claude.ToolCall("s1", true, "WebFetch", map[string]any{"url": "https://docs.example/locked"}); err == nil {
+		t.Fatal("a hook whose taint found no room was acked")
+	}
+	env.unlock()
+	for range 3 {
+		call := &McpCall{Session: env.server.newSession(claude.RelayHello("")), NetworkId: env.networkId, Network: &testNetworkView{env.network}}
+		if err := env.server.binder.readyCall(env.ctx, call); err != nil {
+			t.Fatal(err)
+		}
+		if call.RunId != runId || !call.Tainted() {
+			t.Errorf("a call after the unlock acts in %s, tainted %t", call.RunId, call.Tainted())
+		}
+	}
+	env.server.binder.stateLock.Lock()
+	defer env.server.binder.stateLock.Unlock()
+	if len(env.server.binder.replayDoneStores) != 1 || len(env.server.binder.unspooledTaints) != 0 {
+		t.Errorf("after three calls: %d networks replayed, %d with a taint kept", len(env.server.binder.replayDoneStores), len(env.server.binder.unspooledTaints))
+	}
+}
+
+// A command an agent's shell gives ur, as ur ssh or ur bash, may be the first thing after a restart and the unlock: it
+// acts in its harness's run with the taint taken while Locked. One a person typed has no run.
+func TestLockedTaintReachesACommandFirst(t *testing.T) {
+	env := newLockedHookTestEnv(t)
+	claude := env.harness(sidecartest.FakeHarnessClaudeCode)
+	if err := claude.SessionStart("s1", "startup"); err != nil {
+		t.Fatal(err)
+	}
+	known := env.runOf("claude", "s1")
+	env.lock()
+	if err := claude.ToolCall("s1", true, "WebFetch", map[string]any{"url": "https://docs.example/locked"}); err != nil {
+		t.Fatalf("a web tool's hook while Locked: %s", err)
+	}
+	restarted := env.restarted()
+	env.host(restarted)
+	env.unlock()
+	if restarted.runs.TaintRecorded(known) {
+		t.Fatal("the run's file held the taint before the command: the spool carried nothing")
+	}
+	runId, err := env.server.Binder().RunForPid(env.ctx, env.network, claude.ShellChild("ur").Identity.Pid)
+	if err != nil || runId == nil || *runId != known || !restarted.runs.TaintRecorded(known) {
+		t.Errorf("an agent's command acts in %v, its taint recorded %t: %v", runId, restarted.runs.TaintRecorded(known), err)
+	}
+	typed := env.table.Spawn(env.terminal.Identity.Pid, "ur")
+	if runId, err := env.server.Binder().RunForPid(env.ctx, env.network, typed.Identity.Pid); err != nil || runId != nil {
+		t.Errorf("a typed command acts in %v: %v", runId, err)
+	}
+}
