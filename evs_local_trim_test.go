@@ -541,7 +541,16 @@ func TestEvsTrimWaitsWhileThePlainStoreIsGone(t *testing.T) {
 	device.restart()
 	device.trim()
 	device.requireCached("before the replay", one, two)
-	device.replay("main")
+	// the loop's round: the start that made the repository again asked for its refs, and a pass waits until they are replayed
+	woken := device.engine.takeWakes()
+	if !slices.Contains(woken, publisher.ref("main").refId) {
+		t.Fatalf("the start asks a replay of %v", woken)
+	}
+	for _, refId := range woken {
+		if err := device.engine.Replay(t.Context(), refId); err != nil {
+			t.Fatal(err)
+		}
+	}
 	device.requireListed("replayed", "main", one, two)
 	device.trim()
 	device.requireCached("replayed", nil)

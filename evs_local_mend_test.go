@@ -10,6 +10,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -35,7 +36,9 @@ func evsTestStoreStands(t *testing.T, mount *EvsLocalRepo) {
 	if stands, err := mount.holdsMount(); err != nil || !stands || !mount.holdsHooks() {
 		t.Fatalf("the bare repository stands %t, %v", stands, err)
 	}
-	if fsck := evsTestFsck(t, mount.BareDir); strings.Join(fsck, "") != "" {
+	// one whose main nobody has pushed is whole, and git says beside it that HEAD names no commit yet
+	fsck := slices.DeleteFunc(evsTestFsck(t, mount.BareDir), func(line string) bool { return line == "notice: HEAD points to an unborn branch (main)" })
+	if strings.Join(fsck, "") != "" {
 		t.Fatalf("git fsck %v", fsck)
 	}
 }
