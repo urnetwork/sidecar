@@ -235,6 +235,26 @@ func TestMailSignInCodeItsSubjectBrings(t *testing.T) {
 	}
 }
 
+// Every code that MailSignInClassify keeps of a message is out of its index, so a search can't be asked for one (QD-2067),
+// and a number after the one that the subject brings stays in it.
+func TestIndexMailMaskTakesTheCodeItsSubjectBrings(t *testing.T) {
+	subject := "Your Example sign-in code"
+	body := "Somebody signs in to Example from a new phone in Lisbon. To let them in, type the number below on the page that " +
+		"you opened a moment ago:\n\n482 913\n\nExample, room 4412"
+	signIn := MailSignInClassify("Example <no-reply@id.example>", subject, body, "")
+	if len(signIn.Codes) != 1 || signIn.Codes[0] != "482913" {
+		t.Fatalf("the message is withheld for the codes %q", signIn.Codes)
+	}
+	docs := indexExtractMail([]byte("m"), []byte("Subject: "+subject+"\r\n\r\n"+body), DefaultIndexFormatSettings())
+	if len(docs) != 1 {
+		t.Fatalf("%d documents", len(docs))
+	}
+	indexed := string(docs[0].Fields[indexFieldBody])
+	if strings.Contains(indexed, "482") || strings.Contains(indexed, "913") || !strings.Contains(indexed, "room 4412") {
+		t.Fatalf("the index holds %q", indexed)
+	}
+}
+
 // The person's switch, allow, lets sign-in mail go to every model: the Harness's tools then withhold nothing, and by
 // default they withhold.
 func TestMailSignInAllowSwitch(t *testing.T) {
