@@ -212,7 +212,7 @@ func sshFollowConfig(ctx context.Context, client *ConfigClient, settings *SshSet
 
 // Whether this device waits for the consent of the member an Admin admitted it
 // for, by the configuration it last verified.
-func (self *Sidecar) deviceUnconsented() bool {
+func (self *Sidecar) DeviceUnconsented() bool {
 	identity := self.currentIdentity()
 	state, err := self.verifiedConfigState()
 	if err != nil || identity == nil || state.NetworkId() != identity.NetworkId {
@@ -235,7 +235,7 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, selected string, 
 	if !ok || (expected != (Id{}) && member != expected) {
 		return nil, nil, nil, ErrMemberTeamScopeRefused
 	}
-	if self.deviceUnconsented() {
+	if self.DeviceUnconsented() {
 		return nil, nil, nil, ErrDeviceUnconsented
 	}
 	scope, err := self.CaptureMemberTeamScope(ctx, member)

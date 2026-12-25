@@ -133,6 +133,10 @@ type urNetworkStatus struct {
 	// Since when the network's K_sock has been due to change with no Owner's or Admin's device having done it (§9.4's
 	// socket_key_overdue), unix milliseconds. Absent while it is not overdue.
 	SocketKeyOverdueSinceMs int64 `json:"socket_key_overdue_since_ms,omitempty"`
+	// The number the person compares on another of their devices before they approve this one there, 60 digits: the device
+	// is on the network, and nothing of their own opens to it until then (DESIGN §8.5). Empty for a device that waits for
+	// nobody.
+	ApproveSafetyNumber string `json:"approve_safety_number,omitempty"`
 	// The search index's share of the network's storage as the Sidecar last read it (D-QUOTA-10): counts and a time,
 	// nothing secret. Absent before any read.
 	IndexShare *sidecar.SidecarIndexShare `json:"index_share,omitempty"`
@@ -308,6 +312,7 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 		if identity := network.Sidecar.Identity(); identity != nil {
 			networkStatus.SidecarId = &identity.SidecarId
 		}
+		networkStatus.ApproveSafetyNumber = urApproveSafetyNumber(network.Sidecar)
 		if follower := network.Sidecar.ConfigFollower(); follower != nil {
 			followerStatus := follower.Status()
 			networkStatus.Config, networkStatus.ConfigReason = string(followerStatus.State), followerStatus.Reason

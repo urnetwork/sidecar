@@ -181,6 +181,9 @@ func printUrNetworkConfig(cli *urCli, network *urNetworkStatus) {
 	default:
 		fmt.Fprintf(cli.stdout, "  config:   %s\n", network.Config)
 	}
+	if network.ApproveSafetyNumber != "" {
+		fmt.Fprintf(cli.stdout, "  approval: %s\n", urApproveOwnDeviceNotice(network.ApproveSafetyNumber))
+	}
 	if network.SocketKeyOverdueSinceMs != 0 {
 		fmt.Fprintf(cli.stdout, "  key:      %s\n", sidecar.SocketKeyOverdueNotice(time.UnixMilli(network.SocketKeyOverdueSinceMs)))
 	}

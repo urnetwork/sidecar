@@ -107,6 +107,10 @@ func (self *Sidecar) harnessConfigAct(ctx context.Context, apply MemberHarnessCo
 // Whether err is an attempt's end by a config that moved on, or that does not stand on an enrolled device just now. An
 // attempt whose config still stands failed for a reason of its own.
 func (self *Sidecar) harnessConfigMoved(stands func() error, err error) bool {
+	// no move of the config by itself consents to this device: its person does
+	if errors.Is(err, ErrDeviceUnconsented) {
+		return false
+	}
 	// the attempt's own context ends with its config's follower
 	if !errors.Is(err, ErrHarnessConfigUnavailable) && !errors.Is(err, context.Canceled) {
 		return false

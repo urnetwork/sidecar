@@ -21665,6 +21665,9 @@ others    model_refused, naming the rule and the fix: run the harness through ur
           `codex --profile ur` or `ur gateway run`, or turn TEE only off; `ur status` names each such
           session with the same; a harness that has no gateway form yet (§8.8) gets none of it while the
           floor holds
+unknown   a device an Admin admitted in the person's name reads no `tee_only` before the person consents to
+          it (DESIGN §8.5), so its sessions get model_refused in the words of that wait, at once, and
+          `ur status` and the last lines of `ur login` add the safety number to compare
 stays     the session's hooks and transcript still reach the record (DESIGN §16.7), and the server's
           instructions and the integration skills still load: they bring work in and send nothing out
 ```
