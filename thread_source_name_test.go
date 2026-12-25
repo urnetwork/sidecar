@@ -18,10 +18,12 @@ type threadNamedStore struct {
 	reads int
 }
 
+// The devices' names.
 func (self *threadNamedStore) threadDeviceNames(context.Context) (map[Id]string, error) {
 	return self.devices, nil
 }
 
+// Counts the read, and answers the enclave's name.
 func (self *threadNamedStore) threadEnclaveName(_ context.Context, device Id) string {
 	self.reads++
 	return self.enclaves[device]

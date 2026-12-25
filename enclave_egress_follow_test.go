@@ -33,11 +33,13 @@ type testEnclaveEgressModeTun struct {
 	opening func() error
 }
 
+// Leaves the mode, as the plain tun does.
 func (self *testEnclaveEgressModeTun) SetDefaultEgress(ctx context.Context, on bool) error {
 	self.mode, self.moved = EnclaveEgressNone, false
 	return self.testEnclaveEgressTun.SetDefaultEgress(ctx, on)
 }
 
+// Takes the mode once opening has run, or fails to open it.
 func (self *testEnclaveEgressModeTun) SetEgressMode(ctx context.Context, mode EnclaveEgressMode) error {
 	opens := mode == EnclaveEgressAuto || mode == EnclaveEgressExits
 	if opens && self.opening != nil {
@@ -52,6 +54,7 @@ func (self *testEnclaveEgressModeTun) SetEgressMode(ctx context.Context, mode En
 	return self.testEnclaveEgressTun.SetDefaultEgress(ctx, opens)
 }
 
+// Whether mode is set and the tun has not moved since.
 func (self *testEnclaveEgressModeTun) EgressModeStands(mode EnclaveEgressMode) bool {
 	return self.mode == mode && !self.moved
 }
@@ -307,10 +310,12 @@ type testEnclaveEgressClock struct {
 	waits chan *testEnclaveEgressWait
 }
 
+// A clock with no wait yet.
 func newTestEnclaveEgressClock() *testEnclaveEgressClock {
 	return &testEnclaveEgressClock{waits: make(chan *testEnclaveEgressWait, 16)}
 }
 
+// Hands the wait to the test, which ends it.
 func (self *testEnclaveEgressClock) After(timeout time.Duration) <-chan time.Time {
 	wait := &testEnclaveEgressWait{timeout: timeout, fire: make(chan time.Time)}
 	self.waits <- wait
@@ -330,24 +335,35 @@ type testEnclaveAutoLink struct {
 	held chan struct{}
 }
 
+// The path of the link's own client.
 func (self *testEnclaveAutoLink) Source() connect.TransferPath { return self.source }
+
+// Public, as an exit provides.
 func (self *testEnclaveAutoLink) ProvideMode() connectprotocol.ProvideMode {
 	return connectprotocol.ProvideMode_Public
 }
+
+// Notes who sent and in which mode, and gives the packet's buffer back.
 func (self *testEnclaveAutoLink) SendPacket(source connect.TransferPath, provideMode connectprotocol.ProvideMode, packet []byte, timeout time.Duration) bool {
 	self.sent <- source
 	self.modes <- provideMode
 	connect.MessagePoolReturn(packet)
 	return true
 }
+
+// The exit the test set last, and the change of it.
 func (self *testEnclaveAutoLink) Exit() (Id, string, bool, <-chan struct{}) {
 	exitId, changed := self.exit.Get()
 	return exitId, "", exitId != (Id{}), changed
 }
+
+// Says that somebody holds the link, and answers its end.
 func (self *testEnclaveAutoLink) Done() <-chan struct{} {
 	close(self.held)
 	return self.ended
 }
+
+// Says that the link was closed.
 func (self *testEnclaveAutoLink) Close() { close(self.closed) }
 
 // Links the test hands out in turn, a nil one failing to open.
@@ -355,6 +371,7 @@ type testEnclaveAutoLinks struct {
 	opens chan *testEnclaveAutoLink
 }
 
+// The test's next link, or the failure to open one.
 func (self *testEnclaveAutoLinks) OpenLink(ctx context.Context, args *SidecarEgressLinkArgs, receive connect.ReceivePacketFunction) (SidecarEgressLink, error) {
 	select {
 	case link := <-self.opens:

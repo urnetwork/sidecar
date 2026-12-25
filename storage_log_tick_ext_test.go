@@ -31,6 +31,7 @@ type storageLogTickTestWorld struct {
 	recoveryKeys *sidecar.RecoveryKeys
 }
 
+// The store's log started on the test's clocks, its owner's recovery key bound.
 func newStorageLogTickTestWorld(t *testing.T) *storageLogTickTestWorld {
 	t.Helper()
 	self := &storageLogTickTestWorld{storageServiceTestWorld: newStorageServiceTestWorld(), t: t}

@@ -38,7 +38,9 @@
 //
 // Caps (§26.5): EntryMaxCount entries in the file, in §26.5's order, maps, forwards, tls, ssh and sock entries first,
 // then sockets by port, truncated set past it; the own view keeps as many. An entry whose name, target or to is past
-// FieldMaxByteCount, or holds what a name may not, is dropped, never written for a reader to refuse.
+// FieldMaxByteCount, or holds what a name may not, is dropped, never written for a reader to refuse. A reader takes one
+// entry of a kind, protocol, port and name, so of two, as two forwards of one port on two addresses are, one is written,
+// the one bound on every interface where one is: a list no reader takes is never written, and every hide would wait on it.
 //
 // The file carries no address of its host (§26.4): readers take its address and name from the config, and the gate
 // (LSTN-M13-10) sets withheld, the time and the version's checks before it writes; a hidden device gives a withheld
@@ -47,6 +49,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"net"
 	"net/netip"
 	"slices"
@@ -156,6 +159,16 @@ func listenersEntryCompare(a *protocol.ListenersEntry, b *protocol.ListenersEntr
 	return strings.Compare(a.GetBind(), b.GetBind())
 }
 
+// Whether a is written rather than b, two entries of one key: the one bound on every interface, which other devices
+// reach, then by destination, target and end, so the choice holds whatever order the host gives them in.
+func listenersEntryBefore(a *protocol.ListenersEntry, b *protocol.ListenersEntry) bool {
+	if (a.GetBind() == "") != (b.GetBind() == "") {
+		return a.GetBind() != ""
+	}
+	return cmp.Or(strings.Compare(a.GetTo(), b.GetTo()), strings.Compare(a.GetTarget(), b.GetTarget()),
+		cmp.Compare(a.GetUntil(), b.GetUntil())) < 0
+}
+
 // The list (the file's comment). Pure: it reads only inputs and settings.
 func BuildListenersList(inputs *ListenersInputs, settings *ListenersSettings) *ListenersList {
 	labels := inputs.Labels
@@ -242,6 +255,8 @@ func BuildListenersList(inputs *ListenersInputs, settings *ListenersSettings) *L
 	}
 
 	network := []*protocol.ListenersEntry{}
+	// each network entry's place by what keys it once in a file
+	placed := map[listenersFileEntryKey]int{}
 	own := []*protocol.ListenersEntry{}
 	types := map[ListenersListedPort]string{}
 	// a network entry its person hid goes to the own view instead
@@ -258,6 +273,14 @@ func BuildListenersList(inputs *ListenersInputs, settings *ListenersSettings) *L
 			own = append(own, entry)
 			return
 		}
+		key := listenersFileEntryKeyOf(entry)
+		if index, ok := placed[key]; ok {
+			if listenersEntryBefore(entry, network[index]) {
+				network[index] = entry
+			}
+			return
+		}
+		placed[key] = len(network)
 		network = append(network, entry)
 		if _, labelType, ok := labelOf(entry.GetProto(), uint16(entry.GetPort())); ok && labelType != "" {
 			types[ListenersListedPort{Protocol: entry.GetProto(), Port: uint16(entry.GetPort())}] = labelType

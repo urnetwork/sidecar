@@ -134,6 +134,7 @@ type testCloudEnclaveAdmissions struct {
 	*testCloudEnclaveAuthority
 }
 
+// The device's admission as the net's log has it now.
 func (self *testCloudEnclaveAdmissions) Admission(sidecarId Id) *AclSidecar {
 	return self.net.log.State().Sidecar(sidecarId)
 }
