@@ -14,8 +14,6 @@ import (
 	"errors"
 	"net/http"
 	"strings"
-	"sync/atomic"
-	"syscall"
 	"testing"
 	"testing/synctest"
 )
@@ -384,24 +382,11 @@ func TestConfigFollowerWaitsForItsOwnStoreToOpen(t *testing.T) {
 	})
 }
 
-// A device's disk that takes no new file while it is full.
-type storageIslandTestDisk struct {
-	SidecarStoreBackend
-	full atomic.Bool
-}
-
-func (self *storageIslandTestDisk) CreateTemp() (SidecarStoreBackendFile, error) {
-	if self.full.Load() {
-		return nil, syscall.ENOSPC
-	}
-	return self.SidecarStoreBackend.CreateTemp()
-}
-
 // A device whose store is its own starts on a full disk, with the store's Genesis not noted yet: the note is written
 // before the log is read. The follower waits for room and starts by itself, rather than refuse the log for its life.
 func TestConfigFollowerWaitsForRoomToNoteItsOwnStoresGenesis(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		disk := &storageIslandTestDisk{SidecarStoreBackend: NewSidecarMemoryBackend()}
+		disk := &testRoomDisk{SidecarStoreBackend: NewSidecarMemoryBackend()}
 		instance := newInstanceOn(t, disk, newFakeKeyStore())
 		if err := instance.Unlock(nil); err != nil {
 			t.Fatal(err)
@@ -438,7 +423,7 @@ func TestConfigFollowerWaitsForRoomToNoteItsOwnStoresGenesis(t *testing.T) {
 			started <- start{client: client, err: err}
 		}()
 		synctest.Wait()
-		if status := follower.Status(); status.State != SidecarConfigFollowerCatchingUp || !strings.Contains(status.Reason, "room on this device's disk") {
+		if status := follower.Status(); status.State != SidecarConfigFollowerCatchingUp || status.Reason != sidecarConfigDiskFullReason {
 			t.Fatalf("on a full disk the follower is %+v", status)
 		}
 		disk.full.Store(false)
