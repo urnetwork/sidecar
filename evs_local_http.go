@@ -11,7 +11,8 @@
 //	          compared in constant time; git-credential-ur hands git that secret over the daemon's peer-checked socket
 //	          (ur mount's), so it never enters a remote url, an environment variable or a log
 //	fresh     a clone, a fetch or a push begins with the mount brought up to the store (replayForFront), so another
-//	          device's new branch is there; where the store is not read git gets what this device last read
+//	          device's new branch is there; where the store is not read git gets what this device last read, and nothing
+//	          on a device that knows it is out of the network
 //	Host      a request reaches git only with a Host the listener answers to (DaemonLocalListener.HttpHandler), which
 //	          stops a DNS-rebinding page
 //	CGI       the environment is built here, never inherited from the daemon: the git runner's clean variables, CGI's
@@ -218,8 +219,12 @@ func (self *EvsGitHttpFront) serveGit(writer http.ResponseWriter, request *http.
 		return
 	}
 	if strings.HasSuffix(request.URL.Path, "/info/refs") {
-		// the first request of every clone, fetch and push; http carries git no word beside its answer
-		mount.sync.replayForFront(request.Context())
+		// the first request of every clone, fetch and push; http carries git no word beside its answer, and shows its user
+		// the text of a refusal
+		if words, refused := mount.sync.replayForFront(request.Context()); refused {
+			http.Error(writer, "ur: "+words, http.StatusForbidden)
+			return
+		}
 	}
 	git := mount.git
 	env := git.Environment(

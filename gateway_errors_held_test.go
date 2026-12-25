@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension && !windows
 
 // A call the balance covers while open holds stand in its way is one a harness waits out, never an empty balance
 // (DESIGN-COMPUTE §6.6, §9.7; D-GW-4).

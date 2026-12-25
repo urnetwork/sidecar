@@ -13,7 +13,8 @@
 //	          last accepted meanwhile
 //	repair    every file here is current state its rightful writer reproduces: the requester's daemon re-creates a
 //	          pending notice from its request entry when the path holds none or a version no rule takes, which is also
-//	          how a crash between the entry and the notice is repaired
+//	          how a crash between the entry and the notice is repaired. A version whose pin this device's state has not
+//	          reached is no breach: it may be the decision, and stands until it can be judged
 //	leases    an approver's device leases q/<h>/<tgt>/ for every target it approves, and a requester's each pending
 //	          notice's own path (§11.10), never the cards ref
 //
@@ -146,8 +147,8 @@ func (self *DirectoryAccessRequests) judgeNotice(auth DirectoryAuthView, view *D
 }
 
 // The version of view's notice this reader shows: file's when the path rules take it, else the one it last accepted,
-// nil for none. A breach alarms once a version.
-func (self *DirectoryAccessRequests) acceptNotice(auth DirectoryAuthView, view *DirectoryRequestView, file *DirectoryCardFile) *directoryNoticeAccepted {
+// nil for none. A breach alarms once a version. unjudged is true when the state at file's pin could not be asked.
+func (self *DirectoryAccessRequests) acceptNotice(auth DirectoryAuthView, view *DirectoryRequestView, file *DirectoryCardFile) (accepted *directoryNoticeAccepted, unjudged bool) {
 	path := view.NoticePath
 	if file == nil {
 		// removed, or never written
@@ -156,7 +157,7 @@ func (self *DirectoryAccessRequests) acceptNotice(auth DirectoryAuthView, view *
 			defer self.stateLock.Unlock()
 			delete(self.accepted, path)
 		}()
-		return nil
+		return nil, false
 	}
 	held := func() *directoryNoticeAccepted {
 		self.stateLock.Lock()
@@ -164,7 +165,7 @@ func (self *DirectoryAccessRequests) acceptNotice(auth DirectoryAuthView, view *
 		return self.accepted[path]
 	}()
 	if held != nil && held.version == file.Version {
-		return held
+		return held, false
 	}
 	notice, taken, unknown := self.judgeNotice(auth, view, file)
 	if taken {
@@ -172,7 +173,7 @@ func (self *DirectoryAccessRequests) acceptNotice(auth DirectoryAuthView, view *
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.accepted[path] = accepted
-		return accepted
+		return accepted, false
 	}
 	if !unknown {
 		alarm := func() bool {
@@ -190,7 +191,7 @@ func (self *DirectoryAccessRequests) acceptNotice(auth DirectoryAuthView, view *
 			self.client.raise(SidecarRecordAlarmPathRule, directoryId, &signerSidecarId)
 		}
 	}
-	return held
+	return held, unknown
 }
 
 // Writes a notice at path from the version read, by path CAS, under pushId: the path's new version.
@@ -228,17 +229,22 @@ func directoryPathConflict(err error) bool {
 
 // The requester's repair (the path rules' repair row): each of this sidecar's own requests still pending by its
 // entries and before not_after, whose path holds no notice or a version no rule takes, gets its pending notice again,
-// from the version the path holds. Answers how many were written. A conflict means another write landed, which the
-// next sync reads.
+// from the version the path holds, also where this device still shows the version it accepted before the breach: the
+// approvers decide nothing while the path holds a version no rule takes. Answers how many were written. A conflict
+// means another write landed, which the next sync reads.
 func (self *DirectoryAccessRequests) repairNotices(ctx context.Context, fold *directoryRequestFold) (int, error) {
 	written := 0
 	var firstErr error
 	for _, view := range fold.views {
-		if !view.Mine || view.State != DirectoryRequestPending || view.Notice != nil || view.cancelEntry != nil {
+		if !view.Mine || view.State != DirectoryRequestPending || view.cancelEntry != nil {
 			continue
 		}
 		ifVersion := uint64(0)
 		if view.noticeFile != nil {
+			if view.noticeUnjudged || (view.Notice != nil && view.NoticeVersion == view.noticeFile.Version) {
+				// it stands, or it may be the decision, which the state cannot say yet
+				continue
+			}
 			ifVersion = view.noticeFile.Version
 		}
 		pushId, err := self.newId()
@@ -1021,7 +1027,7 @@ func (self *DirectoryPhoneNotices) receiveRow(ctx context.Context, heads Directo
 		// the state cannot judge its version yet
 		return false, nil
 	}
-	accepted := self.requests.acceptNotice(auth, view, file)
+	accepted, _ := self.requests.acceptNotice(auth, view, file)
 	current := accepted != nil && accepted.version == file.Version
 	if !current && row.Outcome == "" {
 		// a version no rule takes, alarmed: the repair writes this request's pending notice over it
@@ -1205,7 +1211,7 @@ func (self *DirectoryPhoneNotices) readPrefix(ctx context.Context, heads Directo
 			NoticePath:         file.Path,
 			State:              DirectoryRequestPending,
 		}
-		accepted := self.requests.acceptNotice(auth, view, file)
+		accepted, _ := self.requests.acceptNotice(auth, view, file)
 		if accepted == nil {
 			continue
 		}

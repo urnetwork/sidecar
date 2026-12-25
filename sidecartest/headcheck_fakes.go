@@ -944,6 +944,20 @@ func (self *HeadCheckAuthSlot) Vetoes() [][]byte {
 	return nil
 }
 
+func (self *HeadCheckAuthSlot) VetoOrigins() (own [][]byte, peers [][]byte) {
+	source := self.Source()
+	if origins, ok := source.(sidecar.HeadCheckVetoOrigins); ok {
+		return origins.VetoOrigins()
+	}
+	return nil, self.Vetoes()
+}
+
+// Whether the source was served the log through pin past an activation it refuses; false of a source that doesn't tell.
+func (self *HeadCheckAuthSlot) ReadPast(pin *bridge.AuthPin) bool {
+	past, ok := self.Source().(interface{ ReadPast(*bridge.AuthPin) bool })
+	return ok && past.ReadPast(pin)
+}
+
 func (self *HeadCheckAuthSlot) FetchAuth(ctx context.Context, through *bridge.AuthPin) error {
 	if source := self.Source(); source != nil {
 		return source.FetchAuth(ctx, through)
@@ -972,7 +986,10 @@ func (self *HeadCheckAuthSlot) HoldVeto(ctx context.Context, signedVeto []byte) 
 	return errHeadCheckAuthSlotEmpty
 }
 
-var _ sidecar.HeadCheckAuthSource = (*HeadCheckAuthSlot)(nil)
+var (
+	_ sidecar.HeadCheckAuthSource  = (*HeadCheckAuthSlot)(nil)
+	_ sidecar.HeadCheckVetoOrigins = (*HeadCheckAuthSlot)(nil)
+)
 
 // Whether a and b are of two current stores as either's HeadCheck holds the other (D-PROTO-26): either's state
 // holds the other as of another store, or the authority Hello reads admits either with capability bit 5, a paired

@@ -5,7 +5,6 @@ package computeservice
 
 import (
 	"fmt"
-	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -18,8 +17,8 @@ import (
 // route: as mcpCatalogUnbuilt holds MCP's tools, so a gap between the areas' plans fails here, never in a block.
 func TestComputeDesignRoutesAreRegisteredOrUnbuilt(t *testing.T) {
 	design := computeRouteDesign()
-	if len(design) != 21 {
-		t.Fatalf("the table holds %d routes, want 21 from §14.3, QD-1241 and QD-1904", len(design))
+	if len(design) != 22 {
+		t.Fatalf("the table holds %d routes, want 22 from §14.3, QD-1241 and QD-1904", len(design))
 	}
 	registered := registeredComputeRouteHandlers()
 	names := map[string]bool{}
@@ -80,8 +79,10 @@ func TestComputeDesignRoutesCarryTheirFlags(t *testing.T) {
 			t.Errorf("%s does not take a sidecar's token", name)
 		}
 	}
-	if !routes[ComputeRouteSearchAuthorize].NoLog || 1 < len(slices.DeleteFunc(slices.Collect(maps.Values(routes)), func(route *ComputeRoute) bool { return !route.NoLog })) {
-		t.Error("search authorize alone leaves no line")
+	for name, route := range routes {
+		if route.NoLog != (name == ComputeRouteSearchAdmission || name == ComputeRouteSearchAuthorize) {
+			t.Errorf("%s leaves no line: %t; a search's admission and its authorization alone leave none", name, route.NoLog)
+		}
 	}
 	if route := routes[ComputeRouteBudgetTopup]; route.Auth != ComputeRouteAuthSidecar || !route.IdempotencyKey || route.Approval != 0 {
 		t.Error("a top-up takes the sidecar token and one key for the payment")
@@ -95,7 +96,7 @@ func TestComputeDesignRoutesCarryTheirFlags(t *testing.T) {
 	if route := routes[ComputeRouteEnclaveStart]; route.Approval != ComputeApprovalKindEnclaveCreate || !route.ApprovalConditional || !route.Admission {
 		t.Error("a start takes its kind 19 where a tool asked for it, and is an admission")
 	}
-	for _, name := range []string{ComputeRouteInfer, ComputeRouteInferAuthorize, ComputeRouteSearchAuthorize, ComputeRouteEnclaveCreate, ComputeRouteEnclaveStart} {
+	for _, name := range []string{ComputeRouteInfer, ComputeRouteInferAuthorize, ComputeRouteSearchAdmission, ComputeRouteSearchAuthorize, ComputeRouteEnclaveCreate, ComputeRouteEnclaveStart} {
 		if !routes[name].Admission {
 			t.Errorf("%s is no admission", name)
 		}

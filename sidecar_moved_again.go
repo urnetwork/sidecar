@@ -73,6 +73,8 @@ type evsMovedAsk struct {
 	leavingIds []Id
 	// the rows name an admin who is gone, with no position, and this device looked at the repo never yet
 	roleGone bool
+	// a history was owed there as this device saw it last, for an end that no base passed
+	seen bool
 	// whether it was looked at, none after a store that did not answer where the looks end there
 	looked bool
 	owed   []*EvsMovedOwed
@@ -260,7 +262,8 @@ func (self *EvsClient) signMovedAgainPass(ctx context.Context, state *ConfigStat
 			continue
 		}
 		turn := slices.Index(state.movedSigners(repoId, nil), ownId)
-		if 0 <= turn && atTurn(turn, self.movedAgain.seenTime(state, repoId, state.movedOwedEnd(repoId, owed), now)) {
+		signerIds, end := state.movedOwedEnd(repoId, owed)
+		if 0 <= turn && atTurn(turn, self.movedAgain.seenTime(state, repoId, signerIds, end, evsMovedHoldsBase(owed), now)) {
 			err := self.signMovedAgainOwed(ctx, repoId, owed)
 			if err == nil {
 				self.movedAgain.clearSeen(repoId)
@@ -392,14 +395,29 @@ func (self *Sidecar) runHeldBase(ctx context.Context, client *EvsClient) {
 			return
 		case <-self.clock.After(client.settings.MovedAgainRetryWait):
 		}
-		if !client.movedAgain.swapHeld(false) {
-			continue
+		self.saveHeld(ctx, client)
+	}
+}
+
+// Saves what a base was held for, where one is held still, once this device's config follower stands: until it does the
+// base stays held, since nobody else asks again for what it was to save.
+func (self *Sidecar) saveHeld(ctx context.Context, client *EvsClient) {
+	save := client.movedAgain.save
+	for save == nil {
+		followed, authorityChanged, standingChanged := self.watchStandingConfig()
+		if followed != nil {
+			save = func(ctx context.Context) { self.saveHeldBase(ctx, followed) }
+			break
 		}
-		if save := client.movedAgain.save; save != nil {
-			save(ctx)
-		} else if followed, _, _ := self.watchStandingConfig(); followed != nil {
-			self.saveHeldBase(ctx, followed)
+		select {
+		case <-ctx.Done():
+			return
+		case <-authorityChanged:
+		case <-standingChanged:
 		}
+	}
+	if client.movedAgain.swapHeld(false) {
+		save(ctx)
 	}
 }
 
@@ -463,7 +481,7 @@ func (self *EvsClient) holdBaseMovedOwed(ctx context.Context, state *ConfigState
 			switch {
 			case !rowGone:
 				self.movedAgain.clearSeen(repoId)
-			case own && len(state.movedSigners(repoId, nil)) != 0 && now.Sub(self.movedAgain.seenTime(state, repoId, rowEnd, now)) < hold:
+			case own && len(state.movedSigners(repoId, nil)) != 0 && now.Sub(self.movedAgain.seenTime(state, repoId, nil, rowEnd, true, now)) < hold:
 				return fmt.Errorf("%w: repo %s, which this device does not read", ErrConfigBaseMovedOwed, repoId)
 			}
 			continue
@@ -475,13 +493,15 @@ func (self *EvsClient) holdBaseMovedOwed(ctx context.Context, state *ConfigState
 		roleGone := !looked && slices.ContainsFunc(goneIds, func(goneId Id) bool {
 			return state.movedAdminEnd(repoId, goneId) == 0 && !state.movedEndPassed(repoId, goneId)
 		})
-		if due && (looked || rowGone || roleGone) && !self.movedAgain.streamsAlone(repoId) {
-			asks = append(asks, &evsMovedAsk{repoId: repoId, roleGone: roleGone})
+		// a signing that failed has the look before it forgotten, which may be all that told of a signer gone with a role
+		seen, seenPassed := self.movedAgain.owedSeen(state, repoId)
+		if due && (looked || rowGone || roleGone || seen) && !self.movedAgain.streamsAlone(repoId) {
+			asks = append(asks, &evsMovedAsk{repoId: repoId, roleGone: roleGone, seen: seen && !seenPassed})
 		}
 	}
 	// any device's end has every merged repo looked at once more
 	adminGone := func(ask *evsMovedAsk) bool {
-		return ask.roleGone || self.movedAgain.adminGone(state, ask.repoId, passed)
+		return ask.roleGone || ask.seen || self.movedAgain.adminGone(state, ask.repoId, passed)
 	}
 	self.lookMovedTogether(ctx, state, asks, adminGone)
 	if ctx.Err() != nil {
@@ -493,7 +513,7 @@ func (self *EvsClient) holdBaseMovedOwed(ctx context.Context, state *ConfigState
 			// some device ended, and nothing tells that it signed here
 			continue
 		}
-		_, end := state.movedRowAdminsGone(repoId, nil)
+		goneIds, end := state.movedRowAdminsGone(repoId, nil)
 		if err == nil {
 			// a base that passed the end already leaves nothing to hold
 			owed = slices.DeleteFunc(owed, func(ref *EvsMovedOwed) bool {
@@ -502,10 +522,10 @@ func (self *EvsClient) holdBaseMovedOwed(ctx context.Context, state *ConfigState
 			if len(owed) == 0 {
 				continue
 			}
-			end = state.movedOwedEnd(repoId, owed)
+			goneIds, end = state.movedOwedEnd(repoId, owed)
 		}
 		signers := state.movedSigners(repoId, nil)
-		if len(signers) == 0 || hold <= now.Sub(self.movedAgain.seenTime(state, repoId, end, now)) {
+		if len(signers) == 0 || hold <= now.Sub(self.movedAgain.seenTime(state, repoId, goneIds, end, true, now)) {
 			continue
 		}
 		if err == nil {

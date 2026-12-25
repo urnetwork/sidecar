@@ -72,8 +72,8 @@ type SmtpSenderSettings struct {
 	// whose rotation waits on its answer, rotates this long before DkimRotateTimeout (QD-1130), so it
 	// must be shorter.
 	DkimRetiredKeepTimeout time.Duration
-	// How many retired selectors the post of a lost one retires again, newest first: 31, so the call names 32 selectors,
-	// the most POST /smtp/dkim-keys takes.
+	// How many retired selectors the post of a lost one retires again beside it, newest first: 31, so the call names 32
+	// selectors, the most POST /smtp/dkim-keys takes. More go in calls of their own before it.
 	DkimRepostRetireMaxCount int
 	// How many selectors one call retires: 32, the most POST /smtp/dkim-keys takes. More go in further calls.
 	DkimRetireMaxCount int

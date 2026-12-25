@@ -140,7 +140,8 @@ func (self *Sidecar) verifyStoragePairedJoin(ctx context.Context, peer *StorageP
 	if mode != StorageModeNetwork || holder == nil || identity == nil || identity.NetworkId != peer.NetworkId || identity.SidecarId != *holder {
 		return refuse("this device does not hold the network's store")
 	}
-	if err := self.checkHeldStoreDesignation(peer.joinAt); err != nil {
+	// the store may name the joiner itself, or another device, to take it over from this one, which serves it until then
+	if err := self.checkHeldStoreDesignation(peer.joinAt); err != nil && !(errors.Is(err, ErrEvsStoreNotDesignated) && self.givesHeldStore()) {
 		return refuse(err.Error())
 	}
 	return true

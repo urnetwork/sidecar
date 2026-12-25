@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net/http"
 	"slices"
@@ -165,6 +166,9 @@ func TestMigrateWholeTakesTheImportTheStoreBeforeKept(t *testing.T) {
 	mover := world.token
 	world.token = former
 	requireRefusal(t, world.take(&protocol.EvsMigrateRequest{Imported: kept}), http.StatusForbidden, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+	if _, err := world.cluster.Head(world.ctx, ReseedImportKey(repoId)); !errors.Is(err, sidecar.ErrBlobNotFound) {
+		t.Errorf("a refused import was kept: %v", err)
+	}
 	world.token = mover
 	for range 2 {
 		if response := world.take(&protocol.EvsMigrateRequest{Imported: kept}); response.Code != http.StatusOK {

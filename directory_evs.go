@@ -242,6 +242,37 @@ func (self *DirectoryEvsCards) Refs(ctx context.Context, repoId Id, movedAfter u
 	return answer, nil
 }
 
+// What evs's pins took as a loss of the directory's refs (record_evs_loss.go).
+func (self *DirectoryEvsCards) StreamLosses(ctx context.Context, repoId Id) ([]*RecordStreamLoss, error) {
+	return (&evsRecordLosses{client: self.client}).StreamLosses(ctx, repoId)
+}
+
+// The ref of a writer's stream this device pinned.
+func (self *DirectoryEvsCards) StreamRefId(ctx context.Context, repoId Id, streamId Id) (Id, bool, error) {
+	return (&evsRecordLosses{client: self.client}).StreamRefId(ctx, repoId, streamId)
+}
+
+// The statements evs keeps of refIds.
+func (self *DirectoryEvsCards) StreamCuts(ctx context.Context, repoId Id, refIds []Id) ([]*RecordStreamLoss, error) {
+	return (&evsRecordLosses{client: self.client}).StreamCuts(ctx, repoId, refIds)
+}
+
+// Reads each stream's head fresh, as EvsRepo.pinnedHead takes one below the pin: under the ref's EvsReseed, or the
+// repo's import.
+func (self *DirectoryEvsCards) LookStreams(ctx context.Context, repoId Id, writerSidecarIds []Id) error {
+	repo := self.client.Repo(repoId)
+	for _, writerId := range writerSidecarIds {
+		refId, err := repo.RefIdOf(ctx, RecordStreamRefName(writerId))
+		if err != nil {
+			return err
+		}
+		if _, err := repo.pinnedHead(ctx, refId); err != nil && !errors.Is(err, ErrEvsHeadForked) && !errors.Is(err, ErrEvsReadStale) {
+			return recordEvsRefusal(err)
+		}
+	}
+	return nil
+}
+
 // A ref's chain at the two newest versions a read was asked from or answered to.
 type directoryEvsRefChains struct {
 	versionChains map[uint64][sha256.Size]byte
@@ -1357,8 +1388,15 @@ func (self *DirectoryEvsCards) readCardsOnce(ctx context.Context, repo *EvsRepo,
 	}
 	changes := &DirectoryCardsChanges{HeadVersion: headVersion, ThroughVersion: afterVersion}
 	if headVersion < afterVersion {
-		// below what the copy holds: the pin rule at the pin the read asked at refuses it, and the copy keeps what it
-		// verified (I-16)
+		// below what the copy holds: the ref's EvsReseed lowers the pin, and the copy is read again (directory_loss.go);
+		// else the pin rule at the pin the read asked at refuses it, and the copy keeps what it verified (I-16)
+		if ask.pin != nil && headVersion < ask.pin.Version {
+			if again, err := repo.acceptReseedBelowPin(ctx, refId, ask.pin, reply, afterVersion); err != nil {
+				return nil, err
+			} else if again {
+				return nil, ErrEvsReadStale
+			}
+		}
 		if err := self.client.verifier.checkAsked(ctx, repoId, refId, ask, headVersion, headChain); err != nil {
 			return nil, err
 		}
