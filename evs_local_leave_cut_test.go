@@ -254,6 +254,14 @@ func TestEvsQueueOfALeftDeviceBringsTheLfsObjectsOfItsCheckout(t *testing.T) {
 			t.Setenv("HOME", home)
 			return storage
 		}},
+		{name: "held where lfs.storage says, with a configuration of the person's that git does not read", content: "a large object", lfs: func(checkout string) string {
+			storage, home := byStorage(checkout), t.TempDir()
+			if err := os.WriteFile(filepath.Join(home, ".gitconfig"), []byte("[lfs\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("HOME", home)
+			return storage
+		}},
 		{name: "a broken copy", content: "a large abject", stays: 1},
 		{name: "past the store's bound", content: "a large object", maxBytes: 1, stays: 1},
 	} {
