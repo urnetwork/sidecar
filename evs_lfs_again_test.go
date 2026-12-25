@@ -75,7 +75,7 @@ func TestEvsLfsTipCheckTouchesAnObjectOlderByASleep(t *testing.T) {
 	now := time.Now()
 	check.lfs.store.clock = &evsTestStandingClock{Clock: check.lfs.store.clock, now: now}
 	object.SignedAt = evsTestBeforeSleep(t, now, 6*24*time.Hour)
-	check.lfs.store.keep(object)
+	check.lfs.store.keep(object, check.lfs.store.dropLost())
 	tip := check.repo.commit(map[string]string{".gitattributes": "*.bin filter=lfs\n", "big.bin": pointer})
 	if result := check.check(t, nil, tip); len(result.Missing) != 0 || result.FreshCount != 0 || result.TouchedCount != 1 {
 		t.Fatalf("after the sleep: %+v", result)

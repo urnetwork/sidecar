@@ -588,6 +588,11 @@ func (self *recordWriter) pump(ctx context.Context, force bool) error {
 			if err := self.adopt(ctx, logId); err != nil {
 				self.backoff(logId)
 				self.noteHold(ctx, RecordHoldPush, logId, err)
+				if errors.Is(err, ErrGkmUnavailable) && !self.queued(logId) {
+					// a log whose key did not come yet, as a Team's directory on a phone just added, holds up none of
+					// what is queued: a draft for it waits in the spool, whose drain says so
+					continue
+				}
 				errs = append(errs, err)
 				continue
 			}

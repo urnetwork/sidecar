@@ -228,6 +228,24 @@ func runInWorkerHarness(t *testing.T, wasmPath string, args ...string) ([]byte, 
 	return runInHarness(t, workerHarness, wasmPath, nil, nil, args...)
 }
 
+// What the failed tests of a verbose run printed, and the run's last lines, where a crash or its limit shows: a leg
+// runs thousands of tests, and the few that failed are lost between them.
+func failedTestOutput(output []byte) string {
+	lines := strings.Split(string(output), "\n")
+	kept := []string{}
+	begun := 0
+	for i, line := range lines {
+		switch {
+		case strings.HasPrefix(line, "=== RUN ") && !strings.Contains(line, "/"):
+			begun = i
+		case strings.HasPrefix(line, "--- FAIL: "):
+			kept = append(kept, lines[begun:i+1]...)
+			begun = i + 1
+		}
+	}
+	return strings.Join(append(kept, lines[max(begun, len(lines)-40):]...), "\n")
+}
+
 // Runs a js/wasm binary in harness, which is workerHarness or a test's variant of it, in a node started with nodeArgs.
 func runInHarness(t *testing.T, harness string, wasmPath string, nodeArgs []string, extraEnv []string, args ...string) ([]byte, error) {
 	t.Helper()
@@ -451,7 +469,7 @@ func TestHttpLegPassesInAWorker(t *testing.T) {
 	}
 	output, err := runInWorkerHarness(t, wasmPath, args...)
 	if err != nil {
-		t.Fatalf("the leg's tests failed: %v\n%s", err, output)
+		t.Fatalf("the leg's tests failed: %v\n%s", err, failedTestOutput(output))
 	}
 	for _, name := range []string{
 		"TestWorkerFetchGetsNoRequestWithAnEmptyServiceUrl",

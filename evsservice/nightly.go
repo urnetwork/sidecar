@@ -439,6 +439,8 @@ func (self *NightlyPass) Run(ctx context.Context, clusterId string, shard string
 		case err == nil:
 			result.Horizon, result.HasHorizon = horizon, true
 		case errors.Is(err, ErrNightlyClockUnsure):
+		case errors.Is(ctx.Err(), context.Canceled):
+			// the process stops: the read was cut off, not refused, and a later night's run reads it
 		default:
 			self.log.Errorf("[evs] alarm nightly_horizon: cluster %s: %v", clusterId, err)
 		}
@@ -700,8 +702,9 @@ func RunNightlyPass(ctx context.Context, host *sidecar.ServiceHost, deps *Nightl
 			}
 		}
 		// the first cluster's control plane, counted apart for §19.9's cohorts row (cluster_limit.go): a count that
-		// fails leaves its gauge at the last value and the start done
-		if _, err := PublishControlPlane(ctx, host, nil); err != nil {
+		// fails leaves its gauge at the last value and the start done. One cut off as the process stops, a device's
+		// daemon that is restarted among them, is no failure of the store: nothing alarms
+		if _, err := PublishControlPlane(ctx, host, nil); err != nil && !errors.Is(ctx.Err(), context.Canceled) {
 			pass.log.Errorf("[evs] alarm control_plane_count: %v", err)
 		}
 		return nil, nil
