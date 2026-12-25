@@ -176,6 +176,8 @@ type migrateWorldKeys struct {
 	forms, grants, deliveries int
 	// files the repo's RepoCreate in the destination's log, nil for a destination whose log names it already
 	createRepo func(ctx context.Context, migrationId sidecar.Id, repoId sidecar.Id) error
+	// hears of each repo the destination serves, nil for a device with no clients there
+	moved func(ctx context.Context, repoId sidecar.Id)
 }
 
 func (self *migrateWorldKeys) SourceHolders(ctx context.Context, repoId sidecar.Id) (sidecar.GkmHolders, error) {
@@ -476,6 +478,7 @@ func (self *migrateWorld) engine(barrier func(sidecar.StorageMigrateBarrier, sid
 					}}, nil
 				},
 				CreateRepo: self.keys.createRepo,
+				Moved:      self.keys.moved,
 				RefileGrants: func(ctx context.Context, migrationId sidecar.Id, repoId sidecar.Id) error {
 					self.keys.grants++
 					return nil

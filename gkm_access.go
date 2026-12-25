@@ -315,8 +315,17 @@ func (self *gkmGroupManager) ensureWritableInFlow(ctx context.Context) (*EvsRepo
 
 	// 2 and 3, unless gkm cannot be reached (KF7); a token refused for good ends the write here
 	err = self.takeGenerationsInFlow(ctx, state)
+	if gkmUnreachable(ctx, err) && self.holdsOffLogInFlow(state) {
+		// The keychain holds only what the store that a merge moved the repo from made, which covers nothing here, so there is
+		// nothing to write on: the repo's newest form is asked for, as where gkm refuses that store's group (§10.5's merge
+		// row). With none to follow, step 4 refuses the write.
+		if adopted, adoptErr := self.adoptReformInFlow(ctx, state); adoptErr == nil && adopted {
+			err = self.takeGenerationsInFlow(ctx, state)
+		}
+	}
+	unreachable := gkmUnreachable(ctx, err)
 	switch {
-	case gkmUnreachable(ctx, err):
+	case unreachable:
 		if client.log.V(1).Enabled() {
 			client.log.Infof("[gkm]unreachable, writing on what the keychain holds: %v", err)
 		}
@@ -338,7 +347,19 @@ func (self *gkmGroupManager) ensureWritableInFlow(ctx context.Context) (*EvsRepo
 		return nil, err
 	}
 
-	return self.sealableInFlow()
+	key, sealErr := self.sealableInFlow()
+	if sealErr != nil && unreachable {
+		// what kept gkm's answer away is why no newer generation came; it is said alone, and the refusal stays step 4's
+		return nil, fmt.Errorf("%w (gkm was not reached: %v)", sealErr, err)
+	}
+	return key, sealErr
+}
+
+// Whether the newest generation this device holds is pinned off state's log, as one of the store that a merge moved the
+// repo from is until this device follows the move.
+func (self *gkmGroupManager) holdsOffLogInFlow(state GkmAuthView) bool {
+	top, err := self.client.newestHeldGeneration(self.repoId)
+	return err == nil && errors.Is(gkmPinStanding(state, top.generation.Rotate.GetAuth()), ErrGkmAuthOffChain)
 }
 
 // EnsureWritable's steps 4 and 5, which commit and rotate nothing.
