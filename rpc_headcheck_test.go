@@ -553,6 +553,38 @@ func TestHeadCheckRotationShowsARefForkWithinCeilExchanges(t *testing.T) {
 	}
 }
 
+// More vetoes than a message carries take turns, so a peer hears of each: one left out would let it go along with a
+// recovery this device vetoed.
+func TestHeadCheckRotatesItsVetoes(t *testing.T) {
+	world := newTestHeadCheckWorldOf(t, 10)
+	a := world.add(testMainChain, 10, nil)
+	b := world.add(testMainChain, 10, nil)
+	for i := range 2*HeadCheckMaxVetoCount + 1 {
+		a.source.vetoes = append(a.source.vetoes, fmt.Appendf(nil, "veto %d", i))
+	}
+	for exchange := 1; exchange <= 3; exchange += 1 {
+		if _, err := a.subprotocol.HeadCheckNow(t.Context(), Id(b.clientId)); err != nil {
+			t.Fatal(err)
+		}
+		b.awaitExchanges(uint64(exchange))
+	}
+	for _, message := range a.sentHeadChecks(t) {
+		if len(message.Vetoes) != HeadCheckMaxVetoCount {
+			t.Errorf("%d vetoes in one message", len(message.Vetoes))
+		}
+	}
+	if err := b.subprotocol.AwaitHeadCheckResponders(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	b.source.actLock.Lock()
+	defer b.source.actLock.Unlock()
+	for _, veto := range a.source.vetoes {
+		if !slices.ContainsFunc(b.source.heldVetoes, func(held []byte) bool { return bytes.Equal(held, veto) }) {
+			t.Errorf("the peer never heard of %s", veto)
+		}
+	}
+}
+
 // A HeadCheck at its list caps, with four vetoes and four 8-hop pins, is two envelopes, each within the
 // envelope's limit.
 func TestHeadCheckAtItsCapsIsTwoEnvelopes(t *testing.T) {

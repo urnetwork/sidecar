@@ -104,6 +104,10 @@ func TestRecordTeamRoleAdminKeepsItOnceItsMakerIsGone(t *testing.T) {
 	repo.Readers, repo.Writers = removeTestId(repo.Readers, maker.sidecarId), removeTestId(repo.Writers, maker.sidecarId)
 	repo.ByRole = nil
 	world.publish()
+	// what the record's loop does for a log it may write from now on: a draft spools until the stream's head is read
+	if err := roleRecord.PrepareDirectWrites(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	filed = append(filed, world.filesRun(memberRecord)...)
 	filed = append(filed, world.filesRun(roleRecord)...)
 	if deposits := world.teamDeposits(role.sidecarId, role.sidecarId); len(deposits) != 0 {
@@ -158,14 +162,23 @@ func TestRecordTeamRoleAdminErasesUnderItsOwnRow(t *testing.T) {
 	}
 	world.ingest(roleRecord)
 	held := world.readTeam()
-	for i, entryId := range filed {
-		want := sidecar.RecordEntryLive
-		if i == 1 {
-			want = sidecar.RecordEntryErased
+	for _, entryId := range []sidecar.Id{filed[0], filed[2]} {
+		if entry := held[entryId]; entry == nil || entry.State != sidecar.RecordEntryLive || len(entry.Body) == 0 {
+			t.Errorf("an entry of the same deposit reads as %+v", entry)
 		}
-		if entry := held[entryId]; entry == nil || entry.State != want {
-			t.Errorf("entry %d reads as %+v, want %s", i, entry, want)
+	}
+	// the named one was still a deposit, so the record never takes it in, and the erasure entry says who erased it
+	if entry := held[filed[1]]; entry != nil {
+		t.Errorf("the erased entry reads as %+v", entry)
+	}
+	erasures := 0
+	for _, entry := range held {
+		if entry.Kind() == sidecar.RecordKindErasure && bytes.Equal(entry.Header.Header.GetWriterSidecarId(), role.sidecarId.Bytes()) {
+			erasures++
 		}
+	}
+	if erasures != 1 || len(held) != 3 {
+		t.Errorf("the team record holds %d entries, %d of them the device's erasure", len(held), erasures)
 	}
 }
 

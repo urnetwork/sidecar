@@ -235,6 +235,9 @@ func readConfigHeadForCheck(ctx context.Context, heads ConfigHeadReader, check *
 type ConfigClientSettings struct {
 	// How often the client follows with no hint: hourly (§7.9's follow row), the pass that recovers a lost team hint.
 	FollowInterval time.Duration
+	// How often a client whose arguments say that no hint reaches it now (ConfigClientArgs.Hinted) follows: 15 s, so a
+	// person who waits at it sees soon what another device just wrote. Non-positive leaves it to FollowInterval.
+	UnhintedFollowInterval time.Duration
 	// How long one follow may run before it gives up until the next hint or interval: 60 s, past a page of 1,024
 	// entries and a base's 4 MiB of rows on a slow link.
 	FollowTimeout time.Duration
@@ -260,8 +263,8 @@ type ConfigClientSettings struct {
 	// and its pin, with the newest bases' rows that fit in as many bytes, and a restart reads the rest from api, held to
 	// that pin, or stands on what it kept while its store is away.
 	RetainFullTail bool
-	// The most vetoes a device holds that peers' HeadChecks brought (§7.9's precedence row), one for each open recovery
-	// proposal, its own never refused: 64.
+	// The most vetoes of one signer a device holds that peers' HeadChecks brought (§7.9's precedence row), one for each
+	// open recovery proposal, its own never refused: 64.
 	MaxHeldVetoCount int
 	// The log's own tunables; nil for DefaultConfigLogSettings.
 	LogSettings *ConfigLogSettings
@@ -269,10 +272,11 @@ type ConfigClientSettings struct {
 	Log Logger
 }
 
-// §7.9's values: hourly, a 60 s follow, 10 s retries, a rollback asked again a minute on, 64 pages, 1 MiB kept, and the phone's retention.
+// §7.9's values: hourly, 15 s with no hint to come, a 60 s follow, 10 s retries, a rollback asked again a minute on, 64 pages, 1 MiB kept, and the phone's retention.
 func DefaultConfigClientSettings() *ConfigClientSettings {
 	return &ConfigClientSettings{
 		FollowInterval:          time.Hour,
+		UnhintedFollowInterval:  15 * time.Second,
 		FollowTimeout:           60 * time.Second,
 		RetryInterval:           10 * time.Second,
 		RollbackConfirmInterval: 1 * time.Minute,
@@ -315,11 +319,16 @@ type ConfigClientArgs struct {
 	// it applied before a peer brought a valid veto (§7.9's precedence row). On the follower's goroutine or a
 	// HeadCheck's, under the client's lock, so it must not follow or hold anything through the client. Nil drops it.
 	RecoveryAlarm func(alarm *ConfigRecoveryAlarm)
-	// Called once this device's log stands past the reversal of an activation it refused: its fork there is over. Under
-	// the client's lock, as RecoveryAlarm. Nil for none.
-	RefusalEnded func(proposalId []byte)
-	Clock        Clock
-	Settings     *ConfigClientSettings
+	// Called once this device's log stands past the reversal of an activation it refused, with every proposal reversed by
+	// then: its fork there is over. Under the client's lock, as RecoveryAlarm. Nil for none.
+	RefusalEnded func(proposalIds [][]byte)
+	// Where this device's own vetoes are kept beside Store's. Nil for nowhere else.
+	OwnVetoes ConfigVetoRecord
+	// Whether a team hint can reach this device now. While it says no the client follows every UnhintedFollowInterval.
+	// Nil for a device that only its hints and FollowInterval call.
+	Hinted   func() bool
+	Clock    Clock
+	Settings *ConfigClientSettings
 	// A foreground-only member parks its recurring follows between items.
 	beforeWork sidecarWorkWait
 	// This device's own sidecar, whose signed removal the refusal of a read may carry (config_removed.go). Zero takes
@@ -844,7 +853,7 @@ func (self *ConfigClient) AddEntryCallback(callback SidecarAuthorityEntryFunctio
 	}
 }
 
-// The follower: a follow at start, then on each wake and every FollowInterval, backing off after a failure, and, while
+// The follower: a follow at start, then on each wake and every FollowInterval (awaitFollow), backing off after a failure, and, while
 // a joining device waits for its config key, as soon as the keychain takes one.
 func (self *ConfigClient) run() {
 	retry := time.Duration(0)
@@ -878,14 +887,36 @@ func (self *ConfigClient) run() {
 		if confirm := self.confirmWait(); 0 < confirm {
 			wait = min(wait, confirm)
 		}
-		select {
-		case <-self.ctx.Done():
-			return
-		case <-self.wake:
-		case <-self.clock.After(wait):
-		case <-self.takeConfigKeyWait():
+		if keyCame := self.awaitFollow(wait); keyCame {
 			// the key a follow waited for, or one made since: what fails from here on is no more of the same
 			retry = 0
+		}
+	}
+}
+
+// Waits until a follow is due: at a wake, once wait has passed, at the config key the last follow waited for, which it
+// answers true for, and, while no hint can reach this device, every UnhintedFollowInterval. It ends with the client too.
+func (self *ConfigClient) awaitFollow(wait time.Duration) bool {
+	due := self.clock.After(wait)
+	keyCame := self.takeConfigKeyWait()
+	for {
+		var unhinted <-chan time.Time
+		if self.args.Hinted != nil && 0 < self.settings.UnhintedFollowInterval {
+			unhinted = self.clock.After(self.settings.UnhintedFollowInterval)
+		}
+		select {
+		case <-self.ctx.Done():
+			return false
+		case <-self.wake:
+			return false
+		case <-due:
+			return false
+		case <-keyCame:
+			return true
+		case <-unhinted:
+			if !self.args.Hinted() {
+				return false
+			}
 		}
 	}
 }
@@ -1972,7 +2003,7 @@ func (self *ConfigClient) publish(log *ConfigLog, before *ConfigState, verdicts 
 	if passed := self.passed; passed != nil && passed.through.GetVersion() <= state.n {
 		self.passed = nil
 		if self.args.RefusalEnded != nil {
-			self.args.RefusalEnded(bytes.Clone(passed.fork.Refused))
+			self.args.RefusalEnded(passed.proposalIds)
 		}
 	}
 	self.settleVetoes(state)
@@ -2092,7 +2123,7 @@ func (self *ConfigClient) authorityEntry(log *ConfigLog, before *ConfigState, af
 	entry.Windows = configMovedWindows(before, after)
 	if passing := log.passingRefused(); passing != nil && after.n < passing.through.GetVersion() {
 		for i, window := range entry.Windows {
-			entry.Windows[i].Reversed = window.State == SidecarRecoveryWindowActivated && bytes.Equal(window.ProposalId, passing.fork.Refused)
+			entry.Windows[i].Reversed = window.State == SidecarRecoveryWindowActivated && self.vetoes.held.reversed(window.ProposalId, after.n)
 		}
 	}
 	entry.VoidedBindings = configVoidedBindings(before, after)
