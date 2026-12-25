@@ -28,6 +28,8 @@ type unhintedTestWorld struct {
 	epoch uint64
 	// how long after the start each request came, since the last take
 	asked []time.Duration
+	// an answer as the route read it, on its way until this closes, nil for one that comes at once
+	late chan struct{}
 }
 
 // Inside the bubble, whose synctest.Wait orders the test's reads and writes with the feed's loop.
@@ -57,6 +59,9 @@ func (self *unhintedTestWorld) answer(ctx context.Context, cursor []byte) (*prot
 	part := &protocol.PushReset{Epoch: self.epoch, Complete: true}
 	for topic, version := range self.versions {
 		part.Versions = append(part.Versions, &protocol.TopicVersion{Topic: topic, Version: version})
+	}
+	if late := self.late; late != nil {
+		<-late
 	}
 	return &protocol.PollResponse{Reset_: part}, nil
 }
@@ -160,8 +165,34 @@ func TestPushFeedAsksASilentServiceEverLess(t *testing.T) {
 			requireUnhintedAsks(t, "to", world.setUnhinted(false))
 			requireUnhintedAsks(t, "fro", world.setUnhinted(true))
 		}
+		requireUnhintedAsks(t, "looking on", world.pass(20*time.Second), at(1215)...)
 		world.versions = map[string]uint64{PushTopicCore: 1}
-		requireUnhintedAsks(t, "answered again", world.pass(330*time.Second), at(1500, 1515, 1530)...)
+		requireUnhintedAsks(t, "answered again", world.pass(330*time.Second), at(1515, 1530, 1545)...)
+	})
+}
+
+// A person who turns to the page soon after a request failed, or while one fails, is asked for when the interval since that
+// request is over, not at the end of a backoff that grew to minutes before they came. One who looked away again is not.
+func TestPushFeedAsksForAPersonWhoTurnedSoonAfterAFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		world := newUnhintedTestWorld(t, 15*time.Second, nil)
+		defer world.feed.close()
+		// asked last at 511 s, and next at 811 s
+		world.pass(516 * time.Second)
+		requireUnhintedAsks(t, "they turn to the page", world.setUnhinted(true))
+		requireUnhintedAsks(t, "soon after a failure", world.pass(10*time.Second), 526*time.Second)
+
+		for _, unhinted := range []bool{false, true, false} {
+			requireUnhintedAsks(t, "to and fro", world.setUnhinted(unhinted))
+		}
+		requireUnhintedAsks(t, "they look away", world.pass(20*time.Second))
+		requireUnhintedAsks(t, "they turn back", world.setUnhinted(true), 546*time.Second)
+
+		world.hold = 5 * time.Second
+		requireUnhintedAsks(t, "a request under way", world.pass(302*time.Second), 846*time.Second)
+		requireUnhintedAsks(t, "away", world.setUnhinted(false))
+		requireUnhintedAsks(t, "they turn back while it runs", world.setUnhinted(true))
+		requireUnhintedAsks(t, "it fails", world.pass(18*time.Second), 861*time.Second)
 	})
 }
 
@@ -242,6 +273,40 @@ func TestPushFeedLooksAgainAfterATimeWithoutHints(t *testing.T) {
 			want: map[string]int{repo: 1, PushTopicCompute: 1},
 		},
 		{
+			name: "a tab turned away for less than an hour, all it had seen hinted again",
+			away: func(world *unhintedTestWorld) {
+				world.setUnhinted(true)
+				world.pass(20 * time.Second)
+				world.setUnhinted(false)
+				world.versions = map[string]uint64{PushTopicCore: 2, repo: 8}
+				world.pass(40 * time.Minute)
+			},
+			look: func(world *unhintedTestWorld) { world.setUnhinted(true) },
+			want: map[string]int{repo: 1, PushTopicCompute: 1},
+		},
+		{
+			name: "a tab turned away for less than an hour, a hint it had seen still there",
+			away: func(world *unhintedTestWorld) {
+				world.setUnhinted(true)
+				world.pass(20 * time.Second)
+				world.setUnhinted(false)
+				world.versions = map[string]uint64{PushTopicCore: 2, repo: 7}
+				world.pass(40 * time.Minute)
+			},
+			look: func(world *unhintedTestWorld) { world.setUnhinted(true) },
+			want: map[string]int{},
+		},
+		{
+			name: "a page's own time in which all it had seen was hinted again",
+			away: func(world *unhintedTestWorld) {},
+			look: func(world *unhintedTestWorld) {
+				world.setUnhinted(true)
+				world.pass(20 * time.Second)
+				world.versions = map[string]uint64{PushTopicCore: 2, repo: 8}
+			},
+			want: map[string]int{repo: 1},
+		},
+		{
 			name: "no answer for longer than api keeps a hint, and the same topics after it",
 			away: func(world *unhintedTestWorld) {
 				world.setUnhinted(true)
@@ -277,6 +342,41 @@ func TestPushFeedLooksAgainAfterATimeWithoutHints(t *testing.T) {
 			look: func(world *unhintedTestWorld) {
 				world.feed.setReached(true)
 				world.feed.reconnect()
+				world.pass(time.Second)
+			},
+			want: map[string]int{repo: 1, PushTopicCompute: 1},
+		},
+		{
+			name: "a push that was back for a moment after ten minutes, before any page",
+			away: func(world *unhintedTestWorld) {
+				world.feed.setReached(true)
+				world.pass(3 * time.Hour)
+				world.versions = forgotten
+				world.feed.setReached(false)
+				world.pass(10 * time.Minute)
+				world.feed.setReached(true)
+				world.feed.setReached(false)
+				world.pass(5 * time.Second)
+			},
+			look: func(world *unhintedTestWorld) { world.setUnhinted(true) },
+			want: map[string]int{repo: 1, PushTopicCompute: 1},
+		},
+		{
+			name: "a page asked for before the push was back, and the one after it",
+			away: func(world *unhintedTestWorld) {
+				world.feed.setReached(true)
+				world.pass(3 * time.Hour)
+				world.feed.setReached(false)
+				world.pass(10 * time.Minute)
+			},
+			look: func(world *unhintedTestWorld) {
+				late := make(chan struct{})
+				world.late = late
+				world.feed.resync()
+				synctest.Wait()
+				world.versions, world.late = forgotten, nil
+				world.feed.setReached(true)
+				close(late)
 				world.pass(time.Second)
 			},
 			want: map[string]int{repo: 1, PushTopicCompute: 1},

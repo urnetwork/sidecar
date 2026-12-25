@@ -51,6 +51,8 @@ type harnessDrivenTurn struct {
 	// the prompts with the person, by the harness's ids
 	asks   map[string]context.CancelFunc
 	asking sync.WaitGroup
+	// how many of them wait for the person's answer
+	askedCount int
 }
 
 // The turn for the person's message journaled as entryId.
@@ -199,20 +201,43 @@ func (self *harnessDrivenTurn) withdraw(id string) {
 }
 
 // Puts a prompt of the harness's to the person beside the turn, so the harness is still read. Its answer is dropped
-// where the harness took the prompt back or the turn is over: neither waits for one.
+// where the harness took the prompt back or the turn is over: neither waits for one. A prompt that nobody is asked about is
+// answered as any other request of the harness's, beside its reader (HarnessDriven.answer).
 func (self *harnessDrivenTurn) ask(ask *harnessDrivenAsk) {
+	ctx, refused := self.askPerson(ask)
+	if ctx != nil {
+		self.driven.answer(func() error {
+			// ends its context, which the turn would keep to its end
+			defer self.withdraw(ask.id)
+			return ask.tell(ctx, nil, refused)
+		}, self.noteAnswer)
+	}
+}
+
+// Asks the person where they can be, answering nil, and else why not and the prompt's own context.
+func (self *harnessDrivenTurn) askPerson(ask *harnessDrivenAsk) (context.Context, string) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.ended || self.asks[ask.id] != nil {
-		return
+		return nil, ""
 	}
 	// a card shows after the message whose call it is about
 	self.closeWithLock()
 	if self.err != nil {
-		return
+		return nil, ""
 	}
 	ctx, cancel := context.WithCancel(self.ctx)
 	self.asks[ask.id] = cancel
+	settings := self.driven.settings
+	switch {
+	case ask.refused != "":
+		return ctx, ask.refused
+	case settings.PromptTimeout <= 0:
+		return ctx, "This agent's prompts are off, so nobody was asked and it was denied."
+	case max(settings.PromptMaxCount, 1) <= self.askedCount:
+		return ctx, fmt.Sprintf("Nobody was asked: %d of its prompts wait for the person already. Ask again once one is answered.", self.askedCount)
+	}
+	self.askedCount += 1
 	self.driven.askCount += 1
 	order, entryId, count := self.driven.askCount, self.entryId, max(self.count, 1)
 	self.asking.Add(1)
@@ -220,26 +245,37 @@ func (self *harnessDrivenTurn) ask(ask *harnessDrivenAsk) {
 		defer self.asking.Done()
 		defer cancel()
 		resolution, refused := self.put(ctx, ask, order, entryId, count)
-		if ctx.Err() != nil {
-			return
+		if resolution != nil {
+			// the harness may ask its next as soon as it hears of this one
+			self.answered()
+		} else {
+			// one that nobody could answer comes back at once, so its place is free once the harness has read why
+			defer self.answered()
 		}
-		if err := ask.answer(resolution, refused); err != nil {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			self.failWithLock(err)
-		}
+		self.noteAnswer(ask.tell(ctx, resolution, refused))
 	}()
+	return nil, ""
+}
+
+// Frees a prompt's place among those with the person.
+func (self *harnessDrivenTurn) answered() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.askedCount -= 1
+}
+
+// Notes a prompt's answer that did not reach the harness, which fails the turn.
+func (self *harnessDrivenTurn) noteAnswer(err error) {
+	if err != nil {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.failWithLock(err)
+	}
 }
 
 // The person's resolution, or why there is none.
 func (self *harnessDrivenTurn) put(ctx context.Context, ask *harnessDrivenAsk, order uint64, entryId string, count int) (*HarnessQuestionResolution, string) {
-	if ask.refused != "" {
-		return nil, ask.refused
-	}
 	waits := self.driven.settings.PromptTimeout
-	if waits <= 0 {
-		return nil, "This agent's prompts are off, so nobody was asked and it was denied."
-	}
 	harness := self.agent.harness
 	call := NewHarnessCall(&HarnessCallArgs{
 		Run: self.agent.run, AgentName: self.agent.name, ToolCallId: "prompt-" + strconv.FormatUint(order, 10), ToolName: HarnessToolAskPerson,

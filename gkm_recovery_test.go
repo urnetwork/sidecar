@@ -719,3 +719,52 @@ func TestARebindSurvivesAKillBetweenItsSteps(t *testing.T) {
 		t.Errorf("after a compromise rebind: %d of the retired binding's wraps stand", len(world.store.recoveryWrapsOf(newKeySha256)))
 	}
 }
+
+// A gkm that some of the member's groups have yet to move to, which checks the coverage of those it holds.
+type gkmMovingApi struct {
+	*gkmUnplacedApi
+	checkCount int
+}
+
+func (self *gkmMovingApi) CheckRecoveryCoverage(ctx context.Context, memberId sidecar.Id, bindingKeySha256 []byte) error {
+	self.checkCount += 1
+	if self.placed.Load() && len(self.store.recoveryWrapsOf(bindingKeySha256)) == 0 {
+		return &sidecar.GkmError{Status: http.StatusConflict}
+	}
+	return nil
+}
+
+// A repo that is still moving to this gkm keeps a rebind from none of the member's other groups: the rebind goes on to the
+// check of those, stays unfinished, and rotates the repo once it came.
+func TestARebindGoesOnPastARepoThatIsStillMoving(t *testing.T) {
+	world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	a := world.flows[world.a]
+	privateKey, keySha256 := gkmTestRecoveryKey(t, "the binding")
+	world.members[0].RecoveryKeySha256 = keySha256
+	world.members[0].Bindings = []*bridge.RecoveryBindingRow{{KeySha256: keySha256, Signer: world.a.id.Bytes(), At: world.nextPosition()}}
+	recoveryKey := &sidecar.GkmRecoveryKey{XwingPublicKey: privateKey.PublicKey().Bytes(), BindingKeySha256: keySha256}
+	world.recoveryKeys[world.memberId] = recoveryKey
+	moving := &gkmMovingApi{gkmUnplacedApi: &gkmUnplacedApi{
+		gkmFakeApi: a.api, refusal: &sidecar.EvsHolderOfflineError{Holder: "Laptop", Moving: true}, refusedRoute: "Generations",
+	}}
+	a.groupApi = moving
+	a.recoveryKeyAt = func(sidecar.GkmAuthView, sidecar.Id) (*sidecar.GkmRecoveryKey, error) { return recoveryKey, nil }
+	a.restart()
+	world.stateFor()
+
+	err := a.client.RebindRecovery(world.ctx, &sidecar.GkmRecoveryRebindArgs{MemberId: world.memberId, New: recoveryKey})
+	if offline, ok := sidecar.EvsHolderOfflineOf(err); !errors.Is(err, sidecar.ErrGkmWait) || !ok || !offline.Moving {
+		t.Fatalf("a rebind with a repo still moving: %v", err)
+	}
+	if moving.checkCount == 0 || len(world.store.recoveryWrapsOf(keySha256)) != 0 {
+		t.Fatalf("a rebind with a repo still moving checked its other groups %d times and wrote %v", moving.checkCount, world.store.recoveryWrapsOf(keySha256))
+	}
+
+	moving.placed.Store(true)
+	if resumed, err := a.client.ResumeRecoveryRebind(world.ctx); !resumed || err != nil {
+		t.Fatalf("the rebind once the repo came: resumed %t, %v", resumed, err)
+	}
+	if len(world.store.recoveryWrapsOf(keySha256)) == 0 || world.store.newestGeneration(world.groupId) != 2 {
+		t.Fatalf("after the repo came: wraps %v, generation %d", world.store.recoveryWrapsOf(keySha256), world.store.newestGeneration(world.groupId))
+	}
+}

@@ -84,6 +84,23 @@ func TestTeePlacementSeller(t *testing.T) {
 	check(p, q)
 }
 
+// An offer whose custody evidence lapsed while the device slept is no
+// alternative, though the process ran for a minute alone since.
+func TestTeePlacementSellerCustodyEndsOverADevicesSleep(t *testing.T) {
+	choice, p, q := testTeeSellerOffers()
+	choice.anySeller = true
+	at := time.Now()
+	q.custody = &inferTeeCustody{expires: at.Add(10 * time.Minute)}
+	choice.now = testClockSlept(t, at, time.Minute, 8*time.Minute)
+	if choice.choose(t.Context(), p, []inferTeeOffer{q}) != q {
+		t.Fatal("custody evidence missed inside its time")
+	}
+	choice.now = testClockSlept(t, at, time.Minute, time.Hour)
+	if choice.choose(t.Context(), p, []inferTeeOffer{q}) != p {
+		t.Fatal("custody evidence of before the device slept an hour still counted")
+	}
+}
+
 // Even maximum uint64 token counts do not round a sub-threshold saving
 // up to the switch threshold.
 func TestTeePlacementSellerOverflow(t *testing.T) {

@@ -700,6 +700,7 @@ func newAclDeletedRepoWorld() *aclDeletedRepoWorld {
 
 	directoryOwner := fixture.member(bridge.MemberRole_MEMBER_ROLE_OWNER)
 	world.directoryCreator = fixture.invitedDevice(directoryOwner)
+	fixture.view.configWriters[world.directoryCreator] = true
 	world.directoryWriter = fixture.device(directoryOwner, world.directoryCreator.Bytes())
 	fixture.view.configWriters[world.directoryWriter] = true
 	world.directoryUnconsentedWriter = fixture.device(member, NewId().Bytes())

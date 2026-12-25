@@ -215,6 +215,10 @@ func (self *mailSubmissionSession) Data(reader io.Reader) error {
 		// 5yz would have the client drop the message for good
 		return mailSubmitReplyTryLater
 	}
+	if result.missed {
+		// the same bytes sent before, and not to everyone: nothing goes now either, and 250 would say that it had
+		return mailSubmitReplySomeRefused
+	}
 	sent, waits, refused := false, false, false
 	for _, recipient := range result.Recipients {
 		switch recipient.Outcome {

@@ -697,6 +697,32 @@ func TestProgramShareServeListenerWithdrawnWhenNoneActive(t *testing.T) {
 	}
 }
 
+// A host whose registration the sockets service ended registers again at the next pass: its shares' links answered nobody
+// until the daemon started anew.
+func TestProgramShareServeRegistersAHostAgainOnceTheServiceEndedIt(t *testing.T) {
+	world := newTestProgramShareWorld(t)
+	world.source.add(world.host, testProgramShareServeArchive(t, ""), "", false, 1)
+	world.server.pass(t.Context())
+	publish, registration := world.publisher.of(world.host)
+	if publish == nil || registration == nil || world.publisher.registrations.count() != 1 {
+		t.Fatalf("%d registrations of a shared host", world.publisher.registrations.count())
+	}
+	registration.Close()
+	awaitTestState(t, "the front of the ended registration", publish.isClosed)
+	world.server.pass(t.Context())
+	again, _ := world.publisher.of(world.host)
+	if world.publisher.registrations.count() != 2 || again == publish || again.isClosed() {
+		t.Fatalf("%d registrations once the service ended the first", world.publisher.registrations.count())
+	}
+	if hosts := world.server.Hosts(); !slices.Equal(hosts, []string{world.host}) {
+		t.Errorf("serving %v", hosts)
+	}
+	world.server.pass(t.Context())
+	if count := world.publisher.registrations.count(); count != 2 {
+		t.Errorf("a registration that stands was made again: %d", count)
+	}
+}
+
 // programs.share (§29.12): under team the graph and file take members, a members session passing and an account's not;
 // under anyone too for a share whose record names no audience, which reads as one that asked the team (QD-1876);
 // under off, or a policy not read, every request answers 404 at once and the next pass withdraws the host.
