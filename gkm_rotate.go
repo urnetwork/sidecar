@@ -275,7 +275,8 @@ func (self *gkmGroupManager) storedDraft() *gkmRotateDraft {
 
 // Step 1, or its resumption: the draft for generation g*+1 on top, and the delivery set it counts. A stored draft
 // is reused when it chains on top, is this device's at a pin its state holds, names the pinned group, was made within
-// RotateDraftMaxAge of at, has cause REMOVE where top is poisoned, and still counts its delivery set; else a new one is drawn and persisted before it returns.
+// RotateDraftMaxAge of at, has cause REMOVE where top is poisoned, and still counts its delivery set; else a new one
+// is drawn and persisted before it returns.
 // The caller has read gen/<g*+1> and found nothing there, so nothing of a dropped draft stands.
 func (self *gkmGroupManager) rotateDraft(ctx context.Context, state GkmAuthView, pins *gkmRepoPins, top *gkmHeldGeneration, cause GkmCause, at time.Time) (*gkmRotateDraft, []*gkmDeliveryTarget, error) {
 	client := self.client
