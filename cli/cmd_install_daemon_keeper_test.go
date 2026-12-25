@@ -272,6 +272,12 @@ func TestDaemonUnitInstalled(t *testing.T) {
 		if installed, err := daemonUnitInstalled(t.Context(), cli); err != nil || !installed {
 			t.Fatalf("%s after: %t, %v", env.goos, installed, err)
 		}
+		// each instance is a device of its own, held up by its own unit alone
+		cli.instance = "home"
+		if installed, err := daemonUnitInstalled(t.Context(), cli); err != nil || installed {
+			t.Fatalf("%s for the other instance: %t, %v", env.goos, installed, err)
+		}
+		cli.instance = "work"
 		if env.goos != "linux" {
 			continue
 		}
