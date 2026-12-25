@@ -335,7 +335,8 @@ type TlsCustomDevices interface {
 
 // The key files this desktop can read: a secret repo's, through evs, and its local copy (17.2.3).
 type TlsCustomKeyStore interface {
-	// The key file of domain in repoId's secret repo. ErrTlsCustomKeyUnavailable when this desktop cannot read it.
+	// The key file of domain in repoId's secret repo. ErrTlsCustomKeyUnavailable when this desktop cannot read it, and
+	// ErrTlsCustomKeyFileAbsent, which is one, when it read that the repo holds none.
 	ReadKeyFile(ctx context.Context, repoId Id, domain string) ([]byte, error)
 	// Writes the key file to repoId's secret repo and returns once the push has committed.
 	WriteKeyFile(ctx context.Context, repoId Id, domain string, data []byte) error
@@ -346,6 +347,10 @@ type TlsCustomKeyStore interface {
 
 // A key file this desktop cannot read.
 var ErrTlsCustomKeyUnavailable = errors.New("tls custom account key unavailable")
+
+// The secret repo was read and holds no key file for the domain. A repo that could not be read, its store's holder away
+// say, is ErrTlsCustomKeyUnavailable alone: a file may stand there.
+var ErrTlsCustomKeyFileAbsent = fmt.Errorf("%w: the secret repo holds no key file", ErrTlsCustomKeyUnavailable)
 
 // The TLS-ALPN-01 path through the desktop's own front and registration (17.2.9).
 type TlsCustomAlpnPath interface {
@@ -1551,15 +1556,19 @@ func (self *TlsCustomDomainOrderer) CreateAccount(ctx context.Context, domain st
 // The key file in repoId a creation goes on from, and the key of it the CA takes for its account: a run's that ended
 // before its row, or the domain's own where its row is one this desktop is not shown, whose keys a new file would
 // overwrite. nil for no file, and for one whose account takes neither of its keys, a creation's that lost to another
-// admin say. A CA that does not say is the error: the file may hold the only keys of a live account.
+// admin say. A CA that does not say, a repo that does not read and a file this build does not, a later one's say, are
+// the error: the file may hold the only keys of a live account.
 func (self *TlsCustomDomainOrderer) resumeKeyFile(ctx context.Context, domain string, repoId Id) (*TlsCustomKeyFile, *ecdsa.PrivateKey, error) {
 	data, err := self.deps.Keys.ReadKeyFile(ctx, repoId, domain)
-	if err != nil {
+	if errors.Is(err, ErrTlsCustomKeyFileAbsent) {
 		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("whether your secret repo holds a key file of the domain's already isn't known: %w", err)
 	}
 	file, err := ParseTlsCustomKeyFile(data, domain)
 	if err != nil {
-		return nil, nil, nil
+		return nil, nil, fmt.Errorf("your secret repo's key file for the domain may hold a live account's keys: %w", err)
 	}
 	ders := [][]byte{file.Key}
 	if file.Next != nil {
@@ -1880,7 +1889,8 @@ func (self *TlsCustomDomainOrderer) Account(ctx context.Context, domain string) 
 // The secret repos' key files as the host reaches evs: TlsCustomKeyStore's repo half, which cli/ gives the orderer
 // (DESIGN-DETAILS 17.2.3). Safe for concurrent use.
 type TlsCustomRepoFiles interface {
-	// The key file of domain in repoId. ErrTlsCustomKeyUnavailable when this desktop cannot read it.
+	// The key file of domain in repoId. ErrTlsCustomKeyUnavailable when this desktop cannot read it, and
+	// ErrTlsCustomKeyFileAbsent only when it read that the repo holds none, after which a creation writes one there.
 	ReadKeyFile(ctx context.Context, repoId Id, domain string) ([]byte, error)
 	// Writes it, returning once the push has committed.
 	WriteKeyFile(ctx context.Context, repoId Id, domain string, data []byte) error

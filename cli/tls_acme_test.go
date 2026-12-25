@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -210,5 +211,26 @@ func TestUrDesktopTlsReservesItsDaemonListeners(t *testing.T) {
 	listeners := []sidecar.DaemonLocalListenerStatus{{Addresses: []string{"127.0.0.1:18001", "[::1]:18001", "[::1]:18002"}}}
 	if got := urTlsDaemonPorts(listeners); !slices.Equal(got, []int{18001, 18002}) {
 		t.Fatalf("reserved daemon ports: %v", got)
+	}
+}
+
+// Only a path read as holding nothing is an absent key file, which a creation may write over: a store that does not
+// answer and a file past its bound are ones this desktop cannot read, and no answer names the path.
+func TestUrTlsKeyFileIsAbsentOnlyWhereNoneStands(t *testing.T) {
+	path := sidecar.TlsCustomKeyFilePath("customer.example")
+	for _, row := range []struct {
+		err    error
+		absent bool
+	}{
+		{err: fmt.Errorf("read %s: %w", path, sidecar.ErrEvsPathAbsent), absent: true},
+		{err: fmt.Errorf("read %s: %w", path, sidecar.ErrEvsErased), absent: true},
+		{err: fmt.Errorf("read %s: %w", path, sidecar.ErrEvsObjectMissing)},
+		{err: fmt.Errorf("read %s: %w", path, context.DeadlineExceeded)},
+		{err: errUrTlsKeyFileSize},
+	} {
+		answer := urTlsKeyFileUnread(row.err)
+		if !errors.Is(answer, sidecar.ErrTlsCustomKeyUnavailable) || errors.Is(answer, sidecar.ErrTlsCustomKeyFileAbsent) != row.absent || strings.Contains(answer.Error(), path) {
+			t.Errorf("%v answers %v", row.err, answer)
+		}
 	}
 }

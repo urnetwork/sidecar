@@ -361,3 +361,28 @@ func TestTlsCustomKeyChangeNeverMovesToAKeyTheRowDoesNotRecord(t *testing.T) {
 		t.Errorf("%d key changes at the CA, account operations %q", world.ca.keyChanges, world.api.ops)
 	}
 }
+
+// A creation writes no key where it could not tell that none stands: a secret repo whose store does not answer, and a
+// file of a format this build doesn't read, may hold the only keys of the domain's account.
+func TestTlsCustomAccountCreateLeavesAFileItCannotRead(t *testing.T) {
+	world := newTlsCustomAccountWorld(t)
+	if _, err := world.create(); err != nil {
+		t.Fatal(err)
+	}
+	made := slices.Clone(world.keys.files[world.repoId])
+	// the row is one this desktop isn't shown, and its local copy is another's
+	world.api.row, world.keys.locals = nil, map[string][]byte{}
+	world.keys.unread = ErrTlsCustomKeyUnavailable
+	if _, err := world.create(); !errors.Is(err, ErrTlsCustomKeyUnavailable) {
+		t.Errorf("with the repo's store away: %v", err)
+	}
+	world.keys.unread = nil
+	if !bytes.Equal(world.keys.files[world.repoId], made) || len(world.ca.accounts) != 1 {
+		t.Fatalf("with the repo's store away the file changed, or the CA has %d accounts", len(world.ca.accounts))
+	}
+	later := []byte(`{"format":2,"domain":"customer.example"}`)
+	world.keys.files[world.repoId] = later
+	if _, err := world.create(); err == nil || !bytes.Equal(world.keys.files[world.repoId], later) || len(world.ca.accounts) != 1 {
+		t.Errorf("over a later build's file: %v, the CA has %d accounts", err, len(world.ca.accounts))
+	}
+}
