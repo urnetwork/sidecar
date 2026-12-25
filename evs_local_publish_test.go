@@ -1770,3 +1770,23 @@ func TestEvsLocalPublishAlarmsOnAHistoryItsBaseIsNotOf(t *testing.T) {
 	evsLocalPublishTestBeforeLog(publisher, func() { world.restore(before) })
 	check("the pin fell before the base", publisher, publisher.commit(map[string]string{"a.txt": "in the store in use\n", "b.txt": "a sibling\n"}, c2))
 }
+
+// A git push of a ref whose base went, where the store in use holds another push at the base's own version, is refused as
+// one whose tip moved, with nothing sent, whether this device settled the import or never knew of the base. It was sent
+// with the lost commit as its old tip and committed, and every reader stopped at it.
+func TestEvsLocalPublishOnAVersionMadeAgainAfterAnImport(t *testing.T) {
+	for _, fell := range []bool{true, false} {
+		publisher, lost := evsLocalPublishTestLostBase(t, 1, fell)
+		next := publisher.commit(map[string]string{"a.txt": "after the export\n", "b.txt": "on the lost commit\n"}, lost)
+		posted := publisher.posted()
+		if _, err := publisher.publish("main", &next); !errors.Is(err, ErrEvsGitTipMoved) {
+			t.Errorf("the pin fell %t: the push: %v", fell, err)
+		}
+		if got := publisher.posted() - posted; got != 0 {
+			t.Errorf("the pin fell %t: %d pushes sent", fell, got)
+		}
+		if alarms := publisher.writer.test.alarms(); len(alarms) != 0 {
+			t.Errorf("the pin fell %t: alarms %v", fell, alarms)
+		}
+	}
+}

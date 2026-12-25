@@ -1766,6 +1766,9 @@ type EvsGitPlanArgs struct {
 	Changes []*EvsGitPathChange
 	// The version the update is built on, whose tip is the update's old one: a head past it is EvsGitHeadMovedError.
 	BaseVersion uint64
+	// C there: a head at BaseVersion on another chain, another push's since an import or a site loss took the base, is
+	// EvsGitHeadMovedError too. Nil holds the head to the version alone.
+	BaseChain *[32]byte
 	// An overlay's base: a creating push's, which it names in payload section 16 and whose ref's current epoch it
 	// starts in; for a ref with a head, nil or the head's own. Nil for a ref with none.
 	Base *protocol.EvsOverlay
@@ -1916,7 +1919,8 @@ func (self *EvsRepo) planGitUpdateOnce(ctx context.Context, args *EvsGitPlanArgs
 		}
 		head := result.head.Head
 		if plan == nil {
-			if result.head.Version != args.BaseVersion {
+			if result.head.Version != args.BaseVersion ||
+				0 < args.BaseVersion && args.BaseChain != nil && result.head.Chain != *args.BaseChain {
 				return &EvsGitHeadMovedError{Head: result.head, BaseVersion: args.BaseVersion}
 			}
 			plan = &EvsWritePlan{

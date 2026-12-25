@@ -10658,7 +10658,7 @@ local     DaemonListeners, Bindings, ShareTables and PreviousBlock are inputs: e
 ```text
 current      for each sidecar a compile named in out, in or Waits: GET /sidecar/identity/<sidecar_id>, verified
              under the SidecarRow's identity key (VerifySidecarIdentityBinding), again each BindingRefreshInterval
-             and when a link's ContractDestinationCheck fails
+             and when a link to it is refused or gets no sealed session (§17.5's health row)
 by client    a client id VerifyPrincipal refused, which the hook counts and never waits on: GET
              /sidecar/identity?client_id=, kept if its binding verifies to a subject of the state, alarmed as
              principal_mismatch if it names another sidecar or none
@@ -10667,7 +10667,7 @@ kept         each (sidecar, client id) for BindingRetainTimeout, 7 days, the lon
 client_ids   a subject's current and kept ids
 ```
 
-A binding that arrives changes an input, so the component compiles again; `Waits` is how it knows which to fetch. The cache's store holds when api last answered for each current binding, so a restart keeps the refresh: a binding is read again `BindingRefreshInterval` after that answer, and at once where the time is not known. A target whose destination check failed is looked up as a refused client is, under `RefusedClientMaxCount` and the same retry, and raises nothing: its link is down already (§17.5's health row). In the device role a refusal of a client that a later state binds to its delegation's own device leaves the `principal_mismatch` its status shows; the hook's count keeps it.
+A binding that arrives changes an input, so the component compiles again; `Waits` is how it knows which to fetch. The cache's store holds when api last answered for each current binding, so a restart keeps the refresh: a binding is read again `BindingRefreshInterval` after that answer, and at once where the time is not known. The target of a link that §17.5's health row takes down, or whose later window client gets no session, is looked up as a refused client is, under `RefusedClientMaxCount` and the same retry, at most once each `LinkDownTimeout`, and again while a link still without a session is sent packets: a device that paired again fails no destination check, since its first client keeps its key. The same binding again, as of a device that is only away, changes nothing and raises nothing. In the device role a refusal of a client that a later state binds to its delegation's own device leaves the `principal_mismatch` its status shows; the hook's count keeps it.
 
 **The working set.** Beside its output a compile holds: one 64 KiB chunk a ledger file open, the 8 KiB host map, the alias ranges (16 B each, at most 520 KB), the rows of W_s and W_r, the unfolded statements' opened bodies (bounded at 4 MiB, a few KB in practice) and the reach of step 2, which is the output's subjects and entries before they are rows. Nothing else of the network is held: the rows' sidecars are read in one pass from the state the caller already holds, and the ledger's files are streamed. The output follows what reaches S and what S reaches (12.4). An app device that hosts nothing, which is every network but its device client's and that one before C16, compiles the same way with nothing reaching it: its subjects, maps, served routes and shares are empty, and what remains is its sender's table, its egress and its names.
 

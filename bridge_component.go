@@ -39,9 +39,9 @@
 //
 // The bindings a compile waits for are fetched on a goroutine of their own (GET /sidecar/identity), verified under the
 // identity key the config admits (VerifyBridgeBinding), kept in the cache and the component's store, and only change
-// the compile's inputs. So are the binding of a client the device role refused and the current one of a link's target
-// whose contract failed the link's destination check (bridge_refused_client.go). Community paired reach answers are
-// fetched separately and refreshed on storage changes.
+// the compile's inputs. So are the binding of a client the device role refused and the current one of the target of a
+// link that was refused or got no session (bridge_refused_client.go). Community paired reach answers are fetched
+// separately and refreshed on storage changes.
 // Logs and alarms name opaque ids, never a prefix, an address or a name (I-13).
 //
 // Safe for concurrent use.
