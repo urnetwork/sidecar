@@ -324,7 +324,7 @@ func TestMailSentWebPicturesThatDoNotCome(t *testing.T) {
 		"https://img.example.com/hops/4", "https://img.example.com/missing", "https://img.example.com/page", "https://img.example.com/vast",
 		"https://img.example.com/busy", "https://img.example.com/held")
 	settings := DefaultMailSentSettings()
-	settings.Web.Timeout = 2 * time.Second
+	settings.Web.Timeout = testScaled(4 * time.Second)
 	world.client.settings.Sent = settings
 	web.busy = 1
 	ctx := t.Context()
@@ -368,7 +368,7 @@ func TestMailSentWebPicturesAreBounded(t *testing.T) {
 	}
 	world, ref, web := newTestMailSentWebWorld(t, sources...)
 	settings := DefaultMailSentSettings()
-	settings.Web.Duration, settings.Web.AtOnceMaxCount, settings.Web.LoadMaxCount = 3*time.Second, 2, 2
+	settings.Web.Duration, settings.Web.AtOnceMaxCount, settings.Web.LoadMaxCount = testScaled(3*time.Second), 2, 2
 	world.client.settings.Sent = settings
 	ctx := t.Context()
 	start := func() Id {
@@ -431,7 +431,8 @@ func TestMailSentWebPicturesAreBounded(t *testing.T) {
 func TestMailSentWebPicturesOfAPageThatIsLeft(t *testing.T) {
 	world, ref, web := newTestMailSentWebWorld(t, "https://img.example.com/held/1", "https://img.example.com/logo")
 	settings := DefaultMailSentSettings()
-	settings.Web.IdleTimeout = 100 * time.Millisecond
+	// real time, in which the first picture's message is read too before the picture counts as asked for
+	settings.Web.IdleTimeout = testScaled(500 * time.Millisecond)
 	world.client.settings.Sent = settings
 	ctx := t.Context()
 	load, err := world.client.LoadSentPictures(ctx, ref)
