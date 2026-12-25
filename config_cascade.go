@@ -423,7 +423,7 @@ func configApplyCompromise(next *configStateBuilder, statement *configStatement,
 	if err != nil {
 		return err
 	}
-	configKeepOwnersBindings(next, closure, statement.n)
+	configKeepOwnersBindings(next, closure, statement.n, statement.timeMs)
 	target := next.sidecarForWrite(sidecarId)
 	configRevokeRow(target, statement.n, revoke.GetReason())
 	target.Cascades = append(target.Cascades, &bridge.CascadeSpanRow{From: revoke.GetSinceN(), Until: statement.n})
@@ -460,8 +460,9 @@ func configParkSidecar(next *configStateBuilder, sidecarId Id, from uint64, n ui
 }
 
 // Marks each Owner's recovery binding that the cascade at n would void, had an Owner signed it, as left in effect there
-// (bindingVoided). One that an earlier cascade voided stays void.
-func configKeepOwnersBindings(next *configStateBuilder, closure *ConfigCascadeClosure, n uint64) {
+// (bindingVoided), and one that was fresh there as contested (recoversAlone). One that an earlier cascade voided stays
+// void.
+func configKeepOwnersBindings(next *configStateBuilder, closure *ConfigCascadeClosure, n uint64, timeMs int64) {
 	if !closure.keepsOwners {
 		return
 	}
@@ -471,7 +472,15 @@ func configKeepOwnersBindings(next *configStateBuilder, closure *ConfigCascadeCl
 		}
 		for i, binding := range next.member(memberId).GetBindings() {
 			if len(binding.GetSigner()) == len(Id{}) && closure.holdsAt(Id(binding.GetSigner()), binding.GetAt()) && !next.state.bindingVoided(binding) {
-				next.memberForWrite(memberId).GetBindings()[i].KeptAt = n
+				kept := next.memberForWrite(memberId).GetBindings()[i]
+				kept.KeptAt = n
+				if kept.GetContestedAt() == 0 && kept.GetTimeMs() != 0 && timeMs < kept.GetTimeMs()+configFreshCodeMs {
+					kept.ContestedAt = n
+					if i == 0 {
+						// what waits with the code in effect
+						configEndAlone(next, memberId)
+					}
+				}
 			}
 		}
 	}

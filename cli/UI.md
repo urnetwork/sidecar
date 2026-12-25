@@ -547,6 +547,8 @@ ur acl role range <role> <range>        its addresses: 22 for the next free rang
 ur acl role remove <role>
 ur acl role rights <role> [--right=<right>]... [--member=<who>]... [--none]
                                         what the role's people may manage in the team, and who of them has it
+ur acl unlock [on|off]                  whether a person may approve a request of an agent on their own computer with that
+                                        computer's unlock (owner decision 1151); off counts for requests that are open too
 ```
 
 - The words are the policy file's own (§8.4, §8.5). An option can be given more than once, or once with commas. In `set` an

@@ -285,6 +285,8 @@ type EvsMirrorSyncResult struct {
 	VersionCount int
 	// Objects newly held: records, segments, slots and map parts.
 	ObjectCount int
+	// What those objects hold, in a migration's copy alone.
+	ByteCount int64
 	// ERASEs applied, and the slot copies they took keys from.
 	ErasureCount     int
 	RemovedSlotCount int

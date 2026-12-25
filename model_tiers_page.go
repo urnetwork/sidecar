@@ -202,7 +202,7 @@ func (self *Sidecar) ModelTiersPage(ctx context.Context, locale string) (*ModelT
 	case self.enclaveInferenceSponsor() != nil || self.webFetchEnclave():
 		whose = ModelTiersAcceptedBySponsor
 	}
-	return component.tiersPage(locale, view.NetworkModels(), read, whose, acks.Versions[ComputeDisclosureIdModelTiers])
+	return component.tiersPage(locale, self.computeNetworkModels(view), read, whose, acks.Versions[ComputeDisclosureIdModelTiers])
 }
 
 // The page from one policy: the network's tiers, the person's key as read, and the version of the page accepted by

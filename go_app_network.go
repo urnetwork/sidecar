@@ -18,6 +18,7 @@ import (
 
 // Safe for concurrent use.
 type goAppNetwork interface {
+	goAppConnector
 	// the parts that the agents' tools use, for the same checks
 	design() harnessDesignNetwork
 	// whether a name can be published from here, and by name the person's devices that can
@@ -41,6 +42,8 @@ type goAppNetwork interface {
 	endGrant(ctx context.Context, grantId []byte) error
 	// a repo's files as this device reads and writes them, nil while there is no storage client
 	evsRepo(repoId Id) goAppEvsRepo
+	// a change of this device's that had to wait for the storage, as its queue has it now, nil for one that it doesn't keep
+	evsQueued(queueId Id) (*EvsQueueEntry, error)
 	// the person's vault as such a repo, for the files built from folders that are git repositories
 	vaultRepo() (goAppEvsRepo, error)
 	// whether a mail would wait for a person by the mail's own rules
@@ -158,15 +161,7 @@ func (self *goAppSidecarNetwork) approvals() (HarnessApprovals, error) {
 
 // See goAppNetwork. A secret in a call's input is taken out first.
 func (self *goAppSidecarNetwork) record(draft *RecordDraft) error {
-	record, redactor, _, err := self.sidecar.fileRecorder()
-	if err != nil {
-		return err
-	}
-	if body, ok := draft.Body.(*protocol.ToolCallBody); ok {
-		body.Input, _ = redactor.Redact(body.Input)
-	}
-	_, err = record.Writer().Append(draft)
-	return err
+	return self.sidecar.recordRedacted(draft)
 }
 
 // See goAppNetwork.
@@ -194,6 +189,19 @@ func (self *goAppSidecarNetwork) evsRepo(repoId Id) goAppEvsRepo {
 		return nil
 	}
 	return client.Repo(repoId)
+}
+
+// See goAppNetwork.
+func (self *goAppSidecarNetwork) evsQueued(queueId Id) (*EvsQueueEntry, error) {
+	client := self.sidecar.EvsClient()
+	if client == nil {
+		return nil, ErrSidecarClosed
+	}
+	entry, ok, err := client.QueueEntry(queueId)
+	if err != nil || !ok {
+		return nil, err
+	}
+	return entry, nil
 }
 
 // See goAppNetwork.

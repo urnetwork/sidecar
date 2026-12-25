@@ -503,6 +503,10 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 		service.Close()
 		return err
 	}
+	if err := self.openNewRepos(context.Background(), service); err != nil {
+		service.Close()
+		return err
+	}
 	// the pairing route, answered by the Sidecar's pairing engine, never the keyless service (storage_pair_route.go)
 	if _, confined := self.fs.(storageIndexerVolume); !confined {
 		if err := self.sidecar.mountIslandPairing(service, network); err != nil {

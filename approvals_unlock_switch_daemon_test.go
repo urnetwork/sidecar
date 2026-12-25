@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 )
@@ -18,7 +19,8 @@ func TestApprovalsUnlockSwitchOverTheDaemon(t *testing.T) {
 	world := newTestNetworkDisclosureReview(t, true)
 	core := world.core
 	methods := map[string]*DaemonMethod{}
-	for _, method := range DaemonApprovalsUnlockPolicyMethods() {
+	hosted := []DaemonNetwork{{NetworkId: core.Identity().NetworkId, Sidecar: core}}
+	for _, method := range DaemonApprovalsUnlockPolicyMethods(func() []DaemonNetwork { return hosted }) {
 		methods[method.Name] = method
 	}
 	policy, set := methods[DaemonMethodApprovalsUnlockPolicy], methods[DaemonMethodApprovalsUnlockSet]
@@ -27,7 +29,7 @@ func TestApprovalsUnlockSwitchOverTheDaemon(t *testing.T) {
 	}
 	ask := func(method *DaemonMethod, params string, change func(call *DaemonCall)) (*DaemonApprovalsUnlockPolicyReply, error) {
 		call := &DaemonCall{
-			Hello: &DaemonHello{Mode: DaemonModeControl, PeerPid: 100}, Params: json.RawMessage(params), NetworkId: core.Identity().NetworkId,
+			Hello: &DaemonHello{Mode: DaemonModeControl, PeerPid: int64(os.Getpid())}, Params: json.RawMessage(params), NetworkId: core.Identity().NetworkId,
 			Sidecar: core, Confirmed: true, SessionDone: make(chan struct{}),
 		}
 		if change != nil {
@@ -73,6 +75,13 @@ func TestApprovalsUnlockSwitchOverTheDaemon(t *testing.T) {
 			t.Errorf("%s: %+v, %v", name, reply, err)
 		}
 	}
+	// nor one whose process can't be told from an agent's
+	served := hosted
+	hosted = nil
+	if reply, err := ask(set, off, nil); !errors.Is(err, ErrSidecarActMode) || reply != nil {
+		t.Errorf("a caller that no network vouches for: %+v, %v", reply, err)
+	}
+	hosted = served
 	for params, want := range map[string]error{
 		`{"on": false}`:               ErrApprovalsUnlockPolicyInvalid,
 		`{"digest": "00"}`:            ErrApprovalsUnlockPolicyInvalid,

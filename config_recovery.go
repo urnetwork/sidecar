@@ -70,6 +70,12 @@ func (self *ConfigLogSettings) recovery() *ConfigRecoverySettings {
 	return self.Recovery
 }
 
+// Whether the recovery key's signature counts at this state: it is its member's in effect, and from team_roles on that
+// person isn't suspended, whose devices' signatures don't count then either (signingSidecar).
+func (self *ConfigState) recoveryKeySigns(signer ConfigSigner) bool {
+	return self.recoveryKeyCurrent(signer) && !(self.recordedFeatureOn(AuthFeatureTeamRoles) && aclRowsSuspends(self.aclRows, signer.MemberId))
+}
+
 // The Recovery values this log judges activations by. api's activation task waits out their window before it ticks
 // (server's config_log_tick.go).
 func (self *ConfigLog) RecoverySettings() *ConfigRecoverySettings {
@@ -95,6 +101,12 @@ func (self *ConfigLog) CheckTick(tick *bridge.ApiTick, timeMs int64) error {
 		// readers take it in a network without the team_roles feature, so whoever appends doesn't
 		if state.lacksOwner(activation.statement) {
 			return fmt.Errorf("%w: an activation of %s", ErrConfigNeedsOwner, activation.statement.signedType)
+		}
+		// from the feature on such a key doesn't count (recoveryKeySigns)
+		if !state.recordedFeatureOn(AuthFeatureTeamRoles) && slices.ContainsFunc(activation.statement.signers, func(signer ConfigSigner) bool {
+			return signer.Kind == ConfigSignerRecovery && aclRowsSuspends(state.aclRows, signer.MemberId)
+		}) {
+			return fmt.Errorf("%w: an activation that a suspended person's recovery key signed", ErrConfigAuthority)
 		}
 	}
 	// the effect too: an activation's own effect can close a proposal the same tick activates after it, which
@@ -278,6 +290,9 @@ func configApplyRecoveryBinding(next *configStateBuilder, statement *configState
 		signer = statement.signers[0]
 	}
 	binding := &bridge.RecoveryBindingRow{KeySha256: bytes.Clone(keySha256), Signer: signer.RowsSigner(), At: statement.n, Reason: reason}
+	if next.state.recordedFeatureOn(AuthFeatureTeamRoles) {
+		binding.TimeMs = statement.timeMs
+	}
 	// Keep the encrypted statement that actually took effect, including a completed proposal. Its hash alone
 	// does not authenticate the X-Wing public key held inside the sealed body.
 	next.state.recoveryBodies = configCloneMap(next.state.recoveryBodies)
@@ -491,7 +506,7 @@ func (self *ConfigState) checkActivation(proposalId []byte, n uint64, timeMs int
 	targets, _ := configStatementTargets(self, &statement)
 	switch bridge.ProposalKind(proposal.row.GetKind()) {
 	case bridge.ProposalKind_PROPOSAL_KIND_AUTHORITY:
-		statement.alone = self.recoversAlone(proposal, timeMs)
+		statement.alone = self.recoversAlone(proposal)
 		if !statement.alone && !self.recoverySigned(proposal, statement.signers, targets, timeMs) {
 			return nil, fmt.Errorf("%w: an activation short of k", ErrConfigAuthority)
 		}

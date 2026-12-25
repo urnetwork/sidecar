@@ -41,7 +41,7 @@ func urBrowserApprovalMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			if err := decodeUrParams(call, &args); err != nil {
 				return nil, err
 			}
-			return nil, call.Sidecar.ConfirmBrowserAdmission(ctx, args.Target, args.BrowserAdmissionPreview, network.presenceCheck(call.Sidecar))
+			return nil, call.Sidecar.ConfirmBrowserAdmission(ctx, args.Target, args.BrowserAdmissionPreview, network.presenceCheck(ctx, call.Sidecar))
 		}}}
 }
 
@@ -100,7 +100,8 @@ func runUrApproveBrowser(ctx context.Context, cli *urCli, options docopt.Opts) e
 		cli.printf("nothing changed\n")
 		return nil
 	}
-	if err := cli.callDaemon(ctx, urMethodBrowserConfirm, args, true, nil); err != nil {
+	// a burner is a second act, with a prompt of its own
+	if err := cli.callDaemonWithin(ctx, 2*urPresenceCheckTimeout()+cli.settings.CallTimeout, urMethodBrowserConfirm, args, true, nil); err != nil {
 		return err
 	}
 	cli.printf("Browser device %s approved.\n", target)

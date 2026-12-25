@@ -72,6 +72,16 @@ type threadJj struct {
 	view    *threadJjView
 	// Its workspaces whose folders stand, the main one first.
 	workspaces []*threadJjWorkspace
+	// The state is ur jj's beside git (jj_operation.go), whose worktrees git's own findings tell of.
+	bundled bool
+}
+
+// The command that works on it, for what a finding says to do next.
+func (self *threadJj) command() string {
+	if self.bundled {
+		return "ur jj"
+	}
+	return "jj"
 }
 
 // One workspace of a jj repository.

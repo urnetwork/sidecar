@@ -358,6 +358,7 @@ func (self *evsMirrorRun) migrationObject(ctx context.Context, head *EvsVerified
 			}
 			return false, err
 		}
+		self.result.ByteCount += int64(segmentSize)
 	} else {
 		request := &protocol.EvsReadRequest{RefId: head.RefId.Bytes(), PinVersion: head.Version, SlotIds: [][]byte{key.ObjectId}}
 		_, objects, err := mirror.client.postReadWithin(ctx, mirror.repoId, request, NewBlobBudget(0))
@@ -375,6 +376,7 @@ func (self *evsMirrorRun) migrationObject(ctx context.Context, head *EvsVerified
 		if err := mirror.store.Put(key, reader); err != nil {
 			return false, err
 		}
+		self.result.ByteCount += blob.Size()
 	}
 	self.result.ObjectCount++
 	return true, nil

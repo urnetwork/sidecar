@@ -42,6 +42,8 @@ type evsCachedListing struct {
 	// every row of evs's folded table, the index files' root among them
 	Rows       []*evsCachedListRow `json:"rows"`
 	CachedAtMs int64               `json:"cached_at_ms"`
+	// how far the repo's ERASEs were applied to the cache before this was looked up, nil for none
+	erased *evsCacheErased
 }
 
 // One row of a cached listing.
@@ -56,7 +58,7 @@ func (self *evsCachedListing) pinView() *evsCachedVersion {
 	return &evsCachedVersion{
 		path: self.Path, version: self.EntryVersion, commitVersion: self.CommitVersion, headVersion: self.HeadVersion,
 		headChain: self.HeadChain, reseedId: self.ReseedId, erasureVersion: self.ErasureVersion,
-		erasureChain: self.ErasureChain,
+		erasureChain: self.ErasureChain, erased: self.erased,
 	}
 }
 

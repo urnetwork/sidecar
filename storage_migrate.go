@@ -185,6 +185,13 @@ type SidecarMigrationRepo struct {
 	GrantsRefiled bool `json:"grants_refiled,omitempty"`
 	// A scoped listener handler or verified prefix reached the merged step. Older generic replays lack this marker.
 	ListenerMergeApplied bool `json:"listener_merge_applied,omitempty"`
+	// A move to the hosted store's own (storage_upgrade_repo.go): the id that the repo arrives under, nil for the
+	// migration's, since one that was taken back never arrives under the same id again; and whether it arrives as a repo
+	// that moved before.
+	ArrivalId    *Id  `json:"arrival_id,omitempty"`
+	WholeArrival bool `json:"whole_arrival,omitempty"`
+	// Such a move has closed it on this device, nil while it hasn't.
+	Closed *SidecarMigrationClosed `json:"closed,omitempty"`
 	// The object a verification found missing or different, which stopped this repo with its source untouched.
 	MismatchKey string `json:"mismatch_key,omitempty"`
 	Error       string `json:"error,omitempty"`
@@ -292,6 +299,8 @@ type SidecarMigration struct {
 	Whole bool `json:"whole,omitempty"`
 	// Where a move to a Team's storage is, "" for every other migration (storage_move_run.go).
 	Stage StorageMoveStage `json:"stage,omitempty"`
+	// Such a move's own (storage_upgrade.go), nil for every other migration.
+	Upgrade *SidecarMigrationToHosted `json:"upgrade,omitempty"`
 	// What stays on this device because it couldn't be read or compared.
 	KeptByteCount int64 `json:"kept_byte_count,omitempty"`
 	KeptCount     int64 `json:"kept_count,omitempty"`
@@ -322,6 +331,7 @@ func (self *SidecarMigration) clone() *SidecarMigration {
 		copied.Clashes[i] = clash.clone()
 	}
 	copied.Readmit = cloneStorageMigrateReadmit(self.Readmit)
+	copied.Upgrade = self.Upgrade.clone()
 	copied.TrashNames, copied.ReconnectNames = slices.Clone(self.TrashNames), slices.Clone(self.ReconnectNames)
 	return &copied
 }
@@ -341,7 +351,12 @@ func (self *SidecarMigrationRepo) clone() *SidecarMigrationRepo {
 	copied.OwnerId = storageMigrateCloneId(self.OwnerId)
 	copied.ClashId = storageMigrateCloneId(self.ClashId)
 	copied.SourceCutId = storageMigrateCloneId(self.SourceCutId)
+	copied.ArrivalId = storageMigrateCloneId(self.ArrivalId)
 	copied.ActivationDigest = bytes.Clone(self.ActivationDigest)
+	if self.Closed != nil {
+		closed := *self.Closed
+		copied.Closed = &closed
+	}
 	copied.Forks = make([]*StorageMigrateFork, len(self.Forks))
 	for i, fork := range self.Forks {
 		forkCopy := *fork
@@ -1266,6 +1281,10 @@ type storageMigrationRun struct {
 	mergeAccess *StorageMigrationMergeAccess
 	keys        *StorageMigrateKeys
 	listeners   *storageMigrationListenerStores
+	// What the last copy round newly took from the source, and how many versions the destination held after it, a round
+	// that stopped half-way among them.
+	tookByteCount       int64
+	arrivedVersionCount uint64
 }
 
 // Opens the clients for the stores named by a saved migration.

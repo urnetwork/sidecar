@@ -191,7 +191,12 @@ func (self *storageMigrationRun) activate(ctx context.Context, repo *SidecarMigr
 	if !bytes.Equal(digest[:], repo.ActivationDigest) {
 		return self.migrateMismatch(ctx, repo, "activation")
 	}
-	return destination.callMergeActivation(ctx, http.MethodPost, migration.MigrationId, repo.ActivationDigest)
+	err = destination.callMergeActivation(ctx, http.MethodPost, migration.MigrationId, repo.ActivationDigest)
+	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING) {
+		// the destination opens nothing before it reads in the network's log that the source was given over
+		return errors.Join(errStorageMigrateActivationChanged, err)
+	}
+	return err
 }
 
 // Signs the stopped source's exact refs once their heads agree with the verified mirror, then binds their

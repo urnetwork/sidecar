@@ -122,8 +122,8 @@ type AclSavePlan struct {
 	Local    *AclLocalPolicy
 	Tests    *AclPolicyTestReport
 	Preview  *AclSavePreview
-	// What this save leaves out of the current head, its signers or pushers not ones who may change it; the preview reads
-	// the head without it, as the save does (config_records_in_force.go).
+	// What this save leaves out of the current head, its signers or pushers not ones who may change it, or suspended; the
+	// preview reads the head without it, as the save does (config_records_in_force.go).
 	LeftOut []*ConfigLeftOutRecord
 	// What others may change and pushed, and no base has published yet: this save publishes it too, and the preview
 	// shows its effects with the save's own.

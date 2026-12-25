@@ -165,7 +165,7 @@ func (self *Sidecar) logStanding() SidecarWaiting {
 	if !ok {
 		return SidecarWaiting{State: SidecarWaitWaiting, Admission: &SidecarStartOverAdmission{By: SidecarAdmitterUnknown}}
 	}
-	return SidecarWaiting{State: SidecarWaitWaiting, Admission: newDeviceAdmissionAt(state, memberId, identity.SidecarId)}
+	return SidecarWaiting{State: SidecarWaitWaiting, Admission: newDeviceAdmissionAt(state, memberId, identity.SidecarId, self.statementTime())}
 }
 
 // Whether this device is set up and can't tell yet where it stands: it read nothing of its network's log since it started,
@@ -204,6 +204,9 @@ type sidecarRecoveryTold struct {
 	ended          SidecarRecoveryEnd
 	activatesAfter int64
 	alone          bool
+	needsSignature bool
+	// 0 for none
+	again int64
 }
 
 // Tells the host once each time Waiting is another than it heard last.
@@ -214,9 +217,15 @@ func (self *Sidecar) tellWaiting() {
 		now.admission = *waiting.Admission
 	}
 	if waiting.Recovery != nil {
-		now.recovery = sidecarRecoveryTold{phase: waiting.Recovery.Phase, ended: waiting.Recovery.Ended, alone: waiting.Recovery.Alone}
+		now.recovery = sidecarRecoveryTold{
+			phase: waiting.Recovery.Phase, ended: waiting.Recovery.Ended,
+			alone: waiting.Recovery.Alone, needsSignature: waiting.Recovery.NeedsSignature,
+		}
 		if !waiting.Recovery.ActivatesAfter.IsZero() {
 			now.recovery.activatesAfter = waiting.Recovery.ActivatesAfter.UnixMilli()
+		}
+		if !waiting.Recovery.Again.IsZero() {
+			now.recovery.again = waiting.Recovery.Again.UnixMilli()
 		}
 	}
 	if told, _ := self.waitingTold.Swap(now).(sidecarWaitingTold); told != now {

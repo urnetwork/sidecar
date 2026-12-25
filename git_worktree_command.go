@@ -19,6 +19,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -194,6 +195,8 @@ type gitWorktreeStart struct {
 	create   bool
 	tracking string
 	target   EvsGitOid
+	// Its name among the repository's linked worktrees: the one asked for, "" for the folder's, then the one it got.
+	name string
 }
 
 // What the arguments of add name: see the file header's add row.
@@ -342,10 +345,11 @@ func (self *GitRepository) addWorktree(ctx context.Context, args *GitRunArgs, se
 	if linked, ok := main.(*gitLinkedFileSystem); ok {
 		main = linked.main
 	}
-	name, err := gitClaimWorktreeName(main, filepath.Base(directory), filepath.Join(directory, ".git"))
+	name, err := gitClaimWorktreeName(main, cmp.Or(start.name, filepath.Base(directory)), filepath.Join(directory, ".git"))
 	if err != nil {
 		return err
 	}
+	start.name = name
 	own := gitLinkedDirectory + "/" + name
 	made := false
 	defer func() {

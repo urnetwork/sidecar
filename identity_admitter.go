@@ -37,18 +37,18 @@ type SidecarStartOverAdmission struct {
 	CodeWait time.Duration
 }
 
-// The answer for a device that starts over, at a state that was read whole and names the lost one.
-func startOverAdmissionAt(state *ConfigState, memberId Id, lostId Id) *SidecarStartOverAdmission {
+// The answer now for a device that starts over, at a state that was read whole and names the lost one.
+func startOverAdmissionAt(state *ConfigState, memberId Id, lostId Id, now time.Time) *SidecarStartOverAdmission {
 	if state.SidecarRow(lostId) == nil {
 		return &SidecarStartOverAdmission{By: SidecarAdmitterUnknown}
 	}
-	return newDeviceAdmissionAt(state, memberId, lostId)
+	return newDeviceAdmissionAt(state, memberId, lostId, now)
 }
 
 // The answer for a device of memberId's that isn't in yet: the log's own rule (AdmissionSigning) asked of every device but
 // withoutId. That rule counts no device that was revoked, parked or suspended, whose member left, or that is let in for a
-// time only.
-func newDeviceAdmissionAt(state *ConfigState, memberId Id, withoutId Id) *SidecarStartOverAdmission {
+// time only. now is the log's time, which an Owner's code may need (codeAloneFrom) while a quiet log gets no entry.
+func newDeviceAdmissionAt(state *ConfigState, memberId Id, withoutId Id, now time.Time) *SidecarStartOverAdmission {
 	member := state.Member(memberId)
 	if _, err := state.Acl(); err != nil || member == nil {
 		return &SidecarStartOverAdmission{By: SidecarAdmitterUnknown}
@@ -72,13 +72,15 @@ func newDeviceAdmissionAt(state *ConfigState, memberId Id, withoutId Id) *Sideca
 			others[signerId] = true
 		}
 	}
-	coded := state.CurrentBinding(memberId) != nil
+	// the code of somebody suspended, who holds rights, signs nothing
+	coded := state.CurrentBinding(memberId) != nil &&
+		(!protected || state.recoveryKeySigns(ConfigSigner{Kind: ConfigSignerRecovery, MemberId: memberId, RecoveryKeySha256: member.GetRecoveryKeySha256()}))
 	switch {
 	case !coded:
 	case protected:
-		// the key counts as its member after the window, so it is enough alone only where one signature is
+		// the key counts as its member after the window, so it is enough where one signature is, and for an Owner
 		answer.CodeWait = DefaultConfigRecoverySettings().Window
-		answer.Code = needed == 1
+		answer.Code = state.codeAlone(memberId, now.UnixMilli())
 	default:
 		answer.Code = state.SelfAdmit()
 	}

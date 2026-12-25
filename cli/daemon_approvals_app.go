@@ -22,8 +22,8 @@ func urApprovalsAppMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		return nil
 	}
 	if running.daemon == nil {
-		return append(sidecar.DaemonApprovalsAppMethods(), sidecar.DaemonApprovalsUnlockPolicyMethods()...)
+		return append(sidecar.DaemonApprovalsAppMethods(), sidecar.DaemonApprovalsUnlockPolicyMethods(nil)...)
 	}
 	methods := append(sidecar.DaemonApprovalsAppMethodsWith(running.daemon.PresenceProvider), running.daemon.ApprovalsUnlockMethods()...)
-	return append(methods, sidecar.DaemonApprovalsUnlockPolicyMethods()...)
+	return append(methods, sidecar.DaemonApprovalsUnlockPolicyMethods(running.daemon.Sidecars)...)
 }

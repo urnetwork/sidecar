@@ -52,7 +52,8 @@ func sameMergeActivation(repo *protocol.EvsRepoObject, migration []byte, expecte
 
 // An arrival first checks that it has boundaries and GKM. It then closes to replay by a repo/ CAS. Every replay
 // capable of issuing a head CAS registered a head before that close, so sweeping and fencing those heads settles
-// every replay that read the old repo/ state. The mover must expect the exact set of boundaries and carried group.
+// every replay that read the old repo/ state. The mover must expect the exact set of boundaries and carried group. None of
+// it begins before the network's log says that the other log's store was given over (mergeArrivalGivenOver).
 func (self *EvsEngine) serveActivateMerge(request *EvsRequest) {
 	arrival, migration, expected := self.mergeActivationRequest(request)
 	if arrival == nil {
@@ -64,6 +65,11 @@ func (self *EvsEngine) serveActivateMerge(request *EvsRequest) {
 	}
 	if !sidecar.EvsRepoMergeArrival(arrival.GetState()) || !bytes.Equal(arrival.GetMigrationId(), migration.Bytes()) {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+		return
+	}
+	if !self.mergeArrivalStated(request, func(view sidecar.GkmAuthView) bool {
+		return mergeArrivalGivenOver(view, arrival.GetMigrationSourceGenesis(), migration)
+	}) {
 		return
 	}
 	if !self.finishMergeWitnessUpdate(request, arrival) {

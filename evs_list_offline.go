@@ -9,13 +9,14 @@
 //	         was listed, the directory's entry its read record names, and the store whose holder served it
 //	answer   a List the holder's absence meets answers the directory's cached listing where it is held to this
 //	         device's pins as a cached read is (evs_read_offline.go's cachedPinsMatch): the same store and holder, the
-//	         erasure ref's pin unmoved since it was listed (an ERASE this device has since learned of refuses it), the
-//	         ref's pin at or past its head and not lowered by a reseed, and the directory's read record still naming the
-//	         entry it was listed at; and listed at or past the version this device's own newest push to the ref
-//	         committed at (evsClientEpochs.committedVersion), so it is never stale by this device's own writes while
-//	         the client runs. A directory with no listing of its own, whose parent's listing so held shows no
-//	         such name, is absent, ErrEvsPathAbsent, as of that listing. Anything else answers EVS_HOLDER_OFFLINE at
-//	         once, never waiting: a listing the cache cannot give is the holder's to give
+//	         erasure ref's pin unmoved since it was listed (an ERASE this device has since learned of refuses it until
+//	         it is applied to the cache, evs_mirror_cache_erased.go), the ref's pin at or past its head and not lowered
+//	         by a reseed, and the directory's read record still naming the entry it was listed at; and listed at or
+//	         past the version this device's own newest push to the ref committed at (evsClientEpochs.committedVersion),
+//	         so it is never stale by this device's own writes while the client runs. A directory with no listing of its
+//	         own, whose parent's listing so held shows no such name, is absent, ErrEvsPathAbsent, as of that listing.
+//	         Anything else answers EVS_HOLDER_OFFLINE at once, never waiting: a listing the cache cannot give is the
+//	         holder's to give
 //	queued   over it lie this device's own waiting changes of the repo and ref for the store it reaches now, by
 //	         evs_queue_read.go's rule (a foreground change's excepted): a name whose path's newest queued change writes
 //	         it is a file row, one it removes is gone, and a waiting write below a name makes that name a directory row.
@@ -205,10 +206,12 @@ func (self *EvsRepo) heldListing(refId Id, path string, store evsCacheStoreRef) 
 		if made, err := cache.loadIfMadeWithLock(); err != nil || !made {
 			return nil, err
 		}
+		erased := cache.erasedThrough(self.repoId)
 		listing, name, err := cache.listingWithLock(self.repoId, refId, path)
 		if err != nil || listing == nil || listing.Store != store {
 			return nil, err
 		}
+		listing.erased = erased
 		if err := cache.touchWithLock(self.repoId, []string{name}, client.clock.Now()); err != nil {
 			client.log.Warningf("[evs]the cache of repo %s: %v", self.repoId, err)
 		}

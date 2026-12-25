@@ -37,8 +37,8 @@ func init() {
 type urKeysSshTarget interface {
 	// The member's live sshsig keys.
 	sshKeys() ([]*sidecar.SidecarSshKey, error)
-	// A confirmed call's new key, from its public key file's text.
-	addSshKey(ctx context.Context, publicKeyFile []byte) (*sidecar.SidecarSshKey, error)
+	// The new key of call, which the person confirmed, from its public key file's text.
+	addSshKey(ctx context.Context, call *sidecar.DaemonCall, publicKeyFile []byte) (*sidecar.SidecarSshKey, error)
 }
 
 func (self *urDaemonNetwork) sshKeys() ([]*sidecar.SidecarSshKey, error) {
@@ -49,12 +49,12 @@ func (self *urDaemonNetwork) sshKeys() ([]*sidecar.SidecarSshKey, error) {
 	return running.SshKeys()
 }
 
-func (self *urDaemonNetwork) addSshKey(ctx context.Context, publicKeyFile []byte) (*sidecar.SidecarSshKey, error) {
+func (self *urDaemonNetwork) addSshKey(ctx context.Context, call *sidecar.DaemonCall, publicKeyFile []byte) (*sidecar.SidecarSshKey, error) {
 	running, err := self.onlySidecar()
 	if err != nil {
 		return nil, err
 	}
-	return running.RegisterSshKey(ctx, publicKeyFile, sidecar.SidecarActConfirmed, self.daemon.PresencePrompt(running))
+	return running.RegisterSshKey(ctx, publicKeyFile, sidecar.SidecarActConfirmed, urPresenceCheckOfCall(ctx, call, self.daemon.PresencePrompt(running)))
 }
 
 // One SSH key as keys.list and keys.add_ssh answer it: ids, its fingerprint, positions and times.
@@ -67,6 +67,13 @@ type urSshKeyItem struct {
 	NotAfterMillis       int64      `json:"not_after_millis"`
 	// §2.6: an ssh-ed25519 key's SSHSIG rests on a 256-bit curve alone
 	RestsOn256BitCurve bool `json:"rests_on_256_bit_curve,omitempty"`
+}
+
+// keys.add_ssh's reply.
+type urSshKeyAdded struct {
+	*urSshKeyItem
+	// signed and kept, and not yet in the network's log
+	Pending bool `json:"pending,omitempty"`
 }
 
 // keys.add_ssh's params: the public key file's text, as ur read it.
@@ -110,11 +117,12 @@ func urKeysSshMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err := decodeUrParams(call, params); err != nil || params.PublicKeyFile == "" {
 					return nil, errors.New("an SSH key's registration takes its public key file's text")
 				}
-				key, err := keys.addSshKey(ctx, []byte(params.PublicKeyFile))
-				if err != nil {
+				key, err := keys.addSshKey(ctx, call, []byte(params.PublicKeyFile))
+				pending := errors.Is(err, sidecar.ErrSidecarActPending)
+				if key == nil || err != nil && !pending {
 					return nil, err
 				}
-				return urSshKeyItemOf(key), nil
+				return &urSshKeyAdded{urSshKeyItem: urSshKeyItemOf(key), Pending: pending}, nil
 			},
 		},
 	}
@@ -164,9 +172,13 @@ func runUrKeysAddSsh(ctx context.Context, cli *urCli, options docopt.Opts) error
 		cli.printf("nothing changed\n")
 		return nil
 	}
-	item := &urSshKeyItem{}
-	if err := cli.callDaemon(ctx, urMethodKeysAddSsh, &urKeysAddSshParams{PublicKeyFile: string(file)}, true, item); err != nil {
+	item := &urSshKeyAdded{urSshKeyItem: &urSshKeyItem{}}
+	if err := cli.callDaemonWithin(ctx, urPresenceCheckTimeout()+cli.settings.CallTimeout, urMethodKeysAddSsh, &urKeysAddSshParams{PublicKeyFile: string(file)}, true, item); err != nil {
 		return err
+	}
+	if item.Pending {
+		cli.printf("ssh key %s signed, %s, %s; the network has not taken its registration yet\n", item.KeyId, item.Alg, item.Fingerprint)
+		return nil
 	}
 	cli.printf("ssh key %s registered, %s, %s%s\n", item.KeyId, item.Alg, item.Fingerprint, urSshKeyCurveNote(item.RestsOn256BitCurve))
 	return nil

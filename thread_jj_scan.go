@@ -13,6 +13,10 @@
 //	past count  past JjChangeCount changes, the rest are one finding with their number
 //	unknown     a state that does not read is one finding saying so, beside what git shows where git is there
 //
+// ur jj keeps its own state beside git, in .git/ur/jj, and no .jj. Its changes are found the same way, by the heads of its
+// newest operation; its files are git's worktrees', which the scan's own findings tell of. So a change that no branch
+// holds is never passed over.
+//
 // These stand in place of what git's own files would say of the same work: a colocated workspace's HEAD is on no branch
 // and its index is jj's, and a bookmark's commits not pushed are listed one by one as the changes they are.
 //
@@ -134,7 +138,7 @@ func (self *threadScan) jjChangeFindings(repository string, rows []*threadJjChan
 		if self.scan.JjChangeCount <= at {
 			continue
 		}
-		summary, next := row.summary, "push it with jj git push -c "+row.id[:threadJjChangeIdShortCount]
+		summary, next := row.summary, "push it with "+self.jj.command()+" git push -c "+row.id[:threadJjChangeIdShortCount]
 		switch {
 		case summary == "":
 			summary, next = "no description", "describe it, or squash it into another change"
@@ -157,7 +161,7 @@ func (self *threadScan) jjChangeFindings(repository string, rows []*threadJjChan
 		findings = append(findings, &Thread{
 			Kind: ThreadKindWork, What: ThreadWhatChange, State: ThreadStateOpen, WaitsOn: ThreadWaitsOnPerson,
 			Title: threadTextCut(fmt.Sprintf("%s: %d more changes no remote holds", filepath.Base(repository), rest), self.settings.TitleMaxCharCount),
-			Next:  "check them with jj log",
+			Next:  "check them with " + self.jj.command() + " log",
 			Where: ThreadWhere{Repository: repository, Count: uint32(rest)},
 		})
 	}
@@ -337,6 +341,31 @@ func (self *threadScan) addJj(result *ThreadScanResult, repository string, remot
 	result.Findings = append(result.Findings, found.findings...)
 	result.Changes = found.changes
 	maps.Copy(result.Worktrees, found.workspaces)
+	return nil
+}
+
+// Takes in the changes ur jj's state names, where the repository has one: see the file header. An error is a state that
+// does not read.
+func (self *threadScan) openUrJj(repository string) error {
+	store := &jjStore{fileSystem: self.fileSystem, refs: self.refs, settings: self.scan.Git}
+	newest, err := store.newest()
+	if err != nil || newest == nil {
+		return err
+	}
+	view, err := newest.view()
+	if err != nil {
+		return err
+	}
+	jj := self.jj
+	if jj == nil {
+		jj = &threadJj{mainPath: repository, gitPath: filepath.Join(repository, ".git"), view: newThreadJjView(0), bundled: true}
+	}
+	for _, oid := range slices.SortedFunc(maps.Keys(view.heads), func(a EvsGitOid, b EvsGitOid) int { return bytes.Compare(a[:], b[:]) }) {
+		if !jjIsRoot(oid) {
+			jj.view.heads = append(jj.view.heads, oid)
+		}
+	}
+	self.jj = jj
 	return nil
 }
 

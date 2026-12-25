@@ -50,6 +50,7 @@ import (
 const (
 	DaemonMethodGitRun    = "git.run"
 	DaemonMethodGitStatus = "git.status"
+	DaemonMethodGitFront  = "git.front"
 )
 
 // The committer name a call with no agent commits under.
@@ -125,6 +126,8 @@ type DaemonGitBackends struct {
 type DaemonGitRunParams struct {
 	// git's argv after git.
 	Args []string `json:"args"`
+	// Args are ur jj's, over the same repository.
+	Jj bool `json:"jj,omitempty"`
 	// The absolute directory the command runs in: the caller's working directory.
 	Dir string `json:"dir"`
 	// The network a command no remote names takes, "" for §5.8's rule.
@@ -147,6 +150,17 @@ type DaemonGitStatusParams struct {
 // git.status's answer: the unsupported commands' counts, the most counted first.
 type DaemonGitStatusResult struct {
 	Unsupported []*GitUnsupportedCount `json:"unsupported"`
+}
+
+// git.front's params: which front end the person's agents get next, jj or git, nil to ask alone (git_front.go).
+type DaemonGitFrontParams struct {
+	Network string `json:"network,omitempty"`
+	Jj      *bool  `json:"jj,omitempty"`
+}
+
+// git.front's answer: whether the agents get jj.
+type DaemonGitFrontResult struct {
+	Jj bool `json:"jj"`
 }
 
 // The worktree a command in dir runs in: dir or the nearest directory above it holding a .git, "" for none.
@@ -240,8 +254,8 @@ func recordGitDaemonTransfer(network DaemonGitNetwork, fallback SupportLogWriter
 	writer.Event(SupportLogCodeGitTransferFailed, SupportLogFieldGitOperation(operation), SupportLogFieldGitFailure(reason))
 }
 
-// The daemon's git methods over backends: git.run and git.status, neither a Confirm one (they sign nothing a person
-// alone may) and neither bound to one network, since a worktree's remote names its own. The daemon's composition
+// The daemon's git methods over backends: git.run, git.status and git.front, none a Confirm one (they sign nothing a person
+// alone may) and none bound to one network, since a worktree's remote names its own. The daemon's composition
 // registers them with RegisterMethod.
 func DaemonGitMethods(backends *DaemonGitBackends) []*DaemonMethod {
 	if backends == nil {
@@ -290,10 +304,10 @@ func DaemonGitMethods(backends *DaemonGitBackends) []*DaemonMethod {
 		if err := decode(call, params); err != nil || params.Args == nil || !filepath.IsAbs(params.Dir) {
 			return nil, errGitDaemonParams
 		}
-		parsed, err := gitParseArgs(params.Args)
+		parsed, err := gitParseFront(params.Jj, params.Args)
 		unsupported := (*GitUnsupportedError)(nil)
 		if errors.As(err, &unsupported) {
-			if unsupported.Flag == "" && unsupported.Command != "" {
+			if unsupported.Flag == "" && unsupported.Command != "" && !params.Jj {
 				if counts, err := countsOf(call, params.Network); err == nil {
 					// counted by name alone; a count that fails to keep fails nothing of the answer
 					counts.Count(unsupported.Command)
@@ -323,7 +337,7 @@ func DaemonGitMethods(backends *DaemonGitBackends) []*DaemonMethod {
 			}
 			if worktree != filepath.Clean(dir) {
 				// git reads a path argument from where it runs, and the porcelain from the worktree's top: run there
-				return &DaemonGitRunResult{Stderr: "fatal: ur git runs at a worktree's top directory: run it in " + worktree + "\n", ExitCode: 128}, nil
+				return &DaemonGitRunResult{Stderr: "fatal: ur " + gitFrontName(params.Jj) + " runs at a worktree's top directory: run it in " + worktree + "\n", ExitCode: 128}, nil
 			}
 		}
 		opened, err := openGitWorktree(worktree, fileSystemOf)
@@ -376,7 +390,7 @@ func DaemonGitMethods(backends *DaemonGitBackends) []*DaemonMethod {
 			}}, nil
 		}
 		runArgs := &GitRunArgs{
-			FileSystem: fileSystem, Dir: worktree, Settings: settings, Args: parsed.Args, Connect: connect,
+			FileSystem: fileSystem, Dir: worktree, Settings: settings, Args: parsed.Args, Jj: parsed.jj, Connect: connect,
 			Worktrees: gitDaemonWorktrees(opened, worktree, fileSystemOf),
 		}
 		if network != nil {
@@ -405,7 +419,7 @@ func DaemonGitMethods(backends *DaemonGitBackends) []*DaemonMethod {
 			runArgs.AgentId = call.Agent.Id
 		}
 		result := GitRun(ctx, runArgs)
-		recordGitDaemonTransfer(transferNetwork, fallbackSupportLog, parsed.Command, result.ExitCode)
+		recordGitDaemonTransfer(transferNetwork, fallbackSupportLog, strings.TrimPrefix(parsed.Command, "git "), result.ExitCode)
 		stdout, stderr, cut := gitCapOutput(result.Stdout, result.Stderr, settings.OutputByteCount)
 		return &DaemonGitRunResult{Stdout: stdout, Stderr: stderr, ExitCode: result.ExitCode, Details: gitToolDetailsOf(parsed.Command, result, cut)}, nil
 	}
@@ -424,8 +438,26 @@ func DaemonGitMethods(backends *DaemonGitBackends) []*DaemonMethod {
 		}
 		return &DaemonGitStatusResult{Unsupported: held}, nil
 	}
+	front := func(ctx context.Context, call *DaemonCall) (any, error) {
+		params := &DaemonGitFrontParams{}
+		if err := decode(call, params); err != nil {
+			return nil, errors.New("git.front takes network and jj alone")
+		}
+		held, err := networkOf(call, params.Network)
+		if err != nil {
+			return nil, err
+		}
+		if params.Jj != nil {
+			if err := setGitFrontJj(held.LocalStore(), *params.Jj); err != nil {
+				return nil, err
+			}
+		}
+		jj, err := gitFrontJj(held.LocalStore())
+		return &DaemonGitFrontResult{Jj: jj}, err
+	}
 	return []*DaemonMethod{
 		{Name: DaemonMethodGitRun, Handler: run},
 		{Name: DaemonMethodGitStatus, Handler: status},
+		{Name: DaemonMethodGitFront, Handler: front},
 	}
 }

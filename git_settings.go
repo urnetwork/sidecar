@@ -107,6 +107,8 @@ type GitSettings struct {
 	RenameSpanBuckets   int
 	// The line diff's weights and the diff's text (git_diff_myers.go, git_diff_format.go).
 	Diff *GitDiffSettings
+	// ur jj over the same repository (jj_settings.go).
+	Jj *JjSettings
 
 	// GIT-M13-05's porcelain. The clock a commit's dates and log's relative dates read: nil is real time; a test's
 	// fake clock makes them fixed.
@@ -258,6 +260,7 @@ func DefaultGitSettings() *GitSettings {
 		RenameSpanByteCount:         64,
 		RenameSpanBuckets:           107927,
 		Diff:                        DefaultGitDiffSettings(),
+		Jj:                          DefaultJjSettings(),
 		RelativeDate:                DefaultGitRelativeDateSettings(),
 		MessageTabWidth:             8,
 

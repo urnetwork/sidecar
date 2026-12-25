@@ -59,7 +59,11 @@ type DaemonWaitingRecovery struct {
 	// The bridge.ProposalKind.
 	ProposalKind     int32 `json:"proposal_kind,omitempty"`
 	ActivatesAfterMs int64 `json:"activates_after_ms,omitempty"`
-	Alone            bool  `json:"alone,omitempty"`
+	// SidecarRecovery's.
+	Alone          bool `json:"alone,omitempty"`
+	NeedsSignature bool `json:"needs_signature,omitempty"`
+	// Unix milliseconds, 0 for none.
+	AgainMs int64 `json:"again_ms,omitempty"`
 }
 
 // nil for nil.
@@ -93,10 +97,13 @@ func newDaemonNetworkWaitingReply(waiting SidecarWaiting) *DaemonNetworkWaitingR
 	if recovery := waiting.Recovery; recovery != nil {
 		reply.Recovery = &DaemonWaitingRecovery{
 			Phase: string(recovery.Phase), Ended: string(recovery.Ended), Proposal: recovery.Proposal, ProposalKind: int32(recovery.ProposalKind),
-			Alone: recovery.Alone,
+			Alone: recovery.Alone, NeedsSignature: recovery.NeedsSignature,
 		}
 		if !recovery.ActivatesAfter.IsZero() {
 			reply.Recovery.ActivatesAfterMs = recovery.ActivatesAfter.UnixMilli()
+		}
+		if !recovery.Again.IsZero() {
+			reply.Recovery.AgainMs = recovery.Again.UnixMilli()
 		}
 	}
 	return reply
@@ -111,10 +118,14 @@ func (self *DaemonNetworkWaitingReply) Waiting() SidecarWaiting {
 	if recovery := self.Recovery; recovery != nil {
 		waiting.Recovery = &SidecarRecovery{
 			Phase: SidecarRecoveryPhase(recovery.Phase), Ended: SidecarRecoveryEnd(recovery.Ended),
-			Proposal: recovery.Proposal, ProposalKind: bridge.ProposalKind(recovery.ProposalKind), Alone: recovery.Alone,
+			Proposal: recovery.Proposal, ProposalKind: bridge.ProposalKind(recovery.ProposalKind),
+			Alone: recovery.Alone, NeedsSignature: recovery.NeedsSignature,
 		}
 		if recovery.ActivatesAfterMs != 0 {
 			waiting.Recovery.ActivatesAfter = time.UnixMilli(recovery.ActivatesAfterMs)
+		}
+		if recovery.AgainMs != 0 {
+			waiting.Recovery.Again = time.UnixMilli(recovery.AgainMs)
 		}
 	}
 	return waiting

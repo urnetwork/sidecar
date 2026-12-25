@@ -141,11 +141,18 @@ type GitWorktree struct {
 	habits     *GitWorktreeHabits
 	// The worktrees whose files a checkout clones, nil for none (git_file_clone.go).
 	clones *gitCloneSources
+	// The index's file: git's own .git/index, or ur jj's record of a workspace's files (jj_snapshot.go).
+	indexName string
 }
 
 // The worktree on fileSystem with its probed habits.
 func newGitWorktree(fileSystem GitFileSystem, settings *GitSettings, objects *GitObjectStore, habits *GitWorktreeHabits) *GitWorktree {
-	return &GitWorktree{fileSystem: fileSystem, settings: settings, objects: objects, habits: habits}
+	return &GitWorktree{fileSystem: fileSystem, settings: settings, objects: objects, habits: habits, indexName: gitIndexName}
+}
+
+// The name of the index's lock, git's index.lock beside it.
+func (self *GitWorktree) indexLockName() string {
+	return self.indexName + gitLockSuffix
 }
 
 // The habits the worktree was probed with.
@@ -165,9 +172,9 @@ func (self *GitWorktree) Fold(name string) string {
 	return name
 }
 
-// The index as .git/index holds it, empty where none stands.
+// The index as its file holds it, empty where none stands.
 func (self *GitWorktree) ReadIndex() (*GitIndex, error) {
-	content, err := gitReadFile(self.fileSystem, gitIndexName, self.settings.IndexByteCount)
+	content, err := gitReadFile(self.fileSystem, self.indexName, self.settings.IndexByteCount)
 	if errors.Is(err, fs.ErrNotExist) {
 		return &GitIndex{}, nil
 	}
@@ -184,9 +191,9 @@ func (self *GitWorktree) ReadIndex() (*GitIndex, error) {
 	return index, nil
 }
 
-// The index's own time, the mtime of .git/index, which a racy entry's stat is judged against; nil for none.
+// The index's own time, its file's mtime, which a racy entry's stat is judged against; nil for none.
 func (self *GitWorktree) indexTime() (*GitStatData, error) {
-	info, err := self.fileSystem.Lstat(gitIndexName)
+	info, err := self.fileSystem.Lstat(self.indexName)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -239,9 +246,9 @@ type GitIndexLock struct {
 	done     bool
 }
 
-// Takes .git/index.lock, made exclusively as git makes it: ErrGitIndexLocked when another git holds it.
+// Takes the index's lock, made exclusively as git makes it: ErrGitIndexLocked when another git holds it.
 func (self *GitWorktree) LockIndex() (*GitIndexLock, error) {
-	file, err := self.fileSystem.Create(gitIndexLockName, 0o644, true)
+	file, err := self.fileSystem.Create(self.indexLockName(), 0o644, true)
 	if errors.Is(err, fs.ErrExist) {
 		return nil, ErrGitIndexLocked
 	}
@@ -266,20 +273,20 @@ func (self *GitIndexLock) Commit(index *GitIndex) error {
 	}()
 	if err != nil {
 		self.file.Close()
-		fileSystem.Remove(gitIndexLockName)
+		fileSystem.Remove(self.worktree.indexLockName())
 		return err
 	}
 	if _, err := self.file.Write(encoded); err != nil {
 		self.file.Close()
-		fileSystem.Remove(gitIndexLockName)
+		fileSystem.Remove(self.worktree.indexLockName())
 		return err
 	}
 	if err := self.file.Close(); err != nil {
-		fileSystem.Remove(gitIndexLockName)
+		fileSystem.Remove(self.worktree.indexLockName())
 		return err
 	}
-	if err := fileSystem.Rename(gitIndexLockName, gitIndexName); err != nil {
-		fileSystem.Remove(gitIndexLockName)
+	if err := fileSystem.Rename(self.worktree.indexLockName(), self.worktree.indexName); err != nil {
+		fileSystem.Remove(self.worktree.indexLockName())
 		return err
 	}
 	return nil
@@ -292,7 +299,7 @@ func (self *GitIndexLock) Abandon() {
 	}
 	self.done = true
 	self.file.Close()
-	self.worktree.fileSystem.Remove(gitIndexLockName)
+	self.worktree.fileSystem.Remove(self.worktree.indexLockName())
 }
 
 // One collision a checkout met: the path it wrote and the path it left unwritten, which fold to one name here.
@@ -308,6 +315,9 @@ type GitCheckoutArgs struct {
 	// Writes only the paths under this prefix (`docs/`), the rest left unwritten and marked, as GIT-M13-02's sparse
 	// checkout asks; "" for every path.
 	SparsePrefix string
+	// Paths whose files stay as they stand, whatever they hold, where the tree wants what the index holds there: a
+	// change ur jj left out of the history on purpose (jj_snapshot.go).
+	leave map[string]bool
 }
 
 // What a checkout did.
@@ -481,6 +491,11 @@ func (self *GitWorktree) Checkout(ctx context.Context, args *GitCheckoutArgs, he
 	if err != nil {
 		return nil, err
 	}
+	for path := range args.leave {
+		if entry, file := heldByPath[path], wanted[path]; entry != nil && !unwritten[path] && entry.Oid == file.oid && entry.Mode == file.mode {
+			kept[path] = entry
+		}
+	}
 
 	// the blobs the written files need, fetched at once where they are promised (GIT-M13-02)
 	needed := []EvsGitOid{}
@@ -542,6 +557,10 @@ func (self *GitWorktree) Checkout(ctx context.Context, args *GitCheckoutArgs, he
 	}
 	for _, file := range files {
 		if unwritten[file.path] || file.mode != EvsGitModeSymlink {
+			continue
+		}
+		if entry := kept[file.path]; entry != nil {
+			written[file.path] = entry
 			continue
 		}
 		target, asLink := asLinks[file.path]

@@ -36,7 +36,9 @@ func (self *EvsRepo) replayMigration(ctx context.Context, mirror *EvsMirrorStore
 	run := &evsReseedRun{repo: self, store: mirror, result: result, format2: self.client.format2Reader() != nil, migrationId: migrationId}
 	err = mirror.visitMigrationRefsErasureFirst(ctx, evsMigrationCopiedRefs, func(ref EvsMirrorRef) error {
 		walk := &EvsReseedRef{RefId: ref.RefId, MirrorVersion: ref.Version, Chain: EvsChainStart(self.repoId, ref.RefId)}
-		if err := run.reseedMigrationRef(ctx, slots, walk, ref.Chain, carryPrior); err != nil {
+		err := run.reseedMigrationRef(ctx, slots, walk, ref.Chain, carryPrior)
+		result.ArrivedVersionCount += walk.Version
+		if err != nil {
 			walk.Stopped = err
 			result.Refs = append(result.Refs, walk)
 			return err

@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/docopt/docopt-go"
@@ -76,6 +77,8 @@ func runUrUnlock(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	return unlockUrLostNetworks(ctx, cli)
 }
 
+var errUrPassOpensNone = errors.New("that pass is right for another lost key, and opened none of these networks")
+
 func askUrUnlockPass(ctx context.Context, cli *urCli) error {
 	pass, err := readPassFromTty(cli, "pass: ")
 	if err != nil {
@@ -87,8 +90,10 @@ func askUrUnlockPass(ctx context.Context, cli *urCli) error {
 
 // With the keychain open, a network that a lost key left can still wait for the pass set back then (§5.9), which may not
 // be today's, so it is asked for by itself, and again where another lost key had another pass. They are named by id, as in
-// ur status: a network's name is sealed with its keys. An older daemon names none.
+// ur status: a network's name is sealed with its keys. An older daemon names none. A pass that opens none of them, as that
+// of another lost key which only a kept device still needs, ends it, though the daemon takes it.
 func unlockUrLostNetworks(ctx context.Context, cli *urCli) error {
+	var asked []sidecar.Id
 	for {
 		status := &urStatusReply{}
 		if err := cli.callDaemon(ctx, urMethodStatus, &urStatusParams{}, false, status); err != nil {
@@ -98,6 +103,10 @@ func unlockUrLostNetworks(ctx context.Context, cli *urCli) error {
 		if len(networkIds) == 0 {
 			return nil
 		}
+		if slices.Equal(networkIds, asked) {
+			return errUrPassOpensNone
+		}
+		asked = networkIds
 		fmt.Fprintln(cli.stderr, "ur is open. The keys of these networks were lost, and the pass you had then opens them:")
 		for _, networkId := range networkIds {
 			fmt.Fprintf(cli.stderr, "  %s\n", networkId)

@@ -100,6 +100,10 @@ const (
 	goAppNeedName goAppCallNeed = "name"
 	// each recipient, or the approval of the one mail
 	goAppNeedRecipient goAppCallNeed = "recipient"
+	// a host of the internet
+	goAppNeedHost goAppCallNeed = "host"
+	// an application name of the network, to listen on or to connect to
+	goAppNeedNetName goAppCallNeed = "network_name"
 )
 
 // The areas, each an import module "ur.<area>" with the one function open(stream).
@@ -108,6 +112,7 @@ const (
 	goAppAreaTls    = "tls"
 	goAppAreaEvs    = "evs"
 	goAppAreaMail   = "mail"
+	goAppAreaNet    = "net"
 )
 
 const goAppModulePrefix = "ur."
@@ -118,6 +123,8 @@ type goAppCallRow struct {
 	name string
 	tier goAppCallTier
 	need goAppCallNeed
+	// a Go app in an agent's run never has it, whatever the agent's tools
+	personOnly bool
 	// answers once
 	handle func(ctx context.Context, run *goAppRun, request *goAppRequest) (result any, content []byte, err error)
 	// Answers by request.answer and keeps the stream until it returns. An error before that is the answer, and one after
@@ -128,6 +135,7 @@ type goAppCallRow struct {
 // The bridge, whole. protocol/wire's messages.go names each call that is here and no other, which a test holds it to.
 var goAppCallRows = []*goAppCallRow{
 	{area: goAppAreaDevice, name: wire.CallInfo, tier: goAppTierRead, need: goAppNeedNothing, handle: goAppInfoCall},
+	{area: goAppAreaDevice, name: wire.CallDial, tier: goAppTierOutward, need: goAppNeedHost, personOnly: true, serve: goAppDeviceDialCall},
 	{area: goAppAreaTls, name: wire.CallListen, tier: goAppTierOutward, need: goAppNeedName, serve: goAppTlsListenCall},
 	{area: goAppAreaEvs, name: wire.CallRead, tier: goAppTierRead, need: goAppNeedFolder, handle: goAppEvsReadCall},
 	{area: goAppAreaEvs, name: wire.CallList, tier: goAppTierRead, need: goAppNeedFolder, handle: goAppEvsListCall},
@@ -135,6 +143,8 @@ var goAppCallRows = []*goAppCallRow{
 	{area: goAppAreaEvs, name: wire.CallRemove, tier: goAppTierWrite, need: goAppNeedFolder, handle: goAppEvsWriteCall},
 	{area: goAppAreaEvs, name: wire.CallWatch, tier: goAppTierRead, need: goAppNeedFolder, serve: goAppEvsWatchCall},
 	{area: goAppAreaMail, name: wire.CallSend, tier: goAppTierOutward, need: goAppNeedRecipient, handle: goAppMailSendCall},
+	{area: goAppAreaNet, name: wire.CallListen, tier: goAppTierOutward, need: goAppNeedNetName, personOnly: true, serve: goAppNetListenCall},
+	{area: goAppAreaNet, name: wire.CallDial, tier: goAppTierOutward, need: goAppNeedNetName, personOnly: true, serve: goAppNetDialCall},
 }
 
 // The row of a call by its area's import module and its name; nil for none.

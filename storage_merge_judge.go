@@ -148,6 +148,9 @@ func (self *storageComponent) applyMergedHome(ctx context.Context, service *Stor
 		if err != nil {
 			// a log that can't go on, or can't be stopped, lets no write in
 			service.writes.judge(true, false)
+			if changed {
+				self.sidecar.StorageChanged()
+			}
 			return err
 		}
 		if home != storageMergeHomeInUse {
@@ -247,16 +250,15 @@ func (self *storageComponent) judgeMergeWithLock(ctx context.Context, service *S
 		asked = nil
 	}
 	home, next := judgeStorageMergeHome(mark, identity.SidecarId, identity.IdentityPublicKey, genesisSha256, state)
-	if next != nil && !next.Trusted && next.FiledBy == nil && state != nil && self.merge.log.trusted(own, identity.SidecarId, self.sidecar.clock.Now()) {
+	if next != nil && !next.Trusted && next.FiledBy == nil && state != nil && bytes.Equal(next.HostedGenesisSha256, state.genesisChain[:]) &&
+		self.merge.log.trusted(own, identity.SidecarId, self.sidecar.clock.Now()) {
 		// a disk from a backup, or a log that its designation makes known only now
 		next = next.clone()
 		next.Trusted = true
 	}
 	if next == nil && mark != nil {
-		// what a log that nobody here trusts had said is undone
-		if _, err := self.settleMergedLog(ctx, service, storageMergeHomeInUse, mark); err != nil {
-			return self.merge.atHome(), err
-		}
+		// what a log that nobody here trusts had said is undone. It never stopped this store's log, and the move that it
+		// named may be another one, which did
 		if err := self.sidecar.updateStorageStateRecordFor(&service.networkId, func(record *StorageStateRecord) { record.StoreMerge = nil }); err != nil {
 			return self.merge.atHome(), err
 		}

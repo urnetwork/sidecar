@@ -67,6 +67,8 @@ func TestDaemonsWaitingAnswerIsTheCores(t *testing.T) {
 		{State: SidecarWaitWaiting, Admission: &SidecarStartOverAdmission{By: SidecarAdmitterAdmin, CodeNeeded: true}},
 		{State: SidecarWaitAdmitted, Recovery: &SidecarRecovery{Phase: SidecarRecoveryAdmitted}},
 		{State: SidecarWaitRevoked, Recovery: &SidecarRecovery{Phase: SidecarRecoveryPending, Ended: SidecarRecoveryRemoved}},
+		{State: SidecarWaitWaiting, Recovery: &SidecarRecovery{Phase: SidecarRecoveryPending, Proposal: true, ActivatesAfter: at, Alone: true}},
+		{State: SidecarWaitWaiting, Recovery: &SidecarRecovery{Phase: SidecarRecoveryPending, Proposal: true, ActivatesAfter: at, NeedsSignature: true}},
 		{
 			State: SidecarWaitWaiting, Admission: &SidecarStartOverAdmission{By: SidecarAdmitterDevice, Code: true, CodeWait: 72 * time.Hour},
 			Recovery: &SidecarRecovery{

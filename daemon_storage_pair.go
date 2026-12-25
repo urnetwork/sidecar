@@ -198,7 +198,7 @@ func DaemonStoragePairMethods(daemon *Daemon) []*DaemonMethod {
 				if err := decodeDaemonStorageParams(call, params); err != nil {
 					return nil, err
 				}
-				return daemonStoragePair(ctx, call.Sidecar, params, daemonStoragePairOrigin(call), daemon.PresencePrompt(call.Sidecar))
+				return daemonStoragePair(ctx, call.Sidecar, params, daemonStoragePairOrigin(call), daemon.PresencePromptWithin(ctx, call.Sidecar))
 			},
 		},
 		{
@@ -254,7 +254,7 @@ func DaemonStoragePairMethods(daemon *Daemon) []*DaemonMethod {
 				if err := decodeDaemonStorageParams(call, params); err != nil {
 					return nil, err
 				}
-				return daemonStorageUnpair(ctx, call.Sidecar, params, daemonStoragePairOrigin(call), daemon.PresencePrompt(call.Sidecar))
+				return daemonStorageUnpair(ctx, call.Sidecar, params, daemonStoragePairOrigin(call), daemon.PresencePromptWithin(ctx, call.Sidecar))
 			},
 		},
 		{

@@ -149,6 +149,8 @@ message ProposalRow {
   uint64 window_entry = 7;               // p: the entry of the newest recovery-key signature; 0 with none
   int64  window_time_ms = 8;             // T_p: that entry's time_ms
   uint32 kind = 9;                       // ProposalKind, fixed at the proposal's entry
+  bool   alone = 10;                     // an Owner's own recovery that goes in by their code alone: set by the entry
+                                         //   that begins its window or never, and once taken away it stays away
 }
 
 message ProposalSigner {
@@ -234,6 +236,9 @@ message RecoveryBindingRow {
   RecoveryRebindReason reason = 4;      // unspecified: a RecoveryBind, which carries none
   uint64 kept_at = 5;                   // the newest compromise cascade that would void an Owner's binding and that no
                                         //   Owner signed, which left it in effect; 0 for none
+  int64  time_ms = 6;                   // the time of at's entry; 0 from before team_roles was on
+  uint64 contested_at = 7;              // the first such cascade that came while an Owner's binding was fresh: a
+                                        //   recovery by it takes its signatures from there, not alone; 0 for none
 }
 
 // The fields §7.9 lists, then the hash of the admission's identity key, member or keyed tag ids and ephemeral flag,

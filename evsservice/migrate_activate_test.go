@@ -16,6 +16,7 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 type mergeArrivalFixture struct {
@@ -23,6 +24,28 @@ type mergeArrivalFixture struct {
 	genesis [sha256.Size]byte
 	token   string
 	groupId sidecar.Id
+	// the merge entry of the arrival's log in the network's own, nil for none
+	entry *sidecar.ConfigHostedMerge
+}
+
+// The fixture's newest state with its merge entry.
+type mergeArrivalTestView struct {
+	*sidecartest.FakeGkmAuthView
+	entry *sidecar.ConfigHostedMerge
+}
+
+func (self *mergeArrivalFixture) View(networkId sidecar.Id) (sidecar.GkmAuthView, EvsAuthAnswer) {
+	if networkId != self.check.networkId {
+		return nil, EvsAuthUnknown
+	}
+	return &mergeArrivalTestView{FakeGkmAuthView: self.check.auth, entry: self.entry}, EvsAuthAllowed
+}
+
+func (self *mergeArrivalTestView) HostedStoreMergeOf(sourceGenesisSha256 [sha256.Size]byte) (sidecar.ConfigHostedMerge, bool) {
+	if self.entry == nil || self.entry.SourceGenesisSha256 != sourceGenesisSha256 {
+		return sidecar.ConfigHostedMerge{}, false
+	}
+	return *self.entry, true
 }
 
 func newMergeArrivalFixture(t *testing.T) *mergeArrivalFixture {
@@ -34,6 +57,10 @@ func newMergeArrivalFixture(t *testing.T) *mergeArrivalFixture {
 		token:          fixture.pushFixture.token(fixture.adminId, "admin"),
 		groupId:        testId("group held by the destination"),
 	}
+	world.entry = &sidecar.ConfigHostedMerge{
+		SourceGenesisSha256: world.genesis, SidecarId: fixture.adminId, MigrationId: fixture.migrationId, At: 1,
+	}
+	fixture.engine.deps.GateViews = world
 	fixture.putRepoObject(&protocol.EvsRepoObject{
 		State: protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING, MigrationId: fixture.migrationId.Bytes(),
 		MigrationSourceGenesis: world.genesis[:],
@@ -208,6 +235,37 @@ func TestMigrateMergeTakesSourceOnlyHistoryAndRequiresItsBoundary(t *testing.T) 
 	next := world.plan()
 	world.create(next, "another")
 	requireRefusal(t, world.push(next), http.StatusPreconditionFailed, protocol.EvsRefusalCode_EVS_REFUSAL_GATE_CLOSED)
+}
+
+// A hidden copy from another log opens only while the entry stands that gives that very store over in this very move. One
+// that is open already answers its mover again, whatever became of the entry.
+func TestMigrateMergeOpensOnlyUnderItsEntry(t *testing.T) {
+	world := newMergeArrivalFixture(t)
+	repoId, refId := world.check.repoId, world.check.refId
+	world.requireCommitted(world.take(world.sourceOnlyPush(refId, 0, sidecar.EvsChainStart(repoId, refId))), 1)
+	world.requireCommitted(world.take(&protocol.EvsMigrateRequest{Moved: world.fileBoundary(world.genesis[:])}), 1)
+	standing := *world.entry
+	otherMove, otherStore, ended := standing, standing, standing
+	otherMove.MigrationId = testId("another move")
+	otherStore.SourceGenesisSha256 = sha256.Sum256([]byte("another store"))
+	ended.EndedAt = 2
+	for name, entry := range map[string]*sidecar.ConfigHostedMerge{
+		"no entry": nil, "another move's": &otherMove, "another store's": &otherStore, "an ended one": &ended,
+	} {
+		world.entry = entry
+		requireRefusal(t, world.activate(), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING)
+		if state := world.repoObject().GetState(); state != protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING {
+			t.Fatalf("%s moved the arrival to %s", name, state)
+		}
+	}
+	world.entry = &standing
+	if recorder := world.activate(); recorder.Code != http.StatusOK {
+		t.Fatalf("activate: %d %s", recorder.Code, refusalOf(t, recorder).GetCode())
+	}
+	world.entry = &ended
+	if recorder := world.activate(); recorder.Code != http.StatusOK {
+		t.Fatalf("a retry after the end: %d %s", recorder.Code, refusalOf(t, recorder).GetCode())
+	}
 }
 
 func TestMigrateActivationDoesNotAcknowledgeASmallerCopyOfTheSameArrival(t *testing.T) {

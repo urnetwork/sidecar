@@ -148,6 +148,50 @@ type StorageServedMoves struct {
 	MonthNanoUsdPerGb int64 `json:"month_nano_usd_per_gb,omitempty"`
 }
 
+// The part that a page shows on a device that has none in the move: the one that asks for something first, then one that
+// goes on; nil for none.
+func (self *StorageServedMoves) Shown() *StorageServedMove {
+	rank := func(move *StorageServedMove) int {
+		switch {
+		case move.Lost:
+			return 0
+		case move.State == string(SidecarMigrationDone):
+			return 3
+		case move.State == string(SidecarMigrationFailed), move.State == string(SidecarMigrationPaused):
+			return 1
+		}
+		return 2
+	}
+	var shown *StorageServedMove
+	for _, move := range self.Moves {
+		if move != nil && (shown == nil || rank(move) < rank(shown)) {
+			shown = move
+		}
+	}
+	return shown
+}
+
+// The devices whose part has begun.
+func (self *StorageServedMoves) Devices(now time.Time) []*StorageMoveDevice {
+	devices := []*StorageMoveDevice{}
+	for _, move := range self.Moves {
+		if move == nil {
+			continue
+		}
+		state, logStep, waitsFor := move.Shown(now, self.Files)
+		stage := StorageMoveStageFiles
+		if logStep == StorageMoveUnpaid {
+			stage = StorageMoveStagePay
+		}
+		devices = append(devices, &StorageMoveDevice{
+			ClientId: move.ClientId, Name: move.DeviceName, Phone: move.Phone,
+			State: storageMoveDeviceStateOf(state, stage), WaitsFor: waitsFor,
+			ByteCount: move.ByteCount, MovedByteCount: move.MovedByteCount, HeardAtMs: move.HeardAtMs,
+		})
+	}
+	return devices
+}
+
 // Our servers' route of a network's moves.
 const storageServedMovePath = "/network/storage/move"
 

@@ -187,7 +187,7 @@ type gitImportExecutionKey struct{}
 // A typed Git command. The credential-bearing half stays with the
 // daemon. System Git remains available to the shell in the container.
 func (self *gitContainerTool) run(ctx context.Context, call *HarnessCall, params *DaemonGitRunParams) (*DaemonGitRunResult, error) {
-	parsed, err := gitParseArgs(params.Args)
+	parsed, err := gitParseFront(params.Jj, params.Args)
 	var unsupported *GitUnsupportedError
 	if errors.As(err, &unsupported) {
 		return &DaemonGitRunResult{Stderr: unsupported.Error() + "\n", ExitCode: unsupported.ExitCode(), Details: &GitToolDetails{Command: unsupported.Command, ExitCode: unsupported.ExitCode(), Unsupported: unsupported.Error()}}, nil
@@ -238,7 +238,7 @@ func (self *gitContainerTool) run(ctx context.Context, call *HarnessCall, params
 	}
 	var fetch string
 	result, err := gitContainerExchange(life, role, spec, self.settings, func(files GitFileSystem) *GitResult {
-		args := &GitRunArgs{FileSystem: files, Dir: dir, Settings: self.settings, Args: parsed.Args,
+		args := &GitRunArgs{FileSystem: files, Dir: dir, Settings: self.settings, Args: parsed.Args, Jj: parsed.jj,
 			Committer: &GitCommitter{ClientId: identity.ClientId, Name: name}, AgentId: agent, RunTainted: true,
 			Connect: func(ctx context.Context, remote *GitRemoteUrl) (*GitEvsArgs, error) {
 				return self.remote(ctx, call, network.sidecar, hold, dir, remote)

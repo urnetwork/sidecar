@@ -115,13 +115,13 @@ func (self *ConfigState) countedMember(signer ConfigSigner, targets ConfigTarget
 		if targets.HasSidecar && signer.SidecarId == targets.SidecarId {
 			return Id{}, false
 		}
-		row, standing := self.standingSidecar(signer.SidecarId, timeMs)
-		if !standing || !configRowSigner(row) {
+		row, signs := self.signingSidecar(signer.SidecarId, timeMs)
+		if !signs || !configRowSigner(row) {
 			return Id{}, false
 		}
 		memberId, _ = configRowMember(row)
 	case ConfigSignerRecovery:
-		if !self.recoveryKeyCurrent(signer) {
+		if !self.recoveryKeySigns(signer) {
 			return Id{}, false
 		}
 		memberId = signer.MemberId
@@ -139,6 +139,26 @@ func (self *ConfigState) countedMember(signer ConfigSigner, targets ConfigTarget
 		return memberId, true
 	}
 	return Id{}, false
+}
+
+// The row of a sidecar whose signature counts at timeMs: one that stands (standingSidecar) and, from the team_roles
+// feature on, isn't suspended, nor its person. Before it older readers count a suspended one, and whoever keeps the log
+// takes nothing that it signs (checkSignerSuspended). A device's own removal asks neither.
+func (self *ConfigState) signingSidecar(sidecarId Id, timeMs int64) (*bridge.SidecarRow, bool) {
+	row, standing := self.standingSidecar(sidecarId, timeMs)
+	if !standing || self.recordedFeatureOn(AuthFeatureTeamRoles) && self.suspendedSidecar(sidecarId, row) {
+		return nil, false
+	}
+	return row, true
+}
+
+// Whether an active Suspend names the sidecar or its member, read from the rows, which a replay holds too.
+func (self *ConfigState) suspendedSidecar(sidecarId Id, row *bridge.SidecarRow) bool {
+	if aclRowsSuspends(self.aclRows, sidecarId) {
+		return true
+	}
+	memberId, untagged := configRowMember(row)
+	return untagged && aclRowsSuspends(self.aclRows, memberId)
 }
 
 // A statement's targets, by its type's rule, or for an acl statement by ACL's rules.
@@ -387,6 +407,7 @@ func configApplyProposal(next *configStateBuilder, statement *configStatement) e
 		row.WindowEntry, row.WindowTimeMs = statement.n, statement.timeMs
 	}
 	next.putProposal(&configProposal{id: statement.id, row: row, statement: statement.proposed})
+	configBeginOwnerRecovery(next, statement.id)
 	return nil
 }
 
@@ -518,8 +539,8 @@ func (self *ConfigState) anyMemberDevice(signers []ConfigSigner, timeMs int64, a
 		if signer.Kind != ConfigSignerSidecar {
 			continue
 		}
-		row, standing := self.standingSidecar(signer.SidecarId, timeMs)
-		if !standing || !configRowSigner(row) {
+		row, signs := self.signingSidecar(signer.SidecarId, timeMs)
+		if !signs || !configRowSigner(row) {
 			continue
 		}
 		memberId, _ := configRowMember(row)
