@@ -460,6 +460,7 @@
         {"number":5378,"name":"SIGNED_TLS_EDGE_LOGIN"},
         {"number":5379,"name":"SIGNED_TLS_LINK"},
         {"number":5633,"name":"SIGNED_SMTP_OUTBOX"},
+        {"number":5889,"name":"SIGNED_MAIL_BURNED"},
         {"number":6145,"name":"SIGNED_RECORD_HEADER"},
         {"number":6146,"name":"SIGNED_APPROVAL_DECISION"},
         {"number":6147,"name":"SIGNED_APPROVAL_CANCEL"},

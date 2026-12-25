@@ -109,6 +109,9 @@ func printUrStatus(cli *urCli, reply *urStatusReply) {
 		case 0 < len(network.KeptDevices):
 			fmt.Fprintln(out, "  keys:     this computer started over here: ur keychain start-over --undo takes it back until another device lets it in")
 		}
+		if network.UpdateRequired {
+			fmt.Fprintf(out, "  version:  %s: %s\n", urNewerVersionNeeds, cli.newerVersionWay(reply))
+		}
 		printUrNetworkConfig(cli, &network)
 		printUrNetworkStanding(out, &network)
 		printUrNoRecoveryCode(out, &network)
@@ -138,9 +141,11 @@ func printUrStatus(cli *urCli, reply *urStatusReply) {
 	if line := osKeyStoreWaitLine(osKeyStoreKind(reply.KeyStore), osKeyStoreWait(reply.KeyStoreWait), reply.PassOpens); line != "" {
 		fmt.Fprintf(out, "locked:     %s\n", line)
 	}
+	for _, advice := range reply.CredentialStoreAdvice {
+		fmt.Fprintf(out, "warning:    %s\n", advice)
+	}
 	if 0 < len(reply.CredentialStores) {
-		fmt.Fprintf(out, "warning:    a URnetwork %s on this host holds a network credential; enrollment is refused until it is gone\n",
-			strings.Join(reply.CredentialStores, " and "))
+		fmt.Fprintf(out, "            Until then this computer can't be added to a network.\n")
 	}
 	if reply.Stats != nil {
 		printUrStats(cli, reply.Stats)

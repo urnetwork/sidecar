@@ -2868,6 +2868,7 @@ func (self *RecordReader) Entry(logId Id, entryId Id) (*RecordReadEntry, bool) {
 	return recordEntryAmong(log.ordered, entryId)
 }
 
+// A copy of the entry with this ID, and whether there is one.
 func recordEntryAmong(entries []*RecordReadEntry, entryId Id) (*RecordReadEntry, bool) {
 	for _, entry := range entries {
 		if entry.EntryId == entryId {

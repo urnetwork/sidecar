@@ -1,0 +1,45 @@
+<style>
+.ui-tee .bar + .sec { margin-top: 10px; }
+.ui-tee .sec { margin-top: 18px; margin-bottom: 7px; }
+.ui-tee .card { overflow: hidden; }
+.ui-tee .row { padding: 12px 0 13px; position: relative; }
+.ui-tee .row > * { position: relative; }
+.ui-tee .row .s { margin-top: 3px; line-height: 1.36; text-wrap: pretty; }
+.ui-tee .row.ui-tee-on::before { content: ""; position: absolute; inset: 0 -12px; background: #242424; }
+.ui-tee .row.ui-tee-on svg.i { color: #638bfc; }
+.ui-tee .ui-tee-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ui-tee .chip.ui-tee-free { background: rgba(135, 251, 103, 0.14); color: #87fb67; }
+.ui-tee .row .s .ui-tee-p { white-space: nowrap; color: #d9d9d9; }
+.ui-tee .ui-tee-note { color: #989898; font-size: 12.5px; line-height: 1.4; margin: 10px 2px 0; text-wrap: pretty; }
+</style>
+<div class="ui ui-tee">
+  <div class="bar"><svg class="i"><use href="#i-back"/></svg><b>Models</b><span></span></div>
+
+  <div class="sec">On this device</div>
+  <div class="card">
+    <div class="row">
+      <div class="m">
+        <div class="ui-tee-h"><div class="t">Gemma 4 E2B</div><span class="chip ui-tee-free">Local · free</span></div>
+        <div class="s">On this device: the model runs here, and no server takes part in a call.</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="sec">In verified hardware</div>
+  <div class="card">
+    <div class="row">
+      <div class="m">
+        <div class="t">Qwen4 35B A3B</div>
+        <div class="s">In a TEE at Chutes · AP · per token, <span class="ui-tee-p"><span data-price="qwen4-35b-a3b:in">$0.035</span> in / <span data-price="qwen4-35b-a3b:out">$0.21</span> out per M</span></div>
+      </div>
+    </div>
+    <div class="row ui-tee-on">
+      <svg class="i"><use href="#i-check"/></svg>
+      <div class="m">
+        <div class="t">DeepSeek V4.1 Flash 1214</div>
+        <div class="s">In a TEE at Chutes · AP · per token, <span class="ui-tee-p"><span data-price="deepseek-v4.1-flash-1214:in">$0.42</span> in / <span data-price="deepseek-v4.1-flash-1214:out">$1.68</span> out per M</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="ui-tee-note">In a TEE on a machine a miner you don’t know holds, somewhere Chutes doesn’t say. It keeps the miner out, short of a physical attack; Chutes itself is trusted.</div>
+</div>

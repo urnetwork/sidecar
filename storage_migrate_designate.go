@@ -257,6 +257,7 @@ func (self *Sidecar) recordWroteTo(repos []*SidecarMigrationRepo) bool {
 	})
 }
 
+// Whether every repo to move is a vault.
 func storageMoveVaultsAlone(repos []*SidecarMigrationRepo) bool {
 	return !slices.ContainsFunc(repos, func(repo *SidecarMigrationRepo) bool { return !repo.Vault })
 }

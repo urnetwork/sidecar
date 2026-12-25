@@ -166,6 +166,7 @@ Asked one at a time, in the architecture reviewer's priority order. Each answer 
     - Burners live inside the network's zone (PLAN.md:25): `<name>@<word-number>.<me>.ur.network`. <me> is the opaque network label, or the opt-in alias. <word-number> is a generated label such as otter-4821. <name> is any local part.
     - Design: a wildcard MX `*.<me>.ur.network → mx.<me>.ur.network` gives burners zero DNS entries and no DNS-quota use.
     - Burning a label = receivers reject mail for it (5xx).
+    - Amended by the owner on 2026-12-24 (1301): “When an email is deleted, sends to that email bounce immediately.” Burning also publishes a record at the label that says it takes no mail. That is the one change of DNS at a burn.
     - One DANE TLSA record at `_25._tcp.mx.<me>.ur.network` holds device keys. SNI is always mx.<me>.ur.network, so the edge routes by network.
     - A wildcard cannot be enumerated; no compact denial needed.
     - Trade-off (accepted): burners of one network share <me>, so correspondents can link them to each other. With an alias they reveal the network name. Q-MAIL-10's "unlinkable" copy must change accordingly.
@@ -7503,7 +7504,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner was not asked this one by itself. It takes the recommended answer under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
     - Answer: Until mail is turned off, the device is removed or an admin takes it back.
     - It amends owner decision 687, by which the receiver asked for 7 days and a person had to approve it again each week.
-    - Not built (2026-12-23).
+    - In the core (2026-12-25), and in no release.
 
 1153. **How does somebody with only a phone or a browser send mail to other people's addresses?**
     - Statement: the owner was not asked this one by itself. It takes the recommended answer under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
@@ -7581,7 +7582,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1166. **Can mail be turned off for a whole network, and not only on one device?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
     - Answer: Yes, in this release. An admin does it, in one step, and proves it is them. An agent never can. Mail to the network's addresses is refused at once. The addresses, the saved logins and the mail already received stay, and all of it works again when mail is turned on.
-    - Not built (2026-12-24).
+    - In the core, the server and `ur` (2026-12-25), and in no release.
 
 1167. **What does somebody hear before they delete their account, and when is their hosted storage gone?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
@@ -7746,7 +7747,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 
 1192. **Does the release of what is being built now wait for Go apps?**
     - Statement: asked whether the release should now wait for Go apps, since the handoff note had them wait for the third pass while the entry's tests gate it, the owner said (2026-12-24): “include go apps in the release. why does apple ahve to be contacted?”
-    - Answer: Go apps (DESIGN-COMPUTE.md §58) is part of this release, and its tests WASM-1 to WASM-14 gate it.
+    - Answer: Go apps (DESIGN-COMPUTE.md §58) is part of this release, and its tests WASM-1 to WASM-18 gate it.
     - Not built yet (2026-12-24).
 
 1193. **How do Go apps go into the iPhone app?**
@@ -7890,7 +7891,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: The owner signs up to 35 daily tickets at one sitting on the release Mac, where 14 were planned. A daily job on that Mac publishes one a day.
     - It replaces the 14 days of DESIGN-COMPUTE.md §5.4 and the separate host for unreleased tickets of CO-42.
     - What the owner was told: the Mac has to be on at least every other day. If the tickets run out, or the Mac is off for more than two days, remote models and cloud computers stop for everybody. Somebody who holds back the removal of a provider could keep it in use for up to 35 days.
-    - Built but for the 35 days, which are being built with 1217's part; until they join, the code holds 14 (2026-12-24). No ticket is signed yet.
+    - Built, with the 35 days (2026-12-25). Most of its tests haven't run, and no ticket is signed yet.
 
 1217. **May the builder sign too?**
     - Statement: asked when the signatures that the build makes itself should move into factury/release, the owner said (2026-12-24): “the builder can also sign. the builder can sign the model provider list too. i should have said me or the builder”.
@@ -7898,7 +7899,8 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - The builder may sign the compute policy and its daily tickets too, so they needn't wait for the owner. The owner's monthly sitting stays possible (1216).
     - It changes 1200 and 1216. The reading is the lead's, and the owner was told it.
     - How the builder does it: one ticket each night, for 72 hours, and none ahead; and the policy again, unchanged, when 30 days or less are left. A change to the policy needs the owner. DESIGN-COMPUTE.md §5.4 has the whole of it.
-    - The builder's signing of the policy is being built (2026-12-24).
+    - The limit: a device can't tell whether the builder renewed the policy unchanged or changed it. Whoever controls the builder while its chip's key works can sign a changed one. The key for the storage alone signs nothing.
+    - The builder's signing of the policy is written. Most of its tests haven't run, and its keys don't exist (2026-12-25).
 
 1218. **Do the App Store's Mac app, the Flatpak and the AppImage work alone?**
     - Statement: told that these three can't run `ur` because their sandbox forbids it, and that alone they have no Burner, Bot or Storage, the owner chose “Build the service in now” (2026-12-24).
@@ -7931,12 +7933,12 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1223. **Which mail names can only an Owner or an Admin make?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
     - Answer: `administrator@`, `webmaster@` and `hostmaster@` join the reserved names. Certificate authorities send the approval of a domain to these three, to `admin@` and to `postmaster@`, so whoever reads one could get a certificate for the domain. Only an Owner or an Admin may make them.
-    - Being built (2026-12-24).
+    - In the core (2026-12-25), and in no release. That an Owner may take `admin@` over is written, not joined yet, its tests not run.
 
 1224. **Who may make group addresses and `admin@` under the default policies?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
     - Answer: With the default policies an Owner or an Admin may make them, and a Member may not. Until now nobody could, though §15.8 offers groups.
-    - Being built (2026-12-24).
+    - In the core (2026-12-25), and in no release.
 
 1225. **May the build Mac write to the storage behind apt.ur.io?**
     - Statement: asked whether the build Mac may have access to that storage, to publish the nightly note on the provider list, the owner chose “Yes, that one storage (Recommended)” (2026-12-24).
@@ -8038,7 +8040,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Reason: every device compiles each base again and stops at one that it compiles otherwise.
     - Refused: a changed implicit document, with the networks of earlier builds made anew.
     - Price: one more bit in the format. Every server runs this release before an app that makes networks goes out.
-    - It settles how 1223’s and 1224’s rules reach a network. Written, not joined yet (2026-12-24).
+    - It settles how 1223’s and 1224’s rules reach a network. In the core (2026-12-25), and in no release.
 
 1242. **Does our checkout add tax to a Team’s price?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
@@ -8129,7 +8131,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1257. **Who turns mail on again after it was turned off for the whole network?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
     - Answer: Only an Owner or an Admin, by the same act that turned it off (1166). The first time stays as it is.
-    - Not joined yet (2026-12-24).
+    - Written, not joined yet, its tests not run (2026-12-25).
 
 1258. **How do the Windows and Linux apps run the Go compiler?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
@@ -8168,7 +8170,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
     - Answer: Every app and `ur` show a line that stays, with the way to update. What still works stays usable.
     - Reason: a version that goes out without the line can never say it later.
-    - It is a condition of the first release. Not joined yet (2026-12-24).
+    - It is a condition of the first release. Written in every app, in `ur` and on ur.io, and none of its tests has run (2026-12-25). DESIGN-COMPUTE.md §16.6 says when the line comes up.
 
 1265. **Can the F-Droid build of the Android app build Go apps?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
@@ -8206,7 +8208,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1271. **Where can a person bring an export back with the 12 words?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
     - Answer: In every app and with `ur`, not on ur.io alone. It extends 1158.
-    - It is a condition of the first release. Not joined yet (2026-12-24).
+    - It is a condition of the first release. The page for every app is written and not joined yet, and none of its tests has run (2026-12-25). §11.13 has how it goes.
 
 1272. **May a desktop app approve this computer’s own lasting requests?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
@@ -8352,3 +8354,44 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
     - Answer: No. A Team’s receiver takes the mail of every member, so an Owner or Admin allows it on another device or with a presence key. The unlock may allow a computer to receive its person’s own mail (1151, 1152).
     - In the Team’s starting policy. Written, not tested in the joined code yet (2026-12-24).
+
+1297. **May some parts that aren’t built yet come in the release after the first?**
+    - Statement: the owner’s own, 2026-12-25. Asked whether a Team’s own roles with the editing of its access rules, and AI models that run on the device, may come after the first release: “Keep everything”.
+    - Answer: No. The first release waits for both, and for everything else that it was to have.
+    - It confirms 1249, 1286 and 1290.
+
+1298. **When may a release start, now that config carries the model files?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: From the first release after the model files are on the hosts, each release waits before its first wave until every host has that release’s config.
+    - It adds to 1295. The release script does the waiting; not joined yet (2026-12-25).
+
+1299. **Do the community hosts get the model files too?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: No. Nothing on them serves the files, so their config leaves them out.
+    - It adds to 1280 and 1295 (2026-12-25).
+
+1300. **In which order do the releases of 45 and 328 go out?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: First the api without the tag `sidecar_stage2`, then the desktop apps, `ur` and the browser extension, then the api with the tag.
+    - It follows 45 and 328. Not released (2026-12-25).
+
+1301. **What happens with the owner’s new design of 2026-12-24?**
+    - Statement: the owner’s own, 2026-12-25: “There is a design change, here is the handoff”, and “please incororate and fully implement”. Shortly before: “Build everything ahead of testing, then test in one batch”, and “Just go ahead any build as fast as possible”.
+    - Answer: All of it is built, with the rest: the privacy tiers of models and providers (DESIGN-COMPUTE.md §59), Go apps with a device and a sidecar for each run (§58), ur.io’s “Post-AI Privacy” with real screens on the products page, and five features of the apps (DESIGN-UI.md, “Five features of 2026-12-24”). The tests are written with the code and run in one batch.
+    - The design had numbers that other work here already uses. DESIGN-THIRD-PASS.md says which became which.
+    - Being built (2026-12-25).
+
+1302. **How are the questions settled that the design of 1301 left to the build?**
+    - Statement: the owner’s note of 2026-12-25 leaves them to the build “on the recommended answers”, and asks that a different answer be brought back as a question. The lead took the recommended ones, and the owner can change each.
+    - Answer: On the recommended answers, all thirteen: Q-PMT-5 and Q-PMT-6; Q-WASM-7 to Q-WASM-12 and Q-WASM-14; and Q-UI-139, Q-UI-143, Q-UI-147 and Q-UI-158, which the design numbered Q-UI-112, 116, 120 and 131.
+    - Each says at its own place what was chosen.
+
+1303. **Which parts of the new design hold the first release?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: The privacy tiers, but for remote models that earn the top one (DESIGN-COMPUTE.md §59.7); the heading of ur.io’s privacy page; and Go apps’ new bridge, since files that use an older one would keep it in use for ever. The products page’s screens and the five features are written in the same batch and hold nothing: one that isn’t finished when everything else is comes later.
+    - It adds to 1192 and 1301.
+
+1304. **May the desktop app on Windows and Linux ask for a sign-in once after each start?**
+    - Question: the app keeps the network's sign-in in a plain file that any other program of the same user can read and use to take over the account. Without the file, an account page asks the person to sign in again after each start of the app. On the Mac the file can be sealed for the app alone.
+    - Answer: “Yes, once per start (Recommended)”. The sign-in is asked for when an account page is opened and lasts until the app closes. The VPN and a set-up Bot or Burner go on without it. On the Mac the sealed file keeps the sign-in.
+    - It changes D-SDK-11 (§18.7). The core’s and the sdk’s parts are written, their tests not run yet (2026-12-25).

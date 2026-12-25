@@ -90,6 +90,7 @@ var testMailMessageFields = map[string][]string{
 		"1 bytes mailbox", "2 MailBurnerState state", "3 bool replying", "4 uint64 created", "5 bytes effect_key",
 		"6 string name", "7 string predecessor", "8 string successor", "9 uint64 rotated", "10 uint64 ends",
 	},
+	"MailBurned": {"1 bytes network_id", "2 bytes sidecar_id", "3 repeated string labels"},
 	"IndexEntry": {
 		"1 bytes id", "2 string address", "3 uint64 time", "4 string from", "5 string subject", "6 string snippet",
 		"7 string message_id", "8 bytes thread_key", "9 uint64 size", "10 repeated MailAttachment attachments",
@@ -141,7 +142,7 @@ var testMailMessageFields = map[string][]string{
 		"9 uint32 tls_level",
 	},
 	"MailOutcomeRecord":     {"1 repeated MailOutcome outcomes", "2 bytes send_id", "3 repeated MailRecipientProgress recipient_progress"},
-	"MailRecipientProgress": {"1 string domain", "2 bytes envelope_sha256", "3 repeated uint32 delivered", "4 repeated uint32 refused"},
+	"MailRecipientProgress": {"1 string domain", "2 bytes envelope_sha256", "3 repeated uint32 delivered", "4 repeated uint32 refused", "5 bytes offer_send_id", "6 bool offer_answered", "7 bytes sidecar_id"},
 	"MailProverRecord": {
 		"1 uint64 smtp_data_proof_bytes", "2 uint64 data_bytes_per_s", "3 uint64 measure_time_ms",
 		"4 uint64 unit_millis", "5 uint64 head_byte_count", "6 uint64 header_record_byte_count",
@@ -505,7 +506,7 @@ func TestMailEnumNumbersStable(t *testing.T) {
 			want: map[string]int32{
 				"MAIL_OUTCOME_KIND_UNSPECIFIED": 0, "MAIL_OUTCOME_SENT": 1, "MAIL_OUTCOME_QUEUED": 2,
 				"MAIL_OUTCOME_DEFERRED": 3, "MAIL_OUTCOME_TOO_LARGE": 4, "MAIL_OUTCOME_REFUSED": 5,
-				"MAIL_OUTCOME_TLS_REFUSED": 6, "MAIL_OUTCOME_FAILED": 7,
+				"MAIL_OUTCOME_TLS_REFUSED": 6, "MAIL_OUTCOME_FAILED": 7, "MAIL_OUTCOME_UNCONFIRMED": 9,
 			},
 		},
 	}

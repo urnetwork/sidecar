@@ -238,7 +238,15 @@ func RestoreStorageRecovery(ctx context.Context, args *StorageRecoverRestoreArgs
 		}
 	case err != nil:
 		return nil, err
-	case record.RecoveryId != args.RecoveryId || record.ExportId != exportId || !record.Alone.equal(args.Alone):
+	case record.RecoveryId != args.RecoveryId || record.ExportId != exportId:
+		return nil, ErrStorageRecoveryOther
+	case record.Phase == StorageRecoveryRestoring && record.Alone.sameWords(args.Alone) && !record.Alone.equal(args.Alone):
+		// the person signed in anew since it stopped, which makes this another device, and the store is to be this one's
+		record.Alone = args.Alone
+		if err := writeStorageRecovery(ctx, args.Backend, record); err != nil {
+			return nil, err
+		}
+	case !record.Alone.equal(args.Alone):
 		return nil, ErrStorageRecoveryOther
 	}
 	if record.Phase == StorageRecoveryRestored {

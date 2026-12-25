@@ -2,7 +2,7 @@
 
 // §15.9's burners on a device (R-MAIL-6, R-MAIL-7, R-MAIL-11, D-MAIL-7, I-8, I-14, R-CTX-25; MAIL-M8-01): a burner is
 // <name>@<blabel>.<net>.<root> under the network's wildcard MX, so a receive-only burner has no record, key or server
-// state of its own: only its burner/<h>/<blabel> record in mailcfg, which receivers resolve (D-MAIL-7).
+// state of its own until it burns: only its burner/<h>/<blabel> record in mailcfg, which receivers resolve (D-MAIL-7).
 //
 //	create   CreateBurner(site) is an I-8 outward action: mailcfg writes the record only once Authorize passes,
 //	         created only if absent and carrying the use's effect_key, whose DRBG draws the label
@@ -20,8 +20,9 @@
 //	         foreground-only or none (mail_coverage.go). It never refuses for coverage (owner decision 12)
 //	burn     local, with no approval (owner decision 32): the record's next version marks the label burned, so
 //	         receivers answer 550 5.1.1 from its hint on and the label is never reissued, and its vault entries read
-//	         burned. Pause answers the same, reversibly. Neither changes DNS or the server: a replying burner's
-//	         selector retiring does, which is MAIL-M9-03's, and the receiver's listener and certificate are shared
+//	         burned. Then DNS refuses the label's mail for good, so it bounces with every device off
+//	         (mail_burner_bounce.go), and a replying burner's selector retires (MAIL-M9-03). Pause answers 550 too,
+//	         reversibly, and changes neither DNS nor the server. The receiver's listener and certificate are shared
 //	never    a burner is linkable through <net>, and an alias names the network (R-MAIL-7): an address here is spelled
 //	         under the network's label, never its alias, and product copy says the rest
 //	remote   on a Community device whose store holds no mail repos (mail_remote.go's place; D-MAIL-19, D-SDK-41;
@@ -323,7 +324,9 @@ func (self *MailClient) Burn(ctx context.Context, addressOrLabel string) error {
 	if err := self.retireBurnerSelectors(ctx, label); err != nil {
 		self.log.Warningf("[mail]a burned label's selectors did not retire yet: %v", err)
 	}
-	return self.burnVaultEntries(ctx, label)
+	err = self.burnVaultEntries(ctx, label)
+	self.bounceBurned(ctx, label)
+	return err
 }
 
 // Marks burned each vault entry of an address at label. A device that may not read the vault leaves them.

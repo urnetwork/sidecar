@@ -6,12 +6,10 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -27,6 +25,7 @@ import (
 	"github.com/tetratelabs/wazero/experimental/sys"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/ur/wire"
 )
 
 // The tests' file, built once by the installed Go: the engine doesn't care which Go it came from.
@@ -71,6 +70,7 @@ var testFile = sync.OnceValues(func() ([]byte, error) {
 // One run of the file in the way that is named, and what it printed.
 type testRun struct {
 	*sidecar.GoAppEngineRun
+	pipe *testPipe
 
 	stateLock    sync.Mutex
 	stdout       strings.Builder
@@ -88,8 +88,7 @@ func newTestRun(t *testing.T, way string) *testRun {
 	}
 	run := &testRun{printed: make(chan struct{}, 1)}
 	run.GoAppEngineRun = &sidecar.GoAppEngineRun{File: file, Args: []string{"notes", way}, MaxMemoryByteCount: 128 * 1024 * 1024, MaxFileByteCount: 8 * 1024 * 1024,
-		Modules: map[string][]string{"ur.echo": {"echo"}, "ur.app": {"info", "cancel"}, "ur.evs": {"read", "write", "list", "remove"},
-			"ur.tls": {"listen", "accept", "read", "write", "close"}, "ur.mail": {"send"}},
+		Areas:   []string{"ur.echo", wire.AreaDevice, wire.AreaNet, wire.AreaTls, wire.AreaEvs, wire.AreaMail},
 		Started: func(modules []string) { run.modules = modules },
 		Output: func(isErr bool, content []byte, droppedByteCount int64) {
 			run.stateLock.Lock()
@@ -105,10 +104,9 @@ func newTestRun(t *testing.T, way string) *testRun {
 			default:
 			}
 		},
-		Call: func(module string, name string, request []byte, answer func(code int32, response []byte)) {
-			answer(0, request)
-		},
 	}
+	run.pipe = &testPipe{t: t, serve: func(app *wire.Pipe, area string, stream *wire.Stream) {}}
+	run.Pipe = run.pipe
 	return run
 }
 
@@ -161,15 +159,13 @@ func TestFilesEnd(t *testing.T) {
 		{"panic", sidecar.GoAppEndFailed, 0, "unreachable", "panic: on purpose"},
 		{"memory", sidecar.GoAppEndFailed, 0, "unreachable", "fatal error: out of memory"},
 		{"deadlock", sidecar.GoAppEndDeadlock, 0, "", ""},
-		{"zero id", sidecar.GoAppEndFailed, 0, "call 0 is not a new one", ""},
-		{"same id", sidecar.GoAppEndFailed, 0, "call 7000 is not a new one", ""},
-		{"outside", sidecar.GoAppEndFailed, 0, "a request lies outside of its memory", ""},
-		{"unwaiting", sidecar.GoAppEndFailed, 0, "it went on calling and never waited for an answer", ""},
+		{"no stream", sidecar.GoAppEndFailed, 0, "stream 0 is not a new one", ""},
+		{"old one", sidecar.GoAppEndFailed, 0, "stream 7 is not a new one", ""},
+		{"outside", sidecar.GoAppEndFailed, 0, "what it writes lies outside of its memory", ""},
+		{"unopened", sidecar.GoAppEndFailed, 0, "stream 9 was never opened", ""},
+		{"unwaiting", sidecar.GoAppEndFailed, 0, "it went on opening streams and never waited", ""},
 	} {
 		run := newTestRun(t, test.way)
-		if test.way == "unwaiting" || test.way == "same id" {
-			run.Call = func(module string, name string, request []byte, answer func(code int32, response []byte)) {}
-		}
 		end := run.run(t, t.Context())
 		if end.Reason != test.reason || end.ExitCode != test.code || !strings.Contains(end.Message, test.message) || !strings.Contains(run.stderr.String(), test.stderr) {
 			t.Errorf("%s: %+v, %s", test.way, end, run.stderr.String())
@@ -177,9 +173,10 @@ func TestFilesEnd(t *testing.T) {
 	}
 }
 
-// Ending the context ends a file within a second, whether it waits or never yields (WASM-11).
+// Ending the context ends a file within a second, whether it waits, for a timer or for a stream alone, or never yields
+// (WASM-11).
 func TestAContextEndsAFile(t *testing.T) {
-	for _, way := range []string{"endless", "wait"} {
+	for _, way := range []string{"endless", "wait", "stream"} {
 		run := newTestRun(t, way)
 		ctx, cancel := context.WithCancel(t.Context())
 		canceled := make(chan time.Time, 1)
@@ -238,9 +235,9 @@ func TestAFilePrintsWithinItsLimit(t *testing.T) {
 // A file that names what the host doesn't offer isn't started, and neither is one that is no file (§58.5).
 func TestAnUnknownImportRefusesTheFile(t *testing.T) {
 	run := newTestRun(t, "return")
-	delete(run.Modules, "ur.echo")
+	run.Areas = run.Areas[1:]
 	run.Started = func(modules []string) { t.Error("it was started") }
-	if end := run.run(t, t.Context()); end.Reason != sidecar.GoAppEndRefused || end.Code != sidecar.GoAppEndUnknownImport || end.Message != "ur.echo echo" {
+	if end := run.run(t, t.Context()); end.Reason != sidecar.GoAppEndRefused || end.Code != sidecar.GoAppEndUnknownImport || end.Message != "ur.echo open" {
 		t.Errorf("a module that isn't offered: %+v", end)
 	}
 	run.File = []byte("not a file")
@@ -249,125 +246,117 @@ func TestAnUnknownImportRefusesTheFile(t *testing.T) {
 	}
 }
 
-// What an app answers in these tests, over the bridge's message form: a u32 with the length of a JSON head, the head, and
-// bytes.
-func testMessage(t *testing.T, head any, content []byte) []byte {
-	encoded, err := json.Marshal(head)
-	if err != nil {
-		t.Error(err)
-	}
-	return append(append(binary.LittleEndian.AppendUint32(nil, uint32(len(encoded))), encoded...), content...)
+// The app's end of the pipe in these tests: serve has each stream that the file opens on a goroutine of its own.
+type testPipe struct {
+	t     *testing.T
+	pipe  *wire.Pipe
+	serve func(app *wire.Pipe, area string, stream *wire.Stream)
 }
 
-// The ur package on this engine: calls at once and one by one, one given up, one that is too large, and http.Serve for a
-// visitor (WASM-10).
+var _ sidecar.GoAppPipe = (*testPipe)(nil)
+
+func (self *testPipe) Attach(send func(frames []byte)) {
+	self.pipe = wire.NewPipe(&wire.PipeSettings{IsHost: true, Send: send})
+}
+
+func (self *testPipe) Open(area string, stream uint32) {
+	opened, err := self.pipe.Opened(stream)
+	if err != nil {
+		self.t.Errorf("stream %d of %s: %v", stream, area, err)
+	}
+	if opened != nil {
+		go self.serve(self.pipe, area, opened)
+	}
+}
+
+func (self *testPipe) Write(frames []byte) {
+	if err := self.pipe.Receive(frames); err != nil {
+		self.t.Errorf("the file's frames: %v", err)
+	}
+}
+
+// The ur package on this engine: calls at once and one by one, one given up, one that is refused before its end, and
+// http.Serve for a visitor (WASM-10).
 func TestTheBridgeCarriesAServer(t *testing.T) {
 	run := newTestRun(t, "bridge")
 	stateLock := sync.Mutex{}
 	pathFiles := map[string][]byte{}
-	visitors := make(chan net.Conn, 1)
-	theirs, ours := net.Pipe()
-	visitors <- theirs
-	visited := make(chan string, 1)
-	go func() {
-		defer ours.Close()
-		if _, err := io.WriteString(ours, "GET /all HTTP/1.1\r\nHost: notes.net.example\r\nConnection: close\r\n\r\n"); err != nil {
-			t.Error(err)
-		}
-		response, err := http.ReadResponse(bufio.NewReader(ours), nil)
-		if err != nil {
-			visited <- err.Error()
+	visited, gaveUp, tookBack := make(chan string, 1), make(chan struct{}), make(chan struct{})
+	run.pipe.serve = func(app *wire.Pipe, area string, stream *wire.Stream) {
+		request, args := &wire.RequestHead{}, &wire.EvsRequest{}
+		if err := wire.ReadHead(stream, request); err != nil {
+			t.Errorf("a request of %s: %v", area, err)
 			return
 		}
-		body, err := io.ReadAll(response.Body)
-		visited <- fmt.Sprint(response.StatusCode, " ", string(body), " ", err)
-	}()
-	closed := make(chan struct{})
-	never := func(code int32, response []byte) {}
-	canceled := map[uint32]func(code int32, response []byte){}
-	run.Call = func(module string, name string, request []byte, answer func(code int32, response []byte)) {
-		headByteCount := binary.LittleEndian.Uint32(request)
-		head := struct {
-			Call uint32
-			Args struct {
-				Path         string
-				Id           uint32
-				Canceled     uint32
-				MaxByteCount int
-			}
-		}{}
-		if err := json.Unmarshal(request[4:4+headByteCount], &head); err != nil {
+		if err := json.Unmarshal(request.Args, args); err != nil {
 			t.Error(err)
 		}
-		content := request[4+headByteCount:]
-		done := func(head any, content []byte) { answer(0, testMessage(t, head, content)) }
-		stateLock.Lock()
-		defer stateLock.Unlock()
-		switch module + " " + name {
-		case "ur.app info":
-			done(map[string]any{"name": "notes", "canListen": true, "bridgeVersion": 1}, nil)
-		case "ur.app cancel":
-			if waiting := canceled[head.Args.Canceled]; waiting != nil {
-				waiting(8, testMessage(t, map[string]any{"message": "given up"}, nil))
+		answer := func(head *wire.AnswerHead, result any, content []byte) {
+			var err error
+			if head.Result, err = json.Marshal(result); err != nil {
+				t.Error(err)
 			}
-			done(map[string]any{}, nil)
+			if err := wire.WriteMessage(stream, head, content); err != nil {
+				t.Errorf("answering %s %s: %v", area, request.Call, err)
+			}
+		}
+		switch area + " " + request.Call {
+		case "ur.device info":
+			answer(&wire.AnswerHead{}, &wire.InfoResult{Name: "notes", CanListen: true}, nil)
 		case "ur.evs read":
-			held, ok := pathFiles[head.Args.Path]
-			switch {
-			case strings.HasSuffix(head.Args.Path, "never.txt"):
-				canceled[head.Call] = answer
-			case !ok:
-				go answer(2, testMessage(t, map[string]any{"message": "no such file"}, nil))
-			default:
-				go done(map[string]any{"version": "1"}, held)
+			if strings.HasSuffix(args.Path, "never.txt") {
+				stream.WaitClosed()
+				close(gaveUp)
+				return
+			}
+			stateLock.Lock()
+			held, ok := pathFiles[args.Path]
+			stateLock.Unlock()
+			if !ok {
+				answer(&wire.AnswerHead{Code: wire.CodeNotFound, Message: "no such file"}, nil, nil)
+			} else {
+				answer(&wire.AnswerHead{}, &wire.EvsVersionResult{Version: "1"}, held)
 			}
 		case "ur.evs write":
-			pathFiles[head.Args.Path] = content
-			go func() {
-				done(map[string]any{"version": "1"}, nil)
-				// a second answer is none
-				done(map[string]any{"version": "2"}, nil)
-			}()
-		case "ur.tls listen":
-			done(map[string]any{"listener": 1, "name": "tls/443/notes", "url": "https://notes.net.example", "audience": "members"}, nil)
-		case "ur.tls accept":
-			go func() {
-				select {
-				case <-visitors:
-					done(map[string]any{"id": 2}, nil)
-				case <-closed:
-					answer(8, testMessage(t, map[string]any{"message": "closed"}, nil))
-				}
-			}()
-		case "ur.tls read":
-			go func() {
-				content := make([]byte, 1024)
-				n, err := theirs.Read(content)
-				if err != nil {
-					done(map[string]any{"end": true}, nil)
-					return
-				}
-				done(map[string]any{}, content[:n])
-			}()
-		case "ur.tls write":
-			go func() {
-				if _, err := theirs.Write(content); err != nil {
-					answer(8, testMessage(t, map[string]any{"message": "closed"}, nil))
-					return
-				}
-				done(map[string]any{}, nil)
-			}()
-		case "ur.tls close":
-			if head.Args.Id == 1 {
-				close(closed)
-			} else {
-				theirs.Close()
+			if args.Path == "large" {
+				answer(&wire.AnswerHead{Code: wire.CodeTooMuch}, nil, nil)
+				break
 			}
-			done(map[string]any{}, nil)
+			content, err := io.ReadAll(stream)
+			if err != nil {
+				t.Error(err)
+			}
+			stateLock.Lock()
+			pathFiles[args.Path] = content
+			stateLock.Unlock()
+			answer(&wire.AnswerHead{}, &wire.EvsVersionResult{Version: "1"}, nil)
+		case "ur.tls listen":
+			answer(&wire.AnswerHead{}, &wire.ListenResult{Url: "https://notes.net.example", Audience: "members"}, nil)
+			visitor, err := app.OpenUnder(stream)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			wire.WriteMessage(visitor, &wire.VisitorHead{}, nil)
+			go func() {
+				if _, err := io.WriteString(visitor, "GET /all HTTP/1.1\r\nHost: notes.net.example\r\nConnection: close\r\n\r\n"); err != nil {
+					t.Error(err)
+				}
+				response, err := http.ReadResponse(bufio.NewReader(visitor), nil)
+				if err != nil {
+					visited <- err.Error()
+					return
+				}
+				body, err := io.ReadAll(response.Body)
+				visited <- fmt.Sprint(response.StatusCode, " ", string(body), " ", err)
+			}()
+			stream.WaitClosed()
+			close(tookBack)
+			return
 		default:
-			t.Errorf("it called %s %s", module, name)
-			never(0, nil)
+			t.Errorf("it called %s %s", area, request.Call)
 		}
+		stream.Close()
 	}
 	end := run.run(t, t.Context())
 	want := `notes true
@@ -383,7 +372,9 @@ stopped: true
 	if answer := <-visited; answer != "200 GET /all: one <nil>" {
 		t.Errorf("the visitor got %s", answer)
 	}
-	if !slices.Equal(run.modules, []string{"ur.app", "ur.echo", "ur.evs", "ur.tls"}) {
+	<-gaveUp
+	<-tookBack
+	if !slices.Equal(run.modules, []string{"ur.device", "ur.echo", "ur.evs", "ur.tls"}) {
 		t.Errorf("it was started with %v", run.modules)
 	}
 }

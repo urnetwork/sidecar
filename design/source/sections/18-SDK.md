@@ -225,6 +225,8 @@ When the corresponding screens are ready, `HarnessRuns()` supplies offers, start
 
 **Planned program controller (CA-120).** For DESIGN-UI T13–T18 the SDK’s `Programs()` controller is to provide `List`, `Show`, `Run`, `Stop`, `Favorite`, `AddListener` and review and confirmation pairs for export, import, trust, share and schedule. This is a planned surface. Keep it out of the implemented API inventory until the SDK declares it.
 
+**A device and a sidecar for each run of a Go app (DESIGN-COMPUTE.md §58.5; being built, 2026-12-25).** Beside the app's own sidecar, the sdk makes a device and a sidecar in memory for each run, and closes both when it ends. The messages of the device's and the sidecar's remotes move to a package that links no engine, since a Go app carries small remotes made from them.
+
 **Device list (QD-1767).** Account sign-out closes Sidecar and keeps the admission. Only this device’s confirmed Sign out uses `Logout`, after the warning and offer to move the last copy in §5.6.
 
 ```go
@@ -723,7 +725,7 @@ func (self *SidecarMail) WithdrawApproval(approvalId string) bool // true only i
 func (self *SidecarMail) CheckSend(draft *SidecarDraft, callback SidecarSendCheckCallback) // for the composer, per recipient
 	// domain: mode (bdat|data|unknown), encoded bytes, the DATA cap, expected delay and ok|too_large|unknown (§14.5)
 func (self *SidecarMail) GetSendResult(sendId *Id, callback SidecarSendResultCallback) // per recipient domain:
-	// sent|queued|deferred|too_large|refused|tls_refused|failed, with bytes and cap, retry_after_ms or the MX's code
+	// sent|queued|queued_here|deferred|too_large|refused|tls_refused|failed|unconfirmed, with bytes and cap, retry_after_ms or the MX's code
 func (self *SidecarMail) SetReceiverEnabled(enabled bool, callback SidecarResultCallback) // remote mode: its daemon, an
 	// always-on receiver; in a personal network or a member scope, enabling files that device's IndexerSet for mail and
 	// disabling retires it (§15.6, §7.9); on a Community network with no store indexer it names that daemon the receiver
@@ -1096,9 +1098,12 @@ compose     too_large: "<domain> accepts messages only up to <cap> from your dev
             unknown, over the cap: "If <domain>'s mail server is an older kind, it accepts only up
             to <cap>, and this message is <size>."; data mode under the cap: "Sending to <domain>
             takes about <delay>."
-results     sent; queued: "Waiting for one of your computers to send it."; deferred: "Sending
-            again at <time>."; too_large: compose's copy; refused: "<domain> refused it (<code>).";
-            tls_refused: §14.4's TL4 refusal; failed: "Couldn't send to <domain>."
+results     sent; queued: "Waiting for one of your computers to send it."; queued_here, where this
+            app sends it itself: "Sending…"; deferred: "Sending again at <time>."; too_large: compose's copy; refused: "<domain> refused it (<code>).";
+            tls_refused: §14.4's TL4 refusal; failed: "Couldn't send to <domain>.";
+            unconfirmed: "It may have arrived.", with "Send again" behind "It could arrive twice."
+open        while queued_here (SidecarMailSent's keep_open): "Keep the app open until your mail is
+            sent." on a phone, "Keep this page open until your mail is sent." on ur.io
 never       an indexer, receiver or coverage setting: those are inbound (GetReceiverCoverage)
 ```
 
@@ -1329,7 +1334,7 @@ host     in D's network, the device's hosted address, maps and served prefixes r
 | State, secrets | `StateDir` or IndexedDB; the app's `SidecarKeyStore` | `Store()`, re-sealing tokens on refresh; `KeyStore()` |
 | Conditions, foreground, background windows | the app's `SetConditions` and `SetForeground` on each change, `SetForeground` at start too, a page Worker's frame reporting tab visibility, and the app's OS window calling `RunBackgroundSync` (below); daemon hosts report no foreground, and an unreported state counts as background | the search engine's sync windows and the foreground row below (D-SDK-23) |
 
-**Network credential (I-6; owner decision 45).** Same-user agents read `.auth_state` and the extension's `chrome.storage.local` (18.3), so two releases precede §7.4's stage 2 (M3): the desktop app's stops persisting `by_jwt` once the device client exists, re-authenticates for admin actions, seals `.auth_state` in an app-only OS keystore where one exists, and mints device clients `admin_refused`; the extension's stops persisting `by_jwt` in `chrome.storage.local` at each of 18.3's four writes, re-authenticating where it needs one.
+**Network credential (I-6; owner decision 45).** Same-user agents read `.auth_state` and the extension's `chrome.storage.local` (18.3), so two releases precede §7.4's stage 2 (M3): the desktop app's keeps no network credential that another program can read, and mints device clients `admin_refused` (owner decision 1304). On the Mac, whose keychain has a store only the app reads, it seals `.auth_state` under a key there (`NewNetworkSpaceManagerWithLocalStateSealer`), and the sign-in stays in the file. On Windows and Linux, which have no such store, the sign-in is held in memory (`SessionOnlyNetworkCredential`): once the device client exists the file holds no `by_jwt`, and after each start of the app the first account page a person opens asks for a sign-in, which `NetworkSpace.KeepAccountSignIn` keeps until the app ends without signing the device out. The VPN and a set-up Bot or Burner go on without it, and there is no switch to stay signed in. A sign-in an earlier app left in the file, or in a folder no space uses any more, ends at the new app's start; one in use only once the server says that the account has a sign-in method, since a legacy guest's person could never sign in again. The extension's stops persisting `by_jwt` in `chrome.storage.local` at each of 18.3's four writes, re-authenticating where it needs one.
 
 **Search windows (D-SDK-23, D-SDK-27).**
 
@@ -1661,7 +1666,7 @@ cost         one narrow-row write per ephemeral page per 5 min (about 33/s for 1
              never takes it in use; no poll writes network_client (§6.16)
 ```
 
-**A Go app on ur.io (DESIGN-COMPUTE.md §58.4; not built yet, 2026-12-24).** It never runs in the key origin's Worker, which holds keys. It runs in a sandboxed frame of an opaque origin, which can reach neither the key origin's storage nor its cookies, and speaks to the page Worker over a `MessagePort`. The toolchain runs in a Worker of its own and is downloaded at first use. The key origin's own policy above stays as it is.
+**A Go app on ur.io (DESIGN-COMPUTE.md §58.4; being built, 2026-12-25).** It never runs in the key origin's Worker, which holds keys. It runs in a sandboxed frame of an opaque origin, which can reach neither the key origin's storage nor its cookies, and speaks to the page Worker over a `MessagePort`. The toolchain runs in a Worker of its own and is downloaded at first use. The key origin's own policy above stays as it is.
 
 ### 18.9 Headless and cloud agents
 
@@ -1868,7 +1873,7 @@ miss        if the leg still exceeds the goal at M4's entry, RS1 ships it under 
 
 **D-SDK-10 (proposed).** Wakes carry only a topic class and version (18.7), from M8. *Why:* owner decision 88; §2.8 ext-8.
 
-**D-SDK-11 (proposed).** The desktop app and extension releases adopt 18.7's credential rules before §7.4's stage 2 (M3). *Why:* I-6; owner decision 45; same-user agents read both stores.
+**D-SDK-11 (proposed; owner decision 1304).** The desktop app and extension releases adopt 18.7's credential rules before §7.4's stage 2 (M3): they keep no network credential that another program can read. *Why:* I-6; owner decision 45; same-user agents read both stores.
 
 **D-SDK-12 (proposed).** ur.io's hosted DeviceLocal runs no sidecar or bridge, and 18.3's hosted check marks it for §8.10's gate. *Why:* I-10.
 
@@ -2028,7 +2033,7 @@ The Android Developer override is debug-only. AN-2 supplies the SDK availability
 | Join a Team by its invite | `ur`; on iPhone, Mac, Windows and Linux the invite opens ur.io |
 | Turn mail off for the whole network | everywhere (§15.6; owner decision 1166) |
 | Receive mail | every app and `ur`: receiving starts only once the network's rules allow it, and nothing asks the person for that (§15.5; owner decision 1152); a browser can't receive at all, and a phone on the free plan has no storage to receive into |
-| Send mail to other people's addresses | everywhere, `ur` included, until the new proof is built (§14.5; owner decision 1214), which phones and browsers make themselves (owner decision 1197) and which this release waits for |
+| Send mail to other people's addresses | phones and ur.io, until their part of the prover is built in (§14, D-SMTP-18; owner decision 1214): the mail waits for a computer of the network's meanwhile |
 | Read, write, search and block mail; see a login's password | `ur` |
 | Change the settings for approvals, privacy, disclosures, memory and devices | ur.io, which can't save what every agent follows either (below) |
 

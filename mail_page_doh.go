@@ -57,6 +57,7 @@ func DefaultMailPageDohSettings() *MailPageDohSettings {
 	}
 }
 
+// Resolves names over HTTPS, asking several resolvers.
 type MailPageDoh struct {
 	settings *MailPageDohSettings
 	clock    Clock
@@ -69,14 +70,17 @@ func NewMailPageDoh(settings *MailPageDohSettings, clock Clock) *MailPageDoh {
 	return &MailPageDoh{settings: settings, clock: clockOrReal(clock)}
 }
 
+// The first usable answer for a domain from the resolvers.
 func (self *MailPageDoh) Forward(ctx context.Context, qType dnsmessage.Type, domain string) ([]byte, bool) {
 	return self.forward(ctx, qType, domain, false)
 }
 
+// As Forward, with the query asking for DNSSEC records.
 func (self *MailPageDoh) ForwardDnssec(ctx context.Context, qType dnsmessage.Type, domain string) ([]byte, bool) {
 	return self.forward(ctx, qType, domain, true)
 }
 
+// Asks the resolvers one after another, staggered, and takes the first usable answer.
 func (self *MailPageDoh) forward(ctx context.Context, qType dnsmessage.Type, domain string, dnssecOk bool) ([]byte, bool) {
 	name, err := dnsmessage.NewName(strings.TrimSuffix(domain, ".") + ".")
 	if err != nil {
