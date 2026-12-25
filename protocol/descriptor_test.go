@@ -338,7 +338,7 @@ func TestServiceEnumNumbersStable(t *testing.T) {
 		{
 			name: "SmtpProofCode",
 			got:  SmtpProofCode_value,
-			want: map[string]int32{"SMTP_PROOF_CODE_UNSPECIFIED": 0, "SMTP_PROOF_OK": 1, "SMTP_PROOF_INVALID": 2},
+			want: map[string]int32{"SMTP_PROOF_CODE_UNSPECIFIED": 0, "SMTP_PROOF_OK": 1, "SMTP_PROOF_INVALID": 2, "SMTP_PROOF_TRY_LATER": 3, "SMTP_PROOF_QUOTA": 4},
 		},
 		{
 			name: "SmtpStatusKind",

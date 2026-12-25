@@ -282,8 +282,25 @@ func TestEngineProcessCapabilitiesNeedTheHelper(t *testing.T) {
 	}
 	defer process.Close()
 	process.confineAvailable = func() error { return nil }
-	if _, err := process.Capabilities(t.Context()); err == nil || !strings.Contains(err.Error(), "ur-engine") {
+	if _, err := process.Capabilities(t.Context()); !errors.Is(err, ErrInferEngineMissing) || !strings.Contains(err.Error(), "ur-engine") {
 		t.Errorf("a helper not there: %v", err)
+	}
+	// so the picker has no model of this device to press, and says which reason that is
+	router, err := newInferRouter(&inferRouterArgs{Settings: DefaultInferSettings(), Manifest: testInferManifest(), Checker: &testInferPassChecker{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	router.setLocalEngine(process)
+	catalog, err := router.Catalog(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	picker, err := BuildInferPicker(InferModelsListingOf(catalog, nil, nil, nil), nil, PickerChat, true, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if picker.LocalNone != InferLocalNoneEngineMissing || len(picker.Rows) != 0 {
+		t.Errorf("with no helper the picker has %d rows and says %q", len(picker.Rows), picker.LocalNone)
 	}
 	// a state directory inside one the helper reads is refused at construction
 	if _, err := NewInferEngineProcess(&InferEngineProcessArgs{

@@ -123,7 +123,7 @@ const (
 // domain, strips Bcc, adds the issued headers and DKIM-signs each copy.
 type SmtpOutboundMessage struct {
 	// D-MCP-11's key of the use. It names the o/ and or/ entries, so a replay finds the earlier
-	// outcome; mail claims no exactly-once SMTP (§22.7).
+	// outcome; a message goes to an MX whole at most once without its answer (§22.7).
 	EffectKey []byte
 	// The send's id, MAIL's MailSendResult.SendId and its sent copy's, which each mail_send event names
 	// so §18.5's GetSendResult can read the outcomes it reports. The zero Id raises no event.
@@ -165,9 +165,9 @@ type SmtpSendResult struct {
 	EffectKey []byte
 	// In the order each domain first appears among the recipients.
 	Domains []*SmtpDomainOutcome
-	// The domains this Send sent to again after an earlier attempt began and never wrote its result, as a
-	// crash between MAIL and the result leaves or/: the MX may have taken that attempt, so the message may
-	// arrive twice there, which §22.7 allows. Each is sent at most once more.
+	// The domains this Send sent to again after an earlier attempt began and never wrote its result, as an app
+	// ended in the background leaves or/. None may arrive twice: an attempt that gave the MX the whole message
+	// said so first, and ends as unconfirmed instead (§22.7).
 	ResentDomains []string
 }
 

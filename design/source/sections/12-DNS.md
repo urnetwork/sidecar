@@ -263,6 +263,9 @@ _dmarc             TXT "v=DMARC1; p=reject; sp=reject; np=reject; psd=n; adkim=s
 <blabel>           a copy of *'s MX, TXT, A, AAAA, written in the same journal    D-DNS-11
                    write as its first _domainkey child (RFC 4592 §2.2.1) and
                    deleted with the last selector
+<blabel>           MX 0 . (null MX), from the burn on and for good, in place of   §15.9
+                   *'s MX; written on the device's signed burn (owner decision 1301;
+                   being built, 2026-12-25)
 _mta-sts           TXT "v=STSv1; id=<the policy's UTC change time>"               §15; mail on, verified
 _smtp._tls         TXT "v=TLSRPTv1; rua=mailto:<report_token>@rpt.bringyour.com"  §15; mail on;
                    writer POST /mail/enable (§15.9.1)
@@ -324,7 +327,7 @@ User records:
 
 - **Refused owners** (network and alias zones): `b`, `mx`, `mail`, `mta-sts`, system `_` owners, scope labels and word-number labels (`^[a-z]+-[0-9]{4}$`, kept for burners; owner decision 32); and the DNS-SD names devices answer themselves (12.9.1; owner decision 778): `_dns-sd._udp` and every owner below it, and a `_<service>._tcp` or `_<service>._udp` pair directly under `@` with every owner below it, so no public record hides behind a private answer.
 - **Lint.** No journal row commits a CNAME beside other data at one owner, system records included (RFC 2181 §10.1). Nor does one commit a second `v=spf1` or `v=DMARC1` record at an owner, a system `_dmarc` that differs from 15.9.1's set, an SPF record past 10 lookups or 2 void lookups, counted to the end, or a user TXT write that would take the TXT set at `@` past 1,000 bytes, so the set with its signature stays under the edge's 1,232 (§15.9.1).
-- **Entries.** One user RRset is one `dns_entries` unit (§20.4); system, DKIM, challenge, alias and edge records are free; `tls_endpoints` bounds edge names.
+- **Entries.** One user RRset is one `dns_entries` unit (§20.4); system, DKIM, challenge, alias and edge records and burned labels' null MX are free; `tls_endpoints` bounds edge names.
 - **Abuse caps** (pro.yml `sidecar_abuse:`; §21 tightens them): `dns_changes_per_hour` 60, `dns_challenges_per_name_hour` 10, `dns_dkim_selectors` 64 device selectors under `_domainkey.<net>.<root>`, burners' excluded (§14.6).
 
 ### 12.8 Record API, DNS-01, custom domains
