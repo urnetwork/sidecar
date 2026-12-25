@@ -255,6 +255,10 @@ type ConfigWriterArgs struct {
 	// The bridge ledger's fold. Nil folds no bridge statement: a fold stops below the first one, or keeps the previous
 	// fold where §7.9's fold rule does not allow that, so no head this writer saves misses its ledger.
 	BridgeFold ConfigBridgeFold
+	// The bridge ledger's fold for one plan, asked at the state the plan stands on, in BridgeFold's place: a writer's
+	// read of gkm, which that fold freezes an unformed body by (BridgeBodyJudge.FormedThrough), syncs a group, which can
+	// wait on the config log, so it is made here, before the plan holds the log. Nil takes BridgeFold.
+	BridgeFoldFor func(ctx context.Context, state *ConfigState) ConfigBridgeFold
 	// The bridge block this writer's next head draws where a head holds none, or signs again where its signer no longer
 	// stands, which the follower's writers take (WithBridgeBlock). Nil does neither: no writer runs on the ios_extension
 	// legs, which link no block draw, and a network's block then waits for a writer that has one.
@@ -671,6 +675,10 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 	var compileRows *ConfigCompileRows
 	var ledgerFold *BridgeLedgerFold
 	var socketKey *socketKeyRotation
+	foldBridge := self.args.BridgeFold
+	if self.args.BridgeFoldFor != nil {
+		foldBridge = self.args.BridgeFoldFor(ctx, state)
+	}
 	testHookBarrier(configWriterBarrierPlanTip, state.NetworkId().String())
 	err = func() error {
 		self.args.Client.followLock.Lock()
@@ -691,7 +699,7 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 		// the ledger at the fold, which can stop it below a body this writer could not open
 		if head.FoldedThrough() < foldedThrough {
 			var err error
-			if ledgerFold, err = self.bridgeFold(head, state, foldedThrough, log.EntryTimeMs); err != nil {
+			if ledgerFold, err = self.bridgeFold(foldBridge, head, state, foldedThrough, log.EntryTimeMs); err != nil {
 				return err
 			}
 			foldedThrough = ledgerFold.FoldedThrough
@@ -868,15 +876,16 @@ func configAuditOptInUnfolded(log *ConfigLog, state *ConfigState, foldedThrough 
 	return !bytes.Equal(rows.AclStatements.GetAudit().GetAuditOptIn(), standing), nil
 }
 
-// The bridge ledger's fold through foldedThrough over the head being extended, by args.BridgeFold. With none, the fold
+// The bridge ledger's fold through foldedThrough over the head being extended, by foldBridge. With none, the fold
 // stops below the first bridge statement it would take, or stays at the head's where §7.9's fold rule does not allow
-// that, and the head's ledger stands: a writer that cannot write the ledger never folds a statement into a head
-// without it. A fold stopped below a body still waiting alarms config_key_waiting, and each body it froze void as
+// that: a writer that cannot judge a statement never folds one into a head. The ledger the head holds is still written
+// at the fold it reaches, as every reader computes it there: its manifest names that fold, and a row whose time ran out
+// leaves. A fold stopped below a body still waiting alarms config_key_waiting, and each body it froze void as
 // unformed is logged config_key_void (DESIGN-DETAILS 12.2.3); both lines name the body's generation and its filer, on
 // every plan, so an admin can revoke a filer that keeps the fold held (QD-774).
-func (self *ConfigWriter) bridgeFold(head *ConfigHead, state *ConfigState, foldedThrough uint64, entryTimeMs func(n uint64) (int64, bool)) (*BridgeLedgerFold, error) {
-	if self.args.BridgeFold != nil {
-		fold, err := self.args.BridgeFold(head, state, foldedThrough, entryTimeMs)
+func (self *ConfigWriter) bridgeFold(foldBridge ConfigBridgeFold, head *ConfigHead, state *ConfigState, foldedThrough uint64, entryTimeMs func(n uint64) (int64, bool)) (*BridgeLedgerFold, error) {
+	if foldBridge != nil {
+		fold, err := foldBridge(head, state, foldedThrough, entryTimeMs)
 		if err != nil {
 			return nil, err
 		}
@@ -901,11 +910,11 @@ func (self *ConfigWriter) bridgeFold(head *ConfigHead, state *ConfigState, folde
 	if reached < foldedThrough {
 		self.log.Warningf("[config]%s no bridge fold is installed: the fold stops at %d", state.NetworkId(), reached)
 	}
-	files, err := bridgeLedgerRowsFiles(&bridgeLedgerHeadRows{head: head})
+	rows, err := NewBridgeLedgerHeadRows(head, nil)
 	if err != nil {
 		return nil, err
 	}
-	return &BridgeLedgerFold{FoldedThrough: reached, Files: files}, nil
+	return FoldBridgeLedger(rows, &BridgeLedgerReader{State: state, EntryTimeMs: entryTimeMs}, reached)
 }
 
 // Whether two heads hold the same files, by size and SHA-256, reading none.

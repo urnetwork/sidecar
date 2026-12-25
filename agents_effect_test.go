@@ -179,6 +179,7 @@ type testAgentsReadBeside struct {
 	after func()
 }
 
+// Reads, and then has the other thing happen.
 func (self *testAgentsReadBeside) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
 	history, err := self.AgentsRepoAccess.History(ctx, args)
 	self.after()

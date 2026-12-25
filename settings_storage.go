@@ -222,6 +222,9 @@ type SidecarStorageDeviceSettings struct {
 	// 15 min: how often the component asks api GET /sidecar/limits again while a generation runs, its last answer
 	// cached for the store's quota and StorageMode with no I/O.
 	LimitsRefreshInterval time.Duration
+	// 1 min: how long a device that holds a store waits before it tries again to open one that did not open, as on a
+	// full disk. The other devices of the network reach nothing until it opens.
+	OpenRetryInterval time.Duration
 	// 10 min: how often a Community device holding its island lists evs/store for its network store's holder, beside
 	// each start and each foreground (§7.9's discover and join rows; storage-network-store's join, storage_join.go).
 	// Under a plan that hosts, how often a device that still uses another device's network store asks api whether that
@@ -301,6 +304,7 @@ func DefaultSidecarStorageSettings() *SidecarStorageSettings {
 		Device: &SidecarStorageDeviceSettings{
 			StatusEventInterval:   5 * time.Second,
 			LimitsRefreshInterval: 15 * time.Minute,
+			OpenRetryInterval:     1 * time.Minute,
 			ListenersListInterval: 10 * time.Minute,
 			HolderStatusInterval:  1 * time.Minute,
 			ListenRetryInterval:   1 * time.Second,

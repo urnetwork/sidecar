@@ -270,6 +270,7 @@ func (self *testAgentsAuthority) UntaggedConsented(sidecarId Id, memberId Id) bo
 	return self.world.consented[sidecarId] && self.world.members[sidecarId] == memberId
 }
 
+// Whether the device was the member's until after authPosition.
 func (self *testAgentsAuthority) FormerDevice(sidecarId Id, memberId Id, authPosition uint64) bool {
 	self.world.stateLock.Lock()
 	defer self.world.stateLock.Unlock()
@@ -298,6 +299,7 @@ func (self *testAgentsAuthority) MemberAgentRepoLabeled(memberId Id, repoId Id, 
 	return found && owner == memberId && len(labelMac) == AgentRepoLabelMacByteCount && bytes.Equal(self.world.agentRepoLabels[repoId], labelMac)
 }
 
+// The repo that the enclave made for the label.
 func (self *testAgentsAuthority) EnclaveAgentRepo(enclaveId Id, labelMac []byte) (Id, bool) {
 	self.world.stateLock.Lock()
 	defer self.world.stateLock.Unlock()

@@ -18,7 +18,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"math/rand"
 	"os"
 	"slices"
 	"strings"
@@ -1123,7 +1122,7 @@ func TestANewShardTakesAtLeastOne(t *testing.T) {
 		tables:        testHeadTables,
 		settings:      settings,
 	}
-	random := rand.New(rand.NewSource(13))
+	random := testIndexRandom(13)
 	winners := []*indexLayoutEntry{}
 	add := func(index int, keys indexKeySet, row *indexRow) {
 		if indexDocumentSkipped(keys, row, settings) {
@@ -1134,9 +1133,9 @@ func TestANewShardTakesAtLeastOne(t *testing.T) {
 	add(0, testIndexKeys(0, 199608, 1), testRowOfByteCount(t, 199608, 36))
 	add(1, testIndexKeys(0x100000, 199608, 1), testRowOfByteCount(t, 199608, 36))
 	for index := 2; index < 34; index += 1 {
-		keys := testRandomKeys(random, random.Intn(60000), 0, indexKeyMax+1)
+		keys := testRandomKeys(random, random.IntN(60000), 0, indexKeyMax+1)
 		minimal := (&indexRow{docKind: indexDocRecord, trigramCount: uint64(len(keys))}).encodedByteCount()
-		add(index, keys, testRowOfByteCount(t, len(keys), minimal+random.Intn(indexRowMaxByteCount-minimal+1)))
+		add(index, keys, testRowOfByteCount(t, len(keys), minimal+random.IntN(indexRowMaxByteCount-minimal+1)))
 	}
 	for index := range 8 {
 		winners = append(winners, &indexLayoutEntry{tombstone: &indexShardTombstone{kind: indexEntryTombstone, key: testIndexId("at least one gone", index), version: math.MaxUint64, timeSeconds: math.MaxUint64}})
@@ -1162,19 +1161,18 @@ func TestANewShardTakesAtLeastOne(t *testing.T) {
 	}
 }
 
-// 11.6's join case: 16 documents sharing 60,000 keys, a list of each a two-byte bitset, and smallCount small
-// documents of two keys each.
-func testJoinCaseShards(t testing.TB, smallCount int, label string) ([]byte, []byte) {
+// 11.6's join case: 16 documents sharing 60,000 keys, a list of each a two-byte bitset, and the 2,000 small documents
+// of two keys each that testShardKeyPath keeps.
+func testJoinCaseShards(t testing.TB) ([]byte, []byte) {
 	t.Helper()
 	shared := testIndexKeys(0x100000, 60000, 1)
 	big := []*indexShardDocument{}
 	for index := range 16 {
 		big = append(big, testLayoutDocument(testIndexId("shared", index), shared))
 	}
-	random := rand.New(rand.NewSource(17))
 	small := []*indexShardDocument{}
-	for index := range smallCount {
-		small = append(small, testLayoutDocument(testIndexId(label, index), testRandomKeys(random, 2, 0x500000, 64)))
+	for index, keys := range testKeptKeys(t, "join small") {
+		small = append(small, testLayoutDocument(testIndexId("join small", index), keys))
 	}
 	padKey := testPadKey(t, 2)
 	return testBuildShard(t, &indexShard{header: testShardHeader(indexFileBucketShard), documents: big}, false, padKey),
@@ -1188,7 +1186,7 @@ func testJoinCaseShards(t testing.TB, smallCount int, label string) ([]byte, []b
 // third are joined.
 func TestAJoinPastTheCapIsNotMade(t *testing.T) {
 	window, root := testLayoutGround()
-	bigFile, smallFile := testJoinCaseShards(t, 2000, "join small")
+	bigFile, smallFile := testJoinCaseShards(t)
 	bucket, shards := testBucketOfShards(t, root, window, bigFile, smallFile)
 	unpadded := func(index int) int {
 		return bucket.shards[index].file.byteCount - shards[index].padByteCount
@@ -1550,7 +1548,7 @@ func TestIndexMergeVectors(t *testing.T) {
 	record("take-at-the-cap-with-extra", capResult)
 
 	small := func(n uint32, label string) (*indexViewShard, *indexShard) {
-		shard := &indexShard{header: testShardHeader(indexFileBucketShard), documents: testShardDocuments(int64(n), label, 4, indexDocFile)}
+		shard := &indexShard{header: testShardHeader(indexFileBucketShard), documents: testShardDocumentsOf(label, indexDocFile, testKeptKeys(t, label))}
 		file := testBuildShard(t, shard, false, testPadKey(t, 2))
 		decoded, err := testDecodeShard(file, false)
 		if err != nil {
@@ -1598,8 +1596,8 @@ func TestIndexMergeVectors(t *testing.T) {
 		}
 		built = append(built, vector)
 	}
-	bigFile, smallFile := testJoinCaseShards(t, 2000, "join small")
-	thirdFile := testBuildShard(t, &indexShard{header: testShardHeader(indexFileBucketShard), documents: testShardDocuments(4, "join third", 100, indexDocFile)}, false, testPadKey(t, 2))
+	bigFile, smallFile := testJoinCaseShards(t)
+	thirdFile := testBuildShard(t, &indexShard{header: testShardHeader(indexFileBucketShard), documents: testShardDocumentsOf("join third", indexDocFile, testKeptKeys(t, "join third"))}, false, testPadKey(t, 2))
 	joinFiles := [][]byte{bigFile, smallFile, thirdFile}
 	joinBucket, joinShards := testBucketOfShards(t, root, window, joinFiles...)
 	joinResult, err := testMergeShards(t, root, joinBucket, joinShards)
@@ -1698,7 +1696,7 @@ func TestIndexMergeLeavesLargeEntriesToTheirWriter(t *testing.T) {
 // written with its whole key set, and the shards hold one version a key.
 func TestIndexMergeKeepsEveryNewestVersion(t *testing.T) {
 	for seed := range int64(6) {
-		random := rand.New(rand.NewSource(seed))
+		random := testIndexRandom(seed)
 		world := testNewHeadWorld()
 		writers := []Id{evsTestId("writer a"), evsTestId("writer b")}
 		type written struct {
@@ -1708,13 +1706,13 @@ func TestIndexMergeKeepsEveryNewestVersion(t *testing.T) {
 		newest := map[int]written{}
 		fill := 0
 		for step := range 40 {
-			writer := writers[random.Intn(len(writers))]
-			switch action := random.Intn(10); {
+			writer := writers[random.IntN(len(writers))]
+			switch action := random.IntN(10); {
 			case action < 5:
-				document := random.Intn(4)
+				document := random.IntN(4)
 				last := newest[document]
 				version := last.version + 1
-				if random.Intn(4) == 0 && last.version != 0 && !last.removed {
+				if random.IntN(4) == 0 && last.version != 0 && !last.removed {
 					world.push(t, writer, testRemoved("w", document, version))
 					newest[document] = written{version: version, removed: true}
 				} else {

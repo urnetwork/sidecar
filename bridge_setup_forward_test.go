@@ -805,6 +805,7 @@ type testForwardingEntriesConfig struct {
 	callbacks *CallbackList[SidecarAuthorityEntryFunction]
 }
 
+// Hands the test's entries to callback until it is removed.
 func (self testForwardingEntriesConfig) AddEntryCallback(callback SidecarAuthorityEntryFunction) func() {
 	callbackId := self.callbacks.Add(callback)
 	return func() { self.callbacks.Remove(callbackId) }

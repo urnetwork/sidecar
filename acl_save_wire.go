@@ -4,7 +4,7 @@
 // and the sdk answers an app, so a person reads alike what they are about to sign wherever they confirm it. Ids are text,
 // and the emails go no further than the person's own devices.
 //
-// Beside it stand the bodies of the daemon's policy methods, acl.test, acl.push.plan and acl.push (sidecar/cli's
+// Beside it stand the bodies of the daemon's policy methods, acl.show, acl.test, acl.push.plan and acl.push (sidecar/cli's
 // cmd_acl.go), which the sdk calls for an app over a daemon and answers itself over the core.
 
 package sidecar
@@ -17,9 +17,12 @@ import (
 	"strings"
 )
 
-// A policy document as the methods carry it.
+// A policy document as the methods carry it; acl.show takes the network alone.
 type AclPolicyRequest struct {
-	Source string `json:"source"`
+	// The daemon's network, where it hosts several: an app names its own, as it sits in no folder whose .ur would. Empty
+	// for that .ur's network, or for the only one hosted.
+	Network string `json:"network,omitempty"`
+	Source  string `json:"source"`
 	// The members its emails are, which a plan's need_members asks for and the writer holds to the verified log.
 	Members map[string]Id `json:"members,omitempty"`
 	// A save's: the digest of the preview the person confirmed, hex.

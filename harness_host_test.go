@@ -147,6 +147,7 @@ type harnessGlanceHost struct {
 	glance  sync.Once
 }
 
+// Away once: the return is reported before the look is over.
 func (self *harnessGlanceHost) Foreground() bool {
 	away := false
 	self.glance.Do(func() { away = true })
@@ -187,6 +188,7 @@ type harnessRestHost struct {
 	idle  chan bool
 }
 
+// Away; once the run ended it notes whether the agent already reads idle.
 func (self *harnessRestHost) Foreground() bool {
 	self.agent.stateLock.Lock()
 	running, idle := self.agent.running, self.agent.idle

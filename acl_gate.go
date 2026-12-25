@@ -365,7 +365,8 @@ func (self *AclGateCache) addGoroutine() bool {
 }
 
 // Loads the network while triggers keep coming, one load at a time, each holding one of the process's load slots, and
-// waits FailureBackoff after a load that failed.
+// waits FailureBackoff after a load that failed, and after one that found a local store: a gate that asks at each check of
+// such a network, for the log an adoption brings, costs one read a wait as well.
 func (self *AclGateCache) loader(network *aclGateNetwork) {
 	for {
 		due := func() bool {
@@ -401,7 +402,7 @@ func (self *AclGateCache) loader(network *aclGateNetwork) {
 			}
 			onLoad(network.networkId, pin, err)
 		}
-		if err != nil && 0 < self.settings.FailureBackoff {
+		if (err != nil || network.local.Load()) && 0 < self.settings.FailureBackoff {
 			// triggers meanwhile coalesce into the one load after the wait
 			select {
 			case <-self.clock.After(self.settings.FailureBackoff):
