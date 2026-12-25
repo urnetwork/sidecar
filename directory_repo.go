@@ -523,7 +523,8 @@ func (self *DirectoryClient) appendRepoItem(item *protocol.Announcement, confirm
 // or record repo predating the directory and holding no item is announced (see the file's predating row), and an item
 // whose standing version's signer was revoked, reaped or its member removed, or whose newest version a compromise
 // voided, is written again at a higher version. Each repo is written at most once until the copy reads that write
-// back. Answers what it wrote; a read_only client, or one with no writer, writes nothing.
+// back, and one that cannot be written holds up no other. Answers what it wrote, with the errors of what it could not;
+// a read_only client, or one with no writer, writes nothing.
 func (self *DirectoryClient) MaintainRepos(ctx context.Context) ([]*DirectoryRepoWrite, error) {
 	writes := []*DirectoryRepoWrite{}
 	if self.readOnly || self.writer == nil {
@@ -545,6 +546,7 @@ func (self *DirectoryClient) MaintainRepos(ctx context.Context) ([]*DirectoryRep
 		return fold.keyVersions
 	}()
 	judge := &directoryJudge{fold: fold, auth: auth, readerPin: auth.Pin(), nowMillis: self.clock.Now().UnixMilli(), standingNow: map[Id]DirectoryStanding{}}
+	var failed error
 	for _, repo := range auth.Repos() {
 		// Only a fold that reads repo files can tell whether Team inbox upkeep would replace a private marker.
 		if repo.TeamInbox && directoryFoldFiles == nil {
@@ -603,11 +605,13 @@ func (self *DirectoryClient) MaintainRepos(ctx context.Context) ([]*DirectoryRep
 		}
 		item, err := self.repoItemFor(auth, repo, args)
 		if err != nil {
-			return writes, err
+			failed = errors.Join(failed, err)
+			continue
 		}
 		write, err := self.appendRepoItem(item, false)
 		if err != nil {
-			return writes, err
+			failed = errors.Join(failed, err)
+			continue
 		}
 		writes = append(writes, write)
 	}
@@ -616,7 +620,7 @@ func (self *DirectoryClient) MaintainRepos(ctx context.Context) ([]*DirectoryRep
 			self.alarm(alarm)
 		}
 	}
-	return writes, nil
+	return writes, failed
 }
 
 // The args that write item again: its roles, requests and private bit, and its prose only when withProse, since a
