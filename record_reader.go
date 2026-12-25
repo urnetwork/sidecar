@@ -62,7 +62,8 @@
 // with each change to what such a view reads, and with each erasure or expiry noted. A sync that reads nothing new
 // leaves it, and so ends no view (D-MCP-25, QD-1718).
 //
-// Safe for concurrent use: one Sync a log at a time, and Entries any time. Barriers, keyed by the log:
+// Safe for concurrent use: one Sync a log at a time, one answering for each asked for before it began, and Entries any
+// time. Barriers, keyed by the log:
 // record.sync.before once a sync has marked the log incomplete and before it reads, record.read.before and .after
 // around a stream's read, and record.view.wait where a search view finds the log being read and waits.
 
@@ -524,7 +525,10 @@ type recordReadLog struct {
 
 	// the reader's stateLock guards the rest
 	// With an index, pins holds only the local head used by program views.
-	pinIndex       *recordPinIndex
+	pinIndex *recordPinIndex
+	// how many syncs of this log have begun to read its streams, and which of them last read them all
+	syncCount      uint64
+	readSyncNumber uint64
 	pins           *recordPins
 	streamVersions map[Id]uint64
 	leafEntries    map[[sha256.Size]byte]*RecordReadEntry
@@ -730,6 +734,11 @@ func (self *RecordReader) syncLogThen(ctx context.Context, logId Id, payloads *r
 		payloads.pinSession != self.pinSession || self.pinSession != nil && (payloads.preparePin == nil || payloads.publish == nil)) {
 		return errRecordPayloadMode
 	}
+	asked := func() uint64 {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return log.syncCount
+	}()
 	if err := log.lockSync(ctx); err != nil {
 		return err
 	}
@@ -740,7 +749,7 @@ func (self *RecordReader) syncLogThen(ctx context.Context, logId Id, payloads *r
 	}
 	auth := self.authNow()
 	if !auth.Reads(logId, self.sidecarId) {
-		return fmt.Errorf("%w: %s", ErrRecordNotReader, logId)
+		return recordNotReader(auth, logId)
 	}
 	if self.pinSession != nil {
 		if err := self.pinSession.load(ctx, self, auth, log); err != nil {
@@ -759,18 +768,26 @@ func (self *RecordReader) syncLogThen(ctx context.Context, logId Id, payloads *r
 		log.pins = pins
 	}
 	once := recordSyncOnceOf(ctx)
+	// A sync that began after this one was asked for and read the log whole while this one waited has read all that this
+	// one would. So what hundreds of callers ask for at once is read about twice, not once for each in turn.
 	whole := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return log.complete
+		return log.complete && (once.has(log) || asked < log.readSyncNumber)
 	}
-	if payloads == nil && once.has(log) && whole() {
+	if payloads == nil && whole() {
 		if then != nil {
 			return then(log)
 		}
 		return nil
 	}
 	streams := self.streams()
+	number := func() uint64 {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		log.syncCount += 1
+		return log.syncCount
+	}()
 	heads, err := streams.Streams(ctx, logId)
 	if err != nil {
 		return err
@@ -952,6 +969,11 @@ func (self *RecordReader) syncLogThen(ctx context.Context, logId Id, payloads *r
 		hook(ctx, logId)
 	}
 	once.read(log)
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		log.readSyncNumber = number
+	}()
 	if then != nil {
 		return then(log)
 	}
@@ -2346,8 +2368,8 @@ func (self *RecordReader) fetchBodies(ctx context.Context, logId Id, selection r
 	if err := self.checkFetch(ctx); err != nil {
 		return 0, err
 	}
-	if !self.authNow().Reads(logId, self.sidecarId) {
-		return 0, fmt.Errorf("%w: %s", ErrRecordNotReader, logId)
+	if auth := self.authNow(); !auth.Reads(logId, self.sidecarId) {
+		return 0, recordNotReader(auth, logId)
 	}
 	if err := self.checkFetch(ctx); err != nil {
 		return 0, err

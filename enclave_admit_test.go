@@ -142,6 +142,23 @@ func TestEnclaveAdmitAgentsShape(t *testing.T) {
 	world.net.mustPost(world.device, bridge.SignedType_SIGNED_SIDECAR_ADMIT, admit)
 }
 
+// An admission whose answer was lost is signed and goes again, so it comes back beside the pending error and its launch
+// waits to read it in the log. One that api refused comes back with nothing.
+func TestEnclaveAdmitAnswerLost(t *testing.T) {
+	for answer, pending := range map[string]bool{"lost": true, "refused": false} {
+		world := newTestEnclaveAdmitWorld(t, false, 0)
+		world.delta.answersNext(answer)
+		incarnation := world.net.incarnation("unheard incarnation")
+		admission, err := world.admitter.Admit(t.Context(), &EnclaveAdmitArgs{
+			Bootstrap: world.bootstrap(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS, testConfigId("unheard enclave")), SidecarId: incarnation.sidecarId,
+			IdentityPublicKey: incarnation.publicKey(), ProfileExpiresMs: world.net.timeMs + 30*24*60*60*1000, Origin: SidecarActConfirmed,
+		})
+		if err == nil || errors.Is(err, ErrSidecarActPending) != pending || (admission != nil) != pending {
+			t.Errorf("an admission whose answer was %s gave %+v, %v", answer, admission, err)
+		}
+	}
+}
+
 // The indexer's: the two tags, no member, no capability bit, by an Owner's device.
 func TestEnclaveAdmitIndexerShape(t *testing.T) {
 	world := newTestEnclaveAdmitWorld(t, true, 0)

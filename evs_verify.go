@@ -80,6 +80,13 @@ var (
 	ErrEvsVersionRule = errors.New("evs: version off the rule")
 )
 
+// Whether err holds the finding that a store showed two histories of a ref, or an older one than this device has seen. An
+// error may join it with a cut or late answer, or with a cancel, which a store that lies can cause: what a person is told
+// asks this first.
+func EvsForkFound(err error) bool {
+	return errors.Is(err, ErrEvsPinLower) || errors.Is(err, ErrEvsPinFork) || errors.Is(err, ErrEvsChainBroken) || errors.Is(err, ErrEvsHeadForked)
+}
+
 // Format 2's verdicts on a version (evs_verify_format2.go).
 var (
 	// A version whose versioning §11.7's refused row does not allow where it sits: refused, with an alarm.
@@ -435,7 +442,7 @@ func (self *EvsVerifier) VerifyStatement(ctx context.Context, statementBytes []b
 	if len(identityKey) == 0 {
 		return nil, fmt.Errorf("%w: a signer the state never admitted", ErrEvsStatementRefused)
 	}
-	if err := statement.Verify(identityKey); err != nil {
+	if err := self.client.signatures.verify(statement, identityKey); err != nil {
 		return nil, fmt.Errorf("%w: its signature: %w", ErrEvsStatementRefused, err)
 	}
 	if unsupported != nil {
@@ -895,7 +902,7 @@ func (self *EvsVerifier) verifyHead(ctx context.Context, read *EvsHeadRead, reta
 	if pin := ask.pin; pin != nil && (head.GetVersion() < pin.Version || (head.GetVersion() == pin.Version && headChain != pin.Chain)) {
 		// the pin rule (I-16) at the pin the read asked at
 		self.alarmFork(read.RepoId, read.RefId, pin, head.GetVersion(), headChain)
-		return nil, ErrEvsHeadForked
+		return nil, self.client.headForked(read.RepoId)
 	}
 	if err := evsMovedHeadCheck(self.client.MovedBoundary(read.RepoId, read.RefId), head.GetVersion(), headChain); err != nil {
 		// a merged ref's head at its EvsMoved's version is the one its admin signed (storage_migrate_boundary.go)
@@ -974,7 +981,7 @@ func (self *EvsVerifier) judgeHead(verified *EvsVerifiedHead, err error) (*EvsVe
 	switch {
 	case errors.Is(err, ErrEvsPinFork), errors.Is(err, ErrEvsPinLower):
 		self.alarmHeadAgainst(verified, mine)
-		return nil, ErrEvsHeadForked
+		return nil, self.client.headForked(verified.RepoId)
 	case err != nil:
 		return nil, err
 	case standing == evsPinStale:

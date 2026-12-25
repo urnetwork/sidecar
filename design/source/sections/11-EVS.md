@@ -2857,7 +2857,9 @@ reports  every evs, gkm, api and taskworker process reports in {nvb_<set>} every
          and A2 is handed out rank by rank; {nvb_<set>} also carries a per-cluster at_limit flag, which the budget
          loop sets from FileClusterAdminInfo at 80% summed raw use or 70% inodes (§19.9) and evs reads with its
          allowance, keeping the last value while the key is absent; §19.6's loop splits A1, A_U and A2 across
-         processes by the reports, with no network or repo id
+         processes by the reports, with no network or repo id: A1 by the P1 demand each reports, and what that
+         demand leaves of it evenly over all of them, so that while the cluster has room no burst of a process that
+         was idle, a person's first pushes or a new group, waits for the next interval
 order    P2 runs by deadline: evacuation, oldest minute directory first; the folds a page-out needs; other folds,
          path-epoch copies, packing, retention, GC and drops; a fence goes with the work that raises it, a refusal's
          record with its request
@@ -3027,9 +3029,9 @@ sweep     evacuation, resolving each committed push or seal record that lists ca
           for server/task's backoff, queueing one scan per metadata cluster only once it reads on, so a turn-on
           never finishes under observe having deleted nothing (owner decision 412); neither pass takes a version
           that reads do not answer `collected` yet, a minute after the end of the minute that replaced it: such a
-          version stays for its readers in flight, and the pass runs once more over the same window when the last of
-          them is past it; §22.8's testHookBarrier sites include the purge's hold/ reread and evacuation's staged
-          decision
+          version stays for its readers in flight, and the pass runs once more, from the first of them to the same
+          end, when the last of them is past it; §22.8's testHookBarrier sites include the purge's hold/ reread and
+          evacuation's staged decision
 budget    the purge is P2 work that u pays for at admission (accounts, above); HDD DELETEs spend no NVMe budget,
           and a candidate slot's DELETE writes ~3.5 KiB a drive
 ```
@@ -3534,9 +3536,13 @@ move      moving store to another indexer, or removing the store indexer, moves 
           there its file changes wait, and storage.status and `ur status` name it with why: its branches are on
           their way, git was silent for too long, the disk is full, or another failure. A repo that cannot be
           made or written yet keeps no other's back either, and one the person deletes on the island before all of it
-          came is not made again: what had not come stays. What stays goes to the store left should that take the
+          came is not made again: what had not come stays. What the person writes or deletes on the island while older
+          changes still come is newer than each of them: a write is held to the version the queue wrote last there, none
+          for a path it has not written, and one that finds another stays, while a removal has nothing left to do. What
+          stays goes to the store left should that take the
           device back. Until then storage.status counts it (left, apart from queued, which on an island counts what is
-          still on its way there), `ur storage left` lists it by kind,
+          still on its way there and on a network's store what waits for that store alone), on another network's store
+          too, which takes none of it, `ur storage left` lists it by kind,
           repo, name and time, and `ur storage left <dir>` writes it into a new folder, the files and messages as
           they are, the branches that read whole as a git bundle, the entries as the record's export writes them: the person's own
           act, for text leaves the sealed store. What no longer reads stops nothing else: the folder's index names it
@@ -3758,7 +3764,11 @@ older     an import merges a store as old as its export, so a device that went o
           ascending by ref id. The migrate route takes it with those rows from that driver alone and only while the
           repo arrives under the migration, and evs keeps both at reseed-import/<repo>/_, for a reader that asks.
           A device asks once a migration, at its first read of the repo that shows the EvsMoved, or a head below its
-          pin; judges the signer as an EvsMoved's, at the statement's pin or, past its retained window, now; and
+          pin. An ask that is refused, cut, held open or answered with junk explains nothing: the head is judged as
+          with no import, a fork and alarmed, the refusal saying what became of the ask; one ask ends within 30 s, and
+          with half of what its caller has left, and the next is made 10 s later. A statement signed at a pin above
+          the device's log withholds the read with no alarm for one follow's bound, 60 s from the first time, and
+          past it explains nothing. The device judges the signer as an EvsMoved's, at the statement's pin or, past its retained window, now; and
           lowers at once every pin of the repo above its row, one with no row to the ref's start, each kept as a loss
           that names the import. A pin at a row's version with another chain is another history: nothing falls, and
           the head is refused as forked. The device keeps the migration as settled, also where it lowered nothing or
@@ -3803,6 +3813,8 @@ vouch     a device that starts at a newer base than an EvsMoved's pin takes it o
                     change of role or of the policy among them, or any device ended. What is owed it signs: the devices
                     that may in id order, MovedAgainTurnWait, 1 min, apart, a failure going again after 10 s, doubled
                     to 10 min, until it stands. A signer who goes in turn is signed for the same way
+          keys      the moved GroupForm's signer goes the same way: in the same turns a device that may form the group
+                    turns the repo's key once on the ladder the form carried (§10.5's merge row)
           base      a config writer signs, or sees it signed, before a base that passes the end of a repo admin: it
                     holds a base over an owed one, its own loop's for up to MovedAgainHold, 1 h, and one a person's
                     change or a removal waits for for MovedAgainSaveHold, 1 min, trying again meanwhile. It asks again
@@ -3972,9 +3984,16 @@ between   a device takes the hosted store with the first repo that moved, and th
           move down counts as not there while the plan names the hosted store. A new repo is placed in the hosted
           store. While the old holder is away such a call says so, for a repo the log names, and never that the repo
           is not there. The device's subscriptions are leased at the hosted store as it goes over, and those of a
-          repo still to come are asked for again at most SubscribeRetryMaxWait apart until it is there. Until then
-          what others write in that repo is heard at the hourly resync (§11.10), since no hint of the old holder's
-          reaches a device that went over
+          repo still to come are asked for again at most SubscribeRetryMaxWait apart until it is there. Each ask that
+          the hosted store answers so leases the repo at the old holder too, whose hint stream the device keeps open
+          until the move is over, so it hears at once what others write there
+joined    a device that joined the network in the middle of the move never used the old store. The log goes on naming its
+          holder as the store indexer: at the first call on a repo of the log, or on its keys, that the hosted store does
+          not hold, the device keeps that store in its storage.state and goes on as one that went over, unless it knows
+          that store's move to be over. The holder judges by its own log, which stopped as the move began, and so refuses
+          a device admitted since: such a call says EVS_HOLDER_OFFLINE, as while the holder is away, and that the repo is
+          still moving, never that it is not there. An island's log names no store indexer, so a device that joins while
+          an island moves up is still told that a repo to come is not there
 bar       the same device goes on asking the old holder for its migrations and sends it the Owner's acts, so the bar,
           the questions and Done stay as the holder reports them (ST1, ST12). It asks on its own every
           HolderRetryInterval, and up to HolderRetryMaxInterval apart while no answer comes, sooner while a person
@@ -3982,10 +4001,14 @@ bar       the same device goes on asking the old holder for its migrations and s
 over      the holder says it for Migrate.MovedAnswerTime, 30 days, after its clients took the hosted store: it closes
           its store to the network's devices, stops listening as the network's store and listens on evs/store under
           the mark moved. There it answers an admitted Owner's device, judged by the log that went on, with the
-          whole move of that store alone; every other route, act and hint stream is refused. A device that the
-          holder refuses, as one of no Owner's, or that hears nothing from it for a HolderRetryInterval reads the end
-          from the hosted store: it is over once each repo of the log that this device reads stands there, and shown
-          Done as last listed, or once the log no longer has the old holder
+          whole move of that store alone; every other route, act and hint stream is refused. A refusal under that mark
+          says that the move is over as well. The 30 days run by the holder's clock, or by the log's newest entry where
+          that is later; a clock found ahead since the move's end has them run from the log's newest entry at that end.
+          A device that the holder refuses under the mark network, as one of no Owner's, or that hears nothing from it
+          for a HolderRetryInterval reads the end from the hosted store: it is over once each repo of the log that this
+          device reads stands there, and shown Done as last listed, or once the log no longer has the old holder. A repo
+          that the holder's last list left behind, or says no device ever placed, is not waited for. Where one never
+          comes that no list named so, the device stops asking a holder it has not heard for MovedAnswerTime
 ```
 
 **The hosted store's whole move down** (D-EVS-80; the narrowest readings of §7.9's downgrade row and the rows above):
@@ -4108,6 +4131,10 @@ give up   any device that may name a store indexer names one: the removal ends a
           The removal goes on under its own naming alone, whose nonce it keeps before the post, so a stop right after it
           takes no later naming of a person's for its own. A person who names a device drops what the same device still
           has waiting of an older naming. A removal nobody has started goes with any naming made since it was asked for
+          While the last step runs, the store's log refuses a naming, so its person is told at once instead of naming a
+          device whose store ends in the same moment. One whose first statement landed before gives the removal up,
+          though the keeper is the store indexer until its second lands. A naming the log refuses takes that second
+          statement along, which alone would leave the network no store
 left      each other device begins a new island, with a directory, a Genesis and an anchor of its own, never one it had
           before. What it had signed in the store left stands there. That store's holder answers it one read, the log
           up to its own leave (GET /network/config/projection), so a device that was away learns why it is refused:

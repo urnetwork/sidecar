@@ -120,6 +120,9 @@ type MemberHarnessConfigAuthority interface {
 	// removed or lost since, never compromised. For a record of what exists (cloud/<stack id>.json); the member's
 	// settings end with their writer (QD-1392).
 	FormerConfigWriter(sidecarId Id, memberId Id, authPosition uint64) bool
+	// Whether the authorization log shows the sidecar out of the network for good. False for one that is only away,
+	// suspended or parked, and for one the log doesn't name, which this copy of it may have yet to.
+	Removed(sidecarId Id) bool
 	// Whether the sidecar may write the member's config on the person's act: approval-capable (DESIGN §16.6).
 	ApprovalCapable(sidecarId Id) bool
 }
@@ -174,6 +177,16 @@ func (self *memberHarnessConfigStateAuthority) ConfigWriter(sidecarId Id, member
 // AclState.ConsentedForBeforeRemoval, which refuses an enclave's row too.
 func (self *memberHarnessConfigStateAuthority) FormerConfigWriter(sidecarId Id, memberId Id, authPosition uint64) bool {
 	return self.acl.ConsentedForBeforeRemoval(sidecarId, memberId, authPosition)
+}
+
+// Its row revoked, or its member gone.
+func (self *memberHarnessConfigStateAuthority) Removed(sidecarId Id) bool {
+	row := self.state.SidecarRow(sidecarId)
+	if row == nil {
+		return false
+	}
+	memberId, untagged := configRowMember(row)
+	return row.GetRevokedAt() != 0 || untagged && self.state.Member(memberId) == nil
 }
 
 // AclState.ApprovalCapable, refusing an enclave's row as well.

@@ -1079,7 +1079,12 @@ func (self *sidecarSessionLiveness) RunState(ctx context.Context, agentId Id, ru
 	if err != nil {
 		return "", err
 	}
-	cards, err := client.Cards(ctx, false)
+	return client.runState(ctx, agentId, runId)
+}
+
+// RunState of the member's agent agentId, its card's own error where it may be one that was not given.
+func (self *AgentsClient) runState(ctx context.Context, agentId Id, runId Id) (AgentState, error) {
+	cards, left, err := self.cardsLeaving(ctx, false)
 	if err != nil {
 		return "", err
 	}
@@ -1087,7 +1092,7 @@ func (self *sidecarSessionLiveness) RunState(ctx context.Context, agentId Id, ru
 		if card == nil || card.AgentCardRead == nil || card.Card == nil || card.Card.AgentId != agentId {
 			continue
 		}
-		status, err := client.Status(ctx, card.Card.Name)
+		status, err := self.Status(ctx, card.Card.Name)
 		if err != nil {
 			return "", err
 		}
@@ -1096,7 +1101,7 @@ func (self *sidecarSessionLiveness) RunState(ctx context.Context, agentId Id, ru
 		}
 		return status.State, nil
 	}
-	return "", nil
+	return "", left.unread()
 }
 
 // This Sidecar's continuer: its record's session reader, its Harness, and its agents' status. An error where the

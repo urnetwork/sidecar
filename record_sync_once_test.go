@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync"
 	"testing"
 )
 
@@ -23,8 +24,9 @@ func (self *testCountedStreams) Streams(ctx context.Context, repoId Id) ([]*Reco
 	return self.testInlineStreams.Streams(ctx, repoId)
 }
 
-// One check reads a log from the store once. It reads again a log no sync ended, and once the check is over.
-func TestRecordSyncOnce(t *testing.T) {
+// A pinned reader of a log of two entries, on streams that count their listings, unbound.
+func newTestCountedReader(t *testing.T) (*testRecordBodyWorld, *RecordReader, *SidecarRecord, *testCountedStreams) {
+	t.Helper()
 	world := newTestRecordBodyWorld()
 	logId := world.auth.logId
 	host, reader, _ := testPinSession(t, logId)
@@ -46,6 +48,13 @@ func TestRecordSyncOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return world, reader, record, streams
+}
+
+// One check reads a log from the store once. It reads again a log no sync ended, and once the check is over.
+func TestRecordSyncOnce(t *testing.T) {
+	world, reader, record, streams := newTestCountedReader(t)
+	logId := world.auth.logId
 	auth := RecordAuthView(world.auth)
 	record.Bind(streams, func() RecordAuthView { return auth })
 
@@ -124,4 +133,77 @@ type testImportLooks struct {
 func (self *testImportLooks) importState(ctx context.Context, entry Id) (*programImportState, error) {
 	self.looks[recordSyncOnceOf(ctx)]++
 	return self.importLiveFixture.importState(ctx, entry)
+}
+
+// Streams that hold each listing, once told to, until it is let go.
+type testHeldStreams struct {
+	*testCountedStreams
+	listing chan struct{}
+	letGo   chan struct{}
+}
+
+func (self *testHeldStreams) Streams(ctx context.Context, repoId Id) ([]*RecordStreamHead, error) {
+	if self.listing != nil {
+		self.listing <- struct{}{}
+		<-self.letGo
+	}
+	return self.testCountedStreams.Streams(ctx, repoId)
+}
+
+// A context that tells when a sync given it begins to wait for the one under way, which asks first whether it ended.
+type testSyncWaitContext struct {
+	context.Context
+	waits chan struct{}
+	once  sync.Once
+}
+
+func (self *testSyncWaitContext) Err() error {
+	self.once.Do(func() { self.waits <- struct{}{} })
+	return self.Context.Err()
+}
+
+// What many callers ask for while one sync reads the log is read by one more sync, which began after all of them asked:
+// a run of 500 helpers has each one's end list the person's threads, and read the vault for them one after another.
+func TestRecordSyncsAskedTogetherReadTheLogOnce(t *testing.T) {
+	const callerCount = 20
+	world, reader, record, counted := newTestCountedReader(t)
+	logId := world.auth.logId
+	streams := &testHeldStreams{testCountedStreams: counted, listing: make(chan struct{}), letGo: make(chan struct{})}
+	record.Bind(streams, func() RecordAuthView { return world.auth })
+	synced := make(chan error, callerCount+1)
+	go func() { synced <- reader.Sync(t.Context(), logId) }()
+	<-streams.listing
+
+	waits := make(chan struct{})
+	for range callerCount {
+		go func() { synced <- reader.Sync(&testSyncWaitContext{Context: t.Context(), waits: waits}, logId) }()
+	}
+	for range callerCount {
+		<-waits
+	}
+	// the sync under way began before they asked, so it answers for none of them
+	streams.letGo <- struct{}{}
+	<-streams.listing
+	streams.letGo <- struct{}{}
+	for range callerCount + 1 {
+		select {
+		case err := <-synced:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-streams.listing:
+			t.Fatal("a caller read the log again that a sync had read whole since it asked")
+		}
+	}
+	if counted.listed != 2 {
+		t.Fatalf("%d callers listed the log's streams %d times, want 2", callerCount+1, counted.listed)
+	}
+
+	// one that asks after a sync ended reads for itself
+	go func() { synced <- reader.Sync(t.Context(), logId) }()
+	<-streams.listing
+	streams.letGo <- struct{}{}
+	if err := <-synced; err != nil {
+		t.Fatal(err)
+	}
 }

@@ -404,7 +404,8 @@ func (self *verifiedStorageMigrateGkmKeys) checkMovedSourceForm(ctx context.Cont
 		return err
 	}
 	form, err := gkmParseGroupForm(state, repoId, signed)
-	if err != nil {
+	// an earlier merge's form whose signer has gone since is one this device took while it was judged too
+	if err != nil && !errors.Is(err, ErrGkmMovedFormUnvouched) {
 		return err
 	}
 	if form.auth == nil && form.previousGroupId == (Id{}) {

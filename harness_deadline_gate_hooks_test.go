@@ -635,7 +635,7 @@ func TestHarnessDeadlineReviewAfterLaterItem(t *testing.T) {
 	prompt := &harnessDeliveryReviewer{agent: agent, checkout: &harnessReviewCheckout{directory: harnessAttemptSource, tree: checkout.original}}
 	prompt.task.Task.Request = "Make the login tests pass"
 	agent.delivery.asked = prompt.task.Task.Request
-	before := prompt
+	agent.reviewer = prompt
 	for _, item := range []string{"Note the rule", "Tidy the handler"} {
 		if err := agent.openCheckout(ctx); err != nil {
 			t.Fatal(err)
@@ -643,9 +643,7 @@ func TestHarnessDeadlineReviewAfterLaterItem(t *testing.T) {
 		// what the turn loop does for the item
 		agent.delivery.laterActive = 1
 		agent.startAmplifier()
-		agent.reviewer = &harnessDeliveryReviewer{agent: agent}
-		agent.reviewer.task.Task.Request = item
-		agent.pinReviewCheckout(ctx, before)
+		agent.pinReviewCheckout(ctx)
 		if base := agent.reviewer.baseTree(); base == "" || base != checkout.parent {
 			t.Fatalf("the item is compared with %q, want its parent %s", base, checkout.parent)
 		}
@@ -657,7 +655,7 @@ func TestHarnessDeadlineReviewAfterLaterItem(t *testing.T) {
 		}
 		agent.amplifier.files["notes.md"] = true
 		input, err := agent.reviewer.input(ctx, "Done.", nil)
-		if err != nil || input.Task.Request != item || !strings.Contains(input.Evidence.Diff, "+# "+item) || strings.Contains(input.Evidence.Diff, "return 500") {
+		if err != nil || input.Task.Request != prompt.task.Task.Request || !strings.Contains(input.Evidence.Diff, "+# "+item) || strings.Contains(input.Evidence.Diff, "return 500") {
 			t.Fatalf("the item is judged on %+v, %v", input, err)
 		}
 		agent.closeCheckout(ctx)
@@ -672,7 +670,6 @@ func TestHarnessDeadlineReviewAfterLaterItem(t *testing.T) {
 		if input.Task.Request != prompt.task.Task.Request || !strings.Contains(input.Evidence.Diff, "-    return 500\n+    return 200\n") || strings.Contains(input.Evidence.Diff, "notes.md") {
 			t.Fatalf("after %q the delivery is judged on %+v", item, input)
 		}
-		before = agent.reviewer
 	}
 	// a review the person turned on since then has no reviewer before it, and starts from what the gate pinned
 	if err := agent.openCheckout(ctx); err != nil {
@@ -680,7 +677,7 @@ func TestHarnessDeadlineReviewAfterLaterItem(t *testing.T) {
 	}
 	agent.delivery.laterActive = 1
 	agent.reviewer = &harnessDeliveryReviewer{agent: agent}
-	agent.pinReviewCheckout(ctx, nil)
+	agent.pinReviewCheckout(ctx)
 	if base := agent.reviewer.baseTree(); base != checkout.parent {
 		t.Fatalf("the item is compared with %q, want its parent %s", base, checkout.parent)
 	}

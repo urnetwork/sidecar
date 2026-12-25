@@ -261,6 +261,9 @@ func (self *EnclaveAdmitter) Admit(ctx context.Context, args *EnclaveAdmitArgs) 
 		return self.proposeAdmission(ctx, args, place, admit)
 	}
 	if err := self.args.Sidecar.runAdmissionAct(ctx, args.Origin, args.Check, place.memberId, nil, bridge.SignedType_SIGNED_SIDECAR_ADMIT, admit, nil); err != nil {
+		if errors.Is(err, ErrSidecarActPending) {
+			return &EnclaveAdmission{}, err
+		}
 		return nil, err
 	}
 	return &EnclaveAdmission{}, nil

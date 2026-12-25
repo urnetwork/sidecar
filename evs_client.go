@@ -288,6 +288,8 @@ type EvsClient struct {
 	subscriber *evsSubscriber
 	// what a person's looks are answered from (evs_look.go), with its own lock
 	looks *evsLooks
+	// the signatures of statements this client found good (evs_verified_signatures.go)
+	signatures *evsVerifiedSignatures
 	// the prefix write rules' reader, nil until a composition enables it (EnablePrefixRules, evs_prefix.go)
 	prefixReads evsPrefixReader
 	// each ref whose creating push evs's gate refused, with that statement's pin and generation: no second statement
@@ -346,6 +348,7 @@ func NewEvsClient(args *EvsClientArgs) (*EvsClient, error) {
 			settings:           args.Settings,
 			clock:              clock,
 			fetches:            runtime.GOOS == "js",
+			offline:            browserOffline,
 		},
 		pins:           sharedEvsClientPinStore(args.Store, args.Settings),
 		hintedVersions: map[evsRefKey]uint64{},
@@ -371,6 +374,7 @@ func NewEvsClient(args *EvsClientArgs) (*EvsClient, error) {
 	self.verifier = newEvsVerifier(self)
 	self.subscriber = newEvsSubscriber(self)
 	self.looks = newEvsLooks(self)
+	self.signatures = newEvsVerifiedSignatures(self.settings.VerifiedSignatureCount)
 	return self, nil
 }
 

@@ -2,6 +2,7 @@ package evsservice
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"testing"
 	"time"
@@ -285,7 +286,34 @@ func TestGovernorCalibrationFollowsTheMeasuredBytes(t *testing.T) {
 	}
 }
 
-// A1 goes to the processes with P1 demand, evenly while none has any.
+// What P1 demand leaves of A1 goes evenly to all, so a process that was idle has room for a person's burst of forty
+// pushes of 43 KiB at most (§11.13) while others work, with the bucket empty too, where T is a fifth of the refill.
+func TestGovernorKeepsAnIdleProcessReady(t *testing.T) {
+	settings := DefaultWriteBudgetSettings()
+	const processCount = 8
+	for _, bucket := range []int64{0, settings.depthByteCount()} {
+		governor := newTestGovernor(settings, bucket, 0)
+		reports := []*WriteBudgetReport{testReport("gkm-idle")}
+		for i := 1; i < processCount; i += 1 {
+			busy := testReport(fmt.Sprintf("evs-%d", i))
+			busy.P1QueuedByteCount = 100 * 1024
+			reports = append(reports, busy)
+		}
+		allowance := stepAt(governor, governorTestStart().Add(settings.Interval), 0, reports...)
+		var total int64
+		for id, share := range allowance.Shares {
+			total += share.P1ByteCount
+			if share.P1ByteCount < 40*43*1024 {
+				t.Errorf("a bucket of %d: %s holds %d", bucket, id, share.P1ByteCount)
+			}
+		}
+		if allowance.P1ByteCount < total || total < allowance.P1ByteCount-processCount {
+			t.Errorf("a bucket of %d: shares of %d of A1 %d", bucket, total, allowance.P1ByteCount)
+		}
+	}
+}
+
+// A1 goes to the processes with P1 demand where that takes all of it, and evenly while none has any.
 func TestGovernorSplitsP1ByDemand(t *testing.T) {
 	settings := governorTestSettings()
 	governor := newTestGovernor(settings, 720000, 0)
