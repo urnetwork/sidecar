@@ -92,7 +92,14 @@ func (self *testBridgeMoveWorld) land(plan *AclSavePlan) {
 	if err := proto.Unmarshal(compiled, rows); err != nil {
 		self.t.Fatal(err)
 	}
-	self.net.source.settings[[sha256.Size]byte(testConfigHeadSha256(version+1))] = &protocol.ServiceSettings{AuthFeatures: uint32(self.features)}
+	// readers take the head's settings as it holds them, the team's roles among them, and what the test turned on
+	held, _, err := head.ServiceSettings()
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	settings := proto.Clone(held).(*protocol.ServiceSettings)
+	settings.AuthFeatures = uint32(self.features)
+	self.net.source.settings[[sha256.Size]byte(testConfigHeadSha256(version+1))] = settings
 	verdict, err := self.folds.pushThrough(self.net.makeBase(self.net.owner, rows, reached, version+1, folded.threshold))
 	if err != nil || !verdict.Accepted() {
 		self.t.Fatalf("the base: %v %v", verdict.Refusal, err)
