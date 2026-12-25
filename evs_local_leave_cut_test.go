@@ -372,8 +372,17 @@ func TestEvsQueueOfADeviceLeftAgainMakesItsReposAnew(t *testing.T) {
 	if err := evsCacheWriteJson(store, evsQueueLeftName, first); err != nil {
 		t.Fatal(err)
 	}
-	if second := note().Repos[0]; second.Made || second.GitDone || second.IslandRepoId == first.Repos[0].IslandRepoId {
+	second := note().Repos[0]
+	if second.Made || second.GitDone || second.IslandRepoId == first.Repos[0].IslandRepoId {
 		t.Errorf("the second island's repo is noted as %+v", second)
+	}
+	// a stop cuts its making off, once the island may hold it
+	cut := errors.New("cut off")
+	if taken, err := queue.takeLeft(t.Context(), [32]byte{3}, evsQueueTestNoneGone, func(context.Context, *evsQueueLeftRepo) error { return cut }); taken || !errors.Is(err, cut) {
+		t.Fatalf("the queue is taken %t, %v", taken, err)
+	}
+	if third := note().Repos[0]; third.Begun || third.IslandRepoId == second.IslandRepoId {
+		t.Errorf("the third island's repo is noted as %+v, the second's was %+v", third, second)
 	}
 }
 

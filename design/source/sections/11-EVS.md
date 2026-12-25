@@ -2001,11 +2001,12 @@ import      ur evs import <dir> [<ref>]: a repo admin's daemon fetches <dir>'s h
             its helpers, whose history evs keeps, so the pushes that name them stay replayable; one commit that
             changes more than 1,048,576 entries and a step that needs more than 16 sources are refused, naming
             the commit; a rerun resumes from each ref's tip and the import's record of its helpers, and forces no
-            push of somebody else's off a shared ref: past the source's tip it is done, short of it refused; ur evs
+            push made since off its target, shared or owned: past the source's tip it is done, short of it refused,
+            and --force is for the tip the target had as the import began; ur evs
             import --abandon deletes the helpers of an import that will not be finished; a large merge into a
             busy shared ref takes the seal lease (11.8); from v1 it
             first uploads, through the agent, each git-lfs object the imported tips require (R, below)
-            that <dir>'s own git-lfs store holds, and touches a stale one ur/lfs alone holds, so a prune
+            that <dir>'s own git-lfs store holds, wherever git-lfs keeps it for a linked worktree or by lfs.storage, and touches a stale one ur/lfs alone holds, so a prune
             running meanwhile keeps it and the tip check refuses only what neither store holds; where they require any and the network is outside the format2 gate (§19.11), whose store
             takes none, the import is refused before any evs write, saying why, unless the repo's versioning
             is locked (8.8), and a device that does not know the gate yet waits for it up to 1 min; an import
@@ -3518,7 +3519,8 @@ move      moving store to another indexer, or removing the store indexer, moves 
           makes one of, a tag, and a branch an import refuses, as one whose files need a git-lfs object that
           neither the device, the checkout its mount names included, nor its island holds, one whose branch on the
           island went another way or keeps files, or one whose history the device no longer holds whole: an object
-          that the branch itself reaches is gone or broken, whatever else git finds amiss. Any other
+          that the branch itself reaches is gone or broken, whatever else git finds amiss. A branch goes as its last push
+          left it by the queue's record, for a power failure can take git's own ref back. Any other
           failure of git, on a full disk or where a command was cut off, say, is no refusal: the branch is tried
            again until it comes, and only the file changes of its own repo wait behind it. A branch that the island
            went on from meanwhile has come. The fetch out of the mount goes on beside the store join, which waits for
@@ -3533,9 +3535,10 @@ move      moving store to another indexer, or removing the store indexer, moves 
           device back. Until then storage.status counts it (left, apart from queued, which on an island counts what is
           still on its way there), `ur storage left` lists it by kind,
           repo, name and time, and `ur storage left <dir>` writes it into a new folder, the files and messages as
-          they are, the branches as a git bundle, the entries as the record's export writes them: the person's own
+          they are, the branches that read whole as a git bundle, the entries as the record's export writes them: the person's own
           act, for text leaves the sealed store. What no longer reads stops nothing else: the folder's index names it
-          with why, and the command says how many there are. A merge of
+          with why, and the command says how many there are. A bundle has the pointer alone of a git-lfs file, so the
+          index names each such file too, with where its content is. A merge of
           other content into the store left that had not ended goes into the new island, and is asked about again
 ```
 
