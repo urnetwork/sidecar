@@ -6040,8 +6040,9 @@ round    the first RPC or stream per peer per hour, and at each start and each H
            among those own picks, the other picks staying random (D-SDK-27)
            a start's round that finds no one to pick, since the dispatcher attaches before the state that names
            the peers has loaded, runs again at once when that state names one, once a start
-           the hours count the time a device slept, which its timers leave out: a seal asks for a round where the
-           last began an hour ago or more, and where it is refused for want of a witness, HeadCheckTimeout apart
+           the hours count the time a device slept, which its timers leave out: a seal, and the host's check of
+           the clock after a sleep (§17.8), ask for a round where the last began an hour ago or more, and a seal
+           where it is refused for want of a witness, HeadCheckTimeout apart
 witness  refreshes witnessed_at only when, after reconciliation, the peer is admitted and neither revoked,
            parked nor suspended in my state, both hold the same auth pin, neither sends proven or
            unverified, no field forks and I hold no UNVERIFIED pin; a peer that stays behind, or is ahead

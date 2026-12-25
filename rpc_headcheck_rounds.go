@@ -24,9 +24,9 @@
 //     (HeadCheckEnv.AwaitCandidates): the transport attaches with the dispatcher, often before the state
 //     that names the peers has loaded, and the next round is an interval away. A start that picked
 //     someone, or an earlier round that did since, owes none.
-//   - At once when HeadStopState asks (RequestRound: the revoker's retries, and a seal's where the device
-//     slept past the next round or is stopped for want of a witness), but never closer than
-//     HeadCheckTimeout after the last round, so a burst of asks is one round.
+//   - At once when HeadStopState asks (RequestRound: the revoker's retries, a seal's or a clock check's
+//     where the device slept past the next round, and a seal's that is refused for want of a witness), but
+//     never closer than HeadCheckTimeout after the last round, so a burst of asks is one round.
 //
 // The random source is injected (HeadCheckEnv.Random), so a schedule is deterministic in a test. The run
 // loop takes the transport's ctx and waits on the dispatcher's clock.

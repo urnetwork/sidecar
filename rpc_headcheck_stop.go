@@ -130,8 +130,8 @@ type HeadStopStateEnv struct {
 	// Takes each head_alarm, on whatever goroutine raised it. It must not block, as
 	// SidecarEventFunction's rule says.
 	Alarm func(event SidecarEvent)
-	// Asks the transport for a HeadCheck round now: the revoker's retries, and a seal's where the rounds fell behind
-	// (SealAllowed). It must not block.
+	// Asks the transport for a HeadCheck round now: the revoker's retries, and where the rounds fell behind (SealAllowed,
+	// CheckClock). It must not block.
 	RequestRound func()
 }
 
@@ -274,9 +274,7 @@ func (self *HeadStopState) SealAllowed(groupId Id) error {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		stopErr := self.sealStopWithLock(groupId, shared, bound, now)
-		interval := self.env.Settings.HeadCheckInterval
-		behind := 0 < interval && !self.roundAt.IsZero() && interval <= headStopElapsed(self.roundAt, now)
-		return stopErr, behind || (stopErr != nil && stopErr.Cause == HeadStopUnwitnessed)
+		return stopErr, self.roundsBehindWithLock(now) || (stopErr != nil && stopErr.Cause == HeadStopUnwitnessed)
 	}()
 	if roundDue {
 		self.env.RequestRound()
@@ -285,6 +283,27 @@ func (self *HeadStopState) SealAllowed(groupId Id) error {
 		return stopErr
 	}
 	return nil
+}
+
+// Asks for the round the device slept past, as a host's check of the clock after a sleep does (core_clock_check.go), so it
+// runs before a seal is refused. Nothing where the last round began within the interval. Never blocks.
+func (self *HeadStopState) CheckClock() {
+	now := self.env.Clock.Now()
+	behind := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.roundsBehindWithLock(now)
+	}()
+	if behind {
+		self.env.RequestRound()
+	}
+}
+
+// Whether the last round began a HeadCheckInterval ago or more, the time the device slept counted. False before the first,
+// which the transport runs as it starts.
+func (self *HeadStopState) roundsBehindWithLock(now time.Time) bool {
+	interval := self.env.Settings.HeadCheckInterval
+	return 0 < interval && !self.roundAt.IsZero() && interval <= headStopElapsed(self.roundAt, now)
 }
 
 // What stops new content in the group at now, nil for nothing (SealAllowed).

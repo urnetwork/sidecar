@@ -1,7 +1,8 @@
 //go:build !ios_extension && !sidecar_http && !js
 
 // The rounds of a device that slept (§6.4, D-TRUST-10). The bound counts the time asleep and the rounds' timer does not, so
-// the first seal after a sleep asks for the round that finds a witness, and the first call to a peer starts an exchange.
+// the host's clock check and the first seal after a sleep ask for the round that finds a witness, and the first call to a
+// peer starts an exchange.
 
 package sidecar
 
@@ -76,6 +77,43 @@ func TestHeadStopSealAsksForTheRoundADeviceSleptPast(t *testing.T) {
 		t.Fatal("no witness")
 	}
 	seal("once witnessed", testHeadSharedGroup, "", false)
+}
+
+// A host's check of the clock after a sleep asks for the round the device slept past, once, before anything is sealed.
+func TestSidecarCheckClockAsksForTheRoundADeviceSleptPast(t *testing.T) {
+	fixture := newTestHeadStop(t)
+	settings := DefaultSidecarSettings()
+	settings.Log = NewNoopLogger()
+	running := newSidecarBase(&testSidecarHost{}, settings)
+	// no stop state is installed yet
+	running.CheckClock()
+	witness := newPageWitness(t.Context(), running, &pageWitnessSources{}, DefaultPageWitnessSettings())
+	defer witness.close()
+	witness.stop = fixture.stop
+	remove := running.InstallHeadCheckStatus(witness)
+	defer remove()
+	interval := fixture.stop.env.Settings.HeadCheckInterval
+	awake := time.Now()
+	check := func(what string, now time.Time, wantCount int) {
+		t.Helper()
+		fixture.quiesce()
+		func() {
+			fixture.clock.stateLock.Lock()
+			defer fixture.clock.stateLock.Unlock()
+			fixture.clock.now = now
+		}()
+		running.CheckClock()
+		if count := len(fixture.rounds); count != wantCount {
+			t.Fatalf("%s: %d rounds asked for, want %d", what, count, wantCount)
+		}
+	}
+	check("before the round a start runs itself", awake, 0)
+	fixture.stop.round()
+	check("a minute before the next round", testClockSlept(t, awake, time.Minute, interval-2*time.Minute), 0)
+	slept := testClockSlept(t, awake, time.Minute, interval-time.Minute)
+	check("an interval after the round, most of it slept", slept, 1)
+	fixture.stop.round()
+	check("once the round began", slept, 1)
 }
 
 // A laptop opened after three days asleep, its peer awake: the first seal is refused, and the next one passes, with the
