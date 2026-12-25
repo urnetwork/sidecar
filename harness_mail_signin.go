@@ -95,7 +95,8 @@ func mailSignInDomain(from string) string {
 // The sign-in class of a message, from its sender, subject and text, and the code its index entry found, "" for none
 // (see the file header's classify row): code where a code is found, else link where a sign-in link is. Every code found
 // is among its codes: the entry's, the subject's, the text's, the one subject and text show together ("your verification
-// code" over a text that opens "482913"), and the one a subject says the message brings.
+// code" over a text that opens "482913"), and the one a subject says the message brings. A snippet that ends inside that
+// one is code too, with no code to name.
 func MailSignInClassify(from string, subject string, text string, entryCode string) *MailSignIn {
 	signIn := &MailSignIn{Domain: mailSignInDomain(from)}
 	for _, code := range []string{entryCode, MailExtractOneTimeCode(subject, ""), MailExtractOneTimeCode("", text),
@@ -104,6 +105,9 @@ func MailSignInClassify(from string, subject string, text string, entryCode stri
 			signIn.Class = MailSignInCode
 			signIn.Codes = append(signIn.Codes, code)
 		}
+	}
+	if signIn.Class == MailSignInNone && mailSignInRules.mailCodeCut(subject, text) {
+		signIn.Class = MailSignInCode
 	}
 	asked := mailSignInRules.asks(subject)
 	for _, source := range []string{subject, text} {

@@ -37,6 +37,10 @@ func TestIndexMailMaskAcrossBoundaries(t *testing.T) {
 		{name: "body-repeats", subject: "548293", body: "548293. " + strings.Repeat("ordinary ", 120) + "Your code is 548293." + strings.Repeat(" goods", 150) + " 54.82.93. Lisbon", secrets: []string{"548", "293", "82.93"}},
 		{name: "case-repeats", subject: "a79k2q", body: "a79k2q " + strings.Repeat("ordinary ", 120) + "Your code is A79K2Q. Lisbon", secrets: []string{"a79k2q", "A79K2Q"}},
 		{name: "opening-repeat", subject: "Your verification code", body: "864072. " + strings.Repeat("ordinary ", 120) + "864072. Lisbon", secrets: []string{"864072"}},
+		// only the subject names the code, and its own last words refuse no number of the text
+		{name: "brought", subject: "Your Example sign-in code", body: strings.Repeat("ordinary ", 120) + "482 913. Lisbon" + strings.Repeat(" goods", 150) + " 482913", secrets: []string{"482", "913"}},
+		{name: "brought-cut", subject: "Security code", body: strings.Repeat(" ", 254) + "Q7KX29TZ Lisbon", secrets: []string{"Q7KX", "29TZ"}},
+		{name: "brought-order", subject: "The security code of your order", body: "482913. Lisbon", secrets: []string{"482913"}},
 		{name: "long-link", subject: "ordinary", body: "https://vendor.example/reset?token=" + strings.Repeat("pQ751", 500) + "zXta42 Lisbon", secrets: []string{"pQ751", "zXta42"}},
 		{name: "binary", subject: "ordinary", body: "\xff\xffYour code is 123456. Lisbon", secrets: []string{"123456"}},
 	} {
