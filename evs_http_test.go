@@ -469,3 +469,41 @@ func TestEvsPushReturnsAnEvsRefusalInALbBadGateway(t *testing.T) {
 		t.Errorf("%d posts, %d commits", len(posts), len(writer.world.commits))
 	}
 }
+
+// Whoever keeps something open by the endpoint, as the store's hints stream, hears of the next swap alone. A swap under way
+// as it reads never gives it the new endpoint with the channel that this same swap closes: it would close the stream that it
+// just opened to that store, and open another.
+func TestEvsEndpointIsNotToldOfTheSwapThatBroughtIt(t *testing.T) {
+	endpointOf := func(url string) StorageEndpoint {
+		return StorageEndpoint{Url: url, PeerAuthenticated: true, Transport: evsTestRoundTripFunc(func(*http.Request) (*http.Response, error) {
+			return nil, errors.New("nothing is asked")
+		})}
+	}
+	const before, after = "http://before.example", "http://after.example"
+	client := &evsHttp{}
+	for round := range 5000 {
+		client.setEndpoint(endpointOf(before))
+		next := endpointOf(after)
+		swapped := make(chan struct{})
+		go func() {
+			defer close(swapped)
+			client.setEndpoint(next)
+		}()
+		endpoint, moved := client.endpointUntilSwapped()
+		for endpoint.baseUrl != after {
+			endpoint, moved = client.endpointUntilSwapped()
+		}
+		<-swapped
+		select {
+		case <-moved:
+			t.Fatalf("round %d: told of the swap that brought the endpoint", round)
+		default:
+		}
+		client.setEndpoint(endpointOf(before))
+		select {
+		case <-moved:
+		default:
+			t.Fatalf("round %d: not told of the swap after it", round)
+		}
+	}
+}
