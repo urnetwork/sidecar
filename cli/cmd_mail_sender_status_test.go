@@ -56,6 +56,22 @@ func TestUrMailStatusPrintsTheSender(t *testing.T) {
 	}
 }
 
+// Where ur has no prover, ur mail status says in plain words that this version sends nothing outside the network, before
+// the day from which the network may, and so does ur mail's help; once a release pins the key set, neither does.
+func TestUrMailStatusSaysThatThisUrSendsNothingOutside(t *testing.T) {
+	status := &sidecar.MailClientStatus{Enabled: true, Sender: sidecar.MailClientSenderStatus{Problem: "synthetic reason of a developer", NoProver: true},
+		Standing: &sidecar.AbuseStatus{Standing: sidecar.AbuseStandingProbation, Verified: true}}
+	lines := formatUrMailStatus(urMailStatusReplyOf(status), "")
+	sender := slices.Index(lines, "sender:     not sending: "+urMailNoProver)
+	internet := slices.IndexFunc(lines, func(line string) bool { return strings.HasPrefix(line, "internet: ") })
+	if sender < 0 || internet < sender || strings.Contains(strings.Join(lines, "\n"), "synthetic reason") {
+		t.Errorf("the lines %q", lines)
+	}
+	if !strings.Contains(urMailExamplesText(false), urMailNoProver) || strings.Contains(urMailExamplesText(true), urMailNoProver) {
+		t.Error("the help doesn't follow the prover")
+	}
+}
+
 // The daemon's reply carries the sender's part as Status gave it, and a reply with none, a daemon's from before the
 // part, prints no sender line rather than a sender that does not run.
 func TestUrMailStatusReplyCarriesTheSender(t *testing.T) {
