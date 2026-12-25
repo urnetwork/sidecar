@@ -687,7 +687,10 @@ type jjNewestFirst struct {
 	times map[EvsGitOid]int64
 }
 
+// See heap.Interface.
 func (self *jjNewestFirst) Len() int { return len(self.oids) }
+
+// See heap.Interface.
 func (self *jjNewestFirst) Less(i int, j int) bool {
 	a, b := self.oids[i], self.oids[j]
 	if self.times[a] != self.times[b] {
@@ -695,10 +698,16 @@ func (self *jjNewestFirst) Less(i int, j int) bool {
 	}
 	return bytes.Compare(a[:], b[:]) < 0
 }
+
+// See heap.Interface.
 func (self *jjNewestFirst) Swap(i int, j int) {
 	self.oids[i], self.oids[j] = self.oids[j], self.oids[i]
 }
+
+// See heap.Interface.
 func (self *jjNewestFirst) Push(oid any) { self.oids = append(self.oids, oid.(EvsGitOid)) }
+
+// See heap.Interface.
 func (self *jjNewestFirst) Pop() any {
 	oid := self.oids[len(self.oids)-1]
 	self.oids = self.oids[:len(self.oids)-1]

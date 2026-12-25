@@ -73,6 +73,8 @@ message HeadCheckResult {
 // sidecar/protocol/config.proto
 // plan-SOCK-ksock-rotation #2's K_sock file, which the owner's answer gives with its numbers.
 message SocketKeyFile { bytes current_key = 1; bytes previous_key = 2; int64 rotated_at_ms = 3; }
+// Whether the members' Go apps join the network (CO-201; DESIGN-COMPUTE.md §58.6).
+enum GoAppsMode { GO_APPS_MODE_UNSPECIFIED = 0; GO_APPS_MODE_ON = 1; GO_APPS_MODE_OFF = 2; }
 // plan-TEAM-config-head-format #1's fold records, which the owner's answer gives with their numbers.
 message ConfigRecord { bytes id = 1; uint64 n = 2; int64 time_ms = 3; uint32 kind = 4; bytes body = 5; }
 message ConfigFold { uint64 after = 1; uint64 folded_through = 2; repeated ConfigRecord records = 3; }
@@ -143,6 +145,14 @@ message AuthKeyBundle {
 // DESIGN-COMPUTE.md §11.4's claim of tag:enclave-<id> by its first admission, which the design names without bytes, as
 // question enc-m14-01-enclave-tag-atoms' answer (QD-1531) keeps it in rows, numbered in the order written (ENC-M14-03).
 message TagClaimRow { bytes tag_id = 1; bytes member_id = 2; bool admins = 3; bytes sidecar_id = 4; uint64 at = 5; }
+// §7.5's rights of a Team's own role (owner decisions 1286, 1290, 1315), the statement and its row, whose fields the
+// design lists without numbers.
+message RoleRights {
+  StatementHeader header = 1; bytes role_id = 2; uint32 rights = 3; repeated bytes member_ids = 4; uint64 replaces_at = 5;
+}
+message RoleRightsRow {
+  bytes role_id = 1; uint32 rights = 2; repeated bytes member_ids = 3; uint64 at = 4; repeated bytes signers = 5;
+}
 // §5.5's identity binding, as plan-CORE-binding-wire #1 numbers it.
 message SidecarIdentityBinding {
   bytes network_id = 1; bytes sidecar_id = 2; bytes client_id = 3; int64 generation = 4;
@@ -495,6 +505,9 @@ message EvsSubscriptionRequest {
 }
 message EvsSubscription { bytes ref_id = 1; uint64 path_epoch = 2; EvsTokenPath prefix = 3; int64 expires_ms = 4; }
 message EvsSubscriptionsReply { repeated EvsSubscription subscriptions = 1; }
+// Which of a network's repos a store holds, while its storage moves (11.12's Migration).
+message EvsActiveReposRequest { repeated bytes repo_ids = 1; }
+message EvsActiveReposReply { repeated bytes repo_ids = 1; }
 message EvsPushReply { uint64 version = 1; EvsPlace place = 2; EvsDepositHead deposit_head = 3; }
 message EvsRefusalReply {
   bytes push_id = 1; EvsRefusalCode code = 2; bool recorded = 3; uint32 retry_after_ms = 4;
@@ -958,6 +971,8 @@ message MailBurner {
 enum MailBurnerState {
   MAIL_BURNER_STATE_UNSPECIFIED = 0; MAIL_BURNER_LIVE = 1; MAIL_BURNER_PAUSED = 2; MAIL_BURNER_BURNED = 3;
 }
+// §15.9's word that burned labels take no mail, signed by the device and posted to /mail/burned.
+message MailBurned { bytes network_id = 1; bytes sidecar_id = 2; repeated string labels = 3; bool taken_back = 4; }
 // §15.7's i/ list and attachments; auth_results as MAIL-FORMAT.md reads it; §15.5's labels and D-MAIL-8's signature;
 // §15.7's tls_basis list and rules; and the i/ row's container, which MAIL-FORMAT.md states.
 message IndexEntry {
@@ -967,6 +982,8 @@ message IndexEntry {
   uint32 spam_score = 14; string one_time_code = 15;
   // carried from another store by a merge, its labels the source's (11.12's mail row; QD-1552)
   bool merged = 16;
+  // the files a message names, and whom a sent copy went to, which finding a file by an email about it reads
+  repeated string file_names = 17; repeated fixed64 sent_to = 18;
 }
 message MailAttachment { string name = 1; string type = 2; uint64 size = 3; }
 message MailAuthResults {
@@ -1180,6 +1197,21 @@ var testFenceAdditions = []struct {
 	{message: "AclComputeRows", field: testFenceField{name: "direct_stopped", number: 9, typeName: "string", repeated: true}, question: "overrun-second-pass-provider-state"},
 	// a schedule's narrowing, written by the person's device with no approval, until dr29-fold writes RECORD.md's row
 	{message: "ProgramScheduleBody", field: testFenceField{name: "narrowed_scope_json", number: 16, typeName: "bytes"}, question: "prog-m13-12-narrowed-scope (QD-1790)"},
+	// a Team's own roles, and which features a base's rows turn on (§7.5, §7.9)
+	{message: "ProjectionHeader", field: testFenceField{name: "auth_features", number: 12, typeName: "uint32"}, question: "owner decision 1315"},
+	{message: "ProjectionRows", field: testFenceField{name: "role_rights", number: 12, typeName: "RoleRightsRow", repeated: true}, question: "owner decision 1286"},
+	// an Owner's recovery by their code alone, and how long a report keeps it from that
+	{message: "ProposalRow", field: testFenceField{name: "alone", number: 10, typeName: "bool"}, question: "owner decision 1392"},
+	{message: "RecoveryBindingRow", field: testFenceField{name: "kept_at", number: 5, typeName: "uint64"}, question: "owner decision 1381"},
+	{message: "RecoveryBindingRow", field: testFenceField{name: "time_ms", number: 6, typeName: "int64"}, question: "owner decision 1381"},
+	{message: "RecoveryBindingRow", field: testFenceField{name: "contested_at", number: 7, typeName: "uint64"}, question: "owner decision 1381"},
+	// Go apps on the network, and a Go app's own Delegation (DESIGN-COMPUTE.md §58.6)
+	{message: "ServiceSettings", field: testFenceField{name: "go_apps", number: 13, typeName: "GoAppsMode"}, question: "CO-201"},
+	{message: "ProjectionSettings", field: testFenceField{name: "go_apps", number: 4, typeName: "uint32"}, question: "CO-201"},
+	{message: "Delegation", field: testFenceField{name: "go_app", number: 8, typeName: "bytes"}, question: "CO-200"},
+	{message: "DelegationRow", field: testFenceField{name: "go_app", number: 17, typeName: "bytes"}, question: "CO-200"},
+	// the privacy tiers that a network's members may use (DESIGN-COMPUTE.md §59.5)
+	{message: "AclComputeRows", field: testFenceField{name: "tiers", number: 11, typeName: "string", repeated: true}, question: "DESIGN-COMPUTE.md §59.5"},
 }
 
 // Numbers an owner's answer reserves in a message the design fences, ahead of design-records' fold, each with the
@@ -1237,6 +1269,8 @@ type testFenceValueAddition struct {
 var testFenceValueAdditions = []testFenceValueAddition{
 	{enum: "ApprovalChannel", name: "APPROVAL_CHANNEL_STANDING", number: 5, question: "compute-plan-prog-standing-basis (QD-1520)"},
 	{enum: "MessageType", name: "ENCLAVE_MODEL_OPEN", number: 0x140A, question: "plan-m14-01-enclave-model-stream (QD-2023)"},
+	// Windows Hello makes no other kind on many computers
+	{enum: "KeyAlg", name: "KEY_ALG_WEBAUTHN_RS256", number: 6, question: "owner decision 1272"},
 }
 
 // One value an owner's answer takes out of an enum the design fences, its number reserved.

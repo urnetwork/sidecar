@@ -109,6 +109,7 @@ func (self *templateGit) head(ctx context.Context) (*templateGitTree, error) {
 	return self.headWithLock(ctx)
 }
 
+// The tree of the main branch's newest commit.
 func (self *templateGit) headWithLock(ctx context.Context) (*templateGitTree, error) {
 	tip, err := self.tipWithLock(ctx, string(EvsMainRefName))
 	if err != nil {
@@ -186,6 +187,8 @@ func (self *templateGit) texts(ctx context.Context, files map[string]templateGit
 	return self.textsWithLock(ctx, files, wanted)
 }
 
+// The text of each file that is wanted, by its path; of every file where wanted is nil. An error above the tree's
+// limit.
 func (self *templateGit) textsWithLock(ctx context.Context, files map[string]templateGitFile, wanted func(name string) bool) (map[string]string, error) {
 	names, oids := []string{}, []EvsGitOid{}
 	for _, name := range slices.Sorted(maps.Keys(files)) {

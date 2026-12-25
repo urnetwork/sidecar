@@ -11,6 +11,7 @@ func HostCredentialStores() []SidecarHostCredentialStore {
 	return nil
 }
 
+// No store on this system.
 func hostCredentialStoresAsking(bool) []SidecarHostCredentialStore {
 	return nil
 }

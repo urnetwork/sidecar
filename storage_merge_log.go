@@ -68,6 +68,7 @@ type storageMergeRows struct {
 	rows map[[sha256.Size]byte][]byte
 }
 
+// The rows by their hashes.
 func newStorageMergeRows(rows [][]byte) *storageMergeRows {
 	source := &storageMergeRows{rows: make(map[[sha256.Size]byte][]byte, len(rows))}
 	for _, row := range rows {

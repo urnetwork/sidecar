@@ -70,6 +70,7 @@ type fileMailMatch struct {
 	withheld bool
 }
 
+// The better match first.
 func (self *fileMailMatch) compare(other *fileMailMatch) int {
 	return cmp.Or(cmp.Compare(self.rank, other.rank), cmp.Compare(other.strength, self.strength), cmp.Compare(other.match.TimeMillis, self.match.TimeMillis))
 }
@@ -82,6 +83,7 @@ type fileMailName struct {
 	found    []*fileCandidate
 }
 
+// Whether the candidate has the path that the mail names. A bare name fits any.
 func (self *fileMailName) fits(candidate *fileCandidate) bool {
 	name := strings.TrimPrefix(self.name, "./")
 	switch {

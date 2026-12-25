@@ -291,6 +291,7 @@ func (self *daemonStorageJobs) migrateMove(ctx context.Context, call *DaemonCall
 	return reply, true, err
 }
 
+// Goes on with a move that has begun, or begins the one that the person was shown, once they have unlocked.
 func (self *daemonStorageJobs) moveOn(ctx context.Context, call *DaemonCall, moves *StorageMoves, migrationId Id) (*DaemonStorageMigrateReply, error) {
 	origin := daemonStorageOrigin(call)
 	migration, err := moves.Resume(migrationId, origin)

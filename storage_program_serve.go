@@ -53,6 +53,7 @@ type StorageProgramStore struct {
 	fileSys   map[string]StorageFs
 }
 
+// The storage's program, which serves nothing until it is run.
 func NewStorageProgramStore(args *StorageProgramStoreArgs) *StorageProgramStore {
 	self := &StorageProgramStore{args: args, side: newStorageProgramSide(args.Dial), fileSys: map[string]StorageFs{}}
 	self.log = newStorageProgramLogger(self.side)
@@ -92,6 +93,7 @@ func (self *StorageProgramStore) serveStream(conn net.Conn, open *storageProgram
 	_ = served.service.ServeStream(served.service.Context(), conn, open.Peer)
 }
 
+// Adds the calls that open, close and list stores.
 func (self *StorageProgramStore) addKeeperCalls() {
 	calls := self.side.calls
 	calls["open"] = storageProgramCallOf(func(ctx context.Context, args *storageProgramStoreArgs, tell *storageProgramTell) (any, error) {
@@ -213,6 +215,7 @@ func (self *StorageProgramStore) addKeeperCalls() {
 	})
 }
 
+// Adds the calls about one open store.
 func (self *StorageProgramStore) addStoreCalls() {
 	calls := self.side.calls
 	onStore := func(call func(ctx context.Context, service *StorageService, args *storageProgramStoreCall, tell *storageProgramTell) (any, error)) storageProgramCall {
@@ -428,12 +431,14 @@ type storageProgramHost struct {
 
 var _ StorageHeldHost = (*storageProgramHost)(nil)
 
+// Keeps what the page said last of the host.
 func (self *storageProgramHost) set(now *storageProgramHostNow) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.now = now
 }
 
+// What the page said last of the host.
 func (self *storageProgramHost) last() *storageProgramHostNow {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -538,6 +543,7 @@ type storageProgramFlusher struct {
 	w http.ResponseWriter
 }
 
+// Writes and sends it on at once.
 func (self storageProgramFlusher) Write(data []byte) (int, error) {
 	n, err := self.w.Write(data)
 	if err != nil {
@@ -553,6 +559,7 @@ type storageProgramLogger struct {
 
 var _ Logger = (*storageProgramLogger)(nil)
 
+// Sends each line to the page, on a goroutine of its own.
 func newStorageProgramLogger(side *storageProgramSide) *storageProgramLogger {
 	self := &storageProgramLogger{lines: make(chan *storageProgramLogLine, storageProgramLogMaxCount)}
 	go func() {
@@ -568,6 +575,7 @@ func newStorageProgramLogger(side *storageProgramSide) *storageProgramLogger {
 	return self
 }
 
+// Takes a line, or drops it where too many wait.
 func (self *storageProgramLogger) add(level string, text string) {
 	select {
 	case self.lines <- &storageProgramLogLine{Level: level, Text: text}:
@@ -575,18 +583,23 @@ func (self *storageProgramLogger) add(level string, text string) {
 	}
 }
 
+// See Logger.
 func (self *storageProgramLogger) Info(args ...any) { self.add("info", fmt.Sprint(args...)) }
 
+// See Logger.
 func (self *storageProgramLogger) Infof(format string, args ...any) {
 	self.add("info", fmt.Sprintf(format, args...))
 }
 
+// See Logger.
 func (self *storageProgramLogger) Warningf(format string, args ...any) {
 	self.add("warning", fmt.Sprintf(format, args...))
 }
 
+// See Logger.
 func (self *storageProgramLogger) Errorf(format string, args ...any) {
 	self.add("error", fmt.Sprintf(format, args...))
 }
 
+// See Logger. Nothing more is logged.
 func (self *storageProgramLogger) V(level int32) Verbose { return noopVerbose{} }

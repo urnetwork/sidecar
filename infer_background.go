@@ -323,6 +323,7 @@ func (self *Sidecar) InferForeground() error {
 	return nil
 }
 
+// Lets the Sidecar tell the engine when its app comes to the foreground.
 func init() {
 	sidecarInferForeground = (*Sidecar).inferForeground
 }

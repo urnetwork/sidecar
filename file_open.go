@@ -48,6 +48,7 @@ type FileCard struct {
 	Mail *FileFindMailMatch `json:"mail,omitempty"`
 }
 
+// Says on the card who changed the file last.
 func (self *FileCard) setChange(change fileChange) {
 	self.ChangedBy, self.Writer, self.WriterDevice = change.by, change.writer, change.device
 }

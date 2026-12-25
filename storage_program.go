@@ -94,6 +94,7 @@ type storageProgramError struct {
 	Fork *ConfigHostedForkError `json:"fork,omitempty"`
 }
 
+// The error as it crosses between the programs, nil for none.
 func newStorageProgramError(err error) *storageProgramError {
 	if err == nil {
 		return nil
@@ -135,10 +136,12 @@ type storageProgramFailure struct {
 	is   []error
 }
 
+// See error.
 func (self *storageProgramFailure) Error() string {
 	return self.text
 }
 
+// The refusal beneath, where one is.
 func (self *storageProgramFailure) Unwrap() []error {
 	return self.is
 }
@@ -152,6 +155,7 @@ type storageProgramTell struct {
 // One call that a side answers. It runs until it returns or its caller gives up, which ends ctx.
 type storageProgramCall func(ctx context.Context, body []byte, tell *storageProgramTell) (any, error)
 
+// A call that reads its arguments first.
 func storageProgramCallOf[A any](call func(ctx context.Context, args *A, tell *storageProgramTell) (any, error)) storageProgramCall {
 	return func(ctx context.Context, body []byte, tell *storageProgramTell) (any, error) {
 		args := new(A)
@@ -226,6 +230,7 @@ func (self *storageProgramSide) serveConn(conn net.Conn) {
 	}
 }
 
+// Reads the first message of a connection, refusing one that is too long.
 func readStorageProgramOpen(conn net.Conn) (*storageProgramOpen, error) {
 	var length [4]byte
 	if _, err := io.ReadFull(conn, length[:]); err != nil {
@@ -402,6 +407,7 @@ type storageProgramHeld[T any] struct {
 	values    map[Id]T
 }
 
+// Keeps value under id.
 func (self *storageProgramHeld[T]) set(id Id, value T) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -411,6 +417,7 @@ func (self *storageProgramHeld[T]) set(id Id, value T) {
 	self.values[id] = value
 }
 
+// Forgets what is kept under id.
 func (self *storageProgramHeld[T]) remove(id Id) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

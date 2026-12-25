@@ -189,6 +189,7 @@ func (self *Sidecar) PlanRoleChange(memberId Id, role bridge.MemberRole, address
 	return self.planRoleChange(memberId, role, map[Id]string{memberId: address})
 }
 
+// What the change of the member's role does, for the person to see before they say yes.
 func (self *Sidecar) planRoleChange(memberId Id, role bridge.MemberRole, addresses map[Id]string) (*SidecarRolePlan, error) {
 	state, err := self.memberRevokeState()
 	if err != nil {
@@ -273,6 +274,7 @@ func (self *Sidecar) SignRoleChange(ctx context.Context, memberId Id, role bridg
 	return self.signRoleChange(ctx, memberId, role, map[Id]string{memberId: address}, digest, origin, check)
 }
 
+// Signs the change that was shown, which digest names, after the person's own check.
 func (self *Sidecar) signRoleChange(ctx context.Context, memberId Id, role bridge.MemberRole, addresses map[Id]string, digest string, origin SidecarActOrigin,
 	check SidecarPresenceCheck) (*SidecarRoleResult, error) {
 	if origin != SidecarActConfirmed {

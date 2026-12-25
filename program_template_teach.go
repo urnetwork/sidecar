@@ -74,6 +74,7 @@ type templateTeachPlan struct {
 	settings ProgramSettings
 }
 
+// The plan for a library that fits its limits and has the hash that was approved.
 func newTemplateTeachPlan(args *templateTeachArgs, settings *ProgramSettings) (*templateTeachPlan, error) {
 	if settings == nil {
 		settings = DefaultProgramSettings()

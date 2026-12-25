@@ -50,6 +50,8 @@ var testCloudEnvironmentReaders = []string{
 	// to its own base URL and session key, reading no variable (DESIGN-COMPUTE §8.8, Q-GW-6; GW-M12-08)
 	"cli/cmd_gateway_run.go",
 	"cli/commands.go",
+	// a desktop app's own daemon, which reads APPIMAGE alone: the file the app was started from
+	"cli/in_app.go",
 	"cli/keychain_linux.go",
 	"cli/unit_linux.go",
 	// The Linux file editor uses only XDG_RUNTIME_DIR for its temporary directory.
@@ -63,10 +65,12 @@ var testCloudEnvironmentReaders = []string{
 	"identity_host_stores.go",
 	// the ur-engine helper's main, which reads what to confine itself to, three directories, and passes its whole
 	// environment on to its exec into the confined image (INFER-M11-05)
-	"infer_engine_litert.go",
-	"mcp/restore_point.go",
+	"infer_engine_helper_main.go",
 	// The Antigravity desktop passes only the fixed session names checked below.
 	"plan_google_process_unix.go",
+	// what git and the other programs of the computer's are started with: this process's environment less an AppImage's own
+	// names, read by nothing here
+	"program_environment.go",
 	"state_dir.go",
 }
 

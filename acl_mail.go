@@ -134,6 +134,8 @@ func (self *AclGateView) MayBurnMailAddress(networkId Id, sidecarId Id, now time
 	return state.mayBurnMailAddress(sidecarId, now)
 }
 
+// Whether the device may have a burned address's mail refused for good: a member's own that writes, and no enclave. See
+// MayBurnMailAddress.
 func (self *AclState) mayBurnMailAddress(sidecarId Id, now time.Time) AclDecision {
 	sidecar := self.sidecarState(sidecarId)
 	if sidecar == nil {

@@ -208,6 +208,24 @@ func (self *Id) UnmarshalJSON(src []byte) error {
 	return nil
 }
 
+// The dashed form, by which encoding/json writes a map's Id keys. As a value an Id is MarshalJSON's.
+func (self Id) MarshalText() ([]byte, error) {
+	return []byte(self.String()), nil
+}
+
+// Takes what UnmarshalJSON takes between its quotes, and refuses as it does.
+func (self *Id) UnmarshalText(src []byte) error {
+	if len(src) != 36 {
+		return &invalidIdError{message: fmt.Sprintf("invalid length for UUID: %v", len(src))}
+	}
+	id, err := ParseId(string(src))
+	if err != nil {
+		return errInvalidId
+	}
+	*self = id
+	return nil
+}
+
 // FNV-1's 64-bit hash of the 16 bytes, as server.Id's.
 func (self Id) Hash() uint64 {
 	h := fnv.New64()

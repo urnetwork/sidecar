@@ -38,6 +38,7 @@ type DaemonTeamRightsParams struct {
 	Digest string `json:"digest,omitempty"`
 }
 
+// The rights that the call names, or an error for a name that isn't one.
 func (self *DaemonTeamRightsParams) rights() (MemberRights, error) {
 	rights := MemberRights(0)
 	for _, name := range self.Rights {

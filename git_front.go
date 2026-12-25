@@ -25,6 +25,7 @@ const (
 		`"description":"jj's arguments after jj, as argv: [\"log\", \"-r\", \"@-\"]"}},"required":["args"],"additionalProperties":false}`
 )
 
+// Registers the jj tool beside git's.
 func init() {
 	RegisterHarnessTool(&HarnessToolSpec{
 		Name:     HarnessToolJj,

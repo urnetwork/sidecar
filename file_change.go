@@ -72,6 +72,7 @@ type fileWrites struct {
 	agents map[Id]string
 }
 
+// Knows of no write yet.
 func newFileWrites() *fileWrites {
 	return &fileWrites{files: map[fileIdentity][]*fileWrite{}, paths: map[fileWritePath][]*fileWrite{}, agents: map[Id]string{}}
 }
@@ -383,6 +384,7 @@ type fileTypedNames struct {
 	candidates []*fileCandidate
 }
 
+// The files and folders that a typed name may mean, read once for a while.
 func (self *Sidecar) fileTypedNames(ctx context.Context) (*fileTypedNames, error) {
 	identity := self.Identity()
 	if identity == nil {

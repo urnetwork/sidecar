@@ -800,6 +800,15 @@ func (self *harnessOpenActs) all() []*harnessOpenAct {
 	return harnessCopiedActs(self.acts)
 }
 
+// Says of which run and device the acts are that a record leaves. One that the run had taken over itself keeps its own.
+func (self *harnessOpenActs) setOrigin(runId Id, deviceId Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, act := range self.acts {
+		act.runId, act.deviceId = cmp.Or(act.runId, runId), cmp.Or(act.deviceId, deviceId)
+	}
+}
+
 // The acts as they stand now, for a reader without the lock: the run writes on in its own.
 func harnessCopiedActs(acts []*harnessOpenAct) []*harnessOpenAct {
 	copies := make([]*harnessOpenAct, 0, len(acts))
@@ -1297,15 +1306,15 @@ func (self *harnessActStep) end(ctx context.Context, outcome *SidecarOutcome) {
 func (self *harnessAgent) carryActs(ctx context.Context, acts []*harnessOpenAct) error {
 	step := &harnessActStep{run: self.run, agent: self}
 	for _, act := range acts {
+		if act.id == (Id{}) {
+			// a mark that doesn't read; the caller's act has the id too, by which it knows what was carried
+			act.id = NewId()
+		}
 		// a result of its call is another run's, and its approval too, which answers no retry here
 		carried := &harnessOpenAct{id: act.id, isChild: act.isChild, mayDoMore: act.mayDoMore, isStopped: act.isStopped, knownIds: act.knownIds,
 			isUnheard: act.isChild && !act.isHeard, isHeard: act.isHeard, isUnread: act.isUnread, isEnded: act.isEnded, childRunId: act.childRunId,
 			kind: act.kind, sha256: act.sha256, call: act.call, deviceId: act.deviceId, runId: act.runId, after: act.after, began: act.began,
 			evidence: act.evidence}
-		if carried.id == (Id{}) {
-			// a mark that doesn't read
-			carried.id = NewId()
-		}
 		if act.childRunId != (Id{}) {
 			// the child that did it is carried too, by name
 			self.run.openActs.add(carried)
@@ -1355,6 +1364,7 @@ func sessionOpenActs(view *SessionRunView, child *harnessOpenAct) (openActs *har
 	}
 	openActs = &harnessOpenActs{isMarked: slices.ContainsFunc(nodes, func(node *HarnessJournalNode) bool { return harnessIsActEntry(node.Entry) })}
 	left = child.leftBy(openActs, nodes)
+	openActs.setOrigin(view.RunId, writerId)
 	for _, act := range left {
 		// one that it had taken over itself keeps its own run and device
 		act.runId, act.deviceId = cmp.Or(act.runId, view.RunId), cmp.Or(act.deviceId, writerId)

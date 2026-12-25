@@ -114,7 +114,8 @@ func TestHarnessEndedPromptWasNotCutOff(t *testing.T) {
 		call := harnessTextCall("an answer")
 		switch end {
 		case "failed":
-			call = &harnessScriptedCall{refuse: newInferError(InferErrorEngineFailed, "it failed")}
+			// one that isn't tried again
+			call = &harnessScriptedCall{refuse: newInferError(InferErrorModelRefused, "it failed")}
 		case "stopped":
 			call.release = make(chan struct{})
 		}

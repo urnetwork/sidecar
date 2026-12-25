@@ -29,6 +29,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
+// Gives the storage's moves the mover of teams.
 func init() {
 	newStorageTeamMover = makeStorageTeamMover
 }
@@ -291,6 +292,7 @@ func storageUpgradeGone(err error) bool {
 		IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_SHREDDING) || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED)
 }
 
+// The bytes a second that an estimate counts with.
 func (self *storageTeamMover) byteRate() int64 {
 	if rate := self.sidecar.storageMigrateSettings().EstimateByteRate; 0 < rate {
 		return rate

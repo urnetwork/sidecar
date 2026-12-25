@@ -26,6 +26,7 @@ func (self *harnessOpenActs) show(approvalId Id, awayIds []Id) {
 	self.shownIds[approvalId] = awayIds
 }
 
+// Which devices that were away the request told the person of, and whether it told of any.
 func (self *harnessOpenActs) shownBy(approvalId Id) (awayIds []Id, ok bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

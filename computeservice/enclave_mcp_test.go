@@ -188,10 +188,18 @@ func (self *testMcpEnclaveScene) birthArgs(idempotencyKey string) *McpEnclaveCre
 // Moves the incarnation through its readiness to running, as the relay and the verifying device do.
 func (self *testMcpEnclaveScene) run(ref EnclaveIncarnation) {
 	self.t.Helper()
-	for _, state := range []protocol.EnclaveState{enclaveAttesting, enclaveProvisioned, enclaveJoining, enclaveRunning} {
+	for _, state := range []protocol.EnclaveState{enclaveAttesting, enclaveProvisioned, enclaveJoining} {
 		if _, err := self.orchestrator.Transition(self.t.Context(), ref, state); err != nil {
 			self.t.Fatalf("to %s: %v", state, err)
 		}
+	}
+	joining, err := self.orchestrator.Read(self.t.Context(), ref)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	caller, report := testEnclaveReadiness(joining)
+	if _, err := self.orchestrator.Ready(self.t.Context(), caller, report); err != nil {
+		self.t.Fatalf("to %s: %v", enclaveRunning, err)
 	}
 }
 
@@ -426,6 +434,9 @@ func TestMcpEnclavesEverCreatedCountOnce(t *testing.T) {
 	other := *scene.request
 	otherRef := EnclaveIncarnation{NetworkId: networkId, EnclaveId: sidecar.NewEnclaveId(), Incarnation: 1}
 	other.Spec = testEnclaveLaunchSpec(t, otherRef, other.SidecarId, other.Role, scene.orchestrator.settings.Enclave.Formats)
+	other.Authorization = &EnclaveAuthorization{ApprovalId: sidecar.NewId()}
+	testBindEnclaveApproval(t, &other, &protocol.EnclaveFields{EnclaveId: otherRef.EnclaveId.Bytes(), Incarnation: 1,
+		Provider: sidecar.EnclaveProviderCathedral, Shape: other.Shape.ShapeId, PricePerHour: uint64(other.PricePerHourNanoUsd)})
 	otherArgs := scene.launchArgs()
 	otherArgs.Launch = &other
 	if _, err := scene.broker.Create(t.Context(), otherArgs); !errors.Is(err, ErrMcpEnclaveExists) {

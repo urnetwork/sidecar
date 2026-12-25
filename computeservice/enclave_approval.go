@@ -13,6 +13,13 @@ import (
 // The old restart path without a new approval cannot opt into a new
 // month. A signed choice never falls back to a keeper or role default.
 func (self *EnclaveLaunchRequest) approvedMonth() (bool, error) {
+	if self.agentOnly {
+		// no action was signed, so none can be shown and no month was agreed to
+		if self.Authorization == nil || len(self.ApprovedAction) != 0 || self.ReserveMonth != nil {
+			return false, ErrEnclaveInvalid
+		}
+		return false, nil
+	}
 	if self.Authorization == nil {
 		if len(self.ApprovedAction) != 0 || self.ReserveMonth != nil && *self.ReserveMonth {
 			return false, ErrEnclaveInvalid

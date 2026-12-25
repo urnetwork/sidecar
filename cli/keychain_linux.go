@@ -189,25 +189,38 @@ func (self *dbusSecretService) closed() (bool, error) {
 	return false, nil
 }
 
+// The collection that name's item is written to: the one that has it, since a second item elsewhere could be read in its
+// place, else the default one, else the first open one. True where the person has to open or make one first: without any
+// it is closed as far as a daemon can tell, and the person's dialog makes the first.
+func (self *dbusSecretService) collectionFor(name string) (dbus.ObjectPath, bool, error) {
+	unlocked, locked, err := self.search(name)
+	if err != nil {
+		return "", false, err
+	}
+	if 0 < len(unlocked) {
+		item := string(unlocked[0])
+		return dbus.ObjectPath(item[:strings.LastIndexByte(item, '/')]), false, nil
+	}
+	if 0 < len(locked) {
+		return "", true, nil
+	}
+	paths, err := self.collectionPaths()
+	if err != nil {
+		return "", false, err
+	}
+	for _, path := range paths {
+		if isLocked, err := self.collectionLocked(path); err != nil || !isLocked {
+			return path, false, err
+		}
+	}
+	return "", true, nil
+}
+
 // Creates or replaces the item. See secretServiceCalls.
 func (self *dbusSecretService) put(name string, value []byte) (bool, error) {
-	path, err := self.defaultCollectionPath()
-	if err != nil {
-		return false, err
-	}
-	if path == "" {
-		paths, err := self.collectionPaths()
-		if err != nil {
-			return false, err
-		}
-		if 0 < len(paths) {
-			return false, errors.New("the secret service has no default collection")
-		}
-		// closed as far as a daemon can tell: the person's dialog makes the first one
-		return true, nil
-	}
-	if locked, err := self.collectionLocked(path); err != nil || locked {
-		return locked, err
+	path, isLocked, err := self.collectionFor(name)
+	if err != nil || isLocked {
+		return isLocked, err
 	}
 	session, err := self.openSession()
 	if err != nil {

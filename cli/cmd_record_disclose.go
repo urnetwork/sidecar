@@ -247,7 +247,7 @@ func urRecordDiscloseMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	}
 }
 
-// An error that ends ur with a code of its own.
+// An error that ends ur with a code of its own. With no err there is nothing left to say, and ur prints nothing.
 type urExitError struct {
 	code int
 	err  error
@@ -255,6 +255,9 @@ type urExitError struct {
 
 // The error's own text.
 func (self *urExitError) Error() string {
+	if self.err == nil {
+		return fmt.Sprintf("exit %d", self.code)
+	}
 	return self.err.Error()
 }
 

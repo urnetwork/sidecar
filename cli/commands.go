@@ -489,6 +489,9 @@ func (self *urCli) runCommand(ctx context.Context, command *urCommand, args []st
 
 // Reports a command's error after its view has returned and released its terminal.
 func (self *urCli) commandExit(name string, err error) int {
+	if silent, ok := err.(*urExitError); ok && silent.err == nil {
+		return silent.code
+	}
 	if err != nil {
 		// a credential never reaches an error's text: errors carry codes, and RedactAuthKey covers a key
 		reason := sidecar.RedactAuthKey(err.Error())

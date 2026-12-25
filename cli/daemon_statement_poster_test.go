@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/urnetwork/connect"
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -34,6 +35,12 @@ func newTestUrPosterDevice(t *testing.T) (device *testUrGitDevice, world *testUr
 		json.NewEncoder(w).Encode(zone)
 	}))
 	t.Cleanup(func() { engines.Api().ServeService("dns", nil) })
+	// a burner is counted against the plan's limits
+	limits := map[string]int64{"mail_burners_active": 500, "mail_burner_creates_per_day": 50}
+	world.net.Fakes().Quota.SetLimits(connect.Id(zone.NetworkId), &sidecar.QuotaLimits{Tier: "pro", Limits: limits})
+	// the network's bridge brings the gate, at which what goes out waits for a yes
+	world.bridges.follow(pairs[0].writer, pairs[0].writer.ConfigFollower())
+	world.awaitFollowBuilt(world.networks[0])
 	device = newTestUrGitDevice(t, world, pairs[0].writer, urEvsRepoMethods, urMailMethods, urIdMethods, urBurnerMethods)
 	device.awaitVault()
 	// right after a start ur says that mail has nothing to work on yet, and refuses to turn it on whoever asks

@@ -337,6 +337,7 @@ func (self *InferEngineProcess) Check() {
 	self.checkWithLock()
 }
 
+// Starts one more check of whether a local model runs here.
 func (self *InferEngineProcess) checkWithLock() {
 	if self.closed {
 		return

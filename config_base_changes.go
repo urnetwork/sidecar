@@ -103,6 +103,7 @@ var configHeadParts = []*configHeadPart{
 	},
 }
 
+// The part's first path, by which it is named.
 func (self *configHeadPart) name() string {
 	return self.paths[0]
 }

@@ -95,6 +95,7 @@ type SidecarHostCredentialStoreError struct {
 	Stores []SidecarHostCredentialStore
 }
 
+// See error.
 func (self *SidecarHostCredentialStoreError) Error() string {
 	advice := make([]string, 0, len(self.Stores))
 	for _, store := range self.Stores {
@@ -103,6 +104,7 @@ func (self *SidecarHostCredentialStoreError) Error() string {
 	return strings.Join(advice, " ") + " Then try again."
 }
 
+// The refusal beneath, where one is.
 func (self *SidecarHostCredentialStoreError) Unwrap() error { return ErrSidecarHostCredentialStore }
 
 // What §5.6's paths enroll with. Enroll erases it, whatever the outcome. Printing one shows none of it.

@@ -36,7 +36,7 @@ func newTestPricesRun(t *testing.T) *testPricesRun {
 	engy := testCatalogRead(ComputeProviderIdEngy, 1_000_000_000, testCatalogProviderModel("engy-one", sidecar.ComputeLabelNone, 100_000_000, 200_000_000, 10_000_000))
 	saygm := testCatalogRead(ComputeProviderIdSaygm, 1_000_000_000, testCatalogProviderModel("saygm-one", sidecar.ComputeLabelNone, 300_000_000, 400_000_000, 30_000_000))
 	return &testPricesRun{
-		t: t, clock: sidecartest.NewFakeClock(sidecartest.DefaultClockStart()), db: &recordingComputeDb{}, store: &fakeComputeCatalogStore{},
+		t: t, clock: sidecartest.NewFakeClock(sidecartest.DefaultClockStart()), db: &recordingComputeDb{empty: true}, store: &fakeComputeCatalogStore{},
 		policy:   &sidecar.ComputePolicy{},
 		catalogs: map[ComputeProviderId]*ComputeProviderCatalog{ComputeProviderIdEngy: engy.Catalog, ComputeProviderIdSaygm: saygm.Catalog},
 	}

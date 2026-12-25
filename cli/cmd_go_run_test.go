@@ -346,10 +346,10 @@ func TestUrGoRunStopsWithItsCommand(t *testing.T) {
 		<-released
 		return nil, errors.New("closed")
 	}
-	if code := cli.main(ctx, []string{"ur", "go", "run", folder}); code == urExitOk {
+	if code := cli.main(ctx, []string{"ur", "go", "run", folder}); code != 130 {
 		t.Errorf("exit %d", code)
 	}
-	if calls := apps.callsOf("goapps.stop"); !slices.Equal(calls, []string{"goapps.stop here"}) || !strings.Contains(stderr.String(), "notes is stopped\n") {
+	if calls := apps.callsOf("goapps.stop"); !slices.Equal(calls, []string{"goapps.stop here"}) || !strings.HasSuffix(stderr.String(), "notes is stopped\n") {
 		t.Errorf("calls %q, told %q", calls, stderr)
 	}
 }

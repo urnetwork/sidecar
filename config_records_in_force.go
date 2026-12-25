@@ -52,6 +52,7 @@ type ConfigLeftOutRecord struct {
 	MemberId *Id `json:"member_id,omitempty"`
 }
 
+// What is told of a record that a version leaves out: its name, that version and who signed it.
 func newConfigLeftOutRecord(state *ConfigState, record string, version uint64, signed *bridge.Signed) *ConfigLeftOutRecord {
 	left := &ConfigLeftOutRecord{Record: record, ConfigVersion: version}
 	if signerId, err := configBaseSigner(signed); err == nil {
