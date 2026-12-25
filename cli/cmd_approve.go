@@ -208,6 +208,8 @@ type urApprovalItem struct {
 	// when a recovery's 72 hours are over, unix milliseconds: a recovery_window's, and an admission's that a recovery key
 	// began
 	ActivatesAfterMs int64 `json:"activates_after_ms,omitempty"`
+	// a recovery_window's: denying here doesn't stop it, it then takes the admins' signatures
+	DenyAsksSignature bool `json:"deny_asks_signature,omitempty"`
 	// an admission's, its alarm's and a recovery_window's: what the request says of the device, which an app shows as the request's own words
 	// beside the safety number (sidecar.SidecarAdmissionClaims): its own name, and whose device it is said to be
 	ClaimedDeviceName  string `json:"claimed_device_name,omitempty"`
@@ -344,6 +346,8 @@ func urApproveMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 						StopBy:           item.StopBy,
 						Alone:            item.Alone,
 						ActivatesAfterMs: activatesAfterMs,
+
+						DenyAsksSignature: item.DenyAsksSignature,
 
 						ClaimedDeviceName:  claims[item.ApprovalId].DeviceName,
 						ClaimedMemberEmail: claims[item.ApprovalId].MemberEmail,
@@ -836,7 +840,7 @@ func urApprovalRecoveryLines(item *urApprovalItem) []string {
 	lines := []string{}
 	switch {
 	case item.ClaimedMemberMine:
-		lines = append(lines, "Somebody used your recovery code. If it wasn't you, stop it.")
+		lines = append(lines, "Somebody used your recovery code. If it wasn't you, it has to be stopped before the device gets in.")
 	case item.ClaimedMemberEmail != "":
 		lines = append(lines, "Somebody used the recovery code of "+sidecar.ApprovalPrintable(item.ClaimedMemberEmail)+". Ask this person in another way whether it's them.")
 	default:
@@ -851,7 +855,11 @@ func urApprovalRecoveryLines(item *urApprovalItem) []string {
 	default:
 		line += ", unless an Owner or an admin stops it."
 	}
-	return append(lines, line)
+	lines = append(lines, line)
+	if item.DenyAsksSignature {
+		lines = append(lines, "This device came in with the same code, so denying doesn't stop it: an admin then has to sign before the device gets in.")
+	}
+	return lines
 }
 
 // What this device may answer an item, and for an admission that needs several admins how many have signed.

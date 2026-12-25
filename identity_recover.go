@@ -516,7 +516,7 @@ func (self *Sidecar) recoveryResult(record *sidecarRecoveryRecord, authority Sid
 			result.Alone = true
 			result.Waiting = "the admission waits out the recovery window, in which an Owner or another device of yours may veto it. Nobody else has to sign it"
 		case rule.StopBy == SidecarStopByOwner:
-			result.Waiting = "the admission waits out the recovery window, in which an Owner or another device of yours may veto it, and for another admin's cosign: a later recovery with the same code came after it"
+			result.Waiting = "the admission waits out the recovery window, in which an Owner or another device of yours may veto it, and for an admin's cosign: a later recovery used the same code, or it was contested. Ask an admin to sign it: ur approve"
 		}
 	}
 	return result
