@@ -12,7 +12,8 @@
 //	         for a program that stopped in the middle of one. The program keeps it as text and may have made it up, so one
 //	         that the pinned log doesn't hold is answered as a rescan, and never raises an alarm
 //	rescan   which files changed can't be said: a push in parts, one whose record is gone, a removed file whose name nobody
-//	         told, a deleted ref, or a log too far on. The caller lists the folder again
+//	         told, a removed folder that was listed only after that, a deleted ref, or a log too far on. The caller lists
+//	         the folder again
 //	passed   a push that moves the path epoch, the search index's files, and what this device ignores by the repo's
 //	         prefix rules
 //
@@ -487,7 +488,7 @@ func (self *evsFolderFollower) changesOf(ctx context.Context, head *EvsVerifiedH
 			continue
 		}
 		if _, wasFolder := self.tree.folderNames[change.path]; wasFolder {
-			files, all := self.tree.take(change.path)
+			files, all := self.tree.take(change.path, statement.Version)
 			if !all {
 				return nil, signerId, false, nil
 			}
@@ -505,7 +506,7 @@ func (self *evsFolderFollower) changesOf(ctx context.Context, head *EvsVerifiedH
 		if change.change.WritesEntry() {
 			continue
 		}
-		files, all := self.tree.remove(change.path, change.above)
+		files, all := self.tree.remove(change.path, change.above, statement.Version)
 		if !all {
 			return nil, signerId, false, nil
 		}
@@ -595,7 +596,7 @@ func (self *evsFolderFollower) load(ctx context.Context, folder string) (map[str
 		}
 		names[name] = row.kind == protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY
 	}
-	self.tree.folderNames[folder] = names
+	self.tree.folderNames[folder], self.tree.folderVersions[folder] = names, listing.headVersion
 	return names, nil
 }
 
@@ -611,6 +612,8 @@ func evsFolderJoin(folder string, name string) string {
 type evsFolderTree struct {
 	// a listed folder's names, by its path below the followed one, and whether each is a folder
 	folderNames map[string]map[string]bool
+	// the version of the ref that a folder was listed at, none for one whose creation was read in the log
+	folderVersions map[string]uint64
 	// the same by their tokens in epoch, for the folders that were asked for
 	epoch       uint64
 	folderKnown map[string]map[EvsToken]string
@@ -618,7 +621,7 @@ type evsFolderTree struct {
 
 // A tree of which nothing is known yet.
 func newEvsFolderTree() *evsFolderTree {
-	return &evsFolderTree{folderNames: map[string]map[string]bool{}, folderKnown: map[string]map[EvsToken]string{}}
+	return &evsFolderTree{folderNames: map[string]map[string]bool{}, folderVersions: map[string]uint64{}, folderKnown: map[string]map[EvsToken]string{}}
 }
 
 // Has the names' tokens be those of epoch.
@@ -670,6 +673,7 @@ func (self *evsFolderTree) forget(folder string) {
 	for held := range self.folderNames {
 		if within(held) {
 			delete(self.folderNames, held)
+			delete(self.folderVersions, held)
 		}
 	}
 	for held := range self.folderKnown {
@@ -679,11 +683,11 @@ func (self *evsFolderTree) forget(folder string) {
 	}
 }
 
-// Takes a removed path out and answers the files that went with it: the file itself, or each one under a folder. all is
-// the followed folder itself.
-func (self *evsFolderTree) remove(path string, all bool) ([]string, bool) {
+// Takes a path that the push at version removed out and answers the files that went with it: the file itself, or each one
+// under a folder. all is the followed folder itself.
+func (self *evsFolderTree) remove(path string, all bool, version uint64) ([]string, bool) {
 	if all {
-		files, known := self.take("")
+		files, known := self.take("", version)
 		self.empty("")
 		return files, known
 	}
@@ -699,15 +703,16 @@ func (self *evsFolderTree) remove(path string, all bool) ([]string, bool) {
 	if !isFolder {
 		return []string{path}, true
 	}
-	return self.take(path)
+	return self.take(path, version)
 }
 
-// Takes a folder and what is under it out and answers its files, false where a folder under it was never listed.
-func (self *evsFolderTree) take(folder string) ([]string, bool) {
+// Takes a folder and what is under it, which the push at version removed, out and answers its files. False where a folder
+// under it was never listed, or no sooner than that push: such a listing is of one that was made anew.
+func (self *evsFolderTree) take(folder string, version uint64) ([]string, bool) {
 	files, folders := []string{}, []string{folder}
 	for i := 0; i < len(folders); i += 1 {
 		names, ok := self.folderNames[folders[i]]
-		if !ok {
+		if !ok || version <= self.folderVersions[folders[i]] {
 			return nil, false
 		}
 		for name, isFolder := range names {

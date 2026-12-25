@@ -501,6 +501,8 @@ func (self *urTeamNames) proposalLines(proposal *sidecar.TeamAccessProposal, add
 		line := "A recovery key began it, so it also waits for the time in which an Owner or another device of that person's can stop it"
 		if proposal.Alone {
 			line += ". Nobody else has to sign it"
+		} else if proposal.Counted < proposal.Needed {
+			line += ". The code alone doesn't let the device in: an admin or another Owner has to sign it too"
 		}
 		lines = append(lines, line)
 	case proposal.Window:
