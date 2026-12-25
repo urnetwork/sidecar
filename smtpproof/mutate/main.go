@@ -492,8 +492,8 @@ func (self *measurement) noticers(mutant *mutant) map[string]int {
 	return self.noticed[place]
 }
 
-// The order of a run that may be ended early: every refusal, limit and update of state at the edge, then one
-// of each kind in each function of the circuits, then the circuits' rest, then what is left.
+// The order of a run that may be ended early: every refusal, limit and update of state at the edge, then the proof
+// system, then one of each kind in each function of the circuits, then the circuits' rest, then what is left.
 func inOrder(mutants []*mutant) {
 	seen := map[string]bool{}
 	ranks := map[int]int{}
@@ -505,9 +505,9 @@ func inOrder(mutants []*mutant) {
 			rank = 6
 		case mutant.Group == "edge":
 			rank = 0
-		case mutant.Group == "TLS parsing":
+		case mutant.Group == "TLS parsing" || mutant.Group == "proof system":
 			rank = 1
-		case mutant.Group == "circuit":
+		case mutant.Group == "circuit" || mutant.Group == "part circuits" || mutant.Group == "F2 gadgets":
 			first := mutant.File + " " + mutant.Function + " " + mutant.Kind
 			rank = 3
 			if !seen[first] {
