@@ -18,7 +18,8 @@
 //     its result naming no grant and no expiry, and a publish to another audience than the standing grant gives is
 //     refused, filing nothing;
 //   - a raw link's standing rule, which names its key's pin, passes the publish of a daemon started again after the
-//     certificate's end, on the same key and the same file;
+//     certificate's end, on the same key and the same file, and so it does after its listener ended, after the rule was
+//     gone for a while and after an unpublish; a raw link's key that no grant names any more gives way;
 //   - a publish whose fields differ from those a stopped daemon published the name with, a raw link's key that was lost
 //     among them, revokes that publish's grant once its own stands, so the front holds one grant again, and leaves the
 //     grants of other names alone.
@@ -88,6 +89,21 @@ type tlsPublishGateServe struct {
 	settings  *SocketListenSettings
 	engineHad bool
 	err       error
+}
+
+// The publish's listener, which says once it closed, as the front on it does.
+type tlsPublishGateEndpoint struct {
+	*SocketListener
+}
+
+// Whether the listener closed.
+func (self *tlsPublishGateEndpoint) isClosed() bool {
+	select {
+	case <-self.closed:
+		return true
+	default:
+		return false
+	}
 }
 
 // What a publish runs on at the real gate (the file header).
@@ -164,7 +180,7 @@ func (self *tlsPublishGateBackend) serve(ctx context.Context, target *TlsFrontTa
 	if err != nil {
 		return nil, err
 	}
-	return listener, nil
+	return &tlsPublishGateEndpoint{SocketListener: listener}, nil
 }
 
 func (self *tlsPublishGateBackend) revokeGrant(ctx context.Context, grantId []byte, origin SidecarActOrigin) error {
@@ -173,6 +189,10 @@ func (self *tlsPublishGateBackend) revokeGrant(ctx context.Context, grantId []by
 
 func (self *tlsPublishGateBackend) supersededGrants(action *protocol.CanonicalAction, now time.Time) [][]byte {
 	return self.world.engine.State().tlsPublishSupersededGrants(self.world.hostId, action, now.UnixMilli())
+}
+
+func (self *tlsPublishGateBackend) linkKeyGrants(name string, spkiSha256 []byte, now time.Time) [][]byte {
+	return self.world.engine.State().tlsPublishLinkKeyGrants(self.world.hostId, name, spkiSha256, now.UnixMilli())
 }
 
 // A re-file's precondition and cutover at the world's engine, as sidecarTlsPublishBackend reads its filer's.
@@ -250,6 +270,32 @@ func (self *testListenGateWorld) publishStanding(host string, audience protocol.
 		})
 	})
 	self.install()
+}
+
+// A document rule letting members publish host on 443 as a raw link to the client key pin names, a standing name,
+// installed. Answers what takes the rule out of the document again.
+func (self *testListenGateWorld) publishStandingRawLink(host string, pin []byte) (withdraw func()) {
+	self.t.Helper()
+	ruleId := testConfigId("publish gate standing raw link " + host).Bytes()
+	self.net.withAclRows(func(rows *protocol.AclRows) {
+		rows.Rules = append(rows.Rules, &protocol.AclRule{
+			RuleId:         ruleId,
+			SrcAtoms:       [][]byte{AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_MEMBER).Bytes()},
+			Targets:        []*protocol.AclTarget{{PublicName: host}, {PublicName: "tls/443/" + host}},
+			Actions:        []uint32{uint32(protocol.AclAction_ACL_ACTION_PUBLISH), uint32(protocol.AclAction_ACL_ACTION_LISTEN)},
+			Audience:       protocol.AclAudience_ACL_AUDIENCE_LINK,
+			AppMode:        protocol.AclAppMode_ACL_APP_MODE_RAW,
+			LinkSpkiSha256: pin,
+		})
+	})
+	self.install()
+	return func() {
+		self.t.Helper()
+		self.net.withAclRows(func(rows *protocol.AclRows) {
+			rows.Rules = slices.DeleteFunc(rows.Rules, func(rule *protocol.AclRule) bool { return bytes.Equal(rule.GetRuleId(), ruleId) })
+		})
+		self.install()
+	}
 }
 
 // The member's approval of request from its consented laptop, one use, as a caller holding it hands it in.
@@ -464,7 +510,8 @@ func TestTlsPublishStandingRawLinkKeepsItsKeyPastTheCertificate(t *testing.T) {
 	}
 	path := tlsPublishClientCertificateFile(backend.directory, plan)
 	noGrant := func(spkiSha256 []byte) bool { return false }
-	pin, err := tlsPublishClientCertificate(path, "db.synthetic.example", world.clock.Now(), time.Minute, noGrant)
+	taken := func(spkiSha256 []byte) error { return nil }
+	pin, err := tlsPublishClientCertificate(path, "db.synthetic.example", world.clock.Now(), time.Minute, false, noGrant, taken)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -472,18 +519,7 @@ func TestTlsPublishStandingRawLinkKeepsItsKeyPastTheCertificate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	world.net.withAclRows(func(rows *protocol.AclRows) {
-		rows.Rules = append(rows.Rules, &protocol.AclRule{
-			RuleId:         testConfigId("publish gate standing raw link").Bytes(),
-			SrcAtoms:       [][]byte{AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_MEMBER).Bytes()},
-			Targets:        []*protocol.AclTarget{{PublicName: "db"}, {PublicName: "tls/443/db"}},
-			Actions:        []uint32{uint32(protocol.AclAction_ACL_ACTION_PUBLISH), uint32(protocol.AclAction_ACL_ACTION_LISTEN)},
-			Audience:       protocol.AclAudience_ACL_AUDIENCE_LINK,
-			AppMode:        protocol.AclAppMode_ACL_APP_MODE_RAW,
-			LinkSpkiSha256: pin,
-		})
-	})
-	world.install()
+	world.publishStandingRawLink("db", pin)
 
 	world.advance(2 * time.Minute)
 	result, err := publisher.publish(t.Context(), settings)
@@ -501,8 +537,139 @@ func TestTlsPublishStandingRawLinkKeepsItsKeyPastTheCertificate(t *testing.T) {
 		t.Errorf("the front's grant is %+v", grant)
 	}
 	// with no grant on it the ended pair gives way to a new one
-	if next, err := tlsPublishClientCertificate(path, "db.synthetic.example", world.clock.Now(), time.Minute, noGrant); err != nil || bytes.Equal(next, pin) {
+	if next, err := tlsPublishClientCertificate(path, "db.synthetic.example", world.clock.Now(), time.Minute, false, noGrant, taken); err != nil || bytes.Equal(next, pin) {
 		t.Errorf("an ended pair no grant pins was kept: %v", err)
+	}
+}
+
+// A standing rule takes the one key it names, so that key outlives each end of the publish: its listener's, the rule's
+// own while it is out of the document, where the publish is refused with nothing asked, and an unpublish. The name is
+// published again each time on the file its guests hold.
+func TestTlsPublishStandingRawLinkKeepsItsKeyPastItsPublish(t *testing.T) {
+	world, publisher, backend, _, target := newTlsPublishGateTest(t)
+	settings := &TlsPublishSettings{Host: "db", Target: target, Tcp: true, Alpn: []string{"postgresql"}, Audience: TlsPublishAudienceLink}
+	plan, err := newTlsPublishPlan(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := tlsPublishClientCertificateFile(backend.directory, plan)
+	guestsFile, pin, err := newTlsPublishClientCertificate("db.synthetic.example", world.clock.Now(), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, guestsFile, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	withdraw := world.publishStandingRawLink("db", pin)
+	published := func(when string) {
+		t.Helper()
+		result, err := publisher.publish(t.Context(), settings)
+		if err != nil {
+			t.Fatalf("the publish %s: %v", when, err)
+		}
+		if file, err := os.ReadFile(path); err != nil || result.ClientCertificateFile != path || !bytes.Equal(file, guestsFile) {
+			t.Fatalf("the guests' file changed at the publish %s: %v", when, err)
+		}
+	}
+	ended := func() {
+		t.Helper()
+		if err := publisher.publishes["tls/443/db"].endpoint.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	published("at first")
+	ended()
+	published("after its listener ended")
+
+	withdraw()
+	ended()
+	for range 2 {
+		if _, err := publisher.publish(t.Context(), settings); !errors.Is(err, ErrAclRequestNoMatch) {
+			t.Fatalf("the publish with its rule withdrawn: %v", err)
+		}
+	}
+	withdraw = world.publishStandingRawLink("db", pin)
+	published("with its rule back")
+
+	if err := publisher.unpublish(t.Context(), "db", 443, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	published("after an unpublish")
+
+	// a daemon started again past the certificate's end, while the rule is out of the document
+	publisher.close()
+	publisher = newTlsPublisher(backend, nil)
+	world.advance(2 * time.Hour)
+	withdraw()
+	if _, err := publisher.publish(t.Context(), settings); !errors.Is(err, ErrAclRequestNoMatch) {
+		t.Fatalf("a new daemon's publish with its rule withdrawn: %v", err)
+	}
+	world.publishStandingRawLink("db", pin)
+	published("of a new daemon with its rule back")
+	if world.approvals.filedCount() != 0 || world.api.postCount() != 0 {
+		t.Errorf("the standing publishes filed %d requests and posted %d statements", world.approvals.filedCount(), world.api.postCount())
+	}
+}
+
+// An approved raw link's key goes on while its grant does, whatever became of the listener, and ends with the publish
+// unless a standing rule has come to name it since. A publish of the name that is no raw link takes the key away with
+// the grant it replaces.
+func TestTlsPublishApprovedRawLinkKeyEndsWithItsLastGrant(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		// a document rule names the key once the publish is approved
+		standing bool
+		// the name is published over http in the raw link's place, not unpublished
+		replaced bool
+	}{
+		{name: "unpublished"},
+		{name: "unpublished under a standing rule", standing: true},
+		{name: "replaced", replaced: true},
+	} {
+		world, publisher, _, _, target := newTlsPublishGateTest(t)
+		world.publishRequests("db")
+		approved := func(settings *TlsPublishSettings) *TlsPublishResult {
+			settings.Target = target
+			_, err := publisher.publish(t.Context(), settings)
+			world.approve(world.pendingRequest(err))
+			result, err := publisher.publish(t.Context(), settings)
+			if err != nil || len(result.GrantId) == 0 {
+				t.Fatalf("%s: the approved publish: %+v, %v", c.name, result, err)
+			}
+			return result
+		}
+		settings := &TlsPublishSettings{Host: "db", Tcp: true, Alpn: []string{"postgresql"}, Audience: TlsPublishAudienceLink}
+		first := approved(settings)
+		guestsFile, err := os.ReadFile(first.ClientCertificateFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pin, _ := tlsPublishClientCertificatePin(guestsFile)
+		// the listener ends before the grant: published again with nothing asked, on the same key
+		if err := publisher.publishes[first.Name].endpoint.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := publisher.publish(t.Context(), settings); err != nil || world.approvals.filedCount() != 1 {
+			t.Fatalf("%s: published again: %v, %d requests filed", c.name, err, world.approvals.filedCount())
+		}
+		if file, err := os.ReadFile(first.ClientCertificateFile); err != nil || !bytes.Equal(file, guestsFile) {
+			t.Errorf("%s: the guests' file changed under its own grant: %v", c.name, err)
+		}
+		if c.standing {
+			world.publishStandingRawLink("db", pin)
+		}
+
+		if c.replaced {
+			if err := publisher.publishes[first.Name].endpoint.Close(); err != nil {
+				t.Fatal(err)
+			}
+			approved(&TlsPublishSettings{Host: "db"})
+		} else if err := publisher.unpublish(t.Context(), "db", 443, SidecarActConfirmed); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if _, err := os.Stat(first.ClientCertificateFile); (err == nil) != c.standing {
+			t.Errorf("%s: the client-certificate file stands %t", c.name, err == nil)
+		}
 	}
 }
 

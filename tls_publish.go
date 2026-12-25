@@ -42,15 +42,17 @@
 // A raw link writes the one secret a publish makes: a client key and its certificate, in one file of mode 0600, whose
 // SPKI pin the request carries. The file's path goes to the caller, its bytes to nobody (I-7). The file is written
 // before the request is filed, so the call made again after the approval pins the same key, and it is removed when
-// the publish ends. One a stopped daemon left is used again while its certificate runs, and past that while a grant
-// pinned to its key still covers the publish, since the front asks a guest for the key and never for the certificate's
-// dates.
+// the publish is ended. One a stopped daemon left is used again while its certificate runs. Past that, once the
+// publish's listener ended, and at its unpublish, it stays while another grant in force names its key: a standing rule
+// takes no other, and the front asks a guest for the key and never for the certificate's dates. It gives way to a new
+// key only once a requests rule takes the publish under that one, so a rule edited away for a while costs no key.
 //
 // A scoped host uses its verified owner's certificate set. Safe for concurrent use.
 
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -219,6 +221,9 @@ type tlsPublishBackend interface {
 	// This sidecar's own requested grants for the name a publish action asks that give its front other fields, at the
 	// newest state this device's engine holds (AclState.tlsPublishSupersededGrants).
 	supersededGrants(action *protocol.CanonicalAction, now time.Time) [][]byte
+	// The grants in force that give this sidecar's raw link publish of name to the client key spkiSha256 names, at the
+	// newest state this device's engine holds (AclState.tlsPublishLinkKeyGrants).
+	linkKeyGrants(name string, spkiSha256 []byte, now time.Time) [][]byte
 	// A re-file's precondition at the newest state this device's engine holds (AclState.tlsPublishRefilePredecessor):
 	// the expiry and the visitors-pay mode of grantId, this sidecar's exact live grant for name, or why it is none
 	// (tls_publish_refile.go).
@@ -532,54 +537,36 @@ func tlsPublishClientCertificateFile(directory string, plan *tlsPublishPlan) str
 // A raw link's client key and certificate at path: read back while the file holds a whole pair whose certificate has not
 // ended, so the call made again after an approval pins the same key; else made and written, mode 0600. A file a crash
 // cut short holds no key a guest could use, and one past its certificate's end, left by a daemon that stopped with its
-// publish, holds a key an earlier publish's guests were given: each gives way to a new key, and an endpoint whose file
-// is damaged is never refused for good. A whole pair stays past its certificate's end while pinStands says a grant
-// pinned to it covers the publish: a standing rule that names the pin takes no other key, and a second grant under a
-// new one would close the name to everyone beside the first. Answers the key's SPKI pin.
-func tlsPublishClientCertificate(path string, serverName string, now time.Time, lifetime time.Duration, pinStands func(spkiSha256 []byte) bool) ([]byte, error) {
-	encoded, err := os.ReadFile(path)
-	switch {
-	case err == nil:
-		if spkiSha256, end := tlsPublishClientCertificatePin(encoded); spkiSha256 != nil && (now.Before(end) || pinStands(spkiSha256)) {
-			return spkiSha256, nil
+// publish, or whose publish is over, its listener ended, holds a key an earlier publish's guests were given: each gives
+// way to a new key, and an endpoint whose file is damaged is never refused for good. A whole pair stays all the same
+// while pinStands says a grant in force names it: a standing rule that names the pin takes no other key, and a second
+// grant under a new one would close the name to everyone beside the first. It stays too where pinTaken answers that no
+// publish is asked under the new key, whose error is the answer. Answers the key's SPKI pin.
+func tlsPublishClientCertificate(path string, serverName string, now time.Time, lifetime time.Duration, over bool,
+	pinStands func(spkiSha256 []byte) bool, pinTaken func(spkiSha256 []byte) error) ([]byte, error) {
+	earlier, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("%w: the client-certificate file does not read back", ErrTlsPublishUnavailable)
+	}
+	stands := err == nil
+	earlierSpkiSha256, end := tlsPublishClientCertificatePin(earlier)
+	if earlierSpkiSha256 != nil && (!over && now.Before(end) || pinStands(earlierSpkiSha256)) {
+		return earlierSpkiSha256, nil
+	}
+	encoded, spkiSha256, err := newTlsPublishClientCertificate(serverName, now, lifetime)
+	if err != nil {
+		return nil, err
+	}
+	if earlierSpkiSha256 != nil {
+		if err := pinTaken(spkiSha256); err != nil {
+			return nil, err
 		}
+	}
+	if stands {
 		if err := os.Remove(path); err != nil {
 			return nil, fmt.Errorf("%w: the ended client-certificate file cannot be replaced", ErrTlsPublishUnavailable)
 		}
-	case !errors.Is(err, os.ErrNotExist):
-		return nil, fmt.Errorf("%w: the client-certificate file does not read back", ErrTlsPublishUnavailable)
 	}
-	key, err := ecdsa.GenerateKey(elliptic.P384(), cryptorand.Reader)
-	if err != nil {
-		return nil, err
-	}
-	keyDer, err := x509.MarshalPKCS8PrivateKey(key)
-	if err != nil {
-		return nil, err
-	}
-	testHookSecret("tls_link_client_key", keyDer)
-	serial, err := cryptorand.Int(cryptorand.Reader, new(big.Int).Lsh(big.NewInt(1), 126))
-	if err != nil {
-		return nil, err
-	}
-	template := &x509.Certificate{
-		SerialNumber: serial,
-		Subject:      pkix.Name{CommonName: "link " + serverName},
-		NotBefore:    now.Add(-time.Minute),
-		NotAfter:     now.Add(lifetime),
-		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
-	}
-	certificateDer, err := x509.CreateCertificate(cryptorand.Reader, template, template, &key.PublicKey, key)
-	if err != nil {
-		return nil, err
-	}
-	certificate, err := x509.ParseCertificate(certificateDer)
-	if err != nil {
-		return nil, err
-	}
-	encoded = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certificateDer})
-	encoded = append(encoded, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDer})...)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("%w: the client-certificate file cannot be written", ErrTlsPublishUnavailable)
 	}
@@ -592,8 +579,45 @@ func tlsPublishClientCertificate(path string, serverName string, now time.Time, 
 		os.Remove(path)
 		return nil, fmt.Errorf("%w: the client-certificate file cannot be written", ErrTlsPublishUnavailable)
 	}
-	spkiSha256 := sha256.Sum256(certificate.RawSubjectPublicKeyInfo)
-	return spkiSha256[:], nil
+	return spkiSha256, nil
+}
+
+// A new client key and its certificate for a raw link's guests, which runs for lifetime, as the file holds them, and the
+// key's SPKI pin.
+func newTlsPublishClientCertificate(serverName string, now time.Time, lifetime time.Duration) (encoded []byte, spkiSha256 []byte, err error) {
+	key, err := ecdsa.GenerateKey(elliptic.P384(), cryptorand.Reader)
+	if err != nil {
+		return nil, nil, err
+	}
+	keyDer, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return nil, nil, err
+	}
+	testHookSecret("tls_link_client_key", keyDer)
+	serial, err := cryptorand.Int(cryptorand.Reader, new(big.Int).Lsh(big.NewInt(1), 126))
+	if err != nil {
+		return nil, nil, err
+	}
+	template := &x509.Certificate{
+		SerialNumber: serial,
+		Subject:      pkix.Name{CommonName: "link " + serverName},
+		NotBefore:    now.Add(-time.Minute),
+		NotAfter:     now.Add(lifetime),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	}
+	certificateDer, err := x509.CreateCertificate(cryptorand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		return nil, nil, err
+	}
+	certificate, err := x509.ParseCertificate(certificateDer)
+	if err != nil {
+		return nil, nil, err
+	}
+	encoded = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certificateDer})
+	encoded = append(encoded, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDer})...)
+	pin := sha256.Sum256(certificate.RawSubjectPublicKeyInfo)
+	return encoded, pin[:], nil
 }
 
 // The SPKI pin of the client certificate encoded holds with its key, and the certificate's end, or nil when it holds no
@@ -611,11 +635,30 @@ func tlsPublishClientCertificatePin(encoded []byte) (spkiSha256 []byte, end time
 	return pin[:], certificate.NotAfter
 }
 
+// Removes the client-certificate file of an ended raw link publish, unless a grant in force names its key that is none of
+// ended, the publish's own, which end with it: a standing rule takes no other key, so the next publish under it goes on
+// with this one, and so does every guest who was given the file.
+func (self *tlsPublisher) dropLinkKey(result *TlsPublishResult, ended [][]byte, now time.Time) {
+	if result.ClientCertificateFile == "" {
+		return
+	}
+	if encoded, err := os.ReadFile(result.ClientCertificateFile); err == nil {
+		spkiSha256, _ := tlsPublishClientCertificatePin(encoded)
+		stands := func(grantId []byte) bool {
+			return !slices.ContainsFunc(ended, func(endedId []byte) bool { return bytes.Equal(endedId, grantId) })
+		}
+		if spkiSha256 != nil && slices.ContainsFunc(self.backend.linkKeyGrants(result.Name, spkiSha256, now), stands) {
+			return
+		}
+	}
+	os.Remove(result.ClientCertificateFile)
+}
+
 // Holds name for a publish on its way; false when the name is published or another publish of it is running. One that
-// is over (isOver) gives the name up with its client-certificate file; its grant, where the listener ended before it
-// did, runs out by itself.
-func (self *tlsPublisher) reserve(name string) bool {
-	over, reserved := func() (*tlsPublish, bool) {
+// is over (isOver) gives the name up and is answered, its client-certificate file still there: publish says whether its
+// key goes on. Its grant, where the listener ended before it did, runs out by itself.
+func (self *tlsPublisher) reserve(name string) (over *tlsPublish, reserved bool) {
+	over, reserved = func() (*tlsPublish, bool) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		publish, ok := self.publishes[name]
@@ -626,12 +669,9 @@ func (self *tlsPublisher) reserve(name string) bool {
 		return publish, true
 	}()
 	if over != nil {
-		if over.result.ClientCertificateFile != "" {
-			os.Remove(over.result.ClientCertificateFile)
-		}
 		self.kept.Forget(over.key)
 	}
-	return reserved
+	return over, reserved
 }
 
 // Ends a reservation, with the publish that came of it or with none.
@@ -673,11 +713,16 @@ func (self *tlsPublisher) publish(ctx context.Context, settings *TlsPublishSetti
 	if err != nil {
 		return nil, err
 	}
-	if !self.reserve(plan.name) {
+	over, reserved := self.reserve(plan.name)
+	if !reserved {
 		return nil, ErrTlsPublishPublished
 	}
 	var publish *tlsPublish
 	defer func() {
+		if publish == nil {
+			// the ended publish whose key this one did not come to settle, which the next call reads again
+			publish = over
+		}
 		self.settle(plan.name, publish)
 	}()
 	now := self.backend.now()
@@ -725,15 +770,23 @@ func (self *tlsPublisher) publish(ctx context.Context, settings *TlsPublishSetti
 		if lifetime <= 0 {
 			lifetime = self.settings.PublishLinkCertificateLifetime
 		}
-		base.LinkSpkiSha256, err = tlsPublishClientCertificate(clientCertificateFile, serverNames[0], now, lifetime, func(spkiSha256 []byte) bool {
-			// as the gate asks it, which passes a publish that a grant in force covers with no new approval
+		pinStands := func(spkiSha256 []byte) bool {
+			return 0 < len(self.backend.linkKeyGrants(plan.name, spkiSha256, now))
+		}
+		pinTaken := func(spkiSha256 []byte) error {
+			// what the gate would be asked with it; no standing grant names a key just made
 			base.LinkSpkiSha256 = spkiSha256
-			pinned, err := aclStandingGrantAction(base, request)
-			return err == nil && self.backend.standingGrant(pinned, now)
-		})
+			_, err := self.backend.grantAction(ctx, base, request, now)
+			return err
+		}
+		base.LinkSpkiSha256, err = tlsPublishClientCertificate(clientCertificateFile, serverNames[0], now, lifetime, over != nil, pinStands, pinTaken)
 		if err != nil {
 			return nil, err
 		}
+	}
+	if clientCertificateFile != "" || over != nil && over.result.ClientCertificateFile == "" {
+		// its key, if any, is this publish's now or gave way, and a call made again keeps what this one files
+		over = nil
 	}
 	// the port and the ALPN ids ride the request, so the approval is of this target and these protocols
 	detail := &SidecarActionDetail{LocalPort: uint32(plan.localAddress.Port()), Alpn: slices.Clone(plan.alpn)}
@@ -759,10 +812,16 @@ func (self *tlsPublisher) publish(ctx context.Context, settings *TlsPublishSetti
 	}
 	// an earlier publish's grant with other fields would close the name to everyone while it runs, and only its subject,
 	// an approver or an admin can end it; no person confirmed ending it, and a subject's own needs none (§8.8)
-	for _, grantId := range self.backend.supersededGrants(stored.Action, now) {
+	supersededGrantIds := self.backend.supersededGrants(stored.Action, now)
+	for _, grantId := range supersededGrantIds {
 		if err := self.backend.revokeGrant(ctx, grantId, SidecarActUnconfirmed); err != nil {
 			return nil, fmt.Errorf("%w: an earlier publish's grant for the name has not ended yet: ask again: %w", ErrTlsPublishUnavailable, err)
 		}
+	}
+	if over != nil {
+		// a raw link's that this publish, which is none, takes the name from
+		self.dropLinkKey(over.result, supersededGrantIds, now)
+		over = nil
 	}
 	result := &TlsPublishResult{
 		Name:                  plan.name,
@@ -906,7 +965,8 @@ func tlsPublishOutcomeError(outcome *SidecarOutcome) error {
 }
 
 // Ends the publish of host on port: the listener and its front at once, then the grant its approval activated, and a
-// raw link's client-certificate file. ErrTlsPublishAbsent when this device publishes no such name.
+// raw link's client-certificate file, which stays while another grant names its key (dropLinkKey).
+// ErrTlsPublishAbsent when this device publishes no such name.
 func (self *tlsPublisher) unpublish(ctx context.Context, host string, port int, origin SidecarActOrigin) error {
 	if port == 0 {
 		port = 443
@@ -928,9 +988,7 @@ func (self *tlsPublisher) unpublish(ctx context.Context, host string, port int, 
 		return ErrTlsPublishAbsent
 	}
 	closeErr := publish.endpoint.Close()
-	if publish.result.ClientCertificateFile != "" {
-		os.Remove(publish.result.ClientCertificateFile)
-	}
+	self.dropLinkKey(publish.result, [][]byte{publish.result.GrantId}, self.backend.now())
 	// the publish asked again after its end asks afresh, whatever the engine holds of the revocation yet
 	self.kept.Forget(publish.key)
 	if len(publish.result.GrantId) == 0 {
@@ -1105,6 +1163,18 @@ func (self *sidecarTlsPublishBackend) supersededGrants(action *protocol.Canonica
 		return nil
 	}
 	return state.tlsPublishSupersededGrants(sidecarId, action, now.UnixMilli())
+}
+
+// See tlsPublishBackend, on the grant filer's engine. None with no filer, no state or before enrollment.
+func (self *sidecarTlsPublishBackend) linkKeyGrants(name string, spkiSha256 []byte, now time.Time) [][]byte {
+	if self.args == nil || self.args.Grants == nil || self.args.Grants.engine == nil {
+		return nil
+	}
+	_, sidecarId, err := self.identity()
+	if err != nil {
+		return nil
+	}
+	return self.args.Grants.engine.State().tlsPublishLinkKeyGrants(sidecarId, name, spkiSha256, now.UnixMilli())
 }
 
 // See tlsPublishBackend, on the grant filer's engine. Refused with no filer, no state or before enrollment.

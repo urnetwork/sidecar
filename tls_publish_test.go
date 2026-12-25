@@ -230,6 +230,11 @@ func (self *tlsPublishTestBackend) supersededGrants(action *protocol.CanonicalAc
 	return nil
 }
 
+// No engine here holds a grant that names a raw link's key.
+func (self *tlsPublishTestBackend) linkKeyGrants(name string, spkiSha256 []byte, now time.Time) [][]byte {
+	return nil
+}
+
 // No engine here holds a re-file's predecessor.
 func (self *tlsPublishTestBackend) refilePredecessor(name string, grantId []byte, now time.Time) (int64, protocol.AclVisitorPays, error) {
 	return 0, 0, ErrTlsRefileRefused
