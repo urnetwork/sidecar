@@ -9,6 +9,7 @@ package sidecar_test
 import (
 	"context"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -97,7 +98,8 @@ func (self *testRecordWorld) dismiss(device *testRecordDevice) {
 
 // A device erases the old words, and goes away before the search index had room for its part, so before it wrote the
 // erasure's entry. Another of its person's devices ends that part 25 hours on. The redaction still waits for a phone
-// that slept through the erasure and holds the old words.
+// that slept through the erasure and holds the old words, and until the index is written again the person reads what it
+// waits for.
 func TestRedactionWaitsForAHolderThatSleptThroughAnErasure(t *testing.T) {
 	world, index, devices, taps := testShareIndexed(t)
 	laptop, desktop := devices[0], devices[1]
@@ -129,6 +131,9 @@ func TestRedactionWaitsForAHolderThatSleptThroughAnErasure(t *testing.T) {
 		t.Fatalf("the laptop made %d ERASEs and asked the index for %v", len(taps[0].erases), index.Calls())
 	}
 	desktop.attempt(2)
+	if said, want := desktop.progress().Text(), laptop.sidecarId.String()[:8]+" (the search index still lists it, which can take a day)"; desktop.progress().Done || !strings.Contains(said, want) {
+		t.Fatalf("while the index waits for the laptop the person reads %q, without %q", said, want)
+	}
 	// the laptop stays away: a day on the desktop goes on in its place
 	for _, hours := range []int{0, 25} {
 		index.Advance(time.Duration(hours)*time.Hour + time.Minute)
@@ -140,7 +145,8 @@ func TestRedactionWaitsForAHolderThatSleptThroughAnErasure(t *testing.T) {
 	world.clock.Advance(sidecar.DefaultScrubSettings().RewriteTakeoverTimeout)
 	desktop.attempt(6)
 	// before the laptop is removed: its decision is written again then, which the phone has to confirm in any case
-	if progress := desktop.progress(); progress.Done || !slices.ContainsFunc(progress.WaitingFor, asleep) {
+	if progress := desktop.progress(); progress.Done || !slices.ContainsFunc(progress.WaitingFor, asleep) ||
+		slices.ContainsFunc(progress.WaitingFor, func(waits sidecar.RedactionHolder) bool { return waits.Indexing }) {
 		t.Fatalf("with the phone asleep since before the erasure, the redaction reads %+v", progress)
 	}
 	// the person takes the laptop off their devices, and the phone wakes
@@ -200,5 +206,26 @@ func TestRedactionEndsWhereThePersonErasesTheEntryMeanwhile(t *testing.T) {
 		}
 		world.requireGone("violet key", laptop, desktop)
 		testShareAlarms(t, laptop.testRecordDevice, desktop.testRecordDevice)
+	}
+}
+
+// The one device a person has left may not erase in the vault, so nobody rewrites its history: the person reads that,
+// and the redaction goes on once the device may.
+func TestRedactionSaysThatNoDeviceMayErase(t *testing.T) {
+	world := newTestRecordWorld(t)
+	phone := world.shareDevice(1, nil)
+	if err := phone.list.JoinKeysForTest(phone.list); err != nil {
+		t.Fatal(err)
+	}
+	phone.write(testRecordNote(nil, "the violet key"))
+	phone.redact("violet key")
+	testShareSettle(4, phone)
+	if progress := phone.progress(); progress.Done || progress.Text() != "Redacting: waits for a device that may erase in your history" {
+		t.Fatalf("with no device that may erase the person reads %q", progress.Text())
+	}
+	world.admit(phone.testRecordDevice)
+	testShareSettle(4, phone)
+	if progress := phone.progress(); !progress.Done || progress.NoneErases {
+		t.Fatalf("once the device may erase: %+v", progress)
 	}
 }

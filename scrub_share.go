@@ -910,10 +910,11 @@ func (self *scrubShare) settle(ctx context.Context, list *RedactionList, vault I
 	if failed == nil && fresh && len(values) != 0 {
 		failed = self.rewriteHistory(ctx, list, vault, values, redacted, holders)
 	}
-	progress := map[string]*RedactionProgress{}
+	progress, open := map[string]*RedactionProgress{}, self.record.reader.redactionsOpen(vault)
 	for id, value := range redacted {
 		progress[id] = self.confirms.progress(value, holders)
 		progress[id].LeftCount = self.left[id]
+		progress[id].waits(slices.Collect(maps.Values(open)), holders)
 	}
 	list.setProgress(progress)
 	return failed

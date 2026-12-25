@@ -18,6 +18,9 @@ type RedactionHolder struct {
 	// It said that its redaction list is full, so it cannot take the value: only its removal from the person's devices
 	// ends the wait.
 	ListFull bool `json:"list_full,omitempty"`
+	// The search index's files still list what was erased, and it is this device's to write them again. Another device
+	// that may does it in its place, about 25 hours after this one last did anything of it.
+	Indexing bool `json:"indexing,omitempty"`
 }
 
 // How far one value's redaction came.
@@ -35,6 +38,9 @@ type RedactionProgress struct {
 	// entries that hold the value and are of a kind no replacement takes, which keep the redaction open: known to the
 	// device that rewrites alone
 	LeftCount int `json:"left_count,omitempty"`
+	// None of those devices may erase in the person's history, so nobody rewrites it until one may: a device files that
+	// right with the first erasure its person confirms on it (record_erase.go's who row).
+	NoneErases bool `json:"none_erases,omitempty"`
 	// a whole scan of the history found the value nowhere, past every confirmation there is
 	swept bool
 }
@@ -60,12 +66,17 @@ func (self *RedactionProgress) Text() string {
 		return fmt.Sprintf("Redacted from %s on %s", noun(self.PlaceCount, "place"), noun(self.DeviceCount, "device"))
 	case self.LeftCount != 0:
 		return fmt.Sprintf("Redacting: %s cannot be rewritten", noun(self.LeftCount, "place"))
+	case self.NoneErases:
+		return "Redacting: waits for a device that may erase in your history"
 	case len(self.WaitingFor) != 0:
 		names := []string{}
 		for _, holder := range self.WaitingFor {
 			name := holder.label()
 			if holder.ListFull {
 				name += " (its redaction list is full)"
+			}
+			if holder.Indexing {
+				name += " (the search index still lists it, which can take a day)"
 			}
 			names = append(names, name)
 		}
