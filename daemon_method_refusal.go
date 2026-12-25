@@ -1,4 +1,4 @@
-//go:build !js
+//go:build !js && !ios_extension
 
 // The refusals of an agent's shell by the dispatch (daemon_method_rules.go), which an app reads too: one that a person's
 // agent started is itself below that agent, and says that the act is the person's.

@@ -117,7 +117,7 @@ func (self *ConfigState) memberStands(memberId Id, timeMs int64) bool {
 		if rowMemberId, untagged := configRowMember(row); !untagged || rowMemberId != memberId || !configRowSigner(row) {
 			continue
 		}
-		if _, standing := self.standingSidecar(sidecarId, timeMs); !standing {
+		if _, signs := self.signingSidecar(sidecarId, timeMs); !signs {
 			continue
 		}
 		acl, err := self.aclOf([]ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: sidecarId}})
@@ -174,6 +174,9 @@ func configCheckOwnerSigned(state *ConfigState, statement *configStatement) erro
 	if state.lacksOwner(statement) {
 		return fmt.Errorf("%w: %s", ErrConfigNeedsOwner, statement.signedType)
 	}
+	if state.stopsNextRecovery(statement) {
+		return fmt.Errorf("%w: a suspension that would stop an Owner's next recovery takes another person's signature", ErrConfigAuthority)
+	}
 	if memberIds := state.deviceless(statement.body, statement.timeMs); len(memberIds) != 0 {
 		return fmt.Errorf("%w: %s gives %d people more who have no device of their own", ErrConfigRule, statement.signedType, len(memberIds))
 	}
@@ -199,7 +202,13 @@ func (self *ConfigState) CheckOwnerSigned(signedBytes []byte, timeMs int64) erro
 	}
 	signedType := bridge.SignedType(signed.GetType())
 	purpose, ok := ConfigStatementPurpose(signedType)
-	if !ok || !configMayTakeOwner(signedType) {
+	if !ok {
+		return nil
+	}
+	if err := self.checkSignerSuspended(signed, signedType); err != nil {
+		return err
+	}
+	if !configMayTakeOwner(signedType) {
 		return nil
 	}
 	signer, err := self.verifySigner(signed, purpose, signedType, timeMs)
@@ -207,6 +216,25 @@ func (self *ConfigState) CheckOwnerSigned(signedBytes []byte, timeMs int64) erro
 		return nil
 	}
 	return self.checkOwnerSignedBy(signedType, signed.GetBody(), signer, timeMs)
+}
+
+// Refuses what a suspended device signs, its own removal excepted. From team_roles on every reader does (signingSidecar).
+func (self *ConfigState) checkSignerSuspended(signed *bridge.Signed, signedType bridge.SignedType) error {
+	signerId, err := IdFromBytes(signed.GetSignerId())
+	if err != nil {
+		return nil
+	}
+	// a recovery key signs under its member's id, which names no sidecar
+	if row := self.sidecars[signerId]; row == nil || !self.suspendedSidecar(signerId, row) {
+		return nil
+	}
+	if signedType == bridge.SignedType_SIGNED_SIDECAR_REVOKE {
+		revoke := &bridge.SidecarRevoke{}
+		if proto.Unmarshal(signed.GetBody(), revoke) == nil && configIdOrZero(revoke.GetSidecarId()) == signerId {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: a suspended device signs no %s", ErrConfigAuthority, signedType)
 }
 
 // Whether a statement of this body about memberIds, once sidecarId signed it, still lacks an Owner's signature.
@@ -266,8 +294,16 @@ func (self *ConfigState) checkOwnerSignedBy(signedType bridge.SignedType, bodyBy
 	effective := statement
 	switch body := statement.body.(type) {
 	case *protocol.RecoveryVeto:
-		if proposal, _, err := self.vetoedProposal(body, timeMs); err == nil && !self.ownerVetoes(proposal, statement.signers, timeMs) {
+		proposal, _, err := self.vetoedProposal(body, timeMs)
+		if err != nil {
+			return nil
+		}
+		// without the feature nothing marks a contested recovery, which takes its signatures there anyway
+		if !self.ownerVetoes(proposal, statement.signers, timeMs) || !self.recordedFeatureOn(AuthFeatureTeamRoles) && self.contests(proposal, statement.signers) {
 			return fmt.Errorf("%w: a veto of an Owner's recovery", ErrConfigNeedsOwner)
+		}
+		if self.vetoesOwnRemoval(proposal, statement.signers, timeMs) {
+			return fmt.Errorf("%w: a veto by the device to remove", ErrConfigAuthority)
 		}
 		return nil
 	case *protocol.AuthorityProposal:
@@ -292,7 +328,7 @@ func (self *ConfigState) checkOwnerSignedBy(signedType bridge.SignedType, bodyBy
 		proposed.n, proposed.timeMs = statement.n, statement.timeMs
 		effective = &proposed
 	}
-	if !self.lacksOwner(effective) && (signer.Kind == ConfigSignerRecovery || !self.admitsRecovering(effective)) {
+	if !self.lacksOwner(effective) && !self.stopsNextRecovery(effective) && (signer.Kind == ConfigSignerRecovery || !self.admitsRecovering(effective)) {
 		return nil
 	}
 	if effective != statement {

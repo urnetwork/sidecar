@@ -204,12 +204,22 @@ func (self *skillPlace) reach(placement *templateEvalPlacement) (*templateEvalRe
 		reach.Rule = string(data)
 		return reach, nil
 	}
+	var read []fs.FileInfo
 	for _, root := range []*os.Root{self.checkout, self.home} {
 		for _, folder := range skillFolders {
-			entries, err := fs.ReadDir(root.FS(), folder)
+			info, err := root.Stat(folder)
 			if errors.Is(err, fs.ErrNotExist) {
 				continue
 			}
+			if err != nil {
+				return nil, err
+			}
+			if slices.ContainsFunc(read, func(other fs.FileInfo) bool { return os.SameFile(other, info) }) {
+				// one of the two is a link to the other, so that both harnesses find the same skills
+				continue
+			}
+			read = append(read, info)
+			entries, err := fs.ReadDir(root.FS(), folder)
 			if err != nil {
 				return nil, err
 			}

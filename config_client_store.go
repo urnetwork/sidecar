@@ -4,9 +4,10 @@
 //	every sidecar   its pin and its newest entries' verbatim bytes up to 64 KiB, a base as its header, which every
 //	                entry is, so it serves HeadCheckProof (PROTO-M2-03) and a restart reads the rest from api, never
 //	                landing below the pin
-//	full tail       a member device on §18.4's desktop and CLI hosts (ConfigClientSettings.RetainFullTail): every
-//	                entry from the retention point and the rows of the current and previous bases, from which a restart
-//	                stands again with no read, its newest base's head taken as verified before; and any device while it
+//	full tail       a member device on §18.4's desktop and CLI hosts, and any device of a store it joined
+//	                (ConfigClientSettings.RetainFullTail): every entry from the retention point and the rows of the
+//	                current and previous bases, from which a restart stands again with no read, its newest base's head
+//	                taken as verified before; and any device while it
 //	                is stopped at a base it refused, with that refusal (config_client_refused.go), or held at one that
 //	                it cannot read, with the people and devices removed since (config_held.go)
 //
