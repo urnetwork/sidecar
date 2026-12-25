@@ -19,7 +19,9 @@
 // own admission too, since a sidecar not itself admitted gets no peer (§5.6): a side the state revokes
 // resets its sidecar streams REVOKED at its own next wake. So either end of a stream may reset it first,
 // each at its own wake on its own view of the state, and the other end reads that reset as its peer's
-// unless its own wake came first.
+// unless its own wake came first. Only the streams opened under an admission that ended are reset: a device the store
+// let go opens the store's stream again over a restricted session (rpc_restricted.go), often before this loop woke, and
+// that stream stands on its listener's word alone.
 //
 // The same wake times the frames a sidecar stream holds for a Hello to prove a new epoch of its session, and has this
 // side prove its own session afresh under its streams (stream_session.go).
@@ -45,6 +47,14 @@ type streamKeepaliveAct struct {
 	renewContract bool
 	// reset its streams with code; UNSPECIFIED for none
 	code protocol.StreamResetCode
+	// the streams the reset takes, nil for all of the peer's
+	match func(stream *SubprotocolStream) bool
+}
+
+// The admission a stream's Hello read, which many of a peer's streams share.
+type streamAdmissionKey struct {
+	sidecarId Id
+	version   uint64
 }
 
 // The keepalive loop. See the file header. No wake acts once the dispatcher has closed, a wake or a change taken as it
@@ -67,7 +77,7 @@ func (self *Subprotocol) runStreamKeepalive() {
 			if act.code != protocol.StreamResetCode_RST_UNSPECIFIED {
 				key := act.peerId.String()
 				testHookBarrier("stream.keepalive_reset.before", key)
-				self.resetPeerStreams(act.peerId, act.code, nil)
+				self.resetPeerStreams(act.peerId, act.code, act.match)
 				testHookBarrier("stream.keepalive_reset.after", key)
 			}
 		}
@@ -109,7 +119,10 @@ func (self *Subprotocol) streamKeepaliveActs(now time.Time) ([]streamKeepaliveAc
 		lastInboundTime time.Time
 		pinged          bool
 		renewCount      int
-		identity        *SubprotocolPeerIdentity
+		// each admission its streams were opened under
+		identities map[streamAdmissionKey]*SubprotocolPeerIdentity
+		// a stream opened under none runs: an edge's, one under a first-use pin, or a restricted session's
+		unadmitted bool
 	}
 	snapshots := []peerSnapshot{}
 	func() {
@@ -126,12 +139,14 @@ func (self *Subprotocol) streamKeepaliveActs(now time.Time) ([]streamKeepaliveAc
 				lastInboundTime: peer.lastInboundTime,
 				pinged:          peer.pinged,
 				renewCount:      peer.contractRenewCount,
+				identities:      map[streamAdmissionKey]*SubprotocolPeerIdentity{},
 			}
 			for _, stream := range peer.streams {
-				if stream.identity != nil && stream.identity.Admission != nil {
-					snapshot.identity = stream.identity
-					break
+				if peer.edge || !stream.admitted() {
+					snapshot.unadmitted = true
+					continue
 				}
+				snapshot.identities[streamAdmissionKey{sidecarId: stream.identity.SidecarId, version: stream.identity.AdmissionVersion}] = stream.identity
 			}
 			snapshots = append(snapshots, snapshot)
 		}
@@ -145,13 +160,28 @@ func (self *Subprotocol) streamKeepaliveActs(now time.Time) ([]streamKeepaliveAc
 	}
 	for _, snapshot := range snapshots {
 		silence := now.Sub(snapshot.lastInboundTime)
-		switch {
-		case self.settings.PeerSilenceTimeout <= silence:
+		if self.settings.PeerSilenceTimeout <= silence {
 			acts = append(acts, streamKeepaliveAct{peerId: snapshot.peerId, code: protocol.StreamResetCode_RST_PEER_TIMEOUT})
 			continue
-		case !snapshot.edge && snapshot.identity != nil && !self.streamPeerStands(snapshot.identity):
-			acts = append(acts, streamKeepaliveAct{peerId: snapshot.peerId, code: protocol.StreamResetCode_RST_REVOKED})
-			continue
+		}
+		admitted, revoked := false, false
+		for _, identity := range snapshot.identities {
+			if self.streamPeerStands(identity) {
+				admitted = true
+			} else {
+				revoked = true
+			}
+		}
+		if revoked {
+			acts = append(acts, streamKeepaliveAct{peerId: snapshot.peerId, code: protocol.StreamResetCode_RST_REVOKED,
+				match: func(stream *SubprotocolStream) bool {
+					return stream.admitted() && !self.streamPeerStands(stream.identity)
+				}})
+			if !admitted && !snapshot.unadmitted {
+				continue
+			}
+		}
+		switch {
 		case self.settings.PingTimeout <= silence && !snapshot.pinged:
 			acts = append(acts, streamKeepaliveAct{peerId: snapshot.peerId, ping: true})
 			// a Ping that went late, as after a sleep, passes over the asks that were due before it
@@ -169,7 +199,7 @@ func (self *Subprotocol) streamKeepaliveActs(now time.Time) ([]streamKeepaliveAc
 			due(snapshot.lastInboundTime.Add(self.settings.PingTimeout))
 		}
 		// a sidecar peer's standing is read again at least each PingTimeout while its streams run
-		if !snapshot.edge && snapshot.identity != nil {
+		if admitted {
 			due(now.Add(self.settings.PingTimeout))
 		}
 	}
@@ -208,6 +238,12 @@ func (self *Subprotocol) markStreamPinged(peerId connect.Id, renewCount int) {
 		peer.pinged = true
 		peer.contractRenewCount = renewCount
 	}
+}
+
+// Whether the stream's Hello read an admission, which a restricted session's and a first-use pin's do not. Its identity is
+// set before the stream is in its peer's table and never changes.
+func (self *SubprotocolStream) admitted() bool {
+	return self.identity != nil && self.identity.Admission != nil
 }
 
 // Whether a sidecar peer's admission, as its stream's Hello verified it, still stands in this side's state:
