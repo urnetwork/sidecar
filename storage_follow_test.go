@@ -647,6 +647,72 @@ func TestStorageFollowSaysThatARepoStillMovesWhereAProcessCallsItArriving(t *tes
 	}
 }
 
+// The authority of a device whose config names the network's devices.
+type storageFollowTestNames struct {
+	*storageJoinTestAuthority
+	names map[Id]string
+}
+
+// See SidecarClientNameAuthority.
+func (self *storageFollowTestNames) ClientNames() map[Id]string {
+	return self.names
+}
+
+// A process of the hosted store can call a repo arriving for some seconds after the move is over: a write to a repo that was
+// seen there says that it is still moving, as before that end, and nobody is followed for it. The holder's name, read only
+// then, makes its store no other, whose move would be nothing that this device saw or shows.
+func TestStorageFollowSaysThatARepoStillMovesRightAfterItsMove(t *testing.T) {
+	const served, arriving = protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING
+	world := newStorageFollowTestWorld(t)
+	device := world.device
+	path := "/evs/v1/repos/" + evsUrlId(world.named(t, newTestConfigNet(t)))
+	world.record(t, func(record *StorageStateRecord) { record.StoreFollowed, record.StoreFollowedHeardMs = nil, 0 })
+	device.storageFollow().beginAgain()
+	world.hosted.set(path, arriving)
+	world.left.set(path, served)
+	if _, answer, err := world.call(t, http.MethodPost, path+"/push", "what is written"); err != nil || answer != "left" {
+		t.Fatalf("a repo that has not moved: %q, %v", answer, err)
+	}
+	world.hosted.set(path, served)
+	world.left.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED)
+	if _, answer, err := world.call(t, http.MethodPost, path+"/push", "what is written"); err != nil || answer != "hosted" {
+		t.Fatalf("a repo that came: %q, %v", answer, err)
+	}
+	store, followed := device.storeFollowed()
+	if !followed {
+		t.Fatal("the move is not followed")
+	}
+	hosted := StorageStoreRef{Mode: StorageModeHosted}
+	device.endStoreFollowed(store, &SidecarMigration{
+		MigrationId: NewId(), Whole: true, Source: store, Destination: &hosted, State: SidecarMigrationDone,
+	})
+	if !world.over(t) {
+		t.Fatal("the move is not known to be over")
+	}
+	world.left.took()
+	world.hosted.set(path, arriving)
+	for _, name := range []string{"", "nas", "the shelf"} {
+		device.authorities.authority = &storageFollowTestNames{
+			storageJoinTestAuthority: &storageJoinTestAuthority{state: device.authority().(configStateAuthority).configVerifiedState()},
+			names:                    map[Id]string{world.holder.holderId: name},
+		}
+		var offline *EvsHolderOfflineError
+		if status, _, err := world.call(t, http.MethodPost, path+"/push", "what is written"); !errors.As(err, &offline) || !offline.Moving {
+			t.Fatalf("a process that calls the repo arriving after the move, its holder named %q: %d, %v", name, status, err)
+		}
+		if _, _, shown := device.followedStoreDone(); !shown {
+			t.Fatalf("the end of the move is shown no more, its holder named %q", name)
+		}
+	}
+	if _, followed := device.storeFollowed(); followed || len(world.left.took()) != 0 {
+		t.Fatalf("after the move its store is followed %t, or its holder was asked", followed)
+	}
+	world.hosted.set(path, served)
+	if _, answer, err := world.call(t, http.MethodPost, path+"/push", "what is written"); err != nil || answer != "hosted" {
+		t.Fatalf("once every process has read the repo anew: %q, %v", answer, err)
+	}
+}
+
 // A holder at its cap or with no room left refuses a write to a repo that it holds: that is the call's answer, and not that
 // the repo is not there.
 func TestStorageFollowSaysThatItsHolderIsFull(t *testing.T) {
@@ -1637,16 +1703,19 @@ func TestStorageFollowSaysThatARepoStillMovesToADeviceItsHolderDoesNotAdmit(t *t
 
 // A device that joined while the one repo it calls is arriving follows the move too, or it would read and write nothing there
 // until all of it came. A repo made since, whose first keys are on their way, is none of the holder's, and once the move is
-// known to be over no holder is asked.
+// known to be over no holder is asked. A place that a whole move keeps for the repo, which the hosted store says, is no
+// different: the log names whom to ask.
 func TestStorageFollowIsBegunByADeviceThatJoinsWhileItsRepoArrives(t *testing.T) {
 	const arriving = protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING
 	for _, c := range []struct {
-		name       string
-		held, over bool
+		name                 string
+		held, over, reserved bool
 	}{
 		{name: "the holder has it", held: true},
 		{name: "a repo made since"},
 		{name: "the move is over", held: true, over: true},
+		{name: "the move keeps a place for it", held: true, reserved: true},
+		{name: "a move that is over left it on its way", held: true, over: true, reserved: true},
 	} {
 		func() {
 			defer nameTestCase(t, c.name)()
@@ -1661,6 +1730,9 @@ func TestStorageFollowIsBegunByADeviceThatJoinsWhileItsRepoArrives(t *testing.T)
 			})
 			world.device.storageFollow().beginAgain()
 			world.hosted.set(path, arriving)
+			if c.reserved {
+				world.hosted.arrive(path)
+			}
 			if c.held {
 				world.left.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED)
 			}
