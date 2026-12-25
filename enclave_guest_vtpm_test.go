@@ -23,8 +23,8 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// ShieldedVtpmForTest is sidecartest/shieldedvtpm's Vtpm as these tests use it. The external test package installs it,
-// since the root and its internal tests import no sidecartest (§4.4, DESIGN-COMPUTE §3.3).
+// What these tests use of sidecartest/shieldedvtpm's Vtpm. The external test package installs it, since the root and
+// its internal tests import no sidecartest (§4.4, DESIGN-COMPUTE §3.3).
 type ShieldedVtpmForTest interface {
 	transport.TPM
 	// Extends PCR index by digest, as what boots before the guest does.
@@ -39,7 +39,7 @@ type ShieldedVtpmForTest interface {
 	Fail(fail func(command uint32) error)
 }
 
-// ShieldedVtpmKeyForTest is an attestation key of the vTPM's: its private half and its certificate, DER.
+// An attestation key of the vTPM's: its private half and its certificate, DER.
 type ShieldedVtpmKeyForTest struct {
 	Key         crypto.Signer
 	Certificate []byte
@@ -47,13 +47,13 @@ type ShieldedVtpmKeyForTest struct {
 	Unrestricted bool
 }
 
-// ShieldedVtpmExtendForTest is one TPM2_PCR_Extend.
+// One TPM2_PCR_Extend.
 type ShieldedVtpmExtendForTest struct {
 	Pcr    int
 	Digest [sha256.Size]byte
 }
 
-// NewShieldedVtpmForTest makes a vTPM holding keys, one of each kind at most, its PCRs at zero.
+// Makes a vTPM holding keys, one of each kind at most, its PCRs at zero.
 var NewShieldedVtpmForTest func(keys ...*ShieldedVtpmKeyForTest) (ShieldedVtpmForTest, error)
 
 // A vTPM holding this stand-in's attestation key, the image's events already measured into its PCRs.

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// Dials to a store's holder that end after a newer answer.
+
 import (
 	"context"
 	"errors"
@@ -13,6 +15,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// The context key that says whether a dial is the old one, which the test holds open, or the new one.
 type storageStaleDialTestKey struct{}
 
 // Answers each request, as the holder does on a stream that is open already: it dials nothing.

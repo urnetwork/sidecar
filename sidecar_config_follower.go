@@ -141,10 +141,6 @@ type SidecarConfigFollowerSettings struct {
 	// ur device's, from ur login or ur connect, which shows its SafetyNumber for its admitter to compare. False follows
 	// nothing until an anchor is recorded.
 	TrustFirstUse bool
-	// Whether the client follows at its short interval while the Sidecar is not online, when no hint reaches it: a
-	// browser's, whose socket to the platform an environment or a network between may refuse while its fetches pass, and
-	// where a person waits for what another device writes.
-	FollowUnhinted bool
 	// The client's tunables; nil is DefaultConfigClientSettings. Its log is the Sidecar's where it names none.
 	ConfigClient *ConfigClientSettings
 	// The acl follower's and its engine's; nil is their defaults, on the Sidecar's clock and log.
@@ -1115,11 +1111,6 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 		Settings:   settings,
 		beforeWork: self.sidecar.awaitWorkItem,
 	}
-	if self.settings.FollowUnhinted {
-		clientArgs.Hinted = func() bool {
-			return self.sidecar.Status().State == SidecarStateOnline
-		}
-	}
 	if identity := self.sidecar.currentIdentity(); identity != nil && identity.NetworkId == networkId {
 		clientArgs.sidecarId = identity.SidecarId
 	}
@@ -1794,15 +1785,13 @@ func (self *sidecarConfigFollowerRows) CheckHead(check *ConfigHeadCheck) (*Confi
 }
 
 // The rows of a base the log keeps, the current and previous bases', read beside the follower as BridgeEntries reads
-// entries.
+// entries: it waits for no follow.
 func (self *ConfigClient) keptBaseRows(rowsSha256 [sha256.Size]byte) ([]byte, bool) {
-	self.followLock.Lock()
-	defer self.followLock.Unlock()
 	log := self.configLog.Load()
 	if log == nil {
 		return nil, false
 	}
-	rows, kept := log.baseRows[rowsSha256]
+	rows, kept := log.keptRows(rowsSha256)
 	if !kept {
 		return nil, false
 	}

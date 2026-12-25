@@ -2,6 +2,8 @@
 
 package sidecar
 
+// Which lines of a VM's console a later boot wrote.
+
 import (
 	"bytes"
 	"encoding/hex"
@@ -50,4 +52,4 @@ func TestCloudConsoleKeepsEachBootsLinesApart(t *testing.T) {
 }
 
 // The console bound the test reads under.
-const testCloudConsoleMaxByteCount = 1 << 20
+const testCloudConsoleMaxByteCount = 1024 * 1024

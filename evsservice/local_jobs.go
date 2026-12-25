@@ -153,6 +153,10 @@ func (self *LocalEvs) registerJobs(ctx context.Context, host *sidecar.ServiceHos
 			localEvsJob{name: EvsDropTaskName, first: localEvsJobStart(EvsDropTaskName, now), run: drop},
 			localEvsJob{name: EvsSweepTaskName, first: turnOn, run: func(ctx context.Context, args []byte) error {
 				_, err := RunSweepTask(ctx, host, sweep, args)
+				if errors.Is(err, errSweepPurgeOff) {
+					// turned off since its start: PurgeTurnedOn queues another once it is on again
+					return nil
+				}
 				if !errors.Is(err, errSweepClockUnsure) {
 					return err
 				}
