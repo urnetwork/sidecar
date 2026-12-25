@@ -692,6 +692,10 @@ func (self *AgentsClient) threadJudge(ctx context.Context, place *agentsPlace, r
 	readLabel := self.labelReader(ctx, place)
 	return &agentMessageJudge{authority: place.authority, memberId: place.memberId,
 		labeled: func(memberId Id, name AgentName, repoId Id) (bool, error) {
+			if repoId == (Id{}) {
+				// an agent with no repo of its own has no label: nothing asks for the key, and so nothing ends the wait for it
+				return false, nil
+			}
 			labeled, err := readLabel(memberId, name, repoId)
 			key := agentsUnreadKey{repoId: place.agentsRepoId, what: agentsUnreadLabelKey}
 			if err == nil {
