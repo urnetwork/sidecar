@@ -393,6 +393,8 @@ func TestRevokeAsksWhetherToKeepNotesAndSettings(t *testing.T) {
 		args := []string{"ur", "devices", "revoke", phoneId.String()}
 		if plan.Reason == sidecar.DeviceRevokeCompromise {
 			args = append(args, "--compromise", "--since=17")
+		} else {
+			args = append(args, "--still-have")
 		}
 		if code := cli.main(context.Background(), args); code != urExitOk {
 			t.Fatalf("exit %d: %q", code, stderr.String())

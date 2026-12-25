@@ -291,6 +291,12 @@ type startOverTestAuthority struct {
 	tagged atomic.Bool
 	// the log can't say whether one is
 	taggedUnread atomic.Bool
+	// the recovery code that the log names for every member
+	binding atomic.Pointer[bridge.RecoveryBindingRow]
+}
+
+func (self *startOverTestAuthority) CurrentBinding(memberId Id) *bridge.RecoveryBindingRow {
+	return self.binding.Load()
 }
 
 func (self *startOverTestAuthority) hasTaggedDevices() (tagged bool, read bool) {

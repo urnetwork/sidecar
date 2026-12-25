@@ -582,7 +582,7 @@ func TestStandingApprovalsProgramSchedule(t *testing.T) {
 func TestStandingApprovalsRepository(t *testing.T) {
 	world := newTestStandingApprovals(t)
 	ctx := t.Context()
-	laptop, phone := sidecar.GitHostSetupsForTest(t)
+	laptop, phone := sidecar.GitHostSetupsForTest(t, world.records.clock)
 	world.laptop.stores.Setup, world.phone.stores.Setup = laptop, phone
 	t.Cleanup(world.laptop.host.RegisterEffectLookup(sidecar.SidecarActionGitRepositoryUse, sidecar.GitRepositoryUseLookupForTest(laptop)))
 	newRun := func() *sidecar.RepositoryRunForTest {
@@ -748,7 +748,7 @@ func TestStandingApprovalsShowTheComputerThatApproved(t *testing.T) {
 func TestStandingApprovalsUnread(t *testing.T) {
 	world := newTestStandingApprovals(t)
 	reading := world.read(world.phone)
-	for _, kind := range []sidecar.StandingApprovalKind{sidecar.StandingApprovalProgramShare, sidecar.StandingApprovalRepository, sidecar.StandingApprovalDevice} {
+	for _, kind := range []sidecar.StandingApprovalKind{sidecar.StandingApprovalRepository, sidecar.StandingApprovalDevice} {
 		if !slices.Contains(reading.Unread, kind) {
 			t.Errorf("%s isn't said to be unread: %v", kind, reading.Unread)
 		}
@@ -756,8 +756,10 @@ func TestStandingApprovalsUnread(t *testing.T) {
 			t.Errorf("%s: %v", kind, err)
 		}
 	}
-	if slices.Contains(reading.Unread, sidecar.StandingApprovalTemplate) || slices.Contains(reading.Unread, sidecar.StandingApprovalFinish) {
-		t.Errorf("the log's own kinds are unread: %v", reading.Unread)
+	for _, kind := range []sidecar.StandingApprovalKind{sidecar.StandingApprovalTemplate, sidecar.StandingApprovalFinish, sidecar.StandingApprovalProgramShare} {
+		if slices.Contains(reading.Unread, kind) {
+			t.Errorf("%s, which the record alone tells, is unread", kind)
+		}
 	}
 	for _, id := range []string{"", "template", "template:example", "nothing:example"} {
 		if _, err := world.list(world.phone).TakeBack(t.Context(), id, sidecar.SidecarActConfirmed, nil); !errors.Is(err, sidecar.ErrStandingApprovalGone) {

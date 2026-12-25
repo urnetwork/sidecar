@@ -60,6 +60,7 @@ func TestARoleIsChangedInABrowserOnlyWithThePersonsKey(t *testing.T) {
 	if err := change(world.sam, bridge.MemberRole_MEMBER_ROLE_AUDITOR); err != nil {
 		t.Fatalf("an app's change: %v", err)
 	}
+	world.network.Sync()
 	world.standing(world.running, world.network)
 	if role := client.State().Member(world.sam).GetRole(); role != bridge.MemberRole_MEMBER_ROLE_AUDITOR {
 		t.Errorf("the role is %s", role)

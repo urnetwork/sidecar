@@ -466,6 +466,11 @@ func (self *urTeamNames) proposalLines(proposal *sidecar.TeamAccessProposal, add
 		if lines = append(lines, "removes "+device); proposal.Compromised {
 			lines = append(lines, "because it may be in somebody else's hands: what it signed is set aside too")
 		}
+	case sidecar.TeamAccessChangeRecoveryCode:
+		if lines = append(lines, "gives "+who+" a new recovery code, in the place of any they have"); proposal.Compromised {
+			lines = append(lines, "because the old one may be in somebody else's hands")
+		}
+		lines = append(lines, "sign it only if they told you themselves that they asked for it: the code can bring in a device of theirs")
 	case sidecar.TeamAccessChangeSuspend:
 		lines = append(lines, "suspends "+device)
 	case sidecar.TeamAccessChangeUnsuspend:

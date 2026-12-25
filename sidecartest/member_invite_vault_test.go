@@ -7,6 +7,7 @@
 package sidecartest
 
 import (
+	"runtime"
 	"testing"
 	"time"
 
@@ -24,12 +25,18 @@ func (self *testInviteWorld) restart() {
 		self.t.Fatal(err)
 	}
 	running, admission := self.running(), self.admission
+	// a started Sidecar has its identity once it has read what it kept
+	for deadline := time.Now().Add(30 * time.Second); running.Identity() == nil; runtime.Gosched() {
+		if time.Now().After(deadline) {
+			self.t.Fatalf("no identity after the restart: %+v", running.Status())
+		}
+	}
 	configKeys, err := newFs98ConfigKeys(admission.Context(), admission.Clock(), admission.NetworkId(), admission.ConfigRepoId(), self.owner.MemberId, running.Identity().SidecarId)
 	if err != nil {
 		self.t.Fatal(err)
 	}
 	running.InstallConfigKeys(configKeys)
-	self.laptop.restoreAuthority = running.InstallAuthority(fs98Authority{ConfigAuthority: self.laptop.follower.Authority()})
+	self.laptop.restoreAuthority = running.InstallAuthority(self.laptop.follower.Authority())
 }
 
 // The bytes of a statement the device's own key signs.

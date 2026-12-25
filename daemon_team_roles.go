@@ -63,7 +63,7 @@ type DaemonTeamChangeSignParams struct {
 	Network    string `json:"network,omitempty"`
 	ProposalId string `json:"proposal_id"`
 	// By member id, the address that was shown for each person whom the change gives more, as DaemonTeamRoleParams.Address.
-	Addresses map[Id]string `json:"addresses,omitempty"`
+	Addresses DaemonTeamAddresses `json:"addresses,omitempty"`
 	// The digest of what the person read.
 	Digest string `json:"digest"`
 }

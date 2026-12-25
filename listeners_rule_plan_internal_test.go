@@ -204,7 +204,10 @@ func TestListenersRuleInABrowserIsConfirmedForWhatItIs(t *testing.T) {
 // plan, and it isn't saved, though the head stayed.
 func TestAclSaveIsThePlanThatWasAsked(t *testing.T) {
 	world, _, saver := newTestHarnessSaver(t, `{"version":1}`)
-	head := &ConfigHead{files: map[string]*configHeadFile{ConfigHeadPolicyPath: newConfigHeadFile([]byte(`{"grants":[]}`))}}
+	head, err := NewConfigHead(map[string][]byte{ConfigHeadGenesisPath: newTestConfigNet(t).signedGenesis, ConfigHeadPolicyPath: []byte(`{"grants":[]}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for name, second := range map[string]byte{"the same plan": 1, "another plan": 2} {
 		saver.asked = nil
 		digests := []byte{1, second}
