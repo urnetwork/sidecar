@@ -481,8 +481,10 @@ AWS   a VPC and public subnet of the stack's own, the instance in a security gro
       IPv6 alone (https://docs.aws.amazon.com/vpc/latest/userguide/egress-only-internet-gateway.html), so an
       IPv6-only VM waits until every host §18.9's table names answers on IPv6
       (Later: DESIGN-DEFER.md's sock-cloud-ipv6-only entry)
-both  the daemon's local services bind loopback (§5.8), so a rule added later exposes none of them; the cloud's
-      own data transfer charges fall on the person's account, never URnetwork's (owner decision 817)
+both  the daemon's local services bind loopback (§5.8), so a rule added later exposes none of them; its mail
+      receiver binds no direct MX (§15.4), whose public TCP 25 nothing could reach, and takes mail over the
+      relays as before; the cloud's own data transfer charges fall on the person's account, never
+      URnetwork's (owner decision 817)
 ```
 
 ### 9.10 ACL, quotas, abuse, identity, metrics
