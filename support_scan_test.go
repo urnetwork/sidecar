@@ -376,6 +376,45 @@ func TestSupportScanKnowsAMessageSupportHoldsAlready(t *testing.T) {
 	}
 }
 
+// A file goes as its person sent it, knowing what it holds, where support took the message's words before they hid something
+// in those: the words cannot be held back any more, and of the file nothing more is hidden. Once more of the file is, it
+// stays.
+func TestSupportScanSendsTheConfirmedFileOfAMessageSupportHolds(t *testing.T) {
+	const known, later = "blue-harbor-4417", "grey-pier-9027"
+	for _, c := range []struct {
+		name string
+		data string
+		sent bool
+	}{
+		{name: "what they knew of", data: "it stops at " + known, sent: true},
+		{name: "more of it hidden", data: "it stops at " + known + " and " + later},
+	} {
+		func() {
+			defer nameTestCase(t, c.name)()
+			world := newTestSupportWorld(t)
+			world.hide(known)
+			args := testSupportPersonArgs("I mean " + later)
+			args.Files, args.SecretConfirmed = []*SupportFile{{Name: "one.txt", Data: []byte(c.data)}}, true
+			world.service.loseAnswerNext = 1
+			sent, err := world.send(args)
+			if err != nil || sent.Outcome != SupportOutcomeQueued {
+				t.Fatalf("confirmed it is answered %+v, %v", sent, err)
+			}
+			world.pass()
+			world.hide(known, later)
+			world.clock.advance(world.client.settings.RetryMaxInterval)
+			world.pass()
+			message := testSupportOutboxMessage(world.outbox(), sent.ClientRef)
+			if files := len(world.service.attachments); (message == nil) != c.sent || (files == 1) != c.sent || message != nil && message.Hold != SupportHoldSecret {
+				t.Fatalf("it is %+v after %d files", message, files)
+			}
+			if posts := len(world.service.snapshot()); posts != 1 {
+				t.Errorf("its words left %d times", posts)
+			}
+		}()
+	}
+}
+
 // Support's limit on what a device asks says nothing of a message that may have reached it: the message is not shown as not
 // sent for it, and waits until support answers. Under a refusal that no wait mends it is not sent.
 func TestSupportScanAsksAgainWhereSupportAnswersNoMoreQuestions(t *testing.T) {

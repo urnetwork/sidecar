@@ -246,8 +246,15 @@ func (self *SupportClient) checkHidden(owner supportWriteOwner, item *supportOut
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrSupportUnchecked, err)
 	}
-	if item.SecretConfirmed && slices.EqualFunc(item.Hidden, places, func(told supportHiddenSpans, now supportHiddenSpans) bool { return told.covers(&now) }) {
-		return nil
+	if item.SecretConfirmed && len(item.Hidden) == len(places) {
+		first := 0
+		if arrived {
+			// the text files' parts come after the text's and the names'
+			first = 1 + len(names)
+		}
+		if slices.EqualFunc(item.Hidden[first:], places[first:], func(told supportHiddenSpans, now supportHiddenSpans) bool { return told.covers(&now) }) {
+			return nil
+		}
 	}
 	// what the person is told of now, which their Resend decides about
 	item.SecretConfirmed, item.Hidden = false, places

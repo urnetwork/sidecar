@@ -1458,9 +1458,10 @@ func (self *SupportClient) post(owner supportWriteOwner, item *supportOutboxItem
 	}
 	var answer *supportEntryAnswer
 	if err == nil {
+		told := *item
 		err = self.checkHidden(owner, item, false)
 		if SupportRefusalOf(err) == SupportRefusalSecretInMessage && (item.Recorded || 0 < item.Attempts) {
-			answer, err = self.arrived(owner, item, host, token, err)
+			answer, err = self.arrived(owner, item, told, host, token, err)
 		}
 	}
 	if owner.current(self.ctx) != nil {
@@ -1572,7 +1573,8 @@ var errSupportArrivalUnknown = errors.New("support has not said whether it holds
 // would tell the person that they had: it is taken as posted, and only what a file of it holds is refused still. refused
 // is the answer where support holds nothing. While support cannot be asked, or answers no more questions for now, the
 // message waits, and nothing of it leaves.
-func (self *SupportClient) arrived(owner supportWriteOwner, item *supportOutboxItem, host string, token string, refused error) (*supportEntryAnswer, error) {
+// told is the message as it was before that refusal.
+func (self *SupportClient) arrived(owner supportWriteOwner, item *supportOutboxItem, told supportOutboxItem, host string, token string, refused error) (*supportEntryAnswer, error) {
 	answer, err := self.service.lookup(self.ctx, host, token, item.ClientRef)
 	switch {
 	case err != nil && supportServiceRetryable(err):
@@ -1584,6 +1586,9 @@ func (self *SupportClient) arrived(owner supportWriteOwner, item *supportOutboxI
 		return nil, refused
 	}
 	answer.Replayed = true
+	// its files are judged by what the person was told of as they sent it: what they hid of the words since, which refused
+	// the message here, is none of their files' matter
+	item.SecretConfirmed, item.Hidden = told.SecretConfirmed, told.Hidden
 	return answer, self.checkHidden(owner, item, true)
 }
 
