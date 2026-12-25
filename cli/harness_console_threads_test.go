@@ -57,7 +57,8 @@ func TestUrHarnessConsoleThreadKeys(t *testing.T) {
 	defer decoder.close()
 	screen.input.lifetime = decoder.lifetime
 	screen.refreshPills(ctx)
-	screen.threadSnapshot(urHarnessLeftOpen{review: review})
+	// what this computer holds was read, or the list begins with the word that it couldn't be
+	screen.threadSnapshot(urHarnessLeftOpen{review: review, here: urLeftHere{kept: urKeptCount{read: true}, held: urHeldCount{read: true}}})
 	size := urHarnessConsoleSize{columns: 100, rows: 24}
 	show := func(text string) {
 		t.Helper()
