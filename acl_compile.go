@@ -439,6 +439,9 @@ type AclLocalPolicy struct {
 	// tls/ endpoint's route table and invite list, which TlsEndpointRules answers. It enters no row; the caller must not
 	// change it.
 	Tls *AclTlsBlock
+	// The document's roles block as compiled under the team_roles feature (acl_policy_roles.go), nil with none: what a
+	// device's address is drawn by. It enters no row; the caller must not change it.
+	Roles []AclLocalRole
 }
 
 // One rule's detail.
@@ -917,6 +920,10 @@ func (self *aclCompiler) compile() error {
 		(block != nil && block.Approvals != nil)
 	// DESIGN-COMPUTE §26.6's listeners block, under its feature, its subjects' atoms among the rows' atoms
 	if err := self.compileListenersBlock(); err != nil {
+		return err
+	}
+	// the network's own roles, under their feature
+	if err := self.compileRoles(); err != nil {
 		return err
 	}
 	// QD-1587's implicit tag owners, last, once every other atom is materialized (acl_compile_implicit_tags.go)
