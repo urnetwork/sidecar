@@ -360,6 +360,8 @@ type ConfigClient struct {
 	saveDue bool
 
 	configLog atomic.Pointer[ConfigLog]
+	// the newest state publish kept, behind configLog's while a run of entries applies (KeptState)
+	keptState atomic.Pointer[ConfigState]
 	// Only the newest decrypted head this client actually verified, for offline policy tests.
 	localHead atomic.Pointer[configClientLocalHead]
 	// the log a full start builds while its pages apply, nil outside one: what VerifiedState answers before configLog
@@ -399,7 +401,8 @@ type ConfigClient struct {
 	floor *bridge.AuthPin
 	// the authlog/ the next follow keeps the log in from then on, nil for none (keepIn)
 	nextStore SidecarStore
-	// the authlog/ the log was kept in before, whose copy goes once the new one holds it: nil for none, under followLock
+	// the authlog/ the log was kept in before, whose copy and vetoes go once the new one holds them: nil for none, under
+	// followLock
 	leftStore SidecarStore
 	// what stopped the last follow, nil once one ends well
 	followErr error
@@ -601,6 +604,16 @@ func (self *ConfigClient) State() *ConfigState {
 		return nil
 	}
 	return log.State()
+}
+
+// The newest state whose entries this client kept, before any entry callback hears of them (publish): State while no run
+// of entries applies, and below it while a later entry of one waits, as a base's head does for up to FollowTimeout where
+// the store hangs. A write that failed counts as kept, as it does for the callbacks. Never a state between an activation
+// this device refused and its reversal, on which nothing acts (§7.9's precedence row). Nil before the first. What keeps
+// a pin of its own, as a device role does, goes by it: a restart comes back with no newer one. Safe for concurrent use,
+// with no lock.
+func (self *ConfigClient) KeptState() *ConfigState {
+	return self.keptState.Load()
 }
 
 // The config head state's newest base names, as this device holds it; nil while it holds none. Reads no store and asks
@@ -1001,18 +1014,25 @@ func (self *ConfigClient) takeNextStore() {
 }
 
 // Removes the copy of the log in the authlog/ it was kept in before, once the new one holds it, so a store that comes
-// back there never starts a restart from a position this device is long past. Under followLock.
+// back there never starts a restart from a position this device is long past; and the vetoes there, once the new one
+// holds those too. Under followLock.
 func (self *ConfigClient) dropLeftStore() {
 	if self.leftStore == nil || self.saveDue || !configClientKeepsLogOf(self.args.Store, self.args.GenesisChain) {
 		// a save with no log to stand on yet writes nothing
 		return
 	}
-	for _, name := range []string{configClientFileName, configVetoFileName} {
+	names, stored := []string{configClientFileName}, self.vetoesStored()
+	if stored {
+		names = append(names, configVetoFileName)
+	}
+	for _, name := range names {
 		if err := self.leftStore.Remove(name); err != nil && !errors.Is(err, ErrSidecarStoreAbsent) {
 			self.log.Warningf("[config]the log's copy beside the store it left stays: %v", err)
 		}
 	}
-	self.leftStore = nil
+	if stored {
+		self.leftStore = nil
+	}
 }
 
 // The channel the follow just armed for a joining device's config key, cleared, so a fired one wakes one wait alone;
@@ -1996,6 +2016,9 @@ func (self *ConfigClient) publish(log *ConfigLog, before *ConfigState, verdicts 
 	}()
 	saveErr := self.save(before, sourceSelection)
 	self.saveDue = saveErr != nil
+	if !log.beforeReversal() {
+		self.keptState.Store(state)
+	}
 	if errors.Is(saveErr, errConfigReversalAhead) {
 		// kept at the reversal, a few entries on
 		saveErr = nil

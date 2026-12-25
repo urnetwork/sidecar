@@ -23,7 +23,8 @@
 //	           the login for a lost renewal, refresh kept, so the attempt's own answer, should it still come, restores
 //	           it
 //	unsent     a request that never left this device, no exit, name or company answering, presented nothing: its note
-//	           goes, then the attempt, the login as it stood
+//	           goes, then the attempt, the login as it stood before it, though another device gave the answer up
+//	           meanwhile
 //	call ends  a renewal goes on to its answer's write without the call that asked for it, and an answer the store does
 //	           not take yet is offered it again until StrictPresentTimeout (oauth_present.go), so a run the person
 //	           stopped never costs them a sign-in
@@ -602,7 +603,7 @@ func (self *PlanRenewer) clearAttempt(ctx context.Context, attempt *ConnectionRe
 		if refresh == nil || string(refresh.AttemptId) != string(attempt.Refresh.AttemptId) {
 			return nil, nil
 		}
-		connection.Refresh = nil
+		attempt.clear(connection)
 		return connection, nil
 	})
 	if err == nil {

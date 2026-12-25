@@ -111,7 +111,7 @@ func TestModelEnclaveConfigReadsAgainWhatWasOvertaken(t *testing.T) {
 	settingsPath := EnclaveSettingsPath(world.file.EnclaveId)
 	world.vault.push(
 		&evsTestChange{path: path.Dir(settingsPath), children: []string{path.Base(settingsPath)}},
-		&evsTestChange{path: settingsPath, content: data},
+		&evsTestChange{path: settingsPath, content: data, segment: true},
 	)
 	reads := func(what string) {
 		t.Helper()

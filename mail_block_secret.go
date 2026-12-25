@@ -443,7 +443,8 @@ func (self *MailClient) publishMailBlocksInTurn(ctx context.Context, book *mailB
 // Publishes what the person has just chosen on this device. A device that joined a moment ago, in a network whose store is
 // on a device, holds the designation of that store but not yet the key that opens it, which another of her devices hands
 // it: her choice waits for it here, and does not come back to her as refused. So it does while another of her devices,
-// which publishes the same decision in its own pass, makes the set's repo.
+// which publishes the same decision in its own pass, makes the set's repo, and while this one waits to hear which storage
+// format its network has, which it asks core again after each change to the network.
 func (self *MailClient) publishMailChoice(ctx context.Context, book *mailBlockBook) error {
 	err := awaitMailReceivers(ctx, self.clock, self.settings.Vault.blockSettings(), func() error { return self.publishMailBlocks(ctx, book) })
 	if errors.Is(err, ErrDeviceSealNoReaderKey) {
@@ -458,7 +459,7 @@ func (self *MailClient) publishMailChoice(ctx context.Context, book *mailBlockBo
 var ErrMailBlockFormat = errors.New("mail: blocking needs storage format 2, which this network's store does not take yet")
 
 // Nil where the store takes a block set, a versionless file and so of storage format 2; ErrMailBlockFormat where it says
-// it does not, and ErrMailUnbound while this device has not heard.
+// it does not, and ErrMailUnbound while this device has not heard, with ErrEvsFormat2GateUnknown where it will.
 func mailBlockStoreTakes(evs *EvsClient) error {
 	if evs == nil {
 		return ErrMailUnbound
@@ -468,6 +469,10 @@ func mailBlockStoreTakes(evs *EvsClient) error {
 	}
 	if admitted, known := evs.Format2Gate(); known && !admitted {
 		return ErrMailBlockFormat
+	}
+	// asked once: what waits for the answer is awaitMailReceivers
+	if _, err := evs.awaitFormat2Admitted(context.Background(), 0); err != nil {
+		return fmt.Errorf("%w: %w", ErrMailUnbound, err)
 	}
 	return fmt.Errorf("%w: evs does not admit format 2 yet", ErrMailUnbound)
 }
@@ -490,13 +495,13 @@ func mailBlockRepoForming(err error) bool {
 	return errors.Is(err, errMailBlockRepoTaken) || errors.Is(err, errMailBlockSharesTaken) || connectionRepoUnsettled(err)
 }
 
-// Runs publish until it knows the receivers and no other device is making the set's repo, every ReceiverCheckInterval and
-// for ReceiverTimeout at most. What still stands in the way then is the answer.
+// Runs publish until it knows the receivers and the store's format and no other device is making the set's repo, every
+// ReceiverCheckInterval and for ReceiverTimeout at most. What still stands in the way then is the answer.
 func awaitMailReceivers(ctx context.Context, clock Clock, settings *MailBlockSettings, publish func() error) error {
 	timeout := clock.After(settings.ReceiverTimeout)
 	for {
 		err := publish()
-		if !errors.Is(err, errMailReceiversUnknown) && !mailBlockRepoForming(err) {
+		if !errors.Is(err, errMailReceiversUnknown) && !errors.Is(err, ErrEvsFormat2GateUnknown) && !mailBlockRepoForming(err) {
 			return err
 		}
 		select {

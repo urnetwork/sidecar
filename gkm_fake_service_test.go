@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -394,6 +395,16 @@ func (self *gkmFakeApi) CreateGroup(ctx context.Context, repoId sidecar.Id, requ
 			return gkmFakeRefusal(http.StatusBadRequest, nil)
 		}
 		groupId := sidecar.Id(form.GetGroupId())
+		rotate := &protocol.GenRotate{}
+		if err := proto.Unmarshal(request.GetGenRotate().GetBody(), rotate); err != nil {
+			return gkmFakeRefusal(http.StatusBadRequest, nil)
+		}
+		// gen/1's time is held to gkm's clock, but for one that stands with these bytes
+		generations := store.groupGenerations[groupId]
+		if stands := 0 < len(generations) && proto.Equal(generations[0], request.GetGenRotate()); !stands &&
+			sidecar.GkmClockSkew < store.clock.Now().Sub(time.UnixMilli(rotate.GetTimeMs())).Abs() {
+			return gkmFakeRefusal(http.StatusForbidden, nil)
+		}
 		// the owner marker first: a group belongs to one repo
 		if ownerRepoId, taken := store.groupOwnerRepoIds[groupId]; taken && ownerRepoId != repoId {
 			return gkmFakeRefusal(http.StatusConflict, nil)
@@ -403,10 +414,6 @@ func (self *gkmFakeApi) CreateGroup(ctx context.Context, repoId sidecar.Id, requ
 			store.repoForms[repoId] = []*bridge.Signed{request.GetForm()}
 		} else if !proto.Equal(forms[0], request.GetForm()) {
 			return gkmFakeRefusal(http.StatusConflict, forms[0])
-		}
-		rotate := &protocol.GenRotate{}
-		if err := proto.Unmarshal(request.GetGenRotate().GetBody(), rotate); err != nil {
-			return gkmFakeRefusal(http.StatusBadRequest, nil)
 		}
 		epochZero := &protocol.GkmEpochObject{
 			Header:              &protocol.GkmCommitHeader{Generation: 1, Auth: rotate.GetAuth()},
@@ -422,7 +429,7 @@ func (self *gkmFakeApi) CreateGroup(ctx context.Context, repoId sidecar.Id, requ
 		} else if !bytes.Equal(epochs[0].GetGenWrap(), epochZero.GetGenWrap()) || !bytes.Equal(epochs[0].GetSealedGroupInfo(), epochZero.GetSealedGroupInfo()) {
 			return gkmFakeRefusal(http.StatusConflict, epochs[0])
 		}
-		if generations := store.groupGenerations[groupId]; len(generations) == 0 {
+		if len(generations) == 0 {
 			store.groupGenerations[groupId] = []*bridge.Signed{request.GetGenRotate()}
 		} else if !proto.Equal(generations[0], request.GetGenRotate()) {
 			return gkmFakeRefusal(http.StatusConflict, generations[0])

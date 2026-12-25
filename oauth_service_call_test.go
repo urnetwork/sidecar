@@ -1198,6 +1198,25 @@ func TestServiceCallGenericSwitchOff(t *testing.T) {
 	}
 }
 
+// The connection cards the world's runs were shown.
+func testServiceConnectionCards(t *testing.T, world *sidecar.ServiceWorldForTest) []*sidecar.ConnectionEvent {
+	t.Helper()
+	cards := []*sidecar.ConnectionEvent{}
+	for _, event := range world.Events() {
+		card := &struct {
+			Type string `json:"type"`
+			sidecar.ConnectionEvent
+		}{}
+		if err := json.Unmarshal(event, card); err != nil {
+			t.Fatal(err)
+		}
+		if card.Type == string(sidecar.HarnessEventConnection) {
+			cards = append(cards, &card.ConnectionEvent)
+		}
+	}
+	return cards
+}
+
 // A call needs a connection with that label, active, whose feature is on: no_connection, connection_rejected,
 // service_suspended and feature_missing, each naming what the person or the agent does next.
 func TestServiceCallConnectionState(t *testing.T) {
@@ -1218,6 +1237,15 @@ func TestServiceCallConnectionState(t *testing.T) {
 	}
 	for range 2 {
 		calls.refused(`{"connection":"work","method":"GET","path":"/v1.0/me/notes/1"}`, sidecar.ServiceCodeConnectionRejected)
+		// and the run's views show the person which connection it was and why
+		cards := testServiceConnectionCards(t, calls.world)
+		if len(cards) == 0 {
+			t.Fatal("a rejected connection's call shows no card")
+		}
+		if card := cards[len(cards)-1]; card.Kind != sidecar.ConnectionEventRejected || card.Label != "work" || card.Service != "microsoft" ||
+			card.Account == "" || card.State != sidecar.ConnectionStateRejected || card.Reason != sidecar.ConnectionReasonInvalidGrant {
+			t.Fatalf("a rejected connection's card: %+v", card)
+		}
 	}
 	client, _ := calls.microsoft.Client(computetest.FakeOauthPlatformAny)
 	calls.connectMicrosoft("second", "notes")
@@ -1225,6 +1253,9 @@ func TestServiceCallConnectionState(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls.refused(`{"connection":"second","method":"GET","path":"/v1.0/me/notes/1"}`, sidecar.ServiceCodeServiceSuspended)
+	if cards := testServiceConnectionCards(t, calls.world); len(cards) != 3 || cards[2].Kind != sidecar.ConnectionEventSuspended || cards[2].Label != "second" {
+		t.Fatalf("a suspended connection's card, after %d: %+v", len(cards), cards[len(cards)-1])
+	}
 	if taken := calls.api.taken(); len(taken) != 0 {
 		t.Fatalf("%d requests", len(taken))
 	}

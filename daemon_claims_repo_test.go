@@ -1,0 +1,85 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http
+
+package sidecar
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// §16.11's where for a session in an evs repo: a clone, by name, by id or from a mount's local address, and the tree a
+// repo is mounted for all resolve to the repo's id with the config's name, which a run shows only while the repo is
+// announced. A clone whose repo this device cannot tell gives neither an id nor its remote's text.
+func TestClaimsNameAnEvsTreeByItsRepo(t *testing.T) {
+	world := newTestImplicitTagPreviewWorld(t, "claims in an evs repo", testImplicitTagPreviewTags(t))
+	running := testImplicitTagPreviewSidecar(world, world.net.owner)
+	acl, err := running.authority().(*ConfigAuthority).client.State().Acl()
+	if err != nil || len(acl.RepoIds()) == 0 {
+		t.Fatalf("the world's repos: %v", err)
+	}
+	repoId, otherRepoId := acl.RepoIds()[0], testConfigId("a repo of another network")
+	head, err := world.head.withRepoNames(map[Id]string{repoId: "field notes"}, DefaultConfigRepoNameSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.advanceHead(head)
+	mounted := &EvsLocalRepo{RepoId: repoId}
+	client := &EvsClient{}
+	client.localTier = &EvsMounts{client: client, repoIdMounts: map[Id]*EvsLocalRepo{repoId: mounted}}
+	running.leg = &sidecarConnectLeg{sidecar: running, components: []SidecarComponent{&EvsComponent{client: client}}}
+
+	home := t.TempDir()
+	project := filepath.Join(home, "work", "billing")
+	if err := os.MkdirAll(filepath.Join(project, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	daemon := newDispatchTestDaemon(t)
+	daemon.settings.Home = home
+	networkId := world.client.NetworkId()
+	if err := daemon.AddSidecar(networkId, running); err != nil {
+		t.Fatal(err)
+	}
+	resolve := func(remote string) *SidecarClaimsResolution {
+		t.Helper()
+		writeTestFile(t, filepath.Join(project, ".git", "config"), "[remote \"origin\"]\n\turl = "+remote+"\n")
+		hello := &DaemonHello{UrLocal: 1, Mode: DaemonModeHook, Version: "synthetic-version", Cwd: project}
+		return daemon.ResolveClaims(t.Context(), hello, networkId)
+	}
+
+	for _, remote := range []string{
+		"ur://" + networkId.String() + "/field%20notes",
+		"ur://" + networkId.String() + "/id:" + repoId.String(),
+		"ur::ur://" + networkId.String() + "/id:" + repoId.String(),
+		"http://127.0.0.1:41234" + EvsGitHttpPath(repoId),
+		"ssh://ur@127.0.0.1:41235" + EvsGitHttpPath(repoId),
+	} {
+		if got := resolve(remote); !got.EvsRepo || got.RepoId == nil || *got.RepoId != repoId || got.ProjectLabel != "field notes" {
+			t.Errorf("%s: %+v", remote, got)
+		}
+	}
+	for _, remote := range []string{
+		"ur://" + networkId.String() + "/launch%20plan",
+		"ur://" + testConfigId("another network").String() + "/field%20notes",
+		"ur://" + networkId.String() + "/field/notes",
+		"https://192.0.2.7:41234" + EvsGitHttpPath(otherRepoId),
+	} {
+		if got := resolve(remote); !got.EvsRepo || got.RepoId != nil || got.ProjectLabel != "" {
+			t.Errorf("%s, which this device cannot tell: %+v", remote, got)
+		}
+	}
+	elsewhere := "https://git.example/acme/billing.git"
+	if got := resolve(elsewhere); got.EvsRepo || got.RepoId != nil || got.ProjectLabel != testClaimsProjectKey {
+		t.Errorf("a tree of no evs repo: %+v", got)
+	}
+
+	// the person's own tree a repo is mounted for, whose remote is still the forge it came from, by another path to it
+	link := filepath.Join(home, "billing-link")
+	if err := os.Symlink(project, link); err != nil {
+		t.Skipf("no symlink here: %v", err)
+	}
+	mounted.Dir = link
+	if got := resolve(elsewhere); !got.EvsRepo || got.RepoId == nil || *got.RepoId != repoId || got.ProjectLabel != "field notes" {
+		t.Errorf("a mounted tree: %+v", got)
+	}
+}
