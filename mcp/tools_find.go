@@ -65,6 +65,10 @@ func addFileFind(catalog *McpCatalog) {
 		}); ok {
 			find = holder.FindRepoFiles
 		}
+		in.Mail = sidecar.FileFindMailNone
+		if mcpMailSwitchCheck(ctx, call) == nil {
+			in.Mail = sidecar.FileFindMailRun
+		}
 		out, err := find(ctx, *in, repos, mcpCallNow(call), include)
 		if err != nil {
 			return nil, err
@@ -79,6 +83,11 @@ func addFileFind(catalog *McpCatalog) {
 				file.Path = result.Fence(file.Path)
 				if file.Why != "" {
 					file.Why = result.Fence(file.Why)
+				}
+				if file.Mail != nil {
+					mail := *file.Mail
+					mail.From, mail.Words = result.Fence(mail.From), result.Fence(mail.Words)
+					file.Mail = &mail
 				}
 			}
 		}

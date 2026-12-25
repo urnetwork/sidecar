@@ -1,3 +1,5 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind
+
 // A person's role and the changes of people that wait for a second admin (identity_role_change.go,
 // identity_admin_set_sign.go), on real Sidecars over a log every reader verifies (DESIGN §7.5, §7.9; DESIGN-UI TM6, TM7).
 

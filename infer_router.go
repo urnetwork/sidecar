@@ -572,7 +572,9 @@ func (self *inferRouter) source(call *InferCall) (func(ctx context.Context, call
 		if engine == nil {
 			return nil, refused(newInferError(InferErrorModelRefused, "no local engine runs on this host"))
 		}
-		return engine.Generate, nil
+		return func(ctx context.Context, call *InferCall, emit InferEmit) error {
+			return inferLocalGenerate(ctx, engine, call, emit)
+		}, nil
 	case InferCatalogKindTee, InferCatalogKindDirect, InferCatalogKindPlan, InferCatalogKindKey:
 		path, inferError := self.remotePaths.path(call.Entry.Kind)
 		if inferError != nil {

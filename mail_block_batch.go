@@ -46,6 +46,9 @@ type MailBlockEntry struct {
 	// Set only for the website alternative that the person must open themselves.
 	UnsubscribeUrl string `json:"unsubscribe_url,omitempty"`
 	SubscribeUrl   string `json:"subscribe_url"`
+	// The person's rule that decided, empty where they did, and whether they keep the list from the rule.
+	RuleId string `json:"rule_id,omitempty"`
+	Kept   bool   `json:"kept,omitempty"`
 }
 
 // Completed choices, newest first, and the current number of active blocks.

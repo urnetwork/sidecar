@@ -258,6 +258,13 @@ type ConfigState struct {
 	// the log's kept states, which StateAt reads; nil for a state no log made
 	history *configStateHistory
 
+	// set on the state a held log answers (config_held.go): the log's own state at n, which what was signed there is
+	// judged by, while this one holds nobody that the log removed since
+	judged *ConfigState
+	// the newest entry past n that removed somebody from this state (configRemovedThrough), and on the state of a walk past
+	// a hold the entry it read; 0 on every other
+	removedThrough uint64
+
 	aclOnce  sync.Once
 	acl      *AclState
 	aclError error
@@ -978,6 +985,8 @@ func configCopyState(state *ConfigState) *ConfigState {
 		basePins:            state.basePins,
 		history:             state.history,
 		signingKeys:         state.signingKeys,
+		judged:              state.judged,
+		removedThrough:      state.removedThrough,
 		unrecorded:          state.unrecorded,
 
 		headSettingsRecordSha256:        state.headSettingsRecordSha256,

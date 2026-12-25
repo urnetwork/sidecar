@@ -83,6 +83,9 @@ A segment is in append order, which is not time order. A list runs by `time`, ne
 | `MailAttachment.name` | 256 B | cut on a UTF-8 boundary |
 | `MailAttachment.type` | 128 B | cut on a UTF-8 boundary |
 | `MailTlsBasis.operator_id` | 64 B | never: the list is ours |
+| `file_names` | 16, and 1,024 B in all | the rest left out |
+| `file_names`, one name | 512 B | left out, since a cut name names nothing |
+| `sent_to` | 32 | the rest left out |
 
 An entry at these caps takes under 16 KiB, so a segment holds at least 64.
 
@@ -92,6 +95,8 @@ An entry at these caps takes under 16 KiB, so a segment holds at least 64.
 - **`tls_label`** is 0 on a sent copy, which no reception labeled: a sent message's level is `MailOutcome.tls_level`. A reader shows 0 as no label, never as validated. `MAIL_TLS_MEMBER_SIGNED` is same-network mail, whose sender's signature replaces the label (D-MAIL-8), under the deposit rule above.
 - **`tls_basis`** has `rule` 0 on opportunistic mail and `list_version` on every label decided against the list, so a recheck knows which list it read.
 - **`spam_score`** is parts per thousand, 0 to 1,000, and a reader takes more as 1,000.
+- **`file_names`** holds each file that the subject and the text name, once, in their order and as written: a whole `ur://` link, or a word that ends as a file's name does. An address on the web or of a mail is none. A name opens nothing: a search resolves it against the files its reader may read then, so it finds a file by an email about it without opening one (DESIGN-COMPUTE.md 39.11). An entry written before the field has none, and its attachments still name files.
+- **`sent_to`** is set on a sent copy alone, by the sending device: the first 8 B of SHA-256 of each address its To, Cc and Bcc name, in lower case, read as a big-endian number. It says only whether the person has written to an address, which ranks what a stranger sends under the rest. A reader ignores it on any other entry.
 - **`merged`** marks a row a merge carried from another store (§11.12), whose labels are the source's reception's: a list may say so beside the label. Only ingest of a merge's deposit sets it.
 
 ## `f/`: flags and the clock
@@ -106,6 +111,7 @@ An op changes one key, (`message_id`, `op`, `label`), and `set` says which way. 
 | `spam` | A person's verdict that the message is spam, which `s/model` trains on and which outranks `spam_score`. |
 | `not-spam` | A person's verdict that it is not, as `spam` is. |
 | `archive` | A person's archive (QD-1477): the message leaves the Inbox folder for the Archive folder and is kept. Trash and then spam keep their precedence over it, so an archived message in trash is in Trash and not Archive, and one that is spam in Spam and not Archive. |
+| `rule:unopened_lists` | The message whose unsubscribe link the person's rule "Unsubscribe from lists I never open" used (15.9.2), set once the list took the request and cleared if a reply to it bounced. It moves the message to no folder, and no agent sets it. |
 
 A reader's folders follow from these, a message's trash op and its `spam_score`: Trash holds what is in trash, and every other folder leaves it out; Spam holds a person's `spam` verdict, else with no verdict a `spam_score` at or past the mailbox's threshold; Sent holds `sent`; Inbox leaves out spam, `sent` and `archive`; Archive holds `archive` that is not spam; a label's folder holds that label. The label is sealed in `f/` like every op, so `archive` adds no field and no value any server sees.
 

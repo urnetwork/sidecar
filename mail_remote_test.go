@@ -225,6 +225,10 @@ func TestMailRemoteReadsThroughThePairedReceiver(t *testing.T) {
 	if err != nil || !strings.Contains(inboxRead.Text, "482913") || inboxRead.Subject != "Welcome" {
 		t.Fatalf("E's inbox read %+v: %v", inboxRead, err)
 	}
+	head, err := device.ReadMessageHead(ctx, MailMessageRef{Month: pair.message.Month, Id: pair.message.Id}, false)
+	if err != nil || head.Subject != "Welcome" || head.Address != testMailIngestRecipient || head.RepoId != pair.mailboxId {
+		t.Fatalf("E's head %+v: %v", head, err)
+	}
 
 	receiverActions := len(pair.receiver.gate.actions)
 	created, err := device.CreateAlias(ctx, &MailAliasCreateArgs{LocalPart: "cy"})
