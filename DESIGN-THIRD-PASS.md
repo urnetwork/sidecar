@@ -12,9 +12,30 @@ This file holds design changes that land after [DESIGN-SECOND-PASS.md](DESIGN-SE
 
 **Go apps, a second entry numbered 4, is folded, and its text here no longer governs the build.** The owner added it on 2026-12-24, beside the work on the entry on tuning. Its handoff note had it wait for the third pass. The same day the owner decided that it is part of this release: "include go apps in the release" ([owner decision 1192](DESIGN.md#od-1192)). The design is DESIGN-COMPUTE.md §58, and none of it is built yet. Name it "Go apps" and not "entry 4", since that is tuning's number too.
 
+**The owner's design of 2026-12-24 is folded, and its text here no longer governs the build.** The owner handed it over on 2026-12-25: "There is a design change, here is the handoff", and "please incororate and fully implement" ([owner decision 1301](DESIGN.md#od-1301)). It changed Go apps and added two entries, which it numbered 5 and 6. They are entries 7 and 8 here, since those numbers were taken:
+
+- *Go apps* (its entry 4): each run gets a device and a sidecar of its own, and a Go app can follow a folder. DESIGN-COMPUTE.md §58 has it.
+- *Entry 7* (its entry 5): ur.io's "Post-AI Privacy", the products page's screens, and five features of the apps. DESIGN-UI.md has them, under "ur.io" and "Five features of 2026-12-24".
+- *Entry 8* (its entry 6): the privacy tiers. DESIGN-COMPUTE.md §59 has them.
+
+All of it is being built, and nothing of it is in a released app (2026-12-25). The tiers, the privacy page's heading and Go apps' new bridge are part of the first release ([owner decision 1303](DESIGN.md#od-1303)).
+
+**Its numbers changed at the fold, since the old ones mean other work here:**
+
+| In the design as it was handed over, in its handoff notes and in `design/mocks` | In the other documents |
+|---|---|
+| CO-193 to CO-201 | CO-199 to CO-207 |
+| UI-112 to UI-155 | UI-138 to UI-181 |
+| Q-UI-112 to Q-UI-133 | Q-UI-139 to Q-UI-160 |
+| D-UI-S1 to D-UI-S10 | D-UI-159 to D-UI-168 |
+| T73, the page of the tiers | T86 |
+| §55, Go apps | §58 |
+| §56, the tiers | §59 |
+| Its numbers for R-WASM, D-WASM, Q-WASM, D-PMT, Q-PMT and the tests | the same |
+
 **Entry 6 is folded.** It is git on hosts outside URnetwork, with the person's own SSH key. The design is DESIGN-COMPUTE.md §57. Its core is in, and no app has it yet (2026-12-24).
 
-**Numbers taken outside this file.** CO-192 is `ur`'s releases. The next free numbers are §59 and CO-199.
+**Numbers taken outside this file.** CO-192 is `ur`'s releases. The next free numbers are §60 and CO-208.
 
 **Where a number went.** §52.1 to §52.9 and §53.1 to §53.11 kept their numbers in DESIGN-COMPUTE.md, so a code comment that names this file and a section, such as "DESIGN-THIRD-PASS §53.4", means DESIGN-COMPUTE.md's section of that number. Two numbers moved: the orders of work (once 52.10 and 53.12) are done or are in the lists of what waits, and the wait first numbered K-141 is K-143, since DESIGN-MCP.md on the main branch had already taken K-141 and K-142. Two owner statements moved as well, since entry 3's were published first: CO-187 (long sessions) was CO-184, and CO-188 (the standing answer) was CO-185, so a commit from before 2026-12-23's merge may name them by the old number.
 
@@ -27,8 +48,10 @@ This file holds design changes that land after [DESIGN-SECOND-PASS.md](DESIGN-SE
 | 3 | [Skills: opened, and helping](#3-skills-opened-and-helping-co-184) | CO-184, CO-185, CO-186 | 2026-12-23 | DESIGN-COMPUTE.md: a new §54, and edits to §18, §18.1, §20.9, §31.4, §31.10, §31.14.1 and §41.19; DESIGN.md §16.7; DESIGN-UI.md T51 and T53; INTEGRATION.md's TMPL-15 and HIMP-7. For the implementer: [SKILL-OPENINGS-HANDOFF.md](SKILL-OPENINGS-HANDOFF.md) | the opening check folded (54.2, 54.4); the rest not folded |
 | 4 | [Tuning in the app](#4-tuning-in-the-app-co-189) | CO-189, with owner decisions 1136 and 1137 | 2026-12-23 | DESIGN-COMPUTE.md: a new §55, and edits to §2.4 (IC-44), §18.1, §28.6, §31.2, §31.4 and §31.14.1; INTEGRATION.md's TUNE tests; DESIGN-UI.md T49 and a new screen | folded |
 | 5 | [Your own provider keys](#5-your-own-provider-keys-co-190) | CO-190 (owner decision 1136) | 2026-12-23 | DESIGN-COMPUTE.md: a new §56, and edits to the non-goals, §2.8, §6.3, §6.4, §8.12 (Q-GW-4), §9.13, §15.1, §16.4, §30.8, §30.10, §40.13, §46, §47.5 and §47.6; DESIGN-UI.md A6, T4, T7 and T49; the security page and the Bot page of the site | folded |
-| 4 | [Go apps: built and run on every app](#4-go-apps-built-and-run-on-every-app-co-187) | CO-187 to CO-192 as it numbers them (CO-193 to CO-198 since the fold) | 2026-12-24 | DESIGN-COMPUTE.md: a new §58, and edits to §2.4, §7.8, §15.1, §15.2, §20.9 and §42.7; DESIGN.md §4, §13.7, §16, §18.4, §18.8 and §18.10; DESIGN-UI.md; INTEGRATION.md. For the implementer: [GO-APPS-HANDOFF.md](GO-APPS-HANDOFF.md) | folded |
+| 4 | [Go apps: built and run on every app](#4-go-apps-built-and-run-on-every-app-co-187) | CO-187 to CO-195 as it numbers them (CO-193 to CO-201 since the fold) | 2026-12-24 | DESIGN-COMPUTE.md: a new §58, and edits to §2.4, §7.8, §15.1, §15.2, §20.9 and §42.7; DESIGN.md §4, §13.7, §16, §18.4, §18.8 and §18.10; DESIGN-UI.md; INTEGRATION.md. For the implementer: [GO-APPS-HANDOFF.md](GO-APPS-HANDOFF.md) | folded |
 | 6 | [Git on outside hosts, with the person's own SSH key](#6-git-on-outside-hosts-with-the-persons-own-ssh-key-co-191) | CO-191, with owner decisions 1146, 1147 and 1157 | 2026-12-23 | DESIGN-COMPUTE.md: a new §57, and edits to §13.5, §13.11, §16.3 and §16.4; DESIGN.md §2.6, §2.8, §11.11 and §16.8; INTEGRATION.md's GITH tests; DESIGN-UI.md's page "Git and sign-ins" is still to come | folded |
+| 7 | [ur.io: "Post-AI Privacy", real screens on the products stack, and five features](#7-urio-post-ai-privacy-real-screens-on-the-products-stack-and-five-features) | UI-112 to UI-155 as it numbers them (UI-138 to UI-181 since the fold) | 2026-12-24 | DESIGN-UI.md: "ur.io", "Five features of 2026-12-24", and T1, T3, T43, T46, B6, B18, B25, BR1 and BR2; DESIGN-COMPUTE.md §39.8, §39.11 and §39.12; DESIGN.md §3.7, §12.7 and §15.9; INTEGRATION.md. For the implementer: [SITE-SLICES-HANDOFF.md](SITE-SLICES-HANDOFF.md) | folded |
+| 8 | [Private model tiers](#8-private-model-tiers) | CO-196 to CO-201 as it numbers them (CO-202 to CO-207 since the fold) | 2026-12-24 | DESIGN-COMPUTE.md: a new §59, and edits to §2.8, §4.3, §5.4, §6.4, §7.12, §11.7, §16.4, §21.6, §23.5 and §47.6; DESIGN-UI.md's T86 and the pills; INTEGRATION.md's PMT tests. For the implementer: [MODEL-TIERS-HANDOFF.md](MODEL-TIERS-HANDOFF.md) | folded |
 
 **The rest of the fold of entries 1 and 2.** The changes for long sessions (CO-187, 2026-12-22) had no entry here. The same fold wrote them into DESIGN-COMPUTE.md §7.6, §7.7, §24.5 and §24.6, with [the LONG tests](INTEGRATION.md#long-1).
 
@@ -419,7 +442,7 @@ Read on 2026-12-23. No provider was called and no key was used.
 - **OpenRouter:** [calls](https://openrouter.ai/docs/api-reference/overview), [the current key](https://openrouter.ai/docs/api-reference/api-keys/get-current-api-key), [models](https://openrouter.ai/docs/guides/overview/models), [choice of host](https://openrouter.ai/docs/guides/routing/provider-selection), [reasoning](https://openrouter.ai/docs/use-cases/reasoning-tokens), [errors](https://openrouter.ai/docs/api-reference/errors), [what it keeps](https://openrouter.ai/docs/guides/privacy/data-collection).
 - **Not found in any page:** the exact body of a wrong key's answer at xAI, whether a restricted OpenAI key may list models, how Google's, xAI's and OpenAI's keys begin, and a way to tell from outside whether a Google key's project has billing. The release check looks at the first two.
 
-**The next entry, Go apps, keeps the numbers it was written with.** In it CO-187 to CO-192 are its own owner statements and §55 is its own section. Elsewhere those numbers mean long sessions, the standing answer, tuning, own provider keys, git access and `ur`'s releases, and tuning's section. At the fold CO-187 became CO-193, CO-188 became CO-194, CO-189 became CO-195, CO-190 became CO-196, CO-191 became CO-197, CO-192 became CO-198, and §55 became §58. Its R-WASM, D-WASM, Q-WASM and WASM numbers stayed ([owner decision 1191](DESIGN.md#od-1191)).
+**The next entry, Go apps, keeps the numbers it was written with.** In it CO-187 to CO-195 are its own owner statements and §55 is its own section. Elsewhere those numbers mean long sessions, the standing answer, tuning, own provider keys, git access and `ur`'s releases, and tuning's section. At the fold CO-187 became CO-193, CO-188 became CO-194, CO-189 became CO-195, CO-190 became CO-196, CO-191 became CO-197, CO-192 became CO-198, CO-193 became CO-199, CO-194 became CO-200, CO-195 became CO-201, and §55 became §58. Its R-WASM, D-WASM, Q-WASM and WASM numbers stayed ([owner decision 1191](DESIGN.md#od-1191)).
 
 ## 4. Go apps: built and run on every app (CO-187)
 
@@ -437,17 +460,23 @@ Read on 2026-12-23. No provider was called and no key was used.
 
 > CO-192: Answered five questions one at a time (2026-12-24), each with its recommended option: Q-WASM-2 "Go apps (Recommended)"; Q-WASM-3 "Yes, in the sandbox (Recommended)"; Q-WASM-4 "Not at first (Recommended)"; Q-WASM-5 "Yes, first version (Recommended)"; Q-WASM-6 "Not at first (Recommended)".
 
-**Status.** Drafted 2026-12-24, and folded the same day into DESIGN-COMPUTE.md §58. It is part of this release: "include go apps in the release" ([owner decision 1192](DESIGN.md#od-1192)). CO-188 decides that every app builds and runs, and CO-190 that the app sets itself up through a bridge. CO-191 decides Q-WASM-1, and CO-192 decides Q-WASM-2 to Q-WASM-6. Q-WASM-7 to Q-WASM-9 are technical and open, each with a recommended answer. The implementer's note is [GO-APPS-HANDOFF.md](GO-APPS-HANDOFF.md).
+> CO-193: "the go app ur bridge needs to include filesystem notify for evs filesystem change events" (2026-12-24)
+
+> CO-194: "For the wasm bridge, i really want a device+side remote that connects to a new device+sidecar per wasm process, so that we can allocated and clean up one device+sidecar per wasm process cleanly. the device+sidecar remote should use a local in memory pipe for communication between the wasm sandbox and the outer process" (2026-12-24)
+
+> CO-195, on Q-WASM-13, may a Team member who isn't an admin approve a Go app: "Yes, within their access (Recommended)" (2026-12-24)
+
+**Status.** Drafted 2026-12-24, and folded the same day into DESIGN-COMPUTE.md §58. It is part of this release: "include go apps in the release" ([owner decision 1192](DESIGN.md#od-1192)). CO-188 decides that every app builds and runs, and CO-190 that the app sets itself up through a bridge. CO-191 decides Q-WASM-1, and CO-192 decides Q-WASM-2 to Q-WASM-6. Amended the same day for CO-193 (a Go app can follow a folder) and CO-194 (each run has a device and a sidecar of its own), and folded again on 2026-12-25. CO-195 decides Q-WASM-13. The other questions are settled on their recommended answers ([owner decision 1302](DESIGN.md#od-1302)). The implementer's note is [GO-APPS-HANDOFF.md](GO-APPS-HANDOFF.md).
 
 ### Summary
 
-**A person writes Go in any app, builds it there, and runs the result on any of their devices.** The result is one `.wasm` file, a **Go app**. It reaches sidecar through a bridge, so its own `main()` can publish a name at the TLS edge and keep its data in EVS. It holds no key, and it can do only what the person approved for that file.
+**A person writes Go in any app, builds it there, and runs the result on any of their devices.** The result is one `.wasm` file, a **Go app**. Each time it runs, the app makes it **a new device and a new sidecar**, and joins them to it by a pipe in memory. Its own `main()` publishes a name at the TLS edge and keeps its data in EVS through them. When it ends, both are closed and nothing is left. The Go app holds no key, and its sidecar holds keys only to what the person approved for that file.
 
 | Part | What | Recommended |
 |---|---|---|
 | A | **The toolchain**: Go's own compiler and linker, copied under our import path, in every app | Yes |
 | B | **Running**: wazero on desktops, the web engine on phones and ur.io | Yes |
-| C | **The bridge**: a Go package, `ur`, for most of what the running sidecar does | Yes |
+| C | **The bridge**: a Go package, `ur`, with small remotes for the process's own device and sidecar | Decided (CO-194) |
 | D | **Its own identity**: permissions held by the file, asked for as it needs them | Decided (CO-191) |
 
 The name is the owner's choice (Q-WASM-2). "Program" already means a set of agent instructions (§29).
@@ -489,13 +518,39 @@ wazero compiles only for the systems in its own list, which has neither `ios` no
 - When publishing was refused, `ListenTls` returned an error and the app ended.
 - **The file listed what it could use:** EVS, TLS and streams. The `ur` package also offered mail, which the app never called, and mail was not in the list. Go's linker drops what isn't used.
 
+**A device and sidecar for each process** (CO-194), in a second prototype on the test Mac. wazero ran the Go app of §55.5. Outside, each process had its own stand-in for a device and sidecar, joined to it by a pipe in memory:
+
+| Tried | Result |
+|---|---|
+| 100 processes at once, each writing and reading its own note over HTTP, 2,000 requests in all | 1.8 s. None wrong, and none saw another's note |
+| Stopping all 100 | 2 ms. No device, sidecar or goroutine left |
+| Stopping an app in an endless loop | 46 ms, its device and sidecar closed too |
+| An app refused permission to publish | its `main()` ended, and its device and sidecar with it |
+| 32 MB in and 32 MB out through the app's HTTP | 2.4 s, each byte crossing the pipe twice |
+| Size of the Go app | 9.9 MB, where the same kind of app with Go's `net/http` alone is 9.2 MB |
+| **The same with the SDK's own `DeviceRemote` linked in** | **61.7 MB, or 13.7 MB compressed**: it brings the whole network engine. Built for the browser's wasm target, since `connect` doesn't build for `wasip1` |
+| 40 real SDK devices in one process, none connected | 0.1 MB and 6 or 7 goroutines each, under 1 ms to make, no goroutine left after closing |
+
+A connected device and a real sidecar weren't measured. They are step 2's first numbers (§55.14).
+
+**Following a folder** (CO-193), in the first prototype, with a stand-in for EVS:
+
+- The app followed one folder, kept its files in memory and served them over HTTP at the same time.
+- Waiting for two seconds took 0.8 ms of CPU.
+- 10,000 writes to 101 files, made at once, reached the app as 101 events, and it ended with the last content.
+- A change in another folder never reached it. When its permission was withdrawn, the watch ended with that error and the app kept serving.
+
 ### What we have today
 
 - **`Sidecar.ListenTls`** (`tls_component.go:856`) serves a `tls/` name inside the app's process and answers a `net.Listener` of plain HTTP/1.1. TLS ends on the device, with its own key. This is the hard half of CO-189, and it is built.
 - **Tool handlers, each with a tier and its checks, in two places.** The root package has the Harness's (`HarnessTool`, 33 types), which every app links: files, git, search, web, mail, calendars, agents, enclaves, connected services. `mcp/` has about 80 more by name, DNS, sockets and TLS among them, but the sdk refuses to link `mcp/`, so phones have none of those.
 - **Phones listen only while the app is open; ur.io's pages and the extension never listen** (DESIGN §18.4, "Listen: mail, sockets, TLS"; D-SDK-40).
+- **EVS already tells a device when a followed folder changes** (`EvsRepo.Subscribe`, `evs_subscribe.go:329`; DESIGN §11.10): up to 16 folders a subscription, lost hints made up, each change raised once and in order. It names the folder that was touched, not the file, and forgets its place when the process ends.
 - **Agents on a person's device have no way to run code** (R-HARN-4, IC-36).
-- **Embedding sidecar in the app itself doesn't build.** `connect` fails to compile for `wasip1`, which has no sockets. It would also give each Go app a device identity and keys of its own, and the page Worker's sidecar alone is about 58 MB unstripped.
+- **Embedding sidecar in the app itself doesn't build.** `connect` fails to compile for `wasip1`, which has no sockets, and the page Worker's sidecar alone is about 58 MB unstripped.
+- **Remotes are how our apps already work.** `DeviceRemote` drives a `DeviceLocal` in another process over any connection its dialer returns (`device_rpc_transport.go:74`, in sdk). It keeps changes until the device answers. `NewSidecarRemote` does the same for a sidecar, over the daemon's control socket (`sidecar_remote.go:73`, on sdk's `sidecar` branch).
+- **Many devices in one process** already run in our proxy service, as `HostedIncompatible` devices, which share the network's settings and nothing else.
+- **A sidecar that lasts minutes** is what a cloud agent has: a child or keyed client marked ephemeral, admitted by a Delegation with fixed tags, its state in memory, and removed at once when it closes (DESIGN §7.7, §7.9).
 
 ### Where the design is
 
@@ -506,7 +561,8 @@ DESIGN-COMPUTE.md §58 holds it, each part under the number it had here: 55.3 is
 - Go 1.27.5's source: `cmd/dist/buildtool.go` for the copy and its list. Go's release notes for 1.27 mention wasm only for its experimental SIMD packages.
 - wazero v1.12.0's README and source. The WASI post on Go's blog (2023-09-13), for `wasip1` having no full sockets.
 - Apple's App Review Guidelines, 2.5.2 and 4.7, and Google Play's Device and Network Abuse policy, read 2026-12-24. How they apply to wasm is our reading.
-- The code at 54e4cb6b7. No papers were used, so nothing is filed in factury.
+- Let's Encrypt's rate limits, read 2026-12-24.
+- The code at 54e4cb6b7, and at 8441617e6 for §55.5.1 (`evs_subscribe.go`, `evs_payload.go:352`, `evs_list.go`). No papers were used, so nothing is filed in factury.
 
 ## 6. Git on outside hosts, with the person's own SSH key (CO-191)
 
@@ -530,3 +586,59 @@ DESIGN-COMPUTE.md §57 holds it, each part under the number it had here. The edi
 - **GitLab.com:** [settings](https://docs.gitlab.com/user/gitlab_com/): altssh.gitlab.com on 443, and its host keys.
 - **Bitbucket:** [port 22 blocked](https://support.atlassian.com/bitbucket-cloud/kb/port-22-is-blocked-on-local-network/) (altssh.bitbucket.org on 443), [the change of its host keys](https://support.atlassian.com/bitbucket-cloud/kb/bitbucket-cloud-ssh-host-key-rotation-faq/).
 - **Read on 2026-12-23.** No host was connected to with a key.
+
+## 7. ur.io: "Post-AI Privacy", real screens on the products stack, and five features
+
+Its number was 5 in the design as it was handed over. The text below keeps that design's own numbers; the table at the top of this file says what each is now.
+
+**Status.** Drafted 2026-12-24 and folded on 2026-12-25. The owner has answered the questions put to them. Q-UI-112, 116, 120 and 131 stand on their recommended answers ([owner decision 1302](DESIGN.md#od-1302)), and so does Q-UI-117, whose name is still to be reserved or replaced before the page ships.
+
+### Where the design is
+
+- **The owner's words** are DESIGN-UI.md's UI-138 to UI-181.
+- **Parts A and B,** the privacy page and the stack, are in DESIGN-UI.md under "ur.io". The new stack is drawn in [ui-products-slices.html](design/mocks/ui-products-slices.html), each screen in [design/mocks/slices](design/mocks/slices).
+- **Parts C to G** are DESIGN-UI.md's "Five features of 2026-12-24": Rules in Burner, Bridge's rows and New enclave, a file found by words in an email, "Done with this login", and a deleted address that bounces at once. DESIGN.md §15.9 and §12.7 and DESIGN-COMPUTE.md §39 have their halves of it.
+- **The tests** are INTEGRATION.md's SITE-8 to SITE-10, MAIL-RULE-1, BR-ENC-1, FILE-MAIL-1, FILE-MAIL-2, LOGIN-DONE-1 and BOUNCE-1.
+
+### What we had on 2026-12-24
+
+- **The privacy page** is the legal policy. Its big heading is the document's own title, "Products Privacy Policy", under a badge that says "Legal" (`ur.io/react/src/pages/LegalDoc.jsx` and `ur.io/astro/src/content/Legal.astro`, which also draw the terms and the vulnerability policy). The policy is in English in every language, by design.
+- **The stack** has eleven layers. L11, L10 and L9 draw the app. The other eight are plates, and a selected one shows a small abstract picture near its foot, with most of the plate empty. In the site's code it is the `<g class="detail">` of each plate in `ExplodedConnect.jsx`, on `origin/ui-parity/site-products`.
+
+### Alternatives considered
+
+- **Pictures of the real app on the plates.** They can't go wrong by hand, but they blur when tilted, need one for each language and plate size, and freeze prices.
+- **Storage's settings (ST3) for the storage slice.** It is real, but it shows settings: where the store is and how much it holds. It shows no file, and fills under half the plate. It is kept at `design/mocks/slices/alternatives/evs-storage.html`.
+- **The model picker (T4) for the models.** It shows a free local model and the sealed models' prices, which the callout talks about, but it is a list. The owner chose the harness at work (UI-115). It is kept at `design/mocks/slices/alternatives/tee-picker.html`.
+- **Burner's home (B1) for mail.** It shows addresses, but nothing happens on it. It is kept at `design/mocks/slices/alternatives/mail-home.html`.
+- **The enclave, TLS edge and harness slices.** Drawn, then taken off with their layers. They are kept in `design/mocks/slices/alternatives/`: `encl-indexer.html`, `tls-bridge.html` and `harn-attached.html`.
+- **Moving the policy to another address** and making /privacy a marketing page. The stores and the apps link to /privacy as the policy.
+
+### Research
+
+- Google Play's User Data policy, read 2026-12-24, on labelling a privacy policy. California's law also asks for a clear link with the word "privacy"; its exact wording was confirmed only from a secondary source.
+- The app's screens on `origin/ui-parity/android-next`, whose recorded pictures the slices were drawn from. Burner and Storage have none, so mail follows the code and [ui-app.html](design/mocks/ui-app.html).
+- No papers were used.
+
+## 8. Private model tiers
+
+Its number was 6 in the design as it was handed over. The text below keeps that design's own numbers.
+
+**Status.** Drafted 2026-12-24, rewritten the same day for CO-198, and folded on 2026-12-25. The owner's questions are decided. Q-PMT-5 and Q-PMT-6 are settled on their recommended answers ([owner decision 1302](DESIGN.md#od-1302)).
+
+### Where the design is
+
+DESIGN-COMPUTE.md §59 holds it, each part under the number it had here: 56.3 is 59.3. The owner's words are CO-202 to CO-207 there. The page is DESIGN-UI.md's T86, and the tests are INTEGRATION.md's [PMT tests](INTEGRATION.md#pmt-1).
+
+### What we had on 2026-12-24
+
+- **Two facts decide privacy, each in its own words.** The label says whose code reads a request: `A1`, `A2`, `AP` or `none` (COMPUTE §4.3). The holder says who has the machine: a custodian, or anonymous (§4.3.1). A person sees "In a TEE at Chutes · AP · anonymous holder".
+- **The stricter rule falls on the more private provider.** A run that has read mail may not use Chutes unless an admin sets `anonymous_private` (`infer_tee_placement.go:155` on `sidecar`). engy, with no TEE, may read the same mail after one prompt (CO-34, D-INFER-6).
+- **Prompts are for each provider.** `inference:engy`, `inference:saygm`, each `harness:` and each `enclave:` id ask at their first use (§2.8).
+- **Nobody we launch with has shown who holds its machines** (§4.4, K-104).
+
+### Research
+
+- Apple's App Review Guidelines, 5.1.2(i), read 2026-12-24: "You must clearly disclose where personal data will be shared with third parties, including with third-party AI, and obtain explicit permission before doing so."
+- The code on `origin/sidecar`: `infer_tee_placement.go`, `acl_compute_block.go`, `models_gate.go`, `infer_check_marks.go`.
+- COMPUTE §2.8, §4.3 to §4.4, §16.4 and §47.6. No papers were used.
