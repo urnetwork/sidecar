@@ -189,6 +189,8 @@ func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, foll
 	} else if wire.args.Log != nil {
 		wire.args.Log.Warningf("[bridge]%s no share signer is renewed here: %v", wire.args.NetworkId, err)
 	}
+	// a Team's device stands in its first role's range, and moves when that role changes (§17.4's Role ranges)
+	go filer.FollowAddress(wire.host.ctx)
 	// §17.7.1's discovery beside the bridge, its shares filing through this network's filer (owner decision 778); a
 	// network whose discovery does not build keeps its bridge, and discovery's methods answer that none runs
 	discovery, err := newUrBridgeDiscovery(wire, running, follower.AclLocal, filer)
