@@ -528,6 +528,7 @@ type testServingListener struct {
 	refused chan struct{}
 }
 
+// Notes what the listener was told, and says once that it serves.
 func (self *testServingListener) SetServing(serving bool) {
 	if serving {
 		self.once.Do(self.onServing)

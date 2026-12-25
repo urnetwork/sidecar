@@ -23,8 +23,8 @@ func (self *testUrAdminRecordTarget) fileNewTeamRecord(ctx context.Context) (sid
 	return self.repoId, self.err
 }
 
-// ur admin record new files one only on the person's yes at the terminal, and names the record it filed; beside a live
-// one it says how that one is declined.
+// ur admin record new files one only on the person's yes at the terminal, and names the record it filed, also one that is
+// not ready yet; beside a live one it says how that one is declined.
 func TestUrAdminRecordNewAsksAPerson(t *testing.T) {
 	for _, one := range []struct {
 		name   string
@@ -38,6 +38,7 @@ func TestUrAdminRecordNewAsksAPerson(t *testing.T) {
 		{name: "no", tty: true, answer: "n", says: "nothing changed"},
 		{name: "yes", tty: true, answer: "y", filed: 1, says: "the team record is "},
 		{name: "one stands", tty: true, answer: "y", err: fmt.Errorf("%w: here", sidecar.ErrTeamRecordStands), filed: 1, says: "ur evs delete"},
+		{name: "not ready", tty: true, answer: "y", err: fmt.Errorf("%w: no answer", sidecar.ErrTeamRecordUnfinished), filed: 1, says: "goes on with it by itself"},
 	} {
 		t.Run(one.name, func(t *testing.T) {
 			target := &testUrAdminRecordTarget{repoId: sidecar.NewId(), err: one.err}
@@ -59,10 +60,10 @@ func TestUrAdminRecordNewAsksAPerson(t *testing.T) {
 			}
 			code := cli.main(t.Context(), []string{"ur", "admin", "record", "new"})
 			said := stdout.String() + stderr.String()
-			if (code == urExitOk) != (one.tty && one.err == nil) || target.filed != one.filed || !strings.Contains(said, one.says) {
+			if (code == urExitOk) != (one.tty && !errors.Is(one.err, sidecar.ErrTeamRecordStands)) || target.filed != one.filed || !strings.Contains(said, one.says) {
 				t.Errorf("exit %d after %d filings: %q", code, target.filed, said)
 			}
-			if one.name == "yes" && !strings.Contains(said, target.repoId.String()) {
+			if (one.name == "yes" || one.name == "not ready") && !strings.Contains(said, target.repoId.String()) {
 				t.Errorf("it names no record: %q", said)
 			}
 		})

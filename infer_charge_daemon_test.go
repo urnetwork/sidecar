@@ -44,11 +44,11 @@ func TestDaemonInferChargeAnswersEachMismatch(t *testing.T) {
 		t.Fatalf("the reply holds %+v, wanted the first network's two mismatches", reply.Networks)
 	}
 	newest, oldest := reply.Networks[0].Mismatches[0], reply.Networks[0].Mismatches[1]
-	if newest.RequestId != refused || newest.Disputed || newest.DisputeError != "dispute_limit" || newest.Charged != (sidecar.DaemonInferChargeUsage{InputTokens: 8000, OutputTokens: 600}) {
+	if newest.RequestId != refused || newest.Disputed || newest.DisputeError != "dispute_limit" || newest.Charged != (sidecar.InferChargeUsageView{InputTokens: 8000, OutputTokens: 600}) {
 		t.Fatalf("the newest mismatch: %+v", newest)
 	}
-	if oldest.RequestId != held || !oldest.Disputed || oldest.DisputeError != "" || oldest.Charged != (sidecar.DaemonInferChargeUsage{InputTokens: 4200, CachedTokens: 7, OutputTokens: 315}) ||
-		oldest.Device != (sidecar.DaemonInferChargeUsage{InputTokens: 4000, OutputTokens: 300}) {
+	if oldest.RequestId != held || !oldest.Disputed || oldest.DisputeError != "" || oldest.Charged != (sidecar.InferChargeUsageView{InputTokens: 4200, CachedTokens: 7, OutputTokens: 315}) ||
+		oldest.Device != (sidecar.InferChargeUsageView{InputTokens: 4000, OutputTokens: 300}) {
 		t.Fatalf("the oldest mismatch: %+v", oldest)
 	}
 }
