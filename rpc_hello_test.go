@@ -819,7 +819,7 @@ func TestHelloOpensBothGates(t *testing.T) {
 			t.Fatalf("no identity for the peer")
 		}
 		if peer.SidecarId != c.to.sidecarId || peer.Generation != 1 || !bytes.Equal(peer.Binding, c.to.binding) ||
-			peer.MaxBodyByteCount != uint32(c.to.settings.ReassemblyMaxBodyByteCount) || peer.Features != 0 {
+			peer.MaxBodyByteCount != uint32(c.to.settings.ReassemblyMaxBodyByteCount) || peer.Features != SubprotocolFeatureReadsHostedStorage {
 			t.Errorf("peer %+v", peer)
 		}
 	}

@@ -64,7 +64,7 @@ func (self *Sidecar) OpenStorageWholeGkmDestination(source StorageStoreRef, dest
 	if err != nil {
 		return nil, err
 	}
-	if adopted == nil || !proto.Equal(state.Pin(), adopted) || !bytes.Equal(source.GenesisSha256, destination.GenesisSha256) {
+	if adopted == nil || !state.OnChain(adopted) || !bytes.Equal(source.GenesisSha256, destination.GenesisSha256) {
 		return nil, fmt.Errorf("%w: the destination has not adopted the verified source log", ErrStorageMigrationIncomplete)
 	}
 	identity := self.currentIdentity()

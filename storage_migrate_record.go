@@ -24,6 +24,20 @@ import (
 // The record's directory in the mover's store.
 const storageMigrateRecordPrefix = "migrate/"
 
+// Removes the record of a yes that came to nothing, as though it had not been given.
+func (self *StorageMigrationEngine) forget(migrationId Id) error {
+	if err := self.args.Store.Remove(storageMigrateRecordName(migrationId)); err != nil {
+		return err
+	}
+	self.stateLock.Lock()
+	delete(self.byId, migrationId)
+	self.stateLock.Unlock()
+	if changed := self.args.Changed; changed != nil {
+		changed()
+	}
+	return nil
+}
+
 // The record's file name.
 func storageMigrateRecordName(migrationId Id) string {
 	return storageMigrateRecordPrefix + migrationId.String() + ".json"
