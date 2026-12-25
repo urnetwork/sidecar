@@ -96,7 +96,7 @@ func TestStatusSaysWhatTheComparisonWithOtherDevicesFound(t *testing.T) {
 	for _, want := range []string{
 		"  compared: another device confirmed what this one holds of the network at 2026-12-24T06:30:00Z\n",
 		"name 2 places in the network's log that this one cannot verify",
-		"  removal:  no other device is known to hold the one at position 41 yet; open another device of the network\n",
+		"  removal:  the one at position 41 stands; no other device has confirmed yet that it sees it, as the next one opened will\n",
 		"held back since 2026-12-24T06:30:00Z: this device was shown two versions of the network that disagree",
 		"held back since 2026-12-24T06:30:00Z: another device holds entries of the network's log that this one was not given",
 		"held back since 2026-12-24T06:30:00Z: no other device has confirmed what this one holds since then; open another device",

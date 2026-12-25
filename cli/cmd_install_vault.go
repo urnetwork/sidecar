@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -40,6 +41,8 @@ func init() {
 // A target that makes the member's vault on network, a hosted one by name, or, empty, §5.8's pick.
 type urRecordVaultTarget interface {
 	fileRecordVault(ctx context.Context, network string) error
+	// Waits until this device can tell whether the member has a vault, timeout at most.
+	awaitRecordVault(ctx context.Context, network string, timeout time.Duration)
 	// Whether the member has no vault and this device files it only with their yes.
 	recordVaultWants(network string) (bool, error)
 }
@@ -56,6 +59,21 @@ func (self *urDaemonNetwork) fileRecordVault(ctx context.Context, network string
 		return err
 	}
 	return running.FileMemberVaultConfirmed(ctx)
+}
+
+// See urRecordVaultTarget. The network's log says it, so one that names the vault already is not waited for: a session on a
+// device whose store is out of reach starts, or says why not, at once.
+func (self *urDaemonNetwork) awaitRecordVault(ctx context.Context, network string, timeout time.Duration) {
+	running, err := self.mailSidecar(network)
+	if err != nil {
+		return
+	}
+	if record, err := running.Record(); err == nil {
+		if _, err := record.SessionReader().VaultId(); err == nil {
+			return
+		}
+	}
+	awaitUrStanding(ctx, running, timeout)
 }
 
 // See urRecordVaultTarget.
@@ -99,6 +117,8 @@ func urRecordVaultMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			if err := decodeUrParams(call, params); err != nil {
 				return nil, err
 			}
+			// ur harness may itself have started this daemon (§5.9), which reads its network's log again first
+			vaults.awaitRecordVault(ctx, params.Network, defaultUrMountSettings().StandTimeout)
 			wants, err := vaults.recordVaultWants(params.Network)
 			if err != nil {
 				return nil, err

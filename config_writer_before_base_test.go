@@ -84,6 +84,7 @@ type testHeldPublisher struct {
 	each func()
 }
 
+// Runs each before every publication, and before once ahead of the first.
 func (self *testHeldPublisher) PublishConfigBase(ctx context.Context, publish *sidecar.ConfigBasePublish) (*bridge.AuthPin, error) {
 	if self.each != nil {
 		self.each()

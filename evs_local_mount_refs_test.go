@@ -14,6 +14,9 @@ import (
 	"testing"
 )
 
+// A mount added again, as each daemon start does, writes nothing of the refs it receives pushes for: a tag pushed
+// between two such writes would be git's own to take, and never reach evs. An add that a stop cut short is completed
+// by the next.
 func TestEvsMountAddNeverLetsGoOfThePushedRefs(t *testing.T) {
 	ctx := context.Background()
 	system := evsTestGitRunner(t)

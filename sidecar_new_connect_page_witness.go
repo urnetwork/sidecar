@@ -1014,6 +1014,13 @@ func (self *pageWitness) SealStops() []*HeadStopError {
 	return nil
 }
 
+// Tracks a revocation this device signed in the live store's stop state, which keeps it over a restart.
+func (self *pageWitness) TrackRevocation(position uint64) {
+	if stop, _ := self.sealStop(); stop != nil {
+		stop.TrackRevocation(position)
+	}
+}
+
 // The revocations this device signed that no other device has been seen to hold.
 func (self *pageWitness) UnwitnessedRevocations() []uint64 {
 	if stop, _ := self.currentStop(); stop != nil {

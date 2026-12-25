@@ -17,16 +17,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// A reviewer's verdict on the run's change. One that fails names the criterion and the line.
-func templateTestVerdict(pass bool) *HarnessReview {
-	review := &HarnessReview{Model: "example/judge@high", Verdict: HarnessReviewVerdict{Pass: pass, Severity: "none", Criteria: []string{"Is the error handled?"}, Reasons: []HarnessReviewReason{}}}
-	if !pass {
-		review.Verdict.Severity = "major"
-		review.Verdict.Reasons = []HarnessReviewReason{{Criterion: "Is the error handled?", Finding: "It is dropped", Evidence: "api/user.go:1"}}
-	}
-	return review
-}
-
 // A run's work whose enclave has a reviewer.
 type templateTestJudgedWork struct {
 	*templateTestRunWork
@@ -34,6 +24,7 @@ type templateTestJudgedWork struct {
 	judged   []*ProgramTemplateReviewWork
 }
 
+// The next verdict, or no reviewer once they are spent.
 func (self *templateTestJudgedWork) ReviewWork(ctx context.Context, work *ProgramTemplateReviewWork) (*HarnessReview, error) {
 	self.judged = append(self.judged, work)
 	if len(self.verdicts) == 0 {
@@ -241,6 +232,7 @@ type templateAgentJudgedWork struct {
 	holds []int
 }
 
+// Asks the agent, noting how the run was held as it did.
 func (self *templateAgentJudgedWork) ReviewWork(ctx context.Context, work *ProgramTemplateReviewWork) (*HarnessReview, error) {
 	self.holds = append(self.holds, self.held())
 	return self.agent.review(ctx, work)

@@ -284,6 +284,7 @@ type testSupportHost struct {
 	takeDecisionsCount int
 }
 
+// Counts the call, and runs what the test set.
 func (self *testSupportHost) supportTakeDecisions(ctx context.Context) {
 	self.takeDecisionsCount += 1
 	if self.takeDecisions != nil {
@@ -291,6 +292,7 @@ func (self *testSupportHost) supportTakeDecisions(ctx context.Context) {
 	}
 }
 
+// The test's scan, nothing found where it set none.
 func (self *testSupportHost) ScanSharedWrite(text []byte) ([]RedactMatch, error) {
 	if self.scanShared == nil {
 		return nil, nil
@@ -615,6 +617,7 @@ type testSupportPerson struct {
 	err       error
 }
 
+// The person's key, nil for none, or the error.
 func (self *testSupportPerson) SupportPerson(context.Context) (*SupportPersonKey, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -625,6 +628,7 @@ func (self *testSupportPerson) SupportPerson(context.Context) (*SupportPersonKey
 	return &key, nil
 }
 
+// Applies the change to what is held.
 func (self *testSupportPerson) SetSupportPerson(_ context.Context, change *SupportPersonChange) (*SupportPersonKey, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -640,6 +644,7 @@ func (self *testSupportPerson) SetSupportPerson(_ context.Context, change *Suppo
 	return &written, nil
 }
 
+// Has reads and changes fail with err, nil for none.
 func (self *testSupportPerson) setErr(err error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -753,6 +758,7 @@ type testSupportDueClock struct {
 	*supportLogTestClock
 }
 
+// Moves the clock by timeout, and is over.
 func (self *testSupportDueClock) After(timeout time.Duration) <-chan time.Time {
 	self.advance(max(timeout, 0))
 	due := make(chan time.Time, 1)
@@ -766,6 +772,7 @@ type testSupportSlowPerson struct {
 	answers chan *SupportPersonKey
 }
 
+// Tells of the read, and waits for the test's answer.
 func (self *testSupportSlowPerson) SupportPerson(ctx context.Context) (*SupportPersonKey, error) {
 	self.asked <- struct{}{}
 	select {
@@ -776,6 +783,7 @@ func (self *testSupportSlowPerson) SupportPerson(ctx context.Context) (*SupportP
 	}
 }
 
+// The change over the defaults.
 func (self *testSupportSlowPerson) SetSupportPerson(_ context.Context, change *SupportPersonChange) (*SupportPersonKey, error) {
 	return change.applyTo(SupportPersonKey{Agents: true, AgentLogs: true}), nil
 }

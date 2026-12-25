@@ -182,6 +182,9 @@ type SkillSettings struct {
 	// store that refuses one for good is asked four times an hour. Positive.
 	OutboxRetryWait    time.Duration
 	OutboxRetryMaxWait time.Duration
+	// How long the outbox goes on sending a message by itself before it drops it, and knows one that it sent for the
+	// call that made it: 7 days, as support's (§28.14). Positive.
+	OutboxWindow time.Duration
 	// How many thread directories, and how many messages in one, a read lists: 1,024. Positive.
 	ThreadListMaxCount int
 
@@ -358,6 +361,7 @@ func DefaultSkillSettings() *SkillSettings {
 		OutboxMaxCount:           256,
 		OutboxRetryWait:          30 * time.Second,
 		OutboxRetryMaxWait:       15 * time.Minute,
+		OutboxWindow:             7 * 24 * time.Hour,
 		ThreadListMaxCount:       1024,
 
 		MaxWakesPerHour:      20,

@@ -382,6 +382,7 @@ type testWebSearchBudget struct {
 	agents    []*sidecar.Id
 }
 
+// Holds the price, or refuses as the test set.
 func (self *testWebSearchBudget) Hold(ctx context.Context, holdId sidecar.Id, agentId *sidecar.Id, runBudgets []*sidecar.ComputeBudget, priceNanoUsd int64) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

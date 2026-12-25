@@ -38,6 +38,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"google.golang.org/protobuf/proto"
 
@@ -75,6 +76,39 @@ const evsExportOriginalsName = "ur-export-originals"
 
 // What an export makes in its folder, the one thing that makes it a repository last.
 var evsExportNames = []string{"objects", "refs", "config", "packed-refs", evsExportOriginalsName, "HEAD"}
+
+// The folders exports of this process write now. A second export into one would take what the first has written for what
+// a stopped one left, and remove it, and the first would then call a repository whole that lacks it.
+var evsExportFolders evsExportFolderSet
+
+// Folders by what the disk says of them, so one named two ways is one.
+type evsExportFolderSet struct {
+	stateLock sync.Mutex
+	infos     []os.FileInfo
+}
+
+// Makes the folder at dir where there is none, and takes it for one export: what gives it back, or ErrEvsExport while
+// another export writes there.
+func (self *evsExportFolderSet) enter(dir string) (leave func(), err error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		return nil, err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if slices.ContainsFunc(self.infos, func(taken os.FileInfo) bool { return os.SameFile(taken, info) }) {
+		return nil, fmt.Errorf("%w: another export writes into this folder, which has to end first", ErrEvsExport)
+	}
+	self.infos = append(self.infos, info)
+	return func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.infos = slices.DeleteFunc(self.infos, func(taken os.FileInfo) bool { return taken == info })
+	}, nil
+}
 
 // Writes git's loose objects and refs into a bare repository. It keeps nothing per object: the repository's files
 // answer what it holds, so an export's memory does not grow with its history (DESIGN-DETAILS 8.2.7).

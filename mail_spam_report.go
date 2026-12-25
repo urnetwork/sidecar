@@ -517,6 +517,9 @@ func (self *MailClient) reportSpamToProvider(ctx context.Context, ref MailMessag
 		self.log.Warningf("[mail]a spam report to a provider was not sent")
 		return MailSpamReportStateFailed, nil
 	}
+	if sent.missed {
+		return MailSpamReportStateFailed, nil
+	}
 	for _, outcome := range sent.Recipients {
 		switch outcome.Outcome {
 		case MailSendQueued:
