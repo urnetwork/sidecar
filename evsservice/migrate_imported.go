@@ -5,6 +5,9 @@
 //
 //	who      the arrival's own driver, a repo admin of the newest state that is the request's signer. Nobody files one
 //	         for a repo that has arrived, so no admin lowers a pin of an active repo by it
+//	carried  a whole move brings the repo with the import it came by earlier, unchanged: that one names a migration before
+//	         this arrival's, and its signer, the earlier one's driver, stands as a reader has it stand, at its signed pin
+//	         or now (EvsImportedStatement.Verify), whoever drives this move
 //	again    one signed again, at a newer pin, stands in place of the one before while the repo arrives
 //	ends     with the repo's shred, as reseed/ does
 
@@ -35,8 +38,10 @@ func (self *EvsEngine) serveImported(request *EvsRequest, repo *protocol.EvsRepo
 		request.Refuse(EvsCheckRefusalOfCodec(err).Reply(sidecar.Id{}))
 		return
 	}
-	if statement.RepoId != request.RepoId || !bytes.Equal(statement.MigrationId.Bytes(), repo.GetMigrationId()) ||
-		!bytes.Equal(statement.SourceGenesisSha256, repo.GetMigrationSourceGenesis()) {
+	carried := sidecar.EvsRepoWholeArrival(repo.GetState())
+	named := bytes.Equal(statement.MigrationId.Bytes(), repo.GetMigrationId())
+	if statement.RepoId != request.RepoId || named == carried ||
+		!carried && !bytes.Equal(statement.SourceGenesisSha256, repo.GetMigrationSourceGenesis()) {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		return
 	}
@@ -49,7 +54,7 @@ func (self *EvsEngine) serveImported(request *EvsRequest, repo *protocol.EvsRepo
 		request.Unavailable(nil)
 		return
 	}
-	if statement.SignerSidecarId != request.SidecarId || !sidecar.EvsRepoAdminIn(view, request.RepoId, statement.SignerSidecarId) {
+	if !carried && (statement.SignerSidecarId != request.SidecarId || !sidecar.EvsRepoAdminIn(view, request.RepoId, statement.SignerSidecarId)) {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
 		return
 	}

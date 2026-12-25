@@ -57,6 +57,9 @@ func (self *evsImportedTestSite) serveErasures(writer http.ResponseWriter, read 
 		RefId: refId.Bytes(), RefKind: protocol.EvsRefKind_EVS_REF_ERASURE, RefMode: protocol.EvsRefMode_EVS_REF_FILE,
 		Version: uint64(len(self.stated)), Chain: chain[:],
 	}}
+	if read.GetImported() && !self.untold {
+		statements = append(statements, evsTestImportedFrame(self.world.repoId, self.imported))
+	}
 	for _, frame := range append(append([]*protocol.EvsReadFrame{head}, statements...), &protocol.EvsReadFrame{End: true}) {
 		encoded, err := EncodeEvsReadFrame(frame)
 		if err != nil {

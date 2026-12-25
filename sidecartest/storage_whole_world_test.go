@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +16,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/evsservice"
@@ -270,6 +273,61 @@ func testWholeMoveGoesOnFromEveryKill(t *testing.T, down bool) {
 			world.checkMoved(migration, migrateWorldPaths())
 			if world.switched != 1 || !migration.LogHandedOver {
 				t.Fatalf("the clients switched %d times, the log handed over %t", world.switched, migration.LogHandedOver)
+			}
+		}()
+	}
+}
+
+// A repo that once came by an import goes on with that import's statement, byte for byte, also where the move is killed
+// around the repo's activation: a device that read past the export and was away since needs it in the store the repo
+// moved to as it did in the one it left (§11.13.1's older row).
+func TestStorageWholeMoveCarriesTheImportItsRepoCameBy(t *testing.T) {
+	for _, kill := range []sidecar.StorageMigrateBarrier{"", sidecar.StorageMigrateBarrierVerify, sidecar.StorageMigrateBarrierActivate, sidecar.StorageMigrateBarrierFree} {
+		func() {
+			defer nameTestCase(t, "kill at "+string(kill))()
+			world := newWholeWorld(t)
+			refs := append(sidecar.NewId().Bytes(), binary.BigEndian.AppendUint64(nil, 2)...)
+			imported, err := sidecar.SignEvsImported(world.signers["w"].Sign, world.repoId, world.currentView().Pin(), &sidecar.EvsImportedArgs{
+				MigrationId: sidecar.NewId(), SourceGenesisSha256: bytes.Repeat([]byte{5}, sha256.Size),
+				ExportTime: world.clock.Now().Add(-24 * time.Hour), Refs: append(refs, bytes.Repeat([]byte{6}, sha256.Size)...),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			held, err := proto.MarshalOptions{Deterministic: true}.Marshal(imported)
+			if err != nil {
+				t.Fatal(err)
+			}
+			key := evsservice.ReseedImportKey(world.repoId)
+			if _, err := world.source.cluster.PutIfNoneMatch(world.ctx, key, held, nil); err != nil {
+				t.Fatal(err)
+			}
+			killed := false
+			engine := world.wholeEngine(func(at sidecar.StorageMigrateBarrier, repoId sidecar.Id) error {
+				if at == kill && !killed {
+					killed = true
+					return sidecar.StorageMigrateKill(at)
+				}
+				return nil
+			})
+			world.proposeWhole(engine)
+			migration, err := engine.Start(world.ctx, world.migrationId, sidecar.Id{}, sidecar.SidecarActConfirmed)
+			if kill != "" {
+				if err == nil || !killed {
+					t.Fatalf("the run passed the kill at %s: %v", kill, err)
+				}
+				migration, err = world.wholeEngine(nil).Resume(world.ctx, world.migrationId, sidecar.SidecarActConfirmed)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			world.checkMoved(migration, migrateWorldPaths())
+			object, err := world.destination.cluster.Get(world.ctx, key)
+			if err != nil {
+				t.Fatalf("the import at the destination: %v", err)
+			}
+			if got, err := readAllAndClose(object); err != nil || !bytes.Equal(got, held) {
+				t.Fatalf("the destination holds another import, of %d bytes: %v", len(got), err)
 			}
 		}()
 	}

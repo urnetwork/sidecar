@@ -29,6 +29,8 @@
 //	erased   the ERASEs this device holds that the export predates are sent to the store in use again (evs_erase_kept.go)
 //	aside    before any pin falls, what this device still holds of the versions lost is kept aside for the person
 //	         (evsImportedAside); one that cannot be kept, for a full disk, stops the read and nothing falls
+//	carried  a whole move takes the statement on as it stands, as it does the refs' EvsMoved, before it activates the repo
+//	         (carryImported): a device that was away since before the import may come back only after the move
 //
 // A merge of an island or of another store that stands carries no such statement: its history is the newest there is,
 // and a pin past it stays a fork.
@@ -300,10 +302,15 @@ func (self *EvsRepo) FileImported(ctx context.Context, args *EvsImportedArgs) er
 	if err != nil {
 		return err
 	}
+	return self.postImported(ctx, args.MigrationId, imported)
+}
+
+// Files imported with the repo's arrival by migrationId.
+func (self *EvsRepo) postImported(ctx context.Context, migrationId Id, imported *protocol.EvsImported) error {
 	return self.client.http.callMessage(ctx, &evsCall{
 		route:  "POST /evs/v1/repos/{repo_id}/migrate",
 		method: http.MethodPost,
-		path:   "/evs/v1/repos/" + evsUrlId(self.repoId) + "/migrate?migration=" + evsUrlId(args.MigrationId),
+		path:   "/evs/v1/repos/" + evsUrlId(self.repoId) + "/migrate?migration=" + evsUrlId(migrationId),
 		repoId: self.repoId,
 		role:   evsScopeAdmin,
 		body:   &protocol.EvsMigrateRequest{Imported: imported},

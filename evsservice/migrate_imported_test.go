@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/binary"
+	"errors"
 	"net/http"
 	"slices"
 	"testing"
@@ -102,6 +103,56 @@ func TestMigrateKeepsTheImportItsDriverSigned(t *testing.T) {
 	}
 	if !slices.Contains(evsShredMetadataFamilies, reseedImportKeyPrefix) {
 		t.Error("a repo's shred leaves its import")
+	}
+}
+
+// A whole move brings a repo on with the import it came by earlier, as that import's driver signed it, whoever drives the
+// move and though the driver of then is no admin any more: a device away since before the import still needs it. It is
+// an earlier migration's, never one of this move, and one that no admin signed is refused as ever.
+func TestMigrateCarriesAnEarlierImportThroughAWholeMove(t *testing.T) {
+	world := newMergeArrivalFixture(t)
+	check := world.check
+	prior := world.migrationId
+	world.migrationId = testId("same-lineage move")
+	refs := append(check.refId.Bytes(), binary.BigEndian.AppendUint64(nil, 2)...)
+	refs = append(refs, bytes.Repeat([]byte{3}, sha256.Size)...)
+	sign := func(key ed25519.PrivateKey, signerId sidecar.Id, migrationId sidecar.Id) *protocol.EvsMigrateRequest {
+		return &protocol.EvsMigrateRequest{Imported: world.signImported(key, signerId, func(args *sidecar.EvsImportedArgs) {
+			args.MigrationId, args.Refs = migrationId, refs
+		})}
+	}
+	earlier := sign(check.otherKey, world.adminId, prior)
+	strangers := sign(check.signingKey, check.signerId, prior)
+	own := sign(check.otherKey, world.adminId, world.migrationId)
+
+	world.appendState(check.signingKey, []sidecar.Id{check.signerId}, check.signerId)
+	world.auth.grant(check.signerId, check.repoId, sidecar.AclEvsAdmin)
+	world.token = world.pushFixture.token(check.signerId, "admin")
+	world.wholeArriving()
+	world.bindWhole("/migrate?migration="+sidecar.EvsKeyId(world.migrationId), 1)
+	requireRefusal(t, world.take(own), http.StatusBadRequest, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+	requireRefusal(t, world.take(strangers), http.StatusBadRequest, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+	if _, err := world.cluster.Head(world.ctx, ReseedImportKey(check.repoId)); !errors.Is(err, sidecar.ErrBlobNotFound) {
+		t.Fatalf("a refused import is kept: %v", err)
+	}
+	// a move killed after it files the import again
+	for range 2 {
+		if response := world.take(earlier); response.Code != http.StatusOK {
+			t.Fatalf("the earlier import: %d %s", response.Code, response.Body.String())
+		}
+	}
+	object, err := world.cluster.Get(world.ctx, ReseedImportKey(check.repoId))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer object.Body.Close()
+	data, err := readAllLimited(object, world.settings.ReseedImportMaxByteCount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := &protocol.EvsImported{}
+	if err := proto.Unmarshal(data, held); err != nil || !proto.Equal(held, earlier.GetImported()) {
+		t.Fatalf("the import kept is not the one its driver signed: %v", err)
 	}
 }
 

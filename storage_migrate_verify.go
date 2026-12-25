@@ -188,6 +188,11 @@ func (self *storageMigrationRun) activate(ctx context.Context, repo *SidecarMigr
 		return err
 	}
 	destination := self.destination.Repo(repo.RepoId)
+	if self.whole != nil {
+		if err := self.carryImported(ctx, destination); err != nil {
+			return err
+		}
+	}
 	if self.mergeAccess == nil {
 		return destination.callLifecycle(ctx, evsActivateCall(repo.RepoId))
 	}
@@ -326,6 +331,38 @@ func (self *storageMigrationRun) fileImported(ctx context.Context, mirror *EvsMi
 		ExportTime: time.UnixMilli(migration.SourceExportMillis), Refs: refs,
 	}); err != nil {
 		return fmt.Errorf("file the import of repo %s: %w", destination.repoId, err)
+	}
+	return nil
+}
+
+// Takes the statement of the import a repo once came by (evs_imported.go) on into the store a whole move brings it to,
+// as its driver signed it. Its refs' EvsMoved are carried too, and still name that import to a device that was away since
+// before it: without the statement that device's pins never fall, and it refuses the repo for good. Filed before the
+// repo is activated, so no device reads the repo without it.
+func (self *storageMigrationRun) carryImported(ctx context.Context, destination *EvsRepo) error {
+	repoId := destination.repoId
+	// any ref of the repo will do, one with no head included: the statement is the whole repo's
+	imported, err := self.source.readImported(ctx, repoId, EvsErasureRefId(repoId))
+	switch {
+	case errors.Is(err, errEvsImportUntold), IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED):
+		// a source from before imports took none; one freed already was carried by the run that freed it
+		return nil
+	case err != nil:
+		return fmt.Errorf("read the import repo %s came by: %w", repoId, err)
+	case imported == nil:
+		return nil
+	}
+	err = destination.postImported(ctx, self.migration.MigrationId, imported)
+	switch {
+	case IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND):
+		// the repo arrived already: a run whose own record was lost activated it, after this
+		return nil
+	case IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID):
+		// a store from before this carries none, and a statement no reader would take any more is not worth the move
+		destination.client.log.Warningf("[storage]repo %s moves on without the import it came by: a device that read past that import's export keeps refusing it: %v", repoId, err)
+		return nil
+	case err != nil:
+		return fmt.Errorf("carry the import repo %s came by: %w", repoId, err)
 	}
 	return nil
 }
