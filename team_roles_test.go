@@ -8,6 +8,7 @@ package sidecar
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -81,6 +82,37 @@ func TestTeamRoleRangesAreDisjointAndLeaveTheServicesAlone(t *testing.T) {
 				t.Fatalf("seed %d: %s: %v", seed, name, err)
 			}
 		}
+	}
+}
+
+// A role whose range its admin never named can grow to a /20 around its devices, as long as the block has room for that: the
+// services' /24 stands in the way of the range next to it, and roles side by side in each other's.
+func TestADefaultRoleRangeHasRoomToGrow(t *testing.T) {
+	settings := DefaultTeamRoleSettings()
+	nobody := func(TeamRoleRange) int { return 0 }
+	// the /20s of the lower /17 beside the one that holds the services' /24
+	roomy := int(bridgeUpperHostBits>>(32-settings.RangeMinLength)) - 1
+	roles := []*TeamRole{}
+	for i := range roomy + 1 {
+		ranged, err := chooseTeamRoleRange(settings.RangeDefaultLength, roles, nobody)
+		if err != nil {
+			t.Fatal(err)
+		}
+		grown := TeamRoleRange{HostBits: ranged.HostBits & bridgePrefixMask(settings.RangeMinLength), Length: settings.RangeMinLength}
+		if err := grown.checkBeside(roles, settings); (err == nil) != (i < roomy) {
+			t.Errorf("role %d at %+v grown to a /%d: %v", i, ranged, settings.RangeMinLength, err)
+		}
+		roles = append(roles, testTeamRole(fmt.Sprintf("role-%d", i), ranged.HostBits, ranged.Length))
+	}
+	// a range where fewer stand comes before one with more room
+	stands := func(ranged TeamRoleRange) int {
+		if ranged.HostBits == 0x100 {
+			return 0
+		}
+		return 1
+	}
+	if ranged, err := chooseTeamRoleRange(settings.RangeDefaultLength, nil, stands); err != nil || ranged.HostBits != 0x100 {
+		t.Errorf("the one range where nobody stands is passed over for %+v, %v", ranged, err)
 	}
 }
 

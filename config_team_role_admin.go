@@ -15,9 +15,10 @@
 //	save     SaveTeamRole, for a person's confirmation alone, plans again and saves only what the person was shown, by
 //	         the plan's digest. Of two admins' saves over one head one lands and the other is refused as stale; planned
 //	         again it stands on the first one's head, its default range drawn past the first one's
-//	range    where none is named, a new role takes the lowest /24 where nobody stands (chooseTeamRoleRange); a length
-//	         alone, /23, chooses one of that size, or for a role that stands, the range of that size around its own. A
-//	         changed range must hold every device that stands in the old one, since a device's address stays
+//	range    where none is named, a new role takes a /24 where nobody stands and which can grow to a /20 while the block
+//	         has such room (chooseTeamRoleRange); a length alone, /23, chooses one of that size, or for a role that
+//	         stands, the range of that size around its own. A changed range must hold every device that stands in the
+//	         old one, since a device's address stays
 //	rights   the record says which built-in role's management rights the role's people are given; each person holds them
 //	         once that built-in role is theirs by its own signed change (ChangeMemberRole), never by the group, so an
 //	         identity provider that adds a person to the group gives them no management right (§7.6). TeamRoles says whose

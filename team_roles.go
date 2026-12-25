@@ -111,6 +111,20 @@ func (self TeamRoleRange) check(settings *TeamRoleSettings) error {
 	return nil
 }
 
+// The length of the largest range around this one that may stand beside roles, none of which is the one it is for: how far
+// an admin can grow it.
+func (self TeamRoleRange) growsTo(roles []*TeamRole, settings *TeamRoleSettings) uint32 {
+	length := self.Length
+	for settings.RangeMinLength < length {
+		around := TeamRoleRange{HostBits: self.HostBits & bridgePrefixMask(length-1), Length: length - 1}
+		if around.checkBeside(roles, settings) != nil {
+			break
+		}
+		length -= 1
+	}
+	return length
+}
+
 // Whether the range may stand beside roles, none of which is the one it is for. ErrTeamRoleRange otherwise, naming the
 // role it runs into.
 func (self TeamRoleRange) checkBeside(roles []*TeamRole, settings *TeamRoleSettings) error {
@@ -238,27 +252,28 @@ func teamRoleNamed(roles []*TeamRole, name string) *TeamRole {
 	return roles[index]
 }
 
-// A range of the length asked for a new role beside roles: the lowest that no role's overlaps and where nobody stands
-// yet, else the lowest where the fewest do, held counting the addresses in a range that are held or tombstones. A
-// device that stands in it already keeps its address. ErrTeamRoleRange where no room is left, or for a length no role
-// may hold.
+// A range of the length asked for a new role beside roles: one that no role's overlaps and where nobody stands yet, else
+// where the fewest do, held counting the addresses in a range that are held or tombstones. A device that stands in it
+// already keeps its address. Of those, the one with the most room to grow, and the lowest: an admin grows a full range
+// around the devices in it (§17.4), which one chosen next to the services' /24 or to another role's never could.
+// ErrTeamRoleRange where no room is left, or for a length no role may hold.
 func chooseTeamRoleRange(length uint32, roles []*TeamRole, held func(TeamRoleRange) int) (TeamRoleRange, error) {
 	settings := DefaultTeamRoleSettings()
 	if length < settings.RangeMinLength || settings.RangeMaxLength < length {
 		return TeamRoleRange{}, TeamRoleRange{Length: length}.check(settings)
 	}
-	chosen, chosenCount := TeamRoleRange{}, -1
+	chosen, chosenCount, chosenGrows := TeamRoleRange{}, -1, length
 	size := uint32(1) << (32 - length)
 	for hostBits := size; hostBits < bridgeUpperHostBits; hostBits += size {
 		candidate := TeamRoleRange{HostBits: hostBits, Length: length}
 		if candidate.checkBeside(roles, settings) != nil {
 			continue
 		}
-		count := held(candidate)
-		if chosenCount < 0 || count < chosenCount {
-			chosen, chosenCount = candidate, count
+		count, grows := held(candidate), candidate.growsTo(roles, settings)
+		if chosenCount < 0 || count < chosenCount || count == chosenCount && grows < chosenGrows {
+			chosen, chosenCount, chosenGrows = candidate, count, grows
 		}
-		if count == 0 {
+		if count == 0 && grows == settings.RangeMinLength {
 			break
 		}
 	}
