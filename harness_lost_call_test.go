@@ -227,7 +227,11 @@ func TestLostCallOfARaceIsSaid(t *testing.T) {
 // A call with the person's own key that may have been paid stops the run and asks, like any other.
 func TestLostCallWithAnOwnKey(t *testing.T) {
 	cut, _, _ := strings.Cut(testProviderKeyMessagesStream, `data: {"type":"message_delta"`)
-	world := newTestProviderKeyCallWorld(t, testProviderKeyStreams(cut), testProviderKeyStreams(testProviderKeyMessagesStream))
+	// the second asks for a tool, whose result goes back to the provider with the third call
+	last, _, _ := strings.Cut(testProviderKeyMessagesStream, `data: {"type":"content_block_start","index":2`)
+	last += testProviderKeyEvents(`{"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":9}}`,
+		`{"type":"message_stop"}`)
+	world := newTestProviderKeyCallWorld(t, testProviderKeyStreams(cut), testProviderKeyStreams(testProviderKeyMessagesStream), testProviderKeyStreams(last))
 	harness := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Router: world.router})
 	agent := harness.agent(t, &HarnessAgentSpec{Model: testProviderKeyOpus, Hedge: HarnessHedgeOff}).(*harnessAgent)
 	log := harnessCollect(t, agent)
@@ -240,7 +244,7 @@ func TestLostCallWithAnOwnKey(t *testing.T) {
 	}
 	defer harness.harness.UiBroker().AttachPerson(agent.Run().Id())()
 	testLostCallAnswer(t, harness, asked, HarnessFailureRetry)
-	if stop, message := testLostCallEnd(t, log); stop != HarnessStopEnded || world.sent(testProviderKeyAnthropicHost) != 2 {
+	if stop, message := testLostCallEnd(t, log); stop != HarnessStopEnded || world.sent(testProviderKeyAnthropicHost) != 3 {
 		t.Fatalf("ended %q, %q, after %d calls", stop, message, world.sent(testProviderKeyAnthropicHost))
 	}
 }

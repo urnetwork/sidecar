@@ -84,7 +84,7 @@ func TestHarnessStopAskingShownIsOfOneRequest(t *testing.T) {
 func TestHarnessStopAskingOnAnotherDevice(t *testing.T) {
 	core, devices, name, _, _ := testHarnessRemoteControl(t)
 	target, openActs := devices.server.target, &devices.agent.run.openActs
-	target.journal, devices.agent.spec = newHarnessTestJournal(t), &HarnessAgentSpec{}
+	target.journal, devices.agent.spec, devices.agent.run.harness = newHarnessTestJournal(t), &HarnessAgentSpec{}, target
 	shown, later, approvalId := newTestAwayAct(NewId()), newTestAwayAct(NewId()), NewId()
 	openActs.add(shown)
 	openActs.show(approvalId, []Id{shown.id})
