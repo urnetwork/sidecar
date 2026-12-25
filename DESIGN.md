@@ -27648,7 +27648,9 @@ api        api            next, behind restore_hold, before api's public routes,
                           CreateContract reopen, its end clearing the hold:
                           verifies each network's proj/ entries past its restored network_acl_head as §7.9's
                           readers do, advancing the head (n, A_n, has_document), so a first policy document
-                          filed after the dumps holds; re-applies §7.10's api effects, idempotent (§7.9), for
+                          filed after the dumps holds; lists each restored head whose log the store does not
+                          hold (network-log-gone), an account or a hosted store deleted after the dump, which ops
+                          deletes again; re-applies §7.10's api effects, idempotent (§7.9), for
                           every removal or revocation recorded after the older dump's snapshot, in proj/
                           (behind the head too), projrows/' revoked_at, the restored network_admin_event rows
                           or a restored client's deactivate_time (server/db_migrations.go:3481), their DKIM and
