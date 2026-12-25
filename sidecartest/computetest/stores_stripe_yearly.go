@@ -2,12 +2,15 @@
 // for a year, which a compute tier replaces in place. The unused part of the year is given back as a proration, and
 // where it is more than the tier's month, Stripe charges nothing: the invoice is paid with nothing due, and what is
 // left of the credit is the customer's balance, which pays the next invoices until it is spent. A negative balance is
-// money Stripe owes the customer, as its API writes it.
+// money Stripe owes the customer, as its API writes it. A balance transaction posted to a customer changes it by hand,
+// and the list of them holds those alone, none of what an invoice took.
 
 package computetest
 
 import (
 	"fmt"
+	"net/http"
+	"net/url"
 	"slices"
 	"time"
 )
@@ -77,13 +80,56 @@ func (self *FakeStripe) AddYearlySubscription(customer string, product string, u
 	defer self.stateLock.Unlock()
 	subscription := self.subscriptionWithLock(subscriptionId)
 	subscription.interval = fakeStripeIntervalYear
-	subscription.created = start.Unix()
+	subscription.created, subscription.anchor = start.Unix(), start
 	subscription.periodStart, subscription.periodEnd = start, fakeStripePeriodEnd(fakeStripeIntervalYear, start)
 	invoice := self.newInvoiceWithLock(subscription, unitAmount, fakeStripeBillingReasonCreate, subscription.periodStart, subscription.periodEnd)
+	invoice.paidAt = start
 	if failure := self.payInvoiceWithLock(invoice, self.paymentMethodWithLock(subscription.paymentMethod)); failure != nil {
 		return "", "", fmt.Errorf("%w: %s", ErrFakeStoreState, failure["code"])
 	}
 	return subscriptionId, invoice.id, nil
+}
+
+// Changes a customer's balance by amount: below nothing credits the customer.
+func (self *FakeStripe) serveBalanceTransactionCreate(writer http.ResponseWriter, request *http.Request, form url.Values) (int, any) {
+	amount, ok := fakeStripeInt(form, "amount")
+	if !ok || amount == 0 || form.Get("currency") == "" {
+		return fakeStripeInvalid("A balance transaction needs an amount and a currency.")
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	customer := self.customerWithLock(request.PathValue("id"))
+	if customer == nil {
+		return fakeStripeMissing("customer", request.PathValue("id"))
+	}
+	customer.balance += amount
+	transaction := map[string]any{
+		"id":             self.newIdWithLock("cbtxn"),
+		"object":         "customer_balance_transaction",
+		"amount":         amount,
+		"created":        self.clock.Now().Unix(),
+		"currency":       form.Get("currency"),
+		"customer":       customer.id,
+		"ending_balance": customer.balance,
+		"livemode":       false,
+		"metadata":       fakeStripeMetadata(form, "metadata"),
+		"type":           "adjustment",
+	}
+	customer.balanceTransactions = append(customer.balanceTransactions, transaction)
+	return http.StatusOK, transaction
+}
+
+// Lists a customer's balance transactions, newest first as Stripe does.
+func (self *FakeStripe) serveBalanceTransactionList(writer http.ResponseWriter, request *http.Request, form url.Values) (int, any) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	customer := self.customerWithLock(request.PathValue("id"))
+	if customer == nil {
+		return fakeStripeMissing("customer", request.PathValue("id"))
+	}
+	transactions := append([]any{}, customer.balanceTransactions...)
+	slices.Reverse(transactions)
+	return http.StatusOK, fakeStripeList(transactions[:min(len(transactions), self.limit(form))], "/v1/customers/"+customer.id+"/balance_transactions")
 }
 
 // What Stripe holds for customer, in cents: below nothing is owed to the customer.

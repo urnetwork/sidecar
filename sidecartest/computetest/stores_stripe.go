@@ -103,8 +103,10 @@ type fakeStripeCustomer struct {
 	created  int64
 	metadata map[string]string
 	deleted  bool
-	// in cents, below nothing for what Stripe owes the customer (stores_stripe_yearly.go)
-	balance int64
+	// in cents, below nothing for what Stripe owes the customer, and what was posted to it by hand, oldest first
+	// (stores_stripe_yearly.go)
+	balance             int64
+	balanceTransactions []any
 }
 
 // One line of a session.
@@ -279,32 +281,34 @@ func newFakeStripe(settings *FakeStoresSettings, seed string, clock sidecar.Cloc
 	}
 	mux := http.NewServeMux()
 	routes := map[string]func(writer http.ResponseWriter, request *http.Request, form url.Values) (int, any){
-		"POST /v1/subscriptions":                    self.servePaygoOnly,
-		"POST /v1/billing/meter_events":             self.servePaygoOnly,
-		"GET /v1/setup_intents/{id}":                self.servePaygoOnly,
-		"GET /v1/prices/{id}":                       self.servePaygoOnly,
-		"POST /v1/customers":                        self.serveCustomerCreate,
-		"GET /v1/customers/search":                  self.serveCustomerSearch,
-		"GET /v1/customers/{id}":                    self.serveCustomerGet,
-		"POST /v1/checkout/sessions":                self.serveSessionCreate,
-		"GET /v1/checkout/sessions":                 self.serveSessionList,
-		"GET /v1/checkout/sessions/{id}":            self.serveSessionGet,
-		"POST /v1/checkout/sessions/{id}/expire":    self.serveSessionExpire,
-		"GET /v1/checkout/sessions/{id}/line_items": self.serveSessionLineItems,
-		"POST /v1/payment_intents":                  self.servePaymentIntentCreate,
-		"GET /v1/payment_intents/{id}":              self.servePaymentIntentGet,
-		"POST /v1/payment_intents/{id}/capture":     self.servePaymentIntentCapture,
-		"POST /v1/payment_intents/{id}/cancel":      self.servePaymentIntentCancel,
-		"GET /v1/payment_methods/{id}":              self.servePaymentMethodGet,
-		"POST /v1/payment_methods/{id}/detach":      self.servePaymentMethodDetach,
-		"POST /v1/refunds":                          self.serveRefundCreate,
-		"GET /v1/refunds":                           self.serveRefundList,
-		"GET /v1/subscriptions/search":              self.serveSubscriptionSearch,
-		"GET /v1/subscriptions/{id}":                self.serveSubscriptionGet,
-		"POST /v1/subscriptions/{id}":               self.serveSubscriptionUpdate,
-		"DELETE /v1/subscriptions/{id}":             self.serveSubscriptionCancel,
-		"GET /v1/invoices/{id}":                     self.serveInvoiceGet,
-		"GET /v1/invoice_payments":                  self.serveInvoicePayments,
+		"POST /v1/subscriptions":                       self.servePaygoOnly,
+		"POST /v1/billing/meter_events":                self.servePaygoOnly,
+		"GET /v1/setup_intents/{id}":                   self.servePaygoOnly,
+		"GET /v1/prices/{id}":                          self.servePaygoOnly,
+		"POST /v1/customers":                           self.serveCustomerCreate,
+		"GET /v1/customers/search":                     self.serveCustomerSearch,
+		"GET /v1/customers/{id}":                       self.serveCustomerGet,
+		"GET /v1/customers/{id}/balance_transactions":  self.serveBalanceTransactionList,
+		"POST /v1/customers/{id}/balance_transactions": self.serveBalanceTransactionCreate,
+		"POST /v1/checkout/sessions":                   self.serveSessionCreate,
+		"GET /v1/checkout/sessions":                    self.serveSessionList,
+		"GET /v1/checkout/sessions/{id}":               self.serveSessionGet,
+		"POST /v1/checkout/sessions/{id}/expire":       self.serveSessionExpire,
+		"GET /v1/checkout/sessions/{id}/line_items":    self.serveSessionLineItems,
+		"POST /v1/payment_intents":                     self.servePaymentIntentCreate,
+		"GET /v1/payment_intents/{id}":                 self.servePaymentIntentGet,
+		"POST /v1/payment_intents/{id}/capture":        self.servePaymentIntentCapture,
+		"POST /v1/payment_intents/{id}/cancel":         self.servePaymentIntentCancel,
+		"GET /v1/payment_methods/{id}":                 self.servePaymentMethodGet,
+		"POST /v1/payment_methods/{id}/detach":         self.servePaymentMethodDetach,
+		"POST /v1/refunds":                             self.serveRefundCreate,
+		"GET /v1/refunds":                              self.serveRefundList,
+		"GET /v1/subscriptions/search":                 self.serveSubscriptionSearch,
+		"GET /v1/subscriptions/{id}":                   self.serveSubscriptionGet,
+		"POST /v1/subscriptions/{id}":                  self.serveSubscriptionUpdate,
+		"DELETE /v1/subscriptions/{id}":                self.serveSubscriptionCancel,
+		"GET /v1/invoices/{id}":                        self.serveInvoiceGet,
+		"GET /v1/invoice_payments":                     self.serveInvoicePayments,
 	}
 	for pattern, serve := range routes {
 		mux.HandleFunc(pattern, self.wrap(pattern, serve))
