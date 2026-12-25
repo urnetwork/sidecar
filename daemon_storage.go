@@ -101,6 +101,7 @@ type DaemonStorageState struct {
 	ImportExportMs  int64  `json:"import_export_ms,omitempty"`
 	ImportKept      int    `json:"import_kept,omitempty"`
 	ImportUnkept    int    `json:"import_unkept,omitempty"`
+	NotOpen         string `json:"not_open,omitempty"`
 	HolderReachable bool   `json:"holder_reachable,omitempty"`
 	MigrationBytes  int64  `json:"migration_bytes,omitempty"`
 	Migrations      int    `json:"migrations,omitempty"`
@@ -157,6 +158,7 @@ func NewDaemonStorageState(state *SidecarStorageState) *DaemonStorageState {
 		ImportUnkept:    state.ImportUnkept,
 		MovingRepo:      state.MovingRepo,
 		MovingWait:      state.MovingWait,
+		NotOpen:         state.NotOpen,
 		HolderReachable: state.HolderReachable,
 		MigrationBytes:  state.MigrationBytes,
 		Migrations:      state.Migrations,
