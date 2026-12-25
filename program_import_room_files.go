@@ -26,7 +26,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 )
 
 // Where an import's files are in its container, below the root.
