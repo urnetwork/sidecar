@@ -150,7 +150,13 @@ func (self *sidecarGeneration) connectionChanged(connected bool) {
 		to = SidecarStateOnline
 	}
 	self.sidecar.applyTransition(sidecarTransition{to: to, generation: self.generation, clientReport: true})
+	if connected && storageHolderReconnected != nil {
+		storageHolderReconnected(self.sidecar)
+	}
 }
+
+// Told that the client connected, on a leg that dials another device's store (storage_current_remote.go).
+var storageHolderReconnected func(*Sidecar)
 
 // The generation the run loop is running, or nil.
 func (self *Sidecar) runningGeneration() *sidecarGeneration {
