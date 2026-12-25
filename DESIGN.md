@@ -26246,7 +26246,7 @@ miss        if the leg still exceeds the goal at M4's entry, RS1 ships it under 
 
 **D-SDK-10 (proposed).** Wakes carry only a topic class and version (18.7), from M8. *Why:* [owner decision 88](#od-88); §2.8 ext-8.
 
-**D-SDK-11 (proposed; [[owner decision 1304](#od-1304)](#od-1304)).** The desktop app and extension releases adopt 18.7's credential rules before §7.4's stage 2 (M3): they keep no network credential that another program can read. *Why:* I-6; [owner decision 45](#od-45); same-user agents read both stores.
+**D-SDK-11 (proposed; [owner decision 1304](#od-1304)).** The desktop app and extension releases adopt 18.7's credential rules before §7.4's stage 2 (M3): they keep no network credential that another program can read. *Why:* I-6; [owner decision 45](#od-45); same-user agents read both stores.
 
 **D-SDK-12 (proposed).** ur.io's hosted DeviceLocal runs no sidecar or bridge, and 18.3's hosted check marks it for §8.10's gate. *Why:* I-10.
 
@@ -33892,7 +33892,7 @@ Every D- item, in section order: 613 items, 17 of them withdrawn and 26 decided 
 | D-SDK-8 | Adopt 18.10's size gates, set by 18.3's iOS headroom and 18.10's wasm sizes. | [§18](#1812-decisions-proposed) |
 | D-SDK-9 | Apps decide approvals, admissions, alarms and vetoes through `SidecarApprovals`; control mode signs only confirmed `device` evidence for others. | [§18](#1812-decisions-proposed) |
 | D-SDK-10 | Wake pushes carry only a topic class and version, from M8 ([owner decision 88](#od-88)). | [§18](#1812-decisions-proposed) |
-| D-SDK-11 | Desktop sdk hosts adopt 18.7's credential rules before §7.4's stage 2 (I-6; [owner decision 45](#od-45)). *(proposed; [[owner decision 1304](#od-1304)](#od-1304)* | [§18](#1812-decisions-proposed) |
+| D-SDK-11 | Desktop sdk hosts adopt 18.7's credential rules before §7.4's stage 2 (I-6; [owner decision 45](#od-45)). *(proposed; [owner decision 1304](#od-1304))* | [§18](#1812-decisions-proposed) |
 | D-SDK-12 | ur.io's hosted DeviceLocal runs no sidecar or bridge, and 18.3's hosted check marks it for §8.10's gate. | [§18](#1812-decisions-proposed) |
 | D-SDK-13 | The forwarding role compiles its rules, applies denials at once, opens only on compiled states, and signs its delegations. | [§18](#1812-decisions-proposed) |
 | D-SDK-14 | Transport rejections are generation-bound and map to Unenrolled with a reason; only a verified `SidecarRevoke` maps to Revoked. | [§18](#1812-decisions-proposed) |
