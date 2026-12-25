@@ -327,7 +327,7 @@ func writeUrMail(ctx context.Context, cli *urCli, draft *sidecar.DaemonMailDraft
 	return sendUrMail(ctx, cli, scope, draft)
 }
 
-// Says before the person writes that the network can't send mail to the internet yet, and since when it can: an error
+// Says before the person writes that this ur can't send mail to the internet, or from when the network can: an error
 // where the message goes nowhere else, and a line for each recipient who won't get it otherwise. What can't be read here
 // is no reason to stop: the send itself says it.
 func checkUrMailInternet(ctx context.Context, cli *urCli, draft *sidecar.DaemonMailDraftParams) error {
@@ -335,7 +335,7 @@ func checkUrMailInternet(ctx context.Context, cli *urCli, draft *sidecar.DaemonM
 	if err := cli.callDaemon(ctx, urMethodMailStatus, &urNetworkParams{Network: draft.Network}, false, status); err != nil {
 		return ctx.Err()
 	}
-	words := urMailInternetWords(status.Internet)
+	words := status.outsideWords()
 	if words == "" {
 		return nil
 	}
@@ -422,13 +422,17 @@ func sendUrMail(ctx context.Context, cli *urCli, scope *sidecar.MemberReviewScop
 		reply = next
 	}
 	err = printUrMailSent(ctx, cli, reply)
-	refused := func(recipient *sidecar.DaemonMailOnApprovalRecipient) bool {
-		return recipient.Outcome == string(sidecar.MailSendInternetRefused)
+	outside := func(recipient *sidecar.DaemonMailOnApprovalRecipient) bool {
+		switch sidecar.MailSendOutcome(recipient.Outcome) {
+		case sidecar.MailSendInternetRefused, sidecar.MailSendInternetWaits, sidecar.MailSendQueued:
+			return true
+		}
+		return false
 	}
-	if reply.Send != nil && slices.ContainsFunc(reply.Send.Recipients, refused) {
+	if reply.Send != nil && slices.ContainsFunc(reply.Send.Recipients, outside) {
 		status := &urMailStatusReply{}
 		if call(ctx, urMethodMailStatus, &urNetworkParams{Network: draft.Network}, false, status) == nil {
-			if words := urMailInternetWords(status.Internet); words != "" {
+			if words := status.outsideWords(); words != "" {
 				fmt.Fprintf(cli.stderr, "%s\n", words)
 			}
 		}
@@ -446,7 +450,7 @@ func urMailSendError(err error) error {
 }
 
 // A message to the internet that no computer has sent yet: it may wait long, so nobody should take it as sent.
-const urMailQueuedWords = "not sent yet: it goes out once one of your computers can send mail to the internet"
+const urMailQueuedWords = "not sent yet: ur mail waiting lists it, and ur mail cancel takes it back"
 
 // What became of a message for one recipient, in words (sidecar.MailSendOutcome).
 var urMailOutcomeWords = map[string]string{

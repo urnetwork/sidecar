@@ -573,7 +573,9 @@ func (self *MailClient) passSmtp(run *mailComponentRun, binding *MailBinding) {
 		return
 	}
 	if self.sidecar.settings.Connect.SmtpProver == nil {
-		self.setSenderStatus(run, MailClientSenderStatus{Problem: "this device is no prover host: its internet mail waits in the member's outbox for one"})
+		self.setSenderStatus(run, MailClientSenderStatus{
+			Problem: "this device is no prover host: its internet mail waits in the member's outbox for one", NoProver: true,
+		})
 		return
 	}
 	memberId, mailboxId, why := func() (Id, Id, string) {
