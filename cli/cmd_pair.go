@@ -126,6 +126,8 @@ func urIslandPairStateText(pairing *sidecar.IslandPairing) string {
 		return "paired"
 	case sidecar.IslandPairingEnded:
 		switch {
+		case pairing.NotFiledByPeer:
+			return "not paired: the other device could not record the pairing, and is refused here. `ur pair add` it to try again, or `ur pair rm` it"
 		case pairing.NotFiled:
 			return "not paired: this device could not record the pairing. `ur pair add` it to try again, or `ur pair rm` it"
 		case pairing.UnpairNeedsConfirmation:

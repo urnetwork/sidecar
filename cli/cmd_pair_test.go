@@ -272,7 +272,7 @@ func TestUrPairTellsAPairingThatWaitsFromOneThatStands(t *testing.T) {
 	listed := func() *sidecar.IslandPairing {
 		return &sidecar.IslandPairing{PairingId: laptopId, PeerId: laptopId, DeviceName: "laptop", State: sidecar.IslandPairingConfirming, Confirmed: true, PeerConfirmed: true, FilingPending: true}
 	}
-	ended := false
+	ended, byPeer := false, false
 	pair := &testUrIslandPair{answer: func(method string, params *sidecar.DaemonStoragePairParams) *sidecar.DaemonStoragePairReply {
 		if method == sidecar.DaemonMethodStoragePair && params.Confirm == sidecar.DaemonStoragePairMatch {
 			return &sidecar.DaemonStoragePairReply{Pairing: listed(), Pairings: testUrIslandPairings(laptopId, "")}
@@ -280,7 +280,7 @@ func TestUrPairTellsAPairingThatWaitsFromOneThatStands(t *testing.T) {
 		reply := flow.answer(method, params)
 		if ended {
 			pairing := listed()
-			pairing.State, pairing.FilingPending, pairing.NotFiled = sidecar.IslandPairingEnded, false, true
+			pairing.State, pairing.FilingPending, pairing.NotFiled, pairing.NotFiledByPeer = sidecar.IslandPairingEnded, false, true, byPeer
 			reply.Pairings.Pairings = []*sidecar.IslandPairing{pairing}
 		}
 		return reply
@@ -294,9 +294,12 @@ func TestUrPairTellsAPairingThatWaitsFromOneThatStands(t *testing.T) {
 		t.Fatalf("a pairing that waits: exit %d: %q %q", code, stdout.String(), stderr.String())
 	}
 	ended = true
-	stdout.Reset()
-	if code := cli.main(context.Background(), []string{"ur", "pair", "ls"}); code != urExitOk || !strings.Contains(stdout.String(), "could not record the pairing") {
-		t.Fatalf("one that was never recorded: exit %d: %q %q", code, stdout.String(), stderr.String())
+	for who, side := range map[string]bool{"this device could not record the pairing": false, "the other device could not record the pairing": true} {
+		byPeer = side
+		stdout.Reset()
+		if code := cli.main(context.Background(), []string{"ur", "pair", "ls"}); code != urExitOk || !strings.Contains(stdout.String(), who) {
+			t.Fatalf("one that was never recorded: exit %d: %q %q", code, stdout.String(), stderr.String())
+		}
 	}
 }
 

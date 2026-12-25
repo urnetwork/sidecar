@@ -556,6 +556,7 @@ type SidecarPairing struct { // json in the C ABI and js; §5.8's storage.pairin
 	FilingPending bool  // confirming: both persons confirmed, and that admission has not landed in this island's log,
 	                    // so the devices are not paired yet
 	NotFiled     bool   // ended: that admission was refused or lapsed before it landed, so they never paired here
+	NotFiledByPeer bool // with NotFiled: the peer's island never recorded it, and this one refuses the peer meanwhile
 	Receiver     bool   // the peer is the network's mail receiver, whose mail this device reads through it (§15.4)
 	SinceMillis  int64
 }
@@ -913,7 +914,8 @@ func (self *SidecarApprovals) RevokeDevice(planId *Id, revokeKeys *SidecarRevoke
 	// Presence, then §5.6's statements, each with its countersignature (owner decisions 185, 187); revokeKeys:
 	// the plan's key items the person left selected; the result names
 	// the entry, or authority_pending:<proposal_id> while other AdminSet devices' cosigns are due, its Message then
-	// saying for whom it waits and until when (§5.6's waits row), as Decide's does for a revoke answer; refusals carry
+	// saying for whom it waits and until when (§5.6's waits row), as Decide's does for a revoke answer, a cleanup's
+	// naming each waiting revocation's id, with commas between them, and what was done; refusals carry
 	// §5.6's REVOKE_ codes
 type SidecarDevice struct { // json in the C ABI and js; §5.4's MemberDevice
 	SidecarId        *Id

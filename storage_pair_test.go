@@ -1132,6 +1132,15 @@ func islandPairTestWaiting(t *testing.T, a *islandPairTestIsland, b *islandPairT
 	}
 }
 
+// a's admission of b is refused or lapses: its Sidecar keeps that it never landed, drops the statement and says so.
+func islandPairTestDrop(t *testing.T, a *islandPairTestIsland, b *islandPairTestIsland) {
+	t.Helper()
+	if err := a.engine.admissionDropping(b.sidecarId, bridge.SigningKeyHash(b.key.PublicKey())); err != nil {
+		t.Fatal(err)
+	}
+	a.engine.admissionPosted(b.sidecarId, false)
+}
+
 // Both persons confirmed and this island's admission has not reached its log: the pairing reads as waiting, past the
 // window's close, and paired only once the admission landed.
 func TestStoragePairWaitsForItsAdmissionToLand(t *testing.T) {
@@ -1176,7 +1185,7 @@ func TestStoragePairTakesBackAnAdmissionThatNeverLanded(t *testing.T) {
 	a, b := world.island("a"), world.island("b")
 	ctx := context.Background()
 	islandPairTestWaiting(t, a, b)
-	a.engine.admissionPosted(b.sidecarId, false)
+	islandPairTestDrop(t, a, b)
 	world.clock.advance(2 * time.Hour)
 	if listed := a.pairingOf(b); listed.State != IslandPairingEnded || !listed.NotFiled || listed.FilingPending || listed.Confirmed {
 		t.Fatalf("a pairing whose admission was dropped: %+v", listed)
@@ -1194,7 +1203,7 @@ func TestStoragePairTakesBackAnAdmissionThatNeverLanded(t *testing.T) {
 	}
 
 	// dropped in a later run of the device, which holds no entry of it
-	a.engine.admissionPosted(b.sidecarId, false)
+	islandPairTestDrop(t, a, b)
 	if listed := a.pairingOf(b); !listed.NotFiled {
 		t.Fatalf("a drop after a restart: %+v", listed)
 	}
@@ -1208,6 +1217,94 @@ func TestStoragePairTakesBackAnAdmissionThatNeverLanded(t *testing.T) {
 	}
 	if again, err := a.engine.confirm(ctx, b.sidecarId, true, SidecarActConfirmed, nil); err != nil || again.State != IslandPairingPaired || again.NotFiled {
 		t.Fatalf("paired again: %+v %v", again, err)
+	}
+}
+
+// The peer recorded its side and reads as paired, so it hears that this island never did: when it is online again, and
+// after either device restarted. It refuses this device from then on, across a restart too, until its person pairs again
+// or unpairs.
+func TestStoragePairTellsThePeerWhatNeverLanded(t *testing.T) {
+	for _, again := range []bool{true, false} {
+		world := newIslandPairTestWorld(t)
+		a, b := world.island("a"), world.island("b")
+		ctx := context.Background()
+		islandPairTestWaiting(t, a, b)
+		b.setOffline(true)
+		islandPairTestDrop(t, a, b)
+		if b.pairingOf(a).State != IslandPairingPaired || b.engine.peerRefused(a.sidecarId) {
+			t.Fatal("the peer heard while it was offline")
+		}
+		world.clock.awaitTimers(t, 1, 30*time.Second)
+		a.start()
+		if listed := a.pairingOf(b); listed.State != IslandPairingEnded || !listed.NotFiled || listed.NotFiledByPeer {
+			t.Fatalf("after a restart: %+v", listed)
+		}
+		world.clock.awaitTimers(t, 2, 30*time.Second)
+		b.setOffline(false)
+		world.clock.advance(30 * time.Second)
+		b.await("the peer to hear", func() bool { return b.engine.peerRefused(a.sidecarId) })
+		b.start()
+		if listed := b.pairingOf(a); listed.State != IslandPairingEnded || !listed.NotFiled || !listed.NotFiledByPeer || !b.engine.peerRefused(a.sidecarId) {
+			t.Fatalf("the peer, restarted: %+v", listed)
+		}
+		state := &SidecarStorageState{Mode: string(StorageModeIsland)}
+		b.engine.status(state)
+		if state.Paired != 0 {
+			t.Fatalf("the peer counts %d paired", state.Paired)
+		}
+		if err := a.engine.unpair(ctx, b.sidecarId, SidecarActConfirmed, nil); err != nil {
+			t.Fatal(err)
+		}
+		a.await("the told and read record to go", func() bool { return a.unpairRecord(sidecarPendingUnfiledPrefix, b) == nil })
+		if !again {
+			if err := b.engine.unpair(ctx, a.sidecarId, SidecarActConfirmed, nil); err != nil {
+				t.Fatal(err)
+			}
+			if listed := b.pairingOf(a); listed.State != IslandPairingEnded || listed.NotFiled || listed.HandOffPending || !b.admission(a).revoked || !b.engine.peerRefused(a.sidecarId) {
+				t.Fatalf("the peer unpaired its side: %+v", listed)
+			}
+			continue
+		}
+		a.stateLock.Lock()
+		a.fileErr = nil
+		a.stateLock.Unlock()
+		a.open()
+		b.open()
+		if _, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed); err != nil {
+			t.Fatal(err)
+		}
+		if paired, err := a.engine.confirm(ctx, b.sidecarId, true, SidecarActConfirmed, nil); err != nil || paired.State != IslandPairingPaired {
+			t.Fatalf("paired again: %+v %v", paired, err)
+		}
+		if listed := b.pairingOf(a); listed.State != IslandPairingPaired || listed.NotFiled || b.engine.peerRefused(a.sidecarId) || b.unpairRecord(sidecarPendingUnfiledPrefix, a) != nil {
+			t.Fatalf("the peer paired again: %+v", listed)
+		}
+	}
+}
+
+// The word that a pairing was never recorded is taken from the device this island admits, under its key, alone. A peer
+// that waits for its own admission asks for it again.
+func TestStoragePairTakesTheUnfiledFormFromItsPeerAlone(t *testing.T) {
+	world := newIslandPairTestWorld(t)
+	a, b, stranger := world.island("a"), world.island("b"), world.island("c")
+	islandPairTestWaiting(t, a, b)
+	request := &IslandPairingRequest{Form: IslandPairingFormUnfiled}
+	for _, test := range []struct {
+		island *islandPairTestIsland
+		peer   *islandPairingPeer
+		want   IslandPairingAnswer
+	}{
+		{island: b, peer: &islandPairingPeer{sidecarId: a.sidecarId, clientId: a.clientId, identityPublicKey: stranger.key.PublicKey()}, want: IslandPairingAnswer{Refusal: IslandPairingRefusalRefused}},
+		{island: b, peer: &islandPairingPeer{sidecarId: stranger.sidecarId, clientId: stranger.clientId, identityPublicKey: stranger.key.PublicKey()}, want: IslandPairingAnswer{State: IslandPairingAnswerUnpaired}},
+		{island: a, peer: &islandPairingPeer{sidecarId: b.sidecarId, clientId: b.clientId, identityPublicKey: b.key.PublicKey()}, want: IslandPairingAnswer{Refusal: IslandPairingRefusalFailed}},
+	} {
+		answer := test.island.engine.serve(context.Background(), test.peer, request)
+		if answer.State != test.want.State || answer.Refusal != test.want.Refusal {
+			t.Errorf("%+v answered %+v", test.want, answer)
+		}
+	}
+	if b.pairingOf(a).State != IslandPairingPaired || !a.pairingOf(b).FilingPending || b.engine.peerRefused(a.sidecarId) || a.engine.peerRefused(b.sidecarId) {
+		t.Fatal("a word that is not the peer's took a pairing back")
 	}
 }
 
