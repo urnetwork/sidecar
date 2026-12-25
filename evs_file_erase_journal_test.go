@@ -191,9 +191,9 @@ func TestEvsFileEraseHeldIsJudgedAgainByTheLoop(t *testing.T) {
 		t.Fatalf("the other device's erasure: %v, %d drops", err, len(capture.drops(t)))
 	}
 	journal.hold(records[0])
+	// the erasure cut off above asked a running loop for a pass, which would come beside the first
 	select {
 	case <-journal.wake:
-		// a person's act above left the loop a pass of its own, which is not the one tested
 	default:
 	}
 
@@ -219,8 +219,12 @@ func TestEvsFileEraseHeldIsJudgedAgainByTheLoop(t *testing.T) {
 		t.Fatal("a held erasure is not judged again")
 	}
 	evsTestServeDropped(t, writer, path, capture.drops(t)[0])
-	clock.fire <- clock.Now()
 	deadline := time.After(30 * time.Second)
+	select {
+	case clock.fire <- clock.Now():
+	case <-deadline:
+		t.Fatal("the loop does not wait for the held record's next judging")
+	}
 	for judged := false; ; {
 		left, err := journal.records()
 		if err != nil {

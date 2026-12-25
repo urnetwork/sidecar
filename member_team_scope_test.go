@@ -460,3 +460,37 @@ func TestMemberTeamScopeSettlesPastEachHeldLock(t *testing.T) {
 		t.Fatalf("a scope whose generation ended was told as a busy one: %v", err)
 	}
 }
+
+// Each lock the capture tries, held by other work: the capture says that it was busy, which the sdk asks again on, and
+// captures the member once that work lets go. The keychain's own state lock is left out, which the capture waits for in
+// any case. An ended enrollment is refused and never told as a busy one.
+func TestMemberTeamScopeCaptureNamesEachHeldLock(t *testing.T) {
+	core, _, net, scope := newTestMemberTeamScope(t)
+	for name, lock := range map[string]sync.Locker{
+		"enrollment":          &core.enrollLock,
+		"instance operation":  &core.instance.operationLock,
+		"instance":            &core.instance.stateLock,
+		"keychain write":      scope.keychain.persistLock,
+		"member replica":      &core.memberReplicaLock,
+		"sidecar":             &core.stateLock,
+		"authorities":         &core.authorities.stateLock,
+		"config follower":     &scope.follower.stateLock,
+		"follower's standing": &scope.follower.state.stateLock,
+		"config log":          &scope.log.stateLock,
+	} {
+		lock.Lock()
+		held, err := core.CaptureMemberTeamScope(t.Context(), net.ownerMemberId)
+		lock.Unlock()
+		if held != nil || !errors.Is(err, ErrMemberTeamScopeBusy) || !errors.Is(err, ErrMemberTeamScopeRefused) {
+			t.Fatalf("with the %s lock held the capture answered %v", name, err)
+		}
+		if _, err := core.CaptureMemberTeamScope(t.Context(), net.ownerMemberId); err != nil {
+			t.Fatalf("the member was not captured once the %s lock was let go: %v", name, err)
+		}
+	}
+	core.generationRefused(scope.owner.identity.Generation)
+	if ended, err := core.CaptureMemberTeamScope(t.Context(), net.ownerMemberId); ended != nil ||
+		!errors.Is(err, ErrMemberTeamScopeRefused) || errors.Is(err, ErrMemberTeamScopeBusy) {
+		t.Fatalf("an ended enrollment was told as a busy one: %v", err)
+	}
+}

@@ -181,8 +181,8 @@ var urComputeCommandDesign = []urComputeCommandForm{
 	{form: "support set --agents --agent-logs", owner: "support-skill"},
 	{form: "support report", owner: "support-skill"},
 	{form: "support auto --json", owner: "support-skill"},
-	{form: "support auto on --agent --days", owner: "support-skill"},
-	{form: "support auto off --agent", owner: "support-skill"},
+	{form: "support auto on --agent --indexer --days", owner: "support-skill"},
+	{form: "support auto off --agent --indexer", owner: "support-skill"},
 	{form: "support auto preview", owner: "support-skill"},
 }
 

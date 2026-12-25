@@ -10,9 +10,11 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The secrets row of DESIGN-COMPUTE §28.6: what a person hid from their history is not told to support either. No
@@ -307,6 +309,79 @@ func TestSupportScanTakesWhatWasHiddenElsewhere(t *testing.T) {
 	}
 	if posts := world.service.snapshot(); len(posts) != 1 || posts[0].idempotencyKey != refs[1] || world.host.takeDecisionsCount != 1 {
 		t.Fatalf("%d messages left after %d questions", len(posts), world.host.takeDecisionsCount)
+	}
+}
+
+// Where the decisions did not come, as on a device that is still coming back online, the messages of that pass wait for them
+// once, and the next pass asks again, however soon it is: what it sends may hold what was hidden meanwhile.
+func TestSupportScanAsksAgainWhereTheDecisionsDidNotCome(t *testing.T) {
+	const hidden = "blue-harbor-4417"
+	world := newTestSupportWorld(t)
+	interval := world.client.settings.RetryFirstInterval
+	send := func(text string) string {
+		t.Helper()
+		sent, err := world.send(testSupportPersonArgs(text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sent.ClientRef
+	}
+	world.service.failNext = 3
+	send("the sync stops")
+	send("and it stops again")
+	world.pass()
+	world.clock.advance(interval / 2)
+	later := send("it stops at " + hidden)
+	world.pass()
+
+	world.host.takeDecisionsFails = true
+	world.clock.advance(interval / 2)
+	world.pass()
+	if posts := world.service.snapshot(); len(posts) != 2 || world.host.takeDecisionsCount != 1 {
+		t.Fatalf("while no decision comes %d messages left after %d questions", len(posts), world.host.takeDecisionsCount)
+	}
+	world.host.takeDecisionsFails = false
+	world.host.takeDecisions = func() { world.hide(hidden) }
+	world.clock.advance(interval / 2)
+	world.pass()
+	message := testSupportOutboxMessage(world.outbox(), later)
+	if message == nil || message.State != "not_sent" || message.Hold != SupportHoldSecret || world.host.takeDecisionsCount != 2 {
+		t.Fatalf("a message due soon after is %+v after %d questions", message, world.host.takeDecisionsCount)
+	}
+}
+
+// A device that slept since the list took the decisions takes them again: by the clock of its process, which stood still
+// meanwhile, they came a moment ago.
+func TestSupportScanTakesTheDecisionsAgainAfterASleep(t *testing.T) {
+	const hidden = "blue-harbor-4417"
+	world := newTestSupportWorld(t)
+	at := time.Now()
+	set := func(now time.Time) {
+		world.clock.stateLock.Lock()
+		defer world.clock.stateLock.Unlock()
+		world.clock.now = now
+	}
+	set(at)
+	interval := world.client.settings.RetryFirstInterval
+	world.service.failNext = 3
+	first, err := world.send(testSupportPersonArgs("the sync stops at " + hidden))
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.pass()
+	taken := at.Add(interval + time.Second)
+	set(taken)
+	world.pass()
+	if world.host.takeDecisionsCount != 1 || len(world.service.snapshot()) != 0 {
+		t.Fatalf("a message that waited asked %d times and left %d times", world.host.takeDecisionsCount, len(world.service.snapshot()))
+	}
+	world.host.takeDecisions = func() { world.hide(hidden) }
+	world.service.failNext = 0
+	set(testClockSlept(t, taken, time.Second, 8*time.Hour))
+	world.pass()
+	message := testSupportOutboxMessage(world.outbox(), first.ClientRef)
+	if message == nil || message.State != "not_sent" || message.Hold != SupportHoldSecret || world.host.takeDecisionsCount != 2 {
+		t.Fatalf("after the sleep the message is %+v after %d questions", message, world.host.takeDecisionsCount)
 	}
 }
 

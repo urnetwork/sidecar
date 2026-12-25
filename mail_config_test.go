@@ -53,6 +53,8 @@ type mailConfigTestRepo struct {
 	writeCount   int
 	failReads    error
 	unreadBelow  map[string]bool
+	// paths whose newest version does not open
+	unopened map[string]bool
 }
 
 func newMailConfigTestRepo() *mailConfigTestRepo {
@@ -156,6 +158,9 @@ func (self *mailConfigTestStore) Read(ctx context.Context, path string, maxByteC
 	newest := self.repo.newestWithLock(path)
 	if newest == nil || newest.removed {
 		return nil, 0, ErrEvsPathAbsent
+	}
+	if self.repo.unopened[path] {
+		return nil, 0, fmt.Errorf("%w: a record", ErrEvsSealInvalid)
 	}
 	if maxByteCount < len(newest.content) {
 		return nil, 0, ErrMailStoreTooLarge
@@ -282,6 +287,9 @@ func (self *mailConfigTestStore) ReadVersion(ctx context.Context, path string, v
 	defer self.repo.stateLock.Unlock()
 	for _, held := range self.repo.pathVersions[path] {
 		if held.version == version && !held.removed {
+			if held == self.repo.newestWithLock(path) && self.repo.unopened[path] {
+				return nil, fmt.Errorf("%w: a record", ErrEvsSealInvalid)
+			}
 			if maxByteCount < len(held.content) {
 				return nil, ErrMailStoreTooLarge
 			}
@@ -2105,6 +2113,65 @@ func TestMailConfigAFreshReaderHonorsAnOwnersRecreation(t *testing.T) {
 	later.sync(t)
 	if lookup := later.resolve(t, "ada@acme.root.example"); !lookup.Known || lookup.CreatorSidecarId != testMailConfigOtherId || lookup.MailboxRepoId != testMailConfigOtherBoxId {
 		t.Fatalf("a name its owner released: %+v", lookup)
+	}
+}
+
+// One record whose bytes do not open stops no other address's mail: a Sync that ended at it left a restarted device
+// answering for no address at all, for as long as the file stood. A reader that held the record goes on with it, and a
+// fresh one answers an error for that address alone, never that the address is unknown, until the path opens again.
+func TestMailConfigARecordThatDoesNotOpenStopsNoOther(t *testing.T) {
+	ctx := t.Context()
+	repo, authority := newMailConfigTestWorld(t)
+	phone := newMailConfigTestDevice(t, repo, authority, testMailConfigPhoneId, nil)
+	desktop := newMailConfigTestDevice(t, repo, authority, testMailConfigDesktopId, nil)
+	phone.createId(t, "ada")
+	desktop.sync(t)
+	phone.createId(t, "grace")
+	path := testMailConfigAddressPath(t, "ada@acme.root.example")
+	repo.commit(path, testMailConfigPhoneId, []byte("no record"))
+	opens := func(yes bool) {
+		repo.stateLock.Lock()
+		defer repo.stateLock.Unlock()
+		repo.unopened = map[string]bool{path: !yes}
+	}
+	opens(false)
+
+	desktop.sync(t)
+	for _, address := range []string{"ada@acme.root.example", "grace@acme.root.example"} {
+		if lookup := desktop.resolve(t, address); !lookup.Known {
+			t.Fatalf("a reader that held the record, %s: %+v", address, lookup)
+		}
+	}
+	fresh := newMailConfigTestDevice(t, repo, authority, testMailConfigOtherId, nil)
+	fresh.sync(t)
+	if lookup := fresh.resolve(t, "grace@acme.root.example"); !lookup.Known {
+		t.Fatalf("another address: %+v", lookup)
+	}
+	if lookup := fresh.resolve(t, "nobody@acme.root.example"); lookup.Known {
+		t.Fatalf("an address no record holds: %+v", lookup)
+	}
+	ada := testMailConfigRecipient(t, "ada@acme.root.example")
+	for _, wait := range []time.Duration{0, fresh.config.settings.MissRefreshInterval} {
+		fresh.clock.now = fresh.clock.now.Add(wait)
+		if lookup, err := fresh.config.Resolve(ctx, ada); !errors.Is(err, ErrMailConfigUnopened) || lookup.Known {
+			t.Fatalf("the record that does not open, %s on: %+v, %v", wait, lookup, err)
+		}
+	}
+	if lookup, err := fresh.config.resolveSince(ctx, ada, 0); !errors.Is(err, ErrMailConfigUnopened) || lookup.Known {
+		t.Fatalf("a receiver's lasting answer: %+v, %v", lookup, err)
+	}
+	if _, err := fresh.config.groupInboxes(nil); !errors.Is(err, ErrMailConfigNotSynced) {
+		t.Fatalf("a table with a record it cannot open says which repos are inboxes: %v", err)
+	}
+	if reasons := fresh.alarmReasons(); !slices.Equal(reasons, []MailConfigAlarmReason{MailConfigAlarmInvalid}) || !fresh.config.holdsUnopened() {
+		t.Fatalf("alarms %v", reasons)
+	}
+
+	// the version opens now, and is no record: the one before it stands
+	opens(true)
+	fresh.sync(t)
+	if lookup := fresh.resolve(t, "ada@acme.root.example"); !lookup.Known || fresh.config.holdsUnopened() {
+		t.Fatalf("once the path opens: %+v", lookup)
 	}
 }
 

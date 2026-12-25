@@ -48,7 +48,14 @@ var harnessTestClaim = sync.OnceValue(func() *regexp.Regexp {
 // The owning turn observes the native result after journaling the direct
 // response or a completed job's notice. A queued job has no result yet.
 func (self *harnessAgent) recordOutcome(result *harnessCallResult) {
-	if result == nil || result.isError {
+	if result == nil {
+		return
+	}
+	if result.isError {
+		if result.commandStarted {
+			// what it did before it was stopped or failed stands in the workspace, though it is no command that ran
+			self.commandCount++
+		}
 		return
 	}
 	self.amplifier.readback.add(result.readback)

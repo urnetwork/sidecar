@@ -215,10 +215,13 @@ func (self *harnessAgent) yieldWorkSlot(ctx context.Context, wait func()) {
 	self.takeWorkSlot(ctx)
 }
 
-// The run's end where a prompt got no work slot: aborted where its context ended, else the error.
+// The run's end where a prompt got no work slot: aborted where its context ended, its deadline's where its time ran out
+// first, else the error.
 func (self *harnessAgent) slotEnd(ctx context.Context, err error) *harnessRunEnd {
-	if ctx.Err() != nil {
-		return self.aborted()
+	if ctx.Err() != nil || errors.Is(err, errHarnessWaitRunLimit) {
+		if end := self.cutEnd(ctx); end != nil {
+			return end
+		}
 	}
 	return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 }

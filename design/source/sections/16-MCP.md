@@ -587,7 +587,9 @@ cancel      an approver signs ApprovalCancel{approval_id}, delivered like a deci
             request's bytes (a harness's denial is the requesting sidecar's own, its member named or not, and a
             member may cancel what a sidecar of theirs asked, also once another approved it): the approvers go on
             listing the request, and the daemon alarms bad_decision and reads the answers after it, each cancel
-            until one counts; a device whose member's cancel would count for nothing files none
+            until one counts; while the approvals it keeps do not make the set, a cancel of any member the
+            request names counts, and one read together with the approval it takes away leaves no use between
+            them; a device whose member's cancel would count for nothing files none
 expiry      a local use is reserved until not_after and completes until not_after + 10 min; a server-gated
             use is reserved until not_after - 60 s, a first presentation past not_after (server time) is
             refused, and a replay gets its stored result while the row lasts; past these, a retry only reconciles
@@ -1696,17 +1698,18 @@ Each team network has one directory (owner decision 171; D-MCP-26), a repo of ki
 **The repo.**
 
 ```text
-kind        one per team network, record-class: per-entry keys for entries (owner decision 61), per-path keys for
+kind        one live per team network, record-class: per-entry keys for entries (owner decision 61), per-path keys for
             cards, repo files, notices and index files (§11.7), so an ERASE destroys either at once; ur_group
             {network_id, repo_id, kind directory, owner_member_id empty} (§10.5); not owner-bound, so owner
             decision 126 governs what members put in it, not who reads it
 creation    team-create's first Owner device files RepoCreate{repo_id, kind directory} after the config's first
-            base and becomes its repo admin, or an admin device that finds a team without one files it (§7.5;
-            D-TEAM-28), under §8.8's directory row
-admins      its creator and every config writer (owner decision 8), each counted while consented (§8.5) and not
-            read_only, who set retention and the index window, moderate and erase, and alone hold its admin scope
-            (Erasure and removal); the kind refuses RepoAdmin adds, RepoGrant, RepoRevoke, RepoVersioning and
-            IndexSettings.off
+            base, or an admin device that finds a team that never had one files it (§7.5; D-TEAM-28), under §8.8's
+            directory row; once a person deleted it (ur evs delete), only a person's ur admin directory new files
+            the next, on a consented config writer's device
+admins      every config writer (owner decision 8), its creator while it is one, each counted while consented (§8.5)
+            and not read_only, who set retention and the index window, moderate and erase, and alone hold its
+            admin scope (Erasure and removal); the kind refuses RepoAdmin adds, RepoGrant, RepoRevoke,
+            RepoVersioning and IndexSettings.off
 readers     every admitted sidecar of the team, which no document widens or narrows (§8.5's kind default;
             D-ACL-24): member devices, tagged and ephemeral agents, indexers and the audit reader, their tokens
             carrying repo:<directory>:rw, or r on read_only sidecars (§7.8); guests from other networks read
@@ -2007,7 +2010,9 @@ M6 carrier  until the directory reaches format 2, items ride announce entries (R
 default     in a team network each new general or record repo is announced at creation: right after its
             RepoCreate commits, the creating device (its first repo admin) writes the item (an announce entry at
             M6, the r/ file from format 2) with its display name, kind, roles {reader, writer} and requests open;
-            one that predates the directory is announced by the first of its admins' devices to sync it
+            one that predates the directory is announced by the first of its admins' devices to sync it, unless
+            the Team deleted a directory before: the private markers went with that one, so there only a person
+            announces a repo made before the new one (ur directory announce repo)
 not default vault, mailbox, secret and team_record repos, which their owner (owner-bound: a consented device of
             the owner) or repo admin may announce; config, mailcfg and the directory never (owner decision 181's
             reading)
@@ -2444,6 +2449,7 @@ ur directory requests [--mine | --incoming] [--state pending|decided|expired]
 ur directory approve <request> [--for d] [--role r] [--subject member|sidecar]
 ur directory deny <request> [--note t]                   ur directory cancel <request>
 ur admin directory [--runs auto|prompt|off] [--workers on|off] [--window d] [--keep d] [--searchable d]
+ur admin directory new                                   (the next directory, once a person deleted the Team's)
 --private     on every repo-creating command (ur mount add, ur id group-create, the SDK's CreateRepo, the apps)
 signing       announce, revoke, approve, deny, erase, a runs value wider than .ur's and ur admin directory sign
               only for a /dev/tty-confirmed command or in an app's UI (§5.8; D-CORE-13)
@@ -2591,7 +2597,7 @@ sdk           GetDirectory() *SidecarDirectory, nil outside a team network: List
 
 **D-MCP-25 (proposed).** Pages follow an opaque, session-bound cursor over the ref versions pinned at the search's start, in phase order, ending at an erasure or a lost read in scope; a call returns by `wait_ms` while phase 2 continues. Keep cursors through an unchanged sync and apply the single bounded coverage wait in §16.10 (QD-1718, QD-1721). *Why:* 16.4's 30 s bound; stable pages; no page outlives an erasure (D-EVS-26).
 
-**D-MCP-26 (proposed).** Each team network has one directory, a repo of kind `directory`, which its first Owner device creates with the team. Every admitted sidecar reads it, under §7.9's leaves rule (owner decision 182), and each writes only the paths 16.11's rules give it and its own stream. It is the team's coordination log: claims and handoffs are run announcements, and no network coordination log is created. *Why:* owner decision 171's one team repo, used by members and their agents; a second team log would separate the announce metadata from the coordination it serves.
+**D-MCP-26 (proposed).** Each team network has one directory, a repo of kind `directory`, which its first Owner device creates with the team; one is live at a time, and only a person's command files the next once it is deleted (§8.8). Every admitted sidecar reads it, under §7.9's leaves rule (owner decision 182), and each writes only the paths 16.11's rules give it and its own stream. It is the team's coordination log: claims and handoffs are run announcements, and no network coordination log is created. *Why:* owner decision 171's one team repo, used by members and their agents; a second team log would separate the announce metadata from the coordination it serves.
 
 **D-MCP-27 (proposed).** Announcements are runs, workers and repos. Each carries who (attested from the config), what and where, as 16.11's fields. People are views over the config, and services are worker items. A run announces at start with its title, project and branch, renews hourly while it moves, expires 90 min after its last renewal and hands off at its end, and nothing else of a session leaves the vault (I-20). Every general and record repo is announced at creation unless its owner marks it private, and an owner may revoke an announcement (owner decision 181). *Why:* owner decisions 170, 171 and 181; owner decision 126 keeps session contents in the vault.
 
@@ -2605,7 +2611,7 @@ sdk           GetDirectory() *SidecarDirectory, nil outside a team network: List
 
 **D-MCP-32 (proposed).** No agent drops history: a person does, at a device, after the server's dry run and a typed confirmation; MCP only previews. *Why:* an irreversible deletion of keep-forever content (owner decision 173), and owner decision 142's taint rule.
 
-**D-MCP-33 (proposed).** Key destruction in the team directory takes `admin` scope, as in every repo: evs takes its ERASE, CUT and CLOSURE pushes, their `?closure=1` uploads and `POST .../slots/delete` only from its admins, its creator and the config writers, each consented and not read_only, and refuses them below that before any commit or slot rewrite. A repo owner's revocation writes its private marker at once and files an `erasure_request`, which the directory's erasure runner, a directory admin's network-scope indexer or else any directory admin's daemon, checks as readers did and completes, the wait shown on the revoking device and in `ur status` and alarmed past 24 h. *Why:* evs cannot see whose copies a slot holds, so a reader's check after the fact restores no key, and an entry's key cannot be re-made by its writer; owner decision 181's revocation needs no erasure right for every writer, and owner decision 177's default of no mirror leaves nothing to restore from.
+**D-MCP-33 (proposed).** Key destruction in the team directory takes `admin` scope, as in every repo: evs takes its ERASE, CUT and CLOSURE pushes, their `?closure=1` uploads and `POST .../slots/delete` only from its admins, the config writers, each consented and not read_only, and refuses them below that before any commit or slot rewrite. A repo owner's revocation writes its private marker at once and files an `erasure_request`, which the directory's erasure runner, a directory admin's network-scope indexer or else any directory admin's daemon, checks as readers did and completes, the wait shown on the revoking device and in `ur status` and alarmed past 24 h. *Why:* evs cannot see whose copies a slot holds, so a reader's check after the fact restores no key, and an entry's key cannot be re-made by its writer; owner decision 181's revocation needs no erasure right for every writer, and owner decision 177's default of no mirror leaves nothing to restore from.
 
 **D-MCP-34 (proposed).** Every directory decision, an approval or a denial, completes by one resumable protocol: the decider's device journals it, files an approval's statement, appends the decision entry, then rewrites the notice from the version it read, adding the entry's `DecisionRef`, decided once it holds a denial or the rule's count of approvals; the device resumes each step after a crash. The requester leases its own notice path and reaches the outcome by one notice read and a head read per entry the notice names. *Why:* a denial that rewrote no notice never reached a requester leasing only its notices, which is what phones do, and nothing bounded found a decision in another writer's stream with no indexer designated (owner decision 177).
 

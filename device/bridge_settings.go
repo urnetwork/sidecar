@@ -164,9 +164,9 @@ type BridgeSettings struct {
 	// (256 times 64). An instance past it is left out and counted. Positive.
 	DiscoveryInstanceCount int
 	// §17.5's IPv6 translator (bridge_translate.go): the least tun MTU it runs on, 1,280 B, IPv6's minimum link MTU
-	// (RFC 8200 §5); and the largest translated IPv4 packet that may still fragment downstream, taking an
-	// identification with DF clear, 1,260 B, that minimum less the 20 bytes the smaller header saves (RFC 7915 §5.1),
-	// a larger one going with DF set. Both positive.
+	// (RFC 8200 §5), which is also the most a translated ICMPv6 error grows to (RFC 4443 §2.4); and the largest
+	// translated IPv4 packet that may still fragment downstream, taking an identification with DF clear, 1,260 B, that
+	// minimum less the 20 bytes the smaller header saves (RFC 7915 §5.1), a larger one going with DF set. Both positive.
 	TranslatorMinMtu                int
 	TranslatorFragmentableByteCount int
 

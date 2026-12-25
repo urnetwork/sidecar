@@ -146,6 +146,79 @@ func TestEvsMountCreatesAndReopens(t *testing.T) {
 	}
 }
 
+// A mount an earlier daemon made takes pushes through the ur of the daemon that serves it now: its hooks are written anew as
+// it is reopened. Where one mount's cannot be written, both are open, the other's are, and the next Load writes the rest.
+func TestEvsMountReopenedRunsThisDaemonsHooks(t *testing.T) {
+	git := evsTestGitRunner(t)
+	store := newEvsTestStore(t)
+	test := newEvsTestClient(t, http.NotFoundHandler(), store)
+	stateDir := t.TempDir()
+	mounts, err := NewEvsMounts(test.client, stateDir, git)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mounts.SetHookCommand([]string{"/opt/earlier/ur", "git-hook"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	hooks := map[Id]string{}
+	for _, name := range []string{"first mounted repo", "second mounted repo"} {
+		info, err := test.client.Repo(evsTestId(name)).Mount(t.Context(), &EvsMountArgs{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		hooks[evsTestId(name)] = strings.TrimSuffix(info.BareDir, evsLocalBareRepoExtension) + evsLocalHooksExtension
+	}
+	execs := func(repoId Id, ur string) bool {
+		t.Helper()
+		for _, hook := range []string{EvsGitHookPreReceive, EvsGitHookProcReceive} {
+			script, err := os.ReadFile(filepath.Join(hooks[repoId], hook))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(script) != "#!/bin/sh\nexec '"+ur+"' 'git-hook' '"+hook+"'\n" {
+				return false
+			}
+		}
+		return true
+	}
+	first, second := evsTestId("first mounted repo"), evsTestId("second mounted repo")
+	if !execs(first, "/opt/earlier/ur") || !execs(second, "/opt/earlier/ur") {
+		t.Fatal("the mounts' hooks are not the daemon's that made them")
+	}
+
+	// a directory where the first's hook is written stands for a disk that takes none
+	taken := filepath.Join(hooks[first], EvsGitHookPreReceive+".tmp")
+	if err := os.Mkdir(taken, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	reopened := newEvsTestClient(t, http.NotFoundHandler(), store)
+	again, err := NewEvsMounts(reopened.client, stateDir, git)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := again.SetHookCommand([]string{"/opt/ur/bin/ur", "git-hook"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := again.Load(t.Context()); err == nil || !strings.Contains(err.Error(), first.String()) || strings.Contains(err.Error(), second.String()) {
+		t.Fatalf("with one mount's hooks unwritten: %v", err)
+	}
+	if len(again.List()) != 2 || !execs(second, "/opt/ur/bin/ur") {
+		t.Fatalf("one mount's hooks hold back the other: %d open", len(again.List()))
+	}
+	if err := again.SetHookCommand([]string{"/opt/ur/bin/ur", "git-hook"}, nil); err == nil || !strings.Contains(err.Error(), first.String()) {
+		t.Fatalf("hooks set with one mount's unwritten: %v", err)
+	}
+	if err := os.Remove(taken); err != nil {
+		t.Fatal(err)
+	}
+	if err := again.Load(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !execs(first, "/opt/ur/bin/ur") {
+		t.Fatal("the next look leaves the mount with an earlier daemon's hooks")
+	}
+}
+
 // The sealed mirror layout on a desktop: a mount's bare repository and hooks sit in the network's plaintext git tree
 // under <state>, beside the evs component's sealed directory that holds the repo's mirror and never inside it, with
 // <state>'s 0700 and 0600 modes on what git writes later too; and leaving the network takes the plaintext with the
