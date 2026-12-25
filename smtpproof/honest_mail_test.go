@@ -429,15 +429,16 @@ func testMailOfOctets(t *testing.T, mode uint32, octets int) *testHonestMail {
 	return sized
 }
 
-// Honest mail of every size (plan/MAIL-PROOF-TESTS.md E3): DATA of 1 KB, 20 KB and exactly the most a device may
-// prove, one octet more refused before anything is proven; BDAT of 1 KB, 200 KB and 35 MiB, whose body no part
+// Honest mail of every size (plan/MAIL-PROOF-TESTS.md E3): DATA of 1 KB under its 1.5 KB of headers, 20 KB and
+// exactly the most a device may prove, one octet more refused before anything is proven; BDAT of the same smallest,
+// 200 KB and 35 MiB, whose body no part
 // opens, so that the proof is as large for the largest as for the smallest.
 func TestHonestMailOfEverySizeUnderTheNewProof(t *testing.T) {
 	proofs := testVoleProofs()
 	limit := DefaultProverSettings().DataProofMaxByteCount
 	for _, leg := range testTlsLegs() {
 		place := strings.ReplaceAll(leg.name, " ", "_")
-		for _, octets := range []int{1000, 20_000, limit} {
+		for _, octets := range []int{2_500, 20_000, limit} {
 			t.Run(fmt.Sprintf("%s/data/%d", place, octets), func(t *testing.T) {
 				mail := testMailOfOctets(t, partModeData, octets)
 				mail.dataProofBytes = limit
@@ -460,7 +461,7 @@ func TestHonestMailOfEverySizeUnderTheNewProof(t *testing.T) {
 		})
 		t.Run(place+"/bdat", func(t *testing.T) {
 			parts, octetsOfProofs := 0, 0
-			for _, octets := range []int{1000, 200_000, 35 << 20} {
+			for _, octets := range []int{2_500, 200_000, 35 << 20} {
 				counted := testMailOfOctets(t, partModeBdat, octets).send(t, leg, partModeBdat, proofs, proofs)
 				t.Logf("%s, BDAT of %d octets: %d parts, %d octets of proofs, proven in %s, checked in %s", place, octets, counted.proofs, counted.bytes, counted.proving.Round(time.Millisecond), counted.verifying.Round(time.Millisecond))
 				if parts == 0 {
