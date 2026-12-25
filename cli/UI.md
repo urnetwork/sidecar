@@ -843,6 +843,9 @@ ur mount add <dir> --repo=<repo_id> [--agent=<label>] --jj
 - `--json` answers `dir`, `jj_version`, `git_version`, `settings`, `restated_count` and `untested`, with `network_id`,
   `client_id`, `sidecar_id` and `agent`.
 - After it, push with `jj git push -c @`.
+- `ur mount add`, with `--jj` or for a clone you have, leaves the pushed history once on this computer: the clone reads it
+  from the daemon's store (§52.2) and keeps only what isn't pushed. `ur logout` puts it back into the clone first. A linked
+  worktree and a shallow or partial clone keep their own, and `ur mount add` says so.
 
 ## ur git-host (DESIGN-THIRD-PASS entry 6; CO-191)
 

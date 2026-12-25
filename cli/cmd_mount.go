@@ -90,6 +90,10 @@ type urMountAddReply struct {
 	BareDir string `json:"bare_dir"`
 	// The ssh host key's known_hosts line.
 	SshHostKey string `json:"ssh_host_key,omitempty"`
+	// Whether the clone in Dir reads its pushed history from the daemon's store, and else why it keeps its own, empty for
+	// both where Dir holds no clone.
+	Borrows  bool   `json:"borrows,omitempty"`
+	KeepsOwn string `json:"keeps_own,omitempty"`
 }
 
 // evs.git.credential's params and reply: git's credential fields, and Basic's user and password.
@@ -150,6 +154,15 @@ func urMountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					}
 				}
 				reply := &urMountAddReply{RepoId: repoId.String(), BareDir: mount.BareDir}
+				// after the sync, so the store holds what the clone would keep
+				if lending, err := mount.LendStore(ctx, params.Dir); err == nil {
+					reply.Borrows, reply.KeepsOwn = lending.Lent, lending.KeepsOwn
+				} else if ctx.Err() != nil {
+					return nil, err
+				} else {
+					// the mount works without it
+					reply.KeepsOwn = err.Error()
+				}
 				if hostKey, err := mounts.SshHostKey(); err == nil {
 					reply.SshHostKey = sidecar.EvsGitSshHostKeyLine(hostKey)
 				}
@@ -231,6 +244,7 @@ func runUrMount(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		}
 		cli.printf("repo %s is mounted for %s\n", reply.RepoId, absolute)
 		cli.printf("  the daemon serves it from %s\n", reply.BareDir)
+		cli.printMountHistory(reply)
 		if reply.SshHostKey != "" {
 			cli.printf("  over ssh its host key is %s\n", reply.SshHostKey)
 		}
@@ -240,7 +254,8 @@ func runUrMount(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	return errors.New("ur mount takes add or share")
 }
 
-// ur mount add --jj: the repo mounted, cloned through ur:// by the person's jj, and set up as ur jj setup does.
+// ur mount add --jj: the repo mounted, cloned through ur:// by the person's jj, set up as ur jj setup does, and its
+// history borrowed from the mount's store.
 func (self *urCli) mountAddJj(ctx context.Context, params *urMountAddParams) error {
 	if entries, err := os.ReadDir(params.Dir); err == nil && 0 < len(entries) {
 		return fmt.Errorf("%s holds files, and --jj makes a new clone: name a new directory, or run ur jj setup in a jj repository you have", params.Dir)
@@ -274,8 +289,19 @@ func (self *urCli) mountAddJj(ctx context.Context, params *urMountAddParams) err
 		return err
 	}
 	self.printf("repo %s is mounted for %s\n", reply.RepoId, params.Dir)
+	self.printMountHistory(reply)
 	self.printJjSetup(result, identity)
 	return nil
+}
+
+// Where the clone's history is, for a person.
+func (self *urCli) printMountHistory(reply *urMountAddReply) {
+	switch {
+	case reply.Borrows:
+		self.printf("  its pushed history is read from there, so it takes no space twice\n")
+	case reply.KeepsOwn != "":
+		self.printf("  it keeps its own copy of the history: %s\n", sidecar.ApprovalPrintable(reply.KeepsOwn))
+	}
 }
 
 // ur git-credential get: git's credential fields on stdin, Basic's user and password on stdout for a mount the daemon
