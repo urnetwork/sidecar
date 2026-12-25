@@ -14039,7 +14039,7 @@ import      ur evs import <dir> [<ref>]: a repo admin's daemon fetches <dir>'s h
             import --abandon deletes the helpers of an import that will not be finished; a large merge into a
             busy shared ref takes the seal lease (11.8); from v1 it
             first uploads, through the agent, each git-lfs object the imported tips require (R, below)
-            that <dir>'s own git-lfs store holds, wherever git-lfs keeps it for a linked worktree or by lfs.storage, and touches a stale one ur/lfs alone holds, so a prune
+            that <dir>'s own git-lfs store holds, wherever git-lfs keeps it for a linked worktree or by lfs.storage, the person's own git configuration's too, and touches a stale one ur/lfs alone holds, so a prune
             running meanwhile keeps it and the tip check refuses only what neither store holds; where they require any and the network is outside the format2 gate (§19.11), whose store
             takes none, the import is refused before any evs write, saying why, unless the repo's versioning
             is locked (8.8), and a device that does not know the gate yet waits for it up to 1 min; an import
@@ -15577,7 +15577,7 @@ move      moving store to another indexer, or removing the store indexer, moves 
           island went another way or keeps files, or one whose history the device no longer holds whole: an object
           that the branch itself reaches is gone or broken, whatever else git finds amiss. A branch goes as its last push
           left it by the queue's record, for a power failure can take git's own ref back. Any other
-          failure of git, on a full disk or where a command was cut off, say, is no refusal: the branch is tried
+          failure of git, on a full disk, for want of memory or where a command was cut off, say, is no refusal: the branch is tried
            again until it comes, and only the file changes of its own repo wait behind it. A branch that the island
            went on from meanwhile has come. The fetch out of the mount goes on beside the store join, which waits for
            it GitLeftPassTimeout, then sees to the other repos and to all else it does, and takes the branches at the
@@ -15598,7 +15598,8 @@ move      moving store to another indexer, or removing the store indexer, moves 
           they are, the branches that read whole as a git bundle, the entries as the record's export writes them: the person's own
           act, for text leaves the sealed store. What no longer reads stops nothing else: the folder's index names it
           with why, and the command says how many there are. A bundle has the pointer alone of a git-lfs file, so the
-          index names each such file too, with where its content is. A merge of
+          index names each such file too, with where its content is, and for each push the ref of the bundle it lies at,
+          for a clone brings none that a later push took off its branch. A merge of
           other content into the store left that had not ended goes into the new island, and is asked about again
 ```
 

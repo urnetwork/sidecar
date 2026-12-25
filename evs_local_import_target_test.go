@@ -102,6 +102,59 @@ func TestEvsLocalImportTakesNobodysPushOffItsTarget(t *testing.T) {
 	}
 }
 
+// A branch that another device made while this one was off, so its mount holds nothing of it, is no target of a new import,
+// which is refused before it begins: no push of it would ever be the next one. A left device's branch of that name stays,
+// and no pass tries it again.
+func TestEvsLocalImportAsksForATargetItsMountHoldsNothingOf(t *testing.T) {
+	own, _ := newEvsTestImporter(t)
+	own.writer.server.know("edit.txt")
+	theirs := own.commit(map[string]string{"edit.txt": "theirs"})
+	if _, err := own.publish("topic", &theirs); err != nil {
+		t.Fatal(err)
+	}
+	left := newEvsTestLeftPush(t, map[string]string{"edit.txt": "waiting"}, own)
+	left.writer.world.otherRef([]byte("topic"))
+	dir := left.receiver.clone()
+	left.receiver.commit(dir, map[string]string{"edit.txt": "on topic"})
+	if output, ok := left.receiver.push(dir, "origin", "HEAD:refs/heads/topic"); !ok {
+		t.Fatal(output)
+	}
+	left.leave(t)
+	if taken, stays, err := left.take(t); err != nil || !taken || stays != 2 {
+		t.Errorf("the queue is taken %t, %v, and %d pushes stay", taken, err, stays)
+	}
+	if _, exported := own.export("topic"); len(exported.Refs) != 1 || exported.Refs[0].Tip != theirs {
+		t.Errorf("topic stands on the island at %+v, want %v", exported.Refs, theirs)
+	}
+	status, err := own.writer.test.client.localTier.(*EvsMounts).ImportStatus(t.Context(), own.writer.world.repoId)
+	if err != nil || len(status.Unfinished) != 0 {
+		t.Errorf("the island's imports are %+v, %v", status, err)
+	}
+}
+
+// An import that was cut off, and whose target came to keep files, says how it ends, and ends so.
+func TestEvsLocalImportIntoWhatCameToKeepFilesSaysHowItEnds(t *testing.T) {
+	publisher, sync := newEvsTestImporter(t)
+	args := &EvsImportArgs{Dir: publisher.sourceRepository(publisher.foreignLine(40, "lib.c", nil)), Target: EvsMainRefName}
+	resume := evsTestStopImportAfter(t, 1)
+	if _, err := publisher.writer.repo.Import(t.Context(), args); err == nil {
+		t.Fatal("the import went on past its first push")
+	}
+	resume()
+	publisher.mainKeepsFiles(sync)
+	if _, err := publisher.writer.repo.Import(t.Context(), args); !errors.Is(err, ErrEvsImportRefused) || !strings.Contains(err.Error(), "--abandon") {
+		t.Errorf("the rerun is %v", err)
+	}
+	args.Abandon = true
+	if _, err := publisher.writer.repo.Import(t.Context(), args); err != nil {
+		t.Errorf("abandoned: %v", err)
+	}
+	status, err := publisher.writer.test.client.localTier.(*EvsMounts).ImportStatus(t.Context(), publisher.writer.world.repoId)
+	if err != nil || len(status.Unfinished) != 0 {
+		t.Errorf("the imports are %+v, %v", status, err)
+	}
+}
+
 // A branch that came over counts as there though the island went on from it while another branch of its repo waited, and
 // an import that a stop cut off at its end leaves nothing.
 func TestEvsQueueOfALeftDeviceCountsABranchTheIslandWentOnFrom(t *testing.T) {
