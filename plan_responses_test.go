@@ -258,3 +258,38 @@ data: {"type":"response.incomplete","sequence_number":2,"response":{"id":"one","
 		}
 	}
 }
+
+// A plan signed in to again reads its own list at once, whatever the login before it left: a list that failed a moment
+// ago, or one its company has yet to answer.
+func TestPlanListWaitsForItsOwnLoginAlone(t *testing.T) {
+	clock := newTlsCertTestClock()
+	path := &planPath{settings: DefaultPlanSettings(), clock: clock}
+	path.settings.SignInOn = true
+	earlier, now, login := NewId(), NewId(), &PlanLogin{}
+	release, begun := path.beginList(earlier)
+	if !begun {
+		t.Fatal("the first list does not begin")
+	}
+	if _, begun := path.beginList(earlier); begun {
+		t.Error("two lists of one login at once")
+	}
+	other, begun := path.beginList(now)
+	if !begun {
+		t.Fatal("the new login waits for the list of the one before it")
+	}
+	other()
+	path.listAnswered(earlier, false)
+	release()
+	if path.listDue(earlier, login) || !path.listDue(now, login) {
+		t.Errorf("past a failed list: the login's own is due %t, the new login's %t", path.listDue(earlier, login), path.listDue(now, login))
+	}
+	clock.advance(path.settings.ModelListRetryInterval)
+	if !path.listDue(earlier, login) {
+		t.Error("the login's own is not due after its wait")
+	}
+	if release, begun := path.beginList(earlier); !begun {
+		t.Error("an answered list still holds the next")
+	} else {
+		release()
+	}
+}
