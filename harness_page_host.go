@@ -358,10 +358,12 @@ type harnessPageRefusal struct {
 	err     error
 }
 
+// The refusal's own text, for the Worker's log alone.
 func (self *harnessPageRefusal) Error() string {
 	return self.err.Error()
 }
 
+// What was refused, which decides the code.
 func (self *harnessPageRefusal) Unwrap() error {
 	return self.err
 }

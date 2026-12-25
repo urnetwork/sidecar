@@ -42,10 +42,12 @@ type sshKeyRefusal struct {
 	why string
 }
 
+// The refusal and why, as a person reads it.
 func (self *sshKeyRefusal) Error() string {
 	return ErrSshDeviceKeyRefused.Error() + ": " + self.why
 }
 
+// The one refusal that every reason is of.
 func (self *sshKeyRefusal) Unwrap() error {
 	return ErrSshDeviceKeyRefused
 }
