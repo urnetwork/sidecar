@@ -29,6 +29,7 @@ func registerTestConfigHeldCompiler(t testing.TB) {
 		if err := aclHeadUnknownWord(head); err != nil {
 			return nil, err
 		}
+		aclSortRows(rows.AclStatements)
 		return rows.AclStatements, nil
 	}))
 }
