@@ -197,3 +197,55 @@ func TestRecordEraseLateCopyOfAnUnfinishedErasureListsAllOfIt(t *testing.T) {
 	}
 	index.Sweep()
 }
+
+// An erasure ended, then a late copy of its entry landed, and the device that erased that copy went away before its CUT.
+// The erasure is open again, and the device that began it takes it up once the other had its time, though it ended it once
+// itself; and it lists the late copy's document, which the set, still listing the erasure, lacks.
+func TestRecordEraseOpenedAgainByALateCopyIsTakenUp(t *testing.T) {
+	ctx := t.Context()
+	world, index, devices, taps := testShareIndexed(t)
+	laptop, desktop := devices[0], devices[1]
+	phone, depositor := world.device(true).open(), world.device(false).open()
+	ref := testRecordAppend(t, depositor, testRecordNote(nil, "a note"))
+	if err := depositor.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// the phone's copy waits in its writer
+	testEraseIngest(t, phone, world.vaultId, false)
+	testEraseIngest(t, laptop.record, world.vaultId, true)
+	result, err := laptop.record.Eraser().Erase(ctx, &sidecar.RecordEraseArgs{
+		LogId: world.vaultId, EntryIds: []sidecar.Id{ref.EntryId}, Reason: sidecar.RecordErasureReasonPerson, Confirmed: true,
+	})
+	if err != nil || result.Index == nil || !result.Index.Completed {
+		t.Fatalf("the erasure: %+v, %v", result, err)
+	}
+	if err := phone.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	index.FailNext("cut", errTestEraseIndexKilled)
+	if _, err := desktop.record.Eraser().EraseLateCopies(ctx, world.vaultId); !errors.Is(err, errTestEraseIndexKilled) || len(taps[1].erases) != 1 {
+		t.Fatalf("the late copy's erasure killed before its CUT: %v, %d ERASEs", err, len(taps[1].erases))
+	}
+	listed := len(index.ErasureDocs(result.ErasureId))
+	for _, hours := range []int{0, 25} {
+		index.Advance(time.Duration(hours)*time.Hour + time.Minute)
+		taken, err := laptop.record.Eraser().ResumeOthers(ctx, world.vaultId)
+		if err != nil || len(taken) != 1 || taken[0].ErasureId != result.ErasureId || taken[0].Index.Completed != (hours != 0) {
+			t.Fatalf("the laptop %d hours on: %+v, %v", hours, taken, err)
+		}
+	}
+	entry, ok := laptop.record.Reader().Entry(world.vaultId, ref.EntryId)
+	if !ok || len(entry.Copies) != 2 {
+		t.Fatal("the note does not stand in two streams")
+	}
+	documents := index.ErasureDocs(result.ErasureId)
+	for _, entryCopy := range entry.Copies {
+		if _, ok := documents[index.DocKey(sidecartest.FakeRecordStreamRefId(world.vaultId, entryCopy.StreamSidecarId), []byte(entryCopy.Path))]; !ok {
+			t.Fatalf("the erasure ended with a copy's document unlisted: %d listed before, %d after", listed, len(documents))
+		}
+	}
+	// ended for good: the next look takes nothing up
+	if taken, err := laptop.record.Eraser().ResumeOthers(ctx, world.vaultId); err != nil || len(taken) != 0 {
+		t.Fatalf("a look after its end: %+v, %v", taken, err)
+	}
+}

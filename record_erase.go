@@ -361,33 +361,34 @@ type recordEraseJournalCard struct {
 
 // The erasures' state beside the eraser, which SidecarRecord holds: the format-2 index side SetEraseIndex binds, the
 // logs a sync read since the record's loop last looked at them, when it last looked for others' erasures in each, and
-// the erasures this process ran or took up to their end, which a look passes over though no ERASE says complete (a
-// rewrite with no file to rewrite has no key left to say so).
+// the erasures this process took up to their end, which a look passes over though no ERASE says complete (a rewrite with
+// no file to rewrite has no key left to say so), each with the newest ERASE of it there was: a later one opens it again.
 type recordErasing struct {
-	stateLock         sync.Mutex
-	open              RecordEraseIndexOpen
-	cardStream        func(*indexRecordReaderStream) recordReenterStream
-	privateReads      *recordPrivateEraseReads
-	hooked            bool
-	lateLogIds        map[Id]bool
-	othersLogIdLooks  map[Id]time.Time
-	settledErasureIds map[Id]bool
+	stateLock        sync.Mutex
+	open             RecordEraseIndexOpen
+	cardStream       func(*indexRecordReaderStream) recordReenterStream
+	privateReads     *recordPrivateEraseReads
+	hooked           bool
+	lateLogIds       map[Id]bool
+	othersLogIdLooks map[Id]time.Time
+	settledVersions  map[Id]uint64
 	// The bound EVS client's statement poster, nil for a client without one.
 	statements func() EvsFileStatementFunction
 }
 
-// Whether erasureId ran to its end in this process.
-func (self *recordErasing) settled(erasureId Id) bool {
+// Whether this process took erasureId, whose newest ERASE is at version, to its end.
+func (self *recordErasing) settled(erasureId Id, version uint64) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.settledErasureIds[erasureId]
+	settled, ok := self.settledVersions[erasureId]
+	return ok && version <= settled
 }
 
-// Notes that erasureId ran to its end here.
-func (self *recordErasing) settle(erasureId Id) {
+// Notes that erasureId ran to its end here, version its newest ERASE as it was taken up.
+func (self *recordErasing) settle(erasureId Id, version uint64) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.settledErasureIds[erasureId] = true
+	self.settledVersions[erasureId] = version
 }
 
 // The record's erasures' state, made at its first use.
@@ -396,7 +397,7 @@ func (self *SidecarRecord) erasingState() *recordErasing {
 	defer self.stateLock.Unlock()
 	erasing, _ := self.erasing.(*recordErasing)
 	if erasing == nil {
-		erasing = &recordErasing{lateLogIds: map[Id]bool{}, othersLogIdLooks: map[Id]time.Time{}, settledErasureIds: map[Id]bool{}}
+		erasing = &recordErasing{lateLogIds: map[Id]bool{}, othersLogIdLooks: map[Id]time.Time{}, settledVersions: map[Id]uint64{}}
 		self.erasing = erasing
 	}
 	return erasing
@@ -1494,7 +1495,6 @@ func (self *RecordEraser) runSteps(ctx context.Context, journal *recordEraseJour
 	if err := self.store.Remove(recordEraseJournalName(journal.ErasureId)); err != nil {
 		return result, err
 	}
-	self.record.erasingState().settle(journal.ErasureId)
 	return result, nil
 }
 
@@ -1851,10 +1851,11 @@ func recordErasureEntryIds(body *protocol.ErasureBody) []Id {
 // ERASE's note names, not journaled here, whose newest ERASE does not say complete. The eraser's own device takes it up
 // at once, its journal lost; another device of the eraser's member ResumeAfter (25 h) past its CUT or its last ERASE;
 // any device that erases in the log once the eraser no longer does; a device of another member never while the eraser
-// erases. The CUT is committed where it is missing, listing the documents of the note's entries as this device reads
-// their copies now, the index files are rewritten, and the listed cards are folded again. No erasure entry is written:
-// the committed ERASE stands as the record until the eraser's own lands. A result an erasure taken up or not yet this
-// device's, the latter waiting until its NextTry.
+// erases. One of its own that another device's ERASE of a late copy opened again is that device's first, as any other's.
+// The CUT is committed where it is missing or lacks a document, as that late copy's where its eraser stopped before its
+// CUT, listing the documents of the note's entries as this device reads their copies now, the index files are rewritten,
+// and the listed cards are folded again. No erasure entry is written: the committed ERASE stands as the record until the
+// eraser's own lands. A result an erasure taken up or not yet this device's, the latter waiting until its NextTry.
 func (self *RecordEraser) ResumeOthers(ctx context.Context, logId Id) ([]*RecordEraseResult, error) {
 	self.record.eraseLock.Lock()
 	defer self.record.eraseLock.Unlock()
@@ -1885,10 +1886,11 @@ func (self *RecordEraser) ResumeOthers(ctx context.Context, logId Id) ([]*Record
 		journaled[journal.ErasureId] = true
 	}
 	complete := recordEraseCompleteByNewest(erasures, (*RecordStreamErasure).completionState)
-	// each record erasure's first ERASE: its eraser and its note
+	// each record erasure's first ERASE: its eraser and its note; and its newest
 	erasureIds := []Id{}
-	firstErasures := map[Id]*RecordStreamErasure{}
+	firstErasures, newestErasures := map[Id]*RecordStreamErasure{}, map[Id]*RecordStreamErasure{}
 	for _, erasure := range erasures {
+		newestErasures[erasure.ErasureId] = erasure
 		if _, held := firstErasures[erasure.ErasureId]; held {
 			continue
 		}
@@ -1901,13 +1903,20 @@ func (self *RecordEraser) ResumeOthers(ctx context.Context, logId Id) ([]*Record
 	erasing := self.record.erasingState()
 	results := []*RecordEraseResult{}
 	for _, erasureId := range erasureIds {
-		first := firstErasures[erasureId]
-		if journaled[erasureId] || complete[erasureId] || erasing.settled(erasureId) {
+		first, newest := firstErasures[erasureId], newestErasures[erasureId]
+		if journaled[erasureId] || complete[erasureId] || erasing.settled(erasureId, newest.Version) {
 			continue
 		}
 		role, ok := self.resumeRole(auth, logId, first.EraserSidecarId)
 		if !ok {
 			continue
+		}
+		if role == IndexResumeEraser && newest.EraserSidecarId != writer.sidecarId {
+			// a late copy's ERASE, or another device's that went on with it, came last: that device ends it, and this one
+			// once it had its time or erases here no more
+			if role, ok = self.resumeRole(auth, logId, newest.EraserSidecarId); !ok {
+				role = IndexResumeMember
+			}
 		}
 		body, _ := recordErasureNoteBody(first)
 		entryIds := recordErasureEntryIds(body)
@@ -1971,7 +1980,7 @@ func (self *RecordEraser) ResumeOthers(ctx context.Context, logId Id) ([]*Record
 		}
 		if !result.Index.Waiting && !result.Index.Unproven {
 			// its pairs ran to their end here
-			erasing.settle(erasureId)
+			erasing.settle(erasureId, newest.Version)
 		}
 		// a listed card's files never wait for its re-entry, which follows here
 		if 0 < len(cards) {
