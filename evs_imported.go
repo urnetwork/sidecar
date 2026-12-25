@@ -31,7 +31,9 @@
 //	         That is judged on the store's own heads, listed once, and its log between them and the pin
 //	         (evsImportHeads); heads it does not give are an ask with no answer. A mount may have applied more of a ref
 //	         than the pin says, as where its replay stopped part way: what it applied past the export is a loss of the
-//	         ref too, which it starts again on, whether or not the pin falls
+//	         ref too, which it starts again on, whether or not the pin falls. So is what a mirror holds past the export,
+//	         whose sync pins no head that it holds only part of (evs_mirror.go): the mirror tells by it an import's head
+//	         from a rollback's
 //	once     the device then holds the migration settled (imports/<repo_id> beside the pins), whether it lowered a pin or
 //	         none, and so does one that held no pin of the repo when it first met the merge: the same statement lowers
 //	         no pin ever again, so what evs serves later below a pin is a rollback as it always was
@@ -120,7 +122,7 @@ type EvsImportTaken struct {
 	At                  time.Time `json:"at"`
 	// Whether every pin fell. False between the plan and its end, which the next read finishes.
 	Settled bool `json:"settled,omitempty"`
-	// The refs whose pins lay past the export's.
+	// The refs whose pins, or what a mount applied or a mirror held of them, lay past the export's.
 	Losses []*EvsImportLoss `json:"losses,omitempty"`
 	// How many versions past the export were set aside for the person, changes that waited for the old store among them,
 	// and how many this device knew of and no longer holds (evs_imported_aside.go).
@@ -582,12 +584,37 @@ func (self *EvsClient) takeImportServed(ctx context.Context, repoId Id, request 
 func (self *EvsClient) takeImportForked(ctx context.Context, repoId Id, refId Id) (bool, error) {
 	fell, err := self.takeImport(ctx, repoId, refId, nil, func() (bool, error) {
 		pins, err := self.pins.Pins(&repoId)
-		return err == nil && 0 < len(pins) && !self.pins.importAsked(repoId), err
+		if err != nil || self.pins.importAsked(repoId) {
+			return false, err
+		}
+		return 0 < len(pins) || 0 < len(self.mirroredPins(repoId)), nil
 	})
 	if unanswered := (*evsImportUnanswered)(nil); errors.As(err, &unanswered) {
 		return false, nil
 	}
 	return fell, err
+}
+
+// How far this device's mirror holds each ref of the repo, as pins: none where it has no mirror, or one that does not read,
+// which its own sync reports and no read of the repo waits on.
+func (self *EvsClient) mirroredPins(repoId Id) []*EvsPin {
+	mirror, err := self.Mirror(repoId)
+	if err != nil {
+		self.log.Warningf("[evs]the mirror of repo %s: %v", repoId, err)
+		return nil
+	}
+	refs, err := mirror.Refs()
+	if err != nil {
+		self.log.Warningf("[evs]the mirror of repo %s: %v", repoId, err)
+		return nil
+	}
+	pins := []*EvsPin{}
+	for _, ref := range refs {
+		if ref.Version != 0 {
+			pins = append(pins, &EvsPin{RepoId: repoId, RefId: ref.RefId, Version: ref.Version, Chain: ref.Chain})
+		}
+	}
+	return pins
 }
 
 // Settles the repo's import once due says one may stand, one read of the repo at a time; an *evsImportUnanswered where it
@@ -651,6 +678,7 @@ func (self *EvsClient) settleImport(ctx context.Context, repoId Id, refId Id, st
 			return err
 		}
 	}
+	applied = append(applied, self.mirroredPins(repoId)...)
 	now := self.clock.Now()
 	if len(pins) == 0 && len(applied) == 0 {
 		if migrationId == nil {

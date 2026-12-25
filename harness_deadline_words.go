@@ -30,17 +30,18 @@ var harnessTimeAmounts = map[string]float64{"half a": 0.5, "half an": 0.5, "a ha
 	"two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12,
 	"fifteen": 15, "twenty": 20, "thirty": 30, "forty": 40, "forty five": 45, "sixty": 60, "ninety": 90}
 
-// The rest of an interval: "an hour and a half", "2 hours and 15 minutes".
+// The rest of an interval: "an hour and a half", "2 hours and 15 minutes", "1h 30m".
 var harnessTimeRest = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`(?i)^(?:\s+and\s+(a\s+half)|(?:\s+and)?\s+([0-9]{1,3})\s*(minutes?|mins?|hours?|hrs?))\b`)
+	return regexp.MustCompile(`(?i)^(?:\s+and\s+(a\s+half)|(?:\s+and)?\s+([0-9]{1,3})\s*(minutes?|mins?|m|hours?|hrs?|h))\b`)
 })
 
 // Words before an interval that make it what the work is about: "sessions expire in 5 minutes", "after 5 failures within
-// 10 minutes", "make the tests run in 5 minutes".
+// 10 minutes", "make the tests run in 5 minutes", "100 requests in 1 minute".
 var harnessTimeOfWork = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`(?i)\b(?:expir(?:e|es|ed|ing)|tim(?:e|es|ed|ing)[\s-]?out|timeouts?|laps(?:e|es|ed)|renew(?:s|ed)?|` +
 		`refresh(?:es|ed)?|repeats?|retr(?:y|ies|ied)|respond(?:s|ed)?|happen(?:s|ed)?|occur(?:s|red)?|loads?|finishes|completes|` +
-		`(?:tests|builds?|suite|jobs?|scripts?|it|that|should|must|can|to)\s+runs?|(?:after|than)\s+[0-9]+\s+(?:\w+\s+)?\w+)\s*$`)
+		`(?:tests|builds?|suite|jobs?|scripts?|it|that|should|must|can|to)\s+runs?|(?:after|than)\s+[0-9]+\s+(?:\w+\s+)?\w+|` +
+		`(?:[0-9][0-9,]*|three|five|ten)\s+(?:[\w-]+\s+)?(?:requests|calls|queries|attempts|logins|sign-ins|hits|times))\s*$`)
 })
 
 // Words after an interval that make it no bound from now: "within 30 days of purchase", "in 1 hour slots".
