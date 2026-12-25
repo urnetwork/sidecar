@@ -100,6 +100,9 @@ type SidecarStorageState struct {
 	// it has here, and how that goes: one of the StorageMoving values below; "" for none.
 	MovingRepo string
 	MovingWait string
+	// Why the store this device holds did not open, one of the StorageNotOpen values below; "" while it is open and for a
+	// store another device holds.
+	NotOpen string
 	// The holder answered within Storage.HolderRetryInterval.
 	HolderReachable bool
 	// Local content outside the current store, which the migration bar shows; 0: no bar.
@@ -146,6 +149,14 @@ const (
 	StorageMovingDiskFull = "disk_full"
 	// Another failure.
 	StorageMovingAgain = "again"
+)
+
+// Why a held store did not open, on every leg. It is tried again each Storage.Device.OpenRetryInterval.
+const (
+	// This device's disk is full.
+	StorageNotOpenDiskFull = "disk_full"
+	// Another failure.
+	StorageNotOpenAgain = "again"
 )
 
 // The kinds QuotaLimits.GraceKind holds, on every leg (§20.7).

@@ -292,7 +292,8 @@ func (self *EvsLocalRepo) hardenGit(ctx context.Context) error {
 	return nil
 }
 
-// Reopens every mount the store records.
+// Reopens every mount the store records that is not open yet. One that does not open holds back no other: the error
+// joins those of each, and calling it again tries them again.
 func (self *EvsMounts) Load(ctx context.Context) error {
 	self.mountLock.Lock()
 	defer self.mountLock.Unlock()
@@ -304,6 +305,7 @@ func (self *EvsMounts) Load(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	failures := []error{}
 	for _, entry := range entries {
 		repoId, err := ParseId(strings.TrimPrefix(entry.Name, evsMountDirectory))
 		if err != nil {
@@ -312,22 +314,10 @@ func (self *EvsMounts) Load(ctx context.Context) error {
 		if _, ok := self.Get(repoId); ok {
 			continue
 		}
-		reader, err := store.Open(entry.Name)
+		mount, err := self.recordedRepo(store, repoId, entry.Name)
 		if err != nil {
-			return err
-		}
-		data, err := io.ReadAll(reader)
-		reader.Close()
-		if err != nil {
-			return err
-		}
-		record := &evsMountRecord{}
-		if err := json.Unmarshal(data, record); err != nil {
-			return fmt.Errorf("%w: a mount record that does not parse", ErrSidecarStoreFailed)
-		}
-		mount, err := self.localRepo(repoId, record)
-		if err != nil {
-			return err
+			failures = append(failures, fmt.Errorf("mount %s: %w", repoId, err))
+			continue
 		}
 		if self.managed.Load() {
 			self.startWorkerWithLock(mount)
@@ -338,7 +328,25 @@ func (self *EvsMounts) Load(ctx context.Context) error {
 			self.repoIdMounts[repoId] = mount
 		}()
 	}
-	return nil
+	return errors.Join(failures...)
+}
+
+// The mount the record name holds.
+func (self *EvsMounts) recordedRepo(store SidecarStore, repoId Id, name string) (*EvsLocalRepo, error) {
+	reader, err := store.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	data, err := io.ReadAll(reader)
+	reader.Close()
+	if err != nil {
+		return nil, err
+	}
+	record := &evsMountRecord{}
+	if err := json.Unmarshal(data, record); err != nil {
+		return nil, fmt.Errorf("%w: a mount record that does not parse", ErrSidecarStoreFailed)
+	}
+	return self.localRepo(repoId, record)
 }
 
 // Starts each restored mount's journal recovery and publication, then does the same for new mounts.

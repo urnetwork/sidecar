@@ -36,6 +36,8 @@ type SupportSettings struct {
 	PendingMaxByteCount int
 	// How often the writer flushes held events to the ring: 1 s. A bundle and Close flush first.
 	FlushInterval time.Duration
+	// How long a daemon whose ring does not open on its disk, as on a full one, waits before it tries again: 1 min.
+	OpenRetryInterval time.Duration
 	// The most fields one event carries: 16, past every code the registry declares. A format limit: the ring's
 	// reader refuses a record with more.
 	EventMaxFieldCount int
@@ -205,6 +207,7 @@ func DefaultSupportSettings() *SupportSettings {
 		SegmentMaxAge:         24 * time.Hour,
 		PendingMaxByteCount:   64 * 1024,
 		FlushInterval:         1 * time.Second,
+		OpenRetryInterval:     1 * time.Minute,
 		EventMaxFieldCount:    16,
 		VersionMaxByteCount:   32,
 		RecordMaxByteCount:    4 * 1024,

@@ -195,7 +195,13 @@ type testEnrollment struct {
 // An open instance holding an enrollment of generation 1, on a memory backend and a key store holding W.
 func newTestEnrolledInstance(t *testing.T) (*SidecarInstance, *testEnrollment) {
 	t.Helper()
-	instance := newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore())
+	return newTestEnrolledInstanceOn(t, NewSidecarMemoryBackend())
+}
+
+// The same on backend.
+func newTestEnrolledInstanceOn(t *testing.T, backend SidecarStoreBackend) (*SidecarInstance, *testEnrollment) {
+	t.Helper()
+	instance := newInstanceOn(t, backend, newFakeKeyStore())
 	if err := instance.Unlock(testPass); err != nil {
 		t.Fatal(err)
 	}
