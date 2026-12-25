@@ -24,12 +24,6 @@ type ProofSettings struct {
 	HeaderRecordMaxCount         int
 	HeaderRecordMinByteCount     int
 	HeaderLastRecordMinByteCount int
-	// The longest line Z5 reads as a literal, an address in it, and the signature's tags: 124, 93, 93.
-	LiteralLineMaxByteCount    int
-	LiteralAddressMaxByteCount int
-	LiteralTagMaxByteCount     int
-	// Octets between a scan's pinned states: 32.
-	ScanPinInterval int
 	// Recipients a connection holds: §20.4's largest, 100.
 	RecipientMaxCount int
 	// Parts a connection takes, and client records a part opens: 8,192 and 64.
@@ -49,10 +43,6 @@ func DefaultProofSettings() *ProofSettings {
 		HeaderRecordMaxCount:         16,
 		HeaderRecordMinByteCount:     128,
 		HeaderLastRecordMinByteCount: 4,
-		LiteralLineMaxByteCount:      124,
-		LiteralAddressMaxByteCount:   93,
-		LiteralTagMaxByteCount:       93,
-		ScanPinInterval:              32,
 		RecipientMaxCount:            100,
 		PartMaxCount:                 8192,
 		PartRecordMaxCount:           64,

@@ -64,7 +64,7 @@ type fs31Row struct {
 	adversary func(cell *fs31Cell) *fs31Adversary
 	// Changes to the cell's prover settings.
 	settings func(cell *fs31Cell, settings *ProverSettings)
-	// Solves every part's circuit in the leg that compiles circuits, not only those the relation refuses.
+	// Runs every part's circuit in the plain leg, not only those the relation refuses.
 	solveAll        bool
 	forgeServerFrom func(cell *fs31Cell) int
 	recipientLimit  int
@@ -908,7 +908,7 @@ func TestFs31MaliciousEdge(t *testing.T) {
 
 // Where each row runs: the T2 legs, and T3 where server reruns it.
 func fs31RowTiers(row *fs31Row) string {
-	tiers := "T2 engine (sidecar_testhooks), T2 gate with circuits on the solver (plain)"
+	tiers := "T2 engine (sidecar_testhooks), T2 gate with the F2 circuits (plain)"
 	if row.t3 {
 		tiers += ", T3 engine on server's stores"
 	}
@@ -938,7 +938,7 @@ func fs31MatrixDocument() string {
 	var table strings.Builder
 	table.WriteString("# FS-31's matrix (SMTP-M9-30)\n\n")
 	table.WriteString("Written by `TestFs31MatrixTable` from `fs31_test.go`'s rows, which fails when this file differs; set `SMTPPROOF_WRITE_FS31` to rewrite it. ")
-	table.WriteString("Each row runs in every cell it names, through the leg's edge: the real engine (`smtpedgeservice`) with smtpproof's Verifier, whose session is `edgeSession`, under `sidecar_testhooks`, and `edgeSession` alone with each part's circuit on gnark's solver beside the relation in the plain leg; a row marked T3 also runs on server's stores through `server/cli/smtpedge/fs31_test.go`. ")
+	table.WriteString("Each row runs in every cell it names, through the leg's edge: the real engine (`smtpedgeservice`) with smtpproof's Verifier, whose session is `edgeSession`, under `sidecar_testhooks`, and `edgeSession` alone with each part's F2 circuit beside the relation in the plain leg; a row marked T3 also runs on server's stores through `server/cli/smtpedge/fs31_test.go`. ")
 	table.WriteString("Every row's MX is sidecartest's ScriptedMx or RecordMx, whose record of accepted commands and transactions is the assertion: a row that is not delivered leaves no transaction and no command accepted inside TLS but the honest dialog's, none past what the parts before the refused one opened. ")
 	table.WriteString("A run's own results, with the tier it ran on, go to its log, and to the file `SMTPPROOF_FS31_MATRIX` names.\n\n")
 	table.WriteString("| Row | FS-31 | Cell | Tiers | Asserts |\n|---|---|---|---|---|\n")

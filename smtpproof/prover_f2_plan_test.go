@@ -1,5 +1,5 @@
-// The planner under the new proof (PROOF-V2.md 12.3c): whole sends whose parts hold hash commitments, planned by
-// lengths alone and without the old catalog, and the largest parts it makes against the edge's limit.
+// The planner (PROOF-V2.md 12.3c): whole sends planned by lengths alone, and the largest parts it makes against the
+// edge's limit.
 
 package smtpproof
 
@@ -13,26 +13,6 @@ import (
 
 	"github.com/urnetwork/sidecar"
 )
-
-// The relation as the proof, over the hash commitments of the new one.
-type testHashWitnessBackend struct {
-	*testWitnessBackend
-}
-
-func (self *testHashWitnessBackend) hashCommitments() bool {
-	return true
-}
-
-// As testRunSend, with the new proof's commitments and planner. The catalog is empty, so that a size still read from
-// it fails the send.
-func testRunHashSend(t *testing.T, leg *testTlsLeg, mxSettings *testMxSettings, settings *ProverSettings, job *sidecar.SmtpProofJob) *testSend {
-	t.Helper()
-	settings.Proof.Shapes = nil
-	backend := &testHashWitnessBackend{testWitnessBackend: newTestWitnessBackend()}
-	send := testRunSendWith(t, leg, mxSettings, settings, job, backend, backend)
-	send.backend = backend.testWitnessBackend
-	return send
-}
 
 func TestTheNewPlannersPartsFollowTheSend(t *testing.T) {
 	// a key part, a group for every 64 commands, MAIL among the first, and one part over any header block
@@ -50,7 +30,7 @@ func TestTheNewPlannersPartsFollowTheSend(t *testing.T) {
 		} {
 			name := fmt.Sprintf("%s, %d recipients, a header block of %d octets", leg.name, c.recipientCount, c.headerBytes)
 			job := testPlanJob(t, c.recipientCount, c.headerBytes, "a body line\r\n")
-			send := testRunHashSend(t, leg, testMxDefaults(), DefaultProverSettings(), job)
+			send := testRunSend(t, leg, testMxDefaults(), DefaultProverSettings(), job)
 			testExpectOneTransaction(t, leg, send, job)
 			if len(send.edge.parts) != c.parts {
 				t.Errorf("%s: %d parts, want %d", name, len(send.edge.parts), c.parts)
@@ -85,7 +65,7 @@ func TestTheNewPlannerCutsDataAtItsRecordSize(t *testing.T) {
 			}
 			settings := DefaultProverSettings()
 			settings.ForceData = true
-			send := testRunHashSend(t, leg, testMxDefaults(), settings, job)
+			send := testRunSend(t, leg, testMxDefaults(), settings, job)
 			testExpectOneTransaction(t, leg, send, job)
 			if len(send.edge.parts) != c.parts || send.result.Mode != partModeData {
 				t.Errorf("%s: %d octets in %d parts in mode %d, want %d in DATA", leg.name, c.messageBytes, len(send.edge.parts), send.result.Mode, c.parts)
@@ -100,11 +80,11 @@ func TestTheNewPlannerTakesALongReplyAndABoundedGroup(t *testing.T) {
 	mxSettings := testMxDefaults()
 	mxSettings.rcptTaken = "250 2.1.5 " + strings.Repeat("x", 1300)
 	job := testPlanJob(t, 1, 831, "a body line\r\n")
-	testExpectOneTransaction(t, leg, testRunHashSend(t, leg, mxSettings, DefaultProverSettings(), job), job)
+	testExpectOneTransaction(t, leg, testRunSend(t, leg, mxSettings, DefaultProverSettings(), job), job)
 	// the job's bound on a group holds, as a retry sets it
 	job = testPlanJob(t, 3, 831, "a body line\r\n")
 	job.EnvelopeGroupMaxCount = 1
-	send := testRunHashSend(t, leg, testMxDefaults(), DefaultProverSettings(), job)
+	send := testRunSend(t, leg, testMxDefaults(), DefaultProverSettings(), job)
 	testExpectOneTransaction(t, leg, send, job)
 	if len(send.edge.parts) != 6 {
 		t.Errorf("%d parts at one command a group, want key, four env parts and msg", len(send.edge.parts))
@@ -112,25 +92,28 @@ func TestTheNewPlannerTakesALongReplyAndABoundedGroup(t *testing.T) {
 }
 
 func TestTheNewPlannersGroupsAreAFunctionOfPublicValues(t *testing.T) {
-	// 3.3's K3: replies and addresses that differ in what they say and not in their lengths take the same parts
+	// 3.3's K3: replies and addresses that differ in what they say and not in their lengths take the same parts; and
+	// so do longer replies, since a group is a count of commands
 	leg := testTlsLegs()[0]
 	var structures [][]string
-	for _, letter := range []string{"a", "b"} {
+	for _, letter := range []string{"a", "b", "a long reply "} {
 		var locals []string
 		for i := range 80 {
-			locals = append(locals, fmt.Sprintf("%s-%015d", letter, i))
+			locals = append(locals, fmt.Sprintf("%s-%015d", letter[:1], i))
 		}
 		mxSettings := testMxDefaults()
 		mxSettings.rcptTaken = "250 2.1.5 Ok, taken: " + strings.Repeat(letter, 5)
 		job := testJob("", locals...)
 		job.Message = []byte(testHeaderBlockOf(t, 2000) + "a body line\r\n")
 		job.Preamble.MessageByteCount = uint64(len(job.Message))
-		send := testRunHashSend(t, leg, mxSettings, DefaultProverSettings(), job)
+		send := testRunSend(t, leg, mxSettings, DefaultProverSettings(), job)
 		testExpectOneTransaction(t, leg, send, job)
 		structures = append(structures, testPublicParts(send.edge.parts))
 	}
-	if !slices.Equal(structures[0], structures[1]) {
-		t.Errorf("equal lengths, other parts:\n%s\n%s", strings.Join(structures[0], "\n"), strings.Join(structures[1], "\n"))
+	for i, structure := range structures[1:] {
+		if !slices.Equal(structures[0], structure) {
+			t.Errorf("send %d, other parts:\n%s\n%s", i+1, strings.Join(structures[0], "\n"), strings.Join(structure, "\n"))
+		}
 	}
 }
 
@@ -150,7 +133,7 @@ func TestTheLargestPlannedPartsStayUnderTheLimit(t *testing.T) {
 			{settings: data, body: strings.Repeat("a line of 32 octets of body text\r\n", 300)},
 		} {
 			job := testPlanJob(t, 100, 16383, run.body)
-			send := testRunHashSend(t, leg, testMxDefaults(), run.settings, job)
+			send := testRunSend(t, leg, testMxDefaults(), run.settings, job)
 			testExpectOneTransaction(t, leg, send, job)
 			for _, statement := range send.backend.statements {
 				encoded, err := encodePartStatement(statement)
@@ -184,13 +167,11 @@ func TestTheLargestPlannedPartsStayUnderTheLimit(t *testing.T) {
 	}
 }
 
-func TestMeasureUnderTheNewProofNeedsNoCatalog(t *testing.T) {
+func TestMeasurePricesASendByWhatItsPartsOpen(t *testing.T) {
 	prover, backend := testMeasuringProver(map[uint16]time.Duration{
 		tlsSuiteAes128GcmSha256:        time.Second,
 		tlsSuiteChacha20Poly1305Sha256: 2 * time.Second,
 	})
-	prover.backend = &testClockedHashBackend{testClockedBackend: backend}
-	prover.settings.Proof.Shapes = nil
 	measure, err := prover.Measure(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -234,7 +215,6 @@ func TestF2ProverSendsEveryKindOfPartThroughTheEdge(t *testing.T) {
 		for _, leg := range testTlsLegs() {
 			job := testPlanJob(t, c.recipientCount, 1000, c.body)
 			settings := DefaultProverSettings()
-			settings.Proof.Shapes = nil
 			c.configure(settings)
 			verifier := &testF2KindVerifier{}
 			start := time.Now()

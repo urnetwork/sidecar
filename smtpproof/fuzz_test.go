@@ -122,13 +122,20 @@ func TestTheGateSurvivesRandomRecordsInEveryPhase(t *testing.T) {
 	}
 }
 
-// Does what a real verifier does first with a statement: build its public wires. Nothing past that
-// matters here, since a hostile record has already done its worst by then.
+// Does what a real verifier does first with a statement: encode it, decode it and check it in public. Nothing past
+// that matters here, since a hostile record has already done its worst by then.
 type testAssigningVerifier struct{}
 
 func (self *testAssigningVerifier) verifyPart(ctx context.Context, statement *partStatement, proof []byte) error {
-	_, err := partShapeFor(DefaultProofSettings(), statement)
-	return err
+	encoded, err := encodePartStatement(statement)
+	if err != nil {
+		return err
+	}
+	decoded, err := decodePartStatement(DefaultProofSettings(), encoded)
+	if err != nil {
+		return err
+	}
+	return newF2PartCircuit(decoded).refusal
 }
 
 func TestAnEmptyRecordFailsClosedInEveryPart(t *testing.T) {
@@ -146,8 +153,8 @@ func TestAnEmptyRecordFailsClosedInEveryPart(t *testing.T) {
 			for i := range statement.clientRecords {
 				clone := testCloneStatement(statement)
 				clone.clientRecords[i].raw = empty
-				if _, err := partShapeFor(DefaultProofSettings(), clone); err == nil {
-					t.Errorf("%s: part %d record %d: a shape took an empty record", leg.name, index, i)
+				if err := (&testAssigningVerifier{}).verifyPart(context.Background(), clone, nil); err == nil {
+					t.Errorf("%s: part %d record %d: the edge's check took an empty record", leg.name, index, i)
 				}
 			}
 		}
