@@ -16,6 +16,8 @@ const (
 	SupportHoldNewDraft SupportHold = "new_draft_required"
 	// The service paused this sender. Keep the refusal with the unsent item.
 	SupportHoldPaused SupportHold = "support_paused"
+	// It holds what the person hid after it was written, and was given up for that. Their own Resend sends it as it is.
+	SupportHoldSecret SupportHold = "secret_in_message"
 )
 
 // A clean new draft may wait for the first signed destination while its disclosure version stays current.

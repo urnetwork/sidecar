@@ -111,6 +111,8 @@ type testConfigClientStore struct {
 	files     map[string][]byte
 	// how many of the next commits fail, as a full disk does
 	failCommitCount int
+	// the file that does not open, as while the keychain is locked
+	lockedName string
 }
 
 func newTestConfigClientStore() *testConfigClientStore {
@@ -120,6 +122,9 @@ func newTestConfigClientStore() *testConfigClientStore {
 func (self *testConfigClientStore) Open(name string) (io.ReadCloser, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if name == self.lockedName {
+		return nil, ErrSidecarStoreLocked
+	}
 	data, found := self.files[name]
 	if !found {
 		return nil, ErrSidecarStoreAbsent

@@ -151,6 +151,16 @@ func (self *MailClient) sendReserved(plan *mailSendPlan, content *mailSendConten
 	return held(stored, actionArgs.RunId, actionArgs.AgentId), nil
 }
 
+// Whether err is the gate's own word on a send, a person's, a policy's or the action's, which the same action asked
+// again would only meet again. Any other error says that a step failed, not that the send may not be.
+func mailSendGateRefused(err error) bool {
+	return slices.ContainsFunc([]error{
+		ErrSidecarGateDenied, ErrSidecarActionInvalid, ErrSidecarActionPolicy, ErrSidecarApprovalNotEligible,
+		ErrApprovalDenied, ErrApprovalCancelled, ErrApprovalExpired, ErrApprovalRefused, ErrApprovalSpent,
+		ErrApprovalNoLookup, ErrApprovalTemplateUse, ErrSpendRefused,
+	}, func(refusal error) bool { return errors.Is(err, refusal) })
+}
+
 // Every recipient of a send is outside the network, whose standing lets it send no internet mail now.
 var errMailSendStanding = errors.New("the network may not send internet mail")
 

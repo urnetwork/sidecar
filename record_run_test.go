@@ -152,6 +152,42 @@ func TestFailedFsyncFailsTaint(t *testing.T) {
 	}
 }
 
+// A taint whose write failed stays owed until RewriteTaint writes it, its reason kept; where none is owed nothing is
+// written, and an untainted run stays so.
+func TestRewriteTaintWritesWhatFailed(t *testing.T) {
+	ctx := context.Background()
+	backend := &runSyncFaultBackend{SidecarStoreBackend: NewSidecarMemoryBackend()}
+	instance, runs, clock := newTestRunStoreOn(t, backend)
+	runId := createTestRun(t, runs)
+	clean := createTestRun(t, runs)
+	backend.setFailing(true)
+	if err := runs.Taint(ctx, runId, RunTaintWebTool); err == nil {
+		t.Fatal("a taint whose fsync failed answered nil")
+	}
+	if err := runs.RewriteTaint(ctx, runId); err == nil {
+		t.Fatal("a rewrite whose fsync failed answered nil")
+	}
+	if err := runs.RewriteTaint(ctx, clean); err != nil {
+		t.Errorf("a run that owes no taint was written: %s", err)
+	}
+	backend.setFailing(false)
+	if err := runs.RewriteTaint(ctx, runId); err != nil {
+		t.Fatal(err)
+	}
+	restarted := reopenTestRunStore(t, instance, clock)
+	if run, err := restarted.Get(runId); err != nil || !run.Tainted || len(run.TaintReasons) != 1 || run.TaintReasons[0] != RunTaintWebTool {
+		t.Errorf("file %+v, err %v", run, err)
+	}
+	if restarted.Tainted(clean) {
+		t.Error("an untainted run reads tainted")
+	}
+	// written: nothing is owed any more
+	backend.setFailing(true)
+	if err := runs.RewriteTaint(ctx, runId); err != nil {
+		t.Errorf("a taint already written was written again: %s", err)
+	}
+}
+
 func TestMissingFileIsTainted(t *testing.T) {
 	instance, runs, clock := newTestRunStoreOn(t, NewSidecarMemoryBackend())
 	runId := createTestRun(t, runs)

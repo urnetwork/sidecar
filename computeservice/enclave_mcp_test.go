@@ -787,7 +787,7 @@ func TestMcpEnclaveIdleStopIsMadeAgain(t *testing.T) {
 }
 
 // A session that comes while an idle stop's room is not gone yet waits for the wake, which no incarnation can start
-// before. It was once refused.
+// before, and is not refused.
 func TestMcpEnclaveSessionWaitsForAStoppingRoom(t *testing.T) {
 	scene := newTestMcpEnclaveScene(t)
 	idle := scene.personEnclave()
@@ -887,7 +887,7 @@ func TestMcpEnclaveFollowsAnIncarnationStartedBesideIt(t *testing.T) {
 }
 
 // A wake whose room its provider refused does not end the waking: the next session wakes the enclave with the
-// incarnation after it. Every later wake was once refused.
+// incarnation after it, and no later wake is refused for that one.
 func TestMcpEnclaveWakesAgainAfterAWakeThatFailed(t *testing.T) {
 	scene := newTestMcpEnclaveScene(t)
 	ref := scene.personEnclave()

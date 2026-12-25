@@ -47,6 +47,21 @@ type urUpdateInstall struct {
 	link    string
 	// A package install's owner.
 	owner *urUpdatePackageOwner
+	// Of a script or package install, its stable path and the file that named as ur looked.
+	path string
+	info os.FileInfo
+}
+
+// Refuses where install's stable path names another file than it did when ur looked: another update, or a rollback,
+// ended while the person was asked. The steps shown stand on the release in use then, so they could put an older one
+// back or remove the one now in use.
+func (self *urUpdater) stillInstalled(install *urUpdateInstall) error {
+	info, err := os.Stat(install.path)
+	// a file system can give a new file the number of one just removed, so the times count too
+	if err != nil || install.info == nil || !os.SameFile(info, install.info) || !info.ModTime().Equal(install.info.ModTime()) {
+		return fmt.Errorf("%s names another release than it did when ur asked, so nothing was done: run ur update again", install.path)
+	}
+	return nil
 }
 
 // The install the running ur came by, in the order of the file's table.
@@ -71,6 +86,10 @@ func (self *urUpdater) findInstall(ctx context.Context) (*urUpdateInstall, error
 	resolved, err := filepath.EvalSymlinks(executable)
 	if err != nil {
 		resolved = executable
+	}
+	info, err := os.Stat(resolved)
+	if err != nil {
+		info = nil
 	}
 	under := func(directory string) bool {
 		if directory == "" {
@@ -110,6 +129,8 @@ func (self *urUpdater) findInstall(ctx context.Context) (*urUpdateInstall, error
 					who:     fmt.Sprintf("a script install (%s, a link into %s)", link, self.settings.ScriptLibDirectory),
 					current: current,
 					link:    link,
+					path:    link,
+					info:    info,
 				}, nil
 			}
 		}
@@ -121,7 +142,8 @@ func (self *urUpdater) findInstall(ctx context.Context) (*urUpdateInstall, error
 			return nil, err
 		}
 		if owner != nil && self.urnetworkPackage(owner) {
-			return &urUpdateInstall{kind: urUpdateInstallPackage, who: fmt.Sprintf("a %s package (%s)", owner.manager, owner.name), owner: owner}, nil
+			return &urUpdateInstall{kind: urUpdateInstallPackage, who: fmt.Sprintf("a %s package (%s)", owner.manager, owner.name), owner: owner,
+				path: self.settings.PackageBinPath, info: info}, nil
 		}
 		if owner != nil {
 			return &urUpdateInstall{kind: urUpdateInstallOther, who: fmt.Sprintf("A package of another vendor, %s (%s), owns %s: it is not URnetwork's, so ur update leaves it alone.", owner.name, owner.vendor, self.settings.PackageBinPath)}, nil

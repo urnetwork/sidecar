@@ -44,6 +44,8 @@ type DaemonEnclavesKeptEnd struct {
 type DaemonEnclavesKeptByIndexerParams struct {
 	Network string `json:"network,omitempty"`
 	Scope   int32  `json:"scope"`
+	// Only the store goes from the designation, which stands where it names services too (DESIGN §11.13.1).
+	Store bool `json:"store,omitempty"`
 }
 
 // Whether err is a daemon's answer that it has no such method, as one of an earlier release that still runs.
@@ -197,9 +199,21 @@ func DaemonEnclavesKeptMethods(daemon *Daemon) []*DaemonMethod {
 				if err != nil {
 					return &DaemonEnclavesKept{Unread: true}, nil
 				}
+				scope := protocol.IndexerScope(params.Scope)
+				if params.Store {
+					deviceId, err := settings.local.store.args.Self()
+					if err != nil {
+						return &DaemonEnclavesKept{Unread: true}, nil
+					}
+					if slices.ContainsFunc(state.Indexers(), func(indexer ConfigIndexer) bool {
+						return indexer.SidecarId == deviceId && indexer.Scope == scope && len(indexer.SealedServices) != 0
+					}) {
+						return &DaemonEnclavesKept{}, nil
+					}
+				}
 				ctx, cancel := context.WithTimeout(ctx, settings.local.store.settings.KeeperEndTimeout)
 				defer cancel()
-				kept, err := settings.keptBy(ctx, protocol.IndexerScope(params.Scope))
+				kept, err := settings.keptBy(ctx, scope)
 				if err != nil {
 					return &DaemonEnclavesKept{Unread: !errors.Is(err, ErrEnclaveSettingsWriter)}, nil
 				}

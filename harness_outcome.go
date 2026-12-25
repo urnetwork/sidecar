@@ -75,6 +75,7 @@ func (self *harnessAgent) recordOutcome(result *harnessCallResult) {
 					self.amplifier.commands = map[[sha256.Size]byte]bool{}
 				}
 				self.amplifier.commands[sha256.Sum256([]byte(*in.Command))] = true
+				self.commandCount++
 			}
 		}
 	}

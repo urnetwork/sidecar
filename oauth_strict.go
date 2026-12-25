@@ -24,8 +24,13 @@
 //	           definition's grace from the attempt's time, by the attempt's own device, noting the retry first and
 //	           presenting the same token once more; with no grace, past it, or after that one try, the connection is
 //	           marked rejected for a lost refresh, refresh kept, so the attempt's own answer, should it still come,
-//	           restores it (the store's WriteToken). A canceled call is a crash's stand-in: the attempt and its note
-//	           stand, and the device's next call recovers it
+//	           restores it (the store's WriteToken)
+//	unsent     a request that never left the device, no exit, name or provider answering, presented nothing: the note
+//	           goes, so the attempt reads as never presented, then the attempt, for the next call to begin anew. Where the
+//	           retry within the grace was the one that never left, its note says the retry is still to come
+//	call ends  a presentation goes on to its answer's write without the call that asked for it, and an answer the store
+//	           does not take yet is offered it again until StrictPresentTimeout (oauth_present.go), so neither a stopped
+//	           run nor a moment without evs loses the answer
 //	another's  a device that finds another device's attempt presents nothing for that generation: it waits for the
 //	           attempt's write, reading the record at each change its watch reports and at least every
 //	           StrictAttemptPollInterval, then refreshes with the generation written; past StrictAttemptWait and any
@@ -117,6 +122,18 @@ func (self *ConnectionRefreshAttempt) readNote() (*connectionStrictNote, error) 
 		return nil, fmt.Errorf("connection client: a strict refresh's note that does not read")
 	}
 	return note, nil
+}
+
+// The attempt's token never left this device (see the file header): whether the attempt had presented none before, its
+// note then gone, so the record's attempt may be cleared.
+func (self *ConnectionRefreshAttempt) unsent() (bool, error) {
+	if self.note != nil && self.note.Retried {
+		note := *self.note
+		note.Retried = false
+		return false, self.writeNote(&note)
+	}
+	self.forget()
+	return true, nil
 }
 
 // Commits note durably: once this returns nil, a power cut keeps it.
@@ -262,8 +279,35 @@ func (self *ConnectionClient) beginStrict(ctx context.Context, store *Connection
 	return self.presentStrict(ctx, attempt)
 }
 
-// Presents the attempt's token, its note committed, and takes what comes back (see the file header).
+// What a presentation came to: the token for one call, or whether the record moved so the caller reads it again.
+type connectionPresented struct {
+	access *ConnectionAccess
+	again  bool
+	err    error
+}
+
+// Presents the attempt's token, its note committed, and takes what comes back, to the answer's write though ctx ends
+// first (see the file header).
 func (self *ConnectionClient) presentStrict(ctx context.Context, attempt *ConnectionRefreshAttempt) (*ConnectionAccess, bool, error) {
+	presented, err := presentStrictToken(ctx, self.presentations, self.clock, self.settings.StrictPresentTimeout, attempt.repoId.String(),
+		func(ctx context.Context) *connectionPresented {
+			access, again, err := self.presentAttempt(ctx, attempt)
+			return &connectionPresented{access: access, again: again, err: err}
+		},
+		func(presented *connectionPresented) {
+			// held in memory for the next call
+			if presented.access != nil {
+				presented.access.Clear()
+			}
+		})
+	if err != nil {
+		return nil, false, err
+	}
+	return presented.access, presented.again, presented.err
+}
+
+// The presentation itself, on its own ctx.
+func (self *ConnectionClient) presentAttempt(ctx context.Context, attempt *ConnectionRefreshAttempt) (*ConnectionAccess, bool, error) {
 	for {
 		testHookBarrier("oauth_strict.present.before", attempt.repoId.String())
 		answer, err := self.presentOnce(ctx, attempt)
@@ -272,7 +316,7 @@ func (self *ConnectionClient) presentStrict(ctx context.Context, attempt *Connec
 			return nil, true, nil
 		}
 		if ctx.Err() != nil {
-			// the caller went away: the attempt and its note stand for this device's next call
+			// past StrictPresentTimeout: the attempt and its note stand for this device's next call
 			return nil, false, ctx.Err()
 		}
 		var refusal *connectTokenRefusal
@@ -281,7 +325,7 @@ func (self *ConnectionClient) presentStrict(ctx context.Context, attempt *Connec
 			return self.answeredStrict(ctx, attempt, answer)
 		case errors.As(err, &refusal):
 			return self.refusedStrict(ctx, attempt, refusal)
-		case errors.Is(err, errConnectTokenLost):
+		case errors.Is(err, errConnectTokenLost) && !errors.Is(err, errConnectTokenUnsent):
 			if !attempt.note.Retried && self.withinGrace(attempt) {
 				retried := *attempt.note
 				retried.Retried = true
@@ -292,9 +336,59 @@ func (self *ConnectionClient) presentStrict(ctx context.Context, attempt *Connec
 			}
 			return nil, false, self.lost(ctx, attempt, err)
 		default:
-			return nil, false, err
+			return nil, false, self.unsentStrict(ctx, attempt, err)
 		}
 	}
+}
+
+// The attempt's token never left this device for cause (see the file header): the refusal the caller answers, the
+// connection as it stood.
+func (self *ConnectionClient) unsentStrict(ctx context.Context, attempt *ConnectionRefreshAttempt, cause error) error {
+	first, err := attempt.unsent()
+	if err == nil && first {
+		err = self.clearAttempt(ctx, attempt)
+	}
+	if err != nil {
+		// a note that says less is read as a presentation; an attempt with no note is presented at the next call
+		self.log.Warningf("[connections]a strict refresh of %s that never left was not put back: %v", attempt.repoId, err)
+	}
+	if errors.Is(cause, errConnectTokenUnsent) {
+		return serviceRefusal(ServiceCodeUnreachable, cause, "the provider was not reached to refresh")
+	}
+	return cause
+}
+
+// Writes the attempt's new token, offered again every StrictAttemptPollInterval while the store cannot take it, until ctx
+// ends: the answer is held here alone. A write the connection itself refuses is not offered again.
+func (self *ConnectionClient) writeStrict(ctx context.Context, attempt *ConnectionRefreshAttempt, args *ConnectionWriteTokenArgs) (*ConnectionWriteTokenResult, error) {
+	for {
+		result, err := attempt.store.WriteToken(ctx, args)
+		if err == nil || connectionWriteRefused(err) || ctx.Err() != nil {
+			return result, err
+		}
+		if self.log.V(1).Enabled() {
+			self.log.Infof("[connections]a strict answer for %s waits for the store: %v", attempt.repoId, err)
+		}
+		if !strictWriteAgain(ctx, self.clock, self.settings) {
+			return nil, err
+		}
+	}
+}
+
+// Waits until a strict answer the store did not take is offered it again: false where ctx ended first.
+func strictWriteAgain(ctx context.Context, clock Clock, settings *OauthSettings) bool {
+	select {
+	case <-clock.After(max(settings.StrictAttemptPollInterval, time.Millisecond)):
+	case <-ctx.Done():
+	}
+	return ctx.Err() == nil
+}
+
+// Whether a write's error is the connection's own refusal, which another try answers again: it is gone, this device keeps
+// it no more, its service is off, or the write itself does not hold.
+func connectionWriteRefused(err error) bool {
+	return errors.Is(err, ErrConnectionNotFound) || errors.Is(err, ErrConnectionRefused) || errors.Is(err, ErrConnectionService) ||
+		errors.Is(err, ErrConnectionInvalid) || errors.Is(err, errConnectionFormat)
 }
 
 // The record moved past the attempt before its token left: another generation, or the attempt cleared.
@@ -340,8 +434,9 @@ func (self *ConnectionClient) answeredStrict(ctx context.Context, attempt *Conne
 	defer answer.clear()
 	store := attempt.store
 	var standing *ConnectionEntry
+	generation := attempt.Refresh.Generation
 	if 0 < len(answer.refreshToken) {
-		result, err := store.WriteToken(ctx, &ConnectionWriteTokenArgs{
+		result, err := self.writeStrict(ctx, attempt, &ConnectionWriteTokenArgs{
 			RepoId:       attempt.repoId,
 			ClientId:     attempt.Refresh.ClientId,
 			Generation:   attempt.Refresh.Generation,
@@ -362,6 +457,7 @@ func (self *ConnectionClient) answeredStrict(ctx context.Context, attempt *Conne
 			return nil, true, nil
 		}
 		standing = result.Entry
+		generation += 1
 	} else {
 		// no new token: the attempt ends, and a person's own definition's rotation becomes none (§25.4)
 		entry, err := store.Update(ctx, attempt.repoId, func(connection *Connection) (*Connection, error) {
@@ -392,7 +488,7 @@ func (self *ConnectionClient) answeredStrict(ctx context.Context, attempt *Conne
 	}
 	held := self.hold(connectionHeldKey{repoId: attempt.repoId, clientId: attempt.Refresh.ClientId}, answer.accessToken, answer.expiresIn)
 	return &ConnectionAccess{RepoId: attempt.repoId, Connection: standing.Connection, Definition: attempt.definition,
-		ClientId: attempt.Refresh.ClientId, ExpiresAt: held.expiresAt, Fresh: true, accessToken: held.accessToken}, false, nil
+		ClientId: attempt.Refresh.ClientId, ExpiresAt: held.expiresAt, Fresh: true, generation: generation, accessToken: held.accessToken}, false, nil
 }
 
 // The attempt's refusal: invalid_grant rejects, a refused client suspends, anything else clears the attempt, each

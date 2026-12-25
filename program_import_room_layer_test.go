@@ -44,6 +44,7 @@ func testImportLayer(t *testing.T) *os.Root {
 	return testImportRoot(t, folder)
 }
 
+// The folder opened as a root, closed when the test ends.
 func testImportRoot(t *testing.T, folder string) *os.Root {
 	t.Helper()
 	root, err := os.OpenRoot(folder)
