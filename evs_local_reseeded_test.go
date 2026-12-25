@@ -5,8 +5,12 @@ package sidecar
 // A mount that goes on past a site loss (evs_local_reseeded.go).
 
 import (
+	"errors"
+	"net/http"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // Has the device take main's EvsReseed to version with chain, as its read of the shorter history does
@@ -76,6 +80,103 @@ func TestEvsLocalSyncGoesOnPastASiteLoss(t *testing.T) {
 	}
 	if alarms := device.alarms(); len(alarms) != 0 {
 		t.Errorf("a site loss alarmed: %+v", alarms)
+	}
+}
+
+// A device with a mount of the publisher's repo, which reads evs through handler.
+func evsLocalReseededTestDevice(t *testing.T, publisher *evsTestPublisher, handler http.Handler, name string) *evsTestDevice {
+	t.Helper()
+	world := publisher.writer.world
+	test := evsTestReaderThrough(t, world, handler, newEvsTestStore(t), world.gkm, evsTestId(name))
+	mounts, err := NewEvsMounts(test.client, t.TempDir(), evsTestGitRunner(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mount, err := mounts.Add(t.Context(), world.repoId, &EvsMountArgs{AgentLabel: name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &evsTestDevice{t: t, publisher: publisher, test: test, mounts: mounts, mount: mount, engine: mount.Sync()}
+}
+
+// Replays main to version, below evs's head: the mount stands there, and the device's pin where it stood.
+func (self *evsTestDevice) replayMainTo(version uint64) {
+	self.t.Helper()
+	repoId, refId, pins := self.publisher.writer.world.repoId, self.publisher.ref("main").refId, self.test.client.pins
+	before, _, err := pins.Pin(repoId, refId)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	release, err := self.engine.takeReplaySlot(self.t.Context())
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	defer release()
+	if _, err := self.engine.replayWithSlot(self.t.Context(), refId, version, map[Id]bool{}); err != nil {
+		self.t.Fatal(err)
+	}
+	if pin, _, err := pins.Pin(repoId, refId); err != nil || pin.Version != before.Version || self.ref("main").Version != version {
+		self.t.Fatalf("the mount stands at %+v with the pin %+v, %v", self.ref("main"), pin, err)
+	}
+}
+
+// A mount whose replay stopped part way applied more than the device has pinned. A site loss between the two lowers no
+// pin, and the mount goes on past it all the same, once evs serves the ref's EvsReseed; with none, or one another device
+// than a repo admin's signed, evs's head stays refused.
+func TestEvsLocalSyncGoesOnPastASiteLossBelowWhatItApplied(t *testing.T) {
+	publisher := newEvsTestPublisher(t)
+	world := publisher.writer.world
+	world.config.repo.Admins = append(world.config.repo.Admins, &protocol.AclRepoAdminRow{SidecarId: world.signer.sidecarId.Bytes()})
+	c1 := publisher.commit(map[string]string{"plan.md": "plan one\n"})
+	c2 := publisher.commit(map[string]string{"plan.md": "plan evs lost\n"}, c1)
+	c3 := publisher.commit(map[string]string{"plan.md": "plan evs lost, again\n"}, c2)
+	if _, err := publisher.publish("main", &c1); err != nil {
+		t.Fatal(err)
+	}
+	survived := world.snapshot()
+	version, chain := world.head()
+	site := &evsTestReseededWorld{world: world}
+	device := evsLocalReseededTestDevice(t, publisher, site, "device b")
+	device.replay("main")
+	for _, tip := range []EvsGitOid{c2, c3} {
+		if _, err := publisher.publish("main", &tip); err != nil {
+			t.Fatal(err)
+		}
+	}
+	device.replayMainTo(version + 1)
+
+	world.restore(survived)
+	mainId := publisher.ref("main").refId
+	for _, sign := range []EvsSignFunction{nil, newEvsTestSigner("a stranger").sign} {
+		if sign != nil {
+			statement, err := SignEvsReseed(sign, world.repoId, mainId, version, chain, []byte("incident"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			site.serve(statement)
+		}
+		if err := device.engine.Replay(t.Context(), mainId); !errors.Is(err, ErrEvsHeadForked) {
+			t.Fatalf("a head below what the mount applied, with no statement of an admin's: %v", err)
+		}
+	}
+	statement, err := SignEvsReseed(world.signer.sign, world.repoId, mainId, version, chain, []byte("incident"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	site.serve(statement)
+	for range 2 {
+		device.replay("main")
+		if local := device.local("refs/heads/main"); local == nil || *local != c1 {
+			t.Fatalf("main after the loss is %v", local)
+		}
+	}
+	if ref := device.ref("main"); ref.Version != version || !evsOidEqual(ref.Tip, &c1) || ref.PastLossMs == 0 {
+		t.Errorf("the record after the loss: %+v", ref)
+	} else if kept := device.local(evsLocalLostRef(ref.PastLossMs, mainId)); kept == nil || *kept != c2 {
+		t.Errorf("the tip evs lost is kept at %v", kept)
+	}
+	if pin, _, err := device.test.client.pins.Pin(world.repoId, mainId); err != nil || pin.Version != version || pin.Loss != nil {
+		t.Errorf("the pin after the loss: %+v %v", pin, err)
 	}
 }
 
