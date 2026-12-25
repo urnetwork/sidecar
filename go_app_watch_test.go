@@ -105,7 +105,7 @@ func (self *goAppTestDevice) stop() {
 func (self *goAppRun) joinAs(id Id) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.joinedId = &id
+	self.joinedIds = append(self.joinedIds, id)
 }
 
 func (self *goAppTestWorld) awaitFollowers(count int) {

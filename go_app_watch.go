@@ -7,12 +7,14 @@
 //	         came before, and gets one WatchEvents, once there is something to tell
 //	merged   between two of them changes wait here, the newest of each path with its own mark. Past WatchEventCount paths
 //	         one rescan takes the place of them all. So a slow program misses no file, and nothing piles up
-//	own      what this process's own sidecar wrote is told and marked. A program that asks for skipOwn doesn't get it,
-//	         and still hears what somebody else changed before it at the same path
+//	own      what this process's own sidecar wrote is told and marked (go_app_member.go), and in an agent's run nothing is.
+//	         A program that asks for skipOwn doesn't get it, and still hears what somebody else changed before it at the
+//	         same path
 //	itself   a program that writes to the folder at each event sets itself off. It gets at most one answer for each time
 //	         it asked, so each turn costs it a write, which the storage's own limits hold up
 //	taint    a name that somebody outside or a tainted run wrote taints this run before the file gets it
-//	away     while the storage can't be reached the watch waits, and goes on from where it was
+//	away     while the storage can't be reached the watch waits, and goes on from where it was. So it does where the run
+//	         had to join the network again, as after a long sleep
 //	ends     with the call, or as refused once the person or a rule takes the folder back
 
 package sidecar
@@ -48,9 +50,8 @@ func goAppEvsWatchCall(ctx context.Context, run *goAppRun, request *goAppRequest
 	if err != nil {
 		return err
 	}
-	follower, err := repo.FollowFolder(ctx, &EvsFollowArgs{Folder: place.path, Since: args.Since, Skip: func(signerId Id) bool {
-		return args.SkipOwn && run.wrote(signerId)
-	}})
+	watch := &goAppWatch{run: run, call: request.name(), place: place, skipOwn: args.SkipOwn, repo: repo, since: args.Since, pathChanges: map[string]*goAppWatchChange{}}
+	watch.follower, err = watch.follow(ctx, repo)
 	switch {
 	case errors.Is(err, ErrEvsFollowSince):
 		return newGoAppError(GoAppCodeInvalid, "that is no version of an event", err)
@@ -59,12 +60,11 @@ func goAppEvsWatchCall(ctx context.Context, run *goAppRun, request *goAppRequest
 	case err != nil:
 		return goAppEvsError(err)
 	}
-	defer follower.Close()
+	defer func() { watch.follower.Close() }()
 	run.recordRead(request.name(), place.need.name)
 	if err := request.answer(nil, nil); err != nil {
 		return err
 	}
-	watch := &goAppWatch{run: run, call: request.name(), place: place, follower: follower, pathChanges: map[string]*goAppWatchChange{}}
 	return watch.serve(ctx, request.stream)
 }
 
@@ -82,12 +82,44 @@ type goAppWatch struct {
 	run      *goAppRun
 	call     string
 	place    *goAppEvsPlace
+	skipOwn  bool
+	repo     goAppEvsRepo
 	follower EvsFolderFollower
+	// where the follower goes on, "" while that is where it began
+	since string
+	// it began anew without knowing where the one before it was
+	lost bool
 
 	pathChanges map[string]*goAppWatchChange
 	count       int
 	// takes the place of the changes, "" for none: where to go on after it
 	rescanSince string
+}
+
+// Follows the folder through repo, from where the watch is.
+func (self *goAppWatch) follow(ctx context.Context, repo goAppEvsRepo) (EvsFolderFollower, error) {
+	return repo.FollowFolder(ctx, &EvsFollowArgs{Folder: self.place.path, Since: self.since, Skip: func(signerId Id) bool {
+		return self.skipOwn && self.run.wrote(signerId)
+	}})
+}
+
+// Goes on through the sidecar that the run has now, where the one before it is gone from the network. False where the run
+// has no other.
+func (self *goAppWatch) followAnew(ctx context.Context) bool {
+	if self.run.agent != nil {
+		return false
+	}
+	repo, err := self.run.evsRepo(ctx, self.place.repoId)
+	if err != nil || repo == self.repo {
+		return false
+	}
+	follower, err := self.follow(ctx, repo)
+	if err != nil {
+		return false
+	}
+	self.follower.Close()
+	self.repo, self.follower, self.lost = repo, follower, self.lost || self.since == ""
+	return true
 }
 
 // Answers the program each time it asks, until the call ends.
@@ -110,7 +142,9 @@ func (self *goAppWatch) serve(ctx context.Context, stream *wire.Stream) error {
 	asked := false
 	settings := self.run.settings
 	wait := settings.PlaceInterval
+	after := func(wait time.Duration) <-chan time.Time { return ClockAfterAt(self.run.clock, self.run.clock.Now().Add(wait)) }
 	var again <-chan time.Time
+	look := after(settings.FollowInterval)
 	for {
 		if asked && (self.rescanSince != "" || 0 < len(self.pathChanges)) {
 			if err := self.send(ctx, stream); err != nil {
@@ -133,6 +167,12 @@ func (self *goAppWatch) serve(ctx context.Context, stream *wire.Stream) error {
 		case <-asks:
 			asked = true
 			continue
+		case <-look:
+			// a sidecar that is gone from the network tells nothing any more
+			look = after(settings.FollowInterval)
+			if !self.followAnew(ctx) {
+				continue
+			}
 		case <-self.follower.Changed():
 		case <-again:
 		}
@@ -141,13 +181,14 @@ func (self *goAppWatch) serve(ctx context.Context, stream *wire.Stream) error {
 		if changes != nil {
 			self.merge(ctx, changes)
 		}
+		renewed := err != nil && ctx.Err() == nil && self.followAnew(ctx)
 		switch {
 		case err == nil:
 			wait = settings.PlaceInterval
 		case ctx.Err() != nil:
 			// told above
-		case evsDeliveryRetries(err, true):
-			again = ClockAfterAt(self.run.clock, self.run.clock.Now().Add(wait))
+		case renewed || evsDeliveryRetries(err, true):
+			again = after(wait)
 			wait = min(2*wait, settings.FollowInterval)
 		default:
 			if refused := self.run.mayRead(self.place); refused != nil {
@@ -181,9 +222,14 @@ func (self *goAppWatch) merge(ctx context.Context, changes *EvsFolderChanges) {
 			self.rescan(change.Since)
 		}
 	}
-	if changes.Rescan {
+	if changes.Since == "" {
+		// nothing was read
+		return
+	}
+	if changes.Rescan || self.lost {
 		self.rescan(changes.Since)
 	}
+	self.since, self.lost = changes.Since, false
 }
 
 // Has one rescan take the place of all that waits.
@@ -253,12 +299,6 @@ func (self *goAppRun) mayRead(place *goAppEvsPlace) error {
 		return errGoAppRefused
 	}
 	return nil
-}
-
-// Whether a push is this process's own: the process has a sidecar to itself, once it joined.
-func (self *goAppRun) wrote(signerId Id) bool {
-	writerId, joined := self.writerId()
-	return joined && writerId == signerId
 }
 
 // Notes a watch, false where the run has as many as it may.
