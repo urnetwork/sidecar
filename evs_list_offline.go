@@ -64,6 +64,7 @@ func evsCacheBeginList(repo *EvsRepo) evsListCacheFunction {
 	if !ok {
 		return nil
 	}
+	unreadCount := client.mirrorCache().unreadCount.Load()
 	erasurePin, _, err := client.pins.Pin(repo.repoId, EvsErasureRefId(repo.repoId))
 	if err != nil {
 		client.log.Warningf("[evs]a listing of repo %s left uncached: %v", repo.repoId, err)
@@ -73,16 +74,17 @@ func evsCacheBeginList(repo *EvsRepo) evsListCacheFunction {
 		if verified.Entry == nil && !verified.Absent || result.head == nil || len(result.paths) != 1 {
 			return
 		}
-		if err := client.cacheListing(repo.repoId, result, verified, rows, store, erasurePin, swapped); err != nil {
+		if err := client.cacheListing(repo.repoId, result, verified, rows, store, erasurePin, swapped, unreadCount); err != nil {
 			client.log.Warningf("[evs]a listing of repo %s left uncached: %v", repo.repoId, err)
 		}
 	}
 }
 
-// Keeps a verified listing in the cache, with the repo's own pins, unless the store was swapped since the List began.
+// Keeps a verified listing in the cache, with the repo's own pins, unless the store was swapped or the repo lost since the
+// List began.
 func (self *EvsClient) cacheListing(
 	repoId Id, result *evsReadResult, verified *EvsVerifiedPath, rows []*evsCachedListRow, store evsCacheStoreRef,
-	erasurePin *EvsPin, swapped <-chan struct{},
+	erasurePin *EvsPin, swapped <-chan struct{}, unreadCount uint64,
 ) error {
 	now := self.clock.Now()
 	listing := &evsCachedListing{
@@ -106,6 +108,9 @@ func (self *EvsClient) cacheListing(
 	}
 	if err := cache.loadWithLock(); err != nil {
 		return err
+	}
+	if cache.lostSinceWithLock(unreadCount, repoId, store) {
+		return nil
 	}
 	if cache.offline[repoId] {
 		pins |= EvsCachePinOffline

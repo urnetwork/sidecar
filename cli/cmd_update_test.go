@@ -735,7 +735,7 @@ func TestUpdateOtherInstallsAreNamed(t *testing.T) {
 		{"a snap", func(world *testUpdateWorld) { world.environment["SNAP"] = "/snap/ur/1" }, "snapd updates it: snap refresh", urUpdateExitNewer},
 		{"a cloud image", func(world *testUpdateWorld) {
 			os.MkdirAll(filepath.Dir(world.settings.ImageMarkerPath), 0o755)
-			os.WriteFile(world.settings.ImageMarkerPath, []byte("indexer 2026.12.9-1 debian\n"), 0o644)
+			os.WriteFile(world.settings.ImageMarkerPath, []byte("ur-indexer 2026.12.9-1 gcp\n"), 0o644)
 		}, "The apps' cloud wizard updates it", urUpdateExitNewer},
 		{"Homebrew", func(world *testUpdateWorld) {
 			brewed := filepath.Join(world.settings.HomebrewPrefixes[0], "bin", "ur")

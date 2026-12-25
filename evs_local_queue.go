@@ -272,6 +272,12 @@ func (self *evsQueue) gitPrefix(first *evsQueueRecord, journal *EvsJournalRef) (
 	return last, nil
 }
 
+// Whether the newest verified state has the mount's repo deleted and not restored.
+func (self *EvsGitReceiver) repoDeleted() bool {
+	state, err := self.client.verifier.config()
+	return err == nil && teamRepoDeleted(state.Repo(self.mount.RepoId))
+}
+
 // A mounted ref's own timer may run first. Both loops take the same delivery lock before touching a queued ref.
 func (self *EvsGitReceiver) publishQueued(ctx context.Context, refId Id) error {
 	ctx, _ = self.client.http.withQueueEndpoint(ctx)
@@ -280,6 +286,11 @@ func (self *EvsGitReceiver) publishQueued(ctx context.Context, refId Id) error {
 		return err
 	}
 	if source == nil {
+		if self.repoDeleted() {
+			// evs takes no push until the repo is restored, and each try builds and seals the whole of it
+			self.queue(refId, self.settings.QueueRetryInterval)
+			return nil
+		}
 		return self.publishPrefix(ctx, refId, nil)
 	}
 	queue := self.client.writeQueue()

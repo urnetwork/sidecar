@@ -284,11 +284,8 @@ func (self *threadWorkHost) previewDrop(ctx context.Context, d *threadDecision, 
 		files, holderName, keeperName = container, container.name, drops.deviceName(place.Holder)
 		if choice.Verb == ThreadDrop {
 			snapshot, err = container.inspect(ctx, t)
-			if errors.Is(err, ErrGitWorkspaceFull) {
-				return &threadDropTooLarge{limit: drops.settings.ArchiveByteCount}
-			}
 			if err != nil && !errors.Is(err, errThreadContainerUnreachable) {
-				return err
+				return threadDropRefused(err, drops.settings)
 			}
 		}
 	}
@@ -389,11 +386,8 @@ func (self *threadWorkHost) previewDrop(ctx context.Context, d *threadDecision, 
 		}
 		if op.snapshot == nil {
 			op.snapshot, err = files.inspect(ctx, t)
-			if errors.Is(err, ErrGitWorkspaceFull) {
-				return &threadDropTooLarge{limit: drops.settings.ArchiveByteCount}
-			}
 			if err != nil {
-				return err
+				return threadDropRefused(err, drops.settings)
 			}
 		}
 		op.raw, err = json.Marshal(op.snapshot)
@@ -401,7 +395,7 @@ func (self *threadWorkHost) previewDrop(ctx context.Context, d *threadDecision, 
 			return err
 		}
 		if int64(len(op.raw)) > drops.settings.ArchiveByteCount {
-			return &threadDropTooLarge{limit: drops.settings.ArchiveByteCount}
+			return threadDropRefused(ErrGitWorkspaceFull, drops.settings)
 		}
 		if _, err := readThreadDropSnapshot(op.raw, t); err != nil {
 			return err

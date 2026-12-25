@@ -2223,7 +2223,7 @@ settings  a versioned file `settings` at ur/lfs's root, one path component of th
 
 **Mobile and wasm** run head mode: the evs core with its own git codec and delta code (about 1k lines) reads and writes single files on file-mode refs (git-mode refs are read-only in head mode) and commits only changed entries; mobile never diffs files over 1 MiB, runs at most 2 transfers, 2 segment uploads and 2 path-map uploads at once, closes map parts at 1 MiB, and fetches versionless content only on an explicit open, except the search index's, which follows the index's fetch policy; iOS and Android builds set these phone values (§18.4; owner decision 815). A browser Worker keeps the desktop's evs values but runs one upload of each kind at a time, segments, path-map parts and push parts, since Go's js/wasm fetch transport reads a request body whole before it sends it, and every js leg takes §18.4's caps, which fit the Worker's heap budget (§18.8; owner decision 815). They write their own index entries in the push that changes a document, keep the latest buckets of the repos they sync, fetch the all partition under §18.4's policy, and merge only when out of slots or on Wi-Fi while charging (11.14).
 
-**Drops.** Every mirror and cache applies an executed drop (11.7: `not_before_ms` passed, no cancel, evs not reporting it refused): it deletes from its sealed store the segments, inline records and slot copies that only listed versions name, and every decrypted copy of a listed version it manages (index caches, restore points and the other decrypted local copies §5.9 lists; D-CORE-19), keeping statements and served entry versions; one offline at the drop keeps its copy until it syncs, as with an ERASE (§2.18). `ur history` (11.7) sits beside `ur evs`.
+**Drops.** Every mirror and cache applies an executed drop (11.7: `not_before_ms` passed, no cancel, evs not reporting it refused): it deletes from its sealed store the segments, inline records and slot copies that only listed versions name, and every decrypted copy of a listed version it manages (index caches, restore points and the other decrypted local copies §5.9 lists; D-CORE-19), keeping statements and served entry versions; one offline at the drop keeps its copy until it syncs, as with an ERASE (§2.18). Away from the holder, a cache shows no version it read before a drop whose list it has not read; a cancel that a mirror's sync has verified holds nothing back. `ur history` (11.7) sits beside `ur evs`.
 
 **The cache and the write queue (owner decision 816; D-EVS-76).** In local mode a device whose current store another device holds keeps a cache: its sealed mirror (11.4, §5.9), extended to keep whatever the device reads and writes in that store, head mode's reads included, so there is no second mirror; the holder reads its own store and keeps none. The pushes it has made and not yet delivered, its write queue, stay in the journal above. The cache's cap and eviction are Community's: on Pro and Team a device's mirror keeps the rules above as written.
 
@@ -2245,7 +2245,11 @@ queue     a push made while the holder is unreachable is accepted locally and ke
           writes (§14) among them, each sealed to the generation then current;
           a store that moved whole keeps its Genesis, its repos' ids and their histories (11.13.1's move row), so what
           waits for it is delivered to the device that holds it now, and a push that the old holder refused as moved
-          goes again there as it is;
+          goes again there as it is; a device that took the store over itself delivers what it had waiting to its own
+          store, and what it writes goes behind that until the last of it is in; a record push that a device made
+          while it held the store itself goes to the next holder too, once that store's Genesis and the push's pin
+          are both on the verified log, and a journal entry that no store took is dropped at once, its push built
+          anew under the same push id;
           a push that was sent and lost its answer waits until the verified history shows whether it landed, and one
           that found the holder gone before it was sent goes again as it is once the holder answers;
           conflicts resolve with evs's version checks as today: a git-mode update whose base the tip passed gets 412
@@ -3001,8 +3005,9 @@ move      per repo, the kept records, one pack or parcel per repo a run across a
 delete    once every repo of a minute directory is moved, DELETE each of its batches, whole (I-EVS-7)
 skip      every P2 write for a repo (folds, moves, packing, copies) rereads repo/ when issued, not when queued (cached
           at most 5 s), and proceeds only while it shows active or deleted, or, for moves and packing, shredding
-          while a hold/ has the repo in scope (§21.9); so an unheld repo in shredding or shredded loses its batched
-          records here, and no write re-creates its objects after its shred; a deleted, restorable repo keeps them;
+          or moved (11.12's Migration) while a hold/ has the repo in scope (§21.9); so an unheld repo in shredding,
+          shredded or moved loses its batched records here, a moved one's standing at its destination, and no write
+          re-creates its objects after its shred or its move's frees; a deleted, restorable repo keeps them;
           a held network's records, a shredding repo's included, are moved as usual and nothing deletes them while
           the hold stands; phases 5-6 remove a shredding repo's once it ends (11.12)
 index     pidx/<repo>/<ref>/<v_first>-<id> (v_first zero-padded to 20 digits, <id> the container's pack_id or

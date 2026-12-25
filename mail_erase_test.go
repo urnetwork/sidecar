@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"sync"
@@ -890,6 +891,62 @@ func TestMailShredTrashPassesOverWhatItCannotErase(t *testing.T) {
 	// the cut segment holds its trash whole before the fault, and nothing of its month was judged by it
 	if again, err := world.eraser().ShredTrash(ctx); !errors.Is(err, ErrMailSegmentInvalid) || len(again.Erasures) != 0 {
 		t.Errorf("a second shred: %+v, %v", again, err)
+	}
+}
+
+// The erase store with files that are served and do not open, each read of one ending in err.
+type mailEraseUnopenedTestStore struct {
+	*mailEraseTestStore
+	unopened []string
+	err      error
+}
+
+func (self *mailEraseUnopenedTestStore) Read(ctx context.Context, path string, maxByteCount int) ([]byte, uint64, error) {
+	if slices.Contains(self.unopened, path) {
+		return nil, 0, fmt.Errorf("%w: a file", self.err)
+	}
+	return self.mailEraseTestStore.Read(ctx, path, maxByteCount)
+}
+
+// A month whose flags or index do not open is left, saying so, and holds back no later month's trash: no shred after it
+// would read them either. A read that fails still ends the shred, for the next to try whole.
+func TestMailShredTrashGoesPastAMonthThatDoesNotOpen(t *testing.T) {
+	oldMonth := MailYearMonth(202001)
+	away := errors.New("the store is away")
+	for _, path := range []string{MailFlagPath(oldMonth, 0), MailIndexPath(oldMonth, 0)} {
+		for _, readErr := range []error{ErrEvsSealInvalid, ErrEvsErased, ErrEvsObjectMissing, ErrEvsEntryRefused, away} {
+			world := newMailEraseTestWorld(t)
+			ctx := t.Context()
+			ids := world.ingestMessages("Old trash")
+			world.eraseStore.put(MailIndexPath(oldMonth, 0), mailSegmentAppend(nil, testMailRecord(t, testMailIndexEntry(1, testMailDayMillis(oldMonth, 1)))))
+			writer := NewMailFlagWriter(world.eraseStore, NewMailHlc(world.clock), NewId(), DefaultMailStoreSettings())
+			for _, change := range []*MailFlagChange{
+				{Month: oldMonth, MessageId: testMailId(1), Kind: protocol.MailFlagKind_MAIL_FLAG_TRASH, Set: true},
+				{Month: world.month, MessageId: ids[0], Kind: protocol.MailFlagKind_MAIL_FLAG_TRASH, Set: true},
+			} {
+				if _, err := writer.Apply(ctx, []*MailFlagChange{change}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			world.clock.now = world.clock.now.Add(31 * 24 * time.Hour)
+			store := &mailEraseUnopenedTestStore{mailEraseTestStore: world.eraseStore, unopened: []string{path}, err: readErr}
+			eraser := newMailEraser(world.repoId, store, world.repo, &MailEraserArgs{
+				SidecarId: NewId(), Authority: world.authority, Purge: world.purge, Clock: world.clock,
+			})
+			shred, err := eraser.ShredTrash(ctx)
+			if !errors.Is(err, readErr) || shred == nil {
+				t.Fatalf("%s, %v: %+v, %v", path, readErr, shred, err)
+			}
+			if readErr == away {
+				if len(shred.Erasures) != 0 {
+					t.Errorf("%s: a read that fails: %d erasures", path, len(shred.Erasures))
+				}
+				continue
+			}
+			if len(shred.Erasures) != 1 || shred.Erasures[0].State != MailErasureDone || !slices.Equal(shred.Erasures[0].MessageIds, ids) {
+				t.Errorf("%s, %v: the later month's trash stays: %+v", path, readErr, shred)
+			}
+		}
 	}
 }
 

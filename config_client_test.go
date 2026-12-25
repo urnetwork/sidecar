@@ -273,6 +273,13 @@ func (self *testConfigProjection) endBefore(n uint64) {
 	self.withheldFrom = n
 }
 
+// Serves all of the log from n on and nothing before it, in one step, as api does once its retention point is n.
+func (self *testConfigProjection) retainFrom(n uint64) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.retainedFrom, self.withheldFrom = n, 0
+}
+
 func (self *testConfigProjection) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

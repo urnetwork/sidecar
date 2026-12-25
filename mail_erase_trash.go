@@ -85,11 +85,10 @@ func (self *MailEraser) ShredTrash(ctx context.Context) (*MailTrashShred, error)
 	return shred, unread
 }
 
-// Whether err says a month cannot be judged for now: its own segments do not read. Another try at once would not change
-// it, and it says nothing of the other months.
+// Whether err says a month cannot be judged for now: its own segments do not read, or do not open. Another try at once
+// would not change it, and it says nothing of the other months.
 func mailTrashMonthUnread(err error) bool {
-	return errors.Is(err, ErrMailSegmentInvalid) || errors.Is(err, ErrMailStoreTooLarge) || errors.Is(err, ErrMailStoreQueued) ||
-		errors.Is(err, ErrEvsEntryRefused) || errors.Is(err, ErrEvsObjectMissing)
+	return errors.Is(err, ErrMailSegmentInvalid) || errors.Is(err, ErrMailStoreQueued) || mailStoreUnopened(err)
 }
 
 // Whether err refuses an erasure for one of its messages, before anything of it is destroyed: one with no slot of its

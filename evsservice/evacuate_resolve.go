@@ -60,7 +60,7 @@ type evacuateRepoAction int
 const (
 	// Resolve each record, and move the kept ones.
 	evacuateRepoMove evacuateRepoAction = iota + 1
-	// An unheld repo in shredding or shredded: its records are dropped.
+	// An unheld repo in shredding, shredded or moved: its records are dropped.
 	evacuateRepoDrop
 	// The run cannot judge it: its records stay in their batches.
 	evacuateRepoWait
@@ -170,10 +170,25 @@ func (self *evacuateRun) repoState(repoId sidecar.Id) (*evacuateRepoState, error
 	if !read.FormatWithin(evacuator.evsSettings.InstanceFormat) {
 		return &evacuateRepoState{action: evacuateRepoWait, held: held, why: "repo/ format"}, nil
 	}
-	switch state := read.Object.GetState(); {
+	state := read.Object.GetState()
+	if state == protocol.EvsRepoState_EVS_REPO_MOVED && held {
+		// a move's frees stop at a hold as a shred does (shred.go), and what they left moves as a held shred's does.
+		// With no ref left they went before the hold, and no write may issue for the repo, as for a shredded one
+		stands, err := self.refsStand(repoId)
+		if err != nil {
+			return &evacuateRepoState{action: evacuateRepoWait, held: true, why: "head/ unlisted"}, err
+		}
+		if !stands {
+			return &evacuateRepoState{action: evacuateRepoWait, held: true, why: "moved repo held"}, nil
+		}
+	}
+	switch {
 	case evacuateStateMoves(state, held):
 		return &evacuateRepoState{action: evacuateRepoMove, held: held}, nil
-	case state == protocol.EvsRepoState_EVS_REPO_SHREDDING, state == protocol.EvsRepoState_EVS_REPO_SHREDDED:
+	case state == protocol.EvsRepoState_EVS_REPO_SHREDDING, state == protocol.EvsRepoState_EVS_REPO_SHREDDED,
+		state == protocol.EvsRepoState_EVS_REPO_MOVED:
+		// moved is a source's tombstone for the store's life: every route answers for the destination, which holds
+		// each object, so its records go as a shredded repo's do and keep no other repo's minute
 		if held {
 			// a shredded repo under a hold: no write may issue for it, and the hold keeps what stands
 			return &evacuateRepoState{action: evacuateRepoWait, held: true, why: "shredded repo held"}, nil
@@ -181,6 +196,15 @@ func (self *evacuateRun) repoState(repoId sidecar.Id) (*evacuateRepoState, error
 		return &evacuateRepoState{action: evacuateRepoDrop}, nil
 	}
 	return &evacuateRepoState{action: evacuateRepoWait, held: held, why: "repo/ state"}, nil
+}
+
+// Whether head/ still holds a ref of the repo.
+func (self *evacuateRun) refsStand(repoId sidecar.Id) (bool, error) {
+	heads, _, err := self.cluster.List(self.ctx, HeadRepoPrefix(repoId), "", 1)
+	if err != nil {
+		return false, err
+	}
+	return 0 < len(heads), nil
 }
 
 // The skip row for a write that creates or fences: the repo's state must still move.
@@ -288,7 +312,11 @@ func (self *evacuateRun) resolveRecord(minute *evacuateMinute, place *protocol.E
 	}
 	repo, err := self.repoOf(record.RepoId, minute.minute)
 	if err != nil || repo == nil {
-		self.alarm("evacuate_repo_place", sidecar.EvsKeyId(record.RepoId), "a record of batch minute %d on cluster %s is of a repo place/ does not name here: it stays", minute.minute, self.clusterId)
+		// alarmed only on what place/ says: a read of it that the store did not answer says nothing of the repo, and
+		// fails the run as any unanswered read does
+		if err == nil || errors.Is(err, sidecar.ErrEvsRepoNotPlaced) || errors.Is(err, sidecar.ErrEvsRepoPlaceInvalid) {
+			self.alarm("evacuate_repo_place", sidecar.EvsKeyId(record.RepoId), "a record of batch minute %d on cluster %s is of a repo place/ does not name here: it stays", minute.minute, self.clusterId)
+		}
 		wait("place/", err)
 		return
 	}
