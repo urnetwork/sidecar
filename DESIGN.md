@@ -21484,7 +21484,9 @@ cancel      an approver signs ApprovalCancel{approval_id}, delivered like a deci
             request's bytes (a harness's denial is the requesting sidecar's own, its member named or not, and a
             member may cancel what a sidecar of theirs asked, also once another approved it): the approvers go on
             listing the request, and the daemon alarms bad_decision and reads the answers after it, each cancel
-            until one counts; a device whose member's cancel would count for nothing files none
+            until one counts; while the approvals it keeps do not make the set, a cancel of any member the
+            request names counts, and one read together with the approval it takes away leaves no use between
+            them; a device whose member's cancel would count for nothing files none
 expiry      a local use is reserved until not_after and completes until not_after + 10 min; a server-gated
             use is reserved until not_after - 60 s, a first presentation past not_after (server time) is
             refused, and a replay gets its stored result while the row lasts; past these, a retry only reconciles
