@@ -239,7 +239,9 @@ func (self *storageTeamMover) Next(ctx context.Context) (*SidecarMigration, erro
 // The store that this device holds, whichever it uses, without its log; nil for none.
 func (self *storageTeamMover) givenSource(component *storageComponent) *storageUpgradeSource {
 	identity, api := self.sidecar.currentIdentity(), self.sidecar.computeApi()
-	service, network := component.held()
+	held, network := component.heldNetwork()
+	// a store that ur.io's other program keeps is not brought in from here
+	service, _ := held.(*StorageService)
 	if identity == nil || api == nil || service == nil {
 		return nil
 	}
