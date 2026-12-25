@@ -40,6 +40,8 @@ type goAppNetwork interface {
 	noteGrant(sha256 string, permission *GoAppPermission, grantId []byte) (stands bool, err error)
 	// ends a grant of this device's
 	endGrant(ctx context.Context, grantId []byte) error
+	// has a run join the network as itself, with a sidecar that its file's Delegation admits (go_app_join.go)
+	join(ctx context.Context, args *goAppJoinArgs) (goAppMember, error)
 	// a repo's files as this device reads and writes them, nil while there is no storage client
 	evsRepo(repoId Id) goAppEvsRepo
 	// the person's vault as such a repo, for the files built from folders that are git repositories
@@ -51,9 +53,11 @@ type goAppNetwork interface {
 
 // The Sidecar as a Go app's network.
 type goAppSidecarNetwork struct {
-	sidecar *Sidecar
-	store   goAppStore
-	inPage  bool
+	sidecar     *Sidecar
+	store       goAppStore
+	settings    *GoAppSettings
+	delegations *goAppDelegations
+	inPage      bool
 	// the app's own lifetime bounds its runs
 	withApp bool
 }

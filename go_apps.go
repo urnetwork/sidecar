@@ -275,6 +275,8 @@ type goAppsParts struct {
 	// has the person confirm a save in a browser, right before each try to write it (go_apps_save.go)
 	confirmSave func(saving *harnessSaving) func(ctx context.Context) error
 	revokeGrant func(ctx context.Context, grantId []byte) error
+	// ends this device's Delegations for files that may use less than theirs says (goAppDelegations.settle)
+	settle func(ctx context.Context, access func(appKey string, sha256 string) (map[Id]bool, error)) error
 	// the network's storage is on this device
 	storageHere func() bool
 	// makes the repo of new Go apps
@@ -894,11 +896,12 @@ func goAppGoVersionLess(a string, b string) bool {
 // The Sidecar's parts.
 func newGoAppsSidecarParts(sidecar *Sidecar, settings *GoAppSettings) *goAppsParts {
 	store := &goAppVault{sidecar: sidecar, maxByteCount: settings.StoreByteCount}
+	delegations := &goAppDelegations{sidecar: sidecar, store: store}
 	return &goAppsParts{
 		clock: sidecar.clock, log: sidecar.log, settings: settings, store: store,
 		localStore: sidecar.LocalStore,
 		network: func(host *GoAppsHost) goAppNetwork {
-			return &goAppSidecarNetwork{sidecar: sidecar, store: store, inPage: host.InPage, withApp: host.EndsWithApp}
+			return &goAppSidecarNetwork{sidecar: sidecar, store: store, settings: settings, delegations: delegations, inPage: host.InPage, withApp: host.EndsWithApp}
 		},
 		newRun: sidecar.newGoAppHarnessRun,
 		thisDevice: func() (Id, string, error) {
@@ -912,6 +915,7 @@ func newGoAppsSidecarParts(sidecar *Sidecar, settings *GoAppSettings) *goAppsPar
 		approvePublish: sidecar.approveGoAppPublish,
 		confirmSave:    sidecar.confirmGoAppSave,
 		revokeGrant:    sidecar.EndTlsPublishGrant,
+		settle:         delegations.settle,
 		storageHere:    func() bool { return sidecar.StorageStatus().HolderThis },
 		repos:          &gitRepositorySidecarNetwork{sidecar: sidecar},
 		watch:          store.watch,

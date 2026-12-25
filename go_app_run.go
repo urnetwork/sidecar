@@ -83,11 +83,8 @@ type GoAppSettings struct {
 	// how long a run's own sidecar gets to join the network, and to leave it at the run's end
 	JoinTimeout  time.Duration
 	LeaveTimeout time.Duration
-	// the working memory of a run's own sidecar, and the most that it keeps in memory of what the run read
-	JoinMemoryByteCount int64
-	JoinCacheByteCount  int64
-	// how long what a run wrote goes on waiting for the storage after the run ended
-	JoinQueueTimeout time.Duration
+	// the most that a run's own sidecar keeps in memory of what the run read
+	JoinCacheByteCount int64
 	// how long after a change this device writes how its runs are into the vault, and how often it looks there without
 	// having heard of a change
 	StatusInterval time.Duration
@@ -99,26 +96,24 @@ type GoAppSettings struct {
 // The limits that every host has unless it sets others.
 func DefaultGoAppSettings() *GoAppSettings {
 	return &GoAppSettings{
-		EvsFileByteCount:    16 * 1024 * 1024,
-		FileByteCount:       256 * 1024 * 1024,
-		MemoryByteCount:     512 * 1024 * 1024,
-		SourceByteCount:     64 * 1024 * 1024,
-		SourceFileCount:     4096,
-		StreamMaxCount:      256,
-		WatchMaxCount:       16,
-		LogByteCount:        4 * 1024 * 1024,
-		StoreByteCount:      1024 * 1024,
-		IdleTimeout:         time.Hour,
-		PlaceTimeout:        2 * time.Minute,
-		StopTimeout:         5 * time.Second,
-		JoinTimeout:         30 * time.Second,
-		LeaveTimeout:        2 * time.Second,
-		JoinMemoryByteCount: 8 * 1024 * 1024,
-		JoinCacheByteCount:  32 * 1024 * 1024,
-		JoinQueueTimeout:    24 * time.Hour,
-		StatusInterval:      2 * time.Second,
-		FollowInterval:      time.Minute,
-		PlaceInterval:       2 * time.Second,
+		EvsFileByteCount:   16 * 1024 * 1024,
+		FileByteCount:      256 * 1024 * 1024,
+		MemoryByteCount:    512 * 1024 * 1024,
+		SourceByteCount:    64 * 1024 * 1024,
+		SourceFileCount:    4096,
+		StreamMaxCount:     256,
+		WatchMaxCount:      16,
+		LogByteCount:       4 * 1024 * 1024,
+		StoreByteCount:     1024 * 1024,
+		IdleTimeout:        time.Hour,
+		PlaceTimeout:       2 * time.Minute,
+		StopTimeout:        5 * time.Second,
+		JoinTimeout:        30 * time.Second,
+		LeaveTimeout:       2 * time.Second,
+		JoinCacheByteCount: 32 * 1024 * 1024,
+		StatusInterval:     2 * time.Second,
+		FollowInterval:     time.Minute,
+		PlaceInterval:      2 * time.Second,
 	}
 }
 

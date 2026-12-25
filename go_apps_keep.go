@@ -311,7 +311,34 @@ func (self *GoApps) reconcile(ctx context.Context, first bool) error {
 			self.parts.log.Warningf("[go-app]what this device keeps running couldn't be looked up: %v", err)
 		}
 	}
+	self.settle(ctx)
 	return failed
+}
+
+// Ends what this device's Go apps signed by, where the person took it back or the file isn't the Go app's any more.
+// What can't be told to the log yet is told at a later look.
+func (self *GoApps) settle(ctx context.Context) {
+	if err := self.parts.settle(ctx, self.signAccess); err != nil && ctx.Err() == nil {
+		self.parts.log.Infof("[go-app]a Go app's Delegation ends later: %v", err)
+	}
+}
+
+// The repos that a Go app's file may sign for now, nothing for a file that is neither the Go app's last one nor one that
+// runs or is kept running.
+func (self *GoApps) signAccess(key string, sha256 string) (map[Id]bool, error) {
+	record, err := self.record(self.ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	its := func(file *GoAppFile) bool { return file != nil && file.Sha256 == sha256 }
+	if self.liveOf(key, sha256) == nil && !its(record.File) && !slices.ContainsFunc(record.Keep, func(keep *goAppKeep) bool { return its(keep.File) }) {
+		return nil, nil
+	}
+	grants, err := self.grants(self.ctx, key, sha256)
+	if err != nil {
+		return nil, err
+	}
+	return grants.evsAccess(self.parts.clock.Now()), nil
 }
 
 // Brings one Go app on this device to what the vault says: starts it, ends it, or takes the orders for its run.
