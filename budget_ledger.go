@@ -21,7 +21,9 @@
 // holds and settles each of its priced calls against the run's tally and its capped ancestors' (harness_run_budget.go).
 //
 // The ledger is one file in the sidecar's network store, rewritten whole at each change (SidecarStore's commit swaps
-// it in at once), its tallies pruned past BudgetSettings.LedgerRetention. Safe for concurrent use. Device legs only, and
+// it in at once), its tallies pruned past BudgetSettings.LedgerRetention. A hold older than that is a call's whose daemon
+// ended before it settled: it is settled at its worst case, as a charge no one learned, so holds left by crashes never
+// fill the ledger and refuse every priced call for good. Safe for concurrent use. Device legs only, and
 // not plain js, where compute_balance's view (compute_tools.go) is not built.
 
 package sidecar
@@ -372,10 +374,12 @@ func (self *BudgetLedger) Hold(callId Id, budgets []*ComputeBudget, worstCase ui
 	if slices.ContainsFunc(self.state.Holds, func(hold *budgetLedgerHold) bool { return hold.Call == call }) {
 		return ErrBudgetHoldExists
 	}
-	if self.settings.LedgerHoldMaxCount <= len(self.state.Holds) {
-		return fmt.Errorf("%w: %d holds open", ErrBudgetLedgerFull, len(self.state.Holds))
-	}
 	state := self.copyState()
+	// first, or a ledger filled by holds no call will end would never take another
+	self.prune(state, now)
+	if self.settings.LedgerHoldMaxCount <= len(state.Holds) {
+		return fmt.Errorf("%w: %d holds open", ErrBudgetLedgerFull, len(state.Holds))
+	}
 	hold := &budgetLedgerHold{Call: call, Tallies: []string{}, AmountNanoUsd: worstCase, HeldMs: now.UnixMilli()}
 	for _, budget := range budgets {
 		if !budget.DeviceCounts {
@@ -390,7 +394,6 @@ func (self *BudgetLedger) Hold(callId Id, budgets []*ComputeBudget, worstCase ui
 		hold.Tallies = append(hold.Tallies, key)
 	}
 	state.Holds = append(state.Holds, hold)
-	self.prune(state, now)
 	return self.save(state)
 }
 
@@ -498,16 +501,29 @@ func (self *BudgetLedger) agents(now time.Time) []Id {
 	return agentIds
 }
 
-// Drops tallies whose window ended LedgerRetention before now and that no hold counts in; a run's when it last changed
-// that long ago.
+// Settles holds older than LedgerRetention at their worst case, then drops tallies whose window ended that long before
+// now and that no hold counts in; a run's when it last changed that long ago.
 func (self *BudgetLedger) prune(state *budgetLedgerState, now time.Time) {
+	cutoff := now.Add(-self.settings.LedgerRetention).UnixMilli()
+	state.Holds = slices.DeleteFunc(state.Holds, func(hold *budgetLedgerHold) bool {
+		if cutoff <= hold.HeldMs {
+			return false
+		}
+		for _, key := range hold.Tallies {
+			if tally := state.tally(key); tally != nil {
+				tally.HeldNanoUsd -= min(tally.HeldNanoUsd, hold.AmountNanoUsd)
+				tally.SettledNanoUsd += hold.AmountNanoUsd
+				tally.ChangedMs = now.UnixMilli()
+			}
+		}
+		return true
+	})
 	held := map[string]bool{}
 	for _, hold := range state.Holds {
 		for _, key := range hold.Tallies {
 			held[key] = true
 		}
 	}
-	cutoff := now.Add(-self.settings.LedgerRetention).UnixMilli()
 	state.Tallies = slices.DeleteFunc(state.Tallies, func(tally *budgetLedgerTally) bool {
 		ended := tally.EndsMs
 		if ended == 0 {
