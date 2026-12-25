@@ -952,6 +952,12 @@ func (self *HeadCheckAuthSlot) VetoOrigins() (own [][]byte, peers [][]byte) {
 	return nil, self.Vetoes()
 }
 
+// Whether the source was served the log through pin past an activation it refuses; false of a source that doesn't tell.
+func (self *HeadCheckAuthSlot) ReadPast(pin *bridge.AuthPin) bool {
+	past, ok := self.Source().(interface{ ReadPast(*bridge.AuthPin) bool })
+	return ok && past.ReadPast(pin)
+}
+
 func (self *HeadCheckAuthSlot) FetchAuth(ctx context.Context, through *bridge.AuthPin) error {
 	if source := self.Source(); source != nil {
 		return source.FetchAuth(ctx, through)
