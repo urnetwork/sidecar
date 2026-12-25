@@ -56,7 +56,7 @@ func (self *testMcpEnclaveScene) requireState(label string, ref EnclaveIncarnati
 }
 
 // §51.6: the born incarnation is the network's first device, so it reports itself running, once its room took its B.
-// Such an enclave once timed out in attesting and was removed.
+// One that does not times out in attesting and is removed.
 func TestMcpEnclaveBornReportsItself(t *testing.T) {
 	scene, _ := newTestMcpEnclaveAgentScene(t)
 	record := scene.born()
