@@ -5,15 +5,20 @@
 // this host holds a readable network by_jwt, an admin credential a same-user agent could read. A store counts only if
 // this user can read it and it holds a token (QD-183): an app's .by/.auth_state whose JSON by_jwt is not empty, or a
 // non-empty legacy .by/.by_jwt, in an app's data (%LOCALAPPDATA%\URnetwork, $XDG_DATA_HOME/urnetwork and the same in our
-// Flatpak's own data, $XDG_STATE_HOME/urnetwork, ~/Documents and the Documents of the macOS containers network.ur and
-// com.bringyour.urnetwork), itself or in a network space's folder below; or the URnetwork extension in a Chrome,
+// Flatpak's own data, $XDG_STATE_HOME/urnetwork, ~/Documents but on a Mac, and the Documents of the macOS containers
+// network.ur and com.bringyour.urnetwork), itself or in a network space's folder below; or the URnetwork extension in a Chrome,
 // Chromium, Edge or Brave profile, or Firefox's, at a version below hostStoreExtensionCleanVersion, D-SDK-11's first
 // release that stops persisting the token, which stays empty until that release ships, so every version counts. The
 // app's releases need no such constant: one that stops persisting leaves no store, and the host passes by itself, as
 // stage 2 asks (TEAM-M3-01). No extension's storage is opened. A value is read only to see that it is not empty: it
 // is never copied, logged or sent, and nothing here reports a path.
 //
-// Desktop hosts only: a phone or a page has no ur to refuse, and its app is the host (identity_host_stores_other.go).
+// macOS asks the person before a program reads another app's container, and again after each start of the program. So
+// only an enrollment looks there, which a person began; the alarm, `ur status` and `ur doctor` do not. A file that
+// can't be read, as where the person said no, is no store.
+//
+// Desktop hosts running ur only: a phone, a page and the Mac's apps are their own host and look nowhere
+// (identity_host_stores_other.go).
 
 package sidecar
 
@@ -60,6 +65,8 @@ type hostStoreRoots struct {
 	xdgConfigHome string
 	// hostStoreExtensionCleanVersion, which a test sets
 	extensionCleanVersion string
+	// a person waits, so the system may ask them for a store (the file's header)
+	mayAsk bool
 }
 
 // This host's roots.
@@ -79,10 +86,18 @@ func defaultHostStoreRoots() *hostStoreRoots {
 	return roots
 }
 
-// The stores on this host holding a readable network credential, by kind, with no path. `ur status` names their
-// kinds, and enrollment refuses while there is one (D-TRUST-3).
+// The stores on this host holding a readable network credential, by kind, with no path, which `ur status` names: those
+// that can be read without the system asking the person.
 func HostCredentialStores() []SidecarHostCredentialStore {
-	return hostCredentialStoresIn(defaultHostStoreRoots())
+	return hostCredentialStoresAsking(false)
+}
+
+// The same, with those that the system may ask the person for where mayAsk. Enrollment refuses while there is one
+// (D-TRUST-3).
+func hostCredentialStoresAsking(mayAsk bool) []SidecarHostCredentialStore {
+	roots := defaultHostStoreRoots()
+	roots.mayAsk = mayAsk
+	return hostCredentialStoresIn(roots)
 }
 
 // The stores under roots.
@@ -105,15 +120,18 @@ func (self *hostStoreRoots) appStateRoots() []string {
 		}
 		roots = append(roots, filepath.Join(parts...))
 	}
-	if self.home != "" {
+	if self.home != "" && self.goos != "darwin" {
+		// the Mac's apps have always been sandboxed, so none wrote there
 		add(self.home, "Documents")
 	}
 	switch self.goos {
 	case "windows":
 		add(self.localAppData, "URnetwork")
 	case "darwin":
-		for _, container := range []string{"network.ur", "com.bringyour.urnetwork"} {
-			add(self.home, "Library", "Containers", container, "Data", "Documents")
+		if self.mayAsk {
+			for _, container := range []string{"network.ur", "com.bringyour.urnetwork"} {
+				add(self.home, "Library", "Containers", container, "Data", "Documents")
+			}
 		}
 	default:
 		stateHome := self.xdgStateHome

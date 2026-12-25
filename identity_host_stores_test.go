@@ -119,7 +119,7 @@ func TestHostStoreFindsEveryAppsFolder(t *testing.T) {
 		{name: "flatpak, the earlier id", goos: "linux", directory: ".var/app/network.ur.urnetwork/data/urnetwork/network_spaces/ur.test/main/.by"},
 	} {
 		home := t.TempDir()
-		roots := &hostStoreRoots{goos: c.goos, home: home, localAppData: filepath.Join(home, "AppData", "Local")}
+		roots := &hostStoreRoots{goos: c.goos, home: home, localAppData: filepath.Join(home, "AppData", "Local"), mayAsk: true}
 		directory := filepath.Join(home, filepath.FromSlash(c.directory))
 		if err := os.MkdirAll(directory, 0o700); err != nil {
 			t.Fatal(err)
@@ -153,6 +153,25 @@ func TestHostStoreFindsEveryAppsFolder(t *testing.T) {
 	}
 	if !hostAppStoreFound(&hostStoreRoots{goos: "linux", home: home, xdgDataHome: data}) {
 		t.Error("a moved data folder was not looked at")
+	}
+}
+
+// macOS asks the person before another app's container is read, so only what a person began looks there, and nothing on
+// a Mac looks in Documents, where no app of ours ever wrote and which macOS asks for as well.
+func TestHostStoreAsksOnAMacOnlyWithAPersonThere(t *testing.T) {
+	roots := &hostStoreRoots{goos: "darwin", home: "/synthetic"}
+	if unasked := roots.appStateRoots(); len(unasked) != 0 {
+		t.Errorf("looked at with nobody there: %q", unasked)
+	}
+	roots.mayAsk = true
+	asked := roots.appStateRoots()
+	if len(asked) != 2 {
+		t.Errorf("an enrollment looks at %q", asked)
+	}
+	for _, root := range asked {
+		if !strings.HasPrefix(filepath.ToSlash(root), "/synthetic/Library/Containers/") {
+			t.Errorf("an enrollment looks at %q", root)
+		}
 	}
 }
 
