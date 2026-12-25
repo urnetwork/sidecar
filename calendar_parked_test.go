@@ -14,7 +14,7 @@ import (
 func testCalendarParkedWake(t *testing.T) (*harnessTestWorld, *harnessAgent, *calendarParkedSource, HarnessParkedCall, *calendarProposalProjection) {
 	t.Helper()
 	net := newTestConfigNet(t)
-	host := &Sidecar{log: NewNoopLogger(), settings: DefaultSidecarSettings()}
+	host := &Sidecar{log: NewNoopLogger(), settings: testDefaultSettings()}
 	installTestMailCalendarAuthority(host, net, net.owner)
 	core := &CalendarTools{settings: DefaultCalendarSettings()}
 	component := &CalendarComponent{}

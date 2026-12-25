@@ -11,7 +11,7 @@ import (
 
 // DefaultSidecarSettings with every url a host sets, so what a test changes is all that is wrong.
 func validSidecarSettings() *SidecarSettings {
-	settings := DefaultSidecarSettings()
+	settings := testDefaultSettings()
 	settings.ApiUrl = "https://api.example"
 	settings.PlatformUrl = "wss://connect.example"
 	settings.AuthUrl = "https://auth.example"

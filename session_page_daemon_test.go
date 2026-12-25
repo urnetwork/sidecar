@@ -27,7 +27,7 @@ func TestSessionPageDaemonMethodsAnswerThePersonsAppAlone(t *testing.T) {
 	}
 	disk := evsTestDiskStore(t).(*sealedStore)
 	host := &Sidecar{
-		ctx: t.Context(), done: make(chan struct{}), settings: DefaultSidecarSettings(), log: NewNoopLogger(),
+		ctx: t.Context(), done: make(chan struct{}), settings: testDefaultSettings(), log: NewNoopLogger(),
 		instance: disk.instance, networkId: disk.networkId,
 		identity: &SidecarIdentity{NetworkId: *disk.networkId, SidecarId: NewId()},
 	}

@@ -240,7 +240,7 @@ func TestDaemonInferKnowsAnAgentOfAnotherNetwork(t *testing.T) {
 	started := startTestDaemon(t, nil)
 	sidecars := map[Id]*Sidecar{}
 	for _, network := range []Id{first, second} {
-		sidecars[network] = &Sidecar{settings: DefaultSidecarSettings(), networkId: &network, instance: instance}
+		sidecars[network] = &Sidecar{settings: testDefaultSettings(), networkId: &network, instance: instance}
 		if err := started.daemon.AddSidecar(network, sidecars[network]); err != nil {
 			t.Fatal(err)
 		}

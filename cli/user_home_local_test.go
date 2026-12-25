@@ -54,7 +54,7 @@ func TestE2eUserHome1LocalGit(t *testing.T) {
 	socketPath := filepath.Join(git.directory, "s")
 	daemon, err := sidecar.NewDaemon(ctx, &sidecar.DaemonSettings{
 		Instance: "test", StateDirectory: git.directory, SocketPath: socketPath,
-		Local: sidecar.DefaultSidecarSettings().LocalSettings, Version: sidecar.Version,
+		Local: sidecar.DefaultSidecarSettings().LocalSettings, Ingest: sidecartest.IngestFrom(os.Getpid()), Version: sidecar.Version,
 		Labels: &testUrGitLabels{networkId: networkId}, LabelRoot: "sidecartest.example",
 	})
 	if err != nil {

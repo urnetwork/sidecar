@@ -77,7 +77,7 @@ func TestMemberTeamScopeRefusesOtherDevicesWithoutAReplica(t *testing.T) {
 func TestMemberTeamScopeRefusesEnclaveToolsWithoutAReplica(t *testing.T) {
 	core, _, net, _ := newTestMemberTeamScope(t)
 	testConsentRowsRepo(net, net.owner, "enclave tools vault", protocol.RepoKind_REPO_KIND_VAULT)
-	core.settings = DefaultSidecarSettings()
+	core.settings = testDefaultSettings()
 	core.settings.Harness = DefaultHarnessSettings()
 	store, err := NewEnclaveSettingsStore(&EnclaveSettingsStoreArgs{
 		Self:      func() (Id, error) { return net.owner.sidecarId, nil },
