@@ -159,21 +159,23 @@ func (self *MailConfig) mayChange(mailboxRepoId Id) bool {
 	return self.authority != nil && self.authority.MayChangeRecord(self.sidecarId, mailboxRepoId)
 }
 
-// Whether signerSidecarId's removal ends name's record though it leads to a mailbox that isn't theirs: the network's
-// admin@ alone (§15.8).
-func (self *MailConfig) mayEndAdmin(name *mailConfigName, signerSidecarId Id, record *mailConfigRecord) bool {
-	return name.networkAdmin && self.authority != nil && self.authority.MayEndAdminRecord(signerSidecarId, record.creatorSidecarId)
+// Whether signerSidecarId's removal ends what makerSidecarId made at name's path though it leads to a mailbox that isn't
+// theirs: the network's admin@ alone (§15.8).
+func (self *MailConfig) mayEndAdmin(name *mailConfigName, signerSidecarId Id, makerSidecarId Id) bool {
+	return name.networkAdmin && self.authority != nil && self.authority.MayEndAdminRecord(signerSidecarId, makerSidecarId)
 }
 
 // Why this device may not remove what stands at name's path, nil where it may: ErrMailConfigAddressAbsent where no
 // record a reader honors stands there, and ErrMailConfigNotOwner where that is another member's. Whoever may end the
-// network's admin@ also removes a file no reader honors that stands in its place.
+// network's admin@ also removes a file no reader honors that stands in its place, or stood there before any admin@ did.
 func (self *MailConfig) removalRefusal(name *mailConfigName, replay *mailConfigReplay) error {
 	record := replay.record
 	switch {
+	case record == nil && replay.standing && self.mayEndAdmin(name, self.sidecarId, replay.lifeSignerId):
+		return nil
 	case record == nil:
 		return ErrMailConfigAddressAbsent
-	case replay.standing && self.mayEndAdmin(name, self.sidecarId, record):
+	case replay.standing && self.mayEndAdmin(name, self.sidecarId, record.creatorSidecarId):
 		return nil
 	case !record.lifeHonored:
 		return ErrMailConfigAddressAbsent
