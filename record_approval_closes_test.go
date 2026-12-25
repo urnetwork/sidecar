@@ -312,3 +312,45 @@ func TestRequestersMembersDeliveredCancelEndsItsWait(t *testing.T) {
 		}
 	}
 }
+
+// The log holds an approval and the cancel that takes it away as the requester first reads either, as after a night asleep or
+// where an admin's approval is in the team record and the member's cancel in their vault: no use comes between the two. Another
+// asked member's cancel takes the approval from nobody.
+func TestCancelReadWithItsApprovalLeavesNoUse(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		signer func(spend *testSpendWorld) Id
+		want   ApprovalStatusState
+	}{
+		{name: "its approver's", signer: func(spend *testSpendWorld) Id { return spend.otherDevice }, want: ApprovalStatusCancelled},
+		{name: "the requester's member's", signer: func(spend *testSpendWorld) Id { return spend.phone }, want: ApprovalStatusCancelled},
+		{name: "another asked member's", signer: func(spend *testSpendWorld) Id { return spend.adminDevice }, want: ApprovalStatusApproved},
+	} {
+		world := newTestApprovalWorld(t)
+		spend := world.spend
+		world.states.approvers, world.states.rule.named = []Id{spend.other, spend.admin}, []Id{spend.other, spend.admin}
+		world.args.States = func() (ApprovalStates, error) {
+			return &testRequesterStates{testApprovalStates: world.states, memberIds: map[Id]Id{spend.laptop: spend.member}}, nil
+		}
+		stored := world.mailAction("someone@example.com")
+		request := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(stored), nil))
+		approvalId := request.ApprovalId()
+		world.log.putDecision(approvalId, testQuorumDecision(t, spend, request, spend.other, spend.otherDevice, protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE))
+		world.log.approvalIdCancels[approvalId] = world.cancel(request, test.signer(spend))
+		if err := world.inbox.Poll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if got := world.status(approvalId); got != test.want {
+			t.Errorf("%s cancel: status %s, want %s", test.name, got, test.want)
+		}
+		if test.want != ApprovalStatusCancelled {
+			continue
+		}
+		if err := world.gate.Authorize(t.Context(), world.action(stored), nil); !errors.Is(err, ErrApprovalCancelled) {
+			t.Errorf("the action after %s cancel: %v", test.name, err)
+		}
+		if runCount, _ := world.effect.counts(); runCount != 0 {
+			t.Errorf("%s cancel: the effect ran %d times", test.name, runCount)
+		}
+	}
+}

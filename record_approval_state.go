@@ -1087,6 +1087,9 @@ func (self *ApprovalInbox) pollOne(ctx context.Context, approvalId Id) error {
 	decisions, err := self.logDecisions(ctx, approvalId)
 	switch {
 	case err == nil:
+		if cancelled, err := self.cancelledUnread(ctx, approvalId, decisions); err != nil || cancelled {
+			return err
+		}
 		if err := self.receiveDecisions(ctx, approvalId, decisions); err != nil || self.settled(approvalId) {
 			return err
 		}
@@ -1113,7 +1116,42 @@ func (self *ApprovalInbox) pollOne(ctx context.Context, approvalId Id) error {
 	return err
 }
 
-// Notes that the log holds a cancel of a request with no decision that counts, and says so once.
+// Whether the log holds, beside decisions just read of a request none is kept of, the cancel that takes them away: this
+// sidecar's own member's, or one of the approver of one of them. Noted then with none of them kept, as with none in the log:
+// the poll after the one that keeps an approval is the first to ask for its cancel, and it would be good for a use until then.
+func (self *ApprovalInbox) cancelledUnread(ctx context.Context, approvalId Id, decisions []*StoredApprovalDecision) (bool, error) {
+	if self.decided(approvalId) || protocol.ApprovalVerdict(decisions[0].Decision.GetDecision()) != protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE {
+		return false, nil
+	}
+	cancels, err := self.logCancels(ctx, approvalId)
+	switch {
+	case errors.Is(err, ErrRecordApprovalPending), errors.Is(err, ErrRecordApprovalUndeliverable),
+		errors.Is(err, ErrRecordApprovalUnknown), errors.Is(err, ErrRecordApprovalTeamRoute):
+		return false, nil
+	case err != nil:
+		return false, err
+	}
+	states, err := self.args.states()
+	if err != nil {
+		return false, err
+	}
+	for _, storedSigned := range cancels {
+		signed := &bridge.Signed{}
+		if proto.Unmarshal(storedSigned, signed) != nil || !approvalCancelNames(signed, approvalId) {
+			continue
+		}
+		if approvalByRequesterMember(signed, self.args.SidecarId, states) || slices.ContainsFunc(decisions, func(decision *StoredApprovalDecision) bool {
+			return CheckApprovalCancel(signed, decision, states) == nil ||
+				approvalByFormerDevice(signed, bridge.SignedType_SIGNED_APPROVAL_CANCEL, recordIdOf(decision.Decision.GetApproverMemberId()), states)
+		}) {
+			self.noteLogCancelled(approvalId)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// Notes that the log holds a cancel of a request with no decision kept, and says so once.
 func (self *ApprovalInbox) noteLogCancelled(approvalId Id) {
 	changed := func() bool {
 		self.stateLock.Lock()
