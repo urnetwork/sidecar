@@ -230,11 +230,10 @@ func TestComputeTeeAnswerSettlesByItsLastCount(t *testing.T) {
 		{"a line that doesn't add up", testChutesInitFrame + testChutesPieces(100, 1, 5) +
 			"data: {\"usage\":{\"prompt_tokens\":100,\"total_tokens\":100,\"completion_tokens\":150}}\n\n" + testChutesPieceFrame(250), 100, 5},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			made := newTestTeeMade(t, func(writer http.ResponseWriter) { testChutesWrite(writer, test.answer) })
-			_, charge, err := made.invokeFor(t, t.Context(), nil)
-			made.checkCharged(t, charge, err, test.input, test.output)
-		})
+		t.Log(test.name)
+		made := newTestTeeMade(t, func(writer http.ResponseWriter) { testChutesWrite(writer, test.answer) })
+		_, charge, err := made.invokeFor(t, t.Context(), nil)
+		made.checkCharged(t, charge, err, test.input, test.output)
 	}
 }
 
@@ -246,24 +245,23 @@ func TestComputeTeeAnswerChutesBreaksOff(t *testing.T) {
 		"by its connection": func(http.ResponseWriter) { panic(http.ErrAbortHandler) },
 	} {
 		for _, charges := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s, charged %v", name, charges), func(t *testing.T) {
-				made := newTestTeeMade(t, func(writer http.ResponseWriter) {
-					testChutesWrite(writer, testChutesInitFrame+testChutesPieces(100, 1, 9))
-					// long enough for the broker to have read what is written
-					time.Sleep(time.Second)
-					end(writer)
-				})
-				made.broker.settings.ChargeBrokenOff = charges
-				got, charge, err := made.invokeFor(t, t.Context(), nil)
-				if pieces := strings.Count(got, `"e2e"`); pieces != 9 {
-					t.Errorf("the device got %d pieces", pieces)
-				}
-				if charges {
-					made.checkCharged(t, charge, err, 100, 9)
-				} else {
-					made.checkUnserved(t, charge, err)
-				}
+			t.Logf("%s, charged %v", name, charges)
+			made := newTestTeeMade(t, func(writer http.ResponseWriter) {
+				testChutesWrite(writer, testChutesInitFrame+testChutesPieces(100, 1, 9))
+				// long enough for the broker to have read what is written
+				time.Sleep(time.Second)
+				end(writer)
 			})
+			made.broker.settings.ChargeBrokenOff = charges
+			got, charge, err := made.invokeFor(t, t.Context(), nil)
+			if pieces := strings.Count(got, `"e2e"`); pieces != 9 {
+				t.Errorf("the device got %d pieces", pieces)
+			}
+			if charges {
+				made.checkCharged(t, charge, err, 100, 9)
+			} else {
+				made.checkUnserved(t, charge, err)
+			}
 		}
 	}
 }
@@ -278,14 +276,13 @@ func TestComputeTeeAnswerWithoutACountNeverGoesOn(t *testing.T) {
 		"a count after it":      testChutesPieceFrame(250) + testChutesCountFrame(100, 8),
 		"a count that is wrong": "data: {\"usage\":{\"prompt_tokens\":1,\"total_tokens\":1,\"completion_tokens\":1}}\n\n" + testChutesPieceFrame(250),
 	} {
-		t.Run(name, func(t *testing.T) {
-			made := newTestTeeMade(t, func(writer http.ResponseWriter) { testChutesWrite(writer, testChutesInitFrame+answer) })
-			got, charge, err := made.invokeFor(t, t.Context(), nil)
-			made.checkUnserved(t, charge, err)
-			if strings.Contains(got, testChutesPieceFrame(250)) || 500 < len(got) {
-				t.Fatalf("%d bytes of an answer without a count went on", len(got))
-			}
-		})
+		t.Log(name)
+		made := newTestTeeMade(t, func(writer http.ResponseWriter) { testChutesWrite(writer, testChutesInitFrame+answer) })
+		got, charge, err := made.invokeFor(t, t.Context(), nil)
+		made.checkUnserved(t, charge, err)
+		if strings.Contains(got, testChutesPieceFrame(250)) || 500 < len(got) {
+			t.Fatalf("%d bytes of an answer without a count went on", len(got))
+		}
 	}
 }
 
@@ -303,31 +300,30 @@ func TestComputeTeeAnswerEndsAtTheAdmittedLimits(t *testing.T) {
 		{"a prompt past the window", testChutesPieces(1001, 1, 50), 1000, 1, 0},
 		{"three answers at once", strings.Repeat(testChutesPieces(100, 7, 7), 5000), 100, 201, 232},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			closed := make(chan bool, 1)
-			made := newTestTeeMade(t, func(writer http.ResponseWriter) {
-				testChutesWrite(writer, testChutesInitFrame+test.answer)
-				// the answer would go on for as long as the broker reads
-				ended := false
-				for range 1000 {
-					if _, err := io.WriteString(writer, testChutesPieceFrame(4000)); err != nil {
-						ended = true
-						break
-					}
-					writer.(http.Flusher).Flush()
-					time.Sleep(10 * time.Millisecond)
+		t.Log(test.name)
+		closed := make(chan bool, 1)
+		made := newTestTeeMade(t, func(writer http.ResponseWriter) {
+			testChutesWrite(writer, testChutesInitFrame+test.answer)
+			// the answer would go on for as long as the broker reads
+			ended := false
+			for range 1000 {
+				if _, err := io.WriteString(writer, testChutesPieceFrame(4000)); err != nil {
+					ended = true
+					break
 				}
-				closed <- ended
-			})
-			got, charge, err := made.invokeFor(t, t.Context(), nil)
-			made.checkCharged(t, charge, err, test.input, min(test.output, uint64(made.terms.maxOutput)))
-			if pieces := strings.Count(got, `"e2e"`); pieces != test.pieces {
-				t.Errorf("the device got %d pieces, want %d", pieces, test.pieces)
+				writer.(http.Flusher).Flush()
+				time.Sleep(10 * time.Millisecond)
 			}
-			if !<-closed {
-				t.Error("Chutes' call was left running")
-			}
+			closed <- ended
 		})
+		got, charge, err := made.invokeFor(t, t.Context(), nil)
+		made.checkCharged(t, charge, err, test.input, min(test.output, uint64(made.terms.maxOutput)))
+		if pieces := strings.Count(got, `"e2e"`); pieces != test.pieces {
+			t.Errorf("the device got %d pieces, want %d", pieces, test.pieces)
+		}
+		if !<-closed {
+			t.Error("Chutes' call was left running")
+		}
 	}
 }
 

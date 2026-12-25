@@ -239,20 +239,19 @@ func TestMailRemoteProverPhonesProveTheirOwnMailAlone(t *testing.T) {
 		{name: "two phones", receiver: MailHostProfileAndroid, paired: MailHostProfileIos,
 			mode: MailRemoteSendReceiverOutbox, sender: MailOutsideSenderComputer},
 	} {
-		t.Run(vector.name, func(t *testing.T) {
-			pair := newMailRemoteProverTestPair(t, true, true)
-			pair.receiver.client.settings.Profile, pair.paired.client.settings.Profile = vector.receiver, vector.paired
-			remote, err := pair.paired.client.remoteFor(ctx)
-			if err != nil || remote == nil {
-				t.Fatalf("no receiver to ask: %v", err)
-			}
-			if mode, err := remote.sendMode(ctx); err != nil || mode != vector.mode {
-				t.Errorf("the route is %q: %v", mode, err)
-			}
-			if sender, err := pair.paired.client.OutsideSender(ctx); err != nil || sender != vector.sender {
-				t.Errorf("%q sends: %v", sender, err)
-			}
-		})
+		t.Log(vector.name)
+		pair := newMailRemoteProverTestPair(t, true, true)
+		pair.receiver.client.settings.Profile, pair.paired.client.settings.Profile = vector.receiver, vector.paired
+		remote, err := pair.paired.client.remoteFor(ctx)
+		if err != nil || remote == nil {
+			t.Fatalf("no receiver to ask: %v", err)
+		}
+		if mode, err := remote.sendMode(ctx); err != nil || mode != vector.mode {
+			t.Errorf("the route is %q: %v", mode, err)
+		}
+		if sender, err := pair.paired.client.OutsideSender(ctx); err != nil || sender != vector.sender {
+			t.Errorf("%q sends: %v", sender, err)
+		}
 	}
 }
 
