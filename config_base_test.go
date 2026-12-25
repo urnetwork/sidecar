@@ -1450,3 +1450,33 @@ func TestConfigReplayRetainedBytesStayPrivate(t *testing.T) {
 		}
 	}
 }
+
+// Whoever keeps the log takes no base from an admin's device while it or its person is suspended, and takes one again
+// once that is lifted. The device signs none meanwhile either, and what readers ask of a base's signer stays the same.
+func TestASuspendedAdminsDeviceSignsNoBase(t *testing.T) {
+	net := newTestConfigNet(t)
+	admin := net.admitAdmin("suspended")
+	check := func() error {
+		t.Helper()
+		state := net.log.State()
+		return net.apiAtTip().CheckBase(net.baseParts(net.makeBase(admin, state.Rows(), net.n, state.Base().GetConfigVersion(), state.threshold)))
+	}
+	if err := check(); err != nil {
+		t.Fatal(err)
+	}
+	for _, subjectId := range []Id{admin.sidecarId, admin.memberId} {
+		suspendId := aclTestSuspendId(subjectId.String())
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{Header: net.header(), Subject: subjectId.Bytes(), SuspendId: suspendId})
+		if err := check(); !errors.Is(err, ErrConfigAuthority) {
+			t.Errorf("a base while %s is suspended: %v", subjectId, err)
+		}
+		state := net.log.State()
+		if err := configCheckBaseWriter(state, admin.sidecarId); !errors.Is(err, ErrConfigHeadMismatch) || !state.IsConfigWriter(admin.sidecarId) {
+			t.Errorf("the device while %s is suspended: %v, a writer to readers %t", subjectId, err, state.IsConfigWriter(admin.sidecarId))
+		}
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_UNSUSPEND, &bridge.Unsuspend{Header: net.header(), Subject: subjectId.Bytes(), SuspendId: suspendId})
+		if err := check(); err != nil || configCheckBaseWriter(net.log.State(), admin.sidecarId) != nil {
+			t.Errorf("a base once %s is no longer suspended: %v", subjectId, err)
+		}
+	}
+}

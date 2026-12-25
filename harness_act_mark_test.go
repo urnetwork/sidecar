@@ -586,6 +586,8 @@ func TestHarnessAwayDeviceIsAskedAboutUntilItEnds(t *testing.T) {
 			// the first act after a device was revoked is what finds that out
 			world.ask("dan@example.test")
 			world.awaitSent(world.keeper, 3, asked)
+			// Dan's mail has its result by now, and Carol's may still be on the way into the record
+			world.idleAfter(world.keeper)
 			world.clock.Advance(1)
 			world.restart()
 			world.ask("eve@example.test")

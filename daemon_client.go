@@ -130,8 +130,6 @@ type DaemonRpcErrorData struct {
 const (
 	DaemonReasonDisclosureRequired = ComputeDisclosureCodeRequired
 	DaemonReasonTierOff            = "tier_off"
-	// No cloud computer of ours for a network that keeps its own log (ErrEnclaveOwnStorage).
-	DaemonReasonOwnStorage = "own_storage"
 )
 
 // What the daemon's answer to a call that failed with err tells beside its message, nil for nothing.
