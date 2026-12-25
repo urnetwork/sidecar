@@ -53,8 +53,13 @@ func newTestErasureJudgedWorld(t *testing.T) *testErasureJudgedWorld {
 // An ERASE of the key at keyIndex, signed by sidecarId now.
 func (self *testErasureJudgedWorld) erase(sidecarId sidecar.Id, keyIndex uint32) {
 	self.t.Helper()
+	self.eraseKeys(sidecarId, &sidecar.RecordSlotKey{SlotId: self.slotId, KeyIndex: keyIndex})
+}
+
+func (self *testErasureJudgedWorld) eraseKeys(sidecarId sidecar.Id, keys ...*sidecar.RecordSlotKey) {
+	self.t.Helper()
 	if _, err := self.For(sidecarId).Erase(self.t.Context(), self.repoId, &sidecar.RecordStreamErase{
-		PushId: sidecar.NewEvsPushId(), ErasureId: sidecar.NewId(), Complete: true, Keys: []*sidecar.RecordSlotKey{{SlotId: self.slotId, KeyIndex: keyIndex}},
+		PushId: sidecar.NewEvsPushId(), ErasureId: sidecar.NewId(), Complete: true, Keys: keys,
 	}); err != nil {
 		self.t.Fatal(err)
 	}
