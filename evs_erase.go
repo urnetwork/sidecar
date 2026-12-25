@@ -438,6 +438,7 @@ func (self *EvsRepo) Erasures(ctx context.Context) ([]*SidecarErasure, error) {
 	order := []Id{}
 	marks := map[Id]*evsErasureMark{}
 	fileNotes := map[Id]*evsFileEraseNote{}
+	unproven := map[Id]bool{}
 	for _, erasure := range erasures {
 		id, complete, applies := erasure.completionState()
 		if !applies {
@@ -455,6 +456,7 @@ func (self *EvsRepo) Erasures(ctx context.Context) ([]*SidecarErasure, error) {
 			// A late copy's destructive ERASE reopens an earlier completion.
 			state.State = "rewriting"
 		}
+		unproven[id] = complete && !erasure.Completion
 		last[id] = erasure.Time
 		state.ErasedAt, state.EraserSidecarId = erasure.Time, erasure.EraserSidecarId
 		mark := marks[id]
@@ -483,7 +485,8 @@ func (self *EvsRepo) Erasures(ctx context.Context) ([]*SidecarErasure, error) {
 		}
 		states = append(states, state)
 	}
-	if 0 < len(stalledNotes) && self.fileEraseSigner() == nil {
+	mayErase := self.fileEraseSigner() == nil
+	if mayErase && 0 < len(stalledNotes) {
 		if err := self.fileEraseTakeUp(ctx, stalledNotes); err != nil {
 			self.client.log.Warningf("[evs]a stalled file erasure was not taken up: %s", err)
 		}
@@ -499,7 +502,7 @@ func (self *EvsRepo) Erasures(ctx context.Context) ([]*SidecarErasure, error) {
 	if err := self.deriveHolders(ctx, states, marks); err != nil {
 		return nil, err
 	}
-	begun, err := self.client.fileEraseJournal().listed(self.repoId, self.client.args.Identity().SidecarId, states)
+	begun, err := self.client.fileEraseJournal().listed(self.repoId, self.client.args.Identity().SidecarId, states, mayErase, unproven)
 	if err != nil {
 		return nil, err
 	}

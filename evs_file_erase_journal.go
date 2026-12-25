@@ -29,7 +29,8 @@
 //	         with no ERASE for ErasureStallAfter: nobody need erase the file at the path since, which its own words would
 //	         have them do, and nobody can where a later erasure of the path is complete (fileEraseTakeUp)
 //	listed   Erasures shows a record evs lists no erasure for yet as waiting with its next try, and as stalled once
-//	         held or on a client that runs no tries (ResumeFileErasures' callers)
+//	         held or on a client that runs no tries (ResumeFileErasures' callers). One evs calls stalled for its age, or
+//	         done by an ERASE whose slots this device does not know rewritten, waits too while this device carries it on
 //
 // A client with no store keeps none, and the same path erased again finishes the erasure as before. Paths are in the
 // sealed record alone, never in a log (I-13). On every leg but ios_extension. Safe for concurrent use.
@@ -362,8 +363,9 @@ func evsFileEraseHeld(err error) bool {
 }
 
 // This device's erasures of repoId that evs may not list yet, each waiting or stalled: see the file header's listed row.
-// Those in listed are given their next try there and left out.
-func (self *evsFileEraseJournal) listed(repoId Id, eraserId Id, listed []*SidecarErasure) ([]*SidecarErasure, error) {
+// Those in listed are given their next try there and left out. mayErase says that this device may erase in the repo now,
+// and unproven names those done by an ERASE of keys, not by a completion.
+func (self *evsFileEraseJournal) listed(repoId Id, eraserId Id, listed []*SidecarErasure, mayErase bool, unproven map[Id]bool) ([]*SidecarErasure, error) {
 	records, err := self.records()
 	if err != nil {
 		return nil, err
@@ -379,12 +381,15 @@ func (self *evsFileEraseJournal) listed(repoId Id, eraserId Id, listed []*Sideca
 			continue
 		}
 		erasure := byId[record.erasureId()]
+		goesOn := mayErase && running && !record.held
 		switch {
 		case erasure == nil:
 			erasure = &SidecarErasure{ErasureId: record.erasureId(), Path: record.path, EraserSidecarId: eraserId, State: SidecarErasureWaiting}
 			begun = append(begun, erasure)
-		case erasure.State == SidecarErasureDone:
+		case erasure.State == SidecarErasureDone && !(goesOn && unproven[erasure.ErasureId]):
 			continue
+		case erasure.State != SidecarErasureRewriting && goesOn:
+			erasure.State = SidecarErasureWaiting
 		}
 		if record.held || !running {
 			erasure.State = SidecarErasureStalled

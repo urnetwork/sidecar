@@ -85,7 +85,7 @@ func TestEvsFileEraseIsCarriedOnByTheLoopAndHeldWithoutRights(t *testing.T) {
 	}
 	// while it runs, what is left to it says when it goes on
 	cut("later.txt")
-	erasures, err := client.fileEraseJournal().listed(writer.world.repoId, writer.world.signer.sidecarId, nil)
+	erasures, err := client.fileEraseJournal().listed(writer.world.repoId, writer.world.signer.sidecarId, nil, true, nil)
 	if err != nil || len(erasures) != 2 {
 		t.Fatalf("the erasures not finished %v: %v", erasures, err)
 	}
@@ -163,6 +163,52 @@ func TestEvsFileEraseHeldEndsOnceItsVersionsAreDropped(t *testing.T) {
 	}
 	if dropped := capture.drops(t); len(dropped) != 1 {
 		t.Fatalf("%d drops", len(dropped))
+	}
+}
+
+// An erasure this device carries on waits, whatever its age: the words for a stalled one have the person erase the file
+// at the path. One done by an ERASE of keys is this device's to confirm first, and by a completion it is done.
+func TestEvsFileEraseListsWhatItCarriesOnAsWaiting(t *testing.T) {
+	writer, _, _ := newEvsTestFileEraser(t)
+	client := writer.test.client
+	journal := client.fileEraseJournal()
+	journal.run(1)
+	defer journal.run(-1)
+	repoId := writer.world.repoId
+	next := client.clock.Now().Add(time.Hour)
+	for _, c := range []struct {
+		state    string
+		mayErase bool
+		unproven bool
+		held     bool
+		want     string
+		wantNext bool
+	}{
+		{state: SidecarErasureRewriting, mayErase: true, want: SidecarErasureRewriting, wantNext: true},
+		{state: SidecarErasureStalled, mayErase: true, want: SidecarErasureWaiting, wantNext: true},
+		{state: SidecarErasureStalled, want: SidecarErasureStalled, wantNext: true},
+		{state: SidecarErasureStalled, mayErase: true, held: true, want: SidecarErasureStalled},
+		{state: SidecarErasureDone, mayErase: true, want: SidecarErasureDone},
+		{state: SidecarErasureDone, mayErase: true, unproven: true, want: SidecarErasureWaiting, wantNext: true},
+		{state: SidecarErasureDone, unproven: true, want: SidecarErasureDone},
+		{state: SidecarErasureDone, mayErase: true, unproven: true, held: true, want: SidecarErasureDone},
+	} {
+		record := &evsFileEraseRecord{
+			recordId: NewId(), repoId: repoId, refId: writer.world.refId, refName: EvsMainRefName, path: "secret.txt", version: 1,
+			route: EvsFileEraseKeys, begunAt: client.clock.Now(), nextTry: next, setAt: client.clock.Now(), held: c.held,
+		}
+		if err := journal.write(record); err != nil {
+			t.Fatal(err)
+		}
+		erasure := &SidecarErasure{ErasureId: record.erasureId(), State: c.state}
+		begun, err := journal.listed(repoId, writer.world.signer.sidecarId, []*SidecarErasure{erasure}, c.mayErase, map[Id]bool{erasure.ErasureId: c.unproven})
+		if err != nil || len(begun) != 0 {
+			t.Fatalf("Case %+v: %d more listed, %v", c, len(begun), err)
+		}
+		if erasure.State != c.want || erasure.NextTry.Equal(next) != c.wantNext {
+			t.Errorf("Case %+v: listed %s, next try %s", c, erasure.State, erasure.NextTry)
+		}
+		journal.forget(record)
 	}
 }
 
