@@ -161,6 +161,7 @@ roots:
   RepoDelete: "api's verifier reads every statement before it sequences one (§7.9, §8.8)"
   RepoRestore: "api's verifier reads every statement before it sequences one (§7.9, §8.8)"
   RepoVersioning: "api's verifier reads every statement before it sequences one (§7.9, §8.8)"
+  ApprovalDelivery: "api's verifier reads every statement before it sequences one (§7.9, §8.8)"
   RepoPrefixRules: "api's verifier reads every statement before it sequences one (§7.9, §8.8)"
   AuditOptIn: "api's verifier reads every statement before it sequences one (§7.9, §8.8)"
   AuditOptOut: "api's verifier reads every statement before it sequences one (§7.9, §8.8)"
@@ -187,6 +188,7 @@ seals:
   RecoveryRebind.sealed_body: RecoveryBindBody
   IndexerSet.sealed_services: IndexerServices
   RepoVersioning.sealed_rules: VersioningRules
+  ApprovalDelivery.sealed: ApprovalDecision
   RepoPrefixRules.sealed_rules: PrefixRuleSet
   EvsPushPart.sealed_metadata: EvsSealedMetadata
   EvsEntryVersion.sealed_fields: EvsSealedFields
@@ -698,6 +700,8 @@ fields:
   RepoVersioning.repo_id: api-7
   RepoVersioning.lock: api-7
   RepoVersioning.sealed_rules: api-7
+  ApprovalDelivery.header: api-7
+  ApprovalDelivery.requester_sidecar_id: api-7
   RepoPrefixRules.header: api-7
   RepoPrefixRules.repo_id: api-7
   AuditOptIn.header: api-7
