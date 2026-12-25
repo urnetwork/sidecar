@@ -65,8 +65,8 @@ func (self *LocalEvs) registerJobs(ctx context.Context, host *sidecar.ServiceHos
 		EvsSettings: self.settings, Format2: self.format2, Newest: self.PurgeNewest(),
 		Usage: self.usage.batcher, Drops: self.drops, Log: deps.Log,
 	}
-	nightly := &NightlyPassDeps{EvsSettings: self.settings, Holds: self.holds, SegmentClusterBusy: segmentBusy, Log: deps.Log}
-	closeNight := &NightlyCloseDeps{Counts: localEvsNightlyCounts{}, Log: deps.Log}
+	// the store's cap recounts its files (storage_cap.go), so no night has a count to close
+	nightly := &NightlyPassDeps{EvsSettings: self.settings, Holds: self.holds, SegmentClusterBusy: segmentBusy, NoStoredCounts: true, Log: deps.Log}
 	collector := &MarkerCollectorDeps{EvsSettings: self.settings, Log: deps.Log}
 	copyEpoch := &EvsEpochCopyDeps{Settings: self.settings, Log: deps.Log}
 	shred := &EvsShredDeps{ShredGroup: deps.ShredGroup, Deletions: authState, Settings: self.settings, Log: deps.Log}
@@ -83,10 +83,6 @@ func (self *LocalEvs) registerJobs(ctx context.Context, host *sidecar.ServiceHos
 		}},
 		{name: EvsNightlyTaskName, first: EvsNightlyStartTaskRequest(now), run: func(ctx context.Context, args []byte) error {
 			_, err := RunNightlyPass(ctx, host, nightly, args)
-			return err
-		}},
-		{name: EvsNightlyCloseTaskName, run: func(ctx context.Context, args []byte) error {
-			_, err := RunNightlyClose(ctx, host, closeNight, args)
 			return err
 		}},
 		{name: EvsCollectTaskName, run: func(ctx context.Context, args []byte) error {
@@ -261,17 +257,6 @@ func (self *LocalEvs) recoverEpochCopies(ctx context.Context, host *sidecar.Serv
 		return host.Tasks.Schedule(ctx, localEpochRecoveryRequest(objects[len(objects)-1].Key, now))
 	}
 	return nil
-}
-
-// Local bytes are read from the store itself. The nightly close consumes its sums without a billing write.
-type localEvsNightlyCounts struct{}
-
-func (self localEvsNightlyCounts) SetStoredByteCount(ctx context.Context, networkId sidecar.Id, storedByteCount int64) error {
-	return nil
-}
-
-func (self localEvsNightlyCounts) NetworkIdsWithStoredByteCount(ctx context.Context, after *sidecar.Id, limit int) ([]sidecar.Id, error) {
-	return nil, nil
 }
 
 // Builds one drop worker for this store, including its daily scan and each repo's preview and deletion work.

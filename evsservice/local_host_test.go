@@ -116,7 +116,7 @@ func TestLocalEnginesShareOneStoreAndRunMaintenance(t *testing.T) {
 	}
 	defer gkm.Close()
 	want := []string{
-		EvsEvacuateTaskName, EvsNightlyTaskName, EvsNightlyCloseTaskName, EvsCollectTaskName, localEvsLeaseSweepTaskName,
+		EvsEvacuateTaskName, EvsNightlyTaskName, EvsCollectTaskName, localEvsLeaseSweepTaskName,
 		EvsEpochCopyTaskName, localEpochRecoveryTaskName, EvsShredTaskName, EvsReconcileTaskName, EvsErasureFinishTaskName,
 		EvsDropTaskName, EvsSweepTaskName,
 		gkmservice.GkmReconcilerSweepTaskName,
@@ -191,6 +191,80 @@ func TestLocalEvsWritesToTheHostsLog(t *testing.T) {
 	evs.log.Errorf("[evs] a fault")
 	if !slices.Equal(lines, []string{"[evs] a fault"}) {
 		t.Fatalf("the host's log holds %q", lines)
+	}
+}
+
+// The errors a held store's engines log, some of them on goroutines of their own.
+type localEvsErrorLog struct {
+	sidecar.Logger
+	stateLock sync.Mutex
+	lines     []string
+}
+
+func (self *localEvsErrorLog) Errorf(format string, args ...any) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.lines = append(self.lines, fmt.Sprintf(format, args...))
+}
+
+// The nightly alarms logged so far.
+func (self *localEvsErrorLog) nightlyAlarms() []string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	alarms := []string{}
+	for _, line := range self.lines {
+		if strings.Contains(line, "alarm nightly_") {
+			alarms = append(alarms, line)
+		}
+	}
+	return alarms
+}
+
+// A device sleeps minutes after its store's night began, past the 48 h that a night's sums live. A held store keeps no
+// network's count, its cap counting its own files, so it wakes to no alarm for one, holds no sums, and runs its next
+// night (HOME-11).
+func TestLocalEvsWakesFromALongSleepWithNoCountToLose(t *testing.T) {
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	fake := sidecartest.NewFakeHost(t.Context(), clock, sidecartest.NewFaultQueue(), nil, nil)
+	sidecartest.RegisterEvsTwins(fake.Redis)
+	host := fake.ServiceHost()
+	errorLog := &localEvsErrorLog{Logger: sidecar.NewNoopLogger()}
+	host.Log = errorLog
+	var err error
+	host.Budget, err = NewLocalWriteOrder(clock, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs, err := NewLocalEvs(t.Context(), host, nil, localTestEvsDeps(host))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer evs.Close()
+
+	// the start, and a run for each shard of each metadata cluster
+	settings := DefaultNightlyPassSettings()
+	nightRunCount := 1 + len(host.Blobs.MetadataClusterIds())*len(settings.Shards())
+	for night, asleep := range []time.Duration{0, settings.NightlySumsTtl + time.Hour} {
+		clock.Advance(asleep)
+		if _, err := fake.Tasks.RunDue(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if count := fake.Tasks.RunCount(EvsNightlyTaskName); count != (night+1)*nightRunCount {
+			t.Errorf("night %d: %d runs of the nightly pass, not %d", night, count, (night+1)*nightRunCount)
+		}
+		if alarms := errorLog.nightlyAlarms(); len(alarms) != 0 {
+			t.Errorf("night %d: the device's log holds %q", night, alarms)
+		}
+		for key := range fake.Redis.Dump() {
+			if strings.HasPrefix(key, "{evsn_") {
+				t.Errorf("night %d: the store holds a night's sums at %s", night, key)
+			}
+		}
+	}
+	for _, request := range fake.Tasks.AllRequests() {
+		if request.Name == EvsNightlyCloseTaskName {
+			t.Errorf("a held store asked for %s", request.OnceKey)
+		}
 	}
 }
 
