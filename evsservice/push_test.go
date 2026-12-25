@@ -13,6 +13,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -596,19 +598,22 @@ func TestPushBehindTheHeadReadsOnlyWhatLiesPastItsBase(t *testing.T) {
 	fixture.create(forged, "forged")
 	forged.BaseChain[0] ^= 1
 	// each on an evs with nothing cached, both signed on version 40
-	reads := func(plan *sidecar.EvsPushPlan) (*httptest.ResponseRecorder, int) {
+	reads := func(plan *sidecar.EvsPushPlan) (*httptest.ResponseRecorder, []string) {
 		engine := fixture.otherEngine()
 		body := fixture.body(plan)
-		before := fixture.host.Blobs.RequestCount("meta-1", sidecartest.FaultOpGet)
+		requests := fixture.host.Blobs.WatchRequests("meta-1")
 		recorder := fixture.postOn(engine, token, body)
-		return recorder, fixture.host.Blobs.RequestCount("meta-1", sidecartest.FaultOpGet) - before
+		return recorder, slices.DeleteFunc(requests(), func(request string) bool {
+			return !strings.HasPrefix(request, sidecartest.FaultOpGet+" ")
+		})
 	}
 	recorder, straight := reads(onHead)
 	fixture.requireCommitted(recorder, 41)
 	recorder, merged := reads(behind)
 	fixture.requireCommitted(recorder, 42)
-	if straight+1 < merged {
-		t.Errorf("a push behind the head took %d reads, one on it %d", merged, straight)
+	if len(straight)+1 < len(merged) {
+		t.Errorf("a push behind the head took %d reads, one on it %d:\n%s\non it:\n%s", len(merged), len(straight),
+			strings.Join(merged, "\n"), strings.Join(straight, "\n"))
 	}
 	recorder, _ = reads(forged)
 	requireRefusal(t, recorder, http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
