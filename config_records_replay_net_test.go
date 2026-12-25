@@ -103,9 +103,12 @@ func (self *testConfigNet) noteRowsByHand(entry *bridge.AuthEntry) {
 		return
 	}
 	rows, aclRows := &bridge.ProjectionRows{}, &protocol.AclRows{}
-	folded := self.statesAt[header.GetFoldedThrough()]
-	if errors.Join(proto.Unmarshal(rowsBytes, rows), proto.Unmarshal(rows.GetAcl(), aclRows)) != nil || folded == nil ||
-		configCompareAclPart(aclRows, configFoldedAclRows(held.AclStatements, 0, folded.timeMs), folded.genesis) != nil {
+	timeMs := int64(0)
+	if folded := self.statesAt[header.GetFoldedThrough()]; folded != nil {
+		timeMs = folded.timeMs
+	}
+	if proto.Unmarshal(rowsBytes, rows) != nil || proto.Unmarshal(rows.GetAcl(), aclRows) != nil ||
+		configCompareAclPart(aclRows, configFoldedAclRows(held.AclStatements, 0, timeMs), self.log.State().genesis) != nil {
 		self.rowsByHand = true
 	}
 }
