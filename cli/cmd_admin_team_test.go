@@ -90,6 +90,21 @@ func TestAdminTeamShowsThePlan(t *testing.T) {
 			says:    []string{"This network is no team.", "coming soon"},
 			never:   []string{"$", "ur admin team buy"},
 		},
+		"storage on the person's own devices": {
+			billing: `{"team":false,"subscriptions":[],"not_for_sale":"own_storage"}`,
+			says:    []string{"kept on your own devices", "isn't possible yet"},
+			never:   []string{"coming soon", "$", "ur admin team", "ur storage migrate"},
+		},
+		"the same, and it can move": {
+			billing: `{"team":false,"subscriptions":[],"not_for_sale":"own_storage","move":true,"offer":` + testAdminTeamOffer + `,"pro":[{"market":"stripe"}]}`,
+			says:    []string{"$30.00 a month", "Your UR Pro ends.", "ur storage migrate. You pay nothing before your settings have arrived."},
+			never:   []string{"coming soon", "ur admin team", "isn't possible yet"},
+		},
+		"the same with no price": {
+			billing: `{"team":true,"subscriptions":[],"not_for_sale":"own_storage","move":true}`,
+			says:    []string{"ur storage migrate. You pay nothing before your settings have arrived."},
+			never:   []string{"coming soon", "ur admin team"},
+		},
 	} {
 		runs := installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string { return test.billing })
 		code, stdout, stderr := runTestUrAdminTeam(t, nil)
@@ -150,6 +165,10 @@ func TestAdminTeamBuy(t *testing.T) {
 		"too few seats": {
 			args: []string{"--seats=2"}, answer: `{"error":{"code":"seats_too_few","message":"synthetic","min_seats":4}}`, body: `{"term":"month","seats":2}`, code: urExitFailed,
 			says: []string{"fewest seats you need: 4"},
+		},
+		"storage on the person's own devices": {
+			answer: `{"error":{"code":"own_storage","message":"synthetic"}}`, body: `{"term":"month"}`, code: urExitFailed,
+			says: []string{"kept on your own devices", "Nothing was charged.", "ur storage migrate"}, never: []string{"synthetic", page},
 		},
 		"a refusal without words of ours": {
 			answer: `{"error":{"code":"already_subscribed","message":"The team has a plan already."}}`, body: `{"term":"month"}`, code: urExitFailed,

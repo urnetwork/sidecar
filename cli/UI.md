@@ -279,6 +279,17 @@ ur storage restore --start-new    starts new storage instead
 - Only empty storage takes an export. This computer may read and write 72 hours after the restore. Once it is let in, the
   words, entered again, end every other device's access.
 
+## ur storage migrate, to URnetwork for a Team (owner decision 1322)
+
+- Where no other migration waits, `ur storage migrate` says what a Team needs and what the move takes, and asks. Until the
+  yes nothing is sent. Where this device can't move the storage it names the device that can, or what stands in the way.
+- The settings and the list of devices move first and cost nothing. Then the command ends: the files stay on this computer
+  until the Team is paid, in the app or on ur.io, and follow by themselves while `ur` runs.
+- `ur storage migrate` and `ur storage status` say how far it is and what it waits for: the payment, credit, room, a
+  connection, our servers, or the device that does the moving, with when it was last heard from.
+- On another device, once the one that moves counts as lost, `ur storage migrate` says what would be gone without it and
+  asks whether to go on (owner decision 1292). A no leaves everything as it is.
+
 ## ur keychain recover and start-over (§5.9)
 
 ```text

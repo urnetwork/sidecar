@@ -35,6 +35,9 @@ import (
 // Where a person makes a Team, updates its payment method and sees its plan, signed in.
 const urAdminTeamPageUrl = "https://ur.io/app/account/team"
 
+// Why the server sells no plan: the network's log and files are on its own devices.
+const urAdminTeamOwnStorage = "own_storage"
+
 const (
 	urAdminTeamMonth = "month"
 	urAdminTeamYear  = "year"
@@ -94,6 +97,10 @@ type urAdminTeamBilling struct {
 	PaymentDue bool              `json:"payment_due"`
 	Offer      *urAdminTeamOffer `json:"offer"`
 	Pro        []*urAdminTeamPro `json:"pro"`
+	// why nothing is for sale to this network, "" for no reason of its own
+	NotForSale string `json:"not_for_sale"`
+	// its storage can move to URnetwork, which takes that reason away
+	Move bool `json:"move"`
 }
 
 // What a change of the seats costs, as POST /network/team-seats takes it back.
@@ -137,11 +144,23 @@ func printUrAdminTeamBilling(out io.Writer, billing *urAdminTeamBilling) {
 		} else {
 			fmt.Fprintln(out, "This network is no team.")
 		}
-		if !printUrAdminTeamOffer(out, billing.Offer, "") {
+		ownStorage := billing.NotForSale == urAdminTeamOwnStorage
+		if ownStorage && !billing.Move {
+			fmt.Fprintln(out, "This network's settings and files are kept on your own devices. A plan needs them with URnetwork, and moving them isn't possible yet.")
+			return
+		}
+		offered := printUrAdminTeamOffer(out, billing.Offer, "")
+		if offered {
+			printUrAdminTeamPros(out, billing.Pro)
+		}
+		if ownStorage {
+			fmt.Fprintln(out, "Your storage moves to URnetwork first: ur storage migrate. You pay nothing before your settings have arrived.")
+			return
+		}
+		if !offered {
 			fmt.Fprintln(out, "The Team plan: coming soon.")
 			return
 		}
-		printUrAdminTeamPros(out, billing.Pro)
 		if billing.Team {
 			fmt.Fprintln(out, "To buy it: ur admin team buy")
 		} else {
@@ -364,6 +383,8 @@ func urAdminTeamError(err error) error {
 	if errors.As(err, &refusal) {
 		text := ""
 		switch refusal.code {
+		case urAdminTeamOwnStorage:
+			text = "this network's settings and files are kept on your own devices, and a plan needs them with URnetwork. Nothing was charged. Whether they can move there: ur storage migrate"
 		case "not_team":
 			text = "this network is no team. Make it one first: ur admin team create"
 		case "checkout_required":

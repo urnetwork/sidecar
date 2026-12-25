@@ -30,6 +30,8 @@ type testUrMigrations struct {
 	exports   []*sidecar.DaemonStorageExportReply
 	imported  *sidecar.DaemonStorageImportReply
 	status    *sidecar.DaemonStorageReply
+	// what looking for a move to URnetwork answers; with none the daemon is from before that move
+	team *sidecar.DaemonStorageLookForTeamReply
 	// runs after each act is answered, under the lock
 	afterAct func(call *testUrStorageCall)
 }
@@ -67,7 +69,11 @@ func (self *testUrMigrations) methods() []*sidecar.DaemonMethod {
 		}
 		return reply
 	}
-	return []*sidecar.DaemonMethod{
+	team := []*sidecar.DaemonMethod{}
+	if self.team != nil {
+		team = append(team, method(sidecar.DaemonMethodStorageLookForTeam, false, func(*testUrStorageCall) any { return self.team }))
+	}
+	return append(team,
 		method(sidecar.DaemonMethodStorageMigrations, false, func(*testUrStorageCall) any {
 			return &sidecar.DaemonStorageMigrationsReply{Migrations: testUrNext(&self.lists)}
 		}),
@@ -76,11 +82,12 @@ func (self *testUrMigrations) methods() []*sidecar.DaemonMethod {
 		method(sidecar.DaemonMethodStorageMigrate, true, act),
 		method(sidecar.DaemonMethodStoragePause, true, act),
 		method(sidecar.DaemonMethodStorageResume, true, act),
+		method(sidecar.DaemonMethodStorageGoOnWithout, true, act),
 		method(sidecar.DaemonMethodStorageStatus, false, func(*testUrStorageCall) any { return self.status }),
 		method(sidecar.DaemonMethodEvents, false, func(*testUrStorageCall) any {
 			return &sidecar.DaemonEventsReply{Events: []*sidecar.DaemonEvent{}, Cursor: "ring:1"}
 		}),
-	}
+	)
 }
 
 // The calls taken so far, in order.
@@ -95,7 +102,8 @@ func (self *testUrMigrations) actsTaken() []*testUrStorageCall {
 	acts := []*testUrStorageCall{}
 	for _, call := range self.taken() {
 		switch call.method {
-		case sidecar.DaemonMethodStorageMigrate, sidecar.DaemonMethodStoragePause, sidecar.DaemonMethodStorageResume, sidecar.DaemonMethodStorageImport:
+		case sidecar.DaemonMethodStorageMigrate, sidecar.DaemonMethodStoragePause, sidecar.DaemonMethodStorageResume, sidecar.DaemonMethodStorageImport,
+			sidecar.DaemonMethodStorageGoOnWithout:
 			acts = append(acts, call)
 		}
 	}
