@@ -8585,7 +8585,8 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 
 1346. **Which network’s run does a call to the daemon mark where a computer has two networks?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
-    - Answer: The run of the network it works for, in every method of the daemon that marks a run, as `files.find` does. It is in the first release. Being built (2026-12-25).
+    - Answer: The run of the network it works for, in every method of the daemon that marks a run, as `files.find` does. It is in the first release.
+    - As built it does more: every run above the caller is marked, in whichever of the computer’s networks it is, since an agent that reads another network’s files is an agent there too. Its tests haven’t run yet (2026-12-25).
 
 1347. **How does a second device’s storage come into the Team?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.

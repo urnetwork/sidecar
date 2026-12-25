@@ -4156,7 +4156,7 @@ INDEX += [
     (1343, 'Who may stop an Owner’s recovery by the recovery code?', 'Only another Owner, or a device of the person whose code it is; Admins are told, without the act. The owner: “Only Owners or own device”.'),
     (1344, 'What does a page say when the program behind the app is too old for an act?', 'That it needs a newer version, not “Coming soon”, in every app. Taken by the lead.'),
     (1345, 'How long does an iPhone go on sending a mail after the person has left the app?', 'As long as iOS allows, at most 170 seconds, for a mail already sent; everything else stays paused. Taken by the lead.'),
-    (1346, 'Which network’s run does a call to the daemon mark where a computer has two networks?', 'The run of the network the call works for, in every such method. Taken by the lead; being built.'),
+    (1346, 'Which network’s run does a call to the daemon mark where a computer has two networks?', 'The run of the network the call works for, in every such method, and as built every run above the caller in any of them. Taken by the lead; its tests not run yet.'),
     (1347, 'How does a second device’s storage come into the Team?', 'The Team’s settings count, same names both stay, and agents only it had let in are connected again. Taken by the lead; no code yet.'),
     (1348, 'Does the page “Move storage” send anything before the person’s tap?', 'No: the device checks its log itself, and our server only after the tap. Taken by the lead.'),
     (1349, 'Are ur.io’s programs built without function names?', 'Yes, if measuring shows that it brings them under their limit. Taken by the lead.'),
