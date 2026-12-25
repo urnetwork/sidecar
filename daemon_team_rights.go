@@ -33,7 +33,7 @@ type DaemonTeamRightsParams struct {
 	MemberIds []Id     `json:"member_ids"`
 	// By member id, the address that was shown for each person who gains something, empty for one the server's member list
 	// gives none.
-	Addresses map[Id]string `json:"addresses,omitempty"`
+	Addresses TeamShownAddresses `json:"addresses,omitempty"`
 	// The change's alone: the plan the person confirmed.
 	Digest string `json:"digest,omitempty"`
 }
