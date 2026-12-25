@@ -76,10 +76,10 @@ func evsQueueWaitsFor(record *evsQueueRecord, genesis [sha256.Size]byte) bool {
 	return record.State == EvsQueueWaiting && record.Kept == nil && record.Source != nil && record.Source.GenesisSha256 == genesis
 }
 
-// Whether record is a change that goes onto the island: a file change of main or a git push of a branch, made for the
-// store with genesis.
+// Whether record is a change that goes onto the island: a file change of main that no newer one there passed, or a git
+// push of a branch, made for the store with genesis.
 func evsQueueGoesAlong(record *evsQueueRecord, genesis [sha256.Size]byte) bool {
-	if !evsQueueWaitsFor(record, genesis) {
+	if !evsQueueWaitsFor(record, genesis) || record.Passed {
 		return false
 	}
 	switch record.Kind {

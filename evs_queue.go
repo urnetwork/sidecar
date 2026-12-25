@@ -205,6 +205,9 @@ type evsQueueRecord struct {
 	// (evs_imported_aside.go)
 	Kept   *evsQueueAside `json:"kept,omitempty"`
 	MadeMs int64          `json:"made_ms"`
+	// made for a store that left this device, whose path the person has changed on this device's own island since: it goes
+	// there no more (evs_queue_leave.go)
+	Passed bool `json:"passed,omitempty"`
 	// written before its content and cleared after it (the file header's record row)
 	Filling bool `json:"filling,omitempty"`
 	// a join's writes, named before their content is kept and cleared as they are applied, and the contents the join

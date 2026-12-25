@@ -11,9 +11,11 @@
 //	         still holds the old one: one id for both would have this device's pins and keys of the one refuse the
 //	         other. It takes the name, so should the two devices' storage come together they meet as two repos of one
 //	         name, which the person merges or keeps both of
-//	apply    each change in the order made, as a write of its own held to no version, for the island has none; a
-//	         removal of what the island never held is done. The change then ends committed. A stop between the two
-//	         writes the same bytes once more, a version and nothing else
+//	apply    each change in the order made, as a write of its own; a removal of what the island does not hold is done. The
+//	         change then ends committed. A stop between the two writes the same bytes once more, a version and nothing else
+//	person   what the person writes or deletes on the island while older changes still come is newer than each of them: a
+//	         write is held to the version the queue itself wrote last, none for a path it has not written, and one that
+//	         finds another stays, while a removal has nothing left to do
 //	refused  a repo that cannot be made or written yet keeps none of the others back. One the person deletes on the island
 //	         while its changes still come is not made again: what had not come stays
 //	git      before a repo's files: each branch with a push waiting comes whole, with its history, out of the bare
@@ -32,6 +34,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha256"
@@ -235,7 +238,7 @@ func (self *evsQueue) takeLeft(ctx context.Context, genesis [sha256.Size]byte, g
 	waits := (*evsQueueLeftWait)(nil)
 	for _, repo := range slices.Clone(left.Repos) {
 		if !gone(repo.IslandRepoId) {
-			if err := self.takeLeftRepo(ctx, store, left, repo, place); err != nil {
+			if err := self.takeLeftRepo(ctx, store, genesis, left, repo, place); err != nil {
 				if ctx.Err() != nil {
 					return false, err
 				}
@@ -271,8 +274,8 @@ func (self *evsQueue) leftFetched() {
 	}
 }
 
-// Makes repo on the island, where it is not made yet, and brings its changes over, git's first.
-func (self *evsQueue) takeLeftRepo(ctx context.Context, store SidecarStore, left *evsQueueLeft, repo *evsQueueLeftRepo, place func(ctx context.Context, repo *evsQueueLeftRepo) error) error {
+// Makes repo on the island, the store with genesis, where it is not made yet, and brings its changes over, git's first.
+func (self *evsQueue) takeLeftRepo(ctx context.Context, store SidecarStore, genesis [sha256.Size]byte, left *evsQueueLeft, repo *evsQueueLeftRepo, place func(ctx context.Context, repo *evsQueueLeftRepo) error) error {
 	if !repo.Made {
 		if err := place(ctx, repo); err != nil {
 			return err
@@ -300,7 +303,7 @@ func (self *evsQueue) takeLeftRepo(ctx context.Context, store SidecarStore, left
 		if err != nil || record == nil {
 			return err
 		}
-		if err := self.applyLeft(ctx, self.client.Repo(repo.IslandRepoId), record); err != nil {
+		if err := self.applyLeft(ctx, store, genesis, self.client.Repo(repo.IslandRepoId), record); err != nil {
 			return err
 		}
 	}
@@ -406,8 +409,91 @@ func (self *evsQueue) leftBehind(genesis [sha256.Size]byte, island bool) ([]*evs
 	return records, names, err
 }
 
-// Writes one change to repo, the island's, and ends it (the file header's apply row).
-func (self *evsQueue) applyLeft(ctx context.Context, repo *EvsRepo, record *evsQueueRecord) error {
+// Where the queue notes which version of path it wrote last in repoId, a repo of the island with genesis.
+func (self *evsQueue) islandPathName(genesis [sha256.Size]byte, repoId Id, path string) string {
+	return self.pathName(&evsCacheStoreRef{GenesisSha256: genesis}, repoId, EvsMainRefName, path)
+}
+
+// Holds write to the version of its path that the queue wrote last on the island, 0 for one it has not written there.
+func (self *evsQueue) holdToIsland(store SidecarStore, name string, write *EvsPathWrite) error {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	note, err := self.pathNote(store, name)
+	if err != nil {
+		return err
+	}
+	switch {
+	case note.Written == nil:
+		never := uint64(0)
+		write.IfBaseVersion = &never
+	case note.WrittenRemoved:
+		write.IfBaseVersion = note.Written
+	default:
+		// a removal keeps the version it removed, so only this tells the person's of what the queue wrote
+		write.IfVersion = note.Written
+	}
+	return nil
+}
+
+// Notes version, which the queue wrote or removed on the island.
+func (self *evsQueue) noteIsland(store SidecarStore, name string, version uint64, removed bool) error {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	return self.writePathNote(store, name, &evsQueuePathNote{Written: &version, WrittenRemoved: removed})
+}
+
+// Notes the versions that stand in repo, the island's, of the paths record writes, where each holds what record writes
+// there: a stop kept the queue from noting its own push. False where another write or a removal went past it.
+func (self *evsQueue) standsOnIsland(ctx context.Context, store SidecarStore, genesis [sha256.Size]byte, repo *EvsRepo, record *evsQueueRecord) (bool, error) {
+	versions := map[string]uint64{}
+	for _, write := range record.Writes {
+		if write.Remove {
+			continue
+		}
+		content := sha256.New()
+		info, err := repo.ReadHead(ctx, &EvsReadArgs{Path: write.Path}, content)
+		if errors.Is(err, ErrEvsPathAbsent) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if !bytes.Equal(content.Sum(nil), write.Content.Sha256) {
+			return false, nil
+		}
+		versions[write.Path] = info.Version
+	}
+	for path, version := range versions {
+		if err := self.noteIsland(store, self.islandPathName(genesis, repo.repoId, path), version, false); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+// Has record stay: the person's own change on the island is newer (the file header's person row).
+func (self *evsQueue) passLeft(store SidecarStore, record *evsQueueRecord) error {
+	err := func() error {
+		self.lock.Lock()
+		defer self.lock.Unlock()
+		record.Passed = true
+		if err := self.writeRecord(store, record); err != nil {
+			self.loaded = false
+			return err
+		}
+		self.goesNoMoreWithLock(record.QueueId)
+		return nil
+	}()
+	if err == nil {
+		self.client.log.Infof("[evs]a change made for the store that left this device stays with it: its path was changed here since")
+		self.changed()
+	}
+	return err
+}
+
+// Writes one change to repo, a repo of the island with genesis, and ends it, or has it stay (the file header's apply and
+// person rows).
+func (self *evsQueue) applyLeft(ctx context.Context, store SidecarStore, genesis [sha256.Size]byte, repo *EvsRepo, record *evsQueueRecord) error {
 	if err := self.killed("left.apply"); err != nil {
 		return err
 	}
@@ -442,9 +528,25 @@ func (self *evsQueue) applyLeft(ctx context.Context, repo *EvsRepo, record *evsQ
 	}
 	// who wrote it stands in the store left: an agent is no member of the island, and what it wrote stays tainted
 	push := func(writes []*EvsPathWrite) error {
+		names := []string{}
+		for _, write := range writes {
+			name := self.islandPathName(genesis, repo.repoId, write.Path)
+			if err := self.holdToIsland(store, name, write); err != nil {
+				return err
+			}
+			names = append(names, name)
+		}
 		result, err := repo.writePaths(ctx, &EvsWritePathsArgs{Writes: writes, Tainted: record.Tainted, LimitedUse: record.LimitedUse, budget: budget}, nil)
 		if err != nil {
 			return err
+		}
+		if err := self.killed("left.pushed"); err != nil {
+			return err
+		}
+		for i, version := range result.PathVersions {
+			if err := self.noteIsland(store, names[i], version, writes[i].Remove); err != nil {
+				return err
+			}
 		}
 		pushId := result.PushId
 		record.PushId, record.CommitVersion = &pushId, result.Version
@@ -452,14 +554,19 @@ func (self *evsQueue) applyLeft(ctx context.Context, repo *EvsRepo, record *evsQ
 	}
 	var err error
 	if 0 < len(writes) {
-		err = push(writes)
+		if err = push(writes); errors.Is(err, ErrEvsPathMoved) {
+			var stands bool
+			if stands, err = self.standsOnIsland(ctx, store, genesis, repo, record); err == nil && !stands {
+				return self.passLeft(store, record)
+			}
+		}
 	}
 	for _, removal := range removals {
 		if err != nil {
 			break
 		}
-		// one at a time: a path the island never held is no reason to keep another
-		if err = push([]*EvsPathWrite{removal}); errors.Is(err, ErrEvsPathAbsent) {
+		// one at a time: a path the island does not hold, or holds as the person wrote it since, is no reason to keep another
+		if err = push([]*EvsPathWrite{removal}); errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrEvsPathMoved) {
 			err = nil
 		}
 	}

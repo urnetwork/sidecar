@@ -43,7 +43,7 @@ func TestEvsQueueGoesOntoTheIslandOfALeftDevice(t *testing.T) {
 	if err := client.SetStoreEndpoint(own); err != nil {
 		t.Fatal(err)
 	}
-	placed, kills := 0, map[string]int{"left.apply": 1, "left.applied": 1}
+	placed, kills := 0, map[string]int{"left.apply": 1, "left.pushed": 1, "left.applied": 1}
 	queue.killAt = func(point string) error {
 		if 0 < kills[point] {
 			kills[point] -= 1
@@ -66,7 +66,7 @@ func TestEvsQueueGoesOntoTheIslandOfALeftDevice(t *testing.T) {
 			return nil
 		})
 	}
-	for range 2 {
+	for range 3 {
 		if taken, err := take(); taken || !errors.Is(err, errEvsQueueKilled) {
 			t.Fatalf("a kill left the queue taken %t, %v", taken, err)
 		}
@@ -265,6 +265,86 @@ func TestEvsQueueOfADeviceASecondStoreLeftMakesItsReposAnew(t *testing.T) {
 	}
 	if going := queue.goingCount.Load(); going != 1 {
 		t.Errorf("%d changes are on their way", going)
+	}
+}
+
+// What the person writes or deletes on the island while older changes still come is newer than each of them: a change
+// whose path they went past stays, is listed as left over and comes at no later pass, and a removal of what they wrote
+// there since removes nothing. The other changes come, a path the queue removed itself among them.
+func TestEvsQueueGoesOverNoNewerChangeOnTheIsland(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	left, own := writer.holder.genesis, [32]byte{3}
+	writer.holder.goAway()
+	count := 0
+	queue := func(path string, content []byte) Id {
+		count += 1
+		return writer.queue(t, path, content, count, nil)
+	}
+	for _, path := range []string{"notes.txt", "gone.txt", "draft.txt", "again.txt"} {
+		queue(path, []byte(path+" at first"))
+	}
+	queue("again.txt", nil)
+	const before = 5
+	stays := []Id{queue("notes.txt", []byte("the older second")), queue("gone.txt", []byte("the older second"))}
+	comes := []Id{queue("draft.txt", []byte("the second")), queue("again.txt", []byte("the second")), queue("hers.txt", nil)}
+	if err := writer.test.client.writeQueue().noteLeft(left, func(Id) (string, evsQueueLeftFate) { return "notes", evsQueueLeftGoes }); err != nil {
+		t.Fatal(err)
+	}
+	ownEndpoint := func() {
+		endpoint := StorageEndpoint{Url: "https://evs.example", Transport: &evsTestTransport{handler: writer.server}, PeerAuthenticated: true}
+		if err := writer.test.client.SetStoreEndpoint(endpoint); err != nil {
+			t.Fatal(err)
+		}
+	}
+	take := func() (bool, error) {
+		return writer.test.client.writeQueue().takeLeft(t.Context(), own, evsQueueTestNoneGone, func(_ context.Context, repo *evsQueueLeftRepo) error {
+			// the world's one repo stands in for the island's
+			repo.IslandRepoId = writer.world.repoId
+			return nil
+		})
+	}
+	ownEndpoint()
+	applied := 0
+	writer.test.client.writeQueue().killAt = func(point string) error {
+		if point == "left.apply" {
+			if applied += 1; before < applied {
+				return errEvsQueueKilled
+			}
+		}
+		return nil
+	}
+	if taken, err := take(); taken || !errors.Is(err, errEvsQueueKilled) {
+		t.Fatalf("a stop left the queue taken %t, %v", taken, err)
+	}
+	writer.restart(t)
+	ownEndpoint()
+	writer.commit(t, "notes.txt", []byte("the person's own"))
+	writer.commit(t, "gone.txt", nil)
+	writer.commit(t, "hers.txt", []byte("the person's own"))
+	for range 2 {
+		if taken, err := take(); err != nil || !taken {
+			t.Fatalf("the queue is taken %t, %v", taken, err)
+		}
+	}
+	writer.requireRead(t, "notes.txt", []byte("the person's own"))
+	writer.requireRead(t, "hers.txt", []byte("the person's own"))
+	writer.requireRead(t, "draft.txt", []byte("the second"))
+	writer.requireRead(t, "again.txt", []byte("the second"))
+	if content, _, err := writer.read(t, "gone.txt"); !errors.Is(err, ErrEvsPathAbsent) {
+		t.Errorf("what the person deleted reads %q, %v", content, err)
+	}
+	for _, change := range comes {
+		if entry := writer.entry(t, change); entry.State != EvsQueueCommitted {
+			t.Errorf("change %s ended %+v", change, entry)
+		}
+	}
+	records, _, err := writer.test.client.writeQueue().leftBehind(own, true)
+	if err != nil || len(records) != len(stays) || records[0].QueueId != stays[0] || records[1].QueueId != stays[1] {
+		t.Errorf("%d changes are left over, %v", len(records), err)
+	}
+	state := &SidecarStorageState{Mode: string(StorageModeIsland)}
+	if writer.test.client.fillQueueStatus(state); state.Queued != 0 || state.Left != len(stays) {
+		t.Errorf("the status counts %d on their way and %d left", state.Queued, state.Left)
 	}
 }
 

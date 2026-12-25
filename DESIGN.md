@@ -15513,7 +15513,10 @@ move      moving store to another indexer, or removing the store indexer, moves 
           there its file changes wait, and storage.status and `ur status` name it with why: its branches are on
           their way, git was silent for too long, the disk is full, or another failure. A repo that cannot be
           made or written yet keeps no other's back either, and one the person deletes on the island before all of it
-          came is not made again: what had not come stays. What stays goes to the store left should that take the
+          came is not made again: what had not come stays. What the person writes or deletes on the island while older
+          changes still come is newer than each of them: a write is held to the version the queue wrote last there, none
+          for a path it has not written, and one that finds another stays, while a removal has nothing left to do. What
+          stays goes to the store left should that take the
           device back. Until then storage.status counts it (left, apart from queued, which on an island counts what is
           still on its way there and on a network's store what waits for that store alone), on another network's store
           too, which takes none of it, `ur storage left` lists it by kind,
