@@ -440,7 +440,12 @@ func TestCalendarGoogleTimedAndAllDay(t *testing.T) {
 		if held := testCalendarGoogleHeldAt(t, fake, written.Ref); !maps.Equal(held.Start, want) {
 			t.Errorf("all day %v: starts at %v", allDay, held.Start)
 		}
-		if after, err := client.Get(ctx, event.Uid); err != nil || after.AllDay != allDay || !after.Start.Equal(changed.Start) {
+		starts := changed.Start
+		if allDay {
+			// Google holds the date alone, which reads as that day in the client's zone: UTC, as this link names none
+			starts = time.Date(2026, time.December, 15, 0, 0, 0, 0, time.UTC)
+		}
+		if after, err := client.Get(ctx, event.Uid); err != nil || after.AllDay != allDay || !after.Start.Equal(starts) {
 			t.Errorf("all day %v: read back %+v, %v", allDay, after, err)
 		}
 	}
