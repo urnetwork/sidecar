@@ -167,6 +167,7 @@ type EnclaveOrchestrator struct {
 	sweepCursor   *atomic.Pointer[enclaveSweepCandidate]
 	balanceCursor *atomic.Pointer[EnclaveIncarnation]
 	reviewCursor  *atomic.Pointer[EnclaveIncarnation]
+	unknownRooms  *enclaveUnknownRooms
 	redis         sidecar.Redis
 	provider      ComputeProvider
 	firstHold     EnclaveFirstHold
@@ -192,6 +193,7 @@ func NewEnclaveOrchestrator(args *EnclaveOrchestratorArgs) (*EnclaveOrchestrator
 		settings.LeaseLifetime <= settings.LeaseRenewInterval || settings.ProviderTimeout <= 0 ||
 		settings.RemovedRetention <= 0 || settings.SweepMaxCount <= 0 || settings.BalanceStopInterval <= 0 ||
 		settings.ReviewInterval <= 0 || settings.SweepInterval <= 0 || settings.StopGrace < 0 ||
+		settings.RoomListInterval <= 0 || settings.LostRoomWait <= settings.ProviderTimeout ||
 		settings.SeenInterval < 0 || settings.Enclave.UnreachableAfter <= settings.SeenInterval {
 		return nil, ErrEnclaveInvalid
 	}
@@ -221,6 +223,7 @@ func NewEnclaveOrchestrator(args *EnclaveOrchestratorArgs) (*EnclaveOrchestrator
 		store: store, retention: store, sweepCursor: new(atomic.Pointer[enclaveSweepCandidate]),
 		balanceCursor: new(atomic.Pointer[EnclaveIncarnation]),
 		reviewCursor:  new(atomic.Pointer[EnclaveIncarnation]),
+		unknownRooms:  &enclaveUnknownRooms{},
 		redis:         args.Redis, provider: args.Provider,
 		firstHold: args.FirstHold, chainStop: chainStop, monthly: monthly, clock: clock, settings: settings,
 	}, nil

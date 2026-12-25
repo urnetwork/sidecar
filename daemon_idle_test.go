@@ -93,7 +93,7 @@ func TestIdleExitBlockedByMail(t *testing.T) {
 
 // The keychain of a daemon's instance locks ten minutes after the last request on a local socket (owner decision 284),
 // though the daemon's own work read it a minute ago, and not while the daemon is busy. The next request opens it again by
-// the key store, except the one that brings a pass, and except where the person locked it.
+// the key store, except the one that brings a pass and one that reads no keychain, and except where the person locked it.
 func TestKeychainLocksWithNoLocalRequest(t *testing.T) {
 	instance, instanceClock, opened := autoLockInstance(t)
 	clock := newTokenTestClock()
@@ -107,8 +107,8 @@ func TestKeychainLocksWithNoLocalRequest(t *testing.T) {
 		settings.Clock, settings.Log = clock, log
 		settings.Busy = busy.Load
 	})
-	for _, name := range []string{"synthetic.read", "synthetic.unlock"} {
-		if err := started.daemon.RegisterMethod(&DaemonMethod{Name: name, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+	for _, name := range []string{"synthetic.read", "synthetic.unlock", "synthetic.apart"} {
+		if err := started.daemon.RegisterMethod(&DaemonMethod{Name: name, KeepsLocks: name == "synthetic.apart", Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 			state, _ := instance.State()
 			return string(state), nil
 		}}); err != nil {
@@ -140,6 +140,7 @@ func TestKeychainLocksWithNoLocalRequest(t *testing.T) {
 	fireTimer(instanceClock)
 	awaitState(t, instance, SidecarInstanceLocked)
 	requireAnswer("once it locked itself", "synthetic.unlock", SidecarInstanceLocked)
+	requireAnswer("once it locked itself", "synthetic.apart", SidecarInstanceLocked)
 	requireAnswer("once it locked itself", "synthetic.read", SidecarInstanceOpen)
 	awaitTimer(t, instanceClock)
 

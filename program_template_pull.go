@@ -536,6 +536,9 @@ func (self *templatePullHost) Deliver(ctx context.Context, args *templateDeliver
 	return self.deliver(ctx, args, approvals)
 }
 
+// The person's yes is being spent, and nothing here says whether the host has the branch or its draft.
+var errTemplateUnconfirmed = errors.New("the host's answer to the template's pull request is not known")
+
 // Deliver under the approvals it asks.
 func (self *templatePullHost) deliver(ctx context.Context, args *templateDeliverArgs, approvals *templatePullApprovals) (*templateDelivered, error) {
 	gate, secrets := approvals.gate, approvals.secrets
@@ -622,6 +625,10 @@ func (self *templatePullHost) deliver(ctx context.Context, args *templateDeliver
 	answered = &templateDelivered{Request: id}
 	if err := approvals.authorize(ctx, action, nil); err != nil {
 		return answered, err
+	}
+	if action.Outcome != nil && action.Outcome.State == ApprovalOutcomeUncertain {
+		// not refused: an install's next try looks at the host first and goes on under this same yes, as after a restart
+		return answered, errTemplateUnconfirmed
 	}
 	if action.Outcome == nil || action.Outcome.State != ApprovalOutcomeDone || action.Outcome.Err != nil || !effect.consumed.Load() {
 		return answered, errProgramPullParked

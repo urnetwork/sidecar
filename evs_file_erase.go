@@ -978,6 +978,13 @@ func (self *EvsRepo) fileEraseChunkCount(target *evsFileEraseTarget) (uint32, er
 	return count, nil
 }
 
+// The greatest padded size fileEraseChunkCount takes: no erasure of a larger file was begun.
+func (self *EvsRepo) fileEraseMaxPaddedSize() uint64 {
+	settings := self.client.settings
+	most := uint64(max(0, settings.FileEraseDocumentMaxCount)) * uint64(max(1, settings.FileErasePartMaxCount))
+	return most * uint64(max(1, DefaultIndexFormatSettings().ChunkByteCount)) / uint64(max(1, settings.FileEraseTextGrowthFactor))
+}
+
 // Who this device is to the erasure (§11.12's reconcile row): its eraser, another admin's device, or any admin's once
 // the eraser no longer administers the repo.
 func (self *EvsRepo) fileEraseRole(ctx context.Context, erasureId Id) (IndexResumeRole, error) {

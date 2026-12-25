@@ -1006,6 +1006,13 @@ func (self *pageWitness) SealAllowed(groupId Id) error {
 	return nil
 }
 
+// Asks for the round the device slept past (HeadStopState.CheckClock), as Sidecar.CheckClock has it do.
+func (self *pageWitness) CheckClock() {
+	if stop, _ := self.currentStop(); stop != nil {
+		stop.CheckClock()
+	}
+}
+
 // Routes an externally observed fork to the live store's stop state.
 func (self *pageWitness) ReportFork(fork HeadFork) {
 	if stop, _ := self.sealStop(); stop != nil {

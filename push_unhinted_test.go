@@ -215,6 +215,145 @@ func TestPushFeedLooksAgainWhereApiForgotItsHints(t *testing.T) {
 	}
 }
 
+// A tab turned away for hours, a computer asleep and a push that fell away while nobody looked all leave a time whose
+// hints api may have forgotten before a page could show them. The next page someone looks at, or the first once the push
+// is back, tells the subscribers of all it omits to look, once, those of a topic never held before among them. What the
+// push told itself is not told again, nor what a fall of a few seconds cannot have lost.
+func TestPushFeedLooksAgainAfterATimeWithoutHints(t *testing.T) {
+	repo := PushTopicEvs(NewId())
+	full, forgotten := map[string]uint64{PushTopicCore: 1, repo: 7}, map[string]uint64{PushTopicCore: 2}
+	for _, c := range []struct {
+		name string
+		// what passes after the first page, which shows full, and before the look
+		away func(world *unhintedTestWorld)
+		look func(world *unhintedTestWorld)
+		want map[string]int
+	}{
+		{
+			name: "a tab turned away over an hourly page",
+			away: func(world *unhintedTestWorld) {
+				world.setUnhinted(true)
+				world.pass(20 * time.Second)
+				world.setUnhinted(false)
+				world.versions = forgotten
+				world.pass(90 * time.Minute)
+			},
+			look: func(world *unhintedTestWorld) { world.setUnhinted(true) },
+			want: map[string]int{repo: 1, PushTopicCompute: 1},
+		},
+		{
+			name: "no answer for longer than api keeps a hint, and the same topics after it",
+			away: func(world *unhintedTestWorld) {
+				world.setUnhinted(true)
+				world.pass(20 * time.Second)
+				world.versions = nil
+				world.pass(2 * time.Hour)
+				world.versions = full
+			},
+			look: func(world *unhintedTestWorld) { world.pass(5 * time.Minute) },
+			want: map[string]int{PushTopicCompute: 1},
+		},
+		{
+			name: "a push that fell away behind a tab nobody looked at",
+			away: func(world *unhintedTestWorld) {
+				world.feed.setReached(true)
+				world.pass(3 * time.Hour)
+				world.versions = forgotten
+				world.feed.setReached(false)
+				world.pass(10 * time.Minute)
+			},
+			look: func(world *unhintedTestWorld) { world.setUnhinted(true) },
+			want: map[string]int{repo: 1, PushTopicCompute: 1},
+		},
+		{
+			name: "a push that is back after ten minutes",
+			away: func(world *unhintedTestWorld) {
+				world.feed.setReached(true)
+				world.pass(3 * time.Hour)
+				world.versions = forgotten
+				world.feed.setReached(false)
+				world.pass(10 * time.Minute)
+			},
+			look: func(world *unhintedTestWorld) {
+				world.feed.setReached(true)
+				world.feed.reconnect()
+				world.pass(time.Second)
+			},
+			want: map[string]int{repo: 1, PushTopicCompute: 1},
+		},
+		{
+			name: "a push that is back at once",
+			away: func(world *unhintedTestWorld) {
+				world.feed.setReached(true)
+				world.pass(3 * time.Hour)
+				world.versions = forgotten
+				world.feed.setReached(false)
+				world.pass(5 * time.Second)
+			},
+			look: func(world *unhintedTestWorld) {
+				world.feed.setReached(true)
+				world.feed.reconnect()
+				world.pass(time.Second)
+			},
+			want: map[string]int{},
+		},
+		{
+			name: "a push that falls away before a person who looks",
+			away: func(world *unhintedTestWorld) {
+				world.feed.setReached(true)
+				world.pass(150 * time.Minute)
+				world.versions = forgotten
+				world.feed.setReached(false)
+			},
+			look: func(world *unhintedTestWorld) { world.setUnhinted(true) },
+			want: map[string]int{},
+		},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			world := newUnhintedTestWorld(t, 15*time.Second, full)
+			defer world.feed.close()
+			told := map[string]int{}
+			for _, topic := range []string{PushTopicCompute, PushTopicEvsPrefix} {
+				remove, err := world.feed.subscribe(topic, func(notice PushNotice) {
+					if !notice.Resync {
+						t.Errorf("%s: notice %+v", c.name, notice)
+					}
+					told[notice.Topic] += 1
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer remove()
+			}
+			c.away(world)
+			if len(told) != 0 {
+				t.Errorf("%s: told of %v before anyone looked", c.name, told)
+			}
+			c.look(world)
+			world.pass(time.Minute)
+			if !maps.Equal(told, c.want) {
+				t.Errorf("%s: told of %v, want %v", c.name, told, c.want)
+			}
+		})
+	}
+}
+
+// The topics a hint alone tells of are all those of a fixed name but core, which every resync tells of.
+func TestPushFixedTopicsAreTheRegistrysButCore(t *testing.T) {
+	for _, topic := range pushFixedTopics {
+		if topic == PushTopicCore || PushTopicClassOf(topic) == PushTopicUnknown {
+			t.Errorf("%s is no topic a hint alone tells of", topic)
+		}
+	}
+	for _, topic := range []string{
+		PushTopicTeam, PushTopicSock, PushTopicMail, PushTopicTls, PushTopicDns, PushTopicGkm, PushTopicCompute, PushTopicSupport,
+	} {
+		if !slices.Contains(pushFixedTopics, topic) {
+			t.Errorf("%s is left out", topic)
+		}
+	}
+}
+
 // Every page that stands in for hints shows a core version, api's clock where no hint set one. Its subscribers hear of
 // the first, then of a hint's alone, which two pages in a row show alike, once, and again where ver expired: a page
 // looked at for an hour fetches core for its changes, not 240 times. An hourly page tells of core whatever it shows.
@@ -313,6 +452,11 @@ func TestAGenerationSaysWhenNoPushReachesItsPerson(t *testing.T) {
 	sidecar := newTestRunningSidecar(t, instance, &enrollment.networkId, testSidecarSettings(platform))
 	awaitSidecarStatus(t, sidecar, atStatus(SidecarStateOffline, 1))
 	feed := sidecar.runningGeneration().leg.(*sidecarConnectGeneration).pushClient.feed
+	reached := func() bool {
+		feed.stateLock.Lock()
+		defer feed.stateLock.Unlock()
+		return feed.machine.reached
+	}
 	await := func(want bool, what string) {
 		t.Helper()
 		bound := time.After(testScaled(30 * time.Second))
@@ -334,8 +478,14 @@ func TestAGenerationSaysWhenNoPushReachesItsPerson(t *testing.T) {
 		await(true, "a person looks")
 		platform.connected.Set(true)
 		await(false, "the client is connected")
+		if !reached() {
+			t.Fatal("the push reaches a connected client, and its push client was not told")
+		}
 		platform.connected.Set(false)
 		await(true, "the connection falls")
+		if reached() {
+			t.Fatal("the push client was not told that the connection fell")
+		}
 		sidecar.SetSearchForeground(false)
 		await(false, "they look away")
 	}

@@ -334,6 +334,37 @@ func TestEvsFileEraseIsTakenUpAtTheSizeItErased(t *testing.T) {
 	}
 }
 
+// A directory stands where the erased file was, so evs shows no version of the file. The erasure is taken up at the most
+// documents an erasure may cut, which every file that was erased is within.
+func TestEvsFileEraseIsTakenUpUnderADirectory(t *testing.T) {
+	writer, _, _ := newEvsTestFileEraser(t)
+	path := "secret.txt"
+	for _, content := range [][]byte{evsTestContent("secret", 2000), evsTestContent("secret", 1000), nil} {
+		if _, err := writer.write(t, path, content); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := writer.write(t, path+"/notes.txt", []byte("notes")); err != nil {
+		t.Fatal(err)
+	}
+	writer.world.directoriesUnnumbered = true
+	note := &evsFileEraseNote{refId: writer.world.refId, version: 2, removalVersion: 3, path: path}
+	if err := writer.repo.fileEraseTakeUp(context.Background(), []*evsFileEraseNote{note}); err != nil {
+		t.Fatal(err)
+	}
+	records, err := writer.test.client.fileEraseJournal().records()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 1 {
+		t.Fatalf("%d taken up", len(records))
+	}
+	settings := writer.test.client.settings
+	if count, err := writer.repo.fileEraseChunkCount(records[0].target()); err != nil || int(count) != settings.FileEraseDocumentMaxCount*settings.FileErasePartMaxCount {
+		t.Errorf("%d documents: %v", count, err)
+	}
+}
+
 // An erasure this device carries on waits, whatever its age: the words for a stalled one have the person erase the file
 // at the path. One done by an ERASE of keys is this device's to confirm first, and by a completion it is done.
 func TestEvsFileEraseListsWhatItCarriesOnAsWaiting(t *testing.T) {

@@ -473,7 +473,9 @@ func BuildInferPicker(listing *InferModelsListing, table *PickerTable, task Pick
 		view.Recommendations = append(view.Recommendations, best.Id)
 		var own, tee, plan *InferPickerRow
 		for _, row := range recommended {
-			if row.Own {
+			// the device's own model, or else the best of its others that passes: hardware elsewhere is never the
+			// most private while a row that stays on the device is recommended
+			if row.Own || own == nil && row.Local && row.Mentor == nil {
 				own = row
 			}
 			if tee == nil && row.Group == "In verified hardware" {

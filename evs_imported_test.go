@@ -34,10 +34,12 @@ type evsImportedTestSite struct {
 	unanswered func(writer http.ResponseWriter, request *http.Request)
 	// whether the heads are not listed
 	unlisted bool
-	// each ERASE's keys and statement, in the order taken, and whether the next is refused
-	erased  [][]*EvsErasedKey
-	stated  []*EvsStatement
-	refuses bool
+	// each ERASE's keys and statement, in the order taken, whether the next is refused, and whether the store holds none
+	// of its keys
+	erased      [][]*EvsErasedKey
+	stated      []*EvsStatement
+	refuses     bool
+	holdsNoKeys bool
 }
 
 // The erasure ref, which the world does not serve: every ERASE taken here, past the version the reader is pinned at.
@@ -88,6 +90,12 @@ func (self *evsImportedTestSite) serveErase(writer http.ResponseWriter, request 
 		writer.WriteHeader(http.StatusForbidden)
 		return
 	}
+	if self.holdsNoKeys {
+		evsTestRefuse(writer, &evsTestRefusal{
+			status: http.StatusConflict, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_NOTHING_TO_ERASE},
+		})
+		return
+	}
 	if statement.Push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_ERASE) == 0 {
 		self.world.t.Error("a slots/delete that is no ERASE")
 	}
@@ -123,6 +131,13 @@ func (self *evsImportedTestSite) refuse(refuses bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.refuses = refuses
+}
+
+// Whether each ERASE from here on names keys that no slot of the store holds.
+func (self *evsImportedTestSite) eraseNothing(holdsNoKeys bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.holdsNoKeys = holdsNoKeys
 }
 
 func (self *evsImportedTestSite) serve(moved []byte, imported *protocol.EvsImported) {

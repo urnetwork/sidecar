@@ -34,7 +34,9 @@
 //	         the right it stays listed
 //	stalled  so it does where a person lists the repo's erasures here, this device may erase there, and evs shows one
 //	         with no ERASE for ErasureStallAfter: nobody need erase the file at the path since, which its own words would
-//	         have them do, and nobody can where a later erasure of the path is complete (fileEraseTakeUp)
+//	         have them do, and nobody can where a later erasure of the path is complete (fileEraseTakeUp). It is
+//	         measured by the versions it took; under a directory that stands at the path since, where evs shows none of
+//	         them, by the largest file that could have been erased
 //	listed   Erasures shows a record evs lists no erasure for yet as waiting with its next try, and as stalled once
 //	         held or on a client that runs no tries (ResumeFileErasures' callers). One evs calls stalled for its age, or
 //	         done by an ERASE whose slots this device does not know rewritten, waits too while this device carries it on
@@ -677,7 +679,12 @@ func (self *EvsRepo) fileEraseTakeUp(ctx context.Context, notes []*evsFileEraseN
 		}
 		// from the erased version down, all of them or none: a size too small would leave documents in the search index
 		// of an erasure that then reads complete
-		if target.versions, err = self.erasureVersionsThrough(ctx, target.refName, note.path, note.version); err != nil {
+		target.versions, err = self.erasureVersionsThrough(ctx, target.refName, note.path, note.version)
+		if errors.Is(err, errEvsVersionsUnderDirectory) {
+			// not read for as long as the directory stands, so every document the erased file can have had is cut
+			target.versions, err = []*EvsHistoryVersion{{Version: note.version, paddedSize: self.fileEraseMaxPaddedSize()}}, nil
+		}
+		if err != nil {
 			self.client.log.Warningf("[evs]the path of a stalled file erasure was not read: %s", err)
 			continue
 		}
