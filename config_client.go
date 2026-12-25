@@ -745,12 +745,20 @@ func (self *ConfigClient) waitApplied(ctx context.Context, n uint64) (*ConfigSta
 	}
 }
 
-// SidecarAuthorityCatchUp: one follow now, answering once it ran, and as ctx ends where another follow has the log.
+// SidecarAuthorityCatchUp: one follow now, answering once it ran, and as ctx ends where another follow has the log. One
+// that ended because its call did says nothing of the log. One that failed after a follow that ended well has the
+// follower follow again: it ended the coverage, and the follower would wait out its hour before the next.
 func (self *ConfigClient) CatchUp(ctx context.Context) error {
 	followCtx, cancel := context.WithTimeout(ctx, self.settings.FollowTimeout)
 	defer cancel()
 	err := self.follow(followCtx)
-	self.noteFollowed(err)
+	stood := self.FollowError() == nil
+	if err == nil || ctx.Err() == nil {
+		self.noteFollowed(err)
+	}
+	if err != nil && stood && !errors.Is(err, errConfigFollowBusy) {
+		self.requestFollow()
+	}
 	return err
 }
 
