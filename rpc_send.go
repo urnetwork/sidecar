@@ -10,7 +10,8 @@
 // timeout and drops what connect cannot take at once. Every answer here is one a caller can live
 // without, since a lost refusal or Pong fails the call at its own deadline, which the caller retries
 // with its request_id (§6.6). A reply goes to the request's source, on the request's lane and
-// encryption session (peer.TransferKey), as a non-companion contract.
+// encryption session (peer.TransferKey), as a non-companion contract. The one a peer cannot do without,
+// that a stream of its is not held here, hears what became of each try and goes again (stream_restart.go).
 //
 // A HelloResult is the one reply of the dispatcher's own that waits (QD-1464), as a handler's answer
 // does (rpc_handle.go): its loss leaves the peer waiting out its whole Hello, and the session connect
@@ -64,10 +65,14 @@ type subprotocolReply struct {
 	streamId    uint64
 	// for ERROR: never ERR_OK, which no sender sets (§6.5)
 	code protocol.ErrorCode
-	// for HELLO_RESULT: its marshalled HelloResult; for STREAM_REJECT: its StreamReject
+	// for HELLO_RESULT: its marshalled HelloResult; for STREAM_REJECT and STREAM_RESET: its StreamReject or StreamReset
 	body []byte
-	// a stream frame, which carries NO_REPLY and no RESPONSE (reading 4): a StreamReject
+	// a stream frame, which carries NO_REPLY and no RESPONSE (reading 4): a StreamReject, or a StreamReset
+	// (stream_restart.go)
 	streamFrame bool
+	// hears of each try whether connect took it, nil, or why not, a full queue among the reasons; nil for an answer its
+	// asker can live without. It may be called inline, so it never waits.
+	tried func(err error)
 }
 
 // The StreamReject of code answering a StreamOpen on streamId, a stream frame.
@@ -99,7 +104,7 @@ func refusalReply(destinationId connect.Id, transferKey connect.TransferKey, req
 	}
 }
 
-// Queues reply with zero wait, or drops it and counts it when the queue is full.
+// Queues reply with zero wait, or drops it, counts it and tells its tried when the queue is full.
 func (self *Subprotocol) offerReply(reply subprotocolReply) {
 	select {
 	case self.replies <- reply:
@@ -108,6 +113,9 @@ func (self *Subprotocol) offerReply(reply subprotocolReply) {
 		self.stats.replyDroppedCount.Add(1)
 		if self.log.V(1).Enabled() {
 			self.log.Infof("[subprotocol]reply to %s dropped: queue full\n", reply.destinationId)
+		}
+		if reply.tried != nil {
+			reply.tried(errSubprotocolSendRefused)
 		}
 	}
 }
@@ -182,6 +190,9 @@ func (self *Subprotocol) sendReplyWithin(reply subprotocolReply, timeout time.Du
 		if err != nil {
 			break
 		}
+	}
+	if reply.tried != nil {
+		reply.tried(err)
 	}
 	if err != nil {
 		self.stats.replyFailedCount.Add(1)

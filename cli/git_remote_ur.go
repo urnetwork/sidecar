@@ -91,14 +91,14 @@ func runGitRemoteUr(ctx context.Context, cli *urCli, args []string) int {
 	}
 	instance, err := sidecar.SidecarInstanceName(cli.getenv("UR_INSTANCE"))
 	if err != nil {
-		fmt.Fprintf(cli.stderr, "git-remote-ur: %s\n", err)
+		fmt.Fprintf(cli.stderr, "git-remote-ur: %s\n", urTerminalText(err.Error()))
 		return urExitUsage
 	}
 	cli.instance = instance
 	// the clone's git-lfs agent, written from GIT_DIR during the fetch so the first checkout's smudge finds it
 	// (§11.11's agent row); a clone it cannot configure still fetches, and the tip check refuses what never arrived
 	if err := urConfigureRemoteLfs(ctx, cli, args[1]); err != nil {
-		fmt.Fprintf(cli.stderr, "git-remote-ur: git-lfs's agent is not configured: %s\n", err)
+		fmt.Fprintf(cli.stderr, "git-remote-ur: git-lfs's agent is not configured: %s\n", urTerminalText(err.Error()))
 	}
 	return sidecar.EvsGitRemoteHelper(ctx, &sidecar.EvsGitRemoteHelperArgs{
 		Url: args[1],

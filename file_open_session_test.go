@@ -213,6 +213,7 @@ type testFileStoppedContext struct {
 	count int
 }
 
+// Stopped once it was asked count times.
 func (self *testFileStoppedContext) Err() error {
 	if self.count == 0 {
 		return context.Canceled
