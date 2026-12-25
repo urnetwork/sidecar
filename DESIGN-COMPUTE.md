@@ -18355,14 +18355,17 @@ A run fixes what its checks find. It never makes a check easier to pass. Before 
 suppresses  adds a suppression or widens one: `//nolint`, `//lint:ignore`, `# noqa`, `# type: ignore`,
             `# pyright: ignore`, `eslint-disable`, `@ts-ignore`, `@ts-expect-error`, `#[allow(…)]`,
             `#[expect(…)]`, `swiftlint:disable`, `@Suppress`, `@SuppressWarnings`, `// Stryker disable`,
-            `ast-grep-ignore`, or a tool's own form the template names
+            `ast-grep-ignore`, or a tool's own form the template names; and the forms that take a whole file, a
+            format or a condition out of a check: `# ruff: noqa`, `# mypy:` and `# pyright:` settings but
+            `strict`, `@ts-nocheck`, `@file:Suppress`, `# fmt: off`, `prettier-ignore`, `swiftformat:disable`,
+            `#[rustfmt::skip]`, `#[mutants::skip]` and an `allow` inside `#[cfg_attr(…)]`
 configures  changes a check's config, its rules or their tests, a CI workflow, CODEOWNERS, the template's
             own files, or a lockfile beyond what the fix needs
 lowers      lowers a threshold, cuts a time or example budget, or grows a baseline, a known-violations
             list, an ignore list or the quarantine
 untests     deletes, skips, focuses or ignores a test, marks it expected to fail, or drops a test id the base
             suite has: `t.Skip`, `@pytest.mark.skip`, `xfail`, `.only`, `it.skip`, `#[ignore]`, `@Disabled`,
-            `XCTSkip`
+            `XCTSkip`; or `it.fails`, `test.failing`, `@unittest.expectedFailure`, `XCTExpectFailure`
 retries     adds a retry to a test or a job
 ```
 
