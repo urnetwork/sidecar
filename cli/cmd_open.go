@@ -196,9 +196,13 @@ func (self *urFileEditor) selectFile(ctx context.Context, cwd, words string) (*s
 	}
 	reply, err := self.call(ctx, "files.card", &sidecar.FileEditorCall{FileOpenArgs: sidecar.FileOpenArgs{Host: self.host, Path: candidate}})
 	if !uri && self.host == "" && filepath.IsAbs(filepath.FromSlash(candidate)) && (err != nil || reply.Card == nil || len(reply.Card.Cards) == 0) {
-		// a folder is known by its own path, and the person may stand in it through a link
-		if folder, linkErr := filepath.EvalSymlinks(filepath.Dir(candidate)); linkErr == nil {
-			if resolved := filepath.ToSlash(filepath.Join(folder, filepath.Base(candidate))); resolved != candidate {
+		// a folder is known by its own path, and the person may stand in it through a link, or name the link itself
+		folder, name := filepath.Split(filepath.FromSlash(candidate))
+		if info, statErr := os.Stat(filepath.FromSlash(candidate)); statErr == nil && info.IsDir() {
+			folder, name = filepath.FromSlash(candidate), ""
+		}
+		if folder, linkErr := filepath.EvalSymlinks(folder); linkErr == nil {
+			if resolved := filepath.ToSlash(filepath.Join(folder, name)); resolved != candidate {
 				reply, err = self.call(ctx, "files.card", &sidecar.FileEditorCall{FileOpenArgs: sidecar.FileOpenArgs{Host: self.host, Path: resolved}})
 			}
 		}
