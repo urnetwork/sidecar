@@ -80,6 +80,7 @@ func TestHumanInputServiceCountsAnAskedCallOnce(t *testing.T) {
 // The services ur lists, as a verified policy names them.
 type testServiceListed []*ServiceDefinition
 
+// The set as definitions.
 func (self testServiceListed) ServiceDefinitions() (*ServiceDefinitions, error) {
 	return &ServiceDefinitions{definitions: self}, nil
 }

@@ -23,6 +23,8 @@ type testUrHarnessRunsTarget struct {
 	asked          []*sidecar.HarnessRunsParams
 	expiries       []bool
 	switches       []bool
+	planned        []*sidecar.SessionPruneSpec
+	pruned         []*sidecar.SessionPruneSpec
 	underHarness   bool
 	ancestryChecks int
 }
@@ -59,6 +61,20 @@ func (self *testUrHarnessRunsTarget) harnessRunsAutoExpire(ctx context.Context, 
 	defer self.stateLock.Unlock()
 	self.switches = append(self.switches, params.On && confirmed)
 	return nil
+}
+
+func (self *testUrHarnessRunsTarget) harnessRunsPrunePlan(_ context.Context, _ *sidecar.Sidecar, spec *sidecar.SessionPruneSpec) (*sidecar.SessionPrunePlan, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.planned = append(self.planned, spec)
+	return &sidecar.SessionPrunePlan{}, nil
+}
+
+func (self *testUrHarnessRunsTarget) harnessRunsPrune(_ context.Context, _ *sidecar.Sidecar, spec *sidecar.SessionPruneSpec) (*sidecar.SessionPruned, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.pruned = append(self.pruned, spec)
+	return &sidecar.SessionPruned{Erased: spec.EntryIds}, nil
 }
 
 // A hosted network can near its cap by bytes no expiry frees: the warning still names the largest run, and offers none.

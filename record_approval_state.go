@@ -952,7 +952,8 @@ func (self *ApprovalInbox) keepCancel(approvalId Id, signed *bridge.Signed) (boo
 
 // Asks the approval family's log for the decision of each request still waiting, keeping each that checks, and notes
 // each the log reports cancelled; and for a cancel on each approval with a decision kept and a use left, keeping one
-// that checks, and then for the next approver's decision where the kept ones lack one. A request the log has no decision for, or will not deliver to a deposit-only requester, stays pending.
+// that checks, and then for the next approver's decision where the kept ones lack one. A request the log has no decision
+// for, or will not deliver to a deposit-only requester, stays pending.
 // Answers the errors of the asks that failed, the rest having run.
 func (self *ApprovalInbox) Poll(ctx context.Context) error {
 	if err := self.ensureLoaded(); err != nil {
@@ -1077,8 +1078,8 @@ func (self *ApprovalInbox) pollOne(ctx context.Context, approvalId Id) error {
 				self.noteLogCancelled(approvalId)
 				return nil
 			}
-			self.askAgain(approvalId, len(decisions))
 		}
+		self.askAgain(approvalId, decisions)
 		// the approvers still asked may answer where this device does not read
 		return self.pollActivation(ctx, approvalId)
 	case errors.Is(err, ErrRecordApprovalCancelled):

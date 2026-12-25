@@ -754,6 +754,39 @@ func TestCloudCreateResumesAtEveryStep(t *testing.T) {
 	}
 }
 
+// A create the cloud refuses, for a quota say, made no VM and so let no invite lapse: the person resumes it as often as
+// it takes, each time with one fresh invite, and the VM made at last still has its one replacement.
+func TestCloudCreateResumesAfterEveryRefusalBeforeItsVm(t *testing.T) {
+	world := newTestCloudWizardWorld(t)
+	world.rebuild(t, &testCloudReplacingAdapter{testCloudAdapter: world.adapter})
+	refused := cloudRefusal(CloudCodeRefused, "a synthetic quota")
+	world.adapter.failOnce["create"] = refused
+	if _, err := world.wizard.Create(t.Context(), testCloudCreateParams()); CloudErrorCode(err) != CloudCodeRefused {
+		t.Fatalf("the refused create: %v", err)
+	}
+	stackId := world.onlyStackId(t)
+	for i := range 3 {
+		world.adapter.failOnce["create"] = refused
+		if _, err := world.wizard.Create(t.Context(), &CloudCreateParams{StackId: &stackId}); CloudErrorCode(err) != CloudCodeRefused {
+			t.Fatalf("refusal %d: %v", i+2, err)
+		}
+		if record := world.record(t, stackId); record.InviteCount != 1 || record.Resources != nil {
+			t.Fatalf("the record after refusal %d: %+v", i+2, record)
+		}
+	}
+	// the VM that stands at last never boots: its invite lapses into one replacement, then CLOUD_ENROLL
+	world.adapter.silent = true
+	if _, err := world.wizard.Create(t.Context(), &CloudCreateParams{StackId: &stackId}); CloudErrorCode(err) != CloudCodeEnroll {
+		t.Fatalf("a VM that never boots: %v", err)
+	}
+	if world.minter.count() != 6 || len(world.adapter.replaced) != 1 || len(world.adapter.stacks) != 1 {
+		t.Fatalf("%d invites, %d replaced, %d stacks", world.minter.count(), len(world.adapter.replaced), len(world.adapter.stacks))
+	}
+	if record := world.record(t, stackId); record.InviteCount != 2 || record.Step != CloudStepCreate {
+		t.Fatalf("the record after the lapse: %+v", record)
+	}
+}
+
 // Another device does not resume a create it did not begin (QD-1669), and a stack the vault does not hold is unknown.
 func TestCloudCreateResumesOnlyOnItsDevice(t *testing.T) {
 	world := newTestCloudWizardWorld(t)

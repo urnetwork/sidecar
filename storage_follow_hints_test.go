@@ -23,6 +23,7 @@ type storageFollowTestArrival struct {
 	came atomic.Bool
 }
 
+// Not found until the repo came up; the store's own answer after that.
 func (self *storageFollowTestArrival) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	if self.came.Load() {
 		self.Handler.ServeHTTP(writer, request)
@@ -122,6 +123,15 @@ func TestStorageFollowHearsWhatOthersWriteBeforeARepoMoved(t *testing.T) {
 
 	// the repo came: the hosted store leases it at the next try, and the holder is asked no more
 	arrival.came.Store(true)
+	// a round under way may have had the hosted store's refusal from just before, and has the holder to ask yet
+	for rounds, over := test.client.subscriber.roundCount.Get(); test.client.subscriber.roundCount.Value() == rounds; {
+		select {
+		case clock.fire <- clock.Now():
+		case <-over:
+		case <-ctx.Done():
+			t.Fatal("no round ended once the repo came")
+		}
+	}
 	posts := held.postCount()
 	test.clock.advance(test.client.settings.SubscribeRetryMaxWait)
 	for len(hosted.fields()) == 0 {

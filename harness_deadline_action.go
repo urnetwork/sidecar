@@ -232,7 +232,8 @@ type harnessTimedPark struct {
 	Withdrawn bool          `json:"local_withdrawal,omitempty"`
 }
 
-// Replay never creates an approval watcher or runs a formerly pending effect.
+// Replay creates no approval watcher and runs no formerly pending effect. A call that was not withdrawn is retired too,
+// until a reopened run's own watcher takes it up (readmitPark).
 func (self *harnessAgent) retireParkWithLock(record harnessTimedPark) {
 	state := &self.deadline
 	if state.retired == nil {

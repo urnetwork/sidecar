@@ -1478,7 +1478,8 @@ func ReadDropListFiles(ctx context.Context, segmentCluster sidecar.BlobCluster, 
 			byteCount += int64(len(encoded))
 			file, err := DecodeDropListFile(encoded, repoId, jobId, sequence)
 			if err != nil {
-				return nil, byteCount, err
+				// the job named, since `sidecarctl evs drop-reindex <repo_id> <job_id>` rewrites its files
+				return nil, byteCount, fmt.Errorf("job %s: %w", sidecar.EvsKeyId(jobId), err)
 			}
 			files = append(files, file)
 		}
@@ -1487,6 +1488,27 @@ func ReadDropListFiles(ctx context.Context, segmentCluster sidecar.BlobCluster, 
 		}
 		startAfter = objects[len(objects)-1].Key
 	}
+}
+
+// Declares drop_index_corrupt's series, one metric however many readers of a process declare it. nil without metrics.
+func newDropIndexCorrupt(metrics sidecar.Metrics) sidecar.MetricsCounter {
+	if metrics == nil {
+		return nil
+	}
+	return metrics.Counter(dropIndexCorruptMetricName, "Reads of a repo's drop list files that met one failing its trailer or layout (§19.8's drop_index_corrupt).")
+}
+
+// Counts and says err where it is a list file failing its trailer or layout, which stops every read of the repo's older
+// versions and its drop jobs until its job's files are written again (DESIGN-DETAILS 10.5's corrupt row). Any other
+// error, such as a store that does not answer, is no corrupt file.
+func noteDropIndexCorrupt(corrupt sidecar.MetricsCounter, log sidecar.Logger, repoId sidecar.Id, err error) {
+	if !errors.Is(err, ErrDropFileInvalid) {
+		return
+	}
+	if corrupt != nil {
+		corrupt.Add(1)
+	}
+	log.Errorf("[evs] page drop_index_corrupt: repo %s: %s", sidecar.EvsKeyId(repoId), err)
 }
 
 // A reindex was handed no drops and none of the job's list files reads whole to give them. Nothing was read past the

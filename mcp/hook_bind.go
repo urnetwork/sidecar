@@ -103,8 +103,15 @@ type RunBinder struct {
 
 	stateLock    sync.Mutex
 	storeIndexes map[*sidecar.RunStore]*runIndex
-	// networks whose spool holds no taint taken while Locked that this process has not applied
-	replayDoneNetworks map[McpNetwork]bool
+	// the run stores of the networks whose spool holds no taint taken while Locked that this process has not applied. A
+	// network is known by its run store, one for each Sidecar, as in storeIndexes: the daemon answers a new McpNetwork at
+	// each call, and a hook's is another one still
+	replayDoneStores map[*sidecar.RunStore]bool
+	// the taints of no run this process knew that each network's spool did not take, by its run store, until a replay
+	// applies them: they stand nowhere else, where a known run's stands in its store's memory
+	unspooledTaints map[*sidecar.RunStore][]*hookSpooledTaint
+	// how many taints each network was given to spool, by which a replay tells that one came while it ran
+	spoolTaintCounts map[*sidecar.RunStore]int
 	// nil reads every config changed, the closed direction until MCP-M3-16 seals hashes
 	configCheck HarnessConfigCheck
 	// nil leaves the context entries without a config hash
@@ -114,9 +121,11 @@ type RunBinder struct {
 // A binder for server.
 func newRunBinder(server *McpServer) *RunBinder {
 	return &RunBinder{
-		server:             server,
-		storeIndexes:       map[*sidecar.RunStore]*runIndex{},
-		replayDoneNetworks: map[McpNetwork]bool{},
+		server:           server,
+		storeIndexes:     map[*sidecar.RunStore]*runIndex{},
+		replayDoneStores: map[*sidecar.RunStore]bool{},
+		unspooledTaints:  map[*sidecar.RunStore][]*hookSpooledTaint{},
+		spoolTaintCounts: map[*sidecar.RunStore]int{},
 	}
 }
 
@@ -507,8 +516,12 @@ func (self *McpCall) Tainted() bool {
 
 // The run a control-mode caller acts in, its SidecarAction.RunId: the newest run of the nearest of its ancestors that
 // is a run's harness process, caught up to its members' taint, so an agent's shell cannot run an outward command
-// outside its run's taint. Nil for none: an app, or a command a person typed outside any harness.
+// outside its run's taint. A taint taken while Locked is applied first, as before a call or an event: such a command may
+// be the first thing after the unlock. Nil for none: an app, or a command a person typed outside any harness.
 func (self *RunBinder) RunForPid(ctx context.Context, network McpNetwork, pid int) (*sidecar.Id, error) {
+	if err := self.replaySpooledTaint(ctx, network); err != nil {
+		return nil, err
+	}
 	runs, err := network.Runs()
 	if err != nil {
 		return nil, err
@@ -581,44 +594,94 @@ type hookSpooledTaint struct {
 	Gap string `json:"gap,omitempty"`
 }
 
+// Whether other says of the same session and process what this one does. Their ancestors differ by the hook's own process
+// alone, which no run is of.
+func (self *hookSpooledTaint) same(other *hookSpooledTaint) bool {
+	return self.Harness == other.Harness && self.SessionId == other.SessionId && self.Reason == other.Reason &&
+		self.Gap == other.Gap && self.Process == other.Process && self.Process.Known()
+}
+
 // Spools a taint, fsynced, while network is Locked: the ack's precondition (§16.6's write-ahead row), applied at the
-// next replay.
+// next replay. One the spool does not take fails the ack, and one that names no run is applied at this process's next
+// replay all the same: the harness passes over a hook that fails, so what it reported ran.
 func (self *RunBinder) spoolTaint(network McpNetwork, runId sidecar.Id, spooled *hookSpooledTaint) error {
-	spool, err := network.Spool()
-	if err != nil {
-		return err
-	}
-	encoded, err := json.Marshal(spooled)
-	if err != nil {
-		return err
-	}
-	if err := spool.Append(&sidecar.SpoolRecord{Kind: sidecar.SpoolRecordTaint, RunId: runId, Bytes: encoded}); err != nil {
+	err := func() error {
+		spool, err := network.Spool()
+		if err != nil {
+			return err
+		}
+		encoded, err := json.Marshal(spooled)
+		if err != nil {
+			return err
+		}
+		return spool.Append(&sidecar.SpoolRecord{Kind: sidecar.SpoolRecordTaint, RunId: runId, Bytes: encoded})
+	}()
+	runs, runsErr := network.Runs()
+	if runsErr != nil {
+		// a network with no run store, one not enrolled, has no spool either; what a spool took waits in it
 		return err
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	delete(self.replayDoneNetworks, network)
-	return nil
+	if err != nil && runId == (sidecar.Id{}) && !slices.ContainsFunc(self.unspooledTaints[runs], spooled.same) {
+		self.unspooledTaints[runs] = append(self.unspooledTaints[runs], spooled)
+	}
+	self.spoolTaintCounts[runs] += 1
+	delete(self.replayDoneStores, runs)
+	return err
 }
 
-// Applies every taint the network's spool holds before anything else runs, once after each start and after each
-// taint spooled while Locked; the drain stops at the first capture, another producer's. A network with no spool, one
-// not enrolled, spooled nothing. The answer is an error when a taint did not apply, which refuses what waited on it.
+// Applies the taints the spool beside runs did not take, each let go once its runs hold it.
+func (self *RunBinder) applyUnspooledTaints(ctx context.Context, runs *sidecar.RunStore, index *runIndex) error {
+	for {
+		unspooled := func() *hookSpooledTaint {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			if taints := self.unspooledTaints[runs]; 0 < len(taints) {
+				return taints[0]
+			}
+			return nil
+		}()
+		if unspooled == nil {
+			return nil
+		}
+		if err := self.applySpooledTaint(ctx, runs, index, sidecar.Id{}, unspooled); err != nil {
+			return err
+		}
+		func() {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.unspooledTaints[runs] = slices.DeleteFunc(self.unspooledTaints[runs], func(other *hookSpooledTaint) bool { return other == unspooled })
+			if len(self.unspooledTaints[runs]) == 0 {
+				delete(self.unspooledTaints, runs)
+			}
+		}()
+	}
+}
+
+// Applies every taint the network's spool holds before anything else runs, and then those it did not take, once after
+// each start and after each taint spooled while Locked; the drain stops at the first capture, another producer's. A
+// network with no spool, one not enrolled, spooled nothing. One given to the spool while the drain ran, by a hook that
+// read the network Locked just before, waits for the next replay. The answer is an error when a taint did not apply,
+// which refuses what waited on it.
 func (self *RunBinder) replaySpooledTaint(ctx context.Context, network McpNetwork) error {
-	done := func() bool {
+	runs, err := network.Runs()
+	if errors.Is(err, sidecar.ErrSidecarStoreLocked) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	done, spoolTaintCount := func() (bool, int) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return self.replayDoneNetworks[network]
+		return self.replayDoneStores[runs], self.spoolTaintCounts[runs]
 	}()
 	if done {
 		return nil
 	}
 	spool, err := network.Spool()
 	if err == nil {
-		runs, runsErr := network.Runs()
-		if runsErr != nil {
-			return runsErr
-		}
 		index, indexErr := self.indexFor(ctx, runs)
 		if indexErr != nil {
 			return indexErr
@@ -626,6 +689,9 @@ func (self *RunBinder) replaySpooledTaint(ctx context.Context, network McpNetwor
 		err = spool.Drain(ctx, self.spoolTaintHandler(ctx, runs, index))
 		if errors.Is(err, errHookSpoolCapture) {
 			err = nil
+		}
+		if err == nil {
+			err = self.applyUnspooledTaints(ctx, runs, index)
 		}
 	} else if errors.Is(err, sidecar.ErrSidecarStoreLocked) {
 		err = nil
@@ -635,7 +701,9 @@ func (self *RunBinder) replaySpooledTaint(ctx context.Context, network McpNetwor
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.replayDoneNetworks[network] = true
+	if self.spoolTaintCounts[runs] == spoolTaintCount && len(self.unspooledTaints[runs]) == 0 {
+		self.replayDoneStores[runs] = true
+	}
 	return nil
 }
 
@@ -666,36 +734,41 @@ func (self *RunBinder) spoolTaintHandler(ctx context.Context, runs *sidecar.RunS
 			// no run can be named from it: what it named reads tainted only if its run's file says so
 			return nil
 		}
-		reason := spooled.Reason
-		if reason == "" {
-			reason = sidecar.RunTaintUntrustedData
-		}
-		runId := record.RunId
-		if runId == (sidecar.Id{}) {
-			func() {
-				self.stateLock.Lock()
-				defer self.stateLock.Unlock()
-				runId = index.sessionRunIds[runSessionKey{harness: spooled.Harness, sessionId: spooled.SessionId}]
-			}()
-		}
-		members := self.members(index, runId, mcpCallerProcess{ancestors: spooled.Ancestors})
-		if runId == (sidecar.Id{}) && (spooled.SessionId != "" || len(members) == 0 && spooled.Process.Known()) {
-			opened, err := self.openSpooledRun(ctx, runs, index, spooled, reason)
-			if err != nil {
-				return err
-			}
-			members = append([]sidecar.Id{opened}, members...)
-		}
-		if err := self.taintMembers(ctx, runs, members, reason); err != nil {
+		return self.applySpooledTaint(ctx, runs, index, record.RunId, spooled)
+	}
+}
+
+// Applies one taint taken while Locked: to runId where the index knew it, else to its session's run, which it opens
+// where none stands, and to every run of the hook's ancestry, each fsynced.
+func (self *RunBinder) applySpooledTaint(ctx context.Context, runs *sidecar.RunStore, index *runIndex, runId sidecar.Id, spooled *hookSpooledTaint) error {
+	reason := spooled.Reason
+	if reason == "" {
+		reason = sidecar.RunTaintUntrustedData
+	}
+	if runId == (sidecar.Id{}) {
+		func() {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			runId = index.sessionRunIds[runSessionKey{harness: spooled.Harness, sessionId: spooled.SessionId}]
+		}()
+	}
+	members := self.members(index, runId, mcpCallerProcess{ancestors: spooled.Ancestors})
+	if runId == (sidecar.Id{}) && (spooled.SessionId != "" || len(members) == 0 && spooled.Process.Known()) {
+		opened, err := self.openSpooledRun(ctx, runs, index, spooled, reason)
+		if err != nil {
 			return err
 		}
-		if spooled.Gap != "" {
-			for _, member := range members {
-				self.addSpooledGap(ctx, runs, member, spooled.Gap)
-			}
-		}
-		return nil
+		members = append([]sidecar.Id{opened}, members...)
 	}
+	if err := self.taintMembers(ctx, runs, members, reason); err != nil {
+		return err
+	}
+	if spooled.Gap != "" {
+		for _, member := range members {
+			self.addSpooledGap(ctx, runs, member, spooled.Gap)
+		}
+	}
+	return nil
 }
 
 // Opens the run of a spooled taint no run answers for, tainted by reason: its session's, or for a record that names no

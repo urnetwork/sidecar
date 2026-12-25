@@ -36,14 +36,17 @@ type evsTestPruneLog struct {
 	lines []string
 }
 
+// Keeps the line.
 func (self *evsTestPruneLog) Infof(format string, args ...any) {
 	self.lines = append(self.lines, fmt.Sprintf(format, args...))
 }
 
+// Keeps the line as an ordinary one.
 func (self *evsTestPruneLog) Warningf(format string, args ...any) {
 	self.Infof(format, args...)
 }
 
+// A host's prune over a mount, its log kept.
 func newEvsTestPruneHost(t *testing.T) *evsTestPruneHost {
 	t.Helper()
 	test := &evsTestPruneHost{evsTestMountPrune: newEvsTestMountPrune(t), log: &evsTestPruneLog{}}

@@ -23,6 +23,7 @@ type testMailHolderStore struct {
 	keeps bool
 }
 
+// The notes set by the test, judged by the stand-in's own view while its holder is away.
 func (self *testMailHolderStore) Erasures(ctx context.Context, afterVersion uint64) ([]*EvsErasure, error) {
 	if self.away {
 		return self.mailEvsStore.Erasures(ctx, afterVersion)

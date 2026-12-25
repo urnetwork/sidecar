@@ -466,7 +466,11 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 // run was tainted when it was queued).
 func (self *harnessAgent) deliver(ctx context.Context, queued []*harnessQueued, newMessages *[]*HarnessPiMessage, followUp bool) error {
 	for i, item := range queued {
-		message := NewHarnessPiUserMessage(item.text, nil, self.harness.clock.Now().UnixMilli())
+		text := item.text
+		if given := self.jobs.givenNotice(item.job, *newMessages); given != "" {
+			text = given
+		}
+		message := NewHarnessPiUserMessage(text, nil, self.harness.clock.Now().UnixMilli())
 		message.decisions = item.decisions
 		harnessStampPerson(message, item.origin)
 		startsPrompt := followUp && i == 0
@@ -1047,8 +1051,11 @@ func (self *harnessStream) take(event *InferEvent) {
 }
 
 // Whether the response was cut by its output limit: its output tokens reached the request's maximum or, with none
-// asked, the model's. The router's end names no stop reason, so the usage tells it.
+// asked, the model's, or the provider said so. The router's end names no stop reason, so the usage tells it.
 func (self *harnessStream) cutByLength() bool {
+	if self.actualUsage != nil && self.actualUsage.outputCut {
+		return true
+	}
 	return self.usage != nil && 0 < self.maxOutput && self.maxOutput <= self.usage.Output
 }
 

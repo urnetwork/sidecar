@@ -31,6 +31,7 @@ type evsTestLfsImport struct {
 	knownFrom  int
 }
 
+// That repository and importer, whose gate knows that the store takes format 2 from the ask numbered knownFrom on.
 func newEvsTestLfsImport(t *testing.T, knownFrom int) *evsTestLfsImport {
 	t.Helper()
 	publisher, _ := newEvsTestImporter(t)
@@ -87,6 +88,7 @@ func (self *evsTestLfsImport) giveSourceObject(t *testing.T) {
 	}
 }
 
+// Imports the repository.
 func (self *evsTestLfsImport) run() (*EvsImportResult, error) {
 	return self.publisher.writer.repo.Import(context.Background(), &EvsImportArgs{Dir: self.dir})
 }

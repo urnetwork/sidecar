@@ -228,6 +228,13 @@ type SidecarSettings struct {
 	// How long a signed statement whose post's answer was lost, or that api could not take, waits before its post goes
 	// again (§5.6's sign row; identity_pending.go): 30 s. Non-positive is the default.
 	PendingStatementRetryInterval time.Duration
+	// The most devices of one of api's answers that are looked at as waiting for their member to let them in (§5.6;
+	// identity_waiting_devices.go): 16, as many as api names. Non-positive is the default.
+	WaitingDeviceCount int
+	// How long past an invite's end the device that issued it keeps its join secret (§5.6; member_invite_join.go): 30
+	// days, as long as api names a device that waits, since a person may accept on the invite's last day. Non-positive is
+	// the default.
+	MemberInviteJoinAge time.Duration
 	// Whether this sidecar signs the recovery bindings derived from the §5.9 code.
 	RecoveryBindings bool
 
@@ -405,8 +412,8 @@ type SidecarLocalSettings struct {
 	// that begins acts and never finishes them holds bounded memory and goroutines. Past it a first call is refused,
 	// and zero or less refuses every one.
 	PresenceActCount int
-	// How far this computer's clock may be off api's, beyond what the measure itself leaves open, before `ur status` and
-	// an MCP answer name it (daemon_device_clock.go): 5 min, connect's own threshold.
+	// How far this device's clock may be off api's, beyond what the measure itself leaves open, before an app, `ur
+	// status` and an MCP answer name it (sidecar_clock.go): 5 min, connect's own threshold.
 	ClockSkewThreshold time.Duration
 }
 
@@ -1603,6 +1610,8 @@ func DefaultSidecarSettings() *SidecarSettings {
 		PendingRemoveRetryInterval:    30 * time.Second,
 		ReplacedRemoveTimeout:         10 * time.Second,
 		PendingStatementRetryInterval: 30 * time.Second,
+		WaitingDeviceCount:            16,
+		MemberInviteJoinAge:           30 * 24 * time.Hour,
 	}
 	switch sidecarSettingsLeg {
 	case sidecarLegIos, sidecarLegAndroid:

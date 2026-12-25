@@ -304,6 +304,82 @@ func TestSmtpOutboxTooLargeEndsWhereNoFittingHostIsLeft(t *testing.T) {
 	}
 }
 
+// A message with one domain left to a host whose cap fits, and another due for its retry, does not wait whole while the
+// fitting hosts are away: once they have let the retry pass, the host the hash picks among the rest sends the other
+// domain, and leaves the first as it stands for them, with nothing told to the person.
+func TestSmtpOutboxOtherDomainsGoWhileOneWaitsForACap(t *testing.T) {
+	const retryAfter = 30 * time.Minute
+	for _, largeCount := range []int{1, 2} {
+		member := &testOutboxMember{devices: map[sidecar.Id][]byte{}}
+		world := newTestSenderWorld(t, &testSenderOptions{noProver: true, memberDevice: func(sidecarId sidecar.Id) bool { return member.key(sidecarId) != nil }})
+		dataMx := world.addDomain(testDataDomain, testDataHost, testDataAddress, testDataOnlyScript())
+		phone := newTestOutboxDevice()
+		member.admit(phone)
+		small, spare := world.addHost(member, 2*1024, nil), world.addHost(member, 2*1024, nil)
+		larges := []*testOutboxHost{}
+		for range largeCount {
+			larges = append(larges, world.addHost(member, 1024*1024, nil))
+		}
+		recipients := []string{"bob@" + testTlsDomain, "dave@" + testDataDomain}
+		message := world.message(recipients, nil, strings.Repeat("A line of the body, long enough to pass a small cap.\r\n", 60))
+		for testRendezvousPick(message.EffectKey, small.device.sidecarId, spare.device.sidecarId) != small.device.sidecarId {
+			rand.Read(message.EffectKey)
+		}
+		world.queue(phone, message)
+		left := world.tls.clock.Now()
+		if err := world.mailbox.WriteOutcomes(context.Background(), message.EffectKey, []*sidecar.SmtpDomainOutcome{
+			{Domain: testTlsDomain, Outcome: sidecar.SmtpOutcomeDeferred, UpdateTime: left, RetryAfter: retryAfter},
+			{Domain: testDataDomain, Outcome: sidecar.SmtpOutcomeDeferred, UpdateTime: left, ByteCount: 3 * 1024},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		outcomesNow := func() []*sidecar.SmtpDomainOutcome {
+			outcomes, err := world.mailbox.ReadOutcomes(context.Background(), message.EffectKey)
+			if err != nil || len(outcomes) != 2 || outcomes[0].Domain != testTlsDomain || outcomes[1].Domain != testDataDomain {
+				t.Fatalf("%d large hosts: or/ %+v, %v", largeCount, outcomes, err)
+			}
+			return outcomes
+		}
+
+		// the retry is the fitting hosts' first
+		world.tls.clock.Advance(retryAfter + time.Duration(largeCount)*world.settings.OutboxTakeoverTimeout - time.Second)
+		for _, host := range []*testOutboxHost{small, spare} {
+			if pass := world.runOnce(host); pass.Sent != 0 || pass.Left != 1 {
+				t.Fatalf("%d large hosts: a small host while a large one may still go on: %+v", largeCount, pass)
+			}
+		}
+		world.tls.clock.Advance(time.Second)
+		if pass := world.runOnce(spare); pass.Sent != 0 || pass.Left != 1 {
+			t.Fatalf("%d large hosts: the host the hash did not pick: %+v", largeCount, pass)
+		}
+		if pass := world.runOnce(small); pass.Sent != 1 {
+			t.Fatalf("%d large hosts: the other domain waits for a host that is away: %+v", largeCount, pass)
+		}
+		outcomes := outcomesNow()
+		if outcomes[0].Outcome != sidecar.SmtpOutcomeSent || len(world.mx.Transactions()) != 1 {
+			t.Errorf("%d large hosts: the other domain: %+v, %d transactions", largeCount, outcomes[0], len(world.mx.Transactions()))
+		}
+		if waits := outcomes[1]; waits.Outcome != sidecar.SmtpOutcomeDeferred || waits.ByteCount != 3*1024 || waits.CapByteCount != 0 ||
+			waits.UpdateTime.UnixMilli() != left.UnixMilli() || len(world.mailbox.Dsns()) != 0 {
+			t.Errorf("%d large hosts: the domain that waits for a cap: %+v, %d DSNs", largeCount, waits, len(world.mailbox.Dsns()))
+		}
+		// nothing is left there for a small host
+		world.tls.clock.Advance(4 * world.settings.OutboxTakeoverTimeout)
+		if pass := world.runOnce(small); pass.Sent != 0 || pass.Left != 1 {
+			t.Errorf("%d large hosts: a small host with nothing it can send: %+v", largeCount, pass)
+		}
+
+		sent := 0
+		for _, large := range larges {
+			sent += world.runOnce(large).Sent
+		}
+		if outcomes := outcomesNow(); sent != 1 || outcomes[1].Outcome != sidecar.SmtpOutcomeSent || len(dataMx.Transactions()) != 1 || len(world.mx.Transactions()) != 1 {
+			t.Errorf("%d large hosts, back again: %d sends, %+v, %d and %d transactions", largeCount, sent, outcomes[1],
+				len(world.mx.Transactions()), len(dataMx.Transactions()))
+		}
+	}
+}
+
 // A domain deferred to its retry time is the picked host's there: the other host, whose passes run at the same moments,
 // takes it over only once the picked one let OutboxTakeoverTimeout pass after that time. Two domains with retry times
 // of their own go by the first of them.

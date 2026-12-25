@@ -329,6 +329,72 @@ func TestComputeClientRenewsTokenRetriesAndBounds(t *testing.T) {
 	}
 }
 
+// A refusal that ended the operation at the broker is asked again as every 503 is, and the retry reads only that the
+// operation ended. The reason kept is the first one's, which says what stopped it; another code's own reason stands.
+func TestComputeClientKeepsTheReasonThatEndedTheOperation(t *testing.T) {
+	clock := newTestEnvelopeClock()
+	settings := DefaultInferSettings()
+	settings.ComputeServiceRetryAfterMaxDuration = 0
+	broker := newTestComputeBroker(t, func(index int, request *testComputeRequest, writer http.ResponseWriter) {
+		reason := `{"code":"capacity","reason":"ledger","retry_after_ms":7000}`
+		if index == 0 {
+			reason = `{"code":"capacity","reason":"stopped","retry_after_ms":5000}`
+		}
+		testComputeRefuse(writer, http.StatusServiceUnavailable, reason)
+	})
+	client := newTestComputeServiceClient(t, broker, &testComputeCredentials{tokens: []string{"token"}}, settings, clock)
+	var refusal *ComputeServiceError
+	err := client.Post(t.Context(), "/v1/ended", &protocol.InferCatalogAnswer{}, nil, 0)
+	if !errors.As(err, &refusal) || refusal.Code != "capacity" || refusal.Reason != "stopped" || refusal.RetryAfter != 7*time.Second ||
+		len(broker.seen()) != 1+settings.ComputeServiceRetryCount {
+		t.Fatalf("the refusal %+v after %d calls", err, len(broker.seen()))
+	}
+
+	another := newTestComputeBroker(t, func(index int, request *testComputeRequest, writer http.ResponseWriter) {
+		if index == 0 {
+			testComputeRefuse(writer, http.StatusServiceUnavailable, `{"code":"capacity","reason":"stopped","retry_after_ms":5000}`)
+			return
+		}
+		testComputeRefuse(writer, http.StatusConflict, `{"code":"catalog_stale","reason":"price"}`)
+	})
+	client = newTestComputeServiceClient(t, another, &testComputeCredentials{tokens: []string{"token"}}, settings, clock)
+	if err := client.Post(t.Context(), "/v1/other", &protocol.InferCatalogAnswer{}, nil, 0); !errors.As(err, &refusal) ||
+		refusal.Code != "catalog_stale" || refusal.Reason != "price" {
+		t.Fatalf("another refusal after the first: %+v", err)
+	}
+}
+
+// Only the word that an operation had ended gives way to a reason before it: whatever else the broker says last is what
+// the caller hears, after a load balancer's 503 with no reason or a state that has moved on since.
+func TestComputeClientAnswersTheBrokersLastReason(t *testing.T) {
+	settings := DefaultInferSettings()
+	settings.ComputeServiceRetryAfterMaxDuration, settings.ComputeServiceRetryInterval = 0, 0
+	capacity := func(reason string) string {
+		return `{"code":"capacity","reason":"` + reason + `","retry_after_ms":5000}`
+	}
+	for _, test := range []struct {
+		name    string
+		answers []string
+		reason  string
+	}{
+		{name: "no reason first", answers: []string{`{"code":"capacity"}`, capacity("beacon"), capacity("beacon")}, reason: "beacon"},
+		{name: "another reason since", answers: []string{capacity("beacon"), capacity("beacon"), capacity("stopped")}, reason: "stopped"},
+		{name: "no reason since", answers: []string{capacity("beacon"), capacity("beacon"), `{"code":"capacity"}`}},
+		{name: "ended by the second", answers: []string{capacity("beacon"), capacity("stopped"), capacity("ledger")}, reason: "stopped"},
+		{name: "ended by no reason given", answers: []string{`{"code":"capacity"}`, capacity("ledger"), capacity("ledger")}, reason: "ledger"},
+	} {
+		broker := newTestComputeBroker(t, func(index int, request *testComputeRequest, writer http.ResponseWriter) {
+			testComputeRefuse(writer, http.StatusServiceUnavailable, test.answers[min(index, len(test.answers)-1)])
+		})
+		client := newTestComputeServiceClient(t, broker, &testComputeCredentials{tokens: []string{"token"}}, settings, newTestEnvelopeClock())
+		var refusal *ComputeServiceError
+		if err := client.Post(t.Context(), "/v1/ended", &protocol.InferCatalogAnswer{}, nil, 0); !errors.As(err, &refusal) ||
+			refusal.Code != "capacity" || refusal.Reason != test.reason || len(broker.seen()) != len(test.answers) {
+			t.Errorf("%s: %v after %d calls, want reason %q", test.name, err, len(broker.seen()), test.reason)
+		}
+	}
+}
+
 // A stop comes straight back to the device, with the original retry time and no automatic retries.
 func TestComputeClientPaused(t *testing.T) {
 	clock := newTestEnvelopeClock()
