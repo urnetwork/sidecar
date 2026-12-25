@@ -73,6 +73,8 @@ type mailIndexEraser interface {
 	CutParts(ctx context.Context, args *IndexCutPartsArgs) (*IndexCutPartsResult, error)
 	// The CUT where it is missing, then the erasure's index files' rewrite, from evs's state.
 	Resume(ctx context.Context, args *IndexResumeArgs) (*IndexResumeResult, error)
+	// IndexEraser.Unlist, which a file erasure whose content went before it asks.
+	Unlist(ctx context.Context, erasureId Id, note []byte) (bool, error)
 }
 
 // The search index's side of one mail repo's erasures.

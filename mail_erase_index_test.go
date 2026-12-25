@@ -172,6 +172,11 @@ func (self *mailEraseIndexTestEraser) CutParts(ctx context.Context, args *IndexC
 	return &IndexCutPartsResult{Cut: cut, Through: err == nil}, err
 }
 
+// No mail erasure asks it.
+func (self *mailEraseIndexTestEraser) Unlist(ctx context.Context, erasureId Id, note []byte) (bool, error) {
+	return false, errors.New("a mail erasure taken off the erasure set")
+}
+
 func (self *mailEraseIndexTestEraser) Resume(ctx context.Context, args *IndexResumeArgs) (*IndexResumeResult, error) {
 	world := self.world
 	self.resumes = append(self.resumes, args)

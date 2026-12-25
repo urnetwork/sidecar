@@ -6,6 +6,7 @@
 package sidecartest
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -14,6 +15,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/connect"
 
@@ -116,6 +119,24 @@ func (self *epochDevice) fileEraseRecordCount() int {
 		self.world.t.Fatal(err)
 	}
 	return len(entries)
+}
+
+// How many erasures the search index's erasure set lists, as device reads it, 0 where no CUT wrote one.
+func (self *epochDevice) indexErasureCount() int {
+	self.world.t.Helper()
+	content := &bytes.Buffer{}
+	_, err := self.repo.ReadHead(self.world.ctx, &sidecar.EvsReadArgs{Path: ".ur-index/x", Fresh: true}, content)
+	if errors.Is(err, sidecar.ErrEvsPathAbsent) {
+		return 0
+	}
+	if err != nil {
+		self.world.t.Fatal(err)
+	}
+	erasureSet := &protocol.IndexErasureSet{}
+	if err := proto.Unmarshal(content.Bytes(), erasureSet); err != nil {
+		self.world.t.Fatal(err)
+	}
+	return len(erasureSet.GetErasures())
 }
 
 // w's ERASE has committed and w never comes back, and v's new file at the path is one to keep. An admin who lists the
@@ -308,6 +329,9 @@ func TestEvsFileEraseEndsThoughItsContentWasPurgedEndToEnd(t *testing.T) {
 		t.Fatalf("an erasure cut off: %v", err)
 	}
 	world.setIntercept(nil)
+	if count := w.indexErasureCount(); count != 1 {
+		t.Fatalf("cut off after its CUT: %d erasures wait in the search index", count)
+	}
 	world.purgeDue(purger)
 	// evs calls a replaced version collected from a minute after the end of its replacement's minute
 	world.clock.Advance(time.Minute)
@@ -319,6 +343,64 @@ func TestEvsFileEraseEndsThoughItsContentWasPurgedEndToEnd(t *testing.T) {
 	}
 	if states := w.erasureStates(path); states != "[]" {
 		t.Fatalf("the erasure is listed %s", states)
+	}
+	if count := w.indexErasureCount(); count != 0 {
+		t.Fatalf("%d erasures wait in the search index for good", count)
+	}
+}
+
+// The search index's erasure set has room for few erasures, and an erasure cut off between its CUT and its ERASE waits in
+// it. Where a later erasure of the path takes its versions, no ERASE of its own ever ends it: its device takes it off,
+// whether it held the erasure, since the file was written again, or ran the later one itself.
+func TestEvsFileEraseLeavesTheIndexOnceALaterOneTookItsVersionsEndToEnd(t *testing.T) {
+	path := "team/secret.txt"
+	for _, c := range []struct {
+		held bool
+		self bool
+	}{{held: true}, {}, {self: true}} {
+		t.Logf("Case %+v", c)
+		world := newFileEraseWorld(t)
+		w, v := world.format2Device("w"), world.format2Device("v")
+		if _, err := w.write(path, []byte("secret")); err != nil {
+			t.Fatal(err)
+		}
+		world.setIntercept(func(device *epochDevice, request *http.Request) error {
+			if device == w && fileEraseIsErase(request) {
+				return errors.New("the ERASE was not sent")
+			}
+			return nil
+		})
+		if _, err := w.eraseFile(path); !errors.Is(err, sidecar.ErrEvsFileEraseUnfinished) {
+			t.Fatalf("an erasure whose ERASE fails: %v", err)
+		}
+		world.setIntercept(nil)
+		if _, err := v.write(path, []byte("newer")); err != nil {
+			t.Fatal(err)
+		}
+		world.clock.Advance(sidecar.DefaultEvsSettings().FileEraseRetryInterval)
+		if c.held {
+			if _, err := w.client.ResumeFileErasures(world.ctx); err != nil {
+				t.Fatal(err)
+			}
+			if held := w.onlyErasure(); held.State != sidecar.SidecarErasureStalled {
+				t.Fatalf("a file written since is listed %+v", held)
+			}
+		}
+		later := w
+		if !c.self {
+			later = world.format2Device("w")
+		}
+		if erased, err := later.eraseFile(path); err != nil || erased.State != sidecar.SidecarErasureDone {
+			t.Fatalf("the later erasure: %+v, %v", erased, err)
+		}
+		if next, err := w.client.ResumeFileErasures(world.ctx); err != nil || !next.IsZero() || w.fileEraseRecordCount() != 0 {
+			t.Fatalf("after the later erasure: due %s, %v, %d records", next, err, w.fileEraseRecordCount())
+		}
+		// the later one may stay listed until the next CUT, complete
+		if count := w.indexErasureCount(); 1 < count {
+			t.Fatalf("%d erasures wait in the search index", count)
+		}
+		w.requireErased("after the later erasure", 1)
 	}
 }
 
