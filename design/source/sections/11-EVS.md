@@ -3959,7 +3959,10 @@ between   a device takes the hosted store with the first repo that moved, and th
           for an arriving one from the keys that came so far. A repo that evs keeps as moved from a stay before a
           move down counts as not there while the plan names the hosted store. A new repo is placed in the hosted
           store. While the old holder is away such a call says so, for a repo the log names, and never that the repo
-          is not there
+          is not there. The device's subscriptions are leased at the hosted store as it goes over, and those of a
+          repo still to come are asked for again at most SubscribeRetryMaxWait apart until it is there. Until then
+          what others write in that repo is heard at the hourly resync (§11.10), since no hint of the old holder's
+          reaches a device that went over
 bar       the same device goes on asking the old holder for its migrations and sends it the Owner's acts, so the bar,
           the questions and Done stay as the holder reports them (ST1, ST12). It asks on its own every
           HolderRetryInterval, and up to HolderRetryMaxInterval apart while no answer comes, sooner while a person
