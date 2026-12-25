@@ -36,8 +36,8 @@
 //	                group's MLS state. Each device runs it by itself for a repo its state shows deleted with now
 //	                (forgetShredded), once hints are attached. It takes the records of the log the repo was shredded
 //	                in: a merged storage's repos stand under one id in two logs, and the keys of the other log open
-//	                what that one's store still holds. Under a standing merge entry they are the same keys, and go too
-//	                (shreddedLogs)
+//	                what that one's store still holds. Under a standing merge entry older than the shred they are the
+//	                same keys, and go too (shreddedLogs)
 //
 // §11.7's checkpoint signal is EvsRepoKey.Cause: a REMOVE generation's first write to each file is a full
 // checkpoint (R-KEYS-3).
@@ -462,9 +462,10 @@ type gkmMergeView interface {
 }
 
 // The logs whose records of the repo go with its shred in log: log itself, and that of each store given over to log's
-// under an entry that still stands, since the repo's keys there are the ones carried into log. A device that never took
-// the form that carries them would keep them otherwise. Once the entry's designation ended, that store may hold the only
-// whole copy, so its keys stay. Nil for a nil log, which is every one.
+// under an entry that still stands and is older than the shred, since the repo's keys there are the ones carried into
+// log. A device that never took the form that carries them would keep them otherwise. A repo shredded before the entry
+// was in log's store no more when the other one was given over, and once the entry's designation ended the repo may not
+// have arrived: that store may hold the only whole copy then, so its keys stay. Nil for a nil log, which is every one.
 func (self *GkmGroupClient) shreddedLogs(repoId Id, log []byte) [][]byte {
 	if log == nil {
 		return nil
@@ -474,9 +475,10 @@ func (self *GkmGroupClient) shreddedLogs(repoId Id, log []byte) [][]byte {
 	if err != nil || !bytes.Equal(gkmStateLog(state), log) {
 		return logs
 	}
-	if view, ok := state.(gkmMergeView); ok {
+	repo := state.Repo(repoId)
+	if view, ok := state.(gkmMergeView); ok && gkmRepoShredded(repo) {
 		for _, merge := range view.HostedStoreMerges() {
-			if merge.EndedAt == 0 && self.givesKeysOver(state, repoId, &merge) {
+			if merge.EndedAt == 0 && merge.At < repo.GetDeletion().GetDeletedAt() && self.givesKeysOver(state, repoId, &merge) {
 				logs = append(logs, merge.SourceGenesisSha256[:])
 			}
 		}
