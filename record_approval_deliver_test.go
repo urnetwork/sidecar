@@ -171,7 +171,7 @@ func (self *testDeliverLog) reads(logId Id, sidecarId Id) bool {
 }
 
 // The pending request by its log and its id.
-func (self *testDeliverLog) storedRequest(logId Id, approvalId Id) *StoredApprovalRequest {
+func (self *testDeliverLog) storedRequest(logId Id, approvalId Id, storedSigned []byte) *StoredApprovalRequest {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	for _, waiting := range self.pending {
@@ -195,7 +195,7 @@ func (self *testDeliverLog) answersOf(signerId Id) ([]*approvalOwnAnswer, error)
 			kind = RecordKindApprovalCancel
 		}
 		if approvalId, ok := recordAnswerApprovalIdOf(kind, storedSigned); ok && approvalSignedBy(storedSigned, signerId) {
-			answers = append(answers, &approvalOwnAnswer{request: self.storedRequest(logId, approvalId), storedSigned: storedSigned, logIds: []Id{logId}})
+			answers = append(answers, &approvalOwnAnswer{request: self.storedRequest(logId, approvalId, storedSigned), storedSigned: storedSigned, logIds: []Id{logId}})
 		}
 	}
 	return answers, nil
@@ -778,17 +778,39 @@ func TestDeliveredRefusalOfADeviceRevokedSinceStands(t *testing.T) {
 	}
 }
 
-// An answer that was delivered while the rest of the log does not read closes the request, and its copy goes to the vault
-// at the same poll, once: the member's other devices do not show a card nobody can answer until the rest reads.
+// An answer that was delivered while the rest of the log does not read closes the request, a denial or a cancel, though
+// its device was revoked since, and its copy goes to the vault at the same poll, once: the member's other devices do not
+// show a card nobody can answer until the rest reads.
 func TestDeliveredAnswerIsCopiedThoughTheRestDoesNotRead(t *testing.T) {
-	world := newTestDeliveredWorld(t)
-	answer := testQuorumDecision(t, world.spend, world.request, world.spend.other, world.spend.otherDevice, protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY)
-	world.deliver(answer, false)
-	world.deliveries.err = errors.New("the base's head does not read")
-	for range 2 {
-		world.poll()
-		if status := world.status(world.request.ApprovalId()); status != ApprovalStatusDenied || len(world.copies.copies) != 1 || !bytes.Equal(world.copies.copies[0], answer) {
-			t.Fatalf("status %s, %d copies in the vault", status, len(world.copies.copies))
+	for _, test := range []struct {
+		name    string
+		cancel  bool
+		revoked bool
+		want    ApprovalStatusState
+	}{
+		{name: "a denial", want: ApprovalStatusDenied},
+		{name: "a denial of a device revoked since", revoked: true, want: ApprovalStatusDenied},
+		{name: "a cancel", cancel: true, want: ApprovalStatusCancelled},
+		{name: "a cancel of a device revoked since", cancel: true, revoked: true, want: ApprovalStatusCancelled},
+	} {
+		world := newTestDeliveredWorld(t)
+		approvalId := world.request.ApprovalId()
+		answer := testQuorumDecision(t, world.spend, world.request, world.spend.other, world.spend.otherDevice, protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY)
+		if test.cancel {
+			answer = testDeliveryCancel(t, world.spend, approvalId, world.spend.otherDevice)
+		}
+		if test.revoked {
+			device := [2]Id{world.spend.otherDevice, world.spend.other}
+			delete(world.states.approvalCapable, device)
+			world.states.formerlyCapable = map[[2]Id]bool{device: true}
+		}
+		world.deliver(answer, test.cancel)
+		world.deliveries.err = errors.New("the base's head does not read")
+		for poll := range 2 {
+			world.poll()
+			if status := world.status(approvalId); status != test.want || len(world.copies.copies) != 1 || !bytes.Equal(world.copies.copies[0], answer) {
+				t.Errorf("%s, poll %d: status %s, want %s, %d copies in the vault", test.name, poll, status, test.want, len(world.copies.copies))
+			}
 		}
 	}
 }

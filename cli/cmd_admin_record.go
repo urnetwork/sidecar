@@ -40,8 +40,10 @@ func (self *urDaemonNetwork) fileNewTeamRecord(ctx context.Context) (sidecar.Id,
 	if err != nil {
 		return sidecar.Id{}, err
 	}
-	// before the log is read nobody knows whether a team record stands
-	awaitUrStanding(ctx, running, defaultUrMountSettings().StandTimeout)
+	// before the log is read nobody knows whether a team record stands, and a person who stopped the wait files none
+	if err := awaitUrStanding(ctx, running, defaultUrMountSettings().StandTimeout); err != nil {
+		return sidecar.Id{}, err
+	}
 	client, err := self.evsClient()
 	if err != nil {
 		return sidecar.Id{}, err

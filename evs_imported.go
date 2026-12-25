@@ -27,7 +27,9 @@
 //	         the ref's start, each kept as a loss with its read records (EvsPinStore.lowerByReseed). A pin the store in
 //	         use goes on from stays, and is no loss: it rose there, on a ref made since, or while no ask was answered.
 //	         That is judged on the store's own heads, listed once, and its log between them and the pin
-//	         (evsImportHeads); heads it does not give are an ask with no answer
+//	         (evsImportHeads); heads it does not give are an ask with no answer. A mount may have applied more of a ref
+//	         than the pin says, as where its replay stopped part way: what it applied past the export is a loss of the
+//	         ref too, which it starts again on, whether or not the pin falls
 //	once     the device then holds the migration settled (imports/<repo_id> beside the pins), whether it lowered a pin or
 //	         none, and so does one that held no pin of the repo when it first met the merge: the same statement lowers
 //	         no pin ever again, so what evs serves later below a pin is a rollback as it always was
@@ -82,6 +84,9 @@ var (
 	evsImportedErasuresAgain func(ctx context.Context, client *EvsClient, repoId Id)
 )
 
+// How far this device's mounts applied each ref of the repo, as pins; nil on a leg with no mount (evs_local_imported.go).
+var evsImportedApplied func(client *EvsClient, repoId Id) ([]*EvsPin, error)
+
 // Hears that a repo's import was settled with a loss, once its pins fell; nil on a leg that tells nobody.
 var evsImportedSettled func(client *EvsClient, repoId Id, taken *EvsImportTaken)
 
@@ -122,7 +127,7 @@ type EvsImportTaken struct {
 // One ref an import holds an older history of.
 type EvsImportLoss struct {
 	RefId Id `json:"ref_id"`
-	// The version this device had verified, and the one the export held, 0 for none.
+	// The version this device had verified, or a mount of it applied, and the one the export held, 0 for none.
 	FromVersion uint64 `json:"from_version"`
 	Version     uint64 `json:"version,omitempty"`
 	// Whether a mount kept the tip the ref had, which KeptCount counts then (evs_local_imported.go).
@@ -607,8 +612,14 @@ func (self *EvsClient) settleImport(ctx context.Context, repoId Id, refId Id, st
 	if err != nil {
 		return err
 	}
+	applied := []*EvsPin{}
+	if evsImportedApplied != nil {
+		if applied, err = evsImportedApplied(self, repoId); err != nil {
+			return err
+		}
+	}
 	now := self.clock.Now()
-	if len(pins) == 0 {
+	if len(pins) == 0 && len(applied) == 0 {
 		if migrationId == nil {
 			// the repo's pins went while this read waited
 			return nil
@@ -693,6 +704,20 @@ func (self *EvsClient) settleImport(ctx context.Context, repoId Id, refId Id, st
 		lowered = append(lowered, &EvsPin{RepoId: repoId, RefId: pin.RefId, Version: version, Chain: chain, PinnedAt: now})
 		taken.Losses = slices.DeleteFunc(taken.Losses, func(loss *EvsImportLoss) bool { return loss.RefId == pin.RefId })
 		taken.Losses = append(taken.Losses, &EvsImportLoss{RefId: pin.RefId, FromVersion: pin.Version, Version: version})
+	}
+	for _, ref := range applied {
+		version, chain, held := statement.Ref(ref.RefId)
+		if !held {
+			chain = EvsChainStart(repoId, ref.RefId)
+		}
+		if ref.Version <= version || slices.ContainsFunc(taken.Losses, func(loss *EvsImportLoss) bool { return loss.RefId == ref.RefId }) {
+			continue
+		}
+		if stands, err := heads.goOnFrom(ctx, ref, version, chain); err != nil {
+			return self.importNotLearned(ctx, repoId, storeCount, heads.askedAt, err)
+		} else if !stands {
+			taken.Losses = append(taken.Losses, &EvsImportLoss{RefId: ref.RefId, FromVersion: ref.Version, Version: version})
+		}
 	}
 	if self.pins.importStores() != storeCount {
 		// the statement of one store, or its heads, judge no pin of the other's

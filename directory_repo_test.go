@@ -640,6 +640,36 @@ func TestDirectoryMaintainReposAnnouncesPredatingRepos(t *testing.T) {
 	}
 }
 
+// A directory a person filed after the Team deleted another announces no repo that stood before it on a device's own
+// word: the marker that kept one private went with the deleted directory, and nothing says which had one. A person's own
+// announcement shows it.
+func TestDirectoryAfterADeletedOneAnnouncesNoOlderRepoUnasked(t *testing.T) {
+	world := newTestDirectoryWorld(t, nil)
+	writer := world.memberWriter(sidecar.NewId())
+	world.publish()
+	older := world.createRepo(protocol.RepoKind_REPO_KIND_GENERAL, nil, writer)
+	directory := world.directoryFixture.Repos[world.directoryId]
+	directory.Admins[0].At = world.directoryAuth.Tip().Pin().GetVersion() + 1
+	world.directoryFixture.Repos[sidecar.NewId()] = &sidecartest.FakeDirectoryRepo{
+		Kind: protocol.RepoKind_REPO_KIND_DIRECTORY, Admins: slices.Clone(directory.Admins), Deleted: true,
+	}
+	world.publish()
+	device := world.deviceWith(writer, &testDirectoryClientOptions{repoDisplayName: func(repoId sidecar.Id) string { return "acquisition talks" }})
+	device.mustSync(t)
+	if writes, err := device.client.MaintainRepos(t.Context()); err != nil || len(writes) != 0 {
+		t.Fatalf("a device announced %d older repos: %v", len(writes), err)
+	}
+	if _, err := device.client.AnnounceRepo(t.Context(), &sidecar.DirectoryRepoAnnounceArgs{RepoId: older, DisplayName: "a new name", Confirmed: true}); err != nil {
+		t.Fatal(err)
+	}
+	device.flush(t)
+	reader := world.reader(nil)
+	reader.mustSync(t)
+	if item := testRepoItemShown(t, reader, older); item == nil || item.Announcement.GetWhat().GetTitle() != "a new name" {
+		t.Errorf("the person's announcement: %+v", item)
+	}
+}
+
 // QD-748's other half: a repo marked private is made only once the directory stands, so it never predates it. Its
 // creating device's marker keeps it private, and another admin's device writes nothing over it, whatever display name
 // it knows, until the creator is revoked, when it re-signs the marker as a marker; a repo whose creator died before

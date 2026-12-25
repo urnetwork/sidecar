@@ -82,4 +82,30 @@ func TestClaimsNameAnEvsTreeByItsRepo(t *testing.T) {
 	if got := resolve(elsewhere); !got.EvsRepo || got.RepoId == nil || *got.RepoId != repoId || got.ProjectLabel != "field notes" {
 		t.Errorf("a mounted tree: %+v", got)
 	}
+
+	// another work tree of that repository (git worktree add), as a harness makes one for each of its sessions, whose
+	// remote is the same forge's; and a repository within it (git submodule), which is one of its own
+	within := func(name string, gitDirectory string, files map[string]string) *SidecarClaimsResolution {
+		t.Helper()
+		directory := filepath.Join(home, "work", name)
+		gitDirectory = filepath.Join(project, ".git", filepath.FromSlash(gitDirectory))
+		for _, made := range []string{directory, gitDirectory} {
+			if err := os.MkdirAll(made, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for file, content := range files {
+			writeTestFile(t, filepath.Join(gitDirectory, file), content)
+		}
+		writeTestFile(t, filepath.Join(directory, ".git"), "gitdir: "+gitDirectory+"\n")
+		return daemon.ResolveClaims(t.Context(), &DaemonHello{UrLocal: 1, Mode: DaemonModeHook, Version: "synthetic-version", Cwd: directory}, networkId)
+	}
+	if got := within("billing-review", "worktrees/billing-review", map[string]string{"commondir": "../..\n"}); !got.EvsRepo || got.RepoId == nil ||
+		*got.RepoId != repoId || got.ProjectLabel != "field notes" {
+		t.Errorf("another work tree of a mounted repository: %+v", got)
+	}
+	submodule := map[string]string{"config": "[remote \"origin\"]\n\turl = https://git.example/acme/fonts.git\n"}
+	if got := within("fonts", "modules/fonts", submodule); got.EvsRepo || got.RepoId != nil || got.ProjectLabel != "git.example/acme/fonts" {
+		t.Errorf("a submodule of a mounted repository: %+v", got)
+	}
 }

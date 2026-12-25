@@ -1,8 +1,8 @@
-// The keys of the shared inboxes a removal takes along (§5.6's "first explain what will be lost", §10.6's late
-// delivery, §14.7). gkm serves a device its own deliveries alone, and only a device that holds a repo's key can hand it
-// to another, so once the last device holding a group's or the admin inbox's key is revoked nobody reads that inbox's
-// mail again. The log says who may read an inbox, never who holds its key, so before a removal is signed this device
-// looks for the key itself wherever it goes on reading the inbox:
+// The keys of the shared inboxes and of the Team's record a removal takes along (§5.6's "first explain what will be
+// lost", §10.6's late delivery, §14.7). gkm serves a device its own deliveries alone, and only a device that holds a
+// repo's key can hand it to another, so once the last device holding a group's or the admin inbox's key is revoked nobody
+// reads that inbox's mail again. The log says who may read an inbox, never who holds its key, so before a removal is
+// signed this device looks for the key itself wherever it goes on reading the inbox:
 //
 //	here     it goes on reading the inbox and holds the key: nothing is lost, and the plan names no row
 //	waiting  it goes on reading the inbox and holds no key yet, as just after an admin's role was given: whoever holds
@@ -15,7 +15,9 @@
 // others row is only shown. A device signing itself out holds the keys, so it first hands them on, and its review names
 // each inbox no other device is known to hold the keys of as unhanded (identity_logout_review.go). A role that ends an
 // Owner's or Admin's reading of the admin inbox takes its keys along as a removal does, and is held the same way
-// (config_member_role.go). The revocation of a person's own lost or stolen device is never held, since each minute it
+// (config_member_role.go). The Team's record is read by role too, so its keys go the same ways, and it has a row beside
+// the inboxes', Record: the device that made it reads it no more once its person's role ended (§8.8), and may be the only
+// one that held its keys. The revocation of a person's own lost or stolen device is never held, since each minute it
 // stands is the finder's: its plan names the rows, and confirming the plan confirms them.
 //
 // What the leaving devices moved into a repo from another store goes the same way (§11.13.1's vouch row): a device that
@@ -53,16 +55,21 @@ const (
 	inboxKeysHere = "here"
 )
 
-// A removal is held: a shared inbox would lose its keys with the devices it revokes.
-var ErrInboxKeysLost = errors.New("the removal is held: the keys of a shared inbox, or what was moved into a repo, would be lost")
+// InboxKeys.Kind of the Team's record.
+const InboxKindRecord = "record"
 
-// One shared inbox a removal may lose the keys of.
+// A removal is held: a shared inbox or the Team's record would lose its keys with the devices it revokes.
+var ErrInboxKeysLost = errors.New("the removal is held: the keys of a shared inbox or of the Team's record, or what was moved into a repo, would be lost")
+
+// One shared inbox, or the Team's record, a removal may lose the keys of.
 type InboxKeys struct {
 	RepoId Id
 	// The inbox's kind, group or admin.
 	Inbox protocol.RepoInbox
 	// InboxKeysWaiting, InboxKeysNobody or InboxKeysOthers; of a moved repo InboxKeysUnread too.
 	Keys string
+	// The row is of the Team's record, which is no inbox: Inbox is none.
+	Record bool
 	// The row is of what was moved into the repo, no inbox's keys: Inbox is none.
 	Moved bool
 	// The moved repo's name where this device knows it, for the person alone: no error carries it.
@@ -79,6 +86,9 @@ func (self *InboxKeys) Kind() string {
 	if self.Moved {
 		return "moved"
 	}
+	if self.Record {
+		return InboxKindRecord
+	}
 	if self.Inbox == protocol.RepoInbox_REPO_INBOX_ADMIN {
 		return "admin"
 	}
@@ -90,6 +100,9 @@ func (self *InboxKeys) Notice() string {
 	if self.Moved {
 		return self.movedNotice()
 	}
+	if self.Record {
+		return self.recordNotice()
+	}
 	name := fmt.Sprintf("the %s inbox %s", self.Kind(), self.RepoId)
 	switch self.Keys {
 	case InboxKeysWaiting:
@@ -99,6 +112,20 @@ func (self *InboxKeys) Notice() string {
 	}
 	if self.Keys == InboxKeysUnhanded {
 		return name + ": no other device is known to hold its keys, and its mail may become unreadable for everyone: keep this device signed in until somebody else reads its mail"
+	}
+	return name + ": this device does not read it, so it cannot tell whether those who still do have its keys: ask one of them first"
+}
+
+// Notice of the Team's record.
+func (self *InboxKeys) recordNotice() string {
+	name := fmt.Sprintf("the Team's record %s", self.RepoId)
+	switch self.Keys {
+	case InboxKeysWaiting:
+		return name + ": its keys have not reached this device yet, or the key server did not answer, and what it holds may become unreadable for everyone: keep a device that reads it online until they have, then try again"
+	case InboxKeysNobody:
+		return name + ": nobody else reads it, and what it holds becomes unreadable for everyone: make another member an Owner or Admin first"
+	case InboxKeysUnhanded:
+		return name + ": no other device is known to hold its keys, and what it holds may become unreadable for everyone: keep this device signed in until another Owner's or Admin's device reads it"
 	}
 	return name + ": this device does not read it, so it cannot tell whether those who still do have its keys: ask one of them first"
 }
@@ -156,9 +183,9 @@ func inboxKeysHold(inboxes []*InboxKeys) error {
 	return &InboxKeysError{Inboxes: held}
 }
 
-// The shared inboxes that lose a reader when revokedIds are revoked, and with them the member memberId where a removal
-// ends the member, nil for a device alone, as ownId sees them: inboxKeysHere stands for each it goes on reading, whose
-// key is still to be looked for. In id order.
+// The shared inboxes, and the Team's record, that lose a reader when revokedIds are revoked, and with them the member
+// memberId where a removal ends the member, nil for a device alone, as ownId sees them: inboxKeysHere stands for each it
+// goes on reading, whose key is still to be looked for. In id order.
 func (self *ConfigState) inboxesLosingDevices(revokedIds []Id, memberId *Id, ownId Id) []*InboxKeys {
 	memberIds := []Id{}
 	if memberId != nil {
@@ -169,39 +196,15 @@ func (self *ConfigState) inboxesLosingDevices(revokedIds []Id, memberId *Id, own
 
 // inboxesLosingDevices for the devices and recovery keys of several members.
 func (self *ConfigState) inboxesLosing(revokedIds []Id, memberIds []Id, ownId Id) []*InboxKeys {
-	at := time.UnixMilli(self.timeMs)
 	inboxes := []*InboxKeys{}
 	for _, repoId := range configShrinkRepoIds(self) {
-		repo := self.Repo(repoId)
-		if !AclRepoIsInbox(repo) || !aclRepoRowStands(repo) {
-			continue
-		}
-		holders, err := KeyHolders(self, repoId, at)
-		if err != nil {
-			continue
-		}
-		inbox := &InboxKeys{RepoId: repoId, Inbox: repo.GetInbox(), Keys: InboxKeysNobody}
-		revoked := false
-		for _, holder := range holders {
-			// a Delegation hands nothing on to a person, so it is no reader here
-			if holder.Kind != GkmHolderLeaf && holder.Kind != GkmHolderRecovery {
-				continue
+		inbox := self.inboxLosing(repoId, ownId, func(holder GkmHolder, holderId Id) bool {
+			if holder.Kind == GkmHolderRecovery {
+				return slices.Contains(memberIds, holderId)
 			}
-			holderId, err := IdFromBytes(holder.Id)
-			if err != nil {
-				continue
-			}
-			switch {
-			case holder.Kind == GkmHolderLeaf && slices.Contains(revokedIds, holderId):
-				revoked = true
-			case holder.Kind == GkmHolderRecovery && slices.Contains(memberIds, holderId):
-			case holder.Kind == GkmHolderLeaf && holderId == ownId:
-				inbox.Keys = inboxKeysHere
-			case inbox.Keys == InboxKeysNobody:
-				inbox.Keys = InboxKeysOthers
-			}
-		}
-		if revoked {
+			return slices.Contains(revokedIds, holderId)
+		})
+		if inbox != nil {
 			inboxes = append(inboxes, inbox)
 		}
 	}
@@ -209,15 +212,77 @@ func (self *ConfigState) inboxesLosing(revokedIds []Id, memberIds []Id, ownId Id
 	return inboxes
 }
 
-// The admin inbox where memberIds stop reading it by no longer being an Owner or Admin, as inboxesLosingDevices tells it.
-func (self *ConfigState) inboxesLosingAdmin(ownId Id, memberIds ...Id) []*InboxKeys {
-	deviceIds := []Id{}
-	for _, memberId := range memberIds {
-		deviceIds = append(deviceIds, self.standingDeviceIds(memberId)...)
+// The row of repoId, a shared inbox or the Team's record, once those of its readers that leaves names are gone, as ownId
+// sees it. Nil for any other repo, and where no device among its readers leaves.
+func (self *ConfigState) inboxLosing(repoId Id, ownId Id, leaves func(holder GkmHolder, holderId Id) bool) *InboxKeys {
+	repo := self.Repo(repoId)
+	record := repo.GetKind() == protocol.RepoKind_REPO_KIND_TEAM_RECORD
+	if !AclRepoIsInbox(repo) && !record || !aclRepoRowStands(repo) {
+		return nil
 	}
-	return slices.DeleteFunc(self.inboxesLosing(deviceIds, memberIds, ownId), func(inbox *InboxKeys) bool {
+	holders, err := KeyHolders(self, repoId, time.UnixMilli(self.timeMs))
+	if err != nil {
+		return nil
+	}
+	inbox := &InboxKeys{RepoId: repoId, Inbox: repo.GetInbox(), Record: record, Keys: InboxKeysNobody}
+	losing := false
+	for _, holder := range holders {
+		// a Delegation hands nothing on to a person, so it is no reader here
+		if holder.Kind != GkmHolderLeaf && holder.Kind != GkmHolderRecovery {
+			continue
+		}
+		holderId, err := IdFromBytes(holder.Id)
+		if err != nil {
+			continue
+		}
+		switch {
+		case leaves(holder, holderId):
+			losing = losing || holder.Kind == GkmHolderLeaf
+		case holder.Kind == GkmHolderLeaf && holderId == ownId:
+			inbox.Keys = inboxKeysHere
+		case inbox.Keys == InboxKeysNobody:
+			inbox.Keys = InboxKeysOthers
+		}
+	}
+	if !losing {
+		return nil
+	}
+	return inbox
+}
+
+// The admin inbox and the Team's record where moves, changes of roles that land together, end a member's reading of them,
+// as inboxesLosingDevices tells them. The admin inbox is its Owners' and Admins' by their role alone; of the record's
+// readers those leave who read it no more with the roles changed, so an Admin made auditor, or a device that another one
+// made an admin of the record, takes no key along.
+func (self *ConfigState) inboxesLosingRoles(ownId Id, moves ...MemberRoleMove) []*InboxKeys {
+	deviceIds, memberIds := []Id{}, []Id{}
+	for _, move := range moves {
+		if configRoleAdmitsMembers(move.Role) && !configRoleAdmitsMembers(move.NewRole) {
+			deviceIds = append(deviceIds, self.standingDeviceIds(move.MemberId)...)
+			memberIds = append(memberIds, move.MemberId)
+		}
+	}
+	inboxes := slices.DeleteFunc(self.inboxesLosing(deviceIds, memberIds, ownId), func(inbox *InboxKeys) bool {
 		return inbox.Inbox != protocol.RepoInbox_REPO_INBOX_ADMIN
 	})
+	after := self.movedRoleChange(moves...).after
+	for _, repoId := range configShrinkRepoIds(self) {
+		if self.Repo(repoId).GetKind() != protocol.RepoKind_REPO_KIND_TEAM_RECORD {
+			continue
+		}
+		holders, err := KeyHolders(after, repoId, time.UnixMilli(self.timeMs))
+		if err != nil {
+			continue
+		}
+		inbox := self.inboxLosing(repoId, ownId, func(holder GkmHolder, holderId Id) bool {
+			return !holders.Contains(holder.Kind, holder.Id)
+		})
+		if inbox != nil {
+			inboxes = append(inboxes, inbox)
+		}
+	}
+	slices.SortFunc(inboxes, func(a *InboxKeys, b *InboxKeys) int { return a.RepoId.Cmp(b.RepoId) })
+	return inboxes
 }
 
 // The inboxes an open proposal's removal, or its role changes together, take along, as inboxesLosingDevices tells them.
@@ -225,13 +290,7 @@ func (self *ConfigState) inboxesLosingMoves(proposal *MemberProposal, ownId Id) 
 	if proposal.removes != nil {
 		return self.inboxesLosingDevices(self.standingDeviceIds(*proposal.removes), proposal.removes, ownId)
 	}
-	memberIds := []Id{}
-	for _, move := range proposal.Moves {
-		if configRoleAdmitsMembers(move.Role) && !configRoleAdmitsMembers(move.NewRole) {
-			memberIds = append(memberIds, move.MemberId)
-		}
-	}
-	return self.inboxesLosingAdmin(ownId, memberIds...)
+	return self.inboxesLosingRoles(ownId, proposal.Moves...)
 }
 
 // memberId's untagged devices that no entry has revoked.

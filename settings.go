@@ -225,6 +225,13 @@ type SidecarSettings struct {
 	// sign-out (§5.6; identity_remove_api.go): 10 s, a third of the 30 s a daemon's call has, so the sign-out has the
 	// rest. The removal is kept and goes again after it. Non-positive is the default.
 	ReplacedRemoveTimeout time.Duration
+	// How long a start waits for api's answer to a binding that an enrollment before it left unfinished (§5.6;
+	// identity_binding_retry.go): 10 s, as ReplacedRemoveTimeout, since a lock, a logout and an enrollment all wait for it.
+	// The binding is kept and goes again after it. Non-positive is the default.
+	PendingBindingTimeout time.Duration
+	// How long such a binding waits before it goes to api again, while the device runs no client: 30 s. Non-positive is
+	// the default.
+	PendingBindingRetryInterval time.Duration
 	// How long a signed statement whose post's answer was lost, or that api could not take, waits before its post goes
 	// again (§5.6's sign row; identity_pending.go): 30 s. Non-positive is the default.
 	PendingStatementRetryInterval time.Duration
@@ -368,6 +375,10 @@ type SidecarLocalSettings struct {
 	// it, and a second instance on one host passes its own. Zero lets the OS choose each service's port, as a test
 	// does.
 	FirstPort int `settings:"zero"`
+	// This host opens no port of its own to the internet, as a cloud VM's or an enclave's daemon does not (D-SOCK-20,
+	// D-ENC-22): the mail receiver binds no direct MX there, whatever an Admin named the device for (§15.4). False, the
+	// default and every other host's, leaves that to the network's designations. ur sets it, never a person.
+	EgressOnly bool
 	// How long a local service's address waits after an accept that failed for now, as while the process is out of file
 	// descriptors, before it accepts again: 100 ms, as the edges wait (mxedgeservice, tlsedgeservice).
 	AcceptRetryDelay time.Duration
@@ -1613,6 +1624,8 @@ func DefaultSidecarSettings() *SidecarSettings {
 		ActFollowTimeout:              10 * time.Second,
 		PendingRemoveRetryInterval:    30 * time.Second,
 		ReplacedRemoveTimeout:         10 * time.Second,
+		PendingBindingTimeout:         10 * time.Second,
+		PendingBindingRetryInterval:   30 * time.Second,
 		PendingStatementRetryInterval: 30 * time.Second,
 		WaitingDeviceCount:            16,
 		MemberInviteJoinAge:           30 * 24 * time.Hour,
