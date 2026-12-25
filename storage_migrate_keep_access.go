@@ -450,8 +450,13 @@ func (self *Sidecar) retireStoreIndexer(ctx context.Context, state *ConfigState,
 	if err != nil {
 		return err
 	}
-	_, err = act.Run(ctx, nil)
-	return err
+	if _, err := act.Run(ctx, nil); err != nil {
+		return err
+	}
+	if designation.Retire {
+		self.endRetiredEnclaveKeeping(ctx, designation.Scope)
+	}
+	return nil
 }
 
 // This device's clients use the store it holds as its island, which its log names no store indexer for any more. The
