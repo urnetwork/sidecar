@@ -185,7 +185,9 @@ func TestDeviceSealRepoOfARemovedDevice(t *testing.T) {
 }
 
 // An id that evs holds for another creator is never this device's to place: the reads after the refusal ask no more, and each
-// says so, for the block set takes another id by that answer and may fail to keep it.
+// says so, for the block set takes another id by that answer and may fail to keep it. The repo holds none of the member's
+// records then, however the read found it half made: gkm has no placement of an id that evs never placed for this network,
+// and one that read as settling held up every list of the member's connections for good.
 func TestDeviceSealRepoGivenUpIsAskedForOnce(t *testing.T) {
 	net := newTestConfigNet(t)
 	repoId := testConfigId("an id another creator placed")
@@ -200,8 +202,9 @@ func TestDeviceSealRepoGivenUpIsAskedForOnce(t *testing.T) {
 		writer.Write(body)
 	}), newEvsTestStore(t))
 	store := newTestDeviceSealRepoStore(test.clock, config, net.owner.sidecarId)
+	unplaced := fmt.Errorf("%w: gkm has no placement of the repo yet: %w", ErrGkmKeyMissing, &GkmError{Status: http.StatusNotFound})
 	for readCount := range 4 {
-		finished, err := store.finishRepo(t.Context(), test.client, repoId, errGkmGroupUnformed)
+		finished, err := store.finishRepo(t.Context(), test.client, repoId, unplaced)
 		// the first read finds it, the second asks for it
 		if refused := 0 < readCount; finished || refused != IsEvsRepoPlaced(err) || refused != connectionRepoHoldsNone(err) {
 			t.Errorf("read %d answered %t, %v", readCount+1, finished, err)
@@ -219,9 +222,9 @@ func TestDeviceSealRepoGivenUpIsAskedForOnce(t *testing.T) {
 	if err := store.sidecar.createSecretRepoAt(t.Context(), test.client, drawnId, EvsCreateRepoArgs{OwnerMemberId: &memberId, Confirmed: true}); !IsEvsRepoPlaced(err) {
 		t.Fatalf("a creation under an id that another creator holds answered %v", err)
 	}
-	for range 2 {
-		if finished, err := store.finishRepo(t.Context(), test.client, drawnId, errGkmGroupUnformed); finished || !IsEvsRepoPlaced(err) || !connectionRepoHoldsNone(err) {
-			t.Errorf("a read after the refusal answered %t, %v", finished, err)
+	for _, readErr := range []error{errGkmGroupUnformed, unplaced} {
+		if finished, err := store.finishRepo(t.Context(), test.client, drawnId, readErr); finished || !IsEvsRepoPlaced(err) || !connectionRepoHoldsNone(err) {
+			t.Errorf("a read that ended with %v after the refusal answered %t, %v", readErr, finished, err)
 		}
 	}
 	if putCount != 2 {
@@ -230,7 +233,8 @@ func TestDeviceSealRepoGivenUpIsAskedForOnce(t *testing.T) {
 }
 
 // A secret repo's id that another creator placed first (QD-927) is given up for another, as any repo's is, and the last
-// refusal is the caller's with no id: none of them is this member's to finish.
+// refusal is the caller's with no id: none of them is this member's to finish. Each id given up is withdrawn in the log,
+// where the member's other devices read it, and evs is asked to delete none: what it has there is the other creator's.
 func TestDeviceSealRepoPicksAnotherIdWhenPlaced(t *testing.T) {
 	for _, row := range []struct {
 		placedCount int
@@ -242,6 +246,9 @@ func TestDeviceSealRepoPicksAnotherIdWhenPlaced(t *testing.T) {
 	} {
 		putCount := 0
 		test := newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			if request.Method == http.MethodDelete {
+				t.Errorf("evs was asked to delete %s", request.URL.Path)
+			}
 			if request.Method != http.MethodPut {
 				return
 			}
@@ -254,10 +261,25 @@ func TestDeviceSealRepoPicksAnotherIdWhenPlaced(t *testing.T) {
 		}), newEvsTestStore(t))
 		core, memberId := &Sidecar{clock: test.clock}, NewId()
 		repoId, err := core.createSecretRepo(t.Context(), test.client, EvsCreateRepoArgs{OwnerMemberId: &memberId, Confirmed: true})
-		filed := []Id{}
+		filed, withdrawn := []Id{}, []Id{}
 		for _, body := range test.poster.bodies {
+			if deletion, ok := body.(*protocol.RepoDelete); ok {
+				withdrawnId, _ := IdFromBytes(deletion.GetRepoId())
+				withdrawn = append(withdrawn, withdrawnId)
+				if !deletion.GetNow() || len(deletion.GetDeletionId()) != len(Id{}) {
+					t.Errorf("an id given up was withdrawn as %v", deletion)
+				}
+				continue
+			}
 			filedId, _ := IdFromBytes(body.(*protocol.RepoCreate).GetRepoId())
 			filed = append(filed, filedId)
+		}
+		givenUp := filed
+		if row.made {
+			givenUp = filed[:len(filed)-1]
+		}
+		if !slices.Equal(withdrawn, givenUp) {
+			t.Errorf("of %v, %v were withdrawn", filed, withdrawn)
 		}
 		if len(filed) != row.filedCount || slices.Contains(filed[1:], filed[0]) {
 			t.Fatalf("with %d ids placed by another, %v were filed", row.placedCount, filed)
