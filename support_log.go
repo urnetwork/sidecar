@@ -359,7 +359,7 @@ type SupportLog struct {
 	fileLock sync.Mutex
 	// guarded by fileLock: the ring's segments, oldest first, and the newest one's open file
 	segments    []*supportLogSegment
-	current     *os.File
+	current     supportLogFile
 	unreadables map[string]bool
 	// guarded by fileLock: whether the ring writes to disk, from Start until Close closes its file, so false for a
 	// deferred one until Start; and whether its key was drawn and is not on disk yet
@@ -392,6 +392,12 @@ type supportLogSegment struct {
 	// begun by this process: a segment an earlier one left may end in a torn record, after which nothing appended
 	// could be read, so this process appends only to its own
 	appendable bool
+}
+
+// The newest segment's open file: an *os.File outside a test of a disk that fails.
+type supportLogFile interface {
+	io.WriteCloser
+	Truncate(byteCount int64) error
 }
 
 // The ring's path for name.
@@ -883,13 +889,24 @@ func (self *SupportLog) appendWithFileLock(now int64, records []byte) error {
 	if self.current == nil {
 		file, err := os.OpenFile(self.path(newest.name), os.O_WRONLY|os.O_APPEND, 0o600)
 		if err != nil {
+			newest.appendable = false
 			return err
 		}
 		self.current = file
 	}
 	count, err := self.current.Write(records)
+	if err != nil {
+		// a disk with no room takes part of a write, and nothing appended after a torn record could be read
+		if truncateErr := self.current.Truncate(newest.byteCount); truncateErr != nil {
+			newest.byteCount += int64(count)
+			newest.appendable = false
+		}
+		self.current.Close()
+		self.current = nil
+		return err
+	}
 	newest.byteCount += int64(count)
-	return err
+	return nil
 }
 
 // The ring's bytes on disk.

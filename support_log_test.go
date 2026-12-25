@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -492,6 +493,46 @@ func TestSupportLogReadsUpToATornRecordAndSaysSo(t *testing.T) {
 	}
 }
 
+// A segment's file on a disk that has room for a part of the next write, and that may not cut it off again.
+type testSupportLogFullDisk struct {
+	supportLogFile
+	roomByteCount int
+	truncates     bool
+}
+
+func (self *testSupportLogFullDisk) Write(data []byte) (int, error) {
+	count, err := self.supportLogFile.Write(data[:min(self.roomByteCount, len(data))])
+	return count, errors.Join(err, syscall.ENOSPC)
+}
+
+func (self *testSupportLogFullDisk) Truncate(byteCount int64) error {
+	if !self.truncates {
+		return syscall.EIO
+	}
+	return self.supportLogFile.Truncate(byteCount)
+}
+
+// A write that the disk took a part of leaves no torn record before what is written once there is room again: it is cut
+// off, or the ring goes on in a segment of its own.
+func TestSupportLogReadsWhatItWroteAfterTheDiskWasFull(t *testing.T) {
+	for _, truncates := range []bool{true, false} {
+		log := openTestSupportLog(t, t.TempDir(), nil, newSupportLogTestClock())
+		log.flush()
+		func() {
+			log.fileLock.Lock()
+			defer log.fileLock.Unlock()
+			log.current = &testSupportLogFullDisk{supportLogFile: log.current, roomByteCount: 5, truncates: truncates}
+		}()
+		log.Event(SupportLogCodeAppStarted, SupportLogFieldRelease("1.0"))
+		log.flush()
+		log.Event(SupportLogCodeAppStarted, SupportLogFieldRelease("2.0"))
+		started := testSupportLogEvents(testSupportLogBundle(t, log, nil).Document, "app.started")
+		if len(started) == 0 || started[len(started)-1].Fields["release"] != "2.0" {
+			t.Errorf("truncates %t: the ring reads %+v", truncates, started)
+		}
+	}
+}
+
 // A bundle of a ring Close has closed, as an app's support screen or ur support logs can ask for while its process
 // stops: it reads what is on disk and writes nothing, neither the segment_unreadable a torn segment an earlier run left
 // takes on a ring's first read nor a count a failed last flush left, and it opens no file again, so nothing reaches
@@ -536,7 +577,7 @@ func TestSupportLogBundleOfAClosedRingWritesNothing(t *testing.T) {
 			t.Fatalf("a closed ring's bundle changed %s", name)
 		}
 	}
-	current := func() *os.File {
+	current := func() supportLogFile {
 		log.fileLock.Lock()
 		defer log.fileLock.Unlock()
 		return log.current
