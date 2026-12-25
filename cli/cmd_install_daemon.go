@@ -453,8 +453,8 @@ func daemonUnitInstalled(ctx context.Context, cli *urCli) (bool, error) {
 
 // Installs the instance's daemon unit when it is not installed, as `ur indexer add` asks (CORE-M2-09), so an indexer
 // restarts at the user's login, or at boot under linger (owner decision 150). Reports whether it installed one. A
-// unit that is there already is left as it is; Windows' task, which has no file to look for, installs again, which
-// changes nothing.
+// unit that is there already, in any place daemonUnitInstalled looks in, is left as it is; Windows' task, which has no
+// file to look for, installs again, which changes nothing.
 func installDaemonUnitIfAbsent(ctx context.Context, cli *urCli) (bool, error) {
 	env, err := cli.unitEnv()
 	if err != nil {
@@ -465,11 +465,14 @@ func installDaemonUnitIfAbsent(ctx context.Context, cli *urCli) (bool, error) {
 		return false, err
 	}
 	gatewayPort := urGatewayUnitPort(cli)
-	plan, err := unitPlanFor(env, cli.instance, executable, gatewayPort)
-	if err != nil {
-		return false, err
-	}
-	if plan.path != "" {
+	for _, place := range env.places() {
+		plan, err := unitPlanFor(place, cli.instance, executable, gatewayPort)
+		if err != nil {
+			return false, err
+		}
+		if plan.path == "" {
+			continue
+		}
 		if _, err := os.Stat(plan.path); err == nil {
 			return false, nil
 		}

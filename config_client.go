@@ -395,7 +395,8 @@ type ConfigClient struct {
 	floor *bridge.AuthPin
 	// the authlog/ the next follow keeps the log in from then on, nil for none (keepIn)
 	nextStore SidecarStore
-	// the authlog/ the log was kept in before, whose copy goes once the new one holds it: nil for none, under followLock
+	// the authlog/ the log was kept in before, whose copy and vetoes go once the new one holds them: nil for none, under
+	// followLock
 	leftStore SidecarStore
 	// what stopped the last follow, nil once one ends well
 	followErr error
@@ -979,18 +980,25 @@ func (self *ConfigClient) takeNextStore() {
 }
 
 // Removes the copy of the log in the authlog/ it was kept in before, once the new one holds it, so a store that comes
-// back there never starts a restart from a position this device is long past. Under followLock.
+// back there never starts a restart from a position this device is long past; and the vetoes there, once the new one
+// holds those too. Under followLock.
 func (self *ConfigClient) dropLeftStore() {
 	if self.leftStore == nil || self.saveDue || !configClientKeepsLogOf(self.args.Store, self.args.GenesisChain) {
 		// a save with no log to stand on yet writes nothing
 		return
 	}
-	for _, name := range []string{configClientFileName, configVetoFileName} {
+	names, stored := []string{configClientFileName}, self.vetoesStored()
+	if stored {
+		names = append(names, configVetoFileName)
+	}
+	for _, name := range names {
 		if err := self.leftStore.Remove(name); err != nil && !errors.Is(err, ErrSidecarStoreAbsent) {
 			self.log.Warningf("[config]the log's copy beside the store it left stays: %v", err)
 		}
 	}
-	self.leftStore = nil
+	if stored {
+		self.leftStore = nil
+	}
 }
 
 // The channel the follow just armed for a joining device's config key, cleared, so a fired one wakes one wait alone;

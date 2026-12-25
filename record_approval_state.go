@@ -1077,8 +1077,8 @@ func (self *ApprovalInbox) pollOne(ctx context.Context, approvalId Id) error {
 				self.noteLogCancelled(approvalId)
 				return nil
 			}
-			self.askAgain(approvalId, len(decisions))
 		}
+		self.askAgain(approvalId, decisions)
 		// the approvers still asked may answer where this device does not read
 		return self.pollActivation(ctx, approvalId)
 	case errors.Is(err, ErrRecordApprovalCancelled):

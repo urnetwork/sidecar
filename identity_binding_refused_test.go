@@ -368,3 +368,65 @@ func TestLogoutWipesInTimeWhereAPendingBindingsRemovalHangs(t *testing.T) {
 		t.Errorf("the logout left %d network files", len(files))
 	}
 }
+
+// A device that starts with a binding api does not finish holds no identity, while the network's log still admits it and
+// its client lives. Its logout signs and posts the sign-out all the same, with the identity and the token its keychain
+// holds, where the person was told that nothing is enrolled and the client and the keys stayed. A copy of another
+// machine's device signs nothing: the device it names lives on there.
+func TestLogoutSignsOutWithABindingThatDoesNotFinish(t *testing.T) {
+	for _, copied := range []bool{false, true} {
+		world := newPairTestWorld(t)
+		first := world.sidecar.currentIdentity()
+		func() {
+			world.api.stateLock.Lock()
+			defer world.api.stateLock.Unlock()
+			world.api.bindRefusal = &testApiRefusal{status: http.StatusServiceUnavailable, code: "unavailable"}
+		}()
+		candidateId := NewId()
+		if err := world.sidecar.Pair(t.Context(), testPairChildToken(world.api.networkId, candidateId, true)); !errors.Is(err, ErrSidecarBindingPending) {
+			t.Fatalf("copied %t: a bind api could not take: %v", copied, err)
+		}
+		if err := world.sidecar.CloseAndWait(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if copied {
+			record := world.instance.Networks()[0]
+			record.ReplaceRequired = true
+			if err := world.instance.RecordNetwork(record); err != nil {
+				t.Fatal(err)
+			}
+		}
+		world.instance.Close()
+		instance := newInstanceOn(t, world.backend, newFakeKeyStore())
+		world.sidecar = newTestRunningSidecar(t, instance, &world.api.networkId, testSidecarSettings(newTestSidecarPlatform()))
+		world.sidecar.sidecarApi.setTransport(world.api)
+		if err := instance.Unlock(testPass); err != nil {
+			t.Fatal(err)
+		}
+		awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 0))
+		if identity := world.sidecar.currentIdentity(); identity != nil {
+			t.Fatalf("copied %t: a start with the binding pending holds %+v", copied, identity)
+		}
+		installTestRevocationAuthority(t, world.sidecar, first.SidecarId, testAdmissionRow(first.SidecarId, 0))
+
+		err := world.logoutWithin(t, testScaled(20*time.Second))
+		posted := func() int {
+			world.api.stateLock.Lock()
+			defer world.api.stateLock.Unlock()
+			return len(world.api.deltaPosts)
+		}()
+		removed, files := world.api.removedSoFar(), networkFiles(t, world.backend, first.NetworkId)
+		if copied {
+			if !errors.Is(err, ErrSidecarNoIdentity) || posted != 0 || len(removed) != 0 || len(files) == 0 {
+				t.Errorf("a copy's logout: %v, %d statements, removed %v, %d network files", err, posted, removed, len(files))
+			}
+			continue
+		}
+		if err != nil || posted != 1 || !slices.Equal(removed, []Id{first.ClientId, candidateId}) || len(files) != 0 {
+			t.Errorf("the logout: %v, %d statements, removed %v, want %v, %d network files", err, posted, removed, []Id{first.ClientId, candidateId}, len(files))
+		}
+		if byJwt := world.sidecar.sidecarApi.currentByJwt(); byJwt != "" {
+			t.Error("the logout left the removed client's token installed")
+		}
+	}
+}

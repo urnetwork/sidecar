@@ -21,7 +21,8 @@
 //	           does not open here waits or alarms alike for both); a port-limited rule whose ports the device cannot
 //	           open gives no row
 //	egress     S's mode from the rows' BridgeRows, and under exits the exits of S's own spec, else of the first atom S
-//	           holds that has one, each a link, and whether that spec requires default egress on (QD-1053)
+//	           holds that has one, each S can leave through a link (egressExit), and whether that spec requires default
+//	           egress on (QD-1053)
 //	untagged   autogroup:untagged's rows at S, what an sdk provider gives a sealed subject no row binds (QD-733)
 //	compute    where the host asks (BridgeCompileLocal.LinkComputeExits), the exits of the compute block's fetch,
 //	           connect and calendar under exits, by selector, each resolved as egress resolves a spec's exits but to
@@ -953,11 +954,15 @@ func (self *bridgeCompiler) egress() *bridge.BridgeRuleEgress {
 		if row, standing := self.state.standingSidecar(exitId, self.t); !standing || self.pairedReachOnly(row) {
 			continue
 		}
+		ruleId, drainingSince, drainUntil, usable := self.egressExit(exitId)
+		if !usable {
+			continue
+		}
 		link := self.link(exitId)
 		if link == nil {
 			continue
 		}
-		link.RuleId = self.exitRuleId(exitId)
+		link.RuleId, link.DrainingSince, link.DrainUntil = ruleId, drainingSince, drainUntil
 		if !slices.ContainsFunc(egress.Exits, func(held *bridge.BridgeRuleLink) bool {
 			return bytes.Equal(held.GetTargetClientId(), link.GetTargetClientId())
 		}) {
@@ -965,6 +970,26 @@ func (self *bridgeCompiler) egress() *bridge.BridgeRuleEgress {
 		}
 	}
 	return egress
+}
+
+// Whether S can leave through an exit its spec names (§17.9's approved exit), with the exit route it leaves by and that
+// route's drain: an exit with no hard deny, whose exit route is in force and which a rule lets S leave by, the two its
+// hook asks of each flow (§17.6's rule 7), a route withdrawn to drain until its drain's end; and with no document any
+// exit for an untagged S, whose flows rule 4 passes, under a route or none. One whose hook would refuse every flow is no
+// exit S can use: it would hold its share of S's connections beside an exit that works, and ur tun would take the
+// host's default route for it.
+func (self *bridgeCompiler) egressExit(exitId Id) (ruleId []byte, drainingSince int64, drainUntil int64, usable bool) {
+	if exitState := self.acl.sidecarState(exitId); exitState == nil || exitState.hardDeny(self.t) != 0 {
+		return nil, 0, 0, false
+	}
+	if !self.hasDocument && !self.selfTagged {
+		return self.exitRuleId(exitId), 0, 0, true
+	}
+	ruleId, drainingSince, drainUntil = self.exitRoute(exitId)
+	if ruleId == nil || len(self.exitRules(self.acl.ExitRules(self.selfSubject, AclSidecarSubject(exitId), self.now))) == 0 {
+		return nil, 0, 0, false
+	}
+	return ruleId, drainingSince, drainUntil, true
 }
 
 // The egress spec S's exits come from.
@@ -1098,18 +1123,33 @@ func (self *bridgeCompiler) computeExits() []*bridge.BridgeRuleComputeExit {
 	return computeExits
 }
 
-// The id of the lowest exit route in force an exit advertises, nil for none.
+// The id of the lowest exit route in force an exit advertises, one draining left out, nil for none.
 func (self *bridgeCompiler) exitRuleId(exitId Id) []byte {
-	if self.pairedReachOnly(self.state.SidecarRow(exitId)) {
+	ruleId, drainingSince, _ := self.exitRoute(exitId)
+	if drainingSince != 0 {
 		return nil
+	}
+	return ruleId
+}
+
+// The exit route an exit advertises: the lowest id in force, else the one withdrawn to drain that drains longest, with
+// its drain; nil for none.
+func (self *bridgeCompiler) exitRoute(exitId Id) (ruleId []byte, drainingSince int64, drainUntil int64) {
+	if self.pairedReachOnly(self.state.SidecarRow(exitId)) {
+		return nil, 0, 0
 	}
 	for _, rule := range self.ledger.Rules(bridge.SignedType_SIGNED_BRIDGE_ROUTE) {
 		if rule.Owner != exitId || rule.Route.GetKind() != bridge.BridgeRouteKind_BRIDGE_ROUTE_KIND_EXIT {
 			continue
 		}
-		if inForce, since, _ := self.ruleInForce(rule); inForce && since == 0 {
-			return bytes.Clone(rule.RuleId)
+		inForce, since, until := self.ruleInForce(rule)
+		switch {
+		case !inForce:
+		case since == 0:
+			return bytes.Clone(rule.RuleId), 0, 0
+		case ruleId == nil || drainUntil < until:
+			ruleId, drainingSince, drainUntil = bytes.Clone(rule.RuleId), since, until
 		}
 	}
-	return nil
+	return ruleId, drainingSince, drainUntil
 }
