@@ -208,6 +208,9 @@ type evsQueueRecord struct {
 	// made for a store that left this device, whose path the person has changed on this device's own island since: it goes
 	// there no more (evs_queue_leave.go)
 	Passed bool `json:"passed,omitempty"`
+	// the push last built for it on this device's own island, kept before it is sent, so a stop or a lost answer leaves
+	// the island's history to say whether it landed
+	IslandPushId *Id `json:"island_push_id,omitempty"`
 	// written before its content and cleared after it (the file header's record row)
 	Filling bool `json:"filling,omitempty"`
 	// a join's writes, named before their content is kept and cleared as they are applied, and the contents the join

@@ -1,0 +1,142 @@
+//go:build !sidecar_http && !sidecar_page && !ios_extension && !js
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"testing"
+)
+
+// A device its network's store left, and the island it goes on with, whose one repo is the test world's.
+type evsQueueTestIsland struct {
+	*evsQueueTestWriter
+	left  [32]byte
+	own   [32]byte
+	count int
+}
+
+// The device with its store's holder away, nothing waiting yet.
+func newEvsQueueTestIsland(t *testing.T) *evsQueueTestIsland {
+	t.Helper()
+	writer := newEvsQueueTestWriter(t)
+	writer.holder.goAway()
+	return &evsQueueTestIsland{evsQueueTestWriter: writer, left: writer.holder.genesis, own: [32]byte{3}}
+}
+
+// One more change that waits for the store that will leave, nil content for a removal.
+func (self *evsQueueTestIsland) waits(t *testing.T, path string, content []byte) Id {
+	t.Helper()
+	self.count += 1
+	return self.queue(t, path, content, self.count, nil)
+}
+
+// The store with genesis leaves the device.
+func (self *evsQueueTestIsland) leave(t *testing.T, genesis [32]byte) {
+	t.Helper()
+	if err := self.test.client.writeQueue().noteLeft(genesis, func(Id) (string, evsQueueLeftFate) { return "notes", evsQueueLeftGoes }); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The device started again, its own island its store.
+func (self *evsQueueTestIsland) start(t *testing.T) {
+	t.Helper()
+	self.restart(t)
+	endpoint := StorageEndpoint{Url: "https://evs.example", Transport: &evsTestTransport{handler: self.server}, PeerAuthenticated: true}
+	if err := self.test.client.SetStoreEndpoint(endpoint); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// One pass of what goes onto the island, stopped as point is met for the nth time, 0 for no stop.
+func (self *evsQueueTestIsland) take(t *testing.T, point string, nth int) {
+	t.Helper()
+	queue, met := self.test.client.writeQueue(), 0
+	queue.killAt = func(at string) error {
+		if at == point {
+			if met += 1; met == nth {
+				return errEvsQueueKilled
+			}
+		}
+		return nil
+	}
+	defer func() { queue.killAt = nil }()
+	taken, err := queue.takeLeft(t.Context(), self.own, evsQueueTestNoneGone, func(_ context.Context, repo *evsQueueLeftRepo) error {
+		repo.IslandRepoId = self.world.repoId
+		return nil
+	})
+	if nth != 0 && (taken || !errors.Is(err, errEvsQueueKilled)) || nth == 0 && (!taken || err != nil) {
+		t.Fatalf("a pass to be stopped at %q, time %d, leaves the queue taken %t, %v", point, nth, taken, err)
+	}
+}
+
+// Requires stays, in the order made, and nothing else, to be left over, and the status to count them so.
+func (self *evsQueueTestIsland) requireStays(t *testing.T, stays ...Id) {
+	t.Helper()
+	records, _, err := self.test.client.writeQueue().leftBehind(self.own, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	left := map[Id]bool{}
+	for _, record := range records {
+		left[record.QueueId] = true
+	}
+	for _, change := range stays {
+		if !left[change] {
+			t.Errorf("change %s does not stay: %+v", change, self.entry(t, change))
+		}
+	}
+	state := &SidecarStorageState{Mode: string(StorageModeIsland)}
+	if self.test.client.fillQueueStatus(state); len(records) != len(stays) || state.Queued != 0 || state.Left != len(stays) {
+		t.Errorf("%d changes stay, not %d; the status counts %d on their way and %d left", len(records), len(stays), state.Queued, state.Left)
+	}
+}
+
+// What the person writes on the island may read as an older change does, a box unticked again, say. It is hers all the
+// same: the changes made before it, and those that would come after, go over it no more than over any other.
+func TestEvsQueueTakesNoWriteOfThePersonsForItsOwnOnTheIsland(t *testing.T) {
+	device := newEvsQueueTestIsland(t)
+	device.waits(t, "list.txt", []byte("[x] bread"))
+	stays := []Id{device.waits(t, "list.txt", []byte("[ ] bread")), device.waits(t, "list.txt", []byte("[x] bread"))}
+	device.leave(t, device.left)
+	device.start(t)
+	device.take(t, "left.apply", 2)
+	device.requireRead(t, "list.txt", []byte("[x] bread"))
+	device.start(t)
+	device.commit(t, "list.txt", []byte("[ ] bread"))
+	device.take(t, "", 0)
+	device.requireRead(t, "list.txt", []byte("[ ] bread"))
+	device.requireStays(t, stays...)
+}
+
+// A stop between a removal the queue made on the island and its note of it is the queue's own: the change of the path that
+// comes after the removal still comes.
+func TestEvsQueueComesPastARemovalAStopCutShortOnTheIsland(t *testing.T) {
+	device := newEvsQueueTestIsland(t)
+	for _, content := range [][]byte{[]byte("at first"), nil, []byte("made again")} {
+		device.waits(t, "again.txt", content)
+	}
+	device.leave(t, device.left)
+	device.start(t)
+	device.take(t, "left.pushed", 2)
+	device.start(t)
+	device.take(t, "", 0)
+	device.requireRead(t, "again.txt", []byte("made again"))
+	device.requireStays(t)
+}
+
+// A directory of the person's stands on the island where an older change wrote a file: the file stays, and the change
+// after it, of another path, comes.
+func TestEvsQueueKeepsAFileWhereThePersonMadeADirectory(t *testing.T) {
+	device := newEvsQueueTestIsland(t)
+	stays := device.waits(t, "trip", []byte("a file"))
+	device.waits(t, "draft.txt", []byte("a draft"))
+	device.leave(t, device.left)
+	device.start(t)
+	device.commit(t, "trip/plan.txt", []byte("the person's own"))
+	device.take(t, "", 0)
+	device.requireRead(t, "trip/plan.txt", []byte("the person's own"))
+	device.requireRead(t, "draft.txt", []byte("a draft"))
+	device.requireStays(t, stays)
+}
