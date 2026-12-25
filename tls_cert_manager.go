@@ -17,7 +17,8 @@
 //   - keeps the network's certificate once a person asked for one (EnsureTlsCertificate): a live local chain whose
 //     row is gone, as after a restore, is ordered again with `replaces` (plan reading 7), and a key due for rotation
 //     gets a pending successor whose order names the old certificate in `replaces`. The old certificate serves until
-//     the successor's chain installs, and that install promotes the key.
+//     the successor's chain installs, and that install promotes the key, unless a custom host still waits for its
+//     chain on it, within KeyRotationCustomWait (customHostsWaitWithPass).
 //   - for each custom host the names source says this device may serve (DESIGN-DETAILS 17.2.5), queues one CSR naming
 //     exactly that host when it has no open row of its own and no live certificate, installs chains from its
 //     custom_issued rows, keeps a predecessor until it expires and presents the newest whose row is custom_issued.
@@ -262,6 +263,8 @@ type TlsCertManager struct {
 	// raised when the installed custom chains or what they present change: an install, an expiry, a revocation
 	customVersion *MonitorValue[uint64]
 	customOwners  map[string]string
+	// the custom hosts this device may serve, as the last pass read its names; nil before one has
+	customHosts []string
 	// a hint, a resync notice or a new generation asks for a pass
 	wake chan struct{}
 
@@ -607,19 +610,25 @@ func (self *TlsCertManager) heldKeyWithLock(spkiSha256 [sha256.Size]byte) *TlsDe
 	return nil
 }
 
+// The keys as last read from the keychain.
+func (self *TlsCertManager) heldKeys() (current *TlsDeviceKey, pending *TlsDeviceKey) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.currentKey, self.pendingKey
+}
+
 // Whether entry answers for its names at now: its row reads issued, or custom_issued for a custom host, it is inside
-// its validity, and its key is the one serving. Any other state, a lost custom row included, is no certificate.
+// its validity, and its key is the one serving. A custom host's answers on a rotation's pending key too, from its
+// install: the promotion may wait for other hosts longer than the host's old chain lasts. Any other state, a lost
+// custom row included, is no certificate.
 func (self *TlsCertManager) presentedWithLock(entry *tlsCertEntry, now time.Time) bool {
 	if entry.leaf == nil || now.Before(entry.leaf.NotBefore) || !now.Before(entry.leaf.NotAfter) {
 		return false
 	}
-	if self.currentKey == nil || self.currentKey.SpkiSha256() != entry.spkiSha256 {
-		return false
-	}
 	if entry.CustomHost != "" {
-		return entry.State == TlsCertStateCustomIssued && !entry.RowLost
+		return entry.State == TlsCertStateCustomIssued && !entry.RowLost && self.heldKeyWithLock(entry.spkiSha256) != nil
 	}
-	return entry.State == TlsCertStateIssued
+	return entry.State == TlsCertStateIssued && self.currentKey != nil && self.currentKey.SpkiSha256() == entry.spkiSha256
 }
 
 // Whether a network leaf answers for every name: each a name the leaf lists, or one a listed wildcard covers.
@@ -898,14 +907,15 @@ func (self *TlsCertManager) checkChain(chain [][]byte, key *TlsDeviceKey, identi
 // whether anything changed.
 func (self *TlsCertManager) installWithPass(certId Id, chain [][]byte, key *TlsDeviceKey, identifierSet []string, customHost string, state TlsCertState) (bool, error) {
 	now := self.clock.Now()
-	installed := func() bool {
+	settled := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return slices.ContainsFunc(self.state.Certs, func(entry *tlsCertEntry) bool {
+		// a key an install before it in this pass dropped, by promoting the pending one, takes no chain
+		return self.heldKeyWithLock(key.SpkiSha256()) == nil || slices.ContainsFunc(self.state.Certs, func(entry *tlsCertEntry) bool {
 			return entry.CertId == certId
 		})
 	}()
-	if installed {
+	if settled {
 		return false, nil
 	}
 	entry, err := self.checkChain(chain, key, identifierSet, now)
@@ -945,11 +955,11 @@ func (self *TlsCertManager) installWithPass(certId Id, chain [][]byte, key *TlsD
 	return true, nil
 }
 
-// Promotes the pending key once the network's certificate on it is installed and its row reads issued, with the pass
-// lock held: the swap of a rotation, with no gap, since the old certificate served until this write. Then drops
-// every chain and order on a key this device no longer holds, and owes the predecessor's revocation when the
-// rotation was for suspicion (§13.8). Run after each install and at each pass, so a kill between the store's write
-// and the keychain's is finished by the next.
+// Promotes the pending key once the network's certificate on it is installed and its row reads issued, and no custom
+// host waits for its own (customHostsWaitWithPass), with the pass lock held: the swap of a rotation, with no gap, since
+// the old certificate served until this write. Then drops every chain and order on a key this device no longer holds,
+// and owes each one's revocation, a custom host's too, when the rotation was for suspicion (§13.8). Run after each
+// install and at each pass, so a kill between the store's write and the keychain's is finished by the next.
 func (self *TlsCertManager) promoteWithPass() error {
 	now := self.clock.Now()
 	var successor *tlsCertEntry
@@ -968,7 +978,7 @@ func (self *TlsCertManager) promoteWithPass() error {
 			}
 		}
 	}()
-	if successor == nil {
+	if successor == nil || self.customHostsWaitWithPass(pending, successor, now) {
 		return nil
 	}
 	testHookBarrier("tls.cert_promote.before", "")
@@ -987,9 +997,8 @@ func (self *TlsCertManager) promoteWithPass() error {
 			if self.heldKeyWithLock(entry.spkiSha256) != nil {
 				continue
 			}
-			if entry.CustomHost != "" {
-				customChanged = true
-			} else if pending.Reason() == TlsKeyRotationSuspicion && entry.State == TlsCertStateIssued {
+			customChanged = customChanged || entry.CustomHost != ""
+			if pending.Reason() == TlsKeyRotationSuspicion && tlsCertRevocable(entry.State) {
 				self.state.Revokes = append(self.state.Revokes, &tlsCertRevokeEntry{CertId: entry.CertId, KeyCompromise: true})
 			}
 		}
@@ -1004,6 +1013,58 @@ func (self *TlsCertManager) promoteWithPass() error {
 		self.customVersion.Update(func(version uint64) uint64 { return version + 1 })
 	}
 	return self.persistWithPass()
+}
+
+// Whether the promotion of the pending key, whose network certificate successor is, waits at now for the custom hosts
+// this device serves, with the pass lock held. One waits while its only live chain is on the current key: an ordering
+// desktop issues the new key's in its own time, days after certs' when none is online, and the promotion would leave the
+// host with no certificate until then. Nothing waits past KeyRotationCustomWait from the pending key's making, nor once
+// the network's own certificate on the current key no longer covers the successor's names or ends before a later pass
+// would promote, nor after suspicion, whose old key is to stop serving.
+func (self *TlsCertManager) customHostsWaitWithPass(pending *TlsDeviceKey, successor *tlsCertEntry, now time.Time) bool {
+	if pending.Reason() == TlsKeyRotationSuspicion || !now.Before(pending.CreateTime().Add(self.settings.KeyRotationCustomWait)) {
+		return false
+	}
+	// two resyncs, since one hint-less pass may fail
+	laterPassTime := now.Add(2 * self.settings.CertResyncInterval)
+	pendingSpkiSha256 := pending.SpkiSha256()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	networkServes := false
+	waitingHosts := map[string]bool{}
+	for _, entry := range self.state.Certs {
+		if entry.spkiSha256 == pendingSpkiSha256 || !self.presentedWithLock(entry, now) {
+			continue
+		}
+		if entry.CustomHost == "" {
+			networkServes = networkServes || laterPassTime.Before(entry.leaf.NotAfter) && tlsLeafCoversNames(entry.leaf, successor.leaf.DNSNames)
+		} else if self.customHosts == nil || slices.Contains(self.customHosts, entry.CustomHost) {
+			waitingHosts[entry.CustomHost] = true
+		}
+	}
+	for _, entry := range self.state.Certs {
+		if entry.CustomHost != "" && entry.spkiSha256 == pendingSpkiSha256 && self.presentedWithLock(entry, now) {
+			delete(waitingHosts, entry.CustomHost)
+		}
+	}
+	return networkServes && 0 < len(waitingHosts)
+}
+
+// Whether a live network certificate for exactly the set identifierSetSha256 hashes is installed on key: on a pending
+// key, one whose promotion waits for the custom hosts, so nothing more is ordered on it.
+func (self *TlsCertManager) networkInstalled(key *TlsDeviceKey, identifierSetSha256 [sha256.Size]byte, now time.Time) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.ContainsFunc(self.state.Certs, func(entry *tlsCertEntry) bool {
+		return entry.CustomHost == "" && entry.spkiSha256 == key.SpkiSha256() && entry.State == TlsCertStateIssued && !entry.RowLost &&
+			now.Before(entry.leaf.NotAfter) && tlsCertLeafNamesSet(entry.leaf, identifierSetSha256)
+	})
+}
+
+// Whether a certificate in state is one a revocation still has something to end: an issued one, the network's or a
+// custom host's (DESIGN-DETAILS 17.2.12).
+func tlsCertRevocable(state TlsCertState) bool {
+	return state == TlsCertStateIssued || state == TlsCertStateCustomIssued
 }
 
 // The network's set and its hash from names.
@@ -1222,10 +1283,20 @@ func (self *TlsCertManager) EnsureTlsCertificate(ctx context.Context) (*tls.Cert
 			}
 		}
 		orderKey = current
+		serves := pending == nil
 		if pending != nil {
 			orderKey = pending
-		} else if certificate := self.IssuedTlsCertificate(identifierSet, self.clock.Now()); certificate != nil {
-			return certificate, nil
+			if serves = self.networkInstalled(pending, identifierSetSha256, self.clock.Now()); serves {
+				// its promotion waits for the custom hosts, or a write that failed is still to be made
+				if err := self.promoteWithPass(); err != nil {
+					return nil, err
+				}
+			}
+		}
+		if serves {
+			if certificate := self.IssuedTlsCertificate(identifierSet, self.clock.Now()); certificate != nil {
+				return certificate, nil
+			}
 		}
 		order = self.openOrder(orderKey.SpkiSha256(), identifierSetSha256, "")
 		if order == nil {
@@ -1481,6 +1552,11 @@ func (self *TlsCertManager) Sync(ctx context.Context) error {
 		return errors.Join(passErr, err)
 	}
 	self.setCustomOwners(names.CustomHostOwners)
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.customHosts = append([]string{}, names.CustomHosts...)
+	}()
 	// read at each row, since an install may promote the pending key and drop the one it replaces
 	heldKey := func(spkiSha256 []byte) *TlsDeviceKey {
 		if len(spkiSha256) != sha256.Size {
@@ -1541,6 +1617,8 @@ func (self *TlsCertManager) Sync(ctx context.Context) error {
 	note(self.keepNetworkWithPass(ctx, current, pending, networkSet, networkSetSha256, standing, now))
 
 	for _, host := range names.CustomHosts {
+		// an install for a host before it may have promoted the pending key
+		current, pending = self.heldKeys()
 		note(self.keepCustomHostWithPass(ctx, names, host, current, pending, ownRows, standing, now))
 	}
 	return passErr
@@ -1590,7 +1668,7 @@ func (self *TlsCertManager) revokeOwedWithPass(ctx context.Context, api TlsCertA
 	var firstErr error
 	doneIds := []Id{}
 	for _, revoke := range owed {
-		if row, ok := ownRows[revoke.CertId]; !ok || row.State != TlsCertStateIssued {
+		if row, ok := ownRows[revoke.CertId]; !ok || !tlsCertRevocable(row.State) {
 			doneIds = append(doneIds, revoke.CertId)
 			continue
 		}
@@ -1648,6 +1726,10 @@ func (self *TlsCertManager) keepNetworkWithPass(ctx context.Context, current *Tl
 	rowLost := false
 	setChanged := false
 	if pending != nil {
+		if self.networkInstalled(pending, networkSetSha256, now) {
+			// its promotion waits for the custom hosts
+			return nil
+		}
 		orderKey = pending
 	} else {
 		// the key serves: order only for a live chain whose row is gone, or one for a set the names no longer give
