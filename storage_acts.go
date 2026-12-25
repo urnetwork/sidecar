@@ -30,6 +30,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"strings"
 	"syscall"
@@ -67,6 +68,7 @@ const (
 	storageRefusedBackupIsland    = "only the island this phone holds goes into its OS backup"
 	storageRefusedDiskFull        = "that disk is full: make room there and start again, to go on from where it stopped"
 	storageRefusedFolderAccess    = "this device may not use that folder"
+	storageRefusedNaming          = "the device that holds the network's storage did not take this change: it may be taking the storage back into its own. Look at the storage there, and choose the device again"
 )
 
 // A choice of bytes, none or default that the act does not take, or a count out of its range. The text names no
@@ -257,8 +259,10 @@ func (self *Sidecar) setStorageBackup(enabled bool, origin SidecarActOrigin, pho
 // enclaveId the network's indexer enclave, or neither for this device itself, which only a daemon may be. check is the
 // person's presence check where the log covers the act; nil where none is at hand. Refused, as a *StorageRefusalError
 // with STORAGE_REFUSED, where the signer refuses the designation before anything is signed (config_indexer.go's
-// ErrIndexerStoreRefused); both ids set is ErrStorageChoice. One the store's log has not taken yet is signed and goes
-// there by itself, so it is no error, which would have the person name the device once more. Nothing here moves content.
+// ErrIndexerStoreRefused), and, an ErrSidecarActRefused too, where the store's log does, as it refuses every naming while
+// its holder takes the store back (holdStoreNamings); both ids set is ErrStorageChoice. One the store's log has not taken
+// yet is signed and goes there by itself, so it is no error, which would have the person name the device once more.
+// Nothing here moves content.
 func (self *Sidecar) DesignateStoreHolder(ctx context.Context, subjectId *Id, enclaveId *Id, origin SidecarActOrigin, check SidecarPresenceCheck) error {
 	if origin != SidecarActConfirmed {
 		return ErrSidecarActRefused
@@ -274,10 +278,14 @@ func (self *Sidecar) DesignateStoreHolder(ctx context.Context, subjectId *Id, en
 		id := *enclaveId
 		designation.EnclaveId = &id
 	}
-	if err := self.designateStoreHolder(ctx, designation, check); !errors.Is(err, ErrSidecarActPending) {
-		return err
+	err := self.designateStoreHolder(ctx, designation, check)
+	switch {
+	case errors.Is(err, ErrSidecarActPending):
+		return nil
+	case errors.Is(err, ErrSidecarActRefused):
+		return fmt.Errorf("%w: %w", &StorageRefusalError{Code: StorageRefusalRefused, Message: storageRefusedNaming}, err)
 	}
-	return nil
+	return err
 }
 
 // DesignateStoreHolder of designation's subject, a person's confirmed act; ErrSidecarActPending for one that waits.
