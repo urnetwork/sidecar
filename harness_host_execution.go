@@ -280,7 +280,10 @@ func (self *HarnessCall) executeOnHost(ctx context.Context, tool HarnessTool, ar
 	yes := self.crossed
 	started := false
 	for {
-		// an attempt made again is the same command, so its person's yes holds for it too
+		// an attempt made again is the same command, so its person's yes holds for it too, also one its tool asked for
+		if self.agreed != nil {
+			yes = self.agreed
+		}
 		self.crossed = yes
 		lease, err := self.toolLease(ctx, self.tier, args)
 		if placer, ok := tool.(harnessHostPlacer); ok {
