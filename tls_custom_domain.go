@@ -1484,28 +1484,26 @@ type TlsCustomKeyRepos interface {
 
 // Makes the account (17.2.13's creation) for a verified domain with no account row, with this admin's own secret
 // repo repoId, whose holders_shrunk_at is shrunkAt: the key file before the CA hears of the key, the account URI in
-// it before the row, and the row last. A file with no URI from a run that crashed after newAccount is resumed with
-// onlyReturnExisting. 409 exists answers ErrTlsCustomAccountExists after this account is deactivated.
+// it before the row, and the row last. A key file an earlier run left there is gone on from (resumeKeyFile), one with
+// no URI, from a crash after newAccount, with onlyReturnExisting. 409 exists answers the account when it is this one,
+// which an earlier run made, and ErrTlsCustomAccountExists when it is another's, this one deactivated.
 func (self *TlsCustomDomainOrderer) CreateAccount(ctx context.Context, domain string, repoId Id, shrunkAt uint64) (*TlsCustomAccount, error) {
-	var file *TlsCustomKeyFile
-	if data, err := self.deps.Keys.ReadKeyFile(ctx, repoId, domain); err == nil {
-		if existing, err := ParseTlsCustomKeyFile(data, domain); err == nil && existing.KeySeq == 1 && existing.Next == nil {
-			file = existing
-		}
+	file, key, err := self.resumeKeyFile(ctx, domain, repoId)
+	if err != nil {
+		return nil, err
 	}
 	if file == nil {
-		key, err := NewTlsCustomAccountKey()
+		der, err := NewTlsCustomAccountKey()
 		if err != nil {
 			return nil, err
 		}
-		file = &TlsCustomKeyFile{Format: tlsCustomKeyFileFormat, Domain: domain, Ca: "letsencrypt", KeySeq: 1, Key: key, ShrunkAt: shrunkAt}
+		if key, err = tlsCustomParseKey(der); err != nil {
+			return nil, err
+		}
+		file = &TlsCustomKeyFile{Format: tlsCustomKeyFileFormat, Domain: domain, Ca: "letsencrypt", KeySeq: 1, Key: der, ShrunkAt: shrunkAt}
 		if err := self.writeKeyFile(ctx, repoId, file); err != nil {
 			return nil, err
 		}
-	}
-	key, err := tlsCustomParseKey(file.Key)
-	if err != nil {
-		return nil, err
 	}
 	if file.AccountUri == "" {
 		// a crash after newAccount left the file with no URI: the key's own account answers
@@ -1530,15 +1528,84 @@ func (self *TlsCustomDomainOrderer) CreateAccount(ctx context.Context, domain st
 	})
 	var refusal *TlsCustomError
 	if errors.As(err, &refusal) && refusal.Refusal.Reason == TlsCustomRefusalExists {
-		// another admin won: this account goes, and its file with it
-		self.deps.Acme.Deactivate(ctx, key, file.AccountUri)
-		return nil, ErrTlsCustomAccountExists
+		return self.existingAccount(ctx, domain, key, file.AccountUri)
 	}
 	if err != nil {
 		return nil, err
 	}
+	if file.KeySeq != 1 || file.Next != nil {
+		// a new row begins at key sequence 1, whatever the file's was under the row before it
+		file.KeySeq = 1
+		if file.Key, err = x509.MarshalPKCS8PrivateKey(key); err != nil {
+			return nil, err
+		}
+		file.Next = nil
+		if err := self.writeKeyFile(ctx, repoId, file); err != nil {
+			return nil, err
+		}
+	}
 	self.deps.Keys.SetLocalKeyFile(domain, mustMarshalTlsCustomKeyFile(file))
 	return account, nil
+}
+
+// The key file in repoId a creation goes on from, and the key of it the CA takes for its account: a run's that ended
+// before its row, or the domain's own where its row is one this desktop is not shown, whose keys a new file would
+// overwrite. nil for no file, and for one whose account takes neither of its keys, a creation's that lost to another
+// admin say. A CA that does not say is the error: the file may hold the only keys of a live account.
+func (self *TlsCustomDomainOrderer) resumeKeyFile(ctx context.Context, domain string, repoId Id) (*TlsCustomKeyFile, *ecdsa.PrivateKey, error) {
+	data, err := self.deps.Keys.ReadKeyFile(ctx, repoId, domain)
+	if err != nil {
+		return nil, nil, nil
+	}
+	file, err := ParseTlsCustomKeyFile(data, domain)
+	if err != nil {
+		return nil, nil, nil
+	}
+	ders := [][]byte{file.Key}
+	if file.Next != nil {
+		ders = append(ders, file.Next.Key)
+	}
+	for _, der := range ders {
+		key, err := tlsCustomParseKey(der)
+		if err != nil {
+			return nil, nil, err
+		}
+		if file.AccountUri == "" {
+			return file, key, nil
+		}
+		err = self.deps.Acme.Account(ctx, key, file.AccountUri)
+		if err == nil {
+			return file, key, nil
+		}
+		if !tlsAcmeAccountRefused(err) {
+			return nil, nil, err
+		}
+	}
+	return nil, nil, nil
+}
+
+// What a creation refused for the domain's existing account answers. That account is accountUri itself after a run
+// whose answer was lost, and at any later run: deactivating it would end the domain's own account for good, with every
+// CAA record that names it. Only one the work list names as another ends accountUri, its key key.
+func (self *TlsCustomDomainOrderer) existingAccount(ctx context.Context, domain string, key *ecdsa.PrivateKey, accountUri string) (*TlsCustomAccount, error) {
+	existing, err := self.Account(ctx, domain)
+	if err != nil {
+		return nil, err
+	}
+	if existing != nil && existing.AccountUri == accountUri {
+		return existing, nil
+	}
+	if existing != nil {
+		self.deps.Acme.Deactivate(ctx, key, accountUri)
+	}
+	return nil, ErrTlsCustomAccountExists
+}
+
+// Whether the CA answered that a key is no account's, or not the account's it was asked for. A rate limit, a CA's own
+// failure and a lost answer say nothing of the key.
+func tlsAcmeAccountRefused(err error) bool {
+	problem := tlsAcmeProblemOf(err)
+	return problem != nil && (problem.Type == TlsAcmeProblemUnauthorized || problem.Type == TlsAcmeProblemAccountDoesNotExist)
 }
 
 // Another admin made the domain's account first.
@@ -1602,7 +1669,10 @@ func (self *TlsCustomDomainOrderer) RollAccount(ctx context.Context, account *Tl
 	}
 	// resume: what the CA and the files say of a change in flight
 	if file.Next != nil || account.NextKeyThumbprint != nil {
-		state, nextKey := self.rollState(ctx, account, file)
+		state, nextKey, err := self.rollState(ctx, account, file)
+		if err != nil {
+			return err
+		}
 		switch state {
 		case tlsCustomRollLost:
 			self.alarm(TlsCustomAlarmAccountLost)
@@ -1693,26 +1763,39 @@ func (self *TlsCustomDomainOrderer) rollFinish(ctx context.Context, account *Tls
 	return err
 }
 
-// Whether a change in flight was made at the CA (17.2.13's resume): K_s still the account's is not made; K' the
-// account's is made; neither is lost.
-func (self *TlsCustomDomainOrderer) rollState(ctx context.Context, account *TlsCustomAccount, file *TlsCustomKeyFile) (tlsCustomRollState, *ecdsa.PrivateKey) {
+// Whether a change in flight was made at the CA (17.2.13's resume), and the next key where the file holds the one the
+// row records: K_s still the account's is not made; K' the account's is made; the CA refusing both is lost. A CA that
+// does not say is the error, and the next pass asks again.
+func (self *TlsCustomDomainOrderer) rollState(ctx context.Context, account *TlsCustomAccount, file *TlsCustomKeyFile) (tlsCustomRollState, *ecdsa.PrivateKey, error) {
 	currentKey, err := tlsCustomParseKey(file.Key)
 	if err != nil {
-		return tlsCustomRollLost, nil
+		return tlsCustomRollLost, nil, nil
 	}
 	var nextKey *ecdsa.PrivateKey
 	if file.Next != nil {
 		nextKey, _ = tlsCustomParseKey(file.Next.Key)
 	}
-	if self.deps.Acme.Account(ctx, currentKey, account.AccountUri) == nil {
-		return tlsCustomRollNotMade, nextKey
+	if nextKey != nil && account.NextKeyThumbprint != nil && !bytes.Equal(TlsCustomKeyThumbprint(&nextKey.PublicKey), account.NextKeyThumbprint) {
+		// another change's: the CA asked to require it would leave the row naming a key nobody holds
+		nextKey = nil
 	}
-	if nextKey != nil {
-		if accountUri, err := self.deps.Acme.NewAccount(ctx, nextKey, true); err == nil && accountUri == account.AccountUri {
-			return tlsCustomRollMade, nextKey
-		}
+	err = self.deps.Acme.Account(ctx, currentKey, account.AccountUri)
+	switch {
+	case err == nil:
+		return tlsCustomRollNotMade, nextKey, nil
+	case !tlsAcmeAccountRefused(err):
+		return tlsCustomRollNotMade, nil, err
+	case nextKey == nil:
+		return tlsCustomRollLost, nil, nil
 	}
-	return tlsCustomRollLost, nil
+	accountUri, err := self.deps.Acme.NewAccount(ctx, nextKey, true)
+	switch {
+	case err == nil && accountUri == account.AccountUri:
+		return tlsCustomRollMade, nextKey, nil
+	case err != nil && !tlsAcmeAccountRefused(err):
+		return tlsCustomRollNotMade, nil, err
+	}
+	return tlsCustomRollLost, nil, nil
 }
 
 // 17.2.7's loop until ctx ends: a pass, then PollInterval moved by up to PollJitter of it either way after a pass that

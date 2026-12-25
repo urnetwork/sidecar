@@ -262,20 +262,38 @@ type ComputeTierReview struct {
 // What the review of a smaller plan, or of the plan the running month was paid at, tells the person before they confirm:
 // the plan they paid for runs to its end, and only the next renewal is the smaller one's, at its price, or theirs again
 // where they had moved down before, so nothing is charged or given back today (D-BAL-8). A plan its payer cancelled
-// renews as nothing, and says when it ends. Empty for a larger plan or a first one, which start at once.
+// ends then, and the change turns no renewal on again, so the plan asked for starts only once they do. Empty for a
+// larger plan or a first one, which start at once.
 func (self *ComputeTierReview) RenewalLine() string {
 	current, ok := ParseComputeTier(self.Current.Tier)
 	if !ok || current < self.Tier || self.Current.EndMs <= 0 {
 		return ""
 	}
-	end := time.UnixMilli(self.Current.EndMs).UTC().Format("Jan 2, 2006")
-	if self.Current.State == "ending" {
-		return fmt.Sprintf("%s ends on %s", current.Name(), end)
-	}
-	if current == self.Tier {
+	end := self.currentEndText()
+	switch {
+	case self.Current.State == "ending" && current == self.Tier:
+		return fmt.Sprintf("%s was cancelled and ends on %s, unless its renewal is turned on again", current.Name(), end)
+	case self.Current.State == "ending":
+		return fmt.Sprintf("%s was cancelled and ends on %s, and %s starts then only if renewal is turned on again", current.Name(), end, self.Tier.Name())
+	case current == self.Tier:
 		return fmt.Sprintf("%s renews on %s", current.Name(), end)
 	}
 	return fmt.Sprintf("%s starts when %s renews on %s", self.Tier.Name(), current.Name(), end)
+}
+
+// What the review of a larger plan adds where the running one was cancelled: the larger one starts, and is paid for,
+// today, and ends when the cancelled one would have, since the change turns no renewal on again. Empty for any other.
+func (self *ComputeTierReview) EndingLine() string {
+	current, ok := ParseComputeTier(self.Current.Tier)
+	if !ok || self.Tier <= current || self.Current.State != "ending" || self.Current.EndMs <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s was cancelled, so %s ends on %s too, unless its renewal is turned on again", current.Name(), self.Tier.Name(), self.currentEndText())
+}
+
+// The day the running month ends, in UTC as every plan's day is shown.
+func (self *ComputeTierReview) currentEndText() string {
+	return time.UnixMilli(self.Current.EndMs).UTC().Format("Jan 2, 2006")
 }
 
 // The exact change the control app or CLI presents to the person.

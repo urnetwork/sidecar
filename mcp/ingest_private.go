@@ -45,8 +45,8 @@ type ingestAnswers struct {
 	closed    bool
 }
 
-// Follows the answers of the run's network, whose covered runs ingest then covers again. The run's lock is held.
-func (self *ingestAnswers) follow(ingest *Ingest, run *ingestRun) {
+// Follows the answers of the run's network, whose covered runs ingest then covers again. Called with the run's lock held.
+func (self *ingestAnswers) followWithLock(ingest *Ingest, run *ingestRun) {
 	network, ok := run.network.(ingestPrivateNetwork)
 	if !ok {
 		return

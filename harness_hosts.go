@@ -275,6 +275,8 @@ type HarnessHostPool struct {
 	queue           []*harnessHostRequest
 	changed         chan struct{}
 	next            uint64
+	// When this device's status is next written to the vault, for every run that reports.
+	status harnessHostStatus
 }
 
 // Only this host's observations can displace the fallback for a new kind.

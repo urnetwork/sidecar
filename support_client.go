@@ -576,14 +576,9 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 	}
 
 	// secrets
-	matcher, err := self.host.SecretMatcher()
+	scanner, err := self.scanner(sources.Secrets)
 	if err != nil {
-		// a message no scan can read is never sent unchecked
-		return nil, fmt.Errorf("%w: %w", ErrSupportUnchecked, err)
-	}
-	scanner := &supportScanner{matchers: []*SecretMatcher{matcher}, shared: self.host.ScanSharedWrite, settings: self.settings}
-	if sources.Secrets != nil {
-		scanner.matchers = append(scanner.matchers, NewSecretMatcher(sources.Secrets.SupportSecrets(), nil))
+		return nil, err
 	}
 	names := make([]string, 0, fileCount)
 	for _, file := range args.Files {
@@ -739,6 +734,8 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 		State:         supportOutboxPending,
 		Disclosure:    disclosureVersion,
 		Scope:         scope,
+
+		SecretConfirmed: person && args.SecretConfirmed,
 	}
 	if args.Sender != nil {
 		item.AgentId = args.Sender.AgentId
@@ -1447,6 +1444,9 @@ func (self *SupportClient) post(owner supportWriteOwner, item *supportOutboxItem
 	if err == nil {
 		err = self.checkApprovedFiles(owner, item)
 	}
+	if err == nil {
+		err = self.checkHidden(owner, item)
+	}
 	if owner.current(self.ctx) != nil {
 		return
 	}
@@ -1485,7 +1485,8 @@ func (self *SupportClient) post(owner supportWriteOwner, item *supportOutboxItem
 		if waitErr != nil {
 			return
 		}
-		givenUp := !supportServiceRetryable(err) && SupportRefusalOf(err) != SupportRefusalNoHost || held.Over(now)
+		givenUp := !supportServiceRetryable(err) && SupportRefusalOf(err) != SupportRefusalNoHost || SupportRefusalOf(err) == SupportRefusalSecretInMessage ||
+			held.Over(now)
 		self.log.Event(SupportLogCodeSupportPostFailed, SupportLogFieldPostResult(result), SupportLogFieldAttempts(int64(attempts)))
 		if givenUp && item.Auto != nil {
 			// nobody waits for it, so it is dropped and no one is told (FEEDBACK-SYSTEM.md section 11)
@@ -1496,6 +1497,8 @@ func (self *SupportClient) post(owner supportWriteOwner, item *supportOutboxItem
 			stored.Hold = ""
 			if SupportRefusalOf(err) == SupportRefusalPaused {
 				stored.Hold = SupportHoldPaused
+			} else if SupportRefusalOf(err) == SupportRefusalSecretInMessage {
+				stored.Hold = SupportHoldSecret
 			}
 			stored.Attempts = attempts
 			if givenUp {

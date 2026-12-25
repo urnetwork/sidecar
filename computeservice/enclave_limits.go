@@ -79,7 +79,8 @@ func enclaveLimitReached(tier *sidecar.EnclaveTierLimit, activeMax, active, star
 }
 
 // Reads the three limits against one network's serialized admission. A room awaiting removal
-// still occupies its place until its provider confirms it is gone.
+// still occupies its place until its provider confirms it is gone. A failed try is one that
+// never ran, which URnetwork pays for: a room that ran and was lost later counts against no one.
 func enclaveCheckLimits(ctx context.Context, tx operator.DbTx, requested *EnclaveRecord, limits enclaveLaunchLimits) error {
 	day := model.ComputeUtcDay(requested.CreatedTime)
 	until := day.AddDate(0, 0, 1)
@@ -94,7 +95,11 @@ func enclaveCheckLimits(ctx context.Context, tx operator.DbTx, requested *Enclav
 			 WHERE enclave_id = $7 AND network_id = $1 AND create_time >= $8 AND create_time < $9),
 			(SELECT count(*) FROM compute_enclave_event AS event JOIN compute_enclave AS enclave
 			 USING (enclave_id, incarnation)
-			 WHERE enclave.network_id = $1 AND event.state = $6 AND event.state_time >= $8 AND event.state_time < $9)
+			 WHERE enclave.network_id = $1 AND event.state = $6 AND event.state_time >= $8 AND event.state_time < $9
+				AND NOT EXISTS (
+					SELECT 1 FROM compute_enclave_event AS ran
+					WHERE ran.enclave_id = event.enclave_id AND ran.incarnation = event.incarnation AND ran.state = $3
+				))
 	`, requested.Ref.NetworkId, int16(enclaveRequested), int16(enclaveRunning), int16(enclaveStopping),
 		int16(enclaveDeleting), int16(enclaveFailed), requested.Ref.EnclaveId, day, until)
 	if err != nil {

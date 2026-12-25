@@ -100,6 +100,9 @@ type testDnsBlock struct {
 	writeCount int
 	requests   []*DnsRecordsRequest
 	bearers    []string
+	// what the RRset a zone request names holds, and a block that answers no single RRset
+	standing  []string
+	tellsNone bool
 }
 
 func newTestDnsBlock(zone *DnsZone) *testDnsBlock {
@@ -120,7 +123,11 @@ func (self *testDnsBlock) RoundTrip(request *http.Request) (*http.Response, erro
 		case self.fetched <- self.zoneCount:
 		default:
 		}
-		body, _ := json.Marshal(self.zone)
+		zone := *self.zone
+		if name := request.URL.Query().Get(DnsZoneNameQuery); name != "" && !self.tellsNone {
+			zone.Named = &DnsZoneNamed{Name: name, Type: request.URL.Query().Get(DnsZoneTypeQuery), Values: self.standing}
+		}
+		body, _ := json.Marshal(&zone)
 		return respond(http.StatusOK, body)
 	case request.Method == http.MethodPost && request.URL.Path == DnsRecordsPath:
 		body, _ := io.ReadAll(request.Body)
@@ -343,6 +350,60 @@ func TestDnsClientRetryAfterALostAnswerReadsTheStoredResult(t *testing.T) {
 	}
 	if _, ok := block.commits[base64.RawURLEncoding.EncodeToString(effectKey[:])]; !ok {
 		t.Fatalf("no commit under the effect key")
+	}
+}
+
+// A write asked for again answers the first one's outcome only while what it left stands: a set whose RRset is gone or
+// holds another value has ended, and so has a delete whose name holds a value again. The block's own spelling of the
+// value is no other value, and a zone no newer than the write, one that does not answer and a block that tells no single
+// RRset say nothing.
+func TestDnsRecordEffectEndsWithWhatItLeft(t *testing.T) {
+	owner := "shop.lbl0000001.root.example."
+	action := func(kind SidecarActionKind, recordType string, value string) []byte {
+		stored, err := NewCanonicalAction(&protocol.CanonicalAction{Kind: uint32(kind), DnsName: owner, DnsType: recordType, DnsValue: value})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stored.Bytes
+	}
+	written := mustJson(&DnsRecordsAnswer{Version: 4})
+	cases := []struct {
+		name      string
+		action    []byte
+		version   uint64
+		standing  []string
+		tellsNone bool
+		ended     bool
+	}{
+		{name: "a set that stands", action: action(SidecarActionDnsSet, "A", "192.0.2.44"), version: 9, standing: []string{"192.0.2.44"}},
+		{name: "a set that was deleted", action: action(SidecarActionDnsSet, "A", "192.0.2.44"), version: 9, ended: true},
+		{name: "a set that was replaced", action: action(SidecarActionDnsSet, "A", "192.0.2.44"), version: 9, standing: []string{"192.0.2.45"}, ended: true},
+		{name: "a set another value joined", action: action(SidecarActionDnsSet, "A", "192.0.2.44"), version: 9, standing: []string{"192.0.2.44", "192.0.2.45"}, ended: true},
+		{name: "the write's own version", action: action(SidecarActionDnsSet, "A", "192.0.2.44"), version: 4, ended: false},
+		{name: "a block that tells no single RRset", action: action(SidecarActionDnsSet, "A", "192.0.2.44"), version: 9, tellsNone: true},
+		{name: "an address in its short form", action: action(SidecarActionDnsSet, "AAAA", "2001:0db8:0::0010"), version: 9, standing: []string{"2001:db8::10"}},
+		{name: "a text the block quotes", action: action(SidecarActionDnsSet, "TXT", "v=verify"), version: 9, standing: []string{`"v=verify"`}},
+		{name: "a text with escaped bytes", action: action(SidecarActionDnsSet, "TXT", `"a\"b" c\;`), version: 9, standing: []string{`"a\034b" "c;"`}},
+		{name: "another text", action: action(SidecarActionDnsSet, "TXT", `"berth eight"`), version: 9, standing: []string{`"berth nine"`}, ended: true},
+		{name: "a host name with no final dot", action: action(SidecarActionDnsSet, "MX", "10 Mail.example"), version: 9, standing: []string{"10 mail.example."}},
+		{name: "a delete that stands", action: action(SidecarActionDnsDelete, "A", ""), version: 9},
+		{name: "a delete whose name was set again", action: action(SidecarActionDnsDelete, "A", ""), version: 9, standing: []string{"192.0.2.44"}, ended: true},
+	}
+	for _, c := range cases {
+		networkId := NewId()
+		block := newTestDnsBlock(testDnsClientZone(networkId, c.version))
+		block.standing, block.tellsNone = c.standing, c.tellsNone
+		client := newTestDnsClient(t, block, nil, networkId)
+		if ended := client.RecordEffect(c.action, nil).Ended(t.Context(), written, time.Time{}); ended != c.ended {
+			t.Errorf("%s: ended %t", c.name, ended)
+		}
+		if client.RecordEffect(c.action, nil).Ended(t.Context(), []byte("no answer of the route"), time.Time{}) {
+			t.Errorf("%s: ended by an answer that does not read", c.name)
+		}
+	}
+	silent := newTestDnsClient(t, newTestDnsBlock(testDnsClientZone(NewId(), 9)), nil, NewId())
+	if silent.RecordEffect(cases[1].action, nil).Ended(t.Context(), written, time.Time{}) {
+		t.Error("another network's zone ended the write")
 	}
 }
 

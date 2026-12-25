@@ -72,6 +72,9 @@ type HumanInputRequest struct {
 	// The names this call asks for that the person has already saved, which a typed value cannot be saved over
 	// (CanSave). For the dialog's choices alone and unsigned, as AgentName is; the broker refuses that Save itself.
 	SavedNames []string `json:"-"`
+	// The person's presence did not verify on their last try: nothing was sent, and the dialog says so as it asks again.
+	// For the dialog alone and unsigned, as AgentName is.
+	Unverified bool `json:"-"`
 }
 
 // Whether the dialog may offer "Save to my vault" for a field: never for a code or a saved reference, nor for a value

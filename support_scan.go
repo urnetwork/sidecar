@@ -12,12 +12,17 @@
 //	             program's key names it, and a sign-in, reset or magic link that carries its secret (§23.4). Mail's own
 //	             rule takes any number near the word "code", which a report about a program is full of
 //
+// A message that waits, for the network or the person's decision, is scanned once more as it leaves, since the person may
+// have hidden a value it holds by then.
+//
 // A match says its class and where it starts, never the match. Package-level functions are safe for concurrent use.
 
 package sidecar
 
 import (
 	"bytes"
+	"encoding/json"
+	"fmt"
 	"net/url"
 	"regexp"
 	"slices"
@@ -98,6 +103,51 @@ func (self *supportScanner) scan(text string, names []string, fileTypes []uint32
 		}
 	}
 	return nil, nil
+}
+
+// What each message is scanned with; secrets are those the host adds, nil for none. A message no scan can read is never
+// sent unchecked.
+func (self *SupportClient) scanner(secrets SupportSecretSource) (*supportScanner, error) {
+	matcher, err := self.host.SecretMatcher()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrSupportUnchecked, err)
+	}
+	scanner := &supportScanner{matchers: []*SecretMatcher{matcher}, shared: self.host.ScanSharedWrite, settings: self.settings}
+	if secrets != nil {
+		scanner.matchers = append(scanner.matchers, NewSecretMatcher(secrets.SupportSecrets(), nil))
+	}
+	return scanner, nil
+}
+
+// Refuses a message that waited where it holds what the person hid since it was written, as Send would now: it stays on
+// this device as not sent, for the person to remove or to send again as it is. An automatic report has nobody's words.
+func (self *SupportClient) checkHidden(owner supportWriteOwner, item *supportOutboxItem) error {
+	if item.SecretConfirmed || item.Auto != nil {
+		return nil
+	}
+	body := &SupportBody{}
+	if err := json.Unmarshal(item.Body, body); err != nil {
+		return err
+	}
+	scanner, err := self.scanner(self.currentSources().Secrets)
+	if err != nil {
+		return err
+	}
+	names := make([]string, 0, len(body.Files))
+	for _, file := range body.Files {
+		names = append(names, file.Name)
+	}
+	found, err := scanner.scan(body.Text, names, item.FileTypes, func(index int) ([]byte, func(), error) {
+		data, err := self.readOutboxAttachment(item.ClientRef, index+1, owner.store.Open)
+		return data, func() { clear(data) }, err
+	})
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrSupportUnchecked, err)
+	}
+	if found != nil {
+		return found
+	}
+	return nil
 }
 
 // What may stand between a code and the phrase before it: "(OTP) is ", " for Example is ", " - ", "\": \"". And between a

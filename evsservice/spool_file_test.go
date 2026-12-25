@@ -21,6 +21,7 @@ func TestMemorySpoolFileIsAFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	memory := &memorySpoolFile{}
+	// seeded, so a step that differs comes again on the next run
 	random := rand.New(rand.NewPCG(42, 1))
 	size := 5*memorySpoolPageByteCount + 77
 	for step := range 400 {
@@ -95,6 +96,7 @@ func TestStoreSpoolFileIsAFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// seeded, so a step that differs comes again on the next run
 	random := rand.New(rand.NewPCG(42, 2))
 	size, reach := int64(0), 300*1024
 	for step := range 300 {

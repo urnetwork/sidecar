@@ -2,6 +2,8 @@
 
 package sidecar
 
+// What the Harness's own look around a container leaves of a run's private reads.
+
 import (
 	"context"
 	"encoding/json"

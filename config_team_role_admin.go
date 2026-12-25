@@ -15,10 +15,10 @@
 //	save     SaveTeamRole, for a person's confirmation alone, plans again and saves only what the person was shown, by
 //	         the plan's digest. Of two admins' saves over one head one lands and the other is refused as stale; planned
 //	         again it stands on the first one's head, its default range drawn past the first one's
-//	range    where none is named, a new role takes the lowest /24 where nobody stands (chooseTeamRoleRange); a length
-//	         alone, /23, chooses one of that size, or for a role that stands, the range of that size around its own. A
-//	         changed range must hold every device that stands in the old one: a device moves with its role, never
-//	         with the range
+//	range    where none is named, a new role takes a /24 where nobody stands, with room to grow (chooseTeamRoleRange); a
+//	         length alone, /23, chooses one of that size, or for a role that stands, the range of that size around its
+//	         own. A changed range must hold every device that stands in the old one: a device moves with its role,
+//	         never with the range
 //	moves    a device whose first role changes takes an address of the new one's range, by a statement of its own
 //	         (bridge_address_move.go), once the network turned address_moves on (§7.9's Authorization features). A save
 //	         turns it on beside the role, in the same head, where api lists no device of the team that lacks it, and its
@@ -453,6 +453,10 @@ func teamRoleSettings(head *ConfigHead, change *TeamRoleChange, role *TeamRole) 
 	roles, stands := teamRoleRowsOf(settings)
 	index := slices.IndexFunc(roles, func(other *TeamRole) bool { return other.RoleId == role.RoleId })
 	row := role.wire()
+	if 0 <= index {
+		// what a later build says of the role stays, whatever this one changes of it
+		row.ProtoReflect().SetUnknown(slices.Clone(stands[index].ProtoReflect().GetUnknown()))
+	}
 	switch {
 	case change.Remove:
 		settings.TeamRoles = slices.DeleteFunc(settings.TeamRoles, func(other *protocol.TeamRole) bool { return other == stands[index] })

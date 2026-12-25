@@ -36,9 +36,9 @@ func newTestEnclaveOwnRow(t *testing.T) (*sidecartest.AdmissionNet, *sidecartest
 	}
 }
 
-// The row of an agents' enclave names its sponsor and its tags at once, which AclState.Admitted answers for no sidecar,
-// so the broker refused every incarnation's read of its own state, and a stopped one never signed its own revocation.
-// It is a caller with no member that may read its own enclave and act as no device, until its signed interval ends.
+// The row of an agents' enclave names its sponsor and its tags at once, which AclState.Admitted answers for no sidecar.
+// The incarnation is still a caller, with no member, that may read its own enclave and act as no device, until its signed
+// interval ends: refused, it would never read its own state, and a stopped one would never sign its own revocation.
 func TestComputeAuthStateTakesAnIncarnationForItsOwnRow(t *testing.T) {
 	network, _, read := newTestEnclaveOwnRow(t)
 	caller, answer := read()

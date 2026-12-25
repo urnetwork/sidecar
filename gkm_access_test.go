@@ -452,6 +452,47 @@ func TestEnsureWritableAnswersOnlyTheNewestGeneration(t *testing.T) {
 	}
 }
 
+// A write asks gkm for the generations once where nothing is due (DUE-18), a leaf's as well as a wrapped writer's: the
+// pending engine it runs goes on with what the write took. A rotation that lands after that read still counts: gkm
+// refuses the commit it outran, and the write commits again under the new generation and seals to it (QD-956).
+func TestEnsureWritableTakesTheGenerationsOnce(t *testing.T) {
+	world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	agent := world.admit("agent", sidecar.NewId())
+	world.grant(true, agent)
+	world.stateFor()
+	for _, writer := range []*gkmFlowDevice{world.flows[world.a], world.hold(agent, world.gen1)} {
+		before := world.store.callCount("Generations")
+		if key, err := writer.client.EnsureWritable(world.ctx, world.repoId); err != nil || key.Generation() != 1 {
+			t.Fatalf("%s's write: %v", writer.label, err)
+		}
+		if reads := world.store.callCount("Generations") - before; reads != 1 {
+			t.Errorf("%s's write asked for the generations %d times", writer.label, reads)
+		}
+	}
+
+	outran, wrapped := newGkmOutranWorld(t)
+	a := outran.flows[outran.a]
+	outran.store.plantHook("a", "Epochs", func() {
+		if err := wrapped.client.RunPending(outran.ctx, outran.repoId); err != nil {
+			t.Errorf("the wrapped writer's rotation: %v", err)
+		}
+		outran.store.refuseOnce("CommitEpoch", http.StatusForbidden)
+	})
+	key, err := a.client.EnsureWritable(outran.ctx, outran.repoId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if key.Generation() != 2 || outran.store.callCount("ClaimGeneration") != 1 {
+		t.Errorf("the write's key is of generation %d after %d claims", key.Generation(), outran.store.callCount("ClaimGeneration"))
+	}
+	if newest, _ := outran.store.newestEpoch(outran.groupId); newest != 2 || outran.epochGeneration(2) != 2 || outran.store.callCount("CommitEpoch") != 2 {
+		t.Errorf("gkm at epoch %d after %d commits", newest, outran.store.callCount("CommitEpoch"))
+	}
+	if len(a.alarms) != 0 {
+		t.Errorf("a write that was outrun alarmed: %+v", a.alarms[0])
+	}
+}
+
 // The witness stop never holds a Remove or a rotation (owner decision 129): with sealing stopped, EnsureWritable
 // still commits the Remove and claims the REMOVE generation, and only then refuses the key.
 func TestTheWitnessStopHoldsNoRemoveOrRotation(t *testing.T) {

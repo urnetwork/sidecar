@@ -107,7 +107,7 @@ type inferTeeCustody struct {
 // Current proof, under the same verified policy and for this physical
 // endpoint only. Missing custody evidence always means anonymous.
 func (self *inferTeeCustody) valid(pass *AttestPass, policy *ComputePolicy, now time.Time) bool {
-	return self != nil && policy != nil && self.policy == policy && policy.Current(now) && now.Before(self.expires) &&
+	return self != nil && policy != nil && self.policy == policy && policy.Current(now) && clockBeforeEnd(now, self.expires) &&
 		pass != nil && self.chipKind == pass.ChipKind && self.chipId != "" && self.chipId == pass.ChipId &&
 		self.name != "" && self.place != "" && computeResidencyCountry(self.country)
 }
@@ -238,7 +238,7 @@ func (self *InferCall) allowsVerifiedPlacement(current inferTeePlacement, inv *i
 
 // Evidence bound under an older policy cannot carry a name forward.
 func (self *inferTeeVerifiedInvocation) currentCustody(now time.Time) *inferTeeCustody {
-	if self.custody != nil && self.scope != nil && self.custody.policy == self.scope.policy && now.Before(self.custody.expires) {
+	if self.custody != nil && self.scope != nil && self.custody.policy == self.scope.policy && clockBeforeEnd(now, self.custody.expires) {
 		return self.custody
 	}
 	return nil

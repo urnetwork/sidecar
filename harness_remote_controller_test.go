@@ -180,6 +180,50 @@ func TestRemoteHarnessOpensAnUnaskedEnclave(t *testing.T) {
 	}
 }
 
+// A join, and a person's choice on a thread, name an enclave by the device it writes as. While the enclaves' settings
+// cannot be read, the list has no such device: the caller waits for them and is not refused for good. A device that no
+// enclave writes as is refused then too.
+func TestRemoteHarnessJoinWaitsForUnreadEnclaves(t *testing.T) {
+	core, net := testRemoteHarnessController(t)
+	enclave := NewEnclaveId()
+	incarnation := net.incarnation("studio incarnation 3")
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(incarnation, net.member, enclave))
+	unread := false
+	detach, err := core.InstallRemoteHarnessHost(RemoteHarnessHost{
+		Enclaves: func(context.Context, Id) ([]RemoteHarnessEnclave, error) {
+			if unread {
+				return nil, errRemoteHarnessUnread
+			}
+			return []RemoteHarnessEnclave{{Name: "studio", EnclaveId: enclave, SidecarId: incarnation.sidecarId, Incarnation: 3, State: "running"}}, nil
+		},
+		Observe: func(context.Context, RemoteHarnessTarget) (*RemoteHarnessObservation, error) { return nil, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer detach()
+	run := NewId()
+	join := context.WithValue(t.Context(), sshJoinTarget{}, run)
+	if name, err := core.remoteHarnessNameOf(t.Context(), incarnation.sidecarId); err != nil || name != "enclave:studio" {
+		t.Fatalf("the enclave's device is named %q, %v", name, err)
+	}
+	for _, away := range []bool{false, true} {
+		unread = away
+		for _, writer := range []Id{incarnation.sidecarId, NewId()} {
+			waits := away && writer == incarnation.sidecarId
+			if writer == incarnation.sidecarId && !away {
+				continue
+			}
+			if name, err := core.remoteHarnessNameOf(t.Context(), writer); err == nil || harnessSessionRefused(err) == waits {
+				t.Fatalf("with the settings away %t, a thread's device that is an enclave's %t is named %q, %v", away, waits, name, err)
+			}
+			if _, err := core.AttachRemoteHarness(join, "device:"+writer.String(), run); err == nil || harnessSessionRefused(err) == waits {
+				t.Fatalf("with the settings away %t, a join of a device that is an enclave's %t: %v", away, waits, err)
+			}
+		}
+	}
+}
+
 // IMP-7. The roster hears of a link to a target once it opened, so that a probe which failed before no longer speaks for
 // it, and hears nothing of an opening that failed.
 func TestRemoteHarnessTellsTheRosterOfAnOpenedLink(t *testing.T) {
@@ -222,8 +266,8 @@ func TestRemoteHarnessTellsTheRosterOfAnOpenedLink(t *testing.T) {
 
 // TEE-13. A person's list, by enrollment or by account, is read under one
 // configuration. One that arrives while the hosts are read makes the list be
-// read again, where the screen was told that it was refused. An account of
-// another member is still refused at once.
+// read again, and the screen hears of no refusal. An account of another member
+// is refused at once.
 func TestRemoteHarnessListIsReadAgainUnderALaterConfiguration(t *testing.T) {
 	core, net := testRemoteHarnessController(t)
 	if core.settings == nil {
