@@ -135,7 +135,8 @@ func (self *testSshDevices) sign(statement *protocol.HarnessAttachOrigin) (*brid
 // The SSH server consumes the receiving end and reports its final status.
 func (self *testSshDevices) connect(t *testing.T) (context.Context, net.Conn, <-chan error) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), self.local.settings.ExecTimeout)
+	// a link lasts as long as its test: a limit in real time ends it under a test that a loaded machine slows down
+	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	caller, host := NewHarnessAttachPipe(nil, nil)
 	t.Cleanup(func() { caller.Close() })

@@ -822,6 +822,11 @@ func (self *ConfigWriter) signBase(plan *configWriterPlan) ([]byte, error) {
 			Threshold:        plan.threshold,
 			TailVerdicts:     configEncodeTailVerdicts(verdicts),
 		}
+		authFeatures, err := ProjectionHeaderAuthFeatures(plan.rows)
+		if err != nil {
+			return fmt.Errorf("the base's features: %w", err)
+		}
+		header.AuthFeatures = authFeatures
 		// the repos the base's own change shrinks, from this tip and the state the base gives, at this device's clock:
 		// api stamps the entry's time and answers 409 when its own differ, and this re-signs (QD-746)
 		shrunkRepoIds, err := log.BaseShrunkRepoIds(header, plan.rows, self.clock.Now().UnixMilli())

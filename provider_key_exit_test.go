@@ -10,7 +10,6 @@ import (
 	"errors"
 	"slices"
 	"testing"
-	"time"
 )
 
 // The exit a key keeps, zero for none.
@@ -146,7 +145,7 @@ func TestProviderKeyExitChosen(t *testing.T) {
 // A late answer keeps no exit for a key typed since, and one that another device changed stays.
 func TestProviderKeyExitOfAnOldKey(t *testing.T) {
 	_, _, desktop, _ := newTestProviderKeyWorld(t, nil)
-	first, second := &ServiceExit{ClientId: NewId(), ChosenMs: time.Now().UnixMilli()}, &ServiceExit{ClientId: NewId()}
+	first, second := &ServiceExit{ClientId: NewId(), ChosenMs: 1_790_000_000_000}, &ServiceExit{ClientId: NewId(), ChosenMs: 1_790_000_001_000}
 	entry := desktop.save(t, testProviderKeySave(testProviderKeyCanary))
 	keep := func(generation uint64, previous *ServiceExit, next *ServiceExit) (*ServiceExit, error) {
 		return desktop.keys.KeepExit(t.Context(), entry.RepoId, generation, previous, next)

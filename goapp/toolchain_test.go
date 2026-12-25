@@ -275,6 +275,29 @@ stopped: true
 	}
 }
 
+// http.Get, net.Dial and the rest of Go's own network reach the outside through the app around the file, and need no word
+// of ur in the source (WASM-10; §58.5). testdata/dialing says which.
+func TestGoAppsDialWithGosOwnNetwork(t *testing.T) {
+	result, err := buildWith(t, nativeRunner(t), os.DirFS("testdata/dialing"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr, code := runFile(t, result.File, t.TempDir())
+	want := `200 asked for /hello at example.com <nil>
+200 its own /here <nil>
+192.0.2.7:80 true <nil>
+given up: true
+refused: dial tcp refused.example:80: ur device.dial refused.example:80: refused
+certificates: true
+`
+	if code != 0 || stdout != want || stderr != "" {
+		t.Errorf("it ended with %d\n%s%swant\n%s", code, stdout, stderr, want)
+	}
+	if areas, err := AppAreas(result.File); err != nil || !slices.Equal(areas, []string{"ur.device"}) {
+		t.Errorf("areas %v, %v", areas, err)
+	}
+}
+
 // Each way a Go app ends reaches the host.
 func TestGoAppsEnd(t *testing.T) {
 	result, err := buildWith(t, nativeRunner(t), os.DirFS("testdata/ending"), nil)

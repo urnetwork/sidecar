@@ -127,6 +127,10 @@ type AclSavePlan struct {
 	LeftOut []*ConfigLeftOutRecord
 	// The host can verify the current ref but has no config writer on which to commit this preview.
 	PreviewOnly bool
+	// Who gains and who loses what: the first of them, how many there are, and what to think of twice (AddAclSaveEffects).
+	Effects     []*AclPolicyEffect
+	EffectCount int
+	Warnings    []*AclPolicyWarning
 	// SHA-256 over the base's ACL files, the planned policy and resolve rows, and the effective changes shown.
 	Digest [sha256.Size]byte
 }

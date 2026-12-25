@@ -65,6 +65,8 @@ type ConfigCompileRows struct {
 	Indexers []*bridge.IndexerRow
 	// Every enclave tag's claim at folded_through (DESIGN-COMPUTE §11.4; config_enclave.go).
 	TagClaims []*bridge.TagClaimRow
+	// What each own role lets its people manage at folded_through (config_rights.go).
+	RoleRights []*bridge.RoleRightsRow
 }
 
 // The rows a state holds, as compile reads them: what a writer passes for its state at its fold.
@@ -102,6 +104,7 @@ func configCompileLogRows(rows *bridge.ProjectionRows) *ConfigCompileRows {
 		Ring:           rows.GetRing(),
 		Indexers:       rows.GetIndexers(),
 		TagClaims:      rows.GetTagClaims(),
+		RoleRights:     rows.GetRoleRights(),
 	}
 }
 

@@ -1,0 +1,43 @@
+// A Go app's way out of its file (sidecar's DESIGN-COMPUTE.md §58.5). Go's network for wasip1 is one in memory
+// (net_fake.go), which a program's own listeners and dials share, and so does a Go app's. A TCP address that lies outside
+// is dialled by the app around the file, over the device that this process has. Everything on top, net/http's client
+// among it, works by that.
+
+//go:build wasip1
+
+package net
+
+import (
+	"context"
+	"internal/strconv"
+	"internal/stringslite"
+	_ "unsafe" // for linkname
+)
+
+// The ur package's. The driver links that package into every program that has this one, and the linker keeps it only where
+// something can dial.
+//
+//go:linkname hostDial github.com/urnetwork/sidecar/ur.DialContext
+func hostDial(ctx context.Context, network, address string) (Conn, error)
+
+// The address for the app, which looks its name up, with the port as a number. False for one that stays in the program:
+// its own computer's, and one that isn't TCP or doesn't read, which goes the usual way to its error.
+func hostAddress(network, address string) (string, bool) {
+	switch network {
+	case "tcp", "tcp4", "tcp6":
+	default:
+		return "", false
+	}
+	host, service, err := SplitHostPort(address)
+	if err != nil || host == "" || host == "localhost" || stringslite.HasSuffix(host, ".localhost") {
+		return "", false
+	}
+	if ip := ParseIP(host); ip != nil && (ip.IsLoopback() || ip.IsUnspecified()) {
+		return "", false
+	}
+	port, err := LookupPort(network, service)
+	if err != nil {
+		return "", false
+	}
+	return JoinHostPort(host, strconv.Itoa(port)), true
+}
