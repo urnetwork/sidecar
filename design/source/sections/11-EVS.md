@@ -3726,6 +3726,8 @@ vouch     a device that starts at a newer base than an EvsMoved's pin takes it o
                     change of role or of the policy among them, or any device ended. What is owed it signs: the devices
                     that may in id order, MovedAgainTurnWait, 1 min, apart, a failure going again after 10 s, doubled
                     to 10 min, until it stands. A signer who goes in turn is signed for the same way
+          keys      the moved GroupForm's signer goes the same way: in the same turns a device that may form the group
+                    turns the repo's key once on the ladder the form carried (§10.5's merge row)
           base      a config writer signs, or sees it signed, before a base that passes the end of a repo admin: it
                     holds a base over an owed one, its own loop's for up to MovedAgainHold, 1 h, and one a person's
                     change or a removal waits for for MovedAgainSaveHold, 1 min, trying again meanwhile. It asks again

@@ -11070,7 +11070,15 @@ merge     a migration into a store with a log of its own (§7.9's merge) keeps e
           copy round, between reading the source's history and sending it, and the last round after the cut,
           holds the newest form to the source's ladder again. Where the ladder grew, or the cause became
           REMOVE, the migrating device signs another GroupForm, which re-forms the group of the one before
-          over the whole ladder, and members follow the forms to the newest. The
+          over the whole ladder, and members follow the forms to the newest. The form's
+          signer is judged at its pin, and by a reader that starts at a newer base in its newest state, by the
+          same rule (10.6). Once that signer may form the group no more, its device lost, the ladder counts for
+          such a reader where a generation after it, linked to C_g by the parent commitments between, was signed
+          by a device that may form the group in that state: C_g is of the key whose GenLinks open all the
+          ladder carried. So with the EvsMoved it signs again (§11.13.1's vouch row) another repo admin's device
+          that took the form turns the key once, where none that may has since, in the same turns. No base
+          waits for it, since no pin is asked. A store resolves statements by a form it took while its signer
+          might sign one. The
           migrating device then delivers RK_g to each destination holder lacking it, a LATE
           delivery judged at the destination's state, the late row comparing its auth with the form's for g
           at or below the form's generation, as the delivery row compares the group_id. Each reading member's
@@ -15668,6 +15676,8 @@ vouch     a device that starts at a newer base than an EvsMoved's pin takes it o
                     change of role or of the policy among them, or any device ended. What is owed it signs: the devices
                     that may in id order, MovedAgainTurnWait, 1 min, apart, a failure going again after 10 s, doubled
                     to 10 min, until it stands. A signer who goes in turn is signed for the same way
+          keys      the moved GroupForm's signer goes the same way: in the same turns a device that may form the group
+                    turns the repo's key once on the ladder the form carried (§10.5's merge row)
           base      a config writer signs, or sees it signed, before a base that passes the end of a repo admin: it
                     holds a base over an owed one, its own loop's for up to MovedAgainHold, 1 h, and one a person's
                     change or a removal waits for for MovedAgainSaveHold, 1 min, trying again meanwhile. It asks again

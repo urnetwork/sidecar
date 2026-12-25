@@ -263,7 +263,7 @@ func (self *gkmGroupManager) firstWrapInFlow(ctx context.Context, state GkmAuthV
 		return fmt.Errorf("%w: a GroupForm of another repo", ErrGkmReplyInvalid)
 	}
 	if len(form.GetMoved()) != 0 {
-		if _, err := client.verifyServedForm(state, self.repoId, signedForm); err != nil {
+		if _, err := client.verifyServedForm(ctx, state, self.repoId, signedForm); err != nil {
 			return err
 		}
 	}

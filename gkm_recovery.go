@@ -289,7 +289,7 @@ func (self *gkmGroupManager) formedGroupId(ctx context.Context, state GkmAuthVie
 // Judges the creation form at its own pin and independently authenticates gen/1. Legacy pinless creation forms
 // use the verified first generation's pin for the creation authority.
 func (self *GkmGroupClient) verifyRecoveryGroupForm(ctx context.Context, state GkmAuthView, repoId Id, signed *bridge.Signed) (*gkmVerifiedForm, error) {
-	form, err := self.verifyServedForm(state, repoId, signed)
+	form, err := self.verifyServedForm(ctx, state, repoId, signed)
 	if err != nil || form.previousGroupId != (Id{}) {
 		return form, err
 	}
