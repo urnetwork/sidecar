@@ -97,3 +97,20 @@ func TestTeamRolesOnNeedsThePerson(t *testing.T) {
 		t.Errorf("the person was asked for %v", saver.asked)
 	}
 }
+
+// Where a browser's key confirms a save, the general way to turn a feature on refuses this one, which would file it
+// without asking.
+func TestTeamRolesOnHasNoWayAroundTheKey(t *testing.T) {
+	world, _, saver := newTestHarnessSaver(t, `{"version":1}`)
+	args := &AuthFeatureTurnOnArgs{Feature: AuthFeatureTeamRoles, Confirmed: true}
+	if _, err := world.core.TurnOnAuthFeature(t.Context(), args); !errors.Is(err, ErrSidecarActPresence) {
+		t.Errorf("in a browser: %v", err)
+	}
+	world.core.SetHarnessSavePresence(nil)
+	if _, err := world.core.TurnOnAuthFeature(t.Context(), args); err == nil || errors.Is(err, ErrSidecarActPresence) {
+		t.Errorf("in an app: %v", err)
+	}
+	if len(saver.asked) != 0 {
+		t.Errorf("the person was asked for %v", saver.asked)
+	}
+}
