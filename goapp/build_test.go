@@ -364,8 +364,8 @@ func (self *meetingRunner) RunTool(ctx context.Context, call *ToolCall) (*ToolRe
 
 func TestAppAreasAreTheImportList(t *testing.T) {
 	name := func(text string) string { return string(rune(len(text))) + text }
-	imports := "\x04" + name("ur.mail") + name("send") + "\x00\x01" + name("ur.rt") + name("idle") + "\x00\x02" + name("ur.evs") + name("read") + "\x00\x03" +
-		name("wasi_snapshot_preview1") + name("fd_write") + "\x00\x04"
+	imports := "\x05" + name("ur.mail") + name("open") + "\x00\x01" + name("ur.rt") + name("idle") + "\x00\x02" + name("ur.evs") + name("open") + "\x00\x03" +
+		name("ur.pipe") + name("read") + "\x00\x04" + name("wasi_snapshot_preview1") + name("fd_write") + "\x00\x05"
 	file := "\x00asm\x01\x00\x00\x00" + "\x01\x02\x01\x60" + "\x02" + string(rune(len(imports))) + imports
 	areas, err := AppAreas([]byte(file))
 	if err != nil || !slices.Equal(areas, []string{"ur.evs", "ur.mail"}) {

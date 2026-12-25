@@ -525,7 +525,7 @@ MG6     §7's Team tables, network_team.scim_token_sha256 (nullable, §7.6) amon
         §20: transfer_balance.tier, transfer_balance's team_credit index (built concurrently; pending
         from M4's dark comparator, behind escrow_draw_order, 19.11), stripe_meter_report,
         team_subscription (owner decision 199)
-MG7     §15: mail_network, mail_host_key, mail_direct_mx, mail_connection_record
+MG7     §15: mail_network, mail_network_off, mail_host_key, mail_direct_mx, mail_connection_record
 MG8     §7: network_client_owner.forward_only (owner decision 197); §18: sidecar_push_token
 MG9     §14: the rest of smtp_*
 ```
