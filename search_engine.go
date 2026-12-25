@@ -60,6 +60,8 @@ type SearchEngineArgs struct {
 	Scope  SearchScopeSource
 	// RK_g for the kept records a search opens (QD-838).
 	Gkm GkmClient
+	// The person's redaction list, nil for none: no snippet shows a part of a value on it.
+	Redactions func() *RedactionList
 	// A host's plaintext and display fields of a ref, nil where it holds none: a desktop's mirror, a mounted tree, mail's
 	// i/ (search_text_source.go).
 	Text    func(repoId Id, refId Id) SearchTextSource
@@ -654,7 +656,7 @@ func (self *searchEngineStream) open(ctx context.Context, scoped []*searchScoped
 		}
 		confirmer := &searchConfirmer{
 			query: self.query, filters: self.filters, normalizer: self.normalizer, registry: searchRegistryOf(entry.repo.Kind),
-			settings: engine.results, repoId: repoId, acceptRow: entry.repo.acceptRow,
+			settings: engine.results, repoId: repoId, acceptRow: entry.repo.acceptRow, redactions: engine.args.Redactions,
 		}
 		if engine.args.Text != nil {
 			confirmer.text = engine.args.Text(repoId, refId)

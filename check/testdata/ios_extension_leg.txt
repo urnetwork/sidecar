@@ -169,6 +169,7 @@ evs_chunk.go
 evs_client.go
 evs_client_extension.go
 evs_config_head.go
+evs_config_head_kept.go
 evs_creates_only.go
 evs_digest.go
 evs_directory.go
@@ -178,11 +179,11 @@ evs_epoch.go
 evs_epoch_read.go
 evs_file_version_cache.go
 evs_fork_alarms.go
-evs_format_admitted.go
 evs_format_settings.go
 evs_git_delta.go
 evs_git_object.go
 evs_hint.go
+evs_imported.go
 evs_http.go
 evs_key.go
 evs_log_reply.go

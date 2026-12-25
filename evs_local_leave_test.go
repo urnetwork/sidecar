@@ -90,7 +90,7 @@ func TestEvsQueueOfALeftDeviceBringsItsGitPushesAndKeepsTheRest(t *testing.T) {
 				t.Fatalf("on the way over %d changes stay, %v", len(records), err)
 			}
 			for range 2 {
-				taken, err := queue.takeLeft(ctx, ownGenesis, func(_ context.Context, repo *evsQueueLeftRepo) error {
+				taken, err := queue.takeLeft(ctx, ownGenesis, evsQueueTestNoneGone, func(_ context.Context, repo *evsQueueLeftRepo) error {
 					if repo.RepoId != repoId || repo.Name != "notes" {
 						t.Errorf("the island's repo is made as %+v", repo)
 					}

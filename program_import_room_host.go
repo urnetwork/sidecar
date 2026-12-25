@@ -204,6 +204,16 @@ type programImportConn struct {
 	once  sync.Once
 }
 
+// Ends this side's sending alone, so what the host still answers arrives. A connection that cannot refuses, and whoever
+// asked closes it.
+func (self *programImportConn) CloseWrite() error {
+	half, ok := self.Conn.(interface{ CloseWrite() error })
+	if !ok {
+		return errors.ErrUnsupported
+	}
+	return half.CloseWrite()
+}
+
 // Closes the connection, and ends its use of the session once.
 func (self *programImportConn) Close() error {
 	err := self.Conn.Close()
@@ -220,10 +230,12 @@ func (self *Sidecar) HostProgramImportRoom(ctx context.Context, args ProgramImpo
 	if dispatcher == nil || identity == nil || !self.webFetchEnclave() || ctx.Err() != nil {
 		return nil, ErrProgramImportUnavailable
 	}
-	args.Authorize = func(deviceId Id) bool {
-		state, installed, err := self.computePolicySnapshot()
-		return err == nil && installed.self.Id == identity.SidecarId && dispatcher == self.runningSubprotocol() &&
-			self.webFetchEnclave() && modelEnclavePair(state, deviceId, identity.SidecarId, self.clock.Now())
+	// A statement of anybody's moves the head a moment before its policy is installed. An owner who calls then, or whose
+	// setup ends then, waits for that policy, as a model call by way of an enclave does.
+	args.Authorize = func(ctx context.Context, deviceId Id) bool {
+		current := self.currentIdentity()
+		return current != nil && current.SidecarId == identity.SidecarId && self.settledModelEnclavePair(ctx, deviceId, identity.SidecarId) &&
+			dispatcher == self.runningSubprotocol() && self.webFetchEnclave()
 	}
 	args.Exits, args.Clock, args.Billing = NewProgramImportExits(self), self.clock, self.BindImportBilling
 	args.Grant = self.restoreContainerGrant

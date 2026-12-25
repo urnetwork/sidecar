@@ -13,8 +13,11 @@ import (
 	"net"
 	"net/netip"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
 )
@@ -56,6 +59,38 @@ type importGateTestWorld struct {
 	offered []int
 	// Serves the public side of a dial.
 	serve func(conn net.Conn)
+	// Makes the two ends of every connection, nil for a pipe, which can only be closed whole.
+	pair func() (net.Conn, net.Conn)
+}
+
+// The two ends of a new connection.
+func (self *importGateTestWorld) ends() (net.Conn, net.Conn) {
+	if self.pair != nil {
+		return self.pair()
+	}
+	return net.Pipe()
+}
+
+// One end of a connection that can end its sending alone, as TCP's can: a pipe for each way.
+type importGateTestHalves struct {
+	// What this end reads, and its deadlines.
+	net.Conn
+	sending net.Conn
+}
+
+func newImportGateTestHalves() (net.Conn, net.Conn) {
+	nearSends, farReads := net.Pipe()
+	farSends, nearReads := net.Pipe()
+	return &importGateTestHalves{Conn: nearReads, sending: nearSends}, &importGateTestHalves{Conn: farReads, sending: farSends}
+}
+
+func (self *importGateTestHalves) Write(part []byte) (int, error) { return self.sending.Write(part) }
+func (self *importGateTestHalves) SetWriteDeadline(until time.Time) error {
+	return self.sending.SetWriteDeadline(until)
+}
+func (self *importGateTestHalves) CloseWrite() error { return self.sending.Close() }
+func (self *importGateTestHalves) Close() error {
+	return errors.Join(self.sending.Close(), self.Conn.Close())
 }
 
 func (self *importGateTestWorld) PublicAddresses(ctx context.Context, host string) ([]netip.Addr, error) {
@@ -76,7 +111,7 @@ func (self *importGateTestWorld) listen(network, address string) (net.Listener, 
 }
 
 func (self *importGateTestWorld) dial(ctx context.Context, host string, addresses []netip.Addr) (net.Conn, error) {
-	near, far := net.Pipe()
+	near, far := self.ends()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.dials = append(self.dials, host+" "+addresses[0].String())
@@ -95,7 +130,7 @@ func (self *importGateTestWorld) connect(address string) (net.Conn, error) {
 	if listener == nil {
 		return nil, errors.New("connection refused")
 	}
-	near, far := net.Pipe()
+	near, far := self.ends()
 	select {
 	case listener.conns <- far:
 		return near, nil
@@ -235,6 +270,149 @@ func TestProgramImportGate(t *testing.T) {
 	if _, err := world.connect("127.83.0.1:53"); err == nil {
 		t.Fatal("the resolver outlived its setup")
 	}
+}
+
+// Lets time pass on a bubble's clock.
+func importGateTestPass(duration time.Duration) {
+	passed, cancel := context.WithTimeout(context.Background(), duration)
+	defer cancel()
+	<-passed.Done()
+}
+
+// A side that ends its sending alone gets the whole answer, however long that takes, while the other says something
+// within HalfCloseTimeout. Whichever side ended first, one that says nothing more, or takes nothing more, holds the
+// connection no longer. One that goes on keeps it until setup ends, as it could with neither side ended.
+func TestProgramImportGateHalfClose(t *testing.T) {
+	const request, piece, pieces = "a request that ends with its sending", "a piece of the answer", 5
+	silence := DefaultProgramImportGateSettings().HalfCloseTimeout
+	synctest.Test(t, func(t *testing.T) {
+		gate, world, network := newImportGateTest(t)
+		world.pair = newImportGateTestHalves
+		if code, _ := world.ask(t, dnsmessage.TypeA, "registry.example"); code != dnsmessage.RCodeSuccess {
+			t.Fatal(code)
+		}
+		connect := func(serve func(conn net.Conn)) net.Conn {
+			t.Helper()
+			world.serve = serve
+			conn, err := world.connect("127.83.1.1:443")
+			if err != nil {
+				t.Fatal(err)
+			}
+			return conn
+		}
+		carried := func() int {
+			synctest.Wait()
+			// the listener holds one place for the connection it waits for
+			return len(gate.connections) - 1
+		}
+		ask := func(conn net.Conn) (string, time.Duration) {
+			t.Helper()
+			began := time.Now()
+			if _, err := io.WriteString(conn, request); err != nil {
+				t.Fatal(err)
+			}
+			conn.(*importGateTestHalves).CloseWrite()
+			answer, err := io.ReadAll(conn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return string(answer), time.Since(began)
+		}
+
+		conn := connect(func(conn net.Conn) {
+			defer conn.Close()
+			if asked, err := io.ReadAll(conn); err != nil || string(asked) != request {
+				t.Errorf("the host was asked %q, %v", asked, err)
+			}
+			for range pieces {
+				importGateTestPass(silence - time.Second)
+				io.WriteString(conn, piece)
+			}
+		})
+		if answer, took := ask(conn); answer != strings.Repeat(piece, pieces) || took != pieces*(silence-time.Second) || carried() != 0 {
+			t.Errorf("the program got %q after %s, and %d connections are left", answer, took, carried())
+		}
+		conn.Close()
+
+		done := make(chan struct{})
+		conn = connect(func(conn net.Conn) {
+			// asked, and never answers
+			io.ReadAll(conn)
+			<-done
+			conn.Close()
+		})
+		if answer, took := ask(conn); answer != "" || took != silence || carried() != 0 {
+			t.Errorf("a host that never answers said %q after %s, and %d connections are left", answer, took, carried())
+		}
+		close(done)
+		conn.Close()
+
+		conn = connect(func(conn net.Conn) {
+			io.WriteString(conn, piece)
+			conn.Close()
+		})
+		if answer, err := io.ReadAll(conn); err != nil || string(answer) != piece {
+			t.Fatal(string(answer), err)
+		}
+		// this program heeds the host's end no more than it closes its own
+		importGateTestPass(silence - time.Second)
+		if left := carried(); left != 1 {
+			t.Errorf("%d connections are carried while the program may still send", left)
+		}
+		importGateTestPass(2 * time.Second)
+		if left := carried(); left != 0 {
+			t.Errorf("a program that never closes still holds %d connections", left)
+		}
+		conn.Close()
+
+		conn = connect(func(conn net.Conn) {
+			defer conn.Close()
+			io.ReadAll(conn)
+			io.WriteString(conn, piece)
+		})
+		// this program asks and never takes the answer
+		if _, err := io.WriteString(conn, request); err != nil {
+			t.Fatal(err)
+		}
+		conn.(*importGateTestHalves).CloseWrite()
+		importGateTestPass(silence - time.Second)
+		if left := carried(); left != 1 {
+			t.Errorf("%d connections are carried while the program may still take its answer", left)
+		}
+		importGateTestPass(2 * time.Second)
+		if left := carried(); left != 0 {
+			t.Errorf("a program that never takes its answer still holds %d connections", left)
+		}
+		conn.Close()
+
+		conn = connect(func(conn net.Conn) {
+			defer conn.Close()
+			io.WriteString(conn, piece)
+			conn.(*importGateTestHalves).CloseWrite()
+			io.Copy(io.Discard, conn)
+		})
+		if answer, err := io.ReadAll(conn); err != nil || string(answer) != piece {
+			t.Fatal(string(answer), err)
+		}
+		for range pieces {
+			importGateTestPass(silence - time.Second)
+			if _, err := io.WriteString(conn, request); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if left := carried(); left != 1 {
+			t.Errorf("%d connections are carried while the program goes on", left)
+		}
+		gate.Close()
+		if _, err := io.WriteString(conn, request); err == nil {
+			t.Error("a program that sends now and then kept its connection past its setup")
+		}
+		conn.Close()
+
+		if usage, want := network.close(), uint64((3+pieces)*len(request)+(pieces+2)*len(piece)); len(usage) != 1 || usage[0].Bytes != want {
+			t.Errorf("the log has %+v, want %d bytes", usage, want)
+		}
+	})
 }
 
 // A name the review does not list, and one that answers with a private address, do not exist in setup. The log says so.

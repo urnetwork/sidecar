@@ -197,6 +197,8 @@ type EvsGitRef struct {
 	PathEpoch *protocol.EvsPathEpoch
 	// ConflictBranchCount conflict branches stand: settle leaves the local ref alone.
 	SettleStopped bool
+	// The import whose older history the record stands on or started after, nil for none (evs_local_imported.go).
+	ImportId *Id
 }
 
 // Why a ref's replay waits on its repo's prefix rules (DESIGN-DETAILS 8.2.7's waiting u): a closed set.
@@ -237,6 +239,7 @@ type evsGitRefRecord struct {
 	AppliedOrder   uint64           `json:"applied_order,omitempty"`
 	PathEpoch      []byte           `json:"path_epoch,omitempty"`
 	SettleStopped  bool             `json:"settle_stopped,omitempty"`
+	ImportId       string           `json:"import_id,omitempty"`
 }
 
 // A new ref, never applied: version 0 at C_0.
@@ -279,6 +282,9 @@ func (self *EvsGitRef) record() *evsGitRefRecord {
 	}
 	if self.StuckSigner != nil {
 		record.StuckSigner = hex.EncodeToString(self.StuckSigner[:])
+	}
+	if self.ImportId != nil {
+		record.ImportId = hex.EncodeToString(self.ImportId[:])
 	}
 	if self.Base != nil {
 		record.BaseRefId = hex.EncodeToString(self.Base.GetRefId())
@@ -340,6 +346,9 @@ func (self *evsGitRefRecord) ref() (*EvsGitRef, error) {
 		return nil, invalid
 	}
 	if ref.StuckSigner, err = idOf(self.StuckSigner); err != nil {
+		return nil, invalid
+	}
+	if ref.ImportId, err = idOf(self.ImportId); err != nil {
 		return nil, invalid
 	}
 	if self.BaseRefId != "" {
@@ -612,10 +621,10 @@ func (self *evsLocalReplayStore) Close() {
 
 // One pack into the bare repository: git index-pack --stdin, which hashes every object again.
 func (self *evsLocalReplayStore) indexPack(ctx context.Context, pack io.Reader) error {
-	self.mount.locks.packLock.RLock()
-	defer self.mount.locks.packLock.RUnlock()
-	_, err := self.mount.git.RunWith(ctx, &EvsGitRunArgs{Dir: self.mount.BareDir, Input: pack, Args: []string{"index-pack", "--stdin"}})
-	return err
+	return self.mount.writePack(func() error {
+		_, err := self.mount.git.RunWith(ctx, &EvsGitRunArgs{Dir: self.mount.BareDir, Input: pack, Args: []string{"index-pack", "--stdin"}})
+		return err
+	})
 }
 
 // Whether the bare repository holds oid, by --batch-check.

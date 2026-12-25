@@ -163,12 +163,16 @@ func (self *AclState) statementRepo(repoIdBytes []byte) (*aclRepoState, error) {
 }
 
 // Whether the signer counts as the repo's admin at position: in its admins and standing, and in the directory, where
-// every config writer is one too, consented; in an owner-bound repo, a Team scope's own mailcfg included (QD-1107), a
+// every config writer is one too, consented; in the Team record an Owner's or Admin's device too, consented
+// (teamRecordRoleAdmin); in an owner-bound repo, a Team scope's own mailcfg included (QD-1107), a
 // consented device of the owner (§8.8); in the network's admin inbox a device of an Owner or Admin (administeredBy).
 func (self *AclState) repoAdminSigner(repo *aclRepoState, signer *aclSidecarState, position uint64) bool {
 	switch {
 	case repo.kind == protocol.RepoKind_REPO_KIND_DIRECTORY:
 		return (repo.admins[signer.id] || signer.configWriter) && self.consentedSignerAt(signer, signer.memberId, position)
+	case repo.kind == protocol.RepoKind_REPO_KIND_TEAM_RECORD:
+		return repo.administeredBy(signer) && !signer.readOnly ||
+			self.teamRecordRoleAdmin(signer) && self.consentedSignerAt(signer, signer.memberId, position)
 	case aclRepoKindListeners(repo.kind):
 		// the config writers by its kind (DESIGN-COMPUTE §26.6), never a RepoAdmin row alone
 		return signer.configWriter && self.consentedSignerAt(signer, signer.memberId, position)

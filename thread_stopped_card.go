@@ -12,11 +12,11 @@ import (
 
 // Resolve one canceled call in this run's own sealed registry. Missing evidence never falls back
 // to sending a clipped recommendation from the shared thread label.
-func (self *harnessQuestionJournal) stoppedCard(t *Thread, settings *ThreadSettings) (*HarnessQuestionRequest, error) {
+func (self *harnessQuestionJournal) stoppedCard(t *Thread, store *ThreadStore) (*HarnessQuestionRequest, error) {
 	if self == nil || t.What != ThreadWhatAsked || t.Source.RunId == nil || t.Source.AgentId == nil || t.Source.Kind != ThreadSourceRun || t.Unverified {
 		return nil, ErrThreadNeedsOwner
 	}
-	run := *t.Source.RunId
+	run, settings := *t.Source.RunId, store.Settings()
 	release := lockHarnessQuestionRun(run)
 	defer release()
 	names := []string{}
@@ -53,14 +53,14 @@ func (self *harnessQuestionJournal) stoppedCard(t *Thread, settings *ThreadSetti
 				}
 				if found != nil || record.Resolution == nil || record.Resolution.Source != HarnessQuestionCanceled ||
 					request.RunId != run || request.AgentId != *t.Source.AgentId ||
-					threadTextCut(q.Question, settings.TitleMaxCharCount) != t.Title {
+					!store.holds(t.Title, q.Question, settings.TitleMaxCharCount) {
 					return nil, ErrThreadReviewChanged
 				}
 				label := ""
 				if q.Recommended != nil {
-					label = threadTextCut(q.Options[*q.Recommended].Label, settings.DefaultMaxCharCount)
+					label = q.Options[*q.Recommended].Label
 				}
-				if label != t.DefaultChoice {
+				if !store.holds(t.DefaultChoice, label, settings.DefaultMaxCharCount) {
 					return nil, ErrThreadReviewChanged
 				}
 				request.Questions = []HarnessQuestion{q}
@@ -80,7 +80,7 @@ func (self *threadDecision) stoppedCard(h *Harness, choice *ThreadChoice) error 
 	if h.questions == nil || self.version.Pending || self.version.Forked {
 		return ErrThreadReviewChanged
 	}
-	request, err := h.questions.journal.stoppedCard(self.version.Thread, self.store.Settings())
+	request, err := h.questions.journal.stoppedCard(self.version.Thread, self.store)
 	if err != nil {
 		return err
 	}

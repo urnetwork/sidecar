@@ -80,7 +80,9 @@ vetoes   a receiver verifies each veto and acts on it by §7.9's precedence rule
 FORK     alarm with both pins as evidence; stop sealing in the affected repo, or for auth in every shared group;
            a proof of entries only its prover signed, which api answers with another entry at that position, is
            a FORK naming the prover; if api answers "no such entry", sealing still stops, so an admitted sidecar
-           can stall its peers' shared-group writes until revoked, a denial any compromised device can cause
+           can stall its peers' shared-group writes until revoked, a denial any compromised device can cause;
+           a device's own FORK at an activation it refuses, holding a veto (§7.9's precedence row), ends once
+           its log goes on past it
 round    the first RPC or stream per peer per hour, and at each start and each HeadCheckInterval (1 h) up to
            HeadCheckRoundPeerCount (4) admitted sidecars sharing a repo, at random, else any: up to 2 of other
            members (their devices or the agents they sponsor), the rest own devices and agents; in the

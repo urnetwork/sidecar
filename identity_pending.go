@@ -491,10 +491,36 @@ func (self *sidecarPendingStatement) revokes() bool {
 
 // Whether a pending statement names a store indexer; false for bytes that do not parse.
 func (self *sidecarPendingStatement) namesStore() bool {
+	set := self.networkIndexer()
+	return set != nil && set.GetStore()
+}
+
+// The network's indexer designation a pending statement is, nil for any other statement and for bytes that do not parse.
+func (self *sidecarPendingStatement) networkIndexer() *protocol.IndexerSet {
 	signed, set := &bridge.Signed{}, &protocol.IndexerSet{}
-	return proto.Unmarshal(self.signed, signed) == nil &&
-		bridge.SignedType(signed.GetType()) == bridge.SignedType_SIGNED_INDEXER_SET &&
-		proto.Unmarshal(signed.GetBody(), set) == nil && set.GetStore()
+	if proto.Unmarshal(self.signed, signed) != nil || bridge.SignedType(signed.GetType()) != bridge.SignedType_SIGNED_INDEXER_SET ||
+		proto.Unmarshal(signed.GetBody(), set) != nil || set.GetScope() != protocol.IndexerScope_INDEXER_SCOPE_NETWORK {
+		return nil
+	}
+	return set
+}
+
+// Drops each naming of a store indexer that this device signed before and the log has not taken yet, with its act, as the
+// person names subjectId now, and what else it signed of that one's designation: sent after the newer word, the older
+// would stand over it.
+func (self *Sidecar) dropStoreNamings(subjectId []byte) error {
+	pendings, err := self.pendingStatements()
+	if err != nil {
+		return err
+	}
+	for _, pending := range pendings {
+		if set := pending.networkIndexer(); set != nil && (set.GetStore() || bytes.Equal(set.GetSidecarId(), subjectId)) {
+			if err := self.dropPendingAct(pending); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // Whether a post that met the holder away keeps pending (the file header's holder rows): a revocation and every
@@ -597,14 +623,9 @@ func (self *Sidecar) renewQueuedRevocation(pending *sidecarPendingStatement) (*s
 
 // EvsClientArgs.QueueFirst (the write queue's first step, evs_queue_deliver.go): the pending removals and statements
 // posted again, as PostPendingStatements posts them, then an error while a revocation this device signed is still
-// pending, so no queued write reaches the holder ahead of it (§7.10). A replaced client's removal is no revocation: it
-// is left to the retry loop, so no write waits for an api that takes its time over it.
+// pending, so no queued write reaches the holder ahead of it (§7.10).
 func (self *Sidecar) postQueuedRevocations(ctx context.Context) error {
-	pendings, postErr := self.pendingStatements()
-	if postErr == nil {
-		self.repostPendingRemoves(ctx, self.pendingRemoves)
-		postErr = self.postPendingRuns(ctx, pendings)
-	}
+	postErr := self.PostPendingStatements(ctx)
 	removes, err := self.pendingRemoves()
 	if err != nil {
 		return err
@@ -612,7 +633,7 @@ func (self *Sidecar) postQueuedRevocations(ctx context.Context) error {
 	if len(removes) != 0 {
 		return fmt.Errorf("%w: a revocation's client removal is still pending", ErrSidecarActPending)
 	}
-	pendings, err = self.pendingStatements()
+	pendings, err := self.pendingStatements()
 	if err != nil {
 		return err
 	}
@@ -659,7 +680,7 @@ func sidecarPostGoesAgain(err error) bool {
 	return !offline
 }
 
-// Posts every pending remove-client (identity_remove_api.go), then every pending statement again, the same bytes: each act's in act order, a stale revocation re-checked first,
+// Posts every revocation's pending remove-client (identity_remove_api.go), then every pending statement again, the same bytes: each act's in act order, a stale revocation re-checked first,
 // and each statement kept alone in id order. What the daemon runs at each start and after a post's lost answer, until
 // each lands, is refused or passes its not_after. An error leaves the rest of its act pending, so an act's order holds,
 // and the other acts go on. Answers the first error that left a statement pending; a refusal drops its statement and is
@@ -674,18 +695,13 @@ func (self *Sidecar) PostPendingStatements(ctx context.Context) error {
 
 // Posts pendings as PostPendingStatements posts what is pending. One that no longer stands when its turn comes, which
 // another post landed, refused or dropped unposted since pendings was read, is passed over, so it is not posted twice
-// or posted past the re-check that dropped it. Every pending removal at api goes first, ahead of the write queue and
-// whatever the holder's state, so the daemon's repost at a generation's start, which comes here, posts a removal a
-// kill left (identity_remove_api.go); one api leaves unanswered goes to the retry loop, and no error of a removal's is
-// answered here.
+// or posted past the re-check that dropped it. Every revocation's pending removal at api goes first, ahead of the write
+// queue and whatever the holder's state, so the daemon's repost at a generation's start, which comes here, posts a
+// removal a kill left (identity_remove_api.go); one api leaves unanswered goes to the retry loop, and no error of a
+// removal's is answered here. A replaced client's removal is no revocation: the generation's start and the retry loop
+// post it, so no statement and no write waits for an api that takes its time over it.
 func (self *Sidecar) postPendingStatements(ctx context.Context, pendings []*sidecarPendingStatement) error {
 	self.repostPendingRemoves(ctx, self.pendingRemoves)
-	self.repostPendingRemoves(ctx, self.pendingReplacedRemoves)
-	return self.postPendingRuns(ctx, pendings)
-}
-
-// Posts pendings, each act's in its order. Answers the first error that left one pending.
-func (self *Sidecar) postPendingRuns(ctx context.Context, pendings []*sidecarPendingStatement) error {
 	var firstErr error
 	for _, run := range sidecarPendingRuns(pendings) {
 		for _, pending := range run {

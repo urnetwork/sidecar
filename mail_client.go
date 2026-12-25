@@ -538,6 +538,13 @@ func (self *MailClient) bindWhen(binding *MailBinding, accept func(*MailBinding)
 		self.guidedReview = nil
 		if self.binding != nil && self.binding.Evs == copied.Evs && self.binding.Engine == copied.Engine {
 			// the same repos and state: keep what is built, take the rest
+			if (self.binding.Network == nil && copied.Network != nil) || (self.binding.Gate == nil && copied.Gate != nil) {
+				// a fill binds its readers alone (bindForegroundFill), and a mailcfg reader built over them knows no label
+				// and no gate for as long as it is kept
+				closeConfig = self.config
+				self.config = nil
+				self.configRepoId = Id{}
+			}
 			self.binding = &copied
 			return true
 		}

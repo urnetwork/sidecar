@@ -143,9 +143,13 @@ func (self *harnessDeliveryReviewer) spent() (int, uint64) {
 	return checks, cost
 }
 
-// Whether one of the two checks the person approved for the run is left (§49.12).
+// Whether one of the two checks the person approved for the run is left for a later item (§49.12). A delivery that is
+// still to come needs one, which no item takes from it.
 func (self *harnessDeliveryReviewer) room() bool {
 	checks, _ := self.spent()
+	if !self.judged {
+		checks++
+	}
 	return self.budget != nil && !self.budget.closed.Load() && checks < 2
 }
 

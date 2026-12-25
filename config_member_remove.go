@@ -254,7 +254,8 @@ type MemberRemoveArgs struct {
 	Origin   SidecarActOrigin
 	// Runs the presence check the log asks for, nil for none.
 	Check SidecarPresenceCheck
-	// The person read which shared inboxes lose their keys and removes the member all the same.
+	// The person read which shared inboxes lose their keys, and which repos what was moved into them, and removes the
+	// member all the same.
 	LoseInboxes bool
 }
 
@@ -271,6 +272,12 @@ func (self *Sidecar) RemoveMember(ctx context.Context, args *MemberRemoveArgs) (
 		if err := plan.Held(); err != nil {
 			return nil, err
 		}
+	}
+	// what the member's devices moved in is signed for while they still stand (sidecar_moved_again.go)
+	if state, plan, err := self.newestMemberRevokePlan(ctx, args.MemberId); err != nil {
+		return nil, err
+	} else if err := self.signMovedAgainBefore(ctx, state, plan.DeviceIds); err != nil && !args.LoseInboxes {
+		return nil, err
 	}
 	return self.signMemberRevoke(ctx, args.MemberId, args.Check)
 }

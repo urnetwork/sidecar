@@ -14,9 +14,12 @@
 //	apply    each change in the order made, as a write of its own held to no version, for the island has none; a
 //	         removal of what the island never held is done. The change then ends committed. A stop between the two
 //	         writes the same bytes once more, a version and nothing else
+//	refused  a repo that cannot be made or written yet keeps none of the others back. One the person deletes on the island
+//	         while its changes still come is not made again: what had not come stays
 //	git      before a repo's files: each branch with a push waiting comes whole, with its history, out of the bare
 //	         repository its mount kept (evs_local_leave.go), and the pushes then end committed. One that cannot, for
-//	         its commits name git-lfs objects this device never had, say, stays
+//	         its commits name git-lfs objects this device never had, say, stays. One that cannot come yet, on a full
+//	         disk, say, has the files of its own repo wait and no other repo's
 //	ends     a change of the list each device keeps of what it listens on: every device writes its own again in the store
 //	         it uses, so the one for the store left is of no use to anyone
 //	stays    everything else the queue holds for the store left: a tag, a change of a mailbox or another repo the network
@@ -64,6 +67,19 @@ type evsQueueLeftRepo struct {
 	GitDone bool `json:"git_done,omitempty"`
 }
 
+// What err, a pass's, says of the repo that waits.
+func evsQueueLeftWhy(err error) string {
+	// EvsGitExitError, which the legs without git have not
+	exit := (interface{ timedOut() bool })(nil)
+	switch {
+	case storeDiskFull(err):
+		return StorageMovingDiskFull
+	case errors.As(err, &exit) && exit.timedOut():
+		return StorageMovingSlow
+	}
+	return StorageMovingAgain
+}
+
 // What becomes of a repo's changes as the store leaves (the file header's rows).
 type evsQueueLeftFate int
 
@@ -87,9 +103,64 @@ func (self *evsQueueLeftRepo) islandName() string {
 	return cmp.Or(self.Name, "changes of "+self.RepoId.String()[:8])
 }
 
+// Whether record is on its way onto the island, by the note; nil notes nothing.
+func (self *evsQueueLeft) carries(record *evsQueueRecord) bool {
+	return self != nil && evsQueueGoesAlong(record, self.GenesisSha256) && slices.ContainsFunc(self.Repos, func(repo *evsQueueLeftRepo) bool {
+		return repo.RepoId == record.RepoId && !(repo.GitDone && record.Kind == EvsQueueKindGit)
+	})
+}
+
+// Counts the changes on their way onto the island as left, the note, says them, which the storage status tells apart from
+// those that stay. The caller holds the queue's lock.
+func (self *evsQueue) countGoingWithLock(store SidecarStore, left *evsQueueLeft) error {
+	going := map[Id]bool{}
+	if left != nil && 0 < len(left.Repos) {
+		records, err := self.waitingWithLock(store, left.carries)
+		if err != nil {
+			return err
+		}
+		for _, record := range records {
+			going[record.QueueId] = true
+		}
+	}
+	self.going = going
+	self.goingCount.Store(int64(len(going)))
+	return nil
+}
+
+// Counts a change that has ended, or that an import set aside (evs_imported_aside.go), as on its way no more. The caller
+// holds the queue's lock.
+func (self *evsQueue) goesNoMoreWithLock(queueId Id) {
+	if self.going[queueId] {
+		delete(self.going, queueId)
+		self.goingCount.Add(-1)
+	}
+}
+
+// Keeps left, the note, and counts what is on its way anew.
+func (self *evsQueue) writeLeft(store SidecarStore, left *evsQueueLeft) error {
+	err := func() error {
+		self.lock.Lock()
+		defer self.lock.Unlock()
+		return self.writeLeftWithLock(store, left)
+	}()
+	if err == nil {
+		self.changed()
+	}
+	return err
+}
+
+// writeLeft under the queue's lock.
+func (self *evsQueue) writeLeftWithLock(store SidecarStore, left *evsQueueLeft) error {
+	if err := evsCacheWriteJson(store, evsQueueLeftName, left); err != nil {
+		return err
+	}
+	return self.countGoingWithLock(store, left)
+}
+
 // Whether record waits for the store with genesis.
 func evsQueueWaitsFor(record *evsQueueRecord, genesis [sha256.Size]byte) bool {
-	return record.State == EvsQueueWaiting && record.Source != nil && record.Source.GenesisSha256 == genesis
+	return record.State == EvsQueueWaiting && record.Kept == nil && record.Source != nil && record.Source.GenesisSha256 == genesis
 }
 
 // Whether record is a change that goes onto the island: a file change of main or a git push of a branch, made for the
@@ -183,6 +254,8 @@ func (self *evsQueue) noteLeftWithLock(store SidecarStore, genesis [sha256.Size]
 		}
 		left = &evsQueueLeft{Version: evsQueueLeftVersion, GenesisSha256: genesis, Names: names}
 	}
+	// made on the island this device had before the store took it back: the island it goes to now is another
+	left.Repos = slices.DeleteFunc(left.Repos, func(repo *evsQueueLeftRepo) bool { return repo.Made })
 	if left.Names == nil {
 		left.Names = map[string]string{}
 	}
@@ -198,12 +271,12 @@ func (self *evsQueue) noteLeftWithLock(store SidecarStore, genesis [sha256.Size]
 		}
 		left.Repos = append(left.Repos, &evsQueueLeftRepo{RepoId: record.RepoId, Name: name, IslandRepoId: NewEvsRepoId()})
 	}
-	return evsCacheWriteJson(store, evsQueueLeftName, left)
+	return self.writeLeftWithLock(store, left)
 }
 
 // Applies the changes noted to the island in use, the store with genesis, and answers whether none is left to apply.
-// place makes a repo there, or finishes one a stop cut short.
-func (self *evsQueue) takeLeft(ctx context.Context, genesis [sha256.Size]byte, place func(ctx context.Context, repo *evsQueueLeftRepo) error) (bool, error) {
+// place makes a repo there, or finishes one a stop cut short; gone says that the person deleted it there since.
+func (self *evsQueue) takeLeft(ctx context.Context, genesis [sha256.Size]byte, gone func(islandRepoId Id) bool, place func(ctx context.Context, repo *evsQueueLeftRepo) error) (bool, error) {
 	self.deliverLock.Lock()
 	defer self.deliverLock.Unlock()
 	store, err := self.store()
@@ -219,46 +292,77 @@ func (self *evsQueue) takeLeft(ctx context.Context, genesis [sha256.Size]byte, p
 	}
 	if left.GenesisSha256 == genesis {
 		// this device is at that store again, where its changes are delivered as they are
-		return true, store.Remove(evsQueueLeftName)
+		self.leftWait.Store(nil)
+		if err := store.Remove(evsQueueLeftName); err != nil {
+			return true, err
+		}
+		self.lock.Lock()
+		defer self.lock.Unlock()
+		return true, self.countGoingWithLock(store, nil)
 	}
+	errs := []error{}
+	// the first repo whose git pushes hold its changes up, which the status names while no other's are brought over
+	waits := (*evsQueueLeftWait)(nil)
 	for _, repo := range slices.Clone(left.Repos) {
-		if !repo.Made {
-			if err := place(ctx, repo); err != nil {
-				return false, err
-			}
-			repo.Made = true
-			if err := evsCacheWriteJson(store, evsQueueLeftName, left); err != nil {
-				return false, err
-			}
-		}
-		if !repo.GitDone {
-			if err := self.carryLeftGit(ctx, store, left.GenesisSha256, repo); err != nil {
-				return false, err
-			}
-			repo.GitDone = true
-			if err := evsCacheWriteJson(store, evsQueueLeftName, left); err != nil {
-				return false, err
-			}
-		}
-		for {
-			record, err := self.oldestLeft(store, left.GenesisSha256, repo.RepoId)
-			if err != nil {
-				return false, err
-			}
-			if record == nil {
-				break
-			}
-			if err := self.applyLeft(ctx, self.client.Repo(repo.IslandRepoId), record); err != nil {
-				return false, err
+		if !gone(repo.IslandRepoId) {
+			if err := self.takeLeftRepo(ctx, store, left, repo, place); err != nil {
+				if ctx.Err() != nil {
+					return false, err
+				}
+				errs = append(errs, err)
+				if wait := self.leftWait.Load(); waits == nil && wait != nil && wait.repo == repo.islandName() {
+					waits = wait
+				}
+				self.leftWait.Store(waits)
+				continue
 			}
 		}
 		left.Repos = slices.DeleteFunc(left.Repos, func(each *evsQueueLeftRepo) bool { return each == repo })
-		if err := evsCacheWriteJson(store, evsQueueLeftName, left); err != nil {
+		if err := self.writeLeft(store, left); err != nil {
 			return false, err
 		}
 	}
+	self.leftWait.Store(waits)
+	if 0 < len(errs) {
+		return false, errors.Join(errs...)
+	}
 	self.changed()
 	return true, self.forgetLeft(store)
+}
+
+// Makes repo on the island, where it is not made yet, and brings its changes over, git's first.
+func (self *evsQueue) takeLeftRepo(ctx context.Context, store SidecarStore, left *evsQueueLeft, repo *evsQueueLeftRepo, place func(ctx context.Context, repo *evsQueueLeftRepo) error) error {
+	if !repo.Made {
+		if err := place(ctx, repo); err != nil {
+			return err
+		}
+		repo.Made = true
+		if err := self.writeLeft(store, left); err != nil {
+			return err
+		}
+	}
+	if !repo.GitDone {
+		if err := self.carryLeftGit(ctx, store, left.GenesisSha256, repo); err != nil {
+			if wait := self.leftWait.Load(); wait != nil && wait.repo == repo.islandName() {
+				self.leftWait.Store(&evsQueueLeftWait{repo: wait.repo, why: evsQueueLeftWhy(err)})
+			}
+			return err
+		}
+		self.leftWait.Store(nil)
+		repo.GitDone = true
+		if err := self.writeLeft(store, left); err != nil {
+			return err
+		}
+	}
+	for {
+		record, err := self.oldestLeft(store, left.GenesisSha256, repo.RepoId)
+		if err != nil || record == nil {
+			return err
+		}
+		if err := self.applyLeft(ctx, self.client.Repo(repo.IslandRepoId), record); err != nil {
+			return err
+		}
+	}
 }
 
 // Ends the note once nothing that any store left waits for stays, whose names it keeps until then.
@@ -316,6 +420,10 @@ func (self *evsQueue) carryLeftGit(ctx context.Context, store SidecarStore, gene
 		// the mounts are opened after the client: the next pass finds them
 		return errEvsQueuePending
 	}
+	name := repo.islandName()
+	if wait := self.leftWait.Load(); wait == nil || wait.repo != name {
+		self.leftWait.Store(&evsQueueLeftWait{repo: name, why: StorageMovingNow})
+	}
 	err = carrier.carryGit(ctx, repo.IslandRepoId, records)
 	if errors.Is(err, errEvsQueueGitStays) {
 		self.client.log.Warningf("[evs]%d git pushes stay with the store that left this device: %v", len(records), err)
@@ -340,15 +448,12 @@ func (self *evsQueue) leftBehind(genesis [sha256.Size]byte) ([]*evsQueueRecord, 
 	if err != nil {
 		return nil, nil, err
 	}
-	if left == nil {
-		left = &evsQueueLeft{}
-	}
 	records, err := self.waitingWithLock(store, func(record *evsQueueRecord) bool {
-		return record.Kind != EvsQueueKindRecord && record.Source != nil && record.Source.GenesisSha256 != genesis && !record.Filling &&
-			!(evsQueueGoesAlong(record, left.GenesisSha256) && slices.ContainsFunc(left.Repos, func(repo *evsQueueLeftRepo) bool {
-				return repo.RepoId == record.RepoId && !(repo.GitDone && record.Kind == EvsQueueKindGit)
-			}))
+		return record.Kind != EvsQueueKindRecord && record.Source != nil && record.Source.GenesisSha256 != genesis && !record.Filling && !left.carries(record)
 	})
+	if left == nil {
+		return records, nil, err
+	}
 	return records, left.Names, err
 }
 
@@ -501,7 +606,8 @@ func (self *Sidecar) takeQueueLeft(ctx context.Context) bool {
 		// first call, looks again while something waits
 		return !self.queueLeftWaits()
 	}
-	taken, err := client.writeQueue().takeLeft(ctx, state.genesisChain, func(ctx context.Context, repo *evsQueueLeftRepo) error {
+	gone := func(islandRepoId Id) bool { return teamRepoDeleted(state.Repo(islandRepoId)) }
+	taken, err := client.writeQueue().takeLeft(ctx, state.genesisChain, gone, func(ctx context.Context, repo *evsQueueLeftRepo) error {
 		state, err := self.verifiedConfigState()
 		if err != nil {
 			return err

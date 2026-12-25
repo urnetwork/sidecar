@@ -33,6 +33,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -121,6 +122,12 @@ type EvsClientArgs struct {
 	// Files a Team's directory and team record where this device is to and none stands, and goes on with one it filed,
 	// until ctx ends (team_repos.go): run on each generation of the client's component. Nil runs none.
 	runTeamRepos func(ctx context.Context, client *EvsClient)
+	// Signs what a device that is gone moved into a repo again, until ctx ends (sidecar_moved_again.go): run as
+	// runTeamRepos is. Nil runs none.
+	runMovedAgain func(ctx context.Context, client *EvsClient)
+	// Files this device's RepoAdmin{add} of a merged repo that lost its last repo admin, with nobody asked. Nil is
+	// FileStatement.
+	fileMovedAdmin EvsFileStatementFunction
 	// This device's epoch pin for a §10 group it is a leaf of (KEYS-M2-23's HeadCheckGroupSource.GroupHead), which a
 	// push's sealed metadata carries for HeadCheck's epoch pins. Nil, or a group it holds none of, carries none.
 	GroupHead func(groupId Id) (*protocol.GroupHead, bool)
@@ -208,7 +215,9 @@ type EvsClient struct {
 	log         Logger
 	http        *evsHttp
 	pins        *EvsPinStore
-	verifier    *EvsVerifier
+	// what this device knows of merged repos whose EvsMoved another device has to sign again (sidecar_moved_again.go)
+	movedAgain evsMovedAgainState
+	verifier   *EvsVerifier
 
 	// The pushes past each ref's names partition that a find read, by evsRefKey (evs_index_names_since.go): a map of no
 	// type, since the extension's legs build no names.
@@ -336,6 +345,7 @@ func NewEvsClient(args *EvsClientArgs) (*EvsClient, error) {
 			forgetServiceToken: args.ForgetServiceToken,
 			settings:           args.Settings,
 			clock:              clock,
+			fetches:            runtime.GOOS == "js",
 		},
 		pins:           sharedEvsClientPinStore(args.Store, args.Settings),
 		hintedVersions: map[evsRefKey]uint64{},
@@ -373,7 +383,12 @@ func (self *EvsClient) SetStoreEndpoint(endpoint StorageEndpoint) error {
 	if err := checkServiceUrl("EvsUrl", endpoint.Url, "http", "https"); err != nil {
 		return err
 	}
+	held := self.http.currentEndpoint().peerAuthenticated
 	self.http.setEndpoint(endpoint)
+	self.pins.forgetImportAsked()
+	if held && !endpoint.PeerAuthenticated {
+		self.subscriber.leaseAgain()
+	}
 	return nil
 }
 

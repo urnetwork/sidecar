@@ -85,7 +85,7 @@ type ProgramImportWrites struct {
 	clock     Clock
 	host      ProgramImportWriteHost
 	// Whether a device is one of the member's own that may hold the import's link. Nil where none may.
-	owner func(deviceId Id) bool
+	owner func(ctx context.Context, deviceId Id) bool
 }
 
 // Attach only to an enrolled runtime whose active version was read from
@@ -104,7 +104,7 @@ func (self *ProgramSettings) ImportRuntimeSettings(ctx context.Context, ref *Pro
 	}
 	settings := *self
 	scope := &ProgramImportWrites{name: ref.Name, entryId: version.EntryId, programId: version.Program.Id, enclaveId: id, networkId: networkId, clock: clock, host: host,
-		owner: func(deviceId Id) bool { return deviceId == ownerId }}
+		owner: func(_ context.Context, deviceId Id) bool { return deviceId == ownerId }}
 	settings.importWrites = func() *ProgramImportWrites { return scope }
 	// A running import cannot install other programs or use the person's
 	// release registry, even when its sponsor can.
@@ -177,7 +177,7 @@ func (self *ProgramImportWritesHolder) current() *ProgramImportWrites {
 }
 
 // Holds every call to host's answers for this installed import. Only a device that passes owner may hold its link.
-func (self *ProgramImportWritesHolder) bind(name string, entryId, programId, enclaveId, networkId Id, host ProgramImportWriteHost, owner func(deviceId Id) bool) {
+func (self *ProgramImportWritesHolder) bind(name string, entryId, programId, enclaveId, networkId Id, host ProgramImportWriteHost, owner func(ctx context.Context, deviceId Id) bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.ordinary, self.host = false, host

@@ -178,6 +178,9 @@ func (self *EvsRepo) Erase(ctx context.Context, args *EvsEraseArgs) (*EvsEraseRe
 		case err == nil:
 			// the next ERASE's first build, through evs's head cache, is held to it (the file header's erase row)
 			self.client.epochs.noteCommitted(self.repoId, EvsErasureRefId(self.repoId), reply.GetVersion())
+			self.holdErasures(&EvsErasure{
+				Version: reply.GetVersion(), ErasureId: args.ErasureId, Complete: args.Complete, Completion: args.Completion, Keys: args.Keys, Note: args.Note,
+			})
 			return &EvsEraseResult{PushId: pushId, Version: reply.GetVersion()}, nil
 		case IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_NOTHING_TO_ERASE):
 			return &EvsEraseResult{PushId: pushId}, nil
@@ -263,6 +266,8 @@ var (
 	evsErasuresCache func(repo *EvsRepo) evsErasuresCacheFunction
 	// Every ERASE of the repo as the cache keeps them, without their keys, or offline itself where it cannot answer.
 	evsErasuresOffline func(repo *EvsRepo, offline *EvsHolderOfflineError) ([]*EvsErasure, error)
+	// Holds ERASEs that committed here or were read, for an import (evs_erase_kept.go).
+	evsErasureHeld func(client *EvsClient, repoId Id, erasures []*EvsErasure)
 )
 
 // Keeps the ERASEs after afterVersion that a read through head verified.
@@ -356,7 +361,15 @@ func (self *EvsRepo) ReadErasures(ctx context.Context, afterVersion uint64) ([]*
 	walkedHead := *head
 	walkedHead.Statements, walkedHead.FromVersion, walkedHead.fromChain = walked, 0, EvsChainStart(self.repoId, refId)
 	keep(&walkedHead, afterVersion, erasures)
+	self.holdErasures(erasures...)
 	return erasures, nil
+}
+
+// Holds ERASEs of the repo for an import older than they are (evs_erase_kept.go).
+func (self *EvsRepo) holdErasures(erasures ...*EvsErasure) {
+	if evsErasureHeld != nil {
+		evsErasureHeld(self.client, self.repoId, erasures)
+	}
 }
 
 // One ERASE: its push record's erased list, checked against erased_sha256, and its sealed metadata's erasure note,

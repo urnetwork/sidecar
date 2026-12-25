@@ -1088,17 +1088,22 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 		follower: self, source: ref, genesisChain: genesisChain, kept: kept, scratch: store, directory: directory,
 	}
 	clientArgs := &ConfigClientArgs{
-		SupportLog:   self.sidecar.settings.SupportLog,
-		NetworkId:    networkId,
-		GenesisChain: genesisChain,
-		Projection:   projection,
-		Heads:        self.args.Heads,
-		Store:        store,
-		Emit:         self.sidecar.emitEvent,
-		ReportFork:   self.args.ReportFork,
-		Clock:        self.clock,
-		Settings:     settings,
-		beforeWork:   self.sidecar.awaitWorkItem,
+		SupportLog:    self.sidecar.settings.SupportLog,
+		NetworkId:     networkId,
+		GenesisChain:  genesisChain,
+		Projection:    projection,
+		Heads:         self.args.Heads,
+		Store:         store,
+		Emit:          self.sidecar.emitEvent,
+		ReportFork:    self.args.ReportFork,
+		RecoveryAlarm: self.sidecar.raiseRecoveryAlarm,
+		RefusalEnded: func(proposalId []byte) {
+			self.sidecar.closeRecoveryAlarm(proposalId)
+			self.sidecar.endHeadRefusal()
+		},
+		Clock:      self.clock,
+		Settings:   settings,
+		beforeWork: self.sidecar.awaitWorkItem,
 	}
 	if identity := self.sidecar.currentIdentity(); identity != nil && identity.NetworkId == networkId {
 		clientArgs.sidecarId = identity.SidecarId
@@ -1169,6 +1174,7 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 			// §17.4 and QD-1205: a head that holds no bridge block gets one from this writer's next head, and a
 			// block whose signer no longer stands is signed again there
 			BridgeBlock: self.sidecar.withBridgeBlock,
+			BeforeBase:  self.sidecar.movedAgainBeforeBase,
 		}
 		// a writer folds the bridge ledger where the readers of its heads check that fold, which the follower's own judge
 		// does not (BridgeBodyJudge.ReadHead); until then the rules stay above the fold (ConfigWriter.bridgeFold)
@@ -1232,6 +1238,17 @@ func (self *SidecarConfigFollower) awaitAnchoredHead(client *ConfigClient, ancho
 	through := max(anchor.Head.GetVersion(), 1)
 	self.moveTo(SidecarConfigFollowerCatchingUp, fmt.Sprintf("following the log to position %d", through))
 	state, err := client.WaitFor(self.ctx, through)
+	refused := func() (*ConfigForkError, bool) {
+		fork := &ConfigForkError{}
+		return fork, errors.As(err, &fork) && fork.Refused != nil
+	}
+	for fork, ok := refused(); ok; fork, ok = refused() {
+		// the base it starts at holds a recovery it holds a veto of: it stands once the log reversed that
+		self.moveTo(SidecarConfigFollowerCatchingUp, fmt.Sprintf("a recovery vetoed here took effect by position %d; waiting until the recovered device is revoked as compromised", fork.N))
+		if err = client.awaitRefusalEnd(self.ctx); err == nil {
+			state, err = client.WaitFor(self.ctx, through)
+		}
+	}
 	if err != nil {
 		fork := &ConfigForkError{}
 		if errors.As(err, &fork) {

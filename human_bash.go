@@ -192,11 +192,12 @@ func (self *HumanInput) bash(ctx context.Context, host HumanEnclaveHost, enclave
 	if outcome, ok := session.(HumanEnclaveOutcome); ok {
 		result.Truncated, result.TimedOut = outcome.Outcome()
 	}
+	stdout, stderr = values.mask(stdout), values.mask(stderr)
 	if result.Truncated || result.TimedOut {
 		// either end can fall inside a value
 		stdout, stderr = values.uncut(stdout), values.uncut(stderr)
 	}
-	result.Stdout, result.Stderr = string(values.mask(stdout)), string(values.mask(stderr))
+	result.Stdout, result.Stderr = string(stdout), string(stderr)
 	if !isNative {
 		out, errOut := &HarnessToolResult{Text: result.Stdout}, &HarnessToolResult{Text: result.Stderr}
 		self.withoutPrivate(ctx, &request, values, nil, out, errOut)

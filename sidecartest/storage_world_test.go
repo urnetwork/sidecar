@@ -46,6 +46,10 @@ type migrateStore struct {
 	reply func(request *http.Request, recorder *httptest.ResponseRecorder) (*http.Response, error)
 	// Called with each of the mover's requests before the store takes it.
 	before func(request *http.Request)
+	// The authorization state a client of the store reads, nil for the world's newest.
+	config func() sidecar.GkmAuthView
+	// Files a client's own statements, nil for none.
+	file func(label string) sidecar.EvsFileStatementFunction
 }
 
 // The world's current site as a store.
@@ -102,10 +106,19 @@ func (self *epochWorld) migrateClient(label string, store *migrateStore, sealed 
 	gkm := self.gkm.Client(signer.SidecarId, signer.Sign)
 	gkm.AuthAdvanced(self.currentView())
 	identity := &sidecar.SidecarIdentity{NetworkId: self.networkId, SidecarId: signer.SidecarId, ClientId: self.clientId, Generation: 1, IdentityPublicKey: signer.PublicKey()}
+	config := store.config
+	if config == nil {
+		config = func() sidecar.GkmAuthView { return self.currentView() }
+	}
+	var file sidecar.EvsFileStatementFunction
+	if store.file != nil {
+		file = store.file(label)
+	}
 	client, err := sidecar.NewEvsClient(&sidecar.EvsClientArgs{
-		NetworkId: self.networkId,
-		EvsUrl:    "https://evs.example",
-		Transport: &migrateTransport{store: store},
+		NetworkId:     self.networkId,
+		EvsUrl:        "https://evs.example",
+		Transport:     &migrateTransport{store: store},
+		FileStatement: file,
 		ServiceToken: func(ctx context.Context, resource string, scopes []string) (string, error) {
 			connectSidecarId := connect.Id(signer.SidecarId)
 			return store.host.Authenticator.Issue(&sidecar.Principal{
@@ -117,7 +130,7 @@ func (self *epochWorld) migrateClient(label string, store *migrateStore, sealed 
 		Identity: func() *sidecar.SidecarIdentity { return identity },
 		Gkm:      gkm,
 		Store:    sealed,
-		Config:   func() sidecar.GkmAuthView { return self.currentView() },
+		Config:   config,
 		Clock:    &epochDeviceClock{clock: self.clock},
 		Log:      sidecar.NewNoopLogger(),
 		Settings: sidecar.DefaultEvsSettings(),
@@ -207,9 +220,13 @@ func (self *migrateWorldKeys) Form(ctx context.Context, repoId sidecar.Id) error
 	move := &sidecar.GkmMovedLadder{
 		MigrationId: world.migrationId, SourceGenesis: self.sourceGenesis, Digest: ladder.Digest(), Cause: sidecar.GkmCauseRequest,
 	}
+	pin := world.currentView().Pin()
+	if config := world.destination.config; config != nil {
+		pin = config().Pin()
+	}
 	body, err := proto.Marshal(&protocol.GroupForm{
 		RepoId: repoId.Bytes(), GroupId: destinationGroup.Bytes(), PreviousGroupId: previousGroup.Bytes(),
-		Generation: top, Auth: world.currentView().Pin(), Moved: move.Bytes(),
+		Generation: top, Auth: pin, Moved: move.Bytes(),
 	})
 	if err != nil {
 		return err
