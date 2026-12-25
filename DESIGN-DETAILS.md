@@ -14704,7 +14704,8 @@ rate_limited    sets a hold to now + retry_after_ms clamped to [HoldDefault, Hol
 not_exempt      the CA refused the newOrder for its `replaces`, so order_url is NULL: no_replaces is set, exempt
                 cleared, the row goes to custom_queued, the lock is freed
 release         the lock is freed. A custom_ordering row with an order_url stays as it is, and one without
-                goes to custom_queued. A custom_revoking row stays as it is
+                goes to custom_queued. A custom_revoking row stays as it is. Under a rollover claim, which names
+                no row, it frees the lock of a key change that ended short of its end (17.2.13)
 failed          the reason (csr, attestation, ca_refused, foreign) is kept. A row with no order_url goes to
                 failed and its certificate spend is deleted. A row with one goes to custom_revoking, whose
                 pass settles the order (17.2.12), and its spend stays. The lock is freed
@@ -15134,6 +15135,12 @@ a crash after 2: the next run finds a file with no URI and asks acme.NewAccount(
 which returns the account the key already made
 ```
 
+A key file that stands in the repo already is gone on from while the CA takes one of its keys, since it may hold the only keys of the domain's account. Step 1 writes a new one only where the repo was read and holds none, or the CA refused both keys of the one it holds. A repo that does not read, its store's holder away say, a CA that does not answer and a file of a format this build does not know end the run with nothing written. Where the repo holds none of use, the desktop's local copy (17.2.3) is gone on from in the same way and put in the repo first.
+
+A new row is at key_seq 1, whatever the file it was made from says, and the file is numbered after it. An orderer that reads a file of the row's account whose key is the one the row names, or whose next is, takes that key at the row's key_seq, so a run that ended between the row and the number leaves the domain ordering. The next key counts only as far as the row records it.
+
+Two of an admin's desktops that create the account at once write one path, and the one that lost may write last. A desktop of the repo's owner whose local copy passes against the row while the repo's file names another account puts its copy back, once the CA answers for its key and refuses both of the file's.
+
 **When a key change is due.** For the key file's repo R, on an ordering desktop's own verified projection: R's `holders_shrunk_at` is above the file's `shrunk_at` (a holder was removed, or a share ended, since the key was made), or R's owner is no longer a member of the network. A desktop that sees it due and may not make it sends `rollover_due`.
 
 **Who makes it.** A network admin's ordering desktop: one of R's owner, while the owner is a member; any that holds the key, from R or from its local copy, once the owner is not. The second kind moves the key into its own user's secret repo T, since a share's subject cannot write R. For the first kind T is R.
@@ -15157,7 +15164,11 @@ resume, by any admin's ordering desktop that reads a `next` in the file or in th
         the change was made. Go on at R6
     the file is at s + 1 and the row at s with that key's thumbprint as next: R6 was done. Go on at R7
     neither key is the account's: raise tls_account_lost. Nothing on our side recovers it (17.5)
+    K_s is refused and this desktop cannot read K': the change may be made. It asks again at the next poll while a
+        repo the row names does not read, and only once both read and hold no K' is the account lost
 ```
+
+Under the claim the desktop reads the row again, since the work list it began from may be older than another's `roll_begin`. A change that ends on an error, the CA not answering or T not this user's say, sends `release`: no order goes under a held rollover lock, and a change tried again each poll would otherwise hold it for good. Only a KeyChange the CA did not answer keeps the claim until its lease ends, since the CA may make it yet.
 
 The order is the point. K' is durable in a repo the remaining holders read (R3) before the CA is asked to require it (R5), so at every instant some holder can read whichever key the CA accepts. The row's `key_seq` moves last (R7), so a desktop that reads `s + 1` finds a file with `s + 1` in the repo the row names. Between R5 and R6 an orderer's key file still passes 17.2.3's check, at `s`, and 17.2.7's table sends its request again under `next`; between R6 and R7 the file passes at `s + 1`. Either way an order in flight resumes under the new key, since orders belong to the account (A12). Two rollers cannot both reach R5: the lock admits one, and `roll_begin` refuses a second `next`.
 
