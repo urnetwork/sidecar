@@ -272,7 +272,8 @@ func (self *Sidecar) enrollMintedClient(ctx context.Context, credential *Sidecar
 		}
 	}
 	if previous != nil {
-		return self.changeBinding(ctx, previous, keys, signedBinding, result.ByClientJwt, previousByJwt, source, false, nil)
+		_, err := self.changeBinding(ctx, previous, keys, signedBinding, result.ByClientJwt, previousByJwt, source, false, nil)
+		return err
 	}
 	var join *SidecarInviteJoin
 	if invite != nil {

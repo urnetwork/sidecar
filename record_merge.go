@@ -17,7 +17,8 @@
 //	          apart joins it inline, as a merge stream holds no body file
 //	erased    an entry the source erased or expired goes as its header alone, keyless and bodiless, since nothing
 //	          opens it to deposit, so it stays erased and its writer's chain stays whole; so does an entry whose body
-//	          never came (withheld or dropped) and one whose body read invalid
+//	          never came (withheld or dropped) and one whose body read invalid, and an erasure entry that stands for
+//	          nothing in the source, whose writer could not erase there (recordErasureStands)
 //	ingest    record_ingest.go's merge ingest files the merge ref in this device's merge stream in its order, under
 //	          new key slots, the destination's erasures applied, its pushes cut so readers keep that order, and
 //	          consumes it
@@ -679,6 +680,10 @@ func (self *recordVaultMerge) carryCopy(ctx context.Context, streamId Id, versio
 		// erased, expired, withheld, dropped, or a state with no body to carry
 		keyed = false
 	}
+	if entry.Kind() == RecordKindErasure && !recordErasureStands(recordMergeAuth(self.args.SourceAuth), self.args.SourceLogId, entry) {
+		// it names nothing in the source, and a reader of the destination takes each merged one as judged there
+		keyed = false
+	}
 	index := slices.IndexFunc(entry.Copies, func(entryCopy *RecordEntryCopy) bool {
 		return entryCopy.StreamSidecarId == streamId && entryCopy.Version == version.Version && entryCopy.Path == streamEntry.Path
 	})
@@ -784,11 +789,17 @@ func (self *recordVaultMerge) carryDeposits(ctx context.Context, source *recordM
 				if !added {
 					continue
 				}
-				blob, err := recordMergeEntryBlob(self.scratch, self.budget, entry.Entry, false, nil)
+				key, salt := entry.Key, entry.Salt
+				named := header.Kind() != RecordKindErasure
+				if !named {
+					// an erasure that came by deposit names nothing (recordErasureStands): its header alone goes on
+					key, salt = nil, nil
+				}
+				blob, err := recordMergeEntryBlob(self.scratch, self.budget, entry.Entry, !named, nil)
 				if err != nil {
 					return err
 				}
-				if err := self.data.add(ctx, header, blob, entry.Key, entry.Salt); err != nil {
+				if err := self.data.add(ctx, header, blob, key, salt); err != nil {
 					return err
 				}
 			}

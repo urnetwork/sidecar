@@ -1595,6 +1595,8 @@ func TestStorageCurrentRemoteHolderSpeaks(t *testing.T) {
 	for _, storeFirst := range []bool{true, false} {
 		holder.goAway()
 		storageCurrentRemoteTestCloseIdle(handle)
+		// past the window in which the word of the round before keeps the short schedule
+		clock.advance(time.Hour)
 		clock.flushArmed()
 		if err := read(); !errors.Is(err, ErrEvsHolderOffline) {
 			t.Fatalf("a read while the holder is away: %v", err)

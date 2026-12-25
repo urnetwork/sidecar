@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The daily look at the featured repositories (program_import_featured_watch.go).
+
 import (
 	"bytes"
 	"crypto/sha256"

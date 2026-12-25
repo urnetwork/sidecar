@@ -111,7 +111,7 @@ func TestCloudAwsReplaceInviteChangesTheInviteAlone(t *testing.T) {
 	}
 
 	// EC2 never says stopped within the wait
-	aws.SetStopReads(1 << 20)
+	aws.SetStopReads(1024 * 1024)
 	if err := replacer.ReplaceInvite(t.Context(), resources, "ur-authkey-synthetic-second"); sidecar.CloudErrorCode(err) != sidecar.CloudCodeConflict {
 		t.Fatalf("a VM that does not stop: %v", err)
 	}

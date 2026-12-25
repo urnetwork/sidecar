@@ -605,7 +605,10 @@ func (self *EvsClient) CreateRepo(ctx context.Context, args *EvsCreateRepoArgs) 
 			return repo, err
 		}
 	} else {
-		groupArgs := &GkmCreateGroupArgs{NetworkId: self.args.NetworkId, RepoId: repoId, Kind: args.Kind, Inbox: args.inboxRole(), OwnerMemberId: args.OwnerMemberId}
+		groupArgs := &GkmCreateGroupArgs{
+			NetworkId: self.args.NetworkId, RepoId: repoId, Kind: args.Kind, Inbox: args.inboxRole(), OwnerMemberId: args.OwnerMemberId,
+			FormedByAny: EvsRepoKindTeams(args.Kind),
+		}
 		if _, err := self.args.Gkm.CreateGroup(ctx, groupArgs); err != nil {
 			return nil, fmt.Errorf("evs: the repo's group: %w", err)
 		}

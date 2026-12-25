@@ -253,3 +253,28 @@ func TestScrubRecordKindsStayPrivate(t *testing.T) {
 		}
 	}
 }
+
+// A redaction's erasure counts only from a writer that could rewrite the vault's history when it pushed it: another
+// one's asks no device of the person to confirm it.
+func TestScrubConfirmFoldTakesOnlyARewritersErasure(t *testing.T) {
+	admin, other := NewId(), NewId()
+	erasure := func(writerId Id, reason uint32) (*RecordReadEntry, Id) {
+		erasureId := NewId()
+		body, err := proto.Marshal(&protocol.ErasureBody{ErasureId: erasureId.Bytes(), EntryIds: [][]byte{NewId().Bytes()}, Reason: reason})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &RecordReadEntry{EntryId: NewId(), State: RecordEntryLive, Body: body, Header: &StoredRecordHeader{Header: &protocol.RecordHeader{
+			Kind: uint32(RecordKindErasure), WriterSidecarId: writerId.Bytes(),
+		}}}, erasureId
+	}
+	adminEntry, adminErasureId := erasure(admin, recordErasureReasonRedaction)
+	otherEntry, _ := erasure(other, recordErasureReasonRedaction)
+	personEntry, _ := erasure(admin, uint32(RecordErasureReasonPerson))
+	confirms := scrubConfirmFold([]*RecordReadEntry{otherEntry, adminEntry, personEntry}, nil, func(entry *RecordReadEntry) bool {
+		return Id(entry.Header.Header.GetWriterSidecarId()) == admin
+	})
+	if len(confirms.redactions) != 1 || confirms.redactions[0] != adminErasureId {
+		t.Errorf("the redactions' erasures are %v, want %s", confirms.redactions, adminErasureId)
+	}
+}

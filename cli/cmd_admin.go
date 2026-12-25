@@ -970,7 +970,12 @@ func runUrAdminIdpRemove(ctx context.Context, cli *urCli, options docopt.Opts) e
 			fmt.Sprintf("people who lose the team at their deadline unless they sign in through the next IdP: %d", result.UnlinkedMemberCount))
 		people("over", result.LapsedMemberCount, fmt.Sprintf("people past their deadline, who stay out: %d", result.LapsedMemberCount))
 		if result.MoreMembers {
-			cli.printf("more people than are named here: once it is removed ur admin events names each whose access no longer ends by itself\n")
+			// ur admin events reads the oldest page alone, which a log that names this many has left behind
+			more := "the team's admin events name each whose access no longer ends by itself, and the console reads them to the newest"
+			if dryRun {
+				more = "ur admin members reads everybody page by page, each with the day their sign-in there holds to, until it is removed"
+			}
+			cli.printf("more people than are named here: %s\n", more)
 		}
 	}
 	if len(result.Providers) == 0 {

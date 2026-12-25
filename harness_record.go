@@ -1017,11 +1017,11 @@ func (self *harnessRecorder) journaled(ctx context.Context, node *HarnessJournal
 // A tool call's tool_call entry: empty input and output, its content the session entry holding its result and
 // details, and the action id joining them.
 func (self *harnessRecorder) writeToolCallWithLock(ctx context.Context, node *HarnessJournalNode, run *harnessRecordRun, message *HarnessPiMessage, journaled *SessionJournaled) {
-	toolCallId := message.ToolCallId()
-	body := &protocol.ToolCallBody{ToolName: message.ToolName(), ToolUseId: toolCallId, EndedMillis: self.args.Clock.Now().UnixMilli()}
-	body.Links, body.Paths = self.fileActivity(node, run.agentId, toolCallId, self.args.Clock.Now())
+	toolCallId, now := message.ToolCallId(), self.args.Clock.Now()
+	body := &protocol.ToolCallBody{ToolName: message.ToolName(), ToolUseId: toolCallId, EndedMillis: now.UnixMilli()}
+	body.Links, body.Paths = self.fileActivity(node, run.agentId, toolCallId, now)
 	if started, ok := run.toolStarted[toolCallId]; ok {
-		body.StartedMillis = started.UnixMilli()
+		body.StartedMillis = harnessRecordStartedMillis(started, now, now.Sub(started))
 		delete(run.toolStarted, toolCallId)
 	}
 	draft := &RecordDraft{Kind: RecordKindToolCall, Body: body}
@@ -1036,6 +1036,14 @@ func (self *harnessRecorder) writeToolCallWithLock(ctx context.Context, node *Ha
 		draft.Content = []*RecordContentRef{{LogId: journaled.Entry.LogId, EntryId: journaled.Entry.EntryId, Commitment: journaled.Entry.Commitment}}
 	}
 	self.append(ctx, node.RunId, run, draft)
+}
+
+// When a call that ended at ended began, for its record. The two times are the wall clock's, which its keeper sets back
+// by some milliseconds now and then, and a call that became a job at 30 s was recorded as one of 29.975 s: elapsed, which
+// the machine counted, then moves the start back too, so that the record gives a call no less time than it took. A wall
+// clock that went on further than elapsed says of a machine that slept, and its times stand.
+func harnessRecordStartedMillis(started time.Time, ended time.Time, elapsed time.Duration) int64 {
+	return min(started.UnixMilli(), ended.Add(-elapsed).UnixMilli())
 }
 
 // One of the Harness's events, in its loop's order: what the recorder reads of calls, tools and idles.

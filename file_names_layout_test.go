@@ -74,6 +74,7 @@ func TestFileNamesMaskPassesEveryMatch(t *testing.T) {
 // A pass reads the folded text of a name before the name itself, and scores an ASCII needle by bytes. Over names and
 // queries of few letters, which nearly match each other in every way, neither changes what a find answers.
 func TestFileNamesTextAndScoreAgreeWithTheName(t *testing.T) {
+	// one seed, so a failing run has the same names and queries again
 	random := rand.New(rand.NewPCG(43, 2))
 	word := func(letters string, most int) string {
 		out := []rune{}

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// Which damage gives a branch up: that of its own history alone.
+
 import (
 	"context"
 	"errors"

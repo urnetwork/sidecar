@@ -16,8 +16,8 @@
 //	          field, which cannot judge it, stays on the same base as a newer one. Writers refuse such a row in words
 //	claim     a device that holds no address yet draws a free one in its first role's range, a full range holding it
 //	          unaddressed until an admin grows it; one with no role draws past every role's range (bridge_address_policy.go).
-//	          An address a device holds stays: the log takes no second address for an addressed host
-//	          (bridge_statement_rules.go's address row), so a changed first role moves none
+//	          A device that holds one moves with its first role once the network turned moves on
+//	          (bridge_address_move.go), and keeps it until then
 //
 // Nothing here creates, derives or unwraps a key, so nothing calls testHookSecret.
 
@@ -254,8 +254,9 @@ func teamRoleNamed(roles []*TeamRole, name string) *TeamRole {
 
 // A range of the length asked for a new role beside roles: one that no role's overlaps and where nobody stands yet, else
 // where the fewest do, held counting the addresses in a range that are held or tombstones. A device that stands in it
-// already keeps its address. Of those, the one with the most room to grow, and the lowest: an admin grows a full range
-// around the devices in it (§17.4), which one chosen next to the services' /24 or to another role's never could.
+// already and is none of the role's moves out once the network's addresses move (bridge_address_move.go), and keeps its
+// address until then. Of those, the one with the most room to grow, and the lowest: an admin grows a full range around
+// the devices in it (§17.4), which one chosen next to the services' /24 or to another role's never could.
 // ErrTeamRoleRange where no room is left, or for a length no role may hold.
 func chooseTeamRoleRange(length uint32, roles []*TeamRole, held func(TeamRoleRange) int) (TeamRoleRange, error) {
 	settings := DefaultTeamRoleSettings()

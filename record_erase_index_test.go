@@ -794,7 +794,7 @@ func TestRecordEraseRefusesACutPastItsBound(t *testing.T) {
 	}
 	eraserOfRecord := record.Eraser()
 	settings := sidecar.DefaultRecordEraserSettings()
-	settings.CutDocumentCount = 2
+	settings.CutDocumentCount, settings.CutPartCount = 2, 1
 	eraserOfRecord.SetSettingsForTest(settings)
 	if _, err := eraserOfRecord.Erase(ctx, &sidecar.RecordEraseArgs{
 		LogId: world.vaultId, EntryIds: entryIds, Reason: sidecar.RecordErasureReasonPerson, Confirmed: true,

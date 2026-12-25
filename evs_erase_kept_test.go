@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The erasures a device keeps past an export, and sends again after its import (evs_erase_kept.go).
+
 import (
 	"crypto/sha256"
 	"testing"

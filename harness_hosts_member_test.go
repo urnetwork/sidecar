@@ -19,7 +19,7 @@ func TestHarnessHostStatusReadsBackWhole(t *testing.T) {
 	server.know(harnessHostStatusPath(id))
 	sample := testHarnessHostSample(world.core.clock, id)
 	sample.At = sample.At.UTC()
-	sample.Accelerators = []HarnessHostAccelerator{{Kind: "gpu", Model: "Synthetic GPU", Memory: 24 << 30}}
+	sample.Accelerators = []HarnessHostAccelerator{{Kind: "gpu", Model: "Synthetic GPU", Memory: 24 * 1024 * 1024 * 1024}}
 	sample.FirstToken, sample.SoloFirstToken, sample.Speed = 310*time.Millisecond, 250*time.Millisecond, 41.5
 	kept := func(want HarnessHostSample) {
 		t.Helper()

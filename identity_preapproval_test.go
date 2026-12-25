@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The signing of a key's pre-approval (identity_preapproval.go).
+
 import (
 	"bytes"
 	"context"

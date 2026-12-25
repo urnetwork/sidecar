@@ -2,6 +2,8 @@
 
 package sidecar_test
 
+// The directory on a log that starts after its cards were signed.
+
 import (
 	"testing"
 

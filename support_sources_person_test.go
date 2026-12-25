@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The person's switches for automatic reports (support_sources_person.go).
+
 import (
 	"errors"
 	"testing"

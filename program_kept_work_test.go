@@ -140,8 +140,8 @@ func TestProgramRunStartsFromDeclaredWork(t *testing.T) {
 func TestProgramRunRecordsALongDeclaredPlan(t *testing.T) {
 	for _, count := range []int{4, 100} {
 		world := newHarnessRecordTestWorld(t, nil, nil)
-		// a close sends the last report of the plan, which is due a second after the one before
-		t.Cleanup(func() { world.clock.Advance(world.harness.settings.WorkUpdateMinInterval) })
+		// the harness closes once the plan's last update is out, which waits on this clock
+		t.Cleanup(func() { world.clock.Advance(time.Second) })
 		agent := world.agent(t, nil).(*harnessAgent)
 		plan := &AgentWorkPlan{Goal: "Cut a release"}
 		for i := range count {

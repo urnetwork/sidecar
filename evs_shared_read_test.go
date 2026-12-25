@@ -2,6 +2,8 @@
 
 package sidecar
 
+// Reads and searches that share what another has under way (evs_shared_read.go).
+
 import (
 	"net/http"
 	"slices"
