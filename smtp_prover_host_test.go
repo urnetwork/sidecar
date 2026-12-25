@@ -105,7 +105,7 @@ func testReadyKeySet(id byte) *sidecar.SmtpProverKeySet {
 	return &sidecar.SmtpProverKeySet{Id: bytes.Repeat([]byte{id}, 32), ReadySuites: []uint16{0x1303, 0x1301}}
 }
 
-// A host whose member has not enabled mail never checks keys, so it fetches nothing (§2.8 smtp-7).
+// A host whose member has not enabled mail never checks keys, so it measures nothing either.
 func TestSmtpProverHostWithoutMailCallsNoPrepare(t *testing.T) {
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
 	mailbox := sidecartest.NewFakeSmtpMailbox(nil)
