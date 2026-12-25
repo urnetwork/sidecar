@@ -476,6 +476,9 @@ func (self *storageHostedLogClient) PostConfigProjection(ctx context.Context, ba
 	return pin, err
 }
 
+// Hears that repos came to a Sidecar's list. Nil in a build without an evs client of the Sidecar's (evs_component.go).
+var sidecarHostedReposCame func(sidecar *Sidecar)
+
 // This Sidecar's list, kept with its store tracker, which holds nothing that keeps the Sidecar.
 func (self *Sidecar) hostedRepos() *storageHostedRepos {
 	tracker := self.storeTracker()
@@ -536,10 +539,8 @@ func newSidecarHostedRepos(tracker *storageStoreTracker) *storageHostedRepos {
 			return follower.Client().CatchUp(ctx)
 		},
 		Added: func() {
-			if sidecar := device.Value(); sidecar != nil {
-				if client := sidecar.EvsClient(); client != nil {
-					client.renewLeases()
-				}
+			if sidecar := device.Value(); sidecar != nil && sidecarHostedReposCame != nil {
+				sidecarHostedReposCame(sidecar)
 			}
 		},
 		Ctx: func() context.Context {

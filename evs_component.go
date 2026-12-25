@@ -200,6 +200,14 @@ func (self *EvsComponent) holderHintsOpened() {
 	self.client.renewLeases()
 }
 
+func init() {
+	sidecarHostedReposCame = func(sidecar *Sidecar) {
+		if client := sidecar.EvsClient(); client != nil {
+			client.renewLeases()
+		}
+	}
+}
+
 // Has the next round lease every subscription again where its repo's store holds none, and read each repo fresh.
 func (self *EvsClient) renewLeases() {
 	self.notices.noteAll()
