@@ -218,7 +218,10 @@ func TestEvsQueueOnAnotherNetworksStoreCountsWhatWaitsForTheOneLeft(t *testing.T
 	}
 	counted("once an import set them aside", 1, 2)
 	writer.holder.comeBack()
-	writer.deliverAll(t, 4, false)
+	// the two left over stay in the queue, so it does not empty as deliverAll has it
+	if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	writer.requireCommitted(t, change)
 	counted("once its own is delivered", 0, 2)
 }

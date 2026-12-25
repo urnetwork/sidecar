@@ -1619,6 +1619,8 @@ func TestStorageCurrentRemoteHolderSpeaks(t *testing.T) {
 		if err := read(); err != nil {
 			t.Fatalf("a read once the holder is back: %v", err)
 		}
+		// the holder's word had the redials go on the short schedule for this long, also those of the next time it is away
+		clock.advance(device.storageRemoteInUse().link.settings.HolderWaitWindow)
 	}
 
 	// the store moves to another device, which is away: the one that held it speaks for nothing now
