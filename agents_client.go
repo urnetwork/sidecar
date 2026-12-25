@@ -533,19 +533,29 @@ func (self *AgentsClient) Card(ctx context.Context, name AgentName) (*AgentCardV
 
 // Every card in this member's agents repo, by name, held to its writers: retired ones only where includeRetired, a path
 // withheld left out, and one its store will not give (unreadTooLong), at most SkillSettings.CardListMaxCount names read.
-// It is a list to show: a caller that acts on a card's absence asks cardsLeaving which were left out.
+// It is a list to show: a caller that acts on a card's absence asks cardsLeaving, which reads past that count and says
+// which were left out.
 func (self *AgentsClient) Cards(ctx context.Context, includeRetired bool) ([]*AgentCardView, error) {
-	views, _, err := self.cardsLeaving(ctx, includeRetired)
-	return views, err
+	place, err := self.placeWithRepo()
+	if err != nil {
+		return nil, err
+	}
+	return self.cardsAt(ctx, place, includeRetired)
 }
 
-// Cards, and the cards it left out.
+// Every card of the repo as Cards reads it, past what a list shows, and the cards it left out: what a caller does here
+// rests on there being no other agent.
 func (self *AgentsClient) cardsLeaving(ctx context.Context, includeRetired bool) ([]*AgentCardView, agentsCardsLeft, error) {
 	place, err := self.placeWithRepo()
 	if err != nil {
 		return nil, nil, err
 	}
-	return self.cardsRead(ctx, place, includeRetired, self.cardReader(ctx, place))
+	names, err := self.allCardNames(ctx, place)
+	if err != nil {
+		return nil, nil, err
+	}
+	slices.Sort(names)
+	return self.cardsNamed(ctx, place, names, includeRetired, self.cardReader(ctx, place))
 }
 
 // The cards a list went on without, by name: ErrAgentCardWithheld, or what their store failed with.
@@ -574,6 +584,12 @@ func (self *AgentsClient) cardsRead(ctx context.Context, place *agentsPlace, inc
 	if err != nil {
 		return nil, nil, err
 	}
+	return self.cardsNamed(ctx, place, names, includeRetired, readCard)
+}
+
+// cardsRead of the cards at names, in their order.
+func (self *AgentsClient) cardsNamed(ctx context.Context, place *agentsPlace, names []AgentName, includeRetired bool,
+	readCard func(name AgentName) (*AgentCardRead, error)) ([]*AgentCardView, agentsCardsLeft, error) {
 	views := []*AgentCardView{}
 	left := agentsCardsLeft{}
 	answered := false
