@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"net/http"
 	"testing"
 )
@@ -132,5 +133,66 @@ func TestADeviceThatLeftStartsAgainOnItsOwnIsland(t *testing.T) {
 		if record, err := again.storageStateRecord(); err != nil || !bytes.Equal(record.storeDirectoryGenesis(inUse.GenesisSha256), directory) {
 			t.Fatalf("its directory, stale %t: %+v, %v", stale, record, err)
 		}
+	}
+}
+
+// Its person can name the island the network's store before the pass that ends the going over: the going over ends all the
+// same, and the device seals and serves in it. While its Genesis, its log or its holder is not the island's own, it goes on.
+func TestALeftDeviceNamedAtOnceEndsItsGoingOver(t *testing.T) {
+	genesis, before := storageCurrentTestGenesis("its own island"), storageCurrentTestGenesis("the store that left it")
+	for _, c := range []struct {
+		mode   StorageMode
+		holds  bool
+		state  []byte
+		inUse  []byte
+		stands bool
+	}{
+		{mode: StorageModeIsland, holds: true, state: genesis, inUse: genesis, stands: true},
+		{mode: StorageModeNetwork, holds: true, state: genesis, inUse: genesis, stands: true},
+		{mode: StorageModeNetwork, holds: false, state: genesis, inUse: genesis},
+		{mode: StorageModeIsland, holds: true, state: before, inUse: genesis},
+		{mode: StorageModeIsland, holds: true, state: genesis},
+		{mode: StorageModeHosted, state: genesis, inUse: genesis},
+	} {
+		instance, _, _ := enrolledInstance(t)
+		thisId, otherId := NewId(), NewId()
+		device := newTestStorageSidecar(t, instance, thisId)
+		inUse := StorageStoreRef{Mode: c.mode, GenesisSha256: c.inUse}
+		switch {
+		case c.holds:
+			inUse.HolderId = &thisId
+		case c.mode == StorageModeNetwork:
+			inUse.HolderId = &otherId
+		}
+		kept := storageStateStoreRef(inUse)
+		if err := device.updateStorageStateRecord(func(record *StorageStateRecord) {
+			record.LastMode, record.LastHolderId, record.StoreInUse = string(c.mode), inUse.HolderId, &kept
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, taken := device.StorageStoreRefs(); !taken.Equal(inUse) {
+			t.Fatalf("the store it uses: %+v, not %+v", taken, inUse)
+		}
+		state := &ConfigState{genesisChain: [sha256.Size]byte(c.state), chains: [][sha256.Size]byte{[sha256.Size]byte(c.state)}}
+		configLog := &ConfigLog{}
+		configLog.state.Store(state)
+		client := &ConfigClient{}
+		client.configLog.Store(configLog)
+		follower := &SidecarConfigFollower{sidecar: device, client: client, state: NewMonitorValue(SidecarConfigFollowerStanding)}
+		device.configFollower.Store(follower)
+		join := device.storageJoin()
+		join.leaving = &storageLeaving{
+			identity: device.currentIdentity(), follower: follower, start: func() error { return nil }, selected: true, started: true,
+		}
+		join.rebinding.Store(true)
+		device.pauseStoreJoinSealing()
+		if stands := device.leaveNetworkStore(t.Context()); stands != c.stands || join.rebinding.Load() == c.stands || (join.leaving == nil) != c.stands {
+			t.Errorf("%+v: ended %t, still going over %t", c, stands, join.rebinding.Load())
+		}
+		device.headCheckStatuses.stateLock.Lock()
+		if device.headCheckStatuses.sealPaused == c.stands {
+			t.Errorf("%+v: its sealing is paused: %t", c, device.headCheckStatuses.sealPaused)
+		}
+		device.headCheckStatuses.stateLock.Unlock()
 	}
 }
