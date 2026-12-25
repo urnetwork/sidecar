@@ -28,6 +28,8 @@ func (self *testAppPairedSource) IslandPairingPeerRefused(peerId Id) bool {
 	return self.refused[peerId]
 }
 
+// The app and its VPN component route to a paired device by its own answer. One that gave none, one whose unpairing
+// waits and every other device have no route.
 func TestAppSshRouteToAPairedDeviceNeedsItsAnswer(t *testing.T) {
 	net := newTestBridgePairedNet(t)
 	paired := net.paired("paired laptop")

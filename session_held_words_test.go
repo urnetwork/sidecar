@@ -138,6 +138,7 @@ type testSessionTick struct {
 	stopped  bool
 }
 
+// A clock that stands still and keeps each wait for the test to run.
 type testSessionTickClock struct {
 	testRecordStillClock
 	ticks []*testSessionTick

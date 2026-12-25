@@ -38,6 +38,8 @@ func TestSidecarApiMailEnableSendsNoBodyAndReadsItsTime(t *testing.T) {
 	}
 }
 
+// MailDisable posts no body and takes one answer alone, that mail is off. Any other 200 is malformed, and a refusal
+// keeps api's own words.
 func TestSidecarApiMailDisableSendsNoBodyAndTakesOnlyOff(t *testing.T) {
 	transport := answerWith(http.StatusOK, `{"enabled":false}`)
 	api := newTestSidecarApi(t, transport)

@@ -26,7 +26,8 @@
 //	once     the device then holds the migration settled (imports/<repo_id> beside the pins), whether it lowered a pin or
 //	         none, and so does one that held no pin of the repo when it first met the merge: the same statement lowers
 //	         no pin ever again, so what evs serves later below a pin is a rollback as it always was
-//	erased   the ERASEs this device holds that the export predates are sent to the store in use again (evs_erase_kept.go)
+//	erased   the ERASEs this device holds that the export predates are sent to the store in use again, whether or not a
+//	         pin fell (evs_erase_kept.go)
 //	aside    before any pin falls, what this device still holds of the versions lost is kept aside for the person
 //	         (evsImportedAside); one that cannot be kept, for a full disk, stops the read and nothing falls
 //	carried  a whole move takes the statement on as it stands, as it does the refs' EvsMoved, before it activates the repo
@@ -220,7 +221,7 @@ func (self *EvsImportedStatement) Verify(state GkmAuthView) error {
 	at, err := state.At(self.Auth)
 	switch {
 	case errors.Is(err, ErrGkmAuthNotRetained):
-		if !EvsRepoAdminIn(state, self.RepoId, self.SignerSidecarId) {
+		if !EvsRepoAdminOnce(state, self.RepoId, self.SignerSidecarId) {
 			return fmt.Errorf("%w: an import's reseed by one that is no repo admin now", ErrEvsStatementRefused)
 		}
 		at = state
@@ -565,16 +566,17 @@ func (self *EvsClient) settleImport(ctx context.Context, repoId Id, refId Id, mi
 		if err := self.pins.keepImport(repoId, taken); err != nil {
 			return err
 		}
-		if evsImportedErasuresDue != nil {
-			version, _, _ := statement.Ref(EvsErasureRefId(repoId))
-			if err := evsImportedErasuresDue(self, repoId, version); err != nil {
-				return err
-			}
+	}
+	if evsImportedErasuresDue != nil {
+		// also where no pin falls: this device's own ERASE raised none, unless its ref was read since
+		version, _, _ := statement.Ref(EvsErasureRefId(repoId))
+		if err := evsImportedErasuresDue(self, repoId, version); err != nil {
+			return err
 		}
-		if evsImportedAside != nil {
-			if err := evsImportedAside(context.WithValue(ctx, evsImportSettlingKey{}, true), self, repoId, taken); err != nil {
-				return fmt.Errorf("what this device made after the export of %s is not kept yet: %w", taken.ExportTime.Format(time.DateOnly), err)
-			}
+	}
+	if 0 < len(lowered) && evsImportedAside != nil {
+		if err := evsImportedAside(context.WithValue(ctx, evsImportSettlingKey{}, true), self, repoId, taken); err != nil {
+			return fmt.Errorf("what this device made after the export of %s is not kept yet: %w", taken.ExportTime.Format(time.DateOnly), err)
 		}
 	}
 	for _, pin := range lowered {
