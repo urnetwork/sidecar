@@ -273,11 +273,13 @@ func TestUrOpenCardSaysWhy(t *testing.T) {
 
 // No editor takes an image or an archive, so its card has Export in the place of Open (DESIGN-COMPUTE 39.14): at the
 // prompt after Enter, and at once for `ur open`, whose words chose it. The file leaves whole, by the person's own path.
+// Text in another encoding still opens in ur's own viewer, which has Export too.
 func TestUrOpenCardExportsWhatNoEditorTakes(t *testing.T) {
 	const image = "\x89PNG\r\n\x1a\npicture"
 	for _, c := range []struct {
 		confirm bool
 		choice  string
+		viewed  bool
 		asked   []string
 		methods []string
 	}{
@@ -285,6 +287,7 @@ func TestUrOpenCardExportsWhatNoEditorTakes(t *testing.T) {
 			methods: []string{"files.open", "files.export", "files.disclose", "files.leave"}},
 		{asked: []string{"map.png  Can't be edited here yet\n"}, methods: []string{"files.open", "files.export", "files.disclose", "files.leave"}},
 		{confirm: true, choice: "n", asked: []string{"Export pictures/map.png? "}},
+		{confirm: true, viewed: true, asked: []string{"Open pictures/map.png? "}, methods: []string{"files.open", "files.leave"}},
 	} {
 		t.Chdir(t.TempDir())
 		target, err := filepath.Abs("map.png")
@@ -295,7 +298,7 @@ func TestUrOpenCardExportsWhatNoEditorTakes(t *testing.T) {
 		editor := &urFileEditor{tty: tty, call: func(_ context.Context, method string, args *sidecar.FileEditorCall) (*sidecar.FileEditorAnswer, error) {
 			methods = append(methods, method)
 			switch {
-			case method == "files.open" && args.HandOver && args.DraftId == "" && args.Path == "pictures/map.png":
+			case method == "files.open" && args.HandOver != c.viewed && args.DraftId == "" && args.Path == "pictures/map.png":
 				return &sidecar.FileEditorAnswer{Editor: &sidecar.FileEditorResult{SessionId: "image", Path: args.Path, ReadOnly: "Can't be edited here yet"}}, nil
 			case method == "files.export" && args.SessionId == "image":
 				return &sidecar.FileEditorAnswer{Export: &sidecar.FileExportData{Name: "map.png", Ticket: "ticket", Content: []byte(image)}}, nil
@@ -306,12 +309,16 @@ func TestUrOpenCardExportsWhatNoEditorTakes(t *testing.T) {
 			return nil, fmt.Errorf("%s was called with %+v", method, args)
 		}}
 		card := &sidecar.FileCard{Name: "map.png", Path: "pictures/map.png", Kind: "image/png", ReadOnly: "Can't be edited here yet", HandOver: true}
+		if c.viewed {
+			card.Kind = ""
+		}
 		editorOf := func(name string) string { return map[string]string{"EDITOR": "an-editor-that-must-not-start"}[name] }
-		if err := editor.openCard(t.Context(), editorOf, card, sidecar.FileOpenArgs{Path: card.Path}, c.confirm); err != nil {
+		// ur's own viewer needs a terminal of its own, which this one is not
+		if err := editor.openCard(t.Context(), editorOf, card, sidecar.FileOpenArgs{Path: card.Path}, c.confirm); (err != nil) != c.viewed {
 			t.Fatal(err)
 		}
-		shown, want := tty.output.String(), c.asked
-		if c.methods != nil {
+		shown, want, exported := tty.output.String(), c.asked, c.methods != nil && !c.viewed
+		if exported {
 			want = append(want, sidecar.FileExportWarning+"\nExport to ["+target+"] ", "Exported to "+target+"\n")
 		}
 		for _, text := range want {
@@ -322,7 +329,7 @@ func TestUrOpenCardExportsWhatNoEditorTakes(t *testing.T) {
 		if !slices.Equal(methods, c.methods) {
 			t.Errorf("the daemon was asked %q, want %q", methods, c.methods)
 		}
-		if held, err := os.ReadFile(target); c.methods != nil && (err != nil || string(held) != image) || c.methods == nil && !errors.Is(err, os.ErrNotExist) {
+		if held, err := os.ReadFile(target); exported && (err != nil || string(held) != image) || !exported && !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("the folder's copy holds %q: %v", held, err)
 		}
 	}

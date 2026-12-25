@@ -97,6 +97,8 @@ func runUrOpen(ctx context.Context, cli *urCli, options docopt.Opts) error {
 // person's explicit selection is already the request to open it.
 func (self *urFileEditor) openCard(ctx context.Context, getenv func(string) string, card *sidecar.FileCard, selection sidecar.FileOpenArgs, confirm bool) error {
 	tty := self.tty
+	// no editor shows an image or an archive, so the card itself has its Export (§39.14)
+	exports := card.HandOver && card.Kind != ""
 	if confirm {
 		fmt.Fprintf(tty, "%s  %s  %d bytes\n", urSearchSafe(card.Name), urSearchSafe(card.Location), card.Size)
 		if card.ChangedSeconds != 0 || card.Writer != "" {
@@ -123,20 +125,19 @@ func (self *urFileEditor) openCard(ctx context.Context, getenv func(string) stri
 			fmt.Fprintf(tty, "Open in %s on %s\n", urSearchSafe(card.OpenIn), urSearchSafe(card.OpenOn))
 		}
 		question := "Open %s? [Enter to open, Esc to the prompt] "
-		if card.HandOver {
+		if exports {
 			question = "Export %s? [Enter to export, Esc to the prompt] "
 		}
 		line, err := self.ask(ctx, fmt.Sprintf(question, urSearchSafe(card.Path)))
 		if err != nil || line != "" {
 			return err
 		}
-	} else if card.HandOver {
+	} else if exports {
 		fmt.Fprintf(tty, "%s  %s\n", urSearchSafe(card.Name), urSearchSafe(card.ReadOnly))
 	}
-	// no editor takes an image or an archive, so the card itself has its Export (§39.14)
-	selection.HandOver = card.HandOver
+	selection.HandOver = exports
 	args := &sidecar.FileEditorCall{FileOpenArgs: selection}
-	if len(card.DraftIds) > 1 && !card.HandOver {
+	if len(card.DraftIds) > 1 && !exports {
 		index, err := self.askNumber(ctx, fmt.Sprintf("%d drafts. Open draft number ", len(card.DraftIds)), len(card.DraftIds))
 		if err != nil {
 			return err
@@ -155,7 +156,7 @@ func (self *urFileEditor) openCard(ctx context.Context, getenv func(string) stri
 	defer func() {
 		self.call(context.WithoutCancel(ctx), "files.leave", &sidecar.FileEditorCall{SessionId: self.opened.SessionId})
 	}()
-	if card.HandOver {
+	if exports {
 		name, err := self.export(ctx)
 		if name != "" {
 			self.say("Exported to " + name)
