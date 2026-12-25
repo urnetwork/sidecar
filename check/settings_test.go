@@ -352,6 +352,18 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-12-25",
 				why:   "waits for a file that a child process writes, which no barrier of this process can say; its end only takes the next look",
 			},
+			"cli/cmd_admin_test.go time.Sleep": {
+				since: "2026-12-25",
+				why:   "a person who takes longer at the computer's prompt than a call may take, whose limit is the real connection's own; a call that doesn't wait for them ends first and fails the test",
+			},
+			"cli/cmd_devices_test.go time.Sleep": {
+				since: "2026-12-25",
+				why:   "a person who takes longer at the computer's prompt than a call may take, whose limit is the real connection's own; a call that doesn't wait for them ends first and fails the test",
+			},
+			"cli/cmd_keys_ssh_test.go time.Sleep": {
+				since: "2026-12-25",
+				why:   "a person who takes longer at the computer's prompt than a call may take, whose limit is the real connection's own; a call that doesn't wait for them ends first and fails the test",
+			},
 			"cli/cmd_mail_address_test.go time.After": {
 				since: "2026-12-25",
 				why:   "answers after half of the time that a call may take, which is the real connection's own",
@@ -359,6 +371,10 @@ func defaultCheckSettings() *checkSettings {
 			"cli/cmd_status_standing_test.go time.After": {
 				since: "2026-12-25",
 				why:   "moves the fake clock on beside a daemon at work on a real disk, none of which says when it next waits on that clock, and a spin would take the processor from it; a step's end proves nothing, and the test's own deadline fails it",
+			},
+			"cli/cmd_storage_move_test.go time.Sleep": {
+				since: "2026-12-25",
+				why:   "a person who takes longer at the computer's prompt than a call may take, whose limit is the real connection's own; a call that doesn't wait for them ends first and fails the test",
 			},
 			"cli/daemon_harness_websearch_test.go time.After": {
 				since: "2026-12-25",
@@ -391,6 +407,14 @@ func defaultCheckSettings() *checkSettings {
 			"cli/record_vault_member_test.go time.After": {
 				since: "2026-12-25",
 				why:   "moves the fake clock on beside daemons at work on a real disk, none of which says when it next waits on that clock, and a spin would take the processor from it; a step's end proves nothing, and the test's own deadline fails it",
+			},
+			"cli/storage_second_whole_hooks_test.go time.After": {
+				since: "2026-12-25",
+				why:   "looks again at storage engines at work on a real disk, and a spin would take the processor from them; its end proves nothing, and the test's own deadline fails it",
+			},
+			"cli/storage_upgrade_whole_hooks_test.go time.After": {
+				since: "2026-12-25",
+				why:   "looks again at storage engines at work on a real disk, and a spin would take the processor from them; its end proves nothing, and the test's own deadline fails it",
 			},
 			"cli/ur_process_test.go time.After": {
 				since: "2026-12-25",
@@ -432,6 +456,18 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-12-25",
 				why:   "ends a load a moment into its compile, which has no hook inside; the load must answer the same wherever the end meets it",
 			},
+			"harness_many_export_test.go time.NewTicker": {
+				since: "2026-12-25",
+				why:   "the probe of many agents at work runs beside real programs and a real disk for a length of real time; a tick sends the next piece of a stand-in model's answer and proves nothing",
+			},
+			"harness_many_export_test.go time.Sleep": {
+				since: "2026-12-25",
+				why:   "the probe of many agents at work runs beside real programs and a real disk for a length of real time; the pause only comes before the next look, and what is missing after 30 s is counted against it",
+			},
+			"harness_many_test.go time.NewTicker": {
+				since: "2026-12-25",
+				why:   "the probe of many agents at work runs beside real programs and a real disk for a length of real time; a tick sets the record's clock to the system's and proves nothing",
+			},
 			"infer_engine_litert_test.go time.Sleep": {
 				since: "2026-12-25",
 				why:   "a stand-in library call that takes a millisecond, so that one that doesn't wait for it meets it and fails the test; its end proves nothing",
@@ -463,6 +499,10 @@ func defaultCheckSettings() *checkSettings {
 			"smtpproof/send_world_test.go time.NewTicker": {
 				since: "2026-12-25",
 				why:   "the engine's clock follows the real one, so that its waits and limits run beside real proofs as they do in service; a tick proves nothing",
+			},
+			"storage_move_run_test.go time.Sleep": {
+				since: "2026-12-25",
+				why:   "the test runs in a testing/synctest bubble, whose time stands still until every goroutine in it waits, so the wait is exact and takes no real time",
 			},
 			"storageengines/first_repository_test.go time.After": {
 				since: "2026-12-25",
@@ -645,6 +685,30 @@ func defaultCheckSettings() *checkSettings {
 			"git_host_open_test.go openssh.com": {
 				since: "2026-12-25",
 				why:   "OpenSSH's channel and request names, auth-agent@openssh.com and hostkeys-00@openssh.com, which its protocol fixes; no host",
+			},
+			"go_app_dial_test.go 2606:4700::1111": {
+				since: "2026-12-25",
+				why:   "the dial takes public addresses alone and refuses 2001:db8::/32 with every other range that isn't one; nothing is dialed",
+			},
+			"go_app_dial_test.go 2607:f8b0:1:2::1": {
+				since: "2026-12-25",
+				why:   "the dial takes public addresses alone and refuses 2001:db8::/32 with every other range that isn't one; nothing is dialed",
+			},
+			"go_app_dial_test.go 2607:f8b0:1:2::9": {
+				since: "2026-12-25",
+				why:   "the dial takes public addresses alone and refuses 2001:db8::/32 with every other range that isn't one; nothing is dialed",
+			},
+			"go_app_dial_test.go 2607:f8b0:3::1": {
+				since: "2026-12-25",
+				why:   "the dial takes public addresses alone and refuses 2001:db8::/32 with every other range that isn't one; nothing is dialed",
+			},
+			"go_app_dial_test.go api.bringyour.com": {
+				since: "2026-12-25",
+				why:   "the dial refuses our own services by name, whose names the test holds as they are; nothing is dialed",
+			},
+			"go_app_dial_test.go ur.io": {
+				since: "2026-12-25",
+				why:   "the dial refuses our own services by name, whose names the test holds as they are; nothing is dialed",
 			},
 			"go_app_test.go device.info": {
 				since: "2026-12-25",

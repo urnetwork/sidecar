@@ -63,7 +63,8 @@ func TestAPhonesStorageKeepsLittleInMemory(t *testing.T) {
 	}
 	networkId := sidecar.NewId()
 	api.SetPersonalOwner(networkId, sidecar.NewId())
-	defer passTestTime(ctx, net)()
+	// a read of 16 MiB has the store's limits too, by this clock
+	defer passTestTimeAt(ctx, net, restoreTestSecond)()
 
 	phone := newTestIslandOn(t, ctx, net, networkId, "phone", nil)
 	phone.startNetwork()

@@ -231,6 +231,7 @@ ProposalRow.signers: {number: 6, type: repeated ProposalSigner, row: api-7, pend
 ProposalRow.window_entry: {number: 7, type: uint64, row: api-7, pending: "DESIGN-DETAILS 5.8: api-7 gains open authority proposals with their signers, windows and kinds"}
 ProposalRow.window_time_ms: {number: 8, type: int64, row: api-7, pending: "DESIGN-DETAILS 5.8: api-7 gains open authority proposals with their signers, windows and kinds"}
 ProposalRow.kind: {number: 9, type: uint32, row: api-7, pending: "DESIGN-DETAILS 5.8: api-7 gains open authority proposals with their signers, windows and kinds"}
+ProposalRow.alone: {number: 10, type: bool, row: api-7, pending: "DESIGN-DETAILS 5.8: api-7 gains open authority proposals with their signers, windows and kinds"}
 ProposalSigner.signer: {number: 1, type: bytes, row: api-7, pending: "DESIGN-DETAILS 5.8: api-7 gains open authority proposals with their signers, windows and kinds"}
 ProposalSigner.at: {number: 2, type: uint64, row: api-7, pending: "DESIGN-DETAILS 5.8: api-7 gains open authority proposals with their signers, windows and kinds"}
 ProjectionSettings.self_admit: {number: 1, type: uint32, row: api-7, pending: "details-5-settings-in-rows: api-7 gains the id-level settings self_admit and scim_signer"}

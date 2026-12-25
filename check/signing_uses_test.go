@@ -77,6 +77,10 @@ func defaultCurveUses() map[string]curveUse {
 			row: "ssh-host",
 			why: "an enclave incarnation's ssh-ed25519 host key, registered from the daemon: an SSH host key, for which §2.6's SSH row (a member's sshsig key) is no row",
 		},
+		"cli/cmd_signup.go ed25519": {
+			row: "vendors",
+			why: "the Solana wallet an agent signs itself up with, whose signature of api's wallet challenge is that chain's own",
+		},
 		"cloud_aws_link.go p-256": {
 			row: "stack-device",
 			why: "refuses a stack's device CA unless its key is P-256, the device key's curve (QD-1540)",

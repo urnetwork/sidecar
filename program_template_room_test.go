@@ -100,8 +100,9 @@ type templateTestInstall struct {
 	target   ProgramTemplateCheckout
 	prepared map[string]string
 	delivery *ProgramTemplateDelivery
-	waits    chan struct{}
-	closed   bool
+	// the slow tool began, and ended
+	began, waits chan struct{}
+	closed       bool
 }
 
 type templateTestToolFile struct{ *bytes.Reader }
@@ -136,6 +137,7 @@ func (self *templateTestInstall) Prepare(ctx context.Context, files map[string]s
 
 func (self *templateTestInstall) Check(ctx context.Context, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) ([]byte, int, error) {
 	if check.Tool == "slow" {
+		close(self.began)
 		<-ctx.Done()
 		close(self.waits)
 		return nil, 0, ctx.Err()
@@ -217,10 +219,13 @@ func TestProgramTemplateRemoteInstall(t *testing.T) {
 	<-ended
 
 	// a device that goes away ends the check it waited for
-	install = &templateTestInstall{target: target, waits: make(chan struct{})}
+	install = &templateTestInstall{target: target, began: make(chan struct{}), waits: make(chan struct{})}
 	remote, ended = open(install)
 	short, stop := context.WithCancel(ctx)
-	time.AfterFunc(10*time.Millisecond, stop)
+	go func(began chan struct{}) {
+		<-began
+		stop()
+	}(install.began)
 	if _, _, err := remote.Check(short, ProgramTemplateCheck{Tool: "slow"}, pin, nil); !errors.Is(err, context.Canceled) {
 		t.Fatal("an ended check", err)
 	}

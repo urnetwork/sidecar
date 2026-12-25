@@ -24,6 +24,9 @@ func (self *testInviteWorld) restart() {
 	if err := self.laptop.Sidecar.Restart(); err != nil {
 		self.t.Fatal(err)
 	}
+	if err := self.laptop.Sidecar.AwaitState(self.admission.Context(), sidecar.SidecarStateOnline); err != nil {
+		self.t.Fatal(err)
+	}
 	running, admission := self.running(), self.admission
 	// a started Sidecar has its identity once it has read what it kept
 	for deadline := time.Now().Add(30 * time.Second); running.Identity() == nil; runtime.Gosched() {
