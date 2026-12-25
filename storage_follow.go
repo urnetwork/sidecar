@@ -11,6 +11,11 @@
 //	         hosted store does not hold, it follows that store as one that went over does, unless its move is known to be
 //	         over. The holder judges by its own log, which stopped as the move began, so it refuses a device admitted
 //	         since: such a call says that the repo is still moving, and not that it does not exist
+//	arrives  a log that names no store indexer came up from an island, which no other device can ask. Its mover reserves
+//	         each repo at the hosted store as it hands the log over, and gives back those that the move leaves behind
+//	         (storage_migrate_whole.go's reserve row). The hosted evs says of a repo so reserved that it is arriving, and a
+//	         call on it here, a lease in it or one on its keys says that the repo is still moving. The hosted gkm refuses
+//	         such a repo as any it does not serve, so evs is asked, once for each repo that it serves or refuses
 //	reads    a call on a repo or a key group that the hosted store does not hold yet, 404, arriving, or moved there since an
 //	         earlier move down, goes to the old holder with no token on it, over evs/store as before the switch. The holder judges it by its own log and answers
 //	         what it still holds, and takes a write until the repo's cut. A repo that answers MOVED there is asked of the
@@ -85,6 +90,9 @@ type storageFollow struct {
 	behind map[string]bool
 	// the repos the hosted store was seen to hold
 	landed map[Id]bool
+	// the repos whose keys the hosted store refused while this device follows no move, and that its evs serves or refuses:
+	// what it says of their keys is of no move
+	stands map[Id]bool
 	// the store whose move the rest is of
 	store StorageStoreRef
 	// the holder's migrations as it last listed them, with its error since
@@ -109,7 +117,9 @@ func (self *Sidecar) storageFollow() *storageFollow {
 	defer tracker.stateLock.Unlock()
 	follow, ok := tracker.follow.(*storageFollow)
 	if !ok {
-		follow = &storageFollow{behind: map[string]bool{}, landed: map[Id]bool{}, serves: (*Sidecar).hostedRepoServed}
+		follow = &storageFollow{
+			behind: map[string]bool{}, landed: map[Id]bool{}, stands: map[Id]bool{}, serves: (*Sidecar).hostedRepoServed,
+		}
 		tracker.follow = follow
 	}
 	return follow
@@ -132,7 +142,7 @@ func followedStoreHandle(sidecar *Sidecar, handle *StorageStoreHandle) {
 	for _, endpoint := range []*StorageEndpoint{&handle.evs, &handle.gkm} {
 		endpoint.Transport = &storageFollowTransport{
 			hosted: wrapSidecarApiTransport(endpoint.Transport), sidecar: weak.Make(sidecar), serves: (*Sidecar).hostedRepoServedNow,
-			refusalMaxByteCount: sidecar.settings.Evs.ReplyMaxByteCount,
+			arrives: (*Sidecar).hostedRepoArrivesNow, refusalMaxByteCount: sidecar.settings.Evs.ReplyMaxByteCount,
 		}
 	}
 }
@@ -143,6 +153,9 @@ type storageFollowTransport struct {
 	sidecar weak.Pointer[Sidecar]
 	// whether the hosted evs serves this device a repo, asked once
 	serves func(sidecar *Sidecar, ctx context.Context, repoId Id) (bool, error)
+	// whether the hosted evs says that a whole move is to bring a repo there, asked once, and whether what it says of the
+	// repo is not of a move: it serves the repo, or refuses it to this device
+	arrives func(sidecar *Sidecar, ctx context.Context, repoId Id) (arrives bool, stands bool)
 	// the largest refusal read to tell what it says
 	refusalMaxByteCount int64
 }
@@ -205,17 +218,23 @@ func storageFollowedCall(method string, path string) string {
 
 // The code of a refusal, whose body can still be read whole after the call.
 func (self *storageFollowTransport) refusal(response *http.Response) (code protocol.EvsRefusalCode, err error) {
+	reply, err := self.refusalReply(response)
+	return reply.GetCode(), err
+}
+
+// What a refusal says, whose body can still be read whole after the call; empty for a body that is none.
+func (self *storageFollowTransport) refusalReply(response *http.Response) (*protocol.EvsRefusalReply, error) {
 	body, err := io.ReadAll(io.LimitReader(response.Body, self.refusalMaxByteCount+1))
 	response.Body.Close()
 	response.Body = io.NopCloser(bytes.NewReader(body))
 	if err != nil {
-		return protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED, err
+		return nil, err
 	}
 	reply := &protocol.EvsRefusalReply{}
 	if proto.Unmarshal(body, reply) != nil {
-		return protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED, nil
+		return nil, nil
 	}
-	return reply.GetCode(), nil
+	return reply, nil
 }
 
 // Whether the hosted evs's answer says that it does not hold the repo yet. planned is whether the network's plan names the
@@ -253,6 +272,14 @@ func (self *storageFollowTransport) gone(response *http.Response) (bool, error) 
 // store that answers 503 was asked for four times as often, and a call it refused ended as one with no answer.
 func (self *Sidecar) hostedRepoServedNow(ctx context.Context, repoId Id) (bool, error) {
 	return self.askHostedRepoServed(ctx, repoId, false)
+}
+
+// Whether the hosted store says that a whole move is to bring the repo there, asked once after its gkm refused a call on the
+// repo's keys, and whether its word on the repo is of no move. Neither where it holds nothing of the repo, which may come
+// yet, or gives no answer now.
+func (self *Sidecar) hostedRepoArrivesNow(ctx context.Context, repoId Id) (arrives bool, stands bool) {
+	served, arriving, err := self.askHostedRepo(ctx, repoId, false)
+	return arriving, served || err != nil && storageFollowedAnswered(err)
 }
 
 // The hosted evs's refusal for now of the ask ahead of a key group's call, as the answer to that call, nil for any other
@@ -396,7 +423,14 @@ func (self *storageFollowTransport) RoundTrip(request *http.Request) (*http.Resp
 		}
 		begins, came, err := self.beginsToFollow(sidecar, key, request, response)
 		if err == nil && !begins && !came {
-			return response, nil
+			var arriving bool
+			if arriving, err = self.stillArriving(sidecar, key, leases, request, response); err == nil && !arriving {
+				return response, nil
+			}
+			if arriving {
+				response.Body.Close()
+				return nil, &EvsHolderOfflineError{Since: sidecar.clock.Now(), Err: errStorageStillMoving, Moving: true}
+			}
 		}
 		response.Body.Close()
 		if err != nil {
@@ -528,6 +562,41 @@ func storageFollowedAgain(request *http.Request) (*http.Request, error) {
 	return again, nil
 }
 
+// See the file header's arrives row: whether response, the hosted store's to a call that follows no move, is that of a repo
+// which the move of an island has yet to bring. evs's own answer, to a call on key's repo or for a lease, says so itself; a
+// refused call on a repo's keys has evs asked.
+func (self *storageFollowTransport) stillArriving(sidecar *Sidecar, key string, leases bool, request *http.Request, response *http.Response) (bool, error) {
+	follow := sidecar.storageFollow()
+	if repoId, keys := gkmCallRepo(request.Context()); keys {
+		if !storageFollowedKeysRefused(response) || follow.isStanding(repoId) || !sidecar.logNamesRepo(repoId) || sidecar.logNamesStoreIndexer() {
+			return false, nil
+		}
+		// where evs cannot be asked now, the refusal stands and a later one has it asked again
+		arrives, stands := self.arrives(sidecar, request.Context(), repoId)
+		if stands {
+			follow.setStanding(repoId, true)
+		}
+		return arrives, nil
+	}
+	if key == "" && !leases || response.StatusCode != http.StatusConflict {
+		return false, nil
+	}
+	reply, err := self.refusalReply(response)
+	if err != nil || !storageFollowedArrives(reply) || sidecar.logNamesStoreIndexer() {
+		return false, err
+	}
+	if repoId, err := ParseId(strings.TrimPrefix(key, storageFollowedRepoPath)); err == nil {
+		// it stood here once, moved down and comes back
+		follow.setStanding(repoId, false)
+	}
+	return true, nil
+}
+
+// Whether evs's refusal says that the move of its whole store is to bring the repo there.
+func storageFollowedArrives(reply *protocol.EvsRefusalReply) bool {
+	return reply.GetCode() == protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING && reply.GetArriving()
+}
+
 // See the file header's joined row: whether response, the hosted store's to a call on key's repo or on a repo's keys, has
 // this device follow the move of the store that the log names. came is whether the repo came to the hosted store after that
 // answer, which is not the call's then.
@@ -547,8 +616,10 @@ func (self *storageFollowTransport) beginsToFollow(sidecar *Sidecar, key string,
 		return false, false, nil
 	}
 	if !keys && response.StatusCode == http.StatusConflict {
-		// what moved down once and is to come back, whatever is known of the move up before that
-		if code, err := self.refusal(response); err != nil || code != protocol.EvsRefusalCode_EVS_REFUSAL_MOVED {
+		// what moved down once and is to come back, whatever is known of the move up before that, and what the move brings
+		// just now, but for a repo that a move which is over left behind on its way
+		reply, err := self.refusalReply(response)
+		if err != nil || reply.GetCode() != protocol.EvsRefusalCode_EVS_REFUSAL_MOVED && (over || !storageFollowedArrives(reply)) {
 			return false, false, err
 		}
 		return sidecar.beginStoreFollowed(store), false, nil
@@ -670,6 +741,16 @@ func (self *Sidecar) stillMoving(store StorageStoreRef) error {
 	return &EvsHolderOfflineError{HolderId: *store.HolderId, Holder: store.Name, Since: self.clock.Now(), Err: errStorageStillMoving, Moving: true}
 }
 
+// Whether the network's log names a store indexer.
+func (self *Sidecar) logNamesStoreIndexer() bool {
+	state, err := self.verifiedConfigState()
+	if err != nil {
+		return false
+	}
+	_, designated := state.StoreIndexer()
+	return designated
+}
+
 // Whether the network's log names the repo, and it is not deleted.
 func (self *Sidecar) logNamesRepo(repoId Id) bool {
 	state, err := self.verifiedConfigState()
@@ -750,6 +831,24 @@ func (self *storageFollow) setLanded(store StorageStoreRef, repoId Id) {
 	defer self.stateLock.Unlock()
 	self.followWithLock(store)
 	self.landed[repoId] = true
+}
+
+// Whether the hosted evs was seen to serve or refuse the repo while this device followed no move.
+func (self *storageFollow) isStanding(repoId Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.stands[repoId]
+}
+
+// Notes that the hosted evs serves or refuses the repo, or that a move is to bring it there again.
+func (self *storageFollow) setStanding(repoId Id, stands bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if stands {
+		self.stands[repoId] = true
+	} else {
+		delete(self.stands, repoId)
+	}
 }
 
 // Notes whether the old holder answered for key.

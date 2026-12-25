@@ -281,6 +281,9 @@ type harnessHolderOfflineError struct {
 
 // The code, the holder and what to do.
 func (self *harnessHolderOfflineError) Error() string {
+	if self.offline.Moving {
+		return self.offline.Error() + ": send the same call again once it is there"
+	}
 	holder := "sidecar " + self.offline.HolderId.String()
 	if self.offline.Holder != "" {
 		holder = strconv.Quote(self.offline.Holder) + " (" + holder + ")"

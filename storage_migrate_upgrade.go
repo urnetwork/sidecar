@@ -292,22 +292,29 @@ func (self *Sidecar) hostedRepoServed(ctx context.Context, repoId Id) (bool, err
 
 // hostedRepoServed, whose read goes again after a refusal that refuses nothing only where again.
 func (self *Sidecar) askHostedRepoServed(ctx context.Context, repoId Id, again bool) (bool, error) {
+	served, _, err := self.askHostedRepo(ctx, repoId, again)
+	return served, err
+}
+
+// askHostedRepoServed, and of a repo that is not served whether the move of its whole store is bringing it there.
+func (self *Sidecar) askHostedRepo(ctx context.Context, repoId Id, again bool) (served bool, arriving bool, err error) {
 	handle := self.StoreHandle(StorageStoreRef{Mode: StorageModeHosted})
 	if err := handle.Err(); err != nil {
-		return false, err
+		return false, false, err
 	}
 	// calls of its own: an app that starts with no log kept has no evs client before a store that answers gives it one
 	calls := &evsHttp{settings: self.settings.Evs, clock: self.clock}
 	calls.setEndpoint(handle.Evs())
-	err := calls.callMessage(ctx, &evsCall{
+	err = calls.callMessage(ctx, &evsCall{
 		route: "GET /evs/v1/repos/{repo_id}/refs", method: http.MethodGet, path: "/evs/v1/repos/" + evsUrlId(repoId) + "/refs",
 		repoId: repoId, role: evsScopeRead, retry: again,
 	}, &protocol.EvsRefsReply{})
 	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED) || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING) ||
 		IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND) {
-		return false, nil
+		refusal, _ := EvsErrorOf(err)
+		return false, refusal.Arriving, nil
 	}
-	return err == nil, err
+	return err == nil, false, err
 }
 
 // Takes back each upgrade no one started, its tier having fallen again: the whole move up, and an island's merge into
