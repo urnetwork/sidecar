@@ -847,14 +847,13 @@ func TestServiceEgressTellsASilentExitFromASlowName(t *testing.T) {
 		if what := dialer.awaitWaiting(t, guard); what != "resolve A" {
 			t.Fatalf("silent %t: %s waited, want the lookup through A", silent, what)
 		}
-		// the exit's 20 s and the lookup's 10 s
-		if err := world.clock.AwaitTimers(guard, 2); err != nil {
+		if err := testAwaitTimerAt(guard, world.clock, start.Add(20*time.Second)); err != nil {
 			t.Fatal(err)
 		}
 		world.clock.Advance(10 * time.Second)
 		if silent {
-			// the exit's 20 s and the second before it is asked again
-			if err := world.clock.AwaitTimers(guard, 2); err != nil {
+			// the second before it is asked again
+			if err := testAwaitTimerAt(guard, world.clock, start.Add(11*time.Second)); err != nil {
 				t.Fatal(err)
 			}
 			world.clock.Advance(time.Second)
