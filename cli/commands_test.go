@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -55,6 +56,21 @@ func shortTestDirectory(t *testing.T) string {
 	t.Cleanup(func() { os.RemoveAll(directory) })
 	if socketPath := filepath.Join(directory, "s"); 103 < len(socketPath) {
 		t.Fatalf("test socket path exceeds 103 bytes: %q", socketPath)
+	}
+	return directory
+}
+
+// A private directory for a command that syncs each file it writes, as one harness install does some thirty times.
+// On macOS a sync waits for the whole drive's cache, which takes seconds where the test's temp directory is on a busy
+// external drive. This one is on the system's own drive, under its physical name, as an install compares paths.
+func syncedTestDirectory(t *testing.T) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		return t.TempDir()
+	}
+	directory, err := filepath.EvalSymlinks(shortTestDirectory(t))
+	if err != nil {
+		t.Fatal(err)
 	}
 	return directory
 }
