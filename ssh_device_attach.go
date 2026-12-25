@@ -190,22 +190,6 @@ func (self *sshDeviceIdentity) checkFollowed(ctx context.Context, check func() e
 	return sshCheckFollowed(ctx, self.registry.client, self.settings, check)
 }
 
-// checkFollowed for a check that has no enrolled key of this device yet.
-func sshCheckFollowed(ctx context.Context, client *ConfigClient, settings *SshSettings, check func() error) error {
-	for {
-		before := sshKeyConfigState(client)
-		err := check()
-		if err == nil || ctx.Err() != nil {
-			return err
-		}
-		// A change that arrived since the check is as good as one waited for.
-		followed := sshFollowConfig(ctx, client, settings)
-		if after := sshKeyConfigState(client); !followed && (after == nil || after == before) {
-			return err
-		}
-	}
-}
-
 // Verify a presented device host key against its live row, or a paired
 // device's against the key it stated for this device. Include the
 // selected device's id in a refusal so it cannot be mistaken for another.

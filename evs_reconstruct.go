@@ -581,6 +581,11 @@ func (self *EvsRepo) reconstructContent(ctx context.Context, result *evsReadResu
 			// a versionless version's 404: never an alarm before the fresh head read (§11.7's reads row)
 			return nil, nil, EvsGitOid{}, self.versionlessGone(ctx, result, verified)
 		}
+		if missing && result.head != nil && result.head.ask != nil && self.client.pins.fellSince(self.repoId, result.refId, result.head.ask) {
+			// another read settled an import, or took a re-seed, since this one's head was read: the version may be of
+			// the history lost, whose content the store in use need not hold
+			return nil, nil, EvsGitOid{}, errEvsRoundStale
+		}
 		if missing {
 			self.client.alarm(self.repoId, result.refId, SidecarEvsAlarmMissingSegment, "", nil)
 		} else if errors.Is(err, ErrEvsSealInvalid) {

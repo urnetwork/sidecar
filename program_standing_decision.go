@@ -127,6 +127,8 @@ func (self *programScheduleView) openScheduledRuns(ctx context.Context, runs map
 // The local run and agent have exactly one signed, observed session root
 // naming this program and schedule. A missing or unreadable root is not
 // evidence, even if a current program with the same name is visible.
+// A root this writer signed that the store did not take yet, as one that is
+// read-only until it is paid for does not, is read from the writer's journal.
 // Another entry since the schedules were read says nothing about the root,
 // so it is told apart (errProgramScheduleMoved): the caller reads both anew.
 func (self *programScheduleView) scheduledRoot(ctx context.Context, run, agent, program, schedule Id) error {
@@ -140,6 +142,17 @@ func (self *programScheduleView) scheduledRoot(ctx context.Context, run, agent, 
 			return
 		}
 		found := false
+		// One entry of the run: its only one with no parent is the root, and no other names a program.
+		take := func(body *protocol.SessionEntryBody) bool {
+			if len(body.GetParentNodeId()) != 0 {
+				return len(body.GetProgramId()) == 0 && len(body.GetScheduleId()) == 0
+			}
+			if found || !bytes.Equal(body.GetProgramId(), program[:]) || !bytes.Equal(body.GetScheduleId(), schedule[:]) {
+				return false
+			}
+			found = true
+			return true
+		}
 		for _, entry := range log.ordered {
 			if !programScheduleHasHeader(entry) {
 				return
@@ -156,19 +169,18 @@ func (self *programScheduleView) scheduledRoot(ctx context.Context, run, agent, 
 				return
 			}
 			body := &protocol.SessionEntryBody{}
-			if proto.Unmarshal(entry.Body, body) != nil {
+			if proto.Unmarshal(entry.Body, body) != nil || !take(body) {
 				return
 			}
-			if len(body.GetParentNodeId()) != 0 {
-				if len(body.GetProgramId()) != 0 || len(body.GetScheduleId()) != 0 {
-					return
-				}
+		}
+		for _, session := range self.catalog.sessions {
+			if !bytes.Equal(session.header.GetRunId(), run[:]) {
 				continue
 			}
-			if found || !bytes.Equal(body.GetProgramId(), program[:]) || !bytes.Equal(body.GetScheduleId(), schedule[:]) {
+			if session.body == nil || RecordSource(session.header.GetSource()) != RecordSourceObserved ||
+				!bytes.Equal(session.header.GetAgentId(), agent[:]) || !take(session.body) {
 				return
 			}
-			found = true
 		}
 		proved = found
 	})

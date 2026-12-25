@@ -1118,6 +1118,123 @@ func TestEvsImportGoesAlongAWholeMove(t *testing.T) {
 	}
 }
 
+// An import that lowers a ref's pin after a read took the ref's head and before it has the content of the version that
+// head gave: the version is of the history lost, and the file is read again whole, from the pin as it then stands. The
+// person was told "evs: read stale" where the content's own round settled the import, and a missing segment, with its
+// alarm, where another read had just before. The tries are bounded, and none takes a head below a pin that stands.
+func TestEvsImportTakenBeforeAFilesContentReadsTheFileAgain(t *testing.T) {
+	for _, c := range []struct{ byAnother, once, rolledBack bool }{{}, {byAnother: true}, {once: true}, {byAnother: true, rolledBack: true}} {
+		check := newEvsImportedTestCase(t)
+		world := check.world
+		// evs answers a path with none of its segments, which the read then asks for in a round of its own
+		device := evsTestReaderThrough(t, world, &evsNamedObjectsOnly{t: t, handler: check.site}, newEvsTestStore(t), world.gkm, evsTestId("device"))
+		if c.once {
+			device.client.settings.ReadStaleRetryCount = 0
+		}
+		world.push(&evsTestChange{path: "a.txt", content: []byte("a in a segment of the old store"), segment: true})
+		segmentId := evsTestVersionlessId(t, world, "a.txt")
+		var brought *evsTestWorldSnapshot
+		var fetched, rollsBack atomic.Bool
+		world.beforeRead = func(read *protocol.EvsReadRequest) {
+			if 0 < len(read.GetPaths()) && rollsBack.CompareAndSwap(true, false) {
+				world.restore(brought)
+			}
+			if len(read.GetRanges()) == 0 || !fetched.CompareAndSwap(false, true) {
+				return
+			}
+			check.bringBack(t, check.admin)
+			func() {
+				world.stateLock.Lock()
+				defer world.stateLock.Unlock()
+				delete(world.segments, segmentId)
+			}()
+			if !c.byAnother {
+				return
+			}
+			brought = world.snapshot()
+			want := "b 1"
+			if c.rolledBack {
+				want = "b in the new store"
+				world.push(&evsTestChange{path: "b.txt", content: []byte(want)})
+			}
+			if got, _, err := evsTestRead(t, device, world, "b.txt"); err != nil || string(got) != want {
+				t.Errorf("%+v: the other read: %q %v", c, got, err)
+			}
+			rollsBack.Store(c.rolledBack)
+		}
+		got, info, err := evsTestRead(t, device, world, "a.txt")
+		alarms := evsImportedTestAlarms(device)
+		if !fetched.Load() || check.site.asks() == 0 {
+			t.Errorf("%+v: the content was fetched in no round of its own, or the import never asked for", c)
+		}
+		switch {
+		case c.rolledBack:
+			if !errors.Is(err, ErrEvsHeadForked) || len(got) != 0 || alarms == 0 {
+				t.Errorf("%+v: a head below the pin that stands: %q %v, %d alarms", c, got, err, alarms)
+			}
+		case c.once:
+			if !errors.Is(err, ErrEvsReadStale) || len(got) != 0 || alarms != 0 {
+				t.Errorf("%+v: with no second try: %q %v, %d alarms", c, got, err, alarms)
+			}
+		case err != nil || string(got) != "a 2" || info.Version != 2 || info.HeadVersion != check.version || alarms != 0:
+			t.Errorf("%+v: the file in the store in use: %q %+v %v, %d alarms", c, got, info, err, alarms)
+		}
+	}
+}
+
+// A file saved while an import lowers the ref's pin, after the save's plan took the ref's head and before it has the
+// content of the version it saves over: that version is lost, and the save is planned again on the one the store in use
+// has. It was refused as a stale read, with nothing written.
+func TestEvsImportTakenBeforeAPlansBaseHasTheWritePlannedAgain(t *testing.T) {
+	writer := newEvsTestWriter(t)
+	writer.countRangesAsked(t)
+	writer.seed(t)
+	world, client := writer.world, writer.test.client
+	path := "notes/own.txt"
+	if _, err := writer.write(t, path, []byte("in the export")); err != nil {
+		t.Fatal(err)
+	}
+	export := world.snapshot()
+	version, chain := world.head()
+	// past what an entry holds inline, so the plan of the next save asks for it in a round of its own
+	if _, err := writer.write(t, path, evsReadWorkingSetContent("after the export", 256*1024)); err != nil {
+		t.Fatal(err)
+	}
+	segmentId := evsTestVersionlessId(t, world, path)
+	var fetched atomic.Bool
+	world.beforeRead = func(read *protocol.EvsReadRequest) {
+		if len(read.GetRanges()) == 0 || !fetched.CompareAndSwap(false, true) {
+			return
+		}
+		world.restore(export)
+		func() {
+			world.stateLock.Lock()
+			defer world.stateLock.Unlock()
+			delete(world.segments, segmentId)
+		}()
+		// as another call of the client settles the import (settleImport)
+		pin := &EvsPin{RepoId: world.repoId, RefId: world.refId, Version: version, Chain: chain}
+		if err := client.pins.lowerByReseed(pin, evsTestId("migration").Bytes(), writer.test.clock.Now(), 1); err != nil {
+			t.Error(err)
+		}
+		client.forgetRefHead(world.repoId, world.refId, version)
+	}
+	posted := writer.server.postCount()
+	result, err := writer.write(t, path, []byte("saved after the import"))
+	if err != nil || result.PathVersion != 2 || !fetched.Load() {
+		t.Fatalf("the save: %+v %v, the content of what it saves over fetched %t", result, err, fetched.Load())
+	}
+	if got := writer.server.postCount() - posted; got != 1 {
+		t.Errorf("%d pushes sent", got)
+	}
+	if got, info, err := writer.read(t, path); err != nil || string(got) != "saved after the import" || info.Version != 2 {
+		t.Errorf("the file read back: %q %+v %v", got, info, err)
+	}
+	if alarms := writer.test.alarms(); len(alarms) != 0 {
+		t.Errorf("alarms %v", alarms)
+	}
+}
+
 // A read whose answer is judged only once another read settled the import is read again: its head lies below the pin it
 // asked at, which fell meanwhile, and is no fork. It alarmed.
 func TestEvsImportSettledWhileAReadWasUnderWayRaisesNoAlarm(t *testing.T) {

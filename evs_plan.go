@@ -643,8 +643,23 @@ func (self *EvsClient) writeIdentity(ctx context.Context, planned *SidecarIdenti
 }
 
 // Plans args' writes on the ref, from one verified read of the head, every written path and each parent directory
-// below the root. See the file header.
+// below the root. See the file header. Where the ref's pin fell before the content of a path's previous version was
+// read, nothing is sealed or sent yet, and the write is planned again, fresh, at most EvsSettings.ReadStaleRetryCount
+// times before this answers ErrEvsReadStale (errEvsRoundStale).
 func (self *EvsRepo) PlanWrite(ctx context.Context, args *EvsPlanArgs) (*EvsWritePlan, error) {
+	for staleCount := 0; ; staleCount += 1 {
+		plan, err := self.planWriteOnce(ctx, args)
+		if !errors.Is(err, errEvsRoundStale) || self.client.settings.ReadStaleRetryCount <= staleCount {
+			return plan, err
+		}
+		again := *args
+		again.Fresh = true
+		args = &again
+	}
+}
+
+// PlanWrite's one plan.
+func (self *EvsRepo) planWriteOnce(ctx context.Context, args *EvsPlanArgs) (*EvsWritePlan, error) {
 	for _, write := range args.Writes {
 		if write != nil {
 			if err := self.checkThreadArchive(ctx, write.Path); err != nil {
