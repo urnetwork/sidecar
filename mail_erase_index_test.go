@@ -154,16 +154,34 @@ func (self *mailEraseIndexTestEraser) Cut(ctx context.Context, args *IndexCutArg
 	if world.cutErr != nil {
 		return nil, world.cutErr
 	}
+	_, listed := world.listed[args.ErasureId]
+	if listed && !world.lacks(args.ErasureId, args.Documents) {
+		return &IndexCutResult{}, nil
+	}
 	if world.setFull {
 		return &IndexCutResult{}, ErrIndexErasureSetFull
 	}
-	if _, listed := world.listed[args.ErasureId]; !listed {
-		world.listed[args.ErasureId] = args.Documents
+	world.listed[args.ErasureId] = args.Documents
+	if !listed {
 		world.cutTimes[args.ErasureId] = world.clock.Now()
-		world.note("cut")
-		return &IndexCutResult{Pushed: true, Version: uint64(len(world.listed))}, nil
 	}
-	return &IndexCutResult{}, nil
+	world.note("cut")
+	return &IndexCutResult{Pushed: true, Version: uint64(len(world.listed))}, nil
+}
+
+// Whether the set lists the erasure without one of documents, or below its version, as the index's eraser reads it.
+func (self *mailEraseIndexTestWorld) lacks(erasureId Id, documents []*IndexCutDocument) bool {
+	erasure := &protocol.IndexErasure{}
+	for _, document := range self.listed[erasureId] {
+		erasure.Docs = append(erasure.Docs, &protocol.IndexErased{DocKey: document.Key[:], Version: document.Version})
+	}
+	return indexEraseLacks(erasure, documents)
+}
+
+// A mail erasure has no part of its own: a file erasure's alone, which this fake does not run.
+func (self *mailEraseIndexTestEraser) CutParts(ctx context.Context, args *IndexCutPartsArgs) (*IndexCutPartsResult, error) {
+	cut, err := self.Cut(ctx, &IndexCutArgs{ErasureId: args.ErasureId, Documents: args.Documents})
+	return &IndexCutPartsResult{Cut: cut, Through: err == nil}, err
 }
 
 func (self *mailEraseIndexTestEraser) Resume(ctx context.Context, args *IndexResumeArgs) (*IndexResumeResult, error) {
@@ -177,7 +195,7 @@ func (self *mailEraseIndexTestEraser) Resume(ctx context.Context, args *IndexRes
 			return result, nil
 		}
 	}
-	if _, listed := world.listed[args.ErasureId]; !listed {
+	if _, listed := world.listed[args.ErasureId]; !listed || args.Relist && world.lacks(args.ErasureId, args.Documents) {
 		if len(args.Documents) == 0 {
 			return result, ErrIndexEraseNotCut
 		}
@@ -522,6 +540,57 @@ func TestMailEraseFormat2AFullSetWaitsWithoutHoldingTheFirstErase(t *testing.T) 
 		t.Fatalf("the resume's documents: %+v", otherIndex.resumes)
 	}
 	if rows := world.rowIds(); !slices.Equal(rows, ids[1:]) || world.completeCount() != 1 || world.eraseStore.slotHeld(world.indexSlotId) {
+		t.Error("the resumed erasure left a row, a key or no complete")
+	}
+}
+
+// A body published after its message's erasure began, at a version above the one its CUT listed, loses its key at once
+// where the set has no room for the CUT that lists it, and the erasure waits for that CUT: it does not end with the late
+// body's words in the index.
+func TestMailEraseFormat2AFullSetHoldsTheEndOfALateBodysErasure(t *testing.T) {
+	world := newMailEraseIndexTestWorld(t)
+	ctx := t.Context()
+	ids := world.ingestMessages("One", "Kept")
+	world.holdIndexFile()
+	world.waiting = &SidecarErasure{State: SidecarErasureWaiting, ObjectsLeft: 1}
+	eraser, _ := world.format2Eraser(NewId(), world.journal, nil)
+	erasure, err := eraser.Erase(ctx, world.month, ids[:1])
+	if err != nil || erasure.State != MailErasureWaiting {
+		t.Fatalf("erase: %+v, %v", erasure, err)
+	}
+	path := MailMessagePath(world.month, ids[0])
+	_, version, err := eraser.pathKeysAt(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := world.eraseStore.Write(ctx, []*mailStoreWrite{{Path: path, Content: []byte("late body"), IfVersion: version}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(world.eraseStore.openableVersions(path)) != 1 {
+		t.Fatal("the late body does not stand")
+	}
+
+	world.waiting, world.setFull = nil, true
+	resumed, err := eraser.Resume(ctx)
+	if err != nil || len(resumed) != 1 || resumed[0].State != MailErasureWaiting {
+		t.Fatalf("the resume at a full set: %+v, %v", resumed, err)
+	}
+	if len(world.eraseStore.openableVersions(path)) != 0 {
+		t.Error("the late body kept its key while its CUT waited")
+	}
+	if world.completeCount() != 0 || !world.eraseStore.slotHeld(world.indexSlotId) {
+		t.Error("the erasure went on to its index files with the late body listed nowhere")
+	}
+
+	world.setFull = false
+	resumed, err = eraser.Resume(ctx)
+	if err != nil || len(resumed) != 1 || resumed[0].State != MailErasureDone || resumed[0].ErasureId != erasure.ErasureId {
+		t.Fatalf("the resume: %+v, %v", resumed, err)
+	}
+	if documents := world.listed[erasure.ErasureId]; len(documents) != 1 || documents[0].Version != version+1 {
+		t.Errorf("the documents listed: %+v", documents)
+	}
+	if world.completeCount() != 1 || world.eraseStore.slotHeld(world.indexSlotId) || !slices.Equal(world.rowIds(), ids[1:]) {
 		t.Error("the resumed erasure left a row, a key or no complete")
 	}
 }

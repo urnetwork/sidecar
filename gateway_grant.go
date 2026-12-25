@@ -13,7 +13,8 @@
 //	         budget never passes the server's default for its agent: an amount above it is filed as kind 21,
 //	         compute_budget_raise, naming the grant (§16.3), for a person to approve on an approval-capable device,
 //	         since a same-user process can run ur install too, and the grant stands at the default until the
-//	         approved raise comes back. Until the defaults are readable (CACL's view, §16.4) a grant names no budget of
+//	         approved raise comes back. The raise names the grant's agent too, whose budgets it lifts with the grant's
+//	         (QD-1436). Until the defaults are readable (CACL's view, §16.4) a grant names no budget of
 //	         its own and stands at the default, the closed reading
 //	list     `ur gateway grants` lists every network's, with each one's live tokens, bound and unbound, and the
 //	         command that binds a token to its harness, and revokes one, which ends its tokens at once
@@ -229,8 +230,9 @@ func NewGatewayGrantStore(args *GatewayGrantStoreArgs) *GatewayGrantStore {
 }
 
 // Each Sidecar of a daemon's legs keeps its network's grants (§8.6), as a compute component, so one store holds them in
-// memory for the Sidecar's life.
+// memory for the Sidecar's life. The device's budgets read theirs there.
 func init() {
+	computeBudgetGrantSource = gatewayGrantBudgets
 	registerComputeComponent(gatewayGrantsComponent, func(sidecar *Sidecar) (*GatewayGrantStore, error) {
 		return newSidecarGatewayGrants(sidecar, sidecar.settings.Clock), nil
 	}, nil)
@@ -256,6 +258,44 @@ func newSidecarGatewayGrants(sidecar *Sidecar, clock Clock) *GatewayGrantStore {
 // This Sidecar's grant store, or why it has none.
 func (self *Sidecar) GatewayGrants() (*GatewayGrantStore, error) {
 	return sidecarComputeComponent[GatewayGrantStore](self, gatewayGrantsComponent)
+}
+
+// The standing grants' budgets. See computeBudgetGrantSource.
+func gatewayGrantBudgets(sidecar *Sidecar) ([]*ComputeBudgetGrant, error) {
+	store, err := sidecar.GatewayGrants()
+	if err != nil {
+		return nil, err
+	}
+	views, err := store.Views(Id{})
+	if err != nil {
+		return nil, err
+	}
+	amount := func(own *int64) uint64 {
+		if own == nil {
+			return 0
+		}
+		return uint64(max(*own, 0))
+	}
+	grants := []*ComputeBudgetGrant{}
+	for _, view := range views {
+		grant := view.Grant
+		grants = append(grants, &ComputeBudgetGrant{Id: grant.GrantId, AgentId: grant.AgentId, Name: grant.Harness + ", agent " + grant.AgentLabel,
+			DayNanoUsd: amount(grant.DayNanoUsd), MonthNanoUsd: amount(grant.MonthNanoUsd)})
+	}
+	return grants, nil
+}
+
+// The agent whose budgets a raise of grantId lifts beside the grant's. See computeGrantAgents.
+func (self *Sidecar) gatewayGrantAgentId(grantId Id) (Id, error) {
+	store, err := self.GatewayGrants()
+	if err != nil {
+		return Id{}, err
+	}
+	grant, err := store.Grant(grantId)
+	if err != nil {
+		return Id{}, err
+	}
+	return grant.AgentId, nil
 }
 
 // Reads the file once, its expired tokens dropped from memory. Absent is empty.
@@ -774,6 +814,29 @@ func (self *GatewayGrantStore) noteRaise(ctx context.Context, grantId Id, period
 			grant.DayNanoUsd = &amount
 		case period == gatewayBudgetMonth:
 			grant.MonthNanoUsd = &amount
+		}
+		return grants, nil
+	})
+}
+
+// Notes what `ur compute budget raise --grant` came to, result: pending with its approval, so ur gateway grants names it,
+// or done, which drops the pending one and lifts an amount of the grant's own. A grant held to its agent's budget stays
+// so: the same raise lifted that (QD-1436).
+func (self *GatewayGrantStore) noteBudgetRaise(ctx context.Context, args *ComputeBudgetRaiseArgs, result *ComputeBudgetRaiseResult) error {
+	if result.Outcome == ComputeBudgetRaisePending {
+		return self.noteRaise(ctx, *args.GrantId, args.Period, args.AmountNanoUsd, result.ApprovalId)
+	}
+	return self.change(func(grants []*GatewayGrant, hashTokens map[[sha256.Size]byte]*GatewayTokenRecord) ([]*GatewayGrant, error) {
+		index := slices.IndexFunc(grants, func(grant *GatewayGrant) bool { return grant.GrantId == *args.GrantId })
+		if index < 0 {
+			return nil, ErrGatewayGrantUnknown
+		}
+		grant := grants[index]
+		grant.PendingRaises = slices.DeleteFunc(grant.PendingRaises, func(raise *GatewayGrantRaise) bool { return raise.Period == args.Period })
+		own := map[string]**int64{gatewayBudgetDay: &grant.DayNanoUsd, gatewayBudgetMonth: &grant.MonthNanoUsd}[args.Period]
+		if own != nil && *own != nil {
+			amount := args.AmountNanoUsd
+			*own = &amount
 		}
 		return grants, nil
 	})

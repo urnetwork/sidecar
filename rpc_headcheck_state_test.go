@@ -66,6 +66,10 @@ type testHeadCheckDevice struct {
 
 	stateLock sync.Mutex
 	pin       *bridge.AuthPin
+	// what its log stands stopped at, nil for a log that goes on
+	fork *ConfigForkError
+	// how far it read past a recovery it refuses, nil for a device that refuses none
+	past *bridge.AuthPin
 	// the digests kept, from keptFrom to the pin
 	chains map[uint64][]byte
 	gens   map[Id]*protocol.GenHead
@@ -134,6 +138,27 @@ func (self *testHeadCheckDevice) Pin() *bridge.AuthPin {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.pin
+}
+
+// Stops its log at fork, or lets it go on with nil.
+func (self *testHeadCheckDevice) stopAt(fork *ConfigForkError) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.fork = fork
+}
+
+// The fork its log stands stopped at, as ConfigClient's.
+func (self *testHeadCheckDevice) Fork() *ConfigForkError {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.fork
+}
+
+// Whether it read past what it refuses to pin.
+func (self *testHeadCheckDevice) ReadPast(pin *bridge.AuthPin) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.past != nil && headCheckPinEqual(self.past, pin)
 }
 
 // Clears the pin, as a device with no verified state has none.
@@ -455,6 +480,36 @@ func TestHeadCheckVerifiedProofIsWithholdingUntilServed(t *testing.T) {
 	state, step = headCheckFetched(state, device.mine(testHeadStart.Add(time.Hour+time.Minute)))
 	if !step.served || state.withheld != nil || len(step.forks) != 0 {
 		t.Fatalf("step %+v state %+v", step, state)
+	}
+}
+
+// A device that refuses a recovery stands before it, while its peers go on. What it read past the recovery api served, so
+// a peer's tip there is not withheld: it asks for no proof, takes none for one, and ends the stop of a tip api kept from it
+// before. A tip it did not read is withheld as ever.
+func TestHeadCheckATipReadPastARefusalIsNotWithheld(t *testing.T) {
+	proof, due := [][]byte{[]byte("entry 11")}, testHeadStart.Add(10*time.Minute)
+	for _, read := range []bool{false, true} {
+		device := newTestHeadCheckWorld()
+		peerPin := testMainChain.pin(14)
+		state, _ := testReconcile(t, device, headCheckState{}, testHeadPeer, device.message(peerPin), testHeadStart)
+		if read {
+			device.past = peerPin
+		}
+		fetched, step := headCheckFetched(state, device.mine(due))
+		if asks := testActs(step, headCheckActAskProof); (len(asks) == 0) != read || (len(fetched.fetches) == 0) != read {
+			t.Errorf("read %t: %d proofs asked for, %d fetches wait", read, len(asks), len(fetched.fetches))
+		}
+		proved, step := headCheckProved(state, device.mine(due), peerPin, testHeadPeer, proof, true)
+		if (step.withheld == nil) != read || (proved.withheld == nil) != read {
+			t.Errorf("read %t: a proof of the tip makes %+v", read, step)
+		}
+		if read {
+			continue
+		}
+		device.past = peerPin
+		if served, step := headCheckFetched(proved, device.mine(due)); !step.served || served.withheld != nil || len(step.forks) != 0 {
+			t.Errorf("a withheld tip api serves at last: %+v", step)
+		}
 	}
 }
 

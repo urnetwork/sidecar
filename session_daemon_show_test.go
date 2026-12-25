@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A redacted value in `ur harness show` (session_daemon_show.go).
+
 import (
 	"encoding/json"
 	"strings"

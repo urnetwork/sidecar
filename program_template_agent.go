@@ -291,6 +291,15 @@ func (self *programTemplateAgent) close() {
 	}
 }
 
+// What broke under a stop's words, for the device's own log; err itself where it is no stop.
+func templateStopCause(err error) error {
+	var stop *templateRunStop
+	if errors.As(err, &stop) && stop.err != nil {
+		return stop.err
+	}
+	return err
+}
+
 // The words of a prompt that ended before its work was finished; nil for one that ended by itself.
 func templateAgentStop(agent *harnessAgent, reason string) error {
 	switch reason {
@@ -345,11 +354,18 @@ func templateAgentInstructions(request *ProgramTemplateFixRequest, checks []Prog
 // One attempt's prompt: the Harness's own words around the checks' exact output, or the refusal, as untrusted text.
 func templateAttemptPrompt(request *ProgramTemplateFixRequest) string {
 	lead, source := "The checks found these in the repository. Fix them in the current folder.", "the checks"
+	if len(request.Tools) != 0 {
+		lead += " What these tools fix by themselves is fixed there already, so a line may have moved: " + strings.Join(request.Tools, ", ") + "."
+	}
 	if request.Attempt > 1 {
 		lead = "Your change didn't pass. Go on from it in the current folder."
 	}
 	if request.Reviewer != "" {
 		lead, source = "The checks pass on your change, and the independent reviewer found issues in it. Recheck the task, and go on from your change in the current folder.", "reviewer "+request.Reviewer
+		if request.Attempt == 1 && len(request.Tools) != 0 {
+			// what the tools fixed by themselves was reviewed before any agent was asked
+			lead = "The checks pass on what these tools fixed by themselves in the current folder, and the independent reviewer found issues in it. Recheck the task, and go on from there: " + strings.Join(request.Tools, ", ") + "."
+		}
 	}
 	return lead + "\n" + HarnessUntrustedText(source, request.Failure) +
 		"\nTo leave a finding that is wrong or needs a person's decision, change nothing for it and give it a line of your reply: " +

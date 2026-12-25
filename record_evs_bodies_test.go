@@ -242,6 +242,8 @@ func TestRecordStreamReadsAPushTogether(t *testing.T) {
 		world.push(world.segmentRecords(paths, texts...)...)
 		streams := testRecordHistoryReader(t, world, newEvsTestStore(t), 100)
 		streams.settings.StreamTogetherCount = together
+		// each record is asked for as its own range, so none comes along with another's
+		streams.client.settings.ReadJoinGapByteCount = 0
 		asked := 0
 		world.beforeRead = func(read *protocol.EvsReadRequest) {
 			if 0 < len(read.GetRanges())+len(read.GetSlotIds()) {

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A thread's words, read whole for secrets before they are cut.
+
 import (
 	"strings"
 	"testing"
@@ -115,6 +117,52 @@ func TestTemplateThreadsAreReadBeforeTheyAreCut(t *testing.T) {
 	for _, words := range []string{threads[0].Title, threads[0].Why} {
 		if strings.Contains(words, "ur_sk_") || !strings.HasSuffix(words, "…") {
 			t.Errorf("a thread reads %q", words)
+		}
+	}
+}
+
+// A thread whose words hold a value stands as it was filed at the next look at the same run, however short they are: one
+// that did not would be written again at every look.
+func TestTemplateThreadWithAValueIsWrittenOnce(t *testing.T) {
+	_, _, spool := newTestSpool(t, testSpoolSettings())
+	spoolTestTexts(t, spool, "threads")
+	settings := DefaultThreadSettings()
+	store, err := NewThreadStore(&SidecarRecord{writer: &recordWriter{spool: spool}}, settings, RealClock{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := "ur_sk_" + strings.Repeat("ab", 16)
+	for _, padding := range []int{0, settings.TitleMaxCharCount} {
+		runs := &templateThreadRuns{run: NewId(), runner: NewId(), schedule: NewId(), program: NewId(), result: &ProgramTemplateRunResult{
+			Notes: []ProgramTemplateRunNote{{Kind: ProgramTemplateNoteOwner, Rule: "secret", Place: "api/user.go:42", Text: "found " + secret + strings.Repeat(" x", padding)}},
+		}}
+		filed := runs.wanted(settings, store.cutRead)[0].Clone()
+		store.redactWords(filed)
+		if !strings.Contains(filed.Title, "[REDACTED:") {
+			t.Fatalf("the thread reads %q", filed.Title)
+		}
+		if again := (&ThreadVersion{Thread: filed}).template(runs.wanted(settings, store.cutRead)[0]); again != nil {
+			t.Errorf("the same run changes %q to %q", filed.Title, again.Title)
+		}
+	}
+}
+
+// A stash's message that needs no cut is the person's words as its title is, and is kept without their values. What names
+// the stash is its commit.
+func TestThreadKeepsAStashsMessageRedacted(t *testing.T) {
+	_, _, spool := newTestSpool(t, testSpoolSettings())
+	spoolTestTexts(t, spool, "threads")
+	store, err := NewThreadStore(&SidecarRecord{writer: &recordWriter{spool: spool}}, DefaultThreadSettings(), RealClock{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := "ur_sk_" + strings.Repeat("ab", 16)
+	stash := &Thread{Kind: ThreadKindWork, What: ThreadWhatStash, Title: "stash: On main: try " + secret,
+		Where: ThreadWhere{Repository: "/fixture", Oid: &EvsGitOid{1}, Message: "On main: try " + secret}}
+	store.redactWords(stash)
+	for _, words := range []string{stash.Title, stash.Where.Message} {
+		if strings.Contains(words, secret) || !strings.Contains(words, "On main: try [REDACTED:") {
+			t.Errorf("a stash reads %q", words)
 		}
 	}
 }

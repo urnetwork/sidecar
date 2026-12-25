@@ -186,6 +186,36 @@ func threadTestFindings(result *ThreadScanResult) map[string]*Thread {
 	return findings
 }
 
+// A stash's message is read whole before it is cut, as its title is (DESIGN-COMPUTE §37.8's cut row).
+func TestThreadScanReadsAStashsMessageBeforeItIsCut(t *testing.T) {
+	fixture := newThreadTestFixture(t)
+	settings := DefaultThreadSettings()
+	if err := os.WriteFile(filepath.Join(fixture.work, "base.txt"), []byte("another idea\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// git writes "On main: " before it
+	threadTestGit(t, fixture.work, "stash", "push", "-q", "-m", testScrubCutText(settings.WhereMaxCharCount-18))
+	result, err := ThreadScanRepository(t.Context(), &ThreadScanArgs{Path: fixture.work, Words: func(text string, maxCharCount int) string {
+		return threadTextCut(strings.ReplaceAll(text, testScrubCutHidden, "[REDACTED]"), maxCharCount)
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, finding := range result.Findings {
+		if finding.What != ThreadWhatStash || !strings.Contains(finding.Where.Message, "xxx") {
+			continue
+		}
+		count += 1
+		if part := testRgPartOf(finding.Where.Message, testScrubCutHidden); part != "" || !strings.Contains(finding.Where.Message, "[RED") {
+			t.Errorf("the stash's message ends %q and shows %q of the value", finding.Where.Message[len(finding.Where.Message)-30:], part)
+		}
+	}
+	if count != 1 {
+		t.Errorf("%d findings of the long stash", count)
+	}
+}
+
 // Compare the complete repository snapshots before and after collecting findings.
 func TestThreadScanFindsEveryKindOfUnmergedWorkReadOnly(t *testing.T) {
 	fixture := newThreadTestFixture(t)

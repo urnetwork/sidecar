@@ -526,7 +526,7 @@ type recordReadLog struct {
 	// the reader's stateLock guards the rest
 	// With an index, pins holds only the local head used by program views.
 	pinIndex *recordPinIndex
-	// how many syncs of this log have begun to read its streams, and which of them last read them all
+	// how many syncs of this log have begun, and which of them last read all its streams
 	syncCount      uint64
 	readSyncNumber uint64
 	pins           *recordPins
@@ -544,11 +544,11 @@ type recordReadLog struct {
 	entryIds      map[Id]*RecordReadEntry
 	// the erased entries an erasure of reason 2 named: they read expired (record_retention.go)
 	expiredEntryIds map[Id]bool
-	// the redactions' erasures read, by id; every erasure whose newest ERASE says that more of it is to come, the search
-	// index's part; and the newest erasure to name each key a redaction's took (redactionsOpen)
-	redactionErasures      map[Id]*recordRedactionErasure
-	openErasureIds         map[Id]bool
-	redactionKeyErasureIds map[RecordSlotKey]Id
+	// the redactions' erasures read, by id; those of any other reason that named entries, each with its first ERASE's time;
+	// and every erasure whose newest ERASE says that more of it is to come, the search index's part (erasuresOpen)
+	redactionErasureIds map[Id]bool
+	otherErasureMillis  map[Id]int64
+	openErasures        map[Id]*recordOpenErasure
 	// each stream's ref id and verified pushes, in version order
 	streamRefIds map[Id]Id
 	streamPushes map[Id][]*RecordReadPush
@@ -675,7 +675,7 @@ func (self *RecordReader) readLog(logId Id) *recordReadLog {
 			erasedEntryIds:  map[Id]bool{},
 			expiredEntryIds: map[Id]bool{},
 
-			redactionErasures: map[Id]*recordRedactionErasure{}, openErasureIds: map[Id]bool{}, redactionKeyErasureIds: map[RecordSlotKey]Id{},
+			redactionErasureIds: map[Id]bool{}, otherErasureMillis: map[Id]int64{}, openErasures: map[Id]*recordOpenErasure{},
 
 			streamRefIds: map[Id]Id{},
 			streamPushes: map[Id][]*RecordReadPush{},
@@ -743,6 +743,14 @@ func (self *RecordReader) syncLogThen(ctx context.Context, logId Id, payloads *r
 		return err
 	}
 	defer log.syncLock.Unlock()
+	// Before anything of this sync is read: a caller that asks once the rights or the store it reads with changed comes
+	// after this number, and so takes no answer read with those from before.
+	number := func() uint64 {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		log.syncCount += 1
+		return log.syncCount
+	}()
 	if payloads != nil {
 		log.payloads = payloads
 		defer func() { log.payloads = nil }()
@@ -776,18 +784,14 @@ func (self *RecordReader) syncLogThen(ctx context.Context, logId Id, payloads *r
 		return log.complete && (once.has(log) || asked < log.readSyncNumber)
 	}
 	if payloads == nil && whole() {
+		// that answer is newer than the check of ctx, whose later looks go by it too
+		once.read(log)
 		if then != nil {
 			return then(log)
 		}
 		return nil
 	}
 	streams := self.streams()
-	number := func() uint64 {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		log.syncCount += 1
-		return log.syncCount
-	}()
 	heads, err := streams.Streams(ctx, logId)
 	if err != nil {
 		return err
@@ -2700,7 +2704,7 @@ func (self *RecordReader) readErasures(ctx context.Context, streams RecordStream
 		// an erasure's note names its entries (record_erase.go), so the ERASE alone is its record until the erasure
 		// entry lands; a note of another kind's names none
 		body, noted := recordErasureNoteBody(erasure)
-		log.takeErasureWithLock(erasure, noted && body.GetReason() == recordErasureReasonRedaction)
+		log.takeErasureWithLock(erasure, body)
 		if noted {
 			for _, entryId := range body.GetEntryIds() {
 				if len(entryId) == len(Id{}) {

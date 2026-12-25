@@ -815,6 +815,7 @@ type harnessRecordRun struct {
 	// a prompt is being worked on
 	running bool
 	model   string
+	// its first prompts, as a context entry holds them
 	prompts []string
 	// the run's entries' chain positions, for its coverage
 	firstSeq uint64
@@ -826,6 +827,23 @@ type harnessRecordRun struct {
 	responseKey string
 	attestation *protocol.AttestationResult
 	cost        *RecordRunCost
+}
+
+// The model's name as a context entry holds it: a catalog's name (InferSettings.NameMaxByteCount) can be longer, and the
+// record would refuse the entry whole.
+func (self *harnessRecordRun) contextModel() string {
+	return harnessRecordCut(self.model, DefaultRecordBodySettings().ModelByteCount)
+}
+
+// Keeps the run's first byteCount of prompts, none empty: a context entry holds no more of them (RECORD.md section 6.4),
+// and the record would refuse one with more whole, its model change with it.
+func (self *harnessRecordRun) addPrompt(prompt string, byteCount int) {
+	for _, held := range self.prompts {
+		byteCount -= len(held)
+	}
+	if cut := harnessRecordCut(prompt, max(0, byteCount)); cut != "" {
+		self.prompts = append(self.prompts, cut)
+	}
 }
 
 // The Harness's recorder of its runs' own entries (the file header's recorder row).
@@ -954,7 +972,7 @@ func (self *harnessRecorder) writeContextWithLock(ctx context.Context, runId Id,
 		run.model = model
 	}
 	body := &protocol.ContextBody{Stage: stage, Harness: harnessRecordHarness, HarnessVersion: self.args.Version,
-		AgentLabel: label, Model: run.model}
+		AgentLabel: label, Model: run.contextModel()}
 	if stage == 1 && 0 < len(run.prompts) {
 		body.Title = harnessRecordCut(run.prompts[0], 120)
 	}
@@ -1001,7 +1019,7 @@ func (self *harnessRecorder) journaled(ctx context.Context, node *HarnessJournal
 	message := node.Entry.Message()
 	switch message.Role() {
 	case HarnessPiRoleUser:
-		run.prompts = append(run.prompts, self.redact(node.RunId, harnessRecordRedactPlacePrompt, message.Text()))
+		run.addPrompt(self.redact(node.RunId, harnessRecordRedactPlacePrompt, message.Text()), DefaultRecordBodySettings().ContextPromptByteCount)
 		if !run.started {
 			run.started = true
 			self.writeContextWithLock(ctx, node.RunId, run, 1)
@@ -1017,11 +1035,11 @@ func (self *harnessRecorder) journaled(ctx context.Context, node *HarnessJournal
 // A tool call's tool_call entry: empty input and output, its content the session entry holding its result and
 // details, and the action id joining them.
 func (self *harnessRecorder) writeToolCallWithLock(ctx context.Context, node *HarnessJournalNode, run *harnessRecordRun, message *HarnessPiMessage, journaled *SessionJournaled) {
-	toolCallId := message.ToolCallId()
-	body := &protocol.ToolCallBody{ToolName: message.ToolName(), ToolUseId: toolCallId, EndedMillis: self.args.Clock.Now().UnixMilli()}
-	body.Links, body.Paths = self.fileActivity(node, run.agentId, toolCallId, self.args.Clock.Now())
+	toolCallId, now := message.ToolCallId(), self.args.Clock.Now()
+	body := &protocol.ToolCallBody{ToolName: message.ToolName(), ToolUseId: toolCallId, EndedMillis: now.UnixMilli()}
+	body.Links, body.Paths = self.fileActivity(node, run.agentId, toolCallId, now)
 	if started, ok := run.toolStarted[toolCallId]; ok {
-		body.StartedMillis = started.UnixMilli()
+		body.StartedMillis = harnessRecordStartedMillis(started, now, now.Sub(started))
 		delete(run.toolStarted, toolCallId)
 	}
 	draft := &RecordDraft{Kind: RecordKindToolCall, Body: body}
@@ -1036,6 +1054,14 @@ func (self *harnessRecorder) writeToolCallWithLock(ctx context.Context, node *Ha
 		draft.Content = []*RecordContentRef{{LogId: journaled.Entry.LogId, EntryId: journaled.Entry.EntryId, Commitment: journaled.Entry.Commitment}}
 	}
 	self.append(ctx, node.RunId, run, draft)
+}
+
+// When a call that ended at ended began, for its record. The two times are the wall clock's, which its keeper sets back
+// by some milliseconds now and then, and a call that became a job at 30 s was recorded as one of 29.975 s: elapsed, which
+// the machine counted, then moves the start back too, so that the record gives a call no less time than it took. A wall
+// clock that went on further than elapsed says of a machine that slept, and its times stand.
+func harnessRecordStartedMillis(started time.Time, ended time.Time, elapsed time.Duration) int64 {
+	return min(started.UnixMilli(), ended.Add(-elapsed).UnixMilli())
 }
 
 // One of the Harness's events, in its loop's order: what the recorder reads of calls, tools and idles.

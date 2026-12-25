@@ -2,6 +2,8 @@
 
 package sidecar
 
+// Where a person's redaction list applies: their devices and their agents' enclave.
+
 import (
 	"errors"
 	"strings"

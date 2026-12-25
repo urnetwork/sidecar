@@ -2,13 +2,23 @@
 
 package sidecar
 
+// A person's change to the block set beside other writes of it.
+
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Dana unblocks a sender, and then changes her mind about another card, just as one of her devices writes the same
@@ -202,5 +212,135 @@ func TestMailBlockSharesAreFiledByOneDevice(t *testing.T) {
 	ahead.SharesUntil = first.clock.Now().Add(time.Hour).UnixMilli()
 	if err := ahead.claimShares(ctx, first.vault, testMailVaultDeviceId); err != nil || ahead.SharesBy != testMailVaultDeviceId {
 		t.Fatalf("a claim an hour ahead held the shares: %v", err)
+	}
+}
+
+// The device that filed the block set's repo was removed before evs placed it, or another creator holds its id. Every one
+// of her devices reads that id in the receipt, so one gives the set another and the rest go on with that one. A repo that
+// may stand yet keeps its id.
+func TestMailBlockTakesAnotherRepoWhereNobodyMakesTheFirst(t *testing.T) {
+	ctx, store := t.Context(), newMailVaultTestStore()
+	first := newMailVaultTestDevice(t, store, testMailVaultDeviceId, nil)
+	second := newMailVaultTestDevice(t, store, testMailVaultOtherId, nil)
+	read := func(device *mailVaultTestDevice) *mailBlockPublication {
+		t.Helper()
+		publication, err := device.vault.blockPublication(ctx, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return publication
+	}
+	mine := read(first)
+	if err := mine.claimShares(ctx, first.vault, testMailVaultDeviceId); err != nil {
+		t.Fatal(err)
+	}
+	filed, late := mine.Repo, read(second)
+	for _, readErr := range []error{nil, errGkmGroupUnformed, ErrGkmKeyMissing, errors.New("evs is away")} {
+		if err := mine.renewRepo(ctx, first.vault, readErr); err != readErr || mine.Repo != filed {
+			t.Errorf("a read that ended with %v gave the set repo %s in place of %s: %v", readErr, mine.Repo, filed, err)
+		}
+	}
+	abandoned := fmt.Errorf("%w: %w", errDeviceSealRepoAbandoned, ErrGkmKeyMissing)
+	if err := mine.renewRepo(ctx, first.vault, abandoned); !errors.Is(err, errDeviceSealConflict) || mine.Repo == filed {
+		t.Fatalf("a repo nobody makes was kept: %v", err)
+	}
+	if err := late.renewRepo(ctx, second.vault, abandoned); !errors.Is(err, ErrMailStoreConflict) {
+		t.Fatalf("a second device gave the set a third repo: %v", err)
+	}
+	standing := read(second)
+	if standing.Repo != mine.Repo {
+		t.Fatalf("one device publishes to %s and the other to %s", mine.Repo, standing.Repo)
+	}
+	if err := standing.claimShares(ctx, second.vault, testMailVaultOtherId); err != nil {
+		t.Errorf("the claim on the first repo's shares held up the second's: %v", err)
+	}
+	placed := &EvsError{Status: http.StatusConflict, Code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED}
+	if err := standing.renewRepo(ctx, second.vault, placed); !errors.Is(err, errDeviceSealConflict) || standing.Repo == mine.Repo {
+		t.Errorf("an id another creator holds was kept: %v", err)
+	}
+}
+
+// The receipt says that a set stood in the repo, or that a device was about to write the first: the repo was made, so a
+// store that does not have it now lost it for a while, and a set in another repo would begin at a version no receiver
+// takes.
+func TestMailBlockKeepsARepoThatWasRead(t *testing.T) {
+	ctx := t.Context()
+	abandoned := fmt.Errorf("%w: %w", errDeviceSealRepoAbandoned, ErrGkmKeyMissing)
+	placed := &EvsError{Status: http.StatusConflict, Code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED}
+	for _, row := range []struct {
+		what string
+		read func(publication *mailBlockPublication)
+	}{
+		{what: "a set of version 3", read: func(publication *mailBlockPublication) { publication.Version = 3 }},
+		{what: "the marks' key", read: func(publication *mailBlockPublication) {
+			publication.MarkKey = bytes.Repeat([]byte{7}, mailBlockKeySize)
+		}},
+	} {
+		device := newMailVaultTestDevice(t, newMailVaultTestStore(), testMailVaultDeviceId, nil)
+		publication, err := device.vault.blockPublication(ctx, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		repo := publication.Repo
+		row.read(publication)
+		if err := publication.save(ctx, device.vault); err != nil {
+			t.Fatal(err)
+		}
+		for _, readErr := range []error{abandoned, placed} {
+			if err := publication.renewRepo(ctx, device.vault, readErr); err != readErr {
+				t.Errorf("beside %s, a read that ended with %v answered %v", row.what, readErr, err)
+			}
+		}
+		standing, err := device.vault.blockPublication(ctx, false)
+		if err != nil || standing.Repo != repo || publication.Repo != repo {
+			t.Errorf("beside %s, the set moved from %s to %s: %v", row.what, repo, standing.Repo, err)
+		}
+	}
+}
+
+// The set's repo is shared with a receiver only once it reads: a share of one that nobody makes stays in the log for good.
+// A receiver that departed loses its share whether the repo reads or not.
+func TestMailBlockSharesOnlyARepoThatReads(t *testing.T) {
+	member, receiver, departed, repo := NewId(), NewId(), NewId(), NewId()
+	abandoned := fmt.Errorf("%w: %w", errDeviceSealRepoAbandoned, ErrGkmKeyMissing)
+	for _, row := range []struct {
+		what    string
+		devices []Id
+		shares  []aclRepoShare
+		readErr error
+		want    []string
+	}{
+		{what: "a repo nobody makes", devices: []Id{receiver}, readErr: abandoned, want: []string{"read"}},
+		{what: "a repo that reads", devices: []Id{receiver}, want: []string{"read", "claim", "share"}},
+		{what: "a repo with nobody to share with"},
+		{what: "a departed receiver", shares: []aclRepoShare{{subject: departed, valid: true}}, readErr: abandoned, want: []string{"claim", "revoke"}},
+		{what: "a departed receiver beside a new one", devices: []Id{receiver}, shares: []aclRepoShare{{subject: departed, valid: true}},
+			readErr: abandoned, want: []string{"read", "claim", "revoke"}},
+	} {
+		state := &AclState{repos: map[Id]*aclRepoState{repo: {
+			kind: protocol.RepoKind_REPO_KIND_SECRET, ownerId: member, shares: row.shares,
+			row: &protocol.AclRepo{Kind: protocol.RepoKind_REPO_KIND_SECRET, OwnerMemberId: member.Bytes()},
+		}}}
+		steps := []string{}
+		binding := &MailBinding{FileStatement: func(ctx context.Context, kind bridge.SignedType, body proto.Message) error {
+			step, known := map[bridge.SignedType]string{bridge.SignedType_SIGNED_EVS_SHARE: "share", bridge.SignedType_SIGNED_REPO_REVOKE: "revoke"}[kind]
+			if !known {
+				t.Errorf("%s: a statement %v was filed", row.what, kind)
+			}
+			steps = append(steps, step)
+			return nil
+		}}
+		reads := func() error { steps = append(steps, "read"); return row.readErr }
+		claim := func() error { steps = append(steps, "claim"); return nil }
+		var want error
+		if 0 < len(row.devices) {
+			want = row.readErr
+		}
+		if err := mailBlockShares(t.Context(), binding, state, member, repo, row.devices, reads, claim); err != want {
+			t.Errorf("%s answered %v", row.what, err)
+		}
+		if !slices.Equal(steps, row.want) {
+			t.Errorf("%s: the steps were %v, not %v", row.what, steps, row.want)
+		}
 	}
 }

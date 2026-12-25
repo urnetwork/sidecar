@@ -2,6 +2,8 @@
 
 package sidecar
 
+// Mail acts of a device that enrolled a moment ago (mail_seat.go).
+
 import (
 	"context"
 	"errors"

@@ -75,6 +75,8 @@ type gatewayCallEntry struct {
 	cut *GatewayRecordCut
 
 	writeLock sync.Mutex
+	// its file was removed, and no later write brings it back; guarded by writeLock
+	removed bool
 
 	stateLock sync.Mutex
 	nodeIds   []Id

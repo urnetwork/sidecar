@@ -2,6 +2,8 @@
 
 package sidecar
 
+// An export read back beside a device's island (storage_restore.go).
+
 import (
 	"bytes"
 	"context"
@@ -9,6 +11,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -271,6 +275,53 @@ func (self *storageRestoreTestPhone) restoredNames(loss *storageRestoreTestLoss)
 		self.t.Fatal(err)
 	}
 	return names
+}
+
+// An export says at its end where it wrote, and a person brings that very directory back, whatever they called it since:
+// it is held to the same checks as one found in the folder that holds it.
+func TestAnExportComesBackFromItsOwnDirectory(t *testing.T) {
+	loss := newStorageRestoreTestLoss(t)
+	phone := newStorageRestoreTestPhone(t, loss)
+	renamed := filepath.Join(t.TempDir(), "old phone")
+	if err := os.Rename(filepath.Join(loss.folder.(*storageDirFolder).path, loss.export.Directory), renamed); err != nil {
+		t.Fatal(err)
+	}
+	folder, err := NewStorageDirFolder(renamed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	added := filepath.Join(renamed, "seg", "added")
+	if err := os.WriteFile(added, []byte("no object of the export's"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := phone.importExport(t.Context(), folder); !errors.Is(err, ErrStorageExportInvalid) {
+		t.Fatalf("an export with an object added: %v", err)
+	}
+	phone.expectRestored("after a refused import", "")
+	if err := os.Remove(added); err != nil {
+		t.Fatal(err)
+	}
+	offer, err := phone.sidecar.StorageImport(t.Context(), folder, SidecarActConfirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer offer.Reader.Close()
+	if !offer.Reader.IsItsFolder() || offer.Reader.Directory() != loss.export.Directory {
+		t.Fatalf("read as %s, its own folder %t", offer.Reader.Directory(), offer.Reader.IsItsFolder())
+	}
+	if err := phone.sidecar.StorageRestoreExport(t.Context(), offer, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	phone.expectRestored("after the import", StorageRestoredWords)
+	beside, _ := phone.component.restoredService()
+	if beside == nil {
+		t.Fatal("the store brought back is not open")
+	}
+	for key, content := range loss.objects {
+		if got, ok := storageRestoreTestObject(t, beside, key); !ok || !bytes.Equal(got, content) {
+			t.Fatalf("%s came back as %d bytes", key, len(got))
+		}
+	}
 }
 
 // A disk that tells of each store it opens.

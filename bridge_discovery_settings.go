@@ -52,6 +52,10 @@ type BridgeDiscoverySettings struct {
 	GatherDemandTimeout time.Duration
 	// How often the shares are judged for a move or an absence beside the gatherer's own reports: 1 min. Positive.
 	ShareUpkeepInterval time.Duration
+	// How long the withdrawal of a share's route stays owed while the log holds no such route: 8 days, past the 7 days
+	// a filed statement may wait to land (§7.9's not_after), so a route still on its way is withdrawn once it lands and
+	// one that never does is let go. Any other withdrawal stays owed until it is filed. Positive.
+	ShareWithdrawKeepTimeout time.Duration
 	// The most LAN devices a host shares at once: 64, each one /32 route. Positive.
 	ShareCount int
 	// The most hides the host keeps, ports and instances together: 1,024. Positive.
@@ -64,22 +68,23 @@ type BridgeDiscoverySettings struct {
 // §17.7.1's values, and the build's.
 func DefaultBridgeDiscoverySettings() *BridgeDiscoverySettings {
 	return &BridgeDiscoverySettings{
-		Wire:                    protocol.DefaultDnsSdWireSettings(),
-		QueryRate:               20,
-		WatchHostCount:          64,
-		NotServingRetryInterval: 1 * time.Hour,
-		HostLossTimeout:         90 * time.Second,
-		ShareRouteAbsentTimeout: 7 * 24 * time.Hour,
-		WatchCallTimeout:        55 * time.Second,
-		WatchRetryInterval:      2 * time.Second,
-		WatchRetryMaxInterval:   30 * time.Second,
-		WatchMinInterval:        1 * time.Second,
-		ListedTtl:               120 * time.Second,
-		GatherDemandTimeout:     2 * time.Minute,
-		ShareUpkeepInterval:     1 * time.Minute,
-		ShareCount:              64,
-		HideCount:               1024,
-		PassMinWait:             time.Millisecond,
+		Wire:                     protocol.DefaultDnsSdWireSettings(),
+		QueryRate:                20,
+		WatchHostCount:           64,
+		NotServingRetryInterval:  1 * time.Hour,
+		HostLossTimeout:          90 * time.Second,
+		ShareRouteAbsentTimeout:  7 * 24 * time.Hour,
+		WatchCallTimeout:         55 * time.Second,
+		WatchRetryInterval:       2 * time.Second,
+		WatchRetryMaxInterval:    30 * time.Second,
+		WatchMinInterval:         1 * time.Second,
+		ListedTtl:                120 * time.Second,
+		GatherDemandTimeout:      2 * time.Minute,
+		ShareUpkeepInterval:      1 * time.Minute,
+		ShareWithdrawKeepTimeout: 8 * 24 * time.Hour,
+		ShareCount:               64,
+		HideCount:                1024,
+		PassMinWait:              time.Millisecond,
 	}
 }
 
@@ -90,17 +95,18 @@ func (self *BridgeDiscoverySettings) validate() error {
 		wire = protocol.DefaultDnsSdWireSettings()
 	}
 	positiveDurations := map[string]time.Duration{
-		"NotServingRetryInterval": self.NotServingRetryInterval,
-		"HostLossTimeout":         self.HostLossTimeout,
-		"ShareRouteAbsentTimeout": self.ShareRouteAbsentTimeout,
-		"WatchCallTimeout":        self.WatchCallTimeout,
-		"WatchRetryInterval":      self.WatchRetryInterval,
-		"WatchRetryMaxInterval":   self.WatchRetryMaxInterval,
-		"ListedTtl":               self.ListedTtl,
-		"GatherDemandTimeout":     self.GatherDemandTimeout,
-		"ShareUpkeepInterval":     self.ShareUpkeepInterval,
-		"PassMinWait":             self.PassMinWait,
-		"WatchHoldTimeout":        wire.WatchHoldTimeout,
+		"NotServingRetryInterval":  self.NotServingRetryInterval,
+		"HostLossTimeout":          self.HostLossTimeout,
+		"ShareRouteAbsentTimeout":  self.ShareRouteAbsentTimeout,
+		"WatchCallTimeout":         self.WatchCallTimeout,
+		"WatchRetryInterval":       self.WatchRetryInterval,
+		"WatchRetryMaxInterval":    self.WatchRetryMaxInterval,
+		"ListedTtl":                self.ListedTtl,
+		"GatherDemandTimeout":      self.GatherDemandTimeout,
+		"ShareUpkeepInterval":      self.ShareUpkeepInterval,
+		"ShareWithdrawKeepTimeout": self.ShareWithdrawKeepTimeout,
+		"PassMinWait":              self.PassMinWait,
+		"WatchHoldTimeout":         wire.WatchHoldTimeout,
 	}
 	for name, value := range positiveDurations {
 		if value <= 0 {

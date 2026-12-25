@@ -344,11 +344,13 @@ func (self *SupportClient) automaticLimit(state *supportState, sender string, co
 // One automatic report to queue.
 type supportAutoArgs struct {
 	// the sender's reference, and the agent it stands for, "" for sidecar itself
-	sender    string
-	agent     string
-	agentId   *Id
-	failure   *supportLogFailure
-	host      *SupportLogBundleHost
+	sender  string
+	agent   string
+	agentId *Id
+	failure *supportLogFailure
+	host    *SupportLogBundleHost
+	// the run the agent's process belongs to, nil for none and for sidecar itself
+	run       *RunFile
 	disclosed uint32
 	scope     string
 }
@@ -389,7 +391,7 @@ func (self *SupportClient) queueAutomatic(ctx context.Context, owner supportWrit
 		return nil, err
 	}
 	now := self.clock.Now()
-	body, err := self.reportBody(args.failure, args.host, &SupportBodySender{Agent: args.sender}, args.disclosed)
+	body, err := self.reportBody(args.failure, args.host, args.run, &SupportBodySender{Agent: args.sender}, args.disclosed)
 	if err != nil {
 		return nil, err
 	}
@@ -505,7 +507,7 @@ func (self *SupportClient) reportAsAgent(ctx context.Context, owner supportWrite
 	}
 	result, err := self.queueAutomatic(ctx, owner, &supportAutoArgs{
 		sender: key.Agent(args.Sender.AgentId, args.Sender.AgentName), agent: args.Sender.AgentName, agentId: args.Sender.AgentId,
-		failure: failure, host: args.Host, disclosed: disclosureVersion, scope: scope,
+		failure: failure, host: args.Host, run: args.Run, disclosed: disclosureVersion, scope: scope,
 	})
 	if err != nil {
 		return nil, self.refusedOr(sendArgs, err)
@@ -893,7 +895,7 @@ func (self *SupportClient) PreviewAutomaticReports(ctx context.Context, code str
 	}
 	preview := &SupportAutoPreview{V: supportAutoVersion, Reports: []*SupportReportBody{}}
 	for _, failure := range failures {
-		body, err := self.reportBody(failure, self.bundleHost, &SupportBodySender{Agent: sender}, supportDisclosure(sources.Disclosures).Current)
+		body, err := self.reportBody(failure, self.bundleHost, nil, &SupportBodySender{Agent: sender}, supportDisclosure(sources.Disclosures).Current)
 		if err != nil {
 			return nil, err
 		}

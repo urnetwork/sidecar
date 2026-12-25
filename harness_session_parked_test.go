@@ -62,7 +62,7 @@ func testParkedTakeover(t *testing.T, agent *harnessAgent, second *harnessSessio
 	return current
 }
 
-// testHeldStore answers no request until it is released.
+// A store that answers no request until it is released.
 type testHeldStore struct {
 	next     http.RoundTripper
 	asked    chan struct{}

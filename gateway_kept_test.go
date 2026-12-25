@@ -118,6 +118,65 @@ func TestKeptAnswerFromAClockAheadHasOneLife(t *testing.T) {
 	}
 }
 
+// A start that finds the clock set back writes the end it gives the answer: the starts after it, the clock still behind the
+// file's first end, give it no new life each.
+func TestKeptAnswerFromAClockAheadHasOneLifeOverStarts(t *testing.T) {
+	world := newTestGatewayFrontWorld(t, nil)
+	world.router.script(&testGatewayTurn{text: []string{"a whole answer"}, usage: &InferUsage{InputTokens: 9, OutputTokens: 4}})
+	key := map[string]string{"Idempotency-Key": "synthetic-operation-ahead-again"}
+	world.clock.advance(24 * time.Hour)
+	world.serveAs(context.Background(), world.caller, gatewayResponsesFront{}, testGatewayCodexBody(true), key)
+	world.awaitIdle()
+	world.clock.advance(-24 * time.Hour)
+	world.restart(false)
+	world.fronts.tableOf(context.Background(), world.caller)
+	if count := world.fronts.keptCount(); count != 1 {
+		t.Fatalf("the first start found %d kept answers", count)
+	}
+	world.clock.advance(world.settings.KeptResponseLife - time.Minute)
+	world.restart(false)
+	world.clock.advance(time.Minute)
+	world.fronts.tableOf(context.Background(), world.caller)
+	if count := world.fronts.keptCount(); count != 0 {
+		t.Errorf("a second start gave %d kept answers a new life", count)
+	}
+}
+
+// A caller that has the answer whole only after its entry was dropped, for a newer call say, writes no file again: the
+// next start would keep and answer with what was dropped.
+func TestKeptAnswerDroppedIsNotWrittenAgain(t *testing.T) {
+	world := newTestGatewayFrontWorld(t, nil)
+	abandoned := testGatewayStallingTurn("left ", "behind")
+	world.router.script(abandoned)
+	world.serveAndLeave(world.caller, gatewayChatFront{}, testGatewayChatBody(true), nil, abandoned)
+	close(abandoned.release)
+	world.awaitIdle()
+	table := world.fronts.tableOf(context.Background(), world.caller)
+	table.stateLock.Lock()
+	entries := append([]*gatewayCallEntry{}, table.entries...)
+	table.stateLock.Unlock()
+	store, err := table.store()
+	if err != nil {
+		t.Fatal(err)
+	}
+	keptFiles := func() int {
+		t.Helper()
+		listed, err := store.List(gatewayKeptPrefix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(listed)
+	}
+	if len(entries) != 1 || keptFiles() != 1 {
+		t.Fatalf("%d calls and %d files kept", len(entries), keptFiles())
+	}
+	table.drop(entries[0])
+	entries[0].followed(true)
+	if count := keptFiles(); count != 0 {
+		t.Errorf("%d files of a dropped answer", count)
+	}
+}
+
 // A clock on which the time of each AfterFunc has come as it is set.
 type testGatewayEndedClock struct {
 	Clock

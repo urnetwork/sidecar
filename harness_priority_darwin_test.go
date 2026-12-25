@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The lowered priority of a thread on a Mac (harness_priority_darwin.go).
+
 import (
 	"runtime"
 	"sync"

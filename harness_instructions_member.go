@@ -246,6 +246,7 @@ func (self *Sidecar) harnessInstructionsWriteGuard(ctx context.Context, cancel c
 			owner.scope.noteSent()
 			return nil
 		},
+		refused: owner.scope.noteRefused,
 	}
 }
 

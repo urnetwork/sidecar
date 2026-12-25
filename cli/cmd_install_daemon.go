@@ -431,15 +431,7 @@ func daemonUnitInstalled(ctx context.Context, cli *urCli) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	envs := []*unitEnv{env}
-	if env.goos == "linux" && env.xdgConfigHome != "" {
-		// some programs move XDG_CONFIG_HOME for what they run, as a snap's terminal does. The person's own, where the
-		// unit was installed, is then most likely the default
-		home := *env
-		home.xdgConfigHome = ""
-		envs = append(envs, &home)
-	}
-	for _, env := range envs {
+	for _, env := range env.places() {
 		plan, err := unitPlanFor(env, cli.instance, executable, 0)
 		if err != nil {
 			return false, err

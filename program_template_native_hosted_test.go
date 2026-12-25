@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A hosted repository as a template's offer and run read it (program_template_native_hosted.go).
+
 import (
 	"context"
 	"errors"

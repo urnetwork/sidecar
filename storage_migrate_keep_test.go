@@ -2,6 +2,8 @@
 
 package sidecar
 
+// What a store's removal keeps, and the notice of it (storage_migrate_keep.go).
+
 import (
 	"bytes"
 	"context"
@@ -31,8 +33,8 @@ func (self *storageRemovalTestSteps) Name(_ context.Context, _ StorageStoreRef, 
 	return max(naming.NamedAt, 7), self.nameErr
 }
 
-func (self *storageRemovalTestSteps) Keep(_ context.Context, _ StorageStoreRef, namedAt uint64) error {
-	self.kept = append(self.kept, namedAt)
+func (self *storageRemovalTestSteps) Keep(_ context.Context, _ StorageStoreRef, naming StorageRemovalNaming) error {
+	self.kept = append(self.kept, naming.NamedAt)
 	return self.keepErr
 }
 

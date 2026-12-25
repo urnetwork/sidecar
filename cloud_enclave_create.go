@@ -216,6 +216,12 @@ func (self *cloudCreateRun) enclaveEvidence(ctx context.Context, record *CloudSt
 		return cloudRefusal(CloudCodeEvidence, "the VM's evidence was refused"+cloudEvidenceChecks(err)+": its VM was deleted, its data disk kept")
 	case errors.Is(err, ErrCloudEnclaveInvalid):
 		return cloudRefusal(CloudCodeEvidence, "the stack's B is no enclave's in the person's own cloud")
+	case errors.Is(err, ErrCloudEnclaveUnanswered):
+		// the cloud's own refusal of this device says what to do, a sign-in say
+		if refusal := (*CloudError)(nil); errors.As(err, &refusal) {
+			return refusal
+		}
+		return cloudRefusal(CloudCodeUnavailable, "the VM's evidence could not be checked yet: its VM stands, admitted by no one; go on to check it again")
 	case err != nil:
 		return err
 	}

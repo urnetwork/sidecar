@@ -16,6 +16,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 
 	"google.golang.org/protobuf/proto"
 
@@ -45,6 +46,9 @@ type PushClientEnv struct {
 	// Called at the end of each reset the resident sends: one follows each resident's start. It runs on the frames'
 	// worker, so it must not block. nil calls none.
 	ResidentStarted func()
+	// Called where api refuses a versions page's credential, a 401. It runs on the resync loop, so it must not block.
+	// nil calls none: the platform tells a client it admits of a refused credential itself.
+	Refused func()
 }
 
 // The resident's push for one generation. NewPushClient makes one, running. Safe for concurrent use.
@@ -69,6 +73,17 @@ func newPushClient(ctx context.Context, env *PushClientEnv, versions pushVersion
 	settings := env.Settings
 	if settings == nil {
 		settings = DefaultPushClientSettings()
+	}
+	if env.Refused != nil {
+		page := versions
+		versions = func(ctx context.Context, cursor []byte) (*protocol.PollResponse, error) {
+			response, err := page(ctx, cursor)
+			var apiError *SidecarApiError
+			if errors.As(err, &apiError) && apiError.Status == http.StatusUnauthorized {
+				env.Refused()
+			}
+			return response, err
+		}
 	}
 	feed, err := newPushFeed(ctx, settings, env.Store, env.Clock, env.Log, env.Event, versions)
 	if err != nil {
@@ -131,6 +146,12 @@ func (self *PushClient) Resync() {
 	self.feed.reconnect()
 }
 
+// Tells the client whether a person waits at it while no resident can push to it: versions pages then stand in
+// for the hints, every PushClientSettings.UnhintedRefetchInterval (push_state.go). False until told.
+func (self *PushClient) SetUnhinted(unhinted bool) {
+	self.feed.setUnhinted(unhinted)
+}
+
 // The version applied for topic, 0 when none.
 func (self *PushClient) Version(topic string) uint64 {
 	return self.feed.version(topic)
@@ -169,4 +190,15 @@ func (self *Subprotocol) Subscribe(topic string, callback PushNoticeFunction) (r
 		return nil, ErrSidecarPushUnattached
 	}
 	return client.Subscribe(topic, callback)
+}
+
+// Subscribe for a component of a generation, whose push client may have applied the start's versions before the
+// component attached: callback is first told of each of its topics that moved since the client began
+// (pushFeed.subscribeCaughtUp).
+func (self *Subprotocol) subscribeCaughtUp(topic string, callback PushNoticeFunction) (remove func(), err error) {
+	client := self.pushClient.Load()
+	if client == nil {
+		return nil, ErrSidecarPushUnattached
+	}
+	return client.feed.subscribeCaughtUp(topic, callback)
 }

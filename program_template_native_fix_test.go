@@ -11,6 +11,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -82,7 +83,8 @@ func newTemplateFixTest(t *testing.T, settings *ProgramSettings, base map[string
 		native: &programTemplateNative{settings: settings, tools: host.tools(t, settings)}, sandbox: newProgramTemplateSandbox(container, nil, settings, ""),
 		tree: &programTemplateTree{entries: map[string]EvsGitRawEntry{}}, texts: base, pinned: map[string]*ProgramTemplateTool{}}}
 	for tool, script := range map[string]string{
-		"lint":  "#!/bin/sh\ngrep -l bad *.go\nexit 0\n",
+		// with --fix it writes, as a linter does: it leaves a cache beside its fixes, and ends as if findings were left
+		"lint":  "#!/bin/sh\nif [ \"$1\" = --fix ]; then\nfor name in *.go */*.go; do\nif grep -q bad \"$name\"; then echo good > \"$name\"; fi\ndone\nmkdir .cache; echo made > .cache/made.go; rm gone.go\nexit 1\nfi\ngrep -l bad *.go\nexit 0\n",
 		"suite": "#!/bin/sh\nsh ./test.sh\necho passed > tests.xml\n",
 	} {
 		pin := host.pin(tool, "1", ProgramTemplateToolFile, []byte(script), map[string]string{tool: ""})
@@ -225,5 +227,45 @@ func TestProgramTemplateAttemptLeavesItsWork(t *testing.T) {
 		if !errors.As(err, &unread) || tree != nil || !strings.Contains(unread.Error(), names) {
 			t.Fatalf("attempt %d left %q: %v", i+1, slices.Sorted(maps.Keys(tree)), err)
 		}
+	}
+}
+
+// A tool's own fix is what it left of the files it was given, in a copy that is gone with it: no file it made, no link
+// it wrote through, and nothing of it once the agent has the run's checkout.
+func TestProgramTemplateToolFixesItsCopy(t *testing.T) {
+	settings := testTemplateNativeSettings(t)
+	base := map[string]string{"a.go": "bad\n", "api/b.go": "bad\n", "gone.go": "kept\n", "link.go": "a.go", "test.sh": "true\n"}
+	test := newTemplateFixTest(t, settings, base, "true")
+	test.tree.entries["link.go"] = EvsGitRawEntry{CanonMode: EvsGitModeSymlink, Oid: gitBlobOid([]byte("a.go"))}
+	fixing := test.lint
+	fixing.Command = []string{"lint", "--fix"}
+	left, err := test.fixTree(test.ctx, maps.Clone(base), fixing, test.pins["lint"], nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"a.go": "good\n", "api/b.go": "good\n", "link.go": "a.go", "test.sh": "true\n"}
+	if !maps.Equal(left, want) {
+		t.Fatalf("the tool left %q, want %q", left, want)
+	}
+	if found := test.reads(t, maps.Clone(base), test.lint); !strings.Contains(found, "a.go\n") {
+		t.Fatalf("after a fix the base's finding reads %q", found)
+	}
+	missing := fixing
+	missing.Command = []string{"nowhere", "--fix"}
+	if _, err := test.fixTree(test.ctx, maps.Clone(base), missing, test.pins["lint"], nil); !errors.Is(err, exec.ErrNotFound) {
+		t.Fatalf("a command the enclave lacks: %v", err)
+	}
+	if _, err := test.fixTree(test.ctx, maps.Clone(base), fixing, ProgramSha256{}, nil); !errors.Is(err, ErrProgramTemplateUnavailable) {
+		t.Fatalf("a tool of another pin: %v", err)
+	}
+	copies, err := filepath.Glob(filepath.Join(settings.TemplateWorkDirectory, "*", "fix-*"))
+	if err != nil || len(copies) != 0 {
+		t.Fatalf("the fixes left %v: %v", copies, err)
+	}
+	if err := test.seat(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := test.fixTree(test.ctx, maps.Clone(base), fixing, test.pins["lint"], nil); !errors.Is(err, ErrProgramStandingNotCovered) {
+		t.Fatalf("a tool fixed beside the agent: %v", err)
 	}
 }

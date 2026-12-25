@@ -421,7 +421,7 @@ func (self *FakeGitHost) takePush(ctx context.Context, repository *fakeGitReposi
 		refuseAll("unpacker error")
 		return reasons, err
 	}
-	if err := self.moveRefs(ctx, repository, principal.login, taken); err != nil {
+	if err := self.moveRefsWithLock(ctx, repository, principal.login, taken); err != nil {
 		refuseAll("failed to update ref")
 		self.keep(fmt.Errorf("a push of %s: %w", push.moves[0].ref, err))
 	}

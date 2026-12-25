@@ -336,3 +336,43 @@ func TestUrBridgeCloseEndsAShareOnAYes(t *testing.T) {
 		t.Fatalf("a rule's close called bridge.close %d times", len(calls))
 	}
 }
+
+// A key store whose listing panics.
+type testPanickingShareKeyStore struct {
+	sidecar.BridgeShareKeyStore
+}
+
+func (self testPanickingShareKeyStore) ListShareKeys(ctx context.Context, prefix string) ([]string, error) {
+	panic("a key store that did not expect it")
+}
+
+// A network's config whose key no one replaces.
+type testStandingConfigKey struct {
+	sidecar.BridgeFilerConfig
+}
+
+func (self testStandingConfigKey) ConfigKeyTaken() <-chan struct{} {
+	return nil
+}
+
+// A renewal that panics ends its network's renewer, joined, and leaves the daemon that runs it.
+func TestBridgeShareRenewalThatPanicsLeavesTheDaemon(t *testing.T) {
+	keyring, err := sidecar.NewBridgeShareKeyring(&sidecar.BridgeShareKeyringArgs{Store: testPanickingShareKeyStore{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := testStandingConfigKey{}
+	renewer, err := sidecar.NewBridgeShareSignerRenewer(&sidecar.BridgeShareSignerRenewerArgs{
+		Keyring: keyring, Config: config,
+		Generation: func(ctx context.Context) (uint64, error) { return 1, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), urTestTimeout)
+	defer cancel()
+	renewUrBridgeShareSigners(ctx, renewer, config)
+	if ctx.Err() != nil {
+		t.Fatal("the renewer that panicked was waited on until the end of its network")
+	}
+}

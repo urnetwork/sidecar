@@ -344,6 +344,6 @@ func (self *SearchToolResult) VerifiedSearchDocumentKeys(running *Sidecar, netwo
 			return false
 		}
 	}
-	matches, _ := redactMatchesIn(data, false, proof.keyRanges)
+	matches, _ := redactMatchesIn(data, false, true, proof.keyRanges)
 	return len(matches) == 0 && proof.current()
 }

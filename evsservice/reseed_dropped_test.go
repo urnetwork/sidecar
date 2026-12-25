@@ -98,6 +98,7 @@ func (self *dropIndexClientWorld) segmentsAndPreview() ([]string, *sidecar.EvsDr
 	t := self.t
 	t.Helper()
 	contents := []string{}
+	// seeded, so the content is cut into the same segments on every run
 	random := rand.New(rand.NewPCG(1, 2))
 	for range 3 {
 		content := make([]byte, 200000)

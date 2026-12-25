@@ -209,6 +209,19 @@ func TestEvsQueueOfALeftDeviceKeepsABranchWhoseLfsObjectIsNowhere(t *testing.T) 
 // The git-lfs objects that the checkout a mount names holds go over with its branch, since this device holds them. A
 // broken copy is none, and one past the store's bound is never taken, so the branch stays.
 func TestEvsQueueOfALeftDeviceBringsTheLfsObjectsOfItsCheckout(t *testing.T) {
+	ofWorktree := func(checkout string) string {
+		repository := filepath.Join(t.TempDir(), "repository")
+		evsTestGit(t, filepath.Dir(repository), "init", "-q", repository)
+		evsTestGit(t, repository, "-c", "user.name=a", "-c", "user.email=a@a.example", "commit", "-q", "--allow-empty", "-m", "first")
+		evsTestGit(t, repository, "worktree", "add", "-q", "--detach", checkout)
+		return filepath.Join(repository, ".git", "lfs")
+	}
+	byStorage := func(checkout string) string {
+		evsTestGit(t, checkout, "init", "-q")
+		storage := filepath.Join(t.TempDir(), "large files")
+		evsTestGit(t, checkout, "config", "lfs.storage", storage)
+		return storage
+	}
 	for _, c := range []struct {
 		name     string
 		content  string
@@ -216,24 +229,36 @@ func TestEvsQueueOfALeftDeviceBringsTheLfsObjectsOfItsCheckout(t *testing.T) {
 		stays    int
 		// where git-lfs keeps the checkout's objects, its own folder where nil
 		lfs func(checkout string) string
+		// a word of the git command that the system ends the first time, "" for none
+		ended string
 	}{
 		{name: "held", content: "a large object"},
-		{name: "held by the repository the checkout is a worktree of", content: "a large object", lfs: func(checkout string) string {
-			repository := filepath.Join(t.TempDir(), "repository")
-			evsTestGit(t, filepath.Dir(repository), "init", "-q", repository)
-			evsTestGit(t, repository, "-c", "user.name=a", "-c", "user.email=a@a.example", "commit", "-q", "--allow-empty", "-m", "first")
-			evsTestGit(t, repository, "worktree", "add", "-q", "--detach", checkout)
-			return filepath.Join(repository, ".git", "lfs")
+		{name: "held by the repository the checkout is a worktree of", content: "a large object", lfs: ofWorktree},
+		{name: "held by that repository, which git was cut off from naming", content: "a large object", lfs: ofWorktree, ended: "--git-common-dir"},
+		{name: "held by that repository, with an empty lfs.storage", content: "a large object", lfs: func(checkout string) string {
+			lfs := ofWorktree(checkout)
+			evsTestGit(t, filepath.Dir(lfs), "config", "lfs.storage", "")
+			return lfs
 		}},
-		{name: "held where lfs.storage says", content: "a large object", lfs: func(checkout string) string {
+		{name: "held where lfs.storage says", content: "a large object", lfs: byStorage},
+		{name: "held where lfs.storage says, which git was cut off from", content: "a large object", lfs: byStorage, ended: "lfs.storage"},
+		{name: "held where an lfs.storage with a ~ says, which git-lfs takes for a name", content: "a large object", lfs: func(checkout string) string {
 			evsTestGit(t, checkout, "init", "-q")
-			storage := filepath.Join(t.TempDir(), "large files")
-			evsTestGit(t, checkout, "config", "lfs.storage", storage)
+			evsTestGit(t, checkout, "config", "lfs.storage", "~/large files")
+			return filepath.Join(checkout, ".git", "~", "large files")
+		}},
+		{name: "held where the person's own configuration says", content: "a large object", lfs: func(checkout string) string {
+			evsTestGit(t, checkout, "init", "-q")
+			home, storage := t.TempDir(), filepath.Join(t.TempDir(), "large files")
+			evsTestGit(t, checkout, "config", "--file", filepath.Join(home, ".gitconfig"), "lfs.storage", storage)
+			t.Setenv("HOME", home)
 			return storage
 		}},
 		{name: "a broken copy", content: "a large abject", stays: 1},
 		{name: "past the store's bound", content: "a large object", maxBytes: 1, stays: 1},
 	} {
+		// no configuration of whoever runs the test
+		t.Setenv("HOME", t.TempDir())
 		importing := newEvsTestLfsImport(t, 0)
 		pointer, oid := evsTestLfsPointerOf(importing.content)
 		left := newEvsTestLeftPush(t, map[string]string{".gitattributes": "*.bin filter=lfs\n", "big.bin": pointer}, importing.publisher)
@@ -251,6 +276,12 @@ func TestEvsQueueOfALeftDeviceBringsTheLfsObjectsOfItsCheckout(t *testing.T) {
 			t.Fatal(err)
 		}
 		left.receiver.mount.Dir = checkout
+		if c.ended != "" {
+			importing.publisher.mount.repo.git = evsTestGitFailingOnce(t, c.ended, "kill -9 $$")
+			if taken, stays, err := left.take(t); err == nil || taken || stays != 0 {
+				t.Errorf("%s: the cut off pass has the queue taken %t, %v, and %d pushes stay for good", c.name, taken, err, stays)
+			}
+		}
 		if taken, stays, err := left.take(t); err != nil || !taken || stays != c.stays {
 			t.Errorf("%s: taken %t, %v, and %d pushes stay", c.name, taken, err, stays)
 		}
@@ -441,6 +472,93 @@ func TestEvsQueueOfALeftDeviceBringsAPushWhoseRefAPowerFailureTookBack(t *testin
 	}
 }
 
+// The same where the last push amended the branch, took a commit off it or deleted it: the ref a power failure took back is
+// what that push found, and neither work of the branch's own nor a branch to bring.
+func TestEvsQueueOfALeftDeviceBringsABranchAsItsLastPushLeftIt(t *testing.T) {
+	for name, last := range map[string]func(left *evsTestLeftPush, dir string) (refspec string, tip *EvsGitOid){
+		"a commit amended": func(left *evsTestLeftPush, dir string) (string, *EvsGitOid) {
+			evsTestGit(t, dir, "reset", "-q", "--soft", "HEAD~1")
+			tip := left.receiver.commit(dir, map[string]string{"edit.txt": "amended"})
+			return "+HEAD:refs/heads/topic", &tip
+		},
+		"a commit taken off": func(left *evsTestLeftPush, _ string) (string, *EvsGitOid) {
+			return "+HEAD~1:refs/heads/topic", &left.tip
+		},
+		"the branch deleted": func(*evsTestLeftPush, string) (string, *EvsGitOid) { return ":refs/heads/topic", nil },
+	} {
+		own, _ := newEvsTestImporter(t)
+		left := newEvsTestLeftPush(t, map[string]string{"edit.txt": "waiting"}, own)
+		left.writer.world.otherRef([]byte("topic"))
+		dir := left.receiver.clone()
+		before := left.receiver.commit(dir, map[string]string{"edit.txt": "on topic"})
+		if output, ok := left.receiver.push(dir, "origin", "HEAD:refs/heads/topic"); !ok {
+			t.Fatal(output)
+		}
+		refspec, tip := last(left, dir)
+		if output, ok := left.receiver.push(dir, "origin", refspec); !ok {
+			t.Fatalf("%s: %s", name, output)
+		}
+		left.leave(t)
+		if err := os.WriteFile(filepath.Join(left.receiver.mount.BareDir, "refs", "heads", "topic"), []byte(before.String()+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if taken, stays, err := left.take(t); err != nil || !taken || stays != 0 {
+			t.Errorf("%s: taken %t, %v, and %d pushes stay", name, taken, err, stays)
+		}
+		_, exported := own.export("topic")
+		stands := (*EvsGitOid)(nil)
+		if 0 < len(exported.Refs) {
+			stands = &exported.Refs[0].Tip
+		}
+		if !evsOidEqual(stands, tip) {
+			t.Errorf("%s: topic stands on the island at %q, want %q", name, evsOidText(stands), evsOidText(tip))
+		}
+	}
+}
+
+// An import that a stop cut off goes on after a power failure took the branch's ref back, and once the ref stands again: the
+// commit is the same, whatever it is fetched by.
+func TestEvsQueueOfALeftDeviceGoesOnWithAnImportByAnotherNameOfItsCommit(t *testing.T) {
+	for _, taken := range []string{"while the import is cut off", "before the import begins"} {
+		own, _ := newEvsTestImporter(t)
+		// a push for each commit
+		own.writer.test.client.settings.ImportCommitEstimate = int64(DefaultEvsFormatSettings().PartMaxByteCount)
+		left := newEvsTestLeftPush(t, map[string]string{"edit.txt": "waiting"}, own)
+		dir := left.receiver.clone()
+		tip := left.receiver.commit(dir, map[string]string{"edit.txt": "a second push"})
+		if output, ok := left.receiver.push(dir, "origin", "HEAD:refs/heads/main"); !ok {
+			t.Fatal(output)
+		}
+		left.leave(t)
+		refFile := filepath.Join(left.receiver.mount.BareDir, "refs", "heads", "main")
+		contents := [][]byte{[]byte(tip.String() + "\n"), nil}
+		if taken == "before the import begins" {
+			slices.Reverse(contents)
+		}
+		if err := os.WriteFile(refFile, contents[0], 0o600); err != nil {
+			t.Fatal(err)
+		}
+		resume := evsTestStopImportAfter(t, 1)
+		if done, stays, err := left.take(t); err == nil || done || stays != 0 {
+			t.Fatalf("%s: the cut off pass has the queue taken %t, %v, and %d pushes stay", taken, done, err, stays)
+		}
+		resume()
+		if err := os.WriteFile(refFile, contents[1], 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if done, stays, err := left.take(t); err != nil || !done || stays != 0 {
+			t.Errorf("%s: taken %t, %v, and %d pushes stay", taken, done, err, stays)
+		}
+		if _, exported := own.export("main"); len(exported.Refs) != 1 || exported.Refs[0].Tip != tip {
+			t.Errorf("%s: main stands on the island at %+v, want %v", taken, exported.Refs, tip)
+		}
+		status, err := own.writer.test.client.localTier.(*EvsMounts).ImportStatus(t.Context(), own.writer.world.repoId)
+		if err != nil || len(status.Unfinished) != 0 {
+			t.Errorf("%s: the island's imports are %+v, %v", taken, status, err)
+		}
+	}
+}
+
 // A mount its record names holds its commits though this start has not opened it, so its pushes wait for it. Without a
 // record nothing holds them.
 func TestEvsQueueOfALeftDeviceWaitsForAMountNotOpened(t *testing.T) {
@@ -522,6 +640,27 @@ func TestEvsQueueOfALeftDeviceKeepsABranchWhoseRefCameToKeepFiles(t *testing.T) 
 	}
 }
 
+// What a failed command left of a pack while another wrote one goes once that one ends, however it ends: the fetch of a
+// store left may write for days, and each try beside it takes room on a full disk.
+func TestEvsHalfWrittenPackGoesAfterTheWriterBesideIt(t *testing.T) {
+	mount := newEvsTestReceiver(t, newEvsTestPublisher(t)).mount
+	partial := filepath.Join(mount.BareDir, "objects", "pack", "tmp_pack_cut")
+	if err := mount.writePack(func() error {
+		if err := mount.writePack(func() error {
+			return errors.Join(os.WriteFile(partial, []byte("part"), 0o600), ErrEvsGitFailed)
+		}); !errors.Is(err, ErrEvsGitFailed) {
+			t.Fatalf("the command that failed: %v", err)
+		}
+		_, err := os.Stat(partial)
+		return err
+	}); err != nil {
+		t.Fatalf("the pack went while another was being written: %v", err)
+	}
+	if _, err := os.Stat(partial); !os.IsNotExist(err) {
+		t.Errorf("the pack left half written: %v", err)
+	}
+}
+
 // What git had written of a pack as a stop cut it off goes at the mount's next start, and no whole pack does.
 func TestEvsMountStartRemovesHalfWrittenPacks(t *testing.T) {
 	mount := newEvsTestReceiver(t, newEvsTestPublisher(t)).mount
@@ -548,6 +687,39 @@ func TestEvsMountStartRemovesHalfWrittenPacks(t *testing.T) {
 	}
 }
 
+// What git writes into a mount is on the disk once it answers, its objects and its refs, in a mount that an older build made
+// too: what the queue says of a push waiting for the holder holds after a power failure.
+func TestEvsMountHasGitSyncWhatItWrites(t *testing.T) {
+	mount := newEvsTestReceiver(t, newEvsTestPublisher(t)).mount
+	flushes := func(input string, args ...string) (string, int) {
+		trace := filepath.Join(t.TempDir(), "trace.json")
+		out, err := mount.git.RunWith(t.Context(), &EvsGitRunArgs{Dir: mount.BareDir, Input: strings.NewReader(input), Env: []string{"GIT_TRACE2_EVENT=" + trace}, Args: args})
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines, err := os.ReadFile(trace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(out)), strings.Count(string(lines), `"category":"fsync","name":"hardware-flush"`)
+	}
+	for _, build := range []string{"this", "an older"} {
+		if build == "an older" {
+			for _, key := range []string{"core.fsync", "core.fsyncMethod"} {
+				evsTestGit(t, mount.BareDir, "config", "--unset", key)
+			}
+			if err := mount.sync.Start(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		oid, objects := flushes("written by a mount of "+build+" build", "hash-object", "-w", "--stdin")
+		_, refs := flushes("", "update-ref", evsLocalDaemonRefPrefix+"/synced", oid)
+		if objects == 0 || refs == 0 {
+			t.Errorf("in a mount of %s build git synced %d objects and %d refs", build, objects, refs)
+		}
+	}
+}
+
 // The system git, whose first command subcommand runs script in its place.
 func evsTestGitFailingOnce(t *testing.T, subcommand string, script string) *EvsGitRunner {
 	t.Helper()
@@ -565,4 +737,54 @@ func evsTestGitFailingOnce(t *testing.T, subcommand string, script string) *EvsG
 		t.Fatal(err)
 	}
 	return runner
+}
+
+// A git push stays, for the island's branch of its name went another way. A second store takes the device and leaves it too,
+// with nothing made for it: the island the device goes to now holds no such branch, so the push goes onto it whole. It was
+// asked for nowhere again, and the branch stayed in the list of what is left over.
+func TestEvsQueueOfALeftDeviceBringsAPushThatStayedOntoTheNextIsland(t *testing.T) {
+	first, _ := newEvsTestImporter(t)
+	left := newEvsTestLeftPush(t, map[string]string{"edit.txt": "waiting"}, first)
+	client := left.writer.test.client
+	// what the device's git mounts carry the branches to
+	goesTo := func(own *evsTestPublisher) *evsTestIslandMounts {
+		island := &evsTestIslandMounts{EvsMounts: left.receiver.mounts}
+		if own != nil {
+			island.to = own.writer.repo
+		}
+		client.stateLock.Lock()
+		defer client.stateLock.Unlock()
+		client.localTier = island
+		return island
+	}
+	refuses := goesTo(nil)
+	left.leave(t)
+	for range 2 {
+		if taken, stays, err := left.take(t); err != nil || !taken || stays != 1 {
+			t.Fatalf("taken %t, %v, and %d pushes stay", taken, err, stays)
+		}
+	}
+	if refuses.asked != 1 {
+		t.Errorf("the island was asked for the branch %d times", refuses.asked)
+	}
+
+	next, _ := newEvsTestImporter(t)
+	next.writer.server.know("edit.txt")
+	takes := goesTo(next)
+	for range 2 {
+		// again after a stop
+		if err := left.queue.noteLeft([32]byte{5}, func(Id) (string, evsQueueLeftFate) { return "", evsQueueLeftStays }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state := &SidecarStorageState{Mode: string(StorageModeIsland)}
+	if client.fillQueueStatus(state); state.Queued != 1 || state.Left != 0 {
+		t.Errorf("once the second store left %d pushes are on their way and %d stay", state.Queued, state.Left)
+	}
+	if taken, stays, err := left.take(t); err != nil || !taken || stays != 0 || takes.asked != 1 {
+		t.Fatalf("on the next island, asked %d times: taken %t, %v, and %d pushes stay", takes.asked, taken, err, stays)
+	}
+	if _, exported := next.export("main"); len(exported.Refs) != 1 || exported.Refs[0].Tip != left.tip {
+		t.Errorf("the branch stands on the next island at %+v, want %v", exported.Refs, left.tip)
+	}
 }

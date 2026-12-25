@@ -2,6 +2,8 @@
 
 package sidecar
 
+// Which of a mailbox's devices trains its filter on a decision.
+
 import (
 	"errors"
 	"testing"
@@ -70,5 +72,60 @@ func TestMailBlockTrainsOnOneDevice(t *testing.T) {
 	}
 	if record := book.decisions[key]; !record.Trained || record.Claim != (Id{}) || record.ClaimUntil != 0 {
 		t.Fatalf("the trained decision keeps its claim: %+v", record)
+	}
+}
+
+// A message of the card erased between her choice and its training teaches nothing and holds nothing up: the card's
+// others train, and the decision ends trained, so no device claims it again.
+func TestMailBlockTrainsPastAnErasedMessage(t *testing.T) {
+	world, _, _ := newTestMailUnsubscribeWorld(t, testMailUnsubscribeDefault())
+	ctx, client := t.Context(), world.client
+	batch, err := client.GetBlockBatch(ctx)
+	if err != nil || len(batch.Cards) != 1 {
+		t.Fatalf("batch %+v, %v", batch, err)
+	}
+	key := batch.Cards[0].Key
+	if err := client.DecideBlock(ctx, key, "keep"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.FinishBlockBatch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	book, err := client.blockBook(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := client.clock.Now()
+	standing, err := ParseMailMessageRef(book.decisions[key].Refs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	// named first, so a training that ended at it would reach none of the others
+	decided := *book.decisions[key]
+	want := uint32(len(decided.Refs))
+	decided.Refs = append([]string{MailMessageRef{Month: standing.Month, Id: NewId()}.String()}, decided.Refs...)
+	if err := book.save(ctx, []*mailBlockDecision{&decided}, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.trainBlock(ctx, book, book.decisions[key], now); err != nil {
+		t.Fatalf("an erased message held up the training: %v", err)
+	}
+	mailbox, err := client.mailboxId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, parts, err := client.bound()
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, _, err := NewMailSpamScorer(parts.store(mailbox), DefaultMailSpamSettings()).read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ham := model.MessageCounts(); ham != want {
+		t.Fatalf("trained %d of the %d messages that stand", ham, want)
+	}
+	if record := book.decisions[key]; !record.Trained || record.Claim != (Id{}) || record.ClaimUntil != 0 {
+		t.Fatalf("the decision is claimed again for ever: %+v", record)
 	}
 }
