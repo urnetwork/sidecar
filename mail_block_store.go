@@ -32,13 +32,16 @@ func (self mailBlockSender) path() string {
 	return mailShardedPath(mailBlockFamily, mailBinaryName(sum[:]))
 }
 
+// The key that seals what Block Wizard publishes to the mailbox's receivers.
+func mailBlockKeyPath() string { return mailShardedPath(mailVaultFamily, "block-key") }
+
 // An existing key stands across devices. On a membership change, replace
 // only the generation that the withdrawing receiver could have read.
 func (self *MailVault) blockKey(ctx context.Context, withdrawn []byte) ([]byte, error) {
 	if err := self.consented(); err != nil {
 		return nil, err
 	}
-	path := mailShardedPath(mailVaultFamily, "block-key")
+	path := mailBlockKeyPath()
 	store := mailStoreHolderOf(self.store)
 	for attempt := 0; ; attempt++ {
 		data, version, err := store.readAtHolder(ctx, path, self.settings.EntryMaxByteCount)
