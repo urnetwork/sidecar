@@ -53,6 +53,8 @@ type FakeGkmAuthFixture struct {
 	AuditReaders map[sidecar.Id][]sidecar.Id
 	// The Genesis's config repo, whose row Repo adds where the rows hold none. Zero: no config repo.
 	ConfigRepoId sidecar.Id
+	// The stores given over to the log's own (sidecar.ConfigState.HostedStoreMerges).
+	HostedStoreMerges []sidecar.ConfigHostedMerge
 }
 
 // A copy that shares nothing the test may change later.
@@ -69,6 +71,7 @@ func (self *FakeGkmAuthFixture) clone() *FakeGkmAuthFixture {
 		return cloned
 	}
 	cloned.ConfigRepoId = self.ConfigRepoId
+	cloned.HostedStoreMerges = slices.Clone(self.HostedStoreMerges)
 	if self.Rows != nil {
 		cloned.Rows = proto.Clone(self.Rows).(*bridge.ProjectionRows)
 	}
@@ -194,6 +197,11 @@ type FakeGkmAuthView struct {
 // A_0 of its log.
 func (self *FakeGkmAuthView) GenesisSha256() []byte {
 	return self.log.GenesisSha256()
+}
+
+// The stores given over to it.
+func (self *FakeGkmAuthView) HostedStoreMerges() []sidecar.ConfigHostedMerge {
+	return slices.Clone(self.fixture.HostedStoreMerges)
 }
 
 func (self *FakeGkmAuthView) Pin() *bridge.AuthPin {
