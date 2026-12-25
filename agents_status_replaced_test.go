@@ -19,11 +19,13 @@ type testAgentsReplacedRepo struct {
 	listings int
 }
 
+// Counts the listing.
 func (self *testAgentsReplacedRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
 	self.listings += 1
 	return self.AgentsRepoAccess.History(ctx, args)
 }
 
+// Replaces the listed version before each of the first reads, which then finds it collected.
 func (self *testAgentsReplacedRepo) ReadHead(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error) {
 	if 0 < self.replaces {
 		self.replaces -= 1

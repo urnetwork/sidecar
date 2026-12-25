@@ -152,6 +152,9 @@ type DaemonTlsPublishStatus struct {
 	GuestLink string `json:"guest_link,omitempty"`
 	// The target answered the probe.
 	Serving bool `json:"serving"`
+	// tls.status's: how many visitors' sessions were served without the post-quantum key exchange, their software
+	// lacking it, since the publish began (§13.7). A count alone, with nothing of a visitor.
+	OlderTlsSessionCount uint64 `json:"older_tls_session_count,omitempty"`
 }
 
 // tls.publish's reply: the publish, or the approval it waits on, and what became of the routes and invites it named.
@@ -240,6 +243,7 @@ func newDaemonTlsPublishStatus(result *TlsPublishResult) *DaemonTlsPublishStatus
 		ClientCertificateFile: result.ClientCertificateFile,
 		GuestLink:             result.GuestLink,
 		Serving:               result.Serving,
+		OlderTlsSessionCount:  result.OlderTlsSessionCount,
 	}
 	if !result.Expires.IsZero() {
 		status.ExpiresMs = result.Expires.UnixMilli()

@@ -31,6 +31,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/docopt/docopt-go"
@@ -654,7 +655,47 @@ func (self *urCli) callDaemon(ctx context.Context, method string, params any, co
 		return err
 	}
 	defer client.Close()
-	return client.Call(callCtx, method, params, confirmed, result)
+	return self.callWaiting(ctx, callCtx, client, method, params, confirmed, result)
+}
+
+// Runs one call on client under callCtx's deadline, moved out by each wait for the network's log that the daemon tells of
+// (sidecar.DaemonLogWait), which the person reads on stderr: what is left of CallTimeout is the call's own work's. Ends
+// with ctx.
+func (self *urCli) callWaiting(ctx context.Context, callCtx context.Context, client *sidecar.DaemonClient, method string, params any,
+	confirmed bool, result any) error {
+	waitingCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	left := self.settings.CallTimeout
+	if deadline, ok := callCtx.Deadline(); ok {
+		left = time.Until(deadline)
+	}
+	var expired atomic.Bool
+	timer := time.AfterFunc(left, func() {
+		expired.Store(true)
+		cancel()
+	})
+	defer timer.Stop()
+	started := time.Now()
+	err := client.CallNotified(waitingCtx, method, params, confirmed, result, func(notified string, params json.RawMessage) {
+		wait := &sidecar.DaemonLogWait{}
+		if notified != sidecar.DaemonLogWaitMethod || json.Unmarshal(params, wait) != nil || wait.TimeoutMs <= 0 {
+			return
+		}
+		timeout := min(time.Duration(wait.TimeoutMs)*time.Millisecond, self.settings.CallTimeout)
+		if timer.Stop() {
+			left += timeout
+			timer.Reset(left - time.Since(started))
+		}
+		line := fmt.Sprintf("ur: waiting up to %d s for this device to read the network's log", int(timeout.Round(time.Second)/time.Second))
+		if wait.Reason != "" {
+			line += ": " + sidecar.HarnessSanitizeLine(wait.Reason)
+		}
+		fmt.Fprintln(self.stderr, line)
+	})
+	if errors.Is(err, context.Canceled) && expired.Load() && ctx.Err() == nil {
+		return context.DeadlineExceeded
+	}
+	return err
 }
 
 // err, a callDaemon's, with what the person does next where the daemon had not answered within CallTimeout: it finishes a
@@ -681,17 +722,28 @@ func (self *urCli) awaitDaemon(ctx context.Context, method string, params any, c
 	return client.Call(ctx, method, params, confirmed, result)
 }
 
-// Prints to stdout, for the person.
+// Prints to stdout, for the person, as printed writes it.
+func (self *urCli) printf(format string, args ...any) {
+	fmt.Fprintf(self.printed(), format, args...)
+}
+
+// Stdout for what a person reads, each write a whole text.
 //
 // At a terminal the text takes no control of its own (urTerminalText), since a name, a path, a line or a reason in it is
 // often another member's, an agent's or a server's; a pipe or a file gets it as it is. A view that draws with sequences
 // of its own writes to stdout itself.
-func (self *urCli) printf(format string, args ...any) {
-	if self.stdoutIsTerminal != nil && self.stdoutIsTerminal() {
-		io.WriteString(self.stdout, urTerminalText(fmt.Sprintf(format, args...)))
-		return
-	}
-	fmt.Fprintf(self.stdout, format, args...)
+func (self *urCli) printed() io.Writer {
+	return &urPrinted{out: self.stdout, piped: self.stdoutIsTerminal == nil || !self.stdoutIsTerminal()}
+}
+
+// See urCli.printed.
+type urPrinted struct {
+	out   io.Writer
+	piped bool
+}
+
+func (self *urPrinted) Write(p []byte) (int, error) {
+	return writeUrTerminal(self.out, p, self.piped)
 }
 
 // Decodes exactly one JSON value into value, refusing a field it does not know.

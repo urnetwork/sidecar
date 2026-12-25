@@ -1208,6 +1208,7 @@ type testConfigPinnedHeads struct {
 	withheldCount int
 }
 
+// Withholds a head that is not readable yet until the key client holds the key at the pin, and counts that.
 func (self *testConfigPinnedHeads) ReadConfigHead(ctx context.Context, configVersion uint64, configHeadSha256 []byte) (*ConfigHead, error) {
 	if self.readable < configVersion && self.gkm.newest() < self.pin {
 		self.withheldCount += 1

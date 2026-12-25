@@ -134,6 +134,7 @@ type testInferKeptAcknowledgments struct {
 	kept map[string]uint32
 }
 
+// The versions last read.
 func (self *testInferKeptAcknowledgments) CoveringKept(ctx context.Context) (*InferAcknowledgmentSet, error) {
 	return &InferAcknowledgmentSet{Scope: self.scope, Versions: self.kept}, nil
 }

@@ -256,7 +256,7 @@ func runUrInstall(ctx context.Context, cli *urCli, options docopt.Opts, prepare 
 	}
 	question := fmt.Sprintf("update the local install metadata for %s, including config seal %s?", harness, plan.Seal.ConfigSha256)
 	if diff := plan.Diff(); diff != "" {
-		fmt.Fprint(cli.stdout, diff)
+		cli.printf("%s", diff)
 		question = fmt.Sprintf("write these changes to %s's files and record its config seal?", harness)
 	}
 	// Show the readers in the same preview, including scripted installs (D-FL-4, QD-1919).

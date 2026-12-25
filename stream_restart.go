@@ -10,6 +10,11 @@
 //     finish must not end what its sender still reads. The ids tell the two apart. Each side's rise for as long as the
 //     peers exist, across restarts too (stream_ids_store.go), and an open goes in its id's order, so a stream of this
 //     dispatcher's time is one at or past the first id it opened to the peer, or took from it.
+//   - One such answer is on its way for a stream at a time. A sender that wrote through the restart sends its whole window
+//     again, hundreds of frames, and an answer to each would push every other peer's answers out of the reply queue. A
+//     question comes once, though, and often on a session connect is still establishing the other way, so an answer the
+//     queue had no room for or connect refused is tried again every CallSendRetryInterval, for PeerSilenceTimeout at most.
+//     A sender it has not reached by then has heard nothing here, and its own keepalive ends the stream.
 //   - Whoever only reads sends nothing that would be answered, so the peer is asked, once a session with it moves in a
 //     way a restart moves it: connect reports that it lost its session with this client (rpc_peer_session.go), or a
 //     Hello proves one of the pair's sessions at another epoch than before (stream_session.go). The question is a
@@ -24,12 +29,21 @@
 package sidecar
 
 import (
+	"time"
+
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/connect"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
+
+// The answer for one stream this dispatcher never held, on its way to connect.
+type streamNeverHeldAnswer struct {
+	reply subprotocolReply
+	// when its retries end, zero while it is in the reply queue
+	retryEnd time.Time
+}
 
 // Whether this dispatcher held streamId with peerId at some time, or has not opened it yet.
 func (self *Subprotocol) streamEverHeld(peerId connect.Id, streamId uint64) bool {
@@ -47,8 +61,9 @@ func (self *Subprotocol) streamEverHeld(peerId connect.Id, streamId uint64) bool
 	return first != 0 && first <= streamId
 }
 
-// Tells the sender of a frame of a stream that is not in the table that this dispatcher never held it, if so. Inline:
-// the answer goes through the reply queue, behind the reject of an open the frame may have followed.
+// Tells the sender of a frame of a stream that is not in the table that this dispatcher never held it, if so, once
+// however many of its frames come before connect takes the answer, and for PeerQueueMessageCount of a peer's streams at a
+// time. Inline: the answer goes through the reply queue, behind the reject of an open the frame may have followed.
 func (self *Subprotocol) answerStreamNeverHeld(sourceId connect.Id, transferKey connect.TransferKey, envelope *protocol.Envelope) {
 	switch protocol.MessageType(envelope.Type) {
 	case protocol.MessageType_STREAM_ACCEPT, protocol.MessageType_STREAM_DATA, protocol.MessageType_STREAM_WINDOW, protocol.MessageType_STREAM_CLOSE:
@@ -67,14 +82,135 @@ func (self *Subprotocol) answerStreamNeverHeld(sourceId connect.Id, transferKey 
 		// two integers always encode
 		panic(err)
 	}
-	self.offerReply(subprotocolReply{
+	streamId := envelope.StreamId
+	reply := subprotocolReply{
 		destinationId: sourceId,
 		transferKey:   transferKey,
 		messageType:   protocol.MessageType_STREAM_RESET,
-		streamId:      envelope.StreamId,
+		streamId:      streamId,
 		body:          body,
 		streamFrame:   true,
-	})
+		tried: func(err error) {
+			self.triedStreamNeverHeld(sourceId, streamId, err)
+		},
+	}
+	added := func() bool {
+		streams := &self.streams
+		streams.stateLock.Lock()
+		defer streams.stateLock.Unlock()
+		answers := streams.neverHeld[sourceId]
+		if answers[streamId] != nil {
+			return false
+		}
+		if self.settings.PeerQueueMessageCount <= len(answers) {
+			self.stats.replyDroppedCount.Add(1)
+			return false
+		}
+		if answers == nil {
+			answers = map[uint64]*streamNeverHeldAnswer{}
+			if streams.neverHeld == nil {
+				streams.neverHeld = map[connect.Id]map[uint64]*streamNeverHeldAnswer{}
+			}
+			streams.neverHeld[sourceId] = answers
+		}
+		answers[streamId] = &streamNeverHeldAnswer{reply: reply}
+		return true
+	}()
+	if added {
+		self.offerReply(reply)
+	}
+}
+
+// What became of one try of the answer for streamId of peerId: gone once connect took it, so a frame that still comes is
+// answered afresh, and else kept for the retry, which this starts if it does not run. Never waits.
+func (self *Subprotocol) triedStreamNeverHeld(peerId connect.Id, streamId uint64, err error) {
+	start := func() bool {
+		streams := &self.streams
+		streams.stateLock.Lock()
+		defer streams.stateLock.Unlock()
+		answer := streams.neverHeld[peerId][streamId]
+		if answer == nil {
+			return false
+		}
+		if err == nil {
+			streams.dropNeverHeldWithLock(peerId, streamId)
+			return false
+		}
+		if answer.retryEnd.IsZero() {
+			answer.retryEnd = self.clock.Now().Add(self.settings.PeerSilenceTimeout)
+		}
+		if streams.neverHeldRetrying {
+			return false
+		}
+		streams.neverHeldRetrying = true
+		return true
+	}()
+	if !start {
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.closed {
+		return
+	}
+	self.handlers.Add(1)
+	go self.runStreamNeverHeldRetry()
+}
+
+// Takes the answer for streamId of peerId off. Under the table's lock.
+func (self *subprotocolStreams) dropNeverHeldWithLock(peerId connect.Id, streamId uint64) {
+	delete(self.neverHeld[peerId], streamId)
+	if len(self.neverHeld[peerId]) == 0 {
+		delete(self.neverHeld, peerId)
+	}
+}
+
+// Tries the answers connect has not taken again, each CallSendRetryInterval with zero wait, until none is left. It is not
+// the stream sender, whose retry would hold up every other peer's windows, and which runs only once a stream does here.
+// No answer goes once the dispatcher has ended, a pause's timer taken as it ended included, and an ended dispatcher asks
+// the clock for nothing.
+func (self *Subprotocol) runStreamNeverHeldRetry() {
+	defer self.handlers.Done()
+	for self.ctx.Err() == nil {
+		select {
+		case <-self.clock.After(self.settings.CallSendRetryInterval):
+		case <-self.ctx.Done():
+		}
+		if self.ctx.Err() != nil {
+			return
+		}
+		replies, left := self.takeStreamNeverHeldRetries()
+		if !left {
+			return
+		}
+		for _, reply := range replies {
+			self.sendReply(reply)
+		}
+	}
+}
+
+// The answers to try again now, those past their time dropped. False once none is left, when the retry ends: the next
+// refusal starts it again.
+func (self *Subprotocol) takeStreamNeverHeldRetries() ([]subprotocolReply, bool) {
+	now := self.clock.Now()
+	streams := &self.streams
+	streams.stateLock.Lock()
+	defer streams.stateLock.Unlock()
+	replies := []subprotocolReply{}
+	for peerId, answers := range streams.neverHeld {
+		for streamId, answer := range answers {
+			switch {
+			case answer.retryEnd.IsZero():
+				// in the reply queue still
+			case !now.Before(answer.retryEnd):
+				streams.dropNeverHeldWithLock(peerId, streamId)
+			default:
+				replies = append(replies, answer.reply)
+			}
+		}
+	}
+	streams.neverHeldRetrying = 0 < len(replies)
+	return replies, streams.neverHeldRetrying
 }
 
 // Has the keepalive's next wake, which this brings on, ask peerId which of its streams with this side it still holds.

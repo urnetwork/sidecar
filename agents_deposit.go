@@ -230,7 +230,7 @@ func (self *AgentsClient) ingestRepos(ctx context.Context, place *agentsPlace, a
 		add(read.Card)
 	}
 	if args.Me && untagged {
-		views, left, err := self.cardsRead(ctx, place, false, readCard)
+		views, left, err := self.everyCardRead(ctx, place, false, readCard)
 		found := false
 		for _, view := range views {
 			if view.Card.Person() {

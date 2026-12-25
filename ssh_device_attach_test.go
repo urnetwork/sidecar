@@ -425,6 +425,7 @@ type testToldLog struct {
 	told func(line string)
 }
 
+// Hands the line over.
 func (self *testToldLog) Infof(format string, args ...any) { self.told(fmt.Sprintf(format, args...)) }
 
 // The run's own agent makes a configuration at its start, which can arrive while its first command looks for the way to

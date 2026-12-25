@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js
 
 // The retirement of ended agents' cards that a Sidecar runs by itself (agents_retire.go, DESIGN-COMPUTE §20.5): what is
 // retired and what is not, a card that fails beside others, an agent that runs again meanwhile, and a wrong clock.
@@ -151,6 +151,50 @@ func TestRevokedAgentsRetireByThemselves(t *testing.T) {
 	world.awaitCardWrites(written, 2)
 	if names := world.standingNames(laptop); !slices.Equal(names, []string{"standing"}) {
 		t.Fatalf("the revoked agents' device left %q", names)
+	}
+}
+
+// Every ended agent's card is retired, past what a list shows: the revoked ones by their own device, the idle ones by
+// another device of the member.
+func TestEndedAgentsRetirePastAListsLength(t *testing.T) {
+	world := newTestAgentCardsWorld(t)
+	laptop, phone := world.client(world.laptop), world.client(world.phone)
+	world.registerAll(laptop, "a-revoked", "b-revoked", "c-idle", "d-idle")
+	for _, name := range []string{"a-revoked", "b-revoked"} {
+		world.revoked[world.agentIds[world.laptop][name]] = true
+	}
+	world.settings.CardListMaxCount = 1
+	if retired, err := laptop.RetireRevoked(world.ctx); err != nil || !slices.Equal(retired, []AgentName{"a-revoked", "b-revoked"}) {
+		t.Errorf("the revoked agents retired: %q, %v", retired, err)
+	}
+	world.clock.Set(world.now().Add(world.settings.RetireAfterIdle))
+	if retired, err := phone.RetireIdle(world.ctx); err != nil || !slices.Equal(retired, []AgentName{"c-idle", "d-idle"}) {
+		t.Errorf("the idle agents retired: %q, %v", retired, err)
+	}
+}
+
+// A card its store does not give may be an ended agent's: the others retire at that check, and it ends in an error, which
+// has it go again after RetireRetryWait and not a day later.
+func TestRetirementBesideACardNotRead(t *testing.T) {
+	for _, check := range []struct {
+		what   string
+		retire func(client *AgentsClient, ctx context.Context) ([]AgentName, error)
+	}{{what: "revoked", retire: (*AgentsClient).RetireRevoked}, {what: "idle", retire: (*AgentsClient).RetireIdle}} {
+		world := newTestAgentCardsWorld(t)
+		laptop := world.client(world.laptop)
+		world.registerAll(laptop, "a-away", "b-gone")
+		for _, agentId := range world.agentIds[world.laptop] {
+			world.revoked[agentId] = check.what == "revoked"
+		}
+		world.clock.Set(world.now().Add(world.settings.RetireAfterIdle))
+		away := refuseTestAgentCard(laptop, "a-away")
+		if retired, err := check.retire(laptop, world.ctx); err == nil || !slices.Equal(retired, []AgentName{"b-gone"}) {
+			t.Errorf("the %s agents beside a card not given: %q, %v", check.what, retired, err)
+		}
+		away.Store(false)
+		if retired, err := check.retire(laptop, world.ctx); err != nil || !slices.Equal(retired, []AgentName{"a-away"}) {
+			t.Errorf("the %s agents once it is given: %q, %v", check.what, retired, err)
+		}
 	}
 }
 

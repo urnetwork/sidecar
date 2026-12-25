@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -156,6 +157,46 @@ func TestHarnessReviewNamesAnothersFilePastTheContext(t *testing.T) {
 	input.Result.Files[2].Content = strings.Repeat("7", 64*1024)
 	if _, err := input.request(model, settings); !errors.Is(err, ErrHarnessReviewUnavailable) {
 		t.Errorf("the delivering turns' own file was left out: %v", err)
+	}
+}
+
+// A new file's diff is as long as the file, so the diff of one that is left out goes with it. The checks' output and the
+// other files' diffs still reach the reviewer, who can fail a delivery for the evidence it misses.
+func TestHarnessReviewLeavesOutAnothersDiffWithItsFile(t *testing.T) {
+	model, settings := testHarnessReviewModel("example", "qwen", InferCatalogKindTee), DefaultHarnessSettings()
+	model.Entry.ContextWindow = model.Entry.MaxOutput + 2048
+	base := newHarnessReviewBase(1024 * 1024)
+	input := harnessReviewInput{}
+	input.Task.Request = "Prepare the report"
+	input.Result.Files = []harnessReviewFile{{Name: "a.txt", Content: "the totals\n", others: true},
+		{Name: "b.csv", Content: strings.Repeat("7\n", 32*1024), others: true}, {Name: "report.txt", Content: "the report\n"}}
+	for _, file := range input.Result.Files {
+		base.files[file.Name] = &harnessReviewBefore{}
+	}
+	diff, omitted := base.diff(input.Result.Files)
+	if len(omitted) != 0 {
+		t.Fatalf("no diff of %q", omitted)
+	}
+	input.Evidence.Diff = diff
+	input.Evidence.Checks = []harnessReviewEvidence{{Command: "make test", Output: "all 12 passed"}}
+	request, err := input.request(model, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := harnessReviewInput{}
+	if err := json.Unmarshal([]byte(request.Messages[1].Text()), &seen); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen.Evidence.Checks) != 1 || seen.Evidence.Checks[0].Output != "all 12 passed" {
+		t.Errorf("the reviewer reads the checks %+v", seen.Evidence.Checks)
+	}
+	for _, part := range []string{"+++ b/a.txt\n@@ -0,0 +1 @@\n+the totals\n", "+++ b/report.txt\n@@ -0,0 +1 @@\n+the report\n"} {
+		if !strings.Contains(seen.Evidence.Diff, part) {
+			t.Errorf("the diff %q lacks %q", seen.Evidence.Diff, part)
+		}
+	}
+	if strings.Contains(seen.Evidence.Diff, "b.csv") || !strings.HasPrefix(seen.Evidence.Cut, "Omitted for context length: b.csv") || input.Evidence.Diff != diff {
+		t.Errorf("the reviewer reads the diff %q and the cut %q", seen.Evidence.Diff, seen.Evidence.Cut)
 	}
 }
 
