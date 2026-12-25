@@ -462,13 +462,13 @@ func (self *EvsClient) resumeFileErasures(ctx context.Context) (time.Time, bool,
 // Judges a held record again: see the file header's held and erased rows. One whose content a later erasure took goes, and
 // one whose own ERASE committed, which only an older build held, is carried on.
 func (self *EvsRepo) resumeHeldFileErase(ctx context.Context, record *evsFileEraseRecord) error {
-	erases := false
+	erases, locked := false, false
 	if record.route == EvsFileEraseKeys {
 		_, refId, err := self.fileEraseRef(ctx, record.refName, record.path)
 		if err != nil && !evsFileEraseHeld(err) {
 			return err
 		}
-		erases = err == nil && refId == record.refId
+		erases, locked = err == nil && refId == record.refId, errors.Is(err, errEvsDropLocked)
 		if err == nil {
 			committed, err := self.fileEraseCommitted(ctx, record.erasureId())
 			if err != nil {
@@ -485,14 +485,14 @@ func (self *EvsRepo) resumeHeldFileErase(ctx context.Context, record *evsFileEra
 	if err != nil || !taken {
 		return err
 	}
+	if locked {
+		// a lock ends, as it may have by now, and nobody else takes the erasure off the search index's set
+		return nil
+	}
 	if erases {
 		if err := self.fileEraseUnlist(ctx, record.target(), record.erasureId()); err != nil {
 			return err
 		}
-	} else if repo, err := self.repoRow(); record.route == EvsFileEraseKeys && err == nil &&
-		repo.GetLock() == protocol.RepoVersioningLock_REPO_VERSIONING_LOCK_LOCKED {
-		// a lock ends, and nobody else takes the erasure off the search index's set
-		return nil
 	}
 	self.fileEraseForget(record)
 	return nil
@@ -601,6 +601,12 @@ func (self *EvsRepo) resumeFileErase(ctx context.Context, record *evsFileEraseRe
 			return
 		case committed.erase != nil && refId == record.refId:
 			self.resumeFileEraseKeys(ctx, record, committed)
+			return
+		}
+		if refused {
+			// held by that answer, though a lock may have ended since: a record that went on from here would go with its
+			// erasure still in the search index's set
+			hold()
 			return
 		}
 	}

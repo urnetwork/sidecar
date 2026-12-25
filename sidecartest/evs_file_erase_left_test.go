@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -727,5 +728,67 @@ func TestEvsFileEraseOfALockedRepoLeavesTheIndexOnceTheLockEndsEndToEnd(t *testi
 	// the later one may stay listed until the next CUT, complete
 	if count := w.indexErasureCount(); 1 < count {
 		t.Fatalf("%d erasures wait in the search index", count)
+	}
+}
+
+// The lock ends while the device looks at its erasure, which a later one took the content of. The refusal it looked by
+// holds the record all the same, whether it was held already or not, and the next look takes the erasure off the search
+// index's erasure set before the record goes.
+func TestEvsFileEraseKeepsItsRecordWhereALockEndsAsItLooksEndToEnd(t *testing.T) {
+	path := "team/secret.txt"
+	readers := []string{"w", "v", "m", "r", "d"}
+	for _, held := range []bool{true, false} {
+		world := newFileEraseWorld(t)
+		w, v := world.format2Device("w"), world.format2Device("v")
+		if _, err := w.write(path, []byte("secret")); err != nil {
+			t.Fatal(err)
+		}
+		world.setIntercept(func(device *epochDevice, request *http.Request) error {
+			if device == w && fileEraseIsErase(request) {
+				return errors.New("the ERASE was not sent")
+			}
+			return nil
+		})
+		if _, err := w.eraseFile(path); !errors.Is(err, sidecar.ErrEvsFileEraseUnfinished) {
+			t.Fatalf("held %t: an erasure whose ERASE fails: %v", held, err)
+		}
+		world.setIntercept(nil)
+		if _, err := v.write(path, []byte("newer")); err != nil {
+			t.Fatal(err)
+		}
+		world.clock.Advance(sidecar.DefaultEvsSettings().FileEraseRetryInterval)
+		if held {
+			if _, err := w.client.ResumeFileErasures(world.ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if erased, err := world.format2Device("w").eraseFile(path); err != nil || erased.State != sidecar.SidecarErasureDone {
+			t.Fatalf("held %t: the later erasure: %+v, %v", held, erased, err)
+		}
+
+		world.lock = protocol.RepoVersioningLock_REPO_VERSIONING_LOCK_LOCKED
+		world.advance(readers, 0, nil)
+		endLock := sync.OnceFunc(func() {
+			world.lock = protocol.RepoVersioningLock_REPO_VERSIONING_LOCK_UNLOCKED
+			world.advance(readers, 0, nil)
+		})
+		world.setIntercept(func(device *epochDevice, _ *http.Request) error {
+			if device == w {
+				endLock()
+			}
+			return nil
+		})
+		_, err := w.client.ResumeFileErasures(world.ctx)
+		world.setIntercept(nil)
+		if err != nil || world.lock != protocol.RepoVersioningLock_REPO_VERSIONING_LOCK_UNLOCKED || w.fileEraseRecordCount() != 1 {
+			t.Fatalf("held %t: as the lock ends: %v, %s, %d records", held, err, world.lock, w.fileEraseRecordCount())
+		}
+		if _, err := w.client.ResumeFileErasures(world.ctx); err != nil || w.fileEraseRecordCount() != 0 {
+			t.Fatalf("held %t: the next look: %v, %d records", held, err, w.fileEraseRecordCount())
+		}
+		// the later one may stay listed until the next CUT, complete
+		if count := w.indexErasureCount(); 1 < count {
+			t.Fatalf("held %t: %d erasures wait in the search index", held, count)
+		}
 	}
 }
