@@ -706,6 +706,96 @@ func TestDaemonRebuildsABridgeWhoseFollowerWasReplaced(t *testing.T) {
 	}
 }
 
+// The network's follower replaced as TestDaemonRebuildsABridgeWhoseFollowerWasReplaced has it, the device over the next
+// bridge refused with refusal: what the tun waits for while it is owed again.
+func (self *testUrFollowWorld) refuseTheReturningTun(refusal error) *testTunInterface {
+	self.t.Helper()
+	network := self.networks[0]
+	running := self.host(network, nil)
+	self.saveBlock(network, 80)
+	self.awaitEnforcing(self.awaitFollowBuilt(network))
+	if _, err := self.bridges.tunUp(network.NetworkId(), running, nil); err != nil {
+		self.t.Fatal(err)
+	}
+	args := urConfigFollowerArgs(running, func(follower *sidecar.SidecarConfigFollower) { self.bridges.follow(running, follower) }, sidecar.NewNoopLogger())
+	running.ConfigFollower().Close()
+	start, err := args.PrepareStoreJoin()
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	if _, err := self.bridges.bridgeNetwork(network.NetworkId(), running); !errors.Is(err, errUrBridgeUnwired) {
+		self.t.Fatalf("a bridge without a follower: %v", err)
+	}
+	next := newTestTunInterface()
+	self.system.answer(next, refusal)
+	if err := start(); err != nil {
+		self.t.Fatal(err)
+	}
+	self.awaitFollowBuilt(network)
+	if self.bridges.tunStatus() != nil || !self.bridges.holdsTun() {
+		self.t.Fatalf("a tun whose device was refused is %+v, and owed: %t", self.bridges.tunStatus(), self.bridges.holdsTun())
+	}
+	return next
+}
+
+// A computer under ur tun whose device or resolver is away for the moment its bridge is built again comes back onto the
+// network by itself once it answers: nobody was told that it left.
+func TestDaemonTriesAgainATunThatDidNotComeBack(t *testing.T) {
+	world := newTestUrFollowWorldFollowing(t, 1)
+	world.bridges.settings.SyncRetryInterval = 10 * time.Millisecond
+	next := world.refuseTheReturningTun(errors.New("a device that is busy"))
+	world.system.answer(next, nil)
+	waitTunEvents(t, next.events, "the tun over the new bridge", func() bool {
+		// the event is a start's, which holds this lock until its tun is held
+		world.bridges.operationLock.Lock()
+		defer world.bridges.operationLock.Unlock()
+		return world.bridges.tunStatus() != nil
+	})
+	if status := world.bridges.tunStatus(); status.NetworkId != world.networks[0].NetworkId() {
+		t.Fatalf("the tun over the new bridge is %+v", status)
+	}
+	if !world.bridges.tunDown() || world.bridges.holdsTun() {
+		t.Fatal("ur tun down leaves a tun that came back owed")
+	}
+}
+
+// ur tun down while the tun waits to come back is the person's word: nothing brings it up after, and the wait ends.
+func TestDaemonBringsNoTunBackAfterTunDown(t *testing.T) {
+	world := newTestUrFollowWorldFollowing(t, 1)
+	world.bridges.settings.SyncRetryInterval = 10 * time.Millisecond
+	next := world.refuseTheReturningTun(errors.New("a device that is busy"))
+	if !world.bridges.tunDown() {
+		t.Error("ur tun down says that no tun was up, of one that was to come back")
+	}
+	world.system.answer(next, nil)
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		world.bridges.followers.Wait()
+	}()
+	select {
+	case <-ended:
+	case <-time.After(urTestTimeout):
+		t.Fatal("the daemon still tries a tun the person took down")
+	}
+	if world.bridges.tunStatus() != nil || world.bridges.holdsTun() {
+		t.Fatalf("a tun the person took down is %+v", world.bridges.tunStatus())
+	}
+}
+
+// An app's bridge that took the network's block over while the daemon's was built again keeps it: the tun yields, and is
+// not tried until the person asks for it (§17.11's yield).
+func TestDaemonLeavesAReturningTunToTheAppsBridge(t *testing.T) {
+	networkId := sidecar.NewId()
+	system := newTestTunSystem()
+	system.holder = "tun7"
+	bridges, _ := newTestUrBridgeDaemon(t, system, networkId, true)
+	bridges.owedTun = &networkId
+	if err := bridges.returnOwedTun(networkId, nil); err != nil || bridges.holdsTun() || bridges.tunStatus() != nil {
+		t.Fatalf("beside an app's bridge: %v, still owed %t, the tun %+v", err, bridges.holdsTun(), bridges.tunStatus())
+	}
+}
+
 // A network whose follower refused its log, an invite's anchor naming another genesis than api serves, has no bridge:
 // ur status and ur tun say why, naming the refusal rather than an unwired daemon, and ur tun opens nothing; the other
 // network's tun comes up over its own follower (CORE-M6-01).

@@ -207,12 +207,19 @@ func newTestTunSystem() *testTunSystem {
 
 func (self *testTunSystem) Open(name string, mtu int) (urTunInterface, error) {
 	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
 	self.opened = append(self.opened, name)
-	self.stateLock.Unlock()
 	if self.openErr != nil {
 		return nil, self.openErr
 	}
 	return self.iface, nil
+}
+
+// What the platform answers the opens from now on: iface, or err for a device it refuses.
+func (self *testTunSystem) answer(iface *testTunInterface, err error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.iface, self.openErr = iface, err
 }
 
 func (self *testTunSystem) RoutedElsewhere(name string, prefix netip.Prefix) (string, error) {
