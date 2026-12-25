@@ -51,6 +51,9 @@ func (self *Ingest) idleTick(run *ingestRun) {
 	defer run.runLock.Unlock()
 	defer self.saveRunWithLock(run)
 	if run.state.Covered {
+		if run.answerDue {
+			self.sealAnswerWithLock(ctx, run)
+		}
 		return
 	}
 	now := self.clock.Now().UnixMilli()
@@ -104,9 +107,10 @@ func (self *Ingest) coverWithLock(ctx context.Context, run *ingestRun, redactor 
 }
 
 // Opens a covered run again, for what its harness does after an idle end: it is live to every reader of its state, as
-// its tools and its telemetry, until its next coverage. The run's lock is held.
+// its tools and its telemetry, until its next coverage, which counts every answer. The run's lock is held.
 func (self *Ingest) reopenWithLock(run *ingestRun) {
 	run.state.Covered, run.state.EndedMillis = false, 0
+	run.answerDue = false
 	run.dirty = true
 }
 

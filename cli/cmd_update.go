@@ -315,6 +315,9 @@ type urUpdater struct {
 	host     *urUpdateHost
 	// the client its requests share, made at the first (cmd_update_check.go)
 	client *http.Client
+	// the state's last and next check on a daemon's schedule (cmd_update_daily.go)
+	checkedAt   urUpdateScheduleTime
+	nextCheckAt urUpdateScheduleTime
 }
 
 // An updater on this ur's settings and host.

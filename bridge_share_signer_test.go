@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -201,6 +202,59 @@ func TestRenewalIsDueOnlyWhenItsRowSays(t *testing.T) {
 	}
 }
 
+// A key store that panics as it reads the key named so.
+type testBridgeSharePanickingStore struct {
+	BridgeShareKeyStore
+	panicsAt string
+}
+
+func (self *testBridgeSharePanickingStore) ReadShareKey(ctx context.Context, name string) ([]byte, error) {
+	if name == self.panicsAt {
+		panic("a share key that did not expect it")
+	}
+	return self.BridgeShareKeyStore.ReadShareKey(ctx, name)
+}
+
+// A share whose renewal panics is one that did not land: the shares after it are renewed in the same pass, and it is
+// renewed too once its renewal runs, so one share never ends another.
+func TestAShareWhoseRenewalPanicsLeavesTheOthersRenewed(t *testing.T) {
+	holder := newTestBridgeShareHolder(t)
+	ctx := t.Context()
+	keyStore, err := NewBridgeShareKeyLocalStore(holder.keys.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &testBridgeSharePanickingStore{BridgeShareKeyStore: keyStore}
+	keyring, err := NewBridgeShareKeyring(&BridgeShareKeyringArgs{Store: store, Clock: holder.world.clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := keyring.Create(ctx, testConfigId("holder share beside")); err != nil {
+		t.Fatal(err)
+	}
+	shareIds, err := keyring.Shares(ctx)
+	if err != nil || len(shareIds) != 2 {
+		t.Fatalf("the shares held: %v, %v", shareIds, err)
+	}
+	renewer, err := NewBridgeShareSignerRenewer(&BridgeShareSignerRenewerArgs{
+		Keyring: keyring, Config: testBridgeFileConfig{net: holder.world.net}, Heads: holder.world.heads,
+		HeadWriter: func() BridgeHeadWriter { return testBridgeShareHolderWriter{holder: holder} },
+		Generation: func(ctx context.Context) (uint64, error) { return 7, nil },
+		Clock:      holder.world.clock, Log: NewNoopLogger(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.panicsAt = bridgeShareKeyName(shareIds[0])
+	if renewed, err := renewer.RenewAll(ctx); !errors.Is(err, ErrBridgeShareSignerRenew) || !slices.Equal(renewed, shareIds[1:]) {
+		t.Fatalf("with the first share's renewal panicking the pass renewed %v of %v: %v", renewed, shareIds, err)
+	}
+	store.panicsAt = ""
+	if renewed, err := renewer.RenewAll(ctx); err != nil || !slices.Equal(renewed, shareIds[:1]) {
+		t.Fatalf("the next pass renewed %v of %v: %v", renewed, shareIds, err)
+	}
+}
+
 // FS-38's stale holder (§17.9's renew row; §10.6's write gate): a holder that read generation 7 and certified it writes
 // after the network rotated to 8 for a removal. evs refuses the head sealed at 7, the signer it carried is dropped,
 // and the holder starts over at 8 with a new seed, so the removed sidecar, which holds 7's key, reads no seed of a new
@@ -252,6 +306,7 @@ type testRenewClock struct {
 	fire  chan time.Time
 }
 
+// Tells of the wait, which the test ends.
 func (self *testRenewClock) After(timeout time.Duration) <-chan time.Time {
 	self.waits <- timeout
 	return self.fire

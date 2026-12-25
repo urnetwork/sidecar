@@ -183,7 +183,7 @@ The `tls` component (§5; files `tls_*.go`) accepts streams for its `tls/` regis
 
 | Concern | Rule |
 |---|---|
-| Versions | TLS 1.2 and 1.3; X25519MLKEM768 first, and toward a visitor whose software lacks it, the older groups (owner decision 821's answer 4): that visitor's own traffic could be recorded and read later, and the front counts such sessions for the Publish screen |
+| Versions | TLS 1.2 and 1.3; X25519MLKEM768 first, and toward a visitor whose software lacks it, the older groups (owner decision 821's answer 4): that visitor's own traffic could be recorded and read later, and the front counts such sessions, which `ur bridge public-tls --status` and the Publish screen show |
 | Slow visitors | Handshake within 10 s; first HTTP request within 30 s; one visitor /64 or /32 holds at most 1/8 of the endpoint's concurrency |
 | Dispatch (D-TLS-13) | By the signed registration's `AppMode` (§9.5), never by ALPN's absence. `http` (default): `h2`, `http/1.1` or no ALPN reach the HTTP front; any other id fails the handshake with `no_application_protocol` (RFC 7301 §3.2). `raw`: a decrypted TCP forward for the declared ids or none, registered only under `public`, where the local service authenticates, or `link`, where the front requires a client certificate whose SPKI SHA-256 equals the publish grant's `link_spki_sha256` (§8.4), over TLS 1.3 so the edge never sees it. `acme-tls/1` reaches only the TLS-ALPN-01 responder. Whatever the ALPN, no application byte reaches the local service before its audience check (§22.8 FS-34) |
 | 421 | Host and `:authority` must equal the SNI (RFC 9113 §9.1.1), since browsers coalesce a network's hosts on one wildcard and address set |

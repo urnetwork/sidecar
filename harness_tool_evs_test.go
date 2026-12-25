@@ -140,10 +140,12 @@ func (self *harnessTestEvsRepo) WritePaths(ctx context.Context, args *EvsWritePa
 	return result, nil
 }
 
+// The same as a read of the head: nothing waits in a queue here.
 func (self *harnessTestEvsRepo) ReadQueued(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error) {
 	return self.ReadHead(ctx, args, out)
 }
 
+// The write as one path's.
 func (self *harnessTestEvsRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsWriteResult, error) {
 	write := &EvsPathWrite{Path: args.Path, Remove: args.Remove, IfBaseVersion: args.IfBaseVersion}
 	if content, ok := args.Content.(BlobSource); ok {
@@ -329,6 +331,7 @@ func (self *harnessTestNetwork) SecretMatcher() (func(text []byte) bool, error) 
 	}, nil
 }
 
+// Whether a result, or what it was encoded from, holds the secret.
 func (self *harnessTestNetwork) ResultMatcher() (func(data []byte, encoded ...[]byte) bool, error) {
 	matches, err := self.SecretMatcher()
 	if err != nil {
@@ -339,6 +342,7 @@ func (self *harnessTestNetwork) ResultMatcher() (func(data []byte, encoded ...[]
 	}, nil
 }
 
+// Finds the test's one credential in a text.
 func (self *harnessTestNetwork) CredentialMatcher() (func(text []byte) bool, error) {
 	credential := self.credential
 	return func(text []byte) bool {
@@ -346,6 +350,7 @@ func (self *harnessTestNetwork) CredentialMatcher() (func(text []byte) bool, err
 	}, nil
 }
 
+// Scans as the product does, with a redactor made for the call.
 func (self *harnessTestNetwork) ScanSharedWrite(text []byte) ([]RedactMatch, error) {
 	redactor, err := NewRedactor(rand.Reader)
 	if err != nil {

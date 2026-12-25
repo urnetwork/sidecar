@@ -446,6 +446,19 @@ func templateCargoLints(manifest string) bool {
 	return isPackage
 }
 
+// A first install over what an earlier one of the same template left: another member's, or one whose program was removed.
+// Nothing here says who reviewed that file, so it is named and stays.
+func templateStanding(file, template, name string) error {
+	return templateRefusal(ErrProgramInvalid, "%s is already in the repository, from an earlier install of %s. Update the program that wrote it, or delete the folder .ur/%s, then install again.",
+		templateDeliveryLine(file, 200), name, template)
+}
+
+// Two names that a checkout on many computers holds as one file.
+func templateAlias(one, other string) error {
+	return templateRefusal(ErrProgramInvalid, "%s and %s are one file on a computer that doesn't tell capitals from small letters. Rename the first, then install again.",
+		templateDeliveryLine(one, 200), templateDeliveryLine(other, 200))
+}
+
 // Plans a release install from the member's read-only snapshot. A missing runner still allows a preview.
 func (self *ProgramStanding) PreviewTemplate(ctx context.Context, request *ProgramTemplateRequest) (*ProgramTemplatePreview, error) {
 	// an app that was closed while its request waited takes it up again on the way to the templates
@@ -718,7 +731,7 @@ func (self *ProgramStanding) detectTemplate(request *ProgramTemplateRequest, pro
 						change.Path = ".ur/" + template.Id + "/proposals/" + file.Path
 						if proposed, exists := snapshot.Files[change.Path]; exists {
 							if !known {
-								return nil, fmt.Errorf("%w: proposal already exists", ErrProgramInvalid)
+								return nil, templateStanding(change.Path, template.Id, program.Name)
 							}
 							// the proposal the installed version left, or what its person made of it
 							change.Before = proposed
@@ -749,18 +762,21 @@ func (self *ProgramStanding) detectTemplate(request *ProgramTemplateRequest, pro
 	for name := range snapshot.Files {
 		key := strings.ToLower(name)
 		if paths[key] != "" {
-			return nil, ErrProgramInvalid
+			return nil, templateAlias(min(name, paths[key]), max(name, paths[key]))
 		}
 		paths[key] = name
 	}
 	for _, file := range preview.Files {
 		if existing := paths[strings.ToLower(file.Path)]; existing != "" && existing != file.Path {
-			return nil, ErrProgramInvalid
+			return nil, templateAlias(existing, file.Path)
 		}
 	}
 	if existing := paths[strings.ToLower(preview.Baseline)]; existing != "" {
-		if existing != preview.Baseline || previous == nil {
-			return nil, ErrProgramInvalid
+		if existing != preview.Baseline {
+			return nil, templateAlias(existing, preview.Baseline)
+		}
+		if previous == nil {
+			return nil, templateStanding(existing, template.Id, program.Name)
 		}
 		before := snapshot.Files[existing]
 		if len(before) > self.program.TemplateMaxByteCount {

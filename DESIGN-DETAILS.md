@@ -3544,7 +3544,7 @@ Each entry is in the area plans' format with one line added, `Change:`, which sa
 ##### SDK-M8-02: The remote backend: NewSidecarRemote over §5.8's control mode
 - Change: changed (open)
 - Needs: adds BRIDGE-M8-06
-- Build: As planned, and it relays forwarding's setup and witness to the daemon over `bridge.forwarding.setup` and `bridge.forwarding.witness` for a paired desktop app, carrying `bridge.ForwardingKeys` out and `bridge.ForwardingHandOff` back, never a key. On Community it also carries the pages of D-SDK-35 from the daemon's store to its component, and each standing back, over `bridge.forwarding.community`.
+- Build: As planned, and it relays forwarding's setup and witness to the daemon over `bridge.forwarding.setup` and `bridge.forwarding.witness` for a paired desktop app, carrying `bridge.ForwardingKeys` out and `bridge.ForwardingHandOff` back, never a key. On Community it also carries the pages of D-SDK-35 from the daemon's store to its component, and each standing back, over `bridge.forwarding.community`, and waits in `bridge.forwarding.changes` for the moment the component may lack something again.
 
 ##### SDK-M8-04: SidecarMail: aliases, coverage, the receiver and burners
 - Change: changed (open)
@@ -6929,7 +6929,7 @@ stopped   went on: until then a writer may re-create it at a pin below the set a
 
 #### 8.2.11 The bare repository's upkeep
 
-`EvsMounts.Add` sets, beside what it sets today: `transfer.hideRefs refs/ur`, `gc.auto 0`, `receive.autogc false`, `transfer.fsckObjects false`, `receive.denyNonFastForwards false`, `receive.denyDeletes false`, `core.logAllRefUpdates false`, `core.fsync objects,reference`, `core.fsyncMethod` `batch` on macOS and Windows and `fsync` elsewhere; a start sets the last two in a mount that lacks them. Force and delete are evs's to judge, by §11.8's table. The daemon runs `git gc --quiet --prune=2.weeks.ago` itself, holding M exclusively, at most once per `GcMinInterval`, when `git count-objects -v` shows over 2,000 loose objects or 50 packs. What must outlive a prune is reachable: evs's tips through `refs/ur/evs/`, queued commits through their local refs, conflict branches, an import's source through `refs/ur/import/`. What is not, the objects of a push that was refused or of a replay that stopped, is younger than two weeks or is fetched again. At a start, with no git child alive, the daemon deletes every `*.lock` under the bare repository's `refs/` and its `packed-refs.lock`; while running, a lock older than `GitCommandTimeout` plus a minute is deleted before a retry.
+`EvsMounts.Add` sets, beside what it sets today: `transfer.hideRefs refs/ur`, `gc.auto 0`, `receive.autogc false`, `transfer.fsckObjects false`, `receive.denyNonFastForwards false`, `receive.denyDeletes false`, `core.logAllRefUpdates false`, `core.fsync objects,reference`, `core.fsyncMethod` `batch` on macOS and Windows and `fsync` elsewhere; a start sets the last two in a mount that lacks them. Force and delete are evs's to judge, by §11.8's table. The daemon runs `git gc --quiet --prune=2.weeks.ago` itself, holding M exclusively, at most once per `GcMinInterval`, when `git count-objects -v` shows over 2,000 loose objects or 50 packs. What must outlive a prune is reachable: evs's tips through `refs/ur/evs/`, queued commits through their local refs, conflict branches, an import's source through `refs/ur/import/`. What is not, the objects of a push that was refused or of a replay that stopped, is younger than two weeks or is fetched again. At a start, with no git child alive, the daemon deletes every `*.lock` under the bare repository's `refs/` and its `packed-refs.lock`, `HEAD.lock` and `config.lock`, and `EvsMounts.Add` does first where the repo is not mounted yet, for a stop during an earlier Add leaves no mount to start; while running, a lock older than `GitCommandTimeout` plus a minute is deleted before a retry.
 
 ### 8.3 Invariants and why they hold
 
@@ -10705,6 +10705,8 @@ BridgeComponent's states, per client generation
   closed        the generation's context ended: its NAT, provider and flows are gone; the sink stays
 a compile       idle -> wanted (for CompileDelay) -> running -> idle, or wanted again if something arrived
                 meanwhile; an error -> idle, retried at CompileRetryInterval, doubling
+                a state or an anchor the sink's store did not keep, as on a full disk, is an error too; one the sink
+                refused waits for the next state
 ```
 
 Three rules make that order safe against everything that runs beside it.
@@ -10729,7 +10731,7 @@ Attach(env)                                     -- CORE-M1-08, per client genera
                reach the NAT
 ```
 
-Step 3 needs one rule of `ConfigClient`, which this section states and TEAM-M2-10's code is checked against: an entry is in the client's store before any entry callback runs. As landed it is the other way round (`publish` calls back, and its caller keeps the log after), which 12.7 names as a change. With it the catch-up reads only local stores and takes milliseconds. An app's VPN component has no resident judge, so its catch-up is step 1 alone: every denial its posture applied is in the posture's store, and what the posture could not check waits for a compile, as section 4 has it (QD-621).
+Step 3 needs one rule of `ConfigClient`, which this section states and TEAM-M2-10's code is checked against: an entry is in the client's store before any entry callback runs. As landed it is the other way round (`publish` calls back, and its caller keeps the log after), which 12.7 names as a change. With it the catch-up reads only local stores and takes milliseconds. It waits for no follow, so it may run while one applies a page: the tip it reads through and compiles at is the newest state the client kept (`ConfigClient.KeptState`), never one the log has reached inside that page, since the posture keeps its pin and a client that restarts there comes back below it, with no provider until a follow reaches the holder. A state between a refused recovery's activation and its reversal (DESIGN 7.9) is kept nowhere, so no bridge is compiled at it and its entries reach the posture with the reversal's. A rule whose key comes after its entry (12.2.3) is judged again in the kept state too, at the pin it had, and the component compiles then: the network may add no entry for days, and no bridge would route the rule until one. An app's VPN component has no resident judge, so its catch-up is step 1 alone: every denial its posture applied is in the posture's store, and what the posture could not check waits for a compile, as section 4 has it (QD-621).
 
 A new client generation keeps the sink: the old generation's NAT ends with its context, which ends its flows and unbinds its closer, and the new NAT is bound when its hook is set. While both exist a close reaches both.
 
@@ -12898,7 +12900,7 @@ a backfill
 - *When.* At once on the push of a run's first entry and of the coverage entry that ends it, else CardInterval after the log's last build, a run that begins or ends while a build runs being pushed as that build ends; CardInterval after a start for each log this device writes its own stream of, its vault, a team's record and directory and the network's other ledgers, looked for once its config state can be read, which a start is ahead of; and at `SidecarRecord.FlushIndex`, for a host that waits for its pushes before it ends. One that ends without it, as the daemon does, leaves the rest to its next start's look, as it leaves its queued record entries. What failed or is blocked is tried again after CardInterval. A store therefore sees index pushes at the run card's cadence and no other time.
 - *How much.* One build folds at most `BuildRunCount` runs, 64. Its pin stops below the first push past them, as it does below a blocked card, and the next build goes on at once, so a log indexed for the first time is indexed in steps that each stand. A build lists what moved without a body and copies one run's text at a time; a session body held apart (DESIGN-COMPUTE §24.5) is read for its run's fold and dropped. A body its writer still holds back at a cap leaves its words out until the run's next entry.
 - *Not pushed.* Outside the format2 gate; with the index off; for a log this device may not both read and write; and for a vault while the person's redactions, or one this device cannot read, keep its search on the device (§16.10), judged again after the build's own read of the vault, which may bring a redaction made on another device: the index would hold words that no search may show. The first build after that ends covers what it left out.
-- *Again units.* The eraser's own re-entry (15.2.4) stands. Another device's again unit is not built: a run whose card an erasure listed, and whose eraser could not enter it, is folded again with its next entry, and until then its card is missing from wide searches, never wrong.
+- *Again units (built 2026-12-24).* The eraser's own re-entry (15.2.4) stands. Beside it W_R holds the again unit, and keeps nothing for it either: the entries an ERASE took are its reader's, and the set names the documents. `RecordIndexSettings.AgainAge` (10 min, as BackfillAge) after its reader read a new ERASE of the log, and once after a start, it enters each card and turn of its own runs that the set lists and nobody entered since, from the newest CUT's AgainAge on (`record_index_again.go`). A run whose erasure has no CUT yet, or a younger one, is looked at again after CardInterval. Only W_R does it: a card whose eraser could not enter it and whose writer is gone for good stays missing from wide searches until a rebuild, never wrong.
 
 **Search beside such an index.** A stream counts as indexed through the higher of its writer's row and a horizon for it; what the shared index holds of another stream says nothing of it. A device that holds the log whole searches the documents the stream gained past that version as its local layer, a run that moved giving its card and turns again, and confirms a hit from its own copy at the hit's own stream version. A search of the one log keeps to the scan of the held copy, which is never behind the index.
 
@@ -14600,7 +14602,7 @@ POST /tls/cert-revoke           existing; a custom_issued row moves to custom_re
 
 **`POST /tls/cert-order`, the custom branch.** Taken when the CSR's one name is under no URnetwork root. In one transaction: the CSR is a P-256 request, self-signed, with exactly one dNSName and no other name; that name is an `active` custom host c of the caller's network; the caller holds an active approved publish grant on a `tls/` name of owner(c); the attestation verifies for the CSR's key and `TlsIdentifierSetHash({c})`; the domain has an account row. Then, for the caller's sidecar and c: an open row with this key is returned as it is (idempotent); an open row with another key is moved `custom_queued` to `failed` (`custom_reason` `superseded`) if it is `custom_queued`, and refused 409 `in_flight` if it is `custom_ordering`; the newest row of this sidecar and host that is `custom_issued`, `custom_revoking` or `revoked` and has no successor gets the new row as its successor, which is what 17.2.8 calls the new row's predecessor. The new row is `custom_queued`. `Replaces` in the body is ignored on this branch: the server names the predecessor. Refusals: 400 `csr`, 403 `grant`, 404 `host`, 409 `no_account`, 409 `in_flight`.
 
-**`GET /tls/certs`.** `Certs` gains the network's custom rows in any state. For a caller that is an ordering desktop of a domain it also returns the accounts and the work list, and with `?work=1` it returns those two alone, which is what the orderer's loop asks for, so that a poll carries no chains:
+**`GET /tls/certs`.** `Certs` gains the network's custom rows in any state. For a caller that is an ordering desktop of a domain it also returns the accounts and the work list, and for an admin's desktop that may make a domain's account (17.2.13) that account alone, and with `?work=1` it returns those two alone, which is what the orderer's loop asks for, so that a poll carries no chains:
 
 ```go
 type TlsCertsResult struct {
@@ -14704,7 +14706,8 @@ rate_limited    sets a hold to now + retry_after_ms clamped to [HoldDefault, Hol
 not_exempt      the CA refused the newOrder for its `replaces`, so order_url is NULL: no_replaces is set, exempt
                 cleared, the row goes to custom_queued, the lock is freed
 release         the lock is freed. A custom_ordering row with an order_url stays as it is, and one without
-                goes to custom_queued. A custom_revoking row stays as it is
+                goes to custom_queued. A custom_revoking row stays as it is. Under a rollover claim, which names
+                no row, it frees the lock of a key change that ended short of its end (17.2.13)
 failed          the reason (csr, attestation, ca_refused, foreign) is kept. A row with no order_url goes to
                 failed and its certificate spend is deleted. A row with one goes to custom_revoking, whose
                 pass settles the order (17.2.12), and its spend stays. The lock is freed
@@ -15122,14 +15125,23 @@ Step 4 is why a row with an order recorded never simply fails. A holder that sta
    the block set's is shared with the devices that receive the admin's mail
 2  acme.NewAccount(key, termsOfServiceAgreed): the command shows the CA's terms and needs the admin's --agree-tos
 3  write the key file again with the account URI; wait for the commit
-4  POST /tls/custom-account {create}. 409 exists: another admin won; deactivate this account (RFC 8555 §7.3.6)
-   and delete the file
+4  POST /tls/custom-account {create}. 409 exists: read the domain's account from GET /tls/certs, which lists it
+   for each desktop that may make it. It is this one (its account_uri): an answer was
+   lost, or the admin's other desktop made it from the same key file, and it is the answer. It is another:
+   another admin won; deactivate this account (RFC 8555 §7.3.6). Not listed or not read: nothing is
+   deactivated, since the row may name this account
 5  share the repo, by EvsShare, with the ordering desktops' users. The command prints the CAA record to
    publish: <domain>. CAA 0 issue "letsencrypt.org; accounturi=<uri>" and, since no custom certificate is a
    wildcard, CAA 0 issuewild ";"
 a crash after 2: the next run finds a file with no URI and asks acme.NewAccount(key, onlyReturnExisting),
 which returns the account the key already made
 ```
+
+A key file that stands in the repo already is gone on from while the CA takes one of its keys, since it may hold the only keys of the domain's account. Step 1 writes a new one only where the repo was read and holds none, or the CA refused both keys of the one it holds. A repo that does not read, its store's holder away say, a CA that does not answer and a file of a format this build does not know end the run with nothing written. Where the repo holds none of use, the desktop's local copy (17.2.3) is gone on from in the same way and put in the repo first.
+
+A new row is at key_seq 1, whatever the file it was made from says, and the file is numbered after it. An orderer that reads a file of the row's account whose key is the one the row names, or whose next is, takes that key at the row's key_seq, so a run that ended between the row and the number leaves the domain ordering. The next key counts only as far as the row records it.
+
+Two of an admin's desktops that create the account at once write one path, and the one that lost may write last. A desktop of the repo's owner whose local copy passes against the row while the repo's file names another account puts its copy back, once the CA answers for its key and refuses both of the file's.
 
 **When a key change is due.** For the key file's repo R, on an ordering desktop's own verified projection: R's `holders_shrunk_at` is above the file's `shrunk_at` (a holder was removed, or a share ended, since the key was made), or R's owner is no longer a member of the network. A desktop that sees it due and may not make it sends `rollover_due`.
 
@@ -15154,11 +15166,15 @@ resume, by any admin's ordering desktop that reads a `next` in the file or in th
         the change was made. Go on at R6
     the file is at s + 1 and the row at s with that key's thumbprint as next: R6 was done. Go on at R7
     neither key is the account's: raise tls_account_lost. Nothing on our side recovers it (17.5)
+    K_s is refused and this desktop cannot read K': the change may be made. It asks again at the next poll while a
+        repo the row names does not read, and only once both read and hold no K' is the account lost
 ```
+
+Under the claim the desktop reads the row again, since the work list it began from may be older than another's `roll_begin`. A change that ends on an error, the CA not answering or T not this user's say, sends `release`: no order goes under a held rollover lock, and a change tried again each poll would otherwise hold it for good. Only a KeyChange the CA did not answer keeps the claim until its lease ends, since the CA may make it yet.
 
 The order is the point. K' is durable in a repo the remaining holders read (R3) before the CA is asked to require it (R5), so at every instant some holder can read whichever key the CA accepts. The row's `key_seq` moves last (R7), so a desktop that reads `s + 1` finds a file with `s + 1` in the repo the row names. Between R5 and R6 an orderer's key file still passes 17.2.3's check, at `s`, and 17.2.7's table sends its request again under `next`; between R6 and R7 the file passes at `s + 1`. Either way an order in flight resumes under the new key, since orders belong to the account (A12). Two rollers cannot both reach R5: the lock admits one, and `roll_begin` refuses a second `next`.
 
-A desktop that reads the row at a `key_seq` above its file's reads the file again from the row's `key_repo_id`. One that is no longer a holder deletes its local copy.
+A desktop that reads the row at a `key_seq` above its file's reads the file again from the row's `key_repo_id`. One that is no longer a holder deletes its local copy. No read or write of a key file waits for a store whose holder is away (section 11.11): the desktop orders with its local copy meanwhile, and a key change waits for the holder, with nothing left in the write queue.
 
 #### 17.2.14 Warnings
 

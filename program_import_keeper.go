@@ -15,7 +15,8 @@
 //	           deliver, is waited for again (program_import_pull_wait.go)
 //	linked     an import whose link to this device ended, as this device restarts, gets a new one, without which it
 //	           starts no turn
-//	ended      an import whose harness ended by itself is stopped, and its page says so, with Retry
+//	ended      an import whose harness ended by itself is stopped, and its page says so, with Retry; so is one whose
+//	           start was cut off, as this device went away while it restored
 //
 // While this device is off none of it happens: an enclave no turn can start in runs until this device is back or its
 // person stops it. The broker is never told whether an import is idle.
@@ -229,10 +230,11 @@ func (self *programImportObservation) keep(reference *ProgramImportReference, st
 	return errors.Join(err, link())
 }
 
-// Whether its harness ended in an enclave that still runs, the one failure the device itself stops an import for. One
-// that is only silent goes on, as every silent enclave does (§11.11), until its person stops it.
+// Whether its harness ended, or never began since its start was cut off, in an enclave that still runs: the failures the
+// device itself stops an import for. One that is only silent goes on, as every silent enclave does (§11.11), until its
+// person stops it.
 func (self *programImportState) harnessEnded() bool {
-	return self.binding.Phase == "failed" && self.failure == "run" && self.canStop
+	return self.binding.Phase == "failed" && (self.failure == "run" || self.failure == "cut") && self.canStop
 }
 
 // An installed import's state as this device's own controls see it, nil where another change of an import is under way.

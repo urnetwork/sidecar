@@ -21,7 +21,10 @@
 //
 // A resolver that fails, at the first asking or the once more, marks the watch degraded, "zone watch degraded" in
 // SidecarStatus, as the CT watch does, and that pass judges what the others agree on, a lone answer with no split to
-// see; all failing judge nothing. A sidecar with no published name, mail host or watched name watches nothing.
+// see; all failing judge nothing. A GET /dns/zone that does not answer marks it degraded too, and that pass holds the
+// resolvers to what this device asked for alone, which needs no zone, so a server that refuses the zone neither ends the
+// watch unseen nor hides a change at such a record. A sidecar with no published name, mail host or watched name watches
+// nothing.
 // Lookups go only through DoH (§2.8 ext-3), never a URnetwork proxy: the resolver is DnsWatchResolver, whose
 // connect-leg implementation is dns_watch_doh.go, and a host that stays up runs the watch (dns_watch_component.go).
 //
@@ -196,7 +199,7 @@ type dnsWatchStrictRequest struct {
 
 // What the watch says of itself, for SidecarStatus.
 type DnsWatchStatus struct {
-	// A resolver failed at the last pass: "zone watch degraded".
+	// A resolver failed at the last pass, or GET /dns/zone did not answer it: "zone watch degraded".
 	Degraded bool
 	// When the last pass ended. Zero before any.
 	PassTime time.Time
@@ -343,7 +346,9 @@ func (self *DnsWatch) updateFile(change func(file *dnsWatchFile)) error {
 }
 
 // Records that this device asked for name's qType RRset to hold values, each one record's presentation RDATA, or for
-// none: what DnsClient's writes call once the zone took them, so the watch alarms on no change this device made.
+// none, so that any other answer there alarms: what the mail components call for a selector of this device's alone
+// (dns_watch_mail.go). A record that any device of the network may change next, as a dns_set's, is held to GET
+// /dns/zone instead, since this device hears of no other's write.
 func (self *DnsWatch) Expect(name string, qType uint16, values []string) error {
 	name = CanonicalDnsRecordName(name)
 	canonical := []string{}
@@ -445,7 +450,7 @@ func (self *DnsWatch) Status() DnsWatchStatus {
 	return self.status
 }
 
-// Whether a resolver failed at the last pass: SidecarStatus's "zone watch degraded".
+// Whether the last pass was degraded (DnsWatchStatus): SidecarStatus's "zone watch degraded".
 func (self *DnsWatch) Degraded() bool {
 	return self.Status().Degraded
 }
@@ -515,8 +520,10 @@ const mailZoneWildcardTxt = "v=spf1 -all"
 // gathers stands in the first asking's place: a split again alarms; answers that agree are judged; none judge nothing,
 // since the split the first asking saw could not be told from a change in between.
 //
-// A ctx that has ended, before the pass or while it waited for the one running, runs none, alarms nothing and leaves
-// the status as it stood.
+// A zone that does not read degrades the pass, which then judges what this device asked for alone (items).
+//
+// A ctx that has ended, before the pass, while it waited for the one running or while the zone was read, runs none,
+// alarms nothing and leaves the status as it stood.
 func (self *DnsWatch) Pass(ctx context.Context) bool {
 	if ctx.Err() != nil {
 		return false
@@ -527,8 +534,7 @@ func (self *DnsWatch) Pass(ctx context.Context) bool {
 		return false
 	}
 	items, err := self.items(ctx)
-	if err != nil {
-		// no zone, so no expectation the pass could hold the resolvers to: the next pass tries again
+	if ctx.Err() != nil {
 		return false
 	}
 	resolverCount := self.resolver.ResolverCount()
@@ -541,7 +547,7 @@ func (self *DnsWatch) Pass(ctx context.Context) bool {
 		}
 		return true
 	}
-	degraded := false
+	degraded := err != nil
 	alarmed := false
 	// the mail hosts with no address in a family, and those the other family's lookup says something of, or nothing
 	silentHosts := []string{}
@@ -616,7 +622,8 @@ func (self *DnsWatch) alarm(alarm SidecarDnsAlarm) {
 
 // The names and types a pass asks about: each mail host's MX, addresses, CAA and TLSA (dns_watch_mail.go), A, AAAA
 // and CAA at each published host and at @, and each type the device expects at a name. Nothing when no host is
-// published, served for mail or watched.
+// published, served for mail or watched. A zone that does not read answers its error with the types the device expects
+// alone, the only ones whose judging needs no zone.
 func (self *DnsWatch) items(ctx context.Context) ([]*dnsWatchItem, error) {
 	file := func() *dnsWatchFile {
 		self.stateLock.Lock()
@@ -632,7 +639,11 @@ func (self *DnsWatch) items(ctx context.Context) ([]*dnsWatchItem, error) {
 	}
 	zone, err := self.zone(ctx)
 	if err != nil {
-		return nil, err
+		items := []*dnsWatchItem{}
+		for _, expected := range file.Expected[:min(len(file.Expected), self.settings.NameMaxCount)] {
+			items = append(items, &dnsWatchItem{name: expected.Name, qType: expected.Type, expected: expected})
+		}
+		return items, err
 	}
 	if zone.Root != "" {
 		self.noteRoot(zone.Root)

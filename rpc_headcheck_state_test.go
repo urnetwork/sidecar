@@ -513,6 +513,29 @@ func TestHeadCheckATipReadPastARefusalIsNotWithheld(t *testing.T) {
 	}
 }
 
+// Nor is a copy of such a tip that a peer relays an open claim: it is neither held, alarmed nor relayed on, one held
+// from before the device read it goes, and api is not asked for it again.
+func TestHeadCheckACopyOfATipReadPastARefusalIsNotHeld(t *testing.T) {
+	device := newTestHeadCheckWorld()
+	tip := testMainChain.pin(14)
+	message := device.message(testMainChain.pin(10))
+	message.Unverified = []*protocol.UnverifiedPin{{Pin: tip, Path: [][]byte{testHeadPeerB.Bytes()}}}
+	before, step := testReconcile(t, device, headCheckState{}, testHeadPeer, message, testHeadStart)
+	if len(before.unverified) != 1 || len(before.fetches) != 1 || len(step.unverified) != 1 {
+		t.Fatalf("a copy of a tip not read: %+v", before)
+	}
+	device.past = tip
+	if after, step := headCheckFetched(before, device.mine(testHeadStart.Add(time.Minute))); len(after.unverified) != 0 || len(after.fetches) != 0 || len(step.acts) != 0 {
+		t.Errorf("once api served it: %+v, %+v", after, step)
+	}
+	if fresh, step := testReconcile(t, device, headCheckState{}, testHeadPeer, message, testHeadStart); len(fresh.unverified) != 0 || len(step.unverified) != 0 || len(step.acts) != 0 {
+		t.Errorf("a copy that comes after: %+v, %+v", fresh, step)
+	}
+	if fresh, step := testReconcile(t, device, headCheckState{}, testHeadPeer, device.message(tip), testHeadStart); len(fresh.fetches) != 0 || len(step.acts) != 0 {
+		t.Errorf("a peer's own pin there: %+v, %+v", fresh, step)
+	}
+}
+
 func TestHeadCheckWithheldTipApiAnswersOtherwiseForksNamingTheProver(t *testing.T) {
 	device := newTestHeadCheckWorld()
 	peerPin := testForkChain(12).pin(14)

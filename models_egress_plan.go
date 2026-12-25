@@ -13,7 +13,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"sync"
+	"sync/atomic"
 )
 
 // A plan's signed origins and the provider the person picked for its traffic.
@@ -169,13 +171,15 @@ func (self *planModelTransport) RoundTrip(request *http.Request) (*http.Response
 			return nil, planRefusal(PlanCodeUnreachable, self.planId, err, "the plan's exit is not available")
 		}
 	}
-	window, err := self.open(ctx)
+	// the first use of an exit writes it to the login, a request of its own (http_request_trace.go)
+	openCtx := withoutClientTrace(ctx)
+	window, err := self.open(openCtx)
 	if err != nil {
 		closeRequest()
 		return nil, planRefusal(PlanCodeUnreachable, self.planId, err, "the plan's exit is not available")
 	}
 	host := request.URL.Hostname()
-	addrs, err := window.Resolve(ctx, host)
+	addrs, err := window.Resolve(openCtx, host)
 	if err != nil {
 		closeRequest()
 		window.Close()
@@ -189,16 +193,25 @@ func (self *planModelTransport) RoundTrip(request *http.Request) (*http.Response
 			if err != nil || version != self.version || !latest.AllowsUrl(request.URL.String()) || address != net.JoinHostPort(host, "443") {
 				return nil, planRefusal(PlanCodeOff, self.planId, err, "the plan changed while opening the exit")
 			}
-			return window.DialPinned(ctx, host, serviceEgressHttpsPort, addrs)
+			return window.DialPinned(withoutClientTrace(ctx), host, serviceEgressHttpsPort, addrs)
 		},
 	}
-	out := request.Clone(ctx)
+	var reached atomic.Bool
+	out := request.Clone(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		// from here a byte of the request may be on the wire
+		GotConn: func(httptrace.GotConnInfo) { reached.Store(true) },
+	}))
 	if definition.SignIn.Referrer != "" {
 		out.Header.Set("Referer", definition.SignIn.Referrer)
 	}
 	response, err := transport.RoundTrip(out)
 	if err != nil {
 		window.Close()
+		var refused *PlanRefusal
+		if !reached.Load() && !errors.As(err, &refused) {
+			// nothing was sent, so a renewal token it held is unspent (plan_renew.go)
+			return nil, planRefusal(PlanCodeUnreachable, self.planId, err, "no connection reached the company")
+		}
 		return nil, err
 	}
 	response.Body = &planEgressBody{ReadCloser: response.Body, window: window}

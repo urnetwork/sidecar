@@ -34,6 +34,7 @@ type testBridgeMoveWorld struct {
 	features AuthFeature
 }
 
+// That Team's world, with its policy's own dial rule standing for what a person exposes.
 func newTestBridgeMoveWorld(t *testing.T, admin bool) *testBridgeMoveWorld {
 	t.Helper()
 	world := newTestBridgeFileWorld(t, admin)
@@ -69,6 +70,7 @@ func newTestBridgeMoveWorld(t *testing.T, admin bool) *testBridgeMoveWorld {
 	return self
 }
 
+// Plans the save of a policy over head, as a role's save is planned.
 func (self *testBridgeMoveWorld) planSave(head *ConfigHead) func(source []byte) (*AclSavePlan, error) {
 	return (&testTeamRoleNet{t: self.t, net: self.net, members: self.members}).planSave(head)
 }
@@ -113,6 +115,7 @@ func (self *testBridgeMoveWorld) land(plan *AclSavePlan) {
 	self.install()
 }
 
+// The filer's view, which must read.
 func (self *testBridgeMoveWorld) view() *bridgeFileView {
 	self.t.Helper()
 	view, err := self.filer.view(context.Background())
@@ -238,6 +241,7 @@ func TestADeviceMovesItsOwnAddressWithItsFirstRole(t *testing.T) {
 	}
 }
 
+// The compiled policy of state, which must compile.
 func testBridgeMoveAcl(t *testing.T, state *ConfigState) *AclState {
 	t.Helper()
 	acl, err := state.Acl()
@@ -247,6 +251,7 @@ func testBridgeMoveAcl(t *testing.T, state *ConfigState) *AclState {
 	return acl
 }
 
+// The ledger rows that head folds.
 func testBridgeMoveRows(t *testing.T, head *ConfigHead) BridgeLedgerRows {
 	t.Helper()
 	rows, err := NewBridgeLedgerHeadRows(head, nil)
@@ -421,6 +426,7 @@ type testBridgeMoveConfig struct {
 	steps []func()
 }
 
+// Notes the wait and runs the next step in its place; closed past the last.
 func (self *testBridgeMoveConfig) WaitPast(ctx context.Context, n uint64) (*ConfigState, error) {
 	self.waits = append(self.waits, n)
 	if len(self.steps) == 0 {

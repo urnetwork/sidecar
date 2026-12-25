@@ -192,6 +192,7 @@ type mailRemoteErasingStore struct {
 	repo *mailIngestTestRepo
 }
 
+// The notes of R's repo.
 func (self *mailRemoteErasingStore) Erasures(ctx context.Context, afterVersion uint64) ([]*EvsErasure, error) {
 	return self.repo.Erasures(ctx, afterVersion)
 }
@@ -201,6 +202,7 @@ type mailRemoteErasingParts struct {
 	*mailClientTestParts
 }
 
+// R's mailbox with its notes, whichever repo is asked for.
 func (self *mailRemoteErasingParts) store(repoId Id) mailStore {
 	return &mailRemoteErasingStore{mailTestStore: self.world.ingest.store, repo: self.world.ingest.repo}
 }

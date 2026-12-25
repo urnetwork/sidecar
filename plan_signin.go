@@ -15,7 +15,8 @@
 //	           store's member)
 //	before     the plan on in the newest verified policy (ErrPlanOff otherwise), signing in its own way, on a network
 //	           that can keep its login, waited for while the device hears whether it can (ErrPlanSigninUnkept
-//	           otherwise); for Grok, the notice first (plan_signin_grok.go);
+//	           otherwise, ErrPlanSigninUnheard where no answer came); for Grok, the notice first
+//	           (plan_signin_grok.go);
 //	           then plan:<id> acknowledged at its current version (PlanDisclosureCheck); only then the network, by the
 //	           exit the person chose for the plan (§30.8), device unless they chose another
 //	discovery  the issuer's OIDC metadata at its origin, the plans line's issuer: its issuer on that origin, and every
@@ -91,6 +92,9 @@ var (
 	// The network is not in the rollout a login's record needs (EvsFormat2GateName). It is asked before the company is,
 	// since a login that cannot be kept would be granted and thrown away.
 	ErrPlanSigninUnkept = errors.New("plans: your network cannot keep a plan's login yet, so the company was not asked for one")
+	// This device has not heard whether the network is in it, as one that is offline or just started: ErrPlanSigninUnkept
+	// would say no for a network that may well keep the login.
+	ErrPlanSigninUnheard = errors.New("plans: this device has not heard yet whether your network can keep a plan's login: check its connection and try again")
 )
 
 // A sign-in as another account than the person's standing login of the plan (§30.5): the person confirms replacing it,

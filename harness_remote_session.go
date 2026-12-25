@@ -262,7 +262,8 @@ func (self *HarnessRemoteSession) callStream(ctx context.Context, cmd *HarnessRp
 	if err := self.refusal(ctx, self.codec.Mode()); err != nil {
 		ended := self.down()
 		self.fail(err)
-		if ended {
+		if ended || self.runLaunch {
+			// a launch is made again under its parent's taint only while it was not sent (launchRemote)
 			return nil, &harnessRemoteUnsent{err: ErrHarnessRpcRefused}
 		}
 		return nil, ErrHarnessRpcRefused
@@ -301,6 +302,10 @@ func (self *HarnessRemoteSession) callStream(ctx context.Context, cmd *HarnessRp
 		return nil, ErrHarnessRpcRefused
 	}
 	if watch != nil && response.Success {
+		if err := watch.begin(response); err != nil {
+			self.fail(err)
+			return nil, ErrHarnessRpcRefused
+		}
 		self.stream = watch
 		go self.receiveEvents(watch)
 	}

@@ -98,7 +98,7 @@ func (self *harnessRemoteControlView) joinedCall(ctx context.Context, p *Harness
 		if !harnessRemoteBody(p.Body, &struct{}{}) {
 			return nil, ErrHarnessRpcRefused
 		}
-		events, err := self.read()
+		events, _, err := self.read()
 		if err != nil {
 			return nil, err
 		}

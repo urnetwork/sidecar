@@ -106,14 +106,18 @@ type DaemonStorageState struct {
 	ImportExportMs  int64  `json:"import_export_ms,omitempty"`
 	ImportKept      int    `json:"import_kept,omitempty"`
 	ImportUnkept    int    `json:"import_unkept,omitempty"`
+	NotOpen         string `json:"not_open,omitempty"`
 	HolderReachable bool   `json:"holder_reachable,omitempty"`
-	MigrationBytes  int64  `json:"migration_bytes,omitempty"`
-	Migrations      int    `json:"migrations,omitempty"`
-	Migration       string `json:"migration,omitempty"`
-	Paired          int    `json:"paired,omitempty"`
-	PairingPending  bool   `json:"pairing_pending,omitempty"`
-	Restored        string `json:"restored,omitempty"`
-	RestoredMs      int64  `json:"restored_export_ms,omitempty"`
+	// storage.status's alone: the holder neither answered nor failed a dial since this device started, so that it does not
+	// read reachable says nothing of it yet
+	HolderUnasked  bool   `json:"holder_unasked,omitempty"`
+	MigrationBytes int64  `json:"migration_bytes,omitempty"`
+	Migrations     int    `json:"migrations,omitempty"`
+	Migration      string `json:"migration,omitempty"`
+	Paired         int    `json:"paired,omitempty"`
+	PairingPending bool   `json:"pairing_pending,omitempty"`
+	Restored       string `json:"restored,omitempty"`
+	RestoredMs     int64  `json:"restored_export_ms,omitempty"`
 }
 
 // A time in unix milliseconds, 0 for none.
@@ -166,6 +170,7 @@ func NewDaemonStorageState(state *SidecarStorageState) *DaemonStorageState {
 		ImportUnkept:    state.ImportUnkept,
 		MovingRepo:      state.MovingRepo,
 		MovingWait:      state.MovingWait,
+		NotOpen:         state.NotOpen,
 		HolderReachable: state.HolderReachable,
 		MigrationBytes:  state.MigrationBytes,
 		Migrations:      state.Migrations,
@@ -259,6 +264,15 @@ func daemonStorageRefusal(err error) *DaemonStorageReply {
 	return nil
 }
 
+// The state as storage.status answers it, with whether its holder was asked at all.
+func daemonStorageStatus(sidecar *Sidecar) *DaemonStorageState {
+	state := NewDaemonStorageState(sidecar.StorageStatus())
+	if state.HolderId != nil && !state.HolderThis && !state.HolderReachable && storageStatusHolderAsked != nil {
+		state.HolderUnasked = !storageStatusHolderAsked(sidecar, *state.HolderId)
+	}
+	return state
+}
+
 // The daemon's storage methods; the daemon's composition registers them with RegisterMethod.
 func DaemonStorageMethods(daemon *Daemon) []*DaemonMethod {
 	status := func(running *Sidecar) (any, error) {
@@ -273,7 +287,7 @@ func DaemonStorageMethods(daemon *Daemon) []*DaemonMethod {
 					return nil, err
 				}
 				return &DaemonStorageReply{
-					Storage: NewDaemonStorageState(call.Sidecar.StorageStatus()), OwnerDevice: call.Sidecar.StorageOwnerDevice(),
+					Storage: daemonStorageStatus(call.Sidecar), OwnerDevice: call.Sidecar.StorageOwnerDevice(),
 				}, nil
 			},
 		},

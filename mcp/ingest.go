@@ -296,6 +296,8 @@ type ingestRun struct {
 	// the timers of a live run: the idle coverage and the transcript tail
 	idleStop func() bool
 	tailStop func() bool
+	// the ended run's coverage does not count the person's newest answer yet (ingest_private.go)
+	answerDue bool
 	// whether the file needs writing
 	dirty bool
 	// The verified folder may be larger than the transcript checkpoint.
