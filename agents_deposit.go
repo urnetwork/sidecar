@@ -16,8 +16,9 @@
 //	          marked outside (EvsPathWrite.Outside), so no reader ever takes it as the member's person or an untainted
 //	          run of theirs; then one CONSUME a depositor of what settled. A message already at its path with its bytes
 //	          settles as landed; another's there gives the id up, alarmed id_reuse
-//	judge     a deposit is ingested only where (i) its depositor may deposit there at this device's state
-//	          (AgentsAuthority.DepositAllowed: the implicit document's rule in a personal network, a Team's rules, a tagged
+//	judge     a deposit is ingested only where (i) its depositor may deposit there at this device's state, the one that
+//	          reading the deposit reached and never an older one that the pass began at (followState;
+//	          AgentsAuthority.DepositAllowed: the implicit document's rule in a personal network, a Team's rules, a tagged
 //	          subject only where a rule names it, Q-HARN-9), else alarmed depositor_kind; (ii) it is one message whose
 //	          bytes read, never a support notice, so its path is inbox/<thread>/<id>.json, else alarmed path_rule: a
 //	          deposit is a message of a thread or nothing; (iii) its from is its depositor, an agent's sidecar_id the
@@ -376,6 +377,10 @@ func (self *AgentsClient) ingestDeposit(ctx context.Context, place *agentsPlace,
 	if deposit.SignerSidecarId != depositorId {
 		// a deposit ref takes only its depositor's own deposits
 		return refuse(SidecarRecordAlarmBadEntry)
+	}
+	// a refusal consumes the message for good, and what was read may be newer than the pass
+	if _, err := self.followState(place); err != nil {
+		return false, err
 	}
 	if !place.authority.DepositAllowed(repoId, depositorId, self.clock.Now()) {
 		return refuse(SidecarRecordAlarmDepositorKind)

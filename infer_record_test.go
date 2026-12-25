@@ -129,6 +129,46 @@ func TestInferModelCallDirectRoute(t *testing.T) {
 	}
 }
 
+// A call whose recorder knows no request id of its own, as the Harness's, is recorded under the one it sent the broker,
+// so its receipt can be matched with its charge or dispute; an id the caller names stays, and a local call or a plan's
+// claims no broker's.
+func TestInferModelCallNamesTheBrokersRequest(t *testing.T) {
+	requestId := NewId()
+	usage := &InferUsage{InputTokens: 10, OutputTokens: 5, ChargeNanoUsd: 3000, catalogVersion: 41, requestId: requestId}
+	remote := testInferRemoteEntry("engy", "glm-5.2", ComputeLabelNone, InferEffortHigh)
+	tee := testInferRemoteEntry("chutes", "qwen3.8-27b-tee", ComputeLabelAp, InferEffortHigh)
+	local := &InferCatalogEntry{Provider: "local", Model: "gemma-4-e4b", Kind: InferCatalogKindLocal, Label: ComputeLabelLocal}
+	for _, sample := range []struct {
+		name        string
+		entry       *InferCatalogEntry
+		attestation *protocol.AttestationResult
+		named       string
+		want        string
+	}{
+		{name: "direct", entry: remote, want: requestId.String()},
+		{name: "tee", entry: tee, attestation: testInferAttestation(), want: requestId.String()},
+		{name: "the caller's own", entry: remote, named: "front-response-1", want: "front-response-1"},
+		{name: "local", entry: local},
+	} {
+		effort := InferEffortHigh
+		if sample.entry == local {
+			effort = InferEffortOff
+		}
+		body, err := InferModelCall(&InferModelCallArgs{Call: testInferResolvedCall(t, sample.entry, effort),
+			RequestId: sample.named, Usage: usage, Attestation: sample.attestation})
+		if err != nil {
+			t.Fatalf("%s: %v", sample.name, err)
+		}
+		if body.GetRequestId() != sample.want {
+			t.Errorf("%s: request id %q, want %q", sample.name, body.GetRequestId(), sample.want)
+		}
+	}
+	body, err := InferModelCall(&InferModelCallArgs{Call: testInferResolvedCall(t, remote, InferEffortHigh), Usage: &InferUsage{}})
+	if err != nil || body.GetRequestId() != "" {
+		t.Errorf("a usage with no request id recorded %q: %v", body.GetRequestId(), err)
+	}
+}
+
 // A TEE call's receipt: route tee, its attestation as verified, and the platform at evidence 4 naming the policy
 // profile the TEE booted; a TEE call with no attestation is not recorded as one.
 func TestInferModelCallTeeRoute(t *testing.T) {

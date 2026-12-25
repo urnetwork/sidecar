@@ -300,8 +300,9 @@ func TestScanFindsNothingInRandomBytes(t *testing.T) {
 	}
 }
 
-// The prefilter stays sparse however many patterns it holds, so most offsets cost no lookup, and passes each of them. The
-// keys of a repo of 120,000 files once left nearly every bit of it set, and a scan of a small world took four minutes.
+// The prefilter stays sparse however many patterns it holds, so most offsets cost no lookup, and passes each of them. One
+// of a fixed size has nearly every bit set by the keys of a repo of 120,000 files, and a scan of a small world then takes
+// minutes. The keys are seeded, so the count that passes is the same on every run.
 func TestPrefilterStaysSparseOverManyPatterns(t *testing.T) {
 	random := rand.New(rand.NewChaCha8([32]byte{0x7f}))
 	for _, count := range []int{0, 1, 1000, 200_000} {
@@ -329,7 +330,8 @@ func TestPrefilterStaysSparseOverManyPatterns(t *testing.T) {
 	}
 }
 
-// A scan of many items at once says what a scan of one after another says, in the items' order.
+// A scan of many items at once says what a scan of one after another says, in the items' order. The items are seeded, so
+// a wrong order comes back with the same names.
 func TestScanOfManyItemsKeepsTheirOrder(t *testing.T) {
 	source := rand.NewChaCha8([32]byte{0x31})
 	random := rand.New(source)
@@ -426,7 +428,8 @@ func TestScanOpensABodyAfterOneThatFailed(t *testing.T) {
 }
 
 // Random bytes that read as a brotli block of 16 MiB cost no buffer of that size, and every whole brotli stream still
-// opens, one of blocks that are not compressed too.
+// opens, one of blocks that are not compressed too. The bytes are seeded: whether random ones read as another format
+// would else change from run to run.
 func TestScanTriesNoBrotliBlockPastItsEnd(t *testing.T) {
 	random := make([]byte, 300_000)
 	rand.NewChaCha8([32]byte{41}).Read(random)
@@ -444,7 +447,7 @@ func TestScanTriesNoBrotliBlockPastItsEnd(t *testing.T) {
 		})
 	}
 	runtime.ReadMemStats(&after)
-	if took := after.TotalAlloc - before.TotalAlloc; 8<<20 < took {
+	if took := after.TotalAlloc - before.TotalAlloc; 8*1024*1024 < took {
 		t.Errorf("%d bytes taken for a field of %d", took, len(field))
 	}
 	text := bytes.Repeat([]byte("the words of a message, "), 4000)
@@ -630,7 +633,7 @@ type testReaderFunc func(body []byte) (int, error)
 func (self testReaderFunc) Read(body []byte) (int, error) { return self(body) }
 
 // Keys given since the last scan are added to what it looked for, and a key costs the scan under a thousand bytes, not
-// the text of each of its forms.
+// the text of each of its forms. The keys are seeded, so what they cost is the same on every run.
 func TestScanLooksForKeysAddedSince(t *testing.T) {
 	source := rand.NewChaCha8([32]byte{0x44})
 	key := func() []byte {

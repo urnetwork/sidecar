@@ -30,7 +30,8 @@ func (self *unfinishedSecretRepos) beginWithLock(repoId Id) {
 
 // Takes repoId, found half made at now, to finish it, until settled or stopped: where it was found so wait ago or
 // longer, for a creation under way elsewhere ends in less, and nothing in this process is making it, for as long as that
-// takes. Two creations of one repo at a time would refuse each other.
+// takes. Two creations of one repo at a time would refuse each other. One that is neither settled nor stopped is not
+// taken again.
 func (self *unfinishedSecretRepos) take(repoId Id, now time.Time, wait time.Duration) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

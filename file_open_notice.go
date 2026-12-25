@@ -7,6 +7,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -174,7 +175,16 @@ func (self *harnessAgent) deliverFileNotices(ctx context.Context) error {
 		told := false
 		target, err := notice.owner.fileTarget(self.id.String(), notice.path, DefaultFileEditorSettings())
 		if err == nil {
-			if _, err := target.read(ctx, notice.path); err == nil {
+			_, err = target.read(ctx, notice.path)
+			if ctx.Err() != nil {
+				// a turn that is stopped here leaves the save for the next one
+				return ctx.Err()
+			}
+			if errors.Is(err, ErrFileHostAway) || errors.Is(err, ErrFileVersionChanged) {
+				// the store is away or the file changes under the read, which says nothing of the agent's access
+				continue
+			}
+			if err == nil {
 				self.stateLock.Lock()
 				leaf := self.leafNodeId
 				current := self.fileNotices[key] == notice

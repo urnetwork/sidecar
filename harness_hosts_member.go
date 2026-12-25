@@ -113,8 +113,8 @@ type harnessCalmMeter struct{}
 // Eight cores keep the fixed counts of jobs and agents as they are.
 func (self harnessCalmMeter) Measure(ctx context.Context, sample *HarnessHostSample) error {
 	sample.Model, sample.Physical, sample.Logical = "test", 8, 8
-	sample.Total, sample.Available = 64<<30, 48<<30
-	sample.Volumes = []HarnessHostVolume{{Name: "workspace", Total: 1 << 40, Free: 900 << 30, BytesPerSecond: 1 << 30}}
+	sample.Total, sample.Available = 64*1024*1024*1024, 48*1024*1024*1024
+	sample.Volumes = []HarnessHostVolume{{Name: "workspace", Total: 1024 * 1024 * 1024 * 1024, Free: 900 * 1024 * 1024 * 1024, BytesPerSecond: 1024 * 1024 * 1024}}
 	sample.Battery, sample.Thermal = 1, "nominal"
 	return nil
 }

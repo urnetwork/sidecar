@@ -543,7 +543,7 @@ func (self *AclState) requestTargetCovers(ruleTarget *protocol.AclTarget, target
 			return true
 		}
 		repo := self.repos[repoId]
-		return ruleRepoId == (Id{}) && repo != nil && aclRepoKindGeneral(repo.kind)
+		return ruleRepoId == (Id{}) && repo != nil && repo.wildcardReaches()
 	case len(ruleTarget.GetSocketTokens()) != 0 || ruleTarget.GetSocketPrefix():
 		if len(target.GetSocketTokens()) != 1 {
 			return false

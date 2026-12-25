@@ -5,9 +5,11 @@ package sidecar
 // The secrets check of what is sent to support (support_scan.go).
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -71,9 +73,99 @@ func TestSupportScanReadsThePersonsList(t *testing.T) {
 	if _, err := world.send(world.harnessArgs("the sync stops", testSupportCleanRun("call-2"))); !errors.Is(err, ErrSidecarStoreLocked) {
 		t.Fatalf("a message no list read: %v", err)
 	}
+	// nor does the person's own word let one by that a list would have to be asked about
+	world.host.scanShared = func([]byte) ([]RedactMatch, error) { return nil, ErrRedactionListUnavailable }
+	if _, err := world.send(&SupportSendArgs{Surface: SupportSurfacePerson, Text: text, SecretConfirmed: true}); !errors.Is(err, ErrRedactionListUnavailable) ||
+		!errors.Is(err, ErrSupportUnchecked) {
+		t.Fatalf("the person's confirmed message with a list that does not read: %v", err)
+	}
 	world.host.scanShared = nil
 	if result, err := world.send(world.harnessArgs("the sync stops", testSupportCleanRun("call-3"))); err != nil || result.Outcome != SupportOutcomeQueued {
 		t.Fatalf("a plain message: %v", err)
+	}
+}
+
+// A message that waits is scanned again as it leaves: one with what its person hid meanwhile is not sent, but by their own
+// Resend, one no list can be asked about waits on, and one its person confirmed goes.
+func TestSupportScanReadsAMessageThatWaited(t *testing.T) {
+	world := newTestSupportWorld(t)
+	hidden := "blue-harbor-4417"
+	inFile := world.harnessArgs("see the log", testSupportCleanRun("call-2"))
+	inFile.Surface, inFile.Sender, inFile.Run = SupportSurfacePerson, nil, nil
+	inFile.Files = []*SupportFile{{Name: "one.txt", Data: []byte("it stops at " + hidden)}}
+	confirmed := &SupportSendArgs{Surface: SupportSurfacePerson, Text: "I mean " + hidden, SecretConfirmed: true}
+	refs := []string{}
+	for _, args := range []*SupportSendArgs{world.harnessArgs("the sync stops at "+hidden, testSupportCleanRun("call-1")), inFile, confirmed} {
+		sent, err := world.send(args)
+		if err != nil || sent.Outcome != SupportOutcomeQueued {
+			t.Fatalf("a message before its value was hidden: %+v, %v", sent, err)
+		}
+		refs = append(refs, sent.ClientRef)
+	}
+	posted := func() []string {
+		texts := []string{}
+		for _, post := range world.service.snapshot() {
+			texts = append(texts, post.body.Text)
+		}
+		slices.Sort(texts)
+		return texts
+	}
+
+	world.host.scanShared = func([]byte) ([]RedactMatch, error) { return nil, ErrRedactionListUnavailable }
+	world.pass()
+	if texts := posted(); !slices.Equal(texts, []string{"I mean " + hidden}) {
+		t.Fatalf("with no list to ask %q left", texts)
+	}
+	if message := testSupportOutboxMessage(world.outbox(), refs[0]); message == nil || message.State != "sending" {
+		t.Fatalf("with no list to ask the message is %+v", message)
+	}
+
+	world.host.scanShared = func(text []byte) ([]RedactMatch, error) {
+		if start := bytes.Index(text, []byte(hidden)); 0 <= start {
+			return []RedactMatch{{Rule: "listed", Start: start, End: start + len(hidden)}}, nil
+		}
+		return nil, nil
+	}
+	world.clock.advance(world.client.settings.RetryMaxInterval)
+	world.pass()
+	for _, ref := range refs[:2] {
+		if message := testSupportOutboxMessage(world.outbox(), ref); message == nil || message.State != "not_sent" || message.Hold != SupportHoldSecret {
+			t.Errorf("with its value hidden the message is %+v", message)
+		}
+	}
+	if texts := posted(); len(texts) != 1 {
+		t.Fatalf("with the value hidden %q left", texts)
+	}
+
+	if _, err := world.client.Resend(t.Context(), refs[0]); err != nil {
+		t.Fatal(err)
+	}
+	world.pass()
+	if texts := posted(); !slices.Equal(texts, []string{"I mean " + hidden, "the sync stops at " + hidden}) {
+		t.Fatalf("after the person sent it again %q left", texts)
+	}
+
+	// one given up for the network alone told its person of no value, so their Resend is no answer about one
+	hide := world.host.scanShared
+	world.host.scanShared, world.service.failNext = nil, 1<<20
+	unsent, err := world.send(testSupportPersonArgs("later I saw " + hidden))
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.passTheWindow()
+	if message := testSupportOutboxMessage(world.outbox(), unsent.ClientRef); message == nil || message.State != "not_sent" || message.Hold != "" {
+		t.Fatalf("after its window the message is %+v", message)
+	}
+	world.host.scanShared, world.service.failNext = hide, 0
+	for _, sent := range []bool{false, true} {
+		if _, err := world.client.Resend(t.Context(), unsent.ClientRef); err != nil {
+			t.Fatal(err)
+		}
+		world.pass()
+		message := testSupportOutboxMessage(world.outbox(), unsent.ClientRef)
+		if left := slices.Contains(posted(), "later I saw "+hidden); left != sent || !sent && (message == nil || message.Hold != SupportHoldSecret) {
+			t.Fatalf("sent again, it left: %t, want %t, and it is %+v", left, sent, message)
+		}
 	}
 }
 
@@ -82,9 +174,41 @@ func TestSupportScanReadsThePersonsList(t *testing.T) {
 func TestSupportScanFindsSignInCodesAndLinks(t *testing.T) {
 	settings := DefaultSupportSettings()
 	for text, want := range map[string]string{
-		"it says Your code is 493021 and stops":                                     "493021",
-		"the login code: 493 021 never works":                                       "493 021",
-		"the page took 493021 as my passcode twice":                                 "",
+		"it says Your code is 493021 and stops":                                            "493021",
+		"the login code: 493 021 never works":                                              "493 021",
+		"the page took 493021 as my passcode twice":                                        "493021",
+		"your one-time password (OTP) is 493021":                                           "493021",
+		"your login code for Example is 493021":                                            "493021",
+		"your verification code\n\n493021\n":                                               "493021",
+		"it prints {\"verification_code\": \"493021\"}":                                    "493021",
+		"it logs {\\\"otpCode\\\":\\\"493021\\\"}":                                         "493021",
+		"it was run with MFA_CODE=493021 set":                                              "493021",
+		"your OTP code is 493021":                                                          "493021",
+		"open https://app.example/login?next=%2Freset%3Ftoken%3D8f3kd02mfa9sk1":            "https://app.example/login",
+		"the loop ends at 48211 where my code calls it":                                    "",
+		"my code 48211 lines long is slow":                                                 "",
+		"my code: line 48211 fails":                                                        "",
+		"my code port 48211 is taken":                                                      "",
+		"see https://git.example/org/auth/commit/8f3cd02ba9e1c4d58f3cd02ba9e1c4d58f3cd02b": "",
+		"see https://git.example/org/auth/actions/runs/123456789012":                       "",
+		"it opens https://app.example/oauth/authorize?client_id=8f3kd02mfa9sk1&redirect_uri=https%3A%2F%2Fapp.example%2Fcb":     "",
+		"it answers https://app.example/oauth/callback?error=access_denied&error_description=Request+1234567+was+denied+by+you": "",
+		"see https://git.example/org/repo/blob/main/auth/session.go#L10482-L10490":                                              "",
+		"see https://git.example/org/repo/blob/main/auth/session.go#L1482-L1490":                                                "",
+		"see https://git.example/org/auth/issues/12#issuecomment-1234567890":                                                    "",
+		"see https://docs.example/oauth/client-credentials-v2#2-create-token":                                                   "",
+		"see https://docs.example/auth/login?v=1.24.3#troubleshootingGuide":                                                     "",
+		"it opens https://app.example/#/reset/8f3kd02mfa9sk1":                                                                   "https://app.example/#/reset",
+		"it opens https://app.example/magic#8f3kd02mfa9sk1":                                                                     "https://app.example/magic",
+		"it opens https://app.example/verify/3f2a1b4c-9d1e-4c3b-8a7f-0123456789ab":                                              "https://app.example/verify",
+		"Ihr Bestätigungscode ist 493021":                                                                                       "493021",
+		"votre code de vérification est 493021":                                                                                 "493021",
+		"tu código de verificación es 493021":                                                                                   "493021",
+		"493021 è il tuo codice di verifica":                                                                                    "493021",
+		"您的验证码是493021，请勿泄露":                                                                                                     "493021",
+		"验证码：493021":                                                                "493021",
+		"確認コードは493021です":                                                            "493021",
+		"第48211行的验证码组件":                                                             "",
 		"493021 is your verification code, it said":                                 "493021",
 		"your one-time password is \"K7Q2M9\" they wrote":                           "K7Q2M9",
 		"Ihr Bestätigungscode: 493021":                                              "493021",
