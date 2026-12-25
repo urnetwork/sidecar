@@ -242,7 +242,7 @@ func programReadEnd(store SidecarStore, schedule, run Id, settings *ProgramSetti
 	}
 	end := &programKeptEnd{}
 	if err != nil || json.Unmarshal(data, end) != nil || end.Run != run ||
-		!slices.Contains([]string{ProgramScheduleCompleted, ProgramScheduleStopped, ProgramSchedulePausedTimeout}, end.Outcome) {
+		end.Outcome != ProgramScheduleCompleted && !programScheduleCutShort(end.Outcome) {
 		return nil, nil
 	}
 	result := programTemplateRunResult(end.Result, settings)

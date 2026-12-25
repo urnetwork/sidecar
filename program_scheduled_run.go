@@ -177,7 +177,7 @@ func (self *programScheduleView) write(ctx context.Context, head *programSchedul
 	switch result.Outcome {
 	case ProgramScheduleRunning:
 		body.LastResultJson = nil
-	case ProgramScheduleCompleted, ProgramScheduleStopped, ProgramSchedulePausedTimeout:
+	case ProgramScheduleCompleted, ProgramScheduleStopped, ProgramScheduleStoppedPlanLimit, ProgramScheduleStoppedPlanEnded, ProgramSchedulePausedTimeout:
 		raw, err := result.Template.redactedFor(self.record).encode(&self.store.settings)
 		if err != nil {
 			return err
@@ -548,14 +548,7 @@ func (self *ProgramScheduler) runClaimed(ctx context.Context, scheduleId Id, res
 			result.Template = start.result
 		}
 	}
-	switch {
-	case err == nil:
-		result.Outcome = ProgramScheduleCompleted
-	case errors.Is(err, ErrProgramSchedulePausedTimeout):
-		result.Outcome = ProgramSchedulePausedTimeout
-	default:
-		result.Outcome = ProgramScheduleStopped
-	}
+	result.Outcome = programScheduleOutcome(err)
 	if start != nil && start.keeps != nil && result.Template != nil {
 		// the vault may take no entry any more, and the runner's next look at its schedules then writes this end
 		_ = start.keeps(result.Outcome, result.Template)

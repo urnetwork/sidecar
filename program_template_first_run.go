@@ -124,7 +124,7 @@ func (self *programScheduleHistory) templateInstalls(head *programScheduleVersio
 			continue
 		}
 		switch outcome := v.body.GetLastOutcome(); outcome {
-		case ProgramScheduleRunning, ProgramScheduleCompleted, ProgramScheduleStopped, ProgramSchedulePausedTimeout:
+		case ProgramScheduleRunning, ProgramScheduleCompleted, ProgramScheduleStopped, ProgramScheduleStoppedPlanLimit, ProgramScheduleStoppedPlanEnded, ProgramSchedulePausedTimeout:
 			current.outcome = outcome
 			if raw := v.body.GetLastResultJson(); len(raw) != 0 {
 				if result := programTemplateRunResult(raw, nil); result != nil {
