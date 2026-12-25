@@ -101,16 +101,18 @@ func TestDaemonOwnerConfirmsPolicyAndRetriesPreparedCommit(t *testing.T) {
 	}
 	api.ServeService("evs", host)
 	// A downgrade after preview must be reapplied before the signed push is prepared.
+	// the check for a terminal, the yes to the policy's warning, then the one to the save
+	const saveOpens = 3
 	confirmationOpens := 0
 	cli.openTty = func() (urTty, error) {
 		confirmationOpens++
-		if confirmationOpens == 2 {
+		if confirmationOpens == saveOpens {
 			setRuleLimit(0)
 		}
 		return &testTty{lines: []string{"yes"}}, nil
 	}
 	stderr.Reset()
-	if code := cli.main(ctx, []string{"ur", "acl", "push", path}); code != urExitFailed || confirmationOpens != 2 ||
+	if code := cli.main(ctx, []string{"ur", "acl", "push", path}); code != urExitFailed || confirmationOpens != saveOpens ||
 		client.State().Base().GetConfigVersion() != 1 || !strings.Contains(stderr.String(), "acl_rules") {
 		t.Fatalf("confirmed after downgrade: exit %d, %d terminal opens, %s", code, confirmationOpens, stderr)
 	}
@@ -128,7 +130,7 @@ func TestDaemonOwnerConfirmsPolicyAndRetriesPreparedCommit(t *testing.T) {
 	confirmationOpens = 0
 	cli.openTty = func() (urTty, error) {
 		confirmationOpens++
-		if confirmationOpens == 2 {
+		if confirmationOpens == saveOpens {
 			result, err := evs.Repo(first.ConfigRepoId).WritePaths(ctx, &sidecar.EvsWritePathsArgs{
 				Writes: []*sidecar.EvsPathWrite{{Path: sidecar.ConfigHeadNamesPath, Content: bytes.NewReader(names)}},
 			})
@@ -140,7 +142,7 @@ func TestDaemonOwnerConfirmsPolicyAndRetriesPreparedCommit(t *testing.T) {
 	}
 	stdout.Reset()
 	stderr.Reset()
-	if code := cli.main(ctx, []string{"ur", "acl", "push", path}); code != urExitFailed || confirmationOpens != 2 ||
+	if code := cli.main(ctx, []string{"ur", "acl", "push", path}); code != urExitFailed || confirmationOpens != saveOpens ||
 		!strings.Contains(stderr.String(), "preview again") || client.State().Base().GetConfigVersion() != 1 {
 		t.Fatalf("stale approval: exit %d, %d terminal opens, %s", code, confirmationOpens, stderr)
 	}

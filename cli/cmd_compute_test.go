@@ -161,13 +161,14 @@ func TestUrComputeParsesEachRow(t *testing.T) {
 			args: []string{"buy", "10", "--crypto", "btc"}, methods: []string{sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputeTiers, sidecar.DaemonMethodComputeInvoice}, params: map[string]any{"usd": float64(10), "asset": "btc"},
 		},
 		{
+			// the page that buy 10 opened may be paid by now, which the balance says
 			args: []string{"buy", "--tier=pro"}, confirmed: true,
-			methods: []string{sidecar.DaemonMethodComputeTiers, sidecar.DaemonMethodComputeCheckout},
+			methods: []string{sidecar.DaemonMethodComputeTiers, sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputeCheckout},
 			params:  map[string]any{"tier": float64(sidecar.ComputeTierPro)},
 		},
 		{args: []string{"redeem", "Spring2026Code"}, methods: []string{sidecar.DaemonMethodComputeRedeem}, confirmed: true, params: map[string]any{"code": "Spring2026Code"}},
 		{args: []string{"plan", "--prices"}, methods: []string{sidecar.DaemonMethodComputeTiers}},
-		{args: []string{"plan", "ultra"}, confirmed: true, methods: []string{sidecar.DaemonMethodComputeTiers, sidecar.DaemonMethodComputeCheckout}, params: map[string]any{"tier": float64(sidecar.ComputeTierUltra)}},
+		{args: []string{"plan", "ultra"}, confirmed: true, methods: []string{sidecar.DaemonMethodComputeTiers, sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputeCheckout}, params: map[string]any{"tier": float64(sidecar.ComputeTierUltra)}},
 		{args: []string{"paygo"}, methods: []string{sidecar.DaemonMethodComputePaygo}},
 		{args: []string{"charges", "--cursor=page-2"}, methods: []string{sidecar.DaemonMethodComputeCharges}, params: map[string]any{"cursor": "page-2"}},
 		{args: []string{"statement", "--month=2026-11"}, methods: []string{sidecar.DaemonMethodComputeStatement}, params: map[string]any{"month": "2026-11"}},

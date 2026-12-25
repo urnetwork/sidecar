@@ -27,7 +27,9 @@ var skillAnswerCodes = []string{
 var skillDataFields = []string{"ref_mode", "reply_to", "repo_id"}
 
 func skillCommandRegistered(command string) bool {
-	args := strings.Fields(skillArgument.ReplaceAllString(command, "example"))
+	// where the shell puts the answer is no argument of ur
+	command, _, _ = strings.Cut(skillArgument.ReplaceAllString(command, "example"), " > ")
+	args := strings.Fields(command)
 	if len(args) < 2 || args[0] != urProgramName {
 		return false
 	}

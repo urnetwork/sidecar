@@ -261,6 +261,8 @@ type testBridgeComponentWorld struct {
 	alarms      []SidecarBridgeAlarm
 	// what a component built after it is set hands each compile's routes in force, nil for none
 	servedRoutes func(servedRoutes *AclServedRoutes)
+	// the component's ModelExitIds, nil for none
+	modelExitIds func(ctx context.Context) []Id
 	bridgeHeads  ConfigHeadReader
 	// the config's generation keys a component built after it is set opens sealed bodies with, nil for none held
 	repoKeyAt func(generation uint64) *EvsRepoKey
@@ -309,6 +311,7 @@ func (self *testBridgeComponentWorld) componentOver(heads ConfigHeadReader, log 
 		Rows:         self.net.source,
 		RepoKeyAt:    self.repoKeyAt,
 		ServedRoutes: self.servedRoutes,
+		ModelExitIds: self.modelExitIds,
 		Pairing:      self.pairing,
 		Emit: func(event SidecarEvent) {
 			if event.Kind == SidecarEventBridgeAlarm {
@@ -919,6 +922,48 @@ func TestTheComponentAnchorsThenCompilesARisingState(t *testing.T) {
 	}
 	if slices.ContainsFunc(world.events.list(), func(event string) bool { return strings.HasSuffix(event, " dropped") }) {
 		t.Errorf("a state below the one in force was handed: %v", world.events.list())
+	}
+}
+
+// The person's vault doesn't answer: the bridge compiles, and takes entries, without the exits they chose for models. They
+// come with a compile of their own once the vault answers, and a read that finds the same ones wants none.
+func TestTheBridgeStandsWhileTheModelExitsAreRead(t *testing.T) {
+	world := newTestBridgeComponentWorld(t)
+	reads, answers := make(chan struct{}, 16), make(chan []Id)
+	world.modelExitIds = func(ctx context.Context) []Id {
+		reads <- struct{}{}
+		select {
+		case ids := <-answers:
+			return ids
+		case <-ctx.Done():
+			return nil
+		}
+	}
+	component := world.component()
+	if err := component.SetDeviceRole(world.sink); err != nil {
+		t.Fatal(err)
+	}
+	world.events.waitFor(t, "a state while the vault doesn't answer", func(event string) bool { return strings.HasPrefix(event, fmt.Sprintf("state %d ", world.net.n)) })
+	n := world.post(world.peer, bridge.SignedType_SIGNED_BRIDGE_EGRESS, world.net.bridgeEgress(world.peer.sidecarId, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO, nil))
+	world.events.waitFor(t, "the next state while it doesn't", func(event string) bool { return strings.HasPrefix(event, fmt.Sprintf("state %d ", n)) })
+	held := func() (ids []Id, compileCount uint64) {
+		if err := component.onRun(func() { ids, compileCount = component.modelExitIds, component.compileCount }); err != nil {
+			t.Fatal(err)
+		}
+		return ids, compileCount
+	}
+	_, before := held()
+
+	chosen := []Id{world.peer.sidecarId}
+	<-reads
+	answers <- chosen
+	// one read more was wanted meanwhile, and its compile's, both of which find the same
+	for range 2 {
+		<-reads
+		answers <- chosen
+	}
+	if ids, compileCount := held(); !slices.Equal(ids, chosen) || compileCount != before+1 {
+		t.Errorf("exits %v after %d compiles more", ids, compileCount-before)
 	}
 }
 
