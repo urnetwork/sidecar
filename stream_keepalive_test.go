@@ -157,10 +157,19 @@ func TestStreamSilenceWithoutAContractEndsWithANewOne(t *testing.T) {
 	opened, accepted := testStreamOpen(t, b, a, incomings, nil)
 	start := a.clock.Now()
 	testAwaitStreamKeepaliveArmed(t, a, start.Add(a.settings.PingTimeout))
+	pingDropped := make(chan struct{}, 1)
 	func() {
 		pair.stateLock.Lock()
 		defer pair.stateLock.Unlock()
-		pair.deliver = func(*testRpcSide, *testRpcSide, *protocol.Envelope) *protocol.Envelope { return nil }
+		pair.deliver = func(_ *testRpcSide, _ *testRpcSide, envelope *protocol.Envelope) *protocol.Envelope {
+			if envelope.Type == uint32(protocol.MessageType_PING) {
+				select {
+				case pingDropped <- struct{}{}:
+				default:
+				}
+			}
+			return nil
+		}
 	}()
 	renewed := make(chan connect.Id, 1)
 	func() {
@@ -177,6 +186,9 @@ func TestStreamSilenceWithoutAContractEndsWithANewOne(t *testing.T) {
 	}()
 
 	a.clock.Advance(a.settings.PingTimeout)
+	// the stream sender sends the Ping on its own goroutine: one it sent only after the new contract would be answered,
+	// and a Pong that came after the clock's step below would put the next Ping off
+	testAwait(t, pingDropped, "the Ping the platform drops")
 	testAwaitStreamKeepaliveArmed(t, a, start.Add(a.settings.PingTimeout+a.settings.ContractRenewTimeout))
 	if count := len(renewed); count != 0 {
 		t.Fatal("a new contract was asked for before the Ping had its time")
