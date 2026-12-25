@@ -121,7 +121,8 @@ metered     a "search more" whose missing all exceeds 25 MiB on a metered link w
 caps        phones keep all only below 256 MiB per network and 10% of free space, else on_demand, and evict
             all shards unused for 30 days, sdk's host reading free bytes by statfs on StateDir at start and
             before each RunBackgroundSync and passing min(256 MiB, free / 10) in settings, as the core reads
-            no platform API; the page Worker keeps 128 MiB per network; a "search more" past a
+            no platform API, the bytes of all already kept counting as free and a read that fails leaving
+            the cap as it was; the page Worker keeps 128 MiB per network; a "search more" past a
             cap searches each all shard as it lands and keeps the youngest within the cap; desktops and
             indexers keep §5.9's Search.CacheByteCount (4 GiB by default; 16 GiB on a daemon designated for
             search, which evicts no all of a repo it serves while under it)
