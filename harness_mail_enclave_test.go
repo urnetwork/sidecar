@@ -218,3 +218,42 @@ func TestEnclaveLocalProfileRefusesMailAndCalendar(t *testing.T) {
 		t.Fatalf("native call without a profile: %v", err)
 	}
 }
+
+// A file search uses mail only where its run may read mail. Asking marks nothing: a match does.
+func TestFileFindUsesMailOnlyWithTheRight(t *testing.T) {
+	hosted := &Sidecar{log: NewNoopLogger()}
+	admitTestEnclaveMailCalendar(t, hosted)
+	installTestEnclaveMailCalendarCrossing(t, testEnclaveMailCalendarCrossing)
+	_, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
+	run := newHarnessTestRun(t, runs, nil)
+	of := func(profile HarnessProfile, tools ...string) FileFindMail {
+		call := NewHarnessCall(&HarnessCallArgs{Run: run, Profile: profile, ToolName: "find"})
+		call.agent = &harnessAgent{spec: &HarnessAgentSpec{Tools: tools}}
+		return harnessFindMail(t.Context(), call, hosted)
+	}
+	for name, one := range map[string]struct {
+		got  FileFindMail
+		want FileFindMail
+	}{
+		"every tool":           {of(HarnessProfileEnclave), FileFindMailRun},
+		"with the mail's list": {of(HarnessProfileEnclave, "find", HarnessToolMailList), FileFindMailRun},
+		"without a mail tool":  {of(HarnessProfileEnclave, "find"), FileFindMailNone},
+		"the wrong profile":    {of(HarnessProfileLocal), FileFindMailNone},
+		"no profile":           {of(HarnessProfile("")), FileFindMailNone},
+		"no call":              {harnessFindMail(t.Context(), nil, hosted), FileFindMailNone},
+		"no device to answer":  {harnessFindMail(t.Context(), NewHarnessCall(&HarnessCallArgs{Run: run, Profile: HarnessProfileLocal}), nil), FileFindMailNone},
+	} {
+		if one.got != one.want {
+			t.Errorf("%s: %d", name, one.got)
+		}
+	}
+	if marks, err := run.Marks(); marks != 0 || err != nil {
+		t.Errorf("asking marked the run: %v, %v", marks, err)
+	}
+	if err := run.Taint(t.Context(), RunTaintUntrustedData); err != nil {
+		t.Fatal(err)
+	}
+	if got := of(HarnessProfileEnclave); got != FileFindMailNone {
+		t.Errorf("a run that can't take the mark: %d", got)
+	}
+}

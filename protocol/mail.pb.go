@@ -1900,6 +1900,8 @@ type IndexEntry struct {
 	SpamScore     uint32                 `protobuf:"varint,14,opt,name=spam_score,json=spamScore,proto3" json:"spam_score,omitempty"`        // parts per thousand, 0 to 1,000: an integer, so no leg rounds it differently
 	OneTimeCode   string                 `protobuf:"bytes,15,opt,name=one_time_code,json=oneTimeCode,proto3" json:"one_time_code,omitempty"` // a sign-up code found in the message, or ""
 	Merged        bool                   `protobuf:"varint,16,opt,name=merged,proto3" json:"merged,omitempty"`                               // carried from another store by a merge (§11.12), its labels the source's
+	FileNames     []string               `protobuf:"bytes,17,rep,name=file_names,json=fileNames,proto3" json:"file_names,omitempty"`         // the files its subject and text name, ur:// links among them, as written
+	SentTo        []uint64               `protobuf:"fixed64,18,rep,packed,name=sent_to,json=sentTo,proto3" json:"sent_to,omitempty"`         // on a sent copy alone: whom it was sent to, each as MAIL-FORMAT.md hashes an address
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2044,6 +2046,20 @@ func (x *IndexEntry) GetMerged() bool {
 		return x.Merged
 	}
 	return false
+}
+
+func (x *IndexEntry) GetFileNames() []string {
+	if x != nil {
+		return x.FileNames
+	}
+	return nil
+}
+
+func (x *IndexEntry) GetSentTo() []uint64 {
+	if x != nil {
+		return x.SentTo
+	}
+	return nil
 }
 
 type MailAttachment struct {
@@ -3869,7 +3885,7 @@ const file_protocol_mail_proto_rawDesc = "" +
 	"network_id\x18\x01 \x01(\fR\tnetworkId\x12\x1d\n" +
 	"\n" +
 	"sidecar_id\x18\x02 \x01(\fR\tsidecarId\x12\x16\n" +
-	"\x06labels\x18\x03 \x03(\tR\x06labels\"\xc7\x04\n" +
+	"\x06labels\x18\x03 \x03(\tR\x06labels\"\xff\x04\n" +
 	"\n" +
 	"IndexEntry\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\fR\x02id\x12\x18\n" +
@@ -3891,7 +3907,10 @@ const file_protocol_mail_proto_rawDesc = "" +
 	"\n" +
 	"spam_score\x18\x0e \x01(\rR\tspamScore\x12\"\n" +
 	"\rone_time_code\x18\x0f \x01(\tR\voneTimeCode\x12\x16\n" +
-	"\x06merged\x18\x10 \x01(\bR\x06merged\"L\n" +
+	"\x06merged\x18\x10 \x01(\bR\x06merged\x12\x1d\n" +
+	"\n" +
+	"file_names\x18\x11 \x03(\tR\tfileNames\x12\x17\n" +
+	"\asent_to\x18\x12 \x03(\x06R\x06sentTo\"L\n" +
 	"\x0eMailAttachment\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04type\x18\x02 \x01(\tR\x04type\x12\x12\n" +

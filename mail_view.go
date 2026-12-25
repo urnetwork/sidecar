@@ -148,6 +148,10 @@ type mailViewMonth struct {
 	flags   *mailFlagMerger
 	// Passed over while building.
 	unreadable int
+	// What its messages say of files, and whom the person wrote to, where the view keeps them (mail_file_names.go);
+	// nil elsewhere.
+	files  map[Id]*mailFileRow
+	sentTo map[uint64]bool
 }
 
 // The key of id, false where the month has none.
@@ -172,6 +176,8 @@ type mailViewSegment struct {
 // A mailbox's list. See the file header.
 type MailView struct {
 	args *MailViewArgs
+	// Set before its first read, for the search's join alone.
+	keepsFiles bool
 
 	stateLock sync.Mutex
 	// The months as the first page found them, newest first, nil until a list reads them.
@@ -450,6 +456,9 @@ func (self *MailView) month(ctx context.Context, month MailYearMonth) (*mailView
 // Reads a month: its i/ segments, its r/ references and their group repos' segments, then the f/ ops of each.
 func (self *MailView) buildMonth(ctx context.Context, month MailYearMonth) (*mailViewMonth, error) {
 	viewMonth := &mailViewMonth{month: month, keys: []mailViewKey{}, sources: []Id{self.args.MailboxId}}
+	if self.keepsFiles {
+		viewMonth.files, viewMonth.sentTo = map[Id]*mailFileRow{}, map[uint64]bool{}
+	}
 	// the mailbox's own entries
 	if err := self.readKeys(ctx, viewMonth, self.args.Mailbox, 0, nil); err != nil {
 		return nil, err
@@ -572,6 +581,9 @@ func (self *MailView) readKeys(ctx context.Context, viewMonth *mailViewMonth, st
 				time: timeMillis, id: id, segment: uint32(n), source: source, record: uint16(index),
 				spamScore: mailIndexRecordSpamScore(record),
 			})
+			if self.keepsFiles {
+				viewMonth.noteFiles(source, id, record)
+			}
 			return nil
 		})
 		if walkErr != nil {

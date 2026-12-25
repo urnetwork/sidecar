@@ -301,3 +301,19 @@ func TestUrOpenDisplaced(t *testing.T) {
 		t.Fatal("unsafe recovery")
 	}
 }
+
+// The line says what is known of who changed a file, and nothing where nothing is.
+func TestUrFileChanged(t *testing.T) {
+	for _, one := range []struct{ when, by, writer, device, want string }{
+		{"today", sidecar.FileChangedByAgent, "Codex", "Laptop", "Changed today by Codex on Laptop"},
+		{"today", sidecar.FileChangedByPerson, "Sam", "", "Changed today by Sam"},
+		{"today", sidecar.FileChangedByYou, "", "Phone", "Changed today by you on Phone"},
+		{"today", "", "0191b2-an-id", "Phone", "Changed today"},
+		{"", sidecar.FileChangedByYou, "", "", "Changed by you"},
+		{"", "", "", "", ""},
+	} {
+		if got := urFileChanged(one.when, one.by, one.writer, one.device); got != one.want {
+			t.Errorf("%+v: %q", one, got)
+		}
+	}
+}
