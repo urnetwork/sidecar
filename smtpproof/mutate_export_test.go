@@ -128,6 +128,10 @@ func exportMessageCapture(t *testing.T, legIndex int, data bool, message string,
 		settings.ForceData = true
 		settings.testDataRecordByteCount = 12
 	}
+	if hash {
+		// the new proof's planner puts a header block in one record, unless a test asks for the old cut
+		settings.testHeaderRecordByteCount = testHeadBytes(leg.suites[0])
+	}
 	job := testMessageJob(message, data)
 	send := testRunSendCommitting(t, leg, testMxDefaults(), settings, job, hash)
 	testExpectOneTransaction(t, leg, send, job)
