@@ -281,6 +281,12 @@ func (self *gkmGroupManager) createInFlow(ctx context.Context, args *GkmCreateGr
 	return nil, fmt.Errorf("%w: every group id drawn was taken", ErrGkmWait)
 }
 
+// Whether a creation of the repo's group that this device signed has yet to stage generation 1's deliveries.
+func (self *gkmGroupManager) createUnfinished() (bool, error) {
+	record, err := self.pendingRecord()
+	return err == nil && record.create != nil && 0 < len(record.create.request), err
+}
+
 // The newest key this device holds of a group that stands with no creation of its own left to finish: its own, long
 // formed, or another device's, whose deliveries are its former's alone while the repo is keying. Nil where gkm holds no
 // form yet or this device's own draft is unfinished, and ErrGkmGroupFormed where another's group stands and this device
