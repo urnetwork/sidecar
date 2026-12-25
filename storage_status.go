@@ -20,6 +20,7 @@ package sidecar
 import (
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -105,6 +106,15 @@ type SidecarStorageState struct {
 	SwitchingWaits bool
 	// Within Switching: the store this device leaves still has to answer the last upload.
 	FinishingWrites bool
+	// What the network stores with our servers, and what its plan includes of it without credit; 0 where nothing of it lies
+	// there and for not known.
+	HostedBytes   int64
+	IncludedBytes int64
+	// The plan includes storage with our servers, and this network's is still on its own devices.
+	CanMoveToHosted bool
+	// Counts on with each change of a move to our servers that no other field shows, so that a page that shows the move
+	// reads it again.
+	MoveVersion int64
 }
 
 // The kinds QuotaLimits.GraceKind holds, on every leg (§20.7).
@@ -201,9 +211,10 @@ type sidecarStorageDevice struct {
 	pairing           any
 	// The runner of a move to a Team's storage, typed in storage_move_run.go on the legs that have it, and whether the
 	// host said that its connection costs by the byte.
-	movesLock sync.Mutex
-	moves     any
-	metered   *bool
+	movesLock   sync.Mutex
+	moves       any
+	moveVersion atomic.Int64
+	metered     *bool
 }
 
 // Adds source under name, a track's own ("service", "cache", "queue", ...), after the ones already there; the answer
@@ -239,6 +250,10 @@ var fillStorageSwitching func(self *Sidecar, state *SidecarStorageState)
 // change of stores under way.
 func (self *Sidecar) StorageStatus() *SidecarStorageState {
 	state := self.storageBaseState()
+	state.MoveVersion = self.storage.moveVersion.Load()
+	if limits, known := self.StorageLimits(); known {
+		state.readHosted(limits)
+	}
 	self.storage.stateLock.Lock()
 	sources := slices.Clone(self.storage.sources)
 	self.storage.stateLock.Unlock()

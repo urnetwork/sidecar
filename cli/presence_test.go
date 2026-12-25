@@ -741,6 +741,8 @@ type testUrPresenceKeysTarget struct {
 	removing  [][]byte
 	// the label a registration answers, 0 for none
 	label sidecar.PresenceLabel
+	// how long the person takes at the authenticator
+	promptTime time.Duration
 }
 
 func (self *testUrPresenceKeysTarget) presenceKeys() ([]*sidecar.SidecarPresenceKey, bool, error) {
@@ -757,7 +759,8 @@ func (self *testUrPresenceKeysTarget) pendingPresenceKeyIds() ([][]byte, [][]byt
 	return self.adding, self.removing, nil
 }
 
-func (self *testUrPresenceKeysTarget) addPresenceKey(ctx context.Context) (*sidecar.SidecarPresenceKey, error) {
+func (self *testUrPresenceKeysTarget) addPresenceKey(ctx context.Context, call *sidecar.DaemonCall) (*sidecar.SidecarPresenceKey, error) {
+	time.Sleep(self.promptTime)
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.addErr != nil {
@@ -772,7 +775,8 @@ func (self *testUrPresenceKeysTarget) addPresenceKey(ctx context.Context) (*side
 	return &registered, nil
 }
 
-func (self *testUrPresenceKeysTarget) removeKey(ctx context.Context, keyId []byte) error {
+func (self *testUrPresenceKeysTarget) removeKey(ctx context.Context, call *sidecar.DaemonCall, keyId []byte) error {
+	time.Sleep(self.promptTime)
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.removeErr != nil {
@@ -873,6 +877,62 @@ func TestKeysPresenceSaysWhatWaitsAndWhatWasRefused(t *testing.T) {
 	target.addErr = errors.New("the store failed")
 	if err := cli.callDaemon(t.Context(), urMethodKeysAddPresence, nil, true, &urPresenceKeyChange{}); err == nil {
 		t.Error("a failure that is no refusal was answered as a change")
+	}
+}
+
+// The person may take longer at the authenticator than a call takes, and the key is still told as registered and removed.
+func TestKeysPresenceWaitsForThePersonAtThePrompt(t *testing.T) {
+	target := &testUrPresenceKeysTarget{authenticator: true, promptTime: 2 * time.Second}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	cli.settings.CallTimeout = time.Second
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+	for args, said := range map[string]string{"add-presence": "presence key aa01 registered", "rm aa01": "key aa01 removed"} {
+		if code := cli.main(t.Context(), append([]string{"ur", "keys"}, strings.Fields(args)...)); code != urExitOk || !strings.Contains(stdout.String(), said) {
+			t.Errorf("ur keys %s: exit %d, %q, %q", args, code, stdout.String(), stderr.String())
+		}
+	}
+}
+
+// An authenticator that keeps the context of each prompt and answers nothing.
+type testUrPresenceContexts struct {
+	sidecar.PresenceProvider
+	contexts []context.Context
+}
+
+func (self *testUrPresenceContexts) Register(ctx context.Context) (*sidecar.PresenceKeyHandle, error) {
+	self.contexts = append(self.contexts, ctx)
+	return nil, sidecar.ErrPresenceUnavailable
+}
+
+func (self *testUrPresenceContexts) Assert(ctx context.Context, keyId []byte, message []byte) (*bridge.WebAuthnEvidence, error) {
+	self.contexts = append(self.contexts, ctx)
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// Each prompt of a call has an end of its own, and one that nobody waits for any more is taken back.
+func TestAPresencePromptEndsWithItsCaller(t *testing.T) {
+	authenticator := &testUrPresenceContexts{}
+	session := make(chan struct{})
+	provider := &urPresenceOfCall{PresenceProvider: authenticator, call: &sidecar.DaemonCall{SessionDone: session}}
+	if _, err := provider.Register(t.Context()); !errors.Is(err, sidecar.ErrPresenceUnavailable) {
+		t.Fatal(err)
+	}
+	close(session)
+	if _, err := provider.Assert(t.Context(), []byte{1}, []byte{2}); !errors.Is(err, context.Canceled) {
+		t.Errorf("a prompt whose caller is gone: %v", err)
+	}
+	if len(authenticator.contexts) != 2 {
+		t.Fatalf("%d prompts", len(authenticator.contexts))
+	}
+	for _, ctx := range authenticator.contexts {
+		if deadline, ok := ctx.Deadline(); !ok || urPresencePromptTimeout < time.Until(deadline) {
+			t.Errorf("a prompt may stand until %v, %v", deadline, ok)
+		}
+	}
+	if urPresenceCheckOfCall(t.Context(), provider.call, nil) != nil {
+		t.Error("a check where the computer has none")
 	}
 }
 

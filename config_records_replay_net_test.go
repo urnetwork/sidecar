@@ -131,6 +131,16 @@ func (self *testConfigNet) foldKept(foldedThrough uint64) {
 	}
 }
 
+// A base of the owner that folds through the tip and turns team_roles on.
+func (self *testConfigNet) turnTeamRolesOn() {
+	self.t.Helper()
+	configVersion := self.log.State().Base().GetConfigVersion() + 1
+	self.source.settings[[sha256.Size]byte(testConfigHeadSha256(configVersion))] = &protocol.ServiceSettings{AuthFeatures: uint32(AuthFeatureTeamRoles)}
+	if verdict := self.fold(self.owner, self.n, configVersion); !verdict.Accepted() || !self.log.State().AuthFeatureOn(AuthFeatureTeamRoles) {
+		self.t.Fatalf("the base that turns team_roles on: %v", verdict.Refusal)
+	}
+}
+
 // Has a new device start at the base entry that a test just pushed. An honest log is never refused, whatever a test put
 // into it; only a release that lacks one of its features waits.
 func (self *testConfigNet) newDeviceStarts(entry *bridge.AuthEntry) {

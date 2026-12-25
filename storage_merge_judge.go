@@ -9,14 +9,17 @@
 //	         did not answer, once an hour otherwise
 //	order    a store that closes is closed before the mark is written, one that opens after. A mark that can't be written
 //	         opens nothing
-//	log      a store that was given over has its own log stopped too, which a disk from a backup may not have. One that
-//	         takes writes again takes its log back, where the merge had stopped it
+//	log      a store that was given over has its own log stopped too, which a disk from a backup may not have. That's
+//	         only on the word of a log that this device trusts: another one's closes the store to writes and does no
+//	         more, and what it said is undone once it's gone. A store that takes writes again takes its log back, where
+//	         the merge had stopped it. One whose log can't be stopped can still be read
 //
 // The change-over holds the judgement off while it closes the store itself (changeOver).
 
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -110,8 +113,8 @@ func (self *StorageService) StopLogForMerge(ctx context.Context, migrationId Id,
 	return nil
 }
 
-// Opens a store at home as its mark says, before anybody reaches it. One whose log can't be read takes no writes under a
-// mark that closes any store.
+// Opens a store at home as its mark says, before anybody reaches it. Where that can't be put into force, the store can be
+// read and takes no writes, and the next judgement tries again.
 func (self *storageComponent) openMergedHome(ctx context.Context, service *StorageService) error {
 	self.merge.set(storageMergeHomeInUse)
 	record, err := self.sidecar.storageStateRecord()
@@ -126,14 +129,19 @@ func (self *storageComponent) openMergedHome(ctx context.Context, service *Stora
 	if err == nil && (!begun || !mark.of(genesisSha256)) {
 		return nil
 	}
-	return self.applyMergedHome(ctx, service, mark.home(), mark)
+	if err := self.applyMergedHome(ctx, service, mark.home(), mark); err != nil {
+		self.sidecar.log.Warningf("[storage]this store takes no writes until its log says what became of its merge: %s", err)
+	}
+	return nil
 }
 
 // Puts a judgement into force on the held store, the mark that says it being on the disk; a nil mark leaves the store's
 // log as it is.
 func (self *storageComponent) applyMergedHome(ctx context.Context, service *StorageService, home storageMergeHome, mark *storageMergeMark) error {
+	changed := false
 	if home != storageMergeHomeInUse {
 		service.writes.judge(true, false)
+		changed = self.merge.set(home)
 	}
 	if mark != nil {
 		stopped, err := self.settleMergedLog(ctx, service, home, mark)
@@ -148,8 +156,9 @@ func (self *storageComponent) applyMergedHome(ctx context.Context, service *Stor
 	}
 	if home == storageMergeHomeInUse {
 		service.writes.judge(false, false)
+		changed = self.merge.set(home)
 	}
-	if self.merge.set(home) {
+	if changed {
 		self.sidecar.StorageChanged()
 	}
 	return nil
@@ -168,8 +177,8 @@ func (self *storageComponent) settleMergedLog(ctx context.Context, service *Stor
 			return false, service.TakeBackLog(ctx, moveId)
 		}
 	case storageMergeHomeGiven, storageMergeHomeSetAside:
-		if stopped {
-			return true, nil
+		if stopped || !mark.Trusted {
+			return stopped, nil
 		}
 		_, state, begun, err := service.ownGenesis(ctx)
 		if err != nil || !begun {
@@ -219,7 +228,7 @@ func (self *storageComponent) judgeMergeWithLock(ctx context.Context, service *S
 	if !self.mergeMayStand(mark) {
 		return storageMergeHomeInUse, nil
 	}
-	genesisSha256, _, begun, err := service.ownGenesis(ctx)
+	genesisSha256, own, begun, err := service.ownGenesis(ctx)
 	if err != nil {
 		return self.merge.atHome(), err
 	}
@@ -237,9 +246,23 @@ func (self *storageComponent) judgeMergeWithLock(ctx context.Context, service *S
 	if errors.Is(asked, errStorageMergeNoLog) && mark == nil {
 		asked = nil
 	}
-	home, next := judgeStorageMergeHome(mark, identity.SidecarId, genesisSha256, state)
+	home, next := judgeStorageMergeHome(mark, identity.SidecarId, identity.IdentityPublicKey, genesisSha256, state)
+	if next != nil && !next.Trusted && next.FiledBy == nil && state != nil && self.merge.log.trusted(own, identity.SidecarId, self.sidecar.clock.Now()) {
+		// a disk from a backup, or a log that its designation makes known only now
+		next = next.clone()
+		next.Trusted = true
+	}
+	if next == nil && mark != nil {
+		// what a log that nobody here trusts had said is undone
+		if _, err := self.settleMergedLog(ctx, service, storageMergeHomeInUse, mark); err != nil {
+			return self.merge.atHome(), err
+		}
+		if err := self.sidecar.updateStorageStateRecordFor(&service.networkId, func(record *StorageStateRecord) { record.StoreMerge = nil }); err != nil {
+			return self.merge.atHome(), err
+		}
+	}
 	if next != nil && next != mark {
-		if mark == nil {
+		if mark == nil || !bytes.Equal(mark.HostedGenesisSha256, next.HostedGenesisSha256) {
 			next.Network = network
 		}
 		if home != storageMergeHomeInUse {
@@ -264,13 +287,11 @@ func (self *storageComponent) readMergeLog(ctx context.Context, seen *bridge.Aut
 	if source == nil && api != nil {
 		source = api
 	}
-	identity := self.sidecar.currentIdentity()
-	if source == nil || networkId == nil || identity == nil {
+	if source == nil || networkId == nil {
 		return nil, ErrConfigHostedNotConnected
 	}
 	_, device := self.sidecar.storageJoinSettings()
-	settings := storageMergeLogSettings(self.sidecar.storageJoinLogSettings(), source, identity.IdentityPublicKey)
-	return self.merge.log.read(ctx, settings, *networkId, device.JoinReadPageCount, source, seen)
+	return self.merge.log.read(ctx, self.sidecar.storageJoinLogSettings(), *networkId, device.JoinReadPageCount, source, seen)
 }
 
 // Keeps the judgement of the held store up for as long as ctx lasts (the file header's first row).

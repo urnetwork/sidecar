@@ -1008,7 +1008,7 @@ func (self *ConfigLog) applyTick(state *ConfigState, kept *configKeptEntry) (*Co
 		kept.verdict.Refusal = err
 		return next.finish(), nil
 	}
-	if err := self.heldVetoFork(kept, tick); err != nil {
+	if err := self.heldVetoFork(kept, activations); err != nil {
 		return nil, err
 	}
 	if err := configApplyTick(next, tick, activations); err != nil {

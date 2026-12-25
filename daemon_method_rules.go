@@ -865,6 +865,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"status.versionless":                      methodPlain,
 	"storage.cache":                           methodPlain,
 	"storage.answer_removed_device":           methodConfirm,
+	"storage.approve_second":                  methodConfirm,
 	"storage.cap":                             methodConfirm,
 	"storage.designate":                       methodConfirm,
 	"storage.export":                          methodPlain,
