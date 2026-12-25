@@ -176,6 +176,147 @@ func TestAttachedDispatchReceipt(t *testing.T) {
 	}
 }
 
+// Writes a message of the asker's and one of the session's device's, each
+// numbered before either is written, as where both devices speak at once.
+func (self *testAttachedDispatch) cross(t *testing.T, asks *AgentAttachedRun, tells *AgentAttachedRun) {
+	t.Helper()
+	ctx, opening := t.Context(), self.sent.Message
+	told, err := self.local.prepareReply(ctx, self.card(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked, err := self.sender.agents.prepareSend(ctx, &AgentSendArgs{Person: true, To: opening.To.Name, Thread: opening.Thread,
+		ThreadRepoId: self.sent.RepoId}, false, AgentMessageKindRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asked.message.Seq != told.message.Seq {
+		t.Fatalf("the two carry %d and %d", asked.message.Seq, told.message.Seq)
+	}
+	asked.message.Run, told.message.Run = asks, tells
+	self.land(t, self.local, told)
+	self.land(t, self.sender, asked)
+}
+
+// Writes prepared from vault's device.
+func (self *testAttachedDispatch) land(t *testing.T, vault *attachedVault, prepared *agentPreparedSend) {
+	t.Helper()
+	id, err := NewAgentMessageId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := vault.agents.landPrepared(t.Context(), prepared, id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The asker and the session's device number a message by what each has read, so
+// two that cross carry one number. The run reads the same on, and ends: the
+// asker's counts first, and words for what is over by then do nothing. A number
+// the device used twice, or an asker's words after an end it could read, still
+// make the thread unsafe.
+func TestAttachedCrossedMessages(t *testing.T) {
+	ctx := t.Context()
+	words := "checked"
+	result := func(stop string) *AgentAttachedRun {
+		return &AgentAttachedRun{Op: "result", Text: &words, StopReason: stop}
+	}
+	steer := func() *AgentAttachedRun { return &AgentAttachedRun{Op: "steer", Mode: "follow_up", Text: &words} }
+	working := func() *AgentAttachedRun { return &AgentAttachedRun{Op: "progress", State: "working"} }
+	started := func() *testAttachedDispatch {
+		t.Helper()
+		d := newTestAttachedDispatch(t)
+		if d.next(t, true) == nil {
+			t.Fatal("missing delivery")
+		}
+		return d
+	}
+
+	// words for a run whose end crossed them
+	d := started()
+	d.cross(t, steer(), result("done"))
+	if card := d.card(t); card.State != "finished" || card.Result != words || card.Steer != "" {
+		t.Fatalf("a run whose end crossed a steer reads %+v", card)
+	}
+	if _, err := d.sender.current(ctx, d.sent.Message.Thread.String()); err != nil {
+		t.Fatal(err)
+	}
+
+	// a stop crosses the device's word, and the device still ends the run
+	d = started()
+	d.cross(t, &AgentAttachedRun{Op: "stop"}, working())
+	card := d.card(t)
+	if card.finished() || !card.withdrawing || card.Stoppable || card.latest != 3 {
+		t.Fatalf("a stopped run reads %+v", card)
+	}
+	if _, err := d.local.reply(ctx, card, result("stopped"), AgentMessageId{}); err != nil {
+		t.Fatal(err)
+	}
+	if card := d.card(t); card.State != "stopped" {
+		t.Fatalf("the run ended as %+v", card)
+	}
+
+	// an answer crosses the device's word that the session went on without it, and the next words do not see that either
+	d = started()
+	question := "Allow?"
+	prompt, err := d.local.reply(ctx, d.card(t), &AgentAttachedRun{Op: "prompt", Text: &question, Tool: "build", At: "relay"}, AgentMessageId{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer := func() *AgentAttachedRun {
+		return &AgentAttachedRun{Op: "answer", Prompt: prompt.Message.Id.String(), Decision: "allow"}
+	}
+	d.cross(t, steer(), working())
+	late, err := d.sender.agents.prepareSend(ctx, &AgentSendArgs{Person: true, To: d.sent.Message.To.Name, Thread: d.sent.Message.Thread,
+		ThreadRepoId: d.sent.RepoId}, false, AgentMessageKindRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	late.message.Run = answer()
+	d.land(t, d.sender, late)
+	if card := d.card(t); card.State != "started" || card.Prompt != nil {
+		t.Fatalf("a run whose prompt was over reads %+v", card)
+	}
+
+	// the device's own number twice, and words after an end that was there to read
+	unsafe := func(d *testAttachedDispatch, why string) {
+		t.Helper()
+		thread, err := d.sender.agents.Thread(ctx, d.sent.RepoId, d.sent.Message.Thread)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if card, err := d.sender.card(ctx, thread, nil); !errors.Is(err, errAttachedStale) {
+			t.Fatalf("%s: %+v, %v", why, card, err)
+		}
+	}
+	d = started()
+	twice := []*agentPreparedSend{}
+	for range 2 {
+		prepared, err := d.local.prepareReply(ctx, d.card(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		prepared.message.Run = working()
+		twice = append(twice, prepared)
+	}
+	for _, prepared := range twice {
+		d.land(t, d.local, prepared)
+	}
+	unsafe(d, "the device used a number twice")
+	d = started()
+	if _, err := d.local.reply(ctx, d.card(t), result("done"), AgentMessageId{}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := d.sender.agents.prepareSend(ctx, &AgentSendArgs{Person: true, To: d.sent.Message.To.Name, Thread: d.sent.Message.Thread,
+		ThreadRepoId: d.sent.RepoId}, false, AgentMessageKindRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after.message.Run = steer()
+	d.land(t, d.sender, after)
+	unsafe(d, "the asker spoke after the end")
+}
+
 // The poll of an open session reads each card once, however many tasks wait,
 // and an ended task no more: it read both again for every task the session ever
 // had, each second.
