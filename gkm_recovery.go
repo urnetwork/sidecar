@@ -707,7 +707,7 @@ func (self *gkmGroupManager) recoverInFlow(ctx context.Context, args *GkmRecover
 	if err := self.syncEpochsInFlow(ctx, state); err != nil {
 		return finish(err)
 	}
-	return finish(self.runPendingInFlow(ctx))
+	return finish(self.runPendingInFlow(ctx, false))
 }
 
 // §10.8's self-join of this repo's group by external commit. joined is false, with no error, for a device the
