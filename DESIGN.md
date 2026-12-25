@@ -1849,7 +1849,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 **The list** (the only TTL table; I-18):
 
 ```yaml
-# metadata_list.yml v105; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
+# metadata_list.yml v106; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # §7.9, §10, §11). v6 adds to v5 (2026-11-04) connect-1's ShareCert, api-6's push-token slot sentinels, api-7's
 # {acl_}q, cascade signers, recovery bindings, restored bindings' recovery windows and orphaned networks, api-13's
 # per-eraser closure counters, evs-1's secret kind and orphans, evs-3's creation block, fence time, deleted flag
@@ -2293,15 +2293,12 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # v102, updated 2026-12-25 for mail that an Owner or Admin turned off for the whole network (owner decisions 1166 and
 # 1257). mx-3 gains mail_network_off: which network, by whom and when, until an Owner or Admin turns mail on again.
 # v103, updated 2026-12-25 for the same burned labels (owner decision 1301), whose code is written: dns-1 says so.
-<<<<<<< HEAD
-# v104, updated 2026-12-25 for the new mail proof (owner decision 1214). smtp-2: the key set's id becomes the proof's
-# version, and the commitments are SHA-256's. smtp-7 is withdrawn: no device fetches a key set.
-=======
 # v104, updated 2026-12-25 for an auth key's name (owner decision 1330). api-11 holds it sealed: we learn that a key has
 # one, and not what it says. Written, and in no release.
 # v105, updated 2026-12-25 for the roles a Team makes for itself (owner decisions 1286, 1290). api-3 gains the management
 # rights that those roles give a member, read from the network's signed log. In the server, not switched on.
->>>>>>> c8897a7e9e76d629230dfb4eea7767fd3cf08206
+# v106, updated 2026-12-25 for the new mail proof (owner decision 1214). smtp-2: the key set's id becomes the proof's
+# version, and the commitments are SHA-256's. smtp-7 is withdrawn: no device fetches a key set.
 # The preamble's Community paragraph now covers Pro without a compute plan too (CO-125).
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
@@ -3007,7 +3004,7 @@ ext-10:
 ext-11:
   service: Cloudflare, which terminates https://ur.io
   store: external
-  sees: every request to https://ur.io, page requests and smtp-7's fetches among them, with the client's address and time; it can alter page script, and through it request views while that script runs; never the key origin's code, key or token, since sidecar.ur.io is served direct (EX7; §19.5's W10)
+  sees: every request to https://ur.io, page requests among them, with the client's address and time; it can alter page script, and through it request views while that script runs; never the key origin's code, key or token, since sidecar.ur.io is served direct (EX7; §19.5's W10)
   why: ur.io is served through it; the key origin is not (owner decision 211)
   ttl: Cloudflare's
   owner: §18.8
@@ -35163,7 +35160,7 @@ Every statement in sidecar/design/PLAN.md (381 lines), traced to the sections th
 
 ## Appendix G. Server-visible metadata list
 
-§2.8 holds `metadata_list.yml` (v105, updated 2026-12-25 for the roles a Team makes for itself), the list the product promises: URnetwork's servers never receive plaintext content or keys, in any mode, and see only the values it names (D-TRUST-4), with two bounded exceptions, the platform report listener and the support conversation (§2.8). This appendix no longer copies it, so the two cannot drift. The list has 123 rows, 6 of them withdrawn: connect-1 to connect-5, api-1 to api-15 and api-17, sock-1 to sock-5, evs-1 to evs-30, gkm-1 to gkm-10, tls-1 to tls-5, cert-1 and cert-2, dns-1 and dns-2, smtp-1 to smtp-7, mx-1 to mx-4, ops-1 to ops-3, ext-1 to ext-19, compute-1 to compute-12 and support-1 to support-3; api-12, evs-20, gkm-3, smtp-7, ext-2 and ext-9 are withdrawn and keep their ids, so citations resolve.
+§2.8 holds `metadata_list.yml` (v106, updated 2026-12-25 for the new mail proof), the list the product promises: URnetwork's servers never receive plaintext content or keys, in any mode, and see only the values it names (D-TRUST-4), with two bounded exceptions, the platform report listener and the support conversation (§2.8). This appendix no longer copies it, so the two cannot drift. The list has 123 rows, 6 of them withdrawn: connect-1 to connect-5, api-1 to api-15 and api-17, sock-1 to sock-5, evs-1 to evs-30, gkm-1 to gkm-10, tls-1 to tls-5, cert-1 and cert-2, dns-1 and dns-2, smtp-1 to smtp-7, mx-1 to mx-4, ops-1 to ops-3, ext-1 to ext-19, compute-1 to compute-12 and support-1 to support-3; api-12, evs-20, gkm-3, smtp-7, ext-2 and ext-9 are withdrawn and keep their ids, so citations resolve.
 
 ## Appendix H. Research sources
 
