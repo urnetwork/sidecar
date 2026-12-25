@@ -2,6 +2,8 @@
 
 package sidecar
 
+// Model calls admitted by the host they run on.
+
 import (
 	"context"
 	"testing"

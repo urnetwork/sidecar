@@ -2,6 +2,8 @@
 
 package sidecar_test
 
+// A repo's key asked for before gkm has placed the repo.
+
 import (
 	"context"
 	"errors"

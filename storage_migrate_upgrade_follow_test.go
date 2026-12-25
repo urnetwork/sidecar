@@ -2,6 +2,8 @@
 
 package sidecar
 
+// Another device of a store that moved up to the hosted one.
+
 import (
 	"encoding/json"
 	"net/http"

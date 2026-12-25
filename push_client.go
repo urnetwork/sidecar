@@ -131,6 +131,12 @@ func (self *PushClient) Resync() {
 	self.feed.reconnect()
 }
 
+// Tells the client whether a person waits at it while no resident can push to it: versions pages then stand in
+// for the hints, every PushClientSettings.UnhintedRefetchInterval (push_state.go). False until told.
+func (self *PushClient) SetUnhinted(unhinted bool) {
+	self.feed.setUnhinted(unhinted)
+}
+
 // The version applied for topic, 0 when none.
 func (self *PushClient) Version(topic string) uint64 {
 	return self.feed.version(topic)

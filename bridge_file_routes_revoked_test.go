@@ -2,6 +2,8 @@
 
 package sidecar
 
+// What `ur bridge` lists of a peer that was revoked.
+
 import (
 	"testing"
 

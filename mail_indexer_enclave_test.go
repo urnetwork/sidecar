@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A Team's indexer enclave among the receivers of a block set (mail_indexer_enclave.go).
+
 import (
 	"slices"
 	"testing"

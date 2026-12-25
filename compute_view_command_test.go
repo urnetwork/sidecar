@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A view's signed command, read back as the network and the query it was made for (compute_view_command.go).
+
 import (
 	"context"
 	"encoding/json"

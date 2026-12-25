@@ -2,6 +2,8 @@
 
 package sidecar
 
+// What a restart leaves a run held to (harness_deadline_pins.go).
+
 import (
 	"context"
 	"encoding/json"

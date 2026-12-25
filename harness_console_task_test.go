@@ -2,6 +2,8 @@
 
 package sidecar_test
 
+// A console's task kept on its own device (harness_console_task.go).
+
 import (
 	"testing"
 

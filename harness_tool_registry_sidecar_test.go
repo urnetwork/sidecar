@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The tools a running Sidecar's Harness holds.
+
 import (
 	"slices"
 	"testing"

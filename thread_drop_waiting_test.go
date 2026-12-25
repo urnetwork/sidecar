@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A drop that waits for the device that holds the work (thread_drop_waiting.go).
+
 import (
 	"os"
 	"path/filepath"

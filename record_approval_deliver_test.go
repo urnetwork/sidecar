@@ -303,6 +303,47 @@ func TestApproverDeliversWhatItsRequesterCannotRead(t *testing.T) {
 	}
 }
 
+// An approval of a template, and one of a Harness grant, which its own requester activates, are owed to a requester that
+// does not read the log they are in; one of a publish, which the approver's device activates, is not.
+func TestApproverDeliversTheApprovalsNoActivationCarries(t *testing.T) {
+	world := newTestDeliverWorld(t)
+	template := world.putUses(world.requesterId, testApproverDnsTemplate(t), 3)
+	if err := world.approver.Decide(t.Context(), template.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, Uses: 3}, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	if delivered := world.delivered(); len(delivered) != 1 || !bytes.Equal(delivered[0], world.log.decisions[0]) {
+		t.Fatalf("%d deliveries of the template's approval", len(delivered))
+	}
+	harness, err := NewCanonicalAction(&protocol.CanonicalAction{
+		Kind: uint32(SidecarActionAccessRequest), Version: canonicalActionVersionHarnessGrant, Subject: world.requesterId.Bytes(),
+		GrantDst: []string{aclTestDst(testConfigId("deliver harness device"))}, GrantAllow: []string{"ssh"},
+		RuleId: testConfigId("deliver rule").Bytes(), ExpiresMillis: world.sidecar.clock.Now().Add(time.Hour).UnixMilli(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	authority, identity, _, err := world.approver.standing()
+	if err != nil {
+		t.Fatal(err)
+	}
+	spend := newTestSpendWorld(t)
+	for _, c := range []struct {
+		name   string
+		action *StoredCanonicalAction
+		owed   bool
+	}{
+		{name: "a Harness grant", action: harness, owed: true},
+		{name: "a publish", action: testDeliverPublish(t, world.requesterId)},
+	} {
+		request := world.put(world.requesterId, c.action, "")
+		approval := testQuorumDecision(t, spend, request, spend.member, spend.phone, protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE)
+		answer := &approvalOwnAnswer{request: request, storedSigned: approval, logIds: []Id{world.vaultId}}
+		if owed := world.approver.owesDelivery(authority, identity, answer); !answer.approves() || owed != c.owed {
+			t.Errorf("an approval of %s: owed %t, want %t", c.name, owed, c.owed)
+		}
+	}
+}
+
 // A cancel is delivered as filed, and a person's answer stands though its delivery fails.
 func TestApproverDeliversItsCancel(t *testing.T) {
 	world := newTestDeliverWorld(t)

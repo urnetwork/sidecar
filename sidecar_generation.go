@@ -112,6 +112,9 @@ type sidecarGeneration struct {
 	// closed once the start's post of the replaced clients' removals has returned (identity_remove_api.go)
 	replacedDone chan struct{}
 	core         sidecarCoreSync
+	// whether api is asked for core while the client is not connected too: a page's, whose requests pass where its
+	// socket is refused (§6.8's pages in place of hints)
+	coreByRequests bool
 }
 
 // connect's AuthorizationClosed for this generation's client: a close for unavailability is ignored, and anything
@@ -230,6 +233,7 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 		ctx:                 generationCtx,
 		cancel:              cancel,
 		core:                sidecarCoreSync{requests: NewMonitorValue(sidecarCoreRequest{})},
+		coreByRequests:      0 < self.settings.ProtocolSettings.UnhintedRefetchInterval,
 	}
 	if self.leg != nil {
 		testHookBarrier("sidecar.generation.start.before", args.identity.SidecarId.String())

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// What an agent is told of a save its person made on another device (file_open_notice_device.go).
+
 import (
 	"crypto/sha256"
 	"errors"

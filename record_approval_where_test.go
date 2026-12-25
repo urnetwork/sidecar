@@ -2,6 +2,8 @@
 
 package sidecar
 
+// Where an approval counts, and on which channel (record_approval_where.go).
+
 import (
 	"context"
 	"errors"

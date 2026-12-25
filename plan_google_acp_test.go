@@ -2,6 +2,8 @@
 
 package sidecar
 
+// Antigravity's ACP turns and requests (plan_google_acp.go).
+
 import (
 	"bufio"
 	"context"

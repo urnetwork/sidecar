@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The card of a template's pull request.
+
 import (
 	"strings"
 	"testing"

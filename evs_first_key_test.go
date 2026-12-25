@@ -1,5 +1,7 @@
 package sidecar
 
+// A gkm stand-in that holds no key until a test hands it one.
+
 import (
 	"context"
 	"fmt"

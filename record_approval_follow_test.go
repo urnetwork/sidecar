@@ -1,5 +1,7 @@
 package sidecar
 
+// A phone's lease of its vault's approvals (record_approval_follow.go).
+
 import (
 	"slices"
 	"testing"

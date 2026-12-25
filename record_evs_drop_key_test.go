@@ -2,6 +2,8 @@
 
 package sidecar_test
 
+// A deposit into a log whose drop key waits for a rotation.
+
 import (
 	"errors"
 	"testing"
