@@ -265,7 +265,7 @@ func (self *urCli) mountAddJj(ctx context.Context, params *urMountAddParams) err
 	}
 	// the network by its id, which no relabeling moves
 	remote := &sidecar.GitRemoteUrl{Network: identity.NetworkId.String(), RepoId: repoId}
-	result, err := jj.Clone(ctx, remote.String(), params.Dir, identity.committer(self.container))
+	result, err := jj.Clone(ctx, remote.String(), params.Dir, identity.committer())
 	if err != nil {
 		return err
 	}
