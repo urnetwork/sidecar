@@ -94,6 +94,9 @@ type SidecarApprovalItem struct {
 	// them, and whether nobody else has to sign it. Zero for any other kind.
 	StopBy string
 	Alone  bool
+	// A recovery_window's: denying here doesn't stop it, since the same code let this device in (config_recovery_owner.go).
+	// It then takes the signatures of the network's admins, where nobody else had to sign before.
+	DenyAsksSignature bool
 	// When the 72 h are over that a recovery waits out: a recovery_window's, and an admission's that a recovery key
 	// began, whose device gets in then at the earliest, once it has its signatures. The zero time for any other.
 	ActivatesAfter time.Time
