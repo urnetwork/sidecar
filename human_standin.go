@@ -37,10 +37,12 @@ var (
 // ErrHumanInputSavedTwice's words, which name neither the value nor its name.
 type humanInputSavedTwiceError struct{}
 
+// Says what the person can do about it, and where.
 func (*humanInputSavedTwiceError) Error() string {
 	return "human input: two saved secrets have this name; erase one of them in Settings › Privacy › Saved secrets or with ur secrets rm"
 }
 
+// A caller that asks only whether the value can be had is told, as for any other, that it cannot.
 func (*humanInputSavedTwiceError) Is(target error) bool { return target == ErrHumanInputUnavailable }
 
 // What a person sees, supplied by the agent. The name of a saved value

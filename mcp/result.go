@@ -120,6 +120,10 @@ type McpResult struct {
 	offline *McpHolderOffline
 	// A compatible Community read supplies its own measurement, even when incomplete.
 	evsRead *mcpEvsReadReport
+	// UnderReadFloor's: what held as the tool began, nil for a tool that reads nothing of the network's, and what a
+	// tool that has acted answers where it holds no longer
+	readFloor    *mcpReadBinding
+	readFloorRan *McpError
 	// the bytes behind each value the data holds encoded (Encoded)
 	encoded [][]byte
 }

@@ -9,6 +9,7 @@
 //	                           (ConfirmForwardingSetup), which only a confirmed call carries
 //	bridge.forwarding.witness  Sidecar.ForwardingWitness: the pin, whether it is §6.4's witnessed one, a fork, why a
 //	                           setup is due, and the zones the component's names answer under
+//	bridge.forwarding.changes  when a Community network's component may lack something (daemon_bridge_changes.go)
 //	bridge.forwarding.community  a Community network's pages for the component, a step at a time
 //	                           (daemon_bridge_community.go)
 //
@@ -137,6 +138,20 @@ func daemonForwardingMethods(paired func(sidecar *Sidecar) bool, communityHand d
 					return nil, err
 				}
 				return &DaemonForwardingWitnessReply{Pin: pin, Witnessed: witness.Witnessed, Fork: witness.Fork, SetupDue: string(witness.SetupDue), NameZones: witness.NameZones}, nil
+			},
+		},
+		{
+			Name:    DaemonMethodForwardingChanges,
+			Network: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				if err := check(call); err != nil {
+					return nil, err
+				}
+				reply, err := daemonForwardingChanges(ctx, call)
+				if err != nil {
+					return nil, err
+				}
+				return reply, nil
 			},
 		},
 		{

@@ -135,8 +135,11 @@ g commit-tree "$(g write-tree)" -p HEAD -m 'Original checks'`)
 	if c.parent, err = harnessCheckoutOid(commit); err != nil {
 		return err
 	}
-	c.original, err = harnessCheckoutOid(tree)
-	return err
+	if c.original, err = harnessCheckoutOid(tree); err != nil {
+		return err
+	}
+	self.removeLeftCopies(context.WithValue(ctx, harnessOpeningKey{}, true))
+	return nil
 }
 
 // Name the checkout as it stands now, its untracked files among it.

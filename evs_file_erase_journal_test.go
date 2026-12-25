@@ -10,6 +10,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"net/http"
 	"runtime"
 	"strings"
 	"testing"
@@ -243,6 +244,54 @@ func TestEvsFileEraseHeldIsJudgedAgainByTheLoop(t *testing.T) {
 	}
 }
 
+// A held erasure whose path could not be read is judged again after the retry interval, but where this device may read
+// the repo no more, by evs's word or its own state's, only at the next pass: asked every ten minutes, that answer would
+// come back for good.
+func TestEvsFileEraseHeldWithNoAccessWaitsForTheNextPass(t *testing.T) {
+	writer, _, _ := newEvsTestFileEraser(t)
+	client, path := writer.test.client, "secret.txt"
+	journal := client.fileEraseJournal()
+	after := evsTestAfterPushOf(writer)
+	if _, err := writer.write(t, path, []byte("one")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := evsTestEraseFile(t, writer, path, func() { after.set(nil, evsTestIsDryRun) }); !errors.Is(err, ErrEvsFileEraseUnfinished) {
+		t.Fatalf("an erasure whose dry run is not sent: %v", err)
+	}
+	after.set(nil, nil)
+	records, err := journal.records()
+	if err != nil || len(records) != 1 {
+		t.Fatalf("%d records: %v", len(records), err)
+	}
+	journal.hold(records[0])
+
+	served, repo := after.handler, writer.world.config.repo
+	refused := false
+	for _, c := range []struct {
+		name   string
+		status int
+		repo   *protocol.AclRepo
+		again  bool
+	}{
+		{name: "evs is away", status: http.StatusServiceUnavailable, repo: repo, again: true},
+		{name: "evs refuses the read", status: http.StatusForbidden, repo: repo},
+		{name: "the state holds the repo no more"},
+	} {
+		if after.handler = served; c.status != 0 {
+			after.handler = http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+				refused = true
+				evsTestRefuse(response, &evsTestRefusal{status: c.status, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE}})
+			})
+		}
+		writer.world.config.repo = c.repo
+		next, held, err := client.resumeFileErasures(context.Background())
+		if err != nil || !held || next.IsZero() == c.again || refused != (c.status != 0) {
+			t.Errorf("Case %s: due %s, held %t, asked %t, %v", c.name, next, held, refused, err)
+		}
+		refused = false
+	}
+}
+
 // An erasure taken up is measured by the versions it took, the greatest of them: a longer file written at the path since
 // is none, and its search documents may be more than one erasure takes. Where evs shows no whole history below the erased
 // version nothing is taken up, so that no erasure reads complete with a document of a hidden version left.
@@ -282,6 +331,37 @@ func TestEvsFileEraseIsTakenUpAtTheSizeItErased(t *testing.T) {
 	}
 	if taken := records[0]; taken.version != 2 || taken.paddedSize < 2000 || 4000 < taken.paddedSize {
 		t.Fatalf("taken up: %+v", taken)
+	}
+}
+
+// A directory stands where the erased file was, so evs shows no version of the file. The erasure is taken up at the most
+// documents an erasure may cut, which every file that was erased is within.
+func TestEvsFileEraseIsTakenUpUnderADirectory(t *testing.T) {
+	writer, _, _ := newEvsTestFileEraser(t)
+	path := "secret.txt"
+	for _, content := range [][]byte{evsTestContent("secret", 2000), evsTestContent("secret", 1000), nil} {
+		if _, err := writer.write(t, path, content); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := writer.write(t, path+"/notes.txt", []byte("notes")); err != nil {
+		t.Fatal(err)
+	}
+	writer.world.directoriesUnnumbered = true
+	note := &evsFileEraseNote{refId: writer.world.refId, version: 2, removalVersion: 3, path: path}
+	if err := writer.repo.fileEraseTakeUp(context.Background(), []*evsFileEraseNote{note}); err != nil {
+		t.Fatal(err)
+	}
+	records, err := writer.test.client.fileEraseJournal().records()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 1 {
+		t.Fatalf("%d taken up", len(records))
+	}
+	settings := writer.test.client.settings
+	if count, err := writer.repo.fileEraseChunkCount(records[0].target()); err != nil || int(count) != settings.FileEraseDocumentMaxCount*settings.FileErasePartMaxCount {
+		t.Errorf("%d documents: %v", count, err)
 	}
 }
 

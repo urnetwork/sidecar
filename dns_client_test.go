@@ -392,6 +392,8 @@ func TestDnsRecordEffectEndsWithWhatItLeft(t *testing.T) {
 		{name: "a text with escaped bytes", action: action(SidecarActionDnsSet, "TXT", `"a\"b" c\;`), version: 9, standing: []string{`"a\034b" "c;"`}},
 		{name: "another text", action: action(SidecarActionDnsSet, "TXT", `"berth eight"`), version: 9, standing: []string{`"berth nine"`}, ended: true},
 		{name: "a host name with no final dot", action: action(SidecarActionDnsSet, "MX", "10 Mail.example"), version: 9, standing: []string{"10 mail.example."}},
+		{name: "a byte past 255", action: action(SidecarActionDnsSet, "TXT", `a\300b`), version: 9, standing: []string{`"a,b"`}},
+		{name: "a backslash at the end", action: action(SidecarActionDnsSet, "TXT", `one\`), version: 9, standing: []string{`"one"`}},
 		{name: "numbers with zeros before them", action: action(SidecarActionDnsSet, "SRV", "010 05 0443 box.example."), version: 9, standing: []string{"10 5 443 box.example."}},
 		{name: "another number", action: action(SidecarActionDnsSet, "MX", "10 mail.example."), version: 9, standing: []string{"20 mail.example."}, ended: true},
 		{name: "a host name of digits", action: action(SidecarActionDnsSet, "MX", "10 07"), version: 9, standing: []string{"10 7."}, ended: true},

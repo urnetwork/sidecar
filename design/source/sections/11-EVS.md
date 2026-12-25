@@ -1974,6 +1974,9 @@ helper      git-remote-ur (§4.10) answers capabilities with connect (gitremote-
             the bare repository behind the same hook
 names       <net>: a label or alias (§12's ResolveNetworkLabel); <repo>: a display name from the config
             repo, or id:<repo_id>; the first use creates an implicit mount under <state>, with no listener
+fresh       a git session, over git-remote-ur or a mount's own http or ssh front, begins with the refs it follows and
+            those the store lists as moved since replayed, so another device's new branch is there with no hint; a
+            front that cannot read the store serves what the device last read, and ssh says so
 first key   a device given a repo a moment ago holds no key of it until another device delivers one, seconds after
             the log says so (§10): ur mount add and a git session wait for it, FirstKeyTimeout (20 s) at most, and
             past that say what they wait for; the mount replays by itself once the key comes. A chat a person starts
@@ -2903,7 +2906,9 @@ shed     past 100 ms of queueing delay it refuses, 429 RESOURCE_EXHAUSTED with r
          light network is never refused while a flood holds more than its weighted share, and its pushes are
          served within the interval, while a burst past a network's weighted share, other networks of the window
          holding theirs, gets 429s with retry_after_ms of one interval even when those shares go unused, so a
-         burst spreads over intervals (owner decisions 617, 668)
+         burst spreads over intervals (owner decisions 617, 668); a write priced above a whole interval's share waits
+         while each interval's unspent P1 is kept for it, within what B holds, until together they cover it, and what
+         was kept lapses with it, or with an interval that has no share
 fallback a process without a fresh allowance for 60 s runs P1 and unfunded P2 at half its last shares and funded P2 at
          most at its last minute's rate, and one that never had an allowance, at start, runs them within the refill
          over twice the process count unless the loop's saved state shows B at zero; P0 runs at once throughout;
@@ -3783,7 +3788,10 @@ boundary  a merged repo's history keeps its statements, chains and signatures, t
           entries in a stream of its own that the ingester fills from the merge's ref and that EvsMoved closes, each
           entry keeping the source's log_id, bytes, signature and writer's chain, judged with no pin (11.12's vault
           row; RECORD.md section 4.1). A whole move signs no new EvsMoved (D-EVS-82). It preserves a prior witness
-          byte for byte and verifies its original signed pin and exact C_v on the continuing history. A whole
+          byte for byte and verifies its original signed pin and exact C_v on the continuing history. Once a
+          base has passed that pin it takes the EvsMoved as a reader does, while its signer is a repo admin. An earlier
+          merge's GroupForm it takes by its signature and exact ladder though its signer is gone, because the source
+          took it while that device might sign one. A whole
           arrival carrying prior witnesses or a GKM floor reserves its own hidden state when the fresh destination
           is first placed. Earlier builds refuse that state. It opens intake only after binding the frozen source's
           floor, count and ordered digest of GroupForms. The copied signed forms and ladders must prove that floor.
@@ -3821,7 +3829,7 @@ older     an import merges a store as old as its export, so a device that went o
           the export, with no alarm, however far the store in use goes on; its other refs sync on. `ur storage status`
           says when the export was taken, how many changes are kept aside, and how many the device had read and no
           longer holds. Each ERASE it holds that the export predates it sends to the destination again before that
-          first read answers (11.12's residual row). A repo of more refs than one statement covers, 1 MiB of rows,
+          first read answers (11.12's residual row), and holds on to for another import, whatever it destroyed. A repo of more refs than one statement covers, 1 MiB of rows,
           some 18,000, comes in without one
 vouch     a device that starts at a newer base than an EvsMoved's pin takes it only while its signer stands as a repo
           admin (11.9's judged row), so what a person moved in with a phone would be lost to them with the phone.
@@ -4035,8 +4043,9 @@ between   a device takes the hosted store with the first repo that moved, and th
           the old holder over evs/store as before, with no token on it (I-7). The holder reads and writes it until
           its cut, and its moved answer sends the call back to the hosted store. A process of that store can keep for
           some seconds its answer that the repo is not there or is arriving, so for a repo the log names the call says
-          then that it is still moving, as below for a device that joined. The hosted evs says where a repo or
-          a key group's repo is, before each call until it serves the repo, and nothing goes to the holder on an
+          then that it is still moving, as below for a device that joined, and so does one on a repo that the
+          store serves by then, where the process it comes to still calls the repo arriving. The hosted evs says
+          where a repo or a key group's repo is, before each call until it serves the repo, and nothing goes to the holder on an
           earlier word: a holder that came back from an older copy of its store takes writes to a repo that left it,
           the hosted gkm refuses the group of a repo it does not hold with the 403 of any other refusal, and answers
           for an arriving one from the keys that came so far. A repo that evs keeps as moved from a stay before a
@@ -4048,8 +4057,8 @@ between   a device takes the hosted store with the first repo that moved, and th
           until the move is over, so it hears at once what others write there
 joined    a device that joined the network in the middle of the move never used the old store. The log goes on naming its
           holder as the store indexer: at the first call on a repo of the log, or on its keys, that the hosted store does
-          not hold, the device keeps that store in its storage.state and goes on as one that went over, unless it knows
-          that store's move to be over. The holder judges by its own log, which stopped as the move began, and so refuses
+          not hold, 404 or arriving there, the device keeps that store in its storage.state and goes on as one that went
+          over, unless it knows that store's move to be over. The holder judges by its own log, which stopped as the move began, and so refuses
           a device admitted since: such a call says EVS_HOLDER_OFFLINE, as while the holder is away, and that the repo is
           still moving, never that it is not there. An island's log names no store indexer, so a device that joins while
           an island moves up is still told that a repo to come is not there
@@ -4190,13 +4199,17 @@ give up   any device that may name a store indexer names one: the removal ends a
           keeper sends it ahead of the last step, which waits for it
           The removal goes on under its own naming alone, whose nonce it keeps before the post, so a stop right after it
           takes no later naming of a person's for its own. A person who names a device drops what the same device still
-          has waiting of an older naming. A removal nobody has started goes with any naming made since it was asked for
+          has waiting of an older naming. A removal nobody has started goes with any naming made since it was asked for,
+          and one that starts signs no naming of its own while the first statement of a person's stands without its second
           While the last step runs, the store's log refuses a naming, so its person is told at once instead of naming a
           device whose store ends in the same moment. One whose first statement landed since the removal was asked for
           gives the removal up, though the keeper is the store indexer until its second lands; a second designation
           from before that is no word since, and ends with the keeper's own. A naming the log refuses takes that second
           statement along, which alone would leave the network no store, and one left to be posted later is dropped
           once the device whose designation it ends has been named again
+          Of several designations the earliest is the store indexer, and a naming is the newest, so its act ends every
+          other one that stands, the store indexer's last, and where it names the store indexer again ahead of the
+          naming. One left behind by an act that landed by half would take the store in place of the device named
 left      each other device begins a new island, with a directory, a Genesis and an anchor of its own, never one it had
           before. What it had signed in the store left stands there. That store's holder answers it one read, the log
           up to its own leave (GET /network/config/projection), so a device that was away learns why it is refused:
