@@ -583,22 +583,20 @@ func TestEvsImportAnswerOfTheStoreLeftIsForgotten(t *testing.T) {
 		check := newEvsImportedTestCase(t)
 		device := check.device(t, newEvsTestStore(t))
 		check.bringBack(t, check.admin)
-		imported := check.site.imported
-		check.site.serve(nil, nil)
+		check.site.serve(nil, check.site.imported)
 		check.site.leaveUnanswered(func(writer http.ResponseWriter, request *http.Request) {
 			device.client.pins.forgetImportAsked()
 			if !answered {
 				writer.WriteHeader(http.StatusServiceUnavailable)
 				return
 			}
-			check.site.leaveUnanswered(nil)
-			check.site.ServeHTTP(writer, request)
+			// as a store that keeps none
+			(&evsImportedTestSite{world: check.world}).ServeHTTP(writer, request)
 		})
 		if _, _, err := evsTestRead(t, device, check.world, "a.txt"); !errors.Is(err, ErrEvsHeadForked) {
 			t.Fatalf("a head of the store left, its ask answered %t: %v", answered, err)
 		}
 		check.site.leaveUnanswered(nil)
-		check.site.serve(nil, imported)
 		if got, _, err := evsTestRead(t, device, check.world, "a.txt"); err != nil || string(got) != "a 2" {
 			t.Errorf("the store in use after an ask answered %t: %q %v", answered, got, err)
 		}
