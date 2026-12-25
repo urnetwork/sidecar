@@ -109,6 +109,9 @@ func printUrStatus(cli *urCli, reply *urStatusReply) {
 		case 0 < len(network.KeptDevices):
 			fmt.Fprintln(out, "  keys:     this computer started over here: ur keychain start-over --undo takes it back until another device lets it in")
 		}
+		if network.UpdateRequired {
+			fmt.Fprintf(out, "  version:  %s: %s\n", urNewerVersionNeeds, cli.newerVersionWay(reply))
+		}
 		printUrNetworkConfig(cli, &network)
 		printUrNetworkStanding(out, &network)
 		printUrNoRecoveryCode(out, &network)

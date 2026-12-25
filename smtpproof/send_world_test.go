@@ -6,6 +6,7 @@
 // quota's store, the gate and the world's DNS and web PKI. No network, no real mail server and no address but RFC 5737's.
 //
 //	one device alone     a mail to a server with CHUNKING, one without, and one past the DATA limit
+//	near the limit       a mail of close to 100 KiB to a server without CHUNKING
 //	a broken upload      starts over from nothing, and the server gets the mail once
 //	side by side         as many networks' sends at once as -send-count says (100 for EDGE-1), under the edge's defaults
 
@@ -359,6 +360,27 @@ func TestTheOnlyDeviceSendsToAnOutsideServer(t *testing.T) {
 		t.Logf("%s, a body of %d octets: outcome %d in %v, %d octets written", vector.domain, vector.bodyCount*len(line), outcome.Outcome,
 			time.Since(start), world.writtenByteCount.Load()-written)
 	}
+}
+
+// A mail close under the DATA limit, to a server that doesn't take one in pieces: the largest proof this release makes.
+func TestAMailNearTheDataLimitArrives(t *testing.T) {
+	world := newTestSendEdgeWorld(t)
+	device := world.addDevice()
+	const domain = "whole.example"
+	mx := world.sends.AddDomain(domain, "mx."+domain, netip.MustParseAddr("192.0.2.26"), sidecartest.SmtpDataOnlyMxScript(), true)
+	line := strings.Repeat("abcdefg ", 8) + "\r\n"
+	bodyCount := (testSendDataMaxByteCount - 3072) / len(line)
+	message := world.sends.Message([]string{"bob@" + domain}, nil, "", "a subject", strings.Repeat(line, bodyCount))
+	start := time.Now()
+	outcome, err := testSend(t.Context(), device, message, domain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outcome.Outcome != sidecar.SmtpOutcomeSent || outcome.Mode != sidecar.SmtpModeData {
+		t.Fatalf("a body of %d octets: %+v", bodyCount*len(line), outcome)
+	}
+	testOneTransaction(t, mx, "bob@"+domain, sidecar.SmtpModeData, "Subject: a subject\r\n", strings.Repeat(line, bodyCount))
+	t.Logf("a body of %d octets: %v, %d checks, %d octets written", bodyCount*len(line), time.Since(start), world.verifier.checkCount.Load(), world.writtenByteCount.Load())
 }
 
 // A connection that breaks while a part goes up, as a phone's does when its app is put away: the mail starts over from

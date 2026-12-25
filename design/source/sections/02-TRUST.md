@@ -204,7 +204,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 **The list** (the only TTL table; I-18):
 
 ```yaml
-# metadata_list.yml v101; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
+# metadata_list.yml v102; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # §7.9, §10, §11). v6 adds to v5 (2026-11-04) connect-1's ShareCert, api-6's push-token slot sentinels, api-7's
 # {acl_}q, cascade signers, recovery bindings, restored bindings' recovery windows and orphaned networks, api-13's
 # per-eraser closure counters, evs-1's secret kind and orphans, evs-3's creation block, fence time, deleted flag
@@ -647,6 +647,8 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # v101, updated 2026-12-25 for deleted Burner addresses, whose mail bounces at once (owner decision 1301). dns-1 will hold
 # a null MX at each burned label, for good, from which dns learns that this label existed and takes no mail. Being built;
 # the code publishes none yet.
+# v102, updated 2026-12-25 for mail that an Owner or Admin turned off for the whole network (owner decisions 1166 and
+# 1257). mx-3 gains mail_network_off: which network, by whom and when, until an Owner or Admin turns mail on again.
 # The preamble's Community paragraph now covers Pro without a compute plan too (CO-125).
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
@@ -1261,10 +1263,10 @@ mx-2:
   owner: §15.4
 mx-3:
   service: mxedge, dns
-  store: mail_network, mail_host_key, mail_direct_mx; Redis {mxr_<net>}
-  sees: mail-enabled networks, a Community network's one receiver, its mail repos' holder, showing only as the client listening on its smtp/25/mx (sock-1; §15.4, owner decision 816, answer 23); mail host keys (host mx or mx.<scope>, receiver sidecar_id, SPKI hash, state, publish and retire times); direct-MX receivers and addresses (Team); the route projection of mail-enabled labels, aliases, Team scopes and custom MX hosts, keyed by the SNI's routable part, each with its network, host, flags and up to 64 receivers' sidecar_ids from its published host keys, newest first, for the router's wake hint (§15.6); no burner table and no per-network address (owner decisions 32, 34)
+  store: mail_network, mail_network_off, mail_host_key, mail_direct_mx; Redis {mxr_<net>}
+  sees: mail-enabled networks; networks whose mail an Owner or Admin turned off, by whom, and when; a Community network's one receiver, its mail repos' holder, showing only as the client listening on its smtp/25/mx (sock-1; §15.4, owner decision 816, answer 23); mail host keys (host mx or mx.<scope>, receiver sidecar_id, SPKI hash, state, publish and retire times); direct-MX receivers and addresses (Team); the route projection of mail-enabled labels, aliases, Team scopes and custom MX hosts, keyed by the SNI's routable part, each with its network, host, flags and up to 64 receivers' sidecar_ids from its published host keys, newest first, for the router's wake hint (§15.6); no burner table and no per-network address (owner decisions 32, 34)
   why: route by SNI; verify direct MX (owner decision 33)
-  ttl: mail_network until mail is turned off or its network deleted; host keys 30 d after retirement; direct-MX rows until DELETE or their receiver's removal; {mxr_} projects them (§19.7)
+  ttl: mail_network until mail is turned off or its network deleted; mail_network_off until an Owner or Admin turns mail on again or its network is deleted, the person leaving it with their account; host keys 30 d after retirement; direct-MX rows until DELETE or their receiver's removal; {mxr_} projects them (§19.7)
   owner: §15.15
 mx-4:
   service: mxedge (platform listener)
