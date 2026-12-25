@@ -154,7 +154,7 @@ func (self *urBridgeSink) AddRefusedClientCallback(callback sidecar.BridgeRefuse
 	})
 }
 
-// The same source: the devices the bridge's links reach whose contracts failed the links' destination check.
+// The same source: the devices the bridge's links reach, of each link that was refused or got no session.
 func (self *urBridgeSink) AddRefusedTargetCallback(callback sidecar.BridgeRefusedTargetFunction) func() {
 	return self.bridge.AddRefusedTargetCallback(func(targetSidecarId connect.Id) {
 		callback(sidecar.Id(targetSidecarId))
