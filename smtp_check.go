@@ -13,13 +13,15 @@
 //	          envelope groups, the message part and the header parts; DATA adds the body's octets over its
 //	          DataBytesPerSecond. A phone prices it on the p/ record of the host the rendezvous hash of the effect
 //	          key picks (SmtpOutboxRunner's pick), and the wait for that host is not known, so it adds none
+//	upload    what the proofs and the message come to for the mode, in whole MB, where this host proves and the mode is
+//	          known, else 0 (smtpUploadByteCount)
 //	predict   too_large when the mode is data and the bytes pass the cap, unknown when the mode is unknown and
 //	          they pass it or no cap is known for a mode that could be data, else ok
 //
 // The or/ scan reads every kept outcome record, which the 30 days or/ keeps bound (a reading: §15.7 gives no index
 // by domain). Nothing here logs.
 //
-// Off the sidecar_http leg: a page Worker sends no mail (§18.10).
+// Off the sidecar_http leg, whose Worker sends no mail (§18.10).
 
 package sidecar
 
@@ -79,6 +81,51 @@ func smtpSendDelay(recipientCount int, headerByteCount uint64, bodyByteCount uin
 	return delay
 }
 
+// What a send's proofs come to in octets, about 2 a witness bit: the key part, and DATA's body part past its octets; a
+// recipient; an octet of the header block; and an octet of DATA's body. smtpproof's parts under AES-128-GCM, which the
+// client offers first, are within a tenth of them; ChaCha20-Poly1305, which an MX may choose, takes up to twice as much.
+const (
+	smtpUploadKeyByteCount         = 1_250_000
+	smtpUploadDataByteCount        = 300_000
+	smtpUploadRecipientByteCount   = 10_000
+	smtpUploadHeaderOctetByteCount = 660
+	smtpUploadBodyOctetByteCount   = 200
+	// what an upload is rounded to, so that every app shows the same number
+	smtpUploadUnitByteCount = 1_000_000
+)
+
+// About what a send of recipientCount recipients, a header block of headerByteCount octets and a body of bodyByteCount
+// uploads in mode, in whole MB and at least one. BDAT opens no octet of the body, so its proofs do not grow with it. 0
+// for an unknown mode.
+func smtpUploadByteCount(recipientCount int, headerByteCount uint64, bodyByteCount uint64, mode SmtpMode) uint64 {
+	uploadByteCount := smtpUploadKeyByteCount + uint64(recipientCount)*smtpUploadRecipientByteCount +
+		headerByteCount*smtpUploadHeaderOctetByteCount + headerByteCount + bodyByteCount
+	switch mode {
+	case SmtpModeBdat:
+	case SmtpModeData:
+		uploadByteCount += smtpUploadDataByteCount + bodyByteCount*smtpUploadBodyOctetByteCount
+	default:
+		return 0
+	}
+	return max((uploadByteCount+smtpUploadUnitByteCount/2)/smtpUploadUnitByteCount, 1) * smtpUploadUnitByteCount
+}
+
+// The upload of one domain's send in mode, 0 for a message that did not assemble or a mode not known.
+func (self *smtpSendPlan) uploadByteCount(domainPlan *smtpDomainPlan, mode SmtpMode) uint64 {
+	if self.wire == nil || mode == SmtpModeUnknown {
+		return 0
+	}
+	headerByteCount, err := self.wire.headerByteCount()
+	if err != nil {
+		return 0
+	}
+	byteCount, err := self.wire.ByteCount(mode)
+	if err != nil {
+		return 0
+	}
+	return smtpUploadByteCount(len(domainPlan.recipients), headerByteCount, byteCount-min(headerByteCount, byteCount), mode)
+}
+
 // The member's consented prover hosts' p/ records, by sidecar.
 func (self *SmtpSender) memberProverRecords(ctx context.Context) (map[Id]*SmtpProverRecord, error) {
 	records, err := self.args.Mailbox.ListProverRecords(ctx)
@@ -136,6 +183,7 @@ func (self *SmtpSender) Check(ctx context.Context, message *SmtpOutboundMessage)
 
 	// the proving host's measure and cap: this one's, or for a host that only queues the member's prover hosts'
 	measure := self.localMeasure()
+	provesHere := measure != nil
 	capByteCount := uint64(0)
 	if measure != nil {
 		capByteCount = measure.DataProofBytes
@@ -191,6 +239,9 @@ func (self *SmtpSender) Check(ctx context.Context, message *SmtpOutboundMessage)
 			CapByteCount:  capByteCount,
 			ExpectedDelay: smtpSendDelay(len(domainPlan.recipients), headerByteCount, bodyByteCount, delayMode, measure),
 			Prediction:    SmtpCheckOk,
+		}
+		if provesHere {
+			domainCheck.UploadByteCount = smtpUploadByteCount(len(domainPlan.recipients), headerByteCount, bodyByteCount, mode)
 		}
 		switch {
 		case mode == SmtpModeData && capByteCount < byteCount:

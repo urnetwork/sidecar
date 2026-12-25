@@ -118,6 +118,7 @@ type providerKeyMeterArgs struct {
 	Clock    Clock
 }
 
+// Keeps what this device's calls on provider keys cost, and holds the most a call under way may cost.
 type providerKeyMeter struct {
 	store    SidecarStore
 	settings *ProviderKeySettings

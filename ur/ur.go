@@ -1,5 +1,5 @@
-// Package ur is how a Go app reaches the sidecar it runs in (DESIGN-COMPUTE.md §58.5, CO-196): it publishes a name of
-// the person's network, keeps files in EVS, and sends mail, each from its own main.
+// Package ur is how a Go app reaches its network (DESIGN-COMPUTE.md §58.5, CO-196): it publishes a name of the person's
+// network, keeps files in EVS and follows them, sends mail, and dials, each from its own main.
 //
 //	func main() {
 //		listener, err := ur.ListenTls("tls/443/notes")
@@ -13,8 +13,11 @@
 // recipient, asks the person, and the call waits for the answer. A no is ErrRefused. The answer belongs to the exact
 // file: once it is built again, it asks again.
 //
-// Each call is an import of the file's own (bridge_wasip1.go), and Go's linker drops the ones a program never reaches,
-// so the file's import list says what it can do at all. Anywhere but in a Go app each call answers ErrNotGoApp.
+// Each process has a device and a sidecar of its own, which run outside of the file. This package holds two small remotes
+// for them and no engine. Every call has a stream on the pipe that joins the two (ur/wire). An area opens its streams by
+// an import of its own (bridge_wasip1.go), and Go's linker drops those that a program never reaches, so the file's import
+// list says what it can do at all. A file that needs an area its app doesn't have isn't started there. Anywhere but in a
+// Go app each call answers ErrNotGoApp.
 //
 // Everything here is safe for concurrent use. The package imports the standard library alone, since every Go app carries
 // what it imports.
@@ -24,11 +27,9 @@ import (
 	"errors"
 	"io/fs"
 	"strings"
-)
 
-// What the bridge's calls look like. A file that needs a call its app doesn't have isn't started there, so a program
-// needs no check of its own.
-const BridgeVersion = 1
+	"github.com/urnetwork/sidecar/ur/wire"
+)
 
 // Why a call failed: errors.Is(err, ur.ErrConflict) and the like. An error of the bridge is an *Error.
 var (
@@ -46,42 +47,33 @@ var (
 	ErrInvalid = errors.New("invalid")
 	// it may have been done or not: look before doing it again
 	ErrUncertain = errors.New("it isn't certain whether this was done")
+	// this app doesn't know what is asked of it: a newer one does
+	ErrNewerApp = errors.New("this needs a newer app")
 	// it went wrong for another reason, which the message says
 	ErrFailed = errors.New("failed")
 	// this program doesn't run as a Go app
 	ErrNotGoApp = errors.New("ur works in a Go app alone: start it with ur go run")
 )
 
-// How the host names each reason. The numbers are the bridge's format; go_app_call.go in the root holds the same.
-const (
-	codeRefused      = 1
-	codeNotFound     = 2
-	codeConflict     = 3
-	codeTooMuch      = 4
-	codeOffline      = 5
-	codeCannotListen = 6
-	codeInvalid      = 7
-	codeClosed       = 8
-	codeFailed       = 9
-	codeUncertain    = 10
-	codeNewerApp     = 11
-	// the engine's own: too many calls or bytes are open, and the app never saw this one
-	codeEngineTooMuch = -1
-)
+var codeErrors = map[wire.Code]error{
+	wire.CodeRefused:      ErrRefused,
+	wire.CodeNotFound:     fs.ErrNotExist,
+	wire.CodeConflict:     ErrConflict,
+	wire.CodeTooMuch:      ErrTooMuch,
+	wire.CodeOffline:      ErrOffline,
+	wire.CodeCannotListen: ErrCannotListen,
+	wire.CodeInvalid:      ErrInvalid,
+	wire.CodeClosed:       fs.ErrClosed,
+	wire.CodeFailed:       ErrFailed,
+	wire.CodeUncertain:    ErrUncertain,
+	wire.CodeNewerApp:     ErrNewerApp,
+}
 
-var codeErrors = map[int32]error{
-	codeRefused:       ErrRefused,
-	codeNotFound:      fs.ErrNotExist,
-	codeConflict:      ErrConflict,
-	codeTooMuch:       ErrTooMuch,
-	codeOffline:       ErrOffline,
-	codeCannotListen:  ErrCannotListen,
-	codeInvalid:       ErrInvalid,
-	codeClosed:        fs.ErrClosed,
-	codeFailed:        ErrFailed,
-	codeUncertain:     ErrUncertain,
-	codeNewerApp:      ErrFailed,
-	codeEngineTooMuch: ErrTooMuch,
+func codeError(code wire.Code) error {
+	if err := codeErrors[code]; err != nil {
+		return err
+	}
+	return ErrFailed
 }
 
 // A call that the bridge answered with an error. Unwrap gives one of the errors above, fs.ErrNotExist or fs.ErrClosed.

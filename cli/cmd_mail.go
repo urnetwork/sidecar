@@ -19,7 +19,7 @@
 //	ur mail ls, unread, read, search   a mailbox's or category's messages (cmd_mail_read.go)
 //	ur mail save                       the files of one message (cmd_mail_save.go)
 //	ur mail send, reply                writes one (cmd_mail_write.go)
-//	ur mail delete, block, blocked, unblock
+//	ur mail delete, block, blocked, unblock, rule, keep
 //	                                   puts messages in Trash, and refuses a sender's mail (cmd_mail_change.go)
 //
 // `ur status` prints a mail line from the same method for each hosted network, and the prompt while it holds. The
@@ -54,7 +54,7 @@ func init() {
 			"  ur mail recipients rm <alias> <recipient> [--network=<net>]\n  ur mail place [--network=<net>]\n  ur mail records [--network=<net>] [--check]\n  ur mail records fix [--network=<net>] [--dry-run] [--yes]\n" +
 			"  ur mail indexer grant [--network=<net>]\n  ur mail indexer revoke [--network=<net>]\n" +
 			urMailWaitingUsage + "\n" + urMailAddressUsage + "\n" + urMailMessagesUsage,
-		examples: urMailExamplesText(smtpProverPinned()),
+		examples: urMailExamples,
 		summary:  "make a mail address, read, search, write and delete mail, block a sender, and check the network's records, status and credential",
 		run:      runUrMail,
 	})
@@ -72,6 +72,8 @@ var (
 	errUrMailNoKey = errors.New("this device waits for the key of the network's mail, which another of the network's devices gives it: turn one on, then try again")
 	// What the person said yes to isn't there any more: that device finished it, or another one began again.
 	errUrMailChanged = errors.New("what the other device left has changed, so nothing was done: run ur mail enable again")
+	// An Owner or Admin turned mail off for everybody, which no device's own ur mail enable takes back.
+	errUrMailTurnedOff = errors.New("mail is off for the whole network: an Owner or Admin turned it off, and one of them turns it on again with ur admin mail enable")
 	// The person said no.
 	errUrMailStaysOff = errors.New("mail stays off")
 )
@@ -92,16 +94,8 @@ const urMailExamples = "  ur mail address add bo                          make t
 	"  ur mail disable                                 receive no more mail on this computer\n" +
 	"  ur mail status                                  whether mail arrives and goes out, and why not"
 
-// Said wherever ur speaks of sending while it has no prover. The apps that can send such a mail are named here once a
-// release holds one that does.
-const urMailNoProver = "this version of ur can't send mail to addresses outside the network. Mail inside the network works"
-
-func urMailExamplesText(proves bool) string {
-	if proves {
-		return urMailExamples
-	}
-	return urMailExamples + "\n\nNote: " + urMailNoProver + "."
-}
+// Said where the daemon's status says that it has no prover, as an ephemeral one's does.
+const urMailNoProver = "ur with --ephemeral can't send mail to addresses outside the network. Mail inside the network works"
 
 // The daemon's MailClient as the mail and id methods use it: *sidecar.MailClient is one, and a test stands a fake in.
 type urMailClient interface {
@@ -164,6 +158,8 @@ type urMailStatusReply struct {
 	Refused      bool        `json:"refused,omitempty"`
 	// Mail was turned off on this device.
 	OffHere bool `json:"off_here,omitempty"`
+	// When an Owner or Admin turned mail off for the whole network, 0 where none did or it is on again.
+	TurnedOffTimeMillis int64 `json:"turned_off_time_ms,omitempty"`
 	// This device is not one to receive now, and nothing is wrong with it: Problem says why.
 	NotReceiver bool `json:"not_receiver,omitempty"`
 	// When the permission to receive ends, 0 where it has no end.
@@ -336,6 +332,9 @@ func urMailStatusReplyOf(status *sidecar.MailClientStatus) *urMailStatusReply {
 		reply.StorageFull = status.Network.StorageFull
 		reply.Spent = status.Network.Spent
 		reply.DirectMx = status.Network.DirectMx
+		if !status.Network.TurnedOffTime.IsZero() {
+			reply.TurnedOffTimeMillis = status.Network.TurnedOffTime.UnixMilli()
+		}
 	}
 	if unfinished := status.Unfinished; unfinished != nil {
 		reply.Unfinished = &urMailUnfinishedReply{RepoId: unfinished.RepoId, Device: unfinished.Device, MayReplace: unfinished.MayReplace}
@@ -457,6 +456,8 @@ func turnOnUrMail(ctx context.Context, cli *urCli, network string, ask bool) err
 			return errUrMailNoKey
 		case strings.Contains(err.Error(), sidecar.ErrMailNotUnfinished.Error()):
 			return errUrMailChanged
+		case strings.Contains(err.Error(), sidecar.ErrMailTurnedOff.Error()):
+			return errUrMailTurnedOff
 		default:
 			return err
 		}
@@ -552,7 +553,7 @@ func runUrMailCommand(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	case options["place"] == true:
 		return runUrMailPlace(ctx, cli, network)
 	}
-	return errors.New("ur mail takes address add, address ls, address rm, ls, unread, read, search, send, reply, delete, block, blocked, unblock, waiting, cancel, enable, disable, status, credential, recipients rm, records, place, indexer grant or indexer revoke")
+	return errors.New("ur mail takes address add, address ls, address rm, ls, unread, read, search, send, reply, delete, block, blocked, unblock, rule, keep, waiting, cancel, enable, disable, status, credential, recipients rm, records, place, indexer grant or indexer revoke")
 }
 
 // urApproveWhere's words for the approval that the receiver waits for, "" for none.
@@ -571,7 +572,10 @@ func formatUrMailStatus(reply *urMailStatusReply, approveWhere string) []string 
 		state = "on"
 	}
 	notes := []string{}
-	if reply.OffHere {
+	switch {
+	case reply.TurnedOffTimeMillis != 0:
+		notes = append(notes, "an Owner or Admin turned it off for the whole network, and turns it on again with ur admin mail enable")
+	case reply.OffHere:
 		notes = append(notes, "off on this device: ur mail enable turns it on")
 	}
 	if reply.StorageFull {

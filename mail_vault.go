@@ -38,6 +38,8 @@
 //	          (ErrMailVaultPartLeft) with the time of the try, and so does the erasure's state. The owner's devices try
 //	          again at the ingestor's passes (ResumeOpenDeletions), as they finish a deletion a crash cut off, with no
 //	          second confirmation: the entry's id is what the person confirmed
+//	trash     a login a person is done with waits in Trash before its deletion, and every call here but
+//	          mail_vault_trash.go's reads it as no entry
 //	erased    an entry a committed vault ERASE names is never read again, since a version whose slot key is gone
 //	          reads as tamper; its id never takes a new entry
 //	never     no index covers vault/ (D-MAIL-16, D-EVS-43), since a mailbox's other readers may not read it, and this
@@ -309,6 +311,9 @@ func (self *MailVault) VaultEntries(ctx context.Context) ([]*protocol.VaultEntry
 			continue
 		case err != nil:
 			return nil, err
+		case entry.GetTrashed() != 0:
+			// in Trash (mail_vault_trash.go)
+			continue
 		}
 		entries = append(entries, mailVaultAnswerOf(entry))
 		if address := entry.GetAddress(); address != "" {
@@ -386,6 +391,8 @@ func (self *MailVault) PutVaultEntry(ctx context.Context, entry *protocol.VaultE
 		}
 		current, version, err := self.openEntry(ctx, entryId)
 		switch {
+		case errors.Is(err, errMailVaultEntryTrashed):
+			return nil, err
 		case errors.Is(err, ErrMailVaultEntryAbsent):
 			current, version = nil, 0
 		case err != nil:
@@ -605,8 +612,18 @@ func (self *MailVault) consented() error {
 	return nil
 }
 
-// The entry at entryId and its version, never read where an ERASE took it.
+// The entry at entryId and its version. One in Trash is no entry (mail_vault_trash.go): errMailVaultEntryTrashed, which
+// reads as ErrMailVaultEntryAbsent too.
 func (self *MailVault) openEntry(ctx context.Context, entryId Id) (*protocol.VaultEntry, uint64, error) {
+	entry, version, err := self.openAnyEntry(ctx, entryId)
+	if err == nil && entry.GetTrashed() != 0 {
+		return nil, 0, fmt.Errorf("%w: %w", ErrMailVaultEntryAbsent, errMailVaultEntryTrashed)
+	}
+	return entry, version, err
+}
+
+// The entry at entryId and its version, in Trash or not, never read where an ERASE took it.
+func (self *MailVault) openAnyEntry(ctx context.Context, entryId Id) (*protocol.VaultEntry, uint64, error) {
 	erased, err := self.refreshErasures(ctx)
 	if err != nil {
 		return nil, 0, err
@@ -721,6 +738,8 @@ func (self *MailVault) merge(current *protocol.VaultEntry, update *protocol.Vaul
 	next.PasswordHistory = nil
 	// the passkey is the vault's own: only CreatePasskey writes it (mail_passkey.go)
 	next.Passkey = nil
+	// and so is its time in Trash: a login in Trash takes no Put (mail_vault_trash.go)
+	next.Trashed = 0
 	if current == nil {
 		next.Created, next.Updated = nowMillis, nowMillis
 		if next.GetState() == protocol.VaultEntryState_VAULT_ENTRY_STATE_UNSPECIFIED {

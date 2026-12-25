@@ -91,6 +91,7 @@ const (
 	harnessActChild harnessActState = "child"
 )
 
+// One record in a run's journal about an act: which it is and what became of it.
 type harnessActMark struct {
 	Run   Id              `json:"run"`
 	Agent Id              `json:"agent"`
@@ -185,10 +186,12 @@ func (self *harnessOpenAct) isOver() bool {
 	return true
 }
 
+// Whether all that is known is that the device which did the act is away.
 func (self *harnessOpenAct) isAway() bool {
 	return self.evidence == protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_DEVICE_AWAY
 }
 
+// Whether the act is known to be done.
 func (self *harnessOpenAct) isDone() bool {
 	return self.evidence == protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_DONE
 }
@@ -231,6 +234,8 @@ type harnessOpenActs struct {
 	isNamed bool
 	// what was read from a record has a mark in it
 	isMarked bool
+	// by request of this process, what it told the person of a device that was away (harness_act_shown.go)
+	shownIds map[Id][]Id
 	// told of an act that the record says the end of, nil for nobody
 	heard func(act *harnessOpenAct, evidence protocol.ApprovalEarlierEvidence)
 }
@@ -258,6 +263,7 @@ func (self *harnessOpenActs) take(runId Id, node *HarnessJournalNode) {
 	self.takeNodeWithLock(runId, node)
 }
 
+// Takes one journal entry into the open acts: a tool result ends the call that has none, and a mark is applied.
 func (self *harnessOpenActs) takeNodeWithLock(runId Id, node *HarnessJournalNode) {
 	if message := node.Entry.Message(); message != nil {
 		// a call's id may come again in a later turn, so a result settles what was begun before it, and since that call
@@ -299,6 +305,7 @@ func (self *harnessOpenActs) takeUnreadWithLock(at time.Time) {
 	self.acts = append(self.acts, &harnessOpenAct{began: at, evidence: protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_NO_RESULT})
 }
 
+// Applies one mark: it opens an act, ends it or changes what is known of it.
 func (self *harnessOpenActs) takeWithLock(mark *harnessActMark, at time.Time) {
 	act := &harnessOpenAct{id: mark.Act, kind: SidecarActionKind(mark.Kind), sha256: mark.Sha256, call: mark.Call, began: at}
 	if mark.Approval != nil {
@@ -382,6 +389,7 @@ func (self *harnessOpenActs) judgedVersion() uint64 {
 	return self.version
 }
 
+// Raises the judged version and tells whoever listens.
 func (self *harnessOpenActs) judged() {
 	func() {
 		self.stateLock.Lock()
@@ -421,6 +429,7 @@ func (self *harnessOpenActs) settle(id Id) (recordIds []Id) {
 	return []Id{id, childRunId}
 }
 
+// Drops an act and remembers that it was settled.
 func (self *harnessOpenActs) settledWithLock(id Id) {
 	self.settleWithLock(id)
 	if self.settledIds == nil {
@@ -507,6 +516,7 @@ func (self *harnessOpenActs) idsOf(childRunId Id) []Id {
 	return self.idsOfWithLock(childRunId)
 }
 
+// The IDs of the open acts that stand for a child's run.
 func (self *harnessOpenActs) idsOfWithLock(childRunId Id) []Id {
 	ids := []Id{}
 	for _, act := range self.acts {
@@ -614,18 +624,21 @@ func (self *harnessOpenAct) leftBy(openActs *harnessOpenActs, nodes []*HarnessJo
 	return append(ended, openActs.all()...)
 }
 
+// Whether setNamed was called.
 func (self *harnessOpenActs) named() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.isNamed
 }
 
+// Records that the acts were named.
 func (self *harnessOpenActs) setNamed() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.isNamed = true
 }
 
+// Whether the act is among the open ones.
 func (self *harnessOpenActs) has(id Id) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -646,6 +659,7 @@ func (self *harnessOpenActs) isSettled(id Id) bool {
 	return self.settledIds[id]
 }
 
+// Drops an act from the open and the unrecorded ones.
 func (self *harnessOpenActs) settleWithLock(id Id) {
 	isSettled := func(act *harnessOpenAct) bool { return act.id == id }
 	self.acts = slices.DeleteFunc(self.acts, isSettled)
@@ -828,6 +842,8 @@ type harnessActStep struct {
 	sha256 []byte
 	// the open act that this one may repeat, nil for none; it stays until the person has decided, though another act settles it meanwhile
 	open *harnessOpenAct
+	// with an open act of a device that was away: all that it may have done, as far as is known
+	awayIds []Id
 	// only a person's word lets the act go on, though nothing is open: the agent is a child that no record can name
 	asksPerson bool
 	// this act once it began
@@ -885,6 +901,10 @@ func (self *harnessActStep) look(ctx context.Context) *ApprovalEarlierAct {
 		}
 		self.open = open
 	}
+	self.awayIds = nil
+	if self.open != nil && self.open.isAway() {
+		self.awayIds = self.agent.awayIdsOf(self.open.deviceId)
+	}
 	return self.open.earlier(self.sha256)
 }
 
@@ -931,6 +951,7 @@ func (self *harnessAgent) sharesSession(other *harnessAgent) bool {
 	return self.treeId() == other.treeId() || self.run.openActs.has(other.run.runId) || other.run.openActs.has(self.run.runId)
 }
 
+// Whether the agent has a run under way.
 func (self *harnessAgent) isRunning() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -1349,6 +1370,11 @@ func (self *Harness) StopAskingAwayActs(ctx context.Context, agentId Id) error {
 	if !ok {
 		return ErrHarnessAgentUnknown
 	}
+	return self.stopAskingAway(ctx, agent, func(act *harnessOpenAct) bool { return true })
+}
+
+// Asks in agent's session no more about those that isMeant names of the devices that were away.
+func (self *Harness) stopAskingAway(ctx context.Context, agent *harnessAgent, isMeant func(act *harnessOpenAct) bool) error {
 	agents := agent.sessionAgents()
 	defer func() {
 		for _, agent := range agents {
@@ -1358,6 +1384,9 @@ func (self *Harness) StopAskingAwayActs(ctx context.Context, agentId Id) error {
 	isSent := self.sending(ctx)
 	for _, agent := range agents {
 		for _, act := range agent.run.openActs.awayActs() {
+			if !isMeant(act) {
+				continue
+			}
 			if act.isChild {
 				// what is known of it by now goes on being asked about, and all of it where that can't be found out
 				self.readChildActs(ctx, agent.run, act, isSent)
@@ -1399,6 +1428,7 @@ func (self *harnessActStep) close(ctx context.Context, mark *harnessActMark) {
 	}
 }
 
+// Appends the mark to the run's journal and gives back the time the record holds for it.
 func (self *harnessActStep) write(ctx context.Context, mark *harnessActMark) (time.Time, error) {
 	mark.Run, mark.Agent = self.run.runId, self.run.agentId
 	entry, err := newHarnessActEntry(mark, self.agent.turnPoint().leaf, self.run.harness.clock.Now())

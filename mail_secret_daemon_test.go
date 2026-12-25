@@ -60,6 +60,9 @@ type testMailSecretVault struct {
 	// what the passkey calls were given once they made or signed something
 	created  []MailPasskeyCreateArgs
 	asserted []MailPasskeyAssertionArgs
+	// what the end of the login does, and the ends asked for
+	loginEnd *MailLoginEndReview
+	ended    []MailLoginEndArgs
 }
 
 func (self *testMailSecretVault) SecretLogin(ctx context.Context, entryId Id) (*MailSecretLogin, error) {
@@ -149,6 +152,35 @@ func (self *testMailSecretVault) PasskeyAssertion(ctx context.Context, args *Mai
 	}, nil
 }
 
+func (self *testMailSecretVault) ReviewLoginEnd(ctx context.Context, entryId Id) (*MailLoginEndReview, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.loginEnd == nil || entryId != self.login.EntryId {
+		return nil, ErrMailVaultEntryAbsent
+	}
+	review := *self.loginEnd
+	return &review, nil
+}
+
+func (self *testMailSecretVault) EndLogin(ctx context.Context, entryId Id, args *MailLoginEndArgs) (*MailLoginEndState, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.ended = append(self.ended, *args)
+	return &MailLoginEndState{Unsubscribe: MailLoginEndDone, Burn: MailLoginEndDone, Delete: MailLoginEndDone}, nil
+}
+
+func (self *testMailSecretVault) LoginEndState(ctx context.Context, entryId Id) (*MailLoginEndState, error) {
+	return &MailLoginEndState{}, nil
+}
+
+func (self *testMailSecretVault) TrashedVaultEntries(ctx context.Context) ([]*MailTrashedLogin, error) {
+	return []*MailTrashedLogin{}, nil
+}
+
+func (self *testMailSecretVault) PutBackVaultEntry(ctx context.Context, entryId Id) error {
+	return nil
+}
+
 func (self *testMailSecretVault) reads() (int, int) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -166,7 +198,7 @@ type testMailSecretWorld struct {
 	instance *SidecarInstance
 	scope    MemberReviewScope
 	methods  map[string]*DaemonMethod
-	desk     *personUnlockDesk
+	desk     *PersonUnlockDesk
 
 	stateLock sync.Mutex
 	// the daemon hosts another Sidecar on the network now
@@ -504,7 +536,7 @@ func TestMailSecretDaemonRefusesWithoutAnUnlock(t *testing.T) {
 		world.untouched(string(refusal.reason))
 	}
 	world := newTestMailSecretWorld(t)
-	desk := &personUnlockDesk{unlock: func() PersonUnlock { return nil }, clock: world.clock, log: world.log, settings: DefaultPersonUnlockSettings()}
+	desk := &PersonUnlockDesk{unlock: func() PersonUnlock { return nil }, clock: world.clock, log: world.log, settings: DefaultPersonUnlockSettings()}
 	var refused *PersonUnlockRefusal
 	if err := desk.ask(t.Context(), &PersonUnlockPrompt{}); !errors.As(err, &refused) || refused.Reason != PersonUnlockUnsupported {
 		t.Errorf("a system with none: %v", err)

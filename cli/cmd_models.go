@@ -198,6 +198,8 @@ func startUrLocalInference(ctx context.Context, stateDirectory string, settings 
 		log.Warningf("[ur]no local engine runs here: %s", err)
 		return nil
 	}
+	// asked now, so the answer is there before a page or a run needs it
+	engine.Check()
 	local.pull, local.engine = pull, engine
 	local.pulls = sidecar.NewInferPulls(ctx, pull.Pull, inferSettings)
 	return local
@@ -472,15 +474,46 @@ func urModelsListingLines(listing *sidecar.InferModelsListing) []string {
 			lines = append(lines, "    "+sidecar.HarnessSanitizeLine(entry.DisclosureLine))
 		}
 	}
-	if len(listing.Entries) == 0 {
+	if len(listing.Entries) == 0 && listing.NoModel == nil {
 		lines = append(lines, "no model is offered here")
 	}
 	lines = append(lines, urModelsUnderLines(listing)...)
 	if listing.LocalUnavailable != "" {
 		lines = append(lines, "no local model: "+sidecar.HarnessSanitizeLine(listing.LocalUnavailable))
 	}
-	if listing.RemoteUnavailable != "" {
+	if listing.RemoteUnavailable != "" && (listing.NoModel == nil || listing.NoModel.Why == sidecar.InferNoModelRules) {
 		lines = append(lines, "no remote model: "+sidecar.HarnessSanitizeLine(listing.RemoteUnavailable))
+	}
+	return append(lines, urNoModelLines(listing.NoModel)...)
+}
+
+// What a person without a model reads: why, and the command for each way to one. None for nil.
+func urNoModelLines(state *sidecar.InferNoModel) []string {
+	if state == nil {
+		return nil
+	}
+	why := "URnetwork has no models of its own to offer yet."
+	switch {
+	case state.Why == sidecar.InferNoModelRules && state.Rules == sidecar.InferNoModelRulesPerson:
+		why = "Your own settings leave none of URnetwork's models: ur models settings"
+	case state.Why == sidecar.InferNoModelRules:
+		why = "Your network's rules leave none of URnetwork's models."
+	case state.Why == sidecar.InferNoModelUnread:
+		why = "URnetwork's models can't be read right now. Try again later."
+	}
+	lines := []string{"", why}
+	if 0 < len(state.Ways) {
+		lines = append(lines, "What you can use now:")
+	}
+	for _, way := range state.Ways {
+		switch way.Way {
+		case sidecar.InferNoModelWayDownload:
+			lines = append(lines, "  A model on this device, "+urModelsSize(way.ByteCount)+": ur models pull "+urModelsName(way.Model, true))
+		case sidecar.InferNoModelWayPlans:
+			lines = append(lines, "  Your own plan: ur plan connect chatgpt (or grok, google)", "  Your own provider's key: ur provider-key add <provider>")
+		case sidecar.InferNoModelWayComputer:
+			lines = append(lines, "  Another computer of yours: ur harness ls shows them")
+		}
 	}
 	return lines
 }
@@ -512,9 +545,13 @@ func urModelsPullLine(reply *sidecar.DaemonModelsPullReply) string {
 		return fmt.Sprintf("engine %s (%d of %d): %s of %s", file, progress.FileIndex, progress.FileCount,
 			urModelsSize(progress.DoneByteCount), urModelsSize(progress.ByteCount))
 	}
-	return fmt.Sprintf("model %s: %d of %d chunks done, %s of %s, from the %s", file, progress.DoneChunkCount,
-		progress.ChunkCount, urModelsSize(progress.DoneByteCount), urModelsSize(progress.ByteCount), progress.Source)
+	return fmt.Sprintf("model %s: %d of %d chunks done, %s of %s", file, progress.DoneChunkCount,
+		progress.ChunkCount, urModelsSize(progress.DoneByteCount), urModelsSize(progress.ByteCount))
 }
+
+// What a pull says where the api doesn't serve the model's file. The files come from nowhere else (owner, 1278), so
+// there is nothing for the person to do but wait.
+const urModelsAbsentText = "isn't available yet, try again later"
 
 // What a failed pull says: its code, the chunk download_corrupt names, and why.
 func urModelsPullError(pullErr *sidecar.InferPullError) error {
@@ -535,6 +572,8 @@ func urModelsPullError(pullErr *sidecar.InferPullError) error {
 		fix = "; what passed is kept, so ur models pull again resumes there"
 	case string(sidecar.InferDownloadErrorUnavailable), string(sidecar.InferErrorCanceled):
 		fix = "; ur models pull again resumes at the first chunk missing"
+	case string(sidecar.InferDownloadErrorAbsent):
+		return fmt.Errorf("%s: the model %s", pullErr.Code, urModelsAbsentText)
 	}
 	return fmt.Errorf("%s%s: %s%s", pullErr.Code, where, sidecar.HarnessSanitizeLine(pullErr.Message), fix)
 }

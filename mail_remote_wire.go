@@ -119,6 +119,7 @@ const (
 	MailRemoteCallVaultUpdate       = "vault_update"
 	MailRemoteCallVaultDelete       = "vault_delete"
 	MailRemoteCallUsedAt            = "used_at"
+	MailRemoteCallLoginEnd          = "login_end"
 	MailRemoteCallOneTimeCodes      = "one_time_codes"
 	MailRemoteCallGroups            = "groups"
 	MailRemoteCallGroupMemberAdd    = "group_member_add"
@@ -199,7 +200,7 @@ func mailRemoteAppCallIsRead(call string) bool {
 func mailRemoteAppCallKnown(call string) bool {
 	switch call {
 	case MailRemoteCallBurnerCreate, MailRemoteCallBurn, MailRemoteCallBurnerPause, MailRemoteCallVaultPut, MailRemoteCallVaultUpdate,
-		MailRemoteCallVaultDelete, MailRemoteCallOneTimeCodes, MailRemoteCallFillLogins, MailRemoteCallFillCredential, MailRemoteCallStoreCandidate, MailRemoteCallGroupMemberAdd, MailRemoteCallGroupMemberRemove:
+		MailRemoteCallVaultDelete, MailRemoteCallLoginEnd, MailRemoteCallOneTimeCodes, MailRemoteCallFillLogins, MailRemoteCallFillCredential, MailRemoteCallStoreCandidate, MailRemoteCallGroupMemberAdd, MailRemoteCallGroupMemberRemove:
 		return true
 	}
 	return mailRemoteAppCallIsRead(call)
@@ -515,6 +516,7 @@ type mailRemoteLoadReply struct {
 	Load Id `json:"load"`
 }
 
+// read_loaded_picture's request: a picture of a message under the load that fetched it.
 type mailRemoteLoadedPictureRequest struct {
 	mailRemoteSentPictureRequest
 	Load Id `json:"load"`
@@ -525,6 +527,7 @@ type mailRemoteErasedRequest struct {
 	Refs []*mailRemoteMessageRequest `json:"refs"`
 }
 
+// erased's answer, one for each message asked about.
 type mailRemoteErasedReply struct {
 	Erased []bool `json:"erased"`
 }

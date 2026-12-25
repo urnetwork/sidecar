@@ -28,6 +28,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -87,6 +88,8 @@ type mailSearchJoinMonth struct {
 	sources []Id
 	// the labels of the messages that have any, each sorted
 	labels map[Id][]string
+	// the messages that name or carry a file (mail_file_names.go)
+	files map[Id]*mailFileRow
 }
 
 // What a join is built on.
@@ -121,6 +124,8 @@ type MailSearchJoin struct {
 	stale bool
 	// messages the last sync left out past MessageMaxCount
 	leftOut int
+	// whom the person wrote to, as mailSentToKey keeps an address
+	sentTo map[uint64]bool
 	// Changes with the local flag table so cursors cannot retain an earlier view.
 	revision uint64
 }
@@ -139,8 +144,10 @@ func NewMailSearchJoin(args *MailSearchJoinArgs) (*MailSearchJoin, error) {
 	}
 	clock := clockOrReal(args.Clock)
 	view := *args.View
+	reader := NewMailView(&view)
+	reader.keepsFiles = true
 	return &MailSearchJoin{
-		source: args.View, reader: NewMailView(&view), settings: settings, clock: clock, months: map[MailYearMonth]*mailSearchJoinMonth{},
+		source: args.View, reader: reader, settings: settings, clock: clock, months: map[MailYearMonth]*mailSearchJoinMonth{},
 	}, nil
 }
 
@@ -183,6 +190,7 @@ func (self *MailSearchJoin) Sync(ctx context.Context) error {
 	}
 	months := map[MailYearMonth]*mailSearchJoinMonth{}
 	groupIds := []Id{}
+	sentTo := map[uint64]bool{}
 	messageCount, leftOut := 0, 0
 	for _, month := range monthNames {
 		built, err := self.reader.buildMonth(ctx, month)
@@ -190,12 +198,13 @@ func (self *MailSearchJoin) Sync(ctx context.Context) error {
 			self.Invalidate()
 			return err
 		}
+		maps.Copy(sentTo, built.sentTo)
 		if self.settings.MessageMaxCount < messageCount+len(built.keys) {
 			leftOut += len(built.keys)
 			continue
 		}
 		messageCount += len(built.keys)
-		joinMonth := &mailSearchJoinMonth{rows: make([]mailSearchJoinRow, 0, len(built.keys)), sources: built.sources}
+		joinMonth := &mailSearchJoinMonth{rows: make([]mailSearchJoinRow, 0, len(built.keys)), sources: built.sources, files: built.files}
 		for _, position := range built.byId {
 			key := built.keys[position]
 			flags := built.flags.flags(key.id)
@@ -234,7 +243,7 @@ func (self *MailSearchJoin) Sync(ctx context.Context) error {
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.months, self.groupIds, self.leftOut = months, groupIds, leftOut
+	self.months, self.groupIds, self.leftOut, self.sentTo = months, groupIds, leftOut, sentTo
 	self.synced, self.syncedAt = true, self.clock.Now()
 	self.revision++
 	return nil
@@ -397,17 +406,20 @@ type MailFindSettings struct {
 	SnippetByteCount int
 }
 
+// The search settings used when none are set.
 func DefaultMailFindSettings() *MailFindSettings {
 	return &MailFindSettings{
 		MaxCount: 200, Timeout: 15 * time.Second, TextMaxByteCount: 512, RepoMaxCount: 256, KeptTextMaxByteCount: 256 * 1024, SnippetByteCount: 160,
 	}
 }
 
+// Whether the settings exist and every limit is positive.
 func (self *MailFindSettings) valid() bool {
 	return self != nil && 0 < self.MaxCount && 0 < self.Timeout && 0 < self.TextMaxByteCount && 0 < self.RepoMaxCount &&
 		0 < self.KeptTextMaxByteCount && 0 < self.SnippetByteCount
 }
 
+// The search settings, or the defaults when none are set.
 func (self *MailClient) findSettings() *MailFindSettings {
 	if self.settings.Find == nil {
 		return DefaultMailFindSettings()

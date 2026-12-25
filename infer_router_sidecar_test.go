@@ -61,9 +61,9 @@ func TestSidecarInferRouterIsShared(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// a source build's manifest names no local model
-	if strings.Contains(catalog.LocalUnavailable(), "no local engine") || catalog.LocalUnavailable() == "" {
-		t.Errorf("with an engine: %q", catalog.LocalUnavailable())
+	// the release's models, for the device the engine reports
+	if name, _ := catalog.Recommended(); catalog.LocalUnavailable() != "" || name != "local-gemma-4-e4b-off" {
+		t.Errorf("with an engine: %q, recommended %q", catalog.LocalUnavailable(), name)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), sidecarTestTimeout)

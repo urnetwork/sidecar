@@ -2,10 +2,11 @@
 
 // Whether a control-mode caller runs under a harness, for the acts RECORD.md gives to a person alone: a disclosure,
 // an opening and an export that needs a confirmation (sections 9 and 11's who rows). A caller is under a harness
-// when a run file's harness process is among its ancestors, as Sidecar.TaintAncestorRuns reads it. A caller whose
-// ancestry cannot be read up to its top (toldProcessAncestors), or whose process has ended, is taken as under one: the
-// closed reading, since a refusal costs a person one more try from a terminal and a pass would let a prompt-injected
-// agent's shell build a packet.
+// when a run file's harness process is among its ancestors, as Sidecar.TaintAncestorRuns reads it, and when a harness's
+// program or a harness's mark is (agent_mark.go), also of a harness that ur's hooks do not reach. A caller whose ancestry
+// cannot be read up to its top (toldProcessAncestors), or whose process has ended, is taken as under one: the closed
+// reading, since a refusal costs a person one more try from a terminal and a pass would let a prompt-injected agent's
+// shell build a packet. That nothing of a harness is found never says that a person asks (§16.6).
 
 package sidecar
 
@@ -26,9 +27,10 @@ const daemonCallerAncestorDepthCount = 64
 
 // Whether a session may open a keychain that is shut by asking (§5.9): one that a person's app or terminal holds, for
 // whom ur unlock works. The run files, which name each harness exactly, are sealed under that keychain, so here the
-// names decide: a harness under another name passes for the person's own program, as it does for ur unlock. A caller
-// that can't be read may not.
-func (self *Daemon) mayOpenKeychains(hello *DaemonHello) bool {
+// names and the marks of all that started the caller decide (toldProcessAncestors, agentAbove): a harness under another
+// name whose programs carry no mark passes for the person's own program, as it does for ur unlock. A caller that can't
+// be read may not.
+func (self *Daemon) mayOpenKeychains(ctx context.Context, hello *DaemonHello) bool {
 	if hello == nil || hello.Mode != DaemonModeControl || hello.Agent != "" || hello.PeerPid <= 0 {
 		return false
 	}
@@ -36,8 +38,8 @@ func (self *Daemon) mayOpenKeychains(hello *DaemonHello) bool {
 	if processes == nil {
 		processes = SystemProcessTable()
 	}
-	ancestors, err := ProcessAncestors(processes, int(hello.PeerPid), daemonCallerAncestorDepthCount)
-	if err != nil {
+	ancestors, err := toldProcessAncestors(ctx, processes, int(hello.PeerPid), daemonCallerAncestorDepthCount)
+	if err != nil || agentAbove(ctx, ancestors) {
 		return false
 	}
 	return !slices.ContainsFunc(ancestors, func(ancestor *ProcessInfo) bool {
@@ -49,8 +51,8 @@ func (self *Daemon) mayOpenKeychains(hello *DaemonHello) bool {
 }
 
 // Whether the call's session may open a keychain that is shut (Daemon.mayOpenKeychains).
-func (self *DaemonCall) MayOpenKeychain() bool {
-	return self.daemon != nil && self.daemon.mayOpenKeychains(self.Hello)
+func (self *DaemonCall) MayOpenKeychain(ctx context.Context) bool {
+	return self.daemon != nil && self.daemon.mayOpenKeychains(ctx, self.Hello)
 }
 
 // Whether pid has a harness process of one of this network's runs among its ancestors, itself included. True too
@@ -66,7 +68,7 @@ func (self *Sidecar) readHarnessAncestor(ctx context.Context, pid int) (bool, er
 	if err != nil {
 		return false, err
 	}
-	return readHarnessAncestorOn(ctx, runs, SystemProcessTable(), self.settings.Ingest, pid)
+	return readHarnessAncestorOn(ctx, runs, self.settings.Ingest.processTable(), self.settings.Ingest, pid)
 }
 
 // Whether readHarnessAncestor's err is of this network's lost keys: its runs were sealed with them. A network that was
@@ -103,5 +105,42 @@ func readHarnessAncestorOn(ctx context.Context, runs *RunStore, table ProcessTab
 			return true, nil
 		}
 	}
-	return false, nil
+	return agentAbove(ctx, ancestors), nil
+}
+
+// Whether a harness's program or mark is among ancestors, as toldProcessAncestors answers them (agent_mark.go).
+func agentAbove(ctx context.Context, ancestors []*ProcessInfo) bool {
+	for _, ancestor := range ancestors {
+		if program := agentProgramOf(processBaseName(ancestor.Name)); ancestor.Mark != "" || program != "" {
+			noteAgentSign(ctx, &agentSign{mark: ancestor.Mark, program: program})
+			return true
+		}
+	}
+	return false
+}
+
+// Whether a harness's program or mark tells that pid is an agent's, where no run file can: also where its ancestry does
+// not read.
+func agentAboveOn(ctx context.Context, table ProcessTable, ingest *SidecarIngestSettings, pid int) bool {
+	ancestors, err := toldProcessAncestors(ctx, table, pid, ingest.AncestorDepthCount)
+	return err != nil || agentAbove(ctx, ancestors)
+}
+
+// Whether pid runs under a harness of any hosted network's runs, wherever the call acts. While no network is hosted no run
+// file names a harness, and a harness's program or mark alone tells one. True where pid's ancestry does not read.
+func (self *Daemon) HarnessAncestor(ctx context.Context, pid int) bool {
+	networks := self.Sidecars()
+	for _, network := range networks {
+		if network.Sidecar.HarnessAncestor(ctx, pid) {
+			return true
+		}
+	}
+	if 0 < len(networks) {
+		return false
+	}
+	ingest := DefaultSidecarSettings().Ingest
+	if self.settings != nil && self.settings.Ingest != nil {
+		ingest = self.settings.Ingest
+	}
+	return agentAboveOn(ctx, ingest.processTable(), ingest, pid)
 }

@@ -2,7 +2,6 @@ package computeservice
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
@@ -13,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/ssh"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar"
@@ -98,42 +96,21 @@ func testCatalogSignedTeePolicy(t *testing.T, at time.Time, staging bool, change
 	if err != nil {
 		t.Fatal(err)
 	}
-	newSigner := func(text string) ssh.Signer {
-		t.Helper()
-		seed := sha256.Sum256([]byte(text))
-		signer, err := ssh.NewSignerFromKey(ed25519.NewKeyFromSeed(seed[:]))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return signer
-	}
-	release := newSigner("synthetic broker catalog release")
-	key := newSigner("synthetic broker catalog policy")
-	certificate := &ssh.Certificate{
-		Key:             key.PublicKey(),
-		CertType:        ssh.UserCert,
-		KeyId:           "broker-catalog-test",
-		ValidPrincipals: []string{namespace},
-		ValidAfter:      uint64(at.Add(-time.Hour).Unix()),
-		ValidBefore:     uint64(at.Add(24 * time.Hour).Unix()),
-	}
-	if err := certificate.SignCert(rand.Reader, release); err != nil {
-		t.Fatal(err)
-	}
-	signer, err := ssh.NewCertSigner(certificate, key)
+	release, err := sidecar.NewComputePolicySigningKeys(sha256.Sum256([]byte("synthetic broker catalog release")))
 	if err != nil {
 		t.Fatal(err)
 	}
-	signature, err := sidecar.ComputeSshsigSign(rand.Reader, signer, namespace, document)
+	signatures, err := release.Sign(rand.Reader, namespace, at, document)
 	if err != nil {
 		t.Fatal(err)
 	}
+	releaseKeys := release.Public()
 	verifier := sidecar.NewComputePolicyBuilder(&sidecar.ComputePolicyBuilderArgs{
 		Staging:     staging,
-		ReleaseKeys: []ssh.PublicKey{release.PublicKey()},
+		ReleaseKeys: &releaseKeys,
 		Clock:       sidecartest.NewFakeClock(at),
 	})
-	verified, err := verifier.Verify(document, signature, certificate)
+	verified, err := verifier.Verify(document, signatures[0])
 	if err != nil {
 		t.Fatal(err)
 	}

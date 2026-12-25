@@ -113,9 +113,8 @@ type inferEngineInstance struct {
 	busy bool
 	// the live conversation, nil for none
 	conversation inferEngineConversation
-	// whose conversation it is, its mode, and a hash of what it holds
+	// whose conversation it is, and a hash of what it holds
 	key     string
-	mode    inferEngineMode
 	history [sha256.Size]byte
 	// when a call last held it, on the pool's count
 	used uint64

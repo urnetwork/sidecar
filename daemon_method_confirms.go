@@ -45,12 +45,13 @@ func DaemonMethodNeedsNoYes(method string) string {
 // The methods without a confirmation, by the reason. Never changes.
 var daemonMethodsWithoutConfirm = map[string][]string{
 	daemonNeedsNoYesReads: {
-		"acl.log", "acl.push.plan", "acl.test", "admin.agents.plan", "admin.delegations.list",
+		"acl.log", "acl.test", "admin.agents.plan", "admin.delegations.list",
 		"admin.directory.show", "admin.mail.disable_plan", "admin.members.plan", "admin.scopes.show", "admin.settings.show",
 		"admin.versioning.get", "agents.graph", "agents.inbox", "agents.list", "agents.watch",
 		"agents.working",
 		"approvals.app.requests", "approvals.browser_preview", "approvals.cleanup_list", "approvals.history",
-		"approvals.list", "approvals.requests", "approvals.revoke_plan", "approvals.settings", "areas",
+		"approvals.list", "approvals.requests", "approvals.revoke_plan", "approvals.settings",
+		"approvals.unlock.policy", "areas",
 		"bridge.devices", "bridge.forwarding.witness", "bridge.status", "burner.ls",
 		"calendar.link.ls", "calendar.link.member", "calendar.link.replace", "calendar.list", "cloud.clouds",
 		"cloud.plan", "cloud.projects", "cloud.stacks", "cloud.status", "compute.balance", "compute.charges",
@@ -111,7 +112,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"runs.stop", "ssh.run_command", "support.agent_report", "support.agent_send", "threads.ack", "web_search",
 	},
 	daemonNeedsNoYesPersonAlone: {
-		"bridge.expose", "bridge.forward", "bridge.forwarding.setup", "burner.create", "cloud.facts",
+		"acl.push.plan", "acl.source", "approvals.standing", "bridge.expose", "bridge.forward", "bridge.forwarding.setup", "burner.create", "cloud.facts",
 		"compute.budget.raise", "devices.keep", "git_hosts.host.check", "goapps.keep", "goapps.kept",
 		"goapps.kept.remove", "goapps.places", "goapps.prepare", "goapps.review", "goapps.withdraw",
 		"human.waiting", "id.create", "kept.count", "kept.list", "kept.push", "mail.attach_file",
@@ -120,9 +121,10 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"mail.read_file", "mail.read_picture", "mail.read_sent", "mail.send", "mail.waiting_sends",
 		"members.invite.inviter", "members.invite.list", "members.joins.read", "members.joins.take",
 		"provider_key.list", "provider_key.members", "provider_key.recheck", "provider_key.text",
-		"provider_key.usage", "settings.review", "team.access", "team.access.check", "team.access.sessions.plan", "tls.publish",
+		"provider_key.usage", "settings.review", "team.access", "team.access.check", "team.access.edit.plan", "team.access.sessions.plan",
+		"team.rights.plan", "team.roles.on.plan", "team.roles.plan", "tls.publish",
 		// plans of the person's own acts
-		"calendar.link.check", "enclave.change_plan", "enclave.egress_plan", "enclave.held", "enclave.keeper_plan",
+		"calendar.link.check", "enclave.again_offer", "enclave.again_wait", "enclave.change_plan", "enclave.egress_plan", "enclave.held", "enclave.keeper_plan",
 		"enclave.launch_plan", "mail.indexer_plan",
 	},
 	daemonNeedsNoYesProof: {

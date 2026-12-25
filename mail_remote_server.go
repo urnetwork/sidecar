@@ -583,6 +583,19 @@ func (self *MailClient) serveRemoteApp(ctx context.Context, call string, body []
 			return nil, nil, err
 		}
 		return mailRemoteServeJson(struct{}{}, nil)
+	case MailRemoteCallLoginEnd:
+		request := &mailRemoteLoginEndRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil {
+			return nil, nil, ErrMailClientInvalid
+		}
+		if err := self.remotePeerConsented(ctx); err != nil {
+			return nil, nil, err
+		}
+		answer, err := self.serveLoginEnd(ctx, request)
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(answer, nil)
 	case MailRemoteCallVaultPut, MailRemoteCallVaultUpdate:
 		var entry *protocol.VaultEntry
 		var err error
@@ -728,11 +741,8 @@ func (self *MailConfig) remoteAliasRecord(ctx context.Context, localPart string,
 	if expectedGroupRepoId != nil && !replay.matchesGroup(*expectedGroupRepoId) {
 		return nil, ErrMailConfigGroupChanged
 	}
-	if replay.record == nil || !replay.record.lifeHonored {
-		return nil, ErrMailConfigAddressAbsent
-	}
-	if !self.mayChange(replay.record.mailboxRepoId) {
-		return nil, ErrMailConfigNotOwner
+	if err := self.removalRefusal(name, replay); err != nil {
+		return nil, err
 	}
 	return &mailRemoteAliasRecord{RepoId: self.store.RepoId().Bytes(), Path: name.path, Alias: name.alias, BaseVersion: replay.headVersion}, nil
 }

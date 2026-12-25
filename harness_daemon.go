@@ -260,6 +260,7 @@ func (self *Daemon) HarnessMethods() []*DaemonMethod {
 	return harnessDaemonMethods(self.harnessSource())
 }
 
+// What the harness daemon methods are served from, with this daemon's prompts and device links.
 func (self *Daemon) harnessSource() *harnessDaemonSource {
 	source := harnessDaemonSourceOver(self.Sidecars)
 	source.presence = self.PresencePrompt
@@ -984,7 +985,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 		},
 	}
 	methods = append(methods, HarnessWorkDaemonMethods(&HarnessWorkDaemonArgs{Harness: source.harness, Person: person})...)
-	return append(append(methods, threadDaemonMethods(source)...), keptDaemonMethods(source)...)
+	return slices.Concat(methods, threadDaemonMethods(source), keptDaemonMethods(source), standingApprovalDaemonMethods(source))
 }
 
 // Preserves the log's envelopes and sequences while withholding private reports.

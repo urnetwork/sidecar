@@ -48,6 +48,7 @@ type daemonAgentsWorking struct {
 	stopKeep func() bool
 }
 
+// A hub that keeps one watch for each sidecar, shared by the calls that ask for it.
 func newDaemonAgentsWorkingHub() *daemonAgentsWorkingHub {
 	return &daemonAgentsWorkingHub{
 		watch: (*Sidecar).WatchAgentsWorking,

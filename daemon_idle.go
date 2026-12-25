@@ -26,6 +26,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
+// Counts a sidecar with any indexer designation as busy indexing.
 func init() {
 	sidecarIndexerBusy = func(sidecar *Sidecar) bool {
 		designations, _ := sidecar.IndexerDesignations()
@@ -176,6 +177,17 @@ func (self *Daemon) busy() bool {
 // (Sidecar.EndingLosesEnclave).
 func (self *Daemon) EndingLosesEnclave() bool {
 	return self.unfinishedEnclaves(time.Time{})
+}
+
+// Whether ending the daemon now stops a mail that it is sending, in any network it hosts (Sidecar.EndingStopsMail). It
+// keeps no daemon up: the mail goes on at the next start.
+func (self *Daemon) EndingStopsMail() bool {
+	for _, network := range self.Sidecars() {
+		if network.Sidecar.EndingStopsMail() {
+			return true
+		}
+	}
+	return false
 }
 
 // Whether a hosted network holds an unfinished enclave verified after after.

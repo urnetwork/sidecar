@@ -182,10 +182,15 @@ func (self *MailClient) blockWork(ctx context.Context, book *mailBlockBook, reco
 	if err != nil {
 		return err
 	}
-	switch current.Card.Unsubscribe {
-	case "mailto":
+	if current.ruled() && !current.begun() {
+		// the rule may be off, or the list opened, since the rule decided on it
+		err = self.listRuleCovers(ctx, current)
+	}
+	switch {
+	case err != nil:
+	case current.Card.Unsubscribe == "mailto":
 		err = self.blockReply(ctx, current, now)
-	case "post":
+	case current.Card.Unsubscribe == "post":
 		if current.FirstAttempt != 0 && !now.Before(current.deadline()) || len(current.Refs) == 0 {
 			current.fail("timeout")
 			break
@@ -206,6 +211,9 @@ func (self *MailClient) blockWork(ctx context.Context, book *mailBlockBook, reco
 	if err != nil {
 		var pending *ApprovalPendingError
 		switch {
+		case errors.Is(err, errMailListRuleOver):
+			// nothing was sent, and nothing will be
+			current.State, current.NextTry = mailListRuleStopped, 0
 		case errors.As(err, &pending):
 			current.State = "approval"
 			current.next(now, self.settings.Vault.blockSettings().RetryInterval)
@@ -295,6 +303,9 @@ func (self *MailClient) passMailBlocks(run *mailComponentRun) time.Duration {
 		}
 		if record.due(now) {
 			_ = self.blockWork(run.ctx, book, record, now)
+		}
+		if err := self.labelListRule(run.ctx, book, book.decisions[key]); err != nil && run.ctx.Err() == nil {
+			self.log.Warningf("[mail]a message a rule unsubscribed from has no label yet: %v", err)
 		}
 		next := book.decisions[key]
 		if next.State == "pending" || next.State == "queued" || next.State == "approval" {

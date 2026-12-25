@@ -46,6 +46,9 @@ func writeConfigClientDocument(writer io.Writer, document *configClientDocument)
 		if document.RefusedBase != nil {
 			fields.scalar("refused_base", document.RefusedBase)
 		}
+		if document.Held != nil {
+			fields.scalar("held", document.Held)
+		}
 	})
 	return stream.err
 }

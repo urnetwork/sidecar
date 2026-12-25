@@ -55,6 +55,8 @@ type sourcePackage struct {
 	debugDirectives []string
 	// false when a file declares a function that Go code can't hold the body of
 	isComplete bool
+	// of main: it is compiled with one more file, which imports the bridge
+	linksBridge bool
 }
 
 // go/build's view of one module.

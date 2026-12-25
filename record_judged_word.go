@@ -297,18 +297,21 @@ func (self *RecordAccounting) giveWords(ctx context.Context) error {
 	return nil
 }
 
+// Whether this run has nothing more to say of the removed device.
 func (self *RecordAccounting) wordGiven(removedId Id) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.wordsGiven[removedId]
 }
 
+// Whether this run gave a word on the writer.
 func (self *RecordAccounting) wordGivenOn(writerId Id) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.wordWriters[writerId]
 }
 
+// Records the writers that a word was given on.
 func (self *RecordAccounting) noteWordGivenOn(heads []*protocol.RecordJudgedHead) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -320,6 +323,7 @@ func (self *RecordAccounting) noteWordGivenOn(heads []*protocol.RecordJudgedHead
 	}
 }
 
+// Records that there is nothing more to say of the removed device.
 func (self *RecordAccounting) noteWordGiven(removedId Id) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

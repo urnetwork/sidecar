@@ -9,8 +9,8 @@
 //	own      no other device and no other person stands in that log. An old device that a start over keeps here is no
 //	         other: nobody else has its keys, and a sign-out takes them too
 //	shared   another does, however long it has been offline
-//	unknown  the stores here can't be listed, the store doesn't open, its log doesn't read, or a move's second store
-//	         stands beside it
+//	unknown  the stores here can't be listed, or one is open that isn't listed, the store doesn't open, as on a host with
+//	         no engines, its log doesn't read, or a move's second store stands beside it
 //	none     no directory, a log not begun, or a store whose every repo a finished move freed: what is left there is
 //	         nobody's any more, and it goes unasked
 //
@@ -41,6 +41,7 @@ type StorageFsStores interface {
 	RemoveStorageRoot(directory string) error
 }
 
+// Hands the sidecar the storage component's ways to reach stores for a sign out or an erase.
 func init() {
 	sidecarStoreAtElsewhere = func(sidecar *Sidecar) func(networkId Id, placeId Id) error {
 		storage := sidecar.storageComponent()
@@ -56,6 +57,12 @@ func init() {
 		}
 		return storage.storesElsewhere()
 	}
+	sidecarStoreIsAt = func(sidecar *Sidecar, networkId Id, placeId Id) (bool, error) {
+		if storage := sidecar.storageComponent(); storage != nil && storage.fs != nil {
+			return storage.storeIsAt(networkId, placeId)
+		}
+		return sidecar.instance.storeIsAt(networkId, placeId)
+	}
 	sidecarStorageAt = func(ctx context.Context, sidecar *Sidecar, networkId Id, placeId Id) (*SidecarLogoutStorage, error) {
 		storage := sidecar.storageComponent()
 		if storage == nil {
@@ -70,11 +77,19 @@ func init() {
 		}
 		return storage.logoutStorage(ctx, networkId)
 	}
+	sidecarLogoutStorageStill = func(sidecar *Sidecar) (release func(), ended bool) {
+		storage := sidecar.storageComponent()
+		if storage == nil || storage.restoreRun == nil {
+			return func() {}, false
+		}
+		return storage.restoreRun.still()
+	}
 }
 
 // The store at the directory's name can't be read for a sign-out now.
 var errStorageLogoutUnread = errors.New("the store on this device isn't open to read")
 
+// What the network's stores on this device hold and who uses them, or that this can't be told now.
 func (self *storageComponent) logoutStorage(ctx context.Context, networkId Id) (*SidecarLogoutStorage, error) {
 	none := &SidecarLogoutStorage{State: SidecarLogoutStorageNone}
 	unknown := &SidecarLogoutStorage{State: SidecarLogoutStorageUnknown}
@@ -91,6 +106,10 @@ func (self *storageComponent) logoutStorage(ctx context.Context, networkId Id) (
 	if err != nil {
 		// a store may be there all the same, so the person can still leave it here
 		self.sidecar.log.Warningf("[storage]a sign-out can't list the stores here: %s", err)
+		return unknown, nil
+	}
+	if service := self.Service(); service != nil && !slices.Contains(names, service.directory) {
+		self.sidecar.log.Warningf("[storage]a sign-out doesn't find the store here that is open")
 		return unknown, nil
 	}
 	placeIds, left := []Id{{}}, false
@@ -136,18 +155,24 @@ func (self *storageComponent) logoutStorage(ctx context.Context, networkId Id) (
 
 // Reads the store at placeId's place, which is no device's in place here (KeptStorageContents).
 func (self *storageComponent) oldStorage(ctx context.Context, networkId Id, placeId Id) (*SidecarLogoutStorage, error) {
-	_, confined := self.fs.(storageIndexerVolume)
-	if _, listed := self.fs.(StorageFsStores); confined || self.fs != nil && !listed {
-		return nil, errStorageLogoutUnread
-	}
-	names, err := self.heldStoreNames(networkId)
+	there, err := self.storeIsAt(networkId, placeId)
 	if err != nil {
 		return nil, err
 	}
-	if !slices.Contains(names, storePlaceName(networkId, placeId)) {
+	if !there {
 		return &SidecarLogoutStorage{State: SidecarLogoutStorageNone}, nil
 	}
 	return self.readStoreAt(ctx, networkId, placeId)
+}
+
+// Whether the store at placeId's place is here, by its name.
+func (self *storageComponent) storeIsAt(networkId Id, placeId Id) (bool, error) {
+	_, confined := self.fs.(storageIndexerVolume)
+	if _, listed := self.fs.(StorageFsStores); confined || self.fs != nil && !listed {
+		return false, errStorageLogoutUnread
+	}
+	names, err := self.heldStoreNames(networkId)
+	return slices.Contains(names, storePlaceName(networkId, placeId)), err
 }
 
 // Both storages as one, which go together or not at all: shared as soon as one is.
@@ -276,6 +301,7 @@ func (self *storageComponent) openStoreToRead(networkId Id, placeId Id) (*Storag
 	})
 }
 
+// Reads through the storage service what the store holds, a store with no Genesis being empty.
 func (self *storageComponent) readStoreOf(ctx context.Context, networkId Id, service *StorageService) (*SidecarLogoutStorage, error) {
 	state, err := service.ConfigSequencer().State(ctx, networkId)
 	if err != nil {
@@ -310,6 +336,10 @@ func (self *storageComponent) readStoreOf(ctx context.Context, networkId Id, ser
 	}
 	held := storageLogoutOf(state, acl, append(ownIds, identity.SidecarId))
 	held.StoreByteCount = status.StoreBytes
+	if service.alone.isOn() {
+		// it serves nobody whom the export brought, and the person said at the restore that none of them is left
+		held.State, held.Others = SidecarLogoutStorageOwn, nil
+	}
 	self.nameLogoutOthers(held.Others)
 	return held, nil
 }

@@ -214,7 +214,8 @@ func (self *ConfigAuthority) Suspended(sidecarId Id) bool {
 	return state != nil && state.Suspended(sidecarId)
 }
 
-// SidecarRevokeAuthority over ConfigState: k for a device of an AdminSet member, whose revocation needs authority
+// SidecarRevokeAuthority over ConfigState: k for a device of an AdminSet member, or of one who holds a right that changes
+// the network, whose revocation needs authority
 // (ConfigState.revokeSigners), else 1.
 func (self *ConfigAuthority) RevokeSignatures(targetId Id) int {
 	state := self.client.State()
@@ -222,7 +223,7 @@ func (self *ConfigAuthority) RevokeSignatures(targetId Id) int {
 		return 1
 	}
 	memberId, untagged := configRowMember(state.SidecarRow(targetId))
-	if member := state.Member(memberId); untagged && member != nil && configRoleInAdminSet(member.GetRole()) {
+	if untagged && state.memberManages(memberId) {
 		k, _ := state.Threshold()
 		return k
 	}
@@ -259,6 +260,9 @@ func (self *ConfigAuthority) EntryTime(n uint64) (time.Time, bool) {
 		if kept.n == n {
 			return time.UnixMilli(kept.entry.GetTimeMs()), true
 		}
+	}
+	if timeMs, ok := log.heldEntryTimeMs(n); ok {
+		return time.UnixMilli(timeMs), true
 	}
 	return time.Time{}, false
 }

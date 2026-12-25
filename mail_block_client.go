@@ -37,6 +37,12 @@ func (self *mailBlockBook) covered(now time.Time) map[string]bool {
 
 // The last 60 days of received mail and the correspondents protected by sent copies.
 func (self *MailClient) scanBlockMessages(ctx context.Context, only Id) ([]*mailBlockMessage, map[string]bool, string, error) {
+	return self.scanMailMessages(ctx, only, false)
+}
+
+// scanBlockMessages, over the archive and the trash too where everywhere asks it: a rule leaves alone what the person
+// opened, wherever they put it after. No only with everywhere.
+func (self *MailClient) scanMailMessages(ctx context.Context, only Id, everywhere bool) ([]*mailBlockMessage, map[string]bool, string, error) {
 	view, mailbox, parts, err := self.inboxView(nil)
 	if err != nil {
 		return nil, nil, "", err
@@ -74,11 +80,11 @@ func (self *MailClient) scanBlockMessages(ctx context.Context, only Id) ([]*mail
 	selected := ""
 	store := parts.store(mailbox)
 	folders := []MailFolder{MailFolderSent, MailFolderInbox, MailFolderSpam}
-	if only != (Id{}) {
+	if only != (Id{}) || everywhere {
 		folders = append(folders, MailFolderArchive, MailFolderTrash)
 	}
 	for _, folder := range folders {
-		outsideFolder := folder == MailFolderArchive || folder == MailFolderTrash
+		outsideFolder := !everywhere && (folder == MailFolderArchive || folder == MailFolderTrash)
 		if outsideFolder && selected != "" {
 			break
 		}
@@ -97,6 +103,8 @@ func (self *MailClient) scanBlockMessages(ctx context.Context, only Id) ([]*mail
 				if message.BurnerLabel != "" || message.AddressKind == "group" || message.AddressKind == "burner" || message.AddressKind == "reverse_alias" {
 					continue
 				}
+				// a sent copy may stand in the archive or the trash
+				sent := folder == MailFolderSent || everywhere && slices.Contains(message.Labels, MailLabelSent)
 				at := time.UnixMilli(int64(message.TimeMillis))
 				// B26 can name a received message outside the wizard's window.
 				// Read only that message beyond the window and never a sent copy.
@@ -121,12 +129,12 @@ func (self *MailClient) scanBlockMessages(ctx context.Context, only Id) ([]*mail
 				item, header, err := mailBlockRead(ctx, self.settings.Vault.blockSettings(), blob, entry, message)
 				blob.Close()
 				if err != nil {
-					if errors.Is(err, ErrMailUnsubscribeHeader) && folder != MailFolderSent {
+					if errors.Is(err, ErrMailUnsubscribeHeader) && !sent {
 						continue
 					}
 					return nil, nil, "", err
 				}
-				if folder == MailFolderSent {
+				if sent {
 					for _, name := range []string{"To", "Cc", "Bcc"} {
 						for _, value := range header.Values(name) {
 							addresses, _ := mail.ParseAddressList(value)
@@ -194,6 +202,8 @@ func (self *MailClient) beginBlockBatch(ctx context.Context, only Id, spamOnly, 
 			return 0
 		}
 		slices.SortStableFunc(candidates, func(a, b *mailBlockCandidate) int { return cmp.Compare(later(a.card.Key), later(b.card.Key)) })
+		// what the person's rule just left, or was told to keep, is no card
+		candidates = slices.DeleteFunc(candidates, book.listRuleHides)
 		if mailbox, err := self.mailboxId(); err == nil {
 			candidates = self.blockCounts(mailbox, now, 0, 0).reduceSpam(self.settings.Vault.blockSettings(), candidates)
 		}

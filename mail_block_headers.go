@@ -144,8 +144,14 @@ func (self *mailBlockMessage) method(ctx context.Context, header textproto.MIMEH
 	}
 }
 
-// The header and sealed evidence from a bounded view of the original message.
+// The header and sealed evidence from a bounded view of the original message. Its list may be left only where the message
+// came to an admin or id address of the person's own.
 func mailBlockRead(ctx context.Context, settings *MailBlockSettings, content *Blob, entry *MailViewEntry, message *MailInboxMessage) (*mailBlockMessage, textproto.MIMEHeader, error) {
+	return mailBlockReadOwn(ctx, settings, content, entry, message, mailUnsubscribeScope(entry, message) == nil)
+}
+
+// mailBlockRead with whether the message's list may be left from the address it came to.
+func mailBlockReadOwn(ctx context.Context, settings *MailBlockSettings, content *Blob, entry *MailViewEntry, message *MailInboxMessage, own bool) (*mailBlockMessage, textproto.MIMEHeader, error) {
 	size := int64(message.ByteCount)
 	offset := content.Size() - size
 	limit := DefaultMailParseSettings().HeaderMaxByteCount
@@ -184,7 +190,6 @@ func mailBlockRead(ctx context.Context, settings *MailBlockSettings, content *Bl
 	} else if results != nil && !results.GetEvidenceUnavailable() {
 		item.dmarc = results.GetDmarc() == protocol.DmarcVerdict_DMARC_PASS
 	}
-	own := message.AddressKind == "admin" || message.AddressKind == "id"
-	item.method(ctx, header, original, passes, own && mailUnsubscribeScope(entry, message) == nil)
+	item.method(ctx, header, original, passes, own)
 	return item, header, nil
 }

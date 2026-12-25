@@ -184,6 +184,7 @@ func (self *Sidecar) fetchExitOpener(route *ComputeRoutePolicy) FetchSessionOpen
 	return self.fetchOpenerBy(route, (*fetchEnclaveComponent).openExit)
 }
 
+// An opener that opens a fetch session through the enclave fetch component with the given open and route.
 func (self *Sidecar) fetchOpenerBy(route *ComputeRoutePolicy, open func(component *fetchEnclaveComponent, ctx context.Context, route *ComputeRoutePolicy) (FetchSession, error)) FetchSessionOpener {
 	return func(ctx context.Context) (FetchSession, error) {
 		component, err := sidecarComputeComponent[fetchEnclaveComponent](self, fetchEnclaveComponentName)

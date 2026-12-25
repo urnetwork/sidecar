@@ -1,7 +1,7 @@
 //go:build !ios_extension && !sidecar_http && !js
 
 // The policy pipeline (ATTEST-M12-02): a policy built from the one before it and a change set, held to the pipeline's
-// rules and taken by the devices' own verifier once the test compute-policy key signs it; each refusal the plan names
+// rules and taken by the devices' own verifier once the tests' release keys sign it; each refusal the plan names
 // in its own test; the canonical bytes; a sitting's batches, plain and a revocation's; the staging policy under its
 // own namespace; the horizon; the signer's checks; and the support line, kept verbatim and read from the store. Off
 // the js test leg, as the store's tests are, since the store's case reads a Sidecar fixture.
@@ -13,11 +13,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
-
-	"golang.org/x/crypto/ssh"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -29,20 +28,28 @@ func newTestAttestBuilder(t *testing.T, staging bool, at time.Time) (*ComputePol
 	clock := newTestAttestClock(at)
 	builder := NewComputePolicyBuilder(&ComputePolicyBuilderArgs{
 		Staging:     staging,
-		ReleaseKeys: []ssh.PublicKey{keys.release.PublicKey()},
+		ReleaseKeys: keys.releaseKeys(),
 		Clock:       clock,
 	})
 	return builder, keys, clock
 }
 
-// The certificate a test signer carries.
-func testAttestCertificateOf(t *testing.T, signer ssh.Signer) *ssh.Certificate {
+// The batch's ticket files, signed in one sitting at the batch's own time.
+func testAttestSignBatch(t *testing.T, keys *ComputePolicySigningKeys, namespace string, batch *ComputeTicketBatchBuild) [][]byte {
 	t.Helper()
-	certificate, ok := signer.PublicKey().(*ssh.Certificate)
-	if !ok {
-		t.Fatal("the signer carries no certificate")
+	documents, err := batch.Documents()
+	if err != nil {
+		t.Fatal(err)
 	}
-	return certificate
+	signatures, err := keys.Sign(testAttestRandom("batch sign"), namespace, batch.Batch.SignedAt, documents...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := batch.Files(signatures)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
 }
 
 // A TDX profile of id, every register synthetic, expiring a year after testAttestNow, with review.
@@ -142,8 +149,8 @@ func testAttestWantBuildRefused(t *testing.T, name string, err error, reason err
 func TestPolicyBuilderBuildsWhatADeviceTakes(t *testing.T) {
 	builder, keys, _ := newTestAttestBuilder(t, false, testAttestNow)
 	build := testAttestBuildFirst(t, builder)
-	signature := testAttestSign(t, keys.policy, ComputePolicyNamespace, build.Document)
-	policy, err := builder.Verify(build.Document, signature, testAttestCertificateOf(t, keys.policy))
+	signature := testAttestSign(t, keys.release, ComputePolicyNamespace, build.Document)
+	policy, err := builder.Verify(build.Document, signature)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -416,7 +423,7 @@ func TestPolicyBuilderAppliesChanges(t *testing.T) {
 	if len(policy.Custody) != 1 || policy.Search == nil || policy.Services == nil || policy.Support == nil {
 		t.Errorf("custody %d, search %q, services %q, support %q", len(policy.Custody), policy.Search, policy.Services, policy.Support)
 	}
-	signature := testAttestSign(t, keys.policy, ComputePolicyNamespace, second.Document)
+	signature := testAttestSign(t, keys.release, ComputePolicyNamespace, second.Document)
 	if _, err := keys.verifier(false).Verify(second.Document, signature, testAttestNow); err != nil {
 		t.Fatalf("a device's verifier: %v", err)
 	}
@@ -621,7 +628,7 @@ func TestRemoteCatalogHarnessStrengthUsesCurrentVerifiedPolicy(t *testing.T) {
 		t.Fatalf("an edit outside the signature was accepted: %v", err)
 	}
 	snapshot(HarnessStrengthStrong, HarnessStrengthStrong)
-	active, err := world.policyStore.Offer(measured, testAttestSign(t, world.keys.policy, ComputePolicyNamespace, measured))
+	active, err := world.policyStore.Offer(measured, testAttestSign(t, world.keys.release, ComputePolicyNamespace, measured))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -645,7 +652,7 @@ func TestRemoteCatalogHarnessStrengthUsesCurrentVerifiedPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := world.policyStore.Offer(next.Document, testAttestSign(t, world.keys.policy, ComputePolicyNamespace, next.Document)); err != nil {
+	if _, err := world.policyStore.Offer(next.Document, testAttestSign(t, world.keys.release, ComputePolicyNamespace, next.Document)); err != nil {
 		t.Fatal(err)
 	}
 	snapshot(HarnessStrengthStrong, HarnessStrengthWeak)
@@ -691,7 +698,7 @@ func TestPolicyBuilderPutsAndRemovesPlans(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	signature := testAttestSign(t, keys.policy, ComputePolicyNamespace, second.Document)
+	signature := testAttestSign(t, keys.release, ComputePolicyNamespace, second.Document)
 	signed, err := keys.verifier(false).Verify(second.Document, signature, testAttestNow)
 	if err != nil {
 		t.Fatal(err)
@@ -766,7 +773,7 @@ func TestPlanOffUnlistsFromCurrentPolicy(t *testing.T) {
 	}
 	builder := NewComputePolicyBuilder(&ComputePolicyBuilderArgs{Clock: world.clock})
 	first := testAttestBuildFirst(t, builder)
-	if _, err := store.Offer(first.Document, testAttestSign(t, world.keys.policy, ComputePolicyNamespace, first.Document)); err != nil {
+	if _, err := store.Offer(first.Document, testAttestSign(t, world.keys.release, ComputePolicyNamespace, first.Document)); err != nil {
 		t.Fatal(err)
 	}
 	if definitions, err := source.PlanDefinitions(); err != nil || definitions.PolicyVersion != 1 || len(definitions.List()) != 0 {
@@ -779,7 +786,7 @@ func TestPlanOffUnlistsFromCurrentPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	signature := testAttestSign(t, world.keys.policy, ComputePolicyNamespace, second.Document)
+	signature := testAttestSign(t, world.keys.release, ComputePolicyNamespace, second.Document)
 	if _, err := store.Offer(second.Document, signature); err != nil {
 		t.Fatal(err)
 	}
@@ -803,7 +810,7 @@ func TestPlanOffUnlistsFromCurrentPolicy(t *testing.T) {
 	if definitions, err := source.PlanDefinitions(); err != nil || definitions.PolicyVersion != 2 || len(definitions.List()) != 2 {
 		t.Fatalf("a refused offer changed the plans: %+v, %v", definitions, err)
 	}
-	if _, err := store.Offer(third.Document, testAttestSign(t, world.keys.policy, ComputePolicyNamespace, third.Document)); err != nil {
+	if _, err := store.Offer(third.Document, testAttestSign(t, world.keys.release, ComputePolicyNamespace, third.Document)); err != nil {
 		t.Fatal(err)
 	}
 	world.clock.Set(expires.Add(-time.Millisecond))
@@ -840,7 +847,7 @@ func TestPlanDefinitionRefusalKeepsNewerPolicyCurrent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Offer(first.Document, testAttestSign(t, world.keys.policy, ComputePolicyNamespace, first.Document)); err != nil {
+	if _, err := store.Offer(first.Document, testAttestSign(t, world.keys.release, ComputePolicyNamespace, first.Document)); err != nil {
 		t.Fatal(err)
 	}
 	if definitions, err := source.PlanDefinitions(); err != nil || definitions.PolicyVersion != 1 || definitions.Get(PlanIdGrok) == nil {
@@ -867,7 +874,7 @@ func TestPlanDefinitionRefusalKeepsNewerPolicyCurrent(t *testing.T) {
 	if _, err := builder.CheckSignable(document); !errors.Is(err, ErrPlanDefinitionRefused) {
 		t.Fatalf("this builder's reading of the newer plans: %v", err)
 	}
-	signature := testAttestSign(t, world.keys.policy, ComputePolicyNamespace, document)
+	signature := testAttestSign(t, world.keys.release, ComputePolicyNamespace, document)
 	if _, err := store.Offer(document, signature); err != nil {
 		t.Fatalf("accepting the newer signed policy: %v", err)
 	}
@@ -904,68 +911,50 @@ func TestComputePolicyChangeSetParsesStrictly(t *testing.T) {
 	}
 }
 
-// A signing certificate is taken only where a device would take what it signs: a user certificate the pinned test
-// release key signed for this namespace, valid until the document's end. A bare key, a private key's file, another
-// namespace's certificate, one ending first, and any with no release key pinned, this build's own case, are refused.
-func TestPolicyBuilderSignerRefusesWhatADeviceWouldNot(t *testing.T) {
-	builder, keys, _ := newTestAttestBuilder(t, false, testAttestNow)
-	policyLine := ssh.MarshalAuthorizedKey(keys.policy.PublicKey())
-	certificate, err := builder.Signer(policyLine, testAttestNow.Add(90*24*time.Hour))
-	if err != nil || certificate.ValidPrincipals[0] != ComputePolicyNamespace {
-		t.Fatalf("the compute-policy key's certificate: %v", err)
-	}
-	_, validBefore := testAttestGoodWindow()
-	refused := []struct {
-		name  string
-		line  []byte
-		until time.Time
-	}{
-		{name: "a bare key", line: ssh.MarshalAuthorizedKey(keys.policyKey.PublicKey()), until: testAttestNow},
-		{name: "a private key's file", line: []byte("-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----\n"), until: testAttestNow},
-		{name: "the staging key's certificate", line: ssh.MarshalAuthorizedKey(keys.staging.PublicKey()), until: testAttestNow},
-		{name: "a certificate ending first", line: policyLine, until: validBefore.Add(time.Second)},
-	}
-	for _, c := range refused {
-		_, err := builder.Signer(c.line, c.until)
-		testAttestWantBuildRefused(t, c.name, err, errComputePolicyBuildSigner)
-	}
-	for _, releaseKeys := range [][]ssh.PublicKey{{}, nil} {
-		unpinned := NewComputePolicyBuilder(&ComputePolicyBuilderArgs{ReleaseKeys: releaseKeys, Clock: newTestAttestClock(testAttestNow)})
-		_, err := unpinned.Signer(policyLine, testAttestNow)
-		if !errors.Is(err, errComputePolicyNoRoot) {
-			t.Errorf("no release key pinned (%v): %v", releaseKeys, err)
-		}
-	}
-}
-
-// What comes back from signing is checked as a device checks it and for the certificate named: a signature by
-// another certified key, or under another namespace, is refused; a document past its bounds is not signable.
-func TestPolicyBuilderVerifyNamesItsSigner(t *testing.T) {
+// The builder's statement is for its own namespace at its clock's time, and what comes back from signing is checked as
+// a device checks it: both release keys, this namespace. A document past its bounds is not signable.
+func TestPolicyBuilderSignsAStatementAndVerifies(t *testing.T) {
 	builder, keys, clock := newTestAttestBuilder(t, false, testAttestNow)
 	build := testAttestBuildFirst(t, builder)
 	if _, err := builder.CheckSignable(build.Document); err != nil {
 		t.Fatal(err)
 	}
-	validAfter, validBefore := testAttestGoodWindow()
-	other := testAttestCertify(t, testAttestKey(t, "other compute policy"), keys.release, testAttestCertificate{
-		principals: []string{ComputePolicyNamespace}, validAfter: validAfter, validBefore: validBefore,
-	})
-	signature := testAttestSign(t, other, ComputePolicyNamespace, build.Document)
-	if _, err := builder.Verify(build.Document, signature, nil); err != nil {
-		t.Fatalf("any certified key, as a device takes it: %v", err)
+	statement, salted, err := builder.Statement(testAttestRandom("statement"), build.Document)
+	if err != nil {
+		t.Fatal(err)
 	}
-	_, err := builder.Verify(build.Document, signature, testAttestCertificateOf(t, keys.policy))
-	testAttestWantBuildRefused(t, "another certified key", err, errComputePolicyBuildSigner)
-	_, err = builder.Verify(build.Document, testAttestSign(t, keys.policy, ComputePolicyStagingNamespace, build.Document), nil)
-	if !errors.Is(err, ErrComputePolicyRefused) || !errors.Is(err, errComputePolicyNamespace) {
+	if statement.Namespace != ComputePolicyNamespace || !statement.SignedAt.Equal(testAttestNow) || len(statement.Documents) != 1 || len(salted) != 1 {
+		t.Fatalf("statement %+v", statement)
+	}
+	sigLines, err := keys.release.SignLines(statement.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, err := builder.Verify(build.Document, statement.Signature(salted[0].Salt, sigLines))
+	if err != nil || !policy.NotAfter().Equal(testAttestNow.Add(90*24*time.Hour)) {
+		t.Fatalf("the policy of the sitting's own second, ending 90 days after it: %v", err)
+	}
+	for name, signature := range map[string][]byte{
+		"one key alone": statement.Signature(salted[0].Salt, sigLines[:1]),
+		"no signature":  statement.Signature(salted[0].Salt, nil),
+	} {
+		if _, err := builder.Verify(build.Document, signature); !errors.Is(err, ErrComputePolicyRefused) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	_, err = builder.Verify(build.Document, testAttestSign(t, keys.release, ComputePolicyStagingNamespace, build.Document))
+	if !errors.Is(err, errComputePolicyNamespace) {
 		t.Errorf("another namespace: %v", err)
+	}
+	if _, _, err := builder.Statement(testAttestRandom("statement")); err == nil {
+		t.Error("a statement of no document")
 	}
 	clock.Set(build.Policy.NotAfter())
 	_, err = builder.CheckSignable(build.Document)
 	testAttestWantBuildRefused(t, "a document at its not_after", err, errComputePolicyBuildNotAfter)
 }
 
-// A sitting's batch holds one ticket for each UTC day from the day after the sitting until the batch's expiry, 14 days
+// A sitting's batch holds one ticket for each UTC day from the day after the sitting until the batch's expiry, 35 days
 // after it, each from 00:00 UTC for 72 hours cut to the expiry, every one verifying as a device verifies it once the
 // certified key signs it, and each named for its day.
 func TestTicketBatchCoversDayAfterSittingToExpires(t *testing.T) {
@@ -975,8 +964,8 @@ func TestTicketBatchCoversDayAfterSittingToExpires(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expires := testAttestSitting.Add(14 * 24 * time.Hour)
-	if !batch.Batch.SignedAt.Equal(testAttestSitting) || !batch.Batch.Expires.Equal(expires) || batch.PolicyVersion != 3 || len(batch.Tickets) != 14 {
+	expires := testAttestSitting.Add(35 * 24 * time.Hour)
+	if !batch.Batch.SignedAt.Equal(testAttestSitting) || !batch.Batch.Expires.Equal(expires) || batch.PolicyVersion != 3 || len(batch.Tickets) != 35 {
 		t.Fatalf("batch %+v with %d tickets", batch.Batch, len(batch.Tickets))
 	}
 	for i, ticket := range batch.Tickets {
@@ -985,18 +974,15 @@ func TestTicketBatchCoversDayAfterSittingToExpires(t *testing.T) {
 			t.Errorf("ticket %d: %s to %s", i, ticket.NotBefore, ticket.NotAfter)
 		}
 	}
-	if last := batch.Tickets[13]; !last.NotBefore.Equal(time.Date(2026, time.December, 15, 0, 0, 0, 0, time.UTC)) || !last.NotAfter.Equal(expires) {
+	if last := batch.Tickets[34]; !last.NotBefore.Equal(time.Date(2027, time.January, 5, 0, 0, 0, 0, time.UTC)) || !last.NotAfter.Equal(expires) {
 		t.Errorf("the last ticket: %s to %s", last.NotBefore, last.NotAfter)
 	}
-	files, err := batch.Sign(func(message []byte) ([]byte, error) {
-		return testAttestSign(t, keys.policy, ComputePolicyNamespace, message), nil
-	})
-	if err != nil {
-		t.Fatal(err)
+	files := testAttestSignBatch(t, keys.release, ComputePolicyNamespace, batch)
+	if _, err := batch.Files(make([][]byte, 34)); err == nil {
+		t.Error("34 signatures for 35 tickets")
 	}
-	certificate := testAttestCertificateOf(t, keys.policy)
 	for i, file := range files {
-		ticket, err := builder.VerifyTicket(file, certificate)
+		ticket, err := builder.VerifyTicket(file)
 		if err != nil {
 			t.Fatalf("ticket %d: %v", i, err)
 		}
@@ -1021,7 +1007,7 @@ func TestRevocationBatchStartsAtSignedAt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(batch.Tickets) != 15 || !batch.Revocation {
+	if len(batch.Tickets) != 36 || !batch.Revocation {
 		t.Fatalf("%d tickets", len(batch.Tickets))
 	}
 	first, second := batch.Tickets[0], batch.Tickets[1]
@@ -1029,24 +1015,20 @@ func TestRevocationBatchStartsAtSignedAt(t *testing.T) {
 		!second.NotBefore.Equal(time.Date(2026, time.December, 2, 0, 0, 0, 0, time.UTC)) {
 		t.Errorf("first %s to %s, second from %s", first.NotBefore, first.NotAfter, second.NotBefore)
 	}
-	files, err := batch.Sign(func(message []byte) ([]byte, error) {
-		return testAttestSign(t, keys.policy, ComputePolicyNamespace, message), nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	files := testAttestSignBatch(t, keys.release, ComputePolicyNamespace, batch)
 	ticket, err := keys.verifier(false).VerifyTicket(files[0], testAttestSitting)
 	if err != nil || !ticket.Current(testAttestSitting, DefaultAttestSettings()) {
 		t.Errorf("the first ticket at the sitting: %v", err)
 	}
 }
 
-// A batch past §5.4's 14 days, one expiring by its sitting, one holding no ticket and one naming no version are
+// A batch past §5.4's 35 days, one expiring by its sitting, one holding no ticket and one naming no version are
 // refused; an earlier expiry is taken and cuts the windows to it.
 func TestTicketBatchBuilderRefusesPastItsBounds(t *testing.T) {
 	batches := NewComputeTicketBatchBuilder(&ComputeTicketBatchBuilderArgs{Clock: newTestAttestClock(testAttestSitting), Random: testAttestRandom("bounds")})
 	refused := []*ComputeTicketBatchArgs{
-		{PolicyVersion: 3, Expires: testAttestSitting.Add(14*24*time.Hour + time.Millisecond)},
+		{PolicyVersion: 3, Expires: testAttestSitting.Add(35*24*time.Hour + time.Millisecond)},
+		{PolicyVersion: 3, Expires: testAttestSitting.Add(72*time.Hour + time.Millisecond), Nightly: true},
 		{PolicyVersion: 3, Expires: testAttestSitting},
 		{PolicyVersion: 3, Expires: testAttestSitting.Add(10 * time.Hour)},
 		{PolicyVersion: 0},
@@ -1061,9 +1043,8 @@ func TestTicketBatchBuilderRefusesPastItsBounds(t *testing.T) {
 	}
 }
 
-// The staging policy is signed under ur-compute-policy-staging by the staging key: a staging build's verifier takes
-// it and a production build's refuses it, the staging builder refuses the compute-policy key's certificate, and its
-// release's copy is compute-policy-staging.json.
+// The staging policy is signed under ur-compute-policy-staging by the same keys: a staging build's verifier takes it
+// and a production build's refuses it, and its release's copy is compute-policy-staging.json.
 func TestStagingPolicySignedUnderStagingNamespace(t *testing.T) {
 	staging, keys, _ := newTestAttestBuilder(t, true, testAttestNow)
 	if staging.Namespace() != ComputePolicyStagingNamespace || !staging.Staging() {
@@ -1076,13 +1057,8 @@ func TestStagingPolicySignedUnderStagingNamespace(t *testing.T) {
 	if !build.Policy.NotAfter().Equal(testAttestNow.Add(7 * 24 * time.Hour)) {
 		t.Errorf("not_after %s", build.Policy.NotAfter())
 	}
-	if _, err := staging.Signer(ssh.MarshalAuthorizedKey(keys.staging.PublicKey()), build.Policy.NotAfter()); err != nil {
-		t.Fatalf("the staging key's certificate: %v", err)
-	}
-	_, err = staging.Signer(ssh.MarshalAuthorizedKey(keys.policy.PublicKey()), build.Policy.NotAfter())
-	testAttestWantBuildRefused(t, "the compute-policy key for staging", err, errComputePolicyBuildSigner)
-	signature := testAttestSign(t, keys.staging, ComputePolicyStagingNamespace, build.Document)
-	if _, err := staging.Verify(build.Document, signature, testAttestCertificateOf(t, keys.staging)); err != nil {
+	signature := testAttestSign(t, keys.release, ComputePolicyStagingNamespace, build.Document)
+	if _, err := staging.Verify(build.Document, signature); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := keys.verifier(true).Verify(build.Document, signature, testAttestNow); err != nil {
@@ -1092,7 +1068,7 @@ func TestStagingPolicySignedUnderStagingNamespace(t *testing.T) {
 		t.Errorf("a production build took the staging policy: %v", err)
 	}
 	production, _, _ := newTestAttestBuilder(t, false, testAttestNow)
-	if _, err := production.Verify(build.Document, signature, nil); !errors.Is(err, errComputePolicyNamespace) {
+	if _, err := production.Verify(build.Document, signature); !errors.Is(err, errComputePolicyNamespace) {
 		t.Errorf("the production pipeline took the staging policy: %v", err)
 	}
 	document, sig := ComputePolicyReleaseCopyNames(true)
@@ -1109,15 +1085,15 @@ func TestStagingPolicySignedUnderStagingNamespace(t *testing.T) {
 }
 
 // The horizon: days to the newest policy's not_after and to the newest batch's expiry, an older batch's later expiry
-// never counted, each expiring within 14 and 7 days, past, or with nothing given.
+// never counted, each expiring within 14 and 10 days, past, or with nothing given.
 func TestPolicyHorizon(t *testing.T) {
 	builder, _, _ := newTestAttestBuilder(t, false, testAttestNow)
 	build, err := builder.Build(&ComputePolicyBuildArgs{Changes: testAttestFirstChanges(), NotAfter: testAttestNow.Add(20 * 24 * time.Hour)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	older := ComputePolicyTicketBatch{Id: testAttestBatchId("older"), SignedAt: testAttestNow.Add(-24 * time.Hour), Expires: testAttestNow.Add(13 * 24 * time.Hour)}
-	newer := ComputePolicyTicketBatch{Id: testAttestBatchId("newer"), SignedAt: testAttestNow, Expires: testAttestNow.Add(10 * 24 * time.Hour)}
+	older := ComputePolicyTicketBatch{Id: testAttestBatchId("older"), SignedAt: testAttestNow.Add(-24 * time.Hour), Expires: testAttestNow.Add(16 * 24 * time.Hour)}
+	newer := ComputePolicyTicketBatch{Id: testAttestBatchId("newer"), SignedAt: testAttestNow, Expires: testAttestNow.Add(13 * 24 * time.Hour)}
 	tickets := []*ComputePolicyTicket{
 		{Batch: newer, PolicyVersion: 1, NotBefore: testAttestNow.Add(24 * time.Hour), NotAfter: testAttestNow.Add(96 * time.Hour)},
 		{Batch: older, PolicyVersion: 1, NotBefore: testAttestNow, NotAfter: testAttestNow.Add(72 * time.Hour)},
@@ -1125,15 +1101,29 @@ func TestPolicyHorizon(t *testing.T) {
 	}
 	settings := DefaultComputePolicyBuildSettings()
 	horizon := NewComputePolicyHorizon(testAttestNow, build.Policy, tickets)
-	if horizon.PolicyLeft() != 20*24*time.Hour || horizon.TicketLeft() != 10*24*time.Hour || !horizon.TicketHorizon().Equal(newer.Expires) {
+	if horizon.PolicyLeft() != 20*24*time.Hour || horizon.TicketLeft() != 13*24*time.Hour || !horizon.TicketHorizon().Equal(newer.Expires) {
 		t.Errorf("left %s and %s", horizon.PolicyLeft(), horizon.TicketLeft())
 	}
 	if horizon.PolicyExpiring(settings) || horizon.TicketHorizonNear(settings) || !horizon.Ticket.NotBefore.Equal(tickets[2].NotBefore) {
-		t.Error("a horizon 20 and 10 days out pages")
+		t.Error("a horizon 20 and 13 days out pages")
+	}
+	if at := NewComputePolicyHorizon(testAttestNow.Add(3*24*time.Hour), build.Policy, tickets); at.TicketHorizonNear(settings) {
+		t.Error("a ticket horizon exactly 10 days out pages")
+	}
+	if within := NewComputePolicyHorizon(testAttestNow.Add(3*24*time.Hour+time.Second), build.Policy, tickets); !within.TicketHorizonNear(settings) {
+		t.Error("a ticket horizon a second within 10 days does not page")
 	}
 	later := NewComputePolicyHorizon(testAttestNow.Add(7*24*time.Hour), build.Policy, tickets)
-	if !later.PolicyExpiring(settings) || !later.TicketHorizonNear(settings) || later.TicketLeft() != 3*24*time.Hour {
-		t.Errorf("13 and 3 days out: %t, %t, %s", later.PolicyExpiring(settings), later.TicketHorizonNear(settings), later.TicketLeft())
+	if !later.PolicyExpiring(settings) || !later.TicketHorizonNear(settings) || later.TicketLeft() != 6*24*time.Hour {
+		t.Errorf("13 and 6 days out: %t, %t, %s", later.PolicyExpiring(settings), later.TicketHorizonNear(settings), later.TicketLeft())
+	}
+	// the build machine signs one ticket a night: near at 36 hours of its 72, not at 10 days
+	nightly := ComputePolicyTicketBatch{Id: testAttestBatchId("nightly"), SignedAt: testAttestNow.Add(time.Minute), Expires: testAttestNow.Add(72 * time.Hour)}
+	nightlyTickets := append(slices.Clone(tickets), &ComputePolicyTicket{Batch: nightly, PolicyVersion: 1, NotBefore: nightly.SignedAt, NotAfter: nightly.Expires, signer: ComputePolicySigner{Builder: true}})
+	for after, near := range map[time.Duration]bool{time.Hour: false, 36 * time.Hour: false, 36*time.Hour + time.Second: true, 73 * time.Hour: true} {
+		if got := NewComputePolicyHorizon(testAttestNow.Add(after), build.Policy, nightlyTickets).TicketHorizonNear(settings); got != near {
+			t.Errorf("%s after the build machine's ticket: near %t", after, got)
+		}
 	}
 	past := NewComputePolicyHorizon(testAttestNow.Add(30*24*time.Hour), build.Policy, tickets)
 	if past.PolicyLeft() != -10*24*time.Hour || !past.PolicyExpiring(settings) || !past.TicketHorizonNear(settings) {
@@ -1196,14 +1186,14 @@ func TestComputePolicySupportLineFromTheStore(t *testing.T) {
 	if _, err := store.SupportLine(); !errors.Is(err, errComputePolicySupportAbsent) {
 		t.Fatalf("no policy: %v", err)
 	}
-	builder := NewComputePolicyBuilder(&ComputePolicyBuilderArgs{ReleaseKeys: []ssh.PublicKey{world.keys.release.PublicKey()}, Clock: world.clock})
+	builder := NewComputePolicyBuilder(&ComputePolicyBuilderArgs{ReleaseKeys: world.keys.releaseKeys(), Clock: world.clock})
 	changes := testAttestFirstChanges()
 	changes.Support = nil
 	without, err := builder.Build(&ComputePolicyBuildArgs{Changes: changes, NotAfter: testAttestNow.Add(24 * time.Hour)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Offer(without.Document, testAttestSign(t, world.keys.policy, ComputePolicyNamespace, without.Document)); err != nil {
+	if _, err := store.Offer(without.Document, testAttestSign(t, world.keys.release, ComputePolicyNamespace, without.Document)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.SupportLine(); !errors.Is(err, errComputePolicySupportAbsent) {
@@ -1213,7 +1203,7 @@ func TestComputePolicySupportLineFromTheStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Offer(with.Document, testAttestSign(t, world.keys.policy, ComputePolicyNamespace, with.Document)); err != nil {
+	if _, err := store.Offer(with.Document, testAttestSign(t, world.keys.release, ComputePolicyNamespace, with.Document)); err != nil {
 		t.Fatal(err)
 	}
 	world.clock.Set(testAttestNow.Add(48 * time.Hour))

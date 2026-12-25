@@ -45,6 +45,8 @@ type EnclaveSummary struct {
 	Unreachable bool   `json:"unreachable,omitempty"`
 	StopCause   string `json:"stop_cause,omitempty"`
 	Role        string `json:"role"`
+	// The admitted device of this incarnation, nil before its admission: its row in the network's own list.
+	SidecarId   *Id    `json:"sidecar_id,omitempty"`
 	Address     string `json:"address,omitempty"`
 	PrivateName string `json:"private_name,omitempty"`
 	Shape       string `json:"shape"`
@@ -65,14 +67,55 @@ func (self *Sidecar) EnclaveSummaries(ctx context.Context, name string, locale s
 		return nil, err
 	}
 	var inspector EnclaveInspector
-	if launch, err := self.EnclaveLauncher(); err == nil {
+	launch, err := self.EnclaveLauncher()
+	if err == nil {
 		inspector, _ = launch.host.(EnclaveInspector)
 	}
 	var line func(string, string) (string, error)
 	if registry, err := self.ComputeDisclosureRegistry(); err == nil {
 		line = registry.Line
 	}
-	return store.summaries(ctx, name, locale, inspector, line)
+	cards, err := store.summaries(ctx, name, locale, inspector, line)
+	if launch == nil || err != nil && !errors.Is(err, ErrEnclaveNameMissing) {
+		return cards, err
+	}
+	starts := launch.startCards(cards, name)
+	if len(starts) == 0 {
+		return cards, err
+	}
+	for _, card := range starts {
+		card.disclose(line, locale)
+	}
+	cards = append(cards, starts...)
+	slices.SortFunc(cards, enclaveSummaryOrder)
+	return cards, nil
+}
+
+// By name, and by id between two of one name.
+func enclaveSummaryOrder(a *EnclaveSummary, b *EnclaveSummary) int {
+	if order := cmp.Compare(a.Name, b.Name); order != 0 {
+		return order
+	}
+	return bytes.Compare(a.EnclaveId[:], b.EnclaveId[:])
+}
+
+// Who holds the machine, in a word. An as-offered room never carries a trust label.
+func (self *EnclaveSummary) badge() {
+	if self.Provider == EnclaveProviderCathedral {
+		self.Label, self.Badge = "", EnclaveCathedralBadge
+	} else if self.Label != "" {
+		self.Badge = "anonymous holder"
+	}
+}
+
+// The seller's own line, where the policy holds one.
+func (self *EnclaveSummary) disclose(line func(string, string) (string, error), locale string) {
+	if line == nil {
+		return
+	}
+	if summary, err := line("enclave:"+self.Provider, locale); err == nil {
+		self.Disclosure = summary
+	}
 }
 
 // Inspect only after checking all names. Ambiguous names cannot select an
@@ -92,14 +135,10 @@ func (self *EnclaveSettingsStore) summaries(ctx context.Context, name string, lo
 			EnclaveId: file.EnclaveId, Name: file.Name, Shape: file.Shape, Provider: file.Provider, Role: file.Role,
 			Label: file.Label, Egress: file.Egress, Keeper: file.Keeper, State: "unavailable",
 		}
-		if file.Provider == EnclaveProviderCathedral {
-			card.Label, card.Badge = "", EnclaveCathedralBadge
-		} else if file.Label != "" {
-			card.Badge = "anonymous holder"
-		}
+		card.badge()
 		if len(file.Incarnations) > 0 {
 			last := file.Incarnations[len(file.Incarnations)-1]
-			card.Incarnation = last.Incarnation
+			card.Incarnation, card.SidecarId = last.Incarnation, last.SidecarId
 			hash := EnclaveBootstrapSha256(last.Bootstrap)
 			hashes[file.EnclaveId] = hash[:]
 		}
@@ -112,21 +151,12 @@ func (self *EnclaveSettingsStore) summaries(ctx context.Context, name string, lo
 	if name != "" && len(cards) == 0 {
 		return nil, ErrEnclaveNameMissing
 	}
-	slices.SortFunc(cards, func(a *EnclaveSummary, b *EnclaveSummary) int {
-		if order := cmp.Compare(a.Name, b.Name); order != 0 {
-			return order
-		}
-		return bytes.Compare(a.EnclaveId[:], b.EnclaveId[:])
-	})
+	slices.SortFunc(cards, enclaveSummaryOrder)
 	for _, card := range cards {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if line != nil {
-			if summary, err := line("enclave:"+card.Provider, locale); err == nil {
-				card.Disclosure = summary
-			}
-		}
+		card.disclose(line, locale)
 		if inspector == nil || card.Incarnation == 0 {
 			continue
 		}
