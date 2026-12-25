@@ -137,8 +137,11 @@ func urLastingLines(approval *sidecar.StandingApproval) []string {
 	lines = append(lines, approved)
 
 	ends := "until you take it back"
-	if approval.ExpiresMs != 0 {
+	switch {
+	case approval.ExpiresMs != 0:
 		ends = "until " + urLastingTime(approval.ExpiresMs)
+	case approval.AdminEnds || approval.ApproverEnds:
+		ends = "until it is taken back"
 	}
 	if 0 < approval.Uses {
 		ends += fmt.Sprintf(", uses left: %d of %d", approval.UsesLeft, approval.Uses)

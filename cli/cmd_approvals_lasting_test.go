@@ -86,8 +86,8 @@ func TestUrApprovalsLastingLists(t *testing.T) {
 		"Several uses of mail_send\n  for " + deskId.String() + "\n  approved with the key on desk\n  until 2027-01-15T08:00:00Z, uses left: 3 of 5\n  the agent read content from outside",
 		"Use a git repository  git.example/a\n  you set this up yourself\n  until you take it back\n  agents on your cloud computers can use it too\n  ur approvals take-back 'repository:git.example/a$(b)'\n",
 		"  take this back on phone\n",
-		"  an admin of the network can take this back\n",
-		"  the person who approved this can take it back\n",
+		"  until it is taken back\n  an admin of the network can take this back\n",
+		"  until it is taken back\n  the person who approved this can take it back\n",
 		"Access request\n",
 		"\nNo longer allowed\nFinish without asking  git.example/c\n  taken back on phone, 2027-01-15T08:00:00Z\n",
 	} {
