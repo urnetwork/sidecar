@@ -222,6 +222,10 @@ func TestCreateGroupResumesAfterItsDeviceWasAwayForHours(t *testing.T) {
 			for _, c := range cases {
 				label := fmt.Sprintf("%s, the log moved %t, %s", kind, logMoved, c.name)
 				world, _ := newGkmCreateWorld(t, kind)
+				// the log has come past every device's admission, as one that holds their rows has
+				for world.nextPosition() <= uint64(len(world.devices)) {
+					world.stateFor()
+				}
 				a := world.flows[world.a]
 				a.mls = nil
 				a.restart()
