@@ -166,7 +166,7 @@ func (self *AttestPassCache) gpuOnAnotherChipWithLock(next *AttestPass, now time
 		}
 	}
 	for _, other := range self.passes {
-		if !now.Before(other.Expires) || other.ChipId == "" || other.ChipId == next.ChipId && other.ChipKind == next.ChipKind {
+		if !clockBeforeEnd(now, other.Expires) || other.ChipId == "" || other.ChipId == next.ChipId && other.ChipKind == next.ChipKind {
 			continue
 		}
 		for _, gpu := range other.Gpus {
