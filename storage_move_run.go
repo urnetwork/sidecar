@@ -18,6 +18,10 @@
 //   - Not while this device's disk is full, our servers don't answer, or the credit doesn't cover the files; it tries
 //     again after a while and says which it is.
 //
+// A repo that the engine has closed on this device for its last round is no part of that (owner decision 1396): the run
+// goes on over every connection, and after a pause and a failure too, until the repo is open with our servers or here
+// again (storageMoveDoor).
+//
 // One runner for each Sidecar, in an app's process and in ur daemon alike. Only a person's confirmed act starts,
 // pauses or resumes a move.
 
@@ -31,6 +35,7 @@ import (
 	"net/url"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -245,6 +250,8 @@ type StorageMoveView struct {
 	WaitsForName  string
 	WaitsForCount int
 	NeedNanoUsd   int64
+	// While it waits: the repo that is closed on this device, "" for none. What is written to it goes out once it is open.
+	ClosedName string
 	// Our servers said that the files wait for the payment. A plan that is paid already never has it.
 	Unpaid bool
 	// Its run stands, at a step or at a wait.
@@ -341,6 +348,42 @@ func withStorageMoveCheck(ctx context.Context, check SidecarPresenceCheck) conte
 		}
 		return check(countersignedBytes)
 	})
+}
+
+// What a step's run and the engine tell each other in GoOn's ctx about a repo that is closed on this device (owner decision
+// 1396). Safe for concurrent use.
+type storageMoveDoor struct {
+	// Whether the files may go now, asked again right before a repo closes.
+	mayGo func(ctx context.Context) bool
+	// The run looks again at whether it may go on.
+	opened func()
+	// Such a repo alone moves: the person paused the move, or it failed.
+	closedOnly bool
+	closed     atomic.Bool
+}
+
+type storageMoveDoorKey struct{}
+
+func withStorageMoveDoor(ctx context.Context, door *storageMoveDoor) context.Context {
+	return context.WithValue(ctx, storageMoveDoorKey{}, door)
+}
+
+// The door in ctx, nil for a call that no runner makes.
+func storageMoveDoorOf(ctx context.Context) *storageMoveDoor {
+	door, _ := ctx.Value(storageMoveDoorKey{}).(*storageMoveDoor)
+	return door
+}
+
+// Says whether a repo is closed on this device now.
+func (self *storageMoveDoor) set(closed bool) {
+	if self != nil && self.closed.Swap(closed) && !closed && self.opened != nil {
+		self.opened()
+	}
+}
+
+// Whether a repo may close here now.
+func (self *storageMoveDoor) allows(ctx context.Context) bool {
+	return self == nil || !self.closedOnly && (self.mayGo == nil || self.mayGo(ctx))
 }
 
 // This Sidecar's runner, made on first use.
@@ -739,6 +782,10 @@ func (self *StorageMoves) Pause(migrationId Id, origin SidecarActOrigin) (*Sidec
 		return nil, err
 	}
 	go self.tell(self.sidecar.ctx, migration, StorageMoveWaitNone)
+	if migration.closedRepo() != nil {
+		// nobody could write to it for as long as the pause takes
+		self.goOnHeld()
+	}
 	return migration, nil
 }
 
@@ -757,7 +804,8 @@ func (self *StorageMoves) Resume(migrationId Id, origin SidecarActOrigin) (*Side
 	switch migration.State {
 	case SidecarMigrationRunning:
 	case SidecarMigrationPaused, SidecarMigrationFailed:
-		// neither has a run
+		// neither has a run, but for a repo that is still closed here, and that one would write its own state over this
+		self.end(migrationId)
 		migration, err = engine.updateRecord(migrationId, func(migration *SidecarMigration) {
 			migration.State, migration.Error = SidecarMigrationRunning, ""
 		})
@@ -937,7 +985,8 @@ func (self *StorageMoves) goOnHeld() {
 		}
 		migration = next
 	}
-	if migration == nil || migration.State != SidecarMigrationRunning || self.mover == nil || migration.Stage == StorageMoveStageAsk {
+	if migration == nil || migration.State != SidecarMigrationRunning && migration.closedRepo() == nil || self.mover == nil ||
+		migration.Stage == StorageMoveStageAsk {
 		// at ask nothing runs, and our servers hear nothing
 		return
 	}
@@ -1007,7 +1056,7 @@ func (self *StorageMoves) run(job *storageMoveJob) {
 		if err != nil {
 			return
 		}
-		if migration.State != SidecarMigrationRunning {
+		if migration.State != SidecarMigrationRunning && migration.closedRepo() == nil {
 			// done; a pause ends the run before it writes the record
 			self.told(job.ctx, job, migration, true)
 			return
@@ -1027,12 +1076,23 @@ func (self *StorageMoves) run(job *storageMoveJob) {
 		}
 		if err != nil {
 			self.sidecar.log.Warningf("[storage]the move to our servers stopped: %s", err)
-			if failed, saveErr := engine.updateRecord(job.migrationId, func(migration *SidecarMigration) {
-				migration.State, migration.Error = SidecarMigrationFailed, err.Error()
-			}); saveErr == nil {
-				self.tell(job.ctx, failed, StorageMoveWaitNone)
+			after := migration
+			if migration.State == SidecarMigrationRunning {
+				var saveErr error
+				if after, saveErr = engine.updateRecord(job.migrationId, func(migration *SidecarMigration) {
+					migration.State, migration.Error = SidecarMigrationFailed, err.Error()
+				}); saveErr != nil {
+					return
+				}
+				self.tell(job.ctx, after, StorageMoveWaitNone)
 			}
-			return
+			if after.closedRepo() == nil {
+				return
+			}
+			// the repo that is closed here is tried again for as long as this process lives
+			self.show(job, StorageMoveWaitServer, 0)
+			self.await(job, storageMoveSlowInterval)
+			continue
 		}
 		self.show(job, wait, needNanoUsd)
 		if wait != StorageMoveWaitNone {
@@ -1071,14 +1131,19 @@ func (self *StorageMoves) await(job *storageMoveJob, interval time.Duration) {
 
 // The next step of the move, or what it waits for. An error ends the move as failed.
 func (self *StorageMoves) step(job *storageMoveJob, engine *StorageMigrationEngine, migration *SidecarMigration) (wait StorageMoveWait, needNanoUsd int64, err error) {
+	if migration.closedRepo() != nil {
+		// it waits for nothing: the engine brings it to its end or opens it here again
+		self.show(job, StorageMoveWaitNone, 0)
+		self.told(job.ctx, job, migration, false)
+		return self.runStep(job, engine, migration, true)
+	}
 	switch migration.Stage {
 	case StorageMoveStageLog, StorageMoveStageCleaning, StorageMoveStageWait:
 		// the log is small, and the person waits for it on the page: it doesn't wait for another connection. The cleaning
 		// needs none
 		self.show(job, StorageMoveWaitNone, 0)
 		self.told(job.ctx, job, migration, false)
-		wait, err := self.runStep(job, engine, false)
-		return wait, 0, err
+		return self.runStep(job, engine, migration, false)
 	case StorageMoveStagePay:
 		self.show(job, StorageMoveWaitNone, 0)
 		self.told(job.ctx, job, migration, false)
@@ -1102,28 +1167,34 @@ func (self *StorageMoves) step(job *storageMoveJob, engine *StorageMigrationEngi
 			return StorageMoveWaitNone, 0, nil
 		}
 	}
-	if self.waitsForUnmetered(job.migrationId) {
-		return StorageMoveWaitUnmetered, 0, nil
-	}
-	served, err := self.Served(job.ctx)
-	if err != nil {
-		if wait := storageMoveAwayWait(err); wait != StorageMoveWaitNone {
-			return wait, 0, nil
-		}
-		return StorageMoveWaitServer, 0, nil
-	}
-	switch served.Files {
-	case StorageServedFilesGo:
-	case StorageServedFilesUnpaid:
-		return StorageMoveWaitPayment, 0, nil
-	default:
-		// what has moved stays, and the rest waits
-		return StorageMoveWaitCredit, served.NeedNanoUsd, nil
+	if wait, needNanoUsd := self.filesWait(job.ctx, job.migrationId); wait != StorageMoveWaitNone {
+		return wait, needNanoUsd, nil
 	}
 	self.show(job, StorageMoveWaitNone, 0)
 	self.told(job.ctx, job, migration, false)
-	wait, err = self.runStep(job, engine, true)
-	return wait, 0, err
+	return self.runStep(job, engine, migration, true)
+}
+
+// What the files of a move wait for now, and the credit that is missing.
+func (self *StorageMoves) filesWait(ctx context.Context, migrationId Id) (wait StorageMoveWait, needNanoUsd int64) {
+	if self.waitsForUnmetered(migrationId) {
+		return StorageMoveWaitUnmetered, 0
+	}
+	served, err := self.Served(ctx)
+	if err != nil {
+		if wait := storageMoveAwayWait(err); wait != StorageMoveWaitNone {
+			return wait, 0
+		}
+		return StorageMoveWaitServer, 0
+	}
+	switch served.Files {
+	case StorageServedFilesGo:
+		return StorageMoveWaitNone, 0
+	case StorageServedFilesUnpaid:
+		return StorageMoveWaitPayment, 0
+	}
+	// what has moved stays, and the rest waits
+	return StorageMoveWaitCredit, served.NeedNanoUsd
 }
 
 // Whether our servers said last that the job's files wait for the payment.
@@ -1145,15 +1216,27 @@ func (self *StorageMoves) waitsForUnmetered(migrationId Id) bool {
 var errStorageMoveStopped = errors.New("storage: the move may not run here now")
 
 // Lets the engine go on for as long as the move may run here, and says what it waits for where it couldn't.
-func (self *StorageMoves) runStep(job *storageMoveJob, engine *StorageMigrationEngine, files bool) (StorageMoveWait, error) {
+func (self *StorageMoves) runStep(job *storageMoveJob, engine *StorageMigrationEngine, migration *SidecarMigration, files bool) (wait StorageMoveWait, needNanoUsd int64, err error) {
 	ctx, cancel := context.WithCancel(job.ctx)
+	door := &storageMoveDoor{closedOnly: migration.State != SidecarMigrationRunning}
+	door.closed.Store(migration.closedRepo() != nil)
+	door.mayGo = func(ctx context.Context) bool {
+		wait, needNanoUsd = self.filesWait(ctx, job.migrationId)
+		return wait == StorageMoveWaitNone
+	}
+	door.opened = func() {
+		select {
+		case job.wake <- struct{}{}:
+		default:
+		}
+	}
 	watched := make(chan struct{})
 	go func() {
 		defer close(watched)
 		report := self.sidecar.clock.After(storageMoveReportInterval)
 		for {
 			// asked at once too, since the last change may have come before the step
-			if !self.inFront() || files && self.waitsForUnmetered(job.migrationId) {
+			if !self.inFront() || files && !door.closed.Load() && self.waitsForUnmetered(job.migrationId) {
 				cancel()
 				return
 			}
@@ -1170,15 +1253,15 @@ func (self *StorageMoves) runStep(job *storageMoveJob, engine *StorageMigrationE
 			}
 		}
 	}()
-	err := self.mover.GoOn(ctx, job.migrationId)
+	err = self.mover.GoOn(withStorageMoveDoor(ctx, door), job.migrationId)
 	stopped := ctx.Err() != nil
 	cancel()
 	<-watched
-	waitsFor := func(wait StorageMoveWait, name string, count int) (StorageMoveWait, error) {
+	waitsFor := func(wait StorageMoveWait, name string, count int) (StorageMoveWait, int64, error) {
 		self.stateLock.Lock()
 		job.waitsForName, job.waitsForCount = name, count
 		self.stateLock.Unlock()
-		return wait, nil
+		return wait, 0, nil
 	}
 	var removed *StorageMoveRemovedDeviceError
 	var session *StorageMoveSessionError
@@ -1190,21 +1273,24 @@ func (self *StorageMoves) runStep(job *storageMoveJob, engine *StorageMigrationE
 	}
 	switch {
 	case stopped:
-		return StorageMoveWaitNone, errStorageMoveStopped
-	case err == nil:
+		return StorageMoveWaitNone, 0, errStorageMoveStopped
+	case errors.Is(err, errStorageMoveStopped) && wait != StorageMoveWaitNone:
+		// no repo may close here now, and mayGo said why
+		return wait, needNanoUsd, nil
+	case err == nil, errors.Is(err, errStorageMoveStopped):
 		// the loop reads what stands
-		return StorageMoveWaitNone, nil
+		return StorageMoveWaitNone, 0, err
 	case errors.Is(err, ErrStorageMoveApproval):
-		return StorageMoveWaitApproval, nil
+		return StorageMoveWaitApproval, 0, nil
 	case errors.Is(err, ErrStorageMoveUnpaid):
-		return StorageMoveWaitPayment, nil
+		return StorageMoveWaitPayment, 0, nil
 	case errors.Is(err, ErrStorageDiskFull), errors.Is(err, syscall.ENOSPC):
-		return StorageMoveWaitRoom, nil
+		return StorageMoveWaitRoom, 0, nil
 	}
 	if wait := storageMoveAwayWait(err); wait != StorageMoveWaitNone {
-		return wait, nil
+		return wait, 0, nil
 	}
-	return StorageMoveWaitNone, err
+	return StorageMoveWaitNone, 0, err
 }
 
 // What a move waits for after a call to our servers failed: their answer, or a connection to them; "" where err is
@@ -1238,6 +1324,13 @@ func storageMoveAwayWait(err error) StorageMoveWait {
 // Shows what the move waits for.
 func (self *StorageMoves) show(job *storageMoveJob, wait StorageMoveWait, needNanoUsd int64) {
 	view := StorageMoveView{WaitsFor: wait, NeedNanoUsd: needNanoUsd, Active: true}
+	if engine := self.sidecar.StorageMigrations(); engine != nil && wait != StorageMoveWaitNone {
+		if migration, err := engine.Get(job.migrationId); err == nil {
+			if closed := migration.closedRepo(); closed != nil {
+				view.ClosedName = closed.Name
+			}
+		}
+	}
 	self.stateLock.Lock()
 	view.Unpaid = job.unpaid
 	if wait == StorageMoveWaitRemovedDevice || wait == StorageMoveWaitSession {

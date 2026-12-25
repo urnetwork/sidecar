@@ -207,6 +207,8 @@ type EvsReseedResult struct {
 	CollectedCount int
 	// Slots evs did not take.
 	Slots []*EvsReseedSlot
+	// Of a migration's replay alone: the versions that the arrival holds after it, over the refs that it got to.
+	ArrivedVersionCount uint64
 }
 
 // Whether every ref went as far as the mirror holds it and every slot was taken.

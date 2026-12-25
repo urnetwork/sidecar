@@ -292,7 +292,7 @@ func (self *daemonStorageJobs) showMove(running *Sidecar, wire *DaemonStorageMig
 	}
 	view := moves.View(wire.MigrationId)
 	wire.WaitsFor, wire.WaitsForName = string(view.WaitsFor), view.WaitsForName
-	wire.WaitsForCount = view.WaitsForCount
+	wire.WaitsForCount, wire.ClosedName = view.WaitsForCount, view.ClosedName
 	wire.NeedNanoUsd, wire.Running = view.NeedNanoUsd, view.Active
 	wire.LogStep, wire.Plan = view.LogStep(StorageMoveStage(wire.Stage)), moves.Plan()
 	wire.InApp = self.inApp

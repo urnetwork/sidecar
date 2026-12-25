@@ -177,6 +177,9 @@ func urStorageMoveLines(migration *sidecar.DaemonStorageMigration) []string {
 			lines = append(lines, fmt.Sprintf("%s does the moving. Keep URnetwork running there.", device))
 		}
 	}
+	if name := urLastingName(migration.ClosedName); name != "" {
+		lines = append(lines, fmt.Sprintf("Changes to %s wait until then. You can read it.", name))
+	}
 	if elsewhere && migration.HeardAtMs != 0 {
 		lines = append(lines, "Last heard from it: "+urLastingTime(migration.HeardAtMs))
 	}
@@ -368,6 +371,15 @@ func (self *urStorageWizard) offerMove(ctx context.Context, reply *sidecar.Daemo
 		lines = append(lines, fmt.Sprintf("  %s is paid from your credit: %s a month.", what, cost))
 	}
 	lines = append(lines, "  When your plan ends, what you've stored stays readable, but new mail and files need credit.")
+	whole := []string{}
+	for _, repo := range migration.Repos {
+		if repo.WholeArrival && repo.Name != "" {
+			whole = append(whole, repo.Name)
+		}
+	}
+	if len(whole) != 0 {
+		lines = append(lines, fmt.Sprintf("  While these move, you can read them, and changes to them wait until all of it has arrived: %s.", urStorageMoveNames(whole)))
+	}
 	for _, device := range migration.Devices {
 		if name := urStorageMoveNamed(device.Name); !device.This && device.State == sidecar.StorageMoveDeviceWaiting {
 			lines = append(lines, fmt.Sprintf("  What's on %s follows once you open URnetwork there and agree. Until then, everything on it goes on working as before. What was deleted on %s in the last 7 days can't be restored after that.", name, name))

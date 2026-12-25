@@ -46,6 +46,10 @@ type storageUpgradeRun struct {
 	held        *storageUpgradeSource
 	source      *EvsClient
 	destination *EvsClient
+	// the runner's, nil for a call without one
+	door *storageMoveDoor
+	// how many versions the hidden copy at hand had after its last round
+	arrivedVersionCount uint64
 }
 
 // See StorageTeamMover.
@@ -64,9 +68,10 @@ func (self *storageTeamMover) GoOn(ctx context.Context, migrationId Id) error {
 	if err != nil {
 		return err
 	}
-	if migration.State != SidecarMigrationRunning {
+	if migration.State != SidecarMigrationRunning && migration.closedRepo() == nil {
 		return nil
 	}
+	door := storageMoveDoorOf(ctx)
 	if hold := engine.args.Hold; hold != nil {
 		held, release := hold(ctx)
 		defer release()
@@ -81,6 +86,7 @@ func (self *storageTeamMover) GoOn(ctx context.Context, migrationId Id) error {
 	}
 	run, err := self.newRun(ctx, engine, migration)
 	if err == nil {
+		run.door = door
 		err = run.goOn(ctx)
 	}
 	return storageUpgradeMissing(err)
@@ -123,7 +129,7 @@ func (self *storageTeamMover) heldSource(migration *SidecarMigration) (*storageU
 // err as the runner reads it: what the hosted store or the connection lacks now is no end of the move.
 func storageUpgradeMissing(err error) error {
 	switch {
-	case err == nil, errors.Is(err, ErrStorageMoveAway), errors.Is(err, ErrStorageMoveApproval), errors.Is(err, ErrStorageMoveUnpaid),
+	case err == nil, errors.Is(err, errStorageMoveStopped), errors.Is(err, ErrStorageMoveAway), errors.Is(err, ErrStorageMoveApproval), errors.Is(err, ErrStorageMoveUnpaid),
 		errors.Is(err, ErrStorageDiskFull), errors.Is(err, syscall.ENOSPC):
 		return err
 	case IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT):
@@ -137,6 +143,7 @@ func storageUpgradeMissing(err error) error {
 
 // Records where the move is, before its next step.
 func (self *storageUpgradeRun) save() error {
+	self.door.set(self.migration.closedRepo() != nil)
 	return self.engine.save(self.migration)
 }
 
@@ -379,7 +386,11 @@ func (self *storageUpgradeRun) try(ctx context.Context, repo *SidecarMigrationRe
 			return nil, ctx.Err()
 		}
 		if missing := storageUpgradeMissing(cause); !storageUpgradeRepoFailed(missing) {
-			return nil, missing
+			goesOn, err := self.hold(ctx, repo, missing)
+			if goesOn {
+				continue
+			}
+			return nil, err
 		}
 		moves, err := self.giveUp(ctx, repo, cause)
 		if err != nil {
@@ -401,6 +412,20 @@ func (self *storageUpgradeRun) moveFiles(ctx context.Context) error {
 		open := slices.DeleteFunc(slices.Clone(self.migration.Repos), func(repo *SidecarMigrationRepo) bool {
 			return repo.Finished() || failed[repo.RepoId] != nil
 		})
+		if closed := self.migration.closedRepo(); closed != nil {
+			// it may be closed no longer than it has to be, so the others wait
+			stays, err := self.try(ctx, closed, self.moveRepo)
+			if err != nil {
+				return err
+			}
+			if stays != nil {
+				failed[closed.RepoId] = stays
+			}
+			if self.migration.closedRepo() == nil && !self.door.allows(ctx) {
+				return errStorageMoveStopped
+			}
+			continue
+		}
 		if len(open) == 0 {
 			if self.migration.Upgrade.Closed || len(failed) != 0 {
 				break
@@ -436,7 +461,7 @@ func (self *storageUpgradeRun) moveFiles(ctx context.Context) error {
 
 // Whether err is about the repo at hand alone, so that the others go on.
 func storageUpgradeRepoFailed(err error) bool {
-	for _, wait := range []error{ErrStorageMoveAway, ErrStorageMoveApproval, ErrStorageMoveUnpaid, ErrStorageDiskFull, syscall.ENOSPC} {
+	for _, wait := range []error{errStorageMoveStopped, ErrStorageMoveAway, ErrStorageMoveApproval, ErrStorageMoveUnpaid, ErrStorageDiskFull, syscall.ENOSPC} {
 		if errors.Is(err, wait) {
 			return false
 		}
@@ -495,6 +520,10 @@ func (self *storageUpgradeRun) takeRepos(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
+		}
+		if object.GetState() == protocol.EvsRepoState_EVS_REPO_MOVING {
+			// by a move whose record is lost
+			repo.Closed = &SidecarMigrationClosed{AtMillis: self.nowMillis()}
 		}
 		self.migration.Repos = append(self.migration.Repos, repo)
 	}

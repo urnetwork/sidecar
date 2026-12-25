@@ -12,7 +12,8 @@
 //	freed      freed here, and this device's copy of it for the way
 //
 // Until it is open there the repo here is the one in use, and whatever goes wrong opens it again, once the hosted store has
-// said that the hidden copy never opens. What was taken back there arrives under another id next time.
+// said that the hidden copy never opens. What was taken back there arrives under another id next time. When a repo may close
+// here, and for how long, is storage_upgrade_closed.go's.
 
 package sidecar
 
@@ -21,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"syscall"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -80,15 +82,32 @@ func (self *storageUpgradeRun) step(ctx context.Context, repo *SidecarMigrationR
 	if !repo.Admin {
 		return fmt.Errorf("%w: this device is no admin of the repo", ErrStorageRefused)
 	}
+	if repo.Closed != nil && repo.Closed.Reopens {
+		// a cut in the middle of that
+		if err := self.takeBack(ctx, repo); err != nil {
+			return err
+		}
+		if repo.Step != SidecarMigrationStepActivated && !self.settings(repo) && !self.door.allows(ctx) {
+			return errStorageMoveStopped
+		}
+		return nil
+	}
 	one := self.one(repo)
 	if repo.Step == SidecarMigrationStepPlaced {
 		self.engine.runHooks(ctx, one.migration, repo, StorageMigrationHookCopying)
 	}
 	next, err := self.nextStep(ctx, one, repo)
+	self.arrivedVersionCount = one.arrivedVersionCount
 	if err != nil {
 		return err
 	}
 	repo.Step = next
+	switch {
+	case next == SidecarMigrationStepActivated, next == SidecarMigrationStepFreed:
+		repo.Closed = nil
+	case repo.Closed != nil:
+		repo.Closed.HeldMillis = 0
+	}
 	if err := self.save(); err != nil {
 		return err
 	}
@@ -131,7 +150,7 @@ func (self *storageUpgradeRun) nextStep(ctx context.Context, one *storageMigrati
 		}
 		return SidecarMigrationStepCopied, err
 	case SidecarMigrationStepCopied:
-		return SidecarMigrationStepCut, self.cut(ctx, one, repo)
+		return SidecarMigrationStepCut, self.close(ctx, one, repo)
 	case SidecarMigrationStepCut:
 		return SidecarMigrationStepFinal, self.copyClosed(ctx, one, repo)
 	case SidecarMigrationStepFinal:
@@ -155,6 +174,12 @@ func (self *storageUpgradeRun) nextStep(ctx context.Context, one *storageMigrati
 	return "", fmt.Errorf("%w: step %q", ErrStorageMigrationState, repo.Step)
 }
 
+// Whether object says that its repo moved before. Such a repo arrives whole, with nothing of it on the way before it is
+// closed here, and so does one with a generation floor.
+func storageUpgradeMovedBefore(object *protocol.EvsListedObject) bool {
+	return strings.HasPrefix(object.GetKey(), "reseed/")
+}
+
 // The hidden place. What it takes is chosen by the repo here and recorded before it is asked for, since the hosted store
 // keeps to the first choice.
 func (self *storageUpgradeRun) place(ctx context.Context, repo *SidecarMigrationRepo) (SidecarMigrationStep, error) {
@@ -172,11 +197,14 @@ func (self *storageUpgradeRun) place(ctx context.Context, repo *SidecarMigration
 			return "", err
 		}
 		repo.ArrivalId = &arrivalId
+		if repo.Closed == nil {
+			repo.Closed = &SidecarMigrationClosed{AtMillis: self.nowMillis()}
+		}
 	}
 	whole := home.GetMovedGkmFloor() != 0
 	if !whole {
 		err := storageMigrateListObjects(ctx, self.source, repo.RepoId, func(object *protocol.EvsListedObject) error {
-			if strings.HasPrefix(object.GetKey(), "reseed/") {
+			if storageUpgradeMovedBefore(object) {
 				whole = true
 				return errStorageMigrateStop
 			}
@@ -284,17 +312,25 @@ func (self *storageUpgradeRun) giveUp(ctx context.Context, repo *SidecarMigratio
 // Has the hosted store take back the repo's hidden copy, then opens the repo here again. Nil where neither stood. A repo
 // whose opening there had no answer, and which is open, is recorded so.
 func (self *storageUpgradeRun) takeBack(ctx context.Context, repo *SidecarMigrationRepo) error {
+	if repo.Closed != nil && !repo.Closed.Reopens {
+		repo.Closed.Reopens = true
+		if err := self.save(); err != nil && !errors.Is(err, ErrStorageDiskFull) && !errors.Is(err, syscall.ENOSPC) {
+			return err
+		}
+	}
 	one := self.one(repo)
 	err := one.move(ctx, self.destination, repo.RepoId, protocol.EvsRepoState_EVS_REPO_MOVED, storageMigrateStoreMode(self.migration.Source.Mode))
 	if repo.Step == SidecarMigrationStepVerified && err != nil {
 		if standing, readErr := self.destination.Repo(repo.RepoId).object(ctx); readErr == nil && standing.GetState() == protocol.EvsRepoState_EVS_REPO_ACTIVE {
-			repo.Step = SidecarMigrationStepActivated
+			repo.Step, repo.Closed = SidecarMigrationStepActivated, nil
 			return self.save()
 		}
 	}
 	if err != nil && !storageUpgradeNoRepo(err) {
 		return err
 	}
+	// first, since what is missing may be the room that it takes
+	dropErr := self.dropCopy(one, repo.RepoId)
 	home, err := self.homeRepo(ctx, repo.RepoId)
 	if err != nil {
 		return err
@@ -305,12 +341,9 @@ func (self *storageUpgradeRun) takeBack(ctx context.Context, repo *SidecarMigrat
 			return err
 		}
 	}
-	if err := self.dropCopy(one, repo.RepoId); err != nil {
-		return err
-	}
 	arrivalId := NewId()
-	repo.ArrivalId, repo.WholeArrival, repo.Step = &arrivalId, false, SidecarMigrationStepNone
-	return self.save()
+	repo.ArrivalId, repo.Step, repo.Closed = &arrivalId, SidecarMigrationStepNone, nil
+	return errors.Join(self.save(), dropErr)
 }
 
 // Removes this device's copy of the repo for the way.
