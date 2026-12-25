@@ -36,7 +36,7 @@ func mergeReaderEntry(logId Id, writerId Id, n byte, kind RecordKind, body []byt
 // The controls must affect both earlier and later entries, even after their opened bytes have gone.
 func TestRecordMergeReaderEffectsBeforeRelease(t *testing.T) {
 	logId, writerId := Id{10}, Id{11}
-	reader := &RecordReader{forVaultMerge: true, logs: map[Id]*recordReadLog{}}
+	reader := &RecordReader{forVaultMerge: true, logs: map[Id]*recordReadLog{}, auth: func() RecordAuthView { return nil }}
 	log := reader.readLog(logId)
 	add := func(entry *RecordReadEntry) {
 		t.Helper()
@@ -348,7 +348,7 @@ func TestRecordMergeReaderFrameLifetime(t *testing.T) {
 // A later erasure applies to the source log even after the header payloads are gone.
 func TestRecordMergeReaderHeaderRelease(t *testing.T) {
 	logId, other, writer := Id{1}, Id{2}, Id{3}
-	private := &RecordReader{forVaultMerge: true, logs: map[Id]*recordReadLog{}}
+	private := &RecordReader{forVaultMerge: true, logs: map[Id]*recordReadLog{}, auth: func() RecordAuthView { return nil }}
 	log := private.readLog(logId)
 	local := mergeReaderEntry(logId, writer, 1, RecordKindNote, nil)
 	foreign := mergeReaderEntry(logId, writer, 2, RecordKindNote, nil)

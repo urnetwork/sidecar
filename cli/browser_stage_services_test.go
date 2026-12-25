@@ -17,7 +17,6 @@ import (
 
 	"github.com/urnetwork/connect"
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/pushservice"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
@@ -46,8 +45,8 @@ func (self *stagedBrowserPush) HintSidecars(ctx context.Context, sidecarIds []co
 	return nil
 }
 
-// Hands each notice to the client it names, through writer, or to here for one that own takes.
-func (self *stagedBrowserPush) forward(t *testing.T, writer *pushservice.HintWriter, own func(clientId connect.Id, hint *sidecar.ClientHint) bool) {
+// Hands each notice to the client it names, through hintClient, or to here for one that own takes.
+func (self *stagedBrowserPush) forward(t *testing.T, hintClient func(ctx context.Context, clientId connect.Id, hint *sidecar.ClientHint) error, own func(clientId connect.Id, hint *sidecar.ClientHint) bool) {
 	poll, stop := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {
@@ -61,7 +60,7 @@ func (self *stagedBrowserPush) forward(t *testing.T, writer *pushservice.HintWri
 				if own(item.ClientId, item.Hint) {
 					continue
 				}
-				if _, err := writer.HintClient(poll, item.ClientId, item.Hint); err != nil && poll.Err() == nil {
+				if err := hintClient(poll, item.ClientId, item.Hint); err != nil && poll.Err() == nil {
 					t.Errorf("forward service hint to poll: %v", err)
 					return
 				}

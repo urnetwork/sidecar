@@ -50,6 +50,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -268,6 +269,10 @@ type SmtpOutboxRunner struct {
 
 	// one pass at a time
 	passLock sync.Mutex
+
+	stateLock sync.Mutex
+	// the entries this host still has to hand over, by effect key (Sending)
+	sending map[string]bool
 }
 
 // A runner over args, whose Sender, Mailbox, MemberDeviceKey, Consented and Settings must be set.
@@ -280,6 +285,44 @@ func NewSmtpOutboxRunner(args *SmtpOutboxRunnerArgs) (*SmtpOutboxRunner, error) 
 		log = NewNoopLogger()
 	}
 	return &SmtpOutboxRunner{args: args, settings: args.Settings, clock: clockOrReal(args.Clock), log: log}, nil
+}
+
+// Whether this host still has mail to hand over: an entry it takes with a domain that is queued or put off, by its last
+// look at the outbox and what was queued here since. From memory, so an app may ask as it is quit
+// (Sidecar.EndingStopsMail). False while the outbox takes no writes or this host sends for no member.
+func (self *SmtpOutboxRunner) Sending() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return 0 < len(self.sending)
+}
+
+func (self *SmtpOutboxRunner) setSending(effectKey []byte, sending bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if !sending {
+		delete(self.sending, string(effectKey))
+		return
+	}
+	if self.sending == nil {
+		self.sending = map[string]bool{}
+	}
+	self.sending[string(effectKey)] = true
+}
+
+// The entries that count as a pass begins: what is queued here meanwhile is not the pass's to forget.
+func (self *SmtpOutboxRunner) sendingKeys() []string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Collect(maps.Keys(self.sending))
+}
+
+// Forgets those of sending that a whole listing does not hold.
+func (self *SmtpOutboxRunner) forgetSending(sending []string, listed [][]byte) {
+	for _, effectKey := range sending {
+		if !slices.ContainsFunc(listed, func(key []byte) bool { return string(key) == effectKey }) {
+			self.setSending([]byte(effectKey), false)
+		}
+	}
 }
 
 // The member's consented hosts' p/ records.
@@ -414,7 +457,9 @@ func (self *SmtpOutboxRunner) RunOnce(ctx context.Context) (*SmtpOutboxPass, err
 	self.passLock.Lock()
 	defer self.passLock.Unlock()
 	pass := &SmtpOutboxPass{}
+	sending := self.sendingKeys()
 	if !self.args.Consented() {
+		self.forgetSending(sending, nil)
 		return pass, nil
 	}
 	if self.args.Hold != nil {
@@ -426,6 +471,7 @@ func (self *SmtpOutboxRunner) RunOnce(ctx context.Context) (*SmtpOutboxPass, err
 	if self.args.Waits != nil && self.args.Waits() {
 		// the hosted outbox takes no writes in a grace: nothing is sent, written or removed (the file header's grace row)
 		pass.Waits = true
+		self.forgetSending(sending, nil)
 		return pass, nil
 	}
 	effectKeys, err := self.args.Mailbox.ListOutbox(ctx)
@@ -434,6 +480,8 @@ func (self *SmtpOutboxRunner) RunOnce(ctx context.Context) (*SmtpOutboxPass, err
 			return nil, err
 		}
 		pass.Away = true
+	} else {
+		self.forgetSending(sending, effectKeys)
 	}
 	records, err := self.memberRecords(ctx)
 	if err != nil {
@@ -471,6 +519,7 @@ func (self *SmtpOutboxRunner) queuedWhileAway(ctx context.Context, listErr error
 func (self *SmtpOutboxRunner) passEntry(ctx context.Context, effectKey []byte, records map[Id]*SmtpProverRecord, pass *SmtpOutboxPass) error {
 	file, err := self.args.Mailbox.ReadOutbox(ctx, effectKey)
 	if errors.Is(err, ErrSmtpMailboxNotFound) {
+		self.setSending(effectKey, false)
 		return nil
 	}
 	if pass.Away && SmtpMailboxHolderAway(err) {
@@ -484,6 +533,7 @@ func (self *SmtpOutboxRunner) passEntry(ctx context.Context, effectKey []byte, r
 	defer file.Close()
 	verified, err := verifySmtpOutboxEntry(file, self.args.MemberDeviceKey)
 	if errors.Is(err, ErrSmtpOutboxEntryRefused) {
+		self.setSending(effectKey, false)
 		pass.Refused += 1
 		return nil
 	}
@@ -502,6 +552,7 @@ func (self *SmtpOutboxRunner) passEntry(ctx context.Context, effectKey []byte, r
 	now := self.clock.Now()
 	domainCount := smtpDomainCount(message.Recipients)
 	if smtpOutcomesEnded(outcomes, domainCount) {
+		self.setSending(effectKey, false)
 		if message.ApprovalNotAfter.IsZero() || !now.Before(message.ApprovalNotAfter) {
 			removed, err := self.removeCompleted(ctx, file, message.SendId, domainCount)
 			if err != nil {
@@ -518,15 +569,19 @@ func (self *SmtpOutboxRunner) passEntry(ctx context.Context, effectKey []byte, r
 	var claim *smtpOutboxClaim
 	switch {
 	case self.args.Sender.localMeasure() == nil:
+		// its own goes once this host has measured itself
+		self.setSending(effectKey, own)
 		pass.Left += 1
 		return nil
 	case pass.Away:
 		// the file header's holder row: this host's own entries alone go while the holder is away, their writes queued
 		if !own || self.liveElsewhere(outcomes, now) {
+			self.setSending(effectKey, false)
 			pass.Left += 1
 			return nil
 		}
 	case !self.takes(message, verified.SignerId, outcomes, records, now):
+		self.setSending(effectKey, false)
 		pass.Left += 1
 		return nil
 	case community:
@@ -535,6 +590,7 @@ func (self *SmtpOutboxRunner) passEntry(ctx context.Context, effectKey []byte, r
 			return !smtpOutcomesEnded(standing, domainCount) && self.takes(message, verified.SignerId, standing, records, now)
 		}}
 	}
+	self.setSending(effectKey, true)
 	result, err := self.args.Sender.sendClaimed(ctx, message, verified.signedBody, claim)
 	if err != nil && claim != nil && own && SmtpMailboxHolderAway(err) {
 		// the holder went away since the listing: this host's own entry goes as it does while the holder is away
@@ -544,9 +600,12 @@ func (self *SmtpOutboxRunner) passEntry(ctx context.Context, effectKey []byte, r
 		if self.log.V(1).Enabled() {
 			self.log.Infof("[smtp]outbox %s: not sent: %v\n", hex.EncodeToString(effectKey), err)
 		}
+		// another host may have started it; this one's own is tried again
+		self.setSending(effectKey, own)
 		pass.Left += 1
 		return nil
 	}
+	self.setSending(effectKey, !smtpOutcomesEnded(result.Domains, domainCount))
 	if err := self.leaveTooLarge(ctx, message, result, records); err != nil && !errors.Is(err, ErrSmtpMailboxNotTaken) {
 		return err
 	}

@@ -496,6 +496,38 @@ ur uninstall <harness> --gateway        take out only the local gateway's settin
   whole-uninstall plan covers them. `ur uninstall` with no name, `--all`, `--yes` and `--dry-run` are
   DESIGN-COMPUTE §38.13's (second-pass entry 8) and not built.
 
+## ur acl: rules and groups (§7.5, §8.4 to §8.8; owner decision 1286)
+
+```text
+ur acl start [--network=<name>]         the rules a new team starts with, on a network that has none
+ur acl rule add --src=<who>... --dst=<what>... --allow=<act>... [--ports=<ports>]... [--via=<who>]...
+                [--expires=<time>] [--note=<text>] [--network=<name>]
+                                        a rule: whoever --src names may do --allow on --dst
+ur acl rule ask --src=<who>... --dst=<what>... --allow=<act>... --approver=<who>... [--approvers=<count>]
+                [--max-expiry=<duration>] [--note=<text>] [--network=<name>]
+                                        a rule by which they may ask for it, and --approver decides
+ur acl rule set <rule> [the same options]
+                                        other values for a rule
+ur acl rule remove <rule>
+ur acl group add <group> [<email>...]   people into a group, made if there is none of that name
+ur acl group remove <group> [<email>...]
+                                        people out of a group, or the whole group with nobody named
+```
+
+- The words are the policy file's own (§8.4, §8.5). An option can be given more than once, or once with commas. In `set` an
+  option takes the place of all of that part, one that isn't there leaves its part alone, and `none` ends `--ports`, `--via`,
+  `--expires` and `--note`.
+- A rule is named by the rule_id that `ur acl show` prints, or by the id its writer gave it. A rule_id follows from what the
+  rule says, so a rule that somebody changed meanwhile isn't found.
+- Each change is an edit of the policy in force: every other byte of it stays, comments too. `ur` shows what changes in the
+  document, whom it lets in and whom it shuts out, and what to think of twice. It asks on /dev/tty, first for each warning
+  that takes a yes of its own, then for the change. It saves by the digest of what it showed, with one signature by an
+  Owner, Admin or Network admin. `ur acl push` shows the same for a whole file.
+- Nothing is saved while a test of the policy fails or the policy names somebody who left. `ur` offers to take such people
+  out of the rules. A person whom the rules name for the first time is looked up in the team's member list, by a yes in the
+  browser.
+- The daemon refuses every save and signature under an agent's shell, and no MCP tool reaches any of it.
+
 ## ur admin settings (§7.9)
 
 ServiceSettings' Settings fields, each network-wide and signed by an Owner's or Admin's device (owner decisions 302

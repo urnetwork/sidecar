@@ -2,13 +2,14 @@
 
 // The engine an app carries (DESIGN-COMPUTE §6.5): the iPhone's, the Android app's and the macOS apps', which have no
 // ur-engine beside them and may start no program of their own. It is the helper's own loop (infer_engine_helper.go) over
-// LiteRT-LM's library in the app's bundle, in the app's process: the same messages, tools, defused control tokens and
-// conversations, so an app writes no engine code, it carries the library and names it.
+// LiteRT-LM's library in the app's bundle: the same messages, tools, defused control tokens and conversations, so an app
+// writes no engine code, it carries the library and names it. On the iPhone and in the macOS apps it runs in the app's
+// process. The Android app gives it one of its own (:model), since the VPN runs in the app's.
 //
 // What holds here and not in the helper:
 //
-//   - Nothing confines the engine but what confines the app: a fault in it ends the app's process, and what it reaches,
-//     the app reaches. So it opens only the library the app was signed with and a model file whose every chunk the pull
+//   - Nothing confines the engine but what confines the app: a fault in it ends the process it runs in, and what it
+//     reaches, the app reaches. So it opens only the library the app was signed with and a model file whose every chunk the pull
 //     checked against the release's pins (InferModelFiles.WholePath); no path of a person's or a run's choosing.
 //   - It computes on the processor alone, until a GPU has been tried on a real device.
 //   - One engine and one call at a time (§6.5's phone row), which inferHostEngine keeps.

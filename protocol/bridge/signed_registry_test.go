@@ -88,6 +88,9 @@ func TestSignedTypeNumbersStable(t *testing.T) {
 
 		{signedType: SignedType_SIGNED_SMTP_OUTBOX, number: 0x1601},
 
+		// §15.9's burned labels (DESIGN-THIRD-PASS entry 5, part G)
+		{signedType: SignedType_SIGNED_MAIL_BURNED, number: 0x1701},
+
 		{signedType: SignedType_SIGNED_RECORD_HEADER, number: 0x1801},
 		{signedType: SignedType_SIGNED_APPROVAL_DECISION, number: 0x1802},
 		{signedType: SignedType_SIGNED_APPROVAL_CANCEL, number: 0x1803},
