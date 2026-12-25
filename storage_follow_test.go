@@ -41,6 +41,8 @@ type storageFollowTestStore struct {
 	bodies     []string
 	headers    []http.Header
 	migrations []*SidecarMigration
+	// the store tells the device nothing of its moves, as one that does not take it for an Owner's
+	untold bool
 }
 
 // What the store says of path from now on.
@@ -76,6 +78,10 @@ func (self *storageFollowTestStore) ServeHTTP(w http.ResponseWriter, request *ht
 	defer self.stateLock.Unlock()
 	// the device's own asks for the move and for the store's status, which no client's call is
 	if request.URL.Path == StorageStoreMigrateRoute {
+		if self.untold {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
 		writeStorageMigrateDriverAnswer(w, http.StatusOK, &StorageMigrateDriverAnswer{Migrations: self.migrations})
 		return
 	}
@@ -810,6 +816,131 @@ func TestStorageFollowReadsTheEndFromTheHostedStore(t *testing.T) {
 	if !over || done.MigrationId != move.MigrationId || done.State != SidecarMigrationDone || done.Repos[0].Step != SidecarMigrationStepFreed ||
 		done.Repos[1].Step != SidecarMigrationStepSkipped {
 		t.Fatalf("the move the hosted store shows over: %+v, %t", done, over)
+	}
+}
+
+// Has the holder list migrations to its devices from now on, or refuse this one where untold.
+func (self *storageFollowTestStore) tell(untold bool, migrations ...*SidecarMigration) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.untold, self.migrations = untold, migrations
+}
+
+// The world's device in network, whose log names the holder as the store indexer and names one repo, which is the answer.
+func (self *storageFollowTestWorld) named(t *testing.T, network *testConfigNet) Id {
+	t.Helper()
+	nas := testConfigDevice{sidecarId: self.holder.holderId, memberId: network.owner.memberId, key: testConfigDeviceKey("nas")}
+	network.admitDevice(network.owner, nas, 0)
+	network.mustPost(network.owner, bridge.SignedType_SIGNED_INDEXER_SET, network.storeIndexerSet(nas))
+	repoId := network.createRepo("named")
+	self.device.authorities.authority = &storageJoinTestAuthority{state: network.log.State()}
+	self.device.setIdentity(nil, &SidecarIdentity{SidecarId: network.owner.sidecarId, IdentityPublicKey: network.owner.publicKey()})
+	return repoId
+}
+
+// Changes what the device keeps of the store it follows.
+func (self *storageFollowTestWorld) record(t *testing.T, change func(record *StorageStateRecord)) {
+	t.Helper()
+	if err := self.device.updateStorageStateRecord(change); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Whether the store left is known to have moved up whole.
+func (self *storageFollowTestWorld) over(t *testing.T) bool {
+	t.Helper()
+	record, err := self.device.storageStateRecord()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return record.StoreFollowOver != nil
+}
+
+// A holder takes the mark moved once its move ended, so any answer under it is the end, also to a device it refuses and in a
+// list that names no move.
+func TestStorageFollowEndsAtAnyAnswerUnderTheMovedMark(t *testing.T) {
+	for _, untold := range []bool{true, false} {
+		world := newStorageFollowTestWorld(t)
+		device := world.device
+		// a repo of the log that never came to the hosted store, which would keep the following open
+		world.named(t, newTestConfigNet(t))
+		world.left.tell(untold)
+		world.listen(SocketStoreAppModeMoved)
+		awaitTestState(t, "the end of the following", func() bool {
+			_, follows := device.followStoreMove(WithHolderWait(t.Context()), 200*time.Millisecond, time.Minute)
+			return !follows
+		})
+		if _, followed := device.storeFollowed(); followed || !world.over(t) {
+			t.Fatalf("a holder whose store closed, untold %t: followed %t, over %t", untold, followed, world.over(t))
+		}
+	}
+}
+
+// The person left a repo behind, or no device ever placed it: it never comes to the hosted store, and the holder's last list
+// says so. The following ends without it, and does not take the move for over, since the repo may still be asked for.
+func TestStorageFollowWaitsForNoRepoTheMoveGoesOnWithout(t *testing.T) {
+	const least = 200 * time.Millisecond
+	for _, listed := range []*SidecarMigrationRepo{
+		{Step: SidecarMigrationStepSkipped}, {Step: SidecarMigrationStepFreed, Unplaced: true}, {Step: SidecarMigrationStepCopied},
+	} {
+		world := newStorageFollowTestWorld(t)
+		device := world.device
+		listed.RepoId = world.named(t, newTestConfigNet(t))
+		device.storageFollow().serves = func(*Sidecar, context.Context, Id) (bool, error) { return false, nil }
+		store, _ := device.storeFollowed()
+		hosted := StorageStoreRef{Mode: StorageModeHosted}
+		move := &SidecarMigration{
+			MigrationId: NewId(), Whole: true, Source: store, Destination: &hosted, State: SidecarMigrationRunning, Repos: []*SidecarMigrationRepo{listed},
+		}
+		device.noteHeldMigrations([]*SidecarMigration{move}, nil)
+		world.listen()
+		wait, _ := device.followStoreMove(t.Context(), least, time.Minute)
+		storageFollowTestPass(device, wait)
+		_, follows := device.followStoreMove(t.Context(), least, time.Minute)
+		if comes := listed.Step == SidecarMigrationStepCopied; follows != comes || world.over(t) {
+			t.Fatalf("a repo at %q, unplaced %t: followed %t, over %t", listed.Step, listed.Unplaced, follows, world.over(t))
+		}
+	}
+}
+
+// A repo of the log that no list named and that never comes keeps the following open for as long as a holder tells how its
+// move ended, and no longer. One that is there and refuses this device was heard, and its move may go on.
+func TestStorageFollowEndsOnceItsHolderIsSilentForItsTime(t *testing.T) {
+	const least = 200 * time.Millisecond
+	world := newStorageFollowTestWorld(t)
+	device := world.device
+	world.named(t, newTestConfigNet(t))
+	device.storageFollow().serves = func(*Sidecar, context.Context, Id) (bool, error) { return false, nil }
+	heard := func(ago time.Duration) {
+		t.Helper()
+		world.record(t, func(record *StorageStateRecord) {
+			record.StoreFollowedHeardMs = device.clock.Now().Add(-ago).UnixMilli()
+		})
+	}
+	pass := func() bool {
+		t.Helper()
+		wait, _ := device.followStoreMove(t.Context(), least, time.Minute)
+		storageFollowTestPass(device, wait)
+		_, follows := device.followStoreMove(t.Context(), least, time.Minute)
+		return follows
+	}
+	age := device.movedAnswerTime()
+	heard(2 * age)
+	world.left.tell(true)
+	if !pass() {
+		t.Fatal("a holder that refuses this device is taken for a silent one")
+	}
+	world.listen()
+	if !pass() {
+		t.Fatal("a holder that was heard just now is given up")
+	}
+	heard(age - time.Hour)
+	if !pass() {
+		t.Fatal("a holder is given up before its time")
+	}
+	heard(age)
+	if pass() || world.over(t) {
+		t.Fatalf("a holder that was silent for %s: still followed, or its move taken for over (%t)", age, world.over(t))
 	}
 }
 

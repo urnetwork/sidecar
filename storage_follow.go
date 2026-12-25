@@ -22,8 +22,11 @@
 //	asks     the holder's migrations go on being listed and driven from here (storage_migrate_jobs.go), and the storage join's
 //	         pass asks for them on its own, HolderRetryInterval apart and doubling to HolderRetryMaxInterval while the holder
 //	         is away, so the bar follows the move and shows its end with no act of the person's
-//	over     once the holder says that the move is done. A device the holder refuses, no Owner's, and one whose holder does not
-//	         answer read it from the hosted store: it is over once each repo of the log that this device reads stands there
+//	over     once the holder says that the move is done, or answers at all under the mark moved, as it does to a device it
+//	         refuses, no Owner's. One whose holder does not answer reads it from the hosted store: it is over once each repo
+//	         of the log that this device reads stands there, but for those that the holder's last list left behind or never
+//	         held. A holder not heard for MovedAnswerTime is asked no more, since one whose move ended tells of it no longer:
+//	         the repos that never came were never placed, or left behind, or it is off for good.
 //	answers  the holder's own half: once its clients left the store it keeps that store open for its jobs alone, and for
 //	         Migrate.MovedAnswerTime it listens on evs/store under the mark moved, which no listing takes for a store to
 //	         join. It answers the Owner's devices how the move of that store ended there, and nothing else
@@ -58,6 +61,10 @@ func init() {
 	storageFollowedHandle = followedStoreHandle
 	storageStoreLeft = func(sidecar *Sidecar) { sidecar.storageJoin().signal(false) }
 }
+
+// The holder answers under the mark moved, so the whole move of its store up is over, and it does not say to this device how
+// it ended.
+var errStorageStoreMovedUp = errors.New("storage: the store moved up whole")
 
 // What this process knows of the move it followed.
 type storageFollow struct {
@@ -615,6 +622,10 @@ func (self *Sidecar) noteHeldMigrations(held []*SidecarMigration, err error) []*
 // its last one while it does not answer. The end of the move ends the following.
 func (self *Sidecar) noteFollowedMigrations(store StorageStoreRef, held []*SidecarMigration, err error) []*SidecarMigration {
 	follow := self.storageFollow()
+	if errors.Is(err, errStorageStoreMovedUp) {
+		self.endStoreFollowed(store, follow.landedMove(store))
+		return nil
+	}
 	if err != nil || !slices.ContainsFunc(held, func(migration *SidecarMigration) bool { return migration.movesUp(store) }) {
 		// a holder that no longer names the move says no more of it than one that is away
 		follow.stateLock.Lock()
@@ -671,9 +682,17 @@ func cloneStorageMigrations(migrations []*SidecarMigration) []*SidecarMigration 
 // The move this device followed is over: every call is the hosted store's from here on. done is the move as its holder said
 // that it ended, or as the hosted store shows it (landedMove); nil where neither is known.
 func (self *Sidecar) endStoreFollowed(store StorageStoreRef, done *SidecarMigration) {
+	self.leaveStoreFollowed(store, done, true)
+}
+
+// Ends the following of store's move. over is whether the move is known to have ended, and not only that nobody tells of it.
+func (self *Sidecar) leaveStoreFollowed(store StorageStoreRef, done *SidecarMigration, over bool) {
 	if err := self.updateStorageStateRecord(func(record *StorageStateRecord) {
 		if record.StoreFollowed != nil && StorageStoreRef(*record.StoreFollowed).Equal(store) {
-			record.StoreFollowed = nil
+			if over {
+				record.StoreFollowOver = record.StoreFollowed
+			}
+			record.StoreFollowed, record.StoreFollowedHeardMs = nil, 0
 		}
 	}); err != nil {
 		// it is asked again at the next pass
@@ -734,6 +753,10 @@ func (self *Sidecar) followStoreMove(ctx context.Context, least time.Duration, m
 	}
 	follow := self.storageFollow()
 	now := self.clock.Now()
+	if err == nil || errors.Is(err, ErrStorageRefused) || errors.Is(err, ErrStorageMigrateDriverAnswer) {
+		// a holder that tells this device nothing of the move is there all the same, and its store not closed yet
+		self.noteStoreFollowedHeard(now, most)
+	}
 	first, silent := func() (bool, bool) {
 		follow.stateLock.Lock()
 		defer follow.stateLock.Unlock()
@@ -753,12 +776,18 @@ func (self *Sidecar) followStoreMove(ctx context.Context, least time.Duration, m
 		// nor has one that takes the ask and never answers it used up the hosted store's time
 		landedCtx, cancelLanded := context.WithTimeout(ctx, least)
 		defer cancelLanded()
-		over, err := self.followedStoreLanded(landedCtx, store)
+		landed, left, err := self.followedStoreLanded(landedCtx, store)
 		if err != nil && ctx.Err() == nil {
 			self.log.Infof("[storage]whether the store's move is over is not known yet: %s", err)
 		}
-		if over {
-			self.endStoreFollowed(store, follow.landedMove(store))
+		if landed {
+			self.leaveStoreFollowed(store, follow.landedMove(store), !left)
+			return 0, false
+		}
+		if err == nil && self.movedAnswerTime() <= now.Sub(self.storeFollowedHeard(now)) {
+			// a repo that nobody ever placed, or that was left behind, never comes, and a holder whose move ended tells of it
+			// no longer than this.
+			self.leaveStoreFollowed(store, nil, false)
 			return 0, false
 		}
 	}
@@ -803,16 +832,68 @@ func (self *Sidecar) followedHolderLeft(store StorageStoreRef) bool {
 	return !standing
 }
 
+// When the holder of the followed store last answered, or this device began to follow it: now where a clock set back
+// since, or a record from before this was kept, does not say, and from then on.
+func (self *Sidecar) storeFollowedHeard(now time.Time) time.Time {
+	record, err := self.storageStateRecord()
+	if err != nil {
+		return now
+	}
+	if heard := time.UnixMilli(record.StoreFollowedHeardMs); 0 < record.StoreFollowedHeardMs && !now.Before(heard) {
+		return heard
+	}
+	self.keepStoreFollowedHeard(now)
+	return now
+}
+
+// The holder of the followed store answered just now: kept where it was kept last interval ago, not at each ask.
+func (self *Sidecar) noteStoreFollowedHeard(now time.Time, interval time.Duration) {
+	if interval <= now.Sub(self.storeFollowedHeard(now)) {
+		self.keepStoreFollowedHeard(now)
+	}
+}
+
+// Keeps now as the time at which that holder was last heard.
+func (self *Sidecar) keepStoreFollowedHeard(now time.Time) {
+	if err := self.updateStorageStateRecord(func(record *StorageStateRecord) {
+		if record.StoreFollowed != nil {
+			record.StoreFollowedHeardMs = now.UnixMilli()
+		}
+	}); err != nil {
+		self.log.Infof("[storage]when the store's holder was last heard was not kept: %s", err)
+	}
+}
+
+// Whether the holder's last list says that the move goes on without the repo: the person left it behind, or no device ever
+// placed it in the store.
+func (self *storageFollow) goesWithout(store StorageStoreRef, repoId Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.followWithLock(store)
+	for _, migration := range self.held {
+		if !migration.movesUp(store) {
+			continue
+		}
+		for _, repo := range migration.Repos {
+			if repo.RepoId == repoId {
+				return repo.Unplaced || repo.Step == SidecarMigrationStepSkipped
+			}
+		}
+	}
+	return false
+}
+
 // Whether the hosted store holds each repo of the log that this device reads, so nothing of the store left is missing here.
-func (self *Sidecar) followedStoreLanded(ctx context.Context, store StorageStoreRef) (bool, error) {
+// left is whether that leaves out a repo that the holder's last list says the move goes on without.
+func (self *Sidecar) followedStoreLanded(ctx context.Context, store StorageStoreRef) (landed bool, left bool, err error) {
 	identity := self.currentIdentity()
 	state, err := self.verifiedConfigState()
 	if err != nil || identity == nil {
-		return false, err
+		return false, false, err
 	}
 	acl, err := state.Acl()
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	now := self.clock.Now()
 	follow := self.storageFollow()
@@ -824,12 +905,19 @@ func (self *Sidecar) followedStoreLanded(ctx context.Context, store StorageStore
 			continue
 		}
 		serves, err := follow.serves(self, ctx, repoId)
-		if err != nil || !serves {
-			return false, err
+		if err != nil {
+			return false, false, err
+		}
+		if !serves {
+			if !follow.goesWithout(store, repoId) {
+				return false, false, nil
+			}
+			left = true
+			continue
 		}
 		follow.setLanded(store, repoId)
 	}
-	return true, nil
+	return true, left, nil
 }
 
 // The join's pass for a store that moved up, on the device that followed it and on the one that held it: the wait before the
@@ -861,14 +949,18 @@ func (self *Sidecar) storeMovedUp() (StorageStoreRef, bool) {
 	if err != nil || record.StoreMovedUp == nil {
 		return StorageStoreRef{}, false
 	}
-	answers := DefaultSidecarStorageSettings().Migrate.MovedAnswerTime
-	if settings := self.storageMigrateSettings(); settings != nil && 0 < settings.MovedAnswerTime {
-		answers = settings.MovedAnswerTime
-	}
-	if answers <= self.clock.Now().Sub(time.UnixMilli(record.StoreMovedUp.TimeMs)) {
+	if self.movedAnswerTime() <= self.clock.Now().Sub(time.UnixMilli(record.StoreMovedUp.TimeMs)) {
 		return StorageStoreRef{}, false
 	}
 	return StorageStoreRef(record.StoreMovedUp.Store).clone(), true
+}
+
+// How long a holder answers how the move of its store up ended.
+func (self *Sidecar) movedAnswerTime() time.Duration {
+	if settings := self.storageMigrateSettings(); settings != nil && 0 < settings.MovedAnswerTime {
+		return settings.MovedAnswerTime
+	}
+	return DefaultSidecarStorageSettings().Migrate.MovedAnswerTime
 }
 
 // The holder's listener for a store that moved up, and the driver's route on its service.
