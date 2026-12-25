@@ -11390,7 +11390,8 @@ retention          (Q-KEYS-11) the reconciler deletes epoch/<n> once it is 30 da
                    sweep (§21.9; owner decision 133)
 pending changes    the reconciler hints pending on the per-client gkm topic of the group's writers, the revoking
                    device first, when an entry shrinks or grows the repo's key holders, and every 60 s while its
-                   gate is closed; in the directory group this hint, and a first KeyPackage upload's, goes only
+                   gate is closed; a store that does not answer for the gate delays both to the next 60 s it
+                   answers, and loses neither; in the directory group this hint, and a first KeyPackage upload's, goes only
                    to the signer of the statement it answers and to the config writers (10.9); for a keying
                    repo with no GroupForm, which an agent created, it hints the network's config writers, the
                    first that reads the repo and holds its admin at gkm forming its group (KF1; owner decision
