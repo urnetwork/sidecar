@@ -213,6 +213,11 @@ type evsQueueRecord struct {
 	IslandPushId *Id `json:"island_push_id,omitempty"`
 	// ended committed on this device's own island: the store it was made for never had it (rebaseWithLock)
 	OnIsland bool `json:"on_island,omitempty"`
+	// the removals made before it that went onto the island instead of the store it was made for, each of a path at, above or
+	// below one it writes, with what they were held to (noteClears); and that they are on their way to that store, kept
+	// before the first is sent (evs_queue_deliver.go's clears row)
+	Clears   []*evsQueueWrite `json:"clears,omitempty"`
+	Clearing bool             `json:"clearing,omitempty"`
 	// written before its content and cleared after it (the file header's record row)
 	Filling bool `json:"filling,omitempty"`
 	// a join's writes, named before their content is kept and cleared as they are applied, and the contents the join
@@ -1860,9 +1865,9 @@ func (self *evsQueue) finishWithLock(store SidecarStore, record *evsQueueRecord)
 
 // Has each change that waits behind record be held to what record was held to: record went onto this device's own island,
 // so the store both were made for never had it, and would find no version of it to hold the later one to, should it take
-// this device back.
+// this device back. Each later change that a removal of record's made way for takes that removal along (noteClears).
 func (self *evsQueue) rebaseWithLock(store SidecarStore, record *evsQueueRecord) error {
-	behind := false
+	behind := slices.ContainsFunc(record.Writes, func(write *evsQueueWrite) bool { return write.Remove })
 	for _, write := range record.Writes {
 		note, err := self.pathNote(store, self.pathName(record.Source, record.RepoId, record.RefName, write.Path))
 		if err != nil {
@@ -1885,7 +1890,7 @@ func (self *evsQueue) rebaseWithLock(store SidecarStore, record *evsQueueRecord)
 		if err != nil {
 			return err
 		}
-		rebased := false
+		rebased := later.noteClears(record)
 		for _, write := range later.Writes {
 			if write.After == nil || *write.After != record.QueueId {
 				continue
@@ -1905,6 +1910,31 @@ func (self *evsQueue) rebaseWithLock(store SidecarStore, record *evsQueueRecord)
 		}
 	}
 	return nil
+}
+
+// Keeps on a change made after earlier, for the same ref of the same store, each removal of earlier's of a path at, above or
+// below one it writes, and answers whether there is one. That store takes no file below a path where a file stands, nor a
+// file where a directory does, and never had the removal that made way for it.
+func (self *evsQueueRecord) noteClears(earlier *evsQueueRecord) bool {
+	if self.Kind != EvsQueueKindFile || self.RepoId != earlier.RepoId || self.Source == nil || earlier.Source == nil ||
+		!self.Source.sameStore(*earlier.Source) || !bytes.Equal(evsQueueRefName(self.RefName), evsQueueRefName(earlier.RefName)) {
+		return false
+	}
+	noted := false
+	for _, removal := range earlier.Writes {
+		if !removal.Remove || !slices.ContainsFunc(self.Writes, func(write *evsQueueWrite) bool {
+			return !write.Remove && evsQueuePathsMeet(removal.Path, write.Path)
+		}) {
+			continue
+		}
+		// a later removal of the path is held to what the store has, as the one before it was
+		self.Clears = slices.DeleteFunc(self.Clears, func(clear *evsQueueWrite) bool { return clear.Path == removal.Path })
+		self.Clears = append(self.Clears, &evsQueueWrite{
+			Path: removal.Path, Remove: true, IfVersion: removal.IfVersion, IfBaseVersion: removal.IfBaseVersion, After: removal.After,
+		})
+		noted = true
+	}
+	return noted
 }
 
 // An ended change by its queue_id, nil where none is kept.

@@ -49,7 +49,6 @@ import (
 	"errors"
 	"maps"
 	"slices"
-	"strings"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -591,11 +590,6 @@ func (self *evsQueue) followsWhatStays(store SidecarStore, record *evsQueueRecor
 			})
 	})
 	return 0 < len(stays), err
-}
-
-// Whether two paths are one, or one is below the other.
-func evsQueuePathsMeet(a string, b string) bool {
-	return a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
 }
 
 // Has record stay, for why, which names no path: the person's own change on the island is newer, or the island takes no

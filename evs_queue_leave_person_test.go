@@ -225,6 +225,86 @@ func TestEvsQueueDeliversWhatFollowedAChangeTheIslandTook(t *testing.T) {
 	}
 }
 
+// The device with a file the store holds, that a person made a directory of while the store was away. The store left, the
+// island took the removal, and a stop kept the later file from it. Answers the later change and the file's version.
+func newEvsQueueTestIslandOfATrip(t *testing.T) (*evsQueueTestIsland, Id, uint64) {
+	t.Helper()
+	device := newEvsQueueTestIsland(t)
+	device.holder.comeBack()
+	base := device.commit(t, "trip", []byte("a file")).PathVersion
+	device.holder.goAway()
+	device.count += 1
+	device.queue(t, "trip", nil, device.count, func(args *EvsWriteArgs) { args.IfBaseVersion = &base })
+	plan := device.waits(t, "trip/plan.txt", []byte("the plan"))
+	device.leave(t, device.left)
+	device.start(t)
+	device.take(t, "left.apply", 2)
+	device.start(t)
+	return device, plan, base
+}
+
+// A store that takes the device back never had the removal that went onto the island, and takes no file below one: the file
+// goes first, then what the person wrote below it lands, wherever a stop cuts the two apart.
+func TestEvsQueueMakesADirectoryOfAFileTheStoreLeftStillHolds(t *testing.T) {
+	for _, stop := range []string{"", "clear.sent", "clear.pushed"} {
+		device, plan, _ := newEvsQueueTestIslandOfATrip(t)
+		// the world's repo stands in for the store left's
+		device.requireRead(t, "trip", []byte("a file"))
+		device.hold(t)
+		device.holder.comeBack()
+		if stop != "" {
+			device.test.client.writeQueue().killAt = func(point string) error {
+				if point == stop {
+					return errEvsQueueKilled
+				}
+				return nil
+			}
+			if err := device.test.client.DeliverQueue(t.Context()); !errors.Is(err, errEvsQueueKilled) {
+				t.Fatalf("a round to be stopped at %s ended %v", stop, err)
+			}
+			device.restart(t)
+		}
+		device.deliverAll(t, 4, false)
+		device.requireCommitted(t, plan)
+		device.requireRead(t, "trip/plan.txt", []byte("the plan"))
+	}
+}
+
+// What another device wrote into the file since the person took it away is newer than the removal: it stays, and what the
+// person wrote below it ends as a conflict, which keeps its text.
+func TestEvsQueueRemovesNoNewerFileInTheStoreLeft(t *testing.T) {
+	device, plan, base := newEvsQueueTestIslandOfATrip(t)
+	if newer := device.commit(t, "trip", []byte("another device's")).PathVersion; newer <= base {
+		t.Fatalf("version %d follows %d", newer, base)
+	}
+	device.hold(t)
+	device.holder.comeBack()
+	device.deliverAll(t, 4, false)
+	if entry := device.entry(t, plan); entry.State != EvsQueueConflict {
+		t.Errorf("the change below a file another device changed ended %s %s", entry.State, entry.Code)
+	}
+	device.requireRead(t, "trip", []byte("another device's"))
+}
+
+// A file the person made in a directory's place needs the directory gone there too, with what she took out of it.
+func TestEvsQueueMakesAFileOfADirectoryTheStoreLeftStillHolds(t *testing.T) {
+	device := newEvsQueueTestIsland(t)
+	device.waits(t, "trip/plan.txt", nil)
+	device.waits(t, "trip", nil)
+	trip := device.waits(t, "trip", []byte("a file"))
+	device.leave(t, device.left)
+	device.start(t)
+	device.take(t, "left.apply", 3)
+	device.start(t)
+	// the world's repo stands in for the store left's
+	device.commit(t, "trip/plan.txt", []byte("the plan"))
+	device.hold(t)
+	device.holder.comeBack()
+	device.deliverAll(t, 4, false)
+	device.requireCommitted(t, trip)
+	device.requireRead(t, "trip", []byte("a file"))
+}
+
 // A removal made after a change that stays, stays with it, of the file or of the directory it is in: should the store left
 // take the device back, it would get the older text with nothing to remove it again, and a file the person deleted would
 // come back. A removal that follows no such change has nothing left to do.

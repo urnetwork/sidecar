@@ -3572,7 +3572,10 @@ move      moving store to another indexer, or removing the store indexer, moves 
           and with each change that stays every later one of its path,
           of what is below it or of what holds it, a removal among them. What
           stays goes to the store left should that take the
-          device back, held there to what the changes before it that the island took were held to. Until then storage.status counts it (left, apart from queued, which on an island counts what is
+          device back, held there to what the changes before it that the island took were held to. That store never had
+          a removal that the island took, so it takes no file below a file, or over a directory, that the person made
+          room for: each such removal goes there first, a push of its own under what it was held to, and where what it
+          removes is newer by then the change ends as a conflict, its text kept. Until then storage.status counts it (left, apart from queued, which on an island counts what is
           still on its way there and on a network's store what waits for that store alone), on another network's store
           too, which takes none of it, `ur storage left` lists it by kind,
           repo, name and time, and `ur storage left <dir>` writes it into a new folder, the files and messages as
