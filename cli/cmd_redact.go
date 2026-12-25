@@ -356,7 +356,15 @@ func printUrRedactions(cli *urCli, view *sidecar.RedactionListView) {
 		cli.printf("Checking older history on this device for new matches.\n")
 	}
 	if view.TeamDeliveryPending {
-		cli.printf("Team notices are pending. No notice has been sent.\n")
+		cli.printf("Team notices are pending: %d entries of the Team's record hold a value you redacted, and not everyone who is to know has been told.\n", view.TeamNoticeCount)
+	} else if 0 < view.TeamNoticeCount {
+		cli.printf("The Team was told of %d entries of its record that hold a value you redacted: its Owners and Admins, who can erase them, and their authors.\n", view.TeamNoticeCount)
+	}
+	for _, flag := range view.TeamFlags {
+		cli.printf("%s\n", flag.Text())
+	}
+	if 0 < view.TeamFlagMoreCount {
+		cli.printf("%d more follow once these are erased.\n", view.TeamFlagMoreCount)
 	}
 	cli.printf("%d entries (rules version %d)", len(view.Entries), view.RulesVersion)
 	if view.DeviceOnly {

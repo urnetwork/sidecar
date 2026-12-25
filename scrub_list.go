@@ -311,8 +311,16 @@ type RedactionListView struct {
 	HistoryRewritePending bool `json:"history_rewrite_pending,omitempty"`
 	// The current detector applies even while older private history awaits a complete scan.
 	RescanPending bool `json:"rescan_pending,omitempty"`
-	// No recipients, private fields or member ids cross with this notice.
+	// Whether a Team's Owners and Admins, or another entry's author, are still to be told of an entry of the Team's record
+	// that holds a value redacted here (§37.21). No recipient, field or member id crosses with this.
 	TeamDeliveryPending bool `json:"team_delivery_pending,omitempty"`
+	// How many entries of the Team's record this device flags to others now, delivered or pending.
+	TeamNoticeCount int `json:"team_notice_count,omitempty"`
+	// The entries of the Team's record flagged to this person: their own to erase where they are an Owner or Admin, or
+	// theirs as its author. None says what the value is or whose list holds it but for the member who redacted it.
+	TeamFlags []*RedactionTeamFlag `json:"team_flags,omitempty"`
+	// Flagged entries past those of TeamFlags, which follow once some are erased.
+	TeamFlagMoreCount int `json:"team_flag_more_count,omitempty"`
 	// How far the redaction of each value came, by its entry's id; none for a value no device has answered for yet.
 	Progress map[string]*RedactionProgress `json:"progress,omitempty"`
 	// The name of the agent that ran each run the questions and entries name, by the run's id: none for a run this
@@ -404,13 +412,16 @@ type redactionListFile struct {
 	ShareConfirmed bool `json:"share_confirmed,omitempty"`
 	// By value, the notes of the person's memory this device's rewrite met it in, of the vault that memory is in
 	// (scrub_rewrite_memory.go): once a note is written again nothing in the vault says that it held the value.
-	MemoryVaultId *Id               `json:"memory_vault_id,omitempty"`
-	MemoryNotes   map[string][]Id   `json:"memory_notes,omitempty"`
-	Version       int               `json:"version"`
-	RulesVersion  int               `json:"rules_version"`
-	Epochs        []*redactionEpoch `json:"epochs"`
-	Entries       []*RedactionEntry `json:"entries"`
-	Asks          []*RedactionAsk   `json:"asks"`
+	MemoryVaultId *Id             `json:"memory_vault_id,omitempty"`
+	MemoryNotes   map[string][]Id `json:"memory_notes,omitempty"`
+	Version       int             `json:"version"`
+	RulesVersion  int             `json:"rules_version"`
+	// Evs's time for the newest push of the vault that the rescan which ended with RulesVersion met, 0 for none made here.
+	RulesReadMillis int64             `json:"rules_read_ms,omitempty"`
+	RulesVaultId    *Id               `json:"rules_vault_id,omitempty"`
+	Epochs          []*redactionEpoch `json:"epochs"`
+	Entries         []*RedactionEntry `json:"entries"`
+	Asks            []*RedactionAsk   `json:"asks"`
 }
 
 // A secret-named variable's value, matched exactly for a session: its length, fingerprint and HMAC under the list's
@@ -446,13 +457,28 @@ type RedactionList struct {
 	loaded    bool
 	// An answered question invalidates open history reads, including their counts.
 	historyRevision uint64
+	// What a rescan of rescanVaultId under way need not read here (scrub_rescan.go): up to when another of the person's
+	// devices had read the vault it looked through with these rules or newer ones, by evs's time, and the entries whose
+	// words this device fetched for it, of which rescannedNews says that the review has some to take yet. rescanCover
+	// counts what the review was told.
+	rescanVaultId    Id
+	rescanReadMillis int64
+	rescanned        map[Id]bool
+	rescannedNews    bool
+	rescanCover      int
 	// A wake after a durable change. It carries no private list data.
 	historyWake chan<- struct{}
 	// the same for the pass that shares the list with the person's other devices (scrub_share.go)
 	shareWake           chan<- struct{}
 	teamDeliveryPending bool
-	historyRedacted     bool
-	file                *redactionListFile
+	// The flags of the Team's record (scrub_flag.go): how many entries this device flags to others, those for this person
+	// from their own review, and those other members' devices sent, with how many more those have.
+	teamNoticeCount   int
+	teamFlagsOwn      []*RedactionTeamFlag
+	teamFlagsReceived []*RedactionTeamFlag
+	teamFlagMoreCount int
+	historyRedacted   bool
+	file              *redactionListFile
 	// by id, every entry of every epoch
 	entries map[string]*RedactionEntry
 	// by epoch, length and fingerprint: the entries a window finds
@@ -1043,7 +1069,9 @@ func (self *RedactionList) List() (*RedactionListView, error) {
 	}
 	view := &RedactionListView{RulesVersion: ScrubRulesVersion, Entries: []*RedactionEntry{}, Asks: []*RedactionAsk{},
 		DeviceOnly: (self.store == nil || self.store.DeviceOnly()) && !self.sharedWithLock(), RescanPending: self.file.RulesVersion < ScrubRulesVersion,
-		HistoryRewritePending: self.historyPendingWithLock(), TeamDeliveryPending: self.teamDeliveryPending}
+		HistoryRewritePending: self.historyPendingWithLock(), TeamDeliveryPending: self.teamDeliveryPending,
+		TeamNoticeCount: self.teamNoticeCount, TeamFlags: scrubFlagsMerged(self.teamFlagsOwn, self.teamFlagsReceived),
+		TeamFlagMoreCount: self.teamFlagMoreCount}
 	for id, progress := range self.progress {
 		if self.entries[id] == nil {
 			continue
