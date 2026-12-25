@@ -22,6 +22,7 @@ func init() {
   ur import remove <import> [--network=<net>]
   ur import keep <import> [--network=<net>]
   ur import show <import> [--json] [--network=<net>]
+` + urImportControlUsage + `
   ur import <source> [--harness=<h>] [--model=<model>] [--ref=<ref>] [--name=<name>] [--size=<shape>] [--egress=<mode>] [--repo=<repo> | --no-repo] [--on=<item>]... [--off=<item>]... [--env=<pair>]... [--idle=<minutes>] [--budget=<usd>] [--dry-run] [--json] [--network=<net>]
   ur import [--network=<net>]`, run: runUrImport})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, func(target urDaemonTarget) []*sidecar.DaemonMethod {
@@ -128,6 +129,9 @@ func runUrImport(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if urOptionBool(options, "featured") || urOptionBool(options, "update") || urOptionBool(options, "remove") || urOptionBool(options, "keep") {
 		return runUrPackChange(ctx, cli, options)
 	}
+	if action := urImportControlAction(options); action != "" {
+		return runUrImportControl(ctx, cli, options, action)
+	}
 	asJson := urOptionBool(options, "--json")
 	if urOptionBool(options, "list") || urOptionBool(options, "show") {
 		request := &sidecar.ProgramPackRequest{Network: urOptionString(options, "--network"), Input: urOptionString(options, "<import>")}
@@ -155,7 +159,7 @@ func runUrImport(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			}
 			cli.printf("%s\n", sidecar.HarnessSanitizeLine(fmt.Sprintf("%s  %s  %s  %s  %s  %s this month", ref.Name, row.Phase, ref.Fields.Harness, ref.Fields.Model, ref.Fields.Commit, urProgramBudgetUsd(row.MonthSpentNanoUsd))))
 			if request.Input != "" {
-				cli.printf("%s", urImportText(&sidecar.ProgramPackReview{Reference: ref}))
+				cli.printf("%s%s", urImportText(&sidecar.ProgramPackReview{Reference: ref}), urImportLiveText(row))
 			}
 		}
 		return nil
