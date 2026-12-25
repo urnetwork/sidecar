@@ -50,7 +50,7 @@ func (self *testUrAdminSettingsStand) methods() []*sidecar.DaemonMethod {
 	return []*sidecar.DaemonMethod{
 		answer(urMethodAdminSettingsShow, false, func(params *urAdminSettingsParams) any { return self.show }),
 		answer(urMethodAdminSettings, true, func(params *urAdminSettingsParams) any {
-			return &urAdminSettingsReply{Team: true, MailStrict: "off", RecordCost: params.RecordCost, RecordRequired: params.RecordRequired, Carried: self.changeCarried}
+			return &urAdminSettingsReply{Team: true, MailStrict: "off", RecordCost: params.RecordCost, RecordRequired: params.RecordRequired, GoApps: params.GoApps, Carried: self.changeCarried}
 		}),
 		answer(urMethodAdminSettingsFeature, true, func(params *urAdminSettingsParams) any {
 			return &sidecar.AuthFeatureStatus{Name: params.Feature, On: true, Implemented: true, Supported: true, SupportKnown: true}
