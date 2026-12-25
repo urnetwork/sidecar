@@ -335,6 +335,22 @@ func (self *ScrubLiveCheck) Settings() *ScrubSettings {
 	return self.settings
 }
 
+// The shortest encoded run the check decodes: its settings', or less for a short value of the list.
+func (self *ScrubLiveCheck) decodeMinRun() int {
+	if self == nil {
+		return DefaultScrubSettings().decodeMinRun()
+	}
+	if list := self.activeList(); list != nil {
+		list.stateLock.Lock()
+		defer list.stateLock.Unlock()
+		if list.loadWithLock() == nil {
+			return list.decodeSettingsWithLock().decodeMinRun()
+		}
+		return list.settings.decodeMinRun()
+	}
+	return self.settings.decodeMinRun()
+}
+
 // text as the model may read it (the file's comment). Where the list does not read, every match becomes a marker,
 // failing closed.
 func (self *ScrubLiveCheck) RedactText(text string, where *RedactWhere, fills *ScrubRunFills, sentTo *RedactionSentTo) string {
