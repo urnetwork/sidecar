@@ -8394,7 +8394,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1304. **Does the desktop app keep the network’s sign-in on disk?**
     - Statement: asked whether the desktop apps on Windows and Linux may ask for the sign-in again once after each start, so that it needn’t be kept on disk, the owner chose “Yes, once per start (Recommended)” (2026-12-25).
     - Answer: On Windows and Linux the app keeps it in memory only. The first account page that is opened after a start asks “Sign in again”, and that lasts until the app closes. The VPN, and Burner and Bot once they are set up, go on without it. On the Mac the file is sealed so that only our app can read it, and nobody has to sign in again.
-    - It carries out 45’s second stage on the desktop. Being built (2026-12-25).
+    - It changes D-SDK-11 (§18.7) and prepares 45’s second stage on the desktop. The core’s and the sdk’s parts are written, and their tests haven’t run yet (2026-12-25).
 
 1305. **Do approval keys of the RS256 kind need an authorization feature?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
