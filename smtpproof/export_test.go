@@ -33,6 +33,10 @@ type ExportedWitness struct {
 	ServerIv        []byte
 	// rho, big-endian.
 	KeyBlind []byte
+	// The blinds of the new proof's hash commitments, in a capture whose send published those.
+	KeyHashBlind      []byte
+	CarryInHashBlind  []byte
+	CarryOutHashBlind []byte
 	// The scan state a hdr or body part starts from (DESIGN-DETAILS 3.2.4), and the blinds of the carry it
 	// opens and of its own, big-endian.
 	CarryInState     uint32
@@ -61,18 +65,21 @@ func importedBlind(octets []byte) *big.Int {
 // A part's witness from its export.
 func importedWitness(witness *ExportedWitness) *partWitness {
 	return &partWitness{
-		handshakeSecret:  witness.HandshakeSecret,
-		masterSecret:     witness.MasterSecret,
-		clientKey:        witness.ClientKey,
-		clientIv:         witness.ClientIv,
-		serverKey:        witness.ServerKey,
-		serverIv:         witness.ServerIv,
-		keyBlind:         new(big.Int).SetBytes(witness.KeyBlind),
-		carryInState:     scanState(witness.CarryInState),
-		carryInBlind:     importedBlind(witness.CarryInBlind),
-		carryOutBlind:    importedBlind(witness.CarryOutBlind),
-		clientPlaintexts: witness.ClientPlaintexts,
-		serverPlaintexts: witness.ServerPlaintexts,
+		keyHashBlind:      witness.KeyHashBlind,
+		carryInHashBlind:  witness.CarryInHashBlind,
+		carryOutHashBlind: witness.CarryOutHashBlind,
+		handshakeSecret:   witness.HandshakeSecret,
+		masterSecret:      witness.MasterSecret,
+		clientKey:         witness.ClientKey,
+		clientIv:          witness.ClientIv,
+		serverKey:         witness.ServerKey,
+		serverIv:          witness.ServerIv,
+		keyBlind:          new(big.Int).SetBytes(witness.KeyBlind),
+		carryInState:      scanState(witness.CarryInState),
+		carryInBlind:      importedBlind(witness.CarryInBlind),
+		carryOutBlind:     importedBlind(witness.CarryOutBlind),
+		clientPlaintexts:  witness.ClientPlaintexts,
+		serverPlaintexts:  witness.ServerPlaintexts,
 	}
 }
 
@@ -87,14 +94,24 @@ type ExportedCapture struct {
 // Captures an honest send on one leg, BDAT or DATA, with several DATA parts.
 func ExportCapture(t *testing.T, legIndex int, data bool) *ExportedCapture {
 	t.Helper()
+	return exportLinesCapture(t, legIndex, data, 0, false)
+}
+
+// ExportCapture's send, with an envelope of groupMaxCount commands a group, or the default for 0, and publishing
+// hash commitments if hash is set.
+func exportLinesCapture(t *testing.T, legIndex int, data bool, groupMaxCount int, hash bool) *ExportedCapture {
+	t.Helper()
 	leg := testTlsLegs()[legIndex%len(testTlsLegs())]
 	settings := DefaultProverSettings()
 	job := testJob("one line\r\nanother line\r\nand a third\r\n", "bob", "carol")
+	if groupMaxCount != 0 {
+		job.EnvelopeGroupMaxCount = groupMaxCount
+	}
 	if data {
 		settings.ForceData = true
 		settings.testDataRecordByteCount = 12
 	}
-	send := testRunSend(t, leg, testMxDefaults(), settings, job)
+	send := testRunSendCommitting(t, leg, testMxDefaults(), settings, job, hash)
 	testExpectOneTransaction(t, leg, send, job)
 	fixture := &testGateFixture{leg: leg, preamble: newSessionPreamble(job.Preamble, DefaultProofSettings()), trace: send.edge.trace, parts: send.edge.parts}
 	return exportCapture(t, fixture, job, send.backend)
@@ -106,18 +123,7 @@ func ExportCapture(t *testing.T, legIndex int, data bool) *ExportedCapture {
 // hold, and the msg part covers the last command's reply.
 func ExportGroupsCapture(t *testing.T, legIndex int, data bool) *ExportedCapture {
 	t.Helper()
-	leg := testTlsLegs()[legIndex%len(testTlsLegs())]
-	settings := DefaultProverSettings()
-	job := testJob("one line\r\nanother line\r\nand a third\r\n", "bob", "carol")
-	job.EnvelopeGroupMaxCount = 1
-	if data {
-		settings.ForceData = true
-		settings.testDataRecordByteCount = 12
-	}
-	send := testRunSend(t, leg, testMxDefaults(), settings, job)
-	testExpectOneTransaction(t, leg, send, job)
-	fixture := &testGateFixture{leg: leg, preamble: newSessionPreamble(job.Preamble, DefaultProofSettings()), trace: send.edge.trace, parts: send.edge.parts}
-	return exportCapture(t, fixture, job, send.backend)
+	return exportLinesCapture(t, legIndex, data, 1, false)
 }
 
 // A capture of a finished send: each event as the edge saw it, and each part's witness by its event.
@@ -134,18 +140,21 @@ func exportCapture(t *testing.T, fixture *testGateFixture, job *sidecar.SmtpProo
 			exported.Part = fixture.parts[event.part-1]
 			witness := backend.proved[event.part-1]
 			capture.Witnesses[i] = &ExportedWitness{
-				HandshakeSecret:  witness.handshakeSecret,
-				MasterSecret:     witness.masterSecret,
-				ClientKey:        witness.clientKey,
-				ClientIv:         witness.clientIv,
-				ServerKey:        witness.serverKey,
-				ServerIv:         witness.serverIv,
-				KeyBlind:         witness.keyBlind.Bytes(),
-				CarryInState:     uint32(witness.carryInState),
-				CarryInBlind:     exportedBlind(witness.carryInBlind),
-				CarryOutBlind:    exportedBlind(witness.carryOutBlind),
-				ClientPlaintexts: witness.clientPlaintexts,
-				ServerPlaintexts: witness.serverPlaintexts,
+				KeyHashBlind:      witness.keyHashBlind,
+				CarryInHashBlind:  witness.carryInHashBlind,
+				CarryOutHashBlind: witness.carryOutHashBlind,
+				HandshakeSecret:   witness.handshakeSecret,
+				MasterSecret:      witness.masterSecret,
+				ClientKey:         witness.clientKey,
+				ClientIv:          witness.clientIv,
+				ServerKey:         witness.serverKey,
+				ServerIv:          witness.serverIv,
+				KeyBlind:          exportedBlind(witness.keyBlind),
+				CarryInState:      uint32(witness.carryInState),
+				CarryInBlind:      exportedBlind(witness.carryInBlind),
+				CarryOutBlind:     exportedBlind(witness.carryOutBlind),
+				ClientPlaintexts:  witness.clientPlaintexts,
+				ServerPlaintexts:  witness.serverPlaintexts,
 			}
 		case event.shts != nil:
 		case event.fromClient:

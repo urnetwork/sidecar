@@ -348,6 +348,50 @@ func TestHonestMailOfEveryKindIsProvenAndAccepted(t *testing.T) {
 	t.Logf("%d messages, %d parts, each solved by its circuit", len(testHonestMails()), solved)
 }
 
+// Every honest message under the new method's real proofs (decision 1214), each part proven by provePartF2 and
+// checked as the edge checks it: each message once, on a leg and mode in turn, or every message on each leg and mode
+// that SMTPPROOF_REAL_PROOFS_LEGS names ("tls13_aes/bdat,tls12_aes/data"). -test.run takes the leg, the mode and the
+// message as subtests, so that the list goes in parts.
+func TestHonestMailOfEveryKindUnderTheNewProof(t *testing.T) {
+	testNeedCircuits(t)
+	proofs := testVoleProofs()
+	modes := map[string]uint32{"bdat": partModeBdat, "data": partModeData}
+	named := strings.Split(os.Getenv("SMTPPROOF_REAL_PROOFS_LEGS"), ",")
+	turn, sends, parts, octets := 0, 0, 0, 0
+	proving, verifying := time.Duration(0), time.Duration(0)
+	for _, mail := range testHonestMails() {
+		for _, modeName := range []string{"bdat", "data"} {
+			mode := modes[modeName]
+			if !mail.goesIn(mode) {
+				continue
+			}
+			for i, leg := range testTlsLegs() {
+				place := strings.ReplaceAll(leg.name, " ", "_") + "/" + modeName
+				if named[0] != "" && !slices.Contains(named, place) {
+					continue
+				}
+				if named[0] == "" && i != turn%3 {
+					continue
+				}
+				t.Run(place+"/"+mail.name, func(t *testing.T) {
+					counted := mail.send(t, leg, mode, proofs, proofs)
+					if counted.proofs == 0 || counted.verified != counted.proofs {
+						t.Errorf("%s, %s: %d parts proven, %d taken by the edge", mail.name, place, counted.proofs, counted.verified)
+					}
+					t.Logf("%s, %s: %d parts, %d octets of proofs, proven in %s, checked in %s", mail.name, place, counted.proofs, counted.bytes, counted.proving.Round(time.Millisecond), counted.verifying.Round(time.Millisecond))
+					sends, parts, octets = sends+1, parts+counted.proofs, octets+counted.bytes
+					proving, verifying = proving+counted.proving, verifying+counted.verifying
+				})
+			}
+			turn += 1
+		}
+	}
+	if sends == 0 {
+		t.Fatalf("no honest message was sent (SMTPPROOF_REAL_PROOFS_LEGS %q)", named)
+	}
+	t.Logf("%d honest messages, %d proofs, %d octets, all taken by the edge; %s a proof, %s a check", sends, parts, octets, (proving / time.Duration(max(parts, 1))).Round(time.Millisecond), (verifying / time.Duration(max(parts, 1))).Round(time.Millisecond))
+}
+
 // Each message in both modes and on every leg through the gate, its parts held to the relation: quick, so all of
 // them run in every leg of the tests.
 func TestHonestMailOfEveryKindSatisfiesTheRelation(t *testing.T) {

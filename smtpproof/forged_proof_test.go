@@ -379,14 +379,7 @@ type testHonestStarts struct {
 func (self *testHonestStarts) start(t *testing.T, kind string) (*smtpproof.ExportedCapture, *smtpproof.ExportedHonestProofs) {
 	t.Helper()
 	if self.starts[kind] == nil {
-		capture := smtpproof.ExportCapture
-		switch kind {
-		case "split name":
-			capture = smtpproof.ExportSplitNameCapture
-		case "groups":
-			capture = smtpproof.ExportGroupsCapture
-		}
-		self.starts[kind] = capture(t, self.c.leg, self.c.data)
+		self.starts[kind] = smtpproof.ExportRealProofCapture(t, kind, self.c.leg, self.c.data)
 		self.proven[kind] = smtpproof.ExportProveHonest(t, self.c.name+" "+kind, self.starts[kind])
 	}
 	return smtpproof.ExportCloneCapture(self.starts[kind]), self.proven[kind]
@@ -438,12 +431,12 @@ func TestForgedMessagesFailUnderRealProofs(t *testing.T) {
 }
 
 // The mutation table's rows (mutate_test.go) under real proofs: what the relation, the checker and the solver
-// refuse there, the prover cannot prove here. Z1's row of the key part needs the derivation, which only the
-// production shape holds.
+// refuse there, the prover cannot prove here. Z1's row of the key part needs the derivation, which every key part
+// of the new proof holds, and of Groth16's only the production shape.
 func TestMutatedWitnessesFailUnderRealProofs(t *testing.T) {
 	smtpproof.ExportNeedCircuits(t)
 	t.Parallel()
-	production := os.Getenv("SMTPPROOF_REAL_PROOFS") != ""
+	derived := smtpproof.ExportRealProofsDeriveKeys(t)
 	for _, c := range testProofLegCases(t) {
 		starts := &testHonestStarts{c: c, proven: map[string]*smtpproof.ExportedHonestProofs{}, starts: map[string]*smtpproof.ExportedCapture{}}
 		public, private, gate, left := 0, 0, 0, 0
@@ -451,7 +444,7 @@ func TestMutatedWitnessesFailUnderRealProofs(t *testing.T) {
 			if m.applies != nil && !m.applies(c) {
 				continue
 			}
-			if m.check == "Z1" && m.part(c).index == 1 && !production {
+			if m.check == "Z1" && m.part(c).index == 1 && !derived {
 				left += 1
 				continue
 			}
@@ -489,7 +482,7 @@ func TestMutatedWitnessesFailUnderRealProofs(t *testing.T) {
 // gives a forged record is what a prover would.
 func TestTheForgersCarriesAreTheProvers(t *testing.T) {
 	for _, c := range testLegCases() {
-		capture := smtpproof.ExportSplitNameCapture(t, c.leg, c.data)
+		capture := smtpproof.ExportRealProofCapture(t, "split name", c.leg, c.data)
 		again := smtpproof.ExportCloneCapture(capture)
 		smtpproof.ExportRecarry(t, again)
 		carries := 0
