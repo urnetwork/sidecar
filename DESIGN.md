@@ -15579,7 +15579,7 @@ move      moving store to another indexer, or removing the store indexer, moves 
           island went another way or keeps files, or one whose history the device no longer holds whole: an object
           that the branch itself reaches is gone or broken, whatever else git finds amiss. A branch goes as its last push
           left it by the queue's record, for a power failure can take git's own ref back. Any other
-          failure of git, on a full disk or where a command was cut off, say, is no refusal: the branch is tried
+          failure of git, on a full disk, for want of memory or where a command was cut off, say, is no refusal: the branch is tried
            again until it comes, and only the file changes of its own repo wait behind it. A branch that the island
            went on from meanwhile has come. The fetch out of the mount goes on beside the store join, which waits for
            it GitLeftPassTimeout, then sees to the other repos and to all else it does, and takes the branches at the

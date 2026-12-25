@@ -15,9 +15,9 @@
 //	         keeps files, a step past a push's bounds, git-lfs objects past the store's bound or that neither this device,
 //	         the checkout its mount names included, nor the island holds) and one whose history this mount no longer holds
 //	         whole: the pushes of its repo wait on, and are written out for the person (storage_left.go)
-//	later    a full disk, a git command its time bound or the system ended, and any other failure of git while the
-//	         branch's history is whole here, say nothing of the branch, nor does a mount its record names that this
-//	         start has not opened: the next pass goes on from there
+//	later    a full disk, a system short of memory or open files, a git command its time bound or the system ended, and
+//	         any other failure of git while the branch's history is whole here, say nothing of the branch, nor does a
+//	         mount its record names that this start has not opened: the next pass goes on from there
 //	end      once every branch is there, each push ends committed, its journal entry and its pin gone first, so no
 //	         later start sends it anywhere. One that a stop cut off before it was accepted changed nothing, and goes
 
@@ -340,8 +340,7 @@ func (self *EvsLocalRepo) damagedWithLock(ctx context.Context, name string, tip 
 	}
 	unreadable := func() bool { return found < evsGitFsckEnd && found&evsGitFsckUnreadable != 0 }
 	if whole && unreadable() {
-		// a disk that failed a read for a moment, or a loose object that is another than its name says, which fsck alone
-		// compares and finds again
+		// a disk that failed a read for a moment, or what fsck alone finds, and finds again
 		if found, err = self.fsck(ctx, tip); err != nil {
 			return false, err
 		}
@@ -374,6 +373,8 @@ func (self *EvsLocalRepo) readsWhole(ctx context.Context, tip EvsGitOid) (bool, 
 	_, err := self.git.RunWith(ctx, &EvsGitRunArgs{
 		Dir: self.BareDir, SilentTimeout: self.git.settings.GitFetchSilentMaxTimeout,
 		Args: []string{"-c", "core.commitGraph=false", "-c", "core.multiPackIndex=false", "rev-list", "--quiet", "--verify-objects", "--progress=Reading", tip.String()},
+		// of a file so large that git streams it (core.bigFileThreshold) git says no more, and goes on as if it read
+		FailsOn: []string{"hash mismatch"},
 	})
 	if evsGitRefused(err) {
 		return false, nil
