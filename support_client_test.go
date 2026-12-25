@@ -996,6 +996,50 @@ func TestSupportOutboxPostsOnceUnderOneClientRefAndGivesUpAfterItsWindow(t *test
 	}
 }
 
+// A message whose post failed while the clock ran ahead is tried again once the clock is right, and not at the date it
+// showed; the longest backoff still holds.
+func TestSupportOutboxWaitsForNoTimeOfAClockThatRanAhead(t *testing.T) {
+	world := newTestSupportWorld(t)
+	const ahead = 400 * 24 * time.Hour
+	world.clock.advance(ahead)
+	world.service.failNext = 1
+	result, err := world.send(world.harnessArgs("the daemon restarts", testSupportCleanRun("call-ahead")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.pass()
+	if posts := world.service.snapshot(); len(posts) != 0 {
+		t.Fatalf("a post the service refused: %+v", posts)
+	}
+	world.clock.advance(-ahead)
+	world.pass()
+	if posts := world.service.snapshot(); len(posts) != 1 || posts[0].idempotencyKey != result.ClientRef {
+		t.Fatalf("posts once the clock was right: %+v", posts)
+	}
+
+	// the longest backoff, reached by a message the service keeps refusing
+	world.service.failNext = 1 << 20
+	if _, err := world.send(world.harnessArgs("again", testSupportCleanRun("call-late"))); err != nil {
+		t.Fatal(err)
+	}
+	for range 10 {
+		world.pass()
+		world.clock.advance(world.client.settings.RetryMaxInterval)
+	}
+	world.pass()
+	world.service.failNext = 0
+	world.clock.advance(world.client.settings.RetryMaxInterval - time.Second)
+	world.pass()
+	if posts := world.service.snapshot(); len(posts) != 1 {
+		t.Fatalf("a post a second before the longest backoff passed: %d posts", len(posts))
+	}
+	world.clock.advance(time.Second)
+	world.pass()
+	if posts := world.service.snapshot(); len(posts) != 2 {
+		t.Fatalf("posts once the longest backoff passed: %d", len(posts))
+	}
+}
+
 func TestSupportLimitsAnAgentsMessagesAndTheOutbox(t *testing.T) {
 	world := newTestSupportWorld(t)
 	for i := range 5 {

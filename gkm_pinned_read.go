@@ -68,7 +68,7 @@ func (self *GkmGroupClient) pinnedGenerationStands(ctx context.Context, repoId I
 	if err != nil {
 		return false, gkmPinnedReadFailure(err)
 	}
-	return gkmFirstRotateIs(reply.GetGenerations(), pins.groupId, generation)
+	return self.firstRotateIsHeld(repoId, reply.GetGenerations(), pins, generation)
 }
 
 // pinnedGenerationStands over the drop-key route, a depositor's one read, whose group is the repo's newest form's.
@@ -81,7 +81,7 @@ func (self *GkmGroupClient) pinnedDropKeyStands(ctx context.Context, repoId Id, 
 	if err != nil {
 		return false, gkmPinnedReadFailure(err)
 	}
-	return gkmFirstRotateIs(reply.GetGenerations(), pins.groupId, pins.generation)
+	return self.firstRotateIsHeld(repoId, reply.GetGenerations(), pins, pins.generation)
 }
 
 // pinnedGenerationStands for the epoch this device adopted: the store serves it or one past it.
@@ -102,8 +102,10 @@ func gkmPinnedReadFailure(err error) error {
 	return fmt.Errorf("gkm answered without this device's pin and does not say it holds the repo whole: %w", err)
 }
 
-// Whether the first of generations is the group's GenRotate of generation.
-func gkmFirstRotateIs(generations []*bridge.Signed, groupId Id, generation uint64) (bool, error) {
+// Whether the first of generations is the repo's GenRotate of generation: of the group this device's pins name, or of the
+// one that the statement it holds there names, since a merge or a re-form moves the pins and leaves the statement as it
+// was signed. Its commitment is the plain read's to judge, which goes again.
+func (self *GkmGroupClient) firstRotateIsHeld(repoId Id, generations []*bridge.Signed, pins *gkmRepoPins, generation uint64) (bool, error) {
 	if len(generations) == 0 {
 		return false, nil
 	}
@@ -111,5 +113,15 @@ func gkmFirstRotateIs(generations []*bridge.Signed, groupId Id, generation uint6
 	if err := proto.Unmarshal(generations[0].GetBody(), rotate); err != nil {
 		return false, fmt.Errorf("%w: gen/%d", ErrGkmReplyInvalid, generation)
 	}
-	return rotate.GetGeneration() == generation && bytes.Equal(rotate.GetGroupId(), groupId.Bytes()), nil
+	if rotate.GetGeneration() != generation {
+		return false, nil
+	}
+	if bytes.Equal(rotate.GetGroupId(), pins.groupId.Bytes()) {
+		return true, nil
+	}
+	held, err := self.heldGeneration(repoId, generation)
+	if err != nil {
+		return false, err
+	}
+	return bytes.Equal(rotate.GetGroupId(), held.generation.Rotate.GetGroupId()), nil
 }
