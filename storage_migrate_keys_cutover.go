@@ -39,6 +39,39 @@ func (self *StorageMigrateKeys) checkCutover(ctx context.Context, migrationId Id
 	return proof.CheckMigrationCutover(ctx, migrationId, repoId, plan.Cause)
 }
 
+// Prepares the deliveries of a copy that opens under a standing merge entry. The form was signed before the entry and is
+// never made anew, so its cause stands, whoever the destination has let in or dropped since: a drop there comes after the
+// form's pin, and its own log makes the next rotation a REMOVE by it (GkmRemoveDue). The recipients are the destination's
+// holders now, also where an earlier call planned others. The source is closed, and still has to be what the form carries.
+func (self *StorageMigrateKeys) prepareGivenDeliveries(ctx context.Context, migrationId Id, repoId Id) error {
+	proof, ok := self.api.(storageMigrateCutoverKeys)
+	if !ok {
+		return fmt.Errorf("%w: the merge provider cannot prove its source keys at cut-over", ErrStorageMigrationIncomplete)
+	}
+	record, err := self.load(migrationId, repoId)
+	if err != nil {
+		return err
+	}
+	if !record.Formed || record.Cause == 0 {
+		return fmt.Errorf("%w: repo %s's group is not formed at the destination", ErrStorageMigrationState, repoId)
+	}
+	if err := proof.CheckMigrationCutover(ctx, migrationId, repoId, GkmCause(record.Cause)); err != nil {
+		return err
+	}
+	plan, err := self.planKeys(ctx, repoId)
+	if err != nil {
+		return err
+	}
+	record.Deliver = storageMigrateHolderNames(plan.Deliver)
+	record.Recovery = storageMigrateHolderNames(plan.Recovery)
+	record.Behind = storageMigrateHolderNames(plan.Behind)
+	record.Planned = true
+	if err := self.save(record); err != nil {
+		return err
+	}
+	return self.mark(ctx, record)
+}
+
 // Checks a plan left by an earlier cut against the current policy and authenticated ladder before another cut
 // can activate. Destination-only delivery uses its already committed plan.
 func (self *StorageMigrateKeys) prepareActivationDeliveries(ctx context.Context, migrationId Id, repoId Id) error {

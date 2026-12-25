@@ -81,6 +81,10 @@ func (self *storageTeamMover) goOnWithout(ctx context.Context, migrationId Id) e
 		}
 	}
 	if hostedStorageComesFrom(state, record.SidecarId) {
+		// asked again at each call: the device may have come back since the record was made
+		if err := storageWithoutGiven(state, record.SidecarId); err != nil {
+			return err
+		}
 		if state, err = self.giveUpSource(ctx, state, record); err != nil {
 			return err
 		}
@@ -114,13 +118,21 @@ func (self *storageTeamMover) beginWithout(ctx context.Context, state *ConfigSta
 		// our servers name the device, and the log has to agree that it is one whose storage was moving
 		return nil, fmt.Errorf("%w: the log names no storage of that device's", ErrStorageMigrationState)
 	}
-	if _, merges := state.HostedStoreMerge(device.SidecarId); merges {
-		// what arrived whole has to open first
-		return nil, ErrStorageMigrationIncomplete
+	if err := storageWithoutGiven(state, device.SidecarId); err != nil {
+		return nil, err
 	}
 	record := &storageWithoutRecord{MigrationId: migrationId, SidecarId: device.SidecarId}
 	record.RepoIds, err = self.notArrived(ctx, state)
 	return record, err
+}
+
+// Refuses to go on without a device that gave its store over by a merge entry: that store never opens again, so what
+// arrived whole has to open first, and none of it may be deleted.
+func storageWithoutGiven(state *ConfigState, sidecarId Id) error {
+	if _, given := state.HostedStoreMerge(sidecarId); given {
+		return ErrStorageMigrationIncomplete
+	}
+	return nil
 }
 
 // The network's repos that aren't in use with the hosted store, those left out that were deleted.

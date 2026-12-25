@@ -104,6 +104,13 @@ func (self *storageSecondRun) bringTogether(ctx context.Context) error {
 	}
 	for _, repo := range self.migration.Repos {
 		if err := self.freeRepo(ctx, repo); err != nil {
+			if ctx.Err() == nil && self.deletedThere(repo.RepoId) {
+				// deleted there since it opened. The move ends without it
+				err = self.endDeleted(repo)
+			}
+			if err == nil {
+				continue
+			}
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -214,6 +221,16 @@ func (self *storageSecondRun) freeRepo(ctx context.Context, repo *SidecarMigrati
 		}
 	}
 	return nil
+}
+
+// Ends a repo that the network deleted before this device was through with it: nobody is handed its keys any more, and what
+// wasn't freed here stays.
+func (self *storageSecondRun) endDeleted(repo *SidecarMigrationRepo) error {
+	if repo.Step == SidecarMigrationStepDelivering {
+		repo.Step = SidecarMigrationStepFreed
+		return self.save()
+	}
+	return self.leaveHere(repo)
 }
 
 // Ends this device's designation by the move of its merge entry, once the network's log holds that entry as this

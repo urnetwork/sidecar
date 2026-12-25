@@ -54,3 +54,15 @@ func TestStorageWithoutWaitsForTheLog(t *testing.T) {
 		t.Fatalf("recorded %+v, %v", record, err)
 	}
 }
+
+// Nobody goes on without a device that gave its store over: what arrived of it is the only copy that opens again.
+func TestStorageWithoutLeavesAStoreThatWasGivenOver(t *testing.T) {
+	world := newStorageMergeHomeWorld(t)
+	if err := storageWithoutGiven(world.hosted.log.State(), world.laptop.sidecarId); err != nil {
+		t.Fatalf("before the entry: %v", err)
+	}
+	world.file(world.laptop, world.laptop)
+	if err := storageWithoutGiven(world.hosted.log.State(), world.laptop.sidecarId); !errors.Is(err, ErrStorageMigrationIncomplete) {
+		t.Fatalf("after the entry: %v", err)
+	}
+}

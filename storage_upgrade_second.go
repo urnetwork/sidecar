@@ -63,6 +63,12 @@ type SidecarMigrationPair struct {
 	BehindCount int  `json:"behind_count,omitempty"`
 }
 
+// Whether a change-over closed the store here and neither gave it over nor opened it again, whatever stage the record went
+// back to.
+func (self *SidecarMigrationSecond) closedHere() bool {
+	return self != nil && self.Closed && !self.Given
+}
+
 func (self *SidecarMigrationSecond) clone() *SidecarMigrationSecond {
 	if self == nil {
 		return nil
@@ -122,7 +128,12 @@ func (self *storageTeamMover) newSecondRun(ctx context.Context, engine *StorageM
 // Goes on with a second device's record, whose run the caller has claimed. One stage a call: the runner asks before each
 // whether the files may go.
 func (self *storageTeamMover) goOnSecond(ctx context.Context, engine *StorageMigrationEngine, migration *SidecarMigration) error {
-	if migration.Stage == StorageMoveStageAsk {
+	stage := migration.Stage
+	if migration.Second.closedHere() {
+		// cut before it opened: that comes first, and needs nobody's yes
+		stage = StorageMoveStageSwitch
+	}
+	if stage == StorageMoveStageAsk {
 		return nil
 	}
 	run, err := self.newSecondRun(ctx, engine, migration)
@@ -130,7 +141,7 @@ func (self *storageTeamMover) goOnSecond(ctx context.Context, engine *StorageMig
 		return storageUpgradeMissing(err)
 	}
 	defer run.close()
-	switch migration.Stage {
+	switch stage {
 	case StorageMoveStageWait:
 		err = run.wait(ctx)
 	case StorageMoveStageFiles:

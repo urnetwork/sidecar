@@ -5,7 +5,8 @@
 //	quiet     no session answers here, no mail is on its way out, and no write waits. Else it isn't begun
 //	closed    the store here takes no write, each repo that moves is closed for the move, and the store's log stops at its tip
 //	compared  one last round, every object in both directions, and the keys
-//	asked     at the stopped tip once more: removed devices, repos that the network's log shows as deleted, new ones here
+//	asked     at the stopped tip once more: removed devices, repos that the network's log shows as deleted, new ones here,
+//	          and readers there whom the person's yes didn't name
 //	sent      the merge entry (storage_merge_entry.go). Until it was sent, every fault, end or refusal opens the store
 //	          here again, as it was
 //	opened    once the entry stands: each hidden copy opens, which is never compared with home again and never deleted, and
@@ -277,6 +278,14 @@ func (self *storageSecondRun) giveClosed(ctx context.Context) (goesOn bool, err 
 	if err := self.checkEntered(own); err != nil {
 		return false, err
 	}
+	asks, err := self.asksForReaders(own)
+	if err != nil {
+		return false, err
+	}
+	if asks {
+		// let in there since the yes. The store here is in use while the person is asked again
+		return false, self.begin(StorageMoveStageAsk)
+	}
 	if err := self.sendEntry(ctx); err != nil {
 		return false, err
 	}
@@ -391,6 +400,13 @@ func (self *storageSecondRun) takeUp(ctx context.Context) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
+			if !storageMigrateRetryableRepoError(err) && self.deletedThere(repo.RepoId) {
+				// it doesn't keep the others closed
+				if err := self.leaveHere(repo); err != nil {
+					return err
+				}
+				continue
+			}
 			failed = errors.Join(failed, fmt.Errorf("repo %s: %w", repo.RepoId, err))
 			continue
 		}
@@ -411,6 +427,27 @@ func (self *storageSecondRun) takeUp(ctx context.Context) error {
 	return self.begin(StorageMoveStageTogether)
 }
 
+// Whether the network's log shows the repo as deleted, as far as this run read it.
+func (self *storageSecondRun) deletedThere(repoId Id) bool {
+	if self.hosted == nil {
+		return false
+	}
+	state := self.hosted.Config.State()
+	if state == nil {
+		return false
+	}
+	acl, err := state.Acl()
+	return err == nil && storageSecondDeleted(acl.Repo(repoId))
+}
+
+// Leaves a repo that the network deleted on this device, closed, and counts it. Nothing of it is freed here.
+func (self *storageSecondRun) leaveHere(repo *SidecarMigrationRepo) error {
+	repo.Step = SidecarMigrationStepSkipped
+	self.migration.KeptCount += 1
+	self.migration.KeptByteCount += repo.ByteCount
+	return self.save()
+}
+
 // Whether the repo is open with the hosted store, or isn't brought over.
 func storageSecondOpened(repo *SidecarMigrationRepo) bool {
 	return repo.Finished() || repo.canDeliverWithoutSource()
@@ -422,7 +459,7 @@ func (self *storageSecondRun) openCopy(ctx context.Context, repo *SidecarMigrati
 	move := self.moveOf(repo)
 	migrationId, destination := move.migration.MigrationId, move.destination.Repo(repo.RepoId)
 	if len(repo.ActivationDigest) == 0 {
-		if err := move.keys.prepareActivationDeliveries(ctx, migrationId, repo.RepoId); err != nil {
+		if err := move.keys.prepareGivenDeliveries(ctx, migrationId, repo.RepoId); err != nil {
 			return err
 		}
 		digest, err := move.fileMoved(ctx, repo.RepoId)
@@ -485,7 +522,7 @@ func (self *storageSecondRun) follow(ctx context.Context) error {
 		if repo.Step == SidecarMigrationStepSkipped {
 			continue
 		}
-		if _, err := groups.AdoptReform(ctx, repo.RepoId); err != nil {
+		if _, err := groups.AdoptReform(ctx, repo.RepoId); err != nil && !self.deletedThere(repo.RepoId) {
 			return fmt.Errorf("repo %s: %w", repo.RepoId, err)
 		}
 	}

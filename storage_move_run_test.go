@@ -502,3 +502,36 @@ func TestGoingOnWithoutADeviceIsThePersonsAct(t *testing.T) {
 		}
 	})
 }
+
+// What a change-over closed on the second device opens again before anything else, also where the record went back to a stage
+// that waits for the person.
+func TestTheSecondDeviceOpensAgainBeforeItAsks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		moves, mover, _ := newTestStorageMoves(t, ctx)
+		ran := 0
+		part := testStorageMove(StorageMoveStageAsk)
+		part.Second = &SidecarMigrationSecond{Closed: true}
+		mover.set(func() {
+			mover.next = part.clone()
+			mover.goOn = func(ctx context.Context, migrationId Id) error {
+				mover.set(func() { ran += 1 })
+				_, err := mover.engine.updateRecord(migrationId, func(migration *SidecarMigration) { migration.Second.Closed = false })
+				return err
+			}
+		})
+		moves.goOn()
+		time.Sleep(2 * storageMoveSlowInterval)
+		synctest.Wait()
+		requireStorageMoveStage(t, moves, part.MigrationId, SidecarMigrationRunning, StorageMoveStageAsk)
+		mover.set(func() {
+			if ran != 1 {
+				t.Errorf("%d steps ran before the yes", ran)
+			}
+		})
+	})
+	if (&SidecarMigrationSecond{Closed: true, Given: true}).closedHere() {
+		t.Error("a store that was given over would open here again")
+	}
+}
