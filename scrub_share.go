@@ -1040,6 +1040,7 @@ func (self *scrubShare) rewriteHistory(ctx context.Context, list *RedactionList,
 			clean[device] = last
 		}
 	}
+	passes := self.rewrite.await(uncovered)
 	result, err := self.rewrite.run(ctx, list, values, max(sinceMillis, 0), clean)
 	self.left = map[string]int{}
 	for id, left := range result.left {
@@ -1063,6 +1064,7 @@ func (self *scrubShare) rewriteHistory(ctx context.Context, list *RedactionList,
 	}
 	if result.finished {
 		self.rewrite.log, self.rewrite.revision = self.log, self.revision
+		self.rewrite.passed = passes
 	}
 	if !result.finished || erasing {
 		// what another device's replacement stands for, or left beside this one's, still opens until it is erased; and the

@@ -232,19 +232,25 @@ func (self *scrubConfirms) progress(value *scrubShareValue, holders []scrubHolde
 }
 
 // Says what a redaction not swept yet waits for beside the confirmations, so the person reads it: a device that may erase,
-// where none of holders does, and those among them that go on with the search index's part of an erasure of open.
+// where none of holders does, and those among them that go on with the search index's part of an erasure of open, a
+// redaction's first and any other where nothing else is waited for.
 func (self *RedactionProgress) waits(open []recordOpenErasure, holders []scrubHolder) {
 	if self.swept {
 		return
 	}
 	self.NoneErases = !slices.ContainsFunc(holders, func(holder scrubHolder) bool { return holder.admin })
-	for _, holder := range holders {
-		if slices.ContainsFunc(open, func(erasure recordOpenErasure) bool {
-			return erasure.eraserId == holder.id && erasure.redaction
-		}) &&
-			!slices.ContainsFunc(self.WaitingFor, func(waits RedactionHolder) bool { return waits.SidecarId == holder.id }) {
-			self.WaitingFor = append(self.WaitingFor, RedactionHolder{SidecarId: holder.id, Indexing: true})
+	index := func(redaction bool) {
+		for _, holder := range holders {
+			if slices.ContainsFunc(open, func(erasure recordOpenErasure) bool {
+				return erasure.eraserId == holder.id && erasure.redaction == redaction
+			}) &&
+				!slices.ContainsFunc(self.WaitingFor, func(waits RedactionHolder) bool { return waits.SidecarId == holder.id }) {
+				self.WaitingFor = append(self.WaitingFor, RedactionHolder{SidecarId: holder.id, Indexing: true})
+			}
 		}
+	}
+	if index(true); len(self.WaitingFor) == 0 {
+		index(false)
 	}
 }
 
