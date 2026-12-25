@@ -464,12 +464,12 @@ func TestStorageComponentClosesTheStoreAMoveWasDrivenThrough(t *testing.T) {
 
 	// another job of the route is waited for
 	stopped := make(chan struct{})
-	route.job(func(ctx context.Context) {
+	route.job(&StorageMigrateDriverRequest{}, func(ctx context.Context) {
 		<-ctx.Done()
 		close(stopped)
 	})
 	switched := make(chan error, 1)
-	route.job(func(ctx context.Context) {
+	route.job(&StorageMigrateDriverRequest{}, func(ctx context.Context) {
 		switched <- sidecar.switchWholeStore(ctx, StorageStoreRef{Mode: StorageModeHosted, GenesisSha256: bytes.Repeat([]byte{0x28}, 32)})
 	})
 	select {
