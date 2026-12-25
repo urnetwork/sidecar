@@ -486,13 +486,26 @@ func storageExportTestWhole(t *testing.T, root string, directory string, want ma
 			t.Fatalf("the export lists %s, which the snapshot lacks", key)
 		}
 	}
-	if count := len(tree); count != len(lines)+2 {
-		names := []string{}
-		for name := range tree {
+	names := []string{}
+	for name := range tree {
+		if strings.HasPrefix(name, directory+"/") {
 			names = append(names, name)
 		}
+	}
+	if count := len(names); count != len(lines)+2 {
 		slices.Sort(names)
 		t.Fatalf("the folder holds %d files for %d objects, a list and a manifest: %v", count, len(lines), names)
+	}
+}
+
+// Holds the directory so, and root to it alone: no file stands beside it.
+func storageExportTestAlone(t *testing.T, root string, directory string, want map[string]string) {
+	t.Helper()
+	storageExportTestWhole(t, root, directory, want)
+	for name := range storageExportTestTree(t, root) {
+		if !strings.HasPrefix(name, directory+"/") {
+			t.Fatalf("%s is beside the export's %s", name, directory)
+		}
 	}
 }
 
@@ -510,7 +523,7 @@ func TestStorageExportWritesObjectsAndASignedManifest(t *testing.T) {
 	if result.KeptByteCount != 0 || result.WrittenByteCount == 0 {
 		t.Fatalf("a first export kept %d and wrote %d bytes", result.KeptByteCount, result.WrittenByteCount)
 	}
-	storageExportTestWhole(t, root, result.Directory, want)
+	storageExportTestAlone(t, root, result.Directory, want)
 	// the manifest: signed by the device, naming the snapshot's log and the repo's head
 	tree := storageExportTestTree(t, root)
 	signed, manifest, err := sidecar.ParseStorageExportManifest([]byte(tree[result.Directory+"/manifest"]))
@@ -659,7 +672,7 @@ func TestStorageExportResumesWithNoStaleObject(t *testing.T) {
 	if _, ok := want[gone]; ok {
 		t.Fatal("the deleted object is still in the store")
 	}
-	storageExportTestWhole(t, root, directory, want)
+	storageExportTestAlone(t, root, directory, want)
 	if _, err := os.Stat(filepath.Join(root, resume)); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("the resume file after the export: %v", err)
 	}
