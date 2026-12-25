@@ -313,6 +313,10 @@ func (self *storageSecondRun) open(ctx context.Context) error {
 	})(openCtx, self.migration.Source.clone(), self.migration.Destination.clone(), true)
 	if err != nil {
 		cancel()
+		if errors.Is(err, ErrGkmKeyMissing) {
+			// one of the network's devices hands it over, once it is on
+			return fmt.Errorf("%w: the network's settings can't be read yet: %w", ErrStorageMoveAway, err)
+		}
 		return err
 	}
 	closeAll := access.Close

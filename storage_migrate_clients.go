@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -296,7 +297,7 @@ func (self *Sidecar) storageMigrationGroupClient(
 		return nil, ErrSidecarNoIdentity
 	}
 	// The device's existing ReaderKeys can open its wraps. Repo generations and pins have their own namespace.
-	reader := &GkmUpkeep{args: &GkmUpkeepArgs{Secrets: groupArgs.Secrets}, settings: api.settings}
+	reader := &GkmUpkeep{args: &GkmUpkeepArgs{Secrets: groupArgs.Secrets, Api: api, SidecarId: identity.SidecarId}, settings: api.settings, log: loggerOrDefault(self.log)}
 	groupArgs.ReaderPrivateKey = reader.ReaderPrivateKey
 	// and a generation the device made has no wrap for it
 	groupArgs.HeldKey = heldKey
@@ -313,7 +314,7 @@ func (self *Sidecar) storageMigrationGroupClient(
 		return nil, err
 	}
 	api.SetUnconfirmedRepoScopes([]GkmRepoScope{{RepoId: configRepoId, Role: GkmScopeRoleRead}})
-	return &storageMigrationGkm{GkmGroupClient: group, api: api, genesis: genesis, configRepoId: configRepoId}, nil
+	return &storageMigrationGkm{GkmGroupClient: group, api: api, reader: reader, genesis: genesis, configRepoId: configRepoId}, nil
 }
 
 // Verifies a base and this device's standing, taking its normal config wrap if the initial follow needs it.
@@ -332,6 +333,9 @@ func storageMigrationFollowConfig(
 	if client.Fork() == nil && client.State() == nil && client.UnconfirmedPin() != nil && ctx.Err() == nil {
 		// CurrentRepoKey opens an already authorized delivery and performs no rotation.
 		if _, openErr := gkm.CurrentRepoKey(ctx, configRepoId); openErr != nil {
+			if errors.Is(openErr, ErrGkmKeyMissing) {
+				openErr = errors.Join(openErr, gkm.bringReaderKey(ctx, clockOrReal(driver.sidecar.clock).Now()))
+			}
 			return errors.Join(err, openErr)
 		}
 		err = client.CatchUp(ctx)
@@ -504,8 +508,15 @@ func storageMigrationIdentityMatches(state *ConfigState, identity *SidecarIdenti
 type storageMigrationGkm struct {
 	*GkmGroupClient
 	api          *GkmApi
+	reader       *GkmUpkeep
 	genesis      [sha256.Size]byte
 	configRepoId Id
+}
+
+// Puts this device's ReaderKey at the store, where it isn't there. The device's own upkeep keeps it at the store in use, and
+// at a store with another log nobody can hand this device a key before.
+func (self *storageMigrationGkm) bringReaderKey(ctx context.Context, now time.Time) error {
+	return self.reader.keepHostedReaderKey(ctx, now)
 }
 
 // Updates group scopes from the same verified log as the EVS reader.
