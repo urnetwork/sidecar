@@ -89,18 +89,25 @@ func (self *Ingest) coverWithLock(ctx context.Context, run *ingestRun, redactor 
 		}
 	}
 	self.answers.followWithLock(self, run)
-	state.EndedMillis = self.clock.Now().UnixMilli()
+	endedMillis := self.clock.Now().UnixMilli()
 	if !self.sealCoverageWithLock(ctx, run) {
 		self.stopCardWithLock(run)
 		return false
 	}
-	state.Covered = true
+	state.Covered, state.EndedMillis = true, endedMillis
 	// the coverage entry that ends the run: its card is due at once (ingest_runcard.go)
 	self.noteCardEndWithLock(run)
 	if self.lifecycle != nil && state.Started {
 		self.lifecycle.RunEnded(ctx, run.networkId, run.runId)
 	}
 	return true
+}
+
+// Opens a covered run again, for what its harness does after an idle end: it is live to every reader of its state, as
+// its tools and its telemetry, until its next coverage. The run's lock is held.
+func (self *Ingest) reopenWithLock(run *ingestRun) {
+	run.state.Covered, run.state.EndedMillis = false, 0
+	run.dirty = true
 }
 
 // The run's file, for the gaps its coverage names. One that is missing or does not decode has lost them, which is a gap

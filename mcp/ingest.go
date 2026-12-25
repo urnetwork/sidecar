@@ -622,7 +622,7 @@ func (self *Ingest) captureHook(ctx context.Context, captured *HookCaptured) err
 	if reopened || event.Kind == HookEventSessionStart || event.Kind == HookEventSessionEnd {
 		run.fileReads = nil
 	}
-	state.Covered = false
+	self.reopenWithLock(run)
 	if !slices.Contains(state.Sources, sidecar.RecordCoverageSourceHooks) {
 		state.Sources = append(state.Sources, sidecar.RecordCoverageSourceHooks)
 	}
