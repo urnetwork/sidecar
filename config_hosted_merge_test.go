@@ -62,7 +62,7 @@ func TestHostedMergeEntryOnlyByItsOwnDeviceInItsTurnAndOnce(t *testing.T) {
 	net.mustPost(laptop, set, net.hostedMergeSet(laptop, "laptop", old))
 	merge, given := net.log.State().HostedStoreMerge(laptop.sidecarId)
 	if !given || merge.At != net.n || merge.SidecarId != laptop.sidecarId || merge.MigrationId != testConfigId("laptop's move") ||
-		merge.SourceGenesisSha256 != sha256.Sum256([]byte("laptop")) || merge.EndedAt != 0 || merge.Arrived() {
+		merge.SourceGenesisSha256 != sha256.Sum256([]byte("laptop")) || merge.EndedAt != 0 || !merge.GivesOver(laptop.sidecarId) || merge.GivesOver(first.sidecarId) {
 		t.Fatalf("the entry: %+v, %v", merge, given)
 	}
 	if keySha256, vouched := merge.Writer(old.sidecarId); !vouched || keySha256 != bridge.SigningKeyHash(old.publicKey()) {
@@ -198,10 +198,10 @@ func TestHostedMergeEntryStaysAfterTheRetire(t *testing.T) {
 	for i, reader := range []*ConfigLog{net.log, restored, gate} {
 		state := reader.State()
 		merge, given := state.HostedStoreMergeOf(sha256.Sum256([]byte("laptop")))
-		if !given || merge.At != at || merge.EndedAt != endedAt || !merge.Arrived() || len(merge.Writers) != 1 || merge.Writers[0].SidecarId != old.sidecarId {
+		if !given || merge.At != at || merge.EndedAt != endedAt || merge.EndedBy != laptop.sidecarId || len(merge.Writers) != 1 || merge.Writers[0].SidecarId != old.sidecarId {
 			t.Errorf("reader %d: the laptop's entry: %+v, %v", i, merge, given)
 		}
-		if merge, given := state.HostedStoreMergeOf(sha256.Sum256([]byte("tablet"))); !given || merge.EndedBy != net.owner.sidecarId || merge.Arrived() {
+		if merge, given := state.HostedStoreMergeOf(sha256.Sum256([]byte("tablet"))); !given || merge.EndedBy != net.owner.sidecarId {
 			t.Errorf("reader %d: the tablet's entry, which the Owner's device ended: %+v, %v", i, merge, given)
 		}
 		if _, moving := state.HostedStorageSource(); moving {
@@ -248,6 +248,12 @@ func TestHostedMergeEntrySurvivesABaseUnchanged(t *testing.T) {
 		if err := configCheckLogPart(testConfigMarshal(t, rows), held); err == nil {
 			t.Errorf("%s: a base may change the entry", name)
 		}
+	}
+	ended := proto.Clone(state.Rows().HostedMerges[0]).(*bridge.HostedMergeRow)
+	ended.SourceGenesisSha256[0] ^= 1
+	ended.EndedAt, ended.EndedBy = net.n+1, laptop.sidecarId.Bytes()
+	if err := configLoadHostedMerges(state, append(state.Rows().HostedMerges, ended)); err == nil {
+		t.Error("a base may name one move for two stores")
 	}
 }
 

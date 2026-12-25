@@ -153,7 +153,8 @@ func configCheckIndexerSet(state *ConfigState, statement *configStatement) error
 
 // A store designation's verdicts beside configCheckIndexerSet's (Indexers; owner decision 816), on every tier: network
 // scope; no agents' enclave's incarnation (bit 3); an indexer enclave, an admission under tag:enclave-<id>, only with
-// bit 4, its data disk outliving it; and as its one signer an Owner's device by that Owner's own consent.
+// bit 4, its data disk outliving it; and as its one signer an Owner's device, by that Owner's own consent from the
+// team_roles feature on (config_owner.go): logs without it may hold one that older readers took.
 func (self *ConfigState) checkStoreIndexerSet(statement *configStatement, subject *bridge.SidecarRow) error {
 	designation := statement.body.(*protocol.IndexerSet)
 	enclave, isEnclave := ConfigRowEnclaveAdmission(subject)
@@ -165,16 +166,12 @@ func (self *ConfigState) checkStoreIndexerSet(statement *configStatement, subjec
 	case isEnclave && subject.GetCapabilities()&configCapabilityPersistentDisk == 0:
 		return fmt.Errorf("%w: an indexer enclave holds the store only with bit 4", ErrConfigRule)
 	}
-	acl, err := self.aclOf(statement.signers)
-	if err != nil {
-		return fmt.Errorf("%w: %w", ErrConfigRule, err)
-	}
 	if _, ok := self.anyMemberDevice(statement.signers, statement.timeMs, func(signerId Id, memberId Id, role bridge.MemberRole) bool {
-		return role == bridge.MemberRole_MEMBER_ROLE_OWNER && !configRowStorePaired(self.sidecars[signerId]) && acl.ConsentedFor(signerId, memberId)
+		return role == bridge.MemberRole_MEMBER_ROLE_OWNER && !configRowStorePaired(self.sidecars[signerId])
 	}); !ok {
 		return fmt.Errorf("%w: a store designation needs an Owner's device", ErrConfigAuthority)
 	}
-	return nil
+	return configCheckOwnerSigned(self, statement)
 }
 
 // The hosted designation's verdicts (the file header): neither store nor services; one device's signature, an Owner's
