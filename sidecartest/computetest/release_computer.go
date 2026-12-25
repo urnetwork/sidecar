@@ -221,7 +221,7 @@ func (self *FakeReleaseComputer) put(release *FakeRelease) error {
 	return nil
 }
 
-// The files of a release's archive; its one link, git-remote-ur, is left to the caller.
+// The files of a release's archive; its links, git-remote-ur and git-credential-ur, are left to the caller.
 func fakeReadTarGz(archive []byte) (FakePackFiles, error) {
 	unpacked, err := gzip.NewReader(bytes.NewReader(archive))
 	if err != nil {
