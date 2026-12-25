@@ -43,6 +43,8 @@ type storageFollowTestStore struct {
 	migrations []*SidecarMigration
 	// the store tells the device nothing of its moves, as one that does not take it for an Owner's
 	untold bool
+	// the store refuses every call of the device's
+	denies bool
 }
 
 // What the store says of path from now on.
@@ -92,6 +94,10 @@ func (self *storageFollowTestStore) ServeHTTP(w http.ResponseWriter, request *ht
 	self.calls = append(self.calls, request.Method+" "+request.URL.Path)
 	self.bodies = append(self.bodies, string(body))
 	self.headers = append(self.headers, request.Header.Clone())
+	if self.denies {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
 	if self.gkm != nil && strings.HasPrefix(request.URL.Path, "/gkm/") {
 		self.gkm(w, request)
 		return
@@ -121,6 +127,13 @@ func (self *storageFollowTestStore) RoundTrip(request *http.Request) (*http.Resp
 	}
 	self.ServeHTTP(recorder, served)
 	return recorder.Result(), nil
+}
+
+// Has the store refuse each of the device's calls as one that no log of its admits.
+func (self *storageFollowTestStore) refuseAll() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.denies = true
 }
 
 // A device whose clients left the holder's network store for the hosted one while it moves up.
@@ -941,6 +954,94 @@ func TestStorageFollowEndsOnceItsHolderIsSilentForItsTime(t *testing.T) {
 	heard(age)
 	if pass() || world.over(t) {
 		t.Fatalf("a holder that was silent for %s: still followed, or its move taken for over (%t)", age, world.over(t))
+	}
+}
+
+// A device that joined the network while its store moves up never used that store: the log names its holder, so the device
+// reads and writes there what has yet to move, and is told that a repo is away or still moving, never that there is none.
+func TestStorageFollowIsBegunByADeviceThatJoinsInTheMiddle(t *testing.T) {
+	world := newStorageFollowTestWorld(t)
+	device := world.device
+	repoId := world.named(t, newTestConfigNet(t))
+	path := "/evs/v1/repos/" + evsUrlId(repoId)
+	joins := func() {
+		t.Helper()
+		world.record(t, func(record *StorageStateRecord) {
+			record.StoreFollowed, record.StoreFollowedHeardMs, record.StoreFollowOver = nil, 0, nil
+		})
+		device.storageFollow().beginAgain()
+		world.left.took()
+	}
+	joins()
+	// a repo that the log does not name is none, and has nobody followed
+	if status, _, err := world.call(t, http.MethodGet, "/evs/v1/repos/"+evsUrlId(NewId())+"/refs", ""); err != nil || status != http.StatusNotFound {
+		t.Fatalf("a repo that is not the network's: %d, %v", status, err)
+	}
+	if _, followed := device.storeFollowed(); followed || len(world.left.took()) != 0 {
+		t.Fatal("a repo that is not the network's has the holder asked")
+	}
+	world.left.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED)
+	if status, answer, err := world.call(t, http.MethodPost, path+"/refs", "a write"); err != nil || status != http.StatusOK || answer != "left" {
+		t.Fatalf("a write in a repo that is still to move: %d %q, %v", status, answer, err)
+	}
+	world.left.stateLock.Lock()
+	body := world.left.bodies[len(world.left.bodies)-1]
+	world.left.stateLock.Unlock()
+	if store, followed := device.storeFollowed(); !followed || *store.HolderId != world.holder.holderId || body != "a write" {
+		t.Fatalf("after a call on a repo that is still to move: %+v, %t, body %q", store, followed, body)
+	}
+
+	// its keys too
+	joins()
+	yes, no := true, false
+	world.hosted.gkm = storageFollowTestGkm("hosted", repoId, repoId, &no, &no)
+	world.left.gkm = storageFollowTestGkm("left", repoId, repoId, &yes, &yes)
+	world.keys.SetRepoScopes([]GkmRepoScope{{RepoId: repoId, Role: GkmScopeRoleWrite}})
+	if generations, err := world.keys.Generations(t.Context(), repoId, repoId, 0); err != nil || len(generations.GetGenerations()) != 1 ||
+		string(generations.GetGenerations()[0].GetBody()) != "left" {
+		t.Fatalf("the keys of a repo that is still to move: %v, %v", generations, err)
+	}
+
+	// the holder's log stopped before this device was admitted
+	joins()
+	world.left.refuseAll()
+	var offline *EvsHolderOfflineError
+	if status, _, err := world.call(t, http.MethodGet, path+"/refs", ""); !errors.As(err, &offline) || !offline.Moving || offline.HolderId != world.holder.holderId {
+		t.Fatalf("a holder that does not know this device: %d, %v", status, err)
+	}
+	if !StoreUnanswered(offline) {
+		t.Fatal("a repo that is still moving reads as refused for good")
+	}
+	joins()
+	world.listen()
+	if status, _, err := world.call(t, http.MethodGet, path+"/refs", ""); !errors.As(err, &offline) || offline.Moving {
+		t.Fatalf("a holder that is away: %d, %v", status, err)
+	}
+}
+
+// Once the move is known to be over, what the hosted store does not have is nowhere: no holder is looked for, but for a
+// repo that the store says is to come back up.
+func TestStorageFollowIsNotBegunOnceItsMoveIsOver(t *testing.T) {
+	world := newStorageFollowTestWorld(t)
+	device := world.device
+	repoId := world.named(t, newTestConfigNet(t))
+	path := "/evs/v1/repos/" + evsUrlId(repoId)
+	store, over, named := device.storeLeftByLog(repoId)
+	if !named || over || *store.HolderId != world.holder.holderId {
+		t.Fatalf("the store the log names: %+v, over %t, named %t", store, over, named)
+	}
+	ended := storageStateStoreRef(store)
+	world.record(t, func(record *StorageStateRecord) { record.StoreFollowed, record.StoreFollowOver = nil, &ended })
+	world.left.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED)
+	if status, _, err := world.call(t, http.MethodGet, path+"/refs", ""); err != nil || status != http.StatusNotFound || len(world.left.took()) != 0 {
+		t.Fatalf("a repo that no store has after the move: %d, %v", status, err)
+	}
+	world.hosted.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED)
+	if status, answer, err := world.call(t, http.MethodGet, path+"/refs", ""); err != nil || status != http.StatusOK || answer != "left" {
+		t.Fatalf("a repo that is to come back up: %d %q, %v", status, answer, err)
+	}
+	if _, followed := device.storeFollowed(); !followed || world.over(t) {
+		t.Fatalf("after a repo that is to come back up: followed %t, over %t", followed, world.over(t))
 	}
 }
 

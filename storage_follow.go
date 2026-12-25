@@ -6,6 +6,11 @@
 // done it has two stores behind the one handle:
 //
 //	kept     storage.state names the store left (StoreFollowed), from the switch until the move is over
+//	joined   a device that joined the network in the middle of the move never used that store. The log names its holder, the
+//	         store indexer, for as long as nobody designates another: at the first call on a repo of the log that the
+//	         hosted store does not hold, it follows that store as one that went over does, unless its move is known to be
+//	         over. The holder judges by its own log, which stopped as the move began, so it refuses a device admitted
+//	         since: such a call says that the repo is still moving, and not that it does not exist
 //	reads    a call on a repo or a key group that the hosted store does not hold yet, 404, arriving, or moved there since an
 //	         earlier move down, goes to the old holder with no token on it, over evs/store as before the switch. The holder judges it by its own log and answers
 //	         what it still holds, and takes a write until the repo's cut. A repo that answers MOVED there is asked of the
@@ -26,7 +31,8 @@
 //	         refuses, no Owner's. One whose holder does not answer reads it from the hosted store: it is over once each repo
 //	         of the log that this device reads stands there, but for those that the holder's last list left behind or never
 //	         held. A holder not heard for MovedAnswerTime is asked no more, since one whose move ended tells of it no longer:
-//	         the repos that never came were never placed, or left behind, or it is off for good.
+//	         the repos that never came were never placed, or left behind, or it is off for good. A call on one of them looks
+//	         for it anew, as the joined row's
 //	answers  the holder's own half: once its clients left the store it keeps that store open for its jobs alone, and for
 //	         Migrate.MovedAnswerTime it listens on evs/store under the mark moved, which no listing takes for a store to
 //	         join. It answers the Owner's devices how the move of that store ended there, and nothing else
@@ -65,6 +71,9 @@ func init() {
 // The holder answers under the mark moved, so the whole move of its store up is over, and it does not say to this device how
 // it ended.
 var errStorageStoreMovedUp = errors.New("storage: the store moved up whole")
+
+// Why no store answers for a repo yet: its move up has yet to reach it, and its holder does not know this device.
+var errStorageStillMoving = errors.New("storage: the repo is still to move to the hosted store")
 
 // What this process knows of the move it followed.
 type storageFollow struct {
@@ -113,9 +122,9 @@ func (self *Sidecar) storeFollowed() (StorageStoreRef, bool) {
 	return StorageStoreRef(*record.StoreFollowed).clone(), true
 }
 
-// Puts the store left behind a hosted handle's evs and gkm routes, where one is.
+// Puts the store left, where one is or a later answer shows one, behind a hosted handle's evs and gkm routes.
 func followedStoreHandle(sidecar *Sidecar, handle *StorageStoreHandle) {
-	if _, followed := sidecar.storeFollowed(); !followed || handle.Err() != nil {
+	if handle.Err() != nil {
 		return
 	}
 	for _, endpoint := range []*StorageEndpoint{&handle.evs, &handle.gkm} {
@@ -346,7 +355,26 @@ func (self *storageFollowTransport) RoundTrip(request *http.Request) (*http.Resp
 	}
 	store, followed := sidecar.storeFollowed()
 	if !followed {
-		return self.hosted.RoundTrip(request)
+		response, err := self.hosted.RoundTrip(request)
+		if err != nil {
+			return nil, err
+		}
+		begins, err := self.beginsToFollow(sidecar, key, request, response)
+		if err != nil {
+			response.Body.Close()
+			return nil, err
+		}
+		if !begins {
+			return response, nil
+		}
+		response.Body.Close()
+		again := request.Clone(request.Context())
+		if request.GetBody != nil {
+			if again.Body, err = request.GetBody(); err != nil {
+				return nil, err
+			}
+		}
+		return self.RoundTrip(again)
 	}
 	if keys {
 		return self.keysRoundTrip(sidecar, store, keysRepoId, request)
@@ -408,6 +436,14 @@ func (self *storageFollowTransport) RoundTrip(request *http.Request) (*http.Resp
 		return nil, err
 	}
 	gone, err := self.gone(left)
+	if err == nil && refused != nil && left.StatusCode == http.StatusForbidden && sidecar.logNamesRepo(repoId) {
+		// the hosted store refused this device no right, and the holder judges by a log that stopped as its move began, before
+		// this device or its right came: the repo is there, on its way
+		left.Body.Close()
+		refused.Body.Close()
+		closeRequestBody(request)
+		return nil, sidecar.stillMoving(store)
+	}
 	if err != nil || gone {
 		left.Body.Close()
 		follow.setBehind(store, key, false)
@@ -422,6 +458,100 @@ func (self *storageFollowTransport) RoundTrip(request *http.Request) (*http.Resp
 	closeRequestBody(request)
 	follow.setBehind(store, key, true)
 	return left, nil
+}
+
+// See the file header's joined row: whether response, the hosted store's to a call on key's repo or on a repo's keys, has
+// this device follow the move of the store that the log names.
+func (self *storageFollowTransport) beginsToFollow(sidecar *Sidecar, key string, request *http.Request, response *http.Response) (bool, error) {
+	repoId, keys := gkmCallRepo(request.Context())
+	if keys && !storageFollowedKeysRefused(response) ||
+		!keys && (key == "" || response.StatusCode != http.StatusNotFound && response.StatusCode != http.StatusConflict) {
+		return false, nil
+	}
+	if !keys {
+		var err error
+		if repoId, err = ParseId(strings.TrimPrefix(key, storageFollowedRepoPath)); err != nil {
+			return false, nil
+		}
+	}
+	store, over, named := sidecar.storeLeftByLog(repoId)
+	if !named {
+		return false, nil
+	}
+	if !keys && response.StatusCode == http.StatusConflict {
+		// what moved down once and is to come back, whatever is known of the move up before that
+		if code, err := self.refusal(response); err != nil || code != protocol.EvsRefusalCode_EVS_REFUSAL_MOVED {
+			return false, err
+		}
+		return sidecar.beginStoreFollowed(store), nil
+	}
+	follow := sidecar.storageFollow()
+	if over || follow.hasLanded(store, repoId) {
+		return false, nil
+	}
+	served, err := self.serves(sidecar, request.Context(), repoId)
+	switch {
+	case err == nil && served:
+		// a repo that is there answers so for what it does not have
+		follow.setLanded(store, repoId)
+		return false, nil
+	case err != nil && storageFollowedAnswered(err):
+		return false, nil
+	case err != nil:
+		return false, err
+	}
+	return sidecar.beginStoreFollowed(store), nil
+}
+
+// The network store whose holder the verified log still names, on a device that uses the hosted store, where the log names
+// repoId as well; over is whether that store's move up is known to have ended. False for none, and for this device's own.
+func (self *Sidecar) storeLeftByLog(repoId Id) (store StorageStoreRef, over bool, named bool) {
+	state, err := self.verifiedConfigState()
+	identity := self.currentIdentity()
+	if err != nil || identity == nil || !storageFollowedRepoStands(state.Repo(repoId)) {
+		return StorageStoreRef{}, false, false
+	}
+	indexer, designated := state.StoreIndexer()
+	if !designated || indexer.SidecarId == identity.SidecarId || !storageRefHosted(self.currentStoreRef()) {
+		return StorageStoreRef{}, false, false
+	}
+	if _, standing := state.standingSidecar(indexer.SidecarId, max(state.timeMs, self.clock.Now().UnixMilli())); !standing {
+		return StorageStoreRef{}, false, false
+	}
+	if inUse, initialized := self.storageJoinInUse(); !initialized || !storageRefHosted(inUse) {
+		return StorageStoreRef{}, false, false
+	}
+	holderId := indexer.SidecarId
+	store = StorageStoreRef{
+		Mode: StorageModeNetwork, HolderId: &holderId, Name: self.storageHolderConfigName(holderId), GenesisSha256: bytes.Clone(state.genesisChain[:]),
+	}
+	record, err := self.storageStateRecord()
+	if err != nil {
+		return StorageStoreRef{}, false, false
+	}
+	if ended := record.StoreFollowOver; ended != nil {
+		over = storageSameStore(StorageStoreRef(*ended), store) && (len(ended.GenesisSha256) == 0 || bytes.Equal(ended.GenesisSha256, store.GenesisSha256))
+	}
+	return store, over, true
+}
+
+// Has this device follow store's move from here on, as one that went over in the middle of it does. False where that was not
+// kept.
+func (self *Sidecar) beginStoreFollowed(store StorageStoreRef) bool {
+	begun := storageStateStoreRef(store)
+	if err := self.updateStorageStateRecord(func(record *StorageStateRecord) {
+		if record.StoreFollowed == nil {
+			record.StoreFollowed, record.StoreFollowedHeardMs, record.StoreFollowOver = begun.clone(), self.clock.Now().UnixMilli(), nil
+		}
+	}); err != nil {
+		self.log.Warningf("[storage]the store that still moves up was not kept: %s", err)
+		return false
+	}
+	self.storageFollow().beginAgain()
+	if storageStoreLeft != nil {
+		storageStoreLeft(self)
+	}
+	return true
 }
 
 // Closes a request's body as a RoundTripper that sent a copy of it must.
@@ -465,6 +595,11 @@ func storageServicePathAt(path string) int {
 		}
 	}
 	return 0
+}
+
+// What a call on a repo says that the followed store still has to bring up, where its holder does not serve this device.
+func (self *Sidecar) stillMoving(store StorageStoreRef) error {
+	return &EvsHolderOfflineError{HolderId: *store.HolderId, Holder: store.Name, Since: self.clock.Now(), Err: errStorageStillMoving, Moving: true}
 }
 
 // Whether the network's log names the repo, and it is not deleted.
@@ -786,7 +921,7 @@ func (self *Sidecar) followStoreMove(ctx context.Context, least time.Duration, m
 		}
 		if err == nil && self.movedAnswerTime() <= now.Sub(self.storeFollowedHeard(now)) {
 			// a repo that nobody ever placed, or that was left behind, never comes, and a holder whose move ended tells of it
-			// no longer than this.
+			// no longer than this. A call on what the hosted store lacks looks for the holder anew (beginsToFollow)
 			self.leaveStoreFollowed(store, nil, false)
 			return 0, false
 		}
