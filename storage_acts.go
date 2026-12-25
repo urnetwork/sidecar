@@ -32,7 +32,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"slices"
 	"strings"
 	"syscall"
 
@@ -340,9 +339,9 @@ func (self *Sidecar) endsNewerStoreNaming(ctx context.Context, pending *sidecarP
 		}
 		return false, nil
 	}
-	return slices.ContainsFunc(state.Indexers(), func(indexer ConfigIndexer) bool {
-		return indexer.Store && indexer.SidecarId == subjectId && set.GetHeader().GetAt().GetVersion() < indexer.At
-	}), nil
+	// read from its row, for a device that is suspended or parked now holds the store again once that ends
+	row := state.indexers[configIndexerKey{sidecarId: subjectId, scope: set.GetScope()}]
+	return row.GetStore() && set.GetHeader().GetAt().GetVersion() < row.GetAt(), nil
 }
 
 // A store designation the signer refused, as its refusal: the signer's reason without the sentinel's own words.

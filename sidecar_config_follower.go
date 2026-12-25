@@ -1248,6 +1248,7 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 	}
 	projection := &sidecarConfigFollowerProjection{
 		follower: self, source: ref, genesisChain: genesisChain, kept: kept, scratch: store, directory: directory,
+		authlogs: map[string]SidecarStore{directory: store},
 	}
 	clientArgs := &ConfigClientArgs{
 		SupportLog:    self.sidecar.settings.SupportLog,
@@ -1297,10 +1298,11 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 		clientArgs.Joiner = joiner
 	}
 	clientArgs.HeldRepoKey = self.sidecar.GkmReadKey
-	left, err := self.leftLogStore(directory, store, genesisChain)
+	left, leftStores, err := projection.leftLogStores(store)
 	if err != nil {
 		return nil, err
 	}
+	clientArgs.leftStores = leftStores
 	if left != nil {
 		clientArgs.Store = left
 	}
@@ -1642,6 +1644,27 @@ type sidecarConfigFollowerProjection struct {
 	source    StorageStoreRef
 	// the authlog/ directory the client keeps the log in
 	directory string
+	// each authlog/ directory's store as the client was given it, by name, so it knows one it left when the log comes back
+	// there
+	authlogs map[string]SidecarStore
+}
+
+// The authlog/ store of the name, the same one at every call.
+func (self *sidecarConfigFollowerProjection) authlogStore(directory string) (SidecarStore, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if store := self.authlogs[directory]; store != nil {
+		return store, nil
+	}
+	store, err := self.follower.sidecar.LocalStore().Directory(directory, sidecarAuthlogClass)
+	if err != nil {
+		return nil, err
+	}
+	if self.authlogs == nil {
+		self.authlogs = map[string]SidecarStore{}
+	}
+	self.authlogs[directory] = store
+	return store, nil
 }
 
 // The selected holder whose Genesis the projection reader has accepted.
@@ -1706,30 +1729,38 @@ func (self *sidecarConfigFollowerProjection) storeLogClient(ctx context.Context)
 	return client, handle, nil
 }
 
-// The authlog/ this network's log was kept in at the store it left, where store, that of the store in use at
-// directory, keeps nothing of it: the device stopped after its clients took the new store and before the log was kept
-// there (keepLogOf). The client starts from that copy, so it is never held to an older position than its own. Nil
-// where nothing was left.
-func (self *SidecarConfigFollower) leftLogStore(directory string, store SidecarStore, genesisChain [sha256.Size]byte) (SidecarStore, error) {
-	if configClientKeepsLogOf(store, genesisChain) {
-		return nil, nil
-	}
+// The authlog/ this network's log was kept in at the store it left, where store, that of the store in use, keeps nothing
+// of it: the device stopped after its clients took the new store and before the log was kept there (keepLogOf). The
+// client starts from that copy, so it is never held to an older position than its own. Nil where nothing was left. And
+// every other authlog/ that holds a copy of this log or a file of its vetoes still, one that does not open now among them:
+// the device stopped before the new store held the same (ConfigClient.dropLeftStores), and a peer's veto may be nowhere
+// else.
+func (self *sidecarConfigFollowerProjection) leftLogStores(store SidecarStore) (SidecarStore, []SidecarStore, error) {
+	var leftLog SidecarStore
+	others := []SidecarStore{}
+	kept := configClientKeepsLogOf(store, self.genesisChain)
 	for _, name := range []string{
-		sidecarAuthlogDirectoryFor(StorageModeHosted, genesisChain), sidecarAuthlogDirectoryFor(StorageModeNetwork, genesisChain),
-		sidecarAuthlogDirectoryFor(StorageModeIsland, genesisChain), sidecarJoinedAuthlogDirectoryFor(genesisChain),
+		sidecarAuthlogDirectoryFor(StorageModeHosted, self.genesisChain), sidecarAuthlogDirectoryFor(StorageModeNetwork, self.genesisChain),
+		sidecarAuthlogDirectoryFor(StorageModeIsland, self.genesisChain), sidecarJoinedAuthlogDirectoryFor(self.genesisChain),
 	} {
-		if name == directory {
+		if name == self.directory {
 			continue
 		}
-		left, err := self.sidecar.LocalStore().Directory(name, sidecarAuthlogClass)
+		left, err := self.authlogStore(name)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		if configClientKeepsLogOf(left, genesisChain) {
-			return left, nil
+		holdsLog := configClientKeepsLogOf(left, self.genesisChain)
+		switch {
+		case configStoreOfOtherLog(left, self.genesisChain):
+			// an island's own log and the network store's are two
+		case holdsLog && !kept && leftLog == nil:
+			leftLog = left
+		case holdsLog || configStoreMayHoldVetoes(left):
+			others = append(others, left)
 		}
 	}
-	return nil, nil
+	return leftLog, others, nil
 }
 
 // Has the client keep the log where a restart on ref's store reads it, since the same log went on there: with the old
@@ -1754,7 +1785,7 @@ func (self *sidecarConfigFollowerProjection) keepLogOf(ref StorageStoreRef) {
 	if !moves {
 		return
 	}
-	store, err := self.follower.sidecar.LocalStore().Directory(directory, sidecarAuthlogClass)
+	store, err := self.authlogStore(directory)
 	if err != nil {
 		self.follower.log.Warningf("[config]the log is not kept beside the store it moved to: %v", err)
 		return

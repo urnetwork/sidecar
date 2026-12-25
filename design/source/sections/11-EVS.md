@@ -3838,9 +3838,10 @@ older     an import merges a store as old as its export, so a device that went o
           ascending by ref id. The migrate route takes it with those rows from that driver alone and only while the
           repo arrives under the migration, and evs keeps both at reseed-import/<repo>/_, for a reader that asks.
           A device asks once a migration, at its first read of the repo that shows the EvsMoved, or a head below its
-          pin. An ask that is refused, cut, held open or answered with junk explains nothing: the head is judged as
-          with no import, a fork and alarmed, the refusal saying what became of the ask; one ask ends within 30 s, and
-          with half of what its caller has left, and the next is made 10 s later. A statement signed at a pin above
+          pin. An ask that is refused, cut, held open or answered with junk, or by an evs from before imports with
+          no word of one, explains nothing: the head is judged as with no import, a fork and alarmed, the refusal
+          saying what became of the ask; one ask ends within 30 s, and with half of what its caller has left, and
+          the next is made 10 s later. A statement signed at a pin above
           the device's log, and an ask that ends because its caller goes, withhold the read with no alarm for one
           follow's bound, 60 s, and past it explain nothing: the statement from when it was first seen, such asks once
           they stood open for as long in all, however far apart they were. The device judges the signer as an
@@ -3852,11 +3853,13 @@ older     an import merges a store as old as its export, so a device that went o
           chain is another history: nothing falls, and the head is refused as forked. The device keeps the migration
           as settled, also where it lowered nothing or held no pin, and never lowers a pin by it again, so a later
           head below a pin is a rollback as ever. Nobody files one for an active repo, and nothing but an import
-          does. A whole move of the store takes the statement along: its driver files it as it was signed once the
-          repo's copy is verified, and evs keeps it whoever signed it, judged at its own pin of the log that comes
-          along; one the destination refuses stays behind, and the move goes on, while one signed past what the
-          destination holds of the log yet is no refusal and is sent again. What the device had read past the
-          export it
+          does. A whole move of the store takes the statement along, since the EvsMoved it carries still name the
+          import to a device that was away since before it: its driver files it as it was signed once the repo's copy
+          is verified and before the repo is activated, and evs keeps it whoever signed it, judged at its own pin of
+          the log that comes along or now. One the destination refuses as invalid, as an evs from before imports
+          does, stays behind, and the move goes on; one signed past what the destination holds of the log yet is no
+          refusal and is sent again, and any other refusal stops the move there, to be tried again. What the device
+          had read past the export it
           keeps aside before any pin falls, from its cache: each file's newest version, and each change that waited
           for the old store, listed and exported as a left device's changes are (`ur storage left`), merged nowhere
           and never dropped unsaid. A git mount keeps the tip each ref had, as a push of that list, and applies the ref
@@ -3931,7 +3934,8 @@ vouch     a device that starts at a newer base than an EvsMoved's pin takes it o
                     change each 5 s, with the head it pushed kept as its own and none of it counted against its request's
                     bound (§5.8), the loop at each look, and what a removal needs saved each 10 s, since no entry says
                     that another device signed. A hold counts from the end
-                    it is for: once a base passed that, a later end is held anew. It asks again at each tip it plans at,
+                    it is for: once a base passed that, a later end is held anew, one with no position, as a role's, where
+                    this device had not seen it owed before. It asks again at each tip it plans at,
                     so a removal that lands while it plans is seen. The end of a row that counts only with a role has no
                     position in the rows, so for such a one it asks the store once a start, and holds the base where the
                     store is away, unless the newest base passed that end: the state there did not count the row either.
