@@ -287,7 +287,7 @@ func (self *harnessRemoteControlView) read() ([]json.RawMessage, error) {
 // the host's name, which is what its person calls an enclave (I-13).
 func (self *HarnessRemoteControl) notAttached(session Id, why string, err error) {
 	if self.core.log != nil {
-		self.core.log.Infof("[harness]session %s was not attached, %s: %v", session, why, err)
+		self.core.log.Infof("[harness]session %s was not attached, %s: %v", session, why, sshEnclaveLogged(err))
 	}
 }
 
