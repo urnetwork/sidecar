@@ -43,7 +43,8 @@
 //	own      a device that never used that store placed each repo it made in the hosted one. What the hosted store says of
 //	         such a repo stands, and no holder is asked for it: a creation that was cut off is told from a repo that is
 //	         still to move, and goes on. Once that store says that such a repo moved, the network's store was at home since
-//	         and brought it down there, and its holder is asked for this device's own as for any
+//	         and brought it down there, and its holder is asked for this device's own as for any. Its gkm names no move, so
+//	         evs is asked where it refuses such a repo's keys, and before the move is taken for over
 //	answers  the holder's own half: once its clients left the store it keeps that store open for its jobs alone, and for
 //	         Migrate.MovedAnswerTime it listens on evs/store under the mark moved, which no listing takes for a store to
 //	         join. It answers the Owner's devices how the move of that store ended there, and nothing else. Where its clock
@@ -109,8 +110,10 @@ type storageFollow struct {
 	silentSince time.Time
 	// closed and dropped as this device begins or ends to follow a move, made at the first ask; nil while nothing waits
 	changed chan struct{}
-	// whether the hosted evs serves this device a repo, where the move's end is read from the hosted store
+	// whether the hosted evs serves this device a repo, where the move's end is read from the hosted store, and whether it
+	// says that the repo moved away
 	serves func(sidecar *Sidecar, ctx context.Context, repoId Id) (bool, error)
+	moved  func(sidecar *Sidecar, ctx context.Context, repoId Id) (bool, error)
 }
 
 // This Sidecar's, made at first use.
@@ -120,7 +123,9 @@ func (self *Sidecar) storageFollow() *storageFollow {
 	defer tracker.stateLock.Unlock()
 	follow, ok := tracker.follow.(*storageFollow)
 	if !ok {
-		follow = &storageFollow{behind: map[string]bool{}, landed: map[Id]bool{}, serves: (*Sidecar).hostedRepoServed}
+		follow = &storageFollow{
+			behind: map[string]bool{}, landed: map[Id]bool{}, serves: (*Sidecar).hostedRepoServed, moved: (*Sidecar).hostedRepoMoved,
+		}
 		tracker.follow = follow
 	}
 	return follow
@@ -143,7 +148,7 @@ func followedStoreHandle(sidecar *Sidecar, handle *StorageStoreHandle) {
 	for _, endpoint := range []*StorageEndpoint{&handle.evs, &handle.gkm} {
 		endpoint.Transport = &storageFollowTransport{
 			hosted: wrapSidecarApiTransport(endpoint.Transport), sidecar: weak.Make(sidecar), serves: (*Sidecar).hostedRepoServedNow,
-			refusalMaxByteCount: sidecar.settings.Evs.ReplyMaxByteCount,
+			moved: (*Sidecar).hostedRepoMoved, refusalMaxByteCount: sidecar.settings.Evs.ReplyMaxByteCount,
 		}
 	}
 }
@@ -152,8 +157,9 @@ func followedStoreHandle(sidecar *Sidecar, handle *StorageStoreHandle) {
 type storageFollowTransport struct {
 	hosted  http.RoundTripper
 	sidecar weak.Pointer[Sidecar]
-	// whether the hosted evs serves this device a repo, asked once
+	// whether the hosted evs serves this device a repo, and whether it says that the repo moved away, each asked once
 	serves func(sidecar *Sidecar, ctx context.Context, repoId Id) (bool, error)
+	moved  func(sidecar *Sidecar, ctx context.Context, repoId Id) (bool, error)
 	// the largest refusal read to tell what it says
 	refusalMaxByteCount int64
 }
@@ -317,8 +323,31 @@ func storageFollowedAnswered(err error) bool {
 func (self *storageFollowTransport) keysRoundTrip(sidecar *Sidecar, store StorageStoreRef, repoId Id, request *http.Request) (*http.Response, error) {
 	follow := sidecar.storageFollow()
 	key := storageFollowedKeysPath + evsUrlId(repoId)
-	if follow.hasLanded(store, repoId) || sidecar.madeRepoHosted(repoId) {
+	if follow.hasLanded(store, repoId) {
 		return self.hosted.RoundTrip(request)
+	}
+	if sidecar.madeRepoHosted(repoId) {
+		response, err := self.hosted.RoundTrip(request)
+		if err != nil || !storageFollowedKeysRefused(response) {
+			return response, err
+		}
+		moved, err := sidecar.madeRepoMoved(request.Context(), repoId, self.moved)
+		if err == nil && !moved {
+			return response, nil
+		}
+		response.Body.Close()
+		if err != nil {
+			// the refusal may be of a repo that moved, which would read as one of no right
+			if wait := storageFollowedKeysWait(request, err); wait != nil {
+				return wait, nil
+			}
+			return nil, err
+		}
+		again, err := storageFollowedAgain(request)
+		if err != nil {
+			return nil, err
+		}
+		return self.keysRoundTrip(sidecar, store, repoId, again)
 	}
 	served, err := self.serves(sidecar, request.Context(), repoId)
 	switch {
@@ -708,6 +737,11 @@ func (self *storageFollowTransport) beginsToFollow(sidecar *Sidecar, key string,
 		return sidecar.noteNetworkStoreUsed() && sidecar.beginStoreFollowed(store), false, nil
 	}
 	follow := sidecar.storageFollow()
+	if keys && !follow.hasLanded(store, repoId) && sidecar.madeRepoHosted(repoId) {
+		// evs tells an evs call by itself that the repo moved
+		moved, err := sidecar.madeRepoMoved(request.Context(), repoId, self.moved)
+		return err == nil && moved && sidecar.beginStoreFollowed(store), false, err
+	}
 	if over || follow.hasLanded(store, repoId) || sidecar.madeRepoHosted(repoId) {
 		return false, false, nil
 	}
@@ -874,6 +908,13 @@ func (self *Sidecar) madeRepoHosted(repoId Id) bool {
 		}
 	}
 	return first != nil && bytes.Equal(first.GetSidecarId(), identity.SidecarId.Bytes()) && bytes.Equal(first.GetSigner(), first.GetSidecarId())
+}
+
+// Whether a repo that this device made in the hosted store moved away from there since, as moved asks that store, which is
+// kept: from then on the repo is looked for as any other.
+func (self *Sidecar) madeRepoMoved(ctx context.Context, repoId Id, moved func(sidecar *Sidecar, ctx context.Context, repoId Id) (bool, error)) (bool, error) {
+	went, err := moved(self, ctx, repoId)
+	return err == nil && went && self.noteNetworkStoreUsed(), err
 }
 
 // logNamesRepo for a call on the repo. The DELETE of the repo itself goes out once the log took the repo's deletion, for the
@@ -1331,14 +1372,25 @@ func (self *Sidecar) followedStoreLanded(ctx context.Context, store StorageStore
 			left = true
 			continue
 		}
-		if follow.hasLanded(store, repoId) || self.madeRepoHosted(repoId) {
+		if follow.hasLanded(store, repoId) {
 			continue
 		}
+		made := self.madeRepoHosted(repoId)
 		serves, err := follow.serves(self, ctx, repoId)
-		if err != nil {
+		if err != nil && !(made && storageFollowedAnswered(err)) {
 			return false, false, err
 		}
 		if !serves {
+			if made {
+				// a creation that was cut off is waited for by nobody, and what moved down since is to come back
+				moved, err := self.madeRepoMoved(ctx, repoId, follow.moved)
+				if err != nil {
+					return false, false, err
+				}
+				if !moved {
+					continue
+				}
+			}
 			if !follow.goesWithout(store, repoId) {
 				return false, false, nil
 			}
