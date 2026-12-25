@@ -90,6 +90,7 @@ func (self *tlsSignInTestBackend) saveTlsBlock(ctx context.Context, edit func(so
 	return &bridge.AuthPin{Version: uint64(self.saves)}, nil
 }
 
+// Keeps what it is awaited for.
 func (self *tlsSignInTestBackend) awaitLocal(ctx context.Context, until func(local *AclLocalPolicy) bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

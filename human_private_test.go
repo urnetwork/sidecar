@@ -110,6 +110,7 @@ type testSshPrivateHost struct {
 	reader  []byte
 }
 
+// The private half for its own ReaderKey alone.
 func (self *testSshPrivateHost) privateKey(readerSha256 []byte) (hpke.PrivateKey, error) {
 	if !bytes.Equal(readerSha256, self.reader) {
 		return nil, ErrDeviceSealNoEntry

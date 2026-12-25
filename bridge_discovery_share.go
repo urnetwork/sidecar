@@ -14,12 +14,14 @@
 //	          stops publishing the device and withdraws the route (BridgeWithdraw, drain), since another device may take
 //	          the address, and `ur bridge devices` asks its person to share again; a device unseen for
 //	          ShareRouteAbsentTimeout loses its /32 route and keeps its share, which its person shares again
-//	unshare   no longer published, and a /32 route its share filed is withdrawn
+//	unshare   no longer published, and a /32 route its share filed is withdrawn, unless the device is shared under
+//	          another of its names at the same address, whose share holds the same route
 //	owed      a route's withdrawal is written into the sealed settings in the commit that takes the route from its
 //	          share, and struck once it is filed, or found filed: so a kill between the two, or a filing that fails
 //	          while the host is offline, leaves it owed, and the host loop files it at the next start and each
 //	          ShareUpkeepInterval until it is. Sharing the device again first pays what is owed for it or its address.
-//	          A route filed for a share that the settings then do not take is withdrawn before the share answers its error
+//	          A route filed for a share that the settings then do not take is withdrawn before the share answers its
+//	          error, or owed in memory where it cannot be yet, which the next save of the settings writes
 //
 // Each disclosure's words are §17.7.1's. Logs and errors name opaque ids alone, never a device's name or address (I-13).
 
@@ -246,25 +248,45 @@ func (self *BridgeDiscoveryComponent) Share(ctx context.Context, origin *BridgeF
 		return nil
 	})
 	if err != nil {
-		return nil, self.withdrawUnkept(ctx, origin, next.RuleId, err)
+		return nil, self.withdrawUnkept(ctx, origin, next, err)
 	}
 	return bridgeDiscoveryShareResultOf(next, address), nil
 }
 
-// Withdraws the route a share filed whose settings did not save, as err says, and answers what the person hears: no
-// list of this host's names the route, so nothing else would end it. The answer names it where it still stands.
-func (self *BridgeDiscoveryComponent) withdrawUnkept(ctx context.Context, origin *BridgeFileOrigin, routeId string, err error) error {
-	ruleId, parseErr := hex.DecodeString(routeId)
-	if parseErr != nil || len(ruleId) == 0 {
+// Withdraws the route of a share whose settings did not save, as err says, and answers what the person hears: no list of
+// this host's names the route, so nothing else would end it. One that cannot be withdrawn now, most often because this
+// host's view does not show a route just filed, is owed by this process, the next save of the settings writing it down,
+// and the answer names it. A route that a kept share holds, as another name of the same device does, stands. Called
+// with the withdraw turn held.
+func (self *BridgeDiscoveryComponent) withdrawUnkept(ctx context.Context, origin *BridgeFileOrigin, share *bridgeDiscoveryShare, err error) error {
+	unkept := *share
+	kept := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.stateWithLock().holdsRoute(unkept.RuleId)
+	}()
+	if unkept.RuleId == "" || kept {
 		return err
 	}
 	// a caller that left leaves no route behind
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), self.settings.WatchCallTimeout)
 	defer cancel()
-	if _, closeErr := self.args.Filer.Close(ctx, origin, ruleId, false); closeErr != nil && !errors.Is(closeErr, errBridgeFileWithdrawn) {
-		return fmt.Errorf("the device is not shared, but its route still stands: ur bridge close %s ends it: %w", routeId, errors.Join(err, closeErr))
+	withdrawErr := self.withdrawRoute(ctx, origin, &bridgeDiscoveryWithdrawal{
+		RuleId: unkept.RuleId, HostLabel: unkept.HostLabel, Address: unkept.Address, SinceMs: unkept.SeenMs,
+	})
+	if withdrawErr == nil {
+		return err
 	}
-	return err
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		// in memory alone, since the store has just refused the settings
+		next := self.stateWithLock().clone()
+		next.oweWithdrawal(&unkept, share.SeenMs)
+		self.state = next
+		self.pokeWithLock()
+	}()
+	return fmt.Errorf("the device is not shared, but its route still stands: this host keeps trying to end it while it runs, and ur bridge close %s ends it too: %w", share.RuleId, errors.Join(err, withdrawErr))
 }
 
 // A share as its result.

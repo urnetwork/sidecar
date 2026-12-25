@@ -68,10 +68,12 @@ type testProgramRunnerStreams struct {
 	RecordStreamsUnavailable
 }
 
+// No streams.
 func (self *testProgramRunnerStreams) Streams(ctx context.Context, repoId Id) ([]*RecordStreamHead, error) {
 	return []*RecordStreamHead{}, nil
 }
 
+// No versions.
 func (self *testProgramRunnerStreams) ReadStream(ctx context.Context, repoId Id, writerSidecarId Id, afterVersion uint64) ([]*RecordStreamVersion, error) {
 	return []*RecordStreamVersion{}, nil
 }

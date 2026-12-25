@@ -32,6 +32,16 @@ func (self *sshEnclaveRefusedError) Unwrap() []error {
 	return []error{ErrSshCommandRefused, self.cause}
 }
 
+// What this device's log says of err: the proof an enclave failed, without the enclave's name, which is what its person
+// calls it and no log keeps (I-13). Whoever logs it names the enclave, its device or the session by id.
+func sshEnclaveLogged(err error) error {
+	var refused *sshEnclaveRefusedError
+	if errors.As(err, &refused) {
+		return fmt.Errorf("%w: %s", ErrSshCommandRefused, refused.proof)
+	}
+	return err
+}
+
 // Names the enclave where err is a proof it failed, and is err elsewhere.
 func sshEnclaveRefusal(name string, err error) error {
 	refused := &sshEnclaveRefusedError{name: strings.TrimPrefix(name, "enclave:"), cause: err}

@@ -15,8 +15,9 @@
 //	switch   while the person's mcp_mail switch is off, both families' reads and subscriptions are refused before
 //	         anything is read, and an address's lease sends no update (tools_mail_switch.go; QD-1658)
 //
-// The attachment links mail_read names, a fourth segment below a message's, are not served here: the client reads no
-// part's bytes yet, so their URIs match no family and read as not found.
+// The attachment links mail_read names, a fourth segment below a message's, are served by no family here and read as not
+// found: an agent lists attachments and opens none, and asks the person to (DESIGN-COMPUTE §23.4, CO-44), whose app saves
+// one with MailClient.SaveAttachment.
 
 package mcp
 

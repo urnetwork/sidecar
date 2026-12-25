@@ -365,6 +365,15 @@ func (self *EvsRepo) PlaceWholeMigration(ctx context.Context, migrationId Id) er
 	return err
 }
 
+// Gives back the place that PlaceWholeMigration keeps under migrationId, for a repo that the move leaves in its source, a
+// store of mode keptIn: the destination answers for the repo as one that moved there, and frees what was copied.
+func (self *EvsRepo) GiveBackWholeMigration(ctx context.Context, migrationId Id, keptIn protocol.EvsStoreMode) error {
+	if migrationId == (Id{}) {
+		return ErrStorageMigrationState
+	}
+	return storageMigrateMove(ctx, self.client, migrationId, self.repoId, protocol.EvsRepoState_EVS_REPO_MOVED, keptIn)
+}
+
 // Ties the destination arrival to the exact group floor and form inventory read from
 // the verified, frozen source. An ordinary arrival can verify a zero floor for a legacy repo with no witnesses.
 func (self *EvsRepo) BindWholeMigrationSource(ctx context.Context, migrationId Id, snapshot StorageExportSource) error {

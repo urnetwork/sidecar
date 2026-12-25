@@ -8,6 +8,7 @@ package sidecar
 
 import (
 	"context"
+	"math"
 	"slices"
 )
 
@@ -94,4 +95,39 @@ func (self *RecordReader) visitRunBodies(ctx context.Context, logId Id, runId Id
 		visit:        visit,
 	})
 	return err
+}
+
+// How far this reader has read logId's erasure ref, 0 for a log it never read.
+func (self *RecordReader) erasuresRead(logId Id) uint64 {
+	if self == nil {
+		return 0
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if log := self.logs[logId]; log != nil {
+		return log.erasureVersion
+	}
+	return 0
+}
+
+// The runs of which streamSidecarId's stream holds an entry of kinds whose key is gone, each once, in the log's read
+// order.
+func (self *RecordReader) streamErasedRuns(logId Id, streamSidecarId Id, kinds ...RecordKind) []Id {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	log, ok := self.logs[logId]
+	if !ok {
+		return nil
+	}
+	runIds := []Id{}
+	held := map[Id]bool{}
+	for _, entry := range log.ordered {
+		runId, ok := recordEntryRunId(entry)
+		if !ok || held[runId] || !entry.State.KeyGone() || !slices.Contains(kinds, entry.Kind()) || !entry.copiedIn(streamSidecarId, 0, math.MaxUint64) {
+			continue
+		}
+		held[runId] = true
+		runIds = append(runIds, runId)
+	}
+	return runIds
 }
