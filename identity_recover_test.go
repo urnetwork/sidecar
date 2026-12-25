@@ -251,6 +251,9 @@ func (self *recoverTestApi) RoundTrip(request *http.Request) (*http.Response, er
 	if answer == "down" {
 		return respond(http.StatusServiceUnavailable, map[string]any{"error": "The log is unavailable.", "code": "unavailable"}), nil
 	}
+	if answer == "refused" {
+		return respond(http.StatusForbidden, map[string]any{"error": "The statement fails at the tip.", "code": "config_refused"}), nil
+	}
 	signed := &bridge.Signed{}
 	if err := proto.Unmarshal(wire.Signed, signed); err != nil {
 		return nil, err
