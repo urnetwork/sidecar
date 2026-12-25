@@ -16,6 +16,7 @@ const (
 	ComputeRouteInferDispute        = "POST /v1/infer/dispute"
 	ComputeRouteInferAuthorize      = "POST /v1/infer/authorize"
 	ComputeRouteInferSettle         = "POST /v1/infer/settle"
+	ComputeRouteSearchAdmission     = "GET /v1/search/admission"
 	ComputeRouteSearchAuthorize     = "POST /v1/search/authorize"
 	ComputeRouteSearchOutcomes      = "POST /v1/search/outcomes"
 	ComputeRouteBudgetTopup         = "POST /v1/budget/topup"
@@ -60,6 +61,8 @@ func computeRouteDesign() []*ComputeRoute {
 		// a direct call's settlement: the receipt, nonce, hash and settlement tag the device kept (§6.6's step 4), the
 		// route compute-plan-direct-settle-route's answer adds (QD-1241); no admission, since it ends a liability
 		{Method: "POST", Pattern: "/v1/infer/settle", Auth: ComputeRouteAuthSidecar, Owner: computeOwnerInfer, EnclaveCalls: true},
+		// whether the broker takes this device's searches, asked before a query leaves; no log line (§21.5)
+		{Method: "GET", Pattern: "/v1/search/admission", Auth: ComputeRouteAuthSidecar, Owner: computeOwnerSrch, Admission: true, NoLog: true, EnclaveCalls: true},
 		// one search's admission and the sealed relay to and from searchsigner; no log line (§21.5)
 		{Method: "POST", Pattern: "/v1/search/authorize", Auth: ComputeRouteAuthSidecar, Owner: computeOwnerSrch, Admission: true, NoLog: true, EnclaveCalls: true},
 		// a device's unreported search outcome counts (§21.8)

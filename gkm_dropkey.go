@@ -160,6 +160,10 @@ func (self *gkmGroupManager) newestDropGenerationInFlow(ctx context.Context, sta
 		// from the pinned generation itself, so a store that no longer serves it shows
 		since = pins.generation - 1
 		parent, parentPoisoned = pinned.generation, pinned.poisoned
+		// a device that read the repo may have pinned a generation that a merge carried in
+		if _, parentCarried, err = self.carriedByMerge(pins.generation); err != nil {
+			return nil, err
+		}
 	}
 	var newest *GkmGeneration
 	newestCarried := false
@@ -192,22 +196,29 @@ func (self *gkmGroupManager) newestDropGenerationInFlow(ctx context.Context, sta
 			if err != nil {
 				return nil, err
 			}
-			if carried && 0 < pins.generation {
-				// past a pin of this log every signer is one of this log's, whom this state has yet to show
-				return nil, fmt.Errorf("%w: generation %d's signer is not admitted at this device's state", ErrGkmWait, since+1)
+			if carried && 0 < pins.generation && !first {
+				// past a pin of this log every signer is one of this log's, whom this state has yet to show, but for the rest
+				// of what the merge carried in. The pinned generation itself is held to the pin alone, whoever signed it.
+				if _, byMerge, err := self.carriedByMerge(since + 1); err != nil {
+					return nil, err
+				} else if !byMerge {
+					return nil, fmt.Errorf("%w: generation %d's signer is not admitted at this device's state", ErrGkmWait, since+1)
+				}
 			}
 			groupId := Id(generation.Rotate.GetGroupId())
 			since += 1
 			if first && 0 < pins.generation {
 				// the pinned generation, as gkm serves it now
 				first = false
-				if groupId != pins.groupId {
+				// a merge or a re-form leaves the statement under its old group, where a reader's pin names the new one
+				sameGroup := groupId == pins.groupId || groupId == Id(parent.Rotate.GetGroupId())
+				if !sameGroup {
 					// an arrival's first forms name an earlier group until its newest lands
 					if err := self.checkDropKeyPin(ctx, pins); err != nil {
 						return nil, err
 					}
 				}
-				if groupId != pins.groupId || !bytes.Equal(generation.Rotate.GetCommitment(), pins.commitment) {
+				if !sameGroup || !bytes.Equal(generation.Rotate.GetCommitment(), pins.commitment) {
 					local, remote := pins.genHead(), &protocol.GenHead{GroupId: groupId.Bytes(), Generation: since, Commitment: generation.Rotate.GetCommitment()}
 					return nil, client.pinForked(self.repoId, pins, HeadForkGen, local, remote, nil, true, "gkm serves another commitment at this depositor's pin")
 				}

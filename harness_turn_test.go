@@ -143,6 +143,50 @@ func TestHarnessLengthStopFailsToolCalls(t *testing.T) {
 	}
 }
 
+// A provider that says a token limit cut its answer is believed far below the maximum the catalog names: the calls of the
+// cut response run nothing, and a cut final answer is continued rather than taken for the run's end.
+func TestHarnessLengthStopTheProviderNames(t *testing.T) {
+	ran := false
+	tools := map[string]*HarnessToolSpec{"write_it": harnessLoopTool("write_it", "", HarnessToolTierWrite,
+		func(ctx context.Context, args []byte) (*HarnessToolResult, error) {
+			ran = true
+			return &HarnessToolResult{Text: "wrote", Trust: HarnessToolTrusted}, nil
+		})}
+	router := newHarnessScriptedRouter(t, testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh))
+	world := newHarnessTestWorld(t, router, tools, nil)
+	called, cut := harnessToolsCall([3]string{"call_1", "write_it", `{}`}), harnessTextCall("half an")
+	for _, scripted := range []*harnessScriptedCall{called, cut} {
+		for _, event := range scripted.events {
+			if event.Kind == InferEventUsage {
+				event.Usage.outputCut = true
+			}
+		}
+	}
+	router.script(called, cut, harnessTextCall("answer"))
+	agent := world.agent(t, nil)
+	log := harnessCollect(t, agent)
+	agent.Prompt(context.Background(), "write", nil)
+	stops := []string{}
+	failed := 0
+	for _, event := range log.until(t, HarnessEventAgentSettled) {
+		if event.Type != HarnessEventMessageEnd {
+			continue
+		}
+		message := event.Message()
+		switch message.Role() {
+		case HarnessPiRoleAssistant:
+			stops = append(stops, message.StopReason())
+		case HarnessPiRoleToolResult:
+			if message.IsError() && strings.Contains(message.Text(), "output token limit") {
+				failed += 1
+			}
+		}
+	}
+	if ran || failed != 1 || !slices.Equal(stops, []string{HarnessPiStopLength, HarnessPiStopLength, HarnessPiStopStop}) {
+		t.Fatalf("the tool ran %v, %d calls failed, the responses stopped %v", ran, failed, stops)
+	}
+}
+
 // A prompt's calls all read one prompt count, steered or not; a follow-up taken up once no work remains is another
 // prompt, and so is the person's next.
 func TestHarnessRunPromptCount(t *testing.T) {

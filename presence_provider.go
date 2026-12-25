@@ -224,7 +224,21 @@ func (self *Sidecar) registerPresenceKey(
 	if err != nil {
 		return nil, err
 	}
-	handle, err := provider.Register(ctx)
+	// the person is asked at the authenticator, for the new key and again for its proof: each asking has an end of its
+	// own, outside the bound of the request ctx carries (§5.8; QD-518)
+	asking := func() (context.Context, func()) {
+		askCtx, cancel := context.WithTimeout(ctx, self.settings.Ingest.PresencePromptTimeout)
+		resume := pauseRequest(ctx)
+		return askCtx, func() {
+			resume()
+			cancel()
+		}
+	}
+	handle, err := func() (*PresenceKeyHandle, error) {
+		askCtx, answered := asking()
+		defer answered()
+		return provider.Register(askCtx)
+	}()
 	if err != nil {
 		return nil, err
 	}
@@ -270,7 +284,9 @@ func (self *Sidecar) registerPresenceKey(
 		if err != nil {
 			return err
 		}
-		evidence, err := provider.Assert(ctx, bytes.Clone(handle.KeyId), bridge.SignedBytes(PresenceKeyProofPurpose, bridge.SignedType_SIGNED_KEY_REGISTER, prefix))
+		askCtx, answered := asking()
+		defer answered()
+		evidence, err := provider.Assert(askCtx, bytes.Clone(handle.KeyId), bridge.SignedBytes(PresenceKeyProofPurpose, bridge.SignedType_SIGNED_KEY_REGISTER, prefix))
 		if err != nil {
 			return fmt.Errorf("%w: %w", ErrSidecarActPresence, err)
 		}

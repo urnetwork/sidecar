@@ -446,13 +446,33 @@ func (self *Sidecar) signProvenance(agentId Id, purpose string, message []byte, 
 // The signature would be unusable at the carrying statement's selected time.
 var errAgentProvenanceTime = errors.New("the agent certificate does not cover the write time")
 
+// What ends with an agent's registration, called once AgentRevoke left its tombstone. The owning files register theirs
+// during package initialization, each to return promptly.
+var sidecarAgentRevokeListeners = []func(sidecar *Sidecar){}
+
+// Adds a listener for the registrations that AgentRevoke ends.
+func registerSidecarAgentRevokeListener(listener func(sidecar *Sidecar)) {
+	sidecarAgentRevokeListeners = append(sidecarAgentRevokeListeners, listener)
+}
+
 // QD-232's AgentRevoke: deletes the agent's subkey from keychain.ur, leaving a tombstone, so this daemon signs nothing
-// more for agentId and never mints it another subkey. An agent with no subkey yet gets the tombstone all the same.
-// What it signed before stays checkable by its certificate until not_after.
+// more for agentId and never mints it another subkey, and has its card retire (§20.5). An agent with no subkey yet gets
+// the tombstone all the same. What it signed before stays checkable by its certificate until not_after.
 func (self *Sidecar) AgentRevoke(agentId Id) error {
 	if agentId == (Id{}) {
 		return ErrAgentSubkeyArgs
 	}
+	if err := self.putAgentTombstone(agentId); err != nil {
+		return err
+	}
+	for _, listener := range sidecarAgentRevokeListeners {
+		listener(self)
+	}
+	return nil
+}
+
+// AgentRevoke's tombstone, in place of the agent's subkey.
+func (self *Sidecar) putAgentTombstone(agentId Id) error {
 	self.agentSubkeyLock.Lock()
 	defer self.agentSubkeyLock.Unlock()
 	secrets, _, err := self.agentSubkeySecrets()

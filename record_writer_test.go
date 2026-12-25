@@ -246,6 +246,7 @@ func (self *testRecordStreamsTap) Deposit(ctx context.Context, repoId sidecar.Id
 	return commit, err
 }
 
+// Sets what runs with each listing of a repo's streams.
 func (self *testRecordStreamsTap) setListing(listing func(repoId sidecar.Id)) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

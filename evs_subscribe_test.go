@@ -1197,20 +1197,20 @@ func TestEvsSubscriberTakesNoHoldersLeaseForTheHostedStoresOverARestart(t *testi
 }
 
 // The store in use answers a lease that the repo moved, and by that answer the client goes over: its refusal is no word of
-// the store in use now, which leases it in the next round, whichever of the two a device holds.
+// the store in use now, which leases it in the next round, whichever of the two a device holds, or both.
 func TestEvsSubscriptionOutlivesTheMovedAnswerThatSwitchesItsStore(t *testing.T) {
-	for _, fromHeld := range []bool{false, true} {
+	for _, c := range []struct{ fromHeld, toHeld bool }{{toHeld: true}, {fromHeld: true}, {fromHeld: true, toHeld: true}} {
 		world := newEvsTestWorld(t)
 		left, inUse := newEvsTestLeases(world), newEvsTestLeases(world)
 		test := newEvsSubscribeTest(t, world, left, newEvsTestStore(t))
-		endpoint := evsTestStoreEndpoint(test, left, fromHeld)
+		endpoint := evsTestStoreEndpoint(test, left, c.fromHeld)
 		reads := endpoint.Transport
 		endpoint.Transport = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
 			if request.URL.Path != "/evs/v1/subscriptions" {
 				return reads.RoundTrip(request)
 			}
 			// the store's observer moves the clients before the call has its answer (activeStoreHandle)
-			if err := test.client.SetStoreEndpoint(evsTestStoreEndpoint(test, inUse, !fromHeld)); err != nil {
+			if err := test.client.SetStoreEndpoint(evsTestStoreEndpoint(test, inUse, c.toHeld)); err != nil {
 				t.Error(err)
 			}
 			moved, recorder := protocol.EvsRefusalCode_EVS_REFUSAL_MOVED, httptest.NewRecorder()
@@ -1223,12 +1223,12 @@ func TestEvsSubscriptionOutlivesTheMovedAnswerThatSwitchesItsStore(t *testing.T)
 		world.push(&evsTestChange{path: "docs/a", content: []byte("a")})
 		ctx := context.Background()
 		if _, err := test.client.Repo(world.repoId).Subscribe(ctx, &EvsSubscribeArgs{RefName: EvsMainRefName, Paths: []string{"docs"}}); err != nil {
-			t.Fatalf("a subscription as its store moved, the one left held %t: %v", fromHeld, err)
+			t.Fatalf("a subscription as its store moved, %+v: %v", c, err)
 		}
 		test.client.subscriber.random = func(limit time.Duration) time.Duration { return limit / 2 }
 		test.client.subscriber.runDue(ctx)
 		if len(inUse.fields()) == 0 || len(left.fields()) != 0 {
-			t.Fatalf("leases %q at the store in use and %q at the one left, held %t", inUse.fields(), left.fields(), fromHeld)
+			t.Fatalf("leases %q at the store in use and %q at the one left, %+v", inUse.fields(), left.fields(), c)
 		}
 	}
 }
@@ -1240,6 +1240,7 @@ type evsTestListedStore struct {
 	listed func()
 }
 
+// Lists, and then has the other thing happen where the prefix is the test's.
 func (self *evsTestListedStore) List(prefix string) ([]SidecarStoreEntry, error) {
 	entries, err := self.SidecarStore.List(prefix)
 	if prefix == self.prefix {

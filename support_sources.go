@@ -18,6 +18,8 @@
 //	                         with none, each device keeps its own
 //	SupportAutoSource        the person's grants of automatic reports beside it, and the key their senders are named
 //	                         under (support_auto.go); with none, no automatic report goes
+//	SupportIndexerSource     the network's own grant for its indexer enclave, which is no one member's and reads no
+//	                         vault (support_sources_indexer.go); with none, this device neither shows nor gives it
 //
 // Each is set on a SupportClient with SetSources, by its host or a test. Safe for concurrent use as their implementations
 // are.
@@ -206,6 +208,8 @@ type SupportSources struct {
 	Person SupportPersonSource
 	// The person's grants of automatic reports (support_auto.go); nil holds none and takes none
 	Auto SupportAutoSource
+	// The network's grant for its indexer enclave's; nil on a device that is not the enclave and gives none
+	Indexer SupportIndexerSource
 }
 
 // The host named by the verified policy, empty while the policy names none.

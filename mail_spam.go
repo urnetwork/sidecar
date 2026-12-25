@@ -241,7 +241,7 @@ func (self *MailSpamScorer) read(ctx context.Context) (*MailSpamModel, uint64, e
 	if errors.Is(err, ErrEvsPathAbsent) {
 		return NewMailSpamModel(format), 0, nil
 	}
-	if errors.Is(err, ErrMailStoreTooLarge) {
+	if mailStoreUnopened(err) {
 		return nil, version, ErrMailSpamModelInvalid
 	}
 	if err != nil {
@@ -255,7 +255,7 @@ func (self *MailSpamScorer) read(ctx context.Context) (*MailSpamModel, uint64, e
 }
 
 // One message's verdict by the mailbox's model, read once and kept until Refresh or a teach. A model that does not
-// parse scores as an untrained one, so a broken s/model costs only the filter's part.
+// open or parse scores as an untrained one, so a broken s/model costs only the filter's part.
 func (self *MailSpamScorer) Score(ctx context.Context, parsed *MailParsed, deposit *protocol.MailDeposit) (*MailSpamVerdict, error) {
 	self.stateLock.Lock()
 	model, loaded := self.model, self.loaded

@@ -349,7 +349,7 @@ type configKeptEntry struct {
 	// whether this reader holds the entry's verdict: it judged it, or took it from a base's tail_verdicts. A new
 	// device holds none for the entries its first base folded (DESIGN-DETAILS 5.2.4's V)
 	verdictHeld bool
-	// a statement that took effect, as a base re-applies it
+	// a statement that took effect, judged here or taken with a base's verdict; nil for what the first base folded
 	statement *configStatement
 	// a tick that took effect, and the proposals it activated
 	tick        *bridge.ApiTick

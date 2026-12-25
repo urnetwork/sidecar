@@ -480,6 +480,11 @@ func (self *storageComponent) retryOpen(err error) {
 		self.stopRetry = self.sidecar.clock.AfterFunc(interval, self.reconcile)
 		if self.removeNotOpen == nil {
 			self.removeNotOpen = self.sidecar.RegisterStorageStatusSource("not_open", func(state *SidecarStorageState) {
+				if state.HolderId != nil && !state.HolderThis {
+					// the store this device gave to the holder, and opens for the rest of what it held: it says nothing of
+					// the holder's, which is the network's
+					return
+				}
 				self.stateLock.Lock()
 				defer self.stateLock.Unlock()
 				state.NotOpen = self.notOpen
@@ -666,7 +671,8 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 		NetworkStore: func(state *ConfigState) bool {
 			return network
 		},
-		Log: self.sidecar.log,
+		Log:        self.sidecar.log,
+		SupportLog: self.openSupportLog(),
 	})
 	if err != nil {
 		return err
@@ -749,6 +755,31 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 	// is a list interval away
 	self.sidecar.storageJoin().signal(false)
 	return nil
+}
+
+// The process's support log for the store about to open, nil for none. A store that doesn't open is told there once and
+// not at each later try (retryOpen), which would leave the log's room to little else within hours.
+func (self *storageComponent) openSupportLog() SupportLogWriter {
+	if self.sidecar.settings == nil || self.sidecar.settings.SupportLog == nil {
+		return nil
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.notOpen == "" {
+		return self.sidecar.settings.SupportLog
+	}
+	return &storageRetrySupportLog{SupportLogWriter: self.sidecar.settings.SupportLog}
+}
+
+// The support log of a store that is tried again: all it tells but that it did not open.
+type storageRetrySupportLog struct {
+	SupportLogWriter
+}
+
+func (self *storageRetrySupportLog) Event(code SupportLogCode, fields ...SupportLogField) {
+	if code != SupportLogCodeStorageOpenFailed {
+		self.SupportLogWriter.Event(code, fields...)
+	}
 }
 
 // Drains, fsyncs and closes the store held, releasing its hold. Nothing held is nothing to do.

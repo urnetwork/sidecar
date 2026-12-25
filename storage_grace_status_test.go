@@ -8,7 +8,9 @@ package sidecar
 // past several leads raises the newest alone; a device that is no Owner's raises none. Synthetic values only.
 
 import (
+	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -159,6 +161,54 @@ func TestStorageGraceStatusWarnsPastNoticesItCannotRead(t *testing.T) {
 			}
 			status.Close()
 		}
+	}
+}
+
+// A store whose disk has no room while full: no new file is made, and those there read.
+type testFullDiskBackend struct {
+	SidecarStoreBackend
+	full atomic.Bool
+}
+
+func (self *testFullDiskBackend) CreateTemp() (SidecarStoreBackendFile, error) {
+	if self.full.Load() {
+		return nil, errors.New("no space left on device")
+	}
+	return self.SidecarStoreBackend.CreateTemp()
+}
+
+// On a disk with no room the warning is raised all the same, once by a running device, since the copies it warns of are
+// deleted at the grace's end whether or not it was kept. Once there is room it is kept, and a restart raises none.
+func TestStorageGraceStatusWarnsThoughItCannotKeepTheNotice(t *testing.T) {
+	end := time.Date(2027, 4, 1, 0, 0, 0, 0, time.UTC)
+	clock := &testStorageClock{now: end.Add(-6 * testGraceDay)}
+	backend := &testFullDiskBackend{SidecarStoreBackend: NewSidecarMemoryBackend()}
+	instance := newInstanceOn(t, backend, newFakeKeyStore())
+	if err := instance.Unlock(nil); err != nil {
+		t.Fatal(err)
+	}
+	enrollTestNetwork(t, instance, testNetworkId)
+	sidecarId := NewId()
+	isOwner := func() bool { return true }
+	sidecar := newTestGraceSidecar(t, instance, sidecarId, clock, "lapse", end)
+	events := recordStorageEvents(sidecar)
+	backend.full.Store(true)
+	status := NewStorageGraceStatus(sidecar, isOwner)
+	status.Check()
+	if got := len(graceEvents(events)); got != 1 {
+		t.Fatalf("%d warnings on a full disk, want 1", got)
+	}
+	backend.full.Store(false)
+	status.Check()
+	status.Close()
+	if got := len(graceEvents(events)); got != 1 {
+		t.Errorf("%d warnings once there is room, want 1", got)
+	}
+	restarted := newTestGraceSidecar(t, instance, sidecarId, clock, "lapse", end)
+	restartedEvents := recordStorageEvents(restarted)
+	NewStorageGraceStatus(restarted, isOwner).Close()
+	if got := len(graceEvents(restartedEvents)); got != 0 {
+		t.Errorf("%d warnings after a restart, want 0", got)
 	}
 }
 

@@ -52,8 +52,25 @@ func (self *harnessWatchSender) leave() {
 	}
 }
 
+// The agent's seq before the oldest request that still waits for the person and may cross to another of their devices,
+// and whether one does.
+func (self *HarnessUiBroker) relayedSince(agentId Id) (uint64, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	since, waits := uint64(0), false
+	for _, pending := range self.idPendings {
+		if pending.agentId == agentId && harnessRelayedDialog(pending.request) != nil && (!waits || pending.beforeSeq < since) {
+			since, waits = pending.beforeSeq, true
+		}
+	}
+	return since, waits
+}
+
 // Pin the starting cursor before acknowledgement, so the first event
 // after the caller sees success cannot disappear between read and tail.
+// Without a cursor of the caller's it is the newest event, or the one before
+// the oldest dialog that still waits: nothing else would show the person who
+// attaches now what the agent waits for.
 func (self *harnessWatchSender) subscribe(ctx context.Context, cmd *HarnessRpcCommand) error {
 	refuse := func() error {
 		return self.codec.WriteResponse(NewHarnessRpcFailure(cmd.Id, cmd.Type, harnessRpcManageRefusal))
@@ -95,6 +112,11 @@ func (self *harnessWatchSender) subscribe(ctx context.Context, cmd *HarnessRpcCo
 				return refuse()
 			}
 			seq = after
+		} else if opts.Level != "status" && sshJoinedRun(self.codec.link) == (Id{}) && self.harness.ui != nil {
+			before, waits := self.harness.ui.relayedSince(row.Id)
+			if waits && before < seq && !view.read(row.Id, before, 1, self.codec.settings.RpcLineByteCount).gap {
+				seq = before
+			}
 		}
 		next[row.Id] = seq
 	}

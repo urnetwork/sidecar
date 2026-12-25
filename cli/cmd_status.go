@@ -63,7 +63,7 @@ func runUrStatus(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	// §18.9's probes run whether or not a daemon answered, since a host out of reach is often why none did
 	list, err := cli.hostList()
 	if err != nil {
-		fmt.Fprintf(cli.stdout, "hosts:      not probed: %s\n", err)
+		cli.printf("hosts:      not probed: %s\n", err)
 	} else {
 		report := cli.reportHosts(ctx, list)
 		printUrHostReport(cli, report)
@@ -73,14 +73,14 @@ func runUrStatus(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	}
 	// a daemon of another release is no error of status's own, and doctor restarts it (§38.17)
 	if unanswered || err != nil || cli.statusNeedsDoctor {
-		fmt.Fprintln(cli.stdout, "ur doctor checks this computer's setup and fixes what it can")
+		cli.printf("ur doctor checks this computer's setup and fixes what it can\n")
 	}
 	return callErr
 }
 
 // The reply, as a person reads it.
 func printUrStatus(cli *urCli, reply *urStatusReply) {
-	out := cli.stdout
+	out := cli.printed()
 	fmt.Fprintf(out, "instance:   %s\n", reply.Instance)
 	if reply.Version != "" {
 		fmt.Fprintf(out, "version:    %s\n", urUpdateReleaseName(reply.Version))
@@ -154,7 +154,7 @@ func printUrNetworkIndexShare(cli *urCli, network *urNetworkStatus) {
 	if 0 < share.UnreadRepoCount {
 		line += fmt.Sprintf(", %d of them unread", share.UnreadRepoCount)
 	}
-	fmt.Fprintf(cli.stdout, "%s, read %s\n", line, share.ReadAt.UTC().Format(time.RFC3339))
+	cli.printf("%s, read %s\n", line, share.ReadAt.UTC().Format(time.RFC3339))
 }
 
 // Core's raised secure floor past this release (§6.4), under the network line: what the person does about it, and
@@ -200,7 +200,7 @@ func printUrNetworkHeadCheck(cli *urCli, network *urNetworkStatus) {
 // reason here: nothing while they go.
 func printUrNetworkRecordHolds(cli *urCli, network *urNetworkStatus) {
 	for _, hold := range network.RecordHolds {
-		fmt.Fprintf(cli.stdout, "  record:   %s\n", hold.String())
+		cli.printf("  record:   %s\n", hold.String())
 	}
 }
 
@@ -209,35 +209,35 @@ func printUrNetworkRecordHolds(cli *urCli, network *urNetworkStatus) {
 func printUrNetworkConfig(cli *urCli, network *urNetworkStatus) {
 	switch {
 	case network.Config == "":
-		fmt.Fprintf(cli.stdout, "  config:   not followed, so nothing on the network is admitted\n")
+		cli.printf("  config:   not followed, so nothing on the network is admitted\n")
 	case network.ConfigHeldAt != 0:
-		fmt.Fprintf(cli.stdout, "  config:   held at position %d: the network turned on %s, which this ur does not know, so it signs and approves nothing here; run ur update\n",
+		cli.printf("  config:   held at position %d: the network turned on %s, which this ur does not know, so it signs and approves nothing here; run ur update\n",
 			network.ConfigHeldAt, network.ConfigLacks)
 	case network.RecoveryRefusedAt != 0:
 		recovered := "what it changed is undone"
 		if network.RecoveredSidecarId != nil {
 			recovered = fmt.Sprintf("device %s is revoked as compromised; ur approve lists it", *network.RecoveredSidecarId)
 		}
-		fmt.Fprintf(cli.stdout, "  config:   stopped before position %d: a recovery you vetoed, or another admin did, took effect there, and this device follows the network no further until %s\n",
+		cli.printf("  config:   stopped before position %d: a recovery you vetoed, or another admin did, took effect there, and this device follows the network no further until %s\n",
 			network.RecoveryRefusedAt, recovered)
 	case network.Config == string(sidecar.SidecarConfigFollowerStanding):
-		fmt.Fprintf(cli.stdout, "  config:   followed, at position %d\n", network.ConfigPin)
+		cli.printf("  config:   followed, at position %d\n", network.ConfigPin)
 	case network.ConfigReason != "":
-		fmt.Fprintf(cli.stdout, "  config:   %s: %s\n", network.Config, network.ConfigReason)
+		cli.printf("  config:   %s: %s\n", network.Config, network.ConfigReason)
 	default:
-		fmt.Fprintf(cli.stdout, "  config:   %s\n", network.Config)
+		cli.printf("  config:   %s\n", network.Config)
 	}
 	if network.ApproveSafetyNumber != "" {
-		fmt.Fprintf(cli.stdout, "  approval: %s\n", urApproveOwnDeviceNotice(network.ApproveSafetyNumber))
+		cli.printf("  approval: %s\n", urApproveOwnDeviceNotice(network.ApproveSafetyNumber))
 	}
 	if network.SocketKeyOverdueSinceMs != 0 {
-		fmt.Fprintf(cli.stdout, "  key:      %s\n", sidecar.SocketKeyOverdueNotice(time.UnixMilli(network.SocketKeyOverdueSinceMs)))
+		cli.printf("  key:      %s\n", sidecar.SocketKeyOverdueNotice(time.UnixMilli(network.SocketKeyOverdueSinceMs)))
 	}
 }
 
 // --stats' counters.
 func printUrStats(cli *urCli, stats *sidecar.SidecarStats) {
-	out := cli.stdout
+	out := cli.printed()
 	fmt.Fprintf(out, "generations started: %d\n", stats.GenerationCount)
 	fmt.Fprintf(out, "core hints:          %d\n", stats.CoreHintCount)
 	for _, component := range stats.Components {
@@ -337,6 +337,6 @@ func printUrStatusPrefix(ctx context.Context, cli *urCli) {
 		return
 	}
 	for _, line := range reply.Lines {
-		fmt.Fprintf(cli.stdout, "%s\n", line)
+		cli.printf("%s\n", line)
 	}
 }

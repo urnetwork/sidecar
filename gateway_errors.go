@@ -9,7 +9,9 @@
 //	           Anthropic's {"type": "error", "error": {"type", "message"}}, the code leading its message, since that
 //	           shape has no code member
 //	router     the router's codes (§6.4) map to each API's words: insufficient_quota a 429 insufficient_quota (Codex
-//	           does not retry it) and Messages' 402 billing_error; context_length Responses' and Chat Completions'
+//	           does not retry it) and Messages' 402 billing_error, but for its reason held, a 429 rate_limit_exceeded
+//	           (Messages' rate_limit_error) with Retry-After, which each harness waits out and sends again (§6.6);
+//	           context_length Responses' and Chat Completions'
 //	           context_length_exceeded and Messages' "prompt is too long" (gatewayMessagesOverflow); tee_unverified a
 //	           503 naming the model; disclosure_required a 403 naming the disclosure, its summary line and the fix
 //	           (Messages' permission_error); model_refused and service_model 403s; capacity a 503 with Retry-After where
@@ -52,6 +54,9 @@ const (
 	GatewayErrorCodeInsufficientQuota = "insufficient_quota"
 	GatewayErrorCodeContextLength     = "context_length_exceeded"
 	gatewayErrorCodeNotRetried        = "invalid_prompt"
+	// Open holds in the way of a call the balance covers: the one code Codex waits out by its message's "try again in".
+	GatewayErrorCodeRateLimitExceeded = "rate_limit_exceeded"
+	gatewayErrorTypeRateLimit         = "rate_limit_error"
 
 	// The gateway's own refusals, beside the router's codes (InferErrorCode).
 	GatewayErrorCodeUnsupportedParameter = "unsupported_parameter"
@@ -168,6 +173,9 @@ func gatewayErrorOfInfer(ctx context.Context, inferError *InferError, network an
 	}
 	switch inferError.Code {
 	case InferErrorInsufficientQuota:
+		if inferError.Reason == InferQuotaReasonHeld {
+			return gatewayHeldError(message, inferError.RetryAtMs, now)
+		}
 		quota := &gatewayError{
 			Status:         http.StatusTooManyRequests,
 			Type:           gatewayErrorTypeInsufficientQuota,
@@ -208,7 +216,7 @@ func gatewayErrorOfInfer(ctx context.Context, inferError *InferError, network an
 			Message:      gatewayDisclosureMessage(ctx, inferError, network),
 		}
 	case InferErrorPlanLimit:
-		return &gatewayError{Status: http.StatusTooManyRequests, Type: "rate_limit_error", MessagesType: "rate_limit_error",
+		return &gatewayError{Status: http.StatusTooManyRequests, Type: gatewayErrorTypeRateLimit, MessagesType: gatewayErrorTypeRateLimit,
 			Code: string(InferErrorPlanLimit), Message: message, RetryAfter: time.UnixMilli(inferError.RetryAtMs).Sub(now)}
 	case InferErrorModelRefused, InferErrorServiceModel, InferErrorPlanNotAllowed:
 		return &gatewayError{
@@ -247,6 +255,24 @@ func gatewayErrorOfInfer(ctx context.Context, inferError *InferError, network an
 		Code:         string(InferErrorEngineFailed),
 		MessagesType: gatewayErrorTypeApi,
 		Message:      message,
+	}
+}
+
+// A 429 for a call the balance covers while open holds stand in its way (§6.6, §9.7), which a harness sends again on
+// its own: Claude Code by Retry-After, Codex by the wait its message names. The wait ends at the broker's time, a
+// second, the header's least, where that is past or it gave none.
+func gatewayHeldError(message string, retryAtMs int64, now time.Time) *gatewayError {
+	seconds := int64(1)
+	if wait := time.UnixMilli(retryAtMs).Sub(now); 0 < retryAtMs && time.Second < wait {
+		seconds = int64((wait + time.Second - 1) / time.Second)
+	}
+	return &gatewayError{
+		Status:       http.StatusTooManyRequests,
+		Type:         gatewayErrorTypeRateLimit,
+		Code:         GatewayErrorCodeRateLimitExceeded,
+		MessagesType: gatewayErrorTypeRateLimit,
+		Message:      fmt.Sprintf("%s. Please try again in %ds.", message, seconds),
+		RetryAfter:   time.Duration(seconds) * time.Second,
 	}
 }
 

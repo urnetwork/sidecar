@@ -237,10 +237,11 @@ func AclStatementNeedsTeamTier(signed []byte) bool {
 	return kind == protocol.RepoKind_REPO_KIND_DIRECTORY || kind == protocol.RepoKind_REPO_KIND_TEAM_RECORD
 }
 
-// Whether a team record other than repoId is live: neither deleted nor shredded.
-func (self *AclState) teamRecordStands(repoId Id) bool {
+// Whether a repo of kind, one of a Team's own two (EvsRepoKindTeams), other than repoId is live: neither deleted nor
+// shredded.
+func (self *AclState) teamRepoStands(kind protocol.RepoKind, repoId Id) bool {
 	for id, repo := range self.repos {
-		if repo.kind == protocol.RepoKind_REPO_KIND_TEAM_RECORD && !repo.deleted && id != repoId {
+		if repo.kind == kind && !repo.deleted && id != repoId {
 			return true
 		}
 	}
@@ -351,7 +352,7 @@ func (self *AclState) checkRepoCreate(statement *AclStatement, create *protocol.
 			return nil, fmt.Errorf("%w: only a config writer creates a %s repo", ErrConfigAuthority, kind)
 		}
 		// one live in a network (owner decision 303); a deleted one leaves room for the next
-		if self.teamRecordStands(repoId) {
+		if self.teamRepoStands(kind, repoId) {
 			return nil, fmt.Errorf("%w: a second live team record in one network", ErrConfigRule)
 		}
 	case protocol.RepoKind_REPO_KIND_MAILCFG:
@@ -392,10 +393,10 @@ func (self *AclState) checkRepoCreate(statement *AclStatement, create *protocol.
 		if !signer.configWriter {
 			return nil, fmt.Errorf("%w: only a config writer creates the directory", ErrConfigAuthority)
 		}
-		for _, repo := range self.repos {
-			if repo.kind == protocol.RepoKind_REPO_KIND_DIRECTORY {
-				return nil, fmt.Errorf("%w: a second directory in one network", ErrConfigRule)
-			}
+		// one live in a network (§8.8); a deleted one leaves room for the next, so a directory whose first key died with
+		// the device that made it does not leave the Team without one for good
+		if self.teamRepoStands(kind, repoId) {
+			return nil, fmt.Errorf("%w: a second live directory in one network", ErrConfigRule)
 		}
 	case protocol.RepoKind_REPO_KIND_LISTENERS:
 		if !signer.configWriter || signer.class != AclSubjectClassMemberDevice {
@@ -623,8 +624,8 @@ func (self *AclState) checkRepoRestore(statement *AclStatement, restore *protoco
 	if !self.repoAdminSigner(repo, signer, statement.N) {
 		return nil, fmt.Errorf("%w: only a repo admin restores a repo", ErrConfigAuthority)
 	}
-	if repo.kind == protocol.RepoKind_REPO_KIND_TEAM_RECORD && self.teamRecordStands(Id(restore.GetRepoId())) {
-		return nil, fmt.Errorf("%w: a RepoRestore of a team record while another is live", ErrConfigRule)
+	if EvsRepoKindTeams(repo.kind) && self.teamRepoStands(repo.kind, Id(restore.GetRepoId())) {
+		return nil, fmt.Errorf("%w: a RepoRestore of a %s repo while another is live", ErrConfigRule, repo.kind)
 	}
 	if AclRepoIsTeamInbox(repo.row) && aclTeamInboxStands(self.rows.GetRepos()) {
 		// one made since the deletion stands: two would leave rows no reader builds, and no later statement or base would

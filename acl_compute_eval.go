@@ -7,7 +7,9 @@
 //	                that matches the model's canonical name; a glob is never read as a label, so a grant never
 //	                passes the network's floor or the person's tee_only, which ComputeModelGate holds apart, and a
 //	                local model needs no grant (CO-9), so the router never asks for one
-//	create, admin   a compute_resource target of compute:enclave; admin stops or deletes another subject's enclave
+//	create, admin   a compute_resource target of compute:enclave; admin stops or deletes another subject's enclave. A
+//	                rule that names shapes creates those alone, so a create that names none finds no such rule; its
+//	                shapes hold no admin back, since a rule's shapes are what may be made
 //	buy             compute:buy's, beside the Owner's and Billing admin's roles, which api checks (§9.10)
 //	query           compute:search's
 //	ssh             a subject target naming the destination, the enclave's incarnation, as dial's do; its users and
@@ -38,6 +40,8 @@ type AclComputeTarget struct {
 	Model string
 	// create, admin, buy and query's.
 	Resource protocol.AclComputeResource
+	// create's: the enclave's shape.
+	Shape string
 	// ssh's: the enclave's incarnation, or another subject; zero for the other actions.
 	Subject AclSubject
 }
@@ -49,6 +53,32 @@ type aclComputeRuleTargets struct {
 	resources  []protocol.AclComputeResource
 	// listener: targets' atoms, which LSTN's hook evaluates
 	listenerAtoms []int32
+	// the shapes a compute:enclave rule creates, nil for every shape
+	enclaveShapes []string
+}
+
+// Keeps a rule's shapes beside its compute targets, once those are sorted: refused on a rule that names no
+// compute:enclave, which no compile writes, and refused where one is no shape's name.
+func (self *AclState) classifyEnclaveShapes(rule *aclRule, field string) error {
+	shapes := rule.row.GetEnclaveShapes()
+	if len(shapes) == 0 {
+		return nil
+	}
+	targets := self.computeTargets[rule.index]
+	if targets == nil || !slices.Contains(targets.resources, protocol.AclComputeResource_ACL_COMPUTE_RESOURCE_ENCLAVE) {
+		return aclRowsRefusal("%s.enclave_shapes on a rule of no compute:enclave", field)
+	}
+	settings := DefaultAclComputeBlockSettings()
+	if settings.ShapeMaxCount < len(shapes) {
+		return aclRowsRefusal("%s names %d enclave shapes, over %d", field, len(shapes), settings.ShapeMaxCount)
+	}
+	for i, shape := range shapes {
+		if settings.ShapeMaxByteCount < len(shape) || !aclComputeSlug(shape) {
+			return aclRowsRefusal("%s.enclave_shapes[%d] is no shape's name", field, i)
+		}
+	}
+	targets.enclaveShapes = shapes
+	return nil
 }
 
 // Sorts one of §16.2's targets into the rule's compute targets; false for a target of another kind.
@@ -238,6 +268,10 @@ func (self *AclState) computeRuleTakes(rule *aclRule, source *aclResolved, desti
 		return target.Model != "" && slices.ContainsFunc(targets.modelGlobs, func(glob string) bool {
 			return AclComputeModelGlobMatch(glob, target.Model)
 		})
+	case protocol.AclAction_ACL_ACTION_CREATE:
+		if targets.enclaveShapes != nil && !slices.Contains(targets.enclaveShapes, target.Shape) {
+			return false
+		}
 	}
 	return slices.Contains(targets.resources, target.Resource) &&
 		slices.Contains(aclComputeResourceActions[target.Resource], action)

@@ -725,9 +725,13 @@ func newComputeSearchFixture(t testing.TB, options *computeSearchFixtureOptions)
 		self.catalog = &fakeComputeCatalogStore{}
 	}
 	fixtureOptions := &computeFixtureOptions{
-		settings:     settings,
-		log:          options.log,
-		handlers:     map[string]ComputeHandler{ComputeRouteSearchAuthorize: computeSearchAuthorizeHandler, ComputeRouteSearchOutcomes: computeSearchOutcomesHandler},
+		settings: settings,
+		log:      options.log,
+		handlers: map[string]ComputeHandler{
+			ComputeRouteSearchAdmission: computeSearchAdmissionHandler,
+			ComputeRouteSearchAuthorize: computeSearchAuthorizeHandler,
+			ComputeRouteSearchOutcomes:  computeSearchOutcomesHandler,
+		},
 		catalogStore: self.catalog,
 		editDeps: func(deps *ComputeEngineDeps) {
 			deps.Policy = func() *sidecar.ComputePolicy {
@@ -889,6 +893,12 @@ func (self *computeSearchFixture) authorizeAs(token string, request *protocol.Co
 func (self *computeSearchFixture) authorize(request *protocol.ComputeSearchAuthorizeRequest) (*httptest.ResponseRecorder, *protocol.ComputeSearchAuthorizeResponse) {
 	self.t.Helper()
 	return self.authorizeAs("", request)
+}
+
+// Asks whether the broker takes the fixture's sidecar's searches.
+func (self *computeSearchFixture) checkAdmission() *httptest.ResponseRecorder {
+	self.t.Helper()
+	return self.serve(http.MethodGet, "/v1/search/admission", self.token(), "", nil)
 }
 
 // Fails unless recorder refused with code and reason.

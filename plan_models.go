@@ -157,8 +157,8 @@ func (self *planPath) join(ctx context.Context, base *InferCatalog, provider str
 	return base
 }
 
-// Whether login's list is old enough to ask the company again, a refresh that has just failed aside.
-func (self *planPath) listDue(planId string, login *PlanLogin) bool {
+// Whether the list of repoId's login is old enough to ask the company again, a refresh that has just failed aside.
+func (self *planPath) listDue(repoId Id, login *PlanLogin) bool {
 	now := self.clock.Now()
 	if !self.settings.SignInOn || self.settings.ModelListInterval <= 0 ||
 		login.ModelsAtMs > 0 && now.Before(time.UnixMilli(login.ModelsAtMs).Add(self.settings.ModelListInterval)) {
@@ -166,28 +166,46 @@ func (self *planPath) listDue(planId string, login *PlanLogin) bool {
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	failedAt, failed := self.listFailedAt[planId]
+	failedAt, failed := self.listFailedAt[repoId]
 	return !failed || self.settings.ModelListRetryInterval <= 0 || !now.Before(failedAt.Add(self.settings.ModelListRetryInterval))
 }
 
-// Remembers how planId's last refresh went, for listDue.
-func (self *planPath) listAnswered(planId string, kept bool) {
+// Takes the one refresh of repoId's login at a time, false while another runs. release ends it.
+func (self *planPath) beginList(repoId Id) (release func(), begun bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.listing[repoId] {
+		return nil, false
+	}
+	if self.listing == nil {
+		self.listing = map[Id]bool{}
+	}
+	self.listing[repoId] = true
+	return func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		delete(self.listing, repoId)
+	}, true
+}
+
+// Remembers how the last refresh of repoId's login went, for listDue.
+func (self *planPath) listAnswered(repoId Id, kept bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if kept {
-		delete(self.listFailedAt, planId)
+		delete(self.listFailedAt, repoId)
 		return
 	}
 	if self.listFailedAt == nil {
-		self.listFailedAt = map[string]time.Time{}
+		self.listFailedAt = map[Id]time.Time{}
 	}
-	self.listFailedAt[planId] = self.clock.Now()
+	self.listFailedAt[repoId] = self.clock.Now()
 }
 
 // Refreshes login's list where it is due, for ModelListWait in front of the reader and beside it after: a company that
 // does not answer holds no picker and no run, which go on with the last good list.
 func (self *planPath) refreshBeside(ctx context.Context, store *PlanStore, definition *PlanDefinition, selection *planSelection, login *PlanLogin) {
-	if !self.listDue(definition.Id, login) {
+	if !self.listDue(selection.repoId, login) {
 		return
 	}
 	refreshCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
@@ -215,21 +233,18 @@ func (self *planPath) refreshBeside(ctx context.Context, store *PlanStore, defin
 	}
 }
 
-// One refresh at a time per plan. Concurrent readers keep their cached view.
+// One refresh at a time per login. Concurrent readers keep their cached view.
 // Never overwrite a newer answer or let a failed list end a valid sign-in.
 func (self *planPath) refresh(ctx context.Context, store *PlanStore, definition *PlanDefinition, selection *planSelection, login *PlanLogin) {
 	now := self.clock.Now()
 	if !self.settings.SignInOn || self.settings.ModelListInterval <= 0 {
 		return
 	}
-	slot := &self.chatGptList
-	if definition.Id == PlanIdGrok {
-		slot = &self.grokList
-	}
-	if !slot.CompareAndSwap(false, true) {
+	release, begun := self.beginList(selection.repoId)
+	if !begun {
 		return
 	}
-	defer slot.Store(false)
+	defer release()
 	if self.checker == nil || self.checker.sources.Acknowledgments == nil || self.checker.sources.Policy == nil {
 		return
 	}
@@ -241,7 +256,7 @@ func (self *planPath) refresh(ctx context.Context, store *PlanStore, definition 
 		return
 	}
 	kept := false
-	defer func() { self.listAnswered(definition.Id, kept) }()
+	defer func() { self.listAnswered(selection.repoId, kept) }()
 	var models struct {
 		Object string            `json:"object"`
 		Data   []planListedModel `json:"data"`

@@ -148,6 +148,115 @@ func TestChangeMemberRoleIsHeldForTheAdminInboxsKeys(t *testing.T) {
 	}
 }
 
+// The Team's record is read by role (§8.5), and its maker's own row ends with the role that let it file it (§8.8), so the
+// first Owner's laptop may be the only one that holds its keys as the Team is handed on. A new Owner whose device has none
+// yet takes nobody's role away before they came: held, with nothing signed, until the key is here or the Owner read what
+// may be lost. A role that goes on reading the record holds nothing, and neither does the end of one while another
+// device's row keeps the device an admin of it.
+func TestChangeMemberRoleIsHeldForTheTeamRecordsKeys(t *testing.T) {
+	net := newTestConfigNet(t)
+	maker := net.admitAdmin("the record's maker")
+	recordId := testConsentRowsRepo(net, maker, "the Team's record", protocol.RepoKind_REPO_KIND_TEAM_RECORD)
+	sidecar, _, deltaApi := newTestMemberRoleSidecar(t, net, net.owner)
+	sidecar.revokePlans.settings = defaultSidecarRevokePlanSettings()
+	sidecar.revokePlans.settings.inboxKeyWait = 0
+	looks := []Id{}
+	keyErr := ErrGkmUnavailable
+	sidecar.revokePlans.inboxKeyHeld = func(ctx context.Context, repoId Id) error {
+		looks = append(looks, repoId)
+		return keyErr
+	}
+	change := func(loseInboxes bool) error {
+		_, err := sidecar.ChangeMemberRole(t.Context(), &MemberRoleArgs{
+			MemberId: maker.memberId, Role: testRoleMember, Origin: SidecarActConfirmed, LoseInboxes: loseInboxes,
+		})
+		return err
+	}
+	held := &InboxKeysError{}
+	if err := change(false); !errors.As(err, &held) || len(held.Inboxes) != 1 || held.Inboxes[0].RepoId != recordId || held.Inboxes[0].Keys != InboxKeysWaiting {
+		t.Fatalf("the maker's role taken away before the key came: %v", err)
+	}
+	if row := held.Inboxes[0]; row.Kind() != InboxKindRecord || !strings.Contains(row.Notice(), "the Team's record "+recordId.String()+": its keys have not reached this device yet") {
+		t.Errorf("the person reads of a %s: %q", row.Kind(), row.Notice())
+	}
+	if posts := deltaApi.postsSoFar(); len(posts) != 0 {
+		t.Fatalf("a held change posted %d statements", len(posts))
+	}
+	if len(looks) != 1 || looks[0] != recordId {
+		t.Errorf("looked for the keys of %v", looks)
+	}
+	for _, role := range []bridge.MemberRole{testRoleAuditor, testRoleOwner} {
+		if plan, err := sidecar.PlanMemberRole(t.Context(), maker.memberId, role); err != nil || len(plan.Inboxes) != 0 || len(looks) != 1 {
+			t.Errorf("a change to %s, who reads the record too: %+v after %d looks, %v", role, plan, len(looks), err)
+		}
+	}
+	keyErr = nil
+	if err := change(false); err != nil || len(deltaApi.postsSoFar()) != 1 {
+		t.Fatalf("a change with the key here: %d statements, %v", len(deltaApi.postsSoFar()), err)
+	}
+
+	sidecar, _, deltaApi = newTestMemberRoleSidecar(t, net, net.owner)
+	sidecar.revokePlans.inboxKeyHeld = func(ctx context.Context, repoId Id) error { return ErrGkmUnavailable }
+	if err := change(true); err != nil || len(deltaApi.postsSoFar()) != 1 {
+		t.Fatalf("a change by a person who read what is lost: %d statements, %v", len(deltaApi.postsSoFar()), err)
+	}
+
+	member, first := net.consentedMember("an admin of the record by another's word")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{
+		Header: net.header(), Owners: [][]byte{net.ownerMemberId.Bytes()}, Admins: [][]byte{member.Bytes()},
+	})
+	net.repoAdmin(net.owner, recordId, first.sidecarId, protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD)
+	move := MemberRoleMove{MemberId: member, Role: testRoleAdmin, NewRole: testRoleMember}
+	if rows := net.log.State().inboxesLosingRoles(net.owner.sidecarId, move); len(rows) != 0 {
+		t.Errorf("an admin of the record whose row another device filed goes on reading it: %+v", rows[0])
+	}
+}
+
+// A removal, a device's revocation and a sign-out take the record's keys along as they do an inbox's: here where this
+// device goes on reading it, others where only somebody else does, and nobody where the leaving devices were the only
+// ones. A member who only deposits in it takes nothing.
+func TestInboxesLosingDevicesNamesTheTeamRecord(t *testing.T) {
+	net := newTestConfigNet(t)
+	maker := net.admitAdmin("the record's maker")
+	recordId := testConsentRowsRepo(net, maker, "the Team's record", protocol.RepoKind_REPO_KIND_TEAM_RECORD)
+	_, depositor := net.consentedMember("a member who deposits")
+	state := net.log.State()
+	for _, seen := range []struct {
+		name    string
+		leaving []Id
+		ownId   Id
+		want    string
+	}{
+		{name: "the maker leaves, as the owner sees it", leaving: []Id{maker.sidecarId}, ownId: net.owner.sidecarId, want: inboxKeysHere},
+		{name: "the maker leaves, as a member sees it", leaving: []Id{maker.sidecarId}, ownId: depositor.sidecarId, want: InboxKeysOthers},
+		{name: "both readers leave", leaving: []Id{maker.sidecarId, net.owner.sidecarId}, ownId: depositor.sidecarId, want: InboxKeysNobody},
+		{name: "a member leaves", leaving: []Id{depositor.sidecarId}, ownId: net.owner.sidecarId},
+	} {
+		rows := state.inboxesLosingDevices(seen.leaving, nil, seen.ownId)
+		if seen.want == "" {
+			if len(rows) != 0 {
+				t.Errorf("%s: %+v", seen.name, rows[0])
+			}
+			continue
+		}
+		if len(rows) != 1 || rows[0].RepoId != recordId || !rows[0].Record || rows[0].Keys != seen.want {
+			t.Errorf("%s: %d rows, want the record's keys %s", seen.name, len(rows), seen.want)
+		}
+	}
+	sidecar, _, _ := newTestMemberRoleSidecar(t, net, net.owner)
+	sidecar.revokePlans.inboxKeyHeld = func(ctx context.Context, repoId Id) error { return ErrGkmUnavailable }
+	if items := sidecar.previewInboxKeys(t.Context(), &DeviceRevokePlan{SidecarId: maker.sidecarId}); len(items) != 1 ||
+		items[0].Kind != DeviceRevokeKindInbox || items[0].Name != "record waiting" {
+		t.Errorf("the plan of the maker's lost laptop: %+v", items)
+	}
+	net.mustPost(maker, bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{
+		Header: net.header(), RepoId: recordId.Bytes(), DeletionId: testConfigId("its deletion").Bytes(),
+	})
+	if rows := net.log.State().inboxesLosingDevices([]Id{maker.sidecarId}, nil, net.owner.sidecarId); len(rows) != 0 {
+		t.Errorf("a record that was deleted loses keys: %+v", rows[0])
+	}
+}
+
 // The device that goes on reading an inbox waits for its key, and holds the removal once it did not come.
 func TestInboxKeysAfterWaitsForTheKeyOnItsWay(t *testing.T) {
 	net := newTestConfigNet(t)
