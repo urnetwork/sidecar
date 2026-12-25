@@ -2,6 +2,8 @@
 
 package sidecar
 
+// Which lines of a VM's console a later boot wrote.
+
 import (
 	"bytes"
 	"encoding/hex"

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The source files that name a row of the waits register.
+
 import (
 	"bytes"
 	"io/fs"

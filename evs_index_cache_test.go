@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The index a head's searches share (evs_index_cache.go).
+
 import (
 	"context"
 	"testing"

@@ -1,5 +1,7 @@
 package sidecar
 
+// Who administers a repo by its kind.
+
 import (
 	"testing"
 

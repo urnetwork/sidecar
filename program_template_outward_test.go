@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The pushes and merges a template's agent may not make (program_template_outward.go).
+
 import (
 	"slices"
 	"strings"

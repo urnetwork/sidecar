@@ -2,6 +2,8 @@
 
 package sidecar_test
 
+// Installs sidecartest's stand-in for Claude Code and Codex for the root's internal tests, which import no sidecartest.
+
 import (
 	"context"
 	"io"

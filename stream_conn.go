@@ -280,6 +280,8 @@ func (self *SubprotocolStream) Read(b []byte) (int, error) {
 				// an opener before its answer, an acceptor before its accept: nothing to read yet
 			default:
 				frames, n, err = state.read(b)
+				// whatever the read took: the state has moved its window, and gives each once
+				self.queueWindowWithLock(frames.window)
 				if d := self.delivery; n > 0 && d != nil && d.response != nil {
 					d.response.observe(b[:n])
 				}
@@ -287,7 +289,6 @@ func (self *SubprotocolStream) Read(b []byte) (int, error) {
 					err = streamEndError(err, true)
 				}
 				if 0 < n || err != nil {
-					self.queueWindowWithLock(frames.window)
 					if state.phase == streamPhaseDone {
 						self.notifyWithLock()
 					}

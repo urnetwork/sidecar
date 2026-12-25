@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The lease that keeps a member's searched index current (search_member_lease.go).
+
 import (
 	"context"
 	"slices"

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The contract reports a Sidecar's client sends as it closes.
+
 import (
 	"context"
 	"errors"

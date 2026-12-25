@@ -2,6 +2,8 @@
 
 package sidecar_test
 
+// The budgets a search spends.
+
 import (
 	"testing"
 

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A conversation's looks at its import's installation.
+
 import (
 	"context"
 	"encoding/json"

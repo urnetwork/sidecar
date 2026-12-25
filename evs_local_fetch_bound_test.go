@@ -2,6 +2,8 @@
 
 package sidecar
 
+// When a git fetch ends: at git's silence, never at its length.
+
 import (
 	"context"
 	"errors"

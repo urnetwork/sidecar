@@ -2,6 +2,8 @@
 
 package sidecar_test
 
+// A paired phone's window at the laptop's ssh endpoint.
+
 import (
 	"context"
 	"net"

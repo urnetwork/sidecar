@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The devices that wait for an admission, and what their members are asked (identity_waiting_devices.go).
+
 import (
 	"bytes"
 	"context"

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// Which networks a status is written to with its versions kept.
+
 import (
 	"bytes"
 	"testing"

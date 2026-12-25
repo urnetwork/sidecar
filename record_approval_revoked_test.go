@@ -9,6 +9,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"slices"
 	"testing"
@@ -261,7 +262,8 @@ func TestApprovalThatNeverCheckedLeavesItsMemberAsked(t *testing.T) {
 }
 
 // Under a real log: a denial signed by the phone stands before the phone is revoked and after it, as one by a device of
-// another member never does, and an approval stands on no such word.
+// another member never does, and an approval stands on no such word. Its cancel closes a request in the record as long,
+// and one in its name under another's key never does.
 func TestDenialOfARevokedDeviceStandsUnderTheLog(t *testing.T) {
 	net := newTestSpendNet(t)
 	action := testSpendDnsAction(t, "192.0.2.12")
@@ -277,9 +279,28 @@ func TestDenialOfARevokedDeviceStandsUnderTheLog(t *testing.T) {
 	denial := signed(net.phone, protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY)
 	approval := signed(net.phone, protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE)
 	stranger := signed(net.otherDevice, protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY)
+	// a cancel of the member's request in the phone's name, by the phone and by another's key
+	request := &StoredApprovalRequest{Request: &protocol.ApprovalRequest{Approvers: [][]byte{net.member.Bytes()}, RequesterSidecarId: net.laptop.sidecarId.Bytes()}}
+	cancelBy := func(key ed25519.PrivateKey) *RecordReadEntry {
+		body := testConfigMarshal(t, &protocol.ApprovalCancel{ApprovalId: NewId().Bytes()})
+		stored, err := proto.Marshal(&bridge.Signed{
+			Body: body, SignerId: net.phone.sidecarId.Bytes(), Type: uint32(bridge.SignedType_SIGNED_APPROVAL_CANCEL),
+			Signature: testRecordSigningKey(key).Sign(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_CANCEL, body),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &RecordReadEntry{Body: stored, Header: &StoredRecordHeader{Header: &protocol.RecordHeader{Kind: uint32(RecordKindApprovalCancel)}}}
+	}
+	cancel, forgedCancel := cancelBy(net.phone.key), cancelBy(net.otherDevice.key)
 	for _, revoked := range []bool{false, true} {
 		if revoked {
 			net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(net.phone, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+		}
+		auth := NewRecordAuthView(net.log.State())
+		if !recordAnswerCloses(auth, request, cancel) || recordAnswerCloses(auth, request, forgedCancel) {
+			t.Errorf("the phone revoked %t: its cancel closes a request %t, one another's key signed %t",
+				revoked, recordAnswerCloses(auth, request, cancel), recordAnswerCloses(auth, request, forgedCancel))
 		}
 		state := net.spendState(false)
 		if err := approvalVerifyDecision(denial, state, net.laptop.sidecarId); (err != nil) != revoked {
