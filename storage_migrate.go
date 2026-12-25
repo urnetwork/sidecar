@@ -190,6 +190,8 @@ type SidecarMigrationRepo struct {
 	// that moved before.
 	ArrivalId    *Id  `json:"arrival_id,omitempty"`
 	WholeArrival bool `json:"whole_arrival,omitempty"`
+	// Such a move has closed it on this device, nil while it hasn't.
+	Closed *SidecarMigrationClosed `json:"closed,omitempty"`
 	// The object a verification found missing or different, which stopped this repo with its source untouched.
 	MismatchKey string `json:"mismatch_key,omitempty"`
 	Error       string `json:"error,omitempty"`
@@ -360,6 +362,10 @@ func (self *SidecarMigrationRepo) clone() *SidecarMigrationRepo {
 	copied.SourceCutId = storageMigrateCloneId(self.SourceCutId)
 	copied.ArrivalId = storageMigrateCloneId(self.ArrivalId)
 	copied.ActivationDigest = bytes.Clone(self.ActivationDigest)
+	if self.Closed != nil {
+		closed := *self.Closed
+		copied.Closed = &closed
+	}
 	copied.Forks = make([]*StorageMigrateFork, len(self.Forks))
 	for i, fork := range self.Forks {
 		forkCopy := *fork
@@ -1284,6 +1290,10 @@ type storageMigrationRun struct {
 	mergeAccess *StorageMigrationMergeAccess
 	keys        *StorageMigrateKeys
 	listeners   *storageMigrationListenerStores
+	// What the last copy round newly took from the source, and how many versions the destination held after it, a round
+	// that stopped half-way among them.
+	tookByteCount       int64
+	arrivedVersionCount uint64
 }
 
 // Opens the clients for the stores named by a saved migration.

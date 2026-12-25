@@ -88,6 +88,7 @@ func (self *testUrMigrations) methods() []*sidecar.DaemonMethod {
 		method(sidecar.DaemonMethodStoragePause, true, act),
 		method(sidecar.DaemonMethodStorageResume, true, act),
 		method(sidecar.DaemonMethodStorageGoOnWithout, true, act),
+		method(sidecar.DaemonMethodStorageApproveSecond, true, act),
 		method(sidecar.DaemonMethodStoragePauseSession, true, act),
 		method(sidecar.DaemonMethodStorageAnswerRemoved, true, act),
 		method(sidecar.DaemonMethodStorageStatus, false, func(*testUrStorageCall) any { return self.status }),
@@ -110,7 +111,7 @@ func (self *testUrMigrations) actsTaken() []*testUrStorageCall {
 	for _, call := range self.taken() {
 		switch call.method {
 		case sidecar.DaemonMethodStorageMigrate, sidecar.DaemonMethodStoragePause, sidecar.DaemonMethodStorageResume, sidecar.DaemonMethodStorageImport,
-			sidecar.DaemonMethodStorageGoOnWithout, sidecar.DaemonMethodStoragePauseSession, sidecar.DaemonMethodStorageAnswerRemoved:
+			sidecar.DaemonMethodStorageGoOnWithout, sidecar.DaemonMethodStorageApproveSecond, sidecar.DaemonMethodStoragePauseSession, sidecar.DaemonMethodStorageAnswerRemoved:
 			acts = append(acts, call)
 		}
 	}

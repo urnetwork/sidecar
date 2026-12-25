@@ -218,10 +218,11 @@ func (self *urStorageWizard) act(ctx context.Context, method string, params any)
 	return migration, err
 }
 
-// act where the daemon may have no migration to answer.
+// act where the daemon may have no migration to answer. For some acts the daemon asks the person to unlock this computer
+// first, so each may take as long as that prompt stands.
 func (self *urStorageWizard) send(ctx context.Context, method string, params any) (*sidecar.DaemonStorageMigration, error) {
 	reply := &sidecar.DaemonStorageMigrateReply{}
-	if err := self.cli.callDaemon(ctx, method, params, true, reply); err != nil {
+	if err := self.cli.callDaemonUnlocking(ctx, method, params, reply); err != nil {
 		return nil, err
 	}
 	if reply.Refusal != nil {
@@ -487,7 +488,7 @@ func (self *urStorageWizard) pauseRunning(ctx context.Context) error {
 	}
 	paused := 0
 	for _, migration := range migrations {
-		if migration.State != string(sidecar.SidecarMigrationRunning) || migration.LogStep == sidecar.StorageMoveUnpaid {
+		if migration.State != string(sidecar.SidecarMigrationRunning) || migration.LogStep == sidecar.StorageMoveUnpaid || urStorageMoveAsks(migration) {
 			continue
 		}
 		if urStorageMoveElsewhere(migration) {
@@ -838,6 +839,9 @@ func urStorageChoiceText(migration *sidecar.DaemonStorageMigration, clash *sidec
 func urStorageProgressLine(migration *sidecar.DaemonStorageMigration) string {
 	if migration.LogStep == sidecar.StorageMoveAccount {
 		return urStorageMoveAccountWords
+	}
+	if urStorageMoveAsks(migration) {
+		return urStorageMoveAskWords
 	}
 	repoCount := max(len(migration.Repos), migration.RepoCount)
 	line := fmt.Sprintf("%s: %d of %d repos, %s of %s", migration.State, migration.FinishedRepoCount, repoCount,

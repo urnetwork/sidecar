@@ -256,8 +256,15 @@ func (self *storageTeamMover) inventory(ctx context.Context, source *storageUpgr
 		err := storageMigrateListObjects(ctx, client, repo.RepoId, func(object *protocol.EvsListedObject) error {
 			repo.ObjectCount += 1
 			repo.ByteCount += int64(object.GetByteCount())
+			repo.WholeArrival = repo.WholeArrival || storageUpgradeMovedBefore(object)
 			return nil
 		})
+		if err == nil && !repo.WholeArrival {
+			// the page says before the yes that changes to such a repo wait while it moves
+			var home *protocol.EvsRepoObject
+			home, err = client.Repo(repo.RepoId).object(ctx)
+			repo.WholeArrival = home.GetMovedGkmFloor() != 0
+		}
 		if storageUpgradeNoRepo(err) || storageUpgradeGone(err) {
 			// the log knows it, and nobody has written to it, or it was deleted
 			continue
@@ -324,7 +331,7 @@ func (self *storageTeamMover) lookAtDevices(ctx context.Context, source *storage
 		if !configRowPaired(row) {
 			continue
 		}
-		paired := StorageTeamDevice{ClientId: device.ClientId, Name: names[device.SidecarId], PairedMillis: row.GetAdmittedTimeMs()}
+		paired := StorageTeamDevice{ClientId: device.ClientId, Name: names[device.SidecarId], PairedMillis: row.GetAdmittedTimeMs(), SidecarId: device.SidecarId}
 		look.LetIn = append(look.LetIn, paired)
 		// a paired device holds a storage of its own: pairing joins two of them
 		look.Others = append(look.Others, paired)

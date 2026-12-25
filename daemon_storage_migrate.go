@@ -149,6 +149,9 @@ type DaemonStorageMigrationRepo struct {
 	Finished    bool   `json:"finished,omitempty"`
 	MismatchKey string `json:"mismatch_key,omitempty"`
 	Error       string `json:"error,omitempty"`
+	// Of a move to a Team's storage: nothing of it goes before it closes here, so changes to it wait for as long as all of
+	// it takes. A page says so before the yes.
+	WholeArrival bool `json:"whole_arrival,omitempty"`
 }
 
 // One clash of a migration, as the wizard asks it.
@@ -221,6 +224,8 @@ type DaemonStorageMigration struct {
 	// session that it waits for (session), which storage.pause_session ends, and how many there are.
 	WaitsForName  string `json:"waits_for_name,omitempty"`
 	WaitsForCount int    `json:"waits_for_count,omitempty"`
+	// While it waits: the repo that is closed on this device, whose changes wait too, "" for none.
+	ClosedName string `json:"closed_name,omitempty"`
 	// The plan that the network has now, pro or team, "" for none that keeps files with our servers.
 	Plan string `json:"plan,omitempty"`
 	// Its stage as it stands (StorageMoveStage), and what stays on the device because it couldn't be read or compared.
@@ -473,6 +478,7 @@ func newDaemonStorageMigration(migration *SidecarMigration, driverId *Id, job *d
 			RepoId: repo.RepoId, Name: repo.Name, ObjectCount: repo.ObjectCount, ByteCount: repo.ByteCount,
 			Vault: repo.Vault, Admin: repo.Admin, AdminDeviceId: storageMigrateCloneId(repo.AdminDeviceId),
 			Step: string(repo.Step), Finished: repo.Finished(), MismatchKey: repo.MismatchKey, Error: repo.Error,
+			WholeArrival: repo.WholeArrival && !repo.Finished(),
 		}
 		if repo.Kind != 0 {
 			wireRepo.Kind = repo.Kind.String()
