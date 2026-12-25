@@ -202,11 +202,27 @@ func (self *AgentsClient) Register(ctx context.Context, args *AgentRegisterArgs)
 	if registration.InboxRepoId == (Id{}) {
 		// a child with no repo yet: its nearest ancestor's, where one stands; none leaves it zero. Its own card, which
 		// this registration wrote or read, names none
-		if repoId, err := self.AgentRepo(ctx, registration.Card.Parent); err == nil {
-			registration.InboxRepoId = repoId
+		if place, err := self.placeWithRepo(); err == nil {
+			if repoId, err := self.parentRepo(ctx, place, registration.Card.Parent); err == nil {
+				registration.InboxRepoId = repoId
+			}
 		}
 	}
 	return registration, nil
+}
+
+// AgentRepo of a child's parent, whose card is kept from one registration to the next: a run that starts hundreds of
+// helpers registers them one after another, all of one parent, and read its card anew for each. A registration beside
+// another reads the card for itself.
+func (self *AgentsClient) parentRepo(ctx context.Context, place *agentsPlace, parent AgentName) (Id, error) {
+	readCard := self.cardReader(ctx, place)
+	select {
+	case self.parentCardsToken <- struct{}{}:
+		defer func() { <-self.parentCardsToken }()
+		readCard = self.parentCards.cardReader(ctx, place)
+	default:
+	}
+	return self.agentRepoRead(place, parent, readCard)
 }
 
 // claimName, read again while another device of the member still forms the group of the agents repo it just made

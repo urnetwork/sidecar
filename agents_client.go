@@ -123,6 +123,9 @@ type AgentsClient struct {
 	// Serializes Team inbox provision and resume on this device, and protects teamInboxReady.
 	teamInboxToken chan struct{}
 	teamInboxReady Id
+	// Held by the registration that reads a child's parent through parentCards (parentRepo).
+	parentCardsToken chan struct{}
+	parentCards      *agentCardsKept
 }
 
 // A client over args: Self, Authority and Repo are required.
@@ -141,8 +144,10 @@ func NewAgentsClient(args *AgentsClientArgs) (*AgentsClient, error) {
 	if clock == nil {
 		clock = RealClock{}
 	}
-	return &AgentsClient{args: args, settings: settings, clock: clock, alarmedPushIds: map[Id]bool{},
-		unread: map[agentsUnreadKey]*agentsUnread{}, teamInboxToken: make(chan struct{}, 1)}, nil
+	client := &AgentsClient{args: args, settings: settings, clock: clock, alarmedPushIds: map[Id]bool{},
+		unread: map[agentsUnreadKey]*agentsUnread{}, teamInboxToken: make(chan struct{}, 1), parentCardsToken: make(chan struct{}, 1)}
+	client.parentCards = newAgentCardsKept(client)
+	return client, nil
 }
 
 // Registers the client on every Sidecar of a compute leg.
@@ -369,7 +374,12 @@ func (self *AgentsClient) alarm(repoId Id, version *EvsHistoryVersion) {
 
 // A card as a reader takes it, at place.
 func (self *AgentsClient) readCard(ctx context.Context, place *agentsPlace, name AgentName) (*AgentCardRead, error) {
-	read, err := agentsReaderCheck(ctx, evsLooked(ctx, place.agentsRepo), place.authority, place.memberId, name, self.settings, func(version *EvsHistoryVersion) {
+	return self.readCardFrom(ctx, place, evsLooked(ctx, place.agentsRepo), name)
+}
+
+// readCard, of place's agents repo as repo reads it.
+func (self *AgentsClient) readCardFrom(ctx context.Context, place *agentsPlace, repo AgentsRepoAccess, name AgentName) (*AgentCardRead, error) {
+	read, err := agentsReaderCheck(ctx, repo, place.authority, place.memberId, name, self.settings, func(version *EvsHistoryVersion) {
 		self.alarm(place.agentsRepoId, version)
 	})
 	if err == nil || errors.Is(err, ErrAgentCardWithheld) {
@@ -435,19 +445,26 @@ func (self *AgentsClient) wasRead(keys ...agentsUnreadKey) {
 
 // readCard at place for one pass: each name is read once, and the pass answers it again from that read.
 func (self *AgentsClient) cardReader(ctx context.Context, place *agentsPlace) func(name AgentName) (*AgentCardRead, error) {
+	return agentCardsOnce(func(name AgentName) (*AgentCardRead, error) {
+		if place.agentsRepo == nil {
+			return nil, ErrAgentsRepoAbsent
+		}
+		return self.readCard(ctx, place, name)
+	})
+}
+
+// read, asked once for each name and answered again from that.
+func agentCardsOnce(read func(name AgentName) (*AgentCardRead, error)) func(name AgentName) (*AgentCardRead, error) {
 	type answer struct {
 		read *AgentCardRead
 		err  error
 	}
 	answers := map[AgentName]*answer{}
 	return func(name AgentName) (*AgentCardRead, error) {
-		if place.agentsRepo == nil {
-			return nil, ErrAgentsRepoAbsent
-		}
 		held := answers[name]
 		if held == nil {
 			held = &answer{}
-			held.read, held.err = self.readCard(ctx, place, name)
+			held.read, held.err = read(name)
 			answers[name] = held
 		}
 		return held.read, held.err
