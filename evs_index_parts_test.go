@@ -121,9 +121,12 @@ func TestIndexCutPartsListsEveryDocument(t *testing.T) {
 		if world.completed(erasureId) != 0 || slices.Contains(world.states(), SidecarErasureDone) {
 			t.Fatal("the erasure read done before its own files were rewritten")
 		}
-		for _, event := range world.events {
+		for index, event := range world.events {
 			if event.ErasureId != erasureId {
 				t.Fatal("an event names a part")
+			}
+			if last := index == len(world.events)-1; (event.State == SidecarErasureFenced) != last {
+				t.Fatalf("event %d of %d is %s: only the erasure's own CUT, the last, fences it", index+1, len(world.events), event.State)
 			}
 		}
 		world.rewrite(t, eraser, "erasure", true)
