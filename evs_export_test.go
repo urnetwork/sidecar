@@ -160,7 +160,8 @@ func evsTestGit(t *testing.T, dir string, args ...string) string {
 		t.Skip("no system git")
 	}
 	command := exec.Command(gitPath, append([]string{"-C", dir}, args...)...)
-	command.Env = []string{"HOME=" + t.TempDir(), "GIT_CONFIG_NOSYSTEM=1", "PATH=" + os.Getenv("PATH")}
+	// no home: a folder made for each command is most of what the command costs on a busy disk
+	command.Env = []string{"HOME=" + os.DevNull, "GIT_CONFIG_NOSYSTEM=1", "PATH=" + os.Getenv("PATH")}
 	out, err := command.CombinedOutput()
 	if err != nil {
 		t.Fatalf("git %v: %v: %s", args, err, out)
@@ -521,19 +522,35 @@ func (self *evsTestGitHistory) commit(tree EvsGitOid, email string, parents ...E
 	return oid, &protocol.EvsSealedCommit{Object: object, Changes: changes, Trees: raw}
 }
 
-// The repository at dir holding every object, by git hash-object --literally, with refs.
+// The repository at dir holding every object, with refs. The objects go in as one pack, whose bytes git takes as they are,
+// an odd tree's too: a command and a file for each took minutes for a history of 40 commits on a busy disk.
 func (self *evsTestGitHistory) writeRepository(dir string, refs map[string]EvsGitOid) {
 	self.t.Helper()
-	evsTestGit(self.t, filepath.Dir(dir), "init", "-q", "--bare", "--initial-branch=main", dir)
+	evsTestGit(self.t, filepath.Dir(dir), "init", "-q", "--bare", "--initial-branch=main", "--template=", dir)
+	spool, err := os.Create(filepath.Join(self.t.TempDir(), "spool"))
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	defer spool.Close()
+	writer := NewEvsGitPackWriter(spool)
 	for oid, object := range self.store.objects {
-		gitPath, _ := exec.LookPath("git")
-		command := exec.Command(gitPath, "-C", dir, "hash-object", "-w", "--literally", "-t", object.kind, "--stdin")
-		command.Env = []string{"HOME=" + self.t.TempDir(), "GIT_CONFIG_NOSYSTEM=1", "PATH=" + os.Getenv("PATH")}
-		command.Stdin = bytes.NewReader(object.content)
-		out, err := command.Output()
-		if err != nil || strings.TrimSpace(string(out)) != hex.EncodeToString(oid[:]) {
-			self.t.Fatalf("git hash-object: %v %s", err, out)
+		if added, err := writer.Add(object.kind, bytes.NewReader(object.content), int64(len(object.content))); err != nil || added != oid {
+			self.t.Fatalf("the pack holds %s as %s, %v", oid, added, err)
 		}
+	}
+	pack := &bytes.Buffer{}
+	if _, err := writer.WriteTo(pack); err != nil {
+		self.t.Fatal(err)
+	}
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		self.t.Skip("no system git")
+	}
+	command := exec.Command(gitPath, "-C", dir, "-c", "core.fsync=none", "index-pack", "--stdin")
+	command.Env = []string{"HOME=" + os.DevNull, "GIT_CONFIG_NOSYSTEM=1", "PATH=" + os.Getenv("PATH")}
+	command.Stdin = pack
+	if out, err := command.CombinedOutput(); err != nil {
+		self.t.Fatalf("git index-pack: %v: %s", err, out)
 	}
 	for gitRef, oid := range refs {
 		evsTestGit(self.t, dir, "update-ref", gitRef, hex.EncodeToString(oid[:]))
