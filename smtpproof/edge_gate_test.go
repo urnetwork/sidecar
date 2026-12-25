@@ -615,15 +615,15 @@ func TestGateSuppliesTheKeyCommitment(t *testing.T) {
 				t.Errorf("%s: part %d verified under another C", leg.name, statement.index)
 			}
 		}
-		other, err := newCommitBlind("test_blind")
+		other, err := newHashBlind("test_blind")
 		if err != nil {
 			t.Fatal(err)
 		}
-		commitment, err := commitKeys(make([]byte, 16), make([]byte, 12), make([]byte, 16), make([]byte, 12), other)
+		commitment, err := commitKeysHash(make([]byte, 16), make([]byte, 12), make([]byte, 16), make([]byte, 12), other)
 		if err != nil {
 			t.Fatal(err)
 		}
-		err = testGateVerdictOn(t, fixture, 2, &testFixedVerifier{}, func(part *sidecar.SmtpProofPart) { part.KeyCommitment = encodeCommitment(commitment) })
+		err = testGateVerdictOn(t, fixture, 2, &testFixedVerifier{}, func(part *sidecar.SmtpProofPart) { part.KeyCommitment = commitment })
 		testExpectCheck(t, leg.name+": part 2 naming its own C", err, checkE3)
 	}
 }
@@ -647,7 +647,7 @@ func TestGateSuppliesTheCarry(t *testing.T) {
 					previous = part.Carry
 					if part.HeaderRecordCount == 0 && i == 3 {
 						// header record 2 is the block's last: the body's scan starts again
-						previous = scanStartCarry()
+						previous = scanStartCarryHash(commitHashDomainBody)
 					}
 				}
 			}

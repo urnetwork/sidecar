@@ -2,166 +2,18 @@
 // connections in each covered suite, over every mutated witness and statement the relation tests make,
 // and over every cut of the scans, the circuit accepts exactly when relation.go does, and its scans leave
 // exactly the states the reference's do.
-//
-// The captures carry Pedersen commitments, which the gnark circuits still prove. Each is mapped here to
-// the hash commitment of the same honest opening, so that a test which substitutes a key or a state keeps
-// its meaning under either scheme: the relation is then run again over the hash form, and the circuit
-// must agree with both.
 
 package smtpproof
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"fmt"
 	"math/rand/v2"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/urnetwork/sidecar/zk/f2"
 )
-
-// The hash commitment of a Pedersen commitment's honest opening, and the opening.
-type testHashOpening struct {
-	commitment []byte
-	blind      []byte
-	keys       [4][]byte
-	state      scanState
-}
-
-var (
-	testHashOpeningsLock sync.Mutex
-	testHashOpenings     = map[string]*testHashOpening{}
-)
-
-// A blind for a test's hash commitment, fixed by what it hides so that every capture maps alike: a test
-// value, never a release one.
-func testHashBlind(label string, value []byte) []byte {
-	sum := sha256.Sum256(append([]byte("test hash blind "+label), value...))
-	return sum[:]
-}
-
-// Registers the hash form of each Pedersen commitment of an honest connection's parts.
-func testRegisterHashOpenings(t *testing.T, statements []*partStatement, witnesses []*partWitness) {
-	t.Helper()
-	testHashOpeningsLock.Lock()
-	defer testHashOpeningsLock.Unlock()
-	register := func(pedersen []byte, opening *testHashOpening) {
-		if len(pedersen) == commitmentBytes {
-			testHashOpenings[string(pedersen)] = opening
-		}
-	}
-	for i, statement := range statements {
-		witness := witnesses[i]
-		keys := [4][]byte{witness.clientKey, witness.clientIv, witness.serverKey, witness.serverIv}
-		blind := testHashBlind("key", statement.keyCommitment)
-		commitment, err := commitKeysHash(keys[0], keys[1], keys[2], keys[3], blind)
-		if err != nil {
-			t.Fatal(err)
-		}
-		register(statement.keyCommitment, &testHashOpening{commitment: commitment, blind: blind, keys: keys})
-		// carries: the state each opens to, by the reference's own scans
-		roles, err := partRoles(statement)
-		if err != nil {
-			continue
-		}
-		opened := false
-		for j, role := range roles {
-			content := clientContent(statement.session.version, witness.clientPlaintexts[j])
-			switch role {
-			case recordRoleHeaderBlock:
-				ordinal := headerOrdinal(statement, statement.clientRecords[j].seq)
-				in := scanStart
-				if 1 < ordinal {
-					in = witness.carryInState
-					testRegisterCarry(t, register, commitHashDomainHeader, statement.carryIn, in)
-				}
-				out, err := scanHeaderRecord(statement.session.preamble, content, in, ordinal == 1, ordinal == int(statement.headerRecordCount))
-				if err != nil {
-					t.Fatal(err)
-				}
-				testRegisterCarry(t, register, commitHashDomainHeader, statement.carryOut, out)
-			case recordRoleBody:
-				opened = true
-				testRegisterCarry(t, register, commitHashDomainBody, statement.carryIn, witness.carryInState)
-				out, err := scanBodyRecord(content, witness.carryInState, statement.last)
-				if err != nil {
-					t.Fatal(err)
-				}
-				testRegisterCarry(t, register, commitHashDomainBody, statement.carryOut, out)
-			}
-		}
-		if statement.mode == partModeData && statement.last && !opened {
-			testRegisterCarry(t, register, commitHashDomainBody, statement.carryIn, witness.carryInState)
-			testRegisterCarry(t, register, commitHashDomainBody, statement.carryOut, witness.carryInState)
-		}
-	}
-}
-
-func testRegisterCarry(t *testing.T, register func([]byte, *testHashOpening), domain byte, pedersen []byte, state scanState) {
-	t.Helper()
-	blind := testHashBlind(fmt.Sprintf("carry %d", domain), pedersen)
-	if bytes.Equal(pedersen, scanStartCarry()) {
-		// the start carry is public, under no blind
-		blind = make([]byte, hashBlindBytes)
-	}
-	commitment, err := commitCarryHash(domain, uint32(state), blind)
-	if err != nil {
-		t.Fatal(err)
-	}
-	register(pedersen, &testHashOpening{commitment: commitment, blind: blind, state: state})
-}
-
-// Registers the hash form of a Pedersen carry a test made itself, of the state it opens to.
-func testRegisterPedersenCarry(t *testing.T, domain byte, pedersen []byte, state scanState) {
-	t.Helper()
-	testHashOpeningsLock.Lock()
-	defer testHashOpeningsLock.Unlock()
-	testRegisterCarry(t, func(commitment []byte, opening *testHashOpening) {
-		if len(commitment) == commitmentBytes {
-			testHashOpenings[string(commitment)] = opening
-		}
-	}, domain, pedersen, state)
-}
-
-// The statement and witness with every Pedersen commitment replaced by its honest opening's hash form,
-// the witness's blinds those of the hash forms. A commitment with no honest opening, as a test that names
-// another one makes, maps to a value nothing opens.
-func testHashed(statement *partStatement, witness *partWitness) (*partStatement, *partWitness) {
-	testHashOpeningsLock.Lock()
-	defer testHashOpeningsLock.Unlock()
-	hashed := testCloneStatement(statement)
-	witnessCopy := testCloneWitness(witness)
-	lookup := func(pedersen []byte) (*testHashOpening, []byte) {
-		if len(pedersen) != commitmentBytes {
-			return nil, pedersen
-		}
-		if opening, ok := testHashOpenings[string(pedersen)]; ok {
-			return opening, opening.commitment
-		}
-		unopened := sha256.Sum256(append([]byte("unopened "), pedersen...))
-		return nil, unopened[:]
-	}
-	// a commitment in the hash form already, as the new prover makes them, keeps its witness's blind
-	blindOf := func(commitment []byte, opening *testHashOpening, own []byte) []byte {
-		switch {
-		case opening != nil:
-			return opening.blind
-		case len(commitment) == hashCommitmentBytes:
-			return own
-		}
-		return make([]byte, hashBlindBytes)
-	}
-	var opening *testHashOpening
-	opening, hashed.keyCommitment = lookup(statement.keyCommitment)
-	witnessCopy.keyHashBlind = blindOf(statement.keyCommitment, opening, witness.keyHashBlind)
-	opening, hashed.carryIn = lookup(statement.carryIn)
-	witnessCopy.carryInHashBlind = blindOf(statement.carryIn, opening, witness.carryInHashBlind)
-	opening, hashed.carryOut = lookup(statement.carryOut)
-	witnessCopy.carryOutHashBlind = blindOf(statement.carryOut, opening, witness.carryOutHashBlind)
-	return hashed, witnessCopy
-}
 
 // Runs the part's F2 circuit over the witness and returns whether every constraint held, with the counts.
 func testRunPartCircuit(statement *partStatement, witness *partWitness) (bool, *f2.Evaluator, *f2PartCircuit) {
@@ -171,19 +23,13 @@ func testRunPartCircuit(statement *partStatement, witness *partWitness) (bool, *
 	return evaluator.Err() == nil, evaluator, circuit
 }
 
-// Requires the circuit to agree with the relation over the hash form of a statement and witness, and the
-// relation over the hash form to agree with the relation over the Pedersen form.
+// Requires the circuit to agree with the relation over a statement and witness.
 func testF2CircuitAgrees(t *testing.T, name string, statement *partStatement, witness *partWitness) {
 	t.Helper()
-	pedersen := len(relationCheckPart(statement, witness)) == 0
-	hashedStatement, hashedWitness := testHashed(statement, witness)
-	hashFailures := relationCheckPart(hashedStatement, hashedWitness)
-	if (len(hashFailures) == 0) != pedersen {
-		t.Errorf("%s: the relation accepts %v with Pedersen commitments and %v with hash ones (%v)", name, pedersen, len(hashFailures) == 0, hashFailures)
-	}
-	accepted, evaluator, circuit := testRunPartCircuit(hashedStatement, hashedWitness)
-	if accepted != pedersen {
-		t.Errorf("%s: the F2 circuit %s accepts %v, the relation %v (%v; %v; refusal %v)", name, circuit.name, accepted, pedersen, hashFailures, evaluator.Err(), circuit.refusal)
+	failures := relationCheckPart(statement, witness)
+	accepted, evaluator, circuit := testRunPartCircuit(statement, witness)
+	if accepted != (len(failures) == 0) {
+		t.Errorf("%s: the F2 circuit %s accepts %v, the relation says %v (%v; refusal %v)", name, circuit.name, accepted, failures, evaluator.Err(), circuit.refusal)
 	}
 }
 
@@ -191,7 +37,7 @@ func TestPartCircuitsAcceptEveryHonestPart(t *testing.T) {
 	for _, leg := range testTlsLegs() {
 		for _, capture := range []*testCapturedParts{testBdatCapture(t, leg), testDataCapture(t, leg), testTwoRecordHeaderCapture(t, leg)} {
 			for i, statement := range capture.statements {
-				hashedStatement, hashedWitness := testHashed(statement, capture.witnesses[i])
+				hashedStatement, hashedWitness := testClonePart(statement, capture.witnesses[i])
 				accepted, evaluator, circuit := testRunPartCircuit(hashedStatement, hashedWitness)
 				if !accepted {
 					t.Errorf("%s: %s: %s refused: %v (refusal %v)", leg.name, testFormat(statement), circuit.name, evaluator.Err(), circuit.refusal)
@@ -217,7 +63,7 @@ func TestPartCircuitsRefuseLies(t *testing.T) {
 	for _, leg := range testTlsLegs() {
 		capture := testBdatCapture(t, leg)
 		for i, statement := range capture.statements {
-			hashedStatement, hashedWitness := testHashed(statement, capture.witnesses[i])
+			hashedStatement, hashedWitness := testClonePart(statement, capture.witnesses[i])
 			circuit := newF2PartCircuit(hashedStatement)
 			honest := f2.NewEvaluator()
 			circuit.define(honest, hashedWitness)
@@ -415,7 +261,7 @@ func TestPartStatementsRoundTrip(t *testing.T) {
 	for _, leg := range testTlsLegs() {
 		capture := testBdatCapture(t, leg)
 		for _, statement := range capture.statements {
-			hashed, _ := testHashed(statement, capture.witnesses[0])
+			hashed, _ := testClonePart(statement, capture.witnesses[0])
 			hashed.session.sendId = []byte("synthetic-id")
 			encoded, err := encodePartStatement(hashed)
 			if err != nil {
@@ -466,7 +312,7 @@ func TestPartCircuitCostsOfARealSend(t *testing.T) {
 		capture := testBdatCapture(t, leg)
 		total := 0
 		for i, statement := range capture.statements {
-			hashedStatement, hashedWitness := testHashed(statement, capture.witnesses[i])
+			hashedStatement, hashedWitness := testClonePart(statement, capture.witnesses[i])
 			accepted, evaluator, circuit := testRunPartCircuit(hashedStatement, hashedWitness)
 			if !accepted {
 				t.Fatalf("%s: %s: %v", leg.name, testFormat(statement), evaluator.Err())
@@ -486,10 +332,10 @@ func TestPartCircuitRefusesAForgedCarry(t *testing.T) {
 		tried := 0
 		for _, capture := range []*testCapturedParts{testTwoRecordHeaderCapture(t, leg), testDataCapture(t, leg)} {
 			for i, statement := range capture.statements {
-				if len(statement.carryIn) != commitmentBytes {
+				if len(statement.carryIn) == 0 {
 					continue
 				}
-				hashedStatement, hashedWitness := testHashed(statement, capture.witnesses[i])
+				hashedStatement, hashedWitness := testClonePart(statement, capture.witnesses[i])
 				if accepted, evaluator, _ := testRunPartCircuit(hashedStatement, hashedWitness); !accepted {
 					t.Fatalf("%s: %s: the honest part: %v", leg.name, testFormat(statement), evaluator.Err())
 				}
@@ -547,8 +393,8 @@ func TestPartCircuitRefusesAnotherConnectionsKeys(t *testing.T) {
 		first := testBdatCapture(t, leg)
 		second := testBdatCapture(t, leg)
 		for i := 1; i < len(first.statements) && i < len(second.statements); i += 1 {
-			statement, witness := testHashed(first.statements[i], first.witnesses[i])
-			otherStatement, other := testHashed(second.statements[i], second.witnesses[i])
+			statement, witness := testClonePart(first.statements[i], first.witnesses[i])
+			otherStatement, other := testClonePart(second.statements[i], second.witnesses[i])
 			forged := testCloneWitness(witness)
 			forged.clientKey, forged.clientIv = other.clientKey, other.clientIv
 			forged.serverKey, forged.serverIv = other.serverKey, other.serverIv
@@ -598,7 +444,7 @@ func TestHashCommitmentsAreFreshAndKeptApart(t *testing.T) {
 			t.Errorf("a key commitment under a blind of %d octets", size)
 		}
 	}
-	if err := checkCarryOpens(body, commitHashDomainHeader, scanStart, nil, first); err == nil {
+	if err := checkCarryOpens(body, commitHashDomainHeader, scanStart, first); err == nil {
 		t.Error("a body carry opens as a header carry")
 	}
 	if _, err := commitCarryHash(commitHashDomainHeader, 1<<carryStateBits, first); err == nil {

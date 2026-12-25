@@ -22,7 +22,7 @@ func TestPartProofsVerifyFromTheStatementBytes(t *testing.T) {
 		var proofs [][]byte
 		var statements [][]byte
 		for i, statement := range capture.statements {
-			hashedStatement, hashedWitness := testHashed(statement, capture.witnesses[i])
+			hashedStatement, hashedWitness := testClonePart(statement, capture.witnesses[i])
 			hashedStatement.session.sendId = []byte("synthetic-id")
 			var proof bytes.Buffer
 			proveStart := time.Now()
@@ -94,7 +94,7 @@ func TestPartCostStopsAtTheLimitAndAtCtx(t *testing.T) {
 	for _, leg := range testTlsLegs() {
 		capture := testBdatCapture(t, leg)
 		for i, statement := range capture.statements {
-			hashedStatement, _ := testHashed(statement, capture.witnesses[i])
+			hashedStatement, _ := testClonePart(statement, capture.witnesses[i])
 			hashedStatement.session.sendId = []byte("synthetic-id")
 			encoded, err := encodePartStatement(hashedStatement)
 			if err != nil {
