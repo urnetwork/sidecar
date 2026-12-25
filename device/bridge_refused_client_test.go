@@ -465,6 +465,88 @@ func TestALinkRefusedAfterItsSessionAsksWhilePacketsCome(t *testing.T) {
 	})
 }
 
+// A phone's bridge takes no ClockCheckInterval, so no pass comes to see the packets sent to a link that has no session or
+// whose latest failed: a packet brings one itself, no more often than the target may be told of again, and without a
+// packet the target is told of no more.
+func TestAPhonesFailingLinkAsksWhilePacketsCome(t *testing.T) {
+	for _, each := range []struct {
+		name string
+		// whether the link had its session before it failed
+		sealed bool
+	}{
+		{name: "a device that is away"},
+		{name: "a refused contract after the session", sealed: true},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			settings := device.MobileBridgeSettings()
+			test := newLinkTest(t, func(edited *device.BridgeSettings) {
+				edited.ClockCheckInterval = settings.ClockCheckInterval
+			})
+			// written on the manager's goroutine, read once that waits
+			told := 0
+			test.manager.AddTargetRefusedCallback(func(target device.BridgeLinkTarget) {
+				if target != linkTestTarget(4) {
+					t.Errorf("%s: told of %v", each.name, target)
+				}
+				told += 1
+			})
+			link := test.link(4)
+			test.manager.RouteForTest(link)
+			synctest.Wait()
+			send := func() {
+				t.Helper()
+				if _, route := test.manager.RouteForTest(link); route != "client" {
+					t.Fatalf("%s: the link routes %s", each.name, route)
+				}
+				synctest.Wait()
+			}
+			advance := func(timeout time.Duration) {
+				test.clock.Advance(timeout)
+				synctest.Wait()
+			}
+
+			send()
+			if each.sealed {
+				test.manager.EncryptionEventForTest(link, connect.EncryptionEventSealed)
+				test.manager.RefuseContractForTest(link, protocol.ContractError_NoPermission)
+				synctest.Wait()
+			} else {
+				advance(settings.LinkConnectTimeout)
+			}
+			if told != 1 {
+				t.Fatalf("%s: told %d times as the link failed, want once", each.name, told)
+			}
+			for range 4 {
+				advance(settings.LinkDownTimeout)
+			}
+			if told != 1 {
+				t.Fatalf("%s: told %d times though the link carried nothing more, want once", each.name, told)
+			}
+
+			const packetInterval = 5 * time.Second
+			const packetCount = 60
+			for range packetCount {
+				send()
+				advance(packetInterval)
+			}
+			if count, want := told-1, int(packetCount*packetInterval/settings.LinkDownTimeout); count != want {
+				t.Fatalf("%s: told %d times over %d packets, want %d", each.name, count, packetCount, want)
+			}
+
+			// a session ends it
+			before := told
+			test.manager.EncryptionEventForTest(link, connect.EncryptionEventSealed)
+			for range packetCount {
+				send()
+				advance(packetInterval)
+			}
+			if told != before {
+				t.Fatalf("%s: told %d times once the link had its session, want never", each.name, told-before)
+			}
+		})
+	}
+}
+
 // On a real window client, the platform's refusal of a contract to the target, as to a client that is gone, names the
 // link's target before the link is reported down.
 func TestAContractThePlatformRefusesTellsTheLinksTarget(t *testing.T) {
