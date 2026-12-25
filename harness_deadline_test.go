@@ -55,6 +55,38 @@ func TestHarnessDeadlinePersonBeforeFirstWrite(t *testing.T) {
 	}
 }
 
+// A summary the Harness asks for is the agent's account of what it did, no step towards the new prompt, so it needs no
+// plan of that prompt (CACHE-1, DESIGN-COMPUTE 20.6 and 33.6). The prompt's own first write still does.
+func TestHarnessDeadlineSummaryNeedsNoPlan(t *testing.T) {
+	ran := map[string]int{}
+	tools := map[string]*HarnessToolSpec{AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan]}
+	for _, name := range []string{AgentToolSummary, "edit"} {
+		tools[name] = harnessLoopTool(name, "", HarnessToolTierWrite, func(context.Context, []byte) (*HarnessToolResult, error) {
+			ran[name] += 1
+			return &HarnessToolResult{Text: name + " ran", Trust: HarnessToolTrusted}, nil
+		})
+	}
+	world := newHarnessTestWorld(t, nil, tools, nil)
+	t.Cleanup(func() { world.clock.Advance(time.Second) })
+	agent := world.agent(t, nil).(*harnessAgent)
+	log := harnessCollect(t, agent)
+	world.router.script(harnessToolsCall([3]string{"summary", AgentToolSummary, `{"text":"The login test passes."}`}),
+		harnessToolsCall([3]string{"change", "edit", `{"path":"login.go"}`}), harnessTextCall("It still passes."))
+	harnessPromptIdle(t, agent, "Check it once more.")
+	log.until(t, HarnessEventAgentSettled)
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	calls := world.router.made()
+	if len(calls) != 3 || ran[AgentToolSummary] != 1 || ran["edit"] != 0 {
+		t.Fatalf("%d model calls, and the tools ran %v", len(calls), ran)
+	}
+	if summary, change := testHarnessAskToolText(t, calls[2], "summary"), testHarnessAskToolText(t, calls[2], "change"); summary != AgentToolSummary+" ran" ||
+		!strings.Contains(change, errHarnessFirstPass.Error()) {
+		t.Fatalf("the summary answered %q, and the prompt's first write %q", summary, change)
+	}
+}
+
 // DUE-2. A proposal has exactly one correction, a cap and explicit removal.
 func TestHarnessDeadlineCorrectedProposal(t *testing.T) {
 	world, value := newHarnessWorkEventWorld(t, nil)
