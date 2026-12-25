@@ -1659,6 +1659,18 @@ func (self *evsQueue) waitElsewhere(genesis [sha256.Size]byte) int {
 	return count
 }
 
+// How many of the changes waiting wait for no holder the network has now: a version or change an import set aside
+// (evs_imported_aside.go), and one for a store that left this device before it came to this one. It takes no lock.
+func (self *evsQueue) leftCount() int {
+	left := int(self.keptCount.Load())
+	if view, err := self.client.verifier.config(); err == nil {
+		if config, ok := view.(*ConfigState); ok {
+			left += self.waitElsewhere(config.genesisChain)
+		}
+	}
+	return min(int(self.waitingCount.Load()), left)
+}
+
 // Ends a waiting change as outcome says: its outcome kept, its record no longer waiting, its paths' index moved, the
 // version each committed write landed at noted, and its content out of the cache.
 func (self *evsQueue) end(record *evsQueueRecord) error {
@@ -1894,7 +1906,7 @@ func (self *EvsClient) QueueEntry(queueId Id) (*EvsQueueEntry, bool, error) {
 }
 
 // The quiet sync status (§11.11's status row): the changes waiting, this queue's and the local tier's git updates, and
-// the holder they wait for.
+// the holder they wait for, those that wait for no holder left out (leftCount).
 func (self *EvsClient) QueueStatus() (*EvsQueueStatus, error) {
 	queue := self.writeQueue()
 	status := &EvsQueueStatus{}
@@ -1904,7 +1916,6 @@ func (self *EvsClient) QueueStatus() (*EvsQueueStatus, error) {
 		if err := queue.loadWithLock(); err != nil {
 			return err
 		}
-		status.Count = int(queue.waitingCount.Load() - queue.keptCount.Load())
 		status.Conflicts, status.Refused = queue.conflicts, queue.refused
 		if queue.holderId != nil {
 			holderId := *queue.holderId
@@ -1915,6 +1926,7 @@ func (self *EvsClient) QueueStatus() (*EvsQueueStatus, error) {
 	if err != nil {
 		return nil, err
 	}
+	status.Count = int(queue.waitingCount.Load()) - queue.leftCount()
 	if holderId, ok := self.cacheHolder(); ok {
 		status.Count += self.queuedGitUpdates()
 		if status.HolderId == nil || *status.HolderId != holderId {
@@ -1983,15 +1995,7 @@ func (self *EvsClient) fillQueueStatus(state *SidecarStorageState) {
 		}
 		return
 	}
-	// a version or change an import set aside waits for no holder (evs_imported_aside.go), and one for a store that left
-	// this device before it came to this one for none that the network has now
-	left := int(queue.keptCount.Load())
-	if view, err := self.verifier.config(); err == nil {
-		if config, ok := view.(*ConfigState); ok {
-			left += queue.waitElsewhere(config.genesisChain)
-		}
-	}
-	left = min(waiting, left)
+	left := min(waiting, queue.leftCount())
 	state.Queued += waiting - left
 	state.Left += left
 }
