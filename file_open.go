@@ -256,6 +256,8 @@ type fileEditors struct {
 	// What the person's typing goes over, and the record's writes, each as last read (file_change.go).
 	typed  *fileTypedNames
 	writes *fileWrites
+	// the person's Go apps by their tags
+	goApps map[Id]*goAppWriter
 }
 
 // An owner operation never spends another person's session.
