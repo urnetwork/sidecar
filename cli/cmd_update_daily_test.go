@@ -297,6 +297,56 @@ func TestUpdateDailyCheckIsNotRepeatedWhereItCannotBeKept(t *testing.T) {
 	}
 }
 
+// Checks that fail where the state cannot be written, as on a full disk with the network down, are tried again after an
+// hour, then after three, then at the next day's drawn minute all the same, not each hour until there is room. A state
+// that another ur of the person's wrote since counts anew.
+func TestUpdateDailyCheckCountsItsFailuresWhereTheyCannotBeKept(t *testing.T) {
+	world := newTestUpdateWorld(t, testUpdateOld)
+	world.installScript(testUpdateOld)
+	world.promote(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+	world.urio.remove("/app/ur/latest.json")
+	updater := world.updater()
+	ctx := context.Background()
+	step := updater.dailyStep(ctx)
+	if step.checked || step.err != nil {
+		t.Fatalf("the first step: %+v", step)
+	}
+	t.Cleanup(func() { os.Chmod(world.state, 0o700) })
+	if err := os.Chmod(world.state, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	for i, delay := range []time.Duration{time.Hour, 3 * time.Hour} {
+		world.clock = step.next
+		if step = updater.dailyStep(ctx); !step.checked || step.err == nil || !step.next.Equal(world.clock.Add(delay)) {
+			t.Fatalf("failure %d: %+v", i+1, step)
+		}
+	}
+	world.clock = step.next
+	tomorrow := world.clock.Truncate(24 * time.Hour).Add(24 * time.Hour)
+	if step = updater.dailyStep(ctx); !step.checked || step.next.Before(tomorrow) {
+		t.Fatalf("the third failure: %+v", step)
+	}
+
+	// there is room again, and the person's own ur writes the state: this daemon goes by it
+	if err := os.Chmod(world.state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	drawn := world.clock.Add(2 * time.Hour)
+	if err := world.updater().changeState(func(state *urUpdateState) error {
+		state.CheckedAt, state.NextCheckAt, state.FailedCount = world.clock, drawn, 1
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if step = updater.dailyStep(ctx); step.checked || step.err != nil || !step.next.Equal(drawn) {
+		t.Fatalf("the look at the state written since: %+v", step)
+	}
+	world.clock = drawn
+	if step = updater.dailyStep(ctx); !step.checked || !step.next.Equal(drawn.Add(3*time.Hour)) || world.readState().FailedCount != 2 {
+		t.Fatalf("a second failure after it: %+v", step)
+	}
+}
+
 // A failed check is tried again after an hour, then after three, then at the next day's drawn minute.
 func TestUpdateDailyCheckRetriesAfterOneHourAndThreeHours(t *testing.T) {
 	world := newTestUpdateWorld(t, testUpdateOld)

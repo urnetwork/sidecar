@@ -8,7 +8,9 @@ package sidecar
 
 import (
 	"errors"
+	"slices"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -111,7 +113,8 @@ func TestStreamAPeerKeptOutlivesTheQuestion(t *testing.T) {
 
 // A late frame of a stream that finished here is dropped without a word, since its sender may still read what the
 // stream brought it, and so is a reset or a reject of any stream. A frame of a stream this dispatcher never held, of
-// either side's ids, is answered with one PEER_TIMEOUT that names no final size.
+// either side's ids, is answered with a PEER_TIMEOUT that names no final size, one at least for all of a stream's frames
+// and never more than one for each.
 func TestStreamAnswersOnlyForStreamsItNeverHeld(t *testing.T) {
 	_, a, b := newTestStreamSides(t, nil)
 	opened, accepted := testStreamOpen(t, b, a, testStreamAccepting(t, a, testStreamTarget), nil)
@@ -122,15 +125,7 @@ func TestStreamAnswersOnlyForStreamsItNeverHeld(t *testing.T) {
 	testStreamsSettled(t, a)
 	late := func(streamId uint64, messageType protocol.MessageType, message proto.Message) {
 		t.Helper()
-		body, err := proto.Marshal(message)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := b.send(a.clientId, &protocol.Envelope{
-			Version: WireVersionMajor, Type: uint32(messageType), Flags: EnvelopeFlagNoReply, StreamId: streamId, Body: body,
-		}, nil, 0); err != nil {
-			t.Fatal(err)
-		}
+		testStreamLateFrame(t, b, a, streamId, messageType, message)
 	}
 	answered := func(streamId uint64) {
 		t.Helper()
@@ -148,23 +143,154 @@ func TestStreamAnswersOnlyForStreamsItNeverHeld(t *testing.T) {
 	want := []uint64{}
 	for _, streamId := range []uint64{opened.StreamId() - 2, back.StreamId() - 2, opened.StreamId() + 2} {
 		answered(streamId)
-		want = append(want, streamId, streamId, streamId, streamId)
+		want = append(want, streamId)
 	}
+	// the answers go in order, so one to a frame before the last stream's has gone once the last stream's has
 	testAwaitSent(t, a, func([]*protocol.Envelope) bool {
-		return resets+len(want) <= len(testSentOfType(a, protocol.MessageType_STREAM_RESET))
+		return testStreamResetTo(a, want[len(want)-1])
 	})
-	got := testSentOfType(a, protocol.MessageType_STREAM_RESET)[resets:]
-	if len(got) != len(want) {
-		t.Fatalf("%d resets, want %d", len(got), len(want))
-	}
-	for i, envelope := range got {
+	counts := map[uint64]int{}
+	for i, envelope := range testSentOfType(a, protocol.MessageType_STREAM_RESET)[resets:] {
 		reset := &protocol.StreamReset{}
 		if err := proto.Unmarshal(envelope.Body, reset); err != nil {
 			t.Fatal(err)
 		}
-		if envelope.StreamId != want[i] || envelope.Flags != EnvelopeFlagNoReply ||
+		if !slices.Contains(want, envelope.StreamId) || envelope.Flags != EnvelopeFlagNoReply ||
 			reset.Code != uint32(protocol.StreamResetCode_RST_PEER_TIMEOUT) || reset.FinalOffset != streamFinalOffsetUnknown {
-			t.Errorf("answer %d: stream %d, flags %d, %v; want stream %d", i, envelope.StreamId, envelope.Flags, reset, want[i])
+			t.Errorf("answer %d: stream %d, flags %d, %v; want one of the streams %d", i, envelope.StreamId, envelope.Flags, reset, want)
 		}
+		counts[envelope.StreamId] += 1
+	}
+	for _, streamId := range want {
+		if count := counts[streamId]; count < 1 || 4 < count {
+			t.Errorf("stream %d: %d answers to 4 frames", streamId, count)
+		}
+	}
+}
+
+// Has from send to one frame of a stream, as a side whose stream runs would.
+func testStreamLateFrame(t *testing.T, from *testRpcSide, to *testRpcSide, streamId uint64, messageType protocol.MessageType, message proto.Message) {
+	t.Helper()
+	body, err := proto.Marshal(message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := from.send(to.clientId, &protocol.Envelope{
+		Version: WireVersionMajor, Type: uint32(messageType), Flags: EnvelopeFlagNoReply, StreamId: streamId, Body: body,
+	}, nil, 0); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Whether side has sent a reset of streamId.
+func testStreamResetTo(side *testRpcSide, streamId uint64) bool {
+	return slices.ContainsFunc(testSentOfType(side, protocol.MessageType_STREAM_RESET), func(envelope *protocol.Envelope) bool {
+		return envelope.StreamId == streamId
+	})
+}
+
+// A peer that wrote through this side's restart sends its whole window again. While the answer to the first of its frames
+// is on its way, the others ask for none, so the answers and refusals of every other peer keep the reply queue.
+func TestStreamAnswersARunOfFramesOnce(t *testing.T) {
+	_, a, b := newTestStreamSides(t, nil)
+	entered, release := make(chan struct{}, 1), make(chan struct{})
+	a.onSend = func(envelope *protocol.Envelope, destinationId connect.Id) {
+		if envelope.Type == uint32(protocol.MessageType_STREAM_RESET) {
+			select {
+			case entered <- struct{}{}:
+			default:
+			}
+			<-release
+		}
+	}
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+	opened, _ := testStreamOpen(t, b, a, testStreamAccepting(t, a, testStreamTarget), nil)
+	lost, other := opened.StreamId()-2, opened.StreamId()+2
+	offset := uint64(0)
+	write := func() {
+		data := []byte("sent again")
+		testStreamLateFrame(t, b, a, lost, protocol.MessageType_STREAM_DATA, &protocol.StreamData{Offset: offset, Data: data})
+		offset += uint64(len(data))
+	}
+	write()
+	testAwait(t, entered, "answer to the first frame")
+	for range 2 * a.settings.PeerQueueMessageCount {
+		write()
+	}
+	if queued, dropped := len(a.subprotocol.replies), a.subprotocol.stats.replyDroppedCount.Load(); queued != 0 || dropped != 0 {
+		t.Errorf("%d answers wait and %d were dropped beside the one on its way", queued, dropped)
+	}
+	testStreamLateFrame(t, b, a, other, protocol.MessageType_STREAM_WINDOW, &protocol.StreamWindow{MaxOffset: 1})
+	close(release)
+	testAwaitSent(t, a, func([]*protocol.Envelope) bool {
+		return testStreamResetTo(a, other)
+	})
+	if resets := testSentOfType(a, protocol.MessageType_STREAM_RESET); len(resets) != 2 {
+		t.Errorf("%d answers for two streams", len(resets))
+	}
+}
+
+// Whoever only reads asks a restarted peer once. The answer connect refuses, its session to the asker still being
+// established, or the reply queue had no room for, goes again CallSendRetryInterval on, with no other frame to bring it.
+func TestStreamAnswerGoesAgain(t *testing.T) {
+	for _, full := range []bool{false, true} {
+		_, a, b := newTestStreamSides(t, nil)
+		entered, release := make(chan struct{}, 1), make(chan struct{})
+		a.onSend = func(envelope *protocol.Envelope, destinationId connect.Id) {
+			if envelope.Type == uint32(protocol.MessageType_ERROR) {
+				select {
+				case entered <- struct{}{}:
+				default:
+				}
+				<-release
+			}
+		}
+		t.Cleanup(func() { close(release) })
+		opened, _ := testStreamOpen(t, b, a, testStreamAccepting(t, a, testStreamTarget), nil)
+		lost := opened.StreamId() - 2
+		var session *testRpcPendingSession
+		if full {
+			refuse := func() {
+				a.subprotocol.offerReply(refusalReply(b.clientId, connect.TransferKey{}, 1, 0, protocol.ErrorCode_ERR_UNIMPLEMENTED))
+			}
+			refuse()
+			testAwait(t, entered, "refusal the queue's sender waits on")
+			for range cap(a.subprotocol.replies) {
+				refuse()
+			}
+		} else {
+			session = a.holdSession(b.clientId)
+		}
+		waitCount, _ := a.clock.waitCount.Get()
+		retryTime := a.clock.Now().Add(a.settings.CallSendRetryInterval)
+		testStreamLateFrame(t, b, a, lost, protocol.MessageType_STREAM_WINDOW, &protocol.StreamWindow{MaxOffset: 1})
+		guard := time.After(testSubprotocolAwaitTimeout)
+		for {
+			set, changed := a.clock.waitAt(waitCount, retryTime)
+			if set {
+				break
+			}
+			select {
+			case <-changed:
+			case <-guard:
+				t.Fatalf("queue full %t: the answer never goes again", full)
+			}
+		}
+		if testStreamResetTo(a, lost) {
+			t.Errorf("queue full %t: the answer went at once", full)
+		}
+		if session != nil {
+			session.establish()
+		}
+		a.clock.Advance(a.settings.CallSendRetryInterval)
+		testAwaitSent(t, a, func([]*protocol.Envelope) bool {
+			return testStreamResetTo(a, lost)
+		})
 	}
 }

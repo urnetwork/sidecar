@@ -2,6 +2,9 @@
 
 package sidecar
 
+// A withdrawn exposed route's prefix is drawn for no other route while its host still drains it (DESIGN §17.5 and
+// §17.9).
+
 import (
 	"context"
 	"net/netip"

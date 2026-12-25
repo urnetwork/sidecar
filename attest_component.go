@@ -70,8 +70,11 @@ func newComputeAttest(sidecar *Sidecar) (*ComputeAttest, error) {
 		return nil, err
 	}
 	sources := []ComputePolicySource{}
+	// the way out the compute client takes: a page's own fetch behind its network's TLS group gate, or the proxy the
+	// host's dials go through. Nil, everywhere else, is the source's own client
+	client := sidecarComputeServiceHttpClient(sidecar)
 	for _, base := range settings.FetchBaseUrls {
-		source, err := NewComputePolicyHttpSource(base, nil, settings)
+		source, err := NewComputePolicyHttpSource(base, client, settings)
 		if err != nil {
 			return nil, err
 		}

@@ -296,6 +296,8 @@ type ingestRun struct {
 	// the timers of a live run: the idle coverage and the transcript tail
 	idleStop func() bool
 	tailStop func() bool
+	// the ended run's coverage does not count the person's newest answer yet (ingest_private.go)
+	answerDue bool
 	// whether the file needs writing
 	dirty bool
 	// The verified folder may be larger than the transcript checkpoint.
@@ -622,7 +624,7 @@ func (self *Ingest) captureHook(ctx context.Context, captured *HookCaptured) err
 	if reopened || event.Kind == HookEventSessionStart || event.Kind == HookEventSessionEnd {
 		run.fileReads = nil
 	}
-	state.Covered = false
+	self.reopenWithLock(run)
 	if !slices.Contains(state.Sources, sidecar.RecordCoverageSourceHooks) {
 		state.Sources = append(state.Sources, sidecar.RecordCoverageSourceHooks)
 	}

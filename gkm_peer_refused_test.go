@@ -16,6 +16,7 @@ type gkmTestRefusingHolder struct {
 	requests int
 }
 
+// Counts the request and answers 401.
 func (self *gkmTestRefusingHolder) RoundTrip(request *http.Request) (*http.Response, error) {
 	self.requests += 1
 	return &http.Response{StatusCode: http.StatusUnauthorized, Header: http.Header{}, Body: http.NoBody, Request: request}, nil
@@ -27,6 +28,7 @@ type gkmTestReadersView struct {
 	readers []Id
 }
 
+// The same readers for every repo.
 func (self *gkmTestReadersView) RepoReaders(repoId Id) []Id {
 	return self.readers
 }

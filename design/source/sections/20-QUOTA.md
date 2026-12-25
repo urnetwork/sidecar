@@ -354,8 +354,9 @@ short      keep what is reserved. Put the network on evs's over-limit list as ab
            removes it at the next sample. A shortfall alone causes no deletion.
 suspend    at compute suspension make hosted storage read-only. Keep reads, downloads, exports, erasure,
            maintenance and the wizard available. Offer Owners and Billing admins a top-up or migration.
-           Warn them by mail and on their devices 14, 7 and 1 days before deletion. The reserve pays
-           for these 30 days. Keep the suspension time and warnings through a site loss.
+           Warn them by mail and on their devices 14, 7 and 1 days before deletion, and name the day in
+           `ur compute status` and `ur storage status` all along. The reserve pays for these 30 days.
+           Keep the suspension time and warnings through a site loss.
 delete     QD-1898. Use the network and compute_account state_time as the deletion id inputs. Under
            the same suspension, at least 30 days later and after the warning leads, recheck
            compute_account before destruction.

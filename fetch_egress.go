@@ -18,7 +18,8 @@
 //	           on the link besides (exit_addresses.go's EXIT_ADDRESSES), within EgressExitAddressesTimeout
 //	names      Resolve looks a name up through the window's own DoH (the Tun's DohCache), its local paths and plain
 //	           DNS off, so neither the device's resolver nor its network learns the name; a name under the network's
-//	           private suffixes is refused before any lookup leaves
+//	           private suffixes is refused before any lookup leaves. A lookup that got no answer says whether the exit
+//	           was silent (ErrSidecarEgressExitSilent), since a dead exit and a name's slow servers end it alike
 //	addresses  every answer passes EgressAddressCheck or the whole answer is refused (fetch_address.go): connect's
 //	           public check as an auto egress enforces it, the network's overlay blocks and routed subnets, and under
 //	           exits the exit's own addresses, its interface addresses and the public address it is reached by, as the
@@ -47,6 +48,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"slices"
@@ -347,7 +349,7 @@ type sidecarEgressOnlyExit struct {
 	until    time.Time
 }
 
-// Notes that a session avoiding clientId found no other exit, for EgressOnlyExitKeepTimeout.
+// Notes that a session avoiding clientId alone waited for another exit and none answered, for EgressOnlyExitKeepTimeout.
 func (self *SidecarEgress) foundOnly(country string, clientId Id) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -357,12 +359,16 @@ func (self *SidecarEgress) foundOnly(country string, clientId Id) {
 	self.onlyExits[country] = sidecarEgressOnlyExit{clientId: clientId, until: self.clock.Now().Add(self.settings.EgressOnlyExitKeepTimeout)}
 }
 
-// Whether avoiding these exits was just seen to leave none to open.
-func (self *SidecarEgress) onlyExit(country string, avoid []Id) bool {
+// avoid without the exit just seen to be the country's only one: another would be waited for in vain, as the last
+// session's was.
+func (self *SidecarEgress) withoutOnlyExit(country string, avoid []Id) []Id {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	only, ok := self.onlyExits[country]
-	return ok && slices.Contains(avoid, only.clientId) && self.clock.Now().Before(only.until)
+	if !ok || !self.clock.Now().Before(only.until) {
+		return avoid
+	}
+	return slices.DeleteFunc(avoid, func(clientId Id) bool { return clientId == only.clientId })
 }
 
 // The network's checks, then the window for mode.
@@ -413,9 +419,8 @@ func (self *SidecarEgress) open(ctx context.Context, mode AclComputeEgress, args
 			avoid = append(avoid, *last)
 		}
 	}
-	if len(exclude) == 0 && self.onlyExit(args.Country, avoid) {
-		// another one would be waited for in vain, as the last session's was
-		avoid = nil
+	if len(exclude) == 0 {
+		avoid = self.withoutOnlyExit(args.Country, avoid)
 	}
 	openAuto := func(exclude []Id) (*sidecarEgressWindow, error) {
 		linkArgs := &SidecarEgressLinkArgs{Exclude: exclude, Country: args.Country}
@@ -429,12 +434,11 @@ func (self *SidecarEgress) open(ctx context.Context, mode AclComputeEgress, args
 		})
 	}
 	window, err := openAuto(slices.Concat(exclude, avoid))
+	waited := false
 	if err != nil && 0 < len(avoid) && ctx.Err() == nil && self.ctx.Err() == nil {
 		// no other exit opened: the avoided one is left by after all
+		waited = SidecarEgressCodeOf(err) == SidecarEgressCodeTimeout
 		window, err = openAuto(exclude)
-		if err == nil && len(exclude) == 0 && slices.Contains(avoid, window.clientId) {
-			self.foundOnly(args.Country, window.clientId)
-		}
 	}
 	if err != nil {
 		return nil, err
@@ -445,6 +449,10 @@ func (self *SidecarEgress) open(ctx context.Context, mode AclComputeEgress, args
 	}
 	if args.ClientId == nil {
 		self.chose(args.Country, window.clientId)
+	}
+	if waited && len(exclude) == 0 && len(avoid) == 1 && avoid[0] == window.clientId {
+		// a link that failed at once says nothing of the exits there are, and cost no wait to spare the next session
+		self.foundOnly(args.Country, window.clientId)
 	}
 	session.window = window
 	return session, nil
@@ -457,8 +465,36 @@ type sidecarEgressWindow struct {
 	link     SidecarEgressLink
 	tun      *connect.Tun
 	mux      *connect.IpMux
+	hearing  *sidecarEgressHearing
 	clientId Id
 	country  string
+}
+
+// Whether anything from beyond a window's exit came while a lookup was under way. Safe for concurrent use.
+type sidecarEgressHearing struct {
+	// the lookups listening: with none, no packet is read
+	listenerCount atomic.Int64
+	// the packets from beyond the exit, of those read
+	answerCount atomic.Int64
+}
+
+// Listens from now on: heard says whether anything from beyond the exit came since, and end stops listening.
+func (self *sidecarEgressHearing) listen() (heard func() bool, end func()) {
+	self.listenerCount.Add(1)
+	before := self.answerCount.Load()
+	return func() bool { return before < self.answerCount.Load() }, func() { self.listenerCount.Add(-1) }
+}
+
+// Takes a packet the link brought. An exit accepts a connection only once the far side did, so a SYN+ACK comes from
+// beyond it, as every payload does; its bare acknowledgments, its resets and its unreachables are its own.
+func (self *sidecarEgressHearing) hear(packet []byte) {
+	if self.listenerCount.Load() <= 0 {
+		return
+	}
+	path, payload, err := connect.ParseIpPathWithPayload(packet)
+	if err == nil && !path.Rst && (0 < len(payload) || (path.Syn && path.Ack)) {
+		self.answerCount.Add(1)
+	}
 }
 
 // Ends the window: its stack, then its link.
@@ -474,8 +510,10 @@ func (self *SidecarEgress) openWindow(ctx context.Context, openLink func(windowC
 	windowCtx, cancel := context.WithCancel(self.ctx)
 	// the link's replies reach the stack once the mux exists; anything before it is dropped, as a lost packet
 	var mux atomic.Pointer[connect.IpMux]
+	hearing := &sidecarEgressHearing{}
 	receive := func(source connect.TransferPath, provideMode connectprotocol.ProvideMode, ipPath *connect.IpPath, packet []byte) {
 		if held := mux.Load(); held != nil {
+			hearing.hear(packet)
 			held.Receive(source, provideMode, ipPath, packet)
 		}
 	}
@@ -500,7 +538,7 @@ func (self *SidecarEgress) openWindow(ctx context.Context, openLink func(windowC
 	held := connect.NewIpMux(windowCtx, tun, link.Source(), link.ProvideMode(), self.settings.EgressSendTimeout, nil, nil, nil, sidecarEgressWindowLog(self.log))
 	held.SetUpstream(link.SendPacket)
 	mux.Store(held)
-	window := &sidecarEgressWindow{ctx: windowCtx, cancel: cancel, link: link, tun: tun, mux: held}
+	window := &sidecarEgressWindow{ctx: windowCtx, cancel: cancel, link: link, tun: tun, mux: held, hearing: hearing}
 	testHookBarrier("fetch_egress.window.open", "")
 	if err := self.waitExit(ctx, window); err != nil {
 		window.close()
@@ -708,7 +746,8 @@ func (self *SidecarEgressSession) exitChanged() bool {
 
 // host's addresses through the window's DoH, both families, every one checked (the file header's names and addresses
 // rows). An address literal answers itself once checked, with no lookup. Refusals are *SidecarEgressErrors:
-// name_refused, address_refused, no_such_host, timeout, unreachable, egress_unavailable for an ended session.
+// name_refused, address_refused, no_such_host, timeout, unreachable, egress_unavailable for an ended session; a timeout
+// or unreachable of a lookup that heard nothing from beyond the exit wraps ErrSidecarEgressExitSilent.
 func (self *SidecarEgressSession) Resolve(ctx context.Context, host string) ([]netip.Addr, error) {
 	if self.ended() {
 		return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, nil, "the session has ended")
@@ -729,6 +768,8 @@ func (self *SidecarEgressSession) Resolve(ctx context.Context, host string) ([]n
 	}
 	resolveCtx, timedOut, release := self.bounded(ctx, settings.EgressResolveTimeout)
 	defer release()
+	heard, end := self.window.hearing.listen()
+	defer end()
 	cache := self.window.tun.DohCache()
 	recordTypes := []string{"A"}
 	if self.window.tun.Ipv6Enabled() {
@@ -758,13 +799,20 @@ func (self *SidecarEgressSession) Resolve(ctx context.Context, host string) ([]n
 		}
 	}
 	if len(addrs) == 0 {
+		cause := ctx.Err()
+		if !heard() {
+			cause = ErrSidecarEgressExitSilent
+			if ctx.Err() != nil {
+				cause = fmt.Errorf("%w: %w", ErrSidecarEgressExitSilent, ctx.Err())
+			}
+		}
 		switch {
 		case timedOut() && ctx.Err() == nil:
-			return nil, sidecarEgressRefusal(SidecarEgressCodeTimeout, nil, "the lookup did not answer within %s", settings.EgressResolveTimeout)
+			return nil, sidecarEgressRefusal(SidecarEgressCodeTimeout, cause, "the lookup did not answer within %s", settings.EgressResolveTimeout)
 		case authoritativeCount == len(recordTypes):
 			return nil, sidecarEgressRefusal(SidecarEgressCodeNoSuchHost, nil, "the name has no address")
 		default:
-			return nil, sidecarEgressRefusal(SidecarEgressCodeUnreachable, ctx.Err(), "the lookup failed through the window")
+			return nil, sidecarEgressRefusal(SidecarEgressCodeUnreachable, cause, "the lookup failed through the window")
 		}
 	}
 	if settings.EgressResolveMaxAddressCount < len(addrs) {

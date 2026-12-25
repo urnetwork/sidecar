@@ -96,20 +96,25 @@ func (self *testStuckImport) ImportCharges(ctx context.Context, enclave Id, snap
 		EnclaveId: enclave, Snapshot: snapshot, Period: self.clock.Now().UTC().Format("2006-01"), RunningNanoUsd: new(uint64), ModelNanoUsd: new(uint64)}, nil
 }
 
+// A tier with room for an import.
 func (self *testStuckImport) Capacity(ctx context.Context, id Id) (*ProgramImportCapacity, error) {
 	return &ProgramImportCapacity{Tier: "pro"}, nil
 }
 
+// Approved at once.
 func (self *testStuckImport) ApproveWake(ctx context.Context, id Id) error { return nil }
 
+// Started at once.
 func (self *testStuckImport) Start(ctx context.Context, id Id) error { return nil }
 
+// Tells of the restore, and never finishes it.
 func (self *testStuckImport) Restore(ctx context.Context, id Id, expected ProgramSha256) (ProgramSha256, error) {
 	close(self.restores)
 	<-ctx.Done()
 	return ProgramSha256{}, ctx.Err()
 }
 
+// Counts the stop.
 func (self *testStuckImport) Stop(ctx context.Context, id Id) error {
 	self.stops += 1
 	return nil

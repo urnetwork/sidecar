@@ -29,10 +29,14 @@
 // already); a 403 or 429 for a usage limit rate_limited with its Retry-After, never link_rejected;
 // forbiddenForNonOrganizer not_organizer; requiredAccessLevel read_only_link; 404 not_found; 409 and 412 conflict; 410
 // deleted; any other 4xx a refusal that wrote nothing (unreachable); a 5xx or a lost answer unreachable, which a
-// write's dispatch keeps sending. A write to a series sets its recurrence whole, so a series reads with every date its
-// EXDATE and RDATE lines give, in whatever zone each names, and one with a date that does not read does not read. An
-// override's own fields when a series is read whole are not read yet, so a moved occurrence is named by the start it
-// had, as a listing's occurrence gives it. Not safe for concurrent use: each call opens its own.
+// write's dispatch keeps sending.
+//
+// A reminder is a popup of the event's own in place of the calendar's; a change that names those standing leaves
+// Google's as they are, its mailed ones too. A patch joins a time to the one standing, so a write clears the form it
+// does not take, a date's or an instant's. A write to a series sets its recurrence whole, so a series reads with every
+// date its EXDATE and RDATE lines give, in whatever zone each names, and one with a date that does not read does not
+// read. An override's own fields when a series is read whole are not read yet, so a moved occurrence is named by the
+// start it had, as a listing's occurrence gives it. Not safe for concurrent use: each call opens its own.
 
 package sidecar
 
@@ -70,7 +74,9 @@ const (
 	calendarGoogleCancelled          = "cancelled"
 	calendarGoogleSendAll            = "all"
 	calendarGoogleSendNone           = "none"
-	calendarGoogleUsageLimits        = "usageLimits"
+	// a reminder's way: shown on the person's devices
+	calendarGooglePopup       = "popup"
+	calendarGoogleUsageLimits = "usageLimits"
 )
 
 // What a Google client is built on.
@@ -144,6 +150,37 @@ type calendarGoogleAttendee struct {
 	Self           bool   `json:"self,omitempty"`
 	Organizer      bool   `json:"organizer,omitempty"`
 	ResponseStatus string `json:"responseStatus,omitempty"`
+	// what the tools do not show and a change writes back
+	Optional         bool   `json:"optional,omitempty"`
+	Comment          string `json:"comment,omitempty"`
+	AdditionalGuests int    `json:"additionalGuests,omitempty"`
+}
+
+// One reminder of an event's own: popup or email, and its minutes before the start.
+type calendarGoogleReminder struct {
+	Method  string `json:"method"`
+	Minutes int    `json:"minutes"`
+}
+
+// An event's reminders as Google writes them: the calendar's, or its own.
+type calendarGoogleReminders struct {
+	UseDefault bool                      `json:"useDefault"`
+	Overrides  []*calendarGoogleReminder `json:"overrides"`
+}
+
+// The minutes of the event's own reminders, each once, in order; none where it takes the calendar's.
+func (self *calendarGoogleReminders) minutes() []int {
+	minutes := []int{}
+	if self == nil || self.UseDefault {
+		return minutes
+	}
+	for _, reminder := range self.Overrides {
+		if reminder != nil && !slices.Contains(minutes, reminder.Minutes) {
+			minutes = append(minutes, reminder.Minutes)
+		}
+	}
+	slices.Sort(minutes)
+	return minutes
 }
 
 // Google's event resource, the fields the client reads.
@@ -163,6 +200,7 @@ type calendarGoogleEvent struct {
 	ICalUid           string                    `json:"iCalUID"`
 	Sequence          int                       `json:"sequence"`
 	Attendees         []*calendarGoogleAttendee `json:"attendees"`
+	Reminders         *calendarGoogleReminders  `json:"reminders"`
 }
 
 // A page of events.list.
@@ -472,7 +510,8 @@ func (self *CalendarGoogleClient) eventOf(google *calendarGoogleEvent) (*Calenda
 	}
 	event := &CalendarEvent{Uid: calendarGoogleUid(google), Title: google.Summary, Start: start, End: end, Zone: zone,
 		AllDay: allDay, Location: google.Location, Description: google.Description, Status: strings.ToUpper(google.Status),
-		Sequence: google.Sequence, Revision: google.Etag, Ref: google.Id}
+		Sequence: google.Sequence, Revision: google.Etag, Ref: google.Id, Reminders: google.Reminders.minutes(),
+		googleReminders: google.Reminders}
 	if event.Uid == "" {
 		return nil, false
 	}
@@ -505,7 +544,11 @@ func (self *CalendarGoogleClient) eventOf(google *calendarGoogleEvent) (*Calenda
 		if attendee == nil || attendee.Email == "" {
 			continue
 		}
-		read := &CalendarAttendee{Address: attendee.Email, Name: attendee.DisplayName, Answer: calendarGoogleAnswer(attendee.ResponseStatus)}
+		read := &CalendarAttendee{Address: attendee.Email, Name: attendee.DisplayName, Answer: calendarGoogleAnswer(attendee.ResponseStatus),
+			Comment: attendee.Comment, GuestCount: attendee.AdditionalGuests}
+		if attendee.Optional {
+			read.Role = calendarAttendeeOptional
+		}
 		event.Attendees = append(event.Attendees, read)
 		if attendee.Self {
 			event.OwnAnswer = strings.ToLower(read.Answer)
@@ -662,22 +705,49 @@ func (self *CalendarGoogleClient) occurrence(ctx context.Context, series *Calend
 	return &at, nil
 }
 
-// A time as Google takes it: a date for an all-day event, else the instant with its zone, UTC where it names none.
-func calendarGoogleTimeOf(at time.Time, allDay bool, zone string) *calendarGoogleTime {
+// A time as Google takes it: a date for an all-day event, else the instant with its zone, UTC where it names none; the
+// other form null, which a patch of an event that had it clears.
+func calendarGoogleTimeOf(at time.Time, allDay bool, zone string) map[string]any {
 	if allDay {
-		return &calendarGoogleTime{Date: at.Format(calendarGoogleDateLayout)}
+		return map[string]any{"date": at.Format(calendarGoogleDateLayout), "dateTime": nil, "timeZone": nil}
 	}
 	if zone == "" {
 		zone = "UTC"
 	}
-	return &calendarGoogleTime{DateTime: at.Format(time.RFC3339), TimeZone: zone}
+	return map[string]any{"date": nil, "dateTime": at.Format(time.RFC3339), "timeZone": zone}
+}
+
+// The reminders a write of event sets, false for none: those it was read with stand where it names the same minutes, and
+// an addition that names none takes the calendar's. One it was read with keeps its way, any other is a popup.
+func calendarGoogleRemindersOf(event *CalendarEvent) (*calendarGoogleReminders, bool) {
+	minutes := slices.Clone(event.Reminders)
+	slices.Sort(minutes)
+	minutes = slices.Compact(minutes)
+	if slices.Equal(minutes, event.googleReminders.minutes()) {
+		return nil, false
+	}
+	written := &calendarGoogleReminders{Overrides: []*calendarGoogleReminder{}}
+	if event.googleReminders != nil && !event.googleReminders.UseDefault {
+		for _, standing := range event.googleReminders.Overrides {
+			if standing != nil && slices.Contains(minutes, standing.Minutes) {
+				written.Overrides = append(written.Overrides, standing)
+			}
+		}
+	}
+	for _, each := range minutes {
+		if !slices.ContainsFunc(written.Overrides, func(kept *calendarGoogleReminder) bool { return kept.Minutes == each }) {
+			written.Overrides = append(written.Overrides, &calendarGoogleReminder{Method: calendarGooglePopup, Minutes: each})
+		}
+	}
+	return written, true
 }
 
 // The fields a write sets, every one the tools manage, an empty one clearing the provider's.
 func calendarGoogleBody(event *CalendarEvent) map[string]any {
 	attendees := []*calendarGoogleAttendee{}
 	for _, attendee := range event.Attendees {
-		written := &calendarGoogleAttendee{Email: attendee.Address, DisplayName: attendee.Name}
+		written := &calendarGoogleAttendee{Email: attendee.Address, DisplayName: attendee.Name,
+			Optional: strings.EqualFold(attendee.Role, calendarAttendeeOptional), Comment: attendee.Comment, AdditionalGuests: attendee.GuestCount}
 		switch attendee.Answer {
 		case "ACCEPTED":
 			written.ResponseStatus = "accepted"
@@ -709,6 +779,9 @@ func calendarGoogleBody(event *CalendarEvent) map[string]any {
 	if event.RecurrenceId.IsZero() {
 		// an instance has no rule of its own, and Google leaves the field out of one
 		body["recurrence"] = recurrence
+	}
+	if reminders, ok := calendarGoogleRemindersOf(event); ok {
+		body["reminders"] = reminders
 	}
 	return body
 }

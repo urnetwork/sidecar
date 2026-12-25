@@ -384,6 +384,7 @@ type evsTestAfterPush struct {
 	refuse    func(request *http.Request) bool
 }
 
+// Runs what was armed after the next push, and loses the requests the test picked.
 func (self *evsTestAfterPush) RoundTrip(request *http.Request) (*http.Response, error) {
 	push := request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/push")
 	refuse, then := func() (func(request *http.Request) bool, func()) {
@@ -405,6 +406,7 @@ func (self *evsTestAfterPush) RoundTrip(request *http.Request) (*http.Response, 
 	return response, err
 }
 
+// Arms then for after the next push, and refuse for the requests to lose.
 func (self *evsTestAfterPush) set(then func(), refuse func(request *http.Request) bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

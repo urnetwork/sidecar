@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -30,6 +31,51 @@ func TestLoginSaysWhetherTheDeviceWaits(t *testing.T) {
 		if !strings.Contains(said, row.want) || row.unwanted != "" && strings.Contains(said, row.unwanted) ||
 			(row.reply.Waiting || row.reply.ApproveSafetyNumber != "") != strings.Contains(said, sidecar.FormatSafetyNumber(number)) {
 			t.Fatalf("%+v reads %q", row.reply, said)
+		}
+	}
+}
+
+// A mistyped recovery code or a cancelled key prompt comes after the enrollment: ur login still ends by saying that the
+// device waits and which number to compare, and its error says that the sign-in stands and what to run for the rest.
+func TestLoginSaysTheWaitWhenAnOfferFails(t *testing.T) {
+	number := strings.Repeat("12345", 12)
+	for _, row := range []struct {
+		name     string
+		lines    []string
+		presence error
+		want     string
+	}{
+		{name: "a mistyped code", lines: []string{"yes", "abandon abandon abandon"}, want: "ur keychain recovery-bind"},
+		{name: "a cancelled key prompt", lines: []string{"n"}, presence: errors.New("the prompt was cancelled"), want: "the prompt was cancelled. To try again, run ur keys add-presence"},
+	} {
+		target := newTestIslandRecoveryTarget(true)
+		daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+			noStores := func() []sidecar.SidecarHostCredentialStore { return nil }
+			if err := registerUrDaemonMethods(daemon, "test", target, osKeyStoreKeyFile, noStores); err != nil {
+				t.Fatal(err)
+			}
+			if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: urMethodLoginAdmission, Handler: func(context.Context, *sidecar.DaemonCall) (any, error) {
+				return &urLoginAdmissionReply{NetworkId: target.networkId, Waiting: true, SafetyNumber: number}, nil
+			}}); err != nil {
+				t.Fatal(err)
+			}
+		})
+		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+		cli.login = func(context.Context, *urCli, string) (string, func(), error) {
+			return "ur-authkey-synthetic", func() {}, nil
+		}
+		cli.offerPresenceKey = func(context.Context, *urCli) error { return row.presence }
+		tty := &testTty{lines: row.lines}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		code := cli.main(t.Context(), []string{"ur", "login"})
+		if code == urExitOk || len(target.authKeys) != 1 || len(target.bindings) != 0 {
+			t.Errorf("%s: exit %d, %d enrollments, %d bindings", row.name, code, len(target.authKeys), len(target.bindings))
+		}
+		if said := stdout.String(); !strings.Contains(said, "waits for approval") || !strings.Contains(said, sidecar.FormatSafetyNumber(number)) {
+			t.Errorf("%s: the login ended with %q", row.name, said)
+		}
+		if refused := stderr.String(); !strings.Contains(refused, "this device is signed in") || !strings.Contains(refused, row.want) {
+			t.Errorf("%s: the error reads %q", row.name, refused)
 		}
 	}
 }

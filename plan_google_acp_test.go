@@ -18,6 +18,7 @@ type testGoogleAcpAgent struct {
 	lines *bufio.Scanner
 }
 
+// Writes lines to the client.
 func (self *testGoogleAcpAgent) send(lines ...string) {
 	self.t.Helper()
 	for _, line := range lines {
@@ -27,6 +28,7 @@ func (self *testGoogleAcpAgent) send(lines ...string) {
 	}
 }
 
+// Requires the client's next line to be line.
 func (self *testGoogleAcpAgent) want(line string) {
 	self.t.Helper()
 	if !self.lines.Scan() {

@@ -21,6 +21,7 @@ type testAgentsFormingRepo struct {
 	forming *atomic.Bool
 }
 
+// Unreadable while the group forms.
 func (self *testAgentsFormingRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
 	if self.forming.Load() {
 		return nil, fmt.Errorf("%w: no generation of the repo is held: %w", ErrGkmUnavailable, errGkmGroupUnformed)

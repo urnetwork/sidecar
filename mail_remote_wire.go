@@ -9,7 +9,7 @@
 //	        The body streams on the wire: the paired device reads it into its cache's file or the result's text,
 //	        never more than the bound. The receiver writes it from the text its own read parsed, which that read
 //	        holds whole within MailSettings.ReadMaxByteCount; writing it from the message's blob through the Blobs
-//	        streaming seals is not built
+//	        streaming seals is not built. An attachment's is its bytes, its transfer encoding undone
 //	error   any other status: mailRemoteError as plain JSON, its code one of mailRemoteCode*, naming no input. A
 //	        message absent from what reads of its month says so beside the code, which a device that knows no such
 //	        word reads as absent
@@ -395,7 +395,7 @@ func mailRemoteErrorCode(err error) (int, string) {
 	case errors.Is(err, ErrSidecarEffectNotDone):
 		return http.StatusConflict, mailRemoteCodeNotDone
 	case errors.Is(err, ErrMailUnbound), errors.Is(err, ErrMailNoMailbox), errors.Is(err, ErrMailNoConfig),
-		errors.Is(err, ErrMailConfigNotSynced), errors.Is(err, ErrMailReposNoState):
+		errors.Is(err, ErrMailConfigNotSynced), errors.Is(err, ErrMailConfigUnopened), errors.Is(err, ErrMailReposNoState):
 		return http.StatusServiceUnavailable, mailRemoteCodeUnavailable
 	}
 	return http.StatusInternalServerError, mailRemoteCodeFailed
@@ -498,6 +498,13 @@ func (self *mailRemoteListPage) page() (*MailListPage, error) {
 type mailRemoteMessageRequest struct {
 	Month MailYearMonth `json:"month"`
 	Id    Id            `json:"id"`
+}
+
+// attachment's request; its reply is a MailAttachmentPart, its body the part's bytes.
+type mailRemoteAttachmentRequest struct {
+	Month MailYearMonth `json:"month"`
+	Id    Id            `json:"id"`
+	Index int           `json:"index"`
 }
 
 // read's reply beside its body, the text: MailReadResult less Text.

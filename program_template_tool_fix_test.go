@@ -28,6 +28,7 @@ type templateToolTestGuest struct {
 	commands [][]string
 }
 
+// Answers as a test check that fails on a broken file, or as the linter with a finding for each easy and hard line.
 func (self *templateToolTestGuest) CheckTree(ctx context.Context, tree map[string]string, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) ([]byte, int, error) {
 	if check.Whole {
 		if strings.Contains(strings.Join(slices.Collect(maps.Values(tree)), "\n"), "broken") {
@@ -64,6 +65,7 @@ func (self *templateToolTestGuest) fixTree(ctx context.Context, tree map[string]
 	return left, nil
 }
 
+// The agent's work: every finding written away, or two new ones for each hard one where it is hopeless.
 func (self *templateToolTestGuest) Fix(ctx context.Context, request ProgramTemplateFixRequest) (map[string]string, error) {
 	self.requests = append(self.requests, request)
 	tree := maps.Clone(request.Start)
@@ -90,6 +92,7 @@ func (self *templateToolTestGuest) Fix(ctx context.Context, request ProgramTempl
 	return tree, ctx.Err()
 }
 
+// The next scripted verdict, or none to be had.
 func (self *templateToolTestGuest) ReviewWork(ctx context.Context, work *ProgramTemplateReviewWork) (*HarnessReview, error) {
 	self.judged = append(self.judged, work)
 	if len(self.verdicts) == 0 {

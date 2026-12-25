@@ -133,6 +133,26 @@ func searchFetchOrder(manifest *SearchManifest, plan *SearchSyncPlan, lacking ma
 	return wanted
 }
 
+// The all shards plan wants that the round holds and can read, manifest's and staged ones, in fetch order.
+func searchAllHere(manifest *SearchManifest, plan *SearchSyncPlan, lacking map[SearchVersionFile]bool, companion bool) []*SearchManifestFile {
+	_, all := searchPlanSets(plan, companion)
+	numbers := map[*SearchManifestFile]uint32{}
+	files := []*SearchManifestFile{}
+	for _, wanted := range all {
+		file := searchHad(manifest, plan, wanted)
+		if file == nil || file.State != SearchManifestHeld || lacking[SearchVersionFile{Path: file.Path, Version: file.Version}] {
+			continue
+		}
+		parsed, _ := indexParsePath(file.Path, companion)
+		numbers[file] = parsed.shardNumber
+		files = append(files, file)
+	}
+	slices.SortFunc(files, func(a *SearchManifestFile, b *SearchManifestFile) int {
+		return cmp.Compare(numbers[b], numbers[a])
+	})
+	return files
+}
+
 // Cuts files into reads of at most the engine's paths and bytes; a file past the bytes alone goes in a read of its own.
 func (self *SearchSync) fetchBatches(files []*SearchSyncWanted) [][]*SearchSyncWanted {
 	batches := [][]*SearchSyncWanted{}
@@ -268,6 +288,10 @@ func (self *SearchSync) fetch(ctx context.Context, ref *searchSyncRef, manifest 
 	}
 	files := searchFetchOrder(manifest, plan, lacking, ref.args.companion, latest)
 	if run := ref.moreRun; run != nil && !latest {
+		// what the device holds already is searched with what it lacks
+		if err := run.here(ctx, searchAllHere(manifest, plan, lacking, ref.args.companion)); err != nil {
+			return false, err
+		}
 		// a call that goes on from a partial one fetches on from the first shard it has not searched, never restarting
 		files = slices.DeleteFunc(files, run.searchedBefore)
 	}

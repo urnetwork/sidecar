@@ -94,6 +94,23 @@ func TestAnEndedRecoveryIsFiledAgain(t *testing.T) {
 	}
 }
 
+// The log refuses the recovery filed in an ended one's place: the device still recovers by its code, so it signs nothing
+// on the word of a log that no anchor has checked, says why the first ended, and files again at the next words.
+func TestARefusedRefilingKeepsTheRecoveryItWouldReplace(t *testing.T) {
+	world := newRecoverTestWorld(t, true)
+	filed := world.mustRecover(SidecarRecoveryPending)
+	world.net.mustPost(world.laptop, bridge.SignedType_SIGNED_RECOVERY_VETO, &protocol.RecoveryVeto{Header: world.net.header(), ProposalId: filed.StatementId})
+	world.api.answers = []string{"refused"}
+	if result, err := world.recover(); !errors.Is(err, ErrSidecarActRefused) {
+		t.Fatalf("a refused refiling: %+v, %v", result, err)
+	}
+	world.expectEnded("its refiling refused", recoveryEndVetoed)
+	world.expectSigns("its refiling refused", "reader key", "own sign-out")
+	world.restart()
+	world.expectEnded("its refiling refused, after a restart", recoveryEndVetoed)
+	world.expectFiledAgain("its refiling refused", filed.StatementId, recoveryEndVetoed)
+}
+
 // §7.9's void: a rebind ends the recovery its old code filed, and the person holds the newer words. The old ones are
 // refused as retired, and the device still says why it waits; the new ones file again, where they were refused as
 // another code while the first recovery stood.

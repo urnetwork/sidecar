@@ -302,6 +302,10 @@ func (self *HarnessRemoteSession) callStream(ctx context.Context, cmd *HarnessRp
 		return nil, ErrHarnessRpcRefused
 	}
 	if watch != nil && response.Success {
+		if err := watch.begin(response); err != nil {
+			self.fail(err)
+			return nil, ErrHarnessRpcRefused
+		}
 		self.stream = watch
 		go self.receiveEvents(watch)
 	}

@@ -9,10 +9,12 @@
 //	            long to show whole is denied unasked. A file's new content alone may be cut, with its size stated
 //	question    the harness's own, with its own choices, as ask_person shows one
 //	unanswered  denied at PromptTimeout, and the harness is told nobody answered. Nothing is decided for the person
+//	many        PromptMaxCount wait for the person at once. One past them is denied unasked, and the harness is told why
 package sidecar
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -46,6 +48,14 @@ type harnessDrivenAsk struct {
 	refused string
 	// Tells the harness: the person's resolution, or nil and why there is none.
 	answer func(resolution *HarnessQuestionResolution, refused string) error
+}
+
+// Tells the harness, unless ctx says that it took the prompt back or that the turn is over.
+func (self *harnessDrivenAsk) tell(ctx context.Context, resolution *HarnessQuestionResolution, refused string) error {
+	if ctx.Err() != nil {
+		return nil
+	}
+	return self.answer(resolution, refused)
 }
 
 // What a permission would let the harness do.

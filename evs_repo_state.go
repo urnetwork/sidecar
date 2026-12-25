@@ -24,6 +24,7 @@
 //
 //	(none)    -> arriving{migration}            the destination's PUT /evs/v1/repos/<id>?migration=
 //	(none)    -> whole arriving{migration}      a fresh whole destination, closed to intake until bound
+//	whole arriving -> moved{migration, mode}    given back by its migration, which left the repo at its source
 //	moved     -> arriving{migration'}           a move back up into a store that keeps the repo's tombstone (QD-1559)
 //	arriving  -> active                         activate, once its group and history have landed and verified
 //	active    -> moving{migration}              the source's cut-over (POST .../move {to: moving})
@@ -309,7 +310,9 @@ func CheckEvsRepoTransition(prior *protocol.EvsRepoObject, next *protocol.EvsRep
 		}
 		return nil
 	}
-	if len(prior.GetMigrationWitnessUpdate()) != 0 || len(next.GetMigrationWitnessUpdate()) != 0 {
+	// a whole arrival that is given back drops what a cut off registration left to write, with the rest of its copy
+	givenBack := from == protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING && to == protocol.EvsRepoState_EVS_REPO_MOVED
+	if len(prior.GetMigrationWitnessUpdate()) != 0 && !givenBack || len(next.GetMigrationWitnessUpdate()) != 0 {
 		return refuse("a state change during a witness update")
 	}
 	receipt := next.GetMigrationActivationReceipt()
@@ -336,6 +339,10 @@ func CheckEvsRepoTransition(prior *protocol.EvsRepoObject, next *protocol.EvsRep
 			!bytes.Equal(prior.GetMigrationGroupForms(), next.GetMigrationGroupForms()) ||
 			prior.GetMigrationWitnessRevision() != next.GetMigrationWitnessRevision() {
 			return refuse("a seal naming another whole arrival or registration")
+		}
+	case from == protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING && to == protocol.EvsRepoState_EVS_REPO_MOVED:
+		if !bytes.Equal(prior.GetMigrationId(), next.GetMigrationId()) {
+			return refuse("a give-back of another whole arrival")
 		}
 	case from == protocol.EvsRepoState_EVS_REPO_WHOLE_SEALED && to == protocol.EvsRepoState_EVS_REPO_ACTIVE:
 		if !EvsRepoWholeSourceBound(prior) || next.GetMigrationWitnessRevision() != 0 || len(next.GetMigrationGroupForms()) != 0 {

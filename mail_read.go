@@ -72,7 +72,8 @@ type MailReadAttachment struct {
 	Type      string
 	ByteCount uint64
 	// ur://mail/<repo>/<yyyymm>/<message>/<index>: the message's repo, month and id, which the bytes stay inside
-	// (§15.7: attachments are never extracted, since content addressing would leak equality).
+	// (§15.7: attachments are never extracted, since content addressing would leak equality). A person's app saves one by
+	// its Index (SaveAttachment).
 	Link string
 }
 
