@@ -272,6 +272,36 @@ func TestStartNetworkGoesToTheAccountsClientAndBack(t *testing.T) {
 	}
 }
 
+// The person asks twice before the first ask has its client: one client is made, and neither ask is refused.
+func TestStartNetworkTwiceAtOnceIsOneStart(t *testing.T) {
+	world := newNetworkStartWorld(t)
+	ctx, running := t.Context(), world.sidecar
+	second := make(chan error, 1)
+	err := running.StartNetwork(ctx, SidecarActConfirmed, func(ctx context.Context) (*SidecarAuthClientResult, error) {
+		// the second ask takes this back before it waits for the first one's client
+		running.networkStartRefusal.Store(true)
+		go func() { second <- running.StartNetwork(t.Context(), SidecarActConfirmed, world.mint) }()
+		for running.NetworkStartRefused() {
+			select {
+			case err := <-second:
+				return nil, fmt.Errorf("the second ask ended first: %w", err)
+			case <-time.After(time.Millisecond):
+			}
+		}
+		return world.mint(ctx)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-second; err != nil || world.mints != 1 {
+		t.Fatalf("the second ask: %d clients, %v", world.mints, err)
+	}
+	awaitSidecarStatus(t, running, atStatus(SidecarStateOnline, 2))
+	if running.Paired() || running.NetworkStart() != SidecarNetworkStartAsked {
+		t.Fatalf("after both: paired %t, %q", running.Paired(), running.NetworkStart())
+	}
+}
+
 // ur.io's browser runs on a client of the account's own from its sign-in on: it needs no other, and has none to go back
 // to.
 func TestABrowserStartsTheNetworkOnTheClientItHas(t *testing.T) {
