@@ -13,7 +13,7 @@
 //	             rule takes any number near the word "code", which a report about a program is full of
 //
 // A message that waits, for the network or the person's decision, is scanned once more as it leaves, since the person may
-// have hidden a value it holds by then.
+// have hidden a value it holds by then, here or on another of their devices.
 //
 // A match says its class and where it starts, never the match. Package-level functions are safe for concurrent use.
 
@@ -21,12 +21,15 @@ package sidecar
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -105,6 +108,84 @@ func (self *supportScanner) scan(text string, names []string, fileTypes []uint32
 	return nil, nil
 }
 
+// What the person's list and patterns find in one part of a message: its text, a file's name or a text file. A queued
+// message never changes, so a place names the same bytes whenever it is scanned, and the outbox keeps no value beside it.
+type supportHiddenSpans struct {
+	// each one's start and end, in the part's order
+	Spans [][2]int `json:"spans,omitempty"`
+	// in place of more than SupportSettings.HiddenSpanMaxCount spans, their hash
+	Sum []byte `json:"sum,omitempty"`
+}
+
+// Whether every byte that found has hidden is hidden here too: a value the person keeps since, a part of one or two that
+// are found as one now is nothing new to them. Of a part with too many places to keep only the same ones are.
+func (self *supportHiddenSpans) covers(found *supportHiddenSpans) bool {
+	if len(self.Sum) != 0 || len(found.Sum) != 0 {
+		return bytes.Equal(self.Sum, found.Sum)
+	}
+	for _, span := range found.Spans {
+		start := span[0]
+		for _, told := range self.Spans {
+			if told[0] <= start && start < told[1] {
+				start = told[1]
+			}
+		}
+		if start < span[1] {
+			return false
+		}
+	}
+	return true
+}
+
+// Every place of a message that the person's list and patterns find, part by part: the text, each file's name and each text
+// file, which tell what the person was told of from what they hide later. It takes what scan takes.
+func (self *supportScanner) places(text string, names []string, fileTypes []uint32, read func(index int) ([]byte, func(), error)) ([]supportHiddenSpans, error) {
+	parts := make([]supportHiddenSpans, 0, 1+len(names)+len(fileTypes))
+	note := func(data []byte) error {
+		matches, err := self.shared(data)
+		if err != nil {
+			return err
+		}
+		part := supportHiddenSpans{}
+		for _, match := range matches {
+			part.Spans = append(part.Spans, [2]int{match.Start, match.End})
+		}
+		slices.SortFunc(part.Spans, func(a [2]int, b [2]int) int { return slices.Compare(a[:], b[:]) })
+		if self.settings.HiddenSpanMaxCount < len(part.Spans) {
+			sum := sha256.New()
+			for _, span := range part.Spans {
+				fmt.Fprintf(sum, "%d %d\n", span[0], span[1])
+			}
+			part = supportHiddenSpans{Sum: sum.Sum(nil)}
+		}
+		parts = append(parts, part)
+		return nil
+	}
+	if err := note([]byte(text)); err != nil {
+		return nil, err
+	}
+	for _, name := range names {
+		if err := note([]byte(name)); err != nil {
+			return nil, err
+		}
+	}
+	for i, fileType := range fileTypes {
+		if fileType != supportFileTypeText {
+			continue
+		}
+		data, release, err := read(i)
+		if err != nil {
+			return nil, err
+		}
+		err = note(data)
+		release()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return parts, nil
+}
+
 // What each message is scanned with; secrets are those the host adds, nil for none. A message no scan can read is never
 // sent unchecked.
 func (self *SupportClient) scanner(secrets SupportSecretSource) (*supportScanner, error) {
@@ -120,14 +201,26 @@ func (self *SupportClient) scanner(secrets SupportSecretSource) (*supportScanner
 }
 
 // Refuses a message that waited where it holds what the person hid since it was written, as Send would now: it stays on
-// this device as not sent, for the person to remove or to send again as it is. An automatic report has nobody's words.
-func (self *SupportClient) checkHidden(owner supportWriteOwner, item *supportOutboxItem) error {
-	if item.SecretConfirmed || item.Auto != nil {
+// this device as not sent, for the person to remove or to send again as it is. One they decided to send goes while nothing
+// is found beside what they were told of. An enumerated report, a person's own too, has nobody's words and needs no list:
+// that the list does not read may be the very failure it reports. arrived says that support holds the message's words and
+// its files' names, so that what its text files hold is all that is looked at.
+func (self *SupportClient) checkHidden(owner supportWriteOwner, item *supportOutboxItem, arrived bool) error {
+	if item.Tier == SupportTierAuto {
 		return nil
 	}
 	body := &SupportBody{}
 	if err := json.Unmarshal(item.Body, body); err != nil {
 		return err
+	}
+	if now := self.clock.Now(); !self.decisionsAsked && self.settings.RetryFirstInterval <= now.Sub(time.UnixMilli(item.CreatedMillis)) &&
+		!clockBeforeEnd(now, self.decisionsTaken.Add(self.settings.RetryFirstInterval)) {
+		// it waited, as while this device was offline, and the person may have hidden something on another meanwhile. Where
+		// their decisions do not come, the messages of this pass wait for them once, and the next pass asks again
+		self.decisionsAsked = true
+		if self.host.supportTakeDecisions(self.ctx) {
+			self.decisionsTaken = now
+		}
 	}
 	scanner, err := self.scanner(self.currentSources().Secrets)
 	if err != nil {
@@ -137,17 +230,39 @@ func (self *SupportClient) checkHidden(owner supportWriteOwner, item *supportOut
 	for _, file := range body.Files {
 		names = append(names, file.Name)
 	}
-	found, err := scanner.scan(body.Text, names, item.FileTypes, func(index int) ([]byte, func(), error) {
+	read := func(index int) ([]byte, func(), error) {
 		data, err := self.readOutboxAttachment(item.ClientRef, index+1, owner.store.Open)
 		return data, func() { clear(data) }, err
-	})
+	}
+	text, scannedNames := body.Text, names
+	if arrived {
+		text, scannedNames = "", nil
+	}
+	found, err := scanner.scan(text, scannedNames, item.FileTypes, read)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrSupportUnchecked, err)
 	}
-	if found != nil {
-		return found
+	if found == nil {
+		return nil
 	}
-	return nil
+	places, err := scanner.places(body.Text, names, item.FileTypes, read)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrSupportUnchecked, err)
+	}
+	if item.SecretConfirmed && len(item.Hidden) == len(places) {
+		first := 0
+		if arrived {
+			// the text files' parts come after the text's and the names'
+			first = 1 + len(names)
+		}
+		if slices.EqualFunc(item.Hidden[first:], places[first:], func(told supportHiddenSpans, now supportHiddenSpans) bool { return told.covers(&now) }) {
+			return nil
+		}
+	}
+	// what the person is told of now, which their Resend decides about
+	item.SecretConfirmed, item.Hidden = false, places
+	// refused here and not by the service: its class says that no other try mends it
+	return errors.Join(&supportServiceError{result: SupportLogPostResultClientError}, found)
 }
 
 // What may stand between a code and the phrase before it: "(OTP) is ", " for Example is ", " - ", "\": \"". And between a

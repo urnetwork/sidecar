@@ -118,10 +118,12 @@ func TestEvsQueueCountsWhatIsOnItsWayApartFromWhatStays(t *testing.T) {
 	counted := func(when string, going int, stays int) {
 		t.Helper()
 		client := writer.test.client
-		state := &SidecarStorageState{Mode: string(StorageModeIsland)}
-		client.fillQueueStatus(state)
-		if state.Queued != going || state.Left != stays {
-			t.Errorf("%s the status counts %d on their way and %d left, not %d and %d", when, state.Queued, state.Left, going, stays)
+		// the island by either name: its own, and the network's store's, which its person gave it in place
+		for _, state := range []*SidecarStorageState{{Mode: string(StorageModeIsland)}, {Mode: string(StorageModeNetwork), HolderThis: true, takesLeft: true}} {
+			client.fillQueueStatus(state)
+			if state.Queued != going || state.Left != stays {
+				t.Errorf("%s the status of a store named %s counts %d on their way and %d left, not %d and %d", when, state.Mode, state.Queued, state.Left, going, stays)
+			}
 		}
 		if records, _, err := client.writeQueue().leftBehind(own, true); err != nil || len(records) != stays {
 			t.Errorf("%s %d changes are listed, not %d, %v", when, len(records), stays, err)
@@ -224,11 +226,32 @@ func TestEvsQueueOnAnotherNetworksStoreCountsWhatWaitsForTheOneLeft(t *testing.T
 	}
 	counted("once an import set them aside", 1, 2)
 	writer.holder.comeBack()
+	// the two left over stay in the queue, so it does not empty as deliverAll has it
 	if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	writer.requireCommitted(t, change)
 	counted("once its own is delivered", 0, 2)
+}
+
+// A change for a store that this device left is counted between the two reads the sync status takes: none waits for the
+// holder, never fewer than none.
+func TestEvsQueueStatusCountsNeverBelowNone(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	client := writer.test.client
+	queue := client.writeQueue()
+	if status, err := client.QueueStatus(); err != nil || status.Count != 0 {
+		t.Fatalf("an empty queue: %+v, %v", status, err)
+	}
+	client.args.Config = func() GkmAuthView {
+		// asked between the two reads
+		waiting := queue.waitingCount.Add(1)
+		queue.waitingBySource.Store(&map[[32]byte]int{{9}: int(waiting)})
+		return &ConfigState{genesisChain: [32]byte{5}}
+	}
+	if status, err := client.QueueStatus(); err != nil || status.Count != 0 || status.Text != "" {
+		t.Errorf("the sync status says %+v: %v", status, err)
+	}
 }
 
 // A device that a second store left with nothing waiting for it goes to one more island: what still waits for the first

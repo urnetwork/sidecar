@@ -8,6 +8,7 @@ package sidecar
 import (
 	"cmp"
 	"context"
+	"errors"
 	"net"
 	"net/netip"
 	"slices"
@@ -305,8 +306,33 @@ func (self *Sidecar) modelEnclaveConfig(ctx context.Context) (*MemberHarnessConf
 	return check.config(func() (*MemberHarnessConfigRead, error) { return self.readModelEnclaveConfig(ctx) })
 }
 
-// See modelEnclaveConfig: one read from the sponsor's vault.
+// See modelEnclaveConfig: the file from the sponsor's vault, under the admission and the incarnation that stand as it is
+// read (readSponsorVaultAgain).
 func (self *Sidecar) readModelEnclaveConfig(ctx context.Context) (*MemberHarnessConfigRead, error) {
+	return readSponsorVaultAgain(ctx, self.settings.ModelsKey, func() (*MemberHarnessConfigRead, error) {
+		return self.readModelEnclaveConfigOnce(ctx)
+	})
+}
+
+// Makes read, one of an agents' enclave's from its sponsor's vault, again where the vault's other writers overtook it. An
+// enclave holds no copy to go on with, as a member's own device does (MemberHarnessConfig.ReadKept), and a batch of
+// agents claims its sessions there at once: a model, a tool or an instruction refused for it ends a run of hours. Any
+// other failure stands, and the last of ConfigReadAttemptCount tries' own.
+func readSponsorVaultAgain[T any](ctx context.Context, settings *ModelsKeySettings, read func() (T, error)) (T, error) {
+	if settings == nil {
+		settings = DefaultModelsKeySettings()
+	}
+	for attempt := 1; ; attempt += 1 {
+		result, err := read()
+		if !evsReadOvertaken(err) || ctx.Err() != nil || settings.ConfigReadAttemptCount <= attempt {
+			return result, err
+		}
+	}
+}
+
+// One read, under the admission and the incarnation that stand as it is made. A vault that did not answer it is no
+// refusal: ErrPlanEnclave says that this enclave no longer stands for its sponsor.
+func (self *Sidecar) readModelEnclaveConfigOnce(ctx context.Context) (*MemberHarnessConfigRead, error) {
 	state, err := self.enclaveDaemonState()
 	if err != nil {
 		return nil, err
@@ -321,10 +347,14 @@ func (self *Sidecar) readModelEnclaveConfig(ctx context.Context) (*MemberHarness
 		return nil, ErrPlanEnclave
 	}
 	file, err := self.planEnclaveFile(ctx, admission)
-	if err != nil || !planEnclaveIncarnation(file, admission.EnclaveTagId, device) {
+	if err != nil && !errors.Is(err, ErrEvsPathAbsent) {
+		return nil, err
+	}
+	// a vault that lists no enclave names this one no more than a file of another incarnation does
+	if !planEnclaveIncarnation(file, admission.EnclaveTagId, device) {
 		return nil, ErrPlanEnclave
 	}
-	read, err := self.EnclaveDaemonSponsorReader(file.EnclaveId, device)
+	read, err := self.enclaveDaemonSponsorReadOnce(file.EnclaveId, device)
 	if err != nil {
 		return nil, err
 	}

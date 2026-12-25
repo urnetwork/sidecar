@@ -14,6 +14,7 @@ import (
 	cryptorand "crypto/rand"
 	"crypto/sha256"
 	"errors"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -66,10 +67,12 @@ func (self *testCloudEnclaveClock) waited() int {
 	return self.waits
 }
 
-// A VM whose console the test writes: the nth read answers the nth snapshot, the last one again after that.
+// A VM whose console the test writes: the nth read answers the nth snapshot, the last one again after that, and fails
+// first with each of readErrs.
 type testCloudEnclaveVm struct {
 	stateLock sync.Mutex
 	consoles  [][]byte
+	readErrs  []error
 	reads     int
 	deletes   int
 }
@@ -80,6 +83,9 @@ func (self *testCloudEnclaveVm) ReadConsole(ctx context.Context) ([]byte, error)
 	defer self.stateLock.Unlock()
 	console := self.consoles[min(self.reads, len(self.consoles)-1)]
 	self.reads += 1
+	if self.reads <= len(self.readErrs) {
+		return nil, self.readErrs[self.reads-1]
+	}
 	return bytes.Clone(console), nil
 }
 
@@ -109,10 +115,12 @@ type testCloudEnclaveWorld struct {
 	expiresMs int64
 	enrolled  CloudEnclaveEnrolled
 	record    *SidecarIdentityRecord
-	anchor    *SidecarAnchor
-	clock     *testCloudEnclaveClock
-	settings  *CloudEnclaveSettings
-	provider  *CloudEnclaveProvider
+	// what api's next answers for an identity fail with
+	identityErrs []error
+	anchor       *SidecarAnchor
+	clock        *testCloudEnclaveClock
+	settings     *CloudEnclaveSettings
+	provider     *CloudEnclaveProvider
 }
 
 // The device's authority, whose verified state is the net's own at each read.
@@ -121,6 +129,7 @@ type testCloudEnclaveAuthority struct {
 	net *testEnclaveNet
 }
 
+// The net's state now.
 func (self *testCloudEnclaveAuthority) configVerifiedState() *ConfigState {
 	return self.net.log.State()
 }
@@ -157,8 +166,13 @@ func newTestCloudEnclaveWorld(t *testing.T, role protocol.EnclaveRole) *testClou
 		Admitter: admit.admitter,
 		Policy:   func() (*ComputePolicy, error) { return world.verify.policy, nil },
 		Identity: func(ctx context.Context, sidecarId Id) (*SidecarIdentityRecord, error) {
+			if 0 < len(world.identityErrs) {
+				err := world.identityErrs[0]
+				world.identityErrs = world.identityErrs[1:]
+				return nil, err
+			}
 			if sidecarId != world.record.SidecarId {
-				return nil, errors.New("no such sidecar")
+				return nil, &SidecarApiError{Route: "GET /sidecar/identity/<sidecar_id>", Status: http.StatusNotFound}
 			}
 			return world.record, nil
 		},
@@ -456,6 +470,7 @@ type testEndedEgress struct {
 	end context.CancelFunc
 }
 
+// Ends the person's session and waits for ctx, so the first session never opens.
 func (self *testEndedEgress) Session(ctx context.Context, args *ServiceEgressDialArgs) (ServiceEgressDialSession, error) {
 	self.end()
 	<-ctx.Done()
@@ -485,6 +500,112 @@ func TestCloudEnclaveStandsWhenItsCheckIsEnded(t *testing.T) {
 	world.verify.verifier.attest.collateral = records
 	if verified, err := world.provider.Verify(t.Context(), world.args(vm)); verified == nil || err != nil {
 		t.Fatalf("the check made again answered %v", err)
+	}
+}
+
+// A hardware maker's records whose first reads fail, each with the next of errs.
+type testFailingCollateral struct {
+	attestCollateralGetter
+	errs []error
+}
+
+// Answers the scripted errors in order, then the item.
+func (self *testFailingCollateral) Get(ctx context.Context, ref *AttestCollateralRef, policy *ComputePolicy) (*AttestCollateralItem, error) {
+	if len(self.errs) == 0 {
+		return self.attestCollateralGetter.Get(ctx, ref, policy)
+	}
+	err := self.errs[0]
+	self.errs = self.errs[1:]
+	return nil, err
+}
+
+// A check that gets no answer refuses nothing: this device offline for a moment, api down or a hardware maker's server
+// that does not answer says nothing of the VM, which the person pays for and an enclave restarted there runs on. What did
+// not answer is asked again, and the same evidence then passes, its nonce unspent until it does; what never answers
+// leaves the VM standing at the deadline, unadmitted, and the check made again later passes. A refusal of this device's
+// own access to the cloud ends the check at once and says so. What was answered and refused still deletes the VM.
+func TestCloudEnclaveStandsWhileItsCheckGetsNoAnswer(t *testing.T) {
+	offline := errors.New("no route to host")
+	unavailable := &AttestCollateralError{Item: "intel/tcb-info", Check: AttestCollateralCheckUnavailable}
+	down := &SidecarApiError{Route: "GET /sidecar/identity/<sidecar_id>", Status: http.StatusServiceUnavailable}
+	many := 1 + int(DefaultCloudEnclaveSettings().EvidenceWaitTimeout/DefaultCloudEnclaveSettings().EvidencePollInterval)
+	for _, test := range []struct {
+		name           string
+		readErrs       []error
+		identityErrs   []error
+		collateralErrs []error
+		// the first check's error, nil for one that passes
+		want    error
+		deletes int
+	}{
+		{name: "each for a moment", readErrs: []error{offline, offline}, identityErrs: []error{offline, down}, collateralErrs: []error{unavailable}},
+		{name: "the console never read", readErrs: slices.Repeat([]error{offline}, many), want: ErrCloudEnclaveUnanswered},
+		{name: "the cloud refused this device", readErrs: []error{cloudRefusal(CloudCodeSignIn, "sign in again")}, want: ErrCloudEnclaveUnanswered},
+		{name: "api never answered", identityErrs: slices.Repeat([]error{down}, many), want: ErrCloudEnclaveUnanswered},
+		{name: "a maker never answered", collateralErrs: slices.Repeat([]error{unavailable}, many), want: ErrCloudEnclaveUnanswered},
+		{name: "a maker's record refused", want: ErrCloudEnclaveEvidence, deletes: 1,
+			collateralErrs: []error{&AttestCollateralError{Item: "intel/tcb-info", Check: AttestCollateralCheckSignature}}},
+	} {
+		world := newTestCloudEnclaveWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS)
+		vm := &testCloudEnclaveVm{readErrs: test.readErrs, consoles: [][]byte{
+			append([]byte(world.bootLines()), world.framed(t, world.verify.nonce, world.bootstrap, world.verify.keys)...),
+		}}
+		world.identityErrs = test.identityErrs
+		collateral := &testFailingCollateral{attestCollateralGetter: world.verify.verifier.attest.collateral, errs: test.collateralErrs}
+		world.verify.verifier.attest.collateral = collateral
+		started := world.clock.Now()
+		verified, err := world.provider.Verify(t.Context(), world.args(vm))
+		if (verified == nil) != (test.want != nil) || !errors.Is(err, test.want) {
+			t.Fatalf("%s: %v", test.name, err)
+		}
+		if code := CloudErrorCode(err); test.name == "the cloud refused this device" && (code != CloudCodeSignIn || world.clock.waited() != 0) {
+			t.Errorf("%s: code %q after %d waits", test.name, code, world.clock.waited())
+		}
+		if waited := world.clock.Now().Sub(started); world.settings.EvidenceWaitTimeout < waited {
+			t.Errorf("%s: the check took %s", test.name, waited)
+		}
+		if _, deletes := vm.counts(); deletes != test.deletes {
+			t.Fatalf("%s: the VM was deleted %d times: %v", test.name, deletes, err)
+		}
+		if test.want != ErrCloudEnclaveUnanswered {
+			continue
+		}
+		// all answer again: the VM that stood passes the check it was left with
+		vm.readErrs, world.identityErrs, collateral.errs = nil, nil, nil
+		if verified, err := world.provider.Verify(t.Context(), world.args(vm)); verified == nil || err != nil {
+			t.Errorf("%s: the check made again: %v", test.name, err)
+		}
+	}
+}
+
+// A policy that lapses while a VM is checked deletes no VM: read before the evidence, it is asked again with the nonce
+// unspent; lapsed just after the evidence passed, the profile's end is the one the check began with.
+func TestCloudEnclaveStandsWhenThePolicyLapsesDuringItsCheck(t *testing.T) {
+	for _, lapsedAt := range []int{1, 2} {
+		world := newTestCloudEnclaveWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS)
+		vm := &testCloudEnclaveVm{consoles: [][]byte{
+			append([]byte(world.bootLines()), world.framed(t, world.verify.nonce, world.bootstrap, world.verify.keys)...),
+		}}
+		args := *world.provider.args
+		reads := 0
+		args.Policy = func() (*ComputePolicy, error) {
+			reads += 1
+			if reads == lapsedAt {
+				return nil, ErrComputePolicyNotCurrent
+			}
+			return world.verify.policy, nil
+		}
+		provider, err := NewCloudEnclaveProvider(&args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		verified, err := provider.Verify(t.Context(), world.args(vm))
+		if _, deletes := vm.counts(); err != nil || deletes != 0 {
+			t.Fatalf("lapsed at read %d: %v, %d deletions", lapsedAt, err, deletes)
+		}
+		if verified.ProfileExpiresMs != world.expiresMs {
+			t.Errorf("lapsed at read %d: the profile ends at %d", lapsedAt, verified.ProfileExpiresMs)
+		}
 	}
 }
 

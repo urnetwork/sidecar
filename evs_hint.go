@@ -10,7 +10,11 @@
 //	            alarm: every subscribed ref is read, and the new sequence adopted
 //	reset       a reset notice that moved the repo's topic catches the repo up at once, fresh
 //	incomplete  NoteIncompleteReset: a full resync of every subscribed repo, which a background daemon first delays by
-//	            a random 0-10 min, so a resident's restart does not bring every daemon at once
+//	            a random 0-10 min, so a resident's restart does not bring every daemon at once. The component calls it for
+//	            a notice its generation's queue dropped, and for one that names no repo (evs_component.go)
+//	start       the same resync once as the rounds begin, over the subscriptions the last run left: the push client keeps
+//	            a version as applied before the read it asked for runs, so where the process ended in between no page
+//	            names that commit again, and an app opened for minutes at a time never reaches the hourly resync
 //
 // Each only queues reads and wakes the rounds; none waits, as a hint's subscriber must not (PROTO-M1-06). A hint names
 // no path and carries no authority: a read verifies whatever it finds.
@@ -18,6 +22,8 @@
 // On every leg. Safe for concurrent use.
 
 package sidecar
+
+import "time"
 
 // A hint's push sequence and the ref its EvsHeadChanged names: see the file header.
 func (self *evsSubscriber) noteHint(repoId Id, sequence uint64, refId Id) {
@@ -65,16 +71,25 @@ func (self *evsSubscriber) noteIncompleteReset() {
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		wait := self.random(self.client.settings.SubscribeResetMaxWait)
-		if !self.client.settings.SubscribeBackground {
-			wait = 0
-		}
-		at := self.client.clock.Now().Add(wait)
-		if self.resetResyncAt.IsZero() || at.Before(self.resetResyncAt) {
-			self.resetResyncAt = at
-		}
+		self.queueFullResyncWithLock()
 	}()
 	self.wakeRounds()
+}
+
+// Owes every subscribed repo a read, at once, or on a background daemon a random time below SubscribeResetMaxWait on.
+// Nothing with no subscription, whose first read its lease brings.
+func (self *evsSubscriber) queueFullResyncWithLock() {
+	if self.loaded && len(self.subscriptions) == 0 {
+		return
+	}
+	wait := time.Duration(0)
+	if self.client.settings.SubscribeBackground {
+		wait = self.random(self.client.settings.SubscribeResetMaxWait)
+	}
+	at := self.client.clock.Now().Add(wait)
+	if self.resetResyncAt.IsZero() || at.Before(self.resetResyncAt) {
+		self.resetResyncAt = at
+	}
 }
 
 // A reset's notice that evs:<repo_id> moved without a hint (§6.8's PushReset, a versions refetch, a clock's fall), at

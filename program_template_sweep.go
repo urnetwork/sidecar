@@ -246,7 +246,10 @@ func templateEntry(item *templateSweepItem, declaration *templateDeclaration, fi
 			}
 		}
 	}
-	// a linker directive may stand anywhere in the package, and reflection names it in a string
+	// a linker directive may stand anywhere in the package, and reflection names it in a string: alone, or as the end of
+	// a path, "shop.cart:close_basket", "example.com/shop.(*Cart).Close" or "handlers/cart.close", whatever marks join its
+	// parts, or of an entry point, "close = shop.cart:close_basket"
+	quoted := regexp.MustCompile("[\"'`](?:[\\w.-]+\\s*=\\s*)?(?:[^\"'`\\s]*[^\\pL\\pN_\"'`\\s-])?" + regexp.QuoteMeta(item.symbol) + "[\"'`]")
 	for _, name := range slices.Sorted(maps.Keys(files)) {
 		text := files[name]
 		if templateVendored(name) || !strings.Contains(text, item.symbol) {
@@ -255,7 +258,7 @@ func templateEntry(item *templateSweepItem, declaration *templateDeclaration, fi
 		if path.Ext(name) == ".go" && templateLinked(text, item.symbol) {
 			return "a linker directive enters it"
 		}
-		if len(item.symbol) > 2 && (strings.Contains(text, `"`+item.symbol+`"`) || strings.Contains(text, `'`+item.symbol+`'`)) && templateLanguageOf(name) != "" {
+		if len(item.symbol) > 2 && templateLanguageOf(name) != "" && quoted.MatchString(text) {
 			return "its name is in a string at " + name
 		}
 	}

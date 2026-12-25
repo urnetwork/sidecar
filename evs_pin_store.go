@@ -266,14 +266,18 @@ type evsPinAuthority struct {
 	refReadCounts map[evsRefKey]int
 	refChains     map[evsRefKey]*evsRefChains
 	// per repo, the imports this device settled, and the repos evs answered of, in memory only, that it keeps none to
-	// take (evs_imported.go). importTurn holds one while a read settles one
+	// take (evs_imported.go)
 	repoIdImports     map[Id][]*EvsImportTaken
 	repoIdImportAsked map[Id]bool
-	// per repo, in memory only, the last ask that had no answer, and since when reads are withheld for its import, not
-	// judged yet
+	// per repo, in memory only, the last ask that had no answer; and until its import is judged, since when that is signed
+	// above this device's log, and how long the asks that ended with their callers stood open in all
 	repoIdImportUnanswered map[Id]*evsImportUnanswered
-	repoIdImportWithheld   map[Id]time.Time
-	importTurn             chan struct{}
+	repoIdImportAhead      map[Id]time.Time
+	repoIdImportLeft       map[Id]time.Duration
+	// how often a client reached another store: what an ask under way then learns is not noted
+	importStoreCount uint64
+	// per repo, a channel that holds one while a read settles the repo's import, made on first use
+	repoIdImportTurn map[Id]chan struct{}
 	// The ERASEs held for an import (evs_erase_kept.go): their files' names per repo, under erasureLock with the files,
 	// and each repo's due ones, under stateLock.
 	erasureLock        sync.Mutex
@@ -327,8 +331,9 @@ func newEvsPinAuthority() *evsPinAuthority {
 		repoIdImportAsked: map[Id]bool{},
 
 		repoIdImportUnanswered: map[Id]*evsImportUnanswered{},
-		repoIdImportWithheld:   map[Id]time.Time{},
-		importTurn:             make(chan struct{}, 1),
+		repoIdImportAhead:      map[Id]time.Time{},
+		repoIdImportLeft:       map[Id]time.Duration{},
+		repoIdImportTurn:       map[Id]chan struct{}{},
 
 		repoIdHeldErasures: map[Id]map[string]bool{},
 		repoIdDueErasures:  map[Id]*evsDueErasures{},
@@ -999,6 +1004,12 @@ func (self *EvsPinStore) reseedCount(repoId Id, refId Id) uint64 {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.refReseedCounts[evsRefKey{repoId: repoId, refId: refId}]
+}
+
+// Whether a verified EvsReseed or an import lowered the ref's pin since ask: a head below the pin asked at is no fork then,
+// and the read is stale.
+func (self *EvsPinStore) fellSince(repoId Id, refId Id, ask *evsPinAsk) bool {
+	return self.reseedCount(repoId, refId) != ask.reseeds
 }
 
 // Drops every pin and read record of a repo, as a shred does (§11.12).

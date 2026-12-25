@@ -317,6 +317,8 @@ type sidecarSearch struct {
 	conditions *MonitorValue[SidecarSearchConditions]
 	// whether the app is in the foreground, as SetSearchForeground last reported it (search_foreground.go)
 	foreground *MonitorValue[bool]
+	// the cap on all as SetSearchAllCacheByteCount last gave it, nil before a call
+	allCacheByteCount atomic.Pointer[int64]
 
 	stateLock sync.Mutex
 	networkId Id
@@ -614,6 +616,37 @@ func (self *Sidecar) SearchConditions() (SidecarSearchConditions, chan struct{})
 		conditions.Unmetered = true
 	}
 	return conditions, changed
+}
+
+// Sets the most bytes of all this device keeps of its network from now on, 0 for no cap (§18.4's caps row): a phone's host
+// reads its free space at start and before each background window, and this core reads no platform API. A cap that
+// falls evicts at the next window's end, and holds every fetch of all from now.
+func (self *Sidecar) SetSearchAllCacheByteCount(byteCount int64) {
+	byteCount = max(0, byteCount)
+	self.searchOf().allCacheByteCount.Store(&byteCount)
+}
+
+// The cap on all in force, 0 for none: the host's last, or before one the settings' Search.AllCacheByteCount.
+func (self *Sidecar) SearchAllCacheByteCount() int64 {
+	if byteCount := self.searchOf().allCacheByteCount.Load(); byteCount != nil {
+		return *byteCount
+	}
+	return self.settings.Search.AllCacheByteCount
+}
+
+// The bytes of all this device keeps of its network on its disk now, 0 where the cache cannot be read or lives in
+// memory. Its host counts them as free, as its cap is a share of the space there is for all: a share of what all leaves
+// would fall as all is fetched, and a window's end would evict what the cap before it let in.
+func (self *Sidecar) SearchAllKeptByteCount() int64 {
+	cache, err := self.SearchCache()
+	if err != nil || cache.memory {
+		return 0
+	}
+	byteCount, err := cache.allByteCountBut(Id{}, Id{})
+	if err != nil {
+		return 0
+	}
+	return byteCount
 }
 
 // Runs one background window (§18.5's RunBackgroundSync): ctx's deadline is its budget, read on the Sidecar's clock, so

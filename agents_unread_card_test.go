@@ -1,7 +1,7 @@
 //go:build !ios_extension && !sidecar_http
 
-// What no caller takes from a list that went on without a card its store will not give (SkillSettings.CardUnreadTimeout):
-// that there is no such agent.
+// What no caller takes from a list that went on without a card its store will not give (SkillSettings.CardUnreadTimeout),
+// or that has more cards beside it than it shows (SkillSettings.CardListMaxCount): that there is no such agent.
 
 package sidecar
 
@@ -20,6 +20,7 @@ type testAgentsCutRepo struct {
 	path string
 }
 
+// The one path's history, said to be short.
 func (self *testAgentsCutRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
 	history, err := self.AgentsRepoAccess.History(ctx, args)
 	if err == nil && args.Path == self.path {
@@ -97,6 +98,122 @@ func TestRunStateBesideACardNotRead(t *testing.T) {
 	away.Store(false)
 	if state, err := env.phone.runState(world.ctx, env.boss.AgentId, runId); err != nil || state != AgentStateWorking {
 		t.Errorf("the run once the card is given: %q, %v", state, err)
+	}
+}
+
+// A finished run of an agent that retired since goes on elsewhere and its session ends, whatever other card is not given:
+// the retired card says that the agent holds none any more.
+func TestRunStateOfARetiredAgentBesideACardNotRead(t *testing.T) {
+	env := newTestAgentThreadEnv(t)
+	world := env.world
+	if _, err := env.laptop.Retire(world.ctx, "fix"); err != nil {
+		t.Fatal(err)
+	}
+	loseTestAgentCard(t, world, env.phone, "orchestrator")
+	if state, err := env.phone.runState(world.ctx, env.fix.AgentId, testConfigId("the run")); err != nil || state != "" {
+		t.Errorf("a retired agent's run beside a card not given: %q, %v", state, err)
+	}
+}
+
+// One card more than a list shows, name's among those left over, for every client of the world.
+func shortenTestAgentCards(t *testing.T, world *testAgentCardsWorld, client *AgentsClient, name AgentName) {
+	t.Helper()
+	world.settings.CardListMaxCount = 1
+	cards, err := client.Cards(world.ctx, true)
+	if err != nil || len(cards) != 1 || cards[0].Card.Name == name {
+		t.Fatalf("the list to show has room for %s: %d, %v", name, len(cards), err)
+	}
+}
+
+// The agent that reaches out reads a message to every agent though a list has no room for its card, so a tainted run's
+// waits for its person.
+func TestTaintedBroadcastWaitsPastAListsLength(t *testing.T) {
+	env := newTestAgentsEnclaveEnv(t)
+	world := env.world
+	if _, err := env.laptop.Register(world.ctx, &AgentRegisterArgs{Name: "aaron", Harness: "ur 1.0", Model: "local-gemma"}); err != nil {
+		t.Fatal(err)
+	}
+	shortenTestAgentCards(t, world, env.laptop, "builder")
+	gate := &testAgentsGate{}
+	tools, err := NewAgentsTools(&AgentsToolsArgs{Client: func() (*AgentsClient, error) { return env.laptop, nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	caller := &AgentsToolCaller{Agent: "orchestrator", NameFixed: true, Tainted: func() bool { return true }, Authorize: gate.authorize,
+		TaintReasons: func() []RunTaintReason { return []RunTaintReason{"web_fetch"} }}
+	writes := world.writeCount
+	pending := &ApprovalPendingError{}
+	if _, err := tools.Broadcast(world.ctx, caller, &AgentBroadcastToolArgs{Body: "what the page said"}); !errors.As(err, &pending) ||
+		world.writeCount != writes || len(gate.presented) != 1 {
+		t.Errorf("a broadcast to more agents than a list shows: %v, %d writes, %d requests", err, world.writeCount-writes, len(gate.presented))
+	}
+}
+
+// The person's card and each agent's own repo are found past what a list shows: messages to the person are taken in and
+// answered to their repo, and a thread in an agent's repo is searched for.
+func TestPersonAndReposPastAListsLength(t *testing.T) {
+	world := newTestAgentCardsWorld(t)
+	laptop, phone := world.client(world.laptop), world.client(world.phone)
+	me, err := laptop.RegisterMe(world.ctx, &AgentRegisterMeArgs{Name: "zoe", Harness: "ur 1.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	repoIds := []Id{}
+	for _, name := range []string{"aaron", "fix"} {
+		registration, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: name, Harness: "ur 1.0"})
+		if err != nil || registration.InboxRepoId == (Id{}) {
+			t.Fatalf("%s: %+v, %v", name, registration, err)
+		}
+		repoIds = append(repoIds, registration.InboxRepoId)
+	}
+	shortenTestAgentCards(t, world, phone, me.Name)
+	place, err := phone.placeWithRepo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if name := agentsPersonName(world.ctx, phone); name != me.Name {
+		t.Errorf("the person's card is named %q, want %q", name, me.Name)
+	}
+	if name, repoId := phone.personRepo(world.ctx, place, phone.cardReader(world.ctx, place)); name != me.Name || repoId != me.InboxRepoId {
+		t.Errorf("the person's repo: %q, %s, want %s", name, repoId, me.InboxRepoId)
+	}
+	if ingested, err := phone.ingestRepos(world.ctx, place, &AgentIngestArgs{Me: true}, phone.cardReader(world.ctx, place)); err != nil ||
+		!slices.Equal(ingested, []Id{me.InboxRepoId}) {
+		t.Errorf("the repos whose deposits the person's device takes in: %v, %v", ingested, err)
+	}
+	searched, err := agentsMemberRepos(world.ctx, phone, place)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, repoId := range append(repoIds, me.InboxRepoId) {
+		if !slices.Contains(searched, repoId) {
+			t.Errorf("the member's repos leave out %s: %v", repoId, searched)
+		}
+	}
+}
+
+// A new incarnation takes over every card of its enclave's, and a run's state is found, past what a list shows.
+func TestCardsPastAListsLengthAreActedOn(t *testing.T) {
+	env := newTestAgentsEnclaveEnv(t)
+	world := env.world
+	if _, err := env.laptop.Register(world.ctx, &AgentRegisterArgs{Name: "aaron", Harness: "ur 1.0", Model: "local-gemma"}); err != nil {
+		t.Fatal(err)
+	}
+	runId := testConfigId("the run")
+	status := &AgentStatus{State: AgentStateWorking, RunId: runId, Updated: world.now()}
+	if err := env.laptop.WriteStatus(world.ctx, &AgentStatusWrite{Name: "orchestrator", Status: status}); err != nil {
+		t.Fatal(err)
+	}
+	second := testConfigId("agents build1 incarnation 2")
+	world.addIncarnation(second, env.enclave)
+	world.revoke(env.first)
+	incarnation := world.client(second)
+	shortenTestAgentCards(t, world, incarnation, "builder")
+	if state, err := env.phone.runState(world.ctx, env.boss.AgentId, runId); err != nil || state != AgentStateWorking {
+		t.Errorf("the run of an agent past the list: %q, %v", state, err)
+	}
+	if taken, err := incarnation.TakeOverEnclaveCards(world.ctx); err != nil || !slices.Equal(taken, []AgentName{"builder"}) {
+		t.Errorf("a takeover past the list: %v, %v", taken, err)
 	}
 }
 

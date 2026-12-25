@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/netip"
@@ -30,6 +31,7 @@ type importGateTestListener struct {
 	once    sync.Once
 }
 
+// The next connection dialed, until the listener closes.
 func (self *importGateTestListener) Accept() (net.Conn, error) {
 	select {
 	case conn := <-self.conns:
@@ -39,11 +41,13 @@ func (self *importGateTestListener) Accept() (net.Conn, error) {
 	}
 }
 
+// Closes once.
 func (self *importGateTestListener) Close() error {
 	self.once.Do(func() { close(self.done) })
 	return nil
 }
 
+// The address it was opened at.
 func (self *importGateTestListener) Addr() net.Addr {
 	return net.TCPAddrFromAddrPort(netip.MustParseAddrPort(self.address))
 }
@@ -78,27 +82,37 @@ type importGateTestHalves struct {
 	sending net.Conn
 }
 
+// Both ends of a connection over two pipes.
 func newImportGateTestHalves() (net.Conn, net.Conn) {
 	nearSends, farReads := net.Pipe()
 	farSends, nearReads := net.Pipe()
 	return &importGateTestHalves{Conn: nearReads, sending: nearSends}, &importGateTestHalves{Conn: farReads, sending: farSends}
 }
 
+// Sends on this end's own pipe.
 func (self *importGateTestHalves) Write(part []byte) (int, error) { return self.sending.Write(part) }
+
+// The deadline of the sending pipe.
 func (self *importGateTestHalves) SetWriteDeadline(until time.Time) error {
 	return self.sending.SetWriteDeadline(until)
 }
+
+// Ends the sending alone.
 func (self *importGateTestHalves) CloseWrite() error { return self.sending.Close() }
+
+// Ends both ways.
 func (self *importGateTestHalves) Close() error {
 	return errors.Join(self.sending.Close(), self.Conn.Close())
 }
 
+// The addresses the test set for host.
 func (self *importGateTestWorld) PublicAddresses(ctx context.Context, host string) ([]netip.Addr, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return slices.Clone(self.answers[host]), nil
 }
 
+// A listener at address, refused where one stands.
 func (self *importGateTestWorld) listen(network, address string) (net.Listener, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -110,6 +124,7 @@ func (self *importGateTestWorld) listen(network, address string) (net.Listener, 
 	return listener, nil
 }
 
+// Notes the dial, and serves its far end as the test does.
 func (self *importGateTestWorld) dial(ctx context.Context, host string, addresses []netip.Addr) (net.Conn, error) {
 	near, far := self.ends()
 	self.stateLock.Lock()
@@ -194,6 +209,7 @@ func importGateTestAnswer(t *testing.T, answer []byte) (dnsmessage.RCode, []neti
 	return message.RCode, addresses
 }
 
+// A gate over that world that lets an import reach one host by name and another's subdomains.
 func newImportGateTest(t *testing.T) (*programImportGate, *importGateTestWorld, *ProgramImportNetwork) {
 	t.Helper()
 	world := &importGateTestWorld{
@@ -504,6 +520,51 @@ func TestProgramImportGateOverlappingConnections(t *testing.T) {
 	}
 	if usage := network.close(); !slices.Equal(usage, []ProgramImportUsage{{Host: "registry.example", Bytes: connections * 18}}) {
 		t.Errorf("the setup's log is %+v", usage)
+	}
+}
+
+// A name that a setup asked for and is not connected to keeps no other from its connection, however many there are.
+func TestProgramImportGateQuietNames(t *testing.T) {
+	_, world, _ := newImportGateTest(t)
+	quiet := DefaultProgramImportGateSettings().ConnectionMaxCount
+	last := netip.Addr{}
+	for i := range quiet + 1 {
+		host := fmt.Sprintf("part%d.mirror.example", i)
+		func() {
+			world.stateLock.Lock()
+			defer world.stateLock.Unlock()
+			world.answers[host] = []netip.Addr{netip.MustParseAddr("192.0.2.10")}
+		}()
+		_, addresses := world.ask(t, dnsmessage.TypeA, host)
+		if len(addresses) != 1 {
+			t.Fatal(host, addresses)
+		}
+		last = addresses[0]
+	}
+	result := make(chan error, 1)
+	go func() {
+		result <- func() error {
+			conn, err := world.connect(netip.AddrPortFrom(last, serviceEgressHttpsPort).String())
+			if err != nil {
+				return err
+			}
+			defer conn.Close()
+			if _, err := conn.Write([]byte("hello")); err != nil {
+				return err
+			}
+			if body, err := io.ReadAll(conn); err != nil || string(body) != "package bytes" {
+				return errors.Join(errors.New("it carried "+string(body)), err)
+			}
+			return nil
+		}()
+	}()
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatalf("%d quiet names keep the next one from its connection", quiet)
 	}
 }
 

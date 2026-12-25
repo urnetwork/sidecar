@@ -20,14 +20,20 @@ import (
 	"strings"
 )
 
-// A complete Git object closure for each named ref. A receipt's SHA-256 binds the entire serialized
-// snapshot including names, modes, presence, staged state, ordered stashes and ignored-file sizes.
+// About what the encoded archive adds to each object: its id, its kind and their marks.
+const threadDropObjectByteCount = 80
+
+// A complete Git object closure for each named ref, but for what the repository holds of a large one
+// (thread_drop_held.go). A receipt's SHA-256 binds the entire serialized snapshot including names, modes, presence,
+// staged state, ordered stashes and ignored-file sizes.
 type threadDropSnapshot struct {
-	HasEmptyRefs  bool
-	Loss          ThreadDropPreview
-	What          ThreadWhat
-	Refs          map[string]EvsGitOid
-	Objects       map[string]threadDropObject
+	HasEmptyRefs bool
+	Loss         ThreadDropPreview
+	What         ThreadWhat
+	Refs         map[string]EvsGitOid
+	Objects      map[string]threadDropObject
+	// The objects left with the repository, whose other refs hold them.
+	Held          []EvsGitOid `json:",omitempty"`
 	Index         []byte
 	Work          []threadDropPath
 	Metadata      map[string][]byte
@@ -102,10 +108,12 @@ func threadDropChildren(obj threadDropObject) ([]EvsGitOid, error) {
 	}
 }
 
-// Iterative walk with a shared set across all refs. A short or changed object prevents removal.
+// Iterative walk with a shared set across all refs, down to what visit answers the repository holds. A short or changed
+// object prevents removal.
 func (self *threadDropSnapshot) walkObjects(visit func(oid EvsGitOid) (threadDropObject, error)) error {
 	pending := slices.Collect(maps.Values(self.Refs))
 	seen := map[EvsGitOid]bool{}
+	held := 0
 	for len(pending) > 0 {
 		last := len(pending) - 1
 		oid := pending[last]
@@ -115,6 +123,10 @@ func (self *threadDropSnapshot) walkObjects(visit func(oid EvsGitOid) (threadDro
 		}
 		seen[oid] = true
 		obj, err := visit(oid)
+		if errors.Is(err, errThreadDropHeld) {
+			held++
+			continue
+		}
 		if err != nil {
 			return err
 		}
@@ -127,7 +139,7 @@ func (self *threadDropSnapshot) walkObjects(visit func(oid EvsGitOid) (threadDro
 		}
 		pending = append(pending, next...)
 	}
-	if len(seen) != len(self.Objects) {
+	if len(seen)-held != len(self.Objects) {
 		return ErrThreadInvalid
 	}
 	return nil
@@ -150,7 +162,16 @@ func readThreadDropSnapshot(data []byte, t *Thread) (*threadDropSnapshot, error)
 			return nil, ErrThreadInvalid
 		}
 	}
+	held := map[EvsGitOid]bool{}
+	for _, oid := range snapshot.Held {
+		held[oid] = true
+	}
+	met := 0
 	if err := snapshot.walkObjects(func(oid EvsGitOid) (threadDropObject, error) {
+		if held[oid] {
+			met++
+			return threadDropObject{}, errThreadDropHeld
+		}
 		obj, ok := snapshot.Objects[oid.String()]
 		if !ok {
 			return obj, ErrThreadVaultUnavailable
@@ -159,9 +180,13 @@ func readThreadDropSnapshot(data []byte, t *Thread) (*threadDropSnapshot, error)
 	}); err != nil {
 		return nil, err
 	}
+	if met != len(snapshot.Held) {
+		return nil, ErrThreadInvalid
+	}
 	seen := map[string]bool{}
 	for _, file := range snapshot.Work {
-		if seen[file.Path] || !threadDropPathSafe(file.Path) || !file.Mode.IsRegular() || snapshot.Objects[file.Oid.String()].Kind != evsGitBlobKind {
+		obj, ok := snapshot.Objects[file.Oid.String()]
+		if seen[file.Path] || !threadDropPathSafe(file.Path) || !file.Mode.IsRegular() || !ok && met == 0 || ok && obj.Kind != evsGitBlobKind {
 			return nil, ErrThreadInvalid
 		}
 		seen[file.Path] = true
@@ -221,9 +246,16 @@ func (self *threadDropLocal) registered(ctx context.Context, t *Thread) error {
 		}
 		checked, err := filepath.EvalSymlinks(name)
 		if errors.Is(err, fs.ErrNotExist) && t.State == ThreadStateDropped && name == t.Where.Worktree {
-			parent, err := filepath.EvalSymlinks(filepath.Dir(name))
-			if err != nil || parent != filepath.Dir(name) {
-				return ErrThreadFolderRefused
+			// the folders above it may have gone too, and come back with it
+			for parent := filepath.Dir(name); ; parent = filepath.Dir(parent) {
+				resolved, err := filepath.EvalSymlinks(parent)
+				if errors.Is(err, fs.ErrNotExist) && filepath.Dir(parent) != parent {
+					continue
+				}
+				if err != nil || resolved != parent {
+					return ErrThreadFolderRefused
+				}
+				break
 			}
 		} else if err != nil || checked != name {
 			return ErrThreadFolderRefused
@@ -305,31 +337,46 @@ func (self *threadDropLocal) inspect(ctx context.Context, t *Thread) (*threadDro
 	}
 	tip := *t.Where.Oid
 	out.Loss.Tip = tip.String()
+	branch := GitBranchPrefix + t.Where.Branch
+	refs, err := repo.refs.List("refs/")
+	if err != nil {
+		return nil, err
+	}
+	// a stash is popped as people work, so an archive leaves nothing with it
+	var others, beside []EvsGitOid
+	for _, ref := range refs {
+		if ref.Name == branch {
+			continue
+		}
+		others = append(others, ref.Oid)
+		if ref.Name != threadStashRef {
+			beside = append(beside, ref.Oid)
+		}
+	}
+	if others, err = scan.peelAll(others); err != nil {
+		return nil, err
+	}
+	if beside, err = scan.peelAll(beside); err != nil {
+		return nil, err
+	}
 	if t.What != ThreadWhatStash {
 		out.Refs["refs/archive/branch"] = tip
-		branch := GitBranchPrefix + t.Where.Branch
 		if t.Where.Branch != "" {
 			current, err := repo.refs.Read(branch)
 			if err != nil || current == nil || *current != tip {
 				return nil, ErrThreadReviewChanged
 			}
 		}
-		refs, err := repo.refs.List("refs/")
-		if err != nil {
-			return nil, err
-		}
-		var others []EvsGitOid
-		for _, ref := range refs {
-			if ref.Name != branch {
-				others = append(others, ref.Oid)
+		if !self.reads {
+			// a Finish takes the branch whole, and its inventory names what the person saw: which other refs hold the
+			// commits changes as soon as the branch is pushed
+			unique, _, err := scan.revList([]EvsGitOid{tip}, others)
+			if err != nil {
+				return nil, err
 			}
-		}
-		unique, _, err := scan.revList([]EvsGitOid{tip}, others)
-		if err != nil {
-			return nil, err
-		}
-		for _, oid := range unique {
-			out.Loss.Commits = append(out.Loss.Commits, oid.String())
+			for _, oid := range unique {
+				out.Loss.Commits = append(out.Loss.Commits, oid.String())
+			}
 		}
 	}
 	what := t.What
@@ -382,24 +429,33 @@ func (self *threadDropLocal) inspect(ctx context.Context, t *Thread) (*threadDro
 			return nil, ErrThreadReviewChanged
 		}
 	}
-	return out, out.collect(ctx, repo, self.settings.ArchiveByteCount)
+	if self.reads {
+		// a Finish on another device takes all of it, whose own repository may hold none
+		return out, out.collect(ctx, repo, self.settings.ArchiveByteCount)
+	}
+	return out, out.gather(ctx, repo, scan, beside, self.settings.ArchiveByteCount)
 }
 
 // Read the same bounded and authenticated closure from a checkout or a replayed EVS run.
 func (self *threadDropSnapshot) collect(ctx context.Context, repo *GitRepository, remaining int64) error {
 	return self.walkObjects(func(oid EvsGitOid) (threadDropObject, error) {
-		kind, data, err := repo.objects.ReadGitObject(ctx, oid)
-		if err != nil {
-			return threadDropObject{}, err
-		}
-		remaining -= int64(len(data))
-		if remaining < 0 {
-			return threadDropObject{}, ErrGitWorkspaceFull
-		}
-		obj := threadDropObject{Kind: kind, Data: data}
-		self.Objects[oid.String()] = obj
-		return obj, nil
+		return self.take(ctx, repo, oid, &remaining)
 	})
+}
+
+// Reads one object into the archive, its contents taken from remaining.
+func (self *threadDropSnapshot) take(ctx context.Context, repo *GitRepository, oid EvsGitOid, remaining *int64) (threadDropObject, error) {
+	kind, data, err := repo.objects.ReadGitObject(ctx, oid)
+	if err != nil {
+		return threadDropObject{}, err
+	}
+	*remaining -= int64(len(data) + threadDropObjectByteCount)
+	if *remaining < 0 {
+		return threadDropObject{}, ErrGitWorkspaceFull
+	}
+	obj := threadDropObject{Kind: kind, Data: data}
+	self.Objects[oid.String()] = obj
+	return obj, nil
 }
 
 // Commit the two temporary indexes to independent archive refs. A stable author and timestamp make the
@@ -496,11 +552,13 @@ func (self *threadDropSnapshot) captureTree(ctx context.Context, repo *GitReposi
 		return err
 	}
 	tracked := map[string]bool{}
+	stagedOids := map[string]EvsGitOid{}
 	for _, entry := range staged.Entries {
 		if entry.Unwritten || entry.Mode == EvsGitModeGitlink || !threadDropPathSafe(entry.Path) {
 			return fmt.Errorf("%w: unsafe staged path", ErrThreadNeedsOwner)
 		}
 		tracked[entry.Path] = true
+		stagedOids[entry.Path] = entry.Oid
 	}
 	changes := map[string]string{}
 	for _, f := range status.Files {
@@ -579,18 +637,21 @@ func (self *threadDropSnapshot) captureTree(ctx context.Context, repo *GitReposi
 					self.Loss.Files = append(self.Loss.Files, ThreadDropFile{Name: name, Size: info.Size(), State: threadDropIgnoredState})
 				}
 			} else {
-				remaining -= info.Size()
-				if remaining < 0 {
-					return ErrGitWorkspaceFull
-				}
 				body, err := gitReadFile(view, name, info.Size())
 				if err != nil || int64(len(body)) != info.Size() {
 					return ErrThreadReviewChanged
 				}
 				stat.Digest = sha256.Sum256(body)
-				oid, err := repo.objects.WriteGitObject(evsGitBlobKind, body)
-				if err != nil {
-					return err
+				oid := evsGitObjectOid(evsGitBlobKind, body)
+				if stagedOids[name] != oid || len(body) == 0 {
+					// the repository holds what is staged, but for a file only announced, so the rest counts
+					remaining -= info.Size()
+					if remaining < 0 {
+						return ErrGitWorkspaceFull
+					}
+					if _, err := repo.objects.WriteGitObject(evsGitBlobKind, body); err != nil {
+						return err
+					}
 				}
 				self.Work = append(self.Work, threadDropPath{Path: name, Mode: info.Mode().Perm(), Oid: oid})
 				mode := EvsGitModeFile

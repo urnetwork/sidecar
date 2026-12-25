@@ -13,6 +13,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
+	mathrand "math/rand/v2"
 	"net/netip"
 	"testing"
 	"time"
@@ -33,6 +34,7 @@ type testBridgeMoveWorld struct {
 	features AuthFeature
 }
 
+// That Team's world, with its policy's own dial rule standing for what a person exposes.
 func newTestBridgeMoveWorld(t *testing.T, admin bool) *testBridgeMoveWorld {
 	t.Helper()
 	world := newTestBridgeFileWorld(t, admin)
@@ -68,6 +70,7 @@ func newTestBridgeMoveWorld(t *testing.T, admin bool) *testBridgeMoveWorld {
 	return self
 }
 
+// Plans the save of a policy over head, as a role's save is planned.
 func (self *testBridgeMoveWorld) planSave(head *ConfigHead) func(source []byte) (*AclSavePlan, error) {
 	return (&testTeamRoleNet{t: self.t, net: self.net, members: self.members}).planSave(head)
 }
@@ -112,6 +115,7 @@ func (self *testBridgeMoveWorld) land(plan *AclSavePlan) {
 	self.install()
 }
 
+// The filer's view, which must read.
 func (self *testBridgeMoveWorld) view() *bridgeFileView {
 	self.t.Helper()
 	view, err := self.filer.view(context.Background())
@@ -237,6 +241,7 @@ func TestADeviceMovesItsOwnAddressWithItsFirstRole(t *testing.T) {
 	}
 }
 
+// The compiled policy of state, which must compile.
 func testBridgeMoveAcl(t *testing.T, state *ConfigState) *AclState {
 	t.Helper()
 	acl, err := state.Acl()
@@ -246,6 +251,7 @@ func testBridgeMoveAcl(t *testing.T, state *ConfigState) *AclState {
 	return acl
 }
 
+// The ledger rows that head folds.
 func testBridgeMoveRows(t *testing.T, head *ConfigHead) BridgeLedgerRows {
 	t.Helper()
 	rows, err := NewBridgeLedgerHeadRows(head, nil)
@@ -347,6 +353,71 @@ func TestADeviceKeepsItsAddressWhileItsRolesRangeIsFull(t *testing.T) {
 	}
 }
 
+// A move that another device's claim comes before in the log is void, and moved the log itself: the device files no other
+// until AddressMoveRetryInterval passed, however often the log moves, and then moves.
+func TestAVoidMoveIsNotFiledAgainAtOnce(t *testing.T) {
+	world := newTestBridgeMoveWorld(t, false)
+	ctx := context.Background()
+	old := world.claim()
+	other := world.net.device("another device in the role's range", world.member)
+	world.net.admitDevice(world.laptop, other, 0)
+	world.features = AuthFeatureAddressMoves
+	world.change(&TeamRoleChange{Name: "contractors", New: true, Range: testBridgeMoveRange.String(), AddPeople: []string{"m@acme.example"}})
+	view := world.view()
+	plan, err := NewBridgeAddressPlan(view.block, view.ledger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed := [32]byte{0x31}
+	drawn, err := view.drawMove(plan, world.hostId, mathrand.NewChaCha8(seed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.filer.random = mathrand.NewChaCha8(seed)
+	world.api.beforePost = func() {
+		world.net.mustPost(world.net.owner, bridge.SignedType_SIGNED_BRIDGE_ADDRESS, world.net.bridgeAddress(other, drawn))
+	}
+	posted := world.api.postCount()
+	for look := range 3 {
+		if retry := world.filer.keepAddress(ctx); retry != time.Minute || world.api.postCount() != posted+1 ||
+			world.held(world.hostId) != old || world.held(other.sidecarId) != bridgeAddressOf(drawn) {
+			t.Fatalf("look %d: it retries in %s after %d posts and holds %s", look, retry, world.api.postCount()-posted, world.held(world.hostId))
+		}
+	}
+	world.clock.advance(time.Minute)
+	if retry := world.filer.keepAddress(ctx); retry != 0 || !testBridgeMoveRange.Contains(world.held(world.hostId)) {
+		t.Fatalf("a minute later it retries in %s and holds %s", retry, world.held(world.hostId))
+	}
+}
+
+// An address of the upper /17 that a device left is no way back while the lower /17 has room, where the log takes no claim
+// of one: the move there would be void at every look.
+func TestAnUpperAddressIsNoWayBackWhileTheLowerHalfHasRoom(t *testing.T) {
+	world := newTestBridgeMoveWorld(t, false)
+	world.claim()
+	world.features = AuthFeatureAddressMoves
+	world.change(&TeamRoleChange{Name: "contractors", New: true, Range: testBridgeMoveRange.String(), AddPeople: []string{"m@acme.example"}})
+	world.filer.keepAddress(context.Background())
+	world.change(&TeamRoleChange{Name: "contractors", RemovePeople: []string{"m@acme.example"}})
+	view := world.view()
+	if !view.moveDue(world.hostId) {
+		t.Fatal("no move is due out of the role's range")
+	}
+	upper := bridgeUpperHostBits + 5
+	view.ledger.tombstones = []*BridgeLedgerTombstone{{SidecarId: world.hostId, HostBits: upper}}
+	plan, err := NewBridgeAddressPlan(view.block, view.ledger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ipv4, err := view.drawMove(plan, world.hostId, nil); err != nil || bridgeUpperHostBits <= ipv4&0xffff {
+		t.Errorf("it moves back to %s, which the log takes from nobody: %v", bridgeAddressOf(ipv4), err)
+	}
+	view.ledger.lowerCount = bridgeLowerHostCount
+	if ipv4, own := view.ownTombstone(world.hostId); !own || ipv4&0xffff != upper {
+		t.Errorf("with the lower half full its own address there is %s, %t", bridgeAddressOf(ipv4), own)
+	}
+}
+
 // The log as FollowAddress waits on it: each wait runs the test's next step in its place, on the follower's own
 // goroutine, and the wait past the last step ends the follower.
 type testBridgeMoveConfig struct {
@@ -355,6 +426,7 @@ type testBridgeMoveConfig struct {
 	steps []func()
 }
 
+// Notes the wait and runs the next step in its place; closed past the last.
 func (self *testBridgeMoveConfig) WaitPast(ctx context.Context, n uint64) (*ConfigState, error) {
 	self.waits = append(self.waits, n)
 	if len(self.steps) == 0 {

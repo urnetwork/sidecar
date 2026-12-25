@@ -103,6 +103,7 @@ type ownProposalCatchUp struct {
 	err error
 }
 
+// The error set, nil while the log is in reach.
 func (self *ownProposalCatchUp) CatchUp(ctx context.Context) error {
 	return self.err
 }
@@ -261,8 +262,19 @@ func TestAnAlarmAnsweredAgainIsNotAskedOnceMoreAsTheLogIsRead(t *testing.T) {
 	})
 	world.authority.edit(func() { world.authority.signatures[byAdmin] = 2 })
 	alarm := testPendingOfKind(t, world.sidecar, SidecarApprovalAdmissionAlarm)[0]
-	again := testAskedAgain(t, world.sidecar, world.deltaApi, world.clock, world.events, alarm, SidecarDecisionRevoke, true)
-	if err := world.sidecar.DecideApproval(t.Context(), again.ApprovalId, SidecarDecisionRevoke, SidecarActConfirmed, nil); err != nil {
+	world.deltaApi.answersNext("lost")
+	if err := world.sidecar.DecideApproval(t.Context(), alarm.ApprovalId, SidecarDecisionRevoke, SidecarActConfirmed, nil); !errors.Is(err, ErrSidecarActPending) {
+		t.Fatal(err)
+	}
+	world.clock.advance(world.sidecar.settings.StatementTimeout + time.Hour)
+	if err := world.sidecar.PostPendingStatements(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	again := testPendingOfKind(t, world.sidecar, SidecarApprovalAdmissionAlarm)
+	if len(again) != 1 {
+		t.Fatalf("asked %d times as the first answer's time ended", len(again))
+	}
+	if err := world.sidecar.DecideApproval(t.Context(), again[0].ApprovalId, SidecarDecisionRevoke, SidecarActConfirmed, nil); err != nil {
 		t.Fatal(err)
 	}
 	world.sidecar.settleOwnProposals(world.authority, nil, true)
@@ -328,14 +340,17 @@ type ownProposalProgress struct {
 	remembersFrom time.Time
 }
 
+// Remembers what landed since the test's time.
 func (self *ownProposalProgress) RemembersStatementsSince(at time.Time) bool {
 	return !at.Before(self.remembersFrom)
 }
 
+// Where the statement landed, false while nowhere.
 func (self *ownProposalProgress) StatementPosition(statementId []byte) (uint64, bool) {
 	return self.landedAt, self.landedAt != 0
 }
 
+// The progress set, whichever proposal is asked for.
 func (self *ownProposalProgress) ProposalProgress(proposalId []byte) (*SidecarProposalProgress, bool) {
 	return self.progress, true
 }

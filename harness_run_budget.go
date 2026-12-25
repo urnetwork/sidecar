@@ -120,6 +120,43 @@ func (self *harnessAgent) searchBudgets() []*ComputeBudget {
 	return chain
 }
 
+// The run budgets that a search from outside an agent's own loop spends, by MCP or ur web-search, which knows the run it
+// is bound to and maybe others of the same process: those that every open one of them spends, at the lowest cap, so a
+// launching run's whichever of it and its sub-agents asks. None where none is this Harness's or they share no budget.
+func (self *Harness) searchBudgetsOf(runIds []Id) []*ComputeBudget {
+	bound := func() []*harnessAgent {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		found := []*harnessAgent{}
+		for _, agent := range self.agents {
+			if agent.run != nil && slices.Contains(runIds, agent.run.Id()) {
+				found = append(found, agent)
+			}
+		}
+		return found
+	}()
+	// asked outside the Harness's lock, since an agent's closing is its own lock's
+	open := slices.DeleteFunc(bound, (*harnessAgent).isClosed)
+	if len(open) == 0 {
+		return nil
+	}
+	shared := open[0].searchBudgets()
+	for _, agent := range open[1:] {
+		chain := agent.searchBudgets()
+		shared = slices.DeleteFunc(shared, func(budget *ComputeBudget) bool {
+			i := slices.IndexFunc(chain, func(other *ComputeBudget) bool {
+				return other.Name == budget.Name && other.SubjectId == budget.SubjectId && other.Period == budget.Period
+			})
+			if i < 0 {
+				return true
+			}
+			budget.CapNanoUsd = min(budget.CapNanoUsd, chain[i].CapNanoUsd)
+			return false
+		})
+	}
+	return shared
+}
+
 // Takes what the final checks keep off each of chain's caps where the agent is past its first pass (§35.20), and whether
 // it is. The ledger's keys stay the same under the lower limits, so siblings cannot both claim the reserved room in the
 // interval before Hold.

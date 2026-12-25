@@ -17,13 +17,14 @@
 //	again     a stop part way keeps each path once: a path set aside under the same import is passed
 //
 // A version set aside is delivered to no store, not even the old one, whose history holds it; a change that waited goes
-// there should the network use that store again.
+// there should the network use that store again, and is then counted and shown as any change that waits for its holder.
 
 package sidecar
 
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 
 	"google.golang.org/protobuf/proto"
@@ -37,23 +38,44 @@ func init() {
 	evsImportedSettled = func(client *EvsClient, repoId Id, taken *EvsImportTaken) { client.writeQueue().changed() }
 }
 
-// The storage status's words for what imports took (SidecarStorageState.ImportExport): the newest export, and what was
-// kept and not over every one.
+// The storage status's words for what imports took (SidecarStorageState.ImportExport): the newest export, what of it is
+// still aside, as the queue holds it now, and what was not kept over every one. An import taken from the store in use says
+// nothing: the network uses that store again, which holds what the import lost.
 func (self *EvsClient) fillImportStatus(state *SidecarStorageState) {
 	losses, err := self.pins.ImportLosses()
 	if err != nil {
 		self.log.Warningf("[evs]what imports took: %v", err)
 		return
 	}
+	if len(losses) == 0 {
+		return
+	}
+	inUse := [sha256.Size]byte{}
+	if view, err := self.verifier.config(); err == nil {
+		if config, ok := view.(*ConfigState); ok {
+			inUse = config.genesisChain
+		}
+	}
 	for _, imports := range losses {
 		for _, taken := range imports {
+			if bytes.Equal(taken.SourceGenesisSha256, inUse[:]) {
+				continue
+			}
 			if state.ImportExport.Before(taken.ExportTime) {
 				state.ImportExport = taken.ExportTime
 			}
-			state.ImportKept += taken.KeptCount
 			state.ImportUnkept += taken.UnkeptCount
 		}
 	}
+	queue := self.writeQueue()
+	if !queue.loadedOnce.Load() {
+		// read once, at the first status, as fillQueueStatus does
+		if _, err := self.QueueStatus(); err != nil {
+			self.log.Warningf("[evs]what imports took: %v", err)
+			return
+		}
+	}
+	state.ImportKept = queue.asideCount(inUse)
 }
 
 // A read record's path and version, past an import.
@@ -174,7 +196,14 @@ func (self *EvsRepo) keepPathAside(ctx context.Context, path *evsImportedPath, v
 			return nil, err
 		}
 		cached, _, err := cache.versionWithLock(self.repoId, path.refId, path.path, path.entryVersion)
-		return cached, err
+		if err != nil || cached == nil {
+			return nil, err
+		}
+		if maybe, err := cache.maybeDroppedWithLock(self.repoId, cached, client.clock.Now()); err != nil || maybe {
+			// a person may have dropped it: it is not brought back
+			return nil, err
+		}
+		return cached, nil
 	}()
 	if err != nil {
 		client.log.Warningf("[evs]the cache of repo %s: %v", self.repoId, err)
@@ -292,6 +321,7 @@ func (self *evsQueue) asideOf(repoId Id, migrationId Id, genesisSha256 []byte) (
 			return nil, 0, err
 		}
 		self.countSourceWithLock(&before, -1)
+		self.countSourceWithLock(record, 1)
 		self.keptCount.Add(1)
 		self.goesNoMoreWithLock(record.QueueId)
 	}

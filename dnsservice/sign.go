@@ -9,13 +9,15 @@
 // miss asks for a fresh signature: every fresh RRset of one answer in one call. Keys checked with a
 // DnsZskSigner sign through it, the host's signer in production (owner decision 809), whose bucket is
 // the cap; keys holding the ZSK itself sign here, under this signer's own bucket at
-// signatures_per_second, as an edge did before the signer. Past the cap an answer needing a fresh
-// signature is never sent unsigned (reading 13): over UDP it goes out empty with TC set, so a resolver
-// retries over TCP, and over TCP it is SERVFAIL. With the signer unavailable, the cache is asked again,
-// each signature now needing to stay valid only for its RRset's TTL, and an answer still missing one is
-// SERVFAIL on both transports (QD-1458's third answer): never half-signed. Signatures over compact
-// NXDOMAIN-style denials' NSECs sit in a small cache of their own, so a flood of random names never
-// evicts a real name's. Without DO nothing is signed, and nothing is drawn from the cap.
+// signatures_per_second, as an edge did before the signer. Past the cap, or with the signer unavailable,
+// the cache is asked again, each signature now needing to stay valid only for its RRset's TTL, so a
+// flood that spends the cap takes no name whose signature was only due to be made again (§12.6: cached
+// answers first). An answer still missing one is never sent unsigned or half-signed: past the cap
+// (reading 13) it goes out over UDP empty with TC set, so a resolver retries over TCP, and over TCP it
+// is SERVFAIL, and with the signer unavailable it is SERVFAIL on both transports (QD-1458's third
+// answer). Signatures over compact NXDOMAIN-style denials' NSECs sit in a small cache of their own, so a
+// flood of random names never evicts a real name's. Without DO nothing is signed, and nothing is drawn
+// from the cap.
 
 package dnsservice
 
@@ -217,7 +219,7 @@ type dnsSignResult int
 
 const (
 	dnsSigned dnsSignResult = iota
-	// a fresh signature was needed and the cap had none
+	// a fresh signature was needed, the cap had none, and the cache held none valid for the RRset's TTL
 	dnsSignCapped
 	// the signer could not sign now, and the cache held no signature valid for some fresh RRset's TTL
 	dnsSignUnavailable
@@ -388,8 +390,8 @@ func (self *Signer) cacheFor(rrset []dns.RR) *dnsSignatureCache {
 
 // Puts an RRSIG behind every RRset in reply's answer and authority sections: the cache's when it holds
 // one with enough time left, else a fresh one, every fresh RRset of the reply in one call. With the
-// signer unavailable, the cache's for each fresh RRset still valid for that RRset's TTL. Nothing
-// changes unless every RRset can be signed, so a reply is never half-signed.
+// signer unavailable or the cap spent, the cache's for each fresh RRset still valid for that RRset's TTL.
+// Nothing changes unless every RRset can be signed, so a reply is never half-signed.
 func (self *Signer) signSections(ctx context.Context, reply *dns.Msg, keys *DnsSigningKeys, now time.Time) dnsSignResult {
 	type pendingRrset struct {
 		rrset []dns.RR
@@ -444,20 +446,22 @@ func (self *Signer) signSections(ctx context.Context, reply *dns.Msg, keys *DnsS
 					fresh.cache.put(fresh.key, fresh.rrsig)
 				}
 			}
-		case errors.Is(err, ErrDnsSignerCapped):
-			return dnsSignCapped
-		case errors.Is(err, ErrDnsSignerUnavailable):
+		case errors.Is(err, ErrDnsSignerCapped), errors.Is(err, ErrDnsSignerUnavailable):
+			missing, source := dnsSignUnavailable, dnsSignatureSourceCacheDown
+			if errors.Is(err, ErrDnsSignerCapped) {
+				missing, source = dnsSignCapped, dnsSignatureSourceCacheCapped
+			}
 			// a resolver keeps an answer and its signature for the RRset's TTL, so a signature valid
 			// that long still serves it whole
 			for _, fresh := range freshes {
 				if fresh.cache == nil {
-					return dnsSignUnavailable
+					return missing
 				}
 				fresh.rrsig = fresh.cache.get(fresh.key, now, time.Duration(fresh.rrset[0].Header().Ttl)*time.Second)
 				if fresh.rrsig == nil {
-					return dnsSignUnavailable
+					return missing
 				}
-				fresh.source = dnsSignatureSourceCacheDown
+				fresh.source = source
 			}
 		default:
 			return dnsSignFailed

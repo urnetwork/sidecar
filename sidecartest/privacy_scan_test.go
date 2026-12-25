@@ -571,6 +571,64 @@ func TestScanReadsShortStreamsTogether(t *testing.T) {
 	}
 }
 
+// A store's many short streams are read together, more at once than the scan reads of items whose size it knows, each of
+// which takes a processor and what its views hold.
+func TestScanReadsMoreStreamsAtOnceThanSizedItems(t *testing.T) {
+	settings := DefaultPrivacyCaptureSettings()
+	settings.ScanItemConcurrency, settings.ScanStreamConcurrency = 2, 16
+	capture := NewPrivacyCaptureWithSettings(settings)
+	secret := []byte("synthetic-key-bytes-of-a-test")
+	capture.AddSecret("a key", secret)
+	var stateLock sync.Mutex
+	sizedCount, items := 0, []*PrivacyItem{}
+	for index := range 32 {
+		items = append(items, &PrivacyItem{Class: PrivacyClassStore, Name: fmt.Sprintf("file %02d", index), openByteCount: int64(len(secret)), Open: func() (io.ReadCloser, error) {
+			stateLock.Lock()
+			defer stateLock.Unlock()
+			if sizedCount++; settings.ScanItemConcurrency < sizedCount {
+				t.Errorf("%d items of a known size were read at once", sizedCount)
+			}
+			return &testBudgetReader{Reader: bytes.NewReader(secret), closed: func() {
+				stateLock.Lock()
+				defer stateLock.Unlock()
+				sizedCount--
+			}}, nil
+		}})
+	}
+	// each stream answers once as many are open as the scan may read at once
+	open := make(chan struct{}, settings.ScanStreamConcurrency)
+	var opened sync.WaitGroup
+	opened.Add(settings.ScanStreamConcurrency)
+	for index := range settings.ScanStreamConcurrency {
+		items = append(items, &PrivacyItem{Class: PrivacyClassObject, Name: fmt.Sprintf("object %02d", index), Open: func() (io.ReadCloser, error) {
+			open <- struct{}{}
+			opened.Done()
+			opened.Wait()
+			return io.NopCloser(bytes.NewReader(secret)), nil
+		}})
+	}
+	done := make(chan []*PrivacyFinding, 1)
+	go func() { done <- capture.ScanItems(items).Findings }()
+	select {
+	case findings := <-done:
+		sources := []string{}
+		for _, finding := range findings {
+			if len(sources) == 0 || sources[len(sources)-1] != finding.Source {
+				sources = append(sources, finding.Source)
+			}
+		}
+		wants := []string{}
+		for _, item := range items {
+			wants = append(wants, item.Name)
+		}
+		if !slices.Equal(sources, wants) {
+			t.Errorf("found the key in %v, want it in each item, in their order", sources)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatalf("only %d of %d short streams were read at once", len(open), settings.ScanStreamConcurrency)
+	}
+}
+
 // What is escaped is decoded and what only looks it stays, and a body that escapes nothing opens no view.
 func TestScanDecodesEscapesAlone(t *testing.T) {
 	for body, want := range map[string]string{

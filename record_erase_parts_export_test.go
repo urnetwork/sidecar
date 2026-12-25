@@ -2,6 +2,9 @@
 
 package sidecar
 
+// Lets the tests outside the package index a run's card and its turns as a push does, for the index's part of an
+// erasure.
+
 import (
 	"context"
 	"crypto/sha256"

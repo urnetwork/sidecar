@@ -90,7 +90,7 @@ func (self scrubHistory) projectThreadWithLock(thread *Thread, settings *ThreadS
 			}
 		}
 	}
-	if thread.Kind == ThreadKindQuestion && thread.What == ThreadWhatAsk {
+	if thread.Kind == ThreadKindQuestion && thread.What == ThreadWhatAsk || thread.What == ThreadWhatStash {
 		words(&where.Message, settings.WhereMaxCharCount)
 	} else if unsafe(where.Message) {
 		return false

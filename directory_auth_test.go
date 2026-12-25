@@ -247,8 +247,8 @@ func TestDirectoryAuthSignerStandingTable(t *testing.T) {
 	}
 }
 
-// The directory's admins are its creator and every config writer, each consented, standing and not read_only: an
-// admin who leaves the AdminSet stops being one at that position, and the creator stays one while it stands.
+// The directory's admins are the config writers, each consented, standing and not read_only, its creator while it is one:
+// an admin who leaves the AdminSet stops being one at that position (directory_creator_admin_test.go has the creator's).
 func TestDirectoryAuthAdminWhoLeftTheAdminSet(t *testing.T) {
 	network := NewDirectoryAuthTestNetwork(t)
 	if directoryId, ok := network.View().Directory(); !ok || directoryId != network.DirectoryId {
@@ -404,6 +404,55 @@ func TestDirectoryAuthEligibleApprovers(t *testing.T) {
 	}
 	if decides, err := view.Decides(worker, requester, network.MemberDevice, network.Pin()); decides || err == nil {
 		t.Errorf("a decider of an unparsed reach request: %v, %v", decides, err)
+	}
+}
+
+// A reach request names as its approvers those of its rule's group who are members still, and once the last of them left
+// it is refused, since nobody could decide it.
+func TestDirectoryAuthReachApproversAreMembersStill(t *testing.T) {
+	network := NewDirectoryAuthTestNetwork(t)
+	net := network.net
+	first, _ := net.consentedMember("directory first approver")
+	last, lastDevice := net.consentedMember("directory last approver")
+	groupId, ruleId := testConfigId("directory approvers"), testConfigId("directory reach rule")
+	net.withAclRows(func(rows *protocol.AclRows) {
+		rows.Atoms = append(rows.Atoms, &protocol.AclAtom{Atom: groupId.Bytes(), MemberIds: [][]byte{first.Bytes(), last.Bytes()}})
+		rows.Requests = append(rows.Requests, &protocol.AclRequestRule{
+			RuleId:        ruleId.Bytes(),
+			SrcAtoms:      [][]byte{AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_MEMBER).Bytes()},
+			Targets:       []*protocol.AclTarget{aclAutogroupTarget(protocol.AclAutogroup_ACL_AUTOGROUP_SELF)},
+			Actions:       []uint32{uint32(protocol.AclAction_ACL_ACTION_DIAL)},
+			ApproverAtoms: [][]byte{groupId.Bytes()},
+		})
+	})
+	requester, worker := network.MemberDevice, network.Confirmed
+	request := &protocol.DirectoryRequest{
+		Target: &protocol.RequestTarget{SidecarId: worker.Bytes()},
+		Approval: &protocol.ApprovalRequest{
+			CanonicalAction: testConfigMarshal(t, aclTestGrantAction(ruleId.Bytes(), requester, []string{aclTestDst(worker)}, []string{"dial"}, 0)),
+		},
+	}
+	leaves := func(memberId Id) {
+		t.Helper()
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_MEMBER_REVOKE, &bridge.MemberRevoke{Header: net.header(), MemberId: memberId.Bytes()})
+	}
+	approversAre := func(step string, want ...Id) {
+		t.Helper()
+		slices.SortFunc(want, Id.Cmp)
+		approvers, err := network.View().EligibleApprovers(request, requester, network.Pin())
+		if err != nil || !slices.Equal(approvers.MemberIds, want) || approvers.Autogroups != 0 {
+			t.Fatalf("%s: %+v, %v", step, approvers, err)
+		}
+		if decides, err := network.View().Decides(request, requester, lastDevice.sidecarId, network.Pin()); err != nil || !decides {
+			t.Fatalf("%s, the last approver's device decides: %t, %v", step, decides, err)
+		}
+	}
+	approversAre("both are members", first, last)
+	leaves(first)
+	approversAre("one has left", last)
+	leaves(last)
+	if approvers, err := network.View().EligibleApprovers(request, requester, network.Pin()); !errors.Is(err, ErrDirectoryAuthNoApprovers) {
+		t.Fatalf("both have left: %+v, %v", approvers, err)
 	}
 }
 

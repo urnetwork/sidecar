@@ -47,8 +47,8 @@
 // each version's push's provenance before any of its objects is written, so the run is tainted first (§13.6). Export
 // and the local tier set none of them, so their output does not change by a byte.
 //
-// On every leg but the forwarding role's; only a desktop host runs it. Safe for concurrent use with other calls; one
-// export at a time per target.
+// On every leg but the forwarding role's; only a desktop host runs it. Safe for concurrent use with other calls; a second
+// export into a folder is refused until the first one there ended.
 
 package sidecar
 
@@ -77,26 +77,32 @@ func (self *EvsRepo) Export(ctx context.Context, args *EvsExportArgs) (*EvsExpor
 	if err := self.checkListenersGenericView(); err != nil {
 		return nil, err
 	}
+	// listed before the target is touched, so a repo this device cannot read makes no folder
+	refNames, leftOut := args.RefNames, []*EvsExportLeftOut{}
+	if refNames == nil {
+		var err error
+		if refNames, leftOut, err = self.exportRefNames(ctx); err != nil {
+			return nil, err
+		}
+	}
+	leave, err := evsExportFolders.enter(args.Dir)
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
 	writer, err := newEvsGitObjectWriter(args.Dir)
 	if err != nil {
 		return nil, err
 	}
-	refNames := args.RefNames
-	if refNames == nil {
-		refNames = [][]byte{EvsMainRefName}
-	}
 	export := newEvsGitExport(self, writer)
-	// the originals a rewrite over an erased blob kept beside the repository go with the export, whatever its end
+	// the originals a rewrite over an erased blob kept beside the repository's objects go with the export, whatever its end
 	defer export.store.close()
 	defer export.release()
-	result := &EvsExportResult{}
+	result := &EvsExportResult{LeftOut: leftOut}
 	notes := []*evsExportNote{}
 	for _, refName := range refNames {
-		skipped := false
-		for _, skip := range evsExportSkippedRefNames {
-			skipped = skipped || bytes.Equal(refName, skip)
-		}
-		if skipped {
+		if reason := evsExportLeftOutReason(refName, true); reason != "" {
+			result.LeftOut = append(result.LeftOut, &EvsExportLeftOut{GitRef: EvsGitRefOfName(refName), Reason: reason})
 			continue
 		}
 		refId, err := self.resolveRefId(ctx, refName, nil)
@@ -110,6 +116,8 @@ func (self *EvsRepo) Export(ctx context.Context, args *EvsExportArgs) (*EvsExpor
 		}
 		if exported != nil {
 			result.Refs = append(result.Refs, exported)
+		} else {
+			result.LeftOut = append(result.LeftOut, &EvsExportLeftOut{GitRef: gitRef, Reason: "the repo holds no version of it, or its last one deleted it"})
 		}
 		notes = append(notes, refNotes...)
 	}
@@ -117,6 +125,13 @@ func (self *EvsRepo) Export(ctx context.Context, args *EvsExportArgs) (*EvsExpor
 		return nil, err
 	}
 	if err := writer.writeNotes(notes); err != nil {
+		return nil, err
+	}
+	if err := export.store.close(); err != nil {
+		return nil, err
+	}
+	// git reads the folder as a repository from here on, and never before
+	if err := writer.finish(); err != nil {
 		return nil, err
 	}
 	return result, nil
@@ -1262,6 +1277,11 @@ func (self *evsGitExport) applyHistoryDiff(ctx context.Context, budget *BlobBudg
 		_, err := self.objects.CopyBlob(ctx, baseOid, writer)
 		return err
 	})
+	if errors.Is(err, ErrEvsGitObjectMissing) && self.store != nil && self.store.erased[baseOid] != nil {
+		// the base is a blob a committed ERASE destroyed: nothing of this version is wrong, and no stub can stand for the
+		// blob it carries, so the export ends as it does at an erased history blob (evs_export_erased.go's closed row)
+		return fmt.Errorf("%w: the base of a history diff", ErrEvsErased)
+	}
 	if errors.Is(err, ErrEvsGitObjectMissing) || errors.Is(err, ErrEvsGitObjectInvalid) || errors.Is(err, ErrEvsExport) {
 		return errors.Join(err, fmt.Errorf("%w: a history diff whose base blob is not held", ErrEvsGitUpdateRefused))
 	}

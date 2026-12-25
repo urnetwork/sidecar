@@ -415,6 +415,7 @@ func (self *ServiceWorldForTest) Call(ctx context.Context, name string, args str
 		Profile:    profile,
 		ToolCallId: NewId().String(),
 		ToolName:   name,
+		Emit:       func(event *HarnessEvent) error { return self.emitter.emit(self.agentId, event) },
 		Ask:        self.args.Ask,
 		Attached:   func() bool { return self.args.Ask != nil },
 	})

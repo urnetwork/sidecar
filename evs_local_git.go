@@ -139,8 +139,8 @@ type EvsGitRunArgs struct {
 	// Bounds what the command goes without writing to its error output instead of the whole of it, for one told to show its
 	// progress whose work has no size of ours; 0 bounds the whole by GitCommandTimeout.
 	SilentTimeout time.Duration
-	// What git says of a failure that it exits 0 with, each in its words under LC_ALL=C: the command failed where it says
-	// one.
+	// What git says of a failure that it exits 0 with, or that crashes it, each in its words under LC_ALL=C: a command that
+	// says one refused, however it ends of itself.
 	FailsOn []string
 }
 
@@ -289,10 +289,8 @@ func (self *EvsGitRunner) RunWith(ctx context.Context, args *EvsGitRunArgs) ([]b
 	bound.after(bound.timeout)
 	err := command.Run()
 	passed, _ := bound.close()
-	if err == nil && bound.said(args.FailsOn) {
-		return nil, &EvsGitExitError{Command: firstWordOf(args.Args), Code: 1}
-	}
-	if err != nil {
+	failed := bound.said(args.FailsOn)
+	if err != nil || failed {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -301,6 +299,9 @@ func (self *EvsGitRunner) RunWith(ctx context.Context, args *EvsGitRunArgs) ([]b
 		// one its time bound ended chose no code, though Windows gives it one
 		if errors.As(err, &exitError) && runCtx.Err() == nil {
 			exitCode = exitError.ExitCode()
+		}
+		if failed && exitCode < 0 && runCtx.Err() == nil {
+			exitCode = 1
 		}
 		return nil, &EvsGitExitError{
 			Command: firstWordOf(args.Args), Code: exitCode, DiskFull: bound.said(evsGitDiskFullWords), Starved: bound.said(evsGitStarvedWords), TimedOut: passed,
@@ -312,8 +313,8 @@ func (self *EvsGitRunner) RunWith(ctx context.Context, args *EvsGitRunArgs) ([]b
 // A git command that failed: its subcommand and exit code, never git's own text, which may name paths.
 type EvsGitExitError struct {
 	Command string
-	// -1 for a command that did not start, or that its time bound or a signal ended; 1 for one that exited 0 and said what
-	// it fails on (EvsGitRunArgs.FailsOn).
+	// -1 for a command that did not start, or that its time bound or a signal ended; 1 for one that said what it fails on
+	// (EvsGitRunArgs.FailsOn) and chose no code for it.
 	Code int
 	// Git said that this device's disk has no room.
 	DiskFull bool
@@ -420,6 +421,18 @@ func (self *EvsGitRunner) StartWith(ctx context.Context, dir string, env []strin
 		return nil, fmt.Errorf("%w: %s did not start", ErrEvsGitFailed, firstWordOf(args))
 	}
 	return &EvsGitProcess{command: command, cancel: cancel, Stdin: stdin, Stdout: stdout}, nil
+}
+
+// Waits for the end of a process whose output was read to its end, nil where git ended well: the output of one that gave up
+// or was killed ends as any other does. Close may still follow.
+func (self *EvsGitProcess) Ended() error {
+	self.Stdin.Close()
+	err := self.command.Wait()
+	self.cancel()
+	if err != nil {
+		return fmt.Errorf("%w: a listing cut short", ErrEvsGitFailed)
+	}
+	return nil
 }
 
 // Ends it: its input closed and the process stopped, so a reader that left output unread never blocks it, then

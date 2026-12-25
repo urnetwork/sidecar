@@ -197,6 +197,8 @@ type SidecarMigrationRepo struct {
 	Step  SidecarMigrationStep `json:"step"`
 	// A whole move's repo that its log names and of which its source holds nothing (emptyAtSource).
 	Unplaced bool `json:"unplaced,omitempty"`
+	// The destination of a whole move keeps a place for the repo, which this move opened there and has to fill or give back.
+	Reserved bool `json:"reserved,omitempty"`
 	// A merge's signed ref boundaries are durable at the destination, so a resume can repeat activation.
 	BoundaryFiled bool `json:"boundary_filed,omitempty"`
 	// The person's answer that this device joins the repo's admins in the source's log, recorded before it is filed and
@@ -329,7 +331,7 @@ type SidecarMigration struct {
 	Destination  *StorageStoreRef         `json:"destination,omitempty"`
 	Repos        []*SidecarMigrationRepo  `json:"repos"`
 	Clashes      []*SidecarMigrationClash `json:"clashes,omitempty"`
-	// The inventory's totals, the destination's room (-1 unknown), and its estimate.
+	// The inventory's totals, the destination's room (-1 unknown), and the time left (storage_migrate_estimate.go).
 	ByteCount     int64         `json:"byte_count"`
 	RoomByteCount int64         `json:"room_byte_count"`
 	Estimate      time.Duration `json:"estimate"`
@@ -1145,10 +1147,11 @@ func storageMigrateHolder(ref StorageStoreRef) Id {
 
 // A holder's island and its network store can be the same service. A mode change on one holder belongs to the
 // current-store switch. Cutting and freeing a repo there would also free the destination's copy.
-// Two islands of one holder under two Geneses are two stores, each its own service and directory: the one a new device
-// founded, and the one an export brought back to it (storage_restore.go).
+// Two stores of one holder under two Geneses are two, each its own service and directory: the one a new device founded,
+// its island or the network's store since, and the one an export brought back to it (storage_restore.go) or that it had
+// before it joined a store that left it since (storage_leave.go).
 func storageMigrateCheckHolders(source StorageStoreRef, destination StorageStoreRef) error {
-	beside := source.Mode == StorageModeIsland && destination.Mode == StorageModeIsland &&
+	beside := !storageRefHosted(source) && !storageRefHosted(destination) &&
 		len(source.GenesisSha256) == sha256.Size && len(destination.GenesisSha256) == sha256.Size && !bytes.Equal(source.GenesisSha256, destination.GenesisSha256)
 	if storageSameStore(source, destination) && !beside ||
 		!storageRefHosted(source) && storageMigrateHolder(source) == (Id{}) ||
@@ -1306,7 +1309,8 @@ func (self *StorageMigrationEngine) answerClaimed(ctx context.Context, migration
 	return self.runClaimed(ctx, migration)
 }
 
-// Asks a running migration to stop at its next barrier; a migration with no run in this process stops at once.
+// Asks a running migration to stop at its next barrier; a migration with no run in this process stops at once. A run that
+// took a paused one and has yet to record that it runs is asked too.
 func (self *StorageMigrationEngine) Pause(migrationId Id, origin SidecarActOrigin) (*SidecarMigration, error) {
 	if err := storageMigrateConfirmed(origin); err != nil {
 		return nil, err
@@ -1315,19 +1319,24 @@ func (self *StorageMigrationEngine) Pause(migrationId Id, origin SidecarActOrigi
 	if err != nil {
 		return nil, err
 	}
-	if migration.State != SidecarMigrationRunning {
+	paused := migration.State == SidecarMigrationPaused
+	if migration.State != SidecarMigrationRunning && !paused {
 		return nil, fmt.Errorf("%w: %s", ErrStorageMigrationState, migration.State)
 	}
 	self.stateLock.Lock()
 	running := self.running[migrationId]
-	if running {
+	switch {
+	case running:
 		self.pausing[migrationId] = true
-	} else {
+	case !paused:
 		self.running[migrationId] = true
 	}
 	self.stateLock.Unlock()
 	if running {
 		return migration, nil
+	}
+	if paused {
+		return nil, fmt.Errorf("%w: %s", ErrStorageMigrationState, migration.State)
 	}
 	defer self.releaseRun(migrationId)
 	migration, err = self.Get(migrationId)
@@ -1446,8 +1455,9 @@ func (self *StorageMigrationEngine) runClaimed(ctx context.Context, migration *S
 		return self.wholeUnopened(migration, err)
 	}
 	if err != nil {
-		if ctx.Err() == nil && storageMigrateWholeRetryable(err) {
-			// a store whose holder is away as the run opens it stops the run as one that leaves in its middle does
+		if ctx.Err() == nil && (storageMigrateWholeRetryable(err) || self.pauseAsked(migration.MigrationId)) {
+			// a store whose holder is away as the run opens it stops the run as one that leaves in its middle does, and so
+			// does a pause asked before the run came to a barrier
 			migration.State, migration.Error = SidecarMigrationPaused, err.Error()
 			return migration.clone(), errors.Join(err, self.save(migration))
 		}
@@ -1480,6 +1490,7 @@ type storageMigrationRun struct {
 	whole       *StorageMigrationWholeAccess
 	keys        *StorageMigrateKeys
 	listeners   *storageMigrationListenerStores
+	pace        storageMigratePace
 }
 
 // Opens the clients for the stores named by a saved migration.
@@ -1736,6 +1747,13 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 		if err := self.handOverLog(ctx); err != nil {
 			return err
 		}
+		// a repo left behind since tells other devices so now, whatever the rest of the move still waits for
+		if err := self.giveBackLeft(ctx); err != nil {
+			return err
+		}
+		if err := self.reserveRepos(ctx); err != nil {
+			return err
+		}
 	}
 	if !migration.Detected {
 		if self.whole == nil {
@@ -1896,15 +1914,18 @@ func (self *storageMigrationRun) moveRepo(ctx context.Context, repo *SidecarMigr
 	if route == storageMigrateRouteSkip {
 		// the answer's effect: left where it is, never cut over, never freed
 		repo.Step = SidecarMigrationStepSkipped
+		self.migration.Estimate = self.timeLeft()
 		return self.save()
 	}
 	if !repo.Admin {
 		return &storageMigrateClashError{reason: SidecarMigrationClashNoAdmin, err: errors.New("this device is no admin of the repo")}
 	}
+	var copyStarted time.Time
 	for !repo.Finished() {
 		if repo.Step == SidecarMigrationStepPlaced {
 			// the copy rounds are next (storage_migrate_hook.go)
 			self.engine.runHooks(ctx, self.migration, repo, StorageMigrationHookCopying)
+			copyStarted = self.engine.args.Clock()
 		}
 		// judged at each step: a same-id repo's refork may find the destination's history now holds the source's
 		next, err := self.repoStep(ctx, repo, self.routeOf(repo))
@@ -1926,6 +1947,11 @@ func (self *storageMigrationRun) moveRepo(ctx context.Context, repo *SidecarMigr
 			return err
 		}
 		repo.Step = next
+		if next == SidecarMigrationStepFinal && !copyStarted.IsZero() {
+			// a copy an earlier run began shows no rate
+			self.pace.copied(repo.ByteCount, self.engine.args.Clock().Sub(copyStarted))
+		}
+		self.migration.Estimate = self.timeLeft()
 		if next == SidecarMigrationStepMerged && repo.Kind == protocol.RepoKind_REPO_KIND_LISTENERS {
 			repo.ListenerMergeApplied = true
 		}

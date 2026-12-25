@@ -360,6 +360,8 @@ func (self *EvsLocalRepo) fsck(ctx context.Context, tips ...EvsGitOid) (int, err
 		Dir: self.BareDir, SilentTimeout: self.git.settings.GitFetchSilentMaxTimeout,
 		Args: append([]string{"-c", "core.commitGraph=false", "-c", "core.multiPackIndex=false", "fsck", "--no-dangling", "--progress"},
 			evsGitOidHexes(tips)...),
+		// git 2.54 crashes past a broken file of a pack that it streams for its size
+		FailsOn: []string{"error: "},
 	})
 	if !evsGitRefused(err) {
 		return 0, err
@@ -373,7 +375,8 @@ func (self *EvsLocalRepo) readsWhole(ctx context.Context, tip EvsGitOid) (bool, 
 	_, err := self.git.RunWith(ctx, &EvsGitRunArgs{
 		Dir: self.BareDir, SilentTimeout: self.git.settings.GitFetchSilentMaxTimeout,
 		Args: []string{"-c", "core.commitGraph=false", "-c", "core.multiPackIndex=false", "rev-list", "--quiet", "--verify-objects", "--progress=Reading", tip.String()},
-		// of a file so large that git streams it (core.bigFileThreshold) git says no more, and goes on as if it read
+		// of a file so large that git streams it (core.bigFileThreshold) git says no more, and goes on as if it read, or
+		// crashes, as 2.54 does
 		FailsOn: []string{"hash mismatch"},
 	})
 	if evsGitRefused(err) {
@@ -607,23 +610,54 @@ func (self *EvsMounts) bundleGit(ctx context.Context, path string, records []*ev
 			}
 		}
 	}
-	for i, ref := range ofRecord {
-		if ref == nil || ref.unread == nil || ref.name == "" || records[i].Kept != nil {
+	for _, ref := range slices.Clone(refs) {
+		if ref.unread == nil {
 			continue
 		}
 		// what broke may have come with a later push
-		own, err := find(records[i], evsGitQueuePin(records[i].QueueId))
-		if err != nil {
-			return nil, err
+		open, own := []int{}, map[int]*evsBundledRef{}
+		for i, record := range records {
+			if ofRecord[i] != ref || record.Kept != nil {
+				continue
+			}
+			pin, err := find(record, evsGitQueuePin(record.QueueId))
+			if err != nil {
+				return nil, err
+			}
+			if pin.unread == nil && pin.tip != ref.tip {
+				open, own[i] = append(open, i), pin
+			}
 		}
-		if own.unread != nil || own.tip == ref.tip {
-			continue
-		}
-		if err := judge(own); err != nil {
-			return nil, err
-		}
-		if own.unread == nil {
-			refs, ofRecord[i] = append(refs, own), own
+		for 0 < len(open) {
+			// each judgment reads a whole history, so the middle push is asked for: one that reads whole answers for all it
+			// went on from, and one that does not for all that went on from it
+			judged := own[open[len(open)/2]]
+			if err := judge(judged); err != nil {
+				return nil, err
+			}
+			if judged.unread == nil {
+				refs = append(refs, judged)
+			}
+			rest := []int{}
+			for _, i := range open {
+				from, to := own[i].tip, judged.tip
+				if judged.unread != nil {
+					from, to = to, from
+				}
+				answered := own[i] == judged
+				if !answered {
+					// a history that git cannot walk is judged by itself
+					if answered, err = mount.wentOnFrom(ctx, from, to); err != nil && !evsGitRefused(err) {
+						return nil, err
+					}
+				}
+				if !answered {
+					rest = append(rest, i)
+				} else if judged.unread == nil {
+					ofRecord[i] = judged
+				}
+			}
+			open = rest
 		}
 	}
 	args := []string{"bundle", "create", "--progress", path}
@@ -691,12 +725,12 @@ func (self *EvsLocalRepo) bundledRef(ctx context.Context, record *evsQueueRecord
 			return &evsBundledRef{refName: record.RefName, name: name, tip: *tip}, nil
 		}
 	}
-	// a history that does not read is judged with its tip
-	held, err := self.wentOnFrom(ctx, *pushed, *pushed)
+	out, err := self.git.RunWith(ctx, &EvsGitRunArgs{Dir: self.BareDir, Args: []string{"cat-file", "--batch-check"}, Input: strings.NewReader(pushed.String() + "\n")})
 	if err != nil && !evsGitRefused(err) {
 		return nil, err
 	}
-	if !held {
+	// a commit, or the object of a tag that has words of its own
+	if !bytes.HasPrefix(out, []byte(pushed.String()+" "+evsGitCommitKind+" ")) && !bytes.HasPrefix(out, []byte(pushed.String()+" "+evsGitTagKind+" ")) {
 		return &evsBundledRef{refName: record.RefName, unread: errors.New("no branch of this device's mount holds its commits")}, nil
 	}
 	name := evsGitQueuePin(record.QueueId) + evsLocalBundledRefSuffix

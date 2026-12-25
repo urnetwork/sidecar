@@ -424,6 +424,14 @@ func (self *RecordReader) replacementsOf(logId Id, entryIds []Id) []Id {
 	return ids
 }
 
+// entryIds and their standing replacements, each once, in id order: an entry a redaction rewrote goes with every
+// replacement of it, which holds the rest of its words.
+func (self *RecordReader) withReplacements(logId Id, entryIds []Id) []Id {
+	entryIds = slices.Concat(entryIds, self.replacementsOf(logId, entryIds))
+	slices.SortFunc(entryIds, Id.Cmp)
+	return slices.Compact(entryIds)
+}
+
 // What a redaction still has to erase in one log: the entries its replacements stand for, under the erasure they name.
 type recordRedactedOwed struct {
 	erasureId Id
@@ -546,6 +554,17 @@ func (self *recordReadLog) takeErasureWithLock(erasure *RecordStreamErasure, bod
 	for _, key := range erasure.destroyedKeys() {
 		open.keyErasureIds[*key] = id
 	}
+}
+
+// The entries an erasure's body names.
+func recordErasureEntryIds(body *protocol.ErasureBody) []Id {
+	entryIds := []Id{}
+	for _, entryId := range body.GetEntryIds() {
+		if len(entryId) == len(Id{}) {
+			entryIds = append(entryIds, Id(entryId))
+		}
+	}
+	return entryIds
 }
 
 // The erasures of entries of logId, whoever began them and why, that are not complete as this reader last read their

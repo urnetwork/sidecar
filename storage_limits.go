@@ -252,6 +252,14 @@ func (self *Sidecar) storageLimitsRefreshInterval() time.Duration {
 	return DefaultSidecarStorageSettings().Device.LimitsRefreshInterval
 }
 
+// The wait before a held store that did not open is tried again.
+func (self *Sidecar) storageOpenRetryInterval() time.Duration {
+	if storage := self.settings.Storage; storage != nil && storage.Device != nil && 0 < storage.Device.OpenRetryInterval {
+		return storage.Device.OpenRetryInterval
+	}
+	return DefaultSidecarStorageSettings().Device.OpenRetryInterval
+}
+
 // Asks api at once and then each refresh interval, until ctx ends, calling after, if any, once each answer is kept. A
 // failed ask keeps the last answer.
 func (self *Sidecar) runStorageLimits(ctx context.Context, api *SidecarApi, after func()) {

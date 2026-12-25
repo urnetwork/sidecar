@@ -6,6 +6,9 @@ package sidecar
 
 import (
 	"crypto/sha256"
+	"errors"
+	"fmt"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -77,6 +80,63 @@ func TestEvsLocalSyncGoesOnPastAnImport(t *testing.T) {
 	}
 	if heads := evsTestGit(t, device.mount.BareDir, "bundle", "list-heads", bundle); !strings.Contains(heads, c2.String()) {
 		t.Errorf("the bundle holds %q", heads)
+	}
+}
+
+// A mount whose replay stopped part way applied more than the device has pinned. An import of an export between the two
+// lowers no pin, and is a loss of what the mount applied past it all the same: the mount goes on in the store in use, its
+// tip kept.
+func TestEvsLocalSyncGoesOnPastAnImportBelowWhatItApplied(t *testing.T) {
+	publisher := newEvsTestPublisher(t)
+	world := publisher.writer.world
+	publish := func(content string, parents ...EvsGitOid) EvsGitOid {
+		t.Helper()
+		oid := publisher.commit(map[string]string{"plan.md": content}, parents...)
+		if _, err := publisher.publish("main", &oid); err != nil {
+			t.Fatal(err)
+		}
+		return oid
+	}
+	c1 := publish("plan one\n")
+	export := world.snapshot()
+	version, chain := world.head()
+	site, admin := &evsImportedTestSite{world: world}, evsMovedTestAdmin(world)
+	device := evsLocalReseededTestDevice(t, publisher, site, "device b")
+	device.replay("main")
+
+	// two more versions, of which the mount applied one and pinned none
+	c2 := publish("plan after the export\n", c1)
+	publish("plan after the export, again\n", c2)
+	mainId, pins := publisher.ref("main").refId, device.test.client.pins
+	device.replayMainTo(version + 1)
+
+	check := &evsImportedTestCase{
+		world: world, site: site, admin: admin, export: export, version: version, chain: chain,
+		at: time.Date(2026, time.March, 2, 9, 0, 0, 0, time.UTC),
+	}
+	check.bringBack(t, check.admin)
+	for range 2 {
+		device.replay("main")
+		if local := device.local("refs/heads/main"); local == nil || *local != c1 {
+			t.Fatalf("main after the import is %v, want %v", local, c1)
+		}
+	}
+	if ref := device.ref("main"); ref.Version != version || !evsOidEqual(ref.Tip, &c1) {
+		t.Errorf("the record after the import: %+v", ref)
+	}
+	if kept := device.local(evsLocalKeptRef(evsTestId("migration"), mainId)); kept == nil || *kept != c2 {
+		t.Errorf("the commits past the export are kept at %v, want %v", kept, c2)
+	}
+	imports, err := pins.Imports(world.repoId)
+	if err != nil || len(imports) != 1 || !imports[0].Settled || imports[0].KeptCount != 1 || len(imports[0].Losses) != 1 ||
+		imports[0].Losses[0].FromVersion != version+1 || imports[0].Losses[0].Version != version {
+		t.Errorf("the import as the device took it: %+v %v", imports, err)
+	}
+	if pin, _, err := pins.Pin(world.repoId, mainId); err != nil || pin.Version != version {
+		t.Errorf("the pin after the import: %+v %v", pin, err)
+	}
+	if alarms := device.alarms(); len(alarms) != 0 {
+		t.Errorf("an import alarmed: %+v", alarms)
 	}
 }
 
@@ -212,6 +272,40 @@ func TestEvsLocalSyncCountsATipKeptBeforeAStop(t *testing.T) {
 	}
 	if records, _, err := device.test.client.writeQueue().aside(); err != nil || len(records) != 1 {
 		t.Errorf("the git pushes set aside: %+v %v", records, err)
+	}
+}
+
+// The tips a mount keeps of many refs at once are each counted once, and an import settled meanwhile stands beside them.
+func TestEvsImportCountsTheTipsKeptAtOnce(t *testing.T) {
+	const refCount = 16
+	client := newEvsTestClient(t, http.NotFoundHandler(), newEvsTestStore(t)).client
+	repoId, taken := evsTestId("repo"), &EvsImportTaken{MigrationId: evsTestId("first migration"), Settled: true}
+	for index := range refCount {
+		taken.Losses = append(taken.Losses, &EvsImportLoss{RefId: evsTestId(fmt.Sprint("ref ", index)), FromVersion: 2, Version: 1})
+	}
+	if err := client.pins.keepImport(repoId, taken); err != nil {
+		t.Fatal(err)
+	}
+	start, done := make(chan struct{}), make(chan error)
+	for _, loss := range taken.Losses {
+		go func() {
+			<-start
+			err := client.pins.countKeptTip(repoId, taken.MigrationId, loss.RefId)
+			done <- errors.Join(err, client.pins.countKeptTip(repoId, taken.MigrationId, loss.RefId))
+		}()
+	}
+	go func() {
+		<-start
+		done <- client.pins.keepImport(repoId, &EvsImportTaken{MigrationId: evsTestId("second migration"), Settled: true})
+	}()
+	close(start)
+	for range refCount + 1 {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+	if imports, err := client.pins.Imports(repoId); err != nil || len(imports) != 2 || imports[0].KeptCount != refCount {
+		t.Errorf("the imports: %+v %v", imports, err)
 	}
 }
 

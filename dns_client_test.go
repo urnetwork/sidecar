@@ -169,6 +169,13 @@ func (self *testDnsBlock) setZoneVersion(version uint64) {
 	self.zone.Version = version
 }
 
+// Whether the resolver says from here on that a name has no address.
+func (self *testDnsBlock) setTellsNone(tellsNone bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.tellsNone = tellsNone
+}
+
 func (self *testDnsBlock) counts() (int, int) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -302,6 +309,234 @@ func TestDnsClientZoneResyncs(t *testing.T) {
 	}
 }
 
+// A transport that keeps the block's first zone answer back, already read from the zone, until release closes.
+type testDnsLateAnswer struct {
+	block   *testDnsBlock
+	once    sync.Once
+	asked   chan struct{}
+	release chan struct{}
+}
+
+func (self *testDnsLateAnswer) RoundTrip(request *http.Request) (*http.Response, error) {
+	response, err := self.block.RoundTrip(request)
+	if request.Method == http.MethodGet {
+		self.once.Do(func() {
+			close(self.asked)
+			<-self.release
+		})
+	}
+	return response, err
+}
+
+// A zone the block read before a change, whose answer lands after it, is asked for again at the next Zone: a write of
+// this client's own, a hint above the version the answer holds, and a resync notice each leave it stale. Without that a
+// client with no hint loop showed the zone from before its own write until the hourly resync. The answer after the
+// change is served from the cache like any other.
+func TestDnsClientZoneReadBeforeAChangeIsReadAgain(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		change func(client *DnsClient, block *testDnsBlock) error
+	}{
+		{name: "a write", change: func(client *DnsClient, block *testDnsBlock) error {
+			_, err := client.SetRecord(context.Background(), &DnsRecordUpsert{Name: "shop.lbl0000001.root.example.", Type: "A", Ttl: 300, Values: []string{"192.0.2.44"}}, nil)
+			return err
+		}},
+		{name: "a hint", change: func(client *DnsClient, block *testDnsBlock) error {
+			block.setZoneVersion(4)
+			client.notice(&dnsHints{wake: make(chan struct{}, 1)}, PushNotice{Topic: PushTopicDns, Version: 4, Kind: uint32(protocol.MessageType_DNS_ZONE_CHANGED)})
+			return nil
+		}},
+		{name: "a resync", change: func(client *DnsClient, block *testDnsBlock) error {
+			block.setZoneVersion(4)
+			client.notice(&dnsHints{wake: make(chan struct{}, 1)}, PushNotice{Topic: PushTopicDns, Resync: true})
+			return nil
+		}},
+	} {
+		networkId := NewId()
+		block := newTestDnsBlock(testDnsClientZone(networkId, 3))
+		client := newTestDnsClient(t, block, newTokenTestClock(), networkId)
+		late := &testDnsLateAnswer{block: block, asked: make(chan struct{}), release: make(chan struct{})}
+		client.transport = late
+		fetched := make(chan error, 1)
+		go func() {
+			_, err := client.Zone(context.Background())
+			fetched <- err
+		}()
+		<-late.asked
+		err := c.change(client, block)
+		close(late.release)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if err := <-fetched; err != nil {
+			t.Fatalf("%s: the answer from before it: %v", c.name, err)
+		}
+		for range 2 {
+			zone, err := client.Zone(context.Background())
+			if err != nil || zone.Version != 4 {
+				t.Fatalf("%s: the zone after it: %+v %v", c.name, zone, err)
+			}
+		}
+		if zones, _ := block.counts(); zones != 2 {
+			t.Errorf("%s: %d fetches, want the one before it and one after", c.name, zones)
+		}
+	}
+}
+
+// A transport whose POST lands at the block and whose answer is lost, or comes as another than the block's.
+type testDnsWriteAnswer struct {
+	block  *testDnsBlock
+	answer func(response *http.Response) (*http.Response, error)
+}
+
+func (self *testDnsWriteAnswer) RoundTrip(request *http.Request) (*http.Response, error) {
+	response, err := self.block.RoundTrip(request)
+	if request.Method == http.MethodPost && err == nil {
+		return self.answer(response)
+	}
+	return response, err
+}
+
+// A write that ended in an error may have landed, so the zone is read again after it, as after one that was answered: a
+// client with no hint loop else shows the zone from before its own write until the hourly resync. Only a write that the
+// block refused, or that was never sent, leaves the zone as it was read.
+func TestDnsClientZoneIsReadAgainAfterAWriteThatMayHaveLanded(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		answer  func(response *http.Response) (*http.Response, error)
+		refusal *DnsApiError
+		noToken bool
+		again   bool
+	}{
+		{name: "an answer that was lost", again: true, answer: func(response *http.Response) (*http.Response, error) {
+			return nil, errors.New("connection reset after the commit")
+		}},
+		{name: "an answer that is no route's", again: true, answer: func(response *http.Response) (*http.Response, error) {
+			response.Body = io.NopCloser(strings.NewReader("<html>"))
+			return response, nil
+		}},
+		{name: "a gateway's 502", again: true, answer: func(response *http.Response) (*http.Response, error) {
+			response.StatusCode, response.Body = http.StatusBadGateway, io.NopCloser(strings.NewReader(""))
+			return response, nil
+		}},
+		{name: "a version conflict", again: true, refusal: &DnsApiError{Status: http.StatusConflict, Code: DnsApiCodeVersionConflict}},
+		{name: "a refusal", refusal: &DnsApiError{Status: http.StatusForbidden, Code: DnsApiCodeRefused}},
+		{name: "a write that was never sent", noToken: true},
+	} {
+		networkId := NewId()
+		block := newTestDnsBlock(testDnsClientZone(networkId, 3))
+		client := newTestDnsClient(t, block, newTokenTestClock(), networkId)
+		if _, err := client.Zone(context.Background()); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		block.refusal = c.refusal
+		if c.answer != nil {
+			client.transport = &testDnsWriteAnswer{block: block, answer: c.answer}
+		}
+		if c.noToken {
+			client.serviceToken = func(ctx context.Context, resource string, scopes []string) (string, error) {
+				return "", ErrSidecarServiceTokenNoClient
+			}
+		}
+		_, err := client.SetRecord(context.Background(), &DnsRecordUpsert{Name: "shop.lbl0000001.root.example.", Type: "A", Ttl: 300, Values: []string{"192.0.2.44"}}, nil)
+		if err == nil || c.noToken && !errors.Is(err, ErrSidecarServiceTokenNoClient) {
+			t.Fatalf("%s: the write answered %v", c.name, err)
+		}
+		client.serviceToken = func(ctx context.Context, resource string, scopes []string) (string, error) {
+			return testDnsClientToken, nil
+		}
+		zone, err := client.Zone(context.Background())
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if zones, writes := block.counts(); (zones == 2) != c.again || zone.Version != uint64(3+writes) {
+			t.Errorf("%s: %d fetches and the zone at %d after %d commits", c.name, zones, zone.Version, writes)
+		}
+	}
+}
+
+// A client that follows hints reads the zone again after its own write by itself: one that raised no version brings no
+// hint, and the receiver's custom mail policies would rest until the hourly resync.
+func TestDnsClientHintLoopReadsTheZoneAfterAWrite(t *testing.T) {
+	networkId := NewId()
+	block := newTestDnsBlock(testDnsClientZone(networkId, 3))
+	client := newTestDnsClient(t, block, newTokenTestClock(), networkId)
+	err := client.SubscribeHints(context.Background(), func(topic string, function PushNoticeFunction) (func(), error) { return func() {}, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Zone(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	<-block.fetched
+	if _, err := client.SetRecord(context.Background(), &DnsRecordUpsert{Name: "shop.lbl0000001.root.example.", Type: "A", Ttl: 300, Values: []string{"192.0.2.44"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-block.fetched:
+	case <-time.After(testScaled(10 * time.Second)):
+		t.Fatal("no hint came, and the zone was not read again after the write")
+	}
+}
+
+// A fetch the hint loop could not finish is made again by the loop, a minute on and then twice as long each time, never
+// past the resync: a hint brings no second wake, and until the zone is read the receiver's custom mail policies rest. A
+// fetch that lands ends the waits at the hour again.
+func TestDnsClientHintLoopRefetchesAfterAFailedFetch(t *testing.T) {
+	networkId := NewId()
+	block := newTestDnsBlock(testDnsClientZone(networkId, 3))
+	clock := newTokenTestClock()
+	client := newTestDnsClient(t, block, clock, networkId)
+	failing := &testDnsZoneFailure{block: block, failCount: 7}
+	client.transport = failing
+	var callback PushNoticeFunction
+	err := client.SubscribeHints(context.Background(), func(topic string, function PushNoticeFunction) (func(), error) {
+		callback = function
+		return func() {}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the loop's wait, then for each fetch its request's timeout, the pause after it and the loop's next wait
+	armed := 1
+	if wait := clock.awaitArmed(t, armed); wait != time.Hour {
+		t.Fatalf("with no fetch yet the loop waits %s", wait)
+	}
+	callback(PushNotice{Topic: PushTopicDns, Version: 4, Kind: uint32(protocol.MessageType_DNS_ZONE_CHANGED)})
+	block.setZoneVersion(4)
+	for index, want := range []time.Duration{1, 2, 4, 8, 16, 32, 60, 60} {
+		armed += 3
+		if wait := clock.awaitArmed(t, armed); wait != want*time.Minute {
+			t.Fatalf("after fetch %d the loop waits %s, want %s", index+1, wait, want*time.Minute)
+		}
+		if (client.Version() == 4) != (index == 7) {
+			t.Fatalf("after fetch %d the zone is at %d", index+1, client.Version())
+		}
+		clock.Advance(want * time.Minute)
+	}
+}
+
+// A transport whose first failCount requests get no answer.
+type testDnsZoneFailure struct {
+	block *testDnsBlock
+
+	stateLock sync.Mutex
+	failCount int
+}
+
+func (self *testDnsZoneFailure) RoundTrip(request *http.Request) (*http.Response, error) {
+	fails := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.failCount -= 1
+		return 0 <= self.failCount
+	}()
+	if fails {
+		return nil, errors.New("connection refused")
+	}
+	return self.block.RoundTrip(request)
+}
+
 // A dns_set action of value at owner.
 func testDnsClientAction(t *testing.T, owner string, value string) *StoredCanonicalAction {
 	t.Helper()
@@ -386,6 +621,11 @@ func TestDnsRecordEffectEndsWithWhatItLeft(t *testing.T) {
 		{name: "a text with escaped bytes", action: action(SidecarActionDnsSet, "TXT", `"a\"b" c\;`), version: 9, standing: []string{`"a\034b" "c;"`}},
 		{name: "another text", action: action(SidecarActionDnsSet, "TXT", `"berth eight"`), version: 9, standing: []string{`"berth nine"`}, ended: true},
 		{name: "a host name with no final dot", action: action(SidecarActionDnsSet, "MX", "10 Mail.example"), version: 9, standing: []string{"10 mail.example."}},
+		{name: "a byte past 255", action: action(SidecarActionDnsSet, "TXT", `a\300b`), version: 9, standing: []string{`"a,b"`}},
+		{name: "a backslash at the end", action: action(SidecarActionDnsSet, "TXT", `one\`), version: 9, standing: []string{`"one"`}},
+		{name: "numbers with zeros before them", action: action(SidecarActionDnsSet, "SRV", "010 05 0443 box.example."), version: 9, standing: []string{"10 5 443 box.example."}},
+		{name: "another number", action: action(SidecarActionDnsSet, "MX", "10 mail.example."), version: 9, standing: []string{"20 mail.example."}, ended: true},
+		{name: "a host name of digits", action: action(SidecarActionDnsSet, "MX", "10 07"), version: 9, standing: []string{"10 7."}, ended: true},
 		{name: "a delete that stands", action: action(SidecarActionDnsDelete, "A", ""), version: 9},
 		{name: "a delete whose name was set again", action: action(SidecarActionDnsDelete, "A", ""), version: 9, standing: []string{"192.0.2.44"}, ended: true},
 	}
@@ -404,6 +644,50 @@ func TestDnsRecordEffectEndsWithWhatItLeft(t *testing.T) {
 	silent := newTestDnsClient(t, newTestDnsBlock(testDnsClientZone(NewId(), 9)), nil, NewId())
 	if silent.RecordEffect(cases[1].action, nil).Ended(t.Context(), written, time.Time{}) {
 		t.Error("another network's zone ended the write")
+	}
+}
+
+// The gate asks twice within one call whether a use has ended. What the first read of the zone showed stands though the
+// second gets no answer, for older writes too, and says nothing of a write since.
+func TestDnsRecordEffectStaysEndedThoughTheZoneFallsSilent(t *testing.T) {
+	networkId := NewId()
+	block := newTestDnsBlock(testDnsClientZone(networkId, 9))
+	client := newTestDnsClient(t, block, nil, networkId)
+	effect := client.RecordEffect(testDnsClientAction(t, "shop.lbl0000001.root.example.", "192.0.2.44").Bytes, nil)
+	ended := func(version uint64) bool {
+		return effect.Ended(t.Context(), mustJson(&DnsRecordsAnswer{Version: version}), time.Time{})
+	}
+	if !ended(4) {
+		t.Fatal("a record that was deleted stands")
+	}
+	block.setTellsNone(true)
+	for _, version := range []uint64{4, 2, 8} {
+		if !ended(version) {
+			t.Errorf("the write at version %d stands once the zone does not answer", version)
+		}
+	}
+	for _, version := range []uint64{9, 12} {
+		if ended(version) {
+			t.Errorf("a zone that does not answer ended the write at version %d", version)
+		}
+	}
+	silent := client.RecordEffect(testDnsClientAction(t, "shop.lbl0000001.root.example.", "192.0.2.44").Bytes, nil)
+	if silent.Ended(t.Context(), mustJson(&DnsRecordsAnswer{Version: 4}), time.Time{}) {
+		t.Error("a zone that never answered ended a write")
+	}
+}
+
+// A value a zone reads only a part of, as a DKIM key with no quotes, is told apart from one it reads whole.
+func TestCheckDnsRecordValue(t *testing.T) {
+	for value, cut := range map[string]bool{
+		"192.0.2.44": false, "10 mail.example.": false, "v=spf1 -all": false, `"v=DKIM1; k=rsa; p=AAAA"`: false, `"one (two)" "three;"`: false,
+		`semi\;colon`: false, `"a quote \"; inside"`: false, `ends\`: false,
+		"v=DKIM1; k=rsa; p=AAAA": true, `"v=DMARC1" ; p=reject`: true, "(192.0.2.44)": true, "one )": true, `"closed\\";`: true,
+		"\"v=DKIM1; k=rsa;\n p=AAAA\"": true, "192.0.2.44\r": true, "one\x00": true,
+	} {
+		if err := CheckDnsRecordValue(value); errors.Is(err, ErrDnsRecordValueCut) != cut || (err != nil) != cut {
+			t.Errorf("%s: %v", value, err)
+		}
 	}
 }
 

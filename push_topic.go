@@ -54,6 +54,11 @@ const (
 	PushTopicSupport = "support"
 )
 
+// Those a client hears of by hints alone: core is told of at every resync whatever it shows.
+var pushFixedTopics = []string{
+	PushTopicTeam, PushTopicSock, PushTopicMail, PushTopicTls, PushTopicDns, PushTopicGkm, PushTopicCompute, PushTopicSupport,
+}
+
 // The families' prefixes: gkm:<group_id> and evs:<repo_id>, each id in its UUID form.
 const (
 	PushTopicGkmGroupPrefix = "gkm:"

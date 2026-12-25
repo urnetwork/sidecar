@@ -131,7 +131,7 @@ func (self *EvsEngine) serveMigrate(request *EvsRequest) {
 	}
 	if body.GetImported() != nil {
 		reseed := migrateReseedRequest(body)
-		if !merge || len(body.GetMoved()) != 0 || proto.Size(reseed) != 0 {
+		if !merge && !whole || len(body.GetMoved()) != 0 || proto.Size(reseed) != 0 {
 			request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 			return
 		}
@@ -284,6 +284,11 @@ func (self *EvsEngine) serveMovedStatement(request *EvsRequest, repo *protocol.E
 		return
 	}
 	boundary, err := sidecar.VerifyEvsMovedInRepo(view, signed, request.RepoId)
+	if errors.Is(err, sidecar.ErrGkmAuthAhead) {
+		// evs's own log is behind the signer's: the same bytes again shortly
+		request.Unavailable(nil)
+		return
+	}
 	if err != nil || !bytes.Equal(boundary.MigrationId.Bytes(), repo.GetMigrationId()) ||
 		sidecar.EvsRepoMergeArrival(repo.GetState()) &&
 			(boundary.Auth == nil || !bytes.Equal(boundary.SourceGenesisSha256, repo.GetMigrationSourceGenesis())) {

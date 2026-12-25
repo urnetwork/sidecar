@@ -144,6 +144,7 @@ type testSessionTickClock struct {
 	ticks []*testSessionTick
 }
 
+// Keeps the wait for the test to fire.
 func (self *testSessionTickClock) AfterFunc(delay time.Duration, function func()) (stop func() bool) {
 	tick := &testSessionTick{delay: delay, function: function}
 	self.ticks = append(self.ticks, tick)
@@ -169,6 +170,7 @@ func (self *testSessionTickClock) next(t *testing.T, what string, delay time.Dur
 	return armed[0]
 }
 
+// Fires, once and for all.
 func (self *testSessionTick) fire() {
 	self.stopped = true
 	self.function()
@@ -192,6 +194,7 @@ type testSessionHold struct {
 	stored int64
 }
 
+// That component over a record and store of its own.
 func newTestSessionHold(t *testing.T) *testSessionHold {
 	t.Helper()
 	return newTestSessionHoldOn(t, newTestRecordBodyWorld(), testRecordStore(t))
@@ -235,6 +238,7 @@ func newTestSessionHoldOn(t *testing.T, world *testRecordBodyWorld, store Sideca
 	return self
 }
 
+// Arms the component's next tick.
 func (self *testSessionHold) arm() {
 	self.component.stateLock.Lock()
 	defer self.component.stateLock.Unlock()

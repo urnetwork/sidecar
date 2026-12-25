@@ -236,6 +236,51 @@ type approvalNoticeRequest struct {
 	// a decision of it in the log, and a cancel
 	decided   bool
 	cancelled bool
+	// What judge reads, copies that it clears after: the denials and cancels that name the request, and the request's
+	// stored bytes, nil where none does and the bytes stay in the reader. approved says that decided stands without them.
+	stored   []byte
+	closings []*RecordReadEntry
+	approved bool
+}
+
+// Says by auth which denials and cancels close the request, as its approvers' lists do (recordAnswerCloses): a log holds
+// whatever its writers file, and one that closes nothing leaves the request its pending notice, which wakes the phones.
+func (self *approvalNoticeRequest) judge(auth RecordAuthView) {
+	defer self.dropCopies()
+	if len(self.closings) == 0 {
+		return
+	}
+	self.decided, self.cancelled = self.approved, false
+	request, err := ParseStoredApprovalRequest(self.stored)
+	if err != nil {
+		return
+	}
+	for _, answer := range self.closings {
+		if !recordAnswerCloses(auth, request, answer) {
+			continue
+		}
+		if answer.Kind() == RecordKindApprovalCancel {
+			self.cancelled = true
+		} else {
+			self.decided = true
+		}
+	}
+}
+
+// Clears and drops the copies taken for judge.
+func (self *approvalNoticeRequest) dropCopies() {
+	clear(self.stored)
+	for _, answer := range self.closings {
+		clear(answer.Body)
+	}
+	self.stored, self.closings = nil, nil
+}
+
+// Judges each of requests, whichever reader they come from.
+func judgeApprovalNotices(auth RecordAuthView, requests map[Id]*approvalNoticeRequest) {
+	for _, request := range requests {
+		request.judge(auth)
+	}
 }
 
 // The notice this request has, in state.
@@ -255,7 +300,9 @@ func (self *RecordReader) approvalNoticesSupported(logId Id) bool {
 
 // Two passes over one snapshot. Keep the first request that fully parses
 // for each id and count answers even when read earlier. Neither parser
-// calls out or reads storage. Only values needed by notices escape the lock.
+// calls out or reads storage. Only values needed by notices escape the lock:
+// a request with a denial or a cancel takes copies of both along for judge,
+// which checks their signatures once the lock is free.
 func (self *RecordReader) approvalNoticeRequests(logId Id) (map[Id]*approvalNoticeRequest, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -268,28 +315,36 @@ func (self *RecordReader) approvalNoticeRequests(logId Id) (map[Id]*approvalNoti
 		return nil, errRecordPayloadMode
 	}
 	entries := log.ordered
+	stored := map[Id][]byte{}
 	for _, entry := range entries {
-		approvalNoticeTakeRequest(requests, entry)
+		if approvalId, ok := approvalNoticeTakeRequest(requests, entry); ok {
+			stored[approvalId] = entry.Body
+		}
 	}
 	for _, entry := range entries {
 		approvalNoticeTakeAnswer(requests, entry)
 	}
+	for approvalId, request := range requests {
+		if 0 < len(request.closings) {
+			request.stored = bytes.Clone(stored[approvalId])
+		}
+	}
 	return requests, nil
 }
 
-// Files an approval entry's request into requests; an entry of another kind, without a body or that does not parse
-// adds nothing.
-func approvalNoticeTakeRequest(requests map[Id]*approvalNoticeRequest, entry *RecordReadEntry) {
+// Files an approval entry's request into requests, and says which; an entry of another kind, without a body, that does
+// not parse or whose request is there adds nothing.
+func approvalNoticeTakeRequest(requests map[Id]*approvalNoticeRequest, entry *RecordReadEntry) (Id, bool) {
 	if entry.Kind() != RecordKindApproval || entry.Body == nil {
-		return
+		return Id{}, false
 	}
 	request, err := ParseStoredApprovalRequest(entry.Body)
 	if err != nil {
-		return
+		return Id{}, false
 	}
 	approvalId := request.ApprovalId()
 	if _, ok := requests[approvalId]; ok {
-		return
+		return Id{}, false
 	}
 	requests[approvalId] = &approvalNoticeRequest{
 		approvalId:     approvalId,
@@ -298,9 +353,11 @@ func approvalNoticeTakeRequest(requests map[Id]*approvalNoticeRequest, entry *Re
 		notAfterMillis: request.Request.GetNotAfterMillis(),
 		kind:           request.Action.Action.GetKind(),
 	}
+	return approvalId, true
 }
 
-// Marks the request an answer entry names as decided or cancelled; an answer to no request in requests changes nothing.
+// Marks the request an answer entry names as decided or cancelled, with a copy of a denial or a cancel for judge, which
+// says whether it is; an answer to no request in requests changes nothing.
 func approvalNoticeTakeAnswer(requests map[Id]*approvalNoticeRequest, entry *RecordReadEntry) {
 	approvalId, ok := recordAnswerApprovalId(entry)
 	if !ok {
@@ -316,6 +373,11 @@ func approvalNoticeTakeAnswer(requests map[Id]*approvalNoticeRequest, entry *Rec
 	case RecordKindApprovalCancel:
 		request.cancelled = true
 	}
+	if recordEntryApproves(entry) {
+		request.approved = true
+		return
+	}
+	request.closings = append(request.closings, &RecordReadEntry{Header: entry.Header, Body: bytes.Clone(entry.Body)})
 }
 
 // Whether the rules take file as request's notice (the file header's rules row), and the notice it holds.
@@ -443,7 +505,12 @@ func (self *ApprovalNotices) requests(ctx context.Context, logId Id) (map[Id]*ap
 	if err := self.approvals.reader.Sync(ctx, logId); err != nil {
 		return nil, err
 	}
-	return self.approvals.reader.approvalNoticeRequests(logId)
+	requests, err := self.approvals.reader.approvalNoticeRequests(logId)
+	if err != nil {
+		return nil, err
+	}
+	judgeApprovalNotices(self.approvals.writer.auth(), requests)
+	return requests, nil
 }
 
 // The record's notices part, made at the first call: from then its loop writes what the approval family's filings owe
@@ -511,8 +578,8 @@ func (self *RecordApprovals) AskAgain(approvalId Id) {
 	if err != nil || route.deposit {
 		return
 	}
-	entry, _, ok := self.requestEntry(route.logId, approvalId)
-	if !ok || recordIdOf(entry.Header.Header.GetWriterSidecarId()) != self.writer.sidecarId {
+	entry, _, ok := self.ownRequestEntry(route.logId, approvalId)
+	if !ok {
 		return
 	}
 	request, err := ParseStoredApprovalRequest(entry.Body)

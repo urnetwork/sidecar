@@ -268,8 +268,14 @@ func (self *harnessBashTool) executeCommand(ctx context.Context, argv []string, 
 		Stderr: &capture.stderr,
 	})
 	if err != nil {
+		if stopped := ctx.Err(); stopped != nil {
+			// Stopped before its first process, which says nothing about the container. A command that gave its room to
+			// the first pass is queued again (executeOnHost).
+			return nil, stopped
+		}
 		return nil, err
 	}
+	call.commandStarted.Store(true)
 	call.keepForAttempt(process)
 	go capture.own(process, self.clock)
 	if room == nil {

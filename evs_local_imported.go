@@ -22,7 +22,29 @@ import (
 	"context"
 	"encoding/hex"
 	"slices"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
+
+func init() {
+	evsImportedApplied = evsLocalApplied
+}
+
+// The version and chain each git-mode ref of the repo stands at in a mount of this device, none where it has no mount.
+func evsLocalApplied(client *EvsClient, repoId Id) ([]*EvsPin, error) {
+	state := &evsLocalState{store: client.args.Store, repoId: repoId}
+	refs, err := state.gitRefs()
+	if err != nil {
+		return nil, err
+	}
+	applied := []*EvsPin{}
+	for _, ref := range refs {
+		if ref.Mode != protocol.EvsRefMode_EVS_REF_FILE && ref.Version != 0 {
+			applied = append(applied, &EvsPin{RepoId: repoId, RefId: ref.RefId, Version: ref.Version, Chain: ref.Chain})
+		}
+	}
+	return applied, nil
+}
 
 // The ref prefix at which a mount keeps the tips an import took.
 const evsLocalKeptRefPrefix = evsLocalDaemonRefPrefix + "/kept/"
@@ -87,7 +109,7 @@ func (self *EvsGitSyncEngine) restartPastImport(ctx context.Context, ref *EvsGit
 		}
 	}
 	if stored.Tip != nil {
-		if err := self.client.writeQueue().keepGitAside(self.mount.RepoId, stored, losses[at]); err != nil {
+		if err := self.client.writeQueue().keepGitAside(self.mount.RepoId, stored, losses[at].taken); err != nil {
 			return nil, err
 		}
 	}
@@ -145,8 +167,7 @@ func (self *evsLocalState) emptyRef(ref *EvsGitRef) error {
 
 // Keeps the tip a mount's ref had as a git push set aside, once an import (evs_local_imported.go), and counts it with
 // what the import kept, once too: a stop between the two leaves the count to the next replay.
-func (self *evsQueue) keepGitAside(repoId Id, ref *EvsGitRef, lost *evsImportLost) error {
-	taken, loss := lost.taken, lost.loss
+func (self *evsQueue) keepGitAside(repoId Id, ref *EvsGitRef, taken *EvsImportTaken) error {
 	err := func() error {
 		self.lock.Lock()
 		defer self.lock.Unlock()
@@ -179,10 +200,8 @@ func (self *evsQueue) keepGitAside(repoId Id, ref *EvsGitRef, lost *evsImportLos
 		_, err = self.stageWithLock(store, record, nil, nil)
 		return err
 	}()
-	if err != nil || loss.TipKept {
+	if err != nil {
 		return err
 	}
-	loss.TipKept = true
-	taken.KeptCount += 1
-	return self.client.pins.keepImport(repoId, taken)
+	return self.client.pins.countKeptTip(repoId, taken.MigrationId, ref.RefId)
 }

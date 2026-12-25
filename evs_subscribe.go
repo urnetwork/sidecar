@@ -16,8 +16,9 @@
 //	           fall. A hint or listing carries no authority: the reads still verify whatever they find
 //	resync     a reset that moved a repo's topic catches the repo up at once; every subscribed ref is read fresh
 //	           hourly at a random offset, its leases listed and a lost one re-created; the first sync of a repo each
-//	           UTC day lists its refs whole (GET .../refs, M6's listing); and a background daemon told of an
-//	           incomplete reset first waits a random 0-10 min
+//	           UTC day lists its refs whole (GET .../refs, M6's listing); and as the rounds begin, after an
+//	           incomplete reset or after a notice that was dropped, each repo is read once more, a background daemon
+//	           first waiting a random 0-10 min
 //	epochs     a read showing the ref's current path epoch past a subscription's re-tokenizes its paths and leases them
 //	           in the new epoch, then deletes the old epoch's leases (§11.6's leases row)
 //	changes    every statement that passes the client's pin of a followed ref raises its change once (ref, version,
@@ -431,6 +432,8 @@ func (self *evsSubscriber) start() error {
 			return false, nil
 		}
 		self.runCancel, self.runDone = cancel, done
+		// what the last run was told of and did not read (evs_hint.go's start row)
+		self.queueFullResyncWithLock()
 		return true, nil
 	}()
 	if !started {
@@ -529,6 +532,13 @@ func (self *evsSubscriber) load() error {
 		}
 		self.subscriptions[state.id] = state
 		self.startMarksWithLock(state, pins)
+	}
+	now := self.client.clock.Now()
+	for repoId := range self.repoSequences {
+		// a notice that came before this device knew what it follows queued nothing
+		if self.followsWithLock(repoId) {
+			self.queueDiscoveryWithLock(repoId, evsDiscoverAll, true, now)
+		}
 	}
 	self.loaded = true
 	return nil
@@ -1089,7 +1099,7 @@ func (self *evsSubscriber) lease(ctx context.Context, id Id) (bool, error) {
 			}
 			return
 		}
-		if self.client.http.currentEndpoint().baseUrl != endpoint.baseUrl && (err == nil || ctx.Err() == nil) {
+		if self.client.http.leftStore(endpoint) && (err == nil || ctx.Err() == nil) {
 			// the store left gave it, or refused it, as with the moved answer that brought the client over: the one in use now
 			// is asked for its own in the next round
 			obsolete = true
@@ -1695,7 +1705,8 @@ func (self *evsSubscriber) refDiscoveryRetryWait(repoId Id, err error) time.Dura
 		return 0
 	}
 	var transportError net.Error
-	if errors.As(err, &transportError) || errors.Is(err, io.EOF) || errors.Is(err, ErrEvsReplyCut) {
+	if errors.As(err, &transportError) || errors.Is(err, io.EOF) || errors.Is(err, ErrEvsReplyCut) ||
+		self.client.http.answerLost(err) {
 		return wait
 	}
 	return 0

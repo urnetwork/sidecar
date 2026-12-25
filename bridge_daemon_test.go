@@ -44,6 +44,8 @@ type testDaemonBridgeBackend struct {
 	// how many dials the target refuses, as it does while it does not hold the grant, and runs at each
 	refusals  int
 	onRefusal func()
+	// runs while the first dial from now is on its way, nil for none
+	onDial func()
 	// what was asked
 	forwards []*BridgeForwardRequest
 	origins  []*BridgeFileOrigin
@@ -138,13 +140,18 @@ func (self *testDaemonBridgeBackend) ForwardRoute(ctx context.Context, request *
 }
 
 func (self *testDaemonBridgeBackend) DialForward(ctx context.Context, network string, address netip.AddrPort) (net.Conn, error) {
-	refused, onRefusal := func() (bool, func()) {
+	refused, onRefusal, onDial := func() (bool, func(), func()) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.dialed = append(self.dialed, address)
 		self.refusals -= 1
-		return 0 <= self.refusals, self.onRefusal
+		onDial := self.onDial
+		self.onDial = nil
+		return 0 <= self.refusals, self.onRefusal, onDial
 	}()
+	if onDial != nil {
+		onDial()
+	}
 	if refused {
 		if onRefusal != nil {
 			onRefusal()
@@ -528,6 +535,39 @@ func TestBridgeForwardFollowsItsTargetToItsNewAddress(t *testing.T) {
 	if err := echo(after); err != nil {
 		t.Fatalf("a reread ended the connection: %v", err)
 	}
+}
+
+// A target that moves while a source's first datagram dials it leaves the source no flow to the old address, which would
+// last for as long as the source sends: the next datagram dials the target where it stands.
+func TestBridgeForwardUdpFollowsATargetThatMovesAsItIsDialed(t *testing.T) {
+	world := newTestDaemonBridges(t)
+	status := world.forward(t, "udp", []string{"127.0.0.1"})
+	moved := netip.MustParseAddr("100.80.32.7")
+	world.backend.set(func() {
+		world.backend.onDial = func() {
+			world.backend.set(func() { world.backend.address = moved })
+			world.bridges.GrantsChanged(world.networkId)
+		}
+	})
+	conn, err := net.Dial("udp", status.LocalAddresses[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	for _, datagram := range []string{"1", "2"} {
+		if _, err := conn.Write([]byte(datagram)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	answer := make([]byte, 1)
+	if _, err := io.ReadFull(conn, answer); err != nil {
+		t.Fatal(err)
+	}
+	world.backend.set(func() {
+		if dialed := world.backend.dialed; string(answer) != "2" || len(dialed) != 2 || dialed[0].Addr() == moved || dialed[1].Addr() != moved {
+			t.Errorf("datagram %s came back, and it dialed %v", answer, dialed)
+		}
+	})
 }
 
 // bridge.close of a forward's own id ends that forward and files nothing: its grant stays.

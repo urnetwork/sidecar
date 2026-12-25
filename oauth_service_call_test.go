@@ -1198,6 +1198,25 @@ func TestServiceCallGenericSwitchOff(t *testing.T) {
 	}
 }
 
+// The connection cards the world's runs were shown.
+func testServiceConnectionCards(t *testing.T, world *sidecar.ServiceWorldForTest) []*sidecar.ConnectionEvent {
+	t.Helper()
+	cards := []*sidecar.ConnectionEvent{}
+	for _, event := range world.Events() {
+		card := &struct {
+			Type string `json:"type"`
+			sidecar.ConnectionEvent
+		}{}
+		if err := json.Unmarshal(event, card); err != nil {
+			t.Fatal(err)
+		}
+		if card.Type == string(sidecar.HarnessEventConnection) {
+			cards = append(cards, &card.ConnectionEvent)
+		}
+	}
+	return cards
+}
+
 // A call needs a connection with that label, active, whose feature is on: no_connection, connection_rejected,
 // service_suspended and feature_missing, each naming what the person or the agent does next.
 func TestServiceCallConnectionState(t *testing.T) {
@@ -1218,6 +1237,15 @@ func TestServiceCallConnectionState(t *testing.T) {
 	}
 	for range 2 {
 		calls.refused(`{"connection":"work","method":"GET","path":"/v1.0/me/notes/1"}`, sidecar.ServiceCodeConnectionRejected)
+		// and the run's views show the person which connection it was and why
+		cards := testServiceConnectionCards(t, calls.world)
+		if len(cards) == 0 {
+			t.Fatal("a rejected connection's call shows no card")
+		}
+		if card := cards[len(cards)-1]; card.Kind != sidecar.ConnectionEventRejected || card.Label != "work" || card.Service != "microsoft" ||
+			card.Account == "" || card.State != sidecar.ConnectionStateRejected || card.Reason != sidecar.ConnectionReasonInvalidGrant {
+			t.Fatalf("a rejected connection's card: %+v", card)
+		}
 	}
 	client, _ := calls.microsoft.Client(computetest.FakeOauthPlatformAny)
 	calls.connectMicrosoft("second", "notes")
@@ -1225,6 +1253,9 @@ func TestServiceCallConnectionState(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls.refused(`{"connection":"second","method":"GET","path":"/v1.0/me/notes/1"}`, sidecar.ServiceCodeServiceSuspended)
+	if cards := testServiceConnectionCards(t, calls.world); len(cards) != 3 || cards[2].Kind != sidecar.ConnectionEventSuspended || cards[2].Label != "second" {
+		t.Fatalf("a suspended connection's card, after %d: %+v", len(cards), cards[len(cards)-1])
+	}
 	if taken := calls.api.taken(); len(taken) != 0 {
 		t.Fatalf("%d requests", len(taken))
 	}
@@ -1862,5 +1893,25 @@ func TestServiceComponentDeadlineNeverResent(t *testing.T) {
 	}
 	if outcome := calls.world.Gate.RunAgain(testConnectContext(t), []byte(key)); outcome.State != sidecar.ApprovalOutcomeUncertain || len(calls.api.taken()) != 1 {
 		t.Fatal("a retry settled or repeated the expired write")
+	}
+}
+
+// A connection another device gave up over this one's refresh, which spent nothing, serves this device's next call: the
+// call is not refused for a state its own token puts right.
+func TestServiceCallPutsBackAConnectionGivenUp(t *testing.T) {
+	calls := newTestServiceCalls(t, nil)
+	repoId := calls.connectOwn(calls.desktop).Entry.RepoId
+	laptop := calls.testConnect.world.Device(nil)
+	calls.share(repoId, calls.desktop, laptop)
+	calls.giveUpUnspent(calls.desktop, laptop, repoId, false)
+	calls.testConnect.world.SetEgress(calls.egress)
+	calls.refused(`{"connection":"own","method":"GET","path":"/files"}`, sidecar.ServiceCodeUnreachable)
+	calls.desktop.FailWrites(nil)
+	calls.must(`{"connection":"own","method":"GET","path":"/files"}`)
+	if requests := calls.api.taken(); len(requests) != 1 || requests[0].host != testServiceOwnHost || requests[0].path != "/files" {
+		t.Errorf("the requests: %+v", requests)
+	}
+	if connection := calls.testConnect.world.Connection(repoId); connection.State != sidecar.ConnectionStateActive || connection.Refresh != nil {
+		t.Errorf("the record: %s %s %+v", connection.State, connection.Reason, connection.Refresh)
 	}
 }

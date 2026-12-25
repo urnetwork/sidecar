@@ -36,6 +36,7 @@ type evsTestShortLine struct {
 	version  uint64
 }
 
+// Answers the asked range in frames, and cuts the body where the line does.
 func (self *evsTestShortLine) RoundTrip(request *http.Request) (*http.Response, error) {
 	encoded, err := io.ReadAll(request.Body)
 	if err != nil {

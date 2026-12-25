@@ -9,8 +9,9 @@
 // A network whose lease is refused or runs out is spent: a new connection gets internal_error, a bind to it
 // answers BALANCE_EMPTY, and every open connection it pays for ends as resetSpent says (charge_payer.go):
 // RST_QUOTA for its own listeners' connections, and for the connections it pays for as a visitor the
-// grant's fallback. The next connection after the last one ended asks again, so a network that bought more
-// comes back by itself.
+// grant's fallback. The next connection asks again, whoever still holds the spent lease: a connection the
+// network listens for and a visitor pays for goes on through it, for hours where it is a WebSocket, and asks
+// again itself once its visitor stops paying (renewLease). So a network that bought more comes back by itself.
 //
 // With no Quota the host gave nothing to spend from, so every connection is refused, the closed
 // direction. Safe for concurrent use.
@@ -90,8 +91,9 @@ func newTlsEdgeLeases(
 	}
 }
 
-// The network's lease for one more connection, asking Quota for it when no connection holds one. A
-// refusal, an error or a lease that already ran out holds nothing. The caller gives it back with Release.
+// The network's lease for one more connection, asking Quota for it when no connection holds one that still
+// has bytes: one that ran out is its holders' alone from then on, and its last closes it. A refusal, an error
+// or a lease that ran out meanwhile holds nothing. The caller gives it back with Release.
 func (self *tlsEdgeLeases) Acquire(networkId sidecar.Id) (*tlsEdgeLease, error) {
 	if self.quota == nil || self.usage == nil {
 		return nil, errTlsLeaseNoQuota
@@ -99,7 +101,7 @@ func (self *tlsEdgeLeases) Acquire(networkId sidecar.Id) (*tlsEdgeLease, error) 
 	lease, first := func() (*tlsEdgeLease, bool) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if lease, ok := self.networkIdLeases[networkId]; ok {
+		if lease, ok := self.networkIdLeases[networkId]; ok && !lease.spent.Load() {
 			lease.holderCount += 1
 			return lease, false
 		}
