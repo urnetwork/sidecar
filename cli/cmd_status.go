@@ -120,6 +120,11 @@ func printUrStatus(cli *urCli, reply *urStatusReply) {
 	if keyStore == string(osKeyStoreKeyFile) {
 		keyStore += " (warning: a 0600 key file wraps the unlock key, which any process of this user can read)"
 	}
+	if keyStore == string(osKeyStoreUnavailable) {
+		keyStore += " (which store holds the unlock key cannot be read: the daemon's log says why)"
+	} else if reply.KeyStoreRefusal != "" {
+		keyStore += " (" + urKeyStoreRefusalText(reply.KeyStoreRefusal) + ")"
+	}
 	fmt.Fprintf(out, "key store:  %s\n", keyStore)
 	if reply.ClockSkew != nil {
 		// the clock named as the cause, in the apps' approved words (DESIGN-MCP.md §51.27)
@@ -180,6 +185,9 @@ func printUrNetworkConfig(cli *urCli, network *urNetworkStatus) {
 		fmt.Fprintf(cli.stdout, "  config:   %s: %s\n", network.Config, network.ConfigReason)
 	default:
 		fmt.Fprintf(cli.stdout, "  config:   %s\n", network.Config)
+	}
+	if network.ApproveSafetyNumber != "" {
+		fmt.Fprintf(cli.stdout, "  approval: %s\n", urApproveOwnDeviceNotice(network.ApproveSafetyNumber))
 	}
 	if network.SocketKeyOverdueSinceMs != 0 {
 		fmt.Fprintf(cli.stdout, "  key:      %s\n", sidecar.SocketKeyOverdueNotice(time.UnixMilli(network.SocketKeyOverdueSinceMs)))

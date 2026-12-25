@@ -978,7 +978,7 @@ func (self *fileFinder) consider(pass *fileFindPass, at int, part *fileFindPart)
 	} else {
 		found = self.evidence(pass, at, name, folded)
 		if found.tier == 0 && found.history == nil {
-			if self.withheld[fileIdentity{scope: set.scope, id: file.FileId}] {
+			if self.withheld[fileIdentity{scope: set.scope, id: file.FileId}] && (set.deny == nil || !set.deny(set.prefix+name)) {
 				part.withheld++
 			}
 			return

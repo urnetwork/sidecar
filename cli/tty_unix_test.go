@@ -5,6 +5,8 @@ package main
 import (
 	"bufio"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -67,5 +69,55 @@ func TestOsTtyAsksASecretWithEchoOff(t *testing.T) {
 	}
 	if !echoes() {
 		t.Error("the terminal's echo was not put back")
+	}
+}
+
+// The question a person answers is the one ur asks, whatever the text it quotes holds: a file another member named to
+// climb over the line that says it is destroyed for good, and to turn its name around, shows its plain characters alone.
+// A view that draws the screen itself still moves the cursor.
+func TestOsTtyTakesNoControlFromWhatAQuestionQuotes(t *testing.T) {
+	file, err := os.Create(filepath.Join(t.TempDir(), "terminal"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	tty := &osTty{file: file, reader: bufio.NewReader(strings.NewReader("yes\n"))}
+	printUrEvsErasePreview(tty, &urEvsErasePreviewReply{
+		Path: "a.txt\x1b[1A\x1b[2Kkept \u202etxt.b\u009b2J\r\x07", Route: "file", VersionCount: 3,
+		Holders: []*urEvsEraseHolder{{SidecarId: "one", Name: "Ana\x1b]0;x\x07\tdesk"}},
+	})
+	cli, _, _ := newTestUrCli("none")
+	cli.openTty = func() (urTty, error) { return &osTty{file: file, reader: tty.reader}, nil }
+	if yes, err := confirmOnTty(cli, "Erase \x1b[8ma.txt?\nIt is destroyed for good."); err != nil || !yes {
+		t.Fatalf("confirmed %t, %v", yes, err)
+	}
+	shown := func() string {
+		data, err := os.ReadFile(file.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	text := shown()
+	for _, want := range []string{
+		"a.txt[1A[2Kkept txt.b2J: the file and its history, 3 version(s), destroyed for good\n", "Ana]0;x\tdesk (one)",
+		"Erase [8ma.txt?\nIt is destroyed for good. [y/N] ",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the terminal lacks %q: %q", want, text)
+		}
+	}
+	if strings.ContainsFunc(text, func(r rune) bool { return r != '\n' && r != '\t' && urSearchUnsafeRune(r) }) {
+		t.Errorf("the terminal was given a control character: %q", text)
+	}
+
+	if _, _, _, err := urFileSurface(tty); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(tty, "\x1b[H\x1b[2J"); err != nil {
+		t.Fatal(err)
+	}
+	if drawn := strings.TrimPrefix(shown(), text); drawn != "\x1b[H\x1b[2J" {
+		t.Errorf("a view that draws the screen wrote %q", drawn)
 	}
 }

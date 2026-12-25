@@ -150,7 +150,7 @@ func (self *inferTeeNonceStore) Consume(use *inferTeeNonceUse, now time.Time) er
 	if use == nil || use.Provider == "" || use.InstanceId == "" || use.Nonce == "" || use.Expires.IsZero() {
 		return inferTeeRefuse(SupportLogTeeRefusalPrepare, newInferError(InferErrorTeeUnverified, "the send names no nonce to spend"))
 	}
-	if !now.Before(use.Expires) {
+	if !clockBeforeEnd(now, use.Expires) {
 		return inferTeeRefuse(SupportLogTeeRefusalExpired, newInferError(InferErrorTeeUnverified, "the TEE selection expired before sealing"))
 	}
 	testHookBarrier("infer.tee_nonce.consume.before", "")

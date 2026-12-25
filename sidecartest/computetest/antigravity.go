@@ -95,7 +95,7 @@ func NewFakeAntigravity(args *FakeAntigravityArgs) (*FakeAntigravity, error) {
 			return nil, err
 		}
 		self.browser = &http.Server{Handler: http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-			page, err := io.ReadAll(io.LimitReader(request.Body, 1<<16))
+			page, err := io.ReadAll(io.LimitReader(request.Body, 64*1024))
 			if err != nil {
 				http.Error(writer, "no page", http.StatusBadRequest)
 				return
@@ -294,7 +294,7 @@ func (self *FakeAntigravity) records(kind string) ([]*fakeAntigravityRecord, err
 	return records, nil
 }
 
-// FakeAntigravityCodec stands for the record a conformance run keeps of each pinned release: which of them speak the
+// Stands for the record a conformance run keeps of each pinned release: which of them speak the
 // protocol as sidecar does, and the names the release gives its login method and its account. No real release has one.
 type FakeAntigravityCodec struct {
 	// What passed, by version. A version without a row is refused.

@@ -555,7 +555,9 @@ func (self *AclState) checkRepoRevoke(statement *AclStatement, revoke *protocol.
 		if subjectId == repo.ownerId {
 			return nil, fmt.Errorf("%w: a RepoRevoke of an owner-bound repo's owner", ErrConfigRule)
 		}
-		if subject := self.sidecarState(subjectId); subject != nil && subject.memberId == repo.ownerId && self.sidecarConsented(subject) {
+		// nor their agents' enclave, which reads the repo as one of their devices with no share a revoke could end
+		// (DESIGN-COMPUTE §11.4): folded, such a revoke would say it ended what goes on
+		if subject := self.sidecarState(subjectId); subject != nil && subject.memberId == repo.ownerId && self.sidecarEvsConsented(subject, repo) {
 			return nil, fmt.Errorf("%w: a RepoRevoke of a consented device of an owner-bound repo's owner", ErrConfigRule)
 		}
 	}
@@ -623,6 +625,11 @@ func (self *AclState) checkRepoRestore(statement *AclStatement, restore *protoco
 	}
 	if repo.kind == protocol.RepoKind_REPO_KIND_TEAM_RECORD && self.teamRecordStands(Id(restore.GetRepoId())) {
 		return nil, fmt.Errorf("%w: a RepoRestore of a team record while another is live", ErrConfigRule)
+	}
+	if AclRepoIsTeamInbox(repo.row) && aclTeamInboxStands(self.rows.GetRepos()) {
+		// one made since the deletion stands: two would leave rows no reader builds, and no later statement or base would
+		// land in this network again
+		return nil, fmt.Errorf("%w: a RepoRestore of a Team inbox while another stands", ErrConfigRule)
 	}
 	return &AclStatementVerdict{Signer: signer.id}, nil
 }

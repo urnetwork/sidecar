@@ -270,6 +270,12 @@ type EvsSettings struct {
 	// none. 16,384, 256 log pages: a reading (question evs-read-earlier-lives-scan-bound). Non-negative: 0 reads
 	// no log page.
 	ReadVersionScanCount int
+	// The most versions between a reader's pin and the window whose statements a read looks through for the proofs
+	// that they left a path alone (§11.9's reply row). A reader further behind re-pins at the head past its catch-up
+	// budget (sidecar.EvsSettings.CatchUpByteCount) and checks the window's statements alone, so it is sent the
+	// window's proofs alone. 2,048, 32 log pages: that many statements pass 4 MiB by their signatures. Non-negative:
+	// 0 sends no proof below the window, which a reader that walks the log to its pin then refuses.
+	ReadAbsenceScanCount int
 	// Format 2: how long past the end of the replacing record's batch minute a replaced versionless version still
 	// reads before it answers `collected` (§11.7's reads row; plan-EVS2-small-readings#5), 60 s. Positive.
 	ReadCollectedAfter time.Duration
@@ -507,6 +513,7 @@ func DefaultEvsSettings() *EvsSettings {
 		ReadSegmentRangeAlign:           64 * 1024,
 		ReadHeadRetryCount:              2,
 		ReadVersionScanCount:            16 * 1024,
+		ReadAbsenceScanCount:            2 * 1024,
 		ReadCollectedAfter:              60 * time.Second,
 		LogReplyStatementCount:          sidecar.DefaultEvsFormatSettings().LogReplyMaxStatementCount,
 		RefsListPageCount:               1000,
@@ -701,6 +708,9 @@ func (self *EvsSettings) Validate() error {
 	}
 	if self.ReadVersionScanCount < 0 {
 		return fmt.Errorf("%w: a read by number's scan of %d versions", ErrEvsSettings, self.ReadVersionScanCount)
+	}
+	if self.ReadAbsenceScanCount < 0 {
+		return fmt.Errorf("%w: a look for absences through %d versions", ErrEvsSettings, self.ReadAbsenceScanCount)
 	}
 	if frameMax := sidecar.DefaultEvsFormatSettings().ReadFrameMaxByteCount; self.ReadFrameByteCount <= 0 || frameMax <= self.ReadFrameByteCount {
 		return fmt.Errorf("%w: a read frame's body %d, outside (0, %d)", ErrEvsSettings, self.ReadFrameByteCount, frameMax)

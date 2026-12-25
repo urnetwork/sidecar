@@ -142,7 +142,7 @@ func (self *Sidecar) logoutInboxes(state *ConfigState, sidecarId Id) []*InboxKey
 	}
 	movedCtx, cancelMoved := context.WithTimeout(self.ctx, self.inboxKeyWait())
 	defer cancelMoved()
-	moved, err := self.movedReposAfter(movedCtx, state, []Id{sidecarId}, nil)
+	moved, err := self.movedReposAfter(movedCtx, state, state.movedRemoval([]Id{sidecarId}, nil))
 	if err != nil {
 		self.log.Infof("[identity]the repos this device moved something into were not looked at: %s", err)
 	}

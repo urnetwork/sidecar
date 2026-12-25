@@ -20,12 +20,12 @@ func (self *Sidecar) movedAgainBeforeBase(ctx context.Context, state *ConfigStat
 func (self *Sidecar) signMovedAgainAfter(ctx context.Context, client *ConfigClient, entry *bridge.AuthPin) {
 }
 
-// Signs for nothing before a removal.
-func (self *Sidecar) signMovedAgainBefore(ctx context.Context, state *ConfigState, leavingIds []Id) error {
+// Signs for nothing before a removal or a change of roles.
+func (self *Sidecar) signMovedAgainBefore(ctx context.Context, state *ConfigState, end *configMovedEnd) error {
 	return nil
 }
 
 // Names no moved repo.
-func (self *Sidecar) movedReposAfter(ctx context.Context, state *ConfigState, leavingIds []Id, leavingMemberId *Id) ([]*InboxKeys, error) {
+func (self *Sidecar) movedReposAfter(ctx context.Context, state *ConfigState, end *configMovedEnd) ([]*InboxKeys, error) {
 	return nil, nil
 }

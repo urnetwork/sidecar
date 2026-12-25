@@ -275,7 +275,7 @@ func (self *gkmGroupManager) storedDraft() *gkmRotateDraft {
 
 // Step 1, or its resumption: the draft for generation g*+1 on top, and the delivery set it counts. A stored draft
 // is reused when it chains on top, is this device's at a pin its state holds, names the pinned group, was made within
-// RotateDraftMaxAge of at, and still counts its delivery set; else a new one is drawn and persisted before it returns.
+// RotateDraftMaxAge of at, has cause REMOVE where top is poisoned, and still counts its delivery set; else a new one is drawn and persisted before it returns.
 // The caller has read gen/<g*+1> and found nothing there, so nothing of a dropped draft stands.
 func (self *gkmGroupManager) rotateDraft(ctx context.Context, state GkmAuthView, pins *gkmRepoPins, top *gkmHeldGeneration, cause GkmCause, at time.Time) (*gkmRotateDraft, []*gkmDeliveryTarget, error) {
 	client := self.client
@@ -307,7 +307,9 @@ func (self *gkmGroupManager) rotateDraft(ctx context.Context, state GkmAuthView,
 			// In v0 a claim must cover the current recovery bindings. If another log entry overtook an
 			// unclaimed draft, rebuild it at the new pin before staging another generation.
 			current := !client.KeyDeliveryOnly() || rotate.GetAuth().GetVersion() == state.Pin().GetVersion()
-			if draftState, stateErr := state.At(rotate.GetAuth()); chains && fresh && current && stateErr == nil {
+			// A LATE delivery refused since the draft poisons the parent, which takes no successor but a REMOVE (§10.9).
+			caused := !top.poisoned || GkmCause(rotate.GetCause()) == GkmCauseRemove
+			if draftState, stateErr := state.At(rotate.GetAuth()); chains && fresh && current && caused && stateErr == nil {
 				holders, err := KeyHolders(draftState, self.repoId, draftAt)
 				if err != nil {
 					return nil, nil, err
@@ -420,13 +422,13 @@ func (self *gkmGroupManager) rotateDraft(ctx context.Context, state GkmAuthView,
 }
 
 // Step 3: the claim of the draft's generation. Returns the key on 201, or the winner on 412; an outcome it cannot
-// learn is read back from gen/.
+// learn is read back from gen/. A claim gkm shed waits and goes again, its deliveries staged and nothing of it written.
 func (self *gkmGroupManager) claim(ctx context.Context, groupId Id, draft *gkmRotateDraft) (*EvsRepoKey, *bridge.Signed, error) {
 	client := self.client
 	rotate := draft.generation.Rotate
 	generation := rotate.GetGeneration()
 	barrierKey := gkmPathId(groupId) + ":" + strconv.FormatUint(generation, 10)
-	for sendCount := 0; sendCount < max(1, client.settings.RotateClaimSendCount); sendCount += 1 {
+	for sendCount, shedCount := 0, 0; sendCount < max(1, client.settings.RotateClaimSendCount); {
 		testHookBarrier(gkmBarrierRotateClaimBefore, barrierKey)
 		err := client.args.Api.ClaimGeneration(ctx, self.repoId, groupId, generation, draft.generation.Signed)
 		testHookBarrier(gkmBarrierRotateClaimAfter, barrierKey)
@@ -444,6 +446,12 @@ func (self *gkmGroupManager) claim(ctx context.Context, groupId Id, draft *gkmRo
 		case refused && (gkmError.Status == http.StatusForbidden || gkmError.Status == http.StatusConflict):
 			// its signer, auth or time check: gkm's state is ahead of this one, or this clock is off
 			return nil, nil, fmt.Errorf("%w: gkm refused the claim of generation %d", ErrGkmWait, generation)
+		case refused && gkmError.Status == http.StatusTooManyRequests && shedCount+1 < client.settings.ShedSendCount:
+			shedCount += 1
+			if err := client.waitShed(ctx, gkmError); err != nil {
+				return nil, nil, err
+			}
+			continue
 		case refused:
 			return nil, nil, err
 		case ctx.Err() != nil:
@@ -468,6 +476,7 @@ func (self *gkmGroupManager) claim(ctx context.Context, groupId Id, draft *gkmRo
 			return nil, winner, nil
 		}
 		// nothing there: the same bytes go again
+		sendCount += 1
 	}
 	return nil, nil, gkmUnanswered("the claim of generation %d", generation)
 }

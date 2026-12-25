@@ -10,9 +10,64 @@ import (
 	"math"
 	"slices"
 	"sync"
-	"sync/atomic"
 	"time"
 )
+
+// When this device's status is next written to the person's vault. All runs of a pool keep the one status: it is due
+// at each run's start and end, and a WriteInterval after the last (DESIGN-COMPUTE §35.14). Runs that start or end
+// within a sample interval of the last write share the next one, which any run that still reports makes with its next
+// sample, and the last run to end writes at once. A write for each of them would tell a reader nothing more, and each
+// is a push to the repo in which every launch claims its session.
+type harnessHostStatus struct {
+	stateLock sync.Mutex
+	// How many runs report now.
+	runCount int
+	// A run started or ended since the last write, or that write failed.
+	due bool
+	// When a run last undertook a write, zero before the first.
+	at time.Time
+}
+
+// Counts a run in. Its start makes the status due.
+func (self *harnessHostStatus) enter() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.runCount += 1
+	self.due = true
+}
+
+// Counts a run out at now. Its end makes the status due for the runs that still report, and the last run is told to
+// write it.
+func (self *harnessHostStatus) leave(now time.Time) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.runCount -= 1
+	if 0 < self.runCount {
+		self.due = true
+		return false
+	}
+	self.due, self.at = false, now
+	return true
+}
+
+// Whether the run that reports at now writes the status, which no other then does until it is due again.
+func (self *harnessHostStatus) take(now time.Time, settings HarnessHostSettings) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	since := now.Sub(self.at)
+	if !self.at.IsZero() && since < settings.WriteInterval && (!self.due || since < settings.SampleInterval) {
+		return false
+	}
+	self.due, self.at = false, now
+	return true
+}
+
+// A run that undertook the write did not make it.
+func (self *harnessHostStatus) missed() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.due = true
+}
 
 // The run keeps only the latest reports. These are native UI events,
 // never a system message or a model-visible tool.
@@ -25,9 +80,6 @@ type harnessHostReporter struct {
 	cancel    context.CancelFunc
 	stop      func() bool
 	workers   sync.WaitGroup
-	nextWrite time.Time
-	// The last write of this device's status failed, so the next report writes it again.
-	unsaved atomic.Bool
 }
 
 // Start with a synchronous measurement so callers do not race the first
@@ -40,6 +92,7 @@ func (self *harnessAgent) reportHosts(ctx context.Context) func() {
 	active, cancel := context.WithCancel(ctx)
 	reporter := &harnessHostReporter{agent: self, pool: pool, ctx: active, cancel: cancel}
 	unwatch := pool.watchPressure()
+	pool.status.enter()
 	reporter.tick()
 	return func() {
 		reporter.close()
@@ -54,10 +107,7 @@ func (self *harnessHostReporter) tick() {
 	}
 	pool := self.pool
 	now := pool.clock.Now()
-	if self.unsaved.Swap(false) {
-		self.nextWrite = now
-	}
-	save := !now.Before(self.nextWrite)
+	save := pool.status.take(now, pool.settings)
 	// The reporter may outlive multiple connections to the same device.
 	for link := range self.sampled {
 		if link.ctx.Err() != nil {
@@ -72,15 +122,18 @@ func (self *harnessHostReporter) tick() {
 		sample, err := pool.refresh(context.WithValue(self.ctx, harnessSchedulerAgent{}, self.agent), source, false)
 		if sample != nil && source.Allowed(self.ctx) {
 			samples = append(samples, sample.clone())
-			// A read of this machine that fails leaves its write due, and the next report makes it.
 			if save && source.Local {
-				self.nextWrite = now.Add(pool.settings.WriteInterval)
-				self.agent.harness.saveHost(self.ctx, pool, source, sample.clone(), func() { self.unsaved.Store(true) })
+				save = false
+				self.agent.harness.saveHost(self.ctx, pool, source, sample.clone())
 			}
 		}
 		if err != nil && self.ctx.Err() == nil && self.agent.harness.log != nil {
 			self.agent.harness.log.Warningf("[harness] host report unavailable: %v", err)
 		}
+	}
+	if save {
+		// A read of this machine that fails leaves its write due, and the next report makes it.
+		pool.status.missed()
 	}
 	slices.SortFunc(samples, func(a, b HarnessHostSample) int { return slices.Compare(a.SidecarId[:], b.SidecarId[:]) })
 	if self.ctx.Err() != nil {
@@ -114,11 +167,17 @@ func (self *harnessHostReporter) close() {
 	self.stateLock.Unlock()
 	self.workers.Wait()
 	pool := self.pool
+	if !pool.status.leave(pool.clock.Now()) {
+		return
+	}
 	for _, source := range pool.sources {
 		if source.Local && source.Save != nil && self.agent.lifeCtx != nil {
-			if sample, err := pool.refresh(self.agent.lifeCtx, source, false); err == nil {
-				self.agent.harness.saveHost(context.WithoutCancel(self.agent.lifeCtx), pool, source, sample.clone(), func() {})
+			sample, err := pool.refresh(self.agent.lifeCtx, source, false)
+			if err != nil {
+				pool.status.missed()
+				continue
 			}
+			self.agent.harness.saveHost(context.WithoutCancel(self.agent.lifeCtx), pool, source, sample.clone())
 		}
 	}
 }
@@ -126,7 +185,9 @@ func (self *harnessHostReporter) close() {
 // The vault's copy follows the run without holding it. A store that is slow
 // or out of reach delays neither the prompt, the next report nor the run's
 // end. Each write has one sample interval, and closing the Harness joins it.
-func (self *Harness) saveHost(ctx context.Context, pool *HarnessHostPool, source HarnessHostSource, sample HarnessHostSample, failed func()) {
+// One that fails, or that ends with the run that made it, leaves the status
+// due for the next report of any run.
+func (self *Harness) saveHost(ctx context.Context, pool *HarnessHostPool, source HarnessHostSource, sample HarnessHostSample) {
 	if !source.Local || source.Save == nil {
 		return
 	}
@@ -136,11 +197,12 @@ func (self *Harness) saveHost(ctx context.Context, pool *HarnessHostPool, source
 		stop := ClockAfterFuncAtAsync(pool.clock, pool.clock.Now().Add(pool.settings.SampleInterval), cancel)
 		defer stop()
 		if !source.Allowed(write) {
+			pool.status.missed()
 			return
 		}
-		if err := source.Save(write, sample); err != nil && ctx.Err() == nil {
-			failed()
-			if self.log != nil {
+		if err := source.Save(write, sample); err != nil {
+			pool.status.missed()
+			if ctx.Err() == nil && self.log != nil {
 				self.log.Warningf("[harness] host status was not saved")
 			}
 		}

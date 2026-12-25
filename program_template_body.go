@@ -74,8 +74,11 @@ var (
 // The file a finding is in, or "" where its reader's form names none.
 func templateFindingFile(reader, finding string) string {
 	switch reader {
-	case "paths":
+	case "paths", "format-diff":
 		return finding
+	case "diff":
+		name, _, _ := strings.Cut(finding, "\n")
+		return name
 	case "eslint":
 		name, _, _ := strings.Cut(finding, " {")
 		return name

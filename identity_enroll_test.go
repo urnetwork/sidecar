@@ -1216,6 +1216,37 @@ func TestLogoutRemovesTheClientAndWipes(t *testing.T) {
 	}
 }
 
+// A device that enrolled more than once in its life signs out and enrolls again: the new sidecar's first generation runs,
+// though the old one's count stood past it.
+func TestEnrollAfterTheLogoutOfALaterGeneration(t *testing.T) {
+	world := newTestEnrollWorld(t)
+	if err := world.enroll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	world.platform.connected.Set(true)
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 1))
+	world.sidecar.runningGeneration().tokenManager.Load().end(SidecarReasonRefused)
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 1))
+	if err := world.enroll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 2))
+	identity := world.sidecar.currentIdentity()
+	world.installAuthority(t, nil)
+
+	if err := world.sidecar.Logout(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 0))
+	if err := world.enroll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 1))
+	if world.sidecar.currentIdentity().SidecarId == identity.SidecarId {
+		t.Error("an enrollment after logout kept the old sidecar_id")
+	}
+}
+
 // A refused removal wipes nothing, so the person can try again.
 func TestLogoutKeepsEverythingWhenRemovalFails(t *testing.T) {
 	world := newTestEnrollWorld(t)

@@ -247,7 +247,12 @@ func runUrIndexer(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		if scope != protocol.IndexerScope_INDEXER_SCOPE_NETWORK {
 			return fmt.Errorf("--store is a network designation's: the store indexer holds the network's one store")
 		}
-		confirmed, err := confirmOnTty(cli, "stop sharing the network's storage, and keep it on this device alone? Nothing moves before you start the move")
+		kept, err := readIndexerEnclavesKept(ctx, cli, &sidecar.DaemonEnclavesKeptByIndexerParams{Network: network, Scope: int32(scope), Store: true})
+		if err != nil {
+			return err
+		}
+		confirmed, err := confirmOnTty(cli, urEnclavesKeptText(kept, "once the storage has moved nothing shows it to be always on")+
+			"stop sharing the network's storage, and keep it on this device alone? Nothing moves before you start the move")
 		if err != nil {
 			return err
 		}
@@ -266,15 +271,13 @@ func runUrIndexer(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return nil
 	}
 	if urOptionBool(options, "rm") {
-		kept := &sidecar.DaemonEnclavesKept{}
-		params := &sidecar.DaemonEnclavesKeptByIndexerParams{Network: network, Scope: int32(scope)}
-		if err := cli.callDaemon(ctx, sidecar.DaemonMethodEnclavesKeptByIndexer, params, false, kept); err != nil && !sidecar.IsDaemonMethodMissing(err) {
+		kept, err := readIndexerEnclavesKept(ctx, cli, &sidecar.DaemonEnclavesKeptByIndexerParams{Network: network, Scope: int32(scope)})
+		if err != nil {
 			return err
 		}
-		printKeepingUnread(cli, kept)
 		question := fmt.Sprintf("retire this device's %s indexer designation?", urIndexerScopeName(scope))
-		if 0 < len(kept.Enclaves) {
-			question = urEnclavesKeptText(kept.Enclaves, "without the designation nothing shows it to be always on") +
+		if 0 < len(kept) {
+			question = urEnclavesKeptText(kept, "without the designation nothing shows it to be always on") +
 				fmt.Sprintf("Retire this device's %s indexer designation and end its keeping?", urIndexerScopeName(scope))
 		}
 		confirmed, err := confirmOnTty(cli, question)
@@ -288,7 +291,7 @@ func runUrIndexer(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		if err := cli.callDaemon(ctx, urMethodIndexerRetireOne, &urIndexerParams{Network: network, Scope: int32(scope)}, true, nil); err != nil {
 			return err
 		}
-		return printEnclaveKeepingEnded(ctx, cli, kept.Enclaves)
+		return printEnclaveKeepingEnded(ctx, cli, kept)
 	}
 	store := urOptionBool(options, "--store")
 	if store && scope != protocol.IndexerScope_INDEXER_SCOPE_NETWORK {

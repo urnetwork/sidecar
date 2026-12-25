@@ -21,6 +21,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/netip"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -38,6 +41,12 @@ const (
 	NetworkDnsAliasReleasePath     = "/network/dns/alias-release"
 	NetworkDnsCustomHostAddPath    = "/network/dns/custom-host-add"
 	NetworkDnsCustomHostRemovePath = "/network/dns/custom-host-remove"
+)
+
+// What GET /dns/zone takes to answer one RRset by name as well (DnsZone.Named): its owner and its type.
+const (
+	DnsZoneNameQuery = "name"
+	DnsZoneTypeQuery = "type"
 )
 
 // The header a write under a decision names its use's effect key in (§16.6), as base64url with no padding.
@@ -114,6 +123,16 @@ type DnsZoneRecordSet struct {
 	Values []string `json:"values,omitempty"`
 }
 
+// The user's RRset of one owner and type as the zone holds it, for a caller that named both. It is told whatever the
+// caller may see of the zone, since anybody who knows a name may ask DNS for it: a sidecar whose write a person approved
+// may hold no grant on the host, and still has to learn whether what it wrote stands.
+type DnsZoneNamed struct {
+	Name string `json:"name"`
+	Type string `json:"type"`
+	// Empty where the zone holds no RRset of a user there.
+	Values []string `json:"values,omitempty"`
+}
+
 // A network's zone as GET /dns/zone answers a sidecar (plan-DNS-sidecar-zone-read): its label, allocated on first
 // need, its alias and its version, and the RRsets of the owners on which the caller holds publish or admin on
 // dns:<host>, by §8's gate. GET /network/dns answers the same with every RRset and the quota.
@@ -134,6 +153,8 @@ type DnsZone struct {
 	RecordSets []DnsZoneRecordSet `json:"record_sets"`
 	// The caller's ordinary mappings and, for the verified receiver only, its reserved policy mappings.
 	CustomHosts []DnsCustomHost `json:"custom_hosts,omitempty"`
+	// The one RRset a request to GET /dns/zone named, nil for a request that named none.
+	Named *DnsZoneNamed `json:"named,omitempty"`
 }
 
 // The zone's apex, <label>.<root>, canonical; empty while it has no label.
@@ -394,6 +415,54 @@ func CanonicalDnsRecordName(owner string) string {
 		owner += "."
 	}
 	return owner
+}
+
+// Whether two spellings of one value of recordType say the same. The block keeps a value in a form of its own: an address
+// is compared as one, a TXT by the bytes of its strings, and the rest field by field, host names by their canonical form.
+func dnsRecordValuesEqual(recordType string, first string, second string) bool {
+	switch recordType {
+	case "A", "AAAA":
+		firstAddress, firstErr := netip.ParseAddr(strings.TrimSpace(first))
+		secondAddress, secondErr := netip.ParseAddr(strings.TrimSpace(second))
+		return firstErr == nil && secondErr == nil && firstAddress == secondAddress
+	case "TXT":
+		return dnsTextValue(first) == dnsTextValue(second)
+	}
+	firstFields, secondFields := strings.Fields(first), strings.Fields(second)
+	return slices.EqualFunc(firstFields, secondFields, func(firstField string, secondField string) bool {
+		return CanonicalDnsRecordName(firstField) == CanonicalDnsRecordName(secondField)
+	})
+}
+
+// The bytes of a TXT value in presentation form (RFC 1035 §5.1): its strings, quoted or not, joined, as every reader of
+// a TXT joins them, with \DDD and \X undone.
+func dnsTextValue(value string) string {
+	text := strings.Builder{}
+	quoted := false
+	for index := 0; index < len(value); index += 1 {
+		character := value[index]
+		switch {
+		case character == '"':
+			quoted = !quoted
+		case character == '\\' && index+3 < len(value) && dnsTextDigits(value[index+1:index+4]):
+			code, _ := strconv.Atoi(value[index+1 : index+4])
+			text.WriteByte(byte(code))
+			index += 3
+		case character == '\\' && index+1 < len(value):
+			index += 1
+			text.WriteByte(value[index])
+		case !quoted && (character == ' ' || character == '\t'):
+		default:
+			text.WriteByte(character)
+		}
+	}
+	return text.String()
+}
+
+// Whether text is the decimal digits of one byte.
+func dnsTextDigits(text string) bool {
+	_, err := strconv.ParseUint(text, 10, 8)
+	return err == nil
 }
 
 // The body of POST /dns/key-record (§12.8, DNS-M7-02): a receiver's key for host, its DER SubjectPublicKeyInfo, and

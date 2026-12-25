@@ -120,6 +120,9 @@ type HarnessRunCard struct {
 type harnessRecordedPass struct {
 	Requested time.Time         `json:"requested"`
 	Result    HarnessPassResult `json:"result"`
+	// Result.Missing, a line each, where the titles are past JournalNameByteCount: a plan can name a hundred steps, each
+	// too short for the journal to set apart.
+	Missing string `json:"missing,omitempty"`
 }
 
 // Record evidence before publishing the result or sending the wake.
@@ -133,6 +136,9 @@ func (self *harnessAgent) recordPass(ctx context.Context, result HarnessPassResu
 	state.lock.Lock()
 	record := harnessRecordedPass{Requested: state.current.Requested, Result: result}
 	state.lock.Unlock()
+	if missing := strings.Join(result.Missing, "\n"); self.harness.settings.Deadline.JournalNameByteCount < len(missing) {
+		record.Result.Missing, record.Missing = nil, missing
+	}
 	data, err := json.Marshal(record)
 	if err != nil {
 		return err
@@ -161,6 +167,12 @@ func (self *harnessAgent) restorePass(node *HarnessJournalNode) error {
 		return ErrHarnessReopenUnread
 	}
 	r := record.Result
+	if record.Missing != "" {
+		if len(r.Missing) != 0 {
+			return ErrHarnessReopenUnread
+		}
+		r.Missing = strings.Split(record.Missing, "\n")
+	}
 	clock := self.deadline.current
 	partial := r.Stage == harnessPassPartial
 	if !record.Requested.Equal(clock.Requested) || clock.FirstReady.IsZero() != partial || r.At.Before(clock.FirstReady) {
