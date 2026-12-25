@@ -85,7 +85,7 @@ type BridgeConfigSource interface {
 	// The state at or past n, once the client's follow reaches it.
 	WaitFor(ctx context.Context, n uint64) (*ConfigState, error)
 	// The entries the client keeps in [from, through], each with the denials it carried, from the first it keeps to
-	// the first gap; read so the follower applies nothing meanwhile.
+	// the first gap. It waits for no follow.
 	BridgeEntries(from uint64, through uint64) []*BridgeConfigEntry
 }
 
@@ -957,7 +957,12 @@ func bridgeConfigEntryOf(log *ConfigLog, n uint64) *BridgeConfigEntry {
 	if kept == nil {
 		return nil
 	}
-	read := &BridgeConfigEntry{N: n, EntryBytes: bytes.Clone(kept.entryBytes)}
+	return bridgeConfigEntryFrom(kept)
+}
+
+// The entry kept is, as bridgeConfigEntryOf reads it. An entry of a log its client stands on never changes.
+func bridgeConfigEntryFrom(kept *configKeptEntry) *BridgeConfigEntry {
+	read := &BridgeConfigEntry{N: kept.n, EntryBytes: bytes.Clone(kept.entryBytes)}
 	statements := []*configStatement{}
 	switch kept.entry.GetKind() {
 	case bridge.AuthEntryKindStatement:
@@ -986,23 +991,20 @@ func bridgeConfigEntryOf(log *ConfigLog, n uint64) *BridgeConfigEntry {
 	return read
 }
 
-// The entries a ConfigClient keeps in [from, through], each with its denials, read under its follow lock so its
-// follower applies nothing meanwhile (BridgeConfigSource).
+// The entries a ConfigClient keeps in [from, through], each with its denials (BridgeConfigSource). It waits for no
+// follow: the bridges of a device that starts while the log's holder answers nothing hold what the log denied, and serve,
+// from what this device kept.
 func (self *ConfigClient) BridgeEntries(from uint64, through uint64) []*BridgeConfigEntry {
-	self.followLock.Lock()
-	defer self.followLock.Unlock()
 	log := self.configLog.Load()
 	reads := []*BridgeConfigEntry{}
 	if log == nil {
 		return reads
 	}
-	// from the first entry the log keeps, to the first gap above it
-	for n := max(from, log.keptFrom); n <= min(through, log.Pin().GetVersion()); n += 1 {
-		read := bridgeConfigEntryOf(log, n)
-		if read == nil {
-			break
+	through = min(through, log.Pin().GetVersion())
+	for _, kept := range log.keptEntries() {
+		if from <= kept.n && kept.n <= through {
+			reads = append(reads, bridgeConfigEntryFrom(kept))
 		}
-		reads = append(reads, read)
 	}
 	return reads
 }

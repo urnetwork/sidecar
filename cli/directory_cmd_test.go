@@ -35,6 +35,8 @@ type testUrDirectoryStand struct {
 	steps []string
 	// the revocation directory.revoke answers
 	revocation *sidecar.DirectoryRevocation
+	// the decision directory.approve answers
+	decided *sidecar.DirectoryDecided
 	// a taint that fails
 	taintErr error
 	// whether the directory is at format 2, as admin.directory.show says it
@@ -121,7 +123,11 @@ func (self *testUrDirectoryStand) methods(t *testing.T) []*sidecar.DaemonMethod 
 			defer self.stateLock.Unlock()
 			return self.revocation, nil
 		}),
-		answer(sidecar.DaemonMethodDirectoryApprove, true, ok),
+		answer(sidecar.DaemonMethodDirectoryApprove, true, func(call *sidecar.DaemonCall) (any, error) {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			return self.decided, nil
+		}),
 		answer(sidecar.DaemonMethodDirectoryDeny, true, ok),
 		answer(sidecar.DaemonMethodDirectoryErase, true, ok),
 		answer(urMethodDirectoryRequest, true, func(call *sidecar.DaemonCall) (any, error) {
@@ -230,6 +236,25 @@ func TestUrDirectorySigningCommandsNeedTheTerminal(t *testing.T) {
 		calls, confirmed, _ := stand.recorded()
 		if len(calls) != 1 || calls[0] != method || !confirmed[0] {
 			t.Fatalf("%s on a yes sent %v %v", method, calls, confirmed)
+		}
+	}
+}
+
+// approve says of a grant whose answer was lost that it is signed and goes again, and of one that landed what is left.
+func TestUrDirectoryApproveAnswerLost(t *testing.T) {
+	requestId := sidecar.NewId()
+	const again = "signed: the network's answer was lost, so the same statement is sent again until it lands"
+	for step, want := range map[int]string{
+		sidecar.DirectoryDecideStepStatement: again, sidecar.DirectoryDecideStepEntry: "the notice's rewrite waits for this device's decision entry to land",
+	} {
+		stand := &testUrDirectoryStand{decided: &sidecar.DirectoryDecided{RequestId: requestId, Outcome: sidecar.DirectoryOutcomeApproved, Step: step}}
+		cli, stdout := testUrDirectoryCli(t, stand, false)
+		cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"y"}}, nil }
+		if code := cli.main(context.Background(), []string{"ur", "directory", "approve", requestId.String()}); code != urExitOk {
+			t.Errorf("approve at step %d exited %d", step, code)
+		}
+		if text := stdout.String(); text != "request "+requestId.String()+": "+want+"\n" {
+			t.Errorf("approve at step %d printed %q, want %q", step, text, want)
 		}
 	}
 }

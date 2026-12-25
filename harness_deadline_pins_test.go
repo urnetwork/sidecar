@@ -2,6 +2,8 @@
 
 package sidecar
 
+// What a restart leaves a run held to (harness_deadline_pins.go).
+
 import (
 	"context"
 	"encoding/json"
@@ -78,6 +80,7 @@ func testPinsRestart(t *testing.T, world *harnessTestWorld, tools map[string]*Ha
 	return agents[0].(*harnessAgent)
 }
 
+// Gives the agent a prompt and waits until the turn is over.
 func testPinsPrompt(t *testing.T, agent *harnessAgent, text string) {
 	t.Helper()
 	harnessPromptIdle(t, agent, text)
@@ -100,6 +103,7 @@ func testPinsWake(t *testing.T, world *harnessTestWorld, agent *harnessAgent) {
 	}
 }
 
+// Writes a file in the agent's workspace, as one of the files its amplifier counts as touched.
 func testPinsWrite(t *testing.T, agent *harnessAgent, name string, text string) {
 	t.Helper()
 	if _, err := agent.workspace.WriteFile(name, []byte(text)); err != nil {

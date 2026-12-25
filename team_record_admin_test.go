@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The team record's administration once its maker is gone.
+
 import (
 	"slices"
 	"testing"

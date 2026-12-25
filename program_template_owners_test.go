@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The gate's lines in a repository's code owners file (program_template_owners.go).
+
 import "testing"
 
 // The gate's lines decide only over the repository's line for every file. An owner any narrower line names keeps what it

@@ -661,9 +661,9 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				if self.reviewer != nil || resume != nil && resume.reviewed != nil {
 					reviewed, retry, end := self.reviewToolBatch(toolCtx, message, toolCalls, newMessages, resume)
 					if retry || end != nil {
+						// the turn goes on without the reads, so their person is not asked for them
+						settleEarlyReads(message.earlyReads, true)
 						for _, read := range message.earlyReads {
-							// the turn goes on without the read, so its person is not asked for it
-							read.settle(true)
 							read.routeJob(nil, harnessEarlyAccepted)
 						}
 						if !reopenedQuestion {
@@ -1222,6 +1222,7 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 		maxOutput: maxOutput, toolIndexes: map[string]int{}}
 	// Until ownership passes to runTools, failed calls must join and record reads they started.
 	defer func() {
+		settleEarlyReads(stream.earlyReads, true)
 		for _, read := range stream.earlyReads {
 			if err := read.keepAside(context.WithoutCancel(ctx), self); err != nil {
 				self.harness.log.Warningf("[harness]a discarded read could not be recorded: %v", err)

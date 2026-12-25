@@ -104,3 +104,65 @@ func TestFileEraseDropsAnOrdinaryFilesHistory(t *testing.T) {
 		t.Fatalf("the erasures after an ordinary drop %v: %v", erasures, err)
 	}
 }
+
+// A removed file whose versions wait for their drop opens until its time, and any admin may cancel that drop. The engine
+// takes the erasure's DROP over the waiting one: no version opens from then on, nor once the first drop is cancelled.
+func TestFileEraseDropsOverAWaitingDrop(t *testing.T) {
+	world := newDropIndexClientWorld(t)
+	for _, content := range []string{"alpha", "beta"} {
+		if _, err := world.repo.WritePaths(world.ctx, &sidecar.EvsWritePathsArgs{Writes: []*sidecar.EvsPathWrite{{Path: "a.txt", Content: strings.NewReader(content)}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := world.repo.WritePaths(world.ctx, &sidecar.EvsWritePathsArgs{Writes: []*sidecar.EvsPathWrite{{Path: "a.txt", Remove: true}}}); err != nil {
+		t.Fatal(err)
+	}
+	world.resolver.preview = &DropPreviewResolveResult{Paths: []*protocol.EvsDropPreviewPath{{ListMatch: true, Count: 2, Linked: true}}, SnapshotVersion: 3}
+	dry, err := world.repo.DropHistoryPreview(world.ctx, &sidecar.EvsDropPreviewArgs{Paths: []string{"a.txt"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waiting, err := world.repo.DropHistory(world.ctx, &sidecar.EvsDropHistoryArgs{PreviewId: dry.PreviewId, ConfirmPath: "a.txt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// evs reads the repo's drops from a table it keeps for TableCacheTtl
+	world.clock.Advance(DefaultDropSettings().TableCacheTtl)
+	read := func(version uint64) (int, error) {
+		out := &bytes.Buffer{}
+		_, err := world.repo.ReadHead(world.ctx, &sidecar.EvsReadArgs{Path: "a.txt", Version: version}, out)
+		return out.Len(), err
+	}
+	if count, err := read(2); err != nil || count != len("beta") {
+		t.Fatalf("a version whose drop waits: %d bytes, %v", count, err)
+	}
+	preview, err := world.repo.PreviewFileErase(world.ctx, &sidecar.EvsFileErasePreviewArgs{Path: "a.txt"})
+	if err != nil || !preview.Removed || preview.VersionCount != 2 {
+		t.Fatalf("the preview while the drop waits: %+v, %v", preview, err)
+	}
+	if _, err := world.repo.EraseFile(world.ctx, &sidecar.EvsFileEraseArgs{
+		PreviewId: preview.PreviewId, ConfirmPath: "a.txt", ConfirmWord: sidecar.EvsFileEraseConfirmWord,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if posted := world.dropStatusesPosted(); !slices.Equal(posted, []int{http.StatusOK, http.StatusOK}) {
+		t.Fatalf("evs's answers to the drops: %v", posted)
+	}
+	requireErased := func(when string) {
+		t.Helper()
+		world.clock.Advance(DefaultDropSettings().TableCacheTtl)
+		for version := uint64(1); version <= 2; version += 1 {
+			if count, err := read(version); !errors.Is(err, sidecar.ErrEvsDropped) || count != 0 {
+				t.Fatalf("%s: version %d: %d bytes, %v", when, version, count, err)
+			}
+		}
+		if _, err := world.repo.PreviewFileErase(world.ctx, &sidecar.EvsFileErasePreviewArgs{Path: "a.txt"}); !errors.Is(err, sidecar.ErrEvsFileErased) {
+			t.Fatalf("%s: erased again: %v", when, err)
+		}
+	}
+	requireErased("erased")
+	if _, err := world.repo.CancelDrop(world.ctx, &sidecar.EvsCancelDropArgs{DropId: waiting.Pushes[0].DropId}); err != nil {
+		t.Fatal(err)
+	}
+	requireErased("the first drop cancelled")
+}

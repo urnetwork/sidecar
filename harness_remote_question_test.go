@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A run's question answered from another of its person's devices (harness_remote_question.go).
+
 import (
 	"context"
 	"encoding/json"

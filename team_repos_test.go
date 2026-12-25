@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The directory and the record a Team's first device files (team_repos.go).
+
 import (
 	"context"
 	"errors"

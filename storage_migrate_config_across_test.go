@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The settings a merge brings from one log to another (storage_migrate_config_across.go).
+
 import (
 	"context"
 	"errors"

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The keys that order a run's tool calls (harness_tool_keys.go).
+
 import "testing"
 
 // A launch comes after everything its own agent asked for before it, and after what any agent of its workspace writes.

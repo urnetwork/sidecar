@@ -6,7 +6,8 @@
 //	reserve   ServiceSettings.auth_features (11) and ProjectionSettings.auth_features (3), uint32 bits: agent_repos 1,
 //	          compute_policy 2, listeners 4, enclaves 8, implicit_tag_owners 16 (AuthFeature; QD-1754, QD-1801, whose
 //	          activation is a reviewed act of its own, never a first head's default nor TurnOnAuthFeature's: see
-//	          acl_compile_implicit_tags.go); SIDECAR_CAPABILITY_ENCLAVE (8), capability
+//	          acl_compile_implicit_tags.go), address_moves 32 (owner decisions 909, 911; bridge_statement_rules.go),
+//	          no first head's default either; SIDECAR_CAPABILITY_ENCLAVE (8), capability
 //	          bit 3, beside them, which admissions refuse as an unknown bit before the base that turns enclaves on
 //	          (config_enclave.go, which registers it)
 //	compile   each base's rows carry ProjectionSettings.auth_features from its head's ServiceSettings
@@ -83,6 +84,10 @@ const (
 	// (acl_compile_implicit_tags.go, config_admit.go). Turned on only by the reviewed activation
 	// (Sidecar.ActivateImplicitTagOwners), which seals the inventory's commitment beside the bit.
 	AuthFeatureImplicitTagOwners AuthFeature = 16
+	// §17.4's Role ranges (owner decisions 909, 911): a BridgeAddress may name the address of the same sidecar it
+	// replaces, so a device moves with its first role (bridge_statement_rules.go). No first head sets it: a Team's admin
+	// turns it on with a change of its own roles once every device can read a move, or by ur admin settings.
+	AuthFeatureAddressMoves AuthFeature = 32
 )
 
 // Every feature the format names, in bit order, with its name (§16.6's table).
@@ -95,6 +100,7 @@ var authFeatureNames = []struct {
 	{feature: AuthFeatureListeners, name: "listeners"},
 	{feature: AuthFeatureEnclaves, name: "enclaves"},
 	{feature: AuthFeatureImplicitTagOwners, name: "implicit_tag_owners"},
+	{feature: AuthFeatureAddressMoves, name: "address_moves"},
 }
 
 // Every bit the format names.
@@ -178,7 +184,7 @@ func ParseAuthFeatureNames(names string) AuthFeature {
 	return features
 }
 
-// The feature named name, one of §16.6's five.
+// The feature named name, one the format names.
 func ParseAuthFeature(name string) (AuthFeature, error) {
 	for _, entry := range authFeatureNames {
 		if entry.name == name {

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// Which devices of a plan fetch the signed policy.
+
 import (
 	"bytes"
 	"context"

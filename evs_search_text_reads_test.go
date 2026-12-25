@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A search over what this device's reads have shown.
+
 import (
 	"io"
 	"testing"

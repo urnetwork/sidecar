@@ -10,10 +10,38 @@ import (
 	"errors"
 	"net/http"
 	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
+
+// A grant whose post api did not answer is signed and goes again, so its decision is pending and never refused; one that
+// api refuses is refused.
+func TestDirectoryHostStatementAnswerLost(t *testing.T) {
+	for answer, want := range map[string]error{"lost": ErrSidecarActPending, "refused": ErrSidecarActRefused} {
+		sidecar, _, api := newActTestSidecar(t)
+		api.answersNext(answer)
+		body, err := proto.Marshal(&protocol.RepoGrant{Header: &bridge.StatementHeader{NotAfterMs: sidecar.clock.Now().Add(time.Hour).UnixMilli()}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		signed, err := proto.Marshal(&bridge.Signed{Type: uint32(bridge.SignedType_SIGNED_REPO_GRANT), Body: body})
+		if err != nil {
+			t.Fatal(err)
+		}
+		position, err := (&directoryHost{sidecar: sidecar}).FileStatement(t.Context(), signed)
+		if position != 0 || !errors.Is(err, want) || errors.Is(err, ErrSidecarActPending) == errors.Is(err, ErrSidecarActRefused) {
+			t.Errorf("a grant whose answer was %s stands at %d with %v, want %v", answer, position, err, want)
+		}
+		pending, err := sidecar.pendingStatements()
+		if err != nil || (len(pending) == 1) != (want == ErrSidecarActPending) {
+			t.Errorf("a grant whose answer was %s leaves %d statements to post again: %v", answer, len(pending), err)
+		}
+	}
+}
 
 // A second host takes the directory over from the first, whose end then ends nothing of the second's; with the last
 // one gone the directory reads as unavailable, and a host with no log or no evs client is refused.

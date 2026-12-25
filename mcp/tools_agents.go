@@ -61,6 +61,8 @@ var (
 		"no such thread in your member's inboxes: agent_inbox shows yours", false)
 	errMcpAgentsThreadFull = NewMcpError(McpCodeRefused,
 		"the thread holds as many messages as a thread may: open another", false)
+	errMcpAgentsWaits = NewMcpError(McpCodeFailed,
+		"the message is not sent yet: this device keeps it and sends it by itself once it can, so do not send it again", false)
 	errMcpAgentsOutward = NewMcpError(McpCodeRefused,
 		"a tainted send outside your member's agents requires approval. This MCP tool cannot file that approval; "+
 			"ask your person to send it", false)
@@ -235,6 +237,8 @@ func mcpAgentsError(err error) error {
 		return errMcpAgentsNoThread
 	case errors.Is(err, sidecar.ErrAgentThreadFull):
 		return errMcpAgentsThreadFull
+	case errors.Is(err, sidecar.ErrAgentMessageWaits):
+		return errMcpAgentsWaits
 	case errors.Is(err, sidecar.ErrAgentToolArguments), errors.Is(err, sidecar.ErrAgentNameInvalid),
 		errors.Is(err, sidecar.ErrAgentFindTask), errors.Is(err, sidecar.ErrAgentMessageInvalid):
 		return errMcpAgentsArguments

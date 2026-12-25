@@ -40,7 +40,9 @@ func TestSshEnclaveRosterSaysThatItsHolderIsAway(t *testing.T) {
 	}
 	vault := store.args.Vault
 	for _, away := range []error{nil, &EvsHolderOfflineError{Holder: "desk", Err: ErrStorageHolderOffline}} {
-		store.args.Vault = func(id Id) MemberHarnessConfigVault { return testAwayEnclaveVault{vault(id), away} }
+		store.args.Vault = func(id Id) MemberHarnessConfigVault {
+			return testAwayEnclaveVault{MemberHarnessConfigVault: vault(id), err: away}
+		}
 		rows, err := world.core.sshEnclaveRoster(t.Context(), place.memberId)
 		if len(rows) != 0 || !errors.Is(err, errRemoteHarnessUnread) || harnessSessionRefused(err) {
 			t.Errorf("with their holder away, told as %v: %+v, %v", away, rows, err)

@@ -242,7 +242,7 @@ func TestFileLinkLocalMutation(t *testing.T) {
 }
 
 // A file the workspace's scan found, a clone's or another program's, has no hash until a tool reads it. The read links
-// what it read, however few lines it answered, and so does every later link of that content. The link used to hold none.
+// what it read, however few lines it answered, and so does every later link of that content.
 func TestFileLinkOfAScannedFileHoldsWhatWasRead(t *testing.T) {
 	world := newGitTestToolWorld(t, nil)
 	world.workspace.names.setDevice(NewId())

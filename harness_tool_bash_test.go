@@ -36,7 +36,7 @@ type testHarnessBashProcess struct {
 }
 
 // The most memory a killed process of the fake container held.
-const testHarnessBashPeak = int64(3) << 30
+const testHarnessBashPeak = int64(3) * 1024 * 1024 * 1024
 
 // See EnclaveContainerMemoryKill.
 func (self *testHarnessBashProcess) MemoryKill() (int64, bool) {

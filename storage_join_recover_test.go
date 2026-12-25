@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A Community store recovered by its member's 12 words (storage_join_recover.go).
+
 import (
 	"bytes"
 	"encoding/json"

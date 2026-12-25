@@ -352,7 +352,7 @@ func (self *SearchSync) stage(ctx context.Context, ref *searchSyncRef, plan *Sea
 		return nil, err
 	}
 	if parsed.kind == indexPathErasureSet {
-		if !ref.args.mayErase(wanted.Signer, wanted.SignedTimeMs) {
+		if !wanted.Cut && !ref.args.mayErase(wanted.Signer, wanted.SignedTimeMs) {
 			return bad()
 		}
 		// Readers already holding a page must observe a verified cut even if the rest of this round fails.

@@ -30,6 +30,11 @@ func indexTurnName(runId, nodeId Id) []byte {
 	return []byte("turn/" + hex.EncodeToString(runId[:]) + "/" + hex.EncodeToString(nodeId[:]))
 }
 
+// What the names of a run's turns begin with.
+func indexTurnPrefix(runId Id) []byte {
+	return []byte("turn/" + hex.EncodeToString(runId[:]) + "/")
+}
+
 // A transcript link is bound by its written spelling and its span within
 // the line. Calls have no span and must name a corresponding path operand.
 func indexLineLinks(words []fileWords, held []*protocol.FileLink) ([]*protocol.FileLink, []*protocol.FileLink) {

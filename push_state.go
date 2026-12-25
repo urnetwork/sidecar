@@ -45,6 +45,17 @@
 // step, and the wait after a reconnect's refetch fails again doubles from the one it ended (§6.8,
 // QD-906).
 //
+// While a person waits at a client that no push reaches (setUnhinted: a page in front whose socket the
+// platform or a network between refuses), pages stand in for the hints: the feed refetches versions
+// UnhintedRefetchInterval after each answer, one request for every topic, whatever the page shows, a
+// thread, an approval, a file or a mail. It stops as the push reaches the client again or its person turns
+// away, and starts anew, at once where the last answer is that old, when either ends. A failed refetch
+// waits out the same backoff, so a service that answers nothing is asked ever less, up to RetryMaxInterval
+// apart, and a person who turns to the page again asks once more. api keeps {scp_<C>}ver for an hour from
+// its making, so a hint of its last seconds may show in no page: a page that omits a topic the one before
+// it showed tells the subscribers of every topic it omits to look. Core, which every page shows, is told of
+// at the first page and at a hint's version alone (standIn).
+//
 // A Community device's holder lanes (push_holder.go; §6.8's Local stores, D-PROTO-24) feed the same machine
 // from each holder's evs/store hints stream, by the rules above with three differences. A lane keeps its own
 // reset run and seq beside the resident's, and moves only the topics a holder serves (evs:<repo_id>, gkm,
@@ -86,6 +97,10 @@ type PushClientSettings struct {
 	// How often the client resyncs its topics, so correctness never rests on a hint's delivery: 1 h,
 	// SidecarProtocolSettings.SyncRefetchInterval's value (§6.8).
 	SyncRefetchInterval time.Duration
+	// How long after a versions page the client asks for the next while no push reaches it and a person
+	// waits at it (the file header): SidecarProtocolSettings.UnhintedRefetchInterval's value. Zero or less
+	// leaves it to SyncRefetchInterval, the default.
+	UnhintedRefetchInterval time.Duration
 	// The most topics the client tracks, and the most a reset run may name, so a run that never
 	// completes costs a bound: 65,536, past every repo and group a member reads. A run past it is
 	// abandoned for versions, and a topic past it is not tracked.
@@ -185,6 +200,10 @@ type pushMachine struct {
 	inputCount uint64
 	// the refetches in a row late pages asked for, each page answering the one before's ask
 	lateRefetchCount int
+	// the topics of the last versions page while pages stand in for hints, nil otherwise (standIn)
+	standInTopics map[string]uint64
+	// the core version those pages last told of
+	standInCoreVersion uint64
 }
 
 // A machine starting from topicVersions, what a client applied before, nil for none.
@@ -283,6 +302,43 @@ func (self *pushMachine) reset(topicVersions map[string]uint64, inputCount uint6
 	return action
 }
 
+// What a versions page that stands in for hints cannot show, into action. Ver expired since the page before it
+// where it omits a topic that one showed, so any topic it omits may have moved in ver's last seconds, and its
+// subscribers are told to look. And every page answers a core version, api's clock where ver holds none: a
+// clock never answers the same twice, so a core version is a hint's once two pages in a row show it, and is
+// told then, once, rather than fetched after each page. Pages that stand in for none (on false) are hours
+// apart, beside a resident's hints, and compare with nothing.
+func (self *pushMachine) standIn(topicVersions map[string]uint64, on bool, action *pushAction) {
+	last := self.standInTopics
+	self.standInTopics = nil
+	if !on {
+		return
+	}
+	self.standInTopics = topicVersions
+	expired := false
+	for topic := range last {
+		if _, shown := topicVersions[topic]; !shown {
+			expired = true
+		}
+	}
+	coreVersion := topicVersions[PushTopicCore]
+	if last == nil || expired || coreVersion == last[PushTopicCore] && coreVersion != self.standInCoreVersion {
+		self.standInCoreVersion = coreVersion
+	} else {
+		action.notices = slices.DeleteFunc(action.notices, func(notice PushNotice) bool {
+			return notice.Topic == PushTopicCore
+		})
+	}
+	if !expired {
+		return
+	}
+	for _, topic := range slices.Sorted(maps.Keys(self.topicVersions)) {
+		if _, shown := topicVersions[topic]; !shown {
+			action.notices = append(action.notices, PushNotice{Topic: topic, Version: self.topicVersions[topic], Resync: true})
+		}
+	}
+}
+
 // Applies a complete reset's union by the file header's rules for its source, into action: a reset from
 // the push or a timely page all of it, a late page only its rises. Returns whether it showed a durable
 // topic lower than held that it did not judge, as only a timely page judges one, so its caller sends the
@@ -311,7 +367,9 @@ func (self *pushMachine) applyReset(topicVersions map[string]uint64, source push
 				continue
 			}
 			self.topicVersions[topic] = version
-			action.changed = true
+			// api's clock stands for a core ver holds none of, so every page raises it: no change to keep, since a
+			// start fetches core whatever it holds
+			action.changed = action.changed || topic != PushTopicCore
 			if class == PushTopicDurable {
 				delete(self.alarmTopics, topic)
 			}
@@ -618,7 +676,9 @@ type pushFeed struct {
 	familySubscribers map[string]map[*pushSubscriber]bool
 	// raised for every resync asked for, which run coalesces, its reconnects counted apart
 	asks *MonitorValue[pushAsks]
-	done chan struct{}
+	// whether a person waits at the client while no push reaches it (setUnhinted)
+	unhinted *MonitorValue[bool]
+	done     chan struct{}
 }
 
 // One Subscribe.
@@ -648,6 +708,7 @@ func newPushFeed(ctx context.Context, settings *PushClientSettings, store Sideca
 		topicSubscribers:  map[string]map[*pushSubscriber]bool{},
 		familySubscribers: map[string]map[*pushSubscriber]bool{},
 		asks:              NewMonitorValue(pushAsks{}),
+		unhinted:          NewMonitorValue(false),
 		done:              make(chan struct{}),
 	}
 	go self.run()
@@ -682,6 +743,12 @@ func (self *pushFeed) reconnect() {
 		asks.reconnectCount += 1
 		return asks
 	})
+}
+
+// Tells the loop whether a person waits at the client while no push reaches it, when versions pages stand in
+// for the hints (the file header). False until told.
+func (self *pushFeed) setUnhinted(unhinted bool) {
+	self.unhinted.Set(unhinted)
 }
 
 // Whether no durable topic is held in alarm: what §8's inbound state reads, failing closed while false
@@ -899,21 +966,59 @@ func (self *pushFeed) refetchVersions() error {
 		}
 		cursor = response.Cursor
 	}
+	standsIn := self.unhinted.Value() && 0 < self.settings.UnhintedRefetchInterval
 	self.apply(func(machine *pushMachine) *pushAction {
-		return machine.reset(topicVersions, inputCount)
+		action := machine.reset(topicVersions, inputCount)
+		machine.standIn(topicVersions, standsIn, action)
+		return action
 	})
 	return nil
 }
 
-// The resync loop: a versions refetch at start, at each resync asked for and each SyncRefetchInterval,
-// a failed one tried again after a wait that doubles from RetryMinInterval to RetryMaxInterval, which
-// only a reconnect ends early, as the file header says.
+// Waits until a refetch is due after one that answered: at an ask, which notify tells, SyncRefetchInterval on,
+// and UnhintedRefetchInterval on while a person waits at the client and no push reaches it. False once the feed
+// ends.
+func (self *pushFeed) awaitRefetch(notify <-chan struct{}) bool {
+	answeredAt := self.clock.Now()
+	resync := self.clock.After(self.settings.SyncRefetchInterval)
+	for {
+		unhinted, moved := self.unhinted.Get()
+		var due <-chan time.Time
+		if unhinted && 0 < self.settings.UnhintedRefetchInterval {
+			due = ClockAfterAt(self.clock, answeredAt.Add(self.settings.UnhintedRefetchInterval))
+		}
+		select {
+		case <-self.ctx.Done():
+			return false
+		case <-notify:
+			return true
+		case <-resync:
+			return true
+		case <-due:
+			return true
+		case <-moved:
+		}
+	}
+}
+
+// Whether the person waiting at a client no push reaches turned to it as a failed refetch, asked for at askedAt,
+// waits to be tried again: it then asks once more, at most every UnhintedRefetchInterval however often they turn.
+func (self *pushFeed) turnedTo(askedAt time.Time, unhinted bool) bool {
+	return unhinted && 0 < self.settings.UnhintedRefetchInterval &&
+		!self.clock.Now().Before(askedAt.Add(self.settings.UnhintedRefetchInterval))
+}
+
+// The resync loop: a versions refetch at start, at each resync asked for and each SyncRefetchInterval, and
+// sooner while pages stand in for hints (awaitRefetch), a failed one tried again after a wait that doubles from
+// RetryMinInterval to RetryMaxInterval, which only a reconnect, or a person who turns to a client no push
+// reaches, ends early, as the file header says.
 func (self *pushFeed) run() {
 	defer close(self.done)
 	retryInterval := time.Duration(0)
 	for {
 		// read before the refetch, so an ask made while it runs is the next one
 		asks, notify := self.asks.Get()
+		askedAt := self.clock.Now()
 		if err := self.refetchVersions(); err != nil {
 			if self.ctx.Err() != nil {
 				return
@@ -929,6 +1034,7 @@ func (self *pushFeed) run() {
 			}
 			retry := self.clock.After(retryInterval)
 			// a reconnect asked since the refetch began ends the wait; any other ask is kept for its end
+			_, moved := self.unhinted.Get()
 			for waiting := true; waiting; {
 				select {
 				case <-self.ctx.Done():
@@ -939,16 +1045,17 @@ func (self *pushFeed) run() {
 					var nextAsks pushAsks
 					nextAsks, notify = self.asks.Get()
 					waiting = nextAsks.reconnectCount == asks.reconnectCount
+				case <-moved:
+					var unhinted bool
+					unhinted, moved = self.unhinted.Get()
+					waiting = !self.turnedTo(askedAt, unhinted)
 				}
 			}
 			continue
 		}
 		retryInterval = 0
-		select {
-		case <-self.ctx.Done():
+		if !self.awaitRefetch(notify) {
 			return
-		case <-notify:
-		case <-self.clock.After(self.settings.SyncRefetchInterval):
 		}
 	}
 }

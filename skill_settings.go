@@ -172,6 +172,11 @@ type SkillSettings struct {
 	// How many messages the device's sealed outbox holds unsent: 256, past which a send is refused until some land.
 	// Positive.
 	OutboxMaxCount int
+	// How long the outbox waits before it writes again what it could not land, doubled after each try that lands nothing,
+	// at most OutboxRetryMaxWait: 30 seconds and 15 minutes, so a network that comes back has its messages soon and a
+	// store that refuses one for good is asked four times an hour. Positive.
+	OutboxRetryWait    time.Duration
+	OutboxRetryMaxWait time.Duration
 	// How many thread directories, and how many messages in one, a read lists: 1,024. Positive.
 	ThreadListMaxCount int
 
@@ -344,6 +349,8 @@ func DefaultSkillSettings() *SkillSettings {
 		MessageHistoryMaxCount:   64,
 		MessageWriteAttemptCount: 3,
 		OutboxMaxCount:           256,
+		OutboxRetryWait:          30 * time.Second,
+		OutboxRetryMaxWait:       15 * time.Minute,
 		ThreadListMaxCount:       1024,
 
 		MaxWakesPerHour:      20,
