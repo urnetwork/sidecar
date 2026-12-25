@@ -380,6 +380,91 @@ func TestALinkToADeviceThatIsAwayAsksWithinItsBound(t *testing.T) {
 	})
 }
 
+// A device that was removed while its link had a session, and pairs again some time later. The refusal names it, when it
+// has no other client yet, and the window client's next try may be minutes away. While packets come it is named again,
+// within the same bound as a device that is away, and without one it isn't; a granted contract or a session ends that.
+func TestALinkRefusedAfterItsSessionAsksWhilePacketsCome(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		settings := device.DefaultBridgeSettings()
+		test := newLinkTest(t, func(edited *device.BridgeSettings) {
+			edited.ClockCheckInterval = settings.ClockCheckInterval
+		})
+		// written on the manager's goroutine, read once that waits
+		told := 0
+		test.manager.AddTargetRefusedCallback(func(target device.BridgeLinkTarget) {
+			if target != linkTestTarget(4) {
+				t.Errorf("told of %v", target)
+			}
+			told += 1
+		})
+		link := test.link(4)
+		test.manager.RouteForTest(link)
+		synctest.Wait()
+		send := func() {
+			t.Helper()
+			if _, route := test.manager.RouteForTest(link); route != "client" {
+				t.Fatalf("the link routes %s", route)
+			}
+			synctest.Wait()
+		}
+		advance := func(timeout time.Duration) {
+			test.clock.Advance(timeout)
+			synctest.Wait()
+		}
+		const packetInterval = 5 * time.Second
+		const packetCount = 60
+		bound := int(packetCount * packetInterval / settings.LinkDownTimeout)
+		packets := func() int {
+			t.Helper()
+			before := told
+			for range packetCount {
+				send()
+				advance(packetInterval)
+			}
+			return told - before
+		}
+
+		send()
+		test.manager.EncryptionEventForTest(link, connect.EncryptionEventSealed)
+		if count := packets(); count != 0 {
+			t.Fatalf("told %d times while the link had its session, want never", count)
+		}
+		for _, each := range []struct {
+			name string
+			fail func() bool
+			heal func() bool
+		}{
+			{name: "a refused contract, then a session", fail: func() bool {
+				return test.manager.RefuseContractForTest(link, protocol.ContractError_NoPermission)
+			}, heal: func() bool { return test.manager.EncryptionEventForTest(link, connect.EncryptionEventSealed) }},
+			{name: "a failed session, then a contract", fail: func() bool {
+				return test.manager.EncryptionEventForTest(link, connect.EncryptionEventEstablishFailed)
+			}, heal: func() bool { return test.manager.GrantContractForTest(link) }},
+		} {
+			before := told
+			if !each.fail() {
+				t.Fatalf("%s: the link has no build", each.name)
+			}
+			synctest.Wait()
+			for range 4 {
+				advance(settings.LinkDownTimeout)
+			}
+			if count := told - before; count != 1 {
+				t.Fatalf("%s: told %d times though the link carried nothing more, want once", each.name, count)
+			}
+			if count := packets(); count < 2 || bound < count {
+				t.Fatalf("%s: told %d times over %d packets, want again and at most %d times", each.name, count, packetCount, bound)
+			}
+			if !each.heal() {
+				t.Fatalf("%s: the link lost its build", each.name)
+			}
+			if count := packets(); count != 0 {
+				t.Fatalf("%s: told %d times once the link was whole, want never", each.name, count)
+			}
+		}
+	})
+}
+
 // On a real window client, the platform's refusal of a contract to the target, as to a client that is gone, names the
 // link's target before the link is reported down.
 func TestAContractThePlatformRefusesTellsTheLinksTarget(t *testing.T) {

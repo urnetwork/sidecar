@@ -59,6 +59,20 @@ func (self *BridgeLinkManager) DestinationAllowedForTest(link BridgeLinkId, dest
 	return linkBuilt.destinationAllowed(destinationId, destinationClientPublicKey), true
 }
 
+// Grants a contract of the link as a window client's contract status tells of it; false when the link has no build.
+func (self *BridgeLinkManager) GrantContractForTest(link BridgeLinkId) bool {
+	held := (*self.links.Load())[link]
+	if held == nil {
+		return false
+	}
+	built := held.built.Load()
+	if built == nil {
+		return false
+	}
+	built.contractStatus(&connect.ContractStatus{Key: connect.ContractKey{Destination: connect.DestinationId(held.target.ClientId)}})
+	return true
+}
+
 // Refuses a contract of the link as a window client's contract status tells of it; false when the link has no build.
 func (self *BridgeLinkManager) RefuseContractForTest(link BridgeLinkId, contractError protocol.ContractError) bool {
 	held := (*self.links.Load())[link]
