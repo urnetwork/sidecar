@@ -130,6 +130,10 @@ func (self *HarnessRun) crossing(ctx context.Context, role harnessCrossingRole, 
 	if errors.Is(err, ErrConnectionPrivateContainer) {
 		// the agent learns that it may not cross, and no more
 		self.harness.log.Infof("[harness]a crossing between private data and the container was refused: %v", err)
+		if stopped := ctx.Err(); stopped != nil {
+			// a call stopped while it asked is queued again where it only gave its room back (executeOnHost)
+			return fmt.Errorf("%w: %w", ErrConnectionPrivateContainer, stopped)
+		}
 		return ErrConnectionPrivateContainer
 	}
 	return err
