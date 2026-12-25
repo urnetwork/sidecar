@@ -713,7 +713,7 @@ func (self *storageFollowTransport) beginsToFollow(sidecar *Sidecar, key string,
 	}
 	if deletes {
 		// a repo that is there never answers its own deletion so, and one that the log marks deleted serves no read to ask by
-		return sidecar.beginStoreFollowed(store), false, nil
+		return true, false, sidecar.followStoreOfAbsentRepo(store)
 	}
 	served, err := self.serves(sidecar, request.Context(), repoId)
 	switch {
@@ -726,7 +726,7 @@ func (self *storageFollowTransport) beginsToFollow(sidecar *Sidecar, key string,
 	case err != nil:
 		return false, false, err
 	}
-	return sidecar.beginStoreFollowed(store), false, nil
+	return true, false, sidecar.followStoreOfAbsentRepo(store)
 }
 
 // The network store whose holder the verified log still names, on a device that uses the hosted store, where the log names
@@ -783,6 +783,16 @@ func (self *Sidecar) beginStoreFollowed(store StorageStoreRef) bool {
 		storageStoreLeft(self)
 	}
 	return true
+}
+
+// beginStoreFollowed for a call on a repo that the hosted store does not hold and store may. Where the following was not kept,
+// as on a full disk, the call says that the repo is still moving: the hosted store's word that there is none would have a
+// deletion taken for done, and the repo's keys dropped, with its content still at the holder.
+func (self *Sidecar) followStoreOfAbsentRepo(store StorageStoreRef) error {
+	if !self.beginStoreFollowed(store) {
+		return self.stillMoving(store)
+	}
+	return nil
 }
 
 // Closes a request's body as a RoundTripper that sent a copy of it must.
