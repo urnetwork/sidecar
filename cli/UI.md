@@ -396,6 +396,13 @@ ur mail block <message> [--unsubscribe] [--network=<net>]
                                     refuses mail from the sender of one message
 ur mail blocked [--json] [--network=<net>]
 ur mail unblock <sender> [--network=<net>]
+ur mail rule [--json] [--network=<net>]
+                                    the rule that unsubscribes from lists you never open: on or off, and what it did
+ur mail rule on [--keep=<sender>]... [--network=<net>]
+                                    shows the lists it would leave today, and asks before it turns the rule on
+ur mail rule off [--network=<net>]
+ur mail keep <sender> [--undo] [--network=<net>]
+                                    keeps a list that the rule decided on, or lets the rule decide on it again
 ```
 
 - With mail on, the daemon never idles out (§5.8), and `ur status` adds the same lines.
@@ -496,7 +503,7 @@ ur uninstall <harness> --gateway        take out only the local gateway's settin
   whole-uninstall plan covers them. `ur uninstall` with no name, `--all`, `--yes` and `--dry-run` are
   DESIGN-COMPUTE §38.13's (second-pass entry 8) and not built.
 
-## ur acl: rules and groups (§7.5, §8.4 to §8.8; owner decision 1286)
+## ur acl: rules, groups and a team's own roles (§7.5, §8.4 to §8.8; owner decisions 1286, 1290)
 
 ```text
 ur acl show [--network=<name>]          the rules in force, each with the id that names it, and who holds which role
@@ -514,6 +521,14 @@ ur acl rule remove <rule>
 ur acl group add <group> [<email>...]   people into a group, made if there is none of that name
 ur acl group remove <group> [<email>...]
                                         people out of a group, or the whole group with nobody named
+ur acl role [list]                      the roles, and how many people and devices hold each
+ur acl role show <role>                 one role: its people, devices, addresses, rules and rights
+ur acl role add <name> [--group=<group>] [--tag=<tag>] [--range=<range>]
+ur acl role rename <role> <name>
+ur acl role range <role> <range>        its addresses: 22 for the next free range of that size, 16.0/22, or none
+ur acl role remove <role>
+ur acl role rights <role> [--right=<right>]... [--member=<who>]... [--none]
+                                        what the role's people may manage in the team, and who of them has it
 ```
 
 - The words are the policy file's own (§8.4, §8.5). An option can be given more than once, or once with commas. In `set` an
@@ -528,6 +543,19 @@ ur acl group remove <group> [<email>...]
 - Nothing is saved while a test of the policy fails or the policy names somebody who left. `ur` offers to take such people
   out of the rules. A person whom the rules name for the first time is looked up in the team's member list, by a yes in the
   browser.
+- An own role is a name over a group and a tag. `add` makes the ones it names if they aren't there, and with neither named
+  a group by the role's name. `remove` leaves the group, its people, the tag and the rules. A name that people could take
+  for another role's is refused, and where two look alike only the id names one.
+- Being in a role's group gives its access, never a right. Rights are a statement of the team's Owners and Admins, with as
+  many signatures as a change of the admins takes, and nobody gives one to themselves or one that their built-in role
+  lacks. The rights are `read`, `policy`, `devices`, `people`, `keys` and `billing`, the last given by an Owner alone. `read`
+  comes with each of the others. `rights` with neither option only shows them.
+- The people of a change of rights are named by the server's member list, not by the access rules, since whoever edits those
+  could put another person's address on themselves. Where the two differ for somebody who gains, nothing is signed. The
+  question shows each person's address, member_id, role and devices, and what they gain and lose.
+- A team made before this release turns own roles on first: `ur admin settings --feature=team_roles`.
+- With one Owner only, `show` says that nobody can name another once that person has lost every device and has no recovery
+  key, and how to name a second.
 - `show --file` needs a computer that may save the rules. On a terminal it leaves out what a terminal would act on, so an
   edited copy comes from `ur acl show --file > policy.hujson`.
 - The member list is of the network that the person signs in to in the browser. `ur` can't choose it, and says so where the
@@ -543,7 +571,7 @@ service-settings-7-9-admin-settings-command (QD-1131), in the shape `ur admin di
 
 ```text
 ur admin settings [--network=<name>]    the three as this device honors them, and the authorization features
-ur admin settings [--mail-strict=on|off] [--record-cost=on|off] [--record-required=on|off] [--network=<name>]
+ur admin settings [--mail-strict=on|off] [--record-cost=on|off] [--record-required=on|off] [--go-apps=on|off] [--network=<name>]
                                         sign the options given into the config head, after a yes on /dev/tty
 ur admin settings --feature=<feature> [--network=<name>]
                                         turn an authorization feature on, after a yes on /dev/tty

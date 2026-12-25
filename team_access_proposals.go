@@ -99,6 +99,9 @@ type TeamAccessProposal struct {
 	RightsBefore []string                  `json:"rights_before,omitempty"`
 	RightsAfter  []string                  `json:"rights_after,omitempty"`
 	People       []*TeamAccessRightsChange `json:"people,omitempty"`
+	// Those whom the change gives more, a new member among them: a signature carries the address that was shown for each
+	// (identity_team_address.go).
+	Gaining []Id `json:"gaining,omitempty"`
 	// SHA-256 of what this says the statement does and whether this device's signature puts it into effect, in hex:
 	// what a signature names, so nobody signs another change than the one they read.
 	Digest string `json:"digest"`
@@ -164,7 +167,8 @@ func (self *TeamAccessProposal) gaining() []Id {
 			memberIds = append(memberIds, change.MemberId)
 		}
 	}
-	if self.Change == TeamAccessChangeMemberAdmit && self.MemberId != nil && configRoleGivesMore(TeamAccessRoleOf(self.RoleBefore), TeamAccessRoleOf(self.Role)) {
+	if self.Change == TeamAccessChangeMemberAdmit && self.MemberId != nil &&
+		(self.RoleBefore == "" || configRoleGivesMore(TeamAccessRoleOf(self.RoleBefore), TeamAccessRoleOf(self.Role))) {
 		memberIds = append(memberIds, *self.MemberId)
 	}
 	return memberIds
@@ -207,6 +211,7 @@ func (self *TeamAccessView) proposal(held *configProposal) *TeamAccessProposal {
 		proposal.Signed = proposal.Signed || signer.Kind == ConfigSignerSidecar && signer.SidecarId == self.source.SidecarId
 	}
 	self.describe(proposal, held.statement)
+	proposal.Gaining = proposal.gaining()
 	timeMs := max(state.TimeMs(), self.nowMs)
 	signed := *held.statement
 	signed.timeMs = timeMs

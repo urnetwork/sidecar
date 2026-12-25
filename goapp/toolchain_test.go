@@ -255,7 +255,7 @@ written: 1 <nil>
 on an old version: true
 given up: true
 at once: 200 200 <nil>
-changed: notes/a.txt written 8
+changed: notes/a.txt written 8 true
 taken back: true
 published: https://notes.home.example members
 HTTP/1.1 200 OK

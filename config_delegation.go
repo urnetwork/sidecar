@@ -15,6 +15,7 @@
 //
 // A Delegation with forward set is a forwarding Delegation, §7.9's forwarding row, which config_forwarding.go judges:
 // none of the rules above apply to it, its key signs no statement of the log, and its revocation takes since_n 0 alone.
+// One with go_app set is a Go app's, any member's own, which config_go_app.go judges in the place of the first row.
 //
 // A Delegation ends at the first of its DelegationRevoke, its void (a cascade's P held its signer when it signed it)
 // and a compromise revocation of a sidecar it admitted (config_cascade.go); its key drops then too, and before, at a
@@ -135,6 +136,9 @@ func (self *ConfigState) delegationMaxLifetime() time.Duration {
 // forwarding row instead, and by none of this (D-TEAM-33).
 func configCheckDelegation(state *ConfigState, statement *configStatement) error {
 	delegation := statement.body.(*protocol.Delegation)
+	if len(delegation.GetGoApp()) != 0 {
+		return configCheckGoAppDelegation(state, statement)
+	}
 	if ConfigDelegationForwards(delegation) {
 		return configCheckForwardingDelegation(state, statement)
 	}
@@ -204,6 +208,7 @@ func configApplyDelegation(next *configStateBuilder, statement *configStatement)
 		PubkeySha256:         next.state.keepSigningKey(delegation.GetPubkey()),
 		ReaderXwingPublicKey: bytes.Clone(delegation.GetReaderXwingPublicKey()),
 		MaxAdmits:            delegation.GetMaxAdmits(),
+		GoApp:                bytes.Clone(delegation.GetGoApp()),
 	}
 	for _, tagId := range delegation.GetTagIds() {
 		row.TagAtoms = append(row.TagAtoms, bytes.Clone(tagId))
@@ -280,6 +285,11 @@ func configApplyDelegationRevoke(next *configStateBuilder, statement *configStat
 		// it admitted nothing, so there is nothing to park
 		return nil
 	}
+	if configDelegationRowGoApp(delegation) {
+		// what the person took back ends the Go app's sidecars that run (config_go_app.go)
+		configEndGoAppSidecars(next, delegationId, statement.n)
+		return nil
+	}
 	if sinceN := revoke.GetSinceN(); sinceN != 0 {
 		for _, sidecarId := range next.state.SidecarIds() {
 			row := next.sidecar(sidecarId)
@@ -351,6 +361,9 @@ func (self *ConfigState) checkDelegationAdmission(statement *configStatement, ad
 			return fmt.Errorf("%w: a Delegation's admission carries exactly its tags", ErrConfigRule)
 		}
 	}
+	if configDelegationRowGoApp(delegation) {
+		return self.checkGoAppAdmission(statement, admit, admission, delegation)
+	}
 	if !admission.ephemeral && admit.GetNotAfter() < delegation.GetNotAfter() {
 		return fmt.Errorf("%w: an agent's not_after before its Delegation's", ErrConfigRule)
 	}
@@ -368,6 +381,10 @@ func (self *ConfigState) checkDelegationConfirm(statement *configStatement, row 
 	}
 	if !bytes.Equal(row.GetDelegationId(), delegation.GetDelegationId()) {
 		return fmt.Errorf("%w: a Delegation confirms only an agent it admitted", ErrConfigAuthority)
+	}
+	if configDelegationRowGoApp(delegation) {
+		// a parked Go app starts again under a new sidecar
+		return fmt.Errorf("%w: a Go app's Delegation confirms nothing", ErrConfigAuthority)
 	}
 	return nil
 }

@@ -220,6 +220,8 @@ message IndexEntry {               // one message in an i/ segment; every value 
   uint32 spam_score = 14;          // parts per thousand, 0 to 1,000: an integer, so no leg rounds it differently
   string one_time_code = 15;       // a sign-up code found in the message, or ""
   bool merged = 16;                // carried from another store by a merge (§11.12), its labels the source's
+  repeated string file_names = 17; // the files its subject and text name, ur:// links among them, as written
+  repeated fixed64 sent_to = 18;   // on a sent copy alone: whom it was sent to, each as MAIL-FORMAT.md hashes an address
 }
 
 message MailAttachment {
@@ -316,6 +318,7 @@ message VaultEntry {               // vault/<h>/<entry_id>, one key slot each (1
   uint64 updated = 12;             // ms since the epoch
   VaultEntryState state = 13;
   VaultPasskey passkey = 14;       // the site's one passkey (15.8), the vault's own: a Put never sets it
+  uint64 trashed = 15;             // ms since the epoch the login went to Trash (15.9's end of a login), 0 while it stands: a Put never sets it
 }
 
 message VaultPasskey {             // a WebAuthn ES256 credential (COSE -7), sealed in its site's entry; never logged

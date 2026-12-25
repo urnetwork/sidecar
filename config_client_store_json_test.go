@@ -25,6 +25,8 @@ func TestConfigClientStoreWritesTheExistingDocumentFields(t *testing.T) {
 			AuthFeatures:  7,
 			LeftOut:       []*ConfigLeftOutRecord{{Record: ConfigHeadServiceSettingsPath, ConfigVersion: 3, LeftOutVersion: 4, SignerId: NewId(), MemberId: &leftOutMemberId}, {}},
 			RefusedBase:   &configRefusedBase{N: 5, Chain: bytes.Repeat([]byte{0xbc}, 32), SignerId: &leftOutMemberId, Reason: []byte("base: rows")},
+			Held: &configHeldRecord{N: 6, Chain: bytes.Repeat([]byte{0xcd}, 32), Features: 2, Word: true, Reason: []byte("a word"), Through: 9, ThroughChain: bytes.Repeat([]byte{0xde}, 32),
+				Removals: []*configHeldRemoval{{MemberId: &leftOutMemberId, N: 7, TimeMs: 8}, {SidecarId: &leftOutMemberId, N: 9, Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST, Parked: true}}},
 			VerifiedHeads: []*configClientHeadRecord{
 				{
 					ConfigHeadSha256:            bytes.Repeat([]byte{0x34}, 32),

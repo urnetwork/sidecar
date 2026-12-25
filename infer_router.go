@@ -160,6 +160,8 @@ type inferRouter struct {
 	localEngine InferLocalEngine
 	// the local view judged for localEngine's device, built at first need and kept until the engine changes
 	localView *InferCatalog
+	// the engine's trials when localView was judged (inferTriedEngine)
+	localTrials uint64
 }
 
 // A router over args.
@@ -231,15 +233,35 @@ func (self *inferRouter) emptyCatalog(none InferLocalNone, localUnavailable stri
 	return catalog
 }
 
+// A local engine that tries itself before this device's models are offered: a desktop's helper process, which a system
+// or a sandbox may refuse.
+type inferTriedEngine interface {
+	// Tries the engine where this version of it has not been tried here, and waits for the answer, as ctx allows.
+	TryOnce(ctx context.Context)
+	// counts its trials: a view judged before the last one is judged again
+	trials() uint64
+}
+
+// Has the local engine tried before a list offers its models (§6.5). Nothing where it has no trial.
+func (self *inferRouter) tryLocalEngine(ctx context.Context) {
+	if engine, ok := self.engine().(inferTriedEngine); ok {
+		engine.TryOnce(ctx)
+	}
+}
+
 // The local view (§6.3, §6.5): the release manifest's models judged for the local engine's device, built once for an
-// engine and kept; with no engine, no manifest or no capabilities, a catalog of no local entry saying why.
+// engine and kept until its next trial; with no engine, no manifest or no capabilities, a catalog of no local entry saying why.
 func (self *inferRouter) local(ctx context.Context) *InferCatalog {
-	engine, view := func() (InferLocalEngine, *InferCatalog) {
+	engine, view, judged := func() (InferLocalEngine, *InferCatalog, uint64) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return self.localEngine, self.localView
+		return self.localEngine, self.localView, self.localTrials
 	}()
-	if view != nil {
+	trials := uint64(0)
+	if tried, ok := engine.(inferTriedEngine); ok {
+		trials = tried.trials()
+	}
+	if view != nil && judged == trials {
 		return view
 	}
 	switch {
@@ -262,7 +284,7 @@ func (self *inferRouter) local(ctx context.Context) *InferCatalog {
 		defer self.stateLock.Unlock()
 		// kept only for the engine it was judged for
 		if self.localEngine == engine {
-			self.localView = view
+			self.localView, self.localTrials = view, trials
 		}
 	}()
 	return view
@@ -572,7 +594,9 @@ func (self *inferRouter) source(call *InferCall) (func(ctx context.Context, call
 		if engine == nil {
 			return nil, refused(newInferError(InferErrorModelRefused, "no local engine runs on this host"))
 		}
-		return engine.Generate, nil
+		return func(ctx context.Context, call *InferCall, emit InferEmit) error {
+			return inferLocalGenerate(ctx, engine, call, emit)
+		}, nil
 	case InferCatalogKindTee, InferCatalogKindDirect, InferCatalogKindPlan, InferCatalogKindKey:
 		path, inferError := self.remotePaths.path(call.Entry.Kind)
 		if inferError != nil {

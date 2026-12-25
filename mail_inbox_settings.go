@@ -29,6 +29,8 @@ type MailInboxSettings struct {
 	PreferenceFormat MailInboxPreferenceFormatSettings
 	// One-click unsubscribe's request (mail_unsubscribe.go). An all-zero value takes the defaults.
 	Unsubscribe MailUnsubscribeSettings
+	// "Done with this login" (mail_login_end.go). An all-zero value takes the defaults.
+	LoginEnd MailLoginEndSettings
 }
 
 // What one-click unsubscribe's request is held to (DESIGN.md §15.9's Mail tools item 1; 15.9.2's D-BW-8).
@@ -60,6 +62,52 @@ func (self *MailInboxSettings) unsubscribeSettings() *MailUnsubscribeSettings {
 	return &settings
 }
 
+// What the end of a login is held to (UI-157).
+type MailLoginEndSettings struct {
+	// The most lists of the login's own site it leaves: 20, the newest first, more than one site sends to one address.
+	ListMaxCount int `settings:"zero"`
+	// The lists asked at one time: 4.
+	ListConcurrentCount int `settings:"zero"`
+	// How long all of the lists have, once: 45 s, so that the burn never waits for a site.
+	UnsubscribeTimeout time.Duration `settings:"zero"`
+	// How often it looks whether an unsubscribe by mail went: 1 s.
+	SentInterval time.Duration `settings:"zero"`
+	// The longest the whole act runs once it was confirmed: 3 min.
+	Timeout time.Duration `settings:"zero"`
+	// How long the login stays in Trash: 30 days.
+	TrashPeriod time.Duration `settings:"zero"`
+	// How often a device looks for logins whose time in Trash ended: 1 h.
+	PurgeInterval time.Duration `settings:"zero"`
+}
+
+// The one default.
+func DefaultMailLoginEndSettings() MailLoginEndSettings {
+	return MailLoginEndSettings{
+		ListMaxCount:        20,
+		ListConcurrentCount: 4,
+		UnsubscribeTimeout:  45 * time.Second,
+		SentInterval:        time.Second,
+		Timeout:             3 * time.Minute,
+		TrashPeriod:         30 * 24 * time.Hour,
+		PurgeInterval:       time.Hour,
+	}
+}
+
+// The settings in force for a login's end: the defaults where none are set.
+func (self *MailInboxSettings) loginEndSettings() *MailLoginEndSettings {
+	settings := DefaultMailLoginEndSettings()
+	if self != nil && self.LoginEnd != (MailLoginEndSettings{}) {
+		settings = self.LoginEnd
+	}
+	return &settings
+}
+
+// Whether every value is in range.
+func (self *MailLoginEndSettings) valid() bool {
+	return 0 < self.ListMaxCount && 0 < self.ListConcurrentCount && 0 < self.UnsubscribeTimeout && 0 < self.SentInterval &&
+		0 < self.Timeout && 0 < self.TrashPeriod && 0 < self.PurgeInterval
+}
+
 // What a reader or writer of the member's private inbox preferences accepts.
 type MailInboxPreferenceFormatSettings struct {
 	FileMaxByteCount        int `settings:"zero"`
@@ -81,6 +129,7 @@ func DefaultMailInboxSettings() *MailInboxSettings {
 			DisplayNameMaxByteCount: 256,
 		},
 		Unsubscribe: DefaultMailUnsubscribeSettings(),
+		LoginEnd:    DefaultMailLoginEndSettings(),
 	}
 }
 
@@ -92,5 +141,6 @@ func (self *MailInboxSettings) valid() bool {
 			0 < self.PreferenceFormat.FileMaxByteCount && 0 < self.PreferenceFormat.EntryMaxCount &&
 				0 < self.PreferenceFormat.DisplayNameMaxByteCount) &&
 		(self.Unsubscribe == (MailUnsubscribeSettings{}) ||
-			0 < self.Unsubscribe.ResponseMaxByteCount && 0 < self.Unsubscribe.Timeout && 0 < self.Unsubscribe.EffectEntryMaxCount)
+			0 < self.Unsubscribe.ResponseMaxByteCount && 0 < self.Unsubscribe.Timeout && 0 < self.Unsubscribe.EffectEntryMaxCount) &&
+		(self.LoginEnd == (MailLoginEndSettings{}) || self.LoginEnd.valid())
 }
