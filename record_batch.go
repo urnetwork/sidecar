@@ -339,12 +339,12 @@ func recordPushEntryCount(settings *SidecarRecordSettings) int {
 }
 
 // How this sidecar reaches logId now, by the state's rights: its own stream as a consented writer of a vault, or as a
-// writer of a team log, which has no owner to consent; else deposits. An agents' enclave writes its own stream in its
-// sponsor's vault by the grant of its admission, which is no device's consent. False when it may do neither, and its
-// entries wait.
+// device that keeps one in a team log (recordKeepsStream), which has no owner to consent; else deposits. An agents'
+// enclave writes its own stream in its sponsor's vault by the grant of its admission, which is no device's consent.
+// False when it may do neither, and its entries wait.
 func recordLogMode(auth RecordAuthView, sidecarId Id, logId Id) (bool, bool) {
 	if recordIsTeamLog(auth, logId) {
-		if auth.Writes(logId, sidecarId) {
+		if recordKeepsStream(auth, sidecarId, logId) {
 			return false, true
 		}
 		if auth.Deposits(logId, sidecarId) && !auth.ReceiptOnly(logId, sidecarId) {

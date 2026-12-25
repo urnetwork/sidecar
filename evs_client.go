@@ -383,8 +383,12 @@ func (self *EvsClient) SetStoreEndpoint(endpoint StorageEndpoint) error {
 	if err := checkServiceUrl("EvsUrl", endpoint.Url, "http", "https"); err != nil {
 		return err
 	}
+	held := self.http.currentEndpoint().peerAuthenticated
 	self.http.setEndpoint(endpoint)
 	self.pins.forgetImportAsked()
+	if held && !endpoint.PeerAuthenticated {
+		self.subscriber.leaseAgain()
+	}
 	return nil
 }
 

@@ -172,12 +172,42 @@ func TestEvsGitBoundEndsACommandAtItsTime(t *testing.T) {
 	}
 }
 
+// A command that says a word now and then ends all the same, or a disk that gives a byte an hour would hold it for good.
+func TestEvsGitBoundEndsACommandThatOnlyTrickles(t *testing.T) {
+	clock := newTestEnvelopeClock()
+	clock.firesWaits = true
+	settings := DefaultEvsSettings()
+	settings.GitMovingMaxTimeout = 12 * time.Minute
+	runner := &EvsGitRunner{clock: clock, settings: settings}
+	ended := make(chan struct{})
+	start := clock.Now()
+	bound := runner.bound(&EvsGitRunArgs{SilentTimeout: 5 * time.Minute}, sync.OnceFunc(func() { close(ended) }))
+	bound.after(bound.timeout)
+	for i, step := range []time.Duration{4 * time.Minute, 3 * time.Minute, 2 * time.Minute} {
+		clock.awaitWaitCount(i + 1)
+		clock.Advance(step)
+		if _, err := bound.Write([]byte("moved")); err != nil {
+			t.Fatal(err)
+		}
+		// the look it asked for at its last word
+		clock.Advance(time.Minute)
+	}
+	<-ended
+	if took := clock.Now().Sub(start); took != settings.GitMovingMaxTimeout {
+		t.Errorf("it ended after %v, want %v", took, settings.GitMovingMaxTimeout)
+	}
+	if passed, _ := bound.close(); !passed {
+		t.Error("its bound did not end it")
+	}
+}
+
 // What `ur status` says of a repo that waits.
 func TestEvsQueueSaysWhyALeftRepoWaits(t *testing.T) {
 	for want, err := range map[string]error{
 		StorageMovingSlow:     fmt.Errorf("main: %w", &EvsGitExitError{Command: "fetch", Code: -1, TimedOut: true}),
 		StorageMovingDiskFull: fmt.Errorf("main: %w", &EvsGitExitError{Command: "fetch", Code: 128, DiskFull: true}),
 		StorageMovingAgain:    errors.New("synthetic"),
+		StorageMovingNow:      fmt.Errorf("main: %w", errEvsQueueLeftMoves),
 	} {
 		if got := evsQueueLeftWhy(err); got != want {
 			t.Errorf("%v: %q, want %q", err, got, want)

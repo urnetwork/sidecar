@@ -403,6 +403,9 @@ type evsCall struct {
 	retry bool
 	// Whether an answer cut in its middle ends the call at once, its caller asking for the rest (evs_read_resume.go).
 	cutOnce bool
+	// Whether a token exchange that api refuses for now ends the call at once, its caller asking again in a wait of its
+	// own (PlaceWholeMigration).
+	tokenOnce bool
 	// Whether a 202 answers as a 200 does: a route that queues its work, as POST .../drops/preview does.
 	accepted bool
 	// A route with a smaller refusal envelope can enforce its bound before the shared protobuf decoder.
@@ -590,6 +593,8 @@ type evsHttpEndpoint struct {
 	observeStoreMove func(error)
 	// The same of a repo that stands stopped for a move.
 	observeStoreStop func(repoId Id)
+	// nil but for the hosted store of a device that followed a move there
+	following storageFollowingTransport
 }
 
 // A durable queue operation may use only the endpoint selected for the operation.
@@ -629,13 +634,14 @@ type evsHttpResponse struct {
 // Swaps the endpoint every later attempt takes. A hosted endpoint sends exactly as the fields do.
 func (self *evsHttp) setEndpoint(endpoint StorageEndpoint) {
 	transport := endpoint.Transport
+	following, _ := transport.(storageFollowingTransport)
 	if !endpoint.PeerAuthenticated {
 		transport = wrapSidecarApiTransport(transport)
 	}
 	self.endpoint.Store(&evsHttpEndpoint{
 		baseUrl: endpoint.Url, transport: transport, serviceToken: endpoint.Token, forgetServiceToken: endpoint.ForgetToken,
 		peerAuthenticated: endpoint.PeerAuthenticated, observeStoreMove: endpoint.observeStoreMove,
-		observeStoreStop: endpoint.observeStoreStop,
+		observeStoreStop: endpoint.observeStoreStop, following: following,
 	})
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -669,6 +675,17 @@ func (self *evsHttp) defaultEndpoint() *evsHttpEndpoint {
 	return &evsHttpEndpoint{
 		baseUrl: self.baseUrl, transport: self.transport, serviceToken: self.serviceToken, forgetServiceToken: self.forgetServiceToken,
 	}
+}
+
+// Whether err is the hosted store's refusal of a repo it does not hold yet, whose store is still moving up there: not there,
+// arriving, or moved at an earlier move down (storage_follow.go's reads row).
+func (self *evsHttp) repoToCome(err error) bool {
+	if !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND) && !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING) &&
+		!IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED) {
+		return false
+	}
+	following := self.currentEndpoint().following
+	return following != nil && following.followsStore()
 }
 
 // Uses the endpoint authorized by the operation.
@@ -864,7 +881,7 @@ func (self *evsHttp) asksAgain(call *evsCall, err error, attempt int) bool {
 // answers until it has loaded the network's state, and the read may ask once more, after the wait it answers.
 func (self *evsHttp) asksTokenAgain(call *evsCall, err error, attempt int) (time.Duration, bool) {
 	var apiErr *SidecarApiError
-	if !call.retry || self.settings.ReadRetryCount <= attempt || !errors.Is(err, errEvsNoServiceToken) || !errors.As(err, &apiErr) {
+	if !call.retry || call.tokenOnce || self.settings.ReadRetryCount <= attempt || !errors.Is(err, errEvsNoServiceToken) || !errors.As(err, &apiErr) {
 		return 0, false
 	}
 	refusal := sidecarServiceTokenRefusalOf(err)

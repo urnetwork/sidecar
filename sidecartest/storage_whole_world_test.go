@@ -313,6 +313,40 @@ func TestStorageWholeMoveGoesOnAfterAnError(t *testing.T) {
 	}
 }
 
+// evs files a push's slots before the head they go with, so of two devices' pushes at once the one that loses leaves its
+// slots behind for good. They are no part of the history that moves either, in a merge as in a whole move.
+func TestStorageMovePassesOverASlotNoPushNames(t *testing.T) {
+	for _, whole := range []bool{false, true} {
+		world := newWholeWorld(t)
+		left := false
+		leave := func(at sidecar.StorageMigrateBarrier, repoId sidecar.Id) error {
+			if at != sidecar.StorageMigrateBarrierFinal || left {
+				return nil
+			}
+			left = true
+			_, err := world.source.cluster.PutIfNoneMatch(world.ctx, evsservice.SlotKey(repoId, sidecar.NewId()), []byte("a slot whose push lost its head"), nil)
+			return err
+		}
+		var engine *sidecar.StorageMigrationEngine
+		destinationId := sidecar.Id{}
+		if whole {
+			engine = world.wholeEngine(leave)
+			world.proposeWhole(engine)
+		} else {
+			engine = world.engine(func(at sidecar.StorageMigrateBarrier, migrationId sidecar.Id, repoId sidecar.Id) error {
+				return leave(at, repoId)
+			})
+			world.propose(engine)
+			destinationId = world.holderId
+		}
+		migration, err := engine.Start(world.ctx, world.migrationId, destinationId, sidecar.SidecarActConfirmed)
+		if err != nil || !left {
+			t.Fatalf("whole %t: the move left a slot %t and ended %v", whole, left, err)
+		}
+		world.checkMoved(migration, migrateWorldPaths())
+	}
+}
+
 // A device uploads a segment before the push that names it, so a move's source holds one whose push it refused as the repo
 // went moving, until its collection takes it. It is no part of the history that moves: the move passes it over and asks
 // the person nothing. One that a push names and the destination lacks still stops the repo by its name.

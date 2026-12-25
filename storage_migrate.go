@@ -358,6 +358,9 @@ type SidecarMigration struct {
 	// under, and of the one its start named this device by, 0 before; another designation since gives it up.
 	StoreProposedAt uint64 `json:"store_proposed_at,omitempty"`
 	StoreNamedAt    uint64 `json:"store_named_at,omitempty"`
+	// The nonce of the designation its start signed, kept before the post, nil before: a stop that left StoreNamedAt
+	// unset leaves the removal's own word told from one a person gave since.
+	StoreNamingNonce []byte `json:"store_naming_nonce,omitempty"`
 	// Each other device a store removal leaves on an island of its own, for the person's review.
 	Leaves []*SidecarMigrationLeave `json:"leaves,omitempty"`
 }
@@ -391,6 +394,7 @@ func (self *SidecarMigration) clone() *SidecarMigration {
 	}
 	copied.Readmit = cloneStorageMigrateReadmit(self.Readmit)
 	copied.Leaves = cloneStorageMigrationLeaves(self.Leaves)
+	copied.StoreNamingNonce = bytes.Clone(self.StoreNamingNonce)
 	return &copied
 }
 

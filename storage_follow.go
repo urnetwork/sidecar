@@ -123,6 +123,18 @@ type storageFollowTransport struct {
 	refusalMaxByteCount int64
 }
 
+var _ storageFollowingTransport = (*storageFollowTransport)(nil)
+
+// See storageFollowingTransport.
+func (self *storageFollowTransport) followsStore() bool {
+	sidecar := self.sidecar.Value()
+	if sidecar == nil {
+		return false
+	}
+	_, followed := sidecar.storeFollowed()
+	return followed
+}
+
 // What an evs route on a repo begins with, and a key of storageFollow's behind for a repo's keys.
 const (
 	storageFollowedRepoPath = "/evs/v1/repos/"

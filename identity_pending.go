@@ -217,10 +217,19 @@ func (self *Sidecar) dropRefusedStatement(pending *sidecarPendingStatement) erro
 	if err := self.dropFollowUps(pending); err != nil {
 		return err
 	}
-	if err := self.askAgainAfter(pending); err != nil {
+	asked, err := self.askAgainAfter(pending)
+	if err != nil {
 		return err
 	}
-	return self.dropPendingStatement(pending)
+	if err := self.dropPendingStatement(pending); err != nil {
+		return err
+	}
+	self.pairingAdmissionPosted(pending, false)
+	self.ownProposalPosted(pending, nil)
+	if !asked {
+		self.ownActDropped(pending)
+	}
+	return nil
 }
 
 // Drops the statements that wait for pending, a browser's admission, to land.
@@ -452,6 +461,7 @@ func (self *Sidecar) postPendingStatement(ctx context.Context, pending *sidecarP
 				if dropErr := self.dropPendingAct(pending); dropErr != nil {
 					return nil, dropErr
 				}
+				self.pairingAdmissionPosted(pending, false)
 				return nil, fmt.Errorf("%w: %w", ErrSidecarActRefused, offline)
 			}
 		}
@@ -460,6 +470,8 @@ func (self *Sidecar) postPendingStatement(ctx context.Context, pending *sidecarP
 	if err := self.dropPendingStatement(pending); err != nil {
 		return nil, err
 	}
+	self.pairingAdmissionPosted(pending, true)
+	self.ownProposalPosted(pending, pin)
 	return pin, nil
 }
 
@@ -491,10 +503,36 @@ func (self *sidecarPendingStatement) revokes() bool {
 
 // Whether a pending statement names a store indexer; false for bytes that do not parse.
 func (self *sidecarPendingStatement) namesStore() bool {
+	set := self.networkIndexer()
+	return set != nil && set.GetStore()
+}
+
+// The network's indexer designation a pending statement is, nil for any other statement and for bytes that do not parse.
+func (self *sidecarPendingStatement) networkIndexer() *protocol.IndexerSet {
 	signed, set := &bridge.Signed{}, &protocol.IndexerSet{}
-	return proto.Unmarshal(self.signed, signed) == nil &&
-		bridge.SignedType(signed.GetType()) == bridge.SignedType_SIGNED_INDEXER_SET &&
-		proto.Unmarshal(signed.GetBody(), set) == nil && set.GetStore()
+	if proto.Unmarshal(self.signed, signed) != nil || bridge.SignedType(signed.GetType()) != bridge.SignedType_SIGNED_INDEXER_SET ||
+		proto.Unmarshal(signed.GetBody(), set) != nil || set.GetScope() != protocol.IndexerScope_INDEXER_SCOPE_NETWORK {
+		return nil
+	}
+	return set
+}
+
+// Drops each naming of a store indexer that this device signed before and the log has not taken yet, with its act, as the
+// person names subjectId now, and what else it signed of that one's designation: sent after the newer word, the older
+// would stand over it.
+func (self *Sidecar) dropStoreNamings(subjectId []byte) error {
+	pendings, err := self.pendingStatements()
+	if err != nil {
+		return err
+	}
+	for _, pending := range pendings {
+		if set := pending.networkIndexer(); set != nil && (set.GetStore() || bytes.Equal(set.GetSidecarId(), subjectId)) {
+			if err := self.dropPendingAct(pending); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // Whether a post that met the holder away keeps pending (the file header's holder rows): a revocation and every

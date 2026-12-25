@@ -11,8 +11,10 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // The laptop's agent fix, its agent orchestrator, and the person's me on the laptop and the phone.
@@ -296,6 +298,93 @@ func TestThreadWaitsForASendersUnreadCard(t *testing.T) {
 	}
 	if world.alarmCount() != 0 {
 		t.Fatalf("an honest message raised %+v", world.alarms)
+	}
+}
+
+// A repo whose history of a path fails while away says so.
+type testAgentsRefusedRepo struct {
+	AgentsRepoAccess
+	path string
+	away *atomic.Bool
+}
+
+func (self *testAgentsRefusedRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
+	if args.Path == self.path && self.away.Load() {
+		return nil, errors.New("evs did not answer")
+	}
+	return self.AgentsRepoAccess.History(ctx, args)
+}
+
+// Has client's store give everything but name's card while the switch it returns is on.
+func refuseTestAgentCard(client *AgentsClient, name AgentName) *atomic.Bool {
+	away := &atomic.Bool{}
+	access := client.args.Repo
+	client.args.Repo = func(repoId Id) AgentsRepoAccess {
+		repo := access(repoId)
+		if repo == nil {
+			return nil
+		}
+		return &testAgentsRefusedRepo{AgentsRepoAccess: repo, path: AgentCardPath(name), away: away}
+	}
+	away.Store(true)
+	return away
+}
+
+// A store that fails one card for good hides no message by it: once the card stayed unread for CardUnreadTimeout, its
+// agent's message reads unverified, with its alarm, and the lists go on without the card. A failure long after another
+// one, or in a read its caller gave up, starts no such wait, and a card read again confirms its messages again.
+func TestCardUnreadForGoodHidesNoMessage(t *testing.T) {
+	env := newTestAgentThreadEnv(t)
+	world := env.world
+	sent, err := env.laptop.Send(world.ctx, &AgentSendArgs{From: "orchestrator", To: "fix", Body: "run the tests"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	away := refuseTestAgentCard(env.phone, "orchestrator")
+	timeout := world.settings.CardUnreadTimeout
+	unread := func(ctx context.Context, step string) {
+		t.Helper()
+		if read, err := env.phone.Thread(ctx, sent.RepoId, sent.Message.Thread); err == nil || errors.Is(err, ErrAgentCardWithheld) {
+			t.Fatalf("%s: the thread was judged without its sender's card: %+v, %v", step, read, err)
+		}
+		if cards, err := env.phone.Cards(ctx, true); err == nil || errors.Is(err, ErrAgentCardWithheld) {
+			t.Fatalf("%s: the cards were listed without one that was not read: %d, %v", step, len(cards), err)
+		}
+		if world.alarmCount() != 0 {
+			t.Fatalf("%s raised %+v", step, world.alarms)
+		}
+	}
+	gaveUp, giveUp := context.WithCancel(world.ctx)
+	giveUp()
+	unread(gaveUp, "a read given up")
+	world.clock.Set(world.now().Add(timeout))
+	unread(world.ctx, "the first failure")
+	world.clock.Set(world.now().Add(2*timeout + world.settings.WatchRetryWait))
+	unread(world.ctx, "a failure long after it")
+	world.clock.Set(world.now().Add(timeout - time.Second))
+	unread(world.ctx, "a failure just short of the wait")
+	world.clock.Set(world.now().Add(time.Second))
+	for range 2 {
+		read, err := env.phone.Thread(world.ctx, sent.RepoId, sent.Message.Thread)
+		if err != nil || len(read.Messages) != 1 || read.Messages[0].Message.Body != "run the tests" ||
+			read.Messages[0].Trust.Class != AgentMessageTrustUntrusted || read.Messages[0].Trust.FromVerified {
+			t.Fatalf("the thread whose sender's card stays unread: %+v, %v", read, err)
+		}
+		cards, err := env.phone.Cards(world.ctx, true)
+		if err != nil || len(cards) == 0 || slices.ContainsFunc(cards, func(card *AgentCardView) bool { return card.Name == "orchestrator" }) {
+			t.Fatalf("the cards beside one that stays unread: %d, %v", len(cards), err)
+		}
+	}
+	if world.alarmCount() != 1 || world.alarms[0].Reason != SidecarRecordAlarmBadEntry {
+		t.Fatalf("the message nothing confirms raised %+v", world.alarms)
+	}
+	away.Store(false)
+	if read, err := env.phone.Thread(world.ctx, sent.RepoId, sent.Message.Thread); err != nil || read.Messages[0].Trust.Class != AgentMessageTrustMemberRun {
+		t.Fatalf("the thread once the card is read: %+v, %v", read, err)
+	}
+	away.Store(true)
+	if read, err := env.phone.Thread(world.ctx, sent.RepoId, sent.Message.Thread); err == nil {
+		t.Fatalf("a new failure did not start a new wait: %+v", read)
 	}
 }
 

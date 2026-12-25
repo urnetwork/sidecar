@@ -14,6 +14,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"testing"
@@ -1108,6 +1109,137 @@ func TestStoragePairConfirmIsRepeatable(t *testing.T) {
 		if _, _, standing := pair[0].counts(); standing != 0 {
 			t.Fatal("a refused filing admitted")
 		}
+	}
+}
+
+// Pairs a and b until both persons confirmed, a's log out of reach: its admission of b is signed and waits.
+func islandPairTestWaiting(t *testing.T, a *islandPairTestIsland, b *islandPairTestIsland) {
+	t.Helper()
+	ctx := context.Background()
+	a.open()
+	b.open()
+	a.engine.start(ctx, b.sidecarId, SidecarActConfirmed)
+	b.engine.start(ctx, a.sidecarId, SidecarActConfirmed)
+	a.stateLock.Lock()
+	a.fileErr = fmt.Errorf("%w: the log did not answer", ErrSidecarActPending)
+	a.stateLock.Unlock()
+	if _, err := b.engine.confirm(ctx, a.sidecarId, true, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	waiting, err := a.engine.confirm(ctx, b.sidecarId, true, SidecarActConfirmed, nil)
+	if err != nil || waiting.State != IslandPairingConfirming || !waiting.Confirmed || !waiting.PeerConfirmed || !waiting.FilingPending || waiting.Number != "" {
+		t.Fatalf("a pairing whose admission has not landed: %+v %v", waiting, err)
+	}
+}
+
+// Both persons confirmed and this island's admission has not reached its log: the pairing reads as waiting, past the
+// window's close, and paired only once the admission landed.
+func TestStoragePairWaitsForItsAdmissionToLand(t *testing.T) {
+	world := newIslandPairTestWorld(t)
+	a, b := world.island("a"), world.island("b")
+	ctx := context.Background()
+	islandPairTestWaiting(t, a, b)
+	state := &SidecarStorageState{Mode: string(StorageModeIsland)}
+	a.engine.status(state)
+	if state.Paired != 0 || !state.PairingPending {
+		t.Fatalf("the status while it waits: %d paired, pending %v", state.Paired, state.PairingPending)
+	}
+	if b.pairingOf(a).State != IslandPairingPaired {
+		t.Fatal("the peer's own island recorded its side")
+	}
+
+	// neither the window's close, the peer's cancel nor this person's second call takes back what is signed
+	world.clock.advance(6 * time.Minute)
+	if listed := a.pairingOf(b); !listed.FilingPending || listed.State != IslandPairingConfirming {
+		t.Fatalf("after the window closed: %+v", listed)
+	}
+	if err := a.engine.unpair(ctx, b.sidecarId, SidecarActConfirmed, nil); !errors.Is(err, ErrIslandPairingFiling) {
+		t.Fatalf("an unpairing of a pairing that waits: %v", err)
+	}
+	if !a.engine.listenWanted() {
+		t.Fatal("an island whose pairing waits left the list of online islands")
+	}
+
+	a.stateLock.Lock()
+	a.admissions[b.sidecarId] = islandPairingAdmission{standing: true, identityKeySha256: bridge.SigningKeyHash(b.key.PublicKey())}
+	a.stateLock.Unlock()
+	a.engine.admissionPosted(b.sidecarId, true)
+	if listed := a.pairingOf(b); listed.State != IslandPairingPaired || listed.FilingPending {
+		t.Fatalf("once it landed: %+v", listed)
+	}
+}
+
+// The admission was refused or lapsed before it landed: the pairing is taken back and says so until the person pairs
+// again or removes it.
+func TestStoragePairTakesBackAnAdmissionThatNeverLanded(t *testing.T) {
+	world := newIslandPairTestWorld(t)
+	a, b := world.island("a"), world.island("b")
+	ctx := context.Background()
+	islandPairTestWaiting(t, a, b)
+	a.engine.admissionPosted(b.sidecarId, false)
+	world.clock.advance(2 * time.Hour)
+	if listed := a.pairingOf(b); listed.State != IslandPairingEnded || !listed.NotFiled || listed.FilingPending || listed.Confirmed {
+		t.Fatalf("a pairing whose admission was dropped: %+v", listed)
+	}
+	state := &SidecarStorageState{Mode: string(StorageModeIsland)}
+	a.engine.status(state)
+	if state.Paired != 0 || state.PairingPending {
+		t.Fatalf("the status after the drop: %d paired, pending %v", state.Paired, state.PairingPending)
+	}
+	if err := a.engine.unpair(ctx, b.sidecarId, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	if pairings, err := a.engine.list(ctx); err != nil || len(pairings.Pairings) != 0 {
+		t.Fatalf("a removed pairing still lists: %+v %v", pairings, err)
+	}
+
+	// dropped in a later run of the device, which holds no entry of it
+	a.engine.admissionPosted(b.sidecarId, false)
+	if listed := a.pairingOf(b); !listed.NotFiled {
+		t.Fatalf("a drop after a restart: %+v", listed)
+	}
+	a.stateLock.Lock()
+	a.fileErr = nil
+	a.stateLock.Unlock()
+	a.open()
+	b.open()
+	if _, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := a.engine.confirm(ctx, b.sidecarId, true, SidecarActConfirmed, nil); err != nil || again.State != IslandPairingPaired || again.NotFiled {
+		t.Fatalf("paired again: %+v %v", again, err)
+	}
+}
+
+// A Sidecar's own statement drives both: kept while the log is out of reach it lists as waiting, in a later run too, and
+// the log's refusal takes the pairing back.
+func TestStoragePairFollowsItsPendingStatement(t *testing.T) {
+	sidecar, authority, deltaApi := newActTestSidecar(t)
+	identity := sidecar.currentIdentity()
+	authority.sidecars[identity.SidecarId] = &AclSidecar{Row: &bridge.SidecarRow{SidecarId: identity.SidecarId.Bytes()}, MemberId: NewId()}
+	islandPairTestIslandMode(t, sidecar)
+	peerId, ctx := NewId(), context.Background()
+	held, err := sidecar.holdIslandPairingAdmit(ctx, peerId, bridge.TestSigningKey("pair-test-peer").PublicKey(), SidecarActConfirmed, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deltaApi.answers = []string{"lost", "refused"}
+	if err := held.File(ctx); !errors.Is(err, ErrSidecarActPending) {
+		t.Fatalf("a post whose answer was lost: %v", err)
+	}
+	listed := func() *IslandPairing {
+		pairings, err := sidecar.islandPairings().list(ctx)
+		if err != nil || len(pairings.Pairings) != 1 || pairings.Pairings[0].PeerId != peerId {
+			t.Fatalf("the pairings: %+v %v", pairings, err)
+		}
+		return pairings.Pairings[0]
+	}
+	if pairing := listed(); pairing.State != IslandPairingConfirming || !pairing.FilingPending {
+		t.Fatalf("while its statement is pending: %+v", pairing)
+	}
+	sidecar.PostPendingStatements(ctx)
+	if pairing := listed(); pairing.State != IslandPairingEnded || !pairing.NotFiled {
+		t.Fatalf("once the log refused it: %+v", pairing)
 	}
 }
 

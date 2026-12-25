@@ -857,37 +857,43 @@ func (self *attachedVault) replyEnding(ctx context.Context, card *attachedCard, 
 	if waiting, err := self.agents.landWaiting(ctx, held.endingId, card.latest+1); waiting || err != nil {
 		return err
 	}
-	result := held.result(card, self.agents.settings)
+	result := self.result(card, held)
 	for {
 		_, err := self.reply(ctx, card, result, held.endingId)
 		if !errors.Is(err, ErrAgentMessageInvalid) || *result.Text == "" && result.Limit == "" {
 			return err
 		}
-		text := attachedProse(*result.Text, len(*result.Text)/2)
-		result.Text, result.Limit = &text, attachedProse(result.Limit, len(result.Limit)/2)
+		text := self.prose(*result.Text, len(*result.Text)/2)
+		result.Text, result.Limit = &text, self.prose(result.Limit, len(result.Limit)/2)
 	}
 }
 
 // The run's end as its thread says it. In a session of its own a stop that came
 // first is what ended it; the open session's turn says itself whether one did.
-func (self *attachedReservation) result(card *attachedCard, settings *SkillSettings) *AgentAttachedRun {
-	text := ""
-	if self.ending.Text != nil {
-		text = attachedProse(*self.ending.Text, settings.BodyByteCount)
+func (self *attachedVault) result(card *attachedCard, held *attachedReservation) *AgentAttachedRun {
+	text, max := "", self.agents.settings.BodyByteCount
+	if held.ending.Text != nil {
+		text = self.prose(*held.ending.Text, max)
 	}
-	result := &AgentAttachedRun{Op: "result", Text: &text, StopReason: self.ending.StopReason, Limit: attachedProse(self.ending.Limit, settings.BodyByteCount)}
-	if self.extra != nil && card.withdrawing && result.StopReason != "delivery_unknown" {
+	result := &AgentAttachedRun{Op: "result", Text: &text, StopReason: held.ending.StopReason, Limit: self.prose(held.ending.Limit, max)}
+	if held.extra != nil && card.withdrawing && result.StopReason != "delivery_unknown" {
 		result.StopReason = "stopped"
 	}
 	return result
 }
 
 // A harness's words as a thread carries them: whole characters, no NUL, and
-// no more than max bytes.
-func attachedProse(text string, max int) string {
+// no more than max bytes. What is too long to stand whole is redacted first,
+// since no later reader could tell the beginning of a value the cut left.
+func (self *attachedVault) prose(text string, max int) string {
 	text = strings.ReplaceAll(strings.ToValidUTF8(text, "\uFFFD"), "\x00", "")
 	if len(text) <= max {
 		return text
+	}
+	if self.redact != nil {
+		if text = self.redact(text); len(text) <= max {
+			return text
+		}
 	}
 	for max > 0 && !utf8.RuneStart(text[max]) {
 		max -= 1
