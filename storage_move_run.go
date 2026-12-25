@@ -299,9 +299,8 @@ type StorageMoves struct {
 	useMetered map[Id]bool
 	// what was looked at, whose id the person's yes names
 	look *StorageTeamLook
-	// our servers' last answer for the list, when they were asked, and whether they are being asked now
-	elsewhere      []*StorageServedMove
-	elsewhereFiles string
+	// our servers' last answer for the list, never written to, when they were asked, and whether they are being asked now
+	elsewhere      *StorageServedMoves
 	elsewhereAt    time.Time
 	elsewhereAsked bool
 }
@@ -481,7 +480,7 @@ func (self *StorageMoves) Look(ctx context.Context) (*StorageTeamLook, error) {
 		if look != nil {
 			if look.Blocked == "" && 0 < look.ByteCount {
 				// a price that isn't known leaves its line out
-				if served, err := self.readServed(ctx); err == nil {
+				if served, err := self.Served(ctx); err == nil {
 					look.IncludedByteCount = served.IncludedByteCount
 					look.MonthNanoUsd = StorageMonthNanoUsd(look.ByteCount-served.IncludedByteCount, served.MonthNanoUsdPerGb)
 				}
@@ -499,7 +498,7 @@ func (self *StorageMoves) Look(ctx context.Context) (*StorageTeamLook, error) {
 		}
 	}
 	// this device holds none of it: our servers say who does
-	served, err := self.readServed(ctx)
+	served, err := self.Served(ctx)
 	if err != nil {
 		if wait := storageMoveAwayWait(err); wait != StorageMoveWaitNone {
 			return &StorageTeamLook{Blocked: string(wait)}, nil
@@ -554,21 +553,19 @@ func (self *StorageMoves) Devices(ctx context.Context, own *SidecarMigration) []
 			ByteCount: report.ByteCount, MovedByteCount: report.MovedByteCount,
 		})
 	}
-	now := self.sidecar.clock.Now()
+	return self.withOthers(ctx, append(devices, self.Elsewhere().Devices(self.sidecar.clock.Now())...))
+}
+
+// The devices of a move that this device has no part in, for a page that has our servers' answer itself.
+func (self *StorageMoves) ServedDevices(ctx context.Context, served *StorageServedMoves) []*StorageMoveDevice {
+	return self.withOthers(ctx, served.Devices(self.sidecar.clock.Now()))
+}
+
+// devices with those whose part is still to come.
+func (self *StorageMoves) withOthers(ctx context.Context, devices []*StorageMoveDevice) []*StorageMoveDevice {
 	known := map[Id]bool{}
-	moves, files := self.Elsewhere()
-	for _, move := range moves {
-		state, logStep, waitsFor := move.Shown(now, files)
-		stage := StorageMoveStageFiles
-		if logStep == StorageMoveUnpaid {
-			stage = StorageMoveStagePay
-		}
-		known[move.ClientId] = true
-		devices = append(devices, &StorageMoveDevice{
-			ClientId: move.ClientId, Name: move.DeviceName, Phone: move.Phone,
-			State: storageMoveDeviceStateOf(state, stage), WaitsFor: waitsFor,
-			ByteCount: move.ByteCount, MovedByteCount: move.MovedByteCount, HeardAtMs: move.HeardAtMs,
-		})
+	for _, device := range devices {
+		known[device.ClientId] = true
 	}
 	if self.mover != nil {
 		others, err := self.mover.Others(ctx)
@@ -587,37 +584,16 @@ func (self *StorageMoves) Devices(ctx context.Context, own *SidecarMigration) []
 	return devices
 }
 
-// The network's move as a device shows it that has no part in it: the part that asks for something first, then the one
-// that goes on, nil for none and where this device has a part of its own.
+// The network's move as a device shows it that has no part in it (StorageServedMoves.Shown), nil also where this device
+// has a part of its own.
 func (self *StorageMoves) ElsewhereShown() *StorageServedMove {
-	moves, _ := self.Elsewhere()
-	if len(moves) == 0 {
+	shown := self.Elsewhere().Shown()
+	if shown == nil {
 		return nil
 	}
 	if engine := self.sidecar.StorageMigrations(); engine != nil {
-		if migrations, err := engine.List(); err == nil {
-			for _, migration := range migrations {
-				if migration.toServers() {
-					return nil
-				}
-			}
-		}
-	}
-	rank := func(move *StorageServedMove) int {
-		switch {
-		case move.Lost:
-			return 0
-		case move.State == string(SidecarMigrationDone):
-			return 3
-		case move.State == string(SidecarMigrationFailed), move.State == string(SidecarMigrationPaused):
-			return 1
-		}
-		return 2
-	}
-	shown := moves[0]
-	for _, move := range moves[1:] {
-		if rank(move) < rank(shown) {
-			shown = move
+		if migrations, err := engine.List(); err == nil && slices.ContainsFunc(migrations, (*SidecarMigration).toServers) {
+			return nil
 		}
 	}
 	return shown
@@ -727,6 +703,13 @@ func (self *StorageMoves) Holds(migrationId Id) bool {
 	}
 	migration, err := engine.Get(migrationId)
 	return err == nil && migration.toServers()
+}
+
+// Whether the yes to what was looked at gives another device full access.
+func (self *StorageMoves) LetsIn(migrationId Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.look != nil && self.look.MigrationId == migrationId && 0 < len(self.look.LetIn)
 }
 
 // Stops the move at the next point that it can go on from.
@@ -856,16 +839,16 @@ func (self *StorageMoves) GoOnWithout(ctx context.Context, migrationId Id, origi
 	return nil
 }
 
-// The moves that other devices of the network make, as our servers have them, and what they say of the network's files
-// (StorageServedFiles). It answers the last answer at once and waits for nobody: a list doesn't stand still while this
-// device has no connection. An older answer is asked for again beside it, and every page is told where that says
-// something else.
-func (self *StorageMoves) Elsewhere() (moves []*StorageServedMove, files string) {
+// The moves that other devices of the network make, as our servers have them, with what they say of the network's files;
+// no moves before the first answer. It answers the last answer at once and waits for nobody: a list doesn't stand still
+// while this device has no connection. An older answer is asked for again beside it, and every page is told where that
+// says something else.
+func (self *StorageMoves) Elsewhere() *StorageServedMoves {
 	now := self.sidecar.clock.Now()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	interval := storageMoveElsewhereQuietInterval
-	if 0 < len(self.elsewhere) {
+	if self.elsewhere != nil && 0 < len(self.elsewhere.Moves) {
 		interval = storageMoveElsewhereInterval
 	}
 	stale := self.elsewhereAt.IsZero() || interval <= now.Sub(self.elsewhereAt)
@@ -873,12 +856,15 @@ func (self *StorageMoves) Elsewhere() (moves []*StorageServedMove, files string)
 		self.elsewhereAsked, self.elsewhereAt = true, now
 		go self.askElsewhere()
 	}
-	return self.elsewhere, self.elsewhereFiles
+	if self.elsewhere == nil {
+		return &StorageServedMoves{}
+	}
+	return self.elsewhere
 }
 
 // Asks our servers for Elsewhere. Without an answer the last one stays.
 func (self *StorageMoves) askElsewhere() {
-	served, err := self.readServed(self.sidecar.ctx)
+	served, err := self.Served(self.sidecar.ctx)
 	own := map[Id]bool{}
 	if engine := self.sidecar.StorageMigrations(); err == nil && engine != nil {
 		if migrations, err := engine.List(); err == nil {
@@ -891,16 +877,20 @@ func (self *StorageMoves) askElsewhere() {
 	self.stateLock.Lock()
 	self.elsewhereAsked = false
 	if err == nil {
-		moves := []*StorageServedMove{}
+		elsewhere := *served
+		elsewhere.Moves = []*StorageServedMove{}
 		for _, move := range served.Moves {
 			if move != nil && !own[move.MigrationId] {
-				moves = append(moves, move)
+				elsewhere.Moves = append(elsewhere.Moves, move)
 			}
 		}
-		changed = self.elsewhereFiles != served.Files || !slices.EqualFunc(moves, self.elsewhere, func(a *StorageServedMove, b *StorageServedMove) bool {
-			return *a == *b
-		})
-		self.elsewhere, self.elsewhereFiles = moves, served.Files
+		last := self.elsewhere
+		if last == nil {
+			last = &StorageServedMoves{}
+		}
+		changed = last.Files != elsewhere.Files || last.NeedNanoUsd != elsewhere.NeedNanoUsd ||
+			!slices.EqualFunc(last.Moves, elsewhere.Moves, func(a *StorageServedMove, b *StorageServedMove) bool { return *a == *b })
+		self.elsewhere = &elsewhere
 	}
 	self.stateLock.Unlock()
 	if changed {
@@ -920,8 +910,8 @@ func (self *StorageMoves) engineFor(origin SidecarActOrigin) (*StorageMigrationE
 	return engine, nil
 }
 
-// Our servers' answer, within its time.
-func (self *StorageMoves) readServed(ctx context.Context) (*StorageServedMoves, error) {
+// Our servers' answer now, within its time.
+func (self *StorageMoves) Served(ctx context.Context) (*StorageServedMoves, error) {
 	ctx, cancel := context.WithTimeout(ctx, storageMoveServedTimeout)
 	defer cancel()
 	return self.served(ctx)
@@ -1092,7 +1082,7 @@ func (self *StorageMoves) step(job *storageMoveJob, engine *StorageMigrationEngi
 	case StorageMoveStagePay:
 		self.show(job, StorageMoveWaitNone, 0)
 		self.told(job.ctx, job, migration, false)
-		served, err := self.readServed(job.ctx)
+		served, err := self.Served(job.ctx)
 		if err != nil {
 			if self.unpaid(job) {
 				// the page goes on saying "until you've paid", whatever keeps the answer away
@@ -1115,7 +1105,7 @@ func (self *StorageMoves) step(job *storageMoveJob, engine *StorageMigrationEngi
 	if self.waitsForUnmetered(job.migrationId) {
 		return StorageMoveWaitUnmetered, 0, nil
 	}
-	served, err := self.readServed(job.ctx)
+	served, err := self.Served(job.ctx)
 	if err != nil {
 		if wait := storageMoveAwayWait(err); wait != StorageMoveWaitNone {
 			return wait, 0, nil
