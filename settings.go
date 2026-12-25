@@ -225,6 +225,13 @@ type SidecarSettings struct {
 	// sign-out (§5.6; identity_remove_api.go): 10 s, a third of the 30 s a daemon's call has, so the sign-out has the
 	// rest. The removal is kept and goes again after it. Non-positive is the default.
 	ReplacedRemoveTimeout time.Duration
+	// How long a start waits for api's answer to a binding that an enrollment before it left unfinished (§5.6;
+	// identity_binding_retry.go): 10 s, as ReplacedRemoveTimeout, since a lock, a logout and an enrollment all wait for it.
+	// The binding is kept and goes again after it. Non-positive is the default.
+	PendingBindingTimeout time.Duration
+	// How long such a binding waits before it goes to api again, while the device runs no client: 30 s. Non-positive is
+	// the default.
+	PendingBindingRetryInterval time.Duration
 	// How long a signed statement whose post's answer was lost, or that api could not take, waits before its post goes
 	// again (§5.6's sign row; identity_pending.go): 30 s. Non-positive is the default.
 	PendingStatementRetryInterval time.Duration
@@ -756,6 +763,9 @@ type SidecarTlsSettings struct {
 	CtWatchInterval time.Duration
 	// The most a pass is moved from CtWatchInterval either way, so devices do not ask in step: 30 minutes.
 	CtWatchJitter time.Duration
+	// The least the CT watch waits for its first pass after it starts, a pass long overdue included: 5 minutes, so the
+	// host's network is up by then and restarts in a row do not each ask the sources. Zero for none.
+	CtWatchStartMinWait time.Duration
 	// How long before a certificate's issuance its attesting identity must have been pinned, or the watch alarms:
 	// D-TLS-8's 24 hours.
 	CtIdentityPinMinAge time.Duration
@@ -848,6 +858,7 @@ func DefaultSidecarTlsSettings() *SidecarTlsSettings {
 		CertStateMaxByteCount:          1024 * 1024,
 		CtWatchInterval:                6 * time.Hour,
 		CtWatchJitter:                  30 * time.Minute,
+		CtWatchStartMinWait:            5 * time.Minute,
 		CtIdentityPinMinAge:            24 * time.Hour,
 		CtKnownMaxCount:                4096,
 		CtStateMaxByteCount:            1024 * 1024,
@@ -1613,6 +1624,8 @@ func DefaultSidecarSettings() *SidecarSettings {
 		ActFollowTimeout:              10 * time.Second,
 		PendingRemoveRetryInterval:    30 * time.Second,
 		ReplacedRemoveTimeout:         10 * time.Second,
+		PendingBindingTimeout:         10 * time.Second,
+		PendingBindingRetryInterval:   30 * time.Second,
 		PendingStatementRetryInterval: 30 * time.Second,
 		WaitingDeviceCount:            16,
 		MemberInviteJoinAge:           30 * 24 * time.Hour,

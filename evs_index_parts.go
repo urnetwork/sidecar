@@ -154,6 +154,29 @@ func indexErasuresInParts(erases []*RecordStreamErasure, listed map[Id]bool) map
 	return begun
 }
 
+// The erasures erases name that set lists still, whole or in one of their parts.
+func indexErasuresListed(erases []*RecordStreamErasure, set *protocol.IndexErasureSet) map[Id]bool {
+	listed := map[Id]bool{}
+	heads := map[indexErasurePartHead]bool{}
+	for _, erasure := range set.GetErasures() {
+		if id, err := IdFromBytes(erasure.GetErasureId()); err == nil {
+			listed[id] = true
+			heads[indexErasurePartHead(id[:indexErasurePartHeadByteCount])] = true
+		}
+	}
+	if len(listed) == 0 {
+		return listed
+	}
+	looked := map[Id]bool{}
+	for _, erase := range erases {
+		if id := erase.ErasureId; !looked[id] {
+			looked[id] = true
+			listed[id] = listed[id] || heads[indexErasurePartHeadOf(id)]
+		}
+	}
+	return listed
+}
+
 // What a CUT in parts is asked.
 type IndexCutPartsArgs struct {
 	ErasureId Id
@@ -272,7 +295,7 @@ func (self *IndexEraser) CutParts(ctx context.Context, args *IndexCutPartsArgs) 
 			next = left[:count]
 			id = indexErasurePartId(args.ErasureId, indexErasurePlace(next[count-1].Key))
 		}
-		cut, err := self.Cut(ctx, &IndexCutArgs{ErasureId: id, Documents: next, Whole: args.ErasureId, Ended: ended})
+		cut, err := self.cutPart(ctx, &IndexCutArgs{ErasureId: id, Documents: next, Whole: args.ErasureId, Ended: ended})
 		if err != nil {
 			return result, err
 		}
@@ -294,6 +317,15 @@ func indexErasurePartCount(documents []*IndexCutDocument, count int) int {
 		count += 1
 	}
 	return count
+}
+
+// Commits the CUT of a part of args.Whole, or of its own documents. Its events name the erasure.
+func (self *IndexEraser) cutPart(ctx context.Context, args *IndexCutArgs) (*IndexCutResult, error) {
+	if args.ErasureId != args.Whole {
+		self.partId, self.partOf = args.ErasureId, args.Whole
+		defer func() { self.partId, self.partOf = Id{}, Id{} }()
+	}
+	return self.Cut(ctx, args)
 }
 
 // Rewrites a part to its end. Its events and its result name the erasure, which is not done with it.

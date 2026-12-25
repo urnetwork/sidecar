@@ -180,8 +180,8 @@ func (self *harnessAgent) deliverFileNotices(ctx context.Context) error {
 				// a turn that is stopped here leaves the save for the next one
 				return ctx.Err()
 			}
-			if errors.Is(err, ErrFileHostAway) || errors.Is(err, ErrFileVersionChanged) {
-				// the store is away or the file changes under the read, which says nothing of the agent's access
+			if errors.Is(err, ErrFileHostAway) || errors.Is(err, errFileFolderUnscanned) || errors.Is(err, ErrFileVersionChanged) {
+				// the store or the folder is away or the file changes under the read, which says nothing of the agent's access
 				continue
 			}
 			if err == nil {

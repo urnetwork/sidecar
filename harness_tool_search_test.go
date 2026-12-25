@@ -260,10 +260,12 @@ type harnessScreenedTestNetwork struct {
 	matcher *SecretMatcher
 }
 
+// The product's matcher over the test's secrets.
 func (self *harnessScreenedTestNetwork) SecretMatcher() (func(text []byte) bool, error) {
 	return self.matcher.Matches, nil
 }
 
+// Finds the network's screened values, also where a result was decoded.
 func (self *harnessScreenedTestNetwork) ResultMatcher() (func(data []byte, encoded ...[]byte) bool, error) {
 	return func(data []byte, encoded ...[]byte) bool {
 		return self.matcher.Matches(data) || self.matcher.MatchesDecoded(data, encoded...)

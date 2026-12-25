@@ -7,6 +7,7 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest/scrubcorpus"
 )
 
+// Gives sidecar's own tests the corpus of a package that imports sidecar, which they cannot.
 func init() {
 	sidecar.LoadRedactCorpusForTest = func() (*sidecar.RedactCorpusForTest, error) {
 		read, err := scrubcorpus.Load()

@@ -30,6 +30,9 @@ type testNetworkHost struct {
 	stateLock sync.Mutex
 	routes    []urDefaultRoute
 	links     map[int]urNetworkLink
+	// how many of the next readings of the routes fail, and of an interface
+	failureCount     int
+	linkFailureCount int
 }
 
 func newTestNetworkHost() *testNetworkHost {
@@ -55,23 +58,39 @@ func (self *testNetworkHost) DefaultRoutes() ([]urDefaultRoute, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.reads <- struct{}{}
+	if 0 < self.failureCount {
+		self.failureCount -= 1
+		return nil, errors.New("the routes did not read")
+	}
 	return slices.Clone(self.routes), nil
 }
 
 func (self *testNetworkHost) link(index int) (urNetworkLink, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	link, ok := self.links[index]
-	if !ok {
-		return urNetworkLink{}, errors.New("no such interface")
+	if 0 < self.linkFailureCount {
+		self.linkFailureCount -= 1
+		return urNetworkLink{}, errors.New("the interface did not read")
 	}
-	return link, nil
+	return self.links[index], nil
 }
 
 func (self *testNetworkHost) set(routes []urDefaultRoute, links map[int]urNetworkLink) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.routes, self.links = slices.Clone(routes), maps.Clone(links)
+}
+
+func (self *testNetworkHost) failReads(count int) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.failureCount = count
+}
+
+func (self *testNetworkHost) failLinks(count int) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.linkFailureCount = count
 }
 
 func (self *testNetworkHost) notice(t *testing.T) {
@@ -275,6 +294,56 @@ func TestNetworkWatchReadsThroughEndlessNotices(t *testing.T) {
 	watch.awaitRead(t)
 	if count := watch.changeCount(t); count != 1 {
 		t.Fatalf("%d changes", count)
+	}
+}
+
+// A change whose last notice met a reading that failed is told all the same, with no further notice.
+func TestNetworkWatchReadsAgainAfterAFailure(t *testing.T) {
+	host := newTestNetworkHost()
+	host.set([]urDefaultRoute{testDefaultRoute(4, "192.0.2.1", 0)}, map[int]urNetworkLink{4: testNetworkLink("192.0.2.20/24")})
+	watch := newTestNetworkWatch(t, host)
+	if count := watch.changeCount(t); count != 0 {
+		t.Fatalf("%d changes at the start", count)
+	}
+	host.set([]urDefaultRoute{testDefaultRoute(5, "203.0.113.1", 0)}, map[int]urNetworkLink{5: testNetworkLink("203.0.113.9/24")})
+	host.failReads(2)
+	watch.settle(t, 1)
+	// no notice from here on: the second failure, and the reading that finds the new path
+	watch.settle(t, 0)
+	watch.settle(t, 0)
+	if count := watch.changeCount(t); count != 1 {
+		t.Fatalf("%d changes", count)
+	}
+}
+
+// An interface that did not read is no interface that carries nothing: the reading is made again with no further notice,
+// and the lines hear of the new path once, where another default route stands behind it too. One that is gone carries
+// nothing.
+func TestNetworkWatchReadsAgainAfterAnInterfaceThatDidNotRead(t *testing.T) {
+	const home, wired = 4, 5
+	homeRoute, wiredRoute := testDefaultRoute(home, "192.0.2.1", 100), testDefaultRoute(wired, "203.0.113.1", 50)
+	links := map[int]urNetworkLink{home: testNetworkLink("192.0.2.20/24"), wired: testNetworkLink("203.0.113.9/24")}
+	host := newTestNetworkHost()
+	host.set([]urDefaultRoute{homeRoute}, links)
+	watch := newTestNetworkWatch(t, host)
+	if count := watch.changeCount(t); count != 0 {
+		t.Fatalf("%d changes at the start", count)
+	}
+	host.set([]urDefaultRoute{wiredRoute, homeRoute}, links)
+	host.failLinks(1)
+	watch.settle(t, 1)
+	// no notice from here on
+	watch.settle(t, 0)
+	if count := watch.changeCount(t); count != 1 {
+		t.Fatalf("%d changes to the preferred network", count)
+	}
+	host.set([]urDefaultRoute{wiredRoute, homeRoute}, map[int]urNetworkLink{home: links[home]})
+	watch.settle(t, 1)
+	if count := watch.changeCount(t); count != 1 {
+		t.Fatalf("%d changes once its interface was gone", count)
+	}
+	if link, err := urReadNetworkLink(1 << 30); err != nil || link.carries || len(link.addresses) != 0 {
+		t.Fatalf("no interface reads as %+v, %v", link, err)
 	}
 }
 

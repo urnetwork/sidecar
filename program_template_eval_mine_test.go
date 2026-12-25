@@ -78,11 +78,13 @@ type templateEvalTestSource struct {
 	modes []templateEvalModes
 }
 
+// The files at commit.
 func (self *templateEvalTestSource) EvalTree(ctx context.Context, commit string) (map[string]string, error) {
 	files, _ := self.repository.read(self.t, commit)
 	return files, nil
 }
 
+// Counts the run, and reads each suite's result off the tree.
 func (self *templateEvalTestSource) EvalSuites(ctx context.Context, modes templateEvalModes, tree map[string]string) (map[string]bool, error) {
 	self.runs++
 	self.modes = append(self.modes, modes)

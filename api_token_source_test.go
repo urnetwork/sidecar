@@ -73,6 +73,7 @@ func (self *testTokenSource) AddLogoutCallback(callback func(byJwt string, cause
 	return func() { self.logoutCallbacks.Remove(callbackId) }
 }
 
+// Counts the ask and runs what the test set for it.
 func (self *testTokenSource) RequestRefresh() {
 	self.refreshRequests.Update(func(count int) int { return count + 1 })
 	if self.answerRefresh != nil {

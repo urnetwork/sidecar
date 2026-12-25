@@ -194,6 +194,7 @@ func (self *recoverTestAuthority) PendingProposal(proposalId []byte) *bridge.Pro
 	return proto.Clone(proposal.row).(*bridge.ProposalRow)
 }
 
+// What the authority's state says of the statement, always known.
 func (self *recoverTestAuthority) recoveryStanding(statementId []byte) (sidecarRecoveryStanding, bool) {
 	return self.state().recoveryStanding(statementId), true
 }
@@ -250,6 +251,9 @@ func (self *recoverTestApi) RoundTrip(request *http.Request) (*http.Response, er
 	self.posts = append(self.posts, wire.Signed)
 	if answer == "down" {
 		return respond(http.StatusServiceUnavailable, map[string]any{"error": "The log is unavailable.", "code": "unavailable"}), nil
+	}
+	if answer == "refused" {
+		return respond(http.StatusForbidden, map[string]any{"error": "The statement fails at the tip.", "code": "config_refused"}), nil
 	}
 	signed := &bridge.Signed{}
 	if err := proto.Unmarshal(wire.Signed, signed); err != nil {

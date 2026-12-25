@@ -4,7 +4,8 @@
 // branch only while the repo is announced). Read as any other tree, one of these would announce a private repo by name:
 //
 //	ur://    a clone's remote, whose <repo> may be the name the network's config gives it
-//	mounted  the person's own tree a repo is mounted for (ur mount add), whatever its remote
+//	mounted  the person's own tree a repo is mounted for (ur mount add), and every other work tree of its git repository
+//	         (git worktree add), whatever its remote
 //	served   a clone of a mount's local http or ssh address, whose path is the repo's id
 
 package sidecar
@@ -13,6 +14,7 @@ import (
 	"encoding/hex"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -39,11 +41,11 @@ func (self *Daemon) sessionEvsRepo(networkId Id, tree *SidecarProjectTree) (repo
 	// nil before this device holds the network's config: an id needs no name
 	names, _ := hosted.StandingRepoNames()
 	client := hosted.EvsClient()
-	if id, ok := evsMountedFor(client, tree.TopLevel); ok {
+	if id, ok := evsMountedFor(client, tree, self.projectSettings()); ok {
 		return &id, names[id], true
 	}
 	for _, other := range self.Sidecars() {
-		if _, ok := evsMountedFor(other.Sidecar.EvsClient(), tree.TopLevel); ok {
+		if _, ok := evsMountedFor(other.Sidecar.EvsClient(), tree, self.projectSettings()); ok {
 			return nil, "", true
 		}
 	}
@@ -96,26 +98,47 @@ func evsServedRepo(remote string) (Id, bool) {
 	return Id(value), true
 }
 
-// The repo client mounts for the work tree at topLevel, whichever path to it either names; none for a nil client.
-func evsMountedFor(client *EvsClient, topLevel string) (Id, bool) {
-	if client == nil || topLevel == "" {
+// The repo client mounts for tree, whichever path to it either names: the mount of that very tree, else the one of another
+// work tree of its git repository, whose branches it shares. None for a nil client.
+func evsMountedFor(client *EvsClient, tree *SidecarProjectTree, settings *SidecarProjectSettings) (Id, bool) {
+	if client == nil || tree.TopLevel == "" {
 		return Id{}, false
 	}
 	mounts := client.mounts()
 	if mounts == nil {
 		return Id{}, false
 	}
-	top, err := os.Stat(topLevel)
-	if err != nil {
-		return Id{}, false
+	list := mounts.List()
+	for _, mount := range list {
+		if evsSameDirectory(tree.TopLevel, mount.Dir) {
+			return mount.RepoId, true
+		}
 	}
-	for _, mount := range mounts.List() {
-		if mount.Dir == "" {
+	for _, mount := range list {
+		if tree.Repository == "" || mount.Dir == "" {
 			continue
 		}
-		if dir, err := os.Stat(mount.Dir); err == nil && os.SameFile(top, dir) {
+		gitPath := filepath.Join(mount.Dir, ".git")
+		info, err := os.Lstat(gitPath)
+		if err != nil {
+			continue
+		}
+		if configPath := sidecarGitConfigPath(gitPath, info, settings); configPath != "" && evsSameDirectory(tree.Repository, filepath.Dir(configPath)) {
 			return mount.RepoId, true
 		}
 	}
 	return Id{}, false
+}
+
+// Whether two paths lead to one directory; none for an empty path or one that does not read.
+func evsSameDirectory(a string, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	first, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	second, err := os.Stat(b)
+	return err == nil && os.SameFile(first, second)
 }

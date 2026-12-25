@@ -19,8 +19,10 @@ type testRestingGateEffect struct {
 	holds int
 }
 
+// What it read as it was made.
 func (self *testRestingGateEffect) RestsOn() []byte { return self.reads }
 
+// Keeps what the yes was given for, and counts it.
 func (self *testRestingGateEffect) HeldTo(rests []byte) {
 	self.held = rests
 	self.holds += 1
