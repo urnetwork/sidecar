@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -248,6 +249,17 @@ func TestDaemonUnitInstalled(t *testing.T) {
 			if installed, err := daemonUnitInstalled(t.Context(), cli); err == nil || installed {
 				t.Fatalf("%s: a question that could not be asked: %t, %v", env.goos, installed, err)
 			}
+			// no task, no folder of ur's tasks, and a task this user may not read, which is there
+			for code, absent := range map[uint32]bool{0x80070002: true, 0x80070003: true, 0x80070005: false, 1: false} {
+				cli.unitRunner = func(*urCli) unitRunner {
+					return func(context.Context, string, ...string) error {
+						return fmt.Errorf("schtasks: %w", testUnitExit(code))
+					}
+				}
+				if installed, err := daemonUnitInstalled(t.Context(), cli); installed || (err == nil) != absent {
+					t.Fatalf("%s: schtasks exits with %#x: %t, %v", env.goos, code, installed, err)
+				}
+			}
 			continue
 		}
 		if installed, err := daemonUnitInstalled(t.Context(), cli); err != nil || installed {
@@ -259,5 +271,22 @@ func TestDaemonUnitInstalled(t *testing.T) {
 		if installed, err := daemonUnitInstalled(t.Context(), cli); err != nil || !installed {
 			t.Fatalf("%s after: %t, %v", env.goos, installed, err)
 		}
+		if env.goos != "linux" {
+			continue
+		}
+		// a daemon that a program with a configuration folder of its own started still finds the unit
+		moved := *env
+		moved.xdgConfigHome = t.TempDir()
+		cli.unitEnv = func() (*unitEnv, error) { return &moved, nil }
+		if installed, err := daemonUnitInstalled(t.Context(), cli); err != nil || !installed {
+			t.Fatalf("%s with XDG_CONFIG_HOME moved: %t, %v", env.goos, installed, err)
+		}
 	}
 }
+
+// A command that ended with an exit code, as *exec.ExitError answers one.
+type testUnitExit uint32
+
+func (self testUnitExit) Error() string { return fmt.Sprintf("exit status %#x", uint32(self)) }
+
+func (self testUnitExit) ExitCode() int { return int(self) }
