@@ -337,6 +337,7 @@ type testEndorsingGate struct {
 	decision []byte
 }
 
+// Runs the action's effect at once, the test's decision spent on it.
 func (self *testEndorsingGate) Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
 	if self.decision != nil {
 		ctx = withApprovalSpend(ctx, &ApprovalSpend{ApprovalId: NewId(), Decisions: [][]byte{self.decision}, Action: action.Canonical})

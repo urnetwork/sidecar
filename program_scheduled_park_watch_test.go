@@ -23,6 +23,7 @@ type testScheduledPark struct {
 	view     *HarnessParkedCall
 }
 
+// A scheduled run parked on an outward tool's approval, and the watch over it.
 func newTestScheduledPark(t *testing.T) *testScheduledPark {
 	t.Helper()
 	approval := newHarnessApprovalWorld(t, nil)

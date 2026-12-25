@@ -263,6 +263,7 @@ func (self *ProgramTemplateRunDelivery) thread() *Thread {
 }
 
 // The version thread's newest one becomes, nil for no change. thread is what the newest result says of the same thing.
+// Each run's result writes a thread once at most, whichever of the person's devices does it.
 func (self *ThreadVersion) template(thread *Thread) *Thread {
 	held := self.Thread
 	run := *thread.Source.RunId
@@ -286,6 +287,11 @@ func (self *ThreadVersion) template(thread *Thread) *Thread {
 		}
 		// a finding that went and came back
 		return thread
+	case held.Source.RunId != nil && *held.Source.RunId == run && (held.askedFinding() != nil || thread.askedFinding() == nil):
+		// a device wrote it from this same run, whose result never changes. One of another build words it or hides a value
+		// in it otherwise, and each would answer the other's version with its own at every look. A finding whose place an
+		// older build hid is still put right, once
+		return nil
 	case threadWordsUnkeyed(held.Title) == threadWordsUnkeyed(thread.Title) && held.What == thread.What &&
 		threadWordsUnkeyed(held.Next) == threadWordsUnkeyed(thread.Next) && held.WaitsOn == thread.WaitsOn && held.State == thread.State &&
 		threadWordsUnkeyed(held.Where.Message) == threadWordsUnkeyed(thread.Where.Message) && held.Where.PullRequest == thread.Where.PullRequest && held.Where.Branch == thread.Where.Branch &&

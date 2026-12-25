@@ -619,6 +619,7 @@ type threadFinishHeldError struct {
 }
 
 // The refusal alone; target is for the caller, who holds it against the merge before.
+// See the type.
 func (self *threadFinishHeldError) Error() string {
 	return "branch already reachable"
 }
@@ -636,6 +637,7 @@ type threadFinishLane struct {
 }
 
 // Tells the merges in the order they were made. The lane's steps have run, to the last or to the one that failed.
+// Tells of each merge, in the order they were made.
 func (self *threadFinishLane) settle(ctx context.Context) {
 	for _, settle := range self.settles {
 		settle(ctx)

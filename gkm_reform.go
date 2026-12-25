@@ -183,9 +183,9 @@ func GkmFormSignerAllowed(view GkmAuthView, repoId Id, signerId Id) error {
 		return nil
 	}
 	// the network's admin inbox is its Owners' and Admins' alone, whose devices the next rule names: an admin row that
-	// outlived its member's role forms nothing (§15.8), and neither does one that a device filed for itself in the Team
-	// record (§8.8), whose right the last rule judges
-	if repo.GetInbox() != protocol.RepoInbox_REPO_INBOX_ADMIN && !aclTeamRecordOwnRow(repo, signerId) {
+	// outlived its member's role forms nothing (§15.8), and neither does one that a device filed for itself in the Team's
+	// record or directory (§8.8), whose right the last rule judges
+	if repo.GetInbox() != protocol.RepoInbox_REPO_INBOX_ADMIN && !aclTeamOwnRow(repo, signerId) {
 		for _, admin := range repo.GetAdmins() {
 			if AclRepoAdminStands(admin) && bytes.Equal(admin.GetSidecarId(), signerId.Bytes()) {
 				return nil

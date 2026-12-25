@@ -43,6 +43,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -386,16 +387,24 @@ func (self *BridgeShareSignerRenewer) Renew(ctx context.Context, shareId Id) (bo
 }
 
 // One pass over every share this device holds the ShareKey of. Answers the shares renewed, and the passes that failed
-// joined.
+// joined. A renewal that panics is one that did not land, as is a listing: the other shares are renewed all the same, and
+// Run tries again, or every share this device renews would end with its signer's cert.
 func (self *BridgeShareSignerRenewer) RenewAll(ctx context.Context) ([]Id, error) {
-	shareIds, err := self.args.Keyring.Shares(ctx)
-	if err != nil {
+	shareIds := []Id{}
+	if err := self.contain(func() (err error) {
+		shareIds, err = self.args.Keyring.Shares(ctx)
+		return err
+	}); err != nil {
 		return nil, err
 	}
 	renewed := []Id{}
 	var failed error
 	for _, shareId := range shareIds {
-		landed, err := self.Renew(ctx, shareId)
+		landed := false
+		err := self.contain(func() (err error) {
+			landed, err = self.Renew(ctx, shareId)
+			return err
+		})
 		if err != nil {
 			failed = errors.Join(failed, err)
 			continue
@@ -405,6 +414,17 @@ func (self *BridgeShareSignerRenewer) RenewAll(ctx context.Context) ([]Id, error
 		}
 	}
 	return renewed, failed
+}
+
+// Runs part of a pass, a panic in it answered as a renewal that did not land.
+func (self *BridgeShareSignerRenewer) contain(run func() error) (err error) {
+	defer func() {
+		if panicked := recover(); panicked != nil {
+			self.log.Errorf("bridge share signers: a renewal panicked: %v\n%s", panicked, debug.Stack())
+			err = fmt.Errorf("%w: it panicked", ErrBridgeShareSignerRenew)
+		}
+	}()
+	return run()
 }
 
 // Runs passes each RenewInterval, and at once at each signal of wake, a new generation's, until ctx ends. A failed

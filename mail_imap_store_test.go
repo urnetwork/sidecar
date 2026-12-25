@@ -104,6 +104,7 @@ type testMailImapErasureStore struct {
 	erasureReadCount int
 }
 
+// Counts the read; nothing was erased.
 func (self *testMailImapErasureStore) Erasures(ctx context.Context, afterVersion uint64) ([]*EvsErasure, error) {
 	self.erasureReadCount += 1
 	return nil, nil

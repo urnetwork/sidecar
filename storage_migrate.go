@@ -197,6 +197,8 @@ type SidecarMigrationRepo struct {
 	Step  SidecarMigrationStep `json:"step"`
 	// A whole move's repo that its log names and of which its source holds nothing (emptyAtSource).
 	Unplaced bool `json:"unplaced,omitempty"`
+	// The destination of a whole move keeps a place for the repo, which this move opened there and has to fill or give back.
+	Reserved bool `json:"reserved,omitempty"`
 	// A merge's signed ref boundaries are durable at the destination, so a resume can repeat activation.
 	BoundaryFiled bool `json:"boundary_filed,omitempty"`
 	// The person's answer that this device joins the repo's admins in the source's log, recorded before it is filed and
@@ -1736,6 +1738,13 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 	if self.whole != nil {
 		// the destination holds no log of the network's, and so no repo to meet
 		if err := self.handOverLog(ctx); err != nil {
+			return err
+		}
+		// a repo left behind since tells other devices so now, whatever the rest of the move still waits for
+		if err := self.giveBackLeft(ctx); err != nil {
+			return err
+		}
+		if err := self.reserveRepos(ctx); err != nil {
 			return err
 		}
 	}
