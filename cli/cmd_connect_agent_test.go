@@ -75,7 +75,7 @@ func newTestConnectMachine(t *testing.T, starters ...string) *testConnectMachine
 		t.Fatal(err)
 	}
 	settings := sidecar.DefaultSidecarSettings()
-	settings.Ingest.Processes = &testProcessesBelow{system: sidecar.SystemProcessTable(), starters: starters}
+	settings.Ingest.Processes = &testProcessesBelow{system: sidecartest.ProcessesFrom(os.Getpid()), starters: starters}
 	machine := &testConnectMachine{api: api, networkId: net.DefaultNetworkId(), instance: vm.Instance().Instance(), socketPath: filepath.Join(root, "s"), stateDirectory: directory}
 	machine.daemon, err = sidecar.NewDaemon(context.Background(), &sidecar.DaemonSettings{
 		Instance: "test", StateDirectory: directory, SocketPath: machine.socketPath, Local: settings.LocalSettings, Ingest: settings.Ingest,
@@ -175,20 +175,22 @@ func TestAnAgentSignsInNothingElse(t *testing.T) {
 				}
 			}},
 	} {
-		machine := newTestConnectMachine(t, "bash", "claude")
-		if c.prepare != nil {
-			c.prepare(machine)
-		}
-		before := len(machine.daemon.Sidecars())
-		if code, stdout, stderr := machine.connect(t, c.ephemeralKey, c.args...); code == urExitOk || !strings.Contains(stderr, c.want.Error()) {
-			t.Errorf("%s: exit %d, %q, %q", c.when, code, stdout, stderr)
-		}
-		if hosted := machine.daemon.Sidecars(); len(hosted) != before {
-			t.Errorf("%s: the daemon hosts %d networks", c.when, len(hosted))
-		}
-		if network, ok := sidecar.DaemonEphemeralNetworkOf(machine.stateDirectory); ok {
-			t.Errorf("%s: a network is noted: %+v", c.when, network)
-		}
+		t.Run(c.when, func(t *testing.T) {
+			machine := newTestConnectMachine(t, "bash", "claude")
+			if c.prepare != nil {
+				c.prepare(machine)
+			}
+			before := len(machine.daemon.Sidecars())
+			if code, stdout, stderr := machine.connect(t, c.ephemeralKey, c.args...); code == urExitOk || !strings.Contains(stderr, c.want.Error()) {
+				t.Errorf("exit %d, %q, %q", code, stdout, stderr)
+			}
+			if hosted := machine.daemon.Sidecars(); len(hosted) != before {
+				t.Errorf("the daemon hosts %d networks", len(hosted))
+			}
+			if network, ok := sidecar.DaemonEphemeralNetworkOf(machine.stateDirectory); ok {
+				t.Errorf("a network is noted: %+v", network)
+			}
+		})
 	}
 }
 
@@ -223,30 +225,32 @@ func TestAnAgentsShellSignsNothingOutAndSetsNoPass(t *testing.T) {
 		{starters: []string{"bash", "claude"}, confirmed: true, want: sidecar.ErrDaemonMethodPersonOnly.Error()},
 		{starters: []string{"bash"}, want: "confirmation"},
 	} {
-		machine := newTestConnectMachine(t, c.starters...)
-		if err := machine.daemon.AddSidecar(machine.networkId, &sidecar.Sidecar{}); err != nil {
-			t.Fatal(err)
-		}
-		client, err := sidecar.DialDaemon(t.Context(), machine.socketPath, &sidecar.DaemonHello{Mode: sidecar.DaemonModeControl, Version: sidecar.Version})
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer client.Close()
-		for method, params := range map[string]any{
-			urMethodLogout:         nil,
-			urMethodKeychainPass:   &urPassChangeParams{NewPass: []byte("an agent's pass")},
-			urMethodKeychainRotate: &urPassParams{Pass: []byte("an agent's pass")},
-		} {
-			if err := client.Call(t.Context(), method, params, c.confirmed, nil); err == nil || !strings.Contains(err.Error(), c.want) {
-				t.Errorf("%s below %q: %v", method, c.starters, err)
+		t.Run(strings.Join(c.starters, " below "), func(t *testing.T) {
+			machine := newTestConnectMachine(t, c.starters...)
+			if err := machine.daemon.AddSidecar(machine.networkId, &sidecar.Sidecar{}); err != nil {
+				t.Fatal(err)
 			}
-		}
-		if hosted := machine.daemon.Sidecars(); len(hosted) != 1 {
-			t.Errorf("below %q the daemon hosts %d networks", c.starters, len(hosted))
-		}
-		if err := machine.instance.ChangePass(nil, []byte("the person's pass")); err != nil {
-			t.Errorf("below %q a pass was set: %v", c.starters, err)
-		}
+			client, err := sidecar.DialDaemon(t.Context(), machine.socketPath, &sidecar.DaemonHello{Mode: sidecar.DaemonModeControl, Version: sidecar.Version})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.Close()
+			for method, params := range map[string]any{
+				urMethodLogout:         nil,
+				urMethodKeychainPass:   &urPassChangeParams{NewPass: []byte("an agent's pass")},
+				urMethodKeychainRotate: &urPassParams{Pass: []byte("an agent's pass")},
+			} {
+				if err := client.Call(t.Context(), method, params, c.confirmed, nil); err == nil || !strings.Contains(err.Error(), c.want) {
+					t.Errorf("%s: %v", method, err)
+				}
+			}
+			if hosted := machine.daemon.Sidecars(); len(hosted) != 1 {
+				t.Errorf("the daemon hosts %d networks", len(hosted))
+			}
+			if err := machine.instance.ChangePass(nil, []byte("the person's pass")); err != nil {
+				t.Errorf("a pass was set: %v", err)
+			}
+		})
 	}
 }
 
