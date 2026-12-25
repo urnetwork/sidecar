@@ -124,6 +124,77 @@ func TestMailForwardConfirmsItsAddressByCode(t *testing.T) {
 	}
 }
 
+// The code of a send held for approval is kept, so SetForward asked again asks for the same message, and after the
+// person's approval that message goes and its code confirms the address. Until it is sent a code already pending stays,
+// and a denied one is dropped, so the next SetForward asks for another message.
+func TestMailForwardSendsTheCodeAPersonApproved(t *testing.T) {
+	world, _, _, label := newTestMailBurnerReplyWorld(t)
+	ctx := t.Context()
+	set := func() (*MailForwardPending, error) {
+		return world.client.SetForward(ctx, &MailSetForwardArgs{Address: testMailForwardAddress, Burners: []string{label}})
+	}
+	sent, err := set()
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := testMailForwardCode(t, world, sent)
+
+	testMailSubmitHold(world.gate, true)
+	var asked []byte
+	for range 2 {
+		var pending *ApprovalPendingError
+		if _, err := set(); !errors.As(err, &pending) {
+			t.Fatalf("a held code: %v", err)
+		}
+		canonical := world.gate.lastAction().Canonical
+		if asked != nil && !bytes.Equal(asked, canonical) {
+			t.Fatal("asked again, the person was asked for another message")
+		}
+		asked = canonical
+	}
+	if pending, err := world.client.forwardPending(); err != nil || pending == nil || pending.Address != testMailForwardAddress {
+		t.Fatalf("the code sent before is not pending: %+v, %v", pending, err)
+	}
+	testMailSubmitHold(world.gate, false)
+	approved, err := set()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(world.gate.lastAction().Canonical, asked) {
+		t.Fatal("the approved message is not the one sent")
+	}
+	code := testMailForwardCode(t, world, approved)
+	if code != first {
+		if _, err := world.client.ConfirmForward(ctx, first); !errors.Is(err, ErrMailForwardCodeWrong) {
+			t.Fatalf("the code replaced: %v", err)
+		}
+	}
+	if _, err := world.client.ConfirmForward(ctx, code); err != nil {
+		t.Fatalf("the code approved: %v", err)
+	}
+
+	refuse := func(refusal error) {
+		world.gate.stateLock.Lock()
+		defer world.gate.stateLock.Unlock()
+		world.gate.refusal = refusal
+	}
+	for _, test := range []struct {
+		refusal error
+		kept    bool
+	}{
+		{refusal: errors.New("the api is away"), kept: true},
+		{refusal: ErrApprovalDenied},
+	} {
+		refuse(test.refusal)
+		if _, err := set(); !errors.Is(err, test.refusal) {
+			t.Fatalf("a send the gate answers %q: %v", test.refusal, err)
+		}
+		if found, err := world.client.readForwardFile(mailForwardUnsentFileName, &mailForwardUnsent{}); err != nil || found != test.kept {
+			t.Fatalf("after %q the code is kept %t: %v", test.refusal, found, err)
+		}
+	}
+}
+
 // Past CodeAttemptMaxCount wrong tries the code is spent, the right one refused with it.
 func TestMailForwardCodeIsSpentAfterItsTries(t *testing.T) {
 	world, _, _, label := newTestMailBurnerReplyWorld(t)

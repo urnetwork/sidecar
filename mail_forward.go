@@ -9,6 +9,9 @@
 //	         outside address (I-8); ConfirmForward takes the code within CodeLifetime and CodeAttemptMaxCount tries and
 //	         writes the mailbox's signed forward entry, MailForward{address, burners, verified_time_ms}. An address
 //	         under <root> is refused, so forwards never go back into URnetwork's own zones
+//	waits    a code whose send waits on a person's approval, or failed, is kept in the sealed store until it is sent:
+//	         the approval is of that very message, so SetForward asked again after it sends the code approved. The
+//	         gate's refusal drops it, and the next SetForward asks with another
 //	stream   the original is read into a blob and the forward is written into one, one budget a forward, the
 //	         rebuilt header alone held in memory and the body read on at offsets through BURNER's rules, and the
 //	         outbox queues from that blob, so no copy of the message is held whole (R-EVS-14, owner decision 815)
@@ -58,8 +61,11 @@ import (
 // The header a forward carries, and whose presence stops a message from being forwarded again.
 const MailForwardedHeader = "X-UR-Forwarded"
 
-// The sealed store's file holding a forwarding address's pending code.
-const mailForwardPendingFileName = "forward-pending.json"
+// The sealed store's files holding a forwarding address's pending code, and one drawn and not sent yet.
+const (
+	mailForwardPendingFileName = "forward-pending.json"
+	mailForwardUnsentFileName  = "forward-unsent.json"
+)
 
 // The labels a forward's and a relay's effect keys are derived under.
 const (
@@ -105,6 +111,13 @@ type mailForwardPending struct {
 	Salt       string `json:"salt"`
 	SentMillis int64  `json:"sent_ms"`
 	Attempts   int    `json:"attempts"`
+}
+
+// A code drawn and not sent yet, as this device keeps it: the digits, since the send still to come carries them.
+type mailForwardUnsent struct {
+	Address string   `json:"address"`
+	Burners []string `json:"burners"`
+	Code    string   `json:"code"`
 }
 
 // What SetForward answers: the address and burners pending, and when the code stops being good.
@@ -181,8 +194,9 @@ func mailForwardCodeSha256(salt []byte, code string) []byte {
 }
 
 // Sets the mailbox's forwarding address, pending its code (see the file header's confirm row): the code is drawn and
-// sent, and ConfirmForward takes it. *ApprovalPendingError while the code's send waits for a person's decision, with
-// nothing kept; a SetForward again replaces a code still pending.
+// sent, and ConfirmForward takes it. *ApprovalPendingError while the code's send waits for a person's decision, the
+// code kept for the SetForward of the same address and burners that follows it, which sends it. A code sent replaces one
+// still pending, and one no outbox took, as Send's outcomes say, replaces none.
 func (self *MailClient) SetForward(ctx context.Context, args *MailSetForwardArgs) (*MailForwardPending, error) {
 	if args == nil {
 		return nil, ErrMailForwardAddressRefused
@@ -203,7 +217,7 @@ func (self *MailClient) SetForward(ctx context.Context, args *MailSetForwardArgs
 		return nil, err
 	}
 	settings := self.forwardSettings()
-	code, err := newMailForwardCode(settings.CodeDigitCount)
+	code, err := self.forwardCode(address, labels)
 	if err != nil {
 		return nil, err
 	}
@@ -217,10 +231,18 @@ func (self *MailClient) SetForward(ctx context.Context, args *MailSetForwardArgs
 		Action:  args.Action,
 	})
 	if err != nil {
+		if mailSendGateRefused(err) {
+			// the refusal is of this very message: asked with it again, the gate would answer from its record
+			err = errors.Join(err, self.store.Remove(mailForwardUnsentFileName))
+		}
 		return nil, err
 	}
 	salt := NewEvsRandomToken()
 	now := self.clock.Now()
+	answer := &MailForwardPending{Address: address, Burners: labels, ExpiresAt: now.Add(settings.CodeLifetime), Send: send}
+	if !send.replayed && !slices.ContainsFunc(send.Recipients, func(recipient *MailSendRecipient) bool { return recipient.Outcome == MailSendQueued }) {
+		return answer, nil
+	}
 	pending := &mailForwardPending{
 		Address:    address,
 		Burners:    labels,
@@ -231,7 +253,28 @@ func (self *MailClient) SetForward(ctx context.Context, args *MailSetForwardArgs
 	if err := self.putForwardPending(pending); err != nil {
 		return nil, err
 	}
-	return &MailForwardPending{Address: address, Burners: labels, ExpiresAt: now.Add(settings.CodeLifetime), Send: send}, nil
+	if err := self.store.Remove(mailForwardUnsentFileName); err != nil {
+		return nil, err
+	}
+	return answer, nil
+}
+
+// The code to send to address for labels: the one kept unsent for just these, else one drawn and kept before its send.
+func (self *MailClient) forwardCode(address string, labels []string) (string, error) {
+	digitCount := self.forwardSettings().CodeDigitCount
+	unsent := &mailForwardUnsent{}
+	found, err := self.readForwardFile(mailForwardUnsentFileName, unsent)
+	if err != nil {
+		return "", err
+	}
+	if found && unsent.Address == address && slices.Equal(unsent.Burners, labels) && len(unsent.Code) == digitCount {
+		return unsent.Code, nil
+	}
+	code, err := newMailForwardCode(digitCount)
+	if err != nil {
+		return "", err
+	}
+	return code, self.putForwardFile(mailForwardUnsentFileName, &mailForwardUnsent{Address: address, Burners: labels, Code: code})
 }
 
 // Keeps pending in the sealed store, replacing any before; nil removes it.
@@ -239,11 +282,16 @@ func (self *MailClient) putForwardPending(pending *mailForwardPending) error {
 	if pending == nil {
 		return self.store.Remove(mailForwardPendingFileName)
 	}
-	data, err := json.Marshal(pending)
+	return self.putForwardFile(mailForwardPendingFileName, pending)
+}
+
+// Writes the sealed store's file name whole, value's JSON.
+func (self *MailClient) putForwardFile(name string, value any) error {
+	data, err := json.Marshal(value)
 	if err != nil {
 		return err
 	}
-	writer, err := self.store.Create(mailForwardPendingFileName)
+	writer, err := self.store.Create(name)
 	if err != nil {
 		return err
 	}
@@ -256,23 +304,29 @@ func (self *MailClient) putForwardPending(pending *mailForwardPending) error {
 
 // The pending code, nil for none.
 func (self *MailClient) forwardPending() (*mailForwardPending, error) {
-	reader, err := self.store.Open(mailForwardPendingFileName)
+	pending := &mailForwardPending{}
+	found, err := self.readForwardFile(mailForwardPendingFileName, pending)
+	if err != nil || !found {
+		return nil, err
+	}
+	return pending, nil
+}
+
+// Reads the sealed store's file name into value, false for none and for one that does not decode.
+func (self *MailClient) readForwardFile(name string, value any) (bool, error) {
+	reader, err := self.store.Open(name)
 	if errors.Is(err, ErrSidecarStoreAbsent) {
-		return nil, nil
+		return false, nil
 	}
 	if err != nil {
-		return nil, err
+		return false, err
 	}
 	defer reader.Close()
 	data, err := io.ReadAll(reader)
 	if err != nil {
-		return nil, err
+		return false, err
 	}
-	pending := &mailForwardPending{}
-	if err := json.Unmarshal(data, pending); err != nil {
-		return nil, nil
-	}
-	return pending, nil
+	return json.Unmarshal(data, value) == nil, nil
 }
 
 // The mailbox's forwarding as its signed entry holds it, nil for none.

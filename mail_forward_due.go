@@ -19,9 +19,7 @@ package sidecar
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
 	"strings"
 	"time"
 
@@ -94,35 +92,15 @@ func (self *MailClient) noteForwardDue(message *MailMessage) {
 
 // Writes due's file whole, replacing one before.
 func (self *MailClient) putForwardDue(due *mailForwardDue) error {
-	data, err := json.Marshal(due)
-	if err != nil {
-		return err
-	}
-	writer, err := self.store.Create(due.name())
-	if err != nil {
-		return err
-	}
-	defer writer.Close()
-	if _, err := writer.Write(data); err != nil {
-		return err
-	}
-	return writer.Commit()
+	return self.putForwardFile(due.name(), due)
 }
 
-// The message name's file keeps due, nil for one that does not decode, which no try can use.
+// The message name's file keeps due, nil for one settled since the list or that does not decode, which no try can use.
 func (self *MailClient) readForwardDue(name string) (*mailForwardDue, error) {
-	reader, err := self.store.Open(name)
-	if err != nil {
-		return nil, err
-	}
-	defer reader.Close()
-	data, err := io.ReadAll(reader)
-	if err != nil {
-		return nil, err
-	}
 	due := &mailForwardDue{}
-	if json.Unmarshal(data, due) != nil || due.Id == (Id{}) || due.name() != name || due.Address == "" || due.Time.IsZero() {
-		return nil, nil
+	found, err := self.readForwardFile(name, due)
+	if err != nil || !found || due.Id == (Id{}) || due.name() != name || due.Address == "" || due.Time.IsZero() {
+		return nil, err
 	}
 	return due, nil
 }
@@ -169,10 +147,6 @@ func (self *MailClient) passForwardDue(ctx context.Context) (int, error) {
 			continue
 		}
 		due, err := self.readForwardDue(file.Name)
-		if errors.Is(err, ErrSidecarStoreAbsent) {
-			// settled since the list, by the ingest that wrote it
-			continue
-		}
 		if err != nil {
 			return settled, err
 		}
