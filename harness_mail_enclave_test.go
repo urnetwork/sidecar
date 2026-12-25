@@ -235,13 +235,13 @@ func TestFileFindUsesMailOnlyWithTheRight(t *testing.T) {
 		got  FileFindMail
 		want FileFindMail
 	}{
-		"every tool":           {of(HarnessProfileEnclave), FileFindMailRun},
-		"with the mail's list": {of(HarnessProfileEnclave, "find", HarnessToolMailList), FileFindMailRun},
-		"without a mail tool":  {of(HarnessProfileEnclave, "find"), FileFindMailNone},
-		"the wrong profile":    {of(HarnessProfileLocal), FileFindMailNone},
-		"no profile":           {of(HarnessProfile("")), FileFindMailNone},
-		"no call":              {harnessFindMail(t.Context(), nil, hosted), FileFindMailNone},
-		"no device to answer":  {harnessFindMail(t.Context(), NewHarnessCall(&HarnessCallArgs{Run: run, Profile: HarnessProfileLocal}), nil), FileFindMailNone},
+		"every tool":           {got: of(HarnessProfileEnclave), want: FileFindMailRun},
+		"with the mail's list": {got: of(HarnessProfileEnclave, "find", HarnessToolMailList), want: FileFindMailRun},
+		"without a mail tool":  {got: of(HarnessProfileEnclave, "find"), want: FileFindMailNone},
+		"the wrong profile":    {got: of(HarnessProfileLocal), want: FileFindMailNone},
+		"no profile":           {got: of(HarnessProfile("")), want: FileFindMailNone},
+		"no call":              {got: harnessFindMail(t.Context(), nil, hosted), want: FileFindMailNone},
+		"no device to answer":  {got: harnessFindMail(t.Context(), NewHarnessCall(&HarnessCallArgs{Run: run, Profile: HarnessProfileLocal}), nil), want: FileFindMailNone},
 	} {
 		if one.got != one.want {
 			t.Errorf("%s: %d", name, one.got)

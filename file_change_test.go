@@ -125,13 +125,13 @@ func TestFileChangeNamesOnlyWhatIsKnown(t *testing.T) {
 		got  fileChange
 		want fileChange
 	}{
-		"here":                {inRepo(here, 9), fileChange{by: FileChangedByYou}},
-		"on another device":   {inRepo(laptop.sidecarId, 9), fileChange{by: FileChangedByYou, device: "Laptop"}},
-		"on one with no name": {inRepo(unnamed.sidecarId, 9), fileChange{by: FileChangedByYou}},
-		"by a member":         {inRepo(net.owner.sidecarId, 9), fileChange{by: FileChangedByPerson, writer: "sam@acme.example", device: "Office"}},
-		"by an enclave":       {inRepo(enclave.sidecarId, 9), fileChange{}},
-		"by nobody known":     {inRepo(NewId(), 9), fileChange{}},
-		"without a signer":    {inRepo(Id{}, 9), fileChange{}},
+		"here":                {got: inRepo(here, 9), want: fileChange{by: FileChangedByYou}},
+		"on another device":   {got: inRepo(laptop.sidecarId, 9), want: fileChange{by: FileChangedByYou, device: "Laptop"}},
+		"on one with no name": {got: inRepo(unnamed.sidecarId, 9), want: fileChange{by: FileChangedByYou}},
+		"by a member":         {got: inRepo(net.owner.sidecarId, 9), want: fileChange{by: FileChangedByPerson, writer: "sam@acme.example", device: "Office"}},
+		"by an enclave":       {got: inRepo(enclave.sidecarId, 9), want: fileChange{}},
+		"by nobody known":     {got: inRepo(NewId(), 9), want: fileChange{}},
+		"without a signer":    {got: inRepo(Id{}, 9), want: fileChange{}},
 	} {
 		if one.got != one.want {
 			t.Errorf("%s: %+v", name, one.got)
@@ -188,12 +188,12 @@ func TestFileChangeOfAnotherHost(t *testing.T) {
 		by, writer, device string
 		want               fileChange
 	}{
-		{"you", "Sam", "Phone", fileChange{by: FileChangedByYou, device: "Phone"}},
-		{"agent", "Codex", "", fileChange{by: FileChangedByAgent, writer: "Codex"}},
-		{"person", "Sam\x1b[31m", "Office", fileChange{by: FileChangedByPerson, writer: mailCleanLine("Sam\x1b[31m", 256), device: "Office"}},
-		{"agent", "", "Phone", fileChange{}},
-		{"", "0191b2-an-id", "Phone", fileChange{}},
-		{"root", "root", "", fileChange{}},
+		{by: "you", writer: "Sam", device: "Phone", want: fileChange{by: FileChangedByYou, device: "Phone"}},
+		{by: "agent", writer: "Codex", device: "", want: fileChange{by: FileChangedByAgent, writer: "Codex"}},
+		{by: "person", writer: "Sam\x1b[31m", device: "Office", want: fileChange{by: FileChangedByPerson, writer: mailCleanLine("Sam\x1b[31m", 256), device: "Office"}},
+		{by: "agent", writer: "", device: "Phone", want: fileChange{}},
+		{by: "", writer: "0191b2-an-id", device: "Phone", want: fileChange{}},
+		{by: "root", writer: "root", device: "", want: fileChange{}},
 	} {
 		if got := fileChangeOfHost(one.by, one.writer, one.device); got != one.want {
 			t.Errorf("%q %q: %+v", one.by, one.writer, got)

@@ -332,8 +332,8 @@ func (self *AclPolicy) checkRoles() error {
 	seen := map[held]bool{}
 	ranges := []aclRoleRange{}
 	for i, role := range self.Roles {
-		for _, one := range []held{{"id", string(role.Id.Bytes())}, {"name", role.Name}, {"group", role.Group}, {"tag", role.Tag},
-			{"directory", role.Directory}, {"builtIn", role.BuiltIn}} {
+		for _, one := range []held{{field: "id", value: string(role.Id.Bytes())}, {field: "name", value: role.Name}, {field: "group", value: role.Group}, {field: "tag", value: role.Tag},
+			{field: "directory", value: role.Directory}, {field: "builtIn", value: role.BuiltIn}} {
 			if one.value == "" || one.field == "id" && role.Id == (Id{}) {
 				continue
 			}

@@ -112,7 +112,7 @@ func TestAnAgentsConfirmedCallFilesAsNoPersons(t *testing.T) {
 	for _, vector := range []struct {
 		under bool
 		want  SidecarActOrigin
-	}{{true, SidecarActUnconfirmed}, {false, SidecarActConfirmed}} {
+	}{{under: true, want: SidecarActUnconfirmed}, {under: false, want: SidecarActConfirmed}} {
 		runs.under, origin = vector.under, 0
 		response := dispatchTestFrom(daemon, DaemonModeControl, `{"jsonrpc":"2.0","id":1,"method":"evs.delete","ur_confirmed":true}`, 4242)
 		if response.Error != nil || origin != vector.want {

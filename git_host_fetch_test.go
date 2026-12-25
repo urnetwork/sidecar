@@ -105,11 +105,11 @@ func TestGitHostFetchUnlisted(t *testing.T) {
 		want *gitHostWant
 		err  error
 	}{
-		{&gitHostWant{Refs: []string{"refs/pull/1/head"}}, ErrGitHostNoRef},
-		{&gitHostWant{Refs: []string{"refs/heads/other"}}, ErrGitHostNoRef},
-		{&gitHostWant{Refs: []string{hidden}}, ErrGitHostNoRef},
-		{&gitHostWant{Files: []EvsGitOid{oid}}, ErrGitHostUnlisted},
-		{&gitHostWant{Files: []EvsGitOid{oid}, Refs: []string{"refs/heads/main"}}, ErrGitHostProtocol},
+		{want: &gitHostWant{Refs: []string{"refs/pull/1/head"}}, err: ErrGitHostNoRef},
+		{want: &gitHostWant{Refs: []string{"refs/heads/other"}}, err: ErrGitHostNoRef},
+		{want: &gitHostWant{Refs: []string{hidden}}, err: ErrGitHostNoRef},
+		{want: &gitHostWant{Files: []EvsGitOid{oid}}, err: ErrGitHostUnlisted},
+		{want: &gitHostWant{Files: []EvsGitOid{oid}, Refs: []string{"refs/heads/main"}}, err: ErrGitHostProtocol},
 	} {
 		_, err := gitHostFetch(context.Background(), world.args, func(*gitHostRefs) (*gitHostWant, error) { return vector.want, nil },
 			func(asked EvsGitOid) bool { return false }, func(pack io.Reader, fetched *gitHostFetched) error {
@@ -190,17 +190,17 @@ func TestGitHostFetchPackets(t *testing.T) {
 		v2     bool
 		is     func(err error) bool
 	}{
-		{testGitHostPacket("NAK\n"), false, func(err error) bool { return err == nil }},
-		{testGitHostPacket("ACK " + one.String() + "\n"), false, func(err error) bool { return err == nil }},
-		{testGitHostPacket("packfile\n"), true, func(err error) bool { return err == nil }},
-		{testGitHostPacket("shallow-info\n") + testGitHostPacket("shallow "+one.String()) + "0001" + testGitHostPacket("packfile\n"), true, func(err error) bool { return err == nil }},
-		{testGitHostPacket("packfile-uris\n") + testGitHostPacket(one.String()+" https://files.example/x") + "0001" + testGitHostPacket("packfile\n"), true, func(err error) bool { return errors.Is(err, ErrGitHostProtocol) }},
-		{testGitHostPacket("NAK\n"), true, func(err error) bool { return errors.Is(err, ErrGitHostProtocol) }},
-		{testGitHostPacket("packfile\n"), false, func(err error) bool { return errors.Is(err, ErrGitHostProtocol) }},
-		{"0000", true, func(err error) bool { return errors.Is(err, ErrGitHostProtocol) }},
-		{"0001", false, func(err error) bool { return errors.Is(err, ErrGitHostProtocol) }},
-		{"", true, func(err error) bool { return errors.Is(err, io.ErrUnexpectedEOF) }},
-		{testGitHostPacket("ERR upload-pack: not our ref"), false, func(err error) bool { return errors.As(err, &refused) }},
+		{answer: testGitHostPacket("NAK\n"), v2: false, is: func(err error) bool { return err == nil }},
+		{answer: testGitHostPacket("ACK " + one.String() + "\n"), v2: false, is: func(err error) bool { return err == nil }},
+		{answer: testGitHostPacket("packfile\n"), v2: true, is: func(err error) bool { return err == nil }},
+		{answer: testGitHostPacket("shallow-info\n") + testGitHostPacket("shallow "+one.String()) + "0001" + testGitHostPacket("packfile\n"), v2: true, is: func(err error) bool { return err == nil }},
+		{answer: testGitHostPacket("packfile-uris\n") + testGitHostPacket(one.String()+" https://files.example/x") + "0001" + testGitHostPacket("packfile\n"), v2: true, is: func(err error) bool { return errors.Is(err, ErrGitHostProtocol) }},
+		{answer: testGitHostPacket("NAK\n"), v2: true, is: func(err error) bool { return errors.Is(err, ErrGitHostProtocol) }},
+		{answer: testGitHostPacket("packfile\n"), v2: false, is: func(err error) bool { return errors.Is(err, ErrGitHostProtocol) }},
+		{answer: "0000", v2: true, is: func(err error) bool { return errors.Is(err, ErrGitHostProtocol) }},
+		{answer: "0001", v2: false, is: func(err error) bool { return errors.Is(err, ErrGitHostProtocol) }},
+		{answer: "", v2: true, is: func(err error) bool { return errors.Is(err, io.ErrUnexpectedEOF) }},
+		{answer: testGitHostPacket("ERR upload-pack: not our ref"), v2: false, is: func(err error) bool { return errors.As(err, &refused) }},
 	} {
 		if err := newGitHostPacketReader(strings.NewReader(vector.answer), DefaultGitHostSettings()).untilPack(vector.v2); !vector.is(err) {
 			t.Errorf("version 2 %v, %q: %v", vector.v2, vector.answer, err)

@@ -306,7 +306,7 @@ func (self *ConfigSequencer) followRun(ctx context.Context, id Id, args *ConfigL
 	}
 	// held to this device's pin below: on a forked log's device that pin lies on the fork too
 	run, err := self.readHandoff(ctx, id, &ConfigLogTakeOverArgs{
-		Source: configHostedLogSource{args.Source}, GenesisSha256: args.GenesisSha256, Floor: &bridge.AuthPin{Chain: args.GenesisSha256},
+		Source: configHostedLogSource{ConfigProjectionReader: args.Source}, GenesisSha256: args.GenesisSha256, Floor: &bridge.AuthPin{Chain: args.GenesisSha256},
 		ConfigPushes: func(ctx context.Context, base *bridge.ProjectionHeader) ([][]byte, error) {
 			return args.ConfigPushes(ctx, 0, base)
 		},

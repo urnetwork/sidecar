@@ -150,15 +150,15 @@ func TestAKeyHereApprovesWhatIsListedAndTakenBack(t *testing.T) {
 		kind   StandingApprovalKind
 		act    string
 	}{
-		{share, StandingApprovalProgramShare,
-			`share the part of the program "Morning digest" for the goal "Summarize the inbox" and its history with this network's members at https://xn--bcher-kva.example/abcd2345`},
-		{open, StandingApprovalProgramShare,
-			`share the program "Morning digest" with anyone who has a URnetwork account at https://xn--bcher-kva.example/abcd2345`},
-		{schedule, StandingApprovalProgramSchedule,
-			`let the program "Morning digest" run by itself on Laptop, "weekly mon,tue,wed,thu,fri 07:00", for up to $2.00 a run and $40.00 a month, ` +
+		{action: share, kind: StandingApprovalProgramShare,
+			act: `share the part of the program "Morning digest" for the goal "Summarize the inbox" and its history with this network's members at https://xn--bcher-kva.example/abcd2345`},
+		{action: open, kind: StandingApprovalProgramShare,
+			act: `share the program "Morning digest" with anyone who has a URnetwork account at https://xn--bcher-kva.example/abcd2345`},
+		{action: schedule, kind: StandingApprovalProgramSchedule,
+			act: `let the program "Morning digest" run by itself on Laptop, "weekly mon,tue,wed,thu,fri 07:00", for up to $2.00 a run and $40.00 a month, ` +
 				`where it may send mail, write to calendars, use connected services and send requests to websites without asking`},
-		{testKeyRepository(t, GitHostAskFirst), StandingApprovalRepository, "let all your agents read the git repository code.example/acme/app"},
-		{testKeyRepository(t, GitHostAskCloud), StandingApprovalRepository, "let agents on your cloud computers read the git repository code.example/acme/app"},
+		{action: testKeyRepository(t, GitHostAskFirst), kind: StandingApprovalRepository, act: "let all your agents read the git repository code.example/acme/app"},
+		{action: testKeyRepository(t, GitHostAskCloud), kind: StandingApprovalRepository, act: "let agents on your cloud computers read the git repository code.example/acme/app"},
 	} {
 		world := newTestKeyWorld(t)
 		if kind, ok := StandingApprovalKindOf(test.action.Action); !ok || kind != test.kind {
@@ -379,13 +379,13 @@ func TestAKeyIsAskedRightAfterTheUnlockAndNeverWithoutIt(t *testing.T) {
 		err    error
 		reason PersonUnlockReason
 	}{
-		"a key that isn't plugged in":      {fmt.Errorf("%w: unplugged", ErrPresenceUnavailable), PersonUnlockNoKey},
-		"another key plugged in":           {ErrPresenceNoKey, PersonUnlockNoKey},
-		"a key that checks nobody":         {testPresenceRefusal(PresenceUnsupported), PersonUnlockNoKey},
-		"no finger in time":                {fmt.Errorf("assert: %w", testPresenceRefusal(PresenceRefused)), PersonUnlockDeclined},
-		"a key that takes no more tries":   {testPresenceRefusal(PresenceLockedOut), PersonUnlockKeyLocked},
-		"a reason that nobody knows":       {testPresenceRefusal("later"), PersonUnlockFailed},
-		"a key that fails and says no why": {errors.New("the device answered 0x7f"), PersonUnlockFailed},
+		"a key that isn't plugged in":      {err: fmt.Errorf("%w: unplugged", ErrPresenceUnavailable), reason: PersonUnlockNoKey},
+		"another key plugged in":           {err: ErrPresenceNoKey, reason: PersonUnlockNoKey},
+		"a key that checks nobody":         {err: testPresenceRefusal(PresenceUnsupported), reason: PersonUnlockNoKey},
+		"no finger in time":                {err: fmt.Errorf("assert: %w", testPresenceRefusal(PresenceRefused)), reason: PersonUnlockDeclined},
+		"a key that takes no more tries":   {err: testPresenceRefusal(PresenceLockedOut), reason: PersonUnlockKeyLocked},
+		"a reason that nobody knows":       {err: testPresenceRefusal("later"), reason: PersonUnlockFailed},
+		"a key that fails and says no why": {err: errors.New("the device answered 0x7f"), reason: PersonUnlockFailed},
 	} {
 		t.Log(name)
 		self, shown := start(t, nil)

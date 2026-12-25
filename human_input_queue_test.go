@@ -70,7 +70,7 @@ func (self *testHumanQueue) ask(ctx context.Context) (answered func() (*HumanInp
 	done := make(chan outcome, 1)
 	go func() {
 		answer, err := self.device.Prompt(ctx, self.request)
-		done <- outcome{answer, err}
+		done <- outcome{answer: answer, err: err}
 	}()
 	return func() (*HumanInputAnswer, error) {
 		self.t.Helper()

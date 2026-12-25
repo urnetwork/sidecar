@@ -79,10 +79,10 @@ func TestMailSentPictureIsWrittenAnew(t *testing.T) {
 		width  int
 		height int
 	}{
-		{"a large drawing", testMailSentPng(t, large), mailSentImagePng, 150, 75},
-		{"a small drawing", testMailSentPng(t, testMailSentHalves(40, 20)), mailSentImagePng, 40, 20},
-		{"a large photo", photo.Bytes(), mailSentImageJpeg, 150, 75},
-		{"a moving picture", moving.Bytes(), mailSentImagePng, 60, 30},
+		{name: "a large drawing", data: testMailSentPng(t, large), format: mailSentImagePng, width: 150, height: 75},
+		{name: "a small drawing", data: testMailSentPng(t, testMailSentHalves(40, 20)), format: mailSentImagePng, width: 40, height: 20},
+		{name: "a large photo", data: photo.Bytes(), format: mailSentImageJpeg, width: 150, height: 75},
+		{name: "a moving picture", data: moving.Bytes(), format: mailSentImagePng, width: 60, height: 30},
 	} {
 		copied, err := mailSentImageOf(context.Background(), c.data, settings)
 		if err != nil {
@@ -167,17 +167,17 @@ func TestMailSentPictureRefusals(t *testing.T) {
 		data     []byte
 		settings *MailSentPictureSettings
 	}{
-		"nothing":          {nil, settings},
-		"a page":           {[]byte("<html><script>"), settings},
-		"a drawing":        {[]byte("<svg xmlns='http://svg.example/2000'/>"), settings},
-		"half a picture":   {small[:len(small)/2], settings},
-		"a vast one":       {testMailSentVastPng(t, 1<<20, 1<<20), settings},
-		"a vaster one":     {testMailSentVastPng(t, 1<<31-1, 1<<31-1), settings},
-		"past its bytes":   {small, &short},
-		"past its time":    {small, &slow},
-		"a webp's header":  {[]byte("RIFF\x10\x00\x00\x00WEBPVP8L\x00\x00\x00\x00"), settings},
-		"a jpeg's header":  {[]byte("\xff\xd8\xff\xe1\x00\x08Exif\x00\x00"), settings},
-		"a gif's no frame": {[]byte("GIF89a\x01\x00\x01\x00\x00\x00\x00;"), settings},
+		"nothing":          {data: nil, settings: settings},
+		"a page":           {data: []byte("<html><script>"), settings: settings},
+		"a drawing":        {data: []byte("<svg xmlns='http://svg.example/2000'/>"), settings: settings},
+		"half a picture":   {data: small[:len(small)/2], settings: settings},
+		"a vast one":       {data: testMailSentVastPng(t, 1<<20, 1<<20), settings: settings},
+		"a vaster one":     {data: testMailSentVastPng(t, 1<<31-1, 1<<31-1), settings: settings},
+		"past its bytes":   {data: small, settings: &short},
+		"past its time":    {data: small, settings: &slow},
+		"a webp's header":  {data: []byte("RIFF\x10\x00\x00\x00WEBPVP8L\x00\x00\x00\x00"), settings: settings},
+		"a jpeg's header":  {data: []byte("\xff\xd8\xff\xe1\x00\x08Exif\x00\x00"), settings: settings},
+		"a gif's no frame": {data: []byte("GIF89a\x01\x00\x01\x00\x00\x00\x00;"), settings: settings},
 	} {
 		if copied, err := mailSentImageOf(context.Background(), c.data, c.settings); err != ErrMailSentPicture || copied != nil {
 			t.Errorf("%s: %v", name, err)

@@ -89,10 +89,10 @@ var sidecarTakeBackRefusals = []struct {
 	reason string
 	err    error
 }{
-	{SidecarTakeBackShared, ErrSidecarStartOverShared},
-	{SidecarTakeBackMachines, ErrSidecarStartOverMachines},
-	{SidecarTakeBackAdmitted, ErrSidecarStartOverAdmitted},
-	{SidecarTakeBackUnchecked, ErrSidecarStartOverUnchecked},
+	{reason: SidecarTakeBackShared, err: ErrSidecarStartOverShared},
+	{reason: SidecarTakeBackMachines, err: ErrSidecarStartOverMachines},
+	{reason: SidecarTakeBackAdmitted, err: ErrSidecarStartOverAdmitted},
+	{reason: SidecarTakeBackUnchecked, err: ErrSidecarStartOverUnchecked},
 }
 
 // The fixed id of a refusal above, "" for any other error.

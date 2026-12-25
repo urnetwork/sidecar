@@ -95,16 +95,16 @@ func TestTeePlacementUnreadEvidence(t *testing.T) {
 		reason  string
 		unread  string
 	}{
-		{"Crimea without a country", &inferTeeCustody{place: "Crimea"}, "sanctions", "sanctions"},
-		{"an excluded entity without a country", &inferTeeCustody{place: "a data center", prohibitedEntity: true}, "entity", "entity"},
-		{"no licence and no country", &inferTeeCustody{place: "a data center", licenseRequired: true}, "GPU licence", "GPU licence"},
-		{"cn", &inferTeeCustody{country: "cn", place: "a data center"}, unread, unread},
-		{"pt", &inferTeeCustody{country: "pt", place: "Lisbon"}, unread, unread},
-		{"a name for a code", &inferTeeCustody{country: "China", place: "a data center"}, unread, unread},
-		{"an empty record", &inferTeeCustody{}, unread, unread},
+		{name: "Crimea without a country", custody: &inferTeeCustody{place: "Crimea"}, reason: "sanctions", unread: "sanctions"},
+		{name: "an excluded entity without a country", custody: &inferTeeCustody{place: "a data center", prohibitedEntity: true}, reason: "entity", unread: "entity"},
+		{name: "no licence and no country", custody: &inferTeeCustody{place: "a data center", licenseRequired: true}, reason: "GPU licence", unread: "GPU licence"},
+		{name: "cn", custody: &inferTeeCustody{country: "cn", place: "a data center"}, reason: unread, unread: unread},
+		{name: "pt", custody: &inferTeeCustody{country: "pt", place: "Lisbon"}, reason: unread, unread: unread},
+		{name: "a name for a code", custody: &inferTeeCustody{country: "China", place: "a data center"}, reason: unread, unread: unread},
+		{name: "an empty record", custody: &inferTeeCustody{}, reason: unread, unread: unread},
 		// what valid refuses for something else than its country: another chip, another policy, its end
-		{"a country that reads", &inferTeeCustody{country: "PT", place: "Lisbon"}, "", unread},
-		{"SU for another chip", &inferTeeCustody{country: "SU", place: "a data center"}, "country-of-concern", "country-of-concern"},
+		{name: "a country that reads", custody: &inferTeeCustody{country: "PT", place: "Lisbon"}, reason: "", unread: unread},
+		{name: "SU for another chip", custody: &inferTeeCustody{country: "SU", place: "a data center"}, reason: "country-of-concern", unread: "country-of-concern"},
 	} {
 		// where an anonymous holder would be paid
 		allowed := inferTeePlacement{outsideEuAndUk: true}

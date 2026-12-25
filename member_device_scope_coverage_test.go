@@ -375,11 +375,11 @@ func TestConfigClientCoverageReadsAnEmptyPageAsTheEnd(t *testing.T) {
 		page    *ConfigProjection
 		covered bool
 	}{
-		{"an empty page", &ConfigProjection{}, true},
-		{"a page with an entry and no tip", &ConfigProjection{Entries: net.entries[:1]}, false},
-		{"an empty page that says More", &ConfigProjection{More: true}, false},
-		{"an empty private page", closed(0), true},
-		{"a private page with an entry and no tip", closed(1), false},
+		{name: "an empty page", page: &ConfigProjection{}, covered: true},
+		{name: "a page with an entry and no tip", page: &ConfigProjection{Entries: net.entries[:1]}, covered: false},
+		{name: "an empty page that says More", page: &ConfigProjection{More: true}, covered: false},
+		{name: "an empty private page", page: closed(0), covered: true},
+		{name: "a private page with an entry and no tip", page: closed(1), covered: false},
 	} {
 		client.cover(test.page)
 		if covered := testConfigClientCovered(client); covered != test.covered {

@@ -31,13 +31,13 @@ func TestHarnessFileToolsWaitForNoPipe(t *testing.T) {
 		args    string
 		refused bool
 	}{
-		{"read", `{"path":"pipe"}`, true},
-		{"edit", `{"path":"pipe","edits":[{"oldText":"one","newText":"two"}]}`, true},
-		{"write", `{"path":"pipe","content":"two\n"}`, true},
-		{"grep", `{"pattern":"one"}`, false},
-		{"edit", `{"path":"notes.txt","edits":[{"oldText":"one","newText":"two"}]}`, false},
-		{"write", `{"path":"more/notes.txt","content":"three\n"}`, false},
-		{"read", `{"path":"notes.txt"}`, false},
+		{name: "read", args: `{"path":"pipe"}`, refused: true},
+		{name: "edit", args: `{"path":"pipe","edits":[{"oldText":"one","newText":"two"}]}`, refused: true},
+		{name: "write", args: `{"path":"pipe","content":"two\n"}`, refused: true},
+		{name: "grep", args: `{"pattern":"one"}`, refused: false},
+		{name: "edit", args: `{"path":"notes.txt","edits":[{"oldText":"one","newText":"two"}]}`, refused: false},
+		{name: "write", args: `{"path":"more/notes.txt","content":"three\n"}`, refused: false},
+		{name: "read", args: `{"path":"notes.txt"}`, refused: false},
 	} {
 		text, err := "", error(nil)
 		done := make(chan struct{})

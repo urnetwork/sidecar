@@ -53,19 +53,19 @@ func TestGitHostRefsRefusals(t *testing.T) {
 		list string
 		is   func(err error) bool
 	}{
-		"nothing":            {"", func(err error) bool { return errors.Is(err, io.ErrUnexpectedEOF) }},
-		"half a list":        {testGitHostPacket(line + "\x00"), func(err error) bool { return errors.Is(err, io.ErrUnexpectedEOF) }},
-		"half a packet":      {"0040" + line, func(err error) bool { return errors.Is(err, io.ErrUnexpectedEOF) }},
-		"words for a length": {"What", func(err error) bool { return errors.Is(err, ErrGitHostProtocol) }},
-		"a length of 1":      {"0001", func(err error) bool { return errors.Is(err, ErrGitHostProtocol) }},
-		"a length too long":  {"fff1" + strings.Repeat("x", 0xfff1), func(err error) bool { return errors.Is(err, ErrGitHostProtocol) }},
-		"no capabilities":    {testGitHostPacket(line) + "0000", func(err error) bool { return errors.Is(err, ErrGitHostProtocol) }},
-		"one ref twice":      {testGitHostPacket(line+"\x00") + testGitHostPacket(line) + "0000", func(err error) bool { return errors.Is(err, ErrGitHostProtocol) }},
-		"no oid":             {testGitHostPacket("main refs/heads/main\x00") + "0000", func(err error) bool { return errors.Is(err, ErrGitHostProtocol) }},
-		"another hash":       {testGitHostPacket(line+"\x00object-format=sha256") + "0000", func(err error) bool { return errors.Is(err, ErrGitHostProtocol) }},
-		"too many":           {many + "0000", func(err error) bool { return errors.Is(err, ErrGitHostProtocol) }},
-		"too long":           {testGitHostPacket(line+"\x00"+strings.Repeat("a ", 600)) + "0000", func(err error) bool { return errors.Is(err, ErrGitHostProtocol) }},
-		"the host's refusal": {testGitHostPacket("ERR access\x1b denied"), func(err error) bool { return errors.As(err, &refused) && refused.Words == "access? denied" }},
+		"nothing":            {list: "", is: func(err error) bool { return errors.Is(err, io.ErrUnexpectedEOF) }},
+		"half a list":        {list: testGitHostPacket(line + "\x00"), is: func(err error) bool { return errors.Is(err, io.ErrUnexpectedEOF) }},
+		"half a packet":      {list: "0040" + line, is: func(err error) bool { return errors.Is(err, io.ErrUnexpectedEOF) }},
+		"words for a length": {list: "What", is: func(err error) bool { return errors.Is(err, ErrGitHostProtocol) }},
+		"a length of 1":      {list: "0001", is: func(err error) bool { return errors.Is(err, ErrGitHostProtocol) }},
+		"a length too long":  {list: "fff1" + strings.Repeat("x", 0xfff1), is: func(err error) bool { return errors.Is(err, ErrGitHostProtocol) }},
+		"no capabilities":    {list: testGitHostPacket(line) + "0000", is: func(err error) bool { return errors.Is(err, ErrGitHostProtocol) }},
+		"one ref twice":      {list: testGitHostPacket(line+"\x00") + testGitHostPacket(line) + "0000", is: func(err error) bool { return errors.Is(err, ErrGitHostProtocol) }},
+		"no oid":             {list: testGitHostPacket("main refs/heads/main\x00") + "0000", is: func(err error) bool { return errors.Is(err, ErrGitHostProtocol) }},
+		"another hash":       {list: testGitHostPacket(line+"\x00object-format=sha256") + "0000", is: func(err error) bool { return errors.Is(err, ErrGitHostProtocol) }},
+		"too many":           {list: many + "0000", is: func(err error) bool { return errors.Is(err, ErrGitHostProtocol) }},
+		"too long":           {list: testGitHostPacket(line+"\x00"+strings.Repeat("a ", 600)) + "0000", is: func(err error) bool { return errors.Is(err, ErrGitHostProtocol) }},
+		"the host's refusal": {list: testGitHostPacket("ERR access\x1b denied"), is: func(err error) bool { return errors.As(err, &refused) && refused.Words == "access? denied" }},
 	} {
 		if listed, err := newGitHostPacketReader(strings.NewReader(vector.list), settings).refs(); listed != nil || !vector.is(err) {
 			t.Errorf("%s: %v", name, err)
@@ -110,18 +110,18 @@ func TestGitHostReadReport(t *testing.T) {
 		refused string
 		proven  bool
 	}{
-		{[]string{"unpack ok\n", "ok refs/tags/v1\n", "ok refs/tags/v2\n"}, "", true},
-		{[]string{"unpack ok\n", "ng refs/tags/v1 hook declined\n", "ng refs/tags/v2 hook declined\n"}, "hook declined", true},
-		{[]string{"unpack index-pack abnormal exit\n", "ng refs/tags/v1 unpacker error\n", "ng refs/tags/v2 unpacker error\n"}, "index-pack abnormal exit; unpacker error", true},
-		{[]string{"unpack ok\n", "ng refs/tags/v1\n", "ng refs/tags/v2\n"}, "no reason given", true},
-		{[]string{"unpack ok\n", "ok refs/tags/v1\n"}, "", false},
-		{[]string{"unpack ok\n", "ok refs/tags/v1\n", "ok refs/tags/v1\n"}, "", false},
-		{[]string{"unpack ok\n", "ok refs/tags/v1\n", "ok refs/tags/v2\n", "ok refs/tags/v3\n"}, "", false},
-		{[]string{"unpack ok\n", "ok refs/tags/v1\n", "ng refs/tags/v2 no\n"}, "", false},
-		{[]string{"unpack no\n", "ok refs/tags/v1\n", "ok refs/tags/v2\n"}, "", false},
-		{[]string{"ok refs/tags/v1\n", "ok refs/tags/v2\n"}, "", false},
-		{[]string{"unpack ok\n", "maybe refs/tags/v1\n", "ok refs/tags/v2\n"}, "", false},
-		{nil, "", false},
+		{lines: []string{"unpack ok\n", "ok refs/tags/v1\n", "ok refs/tags/v2\n"}, refused: "", proven: true},
+		{lines: []string{"unpack ok\n", "ng refs/tags/v1 hook declined\n", "ng refs/tags/v2 hook declined\n"}, refused: "hook declined", proven: true},
+		{lines: []string{"unpack index-pack abnormal exit\n", "ng refs/tags/v1 unpacker error\n", "ng refs/tags/v2 unpacker error\n"}, refused: "index-pack abnormal exit; unpacker error", proven: true},
+		{lines: []string{"unpack ok\n", "ng refs/tags/v1\n", "ng refs/tags/v2\n"}, refused: "no reason given", proven: true},
+		{lines: []string{"unpack ok\n", "ok refs/tags/v1\n"}, refused: "", proven: false},
+		{lines: []string{"unpack ok\n", "ok refs/tags/v1\n", "ok refs/tags/v1\n"}, refused: "", proven: false},
+		{lines: []string{"unpack ok\n", "ok refs/tags/v1\n", "ok refs/tags/v2\n", "ok refs/tags/v3\n"}, refused: "", proven: false},
+		{lines: []string{"unpack ok\n", "ok refs/tags/v1\n", "ng refs/tags/v2 no\n"}, refused: "", proven: false},
+		{lines: []string{"unpack no\n", "ok refs/tags/v1\n", "ok refs/tags/v2\n"}, refused: "", proven: false},
+		{lines: []string{"ok refs/tags/v1\n", "ok refs/tags/v2\n"}, refused: "", proven: false},
+		{lines: []string{"unpack ok\n", "maybe refs/tags/v1\n", "ok refs/tags/v2\n"}, refused: "", proven: false},
+		{lines: nil, refused: "", proven: false},
 	} {
 		report := ""
 		for _, line := range vector.lines {

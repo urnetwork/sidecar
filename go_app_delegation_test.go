@@ -95,14 +95,14 @@ func TestGoAppDelegationAdmitsARun(t *testing.T) {
 		got  bool
 		want bool
 	}{
-		"as allowed":         {stands(held, net.owner.sidecarId, allowed, now()), true},
-		"allowed more":       {stands(held, net.owner.sidecarId, map[Id]bool{repoId: true, otherId: false}, now()), true},
-		"allowed to read":    {stands(held, net.owner.sidecarId, map[Id]bool{repoId: false}, now()), false},
-		"allowed elsewhere":  {stands(held, net.owner.sidecarId, map[Id]bool{otherId: true}, now()), false},
-		"on another device":  {stands(held, laptop.sidecarId, allowed, now()), false},
-		"shortly before end": {stands(held, net.owner.sidecarId, allowed, time.UnixMilli(held.EndMillis-1000)), false},
-		"for another Go app": {held.stands(net.log.State(), net.owner.sidecarId, "another", allowed, now()), false},
-		"without its keys":   {stands(&goAppDelegation{Id: held.Id, TagId: held.TagId}, net.owner.sidecarId, allowed, now()), false},
+		"as allowed":         {got: stands(held, net.owner.sidecarId, allowed, now()), want: true},
+		"allowed more":       {got: stands(held, net.owner.sidecarId, map[Id]bool{repoId: true, otherId: false}, now()), want: true},
+		"allowed to read":    {got: stands(held, net.owner.sidecarId, map[Id]bool{repoId: false}, now()), want: false},
+		"allowed elsewhere":  {got: stands(held, net.owner.sidecarId, map[Id]bool{otherId: true}, now()), want: false},
+		"on another device":  {got: stands(held, laptop.sidecarId, allowed, now()), want: false},
+		"shortly before end": {got: stands(held, net.owner.sidecarId, allowed, time.UnixMilli(held.EndMillis-1000)), want: false},
+		"for another Go app": {got: held.stands(net.log.State(), net.owner.sidecarId, "another", allowed, now()), want: false},
+		"without its keys":   {got: stands(&goAppDelegation{Id: held.Id, TagId: held.TagId}, net.owner.sidecarId, allowed, now()), want: false},
 	} {
 		if one.got != one.want {
 			t.Errorf("%s: it serves a run: %v", name, one.got)
@@ -227,7 +227,7 @@ func TestGkmClientOfADelegationReadsItsWraps(t *testing.T) {
 	for _, one := range []struct {
 		delegationId []byte
 		want         string
-	}{{nil, "s:" + hex.EncodeToString(sidecarId.Bytes())}, {delegationId, "d:" + hex.EncodeToString(delegationId)}} {
+	}{{delegationId: nil, want: "s:" + hex.EncodeToString(sidecarId.Bytes())}, {delegationId: delegationId, want: "d:" + hex.EncodeToString(delegationId)}} {
 		wraps := &goAppTestWraps{}
 		client := &GkmGroupClient{args: &GkmGroupClientArgs{SidecarId: sidecarId, DelegationId: one.delegationId, Api: wraps}}
 		if _, err := (&gkmGroupManager{client: client, repoId: NewId()}).ownDeliveries(t.Context(), nil, NewId(), 1); err != nil {

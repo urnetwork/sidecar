@@ -184,13 +184,13 @@ func TestToldProcessStartersFollowsTheLeaders(t *testing.T) {
 		sessionPid int
 		want       []int
 	}{
-		{"left by a shell that still runs", 30, 30, []int{40, 30, 20, 10}},
-		{"in a group of its own there", 40, 30, []int{40, 30, 20, 10}},
-		{"left by a shell in the harness's group", 20, 10, []int{40, 20, 10}},
-		{"a person's, left in the harness's terminal", 40, 10, []int{40, 10}},
-		{"of a session of its own", 40, 40, []int{40}},
-		{"whose leaders have ended", 39, 38, []int{40}},
-		{"outside this process's pids", 0, 0, []int{40}},
+		{name: "left by a shell that still runs", groupPid: 30, sessionPid: 30, want: []int{40, 30, 20, 10}},
+		{name: "in a group of its own there", groupPid: 40, sessionPid: 30, want: []int{40, 30, 20, 10}},
+		{name: "left by a shell in the harness's group", groupPid: 20, sessionPid: 10, want: []int{40, 20, 10}},
+		{name: "a person's, left in the harness's terminal", groupPid: 40, sessionPid: 10, want: []int{40, 10}},
+		{name: "of a session of its own", groupPid: 40, sessionPid: 40, want: []int{40}},
+		{name: "whose leaders have ended", groupPid: 39, sessionPid: 38, want: []int{40}},
+		{name: "outside this process's pids", groupPid: 0, sessionPid: 0, want: []int{40}},
 	} {
 		add(table, 40, 1, each.groupPid, each.sessionPid, "ur")
 		if pids := starters(40); !slices.Equal(pids, each.want) {
@@ -271,18 +271,18 @@ func TestAgentMarkWhereNoStarterIsLeft(t *testing.T) {
 		// what had to taint a run is refused
 		untold bool
 	}{
-		{"an agent's, left running", "bash", 10, map[int]string{30: mark, 40: mark}, true, true},
-		{"the same with an emptied environment in a marked shell", "bash", 10, map[int]string{30: mark, 40: ""}, true, true},
-		{"left by an agent's node", "node", 10, map[int]string{30: mark, 40: mark}, true, true},
-		{"the same under node 24", "MainThread", 10, map[int]string{30: mark, 40: mark}, true, true},
-		{"left by an agent's ur", "ur", 10, map[int]string{30: mark, 40: mark}, true, true},
-		{"a person's", "bash", 10, map[int]string{30: "", 40: ""}, false, false},
-		{"a person's, whose shell's environment does not read", "bash", 10, map[int]string{40: ""}, false, false},
-		{"under a harness ur has no hooks in", "claude", 10, map[int]string{30: "", 40: mark}, true, false},
-		{"the same in node", "node", 10, map[int]string{30: "", 40: mark}, true, false},
-		{"the same in node 24", "MainThread", 10, map[int]string{30: "", 40: mark}, true, false},
-		{"under a harness that an agent left running", "claude", 10, map[int]string{30: mark, 40: mark}, true, false},
-		{"of the run", "bash", 20, map[int]string{30: mark, 40: mark}, true, false},
+		{name: "an agent's, left running", aboveName: "bash", aboveParent: 10, marks: map[int]string{30: mark, 40: mark}, under: true, untold: true},
+		{name: "the same with an emptied environment in a marked shell", aboveName: "bash", aboveParent: 10, marks: map[int]string{30: mark, 40: ""}, under: true, untold: true},
+		{name: "left by an agent's node", aboveName: "node", aboveParent: 10, marks: map[int]string{30: mark, 40: mark}, under: true, untold: true},
+		{name: "the same under node 24", aboveName: "MainThread", aboveParent: 10, marks: map[int]string{30: mark, 40: mark}, under: true, untold: true},
+		{name: "left by an agent's ur", aboveName: "ur", aboveParent: 10, marks: map[int]string{30: mark, 40: mark}, under: true, untold: true},
+		{name: "a person's", aboveName: "bash", aboveParent: 10, marks: map[int]string{30: "", 40: ""}, under: false, untold: false},
+		{name: "a person's, whose shell's environment does not read", aboveName: "bash", aboveParent: 10, marks: map[int]string{40: ""}, under: false, untold: false},
+		{name: "under a harness ur has no hooks in", aboveName: "claude", aboveParent: 10, marks: map[int]string{30: "", 40: mark}, under: true, untold: false},
+		{name: "the same in node", aboveName: "node", aboveParent: 10, marks: map[int]string{30: "", 40: mark}, under: true, untold: false},
+		{name: "the same in node 24", aboveName: "MainThread", aboveParent: 10, marks: map[int]string{30: "", 40: mark}, under: true, untold: false},
+		{name: "under a harness that an agent left running", aboveName: "claude", aboveParent: 10, marks: map[int]string{30: mark, 40: mark}, under: true, untold: false},
+		{name: "of the run", aboveName: "bash", aboveParent: 20, marks: map[int]string{30: mark, 40: mark}, under: true, untold: false},
 	} {
 		table.add(30, each.aboveParent, 300, each.aboveName)
 		table.add(40, 30, 400, "ur")
@@ -328,10 +328,10 @@ func TestAgentMarkWhereNoStarterIsLeft(t *testing.T) {
 			marks  map[int]string
 			untold bool
 		}{
-			{map[int]string{35: mark, 40: mark}, true},
-			{map[int]string{35: mark, 40: ""}, true},
-			{map[int]string{35: "", 40: mark}, false},
-			{map[int]string{35: "", 40: ""}, false},
+			{marks: map[int]string{35: mark, 40: mark}, untold: true},
+			{marks: map[int]string{35: mark, 40: ""}, untold: true},
+			{marks: map[int]string{35: "", 40: mark}, untold: false},
+			{marks: map[int]string{35: "", 40: ""}, untold: false},
 		} {
 			table.marks = each.marks
 			if _, err := supportCallerRunOn(withDaemonPeer(t.Context(), nil), runs, table, ingest, 40); errors.Is(err, ErrProcessAgentUntold) != each.untold || !each.untold && err != nil {
@@ -359,11 +359,11 @@ func TestShutKeychainStaysShutForAnAgentsProgram(t *testing.T) {
 		marks      map[int]string
 		opens      bool
 	}{
-		{"a person's in a terminal", "zsh", map[int]string{30: "", 40: ""}, true},
-		{"an agent's, left running", "", map[int]string{40: "CLAUDE_CODE_CHILD_SESSION"}, false},
-		{"the same with an emptied environment in a marked shell", "zsh", map[int]string{30: agentMarkVariable, 40: ""}, false},
-		{"in a session that a harness leads", "codex", map[int]string{30: "", 40: ""}, false},
-		{"one that has ended", "zsh", nil, false},
+		{name: "a person's in a terminal", leaderName: "zsh", marks: map[int]string{30: "", 40: ""}, opens: true},
+		{name: "an agent's, left running", leaderName: "", marks: map[int]string{40: "CLAUDE_CODE_CHILD_SESSION"}, opens: false},
+		{name: "the same with an emptied environment in a marked shell", leaderName: "zsh", marks: map[int]string{30: agentMarkVariable, 40: ""}, opens: false},
+		{name: "in a session that a harness leads", leaderName: "codex", marks: map[int]string{30: "", 40: ""}, opens: false},
+		{name: "one that has ended", leaderName: "zsh", marks: nil, opens: false},
 	} {
 		table.testProcessTable = testProcessTable{}
 		table.marks = each.marks
@@ -462,9 +462,9 @@ func TestProcArgumentsEnvironment(t *testing.T) {
 		arguments []byte
 		want      string
 	}{
-		{"a program with two arguments", arguments(2, "/usr/bin/ur\x00\x00\x00\x00\x00ur\x00UR_AGENT=1\x00HOME=/Users/synthetic\x00A=\x00"), "HOME=/Users/synthetic\x00A=\x00"},
-		{"an empty argument", arguments(3, "/ur\x00ur\x00\x00--x\x00UR_AGENT=1\x00"), "UR_AGENT=1\x00"},
-		{"no arguments", arguments(0, "/ur\x00A=1\x00"), "A=1\x00"},
+		{name: "a program with two arguments", arguments: arguments(2, "/usr/bin/ur\x00\x00\x00\x00\x00ur\x00UR_AGENT=1\x00HOME=/Users/synthetic\x00A=\x00"), want: "HOME=/Users/synthetic\x00A=\x00"},
+		{name: "an empty argument", arguments: arguments(3, "/ur\x00ur\x00\x00--x\x00UR_AGENT=1\x00"), want: "UR_AGENT=1\x00"},
+		{name: "no arguments", arguments: arguments(0, "/ur\x00A=1\x00"), want: "A=1\x00"},
 	} {
 		if environment, err := procArgumentsEnvironment(each.arguments); err != nil || string(environment) != each.want {
 			t.Errorf("%s: %q, %v", each.name, environment, err)

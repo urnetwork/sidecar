@@ -124,11 +124,11 @@ func TestProviderKeyCost(t *testing.T) {
 		usage InferUsage
 		want  int64
 	}{
-		"all four":          {InferUsage{InputTokens: 100_000, CachedTokens: 80_000, CacheWriteTokens: 15_000, OutputTokens: 1_000}, 5_000*4_000 + 80_000*400 + 15_000*5_000 + 1_000*20_000},
-		"at the length":     {InferUsage{InputTokens: 200_000, OutputTokens: 10}, 200_000*4_000 + 10*20_000},
-		"past the length":   {InferUsage{InputTokens: 200_001, OutputTokens: 10}, 200_001*8_000 + 10*40_000},
-		"nothing":           {InferUsage{}, 0},
-		"more read than in": {InferUsage{InputTokens: 10, CachedTokens: 50}, 10 * 400},
+		"all four":          {usage: InferUsage{InputTokens: 100_000, CachedTokens: 80_000, CacheWriteTokens: 15_000, OutputTokens: 1_000}, want: 5_000*4_000 + 80_000*400 + 15_000*5_000 + 1_000*20_000},
+		"at the length":     {usage: InferUsage{InputTokens: 200_000, OutputTokens: 10}, want: 200_000*4_000 + 10*20_000},
+		"past the length":   {usage: InferUsage{InputTokens: 200_001, OutputTokens: 10}, want: 200_001*8_000 + 10*40_000},
+		"nothing":           {usage: InferUsage{}, want: 0},
+		"more read than in": {usage: InferUsage{InputTokens: 10, CachedTokens: 50}, want: 10 * 400},
 	} {
 		if got := price.cost(&test.usage); got != test.want {
 			t.Errorf("%s: %d, want %d", name, got, test.want)
@@ -155,9 +155,9 @@ func TestProviderKeyCostOfAnAnswer(t *testing.T) {
 		want     int64
 		reported bool
 	}{
-		"the provider's amount": {&providerKeyAnswer{costNanoUsd: &said, usage: usage}, price, 77, true},
-		"its counts":            {&providerKeyAnswer{usage: usage}, price, 4_000_000, true},
-		"no counts":             {&providerKeyAnswer{}, price, 5_000, false},
+		"the provider's amount": {answer: &providerKeyAnswer{costNanoUsd: &said, usage: usage}, price: price, want: 77, reported: true},
+		"its counts":            {answer: &providerKeyAnswer{usage: usage}, price: price, want: 4_000_000, reported: true},
+		"no counts":             {answer: &providerKeyAnswer{}, price: price, want: 5_000, reported: false},
 	} {
 		if got, reported := test.answer.cost(test.price, 5_000); got != test.want || reported != test.reported {
 			t.Errorf("%s: %d %v", name, got, reported)

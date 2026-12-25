@@ -171,26 +171,26 @@ func TestGitIndexPackRefusals(t *testing.T) {
 		pack []byte
 		err  error
 	}{
-		{"one object", good, nil},
-		{"a delta by oid", testGitPack(2, whole, testGitPackEntry(gitPackRefDelta, 6, oid[:], delta)), nil},
-		{"a delta by oid before its base", testGitPack(2, testGitPackEntry(gitPackRefDelta, 6, oid[:], delta), whole), nil},
-		{"a delta by offset", testGitPack(2, whole, testGitPackEntry(gitPackOfsDelta, 6, []byte{byte(len(whole))}, delta)), nil},
-		{"no object", testGitPack(0), nil},
-		{"nothing", nil, ErrGitPackCorrupt},
-		{"another's trailer", flipped, ErrGitPackCorrupt},
-		{"another format", append([]byte("KCAP"), good[4:]...), ErrGitPackCorrupt},
-		{"fewer objects than it says", testGitPack(2, whole), ErrGitPackCorrupt},
-		{"many more than it says", testGitPack(1<<31, whole), ErrGitPackCorrupt},
-		{"more objects than it says", testGitPack(1, whole, other), ErrGitPackCorrupt},
-		{"bytes behind the last", testGitPack(1, whole, []byte{0}), ErrGitPackCorrupt},
-		{"an object twice", testGitPack(2, whole, whole), ErrGitPackCorrupt},
-		{"a delta that makes an object that stands", testGitPack(2, whole, testGitPackEntry(gitPackRefDelta, 4, oid[:], []byte{5, 5, 0x90, 5})), ErrGitPackCorrupt},
-		{"longer than its header says", testGitPack(1, testGitPackEntry(evsGitPackBlob, 4, nil, []byte("hello"))), ErrGitPackCorrupt},
-		{"shorter than its header says", testGitPack(1, testGitPackEntry(evsGitPackBlob, 6, nil, []byte("hello"))), ErrGitPackCorrupt},
-		{"a base that isn't there", testGitPack(2, whole, testGitPackEntry(gitPackRefDelta, 6, missing, delta)), ErrGitPackCorrupt},
-		{"a delta on the middle of an entry", testGitPack(2, whole, testGitPackEntry(gitPackOfsDelta, 6, []byte{byte(len(whole) - 1)}, delta)), ErrGitPackCorrupt},
-		{"a delta of another base's size", testGitPack(2, whole, testGitPackEntry(gitPackRefDelta, 6, oid[:], []byte{9, 6, 0x90, 5, 1, '!'})), ErrGitPackCorrupt},
-		{"an entry of no type", testGitPack(1, testGitPackEntry(5, 5, nil, []byte("hello"))), ErrGitPackCorrupt},
+		{name: "one object", pack: good, err: nil},
+		{name: "a delta by oid", pack: testGitPack(2, whole, testGitPackEntry(gitPackRefDelta, 6, oid[:], delta)), err: nil},
+		{name: "a delta by oid before its base", pack: testGitPack(2, testGitPackEntry(gitPackRefDelta, 6, oid[:], delta), whole), err: nil},
+		{name: "a delta by offset", pack: testGitPack(2, whole, testGitPackEntry(gitPackOfsDelta, 6, []byte{byte(len(whole))}, delta)), err: nil},
+		{name: "no object", pack: testGitPack(0), err: nil},
+		{name: "nothing", pack: nil, err: ErrGitPackCorrupt},
+		{name: "another's trailer", pack: flipped, err: ErrGitPackCorrupt},
+		{name: "another format", pack: append([]byte("KCAP"), good[4:]...), err: ErrGitPackCorrupt},
+		{name: "fewer objects than it says", pack: testGitPack(2, whole), err: ErrGitPackCorrupt},
+		{name: "many more than it says", pack: testGitPack(1<<31, whole), err: ErrGitPackCorrupt},
+		{name: "more objects than it says", pack: testGitPack(1, whole, other), err: ErrGitPackCorrupt},
+		{name: "bytes behind the last", pack: testGitPack(1, whole, []byte{0}), err: ErrGitPackCorrupt},
+		{name: "an object twice", pack: testGitPack(2, whole, whole), err: ErrGitPackCorrupt},
+		{name: "a delta that makes an object that stands", pack: testGitPack(2, whole, testGitPackEntry(gitPackRefDelta, 4, oid[:], []byte{5, 5, 0x90, 5})), err: ErrGitPackCorrupt},
+		{name: "longer than its header says", pack: testGitPack(1, testGitPackEntry(evsGitPackBlob, 4, nil, []byte("hello"))), err: ErrGitPackCorrupt},
+		{name: "shorter than its header says", pack: testGitPack(1, testGitPackEntry(evsGitPackBlob, 6, nil, []byte("hello"))), err: ErrGitPackCorrupt},
+		{name: "a base that isn't there", pack: testGitPack(2, whole, testGitPackEntry(gitPackRefDelta, 6, missing, delta)), err: ErrGitPackCorrupt},
+		{name: "a delta on the middle of an entry", pack: testGitPack(2, whole, testGitPackEntry(gitPackOfsDelta, 6, []byte{byte(len(whole) - 1)}, delta)), err: ErrGitPackCorrupt},
+		{name: "a delta of another base's size", pack: testGitPack(2, whole, testGitPackEntry(gitPackRefDelta, 6, oid[:], []byte{9, 6, 0x90, 5, 1, '!'})), err: ErrGitPackCorrupt},
+		{name: "an entry of no type", pack: testGitPack(1, testGitPackEntry(5, 5, nil, []byte("hello"))), err: ErrGitPackCorrupt},
 	} {
 		if _, _, err := testGitIndexPack(t, vector.pack, testGitPackIndexLimits(), nil); !errors.Is(err, vector.err) || vector.err == nil && err != nil {
 			t.Errorf("%s: %v", vector.name, err)
@@ -201,9 +201,9 @@ func TestGitIndexPackRefusals(t *testing.T) {
 		name string
 		set  func(limits *gitPackIndexLimits)
 	}{
-		{"objects", func(limits *gitPackIndexLimits) { limits.objectCount = 1 }},
-		{"an object", func(limits *gitPackIndexLimits) { limits.kindLimit = func(string) int64 { return 4 } }},
-		{"a delta's result", func(limits *gitPackIndexLimits) {
+		{name: "objects", set: func(limits *gitPackIndexLimits) { limits.objectCount = 1 }},
+		{name: "an object", set: func(limits *gitPackIndexLimits) { limits.kindLimit = func(string) int64 { return 4 } }},
+		{name: "a delta's result", set: func(limits *gitPackIndexLimits) {
 			limits.kindLimit = func(kind string) int64 {
 				if kind == evsGitBlobKind {
 					return 5
@@ -211,7 +211,7 @@ func TestGitIndexPackRefusals(t *testing.T) {
 				return 1 << 20
 			}
 		}},
-		{"work", func(limits *gitPackIndexLimits) { limits.workByteCount = 14 }},
+		{name: "work", set: func(limits *gitPackIndexLimits) { limits.workByteCount = 14 }},
 	} {
 		limits := testGitPackIndexLimits()
 		vector.set(&limits)

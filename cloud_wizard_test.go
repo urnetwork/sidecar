@@ -782,10 +782,10 @@ func TestCloudDeleteOfAStackRemovedInTheConsole(t *testing.T) {
 		refusal error
 		gone    bool
 	}{
-		{"without the person's word", false, accessRemoved, false},
-		{"removed in the console", true, accessRemoved, true},
-		{"still attached", true, cloudRefusal(CloudCodeConflict, "in use"), false},
-		{"still there", true, nil, true},
+		{name: "without the person's word", removed: false, refusal: accessRemoved, gone: false},
+		{name: "removed in the console", removed: true, refusal: accessRemoved, gone: true},
+		{name: "still attached", removed: true, refusal: cloudRefusal(CloudCodeConflict, "in use"), gone: false},
+		{name: "still there", removed: true, refusal: nil, gone: true},
 	} {
 		world := newTestCloudWizardWorld(t)
 		result, err := world.wizard.Create(t.Context(), testCloudCreateParams())

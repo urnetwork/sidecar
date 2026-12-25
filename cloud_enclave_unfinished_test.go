@@ -110,11 +110,11 @@ func TestCloudEnclaveUnfinishedIsThisDevicesPastItsEvidence(t *testing.T) {
 		creator Id
 		want    bool
 	}{
-		{CloudKindIndexerEnclave, CloudStepEvidence, selfId, true},
-		{CloudKindIndexerEnclave, CloudStepEvidence, testConfigId("another device"), false},
-		{CloudKindIndexerEnclave, CloudStepEnroll, selfId, false},
-		{CloudKindIndexerEnclave, CloudStepAdmit, selfId, false},
-		{CloudKindIndexer, CloudStepEvidence, selfId, false},
+		{kind: CloudKindIndexerEnclave, step: CloudStepEvidence, creator: selfId, want: true},
+		{kind: CloudKindIndexerEnclave, step: CloudStepEvidence, creator: testConfigId("another device"), want: false},
+		{kind: CloudKindIndexerEnclave, step: CloudStepEnroll, creator: selfId, want: false},
+		{kind: CloudKindIndexerEnclave, step: CloudStepAdmit, creator: selfId, want: false},
+		{kind: CloudKindIndexer, step: CloudStepEvidence, creator: selfId, want: false},
 	} {
 		record := &CloudStackRecord{StackId: NewId(), Kind: c.kind, Step: c.step, CreatorSidecarId: c.creator}
 		if got := wizard.enclaveUnfinished(record); got != c.want {

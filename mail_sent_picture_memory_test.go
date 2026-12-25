@@ -91,33 +91,33 @@ func TestMailSentPictureCountsAtLeastWhatAJpegTakes(t *testing.T) {
 		data  []byte
 		exact bool
 	}{
-		{"usual photo", plain(0xc0, "\x01\x02\x03", 0x22, 0x11, 0x11), true},
-		{"half across", plain(0xc1, "\x01\x02\x03", 0x21, 0x11, 0x11), true},
-		{"a quarter across", plain(0xc0, "\x01\x02\x03", 0x42, 0x11, 0x11), true},
-		{"full color", plain(0xc0, "\x01\x02\x03", 0x11, 0x11, 0x11), true},
-		{"gray", plain(0xc0, "\x01", 0x11), true},
-		{"gray that says more", plain(0xc0, "\x01", 0x44), true},
-		{"in passes", plain(0xc2, "\x01\x02\x03", 0x11, 0x11, 0x11), true},
-		{"a photo in passes", plain(0xc2, "\x01\x02\x03", 0x22, 0x11, 0x11), true},
-		{"gray in passes", plain(0xc2, "\x01", 0x11), true},
-		{"more color than light", plain(0xc0, "\x01\x02\x03", 0x11, 0x22, 0x11), false},
-		{"a quarter down", plain(0xc2, "\x01\x02\x03", 0x14, 0x11, 0x11), false},
-		{"red, green and blue", plain(0xc0, "RGB", 0x11, 0x11, 0x11), true},
-		{"red, green and blue by a note", join(testMailSentAdobe(0), testMailSentFrame(0xc0, width, height, "\x01\x02\x03", 0x11, 0x11, 0x11),
-			testMailSentScans(false, width, height, "\x01\x02\x03")), true},
-		{"by a note after the header", join(testMailSentFrame(0xc0, width, height, "\x01\x02\x03", 0x11, 0x11, 0x11), testMailSentAdobe(0),
-			testMailSentScans(false, width, height, "\x01\x02\x03")), true},
-		{"a note of no colors", join(testMailSentAdobe(1), testMailSentFrame(0xc0, width, height, "\x01\x02\x03", 0x22, 0x11, 0x11),
-			testMailSentScans(false, width, height, "\x01\x02\x03")), true},
-		{"for a press", join(testMailSentAdobe(0), testMailSentFrame(0xc0, width, height, "\x01\x02\x03\x04", 0x11, 0x11, 0x11, 0x11),
-			testMailSentScans(false, width, height, "\x01\x02\x03\x04")), true},
-		{"for a press in passes", join(testMailSentAdobe(2), testMailSentFrame(0xc2, width, height, "\x01\x02\x03\x04", 0x22, 0x11, 0x11, 0x22),
-			testMailSentScans(true, width, height, "\x01\x02\x03\x04")), true},
-		{"narrow and tall", join(testMailSentFrame(0xc2, 33, 20000, "\x01\x02\x03", 0x42, 0x42, 0x42), testMailSentScans(true, 33, 20000, "\x01\x02\x03")), true},
-		{"after a stray byte", join([]byte{0}, inPasses, passes), false},
-		{"after a filling byte", join([]byte{0xff}, inPasses, passes), true},
-		{"behind a marker of nothing", hidden(0x00), false},
-		{"behind a restart", hidden(0xd3), false},
+		{name: "usual photo", data: plain(0xc0, "\x01\x02\x03", 0x22, 0x11, 0x11), exact: true},
+		{name: "half across", data: plain(0xc1, "\x01\x02\x03", 0x21, 0x11, 0x11), exact: true},
+		{name: "a quarter across", data: plain(0xc0, "\x01\x02\x03", 0x42, 0x11, 0x11), exact: true},
+		{name: "full color", data: plain(0xc0, "\x01\x02\x03", 0x11, 0x11, 0x11), exact: true},
+		{name: "gray", data: plain(0xc0, "\x01", 0x11), exact: true},
+		{name: "gray that says more", data: plain(0xc0, "\x01", 0x44), exact: true},
+		{name: "in passes", data: plain(0xc2, "\x01\x02\x03", 0x11, 0x11, 0x11), exact: true},
+		{name: "a photo in passes", data: plain(0xc2, "\x01\x02\x03", 0x22, 0x11, 0x11), exact: true},
+		{name: "gray in passes", data: plain(0xc2, "\x01", 0x11), exact: true},
+		{name: "more color than light", data: plain(0xc0, "\x01\x02\x03", 0x11, 0x22, 0x11), exact: false},
+		{name: "a quarter down", data: plain(0xc2, "\x01\x02\x03", 0x14, 0x11, 0x11), exact: false},
+		{name: "red, green and blue", data: plain(0xc0, "RGB", 0x11, 0x11, 0x11), exact: true},
+		{name: "red, green and blue by a note", data: join(testMailSentAdobe(0), testMailSentFrame(0xc0, width, height, "\x01\x02\x03", 0x11, 0x11, 0x11),
+			testMailSentScans(false, width, height, "\x01\x02\x03")), exact: true},
+		{name: "by a note after the header", data: join(testMailSentFrame(0xc0, width, height, "\x01\x02\x03", 0x11, 0x11, 0x11), testMailSentAdobe(0),
+			testMailSentScans(false, width, height, "\x01\x02\x03")), exact: true},
+		{name: "a note of no colors", data: join(testMailSentAdobe(1), testMailSentFrame(0xc0, width, height, "\x01\x02\x03", 0x22, 0x11, 0x11),
+			testMailSentScans(false, width, height, "\x01\x02\x03")), exact: true},
+		{name: "for a press", data: join(testMailSentAdobe(0), testMailSentFrame(0xc0, width, height, "\x01\x02\x03\x04", 0x11, 0x11, 0x11, 0x11),
+			testMailSentScans(false, width, height, "\x01\x02\x03\x04")), exact: true},
+		{name: "for a press in passes", data: join(testMailSentAdobe(2), testMailSentFrame(0xc2, width, height, "\x01\x02\x03\x04", 0x22, 0x11, 0x11, 0x22),
+			testMailSentScans(true, width, height, "\x01\x02\x03\x04")), exact: true},
+		{name: "narrow and tall", data: join(testMailSentFrame(0xc2, 33, 20000, "\x01\x02\x03", 0x42, 0x42, 0x42), testMailSentScans(true, 33, 20000, "\x01\x02\x03")), exact: true},
+		{name: "after a stray byte", data: join([]byte{0}, inPasses, passes), exact: false},
+		{name: "after a filling byte", data: join([]byte{0xff}, inPasses, passes), exact: true},
+		{name: "behind a marker of nothing", data: hidden(0x00), exact: false},
+		{name: "behind a restart", data: hidden(0xd3), exact: false},
 	} {
 		var err error
 		allocated := testMailSentAllocated(func() { _, err = jpeg.Decode(bytes.NewReader(c.data)) })
@@ -310,10 +310,10 @@ func TestMailSentPictureCountsAtLeastWhatAWebpTakes(t *testing.T) {
 		whole  bool
 		pixels bool
 	}{
-		"lossless":                 {testMailSentWebp(whole), true, true},
-		"lossless, said a photo":   {testMailSentWebp(testMailSentWebpHeader(900, 700, false), whole), true, true},
-		"all tables":               {testMailSentWebp(append([]byte("VP8L"), testMailSentTables()...)), false, false},
-		"all tables, said a photo": {testMailSentWebp(testMailSentWebpHeader(128, 128, false), append([]byte("VP8L"), testMailSentTables()...)), false, false},
+		"lossless":                 {data: testMailSentWebp(whole), whole: true, pixels: true},
+		"lossless, said a photo":   {data: testMailSentWebp(testMailSentWebpHeader(900, 700, false), whole), whole: true, pixels: true},
+		"all tables":               {data: testMailSentWebp(append([]byte("VP8L"), testMailSentTables()...)), whole: false, pixels: false},
+		"all tables, said a photo": {data: testMailSentWebp(testMailSentWebpHeader(128, 128, false), append([]byte("VP8L"), testMailSentTables()...)), whole: false, pixels: false},
 	} {
 		config, err := webp.DecodeConfig(bytes.NewReader(c.data))
 		if err != nil {
@@ -342,13 +342,13 @@ func TestMailSentPictureCountsAtLeastWhatAWebpTakes(t *testing.T) {
 		most  int64
 		photo bool
 	}{
-		"a photo":                   {testMailSentWebp(photo), planes, planes, true},
-		"a photo under a header":    {testMailSentWebp(testMailSentWebpHeader(width, height, false), []byte("EXIFnote"), photo), planes, planes, true},
-		"a photo with a clear part": {testMailSentWebp(testMailSentWebpHeader(width, height, true), []byte("ALPH\x00clear"), photo), planes + width*height, planes + width*height, false},
-		"its clear part lossless":   {testMailSentWebp(testMailSentWebpHeader(width, height, true), []byte("ALPH\x01clear"), photo), planes + 13*width*height, 1 << 62, false},
-		"no picture":                {testMailSentWebp(testMailSentWebpHeader(width, height, false)), 12 * width * height, 1 << 62, false},
-		"cut off":                   {testMailSentWebp(photo)[:16], 12 * width * height, 1 << 62, false},
-		"nothing":                   {nil, 12 * width * height, 1 << 62, false},
+		"a photo":                   {data: testMailSentWebp(photo), least: planes, most: planes, photo: true},
+		"a photo under a header":    {data: testMailSentWebp(testMailSentWebpHeader(width, height, false), []byte("EXIFnote"), photo), least: planes, most: planes, photo: true},
+		"a photo with a clear part": {data: testMailSentWebp(testMailSentWebpHeader(width, height, true), []byte("ALPH\x00clear"), photo), least: planes + width*height, most: planes + width*height, photo: false},
+		"its clear part lossless":   {data: testMailSentWebp(testMailSentWebpHeader(width, height, true), []byte("ALPH\x01clear"), photo), least: planes + 13*width*height, most: 1 << 62, photo: false},
+		"no picture":                {data: testMailSentWebp(testMailSentWebpHeader(width, height, false)), least: 12 * width * height, most: 1 << 62, photo: false},
+		"cut off":                   {data: testMailSentWebp(photo)[:16], least: 12 * width * height, most: 1 << 62, photo: false},
+		"nothing":                   {data: nil, least: 12 * width * height, most: 1 << 62, photo: false},
 	} {
 		if count, isPhoto := mailSentWebpByteCount(c.data, width, height); count < c.least || c.most < count || isPhoto != c.photo {
 			t.Errorf("%s is counted as %d, a photo %t", name, count, isPhoto)

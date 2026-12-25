@@ -119,11 +119,11 @@ func TestALogThatIsNotWholeNamesNoOne(t *testing.T) {
 		name string
 		edit func(projection *testConfigProjection)
 	}{
-		{"the first entries gone", func(projection *testConfigProjection) { projection.retainedFrom = 2 }},
-		{"a base's rows gone", func(projection *testConfigProjection) { clear(projection.rows) }},
-		{"an entry of a new kind", entry(9, []byte("new"))},
-		{"a statement of a new type", entry(bridge.AuthEntryKindStatement, testConfigMarshal(t, &bridge.Signed{Type: 0x7f7f, Body: []byte("new")}))},
-		{"an entry altered", func(projection *testConfigProjection) {
+		{name: "the first entries gone", edit: func(projection *testConfigProjection) { projection.retainedFrom = 2 }},
+		{name: "a base's rows gone", edit: func(projection *testConfigProjection) { clear(projection.rows) }},
+		{name: "an entry of a new kind", edit: entry(9, []byte("new"))},
+		{name: "a statement of a new type", edit: entry(bridge.AuthEntryKindStatement, testConfigMarshal(t, &bridge.Signed{Type: 0x7f7f, Body: []byte("new")}))},
+		{name: "an entry altered", edit: func(projection *testConfigProjection) {
 			altered := &bridge.AuthEntry{}
 			if err := proto.Unmarshal(projection.entries[0], altered); err != nil {
 				t.Fatal(err)
@@ -131,7 +131,7 @@ func TestALogThatIsNotWholeNamesNoOne(t *testing.T) {
 			altered.TimeMs += 1
 			projection.entries[0] = testConfigMarshal(t, altered)
 		}},
-		{"another network's log", func(projection *testConfigProjection) {
+		{name: "another network's log", edit: func(projection *testConfigProjection) {
 			projection.signedGenesis = newTestConfigNetOf(t, "another network").signedGenesis
 		}},
 	} {
@@ -221,13 +221,13 @@ func TestTheWaitForTheNextTry(t *testing.T) {
 		minutesAgo []int64
 		wait       time.Duration
 	}{
-		{nil, 0},
-		{[]int64{3, 2}, 0},
-		{[]int64{11, 3, 2}, 0},
-		{[]int64{9, 3, 2}, time.Minute},
-		{[]int64{9, 8, 3, 2}, 2 * time.Minute},
+		{minutesAgo: nil, wait: 0},
+		{minutesAgo: []int64{3, 2}, wait: 0},
+		{minutesAgo: []int64{11, 3, 2}, wait: 0},
+		{minutesAgo: []int64{9, 3, 2}, wait: time.Minute},
+		{minutesAgo: []int64{9, 8, 3, 2}, wait: 2 * time.Minute},
 		// a clock that was set back
-		{[]int64{-600, -600, -600}, 10 * time.Minute},
+		{minutesAgo: []int64{-600, -600, -600}, wait: 10 * time.Minute},
 	} {
 		document := &sidecarStateDocument{}
 		for _, minutes := range test.minutesAgo {
@@ -270,19 +270,19 @@ func TestWhatTheServerSaysOfAStartOver(t *testing.T) {
 		answer  func(bearer string) (*http.Response, error)
 		answers bool
 	}{
-		{"no network", func(bearer string) (*http.Response, error) { return nil, errors.New("synthetic: no route") }, false},
-		{"a page that isn't the server's", func(bearer string) (*http.Response, error) {
+		{name: "no network", answer: func(bearer string) (*http.Response, error) { return nil, errors.New("synthetic: no route") }, answers: false},
+		{name: "a page that isn't the server's", answer: func(bearer string) (*http.Response, error) {
 			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("<html>"))}, nil
-		}, false},
-		{"an old token", refusal(http.StatusUnauthorized, "unauthorized"), false},
-		{"too many asks", refusal(http.StatusTooManyRequests, "rate_limited"), false},
-		{"a server that fails", refusal(http.StatusBadGateway, ""), false},
-		{"no log", refusal(http.StatusNotFound, "not_found"), true},
-		{"a refusal", refusal(http.StatusForbidden, "forbidden"), true},
-		{"an empty log", func(bearer string) (*http.Response, error) {
+		}, answers: false},
+		{name: "an old token", answer: refusal(http.StatusUnauthorized, "unauthorized"), answers: false},
+		{name: "too many asks", answer: refusal(http.StatusTooManyRequests, "rate_limited"), answers: false},
+		{name: "a server that fails", answer: refusal(http.StatusBadGateway, ""), answers: false},
+		{name: "no log", answer: refusal(http.StatusNotFound, "not_found"), answers: true},
+		{name: "a refusal", answer: refusal(http.StatusForbidden, "forbidden"), answers: true},
+		{name: "an empty log", answer: func(bearer string) (*http.Response, error) {
 			return testApiAnswer(http.StatusOK, &sidecarConfigProjectionReply{})
-		}, true},
-		{"a store elsewhere", local, true},
+		}, answers: true},
+		{name: "a store elsewhere", answer: local, answers: true},
 	} {
 		admission, err := ask(test.answer)
 		if (err == nil) != test.answers || (admission != nil) != test.answers || admission != nil && *admission != unknown {

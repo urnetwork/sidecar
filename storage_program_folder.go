@@ -170,7 +170,7 @@ var _ StorageFolderRemover = storageProgramRemoteRemover{}
 func (self *storageProgramSide) folder(ctx context.Context, ref *storageProgramFolderRef) StorageFolder {
 	folder := &storageProgramRemoteFolder{ctx: ctx, side: self, id: ref.Id}
 	if ref.Removes {
-		return storageProgramRemoteRemover{folder}
+		return storageProgramRemoteRemover{storageProgramRemoteFolder: folder}
 	}
 	return folder
 }

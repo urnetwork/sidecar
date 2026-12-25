@@ -216,12 +216,12 @@ func TestHarnessCallNeed(t *testing.T) {
 		need   HarnessCallNeed
 		needOf string
 	}{
-		{harnessParkedError{HumanId: NewId()}, HarnessNeedPrivateInput, ""},
-		{harnessParkedError{ApprovalId: NewId()}, HarnessNeedApproval, ""},
-		{harnessParkedError{File: &fileHoldWait{path: "notes.md", reason: "words"}}, HarnessNeedFile, "notes.md"},
-		{harnessParkedError{Dialog: &HarnessUiRequest{Method: HarnessUiDisclosure, DisclosureId: "inference:none"}}, HarnessNeedDisclosure, "inference:none"},
-		{harnessParkedError{Dialog: &HarnessUiRequest{Method: HarnessUiConnect}}, HarnessNeedConnection, ""},
-		{harnessParkedError{Dialog: &HarnessUiRequest{Method: HarnessUiConfirm}}, HarnessNeedConfirmation, ""},
+		{parked: harnessParkedError{HumanId: NewId()}, need: HarnessNeedPrivateInput, needOf: ""},
+		{parked: harnessParkedError{ApprovalId: NewId()}, need: HarnessNeedApproval, needOf: ""},
+		{parked: harnessParkedError{File: &fileHoldWait{path: "notes.md", reason: "words"}}, need: HarnessNeedFile, needOf: "notes.md"},
+		{parked: harnessParkedError{Dialog: &HarnessUiRequest{Method: HarnessUiDisclosure, DisclosureId: "inference:none"}}, need: HarnessNeedDisclosure, needOf: "inference:none"},
+		{parked: harnessParkedError{Dialog: &HarnessUiRequest{Method: HarnessUiConnect}}, need: HarnessNeedConnection, needOf: ""},
+		{parked: harnessParkedError{Dialog: &HarnessUiRequest{Method: HarnessUiConfirm}}, need: HarnessNeedConfirmation, needOf: ""},
 	} {
 		if need, needOf := test.parked.need(); need != test.need || needOf != test.needOf {
 			t.Errorf("%s has the need %q of %q", test.parked.Error(), need, needOf)

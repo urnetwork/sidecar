@@ -230,10 +230,10 @@ func TestApprovalWordedLists(t *testing.T) {
 		held  map[string]bool
 		files map[string]string
 	}{
-		{"notes", approvalWordedNotes, map[string]string{"approval_note.go": "ApprovalNote", "approval_meaning.go": "ApprovalNote"}},
-		{"lines", approvalWordedLines, map[string]string{"approval_note.go": "ApprovalField", "approval_lines.go": "ApprovalLine"}},
-		{"choices", approvalWordedChoices, map[string]string{"approval_lines.go": "ApprovalWord"}},
-		{"values", approvalWordedValues, map[string]string{"approval_note.go": "ApprovalValue", "approval_lines.go": "ApprovalValue"}},
+		{name: "notes", held: approvalWordedNotes, files: map[string]string{"approval_note.go": "ApprovalNote", "approval_meaning.go": "ApprovalNote"}},
+		{name: "lines", held: approvalWordedLines, files: map[string]string{"approval_note.go": "ApprovalField", "approval_lines.go": "ApprovalLine"}},
+		{name: "choices", held: approvalWordedChoices, files: map[string]string{"approval_lines.go": "ApprovalWord"}},
+		{name: "values", held: approvalWordedValues, files: map[string]string{"approval_note.go": "ApprovalValue", "approval_lines.go": "ApprovalValue"}},
 	} {
 		ids := map[string]bool{}
 		for file, prefix := range list.files {

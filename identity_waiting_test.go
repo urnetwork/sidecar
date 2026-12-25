@@ -86,7 +86,7 @@ func TestOnlyADeviceThatIsInSaysWhichDevicesAreNamed(t *testing.T) {
 	for _, test := range []struct {
 		device testConfigDevice
 		named  bool
-	}{{net.owner, true}, {removed, true}, {waits, false}} {
+	}{{device: net.owner, named: true}, {device: removed, named: true}, {device: waits, named: false}} {
 		if named, known := member.NamesDevice(test.device.sidecarId); named != test.named || !known {
 			t.Errorf("%v: %t %t", test.device.sidecarId, named, known)
 		}
@@ -129,10 +129,10 @@ func TestAWaitingDeviceSaysWhoEndsTheWindow(t *testing.T) {
 		limits    *QuotaLimits
 		activator SidecarWaitActivator
 	}{
-		{nil, SidecarWaitActivatorUnknown},
-		{&QuotaLimits{Tier: storageTierTeam}, SidecarWaitActivatorServer},
-		{&QuotaLimits{Tier: storageTierCommunity}, SidecarWaitActivatorHolder},
-		{&QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: 0}}, SidecarWaitActivatorHolder},
+		{limits: nil, activator: SidecarWaitActivatorUnknown},
+		{limits: &QuotaLimits{Tier: storageTierTeam}, activator: SidecarWaitActivatorServer},
+		{limits: &QuotaLimits{Tier: storageTierCommunity}, activator: SidecarWaitActivatorHolder},
+		{limits: &QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: 0}}, activator: SidecarWaitActivatorHolder},
 	} {
 		world.sidecar.setStorageLimits(test.limits)
 		waiting := world.sidecar.Waiting()

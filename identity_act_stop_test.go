@@ -83,16 +83,16 @@ func TestADeviceStoppedAtAForkSignsOnlyWhatTakesRightsAway(t *testing.T) {
 			signedType bridge.SignedType
 			statement  proto.Message
 		}{
-			{bridge.SignedType_SIGNED_SIDECAR_ADMIT, admit},
-			{bridge.SignedType_SIGNED_MEMBER_ADMIT, &protocol.MemberAdmit{MemberId: NewId().Bytes(), Role: bridge.MemberRole_MEMBER_ROLE_MEMBER}},
-			{bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{Owners: [][]byte{net.owner.memberId.Bytes()}}},
-			{bridge.SignedType_SIGNED_OWNER_CONFIRM, &protocol.OwnerConfirm{SidecarId: newDevice.sidecarId.Bytes()}},
-			{bridge.SignedType_SIGNED_UNSUSPEND, &bridge.Unsuspend{}},
-			{bridge.SignedType_SIGNED_RECOVERY_REBIND, &protocol.RecoveryRebind{Reason: bridge.RecoveryRebindReason_RECOVERY_REBIND_REASON_ROUTINE}},
-			{bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL, &protocol.AuthorityProposal{
+			{signedType: bridge.SignedType_SIGNED_SIDECAR_ADMIT, statement: admit},
+			{signedType: bridge.SignedType_SIGNED_MEMBER_ADMIT, statement: &protocol.MemberAdmit{MemberId: NewId().Bytes(), Role: bridge.MemberRole_MEMBER_ROLE_MEMBER}},
+			{signedType: bridge.SignedType_SIGNED_ADMIN_SET, statement: &protocol.AdminSet{Owners: [][]byte{net.owner.memberId.Bytes()}}},
+			{signedType: bridge.SignedType_SIGNED_OWNER_CONFIRM, statement: &protocol.OwnerConfirm{SidecarId: newDevice.sidecarId.Bytes()}},
+			{signedType: bridge.SignedType_SIGNED_UNSUSPEND, statement: &bridge.Unsuspend{}},
+			{signedType: bridge.SignedType_SIGNED_RECOVERY_REBIND, statement: &protocol.RecoveryRebind{Reason: bridge.RecoveryRebindReason_RECOVERY_REBIND_REASON_ROUTINE}},
+			{signedType: bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL, statement: &protocol.AuthorityProposal{
 				StatementType: uint32(bridge.SignedType_SIGNED_SIDECAR_ADMIT), Statement: testConfigMarshal(t, admit)}},
-			{bridge.SignedType_SIGNED_AUTHORITY_COSIGN, &protocol.AuthorityCosign{ProposalId: promotion}},
-			{bridge.SignedType_SIGNED_AUTHORITY_COSIGN, &protocol.AuthorityCosign{ProposalId: make([]byte, 32)}},
+			{signedType: bridge.SignedType_SIGNED_AUTHORITY_COSIGN, statement: &protocol.AuthorityCosign{ProposalId: promotion}},
+			{signedType: bridge.SignedType_SIGNED_AUTHORITY_COSIGN, statement: &protocol.AuthorityCosign{ProposalId: make([]byte, 32)}},
 		}
 		for _, c := range refused {
 			if err := newAct(client).Add(c.signedType, c.statement); !errors.Is(err, ErrConfigFork) {
@@ -103,14 +103,14 @@ func TestADeviceStoppedAtAForkSignsOnlyWhatTakesRightsAway(t *testing.T) {
 			signedType bridge.SignedType
 			statement  proto.Message
 		}{
-			{bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{SidecarId: world.itAdmin.sidecarId.Bytes()}},
-			{bridge.SignedType_SIGNED_MEMBER_REVOKE, &bridge.MemberRevoke{MemberId: world.itAdmin.memberId.Bytes()}},
-			{bridge.SignedType_SIGNED_RECOVERY_VETO, &protocol.RecoveryVeto{ProposalId: promotion}},
-			{bridge.SignedType_SIGNED_BRIDGE_WITHDRAW, &bridge.BridgeWithdraw{RuleId: NewId().Bytes()}},
-			{bridge.SignedType_SIGNED_RECOVERY_REBIND, &protocol.RecoveryRebind{Reason: bridge.RecoveryRebindReason_RECOVERY_REBIND_REASON_COMPROMISE}},
-			{bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL, &protocol.AuthorityProposal{StatementType: uint32(bridge.SignedType_SIGNED_MEMBER_REVOKE),
+			{signedType: bridge.SignedType_SIGNED_SIDECAR_REVOKE, statement: &bridge.SidecarRevoke{SidecarId: world.itAdmin.sidecarId.Bytes()}},
+			{signedType: bridge.SignedType_SIGNED_MEMBER_REVOKE, statement: &bridge.MemberRevoke{MemberId: world.itAdmin.memberId.Bytes()}},
+			{signedType: bridge.SignedType_SIGNED_RECOVERY_VETO, statement: &protocol.RecoveryVeto{ProposalId: promotion}},
+			{signedType: bridge.SignedType_SIGNED_BRIDGE_WITHDRAW, statement: &bridge.BridgeWithdraw{RuleId: NewId().Bytes()}},
+			{signedType: bridge.SignedType_SIGNED_RECOVERY_REBIND, statement: &protocol.RecoveryRebind{Reason: bridge.RecoveryRebindReason_RECOVERY_REBIND_REASON_COMPROMISE}},
+			{signedType: bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL, statement: &protocol.AuthorityProposal{StatementType: uint32(bridge.SignedType_SIGNED_MEMBER_REVOKE),
 				Statement: testConfigMarshal(t, &bridge.MemberRevoke{MemberId: world.itAdmin.memberId.Bytes()})}},
-			{bridge.SignedType_SIGNED_AUTHORITY_COSIGN, &protocol.AuthorityCosign{ProposalId: removal}},
+			{signedType: bridge.SignedType_SIGNED_AUTHORITY_COSIGN, statement: &protocol.AuthorityCosign{ProposalId: removal}},
 		}
 		for _, c := range allowed {
 			act := newAct(client)

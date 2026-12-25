@@ -363,7 +363,7 @@ func TestMailMergeNamesWhatStaysBehind(t *testing.T) {
 		"never filed": {behind: StorageMergeBehindUnfiledMail, messageCount: 3, change: func(mailbox *mailMergeTestMailbox, target *mailMergeTestDestination, args *MailMergeArgs) {
 			mailbox.depositMessage(testMailIngestMessage("Late", "body"))
 			// one that an erasure names is gone, whoever may vouch for it, and one with its key too where somebody can
-			for _, erased := range []struct{ unchecked, slotGone bool }{{false, false}, {false, true}, {true, true}} {
+			for _, erased := range []struct{ unchecked, slotGone bool }{{unchecked: false, slotGone: false}, {unchecked: false, slotGone: true}, {unchecked: true, slotGone: true}} {
 				deposit := mailbox.depositMessage(testMailIngestMessage("Erased", "body"))
 				deposit.slotGone = erased.slotGone
 				mailbox.repo.erase(NewId(), mailErasureNote([]mailErasedMessage{{Month: mailbox.month, MessageId: deposit.id}}, nil))

@@ -131,20 +131,20 @@ const (
 
 // Each refusal's code and sentence, the first that matches an error.
 var gitRepositoryRefusals = []gitRefusal{
-	{ErrSidecarNoIdentity, GitHostCodeNotEnrolled, "This device isn't set up in the network yet."},
-	{ErrGitHostUnconfirmed, GitHostCodeUnconfirmed, "Only you can make a repository, not an agent."},
-	{ErrGitHostDevice, GitHostCodeDevice, "This device can't make a repository. Use one of your own devices."},
-	{ErrGitRepositoryName, GitHostCodeName, "Choose a short name without slashes."},
-	{ErrGitRepositoryTaken, GitRepositoryCodeTaken, "You already have a repository with this name."},
-	{ErrGitRepositoryElsewhere, GitRepositoryCodeElsewhere, "Another of your devices is making a repository with this name. Finish it there, or try again in a few minutes."},
-	{ErrGitRepositoryNoTeam, GitRepositoryCodeNoTeam, "This network has no team to show it to."},
-	{ErrDirectoryPrivateNeedsDirectory, GitRepositoryCodeDirectory, "Your team isn't ready for private repositories yet. An admin of your team has to make the first one."},
-	{ErrGitHostMaxCount, GitHostCodeMaxCount, "There is no room for another name. Delete a repository first."},
-	{ErrEvsHolderOffline, GitRepositoryCodeHolderOffline, "The device that holds this network's storage is offline."},
-	{ErrGitHostAccessInvalid, GitHostCodeCantRead, "This version can't read what is stored here. Update URnetwork."},
-	{ErrComputeComponentUnavailable, GitHostCodeUnavailable, "Repositories can't be made on this device."},
-	{ErrGitRepositoryNetwork, GitHostCodeUnreachable, "The network can't be reached. Nothing was made."},
-	{ErrGitRepositoryUnfinished, GitRepositoryCodeUnfinished, "It isn't finished yet. Try again with the same name."},
+	{err: ErrSidecarNoIdentity, code: GitHostCodeNotEnrolled, message: "This device isn't set up in the network yet."},
+	{err: ErrGitHostUnconfirmed, code: GitHostCodeUnconfirmed, message: "Only you can make a repository, not an agent."},
+	{err: ErrGitHostDevice, code: GitHostCodeDevice, message: "This device can't make a repository. Use one of your own devices."},
+	{err: ErrGitRepositoryName, code: GitHostCodeName, message: "Choose a short name without slashes."},
+	{err: ErrGitRepositoryTaken, code: GitRepositoryCodeTaken, message: "You already have a repository with this name."},
+	{err: ErrGitRepositoryElsewhere, code: GitRepositoryCodeElsewhere, message: "Another of your devices is making a repository with this name. Finish it there, or try again in a few minutes."},
+	{err: ErrGitRepositoryNoTeam, code: GitRepositoryCodeNoTeam, message: "This network has no team to show it to."},
+	{err: ErrDirectoryPrivateNeedsDirectory, code: GitRepositoryCodeDirectory, message: "Your team isn't ready for private repositories yet. An admin of your team has to make the first one."},
+	{err: ErrGitHostMaxCount, code: GitHostCodeMaxCount, message: "There is no room for another name. Delete a repository first."},
+	{err: ErrEvsHolderOffline, code: GitRepositoryCodeHolderOffline, message: "The device that holds this network's storage is offline."},
+	{err: ErrGitHostAccessInvalid, code: GitHostCodeCantRead, message: "This version can't read what is stored here. Update URnetwork."},
+	{err: ErrComputeComponentUnavailable, code: GitHostCodeUnavailable, message: "Repositories can't be made on this device."},
+	{err: ErrGitRepositoryNetwork, code: GitHostCodeUnreachable, message: "The network can't be reached. Nothing was made."},
+	{err: ErrGitRepositoryUnfinished, code: GitRepositoryCodeUnfinished, message: "It isn't finished yet. Try again with the same name."},
 }
 
 // err as a refusal about a repository, nil for one that is none.

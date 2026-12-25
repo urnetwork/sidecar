@@ -93,42 +93,42 @@ func TestANewDeviceBelievesNoAccessTheLogDoesNotGive(t *testing.T) {
 		what   string
 		change func(rows *protocol.AclRows)
 	}{
-		{"a share of a person's vault", "repo", func(rows *protocol.AclRows) {
+		{name: "a share of a person's vault", what: "repo", change: func(rows *protocol.AclRows) {
 			vault := repo(rows, vaultId)
 			vault.Shares = append(vault.Shares, &protocol.AclRepoShareRow{Subject: admin.sidecarId.Bytes(), Signer: laptop.sidecarId.Bytes(), At: at})
 		}},
-		{"another owner of a vault", "repo", func(rows *protocol.AclRows) {
+		{name: "another owner of a vault", what: "repo", change: func(rows *protocol.AclRows) {
 			vault := repo(rows, vaultId)
 			vault.OwnerMemberId, vault.ConsentedSidecarIds = admin.memberId.Bytes(), [][]byte{admin.sidecarId.Bytes()}
 		}},
-		{"a device its person never let in", "repo", func(rows *protocol.AclRows) {
+		{name: "a device its person never let in", what: "repo", change: func(rows *protocol.AclRows) {
 			vault := repo(rows, vaultId)
 			vault.ConsentedSidecarIds = append(vault.ConsentedSidecarIds, phone.sidecarId.Bytes())
 		}},
-		{"an admin nobody added", "repo", func(rows *protocol.AclRows) {
+		{name: "an admin nobody added", what: "repo", change: func(rows *protocol.AclRows) {
 			shared := repo(rows, sharedId)
 			shared.Admins = append(shared.Admins, &protocol.AclRepoAdminRow{SidecarId: admin.sidecarId.Bytes(), Signer: net.owner.sidecarId.Bytes(), At: at})
 		}},
-		{"a grant nobody gave", "repo", func(rows *protocol.AclRows) {
+		{name: "a grant nobody gave", what: "repo", change: func(rows *protocol.AclRows) {
 			shared := repo(rows, sharedId)
 			shared.Grants = append(shared.Grants, &protocol.AclRepoGrantRow{
 				Subject: laptop.sidecarId.Bytes(), Role: protocol.RepoGrantRole_REPO_GRANT_ROLE_READER, Signer: net.owner.sidecarId.Bytes(), At: at,
 			})
 		}},
-		{"a wider grant", "repo", func(rows *protocol.AclRows) {
+		{name: "a wider grant", what: "repo", change: func(rows *protocol.AclRows) {
 			repo(rows, sharedId).Grants[0].Role = protocol.RepoGrantRole_REPO_GRANT_ROLE_WRITER
 		}},
-		{"a removal left out", "repo", func(rows *protocol.AclRows) { repo(rows, sharedId).Revokes = nil }},
-		{"a deleted repo that stands", "repo", func(rows *protocol.AclRows) { repo(rows, deletedId).Deletion = nil }},
-		{"a repo nobody created", "repo", func(rows *protocol.AclRows) {
+		{name: "a removal left out", what: "repo", change: func(rows *protocol.AclRows) { repo(rows, sharedId).Revokes = nil }},
+		{name: "a deleted repo that stands", what: "repo", change: func(rows *protocol.AclRows) { repo(rows, deletedId).Deletion = nil }},
+		{name: "a repo nobody created", what: "repo", change: func(rows *protocol.AclRows) {
 			made := proto.CloneOf(repo(rows, sharedId))
 			made.RepoId = testConfigId("made up").Bytes()
 			rows.Repos = append(rows.Repos, made)
 		}},
-		{"a repo left out", "repo", func(rows *protocol.AclRows) {
+		{name: "a repo left out", what: "repo", change: func(rows *protocol.AclRows) {
 			rows.Repos = slices.DeleteFunc(rows.Repos, func(repo *protocol.AclRepo) bool { return bytes.Equal(repo.GetRepoId(), vaultId.Bytes()) })
 		}},
-		{"an audit nobody agreed to", "the audit", func(rows *protocol.AclRows) {
+		{name: "an audit nobody agreed to", what: "the audit", change: func(rows *protocol.AclRows) {
 			reader := testConfigId("audit tag").Bytes()
 			rows.Audit = &protocol.AclAudit{
 				ReaderAtoms: [][]byte{reader}, RepoKinds: []uint32{uint32(protocol.RepoKind_REPO_KIND_VAULT)},
@@ -485,11 +485,11 @@ func TestARepoRowSaysWhetherItsCreationTookEffect(t *testing.T) {
 		repo *protocol.AclRepo
 		want configEvidence
 	}{
-		{"no row", &protocol.AclRepo{RepoId: testConfigId("another").Bytes()}, configEvidenceRefused},
-		{"its time", &protocol.AclRepo{RepoId: repoId, HoldersShrunkTimeMs: 7000}, configEvidenceTook},
-		{"a later creation's time", &protocol.AclRepo{RepoId: repoId, HoldersShrunkTimeMs: 9000, Admins: admin(9)}, configEvidenceRefused},
-		{"its creator, after a holder left", &protocol.AclRepo{RepoId: repoId, HoldersShrunkAt: 12, HoldersShrunkTimeMs: 12000, Admins: admin(7)}, configEvidenceTook},
-		{"neither", &protocol.AclRepo{RepoId: repoId, HoldersShrunkAt: 12, HoldersShrunkTimeMs: 12000, Admins: admin(10)}, configEvidenceNone},
+		{name: "no row", repo: &protocol.AclRepo{RepoId: testConfigId("another").Bytes()}, want: configEvidenceRefused},
+		{name: "its time", repo: &protocol.AclRepo{RepoId: repoId, HoldersShrunkTimeMs: 7000}, want: configEvidenceTook},
+		{name: "a later creation's time", repo: &protocol.AclRepo{RepoId: repoId, HoldersShrunkTimeMs: 9000, Admins: admin(9)}, want: configEvidenceRefused},
+		{name: "its creator, after a holder left", repo: &protocol.AclRepo{RepoId: repoId, HoldersShrunkAt: 12, HoldersShrunkTimeMs: 12000, Admins: admin(7)}, want: configEvidenceTook},
+		{name: "neither", repo: &protocol.AclRepo{RepoId: repoId, HoldersShrunkAt: 12, HoldersShrunkTimeMs: 12000, Admins: admin(10)}, want: configEvidenceNone},
 	} {
 		if got := repoEvidence([]*protocol.AclRepo{c.repo}, repoId, 7, 7000); got != c.want {
 			t.Errorf("%s: %d, want %d", c.name, got, c.want)
@@ -539,15 +539,15 @@ func TestAStartAsksWhoSignedItsHeadsSettings(t *testing.T) {
 		// the path of the record that is refused, empty for none
 		refused string
 	}{
-		{"the owner's", settings(net.owner), rules(net.owner), ""},
-		{"a laptop's that is gone since", settings(laptop), rules(laptop), ""},
-		{"a network admin's rules", nil, rules(networkAdmin), ""},
-		{"a network admin's settings", settings(networkAdmin), nil, ConfigHeadServiceSettingsPath},
-		{"an IT admin's settings", settings(itAdmin), nil, ConfigHeadServiceSettingsPath},
-		{"an IT admin's rules beside the owner's settings", settings(net.owner), rules(itAdmin), ConfigHeadVersioningRulesPath},
-		{"a person's settings", settings(person), nil, ConfigHeadServiceSettingsPath},
-		{"a device's that no base saw", settings(brief), nil, ConfigHeadServiceSettingsPath},
-		{"another key's under the owner's name", settings(stranger), nil, ConfigHeadServiceSettingsPath},
+		{name: "the owner's", settings: settings(net.owner), rules: rules(net.owner), refused: ""},
+		{name: "a laptop's that is gone since", settings: settings(laptop), rules: rules(laptop), refused: ""},
+		{name: "a network admin's rules", settings: nil, rules: rules(networkAdmin), refused: ""},
+		{name: "a network admin's settings", settings: settings(networkAdmin), rules: nil, refused: ConfigHeadServiceSettingsPath},
+		{name: "an IT admin's settings", settings: settings(itAdmin), rules: nil, refused: ConfigHeadServiceSettingsPath},
+		{name: "an IT admin's rules beside the owner's settings", settings: settings(net.owner), rules: rules(itAdmin), refused: ConfigHeadVersioningRulesPath},
+		{name: "a person's settings", settings: settings(person), rules: nil, refused: ConfigHeadServiceSettingsPath},
+		{name: "a device's that no base saw", settings: settings(brief), rules: nil, refused: ConfigHeadServiceSettingsPath},
+		{name: "another key's under the owner's name", settings: settings(stranger), rules: nil, refused: ConfigHeadServiceSettingsPath},
 	} {
 		source := net.recordsSource()
 		source.head = testCarryHead(t, net, c.settings, c.rules)

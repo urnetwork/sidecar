@@ -240,7 +240,7 @@ func TestProviderKeyViewForgetsARemovedDevicesAddress(t *testing.T) {
 	for _, test := range []struct {
 		state   string
 		address string
-	}{{ProviderKeyViewWaiting, "https://models.acme-hosting.example.com/v1"}, {ProviderKeyViewTypeAgain, ""}} {
+	}{{state: ProviderKeyViewWaiting, address: "https://models.acme-hosting.example.com/v1"}, {state: ProviderKeyViewTypeAgain, address: ""}} {
 		entry, err := laptop.keys.Get(t.Context(), "workkey")
 		if err != nil {
 			t.Fatal(err)

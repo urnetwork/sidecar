@@ -105,11 +105,11 @@ func TestUpdateRequiredForAHoldAlone(t *testing.T) {
 		stop     *ConfigForkError
 		required bool
 	}{
-		"follows":                      {nil, false},
-		"fork":                         {&ConfigForkError{N: 3, Reason: "another chain"}, false},
-		"rederiving":                   {&ConfigForkError{N: 3, UpgradeRequired: AuthFeatureAgentRepos, Rederiving: true}, false},
-		"held":                         {&ConfigForkError{N: 3, UpgradeRequired: AuthFeatureAgentRepos}, true},
-		"held at a word of the policy": {&ConfigForkError{N: 3, UnknownWord: true}, true},
+		"follows":                      {stop: nil, required: false},
+		"fork":                         {stop: &ConfigForkError{N: 3, Reason: "another chain"}, required: false},
+		"rederiving":                   {stop: &ConfigForkError{N: 3, UpgradeRequired: AuthFeatureAgentRepos, Rederiving: true}, required: false},
+		"held":                         {stop: &ConfigForkError{N: 3, UpgradeRequired: AuthFeatureAgentRepos}, required: true},
+		"held at a word of the policy": {stop: &ConfigForkError{N: 3, UnknownWord: true}, required: true},
 	} {
 		client := &ConfigClient{}
 		client.startFork.Store(test.stop)

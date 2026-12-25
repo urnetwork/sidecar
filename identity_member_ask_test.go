@@ -25,15 +25,15 @@ func TestAJoinIsDueLaterWithEachPostThatApiDoesNotTake(t *testing.T) {
 		missedCount int
 		wait        time.Duration
 	}{
-		{&sidecarMemberAsk{}, 0, 0},
-		{&sidecarMemberAsk{TriedAtMs: at + time.Hour.Milliseconds()}, 0, 0},
-		{missed, 0, time.Minute},
-		{missed, 1, 2 * time.Minute},
-		{missed, 5, 32 * time.Minute},
-		{missed, 6, time.Hour},
-		{missed, 1000, time.Hour},
-		{taken, 0, 6 * time.Hour},
-		{taken, 3, 6 * time.Hour},
+		{ask: &sidecarMemberAsk{}, missedCount: 0, wait: 0},
+		{ask: &sidecarMemberAsk{TriedAtMs: at + time.Hour.Milliseconds()}, missedCount: 0, wait: 0},
+		{ask: missed, missedCount: 0, wait: time.Minute},
+		{ask: missed, missedCount: 1, wait: 2 * time.Minute},
+		{ask: missed, missedCount: 5, wait: 32 * time.Minute},
+		{ask: missed, missedCount: 6, wait: time.Hour},
+		{ask: missed, missedCount: 1000, wait: time.Hour},
+		{ask: taken, missedCount: 0, wait: 6 * time.Hour},
+		{ask: taken, missedCount: 3, wait: 6 * time.Hour},
 	} {
 		wait := sidecar.memberAskWait(test.ask, test.missedCount)
 		if diff := test.wait - wait; diff < 0 || time.Millisecond < diff {

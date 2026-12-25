@@ -62,7 +62,7 @@ func testMailSentLines(message *MailSentMessage) []string {
 			for _, mark := range []struct {
 				set  bool
 				mark string
-			}{{span.Bold, "b"}, {span.Italic, "i"}, {span.Strike, "s"}, {span.Code, "c"}} {
+			}{{set: span.Bold, mark: "b"}, {set: span.Italic, mark: "i"}, {set: span.Strike, mark: "s"}, {set: span.Code, mark: "c"}} {
 				if mark.set {
 					marks += mark.mark
 				}
@@ -162,10 +162,10 @@ func TestMailSentHtmlBounds(t *testing.T) {
 		settings *MailSentSettings
 		check    func(message *MailSentMessage) bool
 	}{
-		"blocks":   {bound(func(s *MailSentSettings) { s.BlockMaxCount = 7 }), func(m *MailSentMessage) bool { return len(m.Blocks) <= 7 }},
-		"spans":    {bound(func(s *MailSentSettings) { s.SpanMaxCount = 7 }), func(m *MailSentMessage) bool { return len(m.Blocks) <= 6 }},
-		"text":     {bound(func(s *MailSentSettings) { s.TextMaxByteCount = 40 }), func(m *MailSentMessage) bool { return len(m.Blocks) <= 9 }},
-		"pictures": {bound(func(s *MailSentSettings) { s.PictureMaxCount = 7 }), func(m *MailSentMessage) bool { return len(m.Pictures) == 7 && len(m.Blocks) == 57 }},
+		"blocks":   {settings: bound(func(s *MailSentSettings) { s.BlockMaxCount = 7 }), check: func(m *MailSentMessage) bool { return len(m.Blocks) <= 7 }},
+		"spans":    {settings: bound(func(s *MailSentSettings) { s.SpanMaxCount = 7 }), check: func(m *MailSentMessage) bool { return len(m.Blocks) <= 6 }},
+		"text":     {settings: bound(func(s *MailSentSettings) { s.TextMaxByteCount = 40 }), check: func(m *MailSentMessage) bool { return len(m.Blocks) <= 9 }},
+		"pictures": {settings: bound(func(s *MailSentSettings) { s.PictureMaxCount = 7 }), check: func(m *MailSentMessage) bool { return len(m.Pictures) == 7 && len(m.Blocks) == 57 }},
 	} {
 		message := testMailSentHtml(many, c.settings)
 		if !message.LeftOut.End || message.Broken || len(message.Blocks) == 0 || !c.check(message) {
@@ -220,16 +220,16 @@ func TestMailSentWalkChoosesTheParts(t *testing.T) {
 		html bool
 		want []string
 	}{
-		{"text alone", part("text/plain", "hi"), false, []string{}},
-		{"html alone", part("text/html", "<p>hi</p>"), true, []string{"hi"}},
-		{"an alternative", multipart("alternative", "a", part("text/plain", "plain"), part("text/html", "<p>rich</p>")), true, []string{"rich"}},
-		{"an alternative the other way round", multipart("alternative", "a", part("text/html", "<p>rich</p>"), part("text/calendar", "BEGIN:VCALENDAR")), true, []string{"rich"}},
-		{"with pictures inside", multipart("alternative", "a", part("text/plain", "plain"),
-			multipart("related", "r", part("text/html", "<img src=cid:x>"), "Content-ID: <x>\r\n"+part("image/png; name=a.png", "not read"))), true,
-			[]string{"[1  inside=true file=1 host= 0x0]"}},
-		{"a list's footer", multipart("mixed", "m", multipart("alternative", "a", part("text/plain", "plain"), part("text/html", "<p>rich</p>")), part("text/plain", "--\r\nthe list")), true,
-			[]string{"rich", "--\\nthe list"}},
-		{"html in a file", multipart("mixed", "m", part("text/plain", "plain"), part("text/html; name=page.html", "<p>no</p>")), false, []string{}},
+		{name: "text alone", mime: part("text/plain", "hi"), html: false, want: []string{}},
+		{name: "html alone", mime: part("text/html", "<p>hi</p>"), html: true, want: []string{"hi"}},
+		{name: "an alternative", mime: multipart("alternative", "a", part("text/plain", "plain"), part("text/html", "<p>rich</p>")), html: true, want: []string{"rich"}},
+		{name: "an alternative the other way round", mime: multipart("alternative", "a", part("text/html", "<p>rich</p>"), part("text/calendar", "BEGIN:VCALENDAR")), html: true, want: []string{"rich"}},
+		{name: "with pictures inside", mime: multipart("alternative", "a", part("text/plain", "plain"),
+			multipart("related", "r", part("text/html", "<img src=cid:x>"), "Content-ID: <x>\r\n"+part("image/png; name=a.png", "not read"))), html: true,
+			want: []string{"[1  inside=true file=1 host= 0x0]"}},
+		{name: "a list's footer", mime: multipart("mixed", "m", multipart("alternative", "a", part("text/plain", "plain"), part("text/html", "<p>rich</p>")), part("text/plain", "--\r\nthe list")), html: true,
+			want: []string{"rich", "--\\nthe list"}},
+		{name: "html in a file", mime: multipart("mixed", "m", part("text/plain", "plain"), part("text/html; name=page.html", "<p>no</p>")), html: false, want: []string{}},
 	} {
 		walk := newMailSentWalk(DefaultMailSentSettings())
 		if _, err := mailParseVisit(strings.NewReader("Subject: x\r\n"+c.mime), nil, walk); err != nil {
@@ -258,12 +258,12 @@ func TestMailSentHtmlDrawingsThatCloseThemselves(t *testing.T) {
 		lines  []string
 		embeds int
 	}{
-		"<p>a<svg viewBox='0 0 1 1'/>b</p>": {[]string{"ab"}, 1},
-		"<math/><p>after</p>":               {[]string{"after"}, 1},
+		"<p>a<svg viewBox='0 0 1 1'/>b</p>": {lines: []string{"ab"}, embeds: 1},
+		"<math/><p>after</p>":               {lines: []string{"after"}, embeds: 1},
 		"<p>a</p><svg>" + strings.Repeat("<path d='M0 0'/>", 600) + "</svg><p>b</p>": {[]string{"a", "b"}, 1},
-		"<svg><title/><style/><path d='M0 0'></path></svg><p>b</p>":                  {[]string{"b"}, 1},
-		"<svg><title>Logo</title><g/><svg/></svg><svg/><p>b</p>":                     {[]string{"b"}, 2},
-		"<p><b/>bold</p>": {[]string{"b{bold}"}, 0},
+		"<svg><title/><style/><path d='M0 0'></path></svg><p>b</p>":                  {lines: []string{"b"}, embeds: 1},
+		"<svg><title>Logo</title><g/><svg/></svg><svg/><p>b</p>":                     {lines: []string{"b"}, embeds: 2},
+		"<p><b/>bold</p>": {lines: []string{"b{bold}"}, embeds: 0},
 	} {
 		message := testMailSentHtml(html, DefaultMailSentSettings())
 		if lines := testMailSentLines(message); message.Broken || !slices.Equal(lines, c.lines) || message.LeftOut.Embeds != c.embeds {

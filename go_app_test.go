@@ -100,11 +100,11 @@ func TestGoAppPathsStayInTheirFolder(t *testing.T) {
 		thing string
 		name  string
 	}{
-		{wire.EvsRequest{Path: "notes/a.txt"}, "apps/notes-api/notes/a.txt", run.repoId.String() + ":apps/notes-api/notes", "notes"},
-		{wire.EvsRequest{Path: "a.txt"}, "apps/notes-api/a.txt", run.repoId.String() + ":apps/notes-api/a.txt", "a.txt"},
-		{wire.EvsRequest{Path: "/shared/b/c.txt"}, "shared/b/c.txt", run.repoId.String() + ":shared", "/shared"},
-		{wire.EvsRequest{Folder: "notes/2026", Path: "a.txt"}, "apps/notes-api/notes/2026/a.txt", run.repoId.String() + ":apps/notes-api/notes/2026", "notes/2026"},
-		{wire.EvsRequest{Repo: elsewhere.String(), Path: "team/x.txt"}, "team/x.txt", elsewhere.String() + ":team", elsewhere.String() + ":/team"},
+		{args: wire.EvsRequest{Path: "notes/a.txt"}, path: "apps/notes-api/notes/a.txt", thing: run.repoId.String() + ":apps/notes-api/notes", name: "notes"},
+		{args: wire.EvsRequest{Path: "a.txt"}, path: "apps/notes-api/a.txt", thing: run.repoId.String() + ":apps/notes-api/a.txt", name: "a.txt"},
+		{args: wire.EvsRequest{Path: "/shared/b/c.txt"}, path: "shared/b/c.txt", thing: run.repoId.String() + ":shared", name: "/shared"},
+		{args: wire.EvsRequest{Folder: "notes/2026", Path: "a.txt"}, path: "apps/notes-api/notes/2026/a.txt", thing: run.repoId.String() + ":apps/notes-api/notes/2026", name: "notes/2026"},
+		{args: wire.EvsRequest{Repo: elsewhere.String(), Path: "team/x.txt"}, path: "team/x.txt", thing: elsewhere.String() + ":team", name: elsewhere.String() + ":/team"},
 	} {
 		place, err := run.evsPlace(&test.args, false, false)
 		if err != nil {
@@ -142,19 +142,19 @@ func TestGoAppPermissionCoversItsOwnThing(t *testing.T) {
 		at   time.Time
 		want goAppCover
 	}{
-		{"reading it", folder("apps/notes", false), now, goAppCoverWhole},
-		{"reading in it", folder("apps/notes/old", false), now, goAppCoverWhole},
-		{"writing it", folder("apps/notes", true), now, goAppCoverReadOnly},
-		{"writing where it may", folder("apps/notes/new/x", true), now, goAppCoverWhole},
-		{"a name that begins alike", folder("apps/notes-old", false), now, goAppCoverNone},
-		{"what is above it", folder("apps", false), now, goAppCoverNone},
-		{"another repo", &goAppNeed{area: goAppAreaEvs, thing: other.String() + ":apps/notes"}, now, goAppCoverNone},
-		{"its name", &goAppNeed{area: goAppAreaTls, thing: "tls/443/api", deviceId: &device}, now, goAppCoverWhole},
-		{"its name elsewhere", &goAppNeed{area: goAppAreaTls, thing: "tls/443/api", deviceId: &other}, now, goAppCoverNone},
-		{"its name after the end", &goAppNeed{area: goAppAreaTls, thing: "tls/443/api", deviceId: &device}, now.Add(time.Hour), goAppCoverNone},
-		{"its host on another port", &goAppNeed{area: goAppAreaTls, thing: "tls/8443/api", deviceId: &device}, now, goAppCoverNone},
-		{"its recipient", &goAppNeed{area: goAppAreaMail, thing: "ada@example.com"}, now, goAppCoverWhole},
-		{"another recipient", &goAppNeed{area: goAppAreaMail, thing: "bo@example.com"}, now, goAppCoverNone},
+		{what: "reading it", need: folder("apps/notes", false), at: now, want: goAppCoverWhole},
+		{what: "reading in it", need: folder("apps/notes/old", false), at: now, want: goAppCoverWhole},
+		{what: "writing it", need: folder("apps/notes", true), at: now, want: goAppCoverReadOnly},
+		{what: "writing where it may", need: folder("apps/notes/new/x", true), at: now, want: goAppCoverWhole},
+		{what: "a name that begins alike", need: folder("apps/notes-old", false), at: now, want: goAppCoverNone},
+		{what: "what is above it", need: folder("apps", false), at: now, want: goAppCoverNone},
+		{what: "another repo", need: &goAppNeed{area: goAppAreaEvs, thing: other.String() + ":apps/notes"}, at: now, want: goAppCoverNone},
+		{what: "its name", need: &goAppNeed{area: goAppAreaTls, thing: "tls/443/api", deviceId: &device}, at: now, want: goAppCoverWhole},
+		{what: "its name elsewhere", need: &goAppNeed{area: goAppAreaTls, thing: "tls/443/api", deviceId: &other}, at: now, want: goAppCoverNone},
+		{what: "its name after the end", need: &goAppNeed{area: goAppAreaTls, thing: "tls/443/api", deviceId: &device}, at: now.Add(time.Hour), want: goAppCoverNone},
+		{what: "its host on another port", need: &goAppNeed{area: goAppAreaTls, thing: "tls/8443/api", deviceId: &device}, at: now, want: goAppCoverNone},
+		{what: "its recipient", need: &goAppNeed{area: goAppAreaMail, thing: "ada@example.com"}, at: now, want: goAppCoverWhole},
+		{what: "another recipient", need: &goAppNeed{area: goAppAreaMail, thing: "bo@example.com"}, at: now, want: goAppCoverNone},
 	} {
 		if cover, _ := grants.covers(test.need, test.at); cover != test.want {
 			t.Errorf("%s: %d, want %d", test.what, cover, test.want)

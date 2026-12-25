@@ -354,11 +354,11 @@ func (self *gitHostSession) start(command string) error {
 	go self.watch(requests, said)
 	if self.program == gitHostUploadPack {
 		// git's own way to ask for version 2; a host that doesn't take it answers by version 0
-		if _, err := channel.SendRequest("env", false, ssh.Marshal(&struct{ Name, Value string }{"GIT_PROTOCOL", "version=2"})); err != nil {
+		if _, err := channel.SendRequest("env", false, ssh.Marshal(&struct{ Name, Value string }{Name: "GIT_PROTOCOL", Value: "version=2"})); err != nil {
 			return ErrGitHostUnreachable
 		}
 	}
-	started, err := channel.SendRequest("exec", true, ssh.Marshal(&struct{ Command string }{command}))
+	started, err := channel.SendRequest("exec", true, ssh.Marshal(&struct{ Command string }{Command: command}))
 	if err != nil {
 		return ErrGitHostUnreachable
 	}

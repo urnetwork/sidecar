@@ -382,9 +382,9 @@ func TestDaemonCallerWhoseStarterEndedIsPlacedByItsLeaders(t *testing.T) {
 		script   string
 		detached bool
 	}{
-		{"a shell in the harness's group", testShellLeaves, false},
-		{"a shell in the harness's group that stays", testShellLeavesAndStays, false},
-		{"a shell of its own session that stays", testShellLeavesAndStays, true},
+		{name: "a shell in the harness's group", script: testShellLeaves, detached: false},
+		{name: "a shell in the harness's group that stays", script: testShellLeavesAndStays, detached: false},
+		{name: "a shell of its own session that stays", script: testShellLeavesAndStays, detached: true},
 	} {
 		t.Log(each.name)
 		world := newTestDaemonPeerWorldOf(t)

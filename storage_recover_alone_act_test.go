@@ -28,7 +28,7 @@ func (self *hastyTestClock) After(timeout time.Duration) <-chan time.Time {
 // the end, and other refusals are answered at once.
 func TestTheWordsOfARestoredStoreAreEnteredOnceWhileItReadsItsLog(t *testing.T) {
 	world := newRecoverTestWorld(t, false)
-	world.sidecar.clock = &hastyTestClock{world.clock}
+	world.sidecar.clock = &hastyTestClock{identityTestClock: world.clock}
 	world.heads.unanswered = 3
 	code := recoverTestCode(t, world.words)
 	recovery, err := world.sidecar.recoverWithCodeOnceRead(t.Context(), code, SidecarActConfirmed, DefaultStorageRecoverAloneSettings())

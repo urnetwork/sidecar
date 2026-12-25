@@ -251,10 +251,10 @@ func TestGitHostCloneFails(t *testing.T) {
 		spoil func(settings *GitHostSettings)
 		err   error
 	}{
-		{"too big a transfer", func(settings *GitHostSettings) { settings.TransferByteCount = 50 }, ErrGitHostTooBig},
-		{"too many objects", func(settings *GitHostSettings) { settings.PackObjectCount = 1 }, ErrGitPackTooBig},
-		{"too many names", func(settings *GitHostSettings) { settings.NamedObjectCount = 1 }, ErrGitPackTooBig},
-		{"too much work", func(settings *GitHostSettings) { settings.PackWorkByteCount = 10 }, ErrGitPackTooBig},
+		{name: "too big a transfer", spoil: func(settings *GitHostSettings) { settings.TransferByteCount = 50 }, err: ErrGitHostTooBig},
+		{name: "too many objects", spoil: func(settings *GitHostSettings) { settings.PackObjectCount = 1 }, err: ErrGitPackTooBig},
+		{name: "too many names", spoil: func(settings *GitHostSettings) { settings.NamedObjectCount = 1 }, err: ErrGitPackTooBig},
+		{name: "too much work", spoil: func(settings *GitHostSettings) { settings.PackWorkByteCount = 10 }, err: ErrGitPackTooBig},
 	} {
 		broken := *settings
 		vector.spoil(&broken)
@@ -323,19 +323,19 @@ func TestGitStoreTakeHostPackRefusals(t *testing.T) {
 		left    int
 		err     error
 	}{
-		{"whole", [][]byte{entry(evsGitPackCommit, commit), entry(evsGitPackTree, tree), blob}, commitOid, false, false, 0, nil},
-		{"without its files", [][]byte{entry(evsGitPackCommit, commit), entry(evsGitPackTree, tree)}, commitOid, false, true, 1, nil},
-		{"a file", [][]byte{blob}, blobOid, true, false, 0, nil},
-		{"a file missing", [][]byte{entry(evsGitPackCommit, commit), entry(evsGitPackTree, tree)}, commitOid, false, false, 0, ErrGitPackCorrupt},
-		{"a tree missing", [][]byte{entry(evsGitPackCommit, commit)}, commitOid, false, true, 0, ErrGitPackCorrupt},
-		{"a parent missing", [][]byte{entry(evsGitPackCommit, commitOf(treeOid, elsewhere)), entry(evsGitPackTree, tree), blob},
-			evsGitObjectOid(evsGitCommitKind, commitOf(treeOid, elsewhere)), false, true, 0, ErrGitPackCorrupt},
-		{"another than was asked for", [][]byte{blob}, commitOid, false, true, 0, ErrGitPackCorrupt},
-		{"a file for a commit", [][]byte{blob}, blobOid, false, true, 0, ErrGitPackCorrupt},
-		{"a commit for a file", [][]byte{entry(evsGitPackCommit, commit), entry(evsGitPackTree, tree), blob}, commitOid, true, false, 0, ErrGitPackCorrupt},
-		{"a file named as a folder", [][]byte{entry(evsGitPackTree, asDirectory), blob, entry(evsGitPackCommit, commitOf(evsGitObjectOid(evsGitTreeKind, asDirectory)))},
-			evsGitObjectOid(evsGitCommitKind, commitOf(evsGitObjectOid(evsGitTreeKind, asDirectory))), false, true, 0, ErrGitPackCorrupt},
-		{"a commit that doesn't read", [][]byte{entry(evsGitPackCommit, []byte("tree of nothing"))}, evsGitObjectOid(evsGitCommitKind, []byte("tree of nothing")), false, true, 0, ErrGitPackCorrupt},
+		{name: "whole", entries: [][]byte{entry(evsGitPackCommit, commit), entry(evsGitPackTree, tree), blob}, asked: commitOid, files: false, without: false, left: 0, err: nil},
+		{name: "without its files", entries: [][]byte{entry(evsGitPackCommit, commit), entry(evsGitPackTree, tree)}, asked: commitOid, files: false, without: true, left: 1, err: nil},
+		{name: "a file", entries: [][]byte{blob}, asked: blobOid, files: true, without: false, left: 0, err: nil},
+		{name: "a file missing", entries: [][]byte{entry(evsGitPackCommit, commit), entry(evsGitPackTree, tree)}, asked: commitOid, files: false, without: false, left: 0, err: ErrGitPackCorrupt},
+		{name: "a tree missing", entries: [][]byte{entry(evsGitPackCommit, commit)}, asked: commitOid, files: false, without: true, left: 0, err: ErrGitPackCorrupt},
+		{name: "a parent missing", entries: [][]byte{entry(evsGitPackCommit, commitOf(treeOid, elsewhere)), entry(evsGitPackTree, tree), blob},
+			asked: evsGitObjectOid(evsGitCommitKind, commitOf(treeOid, elsewhere)), files: false, without: true, left: 0, err: ErrGitPackCorrupt},
+		{name: "another than was asked for", entries: [][]byte{blob}, asked: commitOid, files: false, without: true, left: 0, err: ErrGitPackCorrupt},
+		{name: "a file for a commit", entries: [][]byte{blob}, asked: blobOid, files: false, without: true, left: 0, err: ErrGitPackCorrupt},
+		{name: "a commit for a file", entries: [][]byte{entry(evsGitPackCommit, commit), entry(evsGitPackTree, tree), blob}, asked: commitOid, files: true, without: false, left: 0, err: ErrGitPackCorrupt},
+		{name: "a file named as a folder", entries: [][]byte{entry(evsGitPackTree, asDirectory), blob, entry(evsGitPackCommit, commitOf(evsGitObjectOid(evsGitTreeKind, asDirectory)))},
+			asked: evsGitObjectOid(evsGitCommitKind, commitOf(evsGitObjectOid(evsGitTreeKind, asDirectory))), files: false, without: true, left: 0, err: ErrGitPackCorrupt},
+		{name: "a commit that doesn't read", entries: [][]byte{entry(evsGitPackCommit, []byte("tree of nothing"))}, asked: evsGitObjectOid(evsGitCommitKind, []byte("tree of nothing")), files: false, without: true, left: 0, err: ErrGitPackCorrupt},
 	} {
 		store, err := openGitStore(filepath.Join(t.TempDir(), "store.git"), settings)
 		if err != nil {

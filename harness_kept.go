@@ -64,14 +64,14 @@ const (
 
 // The first that matches an error. What a host says is an outsider's text, so it isn't in the sentence.
 var harnessKeptRefusals = []gitRefusal{
-	{ErrSidecarActMode, GitHostCodeUnconfirmed, "Only you can do this, not an agent."},
-	{ErrHarnessKeptNotFound, HarnessKeptCodeNotFound, "This is no longer here."},
-	{ErrHarnessKeptBusy, HarnessKeptCodeBusy, "This is in use right now. Try again in a moment."},
-	{ErrHarnessKeptNotListed, HarnessKeptCodeNotListed, "This repository isn't on your list. Add it under Git and sign-ins first."},
-	{ErrHarnessKeptNothing, HarnessKeptCodeNothing, "There is no commit here to push."},
-	{ErrHarnessKeptChanged, HarnessKeptCodeChanged, "The host has changed since this was shown. Look at the push again."},
-	{ErrGitHostRefused, HarnessKeptCodeRefused, "The host refused the push."},
-	{ErrGitHostPushUncertain, HarnessKeptCodeUncertain, "The connection ended before the host answered. Push again to see whether it arrived."},
+	{err: ErrSidecarActMode, code: GitHostCodeUnconfirmed, message: "Only you can do this, not an agent."},
+	{err: ErrHarnessKeptNotFound, code: HarnessKeptCodeNotFound, message: "This is no longer here."},
+	{err: ErrHarnessKeptBusy, code: HarnessKeptCodeBusy, message: "This is in use right now. Try again in a moment."},
+	{err: ErrHarnessKeptNotListed, code: HarnessKeptCodeNotListed, message: "This repository isn't on your list. Add it under Git and sign-ins first."},
+	{err: ErrHarnessKeptNothing, code: HarnessKeptCodeNothing, message: "There is no commit here to push."},
+	{err: ErrHarnessKeptChanged, code: HarnessKeptCodeChanged, message: "The host has changed since this was shown. Look at the push again."},
+	{err: ErrGitHostRefused, code: HarnessKeptCodeRefused, message: "The host refused the push."},
+	{err: ErrGitHostPushUncertain, code: HarnessKeptCodeUncertain, message: "The connection ended before the host answered. Push again to see whether it arrived."},
 }
 
 // err as a refusal of a kept folder's act, nil for one that is none.

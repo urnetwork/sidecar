@@ -107,11 +107,11 @@ func TestGoAppNetRefusalsAreErrors(t *testing.T) {
 		err  error
 		want GoAppCode
 	}{
-		"tcp/5000/denied":  {&net.OpError{Op: "dial", Net: "ur", Err: &SocketCodeError{Err: ErrSocketDenied}}, GoAppCodeRefused},
-		"tcp/5000/taken":   {&net.OpError{Op: "listen", Net: "ur", Err: errSocketNameTaken}, GoAppCodeRefused},
-		"tcp/5000/nobody":  {&net.OpError{Op: "dial", Net: "ur", Err: &SocketCodeError{Err: ErrSocketNoListener}}, GoAppCodeNotFound},
-		"tcp/5000/busy":    {&net.OpError{Op: "dial", Net: "ur", Err: &SocketCodeError{Err: ErrSocketBusy}}, GoAppCodeOverLimit},
-		"tcp/5000/offline": {&net.OpError{Op: "dial", Net: "ur", Err: &SocketCodeError{Err: ErrSocketUnavailable}}, GoAppCodeFailed},
+		"tcp/5000/denied":  {err: &net.OpError{Op: "dial", Net: "ur", Err: &SocketCodeError{Err: ErrSocketDenied}}, want: GoAppCodeRefused},
+		"tcp/5000/taken":   {err: &net.OpError{Op: "listen", Net: "ur", Err: errSocketNameTaken}, want: GoAppCodeRefused},
+		"tcp/5000/nobody":  {err: &net.OpError{Op: "dial", Net: "ur", Err: &SocketCodeError{Err: ErrSocketNoListener}}, want: GoAppCodeNotFound},
+		"tcp/5000/busy":    {err: &net.OpError{Op: "dial", Net: "ur", Err: &SocketCodeError{Err: ErrSocketBusy}}, want: GoAppCodeOverLimit},
+		"tcp/5000/offline": {err: &net.OpError{Op: "dial", Net: "ur", Err: &SocketCodeError{Err: ErrSocketUnavailable}}, want: GoAppCodeFailed},
 	}
 	world := newGoAppTestWorld(t)
 	host := world.host()

@@ -239,35 +239,35 @@ func TestNoAdminKeepsAnOwnerOut(t *testing.T) {
 		what string
 		do   func(world *testOwnerRecovery, proposalId []byte, phone testConfigDevice)
 	}{
-		{"a veto", func(world *testOwnerRecovery, proposalId []byte, phone testConfigDevice) {
+		{what: "a veto", do: func(world *testOwnerRecovery, proposalId []byte, phone testConfigDevice) {
 			world.mustRefuse(world.adminB, bridge.SignedType_SIGNED_RECOVERY_VETO, world.veto(proposalId), ErrConfigNeedsOwner)
 		}},
-		{"a set of admins that changes nobody", func(world *testOwnerRecovery, proposalId []byte, phone testConfigDevice) {
+		{what: "a set of admins that changes nobody", do: func(world *testOwnerRecovery, proposalId []byte, phone testConfigDevice) {
 			world.signed(bridge.SignedType_SIGNED_ADMIN_SET, world.adminSet(2), world.adminB, world.adminC)
 		}},
-		{"a set of admins that asks for three signatures", func(world *testOwnerRecovery, proposalId []byte, phone testConfigDevice) {
+		{what: "a set of admins that asks for three signatures", do: func(world *testOwnerRecovery, proposalId []byte, phone testConfigDevice) {
 			world.signed(bridge.SignedType_SIGNED_ADMIN_SET, world.adminSet(3), world.adminB, world.adminC)
 		}},
-		{"a compromise of the Owner's lost device", func(world *testOwnerRecovery, proposalId []byte, phone testConfigDevice) {
+		{what: "a compromise of the Owner's lost device", do: func(world *testOwnerRecovery, proposalId []byte, phone testConfigDevice) {
 			world.signed(bridge.SignedType_SIGNED_SIDECAR_REVOKE, world.compromise(world.owner, world.codeN), world.adminB, world.adminC)
 		}},
-		{"the Owner's removal", func(world *testOwnerRecovery, proposalId []byte, phone testConfigDevice) {
+		{what: "the Owner's removal", do: func(world *testOwnerRecovery, proposalId []byte, phone testConfigDevice) {
 			world.signedInVain(bridge.SignedType_SIGNED_MEMBER_REVOKE, &bridge.MemberRevoke{Header: world.header(), MemberId: world.ownerMemberId.Bytes()}, world.adminB, world.adminC)
 		}},
-		{"a suspension of the Owner as a person", func(world *testOwnerRecovery, proposalId []byte, phone testConfigDevice) {
+		{what: "a suspension of the Owner as a person", do: func(world *testOwnerRecovery, proposalId []byte, phone testConfigDevice) {
 			world.mustRefuse(world.adminB, bridge.SignedType_SIGNED_SUSPEND, world.suspension(world.ownerMemberId, "person"), ErrConfigNeedsOwner)
 			world.signedInVain(bridge.SignedType_SIGNED_SUSPEND, world.suspension(world.ownerMemberId, "person by two"), world.adminB, world.adminC)
 		}},
-		{"a suspension of the device that waits", func(world *testOwnerRecovery, proposalId []byte, phone testConfigDevice) {
+		{what: "a suspension of the device that waits", do: func(world *testOwnerRecovery, proposalId []byte, phone testConfigDevice) {
 			world.mustRefuse(world.adminB, bridge.SignedType_SIGNED_SUSPEND, world.suspension(phone.sidecarId, "waiting"), ErrConfigNeedsOwner)
 			world.signedInVain(bridge.SignedType_SIGNED_SUSPEND, world.suspension(phone.sidecarId, "waiting by two"), world.adminB, world.adminC)
 		}},
-		{"their own admission of the id that waits", func(world *testOwnerRecovery, proposalId []byte, phone testConfigDevice) {
+		{what: "their own admission of the id that waits", do: func(world *testOwnerRecovery, proposalId []byte, phone testConfigDevice) {
 			taken := phone
 			taken.memberId = world.adminB.memberId
 			world.signedInVain(bridge.SignedType_SIGNED_SIDECAR_ADMIT, world.admission(taken, nil, false, 0, 0), world.adminB, world.adminC)
 		}},
-		{"a cosign by an Admin's code, which would begin the 72 h again", func(world *testOwnerRecovery, proposalId []byte, phone testConfigDevice) {
+		{what: "a cosign by an Admin's code, which would begin the 72 h again", do: func(world *testOwnerRecovery, proposalId []byte, phone testConfigDevice) {
 			keyB := testConfigRecovery(world.adminB.memberId, "b")
 			world.signed(bridge.SignedType_SIGNED_RECOVERY_BIND, world.recoveryBind(keyB), world.adminB, world.adminC)
 			cosigned := world.postByRecovery(keyB, bridge.SignedType_SIGNED_AUTHORITY_COSIGN, &protocol.AuthorityCosign{Header: world.header(), ProposalId: proposalId})
@@ -416,9 +416,9 @@ func TestAnAdminsReportContestsOnlyAFreshCode(t *testing.T) {
 		afterMs   int64
 		contested bool
 	}{
-		{testConfigDayMs, true},
-		{14*testConfigDayMs - 1, true},
-		{14 * testConfigDayMs, false},
+		{afterMs: testConfigDayMs, contested: true},
+		{afterMs: 14*testConfigDayMs - 1, contested: true},
+		{afterMs: 14 * testConfigDayMs, contested: false},
 	} {
 		what := fmt.Sprintf("a report %d ms after the code was made", test.afterMs)
 		for _, waits := range []bool{false, true} {
@@ -717,9 +717,9 @@ func TestOneDeviceSuspendsNobodyWhoManagesTheNetwork(t *testing.T) {
 		signedType bridge.SignedType
 		want       error
 	}{
-		{before.suspension(team.adminB.memberId, "an Admin"), bridge.SignedType_SIGNED_SUSPEND, ErrConfigAuthority},
-		{before.suspensionsEnd(team.adminB.memberId, "an Admin"), bridge.SignedType_SIGNED_UNSUSPEND, ErrConfigAuthority},
-		{before.suspension(member, "a member"), bridge.SignedType_SIGNED_SUSPEND, nil},
+		{body: before.suspension(team.adminB.memberId, "an Admin"), signedType: bridge.SignedType_SIGNED_SUSPEND, want: ErrConfigAuthority},
+		{body: before.suspensionsEnd(team.adminB.memberId, "an Admin"), signedType: bridge.SignedType_SIGNED_UNSUSPEND, want: ErrConfigAuthority},
+		{body: before.suspension(member, "a member"), signedType: bridge.SignedType_SIGNED_SUSPEND, want: nil},
 	} {
 		if err := team.log.State().CheckOwnerSigned(team.sign(team.owner, test.signedType, test.body), team.timeMs+1000); !errors.Is(err, test.want) {
 			t.Errorf("%s before team_roles: %v, want %v", test.signedType, err, test.want)
@@ -771,8 +771,8 @@ func TestASuspendedPersonsCodeSignsNothing(t *testing.T) {
 		signedType bridge.SignedType
 		body       proto.Message
 	}{
-		{"the other Owner's removal", bridge.SignedType_SIGNED_MEMBER_REVOKE, &bridge.MemberRevoke{Header: world.header(), MemberId: world.adminB.memberId.Bytes()}},
-		{"a recovery", bridge.SignedType_SIGNED_SIDECAR_ADMIT, world.admission(world.ownerDevice("owner tablet"), nil, false, 0, 0)},
+		{what: "the other Owner's removal", signedType: bridge.SignedType_SIGNED_MEMBER_REVOKE, body: &bridge.MemberRevoke{Header: world.header(), MemberId: world.adminB.memberId.Bytes()}},
+		{what: "a recovery", signedType: bridge.SignedType_SIGNED_SIDECAR_ADMIT, body: world.admission(world.ownerDevice("owner tablet"), nil, false, 0, 0)},
 	} {
 		begun := world.postByRecovery(world.key, bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL, world.longProposal(test.signedType, test.body))
 		if begun.Accepted() || !errors.Is(begun.Refusal, ErrConfigAuthority) {
@@ -848,7 +848,7 @@ func TestTheLogsKeeperHoldsAnOwnersRecoveryBeforeTeamRoles(t *testing.T) {
 	for _, test := range []struct {
 		device testConfigDevice
 		want   error
-	}{{admin, ErrConfigNeedsOwner}, {sameCode, ErrConfigNeedsOwner}, {net.owner, nil}} {
+	}{{device: admin, want: ErrConfigNeedsOwner}, {device: sameCode, want: ErrConfigNeedsOwner}, {device: net.owner, want: nil}} {
 		if err := state.CheckOwnerSigned(net.sign(test.device, bridge.SignedType_SIGNED_RECOVERY_VETO, world.veto(proposalId)), net.timeMs+1000); !errors.Is(err, test.want) {
 			t.Errorf("a veto by %v: %v, want %v", test.device.sidecarId, err, test.want)
 		}

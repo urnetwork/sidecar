@@ -47,13 +47,13 @@ func TestStorageShowsAHostedCopyOnlyWhereThePlanHasOne(t *testing.T) {
 		limits *QuotaLimits
 		mode   string
 	}{
-		"not known":       {nil, ""},
-		"another tier":    {&QuotaLimits{Tier: "fixture"}, ""},
-		"community":       {&QuotaLimits{Tier: storageTierCommunity}, "island"},
-		"pro":             {&QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: 0}}, "island"},
-		"a compute plan":  {&QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{}}, "hosted"},
-		"a compute limit": {&QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: 1 << 30}}, "hosted"},
-		"team":            {&QuotaLimits{Tier: storageTierTeam}, "hosted"},
+		"not known":       {limits: nil, mode: ""},
+		"another tier":    {limits: &QuotaLimits{Tier: "fixture"}, mode: ""},
+		"community":       {limits: &QuotaLimits{Tier: storageTierCommunity}, mode: "island"},
+		"pro":             {limits: &QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: 0}}, mode: "island"},
+		"a compute plan":  {limits: &QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{}}, mode: "hosted"},
+		"a compute limit": {limits: &QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: 1 << 30}}, mode: "hosted"},
+		"team":            {limits: &QuotaLimits{Tier: storageTierTeam}, mode: "hosted"},
 	} {
 		t.Log(name)
 		func() {

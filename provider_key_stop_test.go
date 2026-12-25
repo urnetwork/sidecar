@@ -102,8 +102,8 @@ func TestProviderKeyChildren(t *testing.T) {
 		model  string
 		starts bool
 	}{
-		"the same model": {onKey, testProviderKeyOpus, true}, "at another effort": {onKey, "anthropickey-claude-opus-5-5-low", true},
-		"another of the key's models": {onKey, "anthropickey-claude-haiku-5-5-high", false}, "from the balance": {onBalance, testProviderKeyOpus, false},
+		"the same model": {parent: onKey, model: testProviderKeyOpus, starts: true}, "at another effort": {parent: onKey, model: "anthropickey-claude-opus-5-5-low", starts: true},
+		"another of the key's models": {parent: onKey, model: "anthropickey-claude-haiku-5-5-high", starts: false}, "from the balance": {parent: onBalance, model: testProviderKeyOpus, starts: false},
 	} {
 		router.script(harnessTextCall("done"), harnessTextCall("heard"))
 		child, err := world.harness.Launch(t.Context(), test.parent.Id(), &HarnessLaunchSpec{Model: test.model, Instructions: "look"})
@@ -125,8 +125,8 @@ func TestProviderKeyChildren(t *testing.T) {
 		allow []string
 		want  bool
 	}{
-		{nil, false}, {[]string{}, false}, {[]string{"*"}, false}, {[]string{"a*"}, false}, {[]string{"engy-*"}, false}, {[]string{"anthropickey-*"}, true},
-		{[]string{"engy-*", testProviderKeyOpus}, true}, {[]string{"anthropickey-claude-haiku-*"}, false},
+		{allow: nil, want: false}, {allow: []string{}, want: false}, {allow: []string{"*"}, want: false}, {allow: []string{"a*"}, want: false}, {allow: []string{"engy-*"}, want: false}, {allow: []string{"anthropickey-*"}, want: true},
+		{allow: []string{"engy-*", testProviderKeyOpus}, want: true}, {allow: []string{"anthropickey-claude-haiku-*"}, want: false},
 	} {
 		if providerKeyModelListed(test.allow, testProviderKeyOpus) != test.want {
 			t.Errorf("allow %q lists the key's model: %t", test.allow, !test.want)

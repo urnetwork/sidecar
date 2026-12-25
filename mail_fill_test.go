@@ -228,9 +228,9 @@ func TestMailFillPagesListEveryLoginOnce(t *testing.T) {
 func TestMailFillQueryNarrows(t *testing.T) {
 	device := newMailVaultTestDevice(t, newMailVaultTestStore(), testMailVaultDeviceId, nil)
 	for _, login := range []struct{ title, username, url string }{
-		{"Corner Shop", "sam", "https://shop.example/login"},
-		{"Corner Bank", "sam.lee", "https://bank.example"},
-		{"B\u00fccher", "reader", "https://b\u00fccher.example"},
+		{title: "Corner Shop", username: "sam", url: "https://shop.example/login"},
+		{title: "Corner Bank", username: "sam.lee", url: "https://bank.example"},
+		{title: "B\u00fccher", username: "reader", url: "https://b\u00fccher.example"},
 	} {
 		entry := testMailVaultEntry("shop@otter-4821.acme.root.example", "synthetic password")
 		entry.Title, entry.Username, entry.Urls = login.title, login.username, []string{login.url, "http://hidden.example"}

@@ -198,9 +198,9 @@ func TestHarnessWaitsForAnotherCallOfItsNetwork(t *testing.T) {
 		calls int
 		stop  string
 	}{
-		{"a call ends", 6, 7, HarnessStopEnded},
+		{name: "a call ends", held: 6, calls: 7, stop: HarnessStopEnded},
 		// at 0, 10, ... 900 seconds: fifteen minutes hold 91 calls
-		{"none ends", 100, 91, HarnessStopError},
+		{name: "none ends", held: 100, calls: 91, stop: HarnessStopError},
 	} {
 		router := newHarnessScriptedRouter(t)
 		world := newHarnessTestWorld(t, router, nil, nil)

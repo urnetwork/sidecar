@@ -47,13 +47,13 @@ func TestRunGitHosts(t *testing.T) {
 		t.Fatal(err)
 	}
 	// what a run opens is noted above it, and never beside it, though a push names it there too
-	check(grandchild, []RunGitHostRepository{{"code.example/acme/app", false}, {"code.example/acme/site", true}}, "code.example/acme/site", "code.example/acme/app")
-	check(child, []RunGitHostRepository{{"code.example/acme/app", false}, {"code.example/acme/site", true}}, "code.example/acme/site", "code.example/acme/app")
-	check(sibling, []RunGitHostRepository{{"code.example/acme/app", true}}, "code.example/acme/app", "code.example/acme/site")
-	check(top, []RunGitHostRepository{{"code.example/acme/app", true}, {"code.example/acme/site", true}}, "code.example/acme/app", "code.example/acme/site")
+	check(grandchild, []RunGitHostRepository{{Name: "code.example/acme/app", Opened: false}, {Name: "code.example/acme/site", Opened: true}}, "code.example/acme/site", "code.example/acme/app")
+	check(child, []RunGitHostRepository{{Name: "code.example/acme/app", Opened: false}, {Name: "code.example/acme/site", Opened: true}}, "code.example/acme/site", "code.example/acme/app")
+	check(sibling, []RunGitHostRepository{{Name: "code.example/acme/app", Opened: true}}, "code.example/acme/app", "code.example/acme/site")
+	check(top, []RunGitHostRepository{{Name: "code.example/acme/app", Opened: true}, {Name: "code.example/acme/site", Opened: true}}, "code.example/acme/app", "code.example/acme/site")
 	// the session goes on in a run of its own, on what it had
 	start(continued, &RunGitHostStart{FromRunId: top})
-	check(continued, []RunGitHostRepository{{"code.example/acme/app", true}, {"code.example/acme/site", true}}, "code.example/acme/app", "code.example/acme/site")
+	check(continued, []RunGitHostRepository{{Name: "code.example/acme/app", Opened: true}, {Name: "code.example/acme/site", Opened: true}}, "code.example/acme/app", "code.example/acme/site")
 	// a run nobody made has none, and takes none
 	if _, _, err := runs.GitHosts(NewId()); err == nil {
 		t.Error("a run with no file answers")
