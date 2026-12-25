@@ -870,7 +870,7 @@ func TestComputeDisclosureRefusesMissingSummary(t *testing.T) {
 	}
 }
 
-// The fixture line is a disclosures line the real format takes: in a policy signed by the test compute-policy key and
+// The fixture line is a disclosures line the real format takes: in a policy signed by the tests' release keys and
 // verified by a production build's verifier, every entry renders, each locale's text equal to the fixture's byte for
 // byte.
 func TestComputeDisclosureFixtureVerifies(t *testing.T) {

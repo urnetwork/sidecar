@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // What mxedge tells a receiver about a sender (§15.4), the evidence a receiver seals at reception (§15.5), the
 // deposit that carries both (§15.7), and the files of a mailbox and of mailcfg (§15.7, §15.8).
 //
@@ -1817,6 +1819,69 @@ func (x *MailBurner) GetEnds() uint64 {
 	return 0
 }
 
+type MailBurned struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	//   device's identity key, in POST /mail/burned (15.9): what api publishes a null
+	//   MX at. It holds no site, name, category or time, and api keeps none of it but
+	//   the records
+	NetworkId     []byte   `protobuf:"bytes,1,opt,name=network_id,json=networkId,proto3" json:"network_id,omitempty"`
+	SidecarId     []byte   `protobuf:"bytes,2,opt,name=sidecar_id,json=sidecarId,proto3" json:"sidecar_id,omitempty"` // the signer
+	Labels        []string `protobuf:"bytes,3,rep,name=labels,proto3" json:"labels,omitempty"`                        // word-number labels, sorted, none twice
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MailBurned) Reset() {
+	*x = MailBurned{}
+	mi := &file_protocol_mail_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MailBurned) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MailBurned) ProtoMessage() {}
+
+func (x *MailBurned) ProtoReflect() protoreflect.Message {
+	mi := &file_protocol_mail_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MailBurned.ProtoReflect.Descriptor instead.
+func (*MailBurned) Descriptor() ([]byte, []int) {
+	return file_protocol_mail_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *MailBurned) GetNetworkId() []byte {
+	if x != nil {
+		return x.NetworkId
+	}
+	return nil
+}
+
+func (x *MailBurned) GetSidecarId() []byte {
+	if x != nil {
+		return x.SidecarId
+	}
+	return nil
+}
+
+func (x *MailBurned) GetLabels() []string {
+	if x != nil {
+		return x.Labels
+	}
+	return nil
+}
+
 type IndexEntry struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            []byte                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`           // the message id, which is the deposit id: 16 B
@@ -1841,7 +1906,7 @@ type IndexEntry struct {
 
 func (x *IndexEntry) Reset() {
 	*x = IndexEntry{}
-	mi := &file_protocol_mail_proto_msgTypes[12]
+	mi := &file_protocol_mail_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1853,7 +1918,7 @@ func (x *IndexEntry) String() string {
 func (*IndexEntry) ProtoMessage() {}
 
 func (x *IndexEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_mail_proto_msgTypes[12]
+	mi := &file_protocol_mail_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1866,7 +1931,7 @@ func (x *IndexEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IndexEntry.ProtoReflect.Descriptor instead.
 func (*IndexEntry) Descriptor() ([]byte, []int) {
-	return file_protocol_mail_proto_rawDescGZIP(), []int{12}
+	return file_protocol_mail_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *IndexEntry) GetId() []byte {
@@ -1992,7 +2057,7 @@ type MailAttachment struct {
 
 func (x *MailAttachment) Reset() {
 	*x = MailAttachment{}
-	mi := &file_protocol_mail_proto_msgTypes[13]
+	mi := &file_protocol_mail_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2004,7 +2069,7 @@ func (x *MailAttachment) String() string {
 func (*MailAttachment) ProtoMessage() {}
 
 func (x *MailAttachment) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_mail_proto_msgTypes[13]
+	mi := &file_protocol_mail_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2017,7 +2082,7 @@ func (x *MailAttachment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MailAttachment.ProtoReflect.Descriptor instead.
 func (*MailAttachment) Descriptor() ([]byte, []int) {
-	return file_protocol_mail_proto_rawDescGZIP(), []int{13}
+	return file_protocol_mail_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *MailAttachment) GetName() string {
@@ -2055,7 +2120,7 @@ type MailAuthResults struct {
 
 func (x *MailAuthResults) Reset() {
 	*x = MailAuthResults{}
-	mi := &file_protocol_mail_proto_msgTypes[14]
+	mi := &file_protocol_mail_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2067,7 +2132,7 @@ func (x *MailAuthResults) String() string {
 func (*MailAuthResults) ProtoMessage() {}
 
 func (x *MailAuthResults) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_mail_proto_msgTypes[14]
+	mi := &file_protocol_mail_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2080,7 +2145,7 @@ func (x *MailAuthResults) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MailAuthResults.ProtoReflect.Descriptor instead.
 func (*MailAuthResults) Descriptor() ([]byte, []int) {
-	return file_protocol_mail_proto_rawDescGZIP(), []int{14}
+	return file_protocol_mail_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *MailAuthResults) GetSpf() SpfVerdict {
@@ -2137,7 +2202,7 @@ type MailTlsBasis struct {
 
 func (x *MailTlsBasis) Reset() {
 	*x = MailTlsBasis{}
-	mi := &file_protocol_mail_proto_msgTypes[15]
+	mi := &file_protocol_mail_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2149,7 +2214,7 @@ func (x *MailTlsBasis) String() string {
 func (*MailTlsBasis) ProtoMessage() {}
 
 func (x *MailTlsBasis) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_mail_proto_msgTypes[15]
+	mi := &file_protocol_mail_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2162,7 +2227,7 @@ func (x *MailTlsBasis) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MailTlsBasis.ProtoReflect.Descriptor instead.
 func (*MailTlsBasis) Descriptor() ([]byte, []int) {
-	return file_protocol_mail_proto_rawDescGZIP(), []int{15}
+	return file_protocol_mail_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *MailTlsBasis) GetRule() MailTlsRule {
@@ -2202,7 +2267,7 @@ type MailIndexSegment struct {
 
 func (x *MailIndexSegment) Reset() {
 	*x = MailIndexSegment{}
-	mi := &file_protocol_mail_proto_msgTypes[16]
+	mi := &file_protocol_mail_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2214,7 +2279,7 @@ func (x *MailIndexSegment) String() string {
 func (*MailIndexSegment) ProtoMessage() {}
 
 func (x *MailIndexSegment) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_mail_proto_msgTypes[16]
+	mi := &file_protocol_mail_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2227,7 +2292,7 @@ func (x *MailIndexSegment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MailIndexSegment.ProtoReflect.Descriptor instead.
 func (*MailIndexSegment) Descriptor() ([]byte, []int) {
-	return file_protocol_mail_proto_rawDescGZIP(), []int{16}
+	return file_protocol_mail_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *MailIndexSegment) GetEntries() []*IndexEntry {
@@ -2251,7 +2316,7 @@ type MailFlagOp struct {
 
 func (x *MailFlagOp) Reset() {
 	*x = MailFlagOp{}
-	mi := &file_protocol_mail_proto_msgTypes[17]
+	mi := &file_protocol_mail_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2263,7 +2328,7 @@ func (x *MailFlagOp) String() string {
 func (*MailFlagOp) ProtoMessage() {}
 
 func (x *MailFlagOp) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_mail_proto_msgTypes[17]
+	mi := &file_protocol_mail_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2276,7 +2341,7 @@ func (x *MailFlagOp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MailFlagOp.ProtoReflect.Descriptor instead.
 func (*MailFlagOp) Descriptor() ([]byte, []int) {
-	return file_protocol_mail_proto_rawDescGZIP(), []int{17}
+	return file_protocol_mail_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *MailFlagOp) GetMessageId() []byte {
@@ -2330,7 +2395,7 @@ type MailFlagSegment struct {
 
 func (x *MailFlagSegment) Reset() {
 	*x = MailFlagSegment{}
-	mi := &file_protocol_mail_proto_msgTypes[18]
+	mi := &file_protocol_mail_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2342,7 +2407,7 @@ func (x *MailFlagSegment) String() string {
 func (*MailFlagSegment) ProtoMessage() {}
 
 func (x *MailFlagSegment) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_mail_proto_msgTypes[18]
+	mi := &file_protocol_mail_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2355,7 +2420,7 @@ func (x *MailFlagSegment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MailFlagSegment.ProtoReflect.Descriptor instead.
 func (*MailFlagSegment) Descriptor() ([]byte, []int) {
-	return file_protocol_mail_proto_rawDescGZIP(), []int{18}
+	return file_protocol_mail_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *MailFlagSegment) GetOps() []*MailFlagOp {
@@ -2375,7 +2440,7 @@ type MailGroupRef struct {
 
 func (x *MailGroupRef) Reset() {
 	*x = MailGroupRef{}
-	mi := &file_protocol_mail_proto_msgTypes[19]
+	mi := &file_protocol_mail_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2387,7 +2452,7 @@ func (x *MailGroupRef) String() string {
 func (*MailGroupRef) ProtoMessage() {}
 
 func (x *MailGroupRef) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_mail_proto_msgTypes[19]
+	mi := &file_protocol_mail_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2400,7 +2465,7 @@ func (x *MailGroupRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MailGroupRef.ProtoReflect.Descriptor instead.
 func (*MailGroupRef) Descriptor() ([]byte, []int) {
-	return file_protocol_mail_proto_rawDescGZIP(), []int{19}
+	return file_protocol_mail_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *MailGroupRef) GetRepoId() []byte {
@@ -2439,7 +2504,7 @@ type VaultEntry struct {
 
 func (x *VaultEntry) Reset() {
 	*x = VaultEntry{}
-	mi := &file_protocol_mail_proto_msgTypes[20]
+	mi := &file_protocol_mail_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2451,7 +2516,7 @@ func (x *VaultEntry) String() string {
 func (*VaultEntry) ProtoMessage() {}
 
 func (x *VaultEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_mail_proto_msgTypes[20]
+	mi := &file_protocol_mail_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2464,7 +2529,7 @@ func (x *VaultEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VaultEntry.ProtoReflect.Descriptor instead.
 func (*VaultEntry) Descriptor() ([]byte, []int) {
-	return file_protocol_mail_proto_rawDescGZIP(), []int{20}
+	return file_protocol_mail_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *VaultEntry) GetEntryId() []byte {
@@ -2579,7 +2644,7 @@ type VaultPasskey struct {
 
 func (x *VaultPasskey) Reset() {
 	*x = VaultPasskey{}
-	mi := &file_protocol_mail_proto_msgTypes[21]
+	mi := &file_protocol_mail_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2591,7 +2656,7 @@ func (x *VaultPasskey) String() string {
 func (*VaultPasskey) ProtoMessage() {}
 
 func (x *VaultPasskey) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_mail_proto_msgTypes[21]
+	mi := &file_protocol_mail_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2604,7 +2669,7 @@ func (x *VaultPasskey) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VaultPasskey.ProtoReflect.Descriptor instead.
 func (*VaultPasskey) Descriptor() ([]byte, []int) {
-	return file_protocol_mail_proto_rawDescGZIP(), []int{21}
+	return file_protocol_mail_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *VaultPasskey) GetCredentialId() []byte {
@@ -2661,7 +2726,7 @@ type VaultTotp struct {
 
 func (x *VaultTotp) Reset() {
 	*x = VaultTotp{}
-	mi := &file_protocol_mail_proto_msgTypes[22]
+	mi := &file_protocol_mail_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2673,7 +2738,7 @@ func (x *VaultTotp) String() string {
 func (*VaultTotp) ProtoMessage() {}
 
 func (x *VaultTotp) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_mail_proto_msgTypes[22]
+	mi := &file_protocol_mail_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2686,7 +2751,7 @@ func (x *VaultTotp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VaultTotp.ProtoReflect.Descriptor instead.
 func (*VaultTotp) Descriptor() ([]byte, []int) {
-	return file_protocol_mail_proto_rawDescGZIP(), []int{22}
+	return file_protocol_mail_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *VaultTotp) GetSecret() []byte {
@@ -2728,7 +2793,7 @@ type VaultUsedAt struct {
 
 func (x *VaultUsedAt) Reset() {
 	*x = VaultUsedAt{}
-	mi := &file_protocol_mail_proto_msgTypes[23]
+	mi := &file_protocol_mail_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2740,7 +2805,7 @@ func (x *VaultUsedAt) String() string {
 func (*VaultUsedAt) ProtoMessage() {}
 
 func (x *VaultUsedAt) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_mail_proto_msgTypes[23]
+	mi := &file_protocol_mail_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2753,7 +2818,7 @@ func (x *VaultUsedAt) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VaultUsedAt.ProtoReflect.Descriptor instead.
 func (*VaultUsedAt) Descriptor() ([]byte, []int) {
-	return file_protocol_mail_proto_rawDescGZIP(), []int{23}
+	return file_protocol_mail_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *VaultUsedAt) GetRegistrableDomain() string {
@@ -2788,7 +2853,7 @@ type MailForward struct {
 
 func (x *MailForward) Reset() {
 	*x = MailForward{}
-	mi := &file_protocol_mail_proto_msgTypes[24]
+	mi := &file_protocol_mail_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2800,7 +2865,7 @@ func (x *MailForward) String() string {
 func (*MailForward) ProtoMessage() {}
 
 func (x *MailForward) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_mail_proto_msgTypes[24]
+	mi := &file_protocol_mail_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2813,7 +2878,7 @@ func (x *MailForward) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MailForward.ProtoReflect.Descriptor instead.
 func (*MailForward) Descriptor() ([]byte, []int) {
-	return file_protocol_mail_proto_rawDescGZIP(), []int{24}
+	return file_protocol_mail_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *MailForward) GetAddress() string {
@@ -2847,7 +2912,7 @@ type MailReverseAlias struct {
 
 func (x *MailReverseAlias) Reset() {
 	*x = MailReverseAlias{}
-	mi := &file_protocol_mail_proto_msgTypes[25]
+	mi := &file_protocol_mail_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2859,7 +2924,7 @@ func (x *MailReverseAlias) String() string {
 func (*MailReverseAlias) ProtoMessage() {}
 
 func (x *MailReverseAlias) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_mail_proto_msgTypes[25]
+	mi := &file_protocol_mail_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2872,7 +2937,7 @@ func (x *MailReverseAlias) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MailReverseAlias.ProtoReflect.Descriptor instead.
 func (*MailReverseAlias) Descriptor() ([]byte, []int) {
-	return file_protocol_mail_proto_rawDescGZIP(), []int{25}
+	return file_protocol_mail_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *MailReverseAlias) GetOriginalSender() string {
@@ -2900,7 +2965,7 @@ type MailReverseAliasKey struct {
 
 func (x *MailReverseAliasKey) Reset() {
 	*x = MailReverseAliasKey{}
-	mi := &file_protocol_mail_proto_msgTypes[26]
+	mi := &file_protocol_mail_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2912,7 +2977,7 @@ func (x *MailReverseAliasKey) String() string {
 func (*MailReverseAliasKey) ProtoMessage() {}
 
 func (x *MailReverseAliasKey) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_mail_proto_msgTypes[26]
+	mi := &file_protocol_mail_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2925,7 +2990,7 @@ func (x *MailReverseAliasKey) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MailReverseAliasKey.ProtoReflect.Descriptor instead.
 func (*MailReverseAliasKey) Descriptor() ([]byte, []int) {
-	return file_protocol_mail_proto_rawDescGZIP(), []int{26}
+	return file_protocol_mail_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *MailReverseAliasKey) GetKey() []byte {
@@ -2945,7 +3010,7 @@ type MailBlockKey struct {
 
 func (x *MailBlockKey) Reset() {
 	*x = MailBlockKey{}
-	mi := &file_protocol_mail_proto_msgTypes[27]
+	mi := &file_protocol_mail_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2957,7 +3022,7 @@ func (x *MailBlockKey) String() string {
 func (*MailBlockKey) ProtoMessage() {}
 
 func (x *MailBlockKey) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_mail_proto_msgTypes[27]
+	mi := &file_protocol_mail_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2970,7 +3035,7 @@ func (x *MailBlockKey) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MailBlockKey.ProtoReflect.Descriptor instead.
 func (*MailBlockKey) Descriptor() ([]byte, []int) {
-	return file_protocol_mail_proto_rawDescGZIP(), []int{27}
+	return file_protocol_mail_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *MailBlockKey) GetKey() []byte {
@@ -2995,7 +3060,7 @@ type MailRecipientApproval struct {
 
 func (x *MailRecipientApproval) Reset() {
 	*x = MailRecipientApproval{}
-	mi := &file_protocol_mail_proto_msgTypes[28]
+	mi := &file_protocol_mail_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3007,7 +3072,7 @@ func (x *MailRecipientApproval) String() string {
 func (*MailRecipientApproval) ProtoMessage() {}
 
 func (x *MailRecipientApproval) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_mail_proto_msgTypes[28]
+	mi := &file_protocol_mail_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3020,7 +3085,7 @@ func (x *MailRecipientApproval) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MailRecipientApproval.ProtoReflect.Descriptor instead.
 func (*MailRecipientApproval) Descriptor() ([]byte, []int) {
-	return file_protocol_mail_proto_rawDescGZIP(), []int{28}
+	return file_protocol_mail_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *MailRecipientApproval) GetAlias() string {
@@ -3069,7 +3134,7 @@ type SmtpOutboxEntry struct {
 
 func (x *SmtpOutboxEntry) Reset() {
 	*x = SmtpOutboxEntry{}
-	mi := &file_protocol_mail_proto_msgTypes[29]
+	mi := &file_protocol_mail_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3081,7 +3146,7 @@ func (x *SmtpOutboxEntry) String() string {
 func (*SmtpOutboxEntry) ProtoMessage() {}
 
 func (x *SmtpOutboxEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_mail_proto_msgTypes[29]
+	mi := &file_protocol_mail_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3094,7 +3159,7 @@ func (x *SmtpOutboxEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SmtpOutboxEntry.ProtoReflect.Descriptor instead.
 func (*SmtpOutboxEntry) Descriptor() ([]byte, []int) {
-	return file_protocol_mail_proto_rawDescGZIP(), []int{29}
+	return file_protocol_mail_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *SmtpOutboxEntry) GetEffectKey() []byte {
@@ -3170,7 +3235,7 @@ type MailOutcome struct {
 
 func (x *MailOutcome) Reset() {
 	*x = MailOutcome{}
-	mi := &file_protocol_mail_proto_msgTypes[30]
+	mi := &file_protocol_mail_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3182,7 +3247,7 @@ func (x *MailOutcome) String() string {
 func (*MailOutcome) ProtoMessage() {}
 
 func (x *MailOutcome) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_mail_proto_msgTypes[30]
+	mi := &file_protocol_mail_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3195,7 +3260,7 @@ func (x *MailOutcome) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MailOutcome.ProtoReflect.Descriptor instead.
 func (*MailOutcome) Descriptor() ([]byte, []int) {
-	return file_protocol_mail_proto_rawDescGZIP(), []int{30}
+	return file_protocol_mail_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *MailOutcome) GetDomain() string {
@@ -3273,7 +3338,7 @@ type MailOutcomeRecord struct {
 
 func (x *MailOutcomeRecord) Reset() {
 	*x = MailOutcomeRecord{}
-	mi := &file_protocol_mail_proto_msgTypes[31]
+	mi := &file_protocol_mail_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3285,7 +3350,7 @@ func (x *MailOutcomeRecord) String() string {
 func (*MailOutcomeRecord) ProtoMessage() {}
 
 func (x *MailOutcomeRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_mail_proto_msgTypes[31]
+	mi := &file_protocol_mail_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3298,7 +3363,7 @@ func (x *MailOutcomeRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MailOutcomeRecord.ProtoReflect.Descriptor instead.
 func (*MailOutcomeRecord) Descriptor() ([]byte, []int) {
-	return file_protocol_mail_proto_rawDescGZIP(), []int{31}
+	return file_protocol_mail_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *MailOutcomeRecord) GetOutcomes() []*MailOutcome {
@@ -3338,7 +3403,7 @@ type MailRecipientProgress struct {
 
 func (x *MailRecipientProgress) Reset() {
 	*x = MailRecipientProgress{}
-	mi := &file_protocol_mail_proto_msgTypes[32]
+	mi := &file_protocol_mail_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3350,7 +3415,7 @@ func (x *MailRecipientProgress) String() string {
 func (*MailRecipientProgress) ProtoMessage() {}
 
 func (x *MailRecipientProgress) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_mail_proto_msgTypes[32]
+	mi := &file_protocol_mail_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3363,7 +3428,7 @@ func (x *MailRecipientProgress) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MailRecipientProgress.ProtoReflect.Descriptor instead.
 func (*MailRecipientProgress) Descriptor() ([]byte, []int) {
-	return file_protocol_mail_proto_rawDescGZIP(), []int{32}
+	return file_protocol_mail_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *MailRecipientProgress) GetDomain() string {
@@ -3436,7 +3501,7 @@ type MailProverRecord struct {
 
 func (x *MailProverRecord) Reset() {
 	*x = MailProverRecord{}
-	mi := &file_protocol_mail_proto_msgTypes[33]
+	mi := &file_protocol_mail_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3448,7 +3513,7 @@ func (x *MailProverRecord) String() string {
 func (*MailProverRecord) ProtoMessage() {}
 
 func (x *MailProverRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_mail_proto_msgTypes[33]
+	mi := &file_protocol_mail_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3461,7 +3526,7 @@ func (x *MailProverRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MailProverRecord.ProtoReflect.Descriptor instead.
 func (*MailProverRecord) Descriptor() ([]byte, []int) {
-	return file_protocol_mail_proto_rawDescGZIP(), []int{33}
+	return file_protocol_mail_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *MailProverRecord) GetSmtpDataProofBytes() uint64 {
@@ -3537,7 +3602,7 @@ type MailSpamModel struct {
 
 func (x *MailSpamModel) Reset() {
 	*x = MailSpamModel{}
-	mi := &file_protocol_mail_proto_msgTypes[34]
+	mi := &file_protocol_mail_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3549,7 +3614,7 @@ func (x *MailSpamModel) String() string {
 func (*MailSpamModel) ProtoMessage() {}
 
 func (x *MailSpamModel) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_mail_proto_msgTypes[34]
+	mi := &file_protocol_mail_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3562,7 +3627,7 @@ func (x *MailSpamModel) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MailSpamModel.ProtoReflect.Descriptor instead.
 func (*MailSpamModel) Descriptor() ([]byte, []int) {
-	return file_protocol_mail_proto_rawDescGZIP(), []int{34}
+	return file_protocol_mail_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *MailSpamModel) GetVersion() uint32 {
@@ -3589,7 +3654,7 @@ type MailInboxPreferences struct {
 
 func (x *MailInboxPreferences) Reset() {
 	*x = MailInboxPreferences{}
-	mi := &file_protocol_mail_proto_msgTypes[35]
+	mi := &file_protocol_mail_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3601,7 +3666,7 @@ func (x *MailInboxPreferences) String() string {
 func (*MailInboxPreferences) ProtoMessage() {}
 
 func (x *MailInboxPreferences) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_mail_proto_msgTypes[35]
+	mi := &file_protocol_mail_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3614,7 +3679,7 @@ func (x *MailInboxPreferences) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MailInboxPreferences.ProtoReflect.Descriptor instead.
 func (*MailInboxPreferences) Descriptor() ([]byte, []int) {
-	return file_protocol_mail_proto_rawDescGZIP(), []int{35}
+	return file_protocol_mail_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *MailInboxPreferences) GetEntries() []*MailInboxPreferenceEntry {
@@ -3636,7 +3701,7 @@ type MailInboxPreferenceEntry struct {
 
 func (x *MailInboxPreferenceEntry) Reset() {
 	*x = MailInboxPreferenceEntry{}
-	mi := &file_protocol_mail_proto_msgTypes[36]
+	mi := &file_protocol_mail_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3648,7 +3713,7 @@ func (x *MailInboxPreferenceEntry) String() string {
 func (*MailInboxPreferenceEntry) ProtoMessage() {}
 
 func (x *MailInboxPreferenceEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_mail_proto_msgTypes[36]
+	mi := &file_protocol_mail_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3661,7 +3726,7 @@ func (x *MailInboxPreferenceEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MailInboxPreferenceEntry.ProtoReflect.Descriptor instead.
 func (*MailInboxPreferenceEntry) Descriptor() ([]byte, []int) {
-	return file_protocol_mail_proto_rawDescGZIP(), []int{36}
+	return file_protocol_mail_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *MailInboxPreferenceEntry) GetAddress() string {
@@ -3797,7 +3862,14 @@ const file_protocol_mail_proto_rawDesc = "" +
 	"\tsuccessor\x18\b \x01(\tR\tsuccessor\x12\x18\n" +
 	"\arotated\x18\t \x01(\x04R\arotated\x12\x12\n" +
 	"\x04ends\x18\n" +
-	" \x01(\x04R\x04ends\"\xc7\x04\n" +
+	" \x01(\x04R\x04ends\"b\n" +
+	"\n" +
+	"MailBurned\x12\x1d\n" +
+	"\n" +
+	"network_id\x18\x01 \x01(\fR\tnetworkId\x12\x1d\n" +
+	"\n" +
+	"sidecar_id\x18\x02 \x01(\fR\tsidecarId\x12\x16\n" +
+	"\x06labels\x18\x03 \x03(\tR\x06labels\"\xc7\x04\n" +
 	"\n" +
 	"IndexEntry\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\fR\x02id\x12\x18\n" +
@@ -4071,7 +4143,7 @@ func file_protocol_mail_proto_rawDescGZIP() []byte {
 }
 
 var file_protocol_mail_proto_enumTypes = make([]protoimpl.EnumInfo, 14)
-var file_protocol_mail_proto_msgTypes = make([]protoimpl.MessageInfo, 37)
+var file_protocol_mail_proto_msgTypes = make([]protoimpl.MessageInfo, 38)
 var file_protocol_mail_proto_goTypes = []any{
 	(SpfVerdict)(0),                  // 0: urnetwork.sidecar.SpfVerdict
 	(DkimVerdict)(0),                 // 1: urnetwork.sidecar.DkimVerdict
@@ -4099,31 +4171,32 @@ var file_protocol_mail_proto_goTypes = []any{
 	(*MailDeposit)(nil),              // 23: urnetwork.sidecar.MailDeposit
 	(*MailAddress)(nil),              // 24: urnetwork.sidecar.MailAddress
 	(*MailBurner)(nil),               // 25: urnetwork.sidecar.MailBurner
-	(*IndexEntry)(nil),               // 26: urnetwork.sidecar.IndexEntry
-	(*MailAttachment)(nil),           // 27: urnetwork.sidecar.MailAttachment
-	(*MailAuthResults)(nil),          // 28: urnetwork.sidecar.MailAuthResults
-	(*MailTlsBasis)(nil),             // 29: urnetwork.sidecar.MailTlsBasis
-	(*MailIndexSegment)(nil),         // 30: urnetwork.sidecar.MailIndexSegment
-	(*MailFlagOp)(nil),               // 31: urnetwork.sidecar.MailFlagOp
-	(*MailFlagSegment)(nil),          // 32: urnetwork.sidecar.MailFlagSegment
-	(*MailGroupRef)(nil),             // 33: urnetwork.sidecar.MailGroupRef
-	(*VaultEntry)(nil),               // 34: urnetwork.sidecar.VaultEntry
-	(*VaultPasskey)(nil),             // 35: urnetwork.sidecar.VaultPasskey
-	(*VaultTotp)(nil),                // 36: urnetwork.sidecar.VaultTotp
-	(*VaultUsedAt)(nil),              // 37: urnetwork.sidecar.VaultUsedAt
-	(*MailForward)(nil),              // 38: urnetwork.sidecar.MailForward
-	(*MailReverseAlias)(nil),         // 39: urnetwork.sidecar.MailReverseAlias
-	(*MailReverseAliasKey)(nil),      // 40: urnetwork.sidecar.MailReverseAliasKey
-	(*MailBlockKey)(nil),             // 41: urnetwork.sidecar.MailBlockKey
-	(*MailRecipientApproval)(nil),    // 42: urnetwork.sidecar.MailRecipientApproval
-	(*SmtpOutboxEntry)(nil),          // 43: urnetwork.sidecar.SmtpOutboxEntry
-	(*MailOutcome)(nil),              // 44: urnetwork.sidecar.MailOutcome
-	(*MailOutcomeRecord)(nil),        // 45: urnetwork.sidecar.MailOutcomeRecord
-	(*MailRecipientProgress)(nil),    // 46: urnetwork.sidecar.MailRecipientProgress
-	(*MailProverRecord)(nil),         // 47: urnetwork.sidecar.MailProverRecord
-	(*MailSpamModel)(nil),            // 48: urnetwork.sidecar.MailSpamModel
-	(*MailInboxPreferences)(nil),     // 49: urnetwork.sidecar.MailInboxPreferences
-	(*MailInboxPreferenceEntry)(nil), // 50: urnetwork.sidecar.MailInboxPreferenceEntry
+	(*MailBurned)(nil),               // 26: urnetwork.sidecar.MailBurned
+	(*IndexEntry)(nil),               // 27: urnetwork.sidecar.IndexEntry
+	(*MailAttachment)(nil),           // 28: urnetwork.sidecar.MailAttachment
+	(*MailAuthResults)(nil),          // 29: urnetwork.sidecar.MailAuthResults
+	(*MailTlsBasis)(nil),             // 30: urnetwork.sidecar.MailTlsBasis
+	(*MailIndexSegment)(nil),         // 31: urnetwork.sidecar.MailIndexSegment
+	(*MailFlagOp)(nil),               // 32: urnetwork.sidecar.MailFlagOp
+	(*MailFlagSegment)(nil),          // 33: urnetwork.sidecar.MailFlagSegment
+	(*MailGroupRef)(nil),             // 34: urnetwork.sidecar.MailGroupRef
+	(*VaultEntry)(nil),               // 35: urnetwork.sidecar.VaultEntry
+	(*VaultPasskey)(nil),             // 36: urnetwork.sidecar.VaultPasskey
+	(*VaultTotp)(nil),                // 37: urnetwork.sidecar.VaultTotp
+	(*VaultUsedAt)(nil),              // 38: urnetwork.sidecar.VaultUsedAt
+	(*MailForward)(nil),              // 39: urnetwork.sidecar.MailForward
+	(*MailReverseAlias)(nil),         // 40: urnetwork.sidecar.MailReverseAlias
+	(*MailReverseAliasKey)(nil),      // 41: urnetwork.sidecar.MailReverseAliasKey
+	(*MailBlockKey)(nil),             // 42: urnetwork.sidecar.MailBlockKey
+	(*MailRecipientApproval)(nil),    // 43: urnetwork.sidecar.MailRecipientApproval
+	(*SmtpOutboxEntry)(nil),          // 44: urnetwork.sidecar.SmtpOutboxEntry
+	(*MailOutcome)(nil),              // 45: urnetwork.sidecar.MailOutcome
+	(*MailOutcomeRecord)(nil),        // 46: urnetwork.sidecar.MailOutcomeRecord
+	(*MailRecipientProgress)(nil),    // 47: urnetwork.sidecar.MailRecipientProgress
+	(*MailProverRecord)(nil),         // 48: urnetwork.sidecar.MailProverRecord
+	(*MailSpamModel)(nil),            // 49: urnetwork.sidecar.MailSpamModel
+	(*MailInboxPreferences)(nil),     // 50: urnetwork.sidecar.MailInboxPreferences
+	(*MailInboxPreferenceEntry)(nil), // 51: urnetwork.sidecar.MailInboxPreferenceEntry
 }
 var file_protocol_mail_proto_depIdxs = []int32{
 	17, // 0: urnetwork.sidecar.MailAuthEvidence.spf:type_name -> urnetwork.sidecar.SpfResult
@@ -4139,31 +4212,31 @@ var file_protocol_mail_proto_depIdxs = []int32{
 	4,  // 10: urnetwork.sidecar.MailHint.kind:type_name -> urnetwork.sidecar.MailHintKind
 	14, // 11: urnetwork.sidecar.MailDeposit.ingress:type_name -> urnetwork.sidecar.MailIngress
 	15, // 12: urnetwork.sidecar.MailDeposit.evidence:type_name -> urnetwork.sidecar.MailAuthEvidence
-	26, // 13: urnetwork.sidecar.MailDeposit.merged:type_name -> urnetwork.sidecar.IndexEntry
+	27, // 13: urnetwork.sidecar.MailDeposit.merged:type_name -> urnetwork.sidecar.IndexEntry
 	5,  // 14: urnetwork.sidecar.MailAddress.kind:type_name -> urnetwork.sidecar.MailAddressKind
 	6,  // 15: urnetwork.sidecar.MailBurner.state:type_name -> urnetwork.sidecar.MailBurnerState
-	27, // 16: urnetwork.sidecar.IndexEntry.attachments:type_name -> urnetwork.sidecar.MailAttachment
-	28, // 17: urnetwork.sidecar.IndexEntry.auth_results:type_name -> urnetwork.sidecar.MailAuthResults
+	28, // 16: urnetwork.sidecar.IndexEntry.attachments:type_name -> urnetwork.sidecar.MailAttachment
+	29, // 17: urnetwork.sidecar.IndexEntry.auth_results:type_name -> urnetwork.sidecar.MailAuthResults
 	7,  // 18: urnetwork.sidecar.IndexEntry.tls_label:type_name -> urnetwork.sidecar.MailTlsLabel
-	29, // 19: urnetwork.sidecar.IndexEntry.tls_basis:type_name -> urnetwork.sidecar.MailTlsBasis
+	30, // 19: urnetwork.sidecar.IndexEntry.tls_basis:type_name -> urnetwork.sidecar.MailTlsBasis
 	0,  // 20: urnetwork.sidecar.MailAuthResults.spf:type_name -> urnetwork.sidecar.SpfVerdict
 	1,  // 21: urnetwork.sidecar.MailAuthResults.dkim:type_name -> urnetwork.sidecar.DkimVerdict
 	2,  // 22: urnetwork.sidecar.MailAuthResults.dmarc:type_name -> urnetwork.sidecar.DmarcVerdict
 	3,  // 23: urnetwork.sidecar.MailAuthResults.arc:type_name -> urnetwork.sidecar.ArcVerdict
 	8,  // 24: urnetwork.sidecar.MailTlsBasis.rule:type_name -> urnetwork.sidecar.MailTlsRule
-	26, // 25: urnetwork.sidecar.MailIndexSegment.entries:type_name -> urnetwork.sidecar.IndexEntry
+	27, // 25: urnetwork.sidecar.MailIndexSegment.entries:type_name -> urnetwork.sidecar.IndexEntry
 	9,  // 26: urnetwork.sidecar.MailFlagOp.op:type_name -> urnetwork.sidecar.MailFlagKind
-	31, // 27: urnetwork.sidecar.MailFlagSegment.ops:type_name -> urnetwork.sidecar.MailFlagOp
-	36, // 28: urnetwork.sidecar.VaultEntry.totp:type_name -> urnetwork.sidecar.VaultTotp
-	37, // 29: urnetwork.sidecar.VaultEntry.used_at:type_name -> urnetwork.sidecar.VaultUsedAt
+	32, // 27: urnetwork.sidecar.MailFlagSegment.ops:type_name -> urnetwork.sidecar.MailFlagOp
+	37, // 28: urnetwork.sidecar.VaultEntry.totp:type_name -> urnetwork.sidecar.VaultTotp
+	38, // 29: urnetwork.sidecar.VaultEntry.used_at:type_name -> urnetwork.sidecar.VaultUsedAt
 	10, // 30: urnetwork.sidecar.VaultEntry.state:type_name -> urnetwork.sidecar.VaultEntryState
-	35, // 31: urnetwork.sidecar.VaultEntry.passkey:type_name -> urnetwork.sidecar.VaultPasskey
+	36, // 31: urnetwork.sidecar.VaultEntry.passkey:type_name -> urnetwork.sidecar.VaultPasskey
 	11, // 32: urnetwork.sidecar.VaultTotp.algorithm:type_name -> urnetwork.sidecar.VaultTotpAlgorithm
 	12, // 33: urnetwork.sidecar.MailOutcome.mode:type_name -> urnetwork.sidecar.MailSendMode
 	13, // 34: urnetwork.sidecar.MailOutcome.outcome:type_name -> urnetwork.sidecar.MailOutcomeKind
-	44, // 35: urnetwork.sidecar.MailOutcomeRecord.outcomes:type_name -> urnetwork.sidecar.MailOutcome
-	46, // 36: urnetwork.sidecar.MailOutcomeRecord.recipient_progress:type_name -> urnetwork.sidecar.MailRecipientProgress
-	50, // 37: urnetwork.sidecar.MailInboxPreferences.entries:type_name -> urnetwork.sidecar.MailInboxPreferenceEntry
+	45, // 35: urnetwork.sidecar.MailOutcomeRecord.outcomes:type_name -> urnetwork.sidecar.MailOutcome
+	47, // 36: urnetwork.sidecar.MailOutcomeRecord.recipient_progress:type_name -> urnetwork.sidecar.MailRecipientProgress
+	51, // 37: urnetwork.sidecar.MailInboxPreferences.entries:type_name -> urnetwork.sidecar.MailInboxPreferenceEntry
 	38, // [38:38] is the sub-list for method output_type
 	38, // [38:38] is the sub-list for method input_type
 	38, // [38:38] is the sub-list for extension type_name
@@ -4182,7 +4255,7 @@ func file_protocol_mail_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_protocol_mail_proto_rawDesc), len(file_protocol_mail_proto_rawDesc)),
 			NumEnums:      14,
-			NumMessages:   37,
+			NumMessages:   38,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
