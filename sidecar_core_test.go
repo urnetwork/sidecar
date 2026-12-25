@@ -195,7 +195,13 @@ type testEnrollment struct {
 // An open instance holding an enrollment of generation 1, on a memory backend and a key store holding W.
 func newTestEnrolledInstance(t *testing.T) (*SidecarInstance, *testEnrollment) {
 	t.Helper()
-	instance := newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore())
+	return newTestEnrolledInstanceOn(t, NewSidecarMemoryBackend())
+}
+
+// The same on backend.
+func newTestEnrolledInstanceOn(t *testing.T, backend SidecarStoreBackend) (*SidecarInstance, *testEnrollment) {
+	t.Helper()
+	instance := newInstanceOn(t, backend, newFakeKeyStore())
 	if err := instance.Unlock(testPass); err != nil {
 		t.Fatal(err)
 	}
@@ -361,6 +367,24 @@ func TestNewSidecarRunsTheEnrolledGeneration(t *testing.T) {
 	awaitSidecarStatus(t, sidecar, atStatus(SidecarStateOnline, 1))
 	platform.connected.Set(false)
 	awaitSidecarStatus(t, sidecar, atStatus(SidecarStateOffline, 1))
+}
+
+// The host hears of the strategy the Sidecar dials by once, before its first client opens on it.
+func TestNewSidecarHandsItsStrategyToTheHost(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	platform := newTestSidecarPlatform()
+	settings := testSidecarSettings(platform)
+	var strategies []*connect.ClientStrategy
+	settings.Connect.ClientStrategyOpened = func(strategy *connect.ClientStrategy) {
+		strategies = append(strategies, strategy)
+	}
+	newTestRunningSidecar(t, instance, &enrollment.networkId, settings)
+	if len(strategies) != 1 || strategies[0] == nil {
+		t.Fatalf("the host heard of %d strategies", len(strategies))
+	}
+	if opened := platform.awaitOpened(t, 1); opened.args.ClientStrategy != strategies[0] {
+		t.Error("the client dials by another strategy")
+	}
 }
 
 // A Sidecar with no enrollment stays Unenrolled and opens no client.

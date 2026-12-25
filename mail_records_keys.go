@@ -100,7 +100,7 @@ func (self *SmtpDkimKeys) retiredWithPublishLock(lost string) ([]*SmtpDkimKeyRet
 		return cmp.Or(cmp.Compare(b.RetireTimeMs, a.RetireTimeMs), strings.Compare(a.Selector, b.Selector))
 	})
 	var retire []*SmtpDkimKeyRetire
-	for _, record := range retired[:min(len(retired), max(0, self.settings.DkimRepostRetireMaxCount))] {
+	for _, record := range retired {
 		retire = append(retire, &SmtpDkimKeyRetire{Selector: record.Selector, Domain: record.Domain})
 	}
 	return retire, nil
@@ -175,9 +175,17 @@ func (self *SmtpDkimKeys) checkWithPublishLock(ctx context.Context, record *smtp
 		if err != nil {
 			return "", row, err
 		}
+		// what the publish's own call has no room for goes first: once the selector is served no post names them again,
+		// and one that fails here has the next post begin anew
+		beside := min(len(retire), max(0, self.settings.DkimRepostRetireMaxCount))
+		for batch := range slices.Chunk(retire[beside:], max(1, self.settings.DkimRetireMaxCount)) {
+			if err := self.postWithPublishLock(ctx, &SmtpDkimKeysArgs{Retire: batch}); err != nil {
+				return "", row, err
+			}
+		}
 		err = self.postWithPublishLock(ctx, &SmtpDkimKeysArgs{Publish: []*SmtpDkimKeyPublish{{
 			Selector: record.Selector, Domain: record.Domain, PublicKey: slices.Clone(record.PublicKey),
-		}}, Retire: retire})
+		}}, Retire: retire[:beside]})
 		if err != nil {
 			return "", row, err
 		}

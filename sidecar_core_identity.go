@@ -90,7 +90,13 @@ func (self *Sidecar) reconcileOpen() {
 	secrets := self.instance.secrets(*networkId, sidecarCoreSecretsNamespace)
 	restored := self.instance.networkRestored(networkId)
 	if runGeneration && self.runningGeneration() == nil && self.enrollLock.TryLock() {
-		bound, err := self.resumeBinding(self.ctx, networkId, false, sidecarBindingSource{operation: bindingRecovery}, nil)
+		bound, err := self.recoverBinding(networkId)
+		unfinished := err != nil && !errors.Is(err, ErrSidecarStoreFailed) && !errors.Is(err, ErrSidecarKeystoreLost) &&
+			!errors.Is(err, ErrSidecarStoreLocked) && !restored && !self.goesOnBeforeBinding(self.ctx, secrets, err)
+		if unfinished {
+			// under enrollLock still, so a logout that holds the identity again for its sign-out does not lose it here
+			self.setIdentity(nil, nil)
+		}
 		self.enrollLock.Unlock()
 		if bound != nil {
 			// finishBinding woke the loop after installing every local record.
@@ -100,11 +106,13 @@ func (self *Sidecar) reconcileOpen() {
 			self.lockFailedKeychain(err)
 			return
 		}
-		if err != nil && !errors.Is(err, ErrSidecarKeystoreLost) && !errors.Is(err, ErrSidecarStoreLocked) && !restored &&
-			!(sidecarBearerRefused(err) && self.committedBindingStands(self.ctx, secrets)) {
+		if unfinished {
 			self.log.Warningf("[identity]the pending binding did not finish: %s", err)
-			self.setIdentity(nil, nil)
 			self.leaveForUnenrolled("")
+			if !errors.Is(err, ErrSidecarRestored) {
+				// another machine's candidate is never this one's to finish
+				self.retryPendingBinding()
+			}
 			return
 		}
 	}
@@ -156,6 +164,7 @@ func (self *Sidecar) reconcileOpen() {
 		return
 	}
 	self.reconcileStoreIdentity(record.identity.SidecarId)
+	self.raiseMissedAlarms()
 
 	identity := record.identity
 	if identity.Generation <= endedGeneration {
@@ -200,6 +209,10 @@ func (self *Sidecar) reconcileOpen() {
 		return
 	}
 	self.instance.finishStartOverReceipt(*networkId, secrets)
+	if self.isSigningOut() {
+		// the logout wakes the loop as it ends
+		return
+	}
 	if !runGeneration || (foreground != nil && !foreground.allowsItem()) {
 		if self.runningGeneration() == nil {
 			self.publishPausedEnrollment(identity.Generation)
@@ -217,12 +230,14 @@ func (self *Sidecar) reconcileOpen() {
 		}
 		defer clear(connectIdentitySeed)
 		if err := persistSidecarConnectIdentitySeed(secrets, identity, connectIdentitySeed); err != nil {
-			if errors.Is(err, ErrSidecarStoreLocked) || errors.Is(err, ErrSidecarStoreFailed) || errors.Is(err, ErrSidecarKeystoreLost) {
+			failed := errors.Is(err, ErrSidecarStoreFailed) && !storeDiskFull(err)
+			if failed || errors.Is(err, ErrSidecarStoreLocked) || errors.Is(err, ErrSidecarKeystoreLost) {
 				self.connectIdentityFailed(err, observedRecord)
 				return
 			}
-			// the keychain is open and the write did not finish: the client runs on the seed all the same, and a later
-			// start that finds no record of it draws another, a restart costing its peers' contracts as without one
+			// the keychain is open and the write did not finish, as on a full disk: the client runs on the seed all the
+			// same, and a later start that finds no record of it draws another, a restart costing its peers' contracts as
+			// without one
 			self.log.Warningf("[sidecar]generation %d's connect identity was not kept: %s", identity.Generation, err)
 		}
 	}

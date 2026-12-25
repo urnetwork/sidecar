@@ -170,6 +170,7 @@ type testWebSearchEnclaveBudget struct {
 	runBudgets []*ComputeBudget
 }
 
+// Admits the hold, noting its agent and its run's budgets.
 func (self *testWebSearchEnclaveBudget) Hold(ctx context.Context, holdId Id, agentId *Id, runBudgets []*ComputeBudget, priceNanoUsd int64) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -186,8 +187,12 @@ func (self *testWebSearchEnclaveBudget) Release(holdId Id) error {
 	return nil
 }
 
-// A broker no search reaches here.
+// A broker that takes the device's searches, none of which gets as far as a payment here.
 type testWebSearchEnclaveBroker struct{}
+
+func (self *testWebSearchEnclaveBroker) CheckAdmission(ctx context.Context) error {
+	return nil
+}
 
 func (self *testWebSearchEnclaveBroker) Authorize(ctx context.Context, request *protocol.ComputeSearchAuthorizeRequest) (*protocol.ComputeSearchAuthorizeResponse, error) {
 	return nil, errors.New("no broker in this test")

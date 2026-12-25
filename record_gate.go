@@ -689,14 +689,23 @@ func (self *ApprovalInbox) freshStatus(ctx context.Context, approvalId Id) (*App
 	if err := self.ensureLoaded(); err != nil {
 		return nil, err
 	}
-	waiting := func() bool {
+	waiting, decided := func() (bool, bool) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		indexed, ok := self.approvalIdRequests[approvalId]
-		return ok && (!indexed.decided || indexed.lacking) && !self.logCancelledApprovalIds[approvalId]
+		if !ok || self.logCancelledApprovalIds[approvalId] {
+			return false, false
+		}
+		return !indexed.decided || indexed.lacking, indexed.decided
 	}()
 	if waiting {
-		if err := self.pollOne(ctx, approvalId); err != nil && ctx.Err() != nil {
+		var err error
+		if decided {
+			err = self.pollDecided(ctx, approvalId, self.args.Clock.Now())
+		} else {
+			err = self.pollOne(ctx, approvalId)
+		}
+		if err != nil && ctx.Err() != nil {
 			return nil, err
 		}
 	}

@@ -56,7 +56,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
-	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The names a query gives its log (RECORD.md section 5.6's log row); any other is an R log's id.
@@ -800,22 +799,27 @@ func recordQueryLeaveOut(value any) {
 }
 
 // The logs run_coverage and approval_status read: the vault and the team record, those of names when any are named,
-// each where this sidecar reads it.
-func (self *RecordProjection) coverageLogs(names []string) []*RecordProjectionLog {
+// each where this sidecar reads it. ErrRecordLogUnread before the config is read, when none of them is known.
+func (self *RecordProjection) coverageLogs(names []string) ([]*RecordProjectionLog, error) {
 	logs := []*RecordProjectionLog{}
 	for _, name := range []string{RecordProjectionLogVault, RecordProjectionLogTeam} {
 		if 0 < len(names) && !slices.Contains(names, name) {
 			continue
 		}
-		if log, err := self.ResolveLog(name); err == nil {
+		log, err := self.ResolveLog(name)
+		if errors.Is(err, ErrRecordLogUnread) {
+			return nil, err
+		}
+		if err == nil {
 			logs = append(logs, log)
 		}
 	}
-	return logs
+	return logs, nil
 }
 
 // run_coverage: the newest coverage entry of each run in the logs this sidecar reads, with its log; a run with none
-// shows open. Rows sort by log, then by run id; the cursor is the index past the last row of the page.
+// shows open. Rows sort by log, then by run id; the cursor is the index past the last row of the page. ErrRecordLogUnread
+// before the config is read, never a page with no run, which would say that none is open.
 func (self *RecordProjection) Coverage(ctx context.Context, args *RecordCoverageArgs) (*RecordCoveragePage, error) {
 	if args == nil {
 		args = &RecordCoverageArgs{}
@@ -831,7 +835,11 @@ func (self *RecordProjection) Coverage(ctx context.Context, args *RecordCoverage
 		// the writer of the last event
 		lastWriterId Id
 	}
-	for _, log := range self.coverageLogs(args.Logs) {
+	logs, err := self.coverageLogs(args.Logs)
+	if err != nil {
+		return nil, err
+	}
+	for _, log := range logs {
 		entries, stale, err := self.entries(ctx, log)
 		if err != nil {
 			return nil, err
@@ -995,11 +1003,15 @@ func (self *RecordProjection) ledgerApprovalRow(ctx context.Context, approvalId 
 	}
 	state, err := self.inbox.args.Ledger.State(approvalId)
 	if err == nil && state.Request != nil {
-		if request, err := ParseStoredApprovalRequest(state.Request); err == nil && len(request.Request.GetRunId()) != 0 {
-			runId := recordIdOf(request.Request.GetRunId())
-			row.RunId = &runId
-		}
 		approves, _ := approvalKeptDecisions(state)
+		if request, err := ParseStoredApprovalRequest(state.Request); err == nil {
+			if len(request.Request.GetRunId()) != 0 {
+				runId := recordIdOf(request.Request.GetRunId())
+				row.RunId = &runId
+			}
+			// the approvals its status counts, beside whose channels they are shown
+			approves, _ = self.inbox.standingDecisions(state, request)
+		}
 		for _, kept := range approves {
 			row.ApproverMemberIds = append(row.ApproverMemberIds, recordIdOf(kept.decision.Decision.GetApproverMemberId()))
 		}
@@ -1009,11 +1021,32 @@ func (self *RecordProjection) ledgerApprovalRow(ctx context.Context, approvalId 
 
 // One approval as the approval family in the logs shows it.
 type recordProjectionLogApproval struct {
-	request     *protocol.ApprovalRequest
-	approves    []*protocol.ApprovalDecision
+	request  *protocol.ApprovalRequest
+	approves []*protocol.ApprovalDecision
+	// its denials and cancels, whoever filed them, and whether one is there that its request takes (recordAnswerCloses)
+	closings    []*RecordReadEntry
 	denied      bool
 	cancelled   bool
 	usedIndexes map[uint32]bool
+	// request's entry, as stored
+	stored []byte
+}
+
+// Says which answers close the approval, by auth: a log holds whatever its writers file, and approval_status says what the
+// approvers' lists and the requester do. One whose request no log here holds, or which this build cannot read, as a newer
+// build's, shows its answers as they are.
+func (self *recordProjectionLogApproval) close(auth RecordAuthView) {
+	request, err := ParseStoredApprovalRequest(self.stored)
+	for _, answer := range self.closings {
+		if err == nil && !recordAnswerCloses(auth, request, answer) {
+			continue
+		}
+		if answer.Kind() == RecordKindApprovalCancel {
+			self.cancelled = true
+		} else {
+			self.denied = true
+		}
+	}
 }
 
 // Each approval the vault and the team record hold the family of, by its id, for the ones no ledger here holds.
@@ -1027,7 +1060,9 @@ func (self *RecordProjection) logApprovals(ctx context.Context, names []string) 
 		}
 		return approval
 	}
-	for _, log := range self.coverageLogs(names) {
+	// an unread config leaves the ledger's own, as a log that cannot be read does
+	logs, _ := self.coverageLogs(names)
+	for _, log := range logs {
 		entries, _, err := self.entries(ctx, log)
 		if err != nil {
 			continue
@@ -1042,7 +1077,7 @@ func (self *RecordProjection) logApprovals(ctx context.Context, names []string) 
 				if proto.Unmarshal(entry.Body, request) == nil && len(request.GetApprovalId()) == recordIdByteCount {
 					approval := of(recordIdOf(request.GetApprovalId()))
 					if approval.request == nil {
-						approval.request = request
+						approval.request, approval.stored = request, entry.Body
 					}
 				}
 			case RecordKindApprovalDecision:
@@ -1052,16 +1087,14 @@ func (self *RecordProjection) logApprovals(ctx context.Context, names []string) 
 				}
 				approval := of(recordIdOf(decision.Decision.GetApprovalId()))
 				if protocol.ApprovalVerdict(decision.Decision.GetDecision()) == protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY {
-					approval.denied = true
+					approval.closings = append(approval.closings, entry)
 				} else {
 					approval.approves = append(approval.approves, decision.Decision)
 				}
 			case RecordKindApprovalCancel:
-				signed := &bridge.Signed{}
-				cancel := &protocol.ApprovalCancel{}
-				if proto.Unmarshal(entry.Body, signed) == nil && proto.Unmarshal(signed.GetBody(), cancel) == nil &&
-					len(cancel.GetApprovalId()) == recordIdByteCount {
-					of(recordIdOf(cancel.GetApprovalId())).cancelled = true
+				if approvalId, ok := recordAnswerApprovalId(entry); ok {
+					approval := of(approvalId)
+					approval.closings = append(approval.closings, entry)
 				}
 			case RecordKindApprovalUse:
 				use := &protocol.ApprovalUseBody{}
@@ -1070,6 +1103,10 @@ func (self *RecordProjection) logApprovals(ctx context.Context, names []string) 
 				}
 			}
 		}
+	}
+	auth := self.record.writer.auth()
+	for _, approval := range approvals {
+		approval.close(auth)
 	}
 	return approvals
 }

@@ -30,6 +30,7 @@ type testPageHumanWorld struct {
 	records chan *HarnessHumanInput
 }
 
+// A page with a person at it, their key enrolled where enroll says so, and its channel to the approver's device.
 func newTestPageHumanWorld(t *testing.T, enroll bool) *testPageHumanWorld {
 	t.Helper()
 	world := &testPageHumanWorld{testApproverWorld: newTestApproverWorld(t), browser: newTestPageBrowser(t), port: newHarnessTestPagePort(),

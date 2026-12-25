@@ -7,6 +7,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"errors"
 
 	"google.golang.org/protobuf/proto"
 
@@ -20,6 +21,12 @@ type scrubReviewPage struct {
 	revision uint64
 	count    int
 	from     int
+}
+
+// One entry of a page, a copy of its own, and where the cursor stands once it is done.
+type scrubReviewRow struct {
+	entry *RecordReadEntry
+	next  int
 }
 
 // A Team notice waiting for an authenticated route. Keep it in memory
@@ -41,6 +48,11 @@ type scrubRuleReview struct {
 	team     scrubReviewPage
 	decision uint64
 	flags    map[scrubTeamFlag]bool
+	// What the rescan has looked through, by the entry that holds each body now, so a view that changed has only what is
+	// new in it read again.
+	scanned map[Id]bool
+	// Whether the rescan met an entry of the view whose body is not here yet, or cannot be read by this release.
+	waits bool
 }
 
 // An ordinary enrolled reader wakes its writer after a pinned read. The
@@ -75,8 +87,9 @@ func (self *SidecarRecord) wakeHistory() func(context.Context, Id) {
 	}
 }
 
-// A missing body, locked list or superseded view stays pending until the
-// next pass. Do not start a sync or hold the reader lock during inspection.
+// A locked list or superseded view waits for the next pass, and a rescan
+// stays pending while a body is missing. Do not start a sync or hold the
+// reader lock during inspection.
 func (self *scrubRuleReview) step(ctx context.Context) {
 	list := self.owner.historyList()
 	writer := self.record.writer
@@ -119,12 +132,13 @@ func (self *scrubRuleReview) step(ctx context.Context) {
 		return
 	}
 	pending := list.file.RulesVersion < ScrubRulesVersion
-	revision, redacted := list.historyRevision, list.historyRedacted
 	list.stateLock.Unlock()
-	if pending {
-		self.rescan(ctx, vault, current)
+	if pending && !self.rescan(ctx, vault, current) {
 		return
 	}
+	list.stateLock.Lock()
+	revision, redacted := list.historyRevision, list.historyRedacted
+	list.stateLock.Unlock()
 	team, _ := recordTeamLogs(auth)
 	config, verified := auth.(*configRecordAuth)
 	if team == nil || !redacted || !verified || !current(*team) {
@@ -144,7 +158,10 @@ func (self *scrubRuleReview) step(ctx context.Context) {
 
 // Capture a stable page from resident bodies. A changed view resets the
 // cursor and discards its private projection before returning any row.
-func (self *scrubReviewPage) page(reader *RecordReader, repo Id, limit int) ([]*RecordReadEntry, bool, bool) {
+// The page goes on past each entry passes answers true for, none where it
+// is nil: it is not copied and takes no place, so a view that changed
+// costs one look at what was read before.
+func (self *scrubReviewPage) page(reader *RecordReader, repo Id, limit int, passes func(entry *RecordReadEntry) bool) ([]scrubReviewRow, bool, bool) {
 	reader.stateLock.Lock()
 	defer reader.stateLock.Unlock()
 	log := reader.logs[repo]
@@ -166,22 +183,35 @@ func (self *scrubReviewPage) page(reader *RecordReader, repo Id, limit int) ([]*
 		settings = defaultSidecarRecordSettings()
 	}
 	left := int64(settings.ReadBodyByteCount)
-	rows := []*RecordReadEntry{}
-	for _, entry := range log.ordered[self.from:min(self.from+limit, self.count)] {
+	rows := []scrubReviewRow{}
+	for i := self.from; i < self.count && len(rows) < limit; i += 1 {
+		entry := log.ordered[i]
 		if entry == nil {
 			return nil, false, changed
 		}
-		if int64(len(entry.Body)) > left {
+		if passes != nil && passes(entry) {
+			if len(rows) == 0 {
+				self.from = i + 1
+			}
+			continue
+		}
+		if int64(len(entry.wordedBody())) > left {
 			if len(rows) == 0 {
 				return nil, false, changed
 			}
 			break
 		}
-		left -= int64(len(entry.Body))
-		rows = append(rows, &RecordReadEntry{
+		left -= int64(len(entry.wordedBody()))
+		row := &RecordReadEntry{
 			LogId: entry.LogId, EntryId: entry.EntryId, Header: entry.Header, State: entry.State,
-			Body: bytes.Clone(entry.Body), BodyGeneric: entry.BodyGeneric, BodyInvalid: entry.BodyInvalid,
-		})
+			Body: bytes.Clone(entry.Body), BodyBlob: entry.BodyBlob, BodyGeneric: entry.BodyGeneric, BodyInvalid: entry.BodyInvalid,
+		}
+		if entry.Redacted != nil {
+			redacted := *entry.Redacted
+			redacted.Body = bytes.Clone(redacted.Body)
+			row.Redacted = &redacted
+		}
+		rows = append(rows, scrubReviewRow{entry: row, next: i + 1})
 	}
 	return rows, true, changed
 }
@@ -201,35 +231,82 @@ func (self *scrubReviewPage) current(reader *RecordReader, repo Id) bool {
 	return log.searchRevision == self.revision && len(log.ordered) == self.count
 }
 
+// Whether no device will ever read words of entry: they are erased, their writer never sent them, no one shows them, or
+// they did not open. An entry of a later release's form was sealed by that release, under its own rules.
+func scrubNeverRead(entry *RecordReadEntry) bool {
+	switch {
+	case entry.State.KeyGone():
+		return entry.Redacted == nil
+	case entry.State == RecordEntryForked, entry.State == RecordEntryLost, entry.State == RecordEntryDropped:
+		return true
+	case entry.State.BodyAway():
+		return false
+	}
+	return entry.BodyInvalid || entry.BodyGeneric
+}
+
 // Inspect only complete, readable openings in this authorized held log.
 func scrubInspectEntry(repo Id, entry *RecordReadEntry, inspect func(string, []byte) error) error {
 	if entry.LogId != repo || entry.EntryId == (Id{}) || entry.Header == nil || entry.Header.Header == nil {
 		return errScrubHistoryUnreadable
 	}
-	if entry.State.KeyGone() && entry.Redacted == nil || entry.Kind().privateRedaction() {
+	if scrubNeverRead(entry) || entry.Kind().privateRedaction() {
 		// a decision and a confirmation hold no captured text, and a replacement is read as the entry it stands for
 		return nil
 	}
 	body := entry.wordedBody()
-	if !entry.State.worded() || body == nil || entry.BodyInvalid || entry.BodyGeneric {
+	if body == nil {
+		// one too large to hold is read whole here, as a rewrite reads it
+		body = entry.BodyBytes()
+	}
+	// an archived entry keeps its words, which a person may still open
+	if !entry.State.worded() && entry.State != RecordEntryArchived || body == nil {
 		return errScrubHistoryUnreadable
 	}
 	_, _, err := (scrubHistory{inspect: inspect, preview: true}).projectHistoryFields(entry.Kind(), body)
 	return err
 }
 
+// The entry that holds entry's words now: itself, or the replacement a redaction wrote.
+func scrubHolds(entry *RecordReadEntry) Id {
+	if entry.Redacted != nil {
+		return entry.Redacted.EntryId
+	}
+	return entry.EntryId
+}
+
+// Looks through one page of what this device holds with the new rules, and ends the rescan once nothing of the view is
+// left to read. An entry whose words are not here, as a run's are until it is opened (QD-2051), keeps the rescan pending
+// and holds up no other: what stands after it is looked through all the same. Answers whether everything here has been,
+// while the rescan waits for the rest.
+//
 // The same stored HMAC identifies a match after an interrupted scan or a
 // restart. Existing decisions and user-entered names are never overwritten.
-func (self *scrubRuleReview) rescan(ctx context.Context, vault Id, current func(Id) bool) {
+func (self *scrubRuleReview) rescan(ctx context.Context, vault Id, current func(Id) bool) bool {
 	list := self.list
 	reader := self.record.reader
-	rows, ready, _ := self.vault.page(reader, vault, list.settings.HistoryPageCount)
+	// every entry that lands changes the view, and a rescan can wait for as long as a run stays unopened: what was read
+	// before, what no one reads and what is not here are passed over where they stand, and so is a replacement, which is
+	// read as the entry it stands for
+	away := false
+	rows, ready, changed := self.vault.page(reader, vault, list.settings.HistoryPageCount, func(entry *RecordReadEntry) bool {
+		switch {
+		case scrubNeverRead(entry), entry.Header != nil && entry.Kind().privateRedaction():
+			return true
+		case entry.State.BodyAway():
+			away = true
+			return true
+		}
+		return self.scanned[scrubHolds(entry)]
+	})
+	self.waits = self.waits && !changed || away
 	if !ready {
-		return
+		return false
 	}
-	for _, entry := range rows {
+	for _, row := range rows {
+		entry := row.entry
 		if ctx.Err() != nil || !current(vault) || !self.vault.current(reader, vault) {
-			return
+			return false
 		}
 		var matches []scrubCandidate
 		err := scrubInspectEntry(vault, entry, func(_ string, text []byte) error {
@@ -239,24 +316,36 @@ func (self *scrubRuleReview) rescan(ctx context.Context, vault Id, current func(
 			matches = append(matches, scrubFindCandidates(text, false, list.settings, nil)...)
 			return nil
 		})
-		if err != nil || !current(vault) || !self.vault.current(reader, vault) {
-			return
+		if ctx.Err() != nil || !current(vault) || !self.vault.current(reader, vault) {
+			return false
+		}
+		if err != nil {
+			self.waits = true
+			self.vault.from = row.next
+			continue
 		}
 		where := &RedactWhere{Place: entry.Kind().String()}
 		if run, err := IdFromBytes(entry.Header.Header.GetRunId()); err == nil && run != (Id{}) {
 			where.RunId = &run
 		}
 		if !list.reviewMatches(where, matches) {
-			return
+			return false
 		}
-		self.vault.from++
+		if self.scanned == nil {
+			self.scanned = map[Id]bool{}
+		}
+		self.scanned[scrubHolds(entry)] = true
+		self.vault.from = row.next
 	}
 	if self.vault.from < self.vault.count {
 		self.record.writer.signal()
-		return
+		return false
 	}
 	if !current(vault) || !self.vault.current(reader, vault) {
-		return
+		return false
+	}
+	if self.waits {
+		return true
 	}
 	list.stateLock.Lock()
 	defer list.stateLock.Unlock()
@@ -265,10 +354,11 @@ func (self *scrubRuleReview) rescan(ctx context.Context, vault Id, current func(
 	list.dirty = true
 	if err := list.flushWithLock(); err != nil {
 		list.file.RulesVersion = previous
-		return
+		return false
 	}
 	list.historyRevision++
-	self.vault = scrubReviewPage{}
+	self.vault, self.scanned = scrubReviewPage{}, nil
+	return false
 }
 
 // Retain only a new match's permitted metadata. No stale surrounding text
@@ -345,7 +435,7 @@ func (self *RedactionList) prepareTeamFlags(repo, member, author Id, state *Conf
 // revision changes, so any affected notices disappear on the next pass.
 func (self *scrubRuleReview) teamPage(ctx context.Context, repo, member Id, auth *configRecordAuth, current func(Id) bool) {
 	reader, list := self.record.reader, self.list
-	rows, ready, changed := self.team.page(reader, repo, list.settings.HistoryPageCount)
+	rows, ready, changed := self.team.page(reader, repo, list.settings.HistoryPageCount, nil)
 	if !ready {
 		self.flags = nil
 		return
@@ -353,7 +443,8 @@ func (self *scrubRuleReview) teamPage(ctx context.Context, repo, member Id, auth
 	if changed {
 		self.flags = map[scrubTeamFlag]bool{}
 	}
-	for _, entry := range rows {
+	for _, row := range rows {
+		entry := row.entry
 		if ctx.Err() != nil || !current(repo) || !self.team.current(reader, repo) {
 			self.flags = nil
 			return
@@ -367,10 +458,16 @@ func (self *scrubRuleReview) teamPage(ctx context.Context, repo, member Id, auth
 				return
 			}
 			author, ok := auth.Member(writer)
-			if !ok {
-				return
+			if !ok || auth.state.Member(author) == nil {
+				// its author left the Team, so only the admins are to be told
+				author = member
 			}
 			flags, err := list.prepareTeamFlags(repo, member, author, auth.state, entry)
+			if errors.Is(err, errScrubHistoryUnreadable) {
+				// words that are not here say nothing yet, and hold up no other entry
+				self.team.from = row.next
+				continue
+			}
 			if err != nil || len(flags) > list.settings.ListEntryCount-len(self.flags) {
 				return
 			}
@@ -378,7 +475,7 @@ func (self *scrubRuleReview) teamPage(ctx context.Context, repo, member Id, auth
 				self.flags[flag] = true
 			}
 		}
-		self.team.from++
+		self.team.from = row.next
 	}
 	if !current(repo) || !self.team.current(reader, repo) {
 		self.flags = nil

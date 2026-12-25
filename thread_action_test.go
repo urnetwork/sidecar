@@ -248,6 +248,75 @@ func TestThreadFinishBatchChecksEveryBranchUnderOneApproval(t *testing.T) {
 	}
 }
 
+// Finds some repositories' work not finishable now.
+type threadPartRunner struct {
+	*threadRecordedRunner
+	refuses map[string]error
+	// nothing says how work here is merged
+	unknown string
+}
+
+// Fails for a repo that refuses, and otherwise inspects as recorded.
+func (self *threadPartRunner) Inspect(ctx context.Context, v *ThreadVersion, practice string) (*ThreadFinishStep, error) {
+	if err := self.refuses[v.Thread.Where.Repository]; err != nil {
+		return nil, err
+	}
+	step, err := self.threadRecordedRunner.Inspect(ctx, v, practice)
+	if err == nil && practice == "" && v.Thread.Where.Repository == self.unknown {
+		step.Practice = ""
+	}
+	return step, err
+}
+
+// Finish all finishes what can be finished and says of each other thread why it stays open. One repository with no
+// session once kept the whole list from being finished.
+func TestThreadFinishAllLeavesOutWhatCannotBeFinished(t *testing.T) {
+	ctx := t.Context()
+	clock := newHarnessTestClock()
+	store, _ := newThreadTestStore(clock)
+	approvals := 0
+	runner := &threadPartRunner{threadRecordedRunner: &threadRecordedRunner{calls: map[string][]string{}}, unknown: "docs",
+		refuses: map[string]error{"api": ErrThreadNoSession, "web": ErrThreadSessionBusy, "old": ErrThreadReviewChanged}}
+	h := &Harness{threads: &harnessThreads{store: store, work: threadWorkHost{runner: runner, approve: threadTestGate(&approvals)}}}
+	filed := map[string]*ThreadVersion{}
+	for _, repository := range []string{"api", "web", "old", "docs", "app"} {
+		clock.Advance(time.Second)
+		filed[repository] = threadActionFixture(t, store, &Thread{Kind: ThreadKindWork, What: ThreadWhatUnmerged, Title: repository, Where: ThreadWhere{Repository: repository, Branch: "first"}})
+	}
+	all := &ThreadChoice{Verb: ThreadFinish, All: true}
+	sheet, err := h.PreviewThread(ctx, all)
+	if err != nil || sheet.Blocked != "" || sheet.Need != "" || sheet.Digest == "" || sheet.Plan == nil || len(sheet.Plan.Items) != 1 || sheet.Plan.Items[0].Repository != "app" {
+		t.Fatalf("the sheet %+v, %v", sheet, err)
+	}
+	for _, want := range []string{
+		"Stays open: api  first. Open Claude Code or another harness with sidecar on the device holding api to finish this",
+		"Stays open: web  first. The harness on the device holding web is still finishing other work in this repository",
+		"Stays open: old  first. This work changed since it was found. Review it by itself",
+		"Stays open: docs  first. Merge into main and push, or open a pull request?",
+	} {
+		if !slices.Contains(sheet.Lines, want) {
+			t.Errorf("the sheet does not say %q:\n%s", want, strings.Join(sheet.Lines, "\n"))
+		}
+	}
+	if err := h.ApplyThread(ctx, all, sheet.Digest, SidecarActConfirmed); err != nil || approvals != 1 {
+		t.Fatalf("finish: %v after %d approvals", err, approvals)
+	}
+	for repository, version := range filed {
+		held, err := store.Get(ctx, version.Thread.Id)
+		if err != nil || (held.Thread.State == ThreadStateFinished) != (repository == "app") || repository != "app" && held.EntryId != version.EntryId {
+			t.Errorf("%s is left %+v, %v", repository, held, err)
+		}
+	}
+	// with none left that can be, the sheet says what stands in the way and offers no act
+	if sheet, err := h.PreviewThread(ctx, all); err != nil || sheet.Digest != "" || sheet.Need != "" || !strings.HasPrefix(sheet.Blocked, "Open Claude Code") {
+		t.Errorf("the sheet of nothing that can be finished %+v, %v", sheet, err)
+	}
+	// and one repository's own batch still asks how its work is merged
+	if sheet, err := h.PreviewThread(ctx, &ThreadChoice{Verb: ThreadFinish, All: true, Repository: "docs"}); err != nil || sheet.Need != "practice" || sheet.Digest != "" {
+		t.Errorf("the sheet of docs %+v, %v", sheet, err)
+	}
+}
+
 // With no session to take the work up, or none installed, the sheet names the device to open one on and offers no act.
 func TestThreadFinishNamesTheDeviceWithoutASession(t *testing.T) {
 	h, store, archive := threadDropFixture(t, t.TempDir())

@@ -459,6 +459,10 @@ func TestConfigFollowerSaysAnUnadmittedDeviceWaits(t *testing.T) {
 	if !follower.AwaitsAdmission() || running.Admitted() {
 		t.Fatalf("an unadmitted device does not say it waits: %+v", follower.Status())
 	}
+	// what a command that needs the log answers
+	if reason := follower.UnreadReason(); reason != "it waits for approval by another of your devices, or by your Team's admin" {
+		t.Fatalf("an unadmitted device's log is unread for %q", reason)
+	}
 	number, err := running.SafetyNumber()
 	if err != nil {
 		t.Fatalf("a waiting device has no safety number: %v", err)
@@ -469,9 +473,14 @@ func TestConfigFollowerSaysAnUnadmittedDeviceWaits(t *testing.T) {
 	}
 
 	network.AdmitSidecar(network.Owner(), running.Identity(), network.Owner().MemberId, 0)
+	follower.FollowNow()
+	keys.waitHanded(t, network.Tip().GetVersion())
+	if reason := follower.UnreadReason(); follower.AwaitsAdmission() || !strings.HasPrefix(reason, "it is approved, and waits for ") {
+		t.Fatalf("an admitted device without the network's key waits for %q: %+v", reason, follower.Status())
+	}
 	keys.hold()
 	world.standing(running, network)
-	if follower.AwaitsAdmission() || !running.Admitted() {
+	if follower.AwaitsAdmission() || !running.Admitted() || follower.UnreadReason() != "" {
 		t.Fatalf("an admitted device says it still waits: %+v", follower.Status())
 	}
 }

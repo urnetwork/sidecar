@@ -143,6 +143,7 @@ type testSilentRecords struct {
 	asked  chan struct{}
 }
 
+// The one record that is served, or no answer until the request ends.
 func (self *testSilentRecords) RoundTrip(request *http.Request) (*http.Response, error) {
 	if self.served != "" && strings.HasSuffix(request.URL.Path, self.served) {
 		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("a record")), Request: request}, nil
@@ -246,6 +247,7 @@ type testSilentExits struct {
 	dials   []ServiceEgressDialArgs
 }
 
+// Records the dial; the exits' own session, or no window at all.
 func (self *testSilentExits) Session(ctx context.Context, args *ServiceEgressDialArgs) (ServiceEgressDialSession, error) {
 	self.dials = append(self.dials, *args)
 	if self.windows {
@@ -254,6 +256,7 @@ func (self *testSilentExits) Session(ctx context.Context, args *ServiceEgressDia
 	return self, nil
 }
 
+// Tells that it was asked, and waits for ctx.
 func (self *testSilentExits) silence(ctx context.Context) error {
 	select {
 	case self.asked <- struct{}{}:
@@ -263,16 +266,20 @@ func (self *testSilentExits) silence(ctx context.Context) error {
 	return ctx.Err()
 }
 
+// The exit's id, with no name.
 func (self *testSilentExits) Exit() (Id, string) { return self.exit, "" }
 
+// No answer.
 func (self *testSilentExits) Resolve(ctx context.Context, host string) ([]netip.Addr, error) {
 	return nil, self.silence(ctx)
 }
 
+// No answer.
 func (self *testSilentExits) DialPinned(ctx context.Context, host string, port uint16, addrs []netip.Addr) (net.Conn, error) {
 	return nil, self.silence(ctx)
 }
 
+// Nothing to close.
 func (self *testSilentExits) Close() error { return nil }
 
 // An agent whose run is at its limit ten seconds from now.
@@ -343,6 +350,7 @@ type testSilentEvidence struct {
 	asked chan struct{}
 }
 
+// Tells of the dial, and waits for ctx.
 func (self *testSilentEvidence) DialTls(ctx context.Context, address string) (*tls.Conn, error) {
 	close(self.asked)
 	<-ctx.Done()

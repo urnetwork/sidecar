@@ -24,12 +24,14 @@ type evsTestCountedClock struct {
 	readCount *MonitorValue[int]
 }
 
+// Counts the reading.
 func (self *evsTestCountedClock) Now() time.Time {
 	now := self.testEnvelopeClock.Now()
 	self.readCount.Update(func(readCount int) int { return readCount + 1 })
 	return now
 }
 
+// Waits until the time was read count times.
 func (self *evsTestCountedClock) awaitReadCount(count int) {
 	for {
 		readCount, notify := self.readCount.Get()

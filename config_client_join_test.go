@@ -308,6 +308,7 @@ type testConfigFailingHeads struct {
 	failures chan error
 }
 
+// The next failure told, or the head.
 func (self *testConfigFailingHeads) ReadConfigHead(ctx context.Context, configVersion uint64, configHeadSha256 []byte) (*ConfigHead, error) {
 	select {
 	case err := <-self.failures:
@@ -505,6 +506,7 @@ type testConfigNewerKeyHeads struct {
 	newerFrom atomic.Uint64
 }
 
+// The head, unless its version is sealed under the key that is not held.
 func (self *testConfigNewerKeyHeads) ReadConfigHead(ctx context.Context, configVersion uint64, configHeadSha256 []byte) (*ConfigHead, error) {
 	if from := self.newerFrom.Load(); from != 0 && from <= configVersion {
 		return nil, fmt.Errorf("%w: %w: generation 2 is held without its key", ErrConfigHeadUnavailable, ErrGkmKeyMissing)

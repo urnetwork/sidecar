@@ -11,8 +11,9 @@
 //	         goes once the peer says that it still waits for its person, or this island's admission landed
 //	tell     the unfiled form at the peer's pairing route, again until it takes it: a refusal may be that of a device whose
 //	         limits are not read yet. Not while a new pairing with the peer runs, which either lands, and nothing is left
-//	         to tell, or leaves the peer to hear. This island stays listed meanwhile, so that a peer which unpaired this
-//	         device first, and refuses its streams since, can hand that over instead
+//	         to tell, or leaves the peer to hear: the word under way ends before this device confirms the new one, which
+//	         the peer would take it for. This island stays listed meanwhile, so that a peer which unpaired this device
+//	         first, and refuses its streams since, can hand that over instead
 //	hear     the peer's word, under the key its stream's Hello verified and this island admits: the pairing ends here as
 //	         not filed by the peer, its reach, SSH key and mail receiver's place refused at once and after a restart.
 //	         Its person pairs again, which lifts it, or unpairs, which signs this island's own revocation
@@ -21,6 +22,7 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -165,9 +167,12 @@ func (self *islandPairingEngine) admissionDropping(peerId Id, peerKeySha256 [bri
 
 // Keeps, before this device tells peerId that its person confirmed, that the peer may come to hold the pairing alone.
 // Nothing where this island admits the peer already.
-func (self *islandPairingEngine) keepConfirming(peerId Id, peerKeySha256 [bridge.SigningKeyHashSize]byte) error {
+func (self *islandPairingEngine) keepConfirming(ctx context.Context, peerId Id, peerKeySha256 [bridge.SigningKeyHashSize]byte) error {
 	if self.admission(peerId).standing {
 		return nil
+	}
+	if err := self.endUnfiledPost(ctx, peerId); err != nil {
+		return err
 	}
 	return self.setUnfiled(peerId, &islandPairingUnfiled{peerKeySha256: peerKeySha256, flags: islandUnfiledRead})
 }
@@ -197,6 +202,52 @@ func (self *islandPairingEngine) noteUnfiled(peerId Id, peerKeySha256 [bridge.Si
 		return
 	}
 	self.setUnfiledWithJournal(peerId, &islandPairingUnfiled{peerKeySha256: peerKeySha256})
+}
+
+// The post of an earlier run's word to one peer.
+type islandUnfiledPost struct {
+	cancel context.CancelFunc
+	// closed once its answer, or that there is none, is kept
+	ended chan struct{}
+}
+
+// Ends the word of an earlier run that is on its way to peerId, whose person's new run is confirmed next, and waits until
+// its end is kept. Later than the confirm it would take back at the peer what both confirmed anew, and its answer would
+// drop what is kept for the new run. None begins while a run goes on (beginUnfiledPost).
+func (self *islandPairingEngine) endUnfiledPost(ctx context.Context, peerId Id) error {
+	self.stateLock.Lock()
+	post := self.unfiledPosts[peerId]
+	self.stateLock.Unlock()
+	if post == nil {
+		return nil
+	}
+	post.cancel()
+	select {
+	case <-post.ended:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Notes that peerId is about to be told, and answers the post's context and what notes its end. False while a run of the
+// pairing goes on, which may have begun since the peer was looked for.
+func (self *islandPairingEngine) beginUnfiledPost(peerId Id) (context.Context, func(), bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if entry := self.entries[peerId]; entry != nil && entry.state != IslandPairingEnded {
+		return nil, nil, false
+	}
+	ctx, cancel := context.WithCancel(self.ctx)
+	post := &islandUnfiledPost{cancel: cancel, ended: make(chan struct{})}
+	self.unfiledPosts[peerId] = post
+	return ctx, func() {
+		cancel()
+		self.stateLock.Lock()
+		delete(self.unfiledPosts, peerId)
+		self.stateLock.Unlock()
+		close(post.ended)
+	}, true
 }
 
 // Whether the peer is yet to take that this island never recorded the pairing.
@@ -277,7 +328,12 @@ func (self *islandPairingEngine) tryTellUnfiled(peerId Id) bool {
 	}
 	target := *candidate
 	target.expectedKeySha256 = unfiled.peerKeySha256
-	posted, err := self.post(self.ctx, &target, &IslandPairingRequest{Form: IslandPairingFormUnfiled})
+	ctx, end, begins := self.beginUnfiledPost(peerId)
+	if !begins {
+		return false
+	}
+	defer end()
+	posted, err := self.post(ctx, &target, &IslandPairingRequest{Form: IslandPairingFormUnfiled})
 	if err != nil || posted.answer.State != IslandPairingAnswerUnpaired || posted.answer.Refusal != "" {
 		return false
 	}
@@ -287,8 +343,9 @@ func (self *islandPairingEngine) tryTellUnfiled(peerId Id) bool {
 // The peer's word that its island never recorded the pairing: refused here from now on, and its person is told. While
 // this side's own admission, or a new pairing with the peer, is under way it asks the peer to say it again, and so while
 // this island's own unpairing is on its way there, which ends both sides. A word that could not be kept is kept at the
-// next.
-func (self *islandPairingEngine) serveUnfiled(peer *islandPairingPeer) *IslandPairingAnswer {
+// next, and so one whose sender no longer waits for the answer: it may have ended the word for a new pairing, which its
+// person confirmed while the word waited for the journal here (beginUnfiledPost).
+func (self *islandPairingEngine) serveUnfiled(ctx context.Context, peer *islandPairingPeer) *IslandPairingAnswer {
 	again := &IslandPairingAnswer{Refusal: IslandPairingRefusalFailed}
 	taken := &IslandPairingAnswer{State: IslandPairingAnswerUnpaired}
 	if !self.configRead() {
@@ -302,6 +359,9 @@ func (self *islandPairingEngine) serveUnfiled(peer *islandPairingPeer) *IslandPa
 			self.changed()
 		}
 	}()
+	if ctx.Err() != nil {
+		return again
+	}
 	admission := self.admission(peer.sidecarId)
 	matches := admission.matchesKey(peer.identityPublicKey)
 	self.stateLock.Lock()

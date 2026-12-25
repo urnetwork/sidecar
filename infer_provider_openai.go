@@ -67,6 +67,8 @@ const (
 	// the name a request's schema goes by, which the API requires and nothing reads
 	inferOpenAiSchemaName = "answer"
 	inferOpenAiDone       = "[DONE]"
+	// the finish_reason of an answer that ended at a token limit rather than where the model ended it
+	inferOpenAiFinishLength = "length"
 	// the error word a provider answers a request past the model's window with
 	inferOpenAiContextLengthExceeded = "context_length_exceeded"
 )
@@ -648,6 +650,7 @@ func (self *inferOpenAiStreamRead) event(data []byte) error {
 			}
 		}
 		if choice.FinishReason != nil && *choice.FinishReason != "" {
+			self.end.CutByLength = *choice.FinishReason == inferOpenAiFinishLength
 			if err := self.endCalls(); err != nil {
 				return err
 			}

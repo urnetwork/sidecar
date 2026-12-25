@@ -12,8 +12,8 @@
 //	          its input and system nodes, harness-3, the params and the request_sha256 of the path as recorded
 //	recorder  harnessRecorder writes the run's own entries beside them, observing the Harness's events in their
 //	          order: a stage-1 context at the run's first prompt (harness ur, its version, the agent's label,
-//	          the model, the title) and a stage-2 at each model change, carrying the run's prompts (RECORD.md section
-//	          4.3); each tool call a tool_call with empty input and output, its header's content a ContentRef to the
+//	          the model, the title) and a stage-2 at each model change, carrying the run's prompts that none before it
+//	          holds (RECORD.md section 4.3); each tool call a tool_call with empty input and output, its header's content a ContentRef to the
 //	          session entry that holds its result and details, the action id joining them (RecordToolActionId); each
 //	          model call a model_call (InferModelCall, §6.8) with its CallContext, written only after its context's
 //	          nodes and its response's node are journaled; at each idle a coverage entry, source harness, and a cost
@@ -815,8 +815,9 @@ type harnessRecordRun struct {
 	// a prompt is being worked on
 	running bool
 	model   string
-	// its first prompts, as a context entry holds them
-	prompts []string
+	// its first prompts, as context entries hold them, and how many of them one holds already
+	prompts        []string
+	promptsWritten int
 	// the run's entries' chain positions, for its coverage
 	firstSeq uint64
 	lastSeq  uint64
@@ -906,9 +907,9 @@ func (self *harnessRecorder) redact(runId Id, place, text string) string {
 // Where a prompt's new value was first met, for its card. A format value.
 const harnessRecordRedactPlacePrompt = "prompt"
 
-// Writes one entry of the run, keeping its chain positions; a write that fails is the run's gap.
-func (self *harnessRecorder) append(ctx context.Context, runId Id, run *harnessRecordRun, draft *RecordDraft) {
-	self.appendWith(ctx, runId, run, draft, func(draft *RecordDraft) ([]*RecordEntryRef, error) {
+// Writes one entry of the run, keeping its chain positions; a write that fails is the run's gap. Whether it was written.
+func (self *harnessRecorder) append(ctx context.Context, runId Id, run *harnessRecordRun, draft *RecordDraft) bool {
+	return self.appendWith(ctx, runId, run, draft, func(draft *RecordDraft) ([]*RecordEntryRef, error) {
 		if self.args.Writer == nil {
 			return nil, nil
 		}
@@ -922,7 +923,7 @@ func (self *harnessRecorder) append(ctx context.Context, runId Id, run *harnessR
 
 // Writes through the supplied append path with the ordinary run metadata and coverage accounting.
 func (self *harnessRecorder) appendWith(ctx context.Context, runId Id, run *harnessRecordRun, draft *RecordDraft,
-	appendDraft func(*RecordDraft) ([]*RecordEntryRef, error)) {
+	appendDraft func(*RecordDraft) ([]*RecordEntryRef, error)) bool {
 	draft.Source = RecordSourceObserved
 	draft.RunId = &runId
 	if draft.AgentId == nil {
@@ -940,7 +941,7 @@ func (self *harnessRecorder) appendWith(ctx context.Context, runId Id, run *harn
 			}
 			run.lastSeq = max(run.lastSeq, ref.Seq)
 		}
-		return
+		return true
 	}
 	self.args.Log.Warningf("[harness]a run's %s entry did not record: %v", draft.Kind, err)
 	if self.args.Runs != nil {
@@ -950,6 +951,7 @@ func (self *harnessRecorder) appendWith(ctx context.Context, runId Id, run *harn
 			runs.AddGap(ctx, runId, RecordCoverageGapMissedEvent)
 		}
 	}
+	return false
 }
 
 // The agent's registered name and the model its next call runs on, "" where the Harness does not hold it.
@@ -977,9 +979,12 @@ func (self *harnessRecorder) writeContextWithLock(ctx context.Context, runId Id,
 		body.Title = harnessRecordCut(run.prompts[0], 120)
 	}
 	if stage == 2 {
-		body.Prompts = slices.Clone(run.prompts)
+		// each prompt once: the run's card joins what its context entries hold, and has room for 2 KiB of it
+		body.Prompts = slices.Clone(run.prompts[run.promptsWritten:])
 	}
-	self.append(ctx, runId, run, &RecordDraft{Kind: RecordKindContext, Body: body})
+	if self.append(ctx, runId, run, &RecordDraft{Kind: RecordKindContext, Body: body}) && stage == 2 {
+		run.promptsWritten = len(run.prompts)
+	}
 }
 
 // text cut to at most byteCount bytes, on a rune boundary.

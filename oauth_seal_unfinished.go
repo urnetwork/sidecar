@@ -20,16 +20,30 @@ import (
 
 // CreateRepo of a secret repo of the member's by args, whose id a failure answers too, for the repo may stand in the log
 // half made: the next read of it on this device finishes it (finishRepo). An id that another creator placed first is
-// given up for another, as placeRepo does; the zero Id once every try's was.
+// given up for another, as placeRepo does, and withdrawn (withdrawSecretRepo); the zero Id once every try's was.
 func (self *Sidecar) createSecretRepo(ctx context.Context, client *EvsClient, args EvsCreateRepoArgs) (Id, error) {
 	for retryCount := 0; ; retryCount += 1 {
 		repoId := NewEvsRepoId()
-		if err := self.createSecretRepoAt(ctx, client, repoId, args); !IsEvsRepoPlaced(err) {
+		err := self.createSecretRepoAt(ctx, client, repoId, args)
+		if !IsEvsRepoPlaced(err) {
 			return repoId, err
-		} else if client.settings.RepoPlacedRetryCount <= retryCount {
+		}
+		self.withdrawSecretRepo(ctx, client, repoId, args)
+		if client.settings.RepoPlacedRetryCount <= retryCount {
 			return Id{}, err
 		}
 		client.log.Warningf("[evs]repo %s is placed by another creator: creating under another id", repoId)
+	}
+}
+
+// Files the RepoDelete of repoId, whose RepoCreate this device just filed and evs refused as another creator's. That
+// refusal reaches this device alone: to the member's others the repo reads as one that this device may yet place, so each
+// would wait for it and then list none of their connections, for good. The statement alone goes, never the DELETE that
+// follows one: the repo evs has under that id is the other creator's. One that is not filed is no failure of the
+// creation, which goes on under another id.
+func (self *Sidecar) withdrawSecretRepo(ctx context.Context, client *EvsClient, repoId Id, args EvsCreateRepoArgs) {
+	if _, _, err := client.Repo(repoId).FiledBy(args.statements(client)).fileDelete(ctx, true); err != nil {
+		client.log.Warningf("[evs]repo %s, placed by another creator, was not withdrawn: %v", repoId, err)
 	}
 }
 
@@ -40,10 +54,11 @@ func (self *Sidecar) createSecretRepoAt(ctx context.Context, client *EvsClient, 
 	_, err := client.CreateRepo(ctx, &args)
 	if err == nil {
 		self.unfinishedSecretRepos.settled(repoId)
-	} else if !IsEvsRepoPlaced(err) {
+	} else if IsEvsRepoPlaced(err) {
+		self.unfinishedSecretRepos.refused(repoId, err)
+	} else {
 		self.unfinishedSecretRepos.stopped(repoId)
 	}
-	// a placement never changes hands: an id another creator holds stays taken, or every read would ask evs for it
 	return err
 }
 
@@ -82,7 +97,8 @@ func deviceSealRepoFilerStands(state *ConfigState, repo *protocol.AclRepo) bool 
 
 // Finishes repoId's creation where readErr, a read's, says that it stopped halfway, this device filed it, and it has
 // stood so for DeviceSealSettings.RepoFinishWait. Whether it did, or readErr with why it could not: one that evs refuses
-// as another creator's, an id createSecretRepo gave up, is not asked for again, and one whose filer was removed is
+// as another creator's, an id createSecretRepo gave up, is not asked for again, and that refusal is the answer each time,
+// since whoever takes another id by it may have failed to keep that one; and one whose filer was removed is
 // errDeviceSealRepoAbandoned.
 func (self *deviceSealSidecarStore) finishRepo(ctx context.Context, client *EvsClient, repoId Id, readErr error) (bool, error) {
 	if !deviceSealRepoHalfMade(readErr) {
@@ -108,6 +124,9 @@ func (self *deviceSealSidecarStore) finishRepo(ctx context.Context, client *EvsC
 		}
 		return false, nil
 	}
+	if refusal := self.sidecar.unfinishedSecretRepos.refusal(repoId); refusal != nil {
+		return false, fmt.Errorf("%w; its creation did not finish: %w", readErr, refusal)
+	}
 	settings := DefaultDeviceSealSettings()
 	if self.sidecar.settings != nil && self.sidecar.settings.Oauth != nil && self.sidecar.settings.Oauth.Seal != nil {
 		settings = self.sidecar.settings.Oauth.Seal
@@ -121,8 +140,9 @@ func (self *deviceSealSidecarStore) finishRepo(ctx context.Context, client *EvsC
 		args.FileStatement = self.sidecar.ConfirmedStatements(nil)
 	}
 	if _, err := client.CreateRepo(ctx, args); err != nil {
-		if !IsEvsRepoPlaced(err) {
-			// an id another creator holds stays taken (createSecretRepoAt)
+		if IsEvsRepoPlaced(err) {
+			self.sidecar.unfinishedSecretRepos.refused(repoId, err)
+		} else {
 			self.sidecar.unfinishedSecretRepos.stopped(repoId)
 		}
 		return false, fmt.Errorf("%w; its creation did not finish: %w", readErr, err)

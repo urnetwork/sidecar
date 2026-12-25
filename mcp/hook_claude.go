@@ -4,6 +4,8 @@
 // one JSON object on stdin with session_id, transcript_path, cwd, hook_event_name and permission_mode, then the event's
 // own fields: SessionStart's source (startup, resume, clear, compact) and model, a tool event's tool_name, tool_input
 // and tool_use_id (PermissionRequest carries none, REC:179). Its MCP tools are mcp__<server>__<tool>. Version 1.
+// A tool call that fails, or that the person interrupts, raises PostToolUseFailure and no PostToolUse, with error, what
+// the model reads, in tool_response's place.
 //
 // SessionStart's startup and clear open a new session; resume, compact, fork and any source this version does not know
 // carry earlier context, the closed reading. An event this version does not name reads other, Unknown, and still binds;
@@ -39,6 +41,9 @@ func init() {
 // rate_limit and billing_error are the plan's limit. It reads no answer.
 const claudeStopFailureEvent = "StopFailure"
 
+// The event Claude Code raises in PostToolUse's place where the tool call failed or was interrupted.
+const claudeToolFailureEvent = "PostToolUseFailure"
+
 // Claude Code's adapter, version 1.
 type claudeHookAdapter struct{}
 
@@ -73,15 +78,18 @@ type claudeHookPayload struct {
 // The schema this version was written to (§16.7's sources, read 2026-11-03 and 2026-11-05; MCP-M3-28's recorded
 // payloads, testdata/harness/claude/): the fields every event carries, then each event's own, by the event's
 // name. InstructionsLoaded is read for the context alone (ingest_context.go), so it reads other but is no unknown
-// event.
-var claudeHookCommonFields = []string{"session_id", "transcript_path", "cwd", "hook_event_name", "permission_mode", "agent_id", "agent_type"}
+// event. PostToolUseFailure's fields, effort and duration_ms are as release 2.1.358 describes them, and prompt_id as the
+// published schema does: which prompt the event is of, the model's effort level and how long the tool ran, none of which
+// changes what the rest of the event means.
+var claudeHookCommonFields = []string{"session_id", "prompt_id", "transcript_path", "cwd", "hook_event_name", "permission_mode", "effort", "agent_id", "agent_type"}
 
 var claudeHookEventFields = map[string][]string{
 	"SessionStart":       {"source", "model", "session_title"},
 	"SessionEnd":         {"reason"},
 	"UserPromptSubmit":   {"prompt", "session_title"},
 	"PreToolUse":         {"tool_name", "tool_input", "tool_use_id"},
-	"PostToolUse":        {"tool_name", "tool_input", "tool_response", "tool_use_id"},
+	"PostToolUse":        {"tool_name", "tool_input", "tool_response", "tool_use_id", "duration_ms"},
+	"PostToolUseFailure": {"tool_name", "tool_input", "tool_use_id", "error", "is_interrupt", "duration_ms"},
 	"PermissionRequest":  {"tool_name", "tool_input", "tool_use_id", "permission_suggestions"},
 	"Notification":       {"message", "title", "notification_type"},
 	"Stop":               {"stop_hook_active"},
@@ -93,17 +101,18 @@ var claudeHookEventFields = map[string][]string{
 
 // Claude Code's events by its names.
 var claudeHookEventKinds = map[string]HookEventKind{
-	"SessionStart":      HookEventSessionStart,
-	"SessionEnd":        HookEventSessionEnd,
-	"UserPromptSubmit":  HookEventUserPrompt,
-	"PreToolUse":        HookEventPreToolUse,
-	"PostToolUse":       HookEventPostToolUse,
-	"PermissionRequest": HookEventPermissionRequest,
-	"Stop":              HookEventStop,
-	"StopFailure":       HookEventStop,
-	"SubagentStop":      HookEventStop,
-	"PreCompact":        HookEventCompact,
-	"Notification":      HookEventNotification,
+	"SessionStart":       HookEventSessionStart,
+	"SessionEnd":         HookEventSessionEnd,
+	"UserPromptSubmit":   HookEventUserPrompt,
+	"PreToolUse":         HookEventPreToolUse,
+	"PostToolUse":        HookEventPostToolUse,
+	"PostToolUseFailure": HookEventPostToolUse,
+	"PermissionRequest":  HookEventPermissionRequest,
+	"Stop":               HookEventStop,
+	"StopFailure":        HookEventStop,
+	"SubagentStop":       HookEventStop,
+	"PreCompact":         HookEventCompact,
+	"Notification":       HookEventNotification,
 }
 
 func (self *claudeHookAdapter) Parse(payload []byte, ingest *sidecar.SidecarIngestSettings) (*HookEvent, error) {
@@ -136,6 +145,7 @@ func (self *claudeHookAdapter) Parse(payload []byte, ingest *sidecar.SidecarInge
 			event.StopError = "unknown"
 		}
 	}
+	event.Failed = read.HookEventName == claudeToolFailureEvent
 	fields, known := claudeHookEventFields[read.HookEventName]
 	event.Unknown = !known
 	event.Drifted = known && hookPayloadDrifted(payload, claudeHookCommonFields, fields)

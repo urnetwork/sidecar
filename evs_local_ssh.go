@@ -14,7 +14,7 @@
 //	          not end within its bound closes, and so does a connection past the most the front holds at once
 //	what      session channels, each one exec of `git-upload-pack '<repo>'` or `git-receive-pack '<repo>'`, the repo
 //	          /<repo_id hex>.git or <repo_id hex>.git, run on the mount's bare repository with the channel as its stdio,
-//	          receive-pack behind the mount's hooks with a receive session; its exit status sent back; a session past
+//	          brought up to the store first (replayForFront), receive-pack behind the mount's hooks with a receive session; its exit status sent back; a session past
 //	          the most a connection holds at once is refused
 //
 // Nothing else is served: no shell, no pty, no forwarding, no subsystem, and no environment a client sends.
@@ -423,6 +423,14 @@ func (self *EvsGitSshFront) commandOf(command string) (string, *EvsMounts, *EvsL
 // Runs service on the mount's bare repository with channel as its stdio, a receive-pack behind a receive session,
 // answering its exit code.
 func (self *EvsGitSshFront) runService(ctx context.Context, channel ssh.Channel, service string, mounts *EvsMounts, mount *EvsLocalRepo, agent string) int {
+	words, refused := mount.sync.replayForFront(ctx)
+	if words != "" {
+		// git shows its user what the far end's stderr says
+		fmt.Fprintln(channel.Stderr(), "ur: "+words)
+	}
+	if refused {
+		return 1
+	}
 	git := mount.git
 	verb := strings.TrimPrefix(service, "git-")
 	env := []string{}

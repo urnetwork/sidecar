@@ -101,6 +101,8 @@ type Daemon struct {
 	methods     map[string]*DaemonMethod
 	modes       map[string]DaemonModeHandler
 	sessions    map[net.Conn]bool
+	// what ended Run other than a close
+	err error
 	// Confirmed background creates count as activity and finish before the instance lock is released.
 	cloudCreateCount int
 	cloudCreates     sync.WaitGroup
@@ -114,6 +116,8 @@ type Daemon struct {
 	// raised whenever a session opens or closes or a request arrives, so the idle loop re-reads
 	activity *MonitorValue[uint64]
 	closed   bool
+	// the idle exit closed it, and no word of another's
+	idledOut bool
 	// the local services' listeners open, for ur status (daemon_local.go)
 	localListeners map[*DaemonLocalListener]bool
 	// the Sidecar of each network hosted (daemon_networks.go)
@@ -262,6 +266,12 @@ func (self *Daemon) Addr() net.Addr {
 func (self *Daemon) Run() error {
 	defer self.shutdown()
 	go self.idle()
+	failed := func(err error) error {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.err = err
+		return err
+	}
 	for {
 		conn, err := self.listener.Accept()
 		if err != nil {
@@ -272,7 +282,7 @@ func (self *Daemon) Run() error {
 			if errors.As(err, &netErr) && netErr.Timeout() {
 				continue
 			}
-			return err
+			return failed(err)
 		}
 		if !self.openSession(conn) {
 			conn.Close()
@@ -280,6 +290,21 @@ func (self *Daemon) Run() error {
 		}
 		go self.serve(conn)
 	}
+}
+
+// The error Run returns, nil for an idle exit or a close: for BeforeUnlock, which runs before Run has returned it.
+func (self *Daemon) Err() error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.err
+}
+
+// Whether the idle exit ended the daemon, and not another ur's word, its unit's daemon or its host's close, which end an
+// auto-spawned daemon too: for what its host's logs say of the end.
+func (self *Daemon) IdledOut() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.idledOut
 }
 
 // Stops serving. Safe to call again.
@@ -389,6 +414,8 @@ func (self *Daemon) idle() {
 						return false
 					}
 					self.closed = true
+					// a close that came first ended it, and this look only read the time after it
+					self.idledOut = self.ctx.Err() == nil
 					return true
 				}()
 				if !exiting {

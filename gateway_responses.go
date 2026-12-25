@@ -37,6 +37,9 @@
 // deltas and done, output_item.done carrying the whole item), and a terminal response.completed with the response's id
 // and integer usage, or response.failed with error.code; reasoning is a reasoning item's summary text, its
 // encrypted_content the gateway's own blob naming the session node that recorded it, where the request's include asks.
+// An answer cut at its output limit says so in its response, status incomplete and incomplete_details' reason
+// max_output_tokens, whole or streamed. A stream still ends with response.completed: Codex takes response.incomplete for
+// a broken stream and runs the turn again, each time at a charge, to be cut at the same limit.
 //
 // Safe for concurrent use: stateLock guards the recorder, the drain and the count of calls running.
 
@@ -75,6 +78,7 @@ const (
 	gatewayResponsesObject           = "response"
 	gatewayResponsesStatusInProgress = "in_progress"
 	gatewayResponsesStatusCompleted  = "completed"
+	gatewayResponsesStatusIncomplete = "incomplete"
 	gatewayResponsesStatusFailed     = "failed"
 )
 
@@ -400,6 +404,9 @@ type gatewayPreparedCall struct {
 	idempotencyKey string
 	// the network's reasoning key, nil where it gives none; cleared when the call ends
 	key []byte
+	// the most output the call may give: the request's maximum or, with none asked, the model's, 0 where neither is
+	// known. An answer that reaches it was cut (InferUsage.CutByLength)
+	maxOutput int64
 	// Whether the request repeats a call still in flight, which it joined.
 	joined bool
 	// the answer SRCH's filter gave in place of a model call, nil for a call; set alone, nothing else read
@@ -560,8 +567,26 @@ func (self *GatewayFronts) prepare(request *http.Request, caller *GatewayCaller,
 	if err := router.Check(ctx, inferRequest); err != nil {
 		return nil, self.callError(ctx, prepared, inferErrorOf(err))
 	}
+	prepared.maxOutput = gatewayMaxOutput(catalogCtx, router, inferRequest)
 	keep = true
 	return prepared, nil
+}
+
+// The most output request may give: the maximum it asks for, else its model's in the router's catalog, 0 where neither
+// says.
+func gatewayMaxOutput(ctx context.Context, router InferRouter, request *InferRequest) int64 {
+	if 0 < request.MaxOutput {
+		return int64(request.MaxOutput)
+	}
+	catalog, err := inferCatalogForModel(ctx, router, request.Model)
+	if err != nil {
+		return 0
+	}
+	resolution, err := catalog.Resolve(request.Model, request.Reasoning)
+	if err != nil {
+		return 0
+	}
+	return resolution.Entry.MaxOutput
 }
 
 // The router's error of a prepared call in the gateway's words (gatewayErrorOfInfer), the call's front's own where it
@@ -1009,11 +1034,16 @@ func (self *gatewayResponsesProducer) frame(eventType string, members ...gateway
 	return gatewaySseEvent(eventType, encoded)
 }
 
-// The response object with status, its output so far, its usage and its error.
+// The response object with status, its output so far, its usage and its error. An incomplete one is one that its output
+// limit cut.
 func (self *gatewayResponsesProducer) response(status string, output []any, usage any, failure any) gatewayJsonObject {
 	run := self.run
 	if output == nil {
 		output = []any{}
+	}
+	var incomplete any
+	if status == gatewayResponsesStatusIncomplete {
+		incomplete = gatewayJsonObject{{Key: "reason", Value: planCutByOutput}}
 	}
 	return gatewayJsonObject{
 		{Key: "id", Value: run.responseId},
@@ -1021,7 +1051,7 @@ func (self *gatewayResponsesProducer) response(status string, output []any, usag
 		{Key: "created_at", Value: run.createdAt.Unix()},
 		{Key: "status", Value: status},
 		{Key: "error", Value: failure},
-		{Key: "incomplete_details", Value: nil},
+		{Key: "incomplete_details", Value: incomplete},
 		{Key: "model", Value: run.prepared.request.Model},
 		{Key: "output", Value: output},
 		{Key: "parallel_tool_calls", Value: true},
@@ -1357,7 +1387,7 @@ func (self *gatewayResponsesProducer) closeOpen(ctx context.Context) ([][]byte, 
 }
 
 // See gatewayProducer: every item still open completed, in the order they opened, then response.completed; or, for a
-// whole answer, the response object alone.
+// whole answer, the response object alone. Either says where the output limit cut the answer (see the file header).
 func (self *gatewayResponsesProducer) complete(ctx context.Context) ([][]byte, error) {
 	frames, err := self.closeOpen(ctx)
 	if err != nil {
@@ -1374,7 +1404,11 @@ func (self *gatewayResponsesProducer) complete(ctx context.Context) ([][]byte, e
 		}
 		frames = append(frames, done...)
 	}
-	response := self.response(gatewayResponsesStatusCompleted, self.output, self.usageObject(), nil)
+	status := gatewayResponsesStatusCompleted
+	if self.used.CutByLength(self.run.prepared.maxOutput) {
+		status = gatewayResponsesStatusIncomplete
+	}
+	response := self.response(status, self.output, self.usageObject(), nil)
 	if !self.streaming() {
 		encoded, err := response.MarshalJSON()
 		if err != nil {

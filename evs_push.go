@@ -251,6 +251,8 @@ func (self *EvsRepo) buildPushChecked(ctx context.Context, sealed *EvsSealedWrit
 		return nil, err
 	}
 	segmentIdReceipts := map[string]*protocol.EvsUploadReceipt{}
+	// what the parts' records hold of them, which the builder leaves room for (evs_statement.go's buildParts)
+	pushPlan.ReceiptByteCounts = map[string]int{}
 	attempt := &evsPushAttempt{pushId: pushId, refMode: plan.RefMode, baseVersion: plan.BaseVersion, refId: plan.RefId, scope: plan.scope}
 	if attempt.scope == "" {
 		attempt.scope = evsScopeWrite
@@ -265,6 +267,7 @@ func (self *EvsRepo) buildPushChecked(ctx context.Context, sealed *EvsSealedWrit
 		})
 		attempt.receipts = append(attempt.receipts, segment.Receipt)
 		segmentIdReceipts[string(segment.Id[:])] = segment.Receipt
+		pushPlan.ReceiptByteCounts[string(segment.Id[:])] = proto.Size(segment.Receipt)
 	}
 	// a slot-keyed write's new slots, the same ones on every attempt of one seal
 	for _, slot := range sealed.Slots {
@@ -377,18 +380,7 @@ func (self *EvsRepo) buildPushChecked(ctx context.Context, sealed *EvsSealedWrit
 			return nil, err
 		}
 		attempt.partStaged = append(attempt.partStaged, EvsEncodeStaged(partSegments))
-		receipts := []*protocol.EvsUploadReceipt{}
-		named := map[string]bool{}
-		for _, change := range checked.Changes {
-			for _, segmentId := range evsEntrySegmentIds(change.EntryVersion) {
-				if receipt := segmentIdReceipts[segmentId]; receipt != nil && !named[segmentId] {
-					named[segmentId] = true
-					partNamed[segmentId] = true
-					receipts = append(receipts, receipt)
-				}
-			}
-		}
-		attempt.partReceipts = append(attempt.partReceipts, receipts)
+		attempt.partReceipts = append(attempt.partReceipts, evsPartReceipts(checked.Changes, segmentIdReceipts, partNamed))
 	}
 	if 0 < len(attempt.partReceipts) {
 		// a segment no entry names, a git-mode push's history segment, rides the first part's receipts, which the seal
@@ -406,22 +398,21 @@ func (self *EvsRepo) buildPushChecked(ctx context.Context, sealed *EvsSealedWrit
 	return attempt, nil
 }
 
-// The segment ids an entry version's chain names.
-func evsEntrySegmentIds(entryBytes []byte) []string {
-	if entryBytes == nil {
-		return nil
-	}
-	entry := &protocol.EvsEntryVersion{}
-	if err := proto.Unmarshal(entryBytes, entry); err != nil {
-		return nil
-	}
-	segmentIds := []string{}
-	for _, locator := range entry.GetChain() {
-		if protocol.EvsLocatorKind(locator.GetKind()) == protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT {
-			segmentIds = append(segmentIds, string(locator.GetId()))
+// The receipts of the new segments a part's changes name, each once, in the changes' order, as buildParts counted
+// them, each marked in partNamed.
+func evsPartReceipts(changes []*EvsCheckedChange, segmentIdReceipts map[string]*protocol.EvsUploadReceipt, partNamed map[string]bool) []*protocol.EvsUploadReceipt {
+	receipts := []*protocol.EvsUploadReceipt{}
+	named := map[string]bool{}
+	for _, change := range changes {
+		for _, segmentId := range evsEntrySegmentIds(change.EntryVersion) {
+			if receipt := segmentIdReceipts[segmentId]; receipt != nil && !named[segmentId] {
+				named[segmentId] = true
+				partNamed[segmentId] = true
+				receipts = append(receipts, receipt)
+			}
 		}
 	}
-	return segmentIds
+	return receipts
 }
 
 // The change a sealed path makes under pushId: its entry version rendered for this push, or a removal.

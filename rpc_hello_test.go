@@ -921,7 +921,6 @@ func testFirstSentMessage(sent []*protocol.Envelope, messageType protocol.Messag
 	return nil
 }
 
-// One side runs Hello with another; both gates open and each side holds the other's identity.
 // One word of a peer's, as SubprotocolEnv.PeerHeard tells it.
 type testRpcHeardWord struct {
 	sidecarId Id
@@ -986,6 +985,7 @@ func TestHelloTellsTheHostOfItsPeersWords(t *testing.T) {
 	expect("a restricted session's Hello", admitted)
 }
 
+// One side runs Hello with another; both gates open and each side holds the other's identity.
 func TestHelloOpensBothGates(t *testing.T) {
 	pair := newTestRpcPair(t)
 	a := pair.add(nil, nil)
@@ -1371,10 +1371,12 @@ type testWaitedContext struct {
 	waitedOnce sync.Once
 }
 
+// That ctx over the background.
 func newTestWaitedContext() *testWaitedContext {
 	return &testWaitedContext{Context: context.Background(), waited: make(chan struct{})}
 }
 
+// Tells the first wait.
 func (self *testWaitedContext) Done() <-chan struct{} {
 	self.waitedOnce.Do(func() {
 		close(self.waited)

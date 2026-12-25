@@ -130,13 +130,17 @@ func TestRunNamesTheVersionOfItsSessionsHarness(t *testing.T) {
 	if err := claude.Hook(claude.Payload("s1", "SessionStart", map[string]any{"source": "startup"})); err != nil {
 		t.Fatal(err)
 	}
-	version := func() string {
+	versionOf := func(sessionId string) string {
 		t.Helper()
-		run, err := env.network.runs.Get(env.runOf("claude", "s1"))
+		run, err := env.network.runs.Get(env.runOf("claude", sessionId))
 		if err != nil {
 			t.Fatal(err)
 		}
 		return run.HarnessVersion
+	}
+	version := func() string {
+		t.Helper()
+		return versionOf("s1")
 	}
 	session := env.server.newSession(claude.RelayHello("builder"))
 	session.setHarnessVersion("2.1.334", env.server.settings.Ingest.ContextHarnessVersionByteCount)
@@ -147,6 +151,14 @@ func TestRunNamesTheVersionOfItsSessionsHarness(t *testing.T) {
 	env.call(env.server.newSession(claude.RelayHello("builder")))
 	if version() != "2.1.334" {
 		t.Fatalf("the run's harness says version %q", version())
+	}
+	// the harness's next session has a run of its own on the connection it opened before
+	if err := claude.SessionStart("s2", "clear"); err != nil {
+		t.Fatal(err)
+	}
+	env.call(session)
+	if versionOf("s2") != "2.1.334" {
+		t.Errorf("the harness of the next session's run says version %q", versionOf("s2"))
 	}
 }
 
@@ -207,6 +219,18 @@ func TestClaudeAdapterReadsEvents(t *testing.T) {
 	}
 	if bash := parse("claude-post-tool-use-bash.json"); !bash.WebTool || bash.ToolKind != HookToolShell {
 		t.Errorf("a Bash call reaching curl past an assignment: %+v", bash)
+	}
+	if bash := parse("claude-post-tool-use-bash.json"); bash.Failed {
+		t.Errorf("a call that ended reads as failed: %+v", bash)
+	}
+	// a call that failed raises this and no PostToolUse; its fields, and those a newer release gives every event, are no drift
+	failed, err := adapter.Parse([]byte(`{"session_id":"s1","prompt_id":"p1","transcript_path":"/work/t.jsonl","cwd":"`+hookTestCwd+`",`+
+		`"hook_event_name":"PostToolUseFailure","permission_mode":"default","effort":{"level":"high"},"tool_name":"Edit",`+
+		`"tool_input":{"file_path":"`+hookTestCwd+`/main.go"},"tool_use_id":"toolu_01failed","error":"String to replace not found in file.",`+
+		`"is_interrupt":false,"duration_ms":12}`), ingest)
+	if err != nil || failed.Kind != HookEventPostToolUse || !failed.Failed || failed.Unknown || failed.Drifted || failed.ToolKind != HookToolEdit ||
+		failed.ToolUseId != "toolu_01failed" {
+		t.Errorf("a call that failed: %+v, %v", failed, err)
 	}
 	if permission := parse("claude-permission-request.json"); permission.Kind != HookEventPermissionRequest || permission.ToolUseId != "" || permission.ToolName != "mail_send" {
 		t.Errorf("PermissionRequest: %+v", permission)
@@ -656,6 +680,145 @@ func TestCorruptRunFileIsTainted(t *testing.T) {
 	claude.ToolCall("s1", false, "Edit", map[string]any{"file_path": hookTestCwd + "/a.go"})
 	if !env.network.runs.Tainted(runId) {
 		t.Error("the rejoined run reads untainted")
+	}
+}
+
+// RECORD.md's binding row: a session whose run lost its file keeps its run, and the file written anew says what the loss
+// reads as: tainted, every mark, its automatic approvals back to the person, and the gap. So it is where the session's
+// own event writes it, and where a taint wrote it before any event could, which names no session.
+func TestLostRunFileRejoinsClosed(t *testing.T) {
+	for _, taintedFirst := range []bool{false, true} {
+		env := newHookTestEnv(t)
+		claude := env.harness(sidecartest.FakeHarnessClaudeCode)
+		if err := claude.SessionStart("s1", "startup"); err != nil {
+			t.Fatal(err)
+		}
+		runId := env.runOf("claude", "s1")
+		if env.network.runs.Tainted(runId) {
+			t.Fatal("a fresh run reads tainted")
+		}
+		if err := env.network.store.Root().Remove("runs/" + runId.String()); err != nil {
+			t.Fatal(err)
+		}
+		if taintedFirst {
+			call := &McpCall{Session: env.server.newSession(claude.RelayHello("")), NetworkId: env.networkId, Network: env.network, RunId: runId}
+			if err := call.Taint(context.Background(), sidecar.RunTaintUntrustedData); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := claude.ToolCall("s1", false, "Edit", map[string]any{"file_path": hookTestCwd + "/a.go"}); err != nil {
+			t.Fatal(err)
+		}
+		file, err := env.network.runs.Get(runId)
+		if err != nil {
+			t.Fatalf("tainted first %t: %s", taintedFirst, err)
+		}
+		if !file.Tainted || !slices.Contains(file.TaintReasons, sidecar.RunTaintFileMissing) || !file.AutoFlagged ||
+			!slices.Contains(file.Gaps, sidecar.RecordCoverageGapRunFileMissing) {
+			t.Errorf("tainted first %t: the file written anew: %+v", taintedFirst, file)
+		}
+		if marks := sidecar.HarnessMarkOf(file.Marks); marks != sidecar.HarnessMarkLimitedUse|sidecar.HarnessMarkPrivate {
+			t.Errorf("tainted first %t: the file written anew holds the marks %v", taintedFirst, file.Marks)
+		}
+		if file.Harness != "claude" || !slices.Equal(file.SessionIds, []string{"s1"}) {
+			t.Errorf("tainted first %t: the file written anew names %q %v", taintedFirst, file.Harness, file.SessionIds)
+		}
+		env.restart()
+		if rejoined := env.runOf("claude", "s1"); rejoined != runId {
+			t.Errorf("tainted first %t: after a restart the session is run %s, not %s", taintedFirst, rejoined, runId)
+		}
+	}
+}
+
+// A lost run stays its harness process's: a file that a taint wrote anew gets its process back with its session, and an
+// event from outside every harness, as a hook that outlives its own, takes it from no process. So an agent's command finds
+// the run before and after a restart, and the harness's newest run stays the newest.
+func TestLostRunStaysWithItsHarnessProcess(t *testing.T) {
+	for _, test := range []struct {
+		name         string
+		taintedFirst bool
+		outside      bool
+	}{
+		{name: "lost"},
+		{name: "tainted first", taintedFirst: true},
+		{name: "an event from outside", outside: true},
+		{name: "tainted first, an event from outside", taintedFirst: true, outside: true},
+	} {
+		env := newHookTestEnv(t)
+		claude := env.harness(sidecartest.FakeHarnessClaudeCode)
+		if err := claude.SessionStart("s1", "startup"); err != nil {
+			t.Fatal(err)
+		}
+		if err := claude.SessionStart("s2", "clear"); err != nil {
+			t.Fatal(err)
+		}
+		older, newest := env.runOf("claude", "s1"), env.runOf("claude", "s2")
+		for _, runId := range []sidecar.Id{older, newest} {
+			if err := env.network.store.Root().Remove("runs/" + runId.String()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if test.taintedFirst {
+			for _, runId := range []sidecar.Id{older, newest} {
+				call := &McpCall{Session: env.server.newSession(claude.RelayHello("")), NetworkId: env.networkId, Network: env.network, RunId: runId}
+				if err := call.Taint(context.Background(), sidecar.RunTaintUntrustedData); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		for _, sessionId := range []string{"s2", "s1"} {
+			payload := claude.ToolPayload(sessionId, false, "Edit", map[string]any{"file_path": hookTestCwd + "/a.go"})
+			if test.outside {
+				if err := claude.HookFrom(env.table.Spawn(1, "ur"), payload); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := claude.Hook(payload); err != nil {
+				t.Fatal(err)
+			}
+		}
+		command := claude.ShellChild("ur")
+		if runId, err := env.server.Binder().RunForPid(context.Background(), env.network, command.Identity.Pid); err != nil || runId == nil || *runId != newest {
+			t.Errorf("%s: an agent's command acts in %v, not %s: %v", test.name, runId, newest, err)
+		}
+		for _, runId := range []sidecar.Id{older, newest} {
+			file, err := env.network.runs.Get(runId)
+			if err != nil || file.ProcessId != claude.Process().Identity.Pid || file.ProcessStartMillis != claude.Process().Identity.StartMillis {
+				t.Errorf("%s: the file written anew names the process %+v: %v", test.name, file, err)
+			}
+		}
+		env.restart()
+		if runId, err := env.server.Binder().RunForPid(context.Background(), env.network, command.Identity.Pid); err != nil || runId == nil {
+			t.Errorf("%s: after a restart an agent's command acts in %v: %v", test.name, runId, err)
+		}
+	}
+}
+
+// A session resumed in another harness process leaves the first with no run. A call of the first's open connection then
+// acts in no run of any session, as before a hook bound it, and in the next session's once that harness starts one.
+func TestBoundSessionWhoseRunMovedAwayIsUnbound(t *testing.T) {
+	env := newHookTestEnv(t)
+	first := env.harness(sidecartest.FakeHarnessClaudeCode)
+	if err := first.SessionStart("s1", "startup"); err != nil {
+		t.Fatal(err)
+	}
+	session := env.server.newSession(first.RelayHello(""))
+	runId := env.runOf("claude", "s1")
+	if call := env.call(session); call.RunId != runId {
+		t.Fatalf("the session acts in %s, not %s", call.RunId, runId)
+	}
+	second := env.harness(sidecartest.FakeHarnessClaudeCode)
+	if err := second.SessionStart("s1", "resume"); err != nil {
+		t.Fatal(err)
+	}
+	left := env.call(session)
+	if left.RunId == runId || !left.Tainted() {
+		t.Errorf("a harness whose session went on elsewhere acts in %s, tainted %t", left.RunId, left.Tainted())
+	}
+	if err := first.SessionStart("s2", "clear"); err != nil {
+		t.Fatal(err)
+	}
+	if call := env.call(session); call.RunId != env.runOf("claude", "s2") || !call.Tainted() {
+		t.Errorf("the harness's next session acts in %s, tainted %t", call.RunId, call.Tainted())
 	}
 }
 

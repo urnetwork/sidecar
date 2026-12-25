@@ -25,6 +25,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -144,9 +145,21 @@ func (self *SmtpDkimKeys) sendPendingWithPublishLock(ctx context.Context, record
 	return record, nil
 }
 
-// Sends the retire of each record, which are all written retiring already, under publishLock, and
-// writes them retired on the answer.
+// Sends the retire of each record, which are all written retiring already, under publishLock, at most
+// DkimRetireMaxCount a call, and writes a call's records retired on its answer. A failed call ends it, with
+// what it and the calls after it name left retiring: a device away while more burners burned than one call
+// takes retires them all, where one call past the server's bound would be refused every time.
 func (self *SmtpDkimKeys) sendRetireWithPublishLock(ctx context.Context, retiring []*smtpDkimRecord, now time.Time) error {
+	for batch := range slices.Chunk(retiring, max(1, self.settings.DkimRetireMaxCount)) {
+		if err := self.sendRetireBatchWithPublishLock(ctx, batch, now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// One call of sendRetireWithPublishLock.
+func (self *SmtpDkimKeys) sendRetireBatchWithPublishLock(ctx context.Context, retiring []*smtpDkimRecord, now time.Time) error {
 	args := &SmtpDkimKeysArgs{}
 	for _, record := range retiring {
 		args.Retire = append(args.Retire, &SmtpDkimKeyRetire{Selector: record.Selector, Domain: record.Domain})
@@ -204,8 +217,8 @@ func (self *SmtpDkimKeys) Rotate(ctx context.Context, domain string) error {
 	return err
 }
 
-// Retires every selector domain has, as a burn does to its burner label (§15.9): one call, after
-// which no send pins one, and the server keeps them in DNS 7 days more. A pending selector is retired
+// Retires every selector domain has, as a burn does to its burner label (§15.9): one call, or one for each
+// DkimRetireMaxCount of them, after which no send pins one, and the server keeps them in DNS 7 days more. A pending selector is retired
 // too, since its answer may only have been lost, and so is one awaiting its domain's answer. Returns
 // once the server answered; a failed call leaves them retiring, never signing again, and the next call
 // of any kind sends the retire again. A domain with no selector is no error.

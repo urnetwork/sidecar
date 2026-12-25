@@ -360,7 +360,11 @@ func (self *ServiceComponent) judge(ctx context.Context, arguments *serviceCallA
 	}
 	judgment := &serviceJudgment{store: store, entry: entry, platform: me.Platform, view: view}
 	if err := connectionUsable(entry.Connection); err != nil {
-		return judgment, err
+		// one given up over this device's own refresh, which spent nothing, is the call's token to put back
+		client, clientErr := self.client()
+		if clientErr != nil || client.unspentAttempt(store, entry, me) == nil {
+			return judgment, err
+		}
 	}
 	judgment.definition, err = store.Definition(entry.Connection)
 	if err != nil {
@@ -778,9 +782,47 @@ func (self *ServiceComponent) Call(ctx context.Context, env *ServiceToolEnv, raw
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		self.showEnded(ctx, env, label, err)
 		return nil, serviceToolErrorOf(err, label)
 	}
 	return result, nil
+}
+
+// Shows env's run the card of the connection labeled label where err refuses the call because the connection is rejected
+// or suspended (§25.11's Events): the person who watches learns that they must connect again, and why, from the daemon, not
+// from the model's words. A card that can't be read or shown leaves the refusal as it is.
+func (self *ServiceComponent) showEnded(ctx context.Context, env *ServiceToolEnv, label string, err error) {
+	ended := map[ServiceErrorCode]struct {
+		kind  ConnectionEventKind
+		state ConnectionState
+	}{
+		ServiceCodeConnectionRejected: {kind: ConnectionEventRejected, state: ConnectionStateRejected},
+		ServiceCodeServiceSuspended:   {kind: ConnectionEventSuspended, state: ConnectionStateSuspended},
+	}
+	how, ok := ended[ServiceErrorCodeOf(err)]
+	if !ok || env.Emit == nil || label == "" {
+		return
+	}
+	store, err := self.store()
+	if err != nil {
+		return
+	}
+	entries, err := store.List(ctx)
+	if err != nil {
+		return
+	}
+	entry := serviceConnectionByLabel(entries, label)
+	if entry == nil || entry.Connection.State != how.state {
+		// connected again meanwhile
+		return
+	}
+	card, err := NewConnectionEvent(how.kind, entry.Connection).HarnessEvent()
+	if err == nil {
+		err = env.Emit(card)
+	}
+	if err != nil && self.log.V(1).Enabled() {
+		self.log.Infof("[connections]a run shows no card of an ended connection: %s", err)
+	}
 }
 
 // Call's body: the result, or the refusal and the connection's label where the call reached one.

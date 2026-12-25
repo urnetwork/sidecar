@@ -262,6 +262,32 @@ type sidecarCoreRequest struct {
 	online   bool
 	revision uint64
 	version  uint64
+	// What the log made of this device as core was asked. A change asks again, and the answer held stands meanwhile,
+	// since it withdraws no gate.
+	standing sidecarCoreStanding
+}
+
+// What the log makes of a device, as far as core's answer turns on it: api keeps the features a device states only once
+// the log admits it, and lists the devices that lack one only to an Owner's or Admin's.
+type sidecarCoreStanding struct {
+	admitted bool
+	signer   bool
+}
+
+// A device's standing at its newest verified state, on the legs that hear of the log's entries (push_core_standing.go),
+// and nil on the others, which ask again at the hourly read.
+var sidecarCoreStandingAt func(sidecar *Sidecar, sidecarId Id) sidecarCoreStanding
+
+// Has core asked again where the log makes something else of this device than it did as core was asked last.
+func (self *sidecarGeneration) noteCoreStanding() {
+	if sidecarCoreStandingAt == nil || self.identity == nil {
+		return
+	}
+	standing := sidecarCoreStandingAt(self.sidecar, self.identity.SidecarId)
+	self.core.requests.Update(func(request sidecarCoreRequest) sidecarCoreRequest {
+		request.standing = standing
+		return request
+	})
 }
 
 // A core answer lives only in the generation that authenticated it, through the next notice or hourly resync.
@@ -320,6 +346,8 @@ func (self *sidecarGeneration) runCoreSync() {
 	interval := self.sidecar.settings.ProtocolSettings.SyncRefetchInterval
 	var backoff time.Duration
 	for self.ctx.Err() == nil {
+		// noted before the request is read, so what stood already as core is asked asks no second time
+		self.noteCoreStanding()
 		request, changed := self.core.requests.Get()
 		var retry <-chan time.Time
 		if self.asksCore(request) {
@@ -331,6 +359,7 @@ func (self *sidecarGeneration) runCoreSync() {
 			valid := err == nil && ctx.Err() == nil && core.Version >= request.version
 			cancel()
 			if valid {
+				self.takeSecureFloor(core)
 				self.core.answer.Store(&sidecarCoreAnswer{revision: request.revision, fetched: start, core: core})
 				backoff = 0
 				testHookBarrier("sidecar.core_sync.accepted", self.networkId.String())
@@ -338,7 +367,10 @@ func (self *sidecarGeneration) runCoreSync() {
 				// the refetch is due interval after this one started, a wait for that time itself (QD-1425)
 				retry = ClockAfterAt(clock, start.Add(interval))
 			} else {
-				self.core.answer.Store(nil)
+				// an answer that still holds was asked for again for the device's standing alone
+				if self.currentCore() == nil {
+					self.core.answer.Store(nil)
+				}
 				if backoff == 0 {
 					backoff = settings.RetryMinInterval
 				} else {
@@ -354,6 +386,20 @@ func (self *sidecarGeneration) runCoreSync() {
 		case <-retry:
 		}
 	}
+}
+
+// Applies the secure floor an accepted answer asserts (§6.4), on this generation alone and kept nowhere: the next answer
+// replaces it, so the raise ends once core stops asserting it. A fetch that failed asserts nothing and leaves it.
+func (self *sidecarGeneration) takeSecureFloor(core *SidecarSyncCore) {
+	if self.applySecureFloor != nil {
+		self.secureUpdateDue.Store(self.applySecureFloor(core.MinSecureVersion))
+	}
+}
+
+// Whether core asserts a secure floor past this release's own secure_version, which only an update meets.
+func (self *Sidecar) secureUpdateDue() bool {
+	generation := self.runningGeneration()
+	return generation != nil && generation.secureUpdateDue.Load()
 }
 
 // A superseded answer stays inaccessible even while its replacement is still in flight.

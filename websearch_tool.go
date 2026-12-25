@@ -110,6 +110,9 @@ type WebSearchToolArgs struct {
 	Disclosures WebSearchDisclosures
 	// FETCH-M13-04's list; nil refuses every URL or host in a tainted run's query.
 	RunUrls WebSearchRunUrls
+	// The budgets that a surface's search spends for the one open run among these, as that run's own searches do; nil for
+	// none.
+	RunBudgets func(runIds []Id) []*ComputeBudget
 	// The locale the disclosure's line is read in; empty for the registry's default.
 	Locale string
 	// Nil reads real time.
@@ -132,6 +135,7 @@ type WebSearchTool struct {
 	network     WebSearchNetworkPolicy
 	disclosures WebSearchDisclosures
 	runUrls     WebSearchRunUrls
+	runBudgets  func(runIds []Id) []*ComputeBudget
 	locale      string
 	clock       Clock
 	log         Logger
@@ -167,6 +171,7 @@ func NewWebSearchTool(args *WebSearchToolArgs) (*WebSearchTool, error) {
 		network:       args.Network,
 		disclosures:   args.Disclosures,
 		runUrls:       args.RunUrls,
+		runBudgets:    args.RunBudgets,
 		locale:        args.Locale,
 		clock:         clock,
 		log:           log,

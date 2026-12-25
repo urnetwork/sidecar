@@ -25,6 +25,7 @@ type testEnclaveIdleSystem struct {
 	idle func() (bool, error)
 }
 
+// What the test says of its commands.
 func (self *testEnclaveIdleSystem) ExecIdle(plan *EnclaveContainerPlan) (bool, error) {
 	return self.idle()
 }
@@ -35,6 +36,7 @@ type testEnclaveOvertakenSystem struct {
 	run func()
 }
 
+// Runs the test's calls first, then starts the command.
 func (self *testEnclaveOvertakenSystem) Run(ctx context.Context, command *EnclaveContainerCommand) (EnclaveContainerProcess, error) {
 	self.run()
 	return self.enclaveContainerTestSystem.Run(ctx, command)

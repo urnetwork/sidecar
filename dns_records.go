@@ -19,6 +19,7 @@ package sidecar
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/netip"
@@ -418,7 +419,8 @@ func CanonicalDnsRecordName(owner string) string {
 }
 
 // Whether two spellings of one value of recordType say the same. The block keeps a value in a form of its own: an address
-// is compared as one, a TXT by the bytes of its strings, and the rest field by field, host names by their canonical form.
+// is compared as one, a TXT by the bytes of its strings, and the rest field by field: the numbers of an MX or SRV by
+// their value, which 010 and 10 share, and the host name, the last field, by its canonical form.
 func dnsRecordValuesEqual(recordType string, first string, second string) bool {
 	switch recordType {
 	case "A", "AAAA":
@@ -428,14 +430,83 @@ func dnsRecordValuesEqual(recordType string, first string, second string) bool {
 	case "TXT":
 		return dnsTextValue(first) == dnsTextValue(second)
 	}
-	firstFields, secondFields := strings.Fields(first), strings.Fields(second)
-	return slices.EqualFunc(firstFields, secondFields, func(firstField string, secondField string) bool {
-		return CanonicalDnsRecordName(firstField) == CanonicalDnsRecordName(secondField)
-	})
+	fields := func(value string) []string {
+		fields := strings.Fields(value)
+		for index, field := range fields {
+			if number, err := strconv.ParseUint(field, 10, 16); err == nil && index < len(fields)-1 {
+				fields[index] = strconv.FormatUint(number, 10)
+			} else {
+				fields[index] = CanonicalDnsRecordName(field)
+			}
+		}
+		return fields
+	}
+	return slices.Equal(fields(first), fields(second))
+}
+
+// A value the zone would hold less of than it says.
+var ErrDnsRecordValueCut = errors.New("a value holds a line break, or ; ( or ) outside quotes, where a zone reads them as its own syntax: put the text between quotes on one line")
+
+// ErrDnsRecordValueCut for a value whose presentation form (RFC 1035 §5.1) is not all data: outside quotes and with no
+// escape a ; begins a comment, which drops the rest of the value, and ( and ) go unread. A DKIM key or a DMARC policy
+// copied with no quotes is such a value: a zone would hold v=DKIM1 alone, and a person would have approved the whole. A
+// line break ends a record wherever it stands, so no zone takes a value with one (dnsservice/wire.go).
+func CheckDnsRecordValue(value string) error {
+	if strings.ContainsAny(value, "\n\r\x00") {
+		return ErrDnsRecordValueCut
+	}
+	quoted := false
+	for index := 0; index < len(value); index += 1 {
+		switch character := value[index]; {
+		case character == '\\':
+			index += 1
+		case character == '"':
+			quoted = !quoted
+		case !quoted && (character == ';' || character == '(' || character == ')'):
+			return ErrDnsRecordValueCut
+		}
+	}
+	return nil
+}
+
+// A TXT value whose spaces no reader would see.
+var ErrDnsTextValueCut = errors.New("a TXT holds spaces outside quotes, where each word is a string of its own and readers join them with nothing between: put the text between quotes")
+
+// ErrDnsTextValueCut for a TXT value of several strings (RFC 1035 §5.1) of which one has no quotes: v=spf1 -all is the
+// two strings v=spf1 and -all, which every reader joins to v=spf1-all, no SPF record at all. Strings that are each
+// between quotes are written so on purpose, as a key longer than one string holds.
+func CheckDnsTextValue(value string) error {
+	stringCount := 0
+	quoted, inString, bare := false, false, false
+	for index := 0; index < len(value); index += 1 {
+		character := value[index]
+		if !quoted && (character == ' ' || character == '\t') {
+			inString = false
+			continue
+		}
+		if !inString {
+			inString = true
+			stringCount += 1
+		}
+		switch {
+		case character == '"':
+			quoted = !quoted
+		case !quoted:
+			bare = true
+		}
+		if character == '\\' {
+			index += 1
+		}
+	}
+	if bare && 1 < stringCount {
+		return ErrDnsTextValueCut
+	}
+	return nil
 }
 
 // The bytes of a TXT value in presentation form (RFC 1035 §5.1): its strings, quoted or not, joined, as every reader of
-// a TXT joins them, with \DDD and \X undone.
+// a TXT joins them, with \DDD and \X undone as the block undoes them: \DDD past 255 wraps, and a \ with nothing after
+// it says nothing.
 func dnsTextValue(value string) string {
 	text := strings.Builder{}
 	quoted := false
@@ -446,11 +517,12 @@ func dnsTextValue(value string) string {
 			quoted = !quoted
 		case character == '\\' && index+3 < len(value) && dnsTextDigits(value[index+1:index+4]):
 			code, _ := strconv.Atoi(value[index+1 : index+4])
-			text.WriteByte(byte(code))
+			text.WriteByte(byte(code % 256))
 			index += 3
-		case character == '\\' && index+1 < len(value):
-			index += 1
-			text.WriteByte(value[index])
+		case character == '\\':
+			if index += 1; index < len(value) {
+				text.WriteByte(value[index])
+			}
 		case !quoted && (character == ' ' || character == '\t'):
 		default:
 			text.WriteByte(character)
@@ -459,10 +531,9 @@ func dnsTextValue(value string) string {
 	return text.String()
 }
 
-// Whether text is the decimal digits of one byte.
+// Whether text is decimal digits and nothing else.
 func dnsTextDigits(text string) bool {
-	_, err := strconv.ParseUint(text, 10, 8)
-	return err == nil
+	return strings.Trim(text, "0123456789") == ""
 }
 
 // The body of POST /dns/key-record (§12.8, DNS-M7-02): a receiver's key for host, its DER SubjectPublicKeyInfo, and

@@ -298,7 +298,9 @@ func (self *EvsLocalRepo) hardenGit(ctx context.Context) error {
 	return nil
 }
 
-// Reopens every mount the store records.
+// Reopens every mount the store records that is not open yet, with this daemon's hooks (SetHookCommand). One that does not
+// open holds back no other, and one whose hooks cannot be written is open all the same, for what is fetched from it: the
+// error joins those of each, and calling it again tries them again.
 func (self *EvsMounts) Load(ctx context.Context) error {
 	self.mountLock.Lock()
 	defer self.mountLock.Unlock()
@@ -310,30 +312,24 @@ func (self *EvsMounts) Load(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	failures := []error{}
 	for _, entry := range entries {
 		repoId, err := ParseId(strings.TrimPrefix(entry.Name, evsMountDirectory))
 		if err != nil {
 			continue
 		}
-		if _, ok := self.Get(repoId); ok {
+		mount, open := self.Get(repoId)
+		if !open {
+			if mount, err = self.recordedRepo(store, repoId, entry.Name); err != nil {
+				failures = append(failures, fmt.Errorf("mount %s: %w", repoId, err))
+				continue
+			}
+		}
+		if err := self.renewHooks(mount); err != nil {
+			failures = append(failures, fmt.Errorf("mount %s takes no push yet: its hooks: %w", repoId, err))
+		}
+		if open {
 			continue
-		}
-		reader, err := store.Open(entry.Name)
-		if err != nil {
-			return err
-		}
-		data, err := io.ReadAll(reader)
-		reader.Close()
-		if err != nil {
-			return err
-		}
-		record := &evsMountRecord{}
-		if err := json.Unmarshal(data, record); err != nil {
-			return fmt.Errorf("%w: a mount record that does not parse", ErrSidecarStoreFailed)
-		}
-		mount, err := self.localRepo(repoId, record)
-		if err != nil {
-			return err
 		}
 		if self.managed.Load() {
 			self.startWorkerWithLock(mount)
@@ -344,7 +340,25 @@ func (self *EvsMounts) Load(ctx context.Context) error {
 			self.repoIdMounts[repoId] = mount
 		}()
 	}
-	return nil
+	return errors.Join(failures...)
+}
+
+// The mount the record name holds.
+func (self *EvsMounts) recordedRepo(store SidecarStore, repoId Id, name string) (*EvsLocalRepo, error) {
+	reader, err := store.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	data, err := io.ReadAll(reader)
+	reader.Close()
+	if err != nil {
+		return nil, err
+	}
+	record := &evsMountRecord{}
+	if err := json.Unmarshal(data, record); err != nil {
+		return nil, fmt.Errorf("%w: a mount record that does not parse", ErrSidecarStoreFailed)
+	}
+	return self.localRepo(repoId, record)
 }
 
 // Starts each restored mount's journal recovery and publication, then does the same for new mounts.
@@ -456,6 +470,12 @@ func (self *EvsMounts) Add(ctx context.Context, repoId Id, args *EvsMountArgs) (
 	if err := os.MkdirAll(mount.HooksDir, 0o700); err != nil {
 		return nil, err
 	}
+	if _, ok := self.Get(repoId); !ok {
+		// a stop during an earlier Add of it left no mount to start, and maybe git's lock of the settings
+		if err := mount.removeStaleLocks(); err != nil {
+			return nil, err
+		}
+	}
 	if _, err := os.Stat(filepath.Join(mount.BareDir, "HEAD")); os.IsNotExist(err) {
 		// no template: git's sample hooks would lie in <state>, readable by everybody
 		_, err := self.git.Run(ctx, "", "init", "--bare", "--quiet", "--object-format=sha1", "--template=",
@@ -467,9 +487,15 @@ func (self *EvsMounts) Add(ctx context.Context, repoId Id, args *EvsMountArgs) (
 	if err := mount.hardenGit(ctx); err != nil {
 		return nil, err
 	}
-	for _, setting := range [][]string{
+	procReceiveRefs := [][]string{
 		{"config", "--replace-all", "receive.procReceiveRefs", "refs/heads"},
 		{"config", "--add", "receive.procReceiveRefs", "refs/tags"},
+	}
+	// left alone where they stand: a tag pushed between the two would be git's own to take, and never reach evs
+	if set, err := self.git.Run(ctx, mount.BareDir, "config", "--get-all", "receive.procReceiveRefs"); err == nil && string(set) == "refs/heads\nrefs/tags\n" {
+		procReceiveRefs = nil
+	}
+	for _, setting := range append(procReceiveRefs, [][]string{
 		{"config", "receive.advertiseAtomic", "false"},
 		{"config", "core.hooksPath", mount.HooksDir},
 		{"config", "core.sharedRepository", evsLocalSharedRepository},
@@ -482,7 +508,7 @@ func (self *EvsMounts) Add(ctx context.Context, repoId Id, args *EvsMountArgs) (
 		{"config", "core.logAllRefUpdates", "false"},
 		// evs's main is the repo's default branch, which a clone checks out
 		{"symbolic-ref", "HEAD", evsGitBranchPrefix + string(EvsMainRefName)},
-	} {
+	}...) {
 		if _, err := self.git.Run(ctx, mount.BareDir, setting...); err != nil {
 			return nil, err
 		}

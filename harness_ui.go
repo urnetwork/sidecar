@@ -250,9 +250,11 @@ type harnessUiPending struct {
 	runId   Id
 	agentId Id
 	request *HarnessUiRequest
-	done    chan struct{}
-	once    sync.Once
-	answer  *HarnessUiResponse
+	// the agent's last seq before the request went out, so a watch that starts after it brings the request
+	beforeSeq uint64
+	done      chan struct{}
+	once      sync.Once
+	answer    *HarnessUiResponse
 }
 
 // Publish the first answer exactly once before waking the waiter.
@@ -402,6 +404,9 @@ func (self *HarnessUiBroker) Ask(ctx context.Context, runId Id, agentId Id, requ
 	}
 
 	pending := &harnessUiPending{runId: runId, agentId: agentId, request: &asked, done: make(chan struct{})}
+	if self.harness != nil && self.harness.stamper != nil {
+		pending.beforeSeq = self.harness.stamper.seqOf(agentId)
+	}
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()

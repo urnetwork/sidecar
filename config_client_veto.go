@@ -10,7 +10,8 @@
 //	            where the reversal was seen, so no key, wrap or push goes out on a state between
 //	settled   a veto goes once the log this device stands on closed its window, whichever way
 //	unread    a file or a second record that does not read, as while the keychain is locked, is written over by nothing
-//	            (D-CORE-15): it is read again at the next follow and before any write, and what it holds is held then
+//	            (D-CORE-15): it is read again at the next follow and before any write, and what it holds is held then.
+//	            One in a store the log left meanwhile is read there, and stays there until the new store holds the same
 //
 // A device whose log starts again past a, api keeping the entries no more, judges the rows it starts at: where they
 // hold what a changed, it refuses them as it would a.
@@ -93,6 +94,10 @@ type configVetoKeeper struct {
 	// each did not read so far, so what it holds is held nowhere here and nothing is written over it
 	storeUnread  bool
 	recordUnread bool
+	// the stores the vetoes were kept in before whose file did not read so far either
+	leftUnread []SidecarStore
+	// the store may not hold every veto held here or kept in one before it
+	storeDue bool
 	// the last read or write failed, so the next follow does both again
 	due bool
 }
@@ -144,12 +149,19 @@ func (self *ConfigClient) restoreVetoes() error {
 	return err
 }
 
-// Holds what the store's file and the second record hold, each where it was not read yet. One that does not decode is
-// read all the same, and the next write takes its place. The caller holds the vetoes' storeLock.
+// Holds what the store's file, those of the stores before it and the second record hold, each where it was not read yet.
+// One that does not decode is read all the same, and the next write takes its place. The caller holds the vetoes'
+// storeLock.
 func (self *ConfigClient) readVetoesWithLock() error {
 	keeper := &self.vetoes
 	unread := func(err error) bool { return err != nil && !errors.Is(err, errConfigVetoDocument) }
 	var storeErr, recordErr error
+	leftErrs := []error{}
+	keeper.leftUnread = slices.DeleteFunc(keeper.leftUnread, func(left SidecarStore) bool {
+		_, err := self.readStoredVetoes(left)
+		leftErrs = append(leftErrs, err)
+		return !unread(err)
+	})
 	if keeper.storeUnread {
 		keeper.stored, storeErr = self.readStoredVetoes(keeper.store)
 		keeper.storeUnread = unread(storeErr)
@@ -162,7 +174,7 @@ func (self *ConfigClient) readVetoesWithLock() error {
 		}
 		keeper.recordUnread = unread(recordErr)
 	}
-	return errors.Join(storeErr, recordErr)
+	return errors.Join(append(leftErrs, storeErr, recordErr)...)
 }
 
 // Holds what store's file of vetoes holds. Answers whether it has one.
@@ -234,13 +246,15 @@ func (self *ConfigClient) saveVetoes() error {
 	keeper.storeLock.Lock()
 	defer keeper.storeLock.Unlock()
 	readErr := self.readVetoesWithLock()
-	if readErr != nil && !keeper.storeUnread && !keeper.recordUnread {
+	if readErr != nil && !keeper.storeUnread && !keeper.recordUnread && len(keeper.leftUnread) == 0 {
 		self.log.Warningf("[config]%s the vetoes kept before do not decode, and are written over: %v", self.args.NetworkId, readErr)
 		readErr = nil
 	}
 	// each reads the held vetoes under the store's lock, so the newest write holds the newest vetoes, and neither's
 	// failure keeps the other from being written
-	err := errors.Join(readErr, self.storeVetoesWithLock(), self.recordOwnVetoesWithLock())
+	storeErr := self.storeVetoesWithLock()
+	keeper.storeDue = storeErr != nil || keeper.storeUnread || 0 < len(keeper.leftUnread)
+	err := errors.Join(readErr, storeErr, self.recordOwnVetoesWithLock())
 	keeper.due = err != nil
 	if err != nil {
 		self.log.Warningf("[config]%s the vetoes this device holds were not kept: %v", self.args.NetworkId, err)
@@ -317,14 +331,26 @@ func (self *ConfigClient) saveDueVetoes() {
 }
 
 // Keeps the vetoes in store from now on, beside the log (takeNextStore), with those a file there holds already, as a
-// store that was away while this device started.
+// store that was away while this device started, and those of the store before it, once they read.
 func (self *ConfigClient) keepVetoesIn(store SidecarStore) {
 	func() {
-		self.vetoes.storeLock.Lock()
-		defer self.vetoes.storeLock.Unlock()
-		self.vetoes.store, self.vetoes.stored, self.vetoes.storeUnread = store, false, store != nil
+		keeper := &self.vetoes
+		keeper.storeLock.Lock()
+		defer keeper.storeLock.Unlock()
+		if keeper.storeUnread {
+			keeper.leftUnread = append(keeper.leftUnread, keeper.store)
+		}
+		keeper.store, keeper.stored, keeper.storeUnread = store, false, store != nil
 	}()
 	self.saveVetoes()
+}
+
+// Whether the store the vetoes are kept in holds each one held here and each one a store before it kept, so that one's
+// file may go. Safe beside the follower.
+func (self *ConfigClient) vetoesStored() bool {
+	self.vetoes.storeLock.Lock()
+	defer self.vetoes.storeLock.Unlock()
+	return !self.vetoes.storeDue
 }
 
 // Holds a veto this device signed, before it is posted, so the log refuses the activation it was to prevent whatever
@@ -375,7 +401,7 @@ func (self *ConfigClient) alarmApplied(state *ConfigState, proposalId []byte) {
 	if self.args.RecoveryAlarm == nil {
 		return
 	}
-	if window, ok := state.RecoveryWindow(proposalId); ok && window.Closed == ConfigProposalActivated {
+	if window, ok := state.recoveryWindowOf(state.retainedProposal(proposalId)); ok && window.Closed == ConfigProposalActivated {
 		self.args.RecoveryAlarm(&ConfigRecoveryAlarm{
 			ProposalId: bytes.Clone(proposalId), MemberId: window.MemberId, SidecarId: window.SidecarId, Position: window.ClosedAt, state: state,
 		})
@@ -385,15 +411,22 @@ func (self *ConfigClient) alarmApplied(state *ConfigState, proposalId []byte) {
 // HeadCheckAuthSource's Vetoes: the Signed RecoveryVetoes this device holds off the log, its own before peers', each
 // oldest first. One it signed too late is no reason for a peer to refuse anything.
 func (self *ConfigClient) Vetoes() [][]byte {
-	vetoes := [][]byte{}
-	for _, own := range []bool{true, false} {
-		for _, veto := range self.vetoes.held.all() {
-			if !veto.late && veto.own == own {
-				vetoes = append(vetoes, bytes.Clone(veto.signed))
-			}
+	own, peers := self.VetoOrigins()
+	return slices.Concat(own, peers)
+}
+
+// HeadCheckVetoOrigins's: Vetoes' two halves.
+func (self *ConfigClient) VetoOrigins() (own [][]byte, peers [][]byte) {
+	for _, veto := range self.vetoes.held.all() {
+		switch {
+		case veto.late:
+		case veto.own:
+			own = append(own, bytes.Clone(veto.signed))
+		default:
+			peers = append(peers, bytes.Clone(veto.signed))
 		}
 	}
-	return vetoes
+	return own, peers
 }
 
 // Lets go of each veto whose window the log this device stands on closed, once that log is kept, so a restart meets no
@@ -403,21 +436,25 @@ func (self *ConfigClient) settleVetoes(state *ConfigState) {
 	if self.saveDue {
 		return
 	}
-	applied := []*configHeldVeto{}
+	alarms := []*ConfigRecoveryAlarm{}
 	dropped := self.vetoes.held.drop(func(veto *configHeldVeto) bool {
 		if !veto.settled(state) {
 			return false
 		}
-		if veto.appliedAgainst(state) {
-			applied = append(applied, veto)
+		if at, applied := veto.appliedAgainst(state); applied {
+			alarms = append(alarms, &ConfigRecoveryAlarm{
+				ProposalId: bytes.Clone(veto.proposalId[:]), MemberId: veto.memberId, SidecarId: veto.sidecarId, Position: at, state: state,
+			})
 		}
 		return true
 	})
 	if len(dropped) == 0 {
 		return
 	}
-	for _, veto := range applied {
-		self.alarmApplied(state, veto.proposalId[:])
+	if self.args.RecoveryAlarm != nil {
+		for _, alarm := range alarms {
+			self.args.RecoveryAlarm(alarm)
+		}
 	}
 	self.saveVetoes()
 }

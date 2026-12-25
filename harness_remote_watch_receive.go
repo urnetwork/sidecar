@@ -52,8 +52,25 @@ func (self *harnessWatchSender) leave() {
 	}
 }
 
+// The agent's seq before the oldest request that still waits for the person and may cross to another of their devices,
+// and whether one does.
+func (self *HarnessUiBroker) relayedSince(agentId Id) (uint64, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	since, waits := uint64(0), false
+	for _, pending := range self.idPendings {
+		if pending.agentId == agentId && harnessRelayedDialog(pending.request) != nil && (!waits || pending.beforeSeq < since) {
+			since, waits = pending.beforeSeq, true
+		}
+	}
+	return since, waits
+}
+
 // Pin the starting cursor before acknowledgement, so the first event
 // after the caller sees success cannot disappear between read and tail.
+// Without a cursor of the caller's it is the newest event, or the one before
+// the oldest dialog that still waits: nothing else would show the person who
+// attaches now what the agent waits for.
 func (self *harnessWatchSender) subscribe(ctx context.Context, cmd *HarnessRpcCommand) error {
 	refuse := func() error {
 		return self.codec.WriteResponse(NewHarnessRpcFailure(cmd.Id, cmd.Type, harnessRpcManageRefusal))
@@ -68,6 +85,16 @@ func (self *harnessWatchSender) subscribe(ctx context.Context, cmd *HarnessRpcCo
 		return refuse()
 	}
 	next := map[Id]uint64{}
+	start := &harnessWatchStart{From: map[string]uint64{}}
+	follow := func(id Id, after uint64) {
+		from, lost, follows := view.resume(id, after, self.harness.stamper.seqOf(id))
+		if follows {
+			next[id] = from
+		}
+		if lost {
+			start.Lost = append(start.Lost, id.String())
+		}
+	}
 	for _, row := range rows.Agents {
 		name := row.Id.String()
 		if len(opts.Agents) > 0 && !slices.Contains(opts.Agents, name) {
@@ -75,22 +102,37 @@ func (self *harnessWatchSender) subscribe(ctx context.Context, cmd *HarnessRpcCo
 		}
 		seq := self.harness.stamper.seqOf(row.Id)
 		view.open(row.Id, seq)
-		if after, specified := opts.From[name]; specified {
+		after, specified := opts.From[name]
+		if opts.resume != "" && (specified || opts.resume == harnessWatchResumeAll) {
+			follow(row.Id, after)
+			continue
+		}
+		if specified {
 			if after > seq || view.read(row.Id, after, 1, self.codec.settings.RpcLineByteCount).gap {
 				return refuse()
 			}
 			seq = after
+		} else if opts.Level != "status" && sshJoinedRun(self.codec.link) == (Id{}) && self.harness.ui != nil {
+			before, waits := self.harness.ui.relayedSince(row.Id)
+			if waits && before < seq && !view.read(row.Id, before, 1, self.codec.settings.RpcLineByteCount).gap {
+				seq = before
+			}
 		}
 		next[row.Id] = seq
 	}
-	if len(opts.Agents) > 0 && len(opts.Agents) != len(next) {
+	if opts.resume == "" && len(opts.Agents) > 0 && len(opts.Agents) != len(next) {
 		return refuse()
 	}
-	for name := range opts.From {
+	for name, after := range opts.From {
 		id, _ := harnessWatchId(name)
-		if _, open := next[id]; !open {
+		if _, open := next[id]; open || slices.Contains(start.Lost, name) {
+			continue
+		}
+		if opts.resume == "" {
 			return refuse()
 		}
+		// it ended since, and what is left of it, its end with it, is still read
+		follow(id, after)
 	}
 	if !self.allowed(ctx) {
 		return refuse()
@@ -99,7 +141,6 @@ func (self *harnessWatchSender) subscribe(ctx context.Context, cmd *HarnessRpcCo
 	self.cancel, self.options = cancel, opts
 	var data any
 	if cmd.Type == HarnessRpcManageSubscribe {
-		start := &harnessWatchStart{From: map[string]uint64{}}
 		for id, seq := range next {
 			start.From[id.String()] = seq
 		}

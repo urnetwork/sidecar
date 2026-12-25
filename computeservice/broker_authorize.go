@@ -20,8 +20,9 @@
 //  7. the nonce: within DirectNonceMaxSkew of the broker's clock (invalid, reason nonce), then unused under K_P in the
 //     last DirectNonceReuseWindow, taken here once (invalid, reason nonce_reused);
 //  8. a retry of the request, the same network's same request id: its earlier nonce's window must have passed (held,
-//     with the time it passes) and the provider's lookup must answer it unknown, which releases its hold; in progress or
-//     finished is invalid, reason served, and a lookup that fails capacity, reason lookup (§6.6's retries);
+//     with the time it passes) and the provider's lookup must answer it unknown, which releases its hold; in progress,
+//     finished or charged already, a call since settled and forgotten among them, is invalid, reason served, and a
+//     lookup that fails capacity, reason lookup (§6.6's retries);
 //  9. the settlement key (unavailable where the vault's file does not read);
 //  10. BAL's provider pause (§44.7), then its direct hold against the balance and a budget reservation
 //     up to the provider's costliest worst case in every applicable budget, the exposure rule, and the operation row
@@ -667,6 +668,9 @@ func (self *computeDirectAuthorize) retire(request *ComputeRequest, flights *com
 	if !found || earlierNonce == call.nonce {
 		return nil
 	}
+	if earlierNonce == computeDirectServedNonce {
+		return &ComputeRefusal{Code: ComputeRefusalInvalid, Reason: ComputeDirectInvalidServed}
+	}
 	record, found, err := flights.call(request.Ctx, earlierNonce)
 	if err == nil && !found {
 		// one whose lookups failed is pending, its hold as open as one in flight
@@ -676,6 +680,15 @@ func (self *computeDirectAuthorize) retire(request *ComputeRequest, flights *com
 		return NewComputeRefusal(ComputeRefusalUnavailable)
 	}
 	if !found {
+		// a settlement or another retry of the request may have come between the two reads: what the pointer says now
+		// is judged in its place
+		named, stands, err := flights.requestNonce(request.Ctx, networkId, call.requestId)
+		if err != nil {
+			return NewComputeRefusal(ComputeRefusalUnavailable)
+		}
+		if stands && named != earlierNonce {
+			return self.retire(request, flights, adapter, networkId, call, now)
+		}
 		// gone past its life: compute_op_recover and compute_direct_settle hold its row
 		return nil
 	}
@@ -700,8 +713,25 @@ func (self *computeDirectAuthorize) retire(request *ComputeRequest, flights *com
 		if err != nil {
 			return NewComputeRefusal(ComputeRefusalUnavailable)
 		}
-		if _, err := self.ledger().Release(request.Ctx, networkId, opKey); err != nil {
+		state, err := self.ledger().Release(request.Ctx, networkId, opKey)
+		if err != nil {
 			return NewComputeRefusal(ComputeRefusalUnavailable)
+		}
+		charged := state == controller.ComputeReleaseSettled
+		if state == controller.ComputeReleaseGone {
+			// booked, or released minutes ago by a broker that stopped before it forgot the call: the charge tells
+			sidecarId, err := sidecar.ParseId(record.SidecarId)
+			if err != nil {
+				return NewComputeRefusal(ComputeRefusalUnavailable)
+			}
+			if charged, err = self.ledger().ChargedTo(request.Ctx, networkId, opKey, sidecarId); err != nil {
+				return NewComputeRefusal(ComputeRefusalUnavailable)
+			}
+		}
+		if charged {
+			// a settlement charged it first: the lookup is behind, or the provider has forgotten the call, and signing
+			// again would have the network pay for the request twice
+			return &ComputeRefusal{Code: ComputeRefusalInvalid, Reason: ComputeDirectInvalidServed}
 		}
 		flights.forget(request.Ctx, earlierNonce, networkId, call.requestId)
 		flights.forgetPending(request.Ctx, earlierNonce)
@@ -732,7 +762,8 @@ type computeDirectRecord struct {
 //	{cmpd_<k_p>}:h:<nonce>                   the body's hash, for DirectHashTtl
 //	{cmpd_<k_p>}:q                           the calls in flight, a hash of nonce to record, each field for
 //	                                         DirectCallTtl: what compute_direct_settle reads
-//	{cmpd_<k_p>}:r:<network_id>:<request_id> the request's newest nonce, for DirectCallTtl
+//	{cmpd_<k_p>}:r:<network_id>:<request_id> the request's newest nonce, for DirectCallTtl; 0 for as long once its call
+//	                                         was served and settled, so no nonce outlives its settlement
 //	{cmpp_<k_p>}:f                           the provider's lookups failing, for DirectLookupFailingHold
 //	{cmpp_<k_p>}:p                           the calls pending while the lookups fail, a hash of nonce to record, no
 //	                                         hash, each field until DirectPendingMaxAge from its nonce
@@ -749,6 +780,10 @@ type computeDirectFlights struct {
 	hotkey   []byte
 	settings *ComputeBrokerSettings
 }
+
+// What a request's pointer holds in a nonce's place once its call was served and settled. A broker of an earlier build
+// finds no call of it, and signs the request as one it knows nothing of.
+const computeDirectServedNonce = 0
 
 // The Redis for keys: the given source's, else the engine's main instance.
 func (self *computeDirectFlights) mainRedis(keys ...string) (sidecar.Redis, error) {
@@ -840,7 +875,25 @@ func (self *computeDirectFlights) forget(ctx context.Context, nonce int64, netwo
 	redis.CompareAndDelete(ctx, requestKey, []byte(strconv.FormatInt(nonce, 10)))
 }
 
-// The request's newest nonce, false for none.
+// Forgets the call of nonce, which the provider served and a settlement ended, but not that its request was served: a
+// device whose answer was lost asks for the same request again, and settling it may come first. The pointer goes over
+// before the call goes, so a retry finds one or the other. Where Redis does not say that it went over, nothing is
+// forgotten and false is answered: the call stands until the settlement's next run finds it charged.
+func (self *computeDirectFlights) forgetServed(ctx context.Context, nonce int64, networkId sidecar.Id, requestId sidecar.Id) bool {
+	requestKey := computeDirectRequestKey(self.hotkey, networkId, requestId)
+	redis, err := self.mainRedis(requestKey)
+	if err != nil {
+		return false
+	}
+	if _, err := redis.CompareAndSet(ctx, requestKey, []byte(strconv.FormatInt(nonce, 10)),
+		[]byte(strconv.FormatInt(computeDirectServedNonce, 10)), self.settings.DirectCallTtl); err != nil {
+		return false
+	}
+	self.forget(ctx, nonce, networkId, requestId)
+	return true
+}
+
+// The request's newest nonce, computeDirectServedNonce once its call was served and settled, false for none.
 func (self *computeDirectFlights) requestNonce(ctx context.Context, networkId sidecar.Id, requestId sidecar.Id) (int64, bool, error) {
 	requestKey := computeDirectRequestKey(self.hotkey, networkId, requestId)
 	redis, err := self.mainRedis(requestKey)

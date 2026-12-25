@@ -5,8 +5,10 @@
 package sidecar
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -433,5 +435,66 @@ func TestGooglePlanChallengeIdentity(t *testing.T) {
 	page.Install = "unexpected shell text"
 	if page.ValidFor(host) {
 		t.Fatal("unverified install command")
+	}
+}
+
+// A link that has offers and nothing else.
+type testGoogleOffersLink struct {
+	GooglePlanLink
+	offers []*GooglePlanOffer
+}
+
+func (self *testGoogleOffersLink) Offers(ctx context.Context) ([]*GooglePlanOffer, error) {
+	return self.offers, nil
+}
+
+// GPLAN-1. A person's device whose clock is hours wrong judges an offer by the sequencer's time, as the machine dates it: one
+// that answers is in use, and one last heard from an hour ago is not, however the device's clock reads.
+func TestGooglePlanOfferGoesByTheSequencersTime(t *testing.T) {
+	for _, wrong := range []time.Duration{-30 * time.Hour, -2 * time.Hour, 0, 2 * time.Hour, 30 * time.Hour} {
+		device, _, _ := newActTestSidecar(t)
+		received := device.clock.Now()
+		apiTime := received.Add(-wrong)
+		response := &http.Response{Header: http.Header{"Date": {apiTime.UTC().Format(http.TimeFormat)}}}
+		device.sidecarApi.keepApiClock(response, received, received)
+		link, plans := &testGoogleOffersLink{}, &sidecarPlans{}
+		plans.google.Store(&googlePlanRegistration{link: link})
+		device.compute.Store(newSidecarComputeComponents(device, []*sidecarComputeRegistration{
+			newSidecarComputeRegistration(planComponentName, func(core *Sidecar) (*sidecarPlans, error) { return plans, nil }, nil),
+		}))
+		for _, heard := range []struct {
+			ago   time.Duration
+			state ConnectionState
+		}{{state: ConnectionStateActive}, {ago: time.Hour, state: ConnectionStateOff}} {
+			link.offers = []*GooglePlanOffer{{Session: GooglePlanSession, UpdatedAtMs: apiTime.Add(-heard.ago).UnixMilli()}}
+			if views := device.googlePlanViews(t.Context()); len(views) != 1 || views[0].State != heard.state {
+				t.Errorf("a device %s wrong, a machine heard %s ago: %d plans %+v, want one, %v", wrong, heard.ago, len(views), views, heard.state)
+			}
+		}
+	}
+}
+
+// GPLAN-1. The laptop dates its offer by its own clock, and its phone may be a little behind it. The offer a list shows
+// is the one a task may use, so both take the time the same way, and a machine hours off is out of both.
+func TestGooglePlanOfferOfAMachineWhoseClockIsAhead(t *testing.T) {
+	world := newTestGoogleWorld(t, false)
+	world.connect()
+	settings, now := DefaultGooglePlanSettings(), world.clock.Now()
+	for _, dated := range []struct {
+		apart time.Duration
+		err   error
+	}{
+		{},
+		{apart: time.Second},
+		{apart: settings.GreyAfter - time.Second},
+		{apart: settings.GreyAfter, err: ErrGooglePlanMachine},
+		{apart: -time.Second},
+		{apart: -settings.GreyAfter, err: ErrGooglePlanMachine},
+	} {
+		offer := *world.last
+		offer.UpdatedAtMs = now.Add(dated.apart).UnixMilli()
+		if err := offer.eligible(now, "1.5.22", settings); !errors.Is(err, dated.err) || (err == nil) != (dated.err == nil) {
+			t.Errorf("an offer dated %s from now: %v, want %v", dated.apart, err, dated.err)
+		}
 	}
 }

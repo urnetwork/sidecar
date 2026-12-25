@@ -10,6 +10,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -383,5 +384,221 @@ func TestCosignMemberProposalReadsItAgainAfterTheCheck(t *testing.T) {
 	}
 	if signed, signedType := postedTestStatement(t, deltaApi); signedType != bridge.SignedType_SIGNED_AUTHORITY_COSIGN {
 		t.Errorf("posted %s %v", signedType, signed)
+	}
+}
+
+// The role tests' authority on a device that follows the log: what it holds may end before the log does.
+type testMemberFollower struct {
+	*testMemberRemoveAuthority
+	net *testConfigNet
+	// why the log's end can't be read, nil where it can
+	away error
+}
+
+// Fails while the follower is away, and otherwise takes up the log's state.
+func (self *testMemberFollower) newestState(ctx context.Context) (*ConfigState, error) {
+	if self.away != nil {
+		return nil, self.away
+	}
+	self.setState(self.net.log.State())
+	return self.State(), nil
+}
+
+// A device no push reaches holds a log that ends early, and what it reads there after the check is what it read before:
+// it reads the log to its end before it signs or cosigns a change of the admins, and signs none while it can't. A role
+// outside the AdminSet names its member alone, so it waits for nothing.
+func TestMemberChangesReadTheLogToItsEndBeforeTheyAreSigned(t *testing.T) {
+	ctx := t.Context()
+	away := errors.New("the log does not answer")
+	net := newTestConfigNet(t)
+	cleo, _ := net.consentedMember("cleo")
+	dan, _ := net.consentedMember("dan")
+	sidecar, held, deltaApi := newTestMemberRoleSidecar(t, net, net.owner)
+	follower := &testMemberFollower{testMemberRemoveAuthority: held, net: net, away: away}
+	t.Cleanup(sidecar.InstallAuthority(follower))
+	admin := &MemberRoleArgs{MemberId: dan, Role: testRoleAdmin, Origin: SidecarActConfirmed}
+	if change, err := sidecar.ChangeMemberRole(ctx, admin); !errors.Is(err, ErrMemberRoleBehind) || !errors.Is(err, away) {
+		t.Errorf("a new admin on a device that can't read the log's end: %+v, %v", change, err)
+	}
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{
+		Header: net.header(), Owners: [][]byte{net.ownerMemberId.Bytes()}, Admins: [][]byte{cleo.Bytes()},
+	})
+	follower.away = nil
+	if change, err := sidecar.ChangeMemberRole(ctx, admin); !errors.Is(err, ErrMemberRoleChanged) {
+		t.Errorf("a new admin beside one this device had not read of: %+v, %v", change, err)
+	}
+	if posts := deltaApi.postsSoFar(); len(posts) != 0 {
+		t.Fatalf("%d statements posted that would undo the other admin's role", len(posts))
+	}
+	follower.away = away
+	if change, err := sidecar.ChangeMemberRole(ctx, &MemberRoleArgs{MemberId: dan, Role: testRoleAuditor, Origin: SidecarActConfirmed}); err != nil || change.Entry == nil {
+		t.Errorf("a role outside the AdminSet: %+v, %v", change, err)
+	}
+
+	team := newTestConfigTeam(t)
+	member, _ := team.consentedMember("cleo")
+	verdict, proposalId := team.propose(team.owner, bridge.SignedType_SIGNED_ADMIN_SET, team.adminSet(0, member))
+	if verdict.Refusal != nil {
+		t.Fatal(verdict.Refusal)
+	}
+	sidecar, held, deltaApi = newTestMemberRoleSidecar(t, team.testConfigNet, team.adminB)
+	follower = &testMemberFollower{testMemberRemoveAuthority: held, net: team.testConfigNet, away: away}
+	t.Cleanup(sidecar.InstallAuthority(follower))
+	shown, err := sidecar.MemberProposal(proposalId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cosign := &MemberCosignArgs{ProposalId: proposalId, Effect: shown.Effect, Origin: SidecarActConfirmed}
+	if cosigned, err := sidecar.CosignMemberProposal(ctx, cosign); !errors.Is(err, ErrMemberRoleBehind) {
+		t.Errorf("a cosign on a device that can't read the log's end: %+v, %v", cosigned, err)
+	}
+	// the open AdminSet lists admin c, whose role ended where this device had not read
+	_, demotion := team.propose(team.owner, bridge.SignedType_SIGNED_MEMBER_ADMIT,
+		&protocol.MemberAdmit{Header: team.header(), MemberId: team.adminC.memberId.Bytes(), Role: testRoleMember})
+	if verdict := team.cosign(team.adminB, demotion); verdict.Refusal != nil {
+		t.Fatal(verdict.Refusal)
+	}
+	follower.away = nil
+	if cosigned, err := sidecar.CosignMemberProposal(ctx, cosign); !errors.Is(err, ErrMemberProposalChanged) {
+		t.Errorf("a cosign of what the person was not shown: %+v, %v", cosigned, err)
+	}
+	if posts := deltaApi.postsSoFar(); len(posts) != 0 {
+		t.Fatalf("%d statements posted for what nobody was shown", len(posts))
+	}
+}
+
+// An AdminSet whose post got no answer is kept for days, as where the laptop was closed on it. It goes again only while
+// the admins stand as they did when it was signed: once another change landed it would undo that one, so it is dropped,
+// itself or as a proposal. One that had landed goes for its entry, whatever landed after it, and none goes or is
+// dropped while the log's end can't be read.
+func TestAKeptAdminSetGoesAgainOnlyWhileTheAdminsStand(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		proposed bool
+		// it landed, the answer lost
+		landed bool
+		// another change to the admins landed since
+		changed bool
+		away    error
+		posted  bool
+		kept    bool
+	}{
+		{name: "the admins stand", posted: true},
+		{name: "another admin was made since", changed: true},
+		{name: "a proposal, and the admins stand", proposed: true, posted: true},
+		{name: "a proposal, and another admin was made since", proposed: true, changed: true},
+		{name: "it landed before another admin was made", landed: true, changed: true, posted: true},
+		{name: "the log's end can't be read", away: errors.New("the log does not answer"), changed: true, kept: true},
+	} {
+		net := newTestConfigNet(t)
+		cleo, _ := net.consentedMember("cleo")
+		dan, _ := net.consentedMember("dan")
+		sidecar, held, deltaApi := newTestMemberRoleSidecar(t, net, net.owner)
+		t.Cleanup(sidecar.InstallAuthority(&testMemberFollower{testMemberRemoveAuthority: held, net: net, away: c.away}))
+		var body proto.Message = &protocol.AdminSet{Header: net.header(), Owners: [][]byte{net.ownerMemberId.Bytes()}, Admins: [][]byte{dan.Bytes()}}
+		signedType := bridge.SignedType_SIGNED_ADMIN_SET
+		if c.proposed {
+			body = &protocol.AuthorityProposal{Header: net.header(), StatementType: uint32(signedType), Statement: testConfigMarshal(t, body)}
+			signedType = bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL
+		}
+		signed := net.sign(net.owner, signedType, body)
+		if c.landed {
+			if verdict := net.push(net.makeEntry(bridge.AuthEntryKindStatement, signed)); !verdict.Accepted() {
+				t.Fatal(verdict.Refusal)
+			}
+		}
+		// what is no change of the admins stops nothing
+		net.consentedMember("erin")
+		if c.changed {
+			net.mustPost(net.owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{
+				Header: net.header(), Owners: [][]byte{net.ownerMemberId.Bytes()}, Admins: [][]byte{cleo.Bytes()},
+			})
+		}
+		if err := sidecar.keepPendingStatement(&sidecarPendingStatement{
+			signed: signed, notAfterMs: sidecar.clock.Now().Add(time.Hour).UnixMilli(), act: &sidecarPendingAct{actId: NewId()},
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := sidecar.PostPendingStatements(t.Context()); !errors.Is(err, c.away) {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		posts := deltaApi.postsSoFar()
+		if posted := len(posts) == 1 && bytes.Equal(posts[0], signed); posted != c.posted || !c.posted && len(posts) != 0 {
+			t.Errorf("%s: %d posts", c.name, len(posts))
+		}
+		if pendings, err := sidecar.pendingStatements(); err != nil || (len(pendings) == 1) != c.kept {
+			t.Errorf("%s: %d statements kept, %v", c.name, len(pendings), err)
+		}
+	}
+}
+
+// A cosign of another admin's AdminSet whose post got no answer is kept for days too, and may be the one that completes it.
+// It goes again only while the admins stand as they did when it was signed; one of a proposal that closed since goes for
+// the log to judge, and one of any other change goes whether or not the log's end can be read.
+func TestAKeptCosignOfAnAdminSetGoesAgainOnlyWhileTheAdminsStand(t *testing.T) {
+	away := errors.New("the log does not answer")
+	for _, c := range []struct {
+		name string
+		// it proposes one admin's role alone, and no AdminSet
+		role bool
+		// another admin completed it since
+		completed bool
+		// another change to the admins landed since
+		changed bool
+		away    error
+		posted  bool
+		kept    bool
+	}{
+		{name: "the admins stand", posted: true},
+		{name: "another admin was made since", changed: true},
+		{name: "another admin completed it", completed: true, posted: true},
+		{name: "the log's end can't be read", changed: true, away: away, kept: true},
+		{name: "one admin's role, and another admin was made since", role: true, changed: true, posted: true},
+		{name: "one admin's role, and the log's end can't be read", role: true, away: away, posted: true},
+	} {
+		team := newTestConfigTeam(t)
+		cleo, _ := team.consentedMember("cleo")
+		dan, _ := team.consentedMember("dan")
+		var body proto.Message = team.adminSet(0, cleo)
+		signedType := bridge.SignedType_SIGNED_ADMIN_SET
+		if c.role {
+			body = &protocol.MemberAdmit{Header: team.header(), MemberId: team.adminC.memberId.Bytes(), Role: testRoleMember}
+			signedType = bridge.SignedType_SIGNED_MEMBER_ADMIT
+		}
+		proposal, proposalId := team.propose(team.owner, signedType, body)
+		if !proposal.Accepted() {
+			t.Fatalf("%s: %v", c.name, proposal.Refusal)
+		}
+		sidecar, held, deltaApi := newTestMemberRoleSidecar(t, team.testConfigNet, team.adminB)
+		t.Cleanup(sidecar.InstallAuthority(&testMemberFollower{testMemberRemoveAuthority: held, net: team.testConfigNet, away: c.away}))
+		signed := team.sign(team.adminB, bridge.SignedType_SIGNED_AUTHORITY_COSIGN, &protocol.AuthorityCosign{Header: team.header(), ProposalId: proposalId})
+		if c.completed {
+			if verdict := team.cosign(team.adminC, proposalId); !verdict.Accepted() {
+				t.Fatalf("%s: %v", c.name, verdict.Refusal)
+			}
+		}
+		if c.changed {
+			_, otherId := team.propose(team.owner, bridge.SignedType_SIGNED_ADMIN_SET, team.adminSet(0, dan))
+			if verdict := team.cosign(team.adminC, otherId); !verdict.Accepted() {
+				t.Fatalf("%s: %v", c.name, verdict.Refusal)
+			}
+		}
+		if err := sidecar.keepPendingStatement(&sidecarPendingStatement{
+			signed: signed, notAfterMs: sidecar.clock.Now().Add(time.Hour).UnixMilli(), act: &sidecarPendingAct{actId: NewId()},
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := sidecar.PostPendingStatements(t.Context()); (err != nil) != c.kept || c.kept && !errors.Is(err, c.away) {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		posts := deltaApi.postsSoFar()
+		if posted := len(posts) == 1 && bytes.Equal(posts[0], signed); posted != c.posted || !c.posted && len(posts) != 0 {
+			t.Errorf("%s: %d posts", c.name, len(posts))
+		}
+		if pendings, err := sidecar.pendingStatements(); err != nil || (len(pendings) == 1) != c.kept {
+			t.Errorf("%s: %d statements kept, %v", c.name, len(pendings), err)
+		}
 	}
 }

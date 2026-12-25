@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -29,6 +31,78 @@ func TestStatusNamesAHeldLog(t *testing.T) {
 		printUrNetworkConfig(&urCli{stdout: stdout}, network)
 		if screen := stdout.String(); !strings.HasPrefix(screen, test.want) {
 			t.Errorf("%s reads %q, want %q", test.name, screen, test.want)
+		}
+	}
+}
+
+// A floor api raised past this release asks its person for the update under the network it came from, and a network with
+// none says nothing of it (§6.4).
+func TestStatusAsksForTheUpdateARaisedFloorNeeds(t *testing.T) {
+	for _, due := range []bool{false, true} {
+		stdout := &bytes.Buffer{}
+		printUrStatus(&urCli{stdout: stdout}, &urStatusReply{Networks: []urNetworkStatus{{State: "online", SecureUpdateDue: due}}})
+		screen := stdout.String()
+		if asked := strings.Contains(screen, "asks for a newer ur than this one, for security; run ur update"); asked != due {
+			t.Errorf("due %t reads %q", due, screen)
+		}
+	}
+}
+
+// What a Sidecar holds back, for setHeadCheck.
+type testUrHeadCheckHolds struct {
+	stops       []*sidecar.HeadStopError
+	revocations []uint64
+}
+
+func (self *testUrHeadCheckHolds) HeadCheckHolds() ([]*sidecar.HeadStopError, []uint64) {
+	return self.stops, self.revocations
+}
+
+// §6.4's comparison with the network's other devices reads under the network line, through the daemon's reply: when one
+// last confirmed this device's view, what it could not verify, a removal no other device holds, and each reason new
+// content waits with what ends it. A device it has nothing to tell says nothing.
+func TestStatusSaysWhatTheComparisonWithOtherDevicesFound(t *testing.T) {
+	at := time.Date(2026, time.December, 24, 6, 30, 0, 0, time.UTC)
+	show := func(status *sidecar.SidecarStatus, holds *testUrHeadCheckHolds) string {
+		t.Helper()
+		network := urNetworkStatus{State: "online"}
+		network.setHeadCheck(status, holds)
+		encoded, err := json.Marshal(&urStatusReply{Networks: []urNetworkStatus{network}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply := &urStatusReply{}
+		if err := json.Unmarshal(encoded, reply); err != nil {
+			t.Fatal(err)
+		}
+		stdout := &bytes.Buffer{}
+		printUrStatus(&urCli{stdout: stdout}, reply)
+		return stdout.String()
+	}
+	screen := show(&sidecar.SidecarStatus{}, &testUrHeadCheckHolds{})
+	for _, unwanted := range []string{"compared:", "removal:", "waiting:"} {
+		if strings.Contains(screen, unwanted) {
+			t.Errorf("a device with nothing to tell reads %q", screen)
+		}
+	}
+	screen = show(&sidecar.SidecarStatus{WitnessedAt: at, Unverified: [][]byte{{1}, {2}}}, &testUrHeadCheckHolds{
+		stops: []*sidecar.HeadStopError{
+			{Cause: sidecar.HeadStopFork, Since: at},
+			{Cause: sidecar.HeadStopWithheld, Since: at},
+			{Cause: sidecar.HeadStopUnwitnessed, Since: at},
+		},
+		revocations: []uint64{41},
+	})
+	for _, want := range []string{
+		"  compared: another device confirmed what this one holds of the network at 2026-12-24T06:30:00Z\n",
+		"name 2 places in the network's log that this one cannot verify",
+		"  removal:  the one at position 41 stands; no other device has confirmed yet that it sees it, as the next one opened will\n",
+		"held back since 2026-12-24T06:30:00Z: this device was shown two versions of the network that disagree",
+		"held back since 2026-12-24T06:30:00Z: another device holds entries of the network's log that this one was not given",
+		"held back since 2026-12-24T06:30:00Z: no other device has confirmed what this one holds since then; open another device",
+	} {
+		if !strings.Contains(screen, want) {
+			t.Errorf("status reads %q, want %q in it", screen, want)
 		}
 	}
 }

@@ -53,6 +53,58 @@ func inferCheckMayAsk(ctx context.Context) bool {
 	return !noAsk
 }
 
+// One read of the acknowledgments that cover the caller.
+type inferAcknowledgmentsRead func(ctx context.Context) (*InferAcknowledgmentSet, error)
+
+// The two ways the acknowledgments are read: those last read, nil where the source keeps none, and those read now.
+type inferAcknowledgmentsReads struct {
+	kept, current inferAcknowledgmentsRead
+}
+
+// The context key of a list's inferAcknowledgmentsReads.
+type inferAcknowledgmentsReadsKey struct{}
+
+// self, whose first answer stands for every later one. A list checks its rows in turn, so it takes no lock.
+func (self inferAcknowledgmentsRead) once() inferAcknowledgmentsRead {
+	answered := false
+	var set *InferAcknowledgmentSet
+	var err error
+	return func(ctx context.Context) (*InferAcknowledgmentSet, error) {
+		if !answered {
+			set, err = self(ctx)
+			answered = true
+		}
+		return set, err
+	}
+}
+
+// How ctx's checks read the acknowledgments: a list's its own way, any other the source's.
+func (self *inferSourceChecker) acknowledgmentsReads(ctx context.Context) *inferAcknowledgmentsReads {
+	if reads, _ := ctx.Value(inferAcknowledgmentsReadsKey{}).(*inferAcknowledgmentsReads); reads != nil {
+		return reads
+	}
+	reads := &inferAcknowledgmentsReads{current: self.sources.Acknowledgments.Covering}
+	if acks, keeps := self.sources.Acknowledgments.(inferAcknowledgmentsKept); keeps {
+		reads.kept = acks.CoveringKept
+	}
+	return reads
+}
+
+// ctx for the checks of one list's plan rows: they ask no one, and read the acknowledgments once each way for the whole
+// list, since a read may be a store's and every row of a plan waits on the same disclosure.
+func (self *inferSourceChecker) checkOfList(ctx context.Context) context.Context {
+	ctx = inferCheckWithoutAsking(ctx)
+	if self.sources == nil || self.sources.Acknowledgments == nil {
+		return ctx
+	}
+	reads := self.acknowledgmentsReads(ctx)
+	listed := &inferAcknowledgmentsReads{current: reads.current.once()}
+	if reads.kept != nil {
+		listed.kept = reads.kept.once()
+	}
+	return context.WithValue(ctx, inferAcknowledgmentsReadsKey{}, listed)
+}
+
 // Whether the acknowledged version covers disclosure at now: its current version or a later one, or the previous one
 // while the current version's grace runs.
 func inferDisclosureCovered(acknowledged uint32, disclosure *ComputePolicyDisclosure, now time.Time) bool {
@@ -70,17 +122,18 @@ func inferDisclosureCovered(acknowledged uint32, disclosure *ComputePolicyDisclo
 // covered by its person's own alone, never by the network's. Those last read may cover it while the store is away; only
 // those read now say that nothing does.
 func (self *inferSourceChecker) disclosureCovered(ctx context.Context, disclosure *ComputePolicyDisclosure) (bool, InferAcknowledgmentScope, error) {
-	if acks, keeps := self.sources.Acknowledgments.(inferAcknowledgmentsKept); keeps {
-		if covered, scope, err := self.disclosureCoveredBy(ctx, disclosure, acks.CoveringKept); err == nil && covered {
+	reads := self.acknowledgmentsReads(ctx)
+	if reads.kept != nil {
+		if covered, scope, err := self.disclosureCoveredBy(ctx, disclosure, reads.kept); err == nil && covered {
 			return true, scope, nil
 		}
 	}
-	return self.disclosureCoveredBy(ctx, disclosure, self.sources.Acknowledgments.Covering)
+	return self.disclosureCoveredBy(ctx, disclosure, reads.current)
 }
 
 // disclosureCovered over one read of the acknowledgments.
 func (self *inferSourceChecker) disclosureCoveredBy(ctx context.Context, disclosure *ComputePolicyDisclosure,
-	covering func(context.Context) (*InferAcknowledgmentSet, error)) (bool, InferAcknowledgmentScope, error) {
+	covering inferAcknowledgmentsRead) (bool, InferAcknowledgmentScope, error) {
 	set, err := covering(ctx)
 	if err != nil {
 		return false, "", err

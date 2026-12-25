@@ -163,7 +163,7 @@ func (self *urDoctor) daemon(ctx context.Context) []urDoctorFinding {
 			return []urDoctorFinding{urDoctorFailure("Another process holds the gateway port. Check ur gateway status before restarting.")}
 		}
 	}
-	plan, err := unitPlanFor(self.env, cli.instance, self.executable, port)
+	plan, err := unitPlanFor(self.env.standing(cli.instance, self.executable), cli.instance, self.executable, port)
 	if err != nil {
 		return []urDoctorFinding{urDoctorFailure("Check the service location with ur install-daemon.")}
 	}
@@ -207,11 +207,7 @@ func (self *urDoctor) daemon(ctx context.Context) []urDoctorFinding {
 	}
 	activity := &urDoctorActivity{}
 	if statusErr == nil && self.query(ctx, urMethodDoctorHooks, activity) == nil {
-		runs := "runs"
-		if activity.Open == 1 {
-			runs = "run"
-		}
-		preview += fmt.Sprintf("%d open %s. ", activity.Open, runs)
+		preview += activity.openRuns()
 	}
 	preview += "Restart the " + cli.instance + " daemon. Open runs may be interrupted"
 	if statusErr == nil {
@@ -388,8 +384,9 @@ func (self *urDoctor) identities(status *urStatusReply) []urDoctorFinding {
 		case network.Reason == "keystore_lost" || network.Reason == "parent_lost" || network.State == "unenrolled":
 			findings = append(findings, urDoctorFailure("This device is no longer enrolled in network "+network.NetworkId.String()+" ("+network.Reason+"). Run "+self.command("setup")+"."))
 		case (network.State == "locked" || status.State == "locked") && status.KeyStoreRefusal != "":
-			// a pass opens nothing here, or the person would have to type one the key store spares them
-			findings = append(findings, urDoctorFailure("This instance is locked. The system's key store holds what opens it, and "+urKeyStoreRefusalText(status.KeyStoreRefusal)+"."))
+			// a pass opens it beside the key store only where the person set one, which they know
+			findings = append(findings, urDoctorFailure("This instance is locked. The system's key store holds what opens it, and "+urKeyStoreRefusalText(status.KeyStoreRefusal)+
+				". If you set a pass, "+self.command("unlock")+" opens it with that now."))
 		case network.State == "locked" || network.Reason == "locked" || status.State == "locked":
 			findings = append(findings, urDoctorFailure("This instance is locked. Run "+self.command("unlock")+"."))
 		case network.SidecarId == nil:

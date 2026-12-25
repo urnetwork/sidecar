@@ -26,11 +26,12 @@ func priorMigrationWitnessPrefix(repoId sidecar.Id, arrival *protocol.EvsRepoObj
 	return migrationPathMapRoot(repoId, arrival) + "witness/"
 }
 
-// A moved witness must verify at its own retained destination pin on the continuing log. Legacy reseed markers
-// lack that pin and retain the ordinary recovery verifier's current-authority checks.
+// A moved witness must verify at its own destination pin on the continuing log, and once a base has passed that pin by
+// the signer's standing now, as every reader takes it. Legacy reseed markers lack that pin and retain the ordinary
+// recovery verifier's current-authority checks.
 func (self *EvsEngine) migrationPriorWitness(view sidecar.GkmAuthView, repoId sidecar.Id, arrival *protocol.EvsRepoObject, raw []byte) (*migrationPriorWitness, error) {
 	if sidecar.EvsSignedIsMoved(raw) {
-		boundary, err := sidecar.VerifyEvsMovedInRepo(view, raw, repoId)
+		boundary, err := sidecar.VerifyEvsMovedCarried(view, raw, repoId)
 		if err != nil {
 			return nil, err
 		}
@@ -68,6 +69,11 @@ func (self *EvsEngine) servePriorMigrationWitness(request *EvsRequest, arrival *
 		return
 	}
 	witness, err := self.migrationPriorWitness(view, request.RepoId, arrival, raw)
+	if errors.Is(err, sidecar.ErrGkmAuthAhead) {
+		// the log that came along is not all here yet: a refusal would end the whole move
+		request.Unavailable(nil)
+		return
+	}
 	if err != nil {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		return
@@ -211,6 +217,10 @@ func (self *EvsEngine) readPriorMigrationWitness(request *EvsRequest, view sidec
 		return nil, err
 	}
 	witness, err := self.migrationPriorWitness(view, request.RepoId, arrival, raw)
+	if errors.Is(err, sidecar.ErrGkmAuthAhead) {
+		// a block that stands behind the one that staged it: a wait, and no damaged object to raise an alarm for
+		return nil, err
+	}
 	if err != nil || witness.refId != refId {
 		return nil, fmt.Errorf("%w: invalid prior migration witness", sidecar.ErrEvsRepoInvalid)
 	}

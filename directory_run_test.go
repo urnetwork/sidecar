@@ -12,7 +12,9 @@ package sidecar_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	mathrand "math/rand/v2"
 	"net"
 	"reflect"
@@ -689,6 +691,7 @@ type testRunsConfigRefusing struct {
 	err error
 }
 
+// The test's refusal of the value.
 func (self *testRunsConfigRefusing) SetMemberClaims(ctx context.Context, projectKey string, claims sidecar.DirectoryRunClaims) error {
 	return self.err
 }
@@ -719,5 +722,277 @@ func TestDirectoryClientSetRunsSaysWhyNoValueIsKept(t *testing.T) {
 	}
 	if items := env.writer.items(t); len(items) != 2 || items[1].GetState() != uint32(sidecar.DirectoryAnnouncementStateWithdrawn) {
 		t.Fatalf("items %v", items)
+	}
+}
+
+// A run withdrawn, by its id or by its project's off, before its start delay passed is never announced, and what the
+// lifecycle tells of it later, a title under the value its session started with, announces it no more either.
+func TestDirectoryRunWithdrawnBeforeItsStartIsNeverAnnounced(t *testing.T) {
+	env := newTestRunsEnv(t)
+	client, err := sidecar.NewDirectoryClient(&sidecar.DirectoryClientArgs{
+		SidecarId: env.sidecarId,
+		Store:     env.files.Root(),
+		Auth:      func() sidecar.DirectoryAuthView { return env.auth.Tip() },
+		Clock:     env.clock,
+		Settings:  sidecar.DefaultSidecarSettings().Directory,
+		Writer:    env.writer,
+		Runs:      env.runView,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.runs = client.Runs()
+	withdrawn := env.start(sidecar.DirectoryRunClaimsAuto)
+	if err := env.runs.Withdraw(withdrawn.RunId); err != nil {
+		t.Fatal(err)
+	}
+	opted := env.start(sidecar.DirectoryRunClaimsAuto)
+	if err := client.WithdrawRuns(opted.ProjectKey); err != nil {
+		t.Fatal(err)
+	}
+	env.clock.Advance(10 * time.Second)
+	for _, start := range []*sidecar.DirectoryRunStart{withdrawn, opted} {
+		titled := *start
+		titled.Title = "review the launch plan"
+		if err := env.runs.Started(&titled); err != nil {
+			t.Fatal(err)
+		}
+		env.runs.Moved(start.RunId)
+	}
+	env.clock.Advance(10 * time.Second)
+	if items := env.writer.items(t); len(items) != 0 {
+		t.Fatalf("a withdrawn run was announced: %v", items)
+	}
+	if _, err := testRunsClaim(t, env.runs, withdrawn.RunId, []string{"src/billing"}, 0); err == nil {
+		t.Fatal("a claim announced a withdrawn run")
+	}
+}
+
+// The person's withdrawal of a run outlasts the run's idle end and the daemon: a session that moves again, or starts
+// again after a restart, does not announce the run anew. Another run of the project is announced as before.
+func TestDirectoryRunWithdrawalOutlastsTheRunsEnd(t *testing.T) {
+	env := newTestRunsEnv(t)
+	start := env.start(sidecar.DirectoryRunClaimsAuto)
+	env.clock.Advance(10 * time.Second)
+	if err := env.runs.Withdraw(start.RunId); err != nil {
+		t.Fatal(err)
+	}
+	early := env.start(sidecar.DirectoryRunClaimsAuto)
+	if err := env.runs.Withdraw(early.RunId); err != nil {
+		t.Fatal(err)
+	}
+	again := func(when string) {
+		t.Helper()
+		for _, run := range []*sidecar.DirectoryRunStart{start, early} {
+			restated := *run
+			if err := env.runs.Started(&restated); err != nil {
+				t.Fatalf("%s: %v", when, err)
+			}
+			env.runs.Moved(run.RunId)
+		}
+		env.clock.Advance(10 * time.Second)
+		items := env.writer.items(t)
+		if len(items) != 2 || items[1].GetState() != uint32(sidecar.DirectoryAnnouncementStateWithdrawn) {
+			t.Fatalf("%s: the items %v", when, items)
+		}
+	}
+	again("while the run is held")
+	env.runs.Close()
+	env.runs = env.open()
+	again("after a restart")
+	for range 2 {
+		for _, run := range []*sidecar.DirectoryRunStart{start, early} {
+			if err := env.runs.Ended(run.RunId); err != nil {
+				t.Fatal(err)
+			}
+		}
+		again("after the run's idle end")
+	}
+	for _, run := range []*sidecar.DirectoryRunStart{start, early} {
+		if err := env.runs.Ended(run.RunId); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env.runs.Close()
+	env.runs = env.open()
+	again("after its end and a restart")
+
+	other := env.start(sidecar.DirectoryRunClaimsAuto)
+	env.clock.Advance(10 * time.Second)
+	if items := env.writer.items(t); len(items) != 3 || !bytes.Equal(items[2].GetWhat().GetRunId(), other.RunId.Bytes()) {
+		t.Fatalf("another run of the project: %v", items)
+	}
+}
+
+// An open run whose session starts again under off is withdrawn at once rather than kept with its old title, and once
+// that session ended the run is announced afresh when one starts under auto.
+func TestDirectoryRunStartedAgainUnderOffIsWithdrawn(t *testing.T) {
+	env := newTestRunsEnv(t)
+	start := env.start(sidecar.DirectoryRunClaimsAuto)
+	env.clock.Advance(10 * time.Second)
+	env.runs.Close()
+	env.runs = env.open()
+	off := &sidecar.DirectoryRunStart{RunId: start.RunId, Claims: sidecar.DirectoryRunClaimsOff, ProjectKey: start.ProjectKey}
+	for range 2 {
+		if err := env.runs.Started(off); err != nil {
+			t.Fatal(err)
+		}
+	}
+	items := env.writer.items(t)
+	if len(items) != 2 || items[1].GetState() != uint32(sidecar.DirectoryAnnouncementStateWithdrawn) || items[1].GetVersion() != 2 ||
+		!bytes.Equal(items[1].GetAnnouncementId(), items[0].GetAnnouncementId()) || items[1].GetWhat().GetTitle() != "" {
+		t.Fatalf("the items under off: %v", items)
+	}
+	if err := env.runs.Ended(start.RunId); err != nil {
+		t.Fatal(err)
+	}
+	resumed := *start
+	if err := env.runs.Started(&resumed); err != nil {
+		t.Fatal(err)
+	}
+	env.clock.Advance(10 * time.Second)
+	if items := env.writer.items(t); len(items) != 3 || items[2].GetState() != uint32(sidecar.DirectoryAnnouncementStateActive) ||
+		bytes.Equal(items[2].GetAnnouncementId(), items[0].GetAnnouncementId()) {
+		t.Fatalf("the items under auto again: %v", items)
+	}
+}
+
+// A run open across a restart of the daemon keeps renewing once it moves, with no start of its own: it is not left to
+// expire while its session works on.
+func TestDirectoryRunRenewsAfterARestart(t *testing.T) {
+	env := newTestRunsEnv(t)
+	start := env.start(sidecar.DirectoryRunClaimsAuto)
+	env.clock.Advance(10 * time.Second)
+	env.runs.Close()
+	env.runs = env.open()
+	if pending := env.clock.PendingTimers(); len(pending) != 0 {
+		t.Fatalf("timers before the run moves: %v", pending)
+	}
+	env.runs.Moved(start.RunId)
+	pending := env.clock.PendingTimers()
+	if len(pending) != 1 {
+		t.Fatalf("timers once the run moved: %v", pending)
+	}
+	env.clock.Advance(30 * time.Minute)
+	env.runs.Moved(start.RunId)
+	env.clock.AdvanceTo(pending[0])
+	items := env.writer.items(t)
+	if len(items) != 2 || items[1].GetVersion() != items[0].GetVersion() || items[1].GetRenewedMillis() <= items[0].GetRenewedMillis() {
+		t.Fatalf("the renewal: %v", items)
+	}
+}
+
+// A run whose session went under off and starts again under auto with no end of its session between, as when the daemon
+// restarts twice in one, is announced afresh under another id, not left out for as long as the session goes on; its first
+// item stays withdrawn, and only the new one is kept.
+func TestDirectoryRunWithdrawnByAStartIsAnnouncedAgainWithNoEndBetween(t *testing.T) {
+	env := newTestRunsEnv(t)
+	start := env.start(sidecar.DirectoryRunClaimsAuto)
+	env.clock.Advance(10 * time.Second)
+	restart := func() {
+		env.runs.Close()
+		env.runs = env.open()
+	}
+	restart()
+	off := &sidecar.DirectoryRunStart{RunId: start.RunId, Claims: sidecar.DirectoryRunClaimsOff, ProjectKey: start.ProjectKey}
+	if err := env.runs.Started(off); err != nil {
+		t.Fatal(err)
+	}
+	if items := env.writer.items(t); len(items) != 2 || items[1].GetState() != uint32(sidecar.DirectoryAnnouncementStateWithdrawn) {
+		t.Fatalf("the items under off: %v", items)
+	}
+	restart()
+	// another session first: the env's random ids begin anew with each open, and no two items share one
+	env.start(sidecar.DirectoryRunClaimsPrompt)
+	again := *start
+	if err := env.runs.Started(&again); err != nil {
+		t.Fatal(err)
+	}
+	env.clock.Advance(10 * time.Second)
+	items := env.writer.items(t)
+	if len(items) != 3 {
+		t.Fatalf("the items under auto again: %v", items)
+	}
+	if fresh := items[2]; fresh.GetState() != uint32(sidecar.DirectoryAnnouncementStateActive) || fresh.GetVersion() != 1 ||
+		bytes.Equal(fresh.GetAnnouncementId(), items[0].GetAnnouncementId()) || fresh.GetWhat().GetTitle() != start.Title {
+		t.Fatalf("the run's new item: %v", fresh)
+	}
+	if kept, err := env.files.Root().List("runs/"); err != nil || len(kept) != 1 {
+		t.Fatalf("the kept items: %v, %v", kept, err)
+	}
+	restart()
+	if err := env.runs.Ended(start.RunId); err != nil {
+		t.Fatal(err)
+	}
+	if items := env.writer.items(t); len(items) != 4 || items[3].GetState() != uint32(sidecar.DirectoryAnnouncementStateEnded) ||
+		!bytes.Equal(items[3].GetAnnouncementId(), items[2].GetAnnouncementId()) {
+		t.Fatalf("the run's end: %v", items)
+	}
+}
+
+// A withdrawn item that a release before kept, which did not say whose withdrawal it was, holds its run back as the
+// person's own does: an update of ur announces nothing that its person took away.
+func TestDirectoryRunWithdrawalOfAnEarlierReleaseHoldsTheRunBack(t *testing.T) {
+	env := newTestRunsEnv(t)
+	start := env.start(sidecar.DirectoryRunClaimsAuto)
+	env.clock.Advance(10 * time.Second)
+	if err := env.runs.Withdraw(start.RunId); err != nil {
+		t.Fatal(err)
+	}
+	env.runs.Close()
+	store := env.files.Root()
+	kept, err := store.List("runs/")
+	if err != nil || len(kept) != 1 {
+		t.Fatalf("the kept items: %v, %v", kept, err)
+	}
+	reader, err := store.Open(kept[0].Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, err := io.ReadAll(reader)
+	reader.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	document, run := map[string]json.RawMessage{}, map[string]json.RawMessage{}
+	if err := errors.Join(json.Unmarshal(content, &document), json.Unmarshal(document["run"], &run)); err != nil {
+		t.Fatal(err)
+	}
+	if _, told := run["withdrawn"]; !told {
+		t.Fatalf("the kept item says nothing of whose withdrawal it is: %s", content)
+	}
+	delete(run, "withdrawn")
+	if document["run"], err = json.Marshal(run); err != nil {
+		t.Fatal(err)
+	}
+	if content, err = json.Marshal(document); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := store.Create(kept[0].Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	if _, err := writer.Write(content); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	env.runs = env.open()
+	for _, when := range []string{"after the update", "after the run's idle end", "after another"} {
+		again := *start
+		if err := env.runs.Started(&again); err != nil {
+			t.Fatalf("%s: %v", when, err)
+		}
+		env.runs.Moved(start.RunId)
+		env.clock.Advance(10 * time.Second)
+		if items := env.writer.items(t); len(items) != 2 || items[1].GetState() != uint32(sidecar.DirectoryAnnouncementStateWithdrawn) {
+			t.Fatalf("%s: the items %v", when, items)
+		}
+		if err := env.runs.Ended(start.RunId); err != nil {
+			t.Fatalf("%s: %v", when, err)
+		}
 	}
 }

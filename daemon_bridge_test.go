@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -26,12 +27,12 @@ func TestForwardingMethodsAnswerThePairedAppAlone(t *testing.T) {
 	ctx := context.Background()
 	paired := false
 	methods := daemonForwardingMethods(func(sidecar *Sidecar) bool { return paired }, nil)
-	if len(methods) != 3 || methods[0].Name != DaemonMethodForwardingSetup || methods[1].Name != DaemonMethodForwardingWitness ||
-		methods[2].Name != DaemonMethodForwardingCommunity || !methods[0].Network || !methods[1].Network || !methods[2].Network ||
-		len(DaemonForwardingMethods()) != 3 {
+	if len(methods) != 4 || methods[0].Name != DaemonMethodForwardingSetup || methods[1].Name != DaemonMethodForwardingWitness ||
+		methods[2].Name != DaemonMethodForwardingChanges || methods[3].Name != DaemonMethodForwardingCommunity ||
+		slices.ContainsFunc(methods, func(method *DaemonMethod) bool { return !method.Network }) || len(DaemonForwardingMethods()) != 4 {
 		t.Fatalf("the methods: %+v", methods)
 	}
-	setup, witness, community := methods[0], methods[1], methods[2]
+	setup, witness, community := methods[0], methods[1], methods[3]
 	params := func(label string, confirm bool) []byte {
 		keys, err := proto.Marshal(testForwardingKeys(label))
 		if err != nil {

@@ -20,6 +20,8 @@
 //	limits      RunSearchMaxCount for the bound run and AgentSearchMaxCount an AgentSearchWindow for the agent charged,
 //	            the device's own bucket for a search naming no agent; a terminal search no run binds counts toward no
 //	            run's limit
+//	budgets     beside its agent's and the device's, those of the run it is bound to where this device's Harness runs it,
+//	            and of the runs that one was launched from, as the run's own searches spend them (R-SRCH-2)
 //	payments    each payment is told to the caller before its paid retry leaves (BeforePay), so the caller records it
 //	            first; the stub names every payment the search made, which the charge check reads (SRCH-M13-12)
 //	result      the model's whitelist text unfenced, which the caller fences in its own markers once it has tainted the
@@ -67,8 +69,11 @@ type WebSearchSurfaceArgs struct {
 	// The agent the search is charged to (§21.9): the MCP session's, or a harness ancestor's at a terminal; nil charges
 	// the device, naming no agent, which the charge check leaves out (§21.8).
 	AgentId *Id
-	// The run the call is bound to, for its limit and its fetch list; nil for none, a terminal no run binds.
+	// The run the call is bound to, for its limit, its fetch list and its budgets; nil for none, a terminal no run binds.
 	RunId *Id
+	// The other runs of the harness process that asks, where it can't be told which of them does. The search then spends
+	// the run budgets that every one still open spends.
+	OtherRunIds []Id
 	// Whether that run reads tainted now (§21.6's tainted-run rule); true for a run whose taint cannot be read.
 	Tainted bool
 	// The person confirmed the search's personal data on /dev/tty at a terminal no run binds; only the terminal
@@ -188,11 +193,16 @@ func (self *WebSearchTool) SearchSurface(ctx context.Context, args *WebSearchSur
 		return nil, err
 	}
 	payments := []*WebSearchPayment{}
+	var runBudgets []*ComputeBudget
+	if self.runBudgets != nil && args.RunId != nil {
+		runBudgets = self.runBudgets(append([]Id{*args.RunId}, args.OtherRunIds...))
+	}
 	answer, err := self.searcher.Search(ctx, &WebSearchQuery{
-		Objective: arguments.Objective,
-		Queries:   arguments.Queries,
-		Mode:      arguments.Mode,
-		AgentId:   args.AgentId,
+		Objective:  arguments.Objective,
+		Queries:    arguments.Queries,
+		Mode:       arguments.Mode,
+		AgentId:    args.AgentId,
+		RunBudgets: runBudgets,
 		BeforePay: func(payment *WebSearchPayment) error {
 			payments = append(payments, payment)
 			if args.BeforePay != nil {
@@ -251,8 +261,16 @@ func newWebSearchSurfaceComponent(sidecar *Sidecar) (*webSearchSurfaceComponent,
 		Policy:      &webSearchSidecarPolicy{sidecar: sidecar, settings: settings},
 		Network:     &webSearchSidecarNetworkPolicy{sidecar: sidecar},
 		Disclosures: newWebSearchSidecarDisclosures(sidecar),
-		Clock:       sidecar.clock,
-		Log:         sidecar.log,
+		RunBudgets: func(runIds []Id) []*ComputeBudget {
+			// a Harness that isn't there runs none of them
+			component, err := sidecarComputeComponent[sidecarHarness](sidecar, harnessComponentName)
+			if err != nil {
+				return nil
+			}
+			return component.harness.searchBudgetsOf(runIds)
+		},
+		Clock: sidecar.clock,
+		Log:   sidecar.log,
 	})
 	if err != nil {
 		return nil, err

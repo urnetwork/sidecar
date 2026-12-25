@@ -10,9 +10,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -149,6 +151,139 @@ func TestBridgesReadTheKeptLogWhileAFollowHasIt(t *testing.T) {
 	}
 }
 
+// A follow of client under way, whose page the test applies entry by entry, as a page does whose later base waits for a
+// head from a store that hangs. The returned publish keeps what was applied since and tells of it, as the page's end does.
+func testConfigFollowUnderWay(t *testing.T, world *testConfigClientWorld, client *ConfigClient) (apply func(n uint64), publish func()) {
+	t.Helper()
+	client.followLock.Lock()
+	t.Cleanup(client.followLock.Unlock)
+	log := client.Log()
+	before, verdicts := log.State(), []ConfigVerdict{}
+	apply = func(n uint64) {
+		t.Helper()
+		verdict, err := log.Apply(world.net.entries[n-1], world.net.source)
+		if err != nil || !verdict.Accepted() {
+			t.Fatalf("entry %d: %v, %v", n, verdict.Refusal, err)
+		}
+		verdicts = append(verdicts, verdict)
+	}
+	publish = func() {
+		t.Helper()
+		if err := client.publish(log, before, verdicts, 0); err != nil {
+			t.Fatal(err)
+		}
+		before, verdicts = log.State(), nil
+	}
+	return apply, publish
+}
+
+// What a follow applied is the bridges' only once the client kept it, which the end of its page does (12.2.5's rule;
+// QD-669): a device role keeps its pin, and a device that restarts with one past its log's opens no provider until a
+// follow reaches the store that hangs.
+func TestTheBridgesTakeOnlyWhatTheClientKept(t *testing.T) {
+	world := newTestBridgeComponentWorld(t)
+	kept := world.net.n
+	world.net.mustPost(world.host, bridge.SignedType_SIGNED_SIDECAR_REVOKE, world.net.revocation(world.peer, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	n := world.net.n
+	apply, publish := testConfigFollowUnderWay(t, world.testConfigClientWorld, world.client)
+	apply(n)
+	component := world.component()
+	if err := component.SetDeviceRole(world.sink); err != nil {
+		t.Fatal(err)
+	}
+	env, end := world.generation()
+	defer end()
+	if err := component.Attach(env); err != nil {
+		t.Fatal(err)
+	}
+	world.events.waitFor(t, "the provider", func(event string) bool { return event == "provider" })
+	if _, pin := world.store.keptEntries(t); pin != kept {
+		t.Fatalf("the store holds pin %d, not %d", pin, kept)
+	}
+	if pin := world.sink.Decision().Pin.GetVersion(); pin != kept {
+		t.Errorf("the device role stands at %d, past the client's store at %d", pin, kept)
+	}
+	publish()
+	revoke := fmt.Sprintf("revoke %s %x at %d", bridge.SignedType_SIGNED_SIDECAR_REVOKE, world.peer.sidecarId.Bytes(), n)
+	world.events.waitFor(t, "the revocation once it is kept", func(event string) bool { return event == revoke })
+	world.events.waitFor(t, "a state at the revocation", func(event string) bool { return strings.HasPrefix(event, fmt.Sprintf("state %d of ", n)) })
+}
+
+// A device that refused a recovery applies the log past it only with its reversal, and nothing acts on a state between
+// (DESIGN 7.9): where the pages end between the two, no bridge is compiled there and no entry of it is held, until the
+// reversal's page brings all of them.
+func TestTheBridgesActOnNoStateBeforeARefusedRecoverysReversal(t *testing.T) {
+	world := newTestBridgeComponentWorld(t)
+	kept := world.net.n
+	component := world.component()
+	if err := component.SetDeviceRole(world.sink); err != nil {
+		t.Fatal(err)
+	}
+	world.events.waitFor(t, "the first state", func(event string) bool { return strings.HasPrefix(event, "state ") })
+	world.net.mustPost(world.host, bridge.SignedType_SIGNED_SIDECAR_REVOKE, world.net.revocation(world.peer, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	between := world.net.n
+	reversal := world.net.mustPost(world.host, bridge.SignedType_SIGNED_BRIDGE_EGRESS,
+		world.net.bridgeEgress(world.host.sidecarId, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO, nil)).Pin
+	apply, publish := testConfigFollowUnderWay(t, world.testConfigClientWorld, world.client)
+	fork := &ConfigForkError{N: between, Reason: "a recovery refused in a test"}
+	log := world.client.Log()
+	log.stopAtFork(fork)
+	log.passRefused(fork, reversal)
+
+	apply(between)
+	publish()
+	for range 2 {
+		// the loop takes what the callback left it in the turn after a request's
+		if err := component.onRun(component.compileNow); err != nil {
+			t.Fatal(err)
+		}
+	}
+	revoke := fmt.Sprintf("revoke %s %x at %d", bridge.SignedType_SIGNED_SIDECAR_REVOKE, world.peer.sidecarId.Bytes(), between)
+	if pin := world.sink.Decision().Pin.GetVersion(); pin != kept || world.events.index(func(event string) bool { return event == revoke }) != -1 {
+		t.Errorf("the device role stands at %d, not %d, before the reversal: %v", pin, kept, world.events.list())
+	}
+	apply(reversal.GetVersion())
+	publish()
+	world.events.waitFor(t, "the revocation with the reversal", func(event string) bool { return event == revoke })
+	world.events.waitFor(t, "a state at the reversal", func(event string) bool {
+		return strings.HasPrefix(event, fmt.Sprintf("state %d of ", reversal.GetVersion()))
+	})
+}
+
+// A log that stopped, as one that refuses a recovery does until that is reversed, for days perhaps, answers every wait
+// at once: a gate whose device role is ahead of it asks again at an interval, and alarms as for any other lag.
+func TestTheGateAsksAStoppedLogAtAnInterval(t *testing.T) {
+	world := newTestBridgeComponentWorld(t)
+	pin := &bridge.AuthPin{Version: world.net.n + 1, Chain: make([]byte, 32)}
+	world.sink.decision = BridgeSinkDecision{State: BridgeSinkEnforcing, Pin: pin, StatePin: pin}
+	world.client.Log().stopAtFork(&ConfigForkError{N: world.net.n + 1, Reason: "a recovery refused in a test"})
+	// none of the client's own waits, which the same clock counts
+	world.settings.CompileRetryInterval = 7 * time.Second
+	component := world.component()
+	if err := component.SetDeviceRole(world.sink); err != nil {
+		t.Fatal(err)
+	}
+	env, end := world.generation()
+	defer end()
+	if err := component.Attach(env); err != nil {
+		t.Fatal(err)
+	}
+	alarmed := 0
+	for timeout := range world.clock.armed {
+		if timeout == world.settings.CompileRetryInterval {
+			break
+		}
+		if timeout == world.settings.CatchUpAlarmTimeout {
+			alarmed += 1
+		}
+		if 1 < alarmed {
+			t.Fatal("the gate asks a stopped log again and again")
+		}
+	}
+	world.clock.Advance(world.settings.CatchUpAlarmTimeout)
+	world.events.waitFor(t, "catch_up_waiting", func(event string) bool { return event == "alarm "+string(SidecarBridgeAlarmCatchUpWaiting) })
+}
+
 // A device that starts while a follow of a store that hangs has the log, for up to FollowTimeout, serves from what it
 // kept: its bridges hold the denials there and open, and a stolen device is refused as soon.
 func TestTheGateOpensWhileAFollowHasTheLog(t *testing.T) {
@@ -173,4 +308,67 @@ func TestTheGateOpensWhileAFollowHasTheLog(t *testing.T) {
 	if world.events.index(func(event string) bool { return event == revoke }) == -1 {
 		t.Errorf("the revocation in the kept log is not held: %v", world.events.list())
 	}
+}
+
+// The approvals of a grant are read from the entries kept while another follow has the log: the requester's poll asks for
+// them, and its run waits.
+func TestGrantApprovalsAreReadWhileAFollowHasTheLog(t *testing.T) {
+	net := newTestBridgeGrantNet(t)
+	grantId := net.activate("read in a follow", net.routeGrantAction(&protocol.CanonicalActionDetail{Cidrs: []string{"192.168.7.0/25"}}, net.timeMs+60*60*1000, nil))
+	client := &ConfigClient{args: &ConfigClientArgs{}}
+	client.configLog.Store(net.log)
+	client.followLock.Lock()
+	defer client.followLock.Unlock()
+	if err := testConfigFollowHeld(t, "the approvals of a grant", func() error {
+		if approvals := client.grantApprovals(t.Context(), grantId); len(approvals) != 1 {
+			return fmt.Errorf("%d approvals, want one", len(approvals))
+		}
+		return nil
+	}); err != nil {
+		t.Error(err)
+	}
+}
+
+// The answers sealed to a device are read from what it kept, while another follow has the log for up to FollowTimeout: the
+// person approved, and the run waits. None is lost to a page under way whose bases drop its entry before the page is kept.
+func TestDeliveriesAreReadWhileAFollowHasTheLog(t *testing.T) {
+	world := newTestConfigClientWorld(t)
+	net := world.net
+	requester := net.admitMemberDevice("requester")
+	delivery := aclTestDelivery(requester.sidecarId, 4)
+	delivery.Header = net.header()
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_APPROVAL_DELIVERY, delivery)
+	delivered := net.n
+	world.publish()
+	client := world.client(nil)
+	world.caughtUp(client)
+	for version := uint64(2); version <= 3; version += 1 {
+		if verdict := net.fold(net.owner, net.n, version); !verdict.Accepted() {
+			t.Fatal(verdict.Refusal)
+		}
+	}
+	world.publish()
+	apply, publish := testConfigFollowUnderWay(t, world, client)
+	read := func(what string, wantCount int, wantThrough uint64) {
+		t.Helper()
+		if err := testConfigFollowHeld(t, what, func() error {
+			deliveries, through, err := client.approvalDeliveries(t.Context(), requester.sidecarId, 0)
+			if err == nil && (len(deliveries) != wantCount || through != wantThrough || 0 < len(deliveries) && deliveries[0].n != delivered) {
+				err = fmt.Errorf("%d deliveries through %d, want %d through %d", len(deliveries), through, wantCount, wantThrough)
+			}
+			return err
+		}); err != nil {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	read("the deliveries kept", 1, delivered)
+	for n := delivered + 1; n <= net.n; n += 1 {
+		apply(n)
+	}
+	if first := client.Log().keptEntries()[0].n; first <= delivered {
+		t.Fatalf("the log keeps its entries from %d, so the page dropped nothing", first)
+	}
+	read("the deliveries as a page drops their entries", 0, 0)
+	publish()
+	read("the deliveries a base folded", 1, net.n)
 }

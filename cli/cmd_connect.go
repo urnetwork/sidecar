@@ -22,6 +22,7 @@ const urConnectUsage = "  ur connect (--token=<key> | --token-file=<path>) [--ep
 	"  ur connect <service> [--feature=<feature>...] [--label=<label>] [--network=<name>]\n" +
 	"  ur connect <label> --add=<feature> [--network=<name>]\n" +
 	"  ur connect <label> --here [--network=<name>]\n" +
+	"  ur connect <label> --replace [--network=<name>]\n" +
 	"  ur connect <label> --egress=<mode> [--network=<name>]\n" +
 	"  ur connect --issuer=<url> --client-id=<id> --api-host=<host>... --scope=<scope>... [--label=<label>] [--network=<name>]"
 

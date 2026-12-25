@@ -8,7 +8,8 @@
 //	             section 6.3).
 //	             A harness event with no tool_use_id takes 32 random bytes for its action_id and counts no_tool_id.
 //	             input and output are the payload's tool_input and tool_response (Cursor: its own fields), redacted,
-//	             at most PayloadByteCount together, the rest cut with truncated set and a truncation gap
+//	             at most PayloadByteCount together, the rest cut with truncated set and a truncation gap. A call that
+//	             failed (HookEvent.Failed) has its error for output and exit_code 1, as one of the daemon's own does
 //	hook_event   every other event, the payload redacted whole, within PayloadByteCount
 //	permission   a PermissionRequest: asked, by nobody yet, under its mode, with the tool's class, name and the
 //	             arguments hash §16.6 checks
@@ -163,6 +164,10 @@ func (self *Ingest) captureToolCallWithLock(ctx context.Context, run *ingestRun,
 		truncated = true
 	}
 	now := self.clock.Now().UnixMilli()
+	exitCode := int32(0)
+	if event.Failed {
+		exitCode = 1
+	}
 	entry := &ingestEntry{
 		kind:     sidecar.RecordKindToolCall,
 		source:   sidecar.RecordSourceHook,
@@ -175,6 +180,7 @@ func (self *Ingest) captureToolCallWithLock(ctx context.Context, run *ingestRun,
 			Output:        output,
 			StartedMillis: now,
 			EndedMillis:   now,
+			ExitCode:      exitCode,
 			Paths:         paths,
 			Truncated:     truncated,
 		},
@@ -196,6 +202,9 @@ func ingestToolInputOutput(event *HookEvent, payload []byte) ([]byte, []byte) {
 		return read(payload)
 	}
 	raw := json.RawMessage(payload)
+	if event.Failed {
+		return hookObjectRaw(raw, "tool_input"), hookObjectRaw(raw, "error")
+	}
 	return hookObjectRaw(raw, "tool_input"), hookObjectRaw(raw, "tool_response")
 }
 
@@ -296,7 +305,7 @@ func (self *Ingest) RecordMcpCall(ctx context.Context, call *McpCall, toolName s
 			}
 		}
 		// a call after its idle coverage opens it again, and its next coverage supersedes
-		run.state.Covered = false
+		self.reopenWithLock(run)
 		defer self.armIdleWithLock(run)
 	}
 	input := self.redact(ctx, run, redactor, arguments)

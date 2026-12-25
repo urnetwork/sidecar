@@ -263,6 +263,7 @@ type testTeeAnswerLine struct {
 	Text  string      `json:"text,omitempty"`
 	Usage *InferUsage `json:"usage,omitempty"`
 	Done  bool        `json:"done,omitempty"`
+	Cut   bool        `json:"cut,omitempty"`
 }
 
 // See InferProviderHalf.
@@ -283,7 +284,7 @@ func (self *testTeeHalf) ReadStream(ctx context.Context, answer *InferProviderAn
 			end.Usage = parsed.Usage
 		}
 		if parsed.Done {
-			end.Complete = true
+			end.Complete, end.CutByLength = true, parsed.Cut
 			return end, nil
 		}
 	}
@@ -371,6 +372,8 @@ type testTeeProvider struct {
 	breakEvidence bool
 	// its answer cut before its sealed end
 	truncate bool
+	// its answer's end names a token limit, as a provider's finish_reason length does
+	cut bool
 	// the instances that answer at capacity
 	busy map[string]bool
 	// the instances taken down after their admission, by id: each still verifies and answers 404
@@ -1367,7 +1370,7 @@ func (self *testTeePathWorld) serveInvoke(provider *testTeeProvider, writer http
 			return
 		}
 	}
-	last, _ := json.Marshal(&testTeeAnswerLine{Usage: sealedUsage, Done: true})
+	last, _ := json.Marshal(&testTeeAnswerLine{Usage: sealedUsage, Done: true, Cut: provider.cut})
 	frames.frame(testTeeFrameData, append(last, '\n'))
 	if !provider.truncate {
 		frames.frame(testTeeFrameEnd, nil)
@@ -2234,12 +2237,13 @@ func TestTeePathAcceptsAnAnswerThatSealedZeroUsage(t *testing.T) {
 	}
 	clear := world.provider("teeone").clearUsage
 	charge := (clear.InputTokens + clear.OutputTokens) * 1000
+	want := InferUsage{catalogVersion: testTeeCatalogVersion, ChargeNanoUsd: charge, ProviderChargeNanoUsd: charge}
+	// the id the broker charged the call under rides on it (§6.8)
 	_, invokes := world.broker.asked()
 	if len(invokes) != 1 || invokes[0].RequestId == (Id{}) {
-		t.Fatalf("%d invokes, or one with no request id", len(invokes))
+		t.Fatalf("%d invokes", len(invokes))
 	}
-	want := InferUsage{catalogVersion: testTeeCatalogVersion, requestId: invokes[0].RequestId,
-		ChargeNanoUsd: charge, ProviderChargeNanoUsd: charge}
+	want.requestId = invokes[0].RequestId
 	usages := testTeeEventsOf(events, InferEventUsage)
 	if len(usages) != 1 || *usages[0].Usage != want {
 		t.Fatal("the usage event did not carry the sealed zero counts and the broker's charge")

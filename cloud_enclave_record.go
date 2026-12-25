@@ -1,12 +1,14 @@
 //go:build !ios_extension && !sidecar_http && !sidecar_page && !js
 
 // An own-cloud agents' enclave in its member's record (DESIGN-COMPUTE §11.6, §11.12), as a broker's enclave is there
-// (enclave_record.go). No broker takes part, so the device whose wizard runs the steps writes both entries:
+// (enclave_record.go). No broker takes part, so the device whose wizard runs the steps writes the entries:
 //
 //	runs   each incarnation once its settings say that it runs, with the attestation its device verified. A create that
 //	       ended, or whose append failed, between the two makes the entry when it is gone on with
 //	stops  the person's stop of the incarnation that runs, before it is revoked: by Stop, by Delete, or by a restart. A
 //	       stop goes on where its entry cannot be made, since the VM is charged until then
+//	goes   the person's Delete, once its machine is gone and before its settings are erased, also where it has none yet,
+//	       its first guest's admission waiting. It goes on as a stop does
 //
 // An indexer enclave has no file in a vault, and no record of its own here.
 
@@ -113,5 +115,30 @@ func (self *CloudWizard) recordEnclaveStop(ctx context.Context, stack *CloudStac
 	}()
 	if err != nil && self.args.Sidecar != nil {
 		self.args.Sidecar.log.Warningf("[enclave]a person's stop of an own-cloud enclave was not recorded: %v", err)
+	}
+}
+
+// Records the person's removal of an enclave, which nothing but its entry is about to name, as removed writes it, once
+// however often a delete that failed later on is run again.
+func (self *CloudWizard) recordEnclaveRemoval(ctx context.Context, enclaveId Id, removed func(recorder *EnclaveRecorder) error) {
+	err := func() error {
+		record, err := self.enclaveRecord()
+		if err != nil {
+			return err
+		}
+		selfId, err := self.network.cloudWizardSidecarId()
+		if err != nil {
+			return err
+		}
+		// this device's own entry alone: one an enclave's agent wrote ends no enclave. A record that does not read here
+		// takes a second entry rather than none
+		if entries, err := record.Entries(ctx); err == nil &&
+			slices.Contains(enclaveRecordedRemovals(entries, func(writer Id) bool { return writer == selfId }), enclaveId) {
+			return nil
+		}
+		return removed(record.Recorder)
+	}()
+	if err != nil && self.args.Sidecar != nil {
+		self.args.Sidecar.log.Warningf("[enclave]the removal of an own-cloud enclave was not recorded: %v", err)
 	}
 }

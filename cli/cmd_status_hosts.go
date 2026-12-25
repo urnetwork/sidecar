@@ -247,7 +247,7 @@ func urHostRungText(rung int, hostedStore bool) string {
 
 // The report, as a person reads it: the rung, each host, then a warning for each interception.
 func printUrHostReport(cli *urCli, report *urHostReport) {
-	out := cli.stdout
+	out := cli.printed()
 	if report.ProxyRefusal != "" {
 		fmt.Fprintf(out, "hosts:      not probed: %s\n", report.ProxyRefusal)
 		return

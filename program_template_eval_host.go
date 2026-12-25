@@ -405,7 +405,7 @@ func (self *ProgramSettings) templateEvaluation(ctx context.Context, start *Prog
 		return nil, err
 	}
 	version := cmp.Or(Version, "dev")
-	return &templateEvaluation{settings: self, clock: harness.clock, run: run, rooms: rooms, agents: agents, name: start.Version.Program.Name,
+	return &templateEvaluation{settings: self, clock: harness.clock, log: harness.log, run: run, rooms: rooms, agents: agents, name: start.Version.Program.Name,
 		history: &templateHistory{read: run.objects, settings: self}, base: run.commit, files: maps.Clone(run.guard.base),
 		cell: templateEvalCell{Family: cmp.Or(agents.entry.Family, agents.entry.Provider), Model: start.Version.Program.Template.Selection.Model, CliVersion: version,
 			Settings: templateEvalSettingsSha256(settings), Runs: self.EvalRunCount},

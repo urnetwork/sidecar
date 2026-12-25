@@ -33,6 +33,7 @@ type testListenResetStream struct {
 	onReset func()
 }
 
+// Has the other open come in at the first reset, then resets.
 func (self *testListenResetStream) Reset(code protocol.StreamResetCode) error {
 	self.once.Do(self.onReset)
 	return self.socketPipeEnd.Reset(code)
@@ -47,6 +48,7 @@ type testListenSecondReadPolicy struct {
 	reads    int
 }
 
+// Runs second at the second judgment, then judges.
 func (self *testListenSecondReadPolicy) AllowInbound(inbound *AclInbound, now time.Time) AclDecision {
 	reads := func() int {
 		self.readLock.Lock()
@@ -200,6 +202,7 @@ type testPlatformListenFixture struct {
 	ticketSeq int
 }
 
+// The listener with its lease taken.
 func newTestPlatformListenFixture(t *testing.T) *testPlatformListenFixture {
 	t.Helper()
 	fixture := &testPlatformListenFixture{
@@ -307,6 +310,7 @@ type testPlatformListenClock struct {
 	onAfterFunc func()
 }
 
+// Runs onAfterFunc before the first function, then arms it on the clock below.
 func (self *testPlatformListenClock) AfterFunc(timeout time.Duration, function func()) (stop func() bool) {
 	self.once.Do(self.onAfterFunc)
 	return self.Clock.AfterFunc(timeout, function)

@@ -202,7 +202,14 @@ type harnessAgent struct {
 	refinementStarted bool
 	refinedText       string
 	// The cap a person raised this run to; 0 before a raise.
-	raisedRunNanoUsd  atomic.Uint64
+	raisedRunNanoUsd atomic.Uint64
+	// The caps a person raised the agent's own day's and month's budgets to, each until its period ends; the map is
+	// replaced whole. Nil before a raise.
+	raisedPeriods atomic.Pointer[map[ComputeBudgetPeriod]harnessPeriodRaise]
+	// The registry of open runs names the agent's own workspace, so a restart takes the run up with its files.
+	workspaceRecorded atomic.Bool
+	// The run was cut off by its host's stop and is taken up again, so its workspace is not removed.
+	workspaceStays    atomic.Bool
 	restrictedProgram bool
 	deadline          harnessDeadlineState
 	delivery          harnessDelivery
@@ -275,8 +282,10 @@ type harnessAgent struct {
 	scheduledModel string
 	running        bool
 	closed         bool
-	closeWorkDone  chan struct{}
-	idle           chan struct{}
+	// closed as its host stops, so that the next daemon takes its run up
+	leftByHost    bool
+	closeWorkDone chan struct{}
+	idle          chan struct{}
 	// agent_settled is out and the run is only leaving, its last record with it, so a prompt waits instead of being
 	// refused (startPromptRun)
 	leaving   bool
@@ -326,6 +335,10 @@ type harnessAgent struct {
 	questionPrompt harnessQuestionPromptPosition
 	// Read before publication and handed to the broker once reopening succeeds.
 	reopenedQuestions []*harnessQuestionWait
+	// The parked calls a restart takes up, watched once the agent is open (harness_wait_reopen.go).
+	reopenedParks []*harnessParkedCall
+	// Whether the reopened run's record holds a parked call, one that still waits or not.
+	parkedBefore bool
 	// The run's aggregate usage and the meter's elapsed-time clock.
 	meter harnessMeterAccounting
 	// The worker's last response and its turn in the prompt, for a meter with no tool call after it. The turn loop's own.
@@ -1499,10 +1512,6 @@ func (self *harnessAgent) queuedTextWithLock(origin *HarnessOrigin, text string)
 
 // Takes the steering queue.
 func (self *harnessAgent) takeSteering() []*harnessQueued {
-	// what the jobs did whose results the agent took itself, before its next answer is checked against it
-	for _, result := range self.jobs.takeHanded() {
-		self.recordOutcome(result)
-	}
 	taken := func() []*harnessQueued {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -1514,8 +1523,7 @@ func (self *harnessAgent) takeSteering() []*harnessQueued {
 		steering, followUps := self.queues()
 		self.emit(NewHarnessQueueUpdateEvent(steering, followUps))
 	}
-	// a job's notice whose result the agent took itself would only tell it again
-	return slices.DeleteFunc(taken, func(item *harnessQueued) bool { return self.jobs.handed(item.job) })
+	return taken
 }
 
 // Takes the follow-up queue.
@@ -1759,7 +1767,7 @@ func (self *harnessAgent) closeAgentWhere(still func() bool) bool {
 		}
 		// A confirmed close can still select this agent while its cleanup runs.
 		self.workCloseReportLocked()
-		self.closed = true
+		self.closed, self.leftByHost = true, hostStops
 		self.closeWorkDone = make(chan struct{})
 		return self.closeWorkDone
 	}()
@@ -1794,6 +1802,9 @@ func (self *harnessAgent) closeAgentWhere(still func() bool) bool {
 	self.workEvents.wait()
 	close(done)
 	self.releaseWorkStatus()
+	if hostStops && self.lease.live() && self.workspaceRecorded.Load() {
+		self.workspaceStays.Store(true)
+	}
 	if err := self.workspaceRef.release(); err != nil {
 		self.harness.log.Warningf("[harness]a workspace did not remove: %v", err)
 	}
@@ -1815,6 +1826,20 @@ func (self *harnessAgent) closeAgentWhere(still func() bool) bool {
 	self.lease.release()
 	self.workEnded()
 	return true
+}
+
+// Whether the next daemon takes the agent's run up as this one stops. A run its person closed is closed, though its host
+// began to stop before its work ended.
+func (self *harnessAgent) leftToNextDaemon() bool {
+	closed, left := func() (bool, bool) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.closed, self.leftByHost
+	}()
+	if closed {
+		return left
+	}
+	return self.harness.closesWithHost()
 }
 
 // Keeps the Harness's global views alive if this agent is already closing.

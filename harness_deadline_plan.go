@@ -34,15 +34,20 @@ func (self *agentWorkRun) deadlinePlan() (*AgentWorkPlan, *agentWorkIntent) {
 	return plan, self.current.intent.clone()
 }
 
-// Keep dependencies among the remaining nodes only.
+// Keep dependencies among the remaining nodes only. A step that the agent called done and whose own file doesn't parse
+// is in hand still, since fixing it stays first-pass work (§35.7).
 func (self *harnessAgent) remainingPass() *AgentWorkPlan {
 	plan, _ := self.run.work.deadlinePlan()
 	remaining := &AgentWorkPlan{}
 	if plan == nil {
 		return remaining
 	}
+	failed := self.failedSteps()
 	open := map[string]bool{}
 	for _, step := range plan.Steps {
+		if step.State == AgentWorkDone && failed[step.Id] {
+			step.State = AgentWorkDoing
+		}
 		if step.Pass != AgentWorkLater && step.State != AgentWorkDone {
 			open[step.Id] = true
 			remaining.Steps = append(remaining.Steps, step)
@@ -52,6 +57,13 @@ func (self *harnessAgent) remainingPass() *AgentWorkPlan {
 		remaining.Steps[i].After = slices.DeleteFunc(slices.Clone(step.After), func(id string) bool { return !open[id] })
 	}
 	return remaining
+}
+
+// The first pass's steps called done whose own files failed at the last check (checkStepOutputs).
+func (self *harnessAgent) failedSteps() map[string]bool {
+	self.deadline.lock.Lock()
+	defer self.deadline.lock.Unlock()
+	return self.deadline.failed
 }
 
 // Saturate when a declaration names more minutes than a duration can hold.
@@ -192,7 +204,7 @@ func (self *harnessAgent) checkDeadlinePlan(next *agentWorkRun) error {
 	current, _ := self.run.work.deadlinePlan()
 	state := &self.deadline
 	state.lock.Lock()
-	scope := state.scope
+	scope, failed := state.scope, state.failed
 	state.lock.Unlock()
 	cuts := self.permittedCuts(current, plan, now)
 	if scope != nil && intent != nil && len(intent.FirstPass) > 0 {
@@ -234,6 +246,9 @@ func (self *harnessAgent) checkDeadlinePlan(next *agentWorkRun) error {
 	}
 	if scope != nil {
 		for _, step := range previous {
+			if step.Pass != AgentWorkLater && failed[step.Id] {
+				return errors.New("keep each open first-pass step in the plan: step " + HarnessSanitizeLine(step.Id) + " made a file that doesn't parse")
+			}
 			if step.Pass != AgentWorkLater && step.State != AgentWorkDone {
 				return errors.New("keep each open first-pass step in the plan")
 			}
@@ -260,7 +275,10 @@ func (self *harnessAgent) acceptDeadlinePlan(now time.Time) {
 	recheckChildren, reranked := false, false
 	defer func() {
 		if recheckChildren {
-			self.boundDescendants(now)
+			for _, child := range self.boundDescendants(now) {
+				// the person's other devices read the child's new time in its status, and one that waits writes none soon
+				agentsHarnessTurnHook.noteWork(child)
+			}
 		}
 	}()
 	state := &self.deadline
@@ -381,9 +399,9 @@ func (self *harnessAgent) deadlineTool(tier string, spec *HarnessToolSpec, tool 
 	state.lock.Unlock()
 	// the end check's follow-up asks for this filing once the prompt is answered, and a follow-up asks for no plan (§33.6)
 	files := spec.BuiltIn && spec.Name == HarnessToolThreadFile && self.threadCheck.followUpSent
-	// the Harness asks for the work summary itself, and it holds only what the agent says of its own work (§20.6)
-	summary := spec.BuiltIn && spec.Name == AgentToolSummary
-	if !hasPlan && !files && !summary && self.needsFirstPlan() {
+	// the agent's own account of its work, asked for in the next turn, whatever that turn's prompt is (§20.6)
+	reports := spec.BuiltIn && spec.Name == AgentToolSummary
+	if !hasPlan && !files && !reports && self.needsFirstPlan() {
 		return errHarnessFirstPass
 	}
 	if spec.Name == HarnessToolAgentLaunch && reading.Phase == "wrap-up" {

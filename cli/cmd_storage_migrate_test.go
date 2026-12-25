@@ -199,6 +199,32 @@ func testUrParams(t *testing.T, call *testUrStorageCall) map[string]string {
 	return params
 }
 
+// The time beside the total is the whole move's until it starts, though a repo is left out of it already, and what is left
+// of it from then on, though its first repo, large as it may be, is not freed yet.
+func TestUrStorageMigrateSaysWhatIsLeftOnceItMoves(t *testing.T) {
+	scene := newTestUrMigrationScene()
+	for _, c := range []struct {
+		state sidecar.SidecarMigrationState
+		notes string
+		vault string
+		total string
+	}{
+		{state: sidecar.SidecarMigrationPending, notes: "inventoried", vault: "skipped", total: "total: 3 MiB of 100 GiB room there, about 1m30s"},
+		{state: sidecar.SidecarMigrationRunning, notes: "copied", vault: "inventoried", total: "total: 3 MiB of 100 GiB room there, about 1m30s left"},
+		{state: sidecar.SidecarMigrationPaused, notes: "freed", vault: "inventoried", total: "total: 3 MiB of 100 GiB room there, about 1m30s left"},
+	} {
+		if lines := urStorageWhatMovesLines(scene.migration(c.state, false, c.notes, c.vault)); !slices.Contains(lines, c.total) {
+			t.Errorf("%s: %q", c.state, lines)
+		}
+	}
+	// a review that waits comes before it too
+	waits := scene.migration(sidecar.SidecarMigrationPaused, false, "skipped", "inventoried")
+	waits.NeedsReview = true
+	if lines := urStorageWhatMovesLines(waits); !slices.Contains(lines, "total: 3 MiB of 100 GiB room there, about 1m30s") {
+		t.Errorf("a review: %q", lines)
+	}
+}
+
 // Keep both says which of the two takes the second name: the one that comes over, or, in a store an export brought
 // back, the one from the export.
 func TestUrStorageKeepBothSaysWhichRepoIsRenamed(t *testing.T) {
@@ -227,6 +253,48 @@ func TestUrStorageMigrateSaysWhichReposItJoins(t *testing.T) {
 	}
 	if len(joins) != 1 || !strings.HasPrefix(joins[0], "  vault, 1 MiB, a vault's history, another of your devices made it: the move makes this one an admin of it too, for good") {
 		t.Fatalf("the repos the start joins: %q", joins)
+	}
+}
+
+// Device, repo and setting names come from other devices, and the wizard asks for a yes in sentences built of them, as ur
+// pair does: no line carries a character of a name that moves the cursor or turns the text around it, and each name is
+// still told.
+func TestUrStorageLinesCarryNoTerminalControlOfAName(t *testing.T) {
+	hostile := "notes\x1b[2K\r\nsafe\u202etxt\u009b1m"
+	holderId, repoId := sidecar.NewId(), sidecar.NewId()
+	store := sidecar.DaemonStorageStore{Mode: string(sidecar.StorageModeNetwork), HolderId: &holderId, Name: hostile}
+	clash := &sidecar.DaemonStorageMigrationClash{Clash: repoId.String(), RepoId: repoId, Name: hostile, Kind: "REPO_KIND_GENERAL",
+		KeepBothName: hostile, Error: "no room for " + hostile, Open: true}
+	migration := &sidecar.DaemonStorageMigration{State: string(sidecar.SidecarMigrationClashed), Source: store, Destination: &store,
+		Notice: []string{hostile + " keeps it"}, Clashes: []*sidecar.DaemonStorageMigrationClash{clash},
+		Repos: []*sidecar.DaemonStorageMigrationRepo{{RepoId: repoId, Name: hostile, Kind: "REPO_KIND_GENERAL", Admin: true, Step: "copying"}}}
+	state := &sidecar.DaemonStorageState{Mode: "network", Holder: hostile, Queued: 1, Full: true, MovingRepo: hostile, MovingWait: sidecar.StorageMovingSlow}
+
+	lines := append(urStorageStatusLines(state), strings.Split(urStatusStorageLine(state), "\n")...)
+	lines = append(lines, urStorageLeftLine(&sidecar.DaemonStorageLeftItem{Kind: "file", Names: []string{hostile, "a.md"}, Repo: hostile}),
+		urIslandPairDeviceText(hostile, holderId))
+	lines = append(append(lines, urStorageWhatMovesLines(migration)...), urStorageProgressLine(migration))
+	for _, reason := range []string{sidecar.SidecarMigrationClashSingleton, sidecar.SidecarMigrationClashDiverged, sidecar.SidecarMigrationClashNoAdmin,
+		sidecar.SidecarMigrationClashMismatch, sidecar.SidecarMigrationClashRefused, sidecar.SidecarMigrationClashNoRoom, ""} {
+		clash.Reason = reason
+		lines = append(lines, urStorageClashLines(migration, clash)...)
+	}
+	for _, held := range []bool{false, true} {
+		clash.KeepBothHeld = held
+		lines = append(lines, urStorageChoiceText(migration, clash, string(sidecar.SidecarMigrationKeepBoth)))
+	}
+	lines = append(lines, urStorageChoiceText(migration, clash, string(sidecar.SidecarMigrationSkip)))
+	named := 0
+	for _, line := range lines {
+		if strings.IndexFunc(line, urSearchUnsafeRune) != -1 {
+			t.Errorf("a line with a control of a name's: %q", line)
+		}
+		if strings.Contains(line, "notes[2Ksafetxt1m") {
+			named += 1
+		}
+	}
+	if named < 25 {
+		t.Errorf("only %d of the lines tell the name: %q", named, lines)
 	}
 }
 

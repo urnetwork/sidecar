@@ -110,7 +110,6 @@ type HarnessDriven struct {
 	kind     InferCatalogKind
 	link     harnessDrivenLink
 	commands []*harnessDrivenCommand
-	process  EnclaveContainerProcess
 	// ends the process's own context
 	cancel context.CancelFunc
 	// closed once the process has ended and everything it wrote was read
@@ -118,14 +117,29 @@ type HarnessDriven struct {
 	// the prompts put to the person so far, counted by one turn at a time
 	askCount uint64
 
+	// ends as this side ends the harness
+	over context.Context
+	end  context.CancelFunc
+	// one for each answer the harness has not read yet, at most AnswerMaxCount
+	answers chan struct{}
+
 	inputLock sync.Mutex
 	input     *os.File
 
 	stateLock sync.Mutex
+	// nil until Exec answered it, which may be after the first of its output is read
+	process EnclaveContainerProcess
 	// why the process ended, where this side ended it
 	failure error
 	// the end of its error output
 	errors []byte
+}
+
+// A harness not started yet, its link still to be set.
+func newHarnessDriven(harness *Harness, settings *HarnessDrivenSettings) *HarnessDriven {
+	over, end := context.WithCancel(context.Background())
+	return &HarnessDriven{harness: harness, settings: settings, done: make(chan struct{}), over: over, end: end,
+		answers: make(chan struct{}, max(settings.AnswerMaxCount, 1))}
 }
 
 // Starts start's harness and registers its agent, idle until its first message. The harness ends with ctx, or at Close.
@@ -141,7 +155,8 @@ func (self *Harness) StartDriven(ctx context.Context, start *HarnessDrivenStart)
 	if settings == nil {
 		settings = DefaultHarnessDrivenSettings()
 	}
-	driven := &HarnessDriven{harness: self, start: *start, settings: settings, provider: resolution.Entry.Provider, kind: resolution.Entry.Kind, done: make(chan struct{})}
+	driven := newHarnessDriven(self, settings)
+	driven.start, driven.provider, driven.kind = *start, resolution.Entry.Provider, resolution.Entry.Kind
 	driven.start.Environment = maps.Clone(start.Environment)
 	switch start.Harness {
 	case HarnessDrivenClaude:
@@ -189,7 +204,7 @@ func (self *HarnessDriven) run(ctx context.Context) error {
 			Stderr: &harnessDrivenErrors{driven: self},
 		})
 		if err == nil {
-			self.process, self.cancel, self.input = process, cancel, writer
+			self.cancel, self.input = cancel, writer
 		}
 		return process, err
 	}()
@@ -198,6 +213,13 @@ func (self *HarnessDriven) run(ctx context.Context) error {
 		reader.Close()
 		writer.Close()
 		return fmt.Errorf("%w: %w", ErrHarnessDrivenStart, err)
+	}
+	self.stateLock.Lock()
+	self.process = process
+	self.stateLock.Unlock()
+	if self.over.Err() != nil {
+		// refused for what it wrote before Exec answered it
+		self.killProcess(process)
 	}
 	go func() {
 		code, err := process.Wait()
@@ -250,6 +272,10 @@ func (self *HarnessDriven) open(ctx context.Context) ([]*harnessDrivenCommand, e
 	if err != nil && ctx.Err() != nil {
 		return nil, context.Cause(ctx)
 	}
+	if err != nil && self.over.Err() != nil {
+		// why it was ended says more than the write that found it gone
+		return nil, self.ended()
+	}
 	return commands, err
 }
 
@@ -262,10 +288,22 @@ func (self *HarnessDriven) fail(err error) {
 	}
 }
 
-// Ends the harness for err.
+// Ends the harness for err. One whose process Exec has not answered yet is ended by run, once it has.
 func (self *HarnessDriven) kill(err error) {
 	self.fail(err)
-	if killErr := self.process.Kill(); killErr != nil {
+	// before process is read, as run sets process before it reads over: one of the two sees the other
+	self.end()
+	self.stateLock.Lock()
+	process := self.process
+	self.stateLock.Unlock()
+	if process != nil {
+		self.killProcess(process)
+	}
+}
+
+// Kills process, and notes where it could not be.
+func (self *HarnessDriven) killProcess(process EnclaveContainerProcess) {
+	if killErr := process.Kill(); killErr != nil {
 		self.harness.log.Warningf("[harness]a driven harness was not killed: %v", killErr)
 	}
 }
@@ -303,6 +341,22 @@ func (self *HarnessDriven) write(value any) error {
 		return fmt.Errorf("%w: %w", ErrHarnessDrivenEnded, err)
 	}
 	return nil
+}
+
+// Sends the harness what nobody is asked about, beside its reader: while it waits for its output to be read it reads no
+// answer. Past AnswerMaxCount answers it has not read the reader waits, so one that asks and reads nothing holds up itself
+// alone, until write gives it up. note gets what write answered.
+func (self *HarnessDriven) answer(write func() error, note func(err error)) {
+	select {
+	case self.answers <- struct{}{}:
+	case <-self.over.Done():
+		// its process is waited for until its output is read to the end
+		return
+	}
+	go func() {
+		defer func() { <-self.answers }()
+		note(write())
+	}()
 }
 
 // The harness's output, line by line, to its link.

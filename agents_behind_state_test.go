@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"io"
 	"slices"
 	"sync/atomic"
@@ -20,6 +21,8 @@ type testAgentsBehind struct {
 	deviceId Id
 	repoId   Id
 	reached  atomic.Bool
+	// a version of any path that the store does not give, 0 for none
+	withheld uint64
 }
 
 // Puts client behind deviceId's admission and repoId's creation, the zero Id for no repo.
@@ -46,10 +49,12 @@ type testAgentsBehindAuthority struct {
 	reached bool
 }
 
+// Two judgments are of one state while both are from before, or both from after, the log was reached.
 func (self *testAgentsBehindAuthority) judgedState() any {
 	return self.reached
 }
 
+// No member for the device whose admission the log has not reached.
 func (self *testAgentsBehindAuthority) MemberOf(sidecarId Id) (Id, bool) {
 	if !self.reached && sidecarId == self.behind.deviceId {
 		return Id{}, false
@@ -57,18 +62,22 @@ func (self *testAgentsBehindAuthority) MemberOf(sidecarId Id) (Id, bool) {
 	return self.testAgentsAuthority.MemberOf(sidecarId)
 }
 
+// No consent of the device whose admission the log has not reached.
 func (self *testAgentsBehindAuthority) UntaggedConsented(sidecarId Id, memberId Id) bool {
 	return (self.reached || sidecarId != self.behind.deviceId) && self.testAgentsAuthority.UntaggedConsented(sidecarId, memberId)
 }
 
+// The repo is nobody's agent repo before the log holds its creation.
 func (self *testAgentsBehindAuthority) MemberAgentRepo(memberId Id, repoId Id) bool {
 	return (self.reached || repoId != self.behind.repoId) && self.testAgentsAuthority.MemberAgentRepo(memberId, repoId)
 }
 
+// The repo is nobody's agent repo before the log holds its creation, whatever its label.
 func (self *testAgentsBehindAuthority) MemberAgentRepoLabeled(memberId Id, repoId Id, labelMac []byte) bool {
 	return (self.reached || repoId != self.behind.repoId) && self.testAgentsAuthority.MemberAgentRepoLabeled(memberId, repoId, labelMac)
 }
 
+// The device may deposit nothing before the log holds its admission.
 func (self *testAgentsBehindAuthority) DepositAllowed(repoId Id, depositorId Id, now time.Time) bool {
 	return (self.reached || depositorId != self.behind.deviceId) && self.testAgentsAuthority.DepositAllowed(repoId, depositorId, now)
 }
@@ -79,6 +88,7 @@ type testAgentsBehindRepo struct {
 	behind *testAgentsBehind
 }
 
+// A read of the device's own deposits brings the log up to it.
 func (self *testAgentsBehindRepo) ReadDeposits(ctx context.Context, depositorId Id, afterVersion uint64,
 	visit func(deposit *EvsDeposit, body io.Reader) error) error {
 	if depositorId == self.behind.deviceId {
@@ -87,6 +97,7 @@ func (self *testAgentsBehindRepo) ReadDeposits(ctx context.Context, depositorId 
 	return self.testAgentsRepoAs.ReadDeposits(ctx, depositorId, afterVersion, visit)
 }
 
+// A history with a version the device signed brings the log up to it.
 func (self *testAgentsBehindRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
 	history, err := self.testAgentsRepoAs.History(ctx, args)
 	if err == nil && slices.ContainsFunc(history.Versions, func(version *EvsHistoryVersion) bool { return version.SignerSidecarId == self.behind.deviceId }) {
@@ -94,6 +105,16 @@ func (self *testAgentsBehindRepo) History(ctx context.Context, args *EvsReadArgs
 	}
 	return history, err
 }
+
+// Refuses the withheld version.
+func (self *testAgentsBehindRepo) ReadHead(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error) {
+	if self.behind.withheld != 0 && args.Version == self.behind.withheld {
+		return nil, errTestAgentsWithheld
+	}
+	return self.testAgentsRepoAs.ReadHead(ctx, args, out)
+}
+
+var errTestAgentsWithheld = errors.New("the store does not give this version")
 
 // The first message of an agent made a moment ago, on a device added a moment ago, lands while the recipient's sidecar
 // is in a pass begun before either. It is written and no alarm names its sender: a refusal would consume it for good.
@@ -153,8 +174,35 @@ func TestMessageIsJudgedAtTheStateItsReadReached(t *testing.T) {
 	}
 	reader := world.client(world.laptop)
 	newTestAgentsBehind(reader, tablet, scout.InboxRepoId)
-	if card, err := reader.Card(world.ctx, "scout"); err != nil || card.Card.SidecarId != tablet {
+	if card, err := reader.Card(world.ctx, "scout"); err != nil || card.Card == nil || card.WriterSidecarId != tablet {
 		t.Errorf("a new device's card: %+v, %v", card, err)
+	}
+	if count := world.alarmCount(); count != 0 {
+		t.Errorf("%d alarms name the person's own new device", count)
+	}
+}
+
+// A new device's card has a second version that the store does not give, so the card's read fails. The first, read
+// before that, is the person's own all the same: no alarm names their device.
+func TestCardReadCutShortAlarmsNoNewDevice(t *testing.T) {
+	world := newTestAgentCardsWorld(t)
+	tablet := testConfigId("agents new tablet")
+	world.stateLock.Lock()
+	world.members[tablet], world.consented[tablet] = world.member, true
+	world.stateLock.Unlock()
+	scout, err := world.client(tablet).Register(world.ctx, &AgentRegisterArgs{Name: "scout", Harness: "ur 1.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.forge(tablet, scout.Card)
+	cards := world.agentsRepo()
+	world.stateLock.Lock()
+	newest := cards.newest(AgentCardPath("scout")).version
+	world.stateLock.Unlock()
+	reader := world.client(world.laptop)
+	newTestAgentsBehind(reader, tablet, scout.InboxRepoId).withheld = newest
+	if card, err := reader.Card(world.ctx, "scout"); newest < 2 || !errors.Is(err, errTestAgentsWithheld) {
+		t.Fatalf("the card of %d versions: %+v, %v", newest, card, err)
 	}
 	if count := world.alarmCount(); count != 0 {
 		t.Errorf("%d alarms name the person's own new device", count)

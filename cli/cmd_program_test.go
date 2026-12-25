@@ -525,14 +525,16 @@ func TestUrProgramShowsPlanGraph(t *testing.T) {
 func TestUrProgramListSaysWhatTheLastRunCameTo(t *testing.T) {
 	next := time.Date(2026, 3, 9, 7, 0, 0, 0, time.UTC)
 	for outcome, want := range map[string]string{
-		"":                                   "next 2026-03-09 07:00Z  untrusted",
-		sidecar.ProgramScheduleRunning:       "next 2026-03-09 07:00Z  untrusted",
-		sidecar.ProgramScheduleCompleted:     "next 2026-03-09 07:00Z  untrusted",
-		sidecar.ProgramScheduleSkippedLate:   "next 2026-03-09 07:00Z  last run skipped, its runner was off  untrusted",
-		sidecar.ProgramScheduleSkippedBusy:   "next 2026-03-09 07:00Z  last run skipped, the one before was still going  untrusted",
-		sidecar.ProgramScheduleSkippedLimit:  "next 2026-03-09 07:00Z  last run skipped, the day's limit was reached  untrusted",
-		sidecar.ProgramSchedulePausedTimeout: "next 2026-03-09 07:00Z  last run stopped, nobody answered in time  untrusted",
-		sidecar.ProgramScheduleStopped:       "next 2026-03-09 07:00Z  last run stopped before its end  untrusted",
+		"":                                      "next 2026-03-09 07:00Z  untrusted",
+		sidecar.ProgramScheduleRunning:          "next 2026-03-09 07:00Z  untrusted",
+		sidecar.ProgramScheduleCompleted:        "next 2026-03-09 07:00Z  untrusted",
+		sidecar.ProgramScheduleSkippedLate:      "next 2026-03-09 07:00Z  last run skipped, its runner was off  untrusted",
+		sidecar.ProgramScheduleSkippedBusy:      "next 2026-03-09 07:00Z  last run skipped, the one before was still going  untrusted",
+		sidecar.ProgramScheduleSkippedLimit:     "next 2026-03-09 07:00Z  last run skipped, the day's limit was reached  untrusted",
+		sidecar.ProgramSchedulePausedTimeout:    "next 2026-03-09 07:00Z  last run stopped, nobody answered in time  untrusted",
+		sidecar.ProgramScheduleStopped:          "next 2026-03-09 07:00Z  last run stopped before its end  untrusted",
+		sidecar.ProgramScheduleStoppedPlanLimit: "next 2026-03-09 07:00Z  last run stopped, your plan reached its limit  untrusted",
+		sidecar.ProgramScheduleStoppedPlanEnded: "next 2026-03-09 07:00Z  last run stopped, your plan's login or model was unavailable  untrusted",
 	} {
 		row := &sidecar.ProgramListRow{Name: "digest", Schedule: &sidecar.ProgramListSchedule{NextRun: next, LastOutcome: outcome}}
 		if text := urProgramRowText(row); !strings.HasSuffix(text, "0 of 0 running  "+want) {

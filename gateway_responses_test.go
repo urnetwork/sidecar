@@ -1235,3 +1235,31 @@ func TestGatewayErrorShapes(t *testing.T) {
 		t.Error("a literal backslash-u was undone")
 	}
 }
+
+// An answer its provider cut at the output limit reads so in each API's words, so a harness never takes half an answer for a
+// whole one. A Responses stream says it inside response.completed: Codex runs a turn again, at another charge, on
+// response.incomplete.
+func TestGatewayNamesACutAnswer(t *testing.T) {
+	turn := func() *testGatewayTurn {
+		return &testGatewayTurn{text: []string{"Half of"}, usage: &InferUsage{InputTokens: 10, OutputTokens: 5, outputCut: true}}
+	}
+	for _, stream := range []bool{true, false} {
+		world := newTestGatewayFrontWorld(t, nil)
+		world.router.script(turn())
+		answer := world.serve(gatewayResponsesFront{}, testGatewayCodexBody(stream), nil).Body.String()
+		if !strings.Contains(answer, `"status":"incomplete"`) || !strings.Contains(answer, `"incomplete_details":{"reason":"max_output_tokens"}`) ||
+			strings.Contains(answer, "response.incomplete") || strings.Contains(answer, "event: response.completed") != stream {
+			t.Errorf("Responses, streaming %t: %s", stream, answer)
+		}
+		world = newTestGatewayFrontWorld(t, nil)
+		world.router.script(turn())
+		if answer := world.serve(gatewayChatFront{}, testGatewayChatBody(stream), nil).Body.String(); !strings.Contains(answer, `"finish_reason":"length"`) {
+			t.Errorf("Chat Completions, streaming %t: %s", stream, answer)
+		}
+		world = newTestGatewayClaudeWorld(t, nil)
+		world.router.script(turn())
+		if answer := world.serveMessages(world.caller, testGatewayClaudeBody(stream), nil).Body.String(); !strings.Contains(answer, `"stop_reason":"max_tokens"`) {
+			t.Errorf("Messages, streaming %t: %s", stream, answer)
+		}
+	}
+}

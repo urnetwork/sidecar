@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,7 +23,7 @@ type testUrAttachedFiles struct {
 	// Whether the host answers, and what the terminal is told of it.
 	away         bool
 	reconnecting bool
-	// What a command is answered with, nil for none.
+	// What a command and an answer to a dialog are answered with, nil for none.
 	dropped error
 }
 
@@ -40,9 +41,10 @@ func (self *testUrAttachedFiles) Call(_ context.Context, method string, params a
 		return sidecar.ErrHarnessRpcRefused
 	}
 	switch {
-	case p.Operation == "command" && self.dropped != nil:
-		self.calls = append(self.calls, "command failed")
+	case (p.Operation == "command" || p.Operation == "respond_ui") && self.dropped != nil:
+		self.calls = append(self.calls, p.Operation+" failed")
 		return self.dropped
+	case p.Operation == "respond_ui" && p.View == self.view:
 	case p.Operation == "manage" && p.View == self.view:
 		reply.Agents = []sidecar.HarnessManageAgent{self.row}
 	case p.Operation == "attach":
@@ -153,5 +155,46 @@ func TestUrHarnessAttachKeepsALineItsHostCannotTake(t *testing.T) {
 	tty.lines <- "Go on."
 	if err := remote.run(t.Context(), tty); !errors.Is(err, sidecar.ErrHarnessRpcRefused) {
 		t.Errorf("a refused line: %v", err)
+	}
+}
+
+// A question of the agent's outlives an answer that was not sent: it stands again, and the next line answers it. One its
+// host no longer takes is said to be closed, and the terminal stays attached.
+func TestUrHarnessAttachKeepsAnUnsentAnswersDialog(t *testing.T) {
+	for _, c := range []struct {
+		dropped error
+		says    string
+		shown   int
+		waits   bool
+	}{
+		{dropped: sidecar.ErrHarnessRemoteReconnecting, says: urHarnessNotSent, shown: 2, waits: true},
+		{dropped: &sidecar.DaemonRpcError{Code: 1, Message: sidecar.ErrHarnessRemoteReconnecting.Error()}, says: urHarnessNotSent, shown: 2, waits: true},
+		{dropped: sidecar.ErrHarnessRpcRefused, says: urHarnessDialogClosed, shown: 1},
+		{dropped: &sidecar.DaemonRpcError{Code: 1, Message: sidecar.ErrHarnessRpcRefused.Error()}, says: urHarnessDialogClosed, shown: 1},
+	} {
+		cli, _, _ := newTestUrCli("unreachable")
+		out := &bytes.Buffer{}
+		daemon := &testUrAttachedFiles{t: t, view: sidecar.NewId().String(), dropped: c.dropped}
+		view := &urHarnessView{cli: cli, person: true, network: "example", agent: &sidecar.HarnessAgentReply{Agent: sidecar.NewId().String()},
+			renderer: sidecar.NewHarnessTerminalRenderer(&sidecar.HarnessTerminalRendererArgs{Out: out})}
+		remote := &urHarnessAttach{view: view, name: "enclave:build1", client: daemon, handle: daemon.view}
+		view.renderer.Render(t.Context(), sidecar.NewHarnessUiRequestEvent(&sidecar.HarnessUiRequest{Id: "failure", Method: sidecar.HarnessUiSelect,
+			Title: "Remote model failure", Options: []string{sidecar.HarnessFailureRetry, sidecar.HarnessFailureLocal}}))
+		tty := &testUrHarnessTty{lines: make(chan string, 2)}
+		tty.lines <- "/answer 1"
+		tty.lines <- "/quit"
+		if err := remote.run(t.Context(), tty); err != nil || !slices.Equal(daemon.calls, []string{"respond_ui failed"}) {
+			t.Errorf("%v: the terminal ended with %v after %q", c.dropped, err, daemon.calls)
+		}
+		if text := out.String(); !strings.Contains(text, c.says) || strings.Count(text, "? Remote model failure") != c.shown || (view.renderer.Dialog() != nil) != c.waits {
+			t.Errorf("%v: the dialog waits %t after\n%s", c.dropped, view.renderer.Dialog() != nil, text)
+		}
+		if !c.waits {
+			continue
+		}
+		daemon.dropped, daemon.calls = nil, nil
+		if err := remote.line(t.Context(), "/answer 1"); err != nil || !slices.Equal(daemon.calls, []string{"respond_ui"}) || view.renderer.Dialog() != nil {
+			t.Errorf("%v: once the host is back the answer went as %q: %v", c.dropped, daemon.calls, err)
+		}
 	}
 }

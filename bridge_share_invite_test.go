@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	mathrand "math/rand/v2"
+	"net/http"
 	"net/netip"
 	"strings"
 	"sync"
@@ -20,8 +21,9 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// The server's share rows in memory, as POST /acl/invite, POST /acl/accept-invite and GET /network/bridge/share/<id>
-// keep them: an invite stored by its code's hash, a claim that names the claiming network, a completion stored once.
+// The server's share rows in memory, as POST /acl/invite, POST /acl/accept-invite and GET and DELETE
+// /network/bridge/share/<id> keep them: an invite stored by its code's hash, a claim that names the claiming network, a
+// completion stored once, a row gone at either side's end.
 type testBridgeShareServer struct {
 	stateLock sync.Mutex
 	// the network a call comes from
@@ -32,6 +34,8 @@ type testBridgeShareServer struct {
 	completions [][]byte
 	// answers the next completion with an error after storing nothing
 	completeErr error
+	// answers the next end with an error, the row staying
+	endErr error
 	// run as a completion arrives, before it is stored
 	onComplete func()
 	// held across a side's call, which sets caller (testBridgeShareSide)
@@ -83,6 +87,11 @@ func (self *testBridgeShareSide) GetBridgeShare(ctx context.Context, shareId Id)
 	if err == nil && row.SharingNetworkId != self.caller && row.AcceptingNetworkId != self.caller {
 		return nil, errors.New("404: no such share")
 	}
+	return
+}
+
+func (self *testBridgeShareSide) EndBridgeShare(ctx context.Context, shareId Id) (err error) {
+	self.as(func() { err = self.server.EndBridgeShare(ctx, shareId) })
 	return
 }
 
@@ -154,6 +163,21 @@ func (self *testBridgeShareServer) GetBridgeShare(ctx context.Context, shareId I
 		return nil, errors.New("404: no such share")
 	}
 	return testBridgeShareRowCopy(row), nil
+}
+
+func (self *testBridgeShareServer) EndBridgeShare(ctx context.Context, shareId Id) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err := self.endErr; err != nil {
+		self.endErr = nil
+		return err
+	}
+	row := self.rows[shareId]
+	if row == nil || row.SharingNetworkId != self.caller && row.AcceptingNetworkId != self.caller {
+		return &SidecarApiError{Route: "DELETE /network/bridge/share/<share_id>", Status: http.StatusNotFound}
+	}
+	delete(self.rows, shareId)
+	return nil
 }
 
 func (self *testBridgeShareServer) row(shareId Id) *BridgeShareRow {
@@ -753,6 +777,39 @@ func TestInviteSealsItsTargetsAndKeepsItsKey(t *testing.T) {
 	}
 	if len(world.server.rows) != shares || len(member.server.rows) != 0 {
 		t.Fatal("a refused invite was posted")
+	}
+}
+
+// One address of the network's block is a target only at the device that holds it: another device's, and one nobody holds,
+// are refused before anything is posted, since the device named would answer there with its own ports.
+func TestInviteTakesNoOtherDevicesAddress(t *testing.T) {
+	world := newTestBridgeShareWorld(t, true)
+	world.withSharesRule()
+	ctx := context.Background()
+	own, err := world.filer.ClaimAddress(ctx, world.confirmed(), netip.Addr{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	laptop, err := world.filer.AssignAddress(ctx, world.confirmed(), world.laptop.sidecarId, netip.Addr{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	free := netip.MustParseAddr("100.80.77.7")
+	if own.Address == free || laptop.Address == free {
+		t.Fatal("the free address was drawn")
+	}
+	for _, test := range []struct {
+		address netip.Addr
+		invites bool
+	}{{address: laptop.Address}, {address: free}, {address: own.Address, invites: true}} {
+		shares := len(world.server.rows)
+		_, err := world.filer.Invite(ctx, world.confirmed(), &BridgeShareInviteRequest{Targets: []*BridgeShareTargetRequest{
+			{Host: world.hostId, Prefix: netip.PrefixFrom(test.address, 32)},
+		}})
+		posted := len(world.server.rows) - shares
+		if test.invites && (err != nil || posted != 1) || !test.invites && (!errors.Is(err, ErrBridgeFileRefused) || posted != 0) {
+			t.Errorf("a share of %s at the device that holds %s: %v, %d posted", test.address, own.Address, err, posted)
+		}
 	}
 }
 

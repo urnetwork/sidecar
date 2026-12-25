@@ -37,11 +37,13 @@ type templateEvalTestRooms struct {
 
 var _ templateEvalRooms = (*templateEvalTestRooms)(nil)
 
+// The files at commit.
 func (self *templateEvalTestRooms) EvalTree(ctx context.Context, commit string) (map[string]string, error) {
 	files, _ := self.repository.read(self.t, commit)
 	return files, ctx.Err()
 }
 
+// The suites' results as a report, run only while no agent's room is open.
 func (self *templateEvalTestRooms) EvalCheck(ctx context.Context, modes templateEvalModes, tree map[string]string, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) ([]byte, int, error) {
 	if !check.Whole || pin == (ProgramSha256{}) || env["DO_NOT_TRACK"] != "1" {
 		self.t.Errorf("a check ran as %+v", check)
@@ -70,6 +72,7 @@ func (self *templateEvalTestRooms) EvalCheck(ctx context.Context, modes template
 	return []byte(output.String()), exit, ctx.Err()
 }
 
+// A room with a tree of its own, no two under one user.
 func (self *templateEvalTestRooms) EvalRoom(ctx context.Context, guest Id, slot int, commit string, env map[string]string) (*programTemplateRoom, error) {
 	tree, err := self.EvalTree(ctx, commit)
 	self.stateLock.Lock()
@@ -83,6 +86,7 @@ func (self *templateEvalTestRooms) EvalRoom(ctx context.Context, guest Id, slot 
 	return room, err
 }
 
+// Writes the file, or removes it.
 func (self *templateEvalTestRooms) EvalWrite(ctx context.Context, room *programTemplateRoom, file, text string, stands bool) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -94,6 +98,7 @@ func (self *templateEvalTestRooms) EvalWrite(ctx context.Context, room *programT
 	return ctx.Err()
 }
 
+// The room's tree, and ends the room.
 func (self *templateEvalTestRooms) EvalLeft(ctx context.Context, room *programTemplateRoom) (map[string]string, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -106,6 +111,7 @@ func (self *templateEvalTestRooms) EvalLeft(ctx context.Context, room *programTe
 	return tree, ctx.Err()
 }
 
+// Keeps the files, under a name made of the message.
 func (self *templateEvalTestRooms) EvalKeep(ctx context.Context, files map[string]string, message string) (string, error) {
 	maps.Copy(self.kept, files)
 	digest := sha256.Sum256([]byte(message))
@@ -137,15 +143,18 @@ type templateEvalTestAgents struct {
 
 var _ templateEvalAgents = (*templateEvalTestAgents)(nil)
 
+// The rule with a number, so no two are alike.
 func (self *templateEvalTestAgents) Reword(ctx context.Context, name, rule string, others []string) (string, error) {
 	return fmt.Sprintf("Reworded %d: %s", len(others)+1, rule), ctx.Err()
 }
 
+// The scope's draft, the evidence it was asked with kept.
 func (self *templateEvalTestAgents) Draft(ctx context.Context, model, scope, rule, evidence string) (string, error) {
 	self.evidence = append(self.evidence, evidence)
 	return self.drafts[scope], self.draftFail
 }
 
+// Solves the task or not by the table, and counts what that spends.
 func (self *templateEvalTestAgents) Work(ctx context.Context, room *programTemplateRoom, name, rule, task string) (*templateEvalAttempt, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -181,17 +190,21 @@ func (self *templateEvalTestAgents) Work(ctx context.Context, room *programTempl
 		trajectory: fmt.Sprintf("assistant: working on module %d\n$ make\n", module), output: "Done.", private: self.private}, nil
 }
 
+// Records the raise and answers it as the test set.
 func (self *templateEvalTestAgents) Raise(ctx context.Context, nanoUsd uint64, summary string) error {
 	self.raised, self.summaries = append(self.raised, nanoUsd), append(self.summaries, summary)
 	return self.answer
 }
 
+// What is left of the month, the run and the call, and whether it is bound.
 func (self *templateEvalTestAgents) Room() (uint64, uint64, uint64, bool) {
 	return self.month, self.run, self.call, self.bound
 }
 
+// A fixed price for each piece of work.
 func (self *templateEvalTestAgents) Spent() uint64 { return uint64(self.works) * 100 }
 
+// Notes the close.
 func (self *templateEvalTestAgents) Close() { self.closed = true }
 
 // A repository of n merged pull requests, each in a module of its own, and an evaluation of its rules.
@@ -212,7 +225,7 @@ func newTemplateEvalTest(t *testing.T, n int, rules map[string]string) (*templat
 	run, _ := testTemplateRepair("clean")
 	run.checks = []ProgramTemplateCheck{{Tool: "suite", Version: "1", Seconds: 30, Command: []string{"suite"}, Reader: "test2json", Whole: true}}
 	price := PickerClasses{Fresh: 1, Write: 1, Read: 1, Output: 1}
-	return &templateEvaluation{settings: DefaultProgramSettings(), clock: &templateTestClock{now: time.Date(2026, 12, 14, 6, 0, 0, 0, time.UTC)}, run: run, rooms: rooms, agents: agents,
+	return &templateEvaluation{settings: DefaultProgramSettings(), clock: &templateTestClock{now: time.Date(2026, 12, 14, 6, 0, 0, 0, time.UTC)}, log: &testApprovalLogger{}, run: run, rooms: rooms, agents: agents,
 		history: repository.history(), name: "Eval suite", base: last, files: files,
 		cell:  templateEvalCell{Family: "glm", Model: "example", CliVersion: "1.4", Settings: ProgramSha256{1}, Runs: 3},
 		rates: PickerReferenceRates(price, 1), price: PickerPrice{NanoUsd: price}, perRun: 100, tasks: map[string]*templateEvalTask{}, env: templateCheckEnvironment()}, rooms, agents
@@ -581,6 +594,10 @@ func TestProgramTemplateEvaluationStops(t *testing.T) {
 	outcome, _, err = evaluation.runForTest(t)
 	if err != nil || len(outcome.Reports) != 1 || len(rooms.kept) != 1 || len(outcome.Notes) != 1 || outcome.Notes[0].Text != "1 of 2 rules were not measured: "+stop.text {
 		t.Fatalf("a model lost after the first rule came to %+v: %v", outcome, err)
+	}
+	// the run ends as completed, so the runner's own log is the one place that says what broke
+	if logged := evaluation.log.(*testApprovalLogger).all(); !strings.Contains(logged, "1 of 2 rules measured: "+stop.err.Error()) {
+		t.Errorf("the runner's log holds %q", logged)
 	}
 	// a runner that stops in the middle has the finished reports kept, but for one whose pull request nobody saw yet
 	for _, proposes := range []bool{false, true} {

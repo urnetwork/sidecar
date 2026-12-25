@@ -101,6 +101,8 @@ type mailRunBase struct {
 	engine *AclEngine
 }
 
+// What is bound now, for a part about to be built over it and for one built before to be held against.
+// What binding is bound over now.
 func mailRunBaseOf(binding *MailBinding) mailRunBase {
 	return mailRunBase{evs: binding.Evs, engine: binding.Engine}
 }
@@ -112,7 +114,8 @@ type mailReceiverFactory func(args *mailReceiverFactoryArgs) (*MailReceiver, fun
 type mailReceiverFactoryArgs struct {
 	// Only the network's indexer enclave waits for its Team notice period.
 	Indexer *EnclaveIndexerServingGate
-	// The signed network-scope mail designation of this daemon, checked before each direct bind.
+	// The signed network-scope mail designation of this daemon, checked before each direct bind. Nil binds none, as on a
+	// host that opens no port of its own.
 	DirectMxEligible func() bool
 	recordsWake      chan<- struct{}
 	Evs              *EvsClient
@@ -1125,6 +1128,12 @@ func (self *MailClient) enclaveSettings() *EnclaveSettings {
 	return self.sidecar.settings.Enclave
 }
 
+// Whether this host opens no port of its own to the internet (SidecarLocalSettings.EgressOnly), so an Admin's direct MX
+// binds nothing here and its mail keeps coming over the receiver's own connections (§15.4, D-SOCK-20).
+func (self *MailClient) egressOnly() bool {
+	return self.sidecar != nil && self.sidecar.settings.LocalSettings.EgressOnly
+}
+
 // Whether this device registers a receiver's listener by its own choice at the bound config (MailReceiverEligible):
 // a host that binds no config gates nothing here, policy's grant of the listen deciding alone.
 func (self *MailClient) receiverEligible(binding *MailBinding) bool {
@@ -1197,6 +1206,8 @@ func (self *MailClient) passReceive(run *mailComponentRun, binding *MailBinding)
 		Serving:    status.Serving,
 		ApprovalId: status.ApprovalId,
 		Problem:    status.Problem,
+
+		OlderTlsSessionCount: receiver.OlderTlsSessionCount(),
 	})
 }
 
@@ -1238,7 +1249,7 @@ func (self *MailClient) startReceiver(run *mailComponentRun, binding *MailBindin
 			args.Indexer = self.indexerServingGate(binding)
 		}
 	}
-	if self.Profile().MayIndex() && binding.Config != nil {
+	if self.Profile().MayIndex() && binding.Config != nil && !self.egressOnly() {
 		args.DirectMxEligible = func() bool {
 			state, err := binding.Config()
 			if err != nil || state == nil {

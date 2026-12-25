@@ -10,6 +10,7 @@
 //	remove     only the inventory of the digest the device archived, looked at again right before
 //	restorable whether nothing stands where a Restore would put the work back
 //	restore    puts an archived inventory back, over nothing
+//	settle     puts back what is missing of an inventory whose remove or restore stopped on its way
 //	commit     the uncommitted work of the digest the person approved, on its branch
 //	push       the branch, by the enclave's own daemon, under its own client and grants, as the agents' own `ur git
 //	           push` is
@@ -17,7 +18,7 @@
 //	look       the repository's scan again, filed as the end check files it, where the work is no longer as its thread
 //	           says and no run is there to end
 //
-// The first five and look run in a worker of the measured ur in the agents' namespaces (thread_scan_container.go), the
+// The first six and look run in a worker of the measured ur in the agents' namespaces (thread_scan_container.go), the
 // others through QD-2070's Git worker. The container gets no key, no approval and no archive: an archive is sealed on the
 // person's device under a key of that device's alone, and the erasure of an expired one stays with an owner device
 // (QD-2064). All it answers is untrusted, held to a snapshot's own forms and to its objects' ids.
@@ -46,6 +47,7 @@ const (
 	threadContainerRemove     = "remove"
 	threadContainerRestorable = "restorable"
 	threadContainerRestore    = "restore"
+	threadContainerSettle     = "settle"
 	threadContainerCommit     = "commit"
 	threadContainerPush       = "push"
 	threadContainerFetch      = "fetch"
@@ -87,7 +89,7 @@ type threadContainerWork struct {
 	Thread threadContainerThread `json:"thread"`
 	// The hex SHA-256 of the inventory the person approved, for remove and commit.
 	Inventory string `json:"inventory,omitempty"`
-	// The archived inventory, for restore, and without its contents for restorable.
+	// The archived inventory, for restore and settle, and without its contents for restorable.
 	Snapshot *threadDropSnapshot `json:"snapshot,omitempty"`
 }
 
@@ -97,6 +99,8 @@ type threadContainerWorked struct {
 	Snapshot json.RawMessage `json:"snapshot,omitempty"`
 	// The address of the repository's origin, for read.
 	Remote string `json:"remote,omitempty"`
+	// Whether all of the work stands, for settle.
+	Whole bool `json:"whole,omitempty"`
 	// Why nothing was done, one of threadContainerRefusals' words.
 	Refused string `json:"refused,omitempty"`
 	// Git's own last words, for commit, push and fetch.
@@ -116,6 +120,9 @@ var threadContainerRefusals = map[string]error{
 
 // The word that carries err.
 func threadContainerRefused(err error) string {
+	if errors.Is(err, errThreadDropKept) {
+		return "kept"
+	}
 	for _, word := range []string{"kept", "changed", "owner", "folder", "full", "git"} {
 		if errors.Is(err, threadContainerRefusals[word]) {
 			return word
@@ -213,7 +220,7 @@ func (self *threadContainerWork) serve(ctx context.Context, root string, setting
 			return nil, errThreadContainerKept
 		}
 		return &threadContainerWorked{}, local.remove(ctx, thread, snapshot)
-	case threadContainerRestorable, threadContainerRestore:
+	case threadContainerRestorable, threadContainerRestore, threadContainerSettle:
 		snapshot := self.Snapshot
 		if snapshot == nil {
 			return nil, ErrThreadInvalid
@@ -225,6 +232,10 @@ func (self *threadContainerWork) serve(ctx context.Context, root string, setting
 		}
 		if self.Op == threadContainerRestorable {
 			return &threadContainerWorked{}, local.restorable(ctx, thread, snapshot)
+		}
+		if self.Op == threadContainerSettle {
+			whole, err := local.settle(ctx, thread, snapshot)
+			return &threadContainerWorked{Whole: whole}, err
 		}
 		return &threadContainerWorked{}, local.restore(ctx, thread, snapshot)
 	}
@@ -369,7 +380,7 @@ func (self *Harness) lookThreadContainer(ctx context.Context, container threadCo
 		}
 	}
 	tips, all := threadContainerTips(versions, device)
-	scans, err := threadContainerScans(ctx, container, thread.Where.Repository, tips, all, settings, store.Now().UnixMilli())
+	scans, err := threadContainerScans(ctx, container, thread.Where.Repository, tips, all, settings, store.Now().UnixMilli(), threadScanWords(store, nil))
 	if err != nil {
 		return nil, err
 	}
@@ -573,6 +584,15 @@ func (self *threadContainerFiles) restorable(ctx context.Context, thread *Thread
 func (self *threadContainerFiles) restore(ctx context.Context, thread *Thread, snapshot *threadDropSnapshot) error {
 	_, err := self.work(ctx, threadContainerRestore, thread, func(work *threadContainerWork) { work.Snapshot = snapshot })
 	return err
+}
+
+// Has the enclave put back what is missing of the archived work.
+func (self *threadContainerFiles) settle(ctx context.Context, thread *Thread, snapshot *threadDropSnapshot) (bool, error) {
+	worked, err := self.work(ctx, threadContainerSettle, thread, func(work *threadContainerWork) { work.Snapshot = snapshot })
+	if err != nil {
+		return false, err
+	}
+	return worked.Whole, nil
 }
 
 // Has the enclave read the thread's repository again and file how it stands.

@@ -105,6 +105,7 @@ func (self *enclaveSocketTestHost) Runs() (*RunStore, error) {
 	return self.runs, nil
 }
 
+// Whether the enclave is an import's.
 func (self *enclaveSocketTestHost) Import() bool {
 	return self.imported
 }
@@ -636,6 +637,7 @@ type enclaveSocketTestStreamHost struct {
 	gates   map[string]chan struct{}
 }
 
+// Reads requests from the stream until it ends, and answers each as its method is let go.
 func (self *enclaveSocketTestStreamHost) ServeMcp(ctx context.Context, hello *DaemonHello, stream io.ReadWriter) error {
 	reader := bufio.NewReader(stream)
 	writeLock := sync.Mutex{}
@@ -754,6 +756,246 @@ func TestEnclaveContainerSocketParkedAnswerWaitsForARunningHook(t *testing.T) {
 	}
 	if !test.runs.TaintRecorded(opened) {
 		t.Error("the event's run is not tainted at the answer")
+	}
+}
+
+// A line the server would read otherwise than the socket reaches it only as the socket read it: a batch, two messages on
+// a line and a line that does not read are refused, and names are taken exactly, as the server takes them.
+func TestEnclaveContainerSocketForwardsOnlyWhatItRead(t *testing.T) {
+	test := newEnclaveSocketTest(t, nil, nil)
+	session, refusal := test.open(enclaveSocketTestPeer(enclaveSocketTestRelay), map[string]any{"mode": DaemonModeMcp})
+	if refusal != "" {
+		t.Fatalf("the session was refused: %s", refusal)
+	}
+	// a line that goes on unanswered fails the read rather than the whole package's bound
+	if err := session.conn.SetReadDeadline(time.Now().Add(ScaledForTest(30 * time.Second))); err != nil {
+		t.Fatal(err)
+	}
+	call := func(params string) string {
+		return `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":` + params + `}`
+	}
+	write := `{"name":"evs_write","arguments":{"repo":"agents","path":"inbox/a1/m1.json"}}`
+	for _, c := range []struct {
+		line string
+		code int
+	}{
+		{line: `[` + call(write) + `]`, code: daemonRpcInvalidRequest},
+		{line: `{"jsonrpc":"2.0","id":2,"method":"ping"}` + "\r" + call(write), code: daemonRpcInvalidRequest},
+		{line: `{"jsonrpc":"2.0","id":1,"method":["tools/call"],"params":` + write + `}`, code: daemonRpcInvalidRequest},
+		{line: `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":` + write + `,"ur_confirmed":"yes"}`, code: enclaveContainerSocketRefusedCode},
+		{line: `{"jsonrpc":"2.0","id":1,"method":"tools/call","Method":"ping","params":` + write + `}`, code: enclaveContainerSocketRefusedCode},
+		{line: call(`{"name":"evs_write","Name":"evs_read","arguments":{"repo":"agents","path":"inbox/a1/m1.json"}}`), code: enclaveContainerSocketRefusedCode},
+		{line: call(`{"name":"evs_delete","arguments":{"repo":"agents","path":"inbox/a1/m1.json","Path":"notes/a.md"}}`), code: enclaveContainerSocketRefusedCode},
+		{line: call(`{"name":"evs_write","arguments":{"repo":"agents","path":"inbox/a1/m1.json","Repo":5}}`), code: enclaveContainerSocketRefusedCode},
+		{line: call(`{"name":"evs_write","arguments":{"repo":"agents","path":["inbox/a1/m1.json"]}}`), code: enclaveContainerSocketRefusedCode},
+	} {
+		if _, err := session.conn.Write([]byte(c.line + "\n")); err != nil {
+			t.Fatal(err)
+		}
+		if _, code := session.answer(); code != c.code {
+			t.Errorf("%s answered %d, want %d", c.line, code, c.code)
+		}
+	}
+	if took := test.host.took(); len(took) != 0 {
+		t.Errorf("the daemon took %+v", took)
+	}
+	// an empty line is nothing, and the session goes on
+	if _, err := session.conn.Write([]byte("\r\n")); err != nil {
+		t.Fatal(err)
+	}
+	session.send(3, "tools/call", enclaveSocketTestTool("web_search", nil))
+	if _, code := session.answer(); code != 0 {
+		t.Fatalf("a call after them answered %d", code)
+	}
+}
+
+// An id is the server's: a number the whole number it comes to, a string its text, however either is written, and a
+// number is never a string's.
+func TestEnclaveContainerSocketReadsAnIdAsTheServerDoes(t *testing.T) {
+	for _, c := range []struct {
+		id  string
+		key string
+	}{
+		{id: `1`, key: `1`},
+		{id: `1.0`, key: `1`},
+		{id: `1e0`, key: `1`},
+		{id: `1.5`, key: `1`},
+		{id: `-3`, key: `-3`},
+		{id: `9007199254740993`, key: `9007199254740993`},
+		{id: `"1"`, key: `"1"`},
+		{id: ` "a<b" `, key: `"a<b"`},
+		{id: `"a\u003cb"`, key: `"a<b"`},
+		{id: `""`, key: `""`},
+		{id: `null`, key: ``},
+		{id: ``, key: ``},
+	} {
+		if key := (&enclaveContainerRpcMessage{Id: json.RawMessage(c.id)}).idKey(); key != c.key {
+			t.Errorf("the id %s has the key %s, want %s", c.id, key, c.key)
+		}
+	}
+}
+
+// A call keeps its harness's hooks waiting until its own answer: neither a cancellation the server reads as another
+// call's, nor a second call of its id, which is refused, ends its order. Its answer, its id in the server's spelling,
+// does.
+func TestEnclaveContainerSocketHoldsACallUntilItsOwnAnswer(t *testing.T) {
+	for _, c := range []struct {
+		label string
+		id    string
+		// the id as the server's answer spells it
+		answerId string
+		// what the caller sends while the call runs, and whether the server takes it
+		line  string
+		takes bool
+	}{
+		{
+			label: "a cancellation of another call", id: `5`, answerId: `5`, takes: true,
+			line: `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7,"requestid":5}}`,
+		},
+		{
+			label: "a second call of its id", id: `5`, answerId: `5`,
+			line: `{"jsonrpc":"2.0","id":5.0,"method":"tools/call","params":{"name":"evs_write","arguments":{"repo":"agents","path":"inbox/a1/m1.json"}}}`,
+		},
+		{label: "an id the server spells otherwise", id: `"a\u003cb"`, answerId: `"a<b"`},
+	} {
+		test := newEnclaveSocketTest(t, nil, nil)
+		host := &enclaveSocketTestLineHost{enclaveSocketTestHost: test.host, lines: make(chan string), answers: make(chan string)}
+		test.socket.host = host
+		waiting := make(chan ProcessIdentity, 1)
+		test.socket.onLockWait = func(harness ProcessIdentity) {
+			waiting <- harness
+		}
+		session, refusal := test.open(enclaveSocketTestPeer(enclaveSocketTestRelay), map[string]any{"mode": DaemonModeMcp})
+		if refusal != "" {
+			t.Fatalf("%s: the session was refused: %s", c.label, refusal)
+		}
+		hook, refusal := test.open(enclaveSocketTestPeer(enclaveSocketTestHook), map[string]any{"mode": DaemonModeHook, "harness": "claude"})
+		if refusal != "" {
+			t.Fatalf("%s: the hook's session was refused: %s", c.label, refusal)
+		}
+		// an order never let go fails the read rather than the whole package's bound
+		for _, client := range []*enclaveSocketTestClient{session, hook} {
+			if err := client.conn.SetReadDeadline(time.Now().Add(ScaledForTest(30 * time.Second))); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := session.conn.Write([]byte(`{"jsonrpc":"2.0","id":` + c.id + `,"method":"ping"}` + "\n")); err != nil {
+			t.Fatal(err)
+		}
+		<-host.lines
+		if c.line != "" {
+			if _, err := session.conn.Write([]byte(c.line + "\n")); err != nil {
+				t.Fatal(err)
+			}
+			if c.takes {
+				<-host.lines
+			} else if _, code := session.answer(); code != daemonRpcInvalidRequest {
+				t.Fatalf("%s: it answered %d", c.label, code)
+			}
+		}
+		hook.send(1, enclaveContainerHookMethod, map[string]any{"payload": "synthetic"})
+		hooked := make(chan int, 1)
+		go func() {
+			// closed with no code where the read fails, which fails the test
+			defer close(hooked)
+			_, code := hook.answer()
+			hooked <- code
+		}()
+		select {
+		case <-waiting:
+		case code := <-hooked:
+			t.Fatalf("%s: the hook answered %d while the call ran", c.label, code)
+		}
+		host.answers <- `{"jsonrpc":"2.0","id":` + c.answerId + `,"result":"done"}`
+		if result, code := session.answer(); code != 0 || string(result) != `"done"` {
+			t.Fatalf("%s: the call answered %s, %d", c.label, result, code)
+		}
+		if code, ok := <-hooked; !ok || code != 0 {
+			t.Fatalf("%s: the hook answered %d, %t, after the call", c.label, code, ok)
+		}
+	}
+}
+
+// A host whose mcp mode passes each line it takes to lines, and answers with what answers holds.
+type enclaveSocketTestLineHost struct {
+	*enclaveSocketTestHost
+	lines   chan string
+	answers chan string
+}
+
+func (self *enclaveSocketTestLineHost) ServeMcp(ctx context.Context, hello *DaemonHello, stream io.ReadWriter) error {
+	done := make(chan struct{})
+	waitGroup := sync.WaitGroup{}
+	defer waitGroup.Wait()
+	defer close(done)
+	waitGroup.Add(1)
+	go func() {
+		defer waitGroup.Done()
+		for {
+			select {
+			case answer := <-self.answers:
+				stream.Write([]byte(answer + "\n"))
+			case <-done:
+				return
+			}
+		}
+	}()
+	reader := bufio.NewReader(stream)
+	for {
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			return nil
+		}
+		select {
+		case self.lines <- line:
+		case <-ctx.Done():
+			return nil
+		}
+	}
+}
+
+// A host whose mcp mode ends with its first request unanswered, as one does whose answer could not be written.
+type enclaveSocketTestEndingHost struct {
+	*enclaveSocketTestHost
+}
+
+// Ends the mode once the first line was read.
+func (self *enclaveSocketTestEndingHost) ServeMcp(ctx context.Context, hello *DaemonHello, stream io.ReadWriter) error {
+	if _, err := bufio.NewReader(stream).ReadBytes('\n'); err != nil {
+		return err
+	}
+	return errors.New("synthetic: the mcp mode ended")
+}
+
+// A session whose server ended keeps nobody waiting: the caller's stream ends, though it sends nothing more, and the
+// call left unanswered holds up no hook of its harness.
+func TestEnclaveContainerSocketEndsWithItsServer(t *testing.T) {
+	test := newEnclaveSocketTest(t, nil, nil)
+	test.socket.host = &enclaveSocketTestEndingHost{enclaveSocketTestHost: test.host}
+	session, refusal := test.open(enclaveSocketTestPeer(enclaveSocketTestRelay), map[string]any{"mode": DaemonModeMcp})
+	if refusal != "" {
+		t.Fatalf("the session was refused: %s", refusal)
+	}
+	hook, refusal := test.open(enclaveSocketTestPeer(enclaveSocketTestHook), map[string]any{"mode": DaemonModeHook, "harness": "claude"})
+	if refusal != "" {
+		t.Fatalf("the hook's session was refused: %s", refusal)
+	}
+	// a wait without end fails the read rather than the whole package's bound
+	for _, client := range []*enclaveSocketTestClient{session, hook} {
+		if err := client.conn.SetReadDeadline(time.Now().Add(ScaledForTest(30 * time.Second))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	session.send(1, "tools/call", enclaveSocketTestTool("web_search", nil))
+	if line, err := session.reader.ReadBytes('\n'); !errors.Is(err, io.EOF) {
+		t.Fatalf("the caller of an ended server read %q, %v", line, err)
+	}
+	hook.send(1, enclaveContainerHookMethod, map[string]any{"payload": "synthetic"})
+	if _, code := hook.answer(); code != 0 {
+		t.Fatalf("the hook answered %d", code)
+	}
+	if err := <-session.done; err == nil {
+		t.Error("the ended session reported nothing")
 	}
 }
 
