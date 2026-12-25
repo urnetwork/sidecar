@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -263,5 +264,72 @@ func TestCalendarDisabledByPolicy(t *testing.T) {
 	}
 	if requests := stand.fake.Requests(); len(requests) != 0 {
 		t.Errorf("%d requests with the tools off", len(requests))
+	}
+}
+
+// A listing of a day is that day in the calendar's own zone: an evening west of Greenwich is on it, and the evening
+// before is not; a window given as times is those times; and one with no hour between its ends is refused.
+func TestCalendarListDayIsTheCalendars(t *testing.T) {
+	stand := newTestCalendarStand(t)
+	newYork, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	links := &testCalendarToolLinks{secrets: map[sidecar.Id]string{}}
+	link := stand.caldavLink("personal")
+	link.TimeZone, link.Default = "America/New_York", true
+	links.add(link, testCalendarPassword)
+	tools, err := sidecar.NewCalendarTools(&sidecar.CalendarToolsArgs{
+		Links:     func() (sidecar.CalendarToolLinks, error) { return links, nil },
+		Transport: func() (*sidecar.CalendarTransport, error) { return stand.transport, nil },
+		Policy:    func() (*sidecar.ComputeRoutePolicy, error) { return stand.policy, nil },
+		Clock:     stand.clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, client := stand.client(stand.transport, stand.open(link, testCalendarPassword))
+	for i, event := range []*sidecar.CalendarEvent{
+		{Title: "The evening before", Start: time.Date(2026, time.December, 9, 20, 0, 0, 0, newYork)},
+		{Title: "Breakfast", Start: time.Date(2026, time.December, 10, 8, 0, 0, 0, newYork)},
+		{Title: "Concert", Start: time.Date(2026, time.December, 10, 20, 0, 0, 0, newYork)},
+	} {
+		uid, err := sidecar.NewCalendarEventUid([]byte("a day in New York"), i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		event.Uid, event.End, event.Zone = uid.Uid(), event.Start.Add(2*time.Hour), "America/New_York"
+		if _, err := client.Add(context.Background(), event, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, window := range []struct {
+		start string
+		end   string
+		want  []string
+	}{
+		{start: "2026-12-10", end: "2026-12-11", want: []string{"Breakfast", "Concert"}},
+		{start: "2026-12-10T00:00:00Z", end: "2026-12-11T00:00:00Z", want: []string{"The evening before", "Breakfast"}},
+	} {
+		stand.clock.Advance(sidecar.DefaultCalendarSettings().DeviceCallWindow)
+		result, err := tools.List(context.Background(), stand.env(&testCalendarRun{}, true),
+			[]byte(`{"start":"`+window.start+`","end":"`+window.end+`"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		listed := &sidecar.CalendarListResult{}
+		if err := json.Unmarshal(result.Details, listed); err != nil {
+			t.Fatal(err)
+		}
+		titles := []string{}
+		for _, event := range listed.Events {
+			titles = append(titles, event.Title)
+		}
+		if !slices.Equal(titles, window.want) {
+			t.Errorf("%s to %s lists %q", window.start, window.end, titles)
+		}
+	}
+	if _, err := tools.List(context.Background(), stand.env(&testCalendarRun{}, true), []byte(`{"start":"2026-12-10","end":"2026-12-10"}`)); !errors.Is(err, sidecar.ErrCalendarToolArgs) {
+		t.Errorf("a window with no hour in it: %v", err)
 	}
 }

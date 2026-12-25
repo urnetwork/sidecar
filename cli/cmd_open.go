@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -12,8 +13,11 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -45,6 +49,57 @@ type urFileEditor struct {
 	clear func(context.Context) error
 	// The last line said. The console paints over the terminal as it comes back, so it shows the line itself.
 	said string
+	// What this editor gave the daemon to keep.
+	given urFileGiven
+	// The daemon did not take the newest of it.
+	unkept atomic.Bool
+	// The file opened again as something this edit does not go on from. That does not change back, and each opening is
+	// told in the file's record, so it is not opened once more.
+	apart bool
+	// No clean editor opens the file again before then.
+	reopenTime time.Time
+}
+
+// The texts an editor gave as the person's draft since the last one the daemon said it took, by checksum. Any of them
+// may be the draft it holds, since an answer can be lost.
+type urFileGiven struct {
+	stateLock sync.Mutex
+	sums      [][sha256.Size]byte
+}
+
+// Notes text before it is sent.
+func (self *urFileGiven) add(text string) {
+	sum := sha256.Sum256([]byte(text))
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if !slices.Contains(self.sums, sum) {
+		self.sums = append(self.sums, sum)
+	}
+}
+
+// The daemon said text is the draft now.
+func (self *urFileGiven) took(text string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.sums = [][sha256.Size]byte{sha256.Sum256([]byte(text))}
+}
+
+// Whether text may be what this editor gave last.
+func (self *urFileGiven) holds(text string) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Contains(self.sums, sha256.Sum256([]byte(text)))
+}
+
+// Seals text as the person's draft in session.
+func (self *urFileEditor) draft(ctx context.Context, session, text string) error {
+	self.given.add(text)
+	_, err := self.call(ctx, "files.draft", &sidecar.FileEditorCall{SessionId: session, Text: text})
+	self.unkept.Store(err != nil)
+	if err == nil {
+		self.given.took(text)
+	}
+	return err
 }
 
 // Tells the person how the edit ended.
@@ -196,9 +251,13 @@ func (self *urFileEditor) selectFile(ctx context.Context, cwd, words string) (*s
 	}
 	reply, err := self.call(ctx, "files.card", &sidecar.FileEditorCall{FileOpenArgs: sidecar.FileOpenArgs{Host: self.host, Path: candidate}})
 	if !uri && self.host == "" && filepath.IsAbs(filepath.FromSlash(candidate)) && (err != nil || reply.Card == nil || len(reply.Card.Cards) == 0) {
-		// a folder is known by its own path, and the person may stand in it through a link
-		if folder, linkErr := filepath.EvalSymlinks(filepath.Dir(candidate)); linkErr == nil {
-			if resolved := filepath.ToSlash(filepath.Join(folder, filepath.Base(candidate))); resolved != candidate {
+		// a folder is known by its own path, and the person may stand in it through a link, or name the link itself
+		folder, name := filepath.Split(filepath.FromSlash(candidate))
+		if info, statErr := os.Stat(filepath.FromSlash(candidate)); statErr == nil && info.IsDir() {
+			folder, name = filepath.FromSlash(candidate), ""
+		}
+		if folder, linkErr := filepath.EvalSymlinks(folder); linkErr == nil {
+			if resolved := filepath.ToSlash(filepath.Join(folder, name)); resolved != candidate {
 				reply, err = self.call(ctx, "files.card", &sidecar.FileEditorCall{FileOpenArgs: sidecar.FileOpenArgs{Host: self.host, Path: resolved}})
 			}
 		}
@@ -353,8 +412,7 @@ func (self *urFileEditor) displaced(ctx context.Context, result *sidecar.FileEdi
 		self.opened.State, self.opened.Version = result.State, result.Version
 		return self.builtin(ctx, result.Text, "")
 	case "d":
-		_, err := self.call(ctx, "files.draft", &sidecar.FileEditorCall{SessionId: self.opened.SessionId, Text: result.Text})
-		return err
+		return self.draft(ctx, self.opened.SessionId, result.Text)
 	}
 	return nil
 }
@@ -366,8 +424,13 @@ func urFileCopyName(target string) (string, bool) {
 }
 
 // Opens the file again where the daemon no longer knows this editor, as after it restarted. The edit goes on only from
-// the version it began on. Over a later one a save would take back what changed since, so the text stays here then.
+// the version it began on. Over a later one a save would take back what changed since, so the text stays here then. So
+// it does where the file opens with a draft this editor did not give: another device or window of the person's made that
+// one, and a draft written over it would lose it.
 func (self *urFileEditor) reattach(ctx context.Context) bool {
+	if self.apart {
+		return false
+	}
 	current := self.opened
 	answer, err := self.call(ctx, "files.status", &sidecar.FileEditorCall{SessionId: current.SessionId})
 	if err == nil && answer != nil && answer.Editor != nil || err != nil && strings.Contains(err.Error(), sidecar.ErrFileEditorBusy.Error()) {
@@ -381,25 +444,25 @@ func (self *urFileEditor) reattach(ctx context.Context) bool {
 		return false
 	}
 	next := answer.Editor
-	if next.Path != current.Path || next.Version != current.Version || next.ReadOnly != "" {
+	others := next.DraftId != "" && next.Text != current.Text && !self.given.holds(next.Text)
+	if next.Path != current.Path || next.Version != current.Version || next.ReadOnly != current.ReadOnly || others {
+		self.apart = true
 		self.call(ctx, "files.leave", &sidecar.FileEditorCall{SessionId: next.SessionId})
 		return false
 	}
 	reopened := *current
 	reopened.SessionId, reopened.DraftId = next.SessionId, next.DraftId
 	self.opened = &reopened
+	// a daemon that could not read the file for a moment still has the earlier editor, which would hold agents off it
+	self.call(context.WithoutCancel(ctx), "files.leave", &sidecar.FileEditorCall{SessionId: current.SessionId})
 	return true
 }
 
 // Seals the person's text as their draft, in a new editor where the daemon lost the one it had.
 func (self *urFileEditor) keep(ctx context.Context, text string) error {
-	draft := func() error {
-		_, err := self.call(ctx, "files.draft", &sidecar.FileEditorCall{SessionId: self.opened.SessionId, Text: text})
-		return err
-	}
-	err := draft()
+	err := self.draft(ctx, self.opened.SessionId, text)
 	if err != nil && self.reattach(ctx) {
-		err = draft()
+		err = self.draft(ctx, self.opened.SessionId, text)
 	}
 	return err
 }
@@ -539,7 +602,18 @@ func (self *urFileEditor) report(result *sidecar.FileEditorResult, elapsed time.
 // A conflict is a human decision. Showing the diff never authorizes a
 // second merge, an overwrite or removal of the person's draft.
 func (self *urFileEditor) save(ctx context.Context, text, choice string) error {
-	answer, err := self.call(ctx, "files.save", &sidecar.FileEditorCall{SessionId: self.opened.SessionId, Text: text, Choice: choice})
+	send := func() (*sidecar.FileEditorAnswer, error) {
+		return self.call(ctx, "files.save", &sidecar.FileEditorCall{SessionId: self.opened.SessionId, Text: text, Choice: choice})
+	}
+	if choice == "" {
+		self.given.add(text)
+	}
+	answer, err := send()
+	if err != nil && choice == "" && self.reattach(ctx) {
+		// The daemon restarted since the last draft. A choice is for a conflict it told of, which went with it, so one of
+		// those is not sent again, and the draft it chose for stays.
+		answer, err = send()
+	}
 	if err != nil {
 		return err
 	}

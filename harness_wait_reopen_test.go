@@ -21,10 +21,12 @@ type testParkedFactsEffect struct {
 	harnessTestEffect
 }
 
+// One fact the person is shown, the settings.
 func (self *testParkedFactsEffect) yesFacts() []harnessYesFact {
 	return []harnessYesFact{{What: harnessYesSettings, Sum: "as shown"}}
 }
 
+// Takes the facts the person was asked with, and keeps none.
 func (self *testParkedFactsEffect) askedWith([]harnessYesFact) {}
 
 // One parked call whose daemon can be restarted: the approvals, the gate, the run's record and its threads outlive it.

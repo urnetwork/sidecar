@@ -55,8 +55,8 @@ func init() {
 			"  ur support settings [--network=<net>]\n" +
 			"  ur support set [--agents=<switch>] [--agent-logs=<switch>] [--network=<net>]\n" +
 			"  ur support auto [--json] [--network=<net>]\n" +
-			"  ur support auto on [--agent=<name>] [--days=<n>] [--network=<net>]\n" +
-			"  ur support auto off [--agent=<name>] [--network=<net>]\n" +
+			"  ur support auto on [--agent=<name> | --indexer] [--days=<n>] [--network=<net>]\n" +
+			"  ur support auto off [--agent=<name> | --indexer] [--network=<net>]\n" +
 			"  ur support auto preview [<code>] [--network=<net>]",
 		summary: "URnetwork's support conversation, and the support log's bundle",
 		run:     runUrSupport,
@@ -129,14 +129,14 @@ func startUrSupportLog(daemon *sidecar.Daemon, stateDirectory string, settings *
 }
 
 // Why the daemon stopped, from how Run returned: an error, the context a signal cancels, an auto-spawned daemon's idle
-// exit, or a close.
-func urSupportStopReason(ctx context.Context, err error, autoSpawned bool) sidecar.SupportLogStopReason {
+// exit (Daemon.IdledOut), or a close, as another ur's word ends an auto-spawned daemon too.
+func urSupportStopReason(ctx context.Context, err error, idledOut bool) sidecar.SupportLogStopReason {
 	switch {
 	case err != nil:
 		return sidecar.SupportLogStopReasonFailed
 	case ctx.Err() != nil:
 		return sidecar.SupportLogStopReasonSignal
-	case autoSpawned:
+	case idledOut:
 		return sidecar.SupportLogStopReasonIdle
 	}
 	return sidecar.SupportLogStopReasonClosed

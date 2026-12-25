@@ -322,6 +322,24 @@ func TestStoragePairWaitsForItsConfigToTellAndToHear(t *testing.T) {
 	b.await("the peer to hear", func() bool { return b.engine.peerRefused(a.sidecarId) })
 }
 
+// A word whose sender no longer waits for the answer is not taken: it ended the word for a new pairing, which the word
+// would be taken for. The next one that it waits for is.
+func TestStoragePairTakesNoWordThatItsSenderEnded(t *testing.T) {
+	world := newIslandPairTestWorld(t)
+	a, b := world.island("a"), world.island("b")
+	islandPairTestWaiting(t, a, b)
+	peer := &islandPairingPeer{sidecarId: a.sidecarId, clientId: a.clientId, identityPublicKey: a.key.PublicKey()}
+	request := &IslandPairingRequest{Form: IslandPairingFormUnfiled}
+	ctx, end := context.WithCancel(context.Background())
+	end()
+	if answer := b.engine.serve(ctx, peer, request); answer.Refusal != IslandPairingRefusalFailed || b.engine.peerRefused(a.sidecarId) || b.pairingOf(a).State != IslandPairingPaired {
+		t.Fatalf("a word its sender ended is answered %+v, and the pairing is %+v", answer, b.pairingOf(a))
+	}
+	if answer := b.engine.serve(context.Background(), peer, request); answer.State != IslandPairingAnswerUnpaired || !b.engine.peerRefused(a.sidecarId) {
+		t.Fatalf("a word its sender waits for is answered %+v", answer)
+	}
+}
+
 // The notice of a pairing the peer never recorded goes with its reading where this island admits the peer no more, and
 // a restart does not bring it back.
 func TestStoragePairForgetsThePeersWordOnceRead(t *testing.T) {

@@ -454,10 +454,12 @@ type storeNamingLandedAuthority struct {
 	landedAt uint64
 }
 
+// Where the statement landed, false for one that did not.
 func (self *storeNamingLandedAuthority) StatementPosition([]byte) (uint64, bool) {
 	return self.landedAt, self.landedAt != 0
 }
 
+// Remembers every statement.
 func (self *storeNamingLandedAuthority) RemembersStatementsSince(time.Time) bool {
 	return true
 }

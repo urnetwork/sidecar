@@ -92,7 +92,7 @@ type ingestPromptHost interface {
 // Remember successful, sealed read or write links only. Neither a
 // transcript mention nor arbitrary tool output creates a subscription.
 func (self *Ingest) noteFileAccessWithLock(run *ingestRun, event *HookEvent, body *protocol.ToolCallBody) {
-	if event.Kind != HookEventPostToolUse || !event.fileCaller.Known() || event.ToolServer != "" || event.Unknown || event.Drifted ||
+	if event.Kind != HookEventPostToolUse || event.Failed || !event.fileCaller.Known() || event.ToolServer != "" || event.Unknown || event.Drifted ||
 		run.state.Harness != event.Harness || !run.state.Started || body.Truncated || self.restore == nil {
 		return
 	}

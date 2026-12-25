@@ -1,5 +1,6 @@
-// The retry loop of what api left unanswered: the pending removals (identity_remove_api.go) and the pending statements
-// (identity_pending.go), each with a loop of its own. On the Sidecar's clock, so a test moves it.
+// The retry loop of what api left unanswered: the pending removals (identity_remove_api.go), the pending statements
+// (identity_pending.go) and the pending binding (identity_binding_retry.go), each with a loop of its own. On the Sidecar's
+// clock, so a test moves it.
 
 package sidecar
 

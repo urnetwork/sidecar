@@ -124,6 +124,34 @@ func TestThreadWorkspaceSavedOnceTheStoreAnswers(t *testing.T) {
 	}
 }
 
+// The files of a run that its host's stop cut off stay for the run, which goes on in them, whether its work was saved or
+// not. A run that its person closed leaves none once its work is saved.
+func TestThreadWorkspaceStaysForARunTakenUpAgain(t *testing.T) {
+	for _, each := range []struct {
+		saved bool
+		// the registry of open runs names the workspace, so the run is taken up again in it
+		recorded bool
+		stands   bool
+	}{{saved: true, recorded: true, stands: true}, {saved: false, recorded: true, stands: true}, {saved: true}} {
+		world := newHarnessThreadTestWorld(t, true)
+		native := world.agent.(*harnessAgent)
+		native.workspaceRecorded.Store(each.recorded)
+		if each.saved {
+			threadTestGit(t, world.clone, "checkout", "-q", "main")
+			threadTestGit(t, world.clone, "merge", "-q", "--ff-only", "fix-cache")
+			threadTestGit(t, world.clone, "push", "-q", "origin", "main", "fix-cache")
+		}
+		world.world.harness.Close()
+		got, err := os.ReadFile(filepath.Join(world.clone, "cache.txt"))
+		if each.stands && (err != nil || string(got) != "fixed\n") || !each.stands && !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("saved %v, recorded %v: the file after its host stopped: %q, %v", each.saved, each.recorded, got, err)
+		}
+		if world.world.harness.threads.keptCtx != nil {
+			t.Fatal("a stopped Harness tries to save the work again")
+		}
+	}
+}
+
 // Work that no attempt can save, a stash, stays where it is and is not tried again.
 func TestThreadWorkspaceWithAStashIsNotTriedAgain(t *testing.T) {
 	world := newHarnessThreadTestWorld(t, true)

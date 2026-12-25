@@ -1094,13 +1094,17 @@ func (self *deviceSealSidecarStore) write(ctx context.Context, repoId Id, writes
 // Sends the keeper's exact-head update or the calendar store's path-version update. An ask is versionless where
 // admitted, and a keeper rewrite keeps the standing record's versioning setting.
 func writeDeviceSealPaths(ctx context.Context, client *EvsClient, repoId Id, writes []*deviceSealWrite, head *evsSecretWriteHead) error {
+	admitted, err := deviceSealVersionlessAdmitted(ctx, client, writes)
+	if err != nil {
+		return err
+	}
 	pathWrites := []*EvsPathWrite{}
 	for _, write := range writes {
 		version := write.IfVersion
 		pathWrite := &EvsPathWrite{Path: write.Path, Remove: write.Remove, IfVersion: &version}
 		if !write.Remove {
 			versioning := EvsVersioningKeepSetting
-			if write.Versionless && client.Format2Admitted() {
+			if write.Versionless && admitted {
 				versioning = EvsVersioningOff
 			}
 			pathWrite.Content = bytes.NewReader(write.Content)
@@ -1109,7 +1113,6 @@ func writeDeviceSealPaths(ctx context.Context, client *EvsClient, repoId Id, wri
 		pathWrites = append(pathWrites, pathWrite)
 	}
 	repo := client.Repo(repoId)
-	var err error
 	if head == nil {
 		_, err = repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: pathWrites})
 	} else {
@@ -1120,6 +1123,20 @@ func writeDeviceSealPaths(ctx context.Context, client *EvsClient, repoId Id, wri
 		return fmt.Errorf("%w: %w", errDeviceSealConflict, err)
 	}
 	return err
+}
+
+// Whether writes' versionless files go versionless. An answer still on its way is waited for: a new secret's repo is a
+// change to the network, after which the device asks core for the gate again, and a file written versioned at that moment
+// keeps each later version of the secret for good. False where no write asks for it.
+func deviceSealVersionlessAdmitted(ctx context.Context, client *EvsClient, writes []*deviceSealWrite) (bool, error) {
+	if !slices.ContainsFunc(writes, func(write *deviceSealWrite) bool { return write.Versionless && !write.Remove }) {
+		return false, nil
+	}
+	admitted, err := client.awaitFormat2Admitted(ctx, client.settings.SealGateWaitTimeout)
+	if errors.Is(err, ErrEvsFormat2GateUnknown) {
+		return false, nil
+	}
+	return admitted, err
 }
 
 // A writer that keeps at most maxByteCount bytes and notes a longer stream.

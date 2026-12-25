@@ -758,7 +758,7 @@ func TestHarnessDrivenAnswersBesideItsReader(t *testing.T) {
 			link = newHarnessCodexLink(driven)
 		}
 		received := make(chan error, 1)
-		held := func() bool {
+		func() {
 			// as while a write waits for the harness to read its input
 			driven.inputLock.Lock()
 			defer driven.inputLock.Unlock()
@@ -768,14 +768,10 @@ func TestHarnessDrivenAnswersBesideItsReader(t *testing.T) {
 				if err != nil {
 					t.Errorf("%s: %s: %v", c.name, c.line, err)
 				}
-				return false
 			case <-time.After(testScaled(60 * time.Second)):
-				return true
+				t.Fatalf("%s: the answer to %s held up the reader", c.name, c.line)
 			}
 		}()
-		if held {
-			t.Fatalf("%s: the answer to %s held up the reader", c.name, c.line)
-		}
 		answer, err := bufio.NewReader(reader).ReadString('\n')
 		if err != nil || !strings.Contains(answer, c.id) {
 			t.Errorf("%s: %s was answered with %q, %v", c.name, c.line, answer, err)
@@ -840,6 +836,7 @@ func TestHarnessDrivenHoldsUpOneThatReadsNoAnswer(t *testing.T) {
 // A container whose program breaks its interface before Exec has answered the process.
 type harnessDrivenHastyContainer struct{}
 
+// Runs a process that ends as its context does.
 func (self *harnessDrivenHastyContainer) Exec(ctx context.Context, spec *EnclaveContainerExec) (EnclaveContainerProcess, error) {
 	life, cancel := context.WithCancel(ctx)
 	process := &harnessDrivenTestProcess{cancel: cancel, done: make(chan struct{})}

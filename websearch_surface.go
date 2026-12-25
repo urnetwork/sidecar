@@ -72,7 +72,7 @@ type WebSearchSurfaceArgs struct {
 	// The run the call is bound to, for its limit, its fetch list and its budgets; nil for none, a terminal no run binds.
 	RunId *Id
 	// The other runs of the harness process that asks, where it can't be told which of them does. The search then spends
-	// no run's budget but that of the only one still open.
+	// the run budgets that every one still open spends.
 	OtherRunIds []Id
 	// Whether that run reads tainted now (§21.6's tainted-run rule); true for a run whose taint cannot be read.
 	Tainted bool

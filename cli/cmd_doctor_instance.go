@@ -163,7 +163,7 @@ func (self *urDoctor) daemon(ctx context.Context) []urDoctorFinding {
 			return []urDoctorFinding{urDoctorFailure("Another process holds the gateway port. Check ur gateway status before restarting.")}
 		}
 	}
-	plan, err := unitPlanFor(self.env, cli.instance, self.executable, port)
+	plan, err := unitPlanFor(self.env.standing(cli.instance, self.executable), cli.instance, self.executable, port)
 	if err != nil {
 		return []urDoctorFinding{urDoctorFailure("Check the service location with ur install-daemon.")}
 	}
@@ -207,11 +207,7 @@ func (self *urDoctor) daemon(ctx context.Context) []urDoctorFinding {
 	}
 	activity := &urDoctorActivity{}
 	if statusErr == nil && self.query(ctx, urMethodDoctorHooks, activity) == nil {
-		runs := "runs"
-		if activity.Open == 1 {
-			runs = "run"
-		}
-		preview += fmt.Sprintf("%d open %s. ", activity.Open, runs)
+		preview += activity.openRuns()
 	}
 	preview += "Restart the " + cli.instance + " daemon. Open runs may be interrupted"
 	if statusErr == nil {

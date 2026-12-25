@@ -37,9 +37,12 @@
 //
 // A vault merge's streams (RecordMergeStreams; §11.12's vault row, §11.13.1's boundary row, RECORD.md section 4.1,
 // D-RECORD-16): a merge stream is read once its EvsMoved closes it, never while it is open, which neither alarms nor
-// leaves the log incomplete. The EvsMoved verifies under a repo admin's identity key in the state now, names this log,
-// the stream's ref and migration, and the head the binding states, v and C_v. The binding's verified history must
-// reach that exact boundary before any of its entries can be read at no pin (D-EVS-82):
+// leaves the log incomplete. The EvsMoved names this log, the stream's ref and migration, and the head the binding
+// states, v and C_v, and verifies under its signer's identity key, a repo admin in the state now: the ingester that
+// closed the stream, or another that vouches for the same boundary beside it, since the first may have gone
+// (record_merge_vouch.go). A stream this reader took to that head before stays taken whoever goes: its pin, kept across
+// a restart, says so. The binding's verified history must reach that exact boundary before any of its entries can be
+// read at no pin (D-EVS-82):
 //
 //	2 header  verifies under its writer's identity key in the state now, signed by its writer, and names this log or
 //	          the merge's source vault, the first entry naming another log fixing it for the stream; a writer this
@@ -1718,6 +1721,15 @@ func (self *RecordReader) readMerged(ctx context.Context, merge RecordMergeStrea
 		}
 		ingesterId := head.SidecarId
 		boundary, err := recordMergeBoundary(auth, log.logId, head)
+		if errors.Is(err, errRecordMergeUnvouched) {
+			took, tookErr := self.tookMergedWithLock(log, head)
+			if tookErr != nil {
+				return false, tookErr
+			}
+			if took {
+				_, boundary, err = recordMergeClosed(log.logId, head)
+			}
+		}
 		if err != nil {
 			if self.log.V(1).Enabled() {
 				self.log.Infof("[record]a merge stream of log %s refused: %s", log.logId, err)
@@ -1796,31 +1808,17 @@ func recordMergeHistoryReaches(versions []*RecordStreamVersion, afterVersion uin
 	return len(versions) != 0 && versionNumber == headVersion && bytes.Equal(versions[len(versions)-1].Chain, headChain)
 }
 
-// A merge stream's EvsMoved checked for logId's reader (the file header's merge row): signed under evs-moved by a
-// repo admin of the log in auth, its identity key there verifying it, naming the log, the stream's ref and migration,
-// and the exact head the binding states, v and C_v. The boundary it names, or ErrRecordEntryRefused.
-func recordMergeBoundary(auth RecordAuthView, logId Id, head *RecordMergeHead) (*EvsMovedBoundary, error) {
-	signed, boundary, err := parseEvsMoved(head.Moved)
+// Whether this reader took the merge stream through head before, in this run or, by its pin, in one before it. The caller
+// holds the log's sync lock.
+func (self *RecordReader) tookMergedWithLock(log *recordReadLog, head *RecordMergeHead) (bool, error) {
+	streamId := RecordMergeStreamId(head.SidecarId, head.MigrationId)
+	pinned, err := self.pinnedVersion(log, streamId)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrRecordEntryRefused, err)
+		return false, err
 	}
-	if boundary.RepoId != logId || boundary.MigrationId != head.MigrationId || head.RefId == (Id{}) || boundary.RefId != head.RefId || boundary.SignerId != head.SidecarId {
-		return nil, fmt.Errorf("%w: an EvsMoved of another log, ref, migration or owner", ErrRecordEntryRefused)
-	}
-	if head.Version != boundary.Version || !bytes.Equal(head.Chain, boundary.Chain[:]) {
-		return nil, fmt.Errorf("%w: an EvsMoved of another head than the stream's", ErrRecordEntryRefused)
-	}
-	if !auth.Admins(logId, boundary.SignerId) {
-		return nil, fmt.Errorf("%w: an EvsMoved by a non-admin", ErrRecordEntryRefused)
-	}
-	key := auth.IdentityKey(boundary.SignerId)
-	if len(key) == 0 {
-		return nil, fmt.Errorf("%w: no identity key for an EvsMoved's signer", ErrRecordEntryRefused)
-	}
-	if err := bridge.VerifySigned(signed, evsMovedPurpose, bridge.SignedType_SIGNED_EVS_MOVED, bridge.SignedKeyAlgSigning, key); err != nil {
-		return nil, fmt.Errorf("%w: an EvsMoved's signature: %w", ErrRecordEntryRefused, err)
-	}
-	return boundary, nil
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return head.Version != 0 && head.Version == max(log.streamVersions[streamId], pinned), nil
 }
 
 // Steps 2 and 3 for one entry of a merge stream (the file header's merge row): its verified header and the chain it

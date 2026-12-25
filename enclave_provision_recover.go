@@ -309,6 +309,20 @@ func (self *EnclaveProvisioner) recordRemoval(ctx context.Context, target Enclav
 	return self.recorder.Removed(ctx, target, approvalId)
 }
 
+// The admission of sidecarId where it is an incarnation the member of identity's device manages: their own agents'
+// enclave's or the network's indexer's, revoked or not. Nil for any other sidecar.
+func enclaveManagedAdmission(state *ConfigState, identity *SidecarIdentity, sidecarId Id) *ConfigEnclaveAdmission {
+	if identity == nil || state == nil || state.NetworkId() != identity.NetworkId {
+		return nil
+	}
+	memberId, member := configRowMember(state.SidecarRow(identity.SidecarId))
+	admission, ok := ConfigRowEnclaveAdmission(state.SidecarRow(sidecarId))
+	if !member || !ok || admission.Agents && admission.MemberId != memberId {
+		return nil
+	}
+	return admission
+}
+
 // Revokes the guests admitted to an agents' enclave after its person removed it. Where self_admit is off another
 // person's cosign admits a guest, and one that came after the removal finds its machine gone and its settings erased,
 // which every other pass goes by. So the removal's own entry names the enclave, and its settings must be erased besides.

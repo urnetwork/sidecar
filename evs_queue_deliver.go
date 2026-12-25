@@ -20,6 +20,11 @@
 //	          kept SENT before its statement's first POST; held to its base: its IfVersion or IfBaseVersion, or for a
 //	          change based on a queued one the version that one landed at, 0 where it removed the path (D-MCP-36's
 //	          IfVersion), and a conflict where that one did not land (EVS_QUEUE_BASE)
+//	clears    a change made for a store that left this device, and that this device's own island did not take, can follow a
+//	          removal that it did (evs_queue_leave.go): a file that became a directory, say. Should that store take the device
+//	          back, it still has what was removed, and takes no file below a file or over a directory. Only once it refuses
+//	          the change for that do the removals go there, each a push of its own ahead of it, held to what it was held to
+//	          as it was made
 //	deposit   sealed under the drop key then current, its request kept before its first POST and replayed until evs
 //	          settles it (evs_deposit.go's pending), so a kill never makes a second entry; no failure of a replay counts
 //	          while evs may still take the statement by its time
@@ -49,6 +54,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -83,6 +89,9 @@ var (
 	errEvsQueuePending = errors.New("evs: a queued change's attempt is not yet resolved")
 	// A round stopped at a change still being kept.
 	errEvsQueueFilling = errors.New("evs: a queued change is still being kept")
+	// The store refuses a change for the kind of what stands at its path, or above or below it, and never had the removals that
+	// made way for it.
+	errEvsQueueClears = errors.New("evs: a queued change needs the removals before it first")
 )
 
 // What the history shows of an attempt.
@@ -145,8 +154,10 @@ func (self *evsQueue) deliverRound(ctx context.Context) error {
 		if err != nil || record == nil {
 			return err
 		}
-		if err := self.deliverPicked(dispatch, record); err != nil {
-			if evsError, ok := EvsErrorOf(err); ok && evsError.storeFull() {
+		err = self.deliverPicked(dispatch, record)
+		self.noteRoom(err)
+		if err != nil {
+			if self.waitsForRoom.Load() {
 				return errors.Join(err, self.deliverRemovals(dispatch, &source))
 			}
 			return err
@@ -222,9 +233,136 @@ func (self *evsQueue) deliver(ctx context.Context, record *evsQueueRecord) error
 	return self.end(record)
 }
 
-// A file change's delivery: see the file header's resolve, file and outcomes rows.
+// A file change's delivery: see the file header's clears row.
 func (self *evsQueue) deliverFile(ctx context.Context, record *evsQueueRecord) error {
 	repo := self.client.Repo(record.RepoId)
+	if !record.Clearing {
+		if err := self.deliverWrites(ctx, repo, record); !errors.Is(err, errEvsQueueClears) {
+			return err
+		}
+		record.Clearing = true
+		if err := self.keep(record); err != nil {
+			return err
+		}
+	}
+	if err := self.deliverClears(ctx, repo, record); err != nil || record.State != EvsQueueWaiting {
+		return err
+	}
+	return self.deliverWrites(ctx, repo, record)
+}
+
+// Sends the store the removals that record needs there first, each a push of its own, since none removes a file and makes a
+// path below it. One met by a newer version ends record in a conflict, as it would have ended itself; one whose path is in
+// the way no more has nothing left to do, whether this device removed it before a stop or another did.
+func (self *evsQueue) deliverClears(ctx context.Context, repo *EvsRepo, record *evsQueueRecord) error {
+	for 0 < len(record.Clears) {
+		removal := record.Clears[0]
+		stands, err := repo.kindAt(ctx, evsQueueRefName(record.RefName), removal.Path)
+		if err != nil {
+			return self.failed(ctx, record, err)
+		}
+		if removal.inTheWay(record, stands) {
+			pathWrite := &EvsPathWrite{Path: removal.Path, Remove: true}
+			landed, err := self.holdToBase(record, removal, pathWrite)
+			if err != nil {
+				return err
+			}
+			if !landed {
+				return self.conflict(ctx, repo, record, EvsQueueCodeBase)
+			}
+			_, err = repo.writePaths(ctx, &EvsWritePathsArgs{
+				RefName: record.RefName, Writes: []*EvsPathWrite{pathWrite}, AgentId: record.AgentId, Tainted: record.Tainted,
+				LimitedUse: record.LimitedUse,
+				sent:       func(*EvsWritePlan, *evsPushAttempt) error { return self.killed("clear.sent") },
+			}, nil)
+			if errors.Is(err, errEvsQueueKilled) {
+				return err
+			}
+			if evsQueueConflictOf(err) {
+				// another device may have removed it just now
+				if stands, err = repo.kindAt(ctx, evsQueueRefName(record.RefName), removal.Path); err == nil && removal.inTheWay(record, stands) {
+					return self.conflict(ctx, repo, record, strings.TrimPrefix(protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT.String(), "EVS_REFUSAL_"))
+				}
+			}
+			if err != nil {
+				return self.failed(ctx, record, err)
+			}
+			if err := self.killed("clear.pushed"); err != nil {
+				return err
+			}
+			stands = protocol.EvsEntryKind_EVS_ENTRY_KIND_UNSPECIFIED
+		}
+		for _, write := range record.Writes {
+			if write.Path == removal.Path && stands == protocol.EvsEntryKind_EVS_ENTRY_KIND_UNSPECIFIED {
+				// as after a queued removal that landed
+				absent := uint64(0)
+				write.IfVersion, write.IfBaseVersion, write.After = &absent, nil, nil
+			}
+		}
+		record.Clears = record.Clears[1:]
+		if err := self.keep(record); err != nil {
+			return err
+		}
+	}
+	record.Clearing = false
+	return self.keep(record)
+}
+
+// Whether what stands at the path of a removal made before record keeps the store from taking record: a file above a path it
+// writes, a directory at one, or anything below one. A directory above is what record needs, and may hold what others wrote.
+func (self *evsQueueWrite) inTheWay(record *evsQueueRecord, stands protocol.EvsEntryKind) bool {
+	return stands != protocol.EvsEntryKind_EVS_ENTRY_KIND_UNSPECIFIED && slices.ContainsFunc(record.Writes, func(write *evsQueueWrite) bool {
+		switch {
+		case write.Remove || !evsQueuePathsMeet(self.Path, write.Path):
+			return false
+		case write.Path == self.Path:
+			return stands == protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY
+		case len(self.Path) < len(write.Path):
+			return stands != protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY
+		}
+		return true
+	})
+}
+
+// The kind of what stands at path on the ref refName as the store holds it now, unspecified for nothing.
+func (self *EvsRepo) kindAt(ctx context.Context, refName []byte, path string) (protocol.EvsEntryKind, error) {
+	refId, err := self.resolveRefId(ctx, refName, nil)
+	if err != nil {
+		return protocol.EvsEntryKind_EVS_ENTRY_KIND_UNSPECIFIED, err
+	}
+	result, err := self.read(ctx, refId, []string{path}, 0, true)
+	if err != nil {
+		return protocol.EvsEntryKind_EVS_ENTRY_KIND_UNSPECIFIED, err
+	}
+	defer result.objects.close()
+	if entry := result.replies[0].Entry; entry != nil {
+		return protocol.EvsEntryKind(entry.GetKind()), nil
+	}
+	return protocol.EvsEntryKind_EVS_ENTRY_KIND_UNSPECIFIED, nil
+}
+
+// Holds pathWrite to what write, one of record's, was held to as it was made: false where that is a queued change that did not
+// land.
+func (self *evsQueue) holdToBase(record *evsQueueRecord, write *evsQueueWrite, pathWrite *EvsPathWrite) (bool, error) {
+	switch {
+	case write.After != nil:
+		version, landed, err := self.landedVersion(record, *write.After, write.Path)
+		if err != nil || !landed {
+			return false, err
+		}
+		pathWrite.IfVersion = &version
+	case write.IfVersion != nil:
+		version := *write.IfVersion
+		pathWrite.IfVersion = &version
+	case write.IfBaseVersion != nil:
+		version := *write.IfBaseVersion
+		pathWrite.IfBaseVersion = &version
+	}
+	return true, nil
+}
+
+// Delivers a file change's own writes: see the file header's resolve, file and outcomes rows.
+func (self *evsQueue) deliverWrites(ctx context.Context, repo *EvsRepo, record *evsQueueRecord) error {
 	if 0 < len(record.Attempts) {
 		attempt, version, outcome, err := self.resolve(ctx, repo, record.Attempts)
 		if err != nil {
@@ -286,22 +424,12 @@ func (self *evsQueue) deliverFile(ctx context.Context, record *evsQueueRecord) e
 			blobs = append(blobs, blob)
 			pathWrite.Content = blob
 		}
-		switch {
-		case write.After != nil:
-			version, landed, err := self.landedVersion(record, *write.After, write.Path)
-			if err != nil {
-				return err
-			}
-			if !landed {
-				return self.conflict(ctx, repo, record, EvsQueueCodeBase)
-			}
-			pathWrite.IfVersion = &version
-		case write.IfVersion != nil:
-			version := *write.IfVersion
-			pathWrite.IfVersion = &version
-		case write.IfBaseVersion != nil:
-			version := *write.IfBaseVersion
-			pathWrite.IfBaseVersion = &version
+		landed, err := self.holdToBase(record, write, pathWrite)
+		if err != nil {
+			return err
+		}
+		if !landed {
+			return self.conflict(ctx, repo, record, EvsQueueCodeBase)
 		}
 		writes = append(writes, pathWrite)
 	}
@@ -326,6 +454,9 @@ func (self *evsQueue) deliverFile(ctx context.Context, record *evsQueueRecord) e
 	}
 	if evsQueueConflictOf(err) {
 		return self.conflict(ctx, repo, record, strings.TrimPrefix(protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT.String(), "EVS_REFUSAL_"))
+	}
+	if 0 < len(record.Clears) && errors.Is(err, ErrEvsPathKind) {
+		return errEvsQueueClears
 	}
 	return self.failed(ctx, record, err)
 }

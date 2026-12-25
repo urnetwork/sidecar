@@ -1237,7 +1237,8 @@ func TestGatewayErrorShapes(t *testing.T) {
 }
 
 // An answer its provider cut at the output limit reads so in each API's words, so a harness never takes half an answer for a
-// whole one.
+// whole one. A Responses stream says it inside response.completed: Codex runs a turn again, at another charge, on
+// response.incomplete.
 func TestGatewayNamesACutAnswer(t *testing.T) {
 	turn := func() *testGatewayTurn {
 		return &testGatewayTurn{text: []string{"Half of"}, usage: &InferUsage{InputTokens: 10, OutputTokens: 5, outputCut: true}}
@@ -1247,7 +1248,7 @@ func TestGatewayNamesACutAnswer(t *testing.T) {
 		world.router.script(turn())
 		answer := world.serve(gatewayResponsesFront{}, testGatewayCodexBody(stream), nil).Body.String()
 		if !strings.Contains(answer, `"status":"incomplete"`) || !strings.Contains(answer, `"incomplete_details":{"reason":"max_output_tokens"}`) ||
-			strings.Contains(answer, "response.completed") || strings.Contains(answer, "event: response.incomplete") != stream {
+			strings.Contains(answer, "response.incomplete") || strings.Contains(answer, "event: response.completed") != stream {
 			t.Errorf("Responses, streaming %t: %s", stream, answer)
 		}
 		world = newTestGatewayFrontWorld(t, nil)
