@@ -368,6 +368,8 @@ type MailClient struct {
 	receivingHints *MonitorValue[uint64]
 	// the unsubscribe requests on their way (Unsubscribing)
 	unsubscribing *MonitorValue[MailUnsubscribing]
+	// how many domains this device is sending mail to outside the network now (OutsideSending)
+	outsideSends *MonitorValue[int]
 	// held across one registration of the mailcfg reader's Lookups on its gate, so a reader the client no longer
 	// keeps never registers after the one that replaced it (registerConfigLookups); never taken with stateLock held
 	configLookupLock sync.Mutex
@@ -475,6 +477,29 @@ func (self *MailClient) Unsubscribing() (MailUnsubscribing, chan struct{}) {
 	return self.unsubscribing.Get()
 }
 
+// Whether this device is sending a mail outside the network now, from its proof's turn to the mail server's answer or
+// the end of the try, and a channel that closes at the next change. The end of the process would start that send over.
+// Mail that waits, for its next try or for a computer, is not being sent.
+func (self *MailClient) OutsideSending() (bool, chan struct{}) {
+	count, changed := self.outsideSends.Get()
+	return 0 < count, changed
+}
+
+// hold, counted as one of outsideSends until its release.
+func (self *MailClient) holdOutsideSend(hold func() (release func())) func() (release func()) {
+	return func() func() {
+		release := hold()
+		self.outsideSends.Update(func(count int) int { return count + 1 })
+		var once sync.Once
+		return func() {
+			once.Do(func() {
+				self.outsideSends.Update(func(count int) int { return count - 1 })
+				release()
+			})
+		}
+	}
+}
+
 // A client over args, bound to nothing yet.
 func NewMailClient(args *MailClientArgs) (*MailClient, error) {
 	if args == nil || args.Store == nil {
@@ -501,6 +526,7 @@ func NewMailClient(args *MailClientArgs) (*MailClient, error) {
 		log:           log,
 		imapHints:     NewMonitorValue(uint64(0)),
 		unsubscribing: NewMonitorValue(MailUnsubscribing{}),
+		outsideSends:  NewMonitorValue(0),
 		views:         map[Id]*MailView{},
 		keptReads:     newMailKeptReads(settings.AgentRead, args.Clock),
 		sentTurn:      make(chan struct{}, 1),
