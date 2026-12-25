@@ -955,6 +955,8 @@ func (self *BridgeComponent) handEntries(reads []*BridgeConfigEntry) {
 			testHookBarrier("bridge_component.revoke.before", self.args.NetworkId.String())
 			if err := sink.Revoke(denial.Type, denial.Id, read.N); err != nil {
 				self.log.Warningf("[bridge]%s the device role refused the denial at %d: %v", self.args.NetworkId, read.N, err)
+				// one it cannot hold beside its state, as one past its bound, holds by the next state alone
+				self.wantCompileAt(at)
 			}
 			if denial.Type == bridge.SignedType_SIGNED_GRANT_REVOKE {
 				// a served share whose grant this revokes stands no more, before any compile drops it
@@ -965,6 +967,10 @@ func (self *BridgeComponent) handEntries(reads []*BridgeConfigEntry) {
 			self.wantCompileAt(at)
 		}
 		self.revokedThrough = read.N
+	}
+	if decision.State == BridgeSinkEnforcing && sink.Decision().State == BridgeSinkPending {
+		// it verified a denial past what it holds between states, and so waits for a state at or past that one
+		self.wantCompileAt(at)
 	}
 }
 

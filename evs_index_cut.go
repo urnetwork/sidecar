@@ -25,6 +25,10 @@
 //	         after the other (evs_index_parts.go)
 //	full     a set that cannot hold this erasure once every complete one is dropped makes the CUT wait while pending
 //	         erasures finish: ErrIndexErasureSetFull, and the caller tries again; its first ERASE does not wait
+//	unlist   an erasure that no ERASE of its own will say complete, since a purge, a drop or a later erasure took its
+//	         content and keys, would keep its place in the set for good. Once no index file holds its documents its
+//	         eraser takes it off itself (Unlist): a CUT that lists nothing new and raises listed_since past it, as the
+//	         next one does past a complete erasure
 //	after    the CUT's own device masks what it lists at once through applyCut (CORE-M10-04's SearchCache.ApplyCut);
 //	         every other reader masks each listed document at or below its version from the CUT on, as its next round
 //	         syncs the set (search_retained.go's erased run)
@@ -157,6 +161,8 @@ type IndexCutArgs struct {
 	// The erasure's parts its caller rewrote to their end, which the CUT drops. It takes along the documents of any other
 	// part of it the set lists.
 	Ended []Id
+	// Unlist's alone: the CUT lists nothing and takes these entries off the set, each only where it stands as here.
+	unlist []*protocol.IndexErasure
 }
 
 // What a CUT did.
@@ -287,6 +293,11 @@ func (self *IndexEraser) Cut(ctx context.Context, args *IndexCutArgs) (*IndexCut
 			return nil, fmt.Errorf("%w: a document with no doc_key or version", errIndexCutArgs)
 		}
 	}
+	return self.cut(ctx, args)
+}
+
+// Builds args' CUT until one commits, or there is nothing to push.
+func (self *IndexEraser) cut(ctx context.Context, args *IndexCutArgs) (*IndexCutResult, error) {
 	result := &IndexCutResult{}
 	for result.Attempts < self.settings.CutAttemptCount {
 		result.Attempts += 1
@@ -333,8 +344,19 @@ func (self *IndexEraser) attempt(ctx context.Context, args *IndexCutArgs, result
 	if whole == (Id{}) {
 		whole = args.ErasureId
 	}
-	taken := indexCutTakeParts(view.erasureSet, added, whole, args.Ended)
-	if len(taken) == 0 && indexCutListed(view.erasureSet, added) {
+	taken := []Id{}
+	if args.unlist != nil {
+		added = nil
+		for _, listed := range args.unlist {
+			erasureId := Id(listed.GetErasureId())
+			if proto.Equal(indexErasureOf(view.erasureSet, erasureId), listed) {
+				taken = append(taken, erasureId)
+			}
+		}
+	} else {
+		taken = indexCutTakeParts(view.erasureSet, added, whole, args.Ended)
+	}
+	if len(taken) == 0 && (added == nil || indexCutListed(view.erasureSet, added)) {
 		result.Pushed, result.Version, result.Epoch, result.Set = false, 0, epoch, view.erasureSet
 		return true, nil
 	}
@@ -387,8 +409,10 @@ func (self *IndexEraser) attempt(ctx context.Context, args *IndexCutArgs, result
 	}
 	result.Pushed, result.Version, result.Epoch, result.Set, result.DroppedCount = true, committed.version, epoch, next, droppedCount
 	testHookBarrier("evs.index.cut.pushed", self.barrierKey())
-	// its documents masked and unpublishable from here (§5.4's erasure event)
-	self.raise(&SidecarErasure{ErasureId: args.ErasureId, State: SidecarErasureFenced})
+	if added != nil {
+		// its documents masked and unpublishable from here (§5.4's erasure event)
+		self.raise(&SidecarErasure{ErasureId: args.ErasureId, State: SidecarErasureFenced})
+	}
 	if self.args.applyCut != nil {
 		if err := self.args.applyCut(ctx, self.args.repoId, self.args.refId, next); err != nil {
 			// the CUT stands; the next sync round's set masks what it lists
@@ -423,17 +447,17 @@ func indexCutListed(current *protocol.IndexErasureSet, added *protocol.IndexEras
 	return false
 }
 
-// The set a CUT writes over current: added joined to its entry, or appended; every complete erasure but added's own
-// dropped by raising listed_since past its epoch; encoded within SlotMaxByteCount, else ErrIndexErasureSetFull. Answers
-// the set, its file and how many erasures it dropped. A pure function of its inputs.
+// The set a CUT writes over current: added joined to its entry, or appended, nil adding nothing; every complete erasure but
+// added's own dropped by raising listed_since past its epoch; encoded within SlotMaxByteCount, else ErrIndexErasureSetFull.
+// Answers the set, its file and how many erasures it dropped. A pure function of its inputs.
 func indexCutSet(current *protocol.IndexErasureSet, added *protocol.IndexErasure, complete map[Id]bool, settings *IndexFormatSettings) (*protocol.IndexErasureSet, []byte, int, error) {
 	next := &protocol.IndexErasureSet{}
 	if current != nil {
 		next = proto.CloneOf(current)
 	}
-	joined := false
+	joined := added == nil
 	for _, erasure := range next.Erasures {
-		if !bytes.Equal(erasure.ErasureId, added.ErasureId) {
+		if !bytes.Equal(erasure.ErasureId, added.GetErasureId()) {
 			continue
 		}
 		// listed again: the documents join, the entry's epoch and cut_ms stay
@@ -462,7 +486,7 @@ func indexCutSet(current *protocol.IndexErasureSet, added *protocol.IndexErasure
 		if err != nil {
 			return nil, nil, 0, indexMalformed("an erasure without its id")
 		}
-		if complete[erasureId] && !bytes.Equal(erasure.ErasureId, added.ErasureId) && listedSince <= erasure.Epoch {
+		if complete[erasureId] && !bytes.Equal(erasure.ErasureId, added.GetErasureId()) && listedSince <= erasure.Epoch {
 			listedSince = erasure.Epoch + 1
 		}
 	}
@@ -470,7 +494,7 @@ func indexCutSet(current *protocol.IndexErasureSet, added *protocol.IndexErasure
 	next.ListedSince = listedSince
 	next.Erasures = slices.DeleteFunc(next.Erasures, func(erasure *protocol.IndexErasure) bool {
 		erasureId, _ := IdFromBytes(erasure.ErasureId)
-		drop := complete[erasureId] && !bytes.Equal(erasure.ErasureId, added.ErasureId) && erasure.Epoch < listedSince
+		drop := complete[erasureId] && !bytes.Equal(erasure.ErasureId, added.GetErasureId()) && erasure.Epoch < listedSince
 		if drop {
 			droppedCount += 1
 		}

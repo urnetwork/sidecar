@@ -8,6 +8,7 @@ package sidecar
 // past several leads raises the newest alone; a device that is no Owner's raises none. Synthetic values only.
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -113,6 +114,51 @@ func TestStorageGraceStatusWarnsOncePerLead(t *testing.T) {
 			t.Fatalf("%s: a restart raised %d warnings", c.kind, got)
 		}
 		restartedStatus.Close()
+	}
+}
+
+// A grace.notices that does not read, cut short, too long or of another version, holds back no warning: the one due is
+// raised, and the file written then keeps a restart from raising it again.
+func TestStorageGraceStatusWarnsPastNoticesItCannotRead(t *testing.T) {
+	start := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	end := start.Add(90 * testGraceDay)
+	for _, content := range []string{
+		"",
+		`{"version":1,"keys":["a`,
+		`{"version":2,"keys":[]}`,
+		`{"version":1,"keys":["` + strings.Repeat("a", storageGraceNoticesMaxByteCount) + `"]}`,
+	} {
+		clock := &testStorageClock{now: end.Add(-6 * testGraceDay)}
+		instance, _, _ := enrolledInstance(t)
+		sidecarId := NewId()
+		sidecar := newTestGraceSidecar(t, instance, sidecarId, clock, "lapse", end)
+		store, _, err := sidecar.storageStateStore()
+		if err != nil {
+			t.Fatal(err)
+		}
+		writer, err := store.Create(storageGraceNoticesFileName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := writer.Write([]byte(content)); err != nil {
+			t.Fatal(err)
+		}
+		if err := writer.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		writer.Close()
+		for run, want := range []int{1, 0} {
+			if 0 < run {
+				sidecar = newTestGraceSidecar(t, instance, sidecarId, clock, "lapse", end)
+			}
+			events := recordStorageEvents(sidecar)
+			status := NewStorageGraceStatus(sidecar, func() bool { return true })
+			status.Check()
+			if got := len(graceEvents(events)); got != want {
+				t.Errorf("notices of %d bytes, start %d: %d warnings, want %d", len(content), run, got, want)
+			}
+			status.Close()
+		}
 	}
 }
 

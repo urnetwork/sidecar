@@ -97,6 +97,14 @@ func TestEnclaveRemoveFourEffects(t *testing.T) {
 			return nil
 		},
 	}
+	lifecycle.recordRemoval = func(ctx context.Context, target EnclaveLifecycleTarget, approvalId Id) error {
+		read, err := store.Read(ctx, target.EnclaveId)
+		if err != nil || read.File == nil || target != want || !status.CardsRetired || approvalId != testConfigId("removal decision") {
+			t.Fatal("recorded before the cards were retired, after the settings were erased or under another decision")
+		}
+		calls = append(calls, "record")
+		return nil
+	}
 	unregister, err := lifecycle.RegisterRemoval()
 	if err != nil {
 		t.Fatal(err)
@@ -133,7 +141,7 @@ func TestEnclaveRemoveFourEffects(t *testing.T) {
 		t.Fatal("the settings are still there", read, err)
 	}
 	if result, err := lookup(ctx, plan.Bytes, key[:]); err != nil || result.State != ApprovalOutcomeDone ||
-		!bytes.Equal(result.EffectRef, file.EnclaveId.Bytes()) || !slices.Equal(calls, []string{"revoke", "destroy", "retire", "retire"}) {
+		!bytes.Equal(result.EffectRef, file.EnclaveId.Bytes()) || !slices.Equal(calls, []string{"revoke", "destroy", "retire", "retire", "record"}) {
 		t.Fatal("retry", result, calls, err)
 	}
 	status.Known = false

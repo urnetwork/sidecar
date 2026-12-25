@@ -10,8 +10,11 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -208,6 +211,54 @@ func TestBridgeDiscoveryShareAgainKeepsItsRoute(t *testing.T) {
 		t.Fatalf("shared again under %x after %x, %d filings", second, first, offline.filer.exposeCount())
 	}
 	offline.awaitOwed(0)
+}
+
+// A store whose files do not save while failing is set.
+type discoveryTestFailingStore struct {
+	SidecarStore
+	failing atomic.Bool
+}
+
+var errDiscoveryTestStoreFull = errors.New("no space left on the disk")
+
+func (self *discoveryTestFailingStore) Create(name string) (SidecarStoreWriter, error) {
+	if self.failing.Load() {
+		return nil, errDiscoveryTestStoreFull
+	}
+	return self.SidecarStore.Create(name)
+}
+
+// A share whose settings do not save is no share, and the route it had filed is withdrawn at once: nothing on this host
+// would name it any more, and the device would stay reachable. Where that fails too the person is told which route stands.
+func TestBridgeDiscoveryShareThatDoesNotSaveLeavesNoRoute(t *testing.T) {
+	store := &discoveryTestFailingStore{SidecarStore: newDiscoveryTestStore()}
+	host := newDiscoveryTestShareHostOver(t, nil, store)
+	store.failing.Store(true)
+	route := func(count byte) []byte { return append([]byte{count}, make([]byte, 31)...) }
+
+	// a caller that left by then leaves no route either
+	ctx, cancel := context.WithCancel(context.Background())
+	host.filer.exposed = cancel
+	if _, err := host.component.Share(ctx, host.confirmed, "phone"); !errors.Is(err, errDiscoveryTestStoreFull) {
+		t.Fatalf("the share: %v", err)
+	}
+	host.awaitWithdrawn(route(1))
+	if state := host.component.stateWithLockForTest(); state.share("phone") != nil || len(state.Withdrawals) != 0 {
+		t.Fatalf("after it: %+v", state)
+	}
+
+	offline := errors.New("no route to the server")
+	host.filer.refuse(offline)
+	_, err := host.component.Share(context.Background(), host.confirmed, "phone")
+	if !errors.Is(err, errDiscoveryTestStoreFull) || !errors.Is(err, offline) || !strings.Contains(err.Error(), "ur bridge close "+hex.EncodeToString(route(2))) {
+		t.Fatalf("the share whose route stays: %v", err)
+	}
+
+	host.filer.refuse(nil)
+	store.failing.Store(false)
+	if ruleId := host.sharePhone(); !bytes.Equal(ruleId, route(3)) || len(host.filer.closed) != 0 {
+		t.Fatalf("the share once the settings save: %x, %d routes withdrawn", ruleId, len(host.filer.closed))
+	}
 }
 
 // A device shared again at another address, before the host judged its move, takes a route there, and the route at the
