@@ -169,7 +169,8 @@ type BridgeFilerSettings struct {
 	// Non-positive waits not at all. An admin's move waits for nothing.
 	AddressMoveInterval time.Duration
 	// How long after a move that failed, by a closed keychain or an api out of reach, this host tries again: 1 min.
-	// Non-positive waits for the log's next entry.
+	// Non-positive waits for the log's next entry. After a move that was filed and did not take, as where another claim
+	// came first, no other is filed sooner, whatever the log does, since that filing moved the log itself.
 	AddressMoveRetryInterval time.Duration
 	// How many addresses a first map proposes, drawing again after a claim another won in log order: 3, since two
 	// hosts racing for one free address of thousands is rare. Non-positive proposes one.
@@ -339,6 +340,10 @@ type BridgeFiler struct {
 	forwardLock sync.Mutex
 	// held across reading a standing filing's marker and writing it, so two filings of one effect take one id
 	standingLock sync.Mutex
+
+	moveLock sync.Mutex
+	// when this host last filed a move that did not take it where its role has it, zero for never (keepAddress)
+	moveMissedAt time.Time
 }
 
 // A filer over args, whose Sidecar and Config are required.
