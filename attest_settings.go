@@ -87,8 +87,9 @@ type AttestSettings struct {
 	FetchMinInterval time.Duration
 	// How often the fetcher's own schedule runs once remote work has been asked for: 6 hours, a reading, four a
 	// ticket's day, so a released ticket or a revocation's reaches a running device within hours, well inside the 72
-	// hours §5.4 bounds. Non-positive runs no schedule, leaving fetches to the gate's refreshes.
-	FetchInterval time.Duration
+	// hours §5.4 bounds. Zero runs no schedule, leaving fetches to the gate's refreshes. NewSidecar refuses a negative
+	// interval, which reads as zero wherever no Sidecar's settings hold it.
+	FetchInterval time.Duration `settings:"zero"`
 	// The most policy versions one fetch takes, one after another: 16, a reading, about four months of weekly
 	// versions, so a device back from a long absence catches up in one pass and a hostile source cannot hold it in
 	// one forever. Non-positive fetches no policy.
