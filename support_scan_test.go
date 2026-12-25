@@ -89,7 +89,8 @@ func TestSupportScanReadsThePersonsList(t *testing.T) {
 }
 
 // A message that waits is scanned again as it leaves: one with what its person hid meanwhile is not sent, but by their own
-// Resend, one no list can be asked about waits on, and one its person confirmed goes.
+// Resend, one no list can be asked about waits on, whatever its person confirmed, and one they sent knowing of the value
+// goes once the list reads.
 func TestSupportScanReadsAMessageThatWaited(t *testing.T) {
 	world := newTestSupportWorld(t)
 	hidden := "blue-harbor-4417"
@@ -99,9 +100,13 @@ func TestSupportScanReadsAMessageThatWaited(t *testing.T) {
 	confirmed := &SupportSendArgs{Surface: SupportSurfacePerson, Text: "I mean " + hidden, SecretConfirmed: true}
 	refs := []string{}
 	for _, args := range []*SupportSendArgs{world.harnessArgs("the sync stops at "+hidden, testSupportCleanRun("call-1")), inFile, confirmed} {
+		if args == confirmed {
+			// what the person hides by now is what they are told of, and send all the same
+			world.hide(hidden)
+		}
 		sent, err := world.send(args)
 		if err != nil || sent.Outcome != SupportOutcomeQueued {
-			t.Fatalf("a message before its value was hidden: %+v, %v", sent, err)
+			t.Fatalf("a message before its value was hidden, or confirmed with it: %+v, %v", sent, err)
 		}
 		refs = append(refs, sent.ClientRef)
 	}
@@ -116,19 +121,16 @@ func TestSupportScanReadsAMessageThatWaited(t *testing.T) {
 
 	world.host.scanShared = func([]byte) ([]RedactMatch, error) { return nil, ErrRedactionListUnavailable }
 	world.pass()
-	if texts := posted(); !slices.Equal(texts, []string{"I mean " + hidden}) {
+	if texts := posted(); len(texts) != 0 {
 		t.Fatalf("with no list to ask %q left", texts)
 	}
-	if message := testSupportOutboxMessage(world.outbox(), refs[0]); message == nil || message.State != "sending" || message.Hold != SupportHoldUnscanned {
-		t.Fatalf("with no list to ask the message is %+v", message)
+	for _, ref := range refs {
+		if message := testSupportOutboxMessage(world.outbox(), ref); message == nil || message.State != "sending" || message.Hold != SupportHoldUnscanned {
+			t.Fatalf("with no list to ask the message is %+v", message)
+		}
 	}
 
-	world.host.scanShared = func(text []byte) ([]RedactMatch, error) {
-		if start := bytes.Index(text, []byte(hidden)); 0 <= start {
-			return []RedactMatch{{Rule: "listed", Start: start, End: start + len(hidden)}}, nil
-		}
-		return nil, nil
-	}
+	world.hide(hidden)
 	world.clock.advance(world.client.settings.RetryMaxInterval)
 	world.pass()
 	for _, ref := range refs[:2] {
@@ -136,7 +138,7 @@ func TestSupportScanReadsAMessageThatWaited(t *testing.T) {
 			t.Errorf("with its value hidden the message is %+v", message)
 		}
 	}
-	if texts := posted(); len(texts) != 1 {
+	if texts := posted(); !slices.Equal(texts, []string{"I mean " + hidden}) {
 		t.Fatalf("with the value hidden %q left", texts)
 	}
 
