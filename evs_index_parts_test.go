@@ -13,8 +13,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -23,6 +26,8 @@ import (
 func testPartsWorld(t testing.TB, label string, count int) (*testEraseWorld, []*IndexCutDocument) {
 	t.Helper()
 	world := testNewEraseWorld()
+	// a second and a third device, whose erasure sets count as the first's do
+	world.admins = append(world.admins, evsTestId("laptop"), evsTestId("desktop"))
 	documents := []*IndexCutDocument{}
 	for index := range count {
 		writer := evsTestId(fmt.Sprintf("writer %d", index%2))
@@ -344,33 +349,58 @@ func TestIndexCutPartsWaitOnAFullSet(t *testing.T) {
 	}
 }
 
-// ur evs erasures lists an erasure in parts once, under its own id, not done while its own last CUT is out.
+// The stand-in evs, which takes an ERASE as a push of the erasure ref.
+type testPartsEraseServer struct {
+	server  *evsTestPushServer
+	handler http.Handler
+}
+
+func (self *testPartsEraseServer) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+	if request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/slots/delete") {
+		self.server.servePush(writer, request)
+		return
+	}
+	self.handler.ServeHTTP(writer, request)
+}
+
+// ur evs erasures lists an erasure in parts once, under its own id: not done while its own last CUT is out, though each
+// part's last ERASE says that part complete, and not stalled while its parts end one after the other. That an eraser
+// sends these ERASEs is TestIndexCutPartsListsEveryDocument's and, on evs's engine,
+// TestEvsFileEraseOfMoreDocumentsThanOneCutEndsEndToEnd's.
 func TestEvsErasuresListAnErasureInPartsOnce(t *testing.T) {
 	ctx := context.Background()
-	writer, _, _, key := testDropLimitShardWorld(t)
+	writer, _, capture := newEvsTestDropPusher(t)
 	writer.world.autoRefs = true
+	client := writer.test.client
+	client.args.Transport = &evsTestTransport{handler: &testPartsEraseServer{server: writer.server, handler: capture}}
+	client.http.transport = wrapSidecarApiTransport(client.args.Transport)
 	erasureId := evsTestId("erasure")
-	if _, err := writer.repo.Erase(ctx, &EvsEraseArgs{
-		ErasureId: erasureId, Keys: []*EvsErasedKey{{SlotId: evsTestId("entry slot")}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	events := []*SidecarErasure{}
-	result, err := testIndexLimitEraser(t, writer, nil, &events).CutParts(ctx, &IndexCutPartsArgs{
-		ErasureId: erasureId, DocumentCount: 1,
-		Documents: []*IndexCutDocument{{Key: key, Version: 1}, {Key: [indexIdByteCount]byte{0xff, 1}, Version: 1}, {Key: [indexIdByteCount]byte{0xff, 2}, Version: 1}},
-	})
-	if err != nil || !result.Through {
-		t.Fatalf("%+v, %v", result, err)
-	}
-	if erases, err := writer.repo.ReadErasures(ctx, 0); err != nil || len(erases) != 2 {
-		t.Fatalf("%d ERASEs, the entry's and the first part's: %v", len(erases), err)
-	}
-	listed, err := writer.repo.Erasures(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(listed) != 1 || listed[0].ErasureId != erasureId || listed[0].State != SidecarErasureRewriting {
-		t.Fatalf("the erasures listed: %+v", listed)
+	for index, erase := range []struct {
+		id       Id
+		complete bool
+		state    string
+	}{
+		{id: erasureId, state: SidecarErasureRewriting},
+		{id: indexErasurePartId(erasureId, 0x40), complete: true, state: SidecarErasureRewriting},
+		{id: indexErasurePartId(erasureId, 0x9000_0000), complete: true, state: SidecarErasureRewriting},
+		{id: erasureId, complete: true, state: SidecarErasureDone},
+	} {
+		if _, err := writer.repo.Erase(ctx, &EvsEraseArgs{
+			ErasureId: erase.id, Keys: []*EvsErasedKey{{SlotId: evsTestId(fmt.Sprintf("slot %d", index))}}, Complete: erase.complete,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		// two of these waits are past ErasureStallAfter, one is not
+		writer.test.clock.advance(20 * time.Hour)
+		if erases, err := writer.repo.ReadErasures(ctx, 0); err != nil || len(erases) != index+1 {
+			t.Fatalf("%d of %d ERASEs read: %v", len(erases), index+1, err)
+		}
+		listed, err := writer.repo.Erasures(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(listed) != 1 || listed[0].ErasureId != erasureId || listed[0].State != erase.state {
+			t.Fatalf("after %d ERASEs %d erasures are listed, the first %+v", index+1, len(listed), listed[:min(1, len(listed))])
+		}
 	}
 }
