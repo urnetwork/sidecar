@@ -272,6 +272,8 @@ type SidecarStorageState struct { // where a network's content lives, as this de
 	MovingRepo      string // a repo whose branches come over from a store that left this device, which its file
 	                       // changes wait for (§11.13.1's left row); "": none
 	MovingWait      string // moving, or why the last try did not bring them: slow, disk_full, again
+	NotOpen         string // why the store this device holds did not open: disk_full, again; each is tried again
+	                       // every Storage.Device.OpenRetryInterval; "": it is open, or another device holds it
 	HolderReachable bool   // the holder answered within Storage.HolderRetryInterval
 	HolderUnasked   bool   // no dial of the holder ended since this device started: offline is not known yet
 	MigrationBytes  int64  // local content outside the current store, which the migration bar shows; 0: no bar
