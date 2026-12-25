@@ -1103,6 +1103,12 @@ func (self *EvsRepo) openListingRuled(ctx context.Context, result *evsReadResult
 // A read that took more rounds than ReadEpochRoundCount: evs moving the epoch state or the walk's needs each round.
 var errEvsReadRounds = errors.New("evs: a read past its rounds")
 
+// Whether err ended a read that the ref's other writers overtook each time it was made again. evs answered and nothing
+// it answered was refused, so a caller that can't go on without the read makes it once more.
+func evsReadOvertaken(err error) bool {
+	return errors.Is(err, ErrEvsReadStale) || errors.Is(err, errEvsReadRounds)
+}
+
 // Reads paths of a ref by DESIGN-DETAILS 9.2.4's loop (see the file header's read row): each path's request named by
 // the rules, a path with no floor looked up first where they need it, the head verified, the round started again on a
 // head of another epoch state once it is pinned, each path verified in its statements' own epochs and asked once more

@@ -622,6 +622,54 @@ func TestServiceEgressPinsExitByClientId(t *testing.T) {
 	}
 }
 
+// The write of a session's first exit is a request on the way to the call's own: the call's trace hears of its own
+// connection alone, so a call that got none reads as never sent.
+func TestServiceEgressCallsTraceHearsItsOwnConnectionAlone(t *testing.T) {
+	world := newTestServiceWorld(t)
+	for _, reached := range []bool{false, true} {
+		record := &testServiceRecord{events: world.events}
+		dialer := newTestServiceDialer("device", world.server, world.events, &testServiceExit{clientId: sidecar.NewId(), country: "de"})
+		if !reached {
+			dialer.hostAddrs[testServiceApiHost] = []netip.Addr{netip.MustParseAddr("127.0.0.1")}
+		}
+		session, err := world.egress(t, dialer, nil, "de", nil).Session(&sidecar.ServiceEgressSessionArgs{
+			Policy: testServiceAutoPolicy(),
+			Route:  &sidecar.ServiceRoute{},
+			Hosts:  testServiceApiHosts(),
+			KeepExit: func(ctx context.Context, previous *sidecar.ServiceExit, next *sidecar.ServiceExit) (*sidecar.ServiceExit, error) {
+				if err := sidecar.DialsOwnRequestForTest(ctx); err != nil {
+					return nil, err
+				}
+				return record.keep(ctx, previous, next)
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer session.Close()
+		ctx, connections := sidecar.CountConnectionsForTest(t.Context())
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+testServiceApiHost+"/v1/items", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := int64(0)
+		response, err := session.Do(request)
+		if err == nil {
+			response.Body.Close()
+			want = 1
+		}
+		if (err == nil) != reached {
+			t.Fatalf("reached %t: %v", reached, err)
+		}
+		if _, writes := record.kept(); writes != 1 {
+			t.Fatalf("reached %t: the exit was written %d times", reached, writes)
+		}
+		if count := connections.Load(); count != want {
+			t.Fatalf("reached %t: the call's trace heard %d connections, want %d", reached, count, want)
+		}
+	}
+}
+
 // An exit that does not answer within 20 s of the fake clock is replaced by the next, its reason written into the record
 // before anything goes through the new exit; one that has left the network is replaced at once, as gone.
 func TestServiceEgressFailoverWritesReasonFirst(t *testing.T) {

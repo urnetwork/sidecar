@@ -330,6 +330,10 @@ func (self *ComputeEngine) startEnclaveLoops() {
 	rooms := broker.rooms
 	self.startEnclaveLoop(rooms, rooms.settings.BalanceStopInterval, rooms.ReconcileBalanceStops)
 	self.startEnclaveLoop(rooms, rooms.settings.ReviewInterval, rooms.ReviewRooms)
+	self.startEnclaveLoop(rooms, rooms.settings.RoomListInterval, func(ctx context.Context) error {
+		_, err := rooms.ReconcileRoomList(ctx)
+		return err
+	})
 	self.startEnclaveLoop(rooms, rooms.settings.SweepInterval, func(ctx context.Context) error {
 		_, err := rooms.SweepRemoved(ctx)
 		return err

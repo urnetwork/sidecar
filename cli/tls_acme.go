@@ -651,6 +651,8 @@ func runUrTlsAccountCreate(ctx context.Context, cli *urCli, network string, doma
 	}
 	if 0 < len(status.Accounts) {
 		printUrTlsAccount(cli, status.Accounts[0])
+		// a run whose answer was lost printed no records, and the domain's first host waits for them
+		printUrTlsCaa(cli, status.Accounts[0])
 		return sidecar.ErrTlsCustomAccountExists
 	}
 	if status.TermsOfService != "" {
@@ -741,22 +743,44 @@ func (self *urTlsCustomBoundedBuffer) Write(data []byte) (int, error) {
 // A key file past its bound.
 var errUrTlsKeyFileSize = errors.New("a key file past its bound")
 
-// See sidecar.TlsCustomRepoFiles: any failure to read, an absent file and one past its bound alike, is a key file this
-// desktop cannot read.
+// See sidecar.TlsCustomRepoFiles: any failure to read, a file past its bound alike, is a key file this desktop cannot
+// read, and only a read that found none at the path is an absent one.
 func (self *urTlsCustomRepoFiles) ReadKeyFile(ctx context.Context, repoId sidecar.Id, domain string) ([]byte, error) {
 	buffer := &urTlsCustomBoundedBuffer{limit: self.settings.KeyFileMaxByteCount}
 	if _, err := self.client.Repo(repoId).ReadHead(ctx, &sidecar.EvsReadArgs{Path: sidecar.TlsCustomKeyFilePath(domain), Fresh: true}, buffer); err != nil {
-		// nothing of the read's error, which may name the path, goes on (I-13)
-		return nil, sidecar.ErrTlsCustomKeyUnavailable
+		return nil, urTlsKeyFileUnread(err)
 	}
 	return buffer.Bytes(), nil
 }
 
+// What a read of a key file that failed with err answers. Nothing of err, which may name the path, goes on (I-13).
+func urTlsKeyFileUnread(err error) error {
+	if errors.Is(err, sidecar.ErrEvsPathAbsent) || errors.Is(err, sidecar.ErrEvsErased) {
+		return sidecar.ErrTlsCustomKeyFileAbsent
+	}
+	return sidecar.ErrTlsCustomKeyUnavailable
+}
+
+// See sidecar.TlsCustomRepoFiles.
 func (self *urTlsCustomRepoFiles) WriteKeyFile(ctx context.Context, repoId sidecar.Id, domain string, data []byte) error {
-	_, err := self.client.Repo(repoId).Write(ctx, &sidecar.EvsWriteArgs{
+	return urTlsKeyFileWritten(self.client.Repo(repoId).Write(ctx, &sidecar.EvsWriteArgs{
 		Path:    sidecar.TlsCustomKeyFilePath(domain),
 		Content: bytes.NewReader(data),
 		Size:    int64(len(data)),
-	})
-	return err
+	}))
 }
+
+// What a write of a key file came to. One that waits in this device's queue while its store's holder is away has not
+// committed: the CA would be asked to require a key that no other holder can read yet (17.2.13).
+func urTlsKeyFileWritten(result *sidecar.EvsWriteResult, err error) error {
+	if err != nil {
+		return err
+	}
+	if result == nil || result.Queued != nil {
+		return errUrTlsKeyFileQueued
+	}
+	return nil
+}
+
+// A key file that waits for its store.
+var errUrTlsKeyFileQueued = errors.New("the key file waits on this computer for the store that holds your secret repo: try again once that store is back")

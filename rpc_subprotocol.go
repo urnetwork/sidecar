@@ -760,6 +760,9 @@ func (self *Subprotocol) receive(source connect.TransferPath, envelope *protocol
 	switch self.enqueue(sourceId, peer.TransferKey, clientPublicKey, hasClientPublicKey, session, envelope) {
 	case subprotocolQueueFull:
 		self.stats.queueFullCount.Add(1)
+		if sourceId == connect.ControlId {
+			self.notePushDropped()
+		}
 		refuse(protocol.ErrorCode_ERR_RESOURCE_EXHAUSTED)
 	case subprotocolEnqueueClosed:
 		self.stats.closedDroppedCount.Add(1)

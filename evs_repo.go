@@ -253,6 +253,9 @@ type EvsHistory struct {
 	// predecessor, at an answer that did not descend, at an overlay's
 	// base, or with BelowUnknown.
 	Whole bool
+	// The walk ended at a directory that stands at the path, which evs serves for every number: what a file there had
+	// below it is not to be read.
+	underDirectory bool
 }
 
 // One version of a path.
@@ -445,15 +448,17 @@ type evsLocalImporter interface {
 
 // What Export writes (§11.12's export row).
 type EvsExportArgs struct {
-	// The new bare repository's directory, which must not hold one already.
+	// The new bare repository's directory, which must not hold one already. What an export that did not finish left there
+	// is made anew.
 	Dir string
-	// The refs' name bytes; nil exports every ref but ur/index and ur/lfs.
+	// The refs' name bytes; nil exports every branch and tag, main first, but those LeftOut names (evs_export_refs.go).
 	RefNames [][]byte
 }
 
-// What Export wrote: each ref's git name and tip.
+// What Export wrote: each ref's git name and tip, and each ref it did not write with why.
 type EvsExportResult struct {
-	Refs []*EvsExportedRef
+	Refs    []*EvsExportedRef
+	LeftOut []*EvsExportLeftOut
 }
 
 // One exported ref.

@@ -360,6 +360,8 @@ func (self *EvsLocalRepo) fsck(ctx context.Context, tips ...EvsGitOid) (int, err
 		Dir: self.BareDir, SilentTimeout: self.git.settings.GitFetchSilentMaxTimeout,
 		Args: append([]string{"-c", "core.commitGraph=false", "-c", "core.multiPackIndex=false", "fsck", "--no-dangling", "--progress"},
 			evsGitOidHexes(tips)...),
+		// git 2.54 crashes past a broken file of a pack that it streams for its size
+		FailsOn: []string{"error: "},
 	})
 	if !evsGitRefused(err) {
 		return 0, err
@@ -373,7 +375,8 @@ func (self *EvsLocalRepo) readsWhole(ctx context.Context, tip EvsGitOid) (bool, 
 	_, err := self.git.RunWith(ctx, &EvsGitRunArgs{
 		Dir: self.BareDir, SilentTimeout: self.git.settings.GitFetchSilentMaxTimeout,
 		Args: []string{"-c", "core.commitGraph=false", "-c", "core.multiPackIndex=false", "rev-list", "--quiet", "--verify-objects", "--progress=Reading", tip.String()},
-		// of a file so large that git streams it (core.bigFileThreshold) git says no more, and goes on as if it read
+		// of a file so large that git streams it (core.bigFileThreshold) git says no more, and goes on as if it read, or
+		// crashes, as 2.54 does
 		FailsOn: []string{"hash mismatch"},
 	})
 	if evsGitRefused(err) {

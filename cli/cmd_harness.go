@@ -155,6 +155,9 @@ func runUrHarness(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	}
 	runBudget, _ := options.String("--run-budget")
 	planFirst, _ := options.Bool("--plan")
+	if err := cli.harnessRecordVault(ctx, network); err != nil {
+		return err
+	}
 	jsonOut, _ := options.Bool("--json")
 	plain, _ := options.Bool("--plain")
 	// the full-screen console names no run budget, so a budgeted agent opens in the line view

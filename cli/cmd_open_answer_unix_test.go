@@ -123,8 +123,9 @@ func TestUrOpenExportOffersTheFolder(t *testing.T) {
 		if _, err := master.WriteString(c.keys); err != nil {
 			t.Fatal(err)
 		}
-		if err := editor.export(ctx); err != nil {
-			t.Fatalf("export with %q: %v", c.keys, err)
+		copied, err := editor.export(ctx)
+		if err != nil || (copied != "") != (exports == 1) || copied != "" && filepath.Base(copied) != "123.md" && copied != "other.md" {
+			t.Fatalf("export with %q wrote %q in %d exports: %v", c.keys, copied, exports, err)
 		}
 		if holds, err := os.ReadFile(target); err != nil || string(holds) != c.holds || c.content != c.holds && c.keys == "\r\r" && exports != 0 {
 			t.Errorf("after %q the folder's copy holds %q, %v, with %d exports", c.keys, holds, err, exports)

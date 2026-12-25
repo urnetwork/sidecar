@@ -216,6 +216,11 @@ func (self *pushAttempt) step6() *pushOutcome {
 	if err != nil {
 		return self.unavailableOn(err)
 	}
+	if self.place == nil {
+		if outcome := self.refuseOversized(self.batchRecord(), tail); outcome != nil {
+			return outcome
+		}
+	}
 	if outcome := self.admit(); outcome != nil {
 		return outcome
 	}

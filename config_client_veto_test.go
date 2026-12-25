@@ -5,6 +5,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"maps"
 	"slices"
@@ -390,6 +391,53 @@ func TestAPeersVetoAfterTheActivationAlarms(t *testing.T) {
 	}
 	if client.Fork() != nil || len(client.Vetoes()) != 0 {
 		t.Errorf("fork %v, %d vetoes held", client.Fork(), len(client.Vetoes()))
+	}
+}
+
+// The same where a base folded the recovery before the peer brought its veto, as one that was away for days does: the
+// base's rows name no proposal, and the peer that refuses the recovery is the only one who can tell.
+func TestAPeersVetoAfterABaseFoldedTheActivationAlarms(t *testing.T) {
+	world := newTestConfigVetoWorld(t)
+	client := world.phoneClient(true)
+	world.caughtUp(client)
+	forged := world.net.sign(world.thief, bridge.SignedType_SIGNED_RECOVERY_VETO, &protocol.RecoveryVeto{Header: world.net.header(), ProposalId: world.proposal})
+	a := world.takesEffect()
+	world.net.fold(world.net.owner, a, 2)
+	world.publish()
+	if state := world.caughtUp(client); state.proposals[[sha256.Size]byte(world.proposal)] != nil {
+		t.Fatal("the base still names the recovery's proposal")
+	}
+	if err := client.HoldVeto(context.Background(), forged); err == nil || errors.Is(err, ErrConfigVetoLate) || len(world.alarms) != 0 {
+		t.Errorf("a veto by the recovered device: %v, %d alarms", err, len(world.alarms))
+	}
+	if err := client.HoldVeto(context.Background(), world.veto); !errors.Is(err, ErrConfigVetoLate) {
+		t.Fatalf("a veto after the activation's base: %v", err)
+	}
+	if len(world.alarms) != 1 || world.alarms[0].Refused || world.alarms[0].Position != a || *world.alarms[0].SidecarId != world.thief.sidecarId {
+		t.Errorf("the person heard %+v", world.alarms)
+	}
+	if client.Fork() != nil || len(client.Vetoes()) != 0 {
+		t.Errorf("fork %v, %d vetoes held", client.Fork(), len(client.Vetoes()))
+	}
+}
+
+// A peer that has not read the reversal yet still brings its veto: the person of a device that applied both hears of no
+// recovery that is over, before a base folds it and after.
+func TestAPeersVetoOfAReversedRecoveryAlarmsNobody(t *testing.T) {
+	for _, folded := range []bool{false, true} {
+		world := newTestConfigVetoWorld(t)
+		client := world.phoneClient(true)
+		world.caughtUp(client)
+		a := world.takesEffect()
+		world.revoke(testConfigCompromise, a)
+		if folded {
+			world.net.fold(world.net.owner, world.net.n, 2)
+			world.publish()
+		}
+		world.caughtUp(client)
+		if err := client.HoldVeto(context.Background(), world.veto); err == nil || errors.Is(err, ErrConfigVetoLate) || len(world.alarms) != 0 {
+			t.Errorf("folded %t: %v, %d alarms", folded, err, len(world.alarms))
+		}
 	}
 }
 
@@ -780,6 +828,47 @@ func TestAVetoReadAfterItsActivationAlarms(t *testing.T) {
 	}
 }
 
+// The same where a base has folded the recovery before the veto reads: its rows name the recovered device alone, and the
+// person hears of it all the same. Where the log reversed it by then they hear nothing.
+func TestAVetoReadAfterABaseFoldedItsActivationAlarms(t *testing.T) {
+	for _, reversed := range []bool{false, true} {
+		world := newTestConfigVetoWorld(t)
+		record := &testConfigVetoRecord{}
+		world.record = record
+		client := world.phoneClient(true)
+		world.caughtUp(client)
+		if err := client.HoldOwnVeto(world.veto, false); err != nil {
+			t.Fatal(err)
+		}
+		client.Close()
+		world.locksVetoes(record, true)
+		client = world.phoneClient(true)
+		a := world.takesEffect()
+		if reversed {
+			world.revoke(testConfigCompromise, a)
+		}
+		world.net.fold(world.net.owner, world.net.n, 2)
+		world.publish()
+		testConfigRollbackFollow(t, client, nil)
+		if state := client.State(); state.Pin().GetVersion() != world.net.n || state.proposals[[sha256.Size]byte(world.proposal)] != nil || len(world.alarms) != 0 {
+			t.Fatalf("reversed %t: at %d of %d, %d alarms", reversed, state.Pin().GetVersion(), world.net.n, len(world.alarms))
+		}
+		world.locksVetoes(record, false)
+		testConfigRollbackFollow(t, client, nil)
+		if reversed {
+			if len(world.alarms) != 0 {
+				t.Errorf("the person heard of a recovery the log reversed: %+v", world.alarms[0])
+			}
+		} else if len(world.alarms) != 1 || world.alarms[0].Refused || world.alarms[0].Position != a || world.alarms[0].SidecarId == nil ||
+			*world.alarms[0].SidecarId != world.thief.sidecarId || world.alarms[0].MemberId != world.net.ownerMemberId {
+			t.Errorf("the person heard %+v", world.alarms)
+		}
+		if client.Fork() != nil || len(client.Vetoes()) != 0 || world.store.has(configVetoFileName) || len(record.encoded) != 0 {
+			t.Errorf("reversed %t: fork %v, %d vetoes held", reversed, client.Fork(), len(client.Vetoes()))
+		}
+	}
+}
+
 // A store that was away while the device started brings the vetoes it holds along.
 func TestAStoreThatComesBackBringsItsVetoes(t *testing.T) {
 	world := newTestConfigVetoWorld(t)
@@ -798,6 +887,55 @@ func TestAStoreThatComesBackBringsItsVetoes(t *testing.T) {
 	world.store = away
 	before := world.net.n
 	a := world.takesEffect()
+	world.refuses(client, before)
+	world.revoke(testConfigCompromise, a)
+	world.goesOn(client)
+}
+
+// The log moves to another store while the vetoes in the one it leaves do not read. They stay there until the new store
+// holds them, over a write there that fails too: a peer's veto is kept nowhere else on the device.
+func TestAVetoUnreadInTheStoreTheLogLeavesIsNotLost(t *testing.T) {
+	world := newTestConfigVetoWorld(t)
+	record := &testConfigVetoRecord{}
+	world.record = record
+	client := world.phoneClient(true)
+	world.caughtUp(client)
+	if err := client.HoldVeto(context.Background(), world.veto); err != nil {
+		t.Fatal(err)
+	}
+	client.Close()
+	world.locksVetoes(record, true)
+	client = world.phoneClient(true)
+	world.caughtUp(client)
+	left, kept := world.store, newTestConfigClientStore()
+	client.keepIn(kept)
+	testConfigRollbackFollow(t, client, nil)
+	if !left.has(configVetoFileName) || left.has(configClientFileName) || !kept.has(configClientFileName) {
+		t.Fatalf("while the veto does not read: the veto left there %t, the log left there %t, the log moved %t",
+			left.has(configVetoFileName), left.has(configClientFileName), kept.has(configClientFileName))
+	}
+	// the new store takes nothing for a while
+	failCommits := func(count int) {
+		kept.stateLock.Lock()
+		defer kept.stateLock.Unlock()
+		kept.failCommitCount = count
+	}
+	failCommits(1000)
+	world.locksVetoes(record, false)
+	testConfigRollbackFollow(t, client, nil)
+	if len(client.Vetoes()) != 1 || !left.has(configVetoFileName) {
+		t.Fatalf("read, and not kept yet: %d held, still there %t", len(client.Vetoes()), left.has(configVetoFileName))
+	}
+	failCommits(0)
+	testConfigRollbackFollow(t, client, nil)
+	if left.has(configVetoFileName) || !kept.has(configVetoFileName) {
+		t.Fatalf("the veto is in the store it left %t, in the new one %t", left.has(configVetoFileName), kept.has(configVetoFileName))
+	}
+	client.Close()
+	world.store = kept
+	before := world.net.n
+	a := world.takesEffect()
+	client = world.phoneClient(true)
 	world.refuses(client, before)
 	world.revoke(testConfigCompromise, a)
 	world.goesOn(client)
