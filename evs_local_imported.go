@@ -9,7 +9,9 @@
 //	restart  the ref's record goes back to version 0, its tips log, tip index, held paths and born journal emptied, and
 //	         the replay that found it goes on from there: settle then moves the local branch back where it stood at the
 //	         tip applied last, as for a FORCE, and leaves a clone's own commits to the person's next push
-//	once     the record names the import, so a later replay goes on from what this one applied
+//	once     the record names the newest import, so a later replay goes on from what this one applied. A mount that
+//	         replayed nothing while several came is held to each it does not name, oldest first, and keeps its tip
+//	         under the first that took a version it applied
 
 package sidecar
 
@@ -29,8 +31,8 @@ func evsLocalKeptRef(migrationId Id, refId Id) string {
 
 // The ref's record, started again where an import took versions it stands on: see the file header.
 func (self *EvsGitSyncEngine) restartPastImport(ctx context.Context, ref *EvsGitRef) (*EvsGitRef, error) {
-	taken, loss, err := self.client.pins.importLoss(self.mount.RepoId, ref.RefId)
-	if err != nil || taken == nil || ref.ImportId != nil && *ref.ImportId == taken.MigrationId {
+	losses, err := self.client.pins.importLosses(self.mount.RepoId, ref.RefId, ref.ImportId)
+	if err != nil || len(losses) == 0 {
 		return ref, err
 	}
 	release, err := self.mount.locks.LockApply(ctx, ref.RefId)
@@ -42,16 +44,17 @@ func (self *EvsGitSyncEngine) restartPastImport(ctx context.Context, ref *EvsGit
 	if err != nil {
 		return nil, err
 	}
-	migrationId := taken.MigrationId
-	if stored.Version <= loss.Version {
-		stored.ImportId = &migrationId
+	newestId := losses[len(losses)-1].taken.MigrationId
+	at := slices.IndexFunc(losses, func(lost *evsImportLost) bool { return lost.loss.Version < stored.Version })
+	if at < 0 {
+		stored.ImportId = &newestId
 		return stored, self.state.writeGitRef(stored)
 	}
 	if stored.Tip != nil {
-		if err := self.mount.updateRefs(ctx, []string{"update " + evsLocalKeptRef(migrationId, ref.RefId) + " " + stored.Tip.String()}); err != nil {
+		if err := self.mount.updateRefs(ctx, []string{"update " + evsLocalKeptRef(losses[at].taken.MigrationId, ref.RefId) + " " + stored.Tip.String()}); err != nil {
 			return nil, err
 		}
-		if err := self.client.writeQueue().keepGitAside(self.mount.RepoId, stored, taken); err != nil {
+		if err := self.client.writeQueue().keepGitAside(self.mount.RepoId, stored, losses[at].taken); err != nil {
 			return nil, err
 		}
 	}
@@ -60,7 +63,7 @@ func (self *EvsGitSyncEngine) restartPastImport(ctx context.Context, ref *EvsGit
 	}
 	restarted := newEvsGitRef(self.mount.RepoId, ref.RefId)
 	restarted.AppliedTip, restarted.SettleStopped, restarted.AppliedOrder = stored.AppliedTip, stored.SettleStopped, stored.AppliedOrder
-	restarted.ImportId = &migrationId
+	restarted.ImportId = &newestId
 	if err := self.state.writeGitRef(restarted); err != nil {
 		return nil, err
 	}

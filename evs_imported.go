@@ -733,7 +733,7 @@ func (self *EvsPinStore) importSettled(repoId Id, migrationId Id) (bool, error) 
 	return taken != nil && taken.Settled, err
 }
 
-// Keeps taken, durably, in place of what was kept of the same import.
+// Keeps taken, durably, in place of what was kept of the same import: the imports stand in the order they came.
 func (self *EvsPinStore) keepImport(repoId Id, taken *EvsImportTaken) error {
 	imports, err := self.Imports(repoId)
 	if err != nil {
@@ -741,8 +741,11 @@ func (self *EvsPinStore) keepImport(repoId Id, taken *EvsImportTaken) error {
 	}
 	self.writeLock.Lock()
 	defer self.writeLock.Unlock()
-	imports = slices.DeleteFunc(imports, func(held *EvsImportTaken) bool { return held.MigrationId == taken.MigrationId })
-	imports = append(imports, taken.clone())
+	if at := slices.IndexFunc(imports, func(held *EvsImportTaken) bool { return held.MigrationId == taken.MigrationId }); 0 <= at {
+		imports[at] = taken.clone()
+	} else {
+		imports = append(imports, taken.clone())
+	}
 	data, err := json.Marshal(imports)
 	if err != nil {
 		return err
@@ -783,18 +786,40 @@ func (self *EvsPinStore) loadImports() (map[Id][]*EvsImportTaken, error) {
 
 // The loss of a ref past its import, nil for none, with the import that took it: the newest where several did.
 func (self *EvsPinStore) importLoss(repoId Id, refId Id) (*EvsImportTaken, *EvsImportLoss, error) {
-	imports, err := self.Imports(repoId)
-	if err != nil {
+	losses, err := self.importLosses(repoId, refId, nil)
+	if err != nil || len(losses) == 0 {
 		return nil, nil, err
 	}
-	for _, taken := range slices.Backward(imports) {
+	newest := losses[len(losses)-1]
+	return newest.taken, newest.loss, nil
+}
+
+// One import's loss of one ref.
+type evsImportLost struct {
+	taken *EvsImportTaken
+	loss  *EvsImportLoss
+}
+
+// Every loss of a ref past a settled import, oldest first, the import since and those before it left out where it is not
+// nil.
+func (self *EvsPinStore) importLosses(repoId Id, refId Id, since *Id) ([]*evsImportLost, error) {
+	imports, err := self.Imports(repoId)
+	if err != nil {
+		return nil, err
+	}
+	if since != nil {
+		at := slices.IndexFunc(imports, func(taken *EvsImportTaken) bool { return taken.MigrationId == *since })
+		imports = imports[at+1:]
+	}
+	losses := []*evsImportLost{}
+	for _, taken := range imports {
 		for _, loss := range taken.Losses {
 			if taken.Settled && loss.RefId == refId {
-				return taken, loss, nil
+				losses = append(losses, &evsImportLost{taken: taken, loss: loss})
 			}
 		}
 	}
-	return nil, nil, nil
+	return losses, nil
 }
 
 // Forgets every such answer: the client reaches another store.

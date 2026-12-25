@@ -77,3 +77,99 @@ func TestEvsLocalSyncGoesOnPastAnImport(t *testing.T) {
 		t.Errorf("the bundle holds %q", heads)
 	}
 }
+
+// The import migration, of an export that ends the ref of name at version with chain where the device had read it to
+// from, as the device settled it.
+func evsLocalImportedTestTake(t *testing.T, device *evsTestDevice, name string, migration string, from uint64, version uint64, chain [sha256.Size]byte) *EvsImportTaken {
+	t.Helper()
+	client, repoId, refId := device.test.client, device.publisher.writer.world.repoId, device.publisher.ref(name).refId
+	genesis, at := sha256.Sum256([]byte("the source of "+migration)), client.clock.Now()
+	taken := &EvsImportTaken{
+		MigrationId: evsTestId(migration), SourceGenesisSha256: genesis[:], ExportTime: time.Date(2026, time.March, 2, 9, 0, 0, 0, time.UTC),
+		At: at, Settled: true, Losses: []*EvsImportLoss{{RefId: refId, FromVersion: from, Version: version}},
+	}
+	if err := client.pins.keepImport(repoId, taken); err != nil {
+		t.Fatal(err)
+	}
+	pin := &EvsPin{RepoId: repoId, RefId: refId, Version: version, Chain: chain, PinnedAt: at}
+	if err := client.pins.lowerByReseed(pin, taken.MigrationId.Bytes(), at, 1); err != nil {
+		t.Fatal(err)
+	}
+	return taken
+}
+
+// The publisher as another device of the store in use, which knows nothing of the store before it.
+func evsLocalImportedTestPublisher(t *testing.T, publisher *evsTestPublisher) {
+	t.Helper()
+	writer := publisher.writer
+	args := writer.test.client.args
+	writer.test = newEvsTestClient(t, writer.server, newEvsTestStore(t))
+	writer.test.client.args.Gkm, writer.test.client.args.Config = args.Gkm, args.Config
+	writer.test.client.args.Sign, writer.test.client.args.Identity = args.Sign, args.Identity
+	writer.repo = writer.test.client.Repo(writer.world.repoId)
+}
+
+// A mount that replayed nothing while two imports came, the second of an export past the version it applied, is held to
+// both: its branch goes on in the store in use, and its tip is kept under the import that took it, once. What it then
+// counts for the first leaves the second the newest.
+func TestEvsLocalSyncGoesOnPastTwoImports(t *testing.T) {
+	publisher := newEvsTestPublisher(t)
+	world := publisher.writer.world
+	publish := func(content string, parents ...EvsGitOid) EvsGitOid {
+		t.Helper()
+		oid := publisher.commit(map[string]string{"plan.md": content}, parents...)
+		if _, err := publisher.publish("main", &oid); err != nil {
+			t.Fatal(err)
+		}
+		return oid
+	}
+	c1 := publish("plan one\n")
+	export := world.snapshot()
+	version, chain := world.head()
+	lost := publish("plan after the export, again\n", publish("plan after the export\n", c1))
+	device := newEvsTestDevice(t, publisher, "device b")
+	device.replay("main")
+
+	// the first import, and what the store it came into went on with to the second export and past it
+	world.restore(export)
+	evsLocalImportedTestPublisher(t, publisher)
+	publisher.apply("main", version, &c1)
+	first := evsLocalImportedTestTake(t, device, "main", "first migration", version+2, version, chain)
+	tip := c1
+	for _, content := range []string{"plan two\n", "plan three\n", "plan four\n"} {
+		tip = publish(content, tip)
+	}
+	export = world.snapshot()
+	secondVersion, secondChain := world.head()
+	publish("plan after the second export\n", tip)
+	from, fromChain := world.head()
+	pins, mainId := device.test.client.pins, publisher.ref("main").refId
+	if err := pins.Raise(&EvsPin{RepoId: world.repoId, RefId: mainId, Version: from, Chain: fromChain}); err != nil {
+		t.Fatal(err)
+	}
+	world.restore(export)
+	second := evsLocalImportedTestTake(t, device, "main", "second migration", from, secondVersion, secondChain)
+
+	for range 2 {
+		device.replay("main")
+		if local := device.local("refs/heads/main"); local == nil || *local != tip {
+			t.Fatalf("main after two imports is %v, want %v", local, tip)
+		}
+	}
+	if ref := device.ref("main"); ref.Version != secondVersion || ref.ImportId == nil || *ref.ImportId != second.MigrationId {
+		t.Errorf("the record after two imports: %+v", ref)
+	}
+	if kept := device.local(evsLocalKeptRef(first.MigrationId, mainId)); kept == nil || *kept != lost {
+		t.Errorf("the commits past the first export are kept at %v", kept)
+	}
+	records, _, err := device.test.client.writeQueue().aside()
+	if err != nil || len(records) != 1 || records[0].Git.New != lost.String() || records[0].Kept.MigrationId != first.MigrationId {
+		t.Errorf("the git pushes set aside: %+v %v", records, err)
+	}
+	if imports, err := pins.Imports(world.repoId); err != nil || len(imports) != 2 || imports[0].MigrationId != first.MigrationId || imports[0].KeptCount != 1 || imports[1].KeptCount != 0 {
+		t.Errorf("what the imports say is kept: %+v %v", imports, err)
+	}
+	if alarms := device.alarms(); len(alarms) != 0 {
+		t.Errorf("two imports alarmed: %+v", alarms)
+	}
+}
