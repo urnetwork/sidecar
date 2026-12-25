@@ -58,13 +58,14 @@ func TestSigningOutTheOnlyDeviceDeletesItsStoreOnlyWhenTold(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// time passes a second at a time, for the waits between a component's tries
+	// five times as fast as a person's clock, for the waits between a component's tries. The store's limits run on it too,
+	// so at fifty times the ten seconds that one disk request may take were a fifth of one
 	timeCtx, stopTime := context.WithCancel(ctx)
 	timeDone := make(chan struct{})
 	go func() {
 		defer close(timeDone)
 		for timeCtx.Err() == nil {
-			net.Clock().Advance(time.Second)
+			net.Clock().Advance(100 * time.Millisecond)
 			select {
 			case <-timeCtx.Done():
 			case <-time.After(20 * time.Millisecond):

@@ -35,7 +35,7 @@ func (self *MailClient) Unfinished(ctx context.Context) (*MailUnfinished, error)
 	return unfinished, nil
 }
 
-// EnableOver turns mail on as Enable does, on this device, in the place of repoId: what another device left unfinished,
+// Turns mail on as Enable does, on this device, in the place of repoId: what another device left unfinished,
 // which the person was shown (MailClientStatus.Unfinished) and said to start again. SidecarActConfirmed alone.
 // ErrMailNotUnfinished where that is not what stands any more, and nothing is changed.
 func (self *MailClient) EnableOver(ctx context.Context, repoId Id, origin SidecarActOrigin) (*MailEnabled, error) {

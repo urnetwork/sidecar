@@ -120,6 +120,7 @@ func (self *GitHostAccess) ownConnection(hostName string) bool {
 	return host != nil && host.OwnConnection
 }
 
+// The confirmed entry for a host name, or nil.
 func (self *GitHostAccess) host(hostName string) *GitHostConfirmed {
 	for _, host := range self.Hosts {
 		if host.HostName == hostName {
