@@ -215,8 +215,9 @@ func TestACarriedRecordStandsOnceItsSignersRoleGoes(t *testing.T) {
 	testCarryRefused(t, "a reader holding none", err, ConfigHeadServiceSettingsPath, "holds no role that signs it")
 }
 
-// A reader that starts at a base judges no record's signer, a revoked one's included, and takes both records with their
-// hashes, which its next base's check reads as held; a head holding neither gives none.
+// The anchor's own check judges no record's signer, a revoked one's included (the replay beside it does,
+// config_records_access_test.go), and takes both records with their hashes, which its next base's check reads as held; a
+// head holding neither gives none.
 func TestTheAnchorTakesBothRecordsWithTheirHashes(t *testing.T) {
 	net := newTestConfigNet(t)
 	laptop := net.device("owner laptop", net.ownerMemberId)
