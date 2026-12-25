@@ -11,9 +11,13 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -304,7 +308,7 @@ func TestRevokeAnswerIsGoodForItsRemovalAlone(t *testing.T) {
 		if c.removed {
 			world.editRow(world.otherId, func(row *bridge.SidecarRow) { row.RevokedAt = entry.Pin.GetVersion() })
 		}
-		if standing := answer.standing(&testRevokePendingAuthority{revokeTestAuthority: world.authority, pending: c.proposed}); standing != c.want {
+		if standing := answer.standing(&testRevokePendingAuthority{revokeTestAuthority: world.authority, pending: c.proposed}, world.sidecar.landedRevoke); standing != c.want {
 			t.Errorf("%s: %d", c.label, standing)
 		}
 	}
@@ -370,5 +374,184 @@ func TestRevokeLooksAgainAtAnAnswerThatFailed(t *testing.T) {
 	}
 	if world.sidecar.settleRevokeAnswers(t.Context()) {
 		t.Error("something is left to do")
+	}
+}
+
+// The world's clock, which keeps the wait set last and runs it by hand.
+type testRevokeWaits struct {
+	*identityTestClock
+	waitLock sync.Mutex
+	function func()
+	set      chan time.Duration
+}
+
+func (self *testRevokeWaits) AfterFunc(timeout time.Duration, function func()) func() bool {
+	func() {
+		self.waitLock.Lock()
+		defer self.waitLock.Unlock()
+		self.function = function
+	}()
+	self.set <- timeout
+	return func() bool { return true }
+}
+
+// Runs what waits.
+func (self *testRevokeWaits) fire() {
+	function := func() func() {
+		self.waitLock.Lock()
+		defer self.waitLock.Unlock()
+		return self.function
+	}()
+	function()
+}
+
+// Moves the world to a clock whose waits a test runs, with its record built.
+func (self *testRevokeAnswerWorld) waits(t *testing.T) (*testRevokeWaits, *SidecarRecord) {
+	t.Helper()
+	record, err := self.sidecar.Record()
+	if err != nil {
+		t.Fatal(err)
+	}
+	waits := &testRevokeWaits{identityTestClock: self.clock, set: make(chan time.Duration, 64)}
+	self.sidecar.clock, self.sidecar.ctx = waits, t.Context()
+	return waits, record
+}
+
+// With nothing to send, nothing but the answers themselves wakes the record's loop for their next look.
+func TestRevokeWakesTheRecordForItsNextLook(t *testing.T) {
+	world := newTestRevokeAnswerWorld(t, `{"version":1}`, `{"version":1,"models":{"tee_only":true}}`)
+	waits, record := world.waits(t)
+	if err := world.sidecar.revokeAnswers().keep(&deviceRevokeAnswer{SidecarId: world.member.laptop, After: world.n,
+		UntilMillis: world.clock.Now().Add(time.Hour).UnixMilli(), StatementId: []byte("the statement"), Word: true}); err != nil {
+		t.Fatal(err)
+	}
+	isWoken := func() bool {
+		select {
+		case <-record.writer.wake:
+			return true
+		default:
+			return false
+		}
+	}
+	isWoken()
+	world.sidecar.noteRevokeAnswer(0)
+	for _, want := range []time.Duration{0, deviceRevokeAnswerRetry, 2 * deviceRevokeAnswerRetry} {
+		if wait := <-waits.set; wait != want {
+			t.Fatalf("the next look comes after %s, not %s", wait, want)
+		}
+		if isWoken() {
+			t.Errorf("woken before its %s", want)
+		}
+		world.clock.advance(want)
+		waits.fire()
+		if !isWoken() {
+			t.Fatalf("nothing wakes the record after %s", want)
+		}
+		// the removal hasn't landed, so another look is due
+		world.sidecar.stepRevokeAnswers(t.Context())
+	}
+	<-waits.set
+}
+
+// The passes leave an answer alone while the removal it belongs to is being signed, which says itself what came of it.
+func TestRevokeLeavesTheAnswerToTheRemovalThatIsSigned(t *testing.T) {
+	world := newTestRevokeAnswerWorld(t, `{"version":1}`, `{"version":1,"models":{"tee_only":true}}`)
+	if err := world.sidecar.revokeAnswers().keep(&deviceRevokeAnswer{SidecarId: world.member.laptop, After: world.n,
+		UntilMillis: world.clock.Now().Add(-time.Minute).UnixMilli(), StatementId: []byte("a removal that never came"), Word: true}); err != nil {
+		t.Fatal(err)
+	}
+	world.apply(nil)
+	release := world.sidecar.holdRevokeAnswer(world.member.laptop)
+	if !world.sidecar.settleRevokeAnswers(t.Context()) || len(world.saving(t)) != 1 {
+		t.Fatalf("while it is signed: %v", world.saving(t))
+	}
+	release()
+	if world.sidecar.settleRevokeAnswers(t.Context()) || len(world.saving(t)) != 0 {
+		t.Errorf("after it: %v", world.saving(t))
+	}
+}
+
+// Has the phone ask for the laptop's removal, which two have to sign, keeping what it showed.
+func (self *testRevokeAnswerWorld) propose(t *testing.T) *DeviceRevocation {
+	t.Helper()
+	shown := self.sidecar.shownRevokeFiles(self.sidecar.revokePreview(self.planId))
+	self.authority.edit(func() { self.authority.signatures[self.member.laptop] = 2 })
+	self.planId = self.preview(t)
+	self.sidecar.showRevokeFiles(self.sidecar.revokePreview(self.planId), shown)
+	revocation, err := self.sidecar.RevokeDeviceKeeping(t.Context(), self.planId, nil, SidecarActConfirmed, nil)
+	if err != nil || len(revocation.ProposalId) == 0 || !revocation.Kept.Saving {
+		t.Fatalf("a removal that two sign: %+v, %v", revocation, err)
+	}
+	return revocation
+}
+
+// Another person's signature completes proposalId, and the laptop is gone.
+func (self *testRevokeAnswerWorld) complete(t *testing.T, proposalId []byte) {
+	t.Helper()
+	cosign, err := proto.Marshal(&protocol.AuthorityCosign{ProposalId: proposalId})
+	if err != nil {
+		t.Fatal(err)
+	}
+	revoke, err := proto.Marshal(&bridge.SidecarRevoke{SidecarId: self.member.laptop.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := self.apply(func(entry *SidecarAuthorityEntry) {
+		entry.Signed = &bridge.Signed{Type: uint32(bridge.SignedType_SIGNED_AUTHORITY_COSIGN), Body: cosign}
+		entry.Effects = []*SidecarAuthorityEffect{{Type: bridge.SignedType_SIGNED_SIDECAR_REVOKE, Body: revoke}}
+	})
+	self.editRow(self.member.laptop, func(row *bridge.SidecarRow) { row.RevokedAt = entry.Pin.GetVersion() })
+	self.member.authority.consented[self.member.laptop] = false
+}
+
+// Another person's signature completes the removal long after the phone last looked: it looks again at once.
+func TestRevokeLooksAtOnceWhenAnotherSignatureCompletesIt(t *testing.T) {
+	world := newTestRevokeAnswerWorld(t, `{"version":1}`, `{"version":1,"models":{"tee_only":true}}`)
+	effects := newRevokeTestEffects()
+	t.Cleanup(world.sidecar.InstallRevokeEffects(effects))
+	revocation := world.propose(t)
+	waits, _ := world.waits(t)
+	world.sidecar.noteRevokeAnswer(deviceRevokeAnswerRetryMax)
+	if wait := <-waits.set; wait != deviceRevokeAnswerRetryMax {
+		t.Fatalf("the next look comes after %s", wait)
+	}
+	world.complete(t, revocation.ProposalId)
+	<-effects.done
+	select {
+	case wait := <-waits.set:
+		if wait != 0 {
+			t.Errorf("the next look comes after %s", wait)
+		}
+	default:
+		t.Error("the next look was not brought forward")
+	}
+}
+
+// The log folded the entry away before the phone looked, and what is left of it doesn't name the proposal that another
+// person's signature completed. The phone saw it land, so what the person kept is written. Where it was another removal's
+// proposal, it isn't.
+func TestRevokeKnowsTheRemovalItSawLand(t *testing.T) {
+	for _, isOwn := range []bool{true, false} {
+		world := newTestRevokeAnswerWorld(t, `{"version":1}`, `{"version":1,"models":{"tee_only":true}}`)
+		effects := newRevokeTestEffects()
+		t.Cleanup(world.sidecar.InstallRevokeEffects(effects))
+		if _, err := world.sidecar.Record(); err != nil {
+			t.Fatal(err)
+		}
+		revocation := world.propose(t)
+		proposalId := revocation.ProposalId
+		if !isOwn {
+			proposalId = bytes.Repeat([]byte{7}, len(proposalId))
+		}
+		world.complete(t, proposalId)
+		<-effects.done
+		kept, isOpen, err := world.restarted().settle(t.Context(), world.member.laptop)
+		if err != nil || isOpen || kept == nil || kept.Config != isOwn || kept.Saving {
+			t.Errorf("its own %t: %+v, %t, %v", isOwn, kept, isOpen, err)
+		}
+		notKept, err := world.sidecar.DeviceRevokesNotKept()
+		if err != nil || (len(notKept) == 0) != isOwn {
+			t.Errorf("its own %t: not kept %v, %v", isOwn, notKept, err)
+		}
 	}
 }

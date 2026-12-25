@@ -320,6 +320,7 @@ func (self *FakeApi) addConfigRoutes() {
 	self.mux.HandleFunc("POST /network/config/delta", self.handleConfigDelta)
 	self.mux.HandleFunc("POST /network/config/projection", self.handleConfigProjectionPublish)
 	self.mux.HandleFunc("GET /network/config/projection", self.handleConfigProjection)
+	self.mux.HandleFunc("POST /network/config/adopt", self.handleConfigAdopt)
 }
 
 // Whether the client's bound sidecar stands admitted at the network's tip, as api's admitted rule reads it.

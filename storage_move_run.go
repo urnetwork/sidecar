@@ -33,6 +33,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Where a move to a Team's storage is (SidecarMigration.Stage), "" for every other migration. The engine writes it.
@@ -45,9 +47,10 @@ const (
 	StorageMoveStagePay StorageMoveStage = "pay"
 	// The files move, one repo after the other.
 	StorageMoveStageFiles StorageMoveStage = "files"
-	// The person's second device alone (owner decision 1339): it waits for the first one's storage to be there, then its
-	// files move as files; it changes over while new writes wait; and its sessions, agents and mail are brought together
-	// with what is there.
+	// The person's second device alone (owner decision 1339): it asks for the person's own yes, before which nothing of it
+	// is entered (owner decision 1357); it waits for the first one's storage to be there, then its files move as files; it
+	// changes over while new writes wait; and its sessions, agents and mail are brought together with what is there.
+	StorageMoveStageAsk      StorageMoveStage = "ask"
 	StorageMoveStageWait     StorageMoveStage = "wait"
 	StorageMoveStageSwitch   StorageMoveStage = "switch"
 	StorageMoveStageTogether StorageMoveStage = "together"
@@ -194,12 +197,16 @@ type StorageTeamLook struct {
 }
 
 // The move itself, by the engine of the store that this device holds, which owns the record. Each call ends soon after
-// ctx does, wherever it is, and can be made again.
+// ctx does, wherever it is, and can be made again. What a person's act signs (Agree, ApproveSecondStorage,
+// AnswerRemovedDevice, GoOnWithout) is signed under the ctx that it gets, which has their presence check where the log asks
+// for one (withStorageMoveCheck).
 type StorageTeamMover interface {
 	// What this device would move: nil where it holds no storage of the network's own. It writes nothing, and asks our
 	// servers whether they would take the log.
 	Look(ctx context.Context) (*StorageTeamLook, error)
-	// Records the person's yes to look and answers the record, running at StorageMoveStageLog. It moves nothing.
+	// Records the person's yes to look and answers the record, running at StorageMoveStageLog. It moves nothing. It gives full
+	// access to look.LetIn as they stand there, each by its client id and the time of its pairing, and to nobody whom it finds
+	// by asking again: one that was paired anew since refuses the whole yes. Who is let in is recorded with the yes.
 	Agree(ctx context.Context, look *StorageTeamLook, origin SidecarActOrigin) (*SidecarMigration, error)
 	// Goes on from the record, which says running, without a new yes: at log until our servers go on with the log and the
 	// record says pay; from pay on until every repo has moved, then with the cleaning as far as it gets now, and the
@@ -212,6 +219,9 @@ type StorageTeamMover interface {
 	// This device's part of a move that was agreed to on another device (owner decision 1339): the record that has to run
 	// here, as the log says, running and without a new yes; nil for none. It asks nobody.
 	Next(ctx context.Context) (*SidecarMigration, error)
+	// The person's yes on this device to bring in what it stores (owner decision 1357): the record goes on from
+	// StorageMoveStageAsk.
+	ApproveSecondStorage(ctx context.Context, migrationId Id) error
 	// The person's answer to a *StorageMoveRemovedDeviceError: the device leaves the network, or stays in it.
 	AnswerRemovedDevice(ctx context.Context, migrationId Id, remove bool) error
 	// Ends the answer of the session that a *StorageMoveSessionError names, as Stop does in the session. The person can go
@@ -235,8 +245,18 @@ type StorageMoveView struct {
 	WaitsForName  string
 	WaitsForCount int
 	NeedNanoUsd   int64
+	// Our servers said that the files wait for the payment. A plan that is paid already never has it.
+	Unpaid bool
 	// Its run stands, at a step or at a wait.
 	Active bool
+}
+
+// Where a migration at stage is before its files, as LogStep, and unpaid only once our servers said so.
+func (self StorageMoveView) LogStep(stage StorageMoveStage) string {
+	if stage == StorageMoveStagePay && !self.Unpaid {
+		return StorageMoveAccount
+	}
+	return stage.LogStep()
 }
 
 // The runner's spacings.
@@ -252,10 +272,10 @@ const (
 	// that isn't heard from counts as away.
 	storageMoveHeardInterval = time.Minute
 	storageMoveAwayInterval  = 5 * time.Minute
-	// How long an answer of our servers is taken for the list of the network's moves, and the most that the list waits
-	// for one.
-	storageMoveElsewhereInterval = 10 * time.Second
-	storageMoveElsewhereTimeout  = 5 * time.Second
+	// How long an answer of our servers is taken for the list of the network's moves: while there is one, and while there is
+	// none.
+	storageMoveElsewhereInterval      = 10 * time.Second
+	storageMoveElsewhereQuietInterval = time.Minute
 	// The most that a report or a read of our servers' answer takes.
 	storageMoveServedTimeout = 20 * time.Second
 )
@@ -279,10 +299,11 @@ type StorageMoves struct {
 	useMetered map[Id]bool
 	// what was looked at, whose id the person's yes names
 	look *StorageTeamLook
-	// our servers' last answer for the list, and when it was asked
+	// our servers' last answer for the list, when they were asked, and whether they are being asked now
 	elsewhere      []*StorageServedMove
 	elsewhereFiles string
 	elsewhereAt    time.Time
+	elsewhereAsked bool
 }
 
 // One move's run.
@@ -297,9 +318,30 @@ type storageMoveJob struct {
 	// the device or the session that its last step waits for
 	waitsForName  string
 	waitsForCount int
+	// our servers said last that its files wait for the payment
+	unpaid bool
 	// what the last report said, and when
 	reported   StorageMoveReport
 	reportedAt time.Time
+}
+
+// This build moves what it stores where its engine does.
+func init() {
+	storageMovesToHosted = func() bool { return newStorageTeamMover != nil }
+}
+
+// ctx for what a person's act signs: where the log asks for their presence key, check answers, and each statement asks it.
+// An act without it is refused there.
+func withStorageMoveCheck(ctx context.Context, check SidecarPresenceCheck) context.Context {
+	if check == nil {
+		return ctx
+	}
+	return withSidecarActHold(ctx, func(countersignedBytes []byte, presence bool) (*bridge.WebAuthnEvidence, error) {
+		if !presence {
+			return nil, nil
+		}
+		return check(countersignedBytes)
+	})
 }
 
 // This Sidecar's runner, made on first use.
@@ -464,12 +506,10 @@ func (self *StorageMoves) Look(ctx context.Context) (*StorageTeamLook, error) {
 		}
 		return nil, err
 	}
-	switch {
-	case served.Log != StorageServedLogDevices:
+	if served.Log != StorageServedLogDevices {
 		return nil, nil
-	case served.LogRefused || self.mover == nil && served.LogClientId == nil:
-		return &StorageTeamLook{Blocked: StorageMoveBlockedRefused}, nil
 	}
+	// which one they don't know where the network has three devices or more
 	return &StorageTeamLook{Blocked: StorageMoveBlockedDevice, BlockedName: served.LogDeviceName}, nil
 }
 
@@ -516,7 +556,7 @@ func (self *StorageMoves) Devices(ctx context.Context, own *SidecarMigration) []
 	}
 	now := self.sidecar.clock.Now()
 	known := map[Id]bool{}
-	moves, files := self.Elsewhere(ctx)
+	moves, files := self.Elsewhere()
 	for _, move := range moves {
 		state, logStep, waitsFor := move.Shown(now, files)
 		stage := StorageMoveStageFiles
@@ -549,8 +589,8 @@ func (self *StorageMoves) Devices(ctx context.Context, own *SidecarMigration) []
 
 // The network's move as a device shows it that has no part in it: the part that asks for something first, then the one
 // that goes on, nil for none and where this device has a part of its own.
-func (self *StorageMoves) ElsewhereShown(ctx context.Context) *StorageServedMove {
-	moves, _ := self.Elsewhere(ctx)
+func (self *StorageMoves) ElsewhereShown() *StorageServedMove {
+	moves, _ := self.Elsewhere()
 	if len(moves) == 0 {
 		return nil
 	}
@@ -583,8 +623,9 @@ func (self *StorageMoves) ElsewhereShown(ctx context.Context) *StorageServedMove
 	return shown
 }
 
-// The person's yes to what was looked at: records the move and begins it. The answer is its record.
-func (self *StorageMoves) Start(ctx context.Context, migrationId Id, origin SidecarActOrigin) (*SidecarMigration, error) {
+// The person's yes to what was looked at: records the move and begins it. The answer is its record. check is their presence
+// key's, nil for none, as every act here takes it.
+func (self *StorageMoves) Start(ctx context.Context, migrationId Id, origin SidecarActOrigin, check SidecarPresenceCheck) (*SidecarMigration, error) {
 	if _, err := self.engineFor(origin); err != nil {
 		return nil, err
 	}
@@ -604,7 +645,7 @@ func (self *StorageMoves) Start(ctx context.Context, migrationId Id, origin Side
 	if self.mover == nil {
 		return nil, ErrStorageMigrationIncomplete
 	}
-	migration, err := self.mover.Agree(ctx, look, origin)
+	migration, err := self.mover.Agree(withStorageMoveCheck(ctx, check), look, origin)
 	if err != nil {
 		return nil, err
 	}
@@ -613,6 +654,63 @@ func (self *StorageMoves) Start(ctx context.Context, migrationId Id, origin Side
 	self.stateLock.Unlock()
 	self.goOnHeld()
 	return migration, nil
+}
+
+// The person's yes, on their second device, to bring in what it stores (owner decision 1357), and the move goes on.
+func (self *StorageMoves) ApproveSecond(ctx context.Context, migrationId Id, origin SidecarActOrigin, check SidecarPresenceCheck) (*SidecarMigration, error) {
+	engine, err := self.engineFor(origin)
+	if err != nil {
+		return nil, err
+	}
+	if self.mover == nil {
+		return nil, ErrStorageMigrationIncomplete
+	}
+	self.actLock.Lock()
+	defer self.actLock.Unlock()
+	migration, err := engine.Get(migrationId)
+	if err != nil {
+		return nil, err
+	}
+	if migration.Stage == StorageMoveStageAsk {
+		if err := self.mover.ApproveSecondStorage(withStorageMoveCheck(ctx, check), migrationId); err != nil {
+			return nil, err
+		}
+		if migration, err = engine.Get(migrationId); err != nil {
+			return nil, err
+		}
+	}
+	// else a second yes to the same
+	self.goOnHeld()
+	self.changed()
+	return migration, nil
+}
+
+// Whether the move asks for the person's yes on this device.
+func (self *StorageMoves) Asks(migrationId Id) bool {
+	engine := self.sidecar.StorageMigrations()
+	if engine == nil {
+		return false
+	}
+	migration, err := engine.Get(migrationId)
+	return err == nil && migration.Stage == StorageMoveStageAsk
+}
+
+// The plan that the network has now where that keeps files with our servers, pro or team, "" where it doesn't or isn't
+// known.
+func (self *StorageMoves) Plan() string {
+	if limits, known := self.sidecar.StorageLimits(); known {
+		switch limits.Tier {
+		case storageTierPro, storageTierTeam:
+			return limits.Tier
+		}
+	}
+	return ""
+}
+
+// Tells every page that shows a move to read it again.
+func (self *StorageMoves) changed() {
+	self.sidecar.storage.moveVersion.Add(1)
+	self.sidecar.StorageChanged()
 }
 
 // Whether migrationId is a move to a Team's storage of this device's, or the id of what was looked at.
@@ -710,9 +808,9 @@ func (self *StorageMoves) UseMetered(migrationId Id, origin SidecarActOrigin) (*
 }
 
 // The person's answer about the device that StorageMoveWaitRemovedDevice names, and the move goes on.
-func (self *StorageMoves) AnswerRemovedDevice(ctx context.Context, migrationId Id, remove bool, origin SidecarActOrigin) (*SidecarMigration, error) {
+func (self *StorageMoves) AnswerRemovedDevice(ctx context.Context, migrationId Id, remove bool, origin SidecarActOrigin, check SidecarPresenceCheck) (*SidecarMigration, error) {
 	return self.answer(migrationId, origin, func(mover StorageTeamMover) error {
-		return mover.AnswerRemovedDevice(ctx, migrationId, remove)
+		return mover.AnswerRemovedDevice(withStorageMoveCheck(ctx, check), migrationId, remove)
 	})
 }
 
@@ -739,52 +837,75 @@ func (self *StorageMoves) answer(migrationId Id, origin SidecarActOrigin, act fu
 }
 
 // Goes on without the device that did the moving, which leaves the network (owner decision 1292).
-func (self *StorageMoves) GoOnWithout(ctx context.Context, migrationId Id, origin SidecarActOrigin) error {
+func (self *StorageMoves) GoOnWithout(ctx context.Context, migrationId Id, origin SidecarActOrigin, check SidecarPresenceCheck) error {
 	if err := storageMigrateConfirmed(origin); err != nil {
 		return err
 	}
 	if self.mover == nil {
 		return ErrStorageMigrationIncomplete
 	}
-	return self.mover.GoOnWithout(ctx, migrationId)
+	if err := self.mover.GoOnWithout(withStorageMoveCheck(ctx, check), migrationId); err != nil {
+		return err
+	}
+	// our servers say it otherwise now
+	self.stateLock.Lock()
+	self.elsewhereAt = time.Time{}
+	self.stateLock.Unlock()
+	self.goOn()
+	self.changed()
+	return nil
 }
 
 // The moves that other devices of the network make, as our servers have them, and what they say of the network's files
-// (StorageServedFiles). Without an answer it is the last one's.
-func (self *StorageMoves) Elsewhere(ctx context.Context) (moves []*StorageServedMove, files string) {
+// (StorageServedFiles). It answers the last answer at once and waits for nobody: a list doesn't stand still while this
+// device has no connection. An older answer is asked for again beside it, and every page is told where that says
+// something else.
+func (self *StorageMoves) Elsewhere() (moves []*StorageServedMove, files string) {
 	now := self.sidecar.clock.Now()
 	self.stateLock.Lock()
-	moves, files = self.elsewhere, self.elsewhereFiles
-	fresh := !self.elsewhereAt.IsZero() && now.Sub(self.elsewhereAt) < storageMoveElsewhereInterval
-	self.elsewhereAt = now
-	self.stateLock.Unlock()
-	if fresh {
-		return moves, files
+	defer self.stateLock.Unlock()
+	interval := storageMoveElsewhereQuietInterval
+	if 0 < len(self.elsewhere) {
+		interval = storageMoveElsewhereInterval
 	}
-	ctx, cancel := context.WithTimeout(ctx, storageMoveElsewhereTimeout)
-	defer cancel()
-	served, err := self.served(ctx)
-	if err != nil {
-		return moves, files
+	stale := self.elsewhereAt.IsZero() || interval <= now.Sub(self.elsewhereAt)
+	if stale && !self.elsewhereAsked && self.sidecar.ctx != nil && self.sidecar.ctx.Err() == nil {
+		self.elsewhereAsked, self.elsewhereAt = true, now
+		go self.askElsewhere()
 	}
+	return self.elsewhere, self.elsewhereFiles
+}
+
+// Asks our servers for Elsewhere. Without an answer the last one stays.
+func (self *StorageMoves) askElsewhere() {
+	served, err := self.readServed(self.sidecar.ctx)
 	own := map[Id]bool{}
-	if engine := self.sidecar.StorageMigrations(); engine != nil {
+	if engine := self.sidecar.StorageMigrations(); err == nil && engine != nil {
 		if migrations, err := engine.List(); err == nil {
 			for _, migration := range migrations {
 				own[migration.MigrationId] = true
 			}
 		}
 	}
-	moves = nil
-	for _, move := range served.Moves {
-		if move != nil && !own[move.MigrationId] {
-			moves = append(moves, move)
-		}
-	}
+	changed := false
 	self.stateLock.Lock()
-	self.elsewhere, self.elsewhereFiles = moves, served.Files
+	self.elsewhereAsked = false
+	if err == nil {
+		moves := []*StorageServedMove{}
+		for _, move := range served.Moves {
+			if move != nil && !own[move.MigrationId] {
+				moves = append(moves, move)
+			}
+		}
+		changed = self.elsewhereFiles != served.Files || !slices.EqualFunc(moves, self.elsewhere, func(a *StorageServedMove, b *StorageServedMove) bool {
+			return *a == *b
+		})
+		self.elsewhere, self.elsewhereFiles = moves, served.Files
+	}
 	self.stateLock.Unlock()
-	return moves, served.Files
+	if changed {
+		self.changed()
+	}
 }
 
 // The engine for a person's confirmed act.
@@ -821,9 +942,13 @@ func (self *StorageMoves) goOnHeld() {
 		if err != nil {
 			self.sidecar.log.Infof("[storage]this device's part of the move to our servers was not read: %s", err)
 		}
+		if next != nil {
+			defer self.changed()
+		}
 		migration = next
 	}
-	if migration == nil || migration.State != SidecarMigrationRunning || self.mover == nil {
+	if migration == nil || migration.State != SidecarMigrationRunning || self.mover == nil || migration.Stage == StorageMoveStageAsk {
+		// at ask nothing runs, and our servers hear nothing
 		return
 	}
 	self.stateLock.Lock()
@@ -875,7 +1000,7 @@ func (self *StorageMoves) run(job *storageMoveJob) {
 		self.stateLock.Unlock()
 		job.cancel()
 		close(job.done)
-		self.sidecar.StorageChanged()
+		self.changed()
 		select {
 		case <-job.wake:
 			// it came after this run's last look: a Resume of what had just failed, say
@@ -968,8 +1093,22 @@ func (self *StorageMoves) step(job *storageMoveJob, engine *StorageMigrationEngi
 		self.show(job, StorageMoveWaitNone, 0)
 		self.told(job.ctx, job, migration, false)
 		served, err := self.readServed(job.ctx)
-		if err != nil || served.Files != StorageServedFilesGo && served.Files != StorageServedFilesCredit {
-			// the page says "until you've paid", whatever keeps the answer away
+		if err != nil {
+			if self.unpaid(job) {
+				// the page goes on saying "until you've paid", whatever keeps the answer away
+				return StorageMoveWaitNone, 0, nil
+			}
+			if wait := storageMoveAwayWait(err); wait != StorageMoveWaitNone {
+				return wait, 0, nil
+			}
+			return StorageMoveWaitServer, 0, nil
+		}
+		unpaid := served.Files != StorageServedFilesGo && served.Files != StorageServedFilesCredit
+		self.stateLock.Lock()
+		job.unpaid = unpaid
+		self.stateLock.Unlock()
+		self.show(job, StorageMoveWaitNone, 0)
+		if unpaid {
 			return StorageMoveWaitNone, 0, nil
 		}
 	}
@@ -995,6 +1134,13 @@ func (self *StorageMoves) step(job *storageMoveJob, engine *StorageMigrationEngi
 	self.told(job.ctx, job, migration, false)
 	wait, err = self.runStep(job, engine, true)
 	return wait, 0, err
+}
+
+// Whether our servers said last that the job's files wait for the payment.
+func (self *StorageMoves) unpaid(job *storageMoveJob) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return job.unpaid
 }
 
 // Whether the files of a move wait for another connection.
@@ -1027,6 +1173,7 @@ func (self *StorageMoves) runStep(job *storageMoveJob, engine *StorageMigrationE
 			case <-job.wake:
 			case <-report:
 				if migration, err := engine.Get(job.migrationId); err == nil {
+					self.changed()
 					self.told(ctx, job, migration, false)
 				}
 				report = self.sidecar.clock.After(storageMoveReportInterval)
@@ -1102,6 +1249,7 @@ func storageMoveAwayWait(err error) StorageMoveWait {
 func (self *StorageMoves) show(job *storageMoveJob, wait StorageMoveWait, needNanoUsd int64) {
 	view := StorageMoveView{WaitsFor: wait, NeedNanoUsd: needNanoUsd, Active: true}
 	self.stateLock.Lock()
+	view.Unpaid = job.unpaid
 	if wait == StorageMoveWaitRemovedDevice || wait == StorageMoveWaitSession {
 		view.WaitsForName, view.WaitsForCount = job.waitsForName, job.waitsForCount
 	}
@@ -1109,7 +1257,7 @@ func (self *StorageMoves) show(job *storageMoveJob, wait StorageMoveWait, needNa
 	job.view = view
 	self.stateLock.Unlock()
 	if changed {
-		self.sidecar.StorageChanged()
+		self.changed()
 	}
 }
 

@@ -112,10 +112,17 @@ var enclaveRefusalReasonCodes = []string{"insufficient_quota", "suspended", "app
 // Lium's, the three CO-28 chose. Identifiers.
 var enclaveProviderGates = []string{"G-PROV-hippius", "G-PROV-cathedral", "G-PROV-lium"}
 
+// What the daemon answers for ErrEnclaveOwnStorage. It stands with the error, since an app without a daemon of its own reads it too.
+const DaemonReasonOwnStorage = "own_storage"
+
 var (
 	// The catalog offers no enclave shape: no provider has passed its gate (§11.3), so a create has nowhere to go. An
 	// *EnclaveNoProviderError names the gates; its word is no_enclave_provider.
 	ErrEnclaveNoProvider = errors.New("no_enclave_provider")
+	// The network keeps its log on its own devices, as a free one does, so no server of ours can check the approval that
+	// a cloud computer of ours needs, and none is rented to it (owner decision 1213). One in the person's own cloud needs
+	// no such check.
+	ErrEnclaveOwnStorage = errors.New("own_storage: URnetwork rents no cloud computer to a free network, since the approvals stay on your own devices. In the app you can set one up in your own Google Cloud or AWS account")
 	// The catalog offers enclave shapes, but none of the shape and providers asked.
 	ErrEnclaveShapeUnoffered = errors.New("enclave: the catalog offers no such shape")
 	// A broker that did not answer: the transport's own error, which may name a url or upstream text, kept private.
