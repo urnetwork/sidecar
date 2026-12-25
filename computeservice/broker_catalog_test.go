@@ -492,16 +492,18 @@ func TestCatalogCollisionKeepsThePolicysId(t *testing.T) {
 	}
 }
 
-// GET /v1/catalog answers the current version with the broker's clock through the guard, and 503 before any version
-// is published.
+// GET /v1/catalog answers the current version with the broker's clock through the guard, an empty catalog before any
+// version is published, and 503 where the versions don't read.
 func TestCatalogRouteAnswersTheCurrentVersion(t *testing.T) {
 	store := &fakeComputeCatalogStore{}
 	fixture := newComputeFixture(t, &computeFixtureOptions{
 		handlers:     map[string]ComputeHandler{ComputeRouteCatalog: serveComputeCatalog},
 		catalogStore: store,
 	})
-	if recorder := fixture.serve(http.MethodGet, "/v1/catalog", fixture.token(), "", nil); recorder.Code != http.StatusServiceUnavailable {
-		t.Fatalf("before any version: %d", recorder.Code)
+	none := &protocol.InferCatalogAnswer{}
+	if recorder := fixture.serve(http.MethodGet, "/v1/catalog", fixture.token(), "", nil); recorder.Code != http.StatusOK ||
+		proto.Unmarshal(recorder.Body.Bytes(), none) != nil || none.GetVersion() != 0 || len(none.GetModels()) != 0 || none.GetBrokerTimeMs() == 0 {
+		t.Fatalf("before any version: %d, %v", recorder.Code, none)
 	}
 	answer := &protocol.InferCatalogAnswer{Version: 1, Models: []*protocol.InferCatalogModel{{Provider: "engy", Model: "m"}}}
 	if err := store.Publish(context.Background(), &ComputeCatalogVersion{Version: 1, PublishedTime: fixture.clock.Now(), Answer: answer}); err != nil {

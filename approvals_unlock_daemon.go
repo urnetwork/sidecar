@@ -14,6 +14,8 @@
 //	an end    as for a secret: a caller that leaves, a lock, a sign-out and the daemon's end take the prompt back
 //	limits    the daemon's one desk (person_unlock.go), which its other prompts share
 //
+// All but the first row is approvals_unlock.go's, which a Mac app uses without a daemon.
+//
 // What stays open, as §16.6 says: a program of the same person can bring up the prompt for a request that really waits,
 // draw over the app, or have the agent file the request it wants approved; and one that reads ur's memory or its key
 // store signs without any prompt.
@@ -22,21 +24,7 @@ package sidecar
 
 import (
 	"context"
-	"encoding/hex"
-	"errors"
-	"time"
 )
-
-// How long the prompt waits for the agent's name, which it does without where the name does not come.
-const approvalsUnlockNameTimeout = 2 * time.Second
-
-// An approver side as the method uses it: *ApprovalApprover is one, and a test stands a fake in.
-type DaemonApprovalsUnlockClient interface {
-	UnlockAsk(ctx context.Context, approvalId Id) (*ApprovalUnlockAsk, error)
-	ApproveUnlocked(ctx context.Context, asked *ApprovalUnlockAsk, selected []uint32) error
-}
-
-var _ DaemonApprovalsUnlockClient = (*ApprovalApprover)(nil)
 
 // What the method is built on outside ur daemon. A nil part takes the closed reading: every caller is a harness's, and
 // there is no unlock.
@@ -46,6 +34,8 @@ type DaemonApprovalsUnlockArgs struct {
 	LostNetwork  func(ctx context.Context, call *DaemonCall) *Id
 	Unlock       func() PersonUnlock
 	Hosts        func(call *DaemonCall) bool
+	// The computer's key, for a request whose yes lasts; nil, and nil from it, for none.
+	Presence func() PresenceProvider
 	// The approver side of a Sidecar; nil for its own as a desktop app decides.
 	Approver func(sidecar *Sidecar) (DaemonApprovalsUnlockClient, error)
 	// The name of an agent; nil for what the member's agents say.
@@ -55,14 +45,14 @@ type DaemonApprovalsUnlockArgs struct {
 	Clock    Clock
 	Log      Logger
 	// the prompts of the daemon the method is for; nil is one of its own
-	desk *personUnlockDesk
+	desk *PersonUnlockDesk
 }
 
 // The method of one daemon.
 type approvalsUnlockDaemon struct {
 	args *DaemonApprovalsUnlockArgs
 	log  Logger
-	desk *personUnlockDesk
+	desk *PersonUnlockDesk
 }
 
 // The method of this daemon.
@@ -71,6 +61,7 @@ func (self *Daemon) ApprovalsUnlockMethods() []*DaemonMethod {
 		UnderHarness: programDaemonUnderHarness(self),
 		LostNetwork:  programDaemonLostNetwork(self),
 		desk:         self.sharedUnlockDesk(),
+		Presence:     self.PresenceProvider,
 		Hosts: func(call *DaemonCall) bool {
 			running, ok := self.SidecarForNetwork(call.NetworkId)
 			return ok && running == call.Sidecar
@@ -95,13 +86,16 @@ func DaemonApprovalsUnlockMethods(args *DaemonApprovalsUnlockArgs) []*DaemonMeth
 	if own.Hosts == nil {
 		own.Hosts = func(call *DaemonCall) bool { return true }
 	}
+	if own.Presence == nil {
+		own.Presence = func() PresenceProvider { return nil }
+	}
 	if own.Approver == nil {
 		own.Approver = func(sidecar *Sidecar) (DaemonApprovalsUnlockClient, error) {
 			approver, err := sidecar.ApprovalApprover()
 			if err != nil {
 				return nil, err
 			}
-			return approver.ForHost(ApprovalHostAppRemote), nil
+			return approver.ForHost(ApprovalHostAppRemote).WithPresence(own.Presence()), nil
 		}
 	}
 	if own.AgentName == nil {
@@ -142,99 +136,13 @@ func (self *approvalsUnlockDaemon) approve(ctx context.Context, call *DaemonCall
 	}
 	ctx, end := mailSecretWhileOpen(ctx, call)
 	defer end()
-	if err := self.unlocked(ctx, call, approver, params); err != nil {
-		reason, ok := approvalsUnlockReason(err)
-		if !ok {
-			return nil, err
-		}
-		return &DaemonApprovalsUnlockReply{Refused: reason}, nil
+	asking := &approvalsUnlockAsking{
+		approver:  approver,
+		desk:      self.desk,
+		log:       self.log,
+		agentName: func(ctx context.Context, agentId Id) string { return self.args.AgentName(ctx, call.Sidecar, agentId) },
+		stands:    func() bool { return self.args.Hosts(call) && mailSecretOpen(call) },
+		key:       newApprovalsUnlockKey(call.Sidecar, self.args.Presence()),
 	}
-	self.log.Infof("[approval]the person unlocked this computer to approve request %s", params.ApprovalId)
-	return &DaemonApprovalsUnlockReply{Approved: true}, nil
-}
-
-// Reads the request, asks the person and approves it, or says why not.
-func (self *approvalsUnlockDaemon) unlocked(ctx context.Context, call *DaemonCall, approver DaemonApprovalsUnlockClient, params *DaemonApprovalsUnlockParams) error {
-	asked, err := approver.UnlockAsk(ctx, params.ApprovalId)
-	if err != nil {
-		return err
-	}
-	if asked.Review != params.Review {
-		return ErrApprovalUnlockChanged
-	}
-	var selected []uint32
-	if params.Selected != nil {
-		// an empty list stays one, which is refused and never read as every event
-		selected = append([]uint32{}, *params.Selected...)
-	}
-	prompt := &PersonUnlockPrompt{Purpose: PersonUnlockApprove, Act: asked.Act, Code: asked.Code}
-	switch {
-	case asked.MailDomain != "":
-		prompt.Purpose = PersonUnlockMailReceive
-	case asked.Outside:
-		prompt.Purpose = PersonUnlockApproveOutside
-	}
-	if asked.AgentId != (Id{}) {
-		nameCtx, cancel := context.WithTimeout(ctx, approvalsUnlockNameTimeout)
-		prompt.Agent = self.args.AgentName(nameCtx, call.Sidecar, asked.AgentId)
-		cancel()
-		if promptLine(prompt.Agent) == "" {
-			prompt.Agent = hex.EncodeToString(asked.AgentId[:4])
-		}
-	}
-	if err := self.desk.ask(ctx, prompt); err != nil {
-		return err
-	}
-	if !self.args.Hosts(call) || !mailSecretOpen(call) {
-		// the prompt may have stood for minutes
-		return &PersonUnlockRefusal{Reason: PersonUnlockEnded}
-	}
-	if err := approver.ApproveUnlocked(ctx, asked, selected); err != nil {
-		if ctx.Err() != nil {
-			return &PersonUnlockRefusal{Reason: PersonUnlockEnded}
-		}
-		return err
-	}
-	return nil
-}
-
-// The reason a refusal carries for err, false for a failure that is none.
-func approvalsUnlockReason(err error) (PersonUnlockReason, bool) {
-	var refusal *PersonUnlockRefusal
-	switch {
-	case errors.As(err, &refusal):
-		return refusal.Reason, true
-	case errors.Is(err, ErrApprovalUnlockChanged):
-		return PersonUnlockChanged, true
-	case errors.Is(err, ErrSidecarApprovalUnknown), errors.Is(err, ErrRecordApprovalUnknown), errors.Is(err, ErrRecordApprovalCancelled):
-		return ApprovalsUnlockGone, true
-	case errors.Is(err, ErrApprovalUnlockNotOwn), errors.Is(err, ErrSidecarApprovalNotEligible):
-		return ApprovalsUnlockNotOwn, true
-	case errors.Is(err, ErrApprovalUnlockLasting):
-		return ApprovalsUnlockNotSingle, true
-	case errors.Is(err, ErrApprovalUnlockPolicy):
-		return ApprovalsUnlockPolicy, true
-	case errors.Is(err, ErrApprovalUnshown), errors.Is(err, ErrApprovalDetailSealed), errors.Is(err, ErrApprovalListenName),
-		errors.Is(err, ErrApprovalCalendarLinkChanged):
-		return ApprovalsUnlockUnshown, true
-	}
-	return "", false
-}
-
-// The name on the card of the member's agent agentId, empty where none reads.
-func approvalsUnlockAgentName(ctx context.Context, sidecar *Sidecar, agentId Id) string {
-	client, err := sidecar.AgentsClient()
-	if err != nil {
-		return ""
-	}
-	read, err := client.ReadAgents(ctx, &AgentsReadArgs{IncludeRetired: true})
-	if err != nil {
-		return ""
-	}
-	for _, agent := range read.Agents {
-		if agent != nil && agent.Card != nil && agent.Card.AgentCardRead != nil && agent.Card.Card != nil && agent.Card.Card.AgentId == agentId {
-			return string(agent.Card.Card.Name)
-		}
-	}
-	return ""
+	return asking.approve(ctx, params)
 }

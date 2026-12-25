@@ -78,8 +78,12 @@ func inferEngineConfineAvailable() error {
 	return nil
 }
 
-// See infer_engine_confine.go: ur-engine.exe beside ur.exe.
+// See infer_engine_confine.go: ur-engine.exe beside ur.exe, its links resolved: winget puts a link to ur.exe on PATH, and a
+// process started through one names the link.
 func inferEngineDefaultHelperPath(executable string) string {
+	if resolved, err := filepath.EvalSymlinks(executable); err == nil {
+		executable = resolved
+	}
 	return filepath.Join(filepath.Dir(executable), inferEngineHelperName())
 }
 
