@@ -207,11 +207,7 @@ func (self *urDoctor) daemon(ctx context.Context) []urDoctorFinding {
 	}
 	activity := &urDoctorActivity{}
 	if statusErr == nil && self.query(ctx, urMethodDoctorHooks, activity) == nil {
-		runs := "runs"
-		if activity.Open == 1 {
-			runs = "run"
-		}
-		preview += fmt.Sprintf("%d open %s. ", activity.Open, runs)
+		preview += activity.openRuns()
 	}
 	preview += "Restart the " + cli.instance + " daemon. Open runs may be interrupted"
 	if statusErr == nil {
