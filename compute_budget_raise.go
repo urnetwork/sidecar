@@ -151,15 +151,6 @@ func computeBudgetRaisePresent(ctx context.Context, broker ComputeBudgetRaiseBro
 	return reference, nil
 }
 
-// The broker's stored result a use's reference holds.
-func ParseComputeBudgetRaiseReference(reference []byte) (*protocol.ComputeBudgetRaiseAnswer, error) {
-	answer := &protocol.ComputeBudgetRaiseAnswer{}
-	if err := proto.Unmarshal(reference, answer); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrComputeBudgetRaiseAnswer, err)
-	}
-	return answer, nil
-}
-
 // Kind 21's Lookup through broker: the request again under its key, done with the stored result, anything else
 // uncertain.
 func ComputeBudgetRaiseLookup(broker ComputeBudgetRaiseBroker) SidecarEffectLookup {
