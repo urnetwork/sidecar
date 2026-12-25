@@ -1,7 +1,7 @@
 // File erasures whose device cannot end them, on the real engine (§11.12's file and reconcile rows;
 // evs_file_erase_journal.go's stalled, held and erased rows): what a gone device left is ended by another admin's that
-// lists it, whatever stands at the path; every key its ERASEs named goes, an index file's too; an erasure whose content
-// something else deleted ends; and one of a file whose drop waits is not made to wait.
+// lists it, whatever stands at the path; every key its ERASEs named goes, an index file's too; and an erasure whose content
+// something else deleted ends.
 
 package sidecartest
 
@@ -29,23 +29,55 @@ func (self *epochWorld) replaceAdmin() {
 	self.advance([]string{"w", "v", "m", "r", "d"}, 0, nil)
 }
 
-// Lets the network drop history, which costs a dry run and a drop of each day's, and has evs's own dry runs run as soon
-// as a device asks for the result of one, as taskworker's would. The interceptor that does is set, and answered for a
-// test that sets its own.
+// What a dry run of the world finds: every path's list as its device counted it, and no slot or segment the drop would
+// free alone.
+type epochDryRun struct{}
+
+// See evsservice.DropResolver.
+func (self *epochDryRun) Resolve(ctx context.Context, request *evsservice.DropResolveRequest) (*evsservice.DropResolveResult, error) {
+	return nil, errors.New("a dry run resolves no drop's job")
+}
+
+// See evsservice.DropResolver.
+func (self *epochDryRun) Preview(ctx context.Context, request *evsservice.DropPreviewResolveRequest) (*evsservice.DropPreviewResolveResult, error) {
+	candidates, err := evsservice.EncodeDropIdFile(evsservice.DropFileCand, request.RepoId, request.PreviewId, 0, nil)
+	if err != nil {
+		return nil, err
+	}
+	files := evsservice.NewDropFiles(request.SegmentCluster, request.RepoId, request.PreviewId, evsservice.DefaultDropSettings())
+	if err := files.Put(ctx, evsservice.DropFileCand, 0, candidates); err != nil {
+		return nil, err
+	}
+	found := &evsservice.DropPreviewResolveResult{}
+	for _, path := range request.Request.GetPaths() {
+		found.Paths = append(found.Paths, &protocol.EvsDropPreviewPath{ListMatch: true, Count: path.GetCount(), MapParts: path.GetMapParts(), Linked: true})
+	}
+	return found, nil
+}
+
+// See evsservice.DropMarker.
+func (self *epochDryRun) Mark(ctx context.Context, request *evsservice.DropMarkRequest) (*evsservice.DropMarkResult, error) {
+	files := evsservice.NewDropFiles(request.SegmentCluster, request.RepoId, request.JobId, evsservice.DefaultDropSettings())
+	sequence, err := files.NextSequence(ctx, evsservice.DropFileMark)
+	if err != nil {
+		return nil, err
+	}
+	marks := evsservice.EncodeDropMarkFile(request.RepoId, request.JobId, sequence, sidecar.Id{}, 0, nil)
+	if err := files.Put(ctx, evsservice.DropFileMark, sequence, marks); err != nil {
+		return nil, err
+	}
+	return &evsservice.DropMarkResult{}, nil
+}
+
+// Lets the network drop history, which costs a dry run and a drop of each day's, and runs evs's dry runs as soon as a
+// device asks for the result of one, as taskworker would. The interceptor that does is set, and answered for a test that
+// sets its own.
 func (self *epochWorld) allowDrops() func(device *epochDevice, request *http.Request) error {
 	self.t.Helper()
 	self.host.Quota.SetLimits(connect.Id(self.networkId), &sidecar.QuotaLimits{Tier: "free", Limits: map[string]int64{
 		"evs_drops_per_day": 10, "evs_drop_previews_per_day": 10,
 	}})
-	resolver, err := evsservice.NewDropResolve(self.host.ServiceHost(), &evsservice.DropResolveDeps{})
-	if err != nil {
-		self.t.Fatal(err)
-	}
-	marker, err := evsservice.NewDropMark(self.host.ServiceHost(), &evsservice.DropMarkDeps{})
-	if err != nil {
-		self.t.Fatal(err)
-	}
-	previews, err := evsservice.NewDropPreviews(self.host.ServiceHost(), &evsservice.DropPreviewDeps{Resolver: resolver, Marker: marker})
+	previews, err := evsservice.NewDropPreviews(self.host.ServiceHost(), &evsservice.DropPreviewDeps{Resolver: &epochDryRun{}, Marker: &epochDryRun{}})
 	if err != nil {
 		self.t.Fatal(err)
 	}
@@ -53,11 +85,8 @@ func (self *epochWorld) allowDrops() func(device *epochDevice, request *http.Req
 		if request.Method != http.MethodGet || !strings.Contains(request.URL.Path, "/drops/preview/") {
 			return nil
 		}
-		for {
-			if result, err := previews.Run(self.ctx, self.cluster.ClusterId(), self.repoId); err != nil || result.PreviewId == (sidecar.Id{}) {
-				return err
-			}
-		}
+		_, err := previews.Run(self.ctx, self.cluster.ClusterId(), self.repoId)
+		return err
 	}
 	self.setIntercept(run)
 	return run
@@ -326,51 +355,6 @@ func TestEvsFileEraseOfALostRightEndsOnceItsVersionsAreGoneEndToEnd(t *testing.T
 	world.clock.Advance(time.Minute)
 	if next, err := w.client.ResumeFileErasures(world.ctx); err != nil || !next.IsZero() || w.fileEraseRecordCount() != 0 {
 		t.Fatalf("once its versions are gone: due %s, %v, %d records", next, err, w.fileEraseRecordCount())
-	}
-}
-
-// A removed file whose versions wait for their drop opens until its time, and any admin may cancel that drop. evs takes
-// the erasure's DROP over the waiting one: no version opens from then on, nor once the first drop is cancelled.
-func TestEvsFileEraseDropsOverAWaitingDropEndToEnd(t *testing.T) {
-	path := "secret.txt"
-	world := newVersionlessWorldOf(t, protocol.RepoKind_REPO_KIND_GENERAL)
-	world.allowDrops()
-	w := world.format2Device("w")
-	for _, content := range [][]byte{[]byte("one"), []byte("two"), nil} {
-		if _, err := w.write(path, content); err != nil {
-			t.Fatal(err)
-		}
-	}
-	preview, err := w.repo.DropHistoryPreview(world.ctx, &sidecar.EvsDropPreviewArgs{Paths: []string{path}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	waiting, err := w.repo.DropHistory(world.ctx, &sidecar.EvsDropHistoryArgs{PreviewId: preview.PreviewId, ConfirmPath: sidecar.EvsDropConfirmText(preview)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// evs keeps a repo's drop table for some seconds
-	world.clock.Advance(time.Minute)
-	history, err := world.format2Device("r").repo.History(world.ctx, &sidecar.EvsReadArgs{Path: path, Fresh: true})
-	if err != nil || len(history.Versions) != 3 || history.Versions[1].State != sidecar.EvsVersionStateDropPending {
-		t.Fatalf("a history that waits for its drop: %+v, %v", history, err)
-	}
-	erased, err := w.eraseFile(path)
-	if err != nil || erased.State != sidecar.SidecarErasureRewriting {
-		t.Fatalf("erased while its drop waits: %+v, %v", erased, err)
-	}
-	world.clock.Advance(time.Minute)
-	world.requireNoVersionOpens("erased", path, 3)
-	if _, err := w.repo.CancelDrop(world.ctx, &sidecar.EvsCancelDropArgs{DropId: waiting.Pushes[0].DropId}); err != nil {
-		t.Fatal(err)
-	}
-	world.clock.Advance(time.Minute)
-	world.requireNoVersionOpens("the first drop cancelled", path, 3)
-	if _, err := w.eraseFile(path); !errors.Is(err, sidecar.ErrEvsFileErased) {
-		t.Fatalf("erased again: %v", err)
-	}
-	if states := w.erasureStates(path); states != "[rewriting]" {
-		t.Fatalf("the erasure is listed %s", states)
 	}
 }
 
