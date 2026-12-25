@@ -7,8 +7,12 @@ package sidecar
 import (
 	"bytes"
 	"crypto/sha256"
+	"errors"
 	"net/http"
 	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // What a device had not merged into the store that left it goes into the island it begins, from the start and asked
@@ -196,5 +200,64 @@ func TestALeftDeviceNamedAtOnceEndsItsGoingOver(t *testing.T) {
 			t.Errorf("%+v: its sealing is paused: %t", c, device.headCheckStatuses.sealPaused)
 		}
 		device.headCheckStatuses.stateLock.Unlock()
+	}
+}
+
+// What waited for the island a device began once a store left it comes onto it also where its person named that island the
+// network's store before all of it came: a pass sends an unfinished merge there and may file the repos of the queued
+// changes, and the status counts those as on their way. No other network store of this device's takes any of it.
+func TestWhatWaitedComesOntoAnIslandNamedTheNetworksStore(t *testing.T) {
+	world := newStorageJoinTestWorld(t)
+	genesis, leftGenesis := storageJoinTestGenesis(world.net), bytes.Repeat([]byte{1}, 32)
+	thisId, laptopId := world.holder.sidecarId, NewId()
+	for _, began := range []bool{true, false} {
+		// the world's log names this device the holder, as the person did on the island
+		device := newStorageJoinTestDevice(t, world.net.networkId, world.holder)
+		device.ownIsland(world.net)
+		device.sidecar.installStorageJoinHolder()
+		if err := device.sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
+			record.StoreInUse = &storageStateStoreRef{Mode: StorageModeNetwork, HolderId: &thisId, GenesisSha256: genesis}
+			if began {
+				record.StoresOwn = []storageStateOwnStore{{Directory: bytes.Repeat([]byte{2}, 32), GenesisSha256: genesis, LeftSha256: leftGenesis}}
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		device.sidecar.RefreshCurrentStore()
+		device.sidecar.SetCurrentStoreGenesis(genesis)
+		device.sidecar.RefreshCurrentStore()
+		merge, err := device.sidecar.StorageMigrations().Propose(t.Context(), &StorageMigrationProposal{
+			MigrationId: NewId(), Reason: SidecarMigrationDesignated,
+			Source:       StorageStoreRef{Mode: StorageModeIsland, HolderId: &thisId, GenesisSha256: bytes.Repeat([]byte{3}, 32)},
+			Destinations: []StorageStoreRef{{Mode: StorageModeNetwork, HolderId: &laptopId, GenesisSha256: leftGenesis}},
+			Repos:        []*SidecarMigrationRepo{{RepoId: NewId(), Admin: true}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		device.pass()
+		inUse := device.inUse()
+		if !storageCurrentTestIs(inUse, StorageModeNetwork, &thisId) || !bytes.Equal(inUse.GenesisSha256, genesis) {
+			t.Fatalf("the store in use is %+v", inUse)
+		}
+		merge, err = device.sidecar.StorageMigrations().Get(merge.MigrationId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if carried := len(merge.Destinations) == 1 && storageMoveSameRef(merge.Destinations[0], inUse); carried != began {
+			t.Errorf("began here %t: the merge goes into %+v", began, merge.Destinations)
+		}
+		want := ErrSidecarActMode
+		if began {
+			// the filing is let through, and only the fixture's missing client ends it
+			want = ErrEvsNoConfig
+		}
+		create := &protocol.RepoCreate{RepoId: NewId().Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL}
+		if err := device.sidecar.fileLeftRepo(t.Context(), bridge.SignedType_SIGNED_REPO_CREATE, create); !errors.Is(err, want) {
+			t.Errorf("began here %t: a repo for what waited: %v, not %v", began, err, want)
+		}
+		if state := device.sidecar.StorageStatus(); state.Mode != string(StorageModeNetwork) || state.takesLeft != began {
+			t.Errorf("began here %t: the status is %+v", began, state)
+		}
 	}
 }

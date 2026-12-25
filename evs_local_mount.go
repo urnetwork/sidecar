@@ -467,9 +467,15 @@ func (self *EvsMounts) Add(ctx context.Context, repoId Id, args *EvsMountArgs) (
 	if err := mount.hardenGit(ctx); err != nil {
 		return nil, err
 	}
-	for _, setting := range [][]string{
+	procReceiveRefs := [][]string{
 		{"config", "--replace-all", "receive.procReceiveRefs", "refs/heads"},
 		{"config", "--add", "receive.procReceiveRefs", "refs/tags"},
+	}
+	// left alone where they stand: a tag pushed between the two would be git's own to take, and never reach evs
+	if set, err := self.git.Run(ctx, mount.BareDir, "config", "--get-all", "receive.procReceiveRefs"); err == nil && string(set) == "refs/heads\nrefs/tags\n" {
+		procReceiveRefs = nil
+	}
+	for _, setting := range append(procReceiveRefs, [][]string{
 		{"config", "receive.advertiseAtomic", "false"},
 		{"config", "core.hooksPath", mount.HooksDir},
 		{"config", "core.sharedRepository", evsLocalSharedRepository},
@@ -482,7 +488,7 @@ func (self *EvsMounts) Add(ctx context.Context, repoId Id, args *EvsMountArgs) (
 		{"config", "core.logAllRefUpdates", "false"},
 		// evs's main is the repo's default branch, which a clone checks out
 		{"symbolic-ref", "HEAD", evsGitBranchPrefix + string(EvsMainRefName)},
-	} {
+	}...) {
 		if _, err := self.git.Run(ctx, mount.BareDir, setting...); err != nil {
 			return nil, err
 		}

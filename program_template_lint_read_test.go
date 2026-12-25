@@ -35,6 +35,11 @@ func TestProgramTemplateLintReaders(t *testing.T) {
 		{name: "deny cut short", reader: "cargo-deny", exit: 2, output: banned + "\n", broken: true},
 		{name: "sarif", reader: "sarif", exit: 1, output: sarif, want: []string{"detekt.style.MagicNumber src/User.kt:3 warning suppressions=0"}},
 		{name: "a killed run", reader: "tsc", exit: 137, broken: true},
+		// ESLint says with 2 that its list of suppressions has more than the code, and its report still decides
+		{name: "eslint after a fix of a suppressed finding", reader: "eslint", exit: 2, output: `[{"filePath":"src/user.ts","messages":[]}]`},
+		{name: "eslint with another finding beside it", reader: "eslint", exit: 2, output: `[{"filePath":"src/user.ts","messages":[{"ruleId":"no-debugger","line":2}]}]`, want: []string{`src/user.ts {"ruleId":"no-debugger","line":2}`}},
+		{name: "eslint that broke off", reader: "eslint", exit: 2, broken: true},
+		{name: "eslint with a file it can't read", reader: "eslint", exit: 2, output: `[{"filePath":"src/user.ts","messages":[{"ruleId":null,"fatal":true,"line":2}]}]`, broken: true},
 		{name: "a formatter's list", reader: "format-diff", exit: 1, output: "src/a.ts\nsrc/b.ts\n", want: []string{"src/a.ts", "src/b.ts"}},
 		{name: "a formatter's diff", reader: "format-diff", exit: 1, output: "--- app/a.py\t2026-01-01 00:00:00.000000+00:00\n+++ app/a.py\t2026-01-01 00:00:09.000000+00:00\n@@ -1 +1 @@\n-x = {  }\n+x = {}\n@@ -4,2 +4,2 @@\n y = 1\n---- a.py\n+-- a.py\n--- app/b.py\n+++ app/b.py\n@@ -1 +1 @@\n-z=1\n+z = 1\n",
 			want: []string{"app/a.py", "app/b.py"}},

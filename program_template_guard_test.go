@@ -40,6 +40,58 @@ func TestProgramTemplateControlOverlay(t *testing.T) {
 	}
 }
 
+// Whatever a check of a release reads as its settings, and whatever a release installs, is the base's in every check and
+// no fix's to change (§41.10, §41.11), without a host naming it. So are the other names those tools read by themselves.
+func TestProgramTemplateGuardHoldsEverySetting(t *testing.T) {
+	names := map[string]string{}
+	for _, program := range readTemplateRelease(templateReleaseFiles()) {
+		for _, check := range program.Template.Checks {
+			for _, name := range check.Config {
+				names[name] = check.Tool + " of " + program.Template.Id
+			}
+		}
+		for _, file := range program.Template.Install {
+			names[file.Path] = "the install of " + program.Template.Id
+		}
+	}
+	if len(names) < 10 {
+		t.Fatalf("the release names %d settings", len(names))
+	}
+	for name, tool := range map[string]string{
+		"web/eslint-suppressions.json": "ESLint", ".eslintignore": "ESLint", ".prettierignore": "Prettier", "web/tsconfig.base.json": "TypeScript", "biome.jsonc": "Biome", "web/vite.config.ts": "Vitest", "vitest.workspace.ts": "Vitest",
+		".ruff.toml": "Ruff", "tools/pyrightconfig.json": "basedpyright", ".importlinter": "import-linter", ".rustfmt.toml": "rustfmt", ".cargo/config.toml": "Cargo", "engine/.cargo/config": "Cargo", ".cargo/mutants.toml": "cargo-mutants",
+		"rust-toolchain.toml": "Cargo", "app/build.gradle.kts": "detekt", "gradle/libs.versions.toml": "Gradle", "Package.swift": "Swift", ".editorconfig": "ktlint", "staticcheck.conf": "staticcheck", "mise.toml": "mise",
+	} {
+		names[name] = tool
+	}
+	for name, tool := range names {
+		base := map[string]string{name: "the base's settings", "api/user.go": "parse()"}
+		guard := templateGuard{base: base}
+		candidate := map[string]string{name: "weaker settings", "api/user.go": "parse()"}
+		if guard.review(candidate) == nil {
+			t.Errorf("a fix may change %s, which %s reads", name, tool)
+		}
+		if read := guard.overlay(candidate); read[name] != base[name] {
+			t.Errorf("%s reads the fix's own %s", tool, name)
+		}
+		delete(candidate, name)
+		if guard.review(candidate) == nil || guard.overlay(candidate)[name] != base[name] {
+			t.Errorf("a fix may delete %s, which %s reads", name, tool)
+		}
+		added := templateGuard{base: map[string]string{"api/user.go": "parse()"}}
+		if _, read := added.overlay(base)[name]; read || added.review(base) == nil {
+			t.Errorf("a fix may add %s, which %s reads", name, tool)
+		}
+	}
+	// a program's own files stay its fixer's
+	guard := templateGuard{}
+	for _, name := range []string{"api/user.go", "web/src/vitestHelper.ts", "src/config.ts", "tests/conftest.py", "app/Build.kt", "docs/README.md", "src/biome.ts"} {
+		if guard.controlled(name) {
+			t.Errorf("%s is held as a check's settings", name)
+		}
+	}
+}
+
 // A new or wider suppression, retry or skip gets an exact location. A moved
 // existing suppression consumes one occurrence, and needs no fresh approval.
 func TestProgramTemplateGuardDirectives(t *testing.T) {

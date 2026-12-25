@@ -27,7 +27,9 @@
 //	           restores it (the store's WriteToken)
 //	unsent     a request that never left the device, no exit, name or provider answering, presented nothing: the note
 //	           goes, so the attempt reads as never presented, then the attempt, for the next call to begin anew. Where the
-//	           retry within the grace was the one that never left, its note says the retry is still to come
+//	           retry within the grace was the one that never left, its note says the retry is still to come. Another device
+//	           may have given the answer up meanwhile: an attempt cleared with its token unspent restores the connection,
+//	           as its answer would
 //	call ends  a presentation goes on to its answer's write without the call that asked for it, and an answer the store
 //	           does not take yet is offered it again until StrictPresentTimeout (oauth_present.go), so neither a stopped
 //	           run nor a moment without evs loses the answer
@@ -537,6 +539,15 @@ func (self *ConnectionClient) refusedStrict(ctx context.Context, attempt *Connec
 	return nil, false, serviceRefusal(ServiceCodeUnreachable, nil, "the provider refused the refresh (%s)", refusal.code)
 }
 
+// Ends the attempt in connection, whose refresh names it, its token unspent (see the file header's unsent and refused
+// rows): the login is as good as before the attempt, so one another device gave up for lost serves again.
+func (self *ConnectionRefreshAttempt) clear(connection *Connection) {
+	if self.current(connection) && connection.State == ConnectionStateRejected && connection.Reason == ConnectionReasonRefreshLost {
+		connection.State, connection.Reason = ConnectionStateActive, ""
+	}
+	connection.Refresh = nil
+}
+
 // Clears the record's refresh while it names the attempt.
 func (self *ConnectionClient) clearAttempt(ctx context.Context, attempt *ConnectionRefreshAttempt) error {
 	_, err := attempt.store.Update(ctx, attempt.repoId, func(connection *Connection) (*Connection, error) {
@@ -544,7 +555,7 @@ func (self *ConnectionClient) clearAttempt(ctx context.Context, attempt *Connect
 		if refresh == nil || !bytes.Equal(refresh.AttemptId, attempt.Refresh.AttemptId) {
 			return nil, nil
 		}
-		connection.Refresh = nil
+		attempt.clear(connection)
 		return connection, nil
 	})
 	if err == nil {

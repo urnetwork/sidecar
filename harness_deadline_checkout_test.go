@@ -23,6 +23,8 @@ type testDeadlineCheckout struct {
 	added string
 	// The copy holding the original tests, while there is one.
 	original string
+	// The copies in the container when the run begins.
+	left     []string
 	commands []string
 	dirs     []string
 }
@@ -72,7 +74,11 @@ func (self *testDeadlineCheckout) Exec(ctx context.Context, spec *EnclaveContain
 		fmt.Fprint(spec.Stdout, "A\x00"+added+"\x00")
 	case strings.Contains(command, "--raw "):
 		fmt.Fprintln(spec.Stdout, ":000000 100644 0000000 ddddddd A\t"+added)
-	case strings.Contains(command, "g clone ") || strings.Contains(command, "rm -rf -- /tmp/ur-later-"):
+	case strings.HasSuffix(command, harnessCopyList):
+		for _, left := range self.left {
+			fmt.Fprintln(spec.Stdout, left)
+		}
+	case strings.Contains(command, "g clone ") || strings.Contains(command, "rm -rf -- /tmp/ur-"):
 	default:
 		status = 1
 	}
