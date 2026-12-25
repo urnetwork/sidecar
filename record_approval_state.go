@@ -341,6 +341,24 @@ func approvalUsable(state *ApprovalLedgerState, logCancelled bool, now time.Time
 	return uint32(len(state.Reserves)) < uses && now.UnixMilli() <= notAfterMillis
 }
 
+// The rows the recorded outcome follows, as a calendar's card reads them. Decisions and receipts written later belong to a
+// different observation.
+func calendarLedgerBeforeOutcome(state *ApprovalLedgerState, recorded *ApprovalOutcome) *ApprovalLedgerState {
+	decisionCount, outcomeIndex := 0, 0
+	for i, row := range state.Rows {
+		switch row.Kind {
+		case ApprovalLedgerDecision:
+			decisionCount += 1
+		case ApprovalLedgerOutcome:
+			if state.Outcomes[outcomeIndex] == recorded {
+				return &ApprovalLedgerState{ApprovalId: state.ApprovalId, Rows: state.Rows[:i], Decisions: state.Decisions[:decisionCount], SetAside: state.SetAside}
+			}
+			outcomeIndex += 1
+		}
+	}
+	return nil
+}
+
 // One kept decision, parsed, with its Signed as stored.
 type approvalKeptDecision struct {
 	decision *StoredApprovalDecision
