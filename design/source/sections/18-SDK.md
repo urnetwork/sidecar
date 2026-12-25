@@ -553,6 +553,9 @@ type SidecarPairing struct { // json in the C ABI and js; §5.8's storage.pairin
 	Number       string // confirming: the pairing number, 60 digits in 12 groups of 5, as both devices show it
 	                    // (§5.6's pairing row); "" otherwise
 	Confirmed    bool   // this island has signed its admission of the peer
+	FilingPending bool  // confirming: both persons confirmed, and that admission has not landed in this island's log,
+	                    // so the devices are not paired yet
+	NotFiled     bool   // ended: that admission was refused or lapsed before it landed, so they never paired here
 	Receiver     bool   // the peer is the network's mail receiver, whose mail this device reads through it (§15.4)
 	SinceMillis  int64
 }

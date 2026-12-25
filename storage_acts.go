@@ -345,7 +345,7 @@ func StoragePairingRefusal(err error) *StorageRefusalError {
 	switch {
 	case errors.Is(err, ErrIslandPairingMismatch):
 		code = StorageRefusalPairMismatch
-	case errors.Is(err, ErrIslandPairingRefused), errors.Is(err, ErrIslandPairingUnknown):
+	case errors.Is(err, ErrIslandPairingRefused), errors.Is(err, ErrIslandPairingUnknown), errors.Is(err, ErrIslandPairingFiling):
 		code = StorageRefusalRefused
 	case errors.Is(err, ErrIslandPairingOffline), errors.Is(err, ErrIslandPairingClosed):
 		code = StorageRefusalPairOffline
@@ -362,6 +362,8 @@ func StoragePairingRefusal(err error) *StorageRefusalError {
 		message = ErrIslandPairingMismatch.Error()
 	case errors.Is(err, ErrIslandPairingUnknown):
 		message = ErrIslandPairingUnknown.Error()
+	case errors.Is(err, ErrIslandPairingFiling):
+		message = ErrIslandPairingFiling.Error()
 	case errors.Is(err, ErrIslandPairingClosed):
 		message = ErrIslandPairingClosed.Error() + " on this device: open it first (ur pair add)"
 	case errors.Is(err, ErrIslandPairingOffline):
