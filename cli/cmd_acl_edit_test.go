@@ -128,7 +128,9 @@ func (self *testUrAclWorld) run(lines []string, words ...string) int {
 	return self.ur(lines, append([]string{"acl"}, words...)...)
 }
 
+// Runs ur with a terminal that answers lines, or with none for nil.
 func (self *testUrAclWorld) ur(lines []string, words ...string) int {
+	self.cli.openTty = func() (urTty, error) { return nil, errors.New("no terminal in this test") }
 	if lines != nil {
 		tty := &testTty{lines: lines}
 		self.cli.openTty = func() (urTty, error) { return tty, nil }

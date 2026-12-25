@@ -693,7 +693,8 @@ func startTestUnlockDaemon(t *testing.T, target urDaemonTarget, parent string) *
 	})
 }
 
-// This process, the daemon's caller in a test, under parent.
+// This process, the daemon's caller in a test, under parent. Its identity is its own, since a caller is the process that
+// connected.
 type testCallerTable struct {
 	parent string
 }
@@ -701,7 +702,11 @@ type testCallerTable struct {
 func (self testCallerTable) Process(pid int) (*sidecar.ProcessInfo, error) {
 	switch pid {
 	case os.Getpid():
-		return &sidecar.ProcessInfo{Identity: sidecar.ProcessIdentity{Pid: pid, StartMillis: 2}, ParentPid: math.MaxInt32, Name: "ur"}, nil
+		process, err := sidecar.SystemProcessTable().Process(pid)
+		if err != nil {
+			return nil, err
+		}
+		return &sidecar.ProcessInfo{Identity: process.Identity, ParentPid: math.MaxInt32, Name: "ur"}, nil
 	case math.MaxInt32:
 		return &sidecar.ProcessInfo{Identity: sidecar.ProcessIdentity{Pid: pid, StartMillis: 1}, ParentPid: 1, Name: self.parent}, nil
 	}

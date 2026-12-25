@@ -190,7 +190,7 @@ func TestAclPushNeedsATerminalAndAWriter(t *testing.T) {
 // acl.push is a Confirm method: only a confirmed control call saves, never MCP or an unconfirmed call.
 func TestAclPushIsConfirmOnly(t *testing.T) {
 	methods := urAclMethods(&testUrAclTarget{})
-	if len(methods) != 4 {
+	if len(methods) != 5 {
 		t.Fatalf("%d methods", len(methods))
 	}
 	for _, method := range methods {
