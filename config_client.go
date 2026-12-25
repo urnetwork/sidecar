@@ -258,8 +258,8 @@ type ConfigClientSettings struct {
 	// and its pin, with the newest bases' rows that fit in as many bytes, and a restart reads the rest from api, held to
 	// that pin, or stands on what it kept while its store is away.
 	RetainFullTail bool
-	// The most vetoes a device holds that peers' HeadChecks brought (§7.9's precedence row), one for each open recovery
-	// proposal, its own never refused: 64.
+	// The most vetoes of one signer a device holds that peers' HeadChecks brought (§7.9's precedence row), one for each
+	// open recovery proposal, its own never refused: 64.
 	MaxHeldVetoCount int
 	// The log's own tunables; nil for DefaultConfigLogSettings.
 	LogSettings *ConfigLogSettings
@@ -313,11 +313,13 @@ type ConfigClientArgs struct {
 	// it applied before a peer brought a valid veto (§7.9's precedence row). On the follower's goroutine or a
 	// HeadCheck's, under the client's lock, so it must not follow or hold anything through the client. Nil drops it.
 	RecoveryAlarm func(alarm *ConfigRecoveryAlarm)
-	// Called once this device's log stands past the reversal of an activation it refused: its fork there is over. Under
-	// the client's lock, as RecoveryAlarm. Nil for none.
-	RefusalEnded func(proposalId []byte)
-	Clock        Clock
-	Settings     *ConfigClientSettings
+	// Called once this device's log stands past the reversal of an activation it refused, with every proposal reversed by
+	// then: its fork there is over. Under the client's lock, as RecoveryAlarm. Nil for none.
+	RefusalEnded func(proposalIds [][]byte)
+	// Where this device's own vetoes are kept beside Store's. Nil for nowhere else.
+	OwnVetoes ConfigVetoRecord
+	Clock     Clock
+	Settings  *ConfigClientSettings
 	// A foreground-only member parks its recurring follows between items.
 	beforeWork sidecarWorkWait
 	// This device's own sidecar, whose signed removal the refusal of a read may carry (config_removed.go). Zero takes
@@ -1950,7 +1952,7 @@ func (self *ConfigClient) publish(log *ConfigLog, before *ConfigState, verdicts 
 	if passed := self.passed; passed != nil && passed.through.GetVersion() <= state.n {
 		self.passed = nil
 		if self.args.RefusalEnded != nil {
-			self.args.RefusalEnded(bytes.Clone(passed.fork.Refused))
+			self.args.RefusalEnded(passed.proposalIds)
 		}
 	}
 	self.settleVetoes(state)
@@ -2070,7 +2072,7 @@ func (self *ConfigClient) authorityEntry(log *ConfigLog, before *ConfigState, af
 	entry.Windows = configMovedWindows(before, after)
 	if passing := log.passingRefused(); passing != nil && after.n < passing.through.GetVersion() {
 		for i, window := range entry.Windows {
-			entry.Windows[i].Reversed = window.State == SidecarRecoveryWindowActivated && bytes.Equal(window.ProposalId, passing.fork.Refused)
+			entry.Windows[i].Reversed = window.State == SidecarRecoveryWindowActivated && self.vetoes.held.reversed(window.ProposalId, after.n)
 		}
 	}
 	entry.VoidedBindings = configVoidedBindings(before, after)

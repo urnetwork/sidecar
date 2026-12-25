@@ -913,12 +913,13 @@ func (self *ConfigLog) applyTick(state *ConfigState, kept *configKeptEntry) (*Co
 		kept.verdict.Refusal = err
 		return next.finish(), nil
 	}
-	if err := self.heldVetoFork(kept, tick); err != nil {
-		return nil, err
-	}
 	if err := configApplyTick(next, tick, activations); err != nil {
 		kept.verdict.Refusal = err
 		return newConfigStateBuilder(state, kept.n, kept.chain, kept.entry.GetTimeMs()).finish(), nil
+	}
+	// only one that takes effect: a refused tick activates nothing, and a reader that stopped at it would stop alone
+	if err := self.heldVetoFork(state, kept, tick); err != nil {
+		return nil, err
 	}
 	configAdvanceShrinks(state, next, configEntryEffects(nil, activations))
 	kept.tick, kept.activations = tick, activations

@@ -1097,10 +1097,11 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 		Emit:          self.sidecar.emitEvent,
 		ReportFork:    self.args.ReportFork,
 		RecoveryAlarm: self.sidecar.raiseRecoveryAlarm,
-		RefusalEnded: func(proposalId []byte) {
-			self.sidecar.closeRecoveryAlarm(proposalId)
+		RefusalEnded: func(proposalIds [][]byte) {
+			self.sidecar.closeRecoveryAlarms(proposalIds)
 			self.sidecar.endHeadRefusal()
 		},
+		OwnVetoes:  &sidecarVetoRecord{sidecar: self.sidecar, genesisChain: genesisChain},
 		Clock:      self.clock,
 		Settings:   settings,
 		beforeWork: self.sidecar.awaitWorkItem,
