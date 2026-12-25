@@ -688,6 +688,65 @@ func TestHarnessDeadlineReviewAfterLaterItem(t *testing.T) {
 	}
 }
 
+// §49.6, §49.12. An enclave keeps a later item on a branch, whatever its review says of it, and delivers the checkout that
+// passed. So the answer after both checks ends the run on that delivery. The reviewer compared the checkout with the
+// item's copy instead, and a good run ended for want of a check.
+func TestHarnessReviewStandsAfterAnEnclaveItem(t *testing.T) {
+	const pass = `{"pass":true,"severity":"none","criteria":["Fixed?"],"reasons":[]}`
+	const fail = `{"pass":false,"severity":"major","criteria":["Fixed?"],"reasons":[{"criterion":"Fixed?","finding":"It is not.","evidence":"login.py"}]}`
+	for reply, stage := range map[string]string{pass: "kept", fail: "tried, not kept"} {
+		run := newTestGateRun(t, map[string]string{"login.py": testGateCode, "test_login.py": testGateTests})
+		run.deliver(t)
+		agent, ctx := run.agent, t.Context()
+		selection, err := agent.harness.modelEntry(ctx, agent.currentModel())
+		if err != nil {
+			t.Fatal(err)
+		}
+		shown, messages := []string{}, []*HarnessPiMessage{}
+		reviewer := &harnessDeliveryReviewer{agent: agent, model: selection, budget: &harnessReviewBudget{}, dispatch: testReviewDispatch(&shown, pass, reply),
+			checkout: &harnessReviewCheckout{directory: harnessAttemptSource, tree: agent.delivery.checkout.original}}
+		reviewer.task.Task.Request = "Make the login tests pass"
+		agent.delivery.asked = reviewer.task.Task.Request
+		agent.reviewer = reviewer
+		if retry, end := reviewer.delivery(ctx, "The login is fixed.", nil, &messages); retry || end != nil || reviewer.tree == "" {
+			t.Fatalf("the delivery came to %t, %+v on the tree %q", retry, end, reviewer.tree)
+		}
+		delivered := reviewer.tree
+		// what the turn loop does for the item
+		if err := agent.openLaterWorkspace(ctx); err != nil {
+			t.Fatal(err)
+		}
+		agent.delivery.laterActive, agent.delivery.laterStep = 1, AgentWorkStep{Title: "Tidy the handler", Makes: []string{"login.py"}}
+		agent.startAmplifier()
+		agent.pinReviewCheckout(ctx)
+		run.write(t, agent.delivery.checkout.directory, "login.py", strings.Replace(testGateFixed, "    return 200", "    # Every name is known.\n    return 100 + 100", 1))
+		if err := agent.finishLater(ctx, "The handler is tidy.", false); err != nil {
+			t.Fatal(err)
+		}
+		if results := agent.delivery.results; len(results) != 2 || results[1].Stage != stage || len(shown) != 2 || !strings.Contains(shown[1], "Tidy the handler") {
+			t.Fatalf("the item came to %+v after %d checks", results, len(shown))
+		}
+		answer := func(text string) *harnessRunEnd {
+			t.Helper()
+			agent.startAmplifier()
+			agent.amplifier.checks = harnessOutcome{status: "none", detail: "No check applies."}
+			retry, end := reviewer.delivery(ctx, text, nil, &messages)
+			if retry || len(shown) != 2 {
+				t.Fatalf("%q came to another attempt, %t, and %d checks", text, retry, len(shown))
+			}
+			return end
+		}
+		if end := answer("I leave the push to you."); end != nil || reviewer.tree != delivered || agent.amplifier.checks.detail != "No check applies. "+harnessReviewAnswerSpent {
+			t.Fatalf("after an item that was %s, the run came to %+v and says %q", stage, end, agent.amplifier.checks.detail)
+		}
+		// what it changes in its own checkout since is still nobody's to pass
+		run.write(t, harnessAttemptSource, "login.py", testGateCode)
+		if end := answer("I put it back."); end == nil || end.errorMessage != errHarnessReviewSpent.Error() {
+			t.Fatalf("after an item that was %s, a change nobody reviewed came to %+v", stage, end)
+		}
+	}
+}
+
 // DUE-28. A runner says nothing of a constant outside any function, so a change
 // to one has no evidence and is offered. Go's stand-in here writes the profile
 // that go test writes for these lines, in which Retry never runs.

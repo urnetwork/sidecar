@@ -658,8 +658,8 @@ func computeBudgetProduct(a uint64, b uint64) (uint64, bool) {
 }
 
 // The device's budget check for INFER's router (InferBudgetGate): the budgets a call from this sidecar spends, defaults
-// and the policy's, checked against the ledger at the call's worst case. A call's run budget is its Harness's or
-// grant's, which their holders check against their own budget. Every refusal is insufficient_quota, reason budget.
+// and the policy's, and its gateway grant's, checked against the ledger at the call's worst case. A call's run budget is
+// its Harness's, which checks it against its own. Every refusal is insufficient_quota, reason budget.
 type sidecarBudgetGate struct {
 	sidecar *Sidecar
 }
@@ -681,6 +681,9 @@ func (self *sidecarBudgetGate) Admit(ctx context.Context, call *InferCall) error
 	budgetCall, err := self.sidecar.computeBudgetCall(call.Request.agentForBilling(), now)
 	if err != nil {
 		return refuse(fmt.Sprintf("the device's budgets do not read: %s", err))
+	}
+	if budgetCall.Grant, err = self.sidecar.computeBudgetGrantOf(call.Request.Budget); err != nil {
+		return refuse(fmt.Sprintf("the gateway grant's budget does not read: %s", err))
 	}
 	ledger, err := self.sidecar.BudgetLedger()
 	if err != nil {
@@ -724,6 +727,10 @@ func (self *sidecarBudgetGate) charging(ctx context.Context, call *InferCall) fu
 	if err != nil {
 		uncounted(err)
 		return nil
+	}
+	if budgetCall.Grant, err = self.sidecar.computeBudgetGrantOf(call.Request.Budget); err != nil {
+		// revoked since it was admitted: the call still counts in its agent's budgets and the device's
+		uncounted(err)
 	}
 	budgets := ComputeBudgetsFor(budgetCall, self.sidecar.settings.Budget, now)
 	return func(chargeNanoUsd uint64) {

@@ -335,6 +335,76 @@ func (self *urFileEditor) displaced(ctx context.Context, result *sidecar.FileEdi
 	return nil
 }
 
+// The one name a private copy of a file has in its folder, false for a name that is no plain one.
+func urFileCopyName(target string) (string, bool) {
+	name := path.Base(target)
+	return name, name != "." && filepath.IsLocal(name) && name == filepath.Base(name) && !strings.ContainsAny(name, "\\:")
+}
+
+// Opens the file again where the daemon no longer knows this editor, as after it restarted. The edit goes on only from
+// the version it began on. Over a later one a save would take back what changed since, so the text stays here then.
+func (self *urFileEditor) reattach(ctx context.Context) bool {
+	current := self.opened
+	answer, err := self.call(ctx, "files.status", &sidecar.FileEditorCall{SessionId: current.SessionId})
+	if err == nil && answer != nil && answer.Editor != nil || err != nil && strings.Contains(err.Error(), sidecar.ErrFileEditorBusy.Error()) {
+		// the daemon has the editor, or still works on the last draft, so opening the file again mends nothing
+		return false
+	}
+	selection := self.selection
+	selection.DraftId = current.DraftId
+	answer, err = self.call(ctx, "files.open", &sidecar.FileEditorCall{FileOpenArgs: selection})
+	if err != nil || answer == nil || answer.Editor == nil || answer.Editor.SessionId == "" {
+		return false
+	}
+	next := answer.Editor
+	if next.Path != current.Path || next.Version != current.Version || next.ReadOnly != "" {
+		self.call(ctx, "files.leave", &sidecar.FileEditorCall{SessionId: next.SessionId})
+		return false
+	}
+	reopened := *current
+	reopened.SessionId, reopened.DraftId = next.SessionId, next.DraftId
+	self.opened = &reopened
+	return true
+}
+
+// Seals the person's text as their draft, in a new editor where the daemon lost the one it had.
+func (self *urFileEditor) keep(ctx context.Context, text string) error {
+	draft := func() error {
+		_, err := self.call(ctx, "files.draft", &sidecar.FileEditorCall{SessionId: self.opened.SessionId, Text: text})
+		return err
+	}
+	err := draft()
+	if err != nil && self.reattach(ctx) {
+		err = draft()
+	}
+	return err
+}
+
+// The last place for text the daemon did not take, as ur's own editor closes. Nothing else holds it, so it goes to a
+// private file, and the error says where that is.
+func (self *urFileEditor) rescue(ctx context.Context, text string, cause error) error {
+	if self.keep(context.WithoutCancel(ctx), text) == nil {
+		return nil
+	}
+	dir, err := makeUrHarnessInstructionsEditDirectory()
+	if err != nil {
+		return errors.Join(cause, err)
+	}
+	name, ok := urFileCopyName(self.opened.Path)
+	if !ok {
+		name = "draft.txt"
+	}
+	file := filepath.Join(dir, name)
+	release, err := prepareUrHarnessInstructionsEditFile(file, text)
+	if release != nil {
+		release()
+	}
+	if err != nil {
+		return errors.Join(cause, err)
+	}
+	return fmt.Errorf("could not keep the draft. Recover it from %s: %w", urSearchSafe(file), cause)
+}
+
 // Give the terminal to a waiting editor, using a copy for EVS, an
 // attached host or a draft that must never overwrite the base on open.
 func (self *urFileEditor) external(ctx context.Context, command string) error {
@@ -363,8 +433,8 @@ func (self *urFileEditor) external(ctx context.Context, command string) error {
 		self.report(finished.Editor, elapsed)
 		return editErr
 	}
-	name := path.Base(self.opened.Path)
-	if name == "." || !filepath.IsLocal(name) || name != filepath.Base(name) || strings.ContainsAny(name, "\\:") {
+	name, ok := urFileCopyName(self.opened.Path)
+	if !ok {
 		return sidecar.ErrFileEditorReadOnly
 	}
 	var file, dir string
@@ -423,7 +493,7 @@ func (self *urFileEditor) external(ctx context.Context, command string) error {
 		self.report(&unchanged, elapsed)
 		return editErr
 	}
-	if _, err := self.call(context.WithoutCancel(ctx), "files.draft", &sidecar.FileEditorCall{SessionId: id, Text: text}); err != nil {
+	if err := self.keep(context.WithoutCancel(ctx), text); err != nil {
 		clean = false
 		return fmt.Errorf("could not keep the draft. Recover it from %s: %w", urSearchSafe(file), err)
 	}

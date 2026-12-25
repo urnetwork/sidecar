@@ -1,0 +1,341 @@
+//go:build !sidecar_http && !ios_extension && !js
+
+// The versions pages that stand in for hints while a person waits at a client no push reaches (push_state.go).
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/urnetwork/connect"
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// A feed in a synctest bubble, whose versions route answers what the test sets and notes when it was asked.
+type unhintedTestWorld struct {
+	feed    *pushFeed
+	started time.Time
+	// the route's next page, nil while the service gives no answer
+	versions map[string]uint64
+	// how long each answer takes
+	hold  time.Duration
+	epoch uint64
+	// how long after the start each request came, since the last take
+	asked []time.Duration
+}
+
+// Inside the bubble, whose synctest.Wait orders the test's reads and writes with the feed's loop.
+func newUnhintedTestWorld(t *testing.T, interval time.Duration, versions map[string]uint64) *unhintedTestWorld {
+	t.Helper()
+	world := &unhintedTestWorld{started: time.Now(), versions: versions}
+	settings := DefaultPushClientSettings()
+	settings.UnhintedRefetchInterval = interval
+	feed, err := newPushFeed(t.Context(), settings, newTestPushStore(), nil, NewNoopLogger(), nil, world.answer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.feed = feed
+	synctest.Wait()
+	return world
+}
+
+func (self *unhintedTestWorld) answer(ctx context.Context, cursor []byte) (*protocol.PollResponse, error) {
+	self.asked = append(self.asked, time.Since(self.started))
+	if 0 < self.hold {
+		<-time.After(self.hold)
+	}
+	if self.versions == nil {
+		return nil, errors.New("no answer")
+	}
+	self.epoch += 1
+	part := &protocol.PushReset{Epoch: self.epoch, Complete: true}
+	for topic, version := range self.versions {
+		part.Versions = append(part.Versions, &protocol.TopicVersion{Topic: topic, Version: version})
+	}
+	return &protocol.PollResponse{Reset_: part}, nil
+}
+
+// Lets the bubble's time pass, and answers when the route was asked meanwhile, up to and at its end.
+func (self *unhintedTestWorld) pass(by time.Duration) []time.Duration {
+	<-time.After(by)
+	synctest.Wait()
+	return self.take()
+}
+
+func (self *unhintedTestWorld) take() []time.Duration {
+	asked := self.asked
+	self.asked = nil
+	return asked
+}
+
+func (self *unhintedTestWorld) setUnhinted(unhinted bool) []time.Duration {
+	self.feed.setUnhinted(unhinted)
+	synctest.Wait()
+	return self.take()
+}
+
+func requireUnhintedAsks(t *testing.T, what string, asked []time.Duration, want ...time.Duration) {
+	t.Helper()
+	if !slices.Equal(asked, want) {
+		t.Fatalf("%s: asked at %v, want %v", what, asked, want)
+	}
+}
+
+// While a person waits at a client no push reaches, one request every 15 s tells it of each topic that moved. None is
+// made while they look away or the push reaches it, the hourly one apart, and the next comes at once where the last
+// answer is that old, and never sooner, however often they turn.
+func TestPushFeedAsksForVersionsWhereNoHintComes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		repo := PushTopicEvs(NewId())
+		world := newUnhintedTestWorld(t, 15*time.Second, map[string]uint64{PushTopicCore: 1, PushTopicTeam: 3, repo: 7})
+		defer world.feed.close()
+		requireUnhintedAsks(t, "at start", world.take(), 0)
+		notices := []PushNotice{}
+		for _, topic := range []string{PushTopicTeam, PushTopicEvsPrefix} {
+			remove, err := world.feed.subscribe(topic, func(notice PushNotice) { notices = append(notices, notice) })
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer remove()
+		}
+		requireUnhintedAsks(t, "nobody waits", world.pass(5*time.Second))
+
+		requireUnhintedAsks(t, "a person looks", world.setUnhinted(true))
+		world.versions = map[string]uint64{PushTopicCore: 2, PushTopicTeam: 3, repo: 8}
+		requireUnhintedAsks(t, "while they look", world.pass(40*time.Second), 15*time.Second, 30*time.Second, 45*time.Second)
+		if len(notices) != 1 || notices[0].Topic != repo || notices[0].Version != 8 || !notices[0].Resync {
+			t.Fatalf("notices %+v", notices)
+		}
+
+		requireUnhintedAsks(t, "they look away", world.setUnhinted(false))
+		requireUnhintedAsks(t, "away", world.pass(10*time.Minute))
+		requireUnhintedAsks(t, "they turn back", world.setUnhinted(true), 645*time.Second)
+		for range 5 {
+			requireUnhintedAsks(t, "to", world.setUnhinted(false))
+			requireUnhintedAsks(t, "fro", world.setUnhinted(true))
+		}
+		requireUnhintedAsks(t, "looking on", world.pass(15*time.Second), 660*time.Second)
+		world.setUnhinted(false)
+		requireUnhintedAsks(t, "the hourly one", world.pass(time.Hour), 660*time.Second+time.Hour)
+	})
+}
+
+// A client whose settings name no such interval, a native one, asks hourly alone, whoever waits at it.
+func TestPushFeedOfANativeClientAsksHourlyAlone(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		world := newUnhintedTestWorld(t, 0, map[string]uint64{PushTopicCore: 1})
+		defer world.feed.close()
+		world.setUnhinted(true)
+		requireUnhintedAsks(t, "two hours", world.pass(2*time.Hour+time.Minute), time.Hour, 2*time.Hour)
+	})
+}
+
+// A service that answers nothing is asked ever less, up to five minutes apart, though a person waits: 9 times in the
+// first 9 minutes and 12 times an hour from there. One who turns to the page again asks once more, and turning to and
+// fro asks no more often than the interval. The first answer ends the backoff.
+func TestPushFeedAsksASilentServiceEverLess(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		world := newUnhintedTestWorld(t, 15*time.Second, nil)
+		defer world.feed.close()
+		world.setUnhinted(true)
+		at := func(seconds ...int) []time.Duration {
+			times := []time.Duration{}
+			for _, second := range seconds {
+				times = append(times, time.Duration(second)*time.Second)
+			}
+			return times
+		}
+		// asked at 0, where newUnhintedTestWorld left it, then after 1, 2, 4 .. 256 s and every 300 s
+		requireUnhintedAsks(t, "a silent service", world.pass(1200*time.Second), at(1, 3, 7, 15, 31, 63, 127, 255, 511, 811, 1111)...)
+
+		requireUnhintedAsks(t, "away", world.setUnhinted(false))
+		requireUnhintedAsks(t, "they turn back", world.setUnhinted(true), at(1200)...)
+		for range 5 {
+			requireUnhintedAsks(t, "to", world.setUnhinted(false))
+			requireUnhintedAsks(t, "fro", world.setUnhinted(true))
+		}
+		world.versions = map[string]uint64{PushTopicCore: 1}
+		requireUnhintedAsks(t, "answered again", world.pass(330*time.Second), at(1500, 1515, 1530)...)
+	})
+}
+
+// A person who turns to the page while a request hangs is asked for as soon as it fails, not after its backoff.
+func TestPushFeedAsksForAPersonWhoTurnedWhileARequestHung(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		world := newUnhintedTestWorld(t, 15*time.Second, nil)
+		defer world.feed.close()
+		requireUnhintedAsks(t, "at start", world.take(), 0)
+		world.hold = 40 * time.Second
+		requireUnhintedAsks(t, "a request that hangs", world.pass(time.Second), time.Second)
+		requireUnhintedAsks(t, "they turn to the page", world.setUnhinted(true))
+		world.pass(5 * time.Second)
+		world.hold = 0
+		requireUnhintedAsks(t, "it fails", world.pass(35*time.Second), 41*time.Second)
+	})
+}
+
+// api keeps what a client was hinted for an hour from its making, so a hint of its last seconds shows in no page. The
+// page that omits a topic the one before it showed tells the subscribers of all it omits to look, once. Pages an hour
+// apart, beside a resident's hints, tell no one.
+func TestPushFeedLooksAgainWhereApiForgotItsHints(t *testing.T) {
+	for _, unhinted := range []bool{true, false} {
+		synctest.Test(t, func(t *testing.T) {
+			first, second := PushTopicEvs(NewId()), PushTopicEvs(NewId())
+			world := newUnhintedTestWorld(t, 15*time.Second, map[string]uint64{PushTopicCore: 1, first: 7, second: 9})
+			defer world.feed.close()
+			notices := map[string]int{}
+			remove, err := world.feed.subscribe(PushTopicEvsPrefix, func(notice PushNotice) {
+				if !notice.Resync {
+					t.Errorf("notice %+v", notice)
+				}
+				notices[notice.Topic] += 1
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer remove()
+			world.setUnhinted(unhinted)
+			world.pass(20 * time.Second)
+			world.versions = map[string]uint64{PushTopicCore: 2, second: 9}
+			world.pass(2*time.Hour + time.Minute)
+			world.setUnhinted(false)
+			if unhinted && (len(notices) != 1 || notices[first] != 1) || !unhinted && len(notices) != 0 {
+				t.Errorf("unhinted %t: notices %v", unhinted, notices)
+			}
+			if world.feed.version(first) != 7 {
+				t.Errorf("unhinted %t: an omitted topic fell to %d", unhinted, world.feed.version(first))
+			}
+		})
+	}
+}
+
+// Every page that stands in for hints shows a core version, api's clock where no hint set one. Its subscribers hear of
+// the first, then of a hint's alone, which two pages in a row show alike, once, and again where ver expired: a page
+// looked at for an hour fetches core for its changes, not 240 times. An hourly page tells of core whatever it shows.
+func TestPushFeedTellsOfCoreWhereAHintMovedIt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		clock := uint64(1000)
+		repo := PushTopicEvs(NewId())
+		world := newUnhintedTestWorld(t, 15*time.Second, map[string]uint64{PushTopicCore: clock, repo: 7})
+		defer world.feed.close()
+		told := []uint64{}
+		remove, err := world.feed.subscribe(PushTopicCore, func(notice PushNotice) { told = append(told, notice.Version) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer remove()
+		page := func(versions map[string]uint64) []uint64 {
+			told = nil
+			world.versions = versions
+			requireUnhintedAsks(t, "a page", world.pass(15*time.Second), time.Since(world.started))
+			return told
+		}
+		tick := func() map[string]uint64 {
+			clock += 15
+			return map[string]uint64{PushTopicCore: clock, repo: 7}
+		}
+		world.setUnhinted(true)
+		if got := page(tick()); !slices.Equal(got, []uint64{clock}) {
+			t.Fatalf("the first page told of %v", got)
+		}
+		for range 3 {
+			if got := page(tick()); len(got) != 0 {
+				t.Fatalf("api's clock told of core %v", got)
+			}
+		}
+		hinted := map[string]uint64{PushTopicCore: clock + 5, repo: 7}
+		if got := page(hinted); len(got) != 0 {
+			t.Fatalf("one page told of %v", got)
+		}
+		if got := page(hinted); !slices.Equal(got, []uint64{clock + 5}) {
+			t.Fatalf("a hint's core told of %v", got)
+		}
+		if got := page(hinted); len(got) != 0 {
+			t.Fatalf("a hint's core told again of %v", got)
+		}
+		clock += 60
+		if got := page(map[string]uint64{PushTopicCore: clock}); !slices.Equal(got, []uint64{clock}) {
+			t.Fatalf("an expired ver told of core %v", got)
+		}
+
+		world.setUnhinted(false)
+		told = nil
+		clock += 3600
+		world.versions = map[string]uint64{PushTopicCore: clock}
+		world.pass(time.Hour)
+		if !slices.Equal(told, []uint64{clock}) {
+			t.Fatalf("the hourly page told of %v", told)
+		}
+	})
+}
+
+// api's clock raises core at every page where api holds no core version, which writes nothing to the store: a start
+// fetches core whatever it holds.
+func TestPushPageOfCoresClockKeepsNothing(t *testing.T) {
+	machine := testPushMachine()
+	action := machine.reset(map[string]uint64{PushTopicCore: 100}, machine.inputCount)
+	if action.changed || !slices.Equal(testNoticeTopics(action), []string{PushTopicCore}) {
+		t.Errorf("core's clock alone: %+v", action)
+	}
+	action = machine.reset(map[string]uint64{PushTopicCore: 200, PushTopicTeam: 4}, machine.inputCount)
+	if !action.changed {
+		t.Error("a team version is not kept")
+	}
+}
+
+// A page whose socket is refused learns at a versions page that its account was closed or its session ended: the 401 asks
+// for a refresh, and the refresh's refusal ends the generation, so the page says that it is signed out and asks no more. A
+// native client hears it from the platform (TestUnavailableCloseDuringTheStartAsksForNothing holds it to that).
+func TestAPageWithoutASocketEndsWithItsAccount(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	platform := newTestRefusingSidecarPlatform(connect.AuthorizationCloseUnavailable)
+	settings := testSidecarSettings(platform)
+	settings.ProtocolSettings.UnhintedRefetchInterval = 15 * time.Second
+	sidecar := newTestRunningSidecar(t, instance, &enrollment.networkId, settings)
+	atRefusal := atStatus(SidecarStateUnenrolled, 1)
+	status := awaitSidecarStatus(t, sidecar, func(status SidecarStatus) bool { return atRefusal(status) && status.Reason != "" })
+	if status.Reason != SidecarReasonRefused {
+		t.Errorf("reason %q", status.Reason)
+	}
+}
+
+// A generation tells its push client that a person waits with no push to reach them: while its client is not connected
+// and the app is in front, as a page's frame reports its tabs, and at no other time.
+func TestAGenerationSaysWhenNoPushReachesItsPerson(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	platform := newTestSidecarPlatform()
+	sidecar := newTestRunningSidecar(t, instance, &enrollment.networkId, testSidecarSettings(platform))
+	awaitSidecarStatus(t, sidecar, atStatus(SidecarStateOffline, 1))
+	feed := sidecar.runningGeneration().leg.(*sidecarConnectGeneration).pushClient.feed
+	await := func(want bool, what string) {
+		t.Helper()
+		bound := time.After(testScaled(30 * time.Second))
+		for {
+			unhinted, changed := feed.unhinted.Get()
+			if unhinted == want {
+				return
+			}
+			select {
+			case <-changed:
+			case <-bound:
+				t.Fatalf("%s: unhinted stays %t", what, unhinted)
+			}
+		}
+	}
+	await(false, "nobody has looked")
+	for range 2 {
+		sidecar.SetSearchForeground(true)
+		await(true, "a person looks")
+		platform.connected.Set(true)
+		await(false, "the client is connected")
+		platform.connected.Set(false)
+		await(true, "the connection falls")
+		sidecar.SetSearchForeground(false)
+		await(false, "they look away")
+	}
+}

@@ -2,6 +2,8 @@
 
 package sidecar_test
 
+// A session's approved work kept as its program's next version.
+
 import (
 	"errors"
 	"testing"

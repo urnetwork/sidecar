@@ -71,9 +71,10 @@ func (self *EvsClient) runHolderHints(ctx context.Context, subprotocol *Subproto
 // round lists the caller's live leases on each subscribed repo, leases again each one the holder no longer holds and
 // reads the repo fresh, as the hourly resync does; a holder that kept them is asked a listing a repo and nothing more.
 // A store's handful of devices makes no storm of it, so no random wait comes first, as one does after api's incomplete
-// reset on a background daemon. A device with no subscription asks nothing. A subscription in a repo that a followed
-// move has yet to bring up is owed its lease all the while, whose tries stand up to SubscribeRetryMaxWait apart: it is
-// asked for at once too, since that ask is what leases it at the holder (storage_follow.go's hints row). It never blocks.
+// reset on a background daemon. A device with no subscription asks nothing. A lease still owed is in no listing's
+// comparison and is asked for at once too: its next try can be SubscribeResyncInterval away, after a final refusal of the
+// store that the device left for this one, and in a repo that a followed move has yet to bring up that ask is what leases
+// it at the holder (storage_follow.go's hints row). It never blocks.
 func (self *EvsClient) holderHintsOpened() {
 	subscriber := self.subscriber
 	owed := func() bool {
@@ -83,11 +84,9 @@ func (self *EvsClient) holderHintsOpened() {
 			return false
 		}
 		now := self.clock.Now()
-		if following := self.http.currentEndpoint().following; following != nil {
-			for _, state := range subscriber.subscriptions {
-				if state.leasedAt.IsZero() {
-					state.leaseDueAt = time.Time{}
-				}
+		for _, state := range subscriber.subscriptions {
+			if state.leasedAt.IsZero() {
+				state.leaseDueAt = time.Time{}
 			}
 		}
 		if subscriber.resetResyncAt.IsZero() || now.Before(subscriber.resetResyncAt) {

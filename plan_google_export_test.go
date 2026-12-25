@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The Google plan's fixture machine and desktop driver, for the tests outside the package.
+
 import "context"
 
 // The machine the in-package fixture makes, for a test outside the package. It installs no link, and the release gate

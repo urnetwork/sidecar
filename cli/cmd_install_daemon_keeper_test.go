@@ -53,20 +53,29 @@ func (self *testKeepingUrDaemonTarget) methods() []*sidecar.DaemonMethod {
 				return nil, nil
 			},
 		},
+		{
+			Name: sidecar.DaemonMethodStorageDesignate, Confirm: true,
+			Handler: func(ctx context.Context, _ *sidecar.DaemonCall) (any, error) {
+				self.order.run(ctx, "designate")
+				return &sidecar.DaemonStorageReply{}, nil
+			},
+		},
 	}
 }
 
 func startTestKeepingDaemon(t *testing.T, target *testKeepingUrDaemonTarget) *testUrDaemon {
 	t.Helper()
 	return startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		stubbed := map[string]bool{}
 		for _, method := range target.methods() {
+			stubbed[method.Name] = true
 			if err := daemon.RegisterMethod(method); err != nil {
 				t.Fatal(err)
 			}
 		}
 		methods := urDaemonMethods("test", target, osKeyStoreKeyFile, func() []sidecar.SidecarHostCredentialStore { return nil })
 		for _, method := range methods {
-			if method.Name == urMethodIndexerRetireOne {
+			if stubbed[method.Name] {
 				continue
 			}
 			if err := daemon.RegisterMethod(method); err != nil {
@@ -219,6 +228,26 @@ func TestIndexerRmEndsWhatRestsOnIt(t *testing.T) {
 		t.Fatalf("exit %d, said %q", run.code, run.said)
 	}
 	run = runTestKeeping(t, &testKeepingUrDaemonTarget{}, []string{"yes"}, "indexer", "rm")
+	if run.code != urExitOk || strings.Contains(run.asked+run.said, "enclave") {
+		t.Fatalf("a device that keeps none: exit %d, asked %q, said %q", run.code, run.asked, run.said)
+	}
+}
+
+// A store that moves off this device takes its designation along at the end of the move, so the question that starts it
+// names what rests on that. The appointments stand until then.
+func TestIndexerRmStoreNamesWhatRestsOnIt(t *testing.T) {
+	target := &testKeepingUrDaemonTarget{kept: newTestKept("build")}
+	run := runTestKeeping(t, target, []string{"yes"}, "indexer", "rm", "--store")
+	if run.code != urExitOk || !slices.Equal(run.ran, []string{"designate"}) || len(target.kept) != 1 ||
+		!strings.Contains(run.asked, "keeps the enclave build: once the storage has moved ") || !strings.Contains(run.asked, "it waits for you.\nstop sharing") ||
+		strings.Contains(run.said, "has no keeper now") {
+		t.Fatalf("exit %d, ran %v, asked %q, said %q", run.code, run.ran, run.asked, run.said)
+	}
+	run = runTestKeeping(t, &testKeepingUrDaemonTarget{kept: newTestKept("build")}, []string{"no"}, "indexer", "rm", "--store")
+	if run.code != urExitOk || len(run.ran) != 0 {
+		t.Fatalf("after a no: exit %d, ran %v", run.code, run.ran)
+	}
+	run = runTestKeeping(t, &testKeepingUrDaemonTarget{}, []string{"yes"}, "indexer", "rm", "--store")
 	if run.code != urExitOk || strings.Contains(run.asked+run.said, "enclave") {
 		t.Fatalf("a device that keeps none: exit %d, asked %q, said %q", run.code, run.asked, run.said)
 	}

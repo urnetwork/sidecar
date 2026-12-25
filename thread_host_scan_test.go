@@ -35,6 +35,8 @@ func testThreadHostPull(number int, branch string, change func(pull map[string]a
 	return pull
 }
 
+// One look at a git host's repository gives each pull request the state its person has to act on, by their reviews, the
+// checks and who asked for what.
 func TestThreadHostSnapshot(t *testing.T) {
 	calls := newTestServiceCalls(t, nil)
 	calls.connectOwn(calls.desktop)

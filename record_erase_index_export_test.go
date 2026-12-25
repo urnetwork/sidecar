@@ -76,12 +76,13 @@ func (self *RecordEraseTestIndex) complete(ctx context.Context, erasureIds []Id)
 	}), nil
 }
 
-// Tells the index's fake of an ERASE the record streams committed, in its place among the erasure's ERASEs.
+// Tells the index's fake of an ERASE the record streams committed, in its place among the erasure's ERASEs, with a note as
+// each of the record's carries.
 func (self *RecordEraseTestIndex) NoteStreamErase(erasureId Id, complete bool) {
 	self.evs.stateLock.Lock()
 	defer self.evs.stateLock.Unlock()
 	self.evs.erases = append(self.evs.erases, &testEraseErase{
-		erasureId: erasureId, erased: &indexEraseErased{complete: complete, timeMs: self.world.at.UnixMilli()},
+		erasureId: erasureId, erased: &indexEraseErased{complete: complete, timeMs: self.world.at.UnixMilli()}, note: []byte("note"),
 	})
 }
 

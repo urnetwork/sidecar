@@ -2,6 +2,8 @@
 
 package sidecar
 
+// threadRunContext, for the tests outside the package.
+
 import "context"
 
 // threadRunContext, for the store's own test.

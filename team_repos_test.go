@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The directory and the record a Team's first device files (team_repos.go).
+
 import (
 	"context"
 	"errors"
@@ -185,6 +187,27 @@ func TestAnotherAdminsDeviceFinishesWhatTheCreatorLeft(t *testing.T) {
 	team.everyReaderAgrees()
 }
 
+// A device whose member is no Admin any more goes on with nothing of the team record it filed: the log says as much of
+// its row, and an Owner's device finishes the record in its place.
+func TestAnAdminNoMoreLeavesItsUnfinishedTeamRecordToTheOwners(t *testing.T) {
+	team, adminDevice, _ := newTestTeamRepoAdmins(t)
+	admin := newTestTeamRepoDevice(t, team, adminDevice, newEvsTestStore(t))
+	admin.requirePass(t, "the first look", quotaTierTeam, time.Minute, nil, nil)
+	admin.clock.Advance(time.Minute)
+	admin.createErrors[protocol.RepoKind_REPO_KIND_TEAM_RECORD] = errors.New("evs did not answer")
+	admin.requirePass(t, "while an Admin", quotaTierTeam, 10*time.Second, testTeamRepoKinds, testTeamRepoKinds[:1])
+	delete(admin.createErrors, protocol.RepoKind_REPO_KIND_TEAM_RECORD)
+	team.mustPost(team.owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{Header: team.header(), Owners: [][]byte{team.ownerMemberId.Bytes()}})
+	admin.clock.Advance(10 * time.Second)
+	admin.requirePass(t, "an Admin no more", quotaTierTeam, 0, testTeamRepoKinds, testTeamRepoKinds[:1])
+
+	owner := newTestTeamRepoDevice(t, team, team.owner, newEvsTestStore(t))
+	owner.unfinished = true
+	owner.requirePass(t, "the Owner's first look", quotaTierTeam, time.Minute, nil, nil)
+	owner.clock.Advance(time.Minute)
+	owner.requirePass(t, "the Owner's device", quotaTierTeam, 0, nil, testTeamRepoKinds)
+}
+
 // evs not answering is no word that a repo was left: the look goes again after the wait, and creates nothing.
 func TestALookThatFailsFinishesNothing(t *testing.T) {
 	team := newTestConfigTeam(t)
@@ -336,6 +359,9 @@ func TestTwoDevicesThatFileAtOnceLeaveOneOfEach(t *testing.T) {
 			if body.(*protocol.RepoCreate).GetKind() == kind {
 				// the directory the second filed is its own to finish for a minute
 				first.requirePass(t, "the first, meanwhile", quotaTierTeam, time.Duration(count)*time.Minute, testTeamRepoKinds[count:], testTeamRepoKinds[count:])
+				if first.looked != 0 {
+					t.Errorf("the first asks evs after a repo the second filed a moment ago")
+				}
 			}
 			err := post(ctx, signedType, body)
 			if err != nil {
@@ -405,7 +431,15 @@ func TestTeamReposThroughAChangeOfTier(t *testing.T) {
 		restarted.requirePass(t, "the record deleted, on "+tier, tier, 0, testTeamRepoKinds, testTeamRepoKinds)
 		other.tier = tier
 		other.clock.Advance(time.Hour)
-		other.requirePass(t, "another's, the record deleted, on "+tier, tier, 0, nil, nil)
+		// the directory the owner's device filed is that device's to finish for a minute from this one's first sight of it
+		wait := time.Minute
+		if tier == quotaTierTeam {
+			wait = 0
+		}
+		other.requirePass(t, "another's, the record deleted, on "+tier, tier, wait, nil, nil)
+	}
+	if other.looked != 1 {
+		t.Errorf("another's asked evs %d times whether the directory stands", other.looked)
 	}
 	team.everyReaderAgrees()
 }

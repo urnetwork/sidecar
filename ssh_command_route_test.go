@@ -2,6 +2,8 @@
 
 package sidecar
 
+// An ssh command's route while this device writes its config (ssh_command_route.go).
+
 import (
 	"context"
 	"errors"

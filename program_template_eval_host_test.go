@@ -51,6 +51,8 @@ type templateEvalProofClock struct {
 
 func (self *templateEvalProofClock) Now() time.Time { return self.now }
 
+// A room's agents go on under the last proof of the approval until its age is up. A withdrawn approval keeps no report
+// and ends them with that proof.
 func TestProgramTemplateEvalProofAge(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()

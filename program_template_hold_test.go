@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The settings line that lets mutation findings hold a pull request.
+
 import (
 	"strings"
 	"testing"

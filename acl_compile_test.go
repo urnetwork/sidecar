@@ -828,6 +828,73 @@ func TestCompileAclWritesAnAtomForEveryDeclaredTagAndGroup(t *testing.T) {
 	}
 }
 
+// The rows are the log's at the base's fold, below which a save may leave a member who joined since: the document's
+// users, groups and tag owners name that member all the same, as resolve does, so the member's devices hold what the
+// document gives them once the state holds the member, and not before. An autogroup's people are the fold's.
+func TestCompileAclNamesAMemberPastTheFold(t *testing.T) {
+	world := newAclCompileWorld("a member past the fold")
+	owner := world.member("owner@acme.example", bridge.MemberRole_MEMBER_ROLE_OWNER)
+	ownerLaptop := world.device("owner laptop", owner)
+	atFold, sidecarsAtFold := world.members, world.sidecars
+	dana, amir := world.member("dana@acme.example", bridge.MemberRole_MEMBER_ROLE_MEMBER), world.member("amir@acme.example", bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	danaLaptop, amirLaptop := world.device("dana laptop", dana), world.device("amir laptop", amir)
+	world.tag("build")
+	world.tag("web")
+	world.group("ops")
+	world.setPolicy(t, `{
+  "groups": { "group:ops": ["dana@acme.example"] },
+  "tagOwners": { "tag:build": ["group:ops", "user:amir@acme.example"], "tag:web": ["autogroup:member"] },
+  "grants": [
+    { "src": ["group:ops"], "dst": ["user:amir@acme.example"], "allow": ["dial"] },
+    { "src": ["user:amir@acme.example"], "dst": ["user:owner@acme.example"], "allow": ["dial"] },
+  ],
+}`)
+	members, sidecars := world.members, world.sidecars
+	world.members, world.sidecars = atFold, sidecarsAtFold
+	rows, before := world.compile(t), world.view()
+	world.members, world.sidecars = members, sidecars
+	atoms := map[Id]*protocol.AclAtom{}
+	for _, row := range rows.Atoms {
+		atoms[Id(row.Atom)] = row
+	}
+	for name, want := range map[string]*protocol.AclAtom{
+		"group:ops": {Atom: world.group("ops").Bytes(), MemberIds: [][]byte{dana.Bytes()}},
+		"amir":      {Atom: AclDerivedAtom(AclDerivedAtomMember, amir.Bytes()).Bytes(), MemberIds: [][]byte{amir.Bytes()}},
+		"tag:build": {Atom: world.tag("build").Bytes(), TagOwnerMemberIds: aclSortBytesList([][]byte{dana.Bytes(), amir.Bytes()})},
+		"tag:web":   {Atom: world.tag("web").Bytes(), TagOwnerMemberIds: [][]byte{owner.Bytes()}},
+	} {
+		if !proto.Equal(atoms[Id(want.Atom)], want) {
+			t.Errorf("%s compiles to %v, want %v", name, atoms[Id(want.Atom)], want)
+		}
+	}
+	for _, c := range []struct {
+		name  string
+		view  *aclTestView
+		holds bool
+	}{
+		{name: "before they joined", view: before},
+		{name: "once they joined", view: world.view(), holds: true},
+	} {
+		state, err := NewAclState(rows, c.view)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, got := range map[string]bool{
+			"dana's laptop reaches amir's":      state.Reach(AclSidecarSubject(danaLaptop), AclSidecarSubject(amirLaptop), aclTestNow).Allowed,
+			"amir's laptop reaches the owner's": state.Reach(AclSidecarSubject(amirLaptop), AclSidecarSubject(ownerLaptop), aclTestNow).Allowed,
+			"dana's laptop applies tag:build":   state.CanApplyTag(danaLaptop, world.tag("build")),
+			"amir's laptop applies tag:build":   state.CanApplyTag(amirLaptop, world.tag("build")),
+		} {
+			if got != c.holds {
+				t.Errorf("%s, %s: %t", c.name, name, got)
+			}
+		}
+		if state.Reach(AclSidecarSubject(amirLaptop), AclSidecarSubject(danaLaptop), aclTestNow).Allowed {
+			t.Errorf("%s: amir's laptop reaches dana's by no rule", c.name)
+		}
+	}
+}
+
 // No name a member chose reaches the rows a server stores (R-ACL-12, owner decision 72): a canary in every name field
 // of a document, its tables and its labels is absent from the encoded rows. tls/ names and dns hosts are in clear by
 // design (§8.4), so none carries one.

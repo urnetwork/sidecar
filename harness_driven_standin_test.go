@@ -2,6 +2,8 @@
 
 package sidecar
 
+// What the driven harness's tests use of sidecartest's stand-in, as the root names it.
+
 import (
 	"context"
 	"encoding/json"

@@ -41,6 +41,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -267,9 +268,16 @@ func evsFileEraseStands(version *EvsHistoryVersion) bool {
 
 // The greatest padded size of the versions with content.
 func (self *evsFileEraseTarget) paddedSize() uint64 {
+	return self.paddedSizeThrough(math.MaxUint64)
+}
+
+// paddedSize of the versions up to through, those an erasure of through took: a file written at the path since is none.
+func (self *evsFileEraseTarget) paddedSizeThrough(through uint64) uint64 {
 	size := uint64(0)
 	for _, version := range self.versions {
-		size = max(size, version.paddedSize)
+		if version.Version <= through {
+			size = max(size, version.paddedSize)
+		}
 	}
 	return size
 }
@@ -395,7 +403,7 @@ func (self *EvsRepo) fileEraseReadTarget(ctx context.Context, refName []byte, pa
 				target.keys = append(target.keys, &EvsErasedKey{SlotId: slotId, KeyIndex: evsChainSlotKeyIndex})
 			}
 		}
-		if standing || 0 < len(version.SlotIds) {
+		if standing || target.route != EvsFileEraseHistory {
 			// a slot may hold its key until a drop's job or a purge deletes it
 			gone = false
 		}

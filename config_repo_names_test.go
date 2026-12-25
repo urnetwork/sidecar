@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The repos' display names in the config's names file (config_repo_names.go).
+
 import (
 	"errors"
 	"maps"

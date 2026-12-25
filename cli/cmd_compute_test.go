@@ -626,26 +626,53 @@ func TestUrComputeBudgetRaiseFilesKind21AndWaits(t *testing.T) {
 	}
 }
 
+// A gateway grant's budget is raised by the id the listing gives it, from the amount listed. No listing named a grant
+// once, so every such raise ended with nothing filed.
+func TestUrComputeBudgetRaiseOfAGrant(t *testing.T) {
+	stand := newTestUrComputeStand()
+	grantId := sidecar.NewId()
+	stand.replies[sidecar.DaemonMethodComputeBudgets] = []any{[]*sidecar.ComputeBudgetRow{
+		{Subject: "agent", SubjectId: sidecar.NewId(), Period: "day", CapNanoUsd: 7 * urComputeNanoUsdPerUsd},
+		{Subject: "grant", SubjectId: grantId, Period: "day", CapNanoUsd: 5 * urComputeNanoUsdPerUsd},
+	}}
+	stand.replies[sidecar.DaemonMethodComputeBudgetRaise] = []any{&sidecar.ComputeBudgetRaiseResult{Outcome: sidecar.ComputeBudgetRaiseDone}}
+	cli, output := testUrComputeCli(t, stand)
+	if code := cli.main(context.Background(), []string{"ur", "compute", "budget", "raise", "--grant=" + grantId.String(), "--day=8"}); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, output.stderr.String())
+	}
+	_, _, params := stand.recorded()
+	sent := &sidecar.DaemonComputeBudgetRaiseParams{}
+	if len(params) != 2 || json.Unmarshal(params[1], sent) != nil || sent.GrantId == nil || *sent.GrantId != grantId || sent.AgentId != nil ||
+		sent.AmountNanoUsd != 8*urComputeNanoUsdPerUsd || sent.CurrentNanoUsd != 5*urComputeNanoUsdPerUsd {
+		t.Fatalf("filed %+v in %d calls", sent, len(params))
+	}
+	if text := output.stdout.String(); !strings.Contains(text, "raised     the grant's day budget from $5.00 to $8.00") {
+		t.Errorf("printed:\n%s", text)
+	}
+}
+
 // ur compute budget prints each budget the device holds with its cap and room, or the rows as JSON.
 func TestUrComputeBudgetPrintsTheDevicesBudgets(t *testing.T) {
 	stand := newTestUrComputeStand()
-	device, agent := sidecar.NewId(), sidecar.NewId()
+	device, agent, grant := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
 	stand.replies[sidecar.DaemonMethodComputeBudgets] = []any{[]*sidecar.ComputeBudgetRow{
 		{Subject: "ceiling", SubjectId: device, Period: "day", CapNanoUsd: 50 * urComputeNanoUsdPerUsd, LeftNanoUsd: 45 * urComputeNanoUsdPerUsd},
 		{Subject: "agent", SubjectId: agent, Name: "inbox", Period: "day", CapNanoUsd: 5 * urComputeNanoUsdPerUsd},
+		{Subject: "grant", SubjectId: grant, Name: "codex, agent builder", Period: "month", CapNanoUsd: 50 * urComputeNanoUsdPerUsd, LeftNanoUsd: 12 * urComputeNanoUsdPerUsd},
 	}}
 	cli, output := testUrComputeCli(t, stand)
 	if code := cli.main(context.Background(), []string{"ur", "compute", "budget"}); code != urExitOk {
 		t.Fatalf("exit %d: %s", code, output.stderr.String())
 	}
-	want := fmt.Sprintf("ceiling  %s  $50.00 a day, $45.00 left\nagent    %s  $5.00 a day, $0.00 left  inbox\n", device, agent)
+	want := fmt.Sprintf("ceiling  %s  $50.00 a day, $45.00 left\nagent    %s  $5.00 a day, $0.00 left  inbox\n"+
+		"grant    %s  $50.00 a month, $12.00 left  codex, agent builder\n", device, agent, grant)
 	if got := output.stdout.String(); got != want {
 		t.Fatalf("printed:\n%s\nwant:\n%s", got, want)
 	}
 	cli, output = testUrComputeCli(t, stand)
 	rows := []*sidecar.ComputeBudgetRow{}
 	if code := cli.main(context.Background(), []string{"ur", "compute", "budget", "--json"}); code != urExitOk ||
-		json.Unmarshal([]byte(output.stdout.String()), &rows) != nil || len(rows) != 2 || rows[1].SubjectId != agent || rows[1].LeftNanoUsd != 0 {
+		json.Unmarshal([]byte(output.stdout.String()), &rows) != nil || len(rows) != 3 || rows[1].SubjectId != agent || rows[1].LeftNanoUsd != 0 {
 		t.Fatalf("exit %d, rows %+v: %s", code, rows, output.stdout.String())
 	}
 }

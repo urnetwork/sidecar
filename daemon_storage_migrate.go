@@ -266,7 +266,7 @@ type DaemonStorageExportReply struct {
 
 // What a checked export holds, as storage.import answers it.
 type DaemonStorageImportCheck struct {
-	// The export's directory in the folder.
+	// The export's directory in the folder, "" where the folder is the export's own directory.
 	Directory   string `json:"directory"`
 	NetworkId   Id     `json:"network_id"`
 	ExportId    *Id    `json:"export_id,omitempty"`
@@ -769,6 +769,9 @@ func (self *daemonStorageJobs) checkImport(ctx context.Context, running *Sidecar
 		TimeMs:      manifest.GetTimeMs(),
 		RepoCount:   len(manifest.GetRepos()),
 		ObjectCount: manifest.GetObjectCount(),
+	}
+	if offer.Reader.IsItsFolder() {
+		check.Directory = ""
 	}
 	if exportId, err := IdFromBytes(manifest.GetExportId()); err == nil {
 		check.ExportId = &exportId

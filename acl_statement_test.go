@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -492,6 +493,72 @@ func TestAclOwnerBoundStandingRevoke(t *testing.T) {
 	state, _ = fixture.apply(t, state, fixture.statement(bridge.SignedType_SIGNED_EVS_SHARE, share, cast.phone))
 	if rights := aclTestRights(state, cast.stranger, vaultId, AclTokenAudienceEvs); rights != AclEvsRead|AclEvsDeposit || len(state.Repo(vaultId).GetRevokes()) != 0 {
 		t.Errorf("the owner's share after the revoke: %b", rights)
+	}
+}
+
+// A config writer's standing RepoRevoke of a sidecar ends its read of an owner-bound repo however the owner's share
+// names it, by a tag here, while the share's other subjects read on; an owner's share naming the sidecar lifts it.
+func TestAclOwnerBoundRevokeVoidsAShareByTag(t *testing.T) {
+	cast := newAclStatementCast()
+	fixture := cast.fixture
+	vaultId, _ := cast.vault()
+	tagId := fixture.tag(cast.strangerUser)
+	revoked, other := fixture.agent(cast.strangerUser, tagId), fixture.agent(cast.strangerUser, tagId)
+	state := fixture.state(t)
+	reads := func(sidecarId Id) bool {
+		return aclTestRights(state, sidecarId, vaultId, AclTokenAudienceEvs).Has(AclEvsRead)
+	}
+	state, _ = fixture.apply(t, state, fixture.statement(bridge.SignedType_SIGNED_EVS_SHARE, &protocol.EvsShare{RepoId: vaultId.Bytes(), Subject: tagId.Bytes()}, cast.laptop))
+	if !reads(revoked) || !reads(other) {
+		t.Fatal("the share by tag opens nothing")
+	}
+	state, _ = fixture.apply(t, state, fixture.statement(bridge.SignedType_SIGNED_REPO_REVOKE, &protocol.RepoRevoke{RepoId: vaultId.Bytes(), Subject: revoked.Bytes()}, cast.adminDevice))
+	if reads(revoked) || slices.Contains(state.RepoReaders(vaultId, aclTestNow), revoked) {
+		t.Error("a share by tag outlived a config writer's revoke of the sidecar")
+	}
+	if !reads(other) {
+		t.Error("the revoke ended another sidecar's share")
+	}
+	state, _ = fixture.apply(t, state, fixture.statement(bridge.SignedType_SIGNED_EVS_SHARE, &protocol.EvsShare{RepoId: vaultId.Bytes(), Subject: revoked.Bytes()}, cast.phone))
+	if !reads(revoked) {
+		t.Error("the owner's share naming the sidecar did not lift the revoke")
+	}
+}
+
+// One Team inbox stands at a time: a deleted one is restored only while no other stands, at its check and at a base's
+// re-application alike, so a network's rows always build.
+func TestAclTeamInboxRestoreWhileAnotherStands(t *testing.T) {
+	cast := newAclStatementCast()
+	fixture := cast.fixture
+	state := fixture.state(t)
+	create := func() Id {
+		t.Helper()
+		repoId := NewId()
+		state, _ = fixture.apply(t, state, fixture.statement(bridge.SignedType_SIGNED_REPO_CREATE,
+			&protocol.RepoCreate{RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, Inbox: protocol.RepoInbox_REPO_INBOX_TEAM}, cast.adminDevice))
+		return repoId
+	}
+	remove := func(repoId Id) *protocol.RepoRestore {
+		t.Helper()
+		deletionId := NewId()
+		state, _ = fixture.apply(t, state, fixture.statement(bridge.SignedType_SIGNED_REPO_DELETE,
+			&protocol.RepoDelete{RepoId: repoId.Bytes(), DeletionId: deletionId.Bytes()}, cast.adminDevice))
+		return &protocol.RepoRestore{RepoId: repoId.Bytes(), DeletionId: deletionId.Bytes()}
+	}
+	first := create()
+	restoreFirst := remove(first)
+	second := create()
+	restore := fixture.statement(bridge.SignedType_SIGNED_REPO_RESTORE, restoreFirst, cast.adminDevice)
+	if _, err := state.CheckStatement(restore, nil); !errors.Is(err, ErrConfigRule) {
+		t.Fatalf("a restore beside a standing Team inbox: %v", err)
+	}
+	if rows, _, err := state.ReapplyStatement(restore, aclBodyVerdict(restore)); !errors.Is(err, ErrConfigRule) {
+		t.Fatalf("a restore re-applied beside a standing Team inbox: %v, %v", rows.GetRepos(), err)
+	}
+	remove(second)
+	state, _ = fixture.apply(t, state, fixture.statement(bridge.SignedType_SIGNED_REPO_RESTORE, restoreFirst, cast.adminDevice))
+	if !aclTeamInboxStands(state.Rows().GetRepos()) || !aclTestRights(state, cast.laptop, first, AclTokenAudienceEvs).Has(AclEvsRead|AclEvsWrite) {
+		t.Error("the first Team inbox did not come back once the second was gone")
 	}
 }
 

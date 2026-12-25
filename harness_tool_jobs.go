@@ -86,7 +86,7 @@ func harnessJobReadCall(ctx context.Context, tool *harnessAgentTool, call *Harne
 	}
 	result, err := harnessJobResult(view, untrusted)
 	if err == nil && (view.Status == "done" || view.Status == "stopped") {
-		caller.jobs.consume(view.Job)
+		caller.jobs.handOver(view.Job)
 	}
 	return result, err
 }
@@ -201,7 +201,7 @@ func (self *harnessJobs) wait(ctx context.Context, caller *harnessAgent, callId 
 			answer, err := harnessJobResult(result, untrusted)
 			if err == nil {
 				for _, view := range result.Settled {
-					self.consume(view.Job)
+					self.handOver(view.Job)
 				}
 			}
 			return answer, err
