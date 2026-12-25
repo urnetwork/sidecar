@@ -330,6 +330,15 @@ func (self *ConfigState) StoreIndexer() (ConfigIndexer, bool) {
 	return earliest, found
 }
 
+// Whether a store designation of the device stands behind the store indexer's, the earliest: the end of that one, which a
+// naming signs beside it, never landed.
+func (self *ConfigState) namedBehindStore(sidecarId Id) bool {
+	holder, named := self.StoreIndexer()
+	return named && holder.SidecarId != sidecarId && slices.ContainsFunc(self.Indexers(), func(indexer ConfigIndexer) bool {
+		return indexer.Store && indexer.SidecarId == sidecarId
+	})
+}
+
 // Whether the network's store is on the device's disk: it is the store indexer, or its store designation was never
 // retired and no other store indexer stands. A revocation ends its service and moves nothing, so the only copy may
 // still be there.
@@ -686,6 +695,14 @@ func (self *ConfigAuthority) configVerifiedState() *ConfigState {
 		return nil
 	}
 	return self.client.State()
+}
+
+// The verified state of authority, nil before it stands and for an authority that is no config follower's.
+func configStateOf(authority SidecarAuthority) *ConfigState {
+	if states, ok := authority.(configStateAuthority); ok {
+		return states.configVerifiedState()
+	}
+	return nil
 }
 
 // The installed authority's newest verified state: ErrSidecarActNoAuthority with none, or with an authority that is no
