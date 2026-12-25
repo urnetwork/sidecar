@@ -359,6 +359,22 @@ chmod +x node_modules/.bin/vitest`
 	if got, passed := log(pytest, map[string]string{"uv": uv, "uv.lock": ""}); !passed || got != "uv sync --locked offline=\nuv run --locked pytest offline=1\n" {
 		t.Errorf("uv: passed %v with %q", passed, got)
 	}
+	// a package manager that the runner lacks is named with the lockfile that asks for it, and no check runs
+	for _, row := range []struct {
+		check ProgramTemplateCheck
+		tool  string
+		lock  string
+	}{
+		{check: vitest, tool: "mise", lock: "mise.lock"},
+		{check: vitest, tool: "pnpm", lock: "pnpm-lock.yaml"},
+		{check: vitest, tool: "bun", lock: "bun.lock"},
+		{check: pytest, tool: "uv", lock: "uv.lock"},
+	} {
+		got, passed := log(row.check, map[string]string{row.lock: ""})
+		if want := "::error title=" + row.tool + " is missing::" + row.lock + " needs " + row.tool + ", and this runner has none."; passed || strings.Count(got, "\n") != 1 || !strings.HasPrefix(got, want) {
+			t.Errorf("a runner with no %s: passed %v with %q", row.tool, passed, got)
+		}
+	}
 	// a repository's packages are no need of a check in another language
 	if got, passed := log(ProgramTemplateCheck{Tool: "Go", Language: "Go", Command: []string{"go", "test"}, Holds: true}, map[string]string{"go": "exit 0", "package-lock.json": "", "uv.lock": ""}); !passed || got != "" {
 		t.Errorf("Go: passed %v with %q", passed, got)
