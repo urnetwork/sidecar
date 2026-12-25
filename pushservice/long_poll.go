@@ -8,7 +8,9 @@
 // that finds the next entry's seq is not one past it knows the stream has moved on without it, by a trim
 // or by the keys' hourly expiry, and puts a reset first. An empty cursor gets a reset first too. A reset
 // here is one PushReset part of at most 48 versions, complete only when ver holds no more, which
-// otherwise sends the client to GET /sidecar/sync/versions (D-PROTO-20).
+// otherwise sends the client to GET /sidecar/sync/versions (D-PROTO-20). A stream that Redis lost and made
+// again under a clock behind the last one's holds its entries below the cursor, where no read past it finds
+// them: n shows it then, as it does a resident's publisher, and the poll takes the new stream from its start.
 //
 // A hold is woken through the process's one shared key-event subscription on {scp_*}n, which demuxes to
 // in-memory waiters: never a subscription per client. When the subscription is lost and comes back,
@@ -322,6 +324,12 @@ func (self *LongPoll) Poll(ctx context.Context, clientId connect.Id, cursor []by
 		if err != nil {
 			return nil, err
 		}
+		if response == nil {
+			response, err = self.readMoved(ctx, clientId, position)
+			if err != nil {
+				return nil, err
+			}
+		}
 		if response != nil {
 			return response, nil
 		}
@@ -340,6 +348,34 @@ func (self *LongPoll) Poll(ctx context.Context, clientId connect.Id, cursor []by
 			return nil, ErrLongPollClosed
 		}
 	}
+}
+
+// The answer after a read found nothing past position, or nil when position is still the stream's end: n must
+// be where position left it. A hint written between that read and n's read moves n too, so a moved n reads
+// again, and only a stream that still shows nothing past position was made again below it: a reset, with what
+// the new stream holds and a cursor on it. An absent n, the keys gone with their hour, has not moved: the next
+// hint makes them again, and its entry's seq shows the restart.
+func (self *LongPoll) readMoved(ctx context.Context, clientId connect.Id, position longPollCursor) (*protocol.PollResponse, error) {
+	if position.seq == 0 {
+		// before any hint, or past an entry nobody could read: no n to hold it to, and the next entry's seq
+		// puts a reset first where one is due
+		return nil, nil
+	}
+	value, found, err := self.redis.Get(ctx, HintSeqKey(clientId))
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, nil
+	}
+	if seq, err := strconv.ParseUint(string(value), 10, 64); err == nil && seq == position.seq {
+		return nil, nil
+	}
+	response, err := self.read(ctx, clientId, position, true)
+	if response != nil || err != nil {
+		return response, err
+	}
+	return self.read(ctx, clientId, longPollCursor{}, false)
 }
 
 // The answer the stream has for position now, or nil when it has none and the poll should hold.
