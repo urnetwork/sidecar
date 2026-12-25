@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/creack/pty"
 	"github.com/urnetwork/sidecar"
@@ -263,4 +265,46 @@ func TestUrOpenExportsAfterTheDaemonRestarts(t *testing.T) {
 			t.Errorf("%+v: %q, %v, the copy holds %q", c, name, err, holds)
 		}
 	}
+}
+
+// An editor nobody typed in follows the file on after the daemon restarted, so that typing begins on the version there is.
+// Where the file opens with a draft, as one begun on another device, the editor stays as it is, and it opens the file
+// again a minute later and not with every look, since each opening is told in the file's record.
+func TestUrOpenFollowsTheFileAfterTheDaemonRestarts(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		restarted := func(daemon *testUrFileDaemon) (*urFileEditor, *urFileView) {
+			return &urFileEditor{call: daemon.call, selection: sidecar.FileOpenArgs{Path: "notes.md"},
+				opened: &sidecar.FileEditorResult{SessionId: "before", Path: "notes.md", Version: "one", State: "opened", Text: "first"}}, &urFileView{text: []rune("first")}
+		}
+		daemon := &testUrFileDaemon{version: "two"}
+		editor, view := restarted(daemon)
+		editor.refresh(t.Context(), view)
+		if editor.opened.SessionId != "editor-1" || editor.opened.Version != "two" || daemon.opens != 1 {
+			t.Errorf("the editor shows version %q of %q after %d opens", editor.opened.Version, editor.opened.SessionId, daemon.opens)
+		}
+		daemon = &testUrFileDaemon{version: "one", draft: "another's"}
+		editor, view = restarted(daemon)
+		for range 3 {
+			editor.refresh(t.Context(), view)
+		}
+		if string(view.text) != "first" || editor.opened.SessionId != "before" || daemon.opens != 1 {
+			t.Errorf("a draft of another's shows %q in %q after %d opens", string(view.text), editor.opened.SessionId, daemon.opens)
+		}
+		time.Sleep(sidecar.DefaultFileEditorSettings().RetryInterval)
+		editor.refresh(t.Context(), view)
+		if daemon.opens != 2 {
+			t.Errorf("a minute later the file was opened %d times", daemon.opens)
+		}
+		// what the person typed is over the version they read, and stays so
+		daemon = &testUrFileDaemon{version: "two"}
+		editor, view = restarted(daemon)
+		view.edited = true
+		editor.refresh(t.Context(), view)
+		// and so does a merge that waits for their choice
+		view.edited, view.text = false, []rune("a merge")
+		editor.refresh(t.Context(), view)
+		if daemon.opens != 0 || editor.opened.SessionId != "before" {
+			t.Errorf("the text was moved to %q after %d opens", editor.opened.SessionId, daemon.opens)
+		}
+	})
 }

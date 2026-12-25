@@ -416,12 +416,21 @@ func urFileCreateExport(name string, content []byte) error {
 func (self *urFileEditor) refresh(ctx context.Context, view *urFileView) {
 	current := self.opened
 	answer, err := self.call(ctx, "files.status", &sidecar.FileEditorCall{SessionId: current.SessionId})
-	if err != nil || answer == nil || answer.Editor == nil || answer.Editor.SessionId != current.SessionId {
+	if err == nil {
+		if answer == nil || answer.Editor == nil || answer.Editor.SessionId != current.SessionId {
+			return
+		}
+		status := answer.Editor
+		view.waiter = status.Waiter
+		if status.State != "changed" || status.Path != current.Path {
+			return
+		}
+	} else if strings.Contains(err.Error(), sidecar.ErrFileEditorBusy.Error()) || string(view.text) != current.Text {
+		// the daemon is at work on this editor, or the text is a merge that waits for the person, which the file has not
 		return
 	}
-	status := answer.Editor
-	view.waiter = status.Waiter
-	if view.edited || current.State != "opened" || status.State != "changed" || status.Path != current.Path {
+	// The file changed, or the daemon restarted and knows no editor of before, which would follow nothing any more.
+	if view.edited || current.State != "opened" || time.Now().Before(self.reopenTime) {
 		return
 	}
 	reopened, err := self.call(ctx, "files.open", &sidecar.FileEditorCall{FileOpenArgs: self.selection})
@@ -445,6 +454,9 @@ func (self *urFileEditor) refresh(ctx context.Context, view *urFileView) {
 			view.locate(false)
 			view.cursor = cursor
 		}
+	} else {
+		// each opening is told in the file's record, so one that brings nothing is not repeated with every look
+		self.reopenTime = time.Now().Add(sidecar.DefaultFileEditorSettings().RetryInterval)
 	}
 	self.call(context.WithoutCancel(ctx), "files.leave", &sidecar.FileEditorCall{SessionId: leave})
 }
