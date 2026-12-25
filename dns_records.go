@@ -465,6 +465,41 @@ func CheckDnsRecordValue(value string) error {
 	return nil
 }
 
+// A TXT value whose spaces no reader would see.
+var ErrDnsTextValueCut = errors.New("a TXT holds spaces outside quotes, where each word is a string of its own and readers join them with nothing between: put the text between quotes")
+
+// ErrDnsTextValueCut for a TXT value of several strings (RFC 1035 §5.1) of which one has no quotes: v=spf1 -all is the
+// two strings v=spf1 and -all, which every reader joins to v=spf1-all, no SPF record at all. Strings that are each
+// between quotes are written so on purpose, as a key longer than one string holds.
+func CheckDnsTextValue(value string) error {
+	stringCount := 0
+	quoted, inString, bare := false, false, false
+	for index := 0; index < len(value); index += 1 {
+		character := value[index]
+		if !quoted && (character == ' ' || character == '\t') {
+			inString = false
+			continue
+		}
+		if !inString {
+			inString = true
+			stringCount += 1
+		}
+		switch {
+		case character == '"':
+			quoted = !quoted
+		case !quoted:
+			bare = true
+		}
+		if character == '\\' {
+			index += 1
+		}
+	}
+	if bare && 1 < stringCount {
+		return ErrDnsTextValueCut
+	}
+	return nil
+}
+
 // The bytes of a TXT value in presentation form (RFC 1035 §5.1): its strings, quoted or not, joined, as every reader of
 // a TXT joins them, with \DDD and \X undone as the block undoes them: \DDD past 255 wraps, and a \ with nothing after
 // it says nothing.
