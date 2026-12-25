@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -49,7 +50,7 @@ func newTestUrPosterDevice(t *testing.T) (device *testUrGitDevice, world *testUr
 				if err := device.client.Call(device.ctx, method, params, true, reply); !isUrMailUnready(err) || device.ctx.Err() != nil {
 					return err
 				}
-				time.Sleep(5 * time.Millisecond)
+				runtime.Gosched()
 			}
 		})
 	}

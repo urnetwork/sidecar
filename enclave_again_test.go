@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"runtime"
 	"slices"
 	"sync"
 	"testing"
@@ -341,38 +342,37 @@ func TestNewEnclaveNeedsTheFormOnceTheTermsChange(t *testing.T) {
 		}},
 		{name: "a balance that can't be read", form: EnclaveFormUnread, change: func(test *testEnclaveAgain) { test.creditErr = ErrComputeServiceAnswer }},
 	} {
-		t.Run(changed.name, func(t *testing.T) {
-			before := newTestEnclaveAgain(t)
-			before.seed(t, "build-box", nil)
-			shown := before.offer(t, "")
-			changed.change(before)
-			before.offer(t, changed.form)
-			var form *EnclaveFormError
-			if start, err := before.launch.Again(t.Context(), *shown, SidecarActConfirmed); start != nil || !errors.As(err, &form) || form.Form != changed.form {
-				t.Fatalf("a tap on the old terms: %+v, %v", start, err)
-			}
-			if counts := before.counts(); counts != [3]int{} {
-				t.Fatal("before the approval", counts)
-			}
+		t.Log(changed.name)
+		before := newTestEnclaveAgain(t)
+		before.seed(t, "build-box", nil)
+		shown := before.offer(t, "")
+		changed.change(before)
+		before.offer(t, changed.form)
+		var form *EnclaveFormError
+		if start, err := before.launch.Again(t.Context(), *shown, SidecarActConfirmed); start != nil || !errors.As(err, &form) || form.Form != changed.form {
+			t.Fatalf("a tap on the old terms: %+v, %v", start, err)
+		}
+		if counts := before.counts(); counts != [3]int{} {
+			t.Fatal("before the approval", counts)
+		}
 
-			during := newTestEnclaveAgain(t)
-			during.seed(t, "build-box", nil)
-			start, err := during.launch.Again(t.Context(), *during.offer(t, ""), SidecarActConfirmed)
-			if err != nil {
-				t.Fatal(err)
-			}
-			changed.change(during)
-			during.decisions <- true
-			if end := during.ends(t, start.EnclaveId, EnclaveStartRefused); end.Form != changed.form {
-				t.Fatalf("after the approval %+v", end)
-			}
-			if counts := during.counts(); counts != [3]int{1, 0, 0} {
-				t.Fatal("after the approval", counts)
-			}
-			if cards := during.launch.startCards(nil, ""); len(cards) != 0 {
-				t.Fatal("a refused start stays in the list", cards)
-			}
-		})
+		during := newTestEnclaveAgain(t)
+		during.seed(t, "build-box", nil)
+		start, err := during.launch.Again(t.Context(), *during.offer(t, ""), SidecarActConfirmed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		changed.change(during)
+		during.decisions <- true
+		if end := during.ends(t, start.EnclaveId, EnclaveStartRefused); end.Form != changed.form {
+			t.Fatalf("after the approval %+v", end)
+		}
+		if counts := during.counts(); counts != [3]int{1, 0, 0} {
+			t.Fatal("after the approval", counts)
+		}
+		if cards := during.launch.startCards(nil, ""); len(cards) != 0 {
+			t.Fatal("a refused start stays in the list", cards)
+		}
 	}
 }
 
@@ -545,7 +545,8 @@ func TestNewEnclaveWithdrawsWhatNobodyWaitsFor(t *testing.T) {
 		select {
 		case <-waiting.Done():
 			t.Fatal("the request stays with the person's devices")
-		case <-time.After(time.Millisecond):
+		default:
+			runtime.Gosched()
 		}
 	}
 	if counts := test.counts(); counts != [3]int{1, 1, 0} || test.withdrawn[0] != test.filed[0] {

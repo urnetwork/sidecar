@@ -21,8 +21,6 @@ import (
 	"sync"
 	"time"
 
-	"google.golang.org/protobuf/proto"
-
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -135,18 +133,7 @@ func (self *StorageService) admitNewRepo(writer http.ResponseWriter, request *ht
 	case object.GetState() == protocol.EvsRepoState_EVS_REPO_ACTIVE, object.GetState() == protocol.EvsRepoState_EVS_REPO_MOVING:
 		return request, func() {}
 	}
-	code := protocol.EvsRefusalCode_EVS_REFUSAL_MOVED
-	status, _ := EvsRefusalStatus(code)
-	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.EvsRefusalReply{
-		Code: code, MovedTo: protocol.EvsStoreMode_EVS_STORE_HOSTED,
-	})
-	if err != nil {
-		http.Error(writer, "the store takes no new repos", http.StatusServiceUnavailable)
-		return nil, nil
-	}
-	writer.Header().Set("Content-Type", evsHttpContentType)
-	writer.WriteHeader(status)
-	writer.Write(body)
+	writeStorageMovedToHosted(writer)
 	return nil, nil
 }
 
@@ -166,12 +153,12 @@ func (self *StorageService) CloseToNewRepos(ctx context.Context) error {
 }
 
 // Closes a store that opens to new repos where storage.state says so of it.
-func (self *storageComponent) openNewRepos(ctx context.Context, service *StorageService) error {
+func (self *storageComponent) openNewRepos(ctx context.Context, service StorageHeld) error {
 	record, err := self.sidecar.storageStateRecord()
 	if err != nil || len(record.NewReposAtHosted) == 0 {
 		return err
 	}
-	genesisSha256, _, begun, err := service.ownGenesis(ctx)
+	genesisSha256, _, begun, err := storageOwnGenesis(ctx, service)
 	if err != nil {
 		return err
 	}

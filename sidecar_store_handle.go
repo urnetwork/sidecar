@@ -111,6 +111,8 @@ type StorageEndpoint struct {
 	PeerAuthenticated bool
 	// Optional observer for typed move refusals from the active store.
 	observeStoreMove func(error)
+	// The repos of this store that are with the hosted store by now, nil for a store that none leaves.
+	repoRoute storageRepoRoute
 }
 
 // The log calls every client of a network's authorization log makes: the follower's reads, a statement's delta, a
@@ -135,6 +137,11 @@ type StorageStoreHandle struct {
 	selection uint64
 	// the log's client: SidecarApi on hosted, a StorageLogClient over log's transport otherwise
 	logClient ConfigLogClient
+	// What of the store in use is with the hosted store by now: nil for the hosted store, and for a handle to a store
+	// that isn't the one in use, whose calls all stay there.
+	hosted *storageHostedRepos
+	// the hosted store's log client, where hosted is set
+	hostedLog ConfigLogClient
 	// non-nil for a store this device cannot reach now
 	err error
 }
@@ -166,6 +173,9 @@ func (self *StorageStoreHandle) LogClient() (ConfigLogClient, error) {
 	}
 	if self.logClient == nil {
 		return nil, ErrStorageStoreUnreachable
+	}
+	if self.hosted != nil && self.hosted.hasLog() {
+		return &storageHostedLogClient{log: self.hostedLog, hosted: self.hosted}, nil
 	}
 	return self.logClient, nil
 }
@@ -278,7 +288,15 @@ func (self *Sidecar) activeStoreHandle(ref StorageStoreRef) *StorageStoreHandle 
 		handle.selection = selection
 	}
 	if active && handle.Err() == nil {
+		// a device that follows no log knows no repo of the network, so it follows an answer only as a whole
+		if hosted := self.hostedStoreHandle(); !storageRefHosted(ref) && hosted.Err() == nil && self.ConfigFollower() != nil {
+			handle.hosted, handle.hostedLog = self.hostedRepos(), hosted.logClient
+			handle.evs.repoRoute, handle.gkm.repoRoute = handle.hosted, handle.hosted
+		}
 		observe := func(err error) {
+			if handle.hosted != nil && handle.hosted.heard(err) {
+				return
+			}
 			claim, ok := StorageMoveClaimOf(err)
 			if !ok {
 				return
@@ -616,6 +634,8 @@ type storageStoreTracker struct {
 	remotes []storageRemote
 	// the remote stores' status source is registered on the Sidecar, once for its life
 	remoteStatus bool
+	// what of the store in use is with the hosted store, made at first use
+	hostedRepos *storageHostedRepos
 	// a test's dial of a holder in place of the socket's, nil for the socket's: storage_current_remote.go's
 	// storageRemoteDial, untyped here since this file also builds on the legs that dial no store
 	remoteDial any

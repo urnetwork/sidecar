@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"context"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -49,7 +50,7 @@ func (self *StorageAppTestPhone) Open(t *testing.T, engines SidecarStorageEngine
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { self.Close(t, running) })
-	for end := time.Now().Add(sidecarTestTimeout); ; time.Sleep(time.Millisecond) {
+	for end := time.Now().Add(sidecarTestTimeout); ; runtime.Gosched() {
 		if storage := running.storageComponent(); storage != nil {
 			if service := storage.Service(); service != nil {
 				return running, service

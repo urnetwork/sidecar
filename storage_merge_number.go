@@ -27,7 +27,7 @@ func (self *Sidecar) StorageMergeNumber(ctx context.Context) (string, error) {
 	if component == nil {
 		return "", nil
 	}
-	service, _ := component.held()
+	service, _ := component.heldNetwork()
 	if service == nil {
 		return "", nil
 	}
@@ -46,7 +46,7 @@ func (self *Sidecar) ConfirmStorageMergeNumber(ctx context.Context, number strin
 	if component == nil {
 		return ErrStorageJoinUnknown
 	}
-	service, network := component.held()
+	service, network := component.heldNetwork()
 	if service == nil {
 		return ErrStorageJoinUnknown
 	}
@@ -54,14 +54,14 @@ func (self *Sidecar) ConfirmStorageMergeNumber(ctx context.Context, number strin
 }
 
 // The store this component holds, nil for none, and whether it is a network store.
-func (self *storageComponent) held() (*StorageService, bool) {
+func (self *storageComponent) heldNetwork() (StorageHeld, bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.service, self.network
 }
 
 // Both logs as they are now, and the number to compare, "" for none.
-func (self *storageComponent) mergeNumber(ctx context.Context, service *StorageService) (*storageMergeLook, string, error) {
+func (self *storageComponent) mergeNumber(ctx context.Context, service StorageHeld) (*storageMergeLook, string, error) {
 	look, err := self.lookAtBothLogs(ctx, service)
 	switch {
 	case errors.Is(err, errStorageMergeNoLog), errors.Is(err, ErrStorageMigrationIncomplete):
@@ -76,7 +76,7 @@ func (self *storageComponent) mergeNumber(ctx context.Context, service *StorageS
 	return look, number, err
 }
 
-func (self *storageComponent) confirmMergeNumber(ctx context.Context, service *StorageService, network bool, number string) error {
+func (self *storageComponent) confirmMergeNumber(ctx context.Context, service StorageHeld, network bool, number string) error {
 	if !self.merge.judgeLock.TryLock() {
 		// the change-over runs, and it began with a trusted log
 		return ErrStorageMoveOpen
@@ -102,7 +102,8 @@ func (self *storageComponent) confirmMergeNumber(ctx context.Context, service *S
 		mark.see(look.hosted)
 	}
 	mark.Trusted = true
-	if err := self.sidecar.updateStorageStateRecordFor(&service.networkId, func(record *StorageStateRecord) { record.StoreMerge = mark }); err != nil {
+	networkId := service.NetworkId()
+	if err := self.sidecar.updateStorageStateRecordFor(&networkId, func(record *StorageStateRecord) { record.StoreMerge = mark }); err != nil {
 		return err
 	}
 	if _, err := self.judgeMergeWithLock(ctx, service, network); err != nil {

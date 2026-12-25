@@ -39,6 +39,9 @@ type SidecarConnectSettings struct {
 	StorageEngines SidecarStorageEngines
 	// The disk a held store lives on: nil, the default, is this system's under <state>/store/.
 	StorageFs StorageFs
+	// What keeps this device's stores in the place of StorageEngines, for a host whose program has none: ur.io's page
+	// (storage_held.go). Nil, the default, is this program.
+	StorageKeeper StorageKeeper
 }
 
 // A fresh value each call, as DefaultSidecarSettings's is. ApplySidecarClientSettings (rpc_subprotocol.go)

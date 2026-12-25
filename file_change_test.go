@@ -72,6 +72,31 @@ func TestFileWritesOfTheRecord(t *testing.T) {
 	}
 }
 
+// A Go app of the person's signs for itself, and its writes read by its name and the device it runs on, once the vault
+// told whose tag it is.
+func TestFileChangeNamesTheGoApp(t *testing.T) {
+	net := newTestConfigNet(t)
+	delegation := net.allowGoApp(net.owner, "notes", net.ownerMemberId, 4)
+	process := net.startGoApp(delegation, "notes 1")
+	changes := &fileChanges{
+		deviceId: NewId(), memberId: net.ownerMemberId, state: net.log.State(), window: time.Minute,
+		devices: map[Id]string{net.owner.sidecarId: "Laptop"}, writes: newFileWrites(), until: time.Unix(1, 0),
+	}
+	of := func() fileChange { return changes.repo(NewId(), NewId(), NewId(), "a", process.sidecarId, 1, 1) }
+	if got := of(); got != (fileChange{}) {
+		t.Errorf("without the vault: %+v", got)
+	}
+	changes.goApp = func(tagId Id) *goAppWriter {
+		if tagId != delegation.tagIds[0] {
+			return nil
+		}
+		return &goAppWriter{Name: "notes-api", DeviceId: net.owner.sidecarId}
+	}
+	if got := of(); got != (fileChange{by: FileChangedByAgent, writer: "notes-api", device: "Laptop"}) {
+		t.Errorf("by a Go app: %+v", got)
+	}
+}
+
 // Who changed a file is said by name, and only where it is known: never an id.
 func TestFileChangeNamesOnlyWhatIsKnown(t *testing.T) {
 	core, net := newTestRemoteHarnessRoster(t)

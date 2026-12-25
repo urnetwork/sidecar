@@ -25,6 +25,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -166,6 +167,14 @@ func reconcileHeldFolder(ctx context.Context, host *sidecar.ServiceHost, repos *
 	return nil
 }
 
+// Whether the hidden copy of a deleted repo goes now. An ordinary or a whole move's does at once: until it opens, the repo
+// is where it comes from. A merge's stays for as long as the deletion can be undone, since its store may have been given
+// over, never opens again, and the network has no other copy then.
+func evsDeletedCopyGoes(object *protocol.EvsRepoObject, deletion *EvsRepoDeletionFacts, now time.Time) bool {
+	return !sidecar.EvsRepoMergeArrival(object.GetState()) || deletion.Now ||
+		!deletion.Time.IsZero() && evsShredStartAfter <= now.Sub(deletion.Time)
+}
+
 // One repo: apply what the projection holds that repo/ lacks, then queue what its state leaves due.
 func reconcileRepo(ctx context.Context, host *sidecar.ServiceHost, deletions EvsRepoDeletionSource, settings *EvsSettings, priceTable *PriceTable, repos *RepoCache, blobs sidecar.BlobStore, cluster sidecar.BlobCluster, repoId sidecar.Id, counts *EvsReconcileCounts) error {
 	read, err := repos.ReadFresh(ctx, cluster, repoId)
@@ -186,7 +195,7 @@ func reconcileRepo(ctx context.Context, host *sidecar.ServiceHost, deletions Evs
 		case !deletion.Restored && !evsRepoNamesDeletion(object, deletion.DeletionId) &&
 			(object.GetState() == protocol.EvsRepoState_EVS_REPO_ACTIVE || object.GetState() == protocol.EvsRepoState_EVS_REPO_DELETED && deletion.Now):
 			decide = decideDelete(deletion, host.ClockOrReal().Now())
-		case !deletion.Restored && evsRepoHiddenCopy(object.GetState()):
+		case !deletion.Restored && evsRepoHiddenCopy(object.GetState()) && evsDeletedCopyGoes(object, deletion, host.ClockOrReal().Now()):
 			// deleted before its move got this far: nothing else would ever take the copy away
 			decide = decideTakeBackDeleted(host.ClockOrReal().Now())
 		}

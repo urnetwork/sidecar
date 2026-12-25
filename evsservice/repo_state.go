@@ -234,10 +234,10 @@ func decideMove(migrationId sidecar.Id, to protocol.EvsRepoState, movedTo protoc
 	}
 }
 
-// Whether a repo is the hidden copy of an ordinary or a whole move, which nobody but its migration reads. A copy that is
-// merged from another log has rules of its own.
+// Whether a repo is the hidden copy of an ordinary or a whole move, or of a merge from another log, which nobody but its
+// migration reads. A merge's is given up only until its store was given over (mergeMayBeGivenUp).
 func evsRepoHiddenCopy(state protocol.EvsRepoState) bool {
-	return state == protocol.EvsRepoState_EVS_REPO_ARRIVING || sidecar.EvsRepoWholeArrival(state)
+	return state == protocol.EvsRepoState_EVS_REPO_ARRIVING || sidecar.EvsRepoWholeArrival(state) || sidecar.EvsRepoMergeArrival(state)
 }
 
 // The tombstone of a hidden copy that never opened and never will: the repo stays where it was, at movedTo. The copy isn't
@@ -247,6 +247,11 @@ func takeBackArrival(object *protocol.EvsRepoObject, movedTo protocol.EvsStoreMo
 	if sidecar.EvsRepoWholeArrival(object.GetState()) {
 		next.MigrationGroupForms = nil
 		next.MigrationWitnessRevision = 0
+		next.MigrationWitnessUpdate = nil
+		next.MovedGkmFloor = 0
+	}
+	if sidecar.EvsRepoMergeArrival(object.GetState()) {
+		next.MigrationSourceGenesis = nil
 		next.MigrationWitnessUpdate = nil
 		next.MovedGkmFloor = 0
 	}
@@ -303,6 +308,42 @@ func decideArriveAgain(migrationId sidecar.Id, whole bool, at time.Time) repoDec
 		}
 		return nil, newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED, "repo/ %s is no tombstone to arrive in", object.GetState())
 	}
+}
+
+// The arrival of a merge's copy made anew: the tombstone of the copy before it, which was given up and is gone, turns
+// arriving under the id that follows its own. A copy that is still being removed waits, 429 BUSY. Any other tombstone is a
+// repo of this network's own that moved away, and nothing of another log arrives there: 409 REPO_PLACED.
+func decideMergeArriveAgain(migration evsMigrationPlacement, at time.Time) repoDecide {
+	return func(read *EvsRepoRead) (*protocol.EvsRepoObject, error) {
+		object := read.Object
+		if evsMergeArrivesUnder(object, migration) {
+			return nil, nil
+		}
+		givenUpId, err := sidecar.IdFromBytes(object.GetMigrationId())
+		if err != nil || object.GetState() != protocol.EvsRepoState_EVS_REPO_MOVED || object.GetMovedGkmFloor() != 0 ||
+			len(object.GetMigrationSourceCut()) != 0 || sidecar.NextHostedMergeArrivalId(givenUpId) != migration.id {
+			return nil, newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED, "repo/ %s, by no copy before this one", object.GetState())
+		}
+		if object.GetMovedFrees() != protocol.EvsMovedFrees_EVS_MOVED_FREES_DONE {
+			refusal := newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_BUSY, "the copy that was given up is still being removed")
+			refusal.RetryAfter = evsReturnRetryAfter
+			return nil, refusal
+		}
+		next := cloneEvsRepoObject(object)
+		next.State = protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING
+		next.MovedFrees = protocol.EvsMovedFrees_EVS_MOVED_FREES_UNSPECIFIED
+		next.MovedTo = protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED
+		next.MigrationId = migration.id.Bytes()
+		next.MigrationSourceGenesis = migration.sourceGenesis
+		next.StateMs = at.UnixMilli()
+		return next, nil
+	}
+}
+
+// Whether repo/ is the hidden copy that this very merge brings.
+func evsMergeArrivesUnder(object *protocol.EvsRepoObject, migration evsMigrationPlacement) bool {
+	return sidecar.EvsRepoMergeArrival(object.GetState()) && bytes.Equal(object.GetMigrationId(), migration.id.Bytes()) &&
+		bytes.Equal(object.GetMigrationSourceGenesis(), migration.sourceGenesis)
 }
 
 // Whether state is an arrival of the kind that whole says.

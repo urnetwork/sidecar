@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -66,7 +67,8 @@ func (self *testDialogViewer) next(t *testing.T, eventType HarnessEventType) *Ha
 		select {
 		case <-self.ctx.Done():
 			t.Fatalf("no %s", eventType)
-		case <-time.After(time.Millisecond):
+		default:
+			runtime.Gosched()
 		}
 	}
 }

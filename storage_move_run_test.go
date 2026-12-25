@@ -23,7 +23,8 @@ type testStorageMover struct {
 
 	stateLock sync.Mutex
 	// what a look finds, under a new id each time, as the engine makes one
-	look *StorageTeamLook
+	look    *StorageTeamLook
+	lookErr error
 	// this device's part of a move that was agreed to elsewhere
 	next   *SidecarMigration
 	others []StorageTeamDevice
@@ -61,6 +62,7 @@ func (self *testStorageMover) Look(ctx context.Context) (look *StorageTeamLook, 
 			copied.MigrationId = NewId()
 			look = &copied
 		}
+		err = self.lookErr
 	})
 	return
 }
@@ -217,6 +219,35 @@ func requireStorageMoveStage(t *testing.T, moves *StorageMoves, migrationId Id, 
 	migration, err := moves.sidecar.StorageMigrations().Get(migrationId)
 	if err != nil || migration.State != state || migration.Stage != stage {
 		t.Fatalf("want %s at %s, got %+v, %v", state, stage, migration, err)
+	}
+}
+
+// While our servers take no move, no page offers one, on the device that holds the storage as on another, and a later
+// device isn't asked for its part.
+func TestAClosedMoveIsOfferedNowhere(t *testing.T) {
+	moves, mover, served := newTestStorageMoves(t, t.Context())
+	asks := testStorageMove(StorageMoveStageAsk)
+	mover.set(func() { mover.look, mover.next = &StorageTeamLook{}, asks })
+	served.set(func() { served.answer = &StorageServedMoves{Log: StorageServedLogDevices} })
+	hosted := false
+	for _, open := range []bool{false, true} {
+		limits := &QuotaLimits{Tier: storageTierPro, StorageHosted: &hosted, StorageMoveOpen: open}
+		moves.sidecar.setStorageLimits(limits)
+		if look, err := moves.Look(t.Context()); err != nil || (look != nil) != open {
+			t.Fatalf("open %t: the look %+v, %v", open, look, err)
+		}
+		if moves.Asks(asks.MigrationId) != open {
+			t.Fatalf("open %t: this device was asked for its part: %t", open, !open)
+		}
+		state := &SidecarStorageState{}
+		if state.readHosted(limits); state.CanMoveToHosted != open {
+			t.Fatalf("open %t: the storage's page offers it: %t", open, state.CanMoveToHosted)
+		}
+	}
+	// closed since the limits were read
+	mover.set(func() { mover.lookErr = errStorageMoveClosed })
+	if look, err := moves.Look(t.Context()); err != nil || look != nil {
+		t.Fatalf("the look %+v, %v", look, err)
 	}
 }
 
@@ -470,4 +501,37 @@ func TestGoingOnWithoutADeviceIsThePersonsAct(t *testing.T) {
 			t.Errorf("asked %d times", asked)
 		}
 	})
+}
+
+// What a change-over closed on the second device opens again before anything else, also where the record went back to a stage
+// that waits for the person.
+func TestTheSecondDeviceOpensAgainBeforeItAsks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		moves, mover, _ := newTestStorageMoves(t, ctx)
+		ran := 0
+		part := testStorageMove(StorageMoveStageAsk)
+		part.Second = &SidecarMigrationSecond{Closed: true}
+		mover.set(func() {
+			mover.next = part.clone()
+			mover.goOn = func(ctx context.Context, migrationId Id) error {
+				mover.set(func() { ran += 1 })
+				_, err := mover.engine.updateRecord(migrationId, func(migration *SidecarMigration) { migration.Second.Closed = false })
+				return err
+			}
+		})
+		moves.goOn()
+		time.Sleep(2 * storageMoveSlowInterval)
+		synctest.Wait()
+		requireStorageMoveStage(t, moves, part.MigrationId, SidecarMigrationRunning, StorageMoveStageAsk)
+		mover.set(func() {
+			if ran != 1 {
+				t.Errorf("%d steps ran before the yes", ran)
+			}
+		})
+	})
+	if (&SidecarMigrationSecond{Closed: true, Given: true}).closedHere() {
+		t.Error("a store that was given over would open here again")
+	}
 }

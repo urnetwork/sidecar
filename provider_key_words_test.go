@@ -67,7 +67,7 @@ func testProviderKeyWordsEverywhere(t *testing.T) string {
 		desktop.keys.log = recordingLogger{recordingConnectLogger: recordingConnectLogger{lines: &lines}}
 		entry := desktop.save(t, testProviderKeySave(testProviderKeyCanary))
 		refusal := testProviderKeyAnswer([]int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, 529}[i%4], testProviderKeyQuoting(t, canary))
-		online.serve("api.anthropic.com", refusal)
+		online.serve(testProviderKeyAnthropicHost, refusal)
 
 		// what the words' field holds, so that nothing below passes for want of words
 		holds := func(what string, key string, words ProviderWords) {

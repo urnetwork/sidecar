@@ -475,6 +475,8 @@ type evsHttpEndpoint struct {
 	peerAuthenticated bool
 	// The selection that sent the attempt receives any typed move refusal.
 	observeStoreMove func(error)
+	// The repos of this store that are with the hosted store by now, nil for a store that none leaves.
+	repoRoute storageRepoRoute
 }
 
 // A durable queue operation may use only the endpoint selected for the operation.
@@ -513,19 +515,23 @@ type evsHttpResponse struct {
 
 // Swaps the endpoint every later attempt takes. A hosted endpoint sends exactly as the fields do.
 func (self *evsHttp) setEndpoint(endpoint StorageEndpoint) {
-	transport := endpoint.Transport
-	if !endpoint.PeerAuthenticated {
-		transport = wrapSidecarApiTransport(transport)
-	}
-	self.endpoint.Store(&evsHttpEndpoint{
-		baseUrl: endpoint.Url, transport: transport, serviceToken: endpoint.Token, forgetServiceToken: endpoint.ForgetToken,
-		peerAuthenticated: endpoint.PeerAuthenticated, observeStoreMove: endpoint.observeStoreMove,
-	})
+	self.endpoint.Store(evsHttpEndpointOf(endpoint))
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.swapped != nil {
 		close(self.swapped)
 		self.swapped = nil
+	}
+}
+
+func evsHttpEndpointOf(endpoint StorageEndpoint) *evsHttpEndpoint {
+	transport := endpoint.Transport
+	if !endpoint.PeerAuthenticated {
+		transport = wrapSidecarApiTransport(transport)
+	}
+	return &evsHttpEndpoint{
+		baseUrl: endpoint.Url, transport: transport, serviceToken: endpoint.Token, forgetServiceToken: endpoint.ForgetToken,
+		peerAuthenticated: endpoint.PeerAuthenticated, observeStoreMove: endpoint.observeStoreMove, repoRoute: endpoint.repoRoute,
 	}
 }
 
@@ -749,9 +755,8 @@ func (self *evsHttp) sendWithNewToken(ctx context.Context, call *evsCall, endpoi
 	return response, err
 }
 
-// One attempt. A raw body goes as a fresh reader of its source, its count stated, and a local failure reading it is
-// the attempt's answer whatever came back (the file's comment); its readers close with the attempt but for a 200's,
-// which close themselves once read.
+// One attempt at the store that the call's repo is in. The answer names the endpoint that was selected, whichever store
+// gave it: the queue, the journals and the cache go by the store in use.
 func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*evsHttpResponse, error) {
 	if call.role != evsScopeRead {
 		defer self.beginWrite()()
@@ -760,6 +765,46 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*evsHttpRespo
 	if err != nil {
 		return nil, err
 	}
+	if endpoint.repoRoute == nil {
+		return self.sendTo(ctx, call, endpoint)
+	}
+	response, err := sendByRepo(ctx, endpoint.repoRoute, call.repoId, func(hosted bool) (*evsHttpResponse, error) {
+		if hosted {
+			return self.sendHosted(ctx, call, endpoint.repoRoute)
+		}
+		return self.sendTo(ctx, call, endpoint)
+	})
+	if response != nil {
+		response.endpoint = endpoint
+	}
+	return response, err
+}
+
+// One attempt at the hosted store beside the one in use, and once more under a new token where the first was refused.
+func (self *evsHttp) sendHosted(ctx context.Context, call *evsCall, route storageRepoRoute) (*evsHttpResponse, error) {
+	hosted, err := route.hostedEvs()
+	if err != nil {
+		return nil, err
+	}
+	endpoint := evsHttpEndpointOf(hosted)
+	response, err := self.sendTo(ctx, call, endpoint)
+	if !errors.Is(err, ErrEvsUnauthorized) {
+		return response, err
+	}
+	if endpoint.forgetServiceToken != nil {
+		endpoint.forgetServiceToken(endpoint.baseUrl, evsCallScopes(call))
+	}
+	response, err = self.sendTo(ctx, call, endpoint)
+	if errors.Is(err, errEvsNoServiceToken) {
+		return nil, fmt.Errorf("%w, and no new one: %w", ErrEvsUnauthorized, err)
+	}
+	return response, err
+}
+
+// One attempt at endpoint. A raw body goes as a fresh reader of its source, its count stated, and a local failure
+// reading it is the attempt's answer whatever came back (the file's comment); its readers close with the attempt but
+// for a 200's, which close themselves once read.
+func (self *evsHttp) sendTo(ctx context.Context, call *evsCall, endpoint *evsHttpEndpoint) (*evsHttpResponse, error) {
 	var body []byte
 	if call.body != nil {
 		var err error

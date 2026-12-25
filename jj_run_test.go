@@ -1,3 +1,5 @@
+//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind && !windows
+
 package sidecar
 
 // ur jj against its own rules, and against the pinned stock jj on one repository (DESIGN-THIRD-PASS.md 52.4, JJ-14).
@@ -13,9 +15,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/urnetwork/sidecar/sidecartest"
 )
+
+// sidecartest's CurrentJj, which an inside test can't import (jj_run_ext_test.go sets it).
+var JjTestCurrent func(t testing.TB) string
 
 // A folder whose repository ur jj works in.
 type jjRunTest struct {
@@ -399,7 +402,7 @@ func (self *jjStockTest) compare(stockDir string, after []string) {
 
 // JJ-14: each command leaves the commits and change ids that stock jj leaves, and each reads the other's work.
 func TestJjRunAsStock(t *testing.T) {
-	path := sidecartest.CurrentJj(t)
+	path := JjTestCurrent(t)
 	test := &jjStockTest{jjRunTest: newJjRunTest(t), path: path, changes: map[string]string{}}
 	stockDir := t.TempDir()
 	test.stock(stockDir, "git", "init", "--colocate", ".")

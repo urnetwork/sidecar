@@ -187,7 +187,7 @@ func NetworkSidecarLimits(ctx context.Context, networkId server.Id) *ProSidecarL
 - **Bring together.** Sessions, agents, mail and the address list, which both sides have once, are joined entry by entry, each once. A piece at home is freed only after it compared equal.
 - **Mail in between** goes on to the device that receives it today, until that device's own mailbox is active with us. That device moves first, and nothing waits in a list of ours (owner decision 1363, which replaces owner decision 1354).
 - **What counts.** The Team's settings. The second device's own rules, tags and groups give rights, so they don't come over and stay readable in a file. Two of the same name both stay, the second as "notes (Laptop)".
-- **Nobody comes in by it.** Agents and tagged servers that only the second device had let in are listed and connected again. A device that was removed there and still stands in the Team stops the merge until the person decides.
+- **Nobody comes in by it.** Agents and tagged servers that only the second device had let in are listed and connected again. So is one that may only deposit into a folder of that storage: the page names it before the person agrees, and its records come over by themselves only after the first release (owner decision 1394). A device that was removed there and still stands in the Team stops the merge until the person decides.
 - **Deleted things** stay deleted, and a repo deleted there in the last 7 days can't be restored after the change-over. The page says so.
 
 ### 20.6 X11: what counts toward the transfer balance

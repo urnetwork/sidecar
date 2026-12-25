@@ -453,7 +453,8 @@ func TestStorageMergeNeverTwoPlacesThatTakeWrites(t *testing.T) {
 		}, storageMergeHomeGiven},
 		{"it is held up", func(*storageMergeHomeWorld) func([]byte) error { return func([]byte) error { return lost } }, storageMergeHomeWaits},
 	} {
-		t.Run(cut.name, func(t *testing.T) {
+		t.Log(cut.name)
+		func() {
 			world := newStorageMergeHomeWorld(t)
 			home := world.atHome()
 			if home.look() != storageMergeHomeInUse {
@@ -486,7 +487,7 @@ func TestStorageMergeNeverTwoPlacesThatTakeWrites(t *testing.T) {
 			if err := home.give(); err != nil {
 				t.Fatalf("the same again: %v", err)
 			}
-		})
+		}()
 	}
 }
 

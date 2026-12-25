@@ -46,6 +46,7 @@ func (self *Sidecar) GkmGroupClientArgs(api GkmGroupApi, mls MlsEngine) (*GkmGro
 		ReportFork:             self.reportHeadFork,
 		AuthFork:               self.configFork,
 		EnrolledLog:            self.enrolledLog,
+		SourceAuth:             self.GkmSourceAuth(),
 		IdentityPublicKey:      identity.IdentityPublicKey,
 		Settings:               self.settings.Gkm,
 		Clock:                  self.clock,

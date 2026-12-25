@@ -235,13 +235,13 @@ func TestLostCallWithAnOwnKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	asked := testLostCallAsked(t, log)
-	if sent := world.sent("api.anthropic.com"); sent != 1 || asked.Facts == nil || !asked.Facts.MaybeCharged {
+	if sent := world.sent(testProviderKeyAnthropicHost); sent != 1 || asked.Facts == nil || !asked.Facts.MaybeCharged {
 		t.Fatalf("%d calls, then asked %+v", sent, asked)
 	}
 	defer harness.harness.UiBroker().AttachPerson(agent.Run().Id())()
 	testLostCallAnswer(t, harness, asked, HarnessFailureRetry)
-	if stop, message := testLostCallEnd(t, log); stop != HarnessStopEnded || world.sent("api.anthropic.com") != 2 {
-		t.Fatalf("ended %q, %q, after %d calls", stop, message, world.sent("api.anthropic.com"))
+	if stop, message := testLostCallEnd(t, log); stop != HarnessStopEnded || world.sent(testProviderKeyAnthropicHost) != 2 {
+		t.Fatalf("ended %q, %q, after %d calls", stop, message, world.sent(testProviderKeyAnthropicHost))
 	}
 }
 

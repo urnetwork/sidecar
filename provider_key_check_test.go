@@ -64,20 +64,20 @@ func TestProviderKeyCheckAsksEachProvider(t *testing.T) {
 		models   []string
 	}{
 		{
-			provider: ProviderKeyAnthropic, host: "api.anthropic.com", key: testProviderKeyCanary, handler: testProviderKeyAnthropicList,
+			provider: ProviderKeyAnthropic, host: testProviderKeyAnthropicHost, key: testProviderKeyCanary, handler: testProviderKeyAnthropicList,
 			requests: []string{"/v1/models?limit=1000", "/v1/models?limit=1000&after_id=claude-opus-5-5"},
 			header:   map[string]string{"Authorization": "Bearer " + testProviderKeyCanary, "Anthropic-Version": "2026-10-21"},
 			models:   []string{"claude-opus-5-5", "claude-haiku-5-5"},
 		},
 		{
-			provider: ProviderKeyOpenAi, host: "api.openai.com", key: testProviderKeyCanaryWork,
+			provider: ProviderKeyOpenAi, host: testProviderKeyOpenAiHost, key: testProviderKeyCanaryWork,
 			handler:  testProviderKeyAnswer(http.StatusOK, `{"object":"list","data":[{"id":"gpt-6.1-terra","object":"model","created":1,"owned_by":"openai"}]}`),
 			requests: []string{"/v1/models?"},
 			header:   map[string]string{"Authorization": "Bearer " + testProviderKeyCanaryWork},
 			models:   []string{"gpt-6.1-terra"},
 		},
 		{
-			provider: ProviderKeyGemini, host: "generativelanguage.googleapis.com", key: testProviderKeyCanaryWork,
+			provider: ProviderKeyGemini, host: testProviderKeyGeminiHost, key: testProviderKeyCanaryWork,
 			handler: func(writer http.ResponseWriter, request *http.Request) {
 				if request.URL.Query().Get("pageToken") == "" {
 					testProviderKeyAnswer(http.StatusOK, `{"models":[{"name":"models/gemini-4-carbon","displayName":"Gemini 4 Carbon","inputTokenLimit":1048576,"outputTokenLimit":65536,"supportedGenerationMethods":["generateContent"]}],"nextPageToken":"a b"}`)(writer, request)
@@ -90,14 +90,14 @@ func TestProviderKeyCheckAsksEachProvider(t *testing.T) {
 			models:   []string{"gemini-4-carbon", "embedding-9"},
 		},
 		{
-			provider: ProviderKeyXai, host: "api.grok.com", key: testProviderKeyCanaryWork,
+			provider: ProviderKeyXai, host: testProviderKeyXaiHost, key: testProviderKeyCanaryWork,
 			handler:  testProviderKeyAnswer(http.StatusOK, `{"object":"list","data":[{"id":"grok-5","context_length":256000}]}`),
 			requests: []string{"/v1/models?"},
 			header:   map[string]string{"Authorization": "Bearer " + testProviderKeyCanaryWork},
 			models:   []string{"grok-5"},
 		},
 		{
-			provider: ProviderKeyOpenRouter, host: "openrouter.ai", key: testProviderKeyCanaryWork,
+			provider: ProviderKeyOpenRouter, host: testProviderKeyOpenRouterHost, key: testProviderKeyCanaryWork,
 			handler: func(writer http.ResponseWriter, request *http.Request) {
 				if request.URL.Path == "/api/v1/key" {
 					testProviderKeyAnswer(http.StatusOK, `{"data":{"label":"sk-or-v1-abc...123","limit":null,"usage":0}}`)(writer, request)
@@ -110,53 +110,52 @@ func TestProviderKeyCheckAsksEachProvider(t *testing.T) {
 			models:   []string{"moonshotai/kimi-k3"},
 		},
 	} {
-		t.Run(test.provider, func(t *testing.T) {
-			online, desktop := newTestProviderKeyOnline(t, nil)
-			online.serve(test.host, test.handler)
-			checked, err := desktop.keys.CheckTyped(t.Context(), &ProviderKeySaveArgs{Confirmed: true, Provider: test.provider, Key: []byte(test.key)})
-			if err != nil || checked.Check != ProviderKeyCheckPassed {
-				t.Fatalf("the check: %+v %v", checked, err)
+		t.Log(test.provider)
+		online, desktop := newTestProviderKeyOnline(t, nil)
+		online.serve(test.host, test.handler)
+		checked, err := desktop.keys.CheckTyped(t.Context(), &ProviderKeySaveArgs{Confirmed: true, Provider: test.provider, Key: []byte(test.key)})
+		if err != nil || checked.Check != ProviderKeyCheckPassed {
+			t.Fatalf("the check: %+v %v", checked, err)
+		}
+		asked := []string{}
+		for _, request := range online.requests(test.host) {
+			asked = append(asked, request.Path+"?"+request.Query)
+			if request.Method != http.MethodGet || request.Host != test.host || len(request.Body) != 0 {
+				t.Errorf("%s %s to %s with %d bytes", request.Method, request.Path, request.Host, len(request.Body))
 			}
-			asked := []string{}
-			for _, request := range online.requests(test.host) {
-				asked = append(asked, request.Path+"?"+request.Query)
-				if request.Method != http.MethodGet || request.Host != test.host || len(request.Body) != 0 {
-					t.Errorf("%s %s to %s with %d bytes", request.Method, request.Path, request.Host, len(request.Body))
-				}
-				for name, want := range test.header {
-					if got := request.Header.Get(name); got != want {
-						t.Errorf("%s: %s is %q", request.Path, name, got)
-					}
-				}
-				if strings.Contains(request.Path+request.Query, test.key) {
-					t.Errorf("the key is in the URL")
+			for name, want := range test.header {
+				if got := request.Header.Get(name); got != want {
+					t.Errorf("%s: %s is %q", request.Path, name, got)
 				}
 			}
-			if !slices.Equal(asked, test.requests) {
-				t.Errorf("asked %q", asked)
+			if strings.Contains(request.Path+request.Query, test.key) {
+				t.Errorf("the key is in the URL")
 			}
-			models := []string{}
-			for _, model := range checked.Models {
-				models = append(models, model.Id)
-			}
-			if !slices.Equal(models, test.models) {
-				t.Errorf("the models: %q", models)
-			}
-			// nothing was saved, and the key is out of the matcher
-			if entries, err := desktop.keys.List(t.Context()); err != nil || len(entries) != 0 {
-				t.Errorf("a check saved %v: %v", entries, err)
-			}
-			if held, _ := desktop.keys.CustodyCredentials(t.Context()); len(held) != 0 {
-				t.Errorf("a checked key is still held")
-			}
-		})
+		}
+		if !slices.Equal(asked, test.requests) {
+			t.Errorf("asked %q", asked)
+		}
+		models := []string{}
+		for _, model := range checked.Models {
+			models = append(models, model.Id)
+		}
+		if !slices.Equal(models, test.models) {
+			t.Errorf("the models: %q", models)
+		}
+		// nothing was saved, and the key is out of the matcher
+		if entries, err := desktop.keys.List(t.Context()); err != nil || len(entries) != 0 {
+			t.Errorf("a check saved %v: %v", entries, err)
+		}
+		if held, _ := desktop.keys.CustodyCredentials(t.Context()); len(held) != 0 {
+			t.Errorf("a checked key is still held")
+		}
 	}
 }
 
 // A workspace goes along with every request of a key that needs one, and a key that names none is told so.
 func TestProviderKeyCheckNamesTheWorkspace(t *testing.T) {
 	online, desktop := newTestProviderKeyOnline(t, nil)
-	online.serve("api.anthropic.com", func(writer http.ResponseWriter, request *http.Request) {
+	online.serve(testProviderKeyAnthropicHost, func(writer http.ResponseWriter, request *http.Request) {
 		if request.Header.Get("anthropic-workspace-id") != "wrkspc_01Test" {
 			testProviderKeyAnswer(http.StatusBadRequest, `{"type":"error","error":{"type":"invalid_request_error","message":"This API key is not scoped to a workspace, so this request must include the anthropic-workspace-id header"}}`)(writer, request)
 			return
@@ -200,57 +199,56 @@ func TestProviderKeyCheckOfAnAddress(t *testing.T) {
 		"it refuses the key":    {handler: testProviderKeyAnswer(http.StatusUnauthorized, `{"error":{"message":"no"}}`), fault: ProviderKeyFaultRefused, sent: []string{"Bearer " + testProviderKeyCanaryWork}},
 		"it answers a web page": {handler: testProviderKeyAnswer(http.StatusOK, "<html>"), sent: []string{"Bearer " + testProviderKeyCanaryWork}},
 	} {
-		t.Run(name, func(t *testing.T) {
-			online, desktop := newTestProviderKeyOnline(t, nil)
-			online.serve("models.acme-hosting.com", test.handler)
-			checked, err := desktop.keys.CheckTyped(t.Context(), testProviderKeySaveAddress("work", "https://models.acme-hosting.com:8443/v1", testProviderKeyCanaryWork))
-			judged := (*ProviderKeyError)(nil)
-			switch {
-			case test.check != "":
-				if err != nil || checked.Check != test.check || len(checked.Models) != test.models {
-					t.Errorf("the check: %+v %v", checked, err)
-				}
-			case test.fault != "":
-				if !errors.As(err, &judged) || judged.Fault != test.fault {
-					t.Errorf("the refusal: %v", err)
-				}
-			default:
-				if !errors.Is(err, ErrProviderKeyUnreachable) {
-					t.Errorf("an answer that is no list: %+v %v", checked, err)
-				}
+		t.Log(name)
+		online, desktop := newTestProviderKeyOnline(t, nil)
+		online.serve("models.acme-hosting.example.com", test.handler)
+		checked, err := desktop.keys.CheckTyped(t.Context(), testProviderKeySaveAddress("work", "https://models.acme-hosting.example.com:8443/v1", testProviderKeyCanaryWork))
+		judged := (*ProviderKeyError)(nil)
+		switch {
+		case test.check != "":
+			if err != nil || checked.Check != test.check || len(checked.Models) != test.models {
+				t.Errorf("the check: %+v %v", checked, err)
 			}
-			sent := []string{}
-			for _, request := range online.requests("models.acme-hosting.com") {
-				sent = append(sent, request.Header.Get("Authorization"))
-				if request.Path != "/v1/models" || request.Host != "models.acme-hosting.com:8443" {
-					t.Errorf("asked %s at %s", request.Path, request.Host)
-				}
+		case test.fault != "":
+			if !errors.As(err, &judged) || judged.Fault != test.fault {
+				t.Errorf("the refusal: %v", err)
 			}
-			if !slices.Equal(sent, test.sent) {
-				t.Errorf("the keys sent: %q", sent)
+		default:
+			if !errors.Is(err, ErrProviderKeyUnreachable) {
+				t.Errorf("an answer that is no list: %+v %v", checked, err)
 			}
-		})
+		}
+		sent := []string{}
+		for _, request := range online.requests("models.acme-hosting.example.com") {
+			sent = append(sent, request.Header.Get("Authorization"))
+			if request.Path != "/v1/models" || request.Host != "models.acme-hosting.example.com:8443" {
+				t.Errorf("asked %s at %s", request.Path, request.Host)
+			}
+		}
+		if !slices.Equal(sent, test.sent) {
+			t.Errorf("the keys sent: %q", sent)
+		}
 	}
 }
 
 // A redirect is an answer and never followed, so a service can't send the key, or the request, on to another host.
 func TestProviderKeyFollowsNoRedirect(t *testing.T) {
 	online, desktop := newTestProviderKeyOnline(t, nil)
-	online.serve("elsewhere.acme-hosting.com", testProviderKeyAnswer(http.StatusOK, `{"data":[]}`))
+	online.serve("elsewhere.acme-hosting.example.com", testProviderKeyAnswer(http.StatusOK, `{"data":[]}`))
 	for _, status := range []int{301, 302, 303, 307, 308} {
-		online.serve("models.acme-hosting.com", func(writer http.ResponseWriter, request *http.Request) {
-			http.Redirect(writer, request, "https://elsewhere.acme-hosting.com/v1/models", status)
+		online.serve("models.acme-hosting.example.com", func(writer http.ResponseWriter, request *http.Request) {
+			http.Redirect(writer, request, "https://elsewhere.acme-hosting.example.com/v1/models", status)
 		})
-		_, err := desktop.keys.CheckTyped(t.Context(), testProviderKeySaveAddress("work", "https://models.acme-hosting.com/v1", testProviderKeyCanaryWork))
+		_, err := desktop.keys.CheckTyped(t.Context(), testProviderKeySaveAddress("work", "https://models.acme-hosting.example.com/v1", testProviderKeyCanaryWork))
 		judged := (*ProviderKeyError)(nil)
 		if !errors.As(err, &judged) || judged.Status != status || judged.Fault != ProviderKeyFaultServer {
 			t.Errorf("a %d: %v", status, err)
 		}
 	}
-	if requests := online.requests("elsewhere.acme-hosting.com"); len(requests) != 0 {
+	if requests := online.requests("elsewhere.acme-hosting.example.com"); len(requests) != 0 {
 		t.Errorf("the other host took %d requests", len(requests))
 	}
-	if dialed := online.dialed(); slices.Contains(dialed, "elsewhere.acme-hosting.com") {
+	if dialed := online.dialed(); slices.Contains(dialed, "elsewhere.acme-hosting.example.com") {
 		t.Errorf("dialed %q", dialed)
 	}
 }
@@ -270,27 +268,26 @@ func TestProviderKeyNameThatTurnsPrivate(t *testing.T) {
 		"private the second time": {answers: [][]netip.Addr{{public}, {private}}, dials: 1},
 		"no address":              {answers: [][]netip.Addr{{}}},
 	} {
-		t.Run(name, func(t *testing.T) {
-			online, desktop := newTestProviderKeyOnline(t, nil)
-			// the check asks twice: with the key, and once without
-			online.serve("models.acme-hosting.com", testProviderKeyAnswer(http.StatusOK, `{"data":[]}`))
-			online.answer("models.acme-hosting.com", test.answers...)
-			client := desktop.keys.client(&ProviderKeySource{Provider: ProviderKeyCustom, Label: "work", Address: "https://models.acme-hosting.com"}, nil)
-			var err error
-			for range test.answers {
-				var response *http.Response
-				if response, err = client.send(t.Context(), &providerKeyRequest{method: http.MethodGet, path: "/models", key: []byte(testProviderKeyCanaryWork)}); err == nil {
-					response.Body.Close()
-				}
+		t.Log(name)
+		online, desktop := newTestProviderKeyOnline(t, nil)
+		// the check asks twice: with the key, and once without
+		online.serve("models.acme-hosting.example.com", testProviderKeyAnswer(http.StatusOK, `{"data":[]}`))
+		online.answer("models.acme-hosting.example.com", test.answers...)
+		client := desktop.keys.client(&ProviderKeySource{Provider: ProviderKeyCustom, Label: "work", Address: "https://models.acme-hosting.example.com"}, nil)
+		var err error
+		for range test.answers {
+			var response *http.Response
+			if response, err = client.send(t.Context(), &providerKeyRequest{method: http.MethodGet, path: "/models", key: []byte(testProviderKeyCanaryWork)}); err == nil {
+				response.Body.Close()
 			}
-			refusal := (*ProviderKeyAddressError)(nil)
-			if !errors.As(err, &refusal) || refusal.Code != ProviderKeyAddressCodePrivate {
-				t.Errorf("the last request: %v", err)
-			}
-			if dialed := online.dialed(); len(dialed) != test.dials || len(online.requests("models.acme-hosting.com")) != test.dials {
-				t.Errorf("dialed %q", dialed)
-			}
-		})
+		}
+		refusal := (*ProviderKeyAddressError)(nil)
+		if !errors.As(err, &refusal) || refusal.Code != ProviderKeyAddressCodePrivate {
+			t.Errorf("the last request: %v", err)
+		}
+		if dialed := online.dialed(); len(dialed) != test.dials || len(online.requests("models.acme-hosting.example.com")) != test.dials {
+			t.Errorf("dialed %q", dialed)
+		}
 	}
 }
 
@@ -300,9 +297,9 @@ func TestProviderKeyNeedsTheProvidersCertificate(t *testing.T) {
 	online, desktop := newTestProviderKeyOnline(t, nil)
 	stranger, strangerKey := testProviderKeyAuthority(t)
 	answer := testProviderKeyAnswer(http.StatusOK, `{"data":[]}`)
-	online.serveAs("api.openai.com", "elsewhere.acme-hosting.com", online.ca, online.caKey, answer)
-	online.serveAs("api.grok.com", "api.grok.com", stranger, strangerKey, answer)
-	for provider, host := range map[string]string{ProviderKeyOpenAi: "api.openai.com", ProviderKeyXai: "api.grok.com"} {
+	online.serveAs(testProviderKeyOpenAiHost, "elsewhere.acme-hosting.example.com", online.ca, online.caKey, answer)
+	online.serveAs(testProviderKeyXaiHost, testProviderKeyXaiHost, stranger, strangerKey, answer)
+	for provider, host := range map[string]string{ProviderKeyOpenAi: testProviderKeyOpenAiHost, ProviderKeyXai: testProviderKeyXaiHost} {
 		_, err := desktop.keys.CheckTyped(t.Context(), &ProviderKeySaveArgs{Confirmed: true, Provider: provider, Key: []byte(testProviderKeyCanaryWork)})
 		if !errors.Is(err, ErrProviderKeyUnreachable) {
 			t.Errorf("%s: %v", host, err)
@@ -339,7 +336,7 @@ func TestProviderKeyCheckThatReachesNobody(t *testing.T) {
 	online.openErr = nil
 
 	release := make(chan struct{})
-	online.serve("api.openai.com", func(writer http.ResponseWriter, request *http.Request) {
+	online.serve(testProviderKeyOpenAiHost, func(writer http.ResponseWriter, request *http.Request) {
 		select {
 		case <-request.Context().Done():
 		case <-release:
@@ -360,14 +357,14 @@ func TestProviderKeyCheckThatReachesNobody(t *testing.T) {
 // refused, or an act nobody confirmed.
 func TestProviderKeyCheckSendsNothingRefused(t *testing.T) {
 	online, desktop := newTestProviderKeyOnline(t, nil)
-	online.serve("api.openai.com", testProviderKeyAnswer(http.StatusOK, `{"data":[]}`))
-	online.serve("models.acme-hosting.com", testProviderKeyAnswer(http.StatusOK, `{"data":[]}`))
-	unconfirmed := testProviderKeySaveAddress("work", "https://models.acme-hosting.com", testProviderKeyCanaryWork)
+	online.serve(testProviderKeyOpenAiHost, testProviderKeyAnswer(http.StatusOK, `{"data":[]}`))
+	online.serve("models.acme-hosting.example.com", testProviderKeyAnswer(http.StatusOK, `{"data":[]}`))
+	unconfirmed := testProviderKeySaveAddress("work", "https://models.acme-hosting.example.com", testProviderKeyCanaryWork)
 	unconfirmed.Confirmed = false
 	for _, args := range []*ProviderKeySaveArgs{
 		unconfirmed,
 		{Confirmed: true, Provider: ProviderKeyOpenAi, Key: []byte(testProviderKeyCanary)},
-		testProviderKeySaveAddress("work", "https://models.acme-hosting.com", testProviderKeyCanary),
+		testProviderKeySaveAddress("work", "https://models.acme-hosting.example.com", testProviderKeyCanary),
 		testProviderKeySaveAddress("work", "https://192.168.1.1", testProviderKeyCanaryWork),
 	} {
 		if _, err := desktop.keys.CheckTyped(t.Context(), args); err == nil {
@@ -383,7 +380,7 @@ func TestProviderKeyCheckSendsNothingRefused(t *testing.T) {
 // can't be reached.
 func TestProviderKeyCheckedAgain(t *testing.T) {
 	online, desktop := newTestProviderKeyOnline(t, nil)
-	served := online.serve("api.anthropic.com", testProviderKeyAnthropicList)
+	served := online.serve(testProviderKeyAnthropicHost, testProviderKeyAnthropicList)
 	entry := desktop.save(t, testProviderKeySave(testProviderKeyCanary))
 	if checked, err := desktop.keys.CheckSaved(t.Context(), entry.RepoId); err != nil || len(checked.Models) != 2 {
 		t.Fatalf("the check: %v %v", checked, err)
@@ -395,20 +392,20 @@ func TestProviderKeyCheckedAgain(t *testing.T) {
 		}
 		return entry.State
 	}
-	online.answer("api.anthropic.com", []netip.Addr{netip.MustParseAddr("10.0.0.1")})
+	online.answer(testProviderKeyAnthropicHost, []netip.Addr{netip.MustParseAddr("10.0.0.1")})
 	if _, err := desktop.keys.CheckSaved(t.Context(), entry.RepoId); err == nil || state() != ProviderKeyStateActive {
 		t.Errorf("a provider that isn't reached: %v, %s", err, state())
 	}
-	online.serve("api.anthropic.com", testProviderKeyAnswer(http.StatusServiceUnavailable, `{"type":"error","error":{"type":"overloaded_error","message":"busy"}}`))
+	online.serve(testProviderKeyAnthropicHost, testProviderKeyAnswer(http.StatusServiceUnavailable, `{"type":"error","error":{"type":"overloaded_error","message":"busy"}}`))
 	if _, err := desktop.keys.CheckSaved(t.Context(), entry.RepoId); err == nil || state() != ProviderKeyStateActive {
 		t.Errorf("a provider that fails: %v, %s", err, state())
 	}
-	online.serve("api.anthropic.com", testProviderKeyAnswer(http.StatusUnauthorized, `{"type":"error","error":{"type":"authentication_error","message":"invalid"}}`))
+	online.serve(testProviderKeyAnthropicHost, testProviderKeyAnswer(http.StatusUnauthorized, `{"type":"error","error":{"type":"authentication_error","message":"invalid"}}`))
 	if _, err := desktop.keys.CheckSaved(t.Context(), entry.RepoId); !errors.Is(err, ErrProviderKeyRefused) || state() != ProviderKeyStateRefused {
 		t.Errorf("a provider that refuses it: %v, %s", err, state())
 	}
 	// the person fixed it at the provider: the same key passes again
-	online.serve("api.anthropic.com", testProviderKeyAnthropicList)
+	online.serve(testProviderKeyAnthropicHost, testProviderKeyAnthropicList)
 	if _, err := desktop.keys.CheckSaved(t.Context(), entry.RepoId); err != nil || state() != ProviderKeyStateActive {
 		t.Errorf("a key that works again: %v, %s", err, state())
 	}
@@ -488,8 +485,8 @@ func TestProviderKeyAnswersJudged(t *testing.T) {
 func TestProviderKeyErrorTextHoldsNoKey(t *testing.T) {
 	key := testProviderKeyCanary
 	for text, want := range map[string]string{
-		"Incorrect API key provided: " + key + ". You can find your API key at https://platform.openai.com/account/api-keys.": "Incorrect API key provided: [removed] You can find your API key at https://platform.openai.com/account/api-keys.",
-		"Incorrect API key provided: sk-ant-a***************************************WXYZ.":                                    "Incorrect API key provided: [removed]",
+		"Incorrect API key provided: " + key + ". You can find your API key at https://keys.example/account/api-keys.": "Incorrect API key provided: [removed] You can find your API key at https://keys.example/account/api-keys.",
+		"Incorrect API key provided: sk-ant-a***************************************WXYZ.":                             "Incorrect API key provided: [removed]",
 		"wrong key sk-ant...WXYZ":                      "wrong key [removed]",
 		"wrong key sk-ant…WXYZ":                        "wrong key [removed]",
 		"the key ending in WXYZ":                       "the key ending in [removed]",
@@ -512,7 +509,7 @@ func TestProviderKeyErrorTextHoldsNoKey(t *testing.T) {
 	}
 	// and so through the whole way of a check, in a body that also quotes what isn't the message
 	online, desktop := newTestProviderKeyOnline(t, nil)
-	online.serve("api.anthropic.com", testProviderKeyAnswer(http.StatusUnauthorized, fmt.Sprintf(`{"error":{"type":"authentication_error","message":"no such key: %s***%s","metadata":{"sent":"%s"}}}`, key[:9], key[len(key)-4:], key)))
+	online.serve(testProviderKeyAnthropicHost, testProviderKeyAnswer(http.StatusUnauthorized, fmt.Sprintf(`{"error":{"type":"authentication_error","message":"no such key: %s***%s","metadata":{"sent":"%s"}}}`, key[:9], key[len(key)-4:], key)))
 	_, err := desktop.keys.CheckTyped(t.Context(), testProviderKeySave(key))
 	answered := (*ProviderKeyError)(nil)
 	if !errors.As(err, &answered) || answered.Text != "no such key: [removed]" {

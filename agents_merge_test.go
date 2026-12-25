@@ -36,6 +36,9 @@ type agentsMergeTest struct {
 	destinationId Id
 	labels        *agentsMergeTestLabels
 	targets       map[Id]Id
+	// StorageMergeArgs' own
+	leaveBehind bool
+	compare     bool
 }
 
 // The repo ID used by the fake reader and writer.
@@ -46,12 +49,12 @@ func (self *testAgentsRepoAs) RepoId() Id {
 // The engine's join step as a test stands it in: each label the merge asks for, filed in the world's log.
 type agentsMergeTestLabels struct {
 	world  *testAgentCardsWorld
-	asked  []*AgentsMergeLabel
+	asked  []*AgentsMergeRepoLabel
 	refuse bool
 }
 
 // Files label in the world's log as the join step would, recording it, or refuses where the test says to.
-func (self *agentsMergeTestLabels) Label(ctx context.Context, label *AgentsMergeLabel) error {
+func (self *agentsMergeTestLabels) Label(ctx context.Context, label *AgentsMergeRepoLabel) error {
 	self.world.stateLock.Lock()
 	defer self.world.stateLock.Unlock()
 	self.asked = append(self.asked, label)
@@ -153,6 +156,15 @@ func (self *agentsMergeTest) message(thread AgentThreadId, seq uint64, from Agen
 
 // The merge as the laptop runs it over the world's two repos, args' seams beside the test's own.
 func (self *agentsMergeTest) mergeWith(args *AgentsMergeArgs) (*StorageMergeResult, error) {
+	run, err := self.runOf(args)
+	if err != nil {
+		return nil, err
+	}
+	return run.run(self.world.ctx)
+}
+
+// One run of that merge, not started.
+func (self *agentsMergeTest) runOf(args *AgentsMergeArgs) (*agentsMergeRun, error) {
 	world := self.world
 	if args.LabelKey == nil {
 		args.LabelKey = func(ctx context.Context, merge *StorageMergeArgs) (*AgentRepoLabelKey, error) {
@@ -167,16 +179,13 @@ func (self *agentsMergeTest) mergeWith(args *AgentsMergeArgs) (*StorageMergeResu
 	}
 	destinationAuthority := &testAgentsAuthority{world: world}
 	sourceAuthority := &testAgentsAuthority{world: self.sourceWorld}
-	run, err := NewAgentsMerge(args).over(&StorageMergeArgs{
+	return NewAgentsMerge(args).over(&StorageMergeArgs{
 		MigrationId: testConfigId("agents migration"), Kind: protocol.RepoKind_REPO_KIND_AGENTS, Targets: self.targets,
 		SourceLabel: "Pixel", Store: newTestAgentsStore(), Settings: DefaultStorageMergeSettings(),
+		LeaveBehind: self.leaveBehind, Compare: self.compare,
 	}, &testAgentsRepoAs{repo: world.repo(self.sourceId), signer: world.laptop},
 		&testAgentsRepoAs{repo: world.repo(self.destinationId), signer: world.laptop},
 		world.laptop, sourceAuthority, destinationAuthority)
-	if err != nil {
-		return nil, err
-	}
-	return run.run(world.ctx)
 }
 
 // The merge with the test's join stand-in.
@@ -318,7 +327,7 @@ func TestAgentsMergeTakesTheUnionAndSuffixesATakenName(t *testing.T) {
 	if me := test.landedCard(AgentNameMe); !me.Person() || me.AgentRepo != meRepo {
 		t.Errorf("the me card: %+v", me)
 	}
-	wantLabels := []*AgentsMergeLabel{
+	wantLabels := []*AgentsMergeRepoLabel{
 		{MigrationId: testConfigId("agents migration"), RepoId: anaRepo, Name: "ana-3", LabelMac: world.labelKey.Mac("ana-3")},
 		{MigrationId: testConfigId("agents migration"), RepoId: bobRepo, Name: "bob", LabelMac: world.labelKey.Mac("bob")},
 		{

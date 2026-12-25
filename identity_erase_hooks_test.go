@@ -17,39 +17,38 @@ func TestAnEraseWhileAnotherSidecarEnrollsLeavesNoRecord(t *testing.T) {
 			return world.sidecar.Pair(t.Context(), testPairChildToken(world.api.networkId, NewId(), true))
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
-			world := newTestEnrollWorld(t)
-			networkId := world.api.networkId
-			other := newTestRunningSidecar(t, world.instance, nil, testSidecarSettings(newTestSidecarPlatform()))
-			erased := false
-			SetTestHooks(&TestHooks{Barrier: func(name string, key string) {
-				if name != "keys.record_network.before" || key != networkId.String() || erased {
-					return
-				}
-				erased = true
-				if _, err := world.instance.keychainFor(networkId); err != nil {
-					t.Errorf("the keys before the erase: %v", err)
-				}
-				if err := other.EraseDeletedNetwork(t.Context(), networkId, SidecarActConfirmed, false); err != nil {
-					t.Errorf("the erase: %v", err)
-				}
-				if world.instance.networkErasePending(networkId) {
-					t.Error("the erase left its mark")
-				}
-			}})
-			t.Cleanup(func() { SetTestHooks(nil) })
-			if err := enroll(world); !errors.Is(err, ErrSidecarNoIdentity) {
-				t.Fatalf("the enrollment: %v", err)
+		t.Log(name)
+		world := newTestEnrollWorld(t)
+		networkId := world.api.networkId
+		other := newTestRunningSidecar(t, world.instance, nil, testSidecarSettings(newTestSidecarPlatform()))
+		erased := false
+		SetTestHooks(&TestHooks{Barrier: func(name string, key string) {
+			if name != "keys.record_network.before" || key != networkId.String() || erased {
+				return
 			}
-			if !erased {
-				t.Fatal("the enrollment never came to its record")
+			erased = true
+			if _, err := world.instance.keychainFor(networkId); err != nil {
+				t.Errorf("the keys before the erase: %v", err)
 			}
-			if records := world.instance.Networks(); len(records) != 0 {
-				t.Errorf("recorded %+v", records)
+			if err := other.EraseDeletedNetwork(t.Context(), networkId, SidecarActConfirmed, false); err != nil {
+				t.Errorf("the erase: %v", err)
 			}
-			if left, err := world.backend.List(networkDirectoryPath(networkId) + "/"); err != nil || len(left) != 0 {
-				t.Errorf("left %v, %v", left, err)
+			if world.instance.networkErasePending(networkId) {
+				t.Error("the erase left its mark")
 			}
-		})
+		}})
+		t.Cleanup(func() { SetTestHooks(nil) })
+		if err := enroll(world); !errors.Is(err, ErrSidecarNoIdentity) {
+			t.Fatalf("the enrollment: %v", err)
+		}
+		if !erased {
+			t.Fatal("the enrollment never came to its record")
+		}
+		if records := world.instance.Networks(); len(records) != 0 {
+			t.Errorf("recorded %+v", records)
+		}
+		if left, err := world.backend.List(networkDirectoryPath(networkId) + "/"); err != nil || len(left) != 0 {
+			t.Errorf("left %v, %v", left, err)
+		}
 	}
 }

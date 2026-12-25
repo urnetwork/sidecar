@@ -212,13 +212,12 @@ func TestUrProviderKeyAddRefused(t *testing.T) {
 		"a limit that is a no":  {answers: []string{"yes"}, args: []string{"add", "anthropic", "--limit=-1"}},
 		"a key in its argument": {answers: []string{"yes"}, args: []string{"add", "anthropic", testUrProviderKeyCanary + "x"}},
 	} {
-		t.Run(name, func(t *testing.T) {
-			stand := &testUrProviderKeyStand{}
-			daemonCode, out, _ := stand.run(t, test.answers, test.args...)
-			if names, _ := stand.acts(); daemonCode == urExitOk || len(names) != test.acts || slices.Contains(names, sidecar.DaemonMethodProviderKeyConnect) {
-				t.Errorf("exit %d, %q: %s", daemonCode, names, out)
-			}
-		})
+		t.Log(name)
+		stand := &testUrProviderKeyStand{}
+		daemonCode, out, _ := stand.run(t, test.answers, test.args...)
+		if names, _ := stand.acts(); daemonCode == urExitOk || len(names) != test.acts || slices.Contains(names, sidecar.DaemonMethodProviderKeyConnect) {
+			t.Errorf("exit %d, %q: %s", daemonCode, names, out)
+		}
 	}
 }
 
@@ -314,31 +313,30 @@ func TestUrProviderKeyChanged(t *testing.T) {
 			args: []string{"rm", "anthropickey"}, method: sidecar.DaemonMethodProviderKeyRemove, question: "Remove your key for Anthropic from all your devices?", params: `{"slug":"anthropickey"}`,
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
-			for _, answer := range []string{"no", "yes"} {
-				view := testUrProviderKeyView()
-				view.Unconfirmed = &sidecar.ProviderKeyUnconfirmedView{ProviderKeyLimitView: sidecar.ProviderKeyLimitView{NoLimit: true}, SavedMs: 7}
-				view.FormerSidecarIds = []sidecar.Id{testUrProviderKeyFormer}
-				stand := &testUrProviderKeyStand{accepted: true, views: []*sidecar.ProviderKeyView{view}}
-				code, out, shown := stand.run(t, []string{answer}, test.args...)
-				names, params := stand.acts()
-				if !strings.Contains(shown, test.question) {
-					t.Errorf("asked %q", shown)
-				}
-				if answer == "no" {
-					if code == urExitOk || len(names) != 0 {
-						t.Errorf("no: exit %d, %q", code, names)
-					}
-					continue
-				}
-				if code != urExitOk || !slices.Equal(names, []string{test.method}) || string(params[0]) != test.params {
-					t.Errorf("exit %d, %q %s: %s", code, names, params, out)
-				}
-				if name == "removed" && !strings.Contains(out, "It still works until you delete it at Anthropic: https://keys.example.com/page") {
-					t.Errorf("printed %q", out)
-				}
+		t.Log(name)
+		for _, answer := range []string{"no", "yes"} {
+			view := testUrProviderKeyView()
+			view.Unconfirmed = &sidecar.ProviderKeyUnconfirmedView{ProviderKeyLimitView: sidecar.ProviderKeyLimitView{NoLimit: true}, SavedMs: 7}
+			view.FormerSidecarIds = []sidecar.Id{testUrProviderKeyFormer}
+			stand := &testUrProviderKeyStand{accepted: true, views: []*sidecar.ProviderKeyView{view}}
+			code, out, shown := stand.run(t, []string{answer}, test.args...)
+			names, params := stand.acts()
+			if !strings.Contains(shown, test.question) {
+				t.Errorf("asked %q", shown)
 			}
-		})
+			if answer == "no" {
+				if code == urExitOk || len(names) != 0 {
+					t.Errorf("no: exit %d, %q", code, names)
+				}
+				continue
+			}
+			if code != urExitOk || !slices.Equal(names, []string{test.method}) || string(params[0]) != test.params {
+				t.Errorf("exit %d, %q %s: %s", code, names, params, out)
+			}
+			if name == "removed" && !strings.Contains(out, "It still works until you delete it at Anthropic: https://keys.example.com/page") {
+				t.Errorf("printed %q", out)
+			}
+		}
 	}
 }
 

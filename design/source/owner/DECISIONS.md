@@ -8575,7 +8575,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: asked who may stop an Owner of a Team from getting back in with their recovery code, within its 72 hours, the owner answered “Only Owners or own device (Recommended)” (2026-12-25).
     - Answer: Another Owner, or a device of the person whose code it is. Admins are told about it and can’t stop it. For everybody else 127 and 149 stand.
     - Its price, accepted with it: where the only Owner has lost every device, nobody can stop a thief who has the code.
-    - Not in the code yet (2026-12-25).
+    - In the code, its tests not run yet (2026-12-25).
 
 1344. **What does a page say when the program behind the app is too old for an act?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
@@ -8608,7 +8608,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
     - It follows from 1343.
     - Answer: No, unless an Owner signed the report. It doesn’t void that Owner’s recovery code, and it doesn’t close a recovery that waits.
-    - Not in the code yet (2026-12-25).
+    - In the code, its tests not run yet (2026-12-25).
 
 1351. **What happens with the owner’s answers to every open question of the third pass?**
     - Statement: the owner’s own, handed over on 2026-12-25 as another change of the design with its handoff notes. The answers are of 2026-12-24, given one at a time, and DESIGN-COMPUTE.md (CO-208 to CO-213) and DESIGN-UI.md (UI-191, UI-192) have them word for word.
@@ -8635,7 +8635,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: Yes. After 72 hours the code alone lets in one new device of that same Owner, unless another Owner or a device of that person stops it (1343). Every other change still takes all its signatures.
     - It changes 127 for Owners only.
     - Its price, accepted with it: a thief who has the code gets one device of that Owner after 72 hours if nobody stops it.
-    - Not in the code yet (2026-12-25).
+    - In the code, its tests not run yet (2026-12-25).
 
 1356. **When does ur.io ask for the sign-in again?**
     - Statement: asked what ur.io should do before setting up devices is opened to everybody, the owner chose “Stay signed in, ask when it matters (Recommended)” (2026-12-25).
@@ -8813,3 +8813,33 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - It lets a network elsewhere use a machine whose holder isn’t named (DESIGN-COMPUTE.md §59.6).
     - Answer: The server tells the network’s own devices yes or no, from the country it already keeps for prices. Unknown counts as inside, so such a machine is refused. The Owner’s exception stays out until counsel has answered.
     - Being built for the first release (2026-12-25).
+
+1391. **May an iPhone or iPad fetch the whole search index in the background?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-25, “Accept the default/recommended answer to all questions until i say otherwise.” (1380), and they can change it.
+    - Answer: Yes, while it charges on Wi-Fi (§18.4, §18.7). For that the app asks for iOS’s background mode `processing`. App Review may ask what it is for: it completes the person’s own search index on the device.
+    - Written, and in no release (2026-12-25).
+
+1392. **When is it judged whether an Owner’s recovery code is 28 days old?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-25, “Accept the default/recommended answer to all questions until i say otherwise.” (1380), and they can change it.
+    - It refines 1381.
+    - Answer: Once, at the time from which the recovery’s 72 hours count. A recovery that needs a signature needs it to its end. Begun again when the code is 28 days old, it works alone, with a new mail and a new 72 hours. So neither the mail nor an app says of a device that it stays out, when it would get in later by itself.
+    - Where a running recovery comes to need a signature, its waiting page says so in every app: an admin or another Owner has to sign.
+
+1393. **When are ur.io’s member pages switched on?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-25, “Accept the default/recommended answer to all questions until i say otherwise.” (1380), and they can change it.
+    - Answer: With the release, once everything they need is in place. Until then the site’s new version isn’t published. It concerns the order of the release and changes nothing in the design.
+
+1394. **What happens to an agent or server that may only deposit into a folder of the second device’s storage?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-25, “Accept the default/recommended answer to all questions until i say otherwise.” (1380), and they can change it.
+    - It adds to 1347.
+    - Answer: It has to be connected again after the merge, and the page names it before the person agrees. Carrying its records over by itself comes after the release.
+
+1395. **What may a Go app’s own connections do?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-25, “Accept the default/recommended answer to all questions until i say otherwise.” (1380), and they can change it.
+    - It adds to CO-197 and CO-198 (DESIGN-COMPUTE.md §58.6).
+    - Answer, in four parts:
+        - A Go app’s first connection to the internet marks its run as having read untrusted data, so each of its mails waits for the person. The question says so.
+        - A run marked by its own connections alone may go on connecting to the hosts allowed for this exact file. One marked by anything else, because it serves people outside or read other untrusted data, may not. So an app that is open to the public can’t call another service in this release.
+        - A Go app that an agent runs has no network.
+        - Connections to and from the person’s own network are asked for by exact name and for the exact file, and logged under the app’s name and hash.
+    - Being built (2026-12-25).

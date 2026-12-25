@@ -689,6 +689,7 @@ func (self *gkmGroupManager) openGenerationKey(state GkmAuthView, groupId Id, ge
 	if client.args.ReaderPrivateKey == nil {
 		return nil, refusedDeliveries, nil
 	}
+	recipientId, _, _ := client.wrapRecipient()
 	yield := client.newYield()
 	for _, delivery := range deliveries {
 		yield.step()
@@ -698,7 +699,7 @@ func (self *gkmGroupManager) openGenerationKey(state GkmAuthView, groupId Id, ge
 		}
 		// read from groupId's wrap paths, which a re-formed group's deliveries of its ladder's generations name
 		deliveryArgs := &GkmDeliveryCheckArgs{RepoId: self.repoId, Delivery: delivery, Generation: generation, GroupId: groupId, moved: moved, Now: now}
-		opened, deliveryVerdict, err := GkmUseDelivery(state, deliveryArgs, client.args.SidecarId.Bytes(), privateKey)
+		opened, deliveryVerdict, err := GkmUseDelivery(state, deliveryArgs, recipientId, privateKey)
 		if err == nil && deliveryVerdict.Passed() && opened != nil {
 			return opened, refusedDeliveries, nil
 		}
@@ -768,24 +769,32 @@ func (self *gkmGroupManager) openHeldGenerationInFlow(ctx context.Context, state
 		self.askLate(ctx, groupId, generationNumber, now)
 		return nil
 	}
-	recipient := "s:" + hex.EncodeToString(client.args.SidecarId.Bytes())
+	_, recipient, _ := client.wrapRecipient()
 	client.lateAsks.Done(groupId, generationNumber, recipient)
 	return client.putHeldGeneration(self.repoId, &gkmHeldGeneration{generation: held.generation, key: key})
+}
+
+// Whom the wraps that this client opens are for: this sidecar, or the Delegation that it reads by.
+func (self *GkmGroupClient) wrapRecipient() (recipientId []byte, recipient string, wrapType GkmWrapType) {
+	if delegationId := self.args.DelegationId; len(delegationId) != 0 {
+		return delegationId, "d:" + hex.EncodeToString(delegationId), GkmWrapTypeDelegation
+	}
+	return self.args.SidecarId.Bytes(), "s:" + hex.EncodeToString(self.args.SidecarId.Bytes()), GkmWrapTypeReader
 }
 
 // This sidecar's deliveries of one generation, as gkm serves them, each verified under its signer's admitted key. One
 // that does not verify is passed over.
 func (self *gkmGroupManager) ownDeliveries(ctx context.Context, state GkmAuthView, groupId Id, generation uint64) ([]*GkmDelivery, error) {
 	client := self.client
-	recipient := "s:" + hex.EncodeToString(client.args.SidecarId.Bytes())
+	recipientId, recipient, wrapType := client.wrapRecipient()
 	reply, err := client.args.Api.Wraps(ctx, self.repoId, groupId, generation, &GkmWrapsQuery{Recipient: recipient})
 	if err != nil {
 		return nil, err
 	}
 	deliveries := []*GkmDelivery{}
 	for _, signed := range reply.GetWraps() {
-		delivery, err := ParseGkmDelivery(signed, GkmWrapTypeReader, GkmIdentityKeys(state))
-		if err != nil || !bytes.Equal(delivery.Body.GetRecipient(), client.args.SidecarId.Bytes()) {
+		delivery, err := ParseGkmDelivery(signed, wrapType, GkmIdentityKeys(state))
+		if err != nil || !bytes.Equal(delivery.Body.GetRecipient(), recipientId) {
 			continue
 		}
 		deliveries = append(deliveries, delivery)
@@ -808,7 +817,7 @@ func (self *gkmGroupManager) askLate(ctx context.Context, groupId Id, generation
 		client.askReaderKey(now)
 		return
 	}
-	recipient := "s:" + hex.EncodeToString(client.args.SidecarId.Bytes())
+	_, recipient, _ := client.wrapRecipient()
 	since, ok := client.lateAsks.Ask(groupId, generation, recipient, now)
 	if !ok {
 		return

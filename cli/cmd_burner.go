@@ -8,6 +8,7 @@
 //	ur burner resume <burner> [--network=<net>]
 //	ur burner password <login> [--code | --notes] [--network=<net>]   one login's password, code or notes on the
 //	                                             terminal, after the computer's unlock (burner_password_cmd.go)
+//	ur burner rotate, logins, password --new, done, trash, put-back   burner_login_cmd.go
 //
 // Creating a burner is an outward action (I-8): it goes through §5.4's gate, and while a person's decision is awaited
 // the command prints ur approve <id> for another approval-capable device and exits 1, as ur id does. Before this
@@ -36,7 +37,6 @@ const (
 	urMethodBurnerList   = "burner.ls"
 	urMethodBurnerBurn   = "burner.burn"
 	urMethodBurnerPause  = "burner.pause"
-	// A remote-mode app's Burner alone (B13): no ur command sends it yet.
 	urMethodBurnerRotate = "burner.rotate"
 )
 
@@ -48,8 +48,9 @@ func init() {
 			"  ur burner burn <burner> [--network=<net>]\n" +
 			"  ur burner pause <burner> [--network=<net>]\n" +
 			"  ur burner resume <burner> [--network=<net>]\n" +
-			"  ur burner password <login> [--code | --notes] [--network=<net>]",
-		summary: "create, list, burn and pause the network's burner addresses, and show a login's password",
+			"  ur burner password <login> [--code | --notes] [--network=<net>]\n" +
+			urBurnerLoginUsage,
+		summary: "create, list, rotate, burn and pause the network's burner addresses, and show, renew and end their logins",
 		run:     runUrBurner,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urBurnerMethods)
@@ -264,6 +265,9 @@ func urBurnerMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 func runUrBurner(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	cli.waitsForMail = true
 	defer func() { cli.waitsForMail = false }()
+	if ran, err := runUrBurnerLogins(ctx, cli, options); ran {
+		return err
+	}
 	if options["password"] == true {
 		return runUrBurnerPassword(ctx, cli, options)
 	}
@@ -329,5 +333,5 @@ func runUrBurner(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		}
 		return nil
 	}
-	return errors.New("ur burner takes create, ls, burn, pause, resume or password")
+	return errors.New("ur burner takes create, ls, rotate, burn, pause, resume, password, logins, done, trash or put-back")
 }

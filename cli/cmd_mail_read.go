@@ -35,8 +35,12 @@ const urMailMessagesUsage = "  ur mail ls [<place>] [--folder=<folder>] [--limit
 	"  ur mail read <message> [--json] [--network=<net>]\n" +
 	"  ur mail save <message> [<file>]... [--into=<folder>] [--network=<net>]\n" +
 	"  ur mail search <query> [--older] [--limit=<n>] [--json] [--network=<net>]\n" +
-	"  ur mail send [--to=<address>]... [--cc=<address>]... [--bcc=<address>]... [--from=<address>] [--subject=<text>] [--file=<path>] [--network=<net>]\n" +
-	"  ur mail reply <message> [--from=<address>] [--subject=<text>] [--file=<path>] [--network=<net>]\n" +
+	"  ur mail send [--to=<address>]... [--cc=<address>]... [--bcc=<address>]... [--from=<address>] [--subject=<text>] [--file=<path>] [--attach=<path>]... [--network=<net>]\n" +
+	"  ur mail reply <message> [--from=<address>] [--subject=<text>] [--file=<path>] [--attach=<path>]... [--network=<net>]\n" +
+	"  ur mail forward <message> [--to=<address>]... [--cc=<address>]... [--bcc=<address>]... [--from=<address>] [--subject=<text>] [--file=<path>] [--attach=<path>]... [--network=<net>]\n" +
+	"  ur mail mark <message>... (--read | --unread | --flag | --unflag | --archive | --inbox | --spam | --not-spam) [--network=<net>]\n" +
+	"  ur mail codes [--json] [--network=<net>]\n" +
+	"  ur mail unsubscribe <message> [--network=<net>]\n" +
 	"  ur mail delete <message>... [--undo] [--network=<net>]\n" +
 	"  ur mail block <message> [--unsubscribe] [--network=<net>]\n" +
 	"  ur mail blocked [--json] [--network=<net>]\n" +
@@ -64,6 +68,10 @@ func runUrMailMessages(ctx context.Context, cli *urCli, options docopt.Opts) (bo
 		{name: "search", run: runUrMailSearch},
 		{name: "send", run: runUrMailSend},
 		{name: "reply", run: runUrMailReply},
+		{name: "forward", run: runUrMailForward},
+		{name: "mark", run: runUrMailMark},
+		{name: "codes", run: runUrMailCodes},
+		{name: "unsubscribe", run: runUrMailUnsubscribe},
 		{name: "delete", run: runUrMailDelete},
 		{name: "block", run: runUrMailBlock},
 		{name: "blocked", run: runUrMailBlocked},

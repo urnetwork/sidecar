@@ -30,6 +30,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
@@ -514,13 +515,28 @@ func (self *StorageMoves) View(migrationId Id) StorageMoveView {
 	return self.job.view
 }
 
+// Our servers take no move of this network's now, which is offered on none of its devices then. One that began goes on.
+var errStorageMoveClosed = fmt.Errorf("%w: our servers take no move now", ErrStorageMigrationUnknown)
+
+// Whether our servers' limits say so. Before they have answered, the look asks them itself.
+func (self *StorageMoves) closed() bool {
+	limits, known := self.sidecar.StorageLimits()
+	return known && !limits.StorageMoveOpen
+}
+
 // What would move to a Team's storage from this device, or why it can't; nil where nothing of the network's storage is
-// outside our servers. It changes nothing.
+// outside our servers, and where they take no move now. It changes nothing.
 func (self *StorageMoves) Look(ctx context.Context) (*StorageTeamLook, error) {
 	// somebody opened the page, maybe back from the payment
 	self.goOn()
+	if self.closed() {
+		return nil, nil
+	}
 	if self.mover != nil {
 		look, err := self.mover.Look(ctx)
+		if errors.Is(err, errStorageMoveClosed) {
+			return nil, nil
+		}
 		if err != nil {
 			if wait := storageMoveAwayWait(err); wait != StorageMoveWaitNone {
 				return &StorageTeamLook{Blocked: string(wait)}, nil
@@ -986,7 +1002,7 @@ func (self *StorageMoves) goOn() {
 // goOn under actLock.
 func (self *StorageMoves) goOnHeld() {
 	migration := self.open()
-	if migration == nil && self.mover != nil && self.sidecar.ctx != nil {
+	if migration == nil && self.mover != nil && self.sidecar.ctx != nil && !self.closed() {
 		next, err := self.mover.Next(self.sidecar.ctx)
 		if err != nil {
 			self.sidecar.log.Infof("[storage]this device's part of the move to our servers was not read: %s", err)
@@ -1142,6 +1158,12 @@ func (self *StorageMoves) await(job *storageMoveJob, interval time.Duration) {
 
 // The next step of the move, or what it waits for. An error ends the move as failed.
 func (self *StorageMoves) step(job *storageMoveJob, engine *StorageMigrationEngine, migration *SidecarMigration) (wait StorageMoveWait, needNanoUsd int64, err error) {
+	if migration.Second.closedHere() || migration.Stage == StorageMoveStageSwitch && migration.Second != nil && migration.Second.Closed {
+		// what a change-over closed on this device opens again, here or with our servers, whatever the files wait for
+		self.show(job, StorageMoveWaitNone, 0)
+		self.told(job.ctx, job, migration, false)
+		return self.runStep(job, engine, migration, false)
+	}
 	if migration.closedRepo() != nil {
 		// it waits for nothing: the engine brings it to its end or opens it here again
 		self.show(job, StorageMoveWaitNone, 0)
@@ -1149,6 +1171,10 @@ func (self *StorageMoves) step(job *storageMoveJob, engine *StorageMigrationEngi
 		return self.runStep(job, engine, migration, true)
 	}
 	switch migration.Stage {
+	case StorageMoveStageAsk:
+		// it asks once more (storage_second_enter.go), and nothing runs until the person said yes
+		self.show(job, StorageMoveWaitNone, 0)
+		return StorageMoveWaitNone, 0, nil
 	case StorageMoveStageLog, StorageMoveStageCleaning, StorageMoveStageWait:
 		// the log is small, and the person waits for it on the page: it doesn't wait for another connection. The cleaning
 		// needs none

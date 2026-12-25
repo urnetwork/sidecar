@@ -6,6 +6,7 @@ package smtpedgeservice
 import (
 	"context"
 	"errors"
+	"runtime"
 	"testing"
 	"time"
 
@@ -49,7 +50,7 @@ func testTakeTurn(t *testing.T, turns *smtpProofTurns, ctx context.Context, netw
 		if _, count := turns.counts(); waitCount < count {
 			return
 		}
-		time.Sleep(time.Millisecond)
+		runtime.Gosched()
 	}
 }
 
@@ -179,7 +180,7 @@ func TestProofMemoryIsServedInOrder(t *testing.T) {
 			grants <- grant{byteCount: byteCount, release: release, err: err}
 		}()
 		for memory.waitCount() == before {
-			time.Sleep(time.Millisecond)
+			runtime.Gosched()
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())

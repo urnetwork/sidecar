@@ -260,6 +260,10 @@ func (self *goAppTestRepo) ReadVersion(ctx context.Context, args *EvsReadArgs, o
 }
 
 func (self *goAppTestRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsWriteResult, error) {
+	return self.writeAs(ctx, self.deviceId, args)
+}
+
+func (self *goAppTestRepo) writeAs(ctx context.Context, signerId Id, args *EvsWriteArgs) (*EvsWriteResult, error) {
 	content := []byte{}
 	if !args.Remove {
 		var err error
@@ -286,7 +290,7 @@ func (self *goAppTestRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsW
 		}
 		queueId := NewId()
 		self.pathQueued[args.Path] = queueId
-		self.pathKept[args.Path] = &EvsFileInfo{Queued: &EvsQueued{QueueId: queueId, Count: len(self.pathQueued)}, SignerSidecarId: self.deviceId}
+		self.pathKept[args.Path] = &EvsFileInfo{Queued: &EvsQueued{QueueId: queueId, Count: len(self.pathQueued)}, SignerSidecarId: signerId}
 		self.keptBytes[args.Path] = string(content)
 		return &EvsWriteResult{Queued: &EvsQueued{QueueId: queueId, Count: len(self.pathQueued)}}, nil
 	}
@@ -300,13 +304,17 @@ func (self *goAppTestRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsW
 	if args.IfBaseVersion == nil || *args.IfBaseVersion != held {
 		return nil, ErrEvsPathMoved
 	}
-	written := &goAppTestVersion{content: string(content), removed: args.Remove, signerId: self.deviceId,
+	written := &goAppTestVersion{content: string(content), removed: args.Remove, signerId: signerId,
 		provenance: &EvsPushProvenance{AgentId: args.AgentId, Tainted: args.Tainted}}
 	self.storage.appendWithLock(args.Path, written)
 	return &EvsWriteResult{Version: uint64(len(self.storage.changes)), PathVersion: uint64(len(versions)) + 1}, nil
 }
 
 func (self *goAppTestRepo) WriteAtTip(ctx context.Context, args *EvsWriteAtTipArgs) (*EvsWriteAtTipResult, error) {
+	return self.writeAtTipAs(ctx, self.deviceId, args)
+}
+
+func (self *goAppTestRepo) writeAtTipAs(ctx context.Context, signerId Id, args *EvsWriteAtTipArgs) (*EvsWriteAtTipResult, error) {
 	if !self.storage.git {
 		return nil, errors.New("a commit on what is no git repository")
 	}
@@ -327,7 +335,7 @@ func (self *goAppTestRepo) WriteAtTip(ctx context.Context, args *EvsWriteAtTipAr
 	if args.BaseVersion != held {
 		return nil, ErrEvsPathMoved
 	}
-	self.storage.appendWithLock(args.Path, &goAppTestVersion{content: string(content), removed: args.Remove, signerId: self.deviceId,
+	self.storage.appendWithLock(args.Path, &goAppTestVersion{content: string(content), removed: args.Remove, signerId: signerId,
 		provenance: &EvsPushProvenance{AgentId: args.AgentId, Tainted: args.Tainted}})
 	self.storage.commits = append(self.storage.commits, args.AgentLabel+": "+args.Message)
 	return &EvsWriteAtTipResult{Version: uint64(len(self.storage.changes)), PathVersion: uint64(len(versions)) + 1}, nil
@@ -458,6 +466,10 @@ type goAppTestNetwork struct {
 	revoked        [][]byte
 	// called once a name has its grant and before its run knows, nil for none
 	published func()
+	// why no run can join the network, nil where one can
+	joinErr error
+	// the runs that joined, each as a sidecar of its own, one after the other
+	members []*goAppTestMember
 
 	// the device's queue, as evsQueued answers it
 	queueIdEntries map[Id]*EvsQueueEntry
@@ -599,6 +611,113 @@ func (self *goAppTestNetwork) setPublished(published func()) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.published = published
+}
+
+// A run that joined: what it writes carries its own id.
+type goAppTestMember struct {
+	network *goAppTestNetwork
+	args    *goAppJoinArgs
+	id      Id
+
+	stateLock   sync.Mutex
+	repoIdRepos map[Id]goAppEvsRepo
+	// the network let go of it
+	lapsed bool
+	closed bool
+	// what let it in was taken back
+	ended bool
+}
+
+type goAppTestMemberRepo struct {
+	*goAppTestRepo
+	id Id
+}
+
+func (self *goAppTestMemberRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsWriteResult, error) {
+	return self.writeAs(ctx, self.id, args)
+}
+
+func (self *goAppTestMemberRepo) WriteAtTip(ctx context.Context, args *EvsWriteAtTipArgs) (*EvsWriteAtTipResult, error) {
+	return self.writeAtTipAs(ctx, self.id, args)
+}
+
+func (self *goAppTestMember) sidecarId() Id { return self.id }
+
+func (self *goAppTestMember) evsRepo(ctx context.Context, repoId Id) (goAppEvsRepo, error) {
+	if _, ok := self.args.access()[repoId]; !ok {
+		return nil, errGoAppRefused
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.lapsed || self.closed {
+		return nil, errGoAppLapsed
+	}
+	if repo := self.repoIdRepos[repoId]; repo != nil {
+		return repo, nil
+	}
+	repo, ok := self.network.evsRepo(repoId).(*goAppTestRepo)
+	if !ok {
+		return nil, errGoAppUnshared
+	}
+	self.repoIdRepos[repoId] = &goAppHeldRepo{repo: &goAppTestMemberRepo{goAppTestRepo: repo, id: self.id}, repoId: repoId, allows: self.args.allows}
+	return self.repoIdRepos[repoId], nil
+}
+
+func (self *goAppTestMember) close() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.closed = true
+}
+
+// How the member stands: whether it left, and whether what let it in ended.
+func (self *goAppTestMember) over() (closed bool, ended bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.closed, self.ended
+}
+
+func (self *goAppTestMember) lapse() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.lapsed = true
+}
+
+func (self *goAppTestNetwork) join(ctx context.Context, args *goAppJoinArgs) (goAppMember, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.joinErr != nil {
+		return nil, self.joinErr
+	}
+	member := &goAppTestMember{network: self, args: args, id: NewId(), repoIdRepos: map[Id]goAppEvsRepo{}}
+	self.members = append(self.members, member)
+	return member, nil
+}
+
+func (self *goAppTestNetwork) setJoinErr(err error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.joinErr = err
+}
+
+func (self *goAppTestNetwork) joinedMembers() []*goAppTestMember {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.members)
+}
+
+func (self *goAppTestNetwork) settle(ctx context.Context, access func(appKey string, sha256 string) (map[Id]bool, error)) error {
+	for _, member := range self.joinedMembers() {
+		allowed, err := access(member.args.appKey, member.args.sha256)
+		if err != nil {
+			return err
+		}
+		if len(allowed) == 0 {
+			member.stateLock.Lock()
+			member.ended = true
+			member.stateLock.Unlock()
+		}
+	}
+	return nil
 }
 
 func (self *goAppTestNetwork) evsRepo(repoId Id) goAppEvsRepo {
@@ -985,6 +1104,7 @@ func (self *goAppTestWorld) addDeviceOn(name string, id Id, local SidecarStore, 
 			return func(context.Context) error { return answer() }
 		},
 		revokeGrant: device.network.endGrant,
+		settle:      device.network.settle,
 		storageHere: func() bool { return false },
 		watch:       self.store.watch,
 	})
@@ -1003,8 +1123,7 @@ func (self *goAppTestWorld) host() *GoAppsHost {
 // Waits until done answers true, looking again after each change and as the clock moves on.
 func (self *goAppTestWorld) await(what string, done func() bool) {
 	self.t.Helper()
-	guard := time.NewTimer(testScaled(20 * time.Second))
-	defer guard.Stop()
+	guard := time.After(testScaled(20 * time.Second))
 	for {
 		_, changed := self.changes.Get()
 		if done() {
@@ -1016,7 +1135,7 @@ func (self *goAppTestWorld) await(what string, done func() bool) {
 		case <-again.C:
 			// a timer of the core's may be what it waits for
 			self.clock.Advance(500 * time.Millisecond)
-		case <-guard.C:
+		case <-guard:
 			self.t.Fatalf("waiting for %s took too long", what)
 		}
 		again.Stop()

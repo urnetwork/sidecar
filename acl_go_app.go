@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"slices"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -101,4 +102,31 @@ func (self *AclState) GoAppDevice(sidecarId Id) (Id, bool) {
 	}
 	signerId, _, _, ok := view.GoAppOf(sidecarId)
 	return signerId, ok
+}
+
+// What the RepoGrants to a Go app's tag say now, whatever its device may do itself: the repos, true for one that they let
+// it write. For the device that gave them (go_app_delegation.go).
+func (self *AclState) goAppGrants(tagId Id, now time.Time) map[Id]bool {
+	idWrites, nowMs := map[Id]bool{}, now.UnixMilli()
+	for repoId, repo := range self.repos {
+		for i := range repo.grants {
+			grant := &repo.grants[i]
+			if grant.subject != tagId || repo.deleted || repo.revoked[tagId] || grant.expiresMs != 0 && grant.expiresMs <= nowMs {
+				continue
+			}
+			if rights := aclGrantRoleRights(grant.row.GetRole()); rights != 0 {
+				idWrites[repoId] = idWrites[repoId] || rights.Has(AclEvsWrite)
+			}
+		}
+	}
+	return idWrites
+}
+
+// Whether a RepoGrant to a Go app that deviceId signs would be taken for this repo, and give the Go app anything.
+func (self *AclState) goAppMayShare(deviceId Id, repoId Id) bool {
+	device, repo := self.sidecarState(deviceId), self.repos[repoId]
+	if device == nil || repo == nil || repo.kind != protocol.RepoKind_REPO_KIND_GENERAL || repo.deleted || !repo.takesGrants() {
+		return false
+	}
+	return device.configWriter || self.repoAdminSigner(repo, device, 0)
 }

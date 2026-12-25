@@ -22,9 +22,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
-
-	"github.com/urnetwork/connect/releasesig"
 )
 
 // One thing that holds an id. Exactly one field is set.
@@ -282,14 +281,73 @@ func repoReleaseKeySentence(keyUrl string) string {
 	return "The public key `install.sh` pins is published at `sidecar/RELEASE-KEY.pub` and at `" + keyUrl + "`."
 }
 
+// Today's Ed25519 release key, the first of releasesig.ReleaseKeys, as connect's source beside this checkout writes it.
+// It is read and not imported, since no file here may hold a quoted first-party path (TestNoQuotedFirstPartyPathHere).
+var repoConnectReleaseKey = sync.OnceValues(func() ([]byte, error) {
+	repository, err := thisCheckout()
+	if err != nil {
+		return nil, err
+	}
+	path := repository.siblingPath("connect/releasesig/keys.go")
+	file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+	if err != nil {
+		return nil, err
+	}
+	variables := map[string]ast.Expr{}
+	for _, declaration := range file.Decls {
+		if general, ok := declaration.(*ast.GenDecl); ok && general.Tok == token.VAR {
+			for _, spec := range general.Specs {
+				if values := spec.(*ast.ValueSpec); len(values.Names) == 1 && len(values.Values) == 1 {
+					variables[values.Names[0].Name] = values.Values[0]
+				}
+			}
+		}
+	}
+	releaseKeys, ok := variables["ReleaseKeys"].(*ast.CompositeLit)
+	if !ok {
+		return nil, fmt.Errorf("%s declares no ReleaseKeys", path)
+	}
+	for _, element := range releaseKeys.Elts {
+		field, ok := element.(*ast.KeyValueExpr)
+		if !ok {
+			continue
+		}
+		if name, ok := field.Key.(*ast.Ident); !ok || name.Name != "Ed25519" {
+			continue
+		}
+		if keys, ok := field.Value.(*ast.CompositeLit); ok && 0 < len(keys.Elts) {
+			if name, ok := keys.Elts[0].(*ast.Ident); ok {
+				if call, ok := variables[name.Name].(*ast.CallExpr); ok && len(call.Args) == 1 {
+					if literal, ok := call.Args[0].(*ast.BasicLit); ok && literal.Kind == token.STRING {
+						encoded, err := strconv.Unquote(literal.Value)
+						if err != nil {
+							return nil, err
+						}
+						key, err := base64.StdEncoding.DecodeString(encoded)
+						if err != nil || len(key) != 32 {
+							return nil, fmt.Errorf("%s's first Ed25519 release key is no 32-byte key", path)
+						}
+						return key, nil
+					}
+				}
+			}
+		}
+	}
+	return nil, fmt.Errorf("%s does not say its first Ed25519 release key", path)
+})
+
 // RELEASE-KEY.pub's one line: today's Ed25519 key of connect's releasesig, as ssh-keygen reads it for install.sh's
 // namespace. mmm's TestReleaseKeyPinMatchesThePublishedKey holds install.sh and ur.io's copy to the same key.
-func repoReleaseKeyLine() string {
+func repoReleaseKeyLine() (string, error) {
+	key, err := repoConnectReleaseKey()
+	if err != nil {
+		return "", err
+	}
 	field := func(data []byte) []byte {
 		return append(binary.BigEndian.AppendUint32(nil, uint32(len(data))), data...)
 	}
-	blob := append(field([]byte("ssh-ed25519")), field(releasesig.ReleaseKeys.Ed25519[0])...)
-	return "ssh-ed25519 " + base64.StdEncoding.EncodeToString(blob) + " ur-install\n"
+	blob := append(field([]byte("ssh-ed25519")), field(key)...)
+	return "ssh-ed25519 " + base64.StdEncoding.EncodeToString(blob) + " ur-install\n", nil
 }
 
 // ur's releases are signed with the keys connect's releasesig holds, and this repository publishes the one install.sh
@@ -339,9 +397,13 @@ func (self *repository) repoReleaseSigningFindings() []string {
 			findings = append(findings, findingf("reading %s: %v", repoReleaseKeyPath, err))
 		}
 	}
+	keyLine, err := repoReleaseKeyLine()
+	if err != nil {
+		findings = append(findings, findingf("reading connect's Ed25519 release key: %v", err))
+	}
 	if len(published) != 1 {
 		findings = append(findings, findingf("%s is published %d times, not once", repoReleaseKeyPath, len(published)))
-	} else if published[0] != repoReleaseKeyLine() {
+	} else if published[0] != keyLine {
 		findings = append(findings, repoReleaseKeyPath+" is not connect's Ed25519 release key")
 	}
 	return append(findings, self.repoReleaseCliFindings()...)
@@ -419,6 +481,10 @@ func TestDRepo12ReleaseKeysFindings(t *testing.T) {
 	const keyUrl = "https://release.example/app/release-key.pub"
 	const ownerDecision = "820. **Release paths.**\n    - (c) The release paths and the release key `" + keyUrl + "`.\n"
 	design := repoReleaseIntegrityHeading + " " + repoReleaseKeySentence(keyUrl) + "\n\n" + repoReleaseSigningProposal + "\n"
+	keyLine, err := repoReleaseKeyLine()
+	if err != nil {
+		t.Fatal(err)
+	}
 	const command = "package cli\n\nfunc init() {\n\tregisterUrCommand(&urCommand{name: \"release\", usage: \"ur release verify <dir>\", run: runUrReleaseVerify})\n}\n"
 	for _, layout := range []string{"development", "release"} {
 		modulePath := "."
@@ -430,8 +496,8 @@ func TestDRepo12ReleaseKeysFindings(t *testing.T) {
 			{name: "as released"},
 			{"owner text changed", repoDesignPath, strings.Replace(design, "Ed25519", "RSA-4096", 1), "exact release-signing decision"},
 			{"key publication path changed", repoDesignPath, strings.Replace(design, "sidecar/RELEASE-KEY.pub", "sidecar/other.pub", 1), "where the release key is published"},
-			{"another key", keyPath, strings.Replace(repoReleaseKeyLine(), "AAAAC3", "AAAAC4", 1), "is not connect's Ed25519 release key"},
-			{"another namespace", keyPath, strings.Replace(repoReleaseKeyLine(), "ur-install", "ur-release", 1), "is not connect's Ed25519 release key"},
+			{"another key", keyPath, strings.Replace(keyLine, "AAAAC3", "AAAAC4", 1), "is not connect's Ed25519 release key"},
+			{"another namespace", keyPath, strings.Replace(keyLine, "ur-install", "ur-release", 1), "is not connect's Ed25519 release key"},
 			{name: "no key", finding: "RELEASE-KEY.pub is published 0 times"},
 			{name: "release verify file removed", finding: "cli/cmd_release_verify.go is absent"},
 			{"release verify command removed", "cli/cmd_release_verify.go", "package cli\n", "cli/cmd_release_verify.go does not declare the release command"},
@@ -444,7 +510,7 @@ func TestDRepo12ReleaseKeysFindings(t *testing.T) {
 			fixture.write(repoOwnerDecisionsPath, ownerDecision)
 			fixture.write("cli/commands.go", "package cli\n")
 			if plant.name != "no key" {
-				fixture.write(keyPath, repoReleaseKeyLine())
+				fixture.write(keyPath, keyLine)
 			}
 			if plant.name != "release verify file removed" {
 				fixture.write("cli/cmd_release_verify.go", command)

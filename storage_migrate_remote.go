@@ -131,7 +131,7 @@ type storageMigrateDriverRoute struct {
 
 // Mounts the route on service, the store this device holds. The answer ends the jobs the route started and waits for
 // them; the storage component calls it before the store closes.
-func (self *Sidecar) mountStoreMigrateDriver(service *StorageService) (func(), error) {
+func (self *Sidecar) mountStoreMigrateDriver(service StorageListenService) (func(), error) {
 	if service == nil {
 		return func() {}, nil
 	}

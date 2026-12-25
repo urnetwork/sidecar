@@ -66,6 +66,9 @@ type QuotaLimits struct {
 	// and at least one is known (DESIGN-COMPUTE.md §59.6). Never which country. False and left out where one came from
 	// inside, where none says, and where api does not know the field.
 	BilledOutsideEeaUk bool `json:"billed_outside_eea_uk,omitempty"`
+	// Whether the network can move the storage of its own devices to our servers now. False and left out while the move is
+	// closed, and where api does not know the field.
+	StorageMoveOpen bool `json:"storage_move_open,omitempty"`
 }
 
 // How the storage of a network whose log came to us from its own devices goes on moving here (DESIGN.md §11.13.1's

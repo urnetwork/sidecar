@@ -542,6 +542,11 @@ var errUrNotInPreview = errors.New("this network is not in the preview yet")
 var errUrOtherMember = errors.New("this computer is set up for another person of the network, or under a tag: " +
 	"sign that one out first with ur logout, which deletes its keys here")
 
+// The network was made a Team that nobody has paid for: its first device waits for the plan (sidecar.SidecarTeamUnpaid).
+// Buying it needs no device, so ur admin team buy works on this computer.
+var errUrTeamUnpaid = errors.New("this team isn't paid for yet, so nothing was set up. Its Owner or a Billing admin buys " +
+	"the Team plan with ur admin team buy, or on " + urAdminTeamPageUrl + " (signed in). After that, set up this device")
+
 // Enrolls credential: into the hosted network named, re-enrolling it; else, with no network named, into the only
 // hosted network when it waits to re-enroll, and otherwise as a further network through the unenrolled Sidecar, which
 // then joins the registry under the network its enrollment names. A further enrollment whose key is for a network
@@ -604,12 +609,22 @@ func (self *urDaemonNetwork) enroll(ctx context.Context, credential *sidecar.Sid
 			return nil, errUrNotInPreview
 		}
 		var left *sidecar.SidecarEnrollLeftError
-		if first && errors.As(err, &left) {
+		isLeft := errors.As(err, &left)
+		if first && isLeft {
 			// the claim stays and says so to the person: a second try would leave a second device
 			enrolled = true
 			if err := self.daemon.KeepEphemeralNetwork(&sidecar.DaemonEphemeralNetwork{NetworkId: left.NetworkId, Name: left.NetworkName, LeftClientId: &left.ClientId}); err != nil && self.log != nil {
 				self.log.Warningf("[ur]a device that could not be removed is not noted for ur hook: %s", err)
 			}
+		}
+		if sidecar.SidecarTeamUnpaid(err) {
+			if !isLeft {
+				return nil, errUrTeamUnpaid
+			}
+			// it still names the device to remove
+			unpaid := *left
+			unpaid.Cause = errUrTeamUnpaid
+			return nil, &unpaid
 		}
 		return nil, err
 	}

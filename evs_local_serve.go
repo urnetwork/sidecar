@@ -204,6 +204,9 @@ func (self *EvsGitSyncEngine) ReplayFollowed(ctx context.Context) error {
 			return err
 		}
 	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.unfilled = false
 	return nil
 }
 

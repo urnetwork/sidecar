@@ -1242,7 +1242,12 @@ func recordHeldBodyName(logId Id, counter uint64) string {
 
 // The held body at counter, refusing one that does not decode or is not where its name says.
 func (self *recordWriter) readHeldBody(logId Id, counter uint64) (*recordHeldBody, error) {
-	content, err := self.chain.readFile(recordHeldBodyName(logId, counter))
+	return self.chain.readHeldBody(logId, counter)
+}
+
+// See recordWriter.readHeldBody.
+func (self *RecordChainStore) readHeldBody(logId Id, counter uint64) (*recordHeldBody, error) {
+	content, err := self.readFile(recordHeldBodyName(logId, counter))
 	if err != nil {
 		return nil, err
 	}

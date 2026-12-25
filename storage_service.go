@@ -203,6 +203,9 @@ type StorageServiceArgs struct {
 	// api's word on whether the hosted store has the log of that Genesis, asked before the store's first append since it
 	// opened (ConfigSequencerHooks.Hosted); nil asks nothing.
 	HostedLog func(ctx context.Context, genesisSha256 []byte) (ConfigHostedLog, error)
+	// Which of repoIds the hosted store has in use, asked once the log is there and before the store serves by it. Nil
+	// asks nothing (storage_service_moved.go).
+	HostedRepos func(ctx context.Context, configRepoId Id, repoIds []Id) (map[Id]bool, error)
 	// The holder's own current designation and api's word on this joining client. Missing refuses.
 	verifyPairedJoin func(context.Context, *StoragePeer) bool
 	// api's word on whether an ephemeral sidecar's clients are gone, which a reap asks (storage_log_tick.go); nil reaps
@@ -339,6 +342,9 @@ type StorageService struct {
 	logAtHostedLock sync.Mutex
 	logAtHosted     atomic.Bool
 	hostedHeardAt   atomic.Pointer[time.Time]
+	// which repos are there all the same, nil until that was answered (storage_service_moved.go)
+	hostedRepos func(ctx context.Context, configRepoId Id, repoIds []Id) (map[Id]bool, error)
+	movedRepos  atomic.Pointer[map[Id]bool]
 	// woken when it went there while the store is open, and when this device connected
 	hostedWake chan struct{}
 	// closed while the store's storage is merged into the hosted store (storage_merge_gate.go)
@@ -361,6 +367,9 @@ type StorageService struct {
 	served   chan struct{}
 
 	cap *StorageCap
+
+	// what its keeper's Push asks api through (storage_held_local.go), nil for none
+	wake *StorageWake
 
 	routesLock sync.RWMutex
 	routes     []*storageRoute
@@ -525,6 +534,7 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 	}
 	self.classifier = NewStoragePeerClassifier(self.networkId, self.states, self.clock, &StoragePeerClassifierDeps{NetworkStore: args.NetworkStore})
 	self.auth = NewStorageAuthenticator(self.networkId, self.classifier, self.clock, tuning.Auth)
+	self.auth.moved, self.hostedRepos = self.movedReposFor, args.HostedRepos
 	self.host = &ServiceHost{
 		Authenticator: self.auth,
 		Quota:         self.quota,
@@ -828,6 +838,9 @@ func (self *StorageService) ServeHTTP(w http.ResponseWriter, request *http.Reque
 		http.Error(w, "the engine is not ready", http.StatusServiceUnavailable)
 		return
 	}
+	if self.answerMovedRepo(w, peer, request) {
+		return
+	}
 	leave, ok := self.admitWrite(peer, request)
 	if !ok {
 		http.Error(w, "the store takes no writes while its storage moves", http.StatusServiceUnavailable)
@@ -896,6 +909,8 @@ func (self *StorageService) Close() error {
 		self.closed = true
 		self.stateLock.Unlock()
 		self.closeErr = self.closeParts()
+		// after the parts, whose last pushes may still hint
+		self.wake.Close()
 		testHookBarrier("storage_service.close.after", self.directory)
 	})
 	return self.closeErr

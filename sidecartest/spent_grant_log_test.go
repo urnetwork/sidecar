@@ -31,13 +31,12 @@ func TestASequencerOnTheDefaultsReplaysALogWithAnApproval(t *testing.T) {
 		t.Fatalf("an honest log with an approval: %v (%v)", state, err)
 	}
 	for name := range log.ForgedBases() {
-		t.Run(name, func(t *testing.T) {
-			log, cluster := newLog(t)
-			log.ReplaceBase(log.ForgedBases()[name])
-			fork := &sidecar.ConfigForkError{}
-			if _, err := sidecar.NewConfigSequencer(cluster, nil, nil).State(t.Context(), log.NetworkId()); !errors.As(err, &fork) || !fork.RefusedBase || fork.N != log.BaseAt {
-				t.Fatalf("the forged base at %d: %v", log.BaseAt, err)
-			}
-		})
+		t.Log(name)
+		log, cluster := newLog(t)
+		log.ReplaceBase(log.ForgedBases()[name])
+		fork := &sidecar.ConfigForkError{}
+		if _, err := sidecar.NewConfigSequencer(cluster, nil, nil).State(t.Context(), log.NetworkId()); !errors.As(err, &fork) || !fork.RefusedBase || fork.N != log.BaseAt {
+			t.Fatalf("the forged base at %d: %v", log.BaseAt, err)
+		}
 	}
 }

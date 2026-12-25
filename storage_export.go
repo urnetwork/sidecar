@@ -812,27 +812,20 @@ func (self *Sidecar) StorageExport(ctx context.Context, folder StorageFolder, pr
 	if folder == nil {
 		return nil, errors.New("storage export: a folder is required")
 	}
-	var service *StorageService
+	var service StorageHeld
 	if storage := self.storageComponent(); storage != nil {
-		service = storage.Service()
+		service = storage.held()
 	}
 	if service == nil {
 		return nil, ErrStorageExportIncomplete
 	}
 	ctx, release := self.holdOpen(ctx)
 	defer release()
-	snapshot, err := service.ExportSnapshot(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer snapshot.Release()
-	return ExportStorage(ctx, &StorageExportArgs{
-		Source: snapshot,
+	return service.Export(ctx, &StorageHeldExportArgs{
 		Folder: folder,
 		Sign: func(body []byte) (*bridge.Signed, error) {
 			return self.Sign(StorageExportManifestPurpose, bridge.SignedType_SIGNED_EVS_STORE_MANIFEST, body, nil)
 		},
 		Progress: progress,
-		Settings: service.ExportSettings(),
 	})
 }

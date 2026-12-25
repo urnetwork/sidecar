@@ -22,6 +22,11 @@ import (
 	"github.com/urnetwork/sidecar/gkmservice"
 )
 
+// A program that has the engines keeps its stores itself.
+func init() {
+	sidecar.LinkStorageService()
+}
+
 // The revocation reader both engines take.
 type revocationReader interface {
 	Check(ctx context.Context, principal *sidecar.Principal) error

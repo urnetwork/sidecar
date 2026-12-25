@@ -41,7 +41,8 @@ func TestGoAppSaveIsConfirmedOnceForItsVault(t *testing.T) {
 			saver.open = func(context.Context) { *vaultId = otherId }
 		}},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		func() {
 			world, _, saver := newTestHarnessSaver(t, `{"version":1}`)
 			vaultId := world.vault.repoId
 			if current.change != nil {
@@ -64,7 +65,7 @@ func TestGoAppSaveIsConfirmedOnceForItsVault(t *testing.T) {
 			if err := confirm(t.Context()); (err != nil) != (current.asked != 0) {
 				t.Fatalf("in another vault: %v", err)
 			}
-		})
+		}()
 	}
 }
 

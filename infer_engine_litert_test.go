@@ -70,7 +70,8 @@ func (self *testInferLiteRtApi) conversation() (*inferEngineLiteRtConversation, 
 // send reaches the stream once it is there; one before sends nothing; one after touches nothing.
 func TestInferLiteRtCancelMeetsNoOtherCall(t *testing.T) {
 	const streamKey, finalChunk = 1, 1
-	t.Run("under the send", func(t *testing.T) {
+	t.Log("under the send")
+	{
 		api := &testInferLiteRtApi{t: t}
 		conversation, backend := api.conversation()
 		canceled := make(chan struct{})
@@ -81,8 +82,8 @@ func TestInferLiteRtCancelMeetsNoOtherCall(t *testing.T) {
 				// the library ends a canceled stream with a final chunk
 				backend.chunk(streamKey, finalChunk)
 			}()
-			// the cancel is asked for while the send still runs
-			time.Sleep(5 * time.Millisecond)
+			// the cancel is asked for while the send still runs, and waits for it
+			testAwaitParked(t, "sync.Mutex.Lock", "(*inferEngineLiteRtConversation).cancel(")
 		}
 		if _, err := conversation.send([]byte("{}"), &inferEngineSendArgs{}, nil); !errors.Is(err, errInferEngineCanceled) {
 			t.Fatalf("the send answered %v", err)
@@ -91,8 +92,9 @@ func TestInferLiteRtCancelMeetsNoOtherCall(t *testing.T) {
 		if count := api.cancels.Load(); count != 1 {
 			t.Fatalf("the library was told to stop %d times", count)
 		}
-	})
-	t.Run("before the send", func(t *testing.T) {
+	}
+	t.Log("before the send")
+	{
 		api := &testInferLiteRtApi{t: t}
 		conversation, backend := api.conversation()
 		api.sending = func() { t.Error("a stopped call was sent") }
@@ -103,8 +105,9 @@ func TestInferLiteRtCancelMeetsNoOtherCall(t *testing.T) {
 		if len(backend.streams) != 0 || api.cancels.Load() != 0 {
 			t.Fatalf("%d streams left, %d cancels", len(backend.streams), api.cancels.Load())
 		}
-	})
-	t.Run("after the answer", func(t *testing.T) {
+	}
+	t.Log("after the answer")
+	{
 		api := &testInferLiteRtApi{t: t}
 		conversation, backend := api.conversation()
 		api.sending = func() { go backend.chunk(streamKey, finalChunk) }
@@ -115,7 +118,7 @@ func TestInferLiteRtCancelMeetsNoOtherCall(t *testing.T) {
 		if count := api.cancels.Load(); count != 0 {
 			t.Fatalf("a finished stream was told to stop %d times", count)
 		}
-	})
+	}
 }
 
 // An answer that doesn't read ends its call only after the library ended the stream, which it is told to: the caller

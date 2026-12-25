@@ -63,80 +63,79 @@ func TestProofWorkerProgramProvesRealParts(t *testing.T) {
 		all = append(all, &testLeg{name: leg.name, leg: leg, capture: testBdatCapture})
 	}
 	for _, one := range all {
-		t.Run(one.name, func(t *testing.T) {
-			directory := t.TempDir()
-			var requestPaths []string
-			request := func(octets []byte) {
-				path := filepath.Join(directory, fmt.Sprintf("request-%d", len(requestPaths)))
-				if err := os.WriteFile(path, octets, 0o600); err != nil {
-					t.Fatal(err)
-				}
-				requestPaths = append(requestPaths, path)
+		t.Log(one.name)
+		directory := t.TempDir()
+		var requestPaths []string
+		request := func(octets []byte) {
+			path := filepath.Join(directory, fmt.Sprintf("request-%d", len(requestPaths)))
+			if err := os.WriteFile(path, octets, 0o600); err != nil {
+				t.Fatal(err)
 			}
-			// no request at all, a statement longer than the request, and a statement that isn't one
-			refused := [][]byte{{}, {0, 0, 1, 0, 1}, {0, 0, 0, 1, 1, 1}}
-			for _, octets := range refused {
-				request(octets)
-			}
-			var statements [][]byte
-			for _, part := range testHandedParts(t, one.leg, one.capture(t, one.leg)) {
-				statement, err := encodePartStatement(part.statement)
-				if err != nil {
-					t.Fatal(err)
-				}
-				witness, err := encodePartWitness(part.witness)
-				if err != nil {
-					t.Fatal(err)
-				}
-				statements = append(statements, statement)
-				request(slices.Concat(binary.BigEndian.AppendUint32(nil, uint32(len(statement))), statement, witness))
-			}
-			command := exec.Command("node", append([]string{filepath.Join("testdata", "worker", "run.mjs"), wasmExecPath, programPath}, requestPaths...)...)
-			command.Stderr = os.Stderr
-			out, err := command.Output()
+			requestPaths = append(requestPaths, path)
+		}
+		// no request at all, a statement longer than the request, and a statement that isn't one
+		refused := [][]byte{{}, {0, 0, 1, 0, 1}, {0, 0, 0, 1, 1, 1}}
+		for _, octets := range refused {
+			request(octets)
+		}
+		var statements [][]byte
+		for _, part := range testHandedParts(t, one.leg, one.capture(t, one.leg)) {
+			statement, err := encodePartStatement(part.statement)
 			if err != nil {
-				t.Fatalf("the program in Node: %v", err)
+				t.Fatal(err)
 			}
-			lines := json.NewDecoder(bytes.NewReader(out))
-			var proveTime time.Duration
-			for i, path := range requestPaths {
-				var ran struct {
-					Milliseconds    float64 `json:"milliseconds"`
-					MemoryByteCount int64   `json:"memoryByteCount"`
-				}
-				if err := lines.Decode(&ran); err != nil {
-					t.Fatal(err)
-				}
-				answer, err := os.ReadFile(path + ".answer")
-				if err != nil {
-					t.Fatal(err)
-				}
-				if i < len(refused) {
-					if !bytes.Equal(answer, []byte{0}) {
-						t.Errorf("request %d was answered with %d octets", i, len(answer))
-					}
-					continue
-				}
-				statement := statements[i-len(refused)]
-				if len(answer) < 2 || answer[0] != 1 {
-					t.Fatalf("part %d: no proof", i-len(refused)+1)
-				}
-				settings := DefaultPartVerifySettings()
-				witnessBits, _, _, err := partCost(context.Background(), settings, statement)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := VerifyPartStatement(context.Background(), settings, statement, bytes.NewReader(answer[1:])); err != nil {
-					t.Errorf("part %d: %v", i-len(refused)+1, err)
-				}
-				took := time.Duration(ran.Milliseconds * float64(time.Millisecond))
-				proveTime += took
-				t.Logf("part %d: %d witness bits, %d proof octets, proven in %v, %d MiB of memory", i-len(refused)+1, witnessBits, len(answer)-1, took.Round(time.Millisecond), ran.MemoryByteCount>>20)
-				if testWorkerProgramMaxByteCount < ran.MemoryByteCount {
-					t.Errorf("part %d: the program grew to %d octets", i-len(refused)+1, ran.MemoryByteCount)
-				}
+			witness, err := encodePartWitness(part.witness)
+			if err != nil {
+				t.Fatal(err)
 			}
-			t.Logf("%d parts proven in %v", len(statements), proveTime.Round(time.Millisecond))
-		})
+			statements = append(statements, statement)
+			request(slices.Concat(binary.BigEndian.AppendUint32(nil, uint32(len(statement))), statement, witness))
+		}
+		command := exec.Command("node", append([]string{filepath.Join("testdata", "worker", "run.mjs"), wasmExecPath, programPath}, requestPaths...)...)
+		command.Stderr = os.Stderr
+		out, err := command.Output()
+		if err != nil {
+			t.Fatalf("the program in Node: %v", err)
+		}
+		lines := json.NewDecoder(bytes.NewReader(out))
+		var proveTime time.Duration
+		for i, path := range requestPaths {
+			var ran struct {
+				Milliseconds    float64 `json:"milliseconds"`
+				MemoryByteCount int64   `json:"memoryByteCount"`
+			}
+			if err := lines.Decode(&ran); err != nil {
+				t.Fatal(err)
+			}
+			answer, err := os.ReadFile(path + ".answer")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if i < len(refused) {
+				if !bytes.Equal(answer, []byte{0}) {
+					t.Errorf("request %d was answered with %d octets", i, len(answer))
+				}
+				continue
+			}
+			statement := statements[i-len(refused)]
+			if len(answer) < 2 || answer[0] != 1 {
+				t.Fatalf("part %d: no proof", i-len(refused)+1)
+			}
+			settings := DefaultPartVerifySettings()
+			witnessBits, _, _, err := partCost(context.Background(), settings, statement)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := VerifyPartStatement(context.Background(), settings, statement, bytes.NewReader(answer[1:])); err != nil {
+				t.Errorf("part %d: %v", i-len(refused)+1, err)
+			}
+			took := time.Duration(ran.Milliseconds * float64(time.Millisecond))
+			proveTime += took
+			t.Logf("part %d: %d witness bits, %d proof octets, proven in %v, %d MiB of memory", i-len(refused)+1, witnessBits, len(answer)-1, took.Round(time.Millisecond), ran.MemoryByteCount>>20)
+			if testWorkerProgramMaxByteCount < ran.MemoryByteCount {
+				t.Errorf("part %d: the program grew to %d octets", i-len(refused)+1, ran.MemoryByteCount)
+			}
+		}
+		t.Logf("%d parts proven in %v", len(statements), proveTime.Round(time.Millisecond))
 	}
 }

@@ -17,6 +17,7 @@
 //	signature  an Ed25519 and an ML-DSA-87 signature over the statement, both by pinned keys of the owner or both by the
 //	           build machine's: one alone, or one of each, is refused
 //	format     the document parses strictly as this build's format (attest_policy.go)
+//	version    one that the build machine signed is at most BuilderPolicyMaxVersion, so the owner can always sign a higher
 //	lifetime   it ends at most PolicyMaxLifetime after it was signed
 //
 // A release's signature, by the same keys, never passes for a policy's, nor the reverse: a SHA256SUMS does not begin
@@ -52,6 +53,8 @@ var (
 	errComputePolicyDocument = errors.New("the signature is for other bytes")
 	// One of the two signatures is missing or does not verify.
 	errComputePolicySignature = errors.New("not signed by both keys of one signer")
+	// The build machine signed a version past BuilderPolicyMaxVersion.
+	errComputePolicyBuilderVersion = errors.New("its version is above those the build machine may sign")
 	// The policy ends later than PolicyMaxLifetime after its signing.
 	errComputePolicyLifetime = errors.New("it ends too long after it was signed")
 )
@@ -118,6 +121,9 @@ func (self *ComputePolicyVerifier) Verify(document []byte, signature []byte, now
 	policy, err := parseComputePolicy(document, self.settings)
 	if err != nil {
 		return nil, err
+	}
+	if signer.Builder && self.settings.BuilderPolicyMaxVersion < policy.Version {
+		return nil, fmt.Errorf("%w: %w", ErrComputePolicyRefused, errComputePolicyBuilderVersion)
 	}
 	if signer.SignedAt.Add(self.settings.PolicyMaxLifetime).Before(policy.NotAfter()) {
 		return nil, fmt.Errorf("%w: %w", ErrComputePolicyRefused, errComputePolicyLifetime)

@@ -103,7 +103,7 @@ func (self *SidecarStorageState) readHosted(limits *QuotaLimits) {
 	switch {
 	case !known, limits.Tier == storageTierCommunity:
 	case local:
-		self.CanMoveToHosted = storageMovesToHosted != nil && storageMovesToHosted()
+		self.CanMoveToHosted = limits.StorageMoveOpen && storageMovesToHosted != nil && storageMovesToHosted()
 	default:
 		self.HostedBytes, self.IncludedBytes = limits.StoredByteCount, max(0, limits.StorageIncluded)
 	}

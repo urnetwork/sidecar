@@ -1,9 +1,12 @@
 //go:build !ios_extension && !sidecar_http
 
-// Which of this device's pushes a run of a Go app made itself (DESIGN-COMPUTE.md §58.5.1; CO-199; WASM-15), for the mark
-// of its own changes in a folder that it follows. A run's files go through its device's storage client, so the signer
-// alone doesn't say it: the person's other programs, and other runs of the same file, sign alike.
+// Which pushes a run of a Go app made itself (DESIGN-COMPUTE.md §58.5.1; CO-199; WASM-15), for the mark of its own changes
+// in a folder that it follows.
 //
+//	joined     what a sidecar signed that the run joined with is the run's, since it belongs to the run alone
+//	           (go_app_member.go)
+//	device     an agent's run writes through its device's storage client, so the signer alone doesn't say it: the person's
+//	           other programs, and other runs of the same file, sign alike. The rest of this is about those pushes
 //	noted      each push that a write of the run made, by its repo and its version of the main ref, the newest
 //	           goAppOwnPushMaxCount of them
 //	under way  a push can be heard of before the write that made it has its answer. So one of this device's waits for the
@@ -128,5 +131,5 @@ func goAppKeysWhere[K comparable, V any](keyValues map[K]V, takes func(value V) 
 
 // Whether a push is this process's own.
 func (self *goAppRun) wrote(ctx context.Context, repoId Id, signerId Id, version uint64) bool {
-	return signerId == self.deviceId && self.ownWrites.made(ctx, goAppPush{repoId: repoId, version: version}, self.network.evsQueued)
+	return self.joinedAs(signerId) || signerId == self.deviceId && self.ownWrites.made(ctx, goAppPush{repoId: repoId, version: version}, self.network.evsQueued)
 }

@@ -57,6 +57,9 @@ type RecordVerifiedHeader struct {
 	SignedBytes []byte
 	// Its writer's right at a pin before what the state retains is not checked (record_unchecked.go).
 	RightUnchecked bool
+	// The device whose merge entry vouches for its writer, zero for one the state's own key verified
+	// (record_merge_vouched.go).
+	VouchedBy Id
 	// what the rows say of its writer at its position, nil for an entry a retained state judged
 	past *recordPastEntry
 }

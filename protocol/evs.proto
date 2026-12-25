@@ -779,6 +779,13 @@ message EvsSubscription {               // one lease of the caller's, as GET /ev
 message EvsSubscriptionsReply {         // GET /evs/v1/subscriptions?repo_id=
   repeated EvsSubscription subscriptions = 1;
 }
+message EvsActiveReposRequest {         // POST /evs/v1/active-repos: which of the caller's network's repos this store serves
+  repeated bytes repo_ids = 1;          // 1 to 256
+}
+message EvsActiveReposReply {
+  repeated bytes repo_ids = 1;          // those of the request that were activated here and haven't moved away, in its
+                                        // order; one left out isn't here yet or never was, which the reply doesn't tell apart
+}
 message EvsPushReply {                  // 200 from push, part or seal, and from reseed
   uint64 version = 1;                   // push and seal: its ref version, the original one on a retry
   EvsPlace place = 2;                   // part, and a reseed part call: where its record is

@@ -114,8 +114,9 @@ func testMeasurePartAlone(t *testing.T, name string, settings *vole.ProveSetting
 	return cpu, stop()
 }
 
-// A measurement, not a check: run on demand with SMTPPROOF_MEASURE_SIZES=1, in pieces that fit a run's time, e.g.
-// -run 'TestMeasureMailBySize/tls13_aes/DATA'. Each piece logs its row; the whole run logs the table.
+// A measurement, not a check: run on demand with SMTPPROOF_MEASURE_SIZES=1, in pieces that fit a run's time:
+// SMTPPROOF_MEASURE_ONLY="tls13 aes, DATA" takes the rows whose name starts so. Each row is logged as it is made, and
+// the table of them at the end.
 func TestMeasureMailBySize(t *testing.T) {
 	if os.Getenv("SMTPPROOF_MEASURE_SIZES") == "" {
 		t.Skip("a measurement, run on demand: SMTPPROOF_MEASURE_SIZES=1")
@@ -135,49 +136,53 @@ func TestMeasureMailBySize(t *testing.T) {
 		for _, r := range runs {
 			for _, size := range r.sizes {
 				mail := testSizedMail(size)
-				t.Run(leg.name+"/"+r.name+"/"+mail.name, func(t *testing.T) {
-					name := fmt.Sprintf("%s, %s, %s", leg.name, r.name, mail.name)
-					counting := &testMeasuringProofs{testCountedProofs: &testCountedProofs{prover: proofs, verifier: proofs}}
-					settings := DefaultProverSettings()
-					settings.ForceData = r.mode == partModeData
-					job := mail.job(t, r.mode)
-					cpuBefore := testMeasureCpuTime(t)
-					send := testRunSendWith(t, leg, testMxDefaults(), settings, job, counting, counting.testCountedProofs)
-					sendCpu := testMeasureCpuTime(t) - cpuBefore
-					if send.err != nil || send.result == nil || !send.result.Accepted {
-						t.Fatalf("%s: not sent: %+v, %v (edge: %v)", name, send.result, send.err, send.edge.failure())
+				name := fmt.Sprintf("%s, %s, %s", leg.name, r.name, mail.name)
+				if !strings.HasPrefix(name, os.Getenv("SMTPPROOF_MEASURE_ONLY")) {
+					continue
+				}
+				counting := &testMeasuringProofs{testCountedProofs: &testCountedProofs{prover: proofs, verifier: proofs}}
+				settings := DefaultProverSettings()
+				settings.ForceData = r.mode == partModeData
+				job := mail.job(t, r.mode)
+				cpuBefore := testMeasureCpuTime(t)
+				send := testRunSendWith(t, leg, testMxDefaults(), settings, job, counting, counting.testCountedProofs)
+				sendCpu := testMeasureCpuTime(t) - cpuBefore
+				if send.err != nil || send.result == nil || !send.result.Accepted {
+					t.Fatalf("%s: not sent: %+v, %v (edge: %v)", name, send.result, send.err, send.edge.failure())
+				}
+				m := &testMeasuredSend{
+					leg: leg.name, mode: r.name, size: mail.name,
+					messageBytes: job.Preamble.MessageByteCount, parts: len(counting.parts), proofBytes: counting.bytes,
+					proveWall: counting.proving, verifyWall: counting.verifying, sendCpu: sendCpu,
+				}
+				// each part again, alone, on one worker
+				one := vole.DefaultProveSettings()
+				one.Workers = 1
+				var largest *testMeasuredPart
+				for _, part := range counting.parts {
+					bits := int(binary.LittleEndian.Uint32(part.proof[testVolePartWitnessBits:]))
+					m.witnessBits += bits
+					cpu, heap := testMeasurePartAlone(t, name, one, part)
+					m.peakHeap = max(m.peakHeap, heap)
+					m.proveCpuOneWorker += cpu
+					if m.largestPartBits < bits {
+						m.largestPartBits, m.largestPartCpu, largest = bits, cpu, part
 					}
-					m := &testMeasuredSend{
-						leg: leg.name, mode: r.name, size: mail.name,
-						messageBytes: job.Preamble.MessageByteCount, parts: len(counting.parts), proofBytes: counting.bytes,
-						proveWall: counting.proving, verifyWall: counting.verifying, sendCpu: sendCpu,
-					}
-					// each part again, alone, on one worker
-					one := vole.DefaultProveSettings()
-					one.Workers = 1
-					var largest *testMeasuredPart
-					for _, part := range counting.parts {
-						bits := int(binary.LittleEndian.Uint32(part.proof[testVolePartWitnessBits:]))
-						m.witnessBits += bits
-						cpu, heap := testMeasurePartAlone(t, name, one, part)
-						m.peakHeap = max(m.peakHeap, heap)
-						m.proveCpuOneWorker += cpu
-						if m.largestPartBits < bits {
-							m.largestPartBits, m.largestPartCpu, largest = bits, cpu, part
-						}
-					}
-					if largest != nil {
-						low := vole.DefaultProveSettings()
-						low.Workers = 1
-						low.RowMemoryMaxByteCount = 0
-						m.lowMemoryCpu, m.lowMemoryHeap = testMeasurePartAlone(t, name, low, largest)
-					}
-					measured = append(measured, m)
-					t.Logf("%s: %d message octets, %d parts, %d witness bits, %d proof octets; proven in %s and checked in %s (wall, in the send); %s CPU for the whole send; %s CPU proving on one worker, the largest part %d bits in %s; peak heap %d MB; the largest part with no columns kept %s, peak heap %d MB",
-						name, m.messageBytes, m.parts, m.witnessBits, m.proofBytes, m.proveWall.Round(time.Millisecond), m.verifyWall.Round(time.Millisecond), m.sendCpu.Round(time.Millisecond), m.proveCpuOneWorker.Round(time.Millisecond), m.largestPartBits, m.largestPartCpu.Round(time.Millisecond), m.peakHeap>>20, m.lowMemoryCpu.Round(time.Millisecond), m.lowMemoryHeap>>20)
-				})
+				}
+				if largest != nil {
+					low := vole.DefaultProveSettings()
+					low.Workers = 1
+					low.RowMemoryMaxByteCount = 0
+					m.lowMemoryCpu, m.lowMemoryHeap = testMeasurePartAlone(t, name, low, largest)
+				}
+				measured = append(measured, m)
+				t.Logf("%s: %d message octets, %d parts, %d witness bits, %d proof octets; proven in %s and checked in %s (wall, in the send); %s CPU for the whole send; %s CPU proving on one worker, the largest part %d bits in %s; peak heap %d MB; the largest part with no columns kept %s, peak heap %d MB",
+					name, m.messageBytes, m.parts, m.witnessBits, m.proofBytes, m.proveWall.Round(time.Millisecond), m.verifyWall.Round(time.Millisecond), m.sendCpu.Round(time.Millisecond), m.proveCpuOneWorker.Round(time.Millisecond), m.largestPartBits, m.largestPartCpu.Round(time.Millisecond), m.peakHeap>>20, m.lowMemoryCpu.Round(time.Millisecond), m.lowMemoryHeap>>20)
 			}
 		}
+	}
+	if len(measured) == 0 {
+		t.Fatalf("nothing was measured (SMTPPROOF_MEASURE_ONLY %q)", os.Getenv("SMTPPROOF_MEASURE_ONLY"))
 	}
 	table := testMeasureTable(measured)
 	t.Log("\n" + table)

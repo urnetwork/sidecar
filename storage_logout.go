@@ -97,7 +97,7 @@ func (self *storageComponent) logoutStorage(ctx context.Context, networkId Id) (
 		return none, nil
 	}
 	if _, listed := self.fs.(StorageFsStores); self.fs != nil && !listed {
-		if self.Service() == nil {
+		if self.held() == nil {
 			return none, nil
 		}
 		return unknown, nil
@@ -108,7 +108,7 @@ func (self *storageComponent) logoutStorage(ctx context.Context, networkId Id) (
 		self.sidecar.log.Warningf("[storage]a sign-out can't list the stores here: %s", err)
 		return unknown, nil
 	}
-	if service := self.Service(); service != nil && !slices.Contains(names, service.directory) {
+	if service := self.held(); service != nil && !slices.Contains(names, service.Directory()) {
 		self.sidecar.log.Warningf("[storage]a sign-out doesn't find the store here that is open")
 		return unknown, nil
 	}
@@ -252,7 +252,7 @@ func (self *storageComponent) storesElsewhere() func(networkId Id, inUse []Id) e
 // Reads the network's current store by its own log: the one this component serves, or, where the mode says another
 // device or the service holds the network now, the one left here, opened for the read alone.
 func (self *storageComponent) readHeldStore(ctx context.Context, networkId Id) (*SidecarLogoutStorage, error) {
-	if service := self.Service(); service != nil {
+	if service := self.held(); service != nil {
 		return self.readStoreOf(ctx, networkId, service)
 	}
 	if !self.holdsStores() {
@@ -267,7 +267,7 @@ func (self *storageComponent) readHeldStore(ctx context.Context, networkId Id) (
 
 // Reads the store at placeId's place, which no component has open, by its own log.
 func (self *storageComponent) readStoreAt(ctx context.Context, networkId Id, placeId Id) (*SidecarLogoutStorage, error) {
-	service, err := self.openStoreToRead(networkId, placeId)
+	service, err := self.openStoreToRead(ctx, networkId, placeId)
 	if err != nil {
 		return nil, err
 	}
@@ -277,33 +277,20 @@ func (self *storageComponent) readStoreAt(ctx context.Context, networkId Id, pla
 
 // Opens the store at placeId's place for a read of its log alone: nothing serves it and no job runs. It makes the place
 // where there is none, so the caller looks first. ErrStorageHeld while anything else has it open.
-func (self *storageComponent) openStoreToRead(networkId Id, placeId Id) (*StorageService, error) {
-	if !self.holdsStores() {
+func (self *storageComponent) openStoreToRead(ctx context.Context, networkId Id, placeId Id) (StorageHeld, error) {
+	keeper := self.keeper()
+	if keeper == nil {
 		return nil, errStorageNoEngines
 	}
 	settings := *self.sidecar.storageSettings()
-	stateDirectory := ""
-	if self.fs == nil {
-		stateDirectory = self.sidecar.storageStateDirectory()
-	}
-	return OpenStorageService(&StorageServiceArgs{
-		NetworkId:      networkId,
-		PlaceId:        placeId,
-		Fs:             self.fs,
-		StateDirectory: stateDirectory,
-		Engines:        self.engines,
-		Settings:       &settings,
-		// no job runs on a store that is only read
-		AppHost: true,
-		Clock:   self.sidecar.clock,
-		Limits:  self.sidecar,
-		Log:     self.sidecar.log,
+	return keeper.OpenHeld(ctx, &StorageHeldArgs{
+		NetworkId: networkId, PlaceId: placeId, Settings: &settings, ReadOnly: true, Host: storageHeldHost{sidecar: self.sidecar},
 	})
 }
 
-// Reads through the storage service what the store holds, a store with no Genesis being empty.
-func (self *storageComponent) readStoreOf(ctx context.Context, networkId Id, service *StorageService) (*SidecarLogoutStorage, error) {
-	state, err := service.ConfigSequencer().State(ctx, networkId)
+// Reads what the store holds, a store with no Genesis being empty.
+func (self *storageComponent) readStoreOf(ctx context.Context, networkId Id, service StorageHeld) (*SidecarLogoutStorage, error) {
+	state, err := service.LogState(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -330,13 +317,17 @@ func (self *storageComponent) readStoreOf(ctx context.Context, networkId Id, ser
 	if err != nil {
 		return nil, err
 	}
+	waitsFor, err := service.AloneWaitsFor(ctx)
+	if err != nil {
+		return nil, err
+	}
 	ownIds := []Id{}
 	if document := self.sidecar.instance.currentDocument(); document != nil {
 		ownIds = document.retainedDeviceIds(networkId)
 	}
 	held := storageLogoutOf(state, acl, append(ownIds, identity.SidecarId))
 	held.StoreByteCount = status.StoreBytes
-	if service.alone.isOn() {
+	if waitsFor != nil {
 		// it serves nobody whom the export brought, and the person said at the restore that none of them is left
 		held.State, held.Others = SidecarLogoutStorageOwn, nil
 	}

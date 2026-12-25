@@ -55,7 +55,7 @@ func MailRemoteTestWake(ctx context.Context, client *MailClient, peers func() []
 			return ids
 		},
 		Send: func(ctx context.Context, ids []Id, topic string, version uint64) error {
-			return wake.hintPaired(ctx, push, ids, topic, version)
+			return push.hintPaired(ctx, ids, topic, version, wake.stillNeeded)
 		},
 		Clock:        client.clock,
 		Settings:     client.settings.RemoteWake,

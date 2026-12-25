@@ -104,42 +104,41 @@ func TestHarnessGatewayGrantOutlivesAnInstallWithoutIt(t *testing.T) {
 		{name: "its own"},
 		{name: "its own, killed after its seal", killed: true},
 	} {
-		t.Run(one.name, func(t *testing.T) {
-			home, state := testHarnessHome(t, codexHookHarness), t.TempDir()
-			args := testHarnessArgs(codexHookHarness, home, state)
-			if err := RecordHarnessGatewayGrant(state, &HarnessUnfinishedGateway{Harness: codexHookHarness, Agent: codexHookHarness}, args.Ingest); err != nil {
+		t.Log(one.name)
+		home, state := testHarnessHome(t, codexHookHarness), t.TempDir()
+		args := testHarnessArgs(codexHookHarness, home, state)
+		if err := RecordHarnessGatewayGrant(state, &HarnessUnfinishedGateway{Harness: codexHookHarness, Agent: codexHookHarness}, args.Ingest); err != nil {
+			t.Fatal(err)
+		}
+		if !one.plain {
+			args.Gateway = testHarnessGateway()
+			args.Gateway.Agent, args.Agent = one.agent, one.agent
+		}
+		if one.killed {
+			plan, err := PlanHarnessInstall(args)
+			if err != nil {
 				t.Fatal(err)
 			}
-			if !one.plain {
-				args.Gateway = testHarnessGateway()
-				args.Gateway.Agent, args.Agent = one.agent, one.agent
+			testInstallSealedOnly(t, plan)
+		} else {
+			testInstallHarness(t, args)
+		}
+		for range 2 {
+			// the first call ends the record of an install whose seal stands
+			installs, err := UnfinishedHarnessInstalls(state, args.Ingest)
+			if err != nil {
+				t.Fatal(err)
 			}
-			if one.killed {
-				plan, err := PlanHarnessInstall(args)
-				if err != nil {
-					t.Fatal(err)
+			if !one.stands {
+				if len(installs) != 0 {
+					t.Errorf("still named: %+v", installs[0])
 				}
-				testInstallSealedOnly(t, plan)
-			} else {
-				testInstallHarness(t, args)
+				continue
 			}
-			for range 2 {
-				// the first call ends the record of an install whose seal stands
-				installs, err := UnfinishedHarnessInstalls(state, args.Ingest)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if !one.stands {
-					if len(installs) != 0 {
-						t.Errorf("still named: %+v", installs[0])
-					}
-					continue
-				}
-				if len(installs) != 1 || installs[0].Gateway == nil || 0 < len(installs[0].Restored)+len(installs[0].Removed)+len(installs[0].Changed) {
-					t.Fatalf("nobody names the grant: %+v", installs)
-				}
+			if len(installs) != 1 || installs[0].Gateway == nil || 0 < len(installs[0].Restored)+len(installs[0].Removed)+len(installs[0].Changed) {
+				t.Fatalf("nobody names the grant: %+v", installs)
 			}
-		})
+		}
 	}
 }
 

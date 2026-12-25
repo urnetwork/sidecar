@@ -237,7 +237,8 @@ func TestWithdrawnElsewhereBeforeTheDecisionIsTakenUp(t *testing.T) {
 		colleague   bool
 		ran         bool
 	}{{name: "approved, then taken back"}, {name: "taken back, then approved", cancelFirst: true}, {name: "a colleague's cancel", colleague: true}, {name: "ran, then taken back", ran: true}} {
-		t.Run(test.name, func(t *testing.T) {
+		t.Log(test.name)
+		func() {
 			world := newTestApprovalWorld(t)
 			stored := world.mailAction("someone@example.com")
 			request := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(stored), nil))
@@ -290,7 +291,7 @@ func TestWithdrawnElsewhereBeforeTheDecisionIsTakenUp(t *testing.T) {
 					t.Fatal("the same action waits on the request that was taken back")
 				}
 			}
-		})
+		}()
 	}
 }
 

@@ -433,7 +433,8 @@ func TestMailTurnedOnOutlastsAStatusReadBeforeIt(t *testing.T) {
 // person's press asks again, where every other host asks anew by itself.
 func TestMailInAPageAsksOnceUntilAPersonPressesAgain(t *testing.T) {
 	for _, profile := range []MailHostProfile{MailHostProfilePage, MailHostProfileDaemon} {
-		t.Run(string(profile), func(t *testing.T) {
+		t.Log(string(profile))
+		func() {
 			world := newTestMailReceivingWorld(t)
 			client, gate := world.mail.client, world.gate
 			client.settings.Profile = profile
@@ -462,7 +463,7 @@ func TestMailInAPageAsksOnceUntilAPersonPressesAgain(t *testing.T) {
 			if status := world.pass(); status.ApprovalId == nil || status.Lapsed || gate.approvals.filedCount() != 2 {
 				t.Fatalf("pressed again: %+v, %d requests", status, gate.approvals.filedCount())
 			}
-		})
+		}()
 	}
 }
 

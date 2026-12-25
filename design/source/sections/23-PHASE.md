@@ -412,5 +412,10 @@ The other decisions of that day belong to the thing that they change: the Androi
 - The release doesn't wait for old versions of files to be deleted for good, as long as evs's format 2 is off (owner decision 1385; DESIGN-COMPUTE.md §52.10).
 - A Go app has no push limit of its own, an auth key's name isn't kept with us, Linux has no page for passkeys, and its notice about a budget names the provider alone (owner decision 1388).
 - The server tells a network's own devices whether it is billed in the EEA or the UK (owner decision 1390; being built, 2026-12-25; DESIGN-COMPUTE.md §59.6).
+- iPhones and iPads may fetch the whole search index in the background while they charge on Wi-Fi (owner decision 1391; §18.7).
+- An Owner's recovery code is judged for its age once, when the recovery begins (owner decision 1392; Q-TEAM-11).
+- ur.io's member pages are switched on once everything they need is in place (owner decision 1393).
+- What may only deposit into the second device's storage is connected again after the merge (owner decision 1394; §20.4).
+- A Go app connects only to the hosts allowed for the exact file. One that is open to the public can't call another service, and one that an agent runs has no network (owner decision 1395; being built, 2026-12-25; DESIGN-COMPUTE.md §58.6).
 
 23.6 is re-read at every Gn-in; work after M9 and M10, RS3 included, is 23.4's "Later"; M10's later cases are re-read at M5's, M6's, M7's and M8's Gn-in; owner decision 816's placement (D-PHASE-13), the owner's answer 17, is re-read at M2's and M5's Gn-in, and its last round's (D-PHASE-15) at M5's, M7's and M8's; owner decision 817's (R-PHASE-14, D-PHASE-14) is re-read at M8's Gn-in, with Google's verification (23.7).

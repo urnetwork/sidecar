@@ -837,6 +837,58 @@ func TestE3HoldsAMessageRecordBehindAnUncoveredServerRecord(t *testing.T) {
 	}
 }
 
+func TestE3HoldsEveryMessageRecordBehindAnUncoveredServerRecord(t *testing.T) {
+	// the same before each record from the first message record to the one before QUIT, BDAT's unopened body and DATA's end
+	// mark among them: what the MX says once it has begun the message, a refusal of BDAT for one, stops what follows
+	for _, leg := range testTlsLegs() {
+		for _, data := range []bool{false, true} {
+			fixture := testBdatGateCapture(t, leg)
+			// EHLO, MAIL and RCPT, and DATA in its mode, are commands
+			first := 3
+			if data {
+				settings := DefaultProverSettings()
+				settings.ForceData = true
+				fixture = testGateCapture(t, leg, testMxDefaults(), settings, testJob("one line\r\n", "bob"))
+				first = 4
+			}
+			last := fixture.parts[len(fixture.parts)-1]
+			quit := len(testOpen(t, fixture, &testFixedVerifier{}).client) - 1
+			if quit < first+2 {
+				t.Fatalf("%s, data %v: QUIT is record %d", leg.name, data, quit)
+			}
+			for held := first; held < quit; held += 1 {
+				open := testOpen(t, fixture, &testFixedVerifier{})
+				open.verifyThrough(t, last.Index)
+				for i, record := range open.client[:held] {
+					if forwarded, err := open.gate.ClientRecord(record); err != nil || len(forwarded) != 1 {
+						t.Fatalf("%s, data %v: record %d: %d forwarded, %v", leg.name, data, i, len(forwarded), err)
+					}
+				}
+				if err := open.gate.ServerRecord(testLateServerRecord(1, 64)); err != nil {
+					t.Fatal(err)
+				}
+				if forwarded, err := open.gate.ClientRecord(open.client[held]); err != nil || len(forwarded) != 0 {
+					t.Errorf("%s, data %v: record %d passed an uncovered server record: %d forwarded, %v", leg.name, data, held, len(forwarded), err)
+					continue
+				}
+				cover := &sidecar.SmtpProofPart{
+					SendId:            last.SendId,
+					Index:             last.Index + 1,
+					Mode:              last.Mode,
+					FirstRecord:       last.LastRecord + 1,
+					LastRecord:        last.LastRecord,
+					ServerRecordCount: last.ServerRecordCount + 1,
+					Proof:             []byte("over the late record"),
+				}
+				forwarded, err := open.gate.VerifyPart(context.Background(), cover)
+				if err != nil || len(forwarded) != 1 || !bytes.Equal(forwarded[0], open.client[held]) {
+					t.Errorf("%s, data %v: record %d: %d forwarded once covered, %v", leg.name, data, held, len(forwarded), err)
+				}
+			}
+		}
+	}
+}
+
 func TestE3LetsQuitPastAnUncoveredServerRecord(t *testing.T) {
 	// the MX's reply to the message is such a record, and QUIT must still reach it
 	for _, leg := range testTlsLegs() {
@@ -872,6 +924,29 @@ func TestE3CutsABodyPastOctetN(t *testing.T) {
 		// an unopened record longer than the body the preamble declared
 		oversize := tlsFrameRecord(tlsRecordApplicationData, tlsVersion12, make([]byte, 1000))
 		forwarded, err := open.gate.ClientRecord(oversize)
+		if len(forwarded) != 0 {
+			t.Errorf("%s: forwarded", leg.name)
+		}
+		testExpectCut(t, leg.name, err)
+	}
+}
+
+func TestE3CutsABodyRecordTooShortToCarryAnOctet(t *testing.T) {
+	// one octet under what a record of no content holds, which would count below nothing and give the chunk room
+	for _, leg := range testTlsLegs() {
+		fixture := testBdatGateCapture(t, leg)
+		open := testOpen(t, fixture, &testFixedVerifier{})
+		open.verifyThrough(t, 3)
+		for _, record := range open.client[:5] {
+			if _, err := open.gate.ClientRecord(record); err != nil {
+				t.Fatal(err)
+			}
+		}
+		overhead := tlsAeadTagBytes + tlsInnerTypeBytes
+		if fixture.version() == tlsVersion12 {
+			overhead = tlsAeadTagBytes + tlsExplicitNonceBytes
+		}
+		forwarded, err := open.gate.ClientRecord(tlsFrameRecord(tlsRecordApplicationData, tlsVersion12, make([]byte, overhead-1)))
 		if len(forwarded) != 0 {
 			t.Errorf("%s: forwarded", leg.name)
 		}

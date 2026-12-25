@@ -102,7 +102,11 @@ func (self *testIsland) until(what string, is func() bool) {
 	for !is() {
 		select {
 		case <-self.ctx.Done():
-			self.t.Fatalf("waited until %s (%v): %+v, %+v", what, self.lastErr, self.running.StorageStatus(), self.running.ConfigFollower().Status())
+			config := any("reads no log")
+			if follower := self.running.ConfigFollower(); follower != nil {
+				config = follower.Status()
+			}
+			self.t.Fatalf("waited until %s (%v): %+v, %+v", what, self.lastErr, self.running.StorageStatus(), config)
 		case <-time.After(20 * time.Millisecond):
 		}
 	}

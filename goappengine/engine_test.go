@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -519,7 +520,7 @@ func TestTheDesktopEngineFollowsTheNetwork(t *testing.T) {
 	}
 	last := engine.engine
 	cancel()
-	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(30 * time.Second); ; runtime.Gosched() {
 		engine.stateLock.Lock()
 		isEnded := engine.isEnded && engine.engine == nil && len(engine.ended) == 0
 		engine.stateLock.Unlock()

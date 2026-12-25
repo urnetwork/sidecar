@@ -134,16 +134,20 @@ func (self *goAppRun) evsAdmit(ctx context.Context, request *goAppRequest, place
 		self.recordAct(request.name(), place.need.name, goAppOutcomeOf(err), "")
 		return nil, err
 	}
-	repo := self.network.evsRepo(place.repoId)
-	if repo == nil {
-		return nil, newGoAppError(GoAppCodeOffline, "this device has no storage client yet", nil)
+	repo, err := self.evsRepo(ctx, place.repoId)
+	if err != nil {
+		self.recordAct(request.name(), place.need.name, goAppOutcomeOf(err), "")
+		return nil, err
 	}
 	return repo, nil
 }
 
 // What EVS's refusals are to the file, by constant words.
 func goAppEvsError(err error) error {
+	refusal := &GoAppError{}
 	switch {
+	case errors.As(err, &refusal):
+		return refusal
 	case errors.Is(err, ErrEvsPathAbsent):
 		return newGoAppError(GoAppCodeNotFound, "nothing is there", err)
 	case goAppEvsMoved(err):

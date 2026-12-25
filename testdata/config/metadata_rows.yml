@@ -49,6 +49,8 @@ RecoveryBindingRow.signer: {number: 2, type: bytes, row: api-7, sees: "the signe
 RecoveryBindingRow.at: {number: 3, type: uint64, row: api-7, sees: "the signer and position of each admission, AdmissionConfirm, OwnerConfirm, Delegation, recovery binding and key registration"}
 RecoveryBindingRow.reason: {number: 4, type: RecoveryRebindReason, row: api-7, sees: "recovery bindings newest first (key hash, reason)"}
 RecoveryBindingRow.kept_at: {number: 5, type: uint64, row: api-7, sees: "the position up to which a compromise report that no Owner signed left an Owner's in effect"}
+RecoveryBindingRow.time_ms: {number: 6, type: int64, row: api-7, sees: "the time of a binding's entry"}
+RecoveryBindingRow.contested_at: {number: 7, type: uint64, row: api-7, sees: "the entry from which on an Owner's recovery takes its signatures"}
 
 SidecarRow.sidecar_id: {number: 1, type: bytes, row: api-7, sees: "sidecar admissions with identity keys"}
 SidecarRow.admission_sha256: {number: 2, type: bytes, row: api-7, sees: "sidecar admissions with identity keys"}

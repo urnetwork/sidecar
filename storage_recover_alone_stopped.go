@@ -41,7 +41,7 @@ func (self *StorageRestoreAloneRoom) Fits() bool {
 
 // What the restore of a checked export still needs, writtenByteCount being there already, and what the disk of this device's
 // stores has free. Nothing is written.
-func (self *Sidecar) storageRestoreAloneRoom(offer *StorageImportOffer, writtenByteCount int64) (*StorageRestoreAloneRoom, error) {
+func (self *Sidecar) storageRestoreAloneRoom(ctx context.Context, offer StorageAloneOffer, writtenByteCount int64) (*StorageRestoreAloneRoom, error) {
 	identity, storage := self.currentIdentity(), self.storageComponent()
 	if identity == nil {
 		return nil, ErrSidecarNoIdentity
@@ -49,16 +49,11 @@ func (self *Sidecar) storageRestoreAloneRoom(offer *StorageImportOffer, writtenB
 	if storage == nil {
 		return nil, ErrStorageStoreUnreachable
 	}
-	storageFs, err := storage.disk()
-	if err != nil {
-		return nil, err
+	keeper := storage.keeper()
+	if keeper == nil {
+		return nil, errStorageNoEngines
 	}
-	root, err := storageFs.OpenStorageRoot(storePlaceName(identity.NetworkId, storage.storePlaceId(identity.NetworkId)))
-	if err != nil {
-		return nil, err
-	}
-	defer root.Close()
-	return storageRestoreRoom(offer, writtenByteCount, root.DiskSpace), nil
+	return keeper.AloneRoom(ctx, storePlaceName(identity.NetworkId, storage.storePlaceId(identity.NetworkId)), offer, writtenByteCount)
 }
 
 // The bytes a restore of the offer still needs, with what its objects add, and the bytes free where the disk says.
@@ -98,13 +93,10 @@ type StorageRestoreAloneUnfinished struct {
 
 // What a stopped restore left here. ErrStorageRecoveryAbsent where none stopped.
 func (self *Sidecar) StorageRestoreAloneUnfinished(ctx context.Context) (*StorageRestoreAloneUnfinished, error) {
-	unfinished := &StorageRestoreAloneUnfinished{}
-	err := self.withStoppedRestore(ctx, func(ctx context.Context, backend *StorageBackend, record *StorageRecoveryRecord) error {
-		if record.ExportTimeMs != 0 {
-			unfinished.ExportTime = time.UnixMilli(record.ExportTimeMs).UTC()
-		}
+	var unfinished *StorageRestoreAloneUnfinished
+	err := self.withStoppedRestore(ctx, func(ctx context.Context, disk StorageAloneDisk, networkId Id) error {
 		var err error
-		unfinished.WrittenByteCount, err = backend.CountBytes(ctx)
+		unfinished, err = disk.Unfinished(ctx, networkId)
 		return err
 	})
 	if err != nil {
@@ -119,13 +111,13 @@ func (self *Sidecar) StorageRestoreAloneGiveUp(ctx context.Context, origin Sidec
 	if err := storageMigrateConfirmed(origin); err != nil {
 		return err
 	}
-	return self.withStoppedRestore(ctx, func(ctx context.Context, backend *StorageBackend, record *StorageRecoveryRecord) error {
-		return removeStoppedRestore(ctx, backend, record)
+	return self.withStoppedRestore(ctx, func(ctx context.Context, disk StorageAloneDisk, networkId Id) error {
+		return disk.GiveUp(ctx, networkId)
 	})
 }
 
 // Runs act over the store of a restore alone that stopped here, with nobody else at the store.
-func (self *Sidecar) withStoppedRestore(ctx context.Context, act func(ctx context.Context, backend *StorageBackend, record *StorageRecoveryRecord) error) error {
+func (self *Sidecar) withStoppedRestore(ctx context.Context, act func(ctx context.Context, disk StorageAloneDisk, networkId Id) error) error {
 	ctx, release := self.holdOpen(ctx)
 	defer release()
 	identity, storage := self.currentIdentity(), self.storageComponent()
@@ -139,15 +131,8 @@ func (self *Sidecar) withStoppedRestore(ctx context.Context, act func(ctx contex
 		// an open store is never closed for this
 		return ErrStorageRecoveryAbsent
 	}
-	return storage.restoreAlone(ctx, identity.NetworkId, func(backend *StorageBackend) error {
-		record, err := readStorageRecovery(ctx, backend, identity.NetworkId)
-		if err != nil {
-			return err
-		}
-		if record.Phase != StorageRecoveryRestoring || record.Alone == nil {
-			return ErrStorageRecoveryOther
-		}
-		return act(ctx, backend, record)
+	return storage.withAloneDisk(ctx, identity.NetworkId, func(disk StorageAloneDisk) error {
+		return act(ctx, disk, identity.NetworkId)
 	})
 }
 

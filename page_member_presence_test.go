@@ -738,7 +738,8 @@ func TestPageThatLeavesWithItsPromptOpenRevokesNothing(t *testing.T) {
 			enrolled.Store(false)
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		func() {
 			var enrolled atomic.Bool
 			enrolled.Store(true)
 			world, channel, plan := newTestPageRevoke(t, func() error {
@@ -769,6 +770,6 @@ func TestPageThatLeavesWithItsPromptOpenRevokesNothing(t *testing.T) {
 				t.Fatalf("asked %+v, and the late answer: %v", asked, answered)
 			}
 			assertNothingRevoked(t, world, posts, err)
-		})
+		}()
 	}
 }

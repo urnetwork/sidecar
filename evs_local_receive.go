@@ -1221,6 +1221,12 @@ func (self *EvsGitReceiver) publishPrefix(ctx context.Context, refId Id, first *
 		if err := journal.checkSource(source); err != nil {
 			return err
 		}
+		if journal.Remade {
+			// an attempt was open when mend looked, or the bare repository was made again since: mend goes first
+			self.queue(refId, self.settings.QueueInterval)
+			skip = true
+			return nil
+		}
 		if source != nil && len(journal.Updates) == 0 {
 			skip = true
 			return nil
@@ -1384,6 +1390,11 @@ func (self *EvsGitReceiver) publishPrefix(ctx context.Context, refId Id, first *
 				return self.engine.state.writeJournal(refId, journal)
 			}
 			return self.engine.dropCoveredWithLock(ctx, ref, journal)
+		}
+		if first == nil && local == nil && !journal.queued(nil) {
+			// a local ref that is only missing deletes nothing: a DELETE goes where the newest update asks for one
+			skip = true
+			return nil
 		}
 		if _, err := journal.legacySharedQueue(local); err != nil {
 			return err
@@ -1652,6 +1663,10 @@ func (self *EvsGitReceiver) Start(ctx context.Context) error {
 			}
 			if err := journal.checkSource(source); err != nil {
 				return err
+			}
+			if journal.Remade {
+				// mend's to judge, at the ref's first round
+				return nil
 			}
 			_, owned := EvsOwnedRefOwner(journal.RefName)
 			changed := false

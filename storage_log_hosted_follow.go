@@ -23,7 +23,7 @@ const (
 // Asks where the held store's log is, until that is known, and keeps it up with the hosted store's for as long as ctx
 // lasts once it went there (§7.9's upgrade row): what is left of the network's storage here is judged by the log as it
 // goes on there.
-func (self *storageComponent) followHostedLog(ctx context.Context, service *StorageService) {
+func (self *storageComponent) followHostedLog(ctx context.Context, service StorageHeld) {
 	wake := make(chan struct{}, 1)
 	var watched *ConfigClient
 	remove := func() {}
@@ -50,7 +50,7 @@ func (self *storageComponent) followHostedLog(ctx context.Context, service *Stor
 	forked := false
 	retry := storageHostedLogRetryInterval
 	for {
-		away := service.logAtHosted.Load()
+		away := service.LogAtHosted()
 		var err error
 		if away {
 			watch()
@@ -59,7 +59,7 @@ func (self *storageComponent) followHostedLog(ctx context.Context, service *Stor
 		if !away || errors.Is(err, ErrConfigHandoffNotStarted) {
 			// or taken back, or its going could not be written down
 			err = service.AskHostedLog(ctx)
-			away = service.logAtHosted.Load()
+			away = service.LogAtHosted()
 			if away && err == nil {
 				continue
 			}
@@ -93,7 +93,7 @@ func (self *storageComponent) followHostedLog(ctx context.Context, service *Stor
 		select {
 		case <-ctx.Done():
 			return
-		case <-service.hostedWake:
+		case <-service.HostedWoken():
 			retry = storageHostedLogRetryInterval
 		case <-wake:
 		case <-next:
@@ -102,9 +102,9 @@ func (self *storageComponent) followHostedLog(ctx context.Context, service *Stor
 }
 
 // One read of the hosted log into the held store.
-func (self *storageComponent) readHostedLog(ctx context.Context, service *StorageService) error {
+func (self *storageComponent) readHostedLog(ctx context.Context, service StorageHeld) error {
 	if self.mergeStoppedLog(ctx, service) {
-		service.hostedLogHeard()
+		service.HostedLogHeard()
 		return nil
 	}
 	self.stateLock.Lock()

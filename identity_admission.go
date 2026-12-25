@@ -152,8 +152,10 @@ type sidecarDelegationAdmitArgs struct {
 	delegation *bridge.DelegationRow
 	// the state the statement is signed at
 	at *bridge.AuthPin
-	// --ephemeral: no not_after is carried
+	// --ephemeral: no not_after is carried, but the one below
 	ephemeral bool
+	// the end of an ephemeral admission that has one, a Go app's (config_go_app.go), and 0 for any other
+	admitNotAfterMs int64
 	// the statement's own not_after, at most 7 days after signing (§7.9)
 	statementNotAfterMs int64
 	random              io.Reader
@@ -224,7 +226,9 @@ func newDelegationSidecarAdmit(args *sidecarDelegationAdmitArgs) (*bridge.Signed
 	for _, tagId := range bundle.TagIds {
 		admit.TagIds = append(admit.TagIds, bytes.Clone(tagId))
 	}
-	if !args.ephemeral {
+	if args.ephemeral {
+		admit.NotAfter = args.admitNotAfterMs
+	} else {
 		// no earlier than the Delegation's own, which is its not_after exactly
 		admit.NotAfter = delegationNotAfter
 	}

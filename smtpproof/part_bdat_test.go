@@ -1,4 +1,4 @@
-// BDAT's unopened body against a sidecar that pads or rekeys inside it (SPEC.md 9.5, FS-31's row).
+// BDAT's unopened body against a sidecar that pads or rekeys inside it (SPEC.md 9.7, FS-31's row).
 // The edge counts each body record by its length, as carrying len - 17 octets, so the MX's count of
 // chunk octets can only lag the edge's: whatever the MX then makes of the proven QUIT, no body octet
 // reaches its command parser and no second transaction starts. The honest prover writes neither, so
@@ -168,32 +168,41 @@ func TestBdatBodyRecordsPaddedPastQuitSmuggleNothing(t *testing.T) {
 }
 
 func TestBdatBodyRecordsPaddedShortOfQuitLeaveTheMxFiveOctets(t *testing.T) {
-	// 2 octets of padding: the chunk ends inside QUIT's record, after "QU", so the MX accepts a message
-	// of the declared length whose proven header block is intact, and reads "IT" as a command, which
-	// is no transaction (SPEC.md 9.5)
+	// padding of 1 to 6 octets: the chunk ends inside QUIT's record, so the MX accepts a message of the
+	// declared length whose proven header block is intact, and reads the rest of QUIT, 5 octets at the
+	// most, as a command, which is no transaction (SPEC.md 9.7)
 	for _, leg := range testTlsLegs()[:2] {
-		send := testSendRewritingTheBody(t, leg, func(body int, content []byte) []byte {
-			inner := bytes.Clone(content[:len(content)-2])
-			return append(append(inner, tlsRecordApplicationData), 0, 0)
-		})
-		if !send.quitForwarded {
-			t.Errorf("%s: the gate did not forward QUIT (%v)", leg.name, send.send.edge.failure())
+		for padding, left := range map[int][]string{1: {"UIT"}, 2: {"IT"}, 6: nil} {
+			testExpectPaddedShortOfQuit(t, leg, padding, left)
 		}
-		transactions := send.send.mx.transactions()
-		if len(transactions) != 1 {
-			t.Fatalf("%s: the MX accepted %d transactions", leg.name, len(transactions))
-		}
-		message := transactions[0].message
-		headerBlock := []byte(testHeaderBlock())
-		if uint64(len(message)) != send.job.Preamble.MessageByteCount || !bytes.HasPrefix(message, headerBlock) || !bytes.HasSuffix(message, []byte("QU")) {
-			t.Errorf("%s: the MX took a message of %d octets: %q", leg.name, len(message), message)
-		}
-		if len(transactions[0].recipients) != 2 {
-			t.Errorf("%s: %d recipients", leg.name, len(transactions[0].recipients))
-		}
-		if commands := send.send.mx.seen(); !slices.Equal(commands, append(testProvenCommands(send.job), "IT")) {
-			t.Errorf("%s: the MX read the commands %q", leg.name, commands)
-		}
+	}
+}
+
+// Fails unless an MX whose chunk is padding octets short at QUIT takes the message and reads left after it.
+func testExpectPaddedShortOfQuit(t *testing.T, leg *testTlsLeg, padding int, left []string) {
+	t.Helper()
+	send := testSendRewritingTheBody(t, leg, func(body int, content []byte) []byte {
+		inner := bytes.Clone(content[:len(content)-padding])
+		return append(append(inner, tlsRecordApplicationData), make([]byte, padding)...)
+	})
+	name := fmt.Sprintf("%s, %d octets of padding", leg.name, padding)
+	if !send.quitForwarded {
+		t.Errorf("%s: the gate did not forward QUIT (%v)", name, send.send.edge.failure())
+	}
+	transactions := send.send.mx.transactions()
+	if len(transactions) != 1 {
+		t.Fatalf("%s: the MX accepted %d transactions", name, len(transactions))
+	}
+	message := transactions[0].message
+	headerBlock := []byte(testHeaderBlock())
+	if uint64(len(message)) != send.job.Preamble.MessageByteCount || !bytes.HasPrefix(message, headerBlock) || !bytes.HasSuffix(message, []byte("QUIT\r\n"[:padding])) {
+		t.Errorf("%s: the MX took a message of %d octets: %q", name, len(message), message)
+	}
+	if len(transactions[0].recipients) != 2 {
+		t.Errorf("%s: %d recipients", name, len(transactions[0].recipients))
+	}
+	if commands := send.send.mx.seen(); !slices.Equal(commands, append(testProvenCommands(send.job), left...)) {
+		t.Errorf("%s: the MX read the commands %q", name, commands)
 	}
 }
 

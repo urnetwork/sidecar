@@ -448,7 +448,7 @@ func TestEvsTrimKeepsWhatIsPinnedOrReadOffline(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, trim := range listed {
-			if states[trim.SegmentId] != evsLocalTrimKept {
+			if states[trim.SegmentId] != evsLocalTrimKept && states[trim.SegmentId] != evsLocalTrimRead {
 				t.Fatalf("listed after the pass and kept by nothing: %+v", trim)
 			}
 			kept = append(kept, trim.SegmentId)
@@ -676,5 +676,39 @@ func TestEvsTrimPassGivesWay(t *testing.T) {
 		default:
 			t.Fatalf("pass %d did not ask for the next", i)
 		}
+	}
+}
+
+// A segment a kept version names is looked for once and put off: the look reads every kept version, and is not taken
+// again until TrimRetryInterval passed.
+func TestEvsTrimPutsOffWhatIsReadOffline(t *testing.T) {
+	publisher, _, _ := newEvsTrimTestPublisher(t)
+	device := newEvsTrimTestDevice(t, publisher)
+	device.keep("main", 1)
+	device.keep("main", 2)
+	device.replay("main")
+	if _, err := device.test.client.Repo(device.mount.RepoId).ReadHead(t.Context(), &EvsReadArgs{Path: "b.bin"}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	device.trim()
+	listed := device.listed("main")
+	if len(listed) == 0 {
+		t.Fatal("nothing is kept for offline reads")
+	}
+	putOff := listed[0].AskedMs
+	for _, trim := range listed {
+		if trim.AskedMs == 0 || trim.AskedMs != putOff {
+			t.Fatalf("not put off: %+v", trim)
+		}
+	}
+	device.test.clock.advance(time.Hour)
+	device.trim()
+	if again := device.listed("main"); again[0].AskedMs != putOff {
+		t.Fatalf("looked for again after an hour: %+v", again[0])
+	}
+	device.test.clock.advance(device.test.client.settings.TrimRetryInterval)
+	device.trim()
+	if again := device.listed("main"); len(again) != len(listed) || again[0].AskedMs == putOff {
+		t.Fatalf("not looked for again a day later: %+v", again)
 	}
 }

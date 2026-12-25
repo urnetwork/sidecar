@@ -89,6 +89,53 @@ func TestConnectSaysThatANetworkIsNotInThePreviewYet(t *testing.T) {
 	}
 }
 
+// The first device of a Team that nobody has paid for: both commands name how to buy the plan, nothing is set up, and the
+// next try after the payment works. ur connect says what became of its key.
+func TestLoginAndConnectSayThatATeamIsNotPaidForYet(t *testing.T) {
+	world := newTestCloudBootWorld(t, sidecartest.FakeCloudVmGcp)
+	network := world.start()
+	if err := network.instance.Unlock(nil); err != nil {
+		t.Fatal(err)
+	}
+	networkId := world.net.DefaultNetworkId()
+	enroll := func() error {
+		key := world.api.NewAuthKey(&sidecartest.FakeApiAuthKeyArgs{NetworkId: networkId})
+		_, err := network.enroll(world.ctx, &sidecar.SidecarEnrollCredential{AuthKey: key}, "")
+		return err
+	}
+	world.api.SetTeamUnpaid(networkId, true)
+	if err := enroll(); !errors.Is(err, errUrTeamUnpaid) {
+		t.Fatalf("an unpaid team: %v", err)
+	}
+	if hosted := network.hosted(); len(hosted) != 0 {
+		t.Errorf("the daemon hosts %d networks", len(hosted))
+	}
+	world.api.SetTeamUnpaid(networkId, false)
+	if err := enroll(); err != nil {
+		t.Fatalf("once it's paid: %v", err)
+	}
+
+	left := &sidecar.SidecarEnrollLeftError{NetworkId: networkId, ClientId: sidecar.NewId(), Cause: errUrTeamUnpaid}
+	for _, refusal := range []error{errUrTeamUnpaid, left} {
+		daemon := startTestControlDaemon(t, &testUrRefusingTarget{err: refusal}, nil)
+		for command, saysKey := range map[string]bool{"login": false, "connect --token=ur-authkey-synthetic": true} {
+			cli, _, stderr := newTestUrCli(daemon.socketPath)
+			cli.login = func(ctx context.Context, cli *urCli, invite *urLoginInvite) (string, func(), error) {
+				return "ur-authkey-synthetic", func() {}, nil
+			}
+			if code := cli.main(t.Context(), append([]string{"ur"}, strings.Fields(command)...)); code != urExitFailed {
+				t.Fatalf("ur %s: exit %d", command, code)
+			}
+			said := stderr.String()
+			if !strings.Contains(said, "ur admin team buy") || !strings.Contains(said, urAdminTeamPageUrl) || strings.Contains(said, "rpc") ||
+				strings.Contains(said, "A key for one use is used up now") != saysKey ||
+				strings.Contains(said, "remove "+left.ClientId.String()) != (refusal == error(left)) {
+				t.Errorf("ur %s said %q", command, said)
+			}
+		}
+	}
+}
+
 // The Sidecar of a further network is made as its key arrives, and is Locked until its run loop has passed: the key waits
 // for that, and isn't refused as under a locked keychain. Regression test for ur login on a busy computer.
 func TestDaemonEnrollsIntoASidecarItJustMade(t *testing.T) {

@@ -502,11 +502,9 @@ func (self *testUrMailSends) methods() []*sidecar.DaemonMethod {
 			select {
 			case <-self.approved:
 				return self.reply(), nil
-			case <-time.After(10 * time.Millisecond):
+			default:
 				// the wait is over before the approval came
 				return &sidecar.DaemonMailOnApprovalReply{Action: &sidecar.Id{0x72}, ApprovalId: &sidecar.Id{0x73}}, nil
-			case <-ctx.Done():
-				return nil, ctx.Err()
 			}
 		}},
 		{Name: sidecar.DaemonMethodMailOnApprovalWithdraw, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
