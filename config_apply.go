@@ -461,6 +461,11 @@ func (self *ConfigLog) Pin() *bridge.AuthPin {
 func (self *ConfigLog) Fork() *ConfigForkError {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	return self.forkWithLock()
+}
+
+// The same with the log's lock held.
+func (self *ConfigLog) forkWithLock() *ConfigForkError {
 	if self.fork != nil {
 		return self.fork
 	}

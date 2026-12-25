@@ -168,7 +168,14 @@ func (self *Sidecar) CaptureMemberTeamScope(ctx context.Context, expectedMemberI
 	if held != nil {
 		return nil, memberTeamScopeHeld(held)
 	}
-	if client == nil || client.Fork() != nil {
+	if client == nil {
+		return nil, ErrMemberTeamScopeRefused
+	}
+	forked, held := memberTeamClientForked(client)
+	if held != nil {
+		return nil, memberTeamScopeHeld(held)
+	}
+	if forked {
 		return nil, ErrMemberTeamScopeRefused
 	}
 	log := client.configLog.Load()
@@ -322,6 +329,25 @@ func memberTeamFollowerClientWithLock(follower *SidecarConfigFollower) (*ConfigC
 		return nil, nil, nil
 	}
 	return client, follower.state.notify, nil
+}
+
+// Whether client's log stopped, as ConfigClient.Fork answers it, without waiting for a log's lock, which a follow holds
+// while it applies a page. The last result is that lock where other work held it, and nothing was told.
+func memberTeamClientForked(client *ConfigClient) (bool, *sync.Mutex) {
+	for _, log := range []*ConfigLog{client.configLog.Load(), client.unconfirmed.Load()} {
+		if log == nil {
+			continue
+		}
+		if !log.stateLock.TryLock() {
+			return false, &log.stateLock
+		}
+		fork := log.forkWithLock()
+		log.stateLock.Unlock()
+		if fork != nil {
+			return true, nil
+		}
+	}
+	return client.startFork.Load() != nil || client.keptHold.Load() != nil, nil
 }
 
 // Rechecks the pinned enrollment and config without waiting on a busy owner or opening storage.
