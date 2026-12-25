@@ -1225,5 +1225,9 @@ func checkConfigAnchorRecords(head *ConfigHead, check configHeadVerification) (*
 			return nil, err
 		}
 	}
+	// a start compiles nothing, so it asks alone for what holds a compile
+	if err := aclHeadUnknownWord(head); err != nil {
+		return nil, err
+	}
 	return facts, nil
 }

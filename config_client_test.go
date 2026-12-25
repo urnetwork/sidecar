@@ -286,6 +286,9 @@ type testConfigHeadReader struct {
 	forged *ConfigHead
 	// a bridge/block record every head holds, nil for none
 	blockRecord []byte
+	// the policy of every head folded through policyFrom or later, 0 for none
+	policy     []byte
+	policyFrom uint64
 }
 
 func newTestConfigHeadReader(net *testConfigNet) *testConfigHeadReader {
@@ -357,7 +360,17 @@ func (self *testConfigHeadReader) ReadConfigHead(ctx context.Context, configVers
 		}
 		after = point
 	}
+	if self.policyFrom != 0 && self.policyFrom <= head.FoldedThrough() {
+		return head.WithFile(ConfigHeadPolicyPath, self.policy)
+	}
 	return head, nil
+}
+
+// Has every head folded through from or later hold policy; none for 0.
+func (self *testConfigHeadReader) holdPolicy(policy string, from uint64) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.policy, self.policyFrom = []byte(policy), from
 }
 
 // The record a head holds for the entry at n.
