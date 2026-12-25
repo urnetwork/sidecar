@@ -8734,6 +8734,9 @@
               "stop_reason": {
                 "type": "string"
               },
+              "failure": {
+                "type": "string"
+              },
               "position": {
                 "type": "integer"
               },
