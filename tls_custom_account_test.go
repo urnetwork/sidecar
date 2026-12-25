@@ -32,6 +32,8 @@ type tlsCustomAccountCa struct {
 	keyChanges  int
 	// what a key change alone answers instead, nil for making it
 	keyChangeErr error
+	// runs at each question of an account, before its answer
+	asked func(accountUri string)
 }
 
 func (self *tlsCustomAccountCa) NewAccount(ctx context.Context, key crypto.Signer, onlyReturnExisting bool) (string, error) {
@@ -53,6 +55,9 @@ func (self *tlsCustomAccountCa) NewAccount(ctx context.Context, key crypto.Signe
 }
 
 func (self *tlsCustomAccountCa) Account(ctx context.Context, key crypto.Signer, accountUri string) error {
+	if self.asked != nil {
+		self.asked(accountUri)
+	}
 	if self.outage != nil {
 		return self.outage
 	}
@@ -102,7 +107,9 @@ func (self *tlsCustomAccountApi) Work(ctx context.Context) (*TlsCertsResult, err
 	}
 	result := &TlsCertsResult{}
 	if self.row != nil {
-		result.Accounts = append(result.Accounts, self.row)
+		// the row as it stood when it was read
+		row := *self.row
+		result.Accounts = append(result.Accounts, &row)
 	}
 	return result, nil
 }
@@ -127,9 +134,22 @@ func (self *tlsCustomAccountApi) Account(ctx context.Context, args *TlsCustomAcc
 			return nil, &TlsCustomError{Status: http.StatusConflict, Refusal: TlsCustomRefusal{Reason: TlsCustomRefusalExists}}
 		}
 		self.row = &TlsCustomAccount{Domain: args.Domain, Ca: "letsencrypt", AccountUri: args.AccountUri, KeySeq: 1, KeyThumbprint: args.KeyThumbprint, KeyRepoId: args.KeyRepoId}
+	case TlsCustomAccountRollBegin:
+		if self.row.NextKeyThumbprint != nil {
+			return nil, &TlsCustomError{Status: http.StatusConflict, Refusal: TlsCustomRefusal{Reason: TlsCustomRefusalState}}
+		}
+		self.row.NextKeyThumbprint, self.row.NextKeyRepoId = args.KeyThumbprint, args.KeyRepoId
+	case TlsCustomAccountRollEnd:
+		if self.row.NextKeyThumbprint == nil || !bytes.Equal(self.row.NextKeyThumbprint, args.KeyThumbprint) {
+			return nil, &TlsCustomError{Status: http.StatusConflict, Refusal: TlsCustomRefusal{Reason: TlsCustomRefusalState}}
+		}
+		self.row.KeySeq, self.row.KeyThumbprint, self.row.KeyRepoId = self.row.KeySeq+1, self.row.NextKeyThumbprint, self.row.NextKeyRepoId
+		self.row.NextKeyThumbprint, self.row.NextKeyRepoId = nil, Id{}
+		self.held = false
 	case TlsCustomAccountRollAbort:
 		self.row.NextKeyThumbprint = nil
 		self.row.NextKeyRepoId = Id{}
+		self.held = false
 	}
 	if self.loseAnswer {
 		self.loseAnswer = false
@@ -596,4 +616,90 @@ func TestTlsCustomAccountKeyFileIsPutBackOverALostCreations(t *testing.T) {
 	pass(other, "no answer from the CA")
 	world.ca.outage = nil
 	pass(made, "the other account ended")
+}
+
+// The repo's file gives no key of the account in two more ways: a creation that lost ended before its account was named,
+// and the repo was put back to a day before the key changed. This desktop's own copy goes back over either.
+func TestTlsCustomAccountKeyFileIsPutBackOverAFileOfNoUse(t *testing.T) {
+	ctx := context.Background()
+	unnamed := newTlsCustomAccountWorld(t)
+	if _, err := unnamed.create(); err != nil {
+		t.Fatal(err)
+	}
+	unnamedMade := slices.Clone(unnamed.keys.files[unnamed.repoId])
+	der, _ := tlsCustomAccountTestKey(t)
+	unnamed.put(t, &TlsCustomKeyFile{Format: tlsCustomKeyFileFormat, Domain: tlsCustomAccountTestDomain, Ca: "letsencrypt", KeySeq: 1, Key: der})
+
+	earlier := newTlsCustomAccountWorld(t)
+	if _, err := earlier.create(); err != nil {
+		t.Fatal(err)
+	}
+	first := slices.Clone(earlier.keys.files[earlier.repoId])
+	if err := earlier.orderer.RollAccount(ctx, earlier.api.row, tlsCustomOwnRepos{}); err != nil {
+		t.Fatal(err)
+	}
+	earlierMade := slices.Clone(earlier.keys.files[earlier.repoId])
+	if bytes.Equal(earlierMade, first) || earlier.api.row.KeySeq != 2 {
+		t.Fatalf("the key did not change: the row is at key sequence %d", earlier.api.row.KeySeq)
+	}
+	earlier.keys.files[earlier.repoId] = first
+
+	for _, c := range []struct {
+		name  string
+		world *tlsCustomAccountWorld
+		made  []byte
+	}{
+		{name: "a creation's with no account", world: unnamed, made: unnamedMade},
+		{name: "one from before the key change", world: earlier, made: earlierMade},
+	} {
+		c.world.orderer.deps.Repos = tlsCustomOwnRepos{}
+		held := slices.Clone(c.world.keys.files[c.world.repoId])
+		c.world.ca.outage = context.DeadlineExceeded
+		if _, err := c.world.orderer.RunOnce(ctx); err != nil || !bytes.Equal(c.world.keys.files[c.world.repoId], held) {
+			t.Errorf("%s, no answer from the CA: %v, or the file changed", c.name, err)
+		}
+		c.world.ca.outage = nil
+		if _, err := c.world.orderer.RunOnce(ctx); err != nil || !bytes.Equal(c.world.keys.files[c.world.repoId], c.made) {
+			t.Errorf("%s: %v, or this desktop's copy was not put back", c.name, err)
+		}
+	}
+}
+
+// While the CA answers for the keys, another desktop puts the file back and begins a key change, whose next key stands
+// in that file alone: it is not written over, and neither is a file of a format this build does not read.
+func TestTlsCustomAccountKeyFileIsNotPutBackOverAChange(t *testing.T) {
+	ctx := context.Background()
+	world := newTlsCustomAccountWorld(t)
+	world.orderer.deps.Repos = tlsCustomOwnRepos{}
+	if _, err := world.create(); err != nil {
+		t.Fatal(err)
+	}
+	begun := world.file(t)
+	nextDer, _ := tlsCustomAccountTestKey(t)
+	begun.Next = &TlsCustomKeyFileNext{KeySeq: 2, Key: nextDer}
+	begunData, err := begun.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, _ := tlsCustomAccountTestKey(t)
+	uri := "https://ca.example/acct/other"
+	world.ca.accounts[uri] = nil
+	world.put(t, &TlsCustomKeyFile{Format: tlsCustomKeyFileFormat, Domain: tlsCustomAccountTestDomain, Ca: "letsencrypt", AccountUri: uri, KeySeq: 1, Key: der})
+	world.ca.asked = func(accountUri string) {
+		if accountUri == uri {
+			world.keys.files[world.repoId] = begunData
+		}
+	}
+	if _, _, _, err := world.orderer.accountKey(ctx, world.api.row); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(world.keys.files[world.repoId], begunData) {
+		t.Error("the file of another desktop's key change was written over")
+	}
+	world.ca.asked = nil
+	later := []byte(`{"format":2,"domain":"customer.example"}`)
+	world.keys.files[world.repoId] = later
+	if _, _, _, err := world.orderer.accountKey(ctx, world.api.row); err != nil || !bytes.Equal(world.keys.files[world.repoId], later) {
+		t.Errorf("%v, or a later build's file was written over", err)
+	}
 }
