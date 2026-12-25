@@ -39,8 +39,8 @@
 //
 // While it holds the network store it holds the instance (SidecarInstance.Hold), so a store indexer never auto-locks
 // (§5.9's busy rule); an island takes no hold, its device locking as before, and nor does an app's or a browser's, given
-// away or not. The service's figures (StoreBytes,
-// CapBytes, DiskBytes, FreeBytes, Full, Migrations) reach SidecarStorageState through the source "service".
+// away or not. The service's figures (StoreBytes, CapBytes, DiskBytes, FreeBytes, Full, Migrations) reach
+// SidecarStorageState through the source "service".
 //
 // The island it holds carries the pairing route, POST /evs/v1/store/pair, mounted with StorageRoutePairing and answered
 // by the Sidecar (storage_pair_route.go), and remote mail, /mail/v1/remote/, mounted with StorageRoutePairedMail and
