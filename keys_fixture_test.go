@@ -18,11 +18,18 @@ import (
 // system gives any (daemon_peer_process_test.go), else nil.
 var testSettingsProcesses ProcessTable
 
+// The default settings for a test's Sidecar or daemon: its callers' ancestry is testSettingsProcesses', so that whoever
+// runs the tests, a person or an agent, is no part of what they show.
+func testDefaultSettings() *SidecarSettings {
+	settings := DefaultSidecarSettings()
+	settings.Ingest.Processes = testSettingsProcesses
+	return settings
+}
+
 // The pass at its least cost, so a suite runs Argon2id many times. A test about the default cost says
 // so, and §5.9's numbers are held in settings_test.go.
 func cheapKeychainSettings() *SidecarSettings {
 	settings := validSidecarSettings()
-	settings.Ingest.Processes = testSettingsProcesses
 	settings.Log = NewNoopLogger()
 	settings.KeychainSettings.PassMemoryByteCount = 64 * 1024
 	settings.KeychainSettings.PassIterationCount = 1

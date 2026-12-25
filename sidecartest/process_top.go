@@ -21,6 +21,14 @@ func ProcessesFrom(topPid int) sidecar.ProcessTable {
 	return &topProcessTable{system: sidecar.SystemProcessTable(), topPid: topPid}
 }
 
+// What a test's daemon reads its callers' ancestry by: the defaults, over ProcessesFrom of topPid, so that whoever runs
+// the tests, a person or an agent, is no part of what they show.
+func IngestFrom(topPid int) *sidecar.SidecarIngestSettings {
+	ingest := sidecar.DefaultSidecarSettings().Ingest
+	ingest.Processes = ProcessesFrom(topPid)
+	return ingest
+}
+
 type topProcessTable struct {
 	system sidecar.ProcessTable
 	topPid int

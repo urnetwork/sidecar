@@ -135,7 +135,7 @@ func TestInferModelsTeeRowsFollowTheSignedPolicyAndCatalog(t *testing.T) {
 	remote.fetchOnce(t.Context())
 	routerWorld := newTestInferRouterWorld(t, nil)
 	routerWorld.router.remoteCatalog = remote
-	core := &Sidecar{log: NewNoopLogger(), settings: DefaultSidecarSettings()}
+	core := &Sidecar{log: NewNoopLogger(), settings: testDefaultSettings()}
 	core.compute.Store(newSidecarComputeComponents(core, []*sidecarComputeRegistration{
 		newSidecarComputeRegistration(computeAttestComponentName, func(*Sidecar) (*ComputeAttest, error) {
 			return &ComputeAttest{store: world.policyStore, gate: world.gate}, nil
