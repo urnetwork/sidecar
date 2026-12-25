@@ -3879,7 +3879,8 @@ vouch     a device that starts at a newer base than an EvsMoved's pin takes it o
           role      a change of roles goes the same way, for the repos that the member's devices administer by the old
                     role alone, by the policy or as a Team record's admins, and not by the new one: signed for first,
                     named and held as a removal is. A device that a RepoAdmin row names stays an admin whatever the
-                    role, but in the admin inbox
+                    role, but in the admin inbox, and in the Team record by a row it filed for itself (8.8), as the
+                    device that moved the record in did
           lost      the revocation of a lost or stolen device waits for nothing: its plan names those repos, it is
                     signed at once, and the device that signed it signs for them as soon as it has read it, before the
                     base its bridge block takes, where the log or its last look tells that who signed is gone, and for
@@ -3900,7 +3901,9 @@ vouch     a device that starts at a newer base than an EvsMoved's pin takes it o
                     bound (§5.8), the loop at each look, and what a removal needs saved each 10 s, since no entry says
                     that another device signed. A hold counts from the end
                     it is for: once a base passed that, a later end is held anew. It asks again at each tip it plans at,
-                    so a removal that lands while it plans is seen. For a repo it does not read it holds its loop's
+                    so a removal that lands while it plans is seen. The end of a row that counts only with a role has no
+                    position in the rows, so for such a one it asks the store once a start, and holds the base where the
+                    store is away. For a repo it does not read it holds its loop's
                     alone. Nothing is held where nobody may sign or the store is an older one, or where the store is
                     away and neither the log nor its last look tells that who signed is gone. A base that passed all the
                     same costs nothing while a device with the proof above remains
