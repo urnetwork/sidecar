@@ -117,6 +117,9 @@ type AclPolicy struct {
 	// §13.7's tls block (acl_tls_block.go; owner decision 811), nil without one: each tls/ endpoint's route table and
 	// invite list. It stays on devices and enters no row, since no server reads it.
 	Tls *AclTlsBlock
+	// The network's own roles and the ranges their devices draw addresses from (acl_policy_roles.go), nil without the
+	// block. It compiles under the team_roles feature alone, stays on devices and enters no row.
+	Roles []*AclOwnRole
 }
 
 // The discovery block (§8.5; owner decision 778): {"allow": [...], "deny": [...]}, each a service type, `_<name>._tcp`
@@ -274,6 +277,9 @@ func ParseAclPolicy(source []byte) (*AclPolicy, error) {
 		return nil, err
 	}
 	if err := policy.resolveHosts(); err != nil {
+		return nil, err
+	}
+	if err := policy.checkRoles(); err != nil {
 		return nil, err
 	}
 	if policy.ExpiresDefault == 0 {
@@ -605,6 +611,11 @@ func (self *aclPolicyReader) readPolicy(policy *AclPolicy) error {
 		case "tls":
 			return func() (err error) {
 				policy.Tls, err = self.readTlsBlock()
+				return err
+			}
+		case "roles":
+			return func() (err error) {
+				policy.Roles, err = self.readRoles()
 				return err
 			}
 		}

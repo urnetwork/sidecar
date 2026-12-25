@@ -1397,7 +1397,7 @@ func (self *bridgeRuleEffect) hostAddress(ctx context.Context, view *bridgeFileV
 		if err != nil {
 			return netip.Addr{}, fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, err)
 		}
-		proposed, err := view.policy.claim(plan, view.self, filer.random)
+		proposed, err := view.policy.claim(filer.drawFor(plan, view, view.self), view.self, filer.random)
 		if err != nil {
 			return netip.Addr{}, fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, err)
 		}
@@ -1413,6 +1413,14 @@ func (self *bridgeRuleEffect) hostAddress(ctx context.Context, view *bridgeFileV
 		}
 	}
 	return netip.Addr{}, fmt.Errorf("%w: every address this host proposed was another's first", ErrSidecarEffectNotDone)
+}
+
+// plan with its draws from sidecarId's role's range, by the head's compiled policy (BridgeAddressPlan.drawFor).
+func (self *BridgeFiler) drawFor(plan *BridgeAddressPlan, view *bridgeFileView, sidecarId Id) *BridgeAddressPlan {
+	if self.args.AclLocal == nil {
+		return plan
+	}
+	return plan.drawFor(view.state, self.args.AclLocal(), sidecarId)
 }
 
 // Files sidecarId's BridgeAddress at ipv4 and answers the view once its entry applied. This host's own address, or,
@@ -2141,7 +2149,7 @@ func (self *BridgeFiler) fileAddress(ctx context.Context, origin *BridgeFileOrig
 		if err := view.policy.mayChooseAddress(plan, sidecarId, ipv4); err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrBridgeFileRefused, err)
 		}
-	} else if ipv4, err = view.policy.claim(plan, sidecarId, self.random); err != nil {
+	} else if ipv4, err = view.policy.claim(self.drawFor(plan, view, sidecarId), sidecarId, self.random); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrBridgeFileRefused, err)
 	}
 	next, err := self.claimAddress(ctx, origin, view, sidecarId, ipv4)
