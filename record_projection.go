@@ -995,11 +995,15 @@ func (self *RecordProjection) ledgerApprovalRow(ctx context.Context, approvalId 
 	}
 	state, err := self.inbox.args.Ledger.State(approvalId)
 	if err == nil && state.Request != nil {
-		if request, err := ParseStoredApprovalRequest(state.Request); err == nil && len(request.Request.GetRunId()) != 0 {
-			runId := recordIdOf(request.Request.GetRunId())
-			row.RunId = &runId
-		}
 		approves, _ := approvalKeptDecisions(state)
+		if request, err := ParseStoredApprovalRequest(state.Request); err == nil {
+			if len(request.Request.GetRunId()) != 0 {
+				runId := recordIdOf(request.Request.GetRunId())
+				row.RunId = &runId
+			}
+			// the approvals its status counts, beside whose channels they are shown
+			approves, _ = self.inbox.standingDecisions(state, request)
+		}
 		for _, kept := range approves {
 			row.ApproverMemberIds = append(row.ApproverMemberIds, recordIdOf(kept.decision.Decision.GetApproverMemberId()))
 		}

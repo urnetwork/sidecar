@@ -438,6 +438,11 @@ func (self *ApprovalInbox) standingState(state *ApprovalLedgerState, request *St
 	return &standing
 }
 
+// approvalKeptDecisions of what a use of state would find now, those that its status counts (standingState).
+func (self *ApprovalInbox) standingDecisions(state *ApprovalLedgerState, request *StoredApprovalRequest) ([]*approvalKeptDecision, bool) {
+	return approvalKeptDecisions(self.standingState(state, request, self.args.Clock.Now()))
+}
+
 // Whether an approval that uses were reserved on lapsed since, with none in its place: the spend check refuses the uses
 // it has left, and its approvers read that it was used, so an action that would spend one asks afresh.
 func (self *ApprovalInbox) lapsedInUse(state *ApprovalLedgerState, request *StoredApprovalRequest, now time.Time) bool {
