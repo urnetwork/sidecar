@@ -48,7 +48,7 @@ func storageOwnStoreHandle(sidecar *Sidecar, ref StorageStoreRef) *StorageStoreH
 
 // A handle whose every endpoint is service's, in process as peer: no token, peer-authenticated. The island's own
 // Sidecar's handle, and a test's.
-func NewStorageInProcessStoreHandle(ref StorageStoreRef, service *StorageService, peer *StoragePeer) *StorageStoreHandle {
+func NewStorageInProcessStoreHandle(ref StorageStoreRef, service StorageHeld, peer *StoragePeer) *StorageStoreHandle {
 	transport := &storageOwnTransport{transport: service.Transport(peer), service: service, peer: peer.clone()}
 	endpoint := StorageEndpoint{Url: StorageServiceUrl, Transport: transport, PeerAuthenticated: true}
 	return &StorageStoreHandle{
@@ -63,7 +63,7 @@ func NewStorageInProcessStoreHandle(ref StorageStoreRef, service *StorageService
 // The transport to a service in process as one peer, and that service's hints beside its routes.
 type storageOwnTransport struct {
 	transport http.RoundTripper
-	service   *StorageService
+	service   StorageHeld
 	peer      *StoragePeer
 }
 
@@ -100,8 +100,8 @@ func (self *storageOwnTransport) FeedHints(ctx context.Context, lane *PushHolder
 		},
 		Lane:     lane,
 		Opened:   opened,
-		Settings: self.service.settings,
-		Clock:    self.service.clock,
+		Settings: self.service.StorageSettings(),
+		Clock:    self.service.StorageClock(),
 	})
 	if err != nil {
 		return nil, err

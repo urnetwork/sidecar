@@ -41,12 +41,22 @@ func (self *StorageService) hostedLogAnswer(ask func(ctx context.Context, genesi
 
 func (self *StorageService) noteLogAtHosted() {
 	if !self.logAtHosted.Swap(true) {
-		self.wakeHosted()
+		self.WakeHosted()
 	}
 }
 
-// Has the store ask or read at the hosted store now.
-func (self *StorageService) wakeHosted() {
+// See StorageHeld.
+func (self *StorageService) LogAtHosted() bool {
+	return self.logAtHosted.Load()
+}
+
+// See StorageHeld.
+func (self *StorageService) HostedWoken() <-chan struct{} {
+	return self.hostedWake
+}
+
+// See StorageHeld.
+func (self *StorageService) WakeHosted() {
 	select {
 	case self.hostedWake <- struct{}{}:
 	default:

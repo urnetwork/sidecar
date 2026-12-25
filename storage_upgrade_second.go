@@ -106,11 +106,13 @@ func (self *storageTeamMover) newSecondRun(ctx context.Context, engine *StorageM
 	if identity == nil || api == nil || component == nil {
 		return nil, ErrStorageMoveAway
 	}
-	service, network := component.held()
+	held, network := component.heldNetwork()
+	// a store that ur.io's other program keeps is not brought in from here
+	service, _ := held.(*StorageService)
 	if service == nil {
 		return nil, fmt.Errorf("%w: the store that is brought in is not open", ErrStorageMoveAway)
 	}
-	genesisSha256, _, begun, err := service.ownGenesis(ctx)
+	genesisSha256, _, begun, err := storageOwnGenesis(ctx, service)
 	if err != nil {
 		return nil, err
 	}

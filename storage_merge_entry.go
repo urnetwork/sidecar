@@ -57,7 +57,7 @@ type storageMergeLook struct {
 }
 
 // Reads both logs, and refuses a hosted log that this device did not come to trust.
-func (self *storageComponent) lookAtMerge(ctx context.Context, service *StorageService) (*storageMergeLook, error) {
+func (self *storageComponent) lookAtMerge(ctx context.Context, service StorageHeld) (*storageMergeLook, error) {
 	look, err := self.lookAtBothLogs(ctx, service)
 	if err != nil {
 		return nil, err
@@ -69,8 +69,8 @@ func (self *storageComponent) lookAtMerge(ctx context.Context, service *StorageS
 }
 
 // Reads both logs, and whether the hosted one is trusted.
-func (self *storageComponent) lookAtBothLogs(ctx context.Context, service *StorageService) (*storageMergeLook, error) {
-	genesisSha256, own, begun, err := service.ownGenesis(ctx)
+func (self *storageComponent) lookAtBothLogs(ctx context.Context, service StorageHeld) (*storageMergeLook, error) {
+	genesisSha256, own, begun, err := storageOwnGenesis(ctx, service)
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +103,7 @@ func (self *storageComponent) lookAtBothLogs(ctx context.Context, service *Stora
 
 // Stops the held store's log at its tip for the move migrationId. The mark names the move before that, so a cut in between
 // lets the log go on at the store's next opening. The caller holds the judgement and has closed the store.
-func (self *storageComponent) stopMergedLog(ctx context.Context, service *StorageService, network bool, migrationId Id) error {
+func (self *storageComponent) stopMergedLog(ctx context.Context, service StorageHeld, network bool, migrationId Id) error {
 	if migrationId == (Id{}) {
 		return ErrStorageMigrationIncomplete
 	}
@@ -121,7 +121,8 @@ func (self *storageComponent) stopMergedLog(ctx context.Context, service *Storag
 			Network: network, Trusted: true, MigrationId: migrationId,
 		}
 		mark.see(look.hosted)
-		if err := self.sidecar.updateStorageStateRecordFor(&service.networkId, func(record *StorageStateRecord) { record.StoreMerge = mark }); err != nil {
+		networkId := service.NetworkId()
+		if err := self.sidecar.updateStorageStateRecordFor(&networkId, func(record *StorageStateRecord) { record.StoreMerge = mark }); err != nil {
 			return err
 		}
 	}
@@ -132,7 +133,7 @@ func (self *storageComponent) stopMergedLog(ctx context.Context, service *Storag
 // caller holds the judgement, has closed the store and stopped its log. writers are the sidecars this device vouches
 // for: one that the hosted store's log knows is left out here, since there that log's word counts. An error before
 // "sent" leaves the mark as it was; after it ErrStorageMergeWaits stands until a later judgement.
-func (self *storageComponent) giveStoreOver(ctx context.Context, service *StorageService, poster configDeltaPoster, network bool, migrationId Id, writers []ConfigHostedMergeWriter) error {
+func (self *storageComponent) giveStoreOver(ctx context.Context, service StorageHeld, poster configDeltaPoster, network bool, migrationId Id, writers []ConfigHostedMergeWriter) error {
 	if migrationId == (Id{}) || poster == nil {
 		return ErrStorageMigrationIncomplete
 	}
@@ -156,9 +157,10 @@ func (self *storageComponent) giveStoreOver(ctx context.Context, service *Storag
 		return err
 	}
 	next.Network = network
+	networkId := service.NetworkId()
 	testHookBarrier("storage_merge.sent.before", migrationId.String())
-	service.writes.judge(true, false)
-	if err := self.sidecar.updateStorageStateRecordFor(&service.networkId, func(record *StorageStateRecord) { record.StoreMerge = next }); err != nil {
+	service.JudgeWrites(true, false)
+	if err := self.sidecar.updateStorageStateRecordFor(&networkId, func(record *StorageStateRecord) { record.StoreMerge = next }); err != nil {
 		return err
 	}
 	testHookBarrier("storage_merge.sent.after", migrationId.String())
@@ -184,7 +186,7 @@ func (self *storageComponent) signMergeEntry(body []byte) ([]byte, error) {
 }
 
 // The judgement after the entry was sent, whatever its answer said.
-func (self *storageComponent) awaitGiven(ctx context.Context, service *StorageService, network bool, posted error) error {
+func (self *storageComponent) awaitGiven(ctx context.Context, service StorageHeld, network bool, posted error) error {
 	home, err := self.judgeMergeWithLock(ctx, service, network)
 	if err == nil && home == storageMergeHomeGiven {
 		return nil

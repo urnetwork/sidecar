@@ -153,12 +153,12 @@ func (self *StorageService) CloseToNewRepos(ctx context.Context) error {
 }
 
 // Closes a store that opens to new repos where storage.state says so of it.
-func (self *storageComponent) openNewRepos(ctx context.Context, service *StorageService) error {
+func (self *storageComponent) openNewRepos(ctx context.Context, service StorageHeld) error {
 	record, err := self.sidecar.storageStateRecord()
 	if err != nil || len(record.NewReposAtHosted) == 0 {
 		return err
 	}
-	genesisSha256, _, begun, err := service.ownGenesis(ctx)
+	genesisSha256, _, begun, err := storageOwnGenesis(ctx, service)
 	if err != nil {
 		return err
 	}

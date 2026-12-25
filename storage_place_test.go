@@ -651,7 +651,7 @@ func TestTheRoomOfAnExportIsAskedInTheDevicesOwnPlace(t *testing.T) {
 		t.Fatal(err)
 	}
 	offer := &StorageImportOffer{Reader: &StorageExportReader{byteCount: 1, manifest: &protocol.EvsStoreManifest{ObjectCount: 1}}}
-	if room, err := sidecar.storageRestoreAloneRoom(offer, 0); err != nil || room.NeedByteCount <= 0 {
+	if room, err := sidecar.storageRestoreAloneRoom(t.Context(), offer, 0); err != nil || room.NeedByteCount <= 0 {
 		t.Fatalf("the room: %+v, %v", room, err)
 	}
 	if _, err := os.Stat(first); !os.IsNotExist(err) {

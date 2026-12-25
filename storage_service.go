@@ -368,6 +368,9 @@ type StorageService struct {
 
 	cap *StorageCap
 
+	// what its keeper's Push asks api through (storage_held_local.go), nil for none
+	wake *StorageWake
+
 	routesLock sync.RWMutex
 	routes     []*storageRoute
 
@@ -906,6 +909,8 @@ func (self *StorageService) Close() error {
 		self.closed = true
 		self.stateLock.Unlock()
 		self.closeErr = self.closeParts()
+		// after the parts, whose last pushes may still hint
+		self.wake.Close()
 		testHookBarrier("storage_service.close.after", self.directory)
 	})
 	return self.closeErr

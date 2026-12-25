@@ -715,20 +715,46 @@ func (self *StorageImportOffer) MergeInto(ctx context.Context, destination Stora
 // and offers it as a migration source. Only a person's confirmed act (ErrStorageRefused otherwise). See the file
 // header.
 func (self *Sidecar) StorageImport(ctx context.Context, folder StorageFolder, origin SidecarActOrigin) (*StorageImportOffer, error) {
-	return self.storageImport(ctx, folder, origin, nil)
-}
-
-// StorageImport, which tells progress how far it is; nil for nobody.
-func (self *Sidecar) storageImport(ctx context.Context, folder StorageFolder, origin SidecarActOrigin, progress func(progress StorageImportProgress)) (*StorageImportOffer, error) {
 	if err := storageMigrateConfirmed(origin); err != nil {
 		return nil, err
 	}
+	ctx, release := self.holdOpen(ctx)
+	defer release()
+	check, err := self.storageExportCheck(nil)
+	if err != nil {
+		return nil, err
+	}
+	return ImportStorageCheck(ctx, folder, check, nil)
+}
+
+// StorageImport by what keeps this device's stores, telling progress how far it is; nil for nobody.
+func (self *Sidecar) checkStorageExport(ctx context.Context, folder StorageFolder, origin SidecarActOrigin, progress func(progress StorageImportProgress)) (StorageAloneOffer, error) {
+	if err := storageMigrateConfirmed(origin); err != nil {
+		return nil, err
+	}
+	storage := self.storageComponent()
+	if storage == nil {
+		return nil, ErrStorageStoreUnreachable
+	}
+	keeper := storage.keeper()
+	if keeper == nil {
+		return nil, errStorageNoEngines
+	}
+	ctx, release := self.holdOpen(ctx)
+	defer release()
+	check, err := self.storageExportCheck(progress)
+	if err != nil {
+		return nil, err
+	}
+	return keeper.CheckExport(ctx, folder, check)
+}
+
+// What this device holds an export to.
+func (self *Sidecar) storageExportCheck(progress func(progress StorageImportProgress)) (*StorageExportCheck, error) {
 	networkId := self.enrolledNetworkId()
 	if networkId == nil {
 		return nil, ErrSidecarNoIdentity
 	}
-	ctx, release := self.holdOpen(ctx)
-	defer release()
 	check := &StorageExportCheck{NetworkId: *networkId, Progress: progress}
 	if state, err := self.configState(); err == nil {
 		check.Genesis = state.Genesis()
@@ -740,13 +766,7 @@ func (self *Sidecar) storageImport(ctx context.Context, folder StorageFolder, or
 		// an anchor that cannot be read checks nothing, so nothing is imported under it
 		return nil, err
 	}
-	var settings *StorageExportSettings
-	if storage := self.storageComponent(); storage != nil {
-		if service := storage.Service(); service != nil {
-			settings = service.ExportSettings()
-		}
-	}
-	return ImportStorageCheck(ctx, folder, check, settings)
+	return check, nil
 }
 
 // Finds the export of check's network in what the person picked and checks it whole: the offer, or ErrStorageExportInvalid

@@ -865,7 +865,7 @@ func (self *MailClient) remoteRevision() uint64 {
 
 // Mounts remote mail on service, the island this device holds, answered by this Sidecar's mail client as it stands at
 // each call. A network store mounts none: with a store indexer every device reads the mail itself (§15.4).
-func (self *Sidecar) mountMailRemote(service *StorageService, network bool) error {
+func (self *Sidecar) mountMailRemote(service StorageListenService, network bool) error {
 	if service == nil || network {
 		return nil
 	}

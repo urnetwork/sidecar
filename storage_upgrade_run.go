@@ -232,7 +232,7 @@ func (self *storageUpgradeRun) stepLog(ctx context.Context) (moved bool, err err
 		if !bytes.Equal(hosted.GenesisSha256, self.migration.Source.GenesisSha256) {
 			return false, ErrConfigHostedLog
 		}
-		service.wakeHosted()
+		service.WakeHosted()
 		return true, nil
 	case own && (hosted.State == ConfigLogMoveReserved || hosted.State == ConfigLogMoveWriting):
 		upload, _, err := self.mover.readLog(ctx, self.held)
@@ -610,7 +610,7 @@ func (self *storageUpgradeRun) snapshot(ctx context.Context) (*StorageExportSnap
 			return snapshot, err
 		}
 		// one of the two has read further on in the log than the other
-		self.held.service.wakeHosted()
+		self.held.service.WakeHosted()
 		if err := self.wait(ctx); err != nil {
 			return nil, err
 		}

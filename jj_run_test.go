@@ -1,3 +1,5 @@
+//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind && !windows
+
 package sidecar
 
 // ur jj against its own rules, and against the pinned stock jj on one repository (DESIGN-THIRD-PASS.md 52.4, JJ-14).
