@@ -1,7 +1,8 @@
 //go:build !sidecar_http && !sidecar_page && !js && !ios_extension
 
 // An attachment over a slow line from the paired receiver (mail_attachment.go, mail_remote_client.go's sendLong): it may take
-// longer than a call, and a receiver that falls silent, before its answer or within it, ends the save at a call's bound.
+// longer than a call, and a receiver that falls silent, before its answer or within it, ends the save at a call's bound and
+// is offline.
 
 package sidecar
 
@@ -117,8 +118,9 @@ func TestMailAttachmentOutlastsACallAndNotASilence(t *testing.T) {
 				}
 				return
 			}
-			if err == nil {
-				t.Errorf("%s: saved %+v", c.name, part)
+			offline, ok := EvsHolderOfflineOf(err)
+			if !ok || offline.Holder != "desk" || offline.Since.IsZero() {
+				t.Errorf("%s: %v, want the receiver offline", c.name, err)
 			}
 		})
 	}
