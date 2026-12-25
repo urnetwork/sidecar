@@ -773,6 +773,34 @@ func TestTlsCustomKeyChangeIsNotLostOverALaterBuildsKeyFile(t *testing.T) {
 	}
 }
 
+// A secret repo put back from a backup holds the key file from before a change that was made at the CA, and this desktop's
+// copy alone holds the key the CA takes. A pass leaves that copy, and one that a later build wrote, and calls no account
+// lost over either.
+func TestTlsCustomPassLeavesTheLocalCopyThatHoldsTheNextKey(t *testing.T) {
+	ctx := context.Background()
+	world := newTlsCustomKeyChangeWorld(t)
+	whole := world.keys.files[world.repoId]
+	older := world.file(t)
+	older.Next = nil
+	world.put(t, older)
+	world.ca.accounts[world.api.row.AccountUri] = world.api.row.NextKeyThumbprint
+	later := []byte(`{"format":2,"domain":"customer.example"}`)
+	world.keys.locals[tlsCustomAccountTestDomain] = later
+	if err := world.orderer.RollAccount(ctx, world.api.row, &tlsCustomTestRepos{}); err == nil || 0 < len(world.alarms) || 0 < len(world.api.ops) {
+		t.Fatalf("with a later build's copy: %v, alarms %q, account operations %q", err, world.alarms, world.api.ops)
+	}
+	if !bytes.Equal(world.keys.locals[tlsCustomAccountTestDomain], later) {
+		t.Fatal("a later build's copy was written over")
+	}
+	world.keys.locals[tlsCustomAccountTestDomain] = whole
+	if err := world.orderer.RollAccount(ctx, world.api.row, &tlsCustomTestRepos{}); err != nil || 0 < len(world.alarms) || !slices.Equal(world.api.ops, []string{TlsCustomAccountRollEnd}) {
+		t.Fatalf("with the copy that holds the next key: %v, alarms %q, account operations %q", err, world.alarms, world.api.ops)
+	}
+	if held := world.file(t); held.KeySeq != 2 || held.Next != nil {
+		t.Errorf("the repo's file ended at key sequence %d", held.KeySeq)
+	}
+}
+
 // Key repos of this user's own, with no change due.
 type tlsCustomOwnRepos struct{}
 

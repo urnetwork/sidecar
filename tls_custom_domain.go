@@ -585,7 +585,7 @@ func (self *TlsCustomDomainOrderer) accountKey(ctx context.Context, account *Tls
 				if nextKey, err := tlsCustomParseKey(file.Next.Key); err == nil && bytes.Equal(TlsCustomKeyThumbprint(&nextKey.PublicKey), account.NextKeyThumbprint) {
 					currentKey, err := tlsCustomParseKey(file.Key)
 					if err == nil && bytes.Equal(TlsCustomKeyThumbprint(&currentKey.PublicKey), account.KeyThumbprint) {
-						self.deps.Keys.SetLocalKeyFile(account.Domain, data)
+						self.storeLocalKeyFile(account, data)
 						return file, currentKey, file.KeySeq, nil
 					}
 				}
@@ -599,13 +599,43 @@ func (self *TlsCustomDomainOrderer) accountKey(ctx context.Context, account *Tls
 			}
 			file, keySeq, data = numbered, numbered.KeySeq, mustMarshalTlsCustomKeyFile(numbered)
 		}
-		self.deps.Keys.SetLocalKeyFile(account.Domain, read)
+		self.storeLocalKeyFile(account, read)
 		if other != nil && repoCount <= index {
 			self.restoreKeyFile(ctx, account, other, key, data)
 		}
 		return file, key, keySeq, nil
 	}
 	return nil, nil, 0, ErrTlsCustomKeyUnavailable
+}
+
+// Makes read, the file account's key was just read from, this desktop's local copy, unless the copy there may hold a next
+// key of the account that read lacks: one a later build wrote, and one with the key the row records, over a repo put back
+// from a backup that holds the file from before it. That key may be the only one the CA takes (rollState).
+func (self *TlsCustomDomainOrderer) storeLocalKeyFile(account *TlsCustomAccount, read []byte) {
+	local, err := self.localKeyFile(account.Domain)
+	if err != nil || tlsCustomKeyFileOfLaterBuild(local) {
+		return
+	}
+	if next := account.NextKeyThumbprint; 0 < len(next) && tlsCustomKeyFileHolds(local, account, next) && !tlsCustomKeyFileHolds(read, account, next) {
+		return
+	}
+	self.deps.Keys.SetLocalKeyFile(account.Domain, read)
+}
+
+// Whether data is a key file of account's that holds the key thumbprint names.
+func tlsCustomKeyFileHolds(data []byte, account *TlsCustomAccount, thumbprint []byte) bool {
+	file, err := ParseTlsCustomKeyFile(data, account.Domain)
+	if err != nil || file.AccountUri != account.AccountUri {
+		return false
+	}
+	ders := [][]byte{file.Key}
+	if file.Next != nil {
+		ders = append(ders, file.Next.Key)
+	}
+	return slices.ContainsFunc(ders, func(der []byte) bool {
+		key, err := tlsCustomParseKey(der)
+		return err == nil && bytes.Equal(TlsCustomKeyThumbprint(&key.PublicKey), thumbprint)
+	})
 }
 
 // Puts data, this desktop's copy of account's key file whose key is key, back in the repo the row names, where other
@@ -2100,6 +2130,8 @@ func (self *TlsCustomDomainOrderer) recordedNextKey(ctx context.Context, account
 		if err != nil {
 			if index < repoCount {
 				unread = fmt.Errorf("the secret repo's key file for the domain may hold the account's next key: %w", err)
+			} else if tlsCustomKeyFileOfLaterBuild(data) {
+				unread = fmt.Errorf("this computer's key file for the domain may hold the account's next key: %w", err)
 			}
 			continue
 		}
