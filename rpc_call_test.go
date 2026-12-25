@@ -462,6 +462,37 @@ func TestCallTooLargeForThePeer(t *testing.T) {
 	}
 }
 
+// An answer past what the caller's Hello says it takes is TOO_LARGE at once, and one at that bound arrives whole. The
+// caller would drop a larger body unread and wait out its deadline, again at each retry.
+func TestAnswerTooLargeForTheCaller(t *testing.T) {
+	const bound = 8 * 1024
+	pair := newTestRpcPair(t)
+	a := pair.add(nil, func(settings *SidecarProtocolSettings) {
+		settings.ReassemblyMaxBodyByteCount = bound
+		settings.HelloMaxBodyByteCount = bound
+	})
+	b := pair.add(nil, nil)
+	remove, err := b.subprotocol.Handle(testCallType, func(ctx context.Context, request *SubprotocolRequest) ([]byte, error) {
+		return make([]byte, bound+int(request.Body[0])), nil
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remove()
+	whole := testAwait(t, testStartCall(a, t.Context(), b, testCallType, []byte{0}, nil), "answer at the caller's bound")
+	if whole.err != nil || len(whole.body) != bound {
+		t.Fatalf("%d B, %v", len(whole.body), whole.err)
+	}
+	sentCount := len(testSentOfType(b, testCallType+1))
+	past := testAwait(t, testStartCall(a, t.Context(), b, testCallType, []byte{1}, nil), "answer to a call whose response its caller cannot take")
+	if code, _ := SubprotocolErrorCode(past.err); code != protocol.ErrorCode_ERR_TOO_LARGE {
+		t.Errorf("err %v", past.err)
+	}
+	if count := len(testSentOfType(b, testCallType+1)); count != sentCount {
+		t.Errorf("%d envelopes of a body its caller drops were sent", count-sentCount)
+	}
+}
+
 // A peer that no longer holds this side's Hello refuses the call at its gate; the caller runs one fresh
 // Hello and sends the same request again, which no handler had run.
 func TestCallRunsHelloAgainWhenThePeerForgot(t *testing.T) {

@@ -16,6 +16,8 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
+// A device's part of a network's re-seed, in order: nothing starts from a hook, and no later step goes before the log
+// is back and evs has the config repo in its place.
 func TestReseedNetworkSendsADevicesPart(t *testing.T) {
 	world := newTestWriterWorld(t)
 	world.started()

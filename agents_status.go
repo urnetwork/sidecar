@@ -4,7 +4,10 @@
 // member's agents repo, versionless (DESIGN §11.7), so only the newest stands, written mechanically with no model call:
 //
 //	{"state": "working|waiting|idle|blocked|offline", "activity": "<= 200 chars", "task": "<= 120 chars",
-//	 "updated": "<RFC 3339, UTC>", "run_id": "<32 hex>" | "", "work": <optional bounded plan>}
+//	 "updated": "<RFC 3339, UTC>", "run_id": "<32 hex>" | "", "deadline": "<RFC 3339, UTC>",
+//	 "first_pass": "3/5|ready|overdue", "work": <optional bounded plan>}
+//
+// The clock stands only while the run has a deadline (§35.5; agents_status_deadline.go).
 //
 // A plan can include needs_you and oldest. Without a plan, a positive count and its oldest wait can
 // appear in work_waits. Both use the same sealed file, writer and minute gate (QD-1862, QD-2082).
@@ -99,6 +102,11 @@ type AgentStatus struct {
 	Updated time.Time
 	// The run the status is of, zero for none.
 	RunId Id
+	// When the run is due, zero for a run with no deadline.
+	Deadline time.Time
+	// How far the run's first pass is: ready, overdue or its checked items of its items ("3/5"), "" for none yet and
+	// for a run with no deadline.
+	FirstPass string
 	// The current reported plan for the person's views, when present.
 	Work *AgentWorkSnapshot `json:"work,omitempty"`
 	// Only in the absence of a status plan, including before the first reported goal.
@@ -114,6 +122,8 @@ type agentStatusWire struct {
 	Task      string            `json:"task"`
 	Updated   string            `json:"updated"`
 	RunId     string            `json:"run_id"`
+	Deadline  string            `json:"deadline,omitempty"`
+	FirstPass string            `json:"first_pass,omitempty"`
 	Work      json.RawMessage   `json:"work,omitempty"`
 	WorkWaits *AgentStatusWaits `json:"work_waits,omitempty"`
 	Check     *AgentStatusCheck `json:"check,omitempty"`
@@ -175,7 +185,11 @@ func EncodeAgentStatus(status *AgentStatus, settings *SkillSettings) ([]byte, er
 		Task:      status.Task,
 		Updated:   agentCardTimeText(status.Updated),
 		RunId:     agentCardIdText(status.RunId),
+		FirstPass: status.FirstPass,
 		WorkWaits: status.WorkWaits,
+	}
+	if !status.Deadline.IsZero() {
+		wire.Deadline = agentCardTimeText(status.Deadline)
 	}
 	if status.Work != nil {
 		work, err := json.Marshal(status.Work)
@@ -245,6 +259,16 @@ func ParseAgentStatus(data []byte, settings *SkillSettings) (*AgentStatus, error
 	}
 	if status.RunId, err = parseAgentCardId(wire.RunId, "run_id", true); err != nil {
 		return nil, fmt.Errorf("%w: run_id", ErrAgentStatusInvalid)
+	}
+	if status.Deadline, err = parseAgentCardTime(wire.Deadline, "deadline", true); err != nil ||
+		!status.Deadline.IsZero() && status.RunId == (Id{}) {
+		return nil, fmt.Errorf("%w: deadline", ErrAgentStatusInvalid)
+	}
+	if wire.FirstPass != "" {
+		if status.Deadline.IsZero() || !agentFirstPassValid(wire.FirstPass) {
+			return nil, fmt.Errorf("%w: first_pass", ErrAgentStatusInvalid)
+		}
+		status.FirstPass = wire.FirstPass
 	}
 	if wire.WorkWaits != nil {
 		if workByteCount != 0 || status.RunId == (Id{}) || !wire.WorkWaits.valid() {
@@ -347,9 +371,17 @@ func agentStatusWorkItemsValid(items *agentWorkItemSummary, settings *AgentWorkS
 func encodeCompatibleAgentStatus(status *AgentStatus, settings *SkillSettings) ([]byte, error) {
 	base := *status
 	base.Work, base.WorkWaits, base.Check = nil, nil, nil
+	base.Deadline, base.FirstPass = time.Time{}, ""
 	data, err := EncodeAgentStatus(&base, settings)
 	if err != nil {
 		return nil, err
+	}
+	if !status.Deadline.IsZero() {
+		clocked := base
+		clocked.Deadline, clocked.FirstPass = status.Deadline, status.FirstPass
+		if encoded, err := EncodeAgentStatus(&clocked, settings); err == nil {
+			base, data = clocked, encoded
+		}
 	}
 	if status.Check != nil {
 		// how the run ended comes before its plan, and the older fields before both
@@ -1111,6 +1143,7 @@ func (self *AgentStatusWriter) write(job *agentStatusJob) error {
 			}
 			// a run that ended since the note says so in this write
 			status.Check = native.statusCheck(status.RunId, self.settings)
+			native.noteStatusClock(&status)
 			native.projectWorkSnapshot(snapshot, now)
 			if member.RunId == status.RunId && status.RunId != (Id{}) {
 				waits = agentStatusObservedWaits(&member)
@@ -1284,17 +1317,21 @@ func agentsTurnStatusNote(agent HarnessAgent, writer *AgentStatusWriter, run *Ha
 			work = &agentStatusWork{agentId: native.statusCardId, run: run, settings: native.harness.workSettings(), agent: native}
 		}
 	}
+	status := &AgentStatus{
+		State:    state,
+		Activity: AgentStatusText(activity, writer.settings.StatusActivityCharCount),
+		Updated:  writer.clock.Now(),
+		RunId:    runId,
+		Check:    check,
+	}
+	if native, ok := agent.(*harnessAgent); ok {
+		native.noteStatusClock(status)
+	}
 	return &AgentStatusNote{
-		Name: name,
-		Status: &AgentStatus{
-			State:    state,
-			Activity: AgentStatusText(activity, writer.settings.StatusActivityCharCount),
-			Updated:  writer.clock.Now(),
-			RunId:    runId,
-			Check:    check,
-		},
-		Done: harnessAgentDone(agent),
-		work: work,
+		Name:   name,
+		Status: status,
+		Done:   harnessAgentDone(agent),
+		work:   work,
 	}
 }
 
@@ -1358,19 +1395,19 @@ func (self *agentsTurnHook) noteStatus(agent HarnessAgent, state AgentState, act
 		if err != nil {
 			continue
 		}
-		var check *AgentStatusCheck
+		status := &AgentStatus{
+			State:    state,
+			Activity: AgentStatusText(activity, writer.settings.StatusActivityCharCount),
+			Updated:  writer.clock.Now(),
+			RunId:    runId,
+		}
 		if native, ok := agent.(*harnessAgent); ok {
-			check = native.statusCheck(runId, writer.settings)
+			status.Check = native.statusCheck(runId, writer.settings)
+			native.noteStatusClock(status)
 		}
 		writer.note(&AgentStatusNote{
-			Name: name,
-			Status: &AgentStatus{
-				State:    state,
-				Activity: AgentStatusText(activity, writer.settings.StatusActivityCharCount),
-				Updated:  writer.clock.Now(),
-				RunId:    runId,
-				Check:    check,
-			},
+			Name:    name,
+			Status:  status,
 			Tainted: tainted,
 			Done:    harnessAgentDone(agent),
 			Summary: summary,

@@ -121,6 +121,10 @@ type BridgeLedgerSettings struct {
 	// 12.2.2): 300 s. Every reader of a network reads the default, since when a block is free again rides on it.
 	// Non-positive is the default.
 	AliasDrainTimeout time.Duration
+	// The least time a withdrawn route's exposed prefix is given to no new alias or exposed prefix, where its
+	// drain_seconds are fewer: 600 s, for which its host's hook still takes flows to it (§17.5's removed row). What a
+	// filer proposes alone: the log gives the prefix up at once, and no verdict rides on it. Non-positive is the default.
+	ExposedDrainMinimum time.Duration
 }
 
 // DESIGN-DETAILS 12.2.2's values, with §17.4's and §17.8's limits and QD-761's and QD-773's times.
@@ -138,6 +142,7 @@ func DefaultBridgeLedgerSettings() *BridgeLedgerSettings {
 		BodyListMaxCount:         64,
 		SiteIdMaxByteCount:       32,
 		AliasDrainTimeout:        300 * time.Second,
+		ExposedDrainMinimum:      600 * time.Second,
 	}
 }
 
@@ -173,6 +178,9 @@ func bridgeLedgerSettingsOrDefault(settings *BridgeLedgerSettings) *BridgeLedger
 	}
 	if read.AliasDrainTimeout <= 0 {
 		read.AliasDrainTimeout = defaults.AliasDrainTimeout
+	}
+	if read.ExposedDrainMinimum <= 0 {
+		read.ExposedDrainMinimum = defaults.ExposedDrainMinimum
 	}
 	if read.SiteIdMaxByteCount <= 0 {
 		read.SiteIdMaxByteCount = defaults.SiteIdMaxByteCount

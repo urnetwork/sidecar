@@ -24,6 +24,7 @@ func programOutcomes(entries []*protocol.ProgramScheduleBody) string {
 	return strings.Join(outcomes, " ")
 }
 
+// A run that a daemon's stop cut off is ended by the next start, its occurrence is used up, and the one after it runs.
 func TestSchedulerEndsWhatARestartCutOff(t *testing.T) {
 	r := newTestProgramRunner(t, 30*time.Minute)
 	run := r.scheduler.Run

@@ -19,6 +19,8 @@ import (
 	"testing"
 )
 
+// Each run of an evaluation has a room of its own with what the suites fetched and nothing they built of the merged
+// commits, and no run reaches another's.
 func TestProgramTemplateEvalRoom(t *testing.T) {
 	if runtime.GOOS != "darwin" && os.Getuid() != 0 {
 		t.Skip("only a container's root makes a room")

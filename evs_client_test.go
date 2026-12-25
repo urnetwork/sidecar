@@ -994,6 +994,59 @@ func TestEvsDeleteAndShredStayThin(t *testing.T) {
 	}
 }
 
+// A delete or a restore whose statement was filed and whose call never reached evs is finished by asking again: the log
+// refuses the statement a second time, so the route alone goes. A shred over a plain delete is a statement of its own,
+// and so is a delete after a restore.
+func TestEvsDeleteAndRestoreAskedAgainFileNothingTwice(t *testing.T) {
+	restored := &protocol.AclRepoDeletionRow{DeletionId: evsTestId("deletion").Bytes(), DeletedAt: 3, RestoredAt: 4}
+	deleted := &protocol.AclRepoDeletionRow{DeletionId: evsTestId("deletion").Bytes(), DeletedAt: 3}
+	shred := &protocol.AclRepoDeletionRow{DeletionId: evsTestId("deletion").Bytes(), DeletedAt: 3, Now: true}
+	remove := func(now bool) func(ctx context.Context, repo *EvsRepo) error {
+		return func(ctx context.Context, repo *EvsRepo) error { return repo.Delete(ctx, now) }
+	}
+	restore := func(ctx context.Context, repo *EvsRepo) error { return repo.Restore(ctx) }
+	path := "/evs/v1/repos/" + evsUrlId(evsTestId("repo"))
+	for _, one := range []struct {
+		name  string
+		row   *protocol.AclRepoDeletionRow
+		ask   func(ctx context.Context, repo *EvsRepo) error
+		filed []bridge.SignedType
+		route string
+	}{
+		{name: "a delete", ask: remove(false), filed: []bridge.SignedType{bridge.SignedType_SIGNED_REPO_DELETE}, route: "DELETE " + path},
+		{name: "a delete again", row: deleted, ask: remove(false), route: "DELETE " + path},
+		{name: "a delete after a restore", row: restored, ask: remove(false), filed: []bridge.SignedType{bridge.SignedType_SIGNED_REPO_DELETE}, route: "DELETE " + path},
+		{name: "a shred of a deleted repo", row: deleted, ask: remove(true), filed: []bridge.SignedType{bridge.SignedType_SIGNED_REPO_DELETE}, route: "DELETE " + path + "?now=1"},
+		{name: "a shred again", row: shred, ask: remove(true), route: "DELETE " + path + "?now=1"},
+		{name: "a restore", row: deleted, ask: restore, filed: []bridge.SignedType{bridge.SignedType_SIGNED_REPO_RESTORE}, route: "POST " + path + "/restore"},
+		{name: "a restore again", row: restored, ask: restore, route: "POST " + path + "/restore"},
+	} {
+		routes := []string{}
+		test := newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			routes = append(routes, request.Method+" "+request.URL.RequestURI())
+			writer.WriteHeader(http.StatusOK)
+		}), newEvsTestStore(t))
+		view := &evsTestRepoView{row: &protocol.AclRepo{Deletion: one.row}}
+		test.client.args.Config = func() GkmAuthView { return view }
+		if err := one.ask(t.Context(), test.client.Repo(evsTestId("repo"))); err != nil {
+			t.Errorf("%s: %v", one.name, err)
+		}
+		if !slices.Equal(test.poster.filed, one.filed) || !slices.Equal(routes, []string{one.route}) {
+			t.Errorf("%s: filed %v, sent %v", one.name, test.poster.filed, routes)
+		}
+	}
+	for name, row := range map[string]*protocol.AclRepoDeletionRow{"never deleted": nil, "shredded": shred} {
+		test := newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			t.Errorf("%s: sent %s", name, request.URL)
+		}), newEvsTestStore(t))
+		view := &evsTestRepoView{row: &protocol.AclRepo{Deletion: row}}
+		test.client.args.Config = func() GkmAuthView { return view }
+		if err := test.client.Repo(evsTestId("repo")).Restore(t.Context()); err == nil || len(test.poster.filed) != 0 {
+			t.Errorf("a restore of a repo %s: %v, filed %v", name, err, test.poster.filed)
+		}
+	}
+}
+
 // The verified state's one repo row, for a client that reads who administers it.
 type evsTestRepoView struct {
 	GkmAuthView
