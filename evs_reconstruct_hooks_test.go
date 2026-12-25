@@ -2,6 +2,8 @@
 
 package sidecar
 
+// How often a device opens a file's content for one read.
+
 import (
 	"slices"
 	"strings"

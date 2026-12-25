@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A new device's admission by a person who compared its number (identity_approve_device.go).
+
 import (
 	"bytes"
 	"context"

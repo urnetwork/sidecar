@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The clock that ends a template's wait for its person.
+
 import (
 	"errors"
 	"testing"

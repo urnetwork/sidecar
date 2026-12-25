@@ -2,6 +2,8 @@
 
 package sidecar
 
+// Reads and searches that share what another has under way (evs_shared_read.go).
+
 import (
 	"net/http"
 	"slices"
@@ -11,6 +13,8 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// Of several callers each read is begun by the first that wants it. A caller whose first read is under way waits for
+// it, and one whose first is free begins only what nobody reads.
 func TestEvsSharedReadsBeginEachReadOnce(t *testing.T) {
 	reads := newEvsSharedReads()
 	mine, end, other := reads.begin([]any{"a", "b"})

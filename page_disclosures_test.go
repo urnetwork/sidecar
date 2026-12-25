@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A disclosure read and acknowledged on ur.io's page (page_disclosures.go).
+
 import (
 	"context"
 	"encoding/json"

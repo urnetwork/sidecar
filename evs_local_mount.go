@@ -23,6 +23,11 @@
 // committer.email to <client_id>@ur.invalid (owner decision 81). A mount serves git-mode refs; evs refuses a push to a
 // file-mode ref with REF_MODE, which the receive path reports as ng.
 //
+// core.fsync has git sync the objects and refs it writes there before it answers, as the journal and the queue sync what
+// they say of a push. Left to itself git syncs neither a small push's objects nor any ref, so a power failure left a push
+// that was accepted offline waiting for the holder with its commits nowhere on this device. A git below 2.36 leaves both
+// to the system still. A start sets it in a mount an older build made.
+//
 // Desktop legs only: mobile, wasm and the sdk run head mode, whose Mount refuses (evs_local_none.go). Safe for
 // concurrent use.
 
@@ -38,6 +43,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -263,6 +269,29 @@ func (self *EvsMounts) GitTree() string {
 	return self.gitTree
 }
 
+// Has git sync what it writes into the mount (the file header's core.fsync).
+func (self *EvsLocalRepo) hardenGit(ctx context.Context) error {
+	method := "fsync"
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		// one flush for all of a push's objects, which git holds to be as safe on the filesystems of these two alone
+		method = "batch"
+	}
+	for _, setting := range [][]string{{"core.fsync", "objects,reference"}, {"core.fsyncMethod", method}} {
+		// a write takes git's lock of the settings, which another call for the same mount may hold
+		held, err := self.git.Run(ctx, self.BareDir, "config", "--get", setting[0])
+		if err != nil && !evsGitRefused(err) {
+			return err
+		}
+		if strings.TrimSpace(string(held)) == setting[1] {
+			continue
+		}
+		if _, err := self.git.Run(ctx, self.BareDir, "config", setting[0], setting[1]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Reopens every mount the store records.
 func (self *EvsMounts) Load(ctx context.Context) error {
 	self.mountLock.Lock()
@@ -428,6 +457,9 @@ func (self *EvsMounts) Add(ctx context.Context, repoId Id, args *EvsMountArgs) (
 		if err != nil {
 			return nil, err
 		}
+	}
+	if err := mount.hardenGit(ctx); err != nil {
+		return nil, err
 	}
 	procReceiveRefs := [][]string{
 		{"config", "--replace-all", "receive.procReceiveRefs", "refs/heads"},

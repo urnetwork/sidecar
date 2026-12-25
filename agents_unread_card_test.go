@@ -136,3 +136,44 @@ func TestThreadRepoBesideACardNotRead(t *testing.T) {
 		t.Errorf("the thread once the card is given: %s, %v", repoId, err)
 	}
 }
+
+// One agent's card that the store fails holds up the deposits to that agent alone. The pass still ends in the failure, which
+// has the watch try again, and so does one whose list of the cards went on without what may be the person's.
+func TestDepositsPastAnUnreadCard(t *testing.T) {
+	env := newTestAgentsCrossEnv(t)
+	world := env.world
+	if _, err := env.b.Register(world.ctx, &AgentRegisterArgs{Name: "away", Harness: "ur 1.0"}); err != nil {
+		t.Fatal(err)
+	}
+	access := env.b.args.Repo
+	refuseTestAgentCard(env.b, "away")
+	refused := env.b.args.Repo
+	env.b.args.Repo = func(repoId Id) AgentsRepoAccess {
+		if repoId == env.bob.InboxRepoId {
+			// the test's refusal of a path takes no deposits
+			return access(repoId)
+		}
+		return refused(repoId)
+	}
+	watch := &AgentDepositWatch{client: env.b, args: &AgentDepositWatchArgs{Ingest: &AgentIngestArgs{Agents: []AgentName{"away", "bob"}}},
+		ctx: world.ctx, wake: make(chan struct{}, 1), subscriptions: map[Id]*EvsSubscription{}, cards: newAgentCardsKept(env.b)}
+	for name, ingest := range map[string]func() (*AgentIngestResult, error){
+		"a watch":  watch.pass,
+		"a caller": func() (*AgentIngestResult, error) { return env.b.IngestDeposits(world.ctx, watch.args.Ingest) },
+	} {
+		if _, err := env.a.Send(world.ctx, &AgentSendArgs{From: "alice", ToAddress: env.bobAddress(), Body: "for " + name}); err != nil {
+			t.Fatal(err)
+		}
+		if result, err := ingest(); err == nil || result == nil || result.Ingested != 1 || world.standingDeposits(env.bob.InboxRepoId) != 0 {
+			t.Fatalf("%s beside the unread card: %+v, %v, %d standing", name, result, err, world.standingDeposits(env.bob.InboxRepoId))
+		}
+	}
+	// no card of the list is the person's, and the one it goes on without after a while may be
+	me := &AgentIngestArgs{Me: true}
+	for elapsed := time.Duration(0); elapsed <= world.settings.CardUnreadTimeout; elapsed += world.settings.WatchRetryWait {
+		if _, err := env.b.IngestDeposits(world.ctx, me); err == nil {
+			t.Fatalf("after %s the person's deposits were passed over beside the unread card", elapsed)
+		}
+		world.clock.Set(world.now().Add(world.settings.WatchRetryWait))
+	}
+}

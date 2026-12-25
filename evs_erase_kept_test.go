@@ -2,8 +2,11 @@
 
 package sidecar
 
+// The erasures a device keeps past an export, and sends again after its import (evs_erase_kept.go).
+
 import (
 	"crypto/sha256"
+	"sync"
 	"testing"
 )
 
@@ -138,4 +141,108 @@ func TestEvsASecondImportKeepsTheErasuresThatStillWait(t *testing.T) {
 	if left, err := pins.erasures(evsDueErasureDirectory, world.repoId); err != nil || len(left) != 0 {
 		t.Errorf("%d erasures of a repo that is gone wait: %v", len(left), err)
 	}
+}
+
+// An ERASE this device committed raises no pin before a read of its ref, so an export taken just before it leaves every
+// pin where it stood: the ERASE goes to the store in use again all the same, once, and nothing reads as lost.
+func TestEvsImportSendsAnErasureNoPinTellsOf(t *testing.T) {
+	check := newEvsImportedTestCase(t)
+	world := check.world
+	check.export = world.snapshot()
+	check.version, check.chain = world.head()
+	device := evsTestReaderThrough(t, world, check.site, newEvsTestStore(t), newEvsTestWriteGkm(), check.admin.sidecarId)
+	device.client.args.Sign = check.admin.sign
+	if _, _, err := evsTestRead(t, device, world, "a.txt"); err != nil {
+		t.Fatal(err)
+	}
+	erased := &EvsErasedKey{SlotId: evsTestId("slot"), KeyIndex: 1}
+	device.client.Repo(world.repoId).holdErasures(&EvsErasure{
+		Version: 1, ErasureId: evsTestId("erasure"), Keys: []*EvsErasedKey{erased}, Complete: true,
+	})
+	check.bringBack(t, check.admin)
+	for range 2 {
+		if _, _, err := evsTestRead(t, device, world, "a.txt"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if erases := check.site.erases(); len(erases) != 1 || len(erases[0]) != 1 || *erases[0][0] != *erased {
+		t.Errorf("the erasures sent again: %+v", erases)
+	}
+	imports, err := device.client.pins.Imports(world.repoId)
+	if err != nil || len(imports) != 1 || !imports[0].Settled || len(imports[0].Losses) != 0 {
+		t.Errorf("what is held of the import: %+v %v", imports, err)
+	}
+}
+
+// A store brought back takes the versions past its export anew. The ERASE it takes at a version is held beside the one
+// the store before took there, and what waits of one import stays beside what the next makes due; the ERASE a device
+// sent and then read is one.
+func TestEvsErasuresOfOneVersionAreEachKept(t *testing.T) {
+	check := newEvsImportedTestCase(t)
+	repoId := check.world.repoId
+	client := check.device(t, newEvsTestStore(t)).client
+	pins := client.pins
+	keys := []*EvsErasedKey{{SlotId: evsTestId("slot"), KeyIndex: 1}, {SlotId: evsTestId("slot"), KeyIndex: 2}}
+	before := &EvsErasure{Version: 2, ErasureId: evsTestId("before"), Keys: keys, Complete: true}
+	read := &EvsErasure{Version: 2, ErasureId: evsTestId("before"), Keys: []*EvsErasedKey{keys[1], keys[0]}, Complete: true, Note: []byte{}}
+	since := &EvsErasure{Version: 2, ErasureId: evsTestId("since"), Keys: keys, Complete: true}
+	hold := func(erasure *EvsErasure) {
+		t.Helper()
+		if err := pins.holdErasures(repoId, []*EvsErasure{erasure}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := func(directory string, want int) {
+		t.Helper()
+		if held, err := pins.erasures(directory, repoId); err != nil || len(held) != want {
+			t.Fatalf("%s holds %d erasures, not %d: %v", directory, len(held), want, err)
+		}
+	}
+	hold(before)
+	hold(read)
+	count(evsHeldErasureDirectory, 1)
+	hold(since)
+	count(evsHeldErasureDirectory, 2)
+
+	if err := pins.Forget(repoId); err != nil {
+		t.Fatal(err)
+	}
+	for _, erasure := range []*EvsErasure{before, since} {
+		hold(erasure)
+		if err := dueEvsErasures(client, repoId, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count(evsHeldErasureDirectory, 0)
+	count(evsDueErasureDirectory, 2)
+}
+
+// A store's import is settled repo by repo while reads of its other repos send theirs again.
+func TestEvsErasuresComeDueWhileAnotherReposAreSent(t *testing.T) {
+	check := newEvsImportedTestCase(t)
+	client := check.device(t, newEvsTestStore(t)).client
+	settled, sent := evsTestId("a repo being settled"), evsTestId("a repo being read")
+	if err := client.pins.keepImport(sent, &EvsImportTaken{MigrationId: evsTestId("migration"), At: check.at, Settled: true}); err != nil {
+		t.Fatal(err)
+	}
+	const roundCount = 2000
+	work := sync.WaitGroup{}
+	work.Go(func() {
+		for range roundCount {
+			if err := dueEvsErasures(client, settled, 0); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	})
+	work.Go(func() {
+		for range roundCount {
+			reapplyEvsErasures(t.Context(), client, sent)
+			if err := client.pins.forgetErasures(sent); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	})
+	work.Wait()
 }

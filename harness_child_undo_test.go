@@ -13,11 +13,10 @@ import (
 )
 
 // DUE-9. A later child that shares its parent's folder and is stopped by its
-// deadline puts back what it changed, and its step is not called done. One
-// that answers in time keeps its work. In an agents' enclave the files are the
-// container's, where the undo put back the edited ones and left the new one.
-// While the parent had its own later item's copy open there, the child's files
-// moved to that copy with it, and the undo found nothing to put back.
+// deadline puts back what it changed, and its step is not called done. One that
+// answers in time keeps its work. In an agents' enclave the files are the
+// container's: the undo there puts back the edited ones and removes the new one
+// too, also while the parent has its own later item's copy open.
 func TestHarnessLaterChildUndoesUnfinishedWork(t *testing.T) {
 	for _, sample := range []struct{ late, enclave, copy bool }{{late: true}, {}, {late: true, enclave: true}, {late: true, enclave: true, copy: true}} {
 		late := sample.late

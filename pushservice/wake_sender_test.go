@@ -494,6 +494,33 @@ func TestFcmTopicCap(t *testing.T) {
 	}
 }
 
+// A wake FCM's cap holds never went out, so another topic's hint of the same moment is not folded into it: the
+// second mail of a minute is capped, and the evs hint beside it still wakes the phone.
+func TestCappedWakeHidesNoOtherTopicsWake(t *testing.T) {
+	env := newTestSenderEnv(t, nil)
+	env.start("a")
+	client := testWakeClient(1)
+	env.token(client, pushservice.WakePlatformFcm, 1)
+	if settled := env.wakeAgain(client, "mail"); settled.Result != pushservice.WakeSettledSent {
+		t.Fatalf("%+v", settled)
+	}
+	env.clock.Advance(env.settings.ClientWindow + time.Second)
+	// one moment for both hints, which the capped one's settling reads too
+	at := env.clock.Now()
+	env.enqueue(client, "mail", 2, 0, 0)
+	if settled := env.next(); settled.TopicClass != "mail" || settled.Result != pushservice.WakeSettledCapped {
+		t.Fatalf("a second mail inside the minute: %+v", settled)
+	}
+	env.enqueue(client, "evs", 3, 0, 0)
+	if settled := env.next(); settled.TopicClass != "evs" || settled.Result != pushservice.WakeSettledSent {
+		t.Fatalf("evs beside the capped mail: %+v", settled)
+	}
+	submissions := env.fcm.Submissions()
+	if len(submissions) != 2 || submissions[1].Payload.TopicClass != "evs" || !submissions[1].At.Equal(at) {
+		t.Fatalf("submissions %+v", submissions)
+	}
+}
+
 // A vendor's 410 tombstones the row at the revision read with the rejected token, and only there: a token
 // registered anew since, at a higher revision, survives the stale rejection.
 func Test410TombstonesOnlyAtReadRevision(t *testing.T) {
@@ -558,6 +585,36 @@ func TestRetryThenGiveUp(t *testing.T) {
 	env.awaitTimerAt(env.clock.Now().Add(time.Second))
 	env.clock.Advance(time.Second)
 	env.expect(other, pushservice.WakeSettledSent)
+}
+
+// A vendor that asks for a wait past an entry's 60 s holds no worker for it: with one worker, a phone behind the
+// one the vendor put off still wakes, and nothing waits on the clock. A wait inside the 60 s is kept.
+func TestVendorRetryAfterPastTheEntrysAgeHoldsNoWorker(t *testing.T) {
+	settings := testWakeSenderSettings()
+	settings.SendConcurrency = 1
+	env := newTestSenderEnv(t, settings)
+	env.start("a")
+	first, second := testWakeClient(1), testWakeClient(2)
+	env.token(first, pushservice.WakePlatformFcm, 1)
+	env.token(second, pushservice.WakePlatformFcm, 1)
+	env.fcm.Answer(&pushservice.WakeVendorResult{Outcome: pushservice.WakeVendorRetry, Status: 429, RetryAfter: 24 * time.Hour})
+	env.enqueue(first, "mail", 1, 0, 0)
+	if settled := env.expect(first, pushservice.WakeSettledGivenUp); settled.Status != 429 || !settled.Acked {
+		t.Fatalf("%+v", settled)
+	}
+	env.enqueue(second, "mail", 1, 0, 0)
+	env.expect(second, pushservice.WakeSettledSent)
+
+	third := testWakeClient(3)
+	env.token(third, pushservice.WakePlatformFcm, 1)
+	env.fcm.Answer(&pushservice.WakeVendorResult{Outcome: pushservice.WakeVendorRetry, Status: 429, RetryAfter: 20 * time.Second})
+	env.enqueue(third, "mail", 1, 0, 0)
+	env.awaitTimerAt(env.clock.Now().Add(20 * time.Second))
+	env.clock.Advance(20 * time.Second)
+	env.expect(third, pushservice.WakeSettledSent)
+	if submissions := env.fcm.Submissions(); len(submissions) != 4 {
+		t.Errorf("submissions %d", len(submissions))
+	}
 }
 
 // A sender closed while it holds an entry leaves it pending; another sender claims it once it has idled 30 s

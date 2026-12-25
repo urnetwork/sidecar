@@ -231,6 +231,47 @@ func TestCreateGroupDrawsAnotherIdWhenTheMarkerIsTaken(t *testing.T) {
 	}
 }
 
+// A repo any of its admins may finish: another device's creation that finds the group formed ends well once that device
+// holds the group's key, and not before, since what it activated then would be sealed to a key it cannot vouch for. It
+// sends gkm no second creation, and the former's own next call answers its key as ever.
+func TestCreateGroupFormedByAnyTakesAnothersGroupOnceItsKeyIsHeld(t *testing.T) {
+	world, _ := newGkmCreateWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	a, b := world.flows[world.a], world.flows[world.b]
+	if activated, err := world.createThenActivate(a); err != nil || !activated {
+		t.Fatal(err)
+	}
+	args := world.createArgs()
+	args.FormedByAny = true
+	if key, err := b.client.CreateGroup(world.ctx, args); key != nil || !errors.Is(err, sidecar.ErrGkmGroupFormed) {
+		t.Fatalf("a group whose key this device does not hold: %v, %v", key, err)
+	}
+	world.store.publishKeyPackages(world.b, 1, true)
+	if err := a.client.RunPending(world.ctx, world.repoId); err != nil {
+		t.Fatal(err)
+	}
+	if joined, err := b.client.JoinWelcomes(world.ctx); err != nil || len(joined) != 1 {
+		t.Fatalf("b joins: %v, %v", joined, err)
+	}
+	for _, flow := range []*gkmFlowDevice{b, a} {
+		key, err := flow.client.CreateGroup(world.ctx, args)
+		if err != nil || key == nil || key.GroupId() != world.groupId {
+			t.Fatalf("%s's creation over the group that stands: %v, %v", flow.label, key, err)
+		}
+	}
+	if world.store.callCount("CreateGroup") != 1 || len(world.store.repoForms[world.repoId]) != 1 {
+		t.Errorf("%d creations sent, %d forms", world.store.callCount("CreateGroup"), len(world.store.repoForms[world.repoId]))
+	}
+
+	// with no group formed yet, the finishing device forms it as its creator would
+	fresh, _ := newGkmCreateWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	args = fresh.createArgs()
+	args.FormedByAny = true
+	key, err := fresh.flows[fresh.b].client.CreateGroup(fresh.ctx, args)
+	if err != nil || key == nil || fresh.store.groupOwnerRepoIds[key.GroupId()] != fresh.repoId {
+		t.Fatalf("a group none formed: %v, %v", key, err)
+	}
+}
+
 // A v0 agent can form its own repo once its creation grants it admin. Ordinary write
 // access cannot sign the form. The creator keeps its first key and stages deliveries for the other readers.
 func TestCreateGroupByAgentRequiresFormationAuthority(t *testing.T) {

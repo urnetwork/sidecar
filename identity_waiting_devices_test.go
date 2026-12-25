@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The devices that wait for an admission, and what their members are asked (identity_waiting_devices.go).
+
 import (
 	"bytes"
 	"context"
@@ -195,7 +197,7 @@ func TestWaitingDeviceIsAskedAboutAgainOnceItsApprovalCannotLand(t *testing.T) {
 	}
 }
 
-// A device whose approval was lost before this release, its item closed and nothing pending for it, is let in by a person
+// A device whose item an earlier release closed, its approval lost and nothing pending for it, is let in by a person
 // who names it, and so is one closed by an admission that the log no longer shows.
 func TestWaitingDeviceNamedOpensAnAnswerWithNothingBehindIt(t *testing.T) {
 	for _, decision := range []string{SidecarDecisionApprove, "closed"} {

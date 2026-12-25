@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A call held at the human input dialog, for the tests outside the package.
+
 import "context"
 
 // Asks for one field as a call of owner's that waits at the dialog itself does, on a device its person calls

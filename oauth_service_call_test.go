@@ -1599,8 +1599,8 @@ type testServiceHumanAbsentHost struct {
 // See sidecar.HumanInputReadiness.
 func (self *testServiceHumanAbsentHost) HumanInputReady() bool { return false }
 
-// A device that has the dialog and no presence key asks nobody and says what can answer: the agent once read that the
-// person declined, which she never did (HUMAN-7, DESIGN-COMPUTE 37.15).
+// A device that has the dialog and no presence key asks nobody and says what can answer, never that the person
+// declined, which she did not (HUMAN-7, DESIGN-COMPUTE 37.15).
 func TestHumanInputServiceNoPresence(t *testing.T) {
 	host := &testServiceHumanAbsentHost{}
 	settings := sidecar.DefaultHumanInputSettings()
@@ -1623,8 +1623,8 @@ func TestHumanInputServiceNoPresence(t *testing.T) {
 	calls.must(`{"connection":"work","method":"POST","path":"/v1.0/me/notes","body":{"title":"Lunch"}}`)
 }
 
-// A stand-in the person declined twice is refused for the rest of the run with no dialog, and the refusal says so:
-// it once read as any unapproved input did, which told the agent to try again.
+// A stand-in the person declined twice is refused for the rest of the run with no dialog, and the refusal says so: one
+// that reads as any unapproved input does tells the agent to try again.
 func TestHumanInputServiceDeclinedTwice(t *testing.T) {
 	host := &testServiceHumanDecliningHost{}
 	settings := sidecar.DefaultHumanInputSettings()
