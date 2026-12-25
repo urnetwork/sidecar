@@ -732,10 +732,16 @@ func (self *urCli) callDaemonWithin(ctx context.Context, timeout time.Duration, 
 	return err
 }
 
-// callDaemon for a confirmed method that asks the person at this computer to unlock: it waits as long as the prompt may
-// stand, and a terminal without a desktop around it shows the prompt itself.
+// callDaemon for a confirmed method whose act the person's presence key may have to approve: it waits as long as that
+// prompt may stand.
+func (self *urCli) callDaemonPresence(ctx context.Context, method string, params any, result any) error {
+	return self.callDaemonWithin(ctx, urPresenceCheckTimeout()+self.settings.CallTimeout, method, params, true, result)
+}
+
+// callDaemon for a confirmed method that asks the person at this computer to unlock: it waits as long as that prompt
+// may stand, and the presence key's after it, and a terminal without a desktop around it shows the prompt itself.
 func (self *urCli) callDaemonUnlocking(ctx context.Context, method string, params any, result any) error {
-	callCtx, cancel := context.WithTimeout(ctx, sidecar.DefaultPersonUnlockSettings().PromptTimeout+self.settings.CallTimeout)
+	callCtx, cancel := context.WithTimeout(ctx, sidecar.DefaultPersonUnlockSettings().PromptTimeout+urPresenceCheckTimeout()+self.settings.CallTimeout)
 	defer cancel()
 	client, err := self.connectDaemon(callCtx, self.hello(sidecar.DaemonModeControl), nil)
 	if err != nil {

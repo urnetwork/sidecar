@@ -5,6 +5,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"sync"
@@ -169,6 +170,38 @@ func TestUrKeychainLostKeysNameThePassFirst(t *testing.T) {
 	first, second, _ := strings.Cut(stdout.String(), "network:    "+networks[1].NetworkId.String())
 	if !strings.Contains(first, "ur keychain start-over") || strings.Contains(first, "ur unlock") || !strings.Contains(second, "ur unlock opens it with the pass you had then") {
 		t.Errorf("status prints %q", stdout.String())
+	}
+}
+
+// ur unlock asks again while a pass opens some of the networks that wait for one, and stops at a pass that the daemon takes
+// for another lost key and that opens none of them.
+func TestUrUnlockStopsAtAPassThatOpensNothing(t *testing.T) {
+	networks := testUrKeysLostNetworks(sidecar.SidecarReasonKeystoreLost, sidecar.SidecarReasonKeystoreLost)
+	networks[0].LostPassOpens, networks[1].LostPassOpens = true, true
+	var passes []string
+	daemon := &testUrSocketDaemon{}
+	cli, _, stderr := startTestUrSocketCli(t,
+		daemon.method(urMethodStatus, func(json.RawMessage) (any, error) { return &urStatusReply{Networks: networks}, nil }),
+		daemon.method(urMethodUnlock, func(encoded json.RawMessage) (any, error) {
+			params := &urPassParams{}
+			if err := json.Unmarshal(encoded, params); err != nil {
+				return nil, err
+			}
+			if 0 < len(params.Pass) {
+				passes = append(passes, string(params.Pass))
+			}
+			if string(params.Pass) == "first" {
+				networks = networks[1:]
+			}
+			return nil, nil
+		}))
+	tty := &testTty{lines: []string{"first", "other", "other", "other"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	if code := cli.main(t.Context(), []string{"ur", "unlock"}); code != urExitFailed || !strings.Contains(stderr.String(), errUrPassOpensNone.Error()) {
+		t.Errorf("exit %d: %s", code, stderr.String())
+	}
+	if !slices.Equal(passes, []string{"first", "other"}) {
+		t.Errorf("the passes asked for: %q", passes)
 	}
 }
 
