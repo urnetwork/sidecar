@@ -274,3 +274,39 @@ func TestRecordEraseStoppedBeforeItBeganTakesWhatARedactionPutInItsPlace(t *test
 		t.Fatalf("the note the person erased reads %s", entry.State)
 	}
 }
+
+// The index side was away as a note's days ran out, and the person set the class to be kept for good before it was back. What
+// that pass had begun ends with it: neither the record's loop nor a restart expires the note.
+func TestRecordExpiryStoppedBeforeItBeganGoesByThePolicyOfItsNextPass(t *testing.T) {
+	for _, restarted := range []bool{false, true} {
+		world := newTestEraseAwayWorld(t)
+		set := func(keepDays uint32) {
+			testRetentionSet(t, world.record, &sidecar.RecordRetentionSetArgs{
+				LogId: world.vaultId, Class: sidecar.RecordClassCoordination, KeepDays: keepDays, Confirmed: true,
+			})
+		}
+		set(30)
+		world.clock.Advance(31 * testRetentionDay)
+		args := &sidecar.RecordRetentionExpireArgs{LogId: world.vaultId}
+		if _, err := world.record.Retention().Expire(t.Context(), args); !errors.Is(err, sidecar.ErrRecordEraseIndexUnavailable) {
+			t.Fatalf("a pass with its index side away: %v", err)
+		}
+		testEraseLive(t, world.record, world.vaultId, world.note.EntryId)
+		set(0)
+		world.away = false
+		world.clock.Advance(sidecar.DefaultRecordEraserSettings().RetryInterval + time.Second)
+		resume := world.record.Eraser().ResumeDueForTest
+		if restarted {
+			world.record = world.open()
+			resume = world.record.Eraser().Resume
+		}
+		if err := resume(t.Context()); err != nil || world.device.erasureCount() != 0 {
+			t.Fatalf("restarted %t: %v, %d erasures wait", restarted, err, world.device.erasureCount())
+		}
+		pass, err := world.record.Retention().Expire(t.Context(), args)
+		if err != nil || len(pass.Expired) != 0 {
+			t.Fatalf("restarted %t: the next pass: %+v, %v", restarted, pass, err)
+		}
+		testEraseLive(t, world.record, world.vaultId, world.note.EntryId)
+	}
+}
