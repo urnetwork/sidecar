@@ -36,18 +36,6 @@ const scrubFlagNoticeVersion = 1
 // A notice that does not read, or names a field in no message's words.
 var errScrubFlagNotice = errors.New("redaction: a Team notice that does not read")
 
-// One entry of the Team's record that holds a value a member redacted, as the person it is flagged to reads it.
-type RedactionTeamFlag struct {
-	LogId   Id `json:"log_id"`
-	EntryId Id `json:"entry_id"`
-	// the fields that hold it, as ContextBody.project
-	Fields []string `json:"fields"`
-	// who redacted a value in it, this person among them where they are an admin themselves
-	MemberIds []Id `json:"member_ids"`
-	// this person may erase it there: an Owner or Admin. Its author alone may not
-	Erases bool `json:"erases,omitempty"`
-}
-
 // What one device tells another of the Team's record: every flag it has for that person.
 type scrubFlagNotice struct {
 	Version int               `json:"v"`
@@ -124,12 +112,6 @@ func scrubFlagField(field string) bool {
 	})
 }
 
-// A field's name as a person reads it: its message and itself, without the package.
-func scrubFlagFieldShown(field string) string {
-	parts := strings.Split(field, ".")
-	return strings.Join(parts[max(0, len(parts)-2):], ".")
-}
-
 // The newest notice one device sent this one.
 type scrubFlagReceived struct {
 	signerId Id
@@ -167,50 +149,6 @@ func scrubFlagsOwn(logId Id, member Id, flags map[scrubTeamFlag]bool) []*Redacti
 		}
 	}
 	return scrubFlagsSorted(own)
-}
-
-// Adds what sender says of one entry to flags.
-func scrubFlagAdd(flags map[Id]*RedactionTeamFlag, logId Id, entryId Id, sender Id, fields []string, erases bool) {
-	flag := flags[entryId]
-	if flag == nil {
-		flag = &RedactionTeamFlag{LogId: logId, EntryId: entryId, Fields: []string{}, MemberIds: []Id{}, Erases: erases}
-		flags[entryId] = flag
-	}
-	flag.Erases = flag.Erases || erases
-	for _, field := range fields {
-		if shown := scrubFlagFieldShown(field); !slices.Contains(flag.Fields, shown) {
-			flag.Fields = append(flag.Fields, shown)
-		}
-	}
-	if !slices.Contains(flag.MemberIds, sender) {
-		flag.MemberIds = append(flag.MemberIds, sender)
-	}
-}
-
-// flags in the entries' order, each one's fields and members in theirs.
-func scrubFlagsSorted(flags map[Id]*RedactionTeamFlag) []*RedactionTeamFlag {
-	sorted := []*RedactionTeamFlag{}
-	for _, flag := range flags {
-		slices.Sort(flag.Fields)
-		slices.SortFunc(flag.MemberIds, Id.Cmp)
-		sorted = append(sorted, flag)
-	}
-	slices.SortFunc(sorted, func(a *RedactionTeamFlag, b *RedactionTeamFlag) int { return a.EntryId.Cmp(b.EntryId) })
-	return sorted
-}
-
-// The flags of own and received as one list: an entry both name is one flag.
-func scrubFlagsMerged(own []*RedactionTeamFlag, received []*RedactionTeamFlag) []*RedactionTeamFlag {
-	if len(own)+len(received) == 0 {
-		return nil
-	}
-	merged := map[Id]*RedactionTeamFlag{}
-	for _, flag := range slices.Concat(own, received) {
-		for _, member := range flag.MemberIds {
-			scrubFlagAdd(merged, flag.LogId, flag.EntryId, member, flag.Fields, flag.Erases)
-		}
-	}
-	return scrubFlagsSorted(merged)
 }
 
 // How many entries flags name for others than member.
