@@ -21,6 +21,8 @@ type testProgramRunner struct {
 	schedule  sidecar.Id
 	activated time.Time
 	calls     atomic.Int32
+	// what the person allowed before the approval that the gate has now, by its id
+	decided map[sidecar.Id][]byte
 }
 
 // The clock is set to the exact activation header, independent of how long
