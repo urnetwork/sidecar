@@ -5,12 +5,13 @@
 //
 // network_bridge_share holds, for each share, X's target table and Y's side, each sealed under K, with their versions
 // and the accept status, and nothing else: no prefix, address or key in the clear (§2.8's api-9). The routes here are
-// the four that read and write it:
+// the five that read and write it:
 //
 //	POST /acl/invite                       X files a code's SHA-256 and its sealed targets -> share_id
 //	POST /acl/accept-invite  (claim)       Y names the code's hash -> the share, X's sealed targets with it
 //	POST /acl/accept-invite  (complete)    Y files its side and the accept status, once
 //	GET  /network/bridge/share/<share_id>  both sides, to a sidecar of either network
+//	DELETE /network/bridge/share/<share_id>  the share's end, from either network: its row goes
 //
 // A host of the sharing network compiles a share only from tables that hash to the pins its network's approving admin
 // wrote (BridgeShareGrant; bridge_share_open.go, which every leg links). BridgeShareTableView fetches the rows off the
@@ -61,6 +62,9 @@ type BridgeShareApi interface {
 	// A completion: the accepting side and its status, stored once.
 	CompleteBridgeShare(ctx context.Context, shareId Id, aliasTable []byte, version uint64, status BridgeShareAcceptStatus) (*BridgeShareRow, error)
 	GetBridgeShare(ctx context.Context, shareId Id) (*BridgeShareRow, error)
+	// Ends a share this network is a side of: its row goes. A share this network has none of is a 404, a
+	// *SidecarApiError.
+	EndBridgeShare(ctx context.Context, shareId Id) error
 }
 
 var _ BridgeShareApi = (*SidecarApi)(nil)
@@ -202,6 +206,27 @@ func (self *SidecarApi) GetBridgeShare(ctx context.Context, shareId Id) (*Bridge
 		return nil, fmt.Errorf("sidecar api %s: %w", route, ErrSidecarApiReply)
 	}
 	return row, nil
+}
+
+// DELETE /network/bridge/share/<share_id> (§8.11, §17.16): ends a share this network is a side of.
+func (self *SidecarApi) EndBridgeShare(ctx context.Context, shareId Id) error {
+	route := "DELETE /network/bridge/share/<share_id>"
+	if shareId == (Id{}) {
+		return fmt.Errorf("sidecar api %s: %w", route, ErrSidecarApiArgs)
+	}
+	reply := &struct {
+		ShareId *Id `json:"share_id"`
+	}{}
+	err := self.sendJson(ctx, &sidecarApiRequest{
+		route: route, operation: "bridge_share_end", method: "DELETE", url: self.settings.ApiUrl + "/network/bridge/share/" + shareId.String(), bearer: true,
+	}, nil, reply)
+	if err != nil {
+		return err
+	}
+	if reply.ShareId == nil || *reply.ShareId != shareId {
+		return fmt.Errorf("sidecar api %s: %w", route, ErrSidecarApiReply)
+	}
+	return nil
 }
 
 // Tunables of a table view.

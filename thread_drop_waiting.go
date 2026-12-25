@@ -125,6 +125,9 @@ func (self *threadWorkHost) carryDrop(ctx context.Context, store *ThreadStore, v
 	if errors.Is(err, ErrThreadFolderUnwatched) {
 		return againOn(threadDropUnwatched)
 	}
+	if errors.Is(err, ErrGitWorkspaceFull) {
+		return askDropAgain(ctx, store, version, threadTextCut(err.Error(), store.Settings().NextMaxCharCount))
+	}
 	if errors.Is(err, ErrThreadReviewChanged) || errors.Is(err, ErrThreadNeedsOwner) {
 		return askDropAgain(ctx, store, version, threadDropChanged)
 	}

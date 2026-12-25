@@ -97,6 +97,9 @@ type Sidecar struct {
 	// What keeps the open record's entries back, as its writer notes it (record_hold.go), so nothing a record of an
 	// earlier enrollment met is shown; nil before the first.
 	recordHolds atomic.Pointer[recordHolds]
+	// Applies a taint this device's spool took while Locked, for the drain of each record this Sidecar opens
+	// (SetSpoolTaintHandler in record_writer_start.go); nil where no hook's host installed one.
+	spoolTaintHandler atomic.Pointer[func(id SpoolRecordId, record *SpoolRecord) error]
 	// The storage component's device half: its status sources, coalesced events, cached limits and storage.state
 	// (storage_status.go, storage_limits.go, storage_state.go).
 	storage sidecarStorageDevice

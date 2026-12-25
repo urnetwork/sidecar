@@ -408,3 +408,47 @@ func TestEvsOldGitRefused(t *testing.T) {
 		t.Errorf("a git by a relative path")
 	}
 }
+
+// A mount whose record cannot be read holds back no other as the daemon starts, and opens itself at a later try, once
+// it can be; those open already keep their place.
+func TestEvsMountsOpenPastOneThatDoesNot(t *testing.T) {
+	git := evsTestGitRunner(t)
+	store := newEvsTestStore(t)
+	mounts, err := NewEvsMounts(newEvsTestClient(t, http.NotFoundHandler(), store).client, t.TempDir(), git)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repoIds := []Id{evsTestId("first repo"), evsTestId("damaged repo"), evsTestId("last repo")}
+	whole := func(repoId Id) {
+		writeStoreFile(t, store, evsMountDirectory+repoId.String(), []byte(`{"dir":"","agent_label":"agent one"}`))
+	}
+	for _, repoId := range repoIds {
+		whole(repoId)
+	}
+	for _, damaged := range repoIds {
+		mounts.stateLock.Lock()
+		mounts.repoIdMounts = map[Id]*EvsLocalRepo{}
+		mounts.stateLock.Unlock()
+		writeStoreFile(t, store, evsMountDirectory+damaged.String(), []byte(`{"dir":`))
+		if err := mounts.Load(context.Background()); !errors.Is(err, ErrSidecarStoreFailed) || !strings.Contains(err.Error(), damaged.String()) {
+			t.Fatalf("a damaged record: %v", err)
+		}
+		open := map[Id]*EvsLocalRepo{}
+		for _, repoId := range repoIds {
+			mount, ok := mounts.Get(repoId)
+			if ok != (repoId != damaged) {
+				t.Fatalf("with %s damaged, %s is open: %t", damaged, repoId, ok)
+			}
+			open[repoId] = mount
+		}
+		whole(damaged)
+		if err := mounts.Load(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		for _, repoId := range repoIds {
+			if mount, ok := mounts.Get(repoId); !ok || repoId != damaged && mount != open[repoId] {
+				t.Fatalf("with every record whole again, %s is open: %t", repoId, ok)
+			}
+		}
+	}
+}

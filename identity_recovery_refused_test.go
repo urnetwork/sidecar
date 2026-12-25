@@ -24,6 +24,7 @@ type testVetoApi struct {
 	withheld bool
 }
 
+// Sequences the statement posted, refuses it as the log does, or loses it while withheld.
 func (self *testVetoApi) RoundTrip(request *http.Request) (*http.Response, error) {
 	respond := func(status int, value any) *http.Response {
 		encoded, _ := json.Marshal(value)
@@ -65,6 +66,8 @@ type testVetoDevice struct {
 	events   *alarmTestEvents
 }
 
+// The phone of the world's owner, caught up with the log, its clock applied past the log's time and skew ahead of
+// that.
 func newTestVetoDevice(t *testing.T, world *testConfigVetoWorld, applied time.Duration, skew time.Duration) *testVetoDevice {
 	t.Helper()
 	// it stands before the proposal, and hears of it as an entry

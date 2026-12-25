@@ -536,8 +536,8 @@ func printUrComputeCheckout(cli *urCli, checkout *sidecar.ComputeCheckout, tier 
 		}
 		cli.printf("changed    %s on Stripe, prorated; its grant lands once the invoice is paid\n", tier.Name())
 		if review != nil {
-			if line := review.EndingLine(); line != "" {
-				cli.printf("ending     %s\n", line)
+			if line := review.RenewsAgainLine(); line != "" {
+				cli.printf("renews     %s\n", line)
 			}
 		}
 		return

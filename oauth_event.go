@@ -41,7 +41,8 @@ const (
 	ConnectionEventFeatureAdded ConnectionEventKind = "feature_added"
 	// Made usable on this device's platform (§25.7's Use on this device).
 	ConnectionEventUsedHere ConnectionEventKind = "used_here"
-	// Connected again after a rejection, a new generation written (§25.7).
+	// Connected again after a rejection, a new generation written; or one given up for a lost refresh serves again, its
+	// answer come after all or its token never spent (§25.7).
 	ConnectionEventReconnected ConnectionEventKind = "reconnected"
 	// A refresh answered invalid_grant, a 401 came back with a fresh token, or a strict refresh's answer was lost.
 	ConnectionEventRejected ConnectionEventKind = "rejected"

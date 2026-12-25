@@ -27,10 +27,13 @@ type testThreadEnclaveStore struct {
 	asker Id
 }
 
+// The person's threads, open.
 func (self *testThreadEnclaveStore) opened() (*ThreadStore, error) { return self.ThreadStore, nil }
 
+// The enclave's own device.
 func (self *testThreadEnclaveStore) threadDevice() Id { return self.device }
 
+// The person's device alone may ask.
 func (self *testThreadEnclaveStore) threadContainerAsker(device Id) bool { return device == self.asker }
 
 // The person's device "sam-laptop", and their enclave "build1" whose agents left work in /workspace.
@@ -55,6 +58,7 @@ type testThreadEnclave struct {
 	asked []string
 }
 
+// That enclave, its branch fixed and committed in the workspace.
 func newTestThreadEnclave(t *testing.T) *testThreadEnclave {
 	t.Helper()
 	container := newTestThreadContainer(t, "workspace")
@@ -89,6 +93,7 @@ func newTestThreadEnclave(t *testing.T) *testThreadEnclave {
 	return world
 }
 
+// The enclave's files, for the enclave alone.
 func (self *testThreadEnclave) files(ctx context.Context, holder Id) *threadContainerFiles {
 	if holder != self.enclave {
 		return nil
@@ -96,6 +101,7 @@ func (self *testThreadEnclave) files(ctx context.Context, holder Id) *threadCont
 	return &threadContainerFiles{settings: self.store.Settings(), name: "build1", gone: self.gone, ask: self.ask}
 }
 
+// Answers as the enclave's daemon does, unless it is away.
 func (self *testThreadEnclave) ask(ctx context.Context, request []byte, limit int64) ([]byte, error) {
 	if self.away {
 		return nil, ErrRemoteHarnessUnavailable
@@ -162,6 +168,7 @@ func (self *testThreadEnclave) decide(t *testing.T, filed *ThreadVersion, verb s
 	return sheet
 }
 
+// The thread as the store has it now.
 func (self *testThreadEnclave) thread(t *testing.T, filed *ThreadVersion) *Thread {
 	t.Helper()
 	version, err := self.store.Get(t.Context(), filed.Thread.Id)
@@ -596,6 +603,7 @@ type testThreadSettlingRunner struct {
 	settled func(version *ThreadVersion)
 }
 
+// The step at the known tip; changed at any other.
 func (self *testThreadSettlingRunner) Inspect(ctx context.Context, v *ThreadVersion, practice string) (*ThreadFinishStep, error) {
 	if v.Thread.Where.Oid.String() != self.tip {
 		return nil, ErrThreadReviewChanged
@@ -607,6 +615,7 @@ func (self *testThreadSettlingRunner) Inspect(ctx context.Context, v *ThreadVers
 	return step, err
 }
 
+// Tells the test.
 func (self *testThreadSettlingRunner) settle(ctx context.Context, version *ThreadVersion) {
 	self.settled(version)
 }

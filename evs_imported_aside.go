@@ -17,13 +17,14 @@
 //	again     a stop part way keeps each path once: a path set aside under the same import is passed
 //
 // A version set aside is delivered to no store, not even the old one, whose history holds it; a change that waited goes
-// there should the network use that store again.
+// there should the network use that store again, and is then counted and shown as any change that waits for its holder.
 
 package sidecar
 
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 
 	"google.golang.org/protobuf/proto"
@@ -49,15 +50,15 @@ func (self *EvsClient) fillImportStatus(state *SidecarStorageState) {
 	if len(losses) == 0 {
 		return
 	}
-	var inUse []byte
+	inUse := [sha256.Size]byte{}
 	if view, err := self.verifier.config(); err == nil {
 		if config, ok := view.(*ConfigState); ok {
-			inUse = config.genesisChain[:]
+			inUse = config.genesisChain
 		}
 	}
 	for _, imports := range losses {
 		for _, taken := range imports {
-			if inUse != nil && bytes.Equal(taken.SourceGenesisSha256, inUse) {
+			if bytes.Equal(taken.SourceGenesisSha256, inUse[:]) {
 				continue
 			}
 			if state.ImportExport.Before(taken.ExportTime) {
@@ -74,7 +75,7 @@ func (self *EvsClient) fillImportStatus(state *SidecarStorageState) {
 			return
 		}
 	}
-	state.ImportKept = int(queue.keptCount.Load())
+	state.ImportKept = queue.asideCount(inUse)
 }
 
 // A read record's path and version, past an import.
@@ -195,7 +196,14 @@ func (self *EvsRepo) keepPathAside(ctx context.Context, path *evsImportedPath, v
 			return nil, err
 		}
 		cached, _, err := cache.versionWithLock(self.repoId, path.refId, path.path, path.entryVersion)
-		return cached, err
+		if err != nil || cached == nil {
+			return nil, err
+		}
+		if maybe, err := cache.maybeDroppedWithLock(self.repoId, cached, client.clock.Now()); err != nil || maybe {
+			// a person may have dropped it: it is not brought back
+			return nil, err
+		}
+		return cached, nil
 	}()
 	if err != nil {
 		client.log.Warningf("[evs]the cache of repo %s: %v", self.repoId, err)
@@ -313,6 +321,7 @@ func (self *evsQueue) asideOf(repoId Id, migrationId Id, genesisSha256 []byte) (
 			return nil, 0, err
 		}
 		self.countSourceWithLock(&before, -1)
+		self.countSourceWithLock(record, 1)
 		self.keptCount.Add(1)
 		self.goesNoMoreWithLock(record.QueueId)
 	}

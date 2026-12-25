@@ -23,6 +23,8 @@ import (
 type testSessionBus struct {
 	*memorySecretService
 	away bool
+	// no collection stands there to keep an item in
+	bare bool
 	// the connections made
 	connections int
 }
@@ -43,6 +45,13 @@ func (self *testSessionBus) connect() (secretServiceConnection, error) {
 func (self *testSessionBusConnection) connected() bool { return !self.away }
 
 func (self *testSessionBusConnection) close() {}
+
+func (self *testSessionBusConnection) usable() error {
+	if self.bare {
+		return errors.New("no default collection")
+	}
+	return nil
+}
 
 // A Linux instance's state, opened as its daemon opens it.
 type testLinuxState struct {
@@ -226,6 +235,32 @@ func TestAnUnusedChoiceIsMadeAgain(t *testing.T) {
 	instance.Close()
 }
 
+// A host reached over ssh whose user bus offers a Secret Service with nowhere to keep an item: the first start takes the
+// key file, on which the device enrolls and stays, rather than a store that would take the choice and never the wrap. A
+// Secret Service that holds the wrap already is not left for that.
+func TestAServiceThatKeepsNothingIsNotChosen(t *testing.T) {
+	state := newTestLinuxState(t)
+	state.bus.bare = true
+	instance, kind, err := state.start(t, false)
+	if reads, _ := instance.State(); err != nil || reads != sidecar.SidecarInstanceOpen || kind != osKeyStoreKeyFile {
+		t.Fatalf("the first start is %s on %s: %v", reads, kind, err)
+	}
+	instance.Close()
+	if len(state.bus.items) != 0 {
+		t.Errorf("the Secret Service holds %d items", len(state.bus.items))
+	}
+	state.bus.bare = false
+	if instance, kind, err := state.start(t, false); err != nil || kind != osKeyStoreKeyFile {
+		t.Errorf("once the service keeps items a start has %s: %v", kind, err)
+	} else {
+		instance.Close()
+	}
+
+	wrapped := enrolledTestLinuxState(t, false)
+	wrapped.bus.bare = true
+	wrapped.requireSameDevice(t, "on the service that holds the wrap", false, osKeyStoreSecretService)
+}
+
 // A Secret Service whose collection is locked.
 type testLockedSessionBusConnection struct {
 	fakeSecretService
@@ -238,6 +273,8 @@ func (self *testLockedSessionBusConnection) get(name string) ([]byte, bool, bool
 func (self *testLockedSessionBusConnection) connected() bool { return true }
 
 func (self *testLockedSessionBusConnection) close() {}
+
+func (self *testLockedSessionBusConnection) usable() error { return nil }
 
 // A record that does not read, damaged or open to other users, is no licence to guess: nothing opens, is created or is
 // deleted, and what it said counts again once it reads.

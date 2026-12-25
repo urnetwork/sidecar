@@ -28,6 +28,7 @@ type closeReportTestPlatform struct {
 	reports chan error
 }
 
+// The client, whose close reports to api after the Sidecar let it go.
 func (self *closeReportTestPlatform) OpenClient(ctx context.Context, args *SidecarPlatformClientArgs) (*SidecarPlatformClient, error) {
 	client, err := self.testSidecarPlatform.OpenClient(ctx, args)
 	if err != nil {

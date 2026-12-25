@@ -134,6 +134,7 @@ type evsTestLfsFoldedState struct {
 	retentionPoint uint64
 }
 
+// Where the folded rows end.
 func (self *evsTestLfsFoldedState) RetentionPoint() uint64 {
 	return self.retentionPoint
 }

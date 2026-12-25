@@ -9,6 +9,7 @@ import "testing"
 // A half whose provider speaks Messages on one model and Chat Completions on the rest.
 type inferFormWordTestHalf struct{ InferProviderHalf }
 
+// Messages for the one model, Chat Completions for any other.
 func (self *inferFormWordTestHalf) ApiForm(providerModelId string) InferApiForm {
 	if providerModelId == "org/messages" {
 		return InferApiMessages
