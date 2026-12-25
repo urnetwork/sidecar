@@ -124,12 +124,11 @@ func TestStandingApprovalsTemplateKeepsTheYesOfWhoWasAsked(t *testing.T) {
 		{"the asked person's first", []*RecordReadEntry{asked, other}, askedId, 2},
 		{"the other's alone", []*RecordReadEntry{other}, otherId, 1},
 	} {
-		t.Run(read.name, func(t *testing.T) {
-			fact := &standingApprovalFact{kind: StandingApprovalTemplate, request: request, usedIndexes: map[uint32]bool{}}
-			fact.readDecisions(read.entries, states)
-			if !fact.stands() || recordIdOf(fact.decision.Decision.GetApproverMemberId()) != read.memberId || fact.usesLeft() != read.uses {
-				t.Fatalf("the yes that counts: %+v", fact.decision)
-			}
-		})
+		t.Log(read.name)
+		fact := &standingApprovalFact{kind: StandingApprovalTemplate, request: request, usedIndexes: map[uint32]bool{}}
+		fact.readDecisions(read.entries, states)
+		if !fact.stands() || recordIdOf(fact.decision.Decision.GetApproverMemberId()) != read.memberId || fact.usesLeft() != read.uses {
+			t.Fatalf("the yes that counts: %+v", fact.decision)
+		}
 	}
 }

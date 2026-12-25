@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +25,8 @@ type testTeeMade struct {
 	*testTeeRelay
 	api    *testChutesTeeApi
 	counts []ComputeUsage
+	// hears of each sealed piece once it is written to the device, with how many that makes; nil for nobody
+	onPiece func(count int)
 }
 
 // See computeTeeServedAuthority.
@@ -78,8 +81,19 @@ func (self *testTeeMade) invokeFor(t *testing.T, device context.Context, end con
 	ctx, cancel := context.WithTimeout(device, self.broker.settings.InvokeTimeout)
 	defer cancel()
 	recorder := httptest.NewRecorder()
+	pieceCount := 0
+	written := func(p []byte) (int, error) {
+		byteCount, err := recorder.Write(p)
+		for range strings.Count(string(p), `"e2e"`) {
+			pieceCount += 1
+			if self.onPiece != nil {
+				self.onPiece(pieceCount)
+			}
+		}
+		return byteCount, err
+	}
 	guarded := newComputeInferRelayTestRequest(device, &computeInferTestDeadlineWriter{
-		ResponseWriter: &computeInferRelayTestWriter{ResponseRecorder: recorder}})
+		ResponseWriter: &computeInferRelayTestWriter{ResponseRecorder: recorder, onWrite: written}})
 	guarded.Caller = self.caller
 	guarded.engine.endCtx = end
 	guarded.engine.deps = &ComputeEngineDeps{testPaymentStopped: func(context.Context) (bool, error) { return false, nil }}
@@ -187,35 +201,56 @@ func TestComputeTeeStoppedAnswerCostsWhatWasMade(t *testing.T) {
 
 // An answer that is still being made at the call's deadline, or when the engine ends its requests in a deployment, costs
 // what was made until then, by its last count, whether the device is there or not.
-func TestComputeTeeCutAnswerCostsItsLastCount(t *testing.T) {
-	for _, ends := range []string{"deadline", "deadline after the device left", "engine", "engine after the device left"} {
-		t.Run(ends, func(t *testing.T) {
-			t.Parallel()
-			device, leave := context.WithCancel(t.Context())
-			defer leave()
-			engine, end := context.WithCancel(t.Context())
-			defer end()
-			over := make(chan struct{})
-			defer close(over)
-			made := newTestTeeMade(t, func(writer http.ResponseWriter) {
-				testChutesWrite(writer, testChutesInitFrame+testChutesPieces(100, 1, 7))
-				// long enough for the broker to have read what is written
-				time.Sleep(time.Second)
-				if strings.HasSuffix(ends, "left") {
-					leave()
-				}
-				if strings.HasPrefix(ends, "engine") {
-					end()
-				}
-				<-over
-			})
-			if strings.HasPrefix(ends, "deadline") {
-				made.broker.settings.InvokeTimeout = 5 * time.Second
-			}
-			_, charge, err := made.invokeFor(t, device, engine)
-			made.checkCharged(t, charge, err, 100, 7)
-		})
+func testComputeTeeCutAnswer(t *testing.T, byDeadline bool, leaves bool) {
+	t.Parallel()
+	device, leave := context.WithCancel(t.Context())
+	defer leave()
+	engine, end := context.WithCancel(t.Context())
+	defer end()
+	arrived, over := make(chan struct{}), make(chan struct{})
+	defer close(over)
+	made := newTestTeeMade(t, func(writer http.ResponseWriter) {
+		testChutesWrite(writer, testChutesInitFrame+testChutesPieces(100, 1, 7))
+		// the broker has read what is written
+		select {
+		case <-arrived:
+		case <-over:
+			return
+		}
+		if leaves {
+			leave()
+		}
+		if !byDeadline {
+			end()
+		}
+		<-over
+	})
+	made.onPiece = func(count int) {
+		if count == 7 {
+			close(arrived)
+		}
 	}
+	if byDeadline {
+		made.broker.settings.InvokeTimeout = 5 * time.Second
+	}
+	_, charge, err := made.invokeFor(t, device, engine)
+	made.checkCharged(t, charge, err, 100, 7)
+}
+
+func TestComputeTeeAnswerCutByTheDeadlineCostsItsLastCount(t *testing.T) {
+	testComputeTeeCutAnswer(t, true, false)
+}
+
+func TestComputeTeeAnswerCutByTheDeadlineAfterTheDeviceLeftCostsItsLastCount(t *testing.T) {
+	testComputeTeeCutAnswer(t, true, true)
+}
+
+func TestComputeTeeAnswerCutByTheEngineCostsItsLastCount(t *testing.T) {
+	testComputeTeeCutAnswer(t, false, false)
+}
+
+func TestComputeTeeAnswerCutByTheEngineAfterTheDeviceLeftCostsItsLastCount(t *testing.T) {
+	testComputeTeeCutAnswer(t, false, true)
 }
 
 // The last count that reads settles a call, since Chutes bills by its last one too, whatever came before it.
@@ -230,11 +265,10 @@ func TestComputeTeeAnswerSettlesByItsLastCount(t *testing.T) {
 		{"a line that doesn't add up", testChutesInitFrame + testChutesPieces(100, 1, 5) +
 			"data: {\"usage\":{\"prompt_tokens\":100,\"total_tokens\":100,\"completion_tokens\":150}}\n\n" + testChutesPieceFrame(250), 100, 5},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			made := newTestTeeMade(t, func(writer http.ResponseWriter) { testChutesWrite(writer, test.answer) })
-			_, charge, err := made.invokeFor(t, t.Context(), nil)
-			made.checkCharged(t, charge, err, test.input, test.output)
-		})
+		t.Log(test.name)
+		made := newTestTeeMade(t, func(writer http.ResponseWriter) { testChutesWrite(writer, test.answer) })
+		_, charge, err := made.invokeFor(t, t.Context(), nil)
+		made.checkCharged(t, charge, err, test.input, test.output)
 	}
 }
 
@@ -246,24 +280,33 @@ func TestComputeTeeAnswerChutesBreaksOff(t *testing.T) {
 		"by its connection": func(http.ResponseWriter) { panic(http.ErrAbortHandler) },
 	} {
 		for _, charges := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s, charged %v", name, charges), func(t *testing.T) {
-				made := newTestTeeMade(t, func(writer http.ResponseWriter) {
-					testChutesWrite(writer, testChutesInitFrame+testChutesPieces(100, 1, 9))
-					// long enough for the broker to have read what is written
-					time.Sleep(time.Second)
-					end(writer)
-				})
-				made.broker.settings.ChargeBrokenOff = charges
-				got, charge, err := made.invokeFor(t, t.Context(), nil)
-				if pieces := strings.Count(got, `"e2e"`); pieces != 9 {
-					t.Errorf("the device got %d pieces", pieces)
+			t.Logf("%s, charged %v", name, charges)
+			arrived, over := make(chan struct{}), make(chan struct{})
+			made := newTestTeeMade(t, func(writer http.ResponseWriter) {
+				testChutesWrite(writer, testChutesInitFrame+testChutesPieces(100, 1, 9))
+				// the device has what is written
+				select {
+				case <-arrived:
+				case <-over:
 				}
-				if charges {
-					made.checkCharged(t, charge, err, 100, 9)
-				} else {
-					made.checkUnserved(t, charge, err)
-				}
+				end(writer)
 			})
+			made.onPiece = func(count int) {
+				if count == 9 {
+					close(arrived)
+				}
+			}
+			made.broker.settings.ChargeBrokenOff = charges
+			got, charge, err := made.invokeFor(t, t.Context(), nil)
+			close(over)
+			if pieces := strings.Count(got, `"e2e"`); pieces != 9 {
+				t.Errorf("the device got %d pieces", pieces)
+			}
+			if charges {
+				made.checkCharged(t, charge, err, 100, 9)
+			} else {
+				made.checkUnserved(t, charge, err)
+			}
 		}
 	}
 }
@@ -278,14 +321,13 @@ func TestComputeTeeAnswerWithoutACountNeverGoesOn(t *testing.T) {
 		"a count after it":      testChutesPieceFrame(250) + testChutesCountFrame(100, 8),
 		"a count that is wrong": "data: {\"usage\":{\"prompt_tokens\":1,\"total_tokens\":1,\"completion_tokens\":1}}\n\n" + testChutesPieceFrame(250),
 	} {
-		t.Run(name, func(t *testing.T) {
-			made := newTestTeeMade(t, func(writer http.ResponseWriter) { testChutesWrite(writer, testChutesInitFrame+answer) })
-			got, charge, err := made.invokeFor(t, t.Context(), nil)
-			made.checkUnserved(t, charge, err)
-			if strings.Contains(got, testChutesPieceFrame(250)) || 500 < len(got) {
-				t.Fatalf("%d bytes of an answer without a count went on", len(got))
-			}
-		})
+		t.Log(name)
+		made := newTestTeeMade(t, func(writer http.ResponseWriter) { testChutesWrite(writer, testChutesInitFrame+answer) })
+		got, charge, err := made.invokeFor(t, t.Context(), nil)
+		made.checkUnserved(t, charge, err)
+		if strings.Contains(got, testChutesPieceFrame(250)) || 500 < len(got) {
+			t.Fatalf("%d bytes of an answer without a count went on", len(got))
+		}
 	}
 }
 
@@ -303,31 +345,27 @@ func TestComputeTeeAnswerEndsAtTheAdmittedLimits(t *testing.T) {
 		{"a prompt past the window", testChutesPieces(1001, 1, 50), 1000, 1, 0},
 		{"three answers at once", strings.Repeat(testChutesPieces(100, 7, 7), 5000), 100, 201, 232},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			closed := make(chan bool, 1)
-			made := newTestTeeMade(t, func(writer http.ResponseWriter) {
-				testChutesWrite(writer, testChutesInitFrame+test.answer)
-				// the answer would go on for as long as the broker reads
-				ended := false
-				for range 1000 {
-					if _, err := io.WriteString(writer, testChutesPieceFrame(4000)); err != nil {
-						ended = true
-						break
-					}
+		t.Log(test.name)
+		closed := make(chan bool, 1)
+		made := newTestTeeMade(t, func(writer http.ResponseWriter) {
+			testChutesWrite(writer, testChutesInitFrame+test.answer)
+			// the answer goes on for as long as the broker holds the call open, and half a minute at most
+			err := http.NewResponseController(writer).SetWriteDeadline(time.Now().Add(30 * time.Second))
+			for err == nil {
+				if _, err = io.WriteString(writer, testChutesPieceFrame(4000)); err == nil {
 					writer.(http.Flusher).Flush()
-					time.Sleep(10 * time.Millisecond)
 				}
-				closed <- ended
-			})
-			got, charge, err := made.invokeFor(t, t.Context(), nil)
-			made.checkCharged(t, charge, err, test.input, min(test.output, uint64(made.terms.maxOutput)))
-			if pieces := strings.Count(got, `"e2e"`); pieces != test.pieces {
-				t.Errorf("the device got %d pieces, want %d", pieces, test.pieces)
 			}
-			if !<-closed {
-				t.Error("Chutes' call was left running")
-			}
+			closed <- !errors.Is(err, os.ErrDeadlineExceeded) && !errors.Is(err, http.ErrNotSupported)
 		})
+		got, charge, err := made.invokeFor(t, t.Context(), nil)
+		made.checkCharged(t, charge, err, test.input, min(test.output, uint64(made.terms.maxOutput)))
+		if pieces := strings.Count(got, `"e2e"`); pieces != test.pieces {
+			t.Errorf("the device got %d pieces, want %d", pieces, test.pieces)
+		}
+		if !<-closed {
+			t.Error("Chutes' call was left running")
+		}
 	}
 }
 

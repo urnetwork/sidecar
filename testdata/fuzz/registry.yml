@@ -449,6 +449,7 @@ rows:
       - {name: FuzzParseCertificate, package: smtpproof}
       - {name: FuzzParseServerKeyExchange, package: smtpproof}
       - {name: FuzzCheckHeaderBlock, package: smtpproof}
+      - {name: FuzzDecodePartStatement, package: smtpproof}
       - {name: FuzzEdgeHandshake, package: smtpproof, owner: SMTP-M0-02, seeds: [testdata/fuzz/FuzzEdgeHandshake]}
       - {name: FuzzEdgeRecordOrder, package: smtpproof, owner: SMTP-M9-21, milestone: M9}
       - {name: FuzzSmtpTranscript, package: smtpproof, owner: SMTP-M9-30, milestone: M9, seeds: [testdata/fuzz/FuzzSmtpTranscript]}

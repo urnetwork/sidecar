@@ -321,12 +321,11 @@ func TestNetworkLogIsLetGoWhenClosed(t *testing.T) {
 			runRound()
 		}
 		// an instance's goroutine sees the end of its context a moment after Close
-		for range 200 {
+		for deadline := time.Now().Add(testScaled(10 * time.Second)); time.Now().Before(deadline); runtime.Gosched() {
 			runtime.GC()
 			if reachableCount() == 0 {
 				break
 			}
-			time.Sleep(10 * time.Millisecond)
 		}
 		if count := reachableCount(); count != 0 {
 			t.Fatalf("%d of %d closed instances are still reachable", count, len(closed))

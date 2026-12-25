@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -236,13 +237,25 @@ func TestComputePolicyHolderRuns(t *testing.T) {
 		defer close(ended)
 		holder.Run(ctx)
 	}()
+	interval := computeservice.DefaultComputePolicyHolderSettings().RefreshInterval
 	await := func(version uint64) {
 		t.Helper()
-		for deadline := time.Now().Add(30 * time.Second); holderVersion(holder) != version; time.Sleep(5 * time.Millisecond) {
-			if deadline.Before(time.Now()) {
+		guard := time.After(30 * time.Second)
+		for {
+			// Run waits for its next pass once the last one has ended
+			pending, added := fixture.clock.WatchTimers()
+			if slices.ContainsFunc(pending, fixture.clock.Now().Add(interval).Equal) {
+				if holderVersion(holder) == version {
+					return
+				}
+				fixture.clock.Advance(interval)
+				continue
+			}
+			select {
+			case <-added:
+			case <-guard:
 				t.Fatalf("held %d, want %d", holderVersion(holder), version)
 			}
-			fixture.clock.Advance(time.Minute)
 		}
 	}
 	await(1)

@@ -42,7 +42,8 @@ type evsLocalTrim struct {
 	// the segment's id, 64 lowercase hex digits
 	SegmentId string `json:"s"`
 	ByteCount int64  `json:"n"`
-	// when the holder last showed no such segment, unix ms, 0 for never
+	// when the segment was last put off, unix ms, 0 for never: the holder showed none, or a version kept for offline
+	// reads named it
 	AskedMs int64 `json:"a,omitempty"`
 }
 
@@ -52,8 +53,10 @@ type evsLocalTrimState int
 const (
 	// in the cache, and nothing keeps it
 	evsLocalTrimFree evsLocalTrimState = iota
-	// pinned, or named by a version kept for offline reads
+	// pinned: looked at again at the next pass
 	evsLocalTrimKept
+	// named by a version kept for offline reads, which takes a look at every kept version to say
+	evsLocalTrimRead
 	// not in the cache any more
 	evsLocalTrimGone
 )
@@ -240,8 +243,15 @@ func (self *evsLocalTrimPass) trimRef(ctx context.Context, refId Id) error {
 	gone := false
 	var askErr error
 	for _, trim := range due {
-		if states[trim.SegmentId] != evsLocalTrimFree {
-			gone = gone || states[trim.SegmentId] == evsLocalTrimGone
+		switch states[trim.SegmentId] {
+		case evsLocalTrimGone:
+			gone = true
+			continue
+		case evsLocalTrimKept:
+			continue
+		case evsLocalTrimRead:
+			// that look is not taken again at every replay
+			asked[trim.SegmentId] = true
 			continue
 		}
 		if self.left <= 0 || engine.wakeWaits() {
@@ -279,7 +289,7 @@ func (self *evsLocalTrimPass) trimRef(ctx context.Context, refId Id) error {
 	return askErr
 }
 
-// The ref's record, and those of its list that replay applied and that the holder was not asked for within
+// The ref's record, and those of its list that replay applied and that were not put off within
 // EvsSettings.TrimRetryInterval.
 func (self *evsLocalTrimPass) due(ctx context.Context, refId Id) (*EvsGitRef, []*evsLocalTrim, error) {
 	engine := self.engine
@@ -486,7 +496,7 @@ func (self *evsMirrorCache) trimStatesWithLock(repoId Id, trims []*evsLocalTrim)
 			}
 			for _, name := range record.Objects {
 				if free[name] {
-					states[name[len(evsCacheSegmentDirectory):]] = evsLocalTrimKept
+					states[name[len(evsCacheSegmentDirectory):]] = evsLocalTrimRead
 				}
 			}
 		}
@@ -496,13 +506,9 @@ func (self *evsMirrorCache) trimStatesWithLock(repoId Id, trims []*evsLocalTrim)
 
 // Has every ref replayed from its first version: the records of what replay applied speak of a bare repository that is
 // not there any more. Each git-mode ref's record starts again, so the mount goes on following it, and its tips, held
-// paths, born journal and list go. Journals and imports stay, since they hold what was never published.
-func (self *EvsGitSyncEngine) forgetApplied(ctx context.Context) error {
-	release, err := self.takeReplaySlot(ctx)
-	if err != nil {
-		return err
-	}
-	defer release()
+// paths, born journal and list go. Imports stay, and so do journals, since they hold what was never published: each is
+// marked for the look that mend takes at it (evs_local_mend.go).
+func (self *EvsGitSyncEngine) forgetAppliedWithSlot(ctx context.Context) error {
 	refs, err := self.state.gitRefs()
 	if err != nil {
 		return err
@@ -533,11 +539,30 @@ func (self *EvsGitSyncEngine) forgetApplied(ctx context.Context) error {
 			}
 		}
 	}
+	if err := self.markJournals(ctx); err != nil {
+		return err
+	}
 	self.unregisterIndexes()
 	for _, ref := range refs {
 		if ref.Mode == protocol.EvsRefMode_EVS_REF_GIT {
 			self.Wake(ref.RefId)
 		}
 	}
+	return self.noteUnfilled()
+}
+
+// Notes for ready whether a ref the mount follows still waits for its first replay into a bare repository made again,
+// by the records, so a restart in between knows it too.
+func (self *EvsGitSyncEngine) noteUnfilled() error {
+	refs, err := self.state.gitRefs()
+	if err != nil {
+		return err
+	}
+	unfilled := slices.ContainsFunc(refs, func(ref *EvsGitRef) bool {
+		return ref.Mode == protocol.EvsRefMode_EVS_REF_GIT && ref.Version == 0
+	})
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.unfilled = unfilled
 	return nil
 }

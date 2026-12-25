@@ -210,57 +210,56 @@ func (self *harnessDropWorld) effects(want int) {
 func TestHarnessDropElsewhereOfAnActionThatStillWaits(t *testing.T) {
 	for _, approved := range []string{"", "before the Drop", "after the Drop"} {
 		for _, heard := range []string{"approvals", "threads"} {
-			t.Run(approved+" "+heard, func(t *testing.T) {
-				world := newHarnessDropWorld(t)
-				if approved == "before the Drop" {
-					world.approve()
-				}
-				if err := world.drop(); err != nil {
-					t.Fatal(err)
-				}
-				if approved == "after the Drop" {
-					world.approve()
-				}
-				if want := (ApprovalAsked{SidecarId: world.approval.spend.laptop, RunId: world.agent.run.Id(), AgentId: world.agent.id}); len(world.approver.asked) != 1 ||
-					world.approver.asked[0].SidecarId != want.SidecarId || world.approver.asked[0].RunId != want.RunId || world.approver.asked[0].AgentId != want.AgentId ||
-					!slices.Equal(world.approver.asked[0].ApprovalIds, []Id{world.approvalId}) {
-					t.Fatalf("the phone took back %+v", world.approver.asked)
-				}
-				world.shown("dropped", "dropped", true)
+			t.Log(approved + " " + heard)
+			world := newHarnessDropWorld(t)
+			if approved == "before the Drop" {
+				world.approve()
+			}
+			if err := world.drop(); err != nil {
+				t.Fatal(err)
+			}
+			if approved == "after the Drop" {
+				world.approve()
+			}
+			if want := (ApprovalAsked{SidecarId: world.approval.spend.laptop, RunId: world.agent.run.Id(), AgentId: world.agent.id}); len(world.approver.asked) != 1 ||
+				world.approver.asked[0].SidecarId != want.SidecarId || world.approver.asked[0].RunId != want.RunId || world.approver.asked[0].AgentId != want.AgentId ||
+				!slices.Equal(world.approver.asked[0].ApprovalIds, []Id{world.approvalId}) {
+				t.Fatalf("the phone took back %+v", world.approver.asked)
+			}
+			world.shown("dropped", "dropped", true)
 
-				// the laptop is back, and either poll may be the first
-				for _, first := range []bool{true, false} {
-					var err error
-					if first == (heard == "approvals") {
-						err = world.approval.inbox.Poll(t.Context())
-					} else {
-						err = world.settle()
-					}
-					if err != nil {
-						t.Fatal(err)
-					}
+			// the laptop is back, and either poll may be the first
+			for _, first := range []bool{true, false} {
+				var err error
+				if first == (heard == "approvals") {
+					err = world.approval.inbox.Poll(t.Context())
+				} else {
+					err = world.settle()
 				}
-				ended := world.events.until(t, HarnessEventCallResumed)
-				if call := ended[len(ended)-1].ParkedCall(); call == nil || call.Outcome != HarnessParkedWithdrawn {
-					t.Fatalf("the call ended as %+v", call)
-				}
-				world.agent.parkedWorkers.Wait()
-				if err := world.settle(); err != nil {
+				if err != nil {
 					t.Fatal(err)
 				}
-				world.shown("dropped", "taken_back", false)
-				world.effects(0)
-				if got := world.approval.status(world.approvalId); got != ApprovalStatusCancelled {
-					t.Fatalf("the request is %s", got)
-				}
-				if world.laptop.harness.threadLog().waits(world.agent.id) {
-					t.Fatal("a thread opened after the Drop still shows an approval to answer")
-				}
-				// a Drop is no word to the agent: it doesn't go on, and asks no model
-				if world.agent.Running() || len(world.laptop.router.made()) != 2 {
-					t.Fatalf("the agent went on, with %d calls", len(world.laptop.router.made()))
-				}
-			})
+			}
+			ended := world.events.until(t, HarnessEventCallResumed)
+			if call := ended[len(ended)-1].ParkedCall(); call == nil || call.Outcome != HarnessParkedWithdrawn {
+				t.Fatalf("the call ended as %+v", call)
+			}
+			world.agent.parkedWorkers.Wait()
+			if err := world.settle(); err != nil {
+				t.Fatal(err)
+			}
+			world.shown("dropped", "taken_back", false)
+			world.effects(0)
+			if got := world.approval.status(world.approvalId); got != ApprovalStatusCancelled {
+				t.Fatalf("the request is %s", got)
+			}
+			if world.laptop.harness.threadLog().waits(world.agent.id) {
+				t.Fatal("a thread opened after the Drop still shows an approval to answer")
+			}
+			// a Drop is no word to the agent: it doesn't go on, and asks no model
+			if world.agent.Running() || len(world.laptop.router.made()) != 2 {
+				t.Fatalf("the agent went on, with %d calls", len(world.laptop.router.made()))
+			}
 		}
 	}
 }

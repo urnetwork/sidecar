@@ -49,93 +49,91 @@ func harnessTestSaysCutOff(t *testing.T, harness *Harness) bool {
 // again at a start after that, and no longer once the person had it go on.
 func TestHarnessCutOffSaysSoUntilItGoesOn(t *testing.T) {
 	for _, end := range []string{"the app is quit", "the process is killed"} {
-		t.Run(end, func(t *testing.T) {
-			openRuns := newHarnessTestStoreOpenRuns(t)
-			router := newHarnessScriptedRouter(t)
-			world := newHarnessTestWorld(t, router, nil, &HarnessArgs{OpenRuns: openRuns})
-			world.harness.runReader = &harnessTestRunReader{journal: world.journal}
-			agent := world.agent(t, &HarnessAgentSpec{Name: "keeper"})
-			held := harnessTextCall("never finished")
-			held.release = make(chan struct{})
-			router.script(held)
-			if err := agent.Prompt(t.Context(), "work", nil); err != nil {
-				t.Fatal(err)
-			}
-			<-router.called
-			if harnessTestSaysCutOff(t, world.harness) {
-				t.Error("a session at work says that it was cut off")
-			}
-			if end == "the app is quit" {
-				world.harness.Close()
-			}
-			// a killed process writes nothing more: the first Harness stays as it was, its call held until the test ends
+		t.Log(end)
+		openRuns := newHarnessTestStoreOpenRuns(t)
+		router := newHarnessScriptedRouter(t)
+		world := newHarnessTestWorld(t, router, nil, &HarnessArgs{OpenRuns: openRuns})
+		world.harness.runReader = &harnessTestRunReader{journal: world.journal}
+		agent := world.agent(t, &HarnessAgentSpec{Name: "keeper"})
+		held := harnessTextCall("never finished")
+		held.release = make(chan struct{})
+		router.script(held)
+		if err := agent.Prompt(t.Context(), "work", nil); err != nil {
+			t.Fatal(err)
+		}
+		<-router.called
+		if harnessTestSaysCutOff(t, world.harness) {
+			t.Error("a session at work says that it was cut off")
+		}
+		if end == "the app is quit" {
+			world.harness.Close()
+		}
+		// a killed process writes nothing more: the first Harness stays as it was, its call held until the test ends
 
-			calls := len(router.made())
-			next, again := harnessTestNextStart(t, world, openRuns)
-			if !harnessTestSaysCutOff(t, next) {
-				t.Fatal("the next start does not say that the session was cut off")
-			}
-			if again.Running() || len(router.made()) != calls {
-				t.Fatalf("the start went on by itself: running %t, %d calls", again.Running(), len(router.made())-calls)
-			}
-			next.Close()
-			next, again = harnessTestNextStart(t, world, openRuns)
-			if !harnessTestSaysCutOff(t, next) {
-				t.Fatal("a second start no longer says it")
-			}
+		calls := len(router.made())
+		next, again := harnessTestNextStart(t, world, openRuns)
+		if !harnessTestSaysCutOff(t, next) {
+			t.Fatal("the next start does not say that the session was cut off")
+		}
+		if again.Running() || len(router.made()) != calls {
+			t.Fatalf("the start went on by itself: running %t, %d calls", again.Running(), len(router.made())-calls)
+		}
+		next.Close()
+		next, again = harnessTestNextStart(t, world, openRuns)
+		if !harnessTestSaysCutOff(t, next) {
+			t.Fatal("a second start no longer says it")
+		}
 
-			router.script(harnessTextCall("done"))
-			if err := again.Prompt(t.Context(), "go on", nil); err != nil {
-				t.Fatal(err)
-			}
-			if err := again.WaitForIdle(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			if harnessTestSaysCutOff(t, next) {
-				t.Error("a session that went on still says that it was cut off")
-			}
-			next.Close()
-			next, _ = harnessTestNextStart(t, world, openRuns)
-			if harnessTestSaysCutOff(t, next) {
-				t.Error("the start after it went on says that it was cut off")
-			}
-		})
+		router.script(harnessTextCall("done"))
+		if err := again.Prompt(t.Context(), "go on", nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := again.WaitForIdle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if harnessTestSaysCutOff(t, next) {
+			t.Error("a session that went on still says that it was cut off")
+		}
+		next.Close()
+		next, _ = harnessTestNextStart(t, world, openRuns)
+		if harnessTestSaysCutOff(t, next) {
+			t.Error("the start after it went on says that it was cut off")
+		}
 	}
 }
 
 // A prompt that came to its end, that failed or that the person stopped was not cut off.
 func TestHarnessEndedPromptWasNotCutOff(t *testing.T) {
 	for _, end := range []string{"ended", "failed", "stopped"} {
-		t.Run(end, func(t *testing.T) {
-			openRuns := newHarnessTestStoreOpenRuns(t)
-			router := newHarnessScriptedRouter(t)
-			world := newHarnessTestWorld(t, router, nil, &HarnessArgs{OpenRuns: openRuns})
-			world.harness.runReader = &harnessTestRunReader{journal: world.journal}
-			agent := world.agent(t, &HarnessAgentSpec{Name: "keeper"})
-			call := harnessTextCall("an answer")
-			switch end {
-			case "failed":
-				call = &harnessScriptedCall{refuse: newInferError(InferErrorEngineFailed, "it failed")}
-			case "stopped":
-				call.release = make(chan struct{})
-			}
-			router.script(call)
-			if err := agent.Prompt(t.Context(), "work", nil); err != nil {
-				t.Fatal(err)
-			}
-			<-router.called
-			if end == "stopped" {
-				agent.(*harnessAgent).stop(true)
-			}
-			if err := agent.WaitForIdle(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			world.harness.Close()
-			next, _ := harnessTestNextStart(t, world, openRuns)
-			if harnessTestSaysCutOff(t, next) {
-				t.Errorf("a prompt that %s says that it was cut off", end)
-			}
-		})
+		t.Log(end)
+		openRuns := newHarnessTestStoreOpenRuns(t)
+		router := newHarnessScriptedRouter(t)
+		world := newHarnessTestWorld(t, router, nil, &HarnessArgs{OpenRuns: openRuns})
+		world.harness.runReader = &harnessTestRunReader{journal: world.journal}
+		agent := world.agent(t, &HarnessAgentSpec{Name: "keeper"})
+		call := harnessTextCall("an answer")
+		switch end {
+		case "failed":
+			call = &harnessScriptedCall{refuse: newInferError(InferErrorEngineFailed, "it failed")}
+		case "stopped":
+			call.release = make(chan struct{})
+		}
+		router.script(call)
+		if err := agent.Prompt(t.Context(), "work", nil); err != nil {
+			t.Fatal(err)
+		}
+		<-router.called
+		if end == "stopped" {
+			agent.(*harnessAgent).stop(true)
+		}
+		if err := agent.WaitForIdle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		world.harness.Close()
+		next, _ := harnessTestNextStart(t, world, openRuns)
+		if harnessTestSaysCutOff(t, next) {
+			t.Errorf("a prompt that %s says that it was cut off", end)
+		}
 	}
 }
 

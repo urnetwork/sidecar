@@ -19,7 +19,9 @@ type hastyTestClock struct {
 
 func (self *hastyTestClock) After(timeout time.Duration) <-chan time.Time {
 	self.advance(timeout)
-	return time.After(0)
+	over := make(chan time.Time, 1)
+	over <- self.Now()
+	return over
 }
 
 // The 12 words are entered once, though the store doesn't answer the first reads after the admission. They are erased at

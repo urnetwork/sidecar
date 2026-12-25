@@ -107,7 +107,8 @@ func TestProgramSaveTakesPresenceOnce(t *testing.T) {
 			return err
 		}},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		func() {
 			world := newTestProgramSaves(t)
 			if err := current.save(world); err != nil {
 				t.Fatal(err)
@@ -127,7 +128,7 @@ func TestProgramSaveTakesPresenceOnce(t *testing.T) {
 			if err := current.save(world); !errors.Is(err, sidecar.ErrSidecarActPresence) || world.newest().EntryId != world.version || len(world.person.Asked()) != 1 {
 				t.Fatalf("refused: %v, asked %v", err, world.person.Asked())
 			}
-		})
+		}()
 	}
 }
 

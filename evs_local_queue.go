@@ -18,9 +18,9 @@ type evsGitQueueSlot struct {
 	Seq uint64 `json:"seq"`
 }
 
-// Whether a verified head covered this edit or a tip conflict ended it.
+// Whether a verified head covered this edit, or a tip conflict or the loss of its commits ended it.
 func (self *evsQueueGit) retired() bool {
-	return self.Covered || self.TipConflict
+	return self.Covered || self.TipConflict || self.Lost
 }
 
 // Reserve before moving the local ref. A restart can discard an unlinked reservation under the apply lock.
@@ -145,6 +145,10 @@ func (self *EvsGitReceiver) recoverGit(ctx context.Context, refId Id, journal *E
 	if record.Git.retired() {
 		journal.deleteUpdate(update.Seq)
 		return self.engine.state.writeJournal(refId, journal)
+	}
+	if journal.Remade {
+		// mend's to judge
+		return nil
 	}
 	if record.Git.Accepted {
 		if update.State == EvsJournalReceived {
@@ -278,6 +282,19 @@ func (self *EvsGitReceiver) publishQueued(ctx context.Context, refId Id) error {
 	if err != nil {
 		return err
 	}
+	if err := self.engine.stand(ctx); err != nil {
+		return err
+	}
+	if err := self.mend(ctx, refId); err != nil {
+		if errors.Is(err, ErrSidecarServiceTokenNoClient) {
+			return self.holdOfflineAtLocal(ctx, refId)
+		}
+		if _, offline := EvsHolderOfflineOf(err); offline {
+			self.queue(refId, self.settings.QueueRetryInterval)
+			return nil
+		}
+		return err
+	}
 	if source == nil {
 		return self.publishPrefix(ctx, refId, nil)
 	}
@@ -343,10 +360,16 @@ func (self *EvsGitReceiver) deliverGit(ctx context.Context, first *evsQueueRecor
 	if source == nil || *source != *first.Source {
 		return false, errEvsQueueStoreChanged
 	}
+	if err := self.engine.stand(ctx); err != nil {
+		return false, err
+	}
 	if err := self.recoverGitTransfer(ctx, refId, source); err != nil {
 		return false, err
 	}
 	if err := self.engine.recoverConflictHandoff(ctx, refId, source); err != nil {
+		return false, err
+	}
+	if err := self.mend(ctx, refId); err != nil {
 		return false, err
 	}
 	var current *evsQueueRecord
@@ -428,6 +451,10 @@ func (self *EvsGitReceiver) deliverGit(ctx context.Context, first *evsQueueRecor
 		}
 		self.client.emit(SidecarEvent{Kind: SidecarEventEvsConflict, RepoId: &current.RepoId, RefId: &refId, RequestId: &current.QueueId})
 		return true, nil
+	}
+	if current.Git.Lost {
+		current.State, current.Code = EvsQueueRefused, EvsQueueCodeContent
+		return true, queue.end(current)
 	}
 	current.State = EvsQueueCommitted
 	return true, queue.end(current)
@@ -621,7 +648,7 @@ func (self *EvsGitReceiver) resolveLinked(ctx context.Context, refId Id, source 
 // Adopt only proven LOCAL edits from a pre-slot journal. Their relative order is known on this ref.
 // Admission starts at the present tail of the source queue. No timestamp reconstructs historic cross-kind order.
 func (self *EvsGitReceiver) admitLegacy(ctx context.Context, refId Id, journal *EvsJournalRef) error {
-	if journal.Source == nil || journal.Conflict != nil || len(journal.Attempts) != 0 || journal.HoldCode != "" {
+	if journal.Source == nil || journal.Conflict != nil || len(journal.Attempts) != 0 || journal.HoldCode != "" || journal.Remade {
 		return nil
 	}
 	needed := false
@@ -708,6 +735,7 @@ func (self *EvsGitSyncEngine) transferGit(from Id, original *EvsJournalRef, to I
 	updates[len(updates)-1].New = evsOidText(&intent.Commit)
 	if len(target.Updates) == 0 {
 		target.RefName, target.Source, target.TransferFrom = intent.RefName, original.Source, &from
+		target.Remade = original.Remade
 		target.Updates = updates
 		target.NextSeq = updates[len(updates)-1].Seq
 		if err := self.state.writeJournal(to, target); err != nil {

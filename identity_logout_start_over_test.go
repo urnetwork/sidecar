@@ -94,47 +94,46 @@ func TestASignOutAfterAStartOverIsFinishedByTheNextStart(t *testing.T) {
 		{name: "own storage", state: SidecarLogoutStorageOwn, args: testLogoutDeletes},
 		{name: "storage that can't be read", state: SidecarLogoutStorageUnknown, args: testLogoutKeeps, keeps: true},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			world := newStartedOverTestWorld(t, true)
-			world.install(t)
-			networkId, newSidecarId := world.api.networkId, world.sidecar.Identity().SidecarId
-			object := world.putStoreObject(t)
-			starts := newTestHarnessStartsOn(t, world.instance, networkId)
-			folders := []string{world.unsavedFolder(t, starts, world.oldSidecarId), world.unsavedFolder(t, starts, newSidecarId)}
-			world.requireUnsavedCount(t, starts, 2)
-			setTestLogoutStorage(t, &SidecarLogoutStorage{State: c.state})
-			if _, err := world.sidecar.BeginLogout(t.Context(), c.args); err != nil {
-				t.Fatal(err)
-			}
-			world.requireRetained(t)
-			// the count stands until the folders go
-			world.requireUnsavedCount(t, starts, 2)
-			world.close(t)
+		t.Log(c.name)
+		world := newStartedOverTestWorld(t, true)
+		world.install(t)
+		networkId, newSidecarId := world.api.networkId, world.sidecar.Identity().SidecarId
+		object := world.putStoreObject(t)
+		starts := newTestHarnessStartsOn(t, world.instance, networkId)
+		folders := []string{world.unsavedFolder(t, starts, world.oldSidecarId), world.unsavedFolder(t, starts, newSidecarId)}
+		world.requireUnsavedCount(t, starts, 2)
+		setTestLogoutStorage(t, &SidecarLogoutStorage{State: c.state})
+		if _, err := world.sidecar.BeginLogout(t.Context(), c.args); err != nil {
+			t.Fatal(err)
+		}
+		world.requireRetained(t)
+		// the count stands until the folders go
+		world.requireUnsavedCount(t, starts, 2)
+		world.close(t)
 
-			world.openWith(t, nil, nil, nil)
-			for path := range backendSnapshot(t, world.backend) {
-				if strings.Contains(path, networkId.String()) && !(c.keeps && path == object) {
-					t.Errorf("%s stayed", path)
-				}
+		world.openWith(t, nil, nil, nil)
+		for path := range backendSnapshot(t, world.backend) {
+			if strings.Contains(path, networkId.String()) && !(c.keeps && path == object) {
+				t.Errorf("%s stayed", path)
 			}
-			document := world.instance.currentDocument()
-			if document.recordsNetwork(networkId) || document.erasesNetwork(networkId) || 0 <= document.retainedNetworkIndex(networkId) ||
-				len(world.instance.KeptDevices(networkId)) != 0 {
-				t.Errorf("sidecar.json still has the network: %+v", document)
+		}
+		document := world.instance.currentDocument()
+		if document.recordsNetwork(networkId) || document.erasesNetwork(networkId) || 0 <= document.retainedNetworkIndex(networkId) ||
+			len(world.instance.KeptDevices(networkId)) != 0 {
+			t.Errorf("sidecar.json still has the network: %+v", document)
+		}
+		kept := world.instance.KeptStorage()
+		if keeps := slices.ContainsFunc(kept, func(kept SidecarKeptStorage) bool { return kept.NetworkId == networkId }); keeps != c.keeps || c.keeps != (len(kept) != 0) {
+			t.Errorf("the storage kept here: %+v", kept)
+		}
+		if c.keeps {
+			readBackend(t, world.backend, object)
+		}
+		starts.nextIn(world.instance, otherTestNetworkId)
+		for _, folder := range folders {
+			if starts.stands(folder) {
+				t.Errorf("the folder %s stayed", folder)
 			}
-			kept := world.instance.KeptStorage()
-			if keeps := slices.ContainsFunc(kept, func(kept SidecarKeptStorage) bool { return kept.NetworkId == networkId }); keeps != c.keeps || c.keeps != (len(kept) != 0) {
-				t.Errorf("the storage kept here: %+v", kept)
-			}
-			if c.keeps {
-				readBackend(t, world.backend, object)
-			}
-			starts.nextIn(world.instance, otherTestNetworkId)
-			for _, folder := range folders {
-				if starts.stands(folder) {
-					t.Errorf("the folder %s stayed", folder)
-				}
-			}
-		})
+		}
 	}
 }

@@ -2067,52 +2067,51 @@ func TestMailConfigWhoMayEndTheNetworksAdminAddress(t *testing.T) {
 		{name: "a Member leaves an Owner's", owners: []Id{maker}},
 		{name: "a Member leaves one whose maker is neither now"},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			repo, authority := newMailConfigTestWorld(t)
-			authority.roles(c.owners, c.admins)
-			path := testMailConfigAddressPath(t, address)
-			repo.commit(path, maker, testMailConfigAddressBytes(t, protocol.MailAddressKind_MAIL_ADDRESS_ADMIN, testMailConfigMailboxId, maker))
-			running := newMailConfigTestDevice(t, repo, authority, testMailConfigDesktopId, nil)
-			running.sync(t)
-			device := newMailConfigTestDevice(t, repo, authority, other, nil)
-			ctx := context.Background()
+		t.Log(c.name)
+		repo, authority := newMailConfigTestWorld(t)
+		authority.roles(c.owners, c.admins)
+		path := testMailConfigAddressPath(t, address)
+		repo.commit(path, maker, testMailConfigAddressBytes(t, protocol.MailAddressKind_MAIL_ADDRESS_ADMIN, testMailConfigMailboxId, maker))
+		running := newMailConfigTestDevice(t, repo, authority, testMailConfigDesktopId, nil)
+		running.sync(t)
+		device := newMailConfigTestDevice(t, repo, authority, other, nil)
+		ctx := context.Background()
 
-			err := device.config.DeleteAddress(ctx, &MailDeleteAddressArgs{LocalPart: "admin"})
-			if c.ends && err != nil || !c.ends && !errors.Is(err, ErrMailConfigNotOwner) {
-				t.Fatalf("the removal: %v", err)
+		err := device.config.DeleteAddress(ctx, &MailDeleteAddressArgs{LocalPart: "admin"})
+		if c.ends && err != nil || !c.ends && !errors.Is(err, ErrMailConfigNotOwner) {
+			t.Fatalf("the removal: %v", err)
+		}
+		if !c.ends {
+			if repo.versionCount(path) != 1 {
+				t.Fatal("a refused removal wrote")
 			}
-			if !c.ends {
-				if repo.versionCount(path) != 1 {
-					t.Fatal("a refused removal wrote")
+			// a program that asks nobody
+			repo.commit(path, other, nil)
+		}
+		readers := func() []*mailConfigTestDevice {
+			running.sync(t)
+			fresh := newMailConfigTestDevice(t, repo, authority, testMailConfigDesktopId, nil)
+			fresh.sync(t)
+			return []*mailConfigTestDevice{running, fresh}
+		}
+		// one that starts now finds no file, whoever removed it, until something stands there again
+		for index, reader := range readers() {
+			if lookup := reader.resolve(t, address); lookup.Known != (!c.ends && reader == running) {
+				t.Errorf("reader %d after the removal: %+v", index, lookup)
+			}
+		}
+		repo.commit(path, other, testMailConfigAddressBytes(t, protocol.MailAddressKind_MAIL_ADDRESS_ADMIN, testMailConfigOtherBoxId, other))
+		mailboxRepoId := testMailConfigMailboxId
+		if c.ends {
+			mailboxRepoId = testMailConfigOtherBoxId
+		}
+		for index, reader := range readers() {
+			for _, alias := range []string{address, "postmaster@acme.root.example"} {
+				if lookup := reader.resolve(t, alias); !lookup.Known || lookup.MailboxRepoId != mailboxRepoId {
+					t.Errorf("reader %d, %s made again: %+v", index, alias, lookup)
 				}
-				// a program that asks nobody
-				repo.commit(path, other, nil)
 			}
-			readers := func() []*mailConfigTestDevice {
-				running.sync(t)
-				fresh := newMailConfigTestDevice(t, repo, authority, testMailConfigDesktopId, nil)
-				fresh.sync(t)
-				return []*mailConfigTestDevice{running, fresh}
-			}
-			// one that starts now finds no file, whoever removed it, until something stands there again
-			for index, reader := range readers() {
-				if lookup := reader.resolve(t, address); lookup.Known != (!c.ends && reader == running) {
-					t.Errorf("reader %d after the removal: %+v", index, lookup)
-				}
-			}
-			repo.commit(path, other, testMailConfigAddressBytes(t, protocol.MailAddressKind_MAIL_ADDRESS_ADMIN, testMailConfigOtherBoxId, other))
-			mailboxRepoId := testMailConfigMailboxId
-			if c.ends {
-				mailboxRepoId = testMailConfigOtherBoxId
-			}
-			for index, reader := range readers() {
-				for _, alias := range []string{address, "postmaster@acme.root.example"} {
-					if lookup := reader.resolve(t, alias); !lookup.Known || lookup.MailboxRepoId != mailboxRepoId {
-						t.Errorf("reader %d, %s made again: %+v", index, alias, lookup)
-					}
-				}
-			}
-		})
+		}
 	}
 }
 

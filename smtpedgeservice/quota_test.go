@@ -267,6 +267,9 @@ func TestQuotaRedisFailingFailsOpenOnOneDaysCount(t *testing.T) {
 	}
 	// the per-message caps hold while failing open
 	q.reserve(q.request(communityLimits(), 6), protocol.SmtpPreambleCode_SMTP_PREAMBLE_QUOTA, "recipients_per_message")
+	request := q.request(communityLimits(), 1)
+	request.MessageByteCount = 5*1024*1024 + 1
+	q.reserve(request, protocol.SmtpPreambleCode_SMTP_PREAMBLE_QUOTA, "message_bytes")
 }
 
 func TestQuotaHaltsHoldInMemoryAndInRedis(t *testing.T) {

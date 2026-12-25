@@ -172,23 +172,22 @@ func TestHonestProofsAreAccepted(t *testing.T) {
 		for _, params := range []*Params{ParamsAes, ParamsChacha12} {
 			for _, keep := range []bool{true, false} {
 				name := fmt.Sprintf("%d-%d-%d/%s/keep=%v", load.hashes, load.blocks, load.chachas, params.name, keep)
-				t.Run(name, func(t *testing.T) {
-					shape := measureForTest(t, load.claim(false))
-					proof := proveForTest(t, settingsFor(params, keep), load.claim(true))
-					if int64(len(proof)) != shape.ProofByteCount() {
-						t.Fatalf("the proof has %d octets and its shape says %d", len(proof), shape.ProofByteCount())
-					}
-					if err := verifyForTest(load.claim(false), shape, proof); err != nil {
-						t.Fatalf("an honest proof was refused: %v (%d witness bits, %d constraints)", err, shape.WitnessBitCount, shape.ConstraintCount)
-					}
-					// one pass, the counts from the head
-					if err := verifyForTest(load.claim(false), nil, proof); err != nil {
-						t.Fatalf("an honest proof was refused with the head's counts: %v", err)
-					}
-					if ProofByteCountFor(shape.WitnessBitCount) != int64(len(proof)) {
-						t.Fatal("ProofByteCountFor disagrees with the proof")
-					}
-				})
+				t.Log(name)
+				shape := measureForTest(t, load.claim(false))
+				proof := proveForTest(t, settingsFor(params, keep), load.claim(true))
+				if int64(len(proof)) != shape.ProofByteCount() {
+					t.Fatalf("the proof has %d octets and its shape says %d", len(proof), shape.ProofByteCount())
+				}
+				if err := verifyForTest(load.claim(false), shape, proof); err != nil {
+					t.Fatalf("an honest proof was refused: %v (%d witness bits, %d constraints)", err, shape.WitnessBitCount, shape.ConstraintCount)
+				}
+				// one pass, the counts from the head
+				if err := verifyForTest(load.claim(false), nil, proof); err != nil {
+					t.Fatalf("an honest proof was refused with the head's counts: %v", err)
+				}
+				if ProofByteCountFor(shape.WitnessBitCount) != int64(len(proof)) {
+					t.Fatal("ProofByteCountFor disagrees with the proof")
+				}
 			}
 		}
 	}
@@ -197,19 +196,18 @@ func TestHonestProofsAreAccepted(t *testing.T) {
 // Witness counts on each side of the octet and chunk boundaries, with a circuit of plain ANDs and XORs.
 func TestEdgesOfTheLayoutAreAccepted(t *testing.T) {
 	for _, count := range []int{0, 1, 7, 8, 9, 640, 641, 1023 - tailBits, 1024 - tailBits, 1025 - tailBits, chunkBits - 1, chunkBits, chunkBits + 1, 2*chunkBits - tailBits, 2*chunkBits - tailBits + 1} {
-		t.Run(fmt.Sprint(count), func(t *testing.T) {
-			claim := chainClaim(count, 5, true)
-			shape := measureForTest(t, chainClaim(count, 5, false))
-			if shape.WitnessBitCount != count {
-				t.Fatalf("%d witness bits, wanted %d", shape.WitnessBitCount, count)
+		t.Log(fmt.Sprint(count))
+		claim := chainClaim(count, 5, true)
+		shape := measureForTest(t, chainClaim(count, 5, false))
+		if shape.WitnessBitCount != count {
+			t.Fatalf("%d witness bits, wanted %d", shape.WitnessBitCount, count)
+		}
+		for _, keep := range []bool{true, false} {
+			proof := proveForTest(t, settingsFor(nil, keep), claim) // DefaultParams: ChaCha12 in wasm, where software AES is slow
+			if err := verifyForTest(chainClaim(count, 5, false), shape, proof); err != nil {
+				t.Fatalf("keep=%v: an honest proof was refused: %v", keep, err)
 			}
-			for _, keep := range []bool{true, false} {
-				proof := proveForTest(t, settingsFor(nil, keep), claim) // DefaultParams: ChaCha12 in wasm, where software AES is slow
-				if err := verifyForTest(chainClaim(count, 5, false), shape, proof); err != nil {
-					t.Fatalf("keep=%v: an honest proof was refused: %v", keep, err)
-				}
-			}
-		})
+		}
 	}
 }
 

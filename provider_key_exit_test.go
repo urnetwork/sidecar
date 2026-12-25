@@ -29,7 +29,7 @@ func (self *testProviderKeyDevice) keptExit(t testing.TB) Id {
 // lets it go, and the next auto picks anew. What a removed device picked is picked again.
 func TestProviderKeyKeepsOneExit(t *testing.T) {
 	online := newTestProviderKeyNet(t)
-	online.serve("api.anthropic.com", testProviderKeyAnthropicList)
+	online.serve(testProviderKeyAnthropicHost, testProviderKeyAnthropicList)
 	world, member, desktop, laptop := newTestProviderKeyWorld(t, &testProviderKeyDeviceArgs{net: online})
 	entry := desktop.save(t, testProviderKeySave(testProviderKeyCanary))
 	testProviderKeyShare(t, entry.RepoId, desktop, laptop)
@@ -95,7 +95,8 @@ func TestProviderKeyExitChosen(t *testing.T) {
 		"the kept one is away":            {choice: "auto", held: german, openErr: away, pins: []*ServiceExit{german}, refused: true},
 		"an enclave":                      {choice: "enclave:agents", refused: true},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		func() {
 			online := newTestProviderKeyNet(t)
 			pins, asked := []*ServiceExit{}, false
 			window, err := openProviderKeyExit(t.Context(), nil, test.choice, test.held, func(ctx context.Context, previous *ServiceExit, next *ServiceExit) (*ServiceExit, error) {
@@ -138,7 +139,7 @@ func TestProviderKeyExitChosen(t *testing.T) {
 				t.Errorf("it leaves by %s", id)
 			}
 			window.Close()
-		})
+		}()
 	}
 }
 

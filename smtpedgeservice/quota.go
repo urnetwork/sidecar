@@ -69,8 +69,9 @@ const (
 	smtpQuotaReasonMemoryLabel  = "label_halt"
 	smtpQuotaReasonFallbackFull = "fallback_full"
 	smtpQuotaReasonProofBytes   = "proof_bytes_per_day"
-	// the script's word for the per-message recipient cap, which the fail-open path answers too
+	// the script's words for the per-message caps, which the fail-open path answers too
 	smtpQuotaReasonRecipientsPerMessage = "recipients_per_message"
+	smtpQuotaReasonMessageBytes         = "message_bytes"
 )
 
 // {smq_<networkId>}, the network's one key (§19.7's tag list).
@@ -360,6 +361,10 @@ func (self *SmtpQuota) reserveFailOpen(request *SmtpQuotaRequest, member string,
 	recipientMessageLimit := smtpLimit(request.Limits, SmtpLimitRecipientsPerMessage)
 	if recipientMessageLimit != -1 && recipientMessageLimit < int64(request.RecipientCount) {
 		return self.refuse(protocol.SmtpPreambleCode_SMTP_PREAMBLE_QUOTA, self.settings.QuotaRetryTimeout, smtpQuotaReasonRecipientsPerMessage), nil
+	}
+	messageByteLimit := smtpLimit(request.Limits, SmtpLimitMessageBytes)
+	if messageByteLimit != -1 && uint64(messageByteLimit) < request.MessageByteCount {
+		return self.refuse(protocol.SmtpPreambleCode_SMTP_PREAMBLE_QUOTA, self.settings.QuotaRetryTimeout, smtpQuotaReasonMessageBytes), nil
 	}
 	refusal := func() string {
 		self.stateLock.Lock()

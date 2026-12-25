@@ -90,7 +90,7 @@ func (self *ComputePolicyTicket) newerThan(other *ComputePolicyTicket) bool {
 
 // §5.4's bounds: a batch at most TicketBatchMaxLifetime from its sitting, or BuilderTicketBatchMaxLifetime where the
 // build machine signed it, a window at most TicketMaxWindow, starting no earlier than the sitting and ending no later
-// than the batch.
+// than the batch; and a version the build machine may name.
 func (self *ComputePolicyTicket) withinBounds(settings *AttestSettings) error {
 	batch := self.Batch
 	lifetime := settings.ticketBatchLifetime(self.signer.Builder)
@@ -107,6 +107,8 @@ func (self *ComputePolicyTicket) withinBounds(settings *AttestSettings) error {
 		return computePolicyTicketError("its window passes %s", settings.TicketMaxWindow)
 	case batch.Expires.Before(self.NotAfter):
 		return computePolicyTicketError("its window passes its batch's expiry")
+	case self.signer.Builder && settings.BuilderPolicyMaxVersion < self.PolicyVersion:
+		return fmt.Errorf("%w: %w", ErrComputePolicyRefused, errComputePolicyBuilderVersion)
 	}
 	return nil
 }

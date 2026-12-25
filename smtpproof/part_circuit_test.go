@@ -82,7 +82,8 @@ func TestPartCircuitsRefuseLies(t *testing.T) {
 	}
 }
 
-// The header scan over F2 leaves the reference's state, or refuses where it refuses, at every cut.
+// The header scan over F2 leaves the reference's state, or refuses where it refuses, at every cut. It takes minutes, so
+// SMTPPROOF_REAL_PROOFS_PART="2/4" takes a share of the blocks.
 func TestHeaderCircuitAgreesWithTheReferenceAtEveryCut(t *testing.T) {
 	preamble := newSessionPreamble(testJob("", "bob").Preamble, DefaultProofSettings())
 	rules := partHeaderRules(preamble)
@@ -90,27 +91,31 @@ func TestHeaderCircuitAgreesWithTheReferenceAtEveryCut(t *testing.T) {
 	for _, c := range testSmuggledHeaders(t) {
 		blocks = append(blocks, c.block)
 	}
-	// one subtest a block, so that a run can be cut into pieces by name
 	for i, block := range blocks {
-		t.Run(fmt.Sprintf("block%02d", i), func(t *testing.T) {
-			for cut := 1; cut < len(block); cut += max(1, len(block)/97) {
-				for _, cuts := range [][]int{nil, {cut}} {
-					testCompareHeaderScan(t, preamble, rules, block, cuts)
-				}
+		if !ExportProofPartTakes(t, i) {
+			continue
+		}
+		t.Logf("block %d", i)
+		for cut := 1; cut < len(block); cut += max(1, len(block)/97) {
+			for _, cuts := range [][]int{nil, {cut}} {
+				testCompareHeaderScan(t, preamble, rules, block, cuts)
 			}
-		})
+		}
 	}
-	// the boundary cases: CR and LF either side of a cut, literals across it, a single field ending at it
-	t.Run("boundary", func(t *testing.T) {
-		block := testOrderedHeaderBlock(4)
-		for cut := 1; cut < len(block); cut += 1 {
-			testCompareHeaderScan(t, preamble, rules, block, []int{cut})
-		}
-		smuggled := block[:len(block)-2] + "Message-ID: <evil@victim.example>\r\n\r\n"
-		for cut := len(block) - 10; cut < len(smuggled); cut += 1 {
-			testCompareHeaderScan(t, preamble, rules, smuggled, []int{cut})
-		}
-	})
+}
+
+// The same where a cut is hard: CR and LF either side of it, literals across it, a single field ending at it.
+func TestHeaderCircuitAgreesWithTheReferenceAtABoundary(t *testing.T) {
+	preamble := newSessionPreamble(testJob("", "bob").Preamble, DefaultProofSettings())
+	rules := partHeaderRules(preamble)
+	block := testOrderedHeaderBlock(4)
+	for cut := 1; cut < len(block); cut += 1 {
+		testCompareHeaderScan(t, preamble, rules, block, []int{cut})
+	}
+	smuggled := block[:len(block)-2] + "Message-ID: <evil@victim.example>\r\n\r\n"
+	for cut := len(block) - 10; cut < len(smuggled); cut += 1 {
+		testCompareHeaderScan(t, preamble, rules, smuggled, []int{cut})
+	}
 }
 
 func testCompareHeaderScan(t *testing.T, preamble *sessionPreamble, rules *f2.HeaderRules, block string, cuts []int) {

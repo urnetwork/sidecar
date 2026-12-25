@@ -9,6 +9,7 @@ package sidecar
 import (
 	"encoding/base64"
 	"errors"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -219,29 +220,82 @@ func TestComputePolicyOlderVersionRefusedWhoeverSigned(t *testing.T) {
 			older: func(keys *testAttestKeys) *ComputePolicySigningKeys { return keys.release },
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
-			world := newTestAttestStoreWorld(t)
-			world.verifier = world.keys.verifierOfBoth()
-			store := world.open(t, 0)
-			offer := func(signing *ComputePolicySigningKeys, version int) error {
-				document := testAttestPolicyVersion(t, version)
-				_, err := store.Offer(document, testAttestSign(t, signing, ComputePolicyNamespace, document))
-				return err
-			}
-			if err := offer(c.newer(world.keys), 5); err != nil {
-				t.Fatal(err)
-			}
-			if err := offer(c.older(world.keys), 4); !errors.Is(err, ErrComputePolicyStale) || testAttestNewestVersion(store) != 5 {
-				t.Errorf("version 4 after 5: %v, and the store holds %d", err, testAttestNewestVersion(store))
-			}
-			if err := offer(c.older(world.keys), 6); err != nil || testAttestNewestVersion(store) != 6 {
-				t.Errorf("version 6 after 5: %v, and the store holds %d", err, testAttestNewestVersion(store))
-			}
-			if reopened := world.open(t, 0); testAttestNewestVersion(reopened) != 6 {
-				t.Errorf("after a restart the store holds %d", testAttestNewestVersion(reopened))
-			}
-		})
+		t.Log(name)
+		world := newTestAttestStoreWorld(t)
+		world.verifier = world.keys.verifierOfBoth()
+		store := world.open(t, 0)
+		offer := func(signing *ComputePolicySigningKeys, version int) error {
+			document := testAttestPolicyVersion(t, version)
+			_, err := store.Offer(document, testAttestSign(t, signing, ComputePolicyNamespace, document))
+			return err
+		}
+		if err := offer(c.newer(world.keys), 5); err != nil {
+			t.Fatal(err)
+		}
+		if err := offer(c.older(world.keys), 4); !errors.Is(err, ErrComputePolicyStale) || testAttestNewestVersion(store) != 5 {
+			t.Errorf("version 4 after 5: %v, and the store holds %d", err, testAttestNewestVersion(store))
+		}
+		if err := offer(c.older(world.keys), 6); err != nil || testAttestNewestVersion(store) != 6 {
+			t.Errorf("version 6 after 5: %v, and the store holds %d", err, testAttestNewestVersion(store))
+		}
+		if reopened := world.open(t, 0); testAttestNewestVersion(reopened) != 6 {
+			t.Errorf("after a restart the store holds %d", testAttestNewestVersion(reopened))
+		}
 	}
+}
+
+// The build machine's versions end, for a policy and for a ticket, and the owner's don't: whatever it signed, a device
+// that saw it takes the owner's next version and works on, also once its keys are gone from the build.
+func TestBuilderVersionsEndBelowTheOwners(t *testing.T) {
+	last := DefaultAttestSettings().BuilderPolicyMaxVersion
+	world := &testAttestGateWorld{testAttestStoreWorld: newTestAttestStoreWorld(t)}
+	world.verifier = world.keys.verifierOfBoth()
+	world.clock.Set(testAttestSitting)
+	world.reopen(t)
+	offer := func(signing *ComputePolicySigningKeys, version uint64) error {
+		document := testAttestPolicyVersion(t, int(version))
+		_, err := world.policyStore.Offer(document, testAttestSignAt(t, signing, ComputePolicyNamespace, document, testAttestSitting))
+		return err
+	}
+	offerTicket := func(signing *ComputePolicySigningKeys, version uint64) error {
+		_, err := world.gate.OfferTicket(testAttestSignTicket(t, signing, ComputePolicyNamespace, &ComputePolicyTicket{
+			Batch:         ComputePolicyTicketBatch{Id: testAttestBatchId("versions"), SignedAt: testAttestSitting, Expires: testAttestSitting.Add(72 * time.Hour)},
+			PolicyVersion: version, NotBefore: testAttestSitting, NotAfter: testAttestSitting.Add(72 * time.Hour),
+		}))
+		return err
+	}
+	if err := offer(world.keys.release, 3); err != nil {
+		t.Fatal(err)
+	}
+	for _, version := range []uint64{last + 1, math.MaxInt64} {
+		if err := offer(world.keys.builder, version); !errors.Is(err, errComputePolicyBuilderVersion) || !errors.Is(err, ErrComputePolicyRefused) {
+			t.Errorf("the builder's version %d: %v", version, err)
+		}
+		if err := offerTicket(world.keys.builder, version); !errors.Is(err, errComputePolicyBuilderVersion) || !errors.Is(err, ErrComputePolicyRefused) {
+			t.Errorf("the builder's ticket for version %d: %v", version, err)
+		}
+	}
+	if err := offerTicket(world.keys.builder, math.MaxUint64); !errors.Is(err, errComputePolicyBuilderVersion) {
+		t.Errorf("the builder's ticket for the last number there is: %v", err)
+	}
+	if seen := world.policyStore.HighestSeen(); seen != 3 {
+		t.Fatalf("what was refused left %d as the highest version seen", seen)
+	}
+
+	// the highest it may sign stops remote work, as a newer version does, and the owner goes on from there
+	if err := offerTicket(world.keys.builder, last); err != nil {
+		t.Fatal(err)
+	}
+	world.wantLapsed(t, testAttestSitting, ComputeRemoteLapsePolicyNewerSeen)
+	world.verifier = world.keys.verifier(false)
+	world.reopen(t)
+	if err := offer(world.keys.release, last+1); err != nil {
+		t.Fatal(err)
+	}
+	if err := offerTicket(world.keys.release, last+1); err != nil {
+		t.Fatal(err)
+	}
+	world.wantRemoteWork(t, testAttestSitting)
 }
 
 // This build's file of the build machine's keys reads, and what must never be in it is refused: one kind alone, a key

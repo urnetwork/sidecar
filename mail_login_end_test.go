@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -235,23 +236,22 @@ func TestLoginDoneAFailedUnsubscribeDoesNotStopTheBurn(t *testing.T) {
 		{name: "a server in trouble", status: http.StatusServiceUnavailable, reason: MailLoginEndNoAnswer, asked: 1},
 		{name: "no way out", reason: MailLoginEndOffline},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			world := newTestLoginEndWorld(t)
-			world.deposit(testMailUnsubscribeDefault(), "Weekly list", "sender.example")
-			if test.status == 0 {
-				testMailUnsubscribeUse(world.client, nil)
-			} else {
-				world.list.answer(test.status)
-			}
-			ended, err := world.end()
-			if err != nil {
-				t.Fatal(err)
-			}
-			testLoginEndSteps(t, "the act", ended, MailLoginEndFailed, test.reason, MailLoginEndDone, MailLoginEndDone)
-			if world.resolve(world.created.Address).Known || len(world.list.taken()) != test.asked {
-				t.Fatalf("the address stands, or %d requests", len(world.list.taken()))
-			}
-		})
+		t.Log(test.name)
+		world := newTestLoginEndWorld(t)
+		world.deposit(testMailUnsubscribeDefault(), "Weekly list", "sender.example")
+		if test.status == 0 {
+			testMailUnsubscribeUse(world.client, nil)
+		} else {
+			world.list.answer(test.status)
+		}
+		ended, err := world.end()
+		if err != nil {
+			t.Fatal(err)
+		}
+		testLoginEndSteps(t, "the act", ended, MailLoginEndFailed, test.reason, MailLoginEndDone, MailLoginEndDone)
+		if world.resolve(world.created.Address).Known || len(world.list.taken()) != test.asked {
+			t.Fatalf("the address stands, or %d requests", len(world.list.taken()))
+		}
 	}
 }
 
@@ -267,28 +267,27 @@ func TestLoginDoneAsksOnlyTheSitesOwnSignedLists(t *testing.T) {
 		{name: "another site", domain: "stranger.example", edit: func(shape *testMailUnsubscribeShape) {
 			shape.from, shape.signatures[0].domain = "News <news@stranger.example>", "stranger.example"
 		}},
-		{name: "a public inbox", domain: "gmail.com", edit: func(shape *testMailUnsubscribeShape) {
-			shape.from, shape.signatures[0].domain = "News <news@gmail.com>", "gmail.com"
+		{name: "a public inbox", domain: mailBlockGmailDomain, edit: func(shape *testMailUnsubscribeShape) {
+			shape.from, shape.signatures[0].domain = "News <news@"+mailBlockGmailDomain+">", mailBlockGmailDomain
 		}},
 		{name: "no list", domain: "sender.example", edit: func(shape *testMailUnsubscribeShape) { shape.list, shape.noPost = "", true }},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			world := newTestLoginEndWorld(t)
-			shape := testMailUnsubscribeDefault()
-			test.edit(shape)
-			world.deposit(shape, "A message", test.domain)
-			if review := world.review(); review.ListCount != 0 || review.State.Unsubscribe != MailLoginEndSkipped {
-				t.Fatalf("the review %+v", review)
-			}
-			ended, err := world.end()
-			if err != nil {
-				t.Fatal(err)
-			}
-			testLoginEndSteps(t, "the act", ended, MailLoginEndSkipped, "", MailLoginEndDone, MailLoginEndDone)
-			if world.list.dialCount() != 0 {
-				t.Fatal("something was sent")
-			}
-		})
+		t.Log(test.name)
+		world := newTestLoginEndWorld(t)
+		shape := testMailUnsubscribeDefault()
+		test.edit(shape)
+		world.deposit(shape, "A message", test.domain)
+		if review := world.review(); review.ListCount != 0 || review.State.Unsubscribe != MailLoginEndSkipped {
+			t.Fatalf("the review %+v", review)
+		}
+		ended, err := world.end()
+		if err != nil {
+			t.Fatal(err)
+		}
+		testLoginEndSteps(t, "the act", ended, MailLoginEndSkipped, "", MailLoginEndDone, MailLoginEndDone)
+		if world.list.dialCount() != 0 {
+			t.Fatal("something was sent")
+		}
 	}
 }
 
@@ -385,7 +384,8 @@ func TestLoginDoneMailsAListThatTakesNoPost(t *testing.T) {
 				case <-stop:
 					done <- recipients
 					return
-				case <-time.After(10 * time.Millisecond):
+				default:
+					runtime.Gosched()
 				}
 				mailbox := newMailSmtpMailbox(world.ingest.store, nil, nil, nil, nil)
 				keys, err := mailbox.ListOutbox(context.Background())

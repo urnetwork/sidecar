@@ -67,7 +67,7 @@ func TestGitHostAddressRefusals(t *testing.T) {
 		"git@code.example:acme/app name", "git@code.example:acme/app\n", "git@code.example:acme/app\x00", "git@code.example:acme/$HOME",
 		"git@code.example:acme/`id`", "git@code.example:acme/a%2fb", "git@code.example:acme\\app", "git@code.example:acme/app?x", "git@code.example:acme/app#x",
 		"git@code.example:~acme/app", "git@code.example:../app", "git@code.example:acme/../other/app", "git@code.example:acme/./app",
-		"git@code.example:acme//app", "git@code.example:acme/app/", "git@code.example:acme/.git", "git@code.example://app",
+		"git@code.example:acme//app", "git@code.example:acme/app/", "git@code.example:acme/.git", "git@code.example://acme-app",
 		"git@code.example:--upload-pack=x", "git@code.example:acme/-app", "-oProxyCommand=x@code.example:acme/app", "-code.example:acme/app",
 		"git@code.example:acme/\u0430pp", "git@c\u043ede.example:acme/app", "git@code.example:acme/app\u202e", "git@code.example:acme/\u00e4pp",
 		"git@code:acme/app", "git@192.0.2.1:acme/app", "ssh://git@[2001:db8::1]/acme/app", "git@code.example.:acme/app", "git@.code.example:acme/app",

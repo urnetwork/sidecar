@@ -667,7 +667,8 @@ func TestCosignByTwoCalls(t *testing.T) {
 // that does not verify, and a call out of order, sign nothing.
 func TestAppKeyRegisterByThreeCalls(t *testing.T) {
 	for _, alg := range []bridge.KeyAlg{bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256, bridge.KeyAlg_KEY_ALG_WEBAUTHN_RS256} {
-		t.Run(testPresenceProfileName(alg), func(t *testing.T) { testAppKeyRegisterByThreeCalls(t, alg) })
+		t.Log(testPresenceProfileName(alg))
+		testAppKeyRegisterByThreeCalls(t, alg)
 	}
 }
 

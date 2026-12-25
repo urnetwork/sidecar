@@ -49,13 +49,13 @@ type Part struct {
 	Last              bool
 	ServerRecordCount uint64
 	Records           [][]byte
-	// Part 1 only: C, 64 octets.
+	// Part 1 only: C, 32 octets.
 	KeyCommitment []byte
 	// The replies the server records it covers hold (DESIGN-DETAILS 3.2.5).
 	ReplyCount uint32
 	// On the part that opens the header block's first record alone: the records the block takes.
 	HeaderRecordCount uint32
-	// On a part that opens a header or body record: the scan state it leaves, committed, 64 octets.
+	// On a part that opens a header or body record: the scan state it leaves, committed, 32 octets.
 	Carry []byte
 }
 
@@ -84,10 +84,10 @@ type PartWitness struct {
 	ClientIv  []byte
 	ServerKey []byte
 	ServerIv  []byte
-	// rho, C's blind, big-endian.
+	// C's blind, 32 octets.
 	KeyBlind []byte
 	// The scan state a part starts from, opening the carry the edge kept, and the blinds of that carry
-	// and of the part's own, big-endian (DESIGN-DETAILS 3.2.4).
+	// and of the part's own, 32 octets each (DESIGN-DETAILS 3.2.4).
 	CarryInState  uint32
 	CarryInBlind  []byte
 	CarryOutBlind []byte

@@ -386,17 +386,16 @@ func TestDaemonCallerWhoseStarterEndedIsPlacedByItsLeaders(t *testing.T) {
 		{"a shell in the harness's group that stays", testShellLeavesAndStays, false},
 		{"a shell of its own session that stays", testShellLeavesAndStays, true},
 	} {
-		t.Run(each.name, func(t *testing.T) {
-			world := newTestDaemonPeerWorldOf(t)
-			if person := world.answerInHarness(t, "synthetic.person", each.script, each.detached, ""); person.Error != nil || string(person.Result) != "false" {
-				t.Errorf("whether the agent's program is the person: %s %+v", person.Result, person.Error)
-			}
-			world = newTestDaemonPeerWorldOf(t)
-			letter := world.answerInHarness(t, "synthetic.letter", each.script, each.detached, "")
-			if letter.Error != nil || !world.runs.TaintRecorded(world.runId) {
-				t.Errorf("the agent was given %s and its run is untainted, %+v", letter.Result, letter.Error)
-			}
-		})
+		t.Log(each.name)
+		world := newTestDaemonPeerWorldOf(t)
+		if person := world.answerInHarness(t, "synthetic.person", each.script, each.detached, ""); person.Error != nil || string(person.Result) != "false" {
+			t.Errorf("whether the agent's program is the person: %s %+v", person.Result, person.Error)
+		}
+		world = newTestDaemonPeerWorldOf(t)
+		letter := world.answerInHarness(t, "synthetic.letter", each.script, each.detached, "")
+		if letter.Error != nil || !world.runs.TaintRecorded(world.runId) {
+			t.Errorf("the agent was given %s and its run is untainted, %+v", letter.Result, letter.Error)
+		}
 	}
 }
 

@@ -1344,8 +1344,10 @@ host     in D's network, the device's hosted address, maps and served prefixes r
 window      iOS: a BGProcessingTaskRequest with requiresExternalPower and requiresNetworkConnectivity
             (https://developer.apple.com/documentation/backgroundtasks/bgprocessingtaskrequest), which cannot
             require an unmetered path, under the processing background mode and a permitted identifier the app
-            adds (its Info.plist lists only fetch and network.ur.update-tunnel:
-            apple/app/URnetwork-Info.plist:17-20, :96-99); Android: WorkManager periodic work with
+            adds (owner decision 1391; written, in no release, 2026-12-25; the released Info.plist lists only
+            fetch and network.ur.update-tunnel: apple/app/URnetwork-Info.plist:17-20, :96-99), asked for only
+            by a device that is in a network, at most every 6 h and for up to 8 min, and withdrawn at a
+            sign-out; Android: WorkManager periodic work with
             setRequiresCharging(true) and NetworkType.UNMETERED
             (https://developer.android.com/reference/androidx/work/Constraints.Builder); each calls
             RunBackgroundSync(budget), which does 18.4's window work while the reported conditions allow it,

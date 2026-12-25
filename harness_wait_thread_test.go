@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -112,7 +113,8 @@ func TestHarnessParallelParkedThreadStopped(t *testing.T) {
 // nothing, and the same call of the same run asks anew. Without the Drop that approval counts, as the person gave it.
 func TestHarnessParallelParkedThreadDropAfterRestart(t *testing.T) {
 	for _, drop := range []string{"", "drop", "drop of a tainted run"} {
-		t.Run(drop, func(t *testing.T) { testHarnessParkedThreadDropAfterRestart(t, drop) })
+		t.Log(drop)
+		testHarnessParkedThreadDropAfterRestart(t, drop)
 	}
 }
 
@@ -232,7 +234,7 @@ func testHarnessParkedThreadDropAfterRestart(t *testing.T, drop string) {
 		if ctx.Err() != nil {
 			t.Fatal("the second approval sent nothing")
 		}
-		time.Sleep(time.Millisecond)
+		runtime.Gosched()
 	}
 	agent.parkedWorkers.Wait()
 	if err := approval.inbox.Poll(ctx); err != nil {

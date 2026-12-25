@@ -23,7 +23,7 @@ func TestProviderKeyCatalogRows(t *testing.T) {
 	unpriced := testProviderKeyModel("qwen3-8-27b", nil)
 	unpriced.Window, unpriced.WindowAssumed, unpriced.MaxOutput, unpriced.Efforts = 32_768, true, 0, nil
 	anthropic := testProviderKeyListed(&ProviderKeySource{Provider: ProviderKeyAnthropic}, "anthropickey", priced)
-	address := testProviderKeyListed(&ProviderKeySource{Provider: ProviderKeyCustom, Label: "work", Address: "https://models.acme-hosting.com/v1"}, "workkey", unpriced)
+	address := testProviderKeyListed(&ProviderKeySource{Provider: ProviderKeyCustom, Label: "work", Address: "https://models.acme-hosting.example.com/v1"}, "workkey", unpriced)
 	catalog, err := newInferCatalog([]*InferCatalogEntry{testInferRemoteEntry("engy", "claude-opus-5-5", ComputeLabelNone, InferEffortHigh)}, nil, "", infer)
 	if err != nil {
 		t.Fatal(err)
@@ -44,7 +44,7 @@ func TestProviderKeyCatalogRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	entry = resolved.Entry
-	if entry.DisclosureId() != "key:custom" || entry.Key.Reader != "models.acme-hosting.com" || !entry.Key.WindowAssumed || entry.ContextWindow != 32_768 ||
+	if entry.DisclosureId() != "key:custom" || entry.Key.Reader != "models.acme-hosting.example.com" || !entry.Key.WindowAssumed || entry.ContextWindow != 32_768 ||
 		entry.MaxOutput <= 0 || entry.ContextWindow < entry.MaxOutput {
 		t.Errorf("the address's entry %+v, %+v", entry, entry.Key)
 	}

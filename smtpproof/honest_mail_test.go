@@ -329,13 +329,13 @@ func TestHonestMailOfEveryKindIsProvenAndAccepted(t *testing.T) {
 
 // Every honest message under real proofs, each part proven by provePartF2 and
 // checked as the edge checks it: each message once, on a leg and mode in turn, or every message on each leg and mode
-// that SMTPPROOF_REAL_PROOFS_LEGS names ("tls13_aes/bdat,tls12_aes/data"). -test.run takes the leg, the mode and the
-// message as subtests, so that the list goes in parts.
+// that SMTPPROOF_REAL_PROOFS_LEGS names ("tls13_aes/bdat,tls12_aes/data"). SMTPPROOF_REAL_PROOFS_PART="2/3" takes a
+// share of them, so that the list goes in parts.
 func TestHonestMailOfEveryKindUnderRealProofs(t *testing.T) {
 	proofs := testVoleProofs()
 	modes := map[string]uint32{"bdat": partModeBdat, "data": partModeData}
 	named := strings.Split(os.Getenv("SMTPPROOF_REAL_PROOFS_LEGS"), ",")
-	turn, sends, parts, octets := 0, 0, 0, 0
+	turn, listed, sends, parts, octets := 0, 0, 0, 0, 0
 	proving, verifying := time.Duration(0), time.Duration(0)
 	for _, mail := range testHonestMails() {
 		for _, modeName := range []string{"bdat", "data"} {
@@ -351,21 +351,23 @@ func TestHonestMailOfEveryKindUnderRealProofs(t *testing.T) {
 				if named[0] == "" && i != turn%3 {
 					continue
 				}
-				t.Run(place+"/"+mail.name, func(t *testing.T) {
-					counted := mail.send(t, leg, mode, proofs, proofs)
-					if counted.proofs == 0 || counted.verified != counted.proofs {
-						t.Errorf("%s, %s: %d parts proven, %d taken by the edge", mail.name, place, counted.proofs, counted.verified)
-					}
-					t.Logf("%s, %s: %d parts, %d octets of proofs, proven in %s, checked in %s", mail.name, place, counted.proofs, counted.bytes, counted.proving.Round(time.Millisecond), counted.verifying.Round(time.Millisecond))
-					sends, parts, octets = sends+1, parts+counted.proofs, octets+counted.bytes
-					proving, verifying = proving+counted.proving, verifying+counted.verifying
-				})
+				listed += 1
+				if !ExportProofPartTakes(t, listed-1) {
+					continue
+				}
+				counted := mail.send(t, leg, mode, proofs, proofs)
+				if counted.proofs == 0 || counted.verified != counted.proofs {
+					t.Errorf("%s, %s: %d parts proven, %d taken by the edge", mail.name, place, counted.proofs, counted.verified)
+				}
+				t.Logf("%s, %s: %d parts, %d octets of proofs, proven in %s, checked in %s", mail.name, place, counted.proofs, counted.bytes, counted.proving.Round(time.Millisecond), counted.verifying.Round(time.Millisecond))
+				sends, parts, octets = sends+1, parts+counted.proofs, octets+counted.bytes
+				proving, verifying = proving+counted.proving, verifying+counted.verifying
 			}
 			turn += 1
 		}
 	}
 	if sends == 0 {
-		t.Fatalf("no honest message was sent (SMTPPROOF_REAL_PROOFS_LEGS %q)", named)
+		t.Fatalf("no honest message was sent (SMTPPROOF_REAL_PROOFS_LEGS %q, SMTPPROOF_REAL_PROOFS_PART %q)", named, os.Getenv("SMTPPROOF_REAL_PROOFS_PART"))
 	}
 	t.Logf("%d honest messages, %d proofs, %d octets, all taken by the edge; %s a proof, %s a check", sends, parts, octets, (proving / time.Duration(max(parts, 1))).Round(time.Millisecond), (verifying / time.Duration(max(parts, 1))).Round(time.Millisecond))
 }
@@ -407,21 +409,27 @@ func testMailOfOctets(t *testing.T, mode uint32, octets int) *testHonestMail {
 // Honest mail of every size (plan/MAIL-PROOF-TESTS.md E3): DATA of 1 KB under its 1.5 KB of headers, 20 KB and
 // exactly the most a device may prove, one octet more refused before anything is proven; BDAT of the same smallest,
 // 200 KB and 35 MiB, whose body no part
-// opens, so that the proof is as large for the largest as for the smallest.
+// opens, so that the proof is as large for the largest as for the smallest. SMTPPROOF_REAL_PROOFS_PART="2/15" takes a
+// share of them.
 func TestHonestMailOfEverySizeUnderRealProofs(t *testing.T) {
 	proofs := testVoleProofs()
 	limit := DefaultProverSettings().DataProofMaxByteCount
+	listed := 0
+	takes := func() bool {
+		listed += 1
+		return ExportProofPartTakes(t, listed-1)
+	}
 	for _, leg := range testTlsLegs() {
 		place := strings.ReplaceAll(leg.name, " ", "_")
 		for _, octets := range []int{2_500, 20_000, limit} {
-			t.Run(fmt.Sprintf("%s/data/%d", place, octets), func(t *testing.T) {
+			if takes() {
 				mail := testMailOfOctets(t, partModeData, octets)
 				mail.dataProofBytes = limit
 				counted := mail.send(t, leg, partModeData, proofs, proofs)
 				t.Logf("%s, DATA of %d octets: %d parts, %d octets of proofs, proven in %s, checked in %s", place, octets, counted.proofs, counted.bytes, counted.proving.Round(time.Millisecond), counted.verifying.Round(time.Millisecond))
-			})
+			}
 		}
-		t.Run(place+"/data/too_large", func(t *testing.T) {
+		if takes() {
 			settings := DefaultProverSettings()
 			settings.ForceData = true
 			settings.DataProofBytes = limit
@@ -433,8 +441,8 @@ func TestHonestMailOfEverySizeUnderRealProofs(t *testing.T) {
 			if taken := send.mx.transactions(); len(taken) != 0 || 2 < counted.proofs {
 				t.Errorf("%s: %d messages taken and %d parts proven", place, len(taken), counted.proofs)
 			}
-		})
-		t.Run(place+"/bdat", func(t *testing.T) {
+		}
+		if takes() {
 			parts, octetsOfProofs := 0, 0
 			for _, octets := range []int{2_500, 200_000, 35 << 20} {
 				counted := testMailOfOctets(t, partModeBdat, octets).send(t, leg, partModeBdat, proofs, proofs)
@@ -448,7 +456,7 @@ func TestHonestMailOfEverySizeUnderRealProofs(t *testing.T) {
 					t.Errorf("%s: BDAT of %d octets takes %d parts and %d octets of proofs, the smallest message %d and %d", place, octets, counted.proofs, counted.bytes, parts, octetsOfProofs)
 				}
 			}
-		})
+		}
 	}
 }
 

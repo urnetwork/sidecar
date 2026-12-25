@@ -879,7 +879,8 @@ func (self *EvsGitSyncEngine) settleWithLock(ctx context.Context, ref *EvsGitRef
 		}
 	}
 	queued := journal.queued(local)
-	linked := queued && len(journal.Updates) > 0 && journal.Updates[len(journal.Updates)-1].Queue != nil
+	// a journal whose bare repository was made again names commits that may be gone: mend looks at it, not settle
+	linked := queued && len(journal.Updates) > 0 && journal.Updates[len(journal.Updates)-1].Queue != nil && !journal.Remade
 	settled := &evsGitSettled{}
 	follow := func() error {
 		if evsOidEqual(local, evsTip) {
@@ -1002,6 +1003,9 @@ var errEvsSettleStopped = errors.New("evs: settle stopped at the conflict bound"
 
 // Deletes the journal's updates evs's tip now covers (see the file header) and writes the journal.
 func (self *EvsGitSyncEngine) dropCoveredWithLock(ctx context.Context, ref *EvsGitRef, journal *EvsJournalRef) error {
+	if journal.Remade {
+		return nil
+	}
 	changed := false
 	for _, update := range slices.Clone(journal.Updates) {
 		if update.Queue != nil {

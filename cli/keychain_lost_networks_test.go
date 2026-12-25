@@ -5,10 +5,10 @@ package cli
 
 import (
 	"context"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/sidecartest"
@@ -55,7 +55,8 @@ func bindTestUrRecoveryCode(t *testing.T, ctx context.Context, engines *enginene
 		select {
 		case <-ctx.Done():
 			t.Fatalf("the keychain has no copy for the code: %d spans", len(spans))
-		case <-time.After(10 * time.Millisecond):
+		default:
+			runtime.Gosched()
 		}
 	}
 }

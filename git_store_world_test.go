@@ -809,33 +809,32 @@ func TestStoreMadeAnewIsFilledByEachBranchsNextFetch(t *testing.T) {
 			run.connect, run.taintErr = connect, nil
 		}},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			run := newGitStoreRun(t, bundled)
-			run.run("clone", gitWorldUrl(world))
-			run.run("fetch", "origin", "side")
-			if err := os.RemoveAll(run.store()); err != nil {
-				t.Fatal(err)
-			}
-			test.between(t, run)
-			upkeep(t, "before the fetch")
-			run.run("fetch", "origin", "main")
-			if !gitStockWhole(t, run.dir, "HEAD") || !gitStockWhole(t, run.dir, "refs/remotes/origin/main") {
-				t.Error("the branch that was fetched is not whole")
-			}
-			run.run("log", "--oneline")
-			upkeep(t, "between the two branches' fetches")
-			run.run("fetch", "origin", "side")
-			if !gitStockWhole(t, run.dir, "refs/remotes/origin/side") {
-				t.Fatal("the branch that was fetched second is not whole")
-			}
-			gitStock(t, run.dir, "fsck", "--full", "--strict", "--no-dangling")
-			run.run("commit", "--allow-empty", "-m", "on whole history")
-			run.run("switch", "side")
-			upkeep(t, "after both")
-			gitStock(t, run.dir, "fsck", "--full", "--strict", "--no-dangling")
-			if err := os.RemoveAll(run.dir); err != nil {
-				t.Fatal(err)
-			}
-		})
+		t.Log(test.name)
+		run := newGitStoreRun(t, bundled)
+		run.run("clone", gitWorldUrl(world))
+		run.run("fetch", "origin", "side")
+		if err := os.RemoveAll(run.store()); err != nil {
+			t.Fatal(err)
+		}
+		test.between(t, run)
+		upkeep(t, "before the fetch")
+		run.run("fetch", "origin", "main")
+		if !gitStockWhole(t, run.dir, "HEAD") || !gitStockWhole(t, run.dir, "refs/remotes/origin/main") {
+			t.Error("the branch that was fetched is not whole")
+		}
+		run.run("log", "--oneline")
+		upkeep(t, "between the two branches' fetches")
+		run.run("fetch", "origin", "side")
+		if !gitStockWhole(t, run.dir, "refs/remotes/origin/side") {
+			t.Fatal("the branch that was fetched second is not whole")
+		}
+		gitStock(t, run.dir, "fsck", "--full", "--strict", "--no-dangling")
+		run.run("commit", "--allow-empty", "-m", "on whole history")
+		run.run("switch", "side")
+		upkeep(t, "after both")
+		gitStock(t, run.dir, "fsck", "--full", "--strict", "--no-dangling")
+		if err := os.RemoveAll(run.dir); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

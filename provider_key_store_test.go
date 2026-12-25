@@ -113,7 +113,7 @@ func TestProviderKeyLeavesADeviceThatIsAnEnclave(t *testing.T) {
 func TestProviderKeyOfARemovedDeviceNeverCounts(t *testing.T) {
 	world, member, desktop, laptop := newTestProviderKeyWorld(t, nil)
 	ctx := t.Context()
-	entry := laptop.save(t, testProviderKeySaveAddress("work", "https://models.acme-hosting.com/v1", testProviderKeyCanaryWork2))
+	entry := laptop.save(t, testProviderKeySaveAddress("work", "https://models.acme-hosting.example.com/v1", testProviderKeyCanaryWork2))
 	testProviderKeyShare(t, entry.RepoId, laptop, desktop)
 	if key, err := desktop.openKey(t, entry.RepoId); err != nil || key != testProviderKeyCanaryWork2 {
 		t.Fatalf("before the removal: %q %v", key, err)
@@ -137,7 +137,7 @@ func TestProviderKeyOfARemovedDeviceNeverCounts(t *testing.T) {
 	if _, err := desktop.keys.CheckSaved(ctx, entry.RepoId); !errors.Is(err, ErrProviderKeyTypeAgain) {
 		t.Errorf("a removed device's key was checked: %v", err)
 	}
-	again := desktop.save(t, testProviderKeySaveAddress("work", "https://models.acme-hosting.com/v1", testProviderKeyCanaryWork))
+	again := desktop.save(t, testProviderKeySaveAddress("work", "https://models.acme-hosting.example.com/v1", testProviderKeyCanaryWork))
 	if again.RepoId != entry.RepoId || again.TypeAgain || again.SourceSidecarId != desktop.id {
 		t.Errorf("typed again: %+v", again)
 	}
@@ -195,53 +195,52 @@ func TestProviderKeyChoicesOfARemovedDeviceCountAtTheirStrictest(t *testing.T) {
 		"a higher limit": {limit: 500_000_000_000, counting: 20_000_000_000},
 		"a lower limit":  {limit: 5_000_000_000, counting: 5_000_000_000},
 	} {
-		t.Run(name, func(t *testing.T) {
-			known := testProviderKeyModel("claude-known", testProviderKeyPrice(4_000_000_000))
-			world, member, desktop, laptop := newTestProviderKeyWorld(t, &testProviderKeyDeviceArgs{defaults: []*ProviderKeyModel{known, testProviderKeyModel("claude-unticked", nil)}})
-			ctx := t.Context()
-			desktop.save(t, testProviderKeySave(testProviderKeyCanary))
-			free := testProviderKeyModel("claude-known", testProviderKeyPrice(0))
-			free.Window = 9_000_000
-			written, err := laptop.keys.SetChoices(ctx, "anthropickey", true, func(entry *ProviderKeyEntry, choices *ProviderKeyChoices) error {
-				choices.NoLimit, choices.LimitNanoUsd = test.noLimit, test.limit
-				choices.Models = []*ProviderKeyModel{free, testProviderKeyModel("claude-dear", nil)}
-				return nil
-			})
-			if err != nil || written.Unconfirmed != nil || len(written.Choices.Models) != 2 {
-				t.Fatalf("the laptop's choices while it is the person's: %+v %v", written, err)
-			}
-			world.withdraw(member, laptop.id)
-
-			entry, err := desktop.keys.Get(ctx, "anthropickey")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if entry.Choices.NoLimit || entry.Choices.LimitNanoUsd != test.counting {
-				t.Errorf("the limit counts as %+v", entry.Choices)
-			}
-			if len(entry.Choices.Models) != 1 || entry.Choices.Models[0].Id != "claude-known" ||
-				entry.Choices.Models[0].Window != 200_000 || *entry.Choices.Models[0].Price != *known.Price {
-				t.Errorf("the models count as %+v", entry.Choices.Models)
-			}
-			if entry.Unconfirmed == nil || entry.Unconfirmed.NoLimit != test.noLimit || entry.Unconfirmed.LimitNanoUsd != test.limit {
-				t.Fatalf("what the person is asked about: %+v", entry.Unconfirmed)
-			}
-			// the key itself was typed on the desktop, so it goes on
-			if _, err := desktop.openKey(t, entry.RepoId); err != nil {
-				t.Errorf("the key: %v", err)
-			}
-
-			if _, err := desktop.keys.ConfirmChoices(ctx, "anthropickey", true, entry.Unconfirmed.SavedMs+1, true); !errors.Is(err, ErrProviderKeyNotFound) {
-				t.Errorf("an answer to other choices: %v", err)
-			}
-			if _, err := desktop.keys.ConfirmChoices(ctx, "anthropickey", false, entry.Unconfirmed.SavedMs, true); !errors.Is(err, ErrProviderKeyUnconfirmed) {
-				t.Errorf("an answer nobody confirmed: %v", err)
-			}
-			kept, err := desktop.keys.ConfirmChoices(ctx, "anthropickey", true, entry.Unconfirmed.SavedMs, true)
-			if err != nil || kept.Unconfirmed != nil || kept.Choices.NoLimit != test.noLimit || kept.Choices.LimitNanoUsd != test.limit || len(kept.Choices.Models) != 2 {
-				t.Errorf("kept as written: %+v %v", kept, err)
-			}
+		t.Log(name)
+		known := testProviderKeyModel("claude-known", testProviderKeyPrice(4_000_000_000))
+		world, member, desktop, laptop := newTestProviderKeyWorld(t, &testProviderKeyDeviceArgs{defaults: []*ProviderKeyModel{known, testProviderKeyModel("claude-unticked", nil)}})
+		ctx := t.Context()
+		desktop.save(t, testProviderKeySave(testProviderKeyCanary))
+		free := testProviderKeyModel("claude-known", testProviderKeyPrice(0))
+		free.Window = 9_000_000
+		written, err := laptop.keys.SetChoices(ctx, "anthropickey", true, func(entry *ProviderKeyEntry, choices *ProviderKeyChoices) error {
+			choices.NoLimit, choices.LimitNanoUsd = test.noLimit, test.limit
+			choices.Models = []*ProviderKeyModel{free, testProviderKeyModel("claude-dear", nil)}
+			return nil
 		})
+		if err != nil || written.Unconfirmed != nil || len(written.Choices.Models) != 2 {
+			t.Fatalf("the laptop's choices while it is the person's: %+v %v", written, err)
+		}
+		world.withdraw(member, laptop.id)
+
+		entry, err := desktop.keys.Get(ctx, "anthropickey")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if entry.Choices.NoLimit || entry.Choices.LimitNanoUsd != test.counting {
+			t.Errorf("the limit counts as %+v", entry.Choices)
+		}
+		if len(entry.Choices.Models) != 1 || entry.Choices.Models[0].Id != "claude-known" ||
+			entry.Choices.Models[0].Window != 200_000 || *entry.Choices.Models[0].Price != *known.Price {
+			t.Errorf("the models count as %+v", entry.Choices.Models)
+		}
+		if entry.Unconfirmed == nil || entry.Unconfirmed.NoLimit != test.noLimit || entry.Unconfirmed.LimitNanoUsd != test.limit {
+			t.Fatalf("what the person is asked about: %+v", entry.Unconfirmed)
+		}
+		// the key itself was typed on the desktop, so it goes on
+		if _, err := desktop.openKey(t, entry.RepoId); err != nil {
+			t.Errorf("the key: %v", err)
+		}
+
+		if _, err := desktop.keys.ConfirmChoices(ctx, "anthropickey", true, entry.Unconfirmed.SavedMs+1, true); !errors.Is(err, ErrProviderKeyNotFound) {
+			t.Errorf("an answer to other choices: %v", err)
+		}
+		if _, err := desktop.keys.ConfirmChoices(ctx, "anthropickey", false, entry.Unconfirmed.SavedMs, true); !errors.Is(err, ErrProviderKeyUnconfirmed) {
+			t.Errorf("an answer nobody confirmed: %v", err)
+		}
+		kept, err := desktop.keys.ConfirmChoices(ctx, "anthropickey", true, entry.Unconfirmed.SavedMs, true)
+		if err != nil || kept.Unconfirmed != nil || kept.Choices.NoLimit != test.noLimit || kept.Choices.LimitNanoUsd != test.limit || len(kept.Choices.Models) != 2 {
+			t.Errorf("kept as written: %+v %v", kept, err)
+		}
 	}
 }
 
@@ -305,14 +304,14 @@ func TestProviderKeyReplaced(t *testing.T) {
 // service's.
 func TestProviderKeyNewAddressHasItsOwnModels(t *testing.T) {
 	_, _, desktop, _ := newTestProviderKeyWorld(t, nil)
-	args := testProviderKeySaveAddress("work", "https://models.acme-hosting.com/v1", testProviderKeyCanaryWork)
+	args := testProviderKeySaveAddress("work", "https://models.acme-hosting.example.com/v1", testProviderKeyCanaryWork)
 	args.Choices = &ProviderKeyChoices{LimitNanoUsd: 7_000_000_000, Models: []*ProviderKeyModel{testProviderKeyModel("open-large", testProviderKeyPrice(0))}}
 	desktop.save(t, args)
-	same := desktop.save(t, testProviderKeySaveAddress("work", "https://models.acme-hosting.com/v1/", testProviderKeyCanaryWork))
-	if same.Source.Address != "https://models.acme-hosting.com/v1" || len(same.Choices.Models) != 1 {
+	same := desktop.save(t, testProviderKeySaveAddress("work", "https://models.acme-hosting.example.com/v1/", testProviderKeyCanaryWork))
+	if same.Source.Address != "https://models.acme-hosting.example.com/v1" || len(same.Choices.Models) != 1 {
 		t.Errorf("the same address typed again: %+v %+v", same.Source, same.Choices)
 	}
-	moved := desktop.save(t, testProviderKeySaveAddress("work", "https://models.other-hosting.com/v1", testProviderKeyCanaryWork))
+	moved := desktop.save(t, testProviderKeySaveAddress("work", "https://models.other-hosting.example.com/v1", testProviderKeyCanaryWork))
 	if moved.Generation != 3 || moved.Choices.LimitNanoUsd != 7_000_000_000 || len(moved.Choices.Models) != 0 {
 		t.Errorf("another address: %+v", moved.Choices)
 	}
@@ -500,14 +499,14 @@ func TestProviderKeySaveRefusals(t *testing.T) {
 		}), want: ErrProviderKeyInvalid},
 		"quotes around the key":         {args: change(func(args *ProviderKeySaveArgs) { args.Key = []byte(`"` + testProviderKeyCanary + `"`) }), want: ErrProviderKeyInvalid},
 		"another provider's key":        {args: change(func(args *ProviderKeySaveArgs) { args.Provider = ProviderKeyOpenAi }), want: ErrProviderKeyInvalid},
-		"another provider's, elsewhere": {args: testProviderKeySaveAddress("work", "https://models.acme-hosting.com", testProviderKeyCanary), want: ErrProviderKeyInvalid},
-		"an address on a provider":      {args: change(func(args *ProviderKeySaveArgs) { args.Address = "https://models.acme-hosting.com" }), want: ErrProviderKeyInvalid},
+		"another provider's, elsewhere": {args: testProviderKeySaveAddress("work", "https://models.acme-hosting.example.com", testProviderKeyCanary), want: ErrProviderKeyInvalid},
+		"an address on a provider":      {args: change(func(args *ProviderKeySaveArgs) { args.Address = "https://models.acme-hosting.example.com" }), want: ErrProviderKeyInvalid},
 		"a workspace on OpenAI's": {args: change(func(args *ProviderKeySaveArgs) {
 			args.Provider, args.Workspace, args.Key = ProviderKeyOpenAi, "wrkspc_01", []byte(testProviderKeyCanaryWork)
 		}), want: ErrProviderKeyInvalid},
-		"an address with no name":      {args: testProviderKeySaveAddress("", "https://models.acme-hosting.com", testProviderKeyCanaryWork), want: ErrProviderKeyInvalid},
-		"a provider's name on another": {args: testProviderKeySaveAddress("openai", "https://models.acme-hosting.com", testProviderKeyCanaryWork), want: ErrProviderKeyInvalid},
-		"the name of the whole kind":   {args: testProviderKeySaveAddress("custom", "https://models.acme-hosting.com", testProviderKeyCanaryWork), want: ErrProviderKeyInvalid},
+		"an address with no name":      {args: testProviderKeySaveAddress("", "https://models.acme-hosting.example.com", testProviderKeyCanaryWork), want: ErrProviderKeyInvalid},
+		"a provider's name on another": {args: testProviderKeySaveAddress("openai", "https://models.acme-hosting.example.com", testProviderKeyCanaryWork), want: ErrProviderKeyInvalid},
+		"the name of the whole kind":   {args: testProviderKeySaveAddress("custom", "https://models.acme-hosting.example.com", testProviderKeyCanaryWork), want: ErrProviderKeyInvalid},
 		"an address on the network":    {args: testProviderKeySaveAddress("work", "https://models.acme.example.net", testProviderKeyCanaryWork), want: ErrProviderKeyAddress},
 		"an address of our service":    {args: testProviderKeySaveAddress("work", "https://api.service.example.net", testProviderKeyCanaryWork), want: ErrProviderKeyAddress},
 		"a limit below nothing":        {args: change(func(args *ProviderKeySaveArgs) { args.Choices = &ProviderKeyChoices{LimitNanoUsd: -1} }), want: ErrProviderKeyInvalid},
@@ -543,12 +542,12 @@ func TestProviderKeyAddressCount(t *testing.T) {
 	settings.AddressMaxCount = 2
 	_, _, desktop, _ := newTestProviderKeyWorld(t, &testProviderKeyDeviceArgs{settings: settings})
 	for _, label := range []string{"one", "two"} {
-		desktop.save(t, testProviderKeySaveAddress(label, "https://models.acme-hosting.com/"+label, testProviderKeyCanaryWork))
+		desktop.save(t, testProviderKeySaveAddress(label, "https://models.acme-hosting.example.com/"+label, testProviderKeyCanaryWork))
 	}
-	if _, err := desktop.keys.Save(t.Context(), testProviderKeySaveAddress("three", "https://models.acme-hosting.com", testProviderKeyCanaryWork)); !errors.Is(err, ErrProviderKeyMaxCount) {
+	if _, err := desktop.keys.Save(t.Context(), testProviderKeySaveAddress("three", "https://models.acme-hosting.example.com", testProviderKeyCanaryWork)); !errors.Is(err, ErrProviderKeyMaxCount) {
 		t.Errorf("a third address: %v", err)
 	}
-	desktop.save(t, testProviderKeySaveAddress("two", "https://models.acme-hosting.com/new", testProviderKeyCanaryWork))
+	desktop.save(t, testProviderKeySaveAddress("two", "https://models.acme-hosting.example.com/new", testProviderKeyCanaryWork))
 	desktop.save(t, testProviderKeySave(testProviderKeyCanary))
 	entries, err := desktop.keys.List(t.Context())
 	slugs := []string{}
@@ -583,7 +582,7 @@ func TestProviderKeySaveThatFailsLeavesNothing(t *testing.T) {
 func TestProviderKeyFilesRefused(t *testing.T) {
 	settings := DefaultProviderKeySettings()
 	world, _, desktop, _ := newTestProviderKeyWorld(t, nil)
-	entry := desktop.save(t, testProviderKeySaveAddress("work", "https://models.acme-hosting.com/v1", testProviderKeyCanaryWork))
+	entry := desktop.save(t, testProviderKeySaveAddress("work", "https://models.acme-hosting.example.com/v1", testProviderKeyCanaryWork))
 	if _, err := desktop.keys.SetChoices(t.Context(), "workkey", true, func(entry *ProviderKeyEntry, choices *ProviderKeyChoices) error {
 		choices.Models = []*ProviderKeyModel{testProviderKeyModel("open-large", testProviderKeyPrice(1))}
 		return nil
@@ -615,8 +614,8 @@ func TestProviderKeyFilesRefused(t *testing.T) {
 		{providerKeyFileName, func(value map[string]any) { value["generation"] = 0 }},
 		{providerKeyFileName, func(value map[string]any) { delete(value, "key") }},
 		{providerKeyFileName, func(value map[string]any) { value["note"] = "x" }},
-		{providerKeySourceFileName, func(value map[string]any) { value["address"] = "http://models.acme-hosting.com/v1" }},
-		{providerKeySourceFileName, func(value map[string]any) { value["address"] = "https://Models.acme-hosting.com/v1" }},
+		{providerKeySourceFileName, func(value map[string]any) { value["address"] = "http://models.acme-hosting.example.com/v1" }},
+		{providerKeySourceFileName, func(value map[string]any) { value["address"] = "https://Models.acme-hosting.example.com/v1" }},
 		{providerKeySourceFileName, func(value map[string]any) { value["address"] = "https://192.168.1.1/v1" }},
 		{providerKeySourceFileName, func(value map[string]any) { value["provider"] = ProviderKeyAnthropic }},
 		{providerKeySourceFileName, func(value map[string]any) { value["key_sha256"] = "00" }},

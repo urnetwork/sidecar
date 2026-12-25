@@ -54,71 +54,70 @@ func TestRepoOfAnExistingNetworkIsRefusedAGoneNetworksEnd(t *testing.T) {
 		protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_SEALED,
 		protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING, protocol.EvsRepoState_EVS_REPO_WHOLE_SEALED,
 	} {
-		t.Run(state.String(), func(t *testing.T) {
-			fixture := newEvsFixture(t)
-			repoId, admin := testId("repo"), testId("sidecar-a")
-			fixture.activeRepo(repoId, admin)
-			fixture.plantRepoObjects(repoId)
-			held := fixture.openRepoIn(repoId, state)
-			networkId := sidecar.Id(held.GetNetworkId())
-			families := len(fixture.repoFamilies(repoId))
-			unchanged := func(what string) {
-				t.Helper()
-				if object := fixture.repoObject(repoId); !proto.Equal(object, held) {
-					t.Fatalf("%s left %v", what, object)
-				}
-				if left := len(fixture.repoFamilies(repoId)); left != families || families == 0 {
-					t.Fatalf("%s left %d of %d families", what, left, families)
-				}
+		t.Log(state.String())
+		fixture := newEvsFixture(t)
+		repoId, admin := testId("repo"), testId("sidecar-a")
+		fixture.activeRepo(repoId, admin)
+		fixture.plantRepoObjects(repoId)
+		held := fixture.openRepoIn(repoId, state)
+		networkId := sidecar.Id(held.GetNetworkId())
+		families := len(fixture.repoFamilies(repoId))
+		unchanged := func(what string) {
+			t.Helper()
+			if object := fixture.repoObject(repoId); !proto.Equal(object, held) {
+				t.Fatalf("%s left %v", what, object)
 			}
+			if left := len(fixture.repoFamilies(repoId)); left != families || families == 0 {
+				t.Fatalf("%s left %d of %d families", what, left, families)
+			}
+		}
 
-			fixture.projectDeletion(repoId, &EvsRepoDeletionFacts{DeletionId: testId("deletion"), Now: true, Time: fixture.clock.Now(), SignerSidecarId: admin})
-			if status := fixture.lifecycle(http.MethodDelete, repoId, "?now=1", admin); status != http.StatusConflict {
-				t.Fatalf("a delete with now: %d", status)
-			}
-			unchanged("a delete with now")
+		fixture.projectDeletion(repoId, &EvsRepoDeletionFacts{DeletionId: testId("deletion"), Now: true, Time: fixture.clock.Now(), SignerSidecarId: admin})
+		if status := fixture.lifecycle(http.MethodDelete, repoId, "?now=1", admin); status != http.StatusConflict {
+			t.Fatalf("a delete with now: %d", status)
+		}
+		unchanged("a delete with now")
 
-			cluster := fixture.rawCluster("meta-1")
-			goneStep := func(read *EvsRepoRead) (*protocol.EvsRepoObject, error) {
-				return sidecar.EvsRepoShreddingOfGoneNetwork(read.Object, networkId, fixture.clock.Now())
-			}
-			if _, err := transitionRepo(fixture.ctx, cluster, NewRepoCache(fixture.clock, DefaultEvsSettings()), repoId, 0, raiseTestClassify, goneStep); !errors.Is(err, sidecar.ErrEvsRepoTransition) {
-				t.Fatalf("the step through evs: %v", err)
-			}
-			unchanged("the step through evs")
+		cluster := fixture.rawCluster("meta-1")
+		goneStep := func(read *EvsRepoRead) (*protocol.EvsRepoObject, error) {
+			return sidecar.EvsRepoShreddingOfGoneNetwork(read.Object, networkId, fixture.clock.Now())
+		}
+		if _, err := transitionRepo(fixture.ctx, cluster, NewRepoCache(fixture.clock, DefaultEvsSettings()), repoId, 0, raiseTestClassify, goneStep); !errors.Is(err, sidecar.ErrEvsRepoTransition) {
+			t.Fatalf("the step through evs: %v", err)
+		}
+		unchanged("the step through evs")
 
-			// the network is gone: its storage's deletion writes the step itself
-			object, etag, err := sidecar.ReadEvsRepoObject(fixture.ctx, cluster, repoId)
-			if err != nil {
-				t.Fatal(err)
-			}
-			next, err := goneStep(&EvsRepoRead{Object: object})
-			if err != nil {
-				t.Fatal(err)
-			}
-			nextBytes, err := sidecar.MarshalEvsRepoObject(next)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := cluster.PutIfMatch(fixture.ctx, RepoKey(repoId), etag, nextBytes, nil); err != nil {
-				t.Fatal(err)
-			}
-			deletionId := sidecar.EvsGoneNetworkDeletionId(networkId)
-			probe := &shredProbe{}
-			fixture.clock.Advance(evsShredSettleWait)
-			if outcome, err := RunShred(fixture.ctx, fixture.host.ServiceHost(), probe.deps(nil), EvsShredArgs(repoId, deletionId, false)); err != nil || outcome != EvsShredFirstPassDone {
-				t.Fatalf("first pass: %v %v", outcome, err)
-			}
-			fixture.clock.Advance(evsShredStragglerWait)
-			if outcome, err := RunShred(fixture.ctx, fixture.host.ServiceHost(), probe.deps(nil), EvsShredArgs(repoId, deletionId, true)); err != nil || outcome != EvsShredShredded {
-				t.Fatalf("final pass: %v %v", outcome, err)
-			}
-			if left := fixture.repoFamilies(repoId); len(left) != 0 {
-				t.Errorf("left: %v", left)
-			}
-			if object := fixture.repoObject(repoId); object.GetState() != protocol.EvsRepoState_EVS_REPO_SHREDDED || sidecar.Id(object.GetDeletionId()) != deletionId {
-				t.Errorf("tombstone %v", object)
-			}
-		})
+		// the network is gone: its storage's deletion writes the step itself
+		object, etag, err := sidecar.ReadEvsRepoObject(fixture.ctx, cluster, repoId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		next, err := goneStep(&EvsRepoRead{Object: object})
+		if err != nil {
+			t.Fatal(err)
+		}
+		nextBytes, err := sidecar.MarshalEvsRepoObject(next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cluster.PutIfMatch(fixture.ctx, RepoKey(repoId), etag, nextBytes, nil); err != nil {
+			t.Fatal(err)
+		}
+		deletionId := sidecar.EvsGoneNetworkDeletionId(networkId)
+		probe := &shredProbe{}
+		fixture.clock.Advance(evsShredSettleWait)
+		if outcome, err := RunShred(fixture.ctx, fixture.host.ServiceHost(), probe.deps(nil), EvsShredArgs(repoId, deletionId, false)); err != nil || outcome != EvsShredFirstPassDone {
+			t.Fatalf("first pass: %v %v", outcome, err)
+		}
+		fixture.clock.Advance(evsShredStragglerWait)
+		if outcome, err := RunShred(fixture.ctx, fixture.host.ServiceHost(), probe.deps(nil), EvsShredArgs(repoId, deletionId, true)); err != nil || outcome != EvsShredShredded {
+			t.Fatalf("final pass: %v %v", outcome, err)
+		}
+		if left := fixture.repoFamilies(repoId); len(left) != 0 {
+			t.Errorf("left: %v", left)
+		}
+		if object := fixture.repoObject(repoId); object.GetState() != protocol.EvsRepoState_EVS_REPO_SHREDDED || sidecar.Id(object.GetDeletionId()) != deletionId {
+			t.Errorf("tombstone %v", object)
+		}
 	}
 }

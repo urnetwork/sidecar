@@ -73,6 +73,11 @@ type AttestSettings struct {
 	// The same for a batch the build machine signed: 72 hours, one ticket's window, so none it signed is held in
 	// advance (owner decision 1217). Non-positive refuses every ticket of its.
 	BuilderTicketBatchMaxLifetime time.Duration
+	// The highest version a policy or a ticket of the build machine's may name: a million, a reading, far past what it
+	// ever counts to. A device never goes back below the highest version it has seen, also once that machine's keys
+	// are gone, so without an end to its numbers one signature of its could leave the owner none to go on with. The
+	// owner's have no end. Zero refuses every policy and ticket of its.
+	BuilderPolicyMaxVersion uint64
 	// How far ahead of its not_before a ticket may arrive before the gate raises an alarm: an hour, §5.4's, past which
 	// only a leak from the ticket host or a wrong clock explains it. An early ticket is refused whatever this is.
 	TicketEarlyAlarm time.Duration
@@ -286,6 +291,7 @@ func DefaultAttestSettings() *AttestSettings {
 		FetchMaxPolicySteps:      16,
 
 		BuilderTicketBatchMaxLifetime: 72 * time.Hour,
+		BuilderPolicyMaxVersion:       1000 * 1000,
 
 		PolicyMaxHostByteCount:      253,
 		PolicyMaxHostLabelByteCount: 63,
