@@ -10,7 +10,6 @@ package sidecar
 import (
 	"context"
 	"errors"
-	"io"
 	"net"
 	"net/netip"
 	"slices"
@@ -502,7 +501,14 @@ func (self *testEnclaveResolverPackets) Close() error {
 // A connection from address, with no buffer: a write stands until it is read.
 type testEnclaveResolverConn struct {
 	net.Conn
-	address netip.AddrPort
+	address   netip.AddrPort
+	closeOnce sync.Once
+	closed    chan struct{}
+}
+
+func (self *testEnclaveResolverConn) Close() error {
+	defer self.closeOnce.Do(func() { close(self.closed) })
+	return self.Conn.Close()
 }
 
 func (self *testEnclaveResolverConn) RemoteAddr() net.Addr {
@@ -515,27 +521,26 @@ func TestEnclaveResolverLetsGoOfAnAskerThatDoesNotRead(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		world := newTestEnclaveResolverWorld(t, "")
 		world.resolver.settings.ConnectionMaxCount = 1
+		world.resolver.settings.ConnectionTimeout = testEnclaveResolverTimeout / 10
 		container := netip.MustParseAddrPort("192.0.2.77:4000")
 		listener := &testEnclaveResolverListener{accepted: make(chan net.Conn), closed: make(chan struct{})}
 		service := world.resolver.serve(&testEnclaveResolverPackets{testEnclaveResolverListener: listener}, listener, container.Addr())
 		defer service.Close()
-		ask := func() net.Conn {
+		ask := func() (net.Conn, <-chan struct{}) {
 			asker, answerer := net.Pipe()
-			listener.accepted <- &testEnclaveResolverConn{Conn: answerer, address: container}
+			accepted := &testEnclaveResolverConn{Conn: answerer, address: container, closed: make(chan struct{})}
+			listener.accepted <- accepted
 			if err := writeEnclaveResolverTcp(asker, testEnclaveResolverQuestion(t, "www.shop.example.", dnsmessage.TypeA, 0)); err != nil {
 				t.Fatalf("a question was not taken: %v", err)
 			}
-			return asker
+			return asker, accepted.closed
 		}
 
-		unread := ask()
+		unread, letGo := ask()
 		defer unread.Close()
-		time.Sleep(world.resolver.settings.ConnectionTimeout + time.Second)
+		awaitTestEnclaveResolver(t, letGo, "an asker that left its answer unread still has its connection")
 		synctest.Wait()
-		if _, err := readEnclaveResolverTcp(unread, enclaveResolverTcpByteCount); err != io.EOF {
-			t.Fatalf("an asker that left its answer unread still has its connection: %v", err)
-		}
-		next := ask()
+		next, _ := ask()
 		defer next.Close()
 		answer, err := readEnclaveResolverTcp(next, enclaveResolverTcpByteCount)
 		if err != nil {
