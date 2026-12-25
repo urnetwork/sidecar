@@ -8,7 +8,10 @@
 //	         ref with a tip this import did not put there, a ref that keeps files, an owned ref of another sidecar, or a
 //	         ref under ur/<this sidecar>/import/; a source tip that does not descend from an owned target's own, without
 //	         force
-//	fetch    git fetch --no-tags <dir> <ref>:refs/ur/import/<id> into the bare repository, with no fsck
+//	fetch    git fetch --no-tags <dir> <ref>:refs/ur/import/<id> into the bare repository, with no fsck; a <ref> that names
+//	         no commit is refused here, and so is a history one of whose trees no path can name
+//	         (evs_local_import_trees.go), before anything of it is sent. An import that ends before its record is
+//	         written takes the ref with it; one a stop left there goes as the next import begins
 //	record   local/<repo>/import/<id>, EvsImportRecord {dir, ref, source tip, target, cuts, force, helpers},
 //	         rewritten whole and durable before a helper's first push; a rerun of the command resumes it
 //	run      the target brought to the source tip by cut pushes along the tip's first-parent line past what evs's
@@ -42,7 +45,7 @@
 // bounding every cut and step meanwhile; and the hard bound on a step needing more than 16 sources, which the
 // publish's carried set meets by carrying past the sixteenth rather than refusing.
 //
-// Desktop legs only. One import of a mount runs at a time; not safe for concurrent use beyond that.
+// Desktop legs only. One import of a mount runs at a time, a second refused while it does.
 
 package sidecar
 
@@ -62,9 +65,9 @@ import (
 )
 
 var (
-	// An import refused before anything is fetched or sent: a sha256 repository, a caller that is no repo admin, a
-	// target it may not write, a source that does not descend from the target without force, or git-lfs objects on a
-	// network that has no store for them.
+	// An import refused before anything is sent: a sha256 repository, a caller that is no repo admin, a target it may not
+	// write, a source that names no commit, holds a tree no path can name or does not descend from the target without
+	// force, git-lfs objects on a network that has no store for them, or another import of the repo that runs.
 	ErrEvsImportRefused = errors.New("evs: import refused")
 	// A first-parent step no helper can bring within a push's bounds (DESIGN-DETAILS 8.2.6's hard bounds): stopped
 	// before any evs write for the step, naming the commit and the bound. What the import brought stays.
@@ -242,6 +245,10 @@ func (self *evsImporter) importRepo(ctx context.Context, args *EvsImportArgs) (*
 	if !filepath.IsAbs(args.Dir) {
 		return nil, fmt.Errorf("%w: a repository by a relative path", ErrEvsImportRefused)
 	}
+	if !self.mount.locks.importLock.TryLock() {
+		return nil, fmt.Errorf("%w: another import of this repo is running on this device", ErrEvsImportRefused)
+	}
+	defer self.mount.locks.importLock.Unlock()
 	records, err := self.records()
 	if err != nil {
 		return nil, err
@@ -382,12 +389,25 @@ func (self *evsImporter) begin(ctx context.Context, args *EvsImportArgs, sourceR
 	if !owned && state.Tip != nil {
 		return fmt.Errorf("%w: a shared ref with a tip this import did not put there", ErrEvsImportRefused)
 	}
+	if err := self.dropUnrecorded(ctx); err != nil {
+		return err
+	}
 	importId := NewEvsImportId()
 	sourceTipRef := evsLocalImportRefPrefix + importId.String()
+	recorded := false
+	defer func() {
+		if !recorded {
+			// no record names it, so nothing else would let go of what it keeps of the source on this disk
+			self.mount.Git(context.WithoutCancel(ctx), "update-ref", "-d", sourceTipRef)
+		}
+	}()
 	if err := self.mount.fetchPack(ctx, args.Dir, "+"+sourceRef+":"+sourceTipRef); err != nil {
 		return err
 	}
 	out, err := self.mount.Git(ctx, "rev-parse", "--verify", sourceTipRef+"^{commit}")
+	if evsGitRefused(err) {
+		return fmt.Errorf("%w: a source ref that names no commit", ErrEvsImportRefused)
+	}
 	if err != nil {
 		return err
 	}
@@ -401,9 +421,11 @@ func (self *evsImporter) begin(ctx context.Context, args *EvsImportArgs, sourceR
 			return err
 		}
 		if !descends {
-			self.mount.Git(ctx, "update-ref", "-d", sourceTipRef)
 			return fmt.Errorf("%w: a source tip that does not descend from the target's, without force", ErrEvsImportRefused)
 		}
+	}
+	if err := self.checkTrees(ctx, sourceTip); err != nil {
+		return err
 	}
 	self.record = &EvsImportRecord{
 		ImportId: importId.String(), Dir: args.Dir, SourceRef: sourceRef, SourceTip: hex.EncodeToString(sourceTip[:]),
@@ -416,7 +438,36 @@ func (self *evsImporter) begin(ctx context.Context, args *EvsImportArgs, sourceR
 	for _, cut := range args.Cuts {
 		self.record.Cuts = append(self.record.Cuts, hex.EncodeToString(cut[:]))
 	}
-	return self.write()
+	if err := self.write(); err != nil {
+		return err
+	}
+	recorded = true
+	return nil
+}
+
+// Drops the source ref of each import that a stop ended between its fetch and its record.
+func (self *evsImporter) dropUnrecorded(ctx context.Context) error {
+	records, err := self.records()
+	if err != nil {
+		return err
+	}
+	named := map[string]bool{}
+	for _, record := range records {
+		named[evsLocalImportRefPrefix+record.ImportId] = true
+	}
+	out, err := self.mount.Git(ctx, "for-each-ref", "--format=%(refname)", evsLocalImportRefPrefix)
+	if err != nil {
+		return err
+	}
+	for _, gitRef := range strings.Fields(string(out)) {
+		if named[gitRef] {
+			continue
+		}
+		if _, err := self.mount.Git(ctx, "update-ref", "-d", gitRef); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Brings the ref of name to tip by cut pushes (the file header's run), nesting helpers at depth, under the helper
