@@ -22,11 +22,12 @@
 // designation follows (D-TEAM-35, D-ENC-19), is not built, so it is refused (the closed direction).
 //
 // INDEXER_SCOPE_HOSTED is no indexer's (owner decision 1322; §7.9's upgrade row): it names the device a network's
-// storage comes from while it moves to the hosted store. An Owner's device signs it before that device's log stops,
-// one stands at a time, and it carries neither store nor services. No list of indexers has it, so pairing and the store
-// at home go on beside it. It holds whatever becomes of its device, revoked, parked or suspended, since what hasn't
-// arrived is there and nowhere else, and ends only by its own retirement: by that device once its store is empty, or by
-// an Owner's device. HostedStorageSource alone reads it.
+// storage comes from while it moves to the hosted store. An Owner's device signs it before that device's log stops, and
+// it carries neither store nor services. One stands for each device: the earliest names the device whose log this is, a
+// later one a device whose own store merges into it afterwards (owner decisions 1259, 1329 and 1339). No list of
+// indexers has it, so pairing and the store at home go on beside it. It holds whatever becomes of its device, revoked,
+// parked or suspended, since what hasn't arrived is there and nowhere else, and ends only by its own retirement: by that
+// device once its store is empty, or by an Owner's device. HostedStorageSource and HostedStorageSources alone read it.
 //
 // A designation grants no key, grant or read: it names who runs a service within what it already reads. api sees its
 // signer, subject, scope, retire and store; services is sealed to the config's current generation (IndexerServices,
@@ -169,7 +170,7 @@ func (self *ConfigState) checkStoreIndexerSet(statement *configStatement, subjec
 }
 
 // The hosted designation's verdicts (the file header): neither store nor services; one device's signature, an Owner's
-// device, or its own subject's to retire it; one at a time, naming a standing device that keeps a store: neither
+// device, or its own subject's to retire it; one for each device, naming a standing device that keeps a store: neither
 // ephemeral, read_only, paired nor an enclave's incarnation. Its retirement asks nothing of the subject, which may be
 // gone by then.
 func (self *ConfigState) checkHostedIndexerSet(statement *configStatement, subjectId Id) error {
@@ -180,9 +181,9 @@ func (self *ConfigState) checkHostedIndexerSet(statement *configStatement, subje
 	case len(statement.signers) != 1 || statement.signers[0].Kind != ConfigSignerSidecar:
 		return fmt.Errorf("%w: a designation takes one device's signature", ErrConfigSigner)
 	}
-	source, moving := self.HostedStorageSource()
+	_, moving := self.hostedStorageSourceOf(subjectId)
 	if designation.GetRetire() {
-		if !moving || source.SidecarId != subjectId {
+		if !moving {
 			return fmt.Errorf("%w: no hosted designation of that device stands", ErrConfigRule)
 		}
 		if statement.signers[0].SidecarId == subjectId {
@@ -193,7 +194,7 @@ func (self *ConfigState) checkHostedIndexerSet(statement *configStatement, subje
 		_, isEnclave := ConfigRowEnclaveAdmission(subject)
 		switch {
 		case moving:
-			return fmt.Errorf("%w: a hosted designation stands", ErrConfigRule)
+			return fmt.Errorf("%w: a hosted designation of that device stands", ErrConfigRule)
 		case subject == nil || subject.GetRevokedAt() != 0:
 			return fmt.Errorf("%w: a designation of no admitted sidecar", ErrConfigRule)
 		case subject.GetEphemeral() || configRowReadOnly(subject) || configRowPaired(subject) || configRowEnclave(subject) || isEnclave:
@@ -208,15 +209,36 @@ func (self *ConfigState) checkHostedIndexerSet(statement *configStatement, subje
 	return nil
 }
 
-// The device whose store the network's storage comes from while it moves to the hosted store, false where none moves
+// The device whose store the network's storage comes from now while it moves to the hosted store, false where none moves
 // (the file header): what the hosted store doesn't hold open yet is with that device alone, whatever became of it.
 func (self *ConfigState) HostedStorageSource() (ConfigIndexer, bool) {
+	sources := self.HostedStorageSources()
+	if len(sources) == 0 {
+		return ConfigIndexer{}, false
+	}
+	return sources[0], true
+}
+
+// Every hosted designation that stands, the earliest first: the order the devices' stores move in.
+func (self *ConfigState) HostedStorageSources() []ConfigIndexer {
+	sources := []ConfigIndexer{}
 	for key, row := range self.indexers {
 		if key.scope == protocol.IndexerScope_INDEXER_SCOPE_HOSTED {
-			return self.configIndexer(key, row), true
+			sources = append(sources, self.configIndexer(key, row))
 		}
 	}
-	return ConfigIndexer{}, false
+	slices.SortFunc(sources, func(a ConfigIndexer, b ConfigIndexer) int { return cmp.Compare(a.At, b.At) })
+	return sources
+}
+
+// The hosted designation of one device, false where none stands.
+func (self *ConfigState) hostedStorageSourceOf(sidecarId Id) (ConfigIndexer, bool) {
+	key := configIndexerKey{sidecarId: sidecarId, scope: protocol.IndexerScope_INDEXER_SCOPE_HOSTED}
+	row := self.indexers[key]
+	if row == nil {
+		return ConfigIndexer{}, false
+	}
+	return self.configIndexer(key, row), true
 }
 
 // An IndexerSet's effect: the designation for (sidecar_id, scope) is this one, or none once it retires.

@@ -718,9 +718,8 @@ func configLoadRowsWithAcl(state *ConfigState, rows *bridge.ProjectionRows, acl 
 		switch scope {
 		case protocol.IndexerScope_INDEXER_SCOPE_NETWORK, protocol.IndexerScope_INDEXER_SCOPE_MEMBER:
 		case protocol.IndexerScope_INDEXER_SCOPE_HOSTED:
-			// where the storage comes from (config_indexer.go's file header): one, and nothing but its device
-			_, moving := state.HostedStorageSource()
-			if _, err := IdFromBytes(row.GetSigner()); moving || row.GetStore() || len(row.GetEnclaveId()) != 0 ||
+			// where the storage comes from (config_indexer.go's file header): nothing but its device
+			if _, err := IdFromBytes(row.GetSigner()); row.GetStore() || len(row.GetEnclaveId()) != 0 ||
 				len(row.GetSealedServices()) != 0 || row.GetAt() == 0 || err != nil {
 				return fmt.Errorf("rows: indexers[%d]: a hosted designation out of form", i)
 			}

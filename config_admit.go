@@ -683,10 +683,11 @@ func (self *ConfigState) checkAdmissionPosition(admit *protocol.SidecarAdmit, ad
 	}
 	// a network whose storage moves to the hosted store has no store indexer to join (owner decision 1322): its hosted
 	// designation stands in for one, for a device of the member that paired it
-	prior, held := then.HostedStorageSource()
-	current, moving := self.HostedStorageSource()
-	return held && moving && configSameDesignation(then, prior, current) &&
-		bytes.Equal(row.GetMemberId(), admission.memberId.Bytes())
+	return bytes.Equal(row.GetMemberId(), admission.memberId.Bytes()) &&
+		slices.ContainsFunc(then.HostedStorageSources(), func(prior ConfigIndexer) bool {
+			current, standing := self.hostedStorageSourceOf(prior.SidecarId)
+			return standing && configSameDesignation(then, prior, current)
+		})
 }
 
 // Whether current is the designation prior that stood at then.

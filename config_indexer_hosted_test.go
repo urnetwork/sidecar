@@ -59,7 +59,7 @@ func TestHostedDesignationIsNoStoreIndexer(t *testing.T) {
 	net.everyVerifierAgrees()
 }
 
-// Who signs a hosted designation, what it may name, and that one stands at a time.
+// Who signs a hosted designation, what it may name, that one stands for each device and that the earliest is answered.
 func TestHostedDesignationsSignersAndSource(t *testing.T) {
 	net := newTestConfigNet(t)
 	admin := net.admitAdmin("hosted")
@@ -84,11 +84,17 @@ func TestHostedDesignationsSignersAndSource(t *testing.T) {
 	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, withStore, ErrConfigRule)
 
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.hostedIndexerSet(source, false))
-	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.hostedIndexerSet(other, false), ErrConfigRule)
+	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.hostedIndexerSet(source, false), ErrConfigRule)
 	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.hostedIndexerSet(other, true), ErrConfigRule)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.hostedIndexerSet(other, false))
+	if held, _ := net.log.State().HostedStorageSource(); held.SidecarId != source.sidecarId || len(net.log.State().HostedStorageSources()) != 2 {
+		t.Errorf("beside a second source: %+v", held)
+	}
 	net.mustRefuse(admin, bridge.SignedType_SIGNED_INDEXER_SET, net.hostedIndexerSet(source, true), ErrConfigAuthority)
 	net.mustPost(source, bridge.SignedType_SIGNED_INDEXER_SET, net.hostedIndexerSet(source, true))
-	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.hostedIndexerSet(other, false))
+	if held, moving := net.log.State().HostedStorageSource(); !moving || held.SidecarId != other.sidecarId {
+		t.Errorf("past the first's end: %+v, %v", held, moving)
+	}
 	net.everyVerifierAgrees()
 }
 
