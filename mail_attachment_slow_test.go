@@ -41,7 +41,7 @@ func (self *testMailSlowReceiver) Caller(place *MailPlace) (MailRemoteCaller, er
 
 func (self *testMailSlowReceiver) wait(timeout time.Duration) error {
 	select {
-	case <-time.After(timeout):
+	case <-RealClock{}.After(timeout):
 		return nil
 	case <-self.ctx.Done():
 		return self.ctx.Err()
