@@ -22,9 +22,10 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// One command a test's ur-cli ran, and whether by the device grant.
+// One command a test's ur-cli ran, the network its sign-in had to be for, and whether by the device grant.
 type testUrAdminRun struct {
 	command *sidecar.AdminCommand
+	network *urAdminNetwork
 	device  bool
 }
 
@@ -33,8 +34,8 @@ func installTestUrAdminRun(t *testing.T, answer func(command *sidecar.AdminComma
 	t.Helper()
 	runs := &[]testUrAdminRun{}
 	previous := urAdminRunCommand
-	urAdminRunCommand = func(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, device bool) ([]byte, error) {
-		*runs = append(*runs, testUrAdminRun{command: command, device: device})
+	urAdminRunCommand = func(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, network *urAdminNetwork, device bool) ([]byte, error) {
+		*runs = append(*runs, testUrAdminRun{command: command, network: network, device: device})
 		return []byte(answer(command)), nil
 	}
 	t.Cleanup(func() { urAdminRunCommand = previous })

@@ -268,6 +268,8 @@ type urCli struct {
 	login urLoginFunction
 	// ur login --device's: the same login by RFC 8628's device grant (cmd_login_device.go)
 	loginDevice urLoginFunction
+	// the network the sign-in of either must be for, which runUrLogin sets before each; nil for a login into any
+	loginNetwork *urAdminNetwork
 	// §16.7's hook bounds, which ur hook reads
 	ingest *sidecar.SidecarIngestSettings
 	// §16's offer to register a presence key after a login (cmd_keys_presence.go)

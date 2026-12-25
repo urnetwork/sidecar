@@ -30,7 +30,7 @@ func stubUrEnclaveKeyConsent(t *testing.T) *testUrEnclaveKeys {
 	keys := &testUrEnclaveKeys{answer: `{"auth_key":"a synthetic key"}`}
 	previous := urEnclaveKeyConsent
 	t.Cleanup(func() { urEnclaveKeyConsent = previous })
-	urEnclaveKeyConsent = func(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, device bool) (*urEnclaveKeyGrant, error) {
+	urEnclaveKeyConsent = func(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, network *urAdminNetwork, device bool) (*urEnclaveKeyGrant, error) {
 		keys.commands, keys.devices = append(keys.commands, command), append(keys.devices, device)
 		if keys.refused != nil {
 			return nil, keys.refused

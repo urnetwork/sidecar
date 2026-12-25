@@ -282,7 +282,7 @@ func TestAclPushLooksUpAndConfirmsNamedMembers(t *testing.T) {
 	old := urAdminRunCommand
 	t.Cleanup(func() { urAdminRunCommand = old })
 	reads := 0
-	urAdminRunCommand = func(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, deviceGrant bool) ([]byte, error) {
+	urAdminRunCommand = func(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, network *urAdminNetwork, deviceGrant bool) ([]byte, error) {
 		reads++
 		if command.Method != "GET" || command.Path != "/network/members" || len(command.Body) != 0 {
 			t.Fatalf("directory read: %+v", command)
@@ -314,11 +314,11 @@ func TestAclPushRefusesUnresolvedDirectoryRows(t *testing.T) {
 		{members: []map[string]any{{"member_id": first, "email": "someone@example.test"}}, more: true},
 	}
 	for _, test := range cases {
-		urAdminRunCommand = func(context.Context, *urCli, *sidecar.AdminCommand, bool) ([]byte, error) {
+		urAdminRunCommand = func(context.Context, *urCli, *sidecar.AdminCommand, *urAdminNetwork, bool) ([]byte, error) {
 			return json.Marshal(map[string]any{"members": test.members, "more": test.more})
 		}
 		cli, _, _ := newTestUrCli(filepath.Join(t.TempDir(), "none.sock"))
-		if proposals, err := cli.aclMemberProposals(context.Background(), []string{email}); err == nil || len(proposals) != 0 {
+		if proposals, err := cli.aclMemberProposals(context.Background(), nil, []string{email}); err == nil || len(proposals) != 0 {
 			t.Fatalf("unauthorized proposal: %v, %v", proposals, err)
 		}
 	}

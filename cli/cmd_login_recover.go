@@ -183,6 +183,9 @@ func runUrLoginRecover(ctx context.Context, cli *urCli, options docopt.Opts) err
 		if err != nil {
 			return err
 		}
+		if cli.loginNetwork, err = urLoginNetwork(ctx, cli, lost, ""); err != nil {
+			return err
+		}
 		authKey, drop, err := cli.login(ctx, cli, "")
 		// the OAuth token goes before anything else runs: only the single-use key outlives it
 		if drop != nil {
