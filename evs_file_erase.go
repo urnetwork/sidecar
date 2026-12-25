@@ -394,7 +394,8 @@ func (self *EvsRepo) fileEraseReadTarget(ctx context.Context, refName []byte, pa
 				target.keys = append(target.keys, &EvsErasedKey{SlotId: slotId, KeyIndex: evsChainSlotKeyIndex})
 			}
 		}
-		if standing || target.route != EvsFileEraseHistory {
+		if standing || 0 < len(version.SlotIds) {
+			// a slot may hold its key until a drop's job or a purge deletes it
 			gone = false
 		}
 	}
@@ -640,14 +641,18 @@ func (self *EvsRepo) fileEraseKeys(ctx context.Context, target *evsFileEraseTarg
 	if len(keys) == 0 {
 		keys = target.keys
 	}
-	if _, err := self.Erase(ctx, &EvsEraseArgs{ErasureId: erasureId, Keys: keys, Complete: index == nil, Note: note.bytes()}); err != nil {
+	result, err := self.Erase(ctx, &EvsEraseArgs{ErasureId: erasureId, Keys: keys, Complete: index == nil, Note: note.bytes()})
+	if err != nil {
 		return nil, err
 	}
 	testHookBarrier("evs.file.erase.erased", self.repoId.String())
 	if index == nil {
 		return &EvsFileErased{ErasureId: erasureId, Route: EvsFileEraseKeys, State: SidecarErasureDone}, nil
 	}
-	return self.fileEraseRewrite(ctx, index, erasureId, note.bytes()), nil
+	// no version stands and evs found no key: what deleted the content, a versionless file's purge or a drop's job, took
+	// the keys with it. Where a version still stands, a slot that is missing may come back with a re-seed
+	gone := result.Version == 0 && target.count == 0
+	return self.fileEraseRewrite(ctx, index, erasureId, note.bytes(), gone), nil
 }
 
 // What evs holds of an erasure on the keys route.
@@ -740,7 +745,7 @@ func (self *EvsRepo) fileEraseCarryOn(ctx context.Context, target *evsFileEraseT
 	if index == nil {
 		return nil, fmt.Errorf("%w: the search index it cut is not open to this device", ErrEvsFileEraseUnfinished)
 	}
-	return self.fileEraseRewrite(ctx, index, erasureId, note), nil
+	return self.fileEraseRewrite(ctx, index, erasureId, note, false), nil
 }
 
 // Has evs finish the slots of a complete erasure whose first ERASE said so already, as a format-1 network's one ERASE
@@ -761,11 +766,17 @@ func (self *EvsRepo) fileEraseAgain(ctx context.Context, target *evsFileEraseTar
 // leaves its completion none by the rule every eraser shares (evs_erase_completion.go): a try's own, an older build's
 // erasure of the path since, which named all of its history, or a second device's of this same one. evs and every reader
 // take a completion for any key its erasure's own ERASE named, so long as no completion named that key since. False where
-// the erasure is not complete after it.
-func (self *EvsRepo) fileEraseComplete(ctx context.Context, erasureId Id, note []byte) (bool, error) {
+// the erasure is not complete after it. One of which no ERASE committed has nothing to complete, and is over where gone
+// says that its content and keys went before it.
+func (self *EvsRepo) fileEraseComplete(ctx context.Context, erasureId Id, note []byte, gone bool) (bool, error) {
 	committed, err := self.fileEraseCommitted(ctx, erasureId)
-	if err != nil || committed.complete || committed.erase == nil {
-		return err == nil && committed.complete, err
+	switch {
+	case err != nil:
+		return false, err
+	case committed.erase == nil:
+		return gone, nil
+	case committed.complete:
+		return true, nil
 	}
 	index := slices.IndexFunc(committed.erase.Keys, func(key *EvsErasedKey) bool { return !committed.completed[*key] })
 	if index < 0 {
@@ -821,8 +832,8 @@ func (self *EvsRepo) fileEraseIndex(ctx context.Context, target *evsFileEraseTar
 }
 
 // What follows an erasure's committed ERASE: its CUT where a full set held it back, its index files' rewrite, and its
-// completion. A failure leaves the erasure rewriting, for a later try.
-func (self *EvsRepo) fileEraseRewrite(ctx context.Context, index *evsFileEraseIndex, erasureId Id, note []byte) *EvsFileErased {
+// completion. A failure leaves the erasure rewriting, for a later try. gone is fileEraseComplete's.
+func (self *EvsRepo) fileEraseRewrite(ctx context.Context, index *evsFileEraseIndex, erasureId Id, note []byte, gone bool) *EvsFileErased {
 	erased := &EvsFileErased{ErasureId: erasureId, Route: EvsFileEraseKeys, State: SidecarErasureDone}
 	resumed, err := index.eraser.Resume(ctx, &IndexResumeArgs{
 		ErasureId: erasureId, Role: index.role, Documents: index.cut, Complete: true, Note: note, Completion: true,
@@ -846,7 +857,7 @@ func (self *EvsRepo) fileEraseRewrite(ctx context.Context, index *evsFileEraseIn
 		erased.State, erased.NextTry, erased.Finish = standing.State, standing.NextTry, standing.Finish
 		if standing.State == SidecarErasureRewriting && standing.NextTry.IsZero() && !resumed.Rewrite.Unproven {
 			// no index file holds an erased version, and no ERASE could say so
-			completed, err := self.fileEraseComplete(ctx, erasureId, note)
+			completed, err := self.fileEraseComplete(ctx, erasureId, note, gone)
 			if err != nil {
 				self.client.log.Warningf("[evs]a file erasure was not completed: %s", err)
 			}

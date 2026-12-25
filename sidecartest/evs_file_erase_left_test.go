@@ -6,6 +6,7 @@
 package sidecartest
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -249,6 +250,49 @@ func TestEvsFileEraseFinishesEachEraseItCommittedEndToEnd(t *testing.T) {
 	}
 }
 
+// The purge deletes a removed file whose versioning is off, its slot with it, a minute after the removal. An erasure cut
+// off between the two finds no key to destroy at its next start, and ends.
+func TestEvsFileEraseEndsThoughItsContentWasPurgedEndToEnd(t *testing.T) {
+	path := "team/secret.bin"
+	world := newFileEraseWorld(t)
+	purger := world.startPurger()
+	w := world.format2Device("w")
+	before := world.slotKeys()
+	if _, err := w.writeSetting(path, versionlessContent("secret", 40*1024), sidecar.EvsVersioningOff); err != nil {
+		t.Fatal(err)
+	}
+	slots := epochNewSlots(before, world.slotKeys())
+	preview, err := w.repo.PreviewFileErase(world.ctx, &sidecar.EvsFileErasePreviewArgs{Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	killed, kill := context.WithCancel(world.ctx)
+	defer kill()
+	world.setIntercept(func(device *epochDevice, request *http.Request) error {
+		if fileEraseIsErase(request) {
+			kill()
+			return context.Canceled
+		}
+		return nil
+	})
+	if _, err := w.repo.EraseFile(killed, &sidecar.EvsFileEraseArgs{PreviewId: preview.PreviewId, ConfirmPath: path, ConfirmWord: sidecar.EvsFileEraseConfirmWord}); !errors.Is(err, sidecar.ErrEvsFileEraseUnfinished) {
+		t.Fatalf("an erasure cut off: %v", err)
+	}
+	world.setIntercept(nil)
+	world.purgeDue(purger)
+	// evs calls a replaced version collected from a minute after the end of its replacement's minute
+	world.clock.Advance(time.Minute)
+	if count := world.slotKeyCount(slots[0]); 0 < count {
+		t.Fatalf("the purge left %d keys", count)
+	}
+	if next, err := w.client.ResumeFileErasures(world.ctx); err != nil || !next.IsZero() || w.fileEraseRecordCount() != 0 {
+		t.Fatalf("the next start: due %s, %v, %d records", next, err, w.fileEraseRecordCount())
+	}
+	if states := w.erasureStates(path); states != "[]" {
+		t.Fatalf("the erasure is listed %s", states)
+	}
+}
+
 // w is cut off between the removal and its DROP, loses its right, and another admin erases the file. w's own record ends
 // at its next try, which only has to read that the versions are gone.
 func TestEvsFileEraseOfALostRightEndsOnceItsVersionsAreGoneEndToEnd(t *testing.T) {
@@ -282,5 +326,33 @@ func TestEvsFileEraseOfALostRightEndsOnceItsVersionsAreGoneEndToEnd(t *testing.T
 	world.clock.Advance(time.Minute)
 	if next, err := w.client.ResumeFileErasures(world.ctx); err != nil || !next.IsZero() || w.fileEraseRecordCount() != 0 {
 		t.Fatalf("once its versions are gone: due %s, %v, %d records", next, err, w.fileEraseRecordCount())
+	}
+}
+
+// evs withholds what a dropped version of a small file names, its slot with it, so there is no key for an erasure to
+// name: the file is erased already, and no erasure of it is begun.
+func TestEvsFileEraseOfADroppedInboxFileReadsErasedEndToEnd(t *testing.T) {
+	path := "team/secret.txt"
+	world := newFileEraseWorld(t)
+	world.allowDrops()
+	w := world.format2Device("w")
+	for _, content := range [][]byte{[]byte("secret"), nil} {
+		if _, err := w.write(path, content); err != nil {
+			t.Fatal(err)
+		}
+	}
+	preview, err := w.repo.DropHistoryPreview(world.ctx, &sidecar.EvsDropPreviewArgs{Paths: []string{path}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.repo.DropHistory(world.ctx, &sidecar.EvsDropHistoryArgs{
+		PreviewId: preview.PreviewId, ConfirmPath: sidecar.EvsDropConfirmText(preview), Now: true, ConfirmNow: sidecar.EvsDropConfirmNow,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	world.clock.Advance(time.Minute)
+	world.requireNoVersionOpens("dropped", path, 2)
+	if _, err := w.eraseFile(path); !errors.Is(err, sidecar.ErrEvsFileErased) || w.fileEraseRecordCount() != 0 {
+		t.Fatalf("a dropped file erased: %v, %d records", err, w.fileEraseRecordCount())
 	}
 }
