@@ -464,8 +464,16 @@ func TestStoreDesignationThatIsRefusedLeavesTheStoreWhereItIs(t *testing.T) {
 			answers = []string{"lost", "refused"}
 		}
 		deltaApi.answersNext(answers...)
-		if err := sidecar.DesignateStoreHolder(t.Context(), &next.sidecarId, nil, SidecarActConfirmed, nil); (err == nil) != later {
-			t.Fatalf("a naming, its refusal later %t: %v", later, err)
+		refused := sidecar.DesignateStoreHolder(t.Context(), &next.sidecarId, nil, SidecarActConfirmed, nil)
+		if (refused == nil) != later {
+			t.Fatalf("a naming, its refusal later %t: %v", later, refused)
+		}
+		if !later {
+			// in words of the person's own, on every surface: not as a fault, nor in the log's
+			reply := daemonStorageRefusal(refused)
+			if !errors.Is(refused, ErrSidecarActRefused) || reply == nil || reply.Refusal.Code != StorageRefusalRefused || reply.Refusal.Message != storageRefusedNaming {
+				t.Errorf("a naming the log refuses is answered as %v", refused)
+			}
 		}
 		for range 2 {
 			if err := sidecar.PostPendingStatements(t.Context()); err != nil {

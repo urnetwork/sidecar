@@ -374,7 +374,7 @@ func (self *Sidecar) keepStoreRemoval(ctx context.Context, destination StorageSt
 		if !named {
 			return errStorageWholeNotNamed
 		}
-		if indexer.SidecarId != identity.SidecarId || indexer.At != naming.NamedAt || naming.namedSince(state, identity.SidecarId) {
+		if indexer.SidecarId != identity.SidecarId || indexer.At != naming.NamedAt || naming.namedSince(state) {
 			return errStorageRemovalGivenUp
 		}
 		if err := self.storageRemovalRefusal(state, identity); err != nil {
