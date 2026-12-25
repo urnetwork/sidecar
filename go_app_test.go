@@ -904,11 +904,19 @@ func TestGoAppWithdrawnPermissionEndsIt(t *testing.T) {
 	device.question("tls/443/api")
 }
 
-// A permission that is withdrawn just as its name gets the grant: the name closes, and the grant ends with it.
+// A permission that is withdrawn just as its name gets the grant: the name closes, and the grant ends with it, also where
+// the person gave the same name again meanwhile.
 func TestGoAppWithdrawnWhileItPublishesEndsTheGrant(t *testing.T) {
+	for _, isGivenAgain := range []bool{false, true} {
+		t.Logf("given again: %v", isGivenAgain)
+		testGoAppWithdrawnWhileItPublishes(t, isGivenAgain)
+	}
+}
+
+func testGoAppWithdrawnWhileItPublishes(t *testing.T, isGivenAgain bool) {
 	world := newGoAppTestWorld(t)
 	device := world.addDevice("laptop", world.host())
-	device.build(goAppTestSource, func(program *goAppTestProgram) int {
+	sha256 := device.build(goAppTestSource, func(program *goAppTestProgram) int {
 		program.call("tls.listen", map[string]any{"address": "tls/443/api"}, "").want(t, "publishing", GoAppCodeClosed)
 		return 0
 	})
@@ -917,6 +925,14 @@ func TestGoAppWithdrawnWhileItPublishesEndsTheGrant(t *testing.T) {
 		page, err := device.apps.Page(t.Context(), world.key)
 		if err == nil {
 			err = device.apps.Withdraw(t.Context(), world.key, page.Permissions[0].Key)
+		}
+		if err == nil && isGivenAgain {
+			_, err = device.apps.changeGrants(t.Context(), world.key, sha256, func(grants *GoAppGrants) error {
+				again := *page.Permissions[0]
+				again.Audience, again.GrantId, again.AtMillis = TlsPublishAudienceInvited, nil, again.AtMillis+1
+				grants.put(&again)
+				return nil
+			})
 		}
 		withdrawn <- err
 	})
@@ -928,6 +944,9 @@ func TestGoAppWithdrawnWhileItPublishesEndsTheGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	world.await("the grant's end", func() bool { return device.network.revokedCount() == 1 })
+	if page, err := device.apps.Page(t.Context(), world.key); err != nil || len(page.Permissions) != 0 && len(page.Permissions[0].GrantId) != 0 {
+		t.Errorf("the new permission has the grant of the old one: %v", err)
+	}
 	world.await("the name's end", func() bool {
 		select {
 		case <-device.network.served("tls/443/api").closed:

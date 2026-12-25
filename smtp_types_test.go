@@ -25,7 +25,8 @@ func TestSmtpNumbersAreTheWires(t *testing.T) {
 		}
 	}
 	if !(SmtpOutcomeSent == 1 && SmtpOutcomeQueued == 2 && SmtpOutcomeDeferred == 3 && SmtpOutcomeTooLarge == 4 &&
-		SmtpOutcomeRefused == 5 && SmtpOutcomeTlsRefused == 6 && SmtpOutcomeFailed == 7 && SmtpOutcomeCancelled == 8) {
+		SmtpOutcomeRefused == 5 && SmtpOutcomeTlsRefused == 6 && SmtpOutcomeFailed == 7 && SmtpOutcomeCancelled == 8 &&
+		SmtpOutcomeUnconfirmed == 9) {
 		t.Error("outcomes differ from §14.5's order")
 	}
 	if SmtpTlsLevelDane != 1 || SmtpTlsLevelMtaSts != 2 || SmtpTlsLevelIndependentMx != 3 || SmtpTlsLevelUnauthenticated != 4 {
@@ -39,7 +40,7 @@ func TestSmtpNumbersAreTheWires(t *testing.T) {
 
 func TestSmtpDomainOutcomeRoundTripsThroughOr(t *testing.T) {
 	updateTime := time.UnixMilli(1_790_000_000_000)
-	for kind := SmtpOutcomeSent; kind <= SmtpOutcomeCancelled; kind += 1 {
+	for kind := SmtpOutcomeSent; kind <= SmtpOutcomeUnconfirmed; kind += 1 {
 		for _, mode := range []SmtpMode{SmtpModeUnknown, SmtpModeBdat, SmtpModeData} {
 			for level := SmtpTlsLevelUnreached; level <= SmtpTlsLevelUnauthenticated; level += 1 {
 				outcome := &SmtpDomainOutcome{
@@ -83,7 +84,7 @@ func TestSmtpDomainOutcomeRoundTripsThroughOr(t *testing.T) {
 func TestSmtpDomainOutcomeRefusesUnsetAndUnknownValues(t *testing.T) {
 	for _, outcome := range []*SmtpDomainOutcome{
 		{Outcome: SmtpOutcomeUnspecified},
-		{Outcome: SmtpOutcomeCancelled + 1},
+		{Outcome: SmtpOutcomeUnconfirmed + 1},
 		{Outcome: SmtpOutcomeSent, Mode: SmtpModeData + 1},
 		{Outcome: SmtpOutcomeSent, TlsLevel: SmtpTlsLevelUnauthenticated + 1},
 		{Outcome: SmtpOutcomeDeferred, RetryAfter: -time.Second},
@@ -97,7 +98,7 @@ func TestSmtpDomainOutcomeRefusesUnsetAndUnknownValues(t *testing.T) {
 	for _, mailOutcome := range []*protocol.MailOutcome{
 		nil,
 		{Outcome: protocol.MailOutcomeKind_MAIL_OUTCOME_KIND_UNSPECIFIED},
-		{Outcome: protocol.MailOutcomeKind_MAIL_OUTCOME_CANCELLED + 1},
+		{Outcome: protocol.MailOutcomeKind(SmtpOutcomeUnconfirmed + 1)},
 		{Outcome: protocol.MailOutcomeKind_MAIL_OUTCOME_SENT, Mode: protocol.MailSendMode(3)},
 		{Outcome: protocol.MailOutcomeKind_MAIL_OUTCOME_SENT, TlsLevel: 5},
 		{Outcome: protocol.MailOutcomeKind_MAIL_OUTCOME_SENT, UpdateTimeMs: 1 << 63},

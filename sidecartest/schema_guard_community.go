@@ -280,7 +280,7 @@ func schemaGuardCommunityObjectFamilies() []*schemaGuardCommunityFamily {
 		{prefix: "projrows/", what: schemaGuardCommunityLog},
 		{prefix: "gkm/", what: schemaGuardCommunityKeys},
 	}
-	for _, prefix := range []string{"repo/", "place/", "head/", "log/", "slot/", "seg/", "idx/", "pmap/", "pack/", "pidx/", "spidx/", "hp/", "pb/", "drops/", "dropscan/", "reseed/", "reseed-update/", "migrate-pmap/"} {
+	for _, prefix := range []string{"repo/", "place/", "head/", "log/", "slot/", "seg/", "idx/", "pmap/", "pack/", "pidx/", "spidx/", "hp/", "pb/", "drops/", "dropscan/", "reseed/", "reseed-update/", "migrate-pmap/", "held/"} {
 		families = append(families, &schemaGuardCommunityFamily{prefix: prefix, what: schemaGuardCommunityRepos})
 	}
 	return families

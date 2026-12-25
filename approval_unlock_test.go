@@ -138,6 +138,9 @@ func TestSpendUnlockFollowsTheDocument(t *testing.T) {
 		{source: `{"evidenceDefault": ["device"]}`, atComputer: SpendRefusalEvidence, atServer: SpendRefusalEvidence},
 		{source: `{"evidenceDefault": ["device", "unlock"]}`},
 		{source: `{"evidenceDefault": ["device", "presence", "harness"]}`, atComputer: SpendRefusalEvidence},
+		// the admins' switch, which no row carries
+		{source: `{"evidenceUnlock": false}`, atComputer: SpendRefusalEvidence},
+		{source: `{"evidenceDefault": ["device", "unlock"], "evidenceUnlock": false}`, atComputer: SpendRefusalEvidence},
 	} {
 		net.foldDocument(compiling, document.source)
 		local, _ := testAutoMustLocal(t, document.source, 0)
