@@ -147,8 +147,8 @@ func (self *inferBundledHost) Load(modelPath string, settingsJson string) (int64
 }
 
 // Waits until the models let go are freed, and says capacity where they aren't in time, or where the OS leaves the app less
-// memory than the model at modelPath takes. The engine holds the weights it packs in memory, about its file's size, since it
-// keeps no cache of them; iOS ends an app that takes more than its part, and nothing of the app would be there to say why.
+// memory than EngineAppMemoryFraction of the model at modelPath. iOS ends an app that takes more than its part, and nothing
+// of the app would be there to say why.
 func (self *inferBundledHost) roomFor(modelPath string) error {
 	freed := func() chan struct{} {
 		self.stateLock.Lock()
@@ -166,8 +166,13 @@ func (self *inferBundledHost) roomFor(modelPath string) error {
 	if available <= 0 {
 		return nil
 	}
-	if info, err := os.Stat(modelPath); err == nil && available < info.Size() {
-		return newInferError(InferErrorCapacity, "the model needs %d bytes of memory and the system leaves this app %d", info.Size(), available)
+	info, err := os.Stat(modelPath)
+	if err != nil {
+		// the load says it
+		return nil
+	}
+	if needed := self.helper.settings.EngineAppMemoryFraction * float64(info.Size()); float64(available) < needed {
+		return newInferError(InferErrorCapacity, "the model needs %.0f bytes of memory and the system leaves this app %d", needed, available)
 	}
 	return nil
 }
