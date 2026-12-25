@@ -3520,10 +3520,12 @@ move      moving store to another indexer, or removing the store indexer, moves 
           island went another way or keeps files, or one whose history the device no longer holds whole: an object
           that the branch itself reaches is gone or broken, whatever else git finds amiss. Any other
           failure of git, on a full disk or where a command was cut off, say, is no refusal: the branch is tried
-          again until it comes, and only the file changes of its own repo wait behind it. A branch that the island
-          went on from meanwhile has come. The fetch out of the
-          mount has no bound while git says something new: it ends after GitCommandTimeout of silence, and each
-          that ends so gives the next twice as long, up to GitFetchSilentMaxTimeout. Until a repo's branches are
+           again until it comes, and only the file changes of its own repo wait behind it. A branch that the island
+           went on from meanwhile has come. The fetch out of the mount goes on beside the store join, which waits for
+           it GitLeftPassTimeout, then sees to the other repos and to all else it does, and takes the branches at the
+           pass after their end. The fetch ends after GitCommandTimeout in which git said nothing new, and each that
+           ends so gives the next twice as long, up to GitFetchSilentMaxTimeout; one that only trickles ends after
+           GitMovingMaxTimeout. Until a repo's branches are
           there its file changes wait, and storage.status and `ur status` name it with why: its branches are on
           their way, git was silent for too long, the disk is full, or another failure. A repo that cannot be
           made or written yet keeps no other's back either, and one the person deletes on the island before all of it

@@ -15503,10 +15503,12 @@ move      moving store to another indexer, or removing the store indexer, moves 
           island went another way or keeps files, or one whose history the device no longer holds whole: an object
           that the branch itself reaches is gone or broken, whatever else git finds amiss. Any other
           failure of git, on a full disk or where a command was cut off, say, is no refusal: the branch is tried
-          again until it comes, and only the file changes of its own repo wait behind it. A branch that the island
-          went on from meanwhile has come. The fetch out of the
-          mount has no bound while git says something new: it ends after GitCommandTimeout of silence, and each
-          that ends so gives the next twice as long, up to GitFetchSilentMaxTimeout. Until a repo's branches are
+           again until it comes, and only the file changes of its own repo wait behind it. A branch that the island
+           went on from meanwhile has come. The fetch out of the mount goes on beside the store join, which waits for
+           it GitLeftPassTimeout, then sees to the other repos and to all else it does, and takes the branches at the
+           pass after their end. The fetch ends after GitCommandTimeout in which git said nothing new, and each that
+           ends so gives the next twice as long, up to GitFetchSilentMaxTimeout; one that only trickles ends after
+           GitMovingMaxTimeout. Until a repo's branches are
           there its file changes wait, and storage.status and `ur status` name it with why: its branches are on
           their way, git was silent for too long, the disk is full, or another failure. A repo that cannot be
           made or written yet keeps no other's back either, and one the person deletes on the island before all of it
@@ -35166,7 +35168,7 @@ Every statement in sidecar/design/PLAN.md (381 lines), traced to the sections th
 
 ## Appendix G. Server-visible metadata list
 
-§2.8 holds `metadata_list.yml` (v102, updated 2026-12-24 for one payment for one change of a compute tier), the list the product promises: URnetwork's servers never receive plaintext content or keys, in any mode, and see only the values it names (D-TRUST-4), with two bounded exceptions, the platform report listener and the support conversation (§2.8). This appendix no longer copies it, so the two cannot drift. The list has 121 rows, 5 of them withdrawn: connect-1 to connect-5, api-1 to api-15 and api-17, sock-1 to sock-5, evs-1 to evs-30, gkm-1 to gkm-10, tls-1 to tls-5, cert-1 and cert-2, dns-1 and dns-2, smtp-1 to smtp-7, mx-1 to mx-4, ops-1 to ops-3, ext-1 to ext-17, compute-1 to compute-12 and support-1 to support-3; api-12, evs-20, gkm-3, ext-2 and ext-9 are withdrawn and keep their ids, so citations resolve.
+§2.8 holds `metadata_list.yml` (v103, updated 2026-12-24 for an import older than what a device has read), the list the product promises: URnetwork's servers never receive plaintext content or keys, in any mode, and see only the values it names (D-TRUST-4), with two bounded exceptions, the platform report listener and the support conversation (§2.8). This appendix no longer copies it, so the two cannot drift. The list has 121 rows, 5 of them withdrawn: connect-1 to connect-5, api-1 to api-15 and api-17, sock-1 to sock-5, evs-1 to evs-30, gkm-1 to gkm-10, tls-1 to tls-5, cert-1 and cert-2, dns-1 and dns-2, smtp-1 to smtp-7, mx-1 to mx-4, ops-1 to ops-3, ext-1 to ext-17, compute-1 to compute-12 and support-1 to support-3; api-12, evs-20, gkm-3, ext-2 and ext-9 are withdrawn and keep their ids, so citations resolve.
 
 ## Appendix H. Research sources
 

@@ -388,6 +388,8 @@ type evsQueue struct {
 	keptCount atomic.Int64
 	// the repo a left store's changes are being brought over of, nil for none (evs_queue_leave.go)
 	leftWait atomic.Pointer[evsQueueLeftWait]
+	// has the store join look at those changes again, nil before its first look
+	leftWake atomic.Pointer[func()]
 
 	lock   sync.Mutex
 	loaded bool

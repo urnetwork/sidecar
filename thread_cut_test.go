@@ -1,0 +1,120 @@
+//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind && !windows
+
+package sidecar
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+// A thread store whose person hides one value, which it finds only whole.
+type threadTestHidingStore struct {
+	*ThreadStore
+}
+
+func (self *threadTestHidingStore) Words(runId *Id, text string, maxCharCount int) string {
+	return threadTextCut(strings.ReplaceAll(text, testScrubCutHidden, "[REDACTED]"), maxCharCount)
+}
+
+// text with the hidden value 8 characters before the cut at maxCharCount, after opening.
+func threadTestCutText(opening string, maxCharCount int, ending string) string {
+	return opening + strings.Repeat("x", maxCharCount-len(opening)-9) + " " + testScrubCutHidden + ending
+}
+
+// The words of a thread filed for a session, and what a thread closes with, are read whole before they are cut (§37.8's
+// cut row): of a value across the cut the beginning would stand in the vault.
+func TestThreadClosesAreReadBeforeTheyAreCut(t *testing.T) {
+	memory, _ := newThreadTestStore(nil)
+	store := &threadTestHidingStore{ThreadStore: memory}
+	settings := store.Settings()
+	world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Threads: store})
+	monitor, err := world.harness.ThreadMonitor()
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := ThreadSource{Kind: ThreadSourceSession, Harness: "codex", Folder: t.TempDir(), Session: "one"}
+	if err := monitor.Session(t.Context(), ThreadSessionActivity{Source: source, Ended: true,
+		LastMessage: "Done. " + threadTestCutText("Should I update ", settings.TitleMaxCharCount, "?")}); err != nil {
+		t.Fatal(err)
+	}
+	world.clock.Advance(time.Minute)
+	if err := monitor.request(t.Context(), monitor.poll); err != nil {
+		t.Fatal(err)
+	}
+	if err := monitor.SessionReply(t.Context(), "codex", "one", threadTestCutText("Yes ", settings.WhyMaxCharCount, " and go on")); err != nil {
+		t.Fatal(err)
+	}
+
+	runId := NewId()
+	threads := &harnessThreads{harness: world.harness, store: store}
+	run := ThreadSource{Kind: ThreadSourceRun, RunId: &runId}
+	request := &HarnessQuestionRequest{Id: NewId(), RunId: runId, Questions: []HarnessQuestion{{Question: "Which port?"}}}
+	for _, sample := range []*HarnessQuestionResolution{
+		{Source: HarnessQuestionWithdrawn, Why: threadTestCutText("Found ", settings.WhyMaxCharCount, " in it")},
+	} {
+		if _, err := store.File(t.Context(), &ThreadFileArgs{Source: RecordSourceObserved, Thread: &Thread{Kind: ThreadKindQuestion, What: ThreadWhatAsked,
+			Source: run, Title: "Which port?", Where: ThreadWhere{Message: harnessQuestionThreadMessage(request.Id, 0)}}}); err != nil {
+			t.Fatal(err)
+		}
+		threads.questionAnswered(t.Context(), request, sample)
+	}
+	asked, err := store.File(t.Context(), &ThreadFileArgs{Source: RecordSourceObserved, Thread: &Thread{Kind: ThreadKindQuestion, What: ThreadWhatAsk,
+		Source: run, Title: "Is the retry safe?"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	askId := asked.Version.Thread.Id
+	if _, err := store.Change(t.Context(), askId, RecordSourceObserved, func(thread *Thread) error {
+		thread.State = ThreadStateFinishing
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	threads.continued = map[Id]*threadContinued{askId: {threadId: askId, what: ThreadWhatAsk, runId: runId}}
+	threads.closeContinued(t.Context(), runId, true, threadTestCutText("Yes, ", settings.WhyMaxCharCount, " as it reads"))
+
+	versions, err := store.List(t.Context())
+	if err != nil || len(versions) != 3 {
+		t.Fatalf("%d threads, %v", len(versions), err)
+	}
+	for _, version := range versions {
+		thread := version.Thread
+		if thread.State != ThreadStateFinished || thread.Close == nil {
+			t.Fatalf("not closed: %+v", thread)
+		}
+		if part := testRgPartOf(thread.Title+thread.Close.Text, testScrubCutHidden); part != "" || !strings.Contains(thread.Close.Text, "[RED") {
+			t.Errorf("%q of the value shows in %q, closed with %q", part, thread.Title, thread.Close.Text)
+		}
+	}
+	if text := threadAnswerText(store, &runId, threadTestCutText("port ", settings.WhyMaxCharCount-len("your answer: "), " or not")); testRgPartOf(text, testScrubCutHidden) != "" ||
+		!strings.Contains(text, "[RED") {
+		t.Errorf("an answer reads %q", text)
+	}
+}
+
+// So are the words of the threads a template's runs leave, by the vault's own redactor.
+func TestTemplateThreadsAreReadBeforeTheyAreCut(t *testing.T) {
+	_, _, spool := newTestSpool(t, testSpoolSettings())
+	spoolTestTexts(t, spool, "threads")
+	settings := DefaultThreadSettings()
+	store, err := NewThreadStore(&SidecarRecord{writer: &recordWriter{spool: spool}}, settings, RealClock{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := "ur_sk_" + strings.Repeat("ab", 16)
+	runs := &templateThreadRuns{run: NewId(), runner: NewId(), schedule: NewId(), program: NewId(), result: &ProgramTemplateRunResult{
+		Notes: []ProgramTemplateRunNote{{Kind: ProgramTemplateNoteFlaky, Rule: "crash", Place: "api/user.go:42",
+			Text:   strings.Repeat("x", settings.TitleMaxCharCount-20) + " " + secret + " again",
+			Reason: strings.Repeat("y", settings.WhyMaxCharCount-len(templateAgentSays)-20) + " " + secret + " again"}},
+	}}
+	threads := runs.wanted(settings, store.cutRead)
+	if len(threads) != 1 {
+		t.Fatalf("%d threads", len(threads))
+	}
+	for _, words := range []string{threads[0].Title, threads[0].Why} {
+		if strings.Contains(words, "ur_sk_") || !strings.HasSuffix(words, "…") {
+			t.Errorf("a thread reads %q", words)
+		}
+	}
+}

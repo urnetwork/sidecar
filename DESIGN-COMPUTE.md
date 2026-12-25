@@ -10780,10 +10780,13 @@ disclosure  support:urnetwork acknowledged at its current version (28.13), else 
 form        at most 16 KiB of UTF-8 text (FB section 11); control characters other than newline and tab dropped;
             tag characters, variation selectors not attached to an emoji and bidirectional controls refused,
             hidden_text, since they hide text from the operator and from any model triage runs
-secrets     the record's redaction patterns (DESIGN §16.7), every credential the daemon holds (DESIGN §16.6's
+secrets     the record's redaction patterns (DESIGN §16.7) with the person's redaction list, in each form §37.5
+            decodes, every credential the daemon holds (DESIGN §16.6's
             secrets row: gateway and service tokens, connections' tokens and calendar links' secrets) and
-            sign-in code and link patterns (§23.4), checked locally without a retained list, in each message and text
-            file: a match refuses an agent's message, secret_in_message, naming the pattern's class and the
+            sign-in code and link patterns (§23.4), checked locally with no codes retained for it, in each message, file's
+            name and text file: a code only right beside words that make it one (your code, verification code), since a
+            report is full of error and exit codes, and a link only where it carries its secret. A list that cannot be read
+            sends nothing. A match refuses an agent's message, secret_in_message, naming the pattern's class and the
             span, never the match, nothing sent or queued; a person's own message is warned and the person
             decides, as FB section 10.1 has it
 gate        W, or kind 27 (28.8)
@@ -13154,7 +13157,9 @@ evs       evs:<path>: evs_read, evs_list, search and rg over ur:// read; evs wri
 conn      conn:<id>, a connection or a calendar link: reads read; writes and sends write
 enclave   enclave:<name>: enclave_list reads; create, stop, start and delete write
 agent     agent:<id>: agent_prompt, agent_stop and agent_send to that agent write; agent_wait reads. The id
-          stands for each name the call may give, a child's on another host too, <where>/<name>
+          stands for each name the call may give, a child's on another host too, <where>/<name>, and is that of
+          the agent the call itself would meet, where one here is named as such a child is spelled. A child
+          whose host gives it the id of an agent here is refused
 screen    screen: a ui_request writes it, so a device's dialogs come one at a time
 workspace workspace:<dir>, the command's directory on its host: bash, ssh_exec and enclave_exec read it when
           the command is on the read-only list, and write it otherwise
@@ -15902,7 +15907,8 @@ team      an author can't erase a team record entry, so each team record entry t
           member's own or another's, is flagged to the team's admins, and another author's to its author too,
           naming the entry and the field, never the value; the admins redact it there, as an erasure (DESIGN
           §16.8)
-shared    shared writes keep §16.7's rule: a match the member hasn't kept is refused, as today
+shared    shared writes keep §16.7's rule: a match the member hasn't kept is refused, as today. An agent's
+          message to another member's agent or into the Team inbox is one
 admins    a Team's admins never see a member's list or values; the audit reader, where its block reads the
           vault, sees that an entry was redacted, by whom and when, as an erasure shows
 ```

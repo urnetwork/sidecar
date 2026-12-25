@@ -235,6 +235,15 @@ func (self *ThreadStore) Words(runId *Id, text string, maxCharCount int) string 
 	return words
 }
 
+// Words for a text read again at every pass, which no run's coverage counts.
+func (self *ThreadStore) cutRead(text string, maxCharCount int) string {
+	if utf8.RuneCountInString(text) <= maxCharCount {
+		return threadTextCut(text, maxCharCount)
+	}
+	words, _ := self.cutWords(text, maxCharCount)
+	return words
+}
+
 // Whether field, a thread's, is what File kept of text.
 func (self *ThreadStore) holds(field string, text string, maxCharCount int) bool {
 	if field == threadTextCut(text, maxCharCount) {
