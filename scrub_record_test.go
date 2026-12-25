@@ -270,7 +270,7 @@ func TestScrubConfirmFoldTakesOnlyARewritersErasure(t *testing.T) {
 	}
 	adminEntry, adminErasureId := erasure(admin, recordErasureReasonRedaction)
 	otherEntry, _ := erasure(other, recordErasureReasonRedaction)
-	personEntry, _ := erasure(admin, RecordErasureReasonPerson)
+	personEntry, _ := erasure(admin, uint32(RecordErasureReasonPerson))
 	confirms := scrubConfirmFold([]*RecordReadEntry{otherEntry, adminEntry, personEntry}, nil, func(entry *RecordReadEntry) bool {
 		return Id(entry.Header.Header.GetWriterSidecarId()) == admin
 	})
