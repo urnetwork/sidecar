@@ -310,6 +310,82 @@ func (self *testMoreWorld) keptShards(t *testing.T) []string {
 	return kept
 }
 
+// Each "search more" searches every all shard, those the device holds already included: the youngest a cap kept, and what
+// a call that nobody went on with had landed. Neither is in a snapshot, whose all is not whole, nor missing.
+func TestSearchMoreSearchesWhatIsHere(t *testing.T) {
+	for _, capped := range []bool{true, false} {
+		world := newTestMoreWorld(t, 4)
+		settings := DefaultSidecarSettings().Search
+		if capped {
+			settings.AllCacheByteCount = world.sizes[world.order[0]] + world.sizes[world.order[1]]
+		} else {
+			settings.MoreByteCount = world.sizes[world.order[0]] + world.sizes[world.order[1]]
+		}
+		policy := world.desktopPolicy(t, settings)
+		if _, progress := world.call(t, policy, settings, nil, false, "q", &testMoreRecord{}); progress.Complete != capped || len(world.keptShards(t)) != 2 {
+			t.Fatalf("capped %t: the first search %+v kept %v", capped, progress, world.keptShards(t))
+		}
+		before := len(world.fetchedShards())
+		record := &testMoreRecord{}
+		more, progress := world.call(t, policy, settings, nil, false, "another", record)
+		for calls := 0; calls < 4 && !progress.Complete; calls += 1 {
+			more, progress = world.call(t, policy, settings, more.Cursor(), false, "another", record)
+		}
+		if !progress.Complete || !slices.Equal(record.shards, world.order) {
+			t.Fatalf("capped %t: the next search %+v searched %v, want each once in %v", capped, progress, record.shards, world.order)
+		}
+		if fetched := world.fetchedShards()[before:]; !slices.Equal(fetched, world.order[2:]) {
+			t.Fatalf("capped %t: the next search fetched %v, want what was missing", capped, fetched)
+		}
+	}
+}
+
+// What the caller's own snapshot searches is not handed over again, and an all that became usable since is.
+func TestSearchMoreHandsOverWhatTheSnapshotLacks(t *testing.T) {
+	world := newTestMoreWorld(t, 3)
+	settings := DefaultSidecarSettings().Search
+	policy := world.desktopPolicy(t, settings)
+	if _, progress := world.call(t, policy, settings, nil, false, "q", &testMoreRecord{}); !progress.Complete {
+		t.Fatalf("the first search %+v", progress)
+	}
+	snapshot, err := world.engine.Snapshot(world.sync.repoId, world.sync.refId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer snapshot.Release()
+	searched := []SearchVersionFile{}
+	for _, file := range snapshot.Files() {
+		if file.Partition.All {
+			searched = append(searched, SearchVersionFile{Path: file.Path, Version: file.Version})
+		}
+	}
+	if len(searched) != 3 {
+		t.Fatalf("the snapshot searches %v", searched)
+	}
+	for _, usable := range []bool{true, false} {
+		handed := []string{}
+		args := &SearchMoreArgs{
+			Sync: world.engine, Policy: policy, Settings: settings, RepoId: world.sync.repoId, RefId: world.sync.refId, Clock: world.clock,
+			OnShard: func(ctx context.Context, file *SearchManifestFile) error {
+				handed = append(handed, file.Path)
+				return nil
+			},
+		}
+		want := world.order
+		if usable {
+			args.Searched, want = searched, nil
+		}
+		more, err := NewSearchMore(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		progress, err := more.Run(t.Context())
+		if err != nil || !progress.Complete || progress.ShardCount != 0 || !slices.Equal(handed, want) {
+			t.Fatalf("all usable in the snapshot %t: %+v handed over %v: %v", usable, progress, handed, err)
+		}
+	}
+}
+
 // §18.4's caps row is a network's: what the cache keeps of another repo's all leaves room for less of this one's, and
 // each shard is searched all the same.
 func TestSearchMoreCountsTheNetworksOtherAlls(t *testing.T) {

@@ -1895,8 +1895,8 @@ func (self *TlsCustomDomainOrderer) rollFinish(ctx context.Context, account *Tls
 
 // Whether a change in flight was made at the CA (17.2.13's resume), and the next key where the file holds the one the
 // row records: K_s still the account's is not made; K' the account's is made; the CA refusing both is lost. A CA that
-// does not say, and a repo that may hold a K' the file lacks and does not read, are the error, and the next pass asks
-// again.
+// does not say, and a repo that may hold a K' the file lacks and does not read, or whose file this build does not read,
+// are the error, and the next pass asks again.
 func (self *TlsCustomDomainOrderer) rollState(ctx context.Context, account *TlsCustomAccount, file *TlsCustomKeyFile) (tlsCustomRollState, *ecdsa.PrivateKey, error) {
 	currentKey, err := tlsCustomParseKey(file.Key)
 	if err != nil {
@@ -1936,7 +1936,8 @@ func (self *TlsCustomDomainOrderer) rollState(ctx context.Context, account *TlsC
 }
 
 // The next key the row records, from each place its key file may stand: the repos the row names and this desktop's own
-// copy. nil when all were read and none holds it. A repo that did not read is the error, since the key may be there.
+// copy. nil when all were read and none holds it. A repo that did not read is the error, since the key may be there, and so
+// is one whose file this build does not read, a later one's say, as for a creation (resumeKeyFile).
 func (self *TlsCustomDomainOrderer) recordedNextKey(ctx context.Context, account *TlsCustomAccount) (*ecdsa.PrivateKey, error) {
 	var unread error
 	candidates := [][]byte{}
@@ -1951,9 +1952,13 @@ func (self *TlsCustomDomainOrderer) recordedNextKey(ctx context.Context, account
 			unread = err
 		}
 	}
-	for _, data := range append(candidates, self.deps.Keys.LocalKeyFile(account.Domain)) {
+	repoCount := len(candidates)
+	for index, data := range append(candidates, self.deps.Keys.LocalKeyFile(account.Domain)) {
 		file, err := ParseTlsCustomKeyFile(data, account.Domain)
 		if err != nil {
+			if index < repoCount {
+				unread = fmt.Errorf("the secret repo's key file for the domain may hold the account's next key: %w", err)
+			}
 			continue
 		}
 		ders := [][]byte{file.Key}

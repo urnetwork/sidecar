@@ -300,6 +300,34 @@ func gatewayGrantBudgets(sidecar *Sidecar) ([]*ComputeBudgetGrant, error) {
 	return grants, nil
 }
 
+// Shows each raise of views' grants that the broker took with nobody left who asked, which the store still holds as
+// waiting, as what it is: made, and until when.
+func (self *Sidecar) settleGrantRaises(views []*GatewayGrantView) {
+	budgets, err := sidecarComputeComponent[sidecarBudgets](self, budgetComponentName)
+	identity := self.currentIdentity()
+	if err != nil || identity == nil {
+		return
+	}
+	made := map[Id]time.Time{}
+	for _, raise := range budgets.raisesOf(identity) {
+		made[raise.ApprovalId] = raise.NotAfter
+	}
+	now := self.clock.Now()
+	for _, view := range views {
+		waiting := []*GatewayGrantRaise{}
+		for _, raise := range view.Grant.PendingRaises {
+			until, ok := made[raise.ApprovalId]
+			if !ok {
+				waiting = append(waiting, raise)
+			} else if now.Before(until) {
+				raise.UntilMillis = until.UnixMilli()
+				view.Grant.Raises = append(view.Grant.Raises, raise)
+			}
+		}
+		view.Grant.PendingRaises = waiting
+	}
+}
+
 // The agent whose budgets a raise of grantId lifts beside the grant's. See computeGrantAgents.
 func (self *Sidecar) gatewayGrantAgentId(grantId Id) (Id, error) {
 	store, err := self.GatewayGrants()
@@ -948,6 +976,9 @@ func (self *GatewayServer) ListGrants(network string, hello *DaemonHello) (*Gate
 		if err != nil {
 			reply.Unread = append(reply.Unread, fmt.Sprintf("network %s: %s", hosted.NetworkId, err))
 			continue
+		}
+		if sidecar, ok := hosted.Network.(*Sidecar); ok {
+			sidecar.settleGrantRaises(views)
 		}
 		reply.Grants = append(reply.Grants, views...)
 	}

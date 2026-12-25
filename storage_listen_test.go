@@ -394,3 +394,33 @@ func TestStorageIslandResetsAStreamItsNewestStateRefuses(t *testing.T) {
 		t.Fatalf("the stream of a device the island refuses since: %v", readErr)
 	}
 }
+
+// A store whose state goes while a caller's open is admitted asks it to come again, as it does one that comes later: a
+// caller told that it is denied would dial no more. One the store refuses by then is denied.
+func TestStorageListenRetriesAnOpenItsStoreStoppedJudging(t *testing.T) {
+	for _, c := range []struct {
+		refuse error
+		code   protocol.StreamRejectCode
+	}{
+		{refuse: ErrStoragePeerUnknown, code: protocol.StreamRejectCode_SR_RETRY},
+		{refuse: ErrStoragePeerRefused, code: protocol.StreamRejectCode_SR_DENIED},
+	} {
+		fixture := newTestListenFixture(t)
+		service := newTestStorageListenService()
+		listener, err := newStorageListener(t.Context(), fixture.component, service, SocketStoreAppModeIsland, testStoreGenesis, 1024, testStorageHeaderTimeout)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fixture.dialer.IdentityPublicKey = bytes.Repeat([]byte{0x22}, 32)
+		socketListener := listener.SocketListener()
+		_, listenerEnd := newSocketStreamPipe(1024)
+		err = socketListener.acceptStream(t.Context(), fixture.generation, fixture.request(testStorageTicket(t, fixture, socketListener)), func() socketStream {
+			service.setRefuse(c.refuse)
+			return listenerEnd
+		}, nil)
+		if count := listener.StreamCount(); testRejectCode(err) != c.code || count != 0 {
+			t.Errorf("a store that answers %v as the stream is counted: %v, %d streams", c.refuse, err, count)
+		}
+		listener.Close()
+	}
+}

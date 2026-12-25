@@ -57,6 +57,7 @@ type testHarnessStoppedRole struct {
 	stop func()
 }
 
+// Stops the role before it is shown.
 func (self *testHarnessStoppedRole) crossingView(ctx context.Context) (*harnessCrossingView, error) {
 	self.stop()
 	return self.testHarnessCrossingRole.crossingView(ctx)
