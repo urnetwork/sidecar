@@ -407,6 +407,7 @@ func configApplyProposal(next *configStateBuilder, statement *configStatement) e
 		row.WindowEntry, row.WindowTimeMs = statement.n, statement.timeMs
 	}
 	next.putProposal(&configProposal{id: statement.id, row: row, statement: statement.proposed})
+	configBeginOwnerRecovery(next, statement.id)
 	return nil
 }
 

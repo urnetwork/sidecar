@@ -492,6 +492,9 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 			}
 			return api.HostedConfigLog(ctx, genesisSha256)
 		},
+		HostedRepos: func(ctx context.Context, configRepoId Id, repoIds []Id) (map[Id]bool, error) {
+			return self.sidecar.hostedRepos().args.Ask(ctx, configRepoId, repoIds)
+		},
 		ClientsGone: self.sidecar.sidecarClientsGone,
 		Log:         self.sidecar.log,
 	})

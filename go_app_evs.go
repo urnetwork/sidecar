@@ -267,7 +267,12 @@ func goAppEvsWriteCall(ctx context.Context, run *goAppRun, request *goAppRequest
 		return nil, nil, newGoAppError(GoAppCodeInvalid, "that is no version of a file", nil)
 	}
 	version := ""
+	noteOwn := run.ownWrites.begin(place.repoId)
 	result, err := writeGoAppEvsFile(ctx, repo, write, content, path.Base(place.path)+", by the Go app "+run.name, run.name)
+	if err != nil {
+		result = nil
+	}
+	noteOwn(result)
 	if err == nil {
 		version = goAppEvsWritten(result)
 		if result.Queued != nil && !write.Tainted {

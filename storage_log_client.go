@@ -157,6 +157,9 @@ func (self *StorageLogClient) send(ctx context.Context, route string, method str
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		if self.observeStoreMove != nil {
+			self.observeStoreMove(storeTransportFailure{error: err})
+		}
 		return fmt.Errorf("storage log %s: %w", route, err)
 	}
 	defer response.Body.Close()

@@ -45,6 +45,7 @@ type enclaveRoomHost struct {
 }
 
 var _ EnclaveProvisionSource = (*enclaveRoomHost)(nil)
+var _ ProgramTemplateProvider = (*enclaveRoomHost)(nil)
 var _ EnclaveStartAuthority = (*enclaveRoomHost)(nil)
 var _ enclavePredecessorHost = (*enclaveRoomHost)(nil)
 var _ enclaveIncarnationHost = (*enclaveRoomHost)(nil)

@@ -47,6 +47,7 @@ func harnessUrCommands() []harnessUrCommand {
 		{name: "calendar list", usage: "--from <time> --to <time>", tool: CalendarToolList},
 		{name: "web-search", usage: "<query>... [--objective <text>] [--mode <mode>]", tool: WebSearchToolName},
 		{name: "git", usage: "<subcommand> [arguments]", tool: HarnessToolGit},
+		{name: "jj", usage: "<subcommand> [arguments]", tool: HarnessToolJj},
 		{name: "threads", usage: "[--where <place>]", tool: "threads_list"},
 		{name: "models show", usage: "<name>", tool: inferModelsListToolName},
 		{name: "models", usage: "[--filter <provider|local|tee>]", tool: inferModelsListToolName},
@@ -195,7 +196,7 @@ func (self harnessUrCommand) arguments(ctx context.Context, harness *Harness, wo
 	}
 	fields := map[string]any{}
 	switch {
-	case self.name == "git" || self.name == "rg" || self.name == "grep" && schema.properties["args"] != nil:
+	case self.name == "git" || self.name == "jj" || self.name == "rg" || self.name == "grep" && schema.properties["args"] != nil:
 		if len(words) == 0 {
 			return nil, invalid
 		}

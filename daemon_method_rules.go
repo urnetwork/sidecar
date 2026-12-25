@@ -307,7 +307,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"approvals.take_back":       methodPersonOnly | methodAsksAncestry | methodConfirm,
 	"approvals.unlock":          methodAsksAncestry | methodUnlock | methodConfirm,
 	"approvals.unlock.policy":   methodPlain,
-	"approvals.unlock.set":      methodConfirm,
+	"approvals.unlock.set":      methodAsksAncestry | methodConfirm,
 	"areas":                     methodPlain,
 	"bridge.accept_invite":      methodConfirm,
 	"bridge.activate":           methodConfirm,
@@ -499,6 +499,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	// the harness's own token for its model calls, which its credential command asks for from under it: an agent's shell
 	// gets one bound to its own run, and no other (GatewayServer.mintToken)
 	"gateway.token":                           methodSecret | methodAsksAncestry,
+	"git.front":                               methodPersonOnly,
 	"git.run":                                 methodContent | methodAsksAncestry | methodTaints,
 	"git.status":                              methodPlain,
 	"git_hosts.host.check":                    methodPersonOnly | methodAsksAncestry,

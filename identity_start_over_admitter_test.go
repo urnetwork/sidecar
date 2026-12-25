@@ -30,7 +30,7 @@ func testStartOverAdmission(t *testing.T, net *testConfigNet, member Id, lost te
 	if !bytes.Equal(state.Pin().GetChain(), net.chain[:]) {
 		t.Fatalf("read up to %d of %d", state.Pin().GetVersion(), net.n)
 	}
-	return *startOverAdmissionAt(state, member, lost.sidecarId)
+	return *startOverAdmissionAt(state, member, lost.sidecarId, time.UnixMilli(net.timeMs))
 }
 
 // A device and somebody's code are named where the log would take them now, and nobody where it would take no one. The
@@ -157,8 +157,8 @@ func TestALogThatIsNotWholeNamesNoOne(t *testing.T) {
 	// a log from before this device was let in, and one without the person
 	state := net.log.State()
 	for name, answer := range map[string]*SidecarStartOverAdmission{
-		"a stale log":        startOverAdmissionAt(state, net.ownerMemberId, testConfigId("let in later")),
-		"not a member there": startOverAdmissionAt(state, testConfigId("somebody"), net.owner.sidecarId),
+		"a stale log":        startOverAdmissionAt(state, net.ownerMemberId, testConfigId("let in later"), time.UnixMilli(net.timeMs)),
+		"not a member there": startOverAdmissionAt(state, testConfigId("somebody"), net.owner.sidecarId, time.UnixMilli(net.timeMs)),
 	} {
 		if *answer != (SidecarStartOverAdmission{By: SidecarAdmitterUnknown}) {
 			t.Errorf("%s: %+v", name, *answer)

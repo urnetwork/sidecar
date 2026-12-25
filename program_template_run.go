@@ -25,6 +25,11 @@ type ProgramTemplateRunChecks interface {
 	RegressionFailures(ctx context.Context, base, candidate map[string]string) (map[string]bool, error)
 }
 
+// An optional answer of a checker that only checks. Its runs record what they find and start no fix.
+type templateFixer interface {
+	Fixes() bool
+}
+
 // Only the instructions selected by the measured cell, ordinary task evidence
 // and the real remaining limits go to the fixer. No credentials travel here.
 type ProgramTemplateFixRequest struct {
@@ -132,10 +137,16 @@ func (self *templateRun) verify(ctx context.Context) error {
 		}
 		verified[name] = true
 	}
-	if !suite {
+	// a suite holds what a fix may have broken, so a run that fixes nothing needs none
+	if !suite && self.fixes() {
 		return fmt.Errorf("%w: missing whole suite", errTemplateReport)
 	}
 	return nil
+}
+
+func (self *templateRun) fixes() bool {
+	fixer, ok := self.work.(templateFixer)
+	return !ok || fixer.Fixes()
 }
 
 // Every check uses the base rules, including checks after a proposed edit.
@@ -239,7 +250,8 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 			result.observations = append(result.observations, templateObservation{Rule: templateCheckName(self.checks[i]), FindingId: NewId()})
 		}
 	}
-	if len(findings) == 0 {
+	if len(findings) == 0 || !self.fixes() {
+		result.left = len(findings)
 		return result, nil
 	}
 	deadline, _ := ctx.Deadline()

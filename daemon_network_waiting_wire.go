@@ -62,6 +62,8 @@ type DaemonWaitingRecovery struct {
 	// SidecarRecovery's.
 	Alone          bool `json:"alone,omitempty"`
 	NeedsSignature bool `json:"needs_signature,omitempty"`
+	// Unix milliseconds, 0 for none.
+	AgainMs int64 `json:"again_ms,omitempty"`
 }
 
 // nil for nil.
@@ -100,6 +102,9 @@ func newDaemonNetworkWaitingReply(waiting SidecarWaiting) *DaemonNetworkWaitingR
 		if !recovery.ActivatesAfter.IsZero() {
 			reply.Recovery.ActivatesAfterMs = recovery.ActivatesAfter.UnixMilli()
 		}
+		if !recovery.Again.IsZero() {
+			reply.Recovery.AgainMs = recovery.Again.UnixMilli()
+		}
 	}
 	return reply
 }
@@ -118,6 +123,9 @@ func (self *DaemonNetworkWaitingReply) Waiting() SidecarWaiting {
 		}
 		if recovery.ActivatesAfterMs != 0 {
 			waiting.Recovery.ActivatesAfter = time.UnixMilli(recovery.ActivatesAfterMs)
+		}
+		if recovery.AgainMs != 0 {
+			waiting.Recovery.Again = time.UnixMilli(recovery.AgainMs)
 		}
 	}
 	return waiting

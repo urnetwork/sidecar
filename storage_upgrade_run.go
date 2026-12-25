@@ -104,6 +104,13 @@ func (self *storageTeamMover) newRun(ctx context.Context, engine *StorageMigrati
 	if err != nil {
 		return nil, err
 	}
+	// the move alone reaches a repo here that is in use there too
+	err = source.SetStoreEndpoint(NewStorageInProcessStoreHandle(migration.Source, held.service, &StoragePeer{
+		NetworkId: held.identity.NetworkId, ClientId: held.identity.ClientId, SidecarId: held.identity.SidecarId, InProcess: true, mover: true,
+	}).Evs())
+	if err != nil {
+		return nil, err
+	}
 	destination, err := engine.args.Client(ctx, *migration.Destination)
 	if err != nil {
 		return nil, err

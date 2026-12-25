@@ -154,6 +154,7 @@ func (self *storageTeamMover) leaveHome(ctx context.Context, engine *StorageMigr
 	if _, err := self.sidecar.CompleteStoreMoveTo(*migration.Destination); err != nil {
 		return errors.Join(ErrStorageMoveAway, err)
 	}
+	self.sidecar.hostedRepos().clear()
 	component.reconcile()
 	if component.Service() != nil {
 		return fmt.Errorf("%w: the store that moved is still open", ErrStorageMoveAway)

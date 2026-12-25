@@ -94,6 +94,8 @@ type EvsClientArgs struct {
 	PeerAuthenticated bool
 	// The current store selection's typed refusal observer.
 	observeStoreMove func(error)
+	// The repos of the store in use that are with the hosted store by now.
+	repoRoute storageRepoRoute
 	// Sidecar.Sign: the identity key, which signs every statement.
 	Sign EvsSignFunction
 	// This sidecar's ids and current client now.
@@ -313,7 +315,7 @@ func NewEvsClient(args *EvsClientArgs) (*EvsClient, error) {
 	if args.PeerAuthenticated || args.observeStoreMove != nil {
 		self.http.setEndpoint(StorageEndpoint{
 			Url: args.EvsUrl, Transport: args.Transport, Token: args.ServiceToken, ForgetToken: args.ForgetServiceToken,
-			PeerAuthenticated: args.PeerAuthenticated, observeStoreMove: args.observeStoreMove,
+			PeerAuthenticated: args.PeerAuthenticated, observeStoreMove: args.observeStoreMove, repoRoute: args.repoRoute,
 		})
 	}
 	self.cacheCapByteCount = args.Settings.CacheByteCount

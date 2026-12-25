@@ -201,6 +201,42 @@ func TestAPreviewNamesWhatOthersPushed(t *testing.T) {
 	}
 }
 
+// What an Admin's device pushed before it was suspended, and no base has published, is named as left out and stays out of the
+// next save, though an Admin may change it.
+func TestASaveLeavesOutWhatASuspendedDevicePushed(t *testing.T) {
+	world := newTestTeamAccessWorld(t)
+	network, running := world.network, world.running
+	client := world.standing(running, network)
+	ctx, cancel := context.WithTimeout(world.ctx, configFollowTestTimeout)
+	defer cancel()
+	pushed := testPushHead(t, ctx, network.Heads().For(world.adaDevice.SidecarId, world.adaDevice.Key), func(head *sidecar.ConfigHead) (*sidecar.ConfigHead, error) {
+		source := string(head.File(sidecar.ConfigHeadPolicyPath))
+		return testHeadWithPolicy(t, network, client.State(), head, strings.Replace(source, `"ip": ["tcp:22"]`, `"ip": ["tcp:22", "tcp:443"]`, 1)), nil
+	})
+	network.MustLand(network.Sign(world.adaDevice, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{Header: network.Header(),
+		Subject: world.adaDevice.SidecarId.Bytes(), SuspendId: network.Id("ada's laptop is gone").Bytes()}))
+	client = world.standing(running, network)
+
+	add := &sidecar.AclPolicyEditing{Edits: []*sidecar.AclPolicyEdit{{Act: sidecar.AclPolicyEditRuleAdd, Kind: sidecar.TeamAccessRuleGrant,
+		Rule: &sidecar.AclPolicyRuleFields{Src: []string{"group:design"}, Dst: []string{"tag:db"}, Allow: []string{"dial"}, Ports: []string{"tcp:9100"}}}}}
+	plan, err := running.PlanAclPolicyEdits(ctx, add)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Pending) != 0 || len(plan.LeftOut) != 1 || plan.LeftOut[0].Record != sidecar.ConfigHeadPolicyPath ||
+		plan.LeftOut[0].ConfigVersion != pushed || plan.LeftOut[0].SignerId != world.adaDevice.SidecarId {
+		t.Errorf("the plan leaves out %+v and saves with it %+v", plan.LeftOut, plan.Pending)
+	}
+	if _, err := running.SaveAclPolicyEdits(ctx, add, plan.Digest, sidecar.SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	world.standing(running, network)
+	policy := string(testCarryBaseHead(t, world.configFollowWorld, network, client.State()).File(sidecar.ConfigHeadPolicyPath))
+	if strings.Contains(policy, "tcp:443") || !strings.Contains(policy, "tcp:9100") {
+		t.Errorf("the policy in force is %s", policy)
+	}
+}
+
 // In ur daemon's shape, where nothing folds the log by itself, a policy whose group names somebody who joined after the
 // last fold takes them from its save on. A save with nobody new keeps the fold.
 func TestAPolicyTakesWhoeverJoinedSinceTheFold(t *testing.T) {

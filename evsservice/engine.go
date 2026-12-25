@@ -315,6 +315,7 @@ func (self *EvsEngine) routes() []*EvsRoute {
 	routes = append(routes, self.objectsListRoutes()...)
 	routes = append(routes, self.moveRoutes()...)
 	routes = append(routes, self.storeObjectRoutes()...)
+	routes = append(routes, self.activeReposRoutes()...)
 	return append(routes, self.deps.testRoutes...)
 }
 

@@ -411,6 +411,12 @@ func (self *threadScan) run(repository string, args *ThreadScanArgs) (*ThreadSca
 	hasRemote := args.Remote != nil || 0 < len(remotes)
 	defaultName, defaultTips := self.defaultBranch(named, branches, remotes)
 	result.DefaultBranch = defaultName
+	if err := self.openUrJj(repository); err != nil {
+		if self.ctx.Err() != nil {
+			return nil, self.ctx.Err()
+		}
+		result.Findings = append(result.Findings, threadJjUnreadable(repository, repository, self.settings))
+	}
 	if self.jj != nil {
 		if err := self.addJj(result, repository, remoteTips, defaultTips, hasRemote); err != nil {
 			return nil, err

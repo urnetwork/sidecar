@@ -42,6 +42,8 @@ type GitRunArgs struct {
 	Settings *GitSettings
 	// argv after `git`: the command and its arguments.
 	Args []string
+	// Args are ur jj's (jj_run.go), over the same repository.
+	Jj bool
 	// Resolves a remote's <net> to its network's evs client and the run's taint, refusing a repo the agent may not
 	// reach (the git tool's refuses one evs_repos does not list, GIT-M13-07); nil reaches no EVS.
 	Connect func(ctx context.Context, remote *GitRemoteUrl) (*GitEvsArgs, error)
@@ -176,6 +178,10 @@ func GitRun(ctx context.Context, args *GitRunArgs) *GitResult {
 		"stash": gitRunStash, "tag": gitRunTag, "grep": gitRunGrep,
 		"worktree": gitRunWorktree,
 	}[command]
+	reads := gitRunReads[command]
+	if args.Jj {
+		run, reads = jjRun, false
+	}
 	if run == nil {
 		out.err(fmt.Sprintf("git: '%s' is not a git command. See 'git --help'.", command))
 		return &GitResult{Stderr: out.stderr.String(), ExitCode: 1}
@@ -186,7 +192,7 @@ func GitRun(ctx context.Context, args *GitRunArgs) *GitResult {
 	err := run(ctx, &held, settings, rest, out)
 	for _, repository := range opened {
 		// a command a full disk stopped has said so, and what comes here would only meet the same disk
-		if !gitRunReads[command] && !gitDiskFull(err) {
+		if !reads && !gitDiskFull(err) {
 			if settleErr := repository.settle(ctx); settleErr != nil {
 				if gitDiskFull(settleErr) {
 					settleErr = ErrGitDiskFull

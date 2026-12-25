@@ -170,6 +170,8 @@ type FakeApi struct {
 	// each network's log on its way here (fake_api_log_move.go)
 	logMoves    map[sidecar.Id]*fakeApiLogMove
 	logMoveGate func(step string, after bool) bool
+	// what is said of each network's storage moves (SetStorageMoves)
+	storageMoves map[sidecar.Id]*sidecar.StorageServedMoves
 	// fake_api_exchange.go's state
 	exchange fakeApiExchangeState
 	// fake_api_core.go's state

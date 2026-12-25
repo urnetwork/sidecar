@@ -214,6 +214,8 @@ type SocketComponent struct {
 	// the identities the listeners list has fetched, each kept SidecarSocketListenersSettings.IdentityKeepTimeout
 	// (socket_listeners.go)
 	listenerIdentities socketListenerIdentities
+	// the Go apps that came to an application name (socket_go_app.go)
+	goAppVisits socketGoAppVisits
 }
 
 // The args a SocketComponent takes from this Sidecar for the network it is enrolled in: its settings, Sign, the clock

@@ -122,6 +122,9 @@ func (self *StorageService) FollowHostedLog(ctx context.Context, args *ConfigLog
 		return errStorageGateBehind
 	}
 	self.hints.HintTeam(version, uint32(protocol.MessageType_AUTHORITY_HEAD_CHANGED))
+	if err := self.askMovedRepos(ctx, state); err != nil {
+		return err
+	}
 	self.hostedLogHeard()
 	return nil
 }

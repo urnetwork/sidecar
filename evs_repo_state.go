@@ -199,6 +199,17 @@ func EvsRepoWholeSourceBound(object *protocol.EvsRepoObject) bool {
 	return EvsRepoWholeArrival(object.GetState()) && len(object.GetMigrationGroupForms()) == GkmWholeFormsInventoryByteCount
 }
 
+// Whether the store with this repo/ is the one the repo is in: it was activated there and hasn't moved away. A deleted
+// repo is in it to its end.
+func EvsRepoServed(object *protocol.EvsRepoObject) bool {
+	switch object.GetState() {
+	case protocol.EvsRepoState_EVS_REPO_ACTIVE, protocol.EvsRepoState_EVS_REPO_MOVING, protocol.EvsRepoState_EVS_REPO_DELETED,
+		protocol.EvsRepoState_EVS_REPO_SHREDDING, protocol.EvsRepoState_EVS_REPO_SHREDDED:
+		return true
+	}
+	return false
+}
+
 // Whether migration replay may still write history in this repo.
 func EvsRepoOpenArrival(object *protocol.EvsRepoObject) bool {
 	state := object.GetState()

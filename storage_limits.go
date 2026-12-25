@@ -30,6 +30,8 @@ type storageLimitsCache struct {
 	// guarded by sidecarStorageDevice.stateLock
 	limits    *QuotaLimits
 	networkId *Id
+	// when limits came
+	limitsTime time.Time
 	// who holds the network store while the network has a store indexer: its sidecar_id and config device name, and
 	// false while there is none; nil before storage-network-store sets it
 	holderSource func() (*Id, string, bool)
@@ -101,7 +103,7 @@ func (self *SidecarStorageState) readHosted(limits *QuotaLimits) {
 	switch {
 	case !known, limits.Tier == storageTierCommunity:
 	case local:
-		self.CanMoveToHosted = storageMovesToHosted != nil && storageMovesToHosted()
+		self.CanMoveToHosted = limits.StorageMoveOpen && storageMovesToHosted != nil && storageMovesToHosted()
 	default:
 		self.HostedBytes, self.IncludedBytes = limits.StoredByteCount, max(0, limits.StorageIncluded)
 	}
@@ -132,6 +134,25 @@ func (self *Sidecar) StorageLimits() (*QuotaLimits, bool) {
 	return self.storage.limits.limits, self.storage.limits.limits != nil
 }
 
+// Whether api says that the network's payments came from outside the EEA and the UK (QuotaLimits.BilledOutsideEeaUk;
+// DESIGN-COMPUTE.md §59.6). False while nothing says so: before the first answer, on an answer for another network or
+// one older than Storage.Device.LimitsBilledMaxAge, and from an api that does not know the field.
+func (self *Sidecar) billedOutsideEuAndUk() bool {
+	maxAge := DefaultSidecarStorageSettings().Device.LimitsBilledMaxAge
+	if storage := self.settings.Storage; storage != nil && storage.Device != nil && 0 < storage.Device.LimitsBilledMaxAge {
+		maxAge = storage.Device.LimitsBilledMaxAge
+	}
+	networkId := self.enrolledNetworkId()
+	now := self.clock.Now()
+	self.storage.stateLock.Lock()
+	defer self.storage.stateLock.Unlock()
+	cache := &self.storage.limits
+	if networkId == nil || cache.networkId == nil || *cache.networkId != *networkId {
+		return false
+	}
+	return cache.limits != nil && cache.limits.BilledOutsideEeaUk && now.Sub(cache.limitsTime) < maxAge
+}
+
 // Keeps limits as api's newest answer, the mode it gives in storage.state, and announces the change.
 func (self *Sidecar) setStorageLimits(limits *QuotaLimits) {
 	self.setNetworkStorageLimits(self.enrolledNetworkId(), limits)
@@ -145,6 +166,7 @@ func (self *Sidecar) setNetworkStorageLimits(networkId *Id, limits *QuotaLimits)
 	self.storage.stateLock.Lock()
 	self.storage.limits.limits = limits
 	self.storage.limits.networkId = networkId
+	self.storage.limits.limitsTime = self.clock.Now()
 	self.storage.stateLock.Unlock()
 	mode, holderId, holderName := self.knownStorageModeAndHolder()
 	if mode == "" {

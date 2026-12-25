@@ -125,6 +125,10 @@ type TeamAccess struct {
 	Admins           int `json:"admins"`
 	// Where the switch for people's own Bot sessions stands (acl_attach_switch.go).
 	OwnSessions string `json:"own_sessions"`
+	// Where the switch for approving with a computer's own unlock stands (acl_unlock_switch.go), and how many requests rules
+	// say otherwise, by a list of proofs of their own.
+	ComputerUnlock      AclUnlockState `json:"computer_unlock"`
+	ComputerUnlockRules int            `json:"computer_unlock_rules,omitempty"`
 	// Whether the network's own roles are turned on (the team_roles feature), and what each lets its people manage, by
 	// role id, those without rights left out (config_rights.go).
 	OwnRolesOn bool                    `json:"own_roles_on"`
@@ -635,6 +639,7 @@ func (self *TeamAccessView) Access() *TeamAccess {
 		document = nil
 	}
 	access.OwnSessions = aclAttachState(document, state.AuthFeatureOn(AuthFeatureEnclaves))
+	access.ComputerUnlock, access.ComputerUnlockRules = document.unlockStands()
 	if plan != nil {
 		block := plan.block.netip()
 		access.Addresses = &TeamAccessAddresses{Block: block.String(), Services: netip.PrefixFrom(block.Addr(), 24).String(),

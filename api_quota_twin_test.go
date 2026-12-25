@@ -46,6 +46,8 @@ func TestQuotaTwinEncodesAsOperatorCoresDoes(t *testing.T) {
 		`StorageHosted *bool json:"storage_hosted,omitempty"`,
 		`StorageRule string json:"storage_rule,omitempty"`,
 		`Move *QuotaStorageMove json:"move,omitempty"`,
+		`BilledOutsideEeaUk bool json:"billed_outside_eea_uk,omitempty"`,
+		`StorageMoveOpen bool json:"storage_move_open,omitempty"`,
 	}
 	if fields := quotaTwinFields(reflect.TypeFor[QuotaLimits]()); !slices.Equal(fields, limitsFields) {
 		t.Errorf("QuotaLimits's fields are %q, want %q", fields, limitsFields)
