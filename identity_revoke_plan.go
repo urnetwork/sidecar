@@ -68,6 +68,7 @@ const (
 	DeviceRevokeCodeSince      = "REVOKE_SINCE"
 	DeviceRevokeCodeParksSelf  = "REVOKE_PARKS_SELF"
 	DeviceRevokeCodeStale      = "REVOKE_STALE"
+	DeviceRevokeCodeMoving     = "REVOKE_MOVING"
 	DeviceRevokeCodeRefused    = "REVOKE_REFUSED"
 )
 
@@ -494,8 +495,8 @@ func (self *Sidecar) PreviewDeviceRevoke(ctx context.Context, sidecarId Id, reas
 	if err != nil {
 		return nil, err
 	}
-	if self.isStorageMoveSource(sidecarId) {
-		return nil, ErrStorageMoveSource
+	if err := self.checkRevokeMoving(sidecarId, reason); err != nil {
+		return nil, err
 	}
 	derivation, err := self.deriveDeviceRevoke(authority, identity, sidecarId, reason, lostAt, sinceN, false)
 	if err != nil {

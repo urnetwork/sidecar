@@ -37,6 +37,21 @@ const (
 	DaemonMethodStorageApproveSecond = "storage.approve_second"
 )
 
+// storage.go_on_without's params.
+type DaemonStorageGoOnWithoutParams struct {
+	Network   string `json:"network,omitempty"`
+	Migration string `json:"migration"`
+	// The repos that the person goes on without too, of those that the reply before named in left.
+	Leave []Id `json:"leave,omitempty"`
+}
+
+// A repo that the device that is gone brought and that can't be kept.
+type DaemonStorageLeft struct {
+	RepoId Id `json:"repo_id"`
+	// Only that device could read it. Else it stays closed with the hosted store.
+	Keyless bool `json:"keyless,omitempty"`
+}
+
 // storage.answer_removed_device's params.
 type DaemonStorageAnswerRemovedParams struct {
 	Network   string `json:"network,omitempty"`
@@ -76,7 +91,7 @@ func (self *daemonStorageJobs) moveMethods() []*DaemonMethod {
 			Network: true,
 			Confirm: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
-				params := &DaemonStorageMigrationParams{}
+				params := &DaemonStorageGoOnWithoutParams{}
 				if err := decodeDaemonStorageParams(call, params); err != nil {
 					return nil, err
 				}
@@ -176,7 +191,7 @@ func (self *daemonStorageJobs) offerOf(running *Sidecar, look *StorageTeamLook) 
 }
 
 // storage.go_on_without: the answer is the move as our servers said it last, and what they say next comes as an event.
-func (self *daemonStorageJobs) goOnWithout(ctx context.Context, call *DaemonCall, params *DaemonStorageMigrationParams) (*DaemonStorageMigrateReply, error) {
+func (self *daemonStorageJobs) goOnWithout(ctx context.Context, call *DaemonCall, params *DaemonStorageGoOnWithoutParams) (*DaemonStorageMigrateReply, error) {
 	running := call.Sidecar
 	if _, err := daemonStorageEngine(running); err != nil {
 		return nil, err
@@ -195,8 +210,18 @@ func (self *daemonStorageJobs) goOnWithout(ctx context.Context, call *DaemonCall
 	if err := call.askPerson(ctx, &PersonUnlockPrompt{Purpose: PersonUnlockStorageMoveWithout, Device: device}); err != nil {
 		return self.moveReply(running, nil, err)
 	}
-	if err := moves.GoOnWithout(ctx, migrationId, daemonStorageOrigin(call), daemonStorageMoveCheck(ctx, call)); err != nil {
-		return self.moveReply(running, nil, err)
+	if err := moves.GoOnWithout(ctx, migrationId, daemonStorageOrigin(call), daemonStorageMoveCheck(ctx, call), params.Leave...); err != nil {
+		reply, replyErr := self.moveReply(running, nil, err)
+		var left *StorageMoveLeftError
+		if replyErr == nil && errors.As(err, &left) {
+			for _, repoId := range left.RepoIds {
+				reply.Left = append(reply.Left, &DaemonStorageLeft{RepoId: repoId})
+			}
+			for _, repoId := range left.KeylessIds {
+				reply.Left = append(reply.Left, &DaemonStorageLeft{RepoId: repoId, Keyless: true})
+			}
+		}
+		return reply, replyErr
 	}
 	return &DaemonStorageMigrateReply{Migration: daemonStorageMoveElsewhere(ctx, running)}, nil
 }

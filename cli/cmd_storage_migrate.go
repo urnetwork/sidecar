@@ -221,9 +221,24 @@ func (self *urStorageWizard) act(ctx context.Context, method string, params any)
 // act where the daemon may have no migration to answer. For some acts the daemon asks the person to unlock this computer
 // first, so each may take as long as that prompt stands.
 func (self *urStorageWizard) send(ctx context.Context, method string, params any) (*sidecar.DaemonStorageMigration, error) {
+	return self.sendOrAsk(ctx, method, params, nil)
+}
+
+// send, and ask for a refusal that names what can't be kept: it answers the params of the person's next yes, nil for none.
+func (self *urStorageWizard) sendOrAsk(ctx context.Context, method string, params any, ask func(left []*sidecar.DaemonStorageLeft) (any, error)) (*sidecar.DaemonStorageMigration, error) {
 	reply := &sidecar.DaemonStorageMigrateReply{}
 	if err := self.cli.callDaemonUnlocking(ctx, method, params, reply); err != nil {
 		return nil, err
+	}
+	if reply.Refusal != nil && 0 < len(reply.Left) && ask != nil {
+		next, err := ask(reply.Left)
+		if err != nil {
+			return nil, err
+		}
+		if next != nil {
+			return self.sendOrAsk(ctx, method, next, ask)
+		}
+		return nil, errUrStorageNothingChanged
 	}
 	if reply.Refusal != nil {
 		return nil, urStorageRefusalError(reply.Refusal)

@@ -237,8 +237,9 @@ type StorageTeamMover interface {
 	PauseSession(ctx context.Context, migrationId Id) error
 	// The devices whose storage has still to come, as the log says, this one not among them. It asks nobody.
 	Others(ctx context.Context) ([]StorageTeamDevice, error)
-	// Goes on without the device that did the moving (owner decision 1292), signed by this one.
-	GoOnWithout(ctx context.Context, migrationId Id) error
+	// Goes on without the device that did the moving (owner decision 1292), signed by this one. A *StorageMoveLeftError
+	// names what can't be kept, and nothing is given up: it goes on once a yes names all of that in leave.
+	GoOnWithout(ctx context.Context, migrationId Id, leave []Id) error
 }
 
 // Makes a Sidecar's mover: the engine's file sets it. Nil on a build whose engine makes no such move, where what would
@@ -894,15 +895,16 @@ func (self *StorageMoves) answer(migrationId Id, origin SidecarActOrigin, act fu
 	return engine.Get(migrationId)
 }
 
-// Goes on without the device that did the moving, which leaves the network (owner decision 1292).
-func (self *StorageMoves) GoOnWithout(ctx context.Context, migrationId Id, origin SidecarActOrigin, check SidecarPresenceCheck) error {
+// Goes on without the device that did the moving, which leaves the network (owner decision 1292), and without the repos in
+// leave: those that a *StorageMoveLeftError before it named, and that the person was shown.
+func (self *StorageMoves) GoOnWithout(ctx context.Context, migrationId Id, origin SidecarActOrigin, check SidecarPresenceCheck, leave ...Id) error {
 	if err := storageMigrateConfirmed(origin); err != nil {
 		return err
 	}
 	if self.mover == nil {
 		return ErrStorageMigrationIncomplete
 	}
-	if err := self.mover.GoOnWithout(withStorageMoveCheck(ctx, check), migrationId); err != nil {
+	if err := self.mover.GoOnWithout(withStorageMoveCheck(ctx, check), migrationId, leave); err != nil {
 		return err
 	}
 	// our servers say it otherwise now

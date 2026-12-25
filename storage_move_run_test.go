@@ -19,6 +19,8 @@ import (
 )
 
 type testStorageMover struct {
+	// what can't be kept when going on without a device, nil for nothing
+	left   *StorageMoveLeftError
 	engine *StorageMigrationEngine
 
 	stateLock sync.Mutex
@@ -112,8 +114,11 @@ func (self *testStorageMover) Others(ctx context.Context) (others []StorageTeamD
 	return
 }
 
-func (self *testStorageMover) GoOnWithout(ctx context.Context, migrationId Id) error {
+func (self *testStorageMover) GoOnWithout(ctx context.Context, migrationId Id, leave []Id) error {
 	self.act(ctx, "go_on_without")
+	if self.left != nil && !new(storageWithoutRecord).takesIn(self.left, leave) {
+		return self.left
+	}
 	return nil
 }
 
