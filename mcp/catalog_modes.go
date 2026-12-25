@@ -32,6 +32,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -344,7 +345,10 @@ func mcpCatalogGroupOf(name string) string {
 	return "other"
 }
 
-var mcpCatalogMilestonePattern = regexp.MustCompile(`-M([0-9]+[a-z]?)-`)
+// Compiled at its first use.
+var mcpCatalogMilestonePattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`-M([0-9]+[a-z]?)-`)
+})
 
 // A design row's milestone, from its owning task's id (MCP-M3-13 is M3), and its gate where §16.5's owner names one.
 func mcpCatalogMilestoneOf(design *mcpCatalogDesignTool) (milestone string, gate string) {
@@ -352,7 +356,7 @@ func mcpCatalogMilestoneOf(design *mcpCatalogDesignTool) (milestone string, gate
 		// registered only once the release's support switch is on (DESIGN-COMPUTE §28.21)
 		return "", "G-SUP-service"
 	}
-	if match := mcpCatalogMilestonePattern.FindStringSubmatch(design.owner); match != nil {
+	if match := mcpCatalogMilestonePattern().FindStringSubmatch(design.owner); match != nil {
 		return "M" + match[1], ""
 	}
 	return "", ""

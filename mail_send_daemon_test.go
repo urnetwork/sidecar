@@ -13,6 +13,7 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -45,6 +46,12 @@ func newMailSendDaemonTestWorld(t *testing.T, backends *DaemonMailSendBackends) 
 // One control request for method, its params params encoded, or as given where they are a string; its response.
 func (self *mailSendDaemonTestWorld) call(t *testing.T, method string, params any) *daemonRpcResponse {
 	t.Helper()
+	return self.callFrom(t, os.Getpid(), method, params)
+}
+
+// call from the process pid, as the socket names it, 0 where it names none.
+func (self *mailSendDaemonTestWorld) callFrom(t *testing.T, pid int, method string, params any) *daemonRpcResponse {
+	t.Helper()
 	request := &daemonRpcRequest{JsonRpc: "2.0", Id: json.RawMessage("1"), Method: method}
 	switch params := params.(type) {
 	case nil:
@@ -61,7 +68,7 @@ func (self *mailSendDaemonTestWorld) call(t *testing.T, method string, params an
 	if err != nil {
 		t.Fatal(err)
 	}
-	return dispatchTest(self.daemon, DaemonModeControl, string(line))
+	return dispatchTestFrom(self.daemon, DaemonModeControl, string(line), pid)
 }
 
 // Fails unless response is a handler's refusal whose text names want.
@@ -128,9 +135,16 @@ func TestDaemonMailSendTakesAThreadAndFilesFromThePerson(t *testing.T) {
 		params.Network = world.networkId.String()
 		c.change(&params)
 		for _, method := range []string{DaemonMethodMailCheckSend, DaemonMethodMailSend} {
-			response := world.call(t, method, &params)
+			pid, refusal := os.Getpid(), ErrMailSendPersonOnly
+			if c.harness == nil {
+				// the socket names no process, and mail.send's row refuses such a caller before its handler reads the draft
+				if pid = 0; method == DaemonMethodMailSend {
+					refusal = ErrDaemonMethodPersonOnly
+				}
+			}
+			response := world.callFrom(t, pid, method, &params)
 			if c.refused {
-				testMailSendDaemonRefused(t, name+" at "+method, response, ErrMailSendPersonOnly)
+				testMailSendDaemonRefused(t, name+" at "+method, response, refusal)
 			} else if response.Error != nil {
 				t.Errorf("%s at %s: %s", name, method, response.Error.Message)
 			}

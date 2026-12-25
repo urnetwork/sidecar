@@ -197,6 +197,9 @@ func TestSessionAgentIdWhereNoneCanBeHeld(t *testing.T) {
 		"no identity": {settings: cheapKeychainSettings()},
 	} {
 		daemon := newAgentIdTestDaemon(t, networkId, hosted)
+		if name == "locked" && !hosted.applyTransition(sidecarTransition{to: SidecarStateLocked}) {
+			t.Fatal("no move to locked")
+		}
 		response, agent, ran := daemon.call(session, "synthetic.scoped")
 		if !ran || response.Error != nil || agent == nil || agent.Label != "builder" || agent.Id != nil {
 			t.Errorf("%s: ran %t, %+v, agent %+v", name, ran, response.Error, agent)
