@@ -20187,6 +20187,9 @@ sees the sheet.
 - Dana's devices raise `compute_needed`: a notification while the app is closed, and the tier sheet when it opens.
 - Nothing is bought by the harnesses.
 
+The notification while the app is closed waits for the design: no push kind carries `compute_needed` to a closed app, and
+none is built (10.9, choice 13). `TestE2eUserTier14`, which stands for it, is not scheduled.
+
 *Uses* sdk: `Compute` (Upsell), `AddEventListener`; CLI: `ur gateway run`; services: compute, api, push; outside:
 recorded harnesses.
 
