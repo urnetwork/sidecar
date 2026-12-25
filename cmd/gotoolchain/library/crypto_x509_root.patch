@@ -1,0 +1,14 @@
+--- a/crypto/x509/root.go
++++ b/crypto/x509/root.go
+@@ -135,6 +135,11 @@
+ var x509sslcertoverrideplatform = godebug.New("x509sslcertoverrideplatform")
+ 
+ func loadSystemRoots() (*CertPool, error) {
++	// sidecar: a Go app has no certificates around it, so the library brings them
++	if runtime.GOOS == "wasip1" {
++		return hostRoots()
++	}
++
+ 	certFilePath, certDirPath := os.Getenv(certFileEnv), os.Getenv(certDirEnv)
+ 
+ 	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" || runtime.GOOS == "ios" {

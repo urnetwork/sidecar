@@ -91,6 +91,9 @@ func sidecarIdentitySignedPurpose(signedType bridge.SignedType) (string, bool) {
 	case bridge.SignedType_SIGNED_SMTP_OUTBOX:
 		// SmtpOutboxPurpose, which smtp_outbox.go holds off this file's legs
 		return "smtp-outbox", true
+	case bridge.SignedType_SIGNED_MAIL_BURNED:
+		// MailBurnedPurpose, which mail_burned.go holds off this file's legs
+		return "mail-burned", true
 
 	case bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedType_SIGNED_RETENTION_POLICY:
 		return "record-entry", true
@@ -160,6 +163,10 @@ func (self *Sidecar) signIdentityStatement(purpose string, signedType bridge.Sig
 	}
 	// a set of roles an earlier signature would leave open, or that could lock the admins out (identity_admin_set_sign.go)
 	if err := self.checkAdminSetSign(signedType, body); err != nil {
+		return nil, err
+	}
+	// what would make or remove an Owner, or concern billing, without an Owner's signature (config_owner.go)
+	if err := self.checkOwnerSign(signedType, body); err != nil {
 		return nil, err
 	}
 	var state SidecarState

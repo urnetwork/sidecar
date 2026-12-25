@@ -7,8 +7,7 @@
 // Which network, the repo's ur:// remote names: origin's when it is one, else the only network the others name;
 // --network is for a repo with none, a clone of the mount's directory. The daemon answers that network's client and
 // sidecar ids (evs.jj.identity) and the mount's agent label, --agent's when given. jj itself runs here, as the person,
-// from their PATH. In an agents' enclave ur is the measured one, which is how setup knows to turn automatic tracking
-// off there and nowhere else (Q-JJ-5).
+// from their PATH, and goes on taking new files by itself, in an agents' enclave too (Q-JJ-5).
 //
 // ur mount add --jj makes such a clone and sets it up (cmd_mount.go).
 
@@ -105,8 +104,6 @@ func urJjIdentityOf(hosted *sidecar.Sidecar, params *urJjIdentityParams) (*urJjI
 type urJjSetupReport struct {
 	*sidecar.EvsJjSetupResult
 	urJjIdentityReply
-	// Whether this is an agents' enclave, where jj takes only the files it is told to.
-	Enclave bool `json:"enclave"`
 }
 
 // The person's jj, from the PATH.
@@ -189,20 +186,20 @@ func runUrJj(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodJjIdentity, params, false, identity); err != nil {
 		return err
 	}
-	result, err := jj.Setup(ctx, workspace, identity.committer(cli.container))
+	result, err := jj.Setup(ctx, workspace, identity.committer())
 	if err != nil {
 		return err
 	}
 	if urOptionBool(options, "--json") {
-		return printUrComputeJson(cli, &urJjSetupReport{EvsJjSetupResult: result, urJjIdentityReply: *identity, Enclave: cli.container})
+		return printUrComputeJson(cli, &urJjSetupReport{EvsJjSetupResult: result, urJjIdentityReply: *identity})
 	}
 	cli.printJjSetup(result, identity)
 	return nil
 }
 
 // The identity as setup takes it.
-func (self *urJjIdentityReply) committer(enclave bool) *sidecar.EvsJjIdentity {
-	return &sidecar.EvsJjIdentity{ClientId: self.ClientId, SidecarId: self.SidecarId, AgentLabel: self.Agent, Enclave: enclave}
+func (self *urJjIdentityReply) committer() *sidecar.EvsJjIdentity {
+	return &sidecar.EvsJjIdentity{ClientId: self.ClientId, SidecarId: self.SidecarId, AgentLabel: self.Agent}
 }
 
 // What setup did, for a person.
@@ -215,9 +212,7 @@ func (self *urCli) printJjSetup(result *sidecar.EvsJjSetupResult, identity *urJj
 	case 1 < result.RestatedCount:
 		self.printf("  %d changes made before this have the new committer: jj undo takes that back\n", result.RestatedCount)
 	}
-	if self.container {
-		self.printf("  new files wait for jj file track <path>\n")
-	}
+	self.printf("  jj takes new files by itself: look at jj status before a push\n")
 	if result.Untested != "" {
 		self.printf("  %s\n", result.Untested)
 	}

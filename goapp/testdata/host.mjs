@@ -4,9 +4,10 @@
 //
 //   node host.mjs <file.wasm> [folder that the file sees as /]
 //
-// It holds the app's end of the pipe (ur/wire has its form) and answers the calls of files, information and one published
-// name, with files in memory and one visitor, whose answer it prints on stdout. A read of a file named never.txt is never
-// answered, and a watch tells of one change and is then taken back.
+// It holds the app's end of the pipe (ur/wire has its form) and answers the calls of files, information, one published
+// name and public addresses, with files in memory, one visitor, whose answer it prints on stdout, and one web server that
+// says which path was asked. A read of a file named never.txt and a dial of never.example are never answered, and a watch
+// tells of one change and is then taken back.
 //
 // It ends with the file's exit code, or 90 when every goroutine waits for nothing. HOST_STATS=1 prints a line of
 // numbers on stderr.
@@ -45,7 +46,7 @@ const imports = {
     },
     write: (pointer, byteCount) => receive(Buffer.from(new Uint8Array(instance.exports.memory.buffer, pointer, byteCount))),
   },
-  'ur.device': { open: (id) => open(id, { info: deviceInfo }) },
+  'ur.device': { open: (id) => open(id, { info: deviceInfo, dial: deviceDial }) },
   'ur.evs': { open: (id) => open(id, { read: evsRead, list: evsList, write: evsWrite, remove: evsRemove, watch: evsWatch }) },
   'ur.tls': { open: (id) => open(id, { listen: tlsListen }) },
 };
@@ -204,6 +205,19 @@ function deviceInfo(args, stream) {
   answer(stream, 0, { name: 'bridge', sha256: '', device: 'desk', canListen: true });
 }
 
+function deviceDial(args, stream) {
+  if (args.address === 'never.example:80') return;
+  if (args.network !== 'tcp' || args.address !== 'example.com:80') return answer(stream, REFUSED);
+  stream.message({ code: 0, result: { localAddress: '192.0.2.1:40000', remoteAddress: '192.0.2.7:80' } });
+  stream.onContent = () => {
+    const request = stream.received.toString();
+    if (!request.endsWith('\r\n\r\n')) return;
+    const body = 'asked for ' + request.split(' ')[1] + ' at ' + /^Host: (.*)$/m.exec(request)[1].trim();
+    stream.write(Buffer.from('HTTP/1.1 200 OK\r\nContent-Length: ' + body.length + '\r\nConnection: close\r\n\r\n' + body));
+    stream.end();
+  };
+}
+
 const files = new Map();
 const filePath = (args) => (args.folder ? args.folder + '/' : '') + args.path;
 
@@ -241,7 +255,7 @@ function evsWatch(args, stream) {
     if (!stream.takeHead()) return;
     askedCount += 1;
     setTimeout(() => {
-      if (askedCount === 1) stream.message({ events: [{ op: 'written', path: 'a.txt', version: String(Number(args.since) + 1) }] });
+      if (askedCount === 1) stream.message({ events: [{ op: 'written', path: 'a.txt', version: String(Number(args.since) + 1), own: !args.skipOwn }] });
       else stream.close(REFUSED);
     }, 20);
   };

@@ -458,7 +458,8 @@ type GoAppAnswer struct {
 }
 
 // Answers a question of a Go app, wherever it runs. digest is the one shown with it. After a yes to a publish the
-// device where it runs files its own approval request, which is decided as any other is.
+// device where it runs files its own approval request, which is decided as any other is. In a browser that yes takes the
+// person's presence key.
 func (self *GoApps) Answer(ctx context.Context, key string, questionKey string, digest string, answer *GoAppAnswer) error {
 	if err := goAppPersonCalls(ctx); err != nil {
 		return err
@@ -518,11 +519,19 @@ func (self *GoApps) Answer(ctx context.Context, key string, questionKey string, 
 	} else if !slices.Contains(question.Accesses, answer.Access) {
 		return goAppRefusal(GoAppRefusedFailed, "that is no answer to this question", nil)
 	}
+	// asked before the run's grants are taken: nothing else of the run waits for the person
+	confirm := self.confirmPublish(key, run.FileSha256, []*GoAppPermission{permission})
+	if err := confirm(ctx); err != nil {
+		return err
+	}
 	var live *goAppLive
 	if run.ThisDevice {
 		live = self.liveOf(key, run.FileSha256)
 	}
 	if err := self.changeLiveGrants(ctx, key, run.FileSha256, live, func(grants *GoAppGrants) error {
+		if err := confirm(ctx); err != nil {
+			return err
+		}
 		grants.put(permission)
 		return nil
 	}); err != nil {

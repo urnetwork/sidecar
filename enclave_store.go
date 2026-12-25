@@ -169,6 +169,8 @@ type EnclaveSettingsFile struct {
 	Released []*EnclaveReleasedVersion `json:"released,omitempty"`
 	// Kind 20's effect key, where the person turned default egress off (§11.8), empty for none.
 	EgressOffEffectKey string `json:"egress_off_effect_key,omitempty"`
+	// What the person accepted as they made it, nil where an agent did or before it was kept (enclave_again.go).
+	Accepted *EnclaveAcceptedTerms `json:"accepted,omitempty"`
 	// Each incarnation's provisioning, oldest first.
 	Incarnations []*EnclaveProvisionState `json:"incarnations,omitempty"`
 }
@@ -216,6 +218,11 @@ func (self *EnclaveSettingsFile) check(enclaveId Id, settings *EnclaveSettings) 
 		return fmt.Errorf("%w: %d released versions", ErrEnclaveSettingsInvalid, len(self.Released))
 	case 0 < len(self.Harness) && !json.Valid(self.Harness):
 		return fmt.Errorf("%w: harness", ErrEnclaveSettingsInvalid)
+	}
+	if self.Accepted != nil {
+		if err := self.Accepted.check(); err != nil {
+			return err
+		}
 	}
 	for _, chipId := range self.ChipIds {
 		if decoded, err := hex.DecodeString(chipId); err != nil || len(decoded) == 0 || hex.EncodeToString(decoded) != chipId {

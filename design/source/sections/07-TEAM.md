@@ -124,7 +124,7 @@ auth code  auth_code gains api_key_id; /auth/code-login refuses a code whose key
 
 **Account authority (QD-1716).** Each person, including the first Owner, controls their own account. `RolePermissionAccount` applies only to the calling user. The synthetic owner of record has no sign-in.
 
-**Roles** (owner decisions 909, 911). The seven built-in roles below, and a team's own roles beside them (RBAC): a person or device may hold several. A built-in role's management rights are signed in the config repo (`AdminSet`, under k of n, for the table's first four, which sign config records; else `MemberAdmit`) and mirrored by the server. A team's own role carries network access, which the apps and `ur admin` compile into the signed policy as a `group:` for its people, a `tag:` for its devices and rules between them, so enforcement stays §8's (§8.5's roles), and any of the built-in roles' management rights an admin gives it, signed as that built-in role's are; a person's roles reach their untagged devices, and a tagged device's roles are its tags'. An identity provider's group maps to a team's own role through SCIM's group changes (7.6), never to a management right. Each role, built in or a team's own, holds one IPv4 range of the bridge's block, from which a device whose first role it is takes its address (§17.4), and a device may reach the union of its roles' rules. In a personal network there are no roles. Decided ahead of its code: the role record with its range, the compile and the address claim (§17.4). The first release has a team's own roles, the management rights an admin gives them, and the editing of the access rules, in every app, and waits for all three (owner decisions 1286, 1290; not built yet, 2026-12-24). Nobody may use such a role to get more rights than they have. How those rights stand in the signed records isn't settled yet. `routePermissionByRoute` maps the 75 Network and AppAdmin routes to permissions, unmapped ones owner-only; API keys and OAuth tokens get scopes ∩ their creator's. `MemberRole` numbers the table's rows from 1 in the order written, 0 being unspecified (7.9's record bytes).
+**Roles** (owner decisions 909, 911). The seven built-in roles below, and a team's own roles beside them (RBAC): a person or device may hold several. A built-in role's management rights are signed in the config repo (`AdminSet`, under k of n, for the table's first four, which sign config records; else `MemberAdmit`) and mirrored by the server. A team's own role carries network access, which the apps and `ur admin` compile into the signed policy as a `group:` for its people, a `tag:` for its devices and rules between them, so enforcement stays §8's (§8.5's roles), and any of the built-in roles' management rights an admin gives it, signed as that built-in role's are; a person's roles reach their untagged devices, and a tagged device's roles are its tags'. An identity provider's group maps to a team's own role through SCIM's group changes (7.6), never to a management right. Each role, built in or a team's own, holds one IPv4 range of the bridge's block, from which a device whose first role it is takes its address (§17.4), and a device may reach the union of its roles' rules. In a personal network there are no roles. Decided ahead of its code: the role record with its range, the compile and the address claim (§17.4). The first release has a team's own roles, the management rights an admin gives them, and the editing of the access rules, in every app, and waits for all three (owner decisions 1286, 1290; being built, 2026-12-25). Nobody may use such a role to get more rights than they have. How those rights stand in the signed records is below. `routePermissionByRoute` maps the 75 Network and AppAdmin routes to permissions, unmapped ones owner-only; API keys and OAuth tokens get scopes ∩ their creator's. `MemberRole` numbers the table's rows from 1 in the order written, 0 being unspecified (7.9's record bytes).
 
 | Role | May |
 |---|---|
@@ -141,6 +141,39 @@ auth code  auth_code gains api_key_id; /auth/code-login refuses a code whose key
 **Who saves the network's settings.** Only an Owner or Admin saves the network's settings and the directory's settings and scopes. A Network admin may save the versioning rules as well. The device asks this before it signs (7.9, Writes).
 
 **Changing the admins** (owner decision 1127). **Decided, not built (2026-12-23):** no code outside tests signs an `AdminSet` yet. Our apps and `ur` keep one proposed `AdminSet` open at a time (7.9's proposal row). It ends after 3 days, by its `not_after`; a newer one replaces it; and it can be withdrawn. Our core signs only the newest one. It never writes or proposes a threshold above n - 1, so the loss of one admin never locks a Team out. With two admins one signature is enough (7.9), so a thief with one admin's device can act first; a third admin or a recovery key is the remedy. Another build can still sign the older proposal until it ends: a withdrawal that every reader honors needs a format change, which comes with the role record.
+
+**Making or removing an Owner** (owner decision 1315, the owner's own; in the core, its tests not run yet, 2026-12-25). As long as the Team has an Owner, one of the signatures that such a change needs is an Owner's: by a device which that Owner agreed to, or by their recovery key. A new device that Admins let in for an Owner doesn't sign as that Owner until one of the Owner's own devices or their recovery key has confirmed it (owner decision 1338). A proposal that has its signatures and no Owner's stays open for one. So a Team whose only Owner is gone, and left no recovery key, can never name a new one. The apps advise a second Owner.
+
+**A Team's own role in the signed records** (owner decisions 1286, 1290 and 1314; the form is settled, its code being built, 2026-12-25). It has two halves with the same role ID.
+
+- **Its name, group, tag and addresses** are an entry in the policy's `roles` (§8.5). Who may save the policy writes it, with one signature.
+- **Its management rights, and the people who hold them,** are a statement in the log, `RoleRights` (0x1216). Being in the role's group gives access and never a right. A provider's group never gives one either.
+
+```text
+RoleRights{role_id (16 B), rights, member_ids (ascending, none twice),   as many signatures as a change of the admins
+  replaces_at (the row's present position, 0 for none)}                  needs, under the rules below
+```
+
+| Right | Bit | What its holder may do | A built-in role that has it |
+|---|---|---|---|
+| `read` | 1 | See the Team's devices, use and audit list, but not its settings | Owner, Admin |
+| `policy` | 2 | Change rules, groups, tags, own roles, DNS and versioning rules; make keys for tags they own | Owner, Admin |
+| `devices` | 4 | Let people's devices in, and remove any device | Owner, Admin |
+| `people` | 8 | Invite somebody as a Member and let them join; remove a person who holds no management right | Owner, Admin |
+| `keys` | 16 | Make, list and end the Team's auth keys, API keys and OAuth clients | Owner, Admin |
+| `billing` | 32 | See and change the plan, seats and payment, and where the Team's earnings are paid out | Owner |
+
+Every other right needs `read` beside it. The rest can't be given to an own role: deleting the Team, its sign-in provider and domain, anybody's role, the rights of own roles, the Team's settings, turning features on, and a vote in k of n. Every reader checks:
+
+1. **Only this statement** gives or takes a right through an own role. It sets the role's rights and holders as a whole.
+2. **For each right that anybody gains or loses,** one of the signers holds it through a built-in role (owner decision 1314). What a signer holds through an own role doesn't count.
+3. **Nobody signs for themselves.** Whom the statement adds or removes, or whose rights in it change, doesn't count as a signer.
+4. **The last signature judges all of them.** `replaces_at` has to name the row as it is then, so an old proposal can't give back what was taken since.
+5. **A holder is protected as an admin is** when another device joins under their name and when they recover, and with `policy`, `devices` or `people` also when somebody removes them or changes their role.
+6. **Only a person's own device** signs it or uses a right: no tagged, short-lived or read-only device, no enclave, agent or recovery key. A right never reaches the devices of the role's tag.
+7. **A removed person leaves every row.** If one of a row's signers proves to have been in a thief's hands, the row is emptied, and the page asks for it to be given again.
+
+A person's rights are those of their built-in role together with those of every own role whose row names them. No reader, server or page derives a right from the policy, a group, a tag or the provider's directory, and a right that isn't in the table is refused. A Team has at most 64 roles with rights and 1,024 people in one. The same feature (`team_roles`, 7.9) brings two rules for the built-in roles: giving or taking the role Billing admin needs an Owner's signature, and a new base may change only what its signer may change.
 
 **The last Owner** (owner decision 329). An account deletion is refused while its user is the last Owner of any team: the route answers which team and what to do first, make another member Owner or delete the team; nothing is deleted on the refusal, and the user deletes freely once the team is handed on or gone, so every team stays administrable at the server (inviting, roles, buying, cancelling, deleting) through a person holding the Owner role. Where a deletion proceeds, it deletes the user's `network_member` and `network_idp_identity` rows in its transaction. An Owner lost any other way (a restore that dropped the member row, a user removed outside this route) comes back through the team's own authority: a signed `AdminSet` naming another member Owner reaches the server's role mirror, which writes that member's role; the server never originates a role.
 
@@ -224,7 +257,11 @@ Ask at first sign-in and again for added consent. `GET /oauth/charge-grants` lis
 
 **Client accounting (QD-1620, QD-1622).** §7.4 counts auth-key clients with API-key clients. A lifetime without egress exempts a top-level client only from the session cap. Client removal frees its sessions.
 
-**Key names (QD-1763).** Keep each auth key’s name under its ID in the network’s encrypted config. Other readers see it after sync. The server stores no name, so §2.8 gains no field.
+**Key names (QD-1763; owner decision 1330; written, not joined yet, 2026-12-25).** An auth key may have a name, which is kept sealed beside the key on our server. A device seals it under a key derived from the config repo's own, bound to the network, the key's ID and the generation, and pads it, so only the network's devices can read it. The server can hide a name or hand out an older one, but it can't read one, write one or move one to another key.
+
+- `POST /network/auth-key-name` with `auth_key_id` and `sealed_name`, at most 560 bytes, for the key's creator and for whoever may revoke the key. `GET /network/auth-keys` gives it back with the key.
+- The key is made first, since its ID is part of what is sealed. If the name can't be kept, the key works without one and the page says so.
+- Nothing is decided by a name. A page that ends a key also shows who made it and when.
 
 | Credential | Lifetime | Acts as |
 |---|---|---|
@@ -377,7 +414,7 @@ charge   where the grant's visitor_pays is ask or required, consent adds accept_
          (Network, the visitor's own), setting {tcr_<grant_id>} until its expiry for tlsedge (§13.7)
 ```
 
-**A Go app's sidecar (DESIGN-COMPUTE.md §58.5, §58.6; being built, 2026-12-25).** Each run of a Go app that uses the network has a client of its own: an ephemeral child of the device that hosts it, admitted by the file's own Delegation (7.9). Its host closes it at once when the run ends. If the host itself was killed, it ends as any ephemeral client does. The apps show it as a line under its device, never as a device of its own, and it doesn't count toward a plan's devices.
+**A Go app's sidecar (DESIGN-COMPUTE.md §58.5, §58.6; being built, 2026-12-25).** Each run of a Go app that uses the network has a client of its own: an ephemeral child of the device that hosts it, admitted by the file's own Delegation (7.9). Its host closes it at once when the run ends. If the host itself was killed, it ends as any ephemeral client does. The apps show it as a line under its device, never as a device of its own, and it doesn't count toward a plan's devices. For EVS it gets the key of the repo that holds its folder, and never the key of the vault, of mail or of another repo (owner decision 1306).
 
 ### 7.9 The config repo: customer-held key authority (X3)
 
@@ -400,6 +437,9 @@ AdminSet{owners, admins, network_admins, it_admins: [member_id],       authority
          threshold k}
 MemberAdmit{member_id, role: billing_admin | auditor | member}         an Owner or Admin; authority if the
   | MemberRevoke{member_id}                                              member is in the AdminSet
+RoleRights{role_id, rights, member_ids, replaces_at}                   authority, one signer holding each right
+                                                                       through a built-in role (7.5; owner
+                                                                       decision 1290)
 SidecarAdmit{network_id, sidecar_id, identity_public_key, identity_alg, an Owner, Admin or IT admin, or scoped;
              member_id | tag_ids, ephemeral, not_after (agents only),    authority for an AdminSet member's
              capabilities (bit 1 read_only, bit 2 invited)}              device; owner-bound reads need §8.5's
@@ -466,7 +506,9 @@ AuthorityProposal{statement_type, statement}                           the first
 AuthorityCosign{proposal_id}                                           each further counted signer; a recovery
                                                                          key's restarts the window (Recovery)
 RecoveryVeto{proposal_id}                                              an AdminSet member's admitted device,
-                                                                         the subject's others included; never
+                                                                         the subject's others included; of an
+                                                                         Owner's recovery only another Owner's
+                                                                         or the person's own (Recovery); never
                                                                          the proposed device or a read_only
                                                                          one; countersigned as presence asks
 ProjectionHeader (below)                                               a config writer at S(n-1)
@@ -606,9 +648,21 @@ message IndexerSet {
                                        //   sidecar_id, which is then empty: network scope only, by an Owner's or
                                        //   Admin's device, readers resolving it to the enclave's running
                                        //   incarnation (DESIGN-COMPUTE.md §11.10; QD-1551, past store's 6)
+  HostedMerge merge = 8;               // under HOSTED alone: the subject's word that its own store is given over; a
+                                       //   retirement of a designation that has one names its migration_id alone
+}
+message HostedMerge {                  // a device's own store given over to the hosted store, whose log this is
+  bytes source_genesis_sha256 = 1;     // SHA-256 of that store's Signed Genesis
+  bytes migration_id = 2;              // 16 random bytes
+  repeated HostedMergeWriter writers = 3;   // ascending by sidecar_id, at most 256
+}
+message HostedMergeWriter {            // a sidecar that wrote sessions there and that this log never admitted
+  bytes sidecar_id = 1;
+  bytes identity_key_sha256 = 2;       // its identity key's hash (§6.9), as that store's log held it
 }
 message IndexerServices { repeated IndexerService services = 1; }
-enum IndexerScope { INDEXER_SCOPE_UNSPECIFIED = 0; INDEXER_SCOPE_NETWORK = 1; INDEXER_SCOPE_MEMBER = 2; }
+enum IndexerScope { INDEXER_SCOPE_UNSPECIFIED = 0; INDEXER_SCOPE_NETWORK = 1; INDEXER_SCOPE_MEMBER = 2;
+                    INDEXER_SCOPE_HOSTED = 3; }  // HOSTED: no indexer; where the storage comes from while it moves up
 enum IndexerService {                  // a reader ignores a value it does not know; embed comes later
   INDEXER_SERVICE_UNSPECIFIED = 0; INDEXER_SERVICE_MAIL = 1; INDEXER_SERVICE_MIRROR = 2;
   INDEXER_SERVICE_SEARCH = 3;
@@ -807,7 +861,11 @@ sealed  u64be(g) || nonce (24 random B) || XChaCha20-Poly1305(K, nonce, pt, aad)
 
 **Authorization features** (owner decisions 744, 750, 770, 775; DESIGN-COMPUTE.md §16.6). `ServiceSettings.auth_features` (field 11) and `ProjectionSettings.auth_features` (field 3), reserved with the hold before the first release a user runs, name the authorization features a network has turned on, `compute_policy`, `enclaves`, `agent_repos`, `listeners` and `implicit_tag_owners`, which `ServiceSettings`' and `ProjectionSettings`' fences carry as bits, as config.proto and auth.proto declare them: `agent_repos` 1, `compute_policy` 2, `listeners` 4, `enclaves` 8 and `implicit_tag_owners` 16. The first head sets `agent_repos`, `compute_policy`, `listeners` and `enclaves` without an admin prompt (QD-1672). Keep personal approvals and disclosures. For a later format requiring activation an Owner or Admin confirms the change, effective at the first base whose head sets it. The API refuses a base any serving gate cannot read; bits only accumulate; the implicit document's rules a feature adds compile in only once it is on, and before it every reader refuses the feature's entries alike. Where a reader otherwise refuses an entry it cannot read and moves past it, a reader without a feature the head sets holds at that base, publishing, sealing, committing, wrapping, admitting and approving nothing, and raises `upgrade_required`, a `SidecarEvent` kind beside `head_alarm`, resuming there once updated; one that judged past it re-derives from a verified base. Later formats retain their own activation rules. §6.8’s `core` state names the features each gate and sidecar implements.
 
-**`mail_rules`, bit 32 (owner decision 1241; written, not joined yet, 2026-12-24).** The default policies' mail rules (owner decisions 1151, 1152, 1224) are a feature of their own, with an implicit fragment of its own. The implicit document stays, byte for byte, what every earlier build compiled, since a device stops at a base whose rows it compiles otherwise. A new network's first head turns the feature on. In a network made before, nothing changes until an Owner or an Admin turns it on: no member holds an address of their own, and a device asks for a network's mail a week at a time. With it on, each member has the addresses that lead to their own mailbox, a device's permission to receive lasts until it is taken back, and an Owner's and Admin's devices have the groups' addresses. Every server runs this release before an app that makes networks goes out.
+**`mail_rules`, bit 32 (owner decision 1241; in the core and in no release, 2026-12-25).** The default policies' mail rules (owner decisions 1151, 1152, 1224) are a feature of their own, with an implicit fragment of its own. The implicit document stays, byte for byte, what every earlier build compiled, since a device stops at a base whose rows it compiles otherwise. A new network's first head turns the feature on. In a network made before, nothing changes until an Owner or an Admin turns it on: no member holds an address of their own, and a device asks for a network's mail a week at a time. With it on, each member has the addresses that lead to their own mailbox, a device's permission to receive lasts until it is taken back, and an Owner's and Admin's devices have the groups' addresses. Every server runs this release before an app that makes networks goes out. The implicit document's file, `acl_implicit.hujson`, never changes again: a new default rule comes as a feature's fragment. `ur mail status` says where the rules are off, and every app's mail page has a button for those who may turn them on. A Team with a document of its own adds the rules to it itself.
+
+**`team_roles`, bit 64 (owner decisions 1286, 1290 and 1315; being built, 2026-12-25).** It turns on a Team's own roles: the policy's `roles` (§8.5), `RoleRights`, and an Owner's signature where 7.5 asks for one. A new Team has it from its first base. In a Team made before, an Owner or Admin turns it on once, at the first own role. The prompt names the devices that stop there until they are updated, and says that those don't learn of a removal until then. It can't be turned off again. A device without the feature holds at that base, as for every feature, so none reads the rights as more or fewer than they are.
+
+**A first set-up that an update interrupts (2026-12-25; in the core and in no release).** The draft of a network's first records keeps the settings that its first push sealed, and every later push of that draft seals the same ones. So a set-up that is finished after an update comes out without the features that are newer than its draft, `mail_rules` among them. Its Owner turns them on as in an older network.
 
 **Enclave admission (QD-1533, QD-1243).** Under `enclaves` a named member's `config_signer` device may propose an agents' enclave's bit-3 SidecarAdmit with proposal kind 5. Require one cosign from an Owner's, Admin's or IT admin's device, never the incarnation. The enclave rule still checks both signatures. A sidecar registers its own SSH key under key purpose 3. This purpose is distinct from its member's SSHSIG key (2).
 
@@ -1159,6 +1217,8 @@ message ProjectionRows {             // projrows/<network_id>/<rows_sha256>/_: a
                                             // 16 B of its id with its position (replay, ids)
   repeated IndexerRow indexers = 10;        // each IndexerSet designation that holds, by (sidecar_id,
                                             // scope) (Indexers; owner decision 330)
+  repeated HostedMergeRow hosted_merges = 13;   // each store given over to the hosted store, by its Genesis
+                                            // (IndexerSet.merge), kept for the network's life
 }
 message ApiTick {                    // kind TICK: api's own facts, each checked by content
   repeated bytes reaped_sidecar_ids = 1;     // ephemeral admissions only (7.10); coalesced per minute
@@ -1273,6 +1333,16 @@ message ProjectionSettings {         // owner decision 205
                                      //   (owner decision 775)
 }
 message RingRow { bytes statement_id = 1; uint64 n = 2; }   // a statement id's first 16 B, and its entry
+message HostedMergeRow {             // a store given over to the hosted store (IndexerSet.merge), for the network's life
+  bytes source_genesis_sha256 = 1;
+  bytes sidecar_id = 2;              // the device, which signed it
+  bytes migration_id = 3;
+  uint64 at = 4;
+  repeated HostedMergeWriterRow writers = 5;   // verbatim
+  uint64 ended_at = 6;               // the retirement's entry; 0 while the designation stands
+  bytes ended_by = 7;                // who signed it: the device itself, or an Owner's device that went on without it
+}
+message HostedMergeWriterRow { bytes sidecar_id = 1; bytes identity_key_sha256 = 2; }
 message IndexerRow {                 // a designation that holds (Indexers)
   bytes sidecar_id = 1;
   uint32 scope = 2;                  // IndexerScope's value
@@ -1771,7 +1841,7 @@ removal    a signed revocation binds the holder and every device, never api, whi
            revoking device also removes the revoked client at api (7.10)
 ```
 
-**Keys at a merge (owner decision 1259; not built yet, 2026-12-24).** When one storage's log is merged into another, a repository's keys move only on the word of a device that the old log too allowed to form that repository's group, or of the device itself where it runs the move. Nothing calls the merge until this is read and tested. Until then a device refuses every statement that brings keys over from another log, unless it made the statement itself (owner decision 1263; not joined yet).
+**Keys at a merge (owner decision 1259; being built, 2026-12-25; the first release has the merge, owner decision 1339).** When one storage's log is merged into another, a repository's keys move only on the word of a device that the old log too allowed to form that repository's group, or of the device itself where it runs the move. Nothing calls the merge until this is read and tested. Until then a device refuses every statement that brings keys over from another log, unless it made the statement itself (owner decision 1263; not joined yet).
 
 **When the old holder is lost halfway through a move (owner decision 1292; not built yet, and not part of the first release, 2026-12-24).** The old holder may have stopped and then be lost before the new one learned it. The log would then refuse every change for ever. The new device alone offers to go on without it, once the old one, a device of the person's and never our servers, hasn't answered for a day, and only where the new device's copy of the log already names it as the storage's place. In this order:
 
@@ -1801,6 +1871,10 @@ in the AdminSet           an AuthorityProposal plus k-1 cosigns       at an ApiT
                                                                         entry of its newest recovery-key
                                                                         signature, with no valid veto
 personal network (k = 1)  the proposal alone                          at activation, after 72 h
+an Owner, at any k        the proposal alone, for one new device of   at activation, after 72 h, with no valid
+                            that same Owner (owner decision 1355,       veto
+                            the owner's own; not in the code yet,
+                            2026-12-25)
 before      after ur login (§5.6) the device holds an unadmitted client of M; it may only read the log (GET
 admission   /network/config/projection?after=), submit a recovery-signed statement (POST
             /network/config/delta) and fetch M's recovery wraps under recovery:<member_id> (aud gkm, only
@@ -1824,6 +1898,11 @@ activation  the first ApiTick naming it with time_ms >= T_p + 72 h, once it hold
             effective at the tick's position a, unless a valid veto exists; admins thus always get 72 h to veto
             the last recovery signature, and a proposal whose p lands under 72 h before its not_after_ms expires
             unactivated
+an Owner's  a RecoveryVeto of an Owner's recovery counts only from another Owner's device or from a device of the
+            person whose recovery key it is; Admins' devices show the window without the act (owner decision
+            1343, the owner's own; not in the code yet, 2026-12-25). A SidecarRevoke for compromise of an Owner's device
+            neither voids that Owner's recovery binding nor closes their waiting recovery, unless an Owner signed
+            it (owner decision 1350; not in the code yet)
 valid veto  a RecoveryVeto whose entry lies between o and a, or one a device holds (signed, or verified in
             HeadCheck) whose at.version is >= o and < a, either carrying the countersignature the presence
             row asks of its signer (owner decision 187)
@@ -2127,7 +2206,7 @@ All three rename routes (server/controller/account_controller.go:13,160-256) cal
 
 **Q-TEAM-10.** Cross-cutting (§5.6, §10.4). May a member's own device alone admit that member's new device? **Decided by owner 2026-11-04 (owner decision 112):** (a) yes, as a scoped statement unless `self_admit` is off; an AdminSet member's new device still needs k of n, its existing device counting as one. It subsumes §10's DeviceAdmit; the signer commits the config group's Add or, if wrapped, a first wrap (owner decisions 128, 144). *Residual:* none.
 
-**Q-TEAM-11.** Cross-cutting (§5.9, §10.8). May a recovery key sign an authority statement? **Decided by owner 2026-11-04 (owner decision 127):** (b) as one signature toward k, after a 72 h window any admin device may veto. Teams with k > 1 still need other signers (owner decision 110); a personal network (k = 1) recovers alone after the window. *Residual:* §2.10's row for an operator colluding with a recovery-code thief: the window bounds admission, not reads, so the code reads at once what §10.8 says it reads, and keychain backups sealed to a code before its rebind or void stay open to it (§5.9).
+**Q-TEAM-11.** Cross-cutting (§5.9, §10.8). May a recovery key sign an authority statement? **Decided by owner 2026-11-04 (owner decision 127):** (b) as one signature toward k, after a 72 h window any admin device may veto. Teams with k > 1 still need other signers (owner decision 110); a personal network (k = 1) recovers alone after the window. *Residual:* §2.10's row for an operator colluding with a recovery-code thief: the window bounds admission, not reads, so the code reads at once what §10.8 says it reads, and keychain backups sealed to a code before its rebind or void stay open to it (§5.9). **Changed by the owner 2026-12-25 for Owners (owner decision 1355):** after the window an Owner's recovery key alone lets in one new device of that Owner, at any k. Every other statement still takes its k signatures.
 
 **Q-TEAM-12.** Cross-cutting (§8, §10, §11.13.1, §20). Who holds and writes a Community network's config repo and authorization log? **Decided by owner 2026-12-01 (owner decision 816):** its own devices, control repos included ("Everything local"): with no store indexer each device's island holds its own, and once one is designated its store indexer runs the same evs service and sequences the network store's log ("Indexer runs evs"); keeping the control repos hosted with content local, the option recommended, and gates enforcing a single store's log through api were not taken (7.9's Local stores; D-TEAM-34 to D-TEAM-39). *Residual:* none.
 
@@ -2204,6 +2283,7 @@ All three rename routes (server/controller/account_controller.go:13,160-256) cal
 | An admin's leaked recovery code signs authority statements, alone at k = 1 | Low | Critical | the 72 h window from the newest recovery signature, a late cosign included, on every member device; any admin device vetoes; a `RecoveryRebind` of the code's member voids every pending proposal the code signed or cosigned; a server hiding that signature from every admin device defeats the veto, detected on first sight |
 | A stolen recovery code admits a device under a non-admin member at once | Low | High | the member's devices alarm (owner decision 126); `RecoveryRebind` |
 | A compromised AdminSet device gossips a veto backdated before a recovery activation | Low | Medium | devices that applied the activation only alarm; those still before it fork until the log reverses it, by a compromise revocation of the recovered device, whose member then recovers again; admins revoke the vetoing device (7.9) |
+| The only Owner has lost every device, and a thief has their recovery code: nobody can stop the thief's recovery (owner decisions 1343, 1355) | Low | High | accepted by the owner; Admins are told, so they can reach the Owner; a second Owner can stop it |
 | An admin admits a device as a new member's first, consented under §8.5 or JIT | Low | High | the member's real device, parked, alarms; admins re-invite the member |
 | SCIM deprovisioning waits for an admin's signature | Medium | Medium | server denial at once; the console's unsigned-removal list; `scim_signer` on an admin's indexer |
 | No admin device online to sign a member's revocation, or no admitting device online after a reap | Medium | Medium | server denial; own-device revocations commit at once (owner decision 128); the gate refuses writes (412) |

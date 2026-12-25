@@ -94,6 +94,74 @@ func TestUrComputeOpensNoSecondPageInSilence(t *testing.T) {
 	}
 }
 
+// An invoice in a coin is kept as a card's page is: the same again shows its address and asks for no second one, and
+// anything else asks first and names the address, until the credits are in or the invoice expired.
+func TestUrComputeOpensNoSecondInvoiceInSilence(t *testing.T) {
+	coin := []string{"ur", "compute", "buy", "10", "--crypto", "btc"}
+	for _, test := range []struct {
+		name    string
+		second  []string
+		answers []string
+		// the payment came, or the invoice expired, in between
+		paid, expired bool
+		// how many invoices and checkouts were asked for in all, and whether the second ended well
+		invoices, checkouts int
+		ok                  bool
+		says                string
+	}{
+		{name: "the same again", second: coin, invoices: 1, ok: true, says: "to example"},
+		{name: "a card, declined", second: []string{"ur", "compute", "buy", "10"}, answers: []string{"no"}, invoices: 1, says: "Send nothing more to that address"},
+		{name: "a card", second: []string{"ur", "compute", "buy", "10"}, answers: []string{"yes"}, invoices: 1, checkouts: 1, ok: true, says: "address    example"},
+		{name: "more in the same coin, no terminal", second: []string{"ur", "compute", "buy", "20", "--crypto", "btc"}, invoices: 1, says: "waiting    for the payment of 10 compute credits in btc"},
+		{name: "the credits are in", second: coin, paid: true, invoices: 1, says: "paid       10 compute credits in btc"},
+		{name: "the invoice expired", second: coin, expired: true, invoices: 2, ok: true, says: "to example"},
+	} {
+		stand := newTestUrComputeStand()
+		stand.replies[sidecar.DaemonMethodComputeInvoice][0].(*sidecar.ComputeInvoice).ExpiresAt = time.Now().Add(time.Hour)
+		stand.replies[sidecar.DaemonMethodComputeCheckout] = []any{&sidecar.ComputeCheckout{Url: "https://checkout.example/c/first", ExpireTime: time.Now().Add(time.Hour)}}
+		cli, out := testUrComputeCli(t, stand)
+		if code := cli.main(t.Context(), coin); code != urExitOk {
+			t.Fatalf("%s: the first ended with %d, %s", test.name, code, out.stderr)
+		}
+		if test.paid {
+			stand.replies[sidecar.DaemonMethodComputeBalance][0].(*sidecar.ComputeBalance).BalanceNanoUsd += 10 * urComputeNanoUsdPerUsd
+		}
+		now := urComputeNow
+		if test.expired {
+			urComputeNow = func() time.Time { return time.Now().Add(2 * time.Hour) }
+		}
+		tty := &testTty{lines: test.answers}
+		cli.openTty = func() (urTty, error) {
+			if len(test.answers) == 0 {
+				return nil, errUrNoTty
+			}
+			return tty, nil
+		}
+		printed := len(out.stdout.String())
+		code := cli.main(t.Context(), test.second)
+		urComputeNow = now
+		if test.ok != (code == urExitOk) {
+			t.Fatalf("%s: the second ended with %d, %s", test.name, code, out.stderr)
+		}
+		invoices, checkouts := 0, 0
+		calls, _, _ := stand.recorded()
+		for _, call := range calls {
+			switch call {
+			case sidecar.DaemonMethodComputeInvoice:
+				invoices += 1
+			case sidecar.DaemonMethodComputeCheckout:
+				checkouts += 1
+			}
+		}
+		if invoices != test.invoices || checkouts != test.checkouts {
+			t.Fatalf("%s: %d invoices and %d checkouts, want %d and %d", test.name, invoices, checkouts, test.invoices, test.checkouts)
+		}
+		if said := out.stdout.String()[printed:] + tty.written.String(); !strings.Contains(said, test.says) {
+			t.Fatalf("%s: missing %q in %s", test.name, test.says, said)
+		}
+	}
+}
+
 // A page is kept over a restart of ur, for its own network, until it takes no more money, and only its person reads it.
 func TestUrComputeKeepsAPageUntilItExpires(t *testing.T) {
 	stand := newTestUrComputeStand()

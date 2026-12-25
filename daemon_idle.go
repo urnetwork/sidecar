@@ -162,8 +162,8 @@ func (self *Daemon) idleAt() (time.Time, bool) {
 }
 
 // Whether something keeps the daemon up: a hosted Sidecar's active component or indexer designation, a socket forward
-// or a live share the daemon holds (daemon_socket.go), a storage job the person started (daemon_storage_migrate.go),
-// an enclave its end would lose, or the host's own rule.
+// or a live share the daemon holds (daemon_socket.go), a storage job the person started (daemon_storage_migrate.go), a
+// move to a Team's storage under way (daemon_storage_move.go), an enclave its end would lose, or the host's own rule.
 func (self *Daemon) busy() bool {
 	for _, network := range self.Sidecars() {
 		if network.Sidecar.Busy() {
@@ -179,6 +179,17 @@ func (self *Daemon) EndingLosesEnclave() bool {
 	return self.unfinishedEnclaves(time.Time{})
 }
 
+// Whether ending the daemon now stops a mail that it is sending, in any network it hosts (Sidecar.EndingStopsMail). It
+// keeps no daemon up: the mail goes on at the next start.
+func (self *Daemon) EndingStopsMail() bool {
+	for _, network := range self.Sidecars() {
+		if network.Sidecar.EndingStopsMail() {
+			return true
+		}
+	}
+	return false
+}
+
 // Whether a hosted network holds an unfinished enclave verified after after.
 func (self *Daemon) unfinishedEnclaves(after time.Time) bool {
 	for _, network := range self.Sidecars() {
@@ -192,5 +203,5 @@ func (self *Daemon) unfinishedEnclaves(after time.Time) bool {
 // The daemon's half of busy, which also keeps the keychain of every network it hosts open (§5.9): each Sidecar answers
 // for its own.
 func (self *Daemon) ownBusy() bool {
-	return self.socketsActive() || self.storageJobsActive() || self.settings.Busy != nil && self.settings.Busy()
+	return self.socketsActive() || self.storageJobsActive() || self.storageMoveOpen() || self.settings.Busy != nil && self.settings.Busy()
 }

@@ -1,5 +1,5 @@
 // The prebuilt standard library of Go apps (DESIGN-COMPUTE.md §58.3, Q-WASM-8): one archive for each package, for
-// wasip1/wasm, from the pinned release with the changes in library/ made to its runtime. The release's own go command
+// wasip1/wasm, from the pinned release with the changes in library/ made to it. The release's own go command
 // builds it, since the library has assembly and the copied tools have no assembler. An app opens only the archives a
 // build needs.
 
@@ -44,21 +44,27 @@ type manifestGodebug struct {
 	Old     string `json:"old"`
 }
 
+// The packages that the changes touch: the runtime gives control back to a host that can't wait, net dials through the app
+// around the file, and crypto/x509 brings the public certificates.
+var changedLibraryFolders = []string{"runtime", "net", "crypto/x509"}
+
 // The library's files that the changes touch, by their path in the source, changed.
 func changedLibraryFiles(goRoot string, changes fs.FS) (map[string][]byte, error) {
 	source := os.DirFS(filepath.Join(goRoot, "src"))
 	files := map[string][]byte{}
-	entries, err := fs.ReadDir(source, "runtime")
-	if err != nil {
-		return nil, err
-	}
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-		filePath := "runtime/" + entry.Name()
-		if files[filePath], err = fs.ReadFile(source, filePath); err != nil {
+	for _, folder := range changedLibraryFolders {
+		entries, err := fs.ReadDir(source, folder)
+		if err != nil {
 			return nil, err
+		}
+		for _, entry := range entries {
+			if entry.IsDir() {
+				continue
+			}
+			filePath := path.Join(folder, entry.Name())
+			if files[filePath], err = fs.ReadFile(source, filePath); err != nil {
+				return nil, err
+			}
 		}
 	}
 	changedPaths, err := applyChanges(files, changes)

@@ -130,6 +130,10 @@ type AclSavePlan struct {
 	Pending []*ConfigLeftOutRecord
 	// The host can verify the current ref but has no config writer on which to commit this preview.
 	PreviewOnly bool
+	// Who gains and who loses what: the first of them, how many there are, and what to think of twice (AddAclSaveEffects).
+	Effects     []*AclPolicyEffect
+	EffectCount int
+	Warnings    []*AclPolicyWarning
 	// SHA-256 over the base's ACL files, the planned policy and resolve rows, and the effective changes shown.
 	Digest [sha256.Size]byte
 }
@@ -446,6 +450,17 @@ func PlanAclSave(ctx context.Context, input *AclSaveInput) (*AclSavePlan, error)
 	if err != nil {
 		return nil, err
 	}
+	if previousSource, err := input.Head.ReadFile(ConfigHeadPolicyPath); err != nil {
+		return nil, err
+	} else if previousSource != nil {
+		previous, err := ParseAclPolicy(previousSource)
+		if err != nil {
+			return nil, err
+		}
+		if len(aclRolesLeftWithRights(input.State, previous, policy)) != 0 {
+			return nil, &AclValidationError{Refusals: []AclValidationRefusal{{Rule: "roles", Reason: "a role that is taken out still gives its people rights: take those first"}}}
+		}
+	}
 
 	previousTags, previousGroups := &protocol.ConfigAtomTable{}, &protocol.ConfigAtomTable{}
 	previousRules, previousResolve := &protocol.ConfigRuleTable{}, &protocol.ConfigResolution{}
@@ -746,7 +761,10 @@ func aclSavePreview(input *AclSaveInput, rows *protocol.AclRows, previousResolve
 
 // Hands a planned head to the writer, which saves it and publishes its base: refused while a test fails, so the head
 // in force stays (D-ACL-9), on a device whose member does not change the policy (CheckAclPolicyWriter), and while the
-// writer's head no longer holds what the plan stood on (ErrAclSaveStale). Answers the base's pin.
+// writer's head no longer holds what the plan stood on (ErrAclSaveStale). A rule that names somebody who joined since the
+// last fold takes them from this save on, as the preview showed: the save folds the log where a member or a role
+// changed, or it would leave them out until the next fold, which ur daemon's own writer never makes. Answers the base's
+// pin.
 func AclSave(ctx context.Context, writer *ConfigWriter, plan *AclSavePlan) (*bridge.AuthPin, error) {
 	if writer == nil || plan == nil || plan.PreviewOnly {
 		return nil, ErrAclSaveUnconfirmed
@@ -754,7 +772,7 @@ func AclSave(ctx context.Context, writer *ConfigWriter, plan *AclSavePlan) (*bri
 	if err := plan.Tests.Err(); err != nil {
 		return nil, err
 	}
-	pin, err := writer.publish(ctx, false, func(head *ConfigHead) (*ConfigHead, error) {
+	pin, err := writer.publishRequest(ctx, &configWriterRequest{members: true, expected: plan.ref, edit: func(head *ConfigHead) (*ConfigHead, error) {
 		state := writer.args.Client.State()
 		if state == nil || !proto.Equal(plan.basePin, state.Pin()) {
 			return nil, fmt.Errorf("%w: the signed network state changed", ErrAclSaveStale)
@@ -775,7 +793,7 @@ func AclSave(ctx context.Context, writer *ConfigWriter, plan *AclSavePlan) (*bri
 			}
 		}
 		return next, nil
-	}, plan.ref)
+	}})
 	if plan.ref != nil && (errors.Is(err, ErrConfigHeadConflict) || errors.Is(err, ErrAclSaveStale)) {
 		return nil, fmt.Errorf("%w. Run the ACL preview again", err)
 	}
@@ -955,7 +973,7 @@ func (self *Sidecar) SaveAclPolicyWithSubjects(ctx context.Context, source []byt
 	if origin != SidecarActConfirmed {
 		return nil, ErrSidecarActMode
 	}
-	return self.aclSaveAsked(ctx, func() (*ConfigWriter, *AclSavePlan, error) {
+	return self.aclSaveAsked(ctx, HarnessSaveAccessRules, func() (*ConfigWriter, *AclSavePlan, error) {
 		writer, plan, err := self.aclPlanAtRef(ctx, source, subjects, false)
 		if err != nil {
 			return nil, nil, err
@@ -969,13 +987,14 @@ func (self *Sidecar) SaveAclPolicyWithSubjects(ctx context.Context, source []byt
 
 // Saves what plan answers, which refuses one that isn't what the person confirmed. In a browser the person's presence
 // key confirms the plan and its document over the exact head it takes the place of, right before the save (owner decision 1165),
-// since whoever runs the page could change the rules otherwise. An app's own confirmation stands before the save.
-func (self *Sidecar) aclSaveAsked(ctx context.Context, plan func() (*ConfigWriter, *AclSavePlan, error)) (*bridge.AuthPin, error) {
+// since whoever runs the page could change the rules otherwise; save is what the page says beside that prompt. An app's
+// own confirmation stands before the save.
+func (self *Sidecar) aclSaveAsked(ctx context.Context, save HarnessSave, plan func() (*ConfigWriter, *AclSavePlan, error)) (*bridge.AuthPin, error) {
 	writer, planned, err := plan()
 	if err != nil {
 		return nil, err
 	}
-	asked, err := self.confirmAclSave(ctx, planned)
+	asked, err := self.confirmAclSave(ctx, save, planned)
 	if err != nil {
 		return nil, err
 	}
@@ -993,7 +1012,7 @@ func (self *Sidecar) aclSaveAsked(ctx context.Context, plan func() (*ConfigWrite
 }
 
 // Asks for the person's presence key where a browser runs this, and answers whether it was asked.
-func (self *Sidecar) confirmAclSave(ctx context.Context, plan *AclSavePlan) (asked bool, err error) {
+func (self *Sidecar) confirmAclSave(ctx context.Context, save HarnessSave, plan *AclSavePlan) (asked bool, err error) {
 	if plan == nil || plan.ref == nil {
 		return false, ErrAclSaveUnconfirmed
 	}
@@ -1001,15 +1020,15 @@ func (self *Sidecar) confirmAclSave(ctx context.Context, plan *AclSavePlan) (ask
 	if err != nil {
 		return false, err
 	}
-	return self.confirmAclDocument(ctx, document, plan.ref, plan.Digest)
+	return self.confirmAclDocument(ctx, save, document, plan.ref, plan.Digest)
 }
 
 // Asks whether document takes its place at tip, by the presence key: ErrSidecarActPresence for every answer but the
 // person's yes. digest is the plan's, which says whom each name of the document stands for.
-func (self *Sidecar) confirmAclDocument(ctx context.Context, document []byte, tip *ConfigHeadTip, digest [sha256.Size]byte) (asked bool, err error) {
+func (self *Sidecar) confirmAclDocument(ctx context.Context, save HarnessSave, document []byte, tip *ConfigHeadTip, digest [sha256.Size]byte) (asked bool, err error) {
 	content := binary.BigEndian.AppendUint64(nil, tip.Version)
 	content = append(append(content, tip.Chain[:]...), digest[:]...)
-	gate, err := self.openHarnessSave(&harnessSaving{save: HarnessSaveAccessRule, content: append(content, document...)})
+	gate, err := self.openHarnessSave(&harnessSaving{save: save, content: append(content, document...)})
 	if err != nil || !gate.waits(nil) {
 		return false, err
 	}

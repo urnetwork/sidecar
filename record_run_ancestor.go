@@ -44,30 +44,34 @@ func (self *RunStore) SetProcess(ctx context.Context, runId Id, process ProcessI
 	})
 }
 
-// Taints, fsynced, every run of the network whose harness process is an ancestor of pid: what a control-mode read of
-// untrusted data runs before it answers (§16.6's taint row, "by a ur command whose process ancestry binds it to the
-// run"), failing that read when a taint fails. A caller whose process has ended, or whose ancestry reads in part alone,
-// fails it too (ErrProcessUnknown, ErrProcessAncestryUntold): a run may be above what reads, and a program can connect,
-// leave the connection to another and end. A command that ended early loses an answer nobody reads.
+// Taints, fsynced, every run whose harness process is an ancestor of pid, of this network and of each other that the
+// daemon hosts (record_run_beside.go): what a control-mode read of untrusted data runs before it answers (§16.6's taint
+// row, "by a ur command whose process ancestry binds it to the run"), failing that read when a taint fails. A caller
+// whose process has ended, or whose ancestry reads in part alone, fails it too (ErrProcessUnknown,
+// ErrProcessAncestryUntold): a run may be above what reads, and a program can connect, leave the connection to another
+// and end. A command that ended early loses an answer nobody reads.
 func (self *Sidecar) TaintAncestorRuns(ctx context.Context, pid int) error {
-	runs, err := self.Runs()
-	if err != nil {
-		return err
-	}
-	return taintAncestorRunsOn(ctx, runs, self.settings.Ingest.processTable(), self.settings.Ingest, pid)
+	return self.eachAncestorRun(ctx, pid, func(runs *RunStore, runId Id) error {
+		return runs.Taint(ctx, runId, RunTaintUntrustedData)
+	})
 }
 
-// Gives every run of the network whose harness process is an ancestor of pid the mark, fsynced (RunStore.Mark): what a
-// control-mode read of a limited_use service's data runs before it answers, as TaintAncestorRuns taints (DESIGN-COMPUTE
-// §25.10), failing that read when a mark fails. It reads the ancestry as TaintAncestorRuns does.
+// Gives every run that TaintAncestorRuns would taint the mark, fsynced (RunStore.Mark): what a control-mode read of
+// private data or of a limited_use service's runs before it answers (DESIGN-COMPUTE §7.8, §25.10), failing that read
+// when a mark fails. It reads the ancestry as TaintAncestorRuns does.
 func (self *Sidecar) MarkAncestorRuns(ctx context.Context, pid int, mark string) error {
+	return self.eachAncestorRun(ctx, pid, func(runs *RunStore, runId Id) error {
+		return runs.Mark(ctx, runId, mark)
+	})
+}
+
+// Applies apply to every run whose harness process is an ancestor of pid, of any hosted network.
+func (self *Sidecar) eachAncestorRun(ctx context.Context, pid int, apply func(runs *RunStore, runId Id) error) error {
 	runs, err := self.Runs()
 	if err != nil {
 		return err
 	}
-	return ancestorRunsOn(ctx, runs, self.settings.Ingest.processTable(), self.settings.Ingest, pid, func(runId Id) error {
-		return runs.Mark(ctx, runId, mark)
-	})
+	return ancestorRunsBesideOn(ctx, runs, self.settings.Ingest.processTable(), self.settings.Ingest, pid, self.besideRuns, apply)
 }
 
 // TaintAncestorRuns on a run store and a process table.
@@ -122,16 +126,32 @@ func (self *Sidecar) processRunsProvenance(ctx context.Context, processes []runP
 // Applies apply to every run of runs whose harness process is an ancestor of pid in table, joining what fails;
 // ErrProcessUnknown where pid does not read, and ErrProcessAncestryUntold where the programs above it do not.
 func ancestorRunsOn(ctx context.Context, runs *RunStore, table ProcessTable, ingest *SidecarIngestSettings, pid int, apply func(runId Id) error) error {
+	return ancestorRunsBesideOn(ctx, runs, table, ingest, pid, nil, func(_ *RunStore, runId Id) error { return apply(runId) })
+}
+
+// ancestorRunsOn with the runs that beside finds in other networks, nil for none.
+func ancestorRunsBesideOn(ctx context.Context, runs *RunStore, table ProcessTable, ingest *SidecarIngestSettings, pid int,
+	beside func(ctx context.Context, ancestors []*ProcessInfo) ([]*CallerRun, error), apply func(runs *RunStore, runId Id) error) error {
 	ancestors, err := toldProcessAncestors(ctx, table, pid, ingest.AncestorDepthCount)
 	if err != nil {
 		// a run may be above what reads, and the caller is given nothing that had to taint it
 		return err
 	}
-	known := false
-	if err := processRunsOn(ctx, runs, ancestorRunProcesses(ancestors), func(runId Id) error {
+	bound := []*CallerRun{}
+	if beside != nil {
+		if bound, err = beside(ctx, ancestors); err != nil {
+			return err
+		}
+	}
+	known := 0 < len(bound)
+	errs := []error{processRunsOn(ctx, runs, ancestorRunProcesses(ancestors), func(runId Id) error {
 		known = true
-		return apply(runId)
-	}); err != nil || known {
+		return apply(runs, runId)
+	})}
+	for _, run := range bound {
+		errs = append(errs, apply(run.Runs, run.RunId))
+	}
+	if err := errors.Join(errs...); err != nil || known {
 		return err
 	}
 	return agentRunUntold(ctx, ancestors)

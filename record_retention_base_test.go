@@ -35,6 +35,11 @@ func TestRecordRetentionBasePathSnapshot(t *testing.T) {
 	pending := row(4, RecordKindNote, RecordEntryErased, file(2, "pending"))
 	live := row(5, RecordKindNote, RecordEntryLive, file(2, "live"))
 	row(6, RecordKindNote, RecordEntryArchived, file(1, "archived"))
+	// an ERASE that counts names each of these; the key of the last is gone with none that says why
+	for _, entry := range log.ordered[:5] {
+		log.erasedEntryIds[entry.EntryId] = true
+	}
+	row(7, RecordKindNote, RecordEntryErased, file(1, "unexplained"))
 	waiting := map[Id]bool{pending.EntryId: true}
 	streams := reader.retentionBasePaths(logId, waiting)
 	if len(streams) != 3 {

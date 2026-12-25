@@ -283,19 +283,57 @@ func testStandingAnswer(t *testing.T, device *testRecordDevice, request *sidecar
 	return stored
 }
 
-// The answers of a device that may approve nothing, which a device that reads the vault for the first time reads before the
-// phone's: its no hides no template that the laptop goes on using, and its yes in another person's name doesn't make that
-// person the one who takes it back.
-func TestStandingApprovalsTemplateOutlastsAnothersAnswer(t *testing.T) {
-	for _, answers := range []struct {
-		name     string
-		verdicts []protocol.ApprovalVerdict
+// What a device that may approve nothing writes about a template, which a device that reads the vault for the first time
+// reads before the laptop's and the phone's own: its no hides no template that the laptop goes on using, its yes in another
+// person's name doesn't make that person the one who takes it back, its request under the same id takes no request's place,
+// and its uses use nothing up.
+func TestStandingApprovalsTemplateOutlastsAnothersEntries(t *testing.T) {
+	answer := func(verdicts ...protocol.ApprovalVerdict) func(*testStandingApprovals, *sidecar.SidecarRecord, *sidecar.StoredApprovalRequest) error {
+		return func(world *testStandingApprovals, record *sidecar.SidecarRecord, request *sidecar.StoredApprovalRequest) error {
+			for _, verdict := range verdicts {
+				stored := testStandingAnswer(t, world.other, request, verdict, sidecar.NewId())
+				if _, err := record.Approvals().FileDecision(t.Context(), world.records.vaultId, stored, nil); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}
+	for _, entries := range []struct {
+		name string
+		file func(world *testStandingApprovals, record *sidecar.SidecarRecord, request *sidecar.StoredApprovalRequest) error
 	}{
-		{"a no", []protocol.ApprovalVerdict{protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY}},
-		{"a yes for somebody else", []protocol.ApprovalVerdict{protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE}},
-		{"both", []protocol.ApprovalVerdict{protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY, protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE}},
+		{"a no", answer(protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY)},
+		{"a yes for somebody else", answer(protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE)},
+		{"both", answer(protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY, protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE)},
+		{"requests under its id", func(world *testStandingApprovals, record *sidecar.SidecarRecord, request *sidecar.StoredApprovalRequest) error {
+			for _, requesterId := range []sidecar.Id{world.laptop.sidecarId, world.other.sidecarId} {
+				another := proto.Clone(request.Request).(*protocol.ApprovalRequest)
+				another.RequesterSidecarId = requesterId.Bytes()
+				another.NotAfterMillis--
+				stored, err := proto.MarshalOptions{Deterministic: true}.Marshal(another)
+				if err != nil {
+					return err
+				}
+				if _, err := record.Approvals().FileRequest(testRecordParsedRequest(t, stored)); err != nil {
+					return err
+				}
+			}
+			return nil
+		}},
+		{"its uses", func(world *testStandingApprovals, record *sidecar.SidecarRecord, request *sidecar.StoredApprovalRequest) error {
+			for useIndex := range uint32(3) {
+				use := &protocol.ApprovalUseBody{
+					ApprovalId: request.ApprovalId().Bytes(), UseIndex: useIndex, State: 1, PayloadSha256: make([]byte, 32), EffectKey: make([]byte, 32),
+				}
+				if _, err := record.Approvals().FileUse(use, nil, request.Request.GetActionId()); err != nil {
+					return err
+				}
+			}
+			return nil
+		}},
 	} {
-		t.Run(answers.name, func(t *testing.T) {
+		t.Run(entries.name, func(t *testing.T) {
 			world := newTestStandingApprovals(t)
 			ctx := t.Context()
 			runner := sidecar.NewMailForTest(t, world.laptop.host)
@@ -317,12 +355,7 @@ func TestStandingApprovalsTemplateOutlastsAnothersAnswer(t *testing.T) {
 				t.Fatal(err)
 			}
 			record := world.other.open()
-			for _, verdict := range answers.verdicts {
-				if _, err := record.Approvals().FileDecision(ctx, world.records.vaultId, testStandingAnswer(t, world.other, request, verdict, sidecar.NewId()), nil); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if err := record.Flush(ctx); err != nil {
+			if err := errors.Join(entries.file(world, record, request), record.Flush(ctx)); err != nil {
 				t.Fatal(err)
 			}
 			world.settle()

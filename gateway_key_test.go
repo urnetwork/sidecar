@@ -353,6 +353,8 @@ func TestProviderKeyGatewayShown(t *testing.T) {
 		t.Helper()
 		here.appsChanged(entry.RepoId)
 		for until := time.Now().Add(testInferWait); ; time.Sleep(time.Millisecond) {
+			// its write waits on the clock, for no time
+			world.clock.Advance(0)
 			there.stateLock.Lock()
 			clear(there.heardAt)
 			there.stateLock.Unlock()

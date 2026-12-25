@@ -1,3 +1,5 @@
+//go:build !js
+
 package storageengines
 
 import (
@@ -50,6 +52,7 @@ func newTestIslandOn(t *testing.T, ctx context.Context, net *sidecartest.Net, ne
 		Backend: state,
 		Settings: func() *sidecar.SidecarSettings {
 			settings := sidecar.DefaultSidecarSettings()
+			settings.UserRoot = "users.example"
 			sidecar.ApplyAppHostStorageSettings(settings.Storage)
 			settings.Connect.StorageFs = disk
 			settings.Connect.StorageEngines = New(settings.Storage)

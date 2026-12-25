@@ -44,6 +44,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -92,7 +93,7 @@ func (self *EvsEngine) servePutRepo(request *EvsRequest) {
 		return
 	}
 	migration, ok := placeMigration(request)
-	if !ok {
+	if !ok || len(migration.sourceGenesis) != 0 && !self.placeMergeArrival(request, migration) {
 		return
 	}
 	var deletion *EvsRepoDeletionFacts
@@ -458,6 +459,38 @@ type evsMigrationPlacement struct {
 	id            sidecar.Id
 	sourceGenesis []byte
 	whole         bool
+}
+
+// What a network's newest state says of the devices whose storage is on its way to this store (sidecar.ConfigState).
+type evsHostedStorageView interface {
+	HostedStorageSources() []sidecar.ConfigIndexer
+}
+
+// Whether sidecarId may bring a repo of the log sourceGenesis begins here, by this network's state: only a device whose
+// hosted designation stands, which an Owner signs once the person agreed to move that device's storage (owner decisions
+// 1347 and 1348). A repo's admin alone may not: what arrives was judged by a log that nobody here knows.
+func mergeArrivalDesignated(view sidecar.GkmAuthView, sidecarId sidecar.Id, sourceGenesis []byte, migrationId sidecar.Id) bool {
+	hosted, ok := view.(evsHostedStorageView)
+	return ok && len(sourceGenesis) == sha256.Size && migrationId != (sidecar.Id{}) &&
+		slices.ContainsFunc(hosted.HostedStorageSources(), func(source sidecar.ConfigIndexer) bool { return source.SidecarId == sidecarId })
+}
+
+// Holds a merge arrival's placement to mergeArrivalDesignated; false once it has answered the refusal.
+func (self *EvsEngine) placeMergeArrival(request *EvsRequest, migration evsMigrationPlacement) bool {
+	if self.deps.GateViews == nil {
+		request.Unavailable(nil)
+		return false
+	}
+	view, answer := self.deps.GateViews.View(networkIdOf(request.Principal))
+	if answer != EvsAuthAllowed || view == nil {
+		request.Unavailable(nil)
+		return false
+	}
+	if !mergeArrivalDesignated(view, request.SidecarId, migration.sourceGenesis, migration.id) {
+		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING)
+		return false
+	}
+	return true
 }
 
 // Ordinary placement takes a hex id. Hidden arrivals use merge-<id> or whole-<id>, which earlier servers refuse

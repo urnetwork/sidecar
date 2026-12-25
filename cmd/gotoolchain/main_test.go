@@ -3,6 +3,9 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"go/parser"
 	"go/token"
@@ -75,11 +78,11 @@ func TestChangesThatDontFitAreRefused(t *testing.T) {
 
 func TestImportsMoveUnderTheCopy(t *testing.T) {
 	isCopied := func(packagePath string) bool {
-		return slices.Contains([]string{"cmd/internal/obj", "internal/abi"}, packagePath)
+		return slices.Contains([]string{"cmd/internal/obj", "internal/abi", "flag"}, packagePath)
 	}
-	source := "package x\n\nimport (\n\t\"cmd/internal/obj\"\n\tabi \"internal/abi\" // kept\n\t\"internal/reflectlite\"\n\t\"fmt\"\n)\n\nconst path = \"cmd/internal/obj\"\n"
+	source := "package x\n\nimport (\n\t\"cmd/internal/obj\"\n\tabi \"internal/abi\" // kept\n\t\"internal/reflectlite\"\n\t\"flag\"\n\t\"fmt\"\n)\n\nconst path = \"cmd/internal/obj\"\n"
 	rewritten, err := rewriteImports("x.go", []byte(source), isCopied)
-	want := "package x\n\nimport (\n\t\"urgotool/cmd/internal/obj\"\n\tabi \"urgotool/internal/abi\" // kept\n\treflectlite \"reflect\"\n\t\"fmt\"\n)\n\nconst path = \"cmd/internal/obj\"\n"
+	want := "package x\n\nimport (\n\t\"urgotool/cmd/internal/obj\"\n\tabi \"urgotool/internal/abi\" // kept\n\treflectlite \"reflect\"\n\t\"urgotool/flag\"\n\t\"fmt\"\n)\n\nconst path = \"cmd/internal/obj\"\n"
 	if err != nil || string(rewritten) != want {
 		t.Errorf("%v\n%s", err, rewritten)
 	}
@@ -202,7 +205,7 @@ func TestCopyIsTheCommittedOne(t *testing.T) {
 			}
 		}
 	}
-	// main.go imports the two commands, so nothing in their folders may be of package main any more
+	// tool imports the two commands, so nothing in their folders may be of package main any more
 	for command, name := range map[string]string{"cmd/compile": "compile", "cmd/link": "link"} {
 		for filePath, content := range copyFiles {
 			if path.Dir(filePath) != command || !strings.HasSuffix(filePath, ".go") {
@@ -214,10 +217,43 @@ func TestCopyIsTheCommittedOne(t *testing.T) {
 			}
 		}
 	}
-	for _, filePath := range []string{"main.go", "go.mod", "cmd/compile/main.go", "cmd/link/main.go", "cmd/compile/internal/wasm/ssa.go", "cmd/link/internal/wasm/asm.go"} {
+	for _, filePath := range []string{"main.go", "go.mod", "tool/tool.go", "flag/flag.go", "cmd/compile/main.go", "cmd/link/main.go", "cmd/compile/internal/wasm/ssa.go", "cmd/link/internal/wasm/asm.go"} {
 		if copyFiles[filePath] == nil {
 			t.Errorf("the copy has no %s", filePath)
 		}
+	}
+}
+
+// Linked into ur, the tools leave the standard library's flag set alone.
+func TestCopyHasFlagsOfItsOwn(t *testing.T) {
+	goRoot, err := selectedGoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	copyFiles, _, err := makeCopy(goRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	userCount := 0
+	for filePath, content := range copyFiles {
+		if !strings.HasSuffix(filePath, ".go") {
+			continue
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), filePath, content, parser.ImportsOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, importSpec := range file.Imports {
+			switch importSpec.Path.Value {
+			case `"flag"`:
+				t.Errorf("%s has the standard library's flags", filePath)
+			case `"urgotool/flag"`:
+				userCount += 1
+			}
+		}
+	}
+	if userCount < 4 {
+		t.Errorf("only %d files have flags", userCount)
 	}
 }
 
@@ -248,16 +284,53 @@ func TestLibraryRootIsTheReleaseWithTheChanges(t *testing.T) {
 	release, library := listed(goRoot, packageFiles, "std"), listed(libraryRoot, packageFiles, "std")
 	releaseLines, libraryLines := strings.Split(release, "\n"), strings.Split(library, "\n")
 	for i, line := range libraryLines {
-		// the changed package has one file more
-		if len(releaseLines) != len(libraryLines) || (line != releaseLines[i] && !strings.HasPrefix(line, "runtime ")) {
+		// a changed package has one file more
+		importPath, _, _ := strings.Cut(line, " ")
+		if len(releaseLines) != len(libraryLines) || (line != releaseLines[i] && !slices.Contains(changedLibraryFolders, importPath)) {
 			t.Fatalf("the library lists %d packages and the release %d, the first other one %q", len(libraryLines), len(releaseLines), line)
 		}
 	}
 	if len(libraryLines) < 100 {
 		t.Errorf("only %d packages", len(libraryLines))
 	}
-	if runtimeFiles := listed(libraryRoot, `{{.Dir}} {{.GoFiles}}`, "runtime"); !strings.HasPrefix(runtimeFiles, libraryRoot) || !strings.Contains(runtimeFiles, " host_wasip1.go ") {
-		t.Errorf("the runtime is %s", runtimeFiles)
+	for _, importPath := range changedLibraryFolders {
+		if files := listed(libraryRoot, `{{.Dir}} {{.GoFiles}}`, importPath); !strings.HasPrefix(files, libraryRoot) || !strings.Contains(files, " host_wasip1.go ") {
+			t.Errorf("%s is %s", importPath, files)
+		}
+	}
+}
+
+// The public certificates read, and each one that the added file gives an end is among them.
+func TestLibraryHasThePublicCertificates(t *testing.T) {
+	changes := changesOf("library")
+	content, err := fs.ReadFile(changes, "crypto/x509/host_roots.der.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	certificates, err := x509.ParseCertificates(content)
+	if err != nil || len(certificates) < 100 {
+		t.Fatalf("%d certificates, %v", len(certificates), err)
+	}
+	hashes := map[string]bool{}
+	for _, certificate := range certificates {
+		if !certificate.IsCA {
+			t.Errorf("%s is no authority", certificate.Subject)
+		}
+		sum := sha256.Sum256(certificate.Raw)
+		hashes[hex.EncodeToString(sum[:])] = true
+	}
+	source, err := fs.ReadFile(changes, "crypto/x509/host_wasip1.go.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ends := regexp.MustCompile(`case "([0-9a-f]*)":`).FindAllStringSubmatch(string(source), -1)
+	if len(ends) == 0 {
+		t.Error("no certificate has an end")
+	}
+	for _, end := range ends {
+		if !hashes[end[1]] {
+			t.Errorf("no certificate is %s", end[1])
+		}
 	}
 }
 
@@ -320,28 +393,70 @@ func testToolchainFiles(t *testing.T) fstest.MapFS {
 	return files
 }
 
-func TestPackPutsTheFilesBesideUr(t *testing.T) {
+// A module with ur's package in it, and a toolchain's folder.
+func writeTestEmbed(t *testing.T, toolchain fstest.MapFS) *embedFolders {
+	t.Helper()
+	directory := t.TempDir()
+	folders := &embedFolders{toolchain: filepath.Join(directory, "go-apps"), into: filepath.Join(directory, "cli", "ur", "gotool"), output: filepath.Join(directory, "out")}
+	files := map[string][]byte{"cli/go.mod": []byte("module sidecar.example/cli/v2026\n"), "cli/ur/gotool/linked.go": []byte("package gotool\n")}
+	for name, file := range toolchain {
+		files["go-apps/"+name] = file.Data
+	}
+	if err := writeTree(directory, files); err != nil {
+		t.Fatal(err)
+	}
+	return folders
+}
+
+var testCopyFiles = map[string][]byte{
+	"go.mod": []byte("module urgotool\n"), "main.go": []byte("package main\n"), "cmd/link/asm.s": []byte("TEXT\n"),
+	"tool/tool.go": []byte("package tool\n\nimport (\n\t\"os\"\n\t\"urgotool/cmd/link\" // kept\n\tflags \"urgotool/flag\"\n)\n\nconst name = \"urgotool/flag\"\n"),
+}
+
+// The overlay puts the copy under ur's package, whatever its module is called, and the library beside it.
+func TestEmbedPutsTheToolchainInsideUr(t *testing.T) {
 	toolchain := testToolchainFiles(t)
-	outputDirectory, againDirectory := t.TempDir(), t.TempDir()
-	for _, directory := range []string{outputDirectory, againDirectory} {
-		if err := pack(toolchain, directory); err != nil {
+	folders, again := writeTestEmbed(t, toolchain), writeTestEmbed(t, toolchain)
+	for _, each := range []*embedFolders{folders, again} {
+		if err := writeEmbed(testCopyFiles, "h1:copy", each, hashBytes([]byte("wasm"))); err != nil {
 			t.Fatal(err)
 		}
 	}
-	release := os.DirFS(outputDirectory)
-	for name, want := range map[string]string{"linux/amd64/ur-go-tool": "linux tool", "windows/arm64/ur-go-tool.exe": "windows tool"} {
-		if content, err := fs.ReadFile(release, name); err != nil || string(content) != want {
-			t.Errorf("%s holds %q, %v", name, content, err)
-		}
-	}
-	library, err := fs.ReadFile(release, releaseLibraryName)
+	content, err := os.ReadFile(filepath.Join(folders.output, embedOverlayName))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again, err := os.ReadFile(filepath.Join(againDirectory, releaseLibraryName)); err != nil || !bytes.Equal(library, again) {
-		t.Errorf("a second pack gave another library, %v", err)
+	overlay := buildOverlay{}
+	if err := json.Unmarshal(content, &overlay); err != nil {
+		t.Fatal(err)
 	}
-	reader, err := zip.NewReader(bytes.NewReader(library), int64(len(library)))
+	pathContents := map[string]string{}
+	for place, source := range overlay.Replace {
+		relativePath, err := filepath.Rel(folders.into, place)
+		if err != nil {
+			t.Fatal(err)
+		}
+		content, err := os.ReadFile(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pathContents[filepath.ToSlash(relativePath)] = string(content)
+	}
+	if names := slices.Sorted(maps.Keys(pathContents)); !slices.Equal(names, []string{"cmd/link/asm.s", "linked.go", "tool/tool.go", "ur-go-library.zip"}) {
+		t.Fatalf("the overlay has %q", names)
+	}
+	const packagePath = "sidecar.example/cli/v2026/ur/gotool"
+	if want := strings.ReplaceAll(strings.Replace(string(testCopyFiles["tool/tool.go"]), "\"urgotool/cmd/link\"", "\""+packagePath+"/cmd/link\"", 1), "flags \"urgotool/flag\"", "flags \""+packagePath+"/flag\""); pathContents["tool/tool.go"] != want {
+		t.Errorf("moved\n%s", pathContents["tool/tool.go"])
+	}
+	if linked := pathContents["linked.go"]; !strings.Contains(linked, "\""+packagePath+"/tool\"") || !strings.Contains(linked, "const id = \"h1:copy\"") || !strings.Contains(linked, "//go:embed ur-go-library.zip\n") {
+		t.Errorf("linked.go is\n%s", linked)
+	}
+	library := pathContents["ur-go-library.zip"]
+	if other, err := os.ReadFile(filepath.Join(again.output, embedLibraryName)); err != nil || library != string(other) {
+		t.Errorf("a second run gave another library, %v", err)
+	}
+	reader, err := zip.NewReader(strings.NewReader(library), int64(len(library)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -358,12 +473,60 @@ func TestPackPutsTheFilesBesideUr(t *testing.T) {
 	}
 }
 
-func TestPackRefusesAFileThatIsNotTheManifests(t *testing.T) {
-	for _, name := range []string{"native/linux-amd64/go-tool", "lib/fmt.a"} {
-		toolchain := testToolchainFiles(t)
-		toolchain[name] = &fstest.MapFile{Data: []byte("another")}
-		if err := pack(toolchain, t.TempDir()); err == nil || !strings.Contains(err.Error(), name) {
-			t.Errorf("%s: %v", name, err)
+func TestEmbedRefusesAnotherToolchain(t *testing.T) {
+	changed := testToolchainFiles(t)
+	changed["lib/fmt.a"] = &fstest.MapFile{Data: []byte("another")}
+	if err := writeEmbed(testCopyFiles, "h1:copy", writeTestEmbed(t, changed), hashBytes([]byte("wasm"))); err == nil || !strings.Contains(err.Error(), "lib/fmt.a") {
+		t.Errorf("a changed archive: %v", err)
+	}
+	if err := writeEmbed(testCopyFiles, "h1:copy", writeTestEmbed(t, testToolchainFiles(t)), hashBytes([]byte("newer"))); err == nil || !strings.Contains(err.Error(), "another toolchain") {
+		t.Errorf("another compiler: %v", err)
+	}
+	folders := writeTestEmbed(t, testToolchainFiles(t))
+	folders.into = filepath.Dir(folders.into)
+	if err := writeEmbed(testCopyFiles, "h1:copy", folders, hashBytes([]byte("wasm"))); err == nil || !strings.Contains(err.Error(), "gotool") {
+		t.Errorf("another folder: %v", err)
+	}
+}
+
+// The committed package is the one that the overlay changes: its linked.go declares the same names.
+func TestLinkedFileFitsUrsPackage(t *testing.T) {
+	committed, err := os.ReadFile("../../cli/ur/gotool/linked.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := func(content []byte) []string {
+		file, err := parser.ParseFile(token.NewFileSet(), "linked.go", content, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return append(slices.Sorted(maps.Keys(file.Scope.Objects)), file.Name.Name)
+	}
+	if want, got := names(committed), names(linkedSource("a.example/gotool", "h1:copy")); !slices.Equal(want, got) || len(want) != 4 {
+		t.Errorf("%q and %q", want, got)
+	}
+}
+
+// Go's own copy is built with a tag, which ours has settled.
+func TestBootstrapTagIsSettled(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		content string
+		want    string
+		kept    bool
+		refused bool
+	}{
+		{"with it", "// a comment\n\n//go:build compiler_bootstrap\n\npackage x\n", "// a comment\n\n\npackage x\n", true, false},
+		{"without it", "//go:build !compiler_bootstrap\n\npackage x\n", "", false, false},
+		{"with either", "//go:build cmd_go_bootstrap || compiler_bootstrap\n\npackage x\n", "\npackage x\n", true, false},
+		{"without both", "//go:build !cmd_go_bootstrap && !compiler_bootstrap\n\npackage x\n", "", false, false},
+		{"another", "//go:build linux\n\npackage x\n", "//go:build linux\n\npackage x\n", true, false},
+		{"none", "package x\n\n//go:build compiler_bootstrap\n", "package x\n\n//go:build compiler_bootstrap\n", true, false},
+		{"both", "//go:build linux && !compiler_bootstrap\n\npackage x\n", "", false, true},
+	} {
+		settled, kept, err := settleBootstrapTag("x.go", []byte(c.content))
+		if string(settled) != c.want || kept != c.kept || (err != nil) != c.refused {
+			t.Errorf("%s: %q, %t, %v", c.name, settled, kept, err)
 		}
 	}
 }

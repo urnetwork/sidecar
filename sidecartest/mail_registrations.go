@@ -35,24 +35,24 @@ var (
 	_ = registerMailS7(ScenarioTierT3, &ScenarioTest{Repo: "server", Package: mailRegistrationsServerMxHost, Name: "TestRunHostOnThePrivateStores"},
 		"sni-less-abuse-reaches-the-platform-listener")
 
-	// S10's receive-only half on T2 (mail_s10_test.go): a burned label's 550 with the zone unchanged, and a receive-only
-	// burner's absent child, through MailClient's calls that the bound API wraps
+	// S10's receive-only half on T2 (mail_s10_test.go): a burned label's 550 and its null MX, and a receive-only burner's
+	// absent child, through MailClient's calls that the bound API wraps
 	_ = registerMailScenario("S10", ScenarioTierT2, &ScenarioTest{Repo: "sidecar", Package: mailRegistrationsSidecar, Name: "TestScenarioS10ReceiveOnlyBurner", Tags: mailRegistrationsTestHooks},
-		"burned-label-550-no-dns-change", "receive-only-burner-creates-no-child")
+		"burned-label-550", "burned-label-null-mx", "receive-only-burner-creates-no-child")
 	// and on T3 (server's sidecart3/scenario_mail_s10_t3_test.go): the same builder with the log on server's sequencer,
 	// evs's and the router's stores real, and the zone in Postgres through model's writes and dnshost.Store
 	_ = registerMailScenario("S10", ScenarioTierT3, &ScenarioTest{Repo: "server", Package: mailRegistrationsServerT3, Name: "TestScenarioS10ReceiveOnlyOnT3", Tags: mailRegistrationsT3Scenario},
-		"burned-label-550-no-dns-change", "receive-only-burner-creates-no-child")
+		"burned-label-550", "burned-label-null-mx", "receive-only-burner-creates-no-child")
 
 	// S10's replying half on T2 (mail_m9_test.go, MAIL-M9-06): a replying burner's first selector keeping its <blabel>
-	// MX and A, its burn refused at RCPT with no DNS change, and its last selector restoring the wildcard-only state,
+	// MX and A, its burn refused at RCPT, and its last selector restoring the wildcard-only state,
 	// through MailClient's calls and the laptop's sender, with POST /smtp/dkim-keys's write over the DNS harness's store
 	_ = registerMailScenario("S10", ScenarioTierT2, &ScenarioTest{Repo: "sidecar", Package: mailRegistrationsSidecar, Name: "TestScenarioS10ReplyingBurner", Tags: mailRegistrationsTestHooks},
-		"burned-label-550-no-dns-change", "first-selector-keeps-blabel-mx-and-a", "last-selector-restores-wildcard-only")
+		"burned-label-550", "first-selector-keeps-blabel-mx-and-a", "last-selector-restores-wildcard-only")
 	// and on T3 (server's sidecart3/scenario_mail_s10_t3_test.go): the same builder, the selectors written through
 	// model.PublishSmtpDkimKeys and taken out by model.ExpireSmtpDkimKeys into the zone in Postgres
 	_ = registerMailScenario("S10", ScenarioTierT3, &ScenarioTest{Repo: "server", Package: mailRegistrationsServerT3, Name: "TestScenarioS10ReplyingOnT3", Tags: mailRegistrationsT3Scenario},
-		"burned-label-550-no-dns-change", "first-selector-keeps-blabel-mx-and-a", "last-selector-restores-wildcard-only")
+		"burned-label-550", "first-selector-keeps-blabel-mx-and-a", "last-selector-restores-wildcard-only")
 
 	// strict mode (FS-33; MAIL-M7-24's mechanism): refused URnetwork-zone splices and the claim only from a sealed
 	// strict_chain, on MxWorld's signed zones and through the receiver's admission and session

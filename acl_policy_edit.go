@@ -13,6 +13,7 @@
 //	order     has no meaning for access, since grants add up (§8.2). Moving a rule moves it with the comment above it
 //	people    a group's list is edited by address. A group that a directory keeps (group:<name>@<domain>) is the
 //	          directory's
+//	roles     the Team's own are edited in acl_policy_edit_roles.go
 //	left      somebody who left the network is still named by the document, which no save takes then (§8.8). AclPolicyEditPersonDrop
 //	          takes that address out of everything these edits reach
 //
@@ -128,13 +129,19 @@ type AclPolicyEdit struct {
 	// a check's: "accept" or "deny" and its text, or "src" for the whole test
 	List  string `json:"list,omitempty"`
 	Check string `json:"check,omitempty"`
+	// a role of the Team's own, and what an added or changed one is, whole. An added one has its id in Role
+	RoleId *Id         `json:"role_id,omitempty"`
+	Role   *AclOwnRole `json:"role,omitempty"`
+	// a built-in role, and the range it gets, "" for none (acl_policy_edit_roles.go)
+	BuiltIn string `json:"built_in,omitempty"`
+	Range   string `json:"range,omitempty"`
 }
 
 // An edit that can't be made as it stands.
 type AclPolicyEditRefusal struct {
 	// its place among the edits, -1 for a part of the document that none of them wrote
 	Edit int `json:"edit"`
-	// the field of AclPolicyRuleFields, "email", "group", or "" for the whole
+	// the field of AclPolicyRuleFields, "email", "group", a role's "name", "range" or "built_in", or "" for the whole
 	Field string `json:"field,omitempty"`
 	// an AclPolicyRefused* value
 	Reason string `json:"reason"`
@@ -155,6 +162,8 @@ type AclPolicyEditChange struct {
 	After  string `json:"after,omitempty"`
 	Group  string `json:"group,omitempty"`
 	Email  string `json:"email,omitempty"`
+	// a role's name, a built-in one's as TeamAccess has it
+	Role string `json:"role,omitempty"`
 }
 
 // The document with the edits in it.
@@ -182,6 +191,7 @@ type aclPolicyRuleField struct {
 	value func(fields *AclPolicyRuleFields) []byte
 }
 
+// How a field reads an entry that parse takes and text writes back.
 func aclPolicyFieldTexts[T any](parse func(text string) (T, error), text func(T) string) func(text string) ([]string, error) {
 	return func(entry string) ([]string, error) {
 		value, err := parse(entry)
@@ -192,10 +202,12 @@ func aclPolicyFieldTexts[T any](parse func(text string) (T, error), text func(T)
 	}
 }
 
+// How a field reads an entry that names somebody or something at position.
 func aclPolicyFieldSelectors(position aclPosition) func(text string) ([]string, error) {
 	return aclPolicyFieldTexts(func(text string) (AclSelector, error) { return parseAclSelector(text, position) }, AclSelector.String)
 }
 
+// A text as the document writes it, nil for none.
 func aclPolicyFieldString(text string) []byte {
 	if text == "" {
 		return nil
@@ -346,6 +358,7 @@ func aclPolicyRuleSources(source []byte) (map[string][]aclPolicyRuleSource, erro
 	return sources, nil
 }
 
+// The first item of a list with a text, which an edit finds a moved rule by.
 type aclPolicyEditFirst struct {
 	item *aclEditItem
 	text string
@@ -366,6 +379,7 @@ type aclPolicyEditList struct {
 	changed bool
 }
 
+// Where item stands in the list, -1 for nowhere.
 func (self *aclPolicyEditList) place(item *aclEditItem) int {
 	return slices.Index(self.items, item)
 }
@@ -397,6 +411,7 @@ type aclPolicyEditor struct {
 	indentation []byte
 }
 
+// Notes why the edit at a place can't stand, for the page to say beside its field.
 func (self *aclPolicyEditor) refuse(edit int, field string, value string, reason string, err error) {
 	refusal := &AclPolicyEditRefusal{Edit: edit, Field: field, Value: value, Reason: reason}
 	if err != nil {
@@ -405,10 +420,12 @@ func (self *aclPolicyEditor) refuse(edit int, field string, value string, reason
 	self.edited.Refusals = append(self.edited.Refusals, refusal)
 }
 
+// Notes that somebody else changed what the edit at a place is about.
 func (self *aclPolicyEditor) conflict(edit int) {
 	self.edited.Conflicts = append(self.edited.Conflicts, edit)
 }
 
+// Notes what an edit did, before and after.
 func (self *aclPolicyEditor) change(change AclPolicyEditChange) {
 	self.edited.Changes = append(self.edited.Changes, &change)
 }
@@ -474,7 +491,7 @@ func ApplyAclPolicyEdits(source []byte, edits []*AclPolicyEdit) (*AclPolicyEdite
 		return nil, err
 	}
 	if _, err := ParseAclPolicy(document); err != nil {
-		if len(edits) == 1 && edits[0] != nil && edits[0].Rule != nil {
+		if len(edits) == 1 && edits[0] != nil && (edits[0].Rule != nil || edits[0].Role != nil) {
 			// each field is good by itself, and they do not go together
 			self.refuse(0, "", "", AclPolicyRefusedRule, err)
 			return self.edited, nil
@@ -506,10 +523,10 @@ func ApplyAclPolicyEdits(source []byte, edits []*AclPolicyEdit) (*AclPolicyEdite
 	return self.edited, nil
 }
 
-// The first edit of a rule that the readers refuse by itself, -1 for none.
+// The first edit of a rule or a role that the readers refuse by itself, -1 for none.
 func aclPolicyEditRefused(source []byte, edits []*AclPolicyEdit) int {
 	for i, edit := range edits {
-		if edit == nil || edit.Rule == nil {
+		if edit == nil || edit.Rule == nil && edit.Role == nil {
 			continue
 		}
 		if alone, err := ApplyAclPolicyEdits(source, []*AclPolicyEdit{edit}); err == nil && len(alone.Refusals) != 0 {
@@ -544,7 +561,7 @@ func (self *aclPolicyEditor) document() ([]byte, error) {
 			return nil, err
 		}
 		brackets := []byte("[]")
-		if list.key == "groups" {
+		if list.key == "groups" || list.key == "tagOwners" {
 			brackets = []byte("{}")
 		}
 		members := top.editList(document)
@@ -555,6 +572,7 @@ func (self *aclPolicyEditor) document() ([]byte, error) {
 	return document, nil
 }
 
+// Makes the edit at place i. An error is a document that can't be edited; what is wrong with the edit alone is noted.
 func (self *aclPolicyEditor) apply(i int, edit *AclPolicyEdit) error {
 	if edit == nil {
 		return errAclPolicyEditDocument
@@ -568,10 +586,13 @@ func (self *aclPolicyEditor) apply(i int, edit *AclPolicyEdit) error {
 		return self.applyDrop(i, edit)
 	case AclPolicyEditCheckRemove:
 		return self.applyCheck(i, edit)
+	case AclPolicyEditRoleAdd, AclPolicyEditRoleSet, AclPolicyEditRoleRemove, AclPolicyEditRoleRange:
+		return self.applyRole(i, edit)
 	}
 	return fmt.Errorf("%w: an edit of no kind", errAclPolicyEditDocument)
 }
 
+// Adds, changes, moves or takes out one rule.
 func (self *aclPolicyEditor) applyRule(i int, edit *AclPolicyEdit) error {
 	fields := aclPolicyRuleFieldsOf[edit.Kind]
 	if fields == nil {
@@ -834,6 +855,7 @@ func aclPolicyMeanings(field aclPolicyRuleField, texts []string) []string {
 	return meanings
 }
 
+// Whether both hold the same entries, in whatever order.
 func aclPolicySameTexts(a []string, b []string) bool {
 	return len(a) == len(b) && !slices.ContainsFunc(a, func(text string) bool { return !slices.Contains(b, text) })
 }
@@ -963,6 +985,7 @@ func aclPolicyPersonPlace(people *aclEditList, email string) int {
 	})
 }
 
+// Adds or takes out a group, or one person of it.
 func (self *aclPolicyEditor) applyGroup(i int, edit *AclPolicyEdit) error {
 	group, err := parseAclSelector(edit.Group, aclPositionSrc)
 	if err != nil || group.Kind != AclSelectorGroup {
@@ -995,8 +1018,11 @@ func (self *aclPolicyEditor) applyGroup(i int, edit *AclPolicyEdit) error {
 		if item == nil {
 			return nil
 		}
-		if roles := self.top.member("roles"); roles != nil &&
-			bytes.Contains(self.scanner.text[roles.valueStart:roles.valueEnd], aclHujsonEditString(group.String())) {
+		_, roles, err := self.roles()
+		if err != nil {
+			return err
+		}
+		if slices.ContainsFunc(roles, func(role *AclOwnRole) bool { return role.Group == group.String() }) {
 			self.refuse(i, "group", group.String(), AclPolicyRefusedRole, nil)
 			return nil
 		}
@@ -1178,6 +1204,7 @@ func (self *aclPolicyEditor) dropFromTests(i int, person AclSelector) error {
 	return nil
 }
 
+// Takes one line out of a test of the policy, and the test with its last one.
 func (self *aclPolicyEditor) applyCheck(i int, edit *AclPolicyEdit) error {
 	list, err := self.list("tests", false)
 	if err != nil {

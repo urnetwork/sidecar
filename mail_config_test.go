@@ -2094,8 +2094,9 @@ func TestMailConfigWhoMayEndTheNetworksAdminAddress(t *testing.T) {
 				fresh.sync(t)
 				return []*mailConfigTestDevice{running, fresh}
 			}
+			// one that starts now finds no file, whoever removed it, until something stands there again
 			for index, reader := range readers() {
-				if lookup := reader.resolve(t, address); lookup.Known == c.ends {
+				if lookup := reader.resolve(t, address); lookup.Known != (!c.ends && reader == running) {
 					t.Errorf("reader %d after the removal: %+v", index, lookup)
 				}
 			}
@@ -2137,6 +2138,7 @@ func TestMailConfigAnOwnerEndsNoOtherAddress(t *testing.T) {
 		address := c.localPart + "@" + zone.Domain()
 		path := testMailConfigAddressPath(t, address)
 		repo.commit(path, testMailConfigPhoneId, testMailConfigAddressBytes(t, c.kind, testMailConfigMailboxId, testMailConfigPhoneId))
+		owner.sync(t)
 		if err := owner.config.DeleteAddress(context.Background(), &MailDeleteAddressArgs{LocalPart: c.localPart}); !errors.Is(err, ErrMailConfigNotOwner) {
 			t.Errorf("%s: the removal: %v", address, err)
 		}
@@ -2159,11 +2161,12 @@ func TestMailConfigAnOwnerTakesAdminBackFromAStranger(t *testing.T) {
 		authority.roles([]Id{testMailConfigOtherId}, []Id{testMailConfigPhoneId})
 		path := testMailConfigAddressPath(t, address)
 		repo.commit(path, testMailConfigPhoneId, testMailConfigAddressBytes(t, protocol.MailAddressKind_MAIL_ADDRESS_ADMIN, testMailConfigMailboxId, testMailConfigPhoneId))
+		reader := newMailConfigTestDevice(t, repo, authority, testMailConfigDesktopId, nil)
+		reader.sync(t)
 		repo.commit(path, stranger, nil)
 		if isTaken {
 			repo.commit(path, stranger, testMailConfigAddressBytes(t, protocol.MailAddressKind_MAIL_ADDRESS_ADMIN, testMailConfigOtherBoxId, stranger))
 		}
-		reader := newMailConfigTestDevice(t, repo, authority, testMailConfigDesktopId, nil)
 		reader.sync(t)
 		if lookup := reader.resolve(t, address); !lookup.Known || lookup.MailboxRepoId != testMailConfigMailboxId {
 			t.Fatalf("taken %t, before the Owner: %+v", isTaken, lookup)
@@ -2185,6 +2188,65 @@ func TestMailConfigAnOwnerTakesAdminBackFromAStranger(t *testing.T) {
 		for index, device := range []*mailConfigTestDevice{reader, fresh, owner} {
 			if lookup := device.resolve(t, address); !lookup.Known || lookup.MailboxRepoId != testMailConfigOtherBoxId {
 				t.Errorf("taken %t, reader %d: %+v", isTaken, index, lookup)
+			}
+		}
+	}
+}
+
+// A file no reader honors at admin@'s path before any admin@ stood, bytes that are no record or one that names another
+// device as its maker, doesn't keep the name from an Owner either; an Admin clears it unless an Owner or Admin wrote it.
+func TestMailConfigAFileNobodyHonorsDoesntBlockAdmin(t *testing.T) {
+	const address = "admin@acme.root.example"
+	stranger := evsTestId("mailcfg a stranger's device")
+	for _, content := range [][]byte{
+		{0xff, 0xff, 0xff},
+		testMailConfigAddressBytes(t, protocol.MailAddressKind_MAIL_ADDRESS_ADMIN, testMailConfigMailboxId, testMailConfigPhoneId),
+	} {
+		for _, c := range []struct {
+			name    string
+			owners  []Id
+			admins  []Id
+			removes bool
+		}{
+			{name: "an Owner", owners: []Id{testMailConfigOtherId}, admins: []Id{stranger}, removes: true},
+			{name: "an Admin", admins: []Id{testMailConfigOtherId}, removes: true},
+			{name: "an Admin after an Admin", admins: []Id{testMailConfigOtherId, stranger}},
+			{name: "a Member"},
+		} {
+			repo, authority := newMailConfigTestWorld(t)
+			authority.roles(c.owners, c.admins)
+			path := testMailConfigAddressPath(t, address)
+			repo.commit(path, stranger, content)
+			running := newMailConfigTestDevice(t, repo, authority, testMailConfigDesktopId, nil)
+			running.sync(t)
+			if lookup := running.resolve(t, address); lookup.Known {
+				t.Fatalf("%s: a file no reader honors: %+v", c.name, lookup)
+			}
+			device := newMailConfigTestDevice(t, repo, authority, testMailConfigOtherId, nil)
+			ctx := context.Background()
+			err := device.config.DeleteAddress(ctx, &MailDeleteAddressArgs{LocalPart: "admin"})
+			if !c.removes {
+				if !errors.Is(err, ErrMailConfigAddressAbsent) || repo.versionCount(path) != 1 {
+					t.Errorf("%s: the removal: %v", c.name, err)
+				}
+				continue
+			}
+			if err != nil {
+				t.Errorf("%s: the removal: %v", c.name, err)
+				continue
+			}
+			if _, err := device.config.CreateAddress(ctx, &MailCreateAddressArgs{
+				LocalPart: "admin", Kind: protocol.MailAddressKind_MAIL_ADDRESS_ADMIN, MailboxRepoId: testMailConfigOtherBoxId,
+			}); err != nil {
+				t.Fatalf("%s: the address after it: %v", c.name, err)
+			}
+			running.sync(t)
+			fresh := newMailConfigTestDevice(t, repo, authority, testMailConfigPhoneId, nil)
+			fresh.sync(t)
+			for index, reader := range []*mailConfigTestDevice{running, fresh} {
+				if lookup := reader.resolve(t, address); !lookup.Known || lookup.MailboxRepoId != testMailConfigOtherBoxId {
+					t.Errorf("%s: reader %d: %+v", c.name, index, lookup)
+				}
 			}
 		}
 	}

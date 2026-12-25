@@ -369,6 +369,11 @@ func (self *appBuilder) compile(ctx context.Context, sourcePackage *sourcePackag
 		}
 		arguments = append(arguments, toolPath)
 	}
+	if sourcePackage.linksBridge {
+		toolPath := toolSourceFolder + bridgeImportPath + "/linked.go"
+		pathFiles[toolPath] = &ToolFile{Content: fmt.Appendf(nil, "package main\n\nimport _ %q\n", bridgeImportPath)}
+		arguments = append(arguments, toolPath)
+	}
 
 	call := &ToolCall{Arguments: arguments, PathFiles: pathFiles, OutputPaths: []string{toolCompiledPath}}
 	key := ""

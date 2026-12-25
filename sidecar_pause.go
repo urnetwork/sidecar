@@ -20,6 +20,8 @@ const (
 	SidecarWindowWake           = "wake"
 	SidecarWindowFill           = "fill"
 	SidecarWindowPicker         = "picker"
+	// for as long as a mail outside the network is being sent (MailClient.OutsideSending)
+	SidecarWindowSend = "send"
 )
 
 // The one-network app lifecycle methods in the control protocol.
@@ -70,6 +72,10 @@ var sidecarStorageForeground func(*Sidecar)
 // The storage component's hook at each foreground and background, which starts and pauses the held store's jobs;
 // installed only on a leg that can hold a store.
 var sidecarStorageAppOpen func(*Sidecar)
+
+// The models' hook at each report of an app role that runs only while its host lets it (infer_background.go); installed
+// only on a leg that calls models.
+var sidecarInferForeground func(sidecar *Sidecar, on bool)
 
 // A grant in the lifecycle. The private grace grant has an empty kind.
 type sidecarForegroundWindow struct {
@@ -127,6 +133,10 @@ func (self *Sidecar) foregroundOf() *sidecarForeground {
 
 // Reports the app's visibility. A return from a picker ends its grant and any remaining grace.
 func (self *Sidecar) SetForeground(on bool) {
+	if sidecarInferForeground != nil && self.foregroundOnly() {
+		// before a run that waits for the app goes on
+		sidecarInferForeground(self, on)
+	}
 	if foreground := self.foregroundOf(); foreground != nil {
 		foreground.setForeground(on)
 	}
@@ -166,7 +176,7 @@ func (self *Sidecar) ForegroundPaused() bool {
 // function releases just that grant and is safe to call again. Continuous hosts return nil for both.
 func (self *Sidecar) OpenForegroundWindow(kind string, budgetMillis int64) (<-chan struct{}, func(), error) {
 	switch kind {
-	case SidecarWindowBackgroundSync, SidecarWindowWake, SidecarWindowFill, SidecarWindowPicker:
+	case SidecarWindowBackgroundSync, SidecarWindowWake, SidecarWindowFill, SidecarWindowPicker, SidecarWindowSend:
 	default:
 		return nil, nil, ErrSidecarWindowKind
 	}

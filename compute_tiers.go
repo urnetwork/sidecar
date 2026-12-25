@@ -16,15 +16,19 @@ type ComputePlan struct {
 	// Team's alone: the seats its price covers, each further seat's month
 	// and year, and a TiB past its data's pool, which only a Team paid by
 	// the month can use. Zero is a number the server has none of.
-	IncludedSeats      int64  `json:"included_seats,omitempty"`
-	SeatMonthNanoUsd   int64  `json:"seat_month_nano_usd,omitempty"`
-	SeatYearNanoUsd    int64  `json:"seat_year_nano_usd,omitempty"`
-	TransferTibNanoUsd int64  `json:"transfer_tib_nano_usd,omitempty"`
-	Tier               string `json:"tier,omitempty"`
-	ComputeCredits     int64  `json:"compute_credits,omitempty"`
-	GrantNanoUsd       int64  `json:"grant_nano_usd,omitempty"`
-	AppStoreProductId  string `json:"app_store_product_id,omitempty"`
-	PlayProductId      string `json:"play_product_id,omitempty"`
+	IncludedSeats      int64 `json:"included_seats,omitempty"`
+	SeatMonthNanoUsd   int64 `json:"seat_month_nano_usd,omitempty"`
+	SeatYearNanoUsd    int64 `json:"seat_year_nano_usd,omitempty"`
+	TransferTibNanoUsd int64 `json:"transfer_tib_nano_usd,omitempty"`
+	// The bytes that lie on the service's servers without credit, a Team's for
+	// each paid seat, all seats together. Zero is none, or a number the server
+	// did not say. What lies on a person's own devices counts nothing.
+	StorageByteCount  int64  `json:"storage_byte_count,omitempty"`
+	Tier              string `json:"tier,omitempty"`
+	ComputeCredits    int64  `json:"compute_credits,omitempty"`
+	GrantNanoUsd      int64  `json:"grant_nano_usd,omitempty"`
+	AppStoreProductId string `json:"app_store_product_id,omitempty"`
+	PlayProductId     string `json:"play_product_id,omitempty"`
 }
 
 // Whether the plan costs nothing. A paid plan whose price is missing isn't free.
@@ -95,8 +99,10 @@ type ComputePlanRequest struct {
 type ComputeTiers struct {
 	// Only the paired control session supplies its resolved network to
 	// bind a later confirmation. The public price feed has no network.
-	NetworkId   *Id                   `json:"network_id,omitempty"`
-	SalesOpen   bool                  `json:"sales_open"`
+	NetworkId *Id  `json:"network_id,omitempty"`
+	SalesOpen bool `json:"sales_open"`
+	// Why no plan is sold to this network where others can buy one: ComputeRefusalOwnStorage. Empty for none.
+	NotForSale  string                `json:"not_for_sale,omitempty"`
 	Plans       []*ComputePlan        `json:"plans"`
 	PriceList   json.RawMessage       `json:"price_list"`
 	NetworkPlan string                `json:"network_plan"`

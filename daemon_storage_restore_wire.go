@@ -37,6 +37,7 @@ type DaemonStorageRestoreWordsParams struct {
 	Words    []byte `json:"words"`
 }
 
+// Marks params that carry a secret.
 func (self *DaemonStorageRestoreWordsParams) daemonSecret() {}
 
 // One device that an export knows.
@@ -122,6 +123,7 @@ func newDaemonStorageRestoreStatus(standing *StorageRestoreAloneStanding) *Daemo
 	return status
 }
 
+// The wire form of an export that storage can be restored from, or nil.
 func newDaemonStorageRestoreExport(export *StorageRestoreAloneExport) *DaemonStorageRestoreExport {
 	if export == nil {
 		return nil
@@ -174,6 +176,7 @@ func (self *DaemonStorageRestoreReply) Err() error {
 	return storageRestoreAloneRefusedOf(self.Refusal.Code)
 }
 
+// The export as an app in the same process reads it, nil where none was checked.
 func (self *DaemonStorageRestoreExport) export() *StorageRestoreAloneExport {
 	if self == nil {
 		return nil

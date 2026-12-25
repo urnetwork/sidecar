@@ -757,7 +757,9 @@ type goAppTestDevice struct {
 	vault    *goAppTestRepo
 	local    SidecarStore
 	settings *GoAppSettings
-	close    func()
+	// the person at the passkey window of a browser, nil for an app
+	confirm func(saving *harnessSaving) error
+	close   func()
 }
 
 // The person's devices, their vault and one repo of theirs with a Go app's source in notes-api.
@@ -838,6 +840,16 @@ func (self *goAppTestWorld) addDeviceOn(name string, id Id, local SidecarStore, 
 				}
 			}
 			return false, nil
+		},
+		confirmSave: func(saving *harnessSaving) func(ctx context.Context) error {
+			// asked once, however often the write is tried
+			answer := sync.OnceValue(func() error {
+				if device.confirm == nil {
+					return nil
+				}
+				return device.confirm(saving)
+			})
+			return func(context.Context) error { return answer() }
 		},
 		revokeGrant: device.network.endGrant,
 		storageHere: func() bool { return false },

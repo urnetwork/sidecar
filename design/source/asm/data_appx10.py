@@ -318,6 +318,13 @@ ROUTES = _replace(ROUTES, '`POST /mail/enable`; `GET /mail/status`',
     ('`POST /mail/enable`; `GET /mail/status`', 'Client',
      "Turn on §12's mail records, the wildcard MX included, and the MTA-STS system publish, for which each receiver's "
      "`smtp/25/mx` listen grant stands in for `tls/` grants (§9.10); status", '§15.15'))
+ROUTES = _insert_after(ROUTES, '`POST /mail/enable`; `GET /mail/status`',
+    ('`POST /mail/enable-again`', "Network, Admin role, a person's own act",
+     "Take back an Owner's or Admin's turning mail off (owner decision 1257)", '§15.15'))
+ROUTES = _insert_after(ROUTES, '`POST /mail/enable`; `GET /mail/status`',
+    ('`POST /mail/disable`', "Network, Admin role, a person's own act",
+     "Turn mail off for the whole network; its addresses, stored mail and devices' published keys stay "
+     "(owner decision 1166)", '§15.15'))
 ROUTES = _replace(ROUTES, '`POST /dns/records`',
     ('`POST /dns/records`', "Service token (aud `dns`); §8.10's gate for §8 `admin` on `dns:<host>` (I-8)",
      "The same for sidecars and §16's tools; under a decision, a retry under its `Idempotency-Key: <effect_key>` gets "

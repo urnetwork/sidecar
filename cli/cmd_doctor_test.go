@@ -236,7 +236,7 @@ func TestDoctorIndependentChecks(t *testing.T) {
 		{name: "blocked", read: func(ctx context.Context) []urDoctorFinding { <-ctx.Done(); return nil }},
 		{name: "clock", read: doctor.clock},
 		{name: "identity", read: func(context.Context) []urDoctorFinding {
-			return urDoctorIdentity(&urStatusReply{CredentialStores: []string{"extension"}, Networks: []urNetworkStatus{{State: "locked", PolicyIgnored: []string{"later_line"}}, {Reason: "parent_lost", PolicyIgnored: []string{"later_line"}}}})
+			return urDoctorIdentity(&urStatusReply{CredentialStores: []string{"extension"}, CredentialStoreAdvice: []string{sidecar.SidecarHostCredentialStore{Kind: "extension"}.Advice()}, Networks: []urNetworkStatus{{State: "locked", PolicyIgnored: []string{"later_line"}}, {Reason: "parent_lost", PolicyIgnored: []string{"later_line"}}}})
 		}},
 		{name: "hosts", read: func(context.Context) []urDoctorFinding {
 			return urDoctorHostFailures(&urHostReport{Probes: []*urHostProbe{{Reached: true, Chain: urHostChainIntercepted}, {Failure: "timeout"}}})

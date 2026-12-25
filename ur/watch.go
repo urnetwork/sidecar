@@ -1,11 +1,14 @@
-// Following a folder of EVS (§58.5): what changed in it, whoever changed it, the person, an agent, a member or the same
-// Go app on another device.
+// Following a folder of EVS (§58.5.1, CO-199, CO-204): what changed in it, whoever changed it, the person, an agent, a
+// member, the same Go app on another device, or this one itself.
 //
 //	watcher, err := ur.Watch("notes/", ur.Since(last))
 //	if err != nil {
 //		log.Fatal(err)
 //	}
 //	for event := range watcher.Events {
+//		if event.Own {
+//			continue // written by this process
+//		}
 //		switch event.Op {
 //		case ur.Created, ur.Written:
 //			load(event.Path)
@@ -16,6 +19,10 @@
 //		}
 //	}
 //	log.Print(watcher.Err())
+//
+// A program hears its own writes too, marked Own, since one part of it may write what another part keeps. A handler that
+// writes to the folder it follows has to pass over those, as here, or it sets itself off for ever, each turn a signed
+// push. SkipOwn leaves them out altogether.
 //
 // Changes wait in the app, the newest for each path, until the program takes them. So one that is slow, or whose phone
 // slept, misses no file, and nothing piles up in it. A program may see a change again after a restart, and two running
@@ -48,11 +55,13 @@ type Event struct {
 	Op   Op
 	// where Since goes on after this event. It isn't the file's own version, which ReadFile gives
 	Version Version
+	// this process wrote it. Another copy of the same Go app isn't this process
+	Own bool
 }
 
 type watchOptions struct {
-	since Version
-	own   bool
+	since   Version
+	skipOwn bool
 }
 
 type WatchOption func(options *watchOptions)
@@ -62,9 +71,9 @@ func Since(version Version) WatchOption {
 	return func(options *watchOptions) { options.since = version }
 }
 
-// Tells also what this process writes itself. Without it a handler that writes doesn't set itself off.
-func Own(options *watchOptions) {
-	options.own = true
+// Leaves out what this process writes itself, for a program whose handler writes to the folder it follows.
+func SkipOwn(options *watchOptions) {
+	options.skipOwn = true
 }
 
 // A folder that is followed.
@@ -100,7 +109,7 @@ func (self *Folder) watch(ctx context.Context, prefix string, options []WatchOpt
 	for _, option := range options {
 		option(chosen)
 	}
-	request := &wire.WatchRequest{Repo: self.repo, Folder: self.path, Since: string(chosen.since), Own: chosen.own}
+	request := &wire.WatchRequest{Repo: self.repo, Folder: self.path, Since: string(chosen.since), SkipOwn: chosen.skipOwn}
 	call, err := openHost(ctx, wire.AreaEvs, openEvs, wire.CallWatch, self.path, request, nil)
 	if err != nil {
 		return nil, err
@@ -140,7 +149,7 @@ func (self *Watcher) follow(ctx context.Context) error {
 			return self.call.failed(err)
 		}
 		for _, event := range changed.Events {
-			told := &Event{Path: event.Path, Op: Op(event.Op), Version: Version(event.Version)}
+			told := &Event{Path: event.Path, Op: Op(event.Op), Version: Version(event.Version), Own: event.Own}
 			if self.prefix != "" && event.Path != "" {
 				told.Path = path.Join(self.prefix, event.Path)
 			}

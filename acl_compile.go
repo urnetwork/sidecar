@@ -220,6 +220,24 @@ func newAclCompileInput(head *ConfigHead, rows *ConfigCompileRows, observeTags f
 	return input, nil
 }
 
+// The first word of the head's policy that this release does not know, as an ErrAclPolicyUnknownWord: in its document, or
+// in a block it keeps alone. Nil for none, and for any other fault, which a compile answers.
+func aclHeadUnknownWord(head *ConfigHead) error {
+	for _, path := range []string{ConfigHeadPolicyPath, ConfigHeadComputePath, ConfigHeadTlsPath} {
+		source, err := head.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if source == nil {
+			continue
+		}
+		if _, err := ParseAclPolicy(source); errors.Is(err, ErrAclPolicyUnknownWord) {
+			return fmt.Errorf("%w: %s: %w", ErrAclCompile, path, err)
+		}
+	}
+	return nil
+}
+
 // The newest ConfigRecord time in a head's folds, 0 for a head with none: from what the head keeps of each fold.
 func aclHeadTimeMs(head *ConfigHead) int64 {
 	for i := len(head.folds) - 1; 0 <= i; i -= 1 {
@@ -439,6 +457,9 @@ type AclLocalPolicy struct {
 	// tls/ endpoint's route table and invite list, which TlsEndpointRules answers. It enters no row; the caller must not
 	// change it.
 	Tls *AclTlsBlock
+	// The document's roles block as compiled under the team_roles feature (acl_policy_roles.go), nil with none: what a
+	// device's address is drawn by. It enters no row; the caller must not change it.
+	Roles []AclLocalRole
 }
 
 // One rule's detail.
@@ -902,6 +923,10 @@ func (self *aclCompiler) compile() error {
 		(block != nil && block.Approvals != nil)
 	// DESIGN-COMPUTE §26.6's listeners block, under its feature, its subjects' atoms among the rows' atoms
 	if err := self.compileListenersBlock(); err != nil {
+		return err
+	}
+	// the network's own roles, under their feature
+	if err := self.compileRoles(); err != nil {
 		return err
 	}
 	// QD-1587's implicit tag owners, last, once every other atom is materialized (acl_compile_implicit_tags.go)

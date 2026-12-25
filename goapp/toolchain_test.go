@@ -189,6 +189,32 @@ func TestNativeAndWasmToolsBuildTheSameFile(t *testing.T) {
 	}
 }
 
+// The compiler inside a release's ur gives the same file as the apps' (WASM-3), through ur's own command and with no
+// daemon. GO_APPS_UR names a ur that make build built with this toolchain.
+func TestUrBuildsTheSameFile(t *testing.T) {
+	ur := os.Getenv("GO_APPS_UR")
+	if ur == "" {
+		t.Fatal("GO_APPS_UR names no ur: make go-apps-test does")
+	}
+	home := t.TempDir()
+	for _, name := range []string{"hello", "notes"} {
+		want, err := buildWith(t, newNodeToolRunner(t), os.DirFS(filepath.Join("testdata", name)), nil)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		outputPath := filepath.Join(t.TempDir(), name+".wasm")
+		command := exec.CommandContext(t.Context(), ur, "go", "build", filepath.Join("testdata", name), "--output="+outputPath, "--offline")
+		// the person's caches and state stay out of it
+		command.Env = append(os.Environ(), "HOME="+home, "XDG_CACHE_HOME="+home, "XDG_STATE_HOME="+home, "XDG_CONFIG_HOME="+home, "LOCALAPPDATA="+home, "UR_INSTANCE=go-apps-test")
+		if output, err := command.CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v\n%s", name, err, output)
+		}
+		if built, err := os.ReadFile(outputPath); err != nil || !bytes.Equal(built, want.File) {
+			t.Errorf("%s: %d bytes and %d of the wasm compiler's, %v", name, len(built), len(want.File), err)
+		}
+	}
+}
+
 func TestGoAppsRun(t *testing.T) {
 	result, err := buildWith(t, nativeRunner(t), os.DirFS("testdata/hello"), nil)
 	if err != nil {
@@ -255,7 +281,7 @@ written: 1 <nil>
 on an old version: true
 given up: true
 at once: 200 200 <nil>
-changed: notes/a.txt written 8
+changed: notes/a.txt written 8 true
 taken back: true
 published: https://notes.home.example members
 HTTP/1.1 200 OK
@@ -271,6 +297,29 @@ stopped: true
 	}
 	// what it never calls, mail, isn't in the file
 	if areas, err := AppAreas(result.File); err != nil || !slices.Equal(areas, []string{"ur.device", "ur.evs", "ur.tls"}) {
+		t.Errorf("areas %v, %v", areas, err)
+	}
+}
+
+// http.Get, net.Dial and the rest of Go's own network reach the outside through the app around the file, and need no word
+// of ur in the source (WASM-10; §58.5). testdata/dialing says which.
+func TestGoAppsDialWithGosOwnNetwork(t *testing.T) {
+	result, err := buildWith(t, nativeRunner(t), os.DirFS("testdata/dialing"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr, code := runFile(t, result.File, t.TempDir())
+	want := `200 asked for /hello at example.com <nil>
+200 its own /here <nil>
+192.0.2.7:80 true <nil>
+given up: true
+refused: dial tcp refused.example:80: ur device.dial refused.example:80: refused
+certificates: true
+`
+	if code != 0 || stdout != want || stderr != "" {
+		t.Errorf("it ended with %d\n%s%swant\n%s", code, stdout, stderr, want)
+	}
+	if areas, err := AppAreas(result.File); err != nil || !slices.Equal(areas, []string{"ur.device"}) {
 		t.Errorf("areas %v, %v", areas, err)
 	}
 }

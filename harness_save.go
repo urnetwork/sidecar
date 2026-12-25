@@ -22,7 +22,11 @@
 //	          identity, the config pin and the follower, before and after the signature and at each send
 //
 // An access rule that a person adds from Bridge is asked for in the same way (owner decision 1165; listeners_rule_plan.go),
-// though no agent follows it.
+// though no agent follows it. So are an address that a Go app may open and more money for its day (owner decision 1294;
+// go_apps_save.go), and each change of who may do what in a Team: a role, another admin's change, the rights of an own
+// role, turning own roles on, and the Team's deletion (owner decision 1316; identity_role_change.go, team_roles_on.go,
+// identity_team_deletion.go). The network's log asks a countersignature for most of those, but only of a device that has
+// a presence key, and a browser without one would sign with nobody asked.
 //
 // An app and ur ask for none here: their own confirmation stands before the save. They are asked once a host sets who
 // asks the person (SetHarnessSavePresence).
@@ -65,6 +69,18 @@ const (
 	HarnessSavePolicy HarnessSave = "policy"
 	// The rule that opens a blocked endpoint, added to the network's policy.
 	HarnessSaveAccessRule HarnessSave = "access_rule"
+	// Any other change of the network's policy: its rules, groups and own roles.
+	HarnessSaveAccessRules HarnessSave = "access_rules"
+	// A change of who may do what in the Team, by its exact statements.
+	HarnessSaveTeamChange HarnessSave = "team_change"
+	// The deletion of the whole Team (ConfirmTeamDeletion).
+	HarnessSaveTeamDelete HarnessSave = "team_delete"
+	// A Team's own roles, turned on for good.
+	HarnessSaveTeamRoles HarnessSave = "team_roles"
+	// An address that a Go app may open, for whom and for how long.
+	HarnessSaveGoAppPublish HarnessSave = "go_app_publish"
+	// More money that a Go app may spend in a day.
+	HarnessSaveGoAppBudget HarnessSave = "go_app_budget"
 
 	// The one approvals setting. A browser only turns it to ask, which takes no presence.
 	harnessSaveApprovals HarnessSave = "approvals"

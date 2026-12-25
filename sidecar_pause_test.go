@@ -149,6 +149,11 @@ func TestSidecarForegroundWindowsExpirePicker(t *testing.T) {
 	testSidecarForegroundWindowExpires(t, SidecarWindowPicker)
 }
 
+// A send ends at its grant's deadline.
+func TestSidecarForegroundWindowsExpireSend(t *testing.T) {
+	testSidecarForegroundWindowExpires(t, SidecarWindowSend)
+}
+
 // A cold background open runs only during the given OS grant.
 func testSidecarForegroundWindowExpires(t *testing.T, kind string) {
 	t.Helper()

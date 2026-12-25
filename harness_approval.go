@@ -252,6 +252,9 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 			return nil, fmt.Errorf("%w: approval %s waits for a person", ErrHarnessApprovalUnavailable, pending.ApprovalId)
 		}
 		approvalId := pending.ApprovalId
+		if action.earlier != nil && 0 < len(step.awayIds) {
+			self.openActs.show(approvalId, step.awayIds)
+		}
 		resumeWork = harnessObserveWorkWait(ctx, runId, agentId, "waiting for approval",
 			AgentWorkAttentionApproval, approvalId.String())
 		if !slices.Contains(announcedIds, approvalId) {

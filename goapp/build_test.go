@@ -21,6 +21,7 @@ func testToolchain(t *testing.T) *Toolchain {
 	importPathImports := map[string][]string{
 		"runtime": {"internal/abi"}, "internal/abi": nil, "fmt": {"os", "runtime"}, "os": {"runtime"}, "embed": {"runtime"},
 		"net/http": {"fmt", "vendor/golang.org/x/net/http/httpguts"}, "vendor/golang.org/x/net/http/httpguts": {"runtime"}, "bridge.example/ur": {"fmt"},
+		"net": {"runtime"}, "net/smtp": {"net"}, bridgeImportPath: {"net", "fmt"},
 	}
 	manifest := &ToolchainManifest{
 		FormatVersion: 1, GoVersion: "go1.27.5", Id: "test",
@@ -176,6 +177,43 @@ func TestBuildTakesTheToolchainsOwnPackageFirst(t *testing.T) {
 	}
 	if got := string(runner.calls[1].PathFiles["importcfg"].Content); !strings.Contains(got, "packagefile bridge.example/ur=lib/bridge.example/ur.a\n") || len(result.ChangedFiles) != 0 {
 		t.Errorf("the link's importcfg\n%s", got)
+	}
+}
+
+// A program that has net in it, by whichever package, links the bridge that net dials by, and no other program does.
+func TestBuildLinksTheBridgeWhereNetIs(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		files     map[string]string
+		isLinked  bool
+		mainFiles []string
+	}{
+		{"no net", map[string]string{"main.go": "package main\n\nimport \"fmt\"\n\nfunc main() { fmt.Println() }\n"}, false, []string{"src/app/main.go"}},
+		{"net below another package", map[string]string{
+			"main.go": "package main\n\nimport \"app/post\"\n\nfunc main() { post.Send() }\n", "post/post.go": "package post\n\nimport _ \"net/smtp\"\n\nfunc Send() {}\n",
+		}, true, []string{"src/app/main.go", "src/" + bridgeImportPath + "/linked.go"}},
+		{"net and the bridge itself", map[string]string{
+			"main.go": "package main\n\nimport (\n\t_ \"net\"\n\t_ \"" + bridgeImportPath + "\"\n)\n\nfunc main() {}\n",
+		}, true, []string{"src/app/main.go", "src/" + bridgeImportPath + "/linked.go"}},
+	} {
+		runner := &testRunner{}
+		if _, err := Build(t.Context(), &BuildArgs{Toolchain: testToolchain(t), Runner: runner, Source: sourceOf(c.files)}); err != nil {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		main, link := runner.calls[len(runner.calls)-2], runner.calls[len(runner.calls)-1]
+		line := "packagefile " + bridgeImportPath + "=lib/" + bridgeImportPath + ".a\n"
+		for _, call := range []*ToolCall{main, link} {
+			if count := strings.Count(string(call.PathFiles["importcfg"].Content), line); c.isLinked && count != 1 || !c.isLinked && count != 0 {
+				t.Errorf("%s: the bridge is %d times in the importcfg of %s", c.name, count, call.Arguments[0])
+			}
+		}
+		if got := main.Arguments[len(main.Arguments)-len(c.mainFiles):]; !slices.Equal(got, c.mainFiles) {
+			t.Errorf("%s: main's files are %v", c.name, main.Arguments)
+		}
+		if linked := main.PathFiles["src/"+bridgeImportPath+"/linked.go"]; c.isLinked && string(linked.Content) != "package main\n\nimport _ \""+bridgeImportPath+"\"\n" {
+			t.Errorf("%s: the added file is %q", c.name, linked.Content)
+		}
 	}
 }
 

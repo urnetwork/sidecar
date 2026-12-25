@@ -389,7 +389,7 @@ func (self *Daemon) useKeychains(hello *DaemonHello) {
 	ctx, cancel := context.WithTimeout(self.ctx, self.settings.Local.RequestTimeout)
 	defer cancel()
 	for _, sidecar := range self.runningSidecars() {
-		if !sidecar.touchOpen() && self.mayOpenKeychains(hello) {
+		if !sidecar.touchOpen() && self.mayOpenKeychains(withDaemonPeer(ctx, hello), hello) {
 			sidecar.Use(ctx)
 		}
 	}

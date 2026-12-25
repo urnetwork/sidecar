@@ -77,18 +77,36 @@ func runUrOpen(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	return editor.openCard(ctx, cli.getenv, card, sidecar.FileOpenArgs{Host: editor.host, Path: card.Path}, false)
 }
 
+// "Changed <when> by <who> on <device>", with what is known. Empty where nothing is.
+func urFileChanged(when string, by string, writer string, device string) string {
+	line := when
+	switch by {
+	case sidecar.FileChangedByYou:
+		line += " by you"
+	case sidecar.FileChangedByAgent, sidecar.FileChangedByPerson:
+		line += " by " + writer
+	}
+	if by != "" && device != "" {
+		line += " on " + device
+	}
+	if line = strings.TrimSpace(line); line == "" {
+		return ""
+	}
+	return "Changed " + line
+}
+
 // The console presents the card and waits for Enter. At the shell the
 // person's explicit selection is already the request to open it.
 func (self *urFileEditor) openCard(ctx context.Context, getenv func(string) string, card *sidecar.FileCard, selection sidecar.FileOpenArgs, confirm bool) error {
 	tty := self.tty
 	if confirm {
 		fmt.Fprintf(tty, "%s  %s  %d bytes\n", urSearchSafe(card.Name), urSearchSafe(card.Location), card.Size)
-		if card.ChangedSeconds != 0 || card.Writer != "" {
-			timestamp := ""
-			if card.ChangedSeconds != 0 {
-				timestamp = time.Unix(card.ChangedSeconds, 0).Local().Format(time.RFC3339)
-			}
-			fmt.Fprintf(tty, "%s  %s\n", urSearchSafe(card.Writer), timestamp)
+		timestamp := ""
+		if card.ChangedSeconds != 0 {
+			timestamp = time.Unix(card.ChangedSeconds, 0).Local().Format(time.RFC3339)
+		}
+		if line := urFileChanged(timestamp, card.ChangedBy, card.Writer, card.WriterDevice); line != "" {
+			fmt.Fprintln(tty, urSearchSafe(line))
 		}
 		for _, line := range strings.Split(card.Preview, "\n") {
 			fmt.Fprintln(tty, urSearchSafe(line))
@@ -422,7 +440,7 @@ func (self *urFileEditor) save(ctx context.Context, text, choice string) error {
 		}
 		return self.save(ctx, "", decision)
 	}
-	fmt.Fprintln(self.tty, "Changed while you edited", urSearchSafe(answer.Editor.Writer))
+	fmt.Fprintln(self.tty, urSearchSafe(urFileChanged("while you edited", answer.Editor.ChangedBy, answer.Editor.Writer, answer.Editor.WriterDevice)))
 	for _, row := range strings.Split(answer.Editor.Text, "\n") {
 		fmt.Fprintln(self.tty, urSearchSafe(row))
 	}

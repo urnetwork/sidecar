@@ -1,4 +1,4 @@
-// The checkout pages that ur compute opened (DESIGN-UI.md T63 to T65, decision 1184). ur ends as soon as a page is open,
+// The checkout pages and coin invoices that ur compute opened (DESIGN-UI.md T63 to T65, decision 1184). ur ends as soon as a page is open,
 // and the service hears of a payment some time later, so the next `ur compute buy` or `ur compute plan` can't tell by
 // itself whether the person has just paid. Each page is therefore kept, over restarts, until it is paid or takes no more
 // money:
@@ -6,6 +6,8 @@
 //	the same again   opens the page that is already open, and no second one
 //	another choice   reads first. A payment that is in is told, and nothing is bought. One that is not is named with its
 //	                 page, and the person says on the terminal to go on, since paying there still counts
+//
+// An invoice in a coin is such a page too: it has an address in place of a link, and takes money until it expires.
 //
 // A page is kept as its link and what it is for, in the person's own state directory. What can't be kept or read back is
 // said and stops no purchase.
@@ -33,8 +35,10 @@ type urComputePage struct {
 	// What it is for: a tier's word, or credits in dollars.
 	Tier    string    `json:"tier,omitempty"`
 	Credits int64     `json:"credits,omitempty"`
-	Url     string    `json:"url"`
+	Url     string    `json:"url,omitempty"`
 	Expires time.Time `json:"expires,omitzero"`
+	// For a payment in a coin, how to pay it, in place of the link.
+	Invoice *sidecar.ComputeInvoice `json:"invoice,omitempty"`
 	// The balance as it was before the page opened, which is where credits show.
 	BalanceNanoUsd int64      `json:"balance_nano_usd,omitempty"`
 	CreditExpires  *time.Time `json:"credit_expires,omitempty"`
@@ -44,14 +48,25 @@ func (self *urComputePage) name() string {
 	if tier, ok := sidecar.ParseComputeTier(self.Tier); ok {
 		return tier.Name()
 	}
+	if asset := self.asset(); asset != "" {
+		return fmt.Sprintf("%d compute credits in %s", self.Credits, asset)
+	}
 	return fmt.Sprintf("%d compute credits", self.Credits)
 }
 
-func (self *urComputePage) sells(args *sidecar.ComputeCheckoutArgs) bool {
-	if args.Tier != 0 {
-		return self.Tier == args.Tier.String()
+// The coin that it is paid in, "" for a card page.
+func (self *urComputePage) asset() string {
+	if self.Invoice == nil {
+		return ""
 	}
-	return self.Tier == "" && self.Credits == args.Credits
+	return self.Invoice.Asset
+}
+
+func (self *urComputePage) sells(sale *urComputeSale) bool {
+	if sale.args.Tier != 0 {
+		return self.Tier == sale.args.Tier.String()
+	}
+	return self.Tier == "" && self.Credits == sale.args.Credits && self.asset() == sale.asset
 }
 
 // Whether what it is for has come: the network has the tier, or its balance rose by the credits or got a later expiry.
@@ -72,6 +87,8 @@ type urComputeSale struct {
 	// nil until it is read
 	balance *sidecar.ComputeBalance
 	args    *sidecar.ComputeCheckoutArgs
+	// The coin that credits are paid in, "" for a card.
+	asset string
 }
 
 func urComputePagesPath(cli *urCli) (string, error) {
@@ -101,11 +118,12 @@ func readUrComputePages(cli *urCli) ([]*urComputePage, error) {
 	}
 	now := urComputeNow()
 	return slices.DeleteFunc(pages, func(page *urComputePage) bool {
-		return page == nil || page.Url == "" || !page.Expires.IsZero() && !now.Before(page.Expires)
+		return page == nil || page.Url == "" && page.Invoice == nil || !page.Expires.IsZero() && !now.Before(page.Expires)
 	}), nil
 }
 
-// Writes the pages whole, readable by their person alone: a link of a page lets anyone pay on it.
+// Writes the pages whole, readable by their person alone: a link of a page lets anyone pay on it, and an address tells
+// what its person pays.
 func writeUrComputePages(cli *urCli, pages []*urComputePage) error {
 	path, err := urComputePagesPath(cli)
 	if err != nil {
@@ -166,21 +184,29 @@ func (self *urComputeSale) mayOpen(ctx context.Context, cli *urCli) (bool, error
 	}
 	last := mine[len(mine)-1]
 	for _, page := range mine {
-		if page.sells(self.args) {
+		if page.sells(self) {
 			last = page
 		}
 	}
 	cli.printf("waiting    for the payment of %s\n", last.name())
-	if last.sells(self.args) {
+	if last.sells(self) {
 		showUrComputePage(cli, last)
 		return false, nil
 	}
-	cli.printf("checkout   %s\n", last.Url)
+	warning := "Close that page in your browser, because paying there still counts."
+	if last.Invoice != nil {
+		cli.printf("address    %s\n", last.Invoice.Address)
+		warning = "Send nothing more to that address, because paying there still counts."
+	} else {
+		cli.printf("checkout   %s\n", last.Url)
+	}
 	wanted := &urComputePage{Credits: self.args.Credits}
 	if self.args.Tier != 0 {
 		wanted.Tier = self.args.Tier.String()
+	} else if self.asset != "" {
+		wanted.Invoice = &sidecar.ComputeInvoice{Asset: self.asset}
 	}
-	goesOn, err := confirmOnTty(cli, fmt.Sprintf("Close that page in your browser, because paying there still counts. Buy %s instead?", wanted.name()))
+	goesOn, err := confirmOnTty(cli, fmt.Sprintf("%s Buy %s instead?", warning, wanted.name()))
 	if err != nil {
 		return false, err
 	}
@@ -190,12 +216,12 @@ func (self *urComputeSale) mayOpen(ctx context.Context, cli *urCli) (bool, error
 	return true, nil
 }
 
-// Keeps the page that was just opened for the sale.
-func (self *urComputeSale) opened(cli *urCli, checkout *sidecar.ComputeCheckout) error {
+// Keeps the page that was just opened for the sale, given its way to pay and its end.
+func (self *urComputeSale) opened(cli *urCli, page *urComputePage) error {
 	if self.plans.NetworkId == nil {
 		return errors.New("the network is not known")
 	}
-	page := &urComputePage{NetworkId: *self.plans.NetworkId, Credits: self.args.Credits, Url: checkout.Url, Expires: checkout.ExpireTime}
+	page.NetworkId, page.Credits = *self.plans.NetworkId, self.args.Credits
 	if self.args.Tier != 0 {
 		page.Tier = self.args.Tier.String()
 	}
@@ -211,6 +237,10 @@ func (self *urComputeSale) opened(cli *urCli, checkout *sidecar.ComputeCheckout)
 }
 
 func showUrComputePage(cli *urCli, page *urComputePage) {
+	if page.Invoice != nil {
+		showUrComputeInvoice(cli, page.Credits, page.Invoice)
+		return
+	}
 	cli.printf("checkout   %s\n", page.Url)
 	if !page.Expires.IsZero() {
 		cli.printf("until      %s; it is added once the payment is in\n", page.Expires.UTC().Format(time.RFC3339))
