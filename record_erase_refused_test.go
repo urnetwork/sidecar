@@ -182,11 +182,12 @@ func TestRecordEraseRefusedAtARestartLeavesTheEntryLive(t *testing.T) {
 }
 
 // Entries past their time of which one run is more than the index has room for: that run stays, the pass says so, and what
-// expired beside it goes at the same pass, for one entry of the run or for more.
+// expired beside it goes at the same pass, for one entry of the run or for more. An entry of the run whose erasure lists none
+// of those turns goes too: a note, and what another device wrote of the run in its own stream.
 func TestRecordRetentionExpiresBesideARunTheIndexHasNoRoomFor(t *testing.T) {
 	ctx := t.Context()
 	world, _, devices, _ := testShareIndexed(t)
-	laptop := devices[0]
+	laptop, desktop := devices[0], devices[1]
 	for _, class := range []sidecar.RecordClass{sidecar.RecordClassCoordination, sidecar.RecordKindTranscript.Class()} {
 		testRetentionSet(t, laptop.record, &sidecar.RecordRetentionSetArgs{LogId: world.vaultId, Class: class, KeepDays: 30, Confirmed: true})
 	}
@@ -194,6 +195,7 @@ func TestRecordRetentionExpiresBesideARunTheIndexHasNoRoomFor(t *testing.T) {
 	runId := sidecar.NewId()
 	world.runs.StartRun(runId)
 	long := laptop.write(testEraseTurnsDraft(&runId, 9), testRecordNote(&runId, "beside the turns"))
+	elsewhere := desktop.write(testEraseTurnsDraft(&runId, 1))[0]
 	late := laptop.write(testRecordNote(nil, "late"))[0]
 	laptop.record.SetEraserSettingsForTest(testEraseRoom(4))
 	world.clock.Advance(31 * testRetentionDay)
@@ -201,9 +203,9 @@ func TestRecordRetentionExpiresBesideARunTheIndexHasNoRoomFor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, note := range []*sidecar.RecordEntryRef{early, late} {
+	for _, note := range []*sidecar.RecordEntryRef{early, long[1], elsewhere, late} {
 		if !slices.Contains(pass.Expired, note.EntryId) {
-			t.Fatalf("a run with no room held up a note beside it: %+v", pass)
+			t.Fatalf("a run with no room held up an entry beside it: %+v", pass)
 		}
 	}
 	if !slices.Contains(pass.Refused, long[0].EntryId) || slices.Contains(pass.Expired, long[0].EntryId) {
@@ -308,5 +310,59 @@ func TestRecordExpiryStoppedBeforeItBeganGoesByThePolicyOfItsNextPass(t *testing
 			t.Fatalf("restarted %t: the next pass: %+v, %v", restarted, pass, err)
 		}
 		testEraseLive(t, world.record, world.vaultId, world.note.EntryId)
+	}
+}
+
+// The network went as an expiry was planned: its note read expired by then, and nothing of it was drawn. The process that
+// shows it so takes it to its end. A restart shows the note as before, so what that pass had begun ends with it, and a note
+// the person set to be kept for good meanwhile is kept.
+func TestRecordExpiryStoppedBeforeItDrewGoesByThePolicyAfterARestart(t *testing.T) {
+	for _, restarted := range []bool{false, true} {
+		world := newTestRecordWorld(t)
+		device, tap := world.eraserDevice()
+		record := device.open()
+		note := testRecordAppend(t, record, testRecordNote(nil, "a note"))
+		if err := record.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		set := func(keepDays uint32) {
+			testRetentionSet(t, record, &sidecar.RecordRetentionSetArgs{
+				LogId: world.vaultId, Class: sidecar.RecordClassCoordination, KeepDays: keepDays, Confirmed: true,
+			})
+		}
+		set(30)
+		world.clock.Advance(31 * testRetentionDay)
+		func() {
+			tap.stateLock.Lock()
+			defer tap.stateLock.Unlock()
+			tap.failDepositRefs = 1
+		}()
+		args := &sidecar.RecordRetentionExpireArgs{LogId: world.vaultId}
+		if _, err := record.Retention().Expire(t.Context(), args); !errors.Is(err, errTestEraseKilled) {
+			t.Fatalf("a pass whose network goes as it plans: %v", err)
+		}
+		if count := device.erasureCount(); count != 1 {
+			t.Fatalf("%d erasures wait after it", count)
+		}
+		set(0)
+		world.clock.Advance(sidecar.DefaultRecordEraserSettings().RetryInterval + time.Second)
+		if !restarted {
+			if err := record.Eraser().ResumeDueForTest(t.Context()); err != nil || device.erasureCount() != 0 {
+				t.Fatalf("at its next try: %v, %d erasures wait", err, device.erasureCount())
+			}
+			if stored := testEraseStored(world, device.sidecarId)[note.EntryId]; stored == nil || stored.body != nil {
+				t.Fatal("a note that reads expired still opens")
+			}
+			continue
+		}
+		record = device.open()
+		if err := record.Eraser().Resume(t.Context()); err != nil || device.erasureCount() != 0 {
+			t.Fatalf("the restart: %v, %d erasures wait", err, device.erasureCount())
+		}
+		pass, err := record.Retention().Expire(t.Context(), args)
+		if err != nil || len(pass.Expired) != 0 {
+			t.Fatalf("the next pass: %+v, %v", pass, err)
+		}
+		testEraseLive(t, record, world.vaultId, note.EntryId)
 	}
 }

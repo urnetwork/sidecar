@@ -65,6 +65,44 @@ func TestHarnessConfigSaysWhenTheDeviceAwaitsConsent(t *testing.T) {
 	}
 }
 
+// The same at the network's own log, by which a device that waits for consent is not approval-capable either: a change
+// there says what it waits for, not that the device may never make one, and one from an agent is refused as before.
+func TestHarnessConfigChangeSaysWhatAnAdminsAdmissionWaitsFor(t *testing.T) {
+	net := newTestConfigNet(t)
+	tagId := testConfigId("ci tag")
+	net.withTagOwner(tagId, net.ownerMemberId)
+	agent := net.device("tagged agent", Id{})
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(agent, []Id{tagId}, false, net.timeMs+24*60*60*1000, 0))
+	dana, phone := net.consentedMember("dana")
+	laptop := net.device("dana laptop", dana)
+	net.admitDevice(net.owner, laptop, 0)
+	change := func(device testConfigDevice) error {
+		t.Helper()
+		store, err := NewMemberHarnessConfig(&MemberHarnessConfigArgs{
+			Self:      func() (Id, error) { return device.sidecarId, nil },
+			Authority: func() (MemberHarnessConfigAuthority, error) { return NewMemberHarnessConfigAuthority(net.log.State()) },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = store.Update(t.Context(), testMemberConfigConfirmed, func(*MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
+			t.Error("a change was asked for with no vault to write")
+			return nil, nil
+		})
+		return err
+	}
+	if err := change(laptop); !errors.Is(err, ErrDeviceUnconsented) || !errors.Is(err, ErrHarnessConfigUnavailable) || errors.Is(err, ErrHarnessConfigRefused) {
+		t.Errorf("a change on a laptop the Admin alone admitted: %v", err)
+	}
+	if err := change(agent); !errors.Is(err, ErrHarnessConfigRefused) || errors.Is(err, ErrDeviceUnconsented) {
+		t.Errorf("a change on an agent: %v", err)
+	}
+	net.mustPost(phone, bridge.SignedType_SIGNED_OWNER_CONFIRM, &protocol.OwnerConfirm{Header: net.header(), SidecarId: laptop.sidecarId.Bytes()})
+	if err := change(laptop); err == nil || errors.Is(err, ErrDeviceUnconsented) || errors.Is(err, ErrHarnessConfigRefused) {
+		t.Errorf("a change once Dana confirmed the laptop, with no vault yet: %v", err)
+	}
+}
+
 // The store's judgment at a verified state: the laptop an Admin admitted waits for Dana, and her phone, the owner's own
 // device and an agent wait for nobody. Her vault shared with the laptop itself opens to it before she confirms it.
 func TestMemberHarnessConfigAuthorityNamesAnUnconsentedDevice(t *testing.T) {

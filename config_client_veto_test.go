@@ -39,6 +39,7 @@ type testConfigVetoWorld struct {
 	entries []*SidecarAuthorityEntry
 }
 
+// A network whose owner bound a recovery key, and a phone to veto from.
 func newTestConfigVetoWorld(t *testing.T) *testConfigVetoWorld {
 	world := &testConfigVetoWorld{testConfigClientWorld: newTestConfigClientWorld(t)}
 	net := world.net
@@ -682,6 +683,7 @@ type testConfigVetoRecord struct {
 	locked bool
 }
 
+// What was kept, or that the store is locked.
 func (self *testConfigVetoRecord) ReadOwnVetoes() ([]byte, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -691,6 +693,7 @@ func (self *testConfigVetoRecord) ReadOwnVetoes() ([]byte, error) {
 	return bytes.Clone(self.encoded), nil
 }
 
+// Keeps encoded in place of what was there.
 func (self *testConfigVetoRecord) WriteOwnVetoes(encoded []byte) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -983,6 +986,7 @@ type testConfigTurningProjection struct {
 	entries [][]byte
 }
 
+// Serves the turned log from the turn'th read on, its own before.
 func (self *testConfigTurningProjection) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
 	whole := self.testConfigProjection.entries
 	if self.turnAt != 0 && self.turnAt <= self.testConfigProjection.reads+1 {

@@ -139,10 +139,12 @@ type testPartedStreams struct {
 	asked  []uint64
 }
 
+// One stream, as long as the pushes.
 func (self *testPartedStreams) Streams(ctx context.Context, repoId Id) ([]*RecordStreamHead, error) {
 	return []*RecordStreamHead{{SidecarId: self.world.writerId, Version: uint64(len(self.pushes))}}, nil
 }
 
+// Visits the pushes past after one by one, ending with the fault before the second.
 func (self *testPartedStreams) readStreamParts(ctx context.Context, repoId Id, writerId Id, after uint64, visit func(versions []*RecordStreamVersion) (bool, error)) error {
 	self.asked = append(self.asked, after)
 	for n := after; n < uint64(len(self.pushes)); n += 1 {
@@ -156,6 +158,7 @@ func (self *testPartedStreams) readStreamParts(ctx context.Context, repoId Id, w
 	return nil
 }
 
+// The slot, or that it is not there.
 func (self *testPartedStreams) ReadSlot(ctx context.Context, repoId Id, slotId Id) (*RecordSlot, error) {
 	for _, slot := range self.slots {
 		if slot.SlotId == slotId {

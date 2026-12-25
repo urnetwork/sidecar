@@ -29,17 +29,21 @@ type testClientKeyPlatform struct {
 	reads   chan struct{}
 }
 
+// The public half of the key the client signs with.
 func (self *testClientKeyPlatform) PublicKey() ed25519.PublicKey {
 	return self.privateKey.Public().(ed25519.PublicKey)
 }
 
+// The seed of the key the client signs with.
 func (self *testClientKeyPlatform) Seed() []byte { return self.privateKey.Seed() }
 
+// Notes the seed that was published.
 func (self *testClientKeyPlatform) SetSeed(seed []byte) error {
 	self.published <- bytes.Clone(seed)
 	return nil
 }
 
+// Waits for the client to start, or for ctx.
 func (self *testClientKeyPlatform) WaitForPublication(ctx context.Context) error {
 	select {
 	case <-ctx.Done():
@@ -49,11 +53,13 @@ func (self *testClientKeyPlatform) WaitForPublication(ctx context.Context) error
 	}
 }
 
+// Tells of the read, and answers the platform's listing.
 func (self *testClientKeyPlatform) read() (*connect.GetClientKeyResult, error) {
 	self.reads <- struct{}{}
 	return self.listed, self.readErr
 }
 
+// A platform that lists nothing yet, its client's key made from a fixed seed so that each run publishes the same.
 func newTestClientKeyPlatform() *testClientKeyPlatform {
 	return &testClientKeyPlatform{
 		privateKey: ed25519.NewKeyFromSeed(bytes.Repeat([]byte{4}, ed25519.SeedSize)),

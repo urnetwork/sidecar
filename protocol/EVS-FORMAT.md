@@ -47,7 +47,7 @@ Each is an `evs.proto` enum, so the numbers live in one place. Fields the design
 |---|---|---|---|
 | 1 | SCOPE | 403 | 5c's scope |
 | 2 | TIME_STALE | 409 | 5b's time |
-| 3 | REPO_KEYING | 409 | 5c: `repo/` keying |
+| 3 | REPO_KEYING | 409 | 5c: `repo/` keying; and, final and never recorded, every route but the migration's of an arriving repo, with `arriving` where the move of its whole store brings it |
 | 4 | REPO_DELETED | 409 | 5c: `repo/` deleted |
 | 5 | QUOTA_PAYMENT | 402 | 11.13's storage limit, a purchase lifting it (§20.7) |
 | 6 | QUOTA_LIMIT | 403 | the storage limit otherwise; never 429, which refuses nothing |

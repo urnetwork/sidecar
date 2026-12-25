@@ -17,6 +17,7 @@ type testSessionCrossingRouter struct {
 	asked func(ctx context.Context)
 }
 
+// Tells asked of the call, then infers.
 func (self *testSessionCrossingRouter) Infer(ctx context.Context, request *sidecar.InferRequest) (<-chan *sidecar.InferEvent, error) {
 	self.asked(ctx)
 	return self.testSessionRouter.Infer(ctx, request)

@@ -317,23 +317,6 @@ func (self *CalendarTools) verifiedCalendarWriteAnswers(sidecar *Sidecar, env *C
 	return nil, Id{}, nil
 }
 
-// The rows the recorded outcome follows. Decisions and receipts written later belong to a different observation.
-func calendarLedgerBeforeOutcome(state *ApprovalLedgerState, recorded *ApprovalOutcome) *ApprovalLedgerState {
-	decisionCount, outcomeIndex := 0, 0
-	for i, row := range state.Rows {
-		switch row.Kind {
-		case ApprovalLedgerDecision:
-			decisionCount += 1
-		case ApprovalLedgerOutcome:
-			if state.Outcomes[outcomeIndex] == recorded {
-				return &ApprovalLedgerState{ApprovalId: state.ApprovalId, Rows: state.Rows[:i], Decisions: state.Decisions[:decisionCount], SetAside: state.SetAside}
-			}
-			outcomeIndex += 1
-		}
-	}
-	return nil
-}
-
 // Rebuilds what the reserved use came to from one ledger read, including which items its approving set left out.
 func (self *CalendarComponent) calendarAnswersFromLedger(stored *StoredCanonicalAction, request *StoredApprovalRequest,
 	state *ApprovalLedgerState, reserve *ApprovalReserve, recorded *ApprovalOutcome, attempt *calendarWriteAttempt) *CalendarWriteAnswers {

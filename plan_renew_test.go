@@ -535,6 +535,51 @@ func TestPlanCrashBeforeNoteRenewsThen(t *testing.T) {
 	}
 }
 
+// A device whose clock runs hours ahead stops with its attempt written. Another device's call waits for that attempt the
+// 30 s it waits for any, and not until its own clock has come that far, a call that never ended.
+func TestPlanAttemptDatedAheadIsGivenUpInTime(t *testing.T) {
+	fixture := newTestPlanFixture(t)
+	desktop, laptop := fixture.device(nil), fixture.device(nil)
+	entry := fixture.signIn(desktop, testPlanHostIdA)
+	laptop.Device.Sync(entry.RepoId)
+	desktop.Device.Sync(entry.RepoId)
+	fixture.world.Advance(6 * time.Hour)
+	desktop.Device.Notes.FailNoteWrites(1)
+	if result := testPlanToken(t.Context(), desktop); result.err == nil {
+		t.Fatal("the call went on with no note")
+	}
+	if _, err := desktop.Plans.Update(t.Context(), entry.RepoId, func(connection *sidecar.Connection) (*sidecar.Connection, error) {
+		connection.Refresh.AtMs += (6 * time.Hour).Milliseconds()
+		return connection, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	settings := sidecar.DefaultOauthSettings()
+	waits := fixture.world.WaitCount()
+	results := make(chan testPlanAccess, 1)
+	go func() { results <- testPlanToken(t.Context(), laptop) }()
+	for waited := time.Duration(0); ; {
+		due, set := fixture.world.WaitDue(waits, settings.StrictAttemptPollInterval)
+		if !due {
+			select {
+			case <-set:
+			case result := <-results:
+				if testPlanRefusalCode(result.err) != sidecar.PlanCodeSignInRequired {
+					t.Fatalf("the laptop after %v: %v", waited, result.err)
+				}
+				return
+			}
+			continue
+		}
+		if settings.StrictAttemptWait < waited {
+			t.Fatalf("the laptop still waits after %v", waited)
+		}
+		waits = fixture.world.WaitCount()
+		fixture.world.Advance(settings.StrictAttemptPollInterval)
+		waited += settings.StrictAttemptPollInterval
+	}
+}
+
 // Nothing renews a plan no call is using: a day passes with no call and the issuer sees nothing; the next call renews
 // once.
 func TestPlanIdleNotRenewed(t *testing.T) {
@@ -981,5 +1026,52 @@ func TestPlanRenewalNeverSentKeepsTheLogin(t *testing.T) {
 	desktop.Restart()
 	if result := testPlanToken(t.Context(), desktop); result.err != nil || !result.fresh || fixture.transport.Renewals() != 1 {
 		t.Fatalf("the call after the network came back: %v, %d renewals", result.err, fixture.transport.Renewals())
+	}
+}
+
+// A device that loses its network during a renewal loses the store with the company, so nobody hears that the renewal never
+// left, and another device gives the login up. Back on the network the device puts the login back at its next call, the
+// token presented once: nobody signs in again.
+func TestPlanRenewalThatNeverLeftIsPutBackOnceOnline(t *testing.T) {
+	fixture := newTestPlanFixture(t)
+	settings := sidecar.DefaultOauthSettings()
+	// the held request outlasts the test's moves of the clock
+	settings.TokenRequestTimeout = 2 * time.Hour
+	desktop := fixture.device(&sidecar.ConnectDeviceArgsForTest{Settings: settings})
+	laptop := fixture.device(nil)
+	entry := fixture.signIn(desktop, testPlanHostIdA)
+	laptop.Device.Sync(entry.RepoId)
+	desktop.Device.Sync(entry.RepoId)
+	fixture.world.Advance(6 * time.Hour)
+	ctx := t.Context()
+	held, release := fixture.transport.HoldNext()
+	results := make(chan testPlanAccess, 1)
+	go func() { results <- testPlanToken(ctx, desktop) }()
+	<-held
+	desktop.Device.FailWrites(errors.New("no network"))
+	fixture.transport.SetDown(true)
+	close(release)
+	if result := <-results; testPlanRefusalCode(result.err) != sidecar.PlanCodeUnreachable {
+		t.Fatalf("the renewal that never left: %v", result.err)
+	}
+	fixture.world.Advance(31 * time.Second)
+	if result := testPlanToken(ctx, laptop); testPlanRefusalCode(result.err) != sidecar.PlanCodeSignInRequired {
+		t.Fatalf("the laptop past 30 s: %v", result.err)
+	}
+	// still no store: not yet, and never that the person must sign in again
+	if result := testPlanToken(ctx, desktop); testPlanRefusalCode(result.err) != sidecar.PlanCodeUnreachable {
+		t.Errorf("the desktop with no store: %v", result.err)
+	}
+	desktop.Device.FailWrites(nil)
+	fixture.transport.SetDown(false)
+	if result := testPlanToken(ctx, desktop); result.err != nil || !result.fresh {
+		t.Fatalf("the desktop back on the network: %v", result.err)
+	}
+	connection := fixture.world.Connection(entry.RepoId)
+	if connection.State != sidecar.ConnectionStateActive || connection.Reason != "" || connection.Refresh != nil || connection.Tokens[0].Generation != 2 {
+		t.Errorf("the login: %s %s %+v generation %d", connection.State, connection.Reason, connection.Refresh, connection.Tokens[0].Generation)
+	}
+	if result := testPlanToken(ctx, laptop); result.err != nil {
+		t.Errorf("the laptop after it: %v", result.err)
 	}
 }

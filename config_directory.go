@@ -5,13 +5,14 @@
 //	create    after the config's first base, team-create's first Owner device files RepoCreate{repo_id, kind
 //	          directory}, becoming the repo's admin beside every config writer, then places it, forms its group and
 //	          activates it (EvsClient.CreateRepo); an admin device that finds a team network with none files it the
-//	          same way. Only a config writer files it; api and readers refuse a second in a network, deleted or not,
-//	          and api one outside the team tier, which readers cannot see, so of two filers exactly one directory
-//	          lands and the other finds it and files nothing
+//	          same way. Only a config writer files it; api and readers refuse a second live one in a network, and api
+//	          one outside the team tier, which readers cannot see, so of two filers exactly one directory lands and the
+//	          other finds it and files nothing. A row of one, deleted or not, ends this filing: only a person's own
+//	          command files the next once the Team's is deleted (ur admin directory new; team_repos.go)
 //	record    right after the directory's, the same device files RepoCreate{repo_id, kind team_record} the same way
 //	          (owner decision 303), and an admin device that finds a team whose access log holds none files it. A
 //	          RepoDelete of it stands: a row of one, deleted or not, ends the filing, so a Team that deleted it has
-//	          declined it. Readers refuse a second live one
+//	          declined it until a person files the next (ur admin record new). Readers refuse a second live one
 //	resume    a directory or team record this device filed whose placement, group or activation a kill cut short goes
 //	          on where it stopped: evs answers a retried create and activation as the first, and gkm resumes the
 //	          group's KF1
@@ -90,13 +91,14 @@ func configDirectorySettingsOf(directory *protocol.ServiceDirectorySettings) *Co
 	return honored
 }
 
-// The directory's row in the state, live, deleted or shredded, nil for none: any one blocks a second RepoCreate.
+// The directory's row in the state, the live one or else a deleted or shredded one, nil for none: any one keeps a device
+// from filing a directory unasked.
 func (self *ConfigState) teamDirectoryRepo() *protocol.AclRepo {
 	return self.teamRepo(protocol.RepoKind_REPO_KIND_DIRECTORY)
 }
 
 // The row of the directory or the team record in the state, nil for none: the live one, else one that is deleted or
-// shredded. A Team that deleted its team record and filed another holds both rows.
+// shredded. A Team that deleted one and filed another holds both rows.
 func (self *ConfigState) teamRepo(kind protocol.RepoKind) *protocol.AclRepo {
 	acl, err := self.Acl()
 	if err != nil {
@@ -167,8 +169,8 @@ type TeamDirectoryArgs struct {
 	// Goes on with a repo another device filed as well, where this device administers it: its caller found it unplaced
 	// or keying, its creator gone (team_repos.go).
 	FinishAnothers bool
-	// A person's own word for a new team record in place of the one the Team deleted, whose RepoDelete stands without it
-	// (owner decision 303).
+	// A person's own word for a new directory or team record in place of the one the Team deleted, whose RepoDelete stands
+	// without it (§8.8; owner decision 303).
 	InPlaceOfDeleted bool
 }
 
@@ -178,6 +180,9 @@ type TeamDirectoryResult struct {
 	RepoId Id
 	// This call filed its RepoCreate; false when the state already held one, this device's or another's.
 	Filed bool
+	// This call's CreateRepo placed and activated the repo, or found it active; false for one left as it stood, another
+	// device's or a deleted one.
+	Active bool
 }
 
 // Files the team network's directory from this device, or finds the one that stands (see the file header). A
@@ -261,7 +266,7 @@ func fileTeamRepo(ctx context.Context, args *TeamDirectoryArgs, kind protocol.Re
 	if _, err := args.CreateRepo(ctx, &EvsCreateRepoArgs{Kind: kind, ResumeRepoId: &repoId}); err != nil {
 		return &TeamDirectoryResult{RepoId: repoId, Filed: true}, fmt.Errorf("%s: the repo: %w", name, err)
 	}
-	return &TeamDirectoryResult{RepoId: repoId, Filed: true}, nil
+	return &TeamDirectoryResult{RepoId: repoId, Filed: true, Active: true}, nil
 }
 
 // The directory or team record that stands: resumed through CreateRepo where this device filed it, or finishes another's
@@ -280,6 +285,7 @@ func resumeTeamRepo(ctx context.Context, args *TeamDirectoryArgs, repo *protocol
 	if _, err := args.CreateRepo(ctx, &EvsCreateRepoArgs{Kind: repo.GetKind(), ResumeRepoId: &repoId}); err != nil {
 		return result, fmt.Errorf("%s: resuming the repo: %w", name, err)
 	}
+	result.Active = true
 	return result, nil
 }
 

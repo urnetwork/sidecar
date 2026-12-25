@@ -176,6 +176,7 @@ type testInferTeeRefusedDialer struct {
 	err error
 }
 
+// The broker's refusal.
 func (self *testInferTeeRefusedDialer) DialTls(ctx context.Context, address string) (*tls.Conn, error) {
 	return nil, self.err
 }

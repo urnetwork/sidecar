@@ -403,6 +403,7 @@ type testHumanBashEndHost struct {
 	input *HumanInput
 }
 
+// The one broker of the host's runs.
 func (self *testHumanBashEndHost) HumanInputFor(*Sidecar) *HumanInput { return self.input }
 
 // The daemon says whose command it runs. One of an attached harness's run is recorded and counted there; one the person

@@ -158,7 +158,11 @@ func (self *configStateHistory) push(state *ConfigState, kept *configKeptEntry) 
 
 // S(k) from the window, false when k is outside it or a rebuild cannot reach it.
 func (self *configStateHistory) stateAt(k uint64) (*ConfigState, bool) {
-	view := self.view.Load()
+	return self.stateIn(self.view.Load(), k)
+}
+
+// S(k) from view, the window as it was published once: what a reader of several states holds on to while the log goes on.
+func (self *configStateHistory) stateIn(view *configHistoryView, k uint64) (*ConfigState, bool) {
 	if view == nil || k < view.from || view.tip.n < k {
 		return nil, false
 	}
@@ -332,6 +336,11 @@ func (self *ConfigState) OldestRetained() *ConfigState {
 		}
 	}
 	return self
+}
+
+// OldestRetained as gkm judges by it (gkm_moved_vouch.go).
+func (self *ConfigState) OldestRetainedView() GkmAuthView {
+	return self.OldestRetained()
 }
 
 // The identity key that checks what sidecarId signed at pin, a pin StateAt answers ErrConfigPinNotRetained, which is

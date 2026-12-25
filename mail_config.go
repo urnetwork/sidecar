@@ -28,7 +28,8 @@
 // The table is this device's working copy of a repo it mirrors in full (§18.4), a few hundred bytes a record. Sync
 // reads each record's head and replays only the paths whose version moved; a Resolve that misses asks for one more
 // Sync, at most once each MissRefreshInterval, so a sender guessing addresses costs one read of the repo an
-// interval. Before the first Sync nothing is known or unknown: Resolve answers ErrMailConfigNotSynced, which a
+// interval. A path whose bytes do not open keeps what the table held of it and stops no other's: with nothing held, it
+// alone answers ErrMailConfigUnopened, a temporary failure too, since what it says is unknown. Before the first Sync nothing is known or unknown: Resolve answers ErrMailConfigNotSynced, which a
 // receiver answers as a temporary failure rather than 550. A receiver's 550 lasts, so it asks resolveSince, whose
 // miss rests on a Sync begun after the letter and waits for the interval's next one instead of the table as it was.
 //
@@ -77,6 +78,8 @@ var (
 	// A path with more versions than a reader replays, or one whose versions below a creation or a removal evs could
 	// not read (History's BelowUnknown; QD-1006): its record is unknown.
 	ErrMailConfigReplayBound = errors.New("mail config: a record past the replay bound")
+	// A version evs serves whose bytes do not open here. Its path alone answers so, where the table held nothing of it.
+	ErrMailConfigUnopened = errors.New("mail config: a record that does not open")
 )
 
 // What MailConfig is tuned by (MAIL-M7-04).
@@ -334,6 +337,9 @@ type mailConfigEntry struct {
 	// A replay that failed for good, such as one past ReplayVersionMaxCount: the record is unknown until the path
 	// moves.
 	unreadable bool
+	// The last Sync met a version of the path that does not open: record is what the table held before, nil for
+	// nothing, and each Sync reads the path again.
+	unopened bool
 }
 
 // A record a reader honors.
@@ -588,7 +594,7 @@ func (self *MailConfig) run(ctx context.Context) {
 		}
 		var resync <-chan time.Time
 		switch {
-		case syncErr != nil || followErr != nil:
+		case syncErr != nil || followErr != nil || self.holdsUnopened():
 			resync = self.clock.After(retryInterval)
 		case 0 < self.settings.ResyncInterval:
 			resync = self.clock.After(self.settings.ResyncInterval)
@@ -600,6 +606,20 @@ func (self *MailConfig) run(ctx context.Context) {
 		case <-resync:
 		}
 	}
+}
+
+// Whether the last Sync met a version that does not open, which the next may read.
+func (self *MailConfig) holdsUnopened() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, entries := range []map[string]*mailConfigEntry{self.addressEntries, self.burnerEntries} {
+		for _, entry := range entries {
+			if entry.unopened {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Wakes the follower for one more Sync; never blocks.

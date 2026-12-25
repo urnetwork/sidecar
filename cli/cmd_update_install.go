@@ -3,7 +3,8 @@
 //	a source build      no release version in its build: "A development build doesn't update itself."
 //	macOS, Windows      checked and named: install.sh again or the next .pkg; the next zip, winget once it ships
 //	a snap              $SNAP set, or the executable under /snap: snapd's
-//	a cloud image       /etc/ur/image, which build's image pipelines write: the apps' cloud wizard's planned move
+//	a cloud image       /etc/ur/image, which build's image pipelines write, its first word the image's kind: an enclave's
+//	                    planned move by the apps' cloud wizard, and an indexer made anew by it, which no move takes yet
 //	Homebrew            the executable under Homebrew's prefix: brew's
 //	install.sh, Linux   /usr/local/bin/ur a link into /usr/local/lib/ur/<version>/ that resolves to this executable,
 //	                    and no package owns it: ur update moves the link (cmd_update_switch.go)
@@ -19,6 +20,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -64,6 +66,25 @@ func (self *urUpdater) stillInstalled(install *urUpdateInstall) error {
 	return nil
 }
 
+// The first word of a cloud indexer image's marker.
+const urUpdateImageIndexer = "indexer"
+
+// The kind the image's marker names, "" for one that does not read. It is read as far as the administrator's file beside
+// it (SystemConfigByteCount).
+func (self *urUpdater) imageKind() string {
+	marker, err := os.Open(self.settings.ImageMarkerPath)
+	if err != nil {
+		return ""
+	}
+	defer marker.Close()
+	line, err := io.ReadAll(io.LimitReader(marker, self.settings.SystemConfigByteCount))
+	if err != nil {
+		return ""
+	}
+	kind, _, _ := strings.Cut(strings.TrimSpace(string(line)), " ")
+	return kind
+}
+
 // The install the running ur came by, in the order of the file's table.
 func (self *urUpdater) findInstall(ctx context.Context) (*urUpdateInstall, error) {
 	if self.host.version == "" {
@@ -105,7 +126,11 @@ func (self *urUpdater) findInstall(ctx context.Context) (*urUpdateInstall, error
 		return &urUpdateInstall{kind: urUpdateInstallSnap, who: "This ur came as a snap. snapd updates it: snap refresh"}, nil
 	}
 	if _, err := os.Lstat(self.settings.ImageMarkerPath); err == nil {
-		return &urUpdateInstall{kind: urUpdateInstallImage, who: fmt.Sprintf("This ur came with a cloud image (%s). The apps' cloud wizard updates it, by a planned move to the newest release's image.", self.settings.ImageMarkerPath)}, nil
+		how := "The apps' cloud wizard updates it, by a planned move to the newest release's image."
+		if self.imageKind() == urUpdateImageIndexer {
+			how = "The apps' cloud wizard updates it by making a new one: make an indexer there, which gets the newest release's image, and delete this one once the new one serves the network."
+		}
+		return &urUpdateInstall{kind: urUpdateInstallImage, who: fmt.Sprintf("This ur came with a cloud image (%s). %s", self.settings.ImageMarkerPath, how)}, nil
 	}
 	for _, prefix := range self.settings.HomebrewPrefixes {
 		if under(prefix) {

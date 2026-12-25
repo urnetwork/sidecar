@@ -651,6 +651,12 @@ func TestEnclaveLaunchSavedPolicy(t *testing.T) {
 	for policy, allowed := range map[string]bool{
 		`{"grants": [{"src": ["autogroup:member"], "dst": ["mail:*"], "allow": ["listen"]}]}`:          false,
 		`{"grants": [{"src": ["autogroup:member"], "dst": ["compute:enclave"], "allow": ["create"]}]}`: true,
+		// a rule that names shapes creates those alone, and hides no other rule that names this one
+		`{"grants": [{"src": ["autogroup:member"], "dst": ["compute:enclave"], "allow": ["create"], "shapes": ["cpu-2"]}]}`: false,
+		`{"grants": [
+			{"src": ["autogroup:member"], "dst": ["compute:enclave"], "allow": ["create"], "shapes": ["cpu-2"]},
+			{"src": ["autogroup:member"], "dst": ["compute:enclave"], "allow": ["create"], "shapes": ["cpu-1"]}
+		]}`: true,
 	} {
 		net := newTestEnclaveLaunch(t, true).net
 		head, err := testConfigHead(t, net.testConfigNet).WithFile(ConfigHeadPolicyPath, []byte(policy))
@@ -665,7 +671,13 @@ func TestEnclaveLaunchSavedPolicy(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		rules := &protocol.ConfigRuleTable{Rules: []*protocol.ConfigRuleId{{CanonicalSha256: keys[0].CanonicalSha256[:], RuleId: NewId().Bytes()}}}
+		rules := &protocol.ConfigRuleTable{}
+		// the last rule has the last id, so the evaluation meets the ones before it first
+		for i, key := range keys {
+			ruleId := NewId()
+			ruleId[0] = byte(i)
+			rules.Rules = append(rules.Rules, &protocol.ConfigRuleId{CanonicalSha256: key.CanonicalSha256[:], RuleId: ruleId.Bytes()})
+		}
 		if head, err = head.WithFile(ConfigHeadRulesPath, testConfigMarshal(t, rules)); err != nil {
 			t.Fatal(err)
 		}

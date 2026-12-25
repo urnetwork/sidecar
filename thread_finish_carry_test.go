@@ -26,6 +26,7 @@ type threadCarryApprovals struct {
 	run       func(context.Context, *SidecarAction) error
 }
 
+// Runs the action once the person approved, and waits or refuses before.
 func (self *threadCarryApprovals) approve(ctx context.Context, action *SidecarAction) error {
 	self.stateLock.Lock()
 	self.asked++
@@ -43,6 +44,7 @@ func (self *threadCarryApprovals) approve(ctx context.Context, action *SidecarAc
 	return &ApprovalPendingError{ApprovalId: self.id}
 }
 
+// Keeps callback for the test to call.
 func (self *threadCarryApprovals) AddUpdateCallback(callback ApprovalUpdateFunction) func() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -50,6 +52,7 @@ func (self *threadCarryApprovals) AddUpdateCallback(callback ApprovalUpdateFunct
 	return func() {}
 }
 
+// The one approval's state.
 func (self *threadCarryApprovals) Status(approvalId Id) (*ApprovalStatus, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -59,6 +62,7 @@ func (self *threadCarryApprovals) Status(approvalId Id) (*ApprovalStatus, error)
 	return &ApprovalStatus{ApprovalId: self.id, State: self.state, NotAfter: self.notAfter}, nil
 }
 
+// Refused: nothing is shown here.
 func (self *threadCarryApprovals) Render(Id) (*ApprovalRender, error) {
 	return nil, ErrApprovalUnknown
 }

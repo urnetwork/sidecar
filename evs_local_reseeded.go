@@ -10,14 +10,17 @@
 //	restart  the ref's record goes back to version 0 with no applied tip, its tips log, tip index, held paths and born
 //	         journal emptied, and the replay that found it goes on from there
 //	settle   not before that replay reaches the head it was started for (EvsGitRef.SettleFrom), or the lower one a later
-//	         loss left, since the tips on the way there say nothing of the local ref: at the head it follows a local ref that is an ancestor of the tip,
-//	         as where another device pushed the lost commits again, and keeps any other on a conflict branch, which is
-//	         published, so what the incident took and this device still holds is not lost
+//	         loss left, since the tips on the way there say nothing of the local ref: at the head it follows a local ref
+//	         that is an ancestor of the tip, as where another device pushed the lost commits again, and keeps any other
+//	         on a conflict branch, which is published, so what the incident took and this device still holds is not lost
 //	once     the record names the loss it goes on past, so a later replay goes on from what this one applied. Any other
 //	         loss is a new one, whatever its time says: the device's clock may have been set back since
 //	hidden   the pin keeps its newest loss alone, which may leave standing a version number whose first push an earlier
 //	         loss took while this mount did not run. So at a loss, a record at or below what it left is held to evs's
 //	         chain there, and starts again where that is another
+//
+// A mount may have applied more of the ref than the pin says, as where its replay stopped part way. A loss between the two
+// lowers no pin, so the mount asks for the ref's EvsReseed at the version it applied (lossPastPin).
 //
 // A push this device had sent on a lost version is dead (evs_local_journal.go's resolve): evs takes no statement whose
 // base its history does not hold.
@@ -28,6 +31,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"strconv"
 
@@ -83,12 +87,44 @@ func evsOtherGitBase(read *protocol.EvsReadStatement, chain [sha256.Size]byte) (
 	return statement.Push.GetBaseVersion()+1 == read.GetVersion() && !bytes.Equal(statement.Push.GetBaseChain(), chain[:]), nil
 }
 
+// The loss of what the mount applied past the device's pin of the ref, nil where evs serves no EvsReseed for it that
+// verifies.
+func (self *EvsGitSyncEngine) lossPastPin(ctx context.Context, ref *EvsGitRef) (*EvsPinLoss, error) {
+	repoId := self.mount.RepoId
+	reply, objects, err := self.client.postRead(ctx, repoId, &protocol.EvsReadRequest{RefId: ref.RefId.Bytes(), PinVersion: ref.Version, Fresh: true})
+	if err != nil {
+		return nil, err
+	}
+	objects.close()
+	stands := reply.head.GetVersion()
+	if reply.reseed == nil || ref.Version <= stands {
+		return nil, nil
+	}
+	incidentId, _, err := self.client.verifier.checkReseed(reply.reseed, repoId, ref.RefId, reply.head)
+	if errors.Is(err, ErrEvsStatementRefused) {
+		self.client.log.Warningf("[evs]the reseed served for repo %s ref %s is refused: %v", repoId, ref.RefId, err)
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &EvsPinLoss{IncidentId: incidentId, FromVersion: ref.Version, ToVersion: stands, At: self.client.clock.Now()}, nil
+}
+
 // The ref's record, started again where a site loss took versions it stands on: see the file header. head is evs's head
 // of the ref, which the replay goes on to.
 func (self *EvsGitSyncEngine) restartPastReseed(ctx context.Context, ref *EvsGitRef, head *EvsVerifiedHead) (*EvsGitRef, error) {
 	loss, err := self.lossOf(ref)
 	if err != nil {
 		return nil, err
+	}
+	pastPin := false
+	if loss == nil && head.Version < ref.Version {
+		loss, err = self.lossPastPin(ctx, ref)
+		if err != nil {
+			return nil, err
+		}
+		pastPin = loss != nil
 	}
 	if loss == nil {
 		return self.settleBySurvivingHead(ctx, ref, head)
@@ -149,6 +185,10 @@ func (self *EvsGitSyncEngine) restartPastReseed(ctx context.Context, ref *EvsGit
 	restarted := newEvsGitRef(self.mount.RepoId, ref.RefId)
 	restarted.AppliedOrder, restarted.ImportId = stored.AppliedOrder, stored.ImportId
 	restarted.PastLossMs, restarted.SettleFrom = atMs, head.Version
+	if pastPin && stored.PastLossMs != 0 {
+		// the pin names no such loss, and the one it may name is gone on past already
+		restarted.PastLossMs = stored.PastLossMs
+	}
 	if err := self.state.writeGitRef(restarted); err != nil {
 		return nil, err
 	}

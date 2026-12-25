@@ -1,4 +1,4 @@
-//go:build linux && !android && !sidecar_http && !ios_extension
+//go:build !android && !sidecar_http && !ios_extension
 
 // Test limits without opening a host cgroup or starting a process.
 package sidecar

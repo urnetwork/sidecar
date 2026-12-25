@@ -38,6 +38,7 @@ type testMailImapMovingStore struct {
 	bodyErrs map[string]error
 }
 
+// Counts the reads of an index list.
 func (self *testMailImapMovingStore) Read(ctx context.Context, path string, maxByteCount int) ([]byte, uint64, error) {
 	if strings.HasPrefix(path, mailIndexFamily+"/") {
 		self.stateLock.Lock()
@@ -47,6 +48,7 @@ func (self *testMailImapMovingStore) Read(ctx context.Context, path string, maxB
 	return self.mailTestStore.Read(ctx, path, maxByteCount)
 }
 
+// Holds a body's read at the gate, counts how many run together, and fails those the test names.
 func (self *testMailImapMovingStore) ReadBlob(ctx context.Context, path string, maxByteCount int64) (*Blob, uint64, error) {
 	gate, bodyErr := func() (chan struct{}, error) {
 		self.stateLock.Lock()
@@ -73,6 +75,7 @@ func (self *testMailImapMovingStore) ReadBlob(ctx context.Context, path string, 
 	return mailTestReadBlob(ctx, self.mailTestStore, path, maxByteCount)
 }
 
+// The directory's list, with the spots the test moved since the mark.
 func (self *testMailImapMovingStore) listMoves(ctx context.Context, directory string, since *evsHeadMark, own func(version uint64) bool) ([]string, func(path string) bool, *evsHeadMark, error) {
 	names, err := self.List(ctx, directory)
 	self.stateLock.Lock()
@@ -85,18 +88,22 @@ func (self *testMailImapMovingStore) listMoves(ctx context.Context, directory st
 	}, &evsHeadMark{version: uint64(1 + self.moves + self.mailTestStore.writeCount)}, err
 }
 
+// The same store, which is its own holder.
 func (self *testMailImapMovingStore) readAtHolder(ctx context.Context, path string, maxByteCount int) ([]byte, uint64, error) {
 	return self.Read(ctx, path, maxByteCount)
 }
 
+// The same store, which is its own holder.
 func (self *testMailImapMovingStore) writeAtHolder(ctx context.Context, writes []*mailStoreWrite) ([]uint64, error) {
 	return self.Write(ctx, writes)
 }
 
+// The same store, which is its own holder.
 func (self *testMailImapMovingStore) listAtHolder(ctx context.Context, directory string) ([]string, error) {
 	return self.List(ctx, directory)
 }
 
+// One flag that waits, where the test queued it.
 func (self *testMailImapMovingStore) queuedPaths(ctx context.Context, directory string) ([]string, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -106,6 +113,7 @@ func (self *testMailImapMovingStore) queuedPaths(ctx context.Context, directory 
 	return nil, nil
 }
 
+// Makes change under the store's lock.
 func (self *testMailImapMovingStore) set(change func()) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -142,6 +150,7 @@ func newTestMailImapMovingWorld(t *testing.T, settings *MailImapServerSettings, 
 	return world, moving
 }
 
+// A client signed in with INBOX selected.
 func (self *testMailImapWorld) signedIn(handler *imapclient.UnilateralDataHandler) *imapclient.Client {
 	self.t.Helper()
 	client := self.client(handler)
@@ -348,14 +357,17 @@ type testMailImapTogetherStore struct {
 	alone map[string]bool
 }
 
+// The store itself, which reads together.
 func (self *testMailImapTogetherStore) together() mailTogether {
 	return self
 }
 
+// Counts the close.
 func (self *testMailImapTogetherStore) close() {
 	self.set(func() { self.closeCount += 1 })
 }
 
+// Records the paths, and reads them all but those the test leaves for a read alone.
 func (self *testMailImapTogetherStore) read(ctx context.Context, paths []string, maxByteCount int64) []*Blob {
 	self.set(func() { self.togethers = append(self.togethers, paths) })
 	blobs := make([]*Blob, len(paths))

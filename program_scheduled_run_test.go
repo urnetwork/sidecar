@@ -166,6 +166,7 @@ type testScheduleMovingClock struct {
 	move func()
 }
 
+// The test's move once, then the clock's time.
 func (self *testScheduleMovingClock) Now() time.Time {
 	if move := self.move; move != nil {
 		self.move = nil
@@ -238,6 +239,7 @@ type testScheduleListings struct {
 	within    bool
 }
 
+// Tells between of a listing that is not made within another's.
 func (self *testScheduleListings) Streams(ctx context.Context, logId sidecar.Id) ([]*sidecar.RecordStreamHead, error) {
 	listing := func() int {
 		self.stateLock.Lock()
@@ -298,6 +300,7 @@ type testScheduleCutOffs struct {
 	*testScheduleListings
 }
 
+// Lists a push that is not there yet to the read marked for it.
 func (self *testScheduleCutOffs) Streams(ctx context.Context, logId sidecar.Id) ([]*sidecar.RecordStreamHead, error) {
 	if ctx.Value(testScheduleCutOffKey{}) == nil {
 		return self.testScheduleListings.Streams(ctx, logId)
@@ -311,6 +314,7 @@ func (self *testScheduleCutOffs) Streams(ctx context.Context, logId sidecar.Id) 
 	return heads, err
 }
 
+// Ends the read marked for it.
 func (self *testScheduleCutOffs) ReadStream(ctx context.Context, logId, writerId sidecar.Id, after uint64) ([]*sidecar.RecordStreamVersion, error) {
 	if ctx.Value(testScheduleCutOffKey{}) != nil {
 		return nil, context.Canceled
@@ -426,6 +430,33 @@ func TestSchedulerPlanRefusalStopsWithoutRetry(t *testing.T) {
 	}
 	if again := r.at(time.Hour); again.Outcome != "" || r.calls.Load() != 1 {
 		t.Fatal(again)
+	}
+}
+
+// A run its plan stopped says so in the signed schedule, where the person reads it the next morning: the runner's notice
+// of it is long gone. The schedule goes on with the next occurrence.
+func TestSchedulerKeepsWhyThePlanStoppedARun(t *testing.T) {
+	for want, refusal := range map[string]error{
+		sidecar.ProgramScheduleStoppedPlanLimit: sidecar.ErrScheduledPlanLimit,
+		sidecar.ProgramScheduleStoppedPlanEnded: sidecar.ErrScheduledPlanEnded,
+	} {
+		r := newTestProgramRunner(t, 0)
+		run := r.scheduler.Run
+		r.scheduler.Run = func(ctx context.Context, start *sidecar.ProgramScheduledStart) error {
+			return errors.Join(run(ctx, start), refusal)
+		}
+		r.world.records.clock.AdvanceTo(r.activated.Add(time.Hour))
+		if result, err := r.scheduler.RunDue(t.Context(), r.schedule); !errors.Is(err, refusal) || result.Outcome != want {
+			t.Fatal(want, result, err)
+		}
+		rows, err := sidecar.NewProgramSchedules(r.world.standing, r.world.records.clock, nil, nil).List(t.Context())
+		if err != nil || len(rows) != 1 || rows[0].LastOutcome != want {
+			t.Fatalf("%s: the schedule reads %+v, %v", want, rows, err)
+		}
+		r.scheduler.Run = run
+		if next := r.at(2 * time.Hour); next.Outcome != sidecar.ProgramScheduleCompleted {
+			t.Fatalf("%s: the next occurrence came to %+v", want, next)
+		}
 	}
 }
 
