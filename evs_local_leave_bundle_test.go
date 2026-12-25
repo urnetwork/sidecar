@@ -165,6 +165,49 @@ func TestStorageLeftWritesOutAPushWhoseRefsAPowerFailureTookBack(t *testing.T) {
 	}
 }
 
+// Where a power failure took back a push's refs, a tag with words of its own comes out by its own object as a commit does,
+// and a commit whose history does not read is told as that, not as one the mount does not hold.
+func TestStorageLeftBundlesWhatAPowerFailureLeftNoRefOf(t *testing.T) {
+	own, _ := newEvsTestImporter(t)
+	left := newEvsTestLeftPush(t, map[string]string{"edit.txt": "tagged"}, own)
+	mount, dir := left.receiver.mount, left.receiver.clone()
+	evsTestGit(t, dir, "tag", "-a", "-m", "words", "v1", left.tip.String())
+	broken := left.receiver.commit(dir, map[string]string{"edit.txt": "its parent is gone"})
+	child := left.receiver.commit(dir, map[string]string{"edit.txt": "a later commit"})
+	evsTestGit(t, mount.BareDir, "fetch", "-q", "--no-tags", dir, "v1", "HEAD")
+	if err := os.Remove(filepath.Join(mount.BareDir, "objects", broken.String()[:2], broken.String()[2:])); err != nil {
+		t.Fatal(err)
+	}
+	tag := strings.TrimSpace(evsTestGit(t, dir, "rev-parse", "v1"))
+	records := []*evsQueueRecord{}
+	for name, pushed := range map[string]string{evsGitTagRefPrefix + "v1": tag, "topic": child.String()} {
+		records = append(records, &evsQueueRecord{QueueId: NewId(), Kind: EvsQueueKindGit, RepoId: mount.RepoId, RefName: []byte(name), Git: &evsQueueGit{New: pushed}})
+	}
+	path := filepath.Join(t.TempDir(), "kept.bundle")
+	bundle, err := left.receiver.mounts.bundleGit(t.Context(), path, records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, record := range records {
+		if string(record.RefName) == "topic" {
+			if err := bundle.Unread[i]; err == nil || !strings.Contains(err.Error(), "does not read whole") {
+				t.Errorf("a commit whose parent is gone: %v", err)
+			}
+			continue
+		}
+		if err := bundle.Unread[i]; err != nil {
+			t.Errorf("the tag: %v", err)
+			continue
+		}
+		if heads := evsTestGit(t, mount.BareDir, "bundle", "list-heads", path); !strings.Contains(heads, tag+" "+bundle.Refs[i]) {
+			t.Errorf("the bundle has %q, not the tag at %s", heads, bundle.Refs[i])
+		}
+	}
+	if refs, err := mount.Git(t.Context(), "for-each-ref", "--format=%(refname)", evsLocalDaemonRefPrefix+"/queue/"); err != nil || strings.Contains(string(refs), evsLocalBundledRefSuffix) {
+		t.Errorf("the bundle left %q in the mount, %v", refs, err)
+	}
+}
+
 // Of a branch with many pushes that broke at one of them, those before it come out and those from it on do not, and the
 // history is read for few of them, for each read takes as long as the repository is large.
 func TestStorageLeftJudgesFewOfABranchsPushes(t *testing.T) {
