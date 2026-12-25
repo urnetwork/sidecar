@@ -168,6 +168,11 @@ func (self *harnessAgent) startProgramWork(ctx context.Context, messages *[]*Har
 	if err != nil {
 		return false, err
 	}
+	if self.harness.settings.ProgramPlanByteCount < len(data) {
+		if data, err = json.Marshal(string(data)); err != nil {
+			return false, err
+		}
+	}
 	self.stateLock.Lock()
 	leaf := self.leafNodeId
 	self.stateLock.Unlock()
@@ -198,6 +203,11 @@ func (self *HarnessRun) replayProgramWork(ctx context.Context, entry *HarnessPiE
 	var data json.RawMessage
 	if !entry.object.decode("data", &data) {
 		return ErrHarnessWorkHistory
+	}
+	// a long plan, as its text
+	text := ""
+	if json.Unmarshal(data, &text) == nil {
+		data = json.RawMessage(text)
 	}
 	update, err := decodeAgentWorkUpdate(AgentToolWorkPlan, data, settings)
 	if err != nil {
