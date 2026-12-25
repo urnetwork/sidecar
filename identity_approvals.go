@@ -11,8 +11,9 @@
 //	admission_alarm   approve signs OwnerConfirm{sidecar_id}, after the safety number; revoke signs the device's
 //	                  compromise revocation from the alarm's entry through RevokeDevice
 //	                  (identity_revoke_device.go); deny dismisses it, and a parked device stays parked
-//	recovery_window   deny signs RecoveryVeto{proposal_id} on an AdminSet member's device; approve dismisses it, the
-//	                  window running its course
+//	recovery_window   deny signs RecoveryVeto{proposal_id} on an AdminSet member's device, and for an Owner's own
+//	                  recovery on an Owner's or that person's alone (config_recovery_owner.go); approve dismisses it,
+//	                  the window running its course
 //	recovery_rebind   revoke signs a compromise revocation of the rebind's signer through RevokeDevice; deny
 //	                  dismisses it
 //	recovery_unseen   revoke signs the recovered device's revocation through RevokeDevice; deny dismisses it
@@ -242,8 +243,8 @@ func sidecarAdmissionAlarmEligible(self *Sidecar, authority SidecarAuthority, it
 	return decisions
 }
 
-// A recovery window: an AdminSet member's approval-capable device vetoes, never the proposed device; anyone lets it
-// run.
+// A recovery window: an AdminSet member's approval-capable device vetoes, never the proposed device, and an Owner's own
+// recovery only an Owner's; anyone lets it run.
 func sidecarRecoveryWindowEligible(self *Sidecar, authority SidecarAuthority, item *sidecarApprovalRecord) []string {
 	own, ok := self.approvalCapableAdmission(authority)
 	identity := self.currentIdentity()
@@ -253,10 +254,20 @@ func sidecarRecoveryWindowEligible(self *Sidecar, authority SidecarAuthority, it
 	}
 	// never the proposed device itself
 	proposed := item.SidecarId != nil && identity != nil && *item.SidecarId == identity.SidecarId
-	if !ok || !adminSet || proposed {
+	if !ok || !adminSet || proposed || !self.mayVetoRecovery(item.ProposalId) {
 		return []string{SidecarDecisionApprove}
 	}
 	return []string{SidecarDecisionApprove, SidecarDecisionDeny}
+}
+
+// Whether an Owner's own recovery takes this device's veto; true for any other, and where no verified state is held.
+func (self *Sidecar) mayVetoRecovery(proposalIdHex string) bool {
+	proposalId, err := hex.DecodeString(proposalIdHex)
+	if err != nil {
+		return false
+	}
+	body, err := proto.Marshal(&protocol.RecoveryVeto{ProposalId: proposalId})
+	return err == nil && self.checkOwnerSign(bridge.SignedType_SIGNED_RECOVERY_VETO, body) == nil
 }
 
 // A rebind or an unseen recovery: an approval-capable device revokes; anyone may dismiss.
@@ -464,6 +475,9 @@ func (self *Sidecar) PendingApprovals() ([]*SidecarApprovalItem, error) {
 		}
 		if item.ProposalId != "" {
 			approvalItem.ProposalId, _ = hex.DecodeString(item.ProposalId)
+		}
+		if item.Kind == SidecarApprovalRecoveryWindow {
+			approvalItem.StopBy, approvalItem.Alone = sidecarAuthorityRecoveryRule(authority, approvalItem.ProposalId)
 		}
 		if item.Kind == SidecarApprovalAdmission {
 			approvalItem.SignatureCount = item.signatureCount

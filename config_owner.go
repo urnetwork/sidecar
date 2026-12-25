@@ -6,12 +6,14 @@
 //	billing   an AdminSet or MemberAdmit that gives or takes Billing admin, and a RoleRights under which anybody gains or
 //	          loses billing: no other built-in role that signs holds it
 //	store     an IndexerSet that names the device whose store the network uses (config_indexer.go)
+//	recovery  a SidecarRevoke or Suspend that would end an Owner's own recovery, and its RecoveryVeto
+//	          (config_recovery_owner.go)
 //
 // An Owner signs by a device they agreed to (§8.5's consented) or by their recovery key in effect. A device that admins
 // let in under an Owner's name is no Owner's here until one of the Owner's own confirms it: otherwise the admins could
 // make that signature themselves. Whom a statement is about never counts toward it, so an Owner leaves, or takes another
-// role, by another Owner's signature, and the last one stays. Taking an Owner's devices out, or suspending them, takes k
-// of n as ever: it makes nobody an Owner, and a stolen device has to go without waiting for its owner.
+// role, by another Owner's signature, and the last one stays. Taking an Owner's other devices out, or suspending them,
+// takes k of n as ever: it makes nobody an Owner, and a stolen device has to go without waiting for its owner.
 //
 // Nobody becomes an Owner, or gains a right by an own role, before a device they agreed to stands (memberStands): the
 // first device ever let in under a name counts as agreed to, so admins could otherwise let in one of their own after the
@@ -82,6 +84,10 @@ func (self *ConfigState) takesOwner(body proto.Message) bool {
 		return err == nil && changed.Has(MemberRightBilling)
 	case *protocol.IndexerSet:
 		return body.GetStore() && !body.GetRetire()
+	case *bridge.SidecarRevoke:
+		return self.endsOwnerRecovery(configIdOrZero(body.GetSidecarId()))
+	case *bridge.Suspend:
+		return self.endsOwnerRecovery(configIdOrZero(body.GetSubject()))
 	}
 	return false
 }
@@ -142,13 +148,20 @@ func (self *ConfigState) deviceless(body proto.Message, timeMs int64) []Id {
 	return slices.DeleteFunc(memberIds, func(memberId Id) bool { return self.memberStands(memberId, timeMs) })
 }
 
-// Whether the statement takes an Owner's signature and has none, whatever feature is on.
+// Whether the statement takes an Owner's signature and has none, whatever feature is on. A device takes itself out alone.
 func (self *ConfigState) lacksOwner(statement *configStatement) bool {
-	if !self.takesOwner(statement.body) {
+	if !self.takesOwner(statement.body) || configRevokesItself(statement) {
 		return false
 	}
 	targets, _ := configStatementTargets(self, statement)
 	return !self.ownerSigns(statement.signers, targets, statement.timeMs)
+}
+
+// Whether the statement is the revocation of the one device that signed it.
+func configRevokesItself(statement *configStatement) bool {
+	revoke, ok := statement.body.(*bridge.SidecarRevoke)
+	return ok && len(statement.signers) == 1 && statement.signers[0].Kind == ConfigSignerSidecar &&
+		statement.signers[0].SidecarId == configIdOrZero(revoke.GetSidecarId())
 }
 
 // The rules at state, from the feature on.
@@ -174,7 +187,8 @@ func (self *ConfigState) completesAt(proposed *configStatement, targets ConfigTa
 
 // The rule for a network without the feature, whose readers take the statement: ErrConfigNeedsOwner where signed, a
 // statement that would land on this state at timeMs, or the proposal it completes, takes an Owner's signature and has
-// none. api asks it of every statement before its log takes one. Any other statement passes, and so does one that
+// none, or is one that config_recovery_owner.go keeps from the admins. api asks it of every statement before its log
+// takes one. Any other statement passes, and so does one that
 // doesn't parse, which the log's own check refuses.
 func (self *ConfigState) CheckOwnerSigned(signedBytes []byte, timeMs int64) error {
 	signed := &bridge.Signed{}
@@ -208,12 +222,14 @@ func (self *ConfigState) ownerLeft(memberIds []Id, timeMs int64) bool {
 	return false
 }
 
-// The types that takesOwner reads, and those that carry one.
+// The types that takesOwner reads, those that carry one, and the two that config_recovery_owner.go keeps from the admins.
 func configMayTakeOwner(signedType bridge.SignedType) bool {
 	switch signedType {
 	case bridge.SignedType_SIGNED_ADMIN_SET, bridge.SignedType_SIGNED_MEMBER_ADMIT, bridge.SignedType_SIGNED_MEMBER_REVOKE,
 		bridge.SignedType_SIGNED_ROLE_RIGHTS, bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL, bridge.SignedType_SIGNED_AUTHORITY_COSIGN,
-		bridge.SignedType_SIGNED_INDEXER_SET:
+		bridge.SignedType_SIGNED_INDEXER_SET,
+		bridge.SignedType_SIGNED_SIDECAR_REVOKE, bridge.SignedType_SIGNED_SUSPEND, bridge.SignedType_SIGNED_RECOVERY_VETO,
+		bridge.SignedType_SIGNED_SIDECAR_ADMIT:
 		return true
 	}
 	return false
@@ -247,6 +263,11 @@ func (self *ConfigState) checkOwnerSignedBy(signedType bridge.SignedType, bodyBy
 	statement := &configStatement{signedType: signedType, purpose: purpose, body: message, signers: []ConfigSigner{signer}, n: self.n + 1, timeMs: timeMs}
 	effective := statement
 	switch body := statement.body.(type) {
+	case *protocol.RecoveryVeto:
+		if proposal, _, err := self.vetoedProposal(body, timeMs); err == nil && !self.ownerVetoes(proposal, statement.signers, timeMs) {
+			return fmt.Errorf("%w: a veto of an Owner's recovery", ErrConfigNeedsOwner)
+		}
+		return nil
 	case *protocol.AuthorityProposal:
 		proposed, err := configProposedStatement(body, statement.signers, statement.n, statement.timeMs)
 		if err != nil {
@@ -266,7 +287,7 @@ func (self *ConfigState) checkOwnerSignedBy(signedType bridge.SignedType, bodyBy
 		proposed.n, proposed.timeMs = statement.n, statement.timeMs
 		effective = &proposed
 	}
-	if !self.lacksOwner(effective) {
+	if !self.lacksOwner(effective) && (signer.Kind == ConfigSignerRecovery || !self.admitsRecovering(effective)) {
 		return nil
 	}
 	if effective != statement {

@@ -31,6 +31,7 @@ package sidecar
 import (
 	"bytes"
 	"cmp"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"slices"
@@ -190,12 +191,22 @@ func configCheckAdminSet(state *ConfigState, statement *configStatement) error {
 }
 
 // An AdminSet's effect: each member it names takes its role, each it drops falls to member, and its threshold holds;
-// every proposal Recovery's window holds is void (§7.9's voiding row).
+// every proposal Recovery's window holds is void (§7.9's voiding row), but for the own recovery of an Owner who stays
+// one: the admins could otherwise end it by a set that changes nothing (config_recovery_owner.go).
 func configApplyAdminSet(next *configStateBuilder, statement *configStatement) error {
 	adminSet := statement.body.(*protocol.AdminSet)
 	roles, err := configAdminSetRoles(adminSet)
 	if err != nil {
 		return err
+	}
+	// those of who is an Owner before it, by proposal
+	kept := map[[sha256.Size]byte]bool{}
+	if next.state.recordedFeatureOn(AuthFeatureTeamRoles) {
+		for proposalId, proposal := range next.state.proposals {
+			if _, owners := next.state.ownerRecovery(proposal); owners {
+				kept[proposalId] = true
+			}
+		}
 	}
 	for memberId, member := range next.state.members {
 		if _, listed := roles[memberId]; !listed && configRoleInAdminSet(member.GetRole()) {
@@ -208,7 +219,10 @@ func configApplyAdminSet(next *configStateBuilder, statement *configStatement) e
 		}
 	}
 	next.state.threshold = adminSet.GetThreshold()
-	configVoidProposals(next, statement.n, func(proposal *configProposal) bool { return true })
+	configVoidProposals(next, statement.n, func(proposal *configProposal) bool {
+		_, owners := next.state.ownerRecovery(proposal)
+		return !kept[proposal.id] || !owners
+	})
 	return nil
 }
 
@@ -743,6 +757,9 @@ func configCheckSidecarAdmit(state *ConfigState, statement *configStatement) err
 	if !configIdentityKeyValid(admit.GetIdentityPublicKey()) || admit.GetIdentityAlg() != configIdentityAlgDouble {
 		return fmt.Errorf("%w: the identity key", ErrConfigRule)
 	}
+	if state.recordedFeatureOn(AuthFeatureTeamRoles) && state.admitsRecovering(statement) {
+		return fmt.Errorf("%w: the device an Owner's waiting recovery names", ErrConfigNeedsOwner)
+	}
 	// capability bit 3, tag:enclave or a claimed enclave tag: the enclave rules alone judge it, under the enclaves
 	// feature (config_enclave.go)
 	if configAdmitEnclave(admit) || (admission.tagged && state.configNamesEnclaveTag(admission)) {
@@ -835,7 +852,8 @@ func configImplicitAdmissionTagIds(rows *protocol.AclRows) ([]Id, bool) {
 }
 
 // A SidecarAdmit carrying bit 5 (§7.9's pair row; D-TEAM-41, D-TEAM-42): an untagged, non-ephemeral device of a member
-// of this state, with no not_after and bit 5 alone, signed by one standing config_signer device of an Owner, k = 1, on
+// of this state, with no not_after and bit 5 alone, signed by one standing config_signer device of an Owner that they
+// agreed to, k = 1, on
 // the person's comparison of the pairing number and no server's word, never by a Delegation or a recovery key; refused
 // while a store indexer's designation stands, since no device pairs while its network has a network store (retire).
 // Readers know no tier: a Pro or Team network has no island, and its log takes the admission by the same rule, which
@@ -856,8 +874,12 @@ func (self *ConfigState) checkPairedAdmission(statement *configStatement, admit 
 	if _, standing := self.StoreIndexer(); standing {
 		return ConfigSigner{}, fmt.Errorf("%w: no device pairs while a store indexer's designation stands", ErrConfigRule)
 	}
+	acl, err := self.aclOf(statement.signers)
+	if err != nil {
+		return ConfigSigner{}, fmt.Errorf("%w: %w", ErrConfigRule, err)
+	}
 	signer, ok := self.anyMemberDevice(statement.signers, statement.timeMs, func(signerId Id, memberId Id, role bridge.MemberRole) bool {
-		return signerId != admission.sidecarId && role == bridge.MemberRole_MEMBER_ROLE_OWNER
+		return signerId != admission.sidecarId && role == bridge.MemberRole_MEMBER_ROLE_OWNER && acl.ConsentedFor(signerId, memberId)
 	})
 	if !ok {
 		return ConfigSigner{}, fmt.Errorf("%w: a paired admission is an Owner's device's own", ErrConfigAuthority)
@@ -951,6 +973,9 @@ func configApplySidecarAdmit(next *configStateBuilder, statement *configStatemen
 		}
 	}
 	next.putSidecar(admission.sidecarId, row)
+	if next.state.ownerRecovered(row) {
+		configVoidOwnerRecoveries(next, admission.memberId, statement.n)
+	}
 	return nil
 }
 
@@ -970,7 +995,8 @@ func configSidecarRevokeTargets(state *ConfigState, statement *configStatement) 
 // A SidecarRevoke: a device this state admitted, for lost, removed or reaped (reaped only for an ephemeral one) with
 // no since_n, by the device itself or by whoever may admit it, the member's consented device included whatever
 // self_admit says (§7.10); for compromise, config_cascade.go's cascade. A device revoked already takes it again as
-// nothing (§7.9's replay row: revocations are idempotent), and a compromise revocation of one parks its cascade.
+// nothing (§7.9's replay row: revocations are idempotent), and a compromise revocation of one parks its cascade. The
+// device an Owner's recovery let in takes an Owner's signature beside the k (config_recovery_owner.go).
 func configCheckSidecarRevoke(state *ConfigState, statement *configStatement) error {
 	revoke := statement.body.(*bridge.SidecarRevoke)
 	sidecarId, err := IdFromBytes(revoke.GetSidecarId())
@@ -980,6 +1006,9 @@ func configCheckSidecarRevoke(state *ConfigState, statement *configStatement) er
 	row := state.sidecars[sidecarId]
 	if row == nil {
 		return fmt.Errorf("%w: no such sidecar", ErrConfigRule)
+	}
+	if err := configCheckOwnerSigned(state, statement); err != nil {
+		return err
 	}
 	switch revoke.GetReason() {
 	case bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED:
