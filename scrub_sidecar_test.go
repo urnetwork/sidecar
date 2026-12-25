@@ -95,7 +95,7 @@ func TestAttachedRedactReadsTheList(t *testing.T) {
 		t.Errorf("the words read %q", text)
 	}
 	host.networkId = nil
-	if text := host.attachedRedact("it stops at " + hidden); text != "" {
+	if text := host.attachedRedact("it stops at " + hidden); text != "[REDACTED:list-unavailable]" {
 		t.Errorf("with no list to ask the words read %q", text)
 	}
 }
