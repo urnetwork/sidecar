@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // sidecartest's CurrentJj, which an inside test can't import (jj_run_ext_test.go sets it).
@@ -177,6 +178,45 @@ func TestJjRunChanges(t *testing.T) {
 	if content, _ := repository.read("a.txt"); content != "one and more\n" {
 		t.Fatalf("undo of a description changed a file to %q", content)
 	}
+}
+
+// A clock that stands still for whoever asks the time.
+type jjStillClock struct {
+	Clock
+	now time.Time
+}
+
+func (self *jjStillClock) Now() time.Time {
+	return self.now
+}
+
+// A change put back within the second it was written in is the commit it was before, which then stands again.
+func TestJjRunPutBackAtOnce(t *testing.T) {
+	repository := newJjRunTest(t)
+	settings := DefaultGitSettings()
+	settings.Clock = &jjStillClock{Clock: clockOrReal(nil), now: time.Unix(1_700_000_000, 0)}
+	must := func(args ...string) {
+		t.Helper()
+		if result := GitRun(t.Context(), &GitRunArgs{FileSystem: repository.fileSystem, Settings: settings, Args: args, Jj: true, Committer: repository.committer}); result.ExitCode != 0 {
+			t.Fatalf("ur jj %q answered %d: %s%s", args, result.ExitCode, result.Stdout, result.Stderr)
+		}
+	}
+	repository.write("a.txt", "one\n")
+	must("commit", "-m", "the first")
+	must("describe", "-m", "the second")
+	before := repository.current().oid
+	repository.write("a.txt", "one and more\n")
+	must("restore")
+	if after := repository.current().oid; after != before {
+		t.Fatalf("the change put back is %s, was %s", after, before)
+	}
+	if content, _ := repository.read("a.txt"); content != "one\n" {
+		t.Fatalf("the file holds %q", content)
+	}
+	if view := repository.view(); len(view.heads) != 1 || !view.heads[before] {
+		t.Fatalf("the heads are %v", view.heads)
+	}
+	must("evolog")
 }
 
 // undo clears no mark: a worktree that holds others' work taints a run as before (52.4's last row).
