@@ -66,8 +66,13 @@ func (self *Sidecar) DeleteKeptStorageByKey(ctx context.Context, key string, ori
 	default:
 		return ErrSidecarKeptStorageUnread
 	}
+	document := self.instance.currentDocument()
+	if document == nil {
+		// what this device recorded can't be read any more: a write of it failed meanwhile
+		return ErrSidecarKeptStorageUnread
+	}
 	// two old devices may have gone on in one storage, which goes with the last of them
-	for _, oldSidecarId := range self.instance.currentDocument().keptDevicesAt(kept.NetworkId, placeId) {
+	for _, oldSidecarId := range document.keptDevicesAt(kept.NetworkId, placeId) {
 		if err := self.removeKeptDevice(kept.NetworkId, oldSidecarId); err != nil {
 			return err
 		}
@@ -94,6 +99,9 @@ func (self *Sidecar) readOldStorage(ctx context.Context, kept SidecarKeptStorage
 		return nil, Id{}, ErrSidecarNoIdentity
 	}
 	document := self.instance.currentDocument()
+	if document == nil {
+		return nil, Id{}, ErrSidecarKeptStorageUnread
+	}
 	i := document.retainedDeviceIndex(kept.NetworkId, kept.OldSidecarId)
 	if i < 0 {
 		return nil, Id{}, ErrSidecarNoKeptStorage
