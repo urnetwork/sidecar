@@ -322,6 +322,37 @@ func TestEvsQueueOfALeftDeviceBringsABranchRenamedBelowItsOldName(t *testing.T) 
 	}
 }
 
+// A power failure takes back what git wrote of a ref and nothing of the queue's record. The branch goes by its last push
+// then, gone or behind as it may be, and no push counts as come that did not.
+func TestEvsQueueOfALeftDeviceBringsAPushWhoseRefAPowerFailureTookBack(t *testing.T) {
+	for name, takeBack := range map[string]func(bareDir string, first EvsGitOid) error{
+		"an emptied ref": func(bareDir string, _ EvsGitOid) error {
+			return os.WriteFile(filepath.Join(bareDir, "refs", "heads", "main"), nil, 0o600)
+		},
+		"a ref as it stood before": func(bareDir string, first EvsGitOid) error {
+			return os.WriteFile(filepath.Join(bareDir, "refs", "heads", "main"), []byte(first.String()+"\n"), 0o600)
+		},
+	} {
+		own, _ := newEvsTestImporter(t)
+		left := newEvsTestLeftPush(t, map[string]string{"edit.txt": "waiting"}, own)
+		dir := left.receiver.clone()
+		tip := left.receiver.commit(dir, map[string]string{"edit.txt": "a second push"})
+		if output, ok := left.receiver.push(dir, "origin", "HEAD:refs/heads/main"); !ok {
+			t.Fatal(output)
+		}
+		left.leave(t)
+		if err := takeBack(left.receiver.mount.BareDir, left.tip); err != nil {
+			t.Fatal(err)
+		}
+		if taken, stays, err := left.take(t); err != nil || !taken || stays != 0 {
+			t.Errorf("%s: taken %t, %v, and %d pushes stay", name, taken, err, stays)
+		}
+		if _, exported := own.export("main"); len(exported.Refs) != 1 || exported.Refs[0].Tip != tip {
+			t.Errorf("%s: main stands on the island at %+v, want %v", name, exported.Refs, tip)
+		}
+	}
+}
+
 // A mount its record names holds its commits though this start has not opened it, so its pushes wait for it. Without a
 // record nothing holds them.
 func TestEvsQueueOfALeftDeviceWaitsForAMountNotOpened(t *testing.T) {

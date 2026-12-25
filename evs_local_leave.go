@@ -6,7 +6,8 @@
 //
 //	branch   main first, then each other branch with a push waiting, at the tip its mount has: one import a branch,
 //	         which a stop resumes. A branch the island's repo has at that tip, or that went on from there while another
-//	         branch waited, is done, one the last push deleted has nothing to bring
+//	         branch waited, is done, one the last push deleted has nothing to bring. git makes no ref durable, so after a
+//	         power failure the branch may be gone or stand before its last push: that push's own commit goes then
 //	stays    a branch the import refuses for good (ErrEvsImportRefused, as where the island's branch went another way or
 //	         keeps files, a step past a push's bounds, git-lfs objects past the store's bound or that neither this device,
 //	         the checkout its mount names included, nor the island holds) and one whose history this mount no longer holds
@@ -60,6 +61,8 @@ func (self *EvsMounts) carryGit(ctx context.Context, islandRepoId Id, records []
 // EvsMounts.carryGit from this mount.
 func (self *EvsLocalRepo) carryGit(ctx context.Context, to *EvsRepo, records []*evsQueueRecord) error {
 	branches := [][]byte{}
+	// each branch's last push that was accepted
+	last := map[string]*evsQueueRecord{}
 	for _, record := range records {
 		if err := self.receiver.settleReserved(ctx, record); err != nil {
 			return err
@@ -67,13 +70,16 @@ func (self *EvsLocalRepo) carryGit(ctx context.Context, to *EvsRepo, records []*
 		if !slices.ContainsFunc(branches, func(branch []byte) bool { return bytes.Equal(branch, record.RefName) }) {
 			branches = append(branches, record.RefName)
 		}
+		if record.Git.Accepted {
+			last[string(record.RefName)] = record
+		}
 	}
 	// main first: what the others share with it is then there
 	if i := slices.IndexFunc(branches, func(branch []byte) bool { return bytes.Equal(branch, EvsMainRefName) }); 0 < i {
 		branches = slices.Insert(slices.Delete(branches, i, i+1), 0, EvsMainRefName)
 	}
 	for _, branch := range branches {
-		if err := self.carryBranch(ctx, to, branch); err != nil {
+		if err := self.carryBranch(ctx, to, branch, last[string(branch)]); err != nil {
 			return err
 		}
 	}
@@ -85,16 +91,16 @@ func (self *EvsLocalRepo) carryGit(ctx context.Context, to *EvsRepo, records []*
 	return nil
 }
 
-// Imports one branch at its local tip.
-func (self *EvsLocalRepo) carryBranch(ctx context.Context, to *EvsRepo, branch []byte) error {
+// Imports one branch as its last push, nil for none accepted, left it.
+func (self *EvsLocalRepo) carryBranch(ctx context.Context, to *EvsRepo, branch []byte, last *evsQueueRecord) error {
 	name := EvsGitRefOfName(branch)
-	tip, err := self.localRef(ctx, name)
+	source, tip, err := self.pushedTip(ctx, name, last)
 	if err != nil || tip == nil {
 		return err
 	}
 	// what the import had begun goes, and what it brought stays as the branch it is
 	abandon := func() error {
-		_, err := to.Import(ctx, &EvsImportArgs{Dir: self.BareDir, Ref: name, Target: branch, Abandon: true})
+		_, err := to.Import(ctx, &EvsImportArgs{Dir: self.BareDir, Ref: source, Target: branch, Abandon: true})
 		if errors.Is(err, ErrEvsImportRefused) {
 			// none is begun
 			return nil
@@ -108,7 +114,7 @@ func (self *EvsLocalRepo) carryBranch(ctx context.Context, to *EvsRepo, branch [
 	if has {
 		return abandon()
 	}
-	args := &EvsImportArgs{Dir: self.BareDir, Ref: name, Target: branch}
+	args := &EvsImportArgs{Dir: self.BareDir, Ref: source, Target: branch}
 	if self.Dir != "" {
 		args.LfsDirs = []string{self.Dir}
 	}
@@ -132,6 +138,34 @@ func (self *EvsLocalRepo) carryBranch(ctx context.Context, to *EvsRepo, branch [
 		return fmt.Errorf("%w: %w", errEvsQueueGitStays, err)
 	}
 	return err
+}
+
+// Where the branch name stands by its last push, nil for none accepted: what to fetch it by, its ref or the push's own
+// commit, and its tip, nil for a branch that is no more. The queue's record of a push is durable and git's ref is not, so
+// a power failure can leave the branch gone, or where it stood before.
+func (self *EvsLocalRepo) pushedTip(ctx context.Context, name string, last *evsQueueRecord) (string, *EvsGitOid, error) {
+	tip, err := self.localRef(ctx, name)
+	if err != nil || last == nil {
+		return name, tip, err
+	}
+	pushed, err := evsOidOfText(last.Git.New)
+	if err != nil || pushed == nil || evsOidEqual(tip, pushed) {
+		return name, tip, err
+	}
+	if tip != nil {
+		// a history that does not read is judged once its fetch failed
+		if on, err := self.wentOnFrom(ctx, *pushed, *tip); on || err != nil && !evsGitRefused(err) {
+			return name, tip, err
+		}
+		behind, err := self.reachedBy(ctx, *tip, []EvsGitOid{*pushed})
+		if err != nil && !evsGitRefused(err) {
+			return name, nil, err
+		}
+		if err == nil && !behind {
+			return name, nil, fmt.Errorf("%w: the branch went another way than its last push", errEvsQueueGitStays)
+		}
+	}
+	return pushed.String(), pushed, nil
 }
 
 // git fsck ends with a set of what it found, by bit. This one is an object that is missing or does not read, though what
