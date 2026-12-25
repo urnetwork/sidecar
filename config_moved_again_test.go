@@ -284,13 +284,20 @@ func TestMovedAgainIsSignedInTurn(t *testing.T) {
 type testMovedKeys struct {
 	GkmClient
 	repoId     Id
+	voucherId  Id
 	owed       bool
+	owedErr    error
+	askCount   int
 	vouchErr   error
 	vouchCount int
 }
 
-func (self *testMovedKeys) MovedFormOwed(ctx context.Context, state GkmAuthView, repoId Id) (bool, error) {
-	return self.owed && repoId == self.repoId, nil
+func (self *testMovedKeys) MovedFormOwed(ctx context.Context, state GkmAuthView, repoId Id) (voucherId Id, owed bool, err error) {
+	if repoId != self.repoId {
+		return Id{}, false, nil
+	}
+	self.askCount += 1
+	return self.voucherId, self.owed, self.owedErr
 }
 
 func (self *testMovedKeys) VouchMovedForm(ctx context.Context, repoId Id) error {
@@ -322,6 +329,103 @@ func TestMovedKeysAreVouchedForInTurn(t *testing.T) {
 				t.Errorf("turn %d when due: vouched %d times, waits %s: %v", turn, keys.vouchCount, wait, err)
 			}
 		}
+	}
+}
+
+// The keys need nothing of the history: they are vouched for where the store takes no EvsMoved again, or this device can't
+// prove one, which no later pass changes, and a base's look at the history alone leaves them to be asked about.
+func TestMovedKeysAreVouchedForWhateverBecomesOfTheHistory(t *testing.T) {
+	net := newTestConfigNet(t)
+	phone, second := net.admitAdmin("lost phone"), net.admitAdmin("second admin")
+	_, reader := net.consentedMember("reading member")
+	repoId := net.movedRepo(net.owner, "a repo moved in")
+	for _, device := range []testConfigDevice{phone, second} {
+		net.repoAdmin(net.owner, repoId, device.sidecarId, protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD)
+	}
+	net.revokeLost(net.owner, phone.sidecarId)
+	state := net.log.State()
+	now := time.UnixMilli(state.TimeMs())
+	for _, signErr := range []error{ErrEvsMovedAgainUnsupported, ErrEvsMovedUnproven} {
+		keys := &testMovedKeys{repoId: repoId, owed: true}
+		client := (&testMovedAgainStore{repoId: repoId, signerId: phone.sidecarId, state: net.log.State, signErr: signErr}).client(net.owner.sidecarId)
+		client.args = &EvsClientArgs{Gkm: keys}
+		for range 2 {
+			if _, err := client.signMovedAgainPass(t.Context(), state, net.owner.sidecarId, now, true); !errors.Is(err, signErr) || keys.vouchCount != 1 {
+				t.Errorf("with %v: vouched %d times: %v", signErr, keys.vouchCount, err)
+			}
+		}
+	}
+
+	// the second admin signed the history, and a base looked at that before the keeper's pass
+	keys := &testMovedKeys{repoId: repoId, owed: true}
+	store := &testMovedAgainStore{repoId: repoId, signerId: second.sidecarId, state: net.log.State}
+	client := store.client(net.owner.sidecarId)
+	client.args = &EvsClientArgs{Gkm: keys}
+	if err := client.holdBaseMovedOwed(t.Context(), state, net.owner.sidecarId, true, now); err != nil || store.lookCount != 1 {
+		t.Fatalf("the base looked %d times: %v", store.lookCount, err)
+	}
+	pass := func() {
+		t.Helper()
+		if _, err := client.signMovedAgainPass(t.Context(), state, net.owner.sidecarId, now, true); err != nil {
+			t.Errorf("a pass: %v", err)
+		}
+	}
+	if pass(); keys.vouchCount != 1 {
+		t.Errorf("after a base's look the keys are vouched for %d times", keys.vouchCount)
+	}
+	// once somebody vouches the store is asked no more, until whoever does may form the group no more
+	keys.voucherId, keys.askCount = second.sidecarId, 0
+	for range 2 {
+		if pass(); keys.askCount != 1 {
+			t.Errorf("asked %d times about keys that the second admin vouches for", keys.askCount)
+		}
+	}
+	client.movedAgain.keepKeys(repoId, reader.sidecarId, state.Pin().GetVersion())
+	if pass(); keys.askCount != 2 {
+		t.Errorf("asked %d times once the voucher may form the group no more", keys.askCount)
+	}
+	if store.lookCount != 1 {
+		t.Errorf("the history is looked at %d times for the keys", store.lookCount)
+	}
+}
+
+// No base waits for the keys, and keys that waited long leave the hold for a history its whole length: a device removed
+// since is signed for before a base passes its end.
+func TestMovedKeysThatWaitTouchNoBase(t *testing.T) {
+	net := newTestConfigNet(t)
+	phone := net.admitAdmin("lost phone")
+	repoId := net.movedRepo(net.owner, "a repo moved in")
+	net.repoAdmin(net.owner, repoId, phone.sidecarId, protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD)
+	start := time.UnixMilli(net.log.State().TimeMs())
+	keys := &testMovedKeys{repoId: repoId}
+	store := &testMovedAgainStore{repoId: repoId, signerId: phone.sidecarId, state: net.log.State, signErr: errTestMovedAgainAway}
+	client := store.client(net.owner.sidecarId)
+	client.args = &EvsClientArgs{Gkm: keys}
+	pass := func(at time.Time, atOnce bool) {
+		t.Helper()
+		if _, err := client.signMovedAgainPass(t.Context(), net.log.State(), net.owner.sidecarId, at, atOnce); !errors.Is(err, errTestMovedAgainAway) {
+			t.Errorf("a pass: %v", err)
+		}
+	}
+	// due by the keeper's pass whatever the owner's turn, as nobody waits for one while everybody stands
+	client.movedAgain.seenKeysTime(repoId, start)
+	turned := start.Add(client.settings.MovedAgainTurnWait)
+	keys.owedErr = errTestMovedAgainAway
+	if pass(turned, false); client.movedAgain.isOwing() {
+		t.Error("a base waits for the keys, which the store did not answer about")
+	}
+	keys.owedErr, keys.owed, keys.vouchErr = nil, true, errTestMovedAgainAway
+	if pass(turned, false); client.movedAgain.isOwing() || keys.vouchCount != 1 {
+		t.Errorf("a base waits for the keys, vouched for %d times", keys.vouchCount)
+	}
+
+	net.revokeLost(net.owner, phone.sidecarId)
+	late := start.Add(2 * client.settings.MovedAgainHold)
+	if err := client.holdBaseMovedOwed(t.Context(), net.log.State(), net.owner.sidecarId, true, late); !errors.Is(err, ErrConfigBaseMovedOwed) {
+		t.Errorf("a base passes the end of a device whose history is owed: %v", err)
+	}
+	if pass(late, true); !client.movedAgain.isOwing() {
+		t.Error("no base waits for a history that is not signed for")
 	}
 }
 

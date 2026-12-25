@@ -11184,10 +11184,13 @@ merge     a migration into a store with a log of its own (§7.9's merge) keeps e
           state, by the same rule (10.6). Once that signer may form the group no more, its device lost, the ladder counts for
           such a reader where a generation after it, linked to C_g by the parent commitments between, was signed
           by a device that may form the group in that state: C_g is of the key whose GenLinks open all the
-          ladder carried. So with the EvsMoved it signs again (§11.13.1's vouch row) another repo admin's device
-          that took the form turns the key once, where none that may has since, in the same turns. No base
-          waits for it, since no pin is asked. A store resolves statements by a form it took while its signer
-          might sign one. The
+          ladder carried. So beside the EvsMoved it signs again (§11.13.1's vouch row) another repo admin's
+          device turns the key once, where none that may has since, in the same turns, taking the form first
+          where it has not. A turn that a device that may not form the group made before it counts for nothing,
+          and it turns the key again on top. No base waits for it, since no pin is asked. On the way from the
+          group a device holds to the newest, a form counts by the one that re-forms its group: whoever signed
+          that one took its ladder over. A store resolves statements by a form it took while its signer might
+          sign one. The
           migrating device then delivers RK_g to each destination holder lacking it, a LATE
           delivery judged at the destination's state, the late row comparing its auth with the form's for g
           at or below the form's generation, as the delivery row compares the group_id. Each reading member's
@@ -15941,7 +15944,10 @@ vouch     a device that starts at a newer base than an EvsMoved's pin takes it o
                     to 10 min, until it stands, which delays no turn in another repo and no device that ends meanwhile.
                     A signer who goes in turn is signed for the same way
           keys      the moved GroupForm's signer goes the same way: in the same turns a device that may form the group
-                    turns the repo's key once on the ladder the form carried (§10.5's merge row)
+                    turns the repo's key once on the ladder the form carried (§10.5's merge row). It asks who vouches
+                    for them apart from the history, again once whoever does may form the group no more, and turns the
+                    key whatever became of the history: also where it can prove none, or the store takes no signature
+                    for it. Keys that wait hold no base and shorten none's hold
           base      a config writer signs, or sees it signed, before a base that passes the end of a repo admin: it
                     holds a base over an owed one, its own loop's for up to MovedAgainHold, 1 h, and one a person's
                     change or a removal waits for for MovedAgainSaveHold, 1 min, trying again meanwhile: the person's
