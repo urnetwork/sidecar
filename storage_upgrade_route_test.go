@@ -139,3 +139,17 @@ func TestStorageHostedReposDontSettleWithoutTheSettings(t *testing.T) {
 		t.Fatal("asked again with nothing new")
 	}
 }
+
+// A repo that comes to the list has its hints asked for where it is now, once.
+func TestStorageHostedReposTellWhatCame(t *testing.T) {
+	stand := &testHostedStand{view: &storageHostedView{configRepoId: NewId()}, there: map[Id]bool{}}
+	repos := newTestHostedRepos(t, newEvsTestStore(t), newEvsTestClock(), stand)
+	told := 0
+	repos.args.Added = func() { told += 1 }
+	repoId := NewId()
+	repos.add(repoId)
+	repos.add(repoId)
+	if told != 1 {
+		t.Fatalf("told %d times", told)
+	}
+}

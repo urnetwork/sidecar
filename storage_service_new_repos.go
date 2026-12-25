@@ -21,8 +21,6 @@ import (
 	"sync"
 	"time"
 
-	"google.golang.org/protobuf/proto"
-
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -135,18 +133,7 @@ func (self *StorageService) admitNewRepo(writer http.ResponseWriter, request *ht
 	case object.GetState() == protocol.EvsRepoState_EVS_REPO_ACTIVE, object.GetState() == protocol.EvsRepoState_EVS_REPO_MOVING:
 		return request, func() {}
 	}
-	code := protocol.EvsRefusalCode_EVS_REFUSAL_MOVED
-	status, _ := EvsRefusalStatus(code)
-	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.EvsRefusalReply{
-		Code: code, MovedTo: protocol.EvsStoreMode_EVS_STORE_HOSTED,
-	})
-	if err != nil {
-		http.Error(writer, "the store takes no new repos", http.StatusServiceUnavailable)
-		return nil, nil
-	}
-	writer.Header().Set("Content-Type", evsHttpContentType)
-	writer.WriteHeader(status)
-	writer.Write(body)
+	writeStorageMovedToHosted(writer)
 	return nil, nil
 }
 

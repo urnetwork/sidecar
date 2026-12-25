@@ -197,15 +197,20 @@ func (self *EvsComponent) runHolderHints(env *SidecarEnv) {
 // A store's handful of devices makes no storm of it, so no random wait comes first, as one does after api's incomplete
 // reset on a background daemon. A device with no subscription asks nothing. It never blocks.
 func (self *EvsComponent) holderHintsOpened() {
-	self.client.notices.noteAll()
-	subscriber := self.client.subscriber
+	self.client.renewLeases()
+}
+
+// Has the next round lease every subscription again where its repo's store holds none, and read each repo fresh.
+func (self *EvsClient) renewLeases() {
+	self.notices.noteAll()
+	subscriber := self.subscriber
 	owed := func() bool {
 		subscriber.stateLock.Lock()
 		defer subscriber.stateLock.Unlock()
 		if len(subscriber.subscriptions) == 0 {
 			return false
 		}
-		now := self.client.clock.Now()
+		now := self.clock.Now()
 		if subscriber.resetResyncAt.IsZero() || now.Before(subscriber.resetResyncAt) {
 			subscriber.resetResyncAt = now
 		}

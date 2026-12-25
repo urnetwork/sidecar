@@ -51,6 +51,8 @@ type storageHostedReposArgs struct {
 	// The hosted store has the log and the settings, and by the log nothing comes from a device any more. An error has
 	// the hosted store asked again.
 	Settled func() error
+	// Told that repos came to the list, nil for nobody: hints about them come from the hosted store from now on.
+	Added func()
 	// Asks the store in use about one repo.
 	AskHome func(ctx context.Context, repoId Id) error
 	// The hosted store's endpoints.
@@ -190,18 +192,24 @@ func (self *storageHostedRepos) any() bool {
 }
 
 func (self *storageHostedRepos) add(repoIds ...Id) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.loadWithLock()
-	changed := false
-	for _, repoId := range repoIds {
-		if !self.repoIds[repoId] {
-			self.repoIds[repoId] = true
-			changed = true
+	changed := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.loadWithLock()
+		changed := false
+		for _, repoId := range repoIds {
+			if !self.repoIds[repoId] {
+				self.repoIds[repoId] = true
+				changed = true
+			}
 		}
-	}
-	if changed {
-		self.keepWithLock()
+		if changed {
+			self.keepWithLock()
+		}
+		return changed
+	}()
+	if changed && self.args.Added != nil {
+		self.args.Added()
 	}
 }
 
@@ -526,6 +534,13 @@ func newSidecarHostedRepos(tracker *storageStoreTracker) *storageHostedRepos {
 				return ErrSidecarActNoAuthority
 			}
 			return follower.Client().CatchUp(ctx)
+		},
+		Added: func() {
+			if sidecar := device.Value(); sidecar != nil {
+				if client := sidecar.EvsClient(); client != nil {
+					client.renewLeases()
+				}
+			}
 		},
 		Ctx: func() context.Context {
 			if sidecar := device.Value(); sidecar != nil && sidecar.ctx != nil {
