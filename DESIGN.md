@@ -11397,7 +11397,9 @@ pending changes    the reconciler hints pending on the per-client gkm topic of t
                    365), and for an agents' enclave's agent repo its sponsor's devices, which administer it
                    (DESIGN-COMPUTE.md §16.6)
 late wraps         a recipient whose GET wraps/<g> finds no delivery of g, the newest generation, to a key it
-                   holds asks with ?want=<its current k8>&since=<its first ask>, at most once a minute; gkm then
+                   holds asks with ?want=<its current k8>&since=<its first ask>, at most once a minute; gkm then,
+                   at most every 30 s for one recipient and generation, half the asker's minute, so that an
+                   ask that arrives a moment early is not passed over for another minute,
                    hints wrap-pending naming it on the per-client gkm topic of R's writers (in the directory
                    group, the config writers) and, once since is 15 min old, of up to 64 other holders, the
                    recipient's member's (an agent's sponsor's) devices first, then by identity bytes; a hinted
@@ -19938,7 +19940,7 @@ Apply §11.14’s masking before indexing mail for local and served searches. Ke
 
 **Spam.** The edge applies only IP listings and rate limits (15.4); readers apply the sealed SPF, DKIM and DMARC results (a DMARC reject files it as spam), rules, a per-mailbox naive Bayes filter of the mail component's own, kept in the one `s/model` file (mox's `junk` does not fit it), user verdicts and, for inboxes and groups, the verdict of a model the person picks (mail tools, below), with Block Wizard's decisions per sender above them (15.9.2), never greylisting, since one-time codes cannot wait.
 
-**Mail tools** (owner decisions [911](#od-911), [918](#od-918)). Decided ahead of its code but for (1), 15.9.2 and the person's own reports of (3), below. For inboxes and groups, never categories, whose mail is one site's: (1) one-tap unsubscribe, an RFC 8058 one-click POST to a message's `List-Unsubscribe` URL, made only on the person's tap and sent by the device through the network's egress, as DESIGN-COMPUTE.md §22.4's fetch leaves, never by a server; (2) spam detection by a model the person picks, local, a TEE model, or a direct one once the person acknowledges that provider's disclosure, which says the provider reads the mail it is given, its verdict joining the readers' checks, filter and verdicts above, a person's Not spam teaching the filter; (3) spam reports, to URnetwork's spam controls by default for spam sent through URnetwork (§21.8), and to the sender's provider only when the person turns it on, since that report carries the message and so the person's address; (4) events found in mail added to the linked calendar as DESIGN-COMPUTE.md's calendar writes, which the device's check may approve in auto mode, those with other people on them always asking. They run on the network's indexer as mail arrives, or on a phone while the app is open where there is none, their model calls going through DESIGN-COMPUTE.md's router on the compute balance; its §11.10 and §23 carry the indexer's side, the design owner's.
+**Mail tools** (owner decisions [911](#od-911), [918](#od-918)). Decided ahead of its code but for (1), 15.9.2 and the person's own reports of (3), below. For inboxes and groups, never categories, whose mail is one site's: (1) one-tap unsubscribe, an RFC 8058 one-click POST to a message's `List-Unsubscribe` URL, made only on the person's tap and sent by the device through the network's egress, as DESIGN-COMPUTE.md §22.4's fetch leaves, never by a server, and only for mail to the person's own address (15.9.2's gate 6): on a group's mail it is refused with nothing sent, since one member doesn't leave a list for the others; (2) spam detection by a model the person picks, local, a TEE model, or a direct one once the person acknowledges that provider's disclosure, which says the provider reads the mail it is given, its verdict joining the readers' checks, filter and verdicts above, a person's Not spam teaching the filter; (3) spam reports, to URnetwork's spam controls by default for spam sent through URnetwork (§21.8), and to the sender's provider only when the person turns it on, since that report carries the message and so the person's address; (4) events found in mail added to the linked calendar as DESIGN-COMPUTE.md's calendar writes, which the device's check may approve in auto mode, those with other people on them always asking. They run on the network's indexer as mail arrives, or on a phone while the app is open where there is none, their model calls going through DESIGN-COMPUTE.md's router on the compute balance; its §11.10 and §23 carry the indexer's side, the design owner's.
 
 **Burn** is local ([owner decision 32](#od-32)): receivers answer `550 5.1.1` for the label from then on, the label is never reissued, and devices mark the vault entry burned and may shred its mail; pause answers the same, reversibly. DNS and the server change only when a replying burner's selector retires (§14.6).
 
@@ -32842,7 +32844,9 @@ FS-142 §7,11  an indexer enclave as the store indexer (owner decision 816's ans
               profile's expiry or another provider, hands the store to the next incarnation as
               a store move (FS-132), on the customer's cloud by its data disk reattached or
               copied (FS-145), make before break, the running incarnation serving until the
-              move completes and no push lost; on a provider paid from the compute balance,
+              move completes and no push lost (as built, the customer's cloud refuses an image
+              update of the store's holder and has the person move the store first and back
+              after, DESIGN-COMPUTE.md §11.11); on a provider paid from the compute balance,
               the indexer enclave's reserve spent and its 72-hour grace running on a fake
               clock (DESIGN-COMPUTE.md §9.9): the storage screen counts down to the stop and
               says the store is lost unless moved or paid for, the adapter deleting the volume
@@ -32918,7 +32922,10 @@ FS-145 §7,11  cloud enclaves' evidence and lifecycle (owner decision 817): reco
               report are each refused with an alarm, nothing admitted, seated or designated;
               an enclave image update is a planned move: a VM from the new image takes over
               the persistent data disk, reattached or as a copy, make before break, every
-              device's pin verifying across it, no push lost and the store kept (FS-142);
+              device's pin verifying across it, no push lost and the store kept (FS-142); as
+              built, that is an enclave that holds no store, on Google Cloud: the store's holder
+              refuses with CLOUD_HOLDS_STORE and runs on as it was until the person has moved
+              the store, and AWS offers no update (DESIGN-COMPUTE.md §11.11);
               deleting a VM that holds the store is refused until the store has moved through
               the migration wizard (FS-132), or until the person, offered an export first
               (FS-138), confirms deleting the store too, a kill between that confirmation and

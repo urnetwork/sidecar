@@ -647,7 +647,9 @@ pending changes    the reconciler hints pending on the per-client gkm topic of t
                    365), and for an agents' enclave's agent repo its sponsor's devices, which administer it
                    (DESIGN-COMPUTE.md §16.6)
 late wraps         a recipient whose GET wraps/<g> finds no delivery of g, the newest generation, to a key it
-                   holds asks with ?want=<its current k8>&since=<its first ask>, at most once a minute; gkm then
+                   holds asks with ?want=<its current k8>&since=<its first ask>, at most once a minute; gkm then,
+                   at most every 30 s for one recipient and generation, half the asker's minute, so that an
+                   ask that arrives a moment early is not passed over for another minute,
                    hints wrap-pending naming it on the per-client gkm topic of R's writers (in the directory
                    group, the config writers) and, once since is 15 min old, of up to 64 other holders, the
                    recipient's member's (an agent's sponsor's) devices first, then by identity bytes; a hinted
