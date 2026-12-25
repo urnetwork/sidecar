@@ -375,7 +375,7 @@ func (self *ConfigClient) alarmApplied(state *ConfigState, proposalId []byte) {
 	if self.args.RecoveryAlarm == nil {
 		return
 	}
-	if window, ok := state.RecoveryWindow(proposalId); ok && window.Closed == ConfigProposalActivated {
+	if window, ok := state.recoveryWindowOf(state.retainedProposal(proposalId)); ok && window.Closed == ConfigProposalActivated {
 		self.args.RecoveryAlarm(&ConfigRecoveryAlarm{
 			ProposalId: bytes.Clone(proposalId), MemberId: window.MemberId, SidecarId: window.SidecarId, Position: window.ClosedAt, state: state,
 		})

@@ -388,6 +388,53 @@ func TestAPeersVetoAfterTheActivationAlarms(t *testing.T) {
 	}
 }
 
+// The same where a base folded the recovery before the peer brought its veto, as one that was away for days does: the
+// base's rows name no proposal, and the peer that refuses the recovery is the only one who can tell.
+func TestAPeersVetoAfterABaseFoldedTheActivationAlarms(t *testing.T) {
+	world := newTestConfigVetoWorld(t)
+	client := world.phoneClient(true)
+	world.caughtUp(client)
+	forged := world.net.sign(world.thief, bridge.SignedType_SIGNED_RECOVERY_VETO, &protocol.RecoveryVeto{Header: world.net.header(), ProposalId: world.proposal})
+	a := world.takesEffect()
+	world.net.fold(world.net.owner, a, 2)
+	world.publish()
+	if state := world.caughtUp(client); state.proposals[[sha256.Size]byte(world.proposal)] != nil {
+		t.Fatal("the base still names the recovery's proposal")
+	}
+	if err := client.HoldVeto(context.Background(), forged); err == nil || errors.Is(err, ErrConfigVetoLate) || len(world.alarms) != 0 {
+		t.Errorf("a veto by the recovered device: %v, %d alarms", err, len(world.alarms))
+	}
+	if err := client.HoldVeto(context.Background(), world.veto); !errors.Is(err, ErrConfigVetoLate) {
+		t.Fatalf("a veto after the activation's base: %v", err)
+	}
+	if len(world.alarms) != 1 || world.alarms[0].Refused || world.alarms[0].Position != a || *world.alarms[0].SidecarId != world.thief.sidecarId {
+		t.Errorf("the person heard %+v", world.alarms)
+	}
+	if client.Fork() != nil || len(client.Vetoes()) != 0 {
+		t.Errorf("fork %v, %d vetoes held", client.Fork(), len(client.Vetoes()))
+	}
+}
+
+// A peer that has not read the reversal yet still brings its veto: the person of a device that applied both hears of no
+// recovery that is over, before a base folds it and after.
+func TestAPeersVetoOfAReversedRecoveryAlarmsNobody(t *testing.T) {
+	for _, folded := range []bool{false, true} {
+		world := newTestConfigVetoWorld(t)
+		client := world.phoneClient(true)
+		world.caughtUp(client)
+		a := world.takesEffect()
+		world.revoke(testConfigCompromise, a)
+		if folded {
+			world.net.fold(world.net.owner, world.net.n, 2)
+			world.publish()
+		}
+		world.caughtUp(client)
+		if err := client.HoldVeto(context.Background(), world.veto); err == nil || errors.Is(err, ErrConfigVetoLate) || len(world.alarms) != 0 {
+			t.Errorf("folded %t: %v, %d alarms", folded, err, len(world.alarms))
+		}
+	}
+}
+
 // Two recoveries refused, one reversed: the device stands before the first until the second is reversed too, since the log
 // between holds the second's device.
 func TestADeviceGoesOnOnceEveryRecoveryItRefusedIsReversed(t *testing.T) {

@@ -474,6 +474,22 @@ func (self *configHeldVeto) settled(state *ConfigState) bool {
 	return proposal == nil || !proposal.open(state.timeMs)
 }
 
+// The proposal as state holds it, or where state's base folded it closed, as the last state before that base did, while
+// this reader retains that one. Nil for none.
+func (self *ConfigState) retainedProposal(proposalId []byte) *configProposal {
+	if len(proposalId) != sha256.Size {
+		return nil
+	}
+	id := [sha256.Size]byte(proposalId)
+	if proposal := self.proposals[id]; proposal != nil || self.base == nil || self.base.n == 0 || self.history == nil {
+		return proposal
+	}
+	if before, retained := self.history.stateAt(self.base.n - 1); retained {
+		return before.proposals[id]
+	}
+	return nil
+}
+
 // Where an activation in force in state, whose rows no longer name the proposal, took effect: its device's row names it,
 // and for another statement no row does, so the newest position it can be.
 func (self *configHeldVeto) foldedAt(state *ConfigState) uint64 {
@@ -575,10 +591,7 @@ func (self *ConfigLog) holdVeto(signedVeto []byte, own bool, late bool, maxPeerC
 	}
 	veto := message.(*protocol.RecoveryVeto)
 	activated := func(state *ConfigState) *configProposal {
-		if len(veto.GetProposalId()) != sha256.Size {
-			return nil
-		}
-		if proposal := state.proposals[[sha256.Size]byte(veto.GetProposalId())]; proposal != nil && proposal.closed == ConfigProposalActivated {
+		if proposal := state.retainedProposal(veto.GetProposalId()); proposal != nil && proposal.closed == ConfigProposalActivated {
 			return proposal
 		}
 		return nil
@@ -590,8 +603,13 @@ func (self *ConfigLog) holdVeto(signedVeto []byte, own bool, late bool, maxPeerC
 		if !retained {
 			return false, fmt.Errorf("%w: a veto of a proposal activated at %d, before what this reader keeps", ErrConfigRule, proposal.closedAt)
 		}
-		if _, err := open.verifyVeto(signedVeto, signed, veto); err != nil {
+		held, err := open.verifyVeto(signedVeto, signed, veto)
+		if err != nil {
 			return false, err
+		}
+		if held.reversible() && held.undone(state, proposal.closedAt) {
+			// a peer that has not read the reversal yet, or a veto brought back since: nothing is left to revoke
+			return false, fmt.Errorf("%w: a veto of an activation at %d, which the log reversed", ErrConfigRule, proposal.closedAt)
 		}
 		return false, fmt.Errorf("%w at %d", ErrConfigVetoLate, proposal.closedAt)
 	}
