@@ -530,6 +530,14 @@ func mcpHarnessAuthorize(call *McpCall) func(ctx context.Context, request *sidec
 	}
 }
 
+// Whether harness_models answers modelCount models although err kept it from reading the attached sessions. A network
+// that serves no agents has none, and a limited_use run reaches none. Any other refusal, such as a member with no agents
+// repo yet or the feature off, is the answer only where there is no model to list. An unwritten taint still refuses: the
+// models' own labels ask for it again.
+func mcpHarnessModelsStand(err error, limitedUse bool, modelCount int) bool {
+	return errors.Is(err, errMcpAgentsUnavailable) || limitedUse || 0 < modelCount
+}
+
 // Registers the five tools on catalog, their runs kept for their askers: every daemon serves them (addAgentsTools),
 // each leg answering what it needs where it isn't built yet. sessions names the agents of the sessions that send tasks
 // to attached ones; nil for a catalog that serves none, which answers not_available_yet for those.
@@ -590,9 +598,7 @@ func addHarnessRunTools(catalog *McpCatalog, server *McpServer, sessions *mcpAge
 			switch {
 			case err == nil:
 				out.Sessions = attached.Untrusted
-			case errors.Is(err, errMcpAgentsUnavailable), call.LimitedUse():
-				// a network that serves no agents has no attached session, and a limited_use run reaches none
-			default:
+			case !mcpHarnessModelsStand(err, call.LimitedUse(), len(out.Models)):
 				return nil, err
 			}
 		}
