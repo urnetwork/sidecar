@@ -854,10 +854,12 @@ reasons   lost: SidecarRevoke{reason: lost}, no cascade, what the device signed 
           repo the device read rotates as cause REMOVE with a path epoch due within 24 h, as every
           due is (§10.8, §11.6; owner decision 585)
 plan      PreviewDeviceRevoke derives at the tip: since_n as above, the first entry timed at or after
-          the loss time or, where that time is past but later than the log's newest entry, the tip, the
-          largest since_n §7.9's verifier accepts for a revocation landing at the next position
-          (0 < since_n < n), the plan then showing what that voids, the tip entry itself where the
-          target signed it; a compromise with neither a loss time nor a position answers REVOKE_SINCE,
+          the loss time, or, where this device keeps no entry back to that time (§7.9's retain row), the
+          position after the newest entry it knows to be older, a base's or one that admitted a sidecar,
+          so what a thief signed is never left standing for a since_n later than the loss; or, where that
+          time is past but later than the log's newest entry, the tip, the largest since_n §7.9's
+          verifier accepts for a revocation landing at the next position (0 < since_n < n), the plan
+          then showing what that voids, the tip entry itself where the target signed it; a compromise with neither a loss time nor a position answers REVOKE_SINCE,
           since nothing says where P starts and no default is guessed, least of all the target's
           admission entry (owner decision 292); never later than proposed, and
           after a compromise rebind at r clamped to r + 1 for the rebind's signer and for any device

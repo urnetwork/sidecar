@@ -758,12 +758,20 @@ func (self *ConfigClient) waitApplied(ctx context.Context, n uint64) (*ConfigSta
 	}
 }
 
-// SidecarAuthorityCatchUp: one follow now, answering once it ran, and as ctx ends where another follow has the log.
+// SidecarAuthorityCatchUp: one follow now, answering once it ran, and as ctx ends where another follow has the log. One
+// that ended because its call did says nothing of the log. One that failed after a follow that ended well has the
+// follower follow again: it ended the coverage, and the follower would wait out its hour before the next.
 func (self *ConfigClient) CatchUp(ctx context.Context) error {
 	followCtx, cancel := context.WithTimeout(ctx, self.settings.FollowTimeout)
 	defer cancel()
 	err := self.follow(followCtx)
-	self.noteFollowed(err)
+	stood := self.FollowError() == nil
+	if err == nil || ctx.Err() == nil {
+		self.noteFollowed(err)
+	}
+	if err != nil && stood && !errors.Is(err, errConfigFollowBusy) {
+		self.requestFollow()
+	}
 	return err
 }
 
@@ -2352,10 +2360,9 @@ func (self *ConfigClient) AuthProof(after uint64) ([][]byte, error) {
 	return self.authProofAt(after, nil)
 }
 
-// Copies the retained proof after a position, checking the expected snapshot when supplied.
+// Copies the retained proof after a position, checking the expected snapshot when supplied. It waits for no follow: the
+// devices of a team prove the log to each other while its holder answers nothing.
 func (self *ConfigClient) authProofAt(after uint64, expected *ConfigState) ([][]byte, error) {
-	self.followLock.Lock()
-	defer self.followLock.Unlock()
 	log := self.configLog.Load()
 	if log == nil {
 		return nil, ErrHeadCheckProofNotFound
@@ -2366,16 +2373,20 @@ func (self *ConfigClient) authProofAt(after uint64, expected *ConfigState) ([][]
 	}
 	entries := [][]byte{}
 	byteCount := 0
-	for n := after + 1; n <= state.n; n += 1 {
-		kept := log.keptEntry(n)
-		if kept == nil {
-			return nil, ErrHeadCheckProofNotFound
+	next := after + 1
+	for _, kept := range log.keptEntries() {
+		if kept.n < next || state.n < kept.n {
+			continue
 		}
 		byteCount += len(kept.entryBytes)
-		if self.settings.RetainedEntryByteCount < byteCount {
+		if kept.n != next || self.settings.RetainedEntryByteCount < byteCount {
 			return nil, ErrHeadCheckProofNotFound
 		}
 		entries = append(entries, bytes.Clone(kept.entryBytes))
+		next += 1
+	}
+	if next <= state.n {
+		return nil, ErrHeadCheckProofNotFound
 	}
 	return entries, nil
 }

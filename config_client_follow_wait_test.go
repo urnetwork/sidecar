@@ -76,7 +76,8 @@ func TestConfigFollowsEndWithTheirCallsWhileAnotherHasTheLog(t *testing.T) {
 }
 
 // The list of devices, with the times they were admitted, and the plan of a stolen one's revocation read what this device
-// kept: a person needs both most while the log's holder is away.
+// kept, and so does the proof of the log that another device of the team asks for: they are needed most while the log's
+// holder is away.
 func TestDevicesShowAndAreRevokedWhileAFollowHasTheLog(t *testing.T) {
 	world := newTestConfigClientWorld(t)
 	stolen := world.net.device("owner phone", world.net.ownerMemberId)
@@ -97,6 +98,15 @@ func TestDevicesShowAndAreRevokedWhileAFollowHasTheLog(t *testing.T) {
 		return errors.Join(err, errors.New("the phone or its time is not in it"))
 	}); err != nil {
 		t.Errorf("the list of devices: %v", err)
+	}
+	if err := testConfigFollowHeld(t, "the proof for a peer", func() error {
+		proof, err := client.AuthProof(1)
+		if err == nil && uint64(len(proof)) != client.Pin().GetVersion()-1 {
+			err = errors.New("the proof does not reach this device's pin")
+		}
+		return err
+	}); err != nil {
+		t.Errorf("the proof for a peer: %v", err)
 	}
 	if err := testConfigFollowHeld(t, "a stolen device's plan", func() error {
 		plan, err := owner.PreviewDeviceRevoke(t.Context(), stolen.sidecarId, DeviceRevokeCompromise, time.UnixMilli(admittedAt), 0)
