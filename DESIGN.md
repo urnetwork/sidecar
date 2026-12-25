@@ -16535,7 +16535,8 @@ words     typed while the imported store waits for them, they go to its log alon
           imported log admits already, as one that used that store before, files nothing: the words are held to the
           member's binding there and to its genesis_sig (the anchor row), under the config key the device's own
           keychain still has, and the store then opens with that keychain's keys. An export another made up can name
-          the device and the words' hash, never sign its Genesis
+          the device and the words' hash, never sign its Genesis. Once they are held to both, the words end the
+          restore's wait for other devices' later entries here too, since the device's own admin rows come next
 open      once the imported log admits this device, the storage status says words again. Typed again, they take that
           log's config key from the member's recovery wrap, check its Genesis against the words' genesis_sig before any
           key is kept (the anchor row), and then take each repo's key by its wrap. A failure stops this import for good

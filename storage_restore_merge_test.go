@@ -6,10 +6,15 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // §11.13.1's export read into the store in use, up to the words that open it: a phone on another device's store takes
@@ -233,8 +238,97 @@ func TestAnExportOfAStoreThisDeviceUsedFilesNothing(t *testing.T) {
 	if now := store.Pin().GetVersion(); now != tip {
 		t.Errorf("the words took the export's log from %d to %d", tip, now)
 	}
+	if _, waiting := phone.component.restoredService(); waiting == nil {
+		t.Error("words that opened nothing ended the restore's wait for other devices' later entries")
+	}
 	phone.expectRestored("still closed", StorageRestoredWords)
 	if migrations, err := phone.sidecar.StorageMigrations().List(); err != nil || len(migrations) != 0 {
 		t.Errorf("a closed store's move is recorded: %d, %v", len(migrations), err)
+	}
+}
+
+// A device the export's log admits already files nothing with the words, so nothing of theirs ends the restore's wait
+// for other devices' later entries, during which that log takes no entry. The wait ends as the device makes itself an
+// admin there, the first entry of its own, and stays ended.
+func TestADeviceAnImportAdmitsBecomesItsReposAdmin(t *testing.T) {
+	repoId := Id{}
+	loss := newStorageRestoreTestLossWith(t, func(net *testConfigNet) { repoId = net.createRepo("notes") }, "new phone")
+	nasId := NewId()
+	phone := newStorageRestoreTestPhoneAt(t, loss, &nasId)
+	if err := phone.importExport(t.Context(), loss.folder); err != nil {
+		t.Fatal(err)
+	}
+	record, err := phone.sidecar.storageStateRecord()
+	if err != nil {
+		t.Fatal(err)
+	}
+	clients := phone.importClients(loss, storageImportedRef(phone.device.sidecarId, record.StoreRestored))
+
+	admin := &protocol.RepoAdmin{
+		RepoId: repoId.Bytes(), SidecarId: phone.device.sidecarId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD,
+	}
+	refused := &SidecarApiError{}
+	if err := clients.file(t.Context(), bridge.SignedType_SIGNED_REPO_ADMIN, admin); !errors.As(err, &refused) || refused.Code != SidecarApiCodeRestoreRequired {
+		t.Fatalf("an entry while the restore waits: %v", err)
+	}
+	repos, err := phone.sidecar.administerImported(t.Context(), clients, phone.device.sidecarId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(repos, func(repo *SidecarMigrationRepo) bool { return repo.RepoId == repoId && repo.Admin }) {
+		t.Errorf("the device is no admin of the export's repo: %+v", repos)
+	}
+	phone.reopen()
+	if service, waiting := phone.component.restoredService(); service == nil || waiting != nil {
+		t.Errorf("opened again, the imported store is open: %t, and waits: %t", service != nil, waiting != nil)
+	}
+}
+
+// The clients of the imported store source on a phone its log admits, as the words leave them open: over that store's
+// own log, with the phone's identity key in its keychain. The heads are the lost network's, whose repos the export of a
+// test holds no files of.
+func (self *storageRestoreTestPhone) importClients(loss *storageRestoreTestLoss, source *StorageStoreRef) *StorageMigrationStoreClients {
+	self.t.Helper()
+	func() {
+		self.sidecar.stateLock.Lock()
+		defer self.sidecar.stateLock.Unlock()
+		self.sidecar.lifecycle.state = SidecarStateOffline
+	}()
+	_, clientSeed := testBindingSeeds()
+	keys := &sidecarIdentityKeys{identitySeed: self.device.key.Seed(), clientKeySeed: clientSeed}
+	binding, err := NewSidecarIdentityBinding(&SidecarIdentityBinding{
+		NetworkId: self.networkId, SidecarId: self.device.sidecarId, ClientId: NewId(), Generation: 1, IssuedAt: self.clock.Now(),
+	}, keys.identitySeed, keys.clientKeySeed)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	if _, err := persistSidecarIdentity(self.sidecar.currentCoreSecrets(), keys, binding); err != nil {
+		self.t.Fatal(err)
+	}
+	log, err := self.sidecar.StoreHandle(*source).LogClient()
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	projection := &storageMigrationProjection{reader: log, genesis: bridge.GenesisChain(loss.net.signedGenesis)}
+	settings := DefaultConfigClientSettings()
+	settings.LogSettings = testConfigLogSettings()
+	settings.Log = NewNoopLogger()
+	config, err := NewConfigClient(self.t.Context(), &ConfigClientArgs{
+		NetworkId: self.networkId, GenesisChain: projection.genesis, Projection: projection.withSigningKeys(),
+		Heads: newTestConfigHeadReader(loss.net), Store: newTestConfigClientStore(), Gkm: &testConfigGkm{},
+		Clock: self.clock, Settings: settings,
+		beforeWork: func(ctx context.Context) (func(), error) {
+			// each refresh follows the log itself, as in production
+			<-ctx.Done()
+			return nil, ctx.Err()
+		},
+	})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	self.t.Cleanup(config.Close)
+	return &StorageMigrationStoreClients{
+		Config: config, Log: log, projection: projection,
+		driver: storageMigrationDriver{ctx: self.t.Context(), sidecar: self.sidecar, expected: self.sidecar.currentIdentity()},
 	}
 }
