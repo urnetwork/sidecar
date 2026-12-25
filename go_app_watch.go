@@ -7,7 +7,7 @@
 //	         came before, and gets one WatchEvents, once there is something to tell
 //	merged   between two of them changes wait here, the newest of each path with its own mark. Past WatchEventCount paths
 //	         one rescan takes the place of them all. So a slow program misses no file, and nothing piles up
-//	own      what this process's own sidecar wrote is told and marked. A program that asks for skipOwn doesn't get it,
+//	own      what this process itself wrote is told and marked (go_app_own.go). A program that asks for skipOwn doesn't get it,
 //	         and still hears what somebody else changed before it at the same path
 //	itself   a program that writes to the folder at each event sets itself off. It gets at most one answer for each time
 //	         it asked, so each turn costs it a write, which the storage's own limits hold up
@@ -48,8 +48,8 @@ func goAppEvsWatchCall(ctx context.Context, run *goAppRun, request *goAppRequest
 	if err != nil {
 		return err
 	}
-	follower, err := repo.FollowFolder(ctx, &EvsFollowArgs{Folder: place.path, Since: args.Since, Skip: func(signerId Id) bool {
-		return args.SkipOwn && run.wrote(signerId)
+	follower, err := repo.FollowFolder(ctx, &EvsFollowArgs{Folder: place.path, Since: args.Since, Skip: func(signerId Id, version uint64) bool {
+		return args.SkipOwn && run.wrote(ctx, place.repoId, signerId, version)
 	}})
 	switch {
 	case errors.Is(err, ErrEvsFollowSince):
@@ -75,6 +75,8 @@ type goAppWatchChange struct {
 	order int
 	// this one, or one of the same path that it took the place of, taints
 	untrusted bool
+	// this process wrote it
+	own bool
 }
 
 // One followed folder. It belongs to the goroutine of its call.
@@ -172,7 +174,7 @@ func (self *goAppWatch) merge(ctx context.Context, changes *EvsFolderChanges) {
 			continue
 		}
 		self.count += 1
-		next := &goAppWatchChange{change: change, order: self.count}
+		next := &goAppWatchChange{change: change, order: self.count, own: self.run.wrote(ctx, self.place.repoId, change.SignerSidecarId, change.Version)}
 		before := self.pathChanges[change.Path]
 		next.untrusted = before != nil && before.untrusted ||
 			harnessEvsTrust(&EvsFileInfo{SignerSidecarId: change.SignerSidecarId, Provenance: change.Provenance}, self.run.deviceId) == harnessDesignTrustUntrusted
@@ -214,7 +216,7 @@ func (self *goAppWatch) send(ctx context.Context, stream *wire.Stream) error {
 			}
 		}
 		for _, waits := range waiting {
-			event := &wire.WatchEvent{Op: wire.WatchWritten, Path: waits.change.Path, Version: waits.change.Since, Own: self.run.wrote(waits.change.SignerSidecarId)}
+			event := &wire.WatchEvent{Op: wire.WatchWritten, Path: waits.change.Path, Version: waits.change.Since, Own: waits.own}
 			switch waits.change.Op {
 			case EvsFolderCreated:
 				event.Op = wire.WatchCreated
@@ -253,12 +255,6 @@ func (self *goAppRun) mayRead(place *goAppEvsPlace) error {
 		return errGoAppRefused
 	}
 	return nil
-}
-
-// Whether a push is this process's own: the process has a sidecar to itself, once it joined.
-func (self *goAppRun) wrote(signerId Id) bool {
-	writerId, joined := self.writerId()
-	return joined && writerId == signerId
 }
 
 // Notes a watch, false where the run has as many as it may.

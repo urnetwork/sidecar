@@ -139,7 +139,7 @@ func (self *goAppTestStorage) putAll(versions ...*goAppTestVersion) {
 
 func (self *goAppTestStorage) appendWithLock(path string, version *goAppTestVersion) {
 	versions := self.pathVersions[path]
-	change := &EvsFolderChange{Op: EvsFolderWritten, Path: path, SignerSidecarId: version.signerId, Provenance: version.provenance}
+	change := &EvsFolderChange{Op: EvsFolderWritten, Path: path, SignerSidecarId: version.signerId, Version: uint64(len(self.changes)) + 1, Provenance: version.provenance}
 	switch {
 	case version.removed:
 		change.Op = EvsFolderRemoved
@@ -303,7 +303,7 @@ func (self *goAppTestRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsW
 	written := &goAppTestVersion{content: string(content), removed: args.Remove, signerId: self.deviceId,
 		provenance: &EvsPushProvenance{AgentId: args.AgentId, Tainted: args.Tainted}}
 	self.storage.appendWithLock(args.Path, written)
-	return &EvsWriteResult{PathVersion: uint64(len(versions)) + 1}, nil
+	return &EvsWriteResult{Version: uint64(len(self.storage.changes)), PathVersion: uint64(len(versions)) + 1}, nil
 }
 
 func (self *goAppTestRepo) WriteAtTip(ctx context.Context, args *EvsWriteAtTipArgs) (*EvsWriteAtTipResult, error) {
@@ -330,14 +330,14 @@ func (self *goAppTestRepo) WriteAtTip(ctx context.Context, args *EvsWriteAtTipAr
 	self.storage.appendWithLock(args.Path, &goAppTestVersion{content: string(content), removed: args.Remove, signerId: self.deviceId,
 		provenance: &EvsPushProvenance{AgentId: args.AgentId, Tainted: args.Tainted}})
 	self.storage.commits = append(self.storage.commits, args.AgentLabel+": "+args.Message)
-	return &EvsWriteAtTipResult{PathVersion: uint64(len(versions)) + 1}, nil
+	return &EvsWriteAtTipResult{Version: uint64(len(self.storage.changes)), PathVersion: uint64(len(versions)) + 1}, nil
 }
 
 // A folder that a test's repo follows.
 type goAppTestFollower struct {
 	repo    *goAppTestRepo
 	folder  string
-	skip    func(signerSidecarId Id) bool
+	skip    func(signerSidecarId Id, version uint64) bool
 	at      int
 	changed chan struct{}
 }
@@ -379,20 +379,24 @@ func (self *goAppTestFollower) Next(ctx context.Context) (*EvsFolderChanges, err
 	}
 	storage := self.repo.storage
 	storage.stateLock.Lock()
-	defer storage.stateLock.Unlock()
-	told := &EvsFolderChanges{Rescan: self.at < storage.forgotten, Since: strconv.Itoa(len(storage.changes))}
+	at, changes, forgotten := self.at, slices.Clone(storage.changes), storage.forgotten
+	storage.stateLock.Unlock()
+	told := &EvsFolderChanges{Rescan: at < forgotten, Since: strconv.Itoa(len(changes))}
 	if !told.Rescan {
-		for i, change := range storage.changes[self.at:] {
+		for i, change := range changes[at:] {
 			path, ok := strings.CutPrefix(change.Path, self.folder+"/")
-			if !ok || self.skip(change.SignerSidecarId) {
+			// without the lock, as it may wait for a write of the run's
+			if !ok || self.skip(change.SignerSidecarId, change.Version) {
 				continue
 			}
 			below := *change
-			below.Path, below.Since = path, strconv.Itoa(self.at+i+1)
+			below.Path, below.Since = path, strconv.Itoa(at+i+1)
 			told.Changes = append(told.Changes, &below)
 		}
 	}
-	self.at = len(storage.changes)
+	storage.stateLock.Lock()
+	defer storage.stateLock.Unlock()
+	self.at = len(changes)
 	return told, nil
 }
 
@@ -454,6 +458,9 @@ type goAppTestNetwork struct {
 	revoked        [][]byte
 	// called once a name has its grant and before its run knows, nil for none
 	published func()
+
+	// the device's queue, as evsQueued answers it
+	queueIdEntries map[Id]*EvsQueueEntry
 
 	// what its Go apps connect through (go_app_dial_test.go)
 	connector goAppTestConnector
@@ -601,6 +608,12 @@ func (self *goAppTestNetwork) evsRepo(repoId Id) goAppEvsRepo {
 		return repo
 	}
 	return nil
+}
+
+func (self *goAppTestNetwork) evsQueued(queueId Id) (*EvsQueueEntry, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.queueIdEntries[queueId], nil
 }
 
 func (self *goAppTestNetwork) vaultRepo() (goAppEvsRepo, error) {

@@ -300,7 +300,7 @@ func TestEvsFollowPassesOverASigner(t *testing.T) {
 	writer := newEvsFollowTestWriter(t)
 	writer.mustWrite(t, "docs/a", "one")
 	passed := true
-	follower, err := writer.repo.FollowFolder(t.Context(), &EvsFollowArgs{Folder: "docs", Skip: func(signerId Id) bool {
+	follower, err := writer.repo.FollowFolder(t.Context(), &EvsFollowArgs{Folder: "docs", Skip: func(signerId Id, _ uint64) bool {
 		return passed && signerId == writer.world.signer.sidecarId
 	}})
 	if err != nil {
@@ -321,8 +321,9 @@ func TestEvsFollowSaysWhoseAChangeIs(t *testing.T) {
 	writer.mustWrite(t, "docs/a", "one")
 	follower := writer.follow(t, "docs", "")
 	for _, tainted := range []bool{false, true} {
-		if _, err := writer.repo.WritePaths(t.Context(), &EvsWritePathsArgs{Tainted: tainted, Writes: []*EvsPathWrite{
-			{Path: "docs/a", Content: strings.NewReader(fmt.Sprint("tainted ", tainted))}}}); err != nil {
+		written, err := writer.repo.WritePaths(t.Context(), &EvsWritePathsArgs{Tainted: tainted, Writes: []*EvsPathWrite{
+			{Path: "docs/a", Content: strings.NewReader(fmt.Sprint("tainted ", tainted))}}})
+		if err != nil {
 			t.Fatal(err)
 		}
 		writer.test.client.subscriber.runDue(t.Context())
@@ -338,6 +339,9 @@ func TestEvsFollowSaysWhoseAChangeIs(t *testing.T) {
 		change := changes.Changes[0]
 		if change.SignerSidecarId != writer.world.signer.sidecarId || change.Provenance == nil || change.Provenance.Tainted != tainted {
 			t.Errorf("a push with tainted %t is of %s, with %+v", tainted, change.SignerSidecarId, change.Provenance)
+		}
+		if change.Version == 0 || change.Version != written.Version {
+			t.Errorf("a push at version %d is told as one at %d", written.Version, change.Version)
 		}
 	}
 }

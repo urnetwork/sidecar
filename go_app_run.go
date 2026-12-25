@@ -179,13 +179,13 @@ type goAppRun struct {
 	readMinute    int64
 	readFolders   map[string]bool
 	publishDenied bool
-	// the sidecar of its own that it joined the network with, nil before its first need of one
-	joinedId *Id
 	// the engine interprets it, and that took long
 	slow bool
 
 	// what it opened to elsewhere (go_app_dial.go)
 	connections goAppConnections
+	// what it wrote to EVS (go_app_own.go)
+	ownWrites goAppOwnWrites
 }
 
 var (
@@ -244,16 +244,6 @@ func (self *goAppRun) need(ctx context.Context, request *goAppRequest, need *goA
 			return nil, newGoAppError(GoAppCodeClosed, "the call was given up", context.Cause(ctx))
 		}
 	}
-}
-
-// The sidecar that this run writes as, false until it joined the network: what a change of its own is told apart by.
-func (self *goAppRun) writerId() (Id, bool) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if self.joinedId == nil {
-		return Id{}, false
-	}
-	return *self.joinedId, true
 }
 
 // The person's answer to a question, already stored where it lasts.
