@@ -9,8 +9,10 @@ import "golang.org/x/sys/windows"
 func harnessMainThread() bool { return false }
 
 // Windows ends background mode only on the thread that is in it, so no
-// thread is named here and none is lifted.
-func harnessCurrentThread() uintptr           { return 0 }
+// thread is named here.
+func harnessCurrentThread() uintptr { return 0 }
+
+// Lifts nothing: only the lowered thread itself could end its background mode.
 func harnessLiftThread(thread uintptr) func() { return nil }
 
 // THREAD_MODE_BACKGROUND_BEGIN takes a pseudo-handle to the calling
