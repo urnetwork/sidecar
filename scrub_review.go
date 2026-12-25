@@ -652,3 +652,9 @@ func (self *scrubRuleReview) worded(repo Id, received []*scrubFlagReceived) map[
 	}
 	return words
 }
+
+// Whether sidecarId is an enclave of the person's agents.
+func scrubEnclave(auth RecordAuthView, sidecarId Id) bool {
+	view, ok := auth.(interface{ Enclave(sidecarId Id) bool })
+	return ok && view.Enclave(sidecarId)
+}

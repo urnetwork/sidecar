@@ -150,7 +150,7 @@ func (self testSessionRunStoreView) RunTainted(runId sidecar.Id) bool {
 }
 
 // The device's record, its runs read from runs rather than the world's view.
-func (self *testRecordDevice) openOver(runs sidecar.RecordRunView) *sidecar.SidecarRecord {
+func (self *testRecordDevice) openOverRuns(runs sidecar.RecordRunView) *sidecar.SidecarRecord {
 	self.t.Helper()
 	record, err := sidecar.NewSidecarRecord(&sidecar.SidecarRecordArgs{
 		SidecarId:         self.sidecarId,
@@ -217,7 +217,7 @@ func newTestSessionHostWithRouter(t *testing.T, world *testRecordWorld, mobile b
 	if err != nil {
 		t.Fatal(err)
 	}
-	record := device.openOver(testSessionRunStoreView{runs: runs})
+	record := device.openOverRuns(testSessionRunStoreView{runs: runs})
 	store, err := files.Root().Directory("session", "session")
 	if err != nil {
 		t.Fatal(err)
