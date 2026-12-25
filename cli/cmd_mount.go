@@ -87,34 +87,71 @@ func defaultUrMountSettings() *urMountSettings {
 
 // A target whose network's log a mount call waits for.
 type urStandingTarget interface {
-	awaitStanding(ctx context.Context, timeout time.Duration)
+	awaitStanding(ctx context.Context, timeout time.Duration) error
 }
 
 // Waits until the only hosted network's follower stands or refuses, timeout at most. What it waits for, or why it will
-// not stand, is evsClient's to say.
-func (self *urDaemonNetwork) awaitStanding(ctx context.Context, timeout time.Duration) {
-	if running, err := self.onlySidecar(); err == nil {
-		awaitUrStanding(ctx, running, timeout)
+// not stand, is evsClient's to say. An error where the caller left meanwhile: the call then does nothing more.
+func (self *urDaemonNetwork) awaitStanding(ctx context.Context, timeout time.Duration) error {
+	running, err := self.onlySidecar()
+	if err != nil {
+		return nil
 	}
+	return awaitUrStanding(ctx, running, timeout)
 }
 
-func awaitUrStanding(ctx context.Context, running *sidecar.Sidecar, timeout time.Duration) {
-	if follower := running.ConfigFollower(); follower != nil {
-		waitCtx, cancel := context.WithTimeout(ctx, timeout)
-		defer cancel()
-		_, _ = follower.WaitStanding(waitCtx)
+func awaitUrStanding(ctx context.Context, running *sidecar.Sidecar, timeout time.Duration) error {
+	settings := sidecar.DefaultDaemonLogWaitSettings()
+	settings.Timeout = timeout
+	return running.AwaitLogStanding(ctx, settings)
+}
+
+// methods, each of whose answers that this device has not read the network's log says why too: a full disk, no network, a
+// log it refuses. An agent's tools say no more than that it is unread (mcp's tools_record.go).
+func urSayWhyUnread(target urDaemonTarget, methods []*sidecar.DaemonMethod) []*sidecar.DaemonMethod {
+	network, ok := target.(*urDaemonNetwork)
+	if !ok {
+		return methods
 	}
+	for _, method := range methods {
+		handler := method.Handler
+		method.Handler = func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			result, err := handler(ctx, call)
+			if !errors.Is(err, sidecar.ErrRecordLogUnread) {
+				return result, err
+			}
+			running := call.Sidecar
+			if running == nil {
+				running, _ = network.onlySidecar()
+			}
+			if running == nil {
+				return nil, err
+			}
+			follower := running.ConfigFollower()
+			if follower == nil {
+				return nil, err
+			}
+			if reason := follower.UnreadReason(); reason != "" {
+				return nil, fmt.Errorf("%w: %s", err, reason)
+			}
+			return nil, err
+		}
+	}
+	return methods
 }
 
 // The only hosted network's record, for a command that names a log or reads one: once the network's log stands, waited for
 // as a mount call does, since the command may itself have started the daemon (§5.9) and a record before that has no log to
-// name and no entry to read. One that will not stand is the record's to say (ErrRecordLogUnread).
+// name and no entry to read. One that will not stand is the record's to say (ErrRecordLogUnread), and why urSayWhyUnread's.
+// A caller that left while it waited is answered an error, so a confirmed act it stopped is not carried out.
 func (self *urDaemonNetwork) standingRecord(ctx context.Context) (*sidecar.Sidecar, *sidecar.SidecarRecord, error) {
 	running, err := self.onlySidecar()
 	if err != nil {
 		return nil, nil, err
 	}
-	awaitUrStanding(ctx, running, defaultUrMountSettings().StandTimeout)
+	if err := awaitUrStanding(ctx, running, defaultUrMountSettings().StandTimeout); err != nil {
+		return nil, nil, err
+	}
 	record, err := running.Record()
 	if err != nil {
 		return nil, nil, err
@@ -423,7 +460,9 @@ func urMountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					return nil, err
 				}
 				if standing, ok := target.(urStandingTarget); ok {
-					standing.awaitStanding(ctx, defaultUrMountSettings().StandTimeout)
+					if err := standing.awaitStanding(ctx, defaultUrMountSettings().StandTimeout); err != nil {
+						return nil, err
+					}
 				}
 				client, err := evs.evsClient()
 				if err != nil {
