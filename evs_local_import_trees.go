@@ -38,6 +38,10 @@ func (self *evsImporter) checkTrees(ctx context.Context, sourceTip EvsGitOid) er
 	for {
 		line, err := lines.ReadString('\n')
 		if errors.Is(err, io.EOF) && line == "" {
+			if err := listing.Ended(); err != nil {
+				// a listing that git broke off says nothing of the trees it did not come to
+				return errors.Join(ctx.Err(), err)
+			}
 			return ctx.Err()
 		}
 		if err != nil {

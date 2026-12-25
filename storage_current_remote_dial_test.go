@@ -21,6 +21,7 @@ type storageStaleDialTestKey struct{}
 // Answers each request, as the holder does on a stream that is open already: it dials nothing.
 type storageOpenStreamTestTransport struct{}
 
+// An empty answer at once.
 func (self storageOpenStreamTestTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: http.NoBody, Request: request}, nil
 }

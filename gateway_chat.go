@@ -39,6 +39,7 @@ const (
 	gatewayChatObjectCompletion = "chat.completion"
 	gatewayChatFinishStop       = "stop"
 	gatewayChatFinishToolCalls  = "tool_calls"
+	gatewayChatFinishLength     = "length"
 	gatewayChatDone             = "[DONE]"
 	gatewayChatRoleTool         = "tool"
 	gatewayChatRoleFunction     = "function"
@@ -505,8 +506,12 @@ func (self *gatewayChatProducer) message() gatewayJsonObject {
 	return message
 }
 
-// The finish reason: tool_calls where the model called any.
+// The finish reason: length where the provider said the answer reached its output limit, tool_calls where the model
+// called any.
 func (self *gatewayChatProducer) finishReason() string {
+	if self.used != nil && self.used.outputCut {
+		return gatewayChatFinishLength
+	}
 	if 0 < len(self.toolCalls) {
 		return gatewayChatFinishToolCalls
 	}

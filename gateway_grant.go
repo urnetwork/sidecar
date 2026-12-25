@@ -96,6 +96,9 @@ type GatewayGrant struct {
 	MonthNanoUsd *int64 `json:"month_nano_usd,omitempty"`
 	// Raises above the default waiting on kind 21's approval.
 	PendingRaises []*GatewayGrantRaise `json:"pending_raises,omitempty"`
+	// The newest approved raise of each period that names an amount above: it lifts that amount while it lifts the
+	// agent's budget (budget_raises.go), and the grant is held to its own again after it.
+	Raises        []*GatewayGrantRaise `json:"raises,omitempty"`
 	CreatedMillis int64                `json:"created_millis"`
 	// 0 for none.
 	ExpiresMillis int64 `json:"expires_millis,omitempty"`
@@ -103,12 +106,14 @@ type GatewayGrant struct {
 	UnboundRunId *Id `json:"unbound_run_id,omitempty"`
 }
 
-// A raise above the default waiting on its approval.
+// A raise of a grant, by its approval.
 type GatewayGrantRaise struct {
 	// day or month.
 	Period        string `json:"period"`
 	AmountNanoUsd int64  `json:"amount_nano_usd"`
 	ApprovalId    Id     `json:"approval_id"`
+	// The end of the UTC day or month it lifts, in ms since the epoch; 0 while it waits.
+	UntilMillis int64 `json:"until_millis,omitempty"`
 }
 
 // A deep copy.
@@ -128,6 +133,11 @@ func (self *GatewayGrant) clone() *GatewayGrant {
 	for _, raise := range self.PendingRaises {
 		copied := *raise
 		cloned.PendingRaises = append(cloned.PendingRaises, &copied)
+	}
+	cloned.Raises = nil
+	for _, raise := range self.Raises {
+		copied := *raise
+		cloned.Raises = append(cloned.Raises, &copied)
 	}
 	if self.UnboundRunId != nil {
 		runId := *self.UnboundRunId
@@ -279,10 +289,43 @@ func gatewayGrantBudgets(sidecar *Sidecar) ([]*ComputeBudgetGrant, error) {
 	grants := []*ComputeBudgetGrant{}
 	for _, view := range views {
 		grant := view.Grant
-		grants = append(grants, &ComputeBudgetGrant{Id: grant.GrantId, AgentId: grant.AgentId, Name: grant.Harness + ", agent " + grant.AgentLabel,
-			DayNanoUsd: amount(grant.DayNanoUsd), MonthNanoUsd: amount(grant.MonthNanoUsd)})
+		budget := &ComputeBudgetGrant{Id: grant.GrantId, AgentId: grant.AgentId, Name: grant.Harness + ", agent " + grant.AgentLabel,
+			DayNanoUsd: amount(grant.DayNanoUsd), MonthNanoUsd: amount(grant.MonthNanoUsd)}
+		// one that still waits here may have been approved since, with nobody left who asked
+		for _, raise := range slices.Concat(grant.PendingRaises, grant.Raises) {
+			budget.RaiseApprovalIds = append(budget.RaiseApprovalIds, raise.ApprovalId)
+		}
+		grants = append(grants, budget)
 	}
 	return grants, nil
+}
+
+// Shows each raise of views' grants that the broker took with nobody left who asked, which the store still holds as
+// waiting, as what it is: made, and until when.
+func (self *Sidecar) settleGrantRaises(views []*GatewayGrantView) {
+	budgets, err := sidecarComputeComponent[sidecarBudgets](self, budgetComponentName)
+	identity := self.currentIdentity()
+	if err != nil || identity == nil {
+		return
+	}
+	made := map[Id]time.Time{}
+	for _, raise := range budgets.raisesOf(identity) {
+		made[raise.ApprovalId] = raise.NotAfter
+	}
+	now := self.clock.Now()
+	for _, view := range views {
+		waiting := []*GatewayGrantRaise{}
+		for _, raise := range view.Grant.PendingRaises {
+			until, ok := made[raise.ApprovalId]
+			if !ok {
+				waiting = append(waiting, raise)
+			} else if now.Before(until) {
+				raise.UntilMillis = until.UnixMilli()
+				view.Grant.Raises = append(view.Grant.Raises, raise)
+			}
+		}
+		view.Grant.PendingRaises = waiting
+	}
 }
 
 // The agent whose budgets a raise of grantId lifts beside the grant's. See computeGrantAgents.
@@ -509,6 +552,8 @@ func (self *GatewayGrantStore) Make(ctx context.Context, args *GatewayGrantArgs)
 		grant.Harness, grant.AgentLabel, grant.AgentId = args.Harness, args.AgentLabel, args.AgentId
 		grant.Models = slices.Clone(args.Models)
 		grant.DayNanoUsd, grant.MonthNanoUsd = args.DayNanoUsd, args.MonthNanoUsd
+		// raises of the amounts it had
+		grant.Raises = nil
 		grant.ExpiresMillis = args.ExpiresMillis
 		made = grant.clone()
 		return grants, nil
@@ -595,6 +640,7 @@ func (self *GatewayGrantStore) Views(networkId Id) ([]*GatewayGrantView, error) 
 			continue
 		}
 		view := &GatewayGrantView{NetworkId: networkId, Grant: grant.clone(), BindCommand: GatewayTokenCommand(grant.Harness, grant.AgentLabel)}
+		view.Grant.Raises = slices.DeleteFunc(view.Grant.Raises, func(raise *GatewayGrantRaise) bool { return raise.UntilMillis <= now.UnixMilli() })
 		for _, record := range self.hashTokens {
 			if record.GrantId != grant.GrantId || record.ExpiresMillis <= now.UnixMilli() {
 				continue
@@ -820,8 +866,8 @@ func (self *GatewayGrantStore) noteRaise(ctx context.Context, grantId Id, period
 }
 
 // Notes what `ur compute budget raise --grant` came to, result: pending with its approval, so ur gateway grants names it,
-// or done, which drops the pending one and lifts an amount of the grant's own. A grant held to its agent's budget stays
-// so: the same raise lifted that (QD-1436).
+// or done, which drops the pending one and lifts an amount of the grant's own until the day or month raised ends. A grant
+// held to its agent's budget stays so: the same raise lifted that (QD-1436).
 func (self *GatewayGrantStore) noteBudgetRaise(ctx context.Context, args *ComputeBudgetRaiseArgs, result *ComputeBudgetRaiseResult) error {
 	if result.Outcome == ComputeBudgetRaisePending {
 		return self.noteRaise(ctx, *args.GrantId, args.Period, args.AmountNanoUsd, result.ApprovalId)
@@ -832,12 +878,20 @@ func (self *GatewayGrantStore) noteBudgetRaise(ctx context.Context, args *Comput
 			return nil, ErrGatewayGrantUnknown
 		}
 		grant := grants[index]
-		grant.PendingRaises = slices.DeleteFunc(grant.PendingRaises, func(raise *GatewayGrantRaise) bool { return raise.Period == args.Period })
-		own := map[string]**int64{gatewayBudgetDay: &grant.DayNanoUsd, gatewayBudgetMonth: &grant.MonthNanoUsd}[args.Period]
-		if own != nil && *own != nil {
-			amount := args.AmountNanoUsd
-			*own = &amount
+		approvalId := cmp.Or(args.ApprovalId, result.spentApprovalId)
+		for _, raise := range grant.PendingRaises {
+			if approvalId == nil && raise.Period == args.Period && raise.AmountNanoUsd == args.AmountNanoUsd {
+				approvalId = &raise.ApprovalId
+			}
 		}
+		grant.PendingRaises = slices.DeleteFunc(grant.PendingRaises, func(raise *GatewayGrantRaise) bool { return raise.Period == args.Period })
+		own := map[string]*int64{gatewayBudgetDay: grant.DayNanoUsd, gatewayBudgetMonth: grant.MonthNanoUsd}[args.Period]
+		if own == nil || approvalId == nil {
+			return grants, nil
+		}
+		_, untilMillis := budgetLedgerWindow(&ComputeBudget{Period: ComputeBudgetPeriod(computeBudgetPeriods[args.Period])}, self.clock.Now())
+		grant.Raises = append(slices.DeleteFunc(grant.Raises, func(raise *GatewayGrantRaise) bool { return raise.Period == args.Period }),
+			&GatewayGrantRaise{Period: args.Period, AmountNanoUsd: args.AmountNanoUsd, ApprovalId: *approvalId, UntilMillis: untilMillis})
 		return grants, nil
 	})
 }
@@ -922,6 +976,9 @@ func (self *GatewayServer) ListGrants(network string, hello *DaemonHello) (*Gate
 		if err != nil {
 			reply.Unread = append(reply.Unread, fmt.Sprintf("network %s: %s", hosted.NetworkId, err))
 			continue
+		}
+		if sidecar, ok := hosted.Network.(*Sidecar); ok {
+			sidecar.settleGrantRaises(views)
 		}
 		reply.Grants = append(reply.Grants, views...)
 	}

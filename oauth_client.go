@@ -254,6 +254,13 @@ func (self *ConnectionClient) token(ctx context.Context, args *ConnectionTokenAr
 			return nil, err
 		}
 		if err := connectionUsable(entry.Connection); err != nil {
+			if attempt := self.unspentAttempt(store, entry, me); attempt != nil {
+				// given up over this device's own refresh, which spent nothing: put back, and read again
+				if err := self.clearAttempt(ctx, attempt); err != nil {
+					return nil, serviceRefusal(ServiceCodeUnreachable, err, "a refresh that spent nothing could not be put back yet")
+				}
+				continue
+			}
 			self.drop(args.RepoId)
 			return nil, err
 		}

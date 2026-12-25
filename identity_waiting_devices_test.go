@@ -74,6 +74,34 @@ func TestWaitingDeviceIsAskedAboutOnce(t *testing.T) {
 	}
 }
 
+// As many devices of one answer are looked at as the settings say, in the order api names them.
+func TestWaitingDevicesAreLookedAtUpToTheirSetting(t *testing.T) {
+	world := newTestDeviceAdmission(t)
+	if count := world.sidecar.settings.waitingDeviceCount(); count != 16 || (&SidecarSettings{}).waitingDeviceCount() != count {
+		t.Fatalf("by default %d devices are looked at", count)
+	}
+	world.consentSelf()
+	waiting := &world.sidecar.waitingDevices
+	awaitTestState(t, "the end of the pass the world's authority began", func() bool {
+		waiting.stateLock.Lock()
+		defer waiting.stateLock.Unlock()
+		return !waiting.running
+	})
+	// api names this device too, which asks about nothing, before the one that waits
+	waiting.set([]SidecarSyncCoreDevice{
+		{SidecarId: world.sidecar.currentIdentity().SidecarId, MemberId: world.memberId}, {SidecarId: world.api.target, MemberId: world.memberId},
+	})
+	for looked, want := range []int{0, 1} {
+		world.sidecar.settings.WaitingDeviceCount = 1 + looked
+		if err := world.sidecar.openWaitingDevicesPass(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if items := world.pending(t); len(items) != want {
+			t.Errorf("%d devices looked at ask %d questions, want %d", 1+looked, len(items), want)
+		}
+	}
+}
+
 // The pass runs under the context the Sidecar held when it was asked for, which its own goroutine does not read later: a
 // test's world that set its context after its authority raced that read.
 func TestWaitingDevicesPassKeepsTheContextItWasAskedUnder(t *testing.T) {
@@ -251,10 +279,12 @@ type testSelfAdmitOffAuthority struct {
 	*testAdmitsAloneAuthority
 }
 
+// None is pending.
 func (self *testSelfAdmitOffAuthority) PendingProposal(proposalId []byte) *bridge.ProposalRow {
 	return nil
 }
 
+// Settings with self_admit off.
 func (self *testSelfAdmitOffAuthority) Settings() *bridge.ProjectionSettings {
 	return &bridge.ProjectionSettings{SelfAdmit: uint32(protocol.SelfAdmitMode_SELF_ADMIT_MODE_OFF)}
 }

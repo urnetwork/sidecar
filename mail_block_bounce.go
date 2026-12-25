@@ -68,6 +68,12 @@ func mailBlockReturned(message io.Reader, settings *MailBlockSettings) (Id, bool
 	return sendId, failed && sendId != (Id{})
 }
 
+// Whether err is of a file that was read and is no record this device can use, which it is at every read, and not of a
+// read that failed.
+func mailBlockUnread(err error) bool {
+	return errors.Is(err, errMailBlockInvalid) || errors.Is(err, ErrMailOutcomeFileInvalid) || errors.Is(err, ErrMailStoreTooLarge)
+}
+
 // The send a Message-ID of MailOutboxMessageId's form names, or none.
 func mailBlockSendId(messageId string) Id {
 	name, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimSpace(messageId), "<"), "@")
@@ -85,7 +91,9 @@ func mailBlockSendId(messageId string) Id {
 // Marks the automatic reply a notice returns as failed, where the notice was
 // received inside the reply's own window: in a downgrade's grace it waits
 // for weeks before it is filed. A concurrent change is this call's error,
-// so the notice is read again before it is filed.
+// so the notice is read again before it is filed. A record that does not
+// decode is no such error: the history keeps what it says, and the notice
+// is filed, since an error would hold it and all the mail after it.
 func (self *MailClient) mailBlockBounce(ctx context.Context, repo Id, deposit *protocol.MailDeposit, receiveTime time.Time, message BlobSource) error {
 	// a delivery notice uses the null reverse path
 	if message == nil || len(deposit.GetMailFrom()) != 0 {
@@ -101,6 +109,10 @@ func (self *MailClient) mailBlockBounce(ctx context.Context, repo Id, deposit *p
 		return nil
 	}
 	book, err := self.blockBook(ctx)
+	if mailBlockUnread(err) {
+		self.log.Warningf("[mail]a returned reply is not noted, a block decision does not decode: %v", err)
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -113,7 +125,7 @@ func (self *MailClient) mailBlockBounce(ctx context.Context, repo Id, deposit *p
 			continue
 		}
 		sent, _, err := mailbox.ReadSendOutcomes(ctx, record.effectKey())
-		if errors.Is(err, ErrSmtpMailboxNotFound) {
+		if errors.Is(err, ErrSmtpMailboxNotFound) || mailBlockUnread(err) {
 			continue
 		}
 		if err != nil {

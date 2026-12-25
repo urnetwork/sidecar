@@ -59,6 +59,7 @@ func newUnhintedTestWorld(t *testing.T, interval time.Duration, versions map[str
 	return world
 }
 
+// Notes the ask, and answers the versions set or nothing.
 func (self *unhintedTestWorld) answer(ctx context.Context, cursor []byte) (*protocol.PollResponse, error) {
 	self.asked = append(self.asked, time.Since(self.started))
 	if 0 < self.hold {
@@ -85,6 +86,7 @@ func (self *unhintedTestWorld) pass(by time.Duration) []time.Duration {
 	return self.take()
 }
 
+// The times asked since the last take.
 func (self *unhintedTestWorld) take() []time.Duration {
 	asked := self.asked
 	self.asked = nil
@@ -96,12 +98,14 @@ func (self *unhintedTestWorld) sleep(by time.Duration) {
 	self.clock.slept.Add(int64(by))
 }
 
+// Turns the slower asks on or off, and answers what was asked by then.
 func (self *unhintedTestWorld) setUnhinted(unhinted bool) []time.Duration {
 	self.feed.setUnhinted(unhinted)
 	synctest.Wait()
 	return self.take()
 }
 
+// Requires the asks to have come at want.
 func requireUnhintedAsks(t *testing.T, what string, asked []time.Duration, want ...time.Duration) {
 	t.Helper()
 	if !slices.Equal(asked, want) {
@@ -182,8 +186,34 @@ func TestPushFeedAsksASilentServiceEverLess(t *testing.T) {
 			requireUnhintedAsks(t, "to", world.setUnhinted(false))
 			requireUnhintedAsks(t, "fro", world.setUnhinted(true))
 		}
+		requireUnhintedAsks(t, "looking on", world.pass(20*time.Second), at(1215)...)
 		world.versions = map[string]uint64{PushTopicCore: 1}
-		requireUnhintedAsks(t, "answered again", world.pass(330*time.Second), at(1500, 1515, 1530)...)
+		requireUnhintedAsks(t, "answered again", world.pass(330*time.Second), at(1515, 1530, 1545)...)
+	})
+}
+
+// A person who turns to the page soon after a request failed, or while one fails, is asked for when the interval since that
+// request is over, not at the end of a backoff that grew to minutes before they came. One who looked away again is not.
+func TestPushFeedAsksForAPersonWhoTurnedSoonAfterAFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		world := newUnhintedTestWorld(t, 15*time.Second, nil)
+		defer world.feed.close()
+		// asked last at 511 s, and next at 811 s
+		world.pass(516 * time.Second)
+		requireUnhintedAsks(t, "they turn to the page", world.setUnhinted(true))
+		requireUnhintedAsks(t, "soon after a failure", world.pass(10*time.Second), 526*time.Second)
+
+		for _, unhinted := range []bool{false, true, false} {
+			requireUnhintedAsks(t, "to and fro", world.setUnhinted(unhinted))
+		}
+		requireUnhintedAsks(t, "they look away", world.pass(20*time.Second))
+		requireUnhintedAsks(t, "they turn back", world.setUnhinted(true), 546*time.Second)
+
+		world.hold = 5 * time.Second
+		requireUnhintedAsks(t, "a request under way", world.pass(302*time.Second), 846*time.Second)
+		requireUnhintedAsks(t, "away", world.setUnhinted(false))
+		requireUnhintedAsks(t, "they turn back while it runs", world.setUnhinted(true))
+		requireUnhintedAsks(t, "it fails", world.pass(18*time.Second), 861*time.Second)
 	})
 }
 
@@ -581,6 +611,8 @@ func TestAGenerationSaysWhenNoPushReachesItsPerson(t *testing.T) {
 	platform := newTestSidecarPlatform()
 	sidecar := newTestRunningSidecar(t, instance, &enrollment.networkId, testSidecarSettings(platform))
 	awaitSidecarStatus(t, sidecar, atStatus(SidecarStateOffline, 1))
+	// the status names a generation before its leg has started, and it is published only then
+	awaitTestRunningGeneration(sidecar, 1)
 	feed := sidecar.runningGeneration().leg.(*sidecarConnectGeneration).pushClient.feed
 	reached := func() bool {
 		feed.stateLock.Lock()

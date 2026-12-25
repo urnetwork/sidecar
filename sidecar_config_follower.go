@@ -115,7 +115,13 @@ type SidecarConfigFollowerStatus struct {
 	// Since when K_sock has been due to rotate, on a member device whose socket_key_overdue stands (§9.4); zero while
 	// none does. It stands until a head rotates the key, where the event is raised once.
 	SocketKeyOverdueSince time.Time
+	// Since when each try to read the log has failed, until one ends well: zero while none has, and once the follower
+	// stands, refused or closed.
+	FailingSince time.Time
 }
+
+// What a person reads while this device's disk has no room for the log it keeps.
+const sidecarConfigDiskFullReason = "this device's disk is full, so it cannot read the network's log. Make room on it, and it goes on by itself"
 
 // What a person reads while K_sock's rotation is overdue: the devices that were taken away still hold the key, and
 // only an Owner's or Admin's device can change it.
@@ -131,11 +137,15 @@ type SidecarConfigFollowerSettings struct {
 	// few times an hour. Both must be positive.
 	AnchorRetryInterval    time.Duration
 	AnchorRetryMaxInterval time.Duration
+	// Where that doubling stops while this device's own disk is full: 1 min, since the person who makes room waits for
+	// what comes back, and the try asks nothing of a server. Must be at least AnchorRetryInterval.
+	DiskRetryMaxInterval time.Duration
 	// How long one read of api's genesis for first use may take: 60 s, a follow's (ConfigClientSettings.FollowTimeout).
 	// Must be positive.
 	AnchorReadTimeout time.Duration
-	// How long the key client may take to give one of the config repo's generation keys: 10 s. A key it does not give
-	// in time reads as one not held. Must be positive.
+	// How long the key client may take to give one of the config repo's generation keys, or to read the listing of its
+	// generations for a base's plan (sidecar_config_bridge_fold.go): 10 s. A key it does not give in time reads as one
+	// not held, and a listing as one not read. Must be positive.
 	RepoKeyTimeout time.Duration
 	// Whether a sidecar whose enrollment recorded no anchor trusts the first genesis api serves (§5.6's genesis row): a
 	// ur device's, from ur login or ur connect, which shows its SafetyNumber for its admitter to compare. False follows
@@ -155,6 +165,7 @@ func DefaultSidecarConfigFollowerSettings() *SidecarConfigFollowerSettings {
 	return &SidecarConfigFollowerSettings{
 		AnchorRetryInterval:    10 * time.Second,
 		AnchorRetryMaxInterval: 10 * time.Minute,
+		DiskRetryMaxInterval:   1 * time.Minute,
 		AnchorReadTimeout:      60 * time.Second,
 		RepoKeyTimeout:         10 * time.Second,
 		SocketKeyRing:          DefaultSocketKeyRingSettings(),
@@ -209,12 +220,16 @@ type SidecarConfigFollower struct {
 	gkm *sidecarConfigFollowerGkm
 	// what WaitStanding watches; it moves under stateLock, and never out of refused or closed
 	state *MonitorValue[SidecarConfigFollowerState]
+	// one while somebody asked for the log since the start's last try (FollowNow), which ends the wait before the next
+	asked chan struct{}
 
 	// when K_sock fell due, unix milliseconds, while socket_key_overdue stands; else 0 (socket_key_watch.go)
 	socketKeyOverdueMs atomic.Int64
 
 	stateLock sync.Mutex
 	reason    string
+	// since when the start's tries have failed, zero once one ended well
+	failingSince time.Time
 	// why it refused, wrapping ErrSidecarConfigRefused; nil before
 	refusal error
 	// the network, from the first generation's identity
@@ -251,6 +266,7 @@ func (self *Sidecar) FollowConfig(args *SidecarConfigFollowerArgs) (*SidecarConf
 		settings = DefaultSidecarConfigFollowerSettings()
 	}
 	if settings.AnchorRetryInterval <= 0 || settings.AnchorRetryMaxInterval < settings.AnchorRetryInterval ||
+		settings.DiskRetryMaxInterval < settings.AnchorRetryInterval ||
 		settings.AnchorReadTimeout <= 0 || settings.RepoKeyTimeout <= 0 {
 		return nil, fmt.Errorf("%w: the follower's anchor intervals and timeouts", errInvalidSettings)
 	}
@@ -268,6 +284,7 @@ func (self *Sidecar) FollowConfig(args *SidecarConfigFollowerArgs) (*SidecarConf
 		ctx:      ctx,
 		cancel:   cancel,
 		state:    NewMonitorValue(SidecarConfigFollowerWaiting),
+		asked:    make(chan struct{}, 1),
 	}
 	if args.Gkm != nil {
 		follower.gkm = &sidecarConfigFollowerGkm{GkmClient: args.Gkm}
@@ -438,11 +455,37 @@ func (self *SidecarConfigFollower) Status() SidecarConfigFollowerStatus {
 			status.Reason = fmt.Sprintf("%s; joining: the log applied rows-only to %d waits for the config repo's key and a full re-read",
 				status.Reason, unconfirmed.GetVersion())
 		}
-		if err := self.client.FollowError(); err != nil && status.State == SidecarConfigFollowerCatchingUp {
-			status.Reason = fmt.Sprintf("%s; the last read did not end: %v", status.Reason, err)
+		if since, err := self.client.followFailing(); err != nil && status.State == SidecarConfigFollowerCatchingUp {
+			status.FailingSince = since
+			if storeDiskFull(err) {
+				status.Reason = sidecarConfigDiskFullReason
+			} else {
+				status.Reason = fmt.Sprintf("%s; the last read did not end: %v", status.Reason, err)
+			}
+		}
+	}
+	switch status.State {
+	case SidecarConfigFollowerAnchoring, SidecarConfigFollowerCatchingUp:
+		if !self.failingSince.IsZero() {
+			status.FailingSince = self.failingSince
 		}
 	}
 	return status
+}
+
+// Why this device has not read the network's log, in words for the person who waits for it: empty once it stands or is
+// closed.
+func (self *SidecarConfigFollower) UnreadReason() string {
+	status := self.Status()
+	switch {
+	case status.State == SidecarConfigFollowerStanding || status.State == SidecarConfigFollowerClosed:
+		return ""
+	case status.State == SidecarConfigFollowerRefused:
+		return "the network's log is refused here: " + status.Reason
+	case !status.FailingSince.IsZero():
+		return status.Reason
+	}
+	return "it is reading it now, so ask again in a moment"
 }
 
 // Whether this device waits for its admission: a joining device's rows-only pass (QD-817) read the network's log, and
@@ -707,6 +750,25 @@ func (self *SidecarConfigFollower) moveTo(state SidecarConfigFollowerState, reas
 	return true
 }
 
+// As moveTo, for a try of the start that failed, which FailingSince counts from the first of.
+func (self *SidecarConfigFollower) moveToFailing(state SidecarConfigFollowerState, reason string) {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.failingSince.IsZero() {
+			self.failingSince = clockOrReal(self.clock).Now()
+		}
+	}()
+	self.moveTo(state, reason)
+}
+
+// Whether the start's last try failed.
+func (self *SidecarConfigFollower) startFailing() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return !self.failingSince.IsZero()
+}
+
 // Refuses the log for the follower's life: the client stops, so nothing is applied past what refused, and whatever
 // stood comes down, the authority, the acl follower and the member's record. Never blocks: a read of the client's calls it
 // under the client's follow, and the record's own loop makes such reads, so the record comes down beside it.
@@ -778,6 +840,16 @@ func (self *SidecarConfigFollower) followAgain() {
 	}
 }
 
+// Reads the log now rather than at the next interval, for a person who waits for it: whatever stopped the last read, as
+// a disk with no room or a network that was down, may be over. Does not wait for the read.
+func (self *SidecarConfigFollower) FollowNow() {
+	select {
+	case self.asked <- struct{}{}:
+	default:
+	}
+	self.followAgain()
+}
+
 // The start: the anchor, the client on it, the anchored head, then standing. A refusal stops here for the follower's
 // life; anything else is asked again until the follower closes.
 func (self *SidecarConfigFollower) run(networkId Id, sidecarId Id) {
@@ -820,8 +892,9 @@ func (self *SidecarConfigFollower) run(networkId Id, sidecarId Id) {
 
 // The anchor and the client started on it. A store that does not answer yet is no refusal of its log: a device that
 // starts again with its anchor kept is here before its own store has opened, so both are asked again at a doubling
-// interval, and at once when the store in use changes or opens. Neither is a disk with no room to read the kept log
-// through, which a person may make at any time. The follower's error once it has ended.
+// interval, and at once when the store in use changes or opens or a person asks. Neither is a disk with no room, for
+// the kept log's reading or for anything else the client opens with, which a person may make at any time: it is asked
+// again within DiskRetryMaxInterval. The follower's error once it has ended.
 func (self *SidecarConfigFollower) startClientWithRetry(networkId Id) (*ConfigClient, *SidecarAnchor, error) {
 	storeChanged := make(chan struct{}, 1)
 	defer self.sidecar.AddStoreListener(func(*StorageStoreHandle) {
@@ -830,7 +903,7 @@ func (self *SidecarConfigFollower) startClientWithRetry(networkId Id) (*ConfigCl
 		default:
 		}
 	})()
-	wait := self.settings.AnchorRetryInterval
+	wait, said := self.settings.AnchorRetryInterval, ""
 	for {
 		anchor, err := self.anchorWithRetry(networkId)
 		if err != nil {
@@ -848,20 +921,32 @@ func (self *SidecarConfigFollower) startClientWithRetry(networkId Id) (*ConfigCl
 		if ctxErr := self.ctx.Err(); ctxErr != nil {
 			return nil, nil, ctxErr
 		}
+		maxWait := self.settings.AnchorRetryMaxInterval
 		switch {
 		case errors.Is(err, ErrStorageStoreUnreachable):
-			self.moveTo(SidecarConfigFollowerCatchingUp, fmt.Sprintf("waiting for the store of the log: %v", err))
+			self.moveToFailing(SidecarConfigFollowerCatchingUp, fmt.Sprintf("waiting for the store of the log: %v", err))
+		case storeDiskFull(err):
+			self.moveToFailing(SidecarConfigFollowerCatchingUp, sidecarConfigDiskFullReason)
+			maxWait = self.settings.DiskRetryMaxInterval
 		case errors.Is(err, errConfigClientScratch):
-			self.moveTo(SidecarConfigFollowerCatchingUp, fmt.Sprintf("waiting for this device's disk to read the log it keeps: %v", err))
+			self.moveToFailing(SidecarConfigFollowerCatchingUp, fmt.Sprintf("waiting for this device's disk to read the log it keeps: %v", err))
 		default:
 			return nil, nil, fmt.Errorf("%w: the client did not start: %w", ErrSidecarConfigRefused, err)
 		}
-		next := min(2*wait, self.settings.AnchorRetryMaxInterval)
+		wait = min(wait, maxWait)
+		// each new reason once, as anchorWithRetry says its own
+		if reason := err.Error(); reason != said || self.log.V(1).Enabled() {
+			said = reason
+			self.log.Warningf("[config]%s the log is not read yet, trying again in %s: %v", networkId, wait, err)
+		}
+		next := min(2*wait, maxWait)
 		select {
 		case <-self.ctx.Done():
 			return nil, nil, self.ctx.Err()
 		case <-self.clock.After(wait):
 		case <-storeChanged:
+			next = self.settings.AnchorRetryInterval
+		case <-self.asked:
 			next = self.settings.AnchorRetryInterval
 		}
 		wait = next
@@ -883,10 +968,15 @@ func (self *SidecarConfigFollower) bindRecordWithRetry(client *ConfigClient) (fu
 		if err == nil {
 			return removeRecord, true
 		}
-		self.moveTo(SidecarConfigFollowerCatchingUp, fmt.Sprintf("waiting for the member record binding: %v", err))
+		reason := fmt.Sprintf("waiting for the member record binding: %v", err)
+		if storeDiskFull(err) {
+			reason = sidecarConfigDiskFullReason
+		}
+		self.moveToFailing(SidecarConfigFollowerCatchingUp, reason)
 		select {
 		case <-self.ctx.Done():
 		case <-self.clock.After(self.settings.AnchorRetryInterval):
+		case <-self.asked:
 		}
 	}
 	return nil, false
@@ -910,23 +1000,33 @@ func (self *SidecarConfigFollower) anchorWithRetry(networkId Id) (*SidecarAnchor
 		if err != nil {
 			return nil, err
 		}
-		self.moveTo(SidecarConfigFollowerAnchoring, "")
+		// what the last try waited for stays said while this one runs
+		if !self.startFailing() {
+			self.moveTo(SidecarConfigFollowerAnchoring, "")
+		}
 		anchor, err := self.anchor(networkId)
 		release()
 		if err == nil || errors.Is(err, ErrSidecarConfigRefused) {
 			return anchor, err
 		}
-		self.moveTo(SidecarConfigFollowerAnchoring, err.Error())
+		waits, maxWait := err.Error(), self.settings.AnchorRetryMaxInterval
+		if storeDiskFull(err) {
+			waits, maxWait = sidecarConfigDiskFullReason, self.settings.DiskRetryMaxInterval
+		}
+		wait = min(wait, maxWait)
+		self.moveToFailing(SidecarConfigFollowerAnchoring, waits)
 		// each new reason once: a device that stays unanchored is otherwise silent about what it waits for
 		if reason := err.Error(); reason != said || self.log.V(1).Enabled() {
 			said = reason
 			self.log.Infof("[config]%s no anchor yet, asking again in %s: %v", networkId, wait, err)
 		}
-		next := min(2*wait, self.settings.AnchorRetryMaxInterval)
+		next := min(2*wait, maxWait)
 		select {
 		case <-self.ctx.Done():
 		case <-self.clock.After(wait):
 		case <-storeChanged:
+			next = self.settings.AnchorRetryInterval
+		case <-self.asked:
 			next = self.settings.AnchorRetryInterval
 		}
 		// select takes any of its ready cases at random: the wait taken as the follower ended answers the end
@@ -1139,7 +1239,7 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 		// join alone (QD-817)
 		clientArgs.Joiner = joiner
 	}
-	clientArgs.HeldRepoKey = self.sidecar.GkmHeldKey
+	clientArgs.HeldRepoKey = self.sidecar.GkmReadKey
 	left, err := self.leftLogStore(directory, store, genesisChain)
 	if err != nil {
 		return nil, err
@@ -1181,11 +1281,9 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 			// block whose signer no longer stands is signed again there
 			BridgeBlock: self.sidecar.withBridgeBlock,
 			BeforeBase:  self.sidecar.movedAgainBeforeBase,
-		}
-		// a writer folds the bridge ledger where the readers of its heads check that fold, which the follower's own judge
-		// does not (BridgeBodyJudge.ReadHead); until then the rules stay above the fold (ConfigWriter.bridgeFold)
-		if judge := client.logSettings.BridgeBodyJudge; judge != nil && judge.ReadHead != nil {
-			args.BridgeFold = judge.Fold
+			// the writer folds the bridge ledger where this device checks it in the heads of others; else the rules stay
+			// above the fold (ConfigWriter.bridgeFold)
+			BridgeFoldFor: self.bridgeFoldFor(client),
 		}
 		if generalWriter {
 			writer, err := NewConfigWriter(client.ctx, args)
@@ -1213,6 +1311,7 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 		self.storeSelection = handle.selection
 		self.projection = projection
 		self.reason = ""
+		self.failingSince = time.Time{}
 		self.state.Set(SidecarConfigFollowerCatchingUp)
 		return true
 	}()

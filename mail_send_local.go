@@ -215,6 +215,7 @@ func (self *MailClient) depositSend(ctx context.Context, repo func(repoId Id) ma
 				return nil, nil, ErrMailSendUncertain
 			}
 			checkpoint.Pending = nil
+			checkpoint.Missed = checkpoint.Missed || outcomes[index] == MailSendFailed
 			checkpoint.Deposits = append(checkpoint.Deposits, outcomes[index])
 			if err := self.writeSendCheckpoint(checkpointName, checkpoint); err != nil {
 				return nil, nil, err

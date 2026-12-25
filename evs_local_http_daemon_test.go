@@ -180,6 +180,7 @@ type testGitHttpConn struct {
 	local net.Addr
 }
 
+// Where the connection arrived.
 func (self *testGitHttpConn) LocalAddr() net.Addr { return self.local }
 
 // A listener on every interface answers to the address a request's connection arrived at, which no bound address
@@ -223,6 +224,7 @@ type testGitHttpListener struct {
 	bound net.IP
 }
 
+// The bound address, at the port that is really listened on.
 func (self *testGitHttpListener) Addr() net.Addr {
 	return &net.TCPAddr{IP: self.bound, Port: self.Listener.Addr().(*net.TCPAddr).Port}
 }

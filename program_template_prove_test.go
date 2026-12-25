@@ -31,31 +31,39 @@ type templateTestProofGuest struct {
 	asked   int
 }
 
+// Still the current checkout.
 func (self *templateTestProofGuest) Current(ctx context.Context, _ ProgramTemplateCheckout) error {
 	return ctx.Err()
 }
 
+// Nothing to close.
 func (self *templateTestProofGuest) Close() error { return nil }
 
+// Refused: the base was read before.
 func (self *templateTestProofGuest) Base(ctx context.Context) (*ProgramTemplateRunBase, error) {
 	return nil, errors.New("read already")
 }
 
+// A fixed spend.
 func (self *templateTestProofGuest) Meter(ctx context.Context) (uint64, int, error) {
 	return 100, 10, ctx.Err()
 }
 
+// Kept.
 func (self *templateTestProofGuest) Retain(ctx context.Context, _ ProgramTemplateCheckout, _ *ProgramTemplateRunReview) error {
 	return ctx.Err()
 }
 
+// Where the run says that it proved nothing, "" for everywhere proved.
 func (self *templateTestProofGuest) unproved() string { return self.nowhere }
 
+// Counts the ask, and answers the evidence set.
 func (self *templateTestProofGuest) FinishEvidence(ctx context.Context, base, candidate map[string]string) (ProgramTemplateFinishEvidence, error) {
 	self.asked++
 	return self.evidence, ctx.Err()
 }
 
+// The tests that fail on the base with the candidate's tests put in.
 func (self *templateTestProofGuest) RegressionFailures(ctx context.Context, base, candidate map[string]string) (map[string]bool, error) {
 	mixed, failed := maps.Clone(base), map[string]bool{}
 	for name, text := range candidate {

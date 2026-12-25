@@ -20,6 +20,7 @@ type testEndedGateEffect struct {
 	ended bool
 }
 
+// Whether the test ended the result it is asked of.
 func (self *testEndedGateEffect) Ended(ctx context.Context, effectRef []byte, doneAt time.Time) bool {
 	return self.ended && len(effectRef) != 0
 }

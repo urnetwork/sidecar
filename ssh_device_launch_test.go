@@ -97,6 +97,7 @@ type testSshLaunch struct {
 	remote         *HarnessRemoteSession
 }
 
+// Two devices of one member with a harness each, and an agent on the first that has a deadline.
 func newTestSshLaunch(t *testing.T) *testSshLaunch {
 	t.Helper()
 	world := newTestSshDevices(t)

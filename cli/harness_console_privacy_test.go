@@ -74,6 +74,60 @@ func TestUrHarnessConsoleRedactHistory(t *testing.T) {
 	}
 }
 
+// The result names each place the value went that no redaction changes, once
+// each, and stays until the person closes it. One that never left says so.
+func TestUrHarnessConsoleRedactResult(t *testing.T) {
+	value := "synthetic ochre"
+	sent := sidecar.RedactionCaveat{Sent: sidecar.RedactionSentTo{Kind: sidecar.RedactionSentToModel, Provider: "Example Models", Model: "demo-large", Label: "none", AtMs: 1}, Rotate: true}
+	decided := &sidecar.RedactionDecided{HistoryRewritePending: true}
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		for _, method := range []string{sidecar.RedactionsDaemonMethodPreview, sidecar.RedactionsDaemonMethodRedact} {
+			confirm := method == sidecar.RedactionsDaemonMethodRedact
+			if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: method, Confirm: confirm, Handler: func(context.Context, *sidecar.DaemonCall) (any, error) {
+				if confirm {
+					return decided, nil
+				}
+				return &sidecar.RedactionPreview{Length: len(value), PlacesCounted: true, NeverLeft: decided.NeverLeft}, nil
+			}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	cli, _, _ := newTestUrCli(daemon.socketPath)
+	size := urHarnessConsoleSize{columns: 110, rows: 20}
+	redact := func() (*testUrHarnessConsoleInput, string) {
+		input := newTestUrHarnessConsoleInput("", 0, 256)
+		input.view.privacy = &urHarnessConsolePrivacy{ctx: t.Context(), cli: cli}
+		input.feed("/redact\r" + value + "\r")
+		held := input.view.lifetime.private.values[0]
+		input.feed("\r")
+		if !bytes.Equal(held, make([]byte, len(value))) {
+			t.Fatal("the redacted value was retained")
+		}
+		return input, input.view.frame.layoutViewport(size, "", new(urHarnessConsoleScrollback), 0).screen()
+	}
+
+	decided.Caveats = []sidecar.RedactionCaveat{sent, sent}
+	decided.Exports = []sidecar.RedactionExport{{DisclosureId: sidecar.NewId(), AtMs: 1}}
+	decided.FileRepositories = []string{"ur://acme/ops"}
+	input, shown := redact()
+	for _, line := range []string{"Redacted on this device.", `Sent to "Example Models" "demo-large" (no TEE)`, "The export recorded on", "ur://acme/ops", "Enter Close"} {
+		if strings.Count(shown, line) != 1 {
+			t.Fatalf("the result shows %q %d times:\n%s", line, strings.Count(shown, line), shown)
+		}
+	}
+	input.feed("ignored\x1b[B\r")
+	if input.view.lifetime.private != nil || input.view.frame.privateText != "" || input.view.frame.draft != "" || input.view.frame.hint != "Redacted on this device." {
+		t.Fatalf("closing the result left %+v", input.view.frame)
+	}
+	input.checkIntents(t)
+
+	decided.Caveats, decided.Exports, decided.FileRepositories, decided.NeverLeft = nil, nil, nil, true
+	if input, _ := redact(); input.view.lifetime.private != nil || !strings.Contains(input.view.frame.hint, urRedactionNeverLeft) {
+		t.Fatalf("a value that never left reads %q", input.view.frame.hint)
+	}
+}
+
 // A long tainted request must be read from the warning through its last
 // line. Escape parks the request without invoking either answer.
 func TestUrHarnessConsoleHumanTakeover(t *testing.T) {
