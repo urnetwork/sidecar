@@ -244,6 +244,9 @@ type ConfigClientSettings struct {
 	// The wait after a failed follow, doubling on each failure up to FollowInterval, and starting over once a config key
 	// comes that the follows waited for: 10 s.
 	RetryInterval time.Duration
+	// Where that doubling stops while this device's own disk is full: 1 min, since the person who makes room waits for
+	// what comes back.
+	DiskRetryMaxInterval time.Duration
 	// How long after a holder first names a tip below this device's pin it is asked again, and still names one, before
 	// the rollback head_alarm (§6.4), and the same for a device's store that ends below a hint and its withheld one: 1
 	// minute, past a holder that restarts, moves or lags for a moment and is then current.
@@ -272,13 +275,14 @@ type ConfigClientSettings struct {
 	Log Logger
 }
 
-// §7.9's values: hourly, 15 s with no hint to come, a 60 s follow, 10 s retries, a rollback asked again a minute on, 64 pages, 1 MiB kept, and the phone's retention.
+// §7.9's values: hourly, 15 s with no hint to come, a 60 s follow, 10 s retries, a full disk asked again each minute, a rollback asked again a minute on, 64 pages, 1 MiB kept, and the phone's retention.
 func DefaultConfigClientSettings() *ConfigClientSettings {
 	return &ConfigClientSettings{
 		FollowInterval:          time.Hour,
 		UnhintedFollowInterval:  15 * time.Second,
 		FollowTimeout:           60 * time.Second,
 		RetryInterval:           10 * time.Second,
+		DiskRetryMaxInterval:    1 * time.Minute,
 		RollbackConfirmInterval: 1 * time.Minute,
 		StartReadTimeout:        20 * time.Second,
 		MaxPagesPerFollow:       64,
@@ -406,6 +410,8 @@ type ConfigClient struct {
 	leftStore SidecarStore
 	// what stopped the last follow, nil once one ends well
 	followErr error
+	// when the first of the follows that failed in a row did, zero once one ends well
+	followFailingSince time.Time
 	// the newest position a team hint named
 	hinted uint64
 	// hinted as it stood when the follow under way last read api (readProjection), set by the follower: what
@@ -887,7 +893,11 @@ func (self *ConfigClient) run() {
 			if self.log.V(1).Enabled() {
 				self.log.Infof("[config]%s follow: %v", self.args.NetworkId, err)
 			}
-			retry = min(max(2*retry, self.settings.RetryInterval), self.settings.FollowInterval)
+			maxRetry := self.settings.FollowInterval
+			if storeDiskFull(err) && 0 < self.settings.DiskRetryMaxInterval {
+				maxRetry = min(maxRetry, self.settings.DiskRetryMaxInterval)
+			}
+			retry = min(max(2*retry, self.settings.RetryInterval), maxRetry)
 			wait = retry
 		} else {
 			retry = 0
@@ -949,6 +959,11 @@ func (self *ConfigClient) noteFollowed(err error) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.followErr = err
+		if err == nil {
+			self.followFailingSince = time.Time{}
+		} else if self.followFailingSince.IsZero() {
+			self.followFailingSince = clockOrReal(self.clock).Now()
+		}
 	}()
 	if self.followsEnded != nil {
 		self.followsEnded.Update(func(count uint64) uint64 { return count + 1 })
@@ -960,6 +975,13 @@ func (self *ConfigClient) FollowError() error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.followErr
+}
+
+// What stopped the last follow and since when follows have failed, a zero time and nil as FollowError answers nil.
+func (self *ConfigClient) followFailing() (since time.Time, err error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.followFailingSince, self.followErr
 }
 
 // Keeps the log in store from the next follow on, which it asks for: the store this device uses changed and its log
