@@ -63,7 +63,7 @@ type MailSettings struct {
 	// The names SaveAttachment tries in a folder that holds the attachment's own, "report (2).pdf" after "report.pdf",
 	// before it refuses.
 	AttachmentNameTryMaxCount int
-	ReadHeaderMaxCount          int
+	ReadHeaderMaxCount        int
 	// The most entries a list for one address reads through to fill a page (ur://mail/{alias}), so a mailbox of
 	// other mail costs a bounded read.
 	AddressScanMaxCount int
