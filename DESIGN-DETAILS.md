@@ -15142,8 +15142,9 @@ Step 4 is why a row with an order recorded never simply fails. A holder that sta
 4  POST /tls/custom-account {create}. 409 exists: read the domain's account from GET /tls/certs, which lists it
    for each desktop that may make it. It is this one (its account_uri): an answer was
    lost, or the admin's other desktop made it from the same key file, and it is the answer. It is another:
-   another admin won; deactivate this account (RFC 8555 §7.3.6). Not listed or not read: nothing is
-   deactivated, since the row may name this account
+   another admin won; deactivate this account (RFC 8555 §7.3.6), but one that had a row before, which the CAA
+   records may name, only where its file stands in the repo the row names. Not listed or not read: nothing
+   is deactivated, since the row may name this account
 5  share the repo, by EvsShare, with the ordering desktops' users. The command prints the CAA record to
    publish: <domain>. CAA 0 issue "letsencrypt.org; accounturi=<uri>" and, since no custom certificate is a
    wildcard, CAA 0 issuewild ";"
@@ -15151,13 +15152,13 @@ a crash after 2: the next run finds a file with no URI and asks acme.NewAccount(
 which returns the account the key already made
 ```
 
-A key file that stands in the repo already is gone on from while the CA takes one of its keys, since it may hold the only keys of the domain's account. Step 1 writes a new one only where the repo was read and holds none, or the CA refused both keys of the one it holds. A repo that does not read, its store's holder away say, a CA that does not answer and a file of a format this build does not know end the run with nothing written. Where the repo holds none of use, the desktop's local copy (17.2.3) is gone on from in the same way and put in the repo first.
+A key file that stands in the repo already is gone on from while the CA takes one of its keys, since it may hold the only keys of the domain's account. Step 1 writes a new one only where the repo was read and holds none, or the CA refused both keys of the one it holds. A repo that does not read, its store's holder away say, a local copy that does not, the keychain locked say, a CA that does not answer and a file of a format this build does not know end the run with nothing written. Where the repo holds none of use, or one with no URI, whose account no CAA record can name, the desktop's local copy (17.2.3) is gone on from in the same way and put in the repo first. The holders of the repo it stood in before know its key, a removed owner among them, and nothing shrinks in the new repo to say so: it is put there with a `next`, so its key change is due from the start.
 
-A new row is at key_seq 1, whatever the file it was made from says, and the file is numbered after it. An orderer that reads a file of the row's account whose key is the one the row names, or whose next is, takes that key at the row's key_seq, so a run that ended between the row and the number leaves the domain ordering. The next key counts only as far as the row records it.
+A new row is at key_seq 1, whatever the file it was made from says, and the file is numbered after it. An orderer that reads a file of the row's account whose key is the one the row names, or whose next is, takes that key at the row's key_seq, so a run that ended between the row and the number leaves the domain ordering. A next key after the row's stays in the file, since a change of the row's key is owed while it stands there.
 
 Two of an admin's desktops that create the account at once write one path, and the one that lost may write last. A desktop of the repo's owner whose local copy passes against the row while the repo's file names another account puts its copy back, once the CA answers for its key and refuses both of the file's.
 
-**When a key change is due.** For the key file's repo R, on an ordering desktop's own verified projection: R's `holders_shrunk_at` is above the file's `shrunk_at` (a holder was removed, or a share ended, since the key was made), or R's owner is no longer a member of the network. A desktop that sees it due and may not make it sends `rollover_due`.
+**When a key change is due.** For the key file's repo R, on an ordering desktop's own verified projection: R's `holders_shrunk_at` is above the file's `shrunk_at` (a holder was removed, or a share ended, since the key was made), or R's owner is no longer a member of the network. It is due too where the file holds a `next` and the row records none, a change's that ended between R3 and R4 or was given up: the file's `shrunk_at` is then the next key's, and no longer says that a removed holder knows K_s. A desktop that sees it due and may not make it sends `rollover_due`.
 
 **Who makes it.** A network admin's ordering desktop: one of R's owner, while the owner is a member; any that holds the key, from R or from its local copy, once the owner is not. The second kind moves the key into its own user's secret repo T, since a share's subject cannot write R. For the first kind T is R.
 
@@ -15177,7 +15178,8 @@ resume, by any admin's ordering desktop that reads a `next` in the file or in th
     acme.Account(K_s) answers the account: the change was not made. Go on at R4 if the row has no next,
         else R5. If this desktop cannot read K' (the row names a next the file lacks): roll_abort, then R2
     it answers unauthorized, and acme.NewAccount(K', onlyReturnExisting) returns this account's URI:
-        the change was made. Go on at R6
+        the change was made. Go on at R6. Where the row records no next, a restored database's say, `repair` moves it
+        to K' in place of R7
     the file is at s + 1 and the row at s with that key's thumbprint as next: R6 was done. Go on at R7
     neither key is the account's: raise tls_account_lost. Nothing on our side recovers it (17.5)
     K_s is refused and this desktop cannot read K': the change may be made. It asks again at the next poll while a
@@ -15189,7 +15191,7 @@ Under the claim the desktop reads the row again, since the work list it began fr
 
 The order is the point. K' is durable in a repo the remaining holders read (R3) before the CA is asked to require it (R5), so at every instant some holder can read whichever key the CA accepts. The row's `key_seq` moves last (R7), so a desktop that reads `s + 1` finds a file with `s + 1` in the repo the row names. Between R5 and R6 an orderer's key file still passes 17.2.3's check, at `s`, and 17.2.7's table sends its request again under `next`; between R6 and R7 the file passes at `s + 1`. Either way an order in flight resumes under the new key, since orders belong to the account (A12). Two rollers cannot both reach R5: the lock admits one, and `roll_begin` refuses a second `next`.
 
-A desktop that reads the row at a `key_seq` above its file's reads the file again from the row's `key_repo_id`. One that is no longer a holder deletes its local copy. No read or write of a key file waits for a store whose holder is away (section 11.11): the desktop orders with its local copy meanwhile, and a key change waits for the holder, with nothing left in the write queue.
+A desktop that reads the row at a `key_seq` above its file's reads the file again from the row's `key_repo_id`. One that is no longer a holder deletes its local copy. The file a pass read becomes the local copy, but not over one that a later version wrote, nor over one that holds the next key the row records where the file lacks it: a repo put back from a backup has the file from before the change, and the CA may take that key alone. No read or write of a key file waits for a store whose holder is away (section 11.11): the desktop orders with its local copy meanwhile, and a key change waits for the holder, with nothing left in the write queue.
 
 #### 17.2.14 Warnings
 
