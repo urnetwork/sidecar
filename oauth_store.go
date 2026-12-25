@@ -255,17 +255,9 @@ func (self *ConnectionStore) List(ctx context.Context) ([]*ConnectionEntry, erro
 // any kind at that moment, and it must cost neither a sign-in, whose token is lost when its save fails, nor the call of
 // a tool that looks for its connection.
 func (self *ConnectionStore) listServices(ctx context.Context, memberId Id) ([]*ConnectionEntry, error) {
-	for waitCount := 0; ; waitCount += 1 {
-		entries, err := self.listKind(ctx, memberId, ConnectionKindService)
-		if err == nil || !connectionRepoUnsettled(err) || self.settings.ListRepoWaitCount <= waitCount {
-			return entries, err
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-self.clock.After(self.settings.ListRepoWait):
-		}
-	}
+	return listSettledRepos(ctx, self.clock, self.settings.ListRepoWait, self.settings.ListRepoWaitCount, func() ([]*ConnectionEntry, error) {
+		return self.listKind(ctx, memberId, ConnectionKindService)
+	})
 }
 
 // The connections of kind among memberId's secret repos, in list's order.
@@ -338,6 +330,23 @@ func connectionRepoUnsettled(err error) bool {
 	return errors.Is(err, ErrGkmNoRepo) || errors.Is(err, ErrGkmKeyMissing) ||
 		IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING) ||
 		(errors.Is(err, errEvsNoServiceToken) && sidecarServiceTokenRefusalOf(err).scopeRefused)
+}
+
+// What list reads of a person's secret repos, listed again while its error says that one of them is still settling
+// (connectionRepoUnsettled): waitCount times at most, wait apart. A repo that stays so may hold what the caller looks
+// for, so its error is then the caller's.
+func listSettledRepos[T any](ctx context.Context, clock Clock, wait time.Duration, waitCount int, list func() ([]T, error)) ([]T, error) {
+	for waited := 0; ; waited += 1 {
+		entries, err := list()
+		if err == nil || !connectionRepoUnsettled(err) || waitCount <= waited {
+			return entries, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-clock.After(wait):
+		}
+	}
 }
 
 // The connection repoId holds, read and checked; nil where no connection.json stands.
