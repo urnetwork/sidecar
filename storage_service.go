@@ -336,8 +336,9 @@ type StorageService struct {
 	// one at a time (ConfigSequencer)
 	gateBehind uint64
 	// whether the log went on at the hosted store, and when this store last read it there (storage_service_hosted.go)
-	logAtHosted   atomic.Bool
-	hostedHeardAt atomic.Pointer[time.Time]
+	logAtHostedLock sync.Mutex
+	logAtHosted     atomic.Bool
+	hostedHeardAt   atomic.Pointer[time.Time]
 	// woken when it went there while the store is open, and when this device connected
 	hostedWake chan struct{}
 	classifier *StoragePeerClassifier
