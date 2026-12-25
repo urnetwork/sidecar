@@ -26,7 +26,7 @@ func TestSessionLiveHoldEnrolled(t *testing.T) {
 	auth := &testPayloadArchiveAuth{testRecordVaultAuth: streams.world.auth}
 	host := &Sidecar{
 		instance: disk.instance, networkId: disk.networkId, ctx: t.Context(), done: make(chan struct{}),
-		settings: DefaultSidecarSettings(), log: NewNoopLogger(),
+		settings: testDefaultSettings(), log: NewNoopLogger(),
 		identity: &SidecarIdentity{NetworkId: *disk.networkId, SidecarId: args.SidecarId},
 	}
 	t.Cleanup(host.closeRecordPinSession)

@@ -11,6 +11,7 @@ package cli
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -97,6 +98,7 @@ func TestDaemonLabelRefreshFilesEachNetworksNamesFromApi(t *testing.T) {
 		StateDirectory: directory,
 		SocketPath:     filepath.Join(directory, "s"),
 		Local:          sidecar.DefaultSidecarSettings().LocalSettings,
+		Ingest:         sidecartest.IngestFrom(os.Getpid()),
 		Version:        sidecar.Version,
 		LabelRoot:      testUrLabelRoot,
 		Home:           home,
