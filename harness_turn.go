@@ -142,6 +142,14 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 		plan = true
 		input.text = body
 	}
+	if plan && !self.planning.required {
+		// before the prompt is in the journal, so that no restart finds the prompt without its wait
+		revision, _ := self.currentPlan()
+		if err := self.startPlanning(revision); err != nil {
+			self.settle(ctx, newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
+			return
+		}
+	}
 	message := self.userMessage(input)
 	message.decisions = input.decisions
 	harnessStampPerson(message, input.origin)
@@ -196,11 +204,17 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	}
 	if declared && approved && !self.spec.PlanFirst {
 		// /plan is a choice for one prompt, and the person's Go to this graph is how the program came to keep it
+		if plan {
+			self.endPlanning()
+		}
 		plan = false
 	}
 	if plan && declared {
 		// the program's declared plan is the one to review, before the first model call
-		self.setPlanning(harnessPlanning{required: true})
+		if err := self.startPlanning(0); err != nil {
+			self.settle(ctx, newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
+			return
+		}
 		if end := self.reviewPlan(ctx, false, &newMessages); end != nil {
 			self.settle(ctx, newMessages, end)
 			return
