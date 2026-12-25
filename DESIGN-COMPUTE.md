@@ -13177,6 +13177,8 @@ when      a call still running at its foreground limit becomes a job: the call a
           and a job's end resumes the run
 limit     30 s, unless the bench sets another for the model (§31.4, 34.12); the call's own time limit, bash's
           timeout_s (CO-56) or ssh_exec's, stays its hard stop
+crossing  a call that waits for its person's yes to a crossing (§7.8) stays a call, since the yes is for the entry
+          the run stands at (QD-2062); its limit starts again once they answered
 ahead     any call may start as one with background: true, an argument every tool takes; a W or O call
           becomes a job only once it has started, so its approval and keys hold as for any call
 tools     job_read(id, from?, lines?): its output so far, or its result once it ended

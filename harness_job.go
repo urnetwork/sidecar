@@ -42,11 +42,14 @@ type harnessJob struct {
 	foreground chan *harnessCallResult
 	done       chan struct{}
 	// All following fields are protected by agent.jobs.stateLock.
-	id           string
-	slot         bool
-	counted      bool
-	stopped      bool
-	partial      string
+	id      string
+	slot    bool
+	counted bool
+	stopped bool
+	partial string
+	// how many of its crossings wait for the person, and whether its foreground limit ended meanwhile (stay)
+	staying      int
+	limitOver    bool
 	snapshot     func() string
 	stopProgress func() bool
 	lastOutput   string
@@ -244,23 +247,60 @@ func (self *harnessJob) begin(ctx context.Context) error {
 	jobs.stateLock.Unlock()
 	self.emitUpdate(event)
 	if timed {
-		deadline := self.started.Add(settings.parallelFor(self.agent.controls).JobForegroundLimit)
-		jobs.workers.Go(func() {
-			_ = self.agent.harness.Wait(ctx, &HarnessWait{Row: "K-21", Cause: HarnessWaitJob, Holds: HarnessWaitHoldsCall, On: self.call.Name, AgentId: self.agent.id, RunId: self.agent.run.Id(), CallId: self.call.Id, Deadline: deadline}, self.done, func() error {
-				jobs.stateLock.Lock()
-				if self.result == nil && !self.stopped && ctx.Err() == nil {
+		self.limitForeground(ctx, self.started)
+	}
+	return nil
+}
+
+// The foreground call becomes a job JobForegroundLimit after since, unless it has ended.
+func (self *harnessJob) limitForeground(ctx context.Context, since time.Time) {
+	jobs, harness := &self.agent.jobs, self.agent.harness
+	deadline := since.Add(harness.settings.parallelFor(self.agent.controls).JobForegroundLimit)
+	jobs.workers.Go(func() {
+		_ = harness.Wait(ctx, &HarnessWait{Row: "K-21", Cause: HarnessWaitJob, Holds: HarnessWaitHoldsCall, On: self.call.Name, AgentId: self.agent.id, RunId: self.agent.run.Id(), CallId: self.call.Id, Deadline: deadline}, self.done, func() error {
+			jobs.stateLock.Lock()
+			if self.result == nil && !self.stopped && ctx.Err() == nil {
+				if 0 < self.staying {
+					self.limitOver = true
+					jobs.changedWithLock()
+				} else {
 					self.why = "foreground_limit"
 					self.publishWithLock()
 					self.countWithLock()
 				}
-				event := self.eventWithLock()
-				jobs.stateLock.Unlock()
-				self.emitUpdate(event)
-				return nil
-			})
+			}
+			event := self.eventWithLock()
+			jobs.stateLock.Unlock()
+			self.emitUpdate(event)
+			return nil
 		})
+	})
+}
+
+// Keeps the call in the foreground until the answered func it returns is called once, from where its limit starts
+// again. For a crossing (§7.8): the person's yes is for the entry the run stands at, and the run goes on from there
+// when the call becomes a job, which would void a yes they took longer than the limit to give. Nil stays too, for a
+// call no job runs.
+func (self *harnessJob) stay(ctx context.Context) (answered func()) {
+	if self == nil {
+		return func() {}
 	}
-	return nil
+	jobs := &self.agent.jobs
+	jobs.stateLock.Lock()
+	defer jobs.stateLock.Unlock()
+	self.staying += 1
+	return func() {
+		jobs.stateLock.Lock()
+		self.staying -= 1
+		again := self.staying == 0 && self.limitOver
+		if again {
+			self.limitOver = false
+		}
+		jobs.stateLock.Unlock()
+		if again {
+			self.limitForeground(ctx, self.agent.harness.clock.Now())
+		}
+	}
 }
 
 // Keep the head and tail on character boundaries even for a narrow card.
