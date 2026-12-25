@@ -94,12 +94,6 @@ type StorageHintSource interface {
 	FeedHints(ctx context.Context, lane *PushHolderLane, opened func()) (stop func(), err error)
 }
 
-// A hosted store's transport behind which the store a device left is followed while it moves up (storage_follow.go).
-type storageFollowingTransport interface {
-	// Whether that move still goes on, so that a repo the hosted store does not hold may yet come.
-	followsStore() bool
-}
-
 // One service a client reaches: its base url and transport, and on hosted, today's token functions. A
 // peer-authenticated endpoint carries no token function: its clients send no Authorization and re-mint nothing on 401.
 type StorageEndpoint struct {

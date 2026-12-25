@@ -631,6 +631,12 @@ type evsHttpResponse struct {
 	endpoint *evsHttpEndpoint
 }
 
+// A hosted store's transport behind which the store a device left is followed while it moves up (storage_follow.go).
+type storageFollowingTransport interface {
+	// Whether that move still goes on, so that a repo the hosted store does not hold may yet come.
+	followsStore() bool
+}
+
 // Swaps the endpoint every later attempt takes. A hosted endpoint sends exactly as the fields do.
 func (self *evsHttp) setEndpoint(endpoint StorageEndpoint) {
 	transport := endpoint.Transport
