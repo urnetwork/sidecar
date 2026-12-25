@@ -234,10 +234,14 @@ func (self *ConfigState) tagUnowned(acl *AclState, tagId Id) bool {
 	return !acl.tagOwned(tagId)
 }
 
-// AuthFeatureOn, for RequireAuthFeature. A feature never turns off again (§16.6), so one that the base being checked
-// lacks was never on.
+// AuthFeatureOn, for RequireAuthFeature. From the base that turns team_roles on, the header of the newest base says every
+// feature that is on (ProjectionHeader.auth_features), so that one itself is never unrecorded. For the others before it:
+// a feature never turns off again (§16.6), so one that the base being checked lacks was never on.
 func (self *ConfigState) recordedFeatureOn(feature AuthFeature) bool {
 	if unrecorded := self.asksUnrecorded(); unrecorded != nil {
+		if features := AuthFeature(self.base.header.GetAuthFeatures()); features != 0 || feature == AuthFeatureTeamRoles {
+			return features&feature == feature
+		}
 		if !unrecorded.base.AuthFeatureOn(feature) {
 			unrecorded.rested = true
 			return false

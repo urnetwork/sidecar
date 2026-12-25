@@ -29,6 +29,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -382,9 +383,10 @@ func (self *Fs98World) AddHost(name string, memberId sidecar.Id, admitter *Admis
 	}
 	host.restoreAuthority = testSidecar.Sidecar().InstallAuthority(fs98Authority{ConfigAuthority: follower.Authority()})
 	daemon.SetPresenceProvider(host.Presence)
-	// what ur daemon serves (cli's urDevicesMethods): the devices methods, and the two-call methods of a remote-mode
-	// app's decisions and presence key (fs98_app.go)
-	for _, method := range append(sidecar.DaemonDevicesMethods(daemon), sidecar.DaemonApprovalsMethods(daemon)...) {
+	// what ur daemon serves (cli's urDevicesMethods and urTeamAccessMethods): the devices methods, the two-call methods of
+	// a remote-mode app's decisions and presence key (fs98_app.go), and a Team's roles
+	for _, method := range slices.Concat(sidecar.DaemonDevicesMethods(daemon), sidecar.DaemonApprovalsMethods(daemon),
+		sidecar.DaemonTeamAccessMethods(daemon.Sidecars), sidecar.DaemonTeamRoleMethods(daemon)) {
 		if err := daemon.RegisterMethod(method); err != nil {
 			self.t.Fatal(err)
 		}

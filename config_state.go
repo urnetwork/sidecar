@@ -239,6 +239,8 @@ type ConfigState struct {
 	indexers map[configIndexerKey]*bridge.IndexerRow
 	// each enclave tag's claim by its first admission, by tag id (DESIGN-COMPUTE §11.4; config_enclave.go)
 	tagClaims map[Id]*bridge.TagClaimRow
+	// what each of the network's own roles lets its people manage, by role id (config_rights.go)
+	roleRights map[Id]*bridge.RoleRightsRow
 	// §17.8's bridge statements that took effect since the newest base's folded_through, nil for none
 	// (bridge_statement.go). Rows carry none of them, so a base empties it and its tail re-applies.
 	bridge *BridgeLog
@@ -635,9 +637,10 @@ func (self *ConfigState) standingSidecar(sidecarId Id, timeMs int64) (*bridge.Si
 	return row, true
 }
 
-// Whether the sidecar writes config heads: an AdminSet member's member device that is not read_only and no agents'
-// enclave (configRowSigner, DESIGN-COMPUTE §16.6), standing (§7.9's Repo paragraph, §8.8). Before base 1 the genesis
-// owner's device alone, which signs base 1 (§7.9's bootstrap).
+// Whether the sidecar writes config heads: a member device, not read_only and no agents' enclave (configRowSigner,
+// DESIGN-COMPUTE §16.6), standing (§7.9's Repo paragraph, §8.8), of an AdminSet member or of one whom an own role gives
+// policy. A base changes only what its signer may change (config_base_changes.go). Before base 1 the genesis owner's
+// device alone, which signs base 1 (§7.9's bootstrap).
 func (self *ConfigState) IsConfigWriter(sidecarId Id) bool {
 	if self.base == nil {
 		return self.genesis != nil && bytes.Equal(self.genesis.GetOwnerSidecarId(), sidecarId.Bytes())
@@ -647,7 +650,7 @@ func (self *ConfigState) IsConfigWriter(sidecarId Id) bool {
 		return false
 	}
 	memberId, _ := configRowMember(row)
-	return configRoleInAdminSet(self.members[memberId].GetRole())
+	return configRoleInAdminSet(self.members[memberId].GetRole()) || self.GivenRights(memberId).Has(MemberRightPolicy)
 }
 
 // Whether §7.9's compromise cascade, or a leaked bundle's DelegationRevoke, parks the sidecar now, as its row's
@@ -785,6 +788,7 @@ func (self *ConfigState) logRows() *bridge.ProjectionRows {
 		rows.Indexers = append(rows.Indexers, proto.Clone(self.indexers[key]).(*bridge.IndexerRow))
 	}
 	rows.TagClaims = self.tagClaimRows()
+	rows.RoleRights = self.roleRightsRows()
 	return rows
 }
 
@@ -930,6 +934,7 @@ type configStateBuilder struct {
 	proposalsOwned   bool
 	indexersOwned    bool
 	tagClaimsOwned   bool
+	roleRightsOwned  bool
 	// rows this builder already copied, so a second write changes the copy
 	membersCopied     configCopiedRows[Id]
 	sidecarsCopied    configCopiedRows[Id]
@@ -965,6 +970,7 @@ func configCopyState(state *ConfigState) *ConfigState {
 		proposals:           state.proposals,
 		indexers:            state.indexers,
 		tagClaims:           state.tagClaims,
+		roleRights:          state.roleRights,
 		bridge:              state.bridge,
 		ring:                state.ring,
 		chains:              state.chains,
@@ -995,6 +1001,7 @@ func (self *configStateBuilder) snapshot() *ConfigState {
 	self.membersOwned, self.sidecarsOwned, self.delegationsOwned, self.keysOwned, self.proposalsOwned = false, false, false, false, false
 	self.indexersOwned = false
 	self.tagClaimsOwned = false
+	self.roleRightsOwned = false
 	self.membersCopied.reset()
 	self.sidecarsCopied.reset()
 	self.delegationsCopied.reset()
@@ -1144,6 +1151,15 @@ func (self *configStateBuilder) putTagClaim(row *bridge.TagClaimRow) {
 	self.state.tagClaims[Id(row.GetTagId())] = row
 }
 
+// Sets an own role's rights, whole. The row is new or a copy, since earlier states hold the one before.
+func (self *configStateBuilder) putRoleRights(row *bridge.RoleRightsRow) {
+	if !self.roleRightsOwned {
+		self.state.roleRights = configCloneMap(self.state.roleRights)
+		self.roleRightsOwned = true
+	}
+	self.state.roleRights[Id(row.GetRoleId())] = row
+}
+
 // A proposal, open or closed, or nil.
 func (self *configStateBuilder) proposal(proposalId [sha256.Size]byte) *configProposal {
 	return self.state.proposals[proposalId]
@@ -1219,6 +1235,7 @@ func (self *configStateBuilder) addRing(n uint64, statementId [sha256.Size]byte)
 func (self *configStateBuilder) takeMaps(from *configStateBuilder) {
 	self.membersOwned, self.sidecarsOwned, self.delegationsOwned, self.keysOwned = from.membersOwned, from.sidecarsOwned, from.delegationsOwned, from.keysOwned
 	self.proposalsOwned, self.indexersOwned, self.tagClaimsOwned = from.proposalsOwned, from.indexersOwned, from.tagClaimsOwned
+	self.roleRightsOwned = from.roleRightsOwned
 }
 
 // The built state, which the builder must not change afterward.

@@ -146,8 +146,8 @@ type configReplayHeadRecord struct {
 	signedType bridge.SignedType
 	signed     *bridge.Signed
 	sha256     []byte
-	// the roles that sign it
-	allow func(role bridge.MemberRole) bool
+	// who signs it
+	allow configRecordSigns
 	taken bool
 }
 
@@ -158,8 +158,8 @@ func (self *configRecordsReplay) holdHead(head *ConfigHead) error {
 	}
 	held := []*configReplayHeadRecord{}
 	for _, record := range []*configReplayHeadRecord{
-		{path: ConfigHeadServiceSettingsPath, signedType: bridge.SignedType_SIGNED_SERVICE_SETTINGS, allow: configAdminSignerRole},
-		{path: ConfigHeadVersioningRulesPath, signedType: bridge.SignedType_SIGNED_VERSIONING_RULES, allow: configVersioningRulesSignerRole},
+		{path: ConfigHeadServiceSettingsPath, signedType: bridge.SignedType_SIGNED_SERVICE_SETTINGS, allow: configAdminSigns},
+		{path: ConfigHeadVersioningRulesPath, signedType: bridge.SignedType_SIGNED_VERSIONING_RULES, allow: configPolicySigns},
 	} {
 		signed, _, err := head.signedRecord(record.path, record.signedType)
 		if err != nil {
@@ -178,7 +178,7 @@ func (self *configRecordsReplay) holdHead(head *ConfigHead) error {
 func (self *configRecordsReplay) judgeHeadRecords() {
 	for _, record := range self.headRecords {
 		if !record.taken {
-			record.taken = configHeadRecordSignedByRole(self.state, record.signed, record.signedType, record.allow) == nil
+			record.taken = configHeadRecordSignedBy(self.state, record.signed, record.signedType, record.allow) == nil
 		}
 	}
 }
@@ -534,6 +534,9 @@ func (self *configRecordsReplay) checkBase(n uint64, header *bridge.ProjectionHe
 		return self.refuse(n, &signerId, "its signer writes no config heads at %d", n-1)
 	}
 	if err := self.checkTail(n, header); err != nil {
+		return self.refuse(n, &signerId, "%v", err)
+	}
+	if err := configCheckHeaderFeaturesKept(previousHeader, header); err != nil {
 		return self.refuse(n, &signerId, "%v", err)
 	}
 	// an AdminSet in the tail counts again after the base, so its header has to give the number of the newest before

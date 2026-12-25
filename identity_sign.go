@@ -51,7 +51,7 @@ func sidecarIdentitySignedPurpose(signedType bridge.SignedType) (string, bool) {
 		bridge.SignedType_SIGNED_KEY_REVOKE, bridge.SignedType_SIGNED_DELEGATION, bridge.SignedType_SIGNED_DELEGATION_REVOKE,
 		bridge.SignedType_SIGNED_SERVICE_SETTINGS, bridge.SignedType_SIGNED_VERSIONING_RULES,
 		bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL, bridge.SignedType_SIGNED_AUTHORITY_COSIGN,
-		bridge.SignedType_SIGNED_RECOVERY_VETO, bridge.SignedType_SIGNED_PROJECTION_HEADER:
+		bridge.SignedType_SIGNED_RECOVERY_VETO, bridge.SignedType_SIGNED_PROJECTION_HEADER, bridge.SignedType_SIGNED_ROLE_RIGHTS:
 		return bridge.SignedPurposeAuthority, true
 
 	case bridge.SignedType_SIGNED_GEN_ROTATE:

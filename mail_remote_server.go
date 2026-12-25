@@ -728,11 +728,8 @@ func (self *MailConfig) remoteAliasRecord(ctx context.Context, localPart string,
 	if expectedGroupRepoId != nil && !replay.matchesGroup(*expectedGroupRepoId) {
 		return nil, ErrMailConfigGroupChanged
 	}
-	if replay.record == nil || !replay.record.lifeHonored {
-		return nil, ErrMailConfigAddressAbsent
-	}
-	if !self.mayChange(replay.record.mailboxRepoId) {
-		return nil, ErrMailConfigNotOwner
+	if err := self.removalRefusal(name, replay); err != nil {
+		return nil, err
 	}
 	return &mailRemoteAliasRecord{RepoId: self.store.RepoId().Bytes(), Path: name.path, Alias: name.alias, BaseVersion: replay.headVersion}, nil
 }
