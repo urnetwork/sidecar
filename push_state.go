@@ -208,6 +208,8 @@ type pushMachine struct {
 	// the last page was asked for, zero while it reaches the client and has told everything (reach, standIn)
 	reached    bool
 	aloneSince time.Time
+	// how often reached turned, by which a page tells whether it was asked for since the push is back
+	reachCount uint64
 	// the topics of the last versions page since the push fell away, nil for none
 	aloneTopics map[string]uint64
 	// ver may have expired since a page last told its subscribers, with hints no page showed
@@ -314,15 +316,19 @@ func (self *pushMachine) reset(topicVersions map[string]uint64, inputCount uint6
 }
 
 // The push reaches the client, or does not, from at on. The hints it brought while it did are told, so the pages after
-// its fall compare with none from before it, and the first page once it is back still answers for the time it was away.
+// its fall compare with none from before it, and the first page asked for once it is back still answers for the time it
+// was away. Where it falls again before that page came, the time goes on: nothing has answered for it yet.
 func (self *pushMachine) reach(reached bool, at time.Time) {
 	if self.reached == reached {
 		return
 	}
 	self.reached = reached
+	self.reachCount += 1
 	switch {
 	case !reached:
-		self.aloneSince, self.aloneTopics, self.verExpired = at, nil, false
+		if self.aloneSince.IsZero() {
+			self.aloneSince, self.aloneTopics, self.verExpired = at, nil, false
+		}
 	case !self.verExpired && at.Sub(self.aloneSince) <= self.settings.UnhintedRefetchInterval:
 		// too short a time to have cost a hint, and the next page may be an hour on
 		self.aloneSince, self.aloneTopics = time.Time{}, nil
@@ -333,12 +339,14 @@ func (self *pushMachine) reach(reached bool, at time.Time) {
 // action. Ver may have expired since the page before it, with hints neither shows, where this one omits a topic that
 // one showed or comes ver's life or more after it, and since the push fell away where it is the first page after that
 // and no quick one. Then any topic it omits may have moved, and its subscribers are told to look: at once where the
-// page stands in for hints (on) or the push reaches the client again, else at the next page that does either.
+// page stands in for hints (on) or the push reaches the client again, else at the next page that does either. A page
+// asked for before the push was back (reachCount, as the refetch began) may lack the hints between api's read of it and
+// the return, so it ends no such time.
 //
 // And every page answers a core version, api's clock where ver holds none: a clock never answers the same twice, so
 // where pages stand in for hints a core version is a hint's once two in a row show it, and is told then, once, rather
 // than fetched after each page.
-func (self *pushMachine) standIn(topicVersions map[string]uint64, askedAt time.Time, on bool, action *pushAction) {
+func (self *pushMachine) standIn(topicVersions map[string]uint64, askedAt time.Time, reachCount uint64, on bool, action *pushAction) {
 	stoodIn := self.stoodIn
 	self.stoodIn = on
 	if self.settings.UnhintedRefetchInterval <= 0 || self.aloneSince.IsZero() {
@@ -357,9 +365,14 @@ func (self *pushMachine) standIn(topicVersions map[string]uint64, askedAt time.T
 		}
 	}
 	self.aloneSince, self.aloneTopics, self.verExpired = askedAt, topicVersions, false
-	if self.reached {
+	answered := self.reached && self.reachCount == reachCount
+	if answered {
 		self.aloneSince, self.aloneTopics = time.Time{}, nil
-	} else if !on {
+	} else if self.reached {
+		// the next may be an hour on
+		action.refetchVersions = true
+	}
+	if !answered && !on {
 		self.verExpired = expired
 		return
 	}
@@ -1029,11 +1042,11 @@ func (self *pushFeed) reconcile(topic string, version uint64) {
 // Fetches every page of one versions run and applies it whole, or applies nothing, judged by the inputs
 // the machine had taken before the first page was asked for.
 func (self *pushFeed) refetchVersions() error {
-	var inputCount uint64
+	var inputCount, reachCount uint64
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		inputCount = self.machine.inputCount
+		inputCount, reachCount = self.machine.inputCount, self.machine.reachCount
 	}()
 	askedAt := self.wallNow()
 	topicVersions := map[string]uint64{}
@@ -1066,7 +1079,7 @@ func (self *pushFeed) refetchVersions() error {
 	standsIn := self.unhinted.Value() && 0 < self.settings.UnhintedRefetchInterval
 	self.apply(func(machine *pushMachine) *pushAction {
 		action := machine.reset(topicVersions, inputCount)
-		machine.standIn(topicVersions, askedAt, standsIn, action)
+		machine.standIn(topicVersions, askedAt, reachCount, standsIn, action)
 		return action
 	})
 	return nil

@@ -28,6 +28,8 @@ type unhintedTestWorld struct {
 	epoch uint64
 	// how long after the start each request came, since the last take
 	asked []time.Duration
+	// an answer as the route read it, on its way until this closes, nil for one that comes at once
+	late chan struct{}
 }
 
 // Inside the bubble, whose synctest.Wait orders the test's reads and writes with the feed's loop.
@@ -57,6 +59,9 @@ func (self *unhintedTestWorld) answer(ctx context.Context, cursor []byte) (*prot
 	part := &protocol.PushReset{Epoch: self.epoch, Complete: true}
 	for topic, version := range self.versions {
 		part.Versions = append(part.Versions, &protocol.TopicVersion{Topic: topic, Version: version})
+	}
+	if late := self.late; late != nil {
+		<-late
 	}
 	return &protocol.PollResponse{Reset_: part}, nil
 }
@@ -277,6 +282,41 @@ func TestPushFeedLooksAgainAfterATimeWithoutHints(t *testing.T) {
 			look: func(world *unhintedTestWorld) {
 				world.feed.setReached(true)
 				world.feed.reconnect()
+				world.pass(time.Second)
+			},
+			want: map[string]int{repo: 1, PushTopicCompute: 1},
+		},
+		{
+			name: "a push that was back for a moment after ten minutes, before any page",
+			away: func(world *unhintedTestWorld) {
+				world.feed.setReached(true)
+				world.pass(3 * time.Hour)
+				world.versions = forgotten
+				world.feed.setReached(false)
+				world.pass(10 * time.Minute)
+				world.feed.setReached(true)
+				world.feed.setReached(false)
+				world.pass(5 * time.Second)
+			},
+			look: func(world *unhintedTestWorld) { world.setUnhinted(true) },
+			want: map[string]int{repo: 1, PushTopicCompute: 1},
+		},
+		{
+			name: "a page asked for before the push was back, and the one after it",
+			away: func(world *unhintedTestWorld) {
+				world.feed.setReached(true)
+				world.pass(3 * time.Hour)
+				world.feed.setReached(false)
+				world.pass(10 * time.Minute)
+			},
+			look: func(world *unhintedTestWorld) {
+				late := make(chan struct{})
+				world.late = late
+				world.feed.resync()
+				synctest.Wait()
+				world.versions, world.late = forgotten, nil
+				world.feed.setReached(true)
+				close(late)
 				world.pass(time.Second)
 			},
 			want: map[string]int{repo: 1, PushTopicCompute: 1},
