@@ -5,8 +5,8 @@
 //
 //   - The model is resolved from the local entries alone, and the call is admitted only under that resolution, so a
 //     catalog that changed in between refuses the question and never routes it to a provider.
-//   - The question yields (InferRequest.yields): it runs only while no call holds or waits for the model's engine, and
-//     the next call that finds no engine free ends it (inferEngineShare.enter). A person never waits for a rule.
+//   - The question yields (InferRequest.yields): it runs only while no call wants the engine, for any model, and the
+//     next call ends it (infer_question_line.go). A person never waits for a rule.
 //   - It carries no tool, no run and no agent, and pulls no model: one that is not on the device whole is not ready.
 //   - A refused, cancelled or failed call is an error and never an answer, so its caller can ask again later.
 
@@ -16,6 +16,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -29,19 +30,20 @@ var (
 	ErrInferLocalUnread = errors.New("the models of this device were not read")
 )
 
-// canceled's reason for a question that another call goes before (inferEngineShare.enter).
-const InferCanceledReasonYielded = "yielded"
-
-// Whether err says that the model could not take the question now, and nothing against asking it again soon.
+// Whether err says that the model could not take the question now, or that another one is running, and nothing against
+// asking it again soon.
 func inferLocalBusy(err error) bool {
 	inferError := &InferError{}
-	return errors.As(err, &inferError) && inferError.Code == InferErrorCanceled
+	return errors.As(err, &inferError) && (inferError.Code == InferErrorCanceled || inferError.Code == InferErrorCapacity)
 }
 
-// An engine that says how far a local model's file is on this device, read without waiting or checking the file. An
-// engine without it is asked, and refuses a model that is not whole itself.
-type inferLocalFileEngine interface {
-	localFileState(ctx context.Context, entry *InferCatalogEntry) (InferPullFileState, error)
+// err, an engine's that doesn't say what this device runs, as why no model answers: a missing engine, or a system that
+// runs none, stays so, and only the rest may be asked again.
+func inferLocalUnreadOf(err error) error {
+	if inferLocalNoneOf(err) == InferLocalNoneUnread {
+		return fmt.Errorf("%w: %w", ErrInferLocalUnread, err)
+	}
+	return fmt.Errorf("%w: %w", ErrInferLocalNone, err)
 }
 
 // file's state in models, for an engine's localFileState: absent with no models, whole where models can't say.
@@ -57,7 +59,17 @@ func inferLocalFileStateOf(models InferModelFiles, file *InferManifestModelFile)
 	return InferPullFileWhole
 }
 
-// See inferLocalFileEngine.
+// See inferQuestionEngine.
+func (self *InferEngineProcess) questionLine() (*inferQuestionLine, *InferSettings, Clock) {
+	return &self.questions, self.settings, self.clock
+}
+
+// See inferQuestionEngine.
+func (self *inferHostEngine) questionLine() (*inferQuestionLine, *InferSettings, Clock) {
+	return &self.questions, self.settings, self.clock
+}
+
+// See inferQuestionEngine.
 func (self *InferEngineProcess) localFileState(ctx context.Context, entry *InferCatalogEntry) (InferPullFileState, error) {
 	capabilities, err := self.Capabilities(ctx)
 	if err != nil {
@@ -70,7 +82,7 @@ func (self *InferEngineProcess) localFileState(ctx context.Context, entry *Infer
 	return inferLocalFileStateOf(self.modelFiles, modelFile), nil
 }
 
-// See inferLocalFileEngine.
+// See inferQuestionEngine.
 func (self *inferHostEngine) localFileState(ctx context.Context, entry *InferCatalogEntry) (InferPullFileState, error) {
 	capabilities, err := self.hostCapabilities()
 	if err != nil {
@@ -83,15 +95,13 @@ func (self *inferHostEngine) localFileState(ctx context.Context, entry *InferCat
 	return inferLocalFileStateOf(self.models, modelFile), nil
 }
 
-// The model on this device that a question is asked: the one recommended for the device, else the first other local
-// one, whose file is here whole. ErrInferLocalNone, ErrInferLocalNotWhole or ErrInferLocalUnread where there is none.
+// The model on this device that a question is asked, its file here whole: the one the last call ran on, which the engine
+// may still hold, so the question unloads no model that somebody uses, else the one recommended for the device, else
+// the first other local one. ErrInferLocalNone, ErrInferLocalNotWhole or ErrInferLocalUnread where there is none.
 func (self *inferRouter) localQuestionModel(ctx context.Context) (*InferCatalogResolution, error) {
-	engine := self.engine()
-	if engine == nil {
+	engine, ok := self.engine().(inferQuestionEngine)
+	if !ok {
 		return nil, ErrInferLocalNone
-	}
-	if _, err := engine.Capabilities(ctx); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInferLocalUnread, err)
 	}
 	// a name of the local provider's, so no broker is asked for its catalog
 	catalog, err := self.catalogForModel(ctx, computeLocalProvider+"-")
@@ -99,7 +109,11 @@ func (self *inferRouter) localQuestionModel(ctx context.Context) (*InferCatalogR
 		return nil, fmt.Errorf("%w: %w", ErrInferLocalUnread, err)
 	}
 	names := []string{}
-	if name, _ := catalog.Recommended(); name != "" {
+	line, _, _ := engine.questionLine()
+	if name := line.lastModel(); name != "" {
+		names = append(names, name)
+	}
+	if name, _ := catalog.Recommended(); name != "" && !slices.Contains(names, name) {
 		names = append(names, name)
 	}
 	for _, entry := range catalog.Entries() {
@@ -108,19 +122,19 @@ func (self *inferRouter) localQuestionModel(ctx context.Context) (*InferCatalogR
 		}
 	}
 	reason := ErrInferLocalNone
+	if catalog.LocalNone() == InferLocalNoneUnread {
+		reason = fmt.Errorf("%w: %s", ErrInferLocalUnread, catalog.LocalUnavailable())
+	}
 	for _, name := range names {
 		resolution, err := catalog.Resolve(name, inferRequestEffortNone)
 		if err != nil || resolution.Entry.Kind != InferCatalogKindLocal {
 			continue
 		}
-		files, ok := engine.(inferLocalFileEngine)
-		if !ok {
-			return resolution, nil
-		}
-		state, err := files.localFileState(ctx, resolution.Entry)
+		state, err := engine.localFileState(ctx, resolution.Entry)
 		switch {
+		case err != nil && !errors.Is(reason, ErrInferLocalNotWhole):
+			reason = inferLocalUnreadOf(err)
 		case err != nil:
-			reason = fmt.Errorf("%w: %w", ErrInferLocalUnread, err)
 		case state == InferPullFileWhole:
 			return resolution, nil
 		default:

@@ -84,6 +84,9 @@ type InferEngineProcessArgs struct {
 
 // The desktop engine (§6.5): see the file comment.
 type InferEngineProcess struct {
+	// its ordinary calls, and the question that gives way to them (infer_question_line.go)
+	questions inferQuestionLine
+
 	helperPath      string
 	helperArgs      []string
 	helperEnv       []string
@@ -586,13 +589,12 @@ func (self *InferEngineProcess) Generate(ctx context.Context, call *InferCall, e
 	if err != nil {
 		return err
 	}
-	ctx, leave, err := model.share.enter(ctx, call.Request.yields)
-	if err != nil {
+	if err := model.share.acquire(ctx); err != nil {
 		done()
 		return err
 	}
 	release := func() {
-		leave()
+		model.share.release()
 		done()
 	}
 	request := call.Request

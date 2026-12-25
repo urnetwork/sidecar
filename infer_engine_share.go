@@ -9,9 +9,7 @@
 // Two halves, one a side of the helper's protocol:
 //
 //   - inferEngineShare, the daemon's: a loaded model's slots, one an engine, granted in arrival order. A call holds its
-//     slot from its start to its end, so a call waits between whole calls, never between tokens. A call that yields
-//     (InferRequest.yields) takes a slot only while nobody holds or waits for one, and is ended for the next call that
-//     would have to wait for it.
+//     slot from its start to its end, so a call waits between whole calls, never between tokens.
 //   - inferEnginePool, the helper's: the model's engines, each running one call at a time with one live conversation,
 //     since interleaved conversations on one engine lose state (#2807). A call goes to the idle engine that holds its
 //     agent's conversation, else to an idle one holding none, else to the idle one used least recently, whose
@@ -35,8 +33,6 @@ type inferEngineShare struct {
 	busy      int
 	// each waiting call's grant, in arrival order; closed when the call holds a slot
 	waiters []chan struct{}
-	// what ends each call that yields and holds a slot
-	yields map[*inferEngineYield]bool
 	// a test's seam: called once a call has taken its place in line, nil otherwise
 	waited func()
 }
@@ -44,50 +40,6 @@ type inferEngineShare struct {
 // A share of slots, at least one.
 func newInferEngineShare(slots int) *inferEngineShare {
 	return &inferEngineShare{slots: max(slots, 1)}
-}
-
-// A call that yields, as the share ends it for another.
-type inferEngineYield struct {
-	cancel context.CancelFunc
-}
-
-// A slot for one call: the context to run it under, and what gives the slot back. A call that yields takes one only
-// from an idle share, else canceled with reason yielded, and its context ends once another call waits.
-func (self *inferEngineShare) enter(ctx context.Context, yields bool) (context.Context, func(), error) {
-	if !yields {
-		if err := self.acquire(ctx); err != nil {
-			return ctx, nil, err
-		}
-		return ctx, self.release, nil
-	}
-	callCtx, cancel := context.WithCancel(ctx)
-	yield := &inferEngineYield{cancel: cancel}
-	taken := func() bool {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		if 0 < self.busy || 0 < len(self.waiters) {
-			return false
-		}
-		self.busy += 1
-		if self.yields == nil {
-			self.yields = map[*inferEngineYield]bool{}
-		}
-		self.yields[yield] = true
-		return true
-	}()
-	if !taken {
-		cancel()
-		return ctx, nil, &InferError{Code: InferErrorCanceled, Reason: InferCanceledReasonYielded, Message: "another call has the model on this device"}
-	}
-	return callCtx, func() {
-		func() {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			delete(self.yields, yield)
-		}()
-		cancel()
-		self.release()
-	}, nil
 }
 
 // Waits its turn, in arrival order, for a slot, which release frees. A call that arrives while others wait waits behind
@@ -103,10 +55,6 @@ func (self *inferEngineShare) acquire(ctx context.Context) error {
 		}
 		grant := make(chan struct{})
 		self.waiters = append(self.waiters, grant)
-		// no call waits for one that yields
-		for yield := range self.yields {
-			yield.cancel()
-		}
 		return grant
 	}()
 	if grant == nil {
