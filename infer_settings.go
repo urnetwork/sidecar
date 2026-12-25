@@ -103,6 +103,10 @@ type InferSettings struct {
 	// How long a loaded model stays with no call on it: 5 minutes. It holds gigabytes, and the next call loads it again
 	// in under a minute. Non-positive keeps it loaded.
 	EngineIdleTimeout time.Duration
+	// The memory the system must still leave an app that runs its engine itself before it loads a model, as a part of the
+	// model file's length: 1, since the engine packs the weights in memory of its own. Only iOS says what it leaves. Not
+	// measured on a phone yet: weights that stay mapped from the file would need less. Non-positive loads in any case.
+	EngineAppMemoryFraction float64
 	// §6.5's confinement on Linux (INFER-M11-05; infer_engine_confine_linux.go): the system's paths the helper may read
 	// beneath once Landlock holds it, beside its engine and model directories, each passed over where it is not there:
 	// the loader's libraries and cache, the GPU's loaders and their tables, and the processor, memory and device facts
@@ -376,6 +380,7 @@ func DefaultInferSettings() *InferSettings {
 		EngineCheckTimeout:          20 * time.Second,
 		EngineCheckWaitTimeout:      2 * time.Second,
 		EngineIdleTimeout:           5 * time.Minute,
+		EngineAppMemoryFraction:     1,
 		EngineConfineSystemReadPaths: []string{
 			"/lib", "/lib64", "/usr/lib", "/usr/lib64", "/usr/local/lib",
 			"/etc/ld.so.cache", "/etc/ld.so.conf", "/etc/ld.so.conf.d",
