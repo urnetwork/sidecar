@@ -574,3 +574,34 @@ func TestPendingBindingTimesLeftOutAreTheDefaults(t *testing.T) {
 		t.Errorf("a pending binding goes again after %s, by default %s", left.pendingBindingRetryInterval(), defaults.PendingBindingRetryInterval)
 	}
 }
+
+// A start whose pending binding api refuses for good, as for a generation that another copy of the device bound, goes on
+// with the client it has in the same pass. It ran none until something else woke the loop, which could take an hour.
+func TestAStartGoesOnWhereApiRefusesItsPendingBindingForGood(t *testing.T) {
+	world := newPairTestWorld(t)
+	first := world.sidecar.currentIdentity()
+	settings := testSidecarSettings(newTestSidecarPlatform())
+	settings.PendingBindingRetryInterval = time.Hour
+	conflict := testRefusingBinds{RoundTripper: world.api, refusal: &testApiRefusal{status: http.StatusConflict, code: SidecarApiCodeGenerationConflict}}
+	childId := world.startWithPendingPairing(t, settings, conflict)
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+	if identity := world.sidecar.Identity(); identity == nil || identity.ClientId != first.ClientId || world.sidecar.Paired() {
+		t.Errorf("the device runs as %+v, not as %+v", identity, first)
+	}
+	if removed := world.api.removedSoFar(); !slices.Equal(removed, []Id{childId}) {
+		t.Errorf("removed %v, want the child %s alone", removed, childId)
+	}
+}
+
+// An api that answers every bind with refusal.
+type testRefusingBinds struct {
+	http.RoundTripper
+	refusal *testApiRefusal
+}
+
+func (self testRefusingBinds) RoundTrip(request *http.Request) (*http.Response, error) {
+	if request.URL.Path != "/sidecar/bind" {
+		return self.RoundTripper.RoundTrip(request)
+	}
+	return testApiAnswer(self.refusal.status, map[string]string{"error": "synthetic refusal", "code": self.refusal.code})
+}

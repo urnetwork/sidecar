@@ -304,6 +304,21 @@ func (self *SidecarSettings) pendingBindingRetryInterval() time.Duration {
 	return self.PendingBindingRetryInterval
 }
 
+// Whether the device goes on as before a binding that the run loop's try did not finish, err saying why: where api refused
+// the binding for good, so that nothing is pending any more, and where it refuses the candidate's client and still names
+// the committed binding as the newest. Called with enrollLock held.
+func (self *Sidecar) goesOnBeforeBinding(ctx context.Context, secrets SidecarSecrets, err error) bool {
+	pending, loadErr := loadSidecarPendingBinding(secrets)
+	if loadErr != nil {
+		return false
+	}
+	if pending == nil {
+		return true
+	}
+	defer clear(pending.ClientKeySeed)
+	return sidecarBearerRefused(err) && self.committedBindingStands(ctx, secrets)
+}
+
 // Whether api's newest binding of this device is still the one secrets holds, asked with that one's own token. A candidate
 // whose client api refuses was never bound then, so the device goes on as before it, and the next enrollment goes past the
 // candidate. False where api bound it, refuses this token too or does not say.
