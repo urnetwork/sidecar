@@ -105,6 +105,75 @@ func TestMigratePriorWitnessKeepsTheSignedPrefixAndVerifiesItsTail(t *testing.T)
 	}
 }
 
+// Bases have passed the pin of an earlier merge's EvsMoved by the time the store moves whole. The store it comes to takes
+// the witness as a reader does, while its signer administers the repo, and serves it unchanged; one of a signer that does
+// so no more waits for another repo admin's, and one under another key is refused.
+func TestMigratePriorWitnessIsTakenPastTheBasesThatFoldedItsPin(t *testing.T) {
+	for _, c := range []struct {
+		name           string
+		stands, forged bool
+	}{
+		{name: "a signer that stands", stands: true},
+		{name: "a signer that is gone"},
+		{name: "another key", stands: true, forged: true},
+	} {
+		func() {
+			world := newMergeArrivalFixture(t)
+			check := world.check
+			repoId, refId := check.repoId, check.refId
+			start := sidecar.EvsChainStart(repoId, refId)
+			first := world.sourceOnlyPush(refId, 0, start)
+			statement, err := sidecar.ParseEvsStatement(first.GetStatement())
+			if err != nil {
+				t.Fatal(err)
+			}
+			key := check.otherKey
+			if c.forged {
+				key = check.signingKey
+			}
+			pin := check.auth.Pin()
+			witness, err := sidecar.SignEvsMoved(sidecar.EvsMovedSign(checkTestSign(key, world.adminId)), &sidecar.EvsMovedArgs{
+				RepoId: repoId, RefId: refId, Version: 1, Chain: sidecar.EvsChainNext(start, sidecar.Id(statement.Push.GetPushId()), statement.Sha256),
+				MigrationId: world.migrationId, SourceGenesisSha256: world.genesis[:], Auth: pin,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			admins := []sidecar.Id{check.signerId}
+			if c.stands {
+				admins = append(admins, world.adminId)
+			}
+			world.appendState(check.signingKey, []sidecar.Id{check.signerId, check.otherId}, admins...)
+			check.authLog.Retain(check.auth.Pin().GetVersion())
+			if _, err := check.auth.At(pin); !errors.Is(err, sidecar.ErrGkmAuthNotRetained) {
+				t.Fatalf("%s: the witness's pin: %v", c.name, err)
+			}
+			world.auth.grant(check.signerId, repoId, sidecar.AclEvsAdmin)
+			world.token = world.pushFixture.token(check.signerId, "admin")
+			world.migrationId = testId("whole move long after the merge")
+			world.wholeArriving()
+			path := "/migrate?migration=" + sidecar.EvsKeyId(world.migrationId)
+			world.bindWhole(path, 1)
+			body := &protocol.EvsMigrateRequest{Moved: witness}
+			staged := world.call(world.token, http.MethodPost, path+"&prior_witness=stage", body)
+			if !c.stands || c.forged {
+				requireRefusal(t, staged, http.StatusBadRequest, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+				return
+			}
+			world.requireCommitted(staged, 1)
+			world.requireCommitted(world.call(world.token, http.MethodPost, path+"&prior_version=1", first), 1)
+			world.requireCommitted(world.call(world.token, http.MethodPost, path+"&prior_witness=verify", body), 1)
+			if response := world.activateWhole(); response.Code != http.StatusOK {
+				t.Fatalf("%s: activate: %d %s", c.name, response.Code, refusalOf(t, response).GetCode())
+			}
+			reply := world.read(world.token, &protocol.EvsReadRequest{RefId: refId.Bytes(), Fresh: true})
+			if reply.head.GetVersion() != 1 || len(reply.objects) != 1 || !bytes.Equal(reply.objects[0].GetBody(), witness) {
+				t.Fatalf("%s: the moved ref does not serve its witness unchanged", c.name)
+			}
+		}()
+	}
+}
+
 func TestMigratePriorWitnessKeepsTheLegacyRecoveryMarker(t *testing.T) {
 	fixture := newMigrateFixture(t)
 	fixture.wholeArriving()

@@ -15800,7 +15800,10 @@ boundary  a merged repo's history keeps its statements, chains and signatures, t
           entries in a stream of its own that the ingester fills from the merge's ref and that EvsMoved closes, each
           entry keeping the source's log_id, bytes, signature and writer's chain, judged with no pin (11.12's vault
           row; RECORD.md section 4.1). A whole move signs no new EvsMoved (D-EVS-82). It preserves a prior witness
-          byte for byte and verifies its original signed pin and exact C_v on the continuing history. A whole
+          byte for byte and verifies its original signed pin and exact C_v on the continuing history. Once a
+          base has passed that pin it takes the EvsMoved as a reader does, while its signer is a repo admin. An earlier
+          merge's GroupForm it takes by its signature and exact ladder though its signer is gone, because the source
+          took it while that device might sign one. A whole
           arrival carrying prior witnesses or a GKM floor reserves its own hidden state when the fresh destination
           is first placed. Earlier builds refuse that state. It opens intake only after binding the frozen source's
           floor, count and ordered digest of GroupForms. The copied signed forms and ladders must prove that floor.
