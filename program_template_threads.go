@@ -161,6 +161,10 @@ func (self *templateThreadRuns) wanted(settings *ThreadSettings, cut func(text s
 		thread.Title = cut(thread.Title, settings.TitleMaxCharCount)
 		thread.Why = cut(thread.Why, settings.WhyMaxCharCount)
 		thread.Next = cut(thread.Next, settings.NextMaxCharCount)
+		if thread.Kind == ThreadKindQuestion && thread.askedFinding() == nil {
+			// a place that names no line, which the store keeps as words
+			thread.Where.Message = cut(thread.Where.Message, settings.WhereMaxCharCount)
+		}
 		if thread.State == 0 {
 			thread.State = ThreadStateOpen
 		}

@@ -195,6 +195,11 @@ func (self *ThreadStore) redactWords(thread *Thread) {
 		return
 	}
 	redact := func(field *string, maxCharCount int) {
+		if field == &thread.Where.Message && thread.askedFinding() != nil {
+			// a finding's rule and place, whose file stands as written among the thread's paths too. The person's yes is
+			// matched to the finding by them, so a marker in their place would leave it without effect
+			return
+		}
 		if *field == "" || !threadTextValid(*field, maxCharCount) {
 			// Existing bounds still reject a malformed or overlong field.
 			return

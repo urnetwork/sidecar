@@ -195,3 +195,39 @@ func TestTemplateThreadIsWrittenOnceByTwoDevices(t *testing.T) {
 		t.Errorf("one broken host is %d problems", len(ids))
 	}
 }
+
+// A finding's question names its file as it stands, though its name reads as a value: the person's yes is matched to the
+// finding by it. A place that names no line is words, and none of the three is written again at the next look.
+func TestTemplateQuestionNamesItsFileAsItStands(t *testing.T) {
+	_, _, spool := newTestSpool(t, testSpoolSettings())
+	spoolTestTexts(t, spool, "threads")
+	settings := DefaultThreadSettings()
+	store, err := NewThreadStore(&SidecarRecord{writer: &recordWriter{spool: spool}}, settings, RealClock{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := "testdata/ur_sk_" + strings.Repeat("ab", 16) + "/user.go"
+	line := templateLineDigest("value := parse()")
+	for _, note := range []ProgramTemplateRunNote{
+		{Kind: ProgramTemplateNoteQuestion, Rule: "SA4006", Place: file + ":42", Line: line},
+		{Kind: ProgramTemplateNoteOwner, Rule: "deadcode", Place: file + ":42", Line: line, Text: "Remove it?"},
+		{Kind: ProgramTemplateNoteOwner, Rule: "deadcode", Place: file, Text: "Who owns it?"},
+	} {
+		runs := &templateThreadRuns{run: NewId(), runner: NewId(), schedule: NewId(), program: NewId(), result: &ProgramTemplateRunResult{
+			Notes: []ProgramTemplateRunNote{note},
+		}}
+		filed := runs.wanted(settings, store.cutRead)[0].Clone()
+		store.redactWords(filed)
+		if again := (&ThreadVersion{Thread: filed}).template(runs.wanted(settings, store.cutRead)[0]); again != nil {
+			t.Errorf("the same run changes %+v to %+v", filed.Where, again.Where)
+		}
+		asked := filed.askedFinding()
+		if note.Line == "" {
+			if strings.Contains(filed.Where.Message, "ur_sk_") {
+				t.Errorf("a place of no line reads %q", filed.Where.Message)
+			}
+		} else if asked == nil || asked.File != file || asked.Rule != note.Rule || asked.id(runs.schedule) != filed.Id && asked.ownerId(runs.schedule) != filed.Id {
+			t.Errorf("a yes to %+v covers %+v", filed.Where, asked)
+		}
+	}
+}
