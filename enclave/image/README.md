@@ -28,7 +28,7 @@ The staged image check follows unit activation links, dependencies and alias dro
 
 A template's checks run in the agents' container with tools that the release pins (DESIGN-COMPUTE.md 41.8). The guest has each as one tar in `/usr/lib/ur/template-tools`, outside the container. The daemon compares its bytes with `programtemplates/tools.json`, which this commit's `ur` and apps carry, and unpacks it for one check alone. Only the broker's guests have them, since templates run nowhere else.
 
-`template-tools/template_tools.py` holds the list of tools. `tools.lock` names every file of theirs, each package that a tool needs among them, by its publisher's address and SHA-256. `pack` makes the same tars from those files on any machine. Its `tools.json` and `tools.sha256` go to `programtemplates/` and to this folder in the same commit. `adapt.py` turns the answers of nine tools into the form that `program_template_read.go` reads. To move a version, change it in the list and in its template, then run `lock`, `fetch` and `pack`.
+`template-tools/template_tools.py` holds the list of tools. `tools.lock` names every file of theirs, each package that a tool needs among them, by its publisher's address and SHA-256. `pack` makes the same tars from those files on any machine. Its `tools.json` and `tools.sha256` go to `programtemplates/` and to this folder in the same commit. `adapt.py` turns the answers of ten tools into the form that `program_template_read.go` reads. To move a version, change it in the list and in its template, then run `lock`, `fetch` and `pack`.
 
 A tool that isn't pinned can't be installed, so a template says which pins are missing in a repository that needs one of these:
 
