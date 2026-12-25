@@ -625,6 +625,8 @@ func (self *EvsClient) takeImport(ctx context.Context, repoId Id, refId Id, migr
 		return false, err
 	}
 	storeCount := self.pins.importStores()
+	// counted before the first look, so that what another read settles from here on shows
+	before := self.pins.reseedCount(repoId, refId)
 	if ok, err := due(); err != nil || !ok {
 		return false, err
 	}
@@ -654,10 +656,10 @@ func (self *EvsClient) takeImport(ctx context.Context, repoId Id, refId Id, migr
 		// while this one waited, the client left the store that served its head
 		return false, ErrEvsReadStale
 	}
-	before := self.pins.reseedCount(repoId, refId)
 	if ok, err := due(); err != nil || !ok {
-		// another read settled it while this one waited: where that lowered the ref, this read is stale
-		return err == nil, err
+		// another read settled it while this one waited: where that lowered the ref, this read is stale, and where evs
+		// keeps no import, or the ref's pin stood, its own check judges the head
+		return err == nil && self.pins.reseedCount(repoId, refId) != before, err
 	}
 	if err := self.settleImport(ctx, repoId, refId, storeCount, migrationId); err != nil {
 		return false, err
