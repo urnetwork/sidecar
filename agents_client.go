@@ -22,6 +22,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -490,48 +491,71 @@ func (self *AgentsClient) Card(ctx context.Context, name AgentName) (*AgentCardV
 
 // Every card in this member's agents repo, by name, held to its writers: retired ones only where includeRetired, a path
 // withheld left out, and one its store will not give (unreadTooLong), at most SkillSettings.CardListMaxCount names read.
+// It is a list to show: a caller that acts on a card's absence asks cardsLeaving which were left out.
 func (self *AgentsClient) Cards(ctx context.Context, includeRetired bool) ([]*AgentCardView, error) {
+	views, _, err := self.cardsLeaving(ctx, includeRetired)
+	return views, err
+}
+
+// Cards, and the cards it left out.
+func (self *AgentsClient) cardsLeaving(ctx context.Context, includeRetired bool) ([]*AgentCardView, agentsCardsLeft, error) {
 	place, err := self.placeWithRepo()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return self.cardsAt(ctx, place, includeRetired)
+	return self.cardsRead(ctx, place, includeRetired, self.cardReader(ctx, place))
+}
+
+// The cards a list went on without, by name: ErrAgentCardWithheld, or what their store failed with.
+type agentsCardsLeft map[AgentName]error
+
+// The first by name of those the store did not give, nil where it gave each or withheld it.
+func (self agentsCardsLeft) unread() error {
+	for _, name := range slices.Sorted(maps.Keys(self)) {
+		if err := self[name]; !errors.Is(err, ErrAgentCardWithheld) {
+			return fmt.Errorf("the card of %s: %w", name, err)
+		}
+	}
+	return nil
 }
 
 // The verified cards in the member's repo selected by place.
 func (self *AgentsClient) cardsAt(ctx context.Context, place *agentsPlace, includeRetired bool) ([]*AgentCardView, error) {
-	return self.cardsRead(ctx, place, includeRetired, self.cardReader(ctx, place))
+	views, _, err := self.cardsRead(ctx, place, includeRetired, self.cardReader(ctx, place))
+	return views, err
 }
 
-// cardsAt, each card as the pass's cardReader answers it.
+// cardsAt, each card as the pass's cardReader answers it, and the cards it left out.
 func (self *AgentsClient) cardsRead(ctx context.Context, place *agentsPlace, includeRetired bool,
-	readCard func(name AgentName) (*AgentCardRead, error)) ([]*AgentCardView, error) {
+	readCard func(name AgentName) (*AgentCardRead, error)) ([]*AgentCardView, agentsCardsLeft, error) {
 	names, err := self.cardNames(ctx, place)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	views := []*AgentCardView{}
-	failed := map[AgentName]error{}
+	left := agentsCardsLeft{}
 	answered := false
 	for _, name := range names {
 		read, err := readCard(name)
-		if err != nil && !errors.Is(err, ErrAgentCardWithheld) {
-			if ctx.Err() != nil {
-				return nil, err
+		if err != nil {
+			if errors.Is(err, ErrAgentCardWithheld) {
+				answered = true
+			} else if ctx.Err() != nil {
+				return nil, nil, err
 			}
-			failed[name] = err
+			left[name] = err
 			continue
 		}
 		answered = true
-		if err != nil || read.Card == nil || (read.Card.IsRetired() && !includeRetired) {
+		if read.Card == nil || (read.Card.IsRetired() && !includeRetired) {
 			continue
 		}
 		views = append(views, self.view(read))
 	}
 	var firstErr error
 	for _, name := range names {
-		err := failed[name]
-		if err == nil {
+		err := left[name]
+		if err == nil || errors.Is(err, ErrAgentCardWithheld) {
 			continue
 		}
 		if answered && self.unreadTooLong(ctx, agentsUnreadKey{repoId: place.agentsRepoId, name: name, what: agentsUnreadListedCard}) {
@@ -543,9 +567,9 @@ func (self *AgentsClient) cardsRead(ctx context.Context, place *agentsPlace, inc
 		}
 	}
 	if firstErr != nil {
-		return nil, firstErr
+		return nil, nil, firstErr
 	}
-	return views, nil
+	return views, left, nil
 }
 
 // The names cards/ holds, sorted: each file <name>.json whose name is one, at most CardListMaxCount.

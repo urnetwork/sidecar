@@ -292,7 +292,7 @@ func (self *AgentsClient) personRepo(ctx context.Context, place *agentsPlace, re
 	if place.agentsRepo == nil {
 		return "", Id{}
 	}
-	views, err := self.cardsRead(ctx, place, false, readCard)
+	views, _, err := self.cardsRead(ctx, place, false, readCard)
 	if err != nil {
 		return "", Id{}
 	}
