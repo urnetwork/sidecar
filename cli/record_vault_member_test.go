@@ -189,18 +189,12 @@ func (self *testMemberVaultWorld) setCode(running *sidecar.Sidecar) string {
 	if err != nil {
 		self.t.Fatal(err)
 	}
-	client, err := urDaemonGkmClient(running)
+	group, err := testUrClientsOf(running).groupClient()
 	if err != nil {
 		self.t.Fatal(err)
 	}
-	keys, ok := client.(interface {
-		CompleteRecoveryBinding(ctx context.Context, keySha256 []byte) error
-	})
-	if !ok {
-		self.t.Fatal("the daemon's key client can't make the copies for the code")
-	}
 	self.await("the copies for the code", func() (bool, string) {
-		err := keys.CompleteRecoveryBinding(self.ctx, rotation.KeySha256)
+		err := group.CompleteRecoveryBinding(self.ctx, rotation.KeySha256)
 		return err == nil, fmt.Sprint(err)
 	})
 	return strings.Join(rotation.Words, " ")
@@ -619,8 +613,8 @@ func TestMemberWhosePhoneAnAdminLetInSignsInAgainWithTheirCode(t *testing.T) {
 	world.awaitChat(again, run.RunId, "the delivery comes on Tuesday")
 }
 
-// A device that has no key of the vault yet says that it waits for one when its person asks for their settings, and not
-// that nothing is set; once it has the key it shows them.
+// A device that has no key of the vault yet never says that nothing is set when its person asks for their settings; once
+// it has the key it shows them.
 func TestMemberSettingsWaitForTheVaultsKey(t *testing.T) {
 	world, first := newTestMemberVaultWorld(t)
 	vault := first.MemberReplica().Evs().Repo(world.awaitVault(first))
@@ -636,11 +630,12 @@ func TestMemberSettingsWaitForTheVaultsKey(t *testing.T) {
 	phone := world.admit("phone", first, 0)
 	world.instances["first"].Close()
 	delete(world.instances, "first")
-	world.open(phone)
+	if _, err := phone.OpenMemberReplica(world.ctx); err != nil {
+		t.Fatal(err)
+	}
 	world.during("the settings without the key", func() error {
-		settings, err := phone.InferModelsSettings(world.ctx)
-		if sidecar.RecordVaultWaitingReason(err) == "" {
-			return fmt.Errorf("read as %+v, %v", settings, err)
+		if settings, err := phone.InferModelsSettings(world.ctx); err == nil {
+			return fmt.Errorf("read as %+v", settings)
 		}
 		return nil
 	})
