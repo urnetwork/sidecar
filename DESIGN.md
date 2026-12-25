@@ -7670,6 +7670,17 @@ message IndexerSet {
                                        //   sidecar_id, which is then empty: network scope only, by an Owner's or
                                        //   Admin's device, readers resolving it to the enclave's running
                                        //   incarnation (DESIGN-COMPUTE.md §11.10; QD-1551, past store's 6)
+  HostedMerge merge = 8;               // under HOSTED alone: the subject's word that its own store is given over; a
+                                       //   retirement of a designation that has one names its migration_id alone
+}
+message HostedMerge {                  // a device's own store given over to the hosted store, whose log this is
+  bytes source_genesis_sha256 = 1;     // SHA-256 of that store's Signed Genesis
+  bytes migration_id = 2;              // 16 random bytes
+  repeated HostedMergeWriter writers = 3;   // ascending by sidecar_id, at most 256
+}
+message HostedMergeWriter {            // a sidecar that wrote sessions there and that this log never admitted
+  bytes sidecar_id = 1;
+  bytes identity_key_sha256 = 2;       // its identity key's hash (§6.9), as that store's log held it
 }
 message IndexerServices { repeated IndexerService services = 1; }
 enum IndexerScope { INDEXER_SCOPE_UNSPECIFIED = 0; INDEXER_SCOPE_NETWORK = 1; INDEXER_SCOPE_MEMBER = 2;
@@ -8228,6 +8239,8 @@ message ProjectionRows {             // projrows/<network_id>/<rows_sha256>/_: a
                                             // 16 B of its id with its position (replay, ids)
   repeated IndexerRow indexers = 10;        // each IndexerSet designation that holds, by (sidecar_id,
                                             // scope) (Indexers; owner decision 330)
+  repeated HostedMergeRow hosted_merges = 13;   // each store given over to the hosted store, by its Genesis
+                                            // (IndexerSet.merge), kept for the network's life
 }
 message ApiTick {                    // kind TICK: api's own facts, each checked by content
   repeated bytes reaped_sidecar_ids = 1;     // ephemeral admissions only (7.10); coalesced per minute
@@ -8342,6 +8355,16 @@ message ProjectionSettings {         // owner decision 205
                                      //   (owner decision 775)
 }
 message RingRow { bytes statement_id = 1; uint64 n = 2; }   // a statement id's first 16 B, and its entry
+message HostedMergeRow {             // a store given over to the hosted store (IndexerSet.merge), for the network's life
+  bytes source_genesis_sha256 = 1;
+  bytes sidecar_id = 2;              // the device, which signed it
+  bytes migration_id = 3;
+  uint64 at = 4;
+  repeated HostedMergeWriterRow writers = 5;   // verbatim
+  uint64 ended_at = 6;               // the retirement's entry; 0 while the designation stands
+  bytes ended_by = 7;                // who signed it: the device itself, or an Owner's device that went on without it
+}
+message HostedMergeWriterRow { bytes sidecar_id = 1; bytes identity_key_sha256 = 2; }
 message IndexerRow {                 // a designation that holds (Indexers)
   bytes sidecar_id = 1;
   uint32 scope = 2;                  // IndexerScope's value
