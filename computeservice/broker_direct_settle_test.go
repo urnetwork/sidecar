@@ -234,13 +234,15 @@ func TestAuthorizeRetryOfAPendingCallWaitsForItsLookup(t *testing.T) {
 	world.fixture.clock.Advance(world.settings.Broker.DirectLookupFailingHold)
 
 	world.adapter.fail(false)
-	world.adapter.answer(first.GetNonce(), &ComputeUsage{State: ComputeUsageInProgress, ModelId: testDirectModel})
+	// the authorization's own adapter, beside the settlement's
+	provider := world.testDirectWorld.adapter
+	provider.setState(first.GetNonce(), ComputeUsageInProgress)
 	requireDirectRefusal(t, world.authorize(world.request(requestId, `{}`)), ComputeRefusalInvalid, ComputeDirectInvalidServed)
 	if holds, _, openCount := world.ledger.state(); len(holds) != 1 || openCount != 1 {
 		t.Fatalf("a retry while the provider served: %d holds, %d open", len(holds), openCount)
 	}
 
-	world.adapter.answer(first.GetNonce(), &ComputeUsage{State: ComputeUsageUnknown})
+	provider.setState(first.GetNonce(), ComputeUsageUnknown)
 	world.fixture.clock.Advance(time.Millisecond)
 	world.answer(world.authorize(world.request(requestId, `{}`)))
 	if !world.released(firstAuthorized.GetOpKey()) {
