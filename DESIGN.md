@@ -27888,7 +27888,7 @@ Decided (Q-QUOTA-1); canonical for tier numbers and prices. The owner's plans of
 | Item | PLAN.md | Other source | Community/Pro/Team |
 |---|---|---|---|
 | Team price | $100/mo + usage | $20–40/seat, inferred (P5:845, :879) | the first three seats $10 a month or $80 a year together, then $10 a month or $80 a year a seat, one price in every region and store (owner decisions [911](#od-911), [922](#od-922), [930](#od-930)); seats bought up front and kept until removed (20.9; [owner decision 929](#od-929)); Auditor, Billing admin, agents take none; overage at existing rates (20.9) |
-| `storage` | 1/20/200 GB | 1/100 GB (UI:87-89) | Community and Pro local, each island or network store on the person's devices with its holder's optional cap ([owner decision 816](#od-816)). Compute plans and Team hosted, with no included storage or pool. Each logical GB-month costs 0.05 credits ($0.05), charged hourly against the network's compute balance (20.7). |
+| `storage` | 1/20/200 GB | 1/100 GB (UI:87-89) | Community and Pro local, each island or network store on the person's devices with its holder's optional cap ([owner decision 816](#od-816)). Compute plans and Team hosted; a Pro network too once it moved its storage to the service. Included without credit (owner decision 1341): 10 GB (10,000,000,000 bytes) for a Pro network and for a compute plan, 10 GB for each paid seat of a Team, as one pool. Each logical GB-month above it costs 0.05 credits ($0.05), charged hourly against the network's compute balance (20.7). |
 | `smtp_connections_per_day` | 5/200/20000 emails | replies only, 2000 (UI:76-78) | 5 / 200 / Pro's a paid seat, pooled, connections, hard (owner decisions [30](#od-30), [911](#od-911)) |
 | `dns_entries` | 5/200/2000 | "Unlimited subdomains" (UI:105) | 5 / 200 / Pro's a paid seat, pooled; edge names free |
 | `tls_endpoints` | 1/20/200 | "Team layer" (P5:695) | 1 / 20 / Pro's a paid seat, pooled; Community: ≤7-day publishes, verified accounts ([owner decision 41](#od-41)) |
@@ -27953,7 +27953,7 @@ team:                                   # owner decisions 27, 122, 911, 922, 929
                                         # one price in every region and store; Stripe holds only price ids (20.9)
   included_seats: 3                     # in the subscription, the store's or Stripe's; Auditor and Billing admin
                                         # never count (20.5)
-  seat_quotas: [data, smtp_connections_per_day, dns_entries, tls_endpoints]  # each Pro's times the paid
+  seat_quotas: [data, storage, smtp_connections_per_day, dns_entries, tls_endpoints]  # each Pro's times the paid
                                         # seats, pooled; every other key keeps its team value
   credit_line: 10tib                    # the team_credit balance that transfer overage draws, last (20.9)
   overage_usd:                          # a missing price withholds that overage (20.5)
@@ -28148,7 +28148,7 @@ cost     one Redis script per relayed contract (one per 1-256 MiB moved); no Pos
 
 | Limit | Checked at | At the limit | On downgrade |
 |---|---|---|---|
-| `storage` | hourly hosted count and reserve, evs's over-limit list | refuse uploads and pushes adding payload with `insufficient_quota` if the reserve cannot be funded. Reads, downloads, deletes, erasure, maintenance and export continue. | hosted bytes retained on credits stay charged and reserved. At suspension apply the warnings and deletion below. |
+| `storage` | hourly hosted count and reserve, evs's over-limit list | refuse uploads and pushes adding payload with `insufficient_quota` if more is stored than the plan includes and the reserve for the part above it cannot be funded. Reads, downloads, deletes, erasure, maintenance and export continue. | hosted bytes retained on credits stay charged and reserved. At suspension apply the warnings and deletion below. |
 | a local store's cap, `ur storage cap` (§11.13.1) | the holder's storage service, over its own count of its store's bytes; never api's list or count | as `storage`'s: payload-adding uploads and pushes refused, the rest passing; the apps say `Storage full on <device>` | none: a cap is its device's setting, not a tier's |
 | `tls_endpoints`: publish grants per (host, port) | grant activation; `ValidateListen` (§13.9) | refused | grants expire; standing names over quota suspended after 14 days by `model.SetTlsSuspension` with reason `quota:downgrade` and no `abuse_case`, lifted on renewal: no §21 action, so not mailed, not counted toward `restricted` or escalation, and re-derived by a restore |
 | `dns_entries`: user RRsets | record CAS (§12.8) | refused | newest over quota withheld after 14 days |
