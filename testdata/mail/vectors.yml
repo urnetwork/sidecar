@@ -421,6 +421,18 @@ messages:
         private_key: "\x77\x77\x77\x77\x77\x77\x77\x77\x77\x77\x77\x77\x77\x77\x77\x77\x77\x77\x77\x77\x77\x77\x77\x77\x77\x77\x77\x77\x77\x77\x77\x77"
         created: 1793923200000
       }
+  - name: vault-entry-trashed
+    type: VaultEntry
+    hex: "0a1045454545454545454545454545454545122173686f70406865726f6e2d313039332e61636d652e726f6f742e6578616d706c651a0c4578616d706c652073686f70220e73796e7468657469632d757365725880e89ef19a346080a0b89a9b3468027880a0b89a9b34"
+    text: |
+      entry_id: "\x45\x45\x45\x45\x45\x45\x45\x45\x45\x45\x45\x45\x45\x45\x45\x45"
+      address: "shop@heron-1093.acme.root.example"
+      title: "Example shop"
+      username: "synthetic-user"
+      created: 1793923200000
+      updated: 1794009600000
+      state: VAULT_ENTRY_BURNED
+      trashed: 1794009600000
   - name: forward
     type: MailForward
     hex: "0a19656c73657768657265406f7574736964652e6578616d706c65120a6f747465722d34383231120a6865726f6e2d313039331880e89ef19a34"
@@ -521,6 +533,22 @@ messages:
         envelope_sha256: "pppppppppppppppppppppppppppppppp"
         delivered: 0
         refused: 2
+      }
+  - name: outcome-record-offered
+    type: MailOutcomeRecord
+    hex: "0a1a0a0f6f7574736964652e6578616d706c6528034080e89ef19a341a590a0f6f7574736964652e6578616d706c65122070707070707070707070707070707070707070707070707070707070707070702a108888888888888888888888888888888830013a10019a5b1000007000800000000000000a"
+    text: |
+      outcomes {
+        domain: "outside.example"
+        outcome: MAIL_OUTCOME_DEFERRED
+        update_time_ms: 1793923200000
+      }
+      recipient_progress {
+        domain: "outside.example"
+        envelope_sha256: "pppppppppppppppppppppppppppppppp"
+        offer_send_id: "\x88\x88\x88\x88\x88\x88\x88\x88\x88\x88\x88\x88\x88\x88\x88\x88"
+        offer_answered: true
+        sidecar_id: "\x01\x9a\x5b\x10\x00\x00\x70\x00\x80\x00\x00\x00\x00\x00\x00\x0a"
       }
   - name: prover-record
     type: MailProverRecord
