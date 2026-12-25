@@ -150,6 +150,7 @@ type GkmGroupClientArgs struct {
 	// The newest state this sidecar verified of the log whose A_0 is genesisSha256, one it followed before the log its
 	// states are of now; nil for a log it holds none of. A form that carries that log's ladder is judged there too
 	// (gkm_log.go). Nil takes no carried form over generations this sidecar holds, but one it signed itself.
+	// Sidecar.GkmSourceAuth answers it from what the sidecar kept of that log.
 	SourceAuth func(genesisSha256 []byte) GkmAuthView
 	// The digest of this sidecar's current ReaderKey, which a late ask wants a delivery to. Nil asks for none.
 	ReaderKeySha256 func() []byte

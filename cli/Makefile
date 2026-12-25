@@ -19,18 +19,18 @@ ENGINE_TARGETS ?= darwin/arm64 linux/amd64 linux/arm64 windows/amd64
 # in <directory>/go-apps, a folder that isn't there yet, which the apps and ur.io take go-tool.wasm and the library from.
 # It also has go-build.wasm, the driver as a program for ur.io (cmd/goappbuild). `make build GO_APPS=<directory>` puts the
 # same compiler and library inside every ur (gotool), so nothing lies beside ur for it: it writes an overlay for go build
-# to <OUT>/ur-overlay first. That names files by their paths in this checkout, so it belongs to build and not to go-apps,
-# whose folder may come from anywhere. A release's ur always has both, so build stops without GO_APPS; GO_APPS=none builds
-# a ur that builds no Go apps, as an enclave's is. All of it comes from the pinned Go release, ur/ and goapp/, and what is
-# Go's own is held to toolchain.sum. The root module is above this one in development and in v2026/ beside it on a release
-# branch (§4.9).
+# to <OUT>/ur-overlay first, anew each time. That names files by their paths in this checkout, so it belongs to build and
+# not to go-apps, whose folder may come from anywhere. A release's ur always has both, so build stops without GO_APPS;
+# GO_APPS=none builds a ur that builds no Go apps, as an enclave's is. All of it comes from the pinned Go release, ur/ and
+# goapp/, and what is Go's own is held to toolchain.sum. The root module is above this one in development and in v2026/
+# beside it on a release branch (§4.9).
 GO_APPS ?=
 GO_APPS_ROOT ?= $(patsubst %/cmd/gotoolchain/main.go,%,$(firstword $(wildcard ../v*/cmd/gotoolchain/main.go ../cmd/gotoolchain/main.go)))
 .PHONY: build engine go-apps
 
 build:
 	@test -n "$(GO_APPS)" || { echo "make build: name the OUT of make go-apps in GO_APPS, or GO_APPS=none" >&2; exit 2; }
-	$(if $(filter none,$(GO_APPS)),,cd "$(GO_APPS_ROOT)" && env GOFLAGS=-mod=readonly GOWORK=off $(GO) run ./cmd/gotoolchain embed \
+	$(if $(filter none,$(GO_APPS)),,rm -rf "$(abspath $(OUT))/ur-overlay" && cd "$(GO_APPS_ROOT)" && env GOFLAGS=-mod=readonly GOWORK=off $(GO) run ./cmd/gotoolchain embed \
 		-toolchain "$(abspath $(GO_APPS))/go-apps" -into "$(CURDIR)/gotool" -out "$(abspath $(OUT))/ur-overlay")
 	@set -e; for target in $(TARGETS); do \
 		os=$${target%/*}; arch=$${target#*/}; suffix=; \
