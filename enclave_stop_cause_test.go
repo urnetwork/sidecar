@@ -86,6 +86,8 @@ func (self *testEnclaveStops) entry(writer Id, event uint32, cause uint32, runId
 	return &RecordReadEntry{EntryId: NewId(), Header: &StoredRecordHeader{Header: header}, Body: data, State: RecordEntryLive, Flagged: runId != nil}
 }
 
+// A stop is told by what the record says ended it. Only a stop that no record explains, within a suspension of the
+// account, is the balance's.
 func TestEnclaveStopCauseIsTheRecordsBeforeTheBalances(t *testing.T) {
 	runId := testConfigId("a run")
 	balance, none := EnclaveStopRecord{Cause: EnclaveStopBalance}, EnclaveStopRecord{}

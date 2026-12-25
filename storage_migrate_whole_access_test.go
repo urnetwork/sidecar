@@ -50,6 +50,8 @@ func (self *testConfigAdopter) ReadConfigProjection(ctx context.Context, after u
 	return projection, nil
 }
 
+// After an adoption whose answer said nothing clear, api's own log tells whether it holds none, a part, the run or
+// another log. An answer that says nothing of the log never gives it back.
 func TestStorageWholeReadsWhatApiHoldsAfterAnUnclearAnswer(t *testing.T) {
 	entry := func(n uint64, body string) []byte {
 		raw, err := proto.Marshal(&bridge.AuthEntry{N: n, Body: []byte(body)})
@@ -91,6 +93,8 @@ func TestStorageWholeReadsWhatApiHoldsAfterAnUnclearAnswer(t *testing.T) {
 	}
 }
 
+// Only an answer that says no is a refusal of an adoption. A lost one, or one that may have come after the write, is
+// none.
 func TestStorageWholeAdoptRefusalsAreOnlyDefiniteAnswers(t *testing.T) {
 	for status, want := range map[int]bool{
 		http.StatusForbidden: true, http.StatusConflict: true, http.StatusBadRequest: true,
