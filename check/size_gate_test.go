@@ -76,6 +76,17 @@ func TestPageLegSizeGate(t *testing.T) {
 	wantFindings(t, settings.sidecarPageSizeFindings(planted), fmt.Sprintf("over its %d B gate", settings.sidecarPageMaxByteCount))
 }
 
+// §18.10: each program that ur.io loads beside that main, built and packed the same way, against its own gate.
+func TestPageProgramSizeGate(t *testing.T) {
+	repository := openThisCheckout(t)
+	settings := repository.settings
+	for _, program := range settings.sidecarPagePrograms {
+		size := repository.measureSidecarPageProgram(t, program.pattern, program.tags, "")
+		t.Logf("%s: %d B packed, measured %d B when it was cut; %d data segments", program.name, size.byteCount, program.measuredByteCount, size.segmentCount)
+		failFindings(t, "size", settings.sidecarPageProgramFindings(program, size))
+	}
+}
+
 // How far past the gate the page leg's plant reaches, so only the gate's own margin and none of the plant's lies between.
 const plantedPastTheGateByteCount = 512 * 1024
 
