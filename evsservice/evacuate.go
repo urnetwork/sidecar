@@ -1021,12 +1021,12 @@ func RunEvacuation(ctx context.Context, host *sidecar.ServiceHost, deps *Evacuat
 	return result, err
 }
 
-// Whether a repo/ object's state lets a move's write issue: active or deleted, or shredding under a hold.
+// Whether a repo/ object's state lets a move's write issue: active or deleted, or shredding or moved under a hold.
 func evacuateStateMoves(state protocol.EvsRepoState, held bool) bool {
 	switch state {
 	case protocol.EvsRepoState_EVS_REPO_ACTIVE, protocol.EvsRepoState_EVS_REPO_DELETED:
 		return true
-	case protocol.EvsRepoState_EVS_REPO_SHREDDING:
+	case protocol.EvsRepoState_EVS_REPO_SHREDDING, protocol.EvsRepoState_EVS_REPO_MOVED:
 		return held
 	}
 	return false

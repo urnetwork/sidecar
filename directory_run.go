@@ -263,6 +263,9 @@ type directoryRun struct {
 	// Kept in memory only: when it last moved, and whether an entry waits for its start delay.
 	movedMillis int64
 	startDue    bool
+	// Kept in memory only: a start under prompt or auto made while the last item's end was still owed, which waits for it
+	// (startAgain).
+	again *DirectoryRunStart
 }
 
 // The store's document of a run.
@@ -544,9 +547,14 @@ func (self *DirectoryRuns) newId() (Id, error) {
 
 // A run starts (§16.11's start row): auto schedules its item StartDelay on; prompt holds it for its first claim; off
 // keeps it so a claim is refused naming the setting. A run already held, a restart's or a resumed session's, keeps
-// its item and takes the session's value, off withdrawing the item; one whose item is over takes a new one. A run the
-// person withdrew stays withdrawn.
+// its item and takes the session's value, off withdrawing the item; one whose item is over takes a new one, once the
+// directory has the end of the last. A run the person withdrew stays withdrawn.
 func (self *DirectoryRuns) Started(start *DirectoryRunStart) error {
+	return self.started(start, false)
+}
+
+// Started; waited is a start its run holds as again, made only while the run still holds it.
+func (self *DirectoryRuns) started(start *DirectoryRunStart, waited bool) error {
 	if start == nil {
 		return fmt.Errorf("%w: no run", ErrDirectoryFormatInvalid)
 	}
@@ -564,6 +572,12 @@ func (self *DirectoryRuns) Started(start *DirectoryRunStart) error {
 		// with update's lock, which rewrites a run whole from a copy
 		self.writeLock.Lock()
 		defer self.writeLock.Unlock()
+		if waited {
+			if held, ok := self.runOf(start.RunId); !ok || held.again != start {
+				// it ended, was withdrawn or started otherwise meanwhile
+				return false, false, false, nil
+			}
+		}
 		if start.Claims.effective() != DirectoryRunClaimsOff {
 			if err := self.forgetLapsed(start.RunId); err != nil {
 				return false, false, false, err
@@ -577,6 +591,8 @@ func (self *DirectoryRuns) Started(start *DirectoryRunStart) error {
 				Withdrawn: self.silencedRunIds[start.RunId]}
 			self.runIdRuns[start.RunId] = run
 		}
+		// this start is the newer one
+		run.again = nil
 		if run.Withdrawn {
 			run.Claims = DirectoryRunClaimsOff
 			run.movedMillis = nowMillis
@@ -586,6 +602,13 @@ func (self *DirectoryRuns) Started(start *DirectoryRunStart) error {
 			// the session starts under off: what the run announced under another value goes
 			run.movedMillis = nowMillis
 			return false, false, true, nil
+		}
+		if run.PendingTerminal != nil && !run.Moderated {
+			// the last item's end has not reached the directory, and an item of this start's own goes after it
+			again := *start
+			run.again = &again
+			run.movedMillis = nowMillis
+			return false, false, false, nil
 		}
 		before := *run
 		run.Claims = start.Claims.effective()
@@ -662,6 +685,33 @@ func (self *DirectoryRuns) forgetLapsed(runId Id) error {
 	return nil
 }
 
+// Makes the start that waits for the end of its run's last item (again), once that end is written.
+func (self *DirectoryRuns) startAgain(again *DirectoryRunStart) error {
+	// an update writes first what the run owes of its end, and this one changes nothing
+	err := self.updateOnly(again.RunId, RecordSourceHook, func(run *directoryRun) (bool, error) { return false, nil })
+	if errors.Is(err, ErrDirectoryRunModerated) {
+		// an erasure took the item: the run is announced no more
+		self.dropAgain(again.RunId)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return self.started(again, true)
+}
+
+// Forgets a start that waits: its session ended too, or its run is withdrawn.
+func (self *DirectoryRuns) dropAgain(runId Id) {
+	// with update's lock, which rewrites a run whole from a copy
+	self.writeLock.Lock()
+	defer self.writeLock.Unlock()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if run, ok := self.runIdRuns[runId]; ok {
+		run.again = nil
+	}
+}
+
 // Whether two optional ids are both nil or the same id.
 func directoryRunIdEqual(a *Id, b *Id) bool {
 	if a == nil || b == nil {
@@ -710,6 +760,12 @@ func (self *DirectoryRuns) Ended(runId Id) error {
 	if err := self.load(); err != nil {
 		return err
 	}
+	self.dropAgain(runId)
+	return self.end(runId)
+}
+
+// Ended, for a run whose end a sync writes too: one that started again since goes on.
+func (self *DirectoryRuns) end(runId Id) error {
 	_, err := self.update(runId, RecordSourceHook, func(run *directoryRun) (bool, error) {
 		if !run.open() {
 			return false, nil
@@ -729,6 +785,8 @@ func (self *DirectoryRuns) Ended(runId Id) error {
 			// the item stays held, which says the same
 			return err
 		}
+	} else if ok && run.again != nil {
+		return self.startAgain(run.again)
 	}
 	self.forget(runId)
 	return nil
@@ -763,6 +821,10 @@ func (self *DirectoryRuns) silence(runId Id) error {
 // Withdraws the run's item (§16.11's withdraw row; plan-RECORD-m6-carrier#1): a withdrawal at version + 1, terminal,
 // after which the run's claims read off. A run never announced only turns off.
 func (self *DirectoryRuns) Withdraw(runId Id) error {
+	if err := self.load(); err != nil {
+		return err
+	}
+	self.dropAgain(runId)
 	return self.withdraw(runId, true)
 }
 
@@ -806,7 +868,7 @@ func (self *DirectoryRuns) Reconcile() error {
 		defer self.stateLock.Unlock()
 		runIds := []Id{}
 		for runId, run := range self.runIdRuns {
-			if run.PendingTerminal != nil || run.Owed != nil || (run.open() && run.RepoId != nil) {
+			if run.PendingTerminal != nil || run.again != nil || run.Owed != nil || (run.open() && run.RepoId != nil) {
 				runIds = append(runIds, runId)
 			}
 		}
@@ -823,9 +885,12 @@ func (self *DirectoryRuns) Reconcile() error {
 // from the directory.
 func (self *DirectoryRuns) reconcileRun(runId Id) error {
 	run, ok := self.runOf(runId)
+	if ok && run.again != nil {
+		return self.startAgain(run.again)
+	}
 	if ok && run.PendingTerminal != nil {
 		if DirectoryAnnouncementState(run.State) != DirectoryAnnouncementStateWithdrawn {
-			return self.Ended(runId)
+			return self.end(runId)
 		}
 		return self.withdraw(runId, false)
 	}

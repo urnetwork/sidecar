@@ -50,7 +50,12 @@ func (self *McpServer) contextAtHook(ctx context.Context, hello *sidecar.DaemonH
 	if !ok {
 		return nil
 	}
-	floor := newMcpResult(&McpCall{Session: &McpSession{server: self, hello: *hello, caller: caller}, NetworkId: networkId, Network: network})
+	// a hook's network is the bare Sidecar, which answers no policy: the floor is read on the view the tools have of it
+	view, ok := self.daemon.Network(networkId)
+	if !ok || mcpSidecarOf(view) != mcpSidecarOf(network) {
+		return nil
+	}
+	floor := newMcpResult(&McpCall{Session: &McpSession{server: self, hello: *hello, caller: caller}, NetworkId: networkId, Network: view})
 	if err := floor.UnderReadFloor(ctx, nil); err != nil {
 		// ur status names the session with the rule, and threads_list answers its agent with it
 		return nil

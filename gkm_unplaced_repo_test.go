@@ -181,3 +181,48 @@ func TestAConfigJoinGkmDidNotAnswerIsAskedForAgain(t *testing.T) {
 		}
 	}
 }
+
+// A device's own sync asks for a new repo's forms as its RepoCreate lands, ahead of the PUT that places it, and gkm goes
+// on answering that 404 for some seconds. The creation right after the placement forms the group through it, for the
+// repos any of their admins may finish as for others, where a Team's directory and record each waited for the device's
+// next try. One of another device whose group stands is still told so, and forms no second.
+func TestCreateGroupFormedByAnyGoesPastTheNotFoundItsOwnSyncCached(t *testing.T) {
+	world, _ := newGkmCreateWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	args := world.createArgs()
+	args.FormedByAny = true
+	a, b := world.flows[world.a], world.flows[world.b]
+	a.groupApi = &gkmUnplacedApi{gkmFakeApi: a.api, refusal: &sidecar.GkmError{Status: http.StatusNotFound}}
+	a.restart()
+	key, err := a.client.CreateGroup(world.ctx, args)
+	if err != nil || key == nil || world.store.groupOwnerRepoIds[key.GroupId()] != world.repoId {
+		t.Fatalf("a creation right after its repo's placement: %v, %v", key, err)
+	}
+
+	unplaced := &gkmUnplacedApi{gkmFakeApi: b.api, refusal: &sidecar.GkmError{Status: http.StatusNotFound}}
+	b.groupApi = unplaced
+	b.restart()
+	if key, err := b.client.CreateGroup(world.ctx, args); key != nil || err == nil {
+		t.Fatalf("another device's creation over the group that stands: %v, %v", key, err)
+	}
+	unplaced.placed.Store(true)
+	if key, err := b.client.CreateGroup(world.ctx, args); key != nil || !errors.Is(err, sidecar.ErrGkmGroupFormed) {
+		t.Fatalf("another device's creation once gkm finds the repo: %v, %v", key, err)
+	}
+	if forms := world.store.repoForms[world.repoId]; len(forms) != 1 {
+		t.Errorf("%d forms", len(forms))
+	}
+
+	// any other refusal of the read still ends the creation, which the device's next run takes up
+	refused, _ := newGkmCreateWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	args = refused.createArgs()
+	args.FormedByAny = true
+	a = refused.flows[refused.a]
+	a.groupApi = &gkmUnplacedApi{gkmFakeApi: a.api, refusal: &sidecar.GkmError{Status: http.StatusForbidden}}
+	a.restart()
+	if key, err := a.client.CreateGroup(refused.ctx, args); key != nil || !sidecar.IsGkmStatus(err, http.StatusForbidden) {
+		t.Fatalf("a creation whose read gkm refused: %v, %v", key, err)
+	}
+	if refused.store.callCount("CreateGroup") != 0 {
+		t.Error("a creation whose read gkm refused was sent")
+	}
+}

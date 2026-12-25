@@ -39,8 +39,10 @@ package sidecar
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -309,6 +311,29 @@ func (self *evsImporter) lookAtLfsAgain(ctx context.Context) error {
 	return nil
 }
 
+// Whether dir's git-lfs store holds an object that required does not name, which the import leaves there. What cannot be
+// looked at stops no import.
+func (self *evsImporter) leavesLfs(ctx context.Context, dir string, required []*EvsLfsRequirement) bool {
+	objectsDirs, err := evsLfsObjectsDirs(ctx, self.mount.git, dir)
+	if err != nil {
+		return false
+	}
+	brought := map[string]bool{}
+	for _, requirement := range required {
+		brought[requirement.Oid.String()] = true
+	}
+	left := false
+	for _, objectsDir := range objectsDirs {
+		filepath.WalkDir(objectsDir, func(path string, entry fs.DirEntry, err error) error {
+			if left = left || err == nil && !entry.IsDir() && len(entry.Name()) == hex.EncodedLen(len(EvsLfsOid{})) && !brought[entry.Name()]; left || ctx.Err() != nil {
+				return fs.SkipAll
+			}
+			return nil
+		})
+	}
+	return left
+}
+
 // An import's uploads (§11.11's import row): each object the imported tip requires that one of dirs' git-lfs stores holds,
 // stored or touched before the first push. An object neither store holds refuses the import by its name, as the tip check
 // refuses a push. An import is run once and its source is then put away, so one that needs objects waits to know the
@@ -319,6 +344,7 @@ func (self *evsImporter) uploadLfs(ctx context.Context, dirs []string, tip EvsGi
 	if err != nil {
 		return err
 	}
+	self.lfsLeft = self.leavesLfs(ctx, self.record.Dir, required)
 	if len(required) == 0 {
 		return nil
 	}

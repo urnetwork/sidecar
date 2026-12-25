@@ -7,6 +7,7 @@
 //	mounted  the person's own tree a repo is mounted for (ur mount add), and every other work tree of its git repository
 //	         (git worktree add), whatever its remote
 //	served   a clone of a mount's local http or ssh address, whose path is the repo's id
+//	folder   a clone of any of these by its folder on this device (git clone ~/notes), as a harness makes one for a run
 
 package sidecar
 
@@ -28,12 +29,46 @@ func init() {
 	}
 }
 
-// The evs repo tree is of, with the name networkId's config gives it, "" for none this device knows; held alone, with
-// no id, for a tree whose repo it cannot tell: another network's, or a name the config does not give.
+// The evs repo tree is of, or the folder it was cloned from, with the name networkId's config gives it, "" for none this
+// device knows; held alone, with no id, for a tree whose repo it cannot tell: another network's, or a name the config
+// does not give.
 func (self *Daemon) sessionEvsRepo(networkId Id, tree *SidecarProjectTree) (repoId *Id, name string, held bool) {
 	if tree == nil {
 		return nil, "", false
 	}
+	if repoId, name, held = self.treeEvsRepo(networkId, tree); held {
+		return repoId, name, held
+	}
+	if source := daemonRemoteTree(tree.Remote, self.projectSettings()); source != nil {
+		return self.treeEvsRepo(networkId, source)
+	}
+	return nil, "", false
+}
+
+// The work tree that remote names as a folder of this device, as git clone writes the one it is given; nil for any other
+// remote.
+func daemonRemoteTree(remote string, settings *SidecarProjectSettings) *SidecarProjectTree {
+	folder := strings.TrimSpace(remote)
+	if parsed, err := url.Parse(folder); err == nil && parsed.Scheme == "file" {
+		folder = filepath.FromSlash(parsed.Path)
+	}
+	if !filepath.IsAbs(folder) {
+		return nil
+	}
+	folder = filepath.Clean(folder)
+	if filepath.Base(folder) == ".git" {
+		folder = filepath.Dir(folder)
+	}
+	// looked for in that folder alone, none above it
+	tree := FindSidecarProjectTree(folder, folder, settings)
+	if tree == nil || !tree.Git {
+		return nil
+	}
+	return tree
+}
+
+// sessionEvsRepo of the very tree.
+func (self *Daemon) treeEvsRepo(networkId Id, tree *SidecarProjectTree) (repoId *Id, name string, held bool) {
 	hosted, ok := self.SidecarForNetwork(networkId)
 	if !ok {
 		return nil, "", daemonEvsRemote(tree.Remote)

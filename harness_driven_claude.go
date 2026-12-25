@@ -209,7 +209,7 @@ func (self *harnessClaudeLink) open(ctx context.Context) ([]*harnessDrivenComman
 			}
 			listed = append(listed, &harnessDrivenCommand{full: command.Name, about: about})
 		}
-		return harnessDrivenCommands(listed), nil
+		return harnessDrivenCommands(listed, self.driven.settings.CommandAboutCharCount), nil
 	case <-self.driven.done:
 		return nil, self.driven.ended()
 	case <-ctx.Done():
@@ -402,7 +402,7 @@ func (self *harnessClaudeLink) asked(event *harnessClaudeEvent) {
 	case request.ToolName == "AskUserQuestion":
 		turn.ask(self.questions(id, request.Input, turn.agent.run.checkedText, decide))
 	default:
-		turn.ask(newHarnessDrivenPermission(id, harnessClaudeAct(request), turn.agent.run.checkedText, func(allowed bool, why string) error {
+		turn.ask(newHarnessDrivenPermission(id, harnessClaudeAct(request, self.driven.settings.ToolNameCharCount), turn.agent.run.checkedText, func(allowed bool, why string) error {
 			return decide(allowed, request.Input, why)
 		}))
 	}
@@ -427,8 +427,8 @@ func harnessClaudeOwnTool(name string) bool {
 	return own && tool != "" && !strings.HasPrefix(tool, "_") && !strings.Contains(tool, "__")
 }
 
-// What a call would do, by its tool.
-func harnessClaudeAct(request *harnessClaudeRequest) *harnessDrivenAct {
+// What a call would do, by its tool, whose name shows with toolNameCharCount characters at most.
+func harnessClaudeAct(request *harnessClaudeRequest, toolNameCharCount int) *harnessDrivenAct {
 	act := &harnessDrivenAct{}
 	switch request.ToolName {
 	case "Bash":
@@ -459,7 +459,7 @@ func harnessClaudeAct(request *harnessClaudeRequest) *harnessDrivenAct {
 	case "WebFetch", "WebSearch":
 		act.wants = "Claude Code wants to use the web."
 	default:
-		act.wants = "Claude Code wants to use " + harnessDrivenCut(harnessDrivenLine(request.ToolName), harnessDrivenToolCharCount) + "."
+		act.wants = "Claude Code wants to use " + harnessDrivenCut(harnessDrivenLine(request.ToolName), toolNameCharCount) + "."
 	}
 	act.shown, _ = harnessDrivenArguments(request.Input)
 	if act.shown == "" {

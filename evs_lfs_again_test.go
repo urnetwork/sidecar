@@ -75,7 +75,7 @@ func TestEvsLfsTipCheckTouchesAnObjectOlderByASleep(t *testing.T) {
 	now := time.Now()
 	check.lfs.store.clock = &evsTestStandingClock{Clock: check.lfs.store.clock, now: now}
 	object.SignedAt = evsTestBeforeSleep(t, now, 6*24*time.Hour)
-	check.lfs.store.keep(object)
+	check.lfs.store.keep(object, check.lfs.store.dropLost())
 	tip := check.repo.commit(map[string]string{".gitattributes": "*.bin filter=lfs\n", "big.bin": pointer})
 	if result := check.check(t, nil, tip); len(result.Missing) != 0 || result.FreshCount != 0 || result.TouchedCount != 1 {
 		t.Fatalf("after the sleep: %+v", result)
@@ -312,4 +312,37 @@ func TestEvsLocalImportStopsWhereAnObjectWentBetweenItsPushes(t *testing.T) {
 	}
 	result, err = importing.run()
 	importing.checkWhole(t, result, err)
+}
+
+// An import of an older export takes what ur/lfs got since. A check that saw the object there moments before looks
+// again, and refuses the push that would bring a tip to evs without it; stored again, the push goes.
+func TestEvsLocalReceiveLooksAgainAtAnObjectAnImportTook(t *testing.T) {
+	push := newEvsTestLfsPush(t)
+	owned := push.pushOwned(t)
+	push.publishQueued(t, owned)
+	if version := push.receiver.headVersion(owned); version != 1 {
+		t.Fatalf("the push before the import is at version %d", version)
+	}
+	// the export held nothing of ur/lfs, so the import lowers it to its start (evs_imported.go)
+	client, world := push.publisher.writer.test.client, push.publisher.writer.world
+	lfs := world.otherRef(EvsLfsRefName)
+	lfs.restore(&evsTestWorldSnapshot{paths: map[string]*evsTestPath{}, generation: lfs.snapshot().generation})
+	at := client.clock.Now()
+	pin := &EvsPin{RepoId: world.repoId, RefId: lfs.refId, Chain: EvsChainStart(world.repoId, lfs.refId), PinnedAt: at}
+	if err := client.pins.lowerByReseed(pin, evsTestId("migration").Bytes(), at, 1); err != nil {
+		t.Fatal(err)
+	}
+	client.forgetRefHead(world.repoId, lfs.refId, 0)
+
+	out, ok := push.receiver.push(push.dir, "origin", "HEAD:refs/heads/main")
+	if ok || !strings.Contains(out, evsLfsTipCheckRefusal) || !strings.Contains(out, push.oid.String()) {
+		t.Fatalf("a push whose object an import took: %v %s", ok, out)
+	}
+	if version := push.receiver.headVersion("main"); version != 0 {
+		t.Fatalf("a tip whose object is gone is on evs at version %d", version)
+	}
+	push.store(t)
+	if out, ok := push.receiver.push(push.dir, "origin", "HEAD:refs/heads/main"); !ok {
+		t.Fatalf("the push after the upload: %s", out)
+	}
 }

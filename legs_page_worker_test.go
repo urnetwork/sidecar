@@ -85,7 +85,7 @@ func TestPageLegPassesInAWorker(t *testing.T) {
 	}
 	output, err := runInHarness(t, workerHarness, wasmPath, []string{"--liftoff-only"}, nil, args...)
 	if err != nil {
-		t.Fatalf("the page leg's tests failed: %v\n%s", err, output)
+		t.Fatalf("the page leg's tests failed: %v\n%s", err, failedTestOutput(output))
 	}
 	for _, name := range names {
 		if !strings.Contains(string(output), "--- PASS: "+name+" ") {

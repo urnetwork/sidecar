@@ -35,8 +35,6 @@ const (
 	harnessDrivenHeaderCharCount      = 12
 	harnessDrivenLabelCharCount       = 60
 	harnessDrivenDescriptionCharCount = 200
-	// The longest name of a tool a card's one line has room for.
-	harnessDrivenToolCharCount = 120
 )
 
 // One prompt of the harness's.

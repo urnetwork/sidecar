@@ -62,7 +62,8 @@ func (self *pushFixture) fullPartsPlan(historyCount int) (*sidecar.EvsPushPlan, 
 	for i := range 16 {
 		segmentId := upload(fmt.Sprint("content ", i))
 		plan.Changes = append(plan.Changes, &sidecar.EvsPlannedChange{
-			TokenPath:    checkTestPath(fmt.Sprint("directory ", i), "file"),
+			// a short label: a test's id keeps its first 16 bytes, "token-" among them
+			TokenPath:    checkTestPath(fmt.Sprint("dir ", i), "file"),
 			EntryVersion: self.check.fileEntry(plan, 1, []*protocol.EvsLocator{checkTestSegmentLocator(segmentId)}),
 		})
 	}

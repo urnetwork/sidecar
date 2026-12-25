@@ -16,7 +16,6 @@ import (
 	"sync"
 	"testing"
 	"testing/synctest"
-	"time"
 
 	"github.com/creack/pty"
 	"github.com/urnetwork/sidecar"
@@ -295,7 +294,7 @@ func TestUrOpenFollowsTheFileAfterTheDaemonRestarts(t *testing.T) {
 		if string(view.text) != "first" || editor.opened.SessionId != "before" || daemon.opens != 1 {
 			t.Errorf("a draft of another's shows %q in %q after %d opens", string(view.text), editor.opened.SessionId, daemon.opens)
 		}
-		time.Sleep(sidecar.DefaultFileEditorSettings().RetryInterval)
+		<-sidecar.RealClock{}.After(sidecar.DefaultFileEditorSettings().RetryInterval)
 		editor.refresh(t.Context(), view)
 		if daemon.opens != 2 {
 			t.Errorf("a minute later the file was opened %d times", daemon.opens)

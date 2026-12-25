@@ -268,6 +268,9 @@ type ConfigClientSettings struct {
 	// The most vetoes of one signer a device holds that peers' HeadChecks brought (§7.9's precedence row), one for each
 	// open recovery proposal, its own never refused: 64.
 	MaxHeldVetoCount int
+	// The most of the file of held vetoes this device reads or takes for whole, each veto's Signed and what its activation
+	// changes in JSON: 4 MiB, with room for the most a device holds. A longer one is refused.
+	VetoDocumentMaxByteCount int
 	// The log's own tunables; nil for DefaultConfigLogSettings.
 	LogSettings *ConfigLogSettings
 	// Where refusals, forks and failed reads are logged, ids only (I-13). Nil is the leg's default.
@@ -277,15 +280,16 @@ type ConfigClientSettings struct {
 // §7.9's values: hourly, a 60 s follow, 10 s retries, a full disk asked again each minute, a rollback asked again a minute on, 64 pages, 1 MiB kept, and the phone's retention.
 func DefaultConfigClientSettings() *ConfigClientSettings {
 	return &ConfigClientSettings{
-		FollowInterval:          time.Hour,
-		FollowTimeout:           60 * time.Second,
-		RetryInterval:           10 * time.Second,
-		DiskRetryMaxInterval:    1 * time.Minute,
-		RollbackConfirmInterval: 1 * time.Minute,
-		StartReadTimeout:        20 * time.Second,
-		MaxPagesPerFollow:       64,
-		MaxHeldVetoCount:        64,
-		RetainedEntryByteCount:  1024 * 1024,
+		FollowInterval:           time.Hour,
+		FollowTimeout:            60 * time.Second,
+		RetryInterval:            10 * time.Second,
+		DiskRetryMaxInterval:     1 * time.Minute,
+		RollbackConfirmInterval:  1 * time.Minute,
+		StartReadTimeout:         20 * time.Second,
+		MaxPagesPerFollow:        64,
+		MaxHeldVetoCount:         64,
+		VetoDocumentMaxByteCount: 4 * 1024 * 1024,
+		RetainedEntryByteCount:   1024 * 1024,
 	}
 }
 
@@ -339,6 +343,11 @@ type ConfigClientArgs struct {
 	// A standing follower can bind an ordinary store to the state it
 	// published from that selection. Joined stores bind through their floor.
 	noteStoreState func(client *ConfigClient, state *ConfigState, sourceSelection uint64)
+	// Hears that a device's store served its log to the end, at version, and that no hint names a later entry (§6.8's
+	// Local stores). A position held above version is another store's log's, which this may lower: it answers true where it
+	// did, and the client follows once more for the hints passed over until then. Under followLock, so it must not follow.
+	// Nil for none.
+	holderCovered func(version uint64) bool
 	// The authlog/ folders beside Store that hold a copy of this log or vetoes still, as a device that stopped while its
 	// log moved leaves them: what they hold is held here, and goes from there once Store holds it (dropLeftStores).
 	leftStores []SidecarStore
@@ -1073,7 +1082,7 @@ func (self *ConfigClient) dropLeftStores() {
 		names = append(names, configVetoFileName)
 	}
 	for _, left := range self.leftStores {
-		if configStoreOfOtherLog(left, self.args.GenesisChain) {
+		if configStoreOfOtherLog(left, self.args.GenesisChain, self.settings.VetoDocumentMaxByteCount) {
 			continue
 		}
 		for _, name := range names {
@@ -1235,6 +1244,7 @@ func (self *ConfigClient) followConfirmed(ctx context.Context) error {
 			self.checkRollback(last.Tip)
 			self.endKeptHold()
 			self.cover(last)
+			self.noteHolderCovered(last)
 			self.rejudgeBridgeBodies()
 			return nil
 		}
@@ -1284,6 +1294,26 @@ func (self *ConfigClient) cover(last *ConfigProjection) {
 		return
 	}
 	self.coverage = configClientCoverage{log: log, state: state}
+}
+
+// Tells holderCovered of a follow that covered the log of a device's store, whose end is last, unless a hint noted since
+// names a later entry. Under followLock.
+func (self *ConfigClient) noteHolderCovered(last *ConfigProjection) {
+	if self.args.holderCovered == nil || !last.byHolder {
+		return
+	}
+	version, covered := func() (uint64, bool) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.coverage.state == nil {
+			return 0, false
+		}
+		version := self.coverage.state.Pin().GetVersion()
+		return version, self.hinted <= version
+	}()
+	if covered && self.args.holderCovered(version) {
+		self.requestFollow()
+	}
 }
 
 // Whether the newest confirmed follow's terminal page covered exactly this log at exactly this state. Under stateLock.

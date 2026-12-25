@@ -48,6 +48,64 @@ func humanServiceBody(body string, values *humanValues) ([]byte, []HumanInputFie
 	return filled, fields, err
 }
 
+// A body the person's private input filled before its call's approval was spent (SidecarAskingEffect), and whether the
+// run counted as tainted as it was asked for.
+type serviceAskedBody struct {
+	filled  []byte
+	values  *humanValues
+	tainted bool
+}
+
+// Erases a filled body that no request took.
+func (self *serviceCallArguments) forgetAsked() {
+	if self.asked != nil {
+		clear(self.asked.filled)
+		self.asked = nil
+	}
+}
+
+// A private input that was not given, as the call's refusal.
+func serviceHumanRefusal(err error) *ServiceError {
+	if errors.Is(err, ErrHumanInputRepeated) {
+		// no dialog opened this time, and the agent must read why, so that it stops asking (§37.20)
+		return serviceRefusal(ServiceCodeRefused, err, "declined twice")
+	}
+	return serviceRefusal(ServiceCodeRefused, err, "human-only input was not approved")
+}
+
+// See SidecarAskingEffect. Only a call of the native loop asks ahead: it parks while the person answers, and is made
+// again with their answer in hand. Any other caller holds its one call open while its request asks.
+func (self *serviceWriteEffect) Asks(ctx context.Context) bool {
+	call, native := HarnessCallFromContext(ctx)
+	return native && call.human == nil && self.arguments.human && self.arguments.asked == nil
+}
+
+// See SidecarAskingEffect: the body as the person's input fills it, kept for the request where nothing was left to ask.
+func (self *serviceWriteEffect) Ask(ctx context.Context) error {
+	target, err := self.judgment.call.Url()
+	if err != nil {
+		return err
+	}
+	tainted := self.env.CountsTainted || self.env.Tainted()
+	filled, values, err := self.component.humanBody(ctx, self.judgment.call, target, self.arguments)
+	if err != nil {
+		refusal := serviceHumanRefusal(err)
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.askErr = refusal
+		return refusal
+	}
+	self.arguments.asked = &serviceAskedBody{filled: filled, values: values, tainted: tainted}
+	return nil
+}
+
+// Why Ask had no answer for the call, nil where it had one or was not made.
+func (self *serviceWriteEffect) unanswered() error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.askErr
+}
+
 // The service allowlist was checked by judge and again by the egress.
 // A value has no alternate host, port, scheme, redirect or retry.
 func (self *ServiceComponent) humanBody(ctx context.Context, call *ServiceCall, target *url.URL, arguments *serviceCallArguments) ([]byte, *humanValues, error) {
@@ -64,6 +122,15 @@ func (self *ServiceComponent) humanBody(ctx context.Context, call *ServiceCall, 
 		harnessCall.givenPrivate(echoes)
 		arguments.given = echoes
 		return nil, echoes, nil
+	}
+	if asked := arguments.asked; asked != nil {
+		// filled before the approval was spent
+		arguments.asked = nil
+		if !asked.tainted && env.Tainted() {
+			clear(asked.filled)
+			return nil, nil, ErrHumanInputDeclined
+		}
+		return asked.filled, asked.values, nil
 	}
 	if arguments.input == nil || target.Scheme != "https" || target.Hostname() != call.Host || target.User != nil || target.Port() != "" && target.Port() != "443" || !call.HasBody {
 		return nil, nil, ErrHumanInputUnavailable

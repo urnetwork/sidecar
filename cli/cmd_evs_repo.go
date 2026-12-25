@@ -198,11 +198,7 @@ func urEvsRepoMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			if params.Abandon {
 				return []string{fmt.Sprintf("import %s abandoned: its helper refs are deleted and its target stays where it is", result.ImportId)}, nil
 			}
-			lines := []string{fmt.Sprintf("import %s: %d push(es), the target at %s", result.ImportId, len(result.PushIds), result.Tip)}
-			for _, helper := range result.Helpers {
-				lines = append(lines, "  went through helper ref "+string(helper)+", deleted at its end")
-			}
-			return lines, nil
+			return urEvsImportLines(params.Dir, result), nil
 		})),
 		long(method(urMethodEvsExport, false, func(ctx context.Context, params *urEvsRepoParams) ([]string, error) {
 			_, repo, _, err := urEvsRepoOf(evs, params)
@@ -378,6 +374,19 @@ func urEvsLogLines(history *sidecar.EvsHistory) []string {
 			line += fmt.Sprintf(", written over by version %d", version.WrittenOverBy)
 		}
 		lines = append(lines, line)
+	}
+	return lines
+}
+
+// What ur says of an import of dir that ended: its pushes and its tip, the helper refs it went through, and what it left
+// in dir, which a person who puts dir away afterwards would lose.
+func urEvsImportLines(dir string, result *sidecar.EvsImportResult) []string {
+	lines := []string{fmt.Sprintf("import %s: %d push(es), the target at %s", result.ImportId, len(result.PushIds), result.Tip)}
+	for _, helper := range result.Helpers {
+		lines = append(lines, "  went through helper ref "+string(helper)+", deleted at its end")
+	}
+	if result.LfsLeft {
+		lines = append(lines, fmt.Sprintf("not imported: the git-lfs store of %s holds files the imported tip does not need, such as those of older commits; keep it if you want them", dir))
 	}
 	return lines
 }

@@ -148,8 +148,40 @@ func TestTlsComponentFollowsAGeneration(t *testing.T) {
 	}
 }
 
+// A person's rotation reaches the device's key: a new one stands beside the one serving, whether they ask for it or
+// suspect the old one, which alone is then to be revoked.
+func TestSidecarRotatesItsTlsKeyForItsPerson(t *testing.T) {
+	for _, suspected := range []bool{false, true} {
+		fixture := newTlsCertFixture(t)
+		sidecar := newTestSidecar(t)
+		sidecar.leg = &sidecarConnectLeg{sidecar: sidecar, components: []SidecarComponent{&TlsComponent{manager: fixture.manager}}}
+		fixture.ensureIssued()
+		before, pending, err := fixture.keys.TlsKeys()
+		if err != nil || pending != nil {
+			t.Fatalf("suspected %t: a key pending before: %v, %v", suspected, pending, err)
+		}
+		if err := sidecar.RotateTlsKey(t.Context(), suspected); err != nil {
+			t.Fatalf("suspected %t: %v", suspected, err)
+		}
+		current, pending, err := fixture.keys.TlsKeys()
+		if err != nil || pending == nil || current.SpkiSha256() != before.SpkiSha256() || pending.SpkiSha256() == before.SpkiSha256() {
+			t.Fatalf("suspected %t: no new key beside the one serving: %v", suspected, err)
+		}
+		reason := TlsKeyRotationRequest
+		if suspected {
+			reason = TlsKeyRotationSuspicion
+		}
+		if pending.Reason() != reason {
+			t.Errorf("suspected %t: the new key's reason is %v", suspected, pending.Reason())
+		}
+	}
+}
+
 func TestSidecarWithNoTlsComponentRefuses(t *testing.T) {
 	sidecar := newTestSidecar(t)
+	if err := sidecar.RotateTlsKey(t.Context(), true); !errors.Is(err, ErrTlsComponentAbsent) {
+		t.Errorf("rotating the key: %v", err)
+	}
 	if _, err := sidecar.EnsureTlsCertificate(t.Context()); !errors.Is(err, ErrTlsComponentAbsent) {
 		t.Errorf("ensure: %v", err)
 	}

@@ -5,7 +5,7 @@
 //
 //	kept     past n and in the log's window: each entry as AddEntryCallback told it, or would have
 //	folded   past n and gone from the window, a base having folded them: what the rows still say of them, an
-//	         admission's device and signers and a rebind's binding, each at its own position
+//	         admission's device and signers, a rebind's binding and a binding a cascade voided, each at its own position
 //	standing the newest state: the recovery windows open there, the admissions and the AdminSet
 //
 // Every answer reads one published view of the log, so it needs no lock and holds none while it calls back. On every leg.
@@ -15,6 +15,7 @@ package sidecar
 import (
 	"bytes"
 	"cmp"
+	"maps"
 	"slices"
 
 	"google.golang.org/protobuf/proto"
@@ -80,15 +81,29 @@ func (self *ConfigClient) replayEntries(n uint64, callback SidecarAuthorityEntry
 	return standing
 }
 
-// The admissions and rebinds of positions past n and at or below through, as state's rows keep them, in position order:
-// all that is left of entries a base folded. A binding that another replaced since is told too, as its entry was.
+// The admissions, the rebinds and the ends of recovery bindings of positions past n and at or below through, as state's
+// rows keep them, one entry a position, in position order: all that is left of entries a base folded. A binding that
+// another replaced since is told too, as its entry was; one a cascade voided only where none replaced it.
 func configFoldedEntries(state *ConfigState, n uint64, through uint64) []*SidecarAuthorityEntry {
-	entries := []*SidecarAuthorityEntry{}
+	positionEntries := map[uint64]*SidecarAuthorityEntry{}
 	if through <= n {
-		return entries
+		return []*SidecarAuthorityEntry{}
+	}
+	// one entry a position, as the log had: a tick may let several devices in, and a reader takes each position once
+	entryAt := func(at uint64) *SidecarAuthorityEntry {
+		if at <= n || through < at {
+			return nil
+		}
+		entry := positionEntries[at]
+		if entry == nil {
+			entry = &SidecarAuthorityEntry{Pin: &bridge.AuthPin{Version: at}, Kind: bridge.AuthEntryKindStatement, Applied: true}
+			positionEntries[at] = entry
+		}
+		return entry
 	}
 	add := func(at uint64, timeMs int64, signedType bridge.SignedType, body proto.Message, signers [][]byte) {
-		if at <= n || through < at {
+		entry := entryAt(at)
+		if entry == nil {
 			return
 		}
 		bodyBytes, err := proto.Marshal(body)
@@ -99,8 +114,8 @@ func configFoldedEntries(state *ConfigState, n uint64, through uint64) []*Sideca
 		for _, signer := range signers {
 			effect.Signers = append(effect.Signers, configRowsSignerOf(signer))
 		}
-		entries = append(entries, &SidecarAuthorityEntry{Pin: &bridge.AuthPin{Version: at}, TimeMs: timeMs,
-			Kind: bridge.AuthEntryKindStatement, Applied: true, Effects: []*SidecarAuthorityEffect{effect}})
+		entry.TimeMs = max(entry.TimeMs, timeMs)
+		entry.Effects = append(entry.Effects, effect)
 	}
 	for _, sidecarId := range state.SidecarIds() {
 		row := state.SidecarRow(sidecarId)
@@ -108,9 +123,10 @@ func configFoldedEntries(state *ConfigState, n uint64, through uint64) []*Sideca
 			// a tagged row keeps no member its admission named
 			continue
 		}
-		add(row.GetAdmittedAt(), row.GetAdmittedTimeMs(), bridge.SignedType_SIGNED_SIDECAR_ADMIT, &protocol.SidecarAdmit{
+		at, timeMs, signers := configRowNewestAdmission(row)
+		add(at, timeMs, bridge.SignedType_SIGNED_SIDECAR_ADMIT, &protocol.SidecarAdmit{
 			SidecarId: row.GetSidecarId(), MemberId: row.GetMemberId(), Ephemeral: row.GetEphemeral(), Capabilities: row.GetCapabilities(),
-		}, row.GetAdmissionSigners())
+		}, signers)
 	}
 	for _, memberId := range state.MemberIds() {
 		bindings := state.Member(memberId).GetBindings()
@@ -125,11 +141,47 @@ func configFoldedEntries(state *ConfigState, n uint64, through uint64) []*Sideca
 			}
 			add(binding.GetAt(), 0, bridge.SignedType_SIGNED_RECOVERY_REBIND, rebind, [][]byte{binding.GetSigner()})
 		}
+		if 0 < len(bindings) {
+			if entry := entryAt(state.cascadeVoidedAt(bindings[0].GetSigner(), bindings[0].GetAt())); entry != nil {
+				entry.VoidedBindings = append(entry.VoidedBindings, SidecarVoidedBinding{
+					MemberId: memberId, KeySha256: bytes.Clone(bindings[0].GetKeySha256()), Signer: bytes.Clone(bindings[0].GetSigner()),
+				})
+			}
+		}
 	}
-	slices.SortStableFunc(entries, func(a *SidecarAuthorityEntry, b *SidecarAuthorityEntry) int {
+	return slices.SortedFunc(maps.Values(positionEntries), func(a *SidecarAuthorityEntry, b *SidecarAuthorityEntry) int {
 		return cmp.Compare(a.Pin.GetVersion(), b.Pin.GetVersion())
 	})
-	return entries
+}
+
+// The position, the time and the signers of the row's newest admission: of a device the store left and that was admitted
+// again since, whose row goes on naming the first one, the one that let it back in, whose time no row keeps.
+func configRowNewestAdmission(row *bridge.SidecarRow) (at uint64, timeMs int64, signers [][]byte) {
+	at, timeMs = row.GetAdmittedAt(), row.GetAdmittedTimeMs()
+	for n, signer := range configRowAdmissions(row) {
+		if at < n {
+			at, timeMs, signers = n, 0, nil
+		}
+		if n == at {
+			signers = append(signers, signer)
+		}
+	}
+	return at, timeMs, signers
+}
+
+// The entry whose compromise cascade voids what the sidecar signer signed at at, the first of several, 0 for none.
+func (self *ConfigState) cascadeVoidedAt(signer []byte, at uint64) uint64 {
+	sidecarId, err := IdFromBytes(signer)
+	if err != nil {
+		return 0
+	}
+	voidedAt := uint64(0)
+	for _, span := range self.sidecars[sidecarId].GetCascades() {
+		if span.GetFrom() <= at && at < span.GetUntil() && (voidedAt == 0 || span.GetUntil() < voidedAt) {
+			voidedAt = span.GetUntil()
+		}
+	}
+	return voidedAt
 }
 
 // The signer a row's bytes name, RowsSigner's reverse as far as the bytes tell: a sidecar by its id, a recovery key by

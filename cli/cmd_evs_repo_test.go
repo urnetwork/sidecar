@@ -181,3 +181,22 @@ func TestUrEvsExportLinesSayWhatIsMissing(t *testing.T) {
 		}
 	}
 }
+
+// What ur says of an import: a person who puts the source away afterwards is told of git-lfs files that stayed in it, and
+// of none where none did.
+func TestUrEvsImportLinesSayWhatStayedInTheSource(t *testing.T) {
+	result := &sidecar.EvsImportResult{PushIds: []sidecar.Id{{1}, {2}}, Tip: sidecar.EvsGitOid{1}, Helpers: [][]byte{[]byte("ur/a/import/b/1")}}
+	said := strings.Join(urEvsImportLines("/srv/old", result), "\n")
+	for _, want := range []string{"2 push(es), the target at " + sidecar.EvsGitOid{1}.String(), "helper ref ur/a/import/b/1"} {
+		if !strings.Contains(said, want) {
+			t.Errorf("the import's lines lack %q:\n%s", want, said)
+		}
+	}
+	if strings.Contains(said, "not imported") {
+		t.Errorf("an import that left nothing says:\n%s", said)
+	}
+	result.LfsLeft = true
+	if said := strings.Join(urEvsImportLines("/srv/old", result), "\n"); !strings.Contains(said, "not imported: the git-lfs store of /srv/old holds files") {
+		t.Errorf("an import that left git-lfs files says:\n%s", said)
+	}
+}

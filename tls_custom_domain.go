@@ -387,6 +387,12 @@ type tlsCustomLocalKeyReader interface {
 	ReadLocalKeyFile(domain string) ([]byte, error)
 }
 
+// A TlsCustomKeyStore that can take a local copy away.
+type tlsCustomLocalKeyDeleter interface {
+	// Deletes the local copy. None there is no error.
+	DeleteLocalKeyFile(domain string) error
+}
+
 // A key file this desktop cannot read.
 var ErrTlsCustomKeyUnavailable = errors.New("tls custom account key unavailable")
 
@@ -636,6 +642,30 @@ func (self *TlsCustomDomainOrderer) storeLocalKeyFile(account *TlsCustomAccount,
 		return
 	}
 	self.deps.Keys.SetLocalKeyFile(account.Domain, read)
+}
+
+// Deletes this desktop's copy of account's key file once its keys open nothing: the row went on past its key sequence, no
+// file this desktop reads holds the row's key, and the CA takes neither of the copy's. A holder's copy is replaced with
+// the file its repo holds, so this one is of a desktop that is no longer a holder (17.2.13). The CA is asked because the
+// row alone is the server's word, and the copy may be the last of a key the CA still takes.
+func (self *TlsCustomDomainOrderer) deleteDeadLocalKeyFile(ctx context.Context, account *TlsCustomAccount) {
+	store, ok := self.deps.Keys.(tlsCustomLocalKeyDeleter)
+	if !ok {
+		return
+	}
+	local, err := self.localKeyFile(account.Domain)
+	if err != nil || local == nil {
+		return
+	}
+	file, err := ParseTlsCustomKeyFile(local, account.Domain)
+	if err != nil || file.AccountUri != account.AccountUri || account.KeySeq <= file.KeySeq {
+		return
+	}
+	if live, err := self.liveKeyOf(ctx, file); live != nil || err != nil {
+		return
+	}
+	// one that is not deleted now is at the next pass
+	store.DeleteLocalKeyFile(account.Domain)
 }
 
 // Whether data is a key file of account's that holds the key thumbprint names.
@@ -959,6 +989,8 @@ func (self *TlsCustomDomainOrderer) RunOnce(ctx context.Context) (*TlsCustomPass
 		if err != nil {
 			if self.repairAccount(ctx, account) {
 				report.Rolled = append(report.Rolled, account.Domain)
+			} else {
+				self.deleteDeadLocalKeyFile(ctx, account)
 			}
 			continue
 		}
@@ -1701,6 +1733,16 @@ func (self *TlsCustomDomainOrderer) CreateAccount(ctx context.Context, domain st
 		numbered := file.numberedFor(account)
 		if numbered == nil {
 			// the row went on to a key this file does not hold
+			return account, nil
+		}
+		// the row stands by now, and a pass of this desktop or another may have put the account's next key in the file,
+		// which stands nowhere else: the file is read again right before it is written, and one that changed, or does
+		// not read, is left. It orders for the account at any number
+		standing, err := self.deps.Keys.ReadKeyFile(ctx, repoId, domain)
+		if err != nil {
+			return account, nil
+		}
+		if again, err := ParseTlsCustomKeyFile(standing, domain); err != nil || !bytes.Equal(mustMarshalTlsCustomKeyFile(again), mustMarshalTlsCustomKeyFile(file)) {
 			return account, nil
 		}
 		if err := self.writeKeyFile(ctx, repoId, numbered); err != nil {
@@ -2496,6 +2538,11 @@ func (self *sidecarTlsCustomKeyStore) SetLocalKeyFile(domain string, data []byte
 	return self.secrets.Put(tlsCustomLocalKeyName(domain), data)
 }
 
+// See tlsCustomLocalKeyDeleter.
+func (self *sidecarTlsCustomKeyStore) DeleteLocalKeyFile(domain string) error {
+	return self.secrets.Delete(tlsCustomLocalKeyName(domain))
+}
+
 // TlsCustomDevices and TlsCustomKeyRepos on this Sidecar's own verified view: the authority's admissions and the
 // config follower's AclState, never a server's answer (17.2.7 step 3, 17.2.13). With no state standing yet every
 // device reads as unadmitted and every grant as absent, the closed direction.
@@ -2617,8 +2664,8 @@ func (self *sidecarTlsCustomDevices) RolloverDue(repoId Id, shrunkAt uint64) (bo
 }
 
 // See TlsCustomKeyRepos: repoId when this desktop's member owns it. Moving the key into this user's own secret repo,
-// shared by EvsShare with repoId's standing subjects (R2), waits on EvsShare filing from the ordering desktop, so it
-// is refused, the closed direction: such a change is left due.
+// shared by EvsShare with repoId's standing subjects (R2), signs statements that only a person confirms, so a pass is
+// refused and leaves such a change due: ur tls account roll makes it (tlsCustomConfirmedRepos).
 func (self *sidecarTlsCustomDevices) RollTarget(ctx context.Context, repoId Id) (Id, uint64, error) {
 	state := self.state()
 	if state == nil {
@@ -2635,8 +2682,8 @@ func (self *sidecarTlsCustomDevices) RollTarget(ctx context.Context, repoId Id) 
 	return repoId, repo.GetHoldersShrunkAt(), nil
 }
 
-// A key change that would move the key into another repo, which waits on EvsShare filing (17.2.13's R2).
-var ErrTlsCustomRollTarget = errors.New("the key change moves the key into another secret repo, which waits on EvsShare filing")
+// A key change that would move the key into another repo, whose shares a person confirms (17.2.13's R2).
+var ErrTlsCustomRollTarget = errors.New("the key change moves the key into another secret repo, whose shares a person confirms with ur tls account roll")
 
 // The member's own secret repo that holds account key files and nothing else, the first by id (17.2.13's creation step
 // 1). A zero RepoId when there is none yet, which the host creates; a zero MemberId while this sidecar's admission names

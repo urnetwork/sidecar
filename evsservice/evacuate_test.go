@@ -462,6 +462,64 @@ func TestEvacuationDropsAnUnheldShreddingReposRecordsAndKeepsADeletedRepos(t *te
 	deleted.requireRecord(place, recordBytes)
 }
 
+// A repo that moved to another store keeps moved as its tombstone for this store's life, so its records go with their
+// batches as a shredded repo's do: waiting for it, the minute would stay for good, and with it every other repo's
+// records in it and the horizon that orphan GC and the drop jobs wait for. Under a hold they move as a held shred's,
+// unless the move's frees went before the hold: then nothing is written for the repo and the batch stays.
+func TestEvacuationDropsAMovedReposRecordsAndMovesAHeldOnes(t *testing.T) {
+	hold := func(fixture *evacuateFixture) {
+		t.Helper()
+		if err := sidecartest.PlaceHold(fixture.ctx, fixture.host.Blobs, &sidecar.HoldRecord{
+			NetworkId: fixture.check.networkId, CaseId: testId("hold case"), Kind: sidecar.HoldKindPreserve2703f,
+			Scope: sidecar.HoldScopeNetwork(), PlaceTime: fixture.clock.Now(), ExpireTime: fixture.clock.Now().Add(90 * 24 * time.Hour),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	written := func(fixture *evacuateFixture) []string {
+		t.Helper()
+		return append(fixture.keys("meta-1", parcelKeyPrefix), fixture.keys("meta-1", pidxKeyPrefix)...)
+	}
+
+	moved := newEvacuateFixture(t, nil)
+	moved.commit("a")
+	moved.putRepo(protocol.RepoKind_REPO_KIND_GENERAL, protocol.EvsRepoState_EVS_REPO_MOVED)
+	moved.age()
+	if result := moved.mustRun(); result.ShreddedCount != 1 || result.WaitingCount != 0 || result.BatchDeletedCount != 1 {
+		t.Fatalf("moved: %+v", result)
+	}
+	if keys := written(moved); len(keys) != 0 {
+		t.Fatalf("a moved repo had objects written: %v", keys)
+	}
+
+	held := newEvacuateFixture(t, nil)
+	place, recordBytes := held.commit("a")
+	held.age()
+	hold(held)
+	held.putRepo(protocol.RepoKind_REPO_KIND_GENERAL, protocol.EvsRepoState_EVS_REPO_MOVED)
+	if result := held.mustRun(); result.KeptCount != 1 || result.ParcelCount != 1 || result.BatchDeletedCount != 1 {
+		t.Fatalf("moved and held: %+v", result)
+	}
+	held.requireRecord(place, recordBytes)
+
+	freed := newEvacuateFixture(t, nil)
+	freed.commit("a")
+	freed.putRepo(protocol.RepoKind_REPO_KIND_GENERAL, protocol.EvsRepoState_EVS_REPO_MOVED)
+	for _, key := range freed.keys("meta-1", headKeyPrefix) {
+		if err := freed.cluster.Delete(freed.ctx, key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	freed.age()
+	hold(freed)
+	if result := freed.mustRun(); result.WaitingCount != 1 || result.FenceCount != 0 || result.BatchDeletedCount != 0 {
+		t.Fatalf("freed, then held: %+v", result)
+	}
+	if keys := append(written(freed), freed.keys("meta-1", headKeyPrefix)...); len(keys) != 0 {
+		t.Fatalf("a freed repo had objects written under a hold: %v", keys)
+	}
+}
+
 // A held network's records, a shredding repo's included, are moved as usual and nothing of the repo is deleted
 // while the hold stands: a dead push's slot stays, and a parcel a pack replaced stays with its entries.
 func TestEvacuationMovesAHeldReposRecordsAndDeletesNothingOfIt(t *testing.T) {
@@ -1031,6 +1089,89 @@ func TestEvacuationRetriesABatchDeleteThatFailed(t *testing.T) {
 		t.Fatalf("parcels %v", parcels)
 	}
 	fixture.requireRecord(place, recordBytes)
+}
+
+// A place/ the store does not answer for says nothing of where the repo is placed: the run fails and the record stays,
+// with no evacuate_repo_place, which the monitor warns of from its first line, and the next run moves it. A place/ that
+// is gone, is no placement or names another cluster raises it, and the record stays too.
+func TestEvacuationAlarmsARepoPlaceOnlyOnWhatPlaceSays(t *testing.T) {
+	alarmCount := func(lines []string) int {
+		count := 0
+		for _, line := range lines {
+			if strings.Contains(line, "[evs] alarm evacuate_repo_place: ") {
+				count += 1
+			}
+		}
+		return count
+	}
+
+	fixture := newEvacuateFixture(t, nil)
+	place, recordBytes := fixture.commit("a")
+	fixture.age()
+	fired, err := fixture.host.Blobs.Faults().Add(&sidecartest.FaultPlan{Op: sidecartest.FaultOpGet, KeyPrefix: sidecar.EvsPlaceKeyPrefix, Result: sidecartest.FailBeforeApply})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := []string{}
+	evacuator := fixture.evacuator()
+	evacuator.log = &capturingLogger{lines: &lines}
+	result, err := evacuator.Run(fixture.ctx, "meta-1")
+	select {
+	case <-fired:
+	default:
+		t.Fatal("the run read no place/")
+	}
+	if err == nil || result.WaitingCount != 1 || result.MinuteWaitingCount != 1 || result.BatchDeletedCount != 0 {
+		t.Fatalf("the unanswered place/: %v %+v", err, result)
+	}
+	if count := alarmCount(lines); count != 0 {
+		t.Errorf("an unanswered place/ raised %d alarms: %q", count, lines)
+	}
+	fixture.requireRecord(place, recordBytes)
+	if result := fixture.mustRun(); result.KeptCount != 1 || result.BatchDeletedCount != 1 {
+		t.Fatalf("the next run %+v", result)
+	}
+	fixture.requireRecord(place, recordBytes)
+
+	otherBytes, err := (&sidecar.EvsRepoPlace{ClusterId: "meta-2", CreatorSidecarId: fixture.check.signerId}).Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name string
+		// what place/ holds, nil for no object
+		placeBytes []byte
+		// what the run fails with, nil for a run that ends clean
+		wantErr error
+	}{
+		{name: "gone", wantErr: sidecar.ErrEvsRepoNotPlaced},
+		{name: "no placement", placeBytes: []byte("no placement"), wantErr: sidecar.ErrEvsRepoPlaceInvalid},
+		{name: "another cluster", placeBytes: otherBytes},
+	} {
+		fixture := newEvacuateFixture(t, nil)
+		place, recordBytes := fixture.commit("a")
+		fixture.age()
+		objectKey := sidecar.EvsPlaceKey(fixture.check.repoId)
+		if err := fixture.cluster.Delete(fixture.ctx, objectKey); err != nil {
+			t.Fatal(err)
+		}
+		if test.placeBytes != nil {
+			if _, err := fixture.cluster.PutIfNoneMatch(fixture.ctx, objectKey, test.placeBytes, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		lines := []string{}
+		evacuator := fixture.evacuator()
+		evacuator.log = &capturingLogger{lines: &lines}
+		result, err := evacuator.Run(fixture.ctx, "meta-1")
+		if !errors.Is(err, test.wantErr) || result.WaitingCount != 1 || result.BatchDeletedCount != 0 {
+			t.Errorf("%s: %v %+v", test.name, err, result)
+		}
+		if count := alarmCount(lines); count != 1 {
+			t.Errorf("%s raised %d alarms: %q", test.name, count, lines)
+		}
+		fixture.requireRecord(place, recordBytes)
+	}
 }
 
 // A run past its minute bound settles the oldest minutes and says more wait, and the job queues its next run at

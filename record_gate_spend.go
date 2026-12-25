@@ -15,7 +15,9 @@
 //	   DESIGN-COMPUTE §27.9); expired past not_after, or for a gate kind past not_after minus §8.6's skew,
 //	   so a prompt presentation meets the gate's clock; a kind with no registered Lookup; on Community, an effect
 //	   whose store's holder is unreachable (SidecarEffectHolder), refused retryably with its *EvsHolderOfflineError,
-//	   EVS_HOLDER_OFFLINE, so no use waits reserved on a holder the push could not reach
+//	   EVS_HOLDER_OFFLINE, so no use waits reserved on a holder the push could not reach. An effect that a private input
+//	   of the person's still has to fill asks for it here, after the mutex, and steps 1 to 3 run again once it is
+//	   answered (SidecarAskingEffect), so a call that waits for the person reserves nothing
 //	4  Reserve{use_index = the count}, fsynced, the action's bytes kept in it: the linearization point of a local use
 //	5  after the mutex: the effect under effect_key, the spend on its context (ApprovalSpendFromContext), record.effect's
 //	   barriers around it. On Community a holder lost after step 4 leaves the push in the write queue under its
@@ -44,6 +46,10 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// The private input an approved effect asks for ahead of its use was not given, or is waited for: the approval stands,
+// with nothing used (SidecarAskingEffect). The effect's own error is joined to it.
+var errApprovalInputOwed = errors.New("the approved call lacks the private input it asks for")
+
 // What the mutex's steps decided for one use.
 type approvalSpendPlan struct {
 	request *StoredApprovalRequest
@@ -62,6 +68,8 @@ type approvalSpendPlan struct {
 	automatic *approvalAutoReceipt
 	// step 3's stale: the run is tainted and the request was not
 	stale bool
+	// step 3 passed, and the effect asks the person for its private input before the Reserve
+	asks bool
 }
 
 // The action a reserved use acts on: the bytes its Reserve keeps, else its request's own.
@@ -97,11 +105,19 @@ func (self *ApprovalGate) spendOnce(ctx context.Context, action *SidecarAction, 
 		return nil, err
 	}
 	enclave := self.enclaveSpend(ctx, action, approvalId)
-	plan, err := func() (*approvalSpendPlan, error) {
+	take := func() (*approvalSpendPlan, error) {
 		hold := self.args.Ledger.Hold(approvalId)
 		defer hold.Release()
 		return self.planWithHold(ctx, hold, action, stored, approvalId, actionId, effectKey, tainted, standing, enclave)
-	}()
+	}
+	plan, err := take()
+	for err == nil && plan.asks {
+		if err := action.Effect.(SidecarAskingEffect).Ask(ctx); err != nil {
+			return nil, fmt.Errorf("%w: %w", errApprovalInputOwed, err)
+		}
+		// the approval may have been cancelled or used while the person was asked
+		plan, err = take()
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -287,6 +303,10 @@ func (self *ApprovalGate) planWithHold(ctx context.Context, hold *ApprovalHold, 
 		if err := holder.HolderAway(); err != nil {
 			return nil, err
 		}
+	}
+	if asking, ok := action.Effect.(SidecarAskingEffect); ok && asking.Asks(ctx) {
+		plan.asks = true
+		return plan, nil
 	}
 
 	// Serialize the last chance to withdraw with claiming this exact action, after holder and authority checks.
