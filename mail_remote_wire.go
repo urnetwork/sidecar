@@ -377,7 +377,7 @@ func mailRemoteErrorCode(err error) (int, string) {
 	case errors.Is(err, ErrSidecarEffectNotDone):
 		return http.StatusConflict, mailRemoteCodeNotDone
 	case errors.Is(err, ErrMailUnbound), errors.Is(err, ErrMailNoMailbox), errors.Is(err, ErrMailNoConfig),
-		errors.Is(err, ErrMailConfigNotSynced), errors.Is(err, ErrMailReposNoState):
+		errors.Is(err, ErrMailConfigNotSynced), errors.Is(err, ErrMailConfigUnopened), errors.Is(err, ErrMailReposNoState):
 		return http.StatusServiceUnavailable, mailRemoteCodeUnavailable
 	}
 	return http.StatusInternalServerError, mailRemoteCodeFailed
