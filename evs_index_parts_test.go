@@ -24,6 +24,8 @@ import (
 func testPartsWorld(t testing.TB, label string, count int) (*testEraseWorld, []*IndexCutDocument) {
 	t.Helper()
 	world := testNewEraseWorld()
+	// each of the devices that take an erasure up from one another may erase
+	world.admins = append(world.admins, evsTestId("laptop"), evsTestId("desktop"), evsTestId("sibling"))
 	documents := []*IndexCutDocument{}
 	for index := range count {
 		writer := evsTestId(fmt.Sprintf("writer %d", index%2))
@@ -332,6 +334,8 @@ func TestIndexResumeCutsNoEndedPartAgain(t *testing.T) {
 	ctx := context.Background()
 	erasureId := evsTestId("erasure")
 	world := testNewEraseWorld()
+	// either of the devices may erase
+	world.admins = append(world.admins, evsTestId("laptop"), evsTestId("desktop"))
 	indexes := []int{0, 1, 2, 3, 4, 5, 6, 7}
 	slices.SortFunc(indexes, func(a int, b int) int { return compareIndexKeys(testIndexId("d", a), testIndexId("d", b)) })
 	documents := []*IndexCutDocument{}

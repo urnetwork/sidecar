@@ -16288,7 +16288,8 @@ give up   any device that may name a store indexer names one: the removal ends a
           The removal goes on under its own naming alone, whose nonce it keeps before the post, so a stop right after it
           takes no later naming of a person's for its own. A person who names a device drops what the same device still
           has waiting of an older naming. A removal nobody has started goes with any naming made since it was asked for,
-          and one that starts signs no naming of its own while the first statement of a person's stands without its second
+          and one that starts signs no naming of its own while the first statement of a person's since then stands
+          without its second
           While the last step runs, the store's log refuses a naming, so its person is told at once instead of naming a
           device whose store ends in the same moment. One whose first statement landed since the removal was asked for
           gives the removal up, though the keeper is the store indexer until its second lands; a second designation

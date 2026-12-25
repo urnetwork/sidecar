@@ -264,8 +264,9 @@ func TestRecordStreamReadsAPushTogether(t *testing.T) {
 			}
 			entry.Entry.Close()
 		}
-		if want := (count + max(together, 1) - 1) / max(together, 1); asked != want {
-			t.Errorf("%d at a time: %d entries took %d rounds, want %d", together, count, asked, want)
+		// a round's joined ranges may hold entries of the next one, which then asks for nothing
+		if most := (count + max(together, 1) - 1) / max(together, 1); asked < 1 || most < asked {
+			t.Errorf("%d at a time: %d entries took %d rounds, want at most %d", together, count, asked, most)
 		}
 	}
 }
