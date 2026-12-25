@@ -468,7 +468,7 @@ func (self *SshKeys) register(ctx context.Context, origin SidecarActOrigin, chec
 			if check == nil {
 				return ErrSidecarActPresence
 			}
-			evidence, err := check(countersigned)
+			evidence, err := presenceCheckWithin(ctx, check)(countersigned)
 			if err != nil {
 				return fmt.Errorf("%w: %w", ErrSidecarActPresence, err)
 			}

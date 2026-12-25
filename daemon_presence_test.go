@@ -22,6 +22,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -40,6 +41,8 @@ type testPresenceProvider struct {
 	assertCount   int
 	// what Assert answers instead of an assertion, nil to assert
 	refuse error
+	// told of each asking of the person, before Register or Assert answers; nil for none
+	asked func()
 	// a new key's KeyRegister.attestation, nil for none
 	attest  func(key *testPresenceKey) []byte
 	removed [][]byte
@@ -50,6 +53,9 @@ func newTestPresenceProvider(t testing.TB, alg bridge.KeyAlg) *testPresenceProvi
 }
 
 func (self *testPresenceProvider) Register(ctx context.Context) (*PresenceKeyHandle, error) {
+	if self.asked != nil {
+		self.asked()
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.registerCount += 1
@@ -70,6 +76,9 @@ func (self *testPresenceProvider) Holds(keyId []byte) bool {
 }
 
 func (self *testPresenceProvider) Assert(ctx context.Context, keyId []byte, message []byte) (*bridge.WebAuthnEvidence, error) {
+	if self.asked != nil {
+		self.asked()
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.assertCount += 1
@@ -377,6 +386,66 @@ func TestFreshContextEachAct(t *testing.T) {
 		if signed.GetWebauthn() == nil {
 			t.Error("an act signed without its countersignature")
 		}
+	}
+}
+
+// A person who takes 45 s at the daemon's prompt times no request of 30 s out (§5.8, QD-518): the bound of the control
+// request that signs an act, decides a request or registers a key stands still at each asking, and the rest of its own
+// work's time runs on after it.
+func TestThePersonsTimeAtThePromptIsOutsideTheRequestsBound(t *testing.T) {
+	world := newTestPresenceWorld(t, bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
+	world.liveKey(world.sidecarId)
+	world.authority.stateLock.Lock()
+	world.authority.covered[bridge.SignedType_SIGNED_OWNER_CONFIRM] = true
+	world.authority.stateLock.Unlock()
+	approverWorld := &testApproverWorld{t: t, sidecar: world.sidecar, memberId: world.memberId, vaultId: NewId()}
+	approverWorld.log = &testApproverLog{logIds: []Id{approverWorld.vaultId}}
+	approverWorld.approver = NewApprovalApprover(world.sidecar, approverWorld.log)
+	request := approverWorld.put(world.sidecarId, testApproverDnsSet(t, "198.51.100.7"), "")
+	prompt := NewPresencePrompt(world.sidecar, world.provider)
+	for _, act := range []struct {
+		name string
+		// how often the person is asked
+		askedCount int
+		run        func(ctx context.Context) error
+	}{
+		{name: "an act", askedCount: 1, run: func(ctx context.Context) error {
+			act, err := world.sidecar.newAct(SidecarActConfirmed)
+			if err != nil {
+				return err
+			}
+			if err := act.Add(bridge.SignedType_SIGNED_OWNER_CONFIRM, &protocol.OwnerConfirm{SidecarId: world.otherId.Bytes()}); err != nil {
+				return err
+			}
+			_, err = act.Run(ctx, prompt)
+			return err
+		}},
+		{name: "a decision", askedCount: 1, run: func(ctx context.Context) error {
+			return approverWorld.approver.Decide(ctx, request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove}, SidecarActConfirmed, prompt)
+		}},
+		{name: "a second key's registration", askedCount: 3, run: func(ctx context.Context) error {
+			_, err := world.sidecar.RegisterPresenceKey(ctx, world.provider, SidecarActConfirmed, prompt)
+			return err
+		}},
+	} {
+		clock := newPresenceActTestClock()
+		expired, asked := 0, 0
+		bound := newDaemonRequestBound(clock, 30*time.Second, func() { expired += 1 })
+		world.provider.asked = func() {
+			asked += 1
+			clock.advance(45 * time.Second)
+		}
+		if err := act.run(withDaemonRequestBound(t.Context(), bound)); err != nil {
+			t.Errorf("%s: %v", act.name, err)
+		}
+		if asked != act.askedCount || expired != 0 {
+			t.Errorf("%s asked the person %d times, and its request timed out %d times", act.name, asked, expired)
+		}
+		clock.advance(30 * time.Second)
+		if expired != 1 {
+			t.Errorf("%s left its request with no bound: it expired %d times once its own work's time passed", act.name, expired)
+		}
+		bound.end()
 	}
 }
 
