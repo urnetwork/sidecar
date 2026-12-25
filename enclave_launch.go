@@ -100,6 +100,9 @@ type EnclaveLauncher struct {
 	balance  func(context.Context) (*ComputeBalance, error)
 	withdraw func(approvalId Id) error
 	starts   enclaveStarts
+	// Whether the network's log is on its own devices, by api's own answer; nil and an unread answer say no, and the
+	// broker refuses such a network itself.
+	ownStorage func() bool
 	// Held while one more enclave is reviewed and its request filed, so that two taps read one another's name and cost.
 	againLock sync.Mutex
 }
@@ -137,6 +140,7 @@ func (self *Sidecar) InstallEnclaveLaunchHost(host EnclaveLaunchHost) (func(), e
 			return self.enclaveCheck(ctx, check, id, ComputeLabel(label))
 		},
 		seal: self.SealActionDetail5, host: host, balance: self.enclaveBalance, withdraw: self.withdrawEnclaveRequest,
+		ownStorage: self.enclaveOwnStorage,
 	}
 	if controls, ok := host.(EnclaveLifecycleHost); ok {
 		lifecycle := controls.DeviceLifecycle()
@@ -342,7 +346,16 @@ func (self *EnclaveLauncher) actor(review *EnclaveLaunchReview) error {
 		return ErrEnclaveIndexerAdmin
 	}
 	review.DeviceId, review.MemberId, review.NetworkId = deviceId, memberId, state.NetworkId()
+	if self.ownStorage != nil && self.ownStorage() {
+		return ErrEnclaveOwnStorage
+	}
 	return nil
+}
+
+// Whether this network's log is on its own devices (storageLimitsStoreLocal), false before api has said it.
+func (self *Sidecar) enclaveOwnStorage() bool {
+	mode, _, _ := self.storageModeForNetwork(self.enrolledNetworkId())
+	return mode != "" && mode != StorageModeHosted
 }
 
 // The first matching row identifies one local rule. A missing or stale

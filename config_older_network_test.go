@@ -255,3 +255,41 @@ func testOlderNetworkKeep(store *sidecartest.FakeStore, name string, contents []
 	}
 	return writer.Commit()
 }
+
+// Turning a Team's own roles on in an older network folds through the tip, though its save asks for no fold, and again
+// once a statement lands before the base: no reader applies an older entry by the feature's rules.
+func TestAnOlderNetworkTurnsTeamRolesOnThroughTheTip(t *testing.T) {
+	world, _ := newTestOlderNetwork(t)
+	client := world.client()
+	if state := world.caughtUp(client); state.AuthFeatureOn(sidecar.AuthFeatureTeamRoles) {
+		t.Fatal("the recorded network has the feature already")
+	}
+	if _, err := world.admitMember("an unfolded member"); err != nil {
+		t.Fatal(err)
+	}
+	world.caughtUp(client)
+	publisher, lateCount := world.publisher(), 0
+	publisher.Before = func(context.Context) {
+		if lateCount == 0 {
+			if _, err := world.admitMember("a late member"); err != nil {
+				t.Error(err)
+			}
+		}
+		lateCount += 1
+	}
+	writer := world.writer(world.owner, client, publisher, 0, sidecartest.NewFakeClock(world.clock.Now()))
+	if err := sidecar.FileAuthFeatureForTest(world.ctx, writer, sidecar.AuthFeatureTeamRoles); err != nil {
+		t.Fatal(err)
+	}
+	for name, reader := range map[string]*sidecar.ConfigClient{"the writer": client, "a new device": world.client()} {
+		state := world.caughtUp(reader)
+		header := state.Base()
+		if !state.AuthFeatureOn(sidecar.AuthFeatureTeamRoles) || header.GetVersion() != state.Pin().GetVersion() ||
+			header.GetFoldedThrough() != header.GetVersion()-1 || state.Member(testWriterId("a late member")) == nil {
+			t.Errorf("%s: the base at %d folds through %d, on %t", name, header.GetVersion(), header.GetFoldedThrough(), state.AuthFeatureOn(sidecar.AuthFeatureTeamRoles))
+		}
+	}
+	if lateCount != 2 {
+		t.Errorf("%d bases were published, one of them after the late member", lateCount)
+	}
+}

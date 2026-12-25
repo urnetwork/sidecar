@@ -88,9 +88,18 @@ const (
 	// POST /sidecar/bind's 403 for the next generation on a client of another member than the one bound now
 	// (identity_member.go), as ErrSidecarOtherMember.
 	SidecarApiCodeOtherMember = "other_member"
+	// POST /sidecar/bind's 409 for the first device of a network that was made a Team and isn't paid for yet: nothing is
+	// set up, and trying again once the plan is bought works.
+	SidecarApiCodeTeamUnpaid = "team_unpaid"
 	// POST /oauth/token's 400 for a DPoP proof that did not verify (§7.4), whichever check failed.
 	sidecarApiCodeInvalidDpopProof = "invalid_dpop_proof"
 )
+
+// Whether a set-up was refused because the network is a Team that isn't paid for yet.
+func SidecarTeamUnpaid(err error) bool {
+	var refusal *SidecarApiError
+	return errors.As(err, &refusal) && refusal.Code == SidecarApiCodeTeamUnpaid
+}
 
 // The longest structured code read from an answer. A longer one is not a code.
 const sidecarApiMaxCodeByteCount = 64

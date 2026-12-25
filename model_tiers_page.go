@@ -86,18 +86,6 @@ type ModelTierCompany struct {
 	OffRule string `json:"off_rule,omitempty"`
 }
 
-// The tiers off for a person, by their own setting or their network's, in the pills' order.
-func ModelTiersOffOf(settings *InferModelsSettings, network *ComputeNetworkModels) []ModelTier {
-	var person, limit []ModelTier
-	if settings != nil {
-		person = settings.Tiers
-	}
-	if network != nil {
-		limit = network.Tiers
-	}
-	return modelTiersOff(modelTiersOnOf(person, limit))
-}
-
 // The tiers as the server shows them in public, for ur.io's page and its price list: the signed policy's own words and
 // lines, with no switch and no person.
 type ComputePublicModelTiers struct {

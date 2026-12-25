@@ -341,6 +341,8 @@ type StorageService struct {
 	hostedHeardAt   atomic.Pointer[time.Time]
 	// woken when it went there while the store is open, and when this device connected
 	hostedWake chan struct{}
+	// closed while the store's storage is merged into the hosted store (storage_merge_gate.go)
+	writes     storageWriteGate
 	classifier *StoragePeerClassifier
 	auth       *StorageAuthenticator
 	sequencer  *ConfigSequencer
@@ -824,6 +826,12 @@ func (self *StorageService) ServeHTTP(w http.ResponseWriter, request *http.Reque
 		http.Error(w, "the engine is not ready", http.StatusServiceUnavailable)
 		return
 	}
+	leave, ok := self.admitWrite(peer, request)
+	if !ok {
+		http.Error(w, "the store takes no writes while its storage moves", http.StatusServiceUnavailable)
+		return
+	}
+	defer leave()
 	if !peer.InProcess {
 		request = request.WithContext(WithStoragePeer(request.Context(), classified))
 	}
