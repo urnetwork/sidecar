@@ -107,6 +107,13 @@ func (self *MailClient) findHere(ctx context.Context, args *MailFindArgs) (*Mail
 	if args.SinceMillis != 0 {
 		request.Since = time.UnixMilli(args.SinceMillis)
 	}
+	return self.findIn(ctx, search, request, result, func(hit *MailFindHit) bool { return true })
+}
+
+// One search's mail hits of the request's repos that keep takes, into result and up to the settings' count.
+func (self *MailClient) findIn(ctx context.Context, search func(ctx context.Context, request *SearchRequest) (*SearchStream, error), request *SearchRequest,
+	result *MailFindResult, keep func(hit *MailFindHit) bool) (*MailFindResult, error) {
+	settings := self.findSettings()
 	stream, err := search(ctx, request)
 	if errors.Is(err, ErrSidecarSearchUnavailable) {
 		return nil, ErrMailSearchUnavailable
@@ -128,7 +135,7 @@ func (self *MailClient) findHere(ctx context.Context, args *MailFindArgs) (*Mail
 		}
 		for index := range page {
 			hit := mailFindHitOf(&page[index])
-			if hit == nil || !slices.Contains(repoIds, hit.RepoId) {
+			if hit == nil || !slices.Contains(request.Repos, hit.RepoId) || !keep(hit) {
 				continue
 			}
 			key := hit.RepoId.String() + " " + hit.Id

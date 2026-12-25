@@ -94,7 +94,8 @@ var testMailMessageFields = map[string][]string{
 		"1 bytes id", "2 string address", "3 uint64 time", "4 string from", "5 string subject", "6 string snippet",
 		"7 string message_id", "8 bytes thread_key", "9 uint64 size", "10 repeated MailAttachment attachments",
 		"11 MailAuthResults auth_results", "12 MailTlsLabel tls_label", "13 MailTlsBasis tls_basis",
-		"14 uint32 spam_score", "15 string one_time_code", "16 bool merged",
+		"14 uint32 spam_score", "15 string one_time_code", "16 bool merged", "17 repeated string file_names",
+		"18 repeated fixed64 sent_to",
 	},
 	"MailAttachment": {"1 string name", "2 string type", "3 uint64 size"},
 	"MailAuthResults": {
@@ -221,6 +222,9 @@ var testMailIndexEntryWidths = map[string]int{
 	"IndexEntry.spam_score":                0,
 	"IndexEntry.one_time_code":             32,
 	"IndexEntry.merged":                    0,
+	"IndexEntry.file_names":                16,
+	"IndexEntry.file_names[]":              64,
+	"IndexEntry.sent_to":                   32,
 	"MailAttachment.name":                  256,
 	"MailAttachment.type":                  128,
 	"MailAttachment.size":                  0,
@@ -255,7 +259,7 @@ func testFillWidest(t *testing.T, message protoreflect.Message, fieldNameWidths 
 			return protoreflect.ValueOfBool(true)
 		case protoreflect.Uint32Kind:
 			return protoreflect.ValueOfUint32(math.MaxUint32)
-		case protoreflect.Uint64Kind:
+		case protoreflect.Uint64Kind, protoreflect.Fixed64Kind:
 			return protoreflect.ValueOfUint64(math.MaxUint64)
 		case protoreflect.EnumKind:
 			values := field.Enum().Values()

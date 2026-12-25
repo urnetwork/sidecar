@@ -211,6 +211,8 @@ message IndexEntry {               // one message in an i/ segment; every value 
   uint32 spam_score = 14;          // parts per thousand, 0 to 1,000: an integer, so no leg rounds it differently
   string one_time_code = 15;       // a sign-up code found in the message, or ""
   bool merged = 16;                // carried from another store by a merge (§11.12), its labels the source's
+  repeated string file_names = 17; // the files its subject and text name, ur:// links among them, as written
+  repeated fixed64 sent_to = 18;   // on a sent copy alone: whom it was sent to, each as MAIL-FORMAT.md hashes an address
 }
 
 message MailAttachment {
