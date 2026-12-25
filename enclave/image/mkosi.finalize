@@ -32,7 +32,7 @@ for unit in getty.target getty@.service serial-getty@.service container-getty@.s
     systemd-battery-check.service systemd-hibernate-clear.service systemd-sysusers.service ldconfig.service \
     systemd-pcrmachine.service systemd-pcrphase.service systemd-pcrphase-initrd.service systemd-pcrphase-sysinit.service \
     systemd-tpm2-setup-early.service systemd-tpm2-setup.service modprobe@.service sys-fs-fuse-connections.mount \
-    var-lib-machines.mount
+    var-lib-machines.mount systemd-repart.service remote-cryptsetup.target remote-veritysetup.target
 do
     ln -sf /dev/null "$units/$unit"
 done
