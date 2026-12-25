@@ -729,6 +729,18 @@ func (self *testWakePassRedis) StreamGroupClaim(ctx context.Context, key string,
 	return entries, nextCursor, err
 }
 
+// Returns once count more passes ended, of any sender on it.
+func (self *testWakePassRedis) await(t *testing.T, count int) {
+	t.Helper()
+	for range count {
+		select {
+		case <-self.passed:
+		case <-time.After(testWakeSenderTimeout):
+			t.Fatal("a claim pass didn't end")
+		}
+	}
+}
+
 // A wake that waits longer than 30 s for the vendor's retry has one sender still: no other claims it, asks the vendor
 // before its time and counts it against the phone's three an hour again.
 func TestNoSenderClaimsAWakeThatWaitsForItsRetry(t *testing.T) {
@@ -747,13 +759,7 @@ func TestNoSenderClaimsAWakeThatWaitsForItsRetry(t *testing.T) {
 	senders = append(senders, env.start("other"))
 	for range 4 {
 		env.clock.Advance(10 * time.Second)
-		for range senders {
-			select {
-			case <-passes.passed:
-			case <-time.After(testWakeSenderTimeout):
-				t.Fatal("a claim pass didn't end")
-			}
-		}
+		passes.await(t, len(senders))
 	}
 	for i, sender := range senders {
 		if stats := sender.Stats(); stats.ClaimedCount != 0 {
@@ -771,6 +777,47 @@ func TestNoSenderClaimsAWakeThatWaitsForItsRetry(t *testing.T) {
 	}
 	if counted, _, err := env.redis.HashGet(t.Context(), pushservice.WakeRateKey(client), "apns"); err != nil || string(counted) != "1" {
 		t.Errorf("the phone's hour counts %q wakes: %v", counted, err)
+	}
+}
+
+// A wake that waited long for its due is kept as its wait for the retry begins, not at its sender's next claim pass alone:
+// another sender's may come first, with the entry thirty seconds read.
+func TestNoSenderClaimsAWakeAsItsWaitForARetryBegins(t *testing.T) {
+	settings := testWakeSenderSettings()
+	settings.ClaimInterval = 10 * time.Second
+	env := newTestSenderEnv(t, settings)
+	passes := &testWakePassRedis{FakeRedis: env.redis, lastShardKey: pushservice.WakeQueueKey(settings.Queue.ShardCount - 1), passed: make(chan struct{}, 64)}
+	env.through = passes
+	start := env.clock.Now()
+	client := testWakeClient(1)
+	env.token(client, pushservice.WakePlatformApns, 1)
+	env.apns.Answer(&pushservice.WakeVendorResult{Outcome: pushservice.WakeVendorRetry, Status: 429, RetryAfter: 20 * time.Second})
+	// its passes come at 10 s, 20 s, 30 s, the other's at 17 s, 27 s, 37 s
+	env.start("waits")
+	env.clock.Advance(6 * time.Second)
+	env.enqueue(client, "mail", 1, 0, 25*time.Second)
+	env.awaitTimerAt(start.Add(31 * time.Second))
+	env.clock.Advance(1 * time.Second)
+	other := env.start("other")
+	for _, step := range []time.Duration{3, 7, 3, 7, 3} {
+		env.clock.Advance(step * time.Second)
+		passes.await(t, 1)
+	}
+	env.clock.Advance(1 * time.Second)
+	env.awaitTimerAt(start.Add(51 * time.Second))
+	env.clock.Advance(6 * time.Second)
+	passes.await(t, 1)
+	shardKey := pushservice.WakeQueueKey(pushservice.WakeQueueShard(client, settings.Queue.ShardCount))
+	if pending := env.redis.StreamPending(shardKey, settings.ConsumerGroup); len(pending["waits"]) != 1 || len(pending) != 1 {
+		t.Errorf("pending %v", pending)
+	}
+	env.clock.Advance(14 * time.Second)
+	env.expect(client, pushservice.WakeSettledSent)
+	if submissions := env.apns.Submissions(); len(submissions) != 2 || !submissions[0].At.Equal(start.Add(31*time.Second)) || !submissions[1].At.Equal(start.Add(51*time.Second)) {
+		t.Errorf("submissions %+v", submissions)
+	}
+	if stats := other.Stats(); stats.ClaimedCount != 0 {
+		t.Errorf("the other sender claimed %d", stats.ClaimedCount)
 	}
 }
 
