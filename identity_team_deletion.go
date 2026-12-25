@@ -1,3 +1,5 @@
+//go:build !ios_extension && !sidecar_http
+
 package sidecar
 
 // identity_team_deletion.go -- the deletion of a whole Team from a browser (DESIGN §7.9; owner decision 1316).
