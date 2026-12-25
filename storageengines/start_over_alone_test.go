@@ -17,7 +17,10 @@ import (
 // The network's start by its only device, once it says that nobody started one.
 func (self *testIsland) startNetwork() {
 	self.t.Helper()
-	self.until("nobody started the network", func() bool { return self.running.NetworkStart() == sidecar.SidecarNetworkStartAbsent })
+	self.until("nobody started the network", func() bool {
+		_, open := self.running.NetworkStartStore()
+		return open && self.running.NetworkStart() == sidecar.SidecarNetworkStartAbsent
+	})
 	noClient := func(context.Context) (*sidecar.SidecarAuthClientResult, error) {
 		return nil, errors.New("a store's holder starts the network on the client it has")
 	}

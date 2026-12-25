@@ -302,7 +302,10 @@ func TestAnExportBringsBackEveryFileAndMessage(t *testing.T) {
 	defer func() { stopTime() }()
 
 	lost := newTestIsland(t, ctx, net, networkId, "lost")
-	lost.until("nobody started the network", func() bool { return lost.running.NetworkStart() == sidecar.SidecarNetworkStartAbsent })
+	lost.until("nobody started the network", func() bool {
+		_, open := lost.running.NetworkStartStore()
+		return open && lost.running.NetworkStart() == sidecar.SidecarNetworkStartAbsent
+	})
 	if err := lost.running.StartNetwork(ctx, sidecar.SidecarActConfirmed, func(context.Context) (*sidecar.SidecarAuthClientResult, error) {
 		return nil, errors.New("a store's holder starts the network on the client it has")
 	}); err != nil {

@@ -9,7 +9,8 @@
 // new device and for revoking another of its own devices (owner decision 112, §5.6).
 //
 // A statement that needs more than one signer is an AuthorityProposal by the first counted signer, then an
-// AuthorityCosign from each further one, each under its own header. Signatures count at the completing entry's
+// AuthorityCosign from each further one, each under its own header. What makes or removes an Owner, or concerns billing,
+// also needs an Owner's among them, however many there are (config_owner.go). Signatures count at the completing entry's
 // state, and the proposed statement takes effect at the entry holding the k-th, its causal identity. A recovery key's
 // key counts as its member under Recovery's window (config_recovery.go), a Delegation never counts, and presence is
 // TEAM-M2-06's.
@@ -104,7 +105,8 @@ func (self *ConfigState) authorityAt(signers []ConfigSigner, targets ConfigTarge
 
 // The member one signer counts as, false when it counts for none: a standing member device that passes config_signer's
 // row half (configRowSigner: not read_only, no bit 3), or a recovery key under its member's binding in effect
-// (config_recovery.go), of an Owner or Admin, or of the target device's own AdminSet member; never the target device or
+// (config_recovery.go), of an Owner or Admin, or of the target device's own member where they are in the AdminSet or hold
+// a right by an own role (memberProtected); never the target device or
 // a target member. A Delegation never counts, and neither does an agents' enclave (DESIGN-COMPUTE §16.6).
 func (self *ConfigState) countedMember(signer ConfigSigner, targets ConfigTargets, timeMs int64) (Id, bool) {
 	var memberId Id
@@ -133,7 +135,7 @@ func (self *ConfigState) countedMember(signer ConfigSigner, targets ConfigTarget
 	switch {
 	case role == bridge.MemberRole_MEMBER_ROLE_OWNER || role == bridge.MemberRole_MEMBER_ROLE_ADMIN:
 		return memberId, true
-	case targets.HasSidecarMember && memberId == targets.SidecarMemberId && configRoleInAdminSet(role):
+	case targets.HasSidecarMember && memberId == targets.SidecarMemberId && self.memberProtected(memberId):
 		return memberId, true
 	}
 	return Id{}, false
@@ -327,6 +329,9 @@ func configCheckProposal(state *ConfigState, statement *configStatement) error {
 	}
 	targets, _ := configStatementTargets(state, proposed)
 	proposer := statement.signers[0]
+	if err := configCheckRoleRightsSigner(proposed, proposer); err != nil {
+		return err
+	}
 	statement.proposalKind = bridge.ProposalKind_PROPOSAL_KIND_AUTHORITY
 	if proposer.Kind == ConfigSignerRecovery {
 		kind, err := state.recoveryProposalKind(proposer, proposed)
@@ -343,7 +348,7 @@ func configCheckProposal(state *ConfigState, statement *configStatement) error {
 	if len(state.countedAt(statement.signers, targets, statement.timeMs)) != 1 {
 		return fmt.Errorf("%w: the proposer is no counted signer for %s", ErrConfigAuthority, proposed.signedType)
 	}
-	if state.authorityAt(proposed.signers, targets, statement.timeMs) {
+	if state.completesAt(proposed, targets) {
 		if err := configCheckStatement(state, proposed); err != nil {
 			return err
 		}
@@ -406,7 +411,7 @@ func configCheckCosign(state *ConfigState, statement *configStatement) error {
 	proposed.n, proposed.timeMs = statement.n, statement.timeMs
 	admissionSigner := func() bool {
 		_, ok := state.anyMemberDevice([]ConfigSigner{cosigner}, statement.timeMs, func(signerId Id, memberId Id, role bridge.MemberRole) bool {
-			return !(targets.HasSidecar && signerId == targets.SidecarId) && configRoleAdmits(role)
+			return !(targets.HasSidecar && signerId == targets.SidecarId) && state.Rights(memberId).Has(MemberRightDevices)
 		})
 		return ok
 	}
@@ -443,6 +448,9 @@ func configCheckCosign(state *ConfigState, statement *configStatement) error {
 		// verifier opens holds
 		return fmt.Errorf("%w: a cosign of a proposal of kind %d", ErrConfigRule, proposal.row.GetKind())
 	}
+	if err := configCheckRoleRightsSigner(proposal.statement, cosigner); err != nil {
+		return err
+	}
 	member, counted := state.countedMember(cosigner, targets, statement.timeMs)
 	if !counted {
 		return fmt.Errorf("%w: the cosigner is no counted signer for %s", ErrConfigAuthority, proposal.statement.signedType)
@@ -450,7 +458,7 @@ func configCheckCosign(state *ConfigState, statement *configStatement) error {
 	if slices.Contains(state.countedAt(proposal.statement.signers, targets, statement.timeMs), member) {
 		return fmt.Errorf("%w: the cosigner's member already counts", ErrConfigAuthority)
 	}
-	if !proposal.windowed() && cosigner.Kind != ConfigSignerRecovery && state.authorityAt(proposed.signers, targets, statement.timeMs) {
+	if !proposal.windowed() && cosigner.Kind != ConfigSignerRecovery && state.completesAt(&proposed, targets) {
 		if err := configCheckStatement(state, &proposed); err != nil {
 			return err
 		}

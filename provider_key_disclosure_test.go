@@ -17,15 +17,15 @@ import (
 
 // The design writes one provider's text whole and, for the others, what each says of its own. This build's are those.
 func TestProviderKeyDisclosureTexts(t *testing.T) {
-	data, err := os.ReadFile("DESIGN-THIRD-PASS.md")
+	data, err := os.ReadFile("DESIGN-COMPUTE.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, section, found := strings.Cut(string(data), "\n#### 56.9 ")
+	_, section, found := strings.Cut(string(data), "\n### 56.9 ")
 	if !found {
 		t.Fatal("the design has no §56.9")
 	}
-	section, _, _ = strings.Cut(section, "\n#### ")
+	section, _, _ = strings.Cut(section, "\n### ")
 	_, fence, found := strings.Cut(section, "```text\n")
 	fence, _, closed := strings.Cut(fence, "```")
 	if !found || !closed {

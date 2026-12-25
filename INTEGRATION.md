@@ -24047,7 +24047,7 @@ model that caches by itself.
 
 *P0 · with the feature, on M8 · stack, every app · from UI-144, UI-170; DESIGN §15.9, §15.9.2*
 
-**It holds when** — With the rule on, a signed list the person hasn't opened in 60 days is unsubscribed from once, in the way Block Wizard does it, and the history says which rule did it. A person's mail, a receipt, a sign-in code, an unsigned list and a list the person opened are left alone. No text of the mail leaves the device for the decision. With the rule off, or from an agent, nothing is sent.
+**It holds when** — With the rule on, a signed list the person hasn't opened in 60 days is unsubscribed from once, in the way Block Wizard does it, and the history says which rule did it. A person's mail, a receipt, a sign-in code, an unsigned list and a list the person opened are left alone. No text of the mail leaves the device for the decision. With the rule off, or from an agent, nothing is sent. On a device without a model nothing is sent either, and the page says why. The person's devices together leave at most 10 lists in 24 hours.
 
 <a id="br-enc-1"></a>
 

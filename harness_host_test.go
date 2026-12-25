@@ -297,3 +297,53 @@ func TestHarnessRunsReopenOnceTheAppSetsItsHost(t *testing.T) {
 		t.Errorf("a workspace of %d bytes outside the app's directory", workspace.CapByteCount())
 	}
 }
+
+// The person leaves the app under a call on the device's own model, which the router ends canceled with reason
+// backgrounded. The run asks nothing and settles backgrounded. Back in the app it makes the call again and ends, with
+// nothing of the first answer in what it sends.
+func TestHarnessHostLeavesUnderALocalCall(t *testing.T) {
+	left := &InferError{Code: InferErrorCanceled, Reason: InferCanceledReasonBackgrounded, Message: "the app left the foreground"}
+	for name, call := range map[string]*harnessScriptedCall{
+		"under the answer": {events: []*InferEvent{{Kind: InferEventStart}, {Kind: InferEventText, Text: "half an"}, {Kind: InferEventError, Error: left}}},
+		"before the start": {events: []*InferEvent{{Kind: InferEventError, Error: left}}},
+		"at the dispatch":  {refuse: left},
+	} {
+		t.Run(name, func(t *testing.T) {
+			router := newHarnessScriptedRouter(t)
+			host := &harnessTestHost{directory: t.TempDir(), mobile: true, foreground: true}
+			leave := sync.Once{}
+			router.inferring = func(request *InferRequest) {
+				leave.Do(func() { host.setForeground(false) })
+			}
+			world := newHarnessTestWorld(t, router, nil, nil)
+			world.harness.SetHost(host)
+			agent := world.agent(t, &HarnessAgentSpec{Name: "phone"})
+			log := harnessCollect(t, agent)
+			router.script(call, harnessTextCall("done"))
+			if err := agent.Prompt(t.Context(), "work", nil); err != nil {
+				t.Fatal(err)
+			}
+			events := log.until(t, HarnessEventAgentSettled)
+			if reason := harnessStopReason(events[len(events)-1]); reason != HarnessStopBackgrounded || len(router.made()) != 1 {
+				t.Fatalf("the app left: %s, %d calls, %v", reason, len(router.made()), harnessEventTypesOf(events))
+			}
+			if err := agent.WaitForIdle(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			host.setForeground(true)
+			world.harness.HostForegroundChanged(t.Context())
+			events = log.until(t, HarnessEventAgentSettled)
+			if reason := harnessStopReason(events[len(events)-1]); reason != HarnessStopEnded || len(router.made()) != 2 {
+				t.Fatalf("back in the app: %s, %d calls", reason, len(router.made()))
+			}
+			for _, message := range router.made()[1].Messages {
+				if strings.Contains(message.Text(), "half an") {
+					t.Fatalf("the second call sends the first one's answer: %q", message.Text())
+				}
+			}
+			if agent.Run().PromptCount() != 1 {
+				t.Fatalf("the prompt went %d times", agent.Run().PromptCount())
+			}
+		})
+	}
+}

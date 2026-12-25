@@ -142,6 +142,9 @@ type InferRequest struct {
 	gatewayKey func(entry *ProviderKeyEntry) bool
 	// Set only by a tuning's gate (harness_trial.go): its run reads nothing of the person's and is in none of their stores.
 	trial bool
+	// Told where the call waits for its model to load on this device, before the stream's start and maybe twice; nil for
+	// nobody. Never blocks.
+	loading func()
 	// An approved route for this exact request, private to native dispatch.
 	alternate  *inferAlternate
 	turnCharge *inferTurnCharge

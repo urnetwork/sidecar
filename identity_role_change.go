@@ -163,7 +163,7 @@ func (self *Sidecar) PlanRoleChange(memberId Id, role bridge.MemberRole) (*Sidec
 		Roles: []*TeamAccessRoleChange{{MemberId: memberId, Before: teamAccessRoleName(state.Member(memberId).GetRole()), After: teamAccessRoleName(role)}},
 	}
 	if signedType == bridge.SignedType_SIGNED_MEMBER_ADMIT {
-		if !self.memberAdmitSigning(authority, memberId).Counts {
+		if !self.memberAdmitSigning(authority, memberId, role).Counts {
 			return nil, ErrSidecarApprovalAuthority
 		}
 		plan.Digest = teamAccessDigest(plan)

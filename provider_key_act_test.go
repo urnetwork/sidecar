@@ -233,6 +233,25 @@ func TestProviderKeyViewStates(t *testing.T) {
 	}
 }
 
+// The address that a removed device typed is not shown as the key's: a key typed again would go there.
+func TestProviderKeyViewForgetsARemovedDevicesAddress(t *testing.T) {
+	world, member, desktop, laptop := newTestProviderKeyWorld(t, nil)
+	desktop.save(t, testProviderKeySaveAddress("work", "https://models.acme-hosting.com/v1", testProviderKeyCanaryWork))
+	for _, test := range []struct {
+		state   string
+		address string
+	}{{ProviderKeyViewWaiting, "https://models.acme-hosting.com/v1"}, {ProviderKeyViewTypeAgain, ""}} {
+		entry, err := laptop.keys.Get(t.Context(), "workkey")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if view := providerKeyViewOf(entry, laptop.id); view.State != test.state || view.Address != test.address || view.Label != "work" || view.Slug != "workkey" {
+			t.Errorf("%s: %+v", test.state, view)
+		}
+		world.withdraw(member, desktop.id)
+	}
+}
+
 // A price the person leaves out for the cache is the input's, never nothing.
 func TestProviderKeyPriceEntered(t *testing.T) {
 	zero := int64(0)

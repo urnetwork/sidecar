@@ -66,6 +66,8 @@ const (
 	HarnessSavePolicy HarnessSave = "policy"
 	// The rule that opens a blocked endpoint, added to the network's policy.
 	HarnessSaveAccessRule HarnessSave = "access_rule"
+	// A Team's own roles, turned on for good.
+	HarnessSaveTeamRoles HarnessSave = "team_roles"
 	// An address that a Go app may open, for whom and for how long.
 	HarnessSaveGoAppPublish HarnessSave = "go_app_publish"
 	// More money that a Go app may spend in a day.

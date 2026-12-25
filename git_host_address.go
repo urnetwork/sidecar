@@ -14,7 +14,7 @@
 //	port   only ssh:// names one: after <host>: a first part of digits alone, which reads as a port and is a path, is
 //	       refused, but for a host of the table, whose port is fixed
 //
-// What the forms have in common is GitHostAddress and its Name (git_host_name.go). The host is sent the path as the
+// What the forms have in common is GitHostAddress and its Name (approval_git_host_name.go). The host is sent the path as the
 // person's list holds it, never the text an agent sent (git_host_open.go).
 //
 // Pure and safe for concurrent use. An error never repeats an address, since repositories' names stay out of logs.

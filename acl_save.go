@@ -127,6 +127,10 @@ type AclSavePlan struct {
 	LeftOut []*ConfigLeftOutRecord
 	// The host can verify the current ref but has no config writer on which to commit this preview.
 	PreviewOnly bool
+	// Who gains and who loses what: the first of them, how many there are, and what to think of twice (AddAclSaveEffects).
+	Effects     []*AclPolicyEffect
+	EffectCount int
+	Warnings    []*AclPolicyWarning
 	// SHA-256 over the base's ACL files, the planned policy and resolve rows, and the effective changes shown.
 	Digest [sha256.Size]byte
 }
@@ -743,7 +747,10 @@ func aclSavePreview(input *AclSaveInput, rows *protocol.AclRows, previousResolve
 
 // Hands a planned head to the writer, which saves it and publishes its base: refused while a test fails, so the head
 // in force stays (D-ACL-9), on a device whose member does not change the policy (CheckAclPolicyWriter), and while the
-// writer's head no longer holds what the plan stood on (ErrAclSaveStale). Answers the base's pin.
+// writer's head no longer holds what the plan stood on (ErrAclSaveStale). A rule that names somebody who joined since the
+// last fold takes them from this save on, as the preview showed: the save folds the log where a member or a role
+// changed, or it would leave them out until the next fold, which ur daemon's own writer never makes. Answers the base's
+// pin.
 func AclSave(ctx context.Context, writer *ConfigWriter, plan *AclSavePlan) (*bridge.AuthPin, error) {
 	if writer == nil || plan == nil || plan.PreviewOnly {
 		return nil, ErrAclSaveUnconfirmed
@@ -751,7 +758,7 @@ func AclSave(ctx context.Context, writer *ConfigWriter, plan *AclSavePlan) (*bri
 	if err := plan.Tests.Err(); err != nil {
 		return nil, err
 	}
-	pin, err := writer.publish(ctx, false, func(head *ConfigHead) (*ConfigHead, error) {
+	pin, err := writer.publishRequest(ctx, &configWriterRequest{members: true, expected: plan.ref, edit: func(head *ConfigHead) (*ConfigHead, error) {
 		state := writer.args.Client.State()
 		if state == nil || !proto.Equal(plan.basePin, state.Pin()) {
 			return nil, fmt.Errorf("%w: the signed network state changed", ErrAclSaveStale)
@@ -772,7 +779,7 @@ func AclSave(ctx context.Context, writer *ConfigWriter, plan *AclSavePlan) (*bri
 			}
 		}
 		return next, nil
-	}, plan.ref)
+	}})
 	if plan.ref != nil && (errors.Is(err, ErrConfigHeadConflict) || errors.Is(err, ErrAclSaveStale)) {
 		return nil, fmt.Errorf("%w. Run the ACL preview again", err)
 	}

@@ -268,6 +268,28 @@ func TestEngineProcessCheckSaysWhetherAHelperRuns(t *testing.T) {
 	}
 }
 
+// The app closes while a model loads: the helper ends, and the call that waits for it answers.
+func TestEngineProcessCloseEndsAHelperThatLoads(t *testing.T) {
+	world := newTestInferEngineProcessWorld(t, true)
+	world.process.helperEnv = []string{testInferEngineHelperVariable + "=silent"}
+	loading, answered := make(chan struct{}), make(chan error, 1)
+	call := world.callWith("hello")
+	call.Request.loading = func() { close(loading) }
+	go func() {
+		answered <- world.process.Generate(context.Background(), call, (&testInferEmitted{}).emit)
+	}()
+	<-loading
+	world.process.Close()
+	select {
+	case err := <-answered:
+		if err == nil {
+			t.Error("a call on a helper that never loaded its model answered")
+		}
+	case <-time.After(testInferWait):
+		t.Fatal("the call still waits after Close")
+	}
+}
+
 // Real time, but that a wait of timeout runs only when the test says.
 type testInferIdleClock struct {
 	RealClock
@@ -293,9 +315,12 @@ func TestEngineProcessEndsAnIdleHelper(t *testing.T) {
 	world := newTestInferEngineProcessWorld(t, true)
 	clock := &testInferIdleClock{timeout: world.process.settings.EngineIdleTimeout}
 	world.process.clock = clock
+	loadCount := 0
 	say := func(text string) *inferEngineModelProcess {
 		emitted := &testInferEmitted{}
-		if err := world.process.Generate(t.Context(), world.callWith(text), emitted.emit); err != nil {
+		call := world.callWith(text)
+		call.Request.loading = func() { loadCount += 1 }
+		if err := world.process.Generate(t.Context(), call, emitted.emit); err != nil {
 			t.Fatal(err)
 		}
 		if testInferText(emitted.all()) != "echo: "+text {
@@ -311,8 +336,8 @@ func TestEngineProcessEndsAnIdleHelper(t *testing.T) {
 	if again := say("again"); again != first {
 		t.Fatal("the second call loaded the model anew")
 	}
-	if len(clock.functions) != 2 {
-		t.Fatalf("%d waits after two calls", len(clock.functions))
+	if len(clock.functions) != 2 || loadCount != 1 {
+		t.Fatalf("%d waits and %d loads told after two calls", len(clock.functions), loadCount)
 	}
 	clock.functions[0]()
 	if first.helper.ended() {
@@ -322,8 +347,28 @@ func TestEngineProcessEndsAnIdleHelper(t *testing.T) {
 	if !first.helper.ended() || len(world.process.models) != 0 {
 		t.Error("an idle helper kept its memory")
 	}
-	if after := say("after"); after == first {
-		t.Error("the next call runs on the helper that ended")
+	if after := say("after"); after == first || loadCount != 2 {
+		t.Errorf("the next call runs on the helper that ended, or was not told of the load: %d loads told", loadCount)
+	}
+}
+
+// A call canceled while its model loads returns at once; the load goes on, and the next call runs on it.
+func TestEngineProcessCanceledWhileItsModelLoads(t *testing.T) {
+	world := newTestInferEngineProcessWorld(t, true)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	call := world.callWith("hello")
+	call.Request.loading = cancel
+	var inferErr *InferError
+	if err := world.process.Generate(ctx, call, (&testInferEmitted{}).emit); !errors.As(err, &inferErr) || inferErr.Code != InferErrorCanceled {
+		t.Fatalf("a call canceled while its model loads: %v", err)
+	}
+	emitted := &testInferEmitted{}
+	if err := world.process.Generate(t.Context(), world.callWith("again"), emitted.emit); err != nil || testInferText(emitted.all()) != "echo: again" {
+		t.Errorf("the next call: %v, %q", err, testInferText(emitted.all()))
+	}
+	if len(world.process.models) != 1 {
+		t.Errorf("%d helpers for one model", len(world.process.models))
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
@@ -94,14 +95,34 @@ func testRoleForged(memberId sidecar.Id, role bridge.MemberRole) func(header *br
 	}
 }
 
-// An IT admin's device calls its person an Admin, or one signature enough, and api takes it. A new device refuses the
-// base, says which device signed it, keeps no state of it, and refuses it after a restart too. The same device's honest
-// base starts it.
+func testRepoForged(admin testWriterDevice) func(header *bridge.ProjectionHeader, rows *bridge.ProjectionRows) {
+	return func(header *bridge.ProjectionHeader, rows *bridge.ProjectionRows) {
+		aclRows := &protocol.AclRows{}
+		if err := proto.Unmarshal(rows.GetAcl(), aclRows); err != nil {
+			panic(err)
+		}
+		repoId := sidecar.Id{1}
+		aclRows.Repos = append([]*protocol.AclRepo{{
+			RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL,
+			Admins: []*protocol.AclRepoAdminRow{{SidecarId: admin.sidecarId.Bytes(), Signer: admin.sidecarId.Bytes(), At: 1}},
+		}}, aclRows.GetRepos()...)
+		aclBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(aclRows)
+		if err != nil {
+			panic(err)
+		}
+		rows.Acl = aclBytes
+	}
+}
+
+// An IT admin's device calls its person an Admin, or one signature enough, or makes up a repo, and api takes it. A new
+// device refuses the base, says which device signed it, keeps no state of it, and refuses it after a restart too. The
+// same device's honest base starts it.
 func TestANewDeviceIsShownNoRolesByApiAndOneAdminsDevice(t *testing.T) {
 	world := newTestForgedBaseWorld(t)
 	for label, forge := range map[string]func(header *bridge.ProjectionHeader, rows *bridge.ProjectionRows){
 		"another role":                 testRoleForged(world.it.memberId, bridge.MemberRole_MEMBER_ROLE_ADMIN),
 		"another number of signatures": func(header *bridge.ProjectionHeader, rows *bridge.ProjectionRows) { header.Threshold = 1 },
+		"a repo nobody created":        testRepoForged(world.it),
 	} {
 		api := world.colludes(world.it, forge)
 		store := sidecartest.NewFakeStore()

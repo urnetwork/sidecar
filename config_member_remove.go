@@ -109,7 +109,7 @@ func (self *ConfigState) MemberRevokePlan(memberId Id) (*MemberRevokePlan, error
 		Pin:        self.Pin(),
 		MemberId:   memberId,
 		Role:       member.GetRole(),
-		AdminSet:   configRoleInAdminSet(member.GetRole()),
+		AdminSet:   self.memberManages(memberId),
 		Signatures: 1,
 	}
 	if plan.AdminSet {

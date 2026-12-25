@@ -46,9 +46,9 @@ type ConfigLeftOutRecord struct {
 var ErrServiceSettingsSigner = errors.New("only an Owner's or Admin's standing device signs ServiceSettings")
 
 // Whether sidecarId may sign a head's record at state, as every reader judges one a head first holds
-// (configHeadRecordSignedByRole): an untagged sidecar standing at the state's time, of a member whose role allow takes.
+// (configHeadRecordSignedBy): an untagged sidecar standing at the state's time, of a member whom allow takes.
 // refusal, wrapped, otherwise.
-func configRecordSigner(state *ConfigState, sidecarId Id, allow func(role bridge.MemberRole) bool, refusal error) error {
+func configRecordSigner(state *ConfigState, sidecarId Id, allow configRecordSigns, refusal error) error {
 	row, standing := state.standingSidecar(sidecarId, state.TimeMs())
 	if !standing {
 		return fmt.Errorf("%w: this device is not standing at position %d", refusal, state.Pin().GetVersion())
@@ -57,7 +57,7 @@ func configRecordSigner(state *ConfigState, sidecarId Id, allow func(role bridge
 	if !untagged {
 		return fmt.Errorf("%w: this device is a tagged sidecar", refusal)
 	}
-	if !allow(state.Member(memberId).GetRole()) {
+	if !allow(state, memberId) {
 		return fmt.Errorf("%w: this device's member holds another role", refusal)
 	}
 	return nil
@@ -95,18 +95,18 @@ func configHeadRecordsRefused(state *ConfigState, head *ConfigHead) ([]*configRe
 		signed     *bridge.Signed
 		signedType bridge.SignedType
 		held       []byte
-		allow      func(role bridge.MemberRole) bool
+		allow      configRecordSigns
 		refusal    error
 	}{
 		{path: ConfigHeadServiceSettingsPath, signed: settingsSigned, signedType: bridge.SignedType_SIGNED_SERVICE_SETTINGS,
-			held: state.headSettingsRecordSha256, allow: configAdminSignerRole, refusal: ErrServiceSettingsSigner},
+			held: state.headSettingsRecordSha256, allow: configAdminSigns, refusal: ErrServiceSettingsSigner},
 		{path: ConfigHeadVersioningRulesPath, signed: versioningSigned, signedType: bridge.SignedType_SIGNED_VERSIONING_RULES,
-			held: state.headVersioningRulesRecordSha256, allow: configVersioningRulesSignerRole, refusal: ErrVersioningRulesSigner},
+			held: state.headVersioningRulesRecordSha256, allow: configPolicySigns, refusal: ErrVersioningRulesSigner},
 	} {
 		if record.signed == nil || configHeadRecordCarried(record.held, head.recordSha256(record.path)) {
 			continue
 		}
-		if err := configHeadRecordSignedByRole(state, record.signed, record.signedType, record.allow); err != nil {
+		if err := configHeadRecordSignedBy(state, record.signed, record.signedType, record.allow); err != nil {
 			refused = append(refused, &configRefusedRecord{
 				path: record.path, signed: record.signed, err: fmt.Errorf("%w: %s: %w", ErrConfigHeadMismatch, record.path, err),
 				refusal: record.refusal,
