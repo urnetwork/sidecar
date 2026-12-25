@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js
 
 // The retirement of ended agents' cards that a Sidecar runs by itself (agents_retire.go, DESIGN-COMPUTE §20.5): what is
 // retired and what is not, a card that fails beside others or that a list has no room for, an agent that runs again
@@ -156,6 +156,50 @@ func TestRevokedAgentsRetireByThemselves(t *testing.T) {
 	}
 }
 
+// Every ended agent's card is retired, past what a list shows: the revoked ones by their own device, the idle ones by
+// another device of the member.
+func TestEndedAgentsRetirePastAListsLength(t *testing.T) {
+	world := newTestAgentCardsWorld(t)
+	laptop, phone := world.client(world.laptop), world.client(world.phone)
+	world.registerAll(laptop, "a-revoked", "b-revoked", "c-idle", "d-idle")
+	for _, name := range []string{"a-revoked", "b-revoked"} {
+		world.revoked[world.agentIds[world.laptop][name]] = true
+	}
+	world.settings.CardListMaxCount = 1
+	if retired, err := laptop.RetireRevoked(world.ctx); err != nil || !slices.Equal(retired, []AgentName{"a-revoked", "b-revoked"}) {
+		t.Errorf("the revoked agents retired: %q, %v", retired, err)
+	}
+	world.clock.Set(world.now().Add(world.settings.RetireAfterIdle))
+	if retired, err := phone.RetireIdle(world.ctx); err != nil || !slices.Equal(retired, []AgentName{"c-idle", "d-idle"}) {
+		t.Errorf("the idle agents retired: %q, %v", retired, err)
+	}
+}
+
+// A card its store does not give may be an ended agent's: the others retire at that check, and it ends in an error, which
+// has it go again after RetireRetryWait and not a day later.
+func TestRetirementBesideACardNotRead(t *testing.T) {
+	for _, check := range []struct {
+		what   string
+		retire func(client *AgentsClient, ctx context.Context) ([]AgentName, error)
+	}{{what: "revoked", retire: (*AgentsClient).RetireRevoked}, {what: "idle", retire: (*AgentsClient).RetireIdle}} {
+		world := newTestAgentCardsWorld(t)
+		laptop := world.client(world.laptop)
+		world.registerAll(laptop, "a-away", "b-gone")
+		for _, agentId := range world.agentIds[world.laptop] {
+			world.revoked[agentId] = check.what == "revoked"
+		}
+		world.clock.Set(world.now().Add(world.settings.RetireAfterIdle))
+		away := refuseTestAgentCard(laptop, "a-away")
+		if retired, err := check.retire(laptop, world.ctx); err == nil || !slices.Equal(retired, []AgentName{"b-gone"}) {
+			t.Errorf("the %s agents beside a card not given: %q, %v", check.what, retired, err)
+		}
+		away.Store(false)
+		if retired, err := check.retire(laptop, world.ctx); err != nil || !slices.Equal(retired, []AgentName{"a-away"}) {
+			t.Errorf("the %s agents once it is given: %q, %v", check.what, retired, err)
+		}
+	}
+}
+
 // An agent that starts again as its own device finds its card idle keeps it: its messages would be refused otherwise.
 func TestRetirementLeavesAnAgentThatRunsAgain(t *testing.T) {
 	world := newTestAgentRetireWorld(t)
@@ -200,55 +244,13 @@ func TestWrongClockRetiresNoIdleAgent(t *testing.T) {
 	}
 }
 
-// A card that its store never gives holds up no other's retirement, though the passes are too far apart to say that it
-// failed all the while; the pass says that it failed.
-func TestRetirementPastACardNotRead(t *testing.T) {
-	world := newTestAgentRetireWorld(t)
-	laptop := world.client(world.laptop)
-	world.registerAll(laptop, "a-lost", "b-gone", "c-revoked")
-	refuseTestAgentCard(laptop, "a-lost")
-	world.revoked[world.agentIds[world.laptop]["c-revoked"]] = true
-	for range 2 {
-		world.timers.Sleep(world.settings.RetireCheckInterval)
-		if err := laptop.retireEnded(world.ctx); err == nil {
-			t.Fatal("a pass that did not read a card says nothing of it")
-		}
-	}
-	if names := world.standingNames(world.client(world.phone)); !slices.Equal(names, []string{"a-lost"}) {
-		t.Fatalf("beside a card that is not read stand %q", names)
-	}
-}
-
-// Retired cards keep their place in the repo, so the agents a member runs after a list's worth of them retire all the same.
-func TestRetirementPastAListsLength(t *testing.T) {
-	world := newTestAgentRetireWorld(t)
-	laptop := world.client(world.laptop)
-	world.registerAll(laptop, "a-retired", "b-revoked", "c-gone")
-	if _, err := laptop.Retire(world.ctx, "a-retired"); err != nil {
-		t.Fatal(err)
-	}
-	shown := world.settings.CardListMaxCount
-	world.settings.CardListMaxCount = 1
-	world.revoked[world.agentIds[world.laptop]["b-revoked"]] = true
-	if retired, err := laptop.RetireRevoked(world.ctx); err != nil || !slices.Equal(retired, []AgentName{"b-revoked"}) {
-		t.Errorf("of the revoked, retired %q: %v", retired, err)
-	}
-	world.timers.Sleep(world.settings.RetireAfterIdle)
-	if retired, err := laptop.RetireIdle(world.ctx); err != nil || !slices.Contains(retired, "c-gone") {
-		t.Errorf("of the idle, retired %q: %v", retired, err)
-	}
-	world.settings.CardListMaxCount = shown
-	if names := world.standingNames(laptop); len(names) != 0 {
-		t.Errorf("past a list's length stand %q", names)
-	}
-}
-
 // A repo that tells a test of each status it is asked for, first.
 type testAgentsStatusHeardRepo struct {
 	AgentsRepoAccess
 	heard func()
 }
 
+// Tells of a status before it answers.
 func (self *testAgentsStatusHeardRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
 	if strings.HasPrefix(args.Path, agentStatusDirectory+"/") {
 		self.heard()

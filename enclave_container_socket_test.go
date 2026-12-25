@@ -814,6 +814,7 @@ type enclaveSocketTestEndingHost struct {
 	*enclaveSocketTestHost
 }
 
+// Ends the mode once the first line was read.
 func (self *enclaveSocketTestEndingHost) ServeMcp(ctx context.Context, hello *DaemonHello, stream io.ReadWriter) error {
 	if _, err := bufio.NewReader(stream).ReadBytes('\n'); err != nil {
 		return err

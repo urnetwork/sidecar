@@ -147,7 +147,7 @@ func runUrUninstallDaemon(ctx context.Context, cli *urCli, options docopt.Opts) 
 			}
 			if review.loses() {
 				cli.printf("network %s:\n", network.NetworkId)
-				review.print(cli.stdout, network.NetworkId.String())
+				review.print(cli.printed(), network.NetworkId.String())
 			}
 			reviews[network.NetworkId] = review
 		}

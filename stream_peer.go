@@ -69,6 +69,10 @@ type subprotocolStreams struct {
 	outbound []*streamOutbound
 	// whether the sender and the keepalive run
 	loopsStarted bool
+	// the answers for streams this dispatcher never held that connect has not taken yet, one a stream, by the peer they go
+	// to and the stream's id, and whether their retry runs (stream_restart.go)
+	neverHeld         map[connect.Id]map[uint64]*streamNeverHeldAnswer
+	neverHeldRetrying bool
 
 	// wakes the sender: something queued
 	outboundWake chan struct{}

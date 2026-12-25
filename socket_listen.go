@@ -499,11 +499,17 @@ func (self *SocketListener) acceptStream(ctx context.Context, generation *socket
 		return &StreamRejectError{Code: code}
 	}
 	// A policy update can finish its live-stream scan between the ticket check and tracking this stream. Check again,
-	// as that scan does, once the stream is visible to every later one.
+	// as that scan does and by what it goes by, once the stream is visible to every later one: a save under way takes
+	// away what new opens are admitted by until its detail is read, and refuses this dialer nothing.
 	judgment := self.beginJudgment(tracked)
-	_, current, _ := self.component.current()
-	if !self.judge(tracked, current, judgment) {
+	if !self.judge(tracked, self.component.openStreamPolicy(), judgment) {
 		tracked.end()
+		if self.namespace == SocketNamespaceStore {
+			if err := self.admission.storeCallerError(request); err == nil || errors.Is(err, ErrStoragePeerUnknown) {
+				// a store whose state is not loaded, or was not a moment ago, refused nobody: as at step 6
+				return &StreamRejectError{Code: protocol.StreamRejectCode_SR_RETRY}
+			}
+		}
 		return &StreamRejectError{Code: protocol.StreamRejectCode_SR_DENIED}
 	}
 	self.reportInflight()

@@ -133,6 +133,7 @@ type testSessionMemberVaults struct {
 	otherMemberId Id
 }
 
+// The record with both runs in it, read by the owner's device.
 func newTestSessionMemberVaults(t *testing.T, net *testConfigNet) *testSessionMemberVaults {
 	t.Helper()
 	otherMemberId, otherDevice := net.consentedMember("other session member")
