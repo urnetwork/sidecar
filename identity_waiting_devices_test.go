@@ -79,6 +79,13 @@ func TestWaitingDevicesPassKeepsTheContextItWasAskedUnder(t *testing.T) {
 	world := newTestDeviceAdmission(t)
 	world.consentSelf()
 	waiting := &world.sidecar.waitingDevices
+	ended := func() bool {
+		waiting.stateLock.Lock()
+		defer waiting.stateLock.Unlock()
+		return !waiting.running
+	}
+	// a call during a pass runs under that one's context, and the world's own authority began a pass
+	awaitTestState(t, "the end of the pass the world's authority began", ended)
 	waiting.set([]SidecarSyncCoreDevice{{SidecarId: world.api.target, MemberId: world.memberId}})
 	read := make(chan any, 8)
 	world.sidecar.sidecarApi.setTransport(evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
@@ -88,11 +95,7 @@ func TestWaitingDevicesPassKeepsTheContextItWasAskedUnder(t *testing.T) {
 	world.sidecar.ctx = context.WithValue(t.Context(), contextKey{}, "asked")
 	world.sidecar.openWaitingDevices()
 	world.sidecar.ctx = context.WithValue(t.Context(), contextKey{}, "set later")
-	awaitTestState(t, "the pass's end", func() bool {
-		waiting.stateLock.Lock()
-		defer waiting.stateLock.Unlock()
-		return !waiting.running
-	})
+	awaitTestState(t, "the pass's end", ended)
 	if items := world.pending(t); len(items) != 1 || len(read) == 0 {
 		t.Fatalf("%d items after %d reads of api", len(items), len(read))
 	}

@@ -1,0 +1,96 @@
+// The commands that read the record, in the first moments of the daemon one of them started.
+
+package main
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// Each command that names a log of the record, or reads one, waits until the daemon it may itself have started has read
+// the network's log: before that no log has a name, and the answer was that this author has no vault.
+func TestUrRecordCommandsWaitForTheLogToStand(t *testing.T) {
+	world := newTestUrFollowWorldWithSettings(t, 1, func() *sidecar.SidecarSettings {
+		return testUrHostedDaemonSettings(sidecar.DefaultSidecarSettings())
+	})
+	network := world.networks[0]
+	owner, vaultId := network.Owner(), sidecar.NewId()
+	network.MustLand(network.Sign(owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		Header: network.Header(), RepoId: vaultId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT,
+	}))
+	// the device's reads of the log are held until each command has been asked
+	held := make(chan struct{})
+	api, err := world.net.Api()
+	if err != nil {
+		t.Fatal(err)
+	}
+	api.SetRouteGate(func(method string, path string) bool {
+		if strings.HasPrefix(path, "/network/config/") {
+			select {
+			case <-held:
+			case <-world.ctx.Done():
+			}
+		}
+		return true
+	})
+	running := world.host(network, nil)
+	target := &urDaemonNetwork{daemon: world.daemon(running).daemon}
+
+	type answer struct {
+		name  string
+		logId sidecar.Id
+		err   error
+	}
+	commands := map[string]func(ctx context.Context) (sidecar.Id, error){
+		"export": func(ctx context.Context) (sidecar.Id, error) {
+			_, args, err := target.recordExportArgs(ctx, &urRecordExportParams{Log: sidecar.RecordLogNameVault, Format: "jsonl"}, 0, false, false)
+			if err != nil {
+				return sidecar.Id{}, err
+			}
+			return args.LogId, nil
+		},
+		"log": func(ctx context.Context) (sidecar.Id, error) {
+			_, logId, err := target.recordLog(ctx, sidecar.RecordLogNameVault)
+			return logId, err
+		},
+		"disclose": func(ctx context.Context) (sidecar.Id, error) {
+			_, args, err := target.recordDiscloseArgs(ctx, &urRecordDiscloseParams{Log: sidecar.RecordLogNameVault}, 0)
+			if err != nil {
+				return sidecar.Id{}, err
+			}
+			return args.LogId, nil
+		},
+		"harness export": func(ctx context.Context) (sidecar.Id, error) {
+			_, record, err := target.standingRecord(ctx)
+			if err != nil {
+				return sidecar.Id{}, err
+			}
+			return record.SessionReader().VaultId()
+		},
+	}
+	asked, answers := make(chan struct{}, len(commands)), make(chan answer, len(commands))
+	for name, command := range commands {
+		go func() {
+			asked <- struct{}{}
+			logId, err := command(world.ctx)
+			answers <- answer{name: name, logId: logId, err: err}
+		}()
+	}
+	for range commands {
+		<-asked
+	}
+	if client := running.ConfigFollower().Client(); client != nil {
+		t.Fatal("the device stood on a log it was not given")
+	}
+	close(held)
+	for range commands {
+		if got := <-answers; got.err != nil || got.logId != vaultId {
+			t.Errorf("ur record %s as the daemon starts names the vault %s, %v, want %s", got.name, got.logId, got.err, vaultId)
+		}
+	}
+}

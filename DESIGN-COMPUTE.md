@@ -12921,7 +12921,7 @@ A trusted note of at most 400 tokens opens each new prompt, at both strengths, b
 
 ### 33.11 Plan first
 
-`/plan <prompt>` in the bot's composer and the console, `ur harness --plan`, and a program's `plan_first` setting run the prompt with R tools only until the agent writes its plan, then stop at a card: the plan with its intent fields and its steps as a graph, the lanes that will run at once and the critical path (§34.8), and Go, Steer and Stop. Go lets the run write, its steps whose needs are met starting at once; Steer sends the agent a message, and it plans again. With a deadline, the plan is triaged to fit it (§35.11, D-DUE-14): the card also shows the first pass, the later list and each cut with why, and while it waits for Go the run goes on with the first pass's R work, the deadline's clock running; Go lets it write. A restart of the daemon lifts no wait for Go. It is off by default, and a choice per prompt, never a mode, since a key does one thing (UI-36).
+`/plan <prompt>` in the bot's composer and the console, `ur harness --plan`, and a program's `plan_first` setting run the prompt with R tools only until the agent writes its plan, then stop at a card: the plan with its intent fields and its steps as a graph, the lanes that will run at once and the critical path (§34.8), and Go, Steer and Stop. Go lets the run write, its steps whose needs are met starting at once; Steer sends the agent a message, and it plans again. With a deadline, the plan is triaged to fit it (§35.11, D-DUE-14): the card also shows the first pass, the later list and each cut with why, and while it waits for Go the run goes on with the first pass's R work, the deadline's clock running; Go lets it write. A restart of the daemon lifts no wait for Go, and a prompt whose wait the device can't record ends before it starts. It is off by default, and a choice per prompt, never a mode, since a key does one thing (UI-36).
 
 ### 33.12 The bench's intent tasks
 
@@ -13194,6 +13194,8 @@ when      a call still running at its foreground limit becomes a job: the call a
           and a job's end resumes the run
 limit     30 s, unless the bench sets another for the model (§31.4, 34.12); the call's own time limit, bash's
           timeout_s (CO-56) or ssh_exec's, stays its hard stop
+crossing  a call that waits for its person's yes to a crossing (§7.8) stays a call, since the yes is for the entry
+          the run stands at (QD-2062); its limit starts again once they answered
 ahead     any call may start as one with background: true, an argument every tool takes; a W or O call
           becomes a job only once it has started, so its approval and keys hold as for any call
 tools     job_read(id, from?, lines?): its output so far, or its result once it ended

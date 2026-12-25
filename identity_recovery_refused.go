@@ -6,6 +6,7 @@
 package sidecar
 
 import (
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"slices"
@@ -62,8 +63,8 @@ func (self *Sidecar) raiseRecoveryAlarm(alarm *ConfigRecoveryAlarm) {
 	}
 }
 
-// Closes the items of a recovery this device refused, which the log reversed.
-func (self *Sidecar) closeRecoveryAlarm(proposalId []byte) {
+// Closes the items of recoveries this device refused, which the log reversed.
+func (self *Sidecar) closeRecoveryAlarms(proposalIds [][]byte) {
 	err := func() error {
 		self.alarms.stateLock.Lock()
 		defer self.alarms.stateLock.Unlock()
@@ -71,7 +72,9 @@ func (self *Sidecar) closeRecoveryAlarm(proposalId []byte) {
 		if err != nil {
 			return err
 		}
-		record.closeItems(SidecarApprovalRecoveryUnseen, hex.EncodeToString(proposalId))
+		for _, proposalId := range proposalIds {
+			record.closeItems(SidecarApprovalRecoveryUnseen, hex.EncodeToString(proposalId))
+		}
 		return self.persistAlarmRecord(record)
 	}()
 	if err != nil && !errors.Is(err, ErrSidecarNoIdentity) {
@@ -91,6 +94,44 @@ func (self *Sidecar) offersRecoveredRevoke(authority SidecarAuthority, ownMember
 	return err == nil && slices.ContainsFunc(record.Items, func(item *sidecarApprovalRecord) bool {
 		return item.Kind == SidecarApprovalRecoveryUnseen && !item.Decided && item.SidecarId != nil && *item.SidecarId == sidecarId
 	})
+}
+
+// The records of this device's own vetoes among the core's secrets, one a log by its genesis chain, its document as
+// ConfigClient writes it.
+const sidecarOwnVetoesPrefix = "own_vetoes/"
+
+// ConfigClientArgs.OwnVetoes over the core's secrets, which a store lost or put back from an older copy leaves alone.
+type sidecarVetoRecord struct {
+	sidecar *Sidecar
+	// an island's log and the network store's go by one network id
+	genesisChain [sha256.Size]byte
+}
+
+func (self *sidecarVetoRecord) name() string {
+	return sidecarOwnVetoesPrefix + hex.EncodeToString(self.genesisChain[:])
+}
+
+func (self *sidecarVetoRecord) ReadOwnVetoes() ([]byte, error) {
+	secrets := self.sidecar.currentCoreSecrets()
+	if secrets == nil {
+		return nil, ErrSidecarNoIdentity
+	}
+	encoded, err := secrets.Get(self.name())
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		return nil, nil
+	}
+	return encoded, err
+}
+
+func (self *sidecarVetoRecord) WriteOwnVetoes(encoded []byte) error {
+	secrets := self.sidecar.currentCoreSecrets()
+	if secrets == nil {
+		return ErrSidecarNoIdentity
+	}
+	if encoded == nil {
+		return secrets.Delete(self.name())
+	}
+	return secrets.Put(self.name(), encoded)
 }
 
 // Holds a RecoveryVeto this device signed, before anything posts it, so its own log refuses the recovery whatever

@@ -357,7 +357,7 @@ func VerifyEvsMovedInRepo(state GkmAuthView, signedBytes []byte, repoId Id) (*Ev
 			return nil, fmt.Errorf("%w: an EvsMoved by a non-admin at its pin", ErrEvsStatementRefused)
 		}
 		state = at
-	} else if !EvsRepoAdminStands(state, repoId, boundary.SignerId) {
+	} else if !EvsRepoAdminIn(state, repoId, boundary.SignerId) || !EvsRepoAdminStands(state, repoId, boundary.SignerId) {
 		return nil, fmt.Errorf("%w: an EvsMoved by a non-admin", ErrEvsStatementRefused)
 	}
 	if err := bridge.VerifySigned(signed, evsMovedPurpose, bridge.SignedType_SIGNED_EVS_MOVED, bridge.SignedKeyAlgSigning, state.IdentityKey(boundary.SignerId)); err != nil {
@@ -368,8 +368,8 @@ func VerifyEvsMovedInRepo(state GkmAuthView, signedBytes []byte, repoId Id) (*Ev
 
 // The boundary of an EvsMoved that VerifyEvsMoved refused for its pin alone, which lies before what state retains. The
 // merge was judged at that pin when it filed the EvsMoved, and a reader keeps a boundary in memory alone, so after a
-// start past a new base the merged history would be refused as a fork for good. The signer vouches for it while it is a
-// repo admin now, as for an EvsMoved that names no pin: that admin could sign one at a retained pin. One whose device is
+// start past a new base the merged history would be refused as a fork for good. The signer vouches for it while it
+// administers the repo now, the question a retained pin is asked: that admin could sign one at a retained pin. One whose device is
 // revoked could not, though the repo's rows go on naming it, so another repo admin signs it again (evs_moved_again.go).
 func verifyEvsMovedPruned(state GkmAuthView, signedBytes []byte, refId Id) (*EvsMovedBoundary, error) {
 	signed, boundary, err := parseEvsMoved(signedBytes)

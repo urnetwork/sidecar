@@ -19,6 +19,9 @@ const HarnessStopPlanPending = "plan_pending"
 // effective tier before approvals and execution.
 var errHarnessPlanning = errors.New("planning is read-only. Report the plan with work_plan and wait for Go")
 
+// What a prompt ends with where the wait for Go can't be kept.
+var errHarnessPlanUnrecorded = errors.New("this device could not record that the plan waits for your Go, so the run stopped")
+
 // Set by the owner of the turn and observed by the turn's tool batch.
 type harnessPlanning struct {
 	required bool
@@ -109,20 +112,39 @@ func (self *harnessAgent) currentPlan() (uint64, string) {
 }
 
 // Publish plan transitions to the workers that can remake parked calls.
-// The open run's record holds them too, since a restart lifts no wait for Go.
 func (self *harnessAgent) setPlanning(plan harnessPlanning) {
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		self.planning = plan
-	}()
-	self.harness.openRunPlanningUpdate(self, plan)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.planning = plan
+}
+
+// The run writes nothing from here on, until its person's Go to a later plan
+// than revision. The open run's record says so first, since a restart lifts no
+// wait: where it can't, the prompt ends, as a run that went on would write
+// without Go once the daemon restarted.
+func (self *harnessAgent) startPlanning(revision uint64) error {
+	if err := self.harness.openRunPlanningUpdate(self, &harnessOpenPlanning{Revision: revision}); err != nil {
+		return fmt.Errorf("%w: %w", errHarnessPlanUnrecorded, err)
+	}
+	self.setPlanning(harnessPlanning{required: true, revision: revision})
+	return nil
+}
+
+// The run waits for no Go. Where its record can't say so, a restart asks for
+// Go once more.
+func (self *harnessAgent) endPlanning() {
+	if err := self.harness.openRunPlanningUpdate(self, nil); err != nil {
+		self.harness.log.Warningf("[harness]the end of a plan's wait for Go was not recorded: %v", err)
+	}
+	self.setPlanning(harnessPlanning{})
 }
 
 // A start or revision stays read-only across all calls in the same batch.
 func (self *harnessAgent) beginPlan(ctx context.Context, messages *[]*HarnessPiMessage) error {
 	revision, _ := self.currentPlan()
-	self.setPlanning(harnessPlanning{required: true, revision: revision})
+	if err := self.startPlanning(revision); err != nil {
+		return err
+	}
 	return self.steerAmplifier(ctx, nil, "Plan first. Read what you need and report work_plan with the intent and steps. Wait for Go before writing.", messages)
 }
 
@@ -243,7 +265,7 @@ func (self *harnessAgent) reviewPlan(ctx context.Context, final bool, messages *
 		if err := self.steerAmplifier(ctx, nil, "The person selected Go. Follow the approved plan. All ordinary permissions and approval checks still apply.", messages); err != nil {
 			return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 		}
-		self.setPlanning(harnessPlanning{})
+		self.endPlanning()
 		self.approveProgramWork()
 		if err := self.startReadySteps(ctx); err != nil {
 			if ctx.Err() != nil {

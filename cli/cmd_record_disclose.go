@@ -130,11 +130,7 @@ func urRecordDisclosedReplyOf(plan *sidecar.RecordDisclosurePlan) *urRecordDiscl
 
 // The disclosure request for params on the hosted record, with whether pid runs under a harness.
 func (self *urDaemonNetwork) recordDiscloseArgs(ctx context.Context, params *urRecordDiscloseParams, pid int) (*sidecar.SidecarRecord, *sidecar.RecordDiscloseArgs, error) {
-	running, err := self.onlySidecar()
-	if err != nil {
-		return nil, nil, err
-	}
-	record, err := running.Record()
+	running, record, err := self.standingRecord(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -177,11 +173,7 @@ func (self *urDaemonNetwork) recordDisclose(ctx context.Context, params *urRecor
 }
 
 func (self *urDaemonNetwork) recordOpen(ctx context.Context, params *urRecordOpenParams, pid int, confirmed bool) (*urRecordDisclosedReply, error) {
-	running, err := self.onlySidecar()
-	if err != nil {
-		return nil, err
-	}
-	record, err := running.Record()
+	running, record, err := self.standingRecord(ctx)
 	if err != nil {
 		return nil, err
 	}

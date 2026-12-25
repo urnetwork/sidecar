@@ -8665,19 +8665,30 @@ precedence  a device that held a valid veto before it applied a refuses the acti
             by authority with no recovery-key signature; until then it stalls its shared-group sealing
 own veto    a device holds a veto it signs before it posts it, so one api keeps to itself counts all the same,
             and keeps each veto it holds in its sealed authlog/ until its log closes the proposal, whichever
-            way, or a base drops it: a restart changes nothing, a peer's vetoes are bounded at 64, and nobody
-            else can make it let go. A device whose log starts at a base that folded a, a's effect standing in
-            its rows, refuses that base
+            way, or a base drops it: a restart changes nothing, and nobody else can make it let go. Its own it
+            keeps in its keychain too, so a file lost, unread or put back from an older disk loses none, and a
+            store that comes back is read before it is written; with file and keychain both put back, a peer's
+            HeadCheck brings the veto again. Peers' vetoes are bounded at 64 for each signer, so one stolen
+            device's crowd out nobody's. A device whose log starts at a base that folded a, a's effect
+            standing in its rows, refuses that base
 too late    a veto a device signs 72 h - 10 min or more both after it applied p and after T_p, by its own
             clock, came too late: it is posted, and closes the window where it lands before a, but refuses
             nothing at its signer, which applies a, raises recovery_unseen and offers the revocation. The
             device had the whole window, so an honest recovery nobody vetoed in time stops no one. A veto
-            signed earlier, or by a device that applied p late, refuses a however late its post lands
+            signed earlier, or by a device that applied p late, refuses a however late its post lands. Both
+            ends of the first span are the device's own clock: one put forward by most of the window between
+            them, under a server that also dates p that far back, takes a veto in time for late, and is left
+            with the alarm and the revocation
+nothing to  an activation that changes nothing a later statement could put back (an AdminSet as it stands, a
+reverse     device, member or key only ended) is applied with recovery_unseen though a veto was held, since
+            refusing it would stop the device for good; a tick the log's readers refuse activates nothing and
+            is no fork. The end of the veto's own signer is refused all the same
 going on    a device that refuses a stands before it and reads the log past it rows-only, for three things: its
             person's recovery_unseen, which says that the device refuses the recovery and offers to revoke the
             recovered device from a, signed at the position it stands at; ur status's line; and the reversal.
             At the reversal's entry r it applies a through r, held to the A_r it saw, and nothing (no commit,
-            wrap, sealed write or push) acts on a state between; its FORK toward itself ends there (§6.4)
+            wrap, sealed write or push) acts on a state between; its FORK toward itself ends there (§6.4).
+            Of several refused recoveries each is told, and it stands until every one is reversed
 time        entry times are the sequencer's, api's or on Community the store's holder's: a device applying
             the activation under 72 h - 10 min after it applied p
             raises recovery_unseen, and every admin device offers to revoke the recovered device; a server
@@ -13794,8 +13805,9 @@ judged    (owner decisions 706, 707) each statement's authority is judged at its
           taken as a statement pinned before the window is, its pin, which lies in another store's log, never
           judged, its signature checked where this store's rows admit its signer and otherwise vouched for by
           the EvsMoved's signer, a repo admin judged at the EvsMoved's own pin (owner decision 816), or at the
-          reader's newest state once the reader no longer retains that pin, where its device has to stand as one: a
-          revoked device's word ends there, so another repo admin signs it again (11.13.1's vouch row)
+          reader's newest state once the reader no longer retains that pin: both ask whether that device administers
+          the repo there, by its row or the policy, so a revoked device's word ends with the pin, and another repo
+          admin signs it again (11.13.1's vouch row)
 collected from T, the end of the UTC minute in the replacing record's EvsPlace plus 60 s, every read of a replaced
           versionless version answers `collected` by evs's checked clock, whether or not its bytes remain (staged in
           a batch, purge: observe, or kept by a hold), evs serving it before T and never using time_ms, which may
@@ -15767,9 +15779,9 @@ vouch     a device that starts at a newer base than an EvsMoved's pin takes it o
                     repo admin in the oldest state it does retain; or the device's own pin of the ref, raised over what
                     it verified, lies on the chain that goes on from C_v, which it walks in the log. The last needs no
                     earlier word of this build, so it repairs repos moved before it and devices long asleep
-          who       a repo admin's device that stands; where none does, a device that §8.8 lets add itself, a
-                    consented device of an owner-bound repo's owner or else a config writer that reads the repo, files
-                    its own RepoAdmin{add} first, with nobody asked
+          who       a device that administers the repo now, by a RepoAdmin or the network's policy; where none does, a
+                    device that §8.8 lets add itself, a consented device of an owner-bound repo's owner or else a
+                    config writer that reads the repo, files its own RepoAdmin{add} first, with nobody asked
           removal   the device that signs a MemberRevoke first signs for what that member's devices moved in, within
                     MovedAgainWait, 10 s. The removal is held, nothing signed, where it can't, or where nobody who
                     stays can: the review in ur and the apps names each such repo and what is lost, as it does a shared
@@ -15777,8 +15789,10 @@ vouch     a device that starts at a newer base than an EvsMoved's pin takes it o
           lost      the revocation of a lost or stolen device waits for nothing: its plan names those repos, it is
                     signed at once, and the device that signed it signs for them as soon as it has read it, before the
                     base its bridge block takes
-          keep      every device looks at each move of the log for repos an admin of which stands no more, by any road,
-                    a RepoAdmin{remove} among them, and signs where it may: the devices that may in id order,
+          keep      every device looks once a start at each repo it may sign in, remembers who signed each EvsMoved
+                    there, and looks again once one of them administers it no more, by any road, a RepoAdmin{remove}, a
+                    change of role or of the policy among them, or any device ended. What is owed it signs: the devices
+                    that may in id order,
                     MovedAgainTurnWait, 1 min, apart, a failure going again after 10 s, doubled to 10 min, until it
                     stands. A signer who goes in turn is signed for the same way
           base      a config writer signs, or sees it signed, before a base that passes the end of a repo admin: it
