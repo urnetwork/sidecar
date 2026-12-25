@@ -176,7 +176,8 @@ func (self *RecordApprovals) standingFacts(ctx context.Context, states SpendStat
 }
 
 // See standingFacts, in the logs as they were last read. An admin reads their own approvals twice, in the vault and as the
-// team record's copy, and each is one fact.
+// team record's copy, and each is one fact. A request and its uses are the word of the computer that asked, so only what
+// that computer wrote counts: another device's request under the same id hides none, and its uses use none up.
 func (self *RecordApprovals) standingFactsIn(logIds []Id, states SpendState) []*standingApprovalFact {
 	requests, answers, uses := []*RecordReadEntry{}, []*RecordReadEntry{}, []*RecordReadEntry{}
 	for _, logId := range logIds {
@@ -185,22 +186,26 @@ func (self *RecordApprovals) standingFactsIn(logIds []Id, states SpendState) []*
 		requests, answers, uses = append(requests, logRequests...), append(answers, self.answers(logId)...), append(uses, logUses...)
 	}
 	facts := []*standingApprovalFact{}
-	approvalIdFacts := map[Id]*standingApprovalFact{}
+	approvalIdFacts := map[Id][]*standingApprovalFact{}
 	for _, entry := range requests {
 		if entry.Body == nil {
 			continue
 		}
 		request, err := ParseStoredApprovalRequest(entry.Body)
-		if err != nil || !bytes.Equal(entry.Header.Header.GetActionId(), request.Request.GetActionId()) {
+		if err != nil || !bytes.Equal(entry.Header.Header.GetActionId(), request.Request.GetActionId()) ||
+			!bytes.Equal(entry.Header.Header.GetWriterSidecarId(), request.Request.GetRequesterSidecarId()) {
 			continue
 		}
 		kind, lasts := standingApprovalListedKind(request.Action.Action)
-		if _, seen := approvalIdFacts[request.ApprovalId()]; !lasts || seen {
+		seen := slices.ContainsFunc(approvalIdFacts[request.ApprovalId()], func(fact *standingApprovalFact) bool {
+			return bytes.Equal(fact.request.Bytes, request.Bytes)
+		})
+		if !lasts || seen {
 			continue
 		}
 		fact := &standingApprovalFact{kind: kind, request: request, key: standingFactKey(kind, request), usedIndexes: map[uint32]bool{}}
 		facts = append(facts, fact)
-		approvalIdFacts[request.ApprovalId()] = fact
+		approvalIdFacts[request.ApprovalId()] = append(approvalIdFacts[request.ApprovalId()], fact)
 	}
 	// a reader may meet a cancel before the decision that it is of
 	approvalIdDecisions, approvalIdCancels := map[Id][]*RecordReadEntry{}, map[Id][]*RecordReadEntry{}
@@ -215,16 +220,19 @@ func (self *RecordApprovals) standingFactsIn(logIds []Id, states SpendState) []*
 			approvalIdDecisions[approvalId] = append(approvalIdDecisions[approvalId], entry)
 		}
 	}
-	for approvalId, fact := range approvalIdFacts {
-		fact.readDecisions(approvalIdDecisions[approvalId], states)
-		fact.readCancels(approvalIdCancels[approvalId], states)
+	for _, fact := range facts {
+		fact.readDecisions(approvalIdDecisions[fact.approvalId()], states)
+		fact.readCancels(approvalIdCancels[fact.approvalId()], states)
 	}
 	for _, entry := range uses {
 		use := &protocol.ApprovalUseBody{}
 		if entry.Body == nil || proto.Unmarshal(entry.Body, use) != nil {
 			continue
 		}
-		if fact := approvalIdFacts[recordIdOf(use.GetApprovalId())]; fact != nil {
+		for _, fact := range approvalIdFacts[recordIdOf(use.GetApprovalId())] {
+			if !bytes.Equal(entry.Header.Header.GetWriterSidecarId(), fact.request.Request.GetRequesterSidecarId()) {
+				continue
+			}
 			fact.usedIndexes[use.GetUseIndex()] = true
 			fact.usedMs = max(fact.usedMs, entry.Header.Header.GetTimeMillis())
 		}
