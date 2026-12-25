@@ -221,6 +221,37 @@ data: {"type":"response.incomplete","sequence_number":2,"response":{"id":"one","
 	if stop := (&harnessStream{actualUsage: usage}).finalStopReason(nil, false, false); stop != HarnessPiStopLength {
 		t.Errorf("the agent reads a cut answer as %q", stop)
 	}
+	// the reasoning the cut fell in, and the one before a call it cut, go back to no company: nothing follows them
+	const opaque = `{"type":"reasoning","status":"completed","encrypted_content":"opaque"}`
+	const half = `{"type":"message","status":"incomplete","content":[{"type":"output_text","text":"half"}]}`
+	for _, test := range []struct {
+		output string
+		text   string
+		want   int
+	}{
+		{output: `{"type":"reasoning","status":"incomplete","encrypted_content":"cut"}`},
+		{output: opaque + `,{"type":"function_call","status":"incomplete","call_id":"b","name":"lookup","arguments":"{\"pa"}`},
+		{output: opaque + `,` + half + `,{"type":"reasoning","status":"incomplete","encrypted_content":"cut"}`, text: "half", want: 1},
+	} {
+		cut := `data: {"type":"response.created","sequence_number":0,"response":{"id":"one","model":"plain"}}
+data: {"type":"response.output_text.delta","sequence_number":1,"delta":"` + test.text + `"}
+data: {"type":"response.incomplete","sequence_number":2,"response":{"id":"one","model":"plain","status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":1,"output_tokens":9},"output":[` + test.output + `]}}
+`
+		usage = nil
+		if err := path.responses(strings.NewReader(cut), call, emit); err != nil || usage == nil || !usage.outputCut {
+			t.Fatalf("an answer cut in %s: %+v, %v", test.output, usage, err)
+		}
+		kept := 0
+		if usage.planReasoning != nil {
+			kept = len(usage.planReasoning.Items)
+			if kept == 0 || !bytes.Contains(usage.planReasoning.Items[kept-1], []byte("opaque")) {
+				t.Errorf("an answer cut in %s keeps %q", test.output, usage.planReasoning.Items)
+			}
+		}
+		if kept != test.want {
+			t.Errorf("an answer cut in %s keeps %d reasoning items, want %d", test.output, kept, test.want)
+		}
+	}
 	for _, broken := range []string{strings.ReplaceAll(raw, "max_output_tokens", "content_filter"), strings.ReplaceAll(raw, `"status":"incomplete","incomplete_details"`, `"status":"completed","incomplete_details"`)} {
 		if err := path.responses(strings.NewReader(broken), call, emit); err == nil {
 			t.Error("a broken answer was taken for a cut one")
