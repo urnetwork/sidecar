@@ -69,6 +69,20 @@ const (
 // them (§16.6's countersign profile), or an error when the person refused or the key failed.
 type SidecarPresenceCheck func(countersignedBytes []byte) (*bridge.WebAuthnEvidence, error)
 
+// check as the request ctx carries asks it, nil for none: the person's time, which has an end of its own
+// (Ingest.PresencePromptTimeout), stands outside that request's bound (§5.8; QD-518). Counted within it, a person who
+// takes longer than the bound is told that the request timed out while the prompt stands, and answering it signs the act
+// all the same.
+func presenceCheckWithin(ctx context.Context, check SidecarPresenceCheck) SidecarPresenceCheck {
+	if check == nil {
+		return nil
+	}
+	return func(countersignedBytes []byte) (*bridge.WebAuthnEvidence, error) {
+		defer pauseRequest(ctx)()
+		return check(countersignedBytes)
+	}
+}
+
 // What a caller holds an act at, carried by the context Run takes (withSidecarActHold), for a remote-mode app's two
 // calls (§5.8; daemon_approvals.go, CORE-M8-03): once the act's statements are built and its countersigned bytes known,
 // and before any check or signature, Run hands the hold those bytes and whether the log covers them, then goes on with
@@ -659,7 +673,7 @@ func (self *sidecarAct) sign(ctx context.Context, check SidecarPresenceCheck) ([
 		if check == nil {
 			return nil, fmt.Errorf("%w: the log requires a presence check and none was given", ErrSidecarActPresence)
 		}
-		evidence, err := check(bytes.Clone(self.countersigned))
+		evidence, err := presenceCheckWithin(ctx, check)(bytes.Clone(self.countersigned))
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrSidecarActPresence, err)
 		}

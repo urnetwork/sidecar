@@ -104,10 +104,12 @@ config_authority_seam.go
 config_base.go
 config_cascade.go
 config_client.go
+config_client_replay.go
 config_client_start_read.go
 config_client_store.go
 config_client_store_json.go
 config_client_store_read.go
+config_client_veto.go
 config_compile.go
 config_coverage.go
 config_delegation.go
@@ -123,6 +125,7 @@ config_leaves.go
 config_member_cosign.go
 config_member_remove.go
 config_member_role.go
+config_moved_again.go
 config_names.go
 config_presence.go
 config_projection_local_extents.go
@@ -149,6 +152,7 @@ directory_decode.go
 directory_fields.go
 directory_fold.go
 directory_format.go
+directory_loss.go
 directory_repo.go
 directory_rules.go
 directory_store.go
@@ -184,15 +188,18 @@ evs_format_settings.go
 evs_git_delta.go
 evs_git_object.go
 evs_hint.go
-evs_imported.go
 evs_http.go
+evs_imported.go
 evs_key.go
 evs_log_reply.go
 evs_log_transcript.go
 evs_merkle.go
 evs_mirror_layout.go
+evs_moved_again.go
+evs_moved_again_state.go
 evs_moved_statement.go
 evs_name.go
+evs_online_native.go
 evs_padme.go
 evs_payload.go
 evs_pin_read_changes.go
@@ -226,6 +233,7 @@ evs_statement.go
 evs_subscribe.go
 evs_subscribe_pin_wait.go
 evs_token.go
+evs_verified_signatures.go
 evs_verify.go
 evs_window.go
 evs_witness.go
@@ -250,6 +258,7 @@ gkm_late_ask.go
 gkm_members.go
 gkm_moved_ladder.go
 gkm_moved_peer.go
+gkm_moved_vouch.go
 gkm_paths.go
 gkm_pinned_read.go
 gkm_pins.go
@@ -269,6 +278,7 @@ gkm_verify_delivery.go
 gkm_verify_rotation.go
 gkm_welcome_watch.go
 gkm_yield.go
+harness_mark.go
 id.go
 identity_act.go
 identity_act_stale.go
@@ -285,9 +295,12 @@ identity_devices.go
 identity_extension.go
 identity_host_stores_other.go
 identity_keys.go
+identity_own_proposals.go
 identity_pending.go
 identity_readonly.go
 identity_recover.go
+identity_recover_end.go
+identity_recovery_refused.go
 identity_remove_api.go
 identity_retry.go
 identity_revoke_cloud.go
@@ -369,6 +382,7 @@ record_log.go
 record_log_note.go
 record_log_tree.go
 record_log_witness.go
+record_merge_vouch.go
 record_open_stream.go
 record_pages.go
 record_pin_session.go
@@ -377,6 +391,7 @@ record_pins_other.go
 record_presence.go
 record_program_runner.go
 record_reader.go
+record_reader_loss.go
 record_receipt.go
 record_redact.go
 record_redact_entropy.go
@@ -395,6 +410,7 @@ record_verify.go
 record_verify_packet.go
 record_writer.go
 record_writer_extension.go
+request_pause.go
 rpc_admission.go
 rpc_call.go
 rpc_contract_class.go
@@ -456,6 +472,7 @@ sidecar_core.go
 sidecar_gate.go
 sidecar_generation.go
 sidecar_host.go
+sidecar_moved_again_none.go
 sidecar_new_connect.go
 sidecar_queue.go
 sidecar_state.go
@@ -495,6 +512,7 @@ stream_ids_extension.go
 stream_keepalive.go
 stream_listen.go
 stream_peer.go
+stream_restart.go
 stream_session.go
 stream_state.go
 testhook.go

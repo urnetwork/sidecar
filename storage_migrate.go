@@ -195,6 +195,8 @@ type SidecarMigrationRepo struct {
 	Joins bool                 `json:"joins,omitempty"`
 	Own   bool                 `json:"own,omitempty"`
 	Step  SidecarMigrationStep `json:"step"`
+	// Its copy began, in this run or an earlier one (storage_migrate_estimate.go).
+	CopyBegan bool `json:"copy_began,omitempty"`
 	// A whole move's repo that its log names and of which its source holds nothing (emptyAtSource).
 	Unplaced bool `json:"unplaced,omitempty"`
 	// The destination of a whole move keeps a place for the repo, which this move opened there and has to fill or give back.
@@ -1925,7 +1927,13 @@ func (self *storageMigrationRun) moveRepo(ctx context.Context, repo *SidecarMigr
 		if repo.Step == SidecarMigrationStepPlaced {
 			// the copy rounds are next (storage_migrate_hook.go)
 			self.engine.runHooks(ctx, self.migration, repo, StorageMigrationHookCopying)
-			copyStarted = self.engine.args.Clock()
+		}
+		if self.copiesNext(repo) {
+			began, err := self.beginCopy(repo)
+			if err != nil {
+				return err
+			}
+			copyStarted = began
 		}
 		// judged at each step: a same-id repo's refork may find the destination's history now holds the source's
 		next, err := self.repoStep(ctx, repo, self.routeOf(repo))
@@ -1948,7 +1956,6 @@ func (self *storageMigrationRun) moveRepo(ctx context.Context, repo *SidecarMigr
 		}
 		repo.Step = next
 		if next == SidecarMigrationStepFinal && !copyStarted.IsZero() {
-			// a copy an earlier run began shows no rate
 			self.pace.copied(repo.ByteCount, self.engine.args.Clock().Sub(copyStarted))
 		}
 		self.migration.Estimate = self.timeLeft()

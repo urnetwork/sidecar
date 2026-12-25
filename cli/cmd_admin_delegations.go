@@ -37,7 +37,8 @@ func init() {
 // What the delegations methods act on.
 type urAdminDelegationsTarget interface {
 	delegationStates() ([]*sidecar.DelegationState, error)
-	revokeDelegation(ctx context.Context, delegationId []byte, leaked bool, sinceN uint64, since time.Time) error
+	// of the network a call names (namedSidecar)
+	revokeDelegation(ctx context.Context, network string, delegationId []byte, leaked bool, sinceN uint64, since time.Time) error
 }
 
 func (self *urDaemonNetwork) delegationStates() ([]*sidecar.DelegationState, error) {
@@ -49,8 +50,8 @@ func (self *urDaemonNetwork) delegationStates() ([]*sidecar.DelegationState, err
 }
 
 // A confirmed control call, the person having answered on /dev/tty.
-func (self *urDaemonNetwork) revokeDelegation(ctx context.Context, delegationId []byte, leaked bool, sinceN uint64, since time.Time) error {
-	running, err := self.onlySidecar()
+func (self *urDaemonNetwork) revokeDelegation(ctx context.Context, network string, delegationId []byte, leaked bool, sinceN uint64, since time.Time) error {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return err
 	}
@@ -80,6 +81,9 @@ type urDelegationsReply struct {
 
 // admin.delegations.revoke's params.
 type urDelegationRevokeParams struct {
+	// The daemon's network, where it hosts several, or another one than the app's: an app names its own. Empty for the
+	// only one hosted.
+	Network      string `json:"network,omitempty"`
 	DelegationId string `json:"delegation_id"`
 	Leaked       bool   `json:"leaked,omitempty"`
 	SinceN       uint64 `json:"since_n,omitempty"`
@@ -143,7 +147,7 @@ func urAdminDelegationMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if params.SinceMs != 0 {
 					since = time.UnixMilli(params.SinceMs)
 				}
-				return nil, delegations.revokeDelegation(ctx, delegationId, params.Leaked, params.SinceN, since)
+				return nil, delegations.revokeDelegation(ctx, params.Network, delegationId, params.Leaked, params.SinceN, since)
 			},
 		},
 	}

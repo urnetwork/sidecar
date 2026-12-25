@@ -2,22 +2,18 @@
 
 package sidecar
 
+// Gives the storage status its answer on the legs that dial stores; the others leave storageStatusHolderAsked nil.
 func init() {
 	storageStatusHolderAsked = func(sidecar *Sidecar, holderId Id) bool {
 		tracker := sidecar.storeTracker()
 		tracker.stateLock.Lock()
 		defer tracker.stateLock.Unlock()
-		dialed := false
-		for _, remote := range tracker.remotes {
-			if store, ok := remote.(*storageRemoteStore); ok && store.holder.SidecarId == holderId {
-				if store.asked() {
-					return true
-				}
-				dialed = true
-			}
+		if store := tracker.holderStoreWithLock(holderId); store != nil {
+			return store.asked()
 		}
-		// a holder this device dials no store of is out of its reach, which no dial will tell
-		return !dialed
+		// before this device took a store it dialed none. After it, a holder it dials no store of is out of its reach,
+		// which no dial will tell
+		return tracker.initialized
 	}
 }
 

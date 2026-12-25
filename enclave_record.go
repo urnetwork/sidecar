@@ -174,6 +174,25 @@ func (self *EnclaveRecorder) Removed(ctx context.Context, target EnclaveLifecycl
 	return self.write(ctx, body, nil)
 }
 
+// The person's removal of an own-cloud enclave whose first guest's admission was asked for and has not come: no settings
+// hold it yet, so the entry's fields are its stack's. One admitted later is known by this entry alone.
+func (self *EnclaveRecorder) RemovedUnadmitted(ctx context.Context, target EnclaveLifecycleTarget, role protocol.EnclaveRole, provider string) error {
+	if self == nil || self.Store == nil || self.Append == nil {
+		return ErrEnclaveSettingsUnavailable
+	}
+	place, err := self.Store.place()
+	if err != nil {
+		return err
+	}
+	if !place.authority.ConfigWriter(place.sidecarId, place.memberId) {
+		return ErrEnclaveSettingsWriter
+	}
+	return self.write(ctx, &protocol.EnclaveEntryBody{
+		EnclaveId: target.EnclaveId.Bytes(), Incarnation: target.Incarnation, SidecarId: target.SidecarId.Bytes(),
+		Role: uint32(role), Provider: provider, Event: enclaveRecordRemove, Cause: enclaveRecordPerson,
+	}, nil)
+}
+
 // The enclaves whose removal one of the member's ordinary devices recorded. An enclave's agents write to the same vault
 // and never say so.
 func enclaveRecordedRemovals(entries []*RecordReadEntry, own func(writer Id) bool) []Id {

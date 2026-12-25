@@ -343,7 +343,7 @@ type InferUsage struct {
 	requestId Id
 	// See ChargeUnknown.
 	chargeUnknown bool
-	// The provider's own word that the answer stopped at its output limit, where its API gives one.
+	// The provider's own word that the answer stopped at its output limit, where its API gives one. See CutByLength.
 	outputCut bool
 	// All the call's input, the provider's input fields summed (InferOpenAiUsage, InferResponsesUsage and
 	// InferMessagesUsage read each API's): reads, writes and fresh input together.
@@ -380,6 +380,14 @@ type InferUsage struct {
 // stays on the device.
 func (self *InferUsage) ChargeUnknown() bool {
 	return self.chargeUnknown
+}
+
+// Whether the answer was cut at its output limit, so its last words or a tool call's arguments may be missing (§7.4's
+// Length stop row, §8.5): the provider said so, or the output reached maxOutput, the request's maximum or, with none
+// asked, the model's; 0 for one nobody gave. The router's end names no reason, so an engine that says nothing of how it
+// stopped is judged by its count alone. False without a usage.
+func (self *InferUsage) CutByLength(maxOutput int64) bool {
+	return self != nil && (self.outputCut || (0 < maxOutput && uint64(maxOutput) <= self.OutputTokens))
 }
 
 // The input that was neither read from a cache nor written to one: all input less reads and writes, never below 0.

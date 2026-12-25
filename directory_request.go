@@ -135,6 +135,8 @@ type DirectoryRequestView struct {
 
 	// the newest file the path holds, taken or not, nil for none
 	noticeFile *DirectoryCardFile
+	// noticeFile's push is pinned past what this device's state can be asked about, so no rule judged it yet
+	noticeUnjudged bool
 	// the requester's own cancel entry, nil for none
 	cancelEntry *DirectoryDecisionView
 }
@@ -1221,7 +1223,9 @@ func (self *DirectoryAccessRequests) fold(ctx context.Context) (*directoryReques
 			return cmp.Compare(a.PushTimeMillis, b.PushTimeMillis)
 		})
 		view.noticeFile = notices[view.NoticePath]
-		if accepted := self.acceptNotice(auth, view, view.noticeFile); accepted != nil {
+		accepted, unjudged := self.acceptNotice(auth, view, view.noticeFile)
+		view.noticeUnjudged = unjudged
+		if accepted != nil {
 			view.Notice = accepted.notice
 			view.NoticeVersion = accepted.version
 		}

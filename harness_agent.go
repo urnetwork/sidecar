@@ -34,6 +34,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -202,7 +203,14 @@ type harnessAgent struct {
 	refinementStarted bool
 	refinedText       string
 	// The cap a person raised this run to; 0 before a raise.
-	raisedRunNanoUsd  atomic.Uint64
+	raisedRunNanoUsd atomic.Uint64
+	// The caps a person raised the agent's own day's and month's budgets to, each until its period ends; the map is
+	// replaced whole. Nil before a raise.
+	raisedPeriods atomic.Pointer[map[ComputeBudgetPeriod]harnessPeriodRaise]
+	// The registry of open runs names the agent's own workspace, so a restart takes the run up with its files.
+	workspaceRecorded atomic.Bool
+	// The run was cut off by its host's stop and is taken up again, so its workspace is not removed.
+	workspaceStays    atomic.Bool
 	restrictedProgram bool
 	deadline          harnessDeadlineState
 	delivery          harnessDelivery
@@ -1182,21 +1190,27 @@ func (self *harnessQueued) isPrompt() bool {
 	return self != nil && self.job == "" && self.step == nil && !self.wake
 }
 
-// The words of the new prompts among queued, which one turn takes together, in order. Those whose origin is not trusted
-// stand between the markers the model reads them in (HarnessUntrustedText), or they would pass for the person's beside them.
+// The words of the new prompts among queued, which one turn takes together, in order, each told apart where its origin is
+// not trusted (harnessAskedText), or it would pass for the person's beside it.
 func harnessQueuedPrompts(queued []*harnessQueued) []string {
 	prompts := []string{}
 	for _, item := range queued {
 		if !item.isPrompt() {
 			continue
 		}
-		text := item.text
-		if !item.origin.Trusted() {
-			text = HarnessUntrustedText(item.origin.SenderLabel(), text)
-		}
-		prompts = append(prompts, text)
+		prompts = append(prompts, harnessAskedText(item.origin, item.text))
 	}
 	return prompts
+}
+
+// The words of a prompt from origin as the reviewer's task holds them: between the markers the model reads them in
+// (HarnessUntrustedText) where the origin is not trusted, since the person's follow-ups may join them there. No words stay
+// none, which no reviewer judges by.
+func harnessAskedText(origin *HarnessOrigin, text string) string {
+	if origin.Trusted() || strings.TrimSpace(text) == "" {
+		return text
+	}
+	return HarnessUntrustedText(origin.SenderLabel(), text)
 }
 
 // What a run that ends does with the inbox messages of undelivered its journal does not have. A stopped run keeps them
@@ -1795,6 +1809,9 @@ func (self *harnessAgent) closeAgentWhere(still func() bool) bool {
 	self.workEvents.wait()
 	close(done)
 	self.releaseWorkStatus()
+	if hostStops && self.lease.live() && self.workspaceRecorded.Load() {
+		self.workspaceStays.Store(true)
+	}
 	if err := self.workspaceRef.release(); err != nil {
 		self.harness.log.Warningf("[harness]a workspace did not remove: %v", err)
 	}

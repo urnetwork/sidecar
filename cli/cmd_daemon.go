@@ -633,10 +633,16 @@ func (self *urDaemonNetwork) rotateKeychain(ctx context.Context, pass []byte) er
 // The only hosted network's Sidecar, for a method that does not name one yet: ur approve's. Several answer
 // FAILED_PRECONDITION's error naming them (CORE-M3-05).
 func (self *urDaemonNetwork) onlySidecar() (*sidecar.Sidecar, error) {
+	return self.namedSidecar("")
+}
+
+// The Sidecar of the hosted network a call names, as an app names the one it shows; "" for onlySidecar's. The folder
+// its caller stands in chooses none: what a person confirms of one team is not tried on another.
+func (self *urDaemonNetwork) namedSidecar(network string) (*sidecar.Sidecar, error) {
 	if self.daemon == nil {
 		return nil, fmt.Errorf("no sidecar runs: %s", self.noSidecar)
 	}
-	networkId, err := self.daemon.ResolveNetwork(&sidecar.DaemonHello{Mode: sidecar.DaemonModeControl}, "")
+	networkId, err := self.daemon.ResolveNetwork(&sidecar.DaemonHello{Mode: sidecar.DaemonModeControl}, network)
 	if err != nil {
 		return nil, err
 	}
@@ -915,7 +921,11 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	stopping := ctx
 	// ends last, after everything this daemon runs has said what it had to
 	logFile := newUrDaemonLogFile(cli.settings.DaemonLog, time.Now)
-	defer func() { logFile.end(runErr, urSupportStopReason(stopping, runErr, autoSpawned)) }()
+	// the daemon's own word once it runs: an auto-spawned one also ends by another ur's
+	idledOut := func() bool { return false }
+	defer logFile.endDeferred(func() (error, sidecar.SupportLogStopReason) {
+		return runErr, urSupportStopReason(stopping, runErr, idledOut())
+	})
 	log := newUrDaemonLogger(cli.stderr, logFile)
 	defer sidecar.SetProcessLogger(log)()
 	// a cloud VM's first start, its options checked before anything starts (cloud_boot.go)
@@ -1054,6 +1064,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		}
 		return err
 	}
+	idledOut = daemon.IdledOut
 	logFile.start()
 	logFile.write("I [ur]the daemon started, version " + sidecar.Version)
 	if gateway != nil {
@@ -1073,7 +1084,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		return err
 	}
 	closeSupportLog := sync.OnceFunc(func() {
-		stopSupportLog(urSupportStopReason(ctx, errors.Join(runErr, daemon.Err()), autoSpawned))
+		stopSupportLog(urSupportStopReason(ctx, errors.Join(runErr, daemon.Err()), daemon.IdledOut()))
 	})
 	defer closeSupportLog()
 	// §16.6's presence prompt: the host's authenticator, nil where it has none (presence.go)
