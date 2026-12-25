@@ -304,6 +304,31 @@ func TestStoreRemovalSendsTheNamingThatWaitsFirst(t *testing.T) {
 	}
 }
 
+// A naming that the log refuses takes along what its act signed after it, the end of the holder's designation: alone, that
+// one would leave the network no store.
+func TestStoreDesignationThatIsRefusedLeavesTheStoreWhereItIs(t *testing.T) {
+	for _, later := range []bool{false, true} {
+		sidecar, deltaApi, _, next := newStoreDesignationTest(t)
+		answers := []string{"refused"}
+		if later {
+			answers = []string{"lost", "refused"}
+		}
+		deltaApi.answersNext(answers...)
+		if err := sidecar.DesignateStoreHolder(t.Context(), &next.sidecarId, nil, SidecarActConfirmed, nil); (err == nil) != later {
+			t.Fatalf("a naming, its refusal later %t: %v", later, err)
+		}
+		for range 2 {
+			if err := sidecar.PostPendingStatements(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		pendings, err := sidecar.pendingStatements()
+		if posts := deltaApi.postsSoFar(); err != nil || len(pendings) != 0 || len(posts) != len(answers) {
+			t.Errorf("refused later %t: %d statements posted, not %d, and %d wait, %v", later, len(posts), len(answers), len(pendings), err)
+		}
+	}
+}
+
 // A person's newer naming of a store indexer is the last one the log hears: an older one that waits for the log, with the
 // rest of its act, goes unsent. A removal's own naming, whose nonce its record takes before any post, drops none.
 func TestStoreDesignationIsTheLastTheLogHears(t *testing.T) {

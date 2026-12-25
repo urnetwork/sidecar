@@ -212,7 +212,8 @@ func (self *Sidecar) dropPendingStatement(pending *sidecarPendingStatement) erro
 // Drops a statement that can no longer land, refused or past its not_after. Where it was a person's answer to an item of
 // their approvals, they are asked again first (askAgainAfter), so a kill between the two asks once more rather than
 // never. A browser's admission takes along what its act signed to follow it, which no other admission lets go
-// (checkBrowserAdmissionDependency): left pending, it would be posted, and refused, in place of the next admission's.
+// (checkBrowserAdmissionDependency): left pending, it would be posted, and refused, in place of the next admission's. A
+// naming of a store indexer takes its act's rest along too (dropFollowUps).
 func (self *Sidecar) dropRefusedStatement(pending *sidecarPendingStatement) error {
 	if err := self.dropFollowUps(pending); err != nil {
 		return err
@@ -232,8 +233,23 @@ func (self *Sidecar) dropRefusedStatement(pending *sidecarPendingStatement) erro
 	return nil
 }
 
-// Drops the statements that wait for pending, a browser's admission, to land.
+// Drops the statements that wait for pending to land: those of a browser's admission, and what a naming of the network's
+// storage holder signed with it, which takes the storage from the holder before and alone would leave the network none.
 func (self *Sidecar) dropFollowUps(pending *sidecarPendingStatement) error {
+	if pending.act != nil && pending.namesStore() {
+		pendings, err := self.pendingStatements()
+		if err != nil {
+			return err
+		}
+		for _, other := range pendings {
+			if other.act != nil && other.act.actId == pending.act.actId && pending.act.index < other.act.index {
+				if err := self.dropPendingStatement(other); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
 	if answer := pending.answer(); pending.act == nil || answer == nil || !slices.Contains(answer.kinds, SidecarApprovalAdmission) {
 		return nil
 	}
