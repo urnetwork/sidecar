@@ -476,11 +476,13 @@ func (self *storageFollowTransport) RoundTrip(request *http.Request) (*http.Resp
 		return nil, err
 	}
 	gone, err := self.gone(left)
-	if err == nil && gone && refused != nil && left.StatusCode == http.StatusForbidden && sidecar.logNamesRepo(repoId) {
-		// the hosted store refused this device no right, and the holder judges by a log that stopped as its move began, before
-		// this device or its right came: the repo is there, on its way
+	if err == nil && gone && left.StatusCode == http.StatusForbidden && sidecar.logNamesRepo(repoId) {
+		// the hosted store refused this device no right, neither the call nor the ask ahead of it, and the holder judges by a
+		// log that stopped as its move began, before this device or its right came: the repo is there, on its way
 		left.Body.Close()
-		refused.Body.Close()
+		if refused != nil {
+			refused.Body.Close()
+		}
 		closeRequestBody(request)
 		return nil, sidecar.stillMoving(store)
 	}
