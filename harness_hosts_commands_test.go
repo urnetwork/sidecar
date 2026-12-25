@@ -345,7 +345,7 @@ func TestHarnessHostsStoppedBeforeItsProcess(t *testing.T) {
 	if _, err := pool.refresh(t.Context(), source, false); err != nil {
 		t.Fatal(err)
 	}
-	container := &testHarnessHostRootContainer{newTestHarnessBashContainer()}
+	container := &testHarnessHostRootContainer{testHarnessBashContainer: newTestHarnessBashContainer()}
 	world.harness.hosts, world.harness.container, agent.profile = pool, container, HarnessProfileEnclave
 	call := NewHarnessCall(&HarnessCallArgs{Run: agent.run, Profile: HarnessProfileEnclave, ToolCallId: "check", ToolName: harnessToolBash})
 	call.agent, call.tier = agent, HarnessToolTierWrite

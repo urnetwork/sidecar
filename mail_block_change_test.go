@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A person's change to the block set beside other writes of it.
+
 import (
 	"errors"
 	"fmt"

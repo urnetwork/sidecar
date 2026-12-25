@@ -247,6 +247,29 @@ func TestTeamMessageWaitsForAnUnreadLabelKey(t *testing.T) {
 	}
 }
 
+// The message of an agent with no repo of its own asks for no label key. Beside it another agent's message still waits for
+// an unread key no longer than CardUnreadTimeout.
+func TestLabelKeyWaitBesideAnAgentWithNoRepo(t *testing.T) {
+	env := newTestAgentsCrossEnv(t)
+	world := env.world
+	place, err := env.b.placeWithRepo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.b.args.LabelKey = func(ctx context.Context) (*AgentRepoLabelKey, error) { return nil, errors.New("gkm did not answer") }
+	for pass := range 3 {
+		judge := env.b.threadJudge(world.ctx, place, env.b.cardReader(world.ctx, place))
+		if labeled, err := judge.labeled(world.member, "helper", Id{}); labeled || err != nil {
+			t.Fatalf("pass %d, an agent with no repo: %t, %v", pass, labeled, err)
+		}
+		if labeled, err := judge.labeled(world.member, "alice", env.alice.InboxRepoId); labeled || err == nil ||
+			errors.Is(err, errAgentSenderUnread) != (pass == 2) {
+			t.Fatalf("pass %d, an agent whose label needs the key: %t, %v", pass, labeled, err)
+		}
+		world.clock.Set(world.now().Add(world.settings.CardUnreadTimeout / 2))
+	}
+}
+
 func TestTaintedTeamBroadcastRequiresKind24(t *testing.T) {
 	env := newTestAgentsCrossEnv(t)
 	world := env.world

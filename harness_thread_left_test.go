@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The lines that say what a run left open (harness_thread_left.go).
+
 import (
 	"slices"
 	"strings"

@@ -26,6 +26,8 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
+// The note of a file erasure reads back its path whatever characters it holds, no other note reads as one, and one
+// erasure keeps its id when it runs again.
 func TestEvsFileEraseNoteLayout(t *testing.T) {
 	refId := evsTestId("ref")
 	for _, path := range []string{"notes/plan.md", "a", "two\nlines", " spaced "} {
@@ -72,6 +74,7 @@ func newEvsTestFileEraser(t *testing.T, readers ...Id) (*evsTestWriter, *evsTest
 	return writer, server, capture
 }
 
+// Erasing a file moves the head past it and sends one DROP over its history, after a preview that names who holds it.
 func TestEvsFileEraseSendsARemovalAndOneDropNow(t *testing.T) {
 	reader := evsTestId("another reader")
 	writer, server, capture := newEvsTestFileEraser(t, reader)
@@ -153,6 +156,7 @@ func TestEvsFileEraseSendsARemovalAndOneDropNow(t *testing.T) {
 	}
 }
 
+// A file written and a repo locked since the preview are refused at the act, and nothing is sent.
 func TestEvsFileEraseHoldsToWhatThePersonWasShown(t *testing.T) {
 	writer, _, capture := newEvsTestFileEraser(t)
 	if _, err := writer.write(t, "secret.txt", []byte("one")); err != nil {
@@ -209,6 +213,8 @@ func TestEvsFileEraseWaitsForTheFormatGate(t *testing.T) {
 	}
 }
 
+// A path, a ref or a kind of repo this device may not erase in, an enclave, a device that is no admin and a repo
+// outside format 2 are each refused before anything is removed.
 func TestEvsFileEraseRefusesWhereItCannotDestroy(t *testing.T) {
 	writer, _, _ := newEvsTestFileEraser(t)
 	if _, err := writer.write(t, "notes/secret.txt", []byte("one")); err != nil {
@@ -263,6 +269,8 @@ func TestEvsFileEraseRefusesWhereItCannotDestroy(t *testing.T) {
 	}
 }
 
+// The refs a reader named are kept across a restart, the newest exchange over the older, and past the bound the oldest
+// goes from the store too.
 func TestEvsPeerRefsKeepWhatAReaderNamed(t *testing.T) {
 	world := newEvsTestWorld(t)
 	reader, stranger := evsTestId("reader peer"), evsTestId("stranger peer")

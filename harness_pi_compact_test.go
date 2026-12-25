@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The one pass over the session entries this Harness wrote itself.
+
 import (
 	"bytes"
 	"testing"

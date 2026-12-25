@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The policy's label on the machine a stack's plan names (cloud_enclave_label.go).
+
 import (
 	"slices"
 	"testing"

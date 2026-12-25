@@ -3,9 +3,11 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -61,6 +63,56 @@ func (self *urDoctor) link(target os.FileInfo, name string) urDoctorFinding {
 	}}
 }
 
+// A Windows release holds git's helpers as copies of ur.exe, and winget links each by its own alias (§4.10). One that
+// is gone, or was left from another release, is told, and the person installs the release whole.
+func (self *urDoctor) helperCopy(target os.FileInfo, name string) urDoctorFinding {
+	name += ".exe"
+	path := filepath.Join(filepath.Dir(self.executable), name)
+	actual, err := os.Stat(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return urDoctorFailure(name + " is missing beside ur.exe, and git runs it by that name. Reinstall ur.")
+	case err != nil || !actual.Mode().IsRegular():
+		return urDoctorFailure("Cannot read " + path + ". Reinstall ur.")
+	case os.SameFile(actual, target):
+		return urDoctorFinding{message: name + " names this ur"}
+	}
+	same := actual.Size() == target.Size()
+	if same {
+		if same, err = urDoctorSameContent(path, self.executable); err != nil {
+			return urDoctorFailure("Cannot read " + path + ". Reinstall ur.")
+		}
+	}
+	if !same {
+		return urDoctorFailure(name + " is not a copy of this ur. Check " + path + " and reinstall ur.")
+	}
+	return urDoctorFinding{message: name + " is a copy of this ur"}
+}
+
+// Whether two files hold the same bytes, read by their digests, since a release's program is large.
+func urDoctorSameContent(paths ...string) (bool, error) {
+	digests := map[[sha256.Size]byte]bool{}
+	for _, path := range paths {
+		digest, err := func() ([sha256.Size]byte, error) {
+			file, err := os.Open(path)
+			if err != nil {
+				return [sha256.Size]byte{}, err
+			}
+			defer file.Close()
+			hash := sha256.New()
+			if _, err := io.Copy(hash, file); err != nil {
+				return [sha256.Size]byte{}, err
+			}
+			return [sha256.Size]byte(hash.Sum(nil)), nil
+		}()
+		if err != nil {
+			return false, err
+		}
+		digests[digest] = true
+	}
+	return len(digests) == 1, nil
+}
+
 // Match PATH precedence, installed copies and the package directory. Only links beside this ur are editable.
 func (self *urDoctor) binary(ctx context.Context) []urDoctorFinding {
 	u := self.updater
@@ -85,12 +137,13 @@ func (self *urDoctor) binary(ctx context.Context) []urDoctorFinding {
 		}
 	}
 	command := "ur"
-	if u.host.goos != "windows" {
-		for _, name := range []string{"git-remote-ur", "git-credential-ur"} {
-			found = append(found, self.link(target, name))
-		}
-	} else {
+	helper := self.link
+	if u.host.goos == "windows" {
 		command = "ur.exe"
+		helper = self.helperCopy
+	}
+	for _, name := range []string{"git-remote-ur", "git-credential-ur"} {
+		found = append(found, helper(target, name))
 	}
 	dirs := filepath.SplitList(self.cli.getenv("PATH"))
 	dirs = append(dirs, u.settings.ScriptBinDirectory, filepath.Dir(u.settings.PackageBinPath))

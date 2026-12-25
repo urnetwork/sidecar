@@ -51,6 +51,7 @@ type testHoldClock struct {
 	waitCount int
 }
 
+// A function the clock calls once it reaches at.
 type testHoldWait struct {
 	at       time.Time
 	function func()

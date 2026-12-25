@@ -2,6 +2,8 @@
 
 package sidecar
 
+// What the daemon answers the person's own session alone, and no agent's.
+
 import (
 	"context"
 	"encoding/json"

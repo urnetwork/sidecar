@@ -3544,7 +3544,7 @@ Each entry is in the area plans' format with one line added, `Change:`, which sa
 ##### SDK-M8-02: The remote backend: NewSidecarRemote over §5.8's control mode
 - Change: changed (open)
 - Needs: adds BRIDGE-M8-06
-- Build: As planned, and it relays forwarding's setup and witness to the daemon over `bridge.forwarding.setup` and `bridge.forwarding.witness` for a paired desktop app, carrying `bridge.ForwardingKeys` out and `bridge.ForwardingHandOff` back, never a key.
+- Build: As planned, and it relays forwarding's setup and witness to the daemon over `bridge.forwarding.setup` and `bridge.forwarding.witness` for a paired desktop app, carrying `bridge.ForwardingKeys` out and `bridge.ForwardingHandOff` back, never a key. On Community it also carries the pages of D-SDK-35 from the daemon's store to its component, and each standing back, over `bridge.forwarding.community`.
 
 ##### SDK-M8-04: SidecarMail: aliases, coverage, the receiver and burners
 - Change: changed (open)
@@ -6929,7 +6929,7 @@ stopped   went on: until then a writer may re-create it at a pin below the set a
 
 #### 8.2.11 The bare repository's upkeep
 
-`EvsMounts.Add` sets, beside what it sets today: `transfer.hideRefs refs/ur`, `gc.auto 0`, `receive.autogc false`, `transfer.fsckObjects false`, `receive.denyNonFastForwards false`, `receive.denyDeletes false`, `core.logAllRefUpdates false`. Force and delete are evs's to judge, by §11.8's table. The daemon runs `git gc --quiet --prune=2.weeks.ago` itself, holding M exclusively, at most once per `GcMinInterval`, when `git count-objects -v` shows over 2,000 loose objects or 50 packs. What must outlive a prune is reachable: evs's tips through `refs/ur/evs/`, queued commits through their local refs, conflict branches, an import's source through `refs/ur/import/`. What is not, the objects of a push that was refused or of a replay that stopped, is younger than two weeks or is fetched again. At a start, with no git child alive, the daemon deletes every `*.lock` under the bare repository's `refs/` and its `packed-refs.lock`; while running, a lock older than `GitCommandTimeout` plus a minute is deleted before a retry.
+`EvsMounts.Add` sets, beside what it sets today: `transfer.hideRefs refs/ur`, `gc.auto 0`, `receive.autogc false`, `transfer.fsckObjects false`, `receive.denyNonFastForwards false`, `receive.denyDeletes false`, `core.logAllRefUpdates false`, `core.fsync objects,reference`, `core.fsyncMethod` `batch` on macOS and Windows and `fsync` elsewhere; a start sets the last two in a mount that lacks them. Force and delete are evs's to judge, by §11.8's table. The daemon runs `git gc --quiet --prune=2.weeks.ago` itself, holding M exclusively, at most once per `GcMinInterval`, when `git count-objects -v` shows over 2,000 loose objects or 50 packs. What must outlive a prune is reachable: evs's tips through `refs/ur/evs/`, queued commits through their local refs, conflict branches, an import's source through `refs/ur/import/`. What is not, the objects of a push that was refused or of a replay that stopped, is younger than two weeks or is fetched again. At a start, with no git child alive, the daemon deletes every `*.lock` under the bare repository's `refs/` and its `packed-refs.lock`; while running, a lock older than `GitCommandTimeout` plus a minute is deleted before a retry.
 
 ### 8.3 Invariants and why they hold
 
@@ -12958,7 +12958,7 @@ Step 4 lists a card for every stream that holds a copy of a source entry, whethe
 
 **Who folds the card again.** The eraser, at step 5, at once. Every other device that held the stream's entries when it applied the ERASE has an again unit (15.2.9), which it builds BackfillAge after the CUT unless the index already holds the card above the list. So a card whose eraser could not enter it (a phone past CardFetchByteCount, a crash before step 5, a quota refusal at the storage limit) is entered by its stream's writer or a mirror, and an erasure's `complete` does not wait for it: complete is every key gone (§11.12), and step 6 runs whether or not step 5 could. A card has no resting diff: one would have a base below the CUT and a version above it, and `choose` takes no listed base.
 
-**A copy that arrives late.** RECORD.md 8 has a log admin's daemon ERASE, under the same erasure_id, a live copy of an erased entry that it reads at a later sync. It then runs steps 4 to 6 for that copy: IndexEraser.Cut called for an erasure the set still lists adds the copy's documents to that erasure's entry, and where the set has dropped it adds the entry again; the card of the copy's stream is listed through the epoch that CUT names. Until then the card's next projection already leaves the entry out, since its builder holds the ERASE, and newest-wins shows that one.
+**A copy that arrives late.** RECORD.md 8 has a log admin's daemon ERASE, under the same erasure_id, a live copy of an erased entry that it reads at a later sync. It then runs steps 4 to 6 for that copy: IndexEraser.Cut called for an erasure the set still lists adds the copy's documents to that erasure's entry, and where the set has dropped it adds the entry again; the card of the copy's stream is listed through the epoch that CUT names. Until then the card's next projection already leaves the entry out, since its builder holds the ERASE, and newest-wins shows that one. Should that daemon stop between the ERASE and the CUT, the erasure is open again and the set may still list it without the copy's documents. Whoever takes it up (§11.12's reconcile row, the device of the newest ERASE counting as the eraser) reads the documents again, and CUTs where the entry lacks one.
 
 **A BASE waits for the erasure.** The weekly BASE (RECORD.md 8's expiry row) removes from a stream only entries whose erasure is complete. An entry file removed earlier would change what a builder that has not applied the ERASE reads at a version it shares with one that has.
 
@@ -12998,6 +12998,35 @@ Each place is marked "(amended 2026-11-12, section 15)" where it stands.
 1.7     the note for SEARCH-M10-17
 1.8     the proposed I-EVS-18, in I1's amended wording
 ```
+
+#### 15.2.13 An erasure of more documents than one CUT lists
+
+An erasure set is one staged file of at most 16,208 B, room for about 700 documents, and every pending erasure of its ref shares it. So an eraser keeps at most 256 documents of one erasure in it at once (a settings field). A run gives a document a turn and a file one per 1 MiB of its text, so an erasure can have more. It then goes out in parts:
+
+```text
+the documents  those of the erasure, by doc_key: 256 to a CUT, the last CUT taking what is left
+a part's id    SHA-256("UR evs 1.0 erasure part" || erasure_id)[:12] || the first 4 bytes of the last doc_key
+               it lists: whoever holds the erasure's id knows its parts, and each part says how far it reaches
+a part         a CUT under its id, then its files' CLOSUREs and ERASEs under its id to its end, as 15.2.5's
+the next CUT   goes only after the part before it ended, and drops that part in the same push, raising
+               listed_since. A CUT that meets a part whose end nobody showed joins its documents to its own
+the last CUT   under the erasure's own id. The re-entry (15.2.4) follows it once, for every card; then the
+               erasure's own files, and the ERASE that says complete
+the state      evs's alone: a part the set lists, or the furthest part an ERASE completed since the last ERASE
+               of the erasure's own that was not complete. A device that takes the erasure up goes on there
+the bound      64 parts (a settings field), so 16,384 documents. An erasure of more is refused in words that name
+               the bound, before anything is erased
+```
+
+**No byte of the wire changes.** A part is an erasure like any other to evs and to a build that does not know parts. Such a build reads the erasure rewriting until its own last ERASE, never done early, and lists its parts as erasures of their own. Where it takes the erasure up itself it lists every document in one CUT if the set has room, and waits as on a full set if not.
+
+**What a reader sees meanwhile.** A document of a later part is masked only from that part's CUT on. Its entry's key is gone from the first ERASE on, as for every erasure whose index files wait (§11.12's closure row).
+
+**A card folds without the erased entries from the first part's CUT on** (15.2.8's erased at E): the set lists a part of the erasure, or an ERASE completed one.
+
+**The turns that began in an erased entry.** The eraser destroys an entry's key before its CUT, and the entry's body is what tells which turns began in it. So the eraser keeps the turns' doc_keys in its journal before it drops the body. A device that never read the body, one that takes the erasure up or one that meets a late copy, reads the index instead for the documents of the run's turns, by the names in their rows, and lists each it finds, also one the parts before passed by.
+
+**Settings.** `RecordEraserSettings.CutDocumentCount` 256 and `CutPartCount` 64; `EvsSettings.FileEraseDocumentMaxCount` 256 and `FileErasePartMaxCount` 64. A mail message has at most 200 documents, so mail erasures keep one CUT each.
 
 ### 15.3 Invariants and why they hold
 

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The approval gate ur.io's page installs (page_approval_gate.go).
+
 import (
 	"errors"
 	"testing"

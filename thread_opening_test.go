@@ -369,8 +369,9 @@ func (self *threadSlowStore) List(ctx context.Context) ([]*ThreadVersion, error)
 	}
 }
 
-// An agent starts without its folder's open threads once their read has taken OpeningWait, as it did not in a vault with
-// 2,000 runs to read, where the app gave up on the start after 30 seconds (TEE-2). Until that read ends no start waits.
+// An agent starts without its folder's open threads once their read has taken OpeningWait: a vault with 2,000 runs
+// takes longer to read than the 30 seconds after which the app gives up on a start (TEE-2). Until that read ends no
+// start waits.
 func TestAgentStartLeavesASlowThreadRead(t *testing.T) {
 	memory, _ := newThreadTestStore(nil)
 	store := &threadSlowStore{ThreadStore: memory, listing: make(chan struct{}, 8), released: make(chan struct{})}
@@ -425,19 +426,36 @@ func TestAgentStartLeavesASlowThreadRead(t *testing.T) {
 	}
 }
 
-// A person's first message to an agent reaches the model while the vault is still being read: a run that has not replied
-// asked nothing in prose. The search for such questions held that first reply for up to two minutes (TEE-2).
+// A person's first message to an agent reaches the model while the vault is still being read: a run that has not
+// replied asked nothing in prose, so its first reply never waits for the search for such questions, which can take two
+// minutes (TEE-2).
 func TestFirstMessageWaitsForNoThreadRead(t *testing.T) {
 	memory, _ := newThreadTestStore(nil)
 	store := &threadSlowStore{ThreadStore: memory, listing: make(chan struct{}, 64), released: make(chan struct{})}
 	router := newHarnessScriptedRouter(t)
 	router.script(harnessTextCall("Done."))
 	world := newHarnessTestWorld(t, router, nil, &HarnessArgs{Threads: store})
-	started := make(chan HarnessAgent, 1)
-	go func() { started <- world.agent(t, nil) }()
-	<-store.listing
+	started, failures := make(chan HarnessAgent, 1), make(chan error, 1)
+	go func() {
+		agent, err := world.harness.NewAgent(context.Background(), &HarnessAgentSpec{Model: harnessTestModel})
+		if err != nil {
+			failures <- err
+			return
+		}
+		started <- agent
+	}()
+	select {
+	case <-store.listing:
+	case err := <-failures:
+		t.Fatal(err)
+	}
 	world.clock.Advance(store.Settings().OpeningWait)
-	agent := <-started
+	var agent HarnessAgent
+	select {
+	case agent = <-started:
+	case err := <-failures:
+		t.Fatal(err)
+	}
 
 	if err := agent.Prompt(t.Context(), "Fix the cache.", nil); err != nil {
 		t.Fatal(err)

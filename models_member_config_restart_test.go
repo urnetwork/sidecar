@@ -8,9 +8,9 @@ import (
 	"testing"
 )
 
-// A device started again with its store away goes on with the file as its cache holds it, or that there was none, where
-// every read of an agent was refused until the store came back (R-HARN-13, D-MCP-36). A file this device never read, and
-// one whose writer was revoked since, stay the store's to give.
+// A device started again with its store away goes on with the file as its cache holds it, or that there was none, so no
+// read of an agent is refused until the store comes back (R-HARN-13, D-MCP-36). A file this device never read, and one
+// whose writer was revoked since, stay the store's to give.
 func TestHarnessConfigReadKeptOverARestartWhileStoreAway(t *testing.T) {
 	member := testConfigId("member")
 	for _, written := range []bool{true, false} {

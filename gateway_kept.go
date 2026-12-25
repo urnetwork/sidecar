@@ -9,7 +9,8 @@
 //	           which makes it whole; each write replaces the file whole, never a part. The answer's frames go only while
 //	           they fit KeptResponseByteCount, the rest of the file staying, so a crash still finds the call
 //	life       a whole call's file is dropped KeptResponseLife after its end, at the drop its table arms then, or at the
-//	           first read past it after a restart
+//	           first read past it after a restart. An end the clock has not come to, set back since, is the time of that
+//	           read, which the file then says too, so that further restarts give it no longer life
 //	restart    the table reads its network's files at its first call after a restart: a call journaled whole is whole,
 //	           and its retry, by the call table's rules, is answered from its kept answer; any other call is cut by the
 //	           crash: the recorder's Cut writes its model_call, its output as far as it was journaled, the rest a gap,
@@ -110,6 +111,9 @@ func (self *gatewayCallEntry) write(pending [][]byte) {
 	}
 	self.writeLock.Lock()
 	defer self.writeLock.Unlock()
+	if self.removed {
+		return
+	}
 	testHookBarrier("gateway.kept.write.before", self.name)
 	defer testHookBarrier("gateway.kept.write.after", self.name)
 	file, items := self.keptFile(pending)
@@ -141,7 +145,7 @@ func (self *gatewayCallEntry) write(pending [][]byte) {
 	self.writtenItems = items
 }
 
-// Removes the entry's file and stops its drop.
+// Removes the entry's file and stops its drop. A caller that still follows the answer writes the file no more.
 func (self *gatewayCallEntry) remove() {
 	func() {
 		self.stateLock.Lock()
@@ -156,6 +160,7 @@ func (self *gatewayCallEntry) remove() {
 	}
 	self.writeLock.Lock()
 	defer self.writeLock.Unlock()
+	self.removed = true
 	store, err := table.store()
 	if err == nil {
 		err = store.Remove(self.name)
@@ -197,6 +202,8 @@ func (self *gatewayCallTable) loadOnce() {
 	now := fronts.clock.Now()
 	life := fronts.settings.KeptResponseLife
 	kept := []*gatewayCallEntry{}
+	// those of them whose file names a later end than this start gives them
+	corrected := []*gatewayCallEntry{}
 	cutNames := []string{}
 	for _, listing := range listed {
 		name := listing.Name
@@ -216,7 +223,8 @@ func (self *gatewayCallTable) loadOnce() {
 			continue
 		}
 		ended := time.UnixMilli(file.EndedMillis)
-		if now.Before(ended) {
+		ahead := now.Before(ended)
+		if ahead {
 			// written while the clock was ahead: its life starts now at the latest, and is no longer than any other's
 			ended = now
 		}
@@ -243,6 +251,9 @@ func (self *gatewayCallTable) loadOnce() {
 			entry.writtenItems = len(entry.nodeIds)
 		}
 		kept = append(kept, entry)
+		if ahead {
+			corrected = append(corrected, entry)
+		}
 	}
 	slices.SortFunc(kept, func(a *gatewayCallEntry, b *gatewayCallEntry) int { return a.began.Compare(b.began) })
 	joined := func() bool {
@@ -258,6 +269,9 @@ func (self *gatewayCallTable) loadOnce() {
 	}()
 	if !joined {
 		return
+	}
+	for _, entry := range corrected {
+		entry.write(nil)
 	}
 	// only once each is in the table: a drop that came before would leave its entry there for good
 	for _, entry := range kept {

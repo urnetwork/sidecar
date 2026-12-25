@@ -54,9 +54,9 @@ func testHarnessCopyGone(world *harnessTestWorld, child *harnessAgent) <-chan st
 	return gone
 }
 
-// DUE-23. A message can reach a merged writer after the look that found
-// nothing left of its work and before the close. Its turn was cut and the
-// message lost. The turn runs now, and the copy goes after it.
+// DUE-23. A message can reach a merged writer after the look that found nothing
+// left of its work and before the close. The message's turn runs, and the copy
+// goes after it.
 func TestHarnessWriterCopyKeepsNewTurn(t *testing.T) {
 	world, parent, child, branch := newTestHarnessPushedWriter(t)
 	footer := harnessTextCall("The footer is added.")

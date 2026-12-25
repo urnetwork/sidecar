@@ -5,7 +5,8 @@
 //
 //	named     the answer counts where an approver the request names gave it: a decision's own approver, or the member
 //	          whose approval-capable device signed the cancel. The intake then holds it to what a decision from a log is
-//	          held to, so a delivery carries nothing an entry could not
+//	          held to, so a delivery carries nothing an entry could not. A denial or a cancel stands though its device
+//	          was revoked since, an approval does not
 //	first     a poll takes what was delivered before what its log holds, so an admin's refusal stands before the
 //	          member's approval that came after it. One kept is a ledger row, so no restart and no later answer undoes it
 //	cancel    one on a request nobody decided yet closes it in the ledger too, where a log's is read again at each poll
@@ -27,6 +28,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -138,8 +140,12 @@ func (self *ApprovalInbox) receiveDelivered(ctx context.Context, request *Stored
 	}
 	refused := fmt.Errorf("%w: a cancel of a request that names no approver", ErrApprovalRefused)
 	if !slices.ContainsFunc(request.Request.GetApprovers(), func(approver []byte) bool {
-		refused = checkApprovalCancelBy(signed, approvalId.Bytes(), recordIdOf(approver), states)
-		return refused == nil
+		approverId := recordIdOf(approver)
+		if refused = checkApprovalCancelBy(signed, approvalId.Bytes(), approverId, states); refused == nil {
+			return true
+		}
+		// one whose device was revoked since stands, as a denial's does (record_approval_quorum.go)
+		return approvalCancelNames(signed, approvalId) && approvalByFormerDevice(signed, bridge.SignedType_SIGNED_APPROVAL_CANCEL, approverId, states)
 	}) {
 		return refused
 	}
@@ -152,6 +158,13 @@ func (self *ApprovalInbox) receiveDelivered(ctx context.Context, request *Stored
 		self.notify(approvalId)
 	}
 	return nil
+}
+
+// Whether signed is a cancel of approvalId, its signature unchecked.
+func approvalCancelNames(signed *bridge.Signed, approvalId Id) bool {
+	cancel := &protocol.ApprovalCancel{}
+	return signed.GetType() == uint32(bridge.SignedType_SIGNED_APPROVAL_CANCEL) && proto.Unmarshal(signed.GetBody(), cancel) == nil &&
+		bytes.Equal(cancel.GetApprovalId(), approvalId.Bytes())
 }
 
 // Whether request names memberId among its approvers.

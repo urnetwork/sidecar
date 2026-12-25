@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A template's runs over its person's git host, for the tests outside the package.
+
 import (
 	"context"
 	"maps"
@@ -25,6 +27,7 @@ type TemplatePullForTest struct {
 	last *ProgramTemplateRunDelivery
 }
 
+// What NewTemplatePullForTest needs from an external test.
 type TemplatePullArgsForTest struct {
 	Services   *ServiceComponent
 	Connection Id
