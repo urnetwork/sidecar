@@ -222,7 +222,8 @@ func (self *EvsClient) signMovedAgainPass(ctx context.Context, state *ConfigStat
 			// looked at again at its turn, not only as a device ends
 			self.movedAgain.forget(repoId)
 		}
-		dueTime := self.movedAgain.seenTime(repoId, now).Add(time.Duration(turn) * self.settings.MovedAgainTurnWait)
+		seenTime := self.movedAgain.seenTime(state, repoId, state.movedOwedEnd(repoId, owed), now)
+		dueTime := seenTime.Add(time.Duration(turn) * self.settings.MovedAgainTurnWait)
 		if left := dueTime.Sub(now); !atOnce && 0 < left {
 			if wait == 0 || left < wait {
 				wait = left
@@ -347,7 +348,7 @@ func (self *EvsClient) holdBaseMovedOwed(ctx context.Context, state *ConfigState
 			switch {
 			case !rowGone:
 				self.movedAgain.clearSeen(repoId)
-			case own && len(state.movedSigners(repoId, nil)) != 0 && now.Sub(self.movedAgain.seenTime(repoId, now)) < hold:
+			case own && len(state.movedSigners(repoId, nil)) != 0 && now.Sub(self.movedAgain.seenTime(state, repoId, rowEnd, now)) < hold:
 				return fmt.Errorf("%w: repo %s, which this device does not read", ErrConfigBaseMovedOwed, repoId)
 			}
 			continue
@@ -364,6 +365,7 @@ func (self *EvsClient) holdBaseMovedOwed(ctx context.Context, state *ConfigState
 	}
 	for _, ask := range asks {
 		repoId, owed, err := ask.repoId, ask.owed, ask.err
+		_, end := state.movedRowAdminsGone(repoId, nil)
 		if err == nil {
 			// a base that passed the end already leaves nothing to hold
 			owed = slices.DeleteFunc(owed, func(ref *EvsMovedOwed) bool {
@@ -373,9 +375,10 @@ func (self *EvsClient) holdBaseMovedOwed(ctx context.Context, state *ConfigState
 			if len(owed) == 0 {
 				continue
 			}
+			end = state.movedOwedEnd(repoId, owed)
 		}
 		signers := state.movedSigners(repoId, nil)
-		if len(signers) == 0 || hold <= now.Sub(self.movedAgain.seenTime(repoId, now)) {
+		if len(signers) == 0 || hold <= now.Sub(self.movedAgain.seenTime(state, repoId, end, now)) {
 			continue
 		}
 		if err == nil {

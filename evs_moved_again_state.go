@@ -20,12 +20,18 @@ type evsMovedKnown struct {
 	lookedAt  uint64
 }
 
+// When this device first saw what is owed in a repo, and the end of a repo admin it saw it for.
+type evsMovedSeen struct {
+	time time.Time
+	end  uint64
+}
+
 // What an EvsClient knows of merged repos. In memory: a device that starts looks at each repo it may sign in once.
 type evsMovedAgainState struct {
 	stateLock sync.Mutex
 	known     map[Id]*evsMovedKnown
 	// when this device first saw something owed in the repo, none once nothing is
-	seenTimes map[Id]time.Time
+	seen map[Id]*evsMovedSeen
 	// the repo a pass ended at, after which the next goes on, so that one that fails keeps no other waiting
 	passedId Id
 	// a base was held, so what it was for is still to be saved
@@ -92,17 +98,22 @@ func (self *evsMovedAgainState) forget(repoId Id) {
 	delete(self.known, repoId)
 }
 
-// When this device first saw something owed in the repo, now the first time.
-func (self *evsMovedAgainState) seenTime(repoId Id, now time.Time) time.Time {
+// When this device first saw what is owed in the repo at state, now the first time. end is the newest end of whoever
+// signed it, 0 where the log names none. Once a base passed the end it was seen for, a later end is seen anew: else a
+// hold that ended once would hold no base for the next device either.
+func (self *evsMovedAgainState) seenTime(state *ConfigState, repoId Id, end uint64, now time.Time) time.Time {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if seen, ok := self.seenTimes[repoId]; ok {
-		return seen
+	if seen := self.seen[repoId]; seen != nil && (end <= seen.end || state.Base().GetVersion() < seen.end) {
+		return seen.time
 	}
-	if self.seenTimes == nil {
-		self.seenTimes = map[Id]time.Time{}
+	if end == 0 {
+		end = state.Pin().GetVersion()
 	}
-	self.seenTimes[repoId] = now
+	if self.seen == nil {
+		self.seen = map[Id]*evsMovedSeen{}
+	}
+	self.seen[repoId] = &evsMovedSeen{time: now, end: end}
 	return now
 }
 
@@ -110,7 +121,7 @@ func (self *evsMovedAgainState) seenTime(repoId Id, now time.Time) time.Time {
 func (self *evsMovedAgainState) clearSeen(repoId Id) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	delete(self.seenTimes, repoId)
+	delete(self.seen, repoId)
 }
 
 // Sets whether a base was held, answering what was set before.

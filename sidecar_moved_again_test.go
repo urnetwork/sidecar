@@ -237,6 +237,54 @@ func TestMovedEachEndsAfterAFailure(t *testing.T) {
 	}
 }
 
+// Once a base passed an end, the hold for it is over, and what a device that ends later moved in is held for anew: in a
+// repo this device signs in, and in one it does not read, where it never learns that anything was signed.
+func TestAHoldBeginsAnewForALaterEnd(t *testing.T) {
+	for _, reads := range []bool{true, false} {
+		net := newTestConfigNet(t)
+		var first, second testConfigDevice
+		var repoId Id
+		if reads {
+			first, second = net.admitAdmin("lost phone"), net.admitAdmin("second admin")
+			repoId = net.movedRepo(net.owner, "a repo moved in")
+			for _, device := range []testConfigDevice{first, second} {
+				net.repoAdmin(net.owner, repoId, device.sidecarId, protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD)
+			}
+		} else {
+			member, phone := net.consentedMember("another member")
+			first, second = phone, net.device("their laptop", member)
+			repoId = net.movedRepo(first, "their repo")
+			tablet := net.device("their tablet", member)
+			for _, device := range []testConfigDevice{second, tablet} {
+				net.admitDevice(net.owner, device, 0)
+				net.repoAdmin(first, repoId, device.sidecarId, protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD)
+			}
+		}
+		store := &testMovedAgainStore{repoId: repoId, signerId: first.sidecarId, state: net.log.State, signErr: errTestMovedAgainAway}
+		client := store.client(net.owner.sidecarId)
+		start, hold := time.UnixMilli(net.log.State().TimeMs()), client.settings.MovedAgainHold
+		requireHeld := func(name string, after time.Duration, want bool) {
+			t.Helper()
+			err := client.holdBaseMovedOwed(t.Context(), net.log.State(), net.owner.sidecarId, true, start.Add(after))
+			if errors.Is(err, ErrConfigBaseMovedOwed) != want || !want && err != nil {
+				t.Errorf("reads %v, %s: %v", reads, name, err)
+			}
+		}
+		net.revokeLost(net.owner, first.sidecarId)
+		requireHeld("the first end", 0, true)
+		requireHeld("the first hold is over", hold, false)
+		state := net.log.State()
+		if verdict := net.fold(net.owner, state.Pin().GetVersion(), state.Base().GetConfigVersion()); !verdict.Accepted() {
+			t.Fatalf("the base past the first end: %v", verdict.Refusal)
+		}
+		store.signerId = second.sidecarId
+		net.revokeLost(net.owner, second.sidecarId)
+		requireHeld("a later end", hold+time.Minute, true)
+		requireHeld("while the later hold lasts", 2*hold, true)
+		requireHeld("the later hold is over", 2*hold+time.Minute, false)
+	}
+}
+
 // A device that administers a repo by its member's role alone and signed there is named as leaving it, with the store
 // away, once this device has seen that it signed.
 func TestARepoIsNamedWhoseKnownSignerLeavesWhileItsStoreIsAway(t *testing.T) {

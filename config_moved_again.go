@@ -112,6 +112,15 @@ func (self *ConfigState) movedAdminEnd(repoId Id, sidecarId Id) uint64 {
 	return end
 }
 
+// The newest end of whoever signed what is owed in the repo, 0 where the log names none.
+func (self *ConfigState) movedOwedEnd(repoId Id, owed []*EvsMovedOwed) uint64 {
+	newest := uint64(0)
+	for _, ref := range owed {
+		newest = max(newest, self.movedAdminEnd(repoId, ref.SignerId))
+	}
+	return newest
+}
+
 // The newest position at which any device was revoked or parked or a RepoAdmin of the repo removed: whoever signed a
 // moved history may be gone since.
 func (self *ConfigState) movedNewestEnd(repoId Id) uint64 {
