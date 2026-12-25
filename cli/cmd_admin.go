@@ -389,25 +389,25 @@ func runUrAdminMembers(ctx context.Context, cli *urCli, options docopt.Opts) err
 	return nil
 }
 
-// What ur admin members asks of a target hosting a Sidecar.
+// What ur admin members asks of a target hosting a Sidecar, of the network a call names (namedSidecar).
 type urAdminMembersTarget interface {
-	planMemberRevoke(ctx context.Context, memberId sidecar.Id) (*sidecar.MemberRevokePlan, error)
-	signMemberRevoke(ctx context.Context, memberId sidecar.Id, loseInboxes bool) (*sidecar.MemberRevocation, error)
-	issueMemberInvite(issue *sidecar.MemberInviteIssue) (string, error)
+	planMemberRevoke(ctx context.Context, network string, memberId sidecar.Id) (*sidecar.MemberRevokePlan, error)
+	signMemberRevoke(ctx context.Context, network string, memberId sidecar.Id, loseInboxes bool) (*sidecar.MemberRevocation, error)
+	issueMemberInvite(network string, issue *sidecar.MemberInviteIssue) (string, error)
 }
 
 // The link of an invite api made, which only this computer's own device can admit by. It signs nothing: the person's
 // approval of the invited device does.
-func (self *urDaemonNetwork) issueMemberInvite(issue *sidecar.MemberInviteIssue) (string, error) {
-	running, err := self.onlySidecar()
+func (self *urDaemonNetwork) issueMemberInvite(network string, issue *sidecar.MemberInviteIssue) (string, error) {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return "", err
 	}
 	return running.IssueMemberInvite(issue)
 }
 
-func (self *urDaemonNetwork) planMemberRevoke(ctx context.Context, memberId sidecar.Id) (*sidecar.MemberRevokePlan, error) {
-	running, err := self.onlySidecar()
+func (self *urDaemonNetwork) planMemberRevoke(ctx context.Context, network string, memberId sidecar.Id) (*sidecar.MemberRevokePlan, error) {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return nil, err
 	}
@@ -416,8 +416,8 @@ func (self *urDaemonNetwork) planMemberRevoke(ctx context.Context, memberId side
 
 // A confirmed control call, the person having answered on /dev/tty, under the daemon's presence prompt where the log
 // covers the act: never signed without the check.
-func (self *urDaemonNetwork) signMemberRevoke(ctx context.Context, memberId sidecar.Id, loseInboxes bool) (*sidecar.MemberRevocation, error) {
-	running, err := self.onlySidecar()
+func (self *urDaemonNetwork) signMemberRevoke(ctx context.Context, network string, memberId sidecar.Id, loseInboxes bool) (*sidecar.MemberRevocation, error) {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return nil, err
 	}
@@ -428,6 +428,9 @@ func (self *urDaemonNetwork) signMemberRevoke(ctx context.Context, memberId side
 
 // admin.members.plan's and admin.members.act's params.
 type urMemberRevokeParams struct {
+	// The daemon's network, where it hosts several, or another one than the app's: an app names its own. Empty for the
+	// only one hosted.
+	Network  string     `json:"network,omitempty"`
 	MemberId sidecar.Id `json:"member_id"`
 	// The act's alone: the person read which shared inboxes lose their keys, and which repos what was moved into them, and
 	// removes the member all the same.
@@ -488,6 +491,9 @@ type urMemberRevokeActReply struct {
 // admin.members.invite_link's params: what POST /network/member-invite answered, with the role it was asked for. The
 // bearer is a credential, as the link is.
 type urMemberInviteLinkParams struct {
+	// The daemon's network, where it hosts several, or another one than the app's: an app names its own. Empty for the
+	// only one hosted.
+	Network      string `json:"network,omitempty"`
 	InviteBearer string `json:"invite_bearer"`
 	Role         string `json:"role"`
 	ExpireMillis int64  `json:"expire_ms"`
@@ -512,7 +518,7 @@ func urAdminMemberMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err := decodeUrParams(call, params); err != nil {
 					return nil, err
 				}
-				plan, err := members.planMemberRevoke(ctx, params.MemberId)
+				plan, err := members.planMemberRevoke(ctx, params.Network, params.MemberId)
 				if err != nil {
 					return nil, err
 				}
@@ -536,7 +542,7 @@ func urAdminMemberMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err := decodeUrParams(call, params); err != nil {
 					return nil, err
 				}
-				revocation, err := members.signMemberRevoke(ctx, params.MemberId, params.LoseInboxes)
+				revocation, err := members.signMemberRevoke(ctx, params.Network, params.MemberId, params.LoseInboxes)
 				// signed and kept, its post going again, is no failure: the decision is made
 				if revocation == nil || err != nil && !errors.Is(err, sidecar.ErrSidecarActPending) {
 					return nil, err
@@ -562,7 +568,7 @@ func urAdminMemberMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				link, err := members.issueMemberInvite(&sidecar.MemberInviteIssue{
+				link, err := members.issueMemberInvite(params.Network, &sidecar.MemberInviteIssue{
 					Bearer: params.InviteBearer, Role: role, ExpireTime: time.UnixMilli(params.ExpireMillis),
 				})
 				if err != nil {

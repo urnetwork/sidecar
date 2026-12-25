@@ -27,9 +27,12 @@ type testUrMemberRolesTarget struct {
 	changes    []sidecar.MemberRoleMove
 	proposals  []*sidecar.MemberProposal
 	cosigned   []string
+	// the network each call named, by its method
+	networks []string
 }
 
-func (self *testUrMemberRolesTarget) planMemberRole(ctx context.Context, memberId sidecar.Id, role bridge.MemberRole) (*sidecar.MemberRolePlan, error) {
+func (self *testUrMemberRolesTarget) planMemberRole(ctx context.Context, network string, memberId sidecar.Id, role bridge.MemberRole) (*sidecar.MemberRolePlan, error) {
+	self.networks = append(self.networks, urMethodAdminMemberRolePlan+" "+network)
 	if role == bridge.MemberRole_MEMBER_ROLE_MEMBER {
 		return nil, sidecar.ErrMemberRoleSame
 	}
@@ -40,7 +43,8 @@ func (self *testUrMemberRolesTarget) planMemberRole(ctx context.Context, memberI
 	}, nil
 }
 
-func (self *testUrMemberRolesTarget) changeMemberRole(ctx context.Context, memberId sidecar.Id, role bridge.MemberRole, loseInboxes bool) (*sidecar.MemberRoleChange, error) {
+func (self *testUrMemberRolesTarget) changeMemberRole(ctx context.Context, network string, memberId sidecar.Id, role bridge.MemberRole, loseInboxes bool) (*sidecar.MemberRoleChange, error) {
+	self.networks = append(self.networks, urMethodAdminMemberRole+" "+network)
 	self.loses = append(self.loses, loseInboxes)
 	self.changes = append(self.changes, sidecar.MemberRoleMove{MemberId: memberId, NewRole: role})
 	switch {
@@ -52,11 +56,13 @@ func (self *testUrMemberRolesTarget) changeMemberRole(ctx context.Context, membe
 	return &sidecar.MemberRoleChange{Entry: &bridge.AuthPin{Version: 42}}, nil
 }
 
-func (self *testUrMemberRolesTarget) memberProposals(ctx context.Context) ([]*sidecar.MemberProposal, error) {
+func (self *testUrMemberRolesTarget) memberProposals(ctx context.Context, network string) ([]*sidecar.MemberProposal, error) {
+	self.networks = append(self.networks, urMethodAdminMemberProposals+" "+network)
 	return self.proposals, nil
 }
 
-func (self *testUrMemberRolesTarget) cosignMemberProposal(ctx context.Context, proposalId []byte, effect string) (*sidecar.MemberCosign, error) {
+func (self *testUrMemberRolesTarget) cosignMemberProposal(ctx context.Context, network string, proposalId []byte, effect string) (*sidecar.MemberCosign, error) {
+	self.networks = append(self.networks, urMethodAdminMemberCosign+" "+network)
 	self.cosigned = append(self.cosigned, hex.EncodeToString(proposalId)+" "+effect)
 	for _, proposal := range self.proposals {
 		if bytes.Equal(proposal.ProposalId, proposalId) {

@@ -633,10 +633,16 @@ func (self *urDaemonNetwork) rotateKeychain(ctx context.Context, pass []byte) er
 // The only hosted network's Sidecar, for a method that does not name one yet: ur approve's. Several answer
 // FAILED_PRECONDITION's error naming them (CORE-M3-05).
 func (self *urDaemonNetwork) onlySidecar() (*sidecar.Sidecar, error) {
+	return self.namedSidecar("")
+}
+
+// The Sidecar of the hosted network a call names, as an app names the one it shows; "" for onlySidecar's. The folder
+// its caller stands in chooses none: what a person confirms of one team is not tried on another.
+func (self *urDaemonNetwork) namedSidecar(network string) (*sidecar.Sidecar, error) {
 	if self.daemon == nil {
 		return nil, fmt.Errorf("no sidecar runs: %s", self.noSidecar)
 	}
-	networkId, err := self.daemon.ResolveNetwork(&sidecar.DaemonHello{Mode: sidecar.DaemonModeControl}, "")
+	networkId, err := self.daemon.ResolveNetwork(&sidecar.DaemonHello{Mode: sidecar.DaemonModeControl}, network)
 	if err != nil {
 		return nil, err
 	}
