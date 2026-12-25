@@ -404,6 +404,8 @@ type agentsUnreadKey struct {
 type agentsUnread struct {
 	first time.Time
 	last  time.Time
+	// a reader went on without what it did not get
+	without bool
 }
 
 // Whether the read of key that just failed is to be waited for no more, since its reads have failed for
@@ -423,7 +425,30 @@ func (self *AgentsClient) unreadTooLong(ctx context.Context, key agentsUnreadKey
 		self.unread[key] = unread
 	}
 	unread.last = now
-	return self.settings.CardUnreadTimeout <= now.Sub(unread.first)
+	unread.without = self.settings.CardUnreadTimeout <= now.Sub(unread.first)
+	return unread.without
+}
+
+// What readers went on without at or after since, which no change of a repo announces once its store gives it again: a
+// watch whose pass went on so reads again after WatchRetryWait, though nothing failed.
+func (self *AgentsClient) goneWithout(since time.Time) []agentsUnreadKey {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	keys := []agentsUnreadKey{}
+	for key, unread := range self.unread {
+		if unread.without && !unread.last.Before(since) {
+			keys = append(keys, key)
+		}
+	}
+	return keys
+}
+
+// Whether readers still go on without key.
+func (self *AgentsClient) isWithout(key agentsUnreadKey) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	unread := self.unread[key]
+	return unread != nil && unread.without
 }
 
 // Ends the wait for keys, which were read.

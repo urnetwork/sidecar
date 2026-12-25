@@ -390,6 +390,9 @@ func (self *AgentInboxWatch) run() {
 	if self.stopTeamChanges != nil {
 		defer self.stopTeamChanges()
 	}
+	// ends the wait for the read after a pass that went on without a card its store would not give
+	stopAgain := func() bool { return false }
+	defer func() { stopAgain() }()
 	// select takes either of its ready cases at random: a signal or a pause's end taken as the watch ended reads as the
 	// end
 	for self.ctx.Err() == nil {
@@ -397,9 +400,11 @@ func (self *AgentInboxWatch) run() {
 		case <-self.ctx.Done():
 		case <-self.wake:
 		}
+		stopAgain()
 		if self.ctx.Err() != nil {
 			return
 		}
+		started := self.clock.Now()
 		err := self.pass()
 		if self.args.Passed != nil {
 			self.args.Passed(err)
@@ -413,6 +418,8 @@ func (self *AgentInboxWatch) run() {
 			// the next pass tries again, after the retry wait
 			wait = self.settings.WatchRetryWait
 			self.signal()
+		} else if 0 < len(self.client.goneWithout(started)) {
+			stopAgain = self.clock.AfterFunc(self.settings.WatchRetryWait, self.signal)
 		}
 		if 0 < wait {
 			paused := make(chan struct{})
