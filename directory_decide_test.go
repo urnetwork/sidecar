@@ -601,6 +601,43 @@ func TestDirectoryDecideAfterABreachOfANoticeAlreadyRead(t *testing.T) {
 	}
 }
 
+// A decided notice written while nobody could decide the request, its repo being deleted then, is a breach like any other:
+// it alarms, and once the repo is back the requester writes its pending notice again and the approver decides.
+func TestDirectoryDecideAfterABreachWhileNobodyDecides(t *testing.T) {
+	env := newTestDecideEnv(t)
+	intruderWriter := env.world.memberWriter(sidecar.NewId())
+	env.world.publish()
+	intruder := env.device(intruderWriter)
+	filed := env.mustFile(env.requester, env.ask())
+	env.upkeep(env.requester)
+	repo := env.world.directoryFixture.Repos[env.repoId]
+	repo.Deleted = true
+	env.world.publish()
+	testPutNotice(t, env.testRequestsEnv, intruder, filed.NoticePath, &protocol.DirectoryNotice{
+		RequestId:          filed.RequestId.Bytes(),
+		RequesterSidecarId: env.requester.writer.sidecarId.Bytes(),
+		EntrySeq:           filed.EntrySeq,
+		NotAfterMillis:     filed.NotAfterMillis,
+		State:              uint32(sidecar.DirectoryNoticeStateDecided),
+		Outcome:            uint32(sidecar.DirectoryOutcomeDenied),
+		Decisions: []*protocol.DecisionRef{{
+			DeciderSidecarId: intruderWriter.sidecarId.Bytes(), Seq: 1, HeaderSha256: make([]byte, sha256.Size),
+		}},
+	})
+	repo.Deleted = false
+	env.world.publish()
+	env.upkeep(env.requester)
+	if count := testAlarmCount(env.requester, sidecar.SidecarRecordAlarmPathRule); count != 1 {
+		t.Errorf("%d path_rule alarms for a decision nobody could make", count)
+	}
+	if decided := env.mustDecide(env.approver, filed.RequestId, true); decided.Outcome != sidecar.DirectoryOutcomeApproved || decided.Ended != sidecar.DirectoryDecideWritten {
+		t.Fatalf("the approval after the breach: %+v", decided)
+	}
+	if view := env.request(env.requester, filed.RequestId); view.State != sidecar.DirectoryRequestApproved {
+		t.Fatalf("the requester reads %s", view.State)
+	}
+}
+
 // A kill after the RepoGrant is signed and journaled, before it is filed and before the entry: the resume files the
 // same bytes, signs nothing again, appends the entry and rewrites the notice. A kill after the entry, before the
 // rewrite: the resume rewrites alone.
