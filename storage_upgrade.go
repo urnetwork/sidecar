@@ -29,8 +29,11 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// A Sidecar's mover. newStorageTeamMover isn't set to it yet: a device can't use its storage in two places before every
-// client of the store asks for each repo where it is.
+func init() {
+	newStorageTeamMover = makeStorageTeamMover
+}
+
+// A Sidecar's mover. Whether a move can begin is our servers' word (Look): until they are open for it, it is refused.
 func makeStorageTeamMover(sidecar *Sidecar) StorageTeamMover {
 	mover := &storageTeamMover{sidecar: sidecar}
 	mover.readsDesignation = mover.peersReadDesignation
