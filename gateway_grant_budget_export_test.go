@@ -87,7 +87,7 @@ func VerifyGatewayGrantBudgetsForTest(t *testing.T, device *Sidecar) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	device.settleGrantRaises(views)
+	settleGatewayViews(device, views)
 	for _, view := range views {
 		if raises := view.Grant.Raises; len(view.Grant.PendingRaises) != 0 || view.Grant.GrantId == narrow.GrantId && (len(raises) != 1 ||
 			raises[0].ApprovalId != approvalId || raises[0].UntilMillis <= device.clock.Now().UnixMilli()) {
