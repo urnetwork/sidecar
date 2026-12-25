@@ -218,7 +218,8 @@ func disclosurePageCode(err error) string {
 	case errors.Is(err, ErrDisclosureAckRefused):
 		return disclosurePageCodeRefused
 	case errors.Is(err, errDisclosurePageClosed), errors.Is(err, ErrComputeDisclosurePolicyUnavailable),
-		errors.Is(err, ErrComputeComponentUnavailable), errors.Is(err, ErrEvsUnauthorized), errors.Is(err, ErrSidecarNoIdentity):
+		errors.Is(err, ErrComputeComponentUnavailable), errors.Is(err, ErrEvsUnauthorized), errors.Is(err, ErrSidecarNoIdentity),
+		StoreUnanswered(err):
 		return disclosurePageCodeUnavailable
 	}
 	return disclosurePageCodeFailed

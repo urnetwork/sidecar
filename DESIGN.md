@@ -1620,7 +1620,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 **The list** (the only TTL table; I-18):
 
 ```yaml
-# metadata_list.yml v102; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
+# metadata_list.yml v103; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # §7.9, §10, §11). v6 adds to v5 (2026-11-04) connect-1's ShareCert, api-6's push-token slot sentinels, api-7's
 # {acl_}q, cascade signers, recovery bindings, restored bindings' recovery windows and orphaned networks, api-13's
 # per-eraser closure counters, evs-1's secret kind and orphans, evs-3's creation block, fence time, deleted flag
@@ -2053,7 +2053,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # v102, updated 2026-12-24 for one payment for one change of a compute tier (DESIGN-COMPUTE §48.6), adds no row:
 # compute-6 keeps the network's last Checkout of a tier 70 minutes, so a second ask is answered the same page.
 # v103, updated 2026-12-24 for an import older than what a device has read (§11.13.1's older row), adds no row: evs-29
-# keeps a repo's import, the signed list of the versions its export held.
+# keeps a repo's import, the signed list of the versions its export held, and evs-7 shows that a read asks for it.
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
 # their ids so citations resolve. Public: this list ships in DESIGN.md on the public sidecar repo (owner
@@ -2313,7 +2313,7 @@ evs-6:
 evs-7:
   service: evs
   store: evs's service log
-  sees: request log; caller ids, route, repo and ref ids, ranges and slots read, bytes, status, time; a read's pin version, the version of a path it asks for, whether it asks for a fresh head and the ref versions of the DROP pushes whose bodies it holds (§11.9); each answer's retry delay, a push's outcome where evs cannot say it committed, and a framed reply's end; for the search index's files, evs-26's view; drop dry runs and drop listings by route, DROP pushes and their cancels as pushes (evs-28)
+  sees: request log; caller ids, route, repo and ref ids, ranges and slots read, bytes, status, time; a read's pin version, the version of a path it asks for, whether it asks for a fresh head or for the repo's import (evs-29) and the ref versions of the DROP pushes whose bodies it holds (§11.9); each answer's retry delay, a push's outcome where evs cannot say it committed, and a framed reply's end; for the search index's files, evs-26's view; drop dry runs and drop listings by route, DROP pushes and their cancels as pushes (evs-28)
   why: rate limits, abuse, debugging; attests audit-member reads (§16.8)
   ttl: 7 d
   owner: §11.8
@@ -2462,7 +2462,7 @@ evs-28:
 evs-29:
   service: evs
   store: reseed/<repo>/<ref>, reseed-import/<repo>/_, reseed-update/<repo>/<sha256>, migrate-pmap/<repo>/<migration>/<f> (the repo's metadata cluster)
-  sees: "after a site loss, per ref the Signed EvsReseed statements its repo admins filed: repo_id, ref_id, the re-seeded head's version and chain, the recovery's incident id, and the signing sidecar; and per ref of a merged repo, its Signed EvsMoved: repo_id, ref_id, the moved head's version and chain, the migration's id, the source store Genesis's SHA-256, the signing sidecar and its destination authorization pin; and per repo an import brought back, one Signed EvsReseed: repo_id, the migration's id, the source store Genesis's SHA-256, when the export was taken, and each ref's id, version and chain as the export held it. A hidden arrival's pending replacement is staged by its signed bytes' SHA-256 and named by ref, hash and prior marker ETag in repo/. Its other private objects hold signed map parts, their staged push statements and closure records, and a whole arrival's offered or registered prior signed witnesses (§11.13.1; owner decision 816)"
+  sees: "after a site loss, per ref the Signed EvsReseed statements its repo admins filed: repo_id, ref_id, the re-seeded head's version and chain, the recovery's incident id, and the signing sidecar; and per ref of a merged repo, its Signed EvsMoved: repo_id, ref_id, the moved head's version and chain, the migration's id, the source store Genesis's SHA-256, the signing sidecar and its destination authorization pin; and per repo an import brought back, one Signed EvsReseed: repo_id, the migration's id, the source store Genesis's SHA-256, when the export was taken, each ref's id, version and chain as the export held it, and the signing sidecar and its destination authorization pin. A hidden arrival's pending replacement is staged by its signed bytes' SHA-256 and named by ref, hash and prior marker ETag in repo/. Its other private objects hold signed map parts, their staged push statements and closure records, and a whole arrival's offered or registered prior signed witnesses (§11.13.1; owner decision 816)"
   why: a reader whose pin lies above every surviving copy accepts the shorter history only under a repo admin's EvsReseed, shown as a loss (§11.13, §19.10; QD-725); a merged repo's readers take its history at or below the EvsMoved boundary with no pin judged, and one whose pins lie past an import's export takes the older history once, as a loss (§11.13.1)
   ttl: a filed witness and its replacement candidate for the ref's life. Private map and prior-witness staging survives while the arrival is pending and is reclaimed by the orphan pass after activation. All four families are deleted with the repo at its shred (§11.12's phase 5)
   owner: §11.13
@@ -6981,9 +6981,10 @@ invite    ur-invite-<invite_id>-<secret>[#<base64url(fragment)>]                
 ### 7.6 SSO, domains, JIT, SCIM
 
 - **OIDC only** (Q-TEAM-4): `network_idp` rows; code flow with PKCE S256, `state` and `nonce`; `private_key_jwt` or a vault-encrypted secret. Identity is `(idp_id, sub)`, never email (OIDC Core §5.7); just-in-time (JIT) provisioning links an existing user only after that user completes a login with its existing credential in the same flow, never by email alone (D-TEAM-23), and a team IdP authenticates only its network. api keeps a sign-in's flow state between its start and `GET /auth/sso/callback` (state, nonce, PKCE code_verifier, IdP, network, redirect and the signed-in user that began it, for D-TEAM-23's link) as JSON under the Redis key `{sso_<state>}`, set with a ttl that is a settings field, 10 minutes by default, and taken with GETDEL, so a replayed `state` finds nothing; it is soft state, with no table and no cookie, and a lost Redis only restarts sign-ins in flight (§19.7; api-3; [owner decision 310](#od-310)).
-- **Domains.** TXT `_urnetwork-challenge.<domain>` (TM:601), whose challenge value api keeps with the domain's verification and daily check times (api-3; [owner decision 260](#od-260)), rechecked daily, dropped after 7 failed days, one network per domain, its mail records checked beside it by §15.9.1's check, which never drops a domain; at the first verification api mints the domain's `acme_token`, 16 random bytes in lowercase base32 with no padding, fixed for the row's life, the target `<acme_token>.acme.<root>` of the customer's one-time `_acme-challenge` CNAME (§12.8 step 3); `POST /auth/sso-discover` routes verified domains to their IdP, the team's oldest, and SSO-required teams refuse other sign-ins.
+- **Domains.** TXT `_urnetwork-challenge.<domain>` (TM:601), whose challenge value api keeps with the domain's verification and daily check times (api-3; [owner decision 260](#od-260)), rechecked daily, dropped after 7 failed days, one network per domain, its mail records checked beside it by §15.9.1's check, which never drops a domain; at the first verification api mints the domain's `acme_token`, 16 random bytes in lowercase base32 with no padding, fixed for the row's life, the target `<acme_token>.acme.<root>` of the customer's one-time `_acme-challenge` CNAME (§12.8 step 3); `POST /auth/sso-discover` routes verified domains to their IdP, the team's oldest still there, and SSO-required teams refuse other sign-ins.
 - **Requiring the IdP** (`POST /network/sso-required`, an Owner's). The rule stands only while it leaves a way in. Setting it needs an IdP, a verified domain, since a sign-in reaches the IdP through one alone, and an identity at that IdP of the caller and of the person whose network became the team (owner decision 854), who has no other account to link from. While it stands, the team's last verified domain is not removed. Owners and Admins get the network authority notice as soon as no domain is left whose record its newest check found, because the last such one failed its daily check or was removed or the rule was set on failing ones, and when the last verified domain is dropped the rule ends in the same transaction, with the system's admin event and the notice. Stopping the rule needs no Team tier, so a lapsed team is not held in it. An Owner's `reauth_deadline`, which only an IdP sign-in moves, is cleared for the caller who stops the rule and, once no verified domain is left, for the Owners not yet past theirs, or for every Owner where all are; other members sign in through the IdP again once a domain is verified.
-- **An IdP that is gone for good.** A provider that closed, or lost its keys, leaves the domain verifying, so nothing above ends the rule, and since only a sign-in there moves a `reauth_deadline`, every Owner bound by one is out within 7 days, in a team that requires the IdP or not. The operator lets the team out with `sidecarctl team idp-gone <env> <network_id> <domain> [--verify] [--owner=<member_id>] [--dry-run]` ([owner decision 274](#od-274)), in two runs with the team's DNS change between them. The first prints a fresh value, 256 random bits made by the server, which the team publishes as a second TXT record at `_urnetwork-challenge.<domain>`, beside the domain's standing one; run again, it prints the value that stands. `--verify` looks the record up and has no way round it: the standing challenge, an earlier value, another domain or another team's domain lets no team out. Found, one transaction ends the rule and clears the Owners' `reauth_deadline`, by the rule above for a team with no verified domain left; an Owner past theirs, whom the IdP may have ended, stays out while another Owner stands, unless the operator names that member with `--owner`. It writes the system's admin event for the rule (`sso_required.remove`) and one for each Owner (`member.reauth_clear`), and owes Owners and Admins the authority notice. Nobody gains a role by it. The value waits in Redis under `{sso_gone_<network_id>_<domain>}` for 48 h, a settings field, and a run that ends the rule uses it up. A team with nothing to change is told so, asked for no record and written nothing, so a second run is safe, and `--dry-run` says in either run what it would do and changes nothing.
+- **Taking an IdP away** (`POST /network/idp-remove {idp_id?}`, an Owner's; `ur admin idp remove`, and `ur admin idp` lists them). The team's domains lead to its oldest IdP, so a newer one is reached only once the older ones are removed: from the removal on they lead to the next, or to none. It is no way round the rule above. While the rule stands, the IdP the domains lead to is removed only if the next one has let in the caller and the person whose network became the team, which nobody can show before the domains lead there: so a team that changes its provider stops the rule, removes the old IdP, signs in through the new one and requires that. The only IdP is not removed while the rule stands. An IdP no domain leads to is removed freely and changes nothing else. With an IdP go its identities, so the same issuer added again knows nobody; a sign-in under way there, which ends refused; and the team's SCIM bearer, where the domains led to that IdP, since its directory holds it. Whom SCIM denied stays denied, and its queued changes stay queued. Sessions stay, but one that an IdP signed in counts as the team's IdP's only while the team has an IdP with an identity of its person: it neither signs in to the team's sites nor makes a new sign-in where the team requires its next IdP. With another IdP left, each `reauth_deadline` stands and a sign-in there moves it; only the person whose network became the team, who has no account to link from once out, has a deadline still ahead cleared where that IdP does not know them. With none left nothing could move a deadline, so those still ahead are cleared and the members stay as members without an IdP do: an Owner removes whoever the IdP had ended. A deadline that has passed stays in either case, an Owner's too, and that person stays out. Invitations and pending members stay: an invitation is an Owner's or Admin's word on an address, never the IdP's. The answer counts who was freed, who has to sign in through the next IdP and who stays out. It needs no Team tier, as stopping the rule needs none, writes `idp.remove`, with `scim_token.remove` and one `member.reauth_clear` for the IdP where they apply, and owes Owners and Admins the authority notice.
+- **An IdP that is gone for good.** A provider that closed, or lost its keys, leaves the domain verifying, so nothing above ends the rule, and since only a sign-in there moves a `reauth_deadline`, every Owner bound by one is out within 7 days, in a team that requires the IdP or not. The operator lets the team out with `sidecarctl team idp-gone <env> <network_id> <domain> [--verify] [--owner=<member_id>] [--dry-run]` ([owner decision 274](#od-274)), in two runs with the team's DNS change between them. The first prints a fresh value, 256 random bits made by the server, which the team publishes as a second TXT record at `_urnetwork-challenge.<domain>`, beside the domain's standing one; run again, it prints the value that stands. `--verify` looks the record up and has no way round it: the standing challenge, an earlier value, another domain or another team's domain lets no team out. Found, one transaction ends the rule and clears the Owners' `reauth_deadline`, by the rule above for a team with no verified domain left; an Owner past theirs, whom the IdP may have ended, stays out while another Owner stands, unless the operator names that member with `--owner`. It writes the system's admin event for the rule (`sso_required.remove`) and one for each Owner (`member.reauth_clear`), and owes Owners and Admins the authority notice. Nobody gains a role by it. The value waits in Redis under `{sso_gone_<network_id>_<domain>}` for 48 h, a settings field, and a run that ends the rule uses it up. A team with nothing to change is told so, asked for no record and written nothing, so a second run is safe, and `--dry-run` says in either run what it would do and changes nothing. An Owner let in again then takes the gone IdP away (above), which is what lets the team's domains lead to a new one.
 - **JIT and SCIM** (Team v1, Q-TEAM-3). A first IdP login creates a `pending` member, since unsigned IdP data adds no reader; the admin device that admits it issues an invite to the IdP-verified email, from which the member's first device enrolls (§8.5). Without SCIM, `network_member.reauth_deadline` (7 d) bounds access after IdP disablement. SCIM 2.0 (RFC 7643/7644) at `/scim/v2/<network_id>/` takes a hashed bearer (below): `active=false` denies at once and queues a `MemberRevoke` (7.10); until an admin device signs it, members still encrypt to that member's devices, which the console lists, unless `ServiceSettings.scim_signer` names an admin's indexer (§3.6; [owner decision 150](#od-150)), which signs such removals of members outside the AdminSet at once (D-TEAM-25). Group changes queue, each up to 7 days for an admin device, a group a team's own role compiles to among them, which is how an identity provider's group maps to a role (7.5; [owner decision 911](#od-911)); built-in roles never sync (TM:450-468).
 - **SCIM's bearer and queue** ([owner decision 321](#od-321)). The Owner-only Team route `POST /network/scim-token {remove?}` answers `ur-scim-<secret>` once, 32 random bytes in base32 as an invite's are written, and stores only its SHA-256 in the nullable column `network_team.scim_token_sha256` (MG6; api-2); a new bearer replaces the old at once, and `remove` clears the column, which turns SCIM off. api checks a presented bearer's SHA-256 against the column and answers 401 where the column is empty or differs, and SCIM's credential stays apart from CI's `client_credentials` grant. `GET /network/scim-changes` stays the console's and `ur admin`'s; the indexer `scim_signer` names reads the queue through the sidecar-classified `GET /sidecar/scim-changes` (7.4's allowlist), which api serves only to the client whose sidecar the newest projection's `ProjectionSettings.scim_signer` names, answering the queued `member_revoke` changes of members outside the AdminSet by the same rows and 403 to any other client; the daemon there signs those removals at once. That indexer acts on api's unsigned word, so a breached server can have it remove members outside the AdminSet, a denial only, since no reader is added (I-4), on a designation that is the owner's choice ([owner decision 150](#od-150); §2.10).
 
@@ -8968,8 +8969,8 @@ All three rename routes (server/controller/account_controller.go:13,160-256) cal
 
   ```text
   Network, role-gated  POST /network/team-create; GET /network/members; POST /network/member-invite|member-remove;
-                       POST /auth/network-switch; POST /network/idp; POST /network/domain-add|domain-verify|
-                       domain-remove; GET|POST /network/auth-keys|oauth-clients; POST /network/auth-key-revoke|
+                       POST /auth/network-switch; POST /network/idp|idp-remove; POST /network/domain-add|
+                       domain-verify|domain-remove; GET|POST /network/auth-keys|oauth-clients; POST /network/auth-key-revoke|
                        oauth-client-revoke|audit-webhook; GET /network/admin-events|scim-changes;
                        POST /network/scim-token (Owner only; 7.6); POST /network/member-invite-accept
                        (the invitee's own sign-in, which every role may send, the invitee not yet a member;
@@ -9678,8 +9679,12 @@ directory (one per team network, §16.11; owner decision 171): its admins are it
   directory RepoCreate in a network, and api one outside the team tier (§20.5)
 team_record (one live per team network; owner decision 303): filed, and a RepoDelete of it standing, as
   §7.5 says; api's verifier and readers refuse a second live one in a network, and api one outside the team
-  tier; its admins are its creator and the sidecars a RepoAdmin names, each while not read_only: a config
-  writer is none by being one, unlike in the directory
+  tier; its admins are its creator and the sidecars a RepoAdmin names, each while not read_only, and each
+  Owner's or Admin's sidecar that writes config heads, while consented (8.5) and not read_only, so a Team
+  whose creator's device is gone still administers its record; a Network or IT admin's sidecar is none by
+  being a config writer, unlike in the directory, since 8.5 lets neither role read the record. While a
+  sidecar that a row lets write the record stands, one that is an admin by role alone files its own entries
+  as deposits; once none stands, each keeps the record: its own stream, ingest and expiry (§16.8)
 authority statement (purpose authority; §7.9's proposal and cosigns):
 AuditOptIn{reader atoms, not_after} | AuditOptOut                  k of n (§7.9)
 
@@ -13952,7 +13957,8 @@ set by      ur mount add, ur mount share and git-remote-ur write committer.name 
 import      ur evs import <dir> [<ref>]: a repo admin's daemon fetches <dir>'s history into the bare
             repository and publishes it itself, not through the hook, as ordinary updates cut at commits of its
             tip's first-parent line (11.8), each with an EvsImport a repo admin's device signs over that push's
-            carried commits (owner decision 241), into a ref that has no tip or an owned ref of this sidecar;
+            carried commits (owner decision 241), into a ref that has no tip and keeps no files or an owned ref of
+            this sidecar;
             imported commits are held to no committer rule and travel as their bytes, trees that do not
             rebuild from names, modes and oids included (11.6; owner decision 236), so history stock git holds
             imports with its oids; a tree entry name with a slash, a tree naming one entry twice, a tag of a
@@ -13964,7 +13970,8 @@ import      ur evs import <dir> [<ref>]: a repo admin's daemon fetches <dir>'s h
             helper inside its helper, to 8 levels and 64 helpers an import; when the import ends it deletes
             its helpers, whose history evs keeps, so the pushes that name them stay replayable; one commit that
             changes more than 1,048,576 entries and a step that needs more than 16 sources are refused, naming
-            the commit; a rerun resumes from each ref's tip and the import's record of its helpers, and ur evs
+            the commit; a rerun resumes from each ref's tip and the import's record of its helpers, and forces no
+            push of somebody else's off a shared ref: past the source's tip it is done, short of it refused; ur evs
             import --abandon deletes the helpers of an import that will not be finished; a large merge into a
             busy shared ref takes the seal lease (11.8); from v1 it
             first uploads, through the agent, each git-lfs object the imported tips require (R, below)
@@ -14984,8 +14991,11 @@ sweep     evacuation, resolving each committed push or seal record that lists ca
           for observe's retained count staying flat while purge is on (owner decision 206), whose start reads the
           purge mode of the taskworker running it and, while that host reads anything but on, returns ErrSweepRetry
           for server/task's backoff, queueing one scan per metadata cluster only once it reads on, so a turn-on
-          never finishes under observe having deleted nothing (owner decision 412); §22.8's testHookBarrier sites
-          include the purge's hold/ reread and evacuation's staged decision
+          never finishes under observe having deleted nothing (owner decision 412); neither pass takes a version
+          that reads do not answer `collected` yet, a minute after the end of the minute that replaced it: such a
+          version stays for its readers in flight, and the pass runs once more over the same window when the last of
+          them is past it; §22.8's testHookBarrier sites include the purge's hold/ reread and evacuation's staged
+          decision
 budget    the purge is P2 work that u pays for at admission (accounts, above); HDD DELETEs spend no NVMe budget,
           and a candidate slot's DELETE writes ~3.5 KiB a drive
 ```
@@ -15355,7 +15365,10 @@ work      every taskworker job of 11.12 and 11.13 runs in the service: GC, hourl
           and TIME_ERROR are unsure, adjtimex's maxerror reported but not bounded, and otherwise, and on every
           other system, the step check, CLOCK_REALTIME against CLOCK_BOOTTIME, deleting nothing after a step
           (QD-1715) for one of two pauses, each a setting: 1 h after a jump of at most 10 minutes, longer than any
-          attempt in flight, and 26 h after a larger one (QD-1726); an app's jobs run only while the app is in use
+          attempt in flight, and 26 h after a larger one (QD-1726); the view is unsure as a store opens too, until it
+          has two readings, a second apart, and a sweep's pass due meanwhile, as the turn-on's is at each open of a
+          store that purges, waits for it, looking again every 10 s, no job having failed; an app's jobs run only
+          while the app is in use
 reading   wherever 11.6 to 11.14 say evs or the server, for a local store its holder's service is meant, the cluster
           being its store, taskworker its service and api's checks and appends of the log (§7.9) the holder's;
           usage events, §20's stored count, §19's metrics and §19.4's receipt-key rotation reach no local store, the
@@ -15473,15 +15486,20 @@ move      moving store to another indexer, or removing the store indexer, moves 
           for it writes its own again on its island. What an island cannot take stays on the device: a
           deposit and a record entry, each bound to the store left, a change of a mailbox or another repo the network
           makes one of, a tag, and a branch an import refuses, as one whose files need a git-lfs object that
-          neither the device nor its island holds, or one whose history the device no longer holds whole. Any other
+          neither the device, the checkout its mount names included, nor its island holds, one whose branch on the
+          island went another way or keeps files, or one whose history the device no longer holds whole: an object
+          that the branch itself reaches is gone or broken, whatever else git finds amiss. Any other
           failure of git, on a full disk or where a command was cut off, say, is no refusal: the branch is tried
-          again until it comes, and only the file changes of its own repo wait behind it. The fetch out of the
+          again until it comes, and only the file changes of its own repo wait behind it. A branch that the island
+          went on from meanwhile has come. The fetch out of the
           mount has no bound while git says something new: it ends after GitCommandTimeout of silence, and each
           that ends so gives the next twice as long, up to GitFetchSilentMaxTimeout. Until a repo's branches are
           there its file changes wait, and storage.status and `ur status` name it with why: its branches are on
-          their way, git was silent for too long, the disk is full, or another failure. What stays goes to the
-          store left should that take the
-          device back. Until then storage.status counts it (left, apart from queued), `ur storage left` lists it by kind,
+          their way, git was silent for too long, the disk is full, or another failure. A repo that cannot be
+          made or written yet keeps no other's back either, and one the person deletes on the island before all of it
+          came is not made again: what had not come stays. What stays goes to the store left should that take the
+          device back. Until then storage.status counts it (left, apart from queued, which on an island counts what is
+          still on its way there), `ur storage left` lists it by kind,
           repo, name and time, and `ur storage left <dir>` writes it into a new folder, the files and messages as
           they are, the branches as a git bundle, the entries as the record's export writes them: the person's own
           act, for text leaves the sealed store. What no longer reads stops nothing else: the folder's index names it
@@ -15913,7 +15931,10 @@ between   a device takes the hosted store with the first repo that moved, and th
           for an arriving one from the keys that came so far. A repo that evs keeps as moved from a stay before a
           move down counts as not there while the plan names the hosted store. A new repo is placed in the hosted
           store. While the old holder is away such a call says so, for a repo the log names, and never that the repo
-          is not there
+          is not there. The device's subscriptions are leased at the hosted store as it goes over, and those of a
+          repo still to come are asked for again at most SubscribeRetryMaxWait apart until it is there. Until then
+          what others write in that repo is heard at the hourly resync (§11.10), since no hint of the old holder's
+          reaches a device that went over
 bar       the same device goes on asking the old holder for its migrations and sends it the Owner's acts, so the bar,
           the questions and Done stay as the holder reports them (ST1, ST12). It asks on its own every
           HolderRetryInterval, and up to HolderRetryMaxInterval apart while no answer comes, sooner while a person
@@ -16044,6 +16065,9 @@ last      once the store is in use at the keeper and the old one has given its r
 give up   any device that may name a store indexer names one: the removal ends as an ordinary move of the store. While
           the store's log is on its way it takes no statement, so the keeper's own naming is signed and waits, and the
           keeper sends it ahead of the last step, which waits for it
+          The removal goes on under its own naming alone, whose nonce it keeps before the post, so a stop right after it
+          takes no later naming of a person's for its own. A person who names a device drops what the same device still
+          has waiting of an older naming. A removal nobody has started goes with any naming made since it was asked for
 left      each other device begins a new island, with a directory, a Genesis and an anchor of its own, never one it had
           before. What it had signed in the store left stands there. That store's holder answers it one read, the log
           up to its own leave (GET /network/config/projection), so a device that was away learns why it is refused:
@@ -34853,7 +34877,7 @@ Compiled from the sections' Interfaces subsections and the tables they point to 
 | `POST /network/team-create` | Network, role-gated | Convert the caller's personal network into a team in place ([owner decision 934](#od-934)) | §7.17 |
 | `GET /network/members`; `POST /network/member-invite`, `/member-remove` | Network, role-gated | Members and invitations | §7.17 |
 | `POST /auth/network-switch` | Network, role-gated | Switch the active network | §7.17 |
-| `POST /network/idp` | Network, role-gated | Configure the team's OIDC IdP | §7.17 |
+| `POST /network/idp`, `/idp-remove` | Network, role-gated | Configure the team's OIDC IdP; list its IdPs or take one away | §7.17 |
 | `POST /network/domain-add`, `/domain-verify`, `/domain-remove` | Network, role-gated | Verified domains | §7.17 |
 | `GET\|POST /network/auth-keys`, `/oauth-clients`; `POST /network/auth-key-revoke`, `/oauth-client-revoke` | Network, role-gated | Auth keys and OAuth clients for enrollment | §7.17 |
 | `POST /network/audit-webhook`; `GET /network/admin-events`, `/scim-changes` | Network, role-gated | Audit webhook, admin events, SCIM changes awaiting an admin | §7.17 |

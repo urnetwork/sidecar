@@ -201,6 +201,36 @@ func storeAnswerLost(err error) bool {
 	return errors.As(err, &operation) && (operation.Op == "read" || operation.Op == "write")
 }
 
+// storeAnswerLost, and in a browser every call the network failed: fetch says "failed" alone, whether the connection ended
+// under the answer or never stood, so a read lost there is asked for again too, which changes nothing.
+func (self *evsHttp) answerLost(err error) bool {
+	if storeAnswerLost(err) {
+		return true
+	}
+	var transport storeTransportFailure
+	return self.fetches && errors.As(err, &transport) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
+}
+
+// Whether err says nothing of what was asked, only that no answer to it came for now, from evs, gkm, or api for their
+// token: the connection failed, the holder is away, or the service or the front before it said it could not. The same
+// call may be answered later, so what shows it to a person says that and not that the act failed.
+func StoreUnanswered(err error) bool {
+	if evs, ok := EvsErrorOf(err); ok {
+		return evs.RefusesNothing() || evs.OutcomeUnknown &&
+			(evs.Status == http.StatusServiceUnavailable || evs.Status == http.StatusBadGateway || evs.Status == http.StatusGatewayTimeout)
+	}
+	if gkm, ok := GkmErrorOf(err); ok {
+		return gkm.RefusesNothing()
+	}
+	if errors.Is(err, errEvsNoServiceToken) || errors.Is(err, errGkmNoServiceToken) {
+		// the request never went: api gave no token for now, or refused one for good
+		return !sidecarServiceTokenRefusalOf(err).final
+	}
+	var transport storeTransportFailure
+	_, holderOffline := EvsHolderOfflineOf(err)
+	return errors.As(err, &transport) || holderOffline || errors.Is(err, ErrGkmNoAnswer)
+}
+
 // Every answer of evs's but a 200 (§11.20), as EvsRefusalReply carries it. Its text names the status and code and
 // never a path, an id or a token.
 type EvsError struct {
@@ -373,6 +403,9 @@ type evsCall struct {
 	retry bool
 	// Whether an answer cut in its middle ends the call at once, its caller asking for the rest (evs_read_resume.go).
 	cutOnce bool
+	// Whether a token exchange that api refuses for now ends the call at once, its caller asking again in a wait of its
+	// own (PlaceWholeMigration).
+	tokenOnce bool
 	// Whether a 202 answers as a 200 does: a route that queues its work, as POST .../drops/preview does.
 	accepted bool
 	// A route with a smaller refusal envelope can enforce its bound before the shared protobuf decoder.
@@ -544,6 +577,8 @@ type evsHttp struct {
 	stateLock sync.Mutex
 	// closed and dropped at each setEndpoint, made at the first endpointSwapped; nil while nothing waits
 	swapped chan struct{}
+	// the requests go through a browser's fetch, which answers one error for every loss (answerLost)
+	fetches bool
 }
 
 // One endpoint as a call takes it, read once per attempt so a swap is atomic.
@@ -558,6 +593,8 @@ type evsHttpEndpoint struct {
 	observeStoreMove func(error)
 	// The same of a repo that stands stopped for a move.
 	observeStoreStop func(repoId Id)
+	// nil but for the hosted store of a device that followed a move there
+	following storageFollowingTransport
 }
 
 // A durable queue operation may use only the endpoint selected for the operation.
@@ -597,13 +634,14 @@ type evsHttpResponse struct {
 // Swaps the endpoint every later attempt takes. A hosted endpoint sends exactly as the fields do.
 func (self *evsHttp) setEndpoint(endpoint StorageEndpoint) {
 	transport := endpoint.Transport
+	following, _ := transport.(storageFollowingTransport)
 	if !endpoint.PeerAuthenticated {
 		transport = wrapSidecarApiTransport(transport)
 	}
 	self.endpoint.Store(&evsHttpEndpoint{
 		baseUrl: endpoint.Url, transport: transport, serviceToken: endpoint.Token, forgetServiceToken: endpoint.ForgetToken,
 		peerAuthenticated: endpoint.PeerAuthenticated, observeStoreMove: endpoint.observeStoreMove,
-		observeStoreStop: endpoint.observeStoreStop,
+		observeStoreStop: endpoint.observeStoreStop, following: following,
 	})
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -637,6 +675,17 @@ func (self *evsHttp) defaultEndpoint() *evsHttpEndpoint {
 	return &evsHttpEndpoint{
 		baseUrl: self.baseUrl, transport: self.transport, serviceToken: self.serviceToken, forgetServiceToken: self.forgetServiceToken,
 	}
+}
+
+// Whether err is the hosted store's refusal of a repo it does not hold yet, whose store is still moving up there: not there,
+// arriving, or moved at an earlier move down (storage_follow.go's reads row).
+func (self *evsHttp) repoToCome(err error) bool {
+	if !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND) && !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING) &&
+		!IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED) {
+		return false
+	}
+	following := self.currentEndpoint().following
+	return following != nil && following.followsStore()
 }
 
 // Uses the endpoint authorized by the operation.
@@ -825,14 +874,14 @@ func (self *evsHttp) sendReadCounted(ctx context.Context, call *evsCall, attempt
 
 // Whether a read's answer was lost with its connection to hosted evs, and may be asked for once more.
 func (self *evsHttp) asksAgain(call *evsCall, err error, attempt int) bool {
-	return call.retry && storeAnswerLost(err) && attempt < self.settings.ReadRetryCount && !self.currentEndpoint().peerAuthenticated
+	return call.retry && self.answerLost(err) && attempt < self.settings.ReadRetryCount && !self.currentEndpoint().peerAuthenticated
 }
 
 // Whether api answered a read's token exchange with a 429 or a 5xx, which refuse nothing, as an api that has just started
 // answers until it has loaded the network's state, and the read may ask once more, after the wait it answers.
 func (self *evsHttp) asksTokenAgain(call *evsCall, err error, attempt int) (time.Duration, bool) {
 	var apiErr *SidecarApiError
-	if !call.retry || self.settings.ReadRetryCount <= attempt || !errors.Is(err, errEvsNoServiceToken) || !errors.As(err, &apiErr) {
+	if !call.retry || call.tokenOnce || self.settings.ReadRetryCount <= attempt || !errors.Is(err, errEvsNoServiceToken) || !errors.As(err, &apiErr) {
 		return 0, false
 	}
 	refusal := sidecarServiceTokenRefusalOf(err)

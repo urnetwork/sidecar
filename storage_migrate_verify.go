@@ -437,7 +437,7 @@ func (self *storageMigrationRun) checkMerged(ctx context.Context, repo *SidecarM
 
 // Keeps a changed or temporarily unreachable cut pending. Other refusals keep their original status.
 func storageMigrateSourceReleaseError(err error) error {
-	if storageMigrateRetryableRepoError(err) || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED) {
+	if StoreUnanswered(err) || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED) {
 		return errors.Join(errStorageMigrateSourcePending, err)
 	}
 	return err
@@ -466,7 +466,7 @@ func (self *storageMigrationRun) finishMergeSource(ctx context.Context, repo *Si
 	switch {
 	case err == nil, errors.Is(err, ErrStorageMigrateKeysWaits):
 		return repo.Step, pending
-	case storageMigrateRetryableRepoError(err):
+	case StoreUnanswered(err):
 		return repo.Step, errors.Join(pending, err)
 	default:
 		return repo.Step, err
