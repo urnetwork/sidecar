@@ -289,7 +289,8 @@ func (self *aclPolicyReader) readRoles() ([]*AclOwnRole, error) {
 			case "builtIn":
 				return text(&role.BuiltIn, func(text string) (string, error) {
 					if _, found := aclRoleBuiltIns[text]; !found {
-						return "", aclPolicyRefusal("not a built-in role")
+						// a later release may have more of them, so the log holds here (owner decision 1247)
+						return "", aclPolicyUnknown("not a built-in role that this release knows")
 					}
 					return text, nil
 				})
