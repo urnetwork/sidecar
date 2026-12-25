@@ -171,6 +171,7 @@ func TestEvsReadAsksAgainWhereABrowserSaysOnlyThatItFailed(t *testing.T) {
 	for _, test := range []struct {
 		name    string
 		fetches bool
+		offline bool
 		cuts    []evsTestCut
 		count   int
 		fails   bool
@@ -178,11 +179,12 @@ func TestEvsReadAsksAgainWhereABrowserSaysOnlyThatItFailed(t *testing.T) {
 		{name: "once in a browser", fetches: true, cuts: []evsTestCut{lost}, count: 2},
 		{name: "in the middle in a browser", fetches: true, cuts: []evsTestCut{{byteCount: 3, err: errors.New("network error")}}, count: 2},
 		{name: "each time in a browser", fetches: true, cuts: []evsTestCut{lost, lost, lost, lost, lost}, count: 4, fails: true},
+		{name: "in a browser with no network", fetches: true, offline: true, cuts: []evsTestCut{lost}, count: 1, fails: true},
 		{name: "a dial that failed elsewhere", cuts: []evsTestCut{lost}, count: 1, fails: true},
 	} {
 		client := newEvsTestClient(t, nil, newEvsTestStore(t)).client
 		store := &evsTestCutStore{reply: reply, cuts: test.cuts}
-		client.http.transport, client.http.fetches = store, test.fetches
+		client.http.transport, client.http.fetches, client.http.offline = store, test.fetches, func() bool { return test.offline }
 		read, _, err := client.postRead(t.Context(), evsTestId("repo"), &protocol.EvsReadRequest{RefId: evsTestId("ref").Bytes()})
 		if store.count != test.count {
 			t.Errorf("%s: %d requests, want %d", test.name, store.count, test.count)

@@ -205,15 +205,17 @@ func storeAnswerLost(err error) bool {
 }
 
 // storeAnswerLost, and in a browser every call the network failed: fetch says "failed" alone, whether the connection ended
-// under the answer or never stood, so a read lost there is asked for again too, which changes nothing. Someone offline waits
-// ReadRetryCount times ReadRetryWait for it, 3 s by default, and is then told that the store can't be reached.
+// under the answer or never stood, so a read lost there is asked for again too, which changes nothing. Where the browser
+// knows that its device has no network, the person is told at once, as on any other device; on a network that leads
+// nowhere it takes ReadRetryCount times ReadRetryWait, 3 s by default.
 func (self *evsHttp) answerLost(err error) bool {
 	if storeAnswerLost(err) {
 		return true
 	}
 	var transport storeTransportFailure
 	return self.fetches && errors.As(err, &transport) && !errors.Is(err, ErrEvsHolderOffline) &&
-		!errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
+		!errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) &&
+		(self.offline == nil || !self.offline())
 }
 
 // Whether err says nothing of what was asked, only that no answer to it came for now, from evs, gkm, or api for their
@@ -585,6 +587,8 @@ type evsHttp struct {
 	swapped chan struct{}
 	// the requests go through a browser's fetch, which answers one error for every loss (answerLost)
 	fetches bool
+	// whether that browser says its device has no network, where no read is asked for again
+	offline func() bool
 }
 
 // One endpoint as a call takes it, read once per attempt so a swap is atomic.
