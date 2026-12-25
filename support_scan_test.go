@@ -232,6 +232,55 @@ func TestSupportScanAsksAgainOnceMoreOfAConfirmedMessageIsHidden(t *testing.T) {
 	}
 }
 
+// What the person keeps again of a message they sent knowing what it holds is nothing to ask them about: it goes while every
+// byte of it that is hidden was hidden as they decided, however the list finds it now.
+func TestSupportScanSendsAConfirmedMessageOnceLessOfItIsHidden(t *testing.T) {
+	const first, second = "blue-harbor-4417", "grey-pier-9027"
+	for _, c := range []struct {
+		name      string
+		told, now []string
+		maxCount  int
+		sent      bool
+	}{
+		{name: "one of two kept", told: []string{first, second}, now: []string{second}, sent: true},
+		{name: "a part of one", told: []string{first}, now: []string{"harbor"}, sent: true},
+		{name: "two found as one", told: []string{"blue-harbor", "-4417"}, now: []string{first}, sent: true},
+		{name: "one in the other's place", told: []string{first}, now: []string{second}},
+		{name: "more around it", told: []string{"harbor"}, now: []string{first}},
+		{name: "too many to keep, the same", told: []string{first, second}, now: []string{first, second}, maxCount: 1, sent: true},
+		{name: "too many to keep, others", told: []string{first, second}, now: []string{first, "it"}, maxCount: 1},
+	} {
+		func() {
+			defer nameTestCase(t, c.name)()
+			for _, inFile := range []bool{false, true} {
+				world := newTestSupportWorld(t)
+				if 0 < c.maxCount {
+					world.client.settings.HiddenSpanMaxCount = c.maxCount
+				}
+				args := testSupportPersonArgs("I mean " + first + " and " + second + ", and it")
+				if inFile {
+					args.Files, args.Text = []*SupportFile{{Name: "one.txt", Data: []byte(args.Text)}}, "see the file"
+				}
+				args.SecretConfirmed = true
+				world.hide(c.told...)
+				world.service.failNext = 1
+				sent, err := world.send(args)
+				if err != nil || sent.Outcome != SupportOutcomeQueued {
+					t.Fatalf("confirmed it is answered %+v, %v", sent, err)
+				}
+				world.pass()
+				world.hide(c.now...)
+				world.clock.advance(world.client.settings.RetryMaxInterval)
+				world.pass()
+				message := testSupportOutboxMessage(world.outbox(), sent.ClientRef)
+				if posts := len(world.service.snapshot()); (posts == 1) != c.sent || (message == nil) != c.sent || message != nil && message.Hold != SupportHoldSecret {
+					t.Errorf("in a file %t: it is %+v after %d posts", inFile, message, posts)
+				}
+			}
+		}()
+	}
+}
+
 // What the person hid on another device while this one was offline holds back a message that waited here: the list takes it
 // before the message is scanned, once for all that wait. A message just written asks for nothing.
 func TestSupportScanTakesWhatWasHiddenElsewhere(t *testing.T) {

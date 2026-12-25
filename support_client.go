@@ -602,9 +602,9 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 	}
 	found, err := scanner.scan(text, names, fileTypes, read)
 	// what a person who sends it all the same was told of, nil for nothing (checkHidden)
-	var secretPlaces []byte
+	var hidden []supportHiddenSpans
 	if err == nil && found != nil && person && args.SecretConfirmed {
-		secretPlaces, err = scanner.places(text, names, fileTypes, read)
+		hidden, err = scanner.places(text, names, fileTypes, read)
 	}
 	if err != nil {
 		var refusal *SupportRefusalError
@@ -746,8 +746,8 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 		Disclosure:    disclosureVersion,
 		Scope:         scope,
 
-		SecretConfirmed: secretPlaces != nil,
-		SecretPlaces:    secretPlaces,
+		SecretConfirmed: hidden != nil,
+		Hidden:          hidden,
 	}
 	if args.Sender != nil {
 		item.AgentId = args.Sender.AgentId
@@ -1513,7 +1513,7 @@ func (self *SupportClient) post(owner supportWriteOwner, item *supportOutboxItem
 			case SupportRefusalOf(err) == SupportRefusalPaused:
 				stored.Hold = SupportHoldPaused
 			case SupportRefusalOf(err) == SupportRefusalSecretInMessage:
-				stored.Hold, stored.SecretConfirmed, stored.SecretPlaces = SupportHoldSecret, false, item.SecretPlaces
+				stored.Hold, stored.SecretConfirmed, stored.Hidden = SupportHoldSecret, false, item.Hidden
 			case errors.Is(err, ErrSupportUnchecked):
 				stored.Hold = SupportHoldUnscanned
 			}

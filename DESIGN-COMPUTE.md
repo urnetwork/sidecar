@@ -10800,7 +10800,8 @@ secrets     the record's redaction patterns (DESIGN §16.7) with the person's re
             cannot be read sends nothing, whoever wrote the message and whatever they confirm, and both are told so. A
             message that waited is scanned once more as it leaves, and one with what its person hid meanwhile stays
             not_sent, hold secret_in_message, until they send it again themselves.
-            What they decided to send goes while no more of it is hidden than they were told of.
+            What they decided to send goes while no more of it is hidden than they were told of; what they keep again
+            meanwhile asks for nothing.
             A person's enumerated report has no words, and goes unscanned.
             One an earlier try may have brought to support, its answer lost, is asked about there by its client_ref and
             taken as posted where support holds it; only what a file of it holds is refused then.
