@@ -19,8 +19,9 @@
 //	lost     while a hosted network's keys are lost its runs do not read, and it judges a caller by the harnesses' programs
 //	         above it and by the marks they give what they start (agent_mark.go), so a person's git, exports and mail of
 //	         the other networks go on (HarnessAncestorOrNamed)
-//	none     a daemon that hosts no network, or none with a store, has no runs, and the first network is started, joined or
-//	         recovered on one: there the same programs and marks judge a caller (Daemon.HarnessAncestor)
+//	none     a daemon that hosts no network has no runs, and the first network is started, joined or recovered on one: there
+//	         the same programs and marks judge a caller (Daemon.HarnessAncestor). Where networks are hosted and none has a
+//	         store, nobody can say that a caller is no run's, and each counts as one (decision 1408)
 //
 // Which run a caller is, and whether it is one, is read once, at the first content the call opens: a call that opens
 // none pays nothing. See evs_content_guard.go for what the guard cannot stop.
@@ -99,7 +100,8 @@ func init() {
 			sidecars: func() []daemonContentRuns {
 				runs := []daemonContentRuns{}
 				for _, network := range daemon.Sidecars() {
-					// one without a store keeps no runs, so it can say of nobody that they are none: it counts as not hosted
+					// one without a store keeps no runs, so it can say of nobody that they are none: beside one that has a store
+					// it isn't asked, and where none has one, Daemon.HarnessAncestor takes every caller for an agent's
 					if network.Sidecar != nil && network.Sidecar.instance != nil {
 						runs = append(runs, network.Sidecar)
 					}

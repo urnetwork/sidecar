@@ -786,7 +786,7 @@ func TestContentGuardReadsAnUnknownCallerAsAnAgent(t *testing.T) {
 		network := testNetworkId
 		sidecar := &Sidecar{settings: testDefaultSettings(), networkId: &network}
 		if stored {
-			// what keeps the runs; without it the Sidecar has none
+			// what keeps the runs; without it nobody can say whose the caller is, so each is an agent's (decision 1408)
 			sidecar.instance, _, _ = newTestRunStoreOn(t, NewSidecarMemoryBackend())
 		}
 		daemon := newDispatchTestDaemon(t)
@@ -811,13 +811,18 @@ func TestContentGuardReadsAnUnknownCallerAsAnAgent(t *testing.T) {
 			t.Logf("this system names no process: %v", err)
 			continue
 		}
-		if response := call(daemon, os.Getpid()); response.Error != nil || ran != 1 {
+		passes := 0
+		if stored {
+			passes = 1
+		}
+		if response := call(daemon, os.Getpid()); (response.Error == nil) != stored || ran != passes ||
+			!stored && !strings.Contains(response.Error.Message, ErrDaemonMethodPersonOnly.Error()) {
 			t.Fatalf("stored %t, this process, no run above it: %+v, ran %d times", stored, response.Error, ran)
 		}
 		// the same pid, which another process had when it connected
 		other := &DaemonHello{UrLocal: 1, Mode: DaemonModeControl, Version: "synthetic-version"}
 		other.setPeer(ProcessIdentity{Pid: os.Getpid(), StartMillis: daemonPeerEnded})
-		if response := daemon.dispatch([]byte(line), &daemonSession{hello: other}, runUnbounded); response.Error == nil || ran != 1 {
+		if response := daemon.dispatch([]byte(line), &daemonSession{hello: other}, runUnbounded); response.Error == nil || ran != passes {
 			t.Errorf("stored %t, a caller whose pid was handed on was let through, ran %d times", stored, ran)
 		}
 		if !stored {
@@ -911,8 +916,8 @@ func TestContentGuardWhileANetworksKeysAreLost(t *testing.T) {
 // A daemon that hosts no network, as the one the first network is started or recovered on, knows an agent's shell by its
 // harness's program above it or by the mark that the harness gave it: every method that is the person's alone, each that
 // takes a confirmation among them but those of daemonAgentConfirms, is refused to it before its handler runs, and the
-// person in their own terminal reaches each. A program of a harness that isn't listed and gives no mark passes. A network
-// that has no store keeps no runs either, and changes none of it.
+// person in their own terminal reaches each. A program of a harness that isn't listed and gives no mark passes. Where a
+// hosted network has no store, nobody can say whose a caller is, and every one counts as an agent (decision 1408).
 func TestContentGuardWithNoNetworkHosted(t *testing.T) {
 	for _, storeless := range []bool{false, true} {
 		testContentGuardByMarks(t, storeless)
@@ -956,7 +961,10 @@ func testContentGuardByMarks(t *testing.T, storeless bool) {
 	}
 	for _, name := range names {
 		line := `{"jsonrpc":"2.0","id":1,"method":"` + name + `","ur_confirmed":true}`
-		agents := []int{40, 20, 80, 0, 999}
+		agents, people := []int{40, 20, 80, 0, 999}, []int{50, 70}
+		if storeless {
+			agents, people = append(agents, people...), nil
+		}
 		// how often an agent's confirmed call reaches the handler, which judges it itself: never, but for daemonAgentConfirms
 		reached := 0
 		for _, pid := range agents {
@@ -970,12 +978,12 @@ func testContentGuardByMarks(t *testing.T, storeless bool) {
 				t.Fatalf("%s from process %d ran %d times, want %d", name, pid, ran[name], reached)
 			}
 		}
-		for _, pid := range []int{50, 70} {
+		for _, pid := range people {
 			if response := dispatchTestFrom(daemon, DaemonModeControl, line, pid); response.Error != nil {
 				t.Fatalf("%s from process %d: %v", name, pid, response.Error)
 			}
 		}
-		if ran[name] != reached+2 {
+		if ran[name] != reached+len(people) {
 			t.Errorf("%s ran %d times", name, ran[name])
 		}
 	}
