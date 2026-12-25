@@ -46,6 +46,36 @@ func (self *harnessAgent) fileParkedThreads(ctx context.Context) {
 	}
 }
 
+// Closes the threads of the run's calls that no longer wait, which a daemon that died as one was decided left open. It
+// runs before the calls a restart took up are watched, since a watched call's own end says what came of it.
+func (self *harnessAgent) closeSettledParks(ctx context.Context) {
+	// the threads first: a call is known before its thread is filed, so one that parks meanwhile keeps its own
+	versions, err := self.harness.threads.store.List(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			self.harness.log.Warningf("[harness]the decided actions' threads could not be read: %v", err)
+		}
+		return
+	}
+	waiting := map[string]bool{}
+	for _, view := range self.harness.ParkedCalls(self.run.Id()) {
+		waiting[view.Id.String()] = true
+	}
+	if ctx.Err() != nil {
+		// the agent closes, and its calls leave to wait for the next daemon
+		return
+	}
+	for _, version := range versions {
+		thread := version.Thread
+		if version.Flagged || !thread.State.Counted() || thread.What != ThreadWhatParkedCall || waiting[thread.Where.Message] ||
+			thread.Source.RunId == nil || *thread.Source.RunId != self.run.Id() ||
+			thread.Source.AgentId == nil || *thread.Source.AgentId != self.id {
+			continue
+		}
+		self.harness.parked.closeThread(thread.Id, nil)
+	}
+}
+
 // What settled a parked call, as its thread's evidence says it (§36.7: its Finish is the approval).
 func harnessParkedEvidence(call *HarnessParkedCall) string {
 	if call == nil {
