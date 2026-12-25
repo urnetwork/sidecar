@@ -387,6 +387,7 @@ type testMovedKeysAway struct {
 	askCount  int
 }
 
+// Counts the question, which nobody answers.
 func (self *testMovedKeysAway) MovedFormOwed(ctx context.Context, state GkmAuthView, repoId Id) (bool, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -394,6 +395,7 @@ func (self *testMovedKeysAway) MovedFormOwed(ctx context.Context, state GkmAuthV
 	return false, context.DeadlineExceeded
 }
 
+// Fails, as nothing is known to be owed.
 func (self *testMovedKeysAway) VouchMovedForm(ctx context.Context, repoId Id) error {
 	return errors.New("vouched for keys nobody said are owed")
 }

@@ -27,6 +27,7 @@ type evsTestExportRefs struct {
 	tips    map[string]EvsGitOid
 }
 
+// The repo with main pushed; it skips the test where there is no system git.
 func newEvsTestExportRefs(t *testing.T) *evsTestExportRefs {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
@@ -56,6 +57,7 @@ func (self *evsTestExportRefs) push(world *evsTestWorld, name string) {
 	self.tips[name] = tip
 }
 
+// Pushes another ref with a commit of its own, and answers its world.
 func (self *evsTestExportRefs) other(name string) *evsTestWorld {
 	self.t.Helper()
 	other := self.world.otherRef([]byte(name))
@@ -63,6 +65,7 @@ func (self *evsTestExportRefs) other(name string) *evsTestWorld {
 	return other
 }
 
+// Exports the refs named, all of them where none is, as a client that has read nothing yet.
 func (self *evsTestExportRefs) export(dir string, refNames ...string) (*EvsExportResult, error) {
 	args := &EvsExportArgs{Dir: dir}
 	for _, name := range refNames {

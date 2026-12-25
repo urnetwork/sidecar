@@ -221,6 +221,7 @@ type discoveryTestFailingStore struct {
 
 var errDiscoveryTestStoreFull = errors.New("no space left on the disk")
 
+// Refuses to begin a file while the store fails.
 func (self *discoveryTestFailingStore) Create(name string) (SidecarStoreWriter, error) {
 	if self.failing.Load() {
 		return nil, errDiscoveryTestStoreFull

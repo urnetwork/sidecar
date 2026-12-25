@@ -1179,6 +1179,7 @@ type testLogHungWitness struct {
 	answered chan struct{}
 }
 
+// The hung witness answers nothing until the call ends; every other one refuses a call that has ended.
 func (self *testLogHungWitness) AddCheckpoint(ctx context.Context, url string, request []byte) (*sidecar.RecordLogWitnessAnswer, error) {
 	if url == self.hung.args().Url {
 		self.asked <- struct{}{}

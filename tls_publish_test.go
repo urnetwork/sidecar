@@ -48,6 +48,7 @@ func (self *tlsPublishTestEndpoint) isClosed() bool {
 	return self.closed
 }
 
+// As many sessions of older protocols as the test says.
 func (self *tlsPublishTestEndpoint) OlderTlsSessionCount() uint64 {
 	return self.olderCount
 }
