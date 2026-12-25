@@ -61,6 +61,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -198,8 +199,9 @@ func askStoreAgain(request *http.Request) {
 	request.Header["Idempotency-Key"] = []string{}
 }
 
-// Whether err is an answer lost with a connection that stood: it ended, or its read or write failed. A store the dial
-// did not reach, and a call its caller or its deadline ended, are none.
+// Whether err is an answer lost with a connection that stood: it ended, or its read or write failed, or on HTTP/2, which
+// the lb speaks, the answer's stream alone was reset, or the lb went away under it. A store the dial did not reach, and
+// a call its caller or its deadline ended, are none.
 func storeAnswerLost(err error) bool {
 	var transport storeTransportFailure
 	if !errors.As(err, &transport) || errors.Is(err, ErrEvsHolderOffline) {
@@ -209,7 +211,34 @@ func storeAnswerLost(err error) bool {
 		return true
 	}
 	var operation *net.OpError
-	return errors.As(err, &operation) && (operation.Op == "read" || operation.Op == "write")
+	if errors.As(err, &operation) && (operation.Op == "read" || operation.Op == "write") {
+		return true
+	}
+	var stream storeStreamError
+	if errors.As(err, &stream) {
+		return stream.Code == storeStreamInternalError
+	}
+	return strings.Contains(transport.Error(), storeConnectionGoneText)
+}
+
+// RFC 9113's INTERNAL_ERROR, with which nginx and net/http's server end an answer whose upstream or handler died: what
+// closes the connection on HTTP/1.1. Every other code says something of the request, or net/http acts on it itself.
+const storeStreamInternalError = 0x2
+
+// How net/http says that a server which had said GOAWAY ended the connection with the answer outstanding. It exports no
+// type for it.
+const storeConnectionGoneText = "http2: server sent GOAWAY and closed the connection"
+
+// net/http's error for one HTTP/2 stream, which it does not export and hands to errors.As for a struct of these names.
+type storeStreamError struct {
+	StreamID uint32
+	Code     uint32
+	Cause    error
+}
+
+// The stream's code alone.
+func (self storeStreamError) Error() string {
+	return fmt.Sprintf("http2 stream error %d", self.Code)
 }
 
 // storeAnswerLost, and in a browser every call the network failed: fetch says "failed" alone, whether the connection ended

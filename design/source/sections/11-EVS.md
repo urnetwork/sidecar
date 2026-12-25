@@ -3843,7 +3843,9 @@ older     an import merges a store as old as its export, so a device that went o
           and never dropped unsaid. A git mount keeps the tip each ref had, as a push of that list, and applies the ref
           again from its start, a branch the store in use does not have going from it as after its deletion; a
           clone's own commits stay in it, for the person to push or not. A mirror keeps what it held of a ref past
-          the export, with no alarm, however far the store in use goes on; its other refs sync on. `ur storage status`
+          the export, with no alarm, however far the store in use goes on, which it tells by the statement that store
+          has at the version held; its other refs sync on, and each ERASE the store in use takes since is applied to
+          its slot copies also where it keeps the erasure ref so. `ur storage status`
           says when the export was taken, how many changes are kept aside, and how many the device had read and no
           longer holds. Each ERASE it holds that the export predates it sends to the destination again before that
           first read answers (11.12's residual row), and holds on to for another import, whatever it destroyed. Each

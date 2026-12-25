@@ -6771,6 +6771,9 @@ queue(r):               QueueFirstDelay after a LOCAL update, then at most once 
    tip moved            replay and settle: the rule keeps, follows or conflicts; then again
    a final refusal      (REF_MODE, SCOPE, a limit, VERSIONING): hold {code}: `ur status` shows it and the queue
                         waits for the local ref to move or `ur evs retry`; the commits stay on the local ref
+   no room              (the store's device at its cap or its disk's reserve): nothing held; pushed again every
+                        QueueRetryInterval, a push of the device's write queue (§11.11) as its oldest change, with no
+                        attempt left open, so that the removals which make room go past it
    offline              the queue waits for the connection; at reconnect it builds on the generation then current
    an import's helper   a ref under ur/<this sidecar>/import/ takes no client update but its deletion, refused
                         before the journal (`ng <r> import helper`); a deletion is queued as any other
@@ -15167,7 +15170,8 @@ resume, by any admin's ordering desktop that reads a `next` in the file or in th
     the file is at s + 1 and the row at s with that key's thumbprint as next: R6 was done. Go on at R7
     neither key is the account's: raise tls_account_lost. Nothing on our side recovers it (17.5)
     K_s is refused and this desktop cannot read K': the change may be made. It asks again at the next poll while a
-        repo the row names does not read, and only once both read and hold no K' is the account lost
+        repo the row names does not read, or holds a key file its build does not, and only once both read and hold
+        no K' is the account lost
 ```
 
 Under the claim the desktop reads the row again, since the work list it began from may be older than another's `roll_begin`. A change that ends on an error, the CA not answering or T not this user's say, sends `release`: no order goes under a held rollover lock, and a change tried again each poll would otherwise hold it for good. Only a KeyChange the CA did not answer keeps the claim until its lease ends, since the CA may make it yet.
