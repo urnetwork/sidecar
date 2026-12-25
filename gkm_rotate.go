@@ -420,13 +420,13 @@ func (self *gkmGroupManager) rotateDraft(ctx context.Context, state GkmAuthView,
 }
 
 // Step 3: the claim of the draft's generation. Returns the key on 201, or the winner on 412; an outcome it cannot
-// learn is read back from gen/.
+// learn is read back from gen/. A claim gkm shed waits and goes again, its deliveries staged and nothing of it written.
 func (self *gkmGroupManager) claim(ctx context.Context, groupId Id, draft *gkmRotateDraft) (*EvsRepoKey, *bridge.Signed, error) {
 	client := self.client
 	rotate := draft.generation.Rotate
 	generation := rotate.GetGeneration()
 	barrierKey := gkmPathId(groupId) + ":" + strconv.FormatUint(generation, 10)
-	for sendCount := 0; sendCount < max(1, client.settings.RotateClaimSendCount); sendCount += 1 {
+	for sendCount, shedCount := 0, 0; sendCount < max(1, client.settings.RotateClaimSendCount); {
 		testHookBarrier(gkmBarrierRotateClaimBefore, barrierKey)
 		err := client.args.Api.ClaimGeneration(ctx, self.repoId, groupId, generation, draft.generation.Signed)
 		testHookBarrier(gkmBarrierRotateClaimAfter, barrierKey)
@@ -444,6 +444,12 @@ func (self *gkmGroupManager) claim(ctx context.Context, groupId Id, draft *gkmRo
 		case refused && (gkmError.Status == http.StatusForbidden || gkmError.Status == http.StatusConflict):
 			// its signer, auth or time check: gkm's state is ahead of this one, or this clock is off
 			return nil, nil, fmt.Errorf("%w: gkm refused the claim of generation %d", ErrGkmWait, generation)
+		case refused && gkmError.Status == http.StatusTooManyRequests && shedCount+1 < client.settings.ShedSendCount:
+			shedCount += 1
+			if err := client.waitShed(ctx, gkmError); err != nil {
+				return nil, nil, err
+			}
+			continue
 		case refused:
 			return nil, nil, err
 		case ctx.Err() != nil:
@@ -468,6 +474,7 @@ func (self *gkmGroupManager) claim(ctx context.Context, groupId Id, draft *gkmRo
 			return nil, winner, nil
 		}
 		// nothing there: the same bytes go again
+		sendCount += 1
 	}
 	return nil, nil, gkmUnanswered("the claim of generation %d", generation)
 }
