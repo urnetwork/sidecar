@@ -9,6 +9,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -17,9 +18,20 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// The bubble's clock on a computer that may sleep: the time of day goes on through a sleep, and no timer does.
+type sleepingTestClock struct {
+	RealClock
+	slept atomic.Int64
+}
+
+func (self *sleepingTestClock) Now() time.Time {
+	return self.RealClock.Now().Add(time.Duration(self.slept.Load()))
+}
+
 // A feed in a synctest bubble, whose versions route answers what the test sets and notes when it was asked.
 type unhintedTestWorld struct {
 	feed    *pushFeed
+	clock   *sleepingTestClock
 	started time.Time
 	// the route's next page, nil while the service gives no answer
 	versions map[string]uint64
@@ -35,10 +47,10 @@ type unhintedTestWorld struct {
 // Inside the bubble, whose synctest.Wait orders the test's reads and writes with the feed's loop.
 func newUnhintedTestWorld(t *testing.T, interval time.Duration, versions map[string]uint64) *unhintedTestWorld {
 	t.Helper()
-	world := &unhintedTestWorld{started: time.Now(), versions: versions}
+	world := &unhintedTestWorld{clock: &sleepingTestClock{}, started: time.Now(), versions: versions}
 	settings := DefaultPushClientSettings()
 	settings.UnhintedRefetchInterval = interval
-	feed, err := newPushFeed(t.Context(), settings, newTestPushStore(), nil, NewNoopLogger(), nil, world.answer)
+	feed, err := newPushFeed(t.Context(), settings, newTestPushStore(), world.clock, NewNoopLogger(), nil, world.answer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,6 +91,11 @@ func (self *unhintedTestWorld) take() []time.Duration {
 	asked := self.asked
 	self.asked = nil
 	return asked
+}
+
+// The computer sleeps for so long, with nothing run meanwhile.
+func (self *unhintedTestWorld) sleep(by time.Duration) {
+	self.clock.slept.Add(int64(by))
 }
 
 // Turns the slower asks on or off, and answers what was asked by then.
@@ -240,7 +257,8 @@ func TestPushFeedLooksAgainWhereApiForgotItsHints(t *testing.T) {
 			world.versions = map[string]uint64{PushTopicCore: 2, second: 9}
 			world.pass(2*time.Hour + time.Minute)
 			world.setUnhinted(false)
-			if unhinted && (len(notices) != 1 || notices[first] != 1) || !unhinted && len(notices) != 0 {
+			// the omitted repo's subscribers, and those of every repo for one never held
+			if unhinted && !maps.Equal(notices, map[string]int{first: 1, PushTopicEvsPrefix: 1}) || !unhinted && len(notices) != 0 {
 				t.Errorf("unhinted %t: notices %v", unhinted, notices)
 			}
 			if world.feed.version(first) != 7 {
@@ -274,7 +292,7 @@ func TestPushFeedLooksAgainAfterATimeWithoutHints(t *testing.T) {
 				world.pass(90 * time.Minute)
 			},
 			look: func(world *unhintedTestWorld) { world.setUnhinted(true) },
-			want: map[string]int{repo: 1, PushTopicCompute: 1},
+			want: map[string]int{repo: 1, PushTopicCompute: 1, PushTopicEvsPrefix: 1},
 		},
 		{
 			name: "a tab turned away for less than an hour, all it had seen hinted again",
@@ -286,7 +304,7 @@ func TestPushFeedLooksAgainAfterATimeWithoutHints(t *testing.T) {
 				world.pass(40 * time.Minute)
 			},
 			look: func(world *unhintedTestWorld) { world.setUnhinted(true) },
-			want: map[string]int{repo: 1, PushTopicCompute: 1},
+			want: map[string]int{repo: 1, PushTopicCompute: 1, PushTopicEvsPrefix: 1},
 		},
 		{
 			name: "a tab turned away for less than an hour, a hint it had seen still there",
@@ -320,7 +338,7 @@ func TestPushFeedLooksAgainAfterATimeWithoutHints(t *testing.T) {
 				world.versions = full
 			},
 			look: func(world *unhintedTestWorld) { world.pass(5 * time.Minute) },
-			want: map[string]int{PushTopicCompute: 1},
+			want: map[string]int{PushTopicCompute: 1, PushTopicEvsPrefix: 1},
 		},
 		{
 			name: "a push that fell away behind a tab nobody looked at",
@@ -332,7 +350,7 @@ func TestPushFeedLooksAgainAfterATimeWithoutHints(t *testing.T) {
 				world.pass(10 * time.Minute)
 			},
 			look: func(world *unhintedTestWorld) { world.setUnhinted(true) },
-			want: map[string]int{repo: 1, PushTopicCompute: 1},
+			want: map[string]int{repo: 1, PushTopicCompute: 1, PushTopicEvsPrefix: 1},
 		},
 		{
 			name: "a push that is back after ten minutes",
@@ -348,7 +366,7 @@ func TestPushFeedLooksAgainAfterATimeWithoutHints(t *testing.T) {
 				world.feed.reconnect()
 				world.pass(time.Second)
 			},
-			want: map[string]int{repo: 1, PushTopicCompute: 1},
+			want: map[string]int{repo: 1, PushTopicCompute: 1, PushTopicEvsPrefix: 1},
 		},
 		{
 			name: "a push that was back for a moment after ten minutes, before any page",
@@ -363,7 +381,7 @@ func TestPushFeedLooksAgainAfterATimeWithoutHints(t *testing.T) {
 				world.pass(5 * time.Second)
 			},
 			look: func(world *unhintedTestWorld) { world.setUnhinted(true) },
-			want: map[string]int{repo: 1, PushTopicCompute: 1},
+			want: map[string]int{repo: 1, PushTopicCompute: 1, PushTopicEvsPrefix: 1},
 		},
 		{
 			name: "a page asked for before the push was back, and the one after it",
@@ -383,7 +401,45 @@ func TestPushFeedLooksAgainAfterATimeWithoutHints(t *testing.T) {
 				close(late)
 				world.pass(time.Second)
 			},
-			want: map[string]int{repo: 1, PushTopicCompute: 1},
+			want: map[string]int{repo: 1, PushTopicCompute: 1, PushTopicEvsPrefix: 1},
+		},
+		{
+			name: "a computer that slept with its socket standing, which falls and stands again as it wakes",
+			away: func(world *unhintedTestWorld) {
+				world.feed.setReached(true)
+				world.pass(3 * time.Hour)
+				world.versions = forgotten
+				world.sleep(2 * time.Hour)
+			},
+			look: func(world *unhintedTestWorld) {
+				world.feed.setReached(false)
+				world.feed.setReached(true)
+				world.feed.reconnect()
+				world.pass(time.Second)
+			},
+			want: map[string]int{repo: 1, PushTopicCompute: 1, PushTopicEvsPrefix: 1},
+		},
+		{
+			name: "a computer that slept, whose socket goes on as if it stood",
+			away: func(world *unhintedTestWorld) {
+				world.feed.setReached(true)
+				world.pass(3 * time.Hour)
+				world.versions = forgotten
+				world.sleep(2 * time.Hour)
+			},
+			look: func(world *unhintedTestWorld) {},
+			want: map[string]int{repo: 1, PushTopicCompute: 1, PushTopicEvsPrefix: 1},
+		},
+		{
+			name: "a page its browser held back for half a minute",
+			away: func(world *unhintedTestWorld) {
+				world.feed.setReached(true)
+				world.pass(3 * time.Hour)
+				world.versions = forgotten
+				world.sleep(30 * time.Second)
+			},
+			look: func(world *unhintedTestWorld) {},
+			want: map[string]int{},
 		},
 		{
 			name: "a push that is back at once",
