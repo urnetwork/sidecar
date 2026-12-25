@@ -631,6 +631,53 @@ func TestCorruptRunFileIsTainted(t *testing.T) {
 	}
 }
 
+// RECORD.md's binding row: a session whose run lost its file keeps its run, and the file written anew says what the loss
+// reads as: tainted, every mark, its automatic approvals back to the person, and the gap. So it is where the session's
+// own event writes it, and where a taint wrote it before any event could, which names no session.
+func TestLostRunFileRejoinsClosed(t *testing.T) {
+	for _, taintedFirst := range []bool{false, true} {
+		env := newHookTestEnv(t)
+		claude := env.harness(sidecartest.FakeHarnessClaudeCode)
+		if err := claude.SessionStart("s1", "startup"); err != nil {
+			t.Fatal(err)
+		}
+		runId := env.runOf("claude", "s1")
+		if env.network.runs.Tainted(runId) {
+			t.Fatal("a fresh run reads tainted")
+		}
+		if err := env.network.store.Root().Remove("runs/" + runId.String()); err != nil {
+			t.Fatal(err)
+		}
+		if taintedFirst {
+			call := &McpCall{Session: env.server.newSession(claude.RelayHello("")), NetworkId: env.networkId, Network: env.network, RunId: runId}
+			if err := call.Taint(context.Background(), sidecar.RunTaintUntrustedData); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := claude.ToolCall("s1", false, "Edit", map[string]any{"file_path": hookTestCwd + "/a.go"}); err != nil {
+			t.Fatal(err)
+		}
+		file, err := env.network.runs.Get(runId)
+		if err != nil {
+			t.Fatalf("tainted first %t: %s", taintedFirst, err)
+		}
+		if !file.Tainted || !slices.Contains(file.TaintReasons, sidecar.RunTaintFileMissing) || !file.AutoFlagged ||
+			!slices.Contains(file.Gaps, sidecar.RecordCoverageGapRunFileMissing) {
+			t.Errorf("tainted first %t: the file written anew: %+v", taintedFirst, file)
+		}
+		if marks := sidecar.HarnessMarkOf(file.Marks); marks != sidecar.HarnessMarkLimitedUse|sidecar.HarnessMarkPrivate {
+			t.Errorf("tainted first %t: the file written anew holds the marks %v", taintedFirst, file.Marks)
+		}
+		if file.Harness != "claude" || !slices.Equal(file.SessionIds, []string{"s1"}) {
+			t.Errorf("tainted first %t: the file written anew names %q %v", taintedFirst, file.Harness, file.SessionIds)
+		}
+		env.restart()
+		if rejoined := env.runOf("claude", "s1"); rejoined != runId {
+			t.Errorf("tainted first %t: after a restart the session is run %s, not %s", taintedFirst, rejoined, runId)
+		}
+	}
+}
+
 // Until a hook binds it a session is unbound, under a placeholder that reads tainted, and its call is a coverage
 // lapse written to the placeholder; when a hook then binds its harness process, the taint comes with it.
 func TestUnboundIsTainted(t *testing.T) {

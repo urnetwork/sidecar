@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -200,6 +201,48 @@ func TestMissingFileIsTainted(t *testing.T) {
 	}
 	if !reopenTestRunStore(t, instance, clock).Tainted(runId) {
 		t.Error("a run with no file reads untainted")
+	}
+}
+
+// A run that lost its file reads as carrying every mark. The file a taint then writes says so itself: written with the
+// marks memory holds alone, it would read as a run that never saw private data. An id that never had a file gets one
+// with its taint and nothing else.
+func TestTaintWritesALostFileWithEveryMark(t *testing.T) {
+	instance, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
+	ctx := context.Background()
+	runId := createTestRun(t, runs)
+	store, err := instance.Store(&testNetworkId).Directory(runDirectoryName, runClass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Remove(runFileName(runId)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runs.Marks(runId); !errors.Is(err, ErrRunMarksUnread) {
+		t.Fatalf("the marks of a run with no file: %v", err)
+	}
+	if err := runs.Taint(ctx, runId, RunTaintWebTool); err != nil {
+		t.Fatal(err)
+	}
+	marks, err := runs.Marks(runId)
+	if err != nil || HarnessMarkOf(marks) != harnessMarkAll {
+		t.Errorf("the file written anew holds the marks %v, %v", marks, err)
+	}
+	file, err := runs.Get(runId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !file.Tainted || !file.AutoFlagged || !slices.Contains(file.TaintReasons, RunTaintWebTool) || !slices.Contains(file.TaintReasons, RunTaintFileMissing) ||
+		!slices.Equal(file.Gaps, []string{RecordCoverageGapRunFileMissing}) {
+		t.Errorf("the file written anew: %+v", file)
+	}
+
+	fresh := NewId()
+	if err := runs.Taint(ctx, fresh, RunTaintWebTool); err != nil {
+		t.Fatal(err)
+	}
+	if file, err := runs.Get(fresh); err != nil || len(file.Marks) != 0 || file.AutoFlagged || len(file.Gaps) != 0 || !slices.Equal(file.TaintReasons, []RunTaintReason{RunTaintWebTool}) {
+		t.Errorf("the first file of a run that had none: %+v %v", file, err)
 	}
 }
 
