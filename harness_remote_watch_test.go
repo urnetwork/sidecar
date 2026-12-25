@@ -602,6 +602,35 @@ func TestHarnessRemoteWatchTakenUpAgain(t *testing.T) {
 		}
 	}, 1)
 	expect("with an agent that came to rest past what the host keeps", map[Id][]uint64{second: {18, 19}})
+
+	// a watch of status alone misses nothing where only events it never shows are gone
+	if err := view.Watch(t.Context(), &HarnessWatchOptions{Level: "status"}, func(event *HarnessEvent) { events <- event }); err != nil {
+		t.Fatal(err)
+	}
+	emit(second, 1)
+	expect("in a watch of status alone", map[Id][]uint64{second: {20}})
+	stream := func(count int) {
+		t.Helper()
+		for range count {
+			if err := h.Emit(second, NewHarnessQueueUpdateEvent(nil, nil)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	redial("with only events that a status watch never shows gone", func() {
+		stream(6)
+		if err := h.Emit(second, NewHarnessAgentSettledEvent(false, HarnessStopEnded)); err != nil {
+			t.Fatal(err)
+		}
+		stream(1)
+	}, 0)
+	expect("with only events that a status watch never shows gone", map[Id][]uint64{second: {27}})
+	redial("with a start that a status watch shows gone", func() {
+		emit(second, 1)
+		stream(6)
+		emit(second, 1)
+	}, 1)
+	expect("with a start that a status watch shows gone", map[Id][]uint64{second: {36}})
 }
 
 // The surface reads what was kept for it before it is told that the host dropped what came next, at each place where the
