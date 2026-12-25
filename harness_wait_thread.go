@@ -133,6 +133,8 @@ func (self *harnessParkedCalls) withdraw(agentId, runId, id, threadId Id) bool {
 	view, cancel := entry.view, entry.cancel
 	self.stateLock.Unlock()
 	cancel()
+	// no message says so, and a restarted daemon must not take the call up
+	self.keep(entry, view, false)
 	self.emit(agentId, newHarnessParkedEvent(HarnessEventCallResumed, &view))
 	return true
 }

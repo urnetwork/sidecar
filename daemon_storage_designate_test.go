@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -430,6 +431,107 @@ func TestStoreDesignationsLateEndEndsNoNewerNaming(t *testing.T) {
 		}
 		if pendings, err := log.sidecar.pendingStatements(); err != nil || len(pendings) != 0 || posts != want {
 			t.Errorf("a newer naming %t: %d posts, not %d, and %d wait, %v", newer, posts, want, len(pendings), err)
+		}
+	}
+}
+
+// Has the network take set, signed by the Owner's first device, and the device under test follow it.
+func (self *storeDesignationLogTest) take(set *protocol.IndexerSet) {
+	self.net.mustPost(self.net.owner, bridge.SignedType_SIGNED_INDEXER_SET, set)
+	self.follow()
+}
+
+// The end of device's store designation.
+func (self *storeDesignationLogTest) endOf(device testConfigDevice) *protocol.IndexerSet {
+	set := self.net.storeIndexerSet(device)
+	set.Store, set.Retire = false, true
+	return set
+}
+
+// storageJoinTestAuthority whose log took this device's own statement at an entry.
+type storeNamingLandedAuthority struct {
+	*storageJoinTestAuthority
+	landedAt uint64
+}
+
+func (self *storeNamingLandedAuthority) StatementPosition([]byte) (uint64, bool) {
+	return self.landedAt, self.landedAt != 0
+}
+
+func (self *storeNamingLandedAuthority) RemembersStatementsSince(time.Time) bool {
+	return true
+}
+
+// A naming whose answer was lost landed all the same, and its time ended with the end of the holder's own designation
+// unsent: the storage stays with the holder, which the person reads. Where that end landed too, the naming took effect.
+func TestStoreDesignationThatLandedAloneIsToldToHaveMovedNothing(t *testing.T) {
+	for _, ended := range []bool{false, true} {
+		log := newStoreDesignationLogTest(t)
+		log.follow()
+		log.deltaApi.answersNext("lost")
+		if err := log.sidecar.DesignateStoreHolder(t.Context(), &log.next.sidecarId, nil, SidecarActConfirmed, nil); err != nil {
+			t.Fatal(err)
+		}
+		log.sidecar.clock.(*identityTestClock).advance(log.sidecar.settings.StatementTimeout + time.Hour)
+		if err := log.sidecar.PostPendingStatements(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if pendings, err := log.sidecar.pendingStatements(); err != nil || len(pendings) != 0 {
+			t.Fatalf("%d statements wait past their time: %v", len(pendings), err)
+		}
+		log.take(log.net.storeIndexerSet(log.next))
+		landedAt := log.net.n
+		if ended {
+			log.take(log.endOf(log.holder))
+		}
+		log.sidecar.settleOwnProposals(&storeNamingLandedAuthority{storageJoinTestAuthority: log.authority, landedAt: landedAt}, nil, true)
+		item, standing := ownProposalStanding(t, log.sidecar)
+		outcome, text := SidecarProposalLapsed, "before the network took all of it. The storage stays where the network has it."
+		if ended {
+			outcome, text = SidecarProposalEffective, "took effect"
+		}
+		if standing.Outcome != outcome || !strings.Contains(standing.Text, text) || item.SidecarId == nil || *item.SidecarId != log.next.sidecarId {
+			t.Errorf("the holder's end landed %t: %+v %+v", ended, item, standing)
+		}
+	}
+}
+
+// The naming landed, and the end of the holder's designation, which its act signed after it, was refused at a later post:
+// the storage stays with the holder, and the person who was told of no error is told. Not where the holder's designation
+// ended by another signature.
+func TestStoreDesignationWhoseSecondHalfIsRefusedIsTold(t *testing.T) {
+	for _, ended := range []bool{false, true} {
+		log := newStoreDesignationLogTest(t)
+		log.follow()
+		log.deltaApi.answersNext("ok", "lost", "refused")
+		if err := log.sidecar.DesignateStoreHolder(t.Context(), &log.next.sidecarId, nil, SidecarActConfirmed, nil); err != nil {
+			t.Fatal(err)
+		}
+		log.take(log.net.storeIndexerSet(log.next))
+		if ended {
+			log.take(log.endOf(log.holder))
+		}
+		if err := log.sidecar.PostPendingStatements(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if posts := log.deltaApi.postsSoFar(); len(posts) != 3 {
+			t.Fatalf("%d posts", len(posts))
+		}
+		if ended {
+			if items := testPendingOfKind(t, log.sidecar, SidecarApprovalProposal); len(items) != 0 {
+				t.Errorf("told of a storage that moved: %+v", items[0].Proposal)
+			}
+			continue
+		}
+		item, standing := ownProposalStanding(t, log.sidecar)
+		if standing.Outcome != SidecarProposalRefused || item.SidecarId == nil || *item.SidecarId != log.holder.sidecarId ||
+			!strings.Contains(standing.Text, "The move of the network's storage away from") || !strings.Contains(standing.Text, "The storage stays there.") {
+			t.Errorf("the second half refused is told as %+v %+v", item, standing)
+		}
+		// another device ends the holder's designation after all
+		log.take(log.endOf(log.holder))
+		if _, standing := ownProposalStanding(t, log.sidecar); !strings.Contains(standing.Text, "It was done all the same") {
+			t.Errorf("once the storage moved: %q", standing.Text)
 		}
 	}
 }
