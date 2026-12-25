@@ -129,9 +129,12 @@ func (self *testUrAclWorld) run(lines []string, words ...string) int {
 }
 
 func (self *testUrAclWorld) ur(lines []string, words ...string) int {
-	if lines != nil {
-		tty := &testTty{lines: lines}
-		self.cli.openTty = func() (urTty, error) { return tty, nil }
+	tty := &testTty{lines: lines}
+	self.cli.openTty = func() (urTty, error) {
+		if lines == nil {
+			return nil, errors.New("no terminal in this step")
+		}
+		return tty, nil
 	}
 	self.out.Reset()
 	self.errs.Reset()
