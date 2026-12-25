@@ -31,6 +31,7 @@ type ConnectionLifecycleForTest struct {
 	selfRevoked     bool
 	events          []SidecarEvent
 	calendarRevoked []*CalendarReplaceArgs
+	calendarFails   map[Id]error
 }
 
 // The device's lifecycle, made over its notes the first time.
@@ -76,6 +77,9 @@ func (self *ConnectionLifecycleForTest) Restart() {
 		CalendarRevoked: func(ctx context.Context, args *CalendarReplaceArgs) error {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
+			if err := self.calendarFails[*args.RevokedSidecarId]; err != nil {
+				return err
+			}
 			self.calendarRevoked = append(self.calendarRevoked, args)
 			return nil
 		},
@@ -150,6 +154,16 @@ func (self *ConnectionLifecycleForTest) CalendarRevoked() []*CalendarReplaceArgs
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return slices.Clone(self.calendarRevoked)
+}
+
+// The calendar links do not list for what device could read, as with their store away, until err is nil.
+func (self *ConnectionLifecycleForTest) FailCalendar(device *ConnectDeviceForTest, err error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.calendarFails == nil {
+		self.calendarFails = map[Id]error{}
+	}
+	self.calendarFails[device.Id] = err
 }
 
 // The names of the device's notes the lifecycle keeps, sorted: every one but a strict refresh's and a kept use's.

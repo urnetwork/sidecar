@@ -468,6 +468,67 @@ func TestGkmReconcilerHintsAShrinkAndAnExpiryWithinOneInterval(t *testing.T) {
 	}
 }
 
+// A pass whose store does not answer loses no hint: a removal, an expiry, and a reader added, which closes no gate, are
+// each hinted at the first interval the store answers again, the last once.
+func TestGkmReconcilerHintsAChangeWhoseGateDidNotReadOnceItDoes(t *testing.T) {
+	// the repo's creator, a member device, as the fixture places it
+	writer, readerA, readerB := testId("creator"), testId("sc-reader-a"), testId("sc-reader-b")
+	for _, c := range []struct {
+		label     string
+		readers   []sidecar.Id
+		shrunkAt  uint64
+		expiresIn time.Duration
+		// hints one more interval on: a closed gate's repeat, a change's does not
+		laterCount int
+	}{
+		{label: "a removal", readers: []sidecar.Id{writer}, shrunkAt: 2, laterCount: 2},
+		{label: "a reader added", readers: []sidecar.Id{writer, readerA, readerB}, laterCount: 1},
+		{label: "an expiry", readers: []sidecar.Id{writer, readerA}, expiresIn: 30 * time.Second, laterCount: 2},
+	} {
+		world := newGkmReconcilerWorld(t)
+		fixture := world.fixture
+		interval := world.reconciler.settings.PendingHintInterval
+		for _, sidecarId := range []sidecar.Id{writer, readerA, readerB} {
+			fixture.clientOf(sidecarId)
+		}
+		repoIds := []sidecar.Id{world.repoId}
+		view1 := world.appendState([]sidecar.Id{writer, readerA}, []sidecar.Id{writer}, 0, nil)
+		world.putGeneration(nil, view1.Pin())
+		world.awaitState(view1, func() { world.state.set(world.networkId, view1, repoIds, nil) })
+		expiries := map[sidecar.Id]time.Time{}
+		if 0 < c.expiresIn {
+			expiries[readerA] = fixture.clock.Now().Add(c.expiresIn)
+		}
+		view2 := world.appendState(c.readers, []sidecar.Id{writer}, c.shrunkAt, expiries)
+		change := func() { world.state.set(world.networkId, view2, repoIds, &writer) }
+		if 0 < c.expiresIn {
+			// the expiry's own wake is the pass that does not read
+			world.awaitState(view2, change)
+		}
+		// that pass's read and the next interval's
+		if _, err := fixture.host.Blobs.Faults().Add(&sidecartest.FaultPlan{
+			Op: sidecartest.FaultOpList, KeyPrefix: GkmFormPrefix(world.repoId), Repeat: 1, Result: sidecartest.FailBeforeApply,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if c.expiresIn == 0 {
+			world.awaitState(view2, change)
+		}
+		world.advance(interval)
+		if count := world.pendingHints(writer); count != 0 {
+			t.Fatalf("%s: %d hints on a gate that did not read", c.label, count)
+		}
+		world.advance(interval)
+		if count := world.pendingHints(writer); count != 1 {
+			t.Errorf("%s: %d hints once the store answers", c.label, count)
+		}
+		world.advance(interval)
+		if count := world.pendingHints(writer); count != c.laterCount {
+			t.Errorf("%s: %d hints an interval later, want %d", c.label, count, c.laterCount)
+		}
+	}
+}
+
 // DESIGN-DETAILS 6.2.3's H1: after a rotation that covers a shrink, the gate is open, yet pending still goes to the
 // writers every DroppedLeafHintInterval while the newest epoch's pin is below the drop, since the dropped holder's
 // leaf may still stand; it stops at the first epoch whose pin passes the drop.

@@ -583,10 +583,25 @@ func (self *FakeApi) hasBaseOne(request *http.Request, networkId sidecar.Id) boo
 	return err == nil && pin != nil && 1 <= pin.GetVersion()
 }
 
+// The client an earlier enrollment by the same key for the same ClientKey made, which stands and has not bound, nil for
+// none. Under stateLock.
+func (self *FakeApi) unboundEnrolledWithLock(args *fakeApiEnrollArgs) *fakeApiClient {
+	for _, client := range self.bearerClients {
+		clientId := client.clientId
+		if self.core.enrollAuthKeys[clientId] == args.AuthKey && bytes.Equal(self.core.enrollClientKeys[clientId], args.ClientPublicKey) &&
+			self.core.clientBindings[clientId] == nil && !self.removedClientIds[clientId] {
+			return client
+		}
+	}
+	return nil
+}
+
 // POST /network/enroll (§7.8): Public. An auth key's bearer, never one holding # (D-TEAM-22) or a urn_ key, mints a
 // top-level client of the key's network carrying the marks the request sends, records its ClientKey, and spends one
 // use. A strict_exp client outside preview_networks answers 403 not_preview, and a tagged or ephemeral key before
-// base 1 403 no_genesis. approval_state is pending: admission is the config repo's SidecarAdmit, not api's.
+// base 1 403 no_genesis. approval_state is pending: admission is the config repo's SidecarAdmit, not api's. A request
+// that names the same key and the same ClientKey as a client that has not bound is answered that client again, spending
+// nothing, as server's getUnboundEnrolledClient has it; its time bound is not modeled.
 func (self *FakeApi) handleEnroll(writer http.ResponseWriter, request *http.Request) {
 	args := &fakeApiEnrollArgs{}
 	if !self.readJson(writer, request, args) {
@@ -601,11 +616,17 @@ func (self *FakeApi) handleEnroll(writer http.ResponseWriter, request *http.Requ
 		return
 	}
 	now := self.clock.Now()
+	// the client an earlier try of this enrollment made
+	var enrolled *fakeApiClient
 	authKey := func() *fakeApiAuthKey {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		authKey := self.core.authKeys[args.AuthKey]
-		if authKey == nil || authKey.usesLeft <= 0 || !now.Before(authKey.expireTime) {
+		if authKey == nil || !now.Before(authKey.expireTime) {
+			return nil
+		}
+		enrolled = self.unboundEnrolledWithLock(args)
+		if authKey.usesLeft <= 0 && enrolled == nil {
 			return nil
 		}
 		copied := *authKey
@@ -626,6 +647,10 @@ func (self *FakeApi) handleEnroll(writer http.ResponseWriter, request *http.Requ
 	spent := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		enrolled = self.unboundEnrolledWithLock(args)
+		if enrolled != nil {
+			return true
+		}
 		authKey := self.core.authKeys[args.AuthKey]
 		if authKey == nil || authKey.usesLeft <= 0 {
 			return false
@@ -638,6 +663,11 @@ func (self *FakeApi) handleEnroll(writer http.ResponseWriter, request *http.Requ
 		return
 	}
 	clientId := sidecar.NewId()
+	deviceId := sidecar.NewId()
+	sessionId := sidecar.NewId()
+	if enrolled != nil {
+		clientId, deviceId, sessionId = enrolled.clientId, enrolled.deviceId, enrolled.sessionId
+	}
 	adminRefused := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -653,8 +683,8 @@ func (self *FakeApi) handleEnroll(writer http.ResponseWriter, request *http.Requ
 	token := self.mintClientToken(&fakeApiClient{
 		networkId:    authKey.networkId,
 		clientId:     clientId,
-		deviceId:     sidecar.NewId(),
-		sessionId:    sidecar.NewId(),
+		deviceId:     deviceId,
+		sessionId:    sessionId,
 		strictExp:    args.StrictExp,
 		adminRefused: adminRefused,
 		createTime:   now,

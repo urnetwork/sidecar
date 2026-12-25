@@ -169,6 +169,7 @@ func (self *testDnsBlock) setZoneVersion(version uint64) {
 	self.zone.Version = version
 }
 
+// Whether the resolver says from here on that a name has no address.
 func (self *testDnsBlock) setTellsNone(tellsNone bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -305,6 +306,80 @@ func TestDnsClientZoneResyncs(t *testing.T) {
 	}
 	if zones, _ := block.counts(); zones != 2 {
 		t.Fatalf("%d fetches after the hour", zones)
+	}
+}
+
+// A transport that keeps the block's first zone answer back, already read from the zone, until release closes.
+type testDnsLateAnswer struct {
+	block   *testDnsBlock
+	once    sync.Once
+	asked   chan struct{}
+	release chan struct{}
+}
+
+func (self *testDnsLateAnswer) RoundTrip(request *http.Request) (*http.Response, error) {
+	response, err := self.block.RoundTrip(request)
+	if request.Method == http.MethodGet {
+		self.once.Do(func() {
+			close(self.asked)
+			<-self.release
+		})
+	}
+	return response, err
+}
+
+// A zone the block read before a change, whose answer lands after it, is asked for again at the next Zone: a write of
+// this client's own, a hint above the version the answer holds, and a resync notice each leave it stale. Without that a
+// client with no hint loop showed the zone from before its own write until the hourly resync. The answer after the
+// change is served from the cache like any other.
+func TestDnsClientZoneReadBeforeAChangeIsReadAgain(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		change func(client *DnsClient, block *testDnsBlock) error
+	}{
+		{name: "a write", change: func(client *DnsClient, block *testDnsBlock) error {
+			_, err := client.SetRecord(context.Background(), &DnsRecordUpsert{Name: "shop.lbl0000001.root.example.", Type: "A", Ttl: 300, Values: []string{"192.0.2.44"}}, nil)
+			return err
+		}},
+		{name: "a hint", change: func(client *DnsClient, block *testDnsBlock) error {
+			block.setZoneVersion(4)
+			client.notice(&dnsHints{wake: make(chan struct{}, 1)}, PushNotice{Topic: PushTopicDns, Version: 4, Kind: uint32(protocol.MessageType_DNS_ZONE_CHANGED)})
+			return nil
+		}},
+		{name: "a resync", change: func(client *DnsClient, block *testDnsBlock) error {
+			block.setZoneVersion(4)
+			client.notice(&dnsHints{wake: make(chan struct{}, 1)}, PushNotice{Topic: PushTopicDns, Resync: true})
+			return nil
+		}},
+	} {
+		networkId := NewId()
+		block := newTestDnsBlock(testDnsClientZone(networkId, 3))
+		client := newTestDnsClient(t, block, newTokenTestClock(), networkId)
+		late := &testDnsLateAnswer{block: block, asked: make(chan struct{}), release: make(chan struct{})}
+		client.transport = late
+		fetched := make(chan error, 1)
+		go func() {
+			_, err := client.Zone(context.Background())
+			fetched <- err
+		}()
+		<-late.asked
+		err := c.change(client, block)
+		close(late.release)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if err := <-fetched; err != nil {
+			t.Fatalf("%s: the answer from before it: %v", c.name, err)
+		}
+		for range 2 {
+			zone, err := client.Zone(context.Background())
+			if err != nil || zone.Version != 4 {
+				t.Fatalf("%s: the zone after it: %+v %v", c.name, zone, err)
+			}
+		}
+		if zones, _ := block.counts(); zones != 2 {
+			t.Errorf("%s: %d fetches, want the one before it and one after", c.name, zones)
+		}
 	}
 }
 

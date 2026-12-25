@@ -279,6 +279,13 @@ func sidecarRefreshEndsClient(err error) bool {
 		(apiErr.Status == http.StatusUnauthorized || apiErr.Status == http.StatusOK)
 }
 
+// Whether err, of the removal of this device's own client, may say that the client is gone: api refused the client's token,
+// or took it and answered in a 200 that it holds no such client, as where the removal of an earlier logout landed and its
+// answer was lost.
+func sidecarOwnRemoveRefused(err error) bool {
+	return sidecarBearerRefused(err) || sidecarRefreshEndsClient(err)
+}
+
 // Posts one pending remove to api, dropping it once api answers; a stale revocation's is re-checked first, and dropped
 // unposted where its Worker holds a leaf again. An error means api did not answer or the re-check did not run, and it
 // stays.
@@ -351,8 +358,8 @@ func (self *Sidecar) removeReplacedClient(ctx context.Context, byJwt string) err
 	return nil
 }
 
-// Whether api ended this device's own client, whose removal it answered with a 401 for byJwt while the log holds the
-// device removed. On hosted it did, by that entry. Off hosted only a signed removal ends it, which may have reached api
+// Whether api ended this device's own client, whose removal it refused for byJwt (sidecarOwnRemoveRefused) while the log
+// holds the device removed. On hosted it did, by that entry. Off hosted only a signed removal ends it, which may have reached api
 // or not, and a live client's token meets a 401 too, at a host of api's whose clock runs behind its issue or that does
 // not hold its key yet. So there it is what ends a generation, api's refusal of the token's refresh (D-CORE-8,
 // sidecarRefreshEndsClient): taken for ended, a live client would lose both its token and the signed removal to the wipe.

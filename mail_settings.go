@@ -60,7 +60,10 @@ type MailSettings struct {
 	ReadMaxByteCount int
 	// The header fields Read returns of a message, the most of each field's bytes, and the most fields.
 	ReadHeaderValueMaxByteCount int
-	ReadHeaderMaxCount          int
+	// The names SaveAttachment tries in a folder that holds the attachment's own, "report (2).pdf" after "report.pdf",
+	// before it refuses.
+	AttachmentNameTryMaxCount int
+	ReadHeaderMaxCount        int
 	// The most entries a list for one address reads through to fill a page (ur://mail/{alias}), so a mailbox of
 	// other mail costs a bounded read.
 	AddressScanMaxCount int
@@ -124,6 +127,7 @@ func DefaultMailSettings() *MailSettings {
 		Profile:                     MailHostProfileDaemon,
 		ReadMaxByteCount:            int(ingest.DepositMaxByteCount),
 		ReadHeaderValueMaxByteCount: 4 * 1024,
+		AttachmentNameTryMaxCount:   1000,
 		ReadHeaderMaxCount:          32,
 		AddressScanMaxCount:         4096,
 		ApprovalPendingMaxCount:     8,
@@ -152,7 +156,7 @@ func (self *MailSettings) valid() bool {
 		self.Send.valid() && self.Outbox.valid() && self.Forward.valid() && self.Vault != nil && self.Vault.blockSettings().valid() && self.Codes.valid() && self.Burner.valid() &&
 		(self.Inbox == nil || self.Inbox.valid()) && (self.Password == nil || self.Password.valid()) && self.Community.valid() &&
 		(self.Remote == nil || self.Remote.valid()) && (self.RemoteWake == nil || self.RemoteWake.valid()) &&
-		0 < self.ReadMaxByteCount && 0 < self.ReadHeaderValueMaxByteCount && 0 < self.ReadHeaderMaxCount &&
+		0 < self.ReadMaxByteCount && 0 < self.ReadHeaderValueMaxByteCount && 0 < self.ReadHeaderMaxCount && 0 < self.AttachmentNameTryMaxCount &&
 		0 < self.ApprovalPendingMaxCount && 0 < self.AddressScanMaxCount && 0 < self.CheckInterval && 0 < self.UnboundCheckInterval && 0 < self.GroupWatchMaxCount &&
 		0 < self.IndexerKeyTimeout
 }

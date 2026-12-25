@@ -360,10 +360,12 @@ type testForwarderChangingApi struct {
 	answer atomic.Pointer[func(ctx context.Context, after uint64) (*ConfigProjection, error)]
 }
 
+// Has api answer with answer from now on.
 func (self *testForwarderChangingApi) set(answer func(ctx context.Context, after uint64) (*ConfigProjection, error)) {
 	self.answer.Store(&answer)
 }
 
+// The answer set last.
 func (self *testForwarderChangingApi) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
 	return (*self.answer.Load())(ctx, after)
 }

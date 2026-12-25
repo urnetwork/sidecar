@@ -95,6 +95,7 @@ func TestDefaultSidecarTlsSettingsMatchDesign(t *testing.T) {
 		CertStateMaxByteCount:          1024 * 1024,
 		CtWatchInterval:                6 * time.Hour,
 		CtWatchJitter:                  30 * time.Minute,
+		CtWatchStartMinWait:            5 * time.Minute,
 		CtIdentityPinMinAge:            24 * time.Hour,
 		CtKnownMaxCount:                4096,
 		CtStateMaxByteCount:            1024 * 1024,

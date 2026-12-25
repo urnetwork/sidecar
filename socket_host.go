@@ -83,21 +83,23 @@ func (self *SocketComponent) refreshSocketConfig() (stateChanged, localChanged, 
 // none, the rows a standing follower's engine holds while the newest base's detail is still read; or neither, a refusal.
 //
 // Every save of the network's config makes a new base, whose rows stand at once and whose detail this device reads a
-// moment later. In that moment nothing new opens, and the streams already open are judged by the rows: one the rows no
-// longer allow ends at once, and the others wait for the detail, at most ListenDetailTimeout from the first base that
-// left them waiting. So a save ends the streams it takes a grant from and leaves every other as it was (D-SOCK-14).
+// moment later. In that moment nothing new opens, and the streams already open are judged by the rows, one whose open
+// passed the config before the save among them: one the rows no longer allow ends at once, and the others wait for the
+// detail, at most ListenDetailTimeout from the first base that left them waiting. So a save ends the streams it takes a
+// grant from and leaves every other as it was (D-SOCK-14).
 func (self *SocketComponent) installSocketConfig(engine *AclEngine, install *aclEngineInstall, rows *AclState) {
 	if install == nil && rows != nil && (self.configInstall != nil || self.configRows != nil) {
 		if rows == self.configRows {
 			return
 		}
 		if self.configRows == nil {
-			self.installSocketPolicy(nil, nil)
 			self.stopConfigDetail = ClockAfterFuncAtAsync(self.clock, self.clock.Now().Add(self.settings.ListenDetailTimeout), self.endSocketDetailWait)
 		}
 		self.configInstall = nil
 		self.configRows = rows
-		self.recheckListeners(&socketRowsPolicy{state: rows})
+		openPolicy := &socketRowsPolicy{state: rows}
+		self.installSocketPolicy(nil, openPolicy, nil)
+		self.recheckListeners(openPolicy)
 		return
 	}
 	if install == self.configInstall && self.configRows == nil {
@@ -110,16 +112,18 @@ func (self *SocketComponent) installSocketConfig(engine *AclEngine, install *acl
 	self.configInstall = install
 	self.configRows = nil
 	if install != nil {
-		self.installSocketPolicy(NewSocketEnginePolicy(engine), install.local.socketKeyRing)
+		policy := NewSocketEnginePolicy(engine)
+		self.installSocketPolicy(policy, policy, install.local.socketKeyRing)
 	} else {
-		self.installSocketPolicy(nil, nil)
+		self.installSocketPolicy(nil, nil, nil)
 	}
 	self.PolicyChanged()
 }
 
-// Puts the policy new streams are admitted by and the ring names are blinded under in place, nil for none.
-func (self *SocketComponent) installSocketPolicy(policy SocketPolicy, ring *SocketKeyRing) {
-	self.SetPolicy(policy)
+// Puts the policy new streams are admitted by, the one open streams are judged by and the ring names are blinded under in
+// place, nil for none.
+func (self *SocketComponent) installSocketPolicy(policy SocketPolicy, openPolicy SocketPolicy, ring *SocketKeyRing) {
+	self.setPolicies(policy, openPolicy)
 	self.registrar.update(func(state *socketRegistrarState) bool {
 		if state.ring == ring {
 			return false

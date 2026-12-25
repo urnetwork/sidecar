@@ -99,7 +99,9 @@ func urLfsMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			}
 			client, err := evs.evsClient()
 			if standing, ok := target.(urStandingTarget); ok && errors.Is(err, errUrEvsNotFollowing) {
-				standing.awaitStanding(ctx, defaultUrMountSettings().StandTimeout)
+				if err := standing.awaitStanding(ctx, defaultUrMountSettings().StandTimeout); err != nil {
+					return nil, err
+				}
 				client, err = evs.evsClient()
 			}
 			if err != nil {

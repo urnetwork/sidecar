@@ -346,6 +346,7 @@ func TestHarnessParallelParkedApproval(t *testing.T) {
 // A raise's effect at the broker.
 type harnessTestRaiseEffect func() ([]byte, error)
 
+// Runs the function it is.
 func (self harnessTestRaiseEffect) Run(ctx context.Context, effectKey []byte) ([]byte, error) {
 	return self()
 }
@@ -556,6 +557,7 @@ type testHarnessDisclosureAcks struct {
 	acknowledged chan struct{}
 }
 
+// Waits for the person's acknowledgment, or for ctx.
 func (self *testHarnessDisclosureAcks) Await(ctx context.Context, id string, version uint32) error {
 	select {
 	case <-self.acknowledged:

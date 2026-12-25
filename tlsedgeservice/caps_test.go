@@ -456,3 +456,37 @@ func TestTlsEdgeCapsBandwidthShared(t *testing.T) {
 		t.Fatal("bandwidth none drew on a bucket")
 	}
 }
+
+// A network's bandwidth that moves while its endpoint has connections open holds from the next connection on, in each
+// direction and from none as well: an endpoint that is never without a connection kept no bandwidth at all once it had
+// opened under none.
+func TestTlsEdgeCapsBandwidthMovesUnderOpenConnections(t *testing.T) {
+	caps, _ := testCaps(4)
+	target := testTarget(sidecar.NewId(), "blog")
+	if first, _ := testAdmit(caps, "192.0.2.1", target, testUncappedLimits()); first.Bandwidth() != nil {
+		t.Fatal("bandwidth none drew on a bucket")
+	}
+	var shared *TlsBandwidthBucket
+	for index, c := range []struct {
+		mbitPerS int64
+		want     int64
+	}{
+		{mbitPerS: 20, want: 20 * 1000 * 1000 / 8 / 4},
+		{mbitPerS: 80, want: 80 * 1000 * 1000 / 8 / 4},
+		{mbitPerS: -1, want: -1},
+		{mbitPerS: 20, want: 20 * 1000 * 1000 / 8 / 4},
+	} {
+		limits := testUncappedLimits()
+		limits.EndpointMbitPerS = c.mbitPerS
+		hold, refusal := testAdmit(caps, fmt.Sprintf("192.0.2.%d", index+2), target, limits)
+		if refusal != TlsCapRefusalNone || hold.Bandwidth() == nil {
+			t.Fatalf("at %d Mbit/s: refused %q, bucket %v", c.mbitPerS, refusal, hold.Bandwidth())
+		}
+		if shared == nil {
+			shared = hold.Bandwidth()
+		}
+		if hold.Bandwidth() != shared || shared.Rate() != c.want {
+			t.Fatalf("at %d Mbit/s: %d bytes a second, want %d on the shared bucket", c.mbitPerS, hold.Bandwidth().Rate(), c.want)
+		}
+	}
+}

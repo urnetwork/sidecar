@@ -106,10 +106,9 @@ var (
 	// cannot be reached, and the call needs it; the same call answers once it is back, never waited out here
 	errMcpHolderOffline = NewMcpError(McpCodeUnavailable, sidecar.EvsHolderOfflineCode+": the device that holds this "+
 		"network's store is offline: send the same call again once it is back", true)
-	// The same code for a repo that a move has not brought to the hosted store yet, whose holder is there and serves this
-	// device nothing of it (§11.13.1's joined row)
-	errMcpRepoMoving = NewMcpError(McpCodeUnavailable, sidecar.EvsHolderOfflineCode+": the repo is still moving from the "+
-		"device that held this network's store to the hosted store: send the same call again once it has moved", true)
+	// the same for a repo that a move of the network's store has yet to bring to the hosted store
+	errMcpRepoMoving = NewMcpError(McpCodeUnavailable, sidecar.EvsHolderOfflineCode+": the repo is still moving to this "+
+		"network's hosted store: send the same call again once it is there", true)
 	// MAIL_ON_RECEIVER (§16.5, D-MCP-41): on Community this device's store holds no mail repos and it is not paired
 	// with the receiver, so its mail tools read and send nothing; its data names the receiver where sockets' list
 	// shows it, ids only (I-13)
@@ -124,13 +123,13 @@ var (
 		"and a send asking an approval for several mails cannot go that way yet: send each alone: nothing was sent", false)
 )
 
-// errMcpHolderOffline, or errMcpRepoMoving, naming the holder offline names in its data (McpError.Offline).
+// errMcpHolderOffline naming the holder offline names in its data (McpError.Offline).
 func mcpHolderOfflineError(offline *sidecar.EvsHolderOfflineError) *McpError {
 	refusal := *errMcpHolderOffline
-	if offline != nil && offline.Moving {
-		refusal = *errMcpRepoMoving
-	}
 	if offline != nil {
+		if offline.Moving {
+			refusal = *errMcpRepoMoving
+		}
 		refusal.Offline = mcpHolderOffline(offline.HolderId, offline.Holder, offline.Since)
 	}
 	return &refusal

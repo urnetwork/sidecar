@@ -27,6 +27,7 @@ type testAnswerStreams struct {
 	attemptCount int
 }
 
+// Counts the attempt, which fails while the way is down.
 func (self *testAnswerStreams) Append(ctx context.Context, repoId Id, push *RecordStreamPush) (*RecordStreamCommit, error) {
 	self.attemptCount += 1
 	if self.down {
@@ -35,6 +36,7 @@ func (self *testAnswerStreams) Append(ctx context.Context, repoId Id, push *Reco
 	return self.testSessionPushStreams.Append(ctx, repoId, push)
 }
 
+// No answer while the way is down.
 func (self *testAnswerStreams) Streams(ctx context.Context, repoId Id) ([]*RecordStreamHead, error) {
 	if self.down {
 		return nil, errors.New("evs unreachable")
@@ -42,6 +44,7 @@ func (self *testAnswerStreams) Streams(ctx context.Context, repoId Id) ([]*Recor
 	return self.testSessionPushStreams.Streams(ctx, repoId)
 }
 
+// No answer while the way is down.
 func (self *testAnswerStreams) ReadStream(ctx context.Context, repoId Id, writerSidecarId Id, afterVersion uint64) ([]*RecordStreamVersion, error) {
 	if self.down {
 		return nil, errors.New("evs unreachable")
@@ -236,6 +239,7 @@ type testRotationStreams struct {
 	taken chan struct{}
 }
 
+// Waits for the rotation until the new key is taken.
 func (self *testRotationStreams) Append(ctx context.Context, repoId Id, push *RecordStreamPush) (*RecordStreamCommit, error) {
 	select {
 	case <-self.taken:
@@ -245,6 +249,7 @@ func (self *testRotationStreams) Append(ctx context.Context, repoId Id, push *Re
 	}
 }
 
+// The taking of the new key.
 func (self *testRotationStreams) keyTaken(repoId Id) <-chan struct{} {
 	return self.taken
 }
