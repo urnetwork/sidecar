@@ -8,6 +8,7 @@ package sidecar
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -209,5 +210,23 @@ func TestScheduleEndsWithItsMembersCancelAlone(t *testing.T) {
 	}
 	if !programScheduleCancelled(auth, request, append(entries, net.closesCancel(request, net.phone, net.phone.sidecarId))) {
 		t.Error("the member's cancel ends nothing")
+	}
+}
+
+// The approval family's log on a device whose member the request does not ask.
+type testNotAskedLog struct {
+	*testApproverLog
+}
+
+func (self *testNotAskedLog) FileCancel(ctx context.Context, logId Id, storedSigned []byte) (*RecordEntryRef, error) {
+	return nil, ErrRecordApprovalNotAsked
+}
+
+// A person whose cancel would close nothing is told so, where the command said it was done.
+func TestCancelOfAnothersRequestSaysNotEligible(t *testing.T) {
+	world := newTestApproverWorld(t)
+	approver := NewApprovalApprover(world.sidecar, &testNotAskedLog{testApproverLog: world.log})
+	if err := approver.Cancel(t.Context(), NewId(), SidecarActConfirmed); !errors.Is(err, ErrSidecarApprovalNotEligible) {
+		t.Errorf("a cancel that closes nothing: %v", err)
 	}
 }

@@ -65,6 +65,9 @@ var (
 	ErrRecordApprovalTeamRoute = errors.New("record approval routes to the team record")
 	// No request with that approval_id is in the log.
 	ErrRecordApprovalUnknown = errors.New("record approval unknown")
+	// The request names neither this device's member nor was asked by a sidecar of theirs, so a cancel of theirs closes
+	// nothing (recordAnswerCloses).
+	ErrRecordApprovalNotAsked = errors.New("record approval asks another member")
 )
 
 // The approval family's log, on the record's writer and reader.
@@ -245,7 +248,8 @@ func (self *RecordApprovals) FileDecision(ctx context.Context, logId Id, storedS
 	return self.fileAnswer(ctx, logId, approvalId, RecordKindApprovalDecision, source, storedSigned, runId)
 }
 
-// Files an approver's cancel, its Signed as stored, in logId beside its request.
+// Files an approver's cancel, its Signed as stored, in logId beside its request. ErrRecordApprovalNotAsked, nothing
+// written, on a device whose member's cancel would close nothing.
 func (self *RecordApprovals) FileCancel(ctx context.Context, logId Id, storedSigned []byte) (*RecordEntryRef, error) {
 	signed := &bridge.Signed{}
 	if err := proto.Unmarshal(storedSigned, signed); err != nil || signed.GetType() != uint32(bridge.SignedType_SIGNED_APPROVAL_CANCEL) {
@@ -281,6 +285,12 @@ func (self *RecordApprovals) fileAnswer(ctx context.Context, logId Id, approvalI
 	entry, request, ok := self.requestEntry(logId, approvalId)
 	if !ok {
 		return nil, fmt.Errorf("%w: %s", ErrRecordApprovalUnknown, approvalId)
+	}
+	if kind == RecordKindApprovalCancel {
+		auth := self.writer.auth()
+		if memberId, ok := auth.Member(self.writer.sidecarId); !ok || !recordApprovalCancels(auth, request, memberId) {
+			return nil, fmt.Errorf("%w: %s", ErrRecordApprovalNotAsked, approvalId)
+		}
 	}
 	vaultId, teamOnly := logId, false
 	if inTeam {

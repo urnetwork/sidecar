@@ -110,3 +110,50 @@ func TestApprovalStatusTakesNoAnswerInAnothersName(t *testing.T) {
 		}
 	}
 }
+
+// An admin whom a request in the team record does not ask, and whose sidecar did not ask it, files no cancel of it: it
+// would close nothing. The admin it asks files theirs.
+func TestRecordTeamCancelOfAnothersRequestIsRefused(t *testing.T) {
+	world := newTestTeamWorld(t)
+	device, admin, colleague := world.memberDevice(true), world.adminDevice(), world.adminDevice()
+	record, adminRecord, colleagueRecord := device.open(), admin.open(), colleague.open()
+	adminMemberId := world.fixture.Members[admin.sidecarId]
+	request := testRecordParsedRequest(t, world.approvalRequest(device, testRecordDnsSet(t, "198.51.100.7").Bytes, "set it", [][]byte{adminMemberId.Bytes()}))
+	if _, err := record.Approvals().FileRequest(request); err != nil {
+		t.Fatal(err)
+	}
+	if err := record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := adminRecord.Ingester().Ingest(t.Context(), world.teamRecordId); err != nil {
+			t.Fatal(err)
+		}
+		if err := adminRecord.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waits := func(count int) {
+		t.Helper()
+		pending, err := adminRecord.Approvals().Pending(t.Context())
+		if err != nil || len(pending) != count {
+			t.Fatalf("the admin lists %d requests, want %d: %v", len(pending), count, err)
+		}
+	}
+	waits(1)
+	_, err := colleagueRecord.Approvals().FileCancel(t.Context(), world.teamRecordId, colleague.cancel(request))
+	if !errors.Is(err, sidecar.ErrRecordApprovalNotAsked) {
+		t.Errorf("a cancel by an admin it does not ask: %v", err)
+	}
+	if err := colleagueRecord.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	waits(1)
+	if _, err := adminRecord.Approvals().FileCancel(t.Context(), world.teamRecordId, admin.cancel(request)); err != nil {
+		t.Fatal(err)
+	}
+	if err := adminRecord.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	waits(0)
+}
