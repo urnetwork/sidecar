@@ -169,6 +169,12 @@ func (self *testDnsBlock) setZoneVersion(version uint64) {
 	self.zone.Version = version
 }
 
+func (self *testDnsBlock) setTellsNone(tellsNone bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.tellsNone = tellsNone
+}
+
 func (self *testDnsBlock) counts() (int, int) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -404,6 +410,36 @@ func TestDnsRecordEffectEndsWithWhatItLeft(t *testing.T) {
 	silent := newTestDnsClient(t, newTestDnsBlock(testDnsClientZone(NewId(), 9)), nil, NewId())
 	if silent.RecordEffect(cases[1].action, nil).Ended(t.Context(), written, time.Time{}) {
 		t.Error("another network's zone ended the write")
+	}
+}
+
+// The gate asks twice within one call whether a use has ended. What the first read of the zone showed stands though the
+// second gets no answer, for older writes too, and says nothing of a write since.
+func TestDnsRecordEffectStaysEndedThoughTheZoneFallsSilent(t *testing.T) {
+	networkId := NewId()
+	block := newTestDnsBlock(testDnsClientZone(networkId, 9))
+	client := newTestDnsClient(t, block, nil, networkId)
+	effect := client.RecordEffect(testDnsClientAction(t, "shop.lbl0000001.root.example.", "192.0.2.44").Bytes, nil)
+	ended := func(version uint64) bool {
+		return effect.Ended(t.Context(), mustJson(&DnsRecordsAnswer{Version: version}), time.Time{})
+	}
+	if !ended(4) {
+		t.Fatal("a record that was deleted stands")
+	}
+	block.setTellsNone(true)
+	for _, version := range []uint64{4, 2, 8} {
+		if !ended(version) {
+			t.Errorf("the write at version %d stands once the zone does not answer", version)
+		}
+	}
+	for _, version := range []uint64{9, 12} {
+		if ended(version) {
+			t.Errorf("a zone that does not answer ended the write at version %d", version)
+		}
+	}
+	silent := client.RecordEffect(testDnsClientAction(t, "shop.lbl0000001.root.example.", "192.0.2.44").Bytes, nil)
+	if silent.Ended(t.Context(), mustJson(&DnsRecordsAnswer{Version: 4}), time.Time{}) {
+		t.Error("a zone that never answered ended a write")
 	}
 }
 
