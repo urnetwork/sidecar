@@ -36,6 +36,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -94,6 +95,9 @@ type SidecarApprovalItem struct {
 	// them, and whether nobody else has to sign it. Zero for any other kind.
 	StopBy string
 	Alone  bool
+	// A recovery_window's: denying here doesn't stop it, since the same code let this device in (config_recovery_owner.go).
+	// It then takes the signatures of the network's admins, where nobody else had to sign before.
+	DenyAsksSignature bool
 	// When the 72 h are over that a recovery waits out: a recovery_window's, and an admission's that a recovery key
 	// began, whose device gets in then at the earliest, once it has its signatures. The zero time for any other.
 	ActivatesAfter time.Time
@@ -257,20 +261,36 @@ func sidecarRecoveryWindowEligible(self *Sidecar, authority SidecarAuthority, it
 	}
 	// never the proposed device itself
 	proposed := item.SidecarId != nil && identity != nil && *item.SidecarId == identity.SidecarId
-	if !ok || !adminSet || proposed || !self.mayVetoRecovery(item.ProposalId) {
+	if !ok || !adminSet || proposed {
+		return []string{SidecarDecisionApprove}
+	}
+	if takes, _ := self.recoveryVeto(item.ProposalId); !takes {
 		return []string{SidecarDecisionApprove}
 	}
 	return []string{SidecarDecisionApprove, SidecarDecisionDeny}
 }
 
-// Whether an Owner's own recovery takes this device's veto; true for any other, and where no verified state is held.
-func (self *Sidecar) mayVetoRecovery(proposalIdHex string) bool {
+// Whether the waiting recovery takes this device's veto beside what §7.9 asks of any, and whether that would only make
+// it take its signatures. An Owner's own recovery alone asks more; with no verified state held nothing is known to.
+func (self *Sidecar) recoveryVeto(proposalIdHex string) (takes bool, asksSignature bool) {
 	proposalId, err := hex.DecodeString(proposalIdHex)
-	if err != nil {
-		return false
+	if err != nil || len(proposalId) != sha256.Size {
+		return false, false
 	}
+	state, err := self.memberRevokeState()
+	identity := self.currentIdentity()
+	if err != nil || identity == nil {
+		return true, false
+	}
+	proposal := state.proposals[[sha256.Size]byte(proposalId)]
 	body, err := proto.Marshal(&protocol.RecoveryVeto{ProposalId: proposalId})
-	return err == nil && self.checkOwnerSign(bridge.SignedType_SIGNED_RECOVERY_VETO, body) == nil
+	if err != nil || self.checkOwnerSign(bridge.SignedType_SIGNED_RECOVERY_VETO, body) != nil {
+		return false, false
+	}
+	if !state.contests(proposal, []ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: identity.SidecarId}}) {
+		return true, false
+	}
+	return proposal.row.GetContestedAt() == 0, true
 }
 
 // A rebind or an unseen recovery: an approval-capable device revokes; anyone may dismiss.
@@ -479,7 +499,7 @@ func (self *Sidecar) PendingApprovals() ([]*SidecarApprovalItem, error) {
 		if item.ProposalId != "" {
 			approvalItem.ProposalId, _ = hex.DecodeString(item.ProposalId)
 		}
-		approvalItem.setRecovery(authority, item)
+		self.setApprovalRecovery(authority, item, approvalItem)
 		if item.Kind == SidecarApprovalAdmission {
 			approvalItem.SignatureCount = item.signatureCount
 			approvalItem.SignaturesNeeded = self.admissionSigning(authority, item).SignaturesNeeded
@@ -495,13 +515,16 @@ func (self *Sidecar) PendingApprovals() ([]*SidecarApprovalItem, error) {
 
 // Fills what a waiting recovery's item says of it: a recovery_window's rule, and the end of the window for one of its
 // kind and for an admission that a recovery key began.
-func (self *SidecarApprovalItem) setRecovery(authority SidecarAuthority, item *sidecarApprovalRecord) {
+func (self *Sidecar) setApprovalRecovery(authority SidecarAuthority, item *sidecarApprovalRecord, approvalItem *SidecarApprovalItem) {
 	windowTimeMs := item.windowTimeMs
 	if item.Kind == SidecarApprovalRecoveryWindow {
-		rule := sidecarAuthorityRecoveryRule(authority, self.ProposalId)
-		self.StopBy, self.Alone, windowTimeMs = rule.StopBy, rule.Alone, rule.WindowTimeMs
+		rule := sidecarAuthorityRecoveryRule(authority, approvalItem.ProposalId)
+		approvalItem.StopBy, approvalItem.Alone, windowTimeMs = rule.StopBy, rule.Alone, rule.WindowTimeMs
+		if slices.Contains(approvalItem.Decisions, SidecarDecisionDeny) {
+			_, approvalItem.DenyAsksSignature = self.recoveryVeto(item.ProposalId)
+		}
 	}
-	self.ActivatesAfter = sidecarAuthorityWindowEnd(authority, windowTimeMs)
+	approvalItem.ActivatesAfter = sidecarAuthorityWindowEnd(authority, windowTimeMs)
 }
 
 // Decides one open item: decision is one the item's kind takes and this device may make, origin a person's
