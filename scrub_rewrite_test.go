@@ -33,14 +33,6 @@ func (self *testRecordWorld) admit(device *testRecordDevice) {
 	self.publish()
 }
 
-// The person gives device the value to redact, as `ur redact` does.
-func (self *testShareDevice) redact(value string) {
-	self.t.Helper()
-	if _, err := self.list.Redact([]byte(value)); err != nil {
-		self.t.Fatal(err)
-	}
-}
-
 // Appends drafts on this device and sends them.
 func (self *testShareDevice) write(drafts ...*sidecar.RecordDraft) []*sidecar.RecordEntryRef {
 	self.t.Helper()

@@ -71,6 +71,14 @@ func (self *testShareDevice) seal(text string, runId sidecar.Id) string {
 	return out
 }
 
+// The person gives device the value to redact, as `ur redact` does.
+func (self *testShareDevice) redact(value string) {
+	self.t.Helper()
+	if _, err := self.list.Redact([]byte(value)); err != nil {
+		self.t.Fatal(err)
+	}
+}
+
 // The list as the person reads it.
 func (self *testShareDevice) view() *sidecar.RedactionListView {
 	self.t.Helper()
