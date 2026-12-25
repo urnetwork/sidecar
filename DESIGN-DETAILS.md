@@ -3544,7 +3544,7 @@ Each entry is in the area plans' format with one line added, `Change:`, which sa
 ##### SDK-M8-02: The remote backend: NewSidecarRemote over §5.8's control mode
 - Change: changed (open)
 - Needs: adds BRIDGE-M8-06
-- Build: As planned, and it relays forwarding's setup and witness to the daemon over `bridge.forwarding.setup` and `bridge.forwarding.witness` for a paired desktop app, carrying `bridge.ForwardingKeys` out and `bridge.ForwardingHandOff` back, never a key. On Community it also carries the pages of D-SDK-35 from the daemon's store to its component, and each standing back, over `bridge.forwarding.community`.
+- Build: As planned, and it relays forwarding's setup and witness to the daemon over `bridge.forwarding.setup` and `bridge.forwarding.witness` for a paired desktop app, carrying `bridge.ForwardingKeys` out and `bridge.ForwardingHandOff` back, never a key. On Community it also carries the pages of D-SDK-35 from the daemon's store to its component, and each standing back, over `bridge.forwarding.community`, and waits in `bridge.forwarding.changes` for the moment the component may lack something again.
 
 ##### SDK-M8-04: SidecarMail: aliases, coverage, the receiver and burners
 - Change: changed (open)
