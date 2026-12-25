@@ -283,6 +283,29 @@ func TestUrModelsPullResumesAtFirstMissingChunk(t *testing.T) {
 	}
 }
 
+// A file our api doesn't serve yet: ur says that the model isn't available yet and nothing of a resume, since asking
+// again at once changes nothing. No line of a pull names a source.
+func TestUrModelsPullSaysAnAbsentModel(t *testing.T) {
+	stand := &testUrModelsStand{
+		replies: map[string][]any{sidecar.DaemonMethodModelsPull: {&sidecar.DaemonModelsPullReply{
+			Name: "local-gemma-4-e2b-off", State: sidecar.DaemonModelsPullFailed,
+			Error: &sidecar.InferPullError{Code: string(sidecar.InferDownloadErrorAbsent), Message: "the api holds no copy of it"},
+		}}},
+		notifications: map[string][][]any{sidecar.DaemonMethodModelsPull: {{testUrModelsPullProgress(0, 3)}}},
+	}
+	cli, output, _ := testUrModelsCli(t, stand)
+	if code := cli.main(context.Background(), []string{"ur", "models", "pull", "local-gemma-4-e2b-off"}); code == urExitOk {
+		t.Fatal("a pull of an absent file succeeded")
+	}
+	stderr := output.stderr.String()
+	if !strings.Contains(stderr, "the model isn't available yet") || strings.Contains(stderr, "resumes") {
+		t.Errorf("the absent model says %q", stderr)
+	}
+	if stdout := output.stdout.String(); strings.Contains(stdout, "from the") {
+		t.Errorf("a line names a source:\n%s", stdout)
+	}
+}
+
 // A chunk that fails its check every time stops the pull with download_corrupt naming the chunk.
 func TestUrModelsPullReportsCorruptChunk(t *testing.T) {
 	chunk := 37

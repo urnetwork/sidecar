@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -31,6 +32,7 @@ func TestInferEngineHelperProcess(t *testing.T) {
 		switch message.Content[0].Text {
 		case "crash":
 			chunk(&inferEngineChunk{Text: "partial"})
+			fmt.Fprintln(os.Stderr, "could not go on with: crash")
 			os.Exit(3)
 		case "block":
 			chunk(&inferEngineChunk{Text: "waiting"})
@@ -180,13 +182,18 @@ func TestEngineProcessGeneratesOnItsHelper(t *testing.T) {
 }
 
 // A helper that crashes mid-call answers engine_failed, and the daemon runs on: the model's next call starts a new
-// helper and is answered.
+// helper and is answered. The log says how much the helper wrote to its stderr, never what: it could be a person's text.
 func TestEngineHelperCrashAnswersEngineFailed(t *testing.T) {
 	world := newTestInferEngineProcessWorld(t, true)
+	log := &testCalendarLinkLogger{}
+	world.process.log = log
 	emitted := &testInferEmitted{}
 	err := world.process.Generate(context.Background(), world.callWith("crash"), emitted.emit)
 	if code := InferErrorCodeOf(err); code != InferErrorEngineFailed {
 		t.Fatalf("a crashed helper answered %v", err)
+	}
+	if lines := log.text(); !strings.Contains(lines, " bytes on its stderr") || strings.Contains(lines, "go on with") {
+		t.Errorf("the log says %q", lines)
 	}
 	emitted = &testInferEmitted{}
 	if err := world.process.Generate(context.Background(), world.callWith("after"), emitted.emit); err != nil {

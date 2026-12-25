@@ -20,7 +20,7 @@
 // mx_host must be in the validated MX RRset, which Validate holds, or a chain for another host would
 // pass. Nothing here logs, and an error names no host or domain (I-13).
 //
-// Off the sidecar_http leg: a page Worker sends no mail (§18.10).
+// Off the sidecar_http leg, whose Worker sends no mail (§18.10).
 
 package sidecar
 

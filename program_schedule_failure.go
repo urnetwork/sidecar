@@ -24,7 +24,7 @@ const (
 	// The model may not be used: no access, a key or a plan that is gone, a
 	// disclosure nobody acknowledged, or a model that isn't on the device.
 	ProgramScheduleReasonModel = "model"
-	// The program's own budget, for the run or the month, is used up.
+	// The program's own budget for a run is used up. A month's reads as spend_limit, since the next month ends it.
 	ProgramScheduleReasonBudget = "budget"
 	// The network can't pay.
 	ProgramScheduleReasonBalance = "balance"
