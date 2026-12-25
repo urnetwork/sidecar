@@ -14,7 +14,8 @@
 //	compile   wanted by an entry that is not a pure denial, by a device's or a member's revocation, whose names and
 //	          addresses leave the state with it, by a base and by a binding that arrived; coalesced for
 //	          CompileDelay, at most one each CompileMinInterval, retried at CompileRetryInterval doubling to
-//	          CompileRetryMaxInterval after an error, which changes nothing but an alarm; a result goes to SetState
+//	          CompileRetryMaxInterval after an error, which changes nothing but an alarm, and after a result the
+//	          device role's store did not keep, as on a full disk; a result goes to SetState
 //	          with the log run from its base through its pin, and a compile that captured a lower pin than the state
 //	          in force is dropped by the posture whole. A save's new base stands before this device has read its rules'
 //	          ports and prefixes, so the compile waits for them, at most DetailTimeout, while the state in force keeps
@@ -65,8 +66,13 @@ import (
 // The bridge component is not serving, or was given nothing to feed.
 var ErrBridgeComponentClosed = errors.New("bridge component closed")
 
+// The device role's store did not keep what the role was handed, as on a full disk, so the role stands as it did. It
+// would have taken it otherwise, and is handed it again, where a state it refuses waits for another state.
+var ErrBridgeStateNotKept = errors.New("the bridge's device role kept nothing")
+
 // Section 4's ForwarderSink (bridge_forward.go) with Revoke and EgressHook (DESIGN-DETAILS 12.2.5): what device.Bridge
-// is to its producers. cli/ adapts device.Bridge to it for ur tun. The component calls it from one goroutine.
+// is to its producers. cli/ adapts device.Bridge to it for ur tun. The component calls it from one goroutine. SetPending
+// and SetState answer ErrBridgeStateNotKept where the role's store failed.
 type BridgeStateSink interface {
 	ForwarderSink
 	// n is the denial's own position, never 0.
@@ -478,7 +484,8 @@ func (self *BridgeComponent) SetDeviceRole(sink BridgeStateSink) error {
 		}
 		self.revokedThrough = sink.Decision().StatePin.GetVersion()
 		self.holdPairedReach(sink)
-		self.anchor(sink)
+		// the compile wanted below anchors a role that did not take it now
+		_ = self.anchor(sink)
 		self.followReach(sink)
 		self.wantCompileAt(setAt)
 		if generation != nil {
@@ -491,19 +498,22 @@ func (self *BridgeComponent) SetDeviceRole(sink BridgeStateSink) error {
 	return startErr
 }
 
-// Anchors a legacy role as pending at the config's genesis.
-func (self *BridgeComponent) anchor(sink BridgeStateSink) {
+// Anchors a legacy role as pending at the config's genesis. A role that did not take the anchor refuses every state as
+// legacy until one does.
+func (self *BridgeComponent) anchor(sink BridgeStateSink) error {
 	if sink.Decision().State != BridgeSinkLegacy {
-		return
+		return nil
 	}
 	state := self.args.Config.KeptState()
 	identity := self.identity()
 	if state == nil || identity == nil {
-		return
+		return nil
 	}
-	if err := sink.SetPending(CompileBridgePending(state, identity)); err != nil {
+	err := sink.SetPending(CompileBridgePending(state, identity))
+	if err != nil {
 		self.log.Warningf("[bridge]%s the device role refused its anchor: %v", self.args.NetworkId, err)
 	}
+	return err
 }
 
 // This sidecar's identity, nil before one.
@@ -1118,7 +1128,7 @@ func (self *BridgeComponent) compileNow() {
 	if base == nil {
 		return
 	}
-	self.anchor(sink)
+	anchorErr := self.anchor(sink)
 	err := func() error {
 		ctx, cancel := context.WithTimeout(self.ctx, self.settings.BindingFetchTimeout)
 		defer cancel()
@@ -1185,6 +1195,8 @@ func (self *BridgeComponent) compileNow() {
 			// the posture drops a state below the one in force whole, and refuses one it cannot verify
 			self.log.Warningf("[bridge]%s the device role refused the state at %d: %v", self.args.NetworkId, state.Pin().GetVersion(), setErr)
 		}
+		// nothing else hands the role this state again while the network's log stands still
+		notKept := setErr != nil && (errors.Is(setErr, ErrBridgeStateNotKept) || errors.Is(anchorErr, ErrBridgeStateNotKept))
 		accepted := setErr == nil && proto.Equal(sink.Decision().StatePin, compiled.State.GetAuth())
 		if accepted && self.args.ServedRoutes != nil {
 			self.args.ServedRoutes(compiled.ServedRoutes)
@@ -1229,6 +1241,9 @@ func (self *BridgeComponent) compileNow() {
 		select {
 		case self.bindingsWake <- struct{}{}:
 		default:
+		}
+		if notKept {
+			return setErr
 		}
 		return nil
 	}()

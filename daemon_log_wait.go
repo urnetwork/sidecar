@@ -85,11 +85,11 @@ func (self *Sidecar) AwaitLogStanding(ctx context.Context, settings *DaemonLogWa
 			left = call.SessionDone
 		}
 		if call.Notify != nil && settings.NoticeDelay < timeout {
-			defer time.AfterFunc(settings.NoticeDelay, func() {
+			defer clockOrReal(self.clock).AfterFunc(settings.NoticeDelay, func() {
 				wait := &DaemonLogWait{TimeoutMs: timeout.Milliseconds(), Reason: follower.unreadCause()}
 				// refused once the call has answered, and then there is nothing to say
 				_ = call.Notify(DaemonLogWaitMethod, wait)
-			}).Stop()
+			})()
 		}
 	}
 	go func() {
