@@ -1,0 +1,139 @@
+//go:build !sidecar_http && !sidecar_page && !ios_extension && !js
+
+package sidecar
+
+import (
+	"bytes"
+	"io"
+	"runtime"
+	"testing"
+)
+
+// What the queue sets aside of the world's repo: each path's content, and the records in the order kept.
+func evsImportedTestAside(t *testing.T, client *EvsClient) (map[string]string, []*evsQueueRecord) {
+	t.Helper()
+	queue := client.writeQueue()
+	records, _, err := queue.aside()
+	if err != nil {
+		t.Fatal(err)
+	}
+	contents := map[string]string{}
+	for _, record := range records {
+		for _, write := range record.Writes {
+			if write.Content == nil {
+				t.Fatalf("%s is set aside with no content", write.Path)
+			}
+			blob, err := queue.contentBlob(record.RepoId, record.QueueId, write.Content, client.newBlobBudget())
+			if err != nil {
+				t.Fatal(err)
+			}
+			content, err := io.ReadAll(blob.Reader())
+			blob.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			contents[write.Path] = string(content)
+		}
+	}
+	return contents, records
+}
+
+// A device whose store another device holds keeps aside, before its pins fall to an export, each file's version past the
+// export that its cache still holds: read back whole, on the device started again too, counted as left and not as
+// waiting for the holder, and delivered nowhere. A version its cache does not hold is counted as not here, one the
+// export holds is neither, and one whose key an erasure destroyed is not kept.
+func TestEvsImportKeepsWhatTheDeviceStillHoldsAside(t *testing.T) {
+	check := newEvsImportedTestCase(t)
+	world := check.world
+	world.push(&evsTestChange{path: "c.txt", content: []byte("c after the export")})
+	first := newStorageCurrentRemoteTestHolder(t, check.site)
+	was := newStorageCurrentRemoteTestDevice(t, first, nil)
+	store := newEvsTestStore(t)
+	device := evsTestReaderThrough(t, world, check.site, store, world.gkm, evsTestId("device"))
+	storageCurrentRemoteTestUse(t, device, was)
+	read := func(test *evsTestClient, path string, want string) {
+		t.Helper()
+		content, _, err := evsReadOfflineTestRead(t.Context(), test, world.repoId, &EvsReadArgs{Path: path, NoWait: true})
+		if err != nil || string(content) != want {
+			t.Fatalf("%s: %q %v, want %q", path, content, err, want)
+		}
+	}
+	read(device, "a.txt", "a after the export")
+	read(device, "b.txt", "b after the export")
+	read(device, "c.txt", "c after the export")
+	// the cache lost one, as an eviction loses it
+	dropped := evsTestRecordOf(t, device, world, "c.txt")
+	cache := device.client.mirrorCache()
+	func() {
+		cache.lock.Lock()
+		defer cache.lock.Unlock()
+		pathKey := cache.pathKeyOf(world.repoId, world.refId, "c.txt")
+		if err := cache.removeWithLock(world.repoId, cache.versionName(pathKey, dropped.EntryVersion), cache.pathPage(pathKey)); err != nil {
+			t.Fatal(err)
+		}
+	}()
+
+	second := newStorageCurrentRemoteTestHolder(t, check.site)
+	second.genesis = storageCurrentTestGenesis("the store the export came into")
+	now := newStorageCurrentRemoteTestDevice(t, second, nil)
+	storageCurrentRemoteTestUse(t, device, now)
+	check.bringBack(t, check.admin)
+	read(device, "a.txt", "a 2")
+	read(device, "b.txt", "b 1")
+
+	started := evsTestReaderThrough(t, world, check.site, store, world.gkm, evsTestId("device"))
+	storageCurrentRemoteTestUse(t, started, now)
+	for label, test := range map[string]*evsTestClient{"the device": device, "the device started again": started} {
+		contents, records := evsImportedTestAside(t, test.client)
+		if len(contents) != 2 || contents["a.txt"] != "a after the export" || contents["b.txt"] != "b after the export" {
+			t.Fatalf("%s sets aside %q", label, contents)
+		}
+		for _, record := range records {
+			if !bytes.Equal(record.Source.GenesisSha256[:], first.genesis) || record.Kept.MigrationId != evsTestId("migration") || record.Kept.CommitVersion <= check.version {
+				t.Errorf("%s: a version set aside: %+v %+v", label, record.Source, record.Kept)
+			}
+		}
+		status, err := test.client.QueueStatus()
+		if err != nil || status.Count != 0 || status.Text != "" {
+			t.Errorf("%s says %+v waits: %v", label, status, err)
+		}
+		state := &SidecarStorageState{Mode: string(StorageModeNetwork)}
+		test.client.fillQueueStatus(state)
+		test.client.fillImportStatus(state)
+		if state.Queued != 0 || state.Left != 2 || !state.ImportExport.Equal(check.at) || state.ImportKept != 2 || state.ImportUnkept != 1 {
+			t.Errorf("%s: the storage status %+v", label, state)
+		}
+	}
+	runtime.KeepAlive(was)
+	runtime.KeepAlive(now)
+}
+
+// A change that waited for the store the export was taken from is set aside as it was made: it goes to no other store,
+// and to that one should the network use it again.
+func TestEvsImportSetsAWaitingChangeAside(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	left := writer.holder.genesis
+	writer.holder.goAway()
+	queueId := writer.queue(t, "notes.txt", []byte("written away from the holder"), 1, nil)
+	writer.holder.genesis = [32]byte{2}
+	writer.hold(t)
+	queue := writer.test.client.writeQueue()
+	for range 2 {
+		// again as after a stop
+		paths, waited, err := queue.asideOf(writer.world.repoId, evsTestId("migration"), left[:])
+		if err != nil || waited != 1 || len(paths) != 0 {
+			t.Fatalf("the changes that waited: %v %d %v", paths, waited, err)
+		}
+	}
+	contents, records := evsImportedTestAside(t, writer.test.client)
+	if len(records) != 1 || records[0].QueueId != queueId || contents["notes.txt"] != "written away from the holder" {
+		t.Fatalf("what is set aside: %q %+v", contents, records)
+	}
+	item := storageLeftItemOf(records[0], nil)
+	if !item.Imported || item.Kind != StorageLeftKindFile || len(item.Names) != 1 || item.Names[0] != "notes.txt" {
+		t.Errorf("the item shown: %+v", item)
+	}
+	if status, err := writer.test.client.QueueStatus(); err != nil || status.Count != 0 {
+		t.Errorf("a change set aside still waits: %+v %v", status, err)
+	}
+}

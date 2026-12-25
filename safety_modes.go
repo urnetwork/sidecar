@@ -225,7 +225,7 @@ func (self *Sidecar) setSafetyApprovalSettingsFrom(ctx context.Context, args *Me
 		return err
 	}
 	// a config that moves on under the write starts it over, whole
-	return self.harnessConfigAct(ctx, func() (func() error, error) {
+	return self.harnessConfigAct(ctx, safetyApprovalModeChange(mode), ErrSafetyApprovalSettingsChanged, func(act *harnessConfigAct) (func() error, error) {
 		scope, err := takeScope()
 		if err != nil {
 			return nil, err
@@ -237,6 +237,9 @@ func (self *Sidecar) setSafetyApprovalSettingsFrom(ctx context.Context, args *Me
 				}
 			}
 			return self.withSafetyApprovalWriteBinding(ctx, scope, checkScope, nil, nil)
+		}
+		if err := act.owns(scope.identity); err != nil {
+			return stands, err
 		}
 		store, err := self.MemberHarnessConfig()
 		if err != nil {
@@ -252,7 +255,7 @@ func (self *Sidecar) setSafetyApprovalSettingsFrom(ctx context.Context, args *Me
 		if !place.authority.ApprovalCapable(place.sidecarId) {
 			return stands, fmt.Errorf("%w: this device is not approval-capable", ErrHarnessConfigRefused)
 		}
-		_, err = self.updateSafetyApprovalSettingsAt(ctx, scope, store, place, observeSource, checkScope, nil, safetyApprovalModeChange(mode))
+		_, err = self.updateSafetyApprovalSettingsAt(ctx, scope, store, place, observeSource, checkScope, nil, act.change)
 		return stands, err
 	})
 }

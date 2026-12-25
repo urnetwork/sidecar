@@ -1845,11 +1845,13 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 	return self.save()
 }
 
-// Has deliver make the deliveries that wait again, every KeysRetryInterval until none waits or KeysRetryTime passed: a
-// device's own first use of a moved repo turns its key, and what waits for that rotation asks nothing of the person.
+// Has deliver make the deliveries that wait again, every KeysRetryInterval until none waits or KeysRetryTime passed, with
+// the time that the tries take themselves, which is long where many repos wait: a device's own first use of a moved repo
+// turns its key, and what waits for that rotation asks nothing of the person.
 func (self *storageMigrationRun) retryKeys(ctx context.Context, deliver func() (waits bool, err error)) error {
-	settings := self.engine.settings
-	for waited := time.Duration(0); 0 < settings.KeysRetryInterval && waited < settings.KeysRetryTime; waited += settings.KeysRetryInterval {
+	settings, clock := self.engine.settings, self.engine.args.Clock
+	began := clock()
+	for waited := time.Duration(0); 0 < settings.KeysRetryInterval && max(waited, clock().Sub(began)) < settings.KeysRetryTime; waited += settings.KeysRetryInterval {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()

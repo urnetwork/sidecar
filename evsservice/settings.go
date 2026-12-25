@@ -211,8 +211,11 @@ type EvsSettings struct {
 	// again after another write came first, 4. All positive.
 	ReseedBodyMaxByteCount      int64
 	ReseedStatementMaxByteCount int
-	ReseedRestoreWindow         time.Duration
-	ReseedStatementRetryCount   int
+	// What a migrate call may file of an import, its refs with it (migrate_imported.go): 1 MiB, within
+	// ReseedBodyMaxByteCount.
+	ReseedImportMaxByteCount  int64
+	ReseedRestoreWindow       time.Duration
+	ReseedStatementRetryCount int
 	// §11.8's seal row in §11.13's reseed mode (QD-974): a re-seed's seal refuses 409 PARTS_MISSING, refusing and
 	// recording nothing, a part place whose batch minute began this long before the seal's arrival, 24 h, the push
 	// route's receipt figure, so the device sends those parts again. No seal can then name a part once evacuation,
@@ -482,6 +485,7 @@ func DefaultEvsSettings() *EvsSettings {
 		PushBodyMaxByteCount:        2 * 1024 * 1024,
 		ReseedBodyMaxByteCount:      2 * 1024 * 1024,
 		ReseedStatementMaxByteCount: sidecar.DefaultEvsFormatSettings().ReseedStatementMaxByteCount,
+		ReseedImportMaxByteCount:    1024 * 1024,
 		ReseedRestoreWindow:         7 * 24 * time.Hour,
 		ReseedStatementRetryCount:   4,
 		ReseedPartMaxAge:            24 * time.Hour,
@@ -673,6 +677,9 @@ func (self *EvsSettings) Validate() error {
 		self.PushUnknownRereadCount <= 0 || self.PushUnknownRereadInterval < 0 || self.RefusalFenceInterval <= 0 ||
 		self.PushAttemptTimeout <= 0 || self.PushBodyMaxByteCount <= 0 {
 		return fmt.Errorf("%w: a push's retry counts, reread count, refusal fence interval, attempt timeout and body bound must be positive", ErrEvsSettings)
+	}
+	if self.ReseedImportMaxByteCount <= 0 || self.ReseedBodyMaxByteCount <= self.ReseedImportMaxByteCount {
+		return fmt.Errorf("%w: an import's bound must be positive and within a re-seed body's", ErrEvsSettings)
 	}
 	if self.ReseedBodyMaxByteCount <= 0 || self.ReseedStatementMaxByteCount <= 0 ||
 		self.ReseedRestoreWindow <= 0 || self.ReseedStatementRetryCount <= 0 || self.ReseedPartMaxAge <= 0 {

@@ -1,0 +1,100 @@
+//go:build !sidecar_http && !ios_extension
+
+package sidecar
+
+import (
+	"crypto/sha256"
+	"testing"
+)
+
+// The ERASEs a device holds that the export predates go to the store in use again as the device meets the import, once
+// each and oldest first, whoever committed them; one the holder refuses is tried again; a device that is no repo admin
+// keeps them.
+func TestEvsImportSendsTheErasuresItPredatesAgain(t *testing.T) {
+	check := newEvsImportedTestCase(t)
+	world := check.world
+	key := func(index uint16) *EvsErasedKey { return &EvsErasedKey{SlotId: evsTestId("slot"), KeyIndex: index} }
+	erasureRefId := EvsErasureRefId(world.repoId)
+	hold := func(device *evsTestClient) {
+		t.Helper()
+		device.client.Repo(world.repoId).holdErasures(
+			&EvsErasure{Version: 2, ErasureId: evsTestId("second"), Keys: []*EvsErasedKey{key(2), key(3)}, Complete: true},
+			&EvsErasure{Version: 1, ErasureId: evsTestId("first"), Keys: []*EvsErasedKey{key(1)}, Note: []byte("note"), Complete: true},
+		)
+		if err := device.client.pins.Raise(&EvsPin{RepoId: world.repoId, RefId: erasureRefId, Version: 2, Chain: sha256.Sum256([]byte("erasures"))}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reader := check.device(t, newEvsTestStore(t))
+	hold(reader)
+	store := newEvsTestStore(t)
+	eraser := func() *evsTestClient {
+		device := evsTestReaderThrough(t, world, check.site, store, newEvsTestWriteGkm(), check.admin.sidecarId)
+		device.client.args.Sign = check.admin.sign
+		device.client.settings.ImportedAgainInterval = 0
+		return device
+	}
+	device := eraser()
+	if _, _, err := evsTestRead(t, device, world, "a.txt"); err != nil {
+		t.Fatal(err)
+	}
+	hold(device)
+	check.bringBack(t, check.admin)
+
+	if _, _, err := evsTestRead(t, reader, world, "a.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if erases := check.site.erases(); len(erases) != 0 {
+		t.Fatalf("a device that is no admin sent %d erasures", len(erases))
+	}
+	if due, err := reader.client.pins.erasures(evsDueErasureDirectory, world.repoId); err != nil || len(due) != 2 {
+		t.Fatalf("a device that is no admin keeps %d erasures: %v", len(due), err)
+	}
+
+	check.site.refuse(true)
+	if got, _, err := evsTestRead(t, device, world, "a.txt"); err != nil || string(got) != "a 2" {
+		t.Fatalf("a read while the holder refuses the erasures: %q %v", got, err)
+	}
+	if due, err := device.client.pins.erasures(evsDueErasureDirectory, world.repoId); err != nil || len(due) != 2 {
+		t.Fatalf("%d erasures wait after a refusal: %v", len(due), err)
+	}
+	check.site.refuse(false)
+	// started again before they went
+	device = eraser()
+	for range 2 {
+		if _, _, err := evsTestRead(t, device, world, "a.txt"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	erases := check.site.erases()
+	if len(erases) != 2 || len(erases[0]) != 1 || *erases[0][0] != *key(1) || len(erases[1]) != 2 || *erases[1][0] != *key(2) || *erases[1][1] != *key(3) {
+		t.Fatalf("the erasures sent again: %+v", erases)
+	}
+	if due, err := device.client.pins.erasures(evsDueErasureDirectory, world.repoId); err != nil || len(due) != 0 {
+		t.Errorf("%d erasures still wait: %v", len(due), err)
+	}
+}
+
+// A shred leaves nothing of the repo's erasures on the device, those that wait after an import included.
+func TestEvsErasuresKeptGoWithTheRepo(t *testing.T) {
+	check := newEvsImportedTestCase(t)
+	world := check.world
+	client := check.device(t, newEvsTestStore(t)).client
+	pins := client.pins
+	for version := uint64(1); version <= 2; version += 1 {
+		if err := pins.holdErasures(world.repoId, []*EvsErasure{{Version: version, ErasureId: evsTestId("erasure"), Complete: true}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := dueEvsErasures(client, world.repoId, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := pins.Forget(world.repoId); err != nil {
+		t.Fatal(err)
+	}
+	for _, directory := range []string{evsHeldErasureDirectory, evsDueErasureDirectory} {
+		if held, err := pins.erasures(directory, world.repoId); err != nil || len(held) != 0 {
+			t.Errorf("%s holds %d erasures of a repo that is gone: %v", directory, len(held), err)
+		}
+	}
+}

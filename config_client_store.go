@@ -139,6 +139,10 @@ func (self *ConfigLog) newestBaseRows(maxByteCount int) [][]byte {
 func (self *ConfigClient) save(before *ConfigState, sourceSelection uint64) error {
 	store := self.args.Store
 	log := self.configLog.Load()
+	if log != nil && log.beforeReversal() {
+		// a restart from here would act on a state the reversal undoes: it stands before the activation still
+		return errConfigReversalAhead
+	}
 	if log == nil {
 		log = self.unconfirmed.Load()
 	} else if self.args.keepJoinFloor != nil && log.Fork() == nil {
@@ -328,7 +332,7 @@ func (self *ConfigClient) restoreFromStore() error {
 		func() {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
-			self.floor = &bridge.AuthPin{Version: document.Pin.N, Chain: bytes.Clone(document.Pin.Chain)}
+			self.raiseFloorWithLock(&bridge.AuthPin{Version: document.Pin.N, Chain: bytes.Clone(document.Pin.Chain)})
 		}()
 	}
 	if lacking := AuthFeature(document.HoldLacks) &^ AuthFeaturesImplemented(); lacking != 0 {
@@ -424,6 +428,9 @@ func (self *ConfigClient) restoreFromStore() error {
 	newLog := func() *ConfigLog {
 		log := newConfigLog(self.logSettings, genesis, self.args.GenesisChain, signedGenesis)
 		log.rowsOnly = rowsOnly
+		if !rowsOnly {
+			log.vetoes = &self.vetoes.held
+		}
 		return log
 	}
 	restoreNewest := func(log *ConfigLog) error {

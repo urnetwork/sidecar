@@ -478,14 +478,21 @@ func (self *evsMirrorRun) syncRef(
 		fromVersion, fromChain = held.Version, held.Chain
 	}
 	if summary.GetVersion() < fromVersion || (summary.GetVersion() == fromVersion && headChain != fromChain) {
-		client.verifier.alarmFork(mirror.repoId, refId, &EvsPin{RepoId: mirror.repoId, RefId: refId, Version: fromVersion, Chain: fromChain}, summary.GetVersion(), headChain)
+		// an import took the versions the mirror holds past its export: no fork, and the mirror keeps them (evs_imported.go)
+		taken, loss, err := client.pins.importLoss(mirror.repoId, refId)
+		if err != nil {
+			return nil, err
+		}
+		if loss == nil || fromVersion <= loss.Version || !held.MirroredAt.Before(taken.At) {
+			client.verifier.alarmFork(mirror.repoId, refId, &EvsPin{RepoId: mirror.repoId, RefId: refId, Version: fromVersion, Chain: fromChain}, summary.GetVersion(), headChain)
+		}
 		refState.Lower = true
 		self.result.LowerRefIds = append(self.result.LowerRefIds, refId)
 		return refState, nil
 	}
 	// this device's own pin holds the head too, as the listing asked at it, the head the mirror holds among them: a
 	// head below it is a fork, alarmed
-	if err := client.verifier.checkAsked(mirror.repoId, refId, ask, summary.GetVersion(), headChain); err != nil {
+	if err := client.verifier.checkAsked(ctx, mirror.repoId, refId, ask, summary.GetVersion(), headChain); err != nil {
 		return nil, err
 	}
 	head := &EvsVerifiedHead{

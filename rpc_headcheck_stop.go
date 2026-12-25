@@ -153,10 +153,10 @@ type headStopFork struct {
 	at   time.Time
 }
 
-// Whether two forks are one stop: the same kind, group and peer.
+// Whether two forks are one stop: the same kind, group and peer, and both a refusal or neither.
 func (self *headStopFork) sameStop(fork HeadFork) bool {
 	samePeer := (self.fork.PeerId == nil) == (fork.PeerId == nil) && (fork.PeerId == nil || *self.fork.PeerId == *fork.PeerId)
-	return self.fork.Kind == fork.Kind && self.fork.GroupId == fork.GroupId && samePeer
+	return self.fork.Kind == fork.Kind && self.fork.GroupId == fork.GroupId && self.fork.Refused == fork.Refused && samePeer
 }
 
 // Where the run loop last parked: its passes so far, and the change count it had seen when it armed
@@ -304,6 +304,11 @@ func (self *HeadStopState) ReportFork(fork HeadFork) {
 	}
 }
 
+// This device's log goes on past a recovery it refused: the stop that refusal cost ends now, not at the next round.
+func (self *HeadStopState) RefusalEnded() {
+	self.sweepForks()
+}
+
 // Adds fork unless the same stop is held, copying its evidence. A generation, epoch or ref fork that
 // names no group stops as widely as an auth fork, since there is no one group to stop.
 func (self *HeadStopState) addForkWithLock(fork HeadFork, at time.Time) bool {
@@ -431,7 +436,8 @@ func (self *HeadStopState) round() headCheckStep {
 }
 
 // Drops each fork whose peer this device's state now holds revoked or parked: the denial a fork costs
-// lasts until then (§6.4's FORK row).
+// lasts until then (§6.4's FORK row). This device's own refusal of a recovery it holds a veto of drops once its log
+// stands past the activation, which it does only where the log reversed it (§7.9's precedence row).
 func (self *HeadStopState) sweepForks() {
 	peerIds := func() []Id {
 		self.stateLock.Lock()
@@ -448,13 +454,19 @@ func (self *HeadStopState) sweepForks() {
 	for _, peerId := range peerIds {
 		peers[peerId] = self.env.Sources.Peers.HeadCheckPeer(peerId)
 	}
+	pin, stopped := self.env.Sources.Auth.Pin(), false
+	if auth, ok := self.env.Sources.Auth.(interface{ Fork() *ConfigForkError }); ok {
+		stopped = auth.Fork() != nil
+	}
 	dropped := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		count := len(self.forks)
 		self.forks = slices.DeleteFunc(self.forks, func(fork *headStopFork) bool {
 			if fork.fork.PeerId == nil {
-				return false
+				refused := &bridge.AuthPin{}
+				return fork.fork.Refused && !stopped && pin != nil && proto.Unmarshal(fork.fork.Remote, refused) == nil &&
+					refused.GetVersion() <= pin.GetVersion()
 			}
 			peer := peers[*fork.fork.PeerId]
 			return peer.Revoked || peer.Parked || (fork.fork.Kind == HeadForkAuth && peer.OtherStore)
@@ -611,6 +623,7 @@ type headStopForkDocument struct {
 	Local   []byte `json:"local"`
 	Remote  []byte `json:"remote"`
 	PeerId  *Id    `json:"peer_id,omitempty"`
+	Refused bool   `json:"refused,omitempty"`
 	AtMs    int64  `json:"at_ms"`
 }
 
@@ -681,6 +694,7 @@ func (self *HeadStopState) documentWithLock() *headStopDocument {
 			Local:   fork.fork.Local,
 			Remote:  fork.fork.Remote,
 			PeerId:  fork.fork.PeerId,
+			Refused: fork.fork.Refused,
 			AtMs:    headStopMs(fork.at),
 		})
 	}
@@ -808,7 +822,7 @@ func (self *HeadStopState) load() (bool, error) {
 			return false, malformed("fork kind")
 		}
 		self.forks = append(self.forks, &headStopFork{
-			fork: HeadFork{Kind: kind, GroupId: fork.GroupId, Local: fork.Local, Remote: fork.Remote, PeerId: fork.PeerId},
+			fork: HeadFork{Kind: kind, GroupId: fork.GroupId, Local: fork.Local, Remote: fork.Remote, PeerId: fork.PeerId, Refused: fork.Refused},
 			at:   headStopTime(fork.AtMs),
 		})
 	}

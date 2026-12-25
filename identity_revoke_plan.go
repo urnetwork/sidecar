@@ -44,6 +44,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -88,6 +89,8 @@ const (
 	DeviceRevokeKindCloudAccess  = "cloud_access"
 	DeviceRevokeKindCloudSignIn  = "cloud_sign_in"
 	DeviceRevokeKindInbox        = "inbox"
+	// A repo that loses what the device moved into it, the same effect (config_inbox_keys.go's moved rows).
+	DeviceRevokeKindMoved = "moved"
 )
 
 const deviceRevokePlanIdLabel = "urnetwork-sidecar-v1/revoke-plan"
@@ -174,7 +177,8 @@ type sidecarRevokePlanSettings struct {
 	// (config_inbox_keys.go).
 	inboxKeyWait time.Duration
 	inboxKeyPoll time.Duration
-	// How long the list of open changes looks for the keys of all the inboxes it names (config_member_cosign.go).
+	// How long one look for the keys of all the inboxes of a plan, or of the list of open changes, may take
+	// (config_inbox_keys.go, config_member_cosign.go).
 	inboxKeyLook time.Duration
 }
 
@@ -294,7 +298,16 @@ func (self *Sidecar) deriveDeviceRevoke(authority SidecarAuthority, identity *Si
 		return refuse(DeviceRevokeCodeSelf)
 	}
 	target := authority.Admission(sidecarId)
-	if target == nil || target.Row == nil || 0 < len(target.TagIds) || target.MemberId != own.MemberId {
+	if refuses, ok := authority.(SidecarRefusalAuthority); ok && target == nil {
+		// a device of a recovery this one refuses is judged where the log admitted it: only its revocation reverses that
+		if past := refuses.PastRefusal(); past != nil {
+			if pastRevokes, ok := past.(SidecarRevokeAuthority); ok {
+				authority, revokes, target = past, pastRevokes, past.Admission(sidecarId)
+			}
+		}
+	}
+	if target == nil || target.Row == nil || 0 < len(target.TagIds) ||
+		target.MemberId != own.MemberId && !(reason == DeviceRevokeCompromise && sinceFixed && self.offersRecoveredRevoke(authority, own.MemberId, sidecarId)) {
 		return refuse(DeviceRevokeCodeNotOwn)
 	}
 	pin := authority.Pin()
@@ -502,6 +515,12 @@ func (self *Sidecar) previewInboxKeys(ctx context.Context, plan *DeviceRevokePla
 	}
 	items := []DeviceRevokeItem{}
 	for _, inbox := range inboxes {
+		if inbox.Moved {
+			items = append(items, DeviceRevokeItem{
+				Effect: DeviceRevokeEffectLose, Kind: DeviceRevokeKindMoved, Id: inbox.RepoId.Bytes(), Name: strings.TrimSpace(inbox.Keys + " " + inbox.Name),
+			})
+			continue
+		}
 		items = append(items, DeviceRevokeItem{
 			Effect: DeviceRevokeEffectLose, Kind: DeviceRevokeKindInbox, Id: inbox.RepoId.Bytes(), Name: inbox.Kind() + " " + inbox.Keys,
 		})
