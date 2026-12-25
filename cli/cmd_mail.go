@@ -72,6 +72,8 @@ var (
 	errUrMailNoKey = errors.New("this device waits for the key of the network's mail, which another of the network's devices gives it: turn one on, then try again")
 	// What the person said yes to isn't there any more: that device finished it, or another one began again.
 	errUrMailChanged = errors.New("what the other device left has changed, so nothing was done: run ur mail enable again")
+	// An Owner or Admin turned mail off for everybody, which no device's own ur mail enable takes back.
+	errUrMailTurnedOff = errors.New("mail is off for the whole network: an Owner or Admin turned it off, and one of them turns it on again with ur admin mail enable")
 	// The person said no.
 	errUrMailStaysOff = errors.New("mail stays off")
 )
@@ -156,6 +158,8 @@ type urMailStatusReply struct {
 	Refused      bool        `json:"refused,omitempty"`
 	// Mail was turned off on this device.
 	OffHere bool `json:"off_here,omitempty"`
+	// When an Owner or Admin turned mail off for the whole network, 0 where none did or it is on again.
+	TurnedOffTimeMillis int64 `json:"turned_off_time_ms,omitempty"`
 	// This device is not one to receive now, and nothing is wrong with it: Problem says why.
 	NotReceiver bool `json:"not_receiver,omitempty"`
 	// When the permission to receive ends, 0 where it has no end.
@@ -328,6 +332,9 @@ func urMailStatusReplyOf(status *sidecar.MailClientStatus) *urMailStatusReply {
 		reply.StorageFull = status.Network.StorageFull
 		reply.Spent = status.Network.Spent
 		reply.DirectMx = status.Network.DirectMx
+		if !status.Network.TurnedOffTime.IsZero() {
+			reply.TurnedOffTimeMillis = status.Network.TurnedOffTime.UnixMilli()
+		}
 	}
 	if unfinished := status.Unfinished; unfinished != nil {
 		reply.Unfinished = &urMailUnfinishedReply{RepoId: unfinished.RepoId, Device: unfinished.Device, MayReplace: unfinished.MayReplace}
@@ -449,6 +456,8 @@ func turnOnUrMail(ctx context.Context, cli *urCli, network string, ask bool) err
 			return errUrMailNoKey
 		case strings.Contains(err.Error(), sidecar.ErrMailNotUnfinished.Error()):
 			return errUrMailChanged
+		case strings.Contains(err.Error(), sidecar.ErrMailTurnedOff.Error()):
+			return errUrMailTurnedOff
 		default:
 			return err
 		}
@@ -563,7 +572,10 @@ func formatUrMailStatus(reply *urMailStatusReply, approveWhere string) []string 
 		state = "on"
 	}
 	notes := []string{}
-	if reply.OffHere {
+	switch {
+	case reply.TurnedOffTimeMillis != 0:
+		notes = append(notes, "an Owner or Admin turned it off for the whole network, and turns it on again with ur admin mail enable")
+	case reply.OffHere:
 		notes = append(notes, "off on this device: ur mail enable turns it on")
 	}
 	if reply.StorageFull {
