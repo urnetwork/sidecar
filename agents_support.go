@@ -67,12 +67,13 @@ func (self *AgentsClient) WriteSupportNotice(ctx context.Context, name AgentName
 	if repo == nil {
 		return nil, ErrAgentsUnavailable
 	}
+	defer self.holdOutbox(message.Id)()
 	if err := self.outboxPut(repoId, message, data, nil, false); err != nil {
 		return nil, err
 	}
 	duplicate, err := self.landMessage(ctx, repoId, repo, message, data, nil, false)
 	if err != nil {
-		return nil, err
+		return nil, self.outboxLeft(message, err)
 	}
 	return &AgentSendResult{Message: message, RepoId: repoId, Path: message.Path(), Duplicate: duplicate}, nil
 }
