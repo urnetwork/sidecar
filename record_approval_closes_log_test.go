@@ -157,3 +157,52 @@ func TestRecordTeamCancelOfAnothersRequestIsRefused(t *testing.T) {
 	}
 	waits(0)
 }
+
+// A cancel in another device's name leaves the request its pending notice, by which the phones are woken: the repair
+// removes none, and writes one that is gone. After the approver's own cancel it removes it.
+func TestApprovalNoticeStandsUnderACancelInAnothersName(t *testing.T) {
+	world := newTestRecordWorld(t)
+	requester, phone, writer := world.device(true), world.device(true), world.device(true)
+	vault := newTestApprovalNoticeVault()
+	requesterRecord, notices := testApprovalNoticeRecord(requester, vault)
+	phoneRecord, writerRecord := phone.open(), writer.open()
+	request := testApprovalNoticeRequest(t, world, requester, "198.51.100.7")
+	if _, err := requesterRecord.Approvals().FileRequest(request); err != nil {
+		t.Fatal(err)
+	}
+	if err := requesterRecord.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := notices.Pass(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	stands := func(name string, want bool) {
+		t.Helper()
+		if _, err := notices.Repair(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		notice, _ := testApprovalNoticeAt(t, vault, request.ApprovalId())
+		if stands := notice != nil && sidecar.ApprovalNoticeState(notice.GetState()) == sidecar.ApprovalNoticeStatePending; stands != want {
+			t.Fatalf("%s: a pending notice stands: %t", name, stands)
+		}
+	}
+	stands("before any answer", true)
+	files := func(record *sidecar.SidecarRecord, cancel []byte) {
+		t.Helper()
+		if _, err := record.Approvals().FileCancel(t.Context(), world.vaultId, cancel); err != nil {
+			t.Fatal(err)
+		}
+		if err := record.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files(writerRecord, writer.cancelAs(request, phone))
+	stands("after a cancel in the phone's name", true)
+	file := vault.file(testApprovalNoticePath(request.ApprovalId()))
+	if err := vault.as(requester.sidecarId)(world.vaultId).RemoveNotice(t.Context(), testApprovalNoticePath(request.ApprovalId()), file.version); err != nil {
+		t.Fatal(err)
+	}
+	stands("once its notice is gone", true)
+	files(phoneRecord, phone.cancel(request))
+	stands("after the phone's own cancel", false)
+}
