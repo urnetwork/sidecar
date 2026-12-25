@@ -11,7 +11,7 @@
 //	            was admitted holds no right (acl_go_app.go)
 //	ends        with its own DelegationRevoke, and with the device that signed it or that device's member, in the entry
 //	            that ends those. The sidecars that it admitted are revoked there too
-//	rights      its sidecar holds that one atom and no autogroup, so what a rule gives to autogroup:tagged or to the
+//	rights      its sidecar holds that one tag and no autogroup, so what a rule gives to autogroup:tagged or to the
 //	            whole network isn't a Go app's; and in the repos it has what a RepoGrant to its tag says, in a repo of
 //	            kind general, without the config's and the directory's read (acl_go_app.go)
 //

@@ -1,6 +1,6 @@
-// A Go app's sidecar as a subject of the network's rules (DESIGN-COMPUTE.md §58.6; CO-200): it holds the one atom of its
-// file, never a user's or an autogroup's, and it stands only while the device that started it does and while the network
-// has Go apps on.
+// A Go app's sidecar as a subject of the network's rules (DESIGN-COMPUTE.md §58.6; CO-200): it holds the one tag of its
+// file, never a user's atom or an autogroup's, and it stands only while the device that started it does and while the
+// network has Go apps on. No rule of a policy can name the tag, so what a Go app holds is its RepoGrants.
 // On every leg.
 
 package sidecar
@@ -46,9 +46,6 @@ func (self *AclState) indexGoApp(sidecar *aclSidecarState) bool {
 	sidecar.parked = sidecar.parked || self.view.Parked(signerId)
 	sidecar.suspended = sidecar.suspended || self.suspended[signerId]
 	sidecar.owner, sidecar.hasOwner = memberId, ok
-	if index, found := self.atomIndexes[tagId]; ok && found {
-		sidecar.atoms = append(sidecar.atoms, index)
-	}
 	return true
 }
 
@@ -58,7 +55,13 @@ func (self *AclState) indexGoApp(sidecar *aclSidecarState) bool {
 func (self *AclState) goAppEvsAccess(sidecar *aclSidecarState, repo *aclRepoState, nowMs int64) AclEvsAccess {
 	accumulator := aclEvsAccumulator{}
 	if repo.kind == protocol.RepoKind_REPO_KIND_GENERAL && !repo.deleted && repo.takesGrants() {
-		self.addAccessLogRights(&accumulator, sidecar, repo, nowMs)
+		for i := range repo.grants {
+			grant := &repo.grants[i]
+			ended := grant.expiresMs != 0 && grant.expiresMs <= nowMs || repo.revoked[grant.subject] || repo.revoked[sidecar.id]
+			if !ended && slices.Contains(sidecar.facts.TagIds, grant.subject) {
+				accumulator.add(aclGrantRoleRights(grant.row.GetRole()), AclDecision{Reason: AclReasonRepoGrant, At: grant.row.GetAt()})
+			}
+		}
 	}
 	rights := accumulator.rights & (AclEvsRead | AclEvsWrite)
 	if rights == 0 {
