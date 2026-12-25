@@ -90,7 +90,7 @@ var (
 type SmtpSenderArgs struct {
 	// smtpedge through ur/smtpedge: NewSidecarSmtpEdgeDialer's in a daemon.
 	Dialer SmtpEdgeDialer
-	// The prover cli injects on desktop builds; nil, as on a phone, only queues (D-SMTP-18).
+	// The host's prover (ConnectSettings.SmtpProver); nil only queues (D-SMTP-18).
 	Prover SmtpProver
 	Policy *SmtpTlsPolicy
 	Pins   *SmtpPinStore
