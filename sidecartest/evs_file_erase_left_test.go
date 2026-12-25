@@ -676,6 +676,10 @@ func TestEvsFileEraseOfADroppedInboxFileEndsEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.eraseDroppedFile(path, slotId, "[]")
+	// nor does it keep a place in the search index's erasure set, which only an ERASE that says it complete lets a CUT drop
+	if count := w.indexErasureCount(); count != 0 {
+		t.Fatalf("%d erasures wait in the search index for good", count)
+	}
 }
 
 // As the held case above, in a repo that is locked as the device looks again: a lock lasts a while, and only this device

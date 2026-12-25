@@ -248,9 +248,9 @@ func TestEvsFileEraseHeldIsJudgedAgainByTheLoop(t *testing.T) {
 	}
 }
 
-// A held erasure whose path could not be read is judged again after the retry interval, but where this device may read
-// the repo no more, by evs's word or its own state's, only at the next pass: asked every ten minutes, that answer would
-// come back for good.
+// A held erasure whose path could not be read is judged again after the retry interval, also where the store is about to
+// change or its answer is junk, but where this device may read the repo no more, by evs's word or its own state's, only at
+// the next pass: asked every ten minutes, that answer would come back for good.
 func TestEvsFileEraseHeldWithNoAccessWaitsForTheNextPass(t *testing.T) {
 	writer, _, _ := newEvsTestFileEraser(t)
 	client, path := writer.test.client, "secret.txt"
@@ -274,17 +274,26 @@ func TestEvsFileEraseHeldWithNoAccessWaitsForTheNextPass(t *testing.T) {
 	for _, c := range []struct {
 		name   string
 		status int
+		code   protocol.EvsRefusalCode
 		repo   *protocol.AclRepo
 		again  bool
 	}{
-		{name: "evs is away", status: http.StatusServiceUnavailable, repo: repo, again: true},
-		{name: "evs refuses the read", status: http.StatusForbidden, repo: repo},
+		{name: "evs is away", status: http.StatusServiceUnavailable, code: protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE, repo: repo, again: true},
+		{name: "the repo moved", status: http.StatusConflict, code: protocol.EvsRefusalCode_EVS_REFUSAL_MOVED, repo: repo, again: true},
+		{name: "the repo is still arriving", status: http.StatusConflict, code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING, repo: repo, again: true},
+		{name: "an answer of junk", status: http.StatusOK, repo: repo, again: true},
+		{name: "evs refuses the read", status: http.StatusForbidden, code: protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE, repo: repo},
+		{name: "the repo was deleted", status: http.StatusConflict, code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED, repo: repo},
 		{name: "the state holds the repo no more"},
 	} {
 		if after.handler = served; c.status != 0 {
 			after.handler = http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 				refused = true
-				evsTestRefuse(response, &evsTestRefusal{status: c.status, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE}})
+				if c.status == http.StatusOK {
+					response.Write([]byte("no frames at all"))
+					return
+				}
+				evsTestRefuse(response, &evsTestRefusal{status: c.status, reply: &protocol.EvsRefusalReply{Code: c.code}})
 			})
 		}
 		writer.world.config.repo = c.repo

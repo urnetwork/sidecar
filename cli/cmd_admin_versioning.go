@@ -234,7 +234,7 @@ func runUrAdminVersioning(ctx context.Context, cli *urCli, options docopt.Opts) 
 		case reply.CarriedUnknown:
 			fmt.Fprintf(cli.stderr, "ur admin versioning: whether these rules' signer still stands is not known here, since this device could not read the config head's records now\n")
 		case reply.Carried != nil:
-			fmt.Fprintf(cli.stderr, "ur admin versioning: these rules stand under a signer who no longer stands until another record is filed: %s\n", urAdminCarriedLine(reply.Carried))
+			fmt.Fprintf(cli.stderr, "ur admin versioning: these rules stand under a signer who no longer stands until another record is filed: %s\n", urTerminalText(urAdminCarriedLine(reply.Carried)))
 		}
 		return nil
 	}

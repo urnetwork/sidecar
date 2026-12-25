@@ -506,6 +506,30 @@ func TestSearchIndexersForAnOwnerBoundRepoNeedsItsOwnersDevice(t *testing.T) {
 	net.everyReaderAgrees()
 }
 
+// A config writer's standing RepoRevoke ends a share for the indexers as it does for the store: the auditor's laptop,
+// which a share of Dana's vault with its member had the vault's indexer answer, still reads the vault by the audit
+// block and is answered by none, while the member's other device is answered on.
+func TestSearchIndexersLeaveOutARevokedShare(t *testing.T) {
+	team := newTestConfigSearchTeam(t)
+	net := team.net
+	net.mustPost(team.danaLaptop, bridge.SignedType_SIGNED_EVS_SHARE, &protocol.EvsShare{Header: net.header(), RepoId: team.danaVault.Bytes(), Subject: team.auditor.Bytes()})
+	testConfigExpectSearchIndexers(t, net, "a share of the auditor's member", team.auditorLaptop, team.danaVault, testConfigSearchServices, team.danaNas)
+
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_REVOKE, &protocol.RepoRevoke{
+		Header: net.header(), RepoId: team.danaVault.Bytes(), Subject: team.auditorLaptop.sidecarId.Bytes(),
+	})
+	team.mustRead(team.danaVault, team.auditorLaptop, team.auditorNas)
+	testConfigExpectSearchIndexers(t, net, "the revoked laptop", team.auditorLaptop, team.danaVault, testConfigSearchServices)
+	testConfigExpectSearchIndexers(t, net, "the member's other device", team.auditorNas, team.danaVault, testConfigSearchServices, team.danaNas)
+
+	// the owner's own share with the laptop lifts the revoke
+	net.mustPost(team.danaLaptop, bridge.SignedType_SIGNED_EVS_SHARE, &protocol.EvsShare{
+		Header: net.header(), RepoId: team.danaVault.Bytes(), Subject: team.auditorLaptop.sidecarId.Bytes(),
+	})
+	testConfigExpectSearchIndexers(t, net, "the laptop shared with again", team.auditorLaptop, team.danaVault, testConfigSearchServices, team.danaNas)
+	net.everyReaderAgrees()
+}
+
 // E1 and E3: an indexer an active Suspend names serves nothing and is in no listing until its Unsuspend, a suspended
 // searcher is answered by none, an ephemeral searcher by none though it reads the repo and its member has an indexer,
 // and a tagged indexer past its not_after drops out.

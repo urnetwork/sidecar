@@ -725,12 +725,12 @@ func (self *EvsLocalRepo) bundledRef(ctx context.Context, record *evsQueueRecord
 			return &evsBundledRef{refName: record.RefName, name: name, tip: *tip}, nil
 		}
 	}
-	// a history that does not read is judged with its tip
-	held, err := self.wentOnFrom(ctx, *pushed, *pushed)
+	out, err := self.git.RunWith(ctx, &EvsGitRunArgs{Dir: self.BareDir, Args: []string{"cat-file", "--batch-check"}, Input: strings.NewReader(pushed.String() + "\n")})
 	if err != nil && !evsGitRefused(err) {
 		return nil, err
 	}
-	if !held {
+	// a commit, or the object of a tag that has words of its own
+	if !bytes.HasPrefix(out, []byte(pushed.String()+" "+evsGitCommitKind+" ")) && !bytes.HasPrefix(out, []byte(pushed.String()+" "+evsGitTagKind+" ")) {
 		return &evsBundledRef{refName: record.RefName, unread: errors.New("no branch of this device's mount holds its commits")}, nil
 	}
 	name := evsGitQueuePin(record.QueueId) + evsLocalBundledRefSuffix

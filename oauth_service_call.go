@@ -360,7 +360,11 @@ func (self *ServiceComponent) judge(ctx context.Context, arguments *serviceCallA
 	}
 	judgment := &serviceJudgment{store: store, entry: entry, platform: me.Platform, view: view}
 	if err := connectionUsable(entry.Connection); err != nil {
-		return judgment, err
+		// one given up over this device's own refresh, which spent nothing, is the call's token to put back
+		client, clientErr := self.client()
+		if clientErr != nil || client.unspentAttempt(store, entry, me) == nil {
+			return judgment, err
+		}
 	}
 	judgment.definition, err = store.Definition(entry.Connection)
 	if err != nil {

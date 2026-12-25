@@ -305,11 +305,13 @@ func (self *PlanStore) draft(args *PlanSaveArgs, definition *PlanDefinition, pol
 func (self *PlanStore) awaitKept(ctx context.Context) error {
 	admitted, err := self.connections.repos.awaitVersionlessAdmitted(ctx, self.settings.SignInGateWaitMax)
 	switch {
-	case errors.Is(err, ErrEvsFormat2GateUnknown):
-		return fmt.Errorf("%w: %w", ErrPlanSigninUnheard, err)
-	case err != nil:
+	case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
 		// the sign-in itself ended
 		return err
+	case err != nil:
+		// no answer came, as also while no client of the network's store runs: a device that just started, or whose store
+		// changes
+		return fmt.Errorf("%w: %w", ErrPlanSigninUnheard, err)
 	case !admitted:
 		return fmt.Errorf("%w: %w", ErrPlanSigninUnkept, errConnectionVersionless)
 	}
