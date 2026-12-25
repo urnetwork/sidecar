@@ -200,6 +200,10 @@ func (self *threadContainerWork) serve(ctx context.Context, root string, setting
 			if self.Op == threadContainerRemove && errors.Is(err, ErrThreadReviewChanged) {
 				err = errThreadContainerKept
 			}
+			if self.Op == threadContainerInspect && errors.Is(err, ErrGitFileTooLarge) {
+				// no later look archives it either, as failed would say
+				err = ErrGitWorkspaceFull
+			}
 			return nil, err
 		}
 		content, err := snapshot.encode(root)
