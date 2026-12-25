@@ -80,6 +80,11 @@ type GoAppSettings struct {
 	PlaceTimeout time.Duration
 	// how long a run gets to end once it is told to
 	StopTimeout time.Duration
+	// how long a run's own sidecar gets to join the network, and to leave it at the run's end
+	JoinTimeout  time.Duration
+	LeaveTimeout time.Duration
+	// the most that a run's own sidecar keeps in memory of what the run read
+	JoinCacheByteCount int64
 	// how long after a change this device writes how its runs are into the vault, and how often it looks there without
 	// having heard of a change
 	StatusInterval time.Duration
@@ -91,21 +96,24 @@ type GoAppSettings struct {
 // The limits that every host has unless it sets others.
 func DefaultGoAppSettings() *GoAppSettings {
 	return &GoAppSettings{
-		EvsFileByteCount: 16 * 1024 * 1024,
-		FileByteCount:    256 * 1024 * 1024,
-		MemoryByteCount:  512 * 1024 * 1024,
-		SourceByteCount:  64 * 1024 * 1024,
-		SourceFileCount:  4096,
-		StreamMaxCount:   256,
-		WatchMaxCount:    16,
-		LogByteCount:     4 * 1024 * 1024,
-		StoreByteCount:   1024 * 1024,
-		IdleTimeout:      time.Hour,
-		PlaceTimeout:     2 * time.Minute,
-		StopTimeout:      5 * time.Second,
-		StatusInterval:   2 * time.Second,
-		FollowInterval:   time.Minute,
-		PlaceInterval:    2 * time.Second,
+		EvsFileByteCount:   16 * 1024 * 1024,
+		FileByteCount:      256 * 1024 * 1024,
+		MemoryByteCount:    512 * 1024 * 1024,
+		SourceByteCount:    64 * 1024 * 1024,
+		SourceFileCount:    4096,
+		StreamMaxCount:     256,
+		WatchMaxCount:      16,
+		LogByteCount:       4 * 1024 * 1024,
+		StoreByteCount:     1024 * 1024,
+		IdleTimeout:        time.Hour,
+		PlaceTimeout:       2 * time.Minute,
+		StopTimeout:        5 * time.Second,
+		JoinTimeout:        30 * time.Second,
+		LeaveTimeout:       2 * time.Second,
+		JoinCacheByteCount: 32 * 1024 * 1024,
+		StatusInterval:     2 * time.Second,
+		FollowInterval:     time.Minute,
+		PlaceInterval:      2 * time.Second,
 	}
 }
 
@@ -163,6 +171,8 @@ type goAppRun struct {
 	cancel context.CancelCauseFunc
 	// the calls that are being answered
 	calls sync.WaitGroup
+	// joining the network, and leaving it before the run's end. Only a call begins one
+	joins sync.WaitGroup
 	// one is taken for each visitor who is there
 	visitorSlots chan struct{}
 
@@ -179,6 +189,10 @@ type goAppRun struct {
 	readMinute    int64
 	readFolders   map[string]bool
 	publishDenied bool
+	// its place in the network, nil before its first need of one (go_app_member.go)
+	joined *goAppJoin
+	// the sidecars of its own that it joined with, one after the other
+	joinedIds []Id
 	// the engine interprets it, and that took long
 	slow bool
 
@@ -453,6 +467,7 @@ func (self *goAppRun) close(pipe *goAppPipe) {
 	self.cancel(errGoAppEnded)
 	pipe.close()
 	self.calls.Wait()
+	self.leaveNetwork()
 }
 
 // Taints the run before what taints it happens, so a failure to write that down stops it.

@@ -663,6 +663,7 @@ func (self *GoApps) Withdraw(ctx context.Context, key string, permissionKey stri
 			return fmt.Errorf("it may do nothing any more, and its publish ends later: %w", err)
 		}
 	}
+	self.settle(ctx)
 	self.runChanged(key)
 	return nil
 }

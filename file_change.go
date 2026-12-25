@@ -4,7 +4,8 @@
 // entry 5; §39.8, §39.17). It is said only where it is known:
 //
 //	a repo   the device whose key signed the version, and whose device that is. For the person's own, the record says
-//	         whether an agent of theirs wrote it
+//	         whether an agent of theirs wrote it. A Go app of theirs signs for itself, and reads as an agent does: by
+//	         its name, on the device that runs it
 //	a disk   the record alone: a write of an agent's or the person's own at the file's time or with its contents. What
 //	         another program changed has no name
 //	remote   as the host says, whose record it is
@@ -87,6 +88,8 @@ type fileChanges struct {
 	// a file changed after this may have a write that writes lacks
 	until  time.Time
 	window time.Duration
+	// the person's Go app that a tag stands for, nil where it isn't known; nil itself where nothing is
+	goApp func(tagId Id) *goAppWriter
 }
 
 // A harness as a person knows it, empty for a name that is none.
@@ -214,7 +217,32 @@ func (self *Sidecar) fileChanges(ctx context.Context, newest time.Time, read boo
 			changes.memberId = own.MemberId
 		}
 	}
+	changes.goApp = func(tagId Id) *goAppWriter { return self.fileGoApp(ctx, changes.memberId, tagId, read) }
 	return changes
+}
+
+// The person's Go app behind a tag. What the vault said once is kept, since a tag never stands for another; read is
+// whether the vault may be read for one that isn't.
+func (self *Sidecar) fileGoApp(ctx context.Context, memberId Id, tagId Id, read bool) *goAppWriter {
+	editors := self.editors()
+	editors.stateLock.Lock()
+	writer := editors.goApps[tagId]
+	editors.stateLock.Unlock()
+	if writer != nil || !read || memberId == (Id{}) {
+		return writer
+	}
+	store := &goAppVault{sidecar: self, maxByteCount: DefaultGoAppSettings().StoreByteCount}
+	writer, err := loadGoAppWriter(ctx, store, memberId, tagId)
+	if err != nil || writer == nil {
+		return nil
+	}
+	editors.stateLock.Lock()
+	defer editors.stateLock.Unlock()
+	if editors.goApps == nil {
+		editors.goApps = map[Id]*goAppWriter{}
+	}
+	editors.goApps[tagId] = writer
+	return writer
 }
 
 // The device's name as a card shows it, none for this device.
@@ -272,6 +300,14 @@ func (self *fileChanges) repo(repoId Id, refId Id, fileId Id, relative string, s
 	}
 	signer := self.state.Sidecar(signerId)
 	if signer == nil {
+		return fileChange{}
+	}
+	if self.state.GoAppAdmitted(signerId) {
+		if self.goApp != nil && len(signer.TagIds) == 1 {
+			if writer := self.goApp(signer.TagIds[0]); writer != nil && writer.Name != "" {
+				return fileChange{by: FileChangedByAgent, writer: mailCleanLine(writer.Name, 256), device: self.device(writer.DeviceId)}
+			}
+		}
 		return fileChange{}
 	}
 	device := self.device(signerId)

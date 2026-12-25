@@ -180,6 +180,10 @@ type SidecarAuthClientArgs struct {
 	// A new forwarding client's ClientKey public key, Ed25519, 32 bytes: what its proofs are checked against with no
 	// binding. Only with ForwardOnly.
 	ClientPublicKey []byte
+	// A new child that api ends once it was away for §7.7's time, as it ends every ephemeral client: the one of a Go
+	// app's run (DESIGN-COMPUTE.md §58.6). Only for a child of this sidecar's own client that declares no egress; the
+	// answer names its close capability, and a server that doesn't know such a child refuses it.
+	Ephemeral bool
 }
 
 // POST /network/auth-client's body.
@@ -194,6 +198,7 @@ type sidecarAuthClientWire struct {
 	ForwardOnly      bool   `json:"forward_only,omitempty"`
 	ClientPublicKey  []byte `json:"client_public_key,omitempty"`
 	EgressWindow     bool   `json:"egress_window,omitempty"`
+	Ephemeral        bool   `json:"ephemeral,omitempty"`
 }
 
 // What POST /network/auth-client answers.
@@ -244,7 +249,8 @@ type sidecarAuthClientReply struct {
 // and code upgrade_required or client_limit_exceeded.
 func (self *SidecarApi) AuthClient(ctx context.Context, args *SidecarAuthClientArgs) (*SidecarAuthClientResult, error) {
 	route := "POST /network/auth-client"
-	if args == nil || (args.EgressWindow && (args.DeclaresNoEgress || args.ForwardOnly)) {
+	if args == nil || (args.EgressWindow && (args.DeclaresNoEgress || args.ForwardOnly)) ||
+		(args.Ephemeral && (args.ClientId != nil || args.SourceClientId == nil || !args.DeclaresNoEgress || args.EgressWindow || args.ForwardOnly)) {
 		return nil, fmt.Errorf("sidecar api %s: %w", route, ErrSidecarApiArgs)
 	}
 	reply := &sidecarAuthClientReply{}
@@ -266,6 +272,7 @@ func (self *SidecarApi) AuthClient(ctx context.Context, args *SidecarAuthClientA
 		ForwardOnly:      args.ForwardOnly,
 		ClientPublicKey:  args.ClientPublicKey,
 		EgressWindow:     args.EgressWindow,
+		Ephemeral:        args.Ephemeral,
 	}, reply)
 	if err != nil {
 		return nil, err

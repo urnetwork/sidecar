@@ -705,6 +705,7 @@ type fakeApiAuthClientArgs struct {
 	StrictExp        bool        `json:"strict_exp"`
 	ForwardOnly      bool        `json:"forward_only,omitempty"`
 	ClientPublicKey  []byte      `json:"client_public_key,omitempty"`
+	Ephemeral        bool        `json:"ephemeral,omitempty"`
 }
 
 // POST /network/auth-client's answer, its refusals in a 200's error object as connect/api/bringyour.yml has them.
@@ -714,6 +715,7 @@ type fakeApiAuthClientResult struct {
 	AdminRefused bool                      `json:"admin_refused,omitempty"`
 	StrictExp    bool                      `json:"strict_exp,omitempty"`
 	ForwardOnly  bool                      `json:"forward_only,omitempty"`
+	Close        string                    `json:"close,omitempty"`
 	Error        *fakeApiAuthClientRefusal `json:"error,omitempty"`
 }
 
@@ -729,6 +731,7 @@ const (
 	fakeApiForwardOnlyUnboundMessage  = "A forwarding client's source must be a bound sidecar client."
 	fakeApiClientPublicKeyMarkMessage = "A client_public_key is taken only for a new forwarding client."
 	fakeApiClientPublicKeyMismatch    = "The client_public_key is not the client's."
+	fakeApiEphemeralNewMessage        = "Only a new top-level client, or a sidecar's own child that provides no egress, can be ephemeral."
 )
 
 // POST /network/auth-client (§7.4): with the ClientKey's proof, reissues a token for the bearer's own client, or
@@ -741,6 +744,10 @@ const (
 // checked against, from a bound source alone, and a repeat for the same key reissues the F it made; F's own children,
 // its window clients, inherit the mark and take no key; and a client_public_key comes with no other mint. The answer
 // confirms forward_only. The forwarding allowlist F's tokens pass is not modeled here.
+//
+// A child asked for as ephemeral, a Go app's run's, answers a close capability, as server's ephemeralMintAdmitted has it:
+// the bearer's own new child, with both marks and no egress declared, and no forwarding client's. When it is reaped is
+// not modeled here either.
 func (self *FakeApi) handleAuthClient(writer http.ResponseWriter, request *http.Request) {
 	client, bearer := self.requireClient(writer, request)
 	if client == nil {
@@ -758,6 +765,11 @@ func (self *FakeApi) handleAuthClient(writer http.ResponseWriter, request *http.
 	}
 	if !args.ForwardOnly && args.ClientPublicKey != nil {
 		refuse(fakeApiClientPublicKeyMarkMessage)
+		return
+	}
+	if args.Ephemeral && (args.ClientId != nil || args.SourceClientId == nil || *args.SourceClientId != client.clientId || !client.strictExp || client.forwardOnly ||
+		!args.AdminRefused || !args.StrictExp || !args.DeclaresNoEgress || args.ForwardOnly) {
+		refuse(fakeApiEphemeralNewMessage)
 		return
 	}
 	now := self.clock.Now()
@@ -863,7 +875,11 @@ func (self *FakeApi) handleAuthClient(writer http.ResponseWriter, request *http.
 		}
 		token := self.mintClientToken(child)
 		childId := child.clientId
-		fakeApiWriteJson(writer, http.StatusOK, &fakeApiAuthClientResult{ByClientJwt: token, ClientId: &childId, AdminRefused: true, StrictExp: strictExp, ForwardOnly: forwardOnly})
+		result := &fakeApiAuthClientResult{ByClientJwt: token, ClientId: &childId, AdminRefused: true, StrictExp: strictExp, ForwardOnly: forwardOnly}
+		if args.Ephemeral {
+			result.Close = "synthetic-close-" + childId.String()
+		}
+		fakeApiWriteJson(writer, http.StatusOK, result)
 	default:
 		refuse("A sidecar reissues its own client or mints a child of it.")
 	}
