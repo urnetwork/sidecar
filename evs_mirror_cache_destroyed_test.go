@@ -465,7 +465,10 @@ func TestEvsCacheLetsGoOfARepoItMayNotRead(t *testing.T) {
 	for _, stays := range []struct {
 		genesis  []byte
 		readable map[Id]bool
-	}{{genesis[:], map[Id]bool{world.repoId: true}}, {bytes.Repeat([]byte{7}, len(genesis)), map[Id]bool{}}} {
+	}{
+		{genesis: genesis[:], readable: map[Id]bool{world.repoId: true}},
+		{genesis: bytes.Repeat([]byte{7}, len(genesis)), readable: map[Id]bool{}},
+	} {
 		if err := client.cacheDropUnread(stays.genesis, stays.readable); err != nil {
 			t.Fatal(err)
 		}

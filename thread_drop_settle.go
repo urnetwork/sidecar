@@ -48,8 +48,10 @@ type threadRestoreTaken struct {
 	what string
 }
 
+// What stands there, as the person reads it.
 func (self *threadRestoreTaken) Error() string { return self.what }
 
+// The work changed since the person looked at it.
 func (self *threadRestoreTaken) Unwrap() error { return ErrThreadReviewChanged }
 
 // Refuses a restoration for what stands at its place.

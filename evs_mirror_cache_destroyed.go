@@ -75,6 +75,7 @@ type evsCacheDueDrop struct {
 	NotBeforeMs int64 `json:"not_before_ms,omitempty"`
 }
 
+// Whether the window it can be canceled in still stands open at now.
 func (self *evsCacheDueDrop) waits(now time.Time) bool {
 	return self.NotBeforeMs != 0 && now.Before(evsTime(self.NotBeforeMs))
 }
@@ -84,6 +85,7 @@ func (self *EvsVerifiedStatement) dropped() bool {
 	return self != nil && self.Statement != nil && self.Statement.Push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_DROP) != 0
 }
 
+// Has every verified head noted in this build, which keeps a mirror cache.
 func init() {
 	evsCacheDestroyed = evsCacheNoteDestroyed
 }
@@ -108,6 +110,7 @@ func evsCacheNoteDestroyed(client *EvsClient, head *EvsVerifiedHead) {
 	}
 }
 
+// Notes the rows of a head under the history its ref's pin stands in.
 func (self *EvsClient) cacheNoteDestroyed(head *EvsVerifiedHead, erased bool, drops []*evsCacheDueDrop, gap bool) error {
 	pin, _, err := self.pins.Pin(head.RepoId, head.RefId)
 	if err != nil {
@@ -194,6 +197,7 @@ func (self *evsMirrorCache) destroyedWithLock(repoId Id) (*evsCacheDestroyedReco
 	return record, nil
 }
 
+// Keeps a repo's record of what was destroyed beside its cached versions. The caller holds lock.
 func (self *evsMirrorCache) writeDestroyedWithLock(repoId Id, record *evsCacheDestroyedRecord) error {
 	store, err := self.repoStore(repoId)
 	if err != nil {
@@ -227,6 +231,7 @@ func (self *evsMirrorCache) maybeDropped(repoId Id, cached *evsCachedVersion, no
 	return self.maybeDroppedWithLock(repoId, cached, now)
 }
 
+// maybeDropped for a caller that holds lock.
 func (self *evsMirrorCache) maybeDroppedWithLock(repoId Id, cached *evsCachedVersion, now time.Time) (bool, error) {
 	record, err := self.destroyedWithLock(repoId)
 	if err != nil {

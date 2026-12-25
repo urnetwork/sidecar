@@ -779,6 +779,7 @@ type storageRetrySupportLog struct {
 	SupportLogWriter
 }
 
+// See SupportLogWriter. That the store did not open is on the log from its first try.
 func (self *storageRetrySupportLog) Event(code SupportLogCode, fields ...SupportLogField) {
 	if code != SupportLogCodeStorageOpenFailed {
 		self.SupportLogWriter.Event(code, fields...)

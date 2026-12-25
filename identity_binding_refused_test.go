@@ -537,7 +537,7 @@ func TestAStartTriesItsPendingBindingAgainByItself(t *testing.T) {
 	settings := testSidecarSettings(newTestSidecarPlatform())
 	settings.PendingBindingTimeout = testScaled(200 * time.Millisecond)
 	settings.PendingBindingRetryInterval = testScaled(50 * time.Millisecond)
-	childId := world.startWithPendingPairing(t, settings, testHangingBinds{world.api})
+	childId := world.startWithPendingPairing(t, settings, testHangingBinds{RoundTripper: world.api})
 	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 0))
 	world.bindAgain(false, "")
 	world.sidecar.sidecarApi.setTransport(world.api)

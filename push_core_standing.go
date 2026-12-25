@@ -9,6 +9,7 @@
 
 package sidecar
 
+// Gives the core's runner this build's reading of its standing, and has it look again at each applied entry.
 func init() {
 	sidecarCoreStandingAt = func(sidecar *Sidecar, sidecarId Id) sidecarCoreStanding {
 		state, err := sidecar.configState()

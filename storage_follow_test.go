@@ -1746,7 +1746,7 @@ func TestStorageFollowSaysWhatAnIslandHasYetToBring(t *testing.T) {
 	world.hosted.arrive(path)
 	world.hosted.arrive(leases)
 	for _, call := range []struct{ method, path string }{
-		{http.MethodGet, path + "/refs"}, {http.MethodPost, path + "/push"}, {http.MethodPost, leases},
+		{method: http.MethodGet, path: path + "/refs"}, {method: http.MethodPost, path: path + "/push"}, {method: http.MethodPost, path: leases},
 	} {
 		_, _, err := world.call(t, call.method, call.path, "what is sent")
 		stillMoves(call.method+" "+call.path, err)

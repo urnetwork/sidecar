@@ -34,6 +34,7 @@ type InferChargeMismatchesView struct {
 	Mismatches []*InferChargeMismatchView `json:"mismatches"`
 }
 
+// The kept disagreements as the apps read them.
 func inferChargeMismatchViews(kept []*InferChargeMismatch) []*InferChargeMismatchView {
 	usage := func(usage InferUsage) InferChargeUsageView {
 		return InferChargeUsageView{InputTokens: usage.InputTokens, CachedTokens: usage.CachedTokens, OutputTokens: usage.OutputTokens}

@@ -131,7 +131,7 @@ func TestLogoutSignsOutADeviceWhoseClientDoesNotStart(t *testing.T) {
 	}
 	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
 	identity := world.sidecar.currentIdentity()
-	world.startAgain(t, testSidecarSettings(testShutPlatform{newTestSidecarPlatform()}), nil)
+	world.startAgain(t, testSidecarSettings(testShutPlatform{testSidecarPlatform: newTestSidecarPlatform()}), nil)
 	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
 	if err := world.sidecar.awaitPassEnded(t.Context()); err != nil {
 		t.Fatal(err)
@@ -160,7 +160,7 @@ func TestNoPassTakesTheTokenOfALogoutAway(t *testing.T) {
 	}
 	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
 	identity := world.sidecar.currentIdentity()
-	world.startAgain(t, testSidecarSettings(testShutPlatform{newTestSidecarPlatform()}), nil)
+	world.startAgain(t, testSidecarSettings(testShutPlatform{testSidecarPlatform: newTestSidecarPlatform()}), nil)
 	running := world.sidecar
 	awaitSidecarStatus(t, running, atStatus(SidecarStateOffline, 1))
 	if err := running.awaitPassEnded(t.Context()); err != nil {

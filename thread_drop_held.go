@@ -24,10 +24,12 @@ type threadDropTooLarge struct {
 	limit int64
 }
 
+// The limit, and what the person can do instead.
 func (self *threadDropTooLarge) Error() string {
 	return fmt.Sprintf("this is more work than an archive takes, %d MB at most: remove it with Git, and this thread closes", self.limit/(1024*1024))
 }
 
+// The error that a full git workspace gives.
 func (self *threadDropTooLarge) Unwrap() error { return ErrGitWorkspaceFull }
 
 // Reads what the work needs into the archive, within limit bytes of its encoded form. others are the commits the
