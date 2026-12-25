@@ -129,6 +129,8 @@ func TestComputeAuthStateRefusesWhatHasNoStanding(t *testing.T) {
 	expired := view.AddDevice(memberId)
 	view.Sidecar(expired).Row.NotAfter = clock.Now().UnixMilli()
 	standing := view.AddDevice(memberId)
+	// a Go app's sidecar holds its RepoGrants and no more, so no start of one brings a budget of its own
+	goApp, _ := view.AddGoApp(standing)
 	otherView := sidecartest.NewFakeAclView()
 	elsewhere := otherView.AddDevice(otherView.AddMember(bridge.MemberRole_MEMBER_ROLE_MEMBER))
 	gate := newTestComputeGate()
@@ -140,7 +142,7 @@ func TestComputeAuthStateRefusesWhatHasNoStanding(t *testing.T) {
 
 	for label, sidecarId := range map[string]sidecar.Id{
 		"never admitted": testComputeId("sidecar-x"), "revoked": revoked, "parked": parked, "suspended": suspended,
-		"past its not_after": expired, "admitted elsewhere": elsewhere,
+		"past its not_after": expired, "admitted elsewhere": elsewhere, "a Go app": goApp,
 	} {
 		if caller, answer := state.Caller(testComputePrincipal(networkId, sidecarId)); caller != nil || answer != ComputeAuthDenied {
 			t.Errorf("%s: %v", label, answer)

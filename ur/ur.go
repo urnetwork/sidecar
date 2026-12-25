@@ -14,7 +14,7 @@
 // file: once it is built again, it asks again.
 //
 // Each process has a device and a sidecar of its own, which run outside of the file. This package holds two small remotes
-// for them and no engine. Every call has a stream on the pipe that joins the two (ur/wire). An area opens its streams by
+// for them and no engine. Every call has a stream on the pipe that joins the two (protocol/wire). An area opens its streams by
 // an import of its own (bridge_wasip1.go), and Go's linker drops those that a program never reaches, so the file's import
 // list says what it can do at all. A file that needs an area its app doesn't have isn't started there. Anywhere but in a
 // Go app each call answers ErrNotGoApp.
@@ -28,7 +28,7 @@ import (
 	"io/fs"
 	"strings"
 
-	"github.com/urnetwork/sidecar/ur/wire"
+	"github.com/urnetwork/sidecar/protocol/wire"
 )
 
 // Why a call failed: errors.Is(err, ur.ErrConflict) and the like. An error of the bridge is an *Error.

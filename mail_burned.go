@@ -58,15 +58,6 @@ type MailBurnedArgs struct {
 	Statement []byte `json:"statement"`
 }
 
-// POST /mail/burned's answer.
-type MailBurnedResult struct {
-	// The statement's labels that DNS refuses mail at now, in the statement's order.
-	Published []string `json:"published"`
-	// Those DNS takes mail at because their burn was taken back: by this statement, or before it and for good where this
-	// device's own burn was.
-	TakenBack []string `json:"taken_back,omitempty"`
-}
-
 // Refuses a body that cannot be one, on both sides of the signature.
 func checkMailBurned(burned *protocol.MailBurned) error {
 	if len(burned.GetNetworkId()) != len(Id{}) || len(burned.GetSidecarId()) != len(Id{}) {

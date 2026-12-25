@@ -7,8 +7,11 @@ package sidecar
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"slices"
 	"testing"
 	"time"
@@ -183,6 +186,33 @@ func TestSessionKilledWhileSwitching(t *testing.T) {
 			if !agent.lease.live() || len(app.world.router.made()) != 2 || len(app.movedTo(t)) != 0 {
 				t.Fatal("the session didn't go on here")
 			}
+		}()
+	}
+}
+
+// Started where nothing says who has the session, as behind a sign-in page: it opens by itself once the claim can be read.
+func TestSessionKilledThenStartedWithoutAnAnswer(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		fault func(request *http.Request) (*http.Response, error)
+	}{
+		{name: "a certificate nobody vouches for", fault: testLinkFails(&tls.CertificateVerificationError{Err: x509.UnknownAuthorityError{}})},
+		{name: "a gateway's page", fault: testLinkRefuses(t, http.StatusBadGateway, 0)},
+	} {
+		func() {
+			t.Log(c.name)
+			app := newTestKilledApp(t)
+			app.link.set(c.fault)
+			harness, opened, err := app.start(t)
+			if !errors.Is(err, ErrSessionClaimUnavailable) || errors.Is(err, ErrSessionClaimHeld) || len(opened) != 0 || !app.isRegistered() {
+				t.Fatalf("%d agents, %v", len(opened), err)
+			}
+			app.link.set(nil)
+			testAwaitSteps(t, "the agent", app.clock, app.first.settings.SessionClaimAskAgainAfter, func() bool {
+				_, isOpen := harness.agentOf(app.agentId)
+				return isOpen
+			})
+			app.wantNoWork(t)
 		}()
 	}
 }

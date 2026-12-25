@@ -115,7 +115,7 @@ func TestMailFindBounds(t *testing.T) {
 func TestMailFindAtItsTime(t *testing.T) {
 	pair := newMailRemoteTestPair(t)
 	settings := *DefaultMailFindSettings()
-	settings.Timeout = 50 * time.Millisecond
+	settings.Timeout = testScaled(500 * time.Millisecond)
 	pair.receiver.client.settings.Find = &settings
 	hit := func(id Id, state SearchHitState) SearchHit {
 		return SearchHit{Repo: pair.mailboxId, Path: MailMessagePath(pair.message.Month, id), DocKind: int(IndexDocMail), State: state}

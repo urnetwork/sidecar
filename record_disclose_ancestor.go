@@ -55,20 +55,40 @@ func (self *DaemonCall) MayOpenKeychain(ctx context.Context) bool {
 	return self.daemon != nil && self.daemon.mayOpenKeychains(ctx, self.Hello)
 }
 
-// Whether pid has a harness process of one of this network's runs among its ancestors, itself included. True too
-// when its ancestry or the run files cannot be read.
+// Whether pid has a harness process of a run among its ancestors, itself included, of this network or of another that the
+// daemon hosts (record_run_beside.go). True too when its ancestry or the run files cannot be read.
 func (self *Sidecar) HarnessAncestor(ctx context.Context, pid int) bool {
-	under, err := self.readHarnessAncestor(ctx, pid)
-	return under || err != nil
+	if under, err := self.readHarnessAncestor(ctx, pid); under || err != nil {
+		return true
+	}
+	for _, other := range self.besideSidecars() {
+		if other.HarnessAncestorOrNamed(ctx, pid) {
+			return true
+		}
+	}
+	return false
 }
 
-// HarnessAncestor, with why nobody can say: this network's keys are lost, say, and its runs with them.
+// HarnessAncestor of this network's own runs, with why nobody can say: this network's keys are lost, say, and its runs with them.
 func (self *Sidecar) readHarnessAncestor(ctx context.Context, pid int) (bool, error) {
 	runs, err := self.Runs()
 	if err != nil {
 		return false, err
 	}
 	return readHarnessAncestorOn(ctx, runs, self.settings.Ingest.processTable(), self.settings.Ingest, pid)
+}
+
+// Whether pid is under a harness of this network's own runs, except while its keys are lost and its runs with them: then
+// pid is under one where a harness's own program stands above it or it has a harness's mark (agentAboveOn), and an
+// ancestry that cannot be read counts as one. For what a person needs of the daemon's other networks meanwhile, and for the way back to the keys. A
+// program that gives no mark is not known there, so it is a check against misuse, and a login's secret never asks it:
+// there every caller is refused until the keys are back (owner decision 1102).
+func (self *Sidecar) HarnessAncestorOrNamed(ctx context.Context, pid int) bool {
+	under, err := self.readHarnessAncestor(ctx, pid)
+	if !self.lostKeys(err) {
+		return under || err != nil
+	}
+	return agentAboveOn(ctx, self.settings.Ingest.processTable(), self.settings.Ingest, pid)
 }
 
 // Whether readHarnessAncestor's err is of this network's lost keys: its runs were sealed with them. A network that was
@@ -83,7 +103,7 @@ func processUntold(err error) bool {
 	return errors.Is(err, ErrProcessUnknown) || errors.Is(err, ErrProcessAncestryUntold)
 }
 
-// HarnessAncestor on a run store and a process table.
+// readHarnessAncestor on a run store and a process table, true where nobody can say.
 func harnessAncestorOn(ctx context.Context, runs *RunStore, table ProcessTable, ingest *SidecarIngestSettings, pid int) bool {
 	under, err := readHarnessAncestorOn(ctx, runs, table, ingest, pid)
 	return under || err != nil

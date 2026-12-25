@@ -737,7 +737,8 @@ signers  one admin: a device of a member outside the AdminSet
            key admits the same, with one admin's cosign while self_admit is off
          k of n: an AdminSet member's device; its existing device counts as one, and a counted
            member's recovery key may stand for that member under §7.9's recovery window and veto
-           (recovery_window), so a personal network (k = 1) recovers alone after it
+           (recovery_window), so a personal network (k = 1) recovers alone after it, and so does an
+           Owner at any k, for one new device of their own (owner decision 1355; not in the code yet)
          voided: a binding §7.9's cascade voids admits nothing and no binding is restored, so
            until a device of the member's outside P binds a fresh code the member's new device
            comes in only by an admin's admission, parked for owner-bound repos (owner decision 592)

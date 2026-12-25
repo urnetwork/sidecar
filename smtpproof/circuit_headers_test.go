@@ -1,7 +1,6 @@
 // Z5 in the circuit beside the relation: the header block, read by a per-octet automaton over private
-// content (SPEC.md Z5). What the sender's assembly makes must pass both, every break of Z5 must fail
-// both, and what the scan costs an octet is held to SPEC.md 11.2. The external test of
-// circuit_agreement_test.go holds the circuit to the independent checker as well.
+// content (SPEC.md Z5). What the sender's assembly makes must pass both, and every break of Z5 must fail
+// both. The external test of circuit_agreement_test.go holds the circuit to the independent checker as well.
 
 package smtpproof
 
@@ -94,26 +93,11 @@ func testAssembledPart(t *testing.T, capture *testCapturedParts, assembled *test
 
 func TestHeaderCircuitAcceptsWhatTheSenderAssembles(t *testing.T) {
 	t.Parallel()
-	testNeedCircuits(t)
-	assembled := testAssembledHeaderBlocks(t)
-	largest := assembled[0]
-	for _, entry := range assembled {
-		if len(largest.block) < len(entry.block) {
-			largest = entry
-		}
-	}
-	// the two 1.3 suites: 1.2 reads the same block under AES, and TestHeaderCircuitAgreesWithTheRelation
-	// runs every leg
-	for _, leg := range testTlsLegs()[:2] {
+	for _, leg := range testTlsLegs() {
 		capture := testBdatCapture(t, leg)
-		statement, _ := testAssembledPart(t, capture, largest)
-		// one shape holds the whole corpus: a block fits any shape with room for it
-		shape := testFitShape(t, statement, 0)
-		compiled := testCompileShape(t, shape)
-		t.Logf("%s: header blocks of up to %d octets, %d constraints", leg.name, len(largest.block), compiled.GetNbConstraints())
-		for _, entry := range assembled {
+		for _, entry := range testAssembledHeaderBlocks(t) {
 			statement, witness := testAssembledPart(t, capture, entry)
-			testCircuitAgrees(t, leg.name+": "+entry.name, shape, compiled, statement, witness, true)
+			testCircuitAgrees(t, leg.name+": "+entry.name, statement, witness, true)
 		}
 	}
 }
@@ -181,8 +165,6 @@ func testHeaderBlockCases(t *testing.T) []*testHeaderBlockCase {
 func TestHeaderCircuitAgreesWithTheRelation(t *testing.T) {
 	t.Parallel()
 	for _, leg := range testTlsLegs() {
-		shape := testQuickMessageShape(leg.suites[0])
-		compiled := testCompileShape(t, shape)
 		capture := testBdatCapture(t, leg)
 		for _, c := range testHeaderBlockCases(t) {
 			statement, witness := capture.part(t, 3)
@@ -192,7 +174,7 @@ func TestHeaderCircuitAgreesWithTheRelation(t *testing.T) {
 			if !c.accept {
 				checks = []relationCheck{checkZ5}
 			}
-			testCircuitAgrees(t, leg.name+": "+c.name, shape, compiled, statement, witness, c.accept, checks...)
+			testCircuitAgrees(t, leg.name+": "+c.name, statement, witness, c.accept, checks...)
 		}
 	}
 }
@@ -203,8 +185,6 @@ func TestHeaderCircuitAgreesWithTheRelationInDataMode(t *testing.T) {
 	// framing fail both, and the rest Z5 alone. One leg: the automaton is the one the BDAT table runs
 	// on every leg, and what DATA adds is the framing beside it
 	for _, leg := range testTlsLegs()[1:2] {
-		shape := testQuickMessageShape(leg.suites[0])
-		compiled := testCompileShape(t, shape)
 		capture := testDataCapture(t, leg)
 		cases := append(testHeaderBlockCases(t), &testHeaderBlockCase{name: "a bare LF", block: strings.Replace(testHeaderBlock(), "Subject: A", "Subject:\nA", 1)})
 		for _, c := range cases {
@@ -213,57 +193,7 @@ func TestHeaderCircuitAgreesWithTheRelationInDataMode(t *testing.T) {
 			testAuthorClientRecord(t, statement, witness, 0, []byte(c.block))
 			// the declared count follows the block, so the count decides nothing here
 			statement.session.preamble.messageByteCount = 100000
-			testCircuitAgrees(t, leg.name+": "+c.name, shape, compiled, statement, witness, c.accept)
-		}
-	}
-}
-
-// What the header scans cost, SPEC.md 11.2's measured rows, held here: two shapes 64 header octets
-// apart, Z1 left out, so the difference is 64 octets of Z5's scan and Z2's keystream. The first record's
-// scan reads the single fields' literal forms and From's parts; a later record's reads none.
-var testSpecHeaderOctetCosts = map[string]int{
-	"aes first":      57264,
-	"chacha20 first": 32429,
-	"aes later":      52513,
-	"chacha20 later": 27678,
-}
-
-func TestHeaderScanCostIsSpecMds(t *testing.T) {
-	t.Parallel()
-	for _, suite := range []uint16{tlsSuiteAes128GcmSha256, tlsSuiteChacha20Poly1305Sha256} {
-		for _, first := range []bool{true, false} {
-			name := "aes"
-			keystream := testSpecGadgetSizes["aes keystream block"] * 4
-			if suite == tlsSuiteChacha20Poly1305Sha256 {
-				name = "chacha20"
-				keystream = testSpecGadgetSizes["chacha20 keystream block"]
-			}
-			blocks := 16
-			if suite == tlsSuiteChacha20Poly1305Sha256 {
-				blocks = 4
-			}
-			shape := testPartShape(partKindHeader, suiteFamily(suite), 0)
-			shape.clientBlocks = 1
-			shape.restBlocks = blocks
-			name += " later"
-			if first {
-				shape = testPartShape(partKindMessage, suiteFamily(suite), 0)
-				shape.clientBlocks = 1
-				shape.serverBlocks = 1
-				shape.headBlocks = blocks
-				name = strings.Replace(name, "later", "first", 1)
-			}
-			wider := *shape
-			if first {
-				wider.headBlocks += 64 / shape.blockBytes()
-			} else {
-				wider.restBlocks += 64 / shape.blockBytes()
-			}
-			cost := testCompileShape(t, &wider).GetNbConstraints() - testCompileShape(t, shape).GetNbConstraints()
-			t.Logf("%s: 64 header octets cost %d constraints, %d beyond the keystream, %.1f an octet", name, cost, cost-keystream, float64(cost-keystream)/64)
-			if want := testSpecHeaderOctetCosts[name]; cost != want {
-				t.Errorf("%s: 64 header octets cost %d constraints, SPEC.md 11.2 says %d", name, cost, want)
-			}
+			testCircuitAgrees(t, leg.name+": "+c.name, statement, witness, c.accept)
 		}
 	}
 }

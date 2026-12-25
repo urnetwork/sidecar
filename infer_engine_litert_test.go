@@ -117,3 +117,45 @@ func TestInferLiteRtCancelMeetsNoOtherCall(t *testing.T) {
 		}
 	})
 }
+
+// An answer that doesn't read ends its call only after the library ended the stream, which it is told to: the caller
+// deletes the conversation then.
+func TestInferLiteRtUnreadAnswerEndsItsStream(t *testing.T) {
+	const streamKey, brokenChunk, finalChunk = 1, 1, 2
+	api := &testInferLiteRtApi{t: t}
+	conversation, backend := api.conversation()
+	text := []byte("{\x00")
+	backend.api.chunkGetText = func(chunk uintptr, out **byte) int32 {
+		if chunk == brokenChunk {
+			*out = &text[0]
+		}
+		return inferEngineLiteRtStatusOk
+	}
+	backend.api.chunkIsFinal = func(chunk uintptr, out *bool) int32 {
+		*out = chunk == finalChunk
+		return inferEngineLiteRtStatusOk
+	}
+	canceled := make(chan struct{})
+	backend.api.conversationCancel = func(conversation uintptr) int32 {
+		close(canceled)
+		return inferEngineLiteRtStatusOk
+	}
+	var ended atomic.Bool
+	api.sending = func() {
+		go func() {
+			// what still comes before the stream stops is dropped
+			backend.chunk(streamKey, brokenChunk)
+			backend.chunk(streamKey, brokenChunk)
+			<-canceled
+			ended.Store(true)
+			backend.chunk(streamKey, finalChunk)
+		}()
+	}
+	_, err := conversation.send([]byte("{}"), &inferEngineSendArgs{}, func(chunk *inferEngineChunk) { t.Error("a chunk that doesn't read was answered") })
+	if err == nil || errors.Is(err, errInferEngineCanceled) {
+		t.Fatalf("the send answered %v", err)
+	}
+	if !ended.Load() || len(backend.streams) != 0 {
+		t.Fatalf("the send answered while the stream ran, %d streams left", len(backend.streams))
+	}
+}

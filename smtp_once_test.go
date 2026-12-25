@@ -176,6 +176,9 @@ func TestSmtpSendGoesOnSoonAfterALostConnection(t *testing.T) {
 	held("broken after the edge answered", 15*time.Second)
 	held("broken once more", created.Add(90*time.Minute).Sub(world.tls.clock.Now()))
 	breaks.Store(false)
+	// each of the two may have cost a unit, and a message's retries spend no third the same day
+	now := world.tls.clock.Now()
+	held("the day's units spent", time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, time.UTC).Sub(now))
 	if outcome := testDomainOutcome(t, world.send(message), testTlsDomain); outcome.Outcome != sidecar.SmtpOutcomeSent || len(world.mx.Transactions()) != 1 {
 		t.Fatalf("%+v, %d transactions", outcome, len(world.mx.Transactions()))
 	}

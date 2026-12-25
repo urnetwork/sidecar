@@ -27,9 +27,10 @@ type ComputeNetworkPlanSettings struct {
 	TeamSeatYearNanoUsd  int64
 	// a TiB past the pool of a Team paid by the month
 	TeamTransferTibNanoUsd int64
-	// the bytes stored without credit: Pro's, which a compute plan includes with Pro, and a Team's
-	// for each paid seat
+	// the bytes stored without credit: the network's own Pro's, 0 while a Pro network can't move its
+	// storage to the service; a compute plan's, which includes Pro; and a Team's for each paid seat
 	ProStorageByteCount      int64
+	ComputeStorageByteCount  int64
 	TeamSeatStorageByteCount int64
 }
 
@@ -47,6 +48,7 @@ func DefaultComputeNetworkPlanSettings() *ComputeNetworkPlanSettings {
 		TeamTransferTibNanoUsd: 3_000_000_000,
 
 		ProStorageByteCount:      10_000_000_000,
+		ComputeStorageByteCount:  10_000_000_000,
 		TeamSeatStorageByteCount: 10_000_000_000,
 	}
 }
@@ -84,6 +86,8 @@ func computeNetworkPlanSettings() *ComputeNetworkPlanSettings {
 type ComputePublicTiers struct {
 	Plans     []*sidecar.ComputePlan  `json:"plans"`
 	PriceList *model.ComputePriceList `json:"price_list"`
+	// The privacy tiers' page as the signed policy has it, for ur.io; left out where it has none.
+	PrivacyTiers *sidecar.ComputePublicModelTiers `json:"privacy_tiers,omitempty"`
 }
 
 // The signed-in seller picker includes every verified retail quote and
@@ -198,7 +202,7 @@ func ComputePublicTiersOf(env operator.Env, ctx context.Context, list *model.Com
 		plans = append(plans, &sidecar.ComputePlan{
 			Plan: product.Tier.String(), Name: product.Tier.Name(), Tier: product.Tier.String(),
 			MonthNanoUsd: product.PriceNanoUsd, ComputeCredits: product.ComputeCredits, GrantNanoUsd: grant.GrantNanoUsd,
-			AppStoreProductId: product.ProductId, PlayProductId: product.ProductId, StorageByteCount: settings.ProStorageByteCount,
+			AppStoreProductId: product.ProductId, PlayProductId: product.ProductId, StorageByteCount: settings.ComputeStorageByteCount,
 		})
 	}
 	plans = append(plans, &sidecar.ComputePlan{
@@ -207,7 +211,7 @@ func ComputePublicTiersOf(env operator.Env, ctx context.Context, list *model.Com
 		SeatYearNanoUsd: settings.TeamSeatYearNanoUsd, TransferTibNanoUsd: settings.TeamTransferTibNanoUsd,
 		StorageByteCount: settings.TeamSeatStorageByteCount,
 	})
-	return &ComputePublicTiers{Plans: plans, PriceList: list}, nil
+	return &ComputePublicTiers{Plans: plans, PriceList: list, PrivacyTiers: list.PrivacyTiers}, nil
 }
 
 // A failed catalog read never publishes a partial or hardcoded list.

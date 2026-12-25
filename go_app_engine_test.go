@@ -18,7 +18,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/goappengine"
-	"github.com/urnetwork/sidecar/ur/wire"
+	"github.com/urnetwork/sidecar/protocol/wire"
 )
 
 // The person's program of WASM-1: Go's own http.Serve on a name of the network, and a note in the storage. ur_standin

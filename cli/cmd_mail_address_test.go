@@ -104,6 +104,32 @@ func TestUrMailWaitsForADaemonThatJustStarted(t *testing.T) {
 	list(0, urExitFailed, errUrMailUnready.Error())
 }
 
+// Mail that gets ready near the end of the wait still has a whole call's time for what was asked: an act that was done
+// is never told as nothing done.
+func TestUrMailWaitGivesTheActItsWholeTime(t *testing.T) {
+	callTimeout, started := 4*time.Second, time.Now()
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: urMethodMailList, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			if time.Since(started) < callTimeout*3/4 {
+				return nil, sidecar.ErrMailUnbound
+			}
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(callTimeout / 2):
+			}
+			return &sidecar.MailInboxPage{}, nil
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	cli, _, stderr := newTestUrCli(daemon.socketPath)
+	cli.settings.CallTimeout = callTimeout
+	if code := cli.main(t.Context(), []string{"ur", "mail", "ls"}); code != urExitOk {
+		t.Errorf("exit %d: %q", code, stderr)
+	}
+}
+
 // Where another device began to turn mail on and never finished, and this one may not start again, the person reads what
 // to do, and no address is made.
 func TestUrMailAddressAddNamesTheDeviceThatBeganMail(t *testing.T) {

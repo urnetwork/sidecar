@@ -6,8 +6,9 @@
 // ur.io's /app/hosts/v1.json as PublishedJson writes it (QD-566), and ur status probes each entry. No other file
 // names a production host: tests build lists of .example names (CODESTYLE's test data rule).
 //
-// The mail prover's key sets (QD-123; DESIGN-DETAILS 3.2.7, §2.8 smtp-7) are static files under the host whose
-// entry is the smtp-proof-keys service, which only a mail prover host reaches, at idle: SmtpProofKeysUrl is that
+// The mail prover's key sets (QD-123; DESIGN-DETAILS 3.2.7) are gone with the proof that had them (owner decision
+// 1214), and nothing fetches them. Their entry stands for the builds that still read this list: static files under the
+// host whose entry is the smtp-proof-keys service, which a mail prover host reached, at idle: SmtpProofKeysUrl is that
 // host with the path below, and a key set's files sit at <SmtpProofKeysUrl>/<id>/<name>, id the SHA-256 of its
 // keyset.json in lowercase hex and name keyset.json, a contribution's name or a verifying key's, as keyset.json
 // gives them. No proving key is published, and nothing there needs a token.

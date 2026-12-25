@@ -4,7 +4,6 @@ package sidecar
 
 import (
 	"fmt"
-	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -13,5 +12,5 @@ import (
 // made by the system keeps the mark; one whose bytes are written anew does not. On a disk
 // that holds no such marks it fails, and the file is there all the same.
 func MarkFileFromInternet(path string) error {
-	return unix.Setxattr(path, "com.apple.quarantine", fmt.Appendf(nil, "0081;%08x;URnetwork;", time.Now().Unix()), 0)
+	return unix.Setxattr(path, "com.apple.quarantine", fmt.Appendf(nil, "0081;%08x;URnetwork;", RealClock{}.Now().Unix()), 0)
 }
