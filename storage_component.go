@@ -289,7 +289,7 @@ func (self *storageComponent) limitsAnswered() {
 		grace.Check()
 	}
 	if open {
-		if _, silentFor := self.sidecar.silentStoreBeforeUpgrade(); silentFor != nil {
+		if _, remote := self.sidecar.remoteStoreBeforeUpgrade(); remote != nil {
 			// the pass below looks whether another device's store moved up
 			self.sidecar.startStorageJoin()
 		}

@@ -221,6 +221,8 @@ type SidecarStorageDeviceSettings struct {
 	LimitsRefreshInterval time.Duration
 	// 10 min: how often a Community device holding its island lists evs/store for its network store's holder, beside
 	// each start and each foreground (§7.9's discover and join rows; storage-network-store's join, storage_join.go).
+	// Under a plan that hosts, how often a device that still uses another device's network store asks api whether that
+	// store moved up while its holder answers, too (§11.13.1's switch row; lookForStoreUpgrade).
 	ListenersListInterval time.Duration
 	// 1 min: how often a device whose store another holds asks its holder's status again while the last one said the
 	// store is full, so "Storage full on nas" goes once there is room (storage_holder_status.go).
