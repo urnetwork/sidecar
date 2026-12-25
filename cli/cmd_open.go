@@ -453,6 +453,8 @@ func (self *urFileEditor) reattach(ctx context.Context) bool {
 	reopened := *current
 	reopened.SessionId, reopened.DraftId = next.SessionId, next.DraftId
 	self.opened = &reopened
+	// a daemon that could not read the file for a moment still has the earlier editor, which would hold agents off it
+	self.call(context.WithoutCancel(ctx), "files.leave", &sidecar.FileEditorCall{SessionId: current.SessionId})
 	return true
 }
 

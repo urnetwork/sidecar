@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -120,7 +121,7 @@ func TestUrOpenEditGoesOnAfterTheDaemonRestarts(t *testing.T) {
 	if err := <-ended; err != nil {
 		t.Fatal(err)
 	}
-	if editor.opened.SessionId != "editor-1" || daemon.opens != 1 || len(daemon.left) != 0 {
+	if editor.opened.SessionId != "editor-1" || daemon.opens != 1 || !slices.Equal(daemon.left, []string{"before"}) {
 		t.Errorf("the edit went on in %q after %d opens, %q left", editor.opened.SessionId, daemon.opens, daemon.left)
 	}
 }
@@ -197,8 +198,12 @@ func TestUrOpenGoesOnFromNoDraftOfAnotherEditor(t *testing.T) {
 		// the daemon restarts, and the file opens with this draft
 		daemon.session, daemon.draft = "", c.draft
 		err := editor.keep(t.Context(), "mine")
-		if (err == nil) != c.kept || (len(daemon.drafts) == 1) != c.kept || (len(daemon.left) == 0) != c.kept {
-			t.Errorf("over %q: %v, %d drafts written, %q left", c.draft, err, len(daemon.drafts), daemon.left)
+		if (err == nil) != c.kept || (len(daemon.drafts) == 1) != c.kept {
+			t.Errorf("over %q: %v, %d drafts written", c.draft, err, len(daemon.drafts))
+		}
+		// the editor that goes on is the one that stays, so no other holds agents off the file
+		if left := map[bool]string{true: "before", false: "editor-1"}[c.kept]; !slices.Equal(daemon.left, []string{left}) {
+			t.Errorf("over %q: %q left, want %q", c.draft, daemon.left, left)
 		}
 	}
 }
