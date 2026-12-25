@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -181,6 +182,23 @@ func scrubRunOnNextLine(text []byte, at int, member func(b byte) bool, padCount 
 		at += 1
 	}
 	return [2]int{start, at}, true
+}
+
+// Whether text ends in a line that ends in one run of at least minRun bytes, as base64 and xxd print a long value: the
+// next line may go on with it, and a value across the two shows in neither alone. A line ends at its "\r" too, whose "\n"
+// may come only with the next delta.
+func scrubWrapsAfter(text string, minRun int) bool {
+	body := strings.TrimRight(text, " \t")
+	line := strings.TrimSuffix(strings.TrimSuffix(body, "\n"), "\r")
+	if len(line) == len(body) || len(line) < minRun {
+		return false
+	}
+	for _, b := range []byte(line[len(line)-minRun:]) {
+		if !scrubIsBase64(b) {
+			return false
+		}
+	}
+	return true
 }
 
 // Whether b is of either base64 alphabet, padding aside.

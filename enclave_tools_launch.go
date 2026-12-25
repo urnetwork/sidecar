@@ -235,20 +235,20 @@ func sameEnclaveToolSpec(a, b EnclaveLaunchSpec) bool {
 
 // An unchanged request still needs the original active enrollment,
 // taint and signed stopped settings, including their exact writer.
-func (pin *enclaveToolInvocation) matches(ctx context.Context, tools *EnclaveTools, launch *EnclaveLauncher, gate *ApprovalGate, run *RunFile, spec EnclaveLaunchSpec, read *EnclaveSettingsRead, disclosure uint32) bool {
-	if pin.closed || launch != pin.launch || gate != pin.gate || run == nil ||
-		tools.run != pin.run || tools.agent != pin.agent || run.RunId != pin.run ||
-		pin.tainted != run.Tainted || !enclaveToolReasons(pin.reasons, run.TaintReasons) ||
-		tools.place.vaultId != pin.vault || pin.review.DeviceId != tools.place.sidecarId ||
-		pin.review.MemberId != tools.place.memberId || pin.review.Role != "agents" || pin.review.Store ||
-		!sameEnclaveToolSpec(pin.spec, spec) || !tools.stands(ctx, pin.scope) || pin.disclosure != disclosure {
+func (self *enclaveToolInvocation) matches(ctx context.Context, tools *EnclaveTools, launch *EnclaveLauncher, gate *ApprovalGate, run *RunFile, spec EnclaveLaunchSpec, read *EnclaveSettingsRead, disclosure uint32) bool {
+	if self.closed || launch != self.launch || gate != self.gate || run == nil ||
+		tools.run != self.run || tools.agent != self.agent || run.RunId != self.run ||
+		self.tainted != run.Tainted || !enclaveToolReasons(self.reasons, run.TaintReasons) ||
+		tools.place.vaultId != self.vault || self.review.DeviceId != tools.place.sidecarId ||
+		self.review.MemberId != tools.place.memberId || self.review.Role != "agents" || self.review.Store ||
+		!sameEnclaveToolSpec(self.spec, spec) || !tools.stands(ctx, self.scope) || self.disclosure != disclosure {
 		return false
 	}
 	if spec.StartId == (Id{}) {
-		return read == nil && pin.version == 0 && pin.writer == (Id{})
+		return read == nil && self.version == 0 && self.writer == (Id{})
 	}
-	return read != nil && read.EnclaveId == spec.StartId && pin.review.EnclaveId == spec.StartId &&
-		pin.writer != (Id{}) && read.WriterSidecarId == pin.writer && pin.version != 0 && read.Version == pin.version && read.vaultId == pin.vault
+	return read != nil && read.EnclaveId == spec.StartId && self.review.EnclaveId == spec.StartId &&
+		self.writer != (Id{}) && read.WriterSidecarId == self.writer && self.version != 0 && read.Version == self.version && read.vaultId == self.vault
 }
 
 // Only the private handle from this wait and its exact id can be
@@ -333,50 +333,50 @@ func (self *enclaveToolLaunchEffect) withLaunchReview(ctx context.Context, gate 
 
 // Caller holds the invocation across presentation and spend. No
 // lookup by name or previous tool id can select this ledger row.
-func (pin *enclaveToolInvocation) present(ctx context.Context, action *SidecarAction, stored *StoredCanonicalAction, current func() bool, spend func(Id) error) error {
-	gate := pin.gate
-	if pin.id == (Id{}) {
-		filed, err := gate.router.findOrFile(ctx, action, stored, pin.tainted, nil)
+func (self *enclaveToolInvocation) present(ctx context.Context, action *SidecarAction, stored *StoredCanonicalAction, current func() bool, spend func(Id) error) error {
+	gate := self.gate
+	if self.id == (Id{}) {
+		filed, err := gate.router.findOrFile(ctx, action, stored, self.tainted, nil)
 		if err != nil {
 			return err
 		}
-		pin.id = filed.ApprovalId()
-		pin.request = bytes.Clone(filed.Bytes)
+		self.id = filed.ApprovalId()
+		self.request = bytes.Clone(filed.Bytes)
 	}
-	state, err := gate.args.Ledger.State(pin.id)
-	if err != nil || state == nil || !bytes.Equal(pin.request, state.Request) {
+	state, err := gate.args.Ledger.State(self.id)
+	if err != nil || state == nil || !bytes.Equal(self.request, state.Request) {
 		return ErrApprovalRefused
 	}
 	request, err := ParseStoredApprovalRequest(state.Request)
-	if err != nil || !pin.requestMatches(request) {
+	if err != nil || !self.requestMatches(request) {
 		return ErrApprovalRefused
 	}
 	status := gate.inbox.statusOf(state, request, gate.args.Clock.Now())
-	if status.UsedCount != 0 || status.ApprovalId != pin.id {
+	if status.UsedCount != 0 || status.ApprovalId != self.id {
 		return ErrApprovalRefused
 	}
 	switch status.State {
 	case ApprovalStatusPending:
-		return &ApprovalPendingError{ApprovalId: pin.id}
+		return &ApprovalPendingError{ApprovalId: self.id}
 	case ApprovalStatusApproved:
 		if status.Uses != 1 || !current() {
 			return ErrApprovalRefused
 		}
-		return spend(pin.id)
+		return spend(self.id)
 	default:
 		return ErrApprovalRefused
 	}
 }
 
 // The stored request binds every original byte and this one actor.
-func (pin *enclaveToolInvocation) requestMatches(request *StoredApprovalRequest) bool {
+func (self *enclaveToolInvocation) requestMatches(request *StoredApprovalRequest) bool {
 	uses, named := request.Uses()
 	r := request.Request
-	return named && uses == 1 && request.ApprovalId() == pin.id && pin.id != (Id{}) &&
-		!request.Action.Action.GetScope() && bytes.Equal(request.Action.Bytes, pin.canonical) &&
-		bytes.Equal(request.Bytes, pin.request) && r.GetTainted() == pin.tainted && r.GetRisk() == uint32(SidecarRiskHigh) &&
-		bytes.Equal(r.GetRequesterSidecarId(), pin.review.DeviceId.Bytes()) &&
-		bytes.Equal(r.GetRunId(), pin.run.Bytes()) && bytes.Equal(r.GetAgentId(), pin.agent.Bytes())
+	return named && uses == 1 && request.ApprovalId() == self.id && self.id != (Id{}) &&
+		!request.Action.Action.GetScope() && bytes.Equal(request.Action.Bytes, self.canonical) &&
+		bytes.Equal(request.Bytes, self.request) && r.GetTainted() == self.tainted && r.GetRisk() == uint32(SidecarRiskHigh) &&
+		bytes.Equal(r.GetRequesterSidecarId(), self.review.DeviceId.Bytes()) &&
+		bytes.Equal(r.GetRunId(), self.run.Bytes()) && bytes.Equal(r.GetAgentId(), self.agent.Bytes())
 }
 
 // A change between spend and dispatch cannot reach a provider.

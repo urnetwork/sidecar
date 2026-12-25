@@ -612,8 +612,8 @@ func TestAdminIdpDomainAndAuditCommandsAreOneTokensCommand(t *testing.T) {
 		"whose access no longer ends by itself: 1; ur admin members remove takes out whoever the IdP had ended\n  " +
 			freedMemberId.String() + " riley@corp.example member, whose sign-in there held to 2026-12-26T08:00:00Z\n",
 		"who stay out: 2",
-		"more people than are named here: the team's admin events name each whose access no longer ends by itself",
-		"more people than are named here: ur admin members reads everybody page by page",
+		"more people than are named here: ur admin members reads everybody page by page, with the deadline of each who still has one",
+		"more people than are named here: ur admin members reads everybody page by page, each with the day their sign-in there holds to",
 		"nothing is removed yet. Without " + idpId.String() + ":\nthe SCIM bearer goes with it",
 		nextIdpId.String() + " https://next.example, client_id next-client, where the team's domains lead, required\n",
 		"the team takes only its IdP's sign-ins from now on",
@@ -628,6 +628,36 @@ func TestAdminIdpDomainAndAuditCommandsAreOneTokensCommand(t *testing.T) {
 	} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("the output does not say %q:\n%s", want, stdout.String())
+		}
+	}
+}
+
+// A removal that bears on more people than its answer names says where the rest of each kind is read: whoever it freed has
+// no deadline any more and stands in the admin events, and whoever kept one is in no event and stands in the members' list.
+func TestAdminIdpRemoveSaysWhereTheRestIsRead(t *testing.T) {
+	const events, members = "more people than are named here: the team's admin events name each", "more people than are named here: ur admin members reads everybody"
+	member := func(access string) string {
+		return `{"member_id":"` + sidecar.NewId().String() + `","role":"member","access":"` + access + `","reauth_deadline":"2026-12-26T08:00:00Z"}`
+	}
+	for _, c := range []struct {
+		answer string
+		events bool
+		listed bool
+	}{
+		{answer: `"freed_member_count":3,"members":[` + member("open") + `],"more_members":true`, events: true},
+		{answer: `"freed_member_count":1,"unlinked_member_count":2,"members":[` + member("open") + `,` + member("bounded") + `],"more_members":true`, listed: true},
+		{answer: `"unlinked_member_count":1,"lapsed_member_count":2,"members":[` + member("bounded") + `,` + member("over") + `],"more_members":true`, listed: true},
+		{answer: `"freed_member_count":2,"lapsed_member_count":1,"members":[` + member("open") + `],"more_members":true`, events: true, listed: true},
+		{answer: `"freed_member_count":1,"lapsed_member_count":1,"members":[` + member("open") + `,` + member("over") + `]`},
+	} {
+		installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string { return `{"removed":true,"providers":[],` + c.answer + `}` })
+		cli, stdout, _ := newTestUrCli("")
+		if code := cli.main(context.Background(), []string{"ur", "admin", "idp", "remove", sidecar.NewId().String()}); code != urExitOk {
+			t.Fatalf("%s: exit %d: %s", c.answer, code, stdout.String())
+		}
+		if text := stdout.String(); strings.Contains(text, events) != c.events || strings.Contains(text, members) != c.listed {
+			t.Errorf("%s: the events named %t, want %t, the members' list %t, want %t:\n%s", c.answer,
+				strings.Contains(text, events), c.events, strings.Contains(text, members), c.listed, text)
 		}
 	}
 }

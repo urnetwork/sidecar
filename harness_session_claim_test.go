@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -624,6 +625,22 @@ func TestSessionClaimMakesTheFirstVault(t *testing.T) {
 	}
 	if asked != 2 {
 		t.Fatalf("the vault was asked for %d times, not once for the first session", asked-1)
+	}
+}
+
+// A daemon files no vault without its person's yes, so a first session it starts says what is missing and how to get it,
+// not only that no claim could be taken.
+func TestSessionClaimSaysThatNoVaultStands(t *testing.T) {
+	runId := NewId()
+	_, claims, _ := testSessionClaimPair(t, runId)
+	claims.open = func() (*sessionClaimVault, error) { return nil, ErrSessionClaimUnavailable }
+	claims.makeVault = func(ctx context.Context) error {
+		return fmt.Errorf("record vault: %w", ErrEvsNoStatementPoster)
+	}
+	lease, err := claims.acquire(t.Context(), runId)
+	if lease != nil || !errors.Is(err, ErrSessionClaimUnavailable) || !strings.Contains(err.Error(), "you have no vault yet") ||
+		!strings.Contains(err.Error(), "ur harness") {
+		t.Fatalf("a first session with no vault claimed %v: %v", lease, err)
 	}
 }
 

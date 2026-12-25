@@ -188,8 +188,8 @@ func (self *SearchSync) swapAllStep(ctx context.Context, ref *searchSyncRef, man
 		return nil
 	}
 	if manifest.All.Held && manifest.All.Pin.Version == manifest.Pin.Version && len(manifest.Rolled) == 0 {
-		// all is at the pin already
-		return nil
+		// all is at the pin already; a shard fetched again for a copy the cache lost needs no swap, its version the same
+		return self.storeRemaining(ctx, ref, manifest, plan)
 	}
 	_, all := searchPlanSets(plan, ref.args.companion)
 	allFiles := []*SearchManifestFile{}

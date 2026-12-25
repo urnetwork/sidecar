@@ -21,8 +21,11 @@
 //	          never restarting it: the round's plan keeps every shard staged, and the cursor names those searched
 //	metered   a call whose missing all passes Search.MeteredMoreByteCount on a metered link fetches nothing and reports
 //	          waiting=metered with the bytes, until the host asks again with AllowMetered
-//	caps      past Search.AllCacheByteCount each shard is searched as it lands and the youngest within the cap stay;
-//	          the rest go once searched, so all is not swapped and stays on demand
+//	caps      past the policy's AllCacheByteCount, which counts the network's other alls too, each shard is searched as
+//	          it lands and the youngest within the cap stay; the rest go once searched, so all is not swapped and stays
+//	          on demand
+//	evicted   a shard the manifest holds whose copy the cache lost, to the cap, the 30 days or the cache's bound, is
+//	          missing as one never fetched is
 //	stale     an unusable all (a bridge lost, 7.2.7) is fetched by the same round before the call answers, so phase 2
 //	          searches it once usable; with nothing missing a call forces at most one head refresh a repo a
 //	          Search.HeadRefreshInterval
@@ -113,7 +116,7 @@ func (self *SearchSync) moreMissing(repoId Id, refId Id) ([]*SearchSyncWanted, *
 	if plan == nil {
 		plan = &SearchSyncPlan{Root: manifest.Root, Target: manifest.Pin, IndexEpoch: manifest.IndexEpoch, Wanted: manifest.Listing}
 	}
-	lacking, err := self.lackingKeys(ref)
+	lacking, err := self.lackingRecords(ref, manifest, plan, true)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -201,7 +204,7 @@ type SearchMore struct {
 	stateLock sync.Mutex
 	progress  SearchMoreProgress
 	cursor    *SearchMoreCursor
-	// The all bytes kept so far against Search.AllCacheByteCount.
+	// The network's all bytes kept so far against the policy's AllCacheByteCount.
 	keptAllBytes int64
 }
 
@@ -271,7 +274,7 @@ func (self *SearchMore) Run(ctx context.Context) (SearchMoreProgress, error) {
 		if err := args.Sync.RunRound(ctx, args.RepoId, args.RefId, false); err != nil {
 			return self.current(), err
 		}
-		if missing, manifest, err = args.Sync.moreMissing(args.RepoId, args.RefId); err != nil {
+		if missing, _, err = args.Sync.moreMissing(args.RepoId, args.RefId); err != nil {
 			return self.current(), err
 		}
 		missing = self.unsearched(missing)
@@ -285,11 +288,9 @@ func (self *SearchMore) Run(ctx context.Context) (SearchMoreProgress, error) {
 		self.report()
 		return self.current(), nil
 	}
-	if manifest != nil {
-		for _, file := range manifest.Files {
-			if file.Partition.All && file.State == SearchManifestHeld {
-				self.keptAllBytes += file.ByteCount
-			}
+	if 0 < args.Policy.AllCacheByteCount() {
+		if self.keptAllBytes, err = args.Sync.allKeptByteCount(args.RepoId, args.RefId, missing); err != nil {
+			return self.current(), err
 		}
 	}
 	if len(missing) == 0 && args.Sync.allUsable(args.RepoId, args.RefId) && !args.Policy.MayRefreshHead(args.RepoId) {
@@ -379,7 +380,7 @@ func (self *SearchMore) landed(ctx context.Context, file *SearchManifestFile) (b
 			return false, err
 		}
 	}
-	allCap := self.args.Settings.AllCacheByteCount
+	allCap := self.args.Policy.AllCacheByteCount()
 	self.stateLock.Lock()
 	self.cursor.searched[SearchVersionFile{Path: file.Path, Version: file.Version}] = true
 	self.progress.FetchedByteCount += file.ByteCount

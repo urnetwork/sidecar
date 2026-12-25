@@ -279,6 +279,15 @@ type IndexRewriteResult struct {
 	Attempts int
 }
 
+// Marks a rewrite of an erasure whose documents were not all told, a file that may hold more of them not having read: its
+// caller looks again, whether or not the rewrite met that file. One that waits is tried again as it is, and one an ERASE
+// completed stays complete.
+func (self *IndexRewriteResult) leaveUnproven() {
+	if !self.Completed && (self.Erasure == nil || self.Erasure.State == SidecarErasureRewriting) {
+		self.Unproven = true
+	}
+}
+
 // One file a pass takes: a live version a CLOSURE replaces.
 type indexEraseFile struct {
 	path indexPath
@@ -559,16 +568,21 @@ func (self *IndexEraser) list(ctx context.Context, view *indexView, own indexEra
 			return nil, err
 		}
 	}
-	// a slot, large entry or shard the view dropped as malformed may hold the document
-	for _, alarm := range view.alarms {
-		if alarm.reason != indexViewAlarmMalformed {
-			continue
-		}
-		if parsed, ok := indexParsePath(alarm.path, view.companion); ok && indexPathHoldsDocuments(parsed.kind) {
-			work.unproven = true
-		}
+	if indexViewLacksDocuments(view) {
+		work.unproven = true
 	}
 	return work, nil
+}
+
+// Whether the view dropped a slot, a large entry or a shard as malformed, which may hold any document.
+func indexViewLacksDocuments(view *indexView) bool {
+	return slices.ContainsFunc(view.alarms, func(alarm *indexViewAlarm) bool {
+		if alarm.reason != indexViewAlarmMalformed {
+			return false
+		}
+		parsed, ok := indexParsePath(alarm.path, view.companion)
+		return ok && indexPathHoldsDocuments(parsed.kind)
+	})
 }
 
 // Whether a path of kind holds documents: a slot, a large entry or a shard.
@@ -913,9 +927,11 @@ type IndexResumeArgs struct {
 	Complete   bool
 	Note       []byte
 	Completion bool
-	// Every document of the erasure where it costs a look at the index to tell, asked for only when a CUT is this
-	// device's to make: it takes Documents' place. Nil where Documents are all.
-	Find func(ctx context.Context) ([]*IndexCutDocument, error)
+	// Every document of the erasure where it costs a look at the index to tell, asked for only once the erasure is this
+	// device's to go on with: it takes Documents' place. Asked where the CUT stands too, which may have been made while a
+	// file did not read, and then fenced, for what the index held before the newest CUT. Beside errIndexDocumentsUnread it
+	// gives what the other files tell, which is listed, and the erasure stays unproven. Nil where Documents are all.
+	Find func(ctx context.Context, fenced bool) ([]*IndexCutDocument, error)
 	// The most of Documents the set holds at once, as IndexCutPartsArgs'; 0 for one CUT of all.
 	DocumentCount int
 }
@@ -927,8 +943,8 @@ type IndexResumeResult struct {
 	// The CUT it committed, nil where the set listed the erasure, whole as far as Relist asks.
 	Cut     *IndexCutResult
 	Rewrite *IndexRewriteResult
-	// Every document of the erasure was listed. False where a part of it waits (evs_index_parts.go), which Rewrite then
-	// tells of.
+	// Every document of the erasure its caller told was listed. False where a part of it waits (evs_index_parts.go), which
+	// Rewrite then tells of.
 	Listed bool
 }
 
@@ -975,15 +991,16 @@ func (self *IndexEraser) Resume(ctx context.Context, args *IndexResumeArgs) (*In
 			return result, nil
 		}
 	}
-	if !progress.complete() && (erasure == nil || args.Relist && indexEraseLacks(erasure, args.Documents)) {
-		if len(args.Documents) == 0 {
-			return result, ErrIndexEraseNotCut
+	documents, unread := args.Documents, false
+	if !progress.complete() && args.Find != nil {
+		documents, err = args.Find(ctx, erasure != nil)
+		if unread = errors.Is(err, errIndexDocumentsUnread); err != nil && !unread {
+			return result, err
 		}
-		documents := args.Documents
-		if args.Find != nil {
-			if documents, err = args.Find(ctx); err != nil {
-				return result, err
-			}
+	}
+	if !progress.complete() && (erasure == nil || args.Relist && indexEraseLacks(erasure, documents, progress.parts)) {
+		if len(documents) == 0 {
+			return result, ErrIndexEraseNotCut
 		}
 		cut, err := self.CutParts(ctx, &IndexCutPartsArgs{
 			ErasureId: args.ErasureId, Documents: documents, DocumentCount: args.DocumentCount, Relisted: listed != nil,
@@ -1002,15 +1019,77 @@ func (self *IndexEraser) Resume(ctx context.Context, args *IndexResumeArgs) (*In
 	}
 	result.Listed = true
 	result.Rewrite, err = self.Rewrite(ctx, &IndexRewriteArgs{
-		ErasureId: args.ErasureId, Complete: args.Complete, Note: args.Note, Completion: args.Completion,
+		ErasureId: args.ErasureId, Complete: args.Complete && !unread, Note: args.Note, Completion: args.Completion,
 		Relisted: erasure != nil && result.Cut != nil,
 	})
+	if unread && result.Rewrite != nil {
+		result.Rewrite.leaveUnproven()
+	}
 	return result, err
 }
 
+// Ends on this ref an erasure whose content and keys went before any ERASE of its own named them, by a purge, a drop or a
+// later erasure: nothing of it will say complete, and until something does no CUT drops it, so it would keep its place in
+// a set that has room for few (evs_index_cut.go's unlist row). What the set lists of it, its parts' too, is rewritten
+// first, so no index file holds its documents once readers no longer mask them. Where that destroyed a key, its ERASE says
+// the erasure complete with note, and the next CUT drops it as any. True once either is so, or the set lists nothing of
+// it, which pushes nothing; false where the rewrite waits, or could not prove its list whole: ask again later.
+func (self *IndexEraser) Unlist(ctx context.Context, erasureId Id, note []byte) (bool, error) {
+	if self.args.eraseStore == nil {
+		return false, errIndexEraserArgs
+	}
+	if erasureId == (Id{}) {
+		return false, errIndexEraseArgs
+	}
+	for range self.settings.CutAttemptCount {
+		view, err := self.loadView(ctx)
+		if errors.Is(err, errIndexCollected) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		listed := indexErasurePartsListed(view.erasureSet, erasureId)
+		for _, part := range listed {
+			rewritten, err := self.rewritePart(ctx, erasureId, Id(part.GetErasureId()))
+			if errors.Is(err, ErrIndexEraseNotCut) {
+				// another device went on past it: the CUT below leaves it be
+				continue
+			}
+			if err != nil || indexEraseWaits(rewritten) {
+				return false, err
+			}
+		}
+		if own := indexErasureOf(view.erasureSet, erasureId); own != nil {
+			listed = append(listed, own)
+			rewritten, err := self.Rewrite(ctx, &IndexRewriteArgs{ErasureId: erasureId, Complete: true, Note: note, Completion: true})
+			if err != nil && !errors.Is(err, ErrIndexEraseNotCut) || err == nil && indexEraseWaits(rewritten) {
+				return false, err
+			}
+			if err == nil && rewritten.Erasure.State == SidecarErasureDone {
+				return true, nil
+			}
+		}
+		if len(listed) == 0 {
+			return true, nil
+		}
+		// an entry that took more documents since stays listed, and is looked at again
+		if _, err := self.cut(ctx, &IndexCutArgs{ErasureId: erasureId, unlist: listed}); err != nil {
+			return false, err
+		}
+	}
+	return false, errIndexCutAttempts
+}
+
+// Whether a rewrite stopped before every file of its list was rewritten, or could not tell.
+func indexEraseWaits(rewritten *IndexRewriteResult) bool {
+	return rewritten.Unproven || rewritten.Erasure == nil || rewritten.Erasure.State == SidecarErasureWaiting
+}
+
 // Whether erasure, as the set lists it, is without one of documents, or lists it below its version. A card counts as
-// listed through whichever epoch: one folded since leaves out what the erasure's ERASEs name.
-func indexEraseLacks(erasure *protocol.IndexErasure, documents []*IndexCutDocument) bool {
+// listed through whichever epoch: one folded since leaves out what the erasure's ERASEs name. One the ended parts reached
+// was theirs, unless the index holds it still.
+func indexEraseLacks(erasure *protocol.IndexErasure, documents []*IndexCutDocument, parts indexErasePartProgress) bool {
 	listed := map[[indexIdByteCount]byte]uint64{}
 	for _, erased := range erasure.GetDocs() {
 		if len(erased.GetDocKey()) == indexIdByteCount {
@@ -1019,6 +1098,9 @@ func indexEraseLacks(erasure *protocol.IndexErasure, documents []*IndexCutDocume
 	}
 	return slices.ContainsFunc(documents, func(document *IndexCutDocument) bool {
 		version, ok := listed[document.Key]
+		if !ok && !document.Held && parts.ended && indexErasurePlace(document.Key) <= parts.through {
+			return false
+		}
 		return !ok || !document.ThroughEpoch && version < document.Version
 	})
 }

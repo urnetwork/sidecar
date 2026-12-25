@@ -205,7 +205,8 @@ type DaemonStorageMigration struct {
 	Readmit []*StorageMigrateReadmit       `json:"readmit,omitempty"`
 	Repos   []*DaemonStorageMigrationRepo  `json:"repos"`
 	Clashes []*DaemonStorageMigrationClash `json:"clashes,omitempty"`
-	// The inventory's totals, the destination's room (-1 unknown) and the estimate.
+	// The inventory's totals, the destination's room (-1 unknown) and the time left, the inventory's estimate until a
+	// repo's copy ended.
 	ByteCount     int64 `json:"byte_count"`
 	RoomByteCount int64 `json:"room_byte_count"`
 	EstimateMs    int64 `json:"estimate_ms"`
@@ -266,7 +267,7 @@ type DaemonStorageExportReply struct {
 
 // What a checked export holds, as storage.import answers it.
 type DaemonStorageImportCheck struct {
-	// The export's directory in the folder.
+	// The export's directory in the folder, "" where the folder is the export's own directory.
 	Directory   string `json:"directory"`
 	NetworkId   Id     `json:"network_id"`
 	ExportId    *Id    `json:"export_id,omitempty"`
@@ -769,6 +770,9 @@ func (self *daemonStorageJobs) checkImport(ctx context.Context, running *Sidecar
 		TimeMs:      manifest.GetTimeMs(),
 		RepoCount:   len(manifest.GetRepos()),
 		ObjectCount: manifest.GetObjectCount(),
+	}
+	if offer.Reader.IsItsFolder() {
+		check.Directory = ""
 	}
 	if exportId, err := IdFromBytes(manifest.GetExportId()); err == nil {
 		check.ExportId = &exportId

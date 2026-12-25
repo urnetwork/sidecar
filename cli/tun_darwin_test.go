@@ -1443,6 +1443,37 @@ func TestTunDarwinResolverFiles(t *testing.T) {
 	}
 }
 
+// A daemon that was killed leaves its tun's resolver files. The instance's next daemon removes them as it starts, with no
+// tun asked for, so the network's names go back to the host's own resolver; another instance's files and another
+// program's stay.
+func TestTunDarwinDaemonRemovesAPastTunsResolverFiles(t *testing.T) {
+	world := newTestDarwinWorld(t)
+	directory := world.system.resolverDirectory
+	resolver := netip.MustParseAddr("100.70.0.53")
+	name := urTunDeviceName("test", world.system.settings.DeviceNameByteCount)
+	for owner, zone := range map[string]string{name: "net.example", "ur-other": "else.example"} {
+		if step, set := urTunDarwinSetResolver(directory, owner, resolver, []string{zone}, world.system.settings, world.system.log); step != "" || !set {
+			t.Fatalf("%s's file: %q %v", zone, step, set)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(directory, "vpn.example"), []byte("nameserver 192.0.2.53\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bridges := newUrBridgeDaemon(context.Background(), &urBridgeDaemonArgs{Instance: "test", System: world.system, Settings: world.system.settings})
+	t.Cleanup(bridges.close)
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zones := []string{}
+	for _, entry := range entries {
+		zones = append(zones, entry.Name())
+	}
+	if !slices.Equal(zones, []string{"else.example", "vpn.example"}) {
+		t.Fatalf("the resolver files after a new start: %v", zones)
+	}
+}
+
 // The local addresses: every interface's but the tun's, lo0's among them, the gateways of routes not through the tun,
 // and the resolvers of resolv.conf and of the resolver files no tun wrote, less exclude.
 func TestTunDarwinReadsTheLocalAddresses(t *testing.T) {

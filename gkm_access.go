@@ -314,19 +314,26 @@ func (self *gkmGroupManager) sealableInFlow() (*EvsRepoKey, error) {
 	return client.withFirst(self.repoId, top.key)
 }
 
-// Steps 2 and 3 with gkm reachable: the leaf's catch-up or resync, the pending engine's commits and its rotation;
-// and where this device cannot act from its leaf now, the rotation alone, by wraps, so no repo stays gated while a
-// leaf waits (R5). A wait of the rotation itself is left to step 4, which refuses if the generation still does not
-// cover.
+// Steps 2 and 3 with gkm reachable, once the caller took gkm's generations: the leaf's catch-up or resync, the pending
+// engine's commits and its rotation; and where this device cannot act from its leaf now, the rotation alone, by wraps,
+// so no repo stays gated while a leaf waits (R5). A wait of the rotation itself is left to step 4, which refuses if the
+// generation still does not cover.
 func (self *gkmGroupManager) commitAndRotateInFlow(ctx context.Context, state GkmAuthView) error {
 	client := self.client
-	err := self.syncEpochsInFlow(ctx, state)
+	before, err := client.repoPins(self.repoId)
+	if err != nil && !errors.Is(err, ErrGkmKeyMissing) {
+		return err
+	}
+	err = self.syncEpochsInFlow(ctx, state)
 	if err == nil {
 		// a leaf_wrap of the newest generation opens once its epoch is adopted
 		err = self.openNewestInFlow(ctx, state)
 	}
 	if err == nil {
-		err = self.runPendingInFlow(ctx)
+		// the pending engine asks for the generations again only where an epoch moved since the caller took them
+		after, pinsErr := client.repoPins(self.repoId)
+		taken := pinsErr == nil && before != nil && after.groupId == before.groupId && after.epoch == before.epoch
+		err = self.runPendingInFlow(ctx, taken)
 	}
 	if err == nil {
 		return nil

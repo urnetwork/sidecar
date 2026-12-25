@@ -155,6 +155,9 @@ func runUrHarness(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	}
 	runBudget, _ := options.String("--run-budget")
 	planFirst, _ := options.Bool("--plan")
+	if err := cli.harnessRecordVault(ctx, network); err != nil {
+		return err
+	}
 	jsonOut, _ := options.Bool("--json")
 	plain, _ := options.Bool("--plain")
 	// the full-screen console names no run budget, so a budgeted agent opens in the line view
@@ -600,6 +603,7 @@ func (self *urHarnessView) line(ctx context.Context, input urHarnessInputLine, c
 				return urHarnessContinue, errUrNoTty
 			}
 			// Clear the line just echoed by the terminal, including any argument.
+			urFileSurface(tty)
 			fmt.Fprint(tty, "\x1b[1A\r\x1b[2K/redact\n")
 			tty.Close()
 			value = value[1:]

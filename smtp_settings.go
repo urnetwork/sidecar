@@ -75,6 +75,8 @@ type SmtpSenderSettings struct {
 	// How many retired selectors the post of a lost one retires again, newest first: 31, so the call names 32 selectors,
 	// the most POST /smtp/dkim-keys takes.
 	DkimRepostRetireMaxCount int
+	// How many selectors one call retires: 32, the most POST /smtp/dkim-keys takes. More go in further calls.
+	DkimRetireMaxCount int
 	// How long the device's own DoH lookup of a Team custom domain's new selector,
 	// <sel>._domainkey.<domain>, may take before it counts as no answer: 15 s, as TL2's and TL3's
 	// lookups take (QD-1130).
@@ -173,6 +175,7 @@ func DefaultSmtpSenderSettings() *SmtpSenderSettings {
 		DkimRotateTimeout:          90 * 24 * time.Hour,
 		DkimRetiredKeepTimeout:     7 * 24 * time.Hour,
 		DkimRepostRetireMaxCount:   31,
+		DkimRetireMaxCount:         32,
 		DkimAnswerLookupTimeout:    15 * time.Second,
 		DkimAnswerRetryInterval:    10 * time.Minute,
 		DkimServeRetryTimeout:      5 * time.Second,

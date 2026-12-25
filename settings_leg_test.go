@@ -30,6 +30,10 @@ func testLegProtocolSettings(settings SidecarProtocolSettings) SidecarProtocolSe
 	if sidecarPhoneLeg || sidecarSettingsLeg == sidecarLegWorker {
 		ApplyMobileSidecarProtocolSettings(&settings)
 	}
+	if sidecarSettingsLeg == sidecarLegWorker {
+		// a browser alone asks again where its socket is refused (§6.8)
+		settings.UnhintedRefetchInterval = 15 * time.Second
+	}
 	return settings
 }
 

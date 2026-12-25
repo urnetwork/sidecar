@@ -136,7 +136,8 @@ type TlsFrontSettings struct {
 	// How long the issuer's id- key set is used before it is fetched again: 1 h, a reading.
 	JwksLifetime time.Duration
 	// How long after a fetch that gave the key set a kid it lacks fetches it again, so tokens under unknown kids fetch at
-	// most this often: 1 min, a reading. A fetch that failed starts no wait.
+	// most this often: 1 min, a reading. A fetch that failed starts no wait for a kid the set lacks, and has the key held
+	// under a known one used this long past JwksLifetime before the next.
 	JwksRefetchMinInterval time.Duration
 	// The longest path and query a login returns the visitor to; a longer one returns to /: 2 KiB, a reading.
 	ReturnPathMaxByteCount int

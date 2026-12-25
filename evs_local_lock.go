@@ -10,6 +10,8 @@
 //	M     the mount's upkeep lock: shared by every receive session, replay flush and publish; exclusive for git gc
 //	pack  shared by each git command that writes a pack in the bare repository, for that command alone, and held alone
 //	      as the packs left half written go; no other lock is taken and nothing is waited on while it is held
+//	import  held by the one import of the mount that runs, and tried by a second, which is refused; the others are taken
+//	      under it
 //	order M (shared), then P_r, then L_r; L_r is never held while taking P_r or waiting on evs, and two refs' locks
 //	      are never held together. The sync engine takes L_r alone, so it never waits on a push.
 //
@@ -36,6 +38,8 @@ type EvsRefLocks struct {
 	clock    Clock
 
 	packLock sync.RWMutex
+	// held for as long as an import runs, one of a mount at a time (evs_local_import.go): only ever tried, never waited on
+	importLock sync.Mutex
 
 	stateLock sync.Mutex
 	// each held ref's release, closed when it is released: the apply locks and the publish locks

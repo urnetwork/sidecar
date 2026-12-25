@@ -13013,7 +13013,8 @@ the next CUT   goes only after the part before it ended, and drops that part in 
 the last CUT   under the erasure's own id. The re-entry (15.2.4) follows it once, for every card; then the
                erasure's own files, and the ERASE that says complete
 the state      evs's alone: a part the set lists, or the furthest part an ERASE completed since the last ERASE
-               of the erasure's own that was not complete. A device that takes the erasure up goes on there
+               of the erasure's own that took more. That one carries the erasure's note, and one of its index files'
+               keys only where it says complete. A device that takes the erasure up goes on there
 the bound      64 parts (a settings field), so 16,384 documents. An erasure of more is refused in words that name
                the bound, before anything is erased
 ```
@@ -13024,7 +13025,7 @@ the bound      64 parts (a settings field), so 16,384 documents. An erasure of m
 
 **A card folds without the erased entries from the first part's CUT on** (15.2.8's erased at E): the set lists a part of the erasure, or an ERASE completed one.
 
-**The turns that began in an erased entry.** The eraser destroys an entry's key before its CUT, and the entry's body is what tells which turns began in it. So the eraser keeps the turns' doc_keys in its journal before it drops the body. A device that never read the body, one that takes the erasure up or one that meets a late copy, reads the index instead for the documents of the run's turns, by the names in their rows, and lists each it finds, also one the parts before passed by.
+**The turns that began in an erased entry.** The eraser destroys an entry's key before its CUT, and the entry's body is what tells which turns began in it. So the eraser keeps the turns' doc_keys in its journal before it drops the body. A device that never read the body, one that takes the erasure up or one that meets a late copy, reads the index instead for the documents of the run's turns, by the names in their rows, and lists each it finds, also one the parts before passed by. A file that does not read may hold more of them. So what the others tell is listed, the erasure stays unproven, and each try looks again, for what the index held before the newest CUT, until every file reads. No ERASE says complete before that.
 
 **Settings.** `RecordEraserSettings.CutDocumentCount` 256 and `CutPartCount` 64; `EvsSettings.FileEraseDocumentMaxCount` 256 and `FileErasePartMaxCount` 64. A mail message has at most 200 documents, so mail erasures keep one CUT each.
 
@@ -15116,7 +15117,9 @@ Step 4 is why a row with an order recorded never simply fails. A holder that sta
 
 ```text
 1  make a P-256 key. Write the key file (key_seq 1, account_uri empty, shrunk_at the repo's holders_shrunk_at)
-   to the admin's own secret repo, creating the repo if there is none, and wait for the push to commit
+   to the admin's own secret repo of account key files, creating it if there is none, and wait for the push to
+   commit. No other record's repo takes the file: a connection's or a calendar link's is deleted with it, and
+   the block set's is shared with the devices that receive the admin's mail
 2  acme.NewAccount(key, termsOfServiceAgreed): the command shows the CA's terms and needs the admin's --agree-tos
 3  write the key file again with the account URI; wait for the commit
 4  POST /tls/custom-account {create}. 409 exists: another admin won; deactivate this account (RFC 8555 §7.3.6)

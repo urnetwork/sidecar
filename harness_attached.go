@@ -47,7 +47,7 @@ type AttachedHarnessSettings struct {
 func DefaultAttachedHarnessSettings() *AttachedHarnessSettings {
 	return &AttachedHarnessSettings{
 		OfferRefresh: 30 * time.Minute, OfferStale: 75 * time.Minute, OfferExpiry: 24 * time.Hour,
-		OfferMaxByteCount: 1 << 20, QueueMaxCount: 8, WorkingInterval: 5 * time.Minute, ProgressMaxCount: 20,
+		OfferMaxByteCount: 1024 * 1024, QueueMaxCount: 8, WorkingInterval: 5 * time.Minute, ProgressMaxCount: 20,
 		PromptRelayTimeout: 70 * time.Second, WatchTimeout: time.Minute,
 		NewSessionOpenTimeout: 30 * time.Second, NewSessionCallTimeout: 10 * time.Second,
 		NewSessionStopTimeout: 30 * time.Second,
