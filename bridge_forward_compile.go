@@ -31,7 +31,7 @@
 // failed leaves the state in force and nothing pending (QD-621). A failed or deferred compile is wanted again after
 // CompileRetryInterval, doubling to CompileRetryMaxInterval. A generation that arrived in step 2 left its bodies
 // unjudged in this compile's judge, and a binding the compile waited for is fetched after it, off its memory: each
-// wants one more compile.
+// wants one more compile. One whose fetch api did not answer is read again between compiles, below.
 //
 // Between compiles run reads the held bindings again (DESIGN-DETAILS 12.2.4's current row, as a daemon's component does
 // in bridge_component.go and bridge_refused_client.go), off any compile's memory, each verified under the identity key
@@ -39,7 +39,8 @@
 //
 //	refresh   BindingRefreshInterval after api last answered for it, a time the store keeps over a restart
 //	refused   at once, once the device role refused what a client the peer has replaced would explain (ReadBindingAgain)
-//	no answer read again after the wait a failed compile has, CompileRetryInterval doubling to CompileRetryMaxInterval
+//	no answer read again after the wait a failed compile has, CompileRetryInterval doubling to CompileRetryMaxInterval;
+//	          so is a peer's first binding, which the last compile waited for and api did not answer its fetch
 //	changed   wants a compile, whose state has the new client: the same binding again wants none, and one that does not
 //	          verify leaves the held one as it is
 //
@@ -493,10 +494,16 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 		debug.FreeOSMemory()
 	}
 	again := 0 < opened
-	if changed, _ := self.fetchBindings(bindingWants, self.clock.Now(), false); changed {
+	bindingsAt := self.clock.Now()
+	changed, unanswered := self.fetchBindings(bindingWants, bindingsAt, false)
+	if changed {
 		again = true
 	}
-	self.keepBindingWaits(bindingWants)
+	self.keepBindingWaits(bindingWants, unanswered)
+	if 0 < len(unanswered) && !self.bindingsRetryAt.After(bindingsAt) {
+		// a wait that already runs is kept, so compiles that follow each other do not put the read off
+		self.retryBindingsAfter(bindingsAt)
+	}
 	if keysWait {
 		// a generation still waits for its wrap: the retry asks late and compiles what it then opens
 		return forwarderCompileRetry, again
@@ -929,17 +936,22 @@ func (self forwarderBindingStore) Directory(name string, class string) (SidecarS
 type forwarderBindingWait struct {
 	sidecarId       Id
 	identityKeyHash [bridge.SigningKeyHashSize]byte
+	// api did not answer the last read of it, so it is read again with no refusal (readBindingsAgain). An answer that
+	// there is none clears it: the peer's first refusal or the next compile asks again.
+	unanswered bool
 }
 
-// Keeps which of a compile's wants its fetch did not bring, in place of the last compile's, so a refusal of one has it
-// read again with no compile (bindingWant). On run's goroutine.
-func (self *Forwarder) keepBindingWaits(wants []forwarderBindingWant) {
+// Keeps which of a compile's wants its fetch did not bring, in place of the last compile's, so a refusal of one, or a
+// fetch api left unanswered, has it read again with no compile (bindingWant). On run's goroutine.
+func (self *Forwarder) keepBindingWaits(wants []forwarderBindingWant, unanswered []Id) {
 	self.bindingWaits = nil
 	for _, want := range wants[:min(len(wants), self.settings.BindingFetchMaxCount)] {
 		if held := self.bindings.Current(want.sidecarId); held != nil && bytes.Equal(held.IdentityPublicKey, want.identityKey) {
 			continue
 		}
-		self.bindingWaits = append(self.bindingWaits, forwarderBindingWait{sidecarId: want.sidecarId, identityKeyHash: bridge.SigningKeyHash(want.identityKey)})
+		self.bindingWaits = append(self.bindingWaits, forwarderBindingWait{
+			sidecarId: want.sidecarId, identityKeyHash: bridge.SigningKeyHash(want.identityKey), unanswered: slices.Contains(unanswered, want.sidecarId),
+		})
 	}
 }
 
@@ -980,14 +992,26 @@ func (self *Forwarder) takeRefusedPeers() {
 	}
 }
 
-// When bindings are next to be read again: a refused peer's at once, the held ones' at the first refresh, and neither
-// within the wait after a read api did not answer; zero for never. On run's goroutine.
+// Whether the last compile waited for a binding whose read api has not answered. On run's goroutine.
+func (self *Forwarder) bindingWaitUnanswered() bool {
+	return slices.ContainsFunc(self.bindingWaits, func(wait forwarderBindingWait) bool { return wait.unanswered })
+}
+
+// Has the bindings read again after the wait of a read at now that api did not answer, each such in a row waiting longer.
+// On run's goroutine.
+func (self *Forwarder) retryBindingsAfter(now time.Time) {
+	self.bindingsRetryAt = now.Add(self.settings.CompileRetryTimeout(self.bindingsRetryCount))
+	self.bindingsRetryCount += 1
+}
+
+// When bindings are next to be read again: a refused peer's and one no read has had an answer for at once, the held ones'
+// at the first refresh, and none within the wait after a read api did not answer; zero for never. On run's goroutine.
 func (self *Forwarder) bindingsDueAt(now time.Time) time.Time {
 	if self.args.Binding == nil || self.settings.BindingFetchMaxCount == 0 || !self.bindingsLoaded && self.bindingsLoadWanted {
 		return time.Time{}
 	}
 	due := self.bindingsRefreshAt
-	if 0 < len(self.bindingsWanted) || self.settings.BindingRefreshInterval < due.Sub(now) {
+	if 0 < len(self.bindingsWanted) || self.bindingWaitUnanswered() || self.settings.BindingRefreshInterval < due.Sub(now) {
 		// or the clock was set back to before the bindings were read, which has each due (BridgeBindingCache.Due)
 		due = now
 	}
@@ -997,9 +1021,10 @@ func (self *Forwarder) bindingsDueAt(now time.Time) time.Time {
 	return laterTime(due, self.bindingsRetryAt)
 }
 
-// Reads again the binding of each refused peer that waits and of each held one past its refresh, at most
-// BindingFetchMaxCount of them, the rest at the loop's next turns. A binding that changed wants a compile, dated as the
-// next retry is by now, the loop's reading before the first read (wantCompileAt). On run's goroutine, outside a compile.
+// Reads again the binding of each refused peer that waits, of each the last compile waited for with no answer from api,
+// and of each held one past its refresh, at most BindingFetchMaxCount of them, the rest at the loop's next turns. A
+// binding that changed wants a compile, dated as the next retry is by now, the loop's reading before the first read
+// (wantCompileAt). On run's goroutine, outside a compile.
 func (self *Forwarder) readBindingsAgain(now time.Time) {
 	if !self.bindingsLoaded {
 		self.bindingsLoadWanted = true
@@ -1014,11 +1039,29 @@ func (self *Forwarder) readBindingsAgain(now time.Time) {
 		}
 		return !known
 	})
+	wanted := func(sidecarId Id) bool {
+		return slices.ContainsFunc(wants, func(want forwarderBindingWant) bool { return want.sidecarId == sidecarId })
+	}
+	for i := range self.bindingWaits {
+		wait := &self.bindingWaits[i]
+		if self.settings.BindingFetchMaxCount <= len(wants) {
+			break
+		}
+		if !wait.unanswered || wanted(wait.sidecarId) {
+			continue
+		}
+		if want, known := self.bindingWant(wait.sidecarId); known {
+			wants = append(wants, want)
+		} else {
+			// no key to verify it under: only the next compile can have it read
+			wait.unanswered = false
+		}
+	}
 	for _, sidecarId := range self.bindings.Due(now, self.settings.BindingRefreshInterval) {
 		if self.settings.BindingFetchMaxCount <= len(wants) {
 			break
 		}
-		if slices.Contains(self.bindingsWanted, sidecarId) {
+		if wanted(sidecarId) {
 			continue
 		}
 		if want, known := self.bindingWant(sidecarId); known {
@@ -1026,9 +1069,8 @@ func (self *Forwarder) readBindingsAgain(now time.Time) {
 		}
 	}
 	changed, unanswered := self.fetchBindings(wants, now, true)
-	if unanswered {
-		self.bindingsRetryAt = now.Add(self.settings.CompileRetryTimeout(self.bindingsRetryCount))
-		self.bindingsRetryCount += 1
+	if 0 < len(unanswered) {
+		self.retryBindingsAfter(now)
 	} else {
 		self.bindingsRetryAt, self.bindingsRetryCount = time.Time{}, 0
 	}
@@ -1046,9 +1088,10 @@ func forwarderBindingRefused(err error) bool {
 
 // Fetches bindings, those a compile waited for or those read again, each verified under the identity key a judged state
 // admitted, and keeps them as answered at now, with when the next is due. Whether anything a compile reads changed, which
-// wants one more, and whether api left a read unanswered. With untilUnreached the reads end at the first that did not
-// reach api, since each of the rest could hold the loop for FetchTimeout too. Off the compile's memory, on run's goroutine.
-func (self *Forwarder) fetchBindings(wants []forwarderBindingWant, now time.Time, untilUnreached bool) (changed bool, unanswered bool) {
+// wants one more, and the sidecars whose read api left unanswered. With untilUnreached the reads end at the first that
+// did not reach api, since each of the rest could hold the loop for FetchTimeout too. Off the compile's memory, on run's
+// goroutine.
+func (self *Forwarder) fetchBindings(wants []forwarderBindingWant, now time.Time, untilUnreached bool) (changed bool, unanswered []Id) {
 	changed = self.bindings.Expire(now)
 	read := false
 	if self.args.Binding != nil {
@@ -1069,7 +1112,7 @@ func (self *Forwarder) fetchBindings(wants []forwarderBindingWant, now time.Time
 				self.log.Infof("[forward]%s no binding for %s: %v", self.args.NetworkId, want.sidecarId, err)
 			}
 			if err != nil && !forwarderBindingRefused(err) {
-				unanswered = true
+				unanswered = append(unanswered, want.sidecarId)
 				var refusal *SidecarApiError
 				if untilUnreached && !errors.As(err, &refusal) {
 					break
@@ -1080,6 +1123,11 @@ func (self *Forwarder) fetchBindings(wants []forwarderBindingWant, now time.Time
 			self.bindingsWanted = slices.DeleteFunc(self.bindingsWanted, func(sidecarId Id) bool { return sidecarId == want.sidecarId })
 			if err != nil {
 				self.bindings.Answered(want.sidecarId, now)
+				for i := range self.bindingWaits {
+					if self.bindingWaits[i].sidecarId == want.sidecarId {
+						self.bindingWaits[i].unanswered = false
+					}
+				}
 				continue
 			}
 			self.bindingWaits = slices.DeleteFunc(self.bindingWaits, func(wait forwarderBindingWait) bool { return wait.sidecarId == want.sidecarId })

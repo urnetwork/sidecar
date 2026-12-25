@@ -88,7 +88,8 @@ func newTestForwarderCommunity(t *testing.T, world *testForwarderWorld, api Conf
 			if signed, found := world.bindings[sidecarId]; found {
 				return signed, nil
 			}
-			return nil, errors.New("no binding")
+			// api's answer that it holds none (ForwardingClient.Binding), which is no outage
+			return nil, fmt.Errorf("%w: no binding", ErrSidecarBindingInvalid)
 		},
 		ClientLapsed: world.lapsed.Load,
 		Store:        world.forwardStore,
