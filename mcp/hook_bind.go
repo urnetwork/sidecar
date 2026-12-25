@@ -441,12 +441,17 @@ func (self *RunBinder) readyCall(ctx context.Context, call *McpCall) error {
 				return err
 			}
 		}
-		func() {
+		harnessVersion := func() string {
 			session.stateLock.Lock()
 			defer session.stateLock.Unlock()
 			binding.bound = true
+			return session.harnessVersion
 		}()
 		bound = true
+		if harnessVersion != "" {
+			// for an agent's report of a failure alone, which without it names the harness and no version
+			runs.SetHarnessVersion(ctx, processRuns[len(processRuns)-1], harnessVersion)
+		}
 	}
 	if !bound {
 		// the placeholder reads tainted by itself, and its unknown id is no taint for the runs above it to take; an

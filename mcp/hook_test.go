@@ -122,6 +122,34 @@ func (self *hookTestEnv) call(session *McpSession) *McpCall {
 	return call
 }
 
+// The version a harness gave of itself at its MCP handshake reaches its run's file at the session's first call there, for
+// an agent's report of a failure to name; a session that gave none leaves the file's as it was.
+func TestRunNamesTheVersionOfItsSessionsHarness(t *testing.T) {
+	env := newHookTestEnv(t)
+	claude := env.harness("claude")
+	if err := claude.Hook(claude.Payload("s1", "SessionStart", map[string]any{"source": "startup"})); err != nil {
+		t.Fatal(err)
+	}
+	version := func() string {
+		t.Helper()
+		run, err := env.network.runs.Get(env.runOf("claude", "s1"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return run.HarnessVersion
+	}
+	session := env.server.newSession(claude.RelayHello("builder"))
+	session.setHarnessVersion("2.1.334", env.server.settings.Ingest.ContextHarnessVersionByteCount)
+	if version() != "" {
+		t.Fatalf("a run took the version of a session that made no call: %q", version())
+	}
+	env.call(session)
+	env.call(env.server.newSession(claude.RelayHello("builder")))
+	if version() != "2.1.334" {
+		t.Fatalf("the run's harness says version %q", version())
+	}
+}
+
 // A seed payload of testdata/harness.
 func harnessSeed(t *testing.T, name string) []byte {
 	t.Helper()
