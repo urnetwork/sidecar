@@ -59,13 +59,17 @@ type StorageServedMove struct {
 
 // The move as every screen but the moving device's shows it: its state and step as a migration's, and what it waits
 // for as somebody else can help with it. A device that isn't heard from, or has no connection to move over, is away.
-func (self *StorageServedMove) Shown(now time.Time) (state SidecarMigrationState, logStep string, waitsFor StorageMoveWait) {
+// files is what the same answer says of the network's files.
+func (self *StorageServedMove) Shown(now time.Time, files string) (state SidecarMigrationState, logStep string, waitsFor StorageMoveWait) {
 	switch self.State {
 	case string(SidecarMigrationPaused), string(SidecarMigrationFailed), string(SidecarMigrationDone):
 		return SidecarMigrationState(self.State), "", StorageMoveWaitNone
 	case StorageMoveUnpaid:
-		// nothing waits for the device there
-		return SidecarMigrationRunning, StorageMoveUnpaid, StorageMoveWaitNone
+		if files == StorageServedFilesUnpaid || files == "" {
+			// nothing waits for the device there
+			return SidecarMigrationRunning, StorageMoveUnpaid, StorageMoveWaitNone
+		}
+		// paid since, which the device learns once it is up
 	case StorageMoveAccount:
 		logStep = StorageMoveAccount
 	}

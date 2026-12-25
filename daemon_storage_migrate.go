@@ -346,7 +346,7 @@ func daemonStorageJobsOf(daemon *Daemon) *daemonStorageJobs {
 	}
 	jobs := &daemonStorageJobs{
 		ctx:   ctx,
-		inApp: daemon.settings.InApp,
+		inApp: daemon.settings != nil && daemon.settings.InApp,
 		export: func(ctx context.Context, running *Sidecar, folder StorageFolder, progress func(StorageExportProgress)) (*StorageExportResult, error) {
 			return running.StorageExport(ctx, folder, progress)
 		},
@@ -369,7 +369,7 @@ func (self *Daemon) storageJobsActive() bool {
 	daemonStorageJobsLock.Lock()
 	jobs := daemonStorageJobsByKey[weak.Make(self)]
 	daemonStorageJobsLock.Unlock()
-	return jobs != nil && jobs.active() || self.storageMoveOpen()
+	return jobs != nil && jobs.active()
 }
 
 // Whether any job runs.

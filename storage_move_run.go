@@ -226,8 +226,9 @@ type StorageMoves struct {
 	// what was looked at, whose id the person's yes names
 	look *StorageTeamLook
 	// our servers' last answer for the list, and when it was asked
-	elsewhere   []*StorageServedMove
-	elsewhereAt time.Time
+	elsewhere      []*StorageServedMove
+	elsewhereFiles string
+	elsewhereAt    time.Time
 }
 
 // One move's run.
@@ -335,11 +336,12 @@ func (self *StorageMoves) open() *SidecarMigration {
 	return nil
 }
 
-// Whether such a move goes on by itself, from the person's yes until every repo has moved, which keeps a daemon from
-// ending while it is idle: the files have to follow the payment.
+// Whether such a move is under way, which keeps a daemon from ending while it is idle. One that waits for the payment
+// isn't, however long that takes: it goes on at the daemon's next start.
 func (self *StorageMoves) Open() bool {
 	migration := self.open()
-	return migration != nil && migration.State == SidecarMigrationRunning && migration.Stage != StorageMoveStageCleaning
+	return migration != nil && migration.State == SidecarMigrationRunning &&
+		(migration.Stage == StorageMoveStageLog || migration.Stage == StorageMoveStageFiles)
 }
 
 // What the runner knows of a move beside its record.
@@ -536,22 +538,23 @@ func (self *StorageMoves) GoOnWithout(ctx context.Context, migrationId Id, origi
 	return self.mover.GoOnWithout(ctx, migrationId)
 }
 
-// The moves that other devices of the network make, as our servers have them. Without an answer it is the last one's.
-func (self *StorageMoves) Elsewhere(ctx context.Context) []*StorageServedMove {
+// The moves that other devices of the network make, as our servers have them, and what they say of the network's files
+// (StorageServedFiles). Without an answer it is the last one's.
+func (self *StorageMoves) Elsewhere(ctx context.Context) (moves []*StorageServedMove, files string) {
 	now := self.sidecar.clock.Now()
 	self.stateLock.Lock()
-	elsewhere := self.elsewhere
+	moves, files = self.elsewhere, self.elsewhereFiles
 	fresh := !self.elsewhereAt.IsZero() && now.Sub(self.elsewhereAt) < storageMoveElsewhereInterval
 	self.elsewhereAt = now
 	self.stateLock.Unlock()
 	if fresh {
-		return elsewhere
+		return moves, files
 	}
 	ctx, cancel := context.WithTimeout(ctx, storageMoveElsewhereTimeout)
 	defer cancel()
 	served, err := self.served(ctx)
 	if err != nil {
-		return elsewhere
+		return moves, files
 	}
 	own := map[Id]bool{}
 	if engine := self.sidecar.StorageMigrations(); engine != nil {
@@ -561,16 +564,16 @@ func (self *StorageMoves) Elsewhere(ctx context.Context) []*StorageServedMove {
 			}
 		}
 	}
-	elsewhere = nil
+	moves = nil
 	for _, move := range served.Moves {
 		if move != nil && !own[move.MigrationId] {
-			elsewhere = append(elsewhere, move)
+			moves = append(moves, move)
 		}
 	}
 	self.stateLock.Lock()
-	self.elsewhere = elsewhere
+	self.elsewhere, self.elsewhereFiles = moves, served.Files
 	self.stateLock.Unlock()
-	return elsewhere
+	return moves, served.Files
 }
 
 // The engine for a person's confirmed act.

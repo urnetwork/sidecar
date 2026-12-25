@@ -162,8 +162,9 @@ func (self *daemonStorageJobs) showMove(running *Sidecar, wire *DaemonStorageMig
 func daemonStorageMovesElsewhere(ctx context.Context, running *Sidecar) []*DaemonStorageMigration {
 	now := running.clock.Now()
 	wires := []*DaemonStorageMigration{}
-	for _, move := range running.StorageMoves().Elsewhere(ctx) {
-		state, logStep, waitsFor := move.Shown(now)
+	moves, files := running.StorageMoves().Elsewhere(ctx)
+	for _, move := range moves {
+		state, logStep, waitsFor := move.Shown(now, files)
 		clientId := move.ClientId
 		wires = append(wires, &DaemonStorageMigration{
 			MigrationId: move.MigrationId, Reason: string(SidecarMigrationUpgrade), State: string(state),
@@ -181,7 +182,8 @@ func daemonStorageMovesElsewhere(ctx context.Context, running *Sidecar) []*Daemo
 	return wires
 }
 
-// Whether a move to a Team's storage goes on in one of this daemon's networks, which keeps it from idling out.
+// Whether a move to a Team's storage is under way in one of this daemon's networks, which keeps it from idling out. An
+// update may restart the daemon in the middle: the move goes on from its record.
 func (self *Daemon) storageMoveOpen() bool {
 	for _, running := range self.runningSidecars() {
 		if running != nil && running.migrationEnrollment() != nil && running.StorageMoves().Open() {
