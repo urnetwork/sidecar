@@ -106,6 +106,12 @@ var (
 // EvsSettings.ReadStaleRetryCount times before it answers this (evs_pin_store.go's header).
 var ErrEvsReadStale = errors.New("evs: read stale")
 
+// The ErrEvsReadStale of one round, whose answer no longer stands: an import lowered the ref's pin since the read asked
+// its head (evs_imported.go), or the client left the store that gave the answer. A head's or a path's round is asked
+// again where it is made. A round after them, for the content of the version they gave, cannot be, that version being
+// of the history lost: the whole read is made again, of a file (readFileOnline) or for a write's plan (PlanWrite).
+var errEvsRoundStale = fmt.Errorf("%w: an answer the pin fell under", ErrEvsReadStale)
+
 // The two refs format 2 reserves by name (§11.7's git row, §11.11, §11.14).
 var (
 	EvsIndexRefName = []byte("ur/index")

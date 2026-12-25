@@ -1058,8 +1058,18 @@ func (self *programScheduleVersion) withdrawn() bool {
 	return self != nil && (self.body.GetState() != programScheduleStateActive || len(self.body.GetNarrowedScopeJson()) != 0)
 }
 
+// One session entry in the writer's journal, as far as a scheduled run's root is told by it (scheduledRoot).
+type programJournalSession struct {
+	entryId Id
+	leaf    [sha256.Size]byte
+	header  *protocol.RecordHeader
+	// The entry's parent, program and schedule alone; nil where the body is erased or does not read here.
+	body *protocol.SessionEntryBody
+}
+
 // The writer's unpushed kind-59 versions in the vault and the verified journal links to
 // their captured head. A link of another kind can precede or follow a schedule entry.
+// The unpushed session entries go to journal.sessions, and one that does not read holds up no schedule.
 func programSchedulePending(record *SidecarRecord, vaultId Id, journal *programJournal) ([]*programScheduleVersion, error) {
 	writer := record.writer
 	if err := writer.load(); err != nil {
@@ -1100,6 +1110,15 @@ func programSchedulePending(record *SidecarRecord, vaultId Id, journal *programJ
 			head:     RecordChainHead{Seq: sealed.Seq, Leaf: sealed.Leaf},
 			previous: [sha256.Size]byte(header.Header.GetPrevSha256()),
 		})
+		if header.Kind() == RecordKindSessionEntry {
+			session := &programJournalSession{entryId: sealed.EntryId, leaf: sealed.Leaf, header: header.Header}
+			if node, err := record.pendingSessionWorkNode(header, sealed); err == nil && node != nil {
+				session.body = &protocol.SessionEntryBody{
+					ParentNodeId: node.GetParentNodeId(), ProgramId: node.GetProgramId(), ScheduleId: node.GetScheduleId(),
+				}
+			}
+			journal.sessions = append(journal.sessions, session)
+		}
 		if header.Kind() != RecordKindProgramSchedule {
 			continue
 		}

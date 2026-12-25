@@ -852,6 +852,8 @@ func (self *Device) Clone() string {
 	}
 	for _, setting := range [][]string{
 		{"user.name", self.Label}, {"user.email", self.Email()}, {"committer.name", self.Label}, {"committer.email", self.Email()},
+		// a commit or a fetch would leave git repacking the clone behind it, past the test's end
+		{"maintenance.auto", "false"},
 	} {
 		self.MustGit(dir, "config", setting[0], setting[1])
 	}

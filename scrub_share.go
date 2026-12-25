@@ -26,6 +26,9 @@
 // of the list, a push to the vault or a sync that read something new, and every ScrubSettings.ShareInterval, which
 // reads the vault again, since a device may miss the word of a push. An agents' enclave takes decisions, confirms them
 // and writes none: a person's device alone decides, and rewrites. Safe for concurrent use.
+//
+// Where the list redacts something and the device may read the Team's record, the pass reads that record too, at once and
+// then every ShareInterval, for the flags on it (scrub_flag.go).
 
 package sidecar
 
@@ -35,6 +38,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"maps"
 	"math"
 	"slices"
@@ -513,6 +517,8 @@ type scrubShare struct {
 	// the vault is read again before the next pass's fold, and when it is with nothing to say that it moved
 	syncDue bool
 	syncAt  time.Time
+	// when the Team's record is read again for the flags on it, zero before it was
+	teamSyncAt time.Time
 	// when the last whole read of the vault began, since what was pushed after may not be here, and how many there were
 	syncedAt  time.Time
 	syncCount uint64
@@ -620,6 +626,9 @@ func (self *scrubShare) step(ctx context.Context) (time.Duration, error) {
 		return settings.ShareRetryTimeout, nil
 	}
 	err := self.stepVault(ctx, list, vault)
+	if teamErr := self.syncTeam(ctx, list, auth); teamErr != nil && err == nil {
+		err = fmt.Errorf("the Team's record: %w", teamErr)
+	}
 	if err != nil {
 		return settings.ShareRetryTimeout, err
 	}
@@ -716,6 +725,29 @@ func (self *scrubShare) sync(ctx context.Context, vault Id, interval time.Durati
 	}
 	self.syncDue, self.syncAt, self.syncedAt = false, now.Add(interval), now
 	self.syncCount += 1
+	return nil
+}
+
+// Reads the Team's record for the review, which flags only what this device's reader holds there and takes a flag back
+// only once the reader saw the entry erased (scrub_flag.go): at once where the list redacts something, then every
+// ShareInterval. On a computer nothing else reads that record in the background, but on a device that takes in its
+// deposits. The reader's sync wakes the review where it read something new (wakeHistory).
+func (self *scrubShare) syncTeam(ctx context.Context, list *RedactionList, auth RecordAuthView) error {
+	writer := self.record.writer
+	team, _ := recordTeamLogs(auth)
+	_, own := recordProgramVault(auth, writer.sidecarId)
+	if team == nil || !own || !auth.Reads(*team, writer.sidecarId) || recordIngests(auth, writer.sidecarId, *team) || !list.redactsHistory() {
+		self.teamSyncAt = time.Time{}
+		return nil
+	}
+	interval, now := list.Settings().ShareInterval, writer.clock.Now()
+	if now.Before(self.teamSyncAt) && !now.Before(self.teamSyncAt.Add(-interval)) {
+		return nil
+	}
+	if err := self.record.reader.Sync(ctx, *team); err != nil {
+		return err
+	}
+	self.teamSyncAt = now.Add(interval)
 	return nil
 }
 

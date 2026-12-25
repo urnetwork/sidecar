@@ -80,6 +80,75 @@ func CheckScheduledJournalForTest(t *testing.T, record *SidecarRecord, journal *
 	}
 }
 
+// A store that is read-only until the network pays takes no root. refuse has it take no push, and take them again.
+// This writer's journal then proves a run's root: of its own run, agent, program and schedule, and as the only one.
+func CheckScheduledUnpushedRootForTest(t *testing.T, record *SidecarRecord, journal *SessionJournal, store *ProgramStore, refuse func(bool)) {
+	t.Helper()
+	ctx := t.Context()
+	program, schedule, agent, run := NewId(), NewId(), NewId(), NewId()
+	write := func(run Id, node *SessionNode) *RecordEntryRef {
+		t.Helper()
+		node.Type, node.Item = SessionNodeMessage, []byte("{}")
+		batch, err := journal.Journal(ctx, &SessionRun{RunId: run, AgentId: &agent}, node)
+		if err != nil || len(batch) != 1 || batch[0] == nil || batch[0].Entry == nil {
+			t.Fatal("journal", err)
+		}
+		return batch[0].Entry
+	}
+	// The vault as a review reads it: once whole, and again with the run's own bodies.
+	read := func() *programScheduleView {
+		t.Helper()
+		view, err := readProgramScheduleView(ctx, record, store)
+		if err != nil {
+			t.Fatal("read", err)
+		}
+		if view, err = view.openScheduledRuns(ctx, map[Id]Id{run: agent}); err != nil {
+			t.Fatal("selected read", err)
+		}
+		return view
+	}
+	unproved := func(what string, err error) {
+		t.Helper()
+		if !errors.Is(err, ErrProgramStandingHistoryUnproved) || errors.Is(err, errProgramScheduleMoved) {
+			t.Fatal(what, err)
+		}
+	}
+	if err := record.Land(ctx, []*RecordEntryRef{write(NewId(), &SessionNode{Key: "root", ProgramId: &program, scheduleId: &schedule})}); err != nil {
+		t.Fatal("land", err)
+	}
+	refuse(true)
+	unproved("another run's root was sufficient", read().scheduledRoot(ctx, run, agent, program, schedule))
+	root := write(run, &SessionNode{Key: "root", ProgramId: &program, scheduleId: &schedule})
+	write(run, &SessionNode{Key: "turn", ParentKey: "root"})
+	other := NewId()
+	write(other, &SessionNode{Key: "root", ProgramId: &program})
+	if err := record.Land(ctx, []*RecordEntryRef{root}); !errors.Is(err, ErrRecordNotLanded) {
+		t.Fatal("the store took the root", err)
+	}
+	view := read()
+	if _, ok := record.Reader().Entry(view.vaultId, root.EntryId); ok {
+		t.Fatal("the vault holds the root")
+	}
+	if err := view.scheduledRoot(ctx, run, agent, program, schedule); err != nil {
+		t.Fatal("the journal's signed root", err)
+	}
+	unproved("accepted a different agent", view.scheduledRoot(ctx, run, NewId(), program, schedule))
+	unproved("accepted a different program", view.scheduledRoot(ctx, run, agent, NewId(), schedule))
+	unproved("accepted a different schedule", view.scheduledRoot(ctx, run, agent, program, NewId()))
+	unproved("accepted a run of no schedule", view.scheduledRoot(ctx, other, agent, program, schedule))
+	refuse(false)
+	if err := record.Flush(ctx); err != nil {
+		t.Fatal("flush", err)
+	}
+	if err := read().scheduledRoot(ctx, run, agent, program, schedule); err != nil {
+		t.Fatal("the vault's signed root", err)
+	}
+	// One entry in the vault and one in the journal: a second root proves neither.
+	refuse(true)
+	write(run, &SessionNode{Key: "again"})
+	unproved("accepted a second root", read().scheduledRoot(ctx, run, agent, program, schedule))
+}
+
 // An unreadable entry prevents a signed origin proof even if the surrounding
 // snapshot was previously complete. No storage or network is consulted.
 func TestProgramStandingMissingJournalHeaders(t *testing.T) {

@@ -64,7 +64,8 @@ type ScrubSettings struct {
 	// The most versions of the list's entries one pass writes to the person's vault for their other devices: 256; the
 	// next pass writes on (§37.6, scrub_share.go).
 	ShareVersionCount int
-	// How often the list and the key it is shared under are looked at with nothing new to say so: 10 minutes.
+	// How often the list and the key it is shared under are looked at with nothing new to say so, and the Team's record
+	// for the flags on it (§37.21): 10 minutes.
 	ShareInterval time.Duration
 	// How soon a pass that could not read or write the vault or the key is tried again: 30 s.
 	ShareRetryTimeout time.Duration

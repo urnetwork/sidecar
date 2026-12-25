@@ -835,8 +835,8 @@ func (self *EvsClient) postReadWithin(ctx context.Context, repoId Id, request *p
 	if err == nil && evsImportedErasuresAgain != nil {
 		evsImportedErasuresAgain(ctx, self, repoId)
 	}
-	if err == nil && fell {
-		err = ErrEvsReadStale
+	if err == nil && fell || errors.Is(err, ErrEvsReadStale) {
+		err = errEvsRoundStale
 	}
 	if err != nil {
 		objects.close()
@@ -1048,9 +1048,22 @@ func (self *EvsRepo) readFile(ctx context.Context, refId Id, args *EvsReadArgs, 
 	return info, err
 }
 
-// readFile from the store: a version verified and reconstructed, and kept in the cache where the store is another
-// device's (evsReadCache).
+// readFile from the store. A pass whose version's content went stale, the ref's pin having fallen since its head was
+// read, wrote nothing to out: the file is read again, fresh, its head judged against the pin as it then stands, at most
+// EvsSettings.ReadStaleRetryCount times before this answers ErrEvsReadStale (errEvsRoundStale).
 func (self *EvsRepo) readFileOnline(ctx context.Context, refId Id, args *EvsReadArgs, fresh bool, out io.Writer, mailSegment bool) (*EvsFileInfo, error) {
+	for staleCount := 0; ; staleCount += 1 {
+		info, err := self.readFileOnce(ctx, refId, args, fresh, out, mailSegment)
+		if !errors.Is(err, errEvsRoundStale) || self.client.settings.ReadStaleRetryCount <= staleCount {
+			return info, err
+		}
+		fresh = true
+	}
+}
+
+// readFileOnline's one pass: a version verified and reconstructed, and kept in the cache where the store is another
+// device's (evsReadCache).
+func (self *EvsRepo) readFileOnce(ctx context.Context, refId Id, args *EvsReadArgs, fresh bool, out io.Writer, mailSegment bool) (*EvsFileInfo, error) {
 	ctx, _ = self.client.http.withQueueEndpoint(ctx)
 	initialView, err := self.listenersRepoState()
 	if err != nil {
