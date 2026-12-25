@@ -4847,6 +4847,11 @@ type SidecarStorageState struct { // where a network's content lives, as this de
 	                       // status, never the migration bar
 	Left            int    // changes made for a store that left this device, which its own island cannot take
 	                       // (§11.13.1's left row): they stay here, listed and exported by 5.8's storage.left
+	Refused         int    // queued files and deposits that ended refused in the last 7 days with no caller to hear of
+	                       // it: this device sends none of them again
+	RefusedRepo     string // the newest's repo by the name it has here, its path, "" for a deposit, and its code
+	RefusedPath     string
+	RefusedCode     string
 	MovingRepo      string // a repo whose branches come over from a store that left this device, which its file
 	                       // changes wait for (§11.13.1's left row); "": none
 	MovingWait      string // moving, or why the last try did not bring them: slow, disk_full, again
@@ -14033,7 +14038,8 @@ import      ur evs import <dir> [<ref>]: a repo admin's daemon fetches <dir>'s h
             helper inside its helper, to 8 levels and 64 helpers an import; when the import ends it deletes
             its helpers, whose history evs keeps, so the pushes that name them stay replayable; one commit that
             changes more than 1,048,576 entries and a step that needs more than 16 sources are refused, naming
-            the commit; a rerun resumes from each ref's tip and the import's record of its helpers, and forces no
+            the commit; a rerun, by the ref it began with or another name of the same commit, resumes from each
+            ref's tip and the import's record of its helpers, and forces no
             push made since off its target, shared or owned: past the source's tip it is done, short of it refused,
             and --force is for the tip the target had as the import began; ur evs
             import --abandon deletes the helpers of an import that will not be finished; a large merge into a
@@ -14074,7 +14080,9 @@ wire      ML-KEM-768 with X25519 alone (OpenSSH 9.9 and later); a handshake ends
 ```text
 receive   the daemon sets receive.procReceiveRefs to refs/heads and refs/tags and receive.advertiseAtomic to false
           (git >= 2.29; §22.9's matrix starts at 2.34), so `git push --atomic` fails before any write and each ref
-          update reports its own status; the pre-receive hook keeps owner decision 81's committer check for all;
+          update reports its own status; it sets core.fsync, so that git syncs a push's objects and refs before it
+          answers, as the journal and the queue sync what they say of the push (git >= 2.36; an older one leaves both to
+          the system); the pre-receive hook keeps owner decision 81's committer check for all;
           before any evs write the local tier refuses a branch named erasure, ur/index or ur/lfs, one under ur/
           whose second component is not this sidecar's id, and one whose short name starts with refs/ (11.6)
 journal   per ref update, before any evs write, the daemon records {old, new} in a sealed journal, and before each
@@ -14286,7 +14294,9 @@ send      for internet delivery alone, a desktop queues its sent copy, o/ entry 
           QD-1897). For any same-network deposit require the copy at the holder first (§15.10, QD-2010).
 status    a quiet sync status counts the queue, "N changes waiting for <holder name>", in the apps, `ur storage
           status` and §18's Storage().Status (its queued count and whether the holder is reachable); it is never the
-          migration bar, which shows only for 11.13.1's migrations
+          migration bar, which shows only for 11.13.1's migrations. A queued file or deposit that ends refused with no
+          caller waiting for it is told by `ur status` and `ur storage status` for 7 days: how many, the newest by name
+          with its code, and whether to make it again or, for a deposit nobody answered for, to ask first
 ```
 
 ### 11.12 Repos: kinds, naming, grants, deposits, lifecycle, export
@@ -15595,7 +15605,8 @@ move      moving store to another indexer, or removing the store indexer, moves 
           still on its way there and on a network's store what waits for that store alone), on another network's store
           too, which takes none of it, `ur storage left` lists it by kind,
           repo, name and time, and `ur storage left <dir>` writes it into a new folder, the files and messages as
-          they are, the branches that read whole as a git bundle, the entries as the record's export writes them: the person's own
+          they are, the branches that read whole as a git bundle, and of one that does not each push that does, the
+          entries as the record's export writes them: the person's own
           act, for text leaves the sealed store. What no longer reads stops nothing else: the folder's index names it
           with why, and the command says how many there are. A bundle has the pointer alone of a git-lfs file, so the
           index names each such file too, with where its content is. A merge of
@@ -25164,6 +25175,11 @@ type SidecarStorageStatus struct { // json in the C ABI and js; §5.4's SidecarS
 	QueuedByteCount    int64
 	LeftCount          int32  // changes made for a store that left this device, which the storage it uses now
 	                          // does not hold; ExportLeft writes them out
+	RefusedCount       int32  // §5.4's Refused: queued files and messages that ended refused in the last 7 days with
+	                          // nobody waiting for the answer; the newest's repo, path ("": a message) and code follow
+	RefusedRepo        string
+	RefusedPath        string
+	RefusedCode        string
 	MigrationPending   bool   // the bar: local content outside the network's current store that this device holds,
 	                          // or whose holder it drives
 	MigrationCount     int32
