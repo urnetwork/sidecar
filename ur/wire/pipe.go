@@ -253,6 +253,9 @@ func nextStreamId(id uint32) uint32 {
 
 // Whether a stream had this number once. What still comes for one that is over is dropped.
 func (self *Pipe) isPast(id uint32) bool {
+	if id == 0 {
+		return false
+	}
 	if id%2 == self.nextId%2 {
 		return id < self.nextId
 	}
