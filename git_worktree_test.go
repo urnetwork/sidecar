@@ -379,6 +379,99 @@ func TestSymlinkOutsideWorktreeAsText(t *testing.T) {
 	}
 }
 
+// A file put where a link stood is staged as a file, as stock git stages it, also an empty one, and on a file system
+// that makes no links as the link's new target.
+func TestFileInALinksPlaceIsAFile(t *testing.T) {
+	files := []gitTestFile{
+		{path: "a.txt", mode: EvsGitModeFile, content: "a\n"},
+		{path: "empty", mode: EvsGitModeSymlink, content: "a.txt"},
+		{path: "filled", mode: EvsGitModeSymlink, content: "a.txt"},
+		{path: "kept", mode: EvsGitModeSymlink, content: "a.txt"},
+	}
+	for _, symlinks := range []bool{true, false} {
+		fileSystem := newGitFakeFileSystem(gitFakeHabits{execBit: true, symlinks: symlinks})
+		repository := gitTestInit(t, fileSystem)
+		symlinks := repository.Worktree().Habits().Symlinks
+		gitTestCheckout(t, repository, &GitCheckoutArgs{Tree: gitTestTree(t, repository.Objects(), files)})
+		for name, content := range map[string]string{"empty": "", "filled": "words\n"} {
+			if err := fileSystem.Remove(name); err != nil {
+				t.Fatal(err)
+			}
+			file, err := fileSystem.Create(name, 0o644, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := file.Write([]byte(content)); err != nil {
+				t.Fatal(err)
+			}
+			if err := file.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := repository.Add(t.Context(), &GitAddArgs{All: true}); err != nil {
+			t.Fatal(err)
+		}
+		index, err := repository.Worktree().ReadIndex()
+		if err != nil {
+			t.Fatal(err)
+		}
+		replacedMode := EvsGitModeSymlink
+		if symlinks {
+			replacedMode = EvsGitModeFile
+		}
+		wantModes := map[string]uint32{"a.txt": EvsGitModeFile, "empty": replacedMode, "filled": replacedMode, "kept": EvsGitModeSymlink}
+		if len(index.Entries) != len(wantModes) {
+			t.Fatalf("links %t: the index holds %d files", symlinks, len(index.Entries))
+		}
+		for _, entry := range index.Entries {
+			if entry.Mode != wantModes[entry.Path] {
+				t.Errorf("links %t: %q is staged with mode %o, want %o", symlinks, entry.Path, entry.Mode, wantModes[entry.Path])
+			}
+		}
+		if entry := index.Entry("filled", 0); entry.Oid != gitBlobOid([]byte("words\n")) {
+			t.Errorf("links %t: the filled file is staged as %s", symlinks, entry.Oid)
+		}
+	}
+}
+
+// A file put where a folder stood is staged in the place of what the folder held, and a folder in a file's place.
+func TestFileInAFoldersPlaceIsAFile(t *testing.T) {
+	repository, dir := gitTestInitDirectory(t)
+	gitTestCheckout(t, repository, &GitCheckoutArgs{Tree: gitTestTree(t, repository.Objects(), []gitTestFile{
+		{path: "folder/below/b.txt", mode: EvsGitModeFile, content: "b\n"},
+		{path: "folder/a.txt", mode: EvsGitModeFile, content: "a\n"},
+		{path: "word", mode: EvsGitModeFile, content: "word\n"},
+	})})
+	for _, name := range []string{"folder", "word"} {
+		if err := os.RemoveAll(filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "folder"), []byte("a file now\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "word"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "word", "in.txt"), []byte("in\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.Add(t.Context(), &GitAddArgs{All: true}); err != nil {
+		t.Fatal(err)
+	}
+	index, err := repository.Worktree().ReadIndex()
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{}
+	for _, entry := range index.Entries {
+		names = append(names, entry.Path)
+	}
+	if want := []string{"folder", "word/in.txt"}; !slices.Equal(names, want) {
+		t.Fatalf("the index holds %q, want %q", names, want)
+	}
+}
+
 // A tree holding a path git refuses is refused before anything is written.
 func TestCheckoutRefusesUnsafeTreeBeforeWriting(t *testing.T) {
 	for _, bad := range []string{".GIT/config", "sub/git~1/hooks", ".g\u200cit/config"} {

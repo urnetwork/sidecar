@@ -581,9 +581,7 @@ func (self *jjCommand) workspaceAdd(ctx context.Context) (string, error) {
 			return "", err
 		}
 		slices.Reverse(parents)
-		if 1 < len(parents) && slices.ContainsFunc(parents, jjIsRoot) {
-			return "", errors.New("the root commit can't be one of several parents")
-		}
+		parents = jjWithoutRoot(parents)
 	}
 	name := cmp.Or(self.parsed.value("--name"), filepath.Base(directory))
 	if name == jjDefaultWorkspace {

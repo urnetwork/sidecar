@@ -112,7 +112,7 @@ func (self *jjFiles) snapshot(ctx context.Context, tree jjTree, recorded bool) (
 	// takes the file at name, held what the change has there: the entry that stands for it, nil for none
 	take := func(name string, held *GitIndexEntry) (*GitIndexEntry, error) {
 		info, err := self.repository.fileSystem.Lstat(name)
-		if errors.Is(err, fs.ErrNotExist) {
+		if gitNothingStands(err) {
 			return held, nil
 		}
 		if err != nil {

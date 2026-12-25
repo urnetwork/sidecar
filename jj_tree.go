@@ -159,9 +159,17 @@ func jjRoots(terms []EvsGitOid) []jjValue {
 // Merges trees, each called as labels says where it is no conflict with names of its own: the first and what each
 // change from a base to the tree after it does.
 func (self *jjTrees) merge(ctx context.Context, trees []jjTree, labels []string) (jjTree, error) {
-	terms, called := make([][]EvsGitOid, len(trees)), make([][]string, len(trees))
+	terms, called, whole := make([][]EvsGitOid, len(trees)), make([][]string, len(trees)), make([]string, len(trees))
 	for i, tree := range trees {
-		terms[i], called[i] = tree.terms, tree.called(labels[i])
+		terms[i], called[i], whole[i] = tree.terms, tree.called(labels[i]), fmt.Sprint(tree.terms)
+	}
+	if left, ok := jjTrivial(whole); ok {
+		// one tree is left as it is, its versions called as they were
+		for i := 0; i < len(trees); i += 2 {
+			if whole[i] == left {
+				return trees[i], nil
+			}
+		}
 	}
 	return self.settle(ctx, jjFlatten(terms), jjFlatten(called))
 }
@@ -171,6 +179,8 @@ func (self *jjTrees) settle(ctx context.Context, terms []EvsGitOid, labels []str
 	if term, ok := jjTrivial(terms); ok {
 		return jjTreeOf(term), nil
 	}
+	places := jjSimplified(terms)
+	terms, labels = jjPicked(terms, places), jjPicked(labels, places)
 	merged, err := self.mergeFolders(ctx, newGitTreeTally(self.settings), "", jjRoots(terms))
 	if err != nil {
 		return jjTree{}, err
@@ -509,12 +519,10 @@ func (self *jjTrees) conflictFile(ctx context.Context, values []jjValue, labels 
 	simplified := jjPicked(values, file.places)
 	text := ""
 	if slices.ContainsFunc(simplified, func(value jjValue) bool { return value.mode != 0 && !value.file() }) {
-		lines := []string{"Conflict:"}
+		// the bases first, then the sides
+		removed, added := []string{}, []string{}
 		for i, value := range simplified {
-			verb, kind := "Adding", "file"
-			if i%2 == 1 {
-				verb = "Removing"
-			}
+			kind := "file"
 			switch value.mode {
 			case 0:
 				continue
@@ -527,14 +535,18 @@ func (self *jjTrees) conflictFile(ctx context.Context, values []jjValue, labels 
 			case EvsGitModeExecutable:
 				kind = "executable file"
 			}
-			line := fmt.Sprintf("  %s %s with id %s", verb, kind, value.oid)
+			line := fmt.Sprintf("%s with id %s", kind, value.oid)
 			if label := labels[file.places[i]]; label != "" {
 				line += " (" + label + ")"
 			}
-			lines = append(lines, line)
+			if i%2 == 1 {
+				removed = append(removed, "  Removing "+line)
+			} else {
+				added = append(added, "  Adding "+line)
+			}
 		}
 		file.places = nil
-		text = strings.Join(lines, "\n") + "\n"
+		text = strings.Join(slices.Concat([]string{"Conflict:"}, removed, added), "\n") + "\n"
 	} else {
 		executables := []bool{}
 		for _, value := range simplified {
