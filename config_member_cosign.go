@@ -10,7 +10,8 @@
 //	        or role change may take along, as the cosigner's own device finds them (config_inbox_keys.go)
 //	cosign  CosignMemberProposal reads the proposal again and signs only while its Effect is the one the person was
 //	        shown; one that closed, expired or came to do something else signs nothing, be it while the person took the
-//	        presence check. Under one such check where the log covers it
+//	        presence check. Under one such check where the log covers it. A cosign of an AdminSet that is kept for want of
+//	        an answer goes again only while the admins stand as they did then (recheckAdminSet)
 //	who     a device of another Owner or Admin, as every verifier counts them: never the member it changes, and never
 //	        one whose member signed already
 

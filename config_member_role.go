@@ -14,7 +14,7 @@
 //	        shown, nothing is signed, since this AdminSet's lists would undo that one
 //	again   an AdminSet whose post got no answer goes again for as long as it can land, days where the device was off, so
 //	        it goes only while the admins stand as they did when it was signed (recheckAdminSet); else it is dropped and
-//	        its person told, as of one the network refused
+//	        its person told, as of one the network refused. So does a cosign of one, which may complete it
 //	inbox   a role that ends the member's reading of the admin inbox may take its keys along, as a removal may: the
 //	        plan waits a moment for them on this device, and the change is held while they are not here, unless the
 //	        person read that and changes the role all the same (config_inbox_keys.go)
@@ -216,6 +216,18 @@ func (self *ConfigState) sameAdminSet(other *ConfigState) bool {
 	return self.threshold == other.threshold && maps.Equal(roles(self), roles(other))
 }
 
+// Whether the proposal of that id is open here and proposes an AdminSet, and whether this state holds the proposal at all.
+func (self *ConfigState) proposesAdminSet(proposalId []byte) (adminSet bool, held bool) {
+	if len(proposalId) != sha256.Size {
+		return false, false
+	}
+	proposal := self.proposals[[sha256.Size]byte(proposalId)]
+	if proposal == nil {
+		return false, false
+	}
+	return proposal.open(self.timeMs) && proposal.statement.signedType == bridge.SignedType_SIGNED_ADMIN_SET, true
+}
+
 // Whether a proposal that changes who is in the AdminSet is open at this state.
 func (self *ConfigState) adminSetChangePending() bool {
 	for _, proposal := range self.proposals {
@@ -246,13 +258,25 @@ func (self *Sidecar) newestMemberState(ctx context.Context) (*ConfigState, error
 	return state, nil
 }
 
-// Refuses a kept change of the AdminSet, itself or as the proposal it went as, once another change to the admins landed
-// after it was signed: it carries the whole set, so it would undo what its person was never shown. One the log holds
-// already goes on, for its entry. An error but ErrSidecarActRefused leaves it kept, unjudged.
+// Refuses a kept change of the AdminSet, itself, as the proposal it went as or as a cosign of another's, once another
+// change to the admins landed after it was signed: it carries the whole set, so it would undo what its person was never
+// shown. One the log holds already goes on, for its entry, and so does a cosign of a proposal that is open no more, which
+// the log judges. An error but ErrSidecarActRefused leaves it kept, unjudged.
 func (self *Sidecar) recheckAdminSet(ctx context.Context, pending *sidecarPendingStatement) error {
-	adminSet := pending.adminSet()
-	if adminSet == nil {
+	adminSet, cosign := pending.adminSet(), pending.cosign()
+	if adminSet == nil && cosign == nil {
 		return nil
+	}
+	at := adminSet.GetHeader().GetAt()
+	if cosign != nil {
+		at = cosign.GetHeader().GetAt()
+		// this device had read the proposal as it signed: the cosign of any other change, a device's revocation above
+		// all, waits for no read of the log
+		if held, err := self.memberRevokeState(); err == nil {
+			if proposed, known := held.proposesAdminSet(cosign.GetProposalId()); known && !proposed {
+				return nil
+			}
+		}
 	}
 	state, err := self.newestMemberState(ctx)
 	if err != nil {
@@ -269,7 +293,12 @@ func (self *Sidecar) recheckAdminSet(ctx context.Context, pending *sidecarPendin
 	if _, landed := state.ringFind(state.n+1, [sha256.Size]byte(statementId)); landed {
 		return nil
 	}
-	signedAt, err := state.StateAt(adminSet.GetHeader().GetAt())
+	if cosign != nil {
+		if proposed, _ := state.proposesAdminSet(cosign.GetProposalId()); !proposed {
+			return nil
+		}
+	}
+	signedAt, err := state.StateAt(at)
 	if errors.Is(err, ErrConfigPinAhead) {
 		return fmt.Errorf("%w: %w", ErrMemberRoleBehind, err)
 	}
