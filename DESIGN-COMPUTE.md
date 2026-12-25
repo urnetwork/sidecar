@@ -11800,7 +11800,7 @@ record     ModelCallBody.exit = 18 records the chosen exit on each plan and dire
 
 ### 30.9 When a plan's limit is reached
 
-The company's limit answer ends the model call, not the run. The run's agents on that plan stop with a `plan_limit` event, its other agents going on (§34.5), and the person is asked: wait until the time the company gave, carry on with a local model, or carry on with a paid one, its price shown. Nothing is called, and nothing charged, until they choose. A run with no person attached stops and tells them on their devices. The choice is for that run; a person may make "wait" their standing answer, never a paid model.
+The company's limit answer ends the model call, not the run. The run's agents on that plan stop with a `plan_limit` event, its other agents going on (§34.5), and the person is asked: wait until the time the company gave, carry on with a local model, or carry on with a paid one, its price shown. Nothing is called, and nothing charged, until they choose. A choice this device can't carry out, as a local model where it runs none, isn't offered. A run with no person attached stops and tells them on their devices. The choice is for that run; a person may make "wait" their standing answer, never a paid model.
 
 ### 30.10 Other harnesses, through the gateway
 
