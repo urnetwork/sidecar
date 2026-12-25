@@ -179,6 +179,36 @@ func TestEvsFileEraseStalledIsTakenUpWhereItIsListedEndToEnd(t *testing.T) {
 	v.requireErased("under a complete one", 2)
 }
 
+// The file written at the path since is longer than an erasure's search documents may be. What was erased before it was
+// short, so an admin's device that takes that erasure up ends it, and the longer file stays.
+func TestEvsFileEraseTakenUpIsNoLongerThanWhatItErasedEndToEnd(t *testing.T) {
+	path := "team/secret.bin"
+	world := newFileEraseWorld(t)
+	w, v := world.format2Device("w"), world.format2Device("v")
+	if _, err := w.write(path, []byte("secret")); err != nil {
+		t.Fatal(err)
+	}
+	w.eraseFileCutOff(path)
+	longer := versionlessContent("a longer file", 2*1024)
+	if _, err := v.write(path, longer); err != nil {
+		t.Fatal(err)
+	}
+	world.replaceAdmin()
+	admin := world.device("w", func(settings *sidecar.EvsSettings) {
+		// 2 KiB that may give 8 chunks of text, of which an erasure takes 6
+		settings.FileEraseTextGrowthFactor, settings.FileEraseDocumentMaxCount, settings.FileErasePartMaxCount = 4*1024, 2, 3
+	})
+	admin.client.SetFormat2Source(func() bool { return true })
+	admin.client.EnableFormat2Reader()
+	world.clock.Advance(sidecar.DefaultEvsSettings().ErasureStallAfter + time.Minute)
+	admin.erasureStates(path)
+	if next, err := admin.client.ResumeFileErasures(world.ctx); err != nil || !next.IsZero() {
+		t.Errorf("taken up: due %s, %v", next, err)
+	}
+	v.requireErased("taken up", 1)
+	world.requireReads("taken up", path, longer)
+}
+
 // Two devices are gone, each with an erasure of the path whose ERASE has committed. The one that erases the path again
 // carries the newest on, and takes up the one before it.
 func TestEvsFileEraseTakesUpTheEarlierOfTwoLeftEndToEnd(t *testing.T) {
