@@ -71,6 +71,12 @@ func TestSupportScanReadsThePersonsList(t *testing.T) {
 	if _, err := world.send(world.harnessArgs("the sync stops", testSupportCleanRun("call-2"))); !errors.Is(err, ErrSidecarStoreLocked) {
 		t.Fatalf("a message no list read: %v", err)
 	}
+	// nor does the person's own word let one by that a list would have to be asked about
+	world.host.scanShared = func([]byte) ([]RedactMatch, error) { return nil, ErrRedactionListUnavailable }
+	if _, err := world.send(&SupportSendArgs{Surface: SupportSurfacePerson, Text: text, SecretConfirmed: true}); !errors.Is(err, ErrRedactionListUnavailable) ||
+		!errors.Is(err, ErrSupportUnchecked) {
+		t.Fatalf("the person's confirmed message with a list that does not read: %v", err)
+	}
 	world.host.scanShared = nil
 	if result, err := world.send(world.harnessArgs("the sync stops", testSupportCleanRun("call-3"))); err != nil || result.Outcome != SupportOutcomeQueued {
 		t.Fatalf("a plain message: %v", err)
@@ -82,9 +88,41 @@ func TestSupportScanReadsThePersonsList(t *testing.T) {
 func TestSupportScanFindsSignInCodesAndLinks(t *testing.T) {
 	settings := DefaultSupportSettings()
 	for text, want := range map[string]string{
-		"it says Your code is 493021 and stops":                                     "493021",
-		"the login code: 493 021 never works":                                       "493 021",
-		"the page took 493021 as my passcode twice":                                 "",
+		"it says Your code is 493021 and stops":                                            "493021",
+		"the login code: 493 021 never works":                                              "493 021",
+		"the page took 493021 as my passcode twice":                                        "493021",
+		"your one-time password (OTP) is 493021":                                           "493021",
+		"your login code for Example is 493021":                                            "493021",
+		"your verification code\n\n493021\n":                                               "493021",
+		"it prints {\"verification_code\": \"493021\"}":                                    "493021",
+		"it logs {\\\"otpCode\\\":\\\"493021\\\"}":                                         "493021",
+		"it was run with MFA_CODE=493021 set":                                              "493021",
+		"your OTP code is 493021":                                                          "493021",
+		"open https://app.example/login?next=%2Freset%3Ftoken%3D8f3kd02mfa9sk1":            "https://app.example/login",
+		"the loop ends at 48211 where my code calls it":                                    "",
+		"my code 48211 lines long is slow":                                                 "",
+		"my code: line 48211 fails":                                                        "",
+		"my code port 48211 is taken":                                                      "",
+		"see https://git.example/org/auth/commit/8f3cd02ba9e1c4d58f3cd02ba9e1c4d58f3cd02b": "",
+		"see https://git.example/org/auth/actions/runs/123456789012":                       "",
+		"it opens https://app.example/oauth/authorize?client_id=8f3kd02mfa9sk1&redirect_uri=https%3A%2F%2Fapp.example%2Fcb":     "",
+		"it answers https://app.example/oauth/callback?error=access_denied&error_description=Request+1234567+was+denied+by+you": "",
+		"see https://git.example/org/repo/blob/main/auth/session.go#L10482-L10490":                                              "",
+		"see https://git.example/org/repo/blob/main/auth/session.go#L1482-L1490":                                                "",
+		"see https://git.example/org/auth/issues/12#issuecomment-1234567890":                                                    "",
+		"see https://docs.example/oauth/client-credentials-v2#2-create-token":                                                   "",
+		"see https://docs.example/auth/login?v=1.24.3#troubleshootingGuide":                                                     "",
+		"it opens https://app.example/#/reset/8f3kd02mfa9sk1":                                                                   "https://app.example/#/reset",
+		"it opens https://app.example/magic#8f3kd02mfa9sk1":                                                                     "https://app.example/magic",
+		"it opens https://app.example/verify/3f2a1b4c-9d1e-4c3b-8a7f-0123456789ab":                                              "https://app.example/verify",
+		"Ihr Bestätigungscode ist 493021":                                                                                       "493021",
+		"votre code de vérification est 493021":                                                                                 "493021",
+		"tu código de verificación es 493021":                                                                                   "493021",
+		"493021 è il tuo codice di verifica":                                                                                    "493021",
+		"您的验证码是493021，请勿泄露":                                                                                                     "493021",
+		"验证码：493021":                                                                "493021",
+		"確認コードは493021です":                                                            "493021",
+		"第48211行的验证码组件":                                                             "",
 		"493021 is your verification code, it said":                                 "493021",
 		"your one-time password is \"K7Q2M9\" they wrote":                           "K7Q2M9",
 		"Ihr Bestätigungscode: 493021":                                              "493021",
