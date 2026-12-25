@@ -31,7 +31,22 @@ func (self *testOfflineSession) rests(t *testing.T, agent *harnessAgent) time.Du
 	t.Helper()
 	from := self.clock.Now()
 	self.await(t, "the session is given up", agent.lease, agent.lease.isResting)
+	testGivenUp(t, agent.lease)
 	return self.clock.Now().Sub(from)
+}
+
+// Waits until the vault has the giving up: the lease counts as at rest from a moment before.
+func testGivenUp(t *testing.T, lease *harnessSessionLease) {
+	t.Helper()
+	select {
+	case lease.taking <- struct{}{}:
+		<-lease.taking
+	case <-t.Context().Done():
+		t.Fatal("the giving up has no end")
+	}
+	if !lease.isResting() {
+		t.Fatal("the session was not given up")
+	}
 }
 
 // How the agent's next prompt ends, and the device that its end names.
@@ -195,6 +210,7 @@ func TestSessionGivenUpInTheBackground(t *testing.T) {
 	agent.harness.foreground = screen
 	agent.harness.HostForegroundChanged(t.Context())
 	evsTestAwait(t, "the session is given up", func() bool { return agent.lease.isResting() && !agent.lease.live() })
+	testGivenUp(t, agent.lease)
 	// the renewal that was due doesn't take it back
 	for range 300 {
 		session.clock.Advance(time.Second)

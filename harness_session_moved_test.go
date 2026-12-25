@@ -177,7 +177,9 @@ func TestSessionKilledWhileSwitching(t *testing.T) {
 			})
 			app.wantNoWork(t)
 			app.world.router.script(harnessTextCall("Here."))
-			harnessPromptIdle(t, agent, "Hello again.")
+			if reason, _ := testPromptEnd(t, agent, "Hello again."); reason != HarnessStopEnded {
+				t.Fatalf("the prompt ended with %q", reason)
+			}
 			if !agent.lease.live() || len(app.world.router.made()) != 2 || len(app.movedTo(t)) != 0 {
 				t.Fatal("the session didn't go on here")
 			}
@@ -202,9 +204,8 @@ func TestSessionKilledComesBack(t *testing.T) {
 		t.Fatal("two leases of one app:", err)
 	}
 	app.world.router.script(harnessTextCall("Here."))
-	harnessPromptIdle(t, agent, "Hello again.")
-	if len(app.world.router.made()) != 2 {
-		t.Fatal("no answer")
+	if reason, _ := testPromptEnd(t, agent, "Hello again."); reason != HarnessStopEnded || len(app.world.router.made()) != 2 {
+		t.Fatalf("the prompt ended with %q after %d calls of the model", reason, len(app.world.router.made()))
 	}
 }
 
@@ -305,9 +306,8 @@ func TestSessionKilledAndStartedOffline(t *testing.T) {
 			}
 			app.await(t, "the claim", agent.lease, agent.lease.live)
 			app.world.router.script(harnessTextCall("Here."))
-			harnessPromptIdle(t, agent, "And now?")
-			if len(app.world.router.made()) != 2 {
-				t.Fatal("no answer")
+			if reason, _ := testPromptEnd(t, agent, "And now?"); reason != HarnessStopEnded || len(app.world.router.made()) != 2 {
+				t.Fatalf("the prompt ended with %q after %d calls of the model", reason, len(app.world.router.made()))
 			}
 		}()
 	}
