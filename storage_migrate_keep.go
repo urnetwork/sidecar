@@ -30,6 +30,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // What a store removal needs beside the whole move.
@@ -62,12 +63,17 @@ func (self *StorageRemovalNaming) stands(indexer ConfigIndexer) bool {
 	if self.NamedAt != 0 {
 		return indexer.At == self.NamedAt
 	}
-	return indexer.At <= self.ProposedAt || len(self.Nonce) != 0 && bytes.Equal(indexer.Nonce, self.Nonce)
+	return indexer.At <= self.ProposedAt || self.signed(indexer)
+}
+
+// Whether indexer is the designation the removal signed.
+func (self *StorageRemovalNaming) signed(indexer ConfigIndexer) bool {
+	return len(self.Nonce) != 0 && bytes.Equal(indexer.Nonce, self.Nonce)
 }
 
 // Where state names keeperId for the removal, 0 where the removal is still to name it, which it does over nobody's newer
 // word: errStorageRemovalGivenUp where a person named that device since the removal was asked for, and
-// errStorageWholeNotNamed where the log names another one since, or none.
+// errStorageWholeNotNamed where the log names another one since, a naming under way among them, or none.
 func (self *StorageRemovalNaming) at(state *ConfigState, keeperId Id) (uint64, error) {
 	indexer, named := state.StoreIndexer()
 	switch {
@@ -83,18 +89,17 @@ func (self *StorageRemovalNaming) at(state *ConfigState, keeperId Id) (uint64, e
 	return 0, nil
 }
 
-// Whether state holds a naming of another device than keeperId as the store's holder since the removal was asked for, or
-// since it named keeperId. A naming and the end of the designation before it land one after the other, and until the
-// second the older one still is the store indexer. One from before is no word since: two devices that each named a holder
-// at once leave a second designation, which stands until somebody names a holder again.
+// Whether state holds a naming of the store's holder since the removal was asked for, or since it named keeperId, that is
+// not the removal's own of keeperId: a person's, of another device or of keeperId itself. It counts from its first half
+// on: a naming and the end of the designation before it land one after the other, and until the second the older one still
+// is the store indexer, so a naming signed over the two would leave a second designation standing beside the person's. One
+// from before is no word since: two devices that each named a holder at once leave a second designation, which stands
+// until somebody names a holder again.
 func (self *StorageRemovalNaming) namedSince(state *ConfigState, keeperId Id) bool {
 	through := max(self.ProposedAt, self.ProposedThrough, self.NamedAt)
-	for _, indexer := range state.Indexers() {
-		if indexer.Store && indexer.SidecarId != keeperId && through < indexer.At {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(state.Indexers(), func(indexer ConfigIndexer) bool {
+		return indexer.Store && through < indexer.At && !(indexer.SidecarId == keeperId && self.signed(indexer))
+	})
 }
 
 // How the log names the device migration, a removal, keeps the store at.

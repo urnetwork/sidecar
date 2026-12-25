@@ -162,4 +162,16 @@ func TestStoreRemovalIsGivenUpAtANamingsFirstHalf(t *testing.T) {
 	if at, err := asked.at(net.log.State(), testConfigId("a fourth device")); at != 0 || !errors.Is(err, errStorageWholeNotNamed) {
 		t.Errorf("a removal signs its own naming over the first half of a person's: %d, %v", at, err)
 	}
+	// that person may have named the very device the removal keeps the store at: only the nonce tells it from the removal's
+	if at, err := asked.at(net.log.State(), before.sidecarId); at != 0 || !errors.Is(err, errStorageWholeNotNamed) {
+		t.Errorf("a removal signs its own naming over a person's of the same device: %d, %v", at, err)
+	}
+	for _, indexer := range net.log.State().Indexers() {
+		if indexer.SidecarId == before.sidecarId {
+			asked.Nonce = indexer.Nonce
+		}
+	}
+	if at, err := asked.at(net.log.State(), before.sidecarId); len(asked.Nonce) == 0 || at != 0 || err != nil {
+		t.Errorf("the first half of the removal's own naming: %d, %v", at, err)
+	}
 }
