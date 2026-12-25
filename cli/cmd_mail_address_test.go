@@ -192,27 +192,26 @@ func TestUrMailEnableStartsAgainOnAYes(t *testing.T) {
 		{name: "an address, a yes", args: []string{"address", "add", "bo"}, answer: "y", code: urExitOk, asked: "Start again on this device?", over: true, created: []string{"bo"}},
 		{name: "a program", args: []string{"address", "add", "bo", "--json"}, answer: "yes", code: urExitFailed, stderr: "run ur mail enable in a terminal here"},
 	} {
-		t.Run(step.name, func(t *testing.T) {
-			client := newTestUrMailTerminalClient()
-			client.enableErr = begun
-			client.setStatus(&sidecar.MailClientStatus{Unfinished: &sidecar.MailUnfinished{RepoId: left, Device: step.device, MayReplace: true}})
-			cli, terminal := startTestUrMailTerminal(t, client, nil, step.answer)
-			if step.noTty {
-				cli.openTty = noTty
-			}
-			code := cli.main(t.Context(), append([]string{"ur", "mail"}, step.args...))
-			_, stderr := terminal.output()
-			asked := terminal.tty.written.String()
-			if code != step.code || !strings.Contains(stderr, step.stderr) || !strings.Contains(asked, step.asked) || step.asked == "" && asked != "" {
-				t.Errorf("exit %d, asked %q, printed %q", code, asked, stderr)
-			}
-			if over := slices.Equal(client.overs, []sidecar.Id{left}); over != step.over || !over && len(client.overs) != 0 {
-				t.Errorf("started again over %v", client.overs)
-			}
-			if !slices.Equal(client.created, step.created) {
-				t.Errorf("made %v", client.created)
-			}
-		})
+		t.Log(step.name)
+		client := newTestUrMailTerminalClient()
+		client.enableErr = begun
+		client.setStatus(&sidecar.MailClientStatus{Unfinished: &sidecar.MailUnfinished{RepoId: left, Device: step.device, MayReplace: true}})
+		cli, terminal := startTestUrMailTerminal(t, client, nil, step.answer)
+		if step.noTty {
+			cli.openTty = noTty
+		}
+		code := cli.main(t.Context(), append([]string{"ur", "mail"}, step.args...))
+		_, stderr := terminal.output()
+		asked := terminal.tty.written.String()
+		if code != step.code || !strings.Contains(stderr, step.stderr) || !strings.Contains(asked, step.asked) || step.asked == "" && asked != "" {
+			t.Errorf("exit %d, asked %q, printed %q", code, asked, stderr)
+		}
+		if over := slices.Equal(client.overs, []sidecar.Id{left}); over != step.over || !over && len(client.overs) != 0 {
+			t.Errorf("started again over %v", client.overs)
+		}
+		if !slices.Equal(client.created, step.created) {
+			t.Errorf("made %v", client.created)
+		}
 	}
 
 	// what was left can have changed since the person was asked, and more than one repo can have been left: each is

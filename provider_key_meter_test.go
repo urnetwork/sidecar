@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"runtime"
 	"slices"
 	"sync"
 	"testing"
@@ -275,7 +276,7 @@ func TestProviderKeyMeterMonths(t *testing.T) {
 func testProviderKeyShared(t testing.TB, world *testDeviceSealWorld, repoId Id, device Id, want int64) {
 	t.Helper()
 	said := &providerKeySpendFile{}
-	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); runtime.Gosched() {
 		if content := world.file(repoId, providerKeySpendDirectory+"/"+device.String()+providerKeySpendFileSuffix); content != nil {
 			if err := json.Unmarshal(content, said); err != nil {
 				t.Fatal(err)

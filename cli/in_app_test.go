@@ -177,7 +177,10 @@ func TestInAppCloseHasOneBound(t *testing.T) {
 	daemon.Close()
 	first, cancelFirst := cli.closeContext()
 	defer cancelFirst()
-	time.Sleep(time.Millisecond)
+	// the second close is a later one
+	for closed := time.Now(); !closed.Before(time.Now()); {
+		runtime.Gosched()
+	}
 	daemon.Close()
 	second, cancelSecond := cli.closeContext()
 	defer cancelSecond()

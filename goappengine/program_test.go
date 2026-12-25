@@ -396,7 +396,7 @@ func TestProgramsKeptCodeIsRemovedInACompile(t *testing.T) {
 				t.Errorf("the removal: %v", err)
 				running = false
 			}
-			time.Sleep(time.Millisecond)
+			runtime.Gosched()
 		}
 	}
 	program.held.Wait()

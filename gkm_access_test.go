@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -549,7 +550,7 @@ func TestADeviceForgetsARepoThatWasDeletedForGood(t *testing.T) {
 			}
 			b.client.AttachHints(ctx, hints)
 		}
-		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(time.Millisecond) {
+		for deadline := time.Now().Add(30 * time.Second); ; runtime.Gosched() {
 			names, err := b.secrets.List("")
 			if err != nil {
 				t.Fatal(err)

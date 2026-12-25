@@ -209,25 +209,24 @@ func TestStorageRestoreAsksForNoWordsInVain(t *testing.T) {
 		{name: "no words", change: func(export *sidecar.DaemonStorageRestoreExport) { export.HasCode = false }, code: urExitFailed, want: "before you had 12 words"},
 		{name: "no room", change: func(export *sidecar.DaemonStorageRestoreExport) { export.FreeByteCount = 1 << 20 }, code: urExitFailed, want: "isn't enough room"},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			export := testUrRestoreExport()
-			if c.change != nil {
-				c.change(export)
-			}
-			lines := []string{}
-			if c.answer != "" {
-				lines = append(lines, c.answer)
-			}
-			checked := testUrRestoreAt(urStorageRestoreReady)
-			checked.Export = export
-			restore := newTestUrRestore(t, true, []*sidecar.DaemonStorageRestoreStatus{testUrRestoreAt(urStorageRestoreReady), checked}, lines...)
-			if code := restore.run(t, t.TempDir()); code != c.code || !strings.Contains(restore.stdout.String()+restore.stderr.String(), c.want) {
-				t.Fatalf("exit %d: %q %q", code, restore.stdout, restore.stderr)
-			}
-			if acts := restore.restores.acts(); len(acts) != 1 || restore.logins != 0 || strings.Contains(restore.tty.written.String(), "12 words") {
-				t.Errorf("%d acts, %d sign-ins, terminal %q", len(acts), restore.logins, restore.tty.written.String())
-			}
-		})
+		t.Log(c.name)
+		export := testUrRestoreExport()
+		if c.change != nil {
+			c.change(export)
+		}
+		lines := []string{}
+		if c.answer != "" {
+			lines = append(lines, c.answer)
+		}
+		checked := testUrRestoreAt(urStorageRestoreReady)
+		checked.Export = export
+		restore := newTestUrRestore(t, true, []*sidecar.DaemonStorageRestoreStatus{testUrRestoreAt(urStorageRestoreReady), checked}, lines...)
+		if code := restore.run(t, t.TempDir()); code != c.code || !strings.Contains(restore.stdout.String()+restore.stderr.String(), c.want) {
+			t.Fatalf("exit %d: %q %q", code, restore.stdout, restore.stderr)
+		}
+		if acts := restore.restores.acts(); len(acts) != 1 || restore.logins != 0 || strings.Contains(restore.tty.written.String(), "12 words") {
+			t.Errorf("%d acts, %d sign-ins, terminal %q", len(acts), restore.logins, restore.tty.written.String())
+		}
 	}
 }
 

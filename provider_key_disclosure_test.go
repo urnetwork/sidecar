@@ -237,7 +237,7 @@ func TestProviderKeyCallWaitsForDisclosure(t *testing.T) {
 // name is looked up, nothing is sent and no repo is made. The key that stands stays, and can still be removed.
 func TestProviderKeyNotSentBeforeAYes(t *testing.T) {
 	online := newTestProviderKeyNet(t)
-	online.serve("api.anthropic.com", testProviderKeyAnthropicList)
+	online.serve(testProviderKeyAnthropicHost, testProviderKeyAnthropicList)
 	refusal := error(nil)
 	_, _, desktop, _ := newTestProviderKeyWorld(t, &testProviderKeyDeviceArgs{net: online,
 		admit: func(ctx context.Context, definition *ProviderKeyDefinition) error {
@@ -263,9 +263,9 @@ func TestProviderKeyNotSentBeforeAYes(t *testing.T) {
 	if _, err := desktop.keys.CheckSaved(t.Context(), entry.RepoId); err != nil {
 		t.Fatalf("a check after the yes: %v", err)
 	}
-	asked := len(online.requests("api.anthropic.com"))
+	asked := len(online.requests(testProviderKeyAnthropicHost))
 	refusal = ErrProviderKeyOff
-	if _, err := desktop.keys.CheckSaved(t.Context(), entry.RepoId); !errors.Is(err, ErrProviderKeyOff) || len(online.requests("api.anthropic.com")) != asked {
+	if _, err := desktop.keys.CheckSaved(t.Context(), entry.RepoId); !errors.Is(err, ErrProviderKeyOff) || len(online.requests(testProviderKeyAnthropicHost)) != asked {
 		t.Errorf("a provider taken away was asked: %v", err)
 	}
 	if err := desktop.keys.Remove(t.Context(), entry.Slug, true); err != nil {

@@ -157,24 +157,23 @@ func TestMailBurnedLabelIsRefusedInDnsByEachDeletion(t *testing.T) {
 			return err
 		}},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			world := newMailBurnerTestWorld(t)
-			api := newTestMailBurnedApi(t, world)
-			created := testMailBounceBurner(t, world, "https://shop.example.org/signup")
-			if err := c.delete(world, created); err != nil {
-				t.Fatal(err)
-			}
-			if calls, published := api.state(); calls != 1 || !slices.Equal(published, []string{created.Label}) {
-				t.Fatalf("%d calls published %v", calls, published)
-			}
-			// the next pass knows it
-			if count, err := world.client.PublishBurnedLabels(ctx); err != nil || count != 0 {
-				t.Fatalf("the next pass published %d: %v", count, err)
-			}
-			if calls, _ := api.state(); calls != 1 {
-				t.Fatal("the next pass asked again")
-			}
-		})
+		t.Log(c.name)
+		world := newMailBurnerTestWorld(t)
+		api := newTestMailBurnedApi(t, world)
+		created := testMailBounceBurner(t, world, "https://shop.example.org/signup")
+		if err := c.delete(world, created); err != nil {
+			t.Fatal(err)
+		}
+		if calls, published := api.state(); calls != 1 || !slices.Equal(published, []string{created.Label}) {
+			t.Fatalf("%d calls published %v", calls, published)
+		}
+		// the next pass knows it
+		if count, err := world.client.PublishBurnedLabels(ctx); err != nil || count != 0 {
+			t.Fatalf("the next pass published %d: %v", count, err)
+		}
+		if calls, _ := api.state(); calls != 1 {
+			t.Fatal("the next pass asked again")
+		}
 	}
 }
 

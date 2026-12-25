@@ -339,6 +339,13 @@ func (self *testWorld) stands(id sidecar.Id) *View {
 	}
 }
 
+// Whether something is to go on with a tuning that stands by itself: a wait, or the person's return.
+func (self *testWorld) goesOn(id sidecar.Id) bool {
+	self.tuner.stateLock.Lock()
+	defer self.tuner.stateLock.Unlock()
+	return self.tuner.waits[id] != nil || slices.Contains(self.tuner.awayIds, id)
+}
+
 // Starts a tuning within dollars and waits until it stands.
 func (self *testWorld) tune(dollars uint64) *View {
 	self.t.Helper()
@@ -541,9 +548,12 @@ func TestTuningWaitsForThePersonsReturn(t *testing.T) {
 	ends(away.Id, 289)
 	// what may have been paid is the person's to play again
 	away = leaves(sidecar.InferCatalogKindDirect, paid, true, PauseLost)
+	if world.goesOn(away.Id) {
+		t.Fatal("it would go on by itself")
+	}
 	world.tuner.Return()
 	world.tuner.goOnAway()
-	time.Sleep(5 * world.tuner.settings.RetryWait)
+	world.tuner.goOn(away.Id)
 	if again, err := world.tuner.Show(away.Id); err != nil || again.State != StatePaused || again.Pause != PauseLost || again.Tries != away.Tries || again.SpentNanoUsd != away.SpentNanoUsd {
 		t.Fatalf("%+v, %v", again, err)
 	}
@@ -671,50 +681,49 @@ func TestTuningSaysThatItsProgramEnded(t *testing.T) {
 			tuner.Close()
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
-			var world *testWorld
-			holding, closing := true, false
-			world = newTestWorld(t, func(arm Arm, task string, number int) testOutcome {
-				outcome := testMediumIsBetter(arm, task, number)
-				world.models.stateLock.Lock()
-				defer world.models.stateLock.Unlock()
-				outcome.hold = holding && 10 < len(world.models.played)
-				if closing {
-					// a core that closes answers no call
-					outcome.failure = &sidecar.InferError{Code: sidecar.InferErrorEngineFailed}
-				}
-				return outcome
-			})
-			world.models.held = make(chan struct{}, 100)
-			view, err := world.tuner.Start(t.Context(), testModel, Limit{NanoUsd: 100_000_000_000})
-			if err != nil {
-				t.Fatal(err)
-			}
-			for range DefaultSettings().ConcurrentCount {
-				<-world.models.held
-			}
+		t.Log(name)
+		var world *testWorld
+		holding, closing := true, false
+		world = newTestWorld(t, func(arm Arm, task string, number int) testOutcome {
+			outcome := testMediumIsBetter(arm, task, number)
 			world.models.stateLock.Lock()
-			closing = true
-			world.models.stateLock.Unlock()
-			end(world.tuner)
-			if _, err := world.tuner.Go(t.Context(), view.Id, nil); !errors.Is(err, ErrState) {
-				t.Fatalf("a closed tuner went on: %v", err)
+			defer world.models.stateLock.Unlock()
+			outcome.hold = holding && 10 < len(world.models.played)
+			if closing {
+				// a core that closes answers no call
+				outcome.failure = &sidecar.InferError{Code: sidecar.InferErrorEngineFailed}
 			}
-			world.open()
-			ended, err := world.tuner.Show(view.Id)
-			if err != nil || ended.State != StatePaused || ended.Pause != PauseRestarted || ended.Runs != 10 {
-				t.Fatalf("%+v, %v", ended, err)
-			}
-			world.models.stateLock.Lock()
-			holding, closing = false, false
-			world.models.stateLock.Unlock()
-			if _, err := world.tuner.Go(t.Context(), view.Id, nil); err != nil {
-				t.Fatal(err)
-			}
-			if done := world.stands(view.Id); done.State != StateDone || done.Runs != 288 {
-				t.Fatalf("%+v", done)
-			}
+			return outcome
 		})
+		world.models.held = make(chan struct{}, 100)
+		view, err := world.tuner.Start(t.Context(), testModel, Limit{NanoUsd: 100_000_000_000})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range DefaultSettings().ConcurrentCount {
+			<-world.models.held
+		}
+		world.models.stateLock.Lock()
+		closing = true
+		world.models.stateLock.Unlock()
+		end(world.tuner)
+		if _, err := world.tuner.Go(t.Context(), view.Id, nil); !errors.Is(err, ErrState) {
+			t.Fatalf("a closed tuner went on: %v", err)
+		}
+		world.open()
+		ended, err := world.tuner.Show(view.Id)
+		if err != nil || ended.State != StatePaused || ended.Pause != PauseRestarted || ended.Runs != 10 {
+			t.Fatalf("%+v, %v", ended, err)
+		}
+		world.models.stateLock.Lock()
+		holding, closing = false, false
+		world.models.stateLock.Unlock()
+		if _, err := world.tuner.Go(t.Context(), view.Id, nil); err != nil {
+			t.Fatal(err)
+		}
+		if done := world.stands(view.Id); done.State != StateDone || done.Runs != 288 {
+			t.Fatalf("%+v", done)
+		}
 	}
 	// a stop stays the person's, also where the program ends after it
 	world := newTestWorld(t, func(arm Arm, task string, number int) testOutcome {

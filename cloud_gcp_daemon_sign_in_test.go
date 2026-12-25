@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -153,7 +154,8 @@ func (self *testDaemonCloud) awaitNoneOpen() {
 		select {
 		case <-ctx.Done():
 			self.t.Fatalf("%d sign-ins and %d of the adapter's still stand", wizard, adapter)
-		case <-time.After(5 * time.Millisecond):
+		default:
+			runtime.Gosched()
 		}
 	}
 }

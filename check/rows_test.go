@@ -632,9 +632,9 @@ var failsOnRows = []failsOnRow{
 		plantedTests: []string{"TestSizeFailsOnSidecarHttpOverItsGoal", "TestSizeFailsOnSidecarHttpOverItsMissGate"},
 	},
 	{
-		row: "size", item: "from M13a, the sidecar_page js leg past its gate, the size spike's measured stripped size plus 10% (§18.10; owner decision 794)",
+		row: "size", item: "from M13a, the sidecar_page js leg past its gate, the size spike's measured stripped size plus 10% (§18.10; owner decision 794), or with more data segments than a browser takes",
 		checkoutTest: "TestPageLegGateIsTheSpikePlusItsMargin",
-		plantedTests: []string{"TestSizeFailsOnSidecarPageOverItsGate"},
+		plantedTests: []string{"TestSizeFailsOnSidecarPageOverItsGate", "TestSizeFailsOnSidecarPageWithTooManySegments"},
 	},
 }
 

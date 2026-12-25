@@ -120,24 +120,23 @@ func TestSmtpMtaStsThroughTheEgressTakesNothingElse(t *testing.T) {
 		{name: "a redirect", addr: "203.0.113.44", page: &computetest.FakeWebPage{Status: http.StatusFound, Header: map[string]string{"Location": "https://site.example/"}}, rootCAs: testMtaStsWebRoots, requestCount: 1},
 		{name: "no window", addr: "203.0.113.44", page: testMtaStsPolicyPage(), rootCAs: testMtaStsWebRoots, refusal: errors.New("no provider")},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			world := newTestMtaStsEgressWorld(t, c.addr, c.page, c.rootCAs)
-			world.refusal = c.refusal
-			if policy := world.policy(t); policy != nil {
-				t.Fatalf("policy %+v", policy)
+		t.Log(c.name)
+		world := newTestMtaStsEgressWorld(t, c.addr, c.page, c.rootCAs)
+		world.refusal = c.refusal
+		if policy := world.policy(t); policy != nil {
+			t.Fatalf("policy %+v", policy)
+		}
+		if requests := world.web.Requests(); len(requests) != c.requestCount {
+			t.Fatalf("requests %+v", requests)
+		}
+		for _, session := range world.sessions {
+			if !session.ended() {
+				t.Fatal("a session is left open")
 			}
-			if requests := world.web.Requests(); len(requests) != c.requestCount {
-				t.Fatalf("requests %+v", requests)
-			}
-			for _, session := range world.sessions {
-				if !session.ended() {
-					t.Fatal("a session is left open")
-				}
-			}
-			if dials := world.web.NonPublicDials(); len(dials) != 0 {
-				t.Fatalf("a dial to %v", dials[0])
-			}
-		})
+		}
+		if dials := world.web.NonPublicDials(); len(dials) != 0 {
+			t.Fatalf("a dial to %v", dials[0])
+		}
 	}
 }
 

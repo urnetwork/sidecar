@@ -49,45 +49,44 @@ func TestUrAdminMailDisableAsksThenRunsOneCommand(t *testing.T) {
 		{name: "another network's approval", status: network(true), answer: "yes", after: network(true), code: urExitFailed, run: true},
 		{name: "not read since", status: network(true), answer: "yes", after: &sidecar.MailClientStatus{Enabled: true}, code: urExitOk, run: true, print: "has not read that yet"},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			client := &testUrMailClient{status: c.status}
-			target := &testUrAdminMailTarget{testUrMailTarget: testUrMailTarget{client: client}, harness: c.harness}
-			runs := installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string {
-				client.stateLock.Lock()
-				defer client.stateLock.Unlock()
-				client.status = c.after
-				return `{"disabled":true}`
-			})
-			cli, stdout, _ := newTestUrCli(startTestControlDaemon(t, target, nil).socketPath)
-			tty := &testTty{lines: []string{c.answer}}
-			cli.openTty = func() (urTty, error) { return tty, nil }
-			if code := cli.main(context.Background(), []string{"ur", "admin", "mail", "disable", "--network=acme", "--device"}); code != c.code {
-				t.Fatalf("exit %d: %s", code, stdout.String())
-			}
-			if ran := 0 < len(*runs); ran != c.run {
-				t.Fatalf("the command ran: %t", ran)
-			}
-			for _, run := range *runs {
-				if run.command.Method != "POST" || run.command.Path != "/mail/disable" || run.command.Body != nil || !run.device {
-					t.Errorf("it ran %+v", run)
-				}
-			}
-			if slices.ContainsFunc(target.networks, func(network string) bool { return network != "acme" }) {
-				t.Errorf("it read %v", target.networks)
-			}
-			if !strings.Contains(stdout.String(), c.print) {
-				t.Errorf("it printed %q, not %q", stdout.String(), c.print)
-			}
-			written := tty.written.String()
-			for _, text := range c.tty {
-				if !strings.Contains(written, text) {
-					t.Errorf("the question leaves out %q: %q", text, written)
-				}
-			}
-			if c.notTty != "" && strings.Contains(written, c.notTty) {
-				t.Errorf("the question names %q", c.notTty)
-			}
+		t.Log(c.name)
+		client := &testUrMailClient{status: c.status}
+		target := &testUrAdminMailTarget{testUrMailTarget: testUrMailTarget{client: client}, harness: c.harness}
+		runs := installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string {
+			client.stateLock.Lock()
+			defer client.stateLock.Unlock()
+			client.status = c.after
+			return `{"disabled":true}`
 		})
+		cli, stdout, _ := newTestUrCli(startTestControlDaemon(t, target, nil).socketPath)
+		tty := &testTty{lines: []string{c.answer}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		if code := cli.main(context.Background(), []string{"ur", "admin", "mail", "disable", "--network=acme", "--device"}); code != c.code {
+			t.Fatalf("exit %d: %s", code, stdout.String())
+		}
+		if ran := 0 < len(*runs); ran != c.run {
+			t.Fatalf("the command ran: %t", ran)
+		}
+		for _, run := range *runs {
+			if run.command.Method != "POST" || run.command.Path != "/mail/disable" || run.command.Body != nil || !run.device {
+				t.Errorf("it ran %+v", run)
+			}
+		}
+		if slices.ContainsFunc(target.networks, func(network string) bool { return network != "acme" }) {
+			t.Errorf("it read %v", target.networks)
+		}
+		if !strings.Contains(stdout.String(), c.print) {
+			t.Errorf("it printed %q, not %q", stdout.String(), c.print)
+		}
+		written := tty.written.String()
+		for _, text := range c.tty {
+			if !strings.Contains(written, text) {
+				t.Errorf("the question leaves out %q: %q", text, written)
+			}
+		}
+		if c.notTty != "" && strings.Contains(written, c.notTty) {
+			t.Errorf("the question names %q", c.notTty)
+		}
 	}
 }
 
@@ -123,36 +122,35 @@ func TestUrAdminMailEnableTakesTheOffBack(t *testing.T) {
 		{name: "another network's approval", status: network(false, true), answer: "yes", after: network(false, true), code: urExitFailed, run: true, stderr: "still off for this network"},
 		{name: "not read since", status: network(false, true), answer: "yes", after: &sidecar.MailClientStatus{}, code: urExitOk, run: true, print: "has not read that yet"},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			client := &testUrMailClient{status: c.status}
-			target := &testUrAdminMailTarget{testUrMailTarget: testUrMailTarget{client: client}, harness: c.harness}
-			runs := installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string {
-				client.stateLock.Lock()
-				defer client.stateLock.Unlock()
-				client.status = c.after
-				return `{"enabled_time":1798160400000}`
-			})
-			cli, stdout, stderr := newTestUrCli(startTestControlDaemon(t, target, nil).socketPath)
-			tty := &testTty{lines: []string{c.answer}}
-			cli.openTty = func() (urTty, error) { return tty, nil }
-			if code := cli.main(context.Background(), []string{"ur", "admin", "mail", "enable", "--network=acme", "--device"}); code != c.code {
-				t.Fatalf("exit %d: %s %s", code, stdout.String(), stderr.String())
-			}
-			if ran := 0 < len(*runs); ran != c.run {
-				t.Fatalf("the command ran: %t", ran)
-			}
-			for _, run := range *runs {
-				if run.command.Method != "POST" || run.command.Path != "/mail/enable-again" || run.command.Body != nil || !run.device {
-					t.Errorf("it ran %+v", run)
-				}
-				if written := tty.written.String(); !strings.Contains(written, "asks once more whether it may") || !strings.Contains(written, "Custom domains: shop.example") {
-					t.Errorf("it asked %q", written)
-				}
-			}
-			if !strings.Contains(stdout.String(), c.print) || !strings.Contains(stderr.String(), c.stderr) {
-				t.Errorf("it printed %q and %q, not %q and %q", stdout.String(), stderr.String(), c.print, c.stderr)
-			}
+		t.Log(c.name)
+		client := &testUrMailClient{status: c.status}
+		target := &testUrAdminMailTarget{testUrMailTarget: testUrMailTarget{client: client}, harness: c.harness}
+		runs := installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string {
+			client.stateLock.Lock()
+			defer client.stateLock.Unlock()
+			client.status = c.after
+			return `{"enabled_time":1798160400000}`
 		})
+		cli, stdout, stderr := newTestUrCli(startTestControlDaemon(t, target, nil).socketPath)
+		tty := &testTty{lines: []string{c.answer}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		if code := cli.main(context.Background(), []string{"ur", "admin", "mail", "enable", "--network=acme", "--device"}); code != c.code {
+			t.Fatalf("exit %d: %s %s", code, stdout.String(), stderr.String())
+		}
+		if ran := 0 < len(*runs); ran != c.run {
+			t.Fatalf("the command ran: %t", ran)
+		}
+		for _, run := range *runs {
+			if run.command.Method != "POST" || run.command.Path != "/mail/enable-again" || run.command.Body != nil || !run.device {
+				t.Errorf("it ran %+v", run)
+			}
+			if written := tty.written.String(); !strings.Contains(written, "asks once more whether it may") || !strings.Contains(written, "Custom domains: shop.example") {
+				t.Errorf("it asked %q", written)
+			}
+		}
+		if !strings.Contains(stdout.String(), c.print) || !strings.Contains(stderr.String(), c.stderr) {
+			t.Errorf("it printed %q and %q, not %q and %q", stdout.String(), stderr.String(), c.print, c.stderr)
+		}
 	}
 }
 

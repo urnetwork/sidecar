@@ -12,6 +12,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"net"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -278,7 +279,7 @@ func (self *testLateRecordChannel) awaitLateRecord() {
 		defer self.session.stateLock.Unlock()
 		return self.session.coveredServer < uint64(len(self.session.serverRecords))
 	}
-	for end := time.Now().Add(time.Minute); !late(); time.Sleep(time.Millisecond) {
+	for end := time.Now().Add(time.Minute); !late(); runtime.Gosched() {
 		if time.Now().After(end) {
 			self.t.Error("the MX sent no late record")
 			return

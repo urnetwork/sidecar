@@ -205,20 +205,19 @@ func TestStorageRestoreAloneGivesUpNothingElse(t *testing.T) {
 			return record
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
-			test := newStorageStoppedTest(t)
-			record := mark(test)
-			test.leave(record, map[string]string{"seg/kept": "kept"})
-			if err := test.sidecar.StorageRestoreAloneGiveUp(t.Context(), SidecarActConfirmed); !errors.Is(err, ErrStorageRecoveryAbsent) && !errors.Is(err, ErrStorageRecoveryOther) {
-				t.Errorf("the give-up: %v", err)
-			}
-			if _, err := test.sidecar.StorageRestoreAloneUnfinished(t.Context()); !errors.Is(err, ErrStorageRecoveryAbsent) && !errors.Is(err, ErrStorageRecoveryOther) {
-				t.Errorf("what stopped: %v", err)
-			}
-			if objectCount, marked := test.left(); objectCount != 1 || marked != (record != nil) {
-				t.Errorf("%d objects are left, the mark %t", objectCount, marked)
-			}
-		})
+		t.Log(name)
+		test := newStorageStoppedTest(t)
+		record := mark(test)
+		test.leave(record, map[string]string{"seg/kept": "kept"})
+		if err := test.sidecar.StorageRestoreAloneGiveUp(t.Context(), SidecarActConfirmed); !errors.Is(err, ErrStorageRecoveryAbsent) && !errors.Is(err, ErrStorageRecoveryOther) {
+			t.Errorf("the give-up: %v", err)
+		}
+		if _, err := test.sidecar.StorageRestoreAloneUnfinished(t.Context()); !errors.Is(err, ErrStorageRecoveryAbsent) && !errors.Is(err, ErrStorageRecoveryOther) {
+			t.Errorf("what stopped: %v", err)
+		}
+		if objectCount, marked := test.left(); objectCount != 1 || marked != (record != nil) {
+			t.Errorf("%d objects are left, the mark %t", objectCount, marked)
+		}
 	}
 }
 

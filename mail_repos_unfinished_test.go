@@ -31,66 +31,65 @@ func TestMailClientEnableOverWhatAnotherDeviceLeft(t *testing.T) {
 		"before its key":       protocol.EvsRepoState_EVS_REPO_KEYING,
 		"before it was placed": protocol.EvsRepoState_EVS_REPO_STATE_UNSPECIFIED,
 	} {
-		t.Run(name, func(t *testing.T) {
-			world := newMailClientTestWorld(t)
-			ctx := t.Context()
-			_, other := world.repos.fixture.memberWithDevice(bridge.MemberRole_MEMBER_ROLE_ADMIN)
-			world.repos.rebuild()
-			left := world.repos.begin(other, protocol.RepoKind_REPO_KIND_MAILCFG)
-			world.repos.setEvsState(left, state)
-			client := world.newClient()
+		t.Log(name)
+		world := newMailClientTestWorld(t)
+		ctx := t.Context()
+		_, other := world.repos.fixture.memberWithDevice(bridge.MemberRole_MEMBER_ROLE_ADMIN)
+		world.repos.rebuild()
+		left := world.repos.begin(other, protocol.RepoKind_REPO_KIND_MAILCFG)
+		world.repos.setEvsState(left, state)
+		client := world.newClient()
 
-			if _, err := client.Enable(ctx); !errors.Is(err, ErrMailBegunElsewhere) || !errors.Is(err, ErrMailConfigUnseated) || client.Enabled() {
-				t.Fatalf("turning on alone: %v, on %t", err, client.Enabled())
-			}
-			status, err := client.Status(ctx)
-			if err != nil || status.Unfinished == nil || *status.Unfinished != (MailUnfinished{RepoId: left, SidecarId: other, MayReplace: true}) {
-				t.Fatalf("the status: %+v, %v", status.Unfinished, err)
-			}
-			if _, err := client.EnableOver(ctx, left, SidecarActUnconfirmed); !errors.Is(err, ErrSidecarActMode) {
-				t.Errorf("with no person's word: %v", err)
-			}
-			if _, err := client.EnableOver(ctx, NewEvsRepoId(), SidecarActConfirmed); !errors.Is(err, ErrMailNotUnfinished) {
-				t.Errorf("over another repo than the one that stands: %v", err)
-			}
-			if filed := world.repos.filedTypes(); len(filed) != 1 || client.Enabled() || world.api.enableCount != 0 {
-				t.Fatalf("without a yes to it, %v were filed, on %t", filed, client.Enabled())
-			}
+		if _, err := client.Enable(ctx); !errors.Is(err, ErrMailBegunElsewhere) || !errors.Is(err, ErrMailConfigUnseated) || client.Enabled() {
+			t.Fatalf("turning on alone: %v, on %t", err, client.Enabled())
+		}
+		status, err := client.Status(ctx)
+		if err != nil || status.Unfinished == nil || *status.Unfinished != (MailUnfinished{RepoId: left, SidecarId: other, MayReplace: true}) {
+			t.Fatalf("the status: %+v, %v", status.Unfinished, err)
+		}
+		if _, err := client.EnableOver(ctx, left, SidecarActUnconfirmed); !errors.Is(err, ErrSidecarActMode) {
+			t.Errorf("with no person's word: %v", err)
+		}
+		if _, err := client.EnableOver(ctx, NewEvsRepoId(), SidecarActConfirmed); !errors.Is(err, ErrMailNotUnfinished) {
+			t.Errorf("over another repo than the one that stands: %v", err)
+		}
+		if filed := world.repos.filedTypes(); len(filed) != 1 || client.Enabled() || world.api.enableCount != 0 {
+			t.Fatalf("without a yes to it, %v were filed, on %t", filed, client.Enabled())
+		}
 
-			if _, err := client.EnableOver(ctx, left, SidecarActConfirmed); err != nil || !client.Enabled() || world.api.enableCount != 1 {
-				t.Fatalf("over it: %v, on %t", err, client.Enabled())
-			}
-			want := []bridge.SignedType{
-				bridge.SignedType_SIGNED_REPO_CREATE, bridge.SignedType_SIGNED_REPO_ADMIN, bridge.SignedType_SIGNED_REPO_DELETE,
-				bridge.SignedType_SIGNED_REPO_CREATE, bridge.SignedType_SIGNED_REPO_CREATE,
-			}
-			if filed := world.repos.filedTypes(); !slices.Equal(filed, want) {
-				t.Errorf("filed %v, want %v", filed, want)
-			}
-			if deletion := world.repos.state().Repo(left).GetDeletion(); deletion.GetDeletedAt() == 0 || deletion.GetNow() {
-				t.Errorf("the repo it replaced: %+v", deletion)
-			}
-			repos, _, err := client.mailRepos()
-			if err != nil {
-				t.Fatal(err)
-			}
-			made, found := repos.MailConfigRepo()
-			if !found || made == left || repos.keyStands(ctx, made) != nil {
-				t.Errorf("the network's mailcfg is %s, found %t", made, found)
-			}
-			if status, err := client.Status(ctx); err != nil || status.Unfinished != nil || !status.Enabled {
-				t.Errorf("the status after: %+v, %v", status, err)
-			}
+		if _, err := client.EnableOver(ctx, left, SidecarActConfirmed); err != nil || !client.Enabled() || world.api.enableCount != 1 {
+			t.Fatalf("over it: %v, on %t", err, client.Enabled())
+		}
+		want := []bridge.SignedType{
+			bridge.SignedType_SIGNED_REPO_CREATE, bridge.SignedType_SIGNED_REPO_ADMIN, bridge.SignedType_SIGNED_REPO_DELETE,
+			bridge.SignedType_SIGNED_REPO_CREATE, bridge.SignedType_SIGNED_REPO_CREATE,
+		}
+		if filed := world.repos.filedTypes(); !slices.Equal(filed, want) {
+			t.Errorf("filed %v, want %v", filed, want)
+		}
+		if deletion := world.repos.state().Repo(left).GetDeletion(); deletion.GetDeletedAt() == 0 || deletion.GetNow() {
+			t.Errorf("the repo it replaced: %+v", deletion)
+		}
+		repos, _, err := client.mailRepos()
+		if err != nil {
+			t.Fatal(err)
+		}
+		made, found := repos.MailConfigRepo()
+		if !found || made == left || repos.keyStands(ctx, made) != nil {
+			t.Errorf("the network's mailcfg is %s, found %t", made, found)
+		}
+		if status, err := client.Status(ctx); err != nil || status.Unfinished != nil || !status.Enabled {
+			t.Errorf("the status after: %+v, %v", status, err)
+		}
 
-			// the yes given twice does nothing more
-			if _, err := client.EnableOver(ctx, left, SidecarActConfirmed); err != nil || len(world.repos.filedTypes()) != len(want) {
-				t.Errorf("once more: %v, %v filed", err, world.repos.filedTypes())
-			}
-			// and the device that began it takes the one that stands
-			if repo, err := world.repos.repos(other).EnsureMailConfig(ctx); err != nil || repo.RepoId() != made || len(world.repos.filedTypes()) != len(want) {
-				t.Errorf("the other device, back again: %v", err)
-			}
-		})
+		// the yes given twice does nothing more
+		if _, err := client.EnableOver(ctx, left, SidecarActConfirmed); err != nil || len(world.repos.filedTypes()) != len(want) {
+			t.Errorf("once more: %v, %v filed", err, world.repos.filedTypes())
+		}
+		// and the device that began it takes the one that stands
+		if repo, err := world.repos.repos(other).EnsureMailConfig(ctx); err != nil || repo.RepoId() != made || len(world.repos.filedTypes()) != len(want) {
+			t.Errorf("the other device, back again: %v", err)
+		}
 	}
 }
 
@@ -122,41 +121,45 @@ func TestMailClientEnableOverLeavesWhatWasFinished(t *testing.T) {
 		return world, world.newClient(), left
 	}
 
-	t.Run("finished before", func(t *testing.T) {
+	t.Log("finished before")
+	{
 		world, client, left := begun(t)
 		world.repos.setEvsState(left, active)
 		stays(t, world, client, left, ErrMailNotUnfinished)
-	})
-	t.Run("gkm can't say", func(t *testing.T) {
+	}
+	t.Log("gkm can't say")
+	{
 		world, client, left := begun(t)
 		world.repos.failKey = ErrGkmUnavailable
 		stays(t, world, client, left, ErrGkmUnavailable)
-	})
-	t.Run("evs refuses", func(t *testing.T) {
+	}
+	t.Log("evs refuses")
+	{
 		world, client, left := begun(t)
 		world.repos.handles = newEvsTestClient(t, http.NotFoundHandler(), newEvsTestStore(t)).client
 		stays(t, world, client, left, nil)
-	})
+	}
 	for name, storage := range map[string]*SidecarStorageState{
 		"while the storage moves":     {Migration: string(SidecarMigrationClashed)},
 		"in a downgrade's grace":      {GraceKind: StorageGraceKindChosen},
 		"where the move broke off":    {Migration: "failed"},
 		"while the move is not begun": {Migration: "pending"},
 	} {
-		t.Run(name, func(t *testing.T) {
-			world, client, left := begun(t)
-			client.storageStateOverride = func() *SidecarStorageState { return storage }
-			stays(t, world, client, left, ErrMailNotUnfinished)
-		})
+		t.Log(name)
+		world, client, left := begun(t)
+		client.storageStateOverride = func() *SidecarStorageState { return storage }
+		stays(t, world, client, left, ErrMailNotUnfinished)
 	}
-	t.Run("once the move is done", func(t *testing.T) {
+	t.Log("once the move is done")
+	{
 		_, client, left := begun(t)
 		client.storageStateOverride = func() *SidecarStorageState { return &SidecarStorageState{Migration: string(SidecarMigrationDone)} }
 		if status, err := client.Status(t.Context()); err != nil || status.Unfinished == nil || status.Unfinished.RepoId != left {
 			t.Errorf("the status: %+v, %v", status.Unfinished, err)
 		}
-	})
-	t.Run("finished after the person was asked", func(t *testing.T) {
+	}
+	t.Log("finished after the person was asked")
+	{
 		world, client, left := begun(t)
 		if status, err := client.Status(t.Context()); err != nil || status.Unfinished == nil {
 			t.Fatalf("the status: %+v, %v", status, err)
@@ -172,7 +175,7 @@ func TestMailClientEnableOverLeavesWhatWasFinished(t *testing.T) {
 			world.repos.filedCount(bridge.SignedType_SIGNED_REPO_DELETE) != 0 {
 			t.Errorf("over one that was finished meanwhile: %v, on %t", err, client.Enabled())
 		}
-	})
+	}
 }
 
 // The person's own mailbox, left by another of their devices: mail doesn't go on over one that takes none, and their yes

@@ -214,7 +214,8 @@ func (self logAnswerReader) ReadConfigProjection(context.Context, uint64) (*side
 // A read cut at any step, by the store's closing, and one whose gate comes too late are made good by the next one.
 func TestStorageUpgradeHomeReadsOnAfterACut(t *testing.T) {
 	for _, barrier := range []string{"config_sequencer.adopt.verified", "config_sequencer.adopt.written", "config_sequencer.adopt.published"} {
-		t.Run(barrier, func(t *testing.T) {
+		t.Log(barrier)
+		func() {
 			world := newHostedServiceWorld(t)
 			world.stop()
 			world.adopt()
@@ -240,7 +241,7 @@ func TestStorageUpgradeHomeReadsOnAfterACut(t *testing.T) {
 			}
 			world.served("removed at the hosted store", world.peers[0], http.StatusForbidden)
 			world.served("a device that stands there", world.peers[1], http.StatusOK)
-		})
+		}()
 	}
 
 	world := newHostedServiceWorld(t)

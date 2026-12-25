@@ -14,7 +14,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -213,43 +212,42 @@ func TestFirstSetUpGoesOnAfterAnUpdate(t *testing.T) {
 	} {
 		for index := range 8 {
 			landed, keepsSettings, team := index&1 != 0, index&2 != 0, index&4 != 0
-			t.Run(fmt.Sprintf("%s/base 1 landed %t/draft keeps settings %t/team %t", update.name, landed, keepsSettings, team), func(t *testing.T) {
-				world := newTestAclWriterWorld(t)
-				setUp := &testFirstSetUp{world: world, seams: &testBootstrapSeams{t: t, world: world}, secrets: testFirstDraftSecrets{}, team: team}
-				cut := sidecar.ConfigBasePublisher(testBootstrapLostPublisher{})
-				if landed {
-					cut = testBootstrapDeafPublisher{world.publisher()}
+			t.Logf("%s/base 1 landed %t/draft keeps settings %t/team %t", update.name, landed, keepsSettings, team)
+			world := newTestAclWriterWorld(t)
+			setUp := &testFirstSetUp{world: world, seams: &testBootstrapSeams{t: t, world: world}, secrets: testFirstDraftSecrets{}, team: team}
+			cut := sidecar.ConfigBasePublisher(testBootstrapLostPublisher{})
+			if landed {
+				cut = testBootstrapDeafPublisher{world.publisher()}
+			}
+			var features sidecar.AuthFeature
+			update.before(func() {
+				features = sidecar.AuthFeaturesImplemented() &^ sidecar.AuthFeatureImplicitTagOwners
+				if _, err := setUp.run(cut); err == nil {
+					t.Fatal("a set-up whose base 1 got no answer ended")
 				}
-				var features sidecar.AuthFeature
-				update.before(func() {
-					features = sidecar.AuthFeaturesImplemented() &^ sidecar.AuthFeatureImplicitTagOwners
-					if _, err := setUp.run(cut); err == nil {
-						t.Fatal("a set-up whose base 1 got no answer ended")
-					}
-				})
-				if tip, err := world.api.Tip(world.ctx, world.networkId); err != nil || (tip.GetVersion() == 1) != landed {
-					t.Fatalf("api stands at %v: %v", tip, err)
+			})
+			if tip, err := world.api.Tip(world.ctx, world.networkId); err != nil || (tip.GetVersion() == 1) != landed {
+				t.Fatalf("api stands at %v: %v", tip, err)
+			}
+			if !keepsSettings {
+				setUp.secrets.dropSettings(t)
+			}
+			update.after(func() {
+				if sidecar.AuthFeaturesImplemented()&^sidecar.AuthFeatureImplicitTagOwners == features {
+					t.Fatal("the update adds no feature")
 				}
-				if !keepsSettings {
-					setUp.secrets.dropSettings(t)
+				// a run that is cut short again keeps what the next one needs
+				if _, err := setUp.run(cut); err == nil {
+					t.Fatal("a second set-up whose base 1 got no answer ended")
 				}
-				update.after(func() {
-					if sidecar.AuthFeaturesImplemented()&^sidecar.AuthFeatureImplicitTagOwners == features {
-						t.Fatal("the update adds no feature")
-					}
-					// a run that is cut short again keeps what the next one needs
-					if _, err := setUp.run(cut); err == nil {
-						t.Fatal("a second set-up whose base 1 got no answer ended")
-					}
-					result, err := setUp.run(world.publisher())
-					if err != nil || !result.Won {
-						t.Fatalf("after the update: %v", err)
-					}
-					if len(setUp.sealed) != 1 || !bytes.Equal(result.Push.SignedPush, setUp.sealed[0].SignedPush) {
-						t.Errorf("%d pushes sealed: the update sealed another", len(setUp.sealed))
-					}
-					setUp.stands(t, result, features)
-				})
+				result, err := setUp.run(world.publisher())
+				if err != nil || !result.Won {
+					t.Fatalf("after the update: %v", err)
+				}
+				if len(setUp.sealed) != 1 || !bytes.Equal(result.Push.SignedPush, setUp.sealed[0].SignedPush) {
+					t.Errorf("%d pushes sealed: the update sealed another", len(setUp.sealed))
+				}
+				setUp.stands(t, result, features)
 			})
 		}
 	}
@@ -260,44 +258,43 @@ func TestFirstSetUpGoesOnAfterAnUpdate(t *testing.T) {
 func TestFirstSetUpSignedAgainAfterAnUpdateKeepsItsHead(t *testing.T) {
 	for index := range 8 {
 		olderLands, keepsSettings, team := index&1 != 0, index&2 != 0, index&4 != 0
-		t.Run(fmt.Sprintf("the older base lands %t/draft keeps settings %t/team %t", olderLands, keepsSettings, team), func(t *testing.T) {
-			world := newTestAclWriterWorld(t)
-			setUp := &testFirstSetUp{world: world, seams: &testBootstrapSeams{t: t, world: world}, secrets: testFirstDraftSecrets{}, team: team}
-			slow := &testBootstrapSlowPublisher{}
-			var features sidecar.AuthFeature
-			sidecar.WithoutAuthFeatureForTest(sidecar.AuthFeatureMailRules, func() {
-				features = sidecar.AuthFeaturesImplemented() &^ sidecar.AuthFeatureImplicitTagOwners
-				if _, err := setUp.run(slow); err == nil {
-					t.Fatal("a set-up whose base 1 is on its way ended")
-				}
-			})
-			if !keepsSettings {
-				setUp.secrets.dropSettings(t)
+		t.Logf("the older base lands %t/draft keeps settings %t/team %t", olderLands, keepsSettings, team)
+		world := newTestAclWriterWorld(t)
+		setUp := &testFirstSetUp{world: world, seams: &testBootstrapSeams{t: t, world: world}, secrets: testFirstDraftSecrets{}, team: team}
+		slow := &testBootstrapSlowPublisher{}
+		var features sidecar.AuthFeature
+		sidecar.WithoutAuthFeatureForTest(sidecar.AuthFeatureMailRules, func() {
+			features = sidecar.AuthFeaturesImplemented() &^ sidecar.AuthFeatureImplicitTagOwners
+			if _, err := setUp.run(slow); err == nil {
+				t.Fatal("a set-up whose base 1 is on its way ended")
 			}
-
-			// the update signs the head again and is cut short too
-			world.clock.Advance(6 * time.Minute)
-			if _, err := setUp.run(testBootstrapLostPublisher{}); err == nil {
-				t.Fatal("a second set-up whose base 1 never reached api ended")
-			}
-			if len(setUp.sealed) != 2 || bytes.Equal(setUp.sealed[0].SignedPush, setUp.sealed[1].SignedPush) {
-				t.Fatalf("%d pushes sealed after six minutes", len(setUp.sealed))
-			}
-			want := setUp.sealed[1]
-			if olderLands {
-				if _, err := world.publisher().PublishConfigBase(world.ctx, slow.base); err != nil {
-					t.Fatalf("the older base: %v", err)
-				}
-				want = setUp.sealed[0]
-			}
-			result, err := setUp.run(world.publisher())
-			if err != nil || !result.Won {
-				t.Fatalf("the third run: %v", err)
-			}
-			if len(setUp.sealed) != 2 || !bytes.Equal(result.Push.SignedPush, want.SignedPush) {
-				t.Errorf("%d pushes sealed, and the network stands on another than the log names", len(setUp.sealed))
-			}
-			setUp.stands(t, result, features)
 		})
+		if !keepsSettings {
+			setUp.secrets.dropSettings(t)
+		}
+
+		// the update signs the head again and is cut short too
+		world.clock.Advance(6 * time.Minute)
+		if _, err := setUp.run(testBootstrapLostPublisher{}); err == nil {
+			t.Fatal("a second set-up whose base 1 never reached api ended")
+		}
+		if len(setUp.sealed) != 2 || bytes.Equal(setUp.sealed[0].SignedPush, setUp.sealed[1].SignedPush) {
+			t.Fatalf("%d pushes sealed after six minutes", len(setUp.sealed))
+		}
+		want := setUp.sealed[1]
+		if olderLands {
+			if _, err := world.publisher().PublishConfigBase(world.ctx, slow.base); err != nil {
+				t.Fatalf("the older base: %v", err)
+			}
+			want = setUp.sealed[0]
+		}
+		result, err := setUp.run(world.publisher())
+		if err != nil || !result.Won {
+			t.Fatalf("the third run: %v", err)
+		}
+		if len(setUp.sealed) != 2 || !bytes.Equal(result.Push.SignedPush, want.SignedPush) {
+			t.Errorf("%d pushes sealed, and the network stands on another than the log names", len(setUp.sealed))
+		}
+		setUp.stands(t, result, features)
 	}
 }

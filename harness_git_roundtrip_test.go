@@ -183,12 +183,10 @@ func (self *testHarnessPushCut) RoundTrip(request *http.Request) (*http.Response
 		response.Body.Close()
 	}
 	self.stop()
-	guard := time.NewTimer(30 * time.Second)
-	defer guard.Stop()
 	select {
 	case <-request.Context().Done():
 		return nil, request.Context().Err()
-	case <-guard.C:
+	case <-time.After(30 * time.Second):
 		return nil, errors.New("the stopped run left its push's request open")
 	}
 }

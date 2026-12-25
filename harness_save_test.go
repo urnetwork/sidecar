@@ -125,21 +125,20 @@ func TestHarnessSaveTakesPresenceOnceWhereAgentsGetMore(t *testing.T) {
 		"more time to ask for":     {save: deadlines(HarnessDeadlineDefaults{DefaultMinutes: 30, ProposalCapMinutes: 241, NotifyFirstPass: true}), asked: []HarnessSave{HarnessSaveDeadline}, pushes: 1},
 		"shorter runs and no note": {save: deadlines(HarnessDeadlineDefaults{DefaultMinutes: 30, ProposalCapMinutes: 240}), pushes: 1},
 	} {
-		t.Run(name, func(t *testing.T) {
-			world, server, saver := newTestHarnessSaver(t, config)
-			if err := current.save(world.core, testMemberConfigConfirmed, world.vault.repoId); err != nil {
-				t.Fatal(err)
-			}
-			if !reflect.DeepEqual(saver.asked, current.asked) || len(server.postedStatements) != current.pushes {
-				t.Fatalf("asked %v and pushed %d times", saver.asked, len(server.postedStatements))
-			}
-			// an app's own confirmation stands before the save, so none is asked there
-			world, server, _ = newTestHarnessSaver(t, config)
-			world.core.SetHarnessSavePresence(nil)
-			if err := current.save(world.core, testMemberConfigConfirmed, world.vault.repoId); err != nil || len(server.postedStatements) != current.pushes {
-				t.Fatalf("an app's save: %v, %d pushes", err, len(server.postedStatements))
-			}
-		})
+		t.Log(name)
+		world, server, saver := newTestHarnessSaver(t, config)
+		if err := current.save(world.core, testMemberConfigConfirmed, world.vault.repoId); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(saver.asked, current.asked) || len(server.postedStatements) != current.pushes {
+			t.Fatalf("asked %v and pushed %d times", saver.asked, len(server.postedStatements))
+		}
+		// an app's own confirmation stands before the save, so none is asked there
+		world, server, _ = newTestHarnessSaver(t, config)
+		world.core.SetHarnessSavePresence(nil)
+		if err := current.save(world.core, testMemberConfigConfirmed, world.vault.repoId); err != nil || len(server.postedStatements) != current.pushes {
+			t.Fatalf("an app's save: %v, %d pushes", err, len(server.postedStatements))
+		}
 	}
 }
 
@@ -273,29 +272,28 @@ func TestHarnessSaveRefusedToADeviceThatMayNotApprove(t *testing.T) {
 		"read-only":            uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY),
 		"not approval-capable": 0,
 	} {
-		t.Run(name, func(t *testing.T) {
-			world, core, _ := newTestHarnessInstructionsUnconsented(t, capabilities)
-			head, _ := world.vault.head()
-			saver := &testHarnessSaver{t: t, key: key}
-			saver.on(core)
-			for save, err := range map[HarnessSave]error{
-				HarnessSaveInstructions: core.SetHarnessInstructions(t.Context(), testMemberConfigConfirmed, world.vault.repoId, "Owner's standing instructions.", "mine"),
-				HarnessSaveParallel: core.SetHarnessParallelDefaults(t.Context(), testMemberConfigConfirmed, world.vault.repoId,
-					HarnessParallelDefaults{Hedge: HarnessHedgeAuto, WhenBusy: HarnessWhenBusyAuto}, HarnessParallelDefaults{Hedge: HarnessHedgeOn, WhenBusy: HarnessWhenBusyAuto}),
-				HarnessSaveMemoryOn: func() error {
-					on := false
-					_, err := core.EditHarnessMemory(t.Context(), testMemberConfigConfirmed, &HarnessMemoryEdit{Vault: world.vault.repoId, Disable: &on})
-					return err
-				}(),
-			} {
-				if !errors.Is(err, ErrHarnessConfigRefused) {
-					t.Errorf("%s: %v", save, err)
-				}
+		t.Log(name)
+		world, core, _ := newTestHarnessInstructionsUnconsented(t, capabilities)
+		head, _ := world.vault.head()
+		saver := &testHarnessSaver{t: t, key: key}
+		saver.on(core)
+		for save, err := range map[HarnessSave]error{
+			HarnessSaveInstructions: core.SetHarnessInstructions(t.Context(), testMemberConfigConfirmed, world.vault.repoId, "Owner's standing instructions.", "mine"),
+			HarnessSaveParallel: core.SetHarnessParallelDefaults(t.Context(), testMemberConfigConfirmed, world.vault.repoId,
+				HarnessParallelDefaults{Hedge: HarnessHedgeAuto, WhenBusy: HarnessWhenBusyAuto}, HarnessParallelDefaults{Hedge: HarnessHedgeOn, WhenBusy: HarnessWhenBusyAuto}),
+			HarnessSaveMemoryOn: func() error {
+				on := false
+				_, err := core.EditHarnessMemory(t.Context(), testMemberConfigConfirmed, &HarnessMemoryEdit{Vault: world.vault.repoId, Disable: &on})
+				return err
+			}(),
+		} {
+			if !errors.Is(err, ErrHarnessConfigRefused) {
+				t.Errorf("%s: %v", save, err)
 			}
-			if now, _ := world.vault.head(); now != head || len(saver.asked) != 0 {
-				t.Fatalf("version %d after %d, asked %v", now, head, saver.asked)
-			}
-		})
+		}
+		if now, _ := world.vault.head(); now != head || len(saver.asked) != 0 {
+			t.Fatalf("version %d after %d, asked %v", now, head, saver.asked)
+		}
 	}
 }
 
@@ -313,14 +311,13 @@ func TestHarnessSaveWithoutItsPresence(t *testing.T) {
 			saver.answer = func([]byte) (*bridge.WebAuthnEvidence, error) { return nil, nil }
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
-			world, server, saver := newTestHarnessSaver(t, `{"version":1,"instructions":"old"}`)
-			spoil(saver)
-			err := world.core.SetHarnessInstructions(t.Context(), testMemberConfigConfirmed, world.vault.repoId, "old", "new")
-			if !errors.Is(err, ErrSidecarActPresence) || len(server.postedStatements) != 0 || world.harnessPreferences(t).Text != "old" {
-				t.Fatalf("%v, %d pushes", err, len(server.postedStatements))
-			}
-		})
+		t.Log(name)
+		world, server, saver := newTestHarnessSaver(t, `{"version":1,"instructions":"old"}`)
+		spoil(saver)
+		err := world.core.SetHarnessInstructions(t.Context(), testMemberConfigConfirmed, world.vault.repoId, "old", "new")
+		if !errors.Is(err, ErrSidecarActPresence) || len(server.postedStatements) != 0 || world.harnessPreferences(t).Text != "old" {
+			t.Fatalf("%v, %d pushes", err, len(server.postedStatements))
+		}
 	}
 }
 
@@ -346,23 +343,22 @@ func TestHarnessSaveWritesNothingOnceItsOwnerChanged(t *testing.T) {
 		}},
 		"the authority was replaced": {change: func(t *testing.T, world *testSafetyApprovalWorld) { world.core.InstallAuthority(nil) }},
 	} {
-		t.Run(name, func(t *testing.T) {
-			world, server, saver := newTestHarnessSaver(t, `{"version":1,"instructions":"old"}`)
-			head, _ := world.vault.head()
-			saver.open = func(ctx context.Context) {
-				change.change(t, world)
-				if change.ends {
-					<-ctx.Done()
-				}
+		t.Log(name)
+		world, server, saver := newTestHarnessSaver(t, `{"version":1,"instructions":"old"}`)
+		head, _ := world.vault.head()
+		saver.open = func(ctx context.Context) {
+			change.change(t, world)
+			if change.ends {
+				<-ctx.Done()
 			}
-			err := world.core.SetHarnessInstructions(t.Context(), testMemberConfigConfirmed, world.vault.repoId, "old", "new")
-			if err == nil || len(saver.asked) != 1 {
-				t.Fatalf("asked %v: %v", saver.asked, err)
-			}
-			if now, _ := world.vault.head(); now != head || len(server.postedStatements) != 0 {
-				t.Fatalf("version %d after %d, %d pushes", now, head, len(server.postedStatements))
-			}
-		})
+		}
+		err := world.core.SetHarnessInstructions(t.Context(), testMemberConfigConfirmed, world.vault.repoId, "old", "new")
+		if err == nil || len(saver.asked) != 1 {
+			t.Fatalf("asked %v: %v", saver.asked, err)
+		}
+		if now, _ := world.vault.head(); now != head || len(server.postedStatements) != 0 {
+			t.Fatalf("version %d after %d, %d pushes", now, head, len(server.postedStatements))
+		}
 	}
 }
 
@@ -431,7 +427,8 @@ func TestHarnessSaveOfMemory(t *testing.T) {
 		"switch on":         {disabled: true, edit: func(edit *HarnessMemoryEdit) { off := false; edit.Disable = &off }, asked: []HarnessSave{HarnessSaveMemoryOn}},
 		"leave switched on": {edit: func(edit *HarnessMemoryEdit) { off := false; edit.Disable = &off }},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		func() {
 			world, _, saver := newTestHarnessSaver(t, `{"version":1}`)
 			world.core.SetHarnessSavePresence(nil)
 			storage := newTestHarnessSaveMemory(t, world)
@@ -477,7 +474,7 @@ func TestHarnessSaveOfMemory(t *testing.T) {
 			if _, err := edit(func(edit *HarnessMemoryEdit) { edit.Entry, edit.Text = note.Id, &other }); !errors.Is(err, ErrSidecarActPresence) || !reflect.DeepEqual(read(), before) {
 				t.Fatalf("a refused edit: %v", err)
 			}
-		})
+		}()
 	}
 }
 
@@ -518,27 +515,26 @@ func TestHarnessSaveUndeclaredIsRefusedInABrowser(t *testing.T) {
 		"a browser's, declared":         {args: declared},
 		"a browser's with nobody there": {args: declared, silent: true, want: ErrSidecarActPresence},
 	} {
-		t.Run(name, func(t *testing.T) {
-			world, server, saver := newTestHarnessSaver(t, `{"version":1}`)
-			if current.app {
-				world.core.SetHarnessSavePresence(nil)
-			}
-			if current.silent {
-				saver.key = nil
-			}
-			store, err := world.core.MemberHarnessConfig()
-			if err != nil {
-				t.Fatal(err)
-			}
-			_, err = store.Update(t.Context(), current.args, change)
-			pushes := 1
-			if current.want != nil {
-				pushes = 0
-			}
-			if !errors.Is(err, current.want) || len(server.postedStatements) != pushes {
-				t.Fatalf("%v, %d pushes", err, len(server.postedStatements))
-			}
-		})
+		t.Log(name)
+		world, server, saver := newTestHarnessSaver(t, `{"version":1}`)
+		if current.app {
+			world.core.SetHarnessSavePresence(nil)
+		}
+		if current.silent {
+			saver.key = nil
+		}
+		store, err := world.core.MemberHarnessConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = store.Update(t.Context(), current.args, change)
+		pushes := 1
+		if current.want != nil {
+			pushes = 0
+		}
+		if !errors.Is(err, current.want) || len(server.postedStatements) != pushes {
+			t.Fatalf("%v, %d pushes", err, len(server.postedStatements))
+		}
 	}
 	// a store of its own has nobody to ask, and is a browser's only where the platform is one
 	if gate, err := (*Sidecar)(nil).openHarnessSave(nil); (err != nil) != harnessSavesInBrowser || err == nil && gate.waits(nil) {
@@ -615,7 +611,8 @@ func TestHarnessSaveOfChoicesTakesPresence(t *testing.T) {
 			asked: []HarnessSave{HarnessSaveModels}},
 		"the release's settings again": {save: tuned(nil)},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		func() {
 			world, server, saver := newTestHarnessSaver(t, config)
 			if err := current.save(world.core); err != nil {
 				t.Fatal(err)
@@ -636,7 +633,7 @@ func TestHarnessSaveOfChoicesTakesPresence(t *testing.T) {
 			if err := current.save(world.core); !errors.Is(err, ErrSidecarActPresence) || len(server.postedStatements) != 0 || len(saver.asked) != 1 {
 				t.Fatalf("refused: %v, asked %v, %d pushes", err, saver.asked, len(server.postedStatements))
 			}
-		})
+		}()
 	}
 }
 

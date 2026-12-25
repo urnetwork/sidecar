@@ -777,9 +777,8 @@ func (self *testSpendNet) channelDecisions(action *StoredCanonicalAction, presen
 // key of the phone's own chip are one channel to the document, and every verifier's row says which of the two it is.
 func TestSpendEvidenceDefaultIsTheRowsAtEveryVerifier(t *testing.T) {
 	for _, alg := range []bridge.KeyAlg{bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256, bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256} {
-		t.Run(alg.String(), func(t *testing.T) {
-			testSpendEvidenceDefaultIsTheRows(t, alg)
-		})
+		t.Log(alg.String())
+		testSpendEvidenceDefaultIsTheRows(t, alg)
 	}
 }
 

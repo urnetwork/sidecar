@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -145,7 +146,7 @@ func ignoreStorageAppTestGone(err error) error {
 // Waits until the folder holds none of the repo's content.
 func (self *storageAppTestRepo) awaitGone(t *testing.T, folder string) {
 	t.Helper()
-	for end := time.Now().Add(sidecartest.Scaled(30 * time.Second)); ; time.Sleep(5 * time.Millisecond) {
+	for end := time.Now().Add(sidecartest.Scaled(30 * time.Second)); ; runtime.Gosched() {
 		files := self.files(t, folder)
 		if len(files) == 0 {
 			return
@@ -212,52 +213,51 @@ func TestStorageAppFinishesADeletionItsClosingCutOff(t *testing.T) {
 		if restart {
 			name = "started again"
 		}
-		t.Run(name, func(t *testing.T) {
-			phone := sidecar.NewStorageAppTestPhone(t)
-			folder, disk := newStorageAppTestFolder(t)
-			hooks := &storageTestHooks{}
-			hooked := &storageTestHookFs{StorageFs: disk, hooks: hooks}
-			running, service := phone.Open(t, storageengines.New(nil), hooked)
-			startStorageAppTestLog(t, phone, running, service)
-			deleted := putStorageAppTestRepo(t, service, phone.NetworkId(), "the diary the person deleted", true)
-			before := len(deleted.files(t, folder))
+		t.Log(name)
+		phone := sidecar.NewStorageAppTestPhone(t)
+		folder, disk := newStorageAppTestFolder(t)
+		hooks := &storageTestHooks{}
+		hooked := &storageTestHookFs{StorageFs: disk, hooks: hooks}
+		running, service := phone.Open(t, storageengines.New(nil), hooked)
+		startStorageAppTestLog(t, phone, running, service)
+		deleted := putStorageAppTestRepo(t, service, phone.NetworkId(), "the diary the person deleted", true)
+		before := len(deleted.files(t, folder))
 
-			// the app closes as the store is about to remove the repo's first segment
-			reached, closed := make(chan struct{}), make(chan struct{})
-			hooks.arm(sidecartest.FakeFsRemove, "seg/", func() {
-				close(reached)
-				<-closed
-			})
-			running.SetForeground(true)
-			select {
-			case <-reached:
-			case <-time.After(sidecartest.Scaled(30 * time.Second)):
-				close(closed)
-				t.Fatal("the store never came to the segments")
-			}
-			running.SetForeground(false)
-			close(closed)
-			tasks := service.Host().Tasks.(*sidecar.StorageTasks)
-			for end := time.Now().Add(sidecartest.Scaled(30 * time.Second)); 0 < len(tasks.Running()); time.Sleep(time.Millisecond) {
-				if end.Before(time.Now()) {
-					t.Fatalf("jobs still run after the app closed: %q", tasks.Running())
-				}
-			}
-			left := len(deleted.files(t, folder))
-			if left == 0 || before <= left {
-				t.Fatalf("%d of %d files left: the closing cut nothing off", left, before)
-			}
-
-			if restart {
-				phone.Close(t, running)
-				running, service = phone.Open(t, storageengines.New(nil), hooked)
-				checkStorageAppTestWaits(t, service)
-			}
-			if files := deleted.files(t, folder); len(files) != left {
-				t.Fatalf("%d files left with the app closed, want the %d the closing left", len(files), left)
-			}
-			running.SetForeground(true)
-			deleted.awaitGone(t, folder)
+		// the app closes as the store is about to remove the repo's first segment
+		reached, closed := make(chan struct{}), make(chan struct{})
+		hooks.arm(sidecartest.FakeFsRemove, "seg/", func() {
+			close(reached)
+			<-closed
 		})
+		running.SetForeground(true)
+		select {
+		case <-reached:
+		case <-time.After(sidecartest.Scaled(30 * time.Second)):
+			close(closed)
+			t.Fatal("the store never came to the segments")
+		}
+		running.SetForeground(false)
+		close(closed)
+		tasks := service.Host().Tasks.(*sidecar.StorageTasks)
+		for end := time.Now().Add(sidecartest.Scaled(30 * time.Second)); 0 < len(tasks.Running()); runtime.Gosched() {
+			if end.Before(time.Now()) {
+				t.Fatalf("jobs still run after the app closed: %q", tasks.Running())
+			}
+		}
+		left := len(deleted.files(t, folder))
+		if left == 0 || before <= left {
+			t.Fatalf("%d of %d files left: the closing cut nothing off", left, before)
+		}
+
+		if restart {
+			phone.Close(t, running)
+			running, service = phone.Open(t, storageengines.New(nil), hooked)
+			checkStorageAppTestWaits(t, service)
+		}
+		if files := deleted.files(t, folder); len(files) != left {
+			t.Fatalf("%d files left with the app closed, want the %d the closing left", len(files), left)
+		}
+		running.SetForeground(true)
+		deleted.awaitGone(t, folder)
 	}
 }

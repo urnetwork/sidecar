@@ -240,36 +240,35 @@ func TestStandingApprovalsGrants(t *testing.T) {
 			},
 		},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			cast := newAclStatementCast()
-			ruleId := cast.fixture.requestRule([]Id{AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_MEMBER)}, c.targets, c.actions,
-				[]Id{AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_SELF)}, 0)
-			action := buildTestAction(t, c.action(cast, ruleId))
-			grant := newAclTestGrantOf(action.Bytes, cast.laptop).approve(t, cast.member, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, aclTestDecisionNotAfter)
-			state := cast.activated(t, grant)
+		t.Log(c.name)
+		cast := newAclStatementCast()
+		ruleId := cast.fixture.requestRule([]Id{AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_MEMBER)}, c.targets, c.actions,
+			[]Id{AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_SELF)}, 0)
+		action := buildTestAction(t, c.action(cast, ruleId))
+		grant := newAclTestGrantOf(action.Bytes, cast.laptop).approve(t, cast.member, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, aclTestDecisionNotAfter)
+		state := cast.activated(t, grant)
 
-			// another member's device lists nothing of it, and their admin's log would
-			for _, stranger := range []Id{cast.stranger, cast.adminDevice} {
-				other := newTestListedGrant(t, state, grant, stranger, cast.fixture.next())
-				other.facts = nil
-				if reading, err := other.list().Read(t.Context()); err != nil || len(reading.Approvals) != 0 {
-					t.Fatalf("another member's device lists the grant: %+v, %v", reading, err)
-				}
+		// another member's device lists nothing of it, and their admin's log would
+		for _, stranger := range []Id{cast.stranger, cast.adminDevice} {
+			other := newTestListedGrant(t, state, grant, stranger, cast.fixture.next())
+			other.facts = nil
+			if reading, err := other.list().Read(t.Context()); err != nil || len(reading.Approvals) != 0 {
+				t.Fatalf("another member's device lists the grant: %+v, %v", reading, err)
 			}
-			// what this person's device knows of it without the request
-			unknown := newTestListedGrant(t, state, grant, cast.phone, cast.fixture.next())
-			unknown.facts = nil
-			want := c.want(cast)
-			if row := unknown.row(); row.Kind != want.Kind || row.SidecarId != cast.laptop || row.ApprovedOn != nil || len(row.ApprovalIds) != 0 ||
-				(row.TargetId == nil) != (want.TargetId == nil) {
-				t.Fatalf("the row without its request: %+v", row)
-			}
-			listed := newTestListedGrant(t, state, grant, cast.phone, cast.fixture.next())
-			listed.requireTakenBack(want)
-			if listed.engine.ActiveGrant(action, cast.laptop, aclTestNow) {
-				t.Error("the grant's own action still passes")
-			}
-		})
+		}
+		// what this person's device knows of it without the request
+		unknown := newTestListedGrant(t, state, grant, cast.phone, cast.fixture.next())
+		unknown.facts = nil
+		want := c.want(cast)
+		if row := unknown.row(); row.Kind != want.Kind || row.SidecarId != cast.laptop || row.ApprovedOn != nil || len(row.ApprovalIds) != 0 ||
+			(row.TargetId == nil) != (want.TargetId == nil) {
+			t.Fatalf("the row without its request: %+v", row)
+		}
+		listed := newTestListedGrant(t, state, grant, cast.phone, cast.fixture.next())
+		listed.requireTakenBack(want)
+		if listed.engine.ActiveGrant(action, cast.laptop, aclTestNow) {
+			t.Error("the grant's own action still passes")
+		}
 	}
 }
 
@@ -325,12 +324,11 @@ func TestStandingApprovalsNetworkShare(t *testing.T) {
 			},
 		},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			x, other := newAclShareGrantNet(t, "listed share", nil), testConfigId("another network")
-			grant := c.grant(t, x, other).approve(t, x.owner, aclTestDeviceChannel, aclTestDecisionNotAfter)
-			x.activate(t, grant, x.ownerDevice)
-			newTestListedGrant(t, x.state(t), grant, x.ownerDevice, x.position).requireTakenBack(c.want(x, other))
-		})
+		t.Log(c.name)
+		x, other := newAclShareGrantNet(t, "listed share", nil), testConfigId("another network")
+		grant := c.grant(t, x, other).approve(t, x.owner, aclTestDeviceChannel, aclTestDecisionNotAfter)
+		x.activate(t, grant, x.ownerDevice)
+		newTestListedGrant(t, x.state(t), grant, x.ownerDevice, x.position).requireTakenBack(c.want(x, other))
 	}
 }
 

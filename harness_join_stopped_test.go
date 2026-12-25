@@ -38,10 +38,11 @@ func TestHarnessJoinPromptAfterStop(t *testing.T) {
 		_, err := agent.joinedPrompt(t.Context(), runId, command)
 		asked <- err
 	}()
+	testAwaitParked(t, "select", "(*harnessAgent).joinedPrompt(", "(*harnessAgent).WaitForIdle(")
 	select {
 	case err := <-asked:
 		t.Fatalf("answered before the stopped run ended: %v", err)
-	case <-time.After(50 * time.Millisecond):
+	default:
 	}
 	release()
 	if err := <-asked; err != nil {

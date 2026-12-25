@@ -45,6 +45,14 @@ func defaultCurveUses() map[string]curveUse {
 			row: "vendors",
 			why: "Google's Shielded VM vTPM quote, under an attestation key Google's CA certifies, checked as Google signs it",
 		},
+		"attest_policy_root.go ed25519": {
+			question: "owner decision 1199",
+			why:      "reads the compute policy's Ed25519 keys, each beside an ML-DSA-87 one, and refuses a key that signs releases or notices for another use",
+		},
+		"attest_policy_signature.go ed25519": {
+			question: "owner decision 1199",
+			why:      "the compute policy's Ed25519 signature line, beside an ML-DSA-87 one, both of which must verify: §2.6's Algorithms names releases, whose keys these are in part, and not the policy",
+		},
 		"bridge_compile_rows.go ed25519": {
 			row: "session",
 			why: "a host's ClientKey, refused where it is the identity key's Ed25519 half: connect's own ClientKey proof, on which nothing rests alone",
@@ -68,10 +76,6 @@ func defaultCurveUses() map[string]curveUse {
 		"cli/cmd_enclave_daemon.go ed25519": {
 			row: "ssh-host",
 			why: "an enclave incarnation's ssh-ed25519 host key, registered from the daemon: an SSH host key, for which §2.6's SSH row (a member's sshsig key) is no row",
-		},
-		"cli/presence_fido.go p-256": {
-			row: "presence",
-			why: "a FIDO authenticator's presence key, a P-256 point",
 		},
 		"cloud_aws_link.go p-256": {
 			row: "stack-device",
@@ -240,10 +244,6 @@ func defaultCurveUses() map[string]curveUse {
 		"page_member_presence_browser.go p-256": {
 			row: "presence",
 			why: "the browser authenticator's presence key, a P-256 point, beside the deciding device's double signature",
-		},
-		"presence_credential.go p-256": {
-			row: "presence",
-			why: "checks the current device's WebAuthn public key before listing its live presence key ID (D-MCP-43)",
 		},
 		"protocol/bridge/delegation.go ed25519": {
 			row: "session",
