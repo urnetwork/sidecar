@@ -727,6 +727,7 @@ func TestLostRunStaysWithItsHarnessProcess(t *testing.T) {
 		taintedFirst bool
 		outside      bool
 	}{
+		{name: "lost"},
 		{name: "tainted first", taintedFirst: true},
 		{name: "an event from outside", outside: true},
 		{name: "tainted first, an event from outside", taintedFirst: true, outside: true},
@@ -756,7 +757,7 @@ func TestLostRunStaysWithItsHarnessProcess(t *testing.T) {
 		for _, sessionId := range []string{"s2", "s1"} {
 			payload := claude.ToolPayload(sessionId, false, "Edit", map[string]any{"file_path": hookTestCwd + "/a.go"})
 			if test.outside {
-				if err := claude.HookFrom(env.table.Spawn(env.terminal.Identity.Pid, "ur"), payload); err != nil {
+				if err := claude.HookFrom(env.table.Spawn(1, "ur"), payload); err != nil {
 					t.Fatal(err)
 				}
 			} else if err := claude.Hook(payload); err != nil {
