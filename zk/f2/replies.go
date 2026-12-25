@@ -135,9 +135,7 @@ func replyRecord(builder Builder, rules *ReplyRules, in *replyState, content []O
 	state.count = append([]Bit{}, in.count...)
 	for _, octet := range content {
 		decoder := DecodeOctet(builder, octet)
-		digit := decoder.In(builder, func(value byte) bool {
-			return '0' <= value && value <= '9'
-		})
+		digit := decoder.InSet(builder, replyDigits)
 		cr := decoder.Is(builder, '\r')
 		lf := decoder.Is(builder, '\n')
 		minus := decoder.Is(builder, '-')
@@ -222,3 +220,8 @@ func chunkingLine(builder Builder, content []Octet) Bit {
 	}
 	return found
 }
+
+// A reply code's digits.
+var replyDigits = NewOctetSet(func(value byte) bool {
+	return '0' <= value && value <= '9'
+})

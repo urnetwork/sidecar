@@ -26,9 +26,10 @@ func AssertTemplate(builder Builder, content []Octet, template []TemplateOctet, 
 		AssertBitZero(builder, PublicBit(true))
 		return
 	}
+	localSet := NewOctetSet(local)
 	for i, position := range template {
 		if position.Local {
-			AssertBitOne(builder, DecodeOctet(builder, content[i]).In(builder, local))
+			AssertBitOne(builder, DecodeOctet(builder, content[i]).InSet(builder, localSet))
 		} else {
 			AssertOctetsEqual(builder, content[i:i+1], []byte{position.Literal})
 		}

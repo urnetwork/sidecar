@@ -244,22 +244,27 @@ func TestHeaderCircuitAgreesWithTheReferenceAtEveryCut(t *testing.T) {
 	for _, c := range testSmuggledHeaders(t) {
 		blocks = append(blocks, c.block)
 	}
-	for _, block := range blocks {
-		for cut := 1; cut < len(block); cut += max(1, len(block)/97) {
-			for _, cuts := range [][]int{nil, {cut}} {
-				testCompareHeaderScan(t, preamble, rules, block, cuts)
+	// one subtest a block, so that a run can be cut into pieces by name
+	for i, block := range blocks {
+		t.Run(fmt.Sprintf("block%02d", i), func(t *testing.T) {
+			for cut := 1; cut < len(block); cut += max(1, len(block)/97) {
+				for _, cuts := range [][]int{nil, {cut}} {
+					testCompareHeaderScan(t, preamble, rules, block, cuts)
+				}
 			}
-		}
+		})
 	}
 	// the boundary cases: CR and LF either side of a cut, literals across it, a single field ending at it
-	block := testOrderedHeaderBlock(4)
-	for cut := 1; cut < len(block); cut += 1 {
-		testCompareHeaderScan(t, preamble, rules, block, []int{cut})
-	}
-	smuggled := block[:len(block)-2] + "Message-ID: <evil@victim.example>\r\n\r\n"
-	for cut := len(block) - 10; cut < len(smuggled); cut += 1 {
-		testCompareHeaderScan(t, preamble, rules, smuggled, []int{cut})
-	}
+	t.Run("boundary", func(t *testing.T) {
+		block := testOrderedHeaderBlock(4)
+		for cut := 1; cut < len(block); cut += 1 {
+			testCompareHeaderScan(t, preamble, rules, block, []int{cut})
+		}
+		smuggled := block[:len(block)-2] + "Message-ID: <evil@victim.example>\r\n\r\n"
+		for cut := len(block) - 10; cut < len(smuggled); cut += 1 {
+			testCompareHeaderScan(t, preamble, rules, smuggled, []int{cut})
+		}
+	})
 }
 
 func testCompareHeaderScan(t *testing.T, preamble *sessionPreamble, rules *f2.HeaderRules, block string, cuts []int) {
@@ -500,10 +505,12 @@ func TestPartCircuitRefusesAForgedCarry(t *testing.T) {
 						t.Errorf("%s: the circuit accepts", name)
 					}
 				}
+				honestBlind := hashedWitness.carryInHashBlind
 				for _, blind := range [][]byte{
-					append(bytes.Clone(hashedWitness.carryInHashBlind[:hashBlindBytes-1]), hashedWitness.carryInHashBlind[hashBlindBytes-1]^1),
-					hashedWitness.carryInHashBlind[:hashBlindBytes-1],
-					append(bytes.Clone(hashedWitness.carryInHashBlind), 0),
+					append(bytes.Clone(honestBlind[:hashBlindBytes-1]), honestBlind[hashBlindBytes-1]^1),
+					append([]byte{honestBlind[0] ^ 0x80}, honestBlind[1:]...),
+					honestBlind[:hashBlindBytes-1],
+					append(bytes.Clone(honestBlind), 0),
 				} {
 					forged := testCloneWitness(hashedWitness)
 					forged.carryInHashBlind = blind
@@ -511,7 +518,16 @@ func TestPartCircuitRefusesAForgedCarry(t *testing.T) {
 					if len(relationCheckPart(hashedStatement, forged)) == 0 {
 						t.Errorf("%s: the relation accepts", name)
 					}
-					if accepted, _, _ := testRunPartCircuit(hashedStatement, forged); accepted {
+					// The circuit reads exactly 32 octets of blind, padded or cut (part_circuit.go's octets), so
+					// that a witness's length cannot change the gates: a blind of another length is, in its
+					// witness bits, the 32 octets read. Those are refused unless they are the honest blind's.
+					read := make([]byte, hashBlindBytes)
+					copy(read, blind)
+					accepted, _, _ := testRunPartCircuit(hashedStatement, forged)
+					switch {
+					case bytes.Equal(read, honestBlind) && !accepted:
+						t.Errorf("%s: the circuit refuses the honest blind's 32 octets", name)
+					case !bytes.Equal(read, honestBlind) && accepted:
 						t.Errorf("%s: the circuit accepts", name)
 					}
 				}

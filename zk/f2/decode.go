@@ -91,6 +91,28 @@ func (self *OctetDecoder) Is(builder Builder, value byte) Bit {
 	return bit
 }
 
+// A set of octets as the row of low nibbles it holds under each high nibble, worked out once so that a
+// scan over many octets reads the rows and does not call the set's function 256 times an octet.
+type OctetSet struct {
+	rows [16]uint16
+}
+
+func NewOctetSet(set func(byte) bool) *OctetSet {
+	octetSet := &OctetSet{}
+	for high := range 16 {
+		for low := range 16 {
+			if set(byte(high<<4 | low)) {
+				octetSet.rows[high] |= 1 << low
+			}
+		}
+	}
+	return octetSet
+}
+
+func (self *OctetSet) Has(value byte) bool {
+	return self.rows[value>>4]>>(value&15)&1 == 1
+}
+
 // Whether the octet is in a set: a sum over the set's distinct rows of low nibbles, each row's high
 // minterms summed and multiplied by the row's low minterms summed. A full row needs no low nibble and an
 // empty one nothing, so the cost is one AND for each distinct partial row.
@@ -98,22 +120,24 @@ func (self *OctetDecoder) In(builder Builder, set func(byte) bool) Bit {
 	if self.public {
 		return PublicBit(set(self.value))
 	}
-	var rows [16]uint16
-	for high := range 16 {
-		for low := range 16 {
-			if set(byte(high<<4 | low)) {
-				rows[high] |= 1 << low
-			}
-		}
+	return self.InSet(builder, NewOctetSet(set))
+}
+
+func (self *OctetDecoder) InSet(builder Builder, set *OctetSet) Bit {
+	if self.public {
+		return PublicBit(set.Has(self.value))
 	}
+	rows := &set.rows
 	sum := PublicBit(false)
-	done := map[uint16]bool{}
+	var done [16]uint16
+	doneCount := 0
 	for high := range 16 {
 		row := rows[high]
-		if row == 0 || done[row] {
+		if row == 0 || slicesContainsRow(done[:doneCount], row) {
 			continue
 		}
-		done[row] = true
+		done[doneCount] = row
+		doneCount += 1
 		highSum := PublicBit(false)
 		for other := high; other < 16; other += 1 {
 			if rows[other] == row {
@@ -133,6 +157,15 @@ func (self *OctetDecoder) In(builder Builder, set func(byte) bool) Bit {
 		sum = BitXor(builder, sum, BitAnd(builder, highSum, lowSum))
 	}
 	return sum
+}
+
+func slicesContainsRow(rows []uint16, row uint16) bool {
+	for _, other := range rows {
+		if other == row {
+			return true
+		}
+	}
+	return false
 }
 
 // Whether the octet matches a literal's octet as Z5 compares a field name, octet|0x20 == want, or exactly.
