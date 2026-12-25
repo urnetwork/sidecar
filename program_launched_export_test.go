@@ -2,6 +2,8 @@
 
 package sidecar
 
+// What the runs of a program launched, for the tests outside the package.
+
 import (
 	"context"
 	"fmt"

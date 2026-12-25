@@ -373,6 +373,9 @@ func (self *HumanInput) askAfresh(ctx context.Context, request *HumanInputReques
 			continue
 		}
 		saved, err := vault.Binding(ctx, field.Label)
+		if errors.Is(err, ErrHumanInputSavedTwice) {
+			return nil, ErrHumanInputSavedTwice
+		}
 		if err != nil || saved == nil {
 			return nil, ErrHumanInputUnavailable
 		}
@@ -409,7 +412,8 @@ func (self *HumanInput) noteSavedNames(ctx context.Context, request *HumanInputR
 		if !request.CanSave(field) {
 			continue
 		}
-		if saved, err := vault.Binding(ctx, field.Label); err == nil && saved != nil {
+		saved, err := vault.Binding(ctx, field.Label)
+		if (err == nil && saved != nil) || errors.Is(err, ErrHumanInputSavedTwice) {
 			request.SavedNames = append(request.SavedNames, field.Label)
 		}
 	}

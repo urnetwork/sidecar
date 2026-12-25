@@ -2,6 +2,8 @@
 
 package sidecar
 
+// What a run measures of each fix and of each new test (program_template_prove.go).
+
 import (
 	"context"
 	"crypto/sha256"
@@ -183,6 +185,7 @@ var templateTestLimits = map[string]string{
 	"api/limit_test.go": "package api\n\nimport \"testing\"\n\nfunc TestLast(t *testing.T) {\n\tif Last(5) {\n\t\tt.Fatal(\"5 is not below\")\n\t}\n}\n",
 }
 
+// The source of a Go test that fails when call holds, with more as its first lines.
 func templateTestEdge(name, call, more string) string {
 	return "\nfunc " + name + "(t *testing.T) {" + more + "\n\tif " + call + " {\n\t\tt.Fatal(\"the edge moved\")\n\t}\n}\n"
 }

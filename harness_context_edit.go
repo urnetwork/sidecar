@@ -390,6 +390,9 @@ func (self *harnessAgent) commitContextEdit(ctx context.Context, journal harness
 	if err == nil {
 		err = self.checkContextEditBranch(branch, byId)
 	}
+	if err == nil {
+		err = branch.packTargets(self.harness.settings.ContextEditTargetCount)
+	}
 	if err != nil {
 		self.harness.log.Warningf("[harness]a context edit was not taken: %v", err)
 		return nil
@@ -468,7 +471,7 @@ func (self *harnessAgent) contextEditNodes(branch *harnessContextEditBranch) []*
 	}
 	for _, target := range func() []string {
 		start, _ := harnessContextEditStartOf(branch.entries[0].entry)
-		return start.Targets
+		return start.targets()
 	}() {
 		replaced[target] = true
 	}

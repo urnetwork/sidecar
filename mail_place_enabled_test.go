@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A device that asks whether its network's mail is on before its first pass.
+
 import (
 	"context"
 	"errors"

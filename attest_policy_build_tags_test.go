@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The owner's checks of a release's signed tag file (attest_policy_build_tags.go).
+
 import (
 	"bytes"
 	"encoding/json"

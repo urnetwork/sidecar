@@ -1,21 +1,20 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension
 
-// The daemon's half of a paired desktop app's Community hand-off (STORAGE-814 T62; D-SDK-35; §18.6's community row): on a
-// Community network the VPN component of the app follows the log, the config and gkm's statements from pages of its sidecar
-// role's store, and on a desktop that role is ur daemon, which reaches the component through the app alone.
+// The Community pages of a paired remote-mode app's VPN component, over the daemon's control socket (STORAGE-814 T62;
+// D-SDK-35; §18.6's community row): on a Community network the log, the config and gkm live in a store that api does not
+// hold, and on a desktop `ur daemon` holds that store while the app holds the component, so the daemon's Sidecar runs
+// the hand (Sidecar.HandForwardingCommunity) and the app carries each page to its component and each standing back.
 //
-//	bridge.forwarding.community  one step of a run of Sidecar.HandForwardingCommunity. A call that names no run starts
-//	                             one, ending the network's last, and answers its first page, an ask of where the
-//	                             component stands. Each later call names the run and carries where the component stands
-//	                             after the page before, or no standing where the component did not take it, and answers
-//	                             the next page, or done with the parts that did not go
-//	bridge.forwarding.changes    a long poll: answers once the component may lack something the role holds
-//	                             (AddForwardingCallback) past the change the caller names, or after EventWaitTimeout
+//	bridge.forwarding.community  one step of a hand. The first call, with no run, begins one and answers its id and
+//	                             its first page. Each later call names the run and carries what the component answered
+//	                             the page before, its standing or its refusal, and answers the next page. An answer
+//	                             with no page is the hand's end: the parts that did not go, and why
 //
-// Both answer a paired app's control session alone (daemon_bridge.go). A run lives as long as the session that started
-// it and never past its own RunTimeout, so an app that went away leaves none. The daemon signs nothing here, and the
-// component is trusted with what it says of itself only as far as a local role trusts it: its standing says which pages
-// it lacks. No page carries a token or a key. Safe for concurrent use.
+// A Sidecar has one hand at a time: another beginning ends the one before, as an app that started again does, and waits
+// until it has ended, since both would read into one scratch directory. A hand ends with the session that began it, at
+// its own ForwardingCommunityHandSettings.RunTimeout, and with the Sidecar's store. The caller's rule is the setup's: a
+// paired app's control session alone. What crosses is what crosses the device channel on a phone, sealed or signed
+// bytes that the component verifies as it verifies api's; no key and no token is among them (I-7).
 
 package sidecar
 
@@ -31,44 +30,13 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// The Community methods' names.
-const (
-	DaemonMethodForwardingCommunity = "bridge.forwarding.community"
-	DaemonMethodForwardingChanges   = "bridge.forwarding.changes"
-)
+// The Community hand's method.
+const DaemonMethodForwardingCommunity = "bridge.forwarding.community"
 
-var (
-	// A step of a run that ended, or that another start replaced.
-	ErrDaemonForwardingCommunityRun = errors.New("bridge.forwarding.community names a run that is not under way")
-	// The component did not take a page.
-	errDaemonForwardingCommunityRefused = errors.New("the VPN component did not take a page of the network")
-	// The session of a waiting call ended.
-	errDaemonForwardingSessionEnded = errors.New("bridge.forwarding: the session ended while its call waited")
-)
+// A step of a hand that no longer runs: it ended, or the app began another since.
+var ErrDaemonForwardingCommunityRun = errors.New("no such hand of the Community pages runs")
 
-// bridge.forwarding.community's params.
-type DaemonForwardingCommunityParams struct {
-	Network string `json:"network,omitempty"`
-	// The run the last reply named, "" to start one.
-	Run string `json:"run,omitempty"`
-	// Where the component stands after the last reply's page, absent where it did not take the page.
-	Standing *DaemonForwardingCommunityStanding `json:"standing,omitempty"`
-}
-
-// A component's ForwarderCommunityStanding.
-type DaemonForwardingCommunityStanding struct {
-	Community bool `json:"community,omitempty"`
-	Hosted    bool `json:"hosted,omitempty"`
-	// The bridge.AuthPin, encoded, empty for none.
-	Tip []byte `json:"tip,omitempty"`
-	// Bases as ForwarderCommunityBase.Bytes.
-	Heads            [][]byte `json:"heads,omitempty"`
-	Wanted           []byte   `json:"wanted,omitempty"`
-	NewestGeneration uint64   `json:"newest_generation,omitempty"`
-	PageByteCount    int64    `json:"page_byte_count,omitempty"`
-}
-
-// A ForwarderCommunityPage.
+// ForwarderCommunityPage on the control socket.
 type DaemonForwardingCommunityPage struct {
 	SignedGenesis []byte   `json:"signed_genesis,omitempty"`
 	Entries       [][]byte `json:"entries,omitempty"`
@@ -76,53 +44,64 @@ type DaemonForwardingCommunityPage struct {
 	Heads         [][]byte `json:"heads,omitempty"`
 	Gkm           [][]byte `json:"gkm,omitempty"`
 	GkmGroup      []byte   `json:"gkm_group,omitempty"`
-	Paired        [][]byte `json:"paired,omitempty"`
+	// The whole paired set, absent where the page says nothing of it.
+	Paired [][]byte `json:"paired,omitempty"`
+}
+
+// ForwarderCommunityStanding on the control socket.
+type DaemonForwardingCommunityStanding struct {
+	Community bool `json:"community,omitempty"`
+	Hosted    bool `json:"hosted,omitempty"`
+	// The bridge.AuthPin, encoded, empty for none.
+	Tip []byte `json:"tip,omitempty"`
+	// Each base as ForwarderCommunityBase.Bytes gives it.
+	Heads            [][]byte `json:"heads,omitempty"`
+	Wanted           []byte   `json:"wanted,omitempty"`
+	NewestGeneration uint64   `json:"newest_generation,omitempty"`
+	PageByteCount    int64    `json:"page_byte_count,omitempty"`
+}
+
+// bridge.forwarding.community's params.
+type DaemonForwardingCommunityParams struct {
+	Network string `json:"network,omitempty"`
+	// The hand this step belongs to, empty to begin one.
+	Run string `json:"run,omitempty"`
+	// What the component answered the page before: its standing, or else why it refused the page.
+	Standing *DaemonForwardingCommunityStanding `json:"standing,omitempty"`
+	Refusal  string                             `json:"refusal,omitempty"`
 }
 
 // bridge.forwarding.community's reply.
 type DaemonForwardingCommunityReply struct {
 	Run string `json:"run"`
-	// The page for the component, an empty one asking where it stands; nil once done.
+	// The next page for the component, nil once the hand has ended.
 	Page *DaemonForwardingCommunityPage `json:"page,omitempty"`
-	// The run ended: nothing more goes.
-	Done bool `json:"done,omitempty"`
-	// The parts that did not go, by name (ForwardingCommunityHandResult.Incomplete), once done.
+	// At the hand's end, the parts that did not go (ForwardingCommunityHandResult.Incomplete), and why.
 	Incomplete []string `json:"incomplete,omitempty"`
+	Cause      string   `json:"cause,omitempty"`
 }
 
-// bridge.forwarding.changes' params.
-type DaemonForwardingChangesParams struct {
-	Network string `json:"network,omitempty"`
-	// The change the last reply answered, 0 for none yet, which waits only where nothing changed since the start.
-	After uint64 `json:"after,omitempty"`
-}
-
-// bridge.forwarding.changes' reply.
-type DaemonForwardingChangesReply struct {
-	// How often the component may have come to lack something since the network's sidecar started.
-	Change uint64 `json:"change"`
-}
-
-// The standing a component answered, one that does not read refused.
-func daemonForwardingCommunityStandingOf(carried *DaemonForwardingCommunityStanding) (*ForwarderCommunityStanding, error) {
-	standing := &ForwarderCommunityStanding{Community: carried.Community, Hosted: carried.Hosted, NewestGeneration: carried.NewestGeneration,
-		PageByteCount: carried.PageByteCount}
-	if 0 < len(carried.Tip) {
+// The standing the app carried, as the hand reads its next page from it.
+func (self *DaemonForwardingCommunityStanding) decode() (*ForwarderCommunityStanding, error) {
+	standing := &ForwarderCommunityStanding{
+		Community: self.Community, Hosted: self.Hosted, NewestGeneration: self.NewestGeneration, PageByteCount: self.PageByteCount,
+	}
+	if 0 < len(self.Tip) {
 		tip := &bridge.AuthPin{}
-		if err := proto.Unmarshal(carried.Tip, tip); err != nil || tip.GetVersion() == 0 || len(tip.GetChain()) != sha256.Size {
+		if err := proto.Unmarshal(self.Tip, tip); err != nil || tip.GetVersion() == 0 || len(tip.GetChain()) != sha256.Size {
 			return nil, errors.New("the component's tip does not read")
 		}
 		standing.Tip = tip
 	}
-	for _, head := range carried.Heads {
+	for _, head := range self.Heads {
 		base, err := ParseForwarderCommunityBase(head)
 		if err != nil {
 			return nil, errors.New("a head the component holds does not read")
 		}
 		standing.Heads = append(standing.Heads, base)
 	}
-	if 0 < len(carried.Wanted) {
-		base, err := ParseForwarderCommunityBase(carried.Wanted)
+	if 0 < len(self.Wanted) {
+		base, err := ParseForwarderCommunityBase(self.Wanted)
 		if err != nil {
 			return nil, errors.New("the head the component wants does not read")
 		}
@@ -131,81 +110,83 @@ func daemonForwardingCommunityStandingOf(carried *DaemonForwardingCommunityStand
 	return standing, nil
 }
 
-// One run under way for a network. hand waits for the app's next step to carry each page and its answer.
+// What runs a hand for one network's Sidecar: Sidecar.HandForwardingCommunity, or a test's.
+type daemonForwardingCommunityHand func(ctx context.Context, sidecar *Sidecar, networkId Id, hand ForwardingCommunityHand) (*ForwardingCommunityHandResult, error)
+
+// What the component answered one page.
+type daemonForwardingCommunityTake struct {
+	standing *ForwarderCommunityStanding
+	err      error
+}
+
+// One hand, stepped by the app's calls.
 type daemonForwardingCommunityRun struct {
-	id     string
-	cancel context.CancelFunc
-	// a page the component is to take, and what it answered: nil where it did not take it
-	pages     chan *ForwarderCommunityPage
-	standings chan *ForwarderCommunityStanding
-	// closed once the run ended, incomplete and err set before
-	ended      chan struct{}
-	incomplete []string
-	err        error
+	id        string
+	networkId Id
+	cancel    context.CancelFunc
+	// a page on its way to the app, and what the component answered it
+	pages chan *ForwarderCommunityPage
+	takes chan daemonForwardingCommunityTake
+	// closed once the hand has ended; result and err stand from then on
+	ended  chan struct{}
+	result *ForwardingCommunityHandResult
+	err    error
 }
 
-// ForwardingCommunityHand, over the app's steps.
-func (self *daemonForwardingCommunityRun) hand(ctx context.Context, page *ForwarderCommunityPage) (*ForwarderCommunityStanding, error) {
-	select {
-	case self.pages <- page:
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-	select {
-	case standing := <-self.standings:
-		if standing == nil {
-			return nil, errDaemonForwardingCommunityRefused
-		}
-		return standing, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-}
-
-// The runs under way, one a network at most. Made with the methods.
+// The hands of one daemon, at most one for a Sidecar. Safe for concurrent use.
 type daemonForwardingCommunityRuns struct {
-	// Sidecar.HandForwardingCommunity, or a test's.
-	handOver func(ctx context.Context, sidecar *Sidecar, networkId Id, hand ForwardingCommunityHand) (*ForwardingCommunityHandResult, error)
+	hand daemonForwardingCommunityHand
 
 	stateLock sync.Mutex
-	runs      map[Id]*daemonForwardingCommunityRun
+	runs      map[*Sidecar]*daemonForwardingCommunityRun
 }
 
-func newDaemonForwardingCommunityRuns() *daemonForwardingCommunityRuns {
-	return &daemonForwardingCommunityRuns{
-		handOver: func(ctx context.Context, sidecar *Sidecar, networkId Id, hand ForwardingCommunityHand) (*ForwardingCommunityHandResult, error) {
+func newDaemonForwardingCommunityRuns(hand daemonForwardingCommunityHand) *daemonForwardingCommunityRuns {
+	if hand == nil {
+		hand = func(ctx context.Context, sidecar *Sidecar, networkId Id, hand ForwardingCommunityHand) (*ForwardingCommunityHandResult, error) {
 			return sidecar.HandForwardingCommunity(ctx, networkId, nil, hand)
-		},
-		runs: make(map[Id]*daemonForwardingCommunityRun),
+		}
 	}
+	return &daemonForwardingCommunityRuns{hand: hand, runs: map[*Sidecar]*daemonForwardingCommunityRun{}}
 }
 
-// Starts a run for the call's network once the one before it has ended, since two would empty one another's scratch
-// directory (forwardingCommunityScratchDirectory). It ends with the call's session and with the Sidecar.
-func (self *daemonForwardingCommunityRuns) start(call *DaemonCall) *daemonForwardingCommunityRun {
-	runCtx, cancel := context.WithCancel(call.Sidecar.ctx)
-	run := &daemonForwardingCommunityRun{id: NewId().String(), cancel: cancel, pages: make(chan *ForwarderCommunityPage),
-		standings: make(chan *ForwarderCommunityStanding), ended: make(chan struct{})}
-	self.stateLock.Lock()
-	before := self.runs[call.NetworkId]
-	self.runs[call.NetworkId] = run
-	self.stateLock.Unlock()
-	go func() {
-		defer func() {
-			cancel()
-			close(run.ended)
+// Begins a hand for call's Sidecar once the one before has ended. It outlives the call and ends with the call's session.
+func (self *daemonForwardingCommunityRuns) begin(ctx context.Context, call *DaemonCall) (*daemonForwardingCommunityRun, error) {
+	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	run := &daemonForwardingCommunityRun{
+		id: NewId().String(), networkId: call.NetworkId, cancel: cancel,
+		pages: make(chan *ForwarderCommunityPage), takes: make(chan daemonForwardingCommunityTake), ended: make(chan struct{}),
+	}
+	for {
+		previous := func() *daemonForwardingCommunityRun {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			previous := self.runs[call.Sidecar]
+			if previous == nil {
+				self.runs[call.Sidecar] = run
+			}
+			return previous
 		}()
-		if before != nil {
-			before.cancel()
-			<-before.ended
+		if previous == nil {
+			break
 		}
-		result, err := self.handOver(runCtx, call.Sidecar, call.NetworkId, run.hand)
-		if result != nil {
-			run.incomplete = result.Incomplete
+		previous.cancel()
+		select {
+		case <-previous.ended:
+		case <-ctx.Done():
+			cancel()
+			return nil, ctx.Err()
 		}
-		if !errors.Is(err, ErrForwardingCommunityIncomplete) {
-			run.err = err
-		}
+	}
+	go func() {
+		defer cancel()
+		run.result, run.err = self.hand(runCtx, call.Sidecar, call.NetworkId, run.send)
+		func() {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			delete(self.runs, call.Sidecar)
+		}()
+		close(run.ended)
 	}()
 	go func() {
 		select {
@@ -214,96 +195,101 @@ func (self *daemonForwardingCommunityRuns) start(call *DaemonCall) *daemonForwar
 		case <-run.ended:
 		}
 	}()
-	return run
+	return run, nil
 }
 
-// The network's run under way named id, nil for another or none.
-func (self *daemonForwardingCommunityRuns) named(networkId Id, id string) *daemonForwardingCommunityRun {
+// The hand of call's Sidecar and network that id names.
+func (self *daemonForwardingCommunityRuns) named(call *DaemonCall, id string) (*daemonForwardingCommunityRun, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if run := self.runs[networkId]; run != nil && run.id == id {
-		return run
+	run := self.runs[call.Sidecar]
+	if run == nil || run.id != id || run.networkId != call.NetworkId {
+		return nil, ErrDaemonForwardingCommunityRun
 	}
-	return nil
+	return run, nil
 }
 
-// Forgets run once its end was told, unless another took its place.
-func (self *daemonForwardingCommunityRuns) forget(networkId Id, run *daemonForwardingCommunityRun) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if self.runs[networkId] == run {
-		delete(self.runs, networkId)
-	}
-}
-
-// One step (the file's community row).
+// One call: see the file header.
 func (self *daemonForwardingCommunityRuns) step(ctx context.Context, call *DaemonCall) (*DaemonForwardingCommunityReply, error) {
 	params := &DaemonForwardingCommunityParams{}
 	if 0 < len(call.Params) && json.Unmarshal(call.Params, params) != nil {
-		return nil, errors.New("bridge.forwarding.community takes a run and where the component stands")
+		return nil, errors.New("bridge.forwarding.community's params do not read")
 	}
-	var run *daemonForwardingCommunityRun
 	if params.Run == "" {
-		run = self.start(call)
-	} else {
-		if run = self.named(call.NetworkId, params.Run); run == nil {
-			return nil, ErrDaemonForwardingCommunityRun
+		if params.Standing != nil || params.Refusal != "" {
+			return nil, errors.New("bridge.forwarding.community takes a component's answer with the hand it belongs to")
 		}
-		var standing *ForwarderCommunityStanding
-		if params.Standing != nil {
-			read, err := daemonForwardingCommunityStandingOf(params.Standing)
-			if err != nil {
-				return nil, err
-			}
-			standing = read
+		run, err := self.begin(ctx, call)
+		if err != nil {
+			return nil, err
 		}
-		select {
-		case run.standings <- standing:
-		case <-run.ended:
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
+		return run.next(ctx)
+	}
+	run, err := self.named(call, params.Run)
+	if err != nil {
+		return nil, err
+	}
+	take := daemonForwardingCommunityTake{}
+	switch {
+	case params.Refusal != "":
+		take.err = errors.New(params.Refusal)
+	case params.Standing != nil:
+		take.standing, take.err = params.Standing.decode()
+	default:
+		take.err = errors.New("the component answered nothing")
 	}
 	select {
-	case page := <-run.pages:
-		return &DaemonForwardingCommunityReply{Run: run.id, Page: &DaemonForwardingCommunityPage{SignedGenesis: page.SignedGenesis,
-			Entries: page.Entries, Rows: page.Rows, Heads: page.Heads, Gkm: page.Gkm, GkmGroup: page.GkmGroup, Paired: page.Paired}}, nil
+	case run.takes <- take:
 	case <-run.ended:
-		self.forget(call.NetworkId, run)
-		if run.err != nil {
-			return nil, run.err
-		}
-		return &DaemonForwardingCommunityReply{Run: run.id, Done: true, Incomplete: run.incomplete}, nil
+	case <-ctx.Done():
+		run.cancel()
+		return nil, ctx.Err()
+	}
+	return run.next(ctx)
+}
+
+// The hand's ForwardingCommunityHand: page to the app's call, and what its next call carries back.
+func (self *daemonForwardingCommunityRun) send(ctx context.Context, page *ForwarderCommunityPage) (*ForwarderCommunityStanding, error) {
+	select {
+	case self.pages <- page:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	select {
+	case take := <-self.takes:
+		return take.standing, take.err
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
 }
 
-// One wait for a change (the file's changes row).
-func daemonForwardingChanges(ctx context.Context, call *DaemonCall) (*DaemonForwardingChangesReply, error) {
-	params := &DaemonForwardingChangesParams{}
-	if 0 < len(call.Params) && json.Unmarshal(call.Params, params) != nil {
-		return nil, errors.New("bridge.forwarding.changes takes the last change answered")
-	}
-	changed := make(chan struct{}, 1)
-	// before the count is read, so none falls between the two
-	remove := call.Sidecar.AddForwardingCallback(func() {
-		select {
-		case changed <- struct{}{}:
-		default:
-		}
-	})
-	defer remove()
-	if change := call.Sidecar.forwardingChangeCount.Load(); change != params.After {
-		return &DaemonForwardingChangesReply{Change: change}, nil
-	}
+// The hand's next page, or its end. A call that ends first ends the hand, whose page nobody would take.
+func (self *daemonForwardingCommunityRun) next(ctx context.Context) (*DaemonForwardingCommunityReply, error) {
 	select {
-	case <-changed:
-	case <-call.Sidecar.clock.After(call.Sidecar.settings.LocalSettings.EventWaitTimeout):
-	case <-call.SessionDone:
-		return nil, errDaemonForwardingSessionEnded
+	case page := <-self.pages:
+		return &DaemonForwardingCommunityReply{Run: self.id, Page: &DaemonForwardingCommunityPage{
+			SignedGenesis: page.SignedGenesis,
+			Entries:       page.Entries,
+			Rows:          page.Rows,
+			Heads:         page.Heads,
+			Gkm:           page.Gkm,
+			GkmGroup:      page.GkmGroup,
+			Paired:        page.Paired,
+		}}, nil
+	case <-self.ended:
 	case <-ctx.Done():
+		self.cancel()
 		return nil, ctx.Err()
 	}
-	return &DaemonForwardingChangesReply{Change: call.Sidecar.forwardingChangeCount.Load()}, nil
+	reply := &DaemonForwardingCommunityReply{Run: self.id}
+	if self.err != nil {
+		if !errors.Is(self.err, ErrForwardingCommunityIncomplete) {
+			return nil, self.err
+		}
+		reply.Cause = self.err.Error()
+	}
+	if self.result != nil {
+		reply.Incomplete = self.result.Incomplete
+	}
+	return reply, nil
 }

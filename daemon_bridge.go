@@ -9,8 +9,8 @@
 //	                           (ConfirmForwardingSetup), which only a confirmed call carries
 //	bridge.forwarding.witness  Sidecar.ForwardingWitness: the pin, whether it is §6.4's witnessed one, a fork, why a
 //	                           setup is due, and the zones the component's names answer under
-//	bridge.forwarding.community, bridge.forwarding.changes
-//	                           a Community network's pages for the component, and when to ask for them again
+//	bridge.forwarding.changes  when a Community network's component may lack something (daemon_bridge_changes.go)
+//	bridge.forwarding.community  a Community network's pages for the component, a step at a time
 //	                           (daemon_bridge_community.go)
 //
 // All answer a control session alone, for a network whose Sidecar is a paired child (§5.8): a hook session, and a
@@ -74,18 +74,19 @@ type DaemonForwardingWitnessReply struct {
 
 // The forwarding methods, which ur daemon registers.
 func DaemonForwardingMethods() []*DaemonMethod {
-	return daemonForwardingMethods(func(sidecar *Sidecar) bool { return sidecar.Paired() })
+	return daemonForwardingMethods(func(sidecar *Sidecar) bool { return sidecar.Paired() }, nil)
 }
 
-// The forwarding methods over paired, which says whether a network's Sidecar is a paired child.
-func daemonForwardingMethods(paired func(sidecar *Sidecar) bool) []*DaemonMethod {
+// The forwarding methods over paired, which says whether a network's Sidecar is a paired child, and communityHand, nil
+// for the Sidecar's own.
+func daemonForwardingMethods(paired func(sidecar *Sidecar) bool, communityHand daemonForwardingCommunityHand) []*DaemonMethod {
 	check := func(call *DaemonCall) error {
 		if call.Hello == nil || call.Hello.Mode != DaemonModeControl || call.Sidecar == nil || !paired(call.Sidecar) {
 			return ErrDaemonForwardingCaller
 		}
 		return nil
 	}
-	communityRuns := newDaemonForwardingCommunityRuns()
+	communityRuns := newDaemonForwardingCommunityRuns(communityHand)
 	return []*DaemonMethod{
 		{
 			Name:    DaemonMethodForwardingSetup,
@@ -140,25 +141,33 @@ func daemonForwardingMethods(paired func(sidecar *Sidecar) bool) []*DaemonMethod
 			},
 		},
 		{
-			Name:    DaemonMethodForwardingCommunity,
-			Network: true,
-			// a page may wait for the store's evs and the paired devices; the run's own RunTimeout bounds it
-			Long: true,
-			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
-				if err := check(call); err != nil {
-					return nil, err
-				}
-				return communityRuns.step(ctx, call)
-			},
-		},
-		{
 			Name:    DaemonMethodForwardingChanges,
 			Network: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 				if err := check(call); err != nil {
 					return nil, err
 				}
-				return daemonForwardingChanges(ctx, call)
+				reply, err := daemonForwardingChanges(ctx, call)
+				if err != nil {
+					return nil, err
+				}
+				return reply, nil
+			},
+		},
+		{
+			// A step waits for the store's reads and the paired devices' answers, which the hand bounds itself.
+			Name:    DaemonMethodForwardingCommunity,
+			Network: true,
+			Long:    true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				if err := check(call); err != nil {
+					return nil, err
+				}
+				reply, err := communityRuns.step(ctx, call)
+				if err != nil {
+					return nil, err
+				}
+				return reply, nil
 			},
 		},
 	}

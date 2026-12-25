@@ -1,251 +1,201 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension
 
-// The daemon's Community methods (daemon_bridge_community.go): a paired app's steps carry each page of a run and the
-// component's answer to it, a page it did not take included; one run a network, ended by the next, by its session and by
-// its own end; and a wait for changes answers at the next one, at its bound and at its session's end.
+// The Community pages over the control socket (daemon_bridge_community.go): each step carries one page out and the
+// component's answer to it back, a refusal reaches the hand as its page's error, the last answer names what did not go,
+// and a hand ends with its session or when the app begins another.
 
 package sidecar
 
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
-	"time"
 
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// A paired app's control session on world's network, whose steps go to runs.
-type testForwardingCommunityApp struct {
-	t       *testing.T
-	world   *testForwardingWorld
-	runs    *daemonForwardingCommunityRuns
-	session chan struct{}
+// Steps hands against a paired Sidecar whose hand is hand.
+type testDaemonForwardingCommunity struct {
+	method      *DaemonMethod
+	sidecar     *Sidecar
+	networkId   Id
+	sessionDone chan struct{}
 }
 
-// An app on a network of its own whose Sidecar runs until the test ends.
-func newTestForwardingCommunityApp(t *testing.T) *testForwardingCommunityApp {
-	t.Helper()
-	world := newTestForwardingWorld(t)
-	world.sidecar.ctx = t.Context()
-	return &testForwardingCommunityApp{t: t, world: world, runs: newDaemonForwardingCommunityRuns()}
-}
-
-// One step with run and standing, its reply checked by the daemon's own walk.
-func (self *testForwardingCommunityApp) step(run string, standing *DaemonForwardingCommunityStanding) (*DaemonForwardingCommunityReply, error) {
-	self.t.Helper()
-	params, err := json.Marshal(&DaemonForwardingCommunityParams{Run: run, Standing: standing})
-	if err != nil {
-		self.t.Fatal(err)
+func newTestDaemonForwardingCommunity(hand daemonForwardingCommunityHand) *testDaemonForwardingCommunity {
+	methods := daemonForwardingMethods(func(sidecar *Sidecar) bool { return true }, hand)
+	return &testDaemonForwardingCommunity{
+		method: methods[len(methods)-1], sidecar: &Sidecar{}, networkId: NewId(), sessionDone: make(chan struct{}),
 	}
-	ctx, cancel := context.WithTimeout(self.t.Context(), testScaled(30*time.Second))
-	defer cancel()
-	reply, err := self.runs.step(ctx, &DaemonCall{Hello: &DaemonHello{Mode: DaemonModeControl}, Params: params, NetworkId: self.world.networkId(),
-		Sidecar: self.world.sidecar, SessionDone: self.session})
+}
+
+func (self *testDaemonForwardingCommunity) step(t *testing.T, params *DaemonForwardingCommunityParams) (*DaemonForwardingCommunityReply, error) {
+	t.Helper()
+	encoded, err := json.Marshal(params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply, err := self.method.Handler(t.Context(), &DaemonCall{
+		Hello: &DaemonHello{Mode: DaemonModeControl}, Params: encoded, NetworkId: self.networkId, Sidecar: self.sidecar, SessionDone: self.sessionDone,
+	})
 	if err != nil {
 		return nil, err
 	}
 	if err := checkDaemonReply(reply); err != nil {
-		self.t.Fatalf("the reply walk refused a page: %v", err)
+		t.Fatalf("the reply walk refused a page: %v", err)
 	}
-	return reply, nil
-}
-
-func (self *testForwardingCommunityApp) mustStep(run string, standing *DaemonForwardingCommunityStanding) *DaemonForwardingCommunityReply {
-	self.t.Helper()
-	reply, err := self.step(run, standing)
-	if err != nil {
-		self.t.Fatal(err)
-	}
-	return reply
-}
-
-func TestForwardingCommunityStepsCarryEachPageAndItsAnswer(t *testing.T) {
-	app := newTestForwardingCommunityApp(t)
-	world := app.world
-	tip := &bridge.AuthPin{Version: 7, Chain: bytes.Repeat([]byte{7}, 32)}
-	held := ForwarderCommunityBase{Version: 3, Chain: [32]byte{3}}
-	wanted := ForwarderCommunityBase{Version: 6, Chain: [32]byte{6}}
-	var standings []*ForwarderCommunityStanding
-	var refusal error
-	app.runs.handOver = func(ctx context.Context, sidecar *Sidecar, networkId Id, hand ForwardingCommunityHand) (*ForwardingCommunityHandResult, error) {
-		if sidecar != world.sidecar || networkId != world.networkId() {
-			t.Error("the run is another network's")
-		}
-		for _, page := range []*ForwarderCommunityPage{{}, {SignedGenesis: []byte("genesis"), Entries: [][]byte{[]byte("one"), []byte("two")},
-			Rows: [][]byte{[]byte("rows")}, Heads: [][]byte{[]byte("head")}, Gkm: [][]byte{[]byte("rotate")}, GkmGroup: []byte("group"), Paired: [][]byte{{}}}} {
-			standing, err := hand(ctx, page)
-			if err != nil {
-				refusal = err
-				return &ForwardingCommunityHandResult{Incomplete: []string{"log"}}, ErrForwardingCommunityIncomplete
-			}
-			standings = append(standings, standing)
-		}
-		return &ForwardingCommunityHandResult{}, nil
-	}
-	encodedTip, err := proto.Marshal(tip)
+	// as the socket carries it
+	encoded, err = json.Marshal(reply)
 	if err != nil {
 		t.Fatal(err)
 	}
-	stands := &DaemonForwardingCommunityStanding{Community: true, Tip: encodedTip, Heads: [][]byte{held.Bytes()}, Wanted: wanted.Bytes(),
-		NewestGeneration: 5, PageByteCount: 1 << 20}
+	carried := &DaemonForwardingCommunityReply{}
+	if err := json.Unmarshal(encoded, carried); err != nil {
+		t.Fatal(err)
+	}
+	return carried, nil
+}
 
-	first := app.mustStep("", nil)
-	if first.Run == "" || first.Done || first.Page == nil || len(first.Page.Entries) != 0 {
-		t.Fatalf("a run begins with %+v, want an ask of where the component stands", first)
+// A hand's pages go out in order, each standing and each refusal come back to it as the component gave them, and its
+// end names the parts that did not go.
+func TestDaemonForwardingCommunityStepsAHand(t *testing.T) {
+	base := ForwarderCommunityBase{Version: 7, Chain: sha256.Sum256([]byte("base"))}
+	tip := &bridge.AuthPin{Version: 9, Chain: bytes.Repeat([]byte{9}, sha256.Size)}
+	tipBytes, err := proto.Marshal(tip)
+	if err != nil {
+		t.Fatal(err)
 	}
-	second := app.mustStep(first.Run, stands)
-	if second.Run != first.Run || second.Done || string(second.Page.SignedGenesis) != "genesis" || len(second.Page.Entries) != 2 ||
-		string(second.Page.Rows[0]) != "rows" || string(second.Page.Heads[0]) != "head" || string(second.Page.Gkm[0]) != "rotate" ||
-		string(second.Page.GkmGroup) != "group" || len(second.Page.Paired) != 1 {
-		t.Fatalf("the second page is %+v", second.Page)
+	page := &ForwarderCommunityPage{
+		SignedGenesis: []byte("genesis"), Entries: [][]byte{[]byte("entry-1"), []byte("entry-2")}, Rows: [][]byte{[]byte("rows")},
+		Heads: [][]byte{[]byte("head")}, Gkm: [][]byte{[]byte("rotate")}, GkmGroup: []byte("group"),
 	}
-	if len(standings) != 1 || !standings[0].Community || !proto.Equal(standings[0].Tip, tip) || !standings[0].HoldsHead(held) ||
-		*standings[0].Wanted != wanted || standings[0].NewestGeneration != 5 || standings[0].PageByteCount != 1<<20 {
-		t.Fatalf("the run read the component's standing as %+v", standings)
-	}
-	// the component did not take the page: the run hears it, and says what did not go
-	last := app.mustStep(first.Run, nil)
-	if !last.Done || last.Page != nil || !slices.Equal(last.Incomplete, []string{"log"}) || !errors.Is(refusal, errDaemonForwardingCommunityRefused) {
-		t.Fatalf("the run ended with %+v, its page's refusal %v", last, refusal)
-	}
-	if _, err := app.step(first.Run, stands); !errors.Is(err, ErrDaemonForwardingCommunityRun) {
-		t.Fatalf("a step of a run that ended: %v", err)
-	}
+	var heard *ForwarderCommunityStanding
+	var refused error
+	community := newTestDaemonForwardingCommunity(func(ctx context.Context, sidecar *Sidecar, networkId Id, hand ForwardingCommunityHand) (*ForwardingCommunityHandResult, error) {
+		standing, err := hand(ctx, &ForwarderCommunityPage{})
+		if err != nil {
+			return nil, err
+		}
+		heard = standing
+		if _, err := hand(ctx, page); err != nil {
+			return nil, err
+		}
+		// an unpairing's one empty frame is a set, unlike no word of it
+		_, refused = hand(ctx, &ForwarderCommunityPage{Paired: [][]byte{{}}})
+		return &ForwardingCommunityHandResult{Incomplete: []string{"paired"}}, errors.Join(ErrForwardingCommunityIncomplete, refused)
+	})
 
-	// a run that could not begin says why
-	app.runs.handOver = func(context.Context, *Sidecar, Id, ForwardingCommunityHand) (*ForwardingCommunityHandResult, error) {
+	first, err := community.step(t, &DaemonForwardingCommunityParams{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Run == "" || first.Page == nil || len(first.Page.Entries) != 0 || first.Page.Paired != nil {
+		t.Fatalf("the first step: %+v", first)
+	}
+	second, err := community.step(t, &DaemonForwardingCommunityParams{Run: first.Run, Standing: &DaemonForwardingCommunityStanding{
+		Community: true, Tip: tipBytes, Heads: [][]byte{base.Bytes()}, Wanted: base.Bytes(), NewestGeneration: 3, PageByteCount: 1 << 20,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if heard == nil || !heard.Community || heard.Hosted || !proto.Equal(heard.Tip, tip) || !slices.Equal(heard.Heads, []ForwarderCommunityBase{base}) ||
+		heard.Wanted == nil || *heard.Wanted != base || heard.NewestGeneration != 3 || heard.PageByteCount != 1<<20 {
+		t.Fatalf("the hand heard %+v", heard)
+	}
+	if second.Run != first.Run || second.Page == nil || !bytes.Equal(second.Page.SignedGenesis, page.SignedGenesis) || !bytes.Equal(second.Page.GkmGroup, page.GkmGroup) ||
+		!slices.EqualFunc(second.Page.Entries, page.Entries, bytes.Equal) || !slices.EqualFunc(second.Page.Rows, page.Rows, bytes.Equal) ||
+		!slices.EqualFunc(second.Page.Heads, page.Heads, bytes.Equal) || !slices.EqualFunc(second.Page.Gkm, page.Gkm, bytes.Equal) {
+		t.Fatalf("the second step's page: %+v", second.Page)
+	}
+	third, err := community.step(t, &DaemonForwardingCommunityParams{Run: first.Run, Standing: &DaemonForwardingCommunityStanding{Community: true, PageByteCount: 1 << 20}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if third.Page == nil || len(third.Page.Paired) != 1 || len(third.Page.Paired[0]) != 0 {
+		t.Fatalf("the third step's page: %+v", third.Page)
+	}
+	last, err := community.step(t, &DaemonForwardingCommunityParams{Run: first.Run, Refusal: "the component's own words"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refused == nil || refused.Error() != "the component's own words" || last.Page != nil || !slices.Equal(last.Incomplete, []string{"paired"}) || last.Cause == "" {
+		t.Fatalf("the hand ended with %+v after %v", last, refused)
+	}
+	if _, err := community.step(t, &DaemonForwardingCommunityParams{Run: first.Run}); !errors.Is(err, ErrDaemonForwardingCommunityRun) {
+		t.Fatalf("a step of a hand that ended: %v", err)
+	}
+}
+
+// A hand that cannot run answers its error, as the Sidecar gave it, and a standing that does not read fails its page.
+func TestDaemonForwardingCommunityAnswersWhatFails(t *testing.T) {
+	community := newTestDaemonForwardingCommunity(func(ctx context.Context, sidecar *Sidecar, networkId Id, hand ForwardingCommunityHand) (*ForwardingCommunityHandResult, error) {
 		return nil, ErrForwardingSetupUnavailable
+	})
+	if _, err := community.step(t, &DaemonForwardingCommunityParams{}); !errors.Is(err, ErrForwardingSetupUnavailable) {
+		t.Fatalf("a hand with no setup: %v", err)
 	}
-	if _, err := app.step("", nil); !errors.Is(err, ErrForwardingSetupUnavailable) {
-		t.Fatalf("a run with no setup installed: %v", err)
-	}
-	// Pro and Team hand nothing
-	app.runs.handOver = func(context.Context, *Sidecar, Id, ForwardingCommunityHand) (*ForwardingCommunityHandResult, error) {
-		return &ForwardingCommunityHandResult{}, nil
-	}
-	if reply := app.mustStep("", nil); !reply.Done || len(reply.Incomplete) != 0 {
-		t.Fatalf("a run with nothing to hand: %+v", reply)
-	}
-	// bytes that are no standing never reach the run
-	app.runs.handOver = func(ctx context.Context, _ *Sidecar, _ Id, hand ForwardingCommunityHand) (*ForwardingCommunityHandResult, error) {
+	community = newTestDaemonForwardingCommunity(func(ctx context.Context, sidecar *Sidecar, networkId Id, hand ForwardingCommunityHand) (*ForwardingCommunityHandResult, error) {
 		_, err := hand(ctx, &ForwarderCommunityPage{})
 		return nil, err
-	}
-	run := app.mustStep("", nil).Run
-	for name, broken := range map[string]*DaemonForwardingCommunityStanding{
-		"tip": {Community: true, Tip: []byte("no pin")}, "head": {Community: true, Heads: [][]byte{{1}}}, "wanted": {Community: true, Wanted: []byte{1}},
+	})
+	for _, standing := range []*DaemonForwardingCommunityStanding{
+		nil, {Community: true, Tip: []byte("no pin")}, {Community: true, Heads: [][]byte{[]byte("short")}}, {Community: true, Wanted: []byte("short")},
 	} {
-		if _, err := app.step(run, broken); err == nil {
-			t.Errorf("a standing whose %s does not read was taken", name)
-		}
-	}
-	if _, err := app.step(run, nil); !errors.Is(err, errDaemonForwardingCommunityRefused) {
-		t.Fatalf("a component that does not say where it stands: %v", err)
-	}
-}
-
-// Two runs would empty one another's scratch directory, so the next begins only once the last has ended; and a run whose
-// app went away ends with the app's session.
-func TestForwardingCommunityKeepsOneRunANetwork(t *testing.T) {
-	app := newTestForwardingCommunityApp(t)
-	app.session = make(chan struct{})
-	under, most := 0, 0
-	ended := make(chan error, 3)
-	app.runs.handOver = func(ctx context.Context, _ *Sidecar, _ Id, hand ForwardingCommunityHand) (*ForwardingCommunityHandResult, error) {
-		// each run waits for the one before it, so nothing else guards these
-		under += 1
-		most = max(most, under)
-		defer func() { under -= 1 }()
-		_, err := hand(ctx, &ForwarderCommunityPage{})
-		ended <- err
-		return nil, err
-	}
-	first := app.mustStep("", nil)
-	second := app.mustStep("", nil)
-	if err := <-ended; !errors.Is(err, context.Canceled) {
-		t.Fatalf("the run before ended with %v", err)
-	}
-	if _, err := app.step(first.Run, &DaemonForwardingCommunityStanding{Community: true}); !errors.Is(err, ErrDaemonForwardingCommunityRun) {
-		t.Fatalf("a step of the run before: %v", err)
-	}
-	close(app.session)
-	select {
-	case err := <-ended:
-		if !errors.Is(err, context.Canceled) || second.Run == first.Run {
-			t.Fatalf("the run of a session that ended: %v", err)
-		}
-	case <-time.After(testScaled(30 * time.Second)):
-		t.Fatal("a run outlived the session that started it")
-	}
-	app.session = nil
-	third := app.mustStep("", nil)
-	if _, err := app.step(third.Run, nil); !errors.Is(err, errDaemonForwardingCommunityRefused) {
-		t.Fatalf("a run after both: %v", err)
-	}
-	if most != 1 {
-		t.Fatalf("%d runs at once", most)
-	}
-}
-
-// A clock whose waits passed already.
-type testForwardingPassedClock struct {
-	Clock
-}
-
-func (self testForwardingPassedClock) After(time.Duration) <-chan time.Time {
-	passed := make(chan time.Time, 1)
-	passed <- self.Now()
-	return passed
-}
-
-func TestForwardingChangesAnswersAtTheNextChange(t *testing.T) {
-	world := newTestForwardingWorld(t)
-	change := func(ctx context.Context, after uint64, session <-chan struct{}) (uint64, error) {
-		params, err := json.Marshal(&DaemonForwardingChangesParams{After: after})
+		first, err := community.step(t, &DaemonForwardingCommunityParams{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		reply, err := daemonForwardingChanges(ctx, &DaemonCall{Hello: &DaemonHello{Mode: DaemonModeControl}, Params: params,
-			NetworkId: world.networkId(), Sidecar: world.sidecar, SessionDone: session})
-		if err != nil {
-			return 0, err
+		if reply, err := community.step(t, &DaemonForwardingCommunityParams{Run: first.Run, Standing: standing}); err == nil {
+			t.Errorf("a standing %+v was taken: %+v", standing, reply)
 		}
-		return reply.Change, nil
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
-	defer cancel()
-	// the setup installed is a change the caller has not heard of
-	now, err := change(ctx, 0, nil)
-	if err != nil || now == 0 {
-		t.Fatalf("the first answer: %d, %v", now, err)
+}
+
+// Another hand of the same Sidecar begins only once the one before has ended, and a session's end ends its hand.
+func TestDaemonForwardingCommunityHandEndsWithItsSession(t *testing.T) {
+	running := make(chan struct{}, 1)
+	ended := make(chan error, 2)
+	community := newTestDaemonForwardingCommunity(func(ctx context.Context, sidecar *Sidecar, networkId Id, hand ForwardingCommunityHand) (*ForwardingCommunityHandResult, error) {
+		select {
+		case running <- struct{}{}:
+		default:
+			t.Error("two hands ran at once")
+		}
+		_, err := hand(ctx, &ForwarderCommunityPage{})
+		<-running
+		ended <- err
+		return nil, err
+	})
+	first, err := community.step(t, &DaemonForwardingCommunityParams{})
+	if err != nil {
+		t.Fatal(err)
 	}
-	type answer struct {
-		change uint64
-		err    error
+	second, err := community.step(t, &DaemonForwardingCommunityParams{})
+	if err != nil {
+		t.Fatal(err)
 	}
-	answered := make(chan answer, 1)
-	go func() {
-		next, err := change(ctx, now, nil)
-		answered <- answer{change: next, err: err}
-	}()
-	awaitTestParked(t, "a wait with nothing new", "select", "daemonForwardingChanges", answered)
-	world.sidecar.forwardingChanged()
-	if got := <-answered; got.err != nil || got.change != now+1 {
-		t.Fatalf("the wait answered %d, %v, want %d", got.change, got.err, now+1)
+	if err := <-ended; !errors.Is(err, context.Canceled) {
+		t.Fatalf("the hand another replaced ended with %v", err)
 	}
-	ended := make(chan struct{})
-	close(ended)
-	if _, err := change(ctx, now+1, ended); !errors.Is(err, errDaemonForwardingSessionEnded) {
-		t.Fatalf("a wait whose session ended: %v", err)
+	if _, err := community.step(t, &DaemonForwardingCommunityParams{Run: first.Run, Refusal: "late"}); !errors.Is(err, ErrDaemonForwardingCommunityRun) {
+		t.Fatalf("a step of the replaced hand: %v", err)
 	}
-	world.sidecar.clock = testForwardingPassedClock{Clock: world.sidecar.clock}
-	if same, err := change(ctx, now+1, nil); err != nil || same != now+1 {
-		t.Fatalf("a wait at its bound: %d, %v", same, err)
+	if second.Run == first.Run {
+		t.Fatal("two hands took one name")
+	}
+	close(community.sessionDone)
+	select {
+	case err := <-ended:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("the hand ended with %v", err)
+		}
+	case <-t.Context().Done():
+		t.Fatal("the hand outlived its session")
 	}
 }

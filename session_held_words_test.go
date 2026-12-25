@@ -138,6 +138,7 @@ type testSessionTick struct {
 	stopped  bool
 }
 
+// A clock that stands still and keeps each wait for the test to run.
 type testSessionTickClock struct {
 	testRecordStillClock
 	ticks []*testSessionTick
@@ -276,7 +277,7 @@ func TestSessionHoldIsCheckedSoonAgainUntilTheStoreIsRead(t *testing.T) {
 		hold.clock.next(t, "with the store unread", delay).fire()
 		delay *= 2
 	}
-	hold.statusErr, hold.status = nil, &SessionStoreStatus{HolderId: Id{1}, DiskBytes: 1 << 40, FreeBytes: 1 << 39}
+	hold.statusErr, hold.status = nil, &SessionStoreStatus{HolderId: Id{1}, DiskBytes: 1024 * 1024 * 1024 * 1024, FreeBytes: 512 * 1024 * 1024 * 1024}
 	hold.clock.next(t, "with the holder back", delay).fire()
 	if left := hold.left(t); left != 1 {
 		t.Fatalf("%d bodies left once the store was read", left)
@@ -345,7 +346,7 @@ func TestSessionBodiesHeldByAClosedTabLeaveAtTheNextOne(t *testing.T) {
 // waits, and the change of store brings the check that lets it go.
 func TestSessionHoldIsCheckedAsTheStoreChangesUnderAnOpenTab(t *testing.T) {
 	hold := newTestSessionHold(t)
-	hold.status = &SessionStoreStatus{HolderId: Id{1}, DiskBytes: 1 << 40, FreeBytes: 1 << 39}
+	hold.status = &SessionStoreStatus{HolderId: Id{1}, DiskBytes: 1024 * 1024 * 1024 * 1024, FreeBytes: 512 * 1024 * 1024 * 1024}
 	hold.arm()
 	hold.clock.next(t, "at the start", hold.settings.HolderCheckDelay).fire()
 	if left := hold.say(t, "before the move"); left != 1 {

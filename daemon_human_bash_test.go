@@ -2,6 +2,8 @@
 
 package sidecar
 
+// Whose a command is, by the process that sent it (daemon_human_bash.go).
+
 import (
 	"context"
 	"errors"

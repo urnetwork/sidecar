@@ -308,3 +308,65 @@ func TestComputeOverrunStopLandsAThrottledBase(t *testing.T) {
 		}
 	}
 }
+
+// A stop or a resume whose signed edit landed, and whose answer the broker never took, is made again by the person. The
+// edit finds its own in force and stands, with no second push, in a network's document and in its block-alone record.
+func TestComputeOverrunStopMadeAgainStands(t *testing.T) {
+	for _, document := range []bool{false, true} {
+		world := newTestNetworkDisclosureReview(t, document)
+		core := world.core
+		for index, stopped := range []bool{true, true, false, false} {
+			writer, state, tip, err := core.aclSaveContext(t.Context(), false)
+			if err != nil {
+				t.Fatalf("document %t, edit %d: %v", document, index, err)
+			}
+			actor := &computeNetworkDisclosureActor{writer: writer, state: state, tip: tip, now: core.clock.Now(), repoKeyAt: core.aclRepoKeyAt()}
+			if err := core.finishDirectStopped(t.Context(), writer, actor.setDirectStopped(t.Context(), "engy", stopped)); err != nil {
+				t.Fatalf("document %t, edit %d, stopped %t: %v", document, index, stopped, err)
+			}
+			if core.directStopped("engy") != stopped || core.directStopped("saygm") || world.ref.prepared != index/2+1 {
+				t.Fatalf("document %t, edit %d: stopped %t after %d pushes", document, index, core.directStopped("engy"), world.ref.prepared)
+			}
+		}
+	}
+}
+
+// A person whose stop landed in the signed policy alone, its answer lost on the way to the broker, finds the question
+// still open. Their Keep using takes the stop back out of the policy, so the provider they kept is used.
+func TestComputeOverrunKeepLiftsAStopTheBrokerNeverTook(t *testing.T) {
+	world := newTestNetworkDisclosureReview(t, false)
+	core := world.core
+	core.sidecarApi = world.api
+	writer, state, tip, err := core.aclSaveContext(t.Context(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := &computeNetworkDisclosureActor{writer: writer, state: state, tip: tip, now: core.clock.Now(), repoKeyAt: core.aclRepoKeyAt()}
+	if err := actor.setDirectStopped(t.Context(), "engy", true); err != nil || !core.directStopped("engy") {
+		t.Fatalf("the stop did not land: %v", err)
+	}
+	publish := world.transport.answer
+	answers := []string{}
+	world.transport.answer = func(request *http.Request, body []byte) (*http.Response, error) {
+		if !strings.HasSuffix(request.URL.Path, "/compute/overruns") {
+			return publish(request, body)
+		}
+		if request.Method == http.MethodGet {
+			return syntheticResponse(request, http.StatusOK, `{"can_answer":true,"providers":[{"provider":"engy","state":"in_use","open":true,"revision":1,"count":1,"overrun_nano_usd":1}],"overruns":[]}`, nil), nil
+		}
+		answers = append(answers, string(body))
+		return syntheticResponse(request, http.StatusOK, `{"revision":2}`, nil), nil
+	}
+	client, err := NewComputeClient(&ComputeClientArgs{Host: core, Clock: core.clock, manual: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.Close)
+	decision := ComputeProviderDecision{Provider: "engy", Answer: "keep", Revision: 1}
+	if err := client.AnswerOverrun(t.Context(), decision, SidecarActConfirmed); err != nil {
+		t.Fatalf("Keep using: %v", err)
+	}
+	if core.directStopped("engy") || len(answers) != 1 || !strings.Contains(answers[0], `"keep"`) {
+		t.Fatalf("the kept provider is stopped %t after the answers %v", core.directStopped("engy"), answers)
+	}
+}

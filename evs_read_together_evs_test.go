@@ -2,6 +2,8 @@
 
 package sidecar_test
 
+// The small files of one push read together, counted at evs.
+
 import (
 	"bytes"
 	"errors"
