@@ -155,8 +155,8 @@ func (self *ComputePolicyView) NetworkModels() *ComputeNetworkModels {
 	}
 	models.Egress = self.block.ModelEgress
 	models.Residency = self.block.Residency
-	// An ordinary policy edit can be an Admin's. There is no separate
-	// Owner attestation or billing eligibility producer on this version.
+	// An ordinary policy edit can be an Admin's. There is no separate Owner attestation on this version, and where the
+	// network is billed is not the policy's to say (Sidecar.computeNetworkModels).
 	models.AnonymousEu = self.block.AnonymousEu != nil && *self.block.AnonymousEu
 	models.Tiers = slices.Clone(self.block.Tiers)
 	models.PrivateNamedOnly = self.block.Tiers == nil && self.block.AnonymousPrivate != nil && !*self.block.AnonymousPrivate
@@ -404,6 +404,14 @@ func (self *ComputePolicyView) ProgramsShare() protocol.ProgramsShareMode {
 	return ProgramsShareModeOf(self.block.Programs.Share)
 }
 
+// The policy's part of the gate with what api says of the network's payments: outside the EEA and the UK an anonymous
+// holder needs no exception (DESIGN-COMPUTE.md §4.3.1, §59.6).
+func (self *Sidecar) computeNetworkModels(view *ComputePolicyView) *ComputeNetworkModels {
+	models := view.NetworkModels()
+	models.outsideEuAndUk = self.billedOutsideEuAndUk()
+	return models
+}
+
 // The network's floor and providers for INFER's router (InferComputeBlockSource), read at each check.
 type sidecarComputeBlockSource struct {
 	sidecar *Sidecar
@@ -416,7 +424,7 @@ func (self *sidecarComputeBlockSource) ComputeNetworkModels(ctx context.Context)
 	if err != nil {
 		return nil, err
 	}
-	models := view.NetworkModels()
+	models := self.sidecar.computeNetworkModels(view)
 	if device, ok := any(self.sidecar).(interface{ pausedDirectProviders() []string }); ok {
 		models.DirectPaused = device.pausedDirectProviders()
 	}

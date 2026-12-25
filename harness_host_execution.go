@@ -124,7 +124,7 @@ func (self *HarnessCall) toolLease(ctx context.Context, tier string, args []byte
 		work.restartable = tier == HarnessToolTierRead
 	case "write", "edit":
 		work.bytes = int64(len(args))
-	case HarnessToolGit:
+	case HarnessToolGit, HarnessToolJj:
 	case harnessToolBash:
 		work.shell = true
 		work.short = false

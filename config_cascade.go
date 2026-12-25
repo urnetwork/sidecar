@@ -476,6 +476,10 @@ func configKeepOwnersBindings(next *configStateBuilder, closure *ConfigCascadeCl
 				kept.KeptAt = n
 				if kept.GetContestedAt() == 0 && kept.GetTimeMs() != 0 && timeMs < kept.GetTimeMs()+configFreshCodeMs {
 					kept.ContestedAt = n
+					if i == 0 {
+						// what waits with the code in effect
+						configEndAlone(next, memberId)
+					}
 				}
 			}
 		}

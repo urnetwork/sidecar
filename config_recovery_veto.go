@@ -5,7 +5,7 @@
 //	              AdminSet member's admitted device, never the proposed device or a read_only one, and countersigned
 //	              as the presence row asks. An Owner's own recovery takes an Owner's device, the person's own among
 //	              them, that its person agreed to (owner decision 1343; config_recovery_owner.go): an Admin is told of
-//	              it and can't stop it. By a device that the same code let in it is valid and closes nothing: the
+//	              it and can't stop it. By a device that a code of the person's let in it is valid and closes nothing: the
 //	              recovery then takes its signatures (owner decision 1376). It counts on the log alone, and no device
 //	              holds it
 //	precedence  a device that held a valid veto before it applied a refuses the activation: its log forks at a; one
@@ -89,7 +89,7 @@ func configCheckRecoveryVeto(state *ConfigState, statement *configStatement) err
 		if state.vetoesOwnRemoval(proposal, statement.signers, statement.timeMs) {
 			return fmt.Errorf("%w: a veto by the device to remove, which an Owner's other device signed", ErrConfigAuthority)
 		}
-		if state.contests(proposal, statement.signers) && proposal.row.GetContestedAt() != 0 {
+		if state.contests(proposal, statement.signers) && !proposal.row.GetAlone() {
 			return fmt.Errorf("%w: the recovery takes its signatures already", ErrConfigRule)
 		}
 	}
@@ -105,10 +105,7 @@ func configApplyRecoveryVeto(next *configStateBuilder, statement *configStatemen
 	}
 	proposal := next.proposal([sha256.Size]byte(proposalId))
 	if next.state.recordedFeatureOn(AuthFeatureTeamRoles) && next.state.contests(proposal, statement.signers) {
-		contested := *proposal
-		contested.row = proto.Clone(proposal.row).(*bridge.ProposalRow)
-		contested.row.ContestedAt = statement.n
-		next.putProposal(&contested)
+		next.setAlone(proposal, false)
 		return nil
 	}
 	next.closeProposal([sha256.Size]byte(proposalId), statement.n, ConfigProposalVetoed)

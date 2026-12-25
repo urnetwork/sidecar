@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -101,13 +102,6 @@ func (self *goAppTestDevice) stop() {
 	self.world.awaitFollowers(0)
 }
 
-// Has the run write as id, as one does once it joined with a sidecar of its own.
-func (self *goAppRun) joinAs(id Id) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.joinedId = &id
-}
-
 func (self *goAppTestWorld) awaitFollowers(count int) {
 	self.t.Helper()
 	self.await(fmt.Sprintf("%d followed folders", count), func() bool { return self.storage.followerCount() == count })
@@ -145,30 +139,119 @@ func TestGoAppFollowsAFolder(t *testing.T) {
 	}
 }
 
-// WASM-15: a program hears its own writes, marked, and another device's copy of it isn't the same program. With skipOwn
-// it doesn't hear them, and one of them hides nothing that somebody else changed at the same path.
+// Waits until every followed folder was told of all changes up to now.
+func (self *goAppTestWorld) awaitFollowed() {
+	self.t.Helper()
+	self.await("the watches to have read what changed", func() bool {
+		self.storage.stateLock.Lock()
+		defer self.storage.stateLock.Unlock()
+		for follower := range self.storage.followers {
+			if follower.at != len(self.storage.changes) {
+				return false
+			}
+		}
+		return true
+	})
+}
+
+// WASM-15: a program hears its own writes, marked. What the device's other programs write isn't its own, though one
+// device signs both, and neither is what another device's copy of it writes. With skipOwn it doesn't hear its own, and
+// one of them hides nothing that somebody else changed at the same path.
 func TestGoAppHearsItsOwnWritesMarked(t *testing.T) {
 	for _, skipOwn := range []bool{false, true} {
 		world := newGoAppTestWorld(t)
 		device := world.addDevice("laptop", world.host())
-		own, copied := NewId(), NewId()
-		ask, sha256 := device.follow(map[string]any{"folder": "notes", "skipOwn": skipOwn})
+		asks, told := make(chan struct{}, 1), make(chan []*wire.WatchEvent, 1)
+		writes, written := make(chan map[string]any, 1), make(chan struct{}, 1)
+		sha256 := device.build(goAppTestSource, func(program *goAppTestProgram) int {
+			watch := program.watch(map[string]any{"folder": "notes", "skipOwn": skipOwn})
+			for {
+				select {
+				case <-asks:
+					told <- watch.next()
+				case args := <-writes:
+					program.call("evs.write", args, "mine").want(t, "a write", 0)
+					written <- struct{}{}
+				case <-program.ctx.Done():
+					return 0
+				}
+			}
+		})
 		device.runWithLeave(sha256)
 		world.awaitFollowers(1)
-		device.liveRun().joinAs(own)
-		world.storage.putAll(
-			&goAppTestVersion{path: "notes-api/notes/mine", signerId: own, provenance: &EvsPushProvenance{}},
-			&goAppTestVersion{path: "notes-api/notes/both", signerId: copied, provenance: &EvsPushProvenance{}},
-			&goAppTestVersion{path: "notes-api/notes/theirs", signerId: copied, provenance: &EvsPushProvenance{}},
-			&goAppTestVersion{path: "notes-api/notes/both", signerId: own, provenance: &EvsPushProvenance{}},
-		)
+		write := func(args map[string]any) {
+			writes <- args
+			world.await("a write of its own", func() bool { return len(written) == 1 })
+			<-written
+		}
+		put := func(path string, signerId Id) {
+			world.storage.putAll(&goAppTestVersion{path: "notes-api/notes/" + path, signerId: signerId, provenance: &EvsPushProvenance{}})
+		}
+		write(map[string]any{"path": "notes/mine"})
+		put("both", NewId())
+		put("theirs", device.id)
+		write(map[string]any{"path": "notes/both", "version": "1"})
+		world.awaitFollowed()
 		want := []string{"created mine own", "created theirs", "written both own"}
 		if skipOwn {
 			want = []string{"created both", "created theirs"}
 		}
-		if got := goAppWatchText(ask()); !slices.Equal(got, want) {
+		asks <- struct{}{}
+		world.await("the answer to a watch", func() bool { return len(told) == 1 })
+		if got := goAppWatchText(<-told); !slices.Equal(got, want) {
 			t.Errorf("skipping its own %t, it was told %v, want %v", skipOwn, got, want)
 		}
+	}
+}
+
+// A push that is heard of before its write has the answer waits for it, and only for the writes in its own repo. A write
+// that waited in the device's queue is known by the push that it became, and one that ended otherwise is nobody's.
+func TestGoAppKnowsItsOwnPushes(t *testing.T) {
+	repoId, otherId := NewId(), NewId()
+	own := &goAppOwnWrites{}
+	queueIdEntries := map[Id]*EvsQueueEntry{}
+	look := func(queueId Id) (*EvsQueueEntry, error) { return queueIdEntries[queueId], nil }
+	made := func(repoId Id, version uint64) bool {
+		return own.made(t.Context(), goAppPush{repoId: repoId, version: version}, look)
+	}
+	if made(repoId, 1) {
+		t.Error("a run that wrote nothing made a push")
+	}
+	note := own.begin(repoId)
+	if made(otherId, 7) {
+		t.Error("a write in one repo made a push in another")
+	}
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	if own.made(ended, goAppPush{repoId: repoId, version: 7}, look) {
+		t.Error("a watch that is over was told of a push before its write had the answer")
+	}
+	heard := make(chan bool, 1)
+	go func() { heard <- made(repoId, 7) }()
+	note(&EvsWriteResult{Version: 7})
+	if !<-heard || !made(repoId, 7) || made(repoId, 8) || made(otherId, 7) {
+		t.Error("the push of its write isn't told apart")
+	}
+	own.begin(repoId)(nil)
+
+	queueId, refusedId := NewId(), NewId()
+	own.begin(repoId)(&EvsWriteResult{Queued: &EvsQueued{QueueId: queueId}})
+	own.begin(repoId)(&EvsWriteResult{Queued: &EvsQueued{QueueId: refusedId}})
+	queueIdEntries[queueId] = &EvsQueueEntry{QueueId: queueId, State: EvsQueueWaiting}
+	queueIdEntries[refusedId] = &EvsQueueEntry{QueueId: refusedId, State: EvsQueueRefused, CommitVersion: 9}
+	if made(repoId, 9) || len(own.queued) != 1 {
+		t.Errorf("a change that waits, or was refused, made a push: %d wait", len(own.queued))
+	}
+	queueIdEntries[queueId] = &EvsQueueEntry{QueueId: queueId, State: EvsQueueCommitted, CommitVersion: 9}
+	if !made(repoId, 9) || len(own.queued) != 0 {
+		t.Error("the push of a change that had waited isn't its own")
+	}
+
+	for version := range uint64(goAppOwnPushMaxCount) {
+		own.begin(otherId)(&EvsWriteResult{Version: version + 1})
+	}
+	if made(repoId, 7) || !made(otherId, 1) || !made(otherId, goAppOwnPushMaxCount) || len(own.pushes) != goAppOwnPushMaxCount {
+		t.Errorf("it keeps %d pushes, the oldest or none of the newest", len(own.pushes))
 	}
 }
 
@@ -417,7 +500,6 @@ func TestGoAppThatSetsItselfOffIsHeldByTheStorage(t *testing.T) {
 	})
 	device.runWithLeave(sha256)
 	world.awaitFollowers(1)
-	device.liveRun().joinAs(device.id)
 	for range allowed {
 		world.storage.pushes <- struct{}{}
 	}

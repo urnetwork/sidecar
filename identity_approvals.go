@@ -291,7 +291,7 @@ func (self *Sidecar) recoveryVeto(proposalIdHex string) (takes bool, asksSignatu
 	if !state.contests(proposal, []ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: identity.SidecarId}}) {
 		return true, false
 	}
-	return proposal.row.GetContestedAt() == 0, true
+	return proposal.row.GetAlone(), true
 }
 
 // A rebind or an unseen recovery: an approval-capable device revokes; anyone may dismiss.

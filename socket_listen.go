@@ -494,6 +494,9 @@ func (self *SocketListener) acceptStream(ctx context.Context, generation *socket
 	conn.signedTicket = append([]byte(nil), request.ticketBytes...)
 	select {
 	case self.accepted <- conn:
+		if request.peer != nil {
+			self.component.noteGoApp(self, conn, request.peer.SidecarId)
+		}
 		return nil
 	default:
 		// in flight bounds the queue, so this is a close racing the accept

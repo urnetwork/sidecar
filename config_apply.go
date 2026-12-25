@@ -963,8 +963,8 @@ func (self *ConfigState) verifySigner(signed *bridge.Signed, purpose string, sig
 // The type's rule at state: 0x11xx by ACL's rules, the rest by the table, a type with no rule refused.
 func configCheckStatement(state *ConfigState, statement *configStatement) error {
 	if statement.signedType>>8 == 0x11 {
-		if statement.signedType == bridge.SignedType_SIGNED_SUSPEND {
-			// one that would end an Owner's recovery (config_recovery_owner.go)
+		if statement.signedType == bridge.SignedType_SIGNED_SUSPEND || statement.signedType == bridge.SignedType_SIGNED_UNSUSPEND {
+			// one that would end an Owner's recovery (config_recovery_owner.go), or shut out who manages the network
 			if err := configCheckOwnerSigned(state, statement); err != nil {
 				return err
 			}

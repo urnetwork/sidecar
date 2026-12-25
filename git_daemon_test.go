@@ -158,7 +158,7 @@ func gitDaemonMethods(t *testing.T, network sidecar.DaemonGitNetwork) (*sidecar.
 	methods := sidecar.DaemonGitMethods(&sidecar.DaemonGitBackends{
 		Network: func(call *sidecar.DaemonCall, name string) (sidecar.DaemonGitNetwork, error) { return network, nil },
 	})
-	if len(methods) != 2 || methods[0].Name != sidecar.DaemonMethodGitRun || methods[1].Name != sidecar.DaemonMethodGitStatus || methods[0].Confirm || methods[0].Network {
+	if len(methods) != 3 || methods[0].Name != sidecar.DaemonMethodGitRun || methods[1].Name != sidecar.DaemonMethodGitStatus || methods[0].Confirm || methods[0].Network {
 		t.Fatalf("the git methods: %+v", methods)
 	}
 	return methods[0], methods[1]

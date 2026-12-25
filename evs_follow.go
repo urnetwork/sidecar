@@ -57,8 +57,8 @@ type EvsFollowArgs struct {
 	Folder string
 	// an earlier change's Since, to go on after it, "" for from now on
 	Since string
-	// whether a signer's pushes are passed over, nil for none
-	Skip func(signerSidecarId Id) bool
+	// whether a push is passed over, by its signer and its version of the ref, nil for none
+	Skip func(signerSidecarId Id, version uint64) bool
 }
 
 // What happened to a file.
@@ -78,6 +78,8 @@ type EvsFolderChange struct {
 	// where to go on after this change
 	Since           string
 	SignerSidecarId Id
+	// the version of the ref that the push made
+	Version uint64
 	// of the push, nil where it isn't known, as EvsFileInfo's
 	Provenance *EvsPushProvenance
 }
@@ -146,7 +148,7 @@ type evsFolderFollower struct {
 	refId  Id
 	folder string
 	names  [][]byte
-	skip   func(signerSidecarId Id) bool
+	skip   func(signerSidecarId Id, version uint64) bool
 
 	subscription *EvsSubscription
 	changed      chan struct{}
@@ -284,7 +286,7 @@ func (self *evsFolderFollower) Next(ctx context.Context) (*EvsFolderChanges, err
 		if err != nil {
 			return told, err
 		}
-		skipped := self.skip != nil && self.skip(signerId)
+		skipped := self.skip != nil && self.skip(signerId, statement.Version)
 		if !named {
 			if !skipped {
 				return rescan()
@@ -295,7 +297,7 @@ func (self *evsFolderFollower) Next(ctx context.Context) (*EvsFolderChanges, err
 		at := &evsLogPoint{version: statement.Version, chain: statement.Chain}
 		if !skipped {
 			for i, change := range changes {
-				change.Since = at.String()
+				change.Since, change.Version = at.String(), statement.Version
 				if i+1 < len(changes) {
 					change.Since = (&evsLogPoint{version: self.point.version, chain: self.point.chain, handled: i + 1}).String()
 				}

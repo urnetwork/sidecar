@@ -5,8 +5,9 @@
 //
 //	approvals.unlock.policy        what the network's policy says, for every member. With "on" it also answers the plan
 //	                               that turns the switch, whose digest goes back with the save. Changes nothing
-//	approvals.unlock.set           turns it, a Confirm method in control mode, against that digest. The policy's own
-//	                               save decides who may: anyone else is told that this device changes no policy
+//	approvals.unlock.set           turns it, a Confirm method in control mode, against that digest, refused under a
+//	                               harness as the policy's other saves are. The policy's own save decides who may:
+//	                               anyone else is told that this device changes no policy
 //
 // Neither asks for an unlock: the switch approves no request.
 
@@ -62,11 +63,16 @@ type DaemonApprovalsUnlockPolicyReply struct {
 	LeftOut []*ConfigLeftOutRecord `json:"left_out,omitempty"`
 }
 
-// The two methods, for a daemon of networks.
-func DaemonApprovalsUnlockPolicyMethods() []*DaemonMethod {
+// The two methods. hosted lists the daemon's networks.
+func DaemonApprovalsUnlockPolicyMethods(hosted func() []DaemonNetwork) []*DaemonMethod {
 	return []*DaemonMethod{
 		{Name: DaemonMethodApprovalsUnlockPolicy, Network: true, Handler: daemonApprovalsUnlockPolicy},
-		{Name: DaemonMethodApprovalsUnlockSet, Network: true, Confirm: true, Handler: daemonApprovalsUnlockPolicySet},
+		{Name: DaemonMethodApprovalsUnlockSet, Network: true, Confirm: true, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+			if !daemonCallFromApp(call) || harnessDaemonHostedAncestor(ctx, call, hosted, (*Sidecar).HarnessAncestor) {
+				return nil, ErrSidecarActMode
+			}
+			return daemonApprovalsUnlockPolicySet(ctx, call)
+		}},
 	}
 }
 
@@ -100,11 +106,8 @@ func daemonApprovalsUnlockPolicy(ctx context.Context, call *DaemonCall) (any, er
 	return reply, nil
 }
 
-// Saves a previewed change to the unlock switch; only the app may ask, and the digest names the preview.
+// Saves a previewed change to the unlock switch, for a call that may ask; the digest names the preview.
 func daemonApprovalsUnlockPolicySet(ctx context.Context, call *DaemonCall) (any, error) {
-	if !daemonCallFromApp(call) {
-		return nil, ErrSidecarActMode
-	}
 	params := &DaemonApprovalsUnlockPolicyParams{}
 	if err := decodeDaemonSocketParams(call, params); err != nil || params.On == nil {
 		return nil, ErrApprovalsUnlockPolicyInvalid
