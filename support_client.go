@@ -213,9 +213,9 @@ type supportHost interface {
 	supportAgentReaders(ctx context.Context, scope string, version uint32) (supportReaderPair, error)
 	SecretMatcher() (*SecretMatcher, error)
 	ScanSharedWrite(text []byte) ([]RedactMatch, error)
-	// Has the list ScanSharedWrite reads take what the person decided on their other devices, within a bounded wait
-	// (scrub_sidecar.go).
-	supportTakeDecisions(ctx context.Context)
+	// Has the list ScanSharedWrite reads take what the person decided on their other devices, within a bounded wait, and
+	// answers whether it did (scrub_sidecar.go).
+	supportTakeDecisions(ctx context.Context) bool
 	Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error
 	RegisterEffectLookup(kind SidecarActionKind, lookup SidecarEffectLookup) func()
 	Runs() (*RunStore, error)
@@ -299,8 +299,10 @@ type SupportClient struct {
 	personReadings supportPersonReadings
 	// what this process keeps of automatic reports (support_auto.go)
 	autoRun supportAutoRun
-	// when the pass last had the list take the person's other devices' decisions (checkHidden); the pass's alone
+	// when the list last took the person's other devices' decisions for a pass, and whether the pass under way has asked for
+	// them (checkHidden); the pass's alone
 	decisionsTaken time.Time
+	decisionsAsked bool
 
 	// held across a state file's read, change and write, outside stateLock
 	storeLock sync.Mutex
@@ -1359,6 +1361,7 @@ func (self *SupportClient) Wake(ctx context.Context) error {
 // so reads at each pass what tells the client nothing: a newly verified policy, or the network's block.
 func (self *SupportClient) pass() error {
 	defer self.markState()
+	self.decisionsAsked = false
 	if !self.settings.ServiceEnabled {
 		return ErrSupportUnavailable
 	}

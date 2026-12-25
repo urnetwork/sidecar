@@ -10806,7 +10806,9 @@ secrets     the record's redaction patterns (DESIGN §16.7) with the person's re
             taken as posted where support holds it; only what a file of it holds is refused then.
             While the scan cannot be made the message waits, hold scan_unavailable.
             Before the scan of what waited a minute the list takes what the person decided on their other devices, from a
-            read of their vault that began within ShareRetryTimeout, waiting HistorySyncTimeout at most.
+            read of their vault that began within ShareRetryTimeout, waiting HistorySyncTimeout at most. Where they
+            don't all come, for want of the vault or of a key, the message goes by the list as it is, and the next pass
+            with one that waited asks again.
             A match refuses an agent's message, secret_in_message, naming the pattern's class and the span, never the match,
             nothing sent or queued; a person's own message is warned and the person decides, as FB section 10.1 has it
 gate        W, or kind 27 (28.8)

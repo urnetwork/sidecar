@@ -279,17 +279,23 @@ type testSupportHost struct {
 	withdrawn []Id
 	// what the person's list and patterns find, nil for nothing
 	scanShared func(text []byte) ([]RedactMatch, error)
-	// brings what the person decided on their other devices, nil for nothing, and how often it was asked for
+	// brings what the person decided on their other devices, nil for nothing, how often it was asked for, and whether it does
+	// not come
 	takeDecisions      func()
 	takeDecisionsCount int
+	takeDecisionsFails bool
 }
 
-// Counts the call, and runs what the test set.
-func (self *testSupportHost) supportTakeDecisions(ctx context.Context) {
+// Counts the call, and runs what the test set unless the decisions are not to come.
+func (self *testSupportHost) supportTakeDecisions(ctx context.Context) bool {
 	self.takeDecisionsCount += 1
+	if self.takeDecisionsFails {
+		return false
+	}
 	if self.takeDecisions != nil {
 		self.takeDecisions()
 	}
+	return true
 }
 
 // The test's scan, nothing found where it set none.
