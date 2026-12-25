@@ -331,6 +331,7 @@ enum KeyAlg {
   KEY_ALG_SSH_RSA = 4;               // ssh-rsa of 3,072 bits or more (owner decision 821): sshsig evidence alone
   KEY_ALG_SSH_MLDSA44_ED25519 = 5;   // OpenSSH's ML-DSA-44 with Ed25519 composite (owner decision 821): sshsig
                                      // evidence alone
+  KEY_ALG_WEBAUTHN_RS256 = 6;        // webauthn-rs256: the RSA modulus alone, 2,048 to 4,096 bits
 }
 
 enum KeyPurpose {

@@ -117,6 +117,16 @@ func (self *testIsland) untilPhase(phase sidecar.StorageRestoreAlonePhase) *side
 
 // Lets a second pass every few milliseconds, for the waits between a component's tries, until the test ends.
 func passTestTime(ctx context.Context, net *sidecartest.Net) (stop func()) {
+	return passTestTimeAt(ctx, net, 20*time.Millisecond)
+}
+
+// How long a second takes while a storage is restored. A store's requests to its disk and its jobs have their limits by
+// the same clock, 10 seconds and two minutes, so a second must leave a disk time for a tenth of what it does on a device.
+const restoreTestSecond = 100 * time.Millisecond
+
+// Lets a second pass every each until stop, or until the test ends. Nothing else moves the clock meanwhile: a move over
+// days goes through them in seconds, and a job that starts on the way is out of time at once.
+func passTestTimeAt(ctx context.Context, net *sidecartest.Net, each time.Duration) (stop func()) {
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
@@ -125,7 +135,7 @@ func passTestTime(ctx context.Context, net *sidecartest.Net) (stop func()) {
 			net.Clock().Advance(time.Second)
 			select {
 			case <-ctx.Done():
-			case <-time.After(20 * time.Millisecond):
+			case <-time.After(each):
 			}
 		}
 	}()
@@ -149,7 +159,8 @@ func TestAPersonWithAnExportAndTheWordsAloneGetsBackIn(t *testing.T) {
 	}
 	networkId := sidecar.NewId()
 	api.SetPersonalOwner(networkId, sidecar.NewId())
-	defer passTestTime(ctx, net)()
+	stopTime := passTestTimeAt(ctx, net, restoreTestSecond)
+	defer func() { stopTime() }()
 
 	lost := newTestIsland(t, ctx, net, networkId, "lost")
 	lost.until("nobody started the network", func() bool {
@@ -245,7 +256,9 @@ func TestAPersonWithAnExportAndTheWordsAloneGetsBackIn(t *testing.T) {
 	if early, err := alone.running.StorageRestoreAloneGoOn(ctx, enter(words), sidecar.SidecarActConfirmed, nil); err != nil || early.Phase != sidecar.SidecarRecoveryPending {
 		t.Fatalf("the words before the 72 hours are over: %+v %v", early, err)
 	}
-	net.Clock().Advance(73 * time.Hour)
+	stopTime()
+	net.Clock().AdvanceTo(recovery.ActivatesAfter)
+	stopTime = passTestTimeAt(ctx, net, restoreTestSecond)
 	alone.until("the device is let in", func() bool {
 		_, status, err := alone.running.StorageRestoreAloneStatus(ctx)
 		return err == nil && status != nil && status.Admitted

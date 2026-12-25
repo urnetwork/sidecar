@@ -94,6 +94,22 @@ func (self *Sidecar) addInferNoModel(ctx context.Context, catalog *InferCatalog,
 	listing.NoModel = inferNoModelOf(catalog, filter, listing, pull != nil, func() bool { return self.hasOtherComputer(ctx) })
 }
 
+// Whether the person has another computer in this network that may be asked to run work: a listing's reading, which asks
+// none of them whether it answers. False where that can't be read.
+func (self *Sidecar) hasOtherComputer(ctx context.Context) bool {
+	identity := self.currentIdentity()
+	state, err := self.verifiedConfigState()
+	if identity == nil || err != nil || state.NetworkId() != identity.NetworkId {
+		return false
+	}
+	member, ok := configRowMember(state.SidecarRow(identity.SidecarId))
+	if !ok {
+		return false
+	}
+	rows, err := self.remoteHarnessViews(ctx, self.CaptureMemberTeamScope, member)
+	return err == nil && 0 < len(rows)
+}
+
 // The state for listing, nil where it has a model. Only a whole listing with its files' state tells: one asked for a
 // part, or whose files weren't read, says nothing. otherComputer says whether the person has another one here.
 func inferNoModelOf(catalog *InferCatalog, filter *InferModelsFilter, listing *InferModelsListing, filesRead bool, otherComputer func() bool) *InferNoModel {

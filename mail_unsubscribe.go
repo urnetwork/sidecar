@@ -164,6 +164,7 @@ func (self *MailClient) picturesEgress() (*FetchClient, FetchSessionOpener, erro
 	return self.mailEgress((*Sidecar).fetchExitOpener)
 }
 
+// The fetch client and session opener for unsubscribing, on the fetch route that openerOf opens.
 func (self *MailClient) mailEgress(openerOf func(sidecar *Sidecar, route *ComputeRoutePolicy) FetchSessionOpener) (*FetchClient, FetchSessionOpener, error) {
 	state := self.unsubscribeState()
 	state.stateLock.Lock()

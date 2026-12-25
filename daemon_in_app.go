@@ -31,6 +31,7 @@ type InAppDaemonNewerState struct {
 	Version string
 }
 
+// Says which version ran this instance last, and that this app is older.
 func (self *InAppDaemonNewerState) Error() string {
 	return "ur " + self.Version + " last ran this instance, and this app is older"
 }
@@ -129,6 +130,7 @@ func StartInAppDaemon(ctx context.Context, args *InAppDaemonArgs) (InAppDaemon, 
 	return started, nil
 }
 
+// Whether the daemon is done, without waiting for it.
 func inAppDaemonEnded(daemon InAppDaemon) bool {
 	select {
 	case <-daemon.Done():

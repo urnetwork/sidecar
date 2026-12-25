@@ -7,7 +7,7 @@
 // its loop infer_engine_helper.go, and LiteRT-LM's C API through purego infer_engine_litert.go, which only the ur_engine
 // build tag builds, so ur links no binding.
 //
-// This file holds what the helper's loop drives, the shape of LiteRT-LM's C API (§6.5: OpenAI-style JSON messages and
+// This file holds what the helper's loop drives, the shape of LiteRT-LM's C API (§6.5: JSON messages and
 // tools, a streaming callback, cancel): an inferEngineBackend loads a model into engines, an engine opens conversations,
 // and a conversation sends a message and streams the answer's chunks. Its rules come from the engine's known faults
 // (§6.5, [Rpt:bb], v0.19.1): a conversation lives on one engine, which runs one call at a time with one live
@@ -15,17 +15,23 @@
 // reused; a conversation takes tools or a schema, never both; multi-token prediction is never used with clone (#4641),
 // and nothing here clones.
 //
-// It also turns a call into the engine's JSON: §6.4's messages as OpenAI-style messages, the tools as OpenAI's function
-// tools, the effort as thinking on or off.
+// It also turns a call into the engine's JSON: §6.4's messages as the engine's messages, the tools as OpenAI's function
+// tools, the effort as thinking on or off. The engine renders them by the model's own template, which puts every text
+// into the prompt as it is, so a web page or a tool's answer holding one of the model's control tokens would open a turn
+// of the person's or a call of the model's: inferEngineDefused breaks each one in every text, name and value sent.
 
 package sidecar
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"regexp"
+	"slices"
 )
 
 // A conversation's mode: one per conversation (§6.5).
@@ -41,7 +47,7 @@ const (
 type inferEngineConversationConfig struct {
 	// The system text, every system message's text joined.
 	System string
-	// The messages before the one sent, OpenAI-style JSON array; nil for none.
+	// The messages before the one sent, a JSON array of inferEngineMessage; nil for none.
 	History json.RawMessage
 	Mode    inferEngineMode
 	// tools: OpenAI-style function tools, JSON array, their call syntax constrained.
@@ -50,6 +56,8 @@ type inferEngineConversationConfig struct {
 	Schema json.RawMessage
 	// Whether the model reasons (thinking), from the call's effort.
 	Thinking bool
+	// The temperature and top-p, which the engine takes for a whole conversation; nil for the model's own.
+	Sampling *InferSampling
 }
 
 // One send's arguments.
@@ -58,7 +66,6 @@ type inferEngineSendArgs struct {
 	MaxOutput int
 	// auto, none, required or a tool's name; tools mode only.
 	ToolChoice string
-	Sampling   *InferSampling
 }
 
 // One chunk of a streamed answer: a delta of its text or reasoning, or whole tool calls, which the engine parses before
@@ -90,7 +97,7 @@ type inferEngineModel interface {
 // One conversation on an engine. send and close run on the caller's goroutine one at a time; cancel may run from any
 // goroutine while send runs.
 type inferEngineConversation interface {
-	// Sends message, an OpenAI-style JSON message, streaming the answer's chunks, and returns its usage at its end.
+	// Sends message, an inferEngineMessage's JSON, streaming the answer's chunks, and returns its usage at its end.
 	send(message json.RawMessage, args *inferEngineSendArgs, chunk func(chunk *inferEngineChunk)) (*InferUsage, error)
 	// Stops a send in flight, which then returns errInferEngineCanceled; the conversation is then only closed.
 	cancel()
@@ -100,13 +107,16 @@ type inferEngineConversation interface {
 // What a send stopped by cancel returns.
 var errInferEngineCanceled = errors.New("the engine's call was canceled")
 
-// One OpenAI-style content part.
+// One content part: a text, an image, or in a tool's message one call's result.
 type inferEngineContentPart struct {
-	Type     string `json:"type"`
-	Text     string `json:"text,omitempty"`
-	MimeType string `json:"mime_type,omitempty"`
+	// text or image; empty for a tool's result
+	Type string `json:"type,omitempty"`
+	Text string `json:"text,omitempty"`
 	// an image's bytes in base64
-	Data string `json:"data,omitempty"`
+	Blob string `json:"blob,omitempty"`
+	// a tool's result: the name of the tool that was called, by which the model finds its call, and its answer
+	Name     string  `json:"name,omitempty"`
+	Response *string `json:"response,omitempty"`
 }
 
 // One OpenAI-style function call in an assistant message.
@@ -122,12 +132,12 @@ type inferEngineFunctionCallBody struct {
 	Arguments json.RawMessage `json:"arguments"`
 }
 
-// One OpenAI-style message, as the engine's conversation takes it.
+// One message, as the engine's conversation takes it. A tool's message holds the results of every call of the turn before
+// it, one part each, since the model answers once it has them all.
 type inferEngineMessage struct {
-	Role       string                     `json:"role"`
-	Content    []*inferEngineContentPart  `json:"content,omitempty"`
-	ToolCalls  []*inferEngineFunctionCall `json:"tool_calls,omitempty"`
-	ToolCallId string                     `json:"tool_call_id,omitempty"`
+	Role      string                     `json:"role"`
+	Content   []*inferEngineContentPart  `json:"content,omitempty"`
+	ToolCalls []*inferEngineFunctionCall `json:"tool_calls,omitempty"`
 }
 
 // One OpenAI-style function tool.
@@ -139,40 +149,89 @@ type inferEngineTool struct {
 // A function tool's name, description and argument schema.
 type inferEngineToolBody struct {
 	Name        string          `json:"name"`
-	Description string          `json:"description,omitempty"`
+	Description string          `json:"description"`
 	Parameters  json.RawMessage `json:"parameters,omitempty"`
 }
 
-// A tool call's arguments as a JSON object, as the engine takes them: the text itself where it is JSON, else the text
-// as a JSON string.
-func inferEngineArguments(arguments string) json.RawMessage {
-	if arguments != "" && json.Valid([]byte(arguments)) {
-		return json.RawMessage(arguments)
+// The control tokens of the models a manifest lists, by their form: Gemma 4's <|turn>, <turn|>, <|tool_response>, <|"|>,
+// <|image|> and their like, Gemma 3's <start_of_turn> and <end_of_turn>, and the ends of a text.
+var inferEngineControlTokenPattern = regexp.MustCompile(`<\|[A-Za-z_"]+\|?>|<[A-Za-z_]+\|>|<(?:start|end)_of_[a-z]+>|<(?:bos|eos)>`)
+
+// text with every control token broken by a space after its <, so the tokenizer reads it as the text it is.
+func inferEngineDefused(text string) string {
+	return inferEngineControlTokenPattern.ReplaceAllStringFunc(text, func(token string) string {
+		return "< " + token[1:]
+	})
+}
+
+// value, a decoded JSON value, with every key and text in it defused.
+func inferEngineDefusedValue(value any) any {
+	switch value := value.(type) {
+	case string:
+		return inferEngineDefused(value)
+	case []any:
+		for i, element := range value {
+			value[i] = inferEngineDefusedValue(element)
+		}
+		return value
+	case map[string]any:
+		defused := make(map[string]any, len(value))
+		for key, element := range value {
+			defused[inferEngineDefused(key)] = inferEngineDefusedValue(element)
+		}
+		return defused
 	}
-	quoted, _ := json.Marshal(arguments)
+	return value
+}
+
+// encoded, a JSON value, defused, its numbers as they are written; false where it is no JSON value.
+func inferEngineDefusedJson(encoded []byte) (json.RawMessage, bool) {
+	decoder := json.NewDecoder(bytes.NewReader(encoded))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil || decoder.More() {
+		return nil, false
+	}
+	defused, err := json.Marshal(inferEngineDefusedValue(value))
+	return defused, err == nil
+}
+
+// A tool call's arguments as a JSON object, as the engine takes them: the text's JSON where it is some, else the text as
+// a JSON string.
+func inferEngineArguments(arguments string) json.RawMessage {
+	if defused, ok := inferEngineDefusedJson([]byte(arguments)); ok {
+		return defused
+	}
+	quoted, _ := json.Marshal(inferEngineDefused(arguments))
 	return quoted
 }
 
-// message as the engine takes it. An assistant's reasoning is not sent back: the engine's thinking channel is its own,
-// and a sent-back think prefix confuses long conversations (#3445).
-func inferEngineMessageOf(message *InferMessage) (*inferEngineMessage, error) {
+// message as the engine takes it, toolNames the name of the tool each earlier call named, by its id. An assistant's
+// reasoning is not sent back: the engine's thinking channel is its own, and a sent-back think prefix confuses long
+// conversations (#3445). A tool's result is its text: the model's template takes no image in one.
+func inferEngineMessageOf(message *InferMessage, toolNames map[string]string) (*inferEngineMessage, error) {
+	converted := &inferEngineMessage{Role: string(message.Role)}
 	switch message.Role {
-	case InferRoleUser, InferRoleAssistant, InferRoleTool:
+	case InferRoleUser, InferRoleAssistant:
+	case InferRoleTool:
+		name, ok := toolNames[message.ToolCallId]
+		if !ok {
+			// its call was cut from the conversation
+			name = "unknown"
+		}
+		response := inferEngineDefused(message.Text())
+		converted.Content = []*inferEngineContentPart{{Name: name, Response: &response}}
+		return converted, nil
 	default:
 		return nil, fmt.Errorf("a %q message among the conversation's turns", message.Role)
 	}
-	converted := &inferEngineMessage{Role: string(message.Role), ToolCallId: message.ToolCallId}
 	for _, part := range message.Parts {
 		switch {
 		case part == nil:
 		case part.Kind == InferPartText:
-			converted.Content = append(converted.Content, &inferEngineContentPart{Type: "text", Text: part.Text})
+			converted.Content = append(converted.Content, &inferEngineContentPart{Type: "text", Text: inferEngineDefused(part.Text)})
 		case part.Kind == InferPartImage:
-			converted.Content = append(converted.Content, &inferEngineContentPart{
-				Type:     "image",
-				MimeType: part.MediaType,
-				Data:     base64.StdEncoding.EncodeToString(part.Data),
-			})
+			converted.Content = append(converted.Content, &inferEngineContentPart{Type: "image", Blob: base64.StdEncoding.EncodeToString(part.Data)})
 		default:
 			return nil, fmt.Errorf("a part of kind %q", part.Kind)
 		}
@@ -184,17 +243,19 @@ func inferEngineMessageOf(message *InferMessage) (*inferEngineMessage, error) {
 		converted.ToolCalls = append(converted.ToolCalls, &inferEngineFunctionCall{
 			Id:       call.Id,
 			Type:     "function",
-			Function: inferEngineFunctionCallBody{Name: call.Name, Arguments: inferEngineArguments(call.Arguments)},
+			Function: inferEngineFunctionCallBody{Name: inferEngineDefused(call.Name), Arguments: inferEngineArguments(call.Arguments)},
 		})
 	}
 	return converted, nil
 }
 
 // A call's conversation as the engine takes it: the system text, every system message's joined; the turns before the
-// last; and the last, which is sent. A call whose last message is not the person's or a tool's has nothing to answer.
+// last; and the last, which is sent. The results of one turn's tool calls, a message each here, are one turn there. A
+// call whose last message is not the person's or a tool's has nothing to answer.
 func inferEngineConversationOf(messages []*InferMessage) (string, []*inferEngineMessage, *inferEngineMessage, error) {
 	system := ""
 	turns := []*inferEngineMessage{}
+	toolNames := map[string]string{}
 	for _, message := range messages {
 		if message == nil {
 			continue
@@ -203,12 +264,19 @@ func inferEngineConversationOf(messages []*InferMessage) (string, []*inferEngine
 			if system != "" {
 				system += "\n\n"
 			}
-			system += message.Text()
+			system += inferEngineDefused(message.Text())
 			continue
 		}
-		turn, err := inferEngineMessageOf(message)
+		turn, err := inferEngineMessageOf(message, toolNames)
 		if err != nil {
 			return "", nil, nil, err
+		}
+		for _, call := range turn.ToolCalls {
+			toolNames[call.Id] = call.Function.Name
+		}
+		if turn.Role == string(InferRoleTool) && 0 < len(turns) && turns[len(turns)-1].Role == turn.Role {
+			turns[len(turns)-1].Content = append(turns[len(turns)-1].Content, turn.Content...)
+			continue
 		}
 		turns = append(turns, turn)
 	}
@@ -222,28 +290,108 @@ func inferEngineConversationOf(messages []*InferMessage) (string, []*inferEngine
 	return system, turns[:len(turns)-1], last, nil
 }
 
-// The tools as the engine takes them, a JSON array.
+// The tools as the engine takes them, a JSON array. Every tool has a description, which the model's template writes out
+// whether there is one or not.
 func inferEngineToolsJson(tools []*InferTool) (json.RawMessage, error) {
 	converted := []*inferEngineTool{}
 	for _, tool := range tools {
 		if tool == nil {
 			continue
 		}
-		converted = append(converted, &inferEngineTool{
-			Type:     "function",
-			Function: inferEngineToolBody{Name: tool.Name, Description: tool.Description, Parameters: tool.Schema},
-		})
+		body := inferEngineToolBody{Name: inferEngineDefused(tool.Name), Description: inferEngineDefused(tool.Description)}
+		if tool.Schema != nil {
+			parameters, ok := inferEngineDefusedJson(tool.Schema)
+			if !ok {
+				return nil, fmt.Errorf("the arguments of the tool %q are no JSON schema", tool.Name)
+			}
+			body.Parameters = parameters
+		}
+		converted = append(converted, &inferEngineTool{Type: "function", Function: body})
 	}
 	return json.Marshal(converted)
 }
 
-// A hash of a conversation's turns as the engine holds them, so a call that continues it is told from one that does not:
-// its system text and each turn's JSON, reasoning left out as the engine never takes it.
-func inferEngineHistoryHash(system string, turns []*inferEngineMessage) ([sha256.Size]byte, error) {
+// A call's tool choice as the engine takes it, OpenAI's JSON: the word, or the one tool it names.
+func inferEngineToolChoiceJson(toolChoice string) (json.RawMessage, error) {
+	if slices.Contains(inferOpenAiToolChoiceWords, toolChoice) {
+		return json.Marshal(toolChoice)
+	}
+	return json.Marshal(map[string]any{"type": "function", "function": map[string]string{"name": inferEngineDefused(toolChoice)}})
+}
+
+// A chunk of a stream as the engine gives it, a message's JSON: its text, whose content is parts or a string; its
+// reasoning, the text of its channels; and its tool calls, whole.
+func inferEngineChunkOf(encoded string) (*inferEngineChunk, error) {
+	message := &struct {
+		Content   json.RawMessage            `json:"content"`
+		Channels  map[string]string          `json:"channels"`
+		ToolCalls []*inferEngineFunctionCall `json:"tool_calls"`
+	}{}
+	if err := json.Unmarshal([]byte(encoded), message); err != nil {
+		return nil, errors.New("the engine's answer does not read")
+	}
+	chunk := &inferEngineChunk{}
+	parts := []*inferEngineContentPart{}
+	if 0 < len(message.Content) && json.Unmarshal(message.Content, &chunk.Text) != nil {
+		if err := json.Unmarshal(message.Content, &parts); err != nil {
+			return nil, errors.New("the engine's answer does not read")
+		}
+	}
+	for _, part := range parts {
+		if part != nil {
+			chunk.Text += part.Text
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(message.Channels)) {
+		chunk.Reasoning += message.Channels[name]
+	}
+	for _, call := range message.ToolCalls {
+		if call == nil || call.Function.Name == "" {
+			return nil, errors.New("the engine's tool call names no tool")
+		}
+		chunk.ToolCalls = append(chunk.ToolCalls, &inferEngineToolCall{Name: call.Function.Name, Arguments: call.Function.Arguments})
+	}
+	return chunk, nil
+}
+
+// The tokens a turn decoded, by the stats LiteRT-LM gives its final chunk; 0 where they name none.
+func inferEngineOutputTokenCount(encoded string) uint64 {
+	stats := &struct {
+		Metrics struct {
+			PlainSteps uint64 `json:"plain_steps"`
+		} `json:"metrics"`
+	}{}
+	if err := json.Unmarshal([]byte(encoded), stats); err != nil {
+		return 0
+	}
+	return stats.Metrics.PlainSteps
+}
+
+// A fault of the engine's, by its text: a conversation past the model's window is context_length, which its caller
+// answers by compacting, and any other engine_failed.
+func inferEngineFault(text string) *InferError {
+	if inferEngineWindowFullPattern.MatchString(text) {
+		return newInferError(InferErrorContextLength, "the conversation is past the model's window")
+	}
+	return newInferError(InferErrorEngineFailed, "%s", text)
+}
+
+// How LiteRT-LM says that a conversation is past its window.
+var inferEngineWindowFullPattern = regexp.MustCompile(`(?i)context window is full|maximum number of tokens|max number of tokens`)
+
+// A hash of a conversation as the engine holds it, so a call that continues it is told from one that does not: what it
+// opened with, whose tools, thinking and sampling the engine takes only then, and each turn's JSON, reasoning left out as
+// the engine never takes it.
+func inferEngineHistoryHash(config *inferEngineConversationConfig, turns []*inferEngineMessage) ([sha256.Size]byte, error) {
 	encoded, err := json.Marshal(struct {
-		System string                `json:"system"`
-		Turns  []*inferEngineMessage `json:"turns"`
-	}{System: system, Turns: turns})
+		System   string                `json:"system"`
+		Mode     inferEngineMode       `json:"mode"`
+		Tools    json.RawMessage       `json:"tools"`
+		Schema   json.RawMessage       `json:"schema"`
+		Thinking bool                  `json:"thinking"`
+		Sampling *InferSampling        `json:"sampling"`
+		Turns    []*inferEngineMessage `json:"turns"`
+	}{System: config.System, Mode: config.Mode, Tools: config.Tools, Schema: config.Schema, Thinking: config.Thinking, Sampling: config.Sampling, Turns: turns})
 	if err != nil {
 		return [sha256.Size]byte{}, err
 	}

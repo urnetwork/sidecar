@@ -515,6 +515,7 @@ type mailRemoteLoadReply struct {
 	Load Id `json:"load"`
 }
 
+// read_loaded_picture's request: a picture of a message under the load that fetched it.
 type mailRemoteLoadedPictureRequest struct {
 	mailRemoteSentPictureRequest
 	Load Id `json:"load"`
@@ -525,6 +526,7 @@ type mailRemoteErasedRequest struct {
 	Refs []*mailRemoteMessageRequest `json:"refs"`
 }
 
+// erased's answer, one for each message asked about.
 type mailRemoteErasedReply struct {
 	Erased []bool `json:"erased"`
 }
