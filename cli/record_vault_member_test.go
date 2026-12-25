@@ -318,6 +318,15 @@ func (self *testUrFollowWorld) awaitVault(engines *enginenet.Engines, devices ..
 		active, err := evs.Repo(vaultId).Activated(self.ctx)
 		return active, fmt.Sprint(err)
 	})
+	// the maker hears that from evs too, a look later, and what it writes before then waits in its spool
+	record, err := maker.Record()
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	member.await("the vault takes the maker's own captures", func() (bool, string) {
+		err := record.VaultReady()
+		return err == nil, fmt.Sprint(err)
+	})
 	// no hint reaches the devices of this world, by which the maker would hear that another waits for the key
 	for _, running := range devices {
 		if running != maker {
@@ -391,6 +400,10 @@ func (self *testMemberVaultWorld) vaultRefCount(running *sidecar.Sidecar, vaultI
 	defer store.Close()
 	if state, err := store.Refresh(self.ctx); err != nil || state.Repo(vaultId) == nil {
 		self.t.Fatalf("the store's own state doesn't hold the vault: %v", err)
+	}
+	// the exchange gives a token for the vault once its gate read the vault's statement too
+	if err := self.engines.Sync(self.ctx, self.networkId); err != nil {
+		self.t.Fatal(err)
 	}
 	listing, err := store.Evs.Repo(vaultId).ListRefs(self.ctx, nil)
 	if err != nil || !listing.All {

@@ -473,6 +473,9 @@ func TestNothingIsSealedForAVaultNobodyFinished(t *testing.T) {
 			run := &sidecar.SessionRun{RunId: sidecar.NewId()}
 			world.say(first, run, "0000000a", "", "the delivery comes on Tuesday")
 			world.awaitNothingSealed(record)
+			if err := record.VaultReady(); sidecar.RecordVaultWaitingReason(err) != sidecar.RecordVaultWaitingNotReady {
+				t.Fatalf("an unfinished vault takes captures: %v", err)
+			}
 			world.say(first, run, "0000000b", "0000000a", "and somebody has to be there")
 			// a thread can't wait in the spool, and says why
 			_, err = record.Writer().Append(&sidecar.RecordDraft{Kind: sidecar.RecordKindThread, Source: sidecar.RecordSourceObserved, NoSession: true, LogId: &begun,
@@ -485,6 +488,9 @@ func TestNothingIsSealedForAVaultNobodyFinished(t *testing.T) {
 				t.Fatalf("the vault begun was %s and is %s", begun, vaultId)
 			}
 			world.awaitChat(first, run.RunId, "the delivery comes on Tuesday", "and somebody has to be there")
+			if err := record.VaultReady(); err != nil {
+				t.Fatalf("a finished vault takes no captures: %v", err)
+			}
 			refs, err := record.Writer().Append(&sidecar.RecordDraft{Kind: sidecar.RecordKindNote, Source: sidecar.RecordSourceAgent, NoSession: true,
 				Body: &protocol.CoordinationBody{Text: "the last note"}})
 			if err != nil || len(refs) != 1 || refs[0].Spooled || refs[0].LogId != begun {

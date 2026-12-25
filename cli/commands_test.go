@@ -644,7 +644,11 @@ func TestUnlockShowsTheKeyStoresDialogForAPressAlone(t *testing.T) {
 				told <- method
 			})
 		}()
-		<-target.shown
+		select {
+		case <-target.shown:
+		case err := <-answered:
+			t.Fatalf("answered without a dialog: %v", err)
+		}
 		select {
 		case method := <-told:
 			if method != urNotificationKeyStoreDialog {

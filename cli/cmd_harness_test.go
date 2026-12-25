@@ -210,9 +210,22 @@ func TestUrHarnessJsonPassesEventsRaw(t *testing.T) {
 		"{\"type\":\"message_end\",\"agent\":\"" + agent + "\",\"seq\":3,\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"a\u009b2J‮b\"}]}}",
 		`{"type":"agent_settled","agent":"` + agent + `","seq":4,"aborted":false,"stopReason":"ended"}`,
 	}
-	fake.queue(4, false, raws...)
-	fake.queue(4, true)
-	if code := cli.main(context.Background(), []string{"ur", "harness", "--json"}); code != urExitOk {
+	go func() {
+		// the run answers the prompt: a view whose run is closed before its line was read sends none
+		for {
+			select {
+			case call := <-fake.called:
+				if call.method == sidecar.HarnessDaemonMethodPrompt {
+					fake.queue(4, false, raws...)
+					fake.queue(4, true)
+					return
+				}
+			case <-t.Context().Done():
+				return
+			}
+		}
+	}()
+	if code := cli.main(t.Context(), []string{"ur", "harness", "--json"}); code != urExitOk {
 		t.Fatalf("exit %d: %s", code, stderr.String())
 	}
 	lines := strings.Split(strings.TrimRight(stdout.String(), "\n"), "\n")
