@@ -57,6 +57,13 @@ func TestProgramTemplateVaultHeads(t *testing.T) {
 			t.Errorf("accepted %s", name)
 		}
 	}
+	// a sidecar that only deposits has a chain from its first entry on, which can follow the observation
+	for _, streams := range []bool{false, true} {
+		joined := map[Id]bool{runner: true, member: true, {3}: streams}
+		if proof.provesHeads(log, joined, entry) == streams {
+			t.Errorf("a writer the observation doesn't name, with a stream of its own %t, decides the proof", streams)
+		}
+	}
 	entry.Header.Header.Seq = 3
 	if proof.provesHeads(log, writers, entry) {
 		t.Fatal("accepted an intervening runner entry")
