@@ -182,6 +182,10 @@ func (self *mailRemoteCall) writeAttachment(ctx context.Context, args *MailAttac
 		return nil, err
 	}
 	reply, err := self.sendLong(ctx, MailRemoteCallAttachment, request)
+	if errors.Is(err, ErrMailClientInvalid) {
+		// the request is in shape, so what the receiver does not know is the call: its build is an earlier one
+		return nil, fmt.Errorf("%w: the receiver's build saves no attachments, and an update of it does", ErrMailUnbound)
+	}
 	if err != nil {
 		return nil, err
 	}

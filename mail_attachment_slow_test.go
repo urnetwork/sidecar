@@ -25,6 +25,8 @@ type testMailSlowReceiver struct {
 	body        []byte
 	sent        int
 	closed      bool
+	// refuses the call where it is set
+	refusal error
 }
 
 func (self *testMailSlowReceiver) Place(ctx context.Context, holdsMail bool) (*MailPlace, error) {
@@ -48,6 +50,9 @@ func (self *testMailSlowReceiver) wait(timeout time.Duration) error {
 
 func (self *testMailSlowReceiver) Call(ctx context.Context, call string, request []byte) (*MailRemoteReply, error) {
 	self.ctx = ctx
+	if self.refusal != nil {
+		return nil, self.refusal
+	}
 	if err := self.wait(self.answerAfter); err != nil {
 		return nil, &EvsHolderOfflineError{Err: err}
 	}
@@ -79,6 +84,25 @@ func (self *testMailSlowReceiver) Read(p []byte) (int, error) {
 func (self *testMailSlowReceiver) Close() error {
 	self.closed = true
 	return nil
+}
+
+// A receiver on a build from before attachments refuses the call as one out of shape. The person's save is not available yet
+// then, and what they asked for is not at fault. Its other refusals stand.
+func TestMailAttachmentFromAReceiverBeforeAttachments(t *testing.T) {
+	for code, want := range map[string]error{
+		mailRemoteCodeInvalid:     ErrMailUnbound,
+		mailRemoteCodeAbsent:      ErrMailViewEntryAbsent,
+		mailRemoteCodeNotReceiver: ErrMailOnReceiver,
+	} {
+		client := &MailClient{settings: DefaultMailSettings(), clock: DefaultSidecarSettings().ClockOrReal()}
+		call := &mailRemoteCall{client: client, remote: &testMailSlowReceiver{refusal: mailRemoteCodeError(code)}, listed: true, place: &MailPlace{
+			Kind: MailPlaceRemote, Online: true, Receiver: &MailPlaceReceiver{SidecarId: NewId(), Name: "desk"},
+		}}
+		part, err := call.writeAttachment(t.Context(), &MailAttachmentArgs{Id: NewId()}, io.Discard)
+		if part != nil || !errors.Is(err, want) || errors.Is(err, ErrMailClientInvalid) {
+			t.Errorf("%s: %+v, %v, want %v", code, part, err, want)
+		}
+	}
 }
 
 func TestMailAttachmentOutlastsACallAndNotASilence(t *testing.T) {
