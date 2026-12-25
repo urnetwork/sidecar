@@ -156,88 +156,19 @@ func urAclTestReplyOf(report *sidecar.AclPolicyTestReport) *urAclTestReply {
 	return reply
 }
 
-// One repo's readers before and after, ids as text.
-type urAclReaderChange struct {
-	RepoId  string   `json:"repo_id"`
-	Added   []string `json:"added,omitempty"`
-	Removed []string `json:"removed,omitempty"`
-}
-
-// One repo that cannot seat a reader.
-type urAclUnseated struct {
-	RepoId      string   `json:"repo_id"`
-	ReaderCount int      `json:"reader_count"`
-	SidecarIds  []string `json:"sidecar_ids,omitempty"`
-}
-
-// One new or changed resolve row.
-type urAclResolution struct {
-	Kind          string   `json:"kind"`
-	Text          string   `json:"text"`
-	Id            string   `json:"id"`
-	PreviousId    string   `json:"previous_id,omitempty"`
-	Role          string   `json:"role,omitempty"`
-	SidecarIds    []string `json:"sidecar_ids,omitempty"`
-	MemberUnknown bool     `json:"member_unknown,omitempty"`
-}
-
-// An ssh rule that lets nobody into the enclaves it names, as its check cannot be made yet.
-type urAclEnclaveCheck struct {
-	Dst   []string `json:"dst"`
-	Users []string `json:"users"`
-	Check string   `json:"check"`
-}
-
 // A save's preview, as acl.push.plan answers it.
 type urAclPlanReply struct {
-	NeedMembers   []string             `json:"need_members,omitempty"`
-	PreviewOnly   bool                 `json:"preview_only,omitempty"`
-	Digest        string               `json:"digest"`
-	Tests         *urAclTestReply      `json:"tests"`
-	Readers       []*urAclReaderChange `json:"readers,omitempty"`
-	Unseated      []*urAclUnseated     `json:"unseated,omitempty"`
-	EnclaveChecks []*urAclEnclaveCheck `json:"enclave_checks,omitempty"`
-	Resolutions   []*urAclResolution   `json:"resolutions,omitempty"`
-	RulesAdded    []string             `json:"rules_added,omitempty"`
-	RulesRemoved  []string             `json:"rules_removed,omitempty"`
-}
-
-// Ids as text.
-func urAclIds(ids []sidecar.Id) []string {
-	texts := make([]string, 0, len(ids))
-	for _, id := range ids {
-		texts = append(texts, id.String())
-	}
-	return texts
+	NeedMembers []string        `json:"need_members,omitempty"`
+	PreviewOnly bool            `json:"preview_only,omitempty"`
+	Digest      string          `json:"digest"`
+	Tests       *urAclTestReply `json:"tests"`
+	sidecar.AclSavePreviewAnswer
 }
 
 func urAclPlanReplyOf(plan *sidecar.AclSavePlan) *urAclPlanReply {
-	reply := &urAclPlanReply{Digest: hex.EncodeToString(plan.Digest[:]), Tests: urAclTestReplyOf(plan.Tests), PreviewOnly: plan.PreviewOnly}
-	preview := plan.Preview
-	for _, change := range preview.Readers {
-		reply.Readers = append(reply.Readers, &urAclReaderChange{RepoId: change.RepoId.String(), Added: urAclIds(change.Added), Removed: urAclIds(change.Removed)})
+	return &urAclPlanReply{
+		Digest: hex.EncodeToString(plan.Digest[:]), Tests: urAclTestReplyOf(plan.Tests), PreviewOnly: plan.PreviewOnly, AclSavePreviewAnswer: *plan.Preview.Answer(),
 	}
-	for _, unseated := range preview.Unseated {
-		reply.Unseated = append(reply.Unseated, &urAclUnseated{RepoId: unseated.RepoId.String(), ReaderCount: unseated.ReaderCount, SidecarIds: urAclIds(unseated.SidecarIds)})
-	}
-	for _, check := range preview.EnclaveChecks {
-		reply.EnclaveChecks = append(reply.EnclaveChecks, &urAclEnclaveCheck{Dst: check.Dst, Users: check.Users, Check: check.Check.String()})
-	}
-	for _, resolution := range preview.Resolutions {
-		row := &urAclResolution{Kind: resolution.Kind, Text: resolution.Text, Id: resolution.Id.String(), SidecarIds: urAclIds(resolution.SidecarIds), MemberUnknown: resolution.MemberUnknown}
-		if resolution.PreviousId != (sidecar.Id{}) {
-			row.PreviousId = resolution.PreviousId.String()
-		}
-		if resolution.Kind == "client" && resolution.Id == (sidecar.Id{}) {
-			row.Id = ""
-		}
-		if resolution.Kind == "user" && !resolution.MemberUnknown {
-			row.Role = strings.ToLower(strings.TrimPrefix(resolution.Role.String(), "MEMBER_ROLE_"))
-		}
-		reply.Resolutions = append(reply.Resolutions, row)
-	}
-	reply.RulesAdded, reply.RulesRemoved = urAclIds(preview.RulesAdded), urAclIds(preview.RulesRemoved)
-	return reply
 }
 
 // The saved base's position.
@@ -445,7 +376,7 @@ func runUrAclTest(ctx context.Context, cli *urCli, path string) error {
 }
 
 // Prints a save's preview for the person.
-func (self *urCli) printAclPlan(reply *urAclPlanReply) {
+func (self *urCli) printAclPlan(reply *sidecar.AclSavePreviewAnswer) {
 	for _, change := range reply.Readers {
 		self.printf("readers of %s: +%d -%d\n", change.RepoId, len(change.Added), len(change.Removed))
 		for _, added := range change.Added {
@@ -530,7 +461,7 @@ func runUrAclPush(ctx context.Context, cli *urCli, path string) error {
 	if plan.Tests == nil || plan.Digest == "" {
 		return errors.New("the daemon returned no complete access policy preview")
 	}
-	cli.printAclPlan(plan)
+	cli.printAclPlan(&plan.AclSavePreviewAnswer)
 	if err := cli.printAclTests(source, plan.Tests); err != nil {
 		return fmt.Errorf("nothing saved: %w", err)
 	}

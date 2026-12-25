@@ -587,7 +587,9 @@ barrier evs.reseed.part_append.after evsservice/reseed.go
 barrier evs.reseed.part_append.before evsservice/reseed.go
 barrier evs.reseed.slot_put.after evsservice/reseed.go
 barrier evs.reseed.slot_put.before evsservice/reseed.go
+barrier evs.reseed.statement_put.after evsservice/migrate_moved_again.go
 barrier evs.reseed.statement_put.after evsservice/reseed.go
+barrier evs.reseed.statement_put.before evsservice/migrate_moved_again.go
 barrier evs.reseed.statement_put.before evsservice/reseed.go
 barrier evs.shred.step.after evsservice/shred.go
 barrier evs.shred.step.before evsservice/shred.go
