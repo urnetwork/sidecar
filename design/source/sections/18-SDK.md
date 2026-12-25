@@ -259,6 +259,8 @@ func (self *Sidecar) SignEdgeLogin(origin string, nonceBase64 string, callback S
 	// remote: §5.8's Confirm method tls.edge_login.sign, sent with confirmed set, the bound call being the person's act in
 	// the app's UI; an unconfirmed call signs nothing (owner decision 489)
 func (self *Sidecar) CheckClock() // never blocks; at the app's foreground and at a clock change, the core's check
+func (self *Sidecar) DeviceClock() (string, error) // whether this device's clock is wrong, by how much, and the text
+	// (urnetwork/localizations' key) to show in place of "can't reach" or of a write that waits (DESIGN-MCP.md 51.27)
 	// ends the role's streams whose grants lapsed while the device slept (§13.17, §17.8; owner decision 803)
 func (self *Sidecar) GetSidecarId() *Id
 func (self *Sidecar) GetEvs() *SidecarEvs   // nil unless registered
