@@ -57,7 +57,7 @@ func TestRemoteCatalogRechecksTEEOnRetainedAnswer(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		signature := testAttestSign(t, world.keys.policy, ComputePolicyNamespace, built.Document)
+		signature := testAttestSign(t, world.keys.release, ComputePolicyNamespace, built.Document)
 		active, err = world.policyStore.Offer(built.Document, signature)
 		if err != nil {
 			t.Fatal(err)

@@ -8,11 +8,14 @@ package sidecar
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+	"unicode/utf16"
 )
 
 // A process tree a test writes by hand.
@@ -152,6 +155,270 @@ func TestToldProcessAncestorsNeverAnswersAPart(t *testing.T) {
 	}
 }
 
+// A process that lost its starter is placed by its group's and its session's leader, and by what started those: an
+// agent's shell that still runs, or a harness whose own group it is. A harness that only shares the session, as in a
+// person's terminal, is not among them, and neither is what has a dead leader's pid by now.
+func TestToldProcessStartersFollowsTheLeaders(t *testing.T) {
+	add := func(table testProcessTable, pid int, parentPid int, groupPid int, sessionPid int, name string) {
+		table.add(pid, parentPid, int64(pid*10), name)
+		table[pid].GroupPid, table[pid].SessionPid = groupPid, sessionPid
+	}
+	table := testProcessTable{}
+	// a person's terminal, with a harness in a group of its own
+	add(table, 10, 1, 10, 10, "bash")
+	add(table, 20, 10, 20, 10, "claude")
+	// the harness's shell in a session of its own, and one in the harness's group
+	add(table, 30, 20, 30, 30, "bash")
+	add(table, 31, 20, 20, 10, "sh")
+	starters := func(pid int) []int {
+		t.Helper()
+		found, err := toldProcessStartersOn(table, pid, 64, false)
+		if err != nil {
+			t.Fatalf("%d: %v", pid, err)
+		}
+		return ancestorPids(found)
+	}
+	for _, each := range []struct {
+		name       string
+		groupPid   int
+		sessionPid int
+		want       []int
+	}{
+		{"left by a shell that still runs", 30, 30, []int{40, 30, 20, 10}},
+		{"in a group of its own there", 40, 30, []int{40, 30, 20, 10}},
+		{"left by a shell in the harness's group", 20, 10, []int{40, 20, 10}},
+		{"a person's, left in the harness's terminal", 40, 10, []int{40, 10}},
+		{"of a session of its own", 40, 40, []int{40}},
+		{"whose leaders have ended", 39, 38, []int{40}},
+		{"outside this process's pids", 0, 0, []int{40}},
+	} {
+		add(table, 40, 1, each.groupPid, each.sessionPid, "ur")
+		if pids := starters(40); !slices.Equal(pids, each.want) {
+			t.Errorf("a program %s: %v, not %v", each.name, pids, each.want)
+		}
+	}
+	// what such a program started itself
+	add(table, 40, 1, 30, 30, "sh")
+	add(table, 41, 40, 41, 41, "ur")
+	if pids := starters(41); !slices.Equal(pids, []int{41, 40, 30, 20, 10}) {
+		t.Errorf("a program that a left one started: %v", pids)
+	}
+
+	// a leader whose ancestry does not read, and more leaders than the bound
+	delete(table, 10)
+	if _, err := toldProcessStartersOn(table, 40, 64, false); !errors.Is(err, ErrProcessAncestryUntold) {
+		t.Errorf("a leader with a parent that does not read: %v", err)
+	}
+	many := testProcessTable{}
+	add(many, 5, 1, 8, 4, "bash")
+	add(many, 6, 5, 3, 4, "bash")
+	add(many, 7, 6, 7, 2, "ur")
+	if _, err := toldProcessStartersOn(many, 7, 3, false); !errors.Is(err, ErrProcessAncestryUntold) {
+		t.Errorf("more leaders than the bound: %v", err)
+	}
+
+	// 40 goes to another group once its leader's pid was read, and 30 is another program's by then
+	changing := &testChangingProcessTable{testProcessTable: testProcessTable{}}
+	add(changing.testProcessTable, 30, 1, 30, 30, "other")
+	add(changing.testProcessTable, 40, 1, 30, 40, "ur")
+	changing.read = func(pid int) {
+		if pid == 30 {
+			changing.testProcessTable[40] = &ProcessInfo{Identity: ProcessIdentity{Pid: 40, StartMillis: 400}, ParentPid: 1, Name: "ur", GroupPid: 40, SessionPid: 40}
+		}
+	}
+	if found, err := toldProcessStartersOn(changing, 40, 64, false); err != nil || !slices.Equal(ancestorPids(found), []int{40}) {
+		t.Errorf("a group left meanwhile: %v, %v", ancestorPids(found), err)
+	}
+}
+
+// A process tree with the marks a test gives: an empty one for an environment without, no entry for one that does not
+// read.
+type testMarkTable struct {
+	testProcessTable
+	marks map[int]string
+}
+
+func (self *testMarkTable) Mark(pid int) (string, error) {
+	mark, ok := self.marks[pid]
+	if !ok {
+		return "", ErrProcessUnknown
+	}
+	return mark, nil
+}
+
+// An agent's program whose starter ended is the agent's by the mark in its environment, so every rule that would take
+// it for the person's, or answer that there is no run to taint, answers that it can't tell and notes the mark. The mark
+// says nothing where a run is found or the harness's program stands there, and no mark says nothing at all.
+func TestAgentMarkWhereNoStarterIsLeft(t *testing.T) {
+	_, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
+	runId := NewId()
+	if err := runs.Create(t.Context(), &RunFile{RunId: runId, Harness: "claude", ProcessId: 20, ProcessStartMillis: 200}); err != nil {
+		t.Fatal(err)
+	}
+	ingest := DefaultSidecarSettings().Ingest
+	const mark = "CLAUDE_CODE_CHILD_SESSION"
+	table := &testMarkTable{testProcessTable: testProcessTable{}}
+	table.add(10, 1, 100, "systemd")
+	table.add(20, 10, 200, "claude")
+	for _, each := range []struct {
+		name string
+		// 30 is what stands above the caller, 40, and leads its session
+		aboveName   string
+		aboveParent int
+		marks       map[int]string
+		// what is the person's alone is refused
+		under bool
+		// what had to taint a run is refused
+		untold bool
+	}{
+		{"an agent's, left running", "bash", 10, map[int]string{30: mark, 40: mark}, true, true},
+		{"the same with an emptied environment in a marked shell", "bash", 10, map[int]string{30: mark, 40: ""}, true, true},
+		{"left by an agent's node", "node", 10, map[int]string{30: mark, 40: mark}, true, true},
+		{"the same under node 24", "MainThread", 10, map[int]string{30: mark, 40: mark}, true, true},
+		{"left by an agent's ur", "ur", 10, map[int]string{30: mark, 40: mark}, true, true},
+		{"a person's", "bash", 10, map[int]string{30: "", 40: ""}, false, false},
+		{"a person's, whose shell's environment does not read", "bash", 10, map[int]string{40: ""}, false, false},
+		{"under a harness ur has no hooks in", "claude", 10, map[int]string{30: "", 40: mark}, true, false},
+		{"the same in node", "node", 10, map[int]string{30: "", 40: mark}, true, false},
+		{"the same in node 24", "MainThread", 10, map[int]string{30: "", 40: mark}, true, false},
+		{"under a harness that an agent left running", "claude", 10, map[int]string{30: mark, 40: mark}, true, false},
+		{"of the run", "bash", 20, map[int]string{30: mark, 40: mark}, true, false},
+	} {
+		table.add(30, each.aboveParent, 300, each.aboveName)
+		table.add(40, 30, 400, "ur")
+		table.testProcessTable[40].SessionPid = 30
+		table.marks = each.marks
+		ctx := withDaemonPeer(t.Context(), nil)
+		if under := harnessAncestorOn(ctx, runs, table, ingest, 40); under != each.under {
+			t.Errorf("a program %s: under a harness %t", each.name, under)
+		}
+		if sign := notedAgentSign(ctx); (sign != nil) != (each.under && each.aboveParent != 20) || sign != nil && sign.mark != mark {
+			t.Errorf("a program %s: noted %+v", each.name, sign)
+		}
+		ctx = withDaemonPeer(t.Context(), nil)
+		tainted := []Id{}
+		err := ancestorRunsOn(ctx, runs, table, ingest, 40, func(id Id) error { tainted = append(tainted, id); return nil })
+		if errors.Is(err, ErrProcessAgentUntold) != each.untold || !each.untold && err != nil || slices.Contains(tainted, runId) != (each.aboveParent == 20) {
+			t.Errorf("a program %s: tainted %v, %v", each.name, tainted, err)
+		}
+		run, err := supportCallerRunOn(ctx, runs, table, ingest, 40)
+		if errors.Is(err, ErrProcessAgentUntold) != each.untold || (run != nil) != (each.aboveParent == 20) {
+			t.Errorf("a program %s: support's run %v, %v", each.name, run, err)
+		}
+		found, err := webSearchAncestorRunsOn(ctx, runs, table, ingest, 40)
+		if errors.Is(err, ErrProcessAgentUntold) != each.untold || (len(found) == 1) != (each.aboveParent == 20) {
+			t.Errorf("a program %s: the search's runs %v, %v", each.name, found, err)
+		}
+		if sign := notedAgentSign(ctx); (sign != nil) != each.untold {
+			t.Errorf("a program %s: a read noted %+v", each.name, sign)
+		}
+	}
+	if !errors.Is(ErrProcessAgentUntold, ErrProcessAncestryUntold) {
+		t.Error("the refusal is not one of an ancestry that does not read")
+	}
+}
+
+// A caller whose own environment does not read cannot be told, but on a system that hides those of a person's programs
+// too: there one whose session's leader has ended. One that ended, or whose pid went to another meanwhile, has ended.
+func TestAgentMarkOfAnEnvironmentThatDoesNotRead(t *testing.T) {
+	table := &testMarkTable{testProcessTable: testProcessTable{}, marks: map[int]string{30: agentMarkVariable}}
+	table.add(30, 1, 300, "zsh")
+	mark := func(sessionPid int, hides bool) error {
+		table.add(40, 1, 400, "app")
+		table.testProcessTable[40].SessionPid = sessionPid
+		caller, err := table.Process(40)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return markProcesses(table, []*ProcessInfo{caller}, hides)
+	}
+	for _, sessionPid := range []int{0, 1, 30, 40, 39} {
+		if err := mark(sessionPid, false); !errors.Is(err, ErrProcessAncestryUntold) {
+			t.Errorf("session %d, where an environment reads: %v", sessionPid, err)
+		}
+		if err := mark(sessionPid, true); errors.Is(err, ErrProcessAncestryUntold) != (sessionPid == 39) {
+			t.Errorf("session %d, where a person's own is hidden: %v", sessionPid, err)
+		}
+	}
+	// Windows leaves a process the pid of a starter that has ended, and gives it no session
+	for _, starterEnded := range []bool{false, true} {
+		table.add(40, 30, 400, "ur")
+		caller, err := table.Process(40)
+		if err != nil {
+			t.Fatal(err)
+		}
+		starters := []*ProcessInfo{caller}
+		if !starterEnded {
+			starters = append(starters, &ProcessInfo{Identity: ProcessIdentity{Pid: 30, StartMillis: 300}, ParentPid: 1})
+		}
+		if err := markProcesses(table, starters, true); errors.Is(err, ErrProcessAncestryUntold) != starterEnded || !starterEnded && err != nil {
+			t.Errorf("its starter ended %t, where a person's own is hidden: %v", starterEnded, err)
+		}
+	}
+	gone := &ProcessInfo{Identity: ProcessIdentity{Pid: 40, StartMillis: 399}, ParentPid: 1}
+	if err := markProcesses(table, []*ProcessInfo{gone}, false); !errors.Is(err, ErrProcessUnknown) {
+		t.Errorf("a pid that went to another process: %v", err)
+	}
+	// what is above the caller and leads neither its group nor its session is not read, nor what is another process by now
+	table.marks[40] = ""
+	table.add(40, 1, 400, "app")
+	for _, sessionPid := range []int{1, 30} {
+		table.testProcessTable[40].SessionPid = sessionPid
+		caller, _ := table.Process(40)
+		above := &ProcessInfo{Identity: ProcessIdentity{Pid: 30, StartMillis: 300}, ParentPid: 1}
+		if err := markProcesses(table, []*ProcessInfo{caller, above}, false); err != nil || (above.Mark != "") != (sessionPid == 30) {
+			t.Errorf("session %d: the mark above is %q, %v", sessionPid, above.Mark, err)
+		}
+		above = &ProcessInfo{Identity: ProcessIdentity{Pid: 30, StartMillis: 299}, ParentPid: 1}
+		if err := markProcesses(table, []*ProcessInfo{caller, above}, false); err != nil || above.Mark != "" {
+			t.Errorf("session %d: a leader whose pid went to another process: %q, %v", sessionPid, above.Mark, err)
+		}
+	}
+}
+
+// A Windows environment block reads as the same entries in UTF-8. An odd last byte is no part of one.
+func TestUtf16Environment(t *testing.T) {
+	const entries = "NAME=J\u00f6rg \U0001f600\x00CLAUDE_CODE_CHILD_SESSION=1\x00=C:=C:\\work\x00\x00"
+	block := []byte{}
+	for _, unit := range utf16.Encode([]rune(entries)) {
+		block = binary.LittleEndian.AppendUint16(block, unit)
+	}
+	if environment := utf16Environment(append(block, 'x')); string(environment) != entries || environmentMark(environment) != "CLAUDE_CODE_CHILD_SESSION" {
+		t.Errorf("a block reads %q", environment)
+	}
+	if environment := utf16Environment(nil); len(environment) != 0 {
+		t.Errorf("no block reads %q", environment)
+	}
+}
+
+// What macOS's kern.procargs2 answers: the environment starts after as many arguments as it counts, empty ones among
+// them, and one that was left out is no empty one.
+func TestProcArgumentsEnvironment(t *testing.T) {
+	arguments := func(count byte, rest string) []byte { return append([]byte{count, 0, 0, 0}, rest...) }
+	for _, each := range []struct {
+		name      string
+		arguments []byte
+		want      string
+	}{
+		{"a program with two arguments", arguments(2, "/usr/bin/ur\x00\x00\x00\x00\x00ur\x00UR_AGENT=1\x00HOME=/Users/synthetic\x00A=\x00"), "HOME=/Users/synthetic\x00A=\x00"},
+		{"an empty argument", arguments(3, "/ur\x00ur\x00\x00--x\x00UR_AGENT=1\x00"), "UR_AGENT=1\x00"},
+		{"no arguments", arguments(0, "/ur\x00A=1\x00"), "A=1\x00"},
+	} {
+		if environment, err := procArgumentsEnvironment(each.arguments); err != nil || string(environment) != each.want {
+			t.Errorf("%s: %q, %v", each.name, environment, err)
+		}
+	}
+	for name, left := range map[string][]byte{
+		"nothing": nil, "no count": {1, 0}, "no path": arguments(1, ""), "a path without an end": arguments(1, "/ur"),
+		"fewer arguments than counted": arguments(3, "/ur\x00ur\x00--x\x00"), "an environment left out": arguments(2, "/bin/zsh\x00\x00zsh\x00-l\x00"),
+		"nothing but ends after the arguments": arguments(1, "/bin/zsh\x00zsh\x00\x00\x00\x00"),
+	} {
+		if environment, err := procArgumentsEnvironment(left); !errors.Is(err, ErrProcessUnknown) {
+			t.Errorf("%s: %q, %v", name, environment, err)
+		}
+	}
+}
+
 // This process's own ancestry reads up to its top on every system with a table.
 func TestToldProcessAncestorsOfThisProcess(t *testing.T) {
 	if _, err := SystemProcessTable().Process(os.Getpid()); err != nil {
@@ -185,12 +452,13 @@ func TestHarnessProcessSkipsShells(t *testing.T) {
 // /proc's stat line: a comm with spaces and parentheses is read from its last ')', and starttime's ticks become
 // milliseconds since boot.
 func TestParseProcStat(t *testing.T) {
-	line := "4242 (node (claude) x) S 4100 4242 4100 0 -1 4194560 1 0 0 0 0 0 0 0 20 0 11 0 123456 0 0\n"
+	line := "4242 (node (claude) x) S 4100 4242 4099 0 -1 4194560 1 0 0 0 0 0 0 0 20 0 11 0 123456 0 0\n"
 	process, err := parseProcStat(4242, []byte(line))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if process.Name != "node (claude) x" || process.ParentPid != 4100 || process.Identity.StartMillis != 1234560 {
+	if process.Name != "node (claude) x" || process.ParentPid != 4100 || process.GroupPid != 4242 || process.SessionPid != 4099 ||
+		process.Identity.StartMillis != 1234560 {
 		t.Errorf("read %+v", process)
 	}
 	for _, bad := range []string{"", "4242 node S 1", "4242 (x) S", "4242 (x) S notapid 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0"} {

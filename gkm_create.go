@@ -261,6 +261,9 @@ func (self *gkmGroupManager) createInFlow(ctx context.Context, args *GkmCreateGr
 		if err != nil {
 			return nil, err
 		}
+		if err := self.startRecordsLog(state); err != nil {
+			return nil, err
+		}
 		first := &gkmHeldGeneration{generation: generation, key: key}
 		if err := client.putHeldGeneration(self.repoId, first); err != nil {
 			return nil, err

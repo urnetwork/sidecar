@@ -426,7 +426,8 @@ func (self *SmtpSender) replay(earlier *SmtpDomainOutcome, now time.Time) (keep 
 		return false, false
 	}
 	switch earlier.Outcome {
-	case SmtpOutcomeSent, SmtpOutcomeRefused, SmtpOutcomeTooLarge, SmtpOutcomeTlsRefused, SmtpOutcomeFailed, SmtpOutcomeCancelled:
+	case SmtpOutcomeSent, SmtpOutcomeRefused, SmtpOutcomeTooLarge, SmtpOutcomeTlsRefused, SmtpOutcomeFailed, SmtpOutcomeCancelled,
+		SmtpOutcomeUnconfirmed:
 		return true, false
 	case SmtpOutcomeDeferred:
 		return now.Before(earlier.UpdateTime.Add(earlier.RetryAfter)), false
