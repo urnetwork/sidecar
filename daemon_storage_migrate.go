@@ -205,7 +205,8 @@ type DaemonStorageMigration struct {
 	Readmit []*StorageMigrateReadmit       `json:"readmit,omitempty"`
 	Repos   []*DaemonStorageMigrationRepo  `json:"repos"`
 	Clashes []*DaemonStorageMigrationClash `json:"clashes,omitempty"`
-	// The inventory's totals, the destination's room (-1 unknown) and the estimate.
+	// The inventory's totals, the destination's room (-1 unknown) and the time left, the inventory's estimate until a
+	// repo's copy ended.
 	ByteCount     int64 `json:"byte_count"`
 	RoomByteCount int64 `json:"room_byte_count"`
 	EstimateMs    int64 `json:"estimate_ms"`
