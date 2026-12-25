@@ -971,11 +971,7 @@ func TestProgramImportRoomsRuntime(t *testing.T) {
 	if err := check(world.ctx); err == nil {
 		t.Fatal("a turn started with its owner away")
 	}
-	for deadline := time.Now().Add(10 * time.Second); member.ProgramImportWrites().host != nil; {
-		if time.Now().After(deadline) {
-			t.Fatal("the scope is still bound")
-		}
-	}
+	awaitTestState(t, "the scope's release", func() bool { return member.ProgramImportWrites().host == nil })
 }
 
 // The reserved scope refuses until the room is known, is none for an ordinary room, and only the newest link holds it.
