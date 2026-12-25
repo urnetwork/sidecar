@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -306,6 +307,25 @@ func TestTheGateOpensWhileAFollowHasTheLog(t *testing.T) {
 	revoke := fmt.Sprintf("revoke %s %x at %d", bridge.SignedType_SIGNED_SIDECAR_REVOKE, world.peer.sidecarId.Bytes(), n)
 	if world.events.index(func(event string) bool { return event == revoke }) == -1 {
 		t.Errorf("the revocation in the kept log is not held: %v", world.events.list())
+	}
+}
+
+// The approvals of a grant are read from the entries kept while another follow has the log: the requester's poll asks for
+// them, and its run waits.
+func TestGrantApprovalsAreReadWhileAFollowHasTheLog(t *testing.T) {
+	net := newTestBridgeGrantNet(t)
+	grantId := net.activate("read in a follow", net.routeGrantAction(&protocol.CanonicalActionDetail{Cidrs: []string{"192.168.7.0/25"}}, net.timeMs+60*60*1000, nil))
+	client := &ConfigClient{args: &ConfigClientArgs{}}
+	client.configLog.Store(net.log)
+	client.followLock.Lock()
+	defer client.followLock.Unlock()
+	if err := testConfigFollowHeld(t, "the approvals of a grant", func() error {
+		if approvals := client.grantApprovals(t.Context(), grantId); len(approvals) != 1 {
+			return fmt.Errorf("%d approvals, want one", len(approvals))
+		}
+		return nil
+	}); err != nil {
+		t.Error(err)
 	}
 }
 
