@@ -244,11 +244,14 @@ func (self *urUpdateScheduleTime) read(kept time.Time, now time.Time, wall time.
 // has come; and keeps the schedule, in memory alone where the state cannot be written, as on a full disk: a check is not
 // made again at every look for that. A step whose lock another daemon holds does nothing: that daemon checks for both.
 func (self *urUpdater) dailyStep(ctx context.Context) *urUpdateDailyStep {
-	return self.dailyStepAt(ctx, self.host.now())
+	now := self.host.now()
+	return self.dailyStepAt(ctx, now, now)
 }
 
-// Uses the daemon's monotonic schedule clock, at now, for due times. Signature and expiry checks use real wall time.
-func (self *urUpdater) dailyStepAt(ctx context.Context, now time.Time) *urUpdateDailyStep {
+// Uses the daemon's monotonic schedule clock, at now, for due times. Signature and expiry checks use real wall time. The
+// computer's clock showed wall at now: the caller reads the two together, since what passes between them is what the
+// schedule and the times kept are apart by.
+func (self *urUpdater) dailyStepAt(ctx context.Context, now time.Time, wall time.Time) *urUpdateDailyStep {
 	running, err := parseUrUpdateVersion(self.host.version)
 	if err != nil {
 		// a build from source compares no release, so it never checks by itself
@@ -266,7 +269,6 @@ func (self *urUpdater) dailyStepAt(ctx context.Context, now time.Time) *urUpdate
 	if off, _ := self.dailyOff(state); off {
 		return &urUpdateDailyStep{}
 	}
-	wall := self.host.now()
 	if !state.CheckedAt.Equal(self.checkedAt.kept) || !state.NextCheckAt.Equal(self.nextCheckAt.kept) {
 		// another daemon or a command wrote since
 		self.unkept = false

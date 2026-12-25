@@ -193,6 +193,9 @@ func (self *urDaemonUpdate) restart(ctx context.Context, reason string) {
 
 // One step: the restart's look, then the daily check's, which checks where its time has come. Answers when to step again.
 func (self *urDaemonUpdate) step(ctx context.Context) time.Time {
+	// Both clocks before anything else, the computer's first: whatever the step then takes on a busy computer, the daily
+	// check is never made before its drawn time.
+	wall := self.updater.host.now()
 	now := self.clock.Now()
 	if !self.restarted {
 		if reason := self.restartReason(now); reason != "" {
@@ -205,7 +208,7 @@ func (self *urDaemonUpdate) step(ctx context.Context) time.Time {
 	next := now.Add(self.updater.settings.WatchInterval)
 	// at every look, not only at the time drawn: `ur update --daily on` leaves the next check to be drawn again within
 	// the day, and the time this daemon last drew may be two days off
-	daily := self.updater.dailyStepAt(ctx, scheduleNow)
+	daily := self.updater.dailyStepAt(ctx, scheduleNow, wall)
 	if daily.err != nil {
 		self.args.Log.Warningf("[ur]the daily update check: %s", daily.err)
 	} else if daily.checked && self.args.Log.V(1).Enabled() {
