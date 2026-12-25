@@ -230,6 +230,11 @@ func (self *tlsPublishTestBackend) supersededGrants(action *protocol.CanonicalAc
 	return nil
 }
 
+// No engine here holds a publish's grant.
+func (self *tlsPublishTestBackend) publishGrant(action *protocol.CanonicalAction, now time.Time) ([]byte, int64, bool) {
+	return nil, 0, false
+}
+
 // No engine here holds a grant that names a raw link's key.
 func (self *tlsPublishTestBackend) linkKeyGrants(name string, spkiSha256 []byte, now time.Time) [][]byte {
 	return nil

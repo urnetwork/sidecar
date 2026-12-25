@@ -221,6 +221,9 @@ type tlsPublishBackend interface {
 	// This sidecar's own requested grants for the name a publish action asks that give its front other fields, at the
 	// newest state this device's engine holds (AclState.tlsPublishSupersededGrants).
 	supersededGrants(action *protocol.CanonicalAction, now time.Time) [][]byte
+	// The grant in force a publish action passes the gate on, at the newest state this device's engine holds
+	// (tlsPublishGrantAt).
+	publishGrant(action *protocol.CanonicalAction, now time.Time) (grantId []byte, expiresMs int64, stands bool)
 	// The grants in force that give this sidecar's raw link publish of name to the client key spkiSha256 names, at the
 	// newest state this device's engine holds (AclState.tlsPublishLinkKeyGrants).
 	linkKeyGrants(name string, spkiSha256 []byte, now time.Time) [][]byte
@@ -843,7 +846,18 @@ func (self *tlsPublisher) publish(ctx context.Context, settings *TlsPublishSetti
 			result.GrantId = grantId
 		}
 	}
-	if expiresMs := stored.Action.GetExpiresMillis(); expiresMs != 0 {
+	expiresMs := stored.Action.GetExpiresMillis()
+	if action.Outcome == nil || len(action.Outcome.EffectRef) == 0 {
+		// passed under a grant that stood already, an earlier publish's whose daemon stopped, say, or the config's: it ends
+		// when that one does, not when a grant asked now would
+		if grantId, grantExpiresMs, stands := self.backend.publishGrant(stored.Action, now); stands {
+			if len(result.GrantId) == 0 {
+				result.GrantId = grantId
+			}
+			expiresMs = grantExpiresMs
+		}
+	}
+	if expiresMs != 0 {
 		result.Expires = time.UnixMilli(expiresMs).UTC()
 	}
 	if plan.appMode == protocol.AclAppMode_ACL_APP_MODE_RAW {
@@ -940,6 +954,32 @@ func (self *tlsPublisher) grantAction(ctx context.Context, key tlsPublishActionK
 		return nil, nil, err
 	}
 	return standing, aclStandingGrantEffect{}, nil
+}
+
+// The grant state holds in force at now for sidecarId's publish action: when the last of its rules ends, in ms since the
+// epoch, 0 where one never does, and which of them the publish's end revokes, the grant this sidecar asked for the
+// publication alone, the last to end where it asked several, nil where the config's rules give it. false for no grant.
+func tlsPublishGrantAt(state *AclState, sidecarId Id, action *protocol.CanonicalAction, now time.Time) (grantId []byte, expiresMs int64, stands bool) {
+	if state == nil {
+		return nil, 0, false
+	}
+	host := action.GetHost()
+	name := "tls/" + strconv.FormatUint(uint64(action.GetPort()), 10) + "/" + host
+	grant, _ := state.PublishGrant(AclSidecarSubject(sidecarId), name, protocol.AclAppMode(action.GetAppMode()), now)
+	if grant == nil {
+		return nil, 0, false
+	}
+	ruleExpiresMs := int64(0)
+	for _, ruleId := range grant.GrantIds {
+		rule := state.grantRule(ruleId)
+		if rule == nil || len(rule.row.GetSourceRuleId()) == 0 || !aclTlsPublicationRule(rule, sidecarId, host, name) {
+			continue
+		}
+		if grantId == nil || ruleExpiresMs < rule.expiresMs {
+			grantId, ruleExpiresMs = bytes.Clone(ruleId), rule.expiresMs
+		}
+	}
+	return grantId, grant.ExpiresMs, true
 }
 
 // What a publish the gate passed answers for its outcome, as a listen's does (socket_listen.go's
@@ -1163,6 +1203,18 @@ func (self *sidecarTlsPublishBackend) supersededGrants(action *protocol.Canonica
 		return nil
 	}
 	return state.tlsPublishSupersededGrants(sidecarId, action, now.UnixMilli())
+}
+
+// See tlsPublishBackend, on the grant filer's engine. None with no filer, no state or before enrollment.
+func (self *sidecarTlsPublishBackend) publishGrant(action *protocol.CanonicalAction, now time.Time) ([]byte, int64, bool) {
+	if self.args == nil || self.args.Grants == nil || self.args.Grants.engine == nil {
+		return nil, 0, false
+	}
+	_, sidecarId, err := self.identity()
+	if err != nil {
+		return nil, 0, false
+	}
+	return tlsPublishGrantAt(self.args.Grants.engine.State(), sidecarId, action, now)
 }
 
 // See tlsPublishBackend, on the grant filer's engine. None with no filer, no state or before enrollment.

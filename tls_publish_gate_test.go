@@ -17,6 +17,8 @@
 //   - a publish no requests rule takes passes on a standing grant that gives its audience, filing and posting nothing,
 //     its result naming no grant and no expiry, and a publish to another audience than the standing grant gives is
 //     refused, filing nothing;
+//   - a publish that passes under the grant an earlier daemon's publish left names that grant and its end, so its
+//     unpublish revokes it, and one under a standing rule that never ends names no end;
 //   - a raw link's standing rule, which names its key's pin, passes the publish of a daemon started again after the
 //     certificate's end, on the same key and the same file, and so it does after its listener ended, after the rule was
 //     gone for a while and after an unpublish; a raw link's key that no grant names any more gives way;
@@ -189,6 +191,10 @@ func (self *tlsPublishGateBackend) revokeGrant(ctx context.Context, grantId []by
 
 func (self *tlsPublishGateBackend) supersededGrants(action *protocol.CanonicalAction, now time.Time) [][]byte {
 	return self.world.engine.State().tlsPublishSupersededGrants(self.world.hostId, action, now.UnixMilli())
+}
+
+func (self *tlsPublishGateBackend) publishGrant(action *protocol.CanonicalAction, now time.Time) ([]byte, int64, bool) {
+	return tlsPublishGrantAt(self.world.engine.State(), self.world.hostId, action, now)
 }
 
 func (self *tlsPublishGateBackend) linkKeyGrants(name string, spkiSha256 []byte, now time.Time) [][]byte {
@@ -608,6 +614,63 @@ func TestTlsPublishStandingRawLinkKeepsItsKeyPastItsPublish(t *testing.T) {
 	published("of a new daemon with its rule back")
 	if world.approvals.filedCount() != 0 || world.api.postCount() != 0 {
 		t.Errorf("the standing publishes filed %d requests and posted %d statements", world.approvals.filedCount(), world.api.postCount())
+	}
+}
+
+// A daemon started again an hour later publishes the name under the grant its first publish left, with nothing asked. The
+// publish names that grant and its end, not the end a grant asked now would have, and its unpublish revokes the grant.
+func TestTlsPublishAfterARestartNamesItsGrant(t *testing.T) {
+	for _, settings := range []*TlsPublishSettings{
+		{Host: "db"},
+		{Host: "db", Tcp: true, Alpn: []string{"postgresql"}, Audience: TlsPublishAudienceLink},
+	} {
+		world, publisher, backend, _, target := newTlsPublishGateTest(t)
+		world.publishRequests("db")
+		settings.Target = target
+		_, err := publisher.publish(t.Context(), settings)
+		world.approve(world.pendingRequest(err))
+		first, err := publisher.publish(t.Context(), settings)
+		if err != nil || len(first.GrantId) == 0 {
+			t.Fatalf("the approved publish: %+v, %v", first, err)
+		}
+
+		publisher.close()
+		world.advance(time.Hour)
+		again := newTlsPublisher(backend, nil)
+		second, err := again.publish(t.Context(), settings)
+		if err != nil || world.approvals.filedCount() != 1 {
+			t.Fatalf("the new daemon's publish: %v, %d requests filed", err, world.approvals.filedCount())
+		}
+		if !bytes.Equal(second.GrantId, first.GrantId) || !second.Expires.Equal(first.Expires) {
+			t.Errorf("the new daemon's publish names grant %x to %s, not %x to %s", second.GrantId, second.Expires, first.GrantId, first.Expires)
+		}
+		if err := again.unpublish(t.Context(), "db", 443, SidecarActConfirmed); err != nil {
+			t.Fatal(err)
+		}
+		world.install()
+		if types := world.api.postedTypes(t); world.engine.State().grantRule(first.GrantId) != nil || !slices.Equal(types, []bridge.SignedType{
+			bridge.SignedType_SIGNED_GRANT_ACTIVATE, bridge.SignedType_SIGNED_GRANT_REVOKE,
+		}) {
+			t.Errorf("the grant outlived the unpublish: posted %v", types)
+		}
+	}
+}
+
+// A standing rule that never ends gives a publish that a requests rule takes too: the publish names no end and no grant
+// of its own, and its unpublish revokes nothing.
+func TestTlsPublishUnderAStandingRuleNamesNoEnd(t *testing.T) {
+	world, publisher, _, _, target := newTlsPublishGateTest(t)
+	world.publishRequests("blog")
+	world.publishStanding("blog", protocol.AclAudience_ACL_AUDIENCE_MEMBERS)
+	result, err := publisher.publish(t.Context(), &TlsPublishSettings{Host: "blog", Target: target})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.Expires.IsZero() || len(result.GrantId) != 0 {
+		t.Errorf("the publish names grant %x to %s", result.GrantId, result.Expires)
+	}
+	if err := publisher.unpublish(t.Context(), "blog", 443, SidecarActConfirmed); err != nil || world.approvals.filedCount() != 0 || world.api.postCount() != 0 {
+		t.Errorf("the unpublish: %v, %d requests filed, %d statements posted", err, world.approvals.filedCount(), world.api.postCount())
 	}
 }
 
