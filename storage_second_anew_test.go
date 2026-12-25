@@ -6,8 +6,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"net/http"
 	"slices"
+	"strings"
 	"testing"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -202,6 +206,13 @@ func (self *testGivenKeys) CheckMigrationCutover(ctx context.Context, migrationI
 	return nil
 }
 
+func (self *testGivenKeys) movedFormCause(migrationId Id, repoId Id) (GkmCause, error) {
+	if self.formed == 0 {
+		return 0, ErrGkmReformRefused
+	}
+	return self.formed, nil
+}
+
 // Once the merge entry stands a copy opens whoever the network let in or removed since its keys were formed, also after a cut
 // that had planned the deliveries: its form is never made anew. One whose source isn't what the form carries doesn't.
 func TestStorageMergeGivenCopyOpensWhoeverCameOrWent(t *testing.T) {
@@ -271,4 +282,123 @@ func TestStorageMergeDeletedRepoEndsAlone(t *testing.T) {
 	if err := run.endDeleted(repo); err != nil || repo.Step != SidecarMigrationStepFreed || run.migration.KeptCount != 1 {
 		t.Fatalf("%v: a repo freed here ends at step %q", err, repo.Step)
 	}
+}
+
+// One repo at a store after the merge entry: at the hosted one a hidden copy, by what its device filed of it, and at home
+// the repo in some state.
+type testGivenStore struct {
+	object *protocol.EvsRepoObject
+	// why the copy doesn't open
+	refusal protocol.EvsRefusalCode
+	opened  int
+}
+
+func (self *testGivenStore) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+	status, message := http.StatusOK, proto.Message(self.object)
+	refuse := func(code protocol.EvsRefusalCode) {
+		status, _ = EvsRefusalStatus(code)
+		message = &protocol.EvsRefusalReply{Code: code}
+	}
+	switch {
+	case strings.HasSuffix(request.URL.Path, "/activate/migration") && request.URL.Query().Get("expect") == EvsMergeActivationHeld:
+		self.opened += 1
+		if self.refusal != 0 {
+			refuse(self.refusal)
+		}
+	case self.object.GetState() == protocol.EvsRepoState_EVS_REPO_MOVED:
+		refuse(protocol.EvsRefusalCode_EVS_REFUSAL_MOVED)
+	case !strings.HasSuffix(request.URL.Path, "/move/migration") && self.object.GetMigrationSourceCut() != nil:
+		// a repo's own page names no cut
+		shown := proto.Clone(self.object).(*protocol.EvsRepoObject)
+		shown.MigrationSourceCut = nil
+		message = shown
+	}
+	body, _ := proto.Marshal(message)
+	writer.Header().Set("Content-Type", evsHttpContentType)
+	writer.WriteHeader(status)
+	writer.Write(body)
+}
+
+// With a record from a backup, which is older than what was filed, a copy opens by what the hosted store holds of it. Home
+// is freed only where it's still closed for that copy and its keys are here. One that isn't whole stays closed, and nothing
+// of it changes here.
+func TestStorageMergeOpensByWhatTheHostedStoreHolds(t *testing.T) {
+	const active, moving, moved = protocol.EvsRepoState_EVS_REPO_ACTIVE, protocol.EvsRepoState_EVS_REPO_MOVING, protocol.EvsRepoState_EVS_REPO_MOVED
+	for _, c := range []struct {
+		name    string
+		home    protocol.EvsRepoState
+		formed  GkmCause
+		anew    bool
+		refusal protocol.EvsRefusalCode
+		step    SidecarMigrationStep
+		kept    int64
+	}{
+		{name: "closed for the copy", home: moving, formed: GkmCauseRequest, step: SidecarMigrationStepFreeing},
+		{name: "a later copy", home: moving, formed: GkmCauseRequest, anew: true, step: SidecarMigrationStepFreeing},
+		{name: "keys that aren't here", home: moving, step: SidecarMigrationStepDelivering, kept: 1},
+		{name: "open since the backup", home: active, formed: GkmCauseRequest, step: SidecarMigrationStepDelivering, kept: 1},
+		{name: "freed before", home: moved, formed: GkmCauseRequest, step: SidecarMigrationStepDelivering},
+		{name: "not whole", home: moving, formed: GkmCauseRequest, refusal: protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE, step: SidecarMigrationStepCopied},
+	} {
+		run, repo, _, _ := newTestSecondTogether(t)
+		repo.Step, repo.ActivationDigest = SidecarMigrationStepCopied, nil
+		moveId, cutId, digest := run.migration.MigrationId, NewId(), sha256.Sum256([]byte(c.name))
+		arrivalId := moveId
+		if c.anew {
+			arrivalId = NextHostedMergeArrivalId(moveId)
+		}
+		home := &testGivenStore{object: &protocol.EvsRepoObject{RepoId: repo.RepoId.Bytes(), State: c.home}}
+		if c.home == moving {
+			home.object.MigrationId, home.object.MigrationSourceCut = arrivalId.Bytes(), cutId.Bytes()
+		}
+		hosted := &testGivenStore{refusal: c.refusal, object: &protocol.EvsRepoObject{
+			RepoId: repo.RepoId.Bytes(), State: active, MigrationActivationReceipt: append(arrivalId.Bytes(), digest[:]...),
+		}}
+		run.move.source, run.move.destination = evsTestPipeClient(t, home, evsTestDiskStore(t), nil), evsTestPipeClient(t, hosted, evsTestDiskStore(t), nil)
+		keys, err := NewStorageMigrateKeys(evsTestDiskStore(t), &testGivenKeys{formed: c.formed}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		run.move.keys = keys
+		err = run.openHeld(t.Context(), repo, moveId)
+		if repo.Step != c.step || run.migration.KeptCount != c.kept || hosted.opened != 1 {
+			t.Fatalf("%s: %v: at step %q, %d kept", c.name, err, repo.Step, run.migration.KeptCount)
+		}
+		if c.refusal != 0 {
+			if !storageMergeNotWhole(err) || repo.ActivationDigest != nil {
+				t.Fatalf("%s: %v, %+v", c.name, err, repo)
+			}
+			continue
+		}
+		if err != nil || run.arrivalId(repo) != arrivalId || !slices.Equal(repo.ActivationDigest, digest[:]) || c.step == SidecarMigrationStepFreeing && *repo.SourceCutId != cutId {
+			t.Fatalf("%s: %v, %+v", c.name, err, repo)
+		}
+	}
+}
+
+// A store that was given over, or whose entry was sent, is gone on with where its record is lost; one in use, or one whose
+// designation ended, isn't.
+func TestStorageMergeGoesOnWithoutItsRecord(t *testing.T) {
+	world := newStorageMergeHomeWorld(t)
+	look := func(mark *storageMergeMark) *storageMergeLook {
+		laptop := world.laptop
+		return &storageMergeLook{
+			ownId: laptop.sidecarId, ownKey: laptop.publicKey(),
+			sourceGenesisSha256: [sha256.Size]byte(world.home.chain0()), mark: mark, hosted: world.hosted.log.State(), trusted: true,
+		}
+	}
+	require := func(when string, mark *storageMergeMark, want bool) {
+		t.Helper()
+		if moveId, given := storageSecondGivenMove(look(mark)); given != want || given && moveId != world.moveId {
+			t.Fatalf("%s: %s, %t", when, moveId, given)
+		}
+	}
+	require("in use", nil, false)
+	sent := world.sent()
+	require("sent", sent, true)
+	world.file(world.laptop, world.laptop)
+	require("the entry stands", sent, true)
+	require("a disk from before it was sent", nil, true)
+	world.retire()
+	require("its turn is over", sent, false)
 }

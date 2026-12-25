@@ -262,6 +262,15 @@ func addHostedDesignation(act *sidecarAct, sidecarId Id, retire bool) error {
 	})
 }
 
+// The end of sidecarId's hosted designation at state, by its merge entry where it filed one.
+func hostedDesignationEnd(state *ConfigState, sidecarId Id) *protocol.IndexerSet {
+	end := &protocol.IndexerSet{SidecarId: sidecarId.Bytes(), Scope: protocol.IndexerScope_INDEXER_SCOPE_HOSTED, Retire: true}
+	if entry, given := state.HostedStoreMerge(sidecarId); given {
+		end.Merge = &protocol.HostedMerge{MigrationId: entry.MigrationId.Bytes()}
+	}
+	return end
+}
+
 // Adds the end of every hosted designation that stands at state, the one the log comes from last: a cut in between never
 // makes a later device the first.
 func addHostedDesignationEnds(act *sidecarAct, state *ConfigState) error {

@@ -50,6 +50,8 @@ type SidecarMigrationSecond struct {
 	Closed bool `json:"closed,omitempty"`
 	// The merge entry stands: the store here is never opened again.
 	Given bool `json:"given,omitempty"`
+	// The record was lost after the merge entry was sent, and made anew from both logs.
+	Rebuilt bool `json:"rebuilt,omitempty"`
 }
 
 // A repo that both sides have once.
@@ -181,8 +183,8 @@ func (self *storageSecondRun) look(ctx context.Context) (*storageMergeLook, erro
 	return look, nil
 }
 
-// See StorageTeamMover. A store that the hosted log says was given over, and whose record is lost, is not gone on with: it
-// stays closed to writes, and nothing of it is deleted.
+// See StorageTeamMover. A store that was given over, or whose merge entry was sent, and whose record is lost, goes on
+// without a new yes: it was given, and the hosted store holds what was given over.
 func (self *storageTeamMover) Next(ctx context.Context) (*SidecarMigration, error) {
 	engine, component := self.sidecar.StorageMigrations(), self.sidecar.storageComponent()
 	if engine == nil || component == nil {
@@ -198,12 +200,21 @@ func (self *storageTeamMover) Next(ctx context.Context) (*SidecarMigration, erro
 	if !component.mergeMayStand(record.StoreMerge) {
 		return nil, nil
 	}
-	if busy, err := self.busy(); err != nil || busy {
-		return nil, err
+	if record.StoreMerge.home() == storageMergeHomeInUse {
+		if busy, err := self.busy(); err != nil || busy {
+			return nil, err
+		}
 	}
 	source, err := self.source()
-	if err != nil || source == nil {
+	if err != nil {
 		return nil, err
+	}
+	if source == nil && record.StoreMerge.keepsHomeOpen() {
+		// this device uses the hosted store already, and what it held isn't all there
+		source = self.givenSource(component)
+	}
+	if source == nil {
+		return nil, nil
 	}
 	look, err := component.lookAtMerge(ctx, source.service)
 	switch {
@@ -213,10 +224,65 @@ func (self *storageTeamMover) Next(ctx context.Context) (*SidecarMigration, erro
 	case err != nil:
 		return nil, err
 	}
-	if !storageSecondDesignated(look) {
+	if moveId, given := storageSecondGivenMove(look); given {
+		source.state, source.ref.GenesisSha256 = look.own, bytes.Clone(look.sourceGenesisSha256[:])
+		return self.recordGiven(ctx, engine, source, look, moveId)
+	}
+	if record.StoreMerge.home() != storageMergeHomeInUse || !storageSecondDesignated(look) {
 		return nil, nil
 	}
 	return self.recordSecond(ctx, engine, source, look)
+}
+
+// The store that this device holds, whichever it uses, without its log; nil for none.
+func (self *storageTeamMover) givenSource(component *storageComponent) *storageUpgradeSource {
+	identity, api := self.sidecar.currentIdentity(), self.sidecar.computeApi()
+	service, network := component.held()
+	if identity == nil || api == nil || service == nil {
+		return nil
+	}
+	mode := StorageModeIsland
+	if network {
+		mode = StorageModeNetwork
+	}
+	return &storageUpgradeSource{service: service, ref: StorageStoreRef{Mode: mode, HolderId: &identity.SidecarId}, identity: identity, api: api}
+}
+
+// The move that gave this device's store over, or whose entry it sent, while its designation stands; false for none.
+func storageSecondGivenMove(look *storageMergeLook) (Id, bool) {
+	home, mark := judgeStorageMergeHome(look.mark, look.ownId, look.ownKey, look.sourceGenesisSha256, look.hosted)
+	if home != storageMergeHomeGiven && home != storageMergeHomeWaits {
+		return Id{}, false
+	}
+	return mark.MigrationId, mark.MigrationId != (Id{})
+}
+
+// Files the lost record anew at the change-over, from both logs as they are now.
+func (self *storageTeamMover) recordGiven(ctx context.Context, engine *StorageMigrationEngine, source *storageUpgradeSource, look *storageMergeLook, moveId Id) (*SidecarMigration, error) {
+	if _, err := engine.Get(moveId); !errors.Is(err, ErrStorageMigrationUnknown) {
+		return nil, err
+	}
+	hostedAcl, err := look.hosted.Acl()
+	if err != nil {
+		return nil, err
+	}
+	migration, split, err := self.newSecondRecord(ctx, source, look)
+	if err != nil {
+		return nil, err
+	}
+	migration.MigrationId, migration.Stage, migration.Second.Rebuilt = moveId, StorageMoveStageSwitch, true
+	moving := split.moving
+	split.moving = nil
+	for _, repo := range moving {
+		if hostedAcl.Repo(repo.RepoId) != nil {
+			split.moving = append(split.moving, repo)
+		} else {
+			// it was never entered, so it wasn't given over
+			split.stays = append(split.stays, repo)
+		}
+	}
+	split.record(migration, self.byteRate())
+	return migration.clone(), engine.save(migration)
 }
 
 // Whether the hosted store's log names this device as one whose store is still to come.
@@ -231,14 +297,26 @@ func storageSecondDesignated(look *storageMergeLook) bool {
 
 // Files the record that asks for the person's yes.
 func (self *storageTeamMover) recordSecond(ctx context.Context, engine *StorageMigrationEngine, source *storageUpgradeSource, look *storageMergeLook) (*SidecarMigration, error) {
-	now := self.sidecar.clock.Now()
-	held, err := self.inventory(ctx, source, now)
+	migration, split, err := self.newSecondRecord(ctx, source, look)
 	if err != nil {
 		return nil, err
 	}
+	split.record(migration, self.byteRate())
+	if err := self.nameReconnects(migration, look, self.sidecar.clock.Now()); err != nil {
+		return nil, err
+	}
+	return migration.clone(), engine.save(migration)
+}
+
+// A second device's record at its question, and what becomes of each repo here, which it doesn't hold yet.
+func (self *storageTeamMover) newSecondRecord(ctx context.Context, source *storageUpgradeSource, look *storageMergeLook) (*SidecarMigration, *storageSecondSplit, error) {
+	held, err := self.inventory(ctx, source, self.sidecar.clock.Now())
+	if err != nil {
+		return nil, nil, err
+	}
 	split, err := splitStorageSecond(look.own, look.hosted, look.ownId, held)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	destination := StorageStoreRef{Mode: StorageModeHosted, GenesisSha256: bytes.Clone(look.hosted.genesisChain[:])}
 	migration := &SidecarMigration{
@@ -250,11 +328,7 @@ func (self *storageTeamMover) recordSecond(ctx context.Context, engine *StorageM
 		// what is brought over is told apart by it: "notes (Laptop)"
 		migration.Source.Name = self.sidecar.deviceNames()[look.ownId]
 	}
-	split.record(migration, self.byteRate())
-	if err := self.nameReconnects(migration, look, now); err != nil {
-		return nil, err
-	}
-	return migration.clone(), engine.save(migration)
+	return migration, split, nil
 }
 
 // Names the clients that are connected again after the change-over (owner decisions 1347 and 1394).
@@ -294,13 +368,17 @@ func (self *storageTeamMover) ApproveSecondStorage(ctx context.Context, migratio
 	if err != nil {
 		return err
 	}
-	if !storageSecondDesignated(look) {
+	next := StorageMoveStageWait
+	if _, given := storageSecondGivenMove(look); given {
+		// the record is from before a yes that was given and carried out
+		next = StorageMoveStageSwitch
+	} else if !storageSecondDesignated(look) {
 		return ErrStorageMergeNotDesignated
 	}
 	approved := false
 	if _, err := engine.updateRecord(migrationId, func(current *SidecarMigration) {
 		if current.Stage == StorageMoveStageAsk && slices.Equal(current.ReaderNames, migration.ReaderNames) {
-			current.Stage, approved = StorageMoveStageWait, true
+			current.Stage, approved = next, true
 		}
 	}); err != nil {
 		return err

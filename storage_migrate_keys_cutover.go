@@ -39,6 +39,30 @@ func (self *StorageMigrateKeys) checkCutover(ctx context.Context, migrationId Id
 	return proof.CheckMigrationCutover(ctx, migrationId, repoId, plan.Cause)
 }
 
+// The provider's own word on a form that was signed, for a carry whose record is lost.
+type storageMigrateHeldForms interface {
+	movedFormCause(migrationId Id, repoId Id) (GkmCause, error)
+}
+
+// Takes the key carry up again where its record here is lost or older than the form, from the form that this device signed.
+// ErrGkmReformRefused where its keychain has none either.
+func (self *StorageMigrateKeys) takeUpForm(migrationId Id, repoId Id) error {
+	record, err := self.load(migrationId, repoId)
+	if err != nil || record.Formed {
+		return err
+	}
+	forms, ok := self.api.(storageMigrateHeldForms)
+	if !ok {
+		return ErrStorageMigrationIncomplete
+	}
+	cause, err := forms.movedFormCause(migrationId, repoId)
+	if err != nil {
+		return err
+	}
+	record.Formed, record.Cause = true, uint32(cause)
+	return self.save(record)
+}
+
 // Prepares the deliveries of a copy that opens under a standing merge entry. The form was signed before the entry and is
 // never made anew, so its cause stands, whoever the destination has let in or dropped since: a drop there comes after the
 // form's pin, and its own log makes the next rotation a REMOVE by it (GkmRemoveDue). The recipients are the destination's
