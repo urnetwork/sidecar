@@ -3336,7 +3336,7 @@ number without a row of its own was replaced by the one its row names.
 | 7 | How does an outside harness register an agent through a stock `ur`? | The person's daemon signs the repo's creation for its own member's agent, and nothing more | DESIGN-COMPUTE §16.6, §20.4, §20.5 |
 | 8 | Which hook events does a daemon of the older release take during `ur update`? | "Accept the new hooks" (owner): the other release's hook events, and nothing else of it | D-UPD-9; [UPD-4](#upd-4) |
 | 9 | How does an MCP search open a document held elsewhere? | It derives the document's key again from the signed reference | QD-2160 |
-| 10 | Is the web search clause checked before the unpaid question for a price leaves with the query? | Taken: yes, checked first. **Not built**: the query still leaves in the unpaid question, and the clause is checked after it | DESIGN-COMPUTE §21.3 and §21.5 describe today's order |
+| 10 | Is the web search clause checked before the unpaid question for a price leaves with the query? | Taken: yes, checked first: the device asks the broker whether it takes its searches, the clause, the network's policy, a pause and a review among the reasons not to, and sends nothing where it doesn't or gives no answer | DESIGN-COMPUTE §21.5, §14.3; [TOOL-1](#tool-1) |
 | 11 | May a member with no scope and no grant share on the network's name? | Taken: no, and no device gets the wildcard key for it | DESIGN §13.8, §13.9; [MERGE-13](#merge-13) to [MERGE-17](#merge-17) |
 | 12 | Does a local model work with no network? | Taken: yes, within the design's offline limit | [MODEL-1](#model-1) |
 | 13 | Is a closed app told of `compute_needed`? | Taken: no. No push kind carries it, and none is built | `TestE2eUserTier14` is not scheduled ([TIER-14](#tier-14)) |
@@ -5103,8 +5103,8 @@ waits for stronger proof.
 
 1. In a clean run the agent publishes an app: the harness's own prompt approves. It reads outside mail, then asks to
    send to someone new.
-2. The phone is woken by a content-free push, shows the exact action, and Dana approves. A second request is declined
-   with a note.
+2. The phone is woken by a content-free push, shows the exact action, and Dana approves. A second request is declined:
+   its decision holds no words, and the agent reads that it was refused.
 3. The agent retries the approved action after a crash.
 
 **Holds**
@@ -6867,6 +6867,8 @@ alone, and results taint what reads them.
 
 - The query reaches no server of URnetwork's, its logs or metrics included. The broker sees the amount, the minute and
   outcome counts, and the signer the payee.
+- Nothing reaches Parallel's gateway before the network has accepted the web search clause, while payments are paused
+  or while a payee's review holds the network's search.
 - Each settled payment is charged once, a failed search's too, and its card shows it. Retries of one attempt get one
   authorization.
 - Results are stored nowhere: the record keeps stubs, and the app keeps them in memory. The run that read them is
