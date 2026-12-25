@@ -1193,6 +1193,66 @@ func TestEvsSubscriberTakesNoHoldersLeaseForTheHostedStoresOverARestart(t *testi
 	}
 }
 
+// A store that calls listed once a listing under prefix is read, on the lister's goroutine.
+type evsTestListedStore struct {
+	SidecarStore
+	prefix string
+	listed func()
+}
+
+func (self *evsTestListedStore) List(prefix string) ([]SidecarStoreEntry, error) {
+	entries, err := self.SidecarStore.List(prefix)
+	if prefix == self.prefix {
+		self.listed()
+	}
+	return entries, err
+}
+
+// The client goes over to the hosted store while a start still reads the subscriptions kept: the leases its holder gave are
+// not taken for the hosted store's either.
+func TestEvsSubscriberTakesNoHoldersLeaseWhereItsStoreMovesUpAsItLoads(t *testing.T) {
+	world := newEvsTestWorld(t)
+	held, hosted, store := newEvsTestLeases(world), newEvsTestLeases(world), newEvsTestStore(t)
+	world.push(&evsTestChange{path: "docs/a", content: []byte("a")})
+	ctx := context.Background()
+	first := newEvsSubscribeTest(t, world, held, store)
+	if err := first.client.SetStoreEndpoint(evsTestStoreEndpoint(first, held, true)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.client.Repo(world.repoId).Subscribe(ctx, &EvsSubscribeArgs{RefName: EvsMainRefName, Paths: []string{"docs"}}); err != nil {
+		t.Fatal(err)
+	}
+	leased := held.fields()
+	if len(leased) == 0 {
+		t.Fatal("the holder gave no lease")
+	}
+
+	listed := &evsTestListedStore{SidecarStore: store, prefix: evsSubscriptionDirectory}
+	next := newEvsSubscribeTest(t, world, hosted, listed)
+	if err := next.client.SetStoreEndpoint(evsTestStoreEndpoint(next, held, true)); err != nil {
+		t.Fatal(err)
+	}
+	subscriber := next.client.subscriber
+	subscriber.random = func(limit time.Duration) time.Duration { return limit / 2 }
+	// the load reads what is kept and waits for the lock, which this test lets go of
+	listed.listed = subscriber.stateLock.Lock
+	loaded := make(chan error, 1)
+	go func() { loaded <- subscriber.load() }()
+	func() {
+		defer subscriber.stateLock.Unlock()
+		awaitTestParked(t, "the load, its records read", "sync.Mutex.Lock", "sidecar.(*evsSubscriber).load", loaded)
+		// SetStoreEndpoint up to its leaseAgain, which would take the lock before the load and find no subscription yet
+		next.client.http.setEndpoint(evsTestStoreEndpoint(next, hosted, false))
+	}()
+	if err := <-loaded; err != nil {
+		t.Fatal(err)
+	}
+	subscriber.runDue(ctx)
+	if got := hosted.fields(); !slices.Equal(got, leased) {
+		t.Fatalf("leased %q at the hosted store, want %q", got, leased)
+	}
+}
+
 // §11.10's renew row: a lease over 24 h old is renewed at a random time within the next hour, and a reconnect renews
 // nothing.
 func TestEvsLeaseRenewsOnceOverADayAtARandomTime(t *testing.T) {

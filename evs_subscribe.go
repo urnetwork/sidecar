@@ -514,12 +514,13 @@ func (self *evsSubscriber) load() error {
 			return err
 		}
 	}
-	held := self.client.http.currentEndpoint().peerAuthenticated
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.loaded {
 		return nil
 	}
+	// under the lock: where the client goes over to the hosted store before it, leaseAgain finds none of these to ask for
+	held := self.client.http.currentEndpoint().peerAuthenticated
 	for _, state := range states {
 		if state.leasedHeld != held {
 			// the store in use when this was kept is another than now, as where the app ended before the hosted store it
