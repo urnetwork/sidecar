@@ -12,6 +12,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/hex"
 	"slices"
@@ -83,8 +84,11 @@ type TeamAccessProposal struct {
 	RoleBefore string `json:"role_before,omitempty"`
 	// The keys of the tags a device would carry.
 	Tags []string `json:"tags,omitempty"`
-	// A device's revocation as compromised, which also parks what it signed.
+	// A device's revocation as compromised, which also parks what it signed; or a recovery code in the place of one that
+	// somebody else may have.
 	Compromised bool `json:"compromised,omitempty"`
+	// A recovery code's: another code of theirs counts now, and no more once this one does.
+	Replaces bool `json:"replaces,omitempty"`
 	// An AdminSet's differences to this state, and the threshold it sets where that differs.
 	Roles        []*TeamAccessRoleChange `json:"roles,omitempty"`
 	NeededBefore int                     `json:"needed_before,omitempty"`
@@ -351,11 +355,14 @@ func (self *TeamAccessView) describe(proposal *TeamAccessProposal, statement *co
 	case *bridge.SidecarRevoke:
 		shown(TeamAccessChangeDeviceRevoke, &proposal.SidecarId, body.GetSidecarId())
 		proposal.Compromised = body.GetReason() == bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE
-	case *protocol.RecoveryBind:
-		shown(TeamAccessChangeRecoveryCode, &proposal.MemberId, body.GetMemberId())
-	case *protocol.RecoveryRebind:
-		shown(TeamAccessChangeRecoveryCode, &proposal.MemberId, body.GetMemberId())
-		proposal.Compromised = body.GetReason() == bridge.RecoveryRebindReason_RECOVERY_REBIND_REASON_COMPROMISE
+	case *protocol.RecoveryBind, *protocol.RecoveryRebind:
+		memberBytes, prevSha256, _, reason, _ := configRecoveryBindingFields(body)
+		shown(TeamAccessChangeRecoveryCode, &proposal.MemberId, memberBytes)
+		proposal.Replaces, proposal.Compromised = len(prevSha256) != 0, reason == bridge.RecoveryRebindReason_RECOVERY_REBIND_REASON_COMPROMISE
+		if member := state.Member(configIdOrZero(memberBytes)); member == nil || !bytes.Equal(prevSha256, member.GetRecoveryKeySha256()) {
+			// one the log refuses by now, as after another code of theirs
+			proposal.Shown = false
+		}
 	case *bridge.Suspend:
 		shown(TeamAccessChangeSuspend, &proposal.SidecarId, body.GetSubject())
 	case *bridge.Unsuspend:
