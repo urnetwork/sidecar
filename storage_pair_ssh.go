@@ -146,7 +146,7 @@ func (self *islandPairingEngine) takeSshKey(peerId Id, peerKeySha256 [bridge.Sig
 	self.deps.journalLock.Lock()
 	defer self.deps.journalLock.Unlock()
 	self.stateLock.Lock()
-	refused := self.refused[peerId]
+	refused := self.refusedWithLock(peerId)
 	self.stateLock.Unlock()
 	admission := self.admission(peerId)
 	if self.ctx.Err() != nil || refused || !filed && (!admission.standing || admission.identityKeySha256 != peerKeySha256) {

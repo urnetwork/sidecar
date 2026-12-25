@@ -204,6 +204,7 @@ func (self *Sidecar) authorityInstalled(authority SidecarAuthority) {
 	}()
 	// what this authority's state holds already comes in no entry
 	self.closeSettledItems(authority)
+	self.settleOwnProposals(authority, nil, false)
 	self.watchOwnProposals()
 	self.notifySidecarEntryListeners(nil)
 	self.recoveryBindingChanged()

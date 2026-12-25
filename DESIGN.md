@@ -5481,7 +5481,10 @@ waits     a proposal in the log is not its act. From its post on, the device tha
           goes out, and the item says how it ended until the person takes it away. A revocation, a
           member's removal, a change of the Owners and Admins or a naming of the network's storage
           holder, signed as no answer to an approval, whose post was to go again and was then refused
-          or lapsed is told by the same event and item, unless another signature did it meanwhile
+          or lapsed is told by the same event and item, unless another signature did it meanwhile. A
+          statement whose time ended before its post was answered may be in the log all the same: its
+          item says that this device has yet to read it, until it read the log to its end. The newest
+          32 that ended stay listed, those that took effect going first
 effects   from the revocation's position n', at k > 1 its completing cosign's (§7.10; §10.7's KF4):
           the target leaves every repo's key holders, so a write needs a generation covering n'
           (412; receivers 451); api removes its client, and evs and gkm refuse its tokens through
@@ -5854,7 +5857,7 @@ Absent   no sidecar_id recorded in sidecar.json: create U; R_n is created only a
 
 **D-CORE-26 (proposed).** A cloud VM's first start reads the wizard's single-use, minutes-long invite from GCE's metadata server or EC2's user data through IMDSv2, enrolls with it, writes its `sidecar_id` and safety number to the serial console and waits unadmitted; the wizard proposes the admission only for the sidecar that console line names, an enclave's only after its evidence verifies; the image runs `ur daemon` unprivileged with `--listen 127.0.0.1` (5.8; [owner decision 817](#od-817)). *Why:* the cloud's metadata is readable by every process on the VM and by the account's other principals, so the invite alone must not decide which device the person admits, and the serial console is the one channel the VM writes and only the account's credential reads; loopback binding keeps a later firewall change from exposing the local services.
 
-**D-CORE-27 (proposed).** Island pairing is §5.8's `storage.pairings`, a plain read with its candidates from §9.6's listeners list, and `storage.pair` and `storage.unpair`, the person's confirmed acts, never through MCP, which `ur pair add|rm|ls` and §18.5's `Pairings()` call: `storage.pair` opens pairing on this device and runs §7.9's pairing route, both devices showing 5.6's pairing number, SHA-256 over its label, the network id and the two identity keys in bytewise order, in the safety number's sixty digits, and each device signs its island's admission of the other, for reach alone, only once its own person confirms the numbers match, a mismatch cancelling it on both; a pairing reads paired only once that admission landed in this island's log, waits until then in words, across a restart too, and is taken back in words where the admission was refused or lapsed; `storage.unpair` files this island's `SidecarRevoke{reason: unpaired}`, which the route hands the other so one unpairing ends both directions (5.4's `Paired` and `PairingPending`; [owner decision 816](#od-816)'s answer 19). *Why:* the owner made the comparison the only trust step, so the number binds both identities and the network and nothing either side could vary, and only a person can compare two screens; the methods sit with the storage methods since pairing exists only for islands, which a store indexer's designation retires.
+**D-CORE-27 (proposed).** Island pairing is §5.8's `storage.pairings`, a plain read with its candidates from §9.6's listeners list, and `storage.pair` and `storage.unpair`, the person's confirmed acts, never through MCP, which `ur pair add|rm|ls` and §18.5's `Pairings()` call: `storage.pair` opens pairing on this device and runs §7.9's pairing route, both devices showing 5.6's pairing number, SHA-256 over its label, the network id and the two identity keys in bytewise order, in the safety number's sixty digits, and each device signs its island's admission of the other, for reach alone, only once its own person confirms the numbers match, a mismatch cancelling it on both; a pairing reads paired only once that admission landed in this island's log, waits until then in words, across a restart too, and is taken back in words where the admission was refused or lapsed, on the peer too, which may have recorded its own side: the route's `unfiled` form tells it, again until it answers, and it refuses this device from then on, until its person pairs again or unpairs; `storage.unpair` files this island's `SidecarRevoke{reason: unpaired}`, which the route hands the other so one unpairing ends both directions (5.4's `Paired` and `PairingPending`; [owner decision 816](#od-816)'s answer 19). *Why:* the owner made the comparison the only trust step, so the number binds both identities and the network and nothing either side could vary, and only a person can compare two screens; the methods sit with the storage methods since pairing exists only for islands, which a store indexer's designation retires.
 
 **D-CORE-28 (proposed).** Every signing key but agent subkeys is one 32-byte seed deriving an Ed25519 and an ML-DSA-65 half (§6.9), so a keychain, an auth key's bundle and a recovery code hold what they held. *Why:* [owner decision 821](#od-821); a found Ed25519 private scalar gives neither the seed nor the other half.
 
@@ -25189,6 +25192,7 @@ type SidecarPairing struct { // json in the C ABI and js; §5.8's storage.pairin
 	FilingPending bool  // confirming: both persons confirmed, and that admission has not landed in this island's log,
 	                    // so the devices are not paired yet
 	NotFiled     bool   // ended: that admission was refused or lapsed before it landed, so they never paired here
+	NotFiledByPeer bool // with NotFiled: the peer's island never recorded it, and this one refuses the peer meanwhile
 	Receiver     bool   // the peer is the network's mail receiver, whose mail this device reads through it (§15.4)
 	SinceMillis  int64
 }
@@ -25546,7 +25550,8 @@ func (self *SidecarApprovals) RevokeDevice(planId *Id, revokeKeys *SidecarRevoke
 	// Presence, then §5.6's statements, each with its countersignature (owner decisions 185, 187); revokeKeys:
 	// the plan's key items the person left selected; the result names
 	// the entry, or authority_pending:<proposal_id> while other AdminSet devices' cosigns are due, its Message then
-	// saying for whom it waits and until when (§5.6's waits row), as Decide's does for a revoke answer; refusals carry
+	// saying for whom it waits and until when (§5.6's waits row), as Decide's does for a revoke answer, a cleanup's
+	// naming each waiting revocation's id, with commas between them, and what was done; refusals carry
 	// §5.6's REVOKE_ codes
 type SidecarDevice struct { // json in the C ABI and js; §5.4's MemberDevice
 	SidecarId        *Id
