@@ -90,6 +90,12 @@ func (self *testTeamRoleNet) plan(change *TeamRoleChange) (*TeamRolePlan, error)
 // Puts a plan made over base in force: its head, the settings signed as AclSave signs them, and a base with its rows.
 func (self *testTeamRoleNet) land(base *ConfigHead, plan *AclSavePlan) {
 	self.t.Helper()
+	self.landFolding(base, plan, self.net.n)
+}
+
+// land with a base that folds the log through foldedThrough.
+func (self *testTeamRoleNet) landFolding(base *ConfigHead, plan *AclSavePlan, foldedThrough uint64) {
+	self.t.Helper()
 	if base != self.head {
 		self.t.Fatal("a plan over another head lands")
 	}
@@ -101,14 +107,24 @@ func (self *testTeamRoleNet) land(base *ConfigHead, plan *AclSavePlan) {
 		}
 	}
 	self.head = head
-	self.publish()
+	self.publishFolding(foldedThrough)
 }
 
-// A base of the head's rows.
+// A base of the head's rows, folded through the log's tip.
 func (self *testTeamRoleNet) publish() {
 	self.t.Helper()
+	self.publishFolding(self.net.n)
+}
+
+// A base of the head's rows over the log's at foldedThrough, the tip or the newest base's own fold.
+func (self *testTeamRoleNet) publishFolding(foldedThrough uint64) {
+	self.t.Helper()
 	state := self.net.log.State()
-	compiled, err := CompileProjectionRows(self.head, ConfigCompileRowsOf(state))
+	fold, err := self.net.log.foldRows(state, &bridge.ProjectionHeader{FoldedThrough: foldedThrough})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	compiled, err := CompileProjectionRows(self.head, fold)
 	if err != nil {
 		self.t.Fatal(err)
 	}
@@ -117,7 +133,7 @@ func (self *testTeamRoleNet) publish() {
 		self.t.Fatal(err)
 	}
 	self.version = state.Base().GetConfigVersion() + 1
-	if verdict := self.net.pushBase(self.net.owner, rows, self.net.n, self.version, 0); !verdict.Accepted() {
+	if verdict := self.net.pushBase(self.net.owner, rows, foldedThrough, self.version, 0); !verdict.Accepted() {
 		self.t.Fatal(verdict.Refusal)
 	}
 }
@@ -282,6 +298,52 @@ func TestADeviceClaimsItsAddressInItsFirstRolesRange(t *testing.T) {
 	if err != nil || settings.GetWitnessBoundHours() != 48 || len(settings.GetTeamRoles()) != 0 {
 		t.Fatalf("the settings end as %v, %v", settings, err)
 	}
+}
+
+// A role holds a person who joined past the fold its base keeps, as a save keeps it, and one that stays below a bridge
+// statement no writer folds: the person's device is one of the role's, claims its address in the range and has the
+// role's access from that base on, as it does from a later one that folds the log through the tip. Who is in no role
+// stands outside the range all the while.
+func TestARoleHoldsWhoJoinedPastItsBasesFold(t *testing.T) {
+	team := newTestTeamRoleNet(t)
+	folded := team.net.log.State().Base().GetFoldedThrough()
+	cleo, eli := team.person("cleo"), team.person("eli")
+	plan, err := team.plan(&TeamRoleChange{Name: "contractors", New: true, AddPeople: []string{"cleo@acme.example"},
+		AddReach: []*AclTeamRoleReach{{To: []string{"user:eli@acme.example"}, Ports: []string{"tcp:22"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	team.landFolding(plan.Save.BaseHead, plan.Save, folded)
+	holds := func(when string) *TeamRoleView {
+		t.Helper()
+		role := team.role("contractors")
+		if role == nil || len(role.Devices) != 1 || role.Devices[0].SidecarId != cleo.sidecarId {
+			t.Fatalf("%s the role holds %+v", when, role)
+		}
+		acl, err := team.net.log.State().Acl()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if decision := acl.Reach(AclSidecarSubject(cleo.sidecarId), AclSidecarSubject(eli.sidecarId), aclTestNow); !decision.Allowed {
+			t.Fatalf("%s Cleo's device has the role and not its access: %+v", when, decision)
+		}
+		if decision := acl.Reach(AclSidecarSubject(eli.sidecarId), AclSidecarSubject(cleo.sidecarId), aclTestNow); decision.Allowed {
+			t.Fatalf("%s Eli's device, in no role, has its access", when)
+		}
+		return role
+	}
+	if at := team.net.log.State().Base().GetFoldedThrough(); at != folded {
+		t.Fatalf("the base folds through %d, not %d as the one before it", at, folded)
+	}
+	role := holds("from its own base on")
+	if hostBits, err := team.claim(cleo.sidecarId, &testBridgeRandom{seed: "cleo"}); err != nil || !role.Role.Range.Contains(hostBits) {
+		t.Fatalf("Cleo's device claims %d outside %s: %v", hostBits, role.Prefix, err)
+	}
+	if hostBits, err := team.claim(eli.sidecarId, &testBridgeRandom{seed: "eli"}); err != nil || role.Role.Range.Contains(hostBits) {
+		t.Fatalf("Eli's device claims %d in %s: %v", hostBits, role.Prefix, err)
+	}
+	team.publish()
+	holds("once a base folds the log")
 }
 
 // A full range leaves a new device with no address, in words that name the role, until an admin grows the range, which
