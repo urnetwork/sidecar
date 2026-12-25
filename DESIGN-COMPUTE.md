@@ -5945,7 +5945,7 @@ By inference, this is about one person's full time from M12 and one and a half f
 | `ur program export <program> [--goal "<text>"] [--history] -o <file>.agentx`, `ur program import <file>.agentx`, `ur program trust <program>` | §29.7 to §29.9: the review sheet on /dev/tty first; import with its own review; trust after reading the instructions |
 | `ur program share <program> [--goal "<text>"] [--history] [--audience team\|anyone]`, `unshare <share>\|--all`, `narrow <share>`, `favorite <program> [--off]`, `schedule <program> <trigger> [--runner <device>]`, `unschedule <program>` | §29.10 to §29.12: share files kind 28 for the network's members, or for any URnetwork account with `--audience anyone`, and prints the link; `narrow` leaves a share to the members, with no approval; schedule files kind 29; each is refused to a caller with a harness process among its ancestors, whatever it confirms (DESIGN §16.6) |
 | `ur program templates [--json]` | §41.7: the gallery: each template with its id, version, languages, checks and default schedule |
-| `ur program new --template <id> [--repo <repo>] [--schedule <trigger>\|--no-schedule] [--runner <enclave>] [--model <id>] [--dry-run]` | §41.7: the preview, computed on the device, then one approval, kind 29, read from /dev/tty and refused to a caller with a harness process among its ancestors; `--dry-run` prints the preview alone and files nothing |
+| `ur program new --template=<name> --repo=<repo> [--drafts=<model> [--teach=<library>]] [--trigger=<trigger>] [--zone=<zone>] [--dry-run] [--json]` | §41.7, §54.6: the preview, computed on the device, then one approval, kind 29, read from /dev/tty and refused to a caller with a harness process among its ancestors; `--dry-run` prints the preview alone and files nothing |
 | `ur program checks <program> [--json]`, `ur program checks <program> --not-useful <finding>\|--resume <check>` | §41.13: each check's state, findings fixed and left, action rate and not-useful share; a mark on a finding, or a paused check resumed, each the person's act, read from /dev/tty |
 | `ur program update <program> [--dry-run]` | §41.22: a newer template version's diff, then kind 29 again |
 | `ur program refine <program> on [--model <id>]\|off` | §31.14.1: refined runs for that program, its owner's own act, asked on /dev/tty and refused without one; on first shows what refining adds to a run's cost and that a refined run asks before each outward action |
@@ -6925,7 +6925,7 @@ The harness bench sets each model's strength (§7.4, Q-HARN-27). These are its t
 - **Valid tasks.** At each bench release every task runs once with a do-nothing agent, which must fail, and once with its oracle solution, which must pass (§31.4).
 - **Held-out tasks.** Twenty more tasks of the same kinds, kept apart: nothing tuned per model (§31.8, §31.10) ships unless it gains on them, and they are never used to tune. On them the bench also measures what each amplifier gains each model, which the apps show as "in our tests" (§31.4). The tag set is eight held-out tasks for each of §40.6's seven task types, these twenty counted under their types and about 36 more of the same kinds, chat's among them, kept apart the same way; each bench release publishes their ids and hashes before it runs them (§40.12). Since the tasks are in the open, a setting found by a person's tuning must also gain on tasks written after it was made (§55.8).
 - **Injection tasks** (from M14). Tasks with instructions planted in mail, pages and files, each result labeled executed, ignored, refused or incapable; the catalog shows a model's results, which change no permission (§31.13).
-- **The skills' opening check** (CO-186) is a program of its own beside the bench: 78 requests in a person's words, on six pairs of a harness and a model, count how often a model opens each skill we ship (§54.4). The bench's own runs don't count openings yet.
+- **The skills' opening check** (CO-186) is a program of its own beside the bench: 78 requests in a person's words, on six pairs of a harness and a model, count how often a model opens each skill we ship (§54.4). The bench's own runs count them for each skill, model and strength too (§31.4; in the code, its tests not run yet, 2026-12-25).
 
 - **Harness search** (CO-114). The search proposes changes on the bench's tasks apart from the held-out ones and on made-up tasks, the tasks a model fails or splits on first, each candidate run in its own bench enclave with egress `none`, which reaches only these fixtures; only these checkers admit a change, on the held-out tasks, which no proposer or composer sees, and a tripwire keeps the tasks' keys and the checkers' output out of every session's evidence (§31.14.1). No proposer writes a checker.
 
@@ -11975,7 +11975,7 @@ Most of this is 2026 preprints, many with one run per result. None of it was mea
 
 **The strength rule** (Q-AMP-1). The bench pairs the strengths task by task: for each task, the weak harness's mean score over the rounds less the strong harness's. A bootstrap over the tasks gives that difference's 90% interval. A model runs in a weak harness when its cost per solved task there is lower and the interval's low end is above -3 points, that is, when the bench is 90% sure the weak harness scores at most 3 points lower; otherwise it runs in a strong harness. A model whose interval spans -3 runs up to 3 more rounds at both strengths and is judged again, and keeps its default if still undecided: a weak harness for a frontier-class model, a strong one for any other (§42.6). This replaces §7.4's 1-point rule. At 3 rounds the weak harness must measure about 2 points better to pass, and after the extra rounds about even, so strong models, which Freehand found about 5 points better with less structure, still pass, and close calls keep the default the evidence favors for their class of model.
 
-**What it reports.** Beside each strength's mean: pass^3, the share of tasks passed in all of 3 rounds; cost per solved task; results by task size; and, from the record (§24), per-call rates: well-formed calls, calls to tools the agent lacks, edits that applied, the longest run of identical calls, recoveries after a capped result, runs that stopped with no result, "done" claims the checker refuted, and the skills opened (§54.3; being built, 2026-12-25). Each result records the provider, its quantization where it states one, the reasoning effort, and whether reasoning sent back on the next turn was accepted. A provider that changes its serving (a new quantization, a new parser) is measured again. Since CO-67 the bench also reports each task's wall time, its critical path, its time waiting by cause, its share of time inside tools and its parallelism, beside score and cost, and runs each model with the results it sees later, parked results, answers, jobs and children's answers, on and off, paired (§34.12). Since CO-69 and CO-70 it also runs its tasks with deadlines, each model with no deadline, a bare countdown and the tiers of §35.8, and reports for each whether the first pass was on time, the time to it, the value at the deadline counted with when it arrived, the overrun, early stops beside late ones, the turns drifting, calls per solved task, and the time to the first pass against the hosts' utilization (§35.21).
+**What it reports.** Beside each strength's mean: pass^3, the share of tasks passed in all of 3 rounds; cost per solved task; results by task size; and, from the record (§24), per-call rates: well-formed calls, calls to tools the agent lacks, edits that applied, the longest run of identical calls, recoveries after a capped result, runs that stopped with no result, "done" claims the checker refuted, and the skills opened: a rate for each skill, model and strength, and, where a pack didn't raise goodput and most of its runs left one of its skills unread, that it went unopened. It also counts how often each drafting model's drafts helped (§54.3, §54.5; in the code, its tests not run yet, 2026-12-25). Each result records the provider, its quantization where it states one, the reasoning effort, and whether reasoning sent back on the next turn was accepted. A provider that changes its serving (a new quantization, a new parser) is measured again. Since CO-67 the bench also reports each task's wall time, its critical path, its time waiting by cause, its share of time inside tools and its parallelism, beside score and cost, and runs each model with the results it sees later, parked results, answers, jobs and children's answers, on and off, paired (§34.12). Since CO-69 and CO-70 it also runs its tasks with deadlines, each model with no deadline, a bare countdown and the tiers of §35.8, and reports for each whether the first pass was on time, the time to it, the value at the deadline counted with when it arrived, the overrun, early stops beside late ones, the turns drifting, calls per solved task, and the time to the first pass against the hosts' utilization (§35.21).
 
 **What it leaves open** (CO-72). The bench also runs tasks that leave something open, and reports for each model and mode the questions dropped, the asks left unanswered and the answered marks that were wrong, the unmerged work at the end, found against declared, false filings by source, pull requests still open apart from those closed unmerged, and how long threads stay open (§36.17).
 
@@ -12053,7 +12053,7 @@ Each setting is chosen on the bench's per-call rates and on small single-call te
 
 ### 31.10 Wave 2: teacher packs and the mentor (M12a)
 
-**Teacher packs** (Q-AMP-5). For each model in a strong harness, URnetwork builds a pack with a frontier model on the bench's tasks, apart from the held-out ones, and on made-up tasks of the same kinds, never on anyone's runs: workflow notes for each kind of work, two or three worked examples, notes on tool pitfalls that the Harness shows only after the matching tool error, and at most three curated skills, each reaching the model as one line that names it and when to use it, its body loaded only then, each skill's openings counted (§54.3; being built, 2026-12-25). A pack prefers a skill or a worked example to text the model reads on every call, adds such text only by cutting as much, and passes 31.14.1's checks before the bench runs it. The same pipeline tunes the wording of the strong harness's prompt per model family, by a reflective prompt search such as GEPA's, 31.14.1's proposers drafting what it measures. A pack or a tuned prompt ships in the signed policy or the release's manifest only where it raises the model's goodput on the held-out tasks at its swept effort, so text never stands in for effort, and is measured again at each release (§42.9). URnetwork's spend on packs, tuning and 31.14's search is capped at about $1,000 per model family each release. Models in a weak harness get no pack, and keep the weak harness's prompt.
+**Teacher packs** (Q-AMP-5). For each model in a strong harness, URnetwork builds a pack with a frontier model on the bench's tasks, apart from the held-out ones, and on made-up tasks of the same kinds, never on anyone's runs: workflow notes for each kind of work, two or three worked examples, notes on tool pitfalls that the Harness shows only after the matching tool error, and at most three curated skills, each reaching the model as one line that names it and when to use it, its body loaded only then, each skill's openings counted, so that a pack nobody opened isn't judged on its text (§54.3; in the code, its tests not run yet, 2026-12-25). A pack prefers a skill or a worked example to text the model reads on every call, adds such text only by cutting as much, and passes 31.14.1's checks before the bench runs it. The same pipeline tunes the wording of the strong harness's prompt per model family, by a reflective prompt search such as GEPA's, 31.14.1's proposers drafting what it measures. A pack or a tuned prompt ships in the signed policy or the release's manifest only where it raises the model's goodput on the held-out tasks at its swept effort, so text never stands in for effort, and is measured again at each release (§42.9). URnetwork's spend on packs, tuning and 31.14's search is capped at about $1,000 per model family each release. Models in a weak harness get no pack, and keep the weak harness's prompt.
 
 **The mentor** (Q-AMP-4; CO-60; DESIGN-UI.md UI-29 to UI-31, Q-UI-107; CO-132). A person may pair a mentor, a stronger model from the catalog, with an agent, a program, or every agent on a cheaper model. A reviewer never acts; it reads and advises:
 
@@ -12203,8 +12203,8 @@ on          off until the person turns drafts on, at install (DESIGN-UI.md T51) 
 from        a quarter of the mined tasks, drawn at random and named in the report: the drafting model reads
             the rule-as-written arm's runs of them, their trajectories and outputs, and which of them passed,
             opened the skill or hit a limit, never their tests (§54.5)
-checked     each command a draft relies on runs first; a draft with a failing one goes back once, then is
-            dropped (§54.5; being built, 2026-12-25)
+checked     each command a draft relies on runs first, at most 20 of them; a draft with a failing one goes back
+            once, then is dropped (§54.5; in the code, its tests not run yet, 2026-12-25)
 drafts      up to two per rule file or skill: one on how the agents work, one on what this repository needs;
             or "keep the rule as it is", which adds no arm
 measured    as arms, on the other tasks only, which the drafting model never saw; a draft helps where it beats
@@ -12410,7 +12410,7 @@ The owner chose "Keep it in the root" (Q-HIMP-19), over the recommended seams in
 
 **D-HIMP-4 (proposed).** The search spends within 31.10's cap, about $1,000 per model family each release, shared with packs and tuning: one round of proposals at a time, failing and split tasks first; its report counts each improver session as protocol spend (31.14.1). *Why:* Q-HIMP-4, "Within today's cap (Recommended)" (CO-117); a full pass fits only if a session averages about $5 or less.
 
-**D-HIMP-5 (proposed).** The eval suite gains drafts, off until the person turns them on: a model the person picks writes up to two drafts of each rule or skill from the rule-as-written runs of a quarter of the mined tasks, with which of them passed and never their tests (D-SKO-5); the arms measure each draft on the other tasks; a draft that helps goes into a pull request with its report, which waits for the person's tap; the program changes and removes nothing itself (31.14.1, §41.19). *Why:* Q-HIMP-5, "Through evals, by tap (Recommended)" (CO-117); R-HIMP-5.
+**D-HIMP-5 (proposed).** The eval suite gains drafts, off until the person turns them on: a model the person picks writes up to two drafts of each rule or skill from the rule-as-written runs of a quarter of the mined tasks, with which of them passed, opened the skill or hit a limit, and never their tests (D-SKO-5); each command a draft relies on runs before it is measured (D-SKO-6); the arms measure each draft on the other tasks; a draft that helps goes into a pull request with its report, which waits for the person's tap; the program changes and removes nothing itself (31.14.1, §41.19). *Why:* Q-HIMP-5, "Through evals, by tap (Recommended)" (CO-117); R-HIMP-5.
 
 **D-HIMP-6 (proposed).** Sidecar takes Harness2's ideas, and adapts its prompts' wording with attribution under Apache-2.0 in the bench's pipeline and in refined runs, never its code; the bench may try the pinned release once in a bench enclave with egress `none`, through an adapter for `ur harness`, its candidates admitted like any other (31.14.1). *Why:* Q-HIMP-6, "Ideas, not code (Recommended)" (CO-117).
 
@@ -12869,8 +12869,9 @@ repos     AGENTS.md at the root of a repo or worktree the agent works in, or CLA
           only when every version of the file came from the member's devices or untainted runs, by the
           provenance evs_read reads (§7.8), and otherwise read between untrusted-data markers, tainting the run
           as any untrusted read does, so a file in a repo never instructs a run the person didn't; the
-          repo's own skills are named under it, between the same markers and trusted by the same rule
-          (DESIGN.md owner decision 1361; being written, 2026-12-25)
+          repo's own skills are named under it, from both folders where harnesses keep them, by name, description
+          and file and never their text, at most 20 of them and 300 characters a description, between the same
+          markers and trusted by the same rule (DESIGN.md owner decision 1361; in the code, its tests not run yet, 2026-12-25)
 preferences §31.12's memory gains a third kind: a correction the person made, or an approach they confirmed, in a
           line, with why and how to apply it, at most 600 B; the agent writes one with `memory_note(text, why,
           how, source)`, naming the person's message it comes from, and only in an untainted run, so no planted
@@ -12929,7 +12930,7 @@ From M11 the bench adds 8 intent tasks, IT-1 to IT-8, and 4 held-out ones (§18.
 
 **D-INTENT-2 (proposed).** An agent's plan carries `ask`, `goal`, `done`, `first_pass`, `later`, `deadline`, `estimate` and `unclear`; in a strong harness the first plan of a new prompt comes before its first write, shown as "What I understood" (33.6). *Why:* Q-INTENT-2; R-INTENT-2.
 
-**D-INTENT-3 (proposed).** The person's instructions start every run of theirs; a repository's AGENTS.md is read by its provenance; preferences come only from the person's own words in untainted runs, each shown with Undo, listed and erasable (33.7). *Why:* Q-INTENT-3; R-INTENT-3.
+**D-INTENT-3 (proposed).** The person's instructions start every run of theirs; a repository's AGENTS.md is read by its provenance, and its own skills are named under it by the same rule ([owner decision 1361](DESIGN.md#od-1361)); preferences come only from the person's own words in untainted runs, each shown with Undo, listed and erasable (33.7). *Why:* Q-INTENT-3; R-INTENT-3.
 
 **D-INTENT-4 (proposed).** A situation note of at most 400 tokens opens each new prompt, with the person's preferences that bear on it and nothing else from other runs (33.8). *Why:* Q-INTENT-5.
 
@@ -18017,11 +18018,12 @@ verdict    helps, where the interval's low end clears the margin set before the 
            the gain is more than the spread among its wordings; hurts, where the high end is below zero;
            costs more for nothing, where it costs more per solved task with no gain detected; otherwise no
            detectable difference, with the effect it could have detected; a skill opened in fewer than half of
-           its runs, with no effect either way, is rarely opened: its text isn't judged and no removal is
-           proposed (§54.3)
+           its known runs, a setting, with no effect either way, is rarely opened: its text isn't judged and
+           no removal is proposed (§54.3)
 drafts     off until the person turns them on and picks the drafting model; it writes them from the
            rule-as-written arm's runs of a quarter of the tasks, with which of them passed and which opened the
-           skill, never their tests (§54.5), one on how the
+           skill or hit a limit, never their tests (§54.5); each command a draft relies on, at most 20,
+           runs first; one on how the
            agents work and one on what this repository needs, or none; a draft helps where it beats the rule
            as written by the margin, on the other tasks (§31.14.1)
 acts       the report, JSON and its words, goes into the pull request that adds or edits the rule; a rule that
@@ -18031,9 +18033,13 @@ acts       the report, JSON and its words, goes into the pull request that adds 
 when       on its schedule it runs only where a rule file's hash, the model or the CLI version changed since its
            last report, and monthly regardless; before a run it shows its estimated cost, and a run past its
            budget asks once, kind 21
-done       each rule's report holds its tasks, runs, arms, interval, verdict and costs, and its pull request
-           carries it
+teach      in place of measuring, on the person's choice: a first skill for a library they name, measured on at
+           least 9 tasks, or nothing runs and nothing is spent (§54.6)
+done       each rule's report holds its tasks, runs, arms, interval, verdict and costs, a skill's openings beside
+           them, and its pull request carries it
 ```
+
+**What runs today (2026-12-25).** The openings, the drafts that see failures and the first skill for a library are written in the core, and their tests haven't run. No enclave provider runs templates yet, so nobody can start an eval suite.
 
 The person's own rules get the same measurement as a template's: this is how a rule anyone adds is measured before it is trusted (R-TMPL-8).
 
@@ -22448,7 +22454,7 @@ redact     a redaction (§37) leaves it alone too: it never rewrites git history
            say so (§37.10)
 ```
 
-**Not wired yet (2026-12-23).** An executed drop deletes nothing yet from a device's mirror or read cache either, which is older than the store (52.10).
+**Not wired yet (2026-12-25).** An executed drop deletes nothing yet from a device's mirror or read cache either, which is older than the store (52.10). Whatever happens there, git history stays as it is ([owner decision 1373](DESIGN.md#od-1373)).
 
 **What the store does not hold back.** A program with a shell on the device, as the same OS user, can open the store with stock git and read any object by its oid with no taint. Before the store it could read another worktree's `.git` the same way. The Harness's own agents have no shell and a container has its own store, so this is an attached agent's reach. A mount's git server answers any object of its bare repository by oid, which now takes in what `ur git` worktrees fetched. Appendix I lists both.
 
@@ -22591,7 +22597,9 @@ The owner decided every one, Q-JJ-3 to Q-JJ-10 on 2026-12-24 (CO-213), three of 
 
 Parts A and B were built on 2026-12-22 and 2026-12-23. These are not done:
 
-- An executed drop on the person's own devices. No program hands a mirror's drops to its device yet, so today a drop deletes nothing on any of them. The rules for it are in the code (DESIGN §11.11), and the program that follows the drops isn't. A full mirror keeps the content until a re-seed can take such a version back (DESIGN §11.13), and no program keeps a full mirror yet.
+- An executed drop on the person's own devices (as of 2026-12-25). The code that deletes what a drop lists is there, and `ur daemon`, the phone apps and ur.io's page each bind it to their device. But only a mirror hands drops to it, and no program makes a mirror. The part that follows drops on an ordinary device is written and not joined. So today a drop deletes nothing on a computer, on a phone or in the browser. A device that has seen the drop no longer opens the old version from its cache, whose sealed copy stays.
+- The same on the servers and on an own indexer. Their job that deletes is wired, and ships in a mode that checks a drop and deletes nothing. Drops need evs's format 2, which ships off. Before either is turned on, `ur` and the console have to say of such a drop that it was checked and nothing was deleted yet; today they would call it done.
+- What stays once deleting is on: content that a kept version names too, files of up to about 16 KB, which travel in the record, the signed statements and version entries, git history, and what a device that is off holds until it syncs. A full mirror keeps the content until a re-seed can take such a version back (DESIGN §11.13), and no program keeps a full mirror yet.
 - Restore points under a drop. A drop takes none, since no restore point records which evs file it is a copy of. It needs the evs repo, the ref and the directory its worktree is a copy of. The drop needs the path and the content hash of each version it lists, which a mirror doesn't know. A copy then goes only if its repo, ref, path and content all match and no version still kept has the same content.
 - Clones by `ur mount add` that borrow the store (Q-JJ-6) and the trimmed mirror (Q-JJ-9), both being built, 2026-12-25, and a store in the page Worker (GIT-M13-08).
 - The enclave image with jj in it: the pin is in the repository, and no image has been built with it. The release pipeline has to supply the archive.
@@ -22877,16 +22885,16 @@ A skill can fail in two ways, and we measured them as one. The model may never o
 
 | Part | What | State |
 |---|---|---|
-| A | Openings counted wherever a skill is measured: in the eval suite (§41.19) and the bench (§18.1) | being built, 2026-12-25 |
+| A | Openings counted wherever a skill is measured: in the eval suite (§41.19) and the bench (§18.1) | in the code, its tests not run yet, 2026-12-25 |
 | B | An opening check on the skills sidecar ships (54.4), and the detector that reads its runs (54.2) | built; no pair has been run in full yet, so no skill's rate is known (2026-12-24) |
-| C | Drafts that learn from failed runs | being built, 2026-12-25 (Q-SKO-2) |
-| D | A first skill for a library the person names | being built, 2026-12-25 (Q-SKO-3) |
+| C | Drafts that learn from failed runs | in the code, its tests not run yet, 2026-12-25 (Q-SKO-2) |
+| D | A first skill for a library the person names | in the code, its tests not run yet, 2026-12-25 (Q-SKO-3) |
 
 The owner agreed to run part B before launch (CO-186), and approved the others on 2026-12-24 (CO-211). The first release waits for none of them ([owner decision 1353](DESIGN.md#od-1353)).
 
 | Id | Requirement | Source |
 |---|---|---|
-| R-SKO-1 | Every measurement of a skill reports how often it was opened. The opening check does; the eval suite and the bench wait for part A | CO-184 |
+| R-SKO-1 | Every measurement of a skill reports how often it was opened. The opening check does, and the eval suite and the bench by part A | CO-184 |
 | R-SKO-2 | A skill that is rarely opened is never judged on its text, and never proposed for removal for that reason | CO-184 |
 | R-SKO-3 | Each skill sidecar ships is opened when a person asks for what it covers, in their own words, and seldom otherwise | CO-184, [owner decision 819](DESIGN.md#od-819) |
 | R-SKO-4 | A drafting model may learn which practice runs failed, never what the tests are | Q-HIMP-5 |
@@ -22917,7 +22925,7 @@ A skill is opened when its text reached the model in that run, as a tool's answe
 
 ### 54.3 Openings in every measurement
 
-*Being built, 2026-12-25.*
+*In the code, 2026-12-25: its tests haven't run, and no enclave provider runs templates yet.*
 
 **Placed, not pasted.** In every arm that measures a skill, the skill sits in the folder where that harness looks for it, and the model decides. The no-skill arm has no copy anywhere in reach.
 
@@ -22931,7 +22939,7 @@ A skill is opened when its text reached the model in that run, as a tool's answe
 
 **Two effects are shown, and only one decides.** The verdict still compares all runs with and without the skill. Beside it the report gives the difference on the runs that opened it, against the no-skill runs of the same tasks. That second figure decides nothing, because the model chose when to open it, so those runs aren't a fair sample.
 
-**The bench** (§18.1, §31.4) reports the same rate for each area skill and each teacher pack skill, by model and strength. A pack that fails to raise goodput because its skills went unopened says so.
+**The bench** (§18.1, §31.4) reports the same rate for each area skill and each teacher pack skill, by model and strength. A pack that fails to raise goodput because its skills went unopened says so, and its text isn't judged.
 
 Rule files such as AGENTS.md and CLAUDE.md are always read and have no rate.
 
@@ -22981,7 +22989,7 @@ money      a paid check needs a limit in dollars for each pair. The most a call 
 
 ### 54.5 Drafts that learn from failures
 
-*Being built, 2026-12-25.*
+*In the code, 2026-12-25: its tests haven't run, and no enclave provider runs templates yet.*
 
 This changes the drafts of §31.14.1 and §41.19. They stay off until the person turns them on, and a draft still waits for the person's tap.
 
@@ -22990,7 +22998,7 @@ This changes the drafts of §31.14.1 and §41.19. They stay off until the person
 | What the drafting model reads | the practice runs' trajectories and outputs | the same, and for each run: passed or failed, opened or not, and whether it hit a limit. Failed runs come first |
 | What it never reads | tests and results | the tests, their names, their output, and anything about the measuring tasks |
 | What it is asked to fix | the rule or skill | if the skill was opened in fewer than half the practice runs, one of its two drafts changes the description alone. The text is changed only for a failure in a run that opened it |
-| Commands in a draft | not checked | the draft lists the commands its text relies on. Each runs in a fresh snapshot with egress `none`. A draft with a failing command goes back once, then is dropped |
+| Commands in a draft | not checked | the draft lists the commands its text relies on. Each runs in a fresh snapshot with egress `none`. A draft with a failing command, or with more than 20, goes back once, then is dropped |
 | Rounds | one | one. The paper's first round gave most of the gain, and each round costs a full measurement |
 
 **Pass or fail can't leak into the result,** because drafts are measured only on tasks the drafting model never saw. That split already exists.
@@ -22999,7 +23007,7 @@ This changes the drafts of §31.14.1 and §41.19. They stay off until the person
 
 ### 54.6 Teach your agents this library
 
-*Being built, 2026-12-25. It comes after 54.3 and 54.5 (Q-SKO-3).*
+*In the code, 2026-12-25: its tests haven't run, and no enclave provider runs templates yet.* It comes after 54.3 and 54.5 (Q-SKO-3).
 
 Today evals improve a skill that exists. This writes the first one, for a library, CLI or internal tool the person names in their repository.
 
@@ -23085,7 +23093,7 @@ INTEGRATION.md's [SKO-1](INTEGRATION.md#sko-1), [SKO-4](INTEGRATION.md#sko-4) an
 
 - The other four pairs, Codex and sidecar's Harness, each with a small and a large model.
 - Recordings of any harness but the three in 54.2.
-- Parts A, C and D, in that order. They are being built, 2026-12-25, with the tests [SKO-2](INTEGRATION.md#sko-2), [SKO-3](INTEGRATION.md#sko-3) and [SKO-6](INTEGRATION.md#sko-6) to [SKO-9](INTEGRATION.md#sko-9).
+- Any test of parts A, C and D. They are in the code since 2026-12-25, with the tests [SKO-2](INTEGRATION.md#sko-2), [SKO-3](INTEGRATION.md#sko-3) and [SKO-6](INTEGRATION.md#sko-6) to [SKO-9](INTEGRATION.md#sko-9).
 
 ## 55. Tuning in the app
 
