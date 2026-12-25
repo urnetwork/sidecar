@@ -86,8 +86,17 @@ func (self *networkStartWorld) serve(running *Sidecar, owner testConfigDevice) {
 	self.api.stateLock.Lock()
 	self.api.projection = &sidecarConfigProjectionReply{Genesis: self.genesis(owner)}
 	self.api.stateLock.Unlock()
-	if err := self.follower(running).trustFirstUse(self.api.networkId); err != nil {
-		self.t.Fatal(err)
+	follower := self.follower(running)
+	for {
+		err := follower.trustFirstUse(self.api.networkId)
+		if err == nil {
+			return
+		}
+		// the enrollment is taken for a moment, by the start's own end too: a running follower reads again (run)
+		if !errors.Is(err, ErrSidecarNoIdentity) || running.currentIdentity() == nil || self.t.Context().Err() != nil {
+			self.t.Fatal(err)
+		}
+		runtime.Gosched()
 	}
 }
 
