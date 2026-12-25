@@ -7,6 +7,8 @@
 //	             offering the catalog's models this device may use that the key's allow and tee_only admit and that
 //	             call tools, and writes the answer into models.harness through the daemon's Confirm method, as ur models
 //	             set does; without a terminal it stops, naming ur models set. A name the catalog lacks is never written
+//	page         where the policy has the page of the privacy tiers, that page once for all of them, in place of what
+//	             follows (cmd_models_tiers.go)
 //	disclosures  once, on /dev/tty, for each model it writes and for search:parallel where the policy carries it, since
 //	             the harness searches through MCP's web_search (§21.7), so neither a first call nor a first search fails;
 //	             on a tagged or cloud sidecar it asks no one and names each disclosure the network has not
@@ -442,6 +444,17 @@ func urGatewayAskDisclosures(ctx context.Context, cli *urCli, network string, id
 		ids = append(ids, urGatewaySearchDisclosureId)
 	}
 	notes := []string{}
+	// what waits for the page of the privacy tiers waits for it once, however many models are written
+	onPage := func(id string) bool {
+		view := urDisclosureView(list, id)
+		return view != nil && view.OnPage && !view.Covered
+	}
+	if slices.ContainsFunc(ids, onPage) {
+		if err := urAcceptModelTiers(ctx, cli, network); err != nil {
+			notes = append(notes, fmt.Sprintf("privacy tiers: %s", sidecar.HarnessSanitizeLine(err.Error())))
+		}
+		ids = slices.DeleteFunc(slices.Clone(ids), onPage)
+	}
 	for _, id := range ids {
 		if err := urAskDisclosureOnTty(ctx, cli, network, id); err != nil {
 			notes = append(notes, fmt.Sprintf("disclosure: %s is not acknowledged here: %s", sidecar.HarnessSanitizeLine(id), err))

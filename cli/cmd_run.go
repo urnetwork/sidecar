@@ -111,8 +111,8 @@ func (self *urRunCommand) choose(offers []*sidecar.AttachedModelChoice) (*sideca
 	return offers[index-1], nil
 }
 
-// Only the current session's complete signed notice may be accepted,
-// separately from the task confirmation.
+// The person first accepts who can read their work, once for every model, and
+// then this task. Neither answer stands for the other.
 func (self *urRunCommand) start(ctx context.Context, options docopt.Opts) error {
 	search := &sidecar.DaemonRunSearch{Model: urOptionString(options, "--model"), Effort: urOptionString(options, "--effort"), On: urOptionString(options, "--on")}
 	input := &sidecar.DaemonRunStart{Task: urOptionString(options, "<task>"), Dir: urOptionString(options, "--dir"), ReadOnly: urOptionBool(options, "--read-only"), WhenBusy: urOptionString(options, "--when-busy")}
@@ -135,23 +135,24 @@ func (self *urRunCommand) start(ctx context.Context, options docopt.Opts) error 
 	if input.WhenBusy == "" {
 		input.WhenBusy = selected.WhenBusy
 	}
-	notice := selected.Disclosure
-	if notice == nil || notice.Id != "harness:"+selected.Binary || notice.Version == 0 || notice.Text == "" {
-		return errors.New("disclosure_required")
-	}
-	if !notice.Acknowledged {
-		question := fmt.Sprintf("%s  v%d  %s  revision %d\n%s\nAccept this disclosure for your account?", urSearchSafe(notice.Id), notice.Version, urSearchSafe(notice.Locale), notice.Revision, urRunDisplay(notice.Text))
-		yes, err := confirmOnTty(self.cli, question)
-		if err != nil && !errors.Is(err, errUrNoTty) {
+	name := urModelsName(selected.Display(), false)
+	if page, pageErr := urModelTiersPage(ctx, self.cli, self.network); pageErr != nil && !errors.Is(pageErr, errUrModelTiersNone) {
+		return pageErr
+	} else if pageErr != nil {
+		// this daemon still asks for each harness by itself
+		if err := self.accept(selected, input); err != nil {
 			return err
 		}
-		if !yes {
-			return errors.New("disclosure_required")
+	} else {
+		if err := urAcceptModelTiers(ctx, self.cli, self.network); err != nil {
+			return err
 		}
-		input.Disclosure = &sidecar.DaemonRunDisclosure{Id: notice.Id, Version: notice.Version}
+		if tier := urModelTierWords(urModelTierOfCompany(page, "harness:"+selected.Binary)); tier != "" {
+			name += " · " + tier
+		}
 	}
 	question := fmt.Sprintf("Send a task to %s?\nSession %s  effort %s  permissions %s  when busy %s  directory %s  read only %t\n%s\n",
-		urModelsName(selected.Display(), false), urSearchSafe(selected.Session), urSearchSafe(selected.Effort), urSearchSafe(selected.Permission),
+		name, urSearchSafe(selected.Session), urSearchSafe(selected.Effort), urSearchSafe(selected.Permission),
 		urSearchSafe(input.WhenBusy), urSearchSafe(input.Dir), input.ReadOnly, urRunDisplay(input.Task))
 	yes, err := self.confirm(question)
 	if err != nil {
@@ -169,6 +170,27 @@ func (self *urRunCommand) start(ctx context.Context, options docopt.Opts) error 
 	}
 	self.cli.printf("run %s\n", reply.Run)
 	return self.follow(ctx, reply.Run)
+}
+
+// The harness's own notice, of a daemon that has no page of the privacy tiers.
+// Only the current session's complete signed notice may be accepted.
+func (self *urRunCommand) accept(selected *sidecar.AttachedModelChoice, input *sidecar.DaemonRunStart) error {
+	notice := selected.Disclosure
+	if notice == nil || notice.Id != "harness:"+selected.Binary || notice.Version == 0 || notice.Text == "" {
+		return errors.New("disclosure_required")
+	}
+	if !notice.Acknowledged {
+		question := fmt.Sprintf("%s  v%d  %s  revision %d\n%s\nAccept this disclosure for your account?", urSearchSafe(notice.Id), notice.Version, urSearchSafe(notice.Locale), notice.Revision, urRunDisplay(notice.Text))
+		yes, err := confirmOnTty(self.cli, question)
+		if err != nil && !errors.Is(err, errUrNoTty) {
+			return err
+		}
+		if !yes {
+			return errors.New("disclosure_required")
+		}
+		input.Disclosure = &sidecar.DaemonRunDisclosure{Id: notice.Id, Version: notice.Version}
+	}
+	return nil
 }
 
 // Read by the exact run id. A missing receipt cannot authorize a retry.

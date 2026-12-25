@@ -28,6 +28,10 @@
 // `ur status` names, on a tagged or cloud sidecar, each network acknowledgment it relies on, its version, who gave it
 // and when (§2.8's network row), through status.disclosures.
 //
+// Where the policy has the page of the privacy tiers (models:tiers), a use of a provider, an enclave, a connected harness
+// or web search waits for that one page and asks nothing of its own; the page's text and its yes are ur models tiers's
+// (cmd_models_tiers.go), and ur disclosures ack takes them there too.
+//
 // urAskDisclosureOnTty is the same acknowledgment for a command about to use what a disclosure covers, `ur infer`, `ur
 // search`, `ur enclave create`, `ur listeners`, `ur connect` and `ur install --gateway` among them, each its
 // owner's call: nothing where the use is covered, the text and the question on a terminal, disclosure_required without
@@ -240,7 +244,11 @@ func runUrDisclosuresAck(ctx context.Context, cli *urCli, network string, id str
 	if view == nil {
 		return fmt.Errorf("the newest verified compute policy carries no disclosure %s", sidecar.HarnessSanitizeLine(id))
 	}
-	if err := urDisclosureAckOnTty(ctx, cli, network, view); err != nil {
+	if id == sidecar.ComputeDisclosureIdModelTiers {
+		if err := urAcceptModelTiers(ctx, cli, network); err != nil {
+			return err
+		}
+	} else if err := urDisclosureAckOnTty(ctx, cli, network, view); err != nil {
 		return err
 	}
 	cli.printf("acknowledged %s version %d\n", view.Id, view.Version)
@@ -259,12 +267,23 @@ func urDisclosureAckOnTty(ctx context.Context, cli *urCli, network string, view 
 // view's whole text on /dev/tty, its opening recorded, then nil once "I understand" is typed there, for what; anything
 // else is errUrDisclosuresNotNow, and errUrNoTty without a terminal.
 func urDisclosureShowOnTty(ctx context.Context, cli *urCli, network string, view *sidecar.ComputeDisclosureView, what string) error {
+	lines := strings.Split(strings.TrimRight(view.TerminalText(), "\n"), "\n")
+	if view.Id == sidecar.ComputeDisclosureIdModelTiers {
+		page, err := urModelTiersPage(ctx, cli, network)
+		if err != nil {
+			return err
+		}
+		if page.Text.Version != view.Version || page.Text.Revision != view.Revision || page.Text.Locale != view.Locale {
+			return sidecar.ErrDisclosureChanged
+		}
+		lines = urModelTiersLines(page, false)
+	}
 	tty, err := cli.openTty()
 	if err != nil {
 		return fmt.Errorf("%w: %w", errUrNoTty, err)
 	}
 	defer tty.Close()
-	for _, line := range strings.Split(strings.TrimRight(view.TerminalText(), "\n"), "\n") {
+	for _, line := range lines {
 		fmt.Fprintln(tty, sidecar.HarnessSanitizeLine(line))
 	}
 	params := &sidecar.DaemonComputeDisclosureActParams{Network: network, Id: view.Id, Version: view.Version}
@@ -361,8 +380,11 @@ func urAskDisclosureOnTty(ctx context.Context, cli *urCli, network string, id st
 		return fmt.Errorf("%s: the newest verified compute policy carries no disclosure %s", sidecar.ComputeDisclosureCodeRequired,
 			sidecar.HarnessSanitizeLine(id))
 	}
-	if !view.Asks || view.Covered {
+	if view.Covered || !view.Asks && !view.OnPage {
 		return nil
+	}
+	if view.OnPage || view.Id == sidecar.ComputeDisclosureIdModelTiers {
+		return urAcceptModelTiers(ctx, cli, network)
 	}
 	if view.Scope == sidecar.ComputeDisclosureScopeNetwork {
 		return fmt.Errorf("%s: %s version %d (%s); an Owner or Admin acknowledges it for the network with ur disclosures ack %s --network",
@@ -433,6 +455,16 @@ func (self *urDisclosureHarnessTexts) Text(ctx context.Context, id string, versi
 	}
 	if view.Version != version {
 		return "", sidecar.ErrDisclosureChanged
+	}
+	if id == sidecar.ComputeDisclosureIdModelTiers {
+		page, err := urModelTiersPage(ctx, self.cli, self.network)
+		if err != nil {
+			return "", err
+		}
+		if page.Text.Version != version {
+			return "", sidecar.ErrDisclosureChanged
+		}
+		return strings.Join(append(urModelTiersLines(page, false), "", "Before you accept, ur models tiers off <tier> turns a tier off."), "\n") + "\n", nil
 	}
 	return view.TerminalText(), nil
 }

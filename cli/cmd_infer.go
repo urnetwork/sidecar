@@ -176,6 +176,14 @@ func urInferOnce(ctx context.Context, cli *urCli, params *sidecar.DaemonInferRun
 // through CTRUST's acknowledgment. false where they declined, where there is no terminal, or where this build holds no
 // disclosure texts; an error where the acknowledgment did not land.
 func urInferAcknowledge(ctx context.Context, cli *urCli, network string, refusal *sidecar.InferError) (bool, error) {
+	if refusal.DisclosureId == sidecar.ComputeDisclosureIdModelTiers {
+		// one page for every model: at Not now, and without a terminal, the caller's refusal says so once
+		err := urAcceptModelTiers(ctx, cli, network)
+		if errors.Is(err, errUrModelTiersNotNow) || err != nil && strings.HasPrefix(err.Error(), sidecar.ComputeDisclosureCodeRequired+":") {
+			return false, nil
+		}
+		return err == nil, err
+	}
 	tty, err := cli.openTty()
 	if err != nil {
 		return false, nil

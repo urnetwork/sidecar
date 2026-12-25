@@ -112,6 +112,10 @@ func (self *urSkillConsole) nextNotice(ctx context.Context, view *urHarnessView)
 		if notice == nil || notice.Version == 0 || notice.Summary == "" {
 			return sidecar.ErrProgramImportUnavailable
 		}
+		if notice.OnPage && !notice.Covered {
+			// the page has switches and a yes of its own, which this console doesn't draw
+			return fmt.Errorf("%s: accept who can read your work with ur models tiers accept, then try again", sidecar.ComputeDisclosureCodeRequired)
+		}
 		if notice.Covered || !notice.Asks {
 			continue
 		}
