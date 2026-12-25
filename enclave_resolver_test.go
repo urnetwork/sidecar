@@ -15,6 +15,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
@@ -465,6 +466,101 @@ func TestEnclaveResolverSendsPrivateNamesToTheOverlay(t *testing.T) {
 	if answer, err := readEnclaveResolverTcp(connection, enclaveResolverTcpByteCount); err == nil {
 		t.Fatalf("another asker was answered %x", answer)
 	}
+}
+
+// A listener that hands out the connections a test gives it, and a packet socket nothing arrives on, both open until
+// Close. No socket of the machine's is waited for, so a test's own clock runs.
+type testEnclaveResolverListener struct {
+	accepted  chan net.Conn
+	closeOnce sync.Once
+	closed    chan struct{}
+}
+
+func (self *testEnclaveResolverListener) Accept() (net.Conn, error) {
+	select {
+	case connection := <-self.accepted:
+		return connection, nil
+	case <-self.closed:
+		return nil, net.ErrClosed
+	}
+}
+
+func (self *testEnclaveResolverListener) Close() error {
+	self.closeOnce.Do(func() { close(self.closed) })
+	return nil
+}
+
+func (self *testEnclaveResolverListener) Addr() net.Addr {
+	return &net.TCPAddr{IP: net.IPv4(192, 0, 2, 53), Port: 53}
+}
+
+// The packet socket of a testEnclaveResolverListener.
+type testEnclaveResolverPackets struct {
+	net.PacketConn
+	*testEnclaveResolverListener
+}
+
+func (self *testEnclaveResolverPackets) ReadFrom([]byte) (int, net.Addr, error) {
+	<-self.closed
+	return 0, nil, net.ErrClosed
+}
+
+func (self *testEnclaveResolverPackets) Close() error {
+	return self.testEnclaveResolverListener.Close()
+}
+
+// A connection from address, with no buffer: a write stands until it is read.
+type testEnclaveResolverConn struct {
+	net.Conn
+	address   netip.AddrPort
+	closeOnce sync.Once
+	closed    chan struct{}
+}
+
+func (self *testEnclaveResolverConn) Close() error {
+	defer self.closeOnce.Do(func() { close(self.closed) })
+	return self.Conn.Close()
+}
+
+func (self *testEnclaveResolverConn) RemoteAddr() net.Addr {
+	return net.TCPAddrFromAddrPort(self.address)
+}
+
+// An asker that does not read its answer is let go once the answer waited as long as a question may, and the place it
+// had goes to the next asker.
+func TestEnclaveResolverLetsGoOfAnAskerThatDoesNotRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		world := newTestEnclaveResolverWorld(t, "")
+		world.resolver.settings.ConnectionMaxCount = 1
+		world.resolver.settings.ConnectionTimeout = testEnclaveResolverTimeout / 10
+		container := netip.MustParseAddrPort("192.0.2.77:4000")
+		listener := &testEnclaveResolverListener{accepted: make(chan net.Conn), closed: make(chan struct{})}
+		service := world.resolver.serve(&testEnclaveResolverPackets{testEnclaveResolverListener: listener}, listener, container.Addr())
+		defer service.Close()
+		ask := func() (net.Conn, <-chan struct{}) {
+			asker, answerer := net.Pipe()
+			accepted := &testEnclaveResolverConn{Conn: answerer, address: container, closed: make(chan struct{})}
+			listener.accepted <- accepted
+			if err := writeEnclaveResolverTcp(asker, testEnclaveResolverQuestion(t, "www.shop.example.", dnsmessage.TypeA, 0)); err != nil {
+				t.Fatalf("a question was not taken: %v", err)
+			}
+			return asker, accepted.closed
+		}
+
+		unread, letGo := ask()
+		defer unread.Close()
+		awaitTestEnclaveResolver(t, letGo, "an asker that left its answer unread still has its connection")
+		synctest.Wait()
+		next, _ := ask()
+		defer next.Close()
+		answer, err := readEnclaveResolverTcp(next, enclaveResolverTcpByteCount)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if message, _ := testEnclaveResolverAnswer(t, answer); message.RCode != dnsmessage.RCodeRefused {
+			t.Fatalf("the next asker was answered %v", message.RCode)
+		}
+	})
 }
 
 // Listens for client on a loopback port of its own.

@@ -269,14 +269,31 @@ func (self *ComputeTierReview) RenewalLine() string {
 	if !ok || current < self.Tier || self.Current.EndMs <= 0 {
 		return ""
 	}
-	end := time.UnixMilli(self.Current.EndMs).UTC().Format("Jan 2, 2006")
-	if current == self.Tier {
+	end := self.currentEndText()
+	switch {
+	case self.Current.State == "ending" && current == self.Tier:
+		return fmt.Sprintf("%s was cancelled and renews again on %s", current.Name(), end)
+	case self.Current.State == "ending":
+		return fmt.Sprintf("%s was cancelled and ends on %s, and %s starts then", current.Name(), end, self.Tier.Name())
+	case current == self.Tier:
 		return fmt.Sprintf("%s renews on %s", current.Name(), end)
 	}
-	if self.Current.State == "ending" {
-		return fmt.Sprintf("%s starts when %s ends on %s", self.Tier.Name(), current.Name(), end)
-	}
 	return fmt.Sprintf("%s starts when %s renews on %s", self.Tier.Name(), current.Name(), end)
+}
+
+// What the review of a larger plan adds where the running one was cancelled: the larger one starts, and is paid for,
+// today, and renews at the running month's end, which the cancellation no longer stops. Empty for any other.
+func (self *ComputeTierReview) RenewsAgainLine() string {
+	current, ok := ParseComputeTier(self.Current.Tier)
+	if !ok || self.Tier <= current || self.Current.State != "ending" || self.Current.EndMs <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s was cancelled, and %s renews on %s", current.Name(), self.Tier.Name(), self.currentEndText())
+}
+
+// The day the running month ends, in UTC as every plan's day is shown.
+func (self *ComputeTierReview) currentEndText() string {
+	return time.UnixMilli(self.Current.EndMs).UTC().Format("Jan 2, 2006")
 }
 
 // The exact change the control app or CLI presents to the person.

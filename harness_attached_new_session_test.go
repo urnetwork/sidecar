@@ -2,8 +2,7 @@
 
 package sidecar
 
-// Work sent to a busy open session that starts in a session of its own beside it: when it may, what it may do, how it
-// ends, and what its asker is told whatever fails meanwhile.
+// The sessions an attached harness starts beside the open one: which start, which wait and which queue.
 
 import (
 	"context"

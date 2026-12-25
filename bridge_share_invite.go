@@ -269,6 +269,9 @@ func (self *BridgeFiler) Invite(ctx context.Context, origin *BridgeFileOrigin, r
 		if err != nil {
 			return nil, fmt.Errorf("%w: target %d: %w", ErrBridgeFileRefused, index, err)
 		}
+		if err := acts.view.checkShareAddress(target.Host, prefix); err != nil {
+			return nil, fmt.Errorf("%w: target %d: %w", ErrBridgeFileRefused, index, err)
+		}
 		targets.Targets = append(targets.Targets, &bridge.BridgeShareTarget{
 			Index: uint32(index), HostSidecarId: target.Host.Bytes(), HostIdentityPublicKey: hostKey,
 			Prefix: prefix, Protocol: target.Protocol, Ports: target.Ports,
@@ -316,6 +319,23 @@ func (self *BridgeFiler) Invite(ctx context.Context, origin *BridgeFileOrigin, r
 		return nil, fmt.Errorf("%w: the invite's key was not kept: %w", ErrBridgeFileUncertain, err)
 	}
 	return &BridgeShareInvite{ShareId: reply.ShareId, Code: code, UseCount: reply.UseCount, ExpireTime: reply.ExpireTime}, nil
+}
+
+// Refuses one address of the network's block as a target at host unless host holds it, or it lies in an alias or an
+// exposed prefix. A host's hook reaches no other device's address (§17.6's rule 2), and its compile reads any it does not
+// hold as the one it moved from (bridgeCompiler.shareTarget), so the share would open host's own ports instead.
+func (self *bridgeFileView) checkShareAddress(host Id, prefix *bridge.BridgeIpv4Prefix) error {
+	hostBits := prefix.GetAddress() & 0xffff
+	if prefix.GetLength() != 32 || self.ledger.upperRangeHolding(hostBits, hostBits) != nil ||
+		!slices.ContainsFunc(bridgePairedBlocks(self.block, self.state.TimeMs()), func(block bridgePrefix) bool {
+			return block.containsAddress(prefix.GetAddress())
+		}) {
+		return nil
+	}
+	if held := self.ledger.Address(host); held == nil || held.HostBits != hostBits {
+		return fmt.Errorf("%s is not that device's address, and a share reaches no other device's", bridgeAddressOf(prefix.GetAddress()))
+	}
+	return nil
 }
 
 // What a policy lacks where it grants no share: the rule a share's grant is matched under (§8.11). from names the

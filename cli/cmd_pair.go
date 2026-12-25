@@ -91,8 +91,10 @@ func urIslandPairings(ctx context.Context, cli *urCli, network string) (*sidecar
 	return reply, nil
 }
 
-// A device as a line names it: its name with its id, or its id alone.
+// A device as a line names it: its name with its id, or its id alone. The name is the other device's text, so nothing in it
+// moves the cursor or turns the words of a question the person answers with yes.
 func urIslandPairDeviceText(name string, sidecarId sidecar.Id) string {
+	name = urSearchSafe(name)
 	if name == "" {
 		return sidecarId.String()
 	}

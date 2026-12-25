@@ -975,7 +975,7 @@ Hosts that take the server by URL with no listing get install recipes (B5), on `
   - In the MCP enclave, the daemon uses the same offset, and `enclave_status` names a skew it measures.
 - **Nothing new for the server.** The offset is kept on the device, the host or the enclave only (51.16).
 
-**Status:** not started. It is SDK and app work outside the four agent tracks, recorded here because agents and the MCP enclave depend on it.
+**Status:** partly built. A sidecar measures its device's clock against `api`'s, from the answers it already got: `ur status` and an MCP answer name a wrong one, and an app reads its own with the SDK's `Sidecar.DeviceClock`, which gives the text to show. Not built: server time for connect's contract deadlines, which is SDK and app work outside the four agent tracks, recorded here because agents and the MCP enclave depend on it, and the apps' screens.
 
 ### 51.28 The targets since the merge, and where each stands
 

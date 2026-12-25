@@ -18,7 +18,9 @@
 //	              that lost its place to another re-form is dropped, since the group that stands is adopted instead;
 //	              one refused 409 with a generation of the group it re-forms past g, which gkm's fence answers when
 //	              a claim landed first (QD-1187), is dropped too, and the re-former takes that generation and drafts
-//	              again at it, at most ReformRedraftCount times, then waits (ErrGkmWait)
+//	              again at it, at most ReformRedraftCount times, then waits (ErrGkmWait); one refused 403 whose pin
+//	              is not this state's, as gkm refuses one before its previous base, is dropped and drafted again at
+//	              this state once, where the signer rule is held anew
 //	           3  POST ladder: gen/1 to gen/<g>, the old Signed GenRotates byte for byte, ascending,
 //	              LadderBatchCount (64) a call
 //	           4  moves its own pins to the new group, epoch 0, with epoch 1's floor at gen/<g>'s auth, its
@@ -669,10 +671,11 @@ func (self *gkmGroupManager) reformInFlow(ctx context.Context, args *GkmReformAr
 			return Id{}, fmt.Errorf("%w: no re-form of the repo stands to resume", ErrGkmKeyMissing)
 		}
 	}
-	drawCount, redraftCount := 0, 0
+	drawCount, redraftCount, repinned := 0, 0, false
+	moved := args.moved
 	for record == nil || record.phase == gkmReformPhasePosting {
 		if record == nil {
-			record, err = self.draftReform(state, args.moved)
+			record, err = self.draftReform(state, moved)
 			if err != nil {
 				return Id{}, err
 			}
@@ -681,7 +684,7 @@ func (self *gkmGroupManager) reformInFlow(ctx context.Context, args *GkmReformAr
 				return Id{}, err
 			}
 		}
-		posted, outrun, err := self.postReform(ctx, api, record)
+		posted, outrun, err := self.postReform(ctx, api, state, record)
 		if err != nil {
 			return Id{}, err
 		}
@@ -710,6 +713,24 @@ func (self *gkmGroupManager) reformInFlow(ctx context.Context, args *GkmReformAr
 			if err := self.takeOutrunInFlow(ctx, state, outrun); err != nil {
 				return Id{}, err
 			}
+		case gkmReformPinRefused:
+			if repinned {
+				return Id{}, fmt.Errorf("%w: gkm refused the GroupForm", ErrGkmNotWriter)
+			}
+			repinned = true
+			// the draft was signed at a state gkm may no longer hold, by a try cut short long ago: it goes, and another
+			// is drafted at this one, of the same carried ladder where its form names one
+			request, form := &protocol.GkmGroupReformRequest{}, &protocol.GroupForm{}
+			if proto.Unmarshal(record.request, request) != nil || proto.Unmarshal(request.GetForm().GetBody(), form) != nil {
+				return Id{}, fmt.Errorf("%w: a re-form record's request", ErrGkmMalformed)
+			}
+			if moved, err = ParseGkmMovedLadder(form); err != nil {
+				return Id{}, err
+			}
+			if err := self.dropReformDraft(record); err != nil {
+				return Id{}, err
+			}
+			record = nil
 		default:
 			record.phase = gkmReformPhaseLadder
 			if err := self.putReformRecord(record); err != nil {
@@ -756,7 +777,7 @@ func (self *gkmGroupManager) finishReformInFlow(ctx context.Context, record *gkm
 			return err
 		}
 	}
-	if err := self.runPendingInFlow(ctx); err != nil && !gkmLeafWaits(err) && !errors.Is(err, ErrGkmNotWriter) {
+	if err := self.runPendingInFlow(ctx, false); err != nil && !gkmLeafWaits(err) && !errors.Is(err, ErrGkmNotWriter) {
 		return err
 	}
 	return self.putReformRecord(nil)
@@ -892,6 +913,8 @@ const (
 	gkmReformIdTaken
 	// the group the form re-forms holds a generation past the form's (QD-1187's void closing)
 	gkmReformOutrun
+	// gkm refused the form, whose pin is not this device's state's
+	gkmReformPinRefused
 )
 
 // Step 2: POST forms with the record's bytes, sent again while its answer is lost. A form that lost its place to
@@ -899,7 +922,7 @@ const (
 // a generation past the form's is dropped with its record too, and answers gkmReformOutrun with that generation: gkm's
 // fence (QD-1186, QD-1187) voids a closing that finds one, a claim having landed first, or a refused claim having
 // written it between the closing marker and its verdict, and no try of these bytes files the form after that.
-func (self *gkmGroupManager) postReform(ctx context.Context, api GkmReformApi, record *gkmReformRecord) (posted gkmReformPost, outrun uint64, err error) {
+func (self *gkmGroupManager) postReform(ctx context.Context, api GkmReformApi, state GkmAuthView, record *gkmReformRecord) (posted gkmReformPost, outrun uint64, err error) {
 	client := self.client
 	request := &protocol.GkmGroupReformRequest{}
 	if err := proto.Unmarshal(record.request, request); err != nil {
@@ -932,6 +955,13 @@ func (self *gkmGroupManager) postReform(ctx context.Context, api GkmReformApi, r
 			}
 			return gkmReformPosted, 0, fmt.Errorf("%w: another re-form of the repo stands", ErrGkmWait)
 		case refused && gkmError.Status == http.StatusForbidden:
+			form := &protocol.GroupForm{}
+			if err := proto.Unmarshal(request.GetForm().GetBody(), form); err != nil {
+				return gkmReformPosted, 0, fmt.Errorf("%w: a re-form record's request", ErrGkmMalformed)
+			}
+			if !proto.Equal(form.GetAuth(), state.Pin()) {
+				return gkmReformPinRefused, 0, nil
+			}
 			return gkmReformPosted, 0, fmt.Errorf("%w: gkm refused the GroupForm", ErrGkmNotWriter)
 		case refused:
 			return gkmReformPosted, 0, err

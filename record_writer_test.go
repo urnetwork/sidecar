@@ -147,6 +147,8 @@ type testRecordStreamsTap struct {
 	deposits       []*sidecar.RecordStreamDeposit
 	// what the device does while a push of it is under way, nil for nothing
 	pushing func(repoId sidecar.Id)
+	// what happens in the world just before a listing of a repo's streams answers, nil for nothing
+	listing func(repoId sidecar.Id)
 }
 
 var errTestRecordEvsDown = errors.New("evs unreachable")
@@ -244,7 +246,21 @@ func (self *testRecordStreamsTap) Deposit(ctx context.Context, repoId sidecar.Id
 	return commit, err
 }
 
+func (self *testRecordStreamsTap) setListing(listing func(repoId sidecar.Id)) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.listing = listing
+}
+
 func (self *testRecordStreamsTap) Streams(ctx context.Context, repoId sidecar.Id) ([]*sidecar.RecordStreamHead, error) {
+	listing := func() func(repoId sidecar.Id) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.listing
+	}()
+	if listing != nil {
+		listing(repoId)
+	}
 	if self.isStalled() {
 		<-ctx.Done()
 		return nil, ctx.Err()

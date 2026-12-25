@@ -8,6 +8,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"io"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -179,6 +180,103 @@ func TestOutboxLeavesARunsMessageToItsSession(t *testing.T) {
 	}
 }
 
+// The text of a command to an agent on another device is sent over the link the person gave it on or not at all: where evs
+// does not answer the command is refused, and the outbox neither keeps the text nor lands one a dead host left.
+func TestOutboxSendsNoCommandLater(t *testing.T) {
+	env := newTestAgentThreadEnv(t)
+	world := env.world
+	subject := harnessManagementSubject(HarnessRpcPrompt, env.fix.AgentId, NewId(), []byte("session"))
+	args := &AgentSendArgs{Person: true, To: "fix", Subject: subject, Body: "run it", management: true}
+	env.away(1)
+	if _, err := env.phone.Send(world.ctx, args); !errors.Is(err, errTestAgentsAway) || errors.Is(err, ErrAgentMessageWaits) {
+		t.Fatalf("a command evs did not answer: %v", err)
+	}
+	if waiting, err := env.phone.outboxList(); err != nil || len(waiting) != 0 {
+		t.Fatalf("%d messages wait after a refused command: %v", len(waiting), err)
+	}
+	sent, err := env.laptop.Send(world.ctx, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	left := *sent.Message
+	if left.Id, err = NewAgentMessageId(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := EncodeAgentMessage(&left, world.settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.phone.outboxPut(sent.RepoId, &left, data, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if landed, err := env.phone.FlushOutbox(world.ctx); err != nil || len(landed) != 0 || env.fileCount(sent.RepoId, left.Thread) != 1 {
+		t.Fatalf("the flush landed %d messages: %v", len(landed), err)
+	}
+	if waiting, err := env.phone.outboxList(); err != nil || len(waiting) != 0 {
+		t.Fatalf("%d messages wait after the flush: %v", len(waiting), err)
+	}
+}
+
+// One update of support names two agents, and evs does not answer for either: both notices wait, under the one id their
+// update gives them, and both land. One an earlier release kept under the id alone lands too and is gone.
+func TestOutboxKeepsAnUpdatesNoticeToEachAgent(t *testing.T) {
+	env := newTestAgentThreadEnv(t)
+	world := env.world
+	update := &SupportUpdate{Product: SupportProductUrnetwork, Entry: "100171", Seq: 2, Type: "note", Status: "in_progress"}
+	thread := AgentSupportThreadId(update.Product, update.Entry)
+	env.away(2)
+	for _, agent := range []AgentName{"fix", "orchestrator"} {
+		if _, err := env.laptop.WriteSupportNotice(world.ctx, agent, update); !errors.Is(err, ErrAgentMessageWaits) {
+			t.Fatalf("a notice to %s evs did not answer: %v", agent, err)
+		}
+	}
+	if landed, err := env.laptop.FlushOutbox(world.ctx); err != nil || len(landed) != 2 {
+		t.Fatalf("the flush landed %d notices: %v", len(landed), err)
+	}
+	if fix, boss := env.fileCount(env.fix.InboxRepoId, thread), env.fileCount(env.boss.InboxRepoId, thread); fix != 1 || boss != 1 {
+		t.Fatalf("fix holds %d notices and orchestrator %d", fix, boss)
+	}
+	update.Seq = 3
+	env.away(1)
+	if _, err := env.laptop.WriteSupportNotice(world.ctx, "fix", update); !errors.Is(err, ErrAgentMessageWaits) {
+		t.Fatal(err)
+	}
+	waiting, err := env.laptop.outboxList()
+	if err != nil || len(waiting) != 1 {
+		t.Fatalf("%d notices wait: %v", len(waiting), err)
+	}
+	store, err := env.laptop.outbox()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, err := store.Open(waiting[0].name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, err := io.ReadAll(reader)
+	reader.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer, err := store.Create(waiting[0].message.Id.String() + agentsOutboxFileSuffix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	if _, err := writer.Write(kept); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(writer.Commit(), store.Remove(waiting[0].name)); err != nil {
+		t.Fatal(err)
+	}
+	if landed, err := env.laptop.FlushOutbox(world.ctx); err != nil || len(landed) != 1 || env.fileCount(env.fix.InboxRepoId, thread) != 2 {
+		t.Fatalf("the flush landed %d notices of an earlier release: %v", len(landed), err)
+	}
+	if waiting, err := env.laptop.outboxList(); err != nil || len(waiting) != 0 {
+		t.Fatalf("%d notices still wait: %v", len(waiting), err)
+	}
+}
+
 // A device's store that drops nothing while keeps holds.
 type testAgentsKeepingStore struct {
 	SidecarStore
@@ -220,6 +318,57 @@ func TestSendThatLandedIsNoFailure(t *testing.T) {
 		t.Fatalf("the flush settled %d messages: %v", len(landed), err)
 	}
 	if waiting, err := env.laptop.outboxList(); err != nil || len(waiting) != 0 || env.fileCount(sent.RepoId, sent.Message.Thread) != 1 {
+		t.Fatalf("%d messages wait, %d files stand: %v", len(waiting), env.fileCount(sent.RepoId, sent.Message.Thread), err)
+	}
+}
+
+// A store that goes on refusing to drop a sent message, as a full or damaged disk does, has the outbox wait between its
+// tries as for a network that is away: each flush says so, and asks evs nothing about a message it knows is sent. A host
+// that starts again over the store asks once.
+func TestOutboxWaitsForAStoreThatDropsNothing(t *testing.T) {
+	env := newTestAgentThreadEnv(t)
+	world := env.world
+	keeps := &atomic.Bool{}
+	keeps.Store(true)
+	store := &testAgentsKeepingStore{SidecarStore: newTestAgentsStore(), keeps: keeps}
+	restarted := world.client(world.laptop)
+	reads := 0
+	for _, client := range []*AgentsClient{env.laptop, restarted} {
+		client.args.Store = func() (SidecarStore, error) { return store, nil }
+		repo := client.args.Repo
+		client.args.Repo = func(repoId Id) AgentsRepoAccess {
+			reads += 1
+			return repo(repoId)
+		}
+	}
+	sent, err := env.laptop.Send(world.ctx, &AgentSendArgs{From: "orchestrator", To: "fix", Body: "once"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		name   string
+		client *AgentsClient
+		// the messages the flush finds sent, and whether it asks evs
+		landed int
+		asks   bool
+	}{
+		{name: "after the send", client: env.laptop},
+		{name: "again", client: env.laptop},
+		{name: "after a restart", client: restarted, landed: 1, asks: true},
+		{name: "again after it", client: restarted},
+	} {
+		reads = 0
+		landed, err := step.client.FlushOutbox(world.ctx)
+		if err == nil || len(landed) != step.landed || (0 < reads) != step.asks {
+			t.Fatalf("%s: the flush settled %d messages with %d repos opened: %v", step.name, len(landed), reads, err)
+		}
+	}
+	keeps.Store(false)
+	reads = 0
+	if landed, err := restarted.FlushOutbox(world.ctx); err != nil || len(landed) != 1 || reads != 0 {
+		t.Fatalf("a store that drops again: %d messages, %d repos opened: %v", len(landed), reads, err)
+	}
+	if waiting, err := restarted.outboxList(); err != nil || len(waiting) != 0 || env.fileCount(sent.RepoId, sent.Message.Thread) != 1 {
 		t.Fatalf("%d messages wait, %d files stand: %v", len(waiting), env.fileCount(sent.RepoId, sent.Message.Thread), err)
 	}
 }

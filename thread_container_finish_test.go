@@ -215,6 +215,79 @@ func TestThreadContainerFinishMergesTheBranch(t *testing.T) {
 	}
 }
 
+// Finish all of three branches of one container's repository under one approval: each merge is made on the one before it,
+// and a branch the merge before it took along is finished by that merge. Every branch after the first used to stop there
+// and ask to be reviewed again (QD-2162, DESIGN-COMPUTE §36.12).
+func TestThreadContainerFinishAllOfOneRepository(t *testing.T) {
+	world := newThreadContainerFinishWorld(t)
+	world.branch(t)
+	world.git(t, "branch", "same-work")
+	world.git(t, "switch", "main")
+	world.git(t, "switch", "-c", "add-notes")
+	world.write(t, "notes.txt", "water the plants\n")
+	world.git(t, "add", "notes.txt")
+	world.git(t, "commit", "-m", "add the notes")
+	filed := map[string]*sidecar.ThreadVersion{}
+	for _, name := range []string{"fix-cache", "add-notes", "same-work"} {
+		filed[name] = world.threads.File(t, sidecar.ThreadWhatUnpushed, name).Version
+	}
+	sheet, err := world.threads.FinishAll(t, world.runner)
+	if err != nil {
+		t.Fatalf("finish all: %v", err)
+	}
+	items := sheet.Plan.Items
+	if len(items) != 3 || items[0].After != "" || items[1].After != items[0].Thread || items[2].After != items[1].Thread || items[0].Base != items[2].Base {
+		t.Fatalf("the plan %+v", items)
+	}
+	for name, want := range map[string]string{"cache.json": "{\"fixed\":true}\n", "notes.txt": "water the plants\n"} {
+		if content, _, _ := world.merged(t, name); content != want {
+			t.Errorf("main's %s is %q", name, content)
+		}
+	}
+	merges := map[string]bool{}
+	for name, version := range filed {
+		now := world.threads.Now(t, version)
+		if now.State != sidecar.ThreadStateFinished || now.Close == nil || !strings.HasPrefix(now.Close.Text, "Merged ") {
+			t.Fatalf("%s is left %+v", name, now)
+		}
+		merges[now.Close.Text] = true
+	}
+	// one of the two branches with the same commit had nothing left to merge
+	if len(merges) != 2 {
+		t.Errorf("three branches with two commits were merged as %v", merges)
+	}
+	if open := world.threads.Open(t); len(open) != 0 {
+		t.Errorf("%d are open after all were merged: %+v", len(open), open[0].Thread)
+	}
+}
+
+// A branch that conflicts with the merge before it stays open to be looked at again, and that merge stands.
+func TestThreadContainerFinishAllStopsAtAConflict(t *testing.T) {
+	world := newThreadContainerFinishWorld(t)
+	world.branch(t)
+	world.git(t, "switch", "main")
+	world.git(t, "switch", "-c", "other-cache")
+	world.write(t, "cache.json", "{\"fixed\":\"otherwise\"}\n")
+	world.git(t, "add", "cache.json")
+	world.git(t, "commit", "-m", "fix the cache otherwise")
+	filed := map[string]*sidecar.ThreadVersion{}
+	for _, name := range []string{"fix-cache", "other-cache"} {
+		filed[name] = world.threads.File(t, sidecar.ThreadWhatUnpushed, name).Version
+	}
+	sheet, err := world.threads.FinishAll(t, world.runner)
+	if err == nil {
+		t.Fatal("two branches that conflict were both merged")
+	}
+	first, second := world.threads.Now(t, filed[sheet.Plan.Items[0].Branch]), world.threads.Now(t, filed[sheet.Plan.Items[1].Branch])
+	if first.State != sidecar.ThreadStateFinished || second.State != sidecar.ThreadStateOpen || second.Close != nil {
+		t.Errorf("the first is left %+v, the second %+v", first, second)
+	}
+	want := map[string]string{"fix-cache": "{\"fixed\":true}\n", "other-cache": "{\"fixed\":\"otherwise\"}\n"}[sheet.Plan.Items[0].Branch]
+	if content, _, _ := world.merged(t, "cache.json"); content != want {
+		t.Errorf("main's cache.json is %q", content)
+	}
+}
+
 // The sheet names each uncommitted file, the enclave commits exactly those under its own client, and the merge holds
 // them.
 func TestThreadContainerFinishCommitsWhatThePersonSaw(t *testing.T) {

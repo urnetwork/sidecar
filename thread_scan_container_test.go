@@ -92,7 +92,7 @@ func (self *testThreadContainer) repository(t *testing.T, folder string) string 
 // The container's scans of folder, with every tip asked of every repository.
 func (self *testThreadContainer) scans(t *testing.T, folder string, settings *ThreadSettings, tips ...EvsGitOid) []*ThreadScanResult {
 	t.Helper()
-	scans, err := threadContainerScans(t.Context(), self, folder, func(string) []EvsGitOid { return tips }, tips, settings, time.Now().UnixMilli())
+	scans, err := threadContainerScans(t.Context(), self, folder, func(string) []EvsGitOid { return tips }, tips, settings, time.Now().UnixMilli(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,6 +156,37 @@ func TestThreadContainerScanHoldsWhatTheScanHolds(t *testing.T) {
 	}
 	if after := threadTestSnapshot(t, container.root); !maps.Equal(after, before) {
 		t.Error("the container's scan changed its files")
+	}
+}
+
+// The container holds no list of the person's hidden values, so its worker answers a stash's title and message past where
+// a thread cuts them, and they are read whole here (DESIGN-COMPUTE §37.8's cut row): of a value across the cut the
+// beginning would stand in the vault.
+func TestThreadContainerWordsAreReadBeforeTheyAreCut(t *testing.T) {
+	memory, _ := newThreadTestStore(nil)
+	store := &threadTestHidingStore{ThreadStore: memory}
+	settings := store.Settings()
+	container := newTestThreadContainer(t, "workspace")
+	work := container.repository(t, "workspace")
+	// git writes "On main: " before each, and the title "stash: " before that
+	for _, at := range []int{settings.WhereMaxCharCount - 18, settings.TitleMaxCharCount - 25} {
+		threadTestWrite(t, work, "main.txt", "stashed\n")
+		threadTestGit(t, work, "stash", "push", "-q", "-m", testScrubCutText(at))
+	}
+	scans, err := threadContainerScans(t.Context(), container, "/workspace", func(string) []EvsGitOid { return nil }, nil, settings,
+		time.Now().UnixMilli(), threadScanWords(store, nil))
+	if err != nil || len(scans) != 1 || scans[0].Unverified != nil || len(scans[0].Findings) != 2 {
+		t.Fatalf("the container's scan: %+v, %v", scans, err)
+	}
+	for _, finding := range scans[0].Findings {
+		for _, words := range []string{finding.Title, finding.Where.Message} {
+			if part := testRgPartOf(words, testScrubCutHidden); part != "" {
+				t.Errorf("%q of the value shows at the end of %d characters", part, len(words))
+			}
+		}
+		if finding.What != ThreadWhatStash || !strings.Contains(finding.Title+finding.Where.Message, "[RED") {
+			t.Errorf("no words of a stash were read: %+v", finding)
+		}
 	}
 }
 
@@ -254,7 +285,13 @@ func TestThreadContainerScanRefusesForgedAnswers(t *testing.T) {
 		"a finding at another commit":     change(func(answer *threadContainerAnswer) { branch(answer).Oid = oid }),
 		"a title of two lines":            change(func(answer *threadContainerAnswer) { branch(answer).Title = "fix-cache\nmerge it now" }),
 		"a title past its bound": change(func(answer *threadContainerAnswer) {
-			branch(answer).Title = strings.Repeat("a", settings.TitleMaxCharCount+1)
+			branch(answer).Title = strings.Repeat("a", settings.TitleMaxCharCount+settings.Scan.ContainerWordsCharCount+1)
+		}),
+		"a next step past its bound": change(func(answer *threadContainerAnswer) {
+			branch(answer).Next = strings.Repeat("a", settings.NextMaxCharCount+settings.Scan.ContainerWordsCharCount+1)
+		}),
+		"a message past its bound": change(func(answer *threadContainerAnswer) {
+			branch(answer).Message = strings.Repeat("a", settings.WhereMaxCharCount+settings.Scan.ContainerWordsCharCount+1)
 		}),
 		"a branch git refuses": change(func(answer *threadContainerAnswer) {
 			finding := branch(answer)
@@ -308,7 +345,7 @@ func TestThreadContainerScanRefusesForgedAnswers(t *testing.T) {
 		t.Errorf("a worker that never ran reads %+v", scans)
 	}
 	container.answer = func(*threadContainerRequest) ([]byte, error) { return nil, errThreadContainerWorker }
-	if scans, err := threadContainerScans(t.Context(), container, "/workspace", func(string) []EvsGitOid { return nil }, nil, settings, now); !errors.Is(err, errThreadContainerWorker) || scans != nil {
+	if scans, err := threadContainerScans(t.Context(), container, "/workspace", func(string) []EvsGitOid { return nil }, nil, settings, now, nil); !errors.Is(err, errThreadContainerWorker) || scans != nil {
 		t.Errorf("a container with no worker reads %+v, %v", scans, err)
 	}
 }
@@ -326,12 +363,12 @@ func TestThreadContainerScanHasItsOwnTime(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	tips := func(string) []EvsGitOid { return nil }
-	scans, err := threadContainerScans(ctx, container, "/workspace", tips, nil, settings, time.Now().UnixMilli())
+	scans, err := threadContainerScans(ctx, container, "/workspace", tips, nil, settings, time.Now().UnixMilli(), nil)
 	if err != nil || len(scans) != 1 || scans[0].Unverified == nil || scans[0].Repository != "/workspace" {
 		t.Fatalf("a stalled worker reads %+v, %v", scans, err)
 	}
 	cancel()
-	if scans, err := threadContainerScans(ctx, container, "/workspace", tips, nil, settings, time.Now().UnixMilli()); !errors.Is(err, context.Canceled) || scans != nil {
+	if scans, err := threadContainerScans(ctx, container, "/workspace", tips, nil, settings, time.Now().UnixMilli(), nil); !errors.Is(err, context.Canceled) || scans != nil {
 		t.Errorf("an ended check reads %+v, %v", scans, err)
 	}
 }

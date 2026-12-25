@@ -43,6 +43,34 @@ func TestDirectoryHostStatementAnswerLost(t *testing.T) {
 	}
 }
 
+// A grant that meets the store's holder away is no refusal: the decision's journal files the same bytes once the holder
+// answers, so its person is told that it goes again, and nothing of it waits among the pending statements.
+func TestDirectoryHostStatementHolderAway(t *testing.T) {
+	sidecar, _, api := newActTestSidecar(t)
+	api.answersNext("away")
+	body, err := proto.Marshal(&protocol.RepoGrant{Header: &bridge.StatementHeader{NotAfterMs: sidecar.clock.Now().Add(time.Hour).UnixMilli()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed, err := proto.Marshal(&bridge.Signed{Type: uint32(bridge.SignedType_SIGNED_REPO_GRANT), Body: body})
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := &directoryHost{sidecar: sidecar}
+	if position, err := host.FileStatement(t.Context(), signed); position != 0 || !errors.Is(err, ErrSidecarActPending) || errors.Is(err, ErrSidecarActRefused) {
+		t.Fatalf("a grant with the holder away stands at %d with %v", position, err)
+	}
+	if pending, err := sidecar.pendingStatements(); err != nil || len(pending) != 0 {
+		t.Fatalf("%d statements wait with the holder away: %v", len(pending), err)
+	}
+	if position, err := host.FileStatement(t.Context(), signed); err != nil || position == 0 {
+		t.Fatalf("filed once the holder answers: %d, %v", position, err)
+	}
+	if posts := api.postsSoFar(); len(posts) != 2 || !bytes.Equal(posts[0], signed) || !bytes.Equal(posts[1], signed) {
+		t.Fatalf("%d posts, not the signed bytes twice", len(posts))
+	}
+}
+
 // A second host takes the directory over from the first, whose end then ends nothing of the second's; with the last
 // one gone the directory reads as unavailable, and a host with no log or no evs client is refused.
 func TestHostDirectoryEndsOnlyItsOwnHost(t *testing.T) {

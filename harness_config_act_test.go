@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -219,6 +220,72 @@ func TestHarnessConfigActUnsentBesideOthers(t *testing.T) {
 		text, version := testHarnessConfigText(t, world)
 		if moved != 1 || version != base+3 || len(server.postedStatements) != 1 || !strings.Contains(text, act.holds) || !strings.Contains(text, "local:two") {
 			t.Errorf("%s: moved %d times, version %d after %d by %d pushes: %s", act.name, moved, version, base, len(server.postedStatements), text)
+		}
+	}
+}
+
+// Two other settings of the file land just before the push, which the store refuses for them, and the config moves on. The
+// answer says that nothing of the push landed: the write that starts over goes through beside both, as if it was never sent.
+func TestHarnessConfigActRefusedBesideOthers(t *testing.T) {
+	for _, act := range testHarnessConfigActs {
+		world, server := newTestSafetyApprovalWriter(t, testHarnessConfigStart)
+		moved := 0
+		server.onPush = func(statement *EvsStatement) {
+			if moved == 0 {
+				moved += 1
+				for _, model := range []string{"local:one", "local:two"} {
+					world.vault.push(&evsTestChange{path: MemberHarnessConfigPath, content: []byte(`{"version":1,"models":{"allow":["` + model + `"]}}`)})
+				}
+				world.config.admitMemberDevice("a device admitted while " + act.name + " were refused")
+			}
+		}
+		_, base := testHarnessConfigText(t, world)
+		if err := act.write(world); err != nil {
+			t.Errorf("%s refused beside two other settings: %v", act.name, err)
+			continue
+		}
+		text, version := testHarnessConfigText(t, world)
+		if moved != 1 || version != base+3 || len(server.postedStatements) != 2 || !strings.Contains(text, act.holds) || !strings.Contains(text, "local:two") {
+			t.Errorf("%s: moved %d times, version %d after %d by %d pushes: %s", act.name, moved, version, base, len(server.postedStatements), text)
+		}
+	}
+}
+
+// What an attempt's end says of the pushes sent under a guard: only a refusal of its one request, or of its push id for
+// good, says that nothing landed, and not after an earlier push whose end is unknown.
+func TestEvsFileWriteGuardHearsWhatWasRefused(t *testing.T) {
+	pushId := NewEvsPushId()
+	conflict := &EvsError{Status: http.StatusConflict, Code: protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT, PushId: &pushId}
+	recorded := &EvsError{Status: http.StatusConflict, Code: protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT, PushId: &pushId, Recorded: true}
+	unknown := &EvsError{Status: http.StatusServiceUnavailable, Code: protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE, PushId: &pushId, OutcomeUnknown: true}
+	type end struct {
+		sends int64
+		err   error
+	}
+	for _, test := range []struct {
+		name  string
+		ends  []end
+		heard int
+	}{
+		{name: "never sent", ends: []end{{err: ErrHarnessConfigUnavailable}}},
+		{name: "refused", ends: []end{{sends: 1, err: conflict}}, heard: 1},
+		{name: "refused twice", ends: []end{{sends: 1, err: conflict}, {sends: 1, err: conflict}}, heard: 2},
+		{name: "refused at its second send", ends: []end{{sends: 2, err: conflict}}},
+		{name: "refused for good at its second send", ends: []end{{sends: 2, err: recorded}}, heard: 1},
+		{name: "unknown", ends: []end{{sends: 1, err: unknown}}},
+		{name: "no answer", ends: []end{{sends: 1, err: errors.New("the connection was cut")}}},
+		{name: "refused after one with no answer", ends: []end{{sends: 1, err: unknown}, {sends: 1, err: conflict}}},
+		{name: "landed", ends: []end{{sends: 1}}},
+	} {
+		heard := 0
+		guard := &evsFileWriteGuard{refused: func() { heard += 1 }}
+		for _, end := range test.ends {
+			attempt := &evsPushAttempt{pushId: pushId}
+			attempt.sends.Store(end.sends)
+			guard.ended(attempt, end.err)
+		}
+		if heard != test.heard {
+			t.Errorf("%s: heard %d times that nothing landed, not %d", test.name, heard, test.heard)
 		}
 	}
 }

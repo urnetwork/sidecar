@@ -2,7 +2,7 @@
 
 package sidecar_test
 
-// Who vouches for the group of a repo that a device since removed moved in, so a new device can open what it holds.
+// Who vouches for a moved repo's group once the device that moved it is gone.
 
 import (
 	"bytes"

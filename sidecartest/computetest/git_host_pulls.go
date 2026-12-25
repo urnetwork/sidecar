@@ -304,7 +304,7 @@ func fakeGitExpectedChecks(missing []string, protection *FakeGitProtection) stri
 
 // Moves the pull requests a branch's push touches: those it is the head of follow it or close with it, those whose head
 // a base now holds are merged by it, and those whose base is gone lose it. The caller holds gitLock.
-func (self *FakeGitHost) followBranch(ctx context.Context, repository *fakeGitRepository, login string, branch string, move *fakeGitRefMove) error {
+func (self *FakeGitHost) followBranchWithLock(ctx context.Context, repository *fakeGitRepository, login string, branch string, move *fakeGitRefMove) error {
 	heads, bases := []*fakeGitPull{}, []*fakeGitPull{}
 	now := self.now()
 	func() {
@@ -714,7 +714,7 @@ func (self *FakeGitHost) mergePull(ctx context.Context, repository *fakeGitRepos
 	if deleteBranch {
 		moves = append(moves, &fakeGitRefMove{ref: "refs/heads/" + view.Head, old: view.HeadCommit})
 	}
-	if err := self.moveRefs(ctx, repository, principal.login, moves); err != nil {
+	if err := self.moveRefsWithLock(ctx, repository, principal.login, moves); err != nil {
 		return "", self.fail(context.WithoutCancel(ctx), err)
 	}
 	return commit, nil
@@ -841,7 +841,7 @@ func (self *FakeGitHost) updatePull(ctx context.Context, repository *fakeGitRepo
 		return "", self.fail(ctx, err)
 	}
 	commit := strings.TrimSpace(string(out))
-	if err := self.moveRefs(ctx, repository, principal.login, []*fakeGitRefMove{{ref: "refs/heads/" + view.Head, old: view.HeadCommit, new: commit}}); err != nil {
+	if err := self.moveRefsWithLock(ctx, repository, principal.login, []*fakeGitRefMove{{ref: "refs/heads/" + view.Head, old: view.HeadCommit, new: commit}}); err != nil {
 		return "", self.fail(context.WithoutCancel(ctx), err)
 	}
 	return commit, nil

@@ -2,8 +2,7 @@
 
 package sidecar
 
-// The last step of a store's removal against a naming of its indexer: one of the two stands, and the person whose
-// naming does not is told at once.
+// The last step of a store's removal against a naming of the same device in the log.
 
 import (
 	"errors"
@@ -97,7 +96,8 @@ func TestStoreRemovalsLastStepTakesNoNaming(t *testing.T) {
 		if err := naming(); !errors.Is(err, ErrConfigRule) {
 			t.Errorf("a naming beside the removal's last step: %v", err)
 		}
-		if _, err := service.sequencer.AppendStatement(t.Context(), net.networkId, landed); err != nil {
+		// as the log's holder takes a device's post, at the newest entry
+		if _, err := service.sequencer.appendStatement(t.Context(), net.networkId, landed, func(*ConfigState) error { return nil }); err != nil {
 			t.Errorf("a naming the log holds already: %v", err)
 		}
 		retire := net.storeIndexerSet(keeper)
@@ -110,7 +110,7 @@ func TestStoreRemovalsLastStepTakesNoNaming(t *testing.T) {
 		}
 	}
 	keeps := StorageStoreRef{Mode: StorageModeNetwork, HolderId: &keeper.sidecarId}
-	if err := sidecar.keepStoreRemoval(t.Context(), keeps, 1); err == nil || held != 1 {
+	if err := sidecar.keepStoreRemoval(t.Context(), keeps, StorageRemovalNaming{NamedAt: 1}); err == nil || held != 1 {
 		t.Fatalf("the last step held the log %d times and ended %v", held, err)
 	}
 	if err := naming(); err != nil {
@@ -134,14 +134,33 @@ func TestStoreRemovalIsGivenUpAtANamingsFirstHalf(t *testing.T) {
 	retire := net.storeIndexerSet(before)
 	retire.Store, retire.Retire = false, true
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, retire)
-	if storeNamedSince(net.log.State(), namedAt) {
+	namedSince := func(naming StorageRemovalNaming) bool { return naming.namedSince(net.log.State()) }
+	if namedSince(StorageRemovalNaming{NamedAt: namedAt}) {
 		t.Fatal("the removal's own naming gives it up")
 	}
 	name(other)
 	if indexer, ok := net.log.State().StoreIndexer(); !ok || indexer.SidecarId != keeper.sidecarId || indexer.At != namedAt {
 		t.Fatalf("the store indexer between the two is %+v", indexer)
 	}
-	if !storeNamedSince(net.log.State(), namedAt) {
+	if !namedSince(StorageRemovalNaming{NamedAt: namedAt}) {
 		t.Error("the removal goes on past a naming of another device")
+	}
+
+	// a second designation that stood as the removal was asked for is no word since, or no removal would ever end
+	through := net.log.State().Pin().GetVersion()
+	asked := StorageRemovalNaming{ProposedAt: namedAt, ProposedThrough: through, NamedAt: namedAt}
+	if namedSince(asked) {
+		t.Error("a naming from before the removal was asked for gives it up")
+	}
+	asked.NamedAt = 0
+	if at, err := asked.at(net.log.State(), before.sidecarId); at != 0 || err != nil {
+		t.Errorf("a removal to a third device, asked for since: named at %d, %v", at, err)
+	}
+	name(before)
+	if !namedSince(asked) {
+		t.Error("the removal goes on past a naming since it was asked for")
+	}
+	if at, err := asked.at(net.log.State(), testConfigId("a fourth device")); at != 0 || !errors.Is(err, errStorageWholeNotNamed) {
+		t.Errorf("a removal signs its own naming over the first half of a person's: %d, %v", at, err)
 	}
 }

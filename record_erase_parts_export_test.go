@@ -7,6 +7,8 @@ package sidecar
 
 import (
 	"context"
+	"crypto/sha256"
+	"math"
 	"slices"
 )
 
@@ -87,6 +89,47 @@ func (self *RecordEraseTestIndex) RefuseClosures(count int) {
 	defer self.evs.stateLock.Unlock()
 	for range count {
 		self.evs.closureRefusals = append(self.evs.closureRefusals, &indexRefusal{kind: indexRefusalRetry, retryAfter: 1})
+	}
+}
+
+// Has each index file that holds one of keys read as one that breaks its format, until read is called.
+func (self *RecordEraseTestIndex) Unread(keys [][16]byte) (read func()) {
+	self.t.Helper()
+	listed := indexEraseListed{}
+	for _, key := range keys {
+		listed[key] = math.MaxUint64
+	}
+	ref := self.world.ref
+	ref.stateLock.Lock()
+	defer ref.stateLock.Unlock()
+	held := map[*testIndexFile][]byte{}
+	for path, versions := range ref.headStateWithLock().files {
+		parsed, ok := indexParsePath(path, true)
+		if !ok || !indexPathHoldsDocuments(parsed.kind) {
+			continue
+		}
+		stored := versions[len(versions)-1]
+		holds, err := indexHolds(parsed, stored.plaintext, listed, self.world.settings)
+		if err != nil {
+			self.t.Fatal(err)
+		}
+		if holds {
+			held[stored] = stored.plaintext
+		}
+	}
+	if len(held) == 0 {
+		self.t.Fatal("no index file holds the documents")
+	}
+	for stored, plaintext := range held {
+		stored.plaintext = make([]byte, len(plaintext))
+		stored.version.contentSha256 = sha256.Sum256(stored.plaintext)
+	}
+	return func() {
+		ref.stateLock.Lock()
+		defer ref.stateLock.Unlock()
+		for stored, plaintext := range held {
+			stored.plaintext, stored.version.contentSha256 = plaintext, sha256.Sum256(plaintext)
+		}
 	}
 }
 

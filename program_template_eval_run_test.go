@@ -225,7 +225,7 @@ func newTemplateEvalTest(t *testing.T, n int, rules map[string]string) (*templat
 	run, _ := testTemplateRepair("clean")
 	run.checks = []ProgramTemplateCheck{{Tool: "suite", Version: "1", Seconds: 30, Command: []string{"suite"}, Reader: "test2json", Whole: true}}
 	price := PickerClasses{Fresh: 1, Write: 1, Read: 1, Output: 1}
-	return &templateEvaluation{settings: DefaultProgramSettings(), clock: &templateTestClock{now: time.Date(2026, 12, 14, 6, 0, 0, 0, time.UTC)}, run: run, rooms: rooms, agents: agents,
+	return &templateEvaluation{settings: DefaultProgramSettings(), clock: &templateTestClock{now: time.Date(2026, 12, 14, 6, 0, 0, 0, time.UTC)}, log: &testApprovalLogger{}, run: run, rooms: rooms, agents: agents,
 		history: repository.history(), name: "Eval suite", base: last, files: files,
 		cell:  templateEvalCell{Family: "glm", Model: "example", CliVersion: "1.4", Settings: ProgramSha256{1}, Runs: 3},
 		rates: PickerReferenceRates(price, 1), price: PickerPrice{NanoUsd: price}, perRun: 100, tasks: map[string]*templateEvalTask{}, env: templateCheckEnvironment()}, rooms, agents
@@ -594,6 +594,10 @@ func TestProgramTemplateEvaluationStops(t *testing.T) {
 	outcome, _, err = evaluation.runForTest(t)
 	if err != nil || len(outcome.Reports) != 1 || len(rooms.kept) != 1 || len(outcome.Notes) != 1 || outcome.Notes[0].Text != "1 of 2 rules were not measured: "+stop.text {
 		t.Fatalf("a model lost after the first rule came to %+v: %v", outcome, err)
+	}
+	// the run ends as completed, so the runner's own log is the one place that says what broke
+	if logged := evaluation.log.(*testApprovalLogger).all(); !strings.Contains(logged, "1 of 2 rules measured: "+stop.err.Error()) {
+		t.Errorf("the runner's log holds %q", logged)
 	}
 	// a runner that stops in the middle has the finished reports kept, but for one whose pull request nobody saw yet
 	for _, proposes := range []bool{false, true} {

@@ -161,6 +161,10 @@ func (self *templateThreadRuns) wanted(settings *ThreadSettings, cut func(text s
 		thread.Title = cut(thread.Title, settings.TitleMaxCharCount)
 		thread.Why = cut(thread.Why, settings.WhyMaxCharCount)
 		thread.Next = cut(thread.Next, settings.NextMaxCharCount)
+		if thread.Kind == ThreadKindQuestion && thread.askedFinding() == nil {
+			// a place that names no line, which the store keeps as words
+			thread.Where.Message = cut(thread.Where.Message, settings.WhereMaxCharCount)
+		}
 		if thread.State == 0 {
 			thread.State = ThreadStateOpen
 		}
@@ -171,7 +175,7 @@ func (self *templateThreadRuns) wanted(settings *ThreadSettings, cut func(text s
 	}
 	program := self.program.String()
 	if self.result.State == ProgramTemplateRunBroken {
-		add(templateThreadId(self.schedule, "broken", self.result.Words), &Thread{Kind: ThreadKindProblem, Title: self.result.Words, Next: harnessProblemBlocks,
+		add(templateThreadId(self.schedule, "broken", threadWordsUnkeyed(self.result.Words)), &Thread{Kind: ThreadKindProblem, Title: self.result.Words, Next: harnessProblemBlocks,
 			Where: ThreadWhere{Message: program}})
 	}
 	for i := range self.result.Notes {
@@ -282,8 +286,9 @@ func (self *ThreadVersion) template(thread *Thread) *Thread {
 		}
 		// a finding that went and came back
 		return thread
-	case held.Title == thread.Title && held.What == thread.What && held.Next == thread.Next && held.WaitsOn == thread.WaitsOn && held.State == thread.State &&
-		held.Where.Message == thread.Where.Message && held.Where.PullRequest == thread.Where.PullRequest && held.Where.Branch == thread.Where.Branch &&
+	case threadWordsUnkeyed(held.Title) == threadWordsUnkeyed(thread.Title) && held.What == thread.What &&
+		threadWordsUnkeyed(held.Next) == threadWordsUnkeyed(thread.Next) && held.WaitsOn == thread.WaitsOn && held.State == thread.State &&
+		threadWordsUnkeyed(held.Where.Message) == threadWordsUnkeyed(thread.Where.Message) && held.Where.PullRequest == thread.Where.PullRequest && held.Where.Branch == thread.Where.Branch &&
 		held.sameStateAs(thread):
 		return nil
 	}
@@ -363,6 +368,8 @@ func (self *ThreadStore) reconcileTemplates(ctx context.Context, all []*template
 		return false, syncErr
 	}
 	wrote := false
+	// Files one version. A thread the store refuses, as one whose file's name holds a value the person hides, is left out
+	// by itself: nothing about it changes at the next look, and it would keep every thread after it from being filed.
 	put := func(thread *Thread, replaces *ThreadVersion) error {
 		if !current() {
 			return ErrThreadVaultUnavailable
@@ -377,7 +384,9 @@ func (self *ThreadStore) reconcileTemplates(ctx context.Context, all []*template
 			}
 		}
 		var notify func()
-		if _, err := self.putWithLock(ctx, &notify, &ThreadPutArgs{Thread: thread, Replaces: replaces, Source: RecordSourceObserved}); err != nil {
+		if _, err := self.putWithLock(ctx, &notify, &ThreadPutArgs{Thread: thread, Replaces: replaces, Source: RecordSourceObserved}); errors.Is(err, ErrThreadInvalid) {
+			return nil
+		} else if err != nil {
 			return err
 		}
 		wrote = true

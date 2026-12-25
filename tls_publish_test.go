@@ -604,6 +604,92 @@ func TestTlsPublishAgainOnceItsListenerEnded(t *testing.T) {
 	}
 }
 
+// A daemon that stops with a raw link published leaves its client-certificate file. The publish made after it pins the
+// same key while that certificate runs, so the guests keep the file they were given, and a new key once it has ended.
+func TestTlsPublishRawLinkFileLastsAsLongAsItsCertificate(t *testing.T) {
+	publisher, backend, target := newTlsPublishTest(t)
+	backend.approve()
+	settings := &TlsPublishSettings{Host: "db", Port: 5671, Target: target, Tcp: true, Audience: TlsPublishAudienceLink}
+	first, err := publisher.publish(t.Context(), settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin := slices.Clone(backend.lastStoredAction.Action.GetLinkSpkiSha256())
+	firstFile, err := os.ReadFile(first.ClientCertificateFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := backend.current
+	lifetime := DefaultSidecarTlsSettings().PublishLinkCertificateLifetime
+
+	// a second before its end the restarted daemon pins the same key
+	backend.current = start.Add(lifetime - time.Second)
+	if _, err := newTlsPublisher(backend, nil).publish(t.Context(), settings); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(backend.lastStoredAction.Action.GetLinkSpkiSha256(), pin) {
+		t.Errorf("a restarted daemon changed the key of a certificate that still runs")
+	}
+
+	// at its end the next publish has a key and a file of its own
+	backend.current = start.Add(lifetime)
+	last, err := newTlsPublisher(backend, nil).publish(t.Context(), settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lastPin := backend.lastStoredAction.Action.GetLinkSpkiSha256()
+	if len(lastPin) != sha256.Size || bytes.Equal(lastPin, pin) {
+		t.Errorf("a publish pins the key whose certificate has ended")
+	}
+	lastFile, err := os.ReadFile(last.ClientCertificateFile)
+	if err != nil || bytes.Equal(lastFile, firstFile) {
+		t.Fatalf("the ended certificate's file was kept: %v", err)
+	}
+	if got := tlsPublishClientCertificatePin(lastFile, backend.current); !bytes.Equal(got, lastPin) {
+		t.Errorf("the file does not hold the pinned key")
+	}
+	if info, err := os.Stat(last.ClientCertificateFile); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("the new client-certificate file: %v, %v", info, err)
+	}
+}
+
+// A client-certificate file that a crash cut short never refuses its endpoint's next publish: it holds no key a guest
+// could use, so a new pair takes its place.
+func TestTlsPublishRawLinkReplacesADamagedFile(t *testing.T) {
+	publisher, backend, target := newTlsPublishTest(t)
+	backend.approve()
+	settings := &TlsPublishSettings{Host: "db", Port: 5671, Target: target, Tcp: true, Audience: TlsPublishAudienceLink}
+	first, err := publisher.publish(t.Context(), settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	whole, err := os.ReadFile(first.ClientCertificateFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin := slices.Clone(backend.lastStoredAction.Action.GetLinkSpkiSha256())
+	certificateBlock, _ := pem.Decode(whole)
+	// nothing written, the certificate cut, its key missing, and its key cut
+	certificateByteCount := len(pem.EncodeToMemory(certificateBlock))
+	for _, byteCount := range []int{0, certificateByteCount / 2, certificateByteCount, len(whole) - 40} {
+		if err := os.WriteFile(first.ClientCertificateFile, whole[:byteCount], 0o600); err != nil {
+			t.Fatal(err)
+		}
+		result, err := newTlsPublisher(backend, nil).publish(t.Context(), settings)
+		if err != nil {
+			t.Fatalf("a publish beside a file cut at %d bytes: %v", byteCount, err)
+		}
+		encoded, err := os.ReadFile(result.ClientCertificateFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := tlsPublishClientCertificatePin(encoded, backend.current)
+		if got == nil || bytes.Equal(got, pin) || !bytes.Equal(got, backend.lastStoredAction.Action.GetLinkSpkiSha256()) {
+			t.Errorf("after a file cut at %d bytes the file's key is not the pinned new one", byteCount)
+		}
+	}
+}
+
 func TestTlsUnpublishEndsTheListenerAndRevokesTheGrant(t *testing.T) {
 	publisher, backend, target := newTlsPublishTest(t)
 	backend.approve()

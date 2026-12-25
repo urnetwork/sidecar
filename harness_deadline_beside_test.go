@@ -15,6 +15,17 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
+// Hands a test each turn's start, on the turn's own goroutine.
+type testTurnStartHook func(agent *harnessAgent)
+
+func (self testTurnStartHook) TurnStart(agent HarnessAgent) {
+	self(agent.(*harnessAgent))
+}
+
+func (self testTurnStartHook) TurnEnd(HarnessAgent) {}
+
+func (self testTurnStartHook) ToolCallSlow(HarnessAgent, string, string) {}
+
 // A delivered run on a device whose children's items ended or still work, with the agreed items of these names.
 type testLaterDevice struct {
 	world *harnessTestWorld

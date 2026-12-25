@@ -16,7 +16,7 @@
 //	          disclosure answers its refusal, naming --network, since only an Owner or Admin gives that
 //	harness   a harness process is the caller's ancestor, an agent's shell: never an ask; the search is charged to the
 //	          session's agent (its hello's, else the project's .ur default) and counted toward the nearest run, whose
-//	          taint the URL rule reads; disclosure_required names `ur disclosures` for the person, and personal data
+//	          budget it spends where the Harness runs it, and whose taint the URL rule reads; disclosure_required names `ur disclosures` for the person, and personal data
 //	          refuses
 //	taint     before the answer returns, each of those runs is tainted, fsynced, web_tool, as the index search's ur
 //	          search taints its readers (§16.6's taint row); a taint that fails withholds the results
@@ -230,6 +230,11 @@ func DaemonWebSearchMethods(backends *DaemonWebSearchBackends) []*DaemonMethod {
 				}
 				runId := runs[0].RunId
 				args.RunId, args.Tainted = &runId, runs[0].Tainted
+				for _, run := range runs[1:] {
+					if run.ProcessId == runs[0].ProcessId && run.ProcessStartMillis == runs[0].ProcessStartMillis {
+						args.OtherRunIds = append(args.OtherRunIds, run.RunId)
+					}
+				}
 			} else {
 				args.PersonalConfirmed = params.PersonalConfirmed && call.Confirmed
 			}

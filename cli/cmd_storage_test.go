@@ -83,12 +83,28 @@ func testUrStorageIsland() *sidecar.DaemonStorageReply {
 
 // ST3 (§48.11): a hosted store on credits says what it holds, what is set aside for it and why, and what an unfunded
 // reserve stops, under the status lines; a store with no reserve yet says nothing more.
+// While the network is suspended it names the day its files are deleted and the way out, to a person who may take it.
 func TestUrStorageStatusReadsTheHostedReserve(t *testing.T) {
 	const why = "Deleted data is kept up to 30 days before it's gone, so its storage is set aside ahead. It comes back as stored data goes.\n"
+	now := time.Date(2027, time.January, 16, 8, 30, 0, 0, time.UTC)
+	original := urComputeNow
+	urComputeNow = func() time.Time { return now }
+	t.Cleanup(func() { urComputeNow = original })
+	deadline := now.Add(7 * 24 * time.Hour)
 	for _, test := range []struct {
 		reserve *sidecar.ComputeStorageReserve
+		balance sidecar.ComputeBalance
 		want    string
 	}{
+		{balance: sidecar.ComputeBalance{State: sidecar.ComputeAccountStateSuspended, MayBuy: true, SalesOpen: true, StorageDeleteTime: &deadline},
+			want: "mode:       hosted\nHosted files are read-only and due for deletion on 2027-01-23T08:30:00Z.\n" +
+				"Add credits or move your files to local islands with ur storage migrate.\n"},
+		{balance: sidecar.ComputeBalance{State: sidecar.ComputeAccountStateSuspended, MayBuy: true, StorageDeleteTime: &deadline},
+			reserve: &sidecar.ComputeStorageReserve{AmountNanoUsd: 5_917_808_220, HeldBytes: 120_000_000_000, TargetNanoUsd: 5_917_808_220, Funded: true},
+			want: why + "Hosted files are read-only and due for deletion on 2027-01-23T08:30:00Z.\n" +
+				"Move your files to local islands with ur storage migrate.\n"},
+		{balance: sidecar.ComputeBalance{State: sidecar.ComputeAccountStateSuspended, StorageDeleteTime: &deadline}, want: "mode:       hosted\n"},
+		{balance: sidecar.ComputeBalance{State: sidecar.ComputeAccountStateActive, MayBuy: true, StorageDeleteTime: &deadline}, want: "mode:       hosted\n"},
 		{reserve: nil, want: "mode:       hosted\n"},
 		{reserve: &sidecar.ComputeStorageReserve{AmountNanoUsd: 5_917_808_220, HeldBytes: 120_000_000_000, TargetNanoUsd: 5_917_808_220, Funded: true},
 			want: "120 GB stored · 5.92 credits set aside for retention\n" + why},
@@ -96,7 +112,8 @@ func TestUrStorageStatusReadsTheHostedReserve(t *testing.T) {
 			want: "60 GB stored · 1.48 credits set aside for retention\n" + why + "New uploads are paused until you add compute. Everything stored stays readable.\n"},
 	} {
 		stand := newTestUrComputeStand()
-		stand.replies[sidecar.DaemonMethodComputeBalance] = []any{&sidecar.ComputeBalance{StorageReserve: test.reserve}}
+		test.balance.StorageReserve = test.reserve
+		stand.replies[sidecar.DaemonMethodComputeBalance] = []any{&test.balance}
 		storage := &testUrStorage{reply: &sidecar.DaemonStorageReply{Storage: &sidecar.DaemonStorageState{Mode: "hosted"}}}
 		daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
 			for _, method := range append(storage.methods(), stand.methods()...) {
@@ -203,20 +220,51 @@ func TestUrStorageStatusPrintsTheState(t *testing.T) {
 			t.Errorf("got %q, want the line %q", lines, want)
 		}
 	}
+	// offline is said only of a holder that was asked, so not while the daemon starts
+	for want, state := range map[string]*sidecar.DaemonStorageState{
+		", offline":       {Mode: "network", Holder: "nas", HolderId: &indexerId},
+		", online":        {Mode: "network", Holder: "nas", HolderId: &indexerId, HolderReachable: true},
+		", not asked yet": {Mode: "network", Holder: "nas", HolderId: &indexerId, HolderUnasked: true},
+	} {
+		if lines := urStorageStatusLines(state); !slices.Contains(lines, "holder:     nas "+indexerId.String()+want) {
+			t.Errorf("got %q, want the holder%s", lines, want)
+		}
+	}
+	// a device that waits for its approval has no holder that could be away
+	for mode, want := range map[string]string{"island": "holder:     a device not known yet", "network": "holder:     a device not known yet"} {
+		if lines := urStorageStatusLines(&sidecar.DaemonStorageState{Mode: mode}); !slices.Contains(lines, want) {
+			t.Errorf("%s with no holder known: %q", mode, lines)
+		}
+	}
 	// this device as the store indexer, its cache not shown
 	this := urStorageStatusLines(&sidecar.DaemonStorageState{Mode: "network", Holder: "nas", HolderThis: true, CacheBytes: 1})
 	if this[1] != "On this device (nas), your store indexer." || strings.Contains(strings.Join(this, "\n"), "cache:") {
 		t.Errorf("this device's network store: %q", this)
 	}
 	hosted := urStorageStatusLines(&sidecar.DaemonStorageState{Mode: "hosted"})
-	if len(hosted) != 2 || hosted[0] != "Pro and Team keep a hosted copy of your storage, encrypted so only your devices can read it." ||
+	if len(hosted) != 2 || hosted[0] != "Your network's storage is hosted by URnetwork, encrypted so only your devices can read it." ||
 		hosted[1] != "mode:       hosted" {
 		t.Errorf("hosted: %q", hosted)
 	}
+	// what a device keeps for a store it used before a plan began is on it alone there too, and so is what it has yet to send
+	kept := urStorageStatusLines(&sidecar.DaemonStorageState{Mode: "hosted", Queued: 1, Left: 5, ImportKept: 3, ImportExportMs: 1700000000000})
+	if len(kept) != 5 || kept[2] != "queued:     1 change waiting" || !strings.Contains(kept[3], "this device keeps 3 changes of it aside: ur storage left shows them") ||
+		kept[4] != "left over:  2 changes made for storage this device used before, which the storage it uses now does not hold: ur storage left shows them" {
+		t.Errorf("hosted with changes kept on the device: %q", kept)
+	}
 	// a plan that began while a device still holds the store: the move that waits is told there too
-	upgraded := urStorageStatusLines(&sidecar.DaemonStorageState{Mode: "hosted", Migrations: 1, Migration: "pending", MigrationBytes: 2 << 10})
+	upgraded := urStorageStatusLines(&sidecar.DaemonStorageState{Mode: "hosted", Migrations: 1, Migration: "pending", MigrationBytes: 2 * 1024})
 	if len(upgraded) != 3 || upgraded[2] != "migrations: 1, the newest pending; 2 KiB of local content waits to move" {
 		t.Errorf("hosted with a store still to move: %q", upgraded)
+	}
+	// and what waits for a store used before, and what an import took, which no hosted store takes either
+	hosted = urStorageStatusLines(&sidecar.DaemonStorageState{
+		Mode: "hosted", Left: 3, ImportKept: 1, ImportExportMs: time.Date(2026, time.March, 2, 9, 0, 0, 0, time.UTC).UnixMilli(),
+	})
+	if len(hosted) != 4 ||
+		hosted[2] != "older:      this storage came back from the export of 2026-03-02, and what was made after it is not in it; this device keeps 1 change of it aside: ur storage left shows them" ||
+		hosted[3] != "left over:  2 changes made for storage this device used before, which the storage it uses now does not hold: ur storage left shows them" {
+		t.Errorf("hosted with changes for a store used before: %q", hosted)
 	}
 }
 

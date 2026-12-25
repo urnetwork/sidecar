@@ -5,6 +5,8 @@ package sidecar
 // The team record's administration once its maker is gone.
 
 import (
+	"crypto/sha256"
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -267,5 +269,57 @@ func testTeamRecordAdminEnds(t *testing.T, by string, stays bool, end func(net *
 	deletion := &protocol.RepoDelete{Header: net.header(), RepoId: recordId.Bytes(), DeletionId: NewId().Bytes()}
 	if net.post(admin, bridge.SignedType_SIGNED_REPO_DELETE, deletion).Accepted() != stays {
 		t.Errorf("after the end, the device deletes the record: %t", !stays)
+	}
+}
+
+// A config state whose log retains no pin before its tip any more.
+type testPrunedConfigView struct {
+	*ConfigState
+}
+
+func (self *testPrunedConfigView) At(auth *bridge.AuthPin) (GkmAuthView, error) {
+	return nil, ErrGkmAuthNotRetained
+}
+
+// The team record that an Admin's device made and brought here reads on once that person is an Admin no more, also where
+// the log no longer retains the import's pin; and what a member's device signed brings nothing.
+func TestAnImportedTeamRecordOutlivesItsBringersRole(t *testing.T) {
+	net := newTestConfigNetOf(t, "who brought the record")
+	adminId, admin := net.consentedMember("an admin")
+	_, member := net.consentedMember("a member")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{
+		Header: net.header(), Owners: [][]byte{net.ownerMemberId.Bytes()}, Admins: [][]byte{adminId.Bytes()},
+	})
+	recordId := testConsentRowsRepo(net, admin, "the team's record", protocol.RepoKind_REPO_KIND_TEAM_RECORD)
+	at := net.apiAtTip().State()
+	chain := sha256.Sum256([]byte("the source's chain"))
+	broughtBy := func(device testConfigDevice) *EvsImportedStatement {
+		imported, err := SignEvsImported(func(purpose string, signedType bridge.SignedType, body []byte, agentId *Id) (*bridge.Signed, error) {
+			return &bridge.Signed{
+				Body: body, SignerId: device.sidecarId.Bytes(), Type: uint32(signedType),
+				Signature: device.signingKey().Sign(purpose, signedType, body),
+			}, nil
+		}, recordId, at.Pin(), &EvsImportedArgs{
+			MigrationId: NewId(), SourceGenesisSha256: chain[:], ExportTime: time.UnixMilli(at.TimeMs()),
+			Refs: evsImportedTestRows(&EvsPin{RefId: NewId(), Version: 1, Chain: chain}),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		statement, err := ParseEvsImported(imported, int64(proto.Size(imported)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return statement
+	}
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{Header: net.header(), Owners: [][]byte{net.ownerMemberId.Bytes()}})
+	state := net.apiAtTip().State()
+	for name, view := range map[string]GkmAuthView{"that retains the pin": state, "past the pin": &testPrunedConfigView{ConfigState: state}} {
+		if err := broughtBy(admin).Verify(view); err != nil {
+			t.Errorf("a reader %s refuses the record: %v", name, err)
+		}
+		if err := broughtBy(member).Verify(view); !errors.Is(err, ErrEvsStatementRefused) {
+			t.Errorf("a reader %s takes a member's import: %v", name, err)
+		}
 	}
 }

@@ -112,6 +112,41 @@ func TestHarnessCrossingAheadHoldsForEachAttempt(t *testing.T) {
 	}
 }
 
+// A run that turns private, or an enclave that changes, once a call has started is asked about by its tool. That yes too
+// holds for the attempt after a memory kill, which may be a job's by then and could ask nobody. One to private data into
+// the run says nothing of the container.
+func TestHarnessCrossingAskedByTheToolHoldsForEachAttempt(t *testing.T) {
+	const gib = int64(1) << 30
+	for _, private := range []bool{false, true} {
+		world, value := newHarnessWorkEventWorld(t, nil)
+		agent := value.(*harnessAgent)
+		sample := testHarnessHostSample(world.clock, Id{1})
+		sample.Available = sample.Total
+		world.harness.hosts = testHarnessHostPool(t, world.clock, &sample).hosts
+		world.harness.container, agent.profile = newTestHarnessBashContainer(), HarnessProfileEnclave
+		call := NewHarnessCall(&HarnessCallArgs{Run: agent.run, Profile: HarnessProfileEnclave, ToolCallId: "build", ToolName: harnessToolBash})
+		call.agent, call.tier = agent, HarnessToolTierWrite
+		yes := &harnessCrossingView{}
+		held := []*harnessCrossingView{}
+		tool := &harnessTestTool{name: harnessToolBash, tier: HarnessToolTierWrite, execute: func(context.Context, string, []byte, func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+			held = append(held, call.crossed)
+			call.crossed = nil
+			if len(held) == 1 {
+				// its person says yes while the command waits
+				call.agreedTo(yes, private)
+				call.memoryKill.set(10 * gib)
+			}
+			return &HarnessToolResult{Text: "{}", Trust: HarnessToolUntrusted}, nil
+		}}
+		if _, err := call.executeOnHost(t.Context(), tool, []byte(`{"command":"make"}`), nil); err != nil || len(held) != 2 {
+			t.Fatalf("a command killed once ran %d times: %v", len(held), err)
+		}
+		if held[0] != nil || (held[1] == yes) == private {
+			t.Errorf("a yes to a crossing, private %t, given in the first attempt: the attempts hold %v", private, held)
+		}
+	}
+}
+
 // Only a private run's call that gets as far as the container is asked about before it starts.
 func TestHarnessCrossingAheadAsksForWhatRuns(t *testing.T) {
 	run, role, call := newTestHarnessCrossing(t)
@@ -146,7 +181,7 @@ func TestHarnessCrossingOfAnEarlyReadWaitsForItsResponse(t *testing.T) {
 			read := &harnessEarlyRead{}
 			ctx := harnessCallContext(context.WithValue(t.Context(), harnessEarlyJobKey{}, read), call)
 			ends := make(chan error, 1)
-			go func() { ends <- run.cross(ctx, role, true) }()
+			go func() { ends <- run.cross(ctx, role, true, nil) }()
 			synctest.Wait()
 			if len(ends) != 0 {
 				t.Fatalf("an early read crossed before its response stood: %v", <-ends)
@@ -158,6 +193,41 @@ func TestHarnessCrossingOfAnEarlyReadWaitsForItsResponse(t *testing.T) {
 			if !errors.Is(err, ErrConnectionPrivateContainer) || strings.Contains(err.Error(), "its response was cut") != cut {
 				t.Fatalf("an early read whose response was cut %t: %v", cut, err)
 			}
+		})
+	}
+}
+
+// A read that waits for its response has no turn at the crossing, since what decides whether the response stands may
+// cross too, as the test a review runs in the container does. It takes the turn again to ask its person, and one whose
+// response was cut ends without it.
+func TestHarnessCrossingOfAnEarlyReadGivesItsTurnUp(t *testing.T) {
+	for _, cut := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			run, _, call := newTestHarnessBothMarks(t)
+			read := &harnessEarlyRead{}
+			ctx := harnessCallContext(context.WithValue(t.Context(), harnessEarlyJobKey{}, read), call)
+			ends := make(chan error, 1)
+			go func() { ends <- run.Mark(ctx, HarnessMarkPrivate) }()
+			synctest.Wait()
+			if len(ends) != 0 {
+				t.Fatalf("an early read crossed before its response stood: %v", <-ends)
+			}
+			if run.crossingLock.take() != nil {
+				t.Fatal("an early read kept its turn while it waited for its response")
+			}
+			read.settle(cut)
+			synctest.Wait()
+			if ended := len(ends) == 1; ended != cut {
+				t.Fatalf("a read whose response was cut %t ended behind another's turn: %t", cut, ended)
+			}
+			run.crossingLock.release()
+			if err := <-ends; !errors.Is(err, ErrConnectionPrivateContainer) {
+				t.Fatalf("a read whose response was cut %t: %v", cut, err)
+			}
+			if run.crossingLock.take() != nil {
+				t.Fatalf("a read whose response was cut %t left with the turn", cut)
+			}
+			run.crossingLock.release()
 		})
 	}
 }

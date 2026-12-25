@@ -52,6 +52,8 @@ type testDeviceSealRepo struct {
 	files   map[string]*testDeviceSealFile
 	// the repo's last path version given
 	version uint64
+	// what every read of the repo ends with, nil for one that answers
+	readErr error
 }
 
 // One ReaderKey a test device signed.
@@ -559,6 +561,9 @@ func (self *testDeviceSealDevice) secretRepos(memberId Id) ([]Id, error) {
 func (self *testDeviceSealDevice) readFile(ctx context.Context, repoId Id, path string, maxByteCount int) (*deviceSealFile, error) {
 	self.world.stateLock.Lock()
 	defer self.world.stateLock.Unlock()
+	if err := self.world.repos[repoId].readErr; err != nil {
+		return nil, err
+	}
 	file := self.world.repos[repoId].files[path]
 	if file == nil {
 		return nil, nil
@@ -572,9 +577,12 @@ func (self *testDeviceSealDevice) readFile(ctx context.Context, repoId Id, path 
 func (self *testDeviceSealDevice) listFiles(ctx context.Context, repoId Id, directory string) ([]string, error) {
 	self.world.stateLock.Lock()
 	defer self.world.stateLock.Unlock()
-	names := []string{}
+	names, prefix := []string{}, directory+"/"
+	if directory == "" {
+		prefix = ""
+	}
 	for path := range self.world.repos[repoId].files {
-		if name, found := strings.CutPrefix(path, directory+"/"); found && !strings.Contains(name, "/") {
+		if name, found := strings.CutPrefix(path, prefix); found && !strings.Contains(name, "/") {
 			names = append(names, name)
 		}
 	}

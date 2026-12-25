@@ -219,6 +219,7 @@ func TestEvsLocalGitRefRecordRoundTrips(t *testing.T) {
 		LastTip: &last, Base: &protocol.EvsOverlay{RefId: evsTestId("base").Bytes(), Version: 4}, StuckAt: 7,
 		Stopped: [][2]uint64{{7, 0}}, Tainted: []EvsTaintedPath{{Epoch: 1, Key: "t"}}, WaitingSource: &waiting, WaitingVersion: 5,
 		AppliedOrder: 11, PathEpoch: &protocol.EvsPathEpoch{Current: 2}, SettleStopped: true,
+		PastLossMs: 1767225600000, SettleFrom: 6,
 	}
 	if err := state.writeGitRef(ref); err != nil {
 		t.Fatal(err)
@@ -230,7 +231,7 @@ func TestEvsLocalGitRefRecordRoundTrips(t *testing.T) {
 	if read.record().PathEpoch == nil || !bytes.Equal(read.Name, ref.Name) || *read.OwnerSidecarId != owner || read.Version != 9 ||
 		!evsOidEqual(read.Tip, &tip) || !evsOidEqual(read.AppliedTip, &last) || read.Base.GetVersion() != 4 ||
 		read.StuckAt != 7 || len(read.Tainted) != 1 || *read.WaitingSource != waiting || read.PathEpoch.GetCurrent() != 2 ||
-		!read.SettleStopped || read.AppliedOrder != 11 {
+		!read.SettleStopped || read.AppliedOrder != 11 || read.PastLossMs != 1767225600000 || read.SettleFrom != 6 {
 		t.Fatalf("read back %+v", read)
 	}
 }

@@ -157,6 +157,7 @@ type testMailMtaStsPublisher struct {
 	uncertified string
 	handlers    []http.Handler
 	closeCount  int
+	newest      *testMailMtaStsPublish
 }
 
 // Has serverName uncertified from now on, "" for none.
@@ -180,11 +181,23 @@ func (self *testMailMtaStsPublisher) Serve(ctx context.Context, handler http.Han
 	if err := self.serveErr.Load(); err != nil {
 		return nil, *err
 	}
-	return testMailMtaStsCloser(func() {
+	self.newest = &testMailMtaStsPublish{testMailMtaStsCloser: func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.closeCount += 1
-	}), nil
+	}}
+	return self.newest, nil
+}
+
+// A publish that a test ends as the sockets service does.
+type testMailMtaStsPublish struct {
+	testMailMtaStsCloser
+	over atomic.Bool
+}
+
+// See systemPublishOver.
+func (self *testMailMtaStsPublish) isClosed() bool {
+	return self.over.Load()
 }
 
 // Publishes served and closes, so far.
@@ -346,6 +359,31 @@ func TestMailComponentEndsMtaStsWithTheListenGrant(t *testing.T) {
 	world.pass()
 	if serveCount, _ := world.publisher.counts(); serveCount != 1 {
 		t.Errorf("served again with no grant: %d", serveCount)
+	}
+}
+
+// A publish whose registration the sockets service ended, the receiver's own standing, is served again at the next pass:
+// senders read no policy of the network's until the daemon started anew.
+func TestMailComponentServesMtaStsAgainOnceTheServiceEndedIt(t *testing.T) {
+	world := newTestMailMtaStsWorld(t)
+	world.publisher.certified.Store(true)
+	world.world.enable()
+	world.world.client.passReceive(world.run, world.binding)
+	// the listen holds once the receiver posts its key, which it does only while it holds the registration
+	world.receivers.publisher.awaitCount(1)
+	world.world.client.passMtaSts(world.run, world.binding)
+	if serveCount, _ := world.publisher.counts(); serveCount != 1 {
+		t.Fatalf("%d served", serveCount)
+	}
+	func() {
+		world.publisher.stateLock.Lock()
+		defer world.publisher.stateLock.Unlock()
+		world.publisher.newest.over.Store(true)
+	}()
+	world.pass()
+	world.pass()
+	if serveCount, closeCount := world.publisher.counts(); serveCount != 2 || closeCount != 1 || !world.world.client.mtaStsServing(world.run) {
+		t.Errorf("after the service ended the publish: %d served, %d closed", serveCount, closeCount)
 	}
 }
 

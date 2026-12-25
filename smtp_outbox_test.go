@@ -304,6 +304,82 @@ func TestSmtpOutboxTooLargeEndsWhereNoFittingHostIsLeft(t *testing.T) {
 	}
 }
 
+// A message with one domain left to a host whose cap fits, and another due for its retry, does not wait whole while the
+// fitting hosts are away: once they have let the retry pass, the host the hash picks among the rest sends the other
+// domain, and leaves the first as it stands for them, with nothing told to the person.
+func TestSmtpOutboxOtherDomainsGoWhileOneWaitsForACap(t *testing.T) {
+	const retryAfter = 30 * time.Minute
+	for _, largeCount := range []int{1, 2} {
+		member := &testOutboxMember{devices: map[sidecar.Id][]byte{}}
+		world := newTestSenderWorld(t, &testSenderOptions{noProver: true, memberDevice: func(sidecarId sidecar.Id) bool { return member.key(sidecarId) != nil }})
+		dataMx := world.addDomain(testDataDomain, testDataHost, testDataAddress, testDataOnlyScript())
+		phone := newTestOutboxDevice()
+		member.admit(phone)
+		small, spare := world.addHost(member, 2*1024, nil), world.addHost(member, 2*1024, nil)
+		larges := []*testOutboxHost{}
+		for range largeCount {
+			larges = append(larges, world.addHost(member, 1024*1024, nil))
+		}
+		recipients := []string{"bob@" + testTlsDomain, "dave@" + testDataDomain}
+		message := world.message(recipients, nil, strings.Repeat("A line of the body, long enough to pass a small cap.\r\n", 60))
+		for testRendezvousPick(message.EffectKey, small.device.sidecarId, spare.device.sidecarId) != small.device.sidecarId {
+			rand.Read(message.EffectKey)
+		}
+		world.queue(phone, message)
+		left := world.tls.clock.Now()
+		if err := world.mailbox.WriteOutcomes(context.Background(), message.EffectKey, []*sidecar.SmtpDomainOutcome{
+			{Domain: testTlsDomain, Outcome: sidecar.SmtpOutcomeDeferred, UpdateTime: left, RetryAfter: retryAfter},
+			{Domain: testDataDomain, Outcome: sidecar.SmtpOutcomeDeferred, UpdateTime: left, ByteCount: 3 * 1024},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		outcomesNow := func() []*sidecar.SmtpDomainOutcome {
+			outcomes, err := world.mailbox.ReadOutcomes(context.Background(), message.EffectKey)
+			if err != nil || len(outcomes) != 2 || outcomes[0].Domain != testTlsDomain || outcomes[1].Domain != testDataDomain {
+				t.Fatalf("%d large hosts: or/ %+v, %v", largeCount, outcomes, err)
+			}
+			return outcomes
+		}
+
+		// the retry is the fitting hosts' first
+		world.tls.clock.Advance(retryAfter + time.Duration(largeCount)*world.settings.OutboxTakeoverTimeout - time.Second)
+		for _, host := range []*testOutboxHost{small, spare} {
+			if pass := world.runOnce(host); pass.Sent != 0 || pass.Left != 1 {
+				t.Fatalf("%d large hosts: a small host while a large one may still go on: %+v", largeCount, pass)
+			}
+		}
+		world.tls.clock.Advance(time.Second)
+		if pass := world.runOnce(spare); pass.Sent != 0 || pass.Left != 1 {
+			t.Fatalf("%d large hosts: the host the hash did not pick: %+v", largeCount, pass)
+		}
+		if pass := world.runOnce(small); pass.Sent != 1 {
+			t.Fatalf("%d large hosts: the other domain waits for a host that is away: %+v", largeCount, pass)
+		}
+		outcomes := outcomesNow()
+		if outcomes[0].Outcome != sidecar.SmtpOutcomeSent || len(world.mx.Transactions()) != 1 {
+			t.Errorf("%d large hosts: the other domain: %+v, %d transactions", largeCount, outcomes[0], len(world.mx.Transactions()))
+		}
+		if waits := outcomes[1]; waits.Outcome != sidecar.SmtpOutcomeDeferred || waits.ByteCount != 3*1024 || waits.CapByteCount != 0 ||
+			waits.UpdateTime.UnixMilli() != left.UnixMilli() || len(world.mailbox.Dsns()) != 0 {
+			t.Errorf("%d large hosts: the domain that waits for a cap: %+v, %d DSNs", largeCount, waits, len(world.mailbox.Dsns()))
+		}
+		// nothing is left there for a small host
+		world.tls.clock.Advance(4 * world.settings.OutboxTakeoverTimeout)
+		if pass := world.runOnce(small); pass.Sent != 0 || pass.Left != 1 {
+			t.Errorf("%d large hosts: a small host with nothing it can send: %+v", largeCount, pass)
+		}
+
+		sent := 0
+		for _, large := range larges {
+			sent += world.runOnce(large).Sent
+		}
+		if outcomes := outcomesNow(); sent != 1 || outcomes[1].Outcome != sidecar.SmtpOutcomeSent || len(dataMx.Transactions()) != 1 || len(world.mx.Transactions()) != 1 {
+			t.Errorf("%d large hosts, back again: %d sends, %+v, %d and %d transactions", largeCount, sent, outcomes[1],
+				len(world.mx.Transactions()), len(dataMx.Transactions()))
+		}
+	}
+}
+
 // A domain deferred to its retry time is the picked host's there: the other host, whose passes run at the same moments,
 // takes it over only once the picked one let OutboxTakeoverTimeout pass after that time. Two domains with retry times
 // of their own go by the first of them.
@@ -418,6 +494,55 @@ func TestSmtpOutboxHaltedQueueHoldsAndResumes(t *testing.T) {
 	}
 }
 
+// A halt that outlasts a message's 5 days never holds it past them: the held queue ends that entry with a DSN that says
+// so, dials nothing for it, and leaves a younger one waiting, which goes once the halt is over.
+func TestSmtpOutboxHeldQueueEndsWhatIsPastItsDays(t *testing.T) {
+	world := newTestSenderWorld(t, &testSenderOptions{noProver: true})
+	member := &testOutboxMember{devices: map[sidecar.Id][]byte{}}
+	hold := sidecar.NewSmtpStatusHold(world.settings, world.tls.clock)
+	host := world.addHost(member, 1024*1024, hold)
+	phone := newTestOutboxDevice()
+	member.admit(phone)
+	halt := func() {
+		hold.Apply(&protocol.SmtpStatus{Kind: uint32(protocol.SmtpStatusKind_SMTP_STATUS_HALTED), RetryAfterMs: uint32((7 * 24 * time.Hour).Milliseconds())})
+	}
+	halt()
+	old := world.message([]string{"bob@" + testTlsDomain}, nil, "old\r\n")
+	world.queue(phone, old)
+	if pass := world.runOnce(host); !pass.Held || pass.Sent != 0 || pass.Ended != 0 || pass.Left != 1 {
+		t.Fatalf("a halted queue: %+v", pass)
+	}
+	world.tls.clock.Advance(world.settings.RetryGiveUpTimeout - time.Hour)
+	young := world.message([]string{"bob@" + testTlsDomain}, nil, "young\r\n")
+	world.queue(phone, young)
+	if pass := world.runOnce(host); !pass.Held || pass.Ended != 0 || len(world.mailbox.Dsns()) != 0 {
+		t.Fatalf("before the message's end: %+v, %s", pass, testDsnText(world.mailbox.Dsns()))
+	}
+	world.tls.clock.Advance(time.Hour)
+	if pass := world.runOnce(host); !pass.Held || pass.Sent != 0 || pass.Ended != 1 || pass.Left != 1 {
+		t.Errorf("at the message's end: %+v", pass)
+	}
+	outcomes, err := world.mailbox.ReadOutcomes(context.Background(), old.EffectKey)
+	if err != nil || len(outcomes) != 1 || outcomes[0].Outcome != sidecar.SmtpOutcomeFailed {
+		t.Errorf("or/ %+v, %v", outcomes, err)
+	}
+	dsns := world.mailbox.Dsns()
+	if len(dsns) != 1 || !bytes.Equal(dsns[0].EffectKey, old.EffectKey) || !bytes.Contains(dsns[0].Dsn, []byte("could not be delivered within 5 days")) {
+		t.Errorf("DSNs %s", testDsnText(dsns))
+	}
+	if _, err := world.mailbox.ReadOutcomes(context.Background(), young.EffectKey); err == nil {
+		t.Error("the younger message has an outcome under the halt")
+	}
+	if connections := world.mx.Connections(); connections != 0 || len(host.prover.Sends()) != 0 {
+		t.Errorf("%d connections and %d proofs under the halt", connections, len(host.prover.Sends()))
+	}
+	// the halt's end: the ended entry goes, the younger is sent
+	hold.Apply(&protocol.SmtpStatus{Kind: uint32(protocol.SmtpStatusKind_SMTP_STATUS_CLEAR)})
+	if pass := world.runOnce(host); pass.Held || pass.Removed != 1 || pass.Sent != 1 || len(world.mx.Transactions()) != 1 || len(world.mailbox.Dsns()) != 1 {
+		t.Errorf("after the halt: %+v, %d transactions, %d DSNs", pass, len(world.mx.Transactions()), len(world.mailbox.Dsns()))
+	}
+}
+
 // Two hosts racing on one entry, neither yet in p/ so each takes it: at most two sends, and or/ keeps one outcome.
 func TestSmtpOutboxTwoHostsRacingSendAtMostTwice(t *testing.T) {
 	world := newTestSenderWorld(t, &testSenderOptions{noProver: true})
@@ -450,6 +575,57 @@ func TestSmtpOutboxTwoHostsRacingSendAtMostTwice(t *testing.T) {
 	outcomes, err := world.mailbox.ReadOutcomes(context.Background(), message.EffectKey)
 	if err != nil || len(outcomes) != 1 || (outcomes[0].Outcome != sidecar.SmtpOutcomeSent && outcomes[0].Outcome != sidecar.SmtpOutcomeQueued) {
 		t.Errorf("or/ %+v, %v", outcomes, err)
+	}
+}
+
+// An entry an older device queued to an address no transaction carries never waits for ever, nor goes without a word: the
+// recipients that can be sent to are, once, and one DSN tells the person of the other; an entry with no such recipient
+// ends with its DSN, and a DSN the mailbox did not take keeps the entry for the next pass.
+func TestSmtpOutboxTellsOfARecipientNoTransactionCarries(t *testing.T) {
+	world := newTestSenderWorld(t, &testSenderOptions{noProver: true})
+	member := &testOutboxMember{devices: map[sidecar.Id][]byte{}}
+	host := world.addHost(member, 1024*1024, nil)
+	phone := newTestOutboxDevice()
+	member.admit(phone)
+	mixed := world.message([]string{"bob@" + testTlsDomain}, nil, "body\r\n")
+	mixed.Recipients = append(mixed.Recipients, "a%b@"+testTlsDomain)
+	world.queue(phone, mixed)
+	if pass := world.runOnce(host); pass.Sent != 1 || len(world.mx.Transactions()) != 1 {
+		t.Fatalf("the mixed entry: %+v, %d transactions", pass, len(world.mx.Transactions()))
+	}
+	if recipients := world.mx.Transactions()[0].Recipients; len(recipients) != 1 || !strings.Contains(recipients[0], "bob@") {
+		t.Errorf("the transaction named %v", recipients)
+	}
+	told := func(address string) int {
+		count := 0
+		for _, dsn := range world.mailbox.Dsns() {
+			if bytes.Contains(dsn.Dsn, []byte("Final-Recipient: rfc822; "+address+"\r\n")) && bytes.Contains(dsn.Dsn, []byte("Status: 5.1.3\r\n")) {
+				count += 1
+			}
+		}
+		return count
+	}
+	if count := told("a%b@" + testTlsDomain); count != 1 || len(world.mailbox.Dsns()) != 1 {
+		t.Errorf("the other recipient told of %d times: %s", count, testDsnText(world.mailbox.Dsns()))
+	}
+	if pass := world.runOnce(host); pass.Removed != 1 || len(world.mailbox.Dsns()) != 1 {
+		t.Errorf("the ended entry: %+v, %d DSNs", pass, len(world.mailbox.Dsns()))
+	}
+
+	alone := world.message([]string{"bob@" + testTlsDomain}, nil, "body\r\n")
+	alone.Recipients = []string{"c!d@other.example"}
+	world.queue(phone, alone)
+	if _, err := world.faults.Add(&sidecartest.FaultPlan{Op: sidecartest.FaultOpHost, KeyPrefix: "smtpmailbox.DepositDsn", Result: sidecartest.FailBeforeApply}); err != nil {
+		t.Fatal(err)
+	}
+	if pass := world.runOnce(host); pass.Removed != 0 || pass.Left != 1 || told("c!d@other.example") != 0 {
+		t.Errorf("a DSN the mailbox did not take: %+v", pass)
+	}
+	if pass := world.runOnce(host); pass.Removed != 1 || told("c!d@other.example") != 1 {
+		t.Errorf("an entry no host can send: %+v, %s", pass, testDsnText(world.mailbox.Dsns()))
+	}
+	if entries, err := world.mailbox.ListOutbox(context.Background()); err != nil || len(entries) != 0 || len(world.mx.Transactions()) != 1 {
+		t.Errorf("%d entries and %d transactions, %v", len(entries), len(world.mx.Transactions()), err)
 	}
 }
 

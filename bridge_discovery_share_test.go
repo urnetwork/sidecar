@@ -36,6 +36,8 @@ type discoveryTestFiler struct {
 	// what Close answers in place of a withdrawal, nil for one it files
 	refusal error
 	closed  chan []byte
+	// called as an Expose files its route, nil for none
+	exposed func()
 }
 
 func newDiscoveryTestFiler() *discoveryTestFiler {
@@ -46,6 +48,9 @@ func (self *discoveryTestFiler) Expose(ctx context.Context, origin *BridgeFileOr
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.exposes = append(self.exposes, request)
+	if self.exposed != nil {
+		self.exposed()
+	}
 	if self.pending != nil {
 		return nil, &ApprovalPendingError{ApprovalId: *self.pending}
 	}

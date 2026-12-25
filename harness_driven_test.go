@@ -751,7 +751,8 @@ func TestHarnessDrivenAnswersBesideItsReader(t *testing.T) {
 			reader.Close()
 			writer.Close()
 		})
-		driven := &HarnessDriven{harness: world.harness, settings: DefaultHarnessDrivenSettings(), input: writer}
+		driven := newHarnessDriven(world.harness, DefaultHarnessDrivenSettings())
+		driven.input = writer
 		var link harnessDrivenLink = newHarnessClaudeLink(driven)
 		if c.name == HarnessDrivenCodex {
 			link = newHarnessCodexLink(driven)
@@ -778,6 +779,87 @@ func TestHarnessDrivenAnswersBesideItsReader(t *testing.T) {
 		answer, err := bufio.NewReader(reader).ReadString('\n')
 		if err != nil || !strings.Contains(answer, c.id) {
 			t.Errorf("%s: %s was answered with %q, %v", c.name, c.line, answer, err)
+		}
+	}
+}
+
+// A harness that asks and reads no answer is read no further once AnswerMaxCount answers wait for it, and once it is
+// killed for that its output is read to the end, with nothing more answered.
+func TestHarnessDrivenHoldsUpOneThatReadsNoAnswer(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	for _, c := range []struct {
+		name string
+		line string
+	}{
+		{name: HarnessDrivenClaude, line: `{"type":"control_request","request_id":"again","request":{"subtype":"hook_callback"}}`},
+		// a turn no message started, which is asked to stop
+		{name: HarnessDrivenClaude, line: `{"type":"stream_event","event":{"type":"message_start","message":{"id":"stray"}}}`},
+		{name: HarnessDrivenCodex, line: `{"id":101,"method":"example/unknown","params":{}}`},
+	} {
+		reader, writer, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			reader.Close()
+			writer.Close()
+		})
+		settings := DefaultHarnessDrivenSettings()
+		settings.AnswerMaxCount = 3
+		driven := newHarnessDriven(world.harness, settings)
+		driven.input = writer
+		var link harnessDrivenLink = newHarnessClaudeLink(driven)
+		if c.name == HarnessDrivenCodex {
+			link = newHarnessCodexLink(driven)
+		}
+		// as while a write waits for the harness to read its input
+		driven.inputLock.Lock()
+		for range settings.AnswerMaxCount {
+			if err := link.receive([]byte(c.line)); err != nil {
+				t.Fatalf("%s: %v", c.name, err)
+			}
+		}
+		received := make(chan error, 1)
+		go func() { received <- link.receive([]byte(c.line)) }()
+		driven.kill(ErrHarnessDrivenRefused)
+		err = <-received
+		waiting := len(driven.answers)
+		driven.inputLock.Unlock()
+		if err != nil || waiting != settings.AnswerMaxCount {
+			t.Errorf("%s: with %s once more %d answers wait, %v, want %d", c.name, c.line, waiting, err, settings.AnswerMaxCount)
+		}
+		answers := bufio.NewReader(reader)
+		for range waiting {
+			if _, err := answers.ReadString('\n'); err != nil {
+				t.Errorf("%s: an answer that waited did not come: %v", c.name, err)
+			}
+		}
+	}
+}
+
+// A container whose program breaks its interface before Exec has answered the process.
+type harnessDrivenHastyContainer struct{}
+
+func (self *harnessDrivenHastyContainer) Exec(ctx context.Context, spec *EnclaveContainerExec) (EnclaveContainerProcess, error) {
+	life, cancel := context.WithCancel(ctx)
+	process := &harnessDrivenTestProcess{cancel: cancel, done: make(chan struct{})}
+	context.AfterFunc(life, func() { close(process.done) })
+	if _, err := spec.Stdout.Write([]byte("no line of the interface\n")); err != nil {
+		return nil, err
+	}
+	return process, nil
+}
+
+// A harness whose output is refused before its process is known is ended all the same, and its start says why.
+func TestHarnessDrivenRefusedBeforeItsProcessStands(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	for _, name := range []string{HarnessDrivenClaude, HarnessDrivenCodex} {
+		// StartDriven answers once the process has ended
+		_, err := world.harness.StartDriven(t.Context(), &HarnessDrivenStart{Name: "stackpack", Harness: name, Model: harnessTestModel,
+			Container: &harnessDrivenHastyContainer{}, User: "agent", Home: "/home/agent", Workspace: "/work",
+			Check: func(ctx context.Context) error { return nil }})
+		if !errors.Is(err, ErrHarnessDrivenRefused) {
+			t.Errorf("%s: the start answers %v", name, err)
 		}
 	}
 }

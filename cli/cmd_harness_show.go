@@ -50,7 +50,7 @@ type (
 // What the show method acts on: a daemon target that runs a Sidecar's record. pid is the caller's, as the daemon read
 // it; taint runs before show, and a taint that fails stops the call.
 type urHarnessShowTarget interface {
-	harnessShowTaint(ctx context.Context, pid int) error
+	harnessShowTaint(ctx context.Context, network string, pid int) error
 	harnessShow(ctx context.Context, params *urHarnessShowParams) (*urHarnessShowReply, error)
 }
 
@@ -68,7 +68,7 @@ func urHarnessShowMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				return nil, errors.New("ur harness show takes a run and a call from 1")
 			}
 			// the caller's ancestry first, before anything of the run is read
-			if err := shows.harnessShowTaint(ctx, urCallPid(call)); err != nil {
+			if err := shows.harnessShowTaint(ctx, params.Network, urCallPid(call)); err != nil {
 				return nil, err
 			}
 			return shows.harnessShow(ctx, params)
@@ -76,9 +76,10 @@ func urHarnessShowMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	}}
 }
 
-// Taints each run of the network whose harness process is among pid's ancestors.
-func (self *urDaemonNetwork) harnessShowTaint(ctx context.Context, pid int) error {
-	running, err := self.onlySidecar()
+// Taints each run of the network the call names, of the only one hosted where it names none, whose harness process is
+// among pid's ancestors.
+func (self *urDaemonNetwork) harnessShowTaint(ctx context.Context, network string, pid int) error {
+	running, err := self.mailSidecar(network)
 	if err != nil {
 		return err
 	}
@@ -87,7 +88,7 @@ func (self *urDaemonNetwork) harnessShowTaint(ctx context.Context, pid int) erro
 
 // The run's tree, or a call's rebuilt context, from the member's vault.
 func (self *urDaemonNetwork) harnessShow(ctx context.Context, params *urHarnessShowParams) (*urHarnessShowReply, error) {
-	running, err := self.onlySidecar()
+	running, err := self.mailSidecar(params.Network)
 	if err != nil {
 		return nil, err
 	}

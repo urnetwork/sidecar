@@ -162,3 +162,273 @@ func TestLogoutRemovesThePendingBindingsClient(t *testing.T) {
 		}
 	}
 }
+
+// A pairing whose bind got no answer holds up no later one, though the device still runs on its old client, so that no
+// pass of the run loop posts the candidate again: an app mints a child for each try. The next pairing finishes the earlier
+// one first, or goes past it where api refuses its client by then, and its own child binds after it.
+func TestPairAfterAPairingThatGotNoAnswer(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		// api bound the earlier child, its answer lost
+		landed bool
+		// api refuses the earlier child's token by the next pairing
+		gone       bool
+		generation int64
+	}{
+		{name: "never bound", generation: 3},
+		{name: "bound", landed: true, generation: 3},
+		{name: "never bound, its client gone", gone: true, generation: 2},
+		{name: "bound, its client gone", landed: true, gone: true, generation: 3},
+	} {
+		world := newPairTestWorld(t)
+		first := world.sidecar.currentIdentity()
+		earlierId, childId := NewId(), NewId()
+		earlierByJwt := testPairChildToken(world.api.networkId, earlierId, true)
+		world.loseBind(c.landed)
+		if err := world.sidecar.Pair(t.Context(), earlierByJwt); !errors.Is(err, ErrSidecarBindingPending) {
+			t.Fatalf("%s: a bind with no answer: %v", c.name, err)
+		}
+		if status := world.sidecar.Status(); status.State != SidecarStateOnline || status.Generation != 1 {
+			t.Fatalf("%s: the device does not run on its old client: %+v", c.name, status)
+		}
+		world.bindAgain(c.gone, earlierByJwt)
+		if err := world.sidecar.Pair(t.Context(), testPairChildToken(world.api.networkId, childId, true)); err != nil {
+			t.Fatalf("%s: the next pairing: %v", c.name, err)
+		}
+		awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, c.generation))
+		<-world.sidecar.runningGeneration().replacedDone
+		if identity := world.sidecar.currentIdentity(); identity.SidecarId != first.SidecarId || identity.ClientId != childId || !world.sidecar.Paired() {
+			t.Errorf("%s: paired as %+v after %+v", c.name, identity, first)
+		}
+		want := []Id{first.ClientId}
+		if !c.gone {
+			want = append(want, earlierId)
+		}
+		if removed := world.api.removedSoFar(); !slices.Equal(removed, want) {
+			t.Errorf("%s: removed %v, want %v", c.name, removed, want)
+		}
+	}
+}
+
+// ur login after such a pairing finishes it and says so, as it has no client of its own yet; the next one unpairs the
+// device, as after any pairing.
+func TestLoginAfterAPairingThatGotNoAnswer(t *testing.T) {
+	world := newPairTestWorld(t)
+	world.loseBind(false)
+	childId := NewId()
+	if err := world.sidecar.Pair(t.Context(), testPairChildToken(world.api.networkId, childId, true)); !errors.Is(err, ErrSidecarBindingPending) {
+		t.Fatalf("a bind with no answer: %v", err)
+	}
+	world.bindAgain(false, "")
+	if err := world.enroll(t.Context()); !errors.Is(err, ErrSidecarBindingPending) {
+		t.Fatalf("a login over the pairing: %v", err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 2))
+	if identity := world.sidecar.currentIdentity(); identity.ClientId != childId || !world.sidecar.Paired() {
+		t.Fatalf("the pairing was not finished: %+v", identity)
+	}
+	if err := world.enroll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 3))
+	if world.sidecar.Paired() {
+		t.Error("the login left the device paired")
+	}
+}
+
+// Has the next bind get no answer the device can act on: bound with its answer lost where landed says so, and refused as
+// by an api that is away otherwise, until bindAgain.
+func (self *testEnrollWorld) loseBind(landed bool) {
+	self.api.stateLock.Lock()
+	defer self.api.stateLock.Unlock()
+	self.api.identities, self.api.loseBindReply = true, landed
+	if !landed {
+		self.api.bindRefusal = &testApiRefusal{status: http.StatusServiceUnavailable, code: "unavailable"}
+	}
+}
+
+// Has api take binds again, and refuse byJwt from now on where gone says so.
+func (self *testEnrollWorld) bindAgain(gone bool, byJwt string) {
+	self.api.stateLock.Lock()
+	defer self.api.stateLock.Unlock()
+	self.api.bindRefusal = nil
+	if gone {
+		self.api.goneBearers = map[string]bool{byJwt: true}
+	}
+}
+
+// A device that ran on its old client beside a pairing that got no answer runs on it after a restart too, once api refuses
+// the child: api never bound the child, so the old client is the device's still. The next pairing goes past the child. Where
+// api had bound it, the old client is no longer the device's, and it waits for the person.
+func TestStartRunsTheOldClientWhereACandidatesClientIsGone(t *testing.T) {
+	for _, landed := range []bool{false, true} {
+		world := newPairTestWorld(t)
+		first := world.sidecar.currentIdentity()
+		goneByJwt := testPairChildToken(world.api.networkId, NewId(), true)
+		world.loseBind(landed)
+		if err := world.sidecar.Pair(t.Context(), goneByJwt); !errors.Is(err, ErrSidecarBindingPending) {
+			t.Fatalf("landed %t: a bind with no answer: %v", landed, err)
+		}
+		if err := world.sidecar.CloseAndWait(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		world.instance.Close()
+		world.bindAgain(true, goneByJwt)
+		instance := newInstanceOn(t, world.backend, newFakeKeyStore())
+		running := newTestRunningSidecar(t, instance, &world.api.networkId, testSidecarSettings(newTestSidecarPlatform()))
+		running.sidecarApi.setTransport(world.api)
+		if err := instance.Unlock(testPass); err != nil {
+			t.Fatal(err)
+		}
+		generation := int64(2)
+		if landed {
+			generation = 3
+			awaitSidecarStatus(t, running, atStatus(SidecarStateUnenrolled, 0))
+			if running.runningGeneration() != nil {
+				t.Error("the client a bound child replaced runs again")
+			}
+		} else {
+			awaitSidecarStatus(t, running, atStatus(SidecarStateOffline, 1))
+			if identity := running.Identity(); identity == nil || identity.ClientId != first.ClientId || running.Paired() {
+				t.Errorf("the device runs as %+v, not as %+v", identity, first)
+			}
+		}
+		childId := NewId()
+		if err := running.Pair(t.Context(), testPairChildToken(world.api.networkId, childId, true)); err != nil {
+			t.Fatalf("landed %t: the next pairing: %v", landed, err)
+		}
+		awaitSidecarStatus(t, running, atStatus(SidecarStateOffline, generation))
+		if identity := running.Identity(); identity == nil || identity.ClientId != childId {
+			t.Errorf("landed %t: paired as %+v", landed, identity)
+		}
+	}
+}
+
+// An enrollment that goes past a refused candidate still ends that one's client where it lives after all, though the
+// device was killed as soon as the new candidate was written: the new one names the client until it is bound.
+func TestAKillAfterACandidateWasPassedKeepsItsRemoval(t *testing.T) {
+	world := newPairTestWorld(t)
+	first := world.sidecar.currentIdentity()
+	world.sidecar.runningGeneration().tokenManager.Load().end(SidecarReasonRefused)
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 1))
+	world.loseBind(false)
+	if err := world.enroll(t.Context()); !errors.Is(err, ErrSidecarBindingPending) {
+		t.Fatalf("a bind with no answer: %v", err)
+	}
+	secrets := world.instance.secrets(first.NetworkId, sidecarCoreSecretsNamespace)
+	passed, err := loadSidecarPendingBinding(secrets)
+	if err != nil || passed == nil {
+		t.Fatalf("the candidate was not kept: %v", err)
+	}
+	func() {
+		world.api.stateLock.Lock()
+		defer world.api.stateLock.Unlock()
+		world.api.goneBearers = map[string]bool{passed.ByJwt: true}
+	}()
+	if err := world.enroll(t.Context()); !errors.Is(err, ErrSidecarBindingPending) {
+		t.Fatalf("the enrollment that goes past it, unanswered too: %v", err)
+	}
+	// what a kill between the candidate's write and the removal's leaves
+	_, passedId, _ := sidecarJwtClient(passed.ByJwt)
+	if err := secrets.Delete(sidecarPendingReplacedPrefix + passedId.String()); err != nil {
+		t.Fatal(err)
+	}
+	func() {
+		// api takes the refused token again
+		world.api.stateLock.Lock()
+		defer world.api.stateLock.Unlock()
+		world.api.bindRefusal, world.api.goneBearers = nil, nil
+	}()
+	if err := world.enroll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 2))
+	<-world.sidecar.runningGeneration().replacedDone
+	if removed, want := world.api.removedSoFar(), []Id{first.ClientId, passedId}; !slices.Equal(removed, want) {
+		t.Errorf("removed %v, want %v", removed, want)
+	}
+}
+
+// A logout whose removal of a pending binding's client api never answers still wipes within its caller's time: the device
+// is signed out by then, and one that kept its keys could not be asked to log out again.
+func TestLogoutWipesInTimeWhereAPendingBindingsRemovalHangs(t *testing.T) {
+	world := newPairTestWorld(t)
+	first := world.sidecar.currentIdentity()
+	<-world.sidecar.runningGeneration().replacedDone
+	world.installAuthority(t, nil)
+	candidateByJwt := testPairChildToken(world.api.networkId, NewId(), true)
+	world.loseBind(false)
+	if err := world.sidecar.Pair(t.Context(), candidateByJwt); !errors.Is(err, ErrSidecarBindingPending) {
+		t.Fatalf("a bind with no answer: %v", err)
+	}
+	world.sidecar.settings.ReplacedRemoveTimeout = testScaled(time.Minute)
+	world.api.hangRemovalsOf(candidateByJwt)
+	if err := world.logoutWithin(t, testScaled(6*time.Second)); err != nil {
+		t.Fatalf("the logout: %v", err)
+	}
+	if files := networkFiles(t, world.backend, first.NetworkId); len(files) != 0 {
+		t.Errorf("the logout left %d network files", len(files))
+	}
+}
+
+// A device that starts with a binding api does not finish holds no identity, while the network's log still admits it and
+// its client lives. Its logout signs and posts the sign-out all the same, with the identity and the token its keychain
+// holds, where the person was told that nothing is enrolled and the client and the keys stayed. A copy of another
+// machine's device signs nothing: the device it names lives on there.
+func TestLogoutSignsOutWithABindingThatDoesNotFinish(t *testing.T) {
+	for _, copied := range []bool{false, true} {
+		world := newPairTestWorld(t)
+		first := world.sidecar.currentIdentity()
+		func() {
+			world.api.stateLock.Lock()
+			defer world.api.stateLock.Unlock()
+			world.api.bindRefusal = &testApiRefusal{status: http.StatusServiceUnavailable, code: "unavailable"}
+		}()
+		candidateId := NewId()
+		if err := world.sidecar.Pair(t.Context(), testPairChildToken(world.api.networkId, candidateId, true)); !errors.Is(err, ErrSidecarBindingPending) {
+			t.Fatalf("copied %t: a bind api could not take: %v", copied, err)
+		}
+		if err := world.sidecar.CloseAndWait(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if copied {
+			record := world.instance.Networks()[0]
+			record.ReplaceRequired = true
+			if err := world.instance.RecordNetwork(record); err != nil {
+				t.Fatal(err)
+			}
+		}
+		world.instance.Close()
+		instance := newInstanceOn(t, world.backend, newFakeKeyStore())
+		world.sidecar = newTestRunningSidecar(t, instance, &world.api.networkId, testSidecarSettings(newTestSidecarPlatform()))
+		world.sidecar.sidecarApi.setTransport(world.api)
+		if err := instance.Unlock(testPass); err != nil {
+			t.Fatal(err)
+		}
+		awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 0))
+		if identity := world.sidecar.currentIdentity(); identity != nil {
+			t.Fatalf("copied %t: a start with the binding pending holds %+v", copied, identity)
+		}
+		installTestRevocationAuthority(t, world.sidecar, first.SidecarId, testAdmissionRow(first.SidecarId, 0))
+
+		err := world.logoutWithin(t, testScaled(20*time.Second))
+		posted := func() int {
+			world.api.stateLock.Lock()
+			defer world.api.stateLock.Unlock()
+			return len(world.api.deltaPosts)
+		}()
+		removed, files := world.api.removedSoFar(), networkFiles(t, world.backend, first.NetworkId)
+		if copied {
+			if !errors.Is(err, ErrSidecarNoIdentity) || posted != 0 || len(removed) != 0 || len(files) == 0 {
+				t.Errorf("a copy's logout: %v, %d statements, removed %v, %d network files", err, posted, removed, len(files))
+			}
+			continue
+		}
+		if err != nil || posted != 1 || !slices.Equal(removed, []Id{first.ClientId, candidateId}) || len(files) != 0 {
+			t.Errorf("the logout: %v, %d statements, removed %v, want %v, %d network files", err, posted, removed, []Id{first.ClientId, candidateId}, len(files))
+		}
+		if byJwt := world.sidecar.sidecarApi.currentByJwt(); byJwt != "" {
+			t.Error("the logout left the removed client's token installed")
+		}
+	}
+}

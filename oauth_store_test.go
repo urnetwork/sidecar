@@ -269,6 +269,87 @@ func newTestConnectionWorld(t *testing.T) (*testDeviceSealWorld, Id, *testConnec
 	return world, member, definitions, desktop
 }
 
+// Another of the person's devices makes or deletes a secret repo while this one lists the connections and saves a new
+// one: a repo that can hold none is passed over, one that is settling is read again, and the sign-in stands. A repo that
+// stays unreadable ends both after the waits, since it may hold a connection, and no repo is made.
+func TestConnectionSaveBesideAnotherDevicesHalfMadeRepo(t *testing.T) {
+	unformed, unkeyed, keying, deleted := testPlanRepoErrors()
+	for _, c := range []struct {
+		name string
+		// what each read of the other repo answers in turn, the last from then on
+		answers []error
+		// the waits a listing spends on it
+		waits int
+		fails bool
+	}{
+		{name: "no group yet", answers: []error{unformed}},
+		{name: "deleted", answers: []error{deleted}},
+		{name: "a repo the key client has not heard of", answers: []error{fmt.Errorf("%w: repo", ErrGkmNoRepo), unformed}, waits: 1},
+		{name: "a group whose key is on its way", answers: []error{unkeyed, unkeyed, nil}, waits: 2},
+		{name: "not activated yet", answers: []error{keying, nil}, waits: 1},
+		{name: "a key that never comes", answers: []error{unkeyed}, waits: 3, fails: true},
+	} {
+		world, member, _, desktop := newTestConnectionWorld(t)
+		world.clock.firesWaits = true
+		desktop.store.settings.ListRepoWaitCount = 3
+		if _, err := desktop.store.Save(t.Context(), testConnectionGoogleSave(t, "standing", []byte("renewal-1"))); err != nil {
+			t.Fatal(err)
+		}
+		created := len(desktop.repos.created)
+		other := world.newRepo(member)
+		// runs act while the other repo answers in turn, and checks the waits it spent
+		beside := func(act func() error) error {
+			reads := 0
+			desktop.repos.failReads(func(repoId Id) error {
+				if repoId != other {
+					return nil
+				}
+				answer := c.answers[min(reads, len(c.answers)-1)]
+				reads += 1
+				return answer
+			})
+			defer desktop.repos.failReads(nil)
+			waited := world.clock.waitCount.Value()
+			done := make(chan error, 1)
+			go func() {
+				done <- act()
+			}()
+			for wait := range c.waits {
+				world.clock.awaitWaitCount(waited + wait + 1)
+				world.clock.Advance(desktop.store.settings.ListRepoWait)
+			}
+			err := <-done
+			if waitCount := world.clock.waitCount.Value() - waited; waitCount != c.waits {
+				t.Fatalf("%s: %d waits, want %d", c.name, waitCount, c.waits)
+			}
+			return err
+		}
+
+		listed := 0
+		listErr := beside(func() error {
+			entries, err := desktop.store.List(t.Context())
+			listed = len(entries)
+			return err
+		})
+		saveErr := beside(func() error {
+			_, err := desktop.store.Save(t.Context(), testConnectionGoogleSave(t, "new", []byte("renewal-2")))
+			return err
+		})
+		if c.fails {
+			if !errors.Is(listErr, ErrGkmKeyMissing) || !errors.Is(saveErr, ErrGkmKeyMissing) || len(desktop.repos.created) != created {
+				t.Fatalf("%s: listed %v, saved %v, with %d repos made", c.name, listErr, saveErr, len(desktop.repos.created)-created)
+			}
+			continue
+		}
+		if listErr != nil || listed != 1 || saveErr != nil {
+			t.Fatalf("%s: %d connections listed, %v, then saved %v", c.name, listed, listErr, saveErr)
+		}
+		if entries, err := desktop.store.List(t.Context()); err != nil || len(entries) != 2 {
+			t.Fatalf("%s: %d connections stand, %v", c.name, len(entries), err)
+		}
+	}
+}
+
 // A member keeps at most ConnectionMaxCount connections, 16 by default: the 17th is refused before any repo is made,
 // and a label is the member's once.
 func TestConnectionStoreMaxCount(t *testing.T) {

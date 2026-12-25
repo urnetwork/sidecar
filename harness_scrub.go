@@ -80,7 +80,7 @@ func (self *HarnessRun) checkedSoFar(text string) string {
 		return text
 	}
 	whole := text[:strings.LastIndexAny(text, "\r\n")+1]
-	for minRun := self.harness.liveCheck.Settings().decodeMinRun(); scrubWrapsAfter(whole, minRun); {
+	for minRun := self.harness.liveCheck.decodeMinRun(); scrubWrapsAfter(whole, minRun); {
 		whole = whole[:strings.LastIndexAny(strings.TrimRight(whole, " \t\r\n"), "\r\n")+1]
 	}
 	return text[:max(len(self.harness.liveCheck.uncut(text)), len(whole))]
@@ -223,28 +223,16 @@ func (self *harnessScrubStream) withhold() {
 	self.receive(&InferEvent{Kind: self.kind, Text: "[REDACTED]"})
 }
 
-// Whether text ends in a line that ends in one run of at least minRun bytes, as base64 and xxd print a long value: the
-// next line may go on with it, and a value across the two shows in neither alone.
-func scrubWrapsAfter(text string, minRun int) bool {
-	body, ended := strings.CutSuffix(strings.TrimRight(text, " \t"), "\n")
-	body = strings.TrimSuffix(body, "\r")
-	if !ended || len(body) < minRun {
-		return false
-	}
-	for _, b := range []byte(body[len(body)-minRun:]) {
-		if !scrubIsBase64(b) {
-			return false
-		}
-	}
-	return true
-}
-
-// scrubWrapsAfter for what waits, with next after it, read no further back than it takes.
+// scrubWrapsAfter for what waits, with next after it, read no further back than it takes: to the word that went ahead of
+// what waits, which begins its line's run.
 func (self *harnessScrubStream) wraps(next string) bool {
-	minRun := self.check.Settings().decodeMinRun()
-	line := next
-	for i := len(self.pending) - 1; 0 <= i && len(strings.TrimRight(line, " \r\n\t")) < minRun; i -= 1 {
+	minRun := self.check.decodeMinRun()
+	line, i := next, len(self.pending)-1
+	for ; 0 <= i && len(strings.TrimRight(line, " \r\n\t")) < minRun; i -= 1 {
 		line = self.pending[i] + line
+	}
+	if i < 0 {
+		line = self.lookback + line
 	}
 	return scrubWrapsAfter(line, minRun)
 }

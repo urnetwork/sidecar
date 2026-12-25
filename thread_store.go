@@ -28,6 +28,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"sync"
 	"time"
@@ -194,6 +195,11 @@ func (self *ThreadStore) redactWords(thread *Thread) {
 		return
 	}
 	redact := func(field *string, maxCharCount int) {
+		if field == &thread.Where.Message && thread.askedFinding() != nil {
+			// a finding's rule and place, whose file stands as written among the thread's paths too. The person's yes is
+			// matched to the finding by them, so a marker in their place would leave it without effect
+			return
+		}
 		if *field == "" || !threadTextValid(*field, maxCharCount) {
 			// Existing bounds still reject a malformed or overlong field.
 			return
@@ -211,7 +217,8 @@ func (self *ThreadStore) redactWords(thread *Thread) {
 	redact(&thread.Why, settings.WhyMaxCharCount)
 	redact(&thread.Next, settings.NextMaxCharCount)
 	redact(&thread.DefaultChoice, settings.DefaultMaxCharCount)
-	if thread.Kind == ThreadKindQuestion {
+	if thread.Kind == ThreadKindQuestion || thread.What == ThreadWhatStash {
+		// a stash's own words, which name nothing: its commit does
 		redact(&thread.Where.Message, settings.WhereMaxCharCount)
 	}
 	if thread.Close != nil {
@@ -235,11 +242,9 @@ func (self *ThreadStore) Words(runId *Id, text string, maxCharCount int) string 
 	return words
 }
 
-// Words for a text read again at every pass, which no run's coverage counts.
+// Words for a text read again at every pass, which no run's coverage counts. A short one is redacted here too: each pass
+// holds it to what File kept, and another text than that is a change it would write every time.
 func (self *ThreadStore) cutRead(text string, maxCharCount int) string {
-	if utf8.RuneCountInString(text) <= maxCharCount {
-		return threadTextCut(text, maxCharCount)
-	}
 	words, _ := self.cutWords(text, maxCharCount)
 	return words
 }
@@ -250,8 +255,20 @@ func (self *ThreadStore) holds(field string, text string, maxCharCount int) bool
 		return true
 	}
 	kept, _ := self.cutWords(text, maxCharCount)
-	return field == kept
+	return threadWordsUnkeyed(field) == threadWordsUnkeyed(kept)
 }
+
+// text, a thread's words as some device kept them, without the hash in each marker. That hash is under the key of the
+// device that wrote it: each has its own until the person's devices share one, and a new one after a rotation, so the
+// same words kept by two of them are told apart by nothing else.
+func threadWordsUnkeyed(text string) string {
+	return threadMarkerHash().ReplaceAllString(text, "${1}${2}")
+}
+
+// A marker's hash, whole or as far as threadTextCut left it.
+var threadMarkerHash = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(\[REDACTED:[a-z0-9-]+):[0-9a-f]{1,8}(\]|…$)`)
+})
 
 // text as File keeps it, redacted and then cut, and the values the redactor met in it.
 func (self *ThreadStore) cutWords(text string, maxCharCount int) (string, int) {

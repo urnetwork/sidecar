@@ -2,8 +2,7 @@
 
 package sidecar
 
-// What a device holds waiting as its network's store leaves it: branches come onto its island, and what an island
-// cannot take stays, is listed and comes out in files any program reads.
+// The branches, files and messages that a device the store left still holds, on their way onto its own island.
 
 import (
 	"context"

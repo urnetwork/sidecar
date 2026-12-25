@@ -106,20 +106,6 @@ func harnessThreadTestRequestHolds(request *InferRequest, text string) bool {
 	return err == nil && strings.Contains(string(encoded), text)
 }
 
-// Hands a test each turn's start, on the turn's own goroutine.
-type testTurnStartHook func(agent *harnessAgent)
-
-// Hands the test the agent whose turn starts.
-func (self testTurnStartHook) TurnStart(agent HarnessAgent) {
-	self(agent.(*harnessAgent))
-}
-
-// Nothing is told of a turn's end.
-func (self testTurnStartHook) TurnEnd(HarnessAgent) {}
-
-// Nothing is told of a slow call.
-func (self testTurnStartHook) ToolCallSlow(HarnessAgent, string, string) {}
-
 // §49.6. The end check's follow-up is answered after the run's delivery passed, and that answer has a review of its own:
 // until then a later item leaves it one of the two checks.
 func TestThreadEndCheckAnswerKeepsItsReview(t *testing.T) {
