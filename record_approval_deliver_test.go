@@ -671,6 +671,21 @@ func TestDeliveredRefusalStandsBeforeALaterApproval(t *testing.T) {
 	}
 }
 
+// An answer that was delivered while the rest of the log does not read closes the request, and its copy goes to the vault
+// at the same poll, once: the member's other devices do not show a card nobody can answer until the rest reads.
+func TestDeliveredAnswerIsCopiedThoughTheRestDoesNotRead(t *testing.T) {
+	world := newTestDeliveredWorld(t)
+	answer := testQuorumDecision(t, world.spend, world.request, world.spend.other, world.spend.otherDevice, protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY)
+	world.deliver(answer, false)
+	world.deliveries.err = errors.New("the base's head does not read")
+	for range 2 {
+		world.poll()
+		if status := world.status(world.request.ApprovalId()); status != ApprovalStatusDenied || len(world.copies.copies) != 1 || !bytes.Equal(world.copies.copies[0], answer) {
+			t.Fatalf("status %s, %d copies in the vault", status, len(world.copies.copies))
+		}
+	}
+}
+
 // An admin's delivered approval of an action that asks no grant is its requester's to spend, once, though it comes twice
 // and in the vault as well.
 func TestDeliveredApprovalCountsOnce(t *testing.T) {
