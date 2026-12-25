@@ -228,6 +228,7 @@ func templateTestFinding(place string) ProgramTemplateDeliveredFinding {
 	return ProgramTemplateDeliveredFinding{Check: "errcheck", Rule: "errcheck", Place: place, Text: "Error return value is not checked"}
 }
 
+// A delivery asks its person for the one draft with its files and commits named, and marks it ready once its CI passed.
 func TestTemplateDeliveryOpensOneDraftAndMarksItReady(t *testing.T) {
 	world := newTemplateTestDelivery(t)
 	result, err := world.deliver(t, map[string]string{"api/user.go": "fixed\n"}, templateTestFinding("api/user.go:1"), templateTestFinding("api/user.go:2"))
@@ -252,6 +253,8 @@ func TestTemplateDeliveryOpensOneDraftAndMarksItReady(t *testing.T) {
 	}
 }
 
+// A later run adds to the pull request that is open, over what main has by then, and opens a new one once that is
+// merged.
 func TestTemplateDeliveryAddsToItsOpenPullRequest(t *testing.T) {
 	world := newTemplateTestDelivery(t)
 	world.host.checks = []func() (int, bool, bool, error){templateTestChecks(1, false, true)}
@@ -283,6 +286,8 @@ func TestTemplateDeliveryAddsToItsOpenPullRequest(t *testing.T) {
 	}
 }
 
+// A delivery nobody answered is kept and taken up by the next run. A no is an answer, after which the next run starts
+// anew.
 func TestTemplateDeliveryKeepsWhatNobodyAnswered(t *testing.T) {
 	world := newTemplateTestDelivery(t)
 	world.host.answer = errTemplateUnanswered
@@ -340,6 +345,7 @@ func TestTemplateDeliveryStandsBesideAnUnrecordedBranch(t *testing.T) {
 	}
 }
 
+// A branch that holds another's commits, and one that main conflicts with, are left as they are.
 func TestTemplateDeliveryLeavesAnothersWorkAlone(t *testing.T) {
 	world := newTemplateTestDelivery(t)
 	first, err := world.deliver(t, map[string]string{"api/user.go": "fixed\n"}, templateTestFinding("api/user.go:1"))
@@ -374,6 +380,7 @@ func TestTemplateDeliveryLeavesAnothersWorkAlone(t *testing.T) {
 	}
 }
 
+// A run waits for its pull request's CI up to its bound, and the next run finds what came of it though it adds nothing.
 func TestTemplateDeliveryWaitsForCiAndNoLonger(t *testing.T) {
 	world := newTemplateTestDelivery(t)
 	world.host.checks = []func() (int, bool, bool, error){templateTestChecks(0, true, true)}
@@ -463,6 +470,7 @@ func TestTemplateDeliverySaysAFullPullRequestWaitsForItsReview(t *testing.T) {
 	}
 }
 
+// More findings or lines than one pull request takes are refused, and a host out of reach leaves the work in EVS.
 func TestTemplateDeliveryStaysSmall(t *testing.T) {
 	world := newTemplateTestDelivery(t)
 	delivery := world.run()
@@ -486,6 +494,7 @@ func TestTemplateDeliveryStaysSmall(t *testing.T) {
 	}
 }
 
+// A delivered finding reads its rule and its place from the tool's own form, and from a line of text.
 func TestTemplateDeliveredFindingReadsRuleAndPlace(t *testing.T) {
 	lint := ProgramTemplateCheck{Tool: "golangci-lint", Reader: "golangci"}
 	got := templateDeliveredFinding(lint, `{"FromLinter":"errcheck","Text":"Error `+"`x`"+` is not\nchecked","Pos":{"Filename":"api/user.go","Line":42}}`)

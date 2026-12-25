@@ -207,6 +207,8 @@ func templateTestTree() map[string]string {
 	return map[string]string{"run.sh": "go test ./...\n", "api/user.go": "one\ntwo\nthree\nfour\nfive\n", "api/item.go": "item\n", "web/page.ts": "page\n"}
 }
 
+// The branch a run delivers changes the run's own files and modes and nothing else, and its pack carries no file the
+// run left alone.
 func TestTemplateBranchHoldsTheRunsChangeAlone(t *testing.T) {
 	ctx := context.Background()
 	repository, files := newTemplateTestRepository(), templateTestTree()
@@ -248,6 +250,7 @@ func TestTemplateBranchHoldsTheRunsChangeAlone(t *testing.T) {
 	}
 }
 
+// A guest whose file is not in the base commit, or whose bytes are not the id's, gets no branch.
 func TestTemplateBranchRefusesAGuestThatLies(t *testing.T) {
 	ctx := context.Background()
 	repository, files := newTemplateTestRepository(), templateTestTree()
@@ -275,6 +278,8 @@ func TestTemplateBranchRefusesAGuestThatLies(t *testing.T) {
 	}
 }
 
+// A run takes up its open branch over a base that went on: it merges what lies elsewhere, leaves nothing of a branch
+// main already holds, and gives up on a conflict.
 func TestTemplateBranchTakesUpItsOpenWork(t *testing.T) {
 	ctx := context.Background()
 	repository, files := newTemplateTestRepository(), templateTestTree()

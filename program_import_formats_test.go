@@ -250,6 +250,8 @@ func (self *testImportPrivateHost) ResolvePublicRef(ctx context.Context, reposit
 	return "", ErrProgramImportPrivate
 }
 
+// A private repository is refused in the import's own words. Only a 401, a 403 and a 404 read as private, and no
+// refusal repeats the host's answer.
 func TestProgramImportPrivateRepository(t *testing.T) {
 	host := &testImportPrivateHost{importFixture: testImportFixture(t)}
 	if _, err := DefaultProgramSettings().DetectProgramImport(t.Context(), host, host, "fixtures/folding", ProgramImportOptions{}); !errors.Is(err, ErrProgramImportPrivate) || err.Error() != "Only public repos for now" {

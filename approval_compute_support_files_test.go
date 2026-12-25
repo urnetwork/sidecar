@@ -67,6 +67,8 @@ func testFilesShown(files *testApprovalFiles) []string {
 	return shown
 }
 
+// Each file of a message to support has its own card with the bytes that would go, a picture as a picture and a text
+// with its control characters written out, and the approval names every one of them.
 func TestSupportFilesAreApprovedWhereEachIsShown(t *testing.T) {
 	world := newTestApproverWorld(t)
 	files := &testApprovalFiles{files: [][]byte{[]byte("step 3 failed\n\x1b[2Jdone"), []byte("second file\n"), testApprovalPng}}
