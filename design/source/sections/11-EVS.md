@@ -2380,7 +2380,10 @@ cut       a CUT push (flag 512, format 2; admin, and in a directory repo the aut
           own, or, where the set still lists its erasure, joins its documents to that entry, which keeps the
           epoch its first CUT named, so another erasure's CUT may still drop it while it reads complete, and
           a CUT of an erasure the set has dropped adds it again under the epoch that CUT names (reconcile,
-          below; owner decision 675); evs takes it only at the head's index_epoch, which its step 7 sets to
+          below; owner decision 675); an erasure that no ERASE of its own will end, since a purge, a drop or a later
+          erasure took its content and keys, is taken off by its own device once no index file holds its documents,
+          by a CUT that lists nothing and raises listed_since past it, without which it would keep its place in the
+          set for good; evs takes a CUT only at the head's index_epoch, which its step 7 sets to
           the CUT's version (11.8's 5d), else 409 INDEX_EPOCH, or 409 with the paths past those bounds; so no
           index push but a CLOSURE built before it commits after it, and a list of index files taken at or
           after it is complete (11.14's epoch and erase rows); at the storage limit and while spent it is
@@ -2444,7 +2447,9 @@ file      a person erases one file, standing or removed, of a general repo's sha
           for at least every 6 h, whether it may still erase there or not; and where the removal never committed
           nothing is done. Until then only that device can list it, and erasing the path again finishes it from any
           admin's. A file written again holds back only content that still stands: once the erasure's ERASE committed,
-          a try names the keys of each ERASE of it, those of its index files' old versions too, to evs again, which
+          a try names the keys of each ERASE of it, those of its index files' old versions and of its parts too, to evs
+          again, all together, at most EvsSettings.FileEraseKeyCount (512) an ERASE, since evs keeps a record of each
+          answer that nothing is left and has room for few, which
           finishes any slot a commit left unwritten, then rewrites the index files that hold the erased versions,
           leaves the new file as it is, and ends the erasure, as it does where a directory took the path or the new
           file was erased since, whose own ERASE leaves out the keys an earlier erasure's named, so that each keeps one
@@ -2455,7 +2460,8 @@ file      a person erases one file, standing or removed, of a general repo's sha
           unfinished, and so does one that may erase there and lists the repo's erasures for a person, once an erasure
           has had no ERASE for 25 h: each ends though the device that began it is gone, and no file made at the path
           since need be erased for it. An erasure whose content something else deleted with its keys, a versionless
-          file's purge or a drop's job, commits no ERASE, and is over once its index is rewritten; a slot missing under
+          file's purge or a drop's job, commits no ERASE, and is over once its index is rewritten and its erasure set
+          lists nothing of it (cut, above); a slot missing under
           a version that stands ends none, since a re-seed may bring it back. A removed file whose versions wait for
           their drop opens until then, so erasing it drops them at once. The ERASE's erasure_note, and the DROP's, the
           one DROP that carries one, name in sealed metadata the ref, that
@@ -4071,8 +4077,10 @@ joined    a device that joined the network in the middle of the move never used 
           not hold, 404 or arriving there, the device keeps that store in its storage.state and goes on as one that went
           over, unless it knows that store's move to be over. The holder judges by its own log, which stopped as the move began, and so refuses
           a device admitted since: such a call says EVS_HOLDER_OFFLINE, as while the holder is away, and that the repo is
-          still moving, never that it is not there. An island's log names no store indexer, so a device that joins while
-          an island moves up is still told that a repo to come is not there
+          still moving, never that it is not there. A repo that this device made itself, having used no network store
+          before, can only be in the hosted store: that store's word on it stands, so a creation that was cut off goes on,
+          until the store says that the repo moved down since. An island's log names no store indexer, so a
+          device that joins while an island moves up is still told that a repo to come is not there
 bar       the same device goes on asking the old holder for its migrations and sends it the Owner's acts, so the bar,
           the questions and Done stay as the holder reports them (ST1, ST12). It asks on its own every
           HolderRetryInterval, and up to HolderRetryMaxInterval apart while no answer comes, sooner while a person
@@ -4088,7 +4096,9 @@ over      the holder says it for Migrate.MovedAnswerTime, 30 days, after its cli
           for a HolderRetryInterval reads the end from the hosted store: it is over once each repo of the log that this
           device reads stands there, and shown Done as last listed, or once the log no longer has the old holder. A repo
           that the holder's last list left behind, or says no device ever placed, is not waited for. Where one never
-          comes that no list named so, the device stops asking a holder it has not heard for MovedAnswerTime
+          comes that no list named so, the device stops asking a holder it has not heard for MovedAnswerTime. Only a
+          device that reads every repo of the log knows from the hosted store that the move is over: one that is let
+          read another repo later looks for the old holder again, as the joined row's
 ```
 
 **The hosted store's whole move down** (D-EVS-80; the narrowest readings of §7.9's downgrade row and the rows above):
