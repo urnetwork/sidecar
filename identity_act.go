@@ -727,6 +727,7 @@ func (self *SidecarSettings) statementTimeout() time.Duration {
 // act is one that a person confirmed under it, whatever its origin says.
 type sidecarProgramCallerKey struct{}
 
+// Marks ctx as a program acting as itself.
 func withSidecarProgramCaller(ctx context.Context) context.Context {
 	return context.WithValue(ctx, sidecarProgramCallerKey{}, true)
 }
