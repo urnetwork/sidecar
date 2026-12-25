@@ -25,8 +25,8 @@ const (
 	ApprovalNoteDoesAdmitDevice = "does_admit_device"
 	// A recovery that somebody started (ApprovalRecovery): whose code it was, the reader's own or another's; what
 	// becomes of it, for an Owner's, whose code lets one device in by itself, for an Owner's that takes the other
-	// signatures too, and for anybody else's; that this device can't stop it, since the same code let it in; and when the
-	// new one gets in at the earliest.
+	// signatures too, and for anybody else's; that this device can't stop it, since a code of the same
+	// person's let it in; and when the new one gets in at the earliest.
 	ApprovalNoteDoesRecoverMine     = "does_recover_mine"
 	ApprovalNoteDoesRecoverAsk      = "does_recover_ask"
 	ApprovalNoteDoesRecoverOwner    = "does_recover_owner"
@@ -107,7 +107,7 @@ var approvalMeaningSentences = map[string]string{
 	ApprovalNoteDoesRecoverOwner:    "The new device gets in three days after the recovery started, unless an Owner or another device of this person stops it.",
 	ApprovalNoteDoesRecoverCosign:   "The new device gets in once three days have passed and enough admins have signed, unless an Owner or another device of this person stops it.",
 	ApprovalNoteDoesRecoverSigned:   "The new device gets in once three days have passed and enough admins have signed, unless an Owner or an admin stops it.",
-	ApprovalNoteDoesRecoverSameCode: "This device got in with the same recovery code, so denying doesn't stop this recovery. The new device then also needs an admin's signature. Another Owner can stop it.",
+	ApprovalNoteDoesRecoverSameCode: "This device got in with one of this person's recovery codes, so denying doesn't stop this recovery. The new device then also needs an admin's signature. Another Owner can stop it, or a device of this person that got in another way.",
 	ApprovalNoteDoesRecoverFrom:     "The device can get in from {time}.",
 	ApprovalNoteDoesScheduled:       "The program's schedule asks for your approval here.",
 	ApprovalNoteDoesSendMail:        "Approving sends this email.",

@@ -342,7 +342,9 @@ type StorageService struct {
 	// woken when it went there while the store is open, and when this device connected
 	hostedWake chan struct{}
 	// closed while the store's storage is merged into the hosted store (storage_merge_gate.go)
-	writes     storageWriteGate
+	writes storageWriteGate
+	// closed once every repo moved to the hosted store (storage_service_new_repos.go)
+	newRepos   storageNewRepos
 	classifier *StoragePeerClassifier
 	auth       *StorageAuthenticator
 	sequencer  *ConfigSequencer
@@ -832,6 +834,11 @@ func (self *StorageService) ServeHTTP(w http.ResponseWriter, request *http.Reque
 		return
 	}
 	defer leave()
+	answered, ok := self.admitNewRepo(w, request)
+	if !ok {
+		return
+	}
+	defer answered()
 	if !peer.InProcess {
 		request = request.WithContext(WithStoragePeer(request.Context(), classified))
 	}
