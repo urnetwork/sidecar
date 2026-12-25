@@ -588,8 +588,15 @@ func (self *Sidecar) revokeCleanupItem(ctx context.Context, authority SidecarAut
 	// the revocations that landed, as a device's does (QD-1205): a proposal's lands at its completing cosign, whose
 	// device saves then (identity_revoke_cosign.go)
 	var newest *bridge.AuthPin
-	for _, pin := range pins {
-		if pin != nil && (newest == nil || newest.GetVersion() < pin.GetVersion()) {
+	for index, pin := range pins {
+		if pin == nil {
+			continue
+		}
+		if _, proposed := proposals[index]; !proposed {
+			// each shows until another device holds it, as a device's removal does (§6.4's revoker row)
+			self.trackRevocation(pin.GetVersion())
+		}
+		if newest == nil || newest.GetVersion() < pin.GetVersion() {
 			newest = pin
 		}
 	}

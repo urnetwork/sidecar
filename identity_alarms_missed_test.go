@@ -80,6 +80,21 @@ func (self *missedAlarmWorld) retain() {
 	self.projection.retainedFrom = point
 }
 
+// The running laptop slept while bases folded everything since it stood, past what api keeps, and reads the log again.
+func (self *missedAlarmWorld) wakesPastRetention() {
+	self.t.Helper()
+	net := self.net
+	missed := net.n
+	net.fold(net.owner, net.n, 2)
+	net.admitMember(net.owner, testConfigId("somebody else"), bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	net.fold(net.owner, net.n, 3)
+	self.retain()
+	self.follow()
+	if oldest := self.client.State().OldestRetained().n; self.client.Pin().GetVersion() != net.n || oldest < missed {
+		self.t.Fatalf("the laptop stands at %d of %d and holds the log from %d, the entry at %d with it", self.client.Pin().GetVersion(), net.n, oldest, missed)
+	}
+}
+
 // How many events of kind were raised so far.
 func (self *missedAlarmWorld) raised(kind SidecarEventKind, want int) []SidecarEvent {
 	self.t.Helper()
@@ -318,5 +333,91 @@ func TestAVetoedRecoveryThatTookEffectPastRetentionIsTold(t *testing.T) {
 	world.raised(SidecarEventRecoveryUnseen, 1)
 	if items := testPendingOfKind(t, world.laptop, SidecarApprovalRecoveryUnseen); len(items) != 1 {
 		t.Errorf("the approvals: %+v", items)
+	}
+}
+
+// The end of the member's recovery code by the revocation of the device that bound it alarms past api's retention point
+// too, where the rows alone say it: the person goes on trusting a code that opens nothing any more.
+func TestARecoveryCodeVoidedPastRetentionAlarms(t *testing.T) {
+	world := newMissedAlarmWorld(t)
+	net := world.net
+	key := testConfigRecovery(world.memberId, "m")
+	net.mustPost(world.first, bridge.SignedType_SIGNED_RECOVERY_BIND, net.recoveryBind(key))
+	boundAt := net.n
+	world.start()
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.compromise(world.first, boundAt))
+	voidedAt := net.n
+	world.wakesPastRetention()
+	if alarms := world.raised(SidecarEventRecoveryRebind, 1); alarms[0].SidecarId == nil || *alarms[0].SidecarId != world.first.sidecarId {
+		t.Errorf("the voided code's signer: %v", alarms[0].SidecarId)
+	}
+	if items := testPendingOfKind(t, world.laptop, SidecarApprovalRecoveryRebind); len(items) != 1 || items[0].Position != voidedAt {
+		t.Errorf("the approvals: %+v, not one of the entry at %d", items, voidedAt)
+	}
+	world.end()
+	world.start()
+	world.raised(SidecarEventRecoveryRebind, 1)
+}
+
+// One tick lets in the devices of two recoveries the laptop's person vetoed in vain, and a base folds it past what api
+// keeps: each is told, with an approval of its own.
+func TestTwoRecoveriesThatOneTickActivatedPastRetentionAreTold(t *testing.T) {
+	world := newMissedAlarmWorld(t)
+	net := world.net
+	key := testConfigRecovery(net.ownerMemberId, "owner")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_RECOVERY_BIND, net.recoveryBind(key))
+	first, firstProposalId := world.recovery(key, "recovered device")
+	second, secondProposalId := world.recovery(key, "another recovered device")
+	world.start()
+	world.raised(SidecarEventRecoveryWindow, 2)
+	record, err := world.laptop.loadAlarmRecord()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range record.Items {
+		if item.Kind == SidecarApprovalRecoveryWindow {
+			if err := world.laptop.closeApprovalItem(item, SidecarDecisionDeny, false); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	net.wait(72 * testConfigHourMs)
+	world.clock.advance(72 * time.Hour)
+	if verdict := net.tick(&bridge.ApiTick{ActivatedProposalIds: [][]byte{firstProposalId, secondProposalId}}); !verdict.Accepted() {
+		t.Fatal(verdict.Refusal)
+	}
+	world.wakesPastRetention()
+	recoveredIds := map[Id]bool{}
+	for _, alarm := range world.raised(SidecarEventRecoveryUnseen, 2) {
+		recoveredIds[*alarm.SidecarId] = true
+	}
+	if !recoveredIds[first.sidecarId] || !recoveredIds[second.sidecarId] {
+		t.Errorf("told of %v", recoveredIds)
+	}
+	if items := testPendingOfKind(t, world.laptop, SidecarApprovalRecoveryUnseen); len(items) != 2 {
+		t.Errorf("the approvals: %+v", items)
+	}
+}
+
+// A device of the member's that left the store for an island of its own, and that somebody else's device admitted again
+// under the same key, alarms past api's retention point too: its row goes on naming the first admission.
+func TestADeviceLetInAgainPastRetentionAlarms(t *testing.T) {
+	world := newMissedAlarmWorld(t)
+	net := world.net
+	phone := net.device("m phone", world.memberId)
+	net.admitDevice(world.first, phone, 0)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(net.owner))
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(phone, testReasonUnpaired))
+	world.start()
+	world.raised(SidecarEventAdmissionAlarm, 0)
+	net.admitDevice(net.owner, phone, 0)
+	admittedAt := net.n
+	world.wakesPastRetention()
+	if alarms := world.raised(SidecarEventAdmissionAlarm, 1); *alarms[0].SidecarId != phone.sidecarId {
+		t.Errorf("the alarm names %s", alarms[0].SidecarId)
+	}
+	if items := testPendingOfKind(t, world.laptop, SidecarApprovalAdmissionAlarm); len(items) != 1 || items[0].Position != admittedAt {
+		t.Errorf("the approvals: %+v, not one of the entry at %d", items, admittedAt)
 	}
 }

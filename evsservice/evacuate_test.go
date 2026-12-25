@@ -462,6 +462,64 @@ func TestEvacuationDropsAnUnheldShreddingReposRecordsAndKeepsADeletedRepos(t *te
 	deleted.requireRecord(place, recordBytes)
 }
 
+// A repo that moved to another store keeps moved as its tombstone for this store's life, so its records go with their
+// batches as a shredded repo's do: waiting for it, the minute would stay for good, and with it every other repo's
+// records in it and the horizon that orphan GC and the drop jobs wait for. Under a hold they move as a held shred's,
+// unless the move's frees went before the hold: then nothing is written for the repo and the batch stays.
+func TestEvacuationDropsAMovedReposRecordsAndMovesAHeldOnes(t *testing.T) {
+	hold := func(fixture *evacuateFixture) {
+		t.Helper()
+		if err := sidecartest.PlaceHold(fixture.ctx, fixture.host.Blobs, &sidecar.HoldRecord{
+			NetworkId: fixture.check.networkId, CaseId: testId("hold case"), Kind: sidecar.HoldKindPreserve2703f,
+			Scope: sidecar.HoldScopeNetwork(), PlaceTime: fixture.clock.Now(), ExpireTime: fixture.clock.Now().Add(90 * 24 * time.Hour),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	written := func(fixture *evacuateFixture) []string {
+		t.Helper()
+		return append(fixture.keys("meta-1", parcelKeyPrefix), fixture.keys("meta-1", pidxKeyPrefix)...)
+	}
+
+	moved := newEvacuateFixture(t, nil)
+	moved.commit("a")
+	moved.putRepo(protocol.RepoKind_REPO_KIND_GENERAL, protocol.EvsRepoState_EVS_REPO_MOVED)
+	moved.age()
+	if result := moved.mustRun(); result.ShreddedCount != 1 || result.WaitingCount != 0 || result.BatchDeletedCount != 1 {
+		t.Fatalf("moved: %+v", result)
+	}
+	if keys := written(moved); len(keys) != 0 {
+		t.Fatalf("a moved repo had objects written: %v", keys)
+	}
+
+	held := newEvacuateFixture(t, nil)
+	place, recordBytes := held.commit("a")
+	held.age()
+	hold(held)
+	held.putRepo(protocol.RepoKind_REPO_KIND_GENERAL, protocol.EvsRepoState_EVS_REPO_MOVED)
+	if result := held.mustRun(); result.KeptCount != 1 || result.ParcelCount != 1 || result.BatchDeletedCount != 1 {
+		t.Fatalf("moved and held: %+v", result)
+	}
+	held.requireRecord(place, recordBytes)
+
+	freed := newEvacuateFixture(t, nil)
+	freed.commit("a")
+	freed.putRepo(protocol.RepoKind_REPO_KIND_GENERAL, protocol.EvsRepoState_EVS_REPO_MOVED)
+	for _, key := range freed.keys("meta-1", headKeyPrefix) {
+		if err := freed.cluster.Delete(freed.ctx, key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	freed.age()
+	hold(freed)
+	if result := freed.mustRun(); result.WaitingCount != 1 || result.FenceCount != 0 || result.BatchDeletedCount != 0 {
+		t.Fatalf("freed, then held: %+v", result)
+	}
+	if keys := append(written(freed), freed.keys("meta-1", headKeyPrefix)...); len(keys) != 0 {
+		t.Fatalf("a freed repo had objects written under a hold: %v", keys)
+	}
+}
+
 // A held network's records, a shredding repo's included, are moved as usual and nothing of the repo is deleted
 // while the hold stands: a dead push's slot stays, and a parcel a pack replaced stays with its entries.
 func TestEvacuationMovesAHeldReposRecordsAndDeletesNothingOfIt(t *testing.T) {

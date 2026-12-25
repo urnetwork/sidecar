@@ -1114,8 +1114,9 @@ func (self *EvsGitReceiver) queueRound(ctx context.Context) time.Time {
 			self.client.log.Warningf("[evs]the queue of repo %s ref %s: %v", self.mount.RepoId, refId, err)
 			// tried again at the interval; a final refusal, and no enrolled client, hold instead (publishQueued)
 			delay := self.settings.QueueInterval
-			if refusal, ok := EvsErrorOf(err); ok && evsLocalNoRoom(refusal) {
-				// each try seals and sends the whole push, and room takes somebody to make it
+			if refusal, ok := EvsErrorOf(err); ok && (evsLocalNoRoom(refusal) || refusal.Code == protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED ||
+				refusal.Code == protocol.EvsRefusalCode_EVS_REFUSAL_SHREDDING) {
+				// each try seals and sends the whole push, and somebody has to make room or restore the repo first
 				delay = self.settings.QueueRetryInterval
 			}
 			self.queue(refId, delay)
@@ -1163,11 +1164,13 @@ func evsLocalOfflineHeld(journal *EvsJournalRef) bool {
 }
 
 // The final refusals that hold an owned ref's queue until its local ref moves or `ur evs retry` (8.2.8's queue rows): a
-// limit of the network's plan among them, which no wait of this device's lifts.
+// limit of the network's plan among them, which no wait of this device's lifts, and a repo that is shredded.
 var evsLocalQueueHoldCodes = []protocol.EvsRefusalCode{
 	protocol.EvsRefusalCode_EVS_REFUSAL_REF_MODE, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE,
 	protocol.EvsRefusalCode_EVS_REFUSAL_VERSIONING, protocol.EvsRefusalCode_EVS_REFUSAL_FORMAT_UNSUPPORTED,
 	protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT,
+	// a shredded repo, which nothing brings back
+	protocol.EvsRefusalCode_EVS_REFUSAL_SHREDDING,
 }
 
 // What `ur status` shows of a hold on evs's final refusal: its code, and the limit it met in words.

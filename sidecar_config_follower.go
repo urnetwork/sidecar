@@ -222,6 +222,9 @@ type SidecarConfigFollower struct {
 	state *MonitorValue[SidecarConfigFollowerState]
 	// one while somebody asked for the log since the start's last try (FollowNow), which ends the wait before the next
 	asked chan struct{}
+	// lowers the team position that the newest generation's push client holds to the end of the log followed at a device's
+	// store (ConfigClientArgs.holderCovered); nil before a generation and on a leg with no holder's hints
+	lowerTeam atomic.Pointer[func(version uint64) bool]
 
 	// when K_sock fell due, unix milliseconds, while socket_key_overdue stands; else 0 (socket_key_watch.go)
 	socketKeyOverdueMs atomic.Int64
@@ -1274,6 +1277,10 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 		Clock:      self.clock,
 		Settings:   settings,
 		beforeWork: self.sidecar.awaitWorkItem,
+		holderCovered: func(version uint64) bool {
+			lower := self.lowerTeam.Load()
+			return lower != nil && (*lower)(version)
+		},
 	}
 	if identity := self.sidecar.currentIdentity(); identity != nil && identity.NetworkId == networkId {
 		clientArgs.sidecarId = identity.SidecarId

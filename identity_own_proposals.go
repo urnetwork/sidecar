@@ -638,12 +638,12 @@ func sidecarStatementHolds(authority SidecarAuthority, item *sidecarApprovalReco
 
 // Ends the waiting items entry ended, or, for a nil entry, the newest state did, read whether that is the log's end by
 // now, and tells their person: the approvals event, and the question they had answered, asked again where the answer did
-// not take effect.
-func (self *Sidecar) settleOwnProposals(authority SidecarAuthority, entry *SidecarAuthorityEntry, read bool) {
+// not take effect. False where the record did not read or keep what ended, which then waits on.
+func (self *Sidecar) settleOwnProposals(authority SidecarAuthority, entry *SidecarAuthorityEntry, read bool) bool {
 	waiting, err := self.waitingOwnProposals()
 	if err != nil {
 		self.log.Warningf("[identity]the acts that wait for others were not read: %s", err)
-		return
+		return false
 	}
 	type end struct {
 		outcome  string
@@ -658,7 +658,7 @@ func (self *Sidecar) settleOwnProposals(authority SidecarAuthority, entry *Sidec
 		}
 	}
 	if len(ends) == 0 {
-		return
+		return true
 	}
 	ended := []*sidecarApprovalRecord{}
 	err = func() error {
@@ -685,7 +685,7 @@ func (self *Sidecar) settleOwnProposals(authority SidecarAuthority, entry *Sidec
 	}()
 	if err != nil {
 		self.log.Warningf("[identity]the end of an act that waited for others was not recorded: %s", err)
-		return
+		return false
 	}
 	for _, item := range ended {
 		if !item.Proposal.Silent {
@@ -698,6 +698,7 @@ func (self *Sidecar) settleOwnProposals(authority SidecarAuthority, entry *Sidec
 			}
 		}
 	}
+	return true
 }
 
 // Copies of the items that wait still, silent ones included.
@@ -744,7 +745,8 @@ func (self *Sidecar) watchOwnProposalsAfter(timeout time.Duration) {
 }
 
 // Reads the log to its end and ends the acts whose time is over. A log out of reach may hold the signature that
-// completed one, so nothing is said to have lapsed until it was read: it is read again later.
+// completed one, so nothing is said to have lapsed until it was read: it is read again later, as it is where the record,
+// on a full disk or a locked key store, did not take what ended.
 func (self *Sidecar) readLapsedProposals() {
 	authority := self.authority()
 	if authority == nil || self.ctx.Err() != nil {
@@ -768,7 +770,12 @@ func (self *Sidecar) readLapsedProposals() {
 			return
 		}
 	}
-	self.settleOwnProposals(authority, nil, true)
+	if !self.settleOwnProposals(authority, nil, true) {
+		if self.ctx.Err() == nil {
+			self.watchOwnProposalsAfter(retry)
+		}
+		return
+	}
 	self.watchOwnProposals()
 }
 

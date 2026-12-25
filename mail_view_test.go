@@ -452,6 +452,49 @@ func TestMailViewPassesOverWhatBreaksTheFormat(t *testing.T) {
 	}
 }
 
+// A segment or a reference that does not open hides what it holds alone: the month's other mail is listed and the file
+// counted. A read that fails withholds the page, as it may say more at the next.
+func TestMailViewPassesOverAFileThatDoesNotOpen(t *testing.T) {
+	month := MailYearMonth(202611)
+	away := errors.New("the store is away")
+	store := newMailTestStore()
+	for n := range uint64(3) {
+		entry := testMailIndexEntry(n+1, testMailDayMillis(month, int(n)+1))
+		store.put(MailIndexPath(month, n), mailSegmentAppend(nil, testMailRecord(t, entry)))
+	}
+	testMailFlag(t, store, 1, &MailFlagChange{Month: month, MessageId: testMailId(1), Kind: protocol.MailFlagKind_MAIL_FLAG_SEEN, Set: true})
+	reference, err := proto.Marshal(&protocol.MailGroupRef{RepoId: testMailGroupId.Bytes(), MessageId: testMailId(9).Bytes()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.put(MailGroupRefPath(month, testMailId(9)), reference)
+	// the group reads and no longer holds the referenced message
+	groups := map[Id]mailStore{testMailGroupId: newMailTestStore()}
+	for _, path := range []string{MailIndexPath(month, 1), MailFlagPath(month, 0), MailGroupRefPath(month, testMailId(9))} {
+		want := []uint64{3, 2, 1}
+		if path == MailIndexPath(month, 1) {
+			want = []uint64{3, 1}
+		}
+		for _, readErr := range []error{ErrEvsSealInvalid, ErrEvsErased, ErrEvsObjectMissing, ErrEvsEntryRefused, away} {
+			view := testMailView(&mailUnopenedTestStore{mailStore: store, unopened: []string{path}, err: readErr}, groups, nil)
+			page, err := view.List(t.Context(), &MailListArgs{Folder: MailFolderAll, Limit: 10})
+			if readErr == away {
+				if !errors.Is(err, away) {
+					t.Errorf("%s: a read that fails: %+v, %v", path, page, err)
+				}
+				continue
+			}
+			if err != nil {
+				t.Errorf("%s, %v: %v", path, readErr, err)
+				continue
+			}
+			if got := testMailEntryNumbers(page.Entries); !slices.Equal(got, want) || page.Unreadable != 1 {
+				t.Errorf("%s, %v: listed %v, %d unreadable", path, readErr, got, page.Unreadable)
+			}
+		}
+	}
+}
+
 // Entry and Flags by month and id; one appended after its month was kept is read again once; an absent one is
 // ErrMailViewEntryAbsent.
 func TestMailViewEntryAndFlags(t *testing.T) {

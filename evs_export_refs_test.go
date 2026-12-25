@@ -313,3 +313,54 @@ func TestEvsExportEndsAtAHistoryDiffOfAnErasedFile(t *testing.T) {
 		t.Errorf("an export that ended has a HEAD: %v", err)
 	}
 }
+
+// An export becomes a repository only once everything else of it is on the disk to stay: one whose drive takes the last of
+// it no more, as when it was pulled out, is none, and each object was synced whole.
+func TestEvsExportIsNoRepositoryBeforeTheDiskHoldsIt(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "synced.git")
+	writer, err := newEvsGitObjectWriter(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	syncedByteCounts := []int64{}
+	writer.syncFile = func(file *os.File) error {
+		info, err := file.Stat()
+		if err == nil {
+			syncedByteCounts = append(syncedByteCounts, info.Size())
+		}
+		return err
+	}
+	oid, err := writer.write(evsGitBlobKind, []byte("kept in place of the repo\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hexOid := hex.EncodeToString(oid[:])
+	object, err := os.Stat(filepath.Join(dir, "objects", hexOid[:2], hexOid[2:]))
+	if err != nil || len(syncedByteCounts) != 1 || syncedByteCounts[0] != object.Size() {
+		t.Fatalf("the object's syncs, by the bytes it held: %v, %v", syncedByteCounts, err)
+	}
+	writer.refsOids["refs/heads/main"] = oid
+	gone := errors.New("the drive is gone")
+	writer.syncFolder = func(string) error {
+		if _, err := os.Stat(filepath.Join(dir, "packed-refs")); err != nil {
+			t.Errorf("the last sync comes before the refs: %v", err)
+		}
+		return gone
+	}
+	if err := writer.finish(); !errors.Is(err, gone) {
+		t.Fatalf("an export whose drive went: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "HEAD")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("it is a repository all the same: %v", err)
+	}
+	writer.syncFolder = evsExportSyncFolder
+	if err := writer.finish(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "HEAD")); err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, "objects", "tmp-*")); len(left) != 0 {
+		t.Errorf("left beside the objects: %v", left)
+	}
+}

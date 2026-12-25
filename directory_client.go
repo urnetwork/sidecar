@@ -37,7 +37,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// A sync of the loop that panicked, which its log line tells more of.
+// A sync that panicked, which its log line tells more of.
 var errDirectorySyncPanicked = errors.New("directory: the sync panicked")
 
 // What a DirectoryClient reads and writes with.
@@ -561,11 +561,27 @@ func (self *DirectoryClient) syncForAsk(ctx context.Context, fresh bool) {
 	if !due {
 		return
 	}
-	if err := self.Sync(ctx); err != nil {
+	err := func() (err error) {
+		// the person sees the copy as it stands, whatever a member wrote since
+		defer self.endPanickedSync(&err)
+		if err := self.Sync(ctx); err != nil {
+			return err
+		}
+		self.runSyncHooks(ctx)
+		return nil
+	}()
+	if err != nil {
 		self.log.Infof("[directory]the sync before an ask: %s", err)
-		return
 	}
-	self.runSyncHooks(ctx)
+}
+
+// Deferred around a sync and what follows it: a panic in it, over what members wrote in the directory, is a sync that
+// stopped, with errDirectorySyncPanicked in err.
+func (self *DirectoryClient) endPanickedSync(err *error) {
+	if panicked := recover(); panicked != nil {
+		self.log.Warningf("[directory]a sync panicked: %v\n%s", panicked, debug.Stack())
+		*err = errDirectorySyncPanicked
+	}
 }
 
 // One alarm through the record's sink.
@@ -640,12 +656,7 @@ func (self *DirectoryClient) Run(ctx context.Context) {
 // One sync of the loop and what follows it. A panic in it, over what members wrote in the directory, is a sync that
 // stopped: the next one is due as after any other, and the daemon, or the app, and its other networks run on.
 func (self *DirectoryClient) syncAndKeep(ctx context.Context) (err error) {
-	defer func() {
-		if panicked := recover(); panicked != nil {
-			self.log.Warningf("[directory]a sync panicked: %v\n%s", panicked, debug.Stack())
-			err = errDirectorySyncPanicked
-		}
-	}()
+	defer self.endPanickedSync(&err)
 	if err := self.Sync(ctx); err != nil {
 		if self.log.V(1).Enabled() {
 			self.log.Infof("[directory]a sync stopped: %s", err)

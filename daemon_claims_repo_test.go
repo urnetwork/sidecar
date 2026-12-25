@@ -108,4 +108,28 @@ func TestClaimsNameAnEvsTreeByItsRepo(t *testing.T) {
 	if got := within("fonts", "modules/fonts", submodule); got.EvsRepo || got.RepoId != nil || got.ProjectLabel != "git.example/acme/fonts" {
 		t.Errorf("a submodule of a mounted repository: %+v", got)
 	}
+
+	// a clone of that tree by its folder, as a harness makes one to work in, and of a clone of the network's own address;
+	// a clone of any other folder is no evs repo's
+	cloned := func(name string, remote string) *SidecarClaimsResolution {
+		t.Helper()
+		directory := filepath.Join(home, "work", name)
+		if err := os.MkdirAll(filepath.Join(directory, ".git"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeTestFile(t, filepath.Join(directory, ".git", "config"), "[remote \"origin\"]\n\turl = "+remote+"\n")
+		return daemon.ResolveClaims(t.Context(), &DaemonHello{UrLocal: 1, Mode: DaemonModeHook, Version: "synthetic-version", Cwd: directory}, networkId)
+	}
+	cloned("notes", "ur://"+networkId.String()+"/field%20notes")
+	for _, remote := range []string{project, filepath.Join(project, ".git"), "file://" + filepath.ToSlash(project), filepath.Join(home, "work", "notes")} {
+		if got := cloned("billing-run", remote); !got.EvsRepo || got.RepoId == nil || *got.RepoId != repoId || got.ProjectLabel != "field notes" {
+			t.Errorf("a clone of %s: %+v", remote, got)
+		}
+	}
+	cloned("elsewhere", elsewhere)
+	for _, remote := range []string{filepath.Join(home, "work", "elsewhere"), filepath.Join(project, "vendor", "fonts.git"), "../billing"} {
+		if got := cloned("billing-run", remote); got.EvsRepo || got.RepoId != nil || got.ProjectLabel != "billing-run" {
+			t.Errorf("a clone of %s, no evs repo's: %+v", remote, got)
+		}
+	}
 }

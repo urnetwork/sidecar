@@ -106,7 +106,8 @@ func directoryNoticeNames(notice *protocol.DirectoryNotice, deciderSidecarId Id)
 }
 
 // Whether file is a version of view's notice the path rules take, and the notice it holds. unknown is true when the
-// state at the file's pin could not be asked, which neither takes the version nor calls it a breach.
+// state at the file's pin could not be asked, which neither takes the version nor calls it a breach. A state that was
+// asked and names nobody who decides the request, as while its repo is deleted, makes a rewrite pinned there a breach.
 func (self *DirectoryAccessRequests) judgeNotice(auth DirectoryAuthView, view *DirectoryRequestView, file *DirectoryCardFile) (notice *protocol.DirectoryNotice, taken bool, unknown bool) {
 	notice, err := DirectoryDecodeNotice(file.Content)
 	if err != nil {
@@ -126,7 +127,7 @@ func (self *DirectoryAccessRequests) judgeNotice(auth DirectoryAuthView, view *D
 	}
 	decides, err := auth.Decides(view.Request, view.RequesterSidecarId, file.SignerSidecarId, file.AuthPin)
 	if err != nil {
-		return nil, false, true
+		return nil, false, !errors.Is(err, ErrDirectoryAuthNoApprovers)
 	}
 	if !decides {
 		return nil, false, false
