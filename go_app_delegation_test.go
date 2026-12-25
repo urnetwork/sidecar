@@ -158,6 +158,9 @@ func TestGoAppWriterIsOfItsTag(t *testing.T) {
 func TestGoAppDelegationKeepsItsSeedsHere(t *testing.T) {
 	networkId := NewId()
 	instance := newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore())
+	if err := instance.Unlock(nil); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := instance.createKeychain(networkId); err != nil {
 		t.Fatal(err)
 	}
