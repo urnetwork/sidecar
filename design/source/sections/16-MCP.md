@@ -290,7 +290,7 @@ control mode       (CLI, apps) authority statements, admissions, OwnerConfirm, K
 
 **Where there is no `ur` (owner decision 1269; a condition of the first release, not joined yet, 2026-12-24).** Each desktop app runs the sidecar inside itself and asks for the computer's unlock itself. What the unlock can't approve by the rules above is said before the person tries.
 
-**This computer's own lasting requests (owner decision 1272; not joined yet, 2026-12-24).** The desktop app's page may approve the lasting requests, shares and templates of its own computer with a key held there, as `ur`'s terminal does. The system asks each time, and an agent's program must not be able to ask or to answer.
+**This computer's own lasting requests (owner decision 1272; not joined yet, 2026-12-24).** The desktop app's page may approve the lasting requests, shares and templates of its own computer with a key held there, as `ur`'s terminal does. The system asks each time, and an agent's program must not be able to ask or to answer. Where the computer's key is of the RS256 kind, the records need no authorization feature for it, since nothing released reads them (owner decision 1305).
 - *On Windows and Linux* it asks twice: first the unlock, with our words and the short code, then the key, which on Linux is a security key. Windows' own prompt for the key can't show our words.
 - *On a Mac* it asks once, since that prompt can show our words.
 - *On Linux without our helper* only Deny, another device and the install wizard are offered.

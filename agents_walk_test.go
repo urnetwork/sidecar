@@ -423,9 +423,10 @@ func TestCardWritersStandFromTheirAdmission(t *testing.T) {
 	if got := since(); got != 0 {
 		t.Errorf("since %d beside a paired device", got)
 	}
-	net.admitDevice(laptop, phone, 0)
+	net.mustPost(laptop, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(phone, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	net.admitDevice(laptop, net.device("owner tablet", net.ownerMemberId), 0)
 	if got := since(); got != laptopSince {
-		t.Errorf("since %d after the second admission, not %d", got, laptopSince)
+		t.Errorf("since %d with a third device and the paired one removed, not %d", got, laptopSince)
 	}
 }
 
