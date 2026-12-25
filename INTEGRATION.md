@@ -522,7 +522,7 @@ row is a test of the suite's own, or of a server package. A test without a row h
 | `feedback` | 1 | 1 |
 | `mxedgehost` | 2 | 2 |
 | `quotahost` | 2 | 2 |
-| `sidecare2e` | 23 | 249 |
+| `sidecare2e` | 23 | 252 |
 | `sidecarhost` | 2 | 2 |
 | `smtpedgehost` | 2 | 2 |
 | `socketshost` | 2 | 2 |
@@ -4173,7 +4173,8 @@ device.
 - The team has three seats for one seat's price, and the members table, the signed roles and the server's roles agree.
 
 **Also:** A forwarded link opened by another email, a link used twice, one past its end. A removed member invited
-again gets a new membership, and their old token and keys stay dead.
+again gets a new membership, and their old token and keys stay dead. Ben, an Admin of two Teams, invites or removes
+someone or signs his laptop in again with his browser in the other Team: `ur` names both, and neither changes.
 
 *Uses* sdk: `EnrollWithDevice`, `GetApprovals`, `GetDirectory`, `GetEvs`; services: api, evs, gkm, connect; outside:
 FakeStores, a mail catcher for invites.
@@ -22751,7 +22752,7 @@ no count of passes stands here.
 | START | 7 | 4 | 3 | 0 | 13 | 13 | 27 | 0 | 1 |
 | STORE | 5 | 1 | 3 | 1 | 10 | 9 | 11 | 1 | 0 |
 | HOME | 11 | 3 | 7 | 1 | 16 | 16 | 51 | 0 | 0 |
-| TEAM | 9 | 3 | 5 | 1 | 9 | 9 | 23 | 0 | 3 |
+| TEAM | 9 | 3 | 5 | 1 | 9 | 9 | 25 | 0 | 3 |
 | WEB | 6 | 3 | 3 | 0 | 11 | 11 | 16 | 0 | 2 |
 | MAIL | 8 | 3 | 4 | 1 | 14 | 14 | 14 | 1 | 3 |
 | NET | 7 | 3 | 4 | 0 | 11 | 11 | 11 | 0 | 0 |
@@ -22798,7 +22799,7 @@ no count of passes stands here.
 | SCOPE | 15 | 10 | 5 | 0 | 15 | 14 | 10 | 1 | 0 |
 | ATTACH | 17 | 11 | 6 | 0 | 17 | 17 | 4 | 0 | 0 |
 | NOTICE | 14 | 11 | 3 | 0 | 14 | 14 | 0 | 1 | 0 |
-| **All** | **623** | **293** | **309** | **21** | **713** | **686** | **619** | **57** | **52** |
+| **All** | **623** | **293** | **309** | **21** | **713** | **686** | **621** | **57** | **52** |
 <!-- /schedule -->
 
 ### 11.3 The tables by area
@@ -22852,7 +22853,7 @@ no count of passes stands here.
 <!-- schedule: TEAM -->
 | Test | Pri. | Scheduled | Further tests | Not scheduled, and why |
 | --- | --- | --- | --- | --- |
-| [TEAM-1](#team-1) | P0 | hosted | `DeskFinishesTheRecord`, `DesktopJoins`, `FilesItsRepos`, `InTheApp`, `TwoDevicesFileAtOnce` (hosted) | — |
+| [TEAM-1](#team-1) | P0 | hosted | `DeskFinishesTheRecord`, `DesktopJoins`, `FilesItsRepos`, `InTheApp`, `SignsInToTheOtherTeam`, `SwitchesBack`, `TwoDevicesFileAtOnce` (hosted) | — |
 | [TEAM-2](#team-2) | P1 | hosted | `MovesDeeAndCutsOffEd` (hosted) | live leg: Okta or Entra test tenants |
 | [TEAM-3](#team-3) | P1 | hosted | `EnclaveJoinsUnderBen`, `EveryWayInWaitsForBen`, `OwnRole` (hosted) | — |
 | [TEAM-4](#team-4) | P0 | hosted | `NarrowsAContractor` (hosted) | — |

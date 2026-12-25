@@ -328,6 +328,8 @@ POST /oauth/token  grant_type=urn:ietf:params:oauth:grant-type:token-exchange
                 cmd = base64url(SHA-256(method || 0x00 || path || 0x00 || JCS(body)))}       JCS: RFC 8785
   consent      the authorization request carries the command (RFC 9396 authorization_details), shown on the
                consent page; the token binds its digest
+  network      the issuer takes none from ur, so a command with a half in the daemon refuses, unused, a token of
+               another network than the daemon's
   api          checks DPoP's htm and htu, recomputes cmd from the request and refuses a mismatch; in the
                command's own transaction inserts admin_token_use(jti PRIMARY KEY, member_id, cmd, result,
                time); a replay of the jti returns the stored result; rows go 1 h after exp (§2.8 api-11)
