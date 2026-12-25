@@ -20,7 +20,7 @@ import (
 func testCheckedPart(t *testing.T) (*partStatement, []byte, []byte) {
 	t.Helper()
 	capture := testBdatCapture(t, testTlsLegs()[0])
-	statement, witness := testClonePart(capture.statements[0], capture.witnesses[0])
+	statement, witness := testCloneProven(capture.statements[0], capture.witnesses[0])
 	statement.session.sendId = []byte("synthetic-id")
 	var proof bytes.Buffer
 	encoded, err := provePartF2(context.Background(), vole.DefaultProveSettings(), statement, witness, &proof)

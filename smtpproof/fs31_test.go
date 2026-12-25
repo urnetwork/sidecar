@@ -176,12 +176,12 @@ func fs31LongHeaderBlock(cell *fs31Cell, issued *fs31Issued) string {
 	return base + extra.String() + "\r\n"
 }
 
-// A header block of two records under the cell's suite whose first record ends inside a field's name, as
+// A header block of two records of testSplitHeaderByteCount octets whose first record ends inside a field's name, as
 // testCutHeaderBlock builds one, over the issued values.
 func fs31SplitNameHeaderBlock(cell *fs31Cell, issued *fs31Issued) string {
 	base := strings.TrimSuffix(fs31HeaderBlock(issued, ""), "\r\n")
 	prefix := "X-Filler: "
-	filler := testHeadBytes(cell.leg.suites[0]) - testSplitNameOctets - len(base) - len(prefix) - len("\r\n")
+	filler := testSplitHeaderByteCount - testSplitNameOctets - len(base) - len(prefix) - len("\r\n")
 	return base + prefix + strings.Repeat("f", filler) + "\r\n" + testSplitNameTail + "\r\n"
 }
 
@@ -513,6 +513,9 @@ func fs31Rows() []*fs31Row {
 				message := fs31DefaultMessage()
 				message.headerBlock = fs31SplitNameHeaderBlock
 				return message
+			},
+			settings: func(cell *fs31Cell, settings *ProverSettings) {
+				settings.testHeaderRecordByteCount = testSplitHeaderByteCount
 			},
 			adversary: func(cell *fs31Cell) *fs31Adversary {
 				return &fs31Adversary{witness: func(attack *fs31Attack, statement *partStatement, witness *partWitness) {
