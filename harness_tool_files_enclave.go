@@ -43,6 +43,9 @@ func (self *harnessEnclaveFileTool) Execute(ctx context.Context, callId string, 
 	return result, nil
 }
 
+// See harnessContainerTool. Even a failed open crosses.
+func (self *harnessEnclaveFileTool) entersContainer([]byte) bool { return true }
+
 // Publish mutations even after a timed-out command. A file search
 // never reopens a directory to repair the index on the read path.
 func (self *HarnessCall) rescanContainerFiles(owner HarnessContainer) error {

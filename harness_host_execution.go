@@ -274,6 +274,9 @@ func (self *HarnessCall) toolLease(ctx context.Context, tier string, args []byte
 // kernel killed for memory is queued again with its figure raised (§35.15),
 // so the attempts end where no host has that much.
 func (self *HarnessCall) executeOnHost(ctx context.Context, tool HarnessTool, args []byte, update func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+	if err := self.crossAhead(ctx, tool, args); err != nil {
+		return nil, err
+	}
 	started := false
 	for {
 		lease, err := self.toolLease(ctx, self.tier, args)

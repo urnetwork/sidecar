@@ -158,6 +158,10 @@ func (self *sidecarGeneration) connectionChanged(connected bool) {
 // Told that the client connected, on a leg that dials another device's store (storage_current_remote.go).
 var storageHolderReconnected func(*Sidecar)
 
+// Told of each word of a peer's verified session, on a leg that dials another device's store (storage_current_remote.go):
+// the peer's sidecar_id, and whether it answered something this device sent.
+var storagePeerHeard func(sidecar *Sidecar, sidecarId Id, answer bool)
+
 // The generation the run loop is running, or nil.
 func (self *Sidecar) runningGeneration() *sidecarGeneration {
 	self.stateLock.Lock()

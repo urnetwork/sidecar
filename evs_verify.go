@@ -896,7 +896,7 @@ func (self *EvsVerifier) verifyHead(ctx context.Context, read *EvsHeadRead, reta
 	if pin := ask.pin; pin != nil && (head.GetVersion() < pin.Version || (head.GetVersion() == pin.Version && headChain != pin.Chain)) {
 		// the pin rule (I-16) at the pin the read asked at
 		self.alarmFork(read.RepoId, read.RefId, pin, head.GetVersion(), headChain)
-		return nil, ErrEvsHeadForked
+		return nil, self.client.headForked(read.RepoId)
 	}
 	if err := evsMovedHeadCheck(self.client.MovedBoundary(read.RepoId, read.RefId), head.GetVersion(), headChain); err != nil {
 		// a merged ref's head at its EvsMoved's version is the one its admin signed (storage_migrate_boundary.go)
@@ -975,7 +975,7 @@ func (self *EvsVerifier) judgeHead(verified *EvsVerifiedHead, err error) (*EvsVe
 	switch {
 	case errors.Is(err, ErrEvsPinFork), errors.Is(err, ErrEvsPinLower):
 		self.alarmHeadAgainst(verified, mine)
-		return nil, ErrEvsHeadForked
+		return nil, self.client.headForked(verified.RepoId)
 	case err != nil:
 		return nil, err
 	case standing == evsPinStale:
