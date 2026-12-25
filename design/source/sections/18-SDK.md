@@ -122,7 +122,8 @@ caps        phones keep all only below 256 MiB per network and 10% of free space
             all shards unused for 30 days, sdk's host reading free bytes by statfs on StateDir at start and
             before each RunBackgroundSync and passing min(256 MiB, free / 10) in settings, as the core reads
             no platform API; the page Worker keeps 128 MiB per network; a "search more" past a
-            cap searches each all shard as it lands and keeps the youngest within the cap; desktops and
+            cap searches each all shard as it lands and keeps the youngest within the cap, and every
+            "search more" also searches the shards already here that its snapshot leaves out; desktops and
             indexers keep §5.9's Search.CacheByteCount (4 GiB by default; 16 GiB on a daemon designated for
             search, which evicts no all of a repo it serves while under it)
 holder      a device holding its Community store, its island or the network store as the store indexer,
