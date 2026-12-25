@@ -72,7 +72,7 @@ func TestInferCatalogTeeDaemonForUr(t *testing.T) {
 		world.engine = nil
 	})
 	routerWorld.router.remoteCatalog = remote
-	core := &Sidecar{log: NewNoopLogger(), settings: DefaultSidecarSettings()}
+	core := &Sidecar{log: NewNoopLogger(), settings: testDefaultSettings()}
 	// The complete JSON listing now reads the member's Chat choice. Use
 	// the synthetic member's in-memory store beside the synthetic policy.
 	member := newTestMemberConfigWorld(t)
@@ -93,7 +93,7 @@ func TestInferCatalogTeeDaemonForUr(t *testing.T) {
 	defer cancel()
 	daemon, err := NewDaemon(ctx, &DaemonSettings{
 		Instance: "test", StateDirectory: dir, SocketPath: socket, Home: dir,
-		Local: DefaultSidecarSettings().LocalSettings, Version: Version,
+		Local: DefaultSidecarSettings().LocalSettings, Ingest: testDefaultSettings().Ingest, Version: Version,
 	})
 	if err != nil {
 		t.Fatal(err)
