@@ -442,6 +442,16 @@ func (self *SmtpSender) replay(earlier *SmtpDomainOutcome, now time.Time) (keep 
 	return false, false
 }
 
+// Whether an earlier outcome that left its domain to a host whose cap fits stands as it is: this host's own cap still does
+// not fit it, and another's does, so asking the domain's MX again would only find the same.
+func (self *SmtpSender) leavesStanding(message *SmtpOutboundMessage, earlier *SmtpDomainOutcome) bool {
+	if earlier == nil || !smtpCapDeferred(earlier) || message.leavesTooLarge == nil {
+		return false
+	}
+	measure := self.localMeasure()
+	return measure != nil && measure.DataProofBytes < earlier.ByteCount && message.leavesTooLarge(earlier.ByteCount)
+}
+
 // Sends message: see the file header. An error is the whole send's: an invalid message, a mailbox that cannot
 // answer (the send is held), or a closed sender. Otherwise every domain has its outcome in the answer, in the
 // order each domain first appears among the recipients.
@@ -505,7 +515,7 @@ func (self *SmtpSender) sendClaimed(ctx context.Context, message *SmtpOutboundMe
 	for _, domainPlan := range plan.domains {
 		earlier := earlierByDomain[domainPlan.domain]
 		keep, resend := self.replay(earlier, now)
-		if keep {
+		if keep || self.leavesStanding(message, earlier) {
 			outcomes.keep(earlier)
 			continue
 		}

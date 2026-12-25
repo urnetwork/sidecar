@@ -18,7 +18,9 @@
 //	          recorded DATA cap fits, which takes it over by the same hash among the hosts that fit, and nothing tells
 //	          the person of it; too_large, with its DSN, stands only when none fits (§14.5): none did as the send found
 //	          it, none records such a cap any more, or none sent it by the message's give-up time (§14.4's 5 days),
-//	          when the ordinary pick takes the entry again to end it
+//	          when the ordinary pick takes the entry again to end it. The message's other domains do not wait that long
+//	          for a host that is away: once they are due and those hosts have let their time pass, one whose cap does
+//	          not fit sends them, and leaves the domain as it stands (takesBeside)
 //	end       an entry past its send_before_ms is never sent: an automatic unsubscribe reply waits 7 days for a host,
 //	          then its decision fails and removes it (D-BW-9), which a device back after them would else race
 //	hold      a SmtpStatus hint on topic mail holds the whole queue until its retry_after_ms (SmtpStatusHold)
@@ -333,11 +335,16 @@ func smtpOutcomesEnded(outcomes []*SmtpDomainOutcome, domainCount int) bool {
 func smtpCapDeferredByteCount(outcomes []*SmtpDomainOutcome) uint64 {
 	byteCount := uint64(0)
 	for _, outcome := range outcomes {
-		if outcome.Outcome == SmtpOutcomeDeferred && outcome.CapByteCount == 0 {
+		if smtpCapDeferred(outcome) {
 			byteCount = max(byteCount, outcome.ByteCount)
 		}
 	}
 	return byteCount
+}
+
+// Whether outcome leaves its domain to a host whose cap fits: deferred with its bytes and no cap.
+func smtpCapDeferred(outcome *SmtpDomainOutcome) bool {
+	return outcome.Outcome == SmtpOutcomeDeferred && outcome.CapByteCount == 0 && outcome.ByteCount != 0
 }
 
 // The hosts of records whose recorded DATA cap fits byteCount, this one left out: its own cap is OwnCap's to say.
@@ -397,7 +404,7 @@ func (self *SmtpOutboxRunner) takes(message *SmtpOutboundMessage, outcomes []*Sm
 			}
 			candidates = fitting
 		} else if len(fitting) != 0 {
-			return false
+			return self.takesBeside(message, outcomes, records, fitting, now)
 		}
 		// no host records a cap that fits any more, a device removed or measured anew: the ordinary pick takes the
 		// entry, whose send ends the domain as too_large
@@ -409,6 +416,43 @@ func (self *SmtpOutboxRunner) takes(message *SmtpOutboundMessage, outcomes []*Sm
 	}
 	// the pick never started: another host takes over once it has been silent that long
 	return !now.Before(smtpOutboxSilentSince(message, outcomes).Add(self.settings.OutboxTakeoverTimeout))
+}
+
+// Whether this host, whose cap does not fit a domain of the entry that waits for one of fitting, takes the entry for its
+// other domains. Each host of fitting comes before it, the pick as they are due and any other OutboxTakeoverTimeout after,
+// and among the hosts that do not fit the hash picks the first one again.
+func (self *SmtpOutboxRunner) takesBeside(message *SmtpOutboundMessage, outcomes []*SmtpDomainOutcome, records map[Id]*SmtpProverRecord, fitting map[Id]*SmtpProverRecord, now time.Time) bool {
+	due := time.Time{}
+	for _, outcome := range outcomes {
+		dueTime := outcome.UpdateTime
+		switch {
+		case outcome.Outcome == SmtpOutcomeQueued:
+		case outcome.Outcome == SmtpOutcomeDeferred && !smtpCapDeferred(outcome):
+			dueTime = dueTime.Add(outcome.RetryAfter)
+		default:
+			continue
+		}
+		if due.IsZero() || dueTime.Before(due) {
+			due = dueTime
+		}
+	}
+	if due.IsZero() {
+		return false
+	}
+	wait := self.settings.OutboxTakeoverTimeout
+	if 1 < len(fitting) {
+		wait += self.settings.OutboxTakeoverTimeout
+	}
+	others := map[Id]*SmtpProverRecord{}
+	for sidecarId, record := range records {
+		if fitting[sidecarId] == nil {
+			others[sidecarId] = record
+		}
+	}
+	if picked, ok := smtpRendezvousHost(message.EffectKey, others); ok && picked != self.args.SidecarId {
+		wait += self.settings.OutboxTakeoverTimeout
+	}
+	return !now.Before(due.Add(wait))
 }
 
 // The send's leavesTooLarge over records: whether a domain of byteCount, past this host's DATA cap, goes to another
