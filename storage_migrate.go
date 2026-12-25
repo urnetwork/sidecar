@@ -1585,24 +1585,6 @@ var errStorageMigrateSourcePending = errors.New("storage: the source release rem
 // A repo can retry after an existing store connection fails or its service refuses nothing.
 var errStorageMigrateRetryPending = errors.New("storage: migration work awaits a store response")
 
-// Distinguishes transport and temporary service responses from authorization failures and invalid proofs.
-func storageMigrateRetryableRepoError(err error) bool {
-	if evs, ok := EvsErrorOf(err); ok {
-		return evs.RefusesNothing() || evs.OutcomeUnknown &&
-			(evs.Status == http.StatusServiceUnavailable || evs.Status == http.StatusBadGateway || evs.Status == http.StatusGatewayTimeout)
-	}
-	if gkm, ok := GkmErrorOf(err); ok {
-		return gkm.RefusesNothing()
-	}
-	if errors.Is(err, errEvsNoServiceToken) || errors.Is(err, errGkmNoServiceToken) {
-		// the request never went: api gave no token for now, or refused one for good
-		return !sidecarServiceTokenRefusalOf(err).final
-	}
-	var transport storeTransportFailure
-	_, holderOffline := EvsHolderOfflineOf(err)
-	return errors.As(err, &transport) || holderOffline || errors.Is(err, ErrGkmNoAnswer)
-}
-
 // Stops at barrier: the context's end, the test's hook, or a pause asked.
 func (self *storageMigrationRun) barrier(ctx context.Context, barrier StorageMigrateBarrier, repoId Id) error {
 	if err := ctx.Err(); err != nil {
@@ -1693,7 +1675,7 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 			waitingForKeys = true
 		case errors.Is(err, errStorageMigrateSourcePending), errors.Is(err, errStorageMigrateActivationChanged):
 			waitingForStore = errors.Join(waitingForStore, err)
-		case self.mergeAccess != nil && storageMigrateRetryableRepoError(err), self.whole != nil && storageMigrateWholeRetryable(err):
+		case self.mergeAccess != nil && StoreUnanswered(err), self.whole != nil && storageMigrateWholeRetryable(err):
 			waitingForStore = errors.Join(waitingForStore, errStorageMigrateRetryPending, err)
 		default:
 			var clash *storageMigrateClashError
@@ -1728,7 +1710,7 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 	}
 	if !storageMigrationInventoried(migration) {
 		if err := self.inventory(ctx); err != nil {
-			if (self.mergeAccess != nil || self.whole != nil) && storageMigrateRetryableRepoError(err) {
+			if (self.mergeAccess != nil || self.whole != nil) && StoreUnanswered(err) {
 				return errors.Join(waitingForStore, errStorageMigrateRetryPending, err)
 			}
 			return err

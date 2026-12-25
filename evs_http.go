@@ -201,6 +201,36 @@ func storeAnswerLost(err error) bool {
 	return errors.As(err, &operation) && (operation.Op == "read" || operation.Op == "write")
 }
 
+// storeAnswerLost, and in a browser every call the network failed: fetch says "failed" alone, whether the connection ended
+// under the answer or never stood, so a read lost there is asked for again too, which changes nothing.
+func (self *evsHttp) answerLost(err error) bool {
+	if storeAnswerLost(err) {
+		return true
+	}
+	var transport storeTransportFailure
+	return self.fetches && errors.As(err, &transport) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
+}
+
+// Whether err says nothing of what was asked, only that no answer to it came for now, from evs, gkm, or api for their
+// token: the connection failed, the holder is away, or the service or the front before it said it could not. The same
+// call may be answered later, so what shows it to a person says that and not that the act failed.
+func StoreUnanswered(err error) bool {
+	if evs, ok := EvsErrorOf(err); ok {
+		return evs.RefusesNothing() || evs.OutcomeUnknown &&
+			(evs.Status == http.StatusServiceUnavailable || evs.Status == http.StatusBadGateway || evs.Status == http.StatusGatewayTimeout)
+	}
+	if gkm, ok := GkmErrorOf(err); ok {
+		return gkm.RefusesNothing()
+	}
+	if errors.Is(err, errEvsNoServiceToken) || errors.Is(err, errGkmNoServiceToken) {
+		// the request never went: api gave no token for now, or refused one for good
+		return !sidecarServiceTokenRefusalOf(err).final
+	}
+	var transport storeTransportFailure
+	_, holderOffline := EvsHolderOfflineOf(err)
+	return errors.As(err, &transport) || holderOffline || errors.Is(err, ErrGkmNoAnswer)
+}
+
 // Every answer of evs's but a 200 (§11.20), as EvsRefusalReply carries it. Its text names the status and code and
 // never a path, an id or a token.
 type EvsError struct {
@@ -547,6 +577,8 @@ type evsHttp struct {
 	stateLock sync.Mutex
 	// closed and dropped at each setEndpoint, made at the first endpointSwapped; nil while nothing waits
 	swapped chan struct{}
+	// the requests go through a browser's fetch, which answers one error for every loss (answerLost)
+	fetches bool
 }
 
 // One endpoint as a call takes it, read once per attempt so a swap is atomic.
@@ -842,7 +874,7 @@ func (self *evsHttp) sendReadCounted(ctx context.Context, call *evsCall, attempt
 
 // Whether a read's answer was lost with its connection to hosted evs, and may be asked for once more.
 func (self *evsHttp) asksAgain(call *evsCall, err error, attempt int) bool {
-	return call.retry && storeAnswerLost(err) && attempt < self.settings.ReadRetryCount && !self.currentEndpoint().peerAuthenticated
+	return call.retry && self.answerLost(err) && attempt < self.settings.ReadRetryCount && !self.currentEndpoint().peerAuthenticated
 }
 
 // Whether api answered a read's token exchange with a 429 or a 5xx, which refuse nothing, as an api that has just started

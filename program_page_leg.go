@@ -751,6 +751,9 @@ func programPageRefusal(err error) *programPageReply {
 			return &programPageReply{Code: known.code, Reason: known.reason}
 		}
 	}
+	if StoreUnanswered(err) {
+		return &programPageReply{Code: programPageCodeUnavailable}
+	}
 	return &programPageReply{Code: programPageCodeFailed}
 }
 

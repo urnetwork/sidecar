@@ -33,6 +33,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -344,6 +345,7 @@ func NewEvsClient(args *EvsClientArgs) (*EvsClient, error) {
 			forgetServiceToken: args.ForgetServiceToken,
 			settings:           args.Settings,
 			clock:              clock,
+			fetches:            runtime.GOOS == "js",
 		},
 		pins:           sharedEvsClientPinStore(args.Store, args.Settings),
 		hintedVersions: map[evsRefKey]uint64{},
