@@ -267,43 +267,63 @@ func TestHarnessHostsCommandOutlastsLostReports(t *testing.T) {
 
 // One lost report of the enclave that holds the data does not end the wait for
 // it: the build goes there once it reports that it freed in time, and to the
-// next one at five seconds where it stays silent.
+// next one at five seconds where it stays silent. Each look at the hosts is
+// made here, so none can miss the lost report.
 func TestHarnessHostsCommandWaitOutlastsItsHostsLostReport(t *testing.T) {
 	for _, silent := range []bool{false, true} {
 		func() {
 			defer nameTestCase(t, map[bool]string{false: "one report lost", true: "silent from then on"}[silent])()
-			world := newTestCommandWorld(t, 1, .1)
-			placed := world.place(t, false)
-			world.awaitWait(t, "K-98")
-			pool := world.world.harness.hosts
-			ctx := context.WithValue(world.ctx, harnessSchedulerAgent{}, world.agent)
-			world.sleep(0, true)
-			world.world.clock.Advance(500 * time.Millisecond)
-			if _, err := pool.refresh(ctx, pool.sourceSnapshot()[Id{1}], false); err == nil {
-				t.Fatal("the lost report arrived")
+			clock := newHarnessTestClock()
+			holder, other := testHarnessHostSample(clock, Id{1}), testHarnessHostSample(clock, Id{2})
+			holder.Load = 1
+			h := testHarnessHostPool(t, clock, &holder, &other)
+			pool := h.hosts
+			work := testHarnessHostWork(holder.SidecarId, "build")
+			work.shell = true
+			work.targets = append(work.targets, harnessHostTarget{id: other.SidecarId, transfer: 1})
+			request := &harnessHostRequest{work: work, asked: clock.Now(), until: clock.Now().Add(pool.settings.LocalityWait)}
+			look := func() harnessHostAnswer {
+				t.Helper()
+				answer, err := h.tryHost(t.Context(), pool, request)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return answer
 			}
-			// Another report wakes the queue, as each one does.
-			if _, err := pool.refresh(ctx, pool.sourceSnapshot()[Id{2}], false); err != nil {
-				t.Fatal(err)
+			first := look()
+			if first.lease != nil || !first.locality {
+				t.Fatalf("the build does not wait for its data's full host: %+v", first)
 			}
-			want := "build2"
+			waits := func(when string) {
+				t.Helper()
+				answer := look()
+				if answer.lease != nil {
+					t.Fatalf("%s the build went to %s", when, answer.lease.host.source.SidecarId)
+				}
+				if !answer.locality || answer.on != first.on {
+					t.Fatalf("%s the build waits on %q, wanted %q", when, answer.on, first.on)
+				}
+			}
+			pool.offline(holder.SidecarId)
+			waits("after one lost report")
+			clock.Advance(pool.settings.LocalityWait - time.Nanosecond)
+			waits("just before five seconds")
+			want := other.SidecarId
 			if silent {
-				world.world.clock.Advance(5 * time.Second)
+				clock.Advance(time.Nanosecond)
 			} else {
-				want = "build1"
-				world.load(0, .1)
-				world.sleep(0, false)
-				if _, err := pool.refresh(ctx, pool.sourceSnapshot()[Id{1}], false); err != nil {
+				want, holder.At, holder.Load = holder.SidecarId, clock.Now(), .1
+				if _, err := pool.refresh(t.Context(), pool.sources[holder.SidecarId], false); err != nil {
 					t.Fatal(err)
 				}
 			}
-			result := <-placed
-			if result.err != nil || result.host != want {
-				t.Fatalf("the build went to %q, wanted %q, %v", result.host, want, result.err)
+			answer := look()
+			if answer.lease == nil {
+				t.Fatalf("the build still waits on %q", answer.on)
 			}
-			defer result.lease.close()
-			if held := result.lease.admitted.Sub(result.lease.request.asked); silent && held < pool.settings.LocalityWait {
-				t.Fatalf("the build left its data's host after %s", held)
+			defer answer.lease.close()
+			if placed := answer.lease.host.source.SidecarId; placed != want {
+				t.Fatalf("the build went to %s, wanted %s", placed, want)
 			}
 		}()
 	}
