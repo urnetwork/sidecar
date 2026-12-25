@@ -700,6 +700,7 @@ const (
 	indexerStoreRefusedEnclave  = "the indexer enclave has no one standing incarnation"
 	indexerStoreRefusedBoth     = "a designation names a sidecar or the indexer enclave, not both"
 	indexerStoreRefusedMove     = "another device is the store indexer: the store moves to no enclave, from none, and to no paired device"
+	indexerStoreRefusedTaker    = "the network's storage goes only to an Owner's own device, which takes it over itself"
 	indexerStoreRefusedMover    = "another device is the store indexer: the store moves only to an Owner's own device, which takes it over itself"
 	indexerStoreRefusedRetire   = "this device is the store indexer: its designation goes only with the store's move (ur indexer rm --store, then ur storage migrate)"
 	indexerStoreRefusedServices = "the standing designation's services do not open here, so they cannot be kept"
@@ -758,7 +759,9 @@ func indexerAppHostLeg() bool {
 // Owner's standing device; the subject admitted and standing, neither ephemeral, read_only nor an agents' enclave;
 // a paired subject admitted by signerId; and the indexer enclave's one standing incarnation with bit 4. While another
 // device is the store indexer the subject must be an Owner's own device, since it takes the store over by its own hand
-// (storage_migrate_whole_across.go). Answers the subject's sidecar_id; a refusal
+// (storage_migrate_whole_across.go), and so must the first one named be, to take the signer's island over
+// (storage_give_island.go), though its member's signature may still be on its way. A paired device named so holds nothing
+// until it joins, so the signer may name itself in its place. Answers the subject's sidecar_id; a refusal
 // wraps ErrIndexerStoreRefused. nowMs is the signer's clock. The tier and the leg are the Sidecar's to judge
 // (DesignateIndexerSidecar), since a state knows neither.
 func CheckStoreDesignation(state *ConfigState, signerId Id, designation *IndexerDesignation, nowMs int64) (Id, error) {
@@ -804,10 +807,16 @@ func CheckStoreDesignation(state *ConfigState, signerId Id, designation *Indexer
 			return Id{}, indexerStoreRefused(indexerStoreRefusedPair)
 		}
 	}
-	if indexer, ok := state.StoreIndexer(); ok && indexer.SidecarId != subjectId {
+	indexer, designated := state.StoreIndexer()
+	if !designated && subjectId != signerId && !isEnclave {
+		if memberId, untagged := configRowMember(subject); !untagged || state.members[memberId].GetRole() != bridge.MemberRole_MEMBER_ROLE_OWNER {
+			return Id{}, indexerStoreRefused(indexerStoreRefusedTaker)
+		}
+	}
+	if designated && indexer.SidecarId != subjectId {
 		holder := state.SidecarRow(indexer.SidecarId)
 		_, holderEnclave := ConfigRowEnclaveAdmission(holder)
-		if isEnclave || holderEnclave || configRowPaired(subject) || configRowPaired(holder) {
+		if isEnclave || holderEnclave || configRowPaired(subject) || configRowPaired(holder) && subjectId != signerId {
 			return Id{}, indexerStoreRefused(indexerStoreRefusedMove)
 		}
 		if _, ok := state.anyMemberDevice([]ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: subjectId}}, max(state.timeMs, nowMs), func(_ Id, _ Id, role bridge.MemberRole) bool {

@@ -14,8 +14,8 @@
 //	          island designates it, the island becoming the network store in place (an Owner's `ur indexer add
 //	          --store` on the daemon itself); and the holder a verified join named, which storage.join keeps beside
 //	          storage.state, so a restart uses that store again with no second comparison. An island whose own log
-//	          designates another device stays an island until its join, or its move's handoff, names the holder. Pro
-//	          and Team never read it (storageModeAndHolder)
+//	          designates another device becomes the network store in place too, held by this device until that one takes
+//	          it over (storage_give_island.go). Pro and Team never read it (storageModeAndHolder)
 //	list      a Community device holding its island lists evs/store (storageJoinDiscover) at each start, as its
 //	          verified state is installed, at each foreground (RefreshStoreJoin), and every
 //	          Storage.Device.ListenersListInterval while it runs. An entry marked island is never taken for the store,
@@ -31,8 +31,9 @@
 //	          pages in Storage.Device.JoinReadTimeout: the Signed Genesis must hash to the entry's store_genesis and
 //	          name this network, the log must verify as a keyless reader verifies it (NewConfigLogRowsOnly,
 //	          RestoreConfigLogRowsOnly), and its verified state must designate the listed holder the store indexer,
-//	          the first designated of several (StoreIndexer). Anything else refuses the entry, shown as the refusal; a
-//	          holder answering 409 local_store_moved names the holder that took the store, which the join takes only
+//	          the first designated of several (StoreIndexer), or designate this very device, which takes the store over
+//	          from the Owner's device that lists it (storageGivesStoreTo). Anything else refuses the entry, shown as the
+//	          refusal; a holder answering 409 local_store_moved names the holder that took the store, which the join takes only
 //	          once a later list names it
 //	compare   a candidate that verified waits for the person: SafetyNumber over its Genesis and this device's
 //	          identity key, which the person compares with the number a device of that store shows for this device
@@ -697,7 +698,12 @@ func (self *Sidecar) storageJoinHolder() (*Id, string, bool) {
 		// the holder keeps the store until a move's handoff ends its holding (leaveHeldStore), and a retire or a
 		// revocation of its designation ends the designation, never the holding (§7.9's store indexer paragraph)
 		if holderId == thisId {
-			if record, err := self.storageStateRecord(); err != nil || !record.StoreLeft {
+			record, err := self.storageStateRecord()
+			if err == nil && record.IslandGiven && !record.StoreLeft && storageIslandTakenBack(state, inUse, thisId) {
+				// nobody takes the island over any more
+				return nil, "", false
+			}
+			if err != nil || !record.StoreLeft {
 				return answer(thisId)
 			}
 		}
@@ -710,10 +716,11 @@ func (self *Sidecar) storageJoinHolder() (*Id, string, bool) {
 		}
 		return answer(holderId)
 	}
-	// this device's own store, its island, designates it: the island is the network store in place
+	// this device's own store, its island, designates it, or another device that has yet to take it over: the island is
+	// the network store in place
 	ownStore := !initialized || (inUse.HolderId != nil && *inUse.HolderId == thisId)
 	if state != nil && ownStore && (!initialized || storageJoinStateOf(state, inUse)) {
-		if indexer, ok := state.StoreIndexer(); ok && indexer.SidecarId == thisId {
+		if indexer, ok := state.StoreIndexer(); ok && (indexer.SidecarId == thisId || self.storageGivesIsland(state, inUse, thisId)) {
 			return answer(thisId)
 		}
 	}
@@ -1767,9 +1774,13 @@ func (self *Sidecar) storageJoinRead(ctx context.Context, networkId Id, entry *S
 		return nil, err
 	}
 	defer closeClient()
+	gives := func(state *ConfigState, holderId Id) bool {
+		identity := self.currentIdentity()
+		return identity != nil && storageGivesStoreTo(state, holderId, identity.SidecarId, self.clock.Now())
+	}
 	return storageJoinVerify(ctx, self.storageJoinLogSettings(), networkId, entry, store, func(ctx context.Context, after uint64) (*ConfigProjectionBlobPage, error) {
 		return client.readConfigProjectionBlobs(ctx, after, store)
-	}, device)
+	}, gives, device)
 }
 
 // The log routes of the store entry names, dialed under its store_genesis, and what ends their connections.

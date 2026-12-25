@@ -15,8 +15,9 @@
 //	         on a host with engines, opens store/<network_id>/ through OpenStorageService where this device holds the
 //	         current store: its
 //	         island on Community with no store indexer, or the network store where this device is the store indexer,
-//	         which only a daemon host holds; an app's or a browser's role holds only its island, and refuses a network
-//	         store. Pro and Team, and a Community network whose store another device holds, open nothing. The person's
+//	         which only a daemon host holds; an app's or a browser's role holds only its island, and of a network
+//	         store that island alone, while it gives it to the device its log names (storage_give_island.go). Pro and
+//	         Team, and a Community network whose store another device holds, open nothing. The person's
 //	         cap in storage.state is the service's cap, and their choice of format 2 its gates' (storage_format2.go). A storage.state that reads Failed opens nothing. A network
 //	         that moves to a hosted plan keeps the store this device holds open while its clients use it (InUse), until
 //	         its move completes (D-EVS-80)
@@ -37,7 +38,8 @@
 //	Close    the same, for good
 //
 // While it holds the network store it holds the instance (SidecarInstance.Hold), so a store indexer never auto-locks
-// (§5.9's busy rule); an island takes no hold, its device locking as before. The service's figures (StoreBytes,
+// (§5.9's busy rule); an island takes no hold, its device locking as before, and nor does an app's or a browser's, given
+// away or not. The service's figures (StoreBytes,
 // CapBytes, DiskBytes, FreeBytes, Full, Migrations) reach SidecarStorageState through the source "service".
 //
 // The island it holds carries the pairing route, POST /evs/v1/store/pair, mounted with StorageRoutePairing and answered
@@ -77,7 +79,8 @@ import (
 // The component's name, its keychain namespace and its directory's.
 const storageComponentName = "storage"
 
-// An app's or a browser's role holds only its own island, never the network store (§5.4; D-TEAM-35).
+// An app's or a browser's role holds only its own island, never the network store (§5.4; D-TEAM-35), but for that
+// island on its way to the device that takes it over (storage_give_island.go).
 var errStorageAppHostNetworkStore = errors.New("storage: an app or browser holds only its island, never the network store")
 
 // No disk for the store: a host with no StorageFs whose instance keeps no directory.
@@ -545,7 +548,7 @@ func (self *storageComponent) applyRestrictedSessions() {
 // upgrade the local one its clients use until the move to the hosted store completes. A store another device holds
 // moves into this one from the move's own start, never by its designation alone, and one that left goes on answering
 // where it went (storage_migrate_whole_across.go). An app host's role answers errStorageAppHostNetworkStore where the
-// network store would be its own.
+// network store would be its own for good: its island on the way to another device stays open (givesIsland).
 func (self *storageComponent) holds() (hold bool, network bool, err error) {
 	record, err := self.sidecar.storageStateRecord()
 	if err != nil {
@@ -587,7 +590,7 @@ func (self *storageComponent) holds() (hold bool, network bool, err error) {
 		if identity == nil || holderId == nil || *holderId != identity.SidecarId {
 			return false, false, nil
 		}
-		if self.appHost {
+		if self.appHost && !self.sidecar.givesIsland(record) {
 			return false, false, errStorageAppHostNetworkStore
 		}
 		return true, true, nil
@@ -610,7 +613,7 @@ func (self *storageComponent) currentDirectoryGenesis() []byte {
 }
 
 // Opens store/<network_id>/, or the restored store in use at its own directory, with the person's cap, holding the
-// instance for the network store. A host with no engines refuses.
+// instance for the network store but on an app host, which sleeps with its app. A host with no engines refuses.
 func (self *storageComponent) openStore(networkId Id, network bool) error {
 	if !self.holdsStores() {
 		return errStorageNoEngines
@@ -618,12 +621,12 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 	if volume, confined := self.fs.(storageIndexerVolume); confined && (!network || !volume.indexerHolds(networkId)) {
 		return ErrStorageStoreUnreachable
 	}
-	if network && self.appHost {
-		return errStorageAppHostNetworkStore
-	}
 	record, err := self.sidecar.storageStateRecord()
 	if err != nil {
 		return err
+	}
+	if network && self.appHost && !self.sidecar.givesIsland(record) {
+		return errStorageAppHostNetworkStore
 	}
 	settings := *self.sidecar.storageSettings()
 	settings.CapByteCount = record.capByteCount(self.sidecar.storageSettings())
@@ -696,7 +699,7 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 		return ErrStorageStoreUnreachable
 	}
 	var releaseHold func()
-	if network && self.sidecar.instance != nil {
+	if network && !self.appHost && self.sidecar.instance != nil {
 		releaseHold = self.sidecar.instance.Hold()
 	}
 	removeSource := self.sidecar.RegisterStorageStatusSource("service", func(state *SidecarStorageState) {

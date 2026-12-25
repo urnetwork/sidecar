@@ -229,7 +229,8 @@ func (self *Sidecar) SetStorageCap(choice string, byteCount int64, origin Sideca
 // Sets a phone's switch for its island in its iCloud or Google backup (§18.5's SetBackup; §18.7's storage hosts): a
 // person's confirmed act alone, kept in storage.state over Storage.OsBackup, a storage event carrying the new Backup.
 // Refused, as a *StorageRefusalError, on any host but a phone and on a phone whose network's store is not its own
-// island. The app applies the switch to the island's directory; nothing here moves a file.
+// island, given to another device that has yet to take it or not. The app applies the switch to the island's directory;
+// nothing here moves a file.
 func (self *Sidecar) SetStorageBackup(enabled bool, origin SidecarActOrigin) error {
 	return self.setStorageBackup(enabled, origin, self.storagePhone())
 }
@@ -242,7 +243,7 @@ func (self *Sidecar) setStorageBackup(enabled bool, origin SidecarActOrigin, pho
 	if !phone {
 		return &StorageRefusalError{Code: StorageRefusalRefused, Message: storageRefusedBackupHost}
 	}
-	if state := self.StorageStatus(); state.Mode != string(StorageModeIsland) || !state.HolderThis {
+	if state := self.StorageStatus(); state.Mode == string(StorageModeHosted) || !state.HolderThis {
 		return &StorageRefusalError{Code: StorageRefusalRefused, Message: storageRefusedBackupIsland}
 	}
 	if err := self.updateStorageStateRecord(func(record *StorageStateRecord) {

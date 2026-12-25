@@ -175,7 +175,36 @@ func TestDaemonStorageDesignateSignerChecks(t *testing.T) {
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(paired))
 	check("the store indexer again", net.owner, pairedStore, paired.sidecarId, "")
 	check("a second store indexer", net.owner, &IndexerDesignation{SidecarId: other.sidecarId, Scope: network, Store: true}, Id{}, indexerStoreRefusedMove)
+	// the paired one holds nothing until it joins, so the device that named it may keep the store itself
+	check("the signer in the paired one's place", net.owner, &IndexerDesignation{Scope: network, Store: true}, net.owner.sidecarId, "")
 	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(readOnly), ErrConfigRule)
+}
+
+// The first store indexer takes the naming device's island over by its own hand (storage_give_island.go), which only an
+// Owner's own device may. A member's device or a tagged server would leave the store waiting for good.
+func TestTheFirstStoreIndexerNamedIsAnOwnersOwnDevice(t *testing.T) {
+	net := newTestConfigNet(t)
+	_, memberDevice := net.consentedMember("a member")
+	tagId := testConfigId("tag server")
+	net.withTagOwner(tagId, net.ownerMemberId)
+	server := net.device("a tagged server", Id{})
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(server, []Id{tagId}, false, net.timeMs+60*60*1000, 0))
+	daemon := net.device("a daemon", net.ownerMemberId)
+	net.admitDevice(net.owner, daemon, 0)
+	designate := func(subject testConfigDevice) error {
+		_, err := CheckStoreDesignation(net.log.State(), net.owner.sidecarId, &IndexerDesignation{
+			SidecarId: subject.sidecarId, Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Store: true,
+		}, net.timeMs)
+		return err
+	}
+	for name, subject := range map[string]testConfigDevice{"a member's device": memberDevice, "a tagged server": server} {
+		if err := designate(subject); !errors.Is(err, ErrIndexerStoreRefused) || !strings.HasSuffix(err.Error(), indexerStoreRefusedTaker) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if err := designate(daemon); err != nil {
+		t.Errorf("the Owner's own daemon: %v", err)
+	}
 }
 
 // The indexer enclave as the subject: its one standing incarnation, which holds the store only with bit 4; an agents'

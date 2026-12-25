@@ -336,11 +336,13 @@ func (self *Sidecar) storageBaseState() *SidecarStorageState {
 		kept := record.StoreInUse
 		state.takesLeft = state.HolderThis && mode == StorageModeNetwork && kept != nil && kept.Mode == mode && record.beganOwnStore(kept.GenesisSha256)
 	}
-	if mode == StorageModeIsland && self.storagePhone() {
+	// a phone or a browser holds a network store only as its own island on the way to another device
+	ownIsland := mode == StorageModeIsland || mode == StorageModeNetwork && state.HolderThis
+	if ownIsland && self.storagePhone() {
 		state.Backup = self.storageBackupOn()
 		state.BackupRecovery = state.HolderThis && self.recoveryCodeBound()
 	}
-	if mode == StorageModeIsland && sidecarSettingsLeg == sidecarLegWorker {
+	if ownIsland && sidecarSettingsLeg == sidecarLegWorker {
 		state.Clearable = true
 	}
 	return state
