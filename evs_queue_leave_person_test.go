@@ -246,3 +246,27 @@ func TestEvsQueueKeepsARemovalMadeAfterAChangeThatStays(t *testing.T) {
 		t.Errorf("a removal of what the island holds as the person wrote it ended %s %s", entry.State, entry.Code)
 	}
 }
+
+// A change stays for what the person wrote on one island. The store left takes the device back, is away again before the
+// change lands there, and leaves once more: the island the device goes to now holds nothing of the person's, so the change
+// goes onto it as every other does.
+func TestEvsQueueBringsOntoTheNextIslandWhatStayedForTheLast(t *testing.T) {
+	device := newEvsQueueTestIsland(t)
+	stays := device.waits(t, "notes.txt", []byte("the older line"))
+	device.leave(t, device.left)
+	device.start(t)
+	device.commit(t, "notes.txt", []byte("the person's own"))
+	device.take(t, "", 0)
+	device.requireStays(t, stays)
+
+	device.hold(t)
+	for range 2 {
+		// again after a stop
+		device.leave(t, device.left)
+	}
+	device.start(t)
+	state := &SidecarStorageState{Mode: string(StorageModeIsland)}
+	if device.test.client.fillQueueStatus(state); state.Queued != 1 || state.Left != 0 {
+		t.Errorf("once the store left again %d changes are on their way and %d stay", state.Queued, state.Left)
+	}
+}

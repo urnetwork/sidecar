@@ -180,6 +180,15 @@ func (self *evsQueue) noteLeftWithLock(store SidecarStore, genesis [sha256.Size]
 		left.Names = map[string]string{}
 	}
 	for _, record := range records {
+		if record.Passed {
+			// it stayed for what the island before held: the store has had this device back since, and the next one holds
+			// nothing of the person's
+			record.Passed = false
+			if err := self.writeRecord(store, record); err != nil {
+				self.loaded = false
+				return err
+			}
+		}
 		name, fate := named(record.RepoId)
 		name = cmp.Or(name, record.RepoName)
 		if name != "" {
