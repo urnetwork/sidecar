@@ -17,6 +17,9 @@ import (
 // A process whose parent exits is given another.
 const processKeepsExitedParent = false
 
+// The environment of this user's own programs reads, but for one that gave itself more rights or closed itself off.
+const processHidesEnvironment = false
+
 // The process of pid, from /proc.
 func systemProcess(pid int) (*ProcessInfo, error) {
 	stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
@@ -24,6 +27,16 @@ func systemProcess(pid int) (*ProcessInfo, error) {
 		return nil, ErrProcessUnknown
 	}
 	return parseProcStat(pid, stat)
+}
+
+// The mark in pid's environment, from /proc: the one it started with.
+func systemProcessMark(pid int) (string, error) {
+	environment, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/environ")
+	if err != nil {
+		return "", ErrProcessUnknown
+	}
+	defer clear(environment)
+	return environmentMark(environment), nil
 }
 
 // The pid at conn's other end, by SO_PEERCRED; 0 when it cannot be read.

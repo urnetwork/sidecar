@@ -1,7 +1,7 @@
 //go:build !sidecar_testhooks
 
 // The untagged build's half of policy_testhooks.go: no seam into ATTEST's verifier is linked, so no build without the
-// tag pins the test release key, and Verifier and NewDevice fail with a named error rather than hand back a verifier
+// tag pins the test release keys, and Verifier and NewDevice fail with a named error rather than hand back a verifier
 // that refuses everything.
 
 package computetest

@@ -521,6 +521,9 @@ func (self *urDaemonNetwork) keyStoreStanding() (osKeyStoreKind, osKeyStoreWait,
 	return kind, wait, passOpens
 }
 
+// api takes no network but the listed ones yet (DESIGN.md §7.4; owner decision 326).
+var errUrNotInPreview = errors.New("this network is not in the preview yet")
+
 // An auth key of another member than the enrolled sidecar's. ur logout deletes that person's keys here, so it is named,
 // never done for this one.
 var errUrOtherMember = errors.New("this computer is set up for another person of the network, or under a tag: " +
@@ -582,6 +585,10 @@ func (self *urDaemonNetwork) enroll(ctx context.Context, credential *sidecar.Sid
 	if err := target.Enroll(ctx, credential); err != nil {
 		if errors.Is(err, sidecar.ErrSidecarOtherMember) {
 			return nil, errUrOtherMember
+		}
+		var refused *sidecar.SidecarEnrollError
+		if errors.As(err, &refused) && refused.Reason == sidecar.SidecarEnrollPreview {
+			return nil, errUrNotInPreview
 		}
 		var left *sidecar.SidecarEnrollLeftError
 		if first && errors.As(err, &left) {
@@ -1032,6 +1039,10 @@ func newUrDaemon(ctx context.Context, cli *urCli, unit bool, settings *sidecar.D
 
 // Runs the daemon until ctx ends, Close, or an auto-spawned daemon's idle exit.
 func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr error) {
+	// what it starts is the person's, also where an agent's shell started it
+	if err := sidecar.DropAgentMarks(); err != nil {
+		return err
+	}
 	// last, once this daemon has closed all it held: what starts the next where the app is to run in the background
 	var signIn *urDaemonSignIn
 	defer func() {
@@ -1332,6 +1343,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			}, urFileFolderNative)
 			runningLock.Lock()
 			runningSidecars[running] = true
+			tunes.Serve(running)
 			runningLock.Unlock()
 			// an executed drop deletes the restore points' copies of what only its listed versions held (D-CORE-19)
 			if _, err := restorePoints.AddDropHolder(running); err != nil {

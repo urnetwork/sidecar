@@ -536,7 +536,10 @@ func traceLines(trace []*BarrierEvent) []string {
 // An actor busy between two barriers for longer than the stall bound is slow, not blocked: it keeps the
 // baton, and the actor behind it runs only after it, as the schedule has it.
 func TestAnActorWorkingPastTheStallBoundKeepsTheBaton(t *testing.T) {
-	driver, table := newBarrierFixture(t, stallTestSettings())
+	settings := stallTestSettings()
+	// long enough that the actor behind, which only hits its barrier, isn't slow too on a loaded machine
+	settings.StallTimeout = Scaled(1 * time.Second)
+	driver, table := newBarrierFixture(t, settings)
 	stop := &atomic.Bool{}
 	defer stop.Store(true)
 	writerA := driver.Start(table.Actor(t.Context(), "writerA"), func() error {

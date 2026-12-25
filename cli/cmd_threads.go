@@ -34,11 +34,9 @@ func urThreadText(text string) string {
 	return strings.Join(strings.Fields(sidecar.HarnessSanitize(text)), " ")
 }
 
-func urThreadsLines(review *sidecar.ThreadReview, kept urKeptCount) []string {
-	lines := []string{}
-	if line := kept.line(); line != "" {
-		lines = append(lines, line)
-	} else if kept.none() && review.Questions+review.Work+review.Problems == 0 {
+func urThreadsLines(review *sidecar.ThreadReview, left urLeftHere) []string {
+	lines := left.lines()
+	if left.none() && review.Questions+review.Work+review.Problems == 0 {
 		lines = append(lines, "Nothing left behind")
 	}
 	for _, group := range review.Groups {
@@ -127,7 +125,7 @@ func runUrThreads(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if err := cli.callDaemon(ctx, sidecar.ThreadDaemonList, args, false, review); err != nil {
 		return err
 	}
-	for _, line := range urThreadsLines(review, urKeptCounts(ctx, cli, []string{network})[0]) {
+	for _, line := range urThreadsLines(review, urLeftHereOf(ctx, cli, network)) {
 		cli.printf("%s\n", line)
 	}
 	return nil

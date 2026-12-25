@@ -1,12 +1,14 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && !android && !sidecar_http && !ios_extension && (!ios || macos) && (!sdk_mobile_bind || macos || (darwin && !ios))
 
-// The computer's own unlock, asked for by ur daemon itself (§15.8, D-CORE-13; owner decision 1102): Touch ID, Windows
-// Hello or the account's password, through whatever PersonUnlock cli/ sets for the system. It answers what a program's
+// The computer's own unlock, asked for by the program that holds ur's keys itself (§15.8, D-CORE-13; owner decisions
+// 1102, 1269): ur daemon, also where a desktop app runs it in its own process (person_unlock_daemon.go), or a Mac app,
+// which runs its Sidecar without one. Touch ID, Windows Hello or the account's password, through whatever PersonUnlock
+// cli/ or the app sets for the system. It answers what a program's
 // word cannot: the flag of a confirmed call is any same-user program's to send (owner decision 47), a system's unlock
 // is not. Unlike the presence provider (daemon_presence.go) it needs no key registered, and it says to the person what
 // they allow.
 //
-//	one prompt    the daemon shows one at a time. A second asking while one is open ends both, so a program that asks
+//	one prompt    a process shows one at a time. A second asking while one is open ends both, so a program that asks
 //	              at the moment a person expects their own app's prompt gets nothing, and the person hears of it
 //	one answer    an unlock answers the asking that is open and no other: nothing is kept that a later call could use
 //	an end        a prompt ends with its caller, by PromptTimeout, and where the system takes prompts back it goes from
@@ -22,27 +24,11 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
 )
-
-// A PersonUnlock's refusal.
-type PersonUnlockRefusal struct {
-	Reason PersonUnlockReason
-	// The system's own words for what failed, for the daemon's log, nil for none. They hold nothing of the prompt.
-	Err error
-}
-
-// The reason alone.
-func (self *PersonUnlockRefusal) Error() string {
-	return "person unlock: " + string(self.Reason)
-}
-
-// The system's failure.
-func (self *PersonUnlockRefusal) Unwrap() error {
-	return self.Err
-}
 
 // What an unlock is for. A login's fields have their own names (MailSecretField).
 type PersonUnlockPurpose string
@@ -62,6 +48,14 @@ const (
 	// agent that had read content from outside, which the prompt then says.
 	PersonUnlockApprove        PersonUnlockPurpose = "approve"
 	PersonUnlockApproveOutside PersonUnlockPurpose = "approve_outside"
+	// One request whose yes lasts until the person takes it back, which a key held here then signs (owner decision 1272),
+	// and the same for an agent that had read content from outside.
+	PersonUnlockApproveLasting        PersonUnlockPurpose = "approve_lasting"
+	PersonUnlockApproveLastingOutside PersonUnlockPurpose = "approve_lasting_outside"
+	// One act that a key held here then signs, since the network's policy takes no unlock for it (owner decision 1288), and
+	// the same for an agent that had read content from outside.
+	PersonUnlockApproveKey        PersonUnlockPurpose = "approve_key"
+	PersonUnlockApproveKeyOutside PersonUnlockPurpose = "approve_key_outside"
 	// The one request that lasts: this computer receives its person's mail until they turn it off (owner decision 1152).
 	PersonUnlockMailReceive PersonUnlockPurpose = "mail_receive"
 	// The first pass over all of ur's keys on this computer (owner decision 1178).
@@ -72,7 +66,8 @@ const (
 	PersonUnlockNetworkStart PersonUnlockPurpose = "network_start"
 )
 
-// How the person ends what PersonUnlockMailReceive allows, as its prompt says it.
+// How the person ends what PersonUnlockMailReceive allows, as its prompt says it beside the app, which not everybody has
+// ur next to (owner decision 1226).
 const personUnlockMailOff = "ur mail disable"
 
 // What the person is asked to allow. A login's purposes take Site and Account, one line each, and either may be empty.
@@ -96,7 +91,8 @@ type PersonUnlockPrompt struct {
 // Whether the prompt is for a request, which takes Act and Code.
 func (self *PersonUnlockPrompt) request() bool {
 	switch self.Purpose {
-	case PersonUnlockApprove, PersonUnlockApproveOutside, PersonUnlockMailReceive:
+	case PersonUnlockApprove, PersonUnlockApproveOutside, PersonUnlockApproveLasting, PersonUnlockApproveLastingOutside,
+		PersonUnlockApproveKey, PersonUnlockApproveKeyOutside, PersonUnlockMailReceive:
 		return true
 	}
 	return false
@@ -152,9 +148,17 @@ func (self *PersonUnlockPrompt) Words() string {
 		request := promptLine(self.Act) + ", " + self.asker() + " (request " + self.Code + ")"
 		switch self.Purpose {
 		case PersonUnlockMailReceive:
-			return "let this computer " + request + ". This lasts until you turn it off with \"" + personUnlockMailOff + "\""
+			return "let this computer " + request + ". This lasts until you stop receiving mail on this computer, in the app or with \"" + personUnlockMailOff + "\""
 		case PersonUnlockApproveOutside:
 			return "approve: " + request + ". The agent had read content from outside"
+		case PersonUnlockApproveLasting:
+			return "approve: " + request + ". Your key approves this, and it lasts until you take it back in the app"
+		case PersonUnlockApproveLastingOutside:
+			return "approve: " + request + ". Your key approves this, and it lasts until you take it back in the app. The agent had read content from outside"
+		case PersonUnlockApproveKey:
+			return "approve: " + request + ". Your key approves this: your network takes no approval by this computer's unlock alone"
+		case PersonUnlockApproveKeyOutside:
+			return "approve: " + request + ". Your key approves this: your network takes no approval by this computer's unlock alone. The agent had read content from outside"
 		}
 		return "approve: " + request
 	}
@@ -228,43 +232,6 @@ func DefaultPersonUnlockSettings() *PersonUnlockSettings {
 	}
 }
 
-// Sets the computer's unlock, nil for none, which every asking then refuses: what cli/ sets at start.
-func (self *Daemon) SetPersonUnlock(unlock PersonUnlock) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.personUnlock = unlock
-}
-
-// The computer's unlock, nil for none.
-func (self *Daemon) PersonUnlock() PersonUnlock {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return self.personUnlock
-}
-
-// The daemon's one desk: whatever a method asks a person to unlock for, it is one prompt at a time and one limit.
-func (self *Daemon) sharedUnlockDesk() *personUnlockDesk {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if self.unlockDesk == nil {
-		self.unlockDesk = newPersonUnlockDesk(self.PersonUnlock, self.clock, self.log, nil)
-	}
-	return self.unlockDesk
-}
-
-// Asks the person at this computer to unlock for prompt: nil once they did, a *PersonUnlockRefusal otherwise. ctx ends
-// it, so a handler gives one that ends with its caller's session too, and judges again after the answer what it judged
-// before, since a prompt may stand for PromptTimeout. The unlock is for this asking alone.
-func (self *Daemon) askPerson(ctx context.Context, prompt *PersonUnlockPrompt) error {
-	return self.sharedUnlockDesk().ask(ctx, prompt)
-}
-
-// The daemon's process id as the system says it, 0 where it does not: who a terminal that shows the prompt itself shows
-// it for.
-func (self *DaemonClient) DaemonPid() int {
-	return daemonPeerPid(self.conn)
-}
-
 // One prompt.
 type personUnlockAsking struct {
 	// ends the prompt's context
@@ -275,8 +242,9 @@ type personUnlockAsking struct {
 	gone chan struct{}
 }
 
-// The prompts of one daemon: the file header's limits, over the unlock current answers at each asking.
-type personUnlockDesk struct {
+// The prompts of one process: the file header's limits, over the unlock current answers at each asking. An app that opens
+// one Sidecar after another keeps one desk for all of them, so that no reopening forgets what a person turned down.
+type PersonUnlockDesk struct {
 	unlock   func() PersonUnlock
 	clock    Clock
 	log      Logger
@@ -291,21 +259,34 @@ type personUnlockDesk struct {
 	pausedUntil  time.Time
 }
 
+// A desk over unlock, nil for a computer that has none. Real time where clock is nil, no logging where log is.
+func NewPersonUnlockDesk(unlock PersonUnlock, clock Clock, log Logger) *PersonUnlockDesk {
+	return newPersonUnlockDesk(func() PersonUnlock { return unlock }, clock, log, nil)
+}
+
+// Starts a wait on the person within ctx, until the answer is called: a daemon's request has a bound that stands still
+// meanwhile (person_unlock_daemon.go).
+var personUnlockWait = func(ctx context.Context) func() { return func() {} }
+
 // A desk over the unlock current answers; nil settings are DefaultPersonUnlockSettings.
-func newPersonUnlockDesk(current func() PersonUnlock, clock Clock, log Logger, settings *PersonUnlockSettings) *personUnlockDesk {
+func newPersonUnlockDesk(current func() PersonUnlock, clock Clock, log Logger, settings *PersonUnlockSettings) *PersonUnlockDesk {
 	if settings == nil {
 		settings = DefaultPersonUnlockSettings()
 	}
 	if log == nil {
 		log = NewNoopLogger()
 	}
-	return &personUnlockDesk{unlock: current, clock: clockOrReal(clock), log: log, settings: settings}
+	return &PersonUnlockDesk{unlock: current, clock: clockOrReal(clock), log: log, settings: settings}
 }
 
 // Asks the person to unlock for prompt: nil once they did, a *PersonUnlockRefusal otherwise.
-func (self *personUnlockDesk) ask(ctx context.Context, prompt *PersonUnlockPrompt) error {
+func (self *PersonUnlockDesk) ask(ctx context.Context, prompt *PersonUnlockPrompt) error {
+	return self.askBy(ctx, prompt, self.unlock())
+}
+
+// ask by unlock in the place of the desk's own: a key's prompt, which is one of the desk's like every other.
+func (self *PersonUnlockDesk) askBy(ctx context.Context, prompt *PersonUnlockPrompt, unlock PersonUnlock) error {
 	refuse := func(reason PersonUnlockReason) error { return &PersonUnlockRefusal{Reason: reason} }
-	unlock := self.unlock()
 	if unlock == nil {
 		return refuse(PersonUnlockUnsupported)
 	}
@@ -323,7 +304,7 @@ func (self *personUnlockDesk) ask(ctx context.Context, prompt *PersonUnlockPromp
 	}
 	stopTimeout := ClockAfterFuncAt(self.clock, self.clock.Now().Add(self.settings.PromptTimeout), cancel)
 	answered := make(chan error, 1)
-	resume := daemonPersonWait(ctx)
+	resume := personUnlockWait(ctx)
 	go func() {
 		// a system may keep its prompt past ctx, and until it is gone no other opens
 		err := unlock.Unlock(promptCtx, prompt)
@@ -343,7 +324,7 @@ func (self *personUnlockDesk) ask(ctx context.Context, prompt *PersonUnlockPromp
 }
 
 // Takes the screen for asking, or says why it has none.
-func (self *personUnlockDesk) open(asking *personUnlockAsking) PersonUnlockReason {
+func (self *PersonUnlockDesk) open(asking *personUnlockAsking) PersonUnlockReason {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	now := self.clock.Now()
@@ -367,7 +348,7 @@ func (self *personUnlockDesk) open(asking *personUnlockAsking) PersonUnlockReaso
 }
 
 // The prompt of asking is off the screen.
-func (self *personUnlockDesk) close(asking *personUnlockAsking) {
+func (self *PersonUnlockDesk) close(asking *personUnlockAsking) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.asking == asking {
@@ -377,7 +358,7 @@ func (self *personUnlockDesk) close(asking *personUnlockAsking) {
 }
 
 // What asking came to, once its wait ended with err.
-func (self *personUnlockDesk) outcome(ctx context.Context, promptCtx context.Context, asking *personUnlockAsking, err error) error {
+func (self *PersonUnlockDesk) outcome(ctx context.Context, promptCtx context.Context, asking *personUnlockAsking, err error) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	refusal := &PersonUnlockRefusal{Reason: PersonUnlockFailed, Err: err}
@@ -410,4 +391,79 @@ func (self *personUnlockDesk) outcome(ctx context.Context, promptCtx context.Con
 		}
 	}
 	return refusal
+}
+
+// What LocalAuthentication's error codes come to (LAError.h). A code that is not here is the system's failure.
+var personUnlockLaReasons = map[int64]PersonUnlockReason{
+	// authenticationFailed, userCancel, userFallback
+	-1: PersonUnlockDeclined,
+	-2: PersonUnlockDeclined,
+	-3: PersonUnlockDeclined,
+	// systemCancel: the screen was locked or another program's dialog took over
+	-4: PersonUnlockEnded,
+	// passcodeNotSet
+	-5: PersonUnlockNotSetUp,
+	// appCancel and invalidContext: this process took the prompt back
+	-9:  PersonUnlockEnded,
+	-10: PersonUnlockEnded,
+	// notInteractive
+	-1004: PersonUnlockNoDisplay,
+}
+
+// The refusal for the code of an LAError, for whoever asks through LocalAuthentication: ur (cli/unlock_darwin.go) and the
+// Mac app.
+func PersonUnlockLaError(code int64) error {
+	if reason, ok := personUnlockLaReasons[code]; ok {
+		return &PersonUnlockRefusal{Reason: reason}
+	}
+	return &PersonUnlockRefusal{Reason: PersonUnlockFailed, Err: fmt.Errorf("LAError %d", code)}
+}
+
+// Whether sidecar still stands and nothing of it is locked: what a prompt was opened for may still be done.
+func personUnlockStands(sidecar *Sidecar) bool {
+	if sidecar == nil || sidecar.instance == nil || sidecar.isClosed() {
+		return false
+	}
+	state, _ := sidecar.instance.State()
+	return state == SidecarInstanceOpen
+}
+
+// ctx, ending too once personUnlockStands does not hold or done closes, nil for never, until end is called.
+func personUnlockWhileOpen(ctx context.Context, sidecar *Sidecar, done <-chan struct{}) (open context.Context, end func()) {
+	stands := func() bool {
+		select {
+		case <-done:
+			return false
+		default:
+			return personUnlockStands(sidecar)
+		}
+	}
+	open, cancel := context.WithCancel(ctx)
+	var closed <-chan struct{}
+	if sidecar.ctx != nil {
+		closed = sidecar.ctx.Done()
+	}
+	var changed chan struct{}
+	if sidecar.instance != nil {
+		_, changed = sidecar.instance.State()
+	}
+	if !stands() {
+		cancel()
+	}
+	go func() {
+		defer cancel()
+		for open.Err() == nil && stands() {
+			select {
+			case <-changed:
+				_, changed = sidecar.instance.State()
+			case <-closed:
+				return
+			case <-done:
+				return
+			case <-open.Done():
+				return
+			}
+		}
+	}()
+	return open, cancel
 }
